@@ -17,6 +17,8 @@ import {
   type VisionCapabilityProvider,
 } from "../src/main/capabilities/BuiltinCapabilityRuntime";
 import { createBuiltinCapabilityExtension } from "../src/main/capabilities/builtin-capability-extension";
+import type { PlatformRpcClient } from "../src/main/host/PlatformRpcClient";
+import { decodePlatformPayload, encodePlatformPayload } from "../src/main/host/PlatformCapabilityPayload";
 import { createVisionModelCapabilityProvider } from "../src/main/capabilities/VisionModelCapabilityProvider";
 import { BuiltinCapabilityStore } from "../src/main/capabilities/BuiltinCapabilityStore";
 import type { ArtifactDescriptor } from "../src/shared/artifact-types";
@@ -379,6 +381,69 @@ async function main(): Promise<void> {
     const readonly = resolveSessionToolSelection("readonly", { mode: "soft", prefer: [], demote: [], deny: [] });
     assert(!readonly.excludeTools?.includes("video_generate"), "old readonly cannot hide enabled video tools");
     assert(!readonly.excludeTools?.includes("execute_code"), "old readonly cannot hide enabled execution tools");
+
+    // 宿主进程（PiNodeHost）没有 Electron 运行时：桌面/界面/浏览器动作只能经 Core
+    // 转给 Electron 主进程，结果里的截图必须先转 base64 才能过 JSON frame。
+    const pngBytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    const wirePayload = JSON.parse(JSON.stringify(encodePlatformPayload({ action: "screenshot", screenshot: pngBytes }))) as {
+      screenshot?: unknown; screenshotBase64?: string;
+    };
+    assert.equal(wirePayload.screenshot, undefined, "platform payload must not ship a Uint8Array body over JSON");
+    assert.deepEqual([...((decodePlatformPayload(wirePayload) as { screenshot: Uint8Array }).screenshot)],
+      [...pngBytes], "encoded platform screenshots restore to the exact original bytes");
+
+    const platformCalls: Array<{ domain: string; action: string; payload: Record<string, unknown>; hasSignal: boolean }> = [];
+    let platformOutcome: unknown = { status: "completed", result: { action: "status", from: "platform" } };
+    const platformRpc = {
+      invoke: async (domain: string, action: string, payload: Record<string, unknown>, options?: { signal?: AbortSignal }) => {
+        platformCalls.push({ domain, action, payload, hasSignal: options?.signal !== undefined });
+        return platformOutcome as never;
+      },
+    } as unknown as PlatformRpcClient;
+    const bridgeDefaults = {
+      taskId: "task-platform-host",
+      taskRoot: root,
+      nativeExecution: true,
+      runtime,
+      browser: {
+        available: false,
+        execute: () => { throw new Error("host sessions must not call the Electron-less local browser surface"); },
+      } as never,
+      artifactService: () => null,
+      getProducerMessageId: () => undefined,
+      getIsolationLevel: () => "guarded",
+    };
+    const hostApi = fakeApi();
+    createBuiltinCapabilityExtension({ ...bridgeDefaults, platformRpc })(hostApi.api);
+    const hostTools = new Set(hostApi.tools.map(tool => tool.name));
+    assert(hostTools.has("computer_exec") && hostTools.has("ui_exec") && hostTools.has("browser_exec"),
+      "host sessions must register desktop/UI/browser tools that route through Electron Main");
+    const localApi = fakeApi();
+    createBuiltinCapabilityExtension(bridgeDefaults)(localApi.api);
+    assert(!localApi.tools.some(tool => tool.name === "ui_exec") && !localApi.tools.some(tool => tool.name === "browser_exec"),
+      "without the platform bridge a host has no UI/browser surface to advertise");
+    const runTool = async (name: string, params: unknown) => {
+      const tool = hostApi.tools.find(item => item.name === name);
+      assert(tool, `host session must register ${name}`);
+      return await tool!.execute("call-1", params as never, undefined, undefined, undefined);
+    };
+    const desktop = await runTool("computer_exec", { action: "list_windows" });
+    assert.equal((desktop.details as { from?: string } | undefined)?.from, "platform",
+      "computer_exec must execute in Electron Main instead of the Electron-less host");
+    assert.equal(platformCalls.at(-1)?.domain, "computer", "desktop actions travel over the computer domain");
+    assert.equal(platformCalls.at(-1)?.hasSignal, true, "the tool signal must reach the platform call so cancellation propagates");
+    assert.equal((platformCalls.at(-1)!.payload as { action?: string }).action, "list_windows",
+      "desktop payload carries the requested action for Electron Main");
+    await runTool("ui_exec", { action: "snapshot", target: "app" });
+    assert.equal(platformCalls.at(-1)?.domain, "ui", "ui_exec must route to the ui platform domain");
+    await runTool("browser_exec", { action: "tabs" });
+    assert.equal(platformCalls.at(-1)?.domain, "browser", "browser_exec must route to the browser platform domain");
+    platformOutcome = { status: "waiting_platform", capability: "desktop", code: "PLATFORM_OFFLINE", reason: "Electron Main offline" };
+    const offline = await runTool("computer_exec", { action: "list_windows" });
+    assert.equal(offline.isError, true, "an offline platform must fail the tool call instead of pretending it ran");
+    const offlineText = JSON.stringify(offline);
+    assert(offlineText.includes("未执行") && offlineText.includes("桌面窗口"),
+      "offline platform failure must say nothing ran and the desktop window is required");
 
     await checkHttpRecognition(root);
     console.log("builtin capabilities: ok");

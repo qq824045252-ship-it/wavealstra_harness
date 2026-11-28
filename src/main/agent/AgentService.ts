@@ -3089,6 +3089,8 @@ export class AgentService {
       gadgetService: this.gadgetService, getPermissionMode, requestApproval: policy.requestApproval,
       builtinCapability: {
         nativeExecution: true, runtime: this.builtinCapabilities, browser: this.browserAutomation,
+        // 宿主进程里没有 Electron：桌面/界面/浏览器动作必须经 Core 转给 Electron 主进程。
+        platformRpc: this.platformRpcClient,
         localWorkflow: this.localWorkflow ? { ...this.localWorkflow, getPermissionMode } : undefined,
         artifactService: () => this.artifactService,
         // 只把可寻址的持久 entry id 写进产物溯源：`durable-live-*` / `durable-tool-*` 是本轮流式与

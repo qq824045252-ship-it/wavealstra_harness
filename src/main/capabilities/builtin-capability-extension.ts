@@ -31,10 +31,12 @@ import type {
   VisionCapabilityProvider,
   VideoGenerateInput,
 } from "./BuiltinCapabilityRuntime";
-import type { BrowserAutomationService, BrowserExecInput } from "./BrowserAutomationService";
+import type { BrowserAutomationService, BrowserExecInput, BrowserExecOutput } from "./BrowserAutomationService";
 import type { ConversationInteractionAnswer, ConversationInteractionRequest } from "../../shared/conversation-interaction";
-import { uiAutomationService, UiAutomationError, type UiExecInput } from "./UiAutomationService";
+import { uiAutomationService, UiAutomationError, type UiExecInput, type UiExecOutput } from "./UiAutomationService";
 import { computerAutomationService, type ComputerBatchAction, type ComputerExecInput, type ComputerExecOutput } from "./ComputerAutomationService";
+import type { PlatformRpcClient } from "../host/PlatformRpcClient";
+import { decodePlatformPayload } from "../host/PlatformCapabilityPayload";
 import { formatComputerUseFailureEvidence, withComputerUseDeliveryEvidence } from "./ComputerUsePolicy";
 import { computerUseToolCopy } from "../platform/computer-use/support";
 import { currentPlatformId } from "../platform";
@@ -69,6 +71,12 @@ export interface BuiltinCapabilityExtensionBridge {
   taskRoot: string;
   runtime: BuiltinCapabilityRuntime;
   browser: BrowserAutomationService;
+  /**
+   * 宿主进程（`PiNodeHost`）没有 Electron 运行时：`computer_exec` / `ui_exec` / `browser_exec`
+   * 必须经 Core 把动作转给 Electron 主进程执行（P0-03）。只在宿主进程设置；主进程内联执行时
+   * 为 undefined，直接调本地服务。
+   */
+  platformRpc?: PlatformRpcClient;
   /** Actual task interaction service; browser handoff cannot accept a model-declared answer. */
   browserHandoff?: (request: ConversationInteractionRequest, durableKey: string, signal: AbortSignal) => Promise<ConversationInteractionAnswer>;
   artifactService: () => ArtifactService | null;
@@ -210,6 +218,44 @@ function assertTaskPath(taskRoot: string, raw: string): string {
   const target = resolve(taskRoot, raw);
   if (!isPathInsideOrEqual(taskRoot, target)) throw new Error(`文件必须位于当前任务目录：${raw}`);
   return target;
+}
+
+type PlatformCapabilityDomain = "computer" | "ui" | "browser";
+
+const PLATFORM_DOMAIN_LABELS: Record<PlatformCapabilityDomain, string> = {
+  computer: "桌面操作",
+  ui: "界面操作",
+  browser: "浏览器操作",
+};
+
+/**
+ * 宿主进程里平台动作只有一条合法路径：经 Core 转给 Electron 主进程执行。
+ * 未完成的结局一律抛错并写清「未执行」还是「结果未确认」，避免模型把
+ * waiting_platform 当成已执行而重放输入。
+ */
+async function invokePlatformCapability<T>(
+  bridge: BuiltinCapabilityExtensionBridge,
+  domain: PlatformCapabilityDomain,
+  action: string,
+  payload: Record<string, unknown>,
+  signal: AbortSignal | undefined,
+): Promise<T> {
+  const rpc = bridge.platformRpc;
+  if (!rpc) throw new Error("平台能力桥未配置，宿主进程不能直接执行桌面/界面/浏览器动作");
+  const label = PLATFORM_DOMAIN_LABELS[domain];
+  const outcome = await rpc.invoke<T>(domain, action, payload, { signal });
+  switch (outcome.status) {
+    case "completed":
+      return decodePlatformPayload(outcome.result);
+    case "cancelled":
+      throw new Error(`${label}已取消：${outcome.reason}。取消发生在派发之后时输入可能已经生效，请先核对当前状态，不要盲目重试。`);
+    case "waiting_platform":
+      throw new Error(`${label}未执行：${outcome.reason}${outcome.code ? `（${outcome.code}）` : ""}。这类动作只能由在线运行的 MyBuddy 桌面窗口执行。`);
+    case "uncertain_platform_disconnect":
+      throw new Error(`${label}结果未确认：${outcome.reason}。桌面窗口在动作执行中失去连接，请先核对实际状态，不要重放同一动作。`);
+    case "failed":
+      throw new Error(`${label}失败：${outcome.error}`);
+  }
 }
 
 function capabilityPath(bridge: BuiltinCapabilityExtensionBridge, raw: string): string {
@@ -734,7 +780,7 @@ export function createBuiltinCapabilityExtension(bridge: BuiltinCapabilityExtens
       });
     }
 
-    if (config.browser.enabled && bridge.browser.available) {
+    if (config.browser.enabled && (bridge.browser.available || bridge.platformRpc !== undefined)) {
       pi.registerTool({
         name: "browser_exec",
         label: "浏览器操作",
@@ -747,10 +793,18 @@ export function createBuiltinCapabilityExtension(bridge: BuiltinCapabilityExtens
             const context = toolContext(bridge, tc, signal);
             input = { ...p, maxChars: p.max_chars, timeoutMs: p.timeout_ms, elementOffset: p.element_offset, deltaX: p.delta_x, deltaY: p.delta_y };
             if (input.action === "handoff" && !bridge.browserHandoff) throw new Error("当前执行未连接真实任务交互服务，无法请求人工登录");
-            let result = input.action === "handoff" ? await bridge.browser.beginHandoff(input, signal, { taskId: bridge.taskId, requestKey: context.toolCallId, ask: (request, key, requestedSignal) => bridge.browserHandoff!(request, key, requestedSignal ?? new AbortController().signal) }) : await bridge.browser.execute(input, signal, {
-              taskId: bridge.taskId, taskRoot: bridge.taskRoot, resolveGadgetId: url => resolveDurableGadgetPreview(url, bridge.taskId),
-              onLoginRequired: () => onUpdate?.({ content: [{ type: "text", text: "请在任务 Space 登录并点击「已登录」，核验通过后 AI 会继续。" }], details: { action: "login", waitingForInput: true } }),
-            });
+            let result: BrowserExecOutput;
+            if (bridge.platformRpc) {
+              // 宿主进程里浏览器实例活在 Electron 主进程；handoff 需要宿主侧的任务交互回调，
+              // 只能留在本地路径，因此宿主会话明确拒绝而不是假装已接管。
+              if (input.action === "handoff") throw new Error("登录接管需要真实任务交互服务，宿主会话不能经平台桥发起 handoff");
+              result = await invokePlatformCapability<BrowserExecOutput>(bridge, "browser", input.action, { ...input }, signal);
+            } else {
+              result = input.action === "handoff" ? await bridge.browser.beginHandoff(input, signal, { taskId: bridge.taskId, requestKey: context.toolCallId, ask: (request, key, requestedSignal) => bridge.browserHandoff!(request, key, requestedSignal ?? new AbortController().signal) }) : await bridge.browser.execute(input, signal, {
+                taskId: bridge.taskId, taskRoot: bridge.taskRoot, resolveGadgetId: url => resolveDurableGadgetPreview(url, bridge.taskId),
+                onLoginRequired: () => onUpdate?.({ content: [{ type: "text", text: "请在任务 Space 登录并点击「已登录」，核验通过后 AI 会继续。" }], details: { action: "login", waitingForInput: true } }),
+              });
+            }
             if (result.collectionFile) {
               const service = bridge.artifactService();
               try {
@@ -795,7 +849,7 @@ export function createBuiltinCapabilityExtension(bridge: BuiltinCapabilityExtens
       });
     }
 
-    if (config.browser.enabled && uiAutomationService.anyAvailable()) {
+    if (config.browser.enabled && (uiAutomationService.anyAvailable() || bridge.platformRpc !== undefined)) {
       pi.registerTool({
         name: "ui_exec",
         label: "界面操作",
@@ -812,7 +866,9 @@ export function createBuiltinCapabilityExtension(bridge: BuiltinCapabilityExtens
               button: p.button, clickCount: p.clickCount, modifiers: p.modifiers, inputMode: p.inputMode, delayMs: p.delayMs,
               deltaX: p.delta_x, deltaY: p.delta_y, maxChars: p.max_chars, timeoutMs: p.timeout_ms, state: p.state,
             };
-            const result = await uiAutomationService.execute(input, signal);
+            const result = bridge.platformRpc
+              ? await invokePlatformCapability<UiExecOutput>(bridge, "ui", input.action, { ...input }, signal)
+              : await uiAutomationService.execute(input, signal);
             settleUiAutomationRecovery(bridge.uiRecovery, input, result);
             if (result.screenshot) {
               const context = toolContext(bridge, tc, signal);
@@ -844,7 +900,7 @@ export function createBuiltinCapabilityExtension(bridge: BuiltinCapabilityExtens
       });
     }
 
-    if (config.browser.enabled && computerAutomationService.available) {
+    if (config.browser.enabled && (computerAutomationService.available || bridge.platformRpc !== undefined)) {
       const computerUseCopy = computerUseToolCopy(currentPlatformId, { nativeExecution: bridge.nativeExecution });
       pi.registerTool({
         name: "computer_exec",
@@ -948,7 +1004,9 @@ export function createBuiltinCapabilityExtension(bridge: BuiltinCapabilityExtens
               finishToolScope = scoped.finish;
             } else operationSignal = computerUseRunCoordinator.scope(bridge.taskId, signal, bridge.computerRecovery?.resolveContext()?.executionId);
             operationSignal?.throwIfAborted();
-            const result = await computerAutomationService.execute(input, operationSignal);
+            const result = bridge.platformRpc
+              ? await invokePlatformCapability<ComputerExecOutput>(bridge, "computer", String(action ?? "batch"), { ...input }, operationSignal)
+              : await computerAutomationService.execute(input, operationSignal);
             actionResult = result;
             operationSignal?.throwIfAborted();
             const desktopOutcome = settleComputerUseResultRecovery(bridge.computerRecovery, input, result);

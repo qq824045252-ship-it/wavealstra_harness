@@ -21,6 +21,7 @@ import { MainTimerRegistry, resolveMainRolePolicy } from "./host/MainRolePolicy"
 import { UiReconnectController } from "./host/UiReconnectController";
 import { WebContentsReclaimManager } from "./host/WebContentsReclaimManager";
 import { PlatformCapabilityProxy } from "./host/PlatformCapabilityProxy";
+import { encodePlatformPayload } from "./host/PlatformCapabilityPayload";
 import { CoreBusinessClient } from "./platform/core-business-client";
 import { ensurePiNodeHostScript } from "./host/pi-node-host-bundle";
 import { assertExpectedPiVersion } from "./host/pi-version";
@@ -3314,24 +3315,25 @@ app.whenReady().then(async () => {
     void (async () => {
       platformProxy.registerDomainHandler("ui", async (action, payload, signal) => {
         const req = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;
-        return await uiAutomationService.execute({
+        // 结果要经 Core 的 JSON frame 回到宿主进程，截图必须先在线上转成 base64。
+        return encodePlatformPayload(await uiAutomationService.execute({
           ...req,
           action: (action || req.action) as import("./capabilities/UiAutomationService").UiExecAction,
-        }, signal);
+        }, signal));
       });
       platformProxy.registerDomainHandler("browser", async (action, payload, signal) => {
         const req = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;
-        return await agentService.executePlatformBrowser({
+        return encodePlatformPayload(await agentService.executePlatformBrowser({
           ...req,
           action: (action || req.action) as import("./capabilities/BrowserAutomationService").BrowserExecAction,
-        }, signal);
+        }, signal));
       });
       const executeDesktop = async (action: string, payload: unknown, signal: AbortSignal) => {
         const req = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;
-        return await computerAutomationService.execute({
+        return encodePlatformPayload(await computerAutomationService.execute({
           ...req,
           ...(action ? { action } : {}),
-        } as import("./capabilities/ComputerAutomationService").ComputerExecInput, signal);
+        } as import("./capabilities/ComputerAutomationService").ComputerExecInput, signal));
       };
       platformProxy.registerDomainHandler("desktop", executeDesktop);
       platformProxy.registerDomainHandler("computer", executeDesktop);
