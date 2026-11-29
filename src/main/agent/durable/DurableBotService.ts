@@ -51,7 +51,7 @@ import { DEFAULT_DURABLE_RESUME_CONCURRENCY, ResumeAdmission, type ResumeAdmissi
 import { bindDotsConversationWorkspace, WorkspaceMigrationBusyError } from "./DurableWorkspaceMigration";
 import { DurableWorkspaceMoves } from "./DurableWorkspaceMoves";
 import { readDurableConversationHead, readDurableReadOnlyHistory, readDurableUserQuestions } from "./DurableReadOnlyHistory";
-import { piStorageTrace, resolveStoreId } from "./DuckDbStorage";
+import { piStorageTrace, resolveStoreId } from "./SqliteStorage";
 import type { ActiveCoreGoalContinuation, CoreGoalContinuationClaim, CoreGoalPlacement, CoreGoalRuntimeWindow } from "../work/CoreGoalContinuationDriver";
 import { continuationNudge } from "../work/GoalContinuationService";
 import { modelKey, resolveBotModel, type BotModelResolution } from "./BotModelCatalog";

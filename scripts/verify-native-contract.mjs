@@ -52,7 +52,7 @@ const TESTS = [
   "test:rust-background-services",
   "test:rust-gadget-host",
   "test:pi-node-host",
-  "test:pi-duckdb-storage-conformance",
+  "test:pi-storage-conformance",
   "test:native-hooks",
   "test:improvement-packages-core",
   "test:thin-main",

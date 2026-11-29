@@ -4,7 +4,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readF
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ROOT_CONVERSATION_ID, type EntryId } from "@earendil-works/pi-durable";
-import { DuckDbStorage } from "../src/main/agent/durable/DuckDbStorage";
+import { SqliteStorage } from "../src/main/agent/durable/SqliteStorage";
 import { acquireCoreDatabaseGuard, connectCoreWorker, initializeCoreDatabase, shutdownCoreWorker, type RuntimeCoreClient } from "../src/main/platform/core-client";
 import { locateRuntimeAudit, RuntimeAuditReader } from "../src/main/platform/runtime-audit";
 
@@ -99,7 +99,7 @@ try {
 
   const seedReader = new RuntimeAuditReader(executable, database, { coreDataDirectory: dataDirectory });
   readers.add(seedReader);
-  const storage = await DuckDbStorage.openWriter(seedReader, historyPath);
+  const storage = await SqliteStorage.openWriter(seedReader, historyPath);
   try {
     const id = await storage.mintId<EntryId>();
     const result = await storage.commit([[

@@ -19,7 +19,7 @@ import { readSoulProfile, writeSoulProfile } from "../src/main/agent/SoulProfile
 import { migratePiAzureProviderAsync } from "../src/main/agent/PiAzureProviderMigration";
 import { DurableTaskProjection } from "../src/main/agent/durable/DurableTaskProjection";
 import { DurableWorkspaceMoves } from "../src/main/agent/durable/DurableWorkspaceMoves";
-import { DuckDbStorage, StorageFencedError, duckDbStoreInfo, resolveStoreId } from "../src/main/agent/durable/DuckDbStorage";
+import { SqliteStorage, StorageFencedError, sqliteStoreInfo, resolveStoreId } from "../src/main/agent/durable/SqliteStorage";
 import { appendDurableDotsProactive, readDotsProactive } from "../src/main/agent/durable/DurableDotsProactive";
 import { appendDurableDotsReply, DOTS_REPLY_ENTRY, DOTS_OUTBOX_WRITE_REVOKED, readCommittedDotsDeliveries } from "../src/main/agent/durable/DurableDotsReply";
 import { BotRegistry } from "../src/main/agent/work/BotRegistry";
@@ -803,13 +803,13 @@ try {
   await assert.rejects(projection.bindBot("resume-binding", directory, bindingCwd), /任务已删除或在回收站中/);
   const originalStoreId = await resolveStoreId(ui, directory);
   const otherStoreId = await resolveStoreId(ui, join(root, "unrelated-pi-store"));
-  const staleWriter = await DuckDbStorage.openWriter(ui, originalStoreId);
-  const otherWriter = await DuckDbStorage.openWriter(background, otherStoreId);
+  const staleWriter = await SqliteStorage.openWriter(ui, originalStoreId);
+  const otherWriter = await SqliteStorage.openWriter(background, otherStoreId);
   try {
     assert.equal(await staleWriter.mintId(), 2);
     assert.equal(await otherWriter.mintId(), 2);
     assert.deepEqual(await background.batch2Write({ kind: "deleteTask", id: "resume-binding" }), { ok: true });
-    assert.equal((await duckDbStoreInfo(ui, originalStoreId)).exists, false);
+    assert.equal((await sqliteStoreInfo(ui, originalStoreId)).exists, false);
     await assert.rejects(staleWriter.mintId(), StorageFencedError);
     assert.equal(await otherWriter.mintId(), 3);
   } finally {
@@ -1511,7 +1511,7 @@ try {
       return result;
     },
   };
-  let writer = await DuckDbStorage.openWriter(droppingClient, dotsStore);
+  let writer = await SqliteStorage.openWriter(droppingClient, dotsStore);
   const originId = await writer.mintId<ConversationId>();
   const otherConversationId = await writer.mintId<ConversationId>();
   const originEntry = await writer.mintId<EntryId>();
@@ -1609,7 +1609,7 @@ try {
 
     await outboxHarness.close(BACKGROUND_CONTEXT);
     loseReplyAck = false;
-    writer = await DuckDbStorage.openWriter(droppingClient, dotsStore);
+    writer = await SqliteStorage.openWriter(droppingClient, dotsStore);
     outboxHarness = await Harness.open(writer, { models: replyModels, registry: createRegistry() }, BACKGROUND_CONTEXT);
     const reopenedOrigin = await outboxHarness.conversation(originId, BACKGROUND_CONTEXT);
     assert(reopenedOrigin);
@@ -1672,7 +1672,7 @@ try {
     await assert.rejects(appendDurableDotsReply(reopenedOrigin, changed.reply, () => true, changed.eventKey), new RegExp(DOTS_OUTBOX_WRITE_REVOKED));
     assert.deepEqual(await ui.inspectDotsReply(changed.eventKey), { status: "stale" });
     assert.deepEqual(await readCommittedDotsDeliveries(dotsDirectory, [changed.eventKey]), []);
-    const passive = await DuckDbStorage.openReadOnly(ui, dotsStore);
+    const passive = await SqliteStorage.openReadOnly(ui, dotsStore);
     try {
       const origPage = await passive.scanEntries({ conversationId: originId }, 20, undefined, BACKGROUND_CONTEXT);
       const otherPage = await passive.scanEntries({ conversationId: otherConversationId }, 20, undefined, BACKGROUND_CONTEXT);

@@ -8,7 +8,7 @@ import { DurableBotRuntime } from "./DurableBotRuntime";
 import { ActiveDurableConversation } from "./DurableConversationBranch";
 import { durableHistoryIdentity } from "./DurableHistoryIdentity";
 import { durableStorageExists, openRustDurableStorage } from "./DurableStorage";
-import { decodePiStorageText } from "./DuckDbStorage";
+import { decodePiStorageText } from "./SqliteStorage";
 
 export const PASSIVE_READONLY_MODELS = {
   getProviders: () => [],

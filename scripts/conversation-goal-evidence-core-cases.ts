@@ -8,7 +8,7 @@ import { GenerationTask, ROOT_CONVERSATION_ID, type DocumentId, type EntryId, ty
 import type { AgentService } from "../src/main/agent/AgentService";
 import { DURABLE_ARTIFACT_ENTRY_KIND } from "../src/main/agent/durable/DurableArtifactReceipt";
 import { inspectDurableArtifact } from "../src/main/agent/durable/DurableArtifactRegistration";
-import { DuckDbStorage, resolveStoreId } from "../src/main/agent/durable/DuckDbStorage";
+import { SqliteStorage, resolveStoreId } from "../src/main/agent/durable/SqliteStorage";
 import { SavedArtifactActions } from "../src/main/artifact/SavedArtifactActions";
 import type { AppDatabase } from "../src/main/db/AppDatabase";
 import type { RuntimeAuditReader } from "../src/main/platform/runtime-audit";
@@ -24,7 +24,7 @@ async function saveNativeEvidence(
   const directory = join(root, "durable", createHash("sha256").update(taskId).digest("hex"));
   mkdirSync(directory, { recursive: true });
   assert.equal((await reader.writeDurableTaskProjection({ kind: "bindBot", taskId, directory, cwd }))?.status, "applied");
-  const storage = await DuckDbStorage.openWriter(reader, await resolveStoreId(reader, directory));
+  const storage = await SqliteStorage.openWriter(reader, await resolveStoreId(reader, directory));
   try {
     const conversationId = ROOT_CONVERSATION_ID;
     const userEntryId = await storage.mintId<EntryId>();

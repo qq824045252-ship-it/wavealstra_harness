@@ -4,11 +4,11 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { PiStorageClient, RuntimeAuditDurableSnapshot, RuntimeAuditReader } from "../../platform/runtime-audit";
 import { claimDurableStorageLease, type DurableStorageLease } from "./DurableStorageLease";
 import {
-  DuckDbStorage,
-  duckDbStoreInfo,
-  purgeDuckDbStore,
+  SqliteStorage,
+  sqliteStoreInfo,
+  purgeSqliteStore,
   resolveStoreId,
-} from "./DuckDbStorage";
+} from "./SqliteStorage";
 
 export interface DurableStorageHandle {
   storage: Storage;
@@ -37,7 +37,7 @@ export function getDefaultPiHostGeneration(): string | undefined {
 export function resolvePiStorageClient(client?: PiStorageClient): PiStorageClient {
   const resolved = client ?? defaultPiStorageClient;
   if (!resolved) {
-    throw new Error("DuckDbStorage requires a PiStorageClient (RuntimeAuditReader not initialized)");
+    throw new Error("SqliteStorage requires a PiStorageClient (RuntimeAuditReader not initialized)");
   }
   return resolved;
 }
@@ -49,7 +49,7 @@ export async function durableStorageExists(
   const client = reader ?? defaultPiStorageClient;
   if (!client) return false;
   const storeId = await resolveStoreId(client, directory);
-  const info = await duckDbStoreInfo(client, storeId);
+  const info = await sqliteStoreInfo(client, storeId);
   return info.exists && !info.retired;
 }
 
@@ -60,7 +60,7 @@ export async function purgeDurableStorage(
   const client = reader ?? defaultPiStorageClient;
   if (!client) return;
   const storeId = await resolveStoreId(client, directory);
-  await purgeDuckDbStore(client, storeId);
+  await purgeSqliteStore(client, storeId);
 }
 
 export function openDurableStorage(
@@ -83,18 +83,18 @@ export async function openDurableStorage(
   if (options.readOnly) {
     const storeId = await resolveStoreId(client, directory);
     context.abortSignal?.throwIfAborted();
-    return { storage: await DuckDbStorage.openReadOnly(client, storeId) };
+    return { storage: await SqliteStorage.openReadOnly(client, storeId) };
   }
   const lease = claimDurableStorageLease(directory);
   try {
     const storeId = await resolveStoreId(client, directory);
     context.abortSignal?.throwIfAborted();
-    const storage = await DuckDbStorage.openWriter(client, storeId, {
+    const storage = await SqliteStorage.openWriter(client, storeId, {
       hostGeneration: defaultHostGeneration,
       leaseHolder: `${lease.owner.host}:${lease.owner.pid}:${lease.owner.token ?? ""}`,
       forceTakeover: true,
       // 生产写者一次领一整块 id 在内存里发号，把「一次发送 3 趟 mintId」压成 0–1 趟。
-      idBlock: DuckDbStorage.ID_BLOCK,
+      idBlock: SqliteStorage.ID_BLOCK,
     });
     return { storage, lease };
   } catch (error) {
@@ -111,9 +111,9 @@ export async function openDurablePassiveStorage(
   const client = reader ?? defaultPiStorageClient;
   if (!client) return undefined;
   const storeId = await resolveStoreId(client, directory);
-  const info = await duckDbStoreInfo(client, storeId);
+  const info = await sqliteStoreInfo(client, storeId);
   if (!info.exists || info.retired) return undefined;
-  return await DuckDbStorage.openReadOnly(client, storeId);
+  return await SqliteStorage.openReadOnly(client, storeId);
 }
 
 export async function openRustDurableStorage(
@@ -122,9 +122,9 @@ export async function openRustDurableStorage(
 ): Promise<{ storage: Storage; snapshot: RuntimeAuditDurableSnapshot } | undefined> {
   if (!reader) return undefined;
   const storeId = await resolveStoreId(reader, directory);
-  const info = await duckDbStoreInfo(reader, storeId);
+  const info = await sqliteStoreInfo(reader, storeId);
   if (!info.exists || info.retired) return undefined;
-  const storage = await DuckDbStorage.openReadOnly(reader, storeId);
+  const storage = await SqliteStorage.openReadOnly(reader, storeId);
   const snapshot = await reader.openDurable(directory, storage.incarnationKey);
   if (!snapshot) {
     await storage.close(BACKGROUND_CONTEXT);

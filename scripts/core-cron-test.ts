@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ROOT_CONVERSATION_ID, type EntryId, type SubmissionId } from "@earendil-works/pi-durable";
-import { DuckDbStorage, resolveStoreId } from "../src/main/agent/durable/DuckDbStorage";
+import { SqliteStorage, resolveStoreId } from "../src/main/agent/durable/SqliteStorage";
 import type { CronJobDto } from "../src/shared/agent-ipc";
 import { DOTS_TASK_ID } from "../src/shared/dots";
 import { encodeCronPlan, type CronPlanGuard } from "../src/main/db/CronPlanPersistence";
@@ -69,7 +69,7 @@ async function assertDotsTimerAuthorization(dots: ReturnType<typeof encodeCronPl
   const directory = join(root, "dots-store");
   mkdirSync(directory);
   assert.equal((await ui.writeDurableTaskProjection({ kind: "bindBot", taskId: DOTS_TASK_ID, directory, cwd: directory }))?.status, "applied");
-  const store = await DuckDbStorage.openWriter(ui, await resolveStoreId(ui, directory));
+  const store = await SqliteStorage.openWriter(ui, await resolveStoreId(ui, directory));
   try {
     const context = BACKGROUND_CONTEXT;
     const conversationId = ROOT_CONVERSATION_ID;

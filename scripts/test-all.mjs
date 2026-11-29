@@ -252,7 +252,7 @@ const DATASET_TESTS = new Set([
   "test:core-business-protocol", // Step 3 multi-role Core protocol, cursor events, execution bridge, and watchdog recovery.
   "test:rust-gadget-host", // Step 7 RC-17..19 Shared Rust HTTP static Gadget host, on-demand backends, and generation split.
   "test:pi-node-host", // Step 8 RC-20..22 Isolated Pi Node Host, crash/restart single-lease recovery, and passive Main reads.
-  "test:pi-duckdb-storage-conformance", // Official Pi Storage contract over real Core IPC and process recovery.
+  "test:pi-storage-conformance", // Official Pi Storage contract over real Core IPC and process recovery.
   "test:native-hooks", // Hook management and actual Pi tool callbacks through the supervised DuckDB worker.
   "test:improvement-packages-core", // Publication, rollback, review ownership and scan recovery across real Core clients.
   "test:thin-main", // Step 9 RC-23..24 20 UI close/reopen cycles, WebContents reclaim/restore, platform waiting, and zero Main business timers/fallbacks.

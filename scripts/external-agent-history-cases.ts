@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AgentService } from "../src/main/agent/AgentService";
-import { DuckDbStorage, resolveStoreId } from "../src/main/agent/durable/DuckDbStorage";
+import { SqliteStorage, resolveStoreId } from "../src/main/agent/durable/SqliteStorage";
 import { DurableBotRuntime } from "../src/main/agent/durable/DurableBotRuntime";
 import { PASSIVE_READONLY_MODELS } from "../src/main/agent/durable/DurableReadOnlyHistory";
 import { DurableTaskProjection } from "../src/main/agent/durable/DurableTaskProjection";
@@ -26,7 +26,7 @@ export async function verifyExternalAgentHistory(
   await db.writeTaskRecord({ id: taskId, title: "Mixed history", updatedAt: at, cwd });
   await db.writeTaskRecord({ id: otherTaskId, title: "Unrelated history", updatedAt: at, cwd });
   await new DurableTaskProjection(db.fixtureConnection, reader).bindBot(taskId, directory, cwd);
-  const store = await DuckDbStorage.openWriter(reader, await resolveStoreId(reader, directory));
+  const store = await SqliteStorage.openWriter(reader, await resolveStoreId(reader, directory));
   try {
     const runtime = await DurableBotRuntime.open({
       directory, cwd, models: PASSIVE_READONLY_MODELS, storage: store, toolMode: "native", instructions: () => "", onSnapshot: () => {},

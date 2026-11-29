@@ -41,7 +41,7 @@ export class StorageFencedError extends Error {
   }
 }
 
-export interface DuckDbStoreInfo {
+export interface SqliteStoreInfo {
   exists: boolean;
   storeId: string;
   format?: string;
@@ -57,7 +57,7 @@ export interface DuckDbStoreInfo {
   incarnationKey?: string;
 }
 
-export interface DuckDbWriterOptions {
+export interface SqliteWriterOptions {
   hostGeneration?: string;
   leaseHolder?: string;
   leaseTtlMs?: number;
@@ -65,7 +65,7 @@ export interface DuckDbWriterOptions {
   expectedWriterEpoch?: number;
   /**
    * 一次向 Core 预留多少个 id 并在内存里发号。缺省 1（每条 id 一趟往返），生产写者传
-   * `DuckDbStorage.ID_BLOCK`；只有空闲到每毫秒都计较的路径才需要它。
+   * `SqliteStorage.ID_BLOCK`；只有空闲到每毫秒都计较的路径才需要它。
    */
   idBlock?: number;
 }
@@ -216,18 +216,18 @@ export async function resolveStoreId(client: PiStorageClient, directory: string)
   return res.storeId;
 }
 
-export async function duckDbStoreInfo(
+export async function sqliteStoreInfo(
   client: PiStorageClient,
   storeId: string,
-): Promise<DuckDbStoreInfo> {
-  return await callPiStorage<DuckDbStoreInfo>(
+): Promise<SqliteStoreInfo> {
+  return await callPiStorage<SqliteStoreInfo>(
     client,
     { action: "storeInfo", storeId },
     storeId,
   );
 }
 
-export async function purgeDuckDbStore(
+export async function purgeSqliteStore(
   client: PiStorageClient,
   storeId: string,
   expectedWriterEpoch?: number,
@@ -243,7 +243,7 @@ export async function purgeDuckDbStore(
   );
 }
 
-export class DuckDbStorage implements Storage {
+export class SqliteStorage implements Storage {
   private closed = false;
   private closePromise: Promise<void> | undefined;
   private inFlight = 0;
@@ -293,7 +293,7 @@ export class DuckDbStorage implements Storage {
   }
 
   private rememberRead(key: string, value: unknown): void {
-    if (this.readCache.size >= DuckDbStorage.READ_CACHE_LIMIT && !this.readCache.has(key)) {
+    if (this.readCache.size >= SqliteStorage.READ_CACHE_LIMIT && !this.readCache.has(key)) {
       const oldest = this.readCache.keys().next();
       if (!oldest.done) this.readCache.delete(oldest.value);
     }
@@ -303,9 +303,9 @@ export class DuckDbStorage implements Storage {
   static async openWriter(
     client: PiStorageClient,
     storeId: string,
-    options: DuckDbWriterOptions = {},
-  ): Promise<DuckDbStorage> {
-    const info = await callPiStorage<DuckDbStoreInfo>(
+    options: SqliteWriterOptions = {},
+  ): Promise<SqliteStorage> {
+    const info = await callPiStorage<SqliteStoreInfo>(
       client,
       {
         action: "openWriter",
@@ -318,7 +318,7 @@ export class DuckDbStorage implements Storage {
       },
       storeId,
     );
-    return new DuckDbStorage(
+    return new SqliteStorage(
       client,
       storeId,
       false,
@@ -334,8 +334,8 @@ export class DuckDbStorage implements Storage {
   static async openReadOnly(
     client: PiStorageClient,
     storeId: string,
-  ): Promise<DuckDbStorage> {
-    const info = await callPiStorage<DuckDbStoreInfo>(
+  ): Promise<SqliteStorage> {
+    const info = await callPiStorage<SqliteStoreInfo>(
       client,
       { action: "openReadOnly", storeId },
       storeId,
@@ -343,7 +343,7 @@ export class DuckDbStorage implements Storage {
     if (!info.exists || !info.incarnationKey) {
       throw new StorageFencedError("Durable store is unavailable");
     }
-    return new DuckDbStorage(
+    return new SqliteStorage(
       client,
       storeId,
       true,
@@ -362,14 +362,14 @@ export class DuckDbStorage implements Storage {
 
   private assertOpen(): void {
     if (this.closed) {
-      throw new Error("DuckDbStorage is closed");
+      throw new Error("SqliteStorage is closed");
     }
   }
 
   private assertWritable(): number {
     this.assertOpen();
     if (this.readOnly || this.writerEpoch === undefined) {
-      throw new Error("DuckDbStorage is read-only");
+      throw new Error("SqliteStorage is read-only");
     }
     return this.writerEpoch;
   }
@@ -714,10 +714,14 @@ export class DuckDbStorage implements Storage {
         this.rememberRead(key, res);
       }
       if (!res) return undefined;
-      let value: JsonObject = res.baseValue;
+      // The cache holds the raw reply, so the value handed out has to be its own copy twice
+      // over: `apply` mutates the base it is given, and it splices op payloads in by reference.
+      // Callers mutate what they read, so either share would write back into the cache.
+      let value: JsonObject = structuredClone(res.baseValue);
       for (const ops of res.deltas) {
         value = apply(value, ops) as JsonObject;
       }
+      value = structuredClone(value);
       return {
         record: res.record,
         version: res.version,
