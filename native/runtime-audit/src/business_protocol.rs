@@ -1189,9 +1189,11 @@ pub fn execute_execution(
             host_generation,
         } => {
             if let Some(rejection) = verify_executor_identity(client) {
-            if let Some(rejection) = verify_host_running(db, owner_generation.as_deref().or(host_generation.as_deref()))? {
                 return Ok(rejection);
             }
+            if let Some(rejection) =
+                verify_host_running(db, owner_generation.as_deref().or(host_generation.as_deref()))?
+            {
                 return Ok(rejection);
             }
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -1295,9 +1297,9 @@ pub fn execute_execution(
                 });
             }
             if let Some(rejection) = verify_executor_identity(client) {
-            if let Some(rejection) = verify_host_running(db, owner_generation.as_deref())? {
                 return Ok(rejection);
             }
+            if let Some(rejection) = verify_host_running(db, owner_generation.as_deref())? {
                 return Ok(rejection);
             }
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -1358,9 +1360,11 @@ pub fn execute_execution(
             last_stream_seq,
         } => {
             if let Some(rejection) = verify_executor_identity(client) {
-            if let Some(rejection) = verify_host_running(db, owner_generation.as_deref().or(host_generation.as_deref()))? {
                 return Ok(rejection);
             }
+            if let Some(rejection) =
+                verify_host_running(db, owner_generation.as_deref().or(host_generation.as_deref()))?
+            {
                 return Ok(rejection);
             }
             if !matches!(status.as_str(), "completed" | "failed" | "cancelled" | "paused" | "unknown") {
@@ -1583,12 +1587,20 @@ fn verify_host_running(
     let Some(host_generation) = host_generation else {
         return Ok(None);
     };
-    let running: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM core_pi_hosts WHERE host_generation = ?1
-            AND status IN ('starting','bootstrapping','running') AND stopped_at_ms IS NULL)",
-        [host_generation],
-        |row| row.get(0),
-    )?;
+    // A host that never registered has no row: in-process hosts and the host that is
+    // still bootstrapping a fresh database settle without one. Only a row that exists and
+    // says the generation is finished is rejected, which is the case a stale host hits.
+    let state: Option<(String, Option<i64>)> = db
+        .query_row(
+            "SELECT status, stopped_at_ms FROM core_pi_hosts WHERE host_generation = ?1",
+            [host_generation],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((status, stopped_at)) = state else {
+        return Ok(None);
+    };
+    let running = stopped_at.is_none() && matches!(status.as_str(), "starting" | "bootstrapping" | "running");
     if running {
         return Ok(None);
     }

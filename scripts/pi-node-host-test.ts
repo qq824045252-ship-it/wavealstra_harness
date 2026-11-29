@@ -545,8 +545,9 @@ async function main() {
     console.log("PASS RC-20B: Forced Electron Main SIGKILL leaves Core + isolated Pi Node Host executing without launching new Electron host");
 
     // RC-22: Passive read from Main while Pi Host owns store MUST NOT acquire writer lock or reject on lease.
-    const binding = db.connection.prepare("SELECT directory, cwd FROM durable_bot_bindings WHERE task_id = ?").get("task-graceful") as { directory: string; cwd: string };
+    const binding = await db.runtimeAuditReader!.readDurableTaskBinding("task-graceful");
     assert(binding, "Durable binding recorded for task-graceful");
+    assert.equal(binding.trashed, false, "Durable binding for task-graceful is live");
     assert.throws(
       () => claimDurableStorageLease(binding.directory),
       err => err instanceof DurableStorageOwnedError,
