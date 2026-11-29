@@ -44,7 +44,7 @@ import { runBashWithInactivityTimeout } from "../platform/bash-inactivity";
 import { computerUseRunCoordinator } from "./ComputerUseRunCoordinator";
 import { getAgentBashShellPath } from "../agent-shell-settings";
 import { getMyBuddyDir } from "../paths";
-import { runtimeProbeService, type RuntimeProbeInput } from "./RuntimeProbeService";
+import { runtimeProbeService, type RuntimeProbeInput, type RuntimeProbeOutput } from "./RuntimeProbeService";
 import { MediaArtifactMaterializer, MediaMaterializationPartialStateError } from "./MediaArtifactMaterializer";
 import { routeVisionForPaths, type VisionRouteResult } from "./VisionRouting";
 import { createWebAccessCapabilityExtension } from "./web-access/index";
@@ -792,16 +792,23 @@ export function createBuiltinCapabilityExtension(bridge: BuiltinCapabilityExtens
           try {
             const context = toolContext(bridge, tc, signal);
             input = { ...p, maxChars: p.max_chars, timeoutMs: p.timeout_ms, elementOffset: p.element_offset, deltaX: p.delta_x, deltaY: p.delta_y };
-            if (input.action === "handoff" && !bridge.browserHandoff) throw new Error("当前执行未连接真实任务交互服务，无法请求人工登录");
             let result: BrowserExecOutput;
             if (bridge.platformRpc) {
-              // 宿主进程里浏览器实例活在 Electron 主进程；handoff 需要宿主侧的任务交互回调，
-              // 只能留在本地路径，因此宿主会话明确拒绝而不是假装已接管。
-              if (input.action === "handoff") throw new Error("登录接管需要真实任务交互服务，宿主会话不能经平台桥发起 handoff");
+              // The browser and the login handoff both live in Electron Main: the host session
+              // forwards the tab, the confirmation key and the message identity with the action.
               // The main process has no durable invocation of its own, so the hosting task identity
               // travels with the action; without it `tabs`/`open` cannot resolve the task tab.
-              result = await invokePlatformCapability<BrowserExecOutput>(bridge, "browser", input.action, { ...input, taskId: bridge.taskId, taskRoot: bridge.taskRoot }, signal);
+              result = await invokePlatformCapability<BrowserExecOutput>(bridge, "browser", input.action, {
+                ...input,
+                taskId: bridge.taskId,
+                taskRoot: bridge.taskRoot,
+                requestKey: context.toolCallId,
+                assistantMessageId: context.producerMessageId,
+              }, signal);
             } else {
+              // The local path asks through this process's own interaction service; a host
+              // session has none, which is why it takes the platform branch above instead.
+              if (input.action === "handoff" && !bridge.browserHandoff) throw new Error("当前执行未连接真实任务交互服务，无法请求人工登录");
               result = input.action === "handoff" ? await bridge.browser.beginHandoff(input, signal, { taskId: bridge.taskId, requestKey: context.toolCallId, ask: (request, key, requestedSignal) => bridge.browserHandoff!(request, key, requestedSignal ?? new AbortController().signal) }) : await bridge.browser.execute(input, signal, {
                 taskId: bridge.taskId, taskRoot: bridge.taskRoot, resolveGadgetId: url => resolveDurableGadgetPreview(url, bridge.taskId),
                 onLoginRequired: () => onUpdate?.({ content: [{ type: "text", text: "请在任务 Space 登录并点击「已登录」，核验通过后 AI 会继续。" }], details: { action: "login", waitingForInput: true } }),
@@ -1070,7 +1077,12 @@ export function createBuiltinCapabilityExtension(bridge: BuiltinCapabilityExtens
               levels: p.levels as RuntimeProbeInput["levels"],
               kinds: p.kinds as RuntimeProbeInput["kinds"],
             };
-            const result = await runtimeProbeService.execute(input);
+            // The probe reads the Electron window's own timeline; a host session has no
+            // window, so the question travels to the main process instead of answering
+            // "unavailable" from an empty local service.
+            const result = bridge.platformRpc
+              ? await invokePlatformCapability<RuntimeProbeOutput>(bridge, "ui", "runtime_probe", { ...input } as Record<string, unknown>, undefined)
+              : await runtimeProbeService.execute(input);
             return jsonResult(`运行时探针：${input.action}`, result);
           } catch (error) { return errorResult("runtime_probe", error); }
         },

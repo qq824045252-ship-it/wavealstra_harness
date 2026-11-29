@@ -3,8 +3,9 @@
  * 允许 http(s) 站内导航（Penpot SPA 需要）；与产物预览 ArtifactPreviewHost 分离，
  * 避免 mybuddy-artifact 协议宿主拦截外链。
  */
-import { BaseWindow, dialog, session, WebContentsView, type BrowserWindow, type Rectangle } from "electron";
+import { app, BaseWindow, dialog, session, WebContentsView, type BrowserWindow, type Rectangle } from "electron";
 import { BrowserIpc } from "../../shared/agent-ipc";
+import { desktopChromeUserAgent } from "./BrowserUserAgent";
 import { randomUUID } from "node:crypto";
 import type { BrowserOpenOptions, BrowserTabInfo, BrowserTabsState } from "../../shared/browser-tabs";
 import type { CaptureModeState, SelectionDescriptor } from "../../shared/capture-mode";
@@ -715,7 +716,11 @@ export class BrowserHost {
 
   initialize(): void {
     if (this.available) return;
-    this.renewal = new BrowserSessionRenewal(session.fromPartition(BROWSER_PARTITION));
+    const partition = session.fromPartition(BROWSER_PARTITION);
+    // The embedded browser must look like a desktop Chrome: the app name and Electron
+    // markers in the default UA identify the shell and trip site fingerprinting.
+    partition.setUserAgent(desktopChromeUserAgent(partition.getUserAgent(), app.getName()));
+    this.renewal = new BrowserSessionRenewal(partition);
   }
 
   setReclaimManager(manager: WebContentsReclaimManager): void {

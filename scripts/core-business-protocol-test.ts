@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CoreBusinessClient, type CoreDomainEvent } from "../src/main/platform/core-business-client";
 import { connectCoreWorker, shutdownCoreWorker } from "../src/main/platform/core-client";
@@ -829,8 +830,10 @@ async function verifyPiControlsWhenTurnSlotsAreFull(): Promise<void> {
     }
     await submit("locked-control", "pi_control", { controlAction: "findSubmission", resourceKey: "workspace-held-turn-0" });
     assert.match((await state("locked-control"))?.waitReason ?? "", /^conflict:resource:/);
+    // A busy task no longer blocks its own next turn; only the execution slots do. Pi accepts
+    // the extra turn while the first one runs and steers it once it reaches the host.
     await submit("same-session-turn", "pi_turn", {}, "task-held-turn-0");
-    assert.match((await state("same-session-turn"))?.waitReason ?? "", /^conflict:session:/);
+    assert.equal((await state("same-session-turn"))?.waitReason, "slots_exhausted");
 
     const controls = Array.from({ length: 5 }, (_, index) => `held-control-${index}`);
     for (const id of controls) await submit(id, "pi_control", { controlAction: "findSubmission" });
@@ -861,6 +864,48 @@ async function verifyPiControlsWhenTurnSlotsAreFull(): Promise<void> {
   }
 }
 
+async function verifyInterjectionDispatchesWhileTheTaskRuns(): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), "mybuddy-interject-"));
+  const dbPath = join(dir, "app.db");
+  writeFileSync(dbPath, "");
+  let ui: CoreBusinessClient | undefined;
+  const held = new Map<string, () => void>();
+  const bridge = new ExecutionHostBridge(executable!, dbPath, dir, {
+    async start({ execution }) {
+      await new Promise<void>(resolve => held.set(execution.executionId, resolve));
+      return { status: "completed", result: { executionId: execution.executionId } };
+    },
+  });
+  try {
+    ui = await CoreBusinessClient.connect(executable!, dbPath, { dataDirectory: dir, role: "ui", clientId: "interject-ui" });
+    await bridge.connect();
+    const submit = (executionId: string) => ui!.submitExecution({
+      executionId, idempotencyKey: executionId, taskId: "task-interject", kind: "pi_turn", payload: {},
+    });
+    assert.equal((await submit("turn-1")).status, "ok");
+    await waitUntil(() => held.has("turn-1"), "the first turn reaches the host");
+    assert.equal((await submit("turn-2")).status, "ok");
+    // The desktop sends this while the first turn is still running: Pi takes it, steers it and
+    // answers with a receipt, so Core must hand it over instead of holding the task's session.
+    await waitUntil(() => held.has("turn-2"), "a second turn on a busy task reaches the host");
+    const interjected = (await ui.executionStatus("turn-2")).execution;
+    assert.equal(interjected?.status, "running");
+    assert(!(interjected?.waitReason ?? "").startsWith("conflict:session:"), "a task must not block its own next turn");
+    held.get("turn-1")!();
+    held.get("turn-2")!();
+    for (const id of ["turn-1", "turn-2"]) {
+      await waitUntil(async () => (await ui!.executionStatus(id)).execution?.status === "completed", `${id} settles`);
+    }
+    console.log("PASS a second Pi turn reaches the host while the first one is still running");
+  } finally {
+    await bridge.close().catch(() => undefined);
+    for (const release of held.values()) release();
+    await ui?.close().catch(() => undefined);
+    await shutdownCoreWorker(dir, dbPath).catch(() => undefined);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 try {
   await verifyMultiRoleIsolationAndDomainCommands();
   await verifyEventSnapshotCursorAndGapResync();
@@ -868,6 +913,7 @@ try {
   await verifySequencedStreams();
   await verifyDurableExecutionProgress();
   await verifyPiControlsWhenTurnSlotsAreFull();
+  await verifyInterjectionDispatchesWhileTheTaskRuns();
 } finally {
   for (const pid of trackedPids) {
     try { process.kill(pid, "SIGKILL"); } catch { /* exited */ }

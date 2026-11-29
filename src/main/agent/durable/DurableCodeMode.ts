@@ -61,9 +61,17 @@ export function createDurableCodeMode(
           return { ...call, ...presentations.get(`c${call.id}`) };
         }) } };
       }
-      if (!imageDirectory || !result.output?.some(item => item.type === "image")) return result;
+      if (!result.output?.some(item => item.type === "image")) return result;
+      const details = result.details && typeof result.details === "object" && !Array.isArray(result.details) ? result.details as JsonObject : {};
+      if (!imageDirectory) {
+        // Without a directory there is nowhere to point the script at the bytes; keeping the
+        // raw image items made the sandbox receive an opaque object it rendered as `{}`.
+        const saved = typeof details.path === "string" ? details.path : undefined;
+        return { ...result, output: result.output.map(item => item.type === "image"
+          ? { type: "text" as const, text: `[图片 ${item.mimeType}${saved ? ` 已保存到 ${saved}` : " 未落盘"}]` }
+          : item), details: { ...details, ...(saved ? { imagePaths: [saved] } : {}) } };
+      }
       const images = await persistDurableImages(result.output, imageDirectory);
-      const details = result.details && typeof result.details === "object" && !Array.isArray(result.details) ? result.details : {};
       return { ...result, output: images.content, details: { ...details, imagePaths: images.paths } };
     } finally {
       await sandbox.close();

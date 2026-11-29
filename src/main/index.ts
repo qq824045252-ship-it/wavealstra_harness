@@ -230,8 +230,7 @@ import {
   type LegacyArtifactSource,
 } from "./artifact/ArtifactDomainSetup";
 import { artifactPreviewHost } from "./artifact/ArtifactPreviewHost";
-import { runtimeProbeService } from "./capabilities/RuntimeProbeService";
-import { requireBrowserConsoleTarget, toBrowserConsoleEntry } from "./capabilities/BrowserConsoleProjection";
+import { runtimeProbeService, type RuntimeProbeInput } from "./capabilities/RuntimeProbeService";import { requireBrowserConsoleTarget, toBrowserConsoleEntry } from "./capabilities/BrowserConsoleProjection";
 import { BROWSER_CONSOLE_MAX_ENTRIES, type BrowserConsoleEntryDto, type BrowserConsoleSnapshotDto } from "../shared/browser-console";
 import { computerAutomationService } from "./capabilities/ComputerAutomationService";
 import { computerUseOverlayService } from "./capabilities/ComputerUseOverlayService";
@@ -3315,6 +3314,13 @@ app.whenReady().then(async () => {
     void (async () => {
       platformProxy.registerDomainHandler("ui", async (action, payload, signal) => {
         const req = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;
+        // A host session has no window: the runtime timeline lives in this process.
+        if (action === "runtime_probe") {
+          return encodePlatformPayload(await runtimeProbeService.execute({
+            ...req,
+            action: (req.action ?? "read") as RuntimeProbeInput["action"],
+          } as RuntimeProbeInput));
+        }
         // 结果要经 Core 的 JSON frame 回到宿主进程，截图必须先在线上转成 base64。
         return encodePlatformPayload(await uiAutomationService.execute({
           ...req,
@@ -3322,10 +3328,25 @@ app.whenReady().then(async () => {
         }, signal));
       });
       platformProxy.registerDomainHandler("browser", async (action, payload, signal) => {
-        const { taskId, taskRoot, ...req } = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;
+        const { taskId, taskRoot, requestKey, executionId, assistantMessageId, ...req } = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;
+        const resolvedAction = (action || req.action) as import("./capabilities/BrowserAutomationService").BrowserExecAction;
+        // A login handoff pauses the desktop tab and asks the user here, so it cannot run as
+        // an ordinary browser action inside the host session.
+        if (resolvedAction === "handoff") {
+          if (typeof taskId !== "string" || !taskId) throw new Error("人工交接缺少任务身份");
+          return encodePlatformPayload(await agentService.beginPlatformBrowserHandoff({
+            ...req,
+            action: "handoff",
+          } as import("./capabilities/BrowserAutomationService").BrowserExecInput, signal, {
+            taskId,
+            requestKey: typeof requestKey === "string" && requestKey ? requestKey : `${taskId}:handoff`,
+            executionId: typeof executionId === "string" ? executionId : undefined,
+            assistantMessageId: typeof assistantMessageId === "string" ? assistantMessageId : undefined,
+          }));
+        }
         return encodePlatformPayload(await agentService.executePlatformBrowser({
           ...req,
-          action: (action || req.action) as import("./capabilities/BrowserAutomationService").BrowserExecAction,
+          action: resolvedAction,
         }, signal, {
           taskId: typeof taskId === "string" ? taskId : undefined,
           taskRoot: typeof taskRoot === "string" ? taskRoot : undefined,

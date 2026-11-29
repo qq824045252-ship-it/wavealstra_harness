@@ -1052,19 +1052,17 @@ impl ActiveConflictSet {
         Ok(set)
     }
 
-    fn effective_session_key<'a>(task_id: &'a str, kind: &str, payload: &'a Value) -> Option<&'a str> {
-        if let Some(sk) = payload
+    /// Only an explicit `sessionKey` blocks; a task id is not a session lock.
+    ///
+    /// Pi owns the conversation: it accepts a second turn while the first one runs, returns a
+    /// submission receipt immediately and steers or queues the new message itself. Holding
+    /// those turns in Core left the desktop waiting for a receipt that could never arrive.
+    fn effective_session_key<'a>(_task_id: &'a str, _kind: &str, payload: &'a Value) -> Option<&'a str> {
+        payload
             .get("sessionKey")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
-        {
-            return Some(sk);
-        }
-        if kind == "pi_turn" && !task_id.trim().is_empty() {
-            return Some(task_id);
-        }
-        None
     }
 
     fn insert(&mut self, exec_id: &str, task_id: &str, kind: &str, payload: &Value) {
@@ -4229,14 +4227,14 @@ mod tests {
     }
 
     #[test]
-    fn promote_enforces_same_session_and_prioritizes_foreground_with_aging() {
+    fn promote_prioritizes_foreground_with_aging_and_restarts_a_busy_task() {
         let mut db = setup_db();
         let tracker = ExecutorTracker::new();
         tracker.set_presence(true, 1, "pi-1".into());
-        tracker.set_slots_limit(2);
+        tracker.set_slots_limit(3);
         let core_gen = current_core_generation();
 
-        // Active pi_turn on sess-1 blocks queued pi_turn on sess-1.
+        // A running pi_turn no longer holds its task: the second turn dispatches and Pi steers it.
         db.execute(
             "INSERT INTO core_execution_runs (
                 execution_id, idempotency_key, owner_generation, source_role, source_client_id, source_epoch,
@@ -4289,15 +4287,73 @@ mod tests {
         apply_committed_promotion_dispatches(&tracker, &dispatches);
         assert!(tracker.verify_active_execution("exec-fg", 1, 1).is_some());
 
-        assert_eq!(promoted2, 1);
-        assert_eq!(dispatches[0]["coreExecutionDispatch"]["execution"]["executionId"], "exec-fg");
-        let sess_reason: Option<String> = db
+        assert_eq!(promoted2, 2);
+        let started: Vec<&str> = dispatches
+            .iter()
+            .map(|d| d["coreExecutionDispatch"]["execution"]["executionId"].as_str().unwrap())
+            .collect();
+        // Both are foreground turns, so aging decides: the earlier task restarts first.
+        assert_eq!(started, vec!["exec-s1-b", "exec-fg"]);
+        assert!(tracker.verify_active_execution("exec-s1-b", 1, 1).is_some());
+        let background_reason: Option<String> = db
             .query_row(
-                "SELECT wait_reason FROM core_execution_runs WHERE execution_id = 'exec-s1-b'",
+                "SELECT wait_reason FROM core_execution_runs WHERE execution_id = 'exec-bg-fresh'",
                 [],
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(sess_reason.as_deref(), Some("conflict:session:sess-1:active:exec-s1-a"));
+        assert_eq!(background_reason.as_deref(), Some("slots_exhausted"));
+    }
+
+    #[test]
+    fn promote_keeps_an_explicit_session_key_serialized() {
+        let mut db = setup_db();
+        let tracker = ExecutorTracker::new();
+        tracker.set_presence(true, 1, "pi-1".into());
+        tracker.set_slots_limit(4);
+        let core_gen = current_core_generation();
+        db.execute(
+            "INSERT INTO core_execution_runs (
+                execution_id, idempotency_key, owner_generation, source_role, source_client_id, source_epoch,
+                task_id, kind, payload_json, status, revision, executor_client_id, executor_epoch, attempt, created_at_ms, updated_at_ms
+             ) VALUES ('exec-key-a', 'ik-key-a', ?1, 'ui', 'c1', 1, 'task-key-a', 'pi_turn',
+                '{\"sessionKey\":\"sess-shared\"}', 'running', 2, 'pi-1', 1, 1, 20000, 20000)",
+            params![core_gen],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO core_execution_runs (
+                execution_id, idempotency_key, owner_generation, source_role, source_client_id, source_epoch,
+                task_id, kind, payload_json, status, revision, attempt, created_at_ms, updated_at_ms
+             ) VALUES ('exec-key-b', 'ik-key-b', ?1, 'ui', 'c1', 1, 'task-key-b', 'pi_turn',
+                '{\"sessionKey\":\"sess-shared\"}', 'queued', 1, 0, 20001, 20001)",
+            params![core_gen],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO core_execution_runs (
+                execution_id, idempotency_key, owner_generation, source_role, source_client_id, source_epoch,
+                task_id, kind, payload_json, status, revision, attempt, created_at_ms, updated_at_ms
+             ) VALUES ('exec-key-c', 'ik-key-c', ?1, 'ui', 'c1', 1, 'task-key-a', 'pi_turn',
+                '{}', 'queued', 1, 0, 20002, 20002)",
+            params![core_gen],
+        )
+        .unwrap();
+        let tx = db.transaction().unwrap();
+        let mut events = Vec::new();
+        let mut dispatches = Vec::new();
+        promote_compatible_executions(&tx, &core_gen, &tracker, &mut events, &mut dispatches).unwrap();
+        tx.commit().unwrap();
+        apply_committed_promotion_dispatches(&tracker, &dispatches);
+        assert_eq!(dispatches.len(), 1);
+        assert_eq!(dispatches[0]["coreExecutionDispatch"]["execution"]["executionId"], "exec-key-c");
+        let blocked: Option<String> = db
+            .query_row(
+                "SELECT wait_reason FROM core_execution_runs WHERE execution_id = 'exec-key-b'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(blocked.as_deref(), Some("conflict:session:sess-shared:active:exec-key-a"));
     }
 }

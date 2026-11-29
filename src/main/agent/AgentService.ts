@@ -589,7 +589,8 @@ export class AgentService {
   private modelDiscovery: Promise<void> | undefined;
   private readonly executionMode: AgentExecutionMode;
   private coreClientProvider?: () => CoreBusinessClient | undefined;
-  private readonly activeRemoteTasks = new Map<string, string>();
+  /** Execution ids still in flight for a task: one conversation can run several turns. */
+  private readonly activeRemoteTasks = new Map<string, Set<string>>();
   /** Tasks whose last snapshot we forwarded still claimed a running turn. */
   private readonly durableSettlePending = new Set<string>();
   private readonly remoteExecutionListeners = new Map<string, Set<(ev: CoreDomainEvent) => void>>();
@@ -2213,6 +2214,35 @@ export class AgentService {
     return await this.browserAutomation.execute(input, signal, context?.taskId ? { taskId: context.taskId, taskRoot: context.taskRoot } : undefined);
   }
 
+  /**
+   * A login handoff started from the host session. The desktop owns the tab, so the pause,
+   * the confirmation card and the post-login check all run here; the asking side is this
+   * process's interaction service, which writes the question through the Core projection.
+   */
+  async beginPlatformBrowserHandoff(
+    input: import("../capabilities/BrowserAutomationService").BrowserExecInput,
+    signal: AbortSignal | undefined,
+    context: { taskId: string; requestKey: string; executionId?: string; assistantMessageId?: string },
+  ) {
+    const executionId = context.executionId ?? `platform-handoff:${context.taskId}:${context.requestKey}`;
+    // The projection is cold in a fresh process: fill it before asking whether a question is
+    // already pending for this task.
+    await this.conversationInteractionRepo.hydrate(context.taskId).catch(() => undefined);
+    const ask = async (
+      request: Parameters<NonNullable<import("../capabilities/builtin-capability-extension").BuiltinCapabilityExtensionBridge["browserHandoff"]>>[0],
+      key: string,
+      askedSignal?: AbortSignal,
+    ) => {
+      if (askedSignal?.aborted) throw new Error("人工交接已结束");
+      return await this.conversationInteractions.request({
+        taskId: context.taskId,
+        executionId,
+        assistantMessageId: context.assistantMessageId ?? "",
+      }, request);
+    };
+    return await this.browserAutomation.beginHandoff(input, signal, { taskId: context.taskId, requestKey: context.requestKey, ask });
+  }
+
   handleCoreExecutionEvent(ev: CoreDomainEvent): void {
     if (ev.domain === "work" && ev.kind === "work.conversationGoalChanged") {
       const taskId = ev.payload.taskId;
@@ -2249,7 +2279,7 @@ export class AgentService {
         ? ((payload.progress as { patch?: { taskId?: string } }).patch?.taskId)
         : undefined);
     if (ev.kind === "execution.running" && taskId) {
-      this.activeRemoteTasks.set(taskId, executionId);
+      this.trackRemoteExecution(taskId, executionId);
     } else if (ev.kind === "execution.completed" || ev.kind === "execution.failed" || ev.kind === "execution.cancelled" || ev.kind === "execution.paused" || ev.kind === "execution.unknown") {
       // Settlement events carry no taskId, so recover it from the prompt receipt (only real
       // submissions have one) and from the running-execution map.
@@ -2257,9 +2287,9 @@ export class AgentService {
       const receiptTaskId = (payload.result as { receipt?: { taskId?: unknown } } | undefined)?.receipt?.taskId;
       if (typeof receiptTaskId === "string" && this.durableSettlePending.has(receiptTaskId)) settledTasks.add(receiptTaskId);
       if (taskId && this.durableSettlePending.has(taskId)) settledTasks.add(taskId);
-      for (const [tid, eid] of this.activeRemoteTasks) {
-        if (eid !== executionId) continue;
-        this.activeRemoteTasks.delete(tid);
+      for (const tid of [...this.activeRemoteTasks.keys()]) {
+        if (!this.remoteExecutionIds(tid).includes(executionId)) continue;
+        this.untrackRemoteExecution(tid, executionId);
         if (this.durableSettlePending.has(tid)) settledTasks.add(tid);
       }
       // The host stops forwarding progress once its reporter is untracked, so the frame that
@@ -2275,11 +2305,9 @@ export class AgentService {
       };
       if (progress.kind === "ui_patch" && progress.patch) {
         if (progress.patch.type === "assistant_start" && "taskId" in progress.patch) {
-          this.activeRemoteTasks.set(progress.patch.taskId, executionId);
+          this.trackRemoteExecution(progress.patch.taskId, executionId);
         } else if (progress.patch.type === "assistant_end" && "taskId" in progress.patch) {
-          if (this.activeRemoteTasks.get(progress.patch.taskId) === executionId) {
-            this.activeRemoteTasks.delete(progress.patch.taskId);
-          }
+          this.untrackRemoteExecution(progress.patch.taskId, executionId);
         }
         // Remember which tasks the renderer last saw as busy: only those need a settle frame.
         if (progress.patch.type === "durable_snapshot") {
@@ -6913,9 +6941,26 @@ export class AgentService {
    * 对话分支运行态检查（§6.2-3）：streaming / 排队 assistant 回合 /
    * 挂起的工具审批 / 挂起的外部写授权任一存在即视为忙。
    */
+  private trackRemoteExecution(taskId: string, executionId: string): void {
+    const running = this.activeRemoteTasks.get(taskId);
+    if (running) running.add(executionId);
+    else this.activeRemoteTasks.set(taskId, new Set([executionId]));
+  }
+
+  private untrackRemoteExecution(taskId: string, executionId: string): void {
+    const running = this.activeRemoteTasks.get(taskId);
+    if (!running) return;
+    running.delete(executionId);
+    if (running.size === 0) this.activeRemoteTasks.delete(taskId);
+  }
+
+  private remoteExecutionIds(taskId: string): string[] {
+    return [...(this.activeRemoteTasks.get(taskId) ?? [])];
+  }
+
   isTaskBusy(taskId: string): boolean {
     if (this.durableBots?.owns(taskId)) return this.durableBots.busy(taskId);
-    if (this.executionMode === "isolated-client" && this.activeRemoteTasks.has(taskId)) return true;
+    if (this.executionMode === "isolated-client" && this.remoteExecutionIds(taskId).length > 0) return true;
     if (this.manualCompactions.has(taskId) || this.promptExecution.isBusy(taskId)) return true;
     const entry = this.registry.get(taskId);
     if (!entry) return false;
@@ -7153,7 +7198,7 @@ export class AgentService {
       const opId = req.userMessageId?.trim() || randomUUID();
       const executionId = `pi:${req.taskId}:${opId}`;
       const waitForSettled = options?.durableAdmissionOnly === false;
-      this.activeRemoteTasks.set(req.taskId, executionId);
+      this.trackRemoteExecution(req.taskId, executionId);
       try {
         return await this.submitCorePiExecution<AgentPromptResult>({
           executionId,
@@ -7166,9 +7211,7 @@ export class AgentService {
           ),
         });
       } catch (err) {
-        if (this.activeRemoteTasks.get(req.taskId) === executionId) {
-          this.activeRemoteTasks.delete(req.taskId);
-        }
+        this.untrackRemoteExecution(req.taskId, executionId);
         throw err;
       }
     }
@@ -7561,10 +7604,12 @@ export class AgentService {
    */
   async abort(taskId: string): Promise<import("../../shared/agent-ipc").AgentAbortResult> {
     if (this.executionMode === "isolated-client") {
-      const executionId = this.activeRemoteTasks.get(taskId);
       const client = this.coreClientProvider?.();
-      if (executionId && client && !client.isClosed) {
-        await client.cancelExecution(executionId).catch(() => undefined);
+      if (client && !client.isClosed) {
+        // Every turn still running on this task is abandoned, not just the last one started.
+        for (const executionId of this.remoteExecutionIds(taskId)) {
+          await client.cancelExecution(executionId).catch(() => undefined);
+        }
       }
       return await this.submitCorePiExecution<import("../../shared/agent-ipc").AgentAbortResult>({
         executionId: `pi-ctrl-abort:${taskId}:${randomUUID()}`,

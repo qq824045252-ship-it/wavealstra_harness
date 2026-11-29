@@ -18,6 +18,7 @@ import {
 } from "../src/main/capabilities/BuiltinCapabilityRuntime";
 import { createBuiltinCapabilityExtension } from "../src/main/capabilities/builtin-capability-extension";
 import type { PlatformRpcClient } from "../src/main/host/PlatformRpcClient";
+import { desktopChromeUserAgent } from "../src/main/browser/BrowserUserAgent";
 import { decodePlatformPayload, encodePlatformPayload } from "../src/main/host/PlatformCapabilityPayload";
 import { createVisionModelCapabilityProvider } from "../src/main/capabilities/VisionModelCapabilityProvider";
 import { BuiltinCapabilityStore } from "../src/main/capabilities/BuiltinCapabilityStore";
@@ -442,12 +443,34 @@ async function main(): Promise<void> {
     assert.equal(browserPayload.taskId, "task-platform-host",
       "browser actions must carry the hosting task: Electron Main has no durable invocation of its own");
     assert.equal(browserPayload.taskRoot, root, "the hosting task root travels with the browser action");
+    await runTool("browser_exec", { action: "handoff", tabId: "tab-1", reason: "login" });
+    assert.equal(platformCalls.at(-1)?.domain, "browser", "a login handoff travels over the browser platform domain");
+    assert.equal(platformCalls.at(-1)?.action, "handoff", "the handoff stays a handoff inside Electron Main");
+    const handoffPayload = platformCalls.at(-1)!.payload as { tabId?: string; requestKey?: string; assistantMessageId?: string };
+    assert.equal(handoffPayload.tabId, "tab-1", "handoff carries the tab Electron Main must pause");
+    assert.equal(typeof handoffPayload.requestKey, "string",
+      "handoff carries a stable key so a replayed call reuses one confirmation card");
+    if (hostTools.has("runtime_probe")) {
+      await runTool("runtime_probe", { action: "read" });
+      assert.equal(platformCalls.at(-1)?.domain, "ui", "the runtime probe reads the Electron window through the ui domain");
+      assert.equal(platformCalls.at(-1)?.action, "runtime_probe", "the probe keeps its action name inside the ui domain");
+    }
     platformOutcome = { status: "waiting_platform", capability: "desktop", code: "PLATFORM_OFFLINE", reason: "Electron Main offline" };
     const offline = await runTool("computer_exec", { action: "list_windows" });
     assert.equal(offline.isError, true, "an offline platform must fail the tool call instead of pretending it ran");
     const offlineText = JSON.stringify(offline);
     assert(offlineText.includes("未执行") && offlineText.includes("桌面窗口"),
       "offline platform failure must say nothing ran and the desktop window is required");
+
+    // The embedded browser must not advertise the shell that hosts it.
+    const electronUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) wavealstra_harness/0.1.110 Chrome/140.0.0.0 Electron/44.5.1 Safari/537.36";
+    const cleaned = desktopChromeUserAgent(electronUa, "wavealstra_harness");
+    assert.equal(cleaned, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "the embedded browser reports a plain desktop Chrome user agent");
+    assert(!cleaned.includes("Electron") && !cleaned.includes("wavealstra_harness"),
+      "neither the Electron marker nor the app name survives in the user agent");
+    assert(desktopChromeUserAgent("MyBuddy/1.0", "MyBuddy").startsWith("Chrome/"),
+      "a user agent without a Chrome token still ends up usable");
 
     await checkHttpRecognition(root);
     console.log("builtin capabilities: ok");
