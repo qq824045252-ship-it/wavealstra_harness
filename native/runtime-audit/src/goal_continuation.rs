@@ -246,8 +246,7 @@ fn active_claim(db: &mut Connection, query: &ActiveQuery) -> Result<Value> {
     let now = i64::try_from(crate::request_control::now_ms())?;
     let core_generation = crate::business_protocol::current_core_generation();
     let host_live: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM core_pi_hosts h WHERE h.host_generation=?1
-        AND h.core_generation=?2 AND h.status='running' AND h.stopped_at_ms IS NULL
-        AND NOT EXISTS(SELECT 1 FROM core_pi_host_fences f WHERE f.host_generation=h.host_generation))",
+        AND h.core_generation=?2 AND h.status='running' AND h.stopped_at_ms IS NULL)",
         params![query.host_generation, core_generation], |row| row.get(0))?;
     if !host_live {
         return Ok(reject("host_fenced"));
@@ -353,8 +352,7 @@ fn current_host(tx: &Transaction<'_>, client: &ClientContext, host: &str) -> Res
         return Ok(false);
     }
     tx.query_row("SELECT EXISTS(SELECT 1 FROM core_pi_hosts p WHERE p.host_generation=?1
-        AND p.core_generation=?2 AND p.status='running' AND p.stopped_at_ms IS NULL
-        AND NOT EXISTS(SELECT 1 FROM core_pi_host_fences f WHERE f.host_generation=p.host_generation))",
+        AND p.core_generation=?2 AND p.status='running' AND p.stopped_at_ms IS NULL)",
         params![host, client.generation], |row| row.get(0)).map_err(Into::into)
 }
 
@@ -785,8 +783,7 @@ pub(crate) fn placement_current(
         return Ok(false);
     }
     let active_host: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM core_pi_hosts h WHERE h.host_generation=?1
-            AND h.status='running' AND h.stopped_at_ms IS NULL
-            AND NOT EXISTS(SELECT 1 FROM core_pi_host_fences f WHERE f.host_generation=h.host_generation))",
+            AND h.status='running' AND h.stopped_at_ms IS NULL)",
         [host], |value| value.get(0))?;
     if !active_host
         || !crate::pi_storage::is_goal_input_conversation(tx, store, conversation)?

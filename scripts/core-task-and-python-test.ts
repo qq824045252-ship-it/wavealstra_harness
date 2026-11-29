@@ -1743,14 +1743,14 @@ try {
     assert.deepEqual(await background.batch4aWrite({ ...workerDraft, operationId: nextWorkerOperation, supersedes: true }), { inserted: true });
     assert.equal(await active(), null);
     assert.deepEqual(await ui.readDotsWorkerAuthority(authorityTask.id, nextWorkerOperation, null, workerGeneration), allowed);
-    assert.equal((await workerHost.piHost<{ fenced?: boolean }>({ action: "fenceGeneration", hostGeneration: workerGeneration,
-      reason: "test_dots_worker_authority" }))?.fenced, true);
+    assert.equal((await workerHost.piHost<{ rejected?: boolean }>({ action: "retireGeneration", hostGeneration: workerGeneration,
+      reason: "test_dots_worker_authority" }))?.rejected, true);
     assert.equal(await ui.readDotsWorkerAuthority(authorityTask.id, nextWorkerOperation, null, workerGeneration), null);
   } finally {
-    await workerHost.piHost({ action: "fenceGeneration", hostGeneration: workerGeneration, reason: "test_cleanup" }).catch(() => undefined);
+    await workerHost.piHost({ action: "retireGeneration", hostGeneration: workerGeneration, reason: "test_cleanup" }).catch(() => undefined);
     await workerHost.close();
   }
-  console.log("PASS Core Dots allows only the latest delegation in scope and revokes worker tools on hold, workspace move, or host fence");
+  console.log("PASS Core Dots allows only the latest delegation in scope and revokes worker tools on hold, workspace move, or host retirement");
 
   await ui.close();
   application.close();

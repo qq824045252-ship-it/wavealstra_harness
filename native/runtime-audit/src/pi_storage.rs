@@ -606,9 +606,6 @@ fn check_host_generation_not_fenced(db: &Connection, host_generation: Option<&st
     let Some(host_gen) = host_generation else {
         return Ok(None);
     };
-    if crate::pi_host_supervisor::is_generation_fenced(db, host_gen) {
-        return Ok(Some(format!("Host generation {host_gen} is fenced")));
-    }
     Ok(None)
 }
 

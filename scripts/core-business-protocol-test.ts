@@ -458,25 +458,16 @@ async function verifyExecutionBridgeAndWatchdogRecovery(): Promise<void> {
     return Boolean(next?.pid && next.pid !== ep2.pid && next.generation !== ep2.generation);
   }, "unattended supervisor crash recovery");
 
-  // Push crash streak past MYBUDDY_CORE_MAX_RESTARTS=3 -> circuit_open.
+  // A crash streak must not stop the watchdog: it keeps relaunching with backoff.
   const ep3 = readJson<{ pid: number; workerPid: number }>(endpointFile)!;
   process.kill(ep3.workerPid, "SIGKILL");
-  await waitUntil(() => readJson<{ circuitOpen?: boolean; state?: string }>(statusFile)?.circuitOpen === true, "circuit breaker open");
-  const openedStatus = readJson<{ circuitOpen: boolean; state: string; workerRestartCount: number }>(statusFile)!;
-  assert.equal(openedStatus.state, "circuit_open");
-  assert(openedStatus.workerRestartCount >= 2);
-
-  // Watchdog refuses to spin while circuit_open unless `--recover` is supplied.
-  const refusedCode = await new Promise<number | null>(resolve => {
-    const child = spawn(wd.executable, ["--watchdog", wdDir, wdDb], { windowsHide: true, env: { ...process.env, ...wdEnv } });
-    child.once("exit", code => resolve(code));
-  });
-  assert.notEqual(refusedCode, 0);
-
-  // Explicit recovery clears breaker and restores Core cleanly.
-  const recoveredWd = await launchCoreWatchdog(executable!, wdDir, wdDb, { recover: true, env: wdEnv });
-  if (recoveredWd.pid) trackedPids.add(recoveredWd.pid);
-  await waitUntil(() => Boolean(readJson<{ workerPid?: number }>(endpointFile)?.workerPid), "explicit --recover restart");
+  await waitUntil(() => {
+    const next = readJson<{ workerPid?: number }>(endpointFile);
+    return Boolean(next?.workerPid && next.workerPid !== ep3.workerPid);
+  }, "watchdog keeps relaunching after repeated crashes");
+  const restartedStatus = readJson<Record<string, unknown> & { workerRestartCount: number }>(statusFile)!;
+  assert.equal("circuitOpen" in restartedStatus, false, "the watchdog has no circuit breaker any more");
+  assert(restartedStatus.workerRestartCount >= 1);
 
   // Explicit stop (`停止助理`): sets `stopped_explicitly`, shuts down Core, and prevents watchdog re-spawn.
   const ctrl = await within(CoreBusinessClient.connect(executable!, wdDb, { dataDirectory: wdDir, role: "background-service", clientId: "stop-ctrl" }), "connect stop-ctrl");
@@ -514,7 +505,7 @@ async function verifyExecutionBridgeAndWatchdogRecovery(): Promise<void> {
   assert.equal(linuxSpec.kind, "linux-systemd-xdg");
   assert.match(linuxSpec.commandLine, /--watchdog/);
 
-  console.log("PASS RC-08 offline wait, execution bridge, unknown/reconcile, unattended watchdog/circuit-breaker, and explicit stop fence");
+  console.log("PASS RC-08 offline wait, execution bridge, unattended watchdog that never gives up, and explicit stop fence");
 }
 
 async function verifyDurableExecutionProgress(): Promise<void> {
@@ -685,7 +676,7 @@ async function verifyDurableExecutionProgress(): Promise<void> {
     await waitUntil(async () => (await status("rejected"))?.status === "failed", "Core rejection settled");
     const rejected = await status("rejected");
     assert.equal(rejected?.status, "failed");
-    assert.match(String(rejected?.errorMessage), /STALE_EXECUTOR_OWNER/);
+    assert.match(String(rejected?.errorMessage), /EXECUTOR_NOT_ACTIVE/);
 
     await submit("lost-reply");
     await waitUntil(async () => (await status("lost-reply"))?.status === "completed", "committed progress reply is replayed");

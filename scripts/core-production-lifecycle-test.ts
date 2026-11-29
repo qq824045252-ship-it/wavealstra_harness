@@ -610,7 +610,7 @@ async function main(): Promise<void> {
     }, { durableAdmissionOnly: true });
     await until(() => llm.isSlowSeen(), "LLM fixture saw slow fault turn");
 
-    // Hard-kill Pi Host without manual fenceGeneration or manual launch: Core supervise_tick must auto-fence & respawn.
+    // Hard-kill Pi Host without manual retireGeneration or manual launch: Core supervise_tick must retire & respawn.
     try { process.kill(piPid1, "SIGKILL"); } catch { /* */ }
     await until(() => !isProcessAlive(piPid1), "Fault-killed Pi Host exited");
 

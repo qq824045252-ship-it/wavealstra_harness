@@ -3538,12 +3538,6 @@ CREATE TABLE IF NOT EXISTS core_maintenance_cycles (
   updated_at_ms INTEGER NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS core_pi_host_fences (
-  host_generation TEXT PRIMARY KEY,
-  reason TEXT,
-  fenced_at_ms INTEGER NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS core_pi_host_launch_specs (
   storage_root TEXT PRIMARY KEY,
   executable TEXT NOT NULL,

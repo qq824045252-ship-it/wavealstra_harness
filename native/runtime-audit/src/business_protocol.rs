@@ -79,7 +79,7 @@ impl StreamOrder {
     fn accept(&mut self, seq: Option<u64>, progress: Value,
         mut emit: impl FnMut(Option<u64>, Value) -> crate::Result<()>,
     ) -> crate::Result<Option<&'static str>> {
-        if self.closed { return Ok(Some("STALE_EXECUTOR_OWNER")); }
+        if self.closed { return Ok(None); }
         let Some(seq) = seq else {
             if self.delivered != 0 || !self.pending.is_empty() { return Ok(Some("STREAM_SEQUENCE_MODE_CONFLICT")); }
             emit(None, progress)?;
@@ -897,18 +897,18 @@ pub fn execute_ephemeral_progress(
     stream_seq: Option<u64>,
 ) -> crate::Result<Value> {
     let core_gen = current_core_generation();
-    if let Some(rejection) = verify_executor_identity(client, &core_gen, owner_generation) {
+    if let Some(rejection) = verify_executor_identity(client) {
         return Ok(rejection.data);
     }
     let Some(active) = tracker.verify_active_execution(execution_id, attempt, client.epoch) else {
-        return Ok(json!({ "status": "rejected", "code": "STALE_EXECUTOR_OWNER" }));
+        return Ok(json!({ "status": "rejected", "code": "EXECUTOR_NOT_ACTIVE" }));
     };
     let mut stream = active.stream.lock().map_err(|_| "execution stream lock poisoned")?;
     // Revocation or reassignment may have occurred while this sender waited on its stream.
     if !tracker.verify_active_execution(execution_id, attempt, client.epoch)
         .is_some_and(|current| Arc::ptr_eq(&current, &active))
     {
-        return Ok(json!({ "status": "rejected", "code": "STALE_EXECUTOR_OWNER" }));
+        return Ok(json!({ "status": "rejected", "code": "EXECUTOR_NOT_ACTIVE" }));
     }
     let rejected = stream.accept(stream_seq, progress, |seq_no, progress| {
         let seq = EVENT_ID_SEQ.fetch_add(1, Ordering::AcqRel);
@@ -1188,10 +1188,10 @@ pub fn execute_execution(
             owner_generation,
             host_generation,
         } => {
-            if let Some(rejection) = verify_executor_identity(client, &core_gen, owner_generation.as_deref()) {
+            if let Some(rejection) = verify_executor_identity(client) {
+            if let Some(rejection) = verify_host_running(db, owner_generation.as_deref().or(host_generation.as_deref()))? {
                 return Ok(rejection);
             }
-            if let Some(rejection) = verify_host_generation(db, host_generation.as_deref()) {
                 return Ok(rejection);
             }
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -1203,11 +1203,11 @@ pub fn execute_execution(
                     shutdown_after_reply: false,
                 });
             };
-            if row.executor_epoch != Some(client.epoch as i64) || row.attempt != attempt {
+            if row.attempt != attempt {
                 return Ok(WriteSideEffects {
                     data: json!({
                         "status": "rejected",
-                        "code": "STALE_EXECUTOR_OWNER",
+                        "code": "EXECUTOR_NOT_ACTIVE",
                         "expectedEpoch": row.executor_epoch,
                         "actualEpoch": client.epoch,
                         "expectedAttempt": row.attempt,
@@ -1277,9 +1277,6 @@ pub fn execute_execution(
             if !ephemeral && stream_seq.is_some() {
                 return Ok(execution_reply(json!({ "status": "rejected", "code": "INVALID_STREAM_SEQUENCE" })));
             }
-            if let Some(rejection) = verify_host_generation(db, host_generation.as_deref()) {
-                return Ok(rejection);
-            }
             if ephemeral {
                 let data = execute_ephemeral_progress(
                     tracker,
@@ -1297,7 +1294,10 @@ pub fn execute_execution(
                     shutdown_after_reply: false,
                 });
             }
-            if let Some(rejection) = verify_executor_identity(client, &core_gen, owner_generation.as_deref()) {
+            if let Some(rejection) = verify_executor_identity(client) {
+            if let Some(rejection) = verify_host_running(db, owner_generation.as_deref())? {
+                return Ok(rejection);
+            }
                 return Ok(rejection);
             }
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -1309,9 +1309,9 @@ pub fn execute_execution(
                     shutdown_after_reply: false,
                 });
             };
-            if row.executor_epoch != Some(client.epoch as i64) || row.attempt != attempt {
+            if row.attempt != attempt {
                 return Ok(WriteSideEffects {
-                    data: json!({ "status": "rejected", "code": "STALE_EXECUTOR_OWNER" }),
+                    data: json!({ "status": "rejected", "code": "EXECUTOR_NOT_ACTIVE" }),
                     events: vec![],
                     dispatches: vec![],
                     shutdown_after_reply: false,
@@ -1357,10 +1357,10 @@ pub fn execute_execution(
             host_generation,
             last_stream_seq,
         } => {
-            if let Some(rejection) = verify_executor_identity(client, &core_gen, owner_generation.as_deref()) {
+            if let Some(rejection) = verify_executor_identity(client) {
+            if let Some(rejection) = verify_host_running(db, owner_generation.as_deref().or(host_generation.as_deref()))? {
                 return Ok(rejection);
             }
-            if let Some(rejection) = verify_host_generation(db, host_generation.as_deref()) {
                 return Ok(rejection);
             }
             if !matches!(status.as_str(), "completed" | "failed" | "cancelled" | "paused" | "unknown") {
@@ -1380,9 +1380,9 @@ pub fn execute_execution(
                     shutdown_after_reply: false,
                 });
             };
-            if row.executor_epoch != Some(client.epoch as i64) || row.attempt != attempt {
+            if row.attempt != attempt {
                 return Ok(WriteSideEffects {
-                    data: json!({ "status": "rejected", "code": "STALE_EXECUTOR_OWNER" }),
+                    data: json!({ "status": "rejected", "code": "EXECUTOR_NOT_ACTIVE" }),
                     events: vec![],
                     dispatches: vec![],
                     shutdown_after_reply: false,
@@ -1533,7 +1533,7 @@ pub fn execute_execution(
                 && att != row.attempt
             {
                 return Ok(WriteSideEffects {
-                    data: json!({ "status": "rejected", "code": "STALE_ATTEMPT", "actualAttempt": row.attempt }),
+                    data: json!({ "status": "rejected", "code": "ATTEMPT_SUPERSEDED", "actualAttempt": row.attempt }),
                     events: vec![],
                     dispatches: vec![],
                     shutdown_after_reply: false,
@@ -1576,44 +1576,38 @@ pub fn execute_execution(
     }
 }
 
-fn verify_executor_identity(
-    client: &ClientContext,
-    core_gen: &str,
-    owner_generation: Option<&str>,
-) -> Option<WriteSideEffects> {
+fn verify_host_running(
+    db: &Connection,
+    host_generation: Option<&str>,
+) -> crate::Result<Option<WriteSideEffects>> {
+    let Some(host_generation) = host_generation else {
+        return Ok(None);
+    };
+    let running: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM core_pi_hosts WHERE host_generation = ?1
+            AND status IN ('starting','bootstrapping','running') AND stopped_at_ms IS NULL)",
+        [host_generation],
+        |row| row.get(0),
+    )?;
+    if running {
+        return Ok(None);
+    }
+    Ok(Some(WriteSideEffects {
+        data: json!({
+            "status": "rejected",
+            "code": "HOST_GENERATION_NOT_RUNNING",
+            "hostGeneration": host_generation,
+        }),
+        events: vec![],
+        dispatches: vec![],
+        shutdown_after_reply: false,
+    }))
+}
+
+fn verify_executor_identity(client: &ClientContext) -> Option<WriteSideEffects> {
     if client.role != "execution-host" {
         return Some(WriteSideEffects {
             data: json!({ "status": "rejected", "code": "FORBIDDEN_ROLE", "role": client.role }),
-            events: vec![],
-            dispatches: vec![],
-            shutdown_after_reply: false,
-        });
-    }
-    if client.generation != core_gen
-        || owner_generation.is_some_and(|supplied| supplied != core_gen)
-    {
-        return Some(WriteSideEffects {
-            data: json!({ "status": "rejected", "code": "STALE_GENERATION", "coreGeneration": core_gen }),
-            events: vec![],
-            dispatches: vec![],
-            shutdown_after_reply: false,
-        });
-    }
-    None
-}
-
-fn verify_host_generation(
-    db: &Connection,
-    host_generation: Option<&str>,
-) -> Option<WriteSideEffects> {
-    let hg = host_generation?;
-    if crate::pi_host_supervisor::is_generation_fenced(db, hg) {
-        return Some(WriteSideEffects {
-            data: json!({
-                "status": "rejected",
-                "code": "STALE_HOST_GENERATION",
-                "hostGeneration": hg,
-            }),
             events: vec![],
             dispatches: vec![],
             shutdown_after_reply: false,
@@ -2404,7 +2398,7 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(wrong_attempt["code"], "STALE_EXECUTOR_OWNER");
+        assert_eq!(wrong_attempt["code"], "EXECUTOR_NOT_ACTIVE");
 
         let wrong_epoch = execute_ephemeral_progress(
             &tracker,
@@ -2421,7 +2415,7 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(wrong_epoch["code"], "STALE_EXECUTOR_OWNER");
+        assert_eq!(wrong_epoch["code"], "EXECUTOR_NOT_ACTIVE");
 
         let second = execute_ephemeral_progress(&tracker, &exec, "exec-eph-1", 1, json!("third"), None, Some(3)).unwrap();
         assert_eq!(second["status"], "ok");
@@ -2445,6 +2439,6 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(after_settled["code"], "STALE_EXECUTOR_OWNER");
+        assert_eq!(after_settled["code"], "EXECUTOR_NOT_ACTIVE");
     }
 }

@@ -519,7 +519,7 @@ export class PiNodeHost {
     // Phase 1: enter bootstrapping readiness (blocks new dispatches while recovering) & start heartbeat.
     const bootstrapReply = await this.db.runtimeAuditReader?.piHost<{
       accepted?: boolean;
-      fenced?: boolean;
+      rejected?: boolean;
       reason?: string;
     }>({
       action: "bootstrap",
@@ -531,7 +531,7 @@ export class PiNodeHost {
       piVersion: actual,
       expectedPiVersion: expected,
     });
-    if ((this.db.coreIdentity || bootstrapReply) && (!bootstrapReply?.accepted || bootstrapReply.fenced)) {
+    if ((this.db.coreIdentity || bootstrapReply) && (!bootstrapReply?.accepted || bootstrapReply.rejected)) {
       throw new Error(`PiNodeHost bootstrap rejected: ${bootstrapReply?.reason ?? "missing or fenced receipt"}`);
     }
 
@@ -540,13 +540,13 @@ export class PiNodeHost {
       const bridgeClient = this.bridge?.connection;
       const client = bridgeClient && !bridgeClient.isClosed ? bridgeClient : this.db?.runtimeAuditReader;
       if (this.closed || !client) return;
-      void client.piHost<{ accepted?: boolean; fenced?: boolean }>({
+      void client.piHost<{ accepted?: boolean; rejected?: boolean }>({
         action: "heartbeat",
         hostId: this.hostId,
         pid: process.pid,
         hostGeneration: this.hostGeneration,
       }).then(reply => {
-        if (reply && (!reply.accepted || reply.fenced)) {
+        if (reply && (!reply.accepted || reply.rejected)) {
           console.warn("[PiNodeHost] Generation fenced or lost ownership; shutting down host", this.hostGeneration);
           void this.close().catch(() => undefined);
         }
@@ -698,13 +698,13 @@ export class PiNodeHost {
 
     const registerWithCore = async (
       client: CoreBusinessClient,
-      closeOnFence: boolean,
+      closeOnReject: boolean,
       recovered: string[],
     ): Promise<boolean> => {
       platformRpc.attach(client);
       const registration = await client.piHost<{
         accepted?: boolean;
-        fenced?: boolean;
+        rejected?: boolean;
         reason?: string;
       }>({
         action: "register",
@@ -719,13 +719,13 @@ export class PiNodeHost {
         recoveredTaskIds: recovered,
         requireManifest: true,
       });
-      if (!registration?.accepted || registration.fenced) {
-        if (closeOnFence) {
-          console.warn("[PiNodeHost] Registration rejected or fenced after reconnect:", registration?.reason ?? "fenced");
+      if (!registration?.accepted || registration.rejected) {
+        if (closeOnReject) {
+          console.warn("[PiNodeHost] Registration rejected after reconnect:", registration?.reason ?? "rejected");
           await this.close().catch(() => undefined);
           return false;
         }
-        throw new Error(`PiNodeHost registration rejected: ${registration?.reason ?? "fenced"}`);
+        throw new Error(`PiNodeHost registration rejected: ${registration?.reason ?? "rejected"}`);
       }
       return true;
     };

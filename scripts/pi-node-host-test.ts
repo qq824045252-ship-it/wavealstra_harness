@@ -608,7 +608,7 @@ async function main() {
     await until(() => !alive(piHostPid), "Killed Pi Node Host PID exits");
 
     await uiClient.piHost({
-      action: "fenceGeneration",
+      action: "retireGeneration",
       hostGeneration: piHostGen,
       reason: "simulated_crash_takeover",
     });
@@ -627,7 +627,7 @@ async function main() {
       status: "failed",
       hostGeneration: piHostGen,
     });
-    assert.equal(staleAck.code, "STALE_HOST_GENERATION", "RC-21: Core rejects late commits from fenced Pi host generation");
+    assert.equal(staleAck.code, "HOST_GENERATION_NOT_RUNNING", "RC-21: Core rejects late commits from a Pi host generation that is no longer running");
     await spoofExecClient.close();
 
     // Restart replacement Pi Node Host on the same Durable store.

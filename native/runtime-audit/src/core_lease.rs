@@ -52,11 +52,9 @@ pub struct CoreStatus {
     pub pid: u32,
     pub worker_pid: u32,
     pub generation: String,
-    pub state: String, // "starting" | "running" | "restarting" | "stopped" | "circuit_open"
+    pub state: String, // "starting" | "running" | "restarting" | "stopped"
     pub worker_restart_count: u32,
     pub consecutive_failures: u32,
-    pub circuit_open: bool,
-    pub circuit_reason: Option<String>,
     pub last_worker_exit: Option<String>,
     pub updated_at: u64,
 }

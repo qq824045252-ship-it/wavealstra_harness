@@ -2,7 +2,7 @@
 //!
 //! Launches, registers, heartbeats, fences, and stops the isolated `pi-node-host` OS process
 //! under Rust Core so Electron Main can exit or crash without interrupting active non-desktop
-//! Pi execution, while fenced/stale Pi Host generations are rejected at Core commit boundaries.
+//! Pi execution, while stale Pi Host generations are rejected at Core commit boundaries.
 
 use crate::business_protocol::{
     ClientContext, EmittedEvent, ExecutorTracker, WriteSideEffects, append_event,
@@ -121,7 +121,7 @@ pub enum Command {
         host_id: Option<String>,
         reason: Option<String>,
     },
-    FenceGeneration {
+    RetireGeneration {
         host_generation: String,
         reason: Option<String>,
     },
@@ -135,20 +135,6 @@ impl Command {
 
 pub fn ensure_pi_host_tables(_db: &Connection) -> crate::Result<()> {
     Ok(())
-}
-
-pub fn is_generation_fenced(db: &Connection, host_generation: &str) -> bool {
-    let Ok(exists): Result<Option<i64>, _> = db
-        .query_row(
-            "SELECT 1 FROM core_pi_host_fences WHERE host_generation = ?1",
-            [host_generation],
-            |row| row.get(0),
-        )
-        .optional()
-    else {
-        return false;
-    };
-    exists.is_some()
 }
 
 pub fn is_pid_alive(pid: i64) -> bool {
@@ -361,15 +347,9 @@ pub fn execute_read(db: &Connection, command: Command) -> crate::Result<Value> {
                         && h.alive
                 })
                 .cloned();
-            let fenced_count: i64 = db.query_row(
-                "SELECT COUNT(*) FROM core_pi_host_fences",
-                [],
-                |row| row.get(0),
-            )?;
             Ok(json!({
                 "activeHost": active,
                 "hosts": hosts,
-                "fencedCount": fenced_count,
             }))
         }
         Command::VerifyLease {
@@ -378,9 +358,6 @@ pub fn execute_read(db: &Connection, command: Command) -> crate::Result<Value> {
         } => {
             if !hosts_table_exists {
                 return Ok(json!({ "valid": false, "reason": "not_initialized" }));
-            }
-            if is_generation_fenced(db, &host_generation) {
-                return Ok(json!({ "valid": false, "fenced": true, "reason": "generation_fenced" }));
             }
             let row: Option<(String, i64, String, String)> = db
                 .query_row(
@@ -402,7 +379,7 @@ pub fn execute_read(db: &Connection, command: Command) -> crate::Result<Value> {
                 (status == "starting" || status == "bootstrapping" || status == "running") && alive;
             Ok(json!({
                 "valid": active,
-                "fenced": false,
+                "rejected": false,
                 "hostId": host_id,
                 "pid": pid,
                 "alive": alive,
@@ -467,11 +444,6 @@ fn cleanup_cancelled_launch(db: &mut Connection, host_id: &str, host_generation:
     let now = now_ms();
     if let Ok(tx) = db.transaction() {
         let _ = tx.execute(
-            "INSERT INTO core_pi_host_fences (host_generation, reason, fenced_at_ms)
-             VALUES (?1, 'cancelled_during_launch', ?2) ON CONFLICT DO NOTHING",
-            params![host_generation, now],
-        );
-        let _ = tx.execute(
             "UPDATE core_pi_hosts SET pid = ?1, status = 'stopped', stopped_at_ms = ?2, last_error = 'cancelled_during_launch'
              WHERE host_id = ?3 AND host_generation = ?4
                AND ((status = 'launching' AND pid = 0)
@@ -489,14 +461,6 @@ fn confirm_spawned_host(
     pid: u32,
     now: i64,
 ) -> crate::Result<Option<String>> {
-    let fenced = tx.query_row(
-        "SELECT 1 FROM core_pi_host_fences WHERE host_generation = ?1",
-        [host_generation],
-        |row| row.get::<_, i32>(0),
-    ).optional()?.is_some();
-    if fenced {
-        return Ok(None);
-    }
     let pid = i64::from(pid);
     let updated = tx.execute(
         "UPDATE core_pi_hosts SET pid = ?1, status = 'starting', last_heartbeat_ms = ?2
@@ -728,11 +692,6 @@ pub fn execute_write_in_phase(
                         "dead_reaped"
                     };
                     tx.execute(
-                        "INSERT INTO core_pi_host_fences (host_generation, reason, fenced_at_ms)
-                         VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
-                        params![&prev_gen, fence_reason, now],
-                    )?;
-                    tx.execute(
                         "UPDATE core_pi_hosts SET status = ?1, stopped_at_ms = ?2, last_error = ?3 WHERE host_id = ?4",
                         params![
                             if force_restart == Some(true) {
@@ -955,19 +914,11 @@ pub fn execute_write_in_phase(
             if pi_version != expected_pi_version {
                 return Ok(simple_fx(json!({
                     "accepted": false,
-                    "fenced": true,
+                    "rejected": true,
                     "reason": format!("Pi version mismatch: expected {expected_pi_version}, got {pi_version}"),
                 })));
             }
             let tx = phase.connection()?.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            if is_generation_fenced(&tx, &host_generation) {
-                crate::request_control::commit(tx)?;
-                return Ok(simple_fx(json!({
-                    "accepted": false,
-                    "fenced": true,
-                    "reason": "stale_host_generation",
-                })));
-            }
             let identities = {
                 let mut stmt = tx.prepare(
                     "SELECT host_id, pid, host_generation, storage_root, status FROM core_pi_hosts
@@ -988,7 +939,7 @@ pub fn execute_write_in_phase(
                         crate::request_control::commit(tx)?;
                         return Ok(simple_fx(json!({
                             "accepted": true,
-                            "fenced": false,
+                            "rejected": false,
                             "status": status,
                             "hostId": host_id,
                             "pid": pid,
@@ -1002,7 +953,7 @@ pub fn execute_write_in_phase(
                         crate::request_control::commit(tx)?;
                         return Ok(simple_fx(json!({
                             "accepted": false,
-                            "fenced": true,
+                            "rejected": true,
                             "reason": "inactive_host_generation",
                         })));
                     }
@@ -1011,7 +962,7 @@ pub fn execute_write_in_phase(
                     crate::request_control::commit(tx)?;
                     return Ok(simple_fx(json!({
                         "accepted": false,
-                        "fenced": true,
+                        "rejected": true,
                         "reason": "host_identity_mismatch",
                     })));
                 }
@@ -1021,7 +972,6 @@ pub fn execute_write_in_phase(
                 let mut stmt = tx.prepare(
                     "SELECT host_id, pid, host_generation, storage_root FROM core_pi_hosts h
                      WHERE status IN ('starting', 'bootstrapping', 'running') AND host_generation <> ?1
-                       AND NOT EXISTS (SELECT 1 FROM core_pi_host_fences f WHERE f.host_generation = h.host_generation)
                      ORDER BY started_at_ms DESC, host_id",
                 )?;
                 stmt.query_map([&host_generation], |row| {
@@ -1036,25 +986,15 @@ pub fn execute_write_in_phase(
                     continue;
                 }
                 if live {
-                    tx.execute(
-                        "INSERT INTO core_pi_host_fences (host_generation, reason, fenced_at_ms)
-                         VALUES (?1, 'superseded_by_live_host', ?2) ON CONFLICT DO NOTHING",
-                        params![&host_generation, now],
-                    )?;
                     crate::request_control::commit(tx)?;
                     return Ok(simple_fx(json!({
                         "accepted": false,
-                        "fenced": true,
+                        "rejected": true,
                         "reason": "active_owner_exists",
                         "activeHostId": active_id,
                         "activeHostGeneration": active_gen,
                     })));
                 }
-                tx.execute(
-                    "INSERT INTO core_pi_host_fences (host_generation, reason, fenced_at_ms)
-                     VALUES (?1, 'dead_owner_superseded', ?2) ON CONFLICT DO NOTHING",
-                    params![&active_gen, now],
-                )?;
                 tx.execute(
                     "UPDATE core_pi_hosts SET status = 'crashed', stopped_at_ms = ?1 WHERE host_id = ?2",
                     params![now, &active_id],
@@ -1114,7 +1054,7 @@ pub fn execute_write_in_phase(
             tracker.set_bootstrapping();
             json!({
                 "accepted": true,
-                "fenced": false,
+                "rejected": false,
                 "status": "bootstrapping",
                 "hostId": host_id,
                 "pid": pid,
@@ -1137,26 +1077,18 @@ pub fn execute_write_in_phase(
             if pi_version != expected_pi_version {
                 return Ok(simple_fx(json!({
                     "accepted": false,
-                    "fenced": true,
+                    "rejected": true,
                     "reason": format!("Pi version mismatch: expected {expected_pi_version}, got {pi_version}"),
                 })));
             }
             if require_manifest && capabilities.as_ref().is_none_or(|c| c.is_empty()) {
                 return Ok(simple_fx(json!({
                     "accepted": false,
-                    "fenced": false,
+                    "rejected": false,
                     "reason": "capability_manifest_required",
                 })));
             }
             let tx = phase.connection()?.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            if is_generation_fenced(&tx, &host_generation) {
-                crate::request_control::commit(tx)?;
-                return Ok(simple_fx(json!({
-                    "accepted": false,
-                    "fenced": true,
-                    "reason": "stale_host_generation",
-                })));
-            }
             let conflicting: Option<(String, i64, String)> = tx
                 .query_row(
                     "SELECT host_id, pid, host_generation FROM core_pi_hosts
@@ -1168,26 +1100,16 @@ pub fn execute_write_in_phase(
                 .optional()?;
             if let Some((active_id, active_pid, active_gen)) = conflicting {
                 if active_pid != pid && is_pid_alive(active_pid) {
-                    tx.execute(
-                        "INSERT INTO core_pi_host_fences (host_generation, reason, fenced_at_ms)
-                         VALUES (?1, 'superseded_by_live_host', ?2) ON CONFLICT DO NOTHING",
-                        params![&host_generation, now],
-                    )?;
                     crate::request_control::commit(tx)?;
                     return Ok(simple_fx(json!({
                         "accepted": false,
-                        "fenced": true,
+                        "rejected": true,
                         "reason": "active_owner_exists",
                         "activeHostId": active_id,
                         "activeHostGeneration": active_gen,
                     })));
                 }
                 // Prior owner is dead; fence its generation before admitting recovery generation.
-                tx.execute(
-                    "INSERT INTO core_pi_host_fences (host_generation, reason, fenced_at_ms)
-                     VALUES (?1, 'dead_owner_superseded', ?2) ON CONFLICT DO NOTHING",
-                    params![&active_gen, now],
-                )?;
                 tx.execute(
                     "UPDATE core_pi_hosts SET status = 'crashed', stopped_at_ms = ?1 WHERE host_id = ?2",
                     params![now, &active_id],
@@ -1269,7 +1191,7 @@ pub fn execute_write_in_phase(
             let _ = client;
             json!({
                 "accepted": true,
-                "fenced": false,
+                "rejected": false,
                 "hostId": host_id,
                 "pid": pid,
                 "hostGeneration": host_generation,
@@ -1282,10 +1204,6 @@ pub fn execute_write_in_phase(
             host_generation,
         } => {
             let tx = phase.connection()?.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            if is_generation_fenced(&tx, &host_generation) {
-                crate::request_control::commit(tx)?;
-                return Ok(simple_fx(json!({ "accepted": false, "fenced": true, "reason": "generation_fenced" })));
-            }
             let updated = tx.execute(
                 "UPDATE core_pi_hosts
                  SET last_heartbeat_ms = ?1
@@ -1294,9 +1212,9 @@ pub fn execute_write_in_phase(
             )?;
             crate::request_control::commit(tx)?;
             if updated == 0 {
-                json!({ "accepted": false, "fenced": true, "reason": "not_active_owner" })
+                json!({ "accepted": false, "rejected": true, "reason": "not_active_owner" })
             } else {
-                json!({ "accepted": true, "fenced": false, "heartbeatAt": now })
+                json!({ "accepted": true, "rejected": false, "heartbeatAt": now })
             }
         }
         Command::Stop { host_id, reason } => {
@@ -1319,11 +1237,6 @@ pub fn execute_write_in_phase(
                 tx.execute(
                     "UPDATE core_pi_host_launch_specs SET auto_restart = 0, updated_at_ms = ?1 WHERE storage_root = ?2",
                     params![now, sroot],
-                )?;
-                tx.execute(
-                    "INSERT INTO core_pi_host_fences (host_generation, reason, fenced_at_ms)
-                     VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
-                    params![hgen, &reason_str, now],
                 )?;
                 tx.execute(
                     "UPDATE core_pi_hosts SET status = 'stopped', stopped_at_ms = ?1, last_error = ?2 WHERE host_id = ?3",
@@ -1358,24 +1271,19 @@ pub fn execute_write_in_phase(
             })?;
             json!({ "stopped": targets.len(), "reason": reason_str })
         }
-        Command::FenceGeneration {
+        Command::RetireGeneration {
             host_generation,
             reason,
         } => {
             let tx = phase.connection()?.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            let reason_str = reason.unwrap_or_else(|| "manual_fence".into());
+            let reason_str = reason.unwrap_or_else(|| "manual_retire".into());
             tx.execute(
-                "INSERT INTO core_pi_host_fences (host_generation, reason, fenced_at_ms)
-                 VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
-                params![&host_generation, &reason_str, now],
-            )?;
-            tx.execute(
-                "UPDATE core_pi_hosts SET status = 'fenced', stopped_at_ms = ?1, last_error = ?2
+                "UPDATE core_pi_hosts SET status = 'retired', stopped_at_ms = ?1, last_error = ?2
                  WHERE host_generation = ?3 AND status IN ('launching', 'starting', 'bootstrapping', 'running')",
                 params![now, &reason_str, &host_generation],
             )?;
             crate::request_control::commit(tx)?;
-            json!({ "fenced": true, "hostGeneration": host_generation })
+            json!({ "rejected": true, "hostGeneration": host_generation })
         }
     };
     Ok(WriteSideEffects {
@@ -1387,7 +1295,7 @@ pub fn execute_write_in_phase(
 }
 
 /// Core-owned unattended Pi Node Host recovery tick: detects dead or heartbeat-stale
-/// hosts whose launch spec has `auto_restart = 1`, fences the dead generation, and
+/// hosts whose launch spec has `auto_restart = 1`, retires the dead generation, and
 /// respawns a new host generation with bounded crash backoff.
 #[cfg(test)]
 pub fn supervise_tick<F>(
@@ -1487,7 +1395,7 @@ pub fn supervise_tick_in_phase(
         let recovery_reason: Option<&'static str> = match latest {
             None => Some("missing_host"),
             Some((_, _, _, ref st, _, _)) if st == "stopped" => None,
-            Some((_, _, _, ref st, _, _)) if matches!(st.as_str(), "crashed" | "failed" | "fenced") => {
+            Some((_, _, _, ref st, _, _)) if matches!(st.as_str(), "crashed" | "failed" | "retired") => {
                 Some("previous_host_terminated")
             }
             Some((_, _, _, ref st, started, _)) if st == "launching" => {
@@ -1572,11 +1480,6 @@ pub fn supervise_tick_in_phase(
                 .collect::<Result<Vec<_>, _>>()?
             };
             for (prev_id, prev_pid, prev_gen, prev_status) in active_rows {
-                tx.execute(
-                    "INSERT INTO core_pi_host_fences (host_generation, reason, fenced_at_ms)
-                     VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
-                    params![&prev_gen, reason, now],
-                )?;
                 tx.execute(
                     "UPDATE core_pi_hosts SET status = 'crashed', stopped_at_ms = ?1, last_error = ?2 WHERE host_id = ?3",
                     params![
@@ -1763,7 +1666,7 @@ mod tests {
     }
 
     #[test]
-    fn pi_host_registration_fences_stale_generation_and_preserves_version_pin() {
+    fn pi_host_registration_rejects_a_version_mismatch_and_preserves_the_pin() {
         let mut db = setup_test_db();
         let tracker = ExecutorTracker::new();
         let ctx = ClientContext::synthetic(&current_core_generation());
@@ -1788,7 +1691,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(bad_ver.data["accepted"], false);
-        assert_eq!(bad_ver.data["fenced"], true);
+        assert_eq!(bad_ver.data["rejected"], true);
 
         let reg1 = execute_write(
             &mut db,
@@ -1829,7 +1732,7 @@ mod tests {
             &mut db,
             &tracker,
             &ctx,
-            Command::FenceGeneration {
+            Command::RetireGeneration {
                 host_generation: "gen-1".into(),
                 reason: Some("crash_recovery_takeover".into()),
             },
@@ -1848,7 +1751,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(hb_stale.data["accepted"], false);
-        assert_eq!(hb_stale.data["fenced"], true);
+        let still_running: bool = db
+            .query_row(
+                "SELECT status = 'running' FROM core_pi_hosts WHERE host_id = 'h1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!still_running, "a retired generation cannot come back with a heartbeat");
 
         let lease_check = execute_read(
             &db,
@@ -1859,7 +1769,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(lease_check["valid"], false);
-        assert_eq!(lease_check["fenced"], true);
+        assert_eq!(lease_check["status"], "retired");
 
         let reg2 = execute_write(
             &mut db,
@@ -2020,7 +1930,6 @@ mod tests {
         let first = boot(&mut db, "host", "current", pid);
         assert_eq!(first.data["deferredGoals"], 1);
         assert!(first.dispatches.is_empty());
-        assert!(is_generation_fenced(&db, "old-gen"));
         let interrupted: (String, String, i64, i64, i64, i64, i64, i64, String, i64, i64, i64, i64) = db.query_row(
             "SELECT state,defer_reason,attempts,attempt_serial,tokens_used,tokens_budget,time_used_seconds,usage_cursor,
                 progress_fingerprint,progress_stalls,run_cursor,last_token_at,last_continuation_at
@@ -2042,7 +1951,7 @@ mod tests {
         assert_eq!(duplicate.data["deferredGoals"], 0);
         assert!(duplicate.events.is_empty());
         assert_eq!(boot(&mut db, "other-id", "current", pid).data["reason"], "host_identity_mismatch");
-        assert_eq!(boot(&mut db, "old-host", "old-gen", pid).data["reason"], "stale_host_generation");
+        assert_eq!(boot(&mut db, "old-host", "old-gen", pid).data["reason"], "host_identity_mismatch");
         let registered = execute_write(&mut db, &tracker, &ctx, Command::Register {
             host_id: "host".into(), pid, host_generation: "current".into(), storage_root: root.into(),
             db_path: None, pi_version: version.into(), expected_pi_version: version.into(),

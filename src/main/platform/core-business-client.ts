@@ -106,8 +106,6 @@ export interface CoreStatusDto {
   state: string;
   workerRestartCount: number;
   consecutiveFailures: number;
-  circuitOpen: boolean;
-  circuitReason?: string | null;
   lastWorkerExit?: string | null;
   updatedAt: number;
 }

@@ -306,12 +306,12 @@ async function main(): Promise<void> {
     assert.equal(seq2, 2);
     await w1.close(context).catch(() => undefined);
 
-    const fenceRes = await reader.piHost<{ fenced?: boolean }>({
-      action: "fenceGeneration",
+    const fenceRes = await reader.piHost<{ rejected?: boolean }>({
+      action: "retireGeneration",
       hostGeneration: "gen-w2",
-      reason: "test_fenced_generation",
+      reason: "test_retired_generation",
     });
-    assert.equal(fenceRes?.fenced, true);
+    assert.equal(fenceRes?.rejected, true);
     await assert.rejects(w2.mintId(), StorageFencedError);
     await w2.close(context).catch(() => undefined);
 

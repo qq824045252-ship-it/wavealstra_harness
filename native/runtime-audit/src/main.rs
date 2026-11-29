@@ -1945,15 +1945,6 @@ fn read(
         client,
     } = request
     {
-        if let Some(hg) = host_generation.as_deref()
-            && pi_host_supervisor::is_generation_fenced(db, hg)
-        {
-            return Ok(Data::Json(serde_json::json!({
-                "status": "rejected",
-                "code": "STALE_HOST_GENERATION",
-                "hostGeneration": hg,
-            })));
-        }
         let ctx = client.unwrap_or_else(|| {
             business_protocol::ClientContext::synthetic(&business_protocol::current_core_generation())
         });
@@ -6044,7 +6035,7 @@ mod request_classification_tests {
             }),
             serde_json::json!({
                 "operation": "corePiHost",
-                "action": "fenceGeneration",
+                "action": "retireGeneration",
                 "hostGeneration": "g-1"
             }),
         ] {

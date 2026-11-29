@@ -1381,8 +1381,6 @@ pub fn run(data_dir: &Path, db_path: &Path) -> crate::Result<()> {
                 state: "running".to_owned(),
                 worker_restart_count: prev_status.as_ref().map(|s| s.worker_restart_count).unwrap_or(0),
                 consecutive_failures: 0,
-                circuit_open: false,
-                circuit_reason: None,
                 last_worker_exit: None,
                 updated_at: core_lease::now_ms(),
             },
@@ -1441,8 +1439,6 @@ pub fn run(data_dir: &Path, db_path: &Path) -> crate::Result<()> {
                 state: "stopped".to_owned(),
                 worker_restart_count: restart_count,
                 consecutive_failures: 0,
-                circuit_open: false,
-                circuit_reason: None,
                 last_worker_exit: Some("explicit_stop".to_owned()),
                 updated_at: core_lease::now_ms(),
             },
@@ -1457,8 +1453,6 @@ pub fn run(data_dir: &Path, db_path: &Path) -> crate::Result<()> {
                 state: "failed".to_owned(),
                 worker_restart_count: restart_count,
                 consecutive_failures: prev.as_ref().map(|s| s.consecutive_failures + 1).unwrap_or(1),
-                circuit_open: false,
-                circuit_reason: None,
                 last_worker_exit: Some(error.to_string()),
                 updated_at: core_lease::now_ms(),
             },
@@ -1476,7 +1470,7 @@ fn env_u64(name: &str, default: u64) -> u64 {
 }
 
 /// Unattended Core watchdog: keeps `--supervise` running across worker or supervisor crashes
-/// with exponential backoff and a bounded crash-streak circuit breaker, while strictly
+/// with exponential backoff that never gives up, while strictly
 /// respecting `stopped_explicitly` (`停止助理`) so explicit stops are never auto-restarted.
 pub fn run_watchdog(data_dir: &Path, db_path: &Path, recover: bool) -> crate::Result<()> {
     let executable = std::env::current_exe()?;
@@ -1489,8 +1483,6 @@ pub fn run_watchdog(data_dir: &Path, db_path: &Path, recover: bool) -> crate::Re
         lifecycle.updated_at = core_lease::now_ms();
         core_lease::write_lifecycle_state(&canon_dir, &lifecycle)?;
         if let Some(mut status) = core_lease::read_core_status(&canon_dir) {
-            status.circuit_open = false;
-            status.circuit_reason = None;
             status.consecutive_failures = 0;
             status.state = "recovering".to_owned();
             status.updated_at = core_lease::now_ms();
@@ -1501,13 +1493,7 @@ pub fn run_watchdog(data_dir: &Path, db_path: &Path, recover: bool) -> crate::Re
     if initial_lifecycle.mode == "stopped_explicitly" {
         return Ok(());
     }
-    if core_lease::read_core_status(&canon_dir).is_some_and(|s| s.circuit_open) {
-        return Err("core watchdog circuit breaker is open; explicit recovery required".into());
-    }
-
     let base_backoff_ms = env_u64("MYBUDDY_CORE_BACKOFF_MS", 100).max(10);
-    let window_ms = env_u64("MYBUDDY_CORE_RESTART_WINDOW_MS", 30_000).max(500);
-    let max_restarts = env_u64("MYBUDDY_CORE_MAX_RESTARTS", 5).max(1) as usize;
     let mut failure_times: VecDeque<Instant> = VecDeque::new();
     let mut total_restarts: u32 = core_lease::read_core_status(&canon_dir)
         .map(|s| s.worker_restart_count)
@@ -1532,35 +1518,7 @@ pub fn run_watchdog(data_dir: &Path, db_path: &Path, recover: bool) -> crate::Re
             return Ok(());
         }
         let now = Instant::now();
-        while failure_times
-            .front()
-            .is_some_and(|t| now.saturating_duration_since(*t) > Duration::from_millis(window_ms))
-        {
-            failure_times.pop_front();
-        }
         failure_times.push_back(now);
-        if failure_times.len() >= max_restarts {
-            write_status_best_effort(
-                &canon_dir,
-                CoreStatus {
-                    pid: std::process::id(),
-                    worker_pid: 0,
-                    generation: core_lease::read_core_status(&canon_dir)
-                        .map(|s| s.generation)
-                        .unwrap_or_default(),
-                    state: "circuit_open".to_owned(),
-                    worker_restart_count: total_restarts,
-                    consecutive_failures: failure_times.len() as u32,
-                    circuit_open: true,
-                    circuit_reason: Some(format!(
-                        "exceeded {max_restarts} crashes within {window_ms}ms"
-                    )),
-                    last_worker_exit: Some(format!("supervisor exit: {status}")),
-                    updated_at: core_lease::now_ms(),
-                },
-            );
-            return Err("core watchdog circuit breaker opened".into());
-        }
         total_restarts = total_restarts.saturating_add(1);
         let exp = (failure_times.len().saturating_sub(1)).min(5) as u32;
         let delay_ms = base_backoff_ms.saturating_mul(1u64 << exp).min(2_000);
@@ -1575,8 +1533,6 @@ pub fn run_watchdog(data_dir: &Path, db_path: &Path, recover: bool) -> crate::Re
                 state: "restarting".to_owned(),
                 worker_restart_count: total_restarts,
                 consecutive_failures: failure_times.len() as u32,
-                circuit_open: false,
-                circuit_reason: None,
                 last_worker_exit: Some(format!("supervisor exit: {status}")),
                 updated_at: core_lease::now_ms(),
             },

@@ -485,7 +485,7 @@ fn worker(db: &Connection, task: &str, operation: &str, space_ids: Option<&[Stri
            OR (d.cwd IS NULL AND d.space_path IS NULL AND t.cwd IS NOT NULL AND NOT EXISTS(SELECT 1 FROM ancestors a JOIN spaces u ON u.id=a.id WHERE u.path IS NOT NULL AND trim(u.path)<>'')))
          AND NOT EXISTS(SELECT 1 FROM dots_target_controls c WHERE c.task_id=t.id AND c.operation_id<>d.operation_id)
          AND (?4 IS NULL OR EXISTS(SELECT 1 FROM core_pi_hosts h WHERE h.host_generation=?4 AND h.core_generation=?5
-           AND h.status IN ('bootstrapping','running') AND NOT EXISTS(SELECT 1 FROM core_pi_host_fences f WHERE f.host_generation=h.host_generation)))",
+           AND h.status IN ('bootstrapping','running')))",
         params![task,operation,spaces,host_generation,core_generation], |row| Ok((row.get::<_, String>(0)?,
             row.get::<_, Option<String>>(1)?,row.get::<_, Option<String>>(2)?,row.get::<_, bool>(3)?,row.get::<_, bool>(4)?)),
     ).optional()?;
@@ -704,11 +704,22 @@ mod tests {
         db.execute("INSERT INTO dots_target_controls VALUES('task','paused','next')", [])?;
         assert_eq!(active()?, Value::Null);
         db.execute("DELETE FROM dots_target_controls WHERE task_id='task'", [])?;
-        db.execute("INSERT INTO core_pi_host_fences VALUES('live','lost lease',2)", [])?;
+        db.execute(
+            "UPDATE core_pi_hosts SET status='stopped', stopped_at_ms=2 WHERE host_generation='live'",
+            [],
+        )?;
         assert_eq!(active()?, Value::Null);
-        db.execute_batch("DELETE FROM core_pi_host_fences;
-            INSERT INTO dots_delegations(seq,operation_id,task_id,source_message_id,title,status,created_at,updated_at,space_id)
-                VALUES(2,'next','task','next-input','Task','running',2,2,'workspace');")?;
+        assert_eq!(
+            db.execute(
+                "UPDATE core_pi_hosts SET status='running', stopped_at_ms=NULL WHERE host_generation='live'",
+                [],
+            )?,
+            1
+        );
+        db.execute_batch(
+            "INSERT INTO dots_delegations(seq,operation_id,task_id,source_message_id,title,status,created_at,updated_at,space_id)
+                VALUES(2,'next','task','next-input','Task','running',2,2,'workspace');",
+        )?;
         assert_eq!(active()?, Value::Null);
         Ok(())
     }
