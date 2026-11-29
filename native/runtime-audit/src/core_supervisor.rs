@@ -1321,6 +1321,23 @@ fn write_status_best_effort(directory: &Path, status: CoreStatus) {
     let _ = core_lease::write_core_status(directory, &status);
 }
 
+/// The Core is a console-subsystem binary started detached from a windowless process. Windows
+/// gives such a child a brand-new console window unless the flag is passed explicitly, which is
+/// exactly the black box that used to appear next to the desktop app.
+///
+/// `CREATE_NO_WINDOW` only suppresses the console; it does not affect the piped stdin/stdout the
+/// supervisor and the watchdog rely on.
+fn core_command(executable: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut command = Command::new(executable);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 pub fn run(data_dir: &Path, db_path: &Path) -> crate::Result<()> {
     let mut lease = Lease::acquire(data_dir, db_path)?;
     let executable = std::env::current_exe()?;
@@ -1328,7 +1345,7 @@ pub fn run(data_dir: &Path, db_path: &Path) -> crate::Result<()> {
     let token = core_lease::random_token();
     let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))?;
     listener.set_nonblocking(true)?;
-    let mut worker = Command::new(executable)
+    let mut worker = core_command(executable)
         .arg(db_path)
         .env(core_lease::DATA_DIRECTORY_ENV, lease.directory())
         .env(core_lease::GENERATION_ENV, lease.nonce())
@@ -1520,7 +1537,7 @@ pub fn run_watchdog(data_dir: &Path, db_path: &Path, recover: bool) -> crate::Re
             return Ok(());
         }
         let started = Instant::now();
-        let mut child = Command::new(&executable)
+        let mut child = core_command(&executable)
             .arg("--supervise")
             .arg(&canon_dir)
             .arg(db_path)
