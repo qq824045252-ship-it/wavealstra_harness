@@ -3448,16 +3448,6 @@ CREATE TABLE IF NOT EXISTS core_dots_control_config (
   value_json TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS core_dots_control_cycles (
-  cycle_key TEXT PRIMARY KEY,
-  kind TEXT NOT NULL,
-  next_due_at_ms INTEGER,
-  last_dispatched_at_ms INTEGER,
-  last_completed_at_ms INTEGER,
-  in_flight INTEGER NOT NULL DEFAULT 0,
-  updated_at_ms INTEGER NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS core_event_meta (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   core_generation TEXT NOT NULL,
