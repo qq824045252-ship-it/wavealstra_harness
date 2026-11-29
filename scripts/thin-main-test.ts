@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { AppDatabase, CURRENT_DATABASE_SCHEMA_VERSION } from "../src/main/db/AppDatabase";
 import { WorkPhase5Facts } from "../src/main/agent/work/WorkPhase5Facts";
 import { WorkService } from "../src/main/agent/work/WorkService";
 import { DurableTaskProjection } from "../src/main/agent/durable/DurableTaskProjection";
 import { DurableWorkspaceMoves } from "../src/main/agent/durable/DurableWorkspaceMoves";
 import { FileBackupService } from "../src/main/agent/FileBackupService";
+import { durableSandboxAssets } from "../src/main/agent/hooks/NativeHookStore";
 import { ensurePiNodeHostScript } from "../src/main/host/pi-node-host-bundle";
 import { assertExpectedPiVersion } from "../src/main/host/pi-version";
 import { UiReconnectController } from "../src/main/host/UiReconnectController";
@@ -47,6 +48,14 @@ async function runRc23UiReconnectCycles(tempRoot: string, runtimeAuditExecutable
 
   const versions = assertExpectedPiVersion(process.cwd());
   const piScript = await ensurePiNodeHostScript(process.cwd());
+  const piScriptDirectory = dirname(piScript);
+  for (const name of ["pi-node-host.cjs", "codemode-worker.cjs", "quickjs.wasm"]) {
+    assert(existsSync(join(piScriptDirectory, name)), `Pi host directory must contain ${name}`);
+  }
+  const sandboxAssets = durableSandboxAssets(piScriptDirectory);
+  assert(sandboxAssets.wasm, "Pi host directory must carry the QuickJS image for Code Mode");
+  assert(sandboxAssets.workerUrl, "Pi host directory must carry the Code Mode worker script");
+  console.log("PASS Pi host bundle ships the Code Mode worker and QuickJS image beside pi-node-host.cjs");
 
   let piHostPid = 0;
   let piHostGen = "";

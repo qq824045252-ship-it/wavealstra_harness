@@ -1,5 +1,51 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+/** Code Mode runs inside the Pi host process, so its sandbox assets must sit beside the script. */
+const CODEMODE_ASSETS = ["codemode-worker.cjs", "quickjs.wasm"] as const;
+
+function hasCodemodeAssets(outFile: string): boolean {
+  const directory = dirname(outFile);
+  return CODEMODE_ASSETS.every(name => existsSync(join(directory, name)));
+}
+
+/**
+ * Place the Code Mode worker and its QuickJS image next to `pi-node-host.cjs`.
+ *
+ * The host owns `CodemodeSandbox`, and `durableSandboxAssets(__dirname)` only answers when
+ * both files exist in that directory; otherwise the sandbox falls back to a `./worker.js`
+ * that never existed there. electron-vite emits them under `out/main`, so copy from there
+ * and fall back to building them from the Pi package when that build has not run yet.
+ */
+async function ensureCodemodeAssets(root: string, outFile: string): Promise<void> {
+  const target = dirname(outFile);
+  const built = join(root, "out/main");
+  const missing = CODEMODE_ASSETS.filter(name => {
+    const source = join(built, name), destination = join(target, name);
+    if (!existsSync(source)) return true;
+    return !existsSync(destination) || statSync(destination).mtimeMs < statSync(source).mtimeMs;
+  });
+  if (missing.length === 0) return;
+  mkdirSync(target, { recursive: true });
+  const copyable = missing.filter(name => existsSync(join(built, name)));
+  for (const name of copyable) copyFileSync(join(built, name), join(target, name));
+  const remaining = missing.filter(name => !copyable.includes(name));
+  if (remaining.length === 0) return;
+  const modulePath = join(root, "scripts/build-pi-codemode-assets.mjs");
+  if (!existsSync(modulePath)) {
+    throw new Error(`Code Mode assets are missing from ${target}: ${remaining.join(", ")}`);
+  }
+  const builder = await import(/* @vite-ignore */ pathToFileURL(modulePath).href) as {
+    buildPiCodemodeAssets(directory: string): Promise<Array<{ type: string; fileName: string; source: string | Uint8Array }>>;
+  };
+  const assets = await builder.buildPiCodemodeAssets(root);
+  for (const name of remaining) {
+    const asset = assets.find(item => item.type === "asset" && item.fileName === name);
+    if (!asset) throw new Error(`Code Mode asset ${name} could not be built`);
+    writeFileSync(join(target, name), asset.source);
+  }
+}
 
 function resolveRepoRoot(explicitRoot?: string): string {
   if (explicitRoot) return resolve(explicitRoot);
@@ -21,7 +67,7 @@ interface PiNodeHostBundleMeta {
 }
 
 function isDevBundleFresh(outFile: string, metaFile: string, piVersion: string): boolean {
-  if (!existsSync(outFile) || !existsSync(metaFile)) return false;
+  if (!existsSync(outFile) || !existsSync(metaFile) || !hasCodemodeAssets(outFile)) return false;
   try {
     const outMtime = statSync(outFile).mtimeMs;
     const parsed = JSON.parse(readFileSync(metaFile, "utf8")) as Partial<PiNodeHostBundleMeta>;
@@ -66,6 +112,7 @@ export async function ensurePiNodeHostScript(explicitRoot?: string): Promise<str
   const piPkg = JSON.parse(readFileSync(piPkgPath, "utf8")) as { version: string };
 
   if (isDevBundleFresh(outFile, metaFile, piPkg.version)) {
+    await ensureCodemodeAssets(root, outFile);
     return outFile;
   }
 
@@ -109,5 +156,6 @@ export async function ensurePiNodeHostScript(explicitRoot?: string): Promise<str
     piPkgPath,
   ]));
   writeFileSync(metaFile, JSON.stringify({ piVersion: piPkg.version, inputs } satisfies PiNodeHostBundleMeta), "utf8");
+  await ensureCodemodeAssets(root, outFile);
   return outFile;
 }
