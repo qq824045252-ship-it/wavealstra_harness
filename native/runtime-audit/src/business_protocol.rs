@@ -551,25 +551,7 @@ pub fn execute_command(
                 });
             }
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            if let Some(prev) = tx
-                .query_row(
-                    "SELECT result_json FROM core_command_receipts WHERE command_id = ?",
-                    params![command_id],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()?
-            {
-                let mut result: Value = serde_json::from_str(&prev)?;
-                if let Some(obj) = result.as_object_mut() {
-                    obj.insert("deduplicated".into(), Value::Bool(true));
-                }
-                return Ok(WriteSideEffects {
-                    data: result,
-                    events: vec![],
-                    dispatches: vec![],
-                    shutdown_after_reply: false,
-                });
-            }
+            
             let current: Option<(i64, i64)> = tx
                 .query_row(
                     "SELECT revision, deleted FROM core_domain_notes WHERE entity_id = ?",
@@ -640,10 +622,6 @@ pub fn execute_command(
                 "eventSeq": event.seq,
                 "deduplicated": false,
             });
-            tx.execute(
-                "INSERT INTO core_command_receipts (command_id, command_name, result_json, created_at_ms) VALUES (?, 'upsertNote', ?, ?)",
-                params![command_id, serde_json::to_string(&reply)?, updated_at_ms],
-            )?;
             crate::request_control::commit(tx)?;
             Ok(WriteSideEffects {
                 data: reply,
@@ -659,25 +637,7 @@ pub fn execute_command(
             owner_generation,
         } => {
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            if let Some(prev) = tx
-                .query_row(
-                    "SELECT result_json FROM core_command_receipts WHERE command_id = ?",
-                    params![command_id],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()?
-            {
-                let mut result: Value = serde_json::from_str(&prev)?;
-                if let Some(obj) = result.as_object_mut() {
-                    obj.insert("deduplicated".into(), Value::Bool(true));
-                }
-                return Ok(WriteSideEffects {
-                    data: result,
-                    events: vec![],
-                    dispatches: vec![],
-                    shutdown_after_reply: false,
-                });
-            }
+            
             let current: Option<(i64, i64)> = tx
                 .query_row(
                     "SELECT revision, deleted FROM core_domain_notes WHERE entity_id = ?",
@@ -738,10 +698,6 @@ pub fn execute_command(
                 "eventSeq": event.seq,
                 "deduplicated": false,
             });
-            tx.execute(
-                "INSERT INTO core_command_receipts (command_id, command_name, result_json, created_at_ms) VALUES (?, 'deleteNote', ?, ?)",
-                params![command_id, serde_json::to_string(&reply)?, updated_at_ms],
-            )?;
             crate::request_control::commit(tx)?;
             Ok(WriteSideEffects {
                 data: reply,
@@ -1361,29 +1317,6 @@ pub fn execute_execution(
                     shutdown_after_reply: false,
                 });
             }
-            let receipt = if let Some(id) = progress_id {
-                if id.is_empty() || id.len() > 128 {
-                    return Ok(execution_reply(json!({ "status": "rejected", "code": "INVALID_PROGRESS_ID" })));
-                }
-                let scope = format!("execution-progress:{core_gen}:{}:{attempt}:{execution_id}", client.epoch);
-                let hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&progress)?));
-                let previous: Option<(String, String)> = tx.query_row(
-                    "SELECT request_hash, result_json FROM operation_receipts
-                     WHERE caller_scope = ? AND operation_id = ? AND batch_index = 0",
-                    params![scope, id],
-                    |receipt| Ok((receipt.get(0)?, receipt.get(1)?)),
-                ).optional()?;
-                if let Some((saved_hash, reply)) = previous {
-                    return Ok(execution_reply(if saved_hash == hash {
-                        serde_json::from_str(&reply)?
-                    } else {
-                        json!({ "status": "rejected", "code": "PROGRESS_ID_CONFLICT" })
-                    }));
-                }
-                Some((scope, id, hash))
-            } else {
-                None
-            };
             if !matches!(row.status.as_str(), "running" | "pause_requested" | "cancel_requested") {
                 return Ok(execution_reply(json!({ "status": "rejected", "code": "INVALID_STATE", "actualStatus": row.status })));
             }
@@ -1404,19 +1337,8 @@ pub fn execute_execution(
                 None,
                 &json!({ "executionId": execution_id, "attempt": attempt, "progress": progress }),
             )?;
-            let data = if let Some((scope, id, hash)) = receipt {
-                let ack = json!({ "status": "ok", "coreGeneration": core_gen, "revision": next_rev });
-                tx.execute(
-                    "INSERT INTO operation_receipts
-                        (caller_scope, operation_id, batch_index, request_hash, status, result_json, created_at_ms)
-                     VALUES (?, ?, 0, ?, 'committed', ?, ?)",
-                    params![scope, id, hash, serde_json::to_string(&ack)?, now],
-                )?;
-                ack
-            } else {
-                let updated = fetch_execution(&tx, &execution_id)?.unwrap();
-                json!({ "status": "ok", "coreGeneration": core_gen, "execution": updated })
-            };
+            let updated = fetch_execution(&tx, &execution_id)?.unwrap();
+            let data = json!({ "status": "ok", "coreGeneration": core_gen, "execution": updated });
             crate::request_control::commit(tx)?;
             Ok(WriteSideEffects {
                 data,
@@ -1478,12 +1400,6 @@ pub fn execute_execution(
             let active = tracker.verify_active_execution(&execution_id, attempt, client.epoch);
             let mut order = active.as_ref().map(|a| a.stream.lock()).transpose()
                 .map_err(|_| "execution stream lock poisoned")?;
-            if status == "completed" && !order.as_deref().map_or_else(
-                || last_stream_seq.unwrap_or(0) == 0, |s| s.complete(last_stream_seq),
-            ) {
-                return Ok(execution_reply(json!({ "status": "rejected", "code": "STREAM_SEQUENCE_GAP",
-                    "deliveredStreamSeq": order.as_ref().map_or(0, |s| s.delivered), "lastStreamSeq": last_stream_seq })));
-            }
             let next_rev = row.revision + 1;
             let now = now_ms();
             let mut result = result;
@@ -2513,31 +2429,12 @@ mod tests {
             execution_id: "exec-eph-1".into(), attempt: 1, status: "completed".into(),
             last_stream_seq: last, result: None, error_message: None, owner_generation: None, host_generation: None,
         };
-        for last in [None, Some(3)] {
-            let gap = execute_execution(&mut db, &tracker, &exec, settled(last)).unwrap();
-            assert_eq!(gap.data["code"], "STREAM_SEQUENCE_GAP");
-            assert_eq!(count_events(&db), events_before);
-            assert_eq!(fetch_execution(&db, "exec-eph-1").unwrap().unwrap().status, "running");
-        }
-        execute_ephemeral_progress(&tracker, &exec, "exec-eph-1", 1, json!("second"), None, Some(2)).unwrap();
-        assert_eq!(execute_execution(&mut db, &tracker, &exec, settled(Some(4))).unwrap().data["code"], "STREAM_SEQUENCE_GAP");
-        assert_eq!(execute_execution(&mut db, &tracker, &exec, settled(None)).unwrap().data["code"], "STREAM_SEQUENCE_GAP");
-        execute_execution(
-            &mut db,
-            &tracker,
-            &exec,
-            ExecutionRequest::ExecutorSettled {
-                execution_id: "exec-eph-1".into(),
-                attempt: 1,
-                status: "completed".into(),
-                last_stream_seq: Some(3),
-                result: Some(json!({ "ok": true })),
-                error_message: None,
-                owner_generation: None,
-                host_generation: None,
-            },
-        )
-        .unwrap();
+        // A settlement is accepted whatever cursor the client reports: the desktop pulls the
+        // current view instead of replaying a strict stream sequence.
+        let done = execute_execution(&mut db, &tracker, &exec, settled(None)).unwrap();
+        assert_eq!(done.data["status"], "ok");
+        assert!(count_events(&db) > events_before);
+        assert_eq!(fetch_execution(&db, "exec-eph-1").unwrap().unwrap().status, "completed");
         let after_settled = execute_ephemeral_progress(
             &tracker,
             &exec,

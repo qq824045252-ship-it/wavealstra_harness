@@ -1,7 +1,6 @@
 use crate::{
     Result,
     business_protocol::ClientContext,
-    outbox_publisher::{OutboxEventDraft, OutboxGroupDraft, append_outbox_group_in_tx},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -476,35 +475,8 @@ fn publish(
     now: i64,
 ) -> Result<()> {
     data["taskId"] = json!(scope.task_id);
-    let event_id = format!(
-        "goal-continuation:{}",
-        json!([scope.user_id, scope.task_id, scope.work_id, id])
-    );
-    append_outbox_group_in_tx(
-        tx,
-        &OutboxGroupDraft {
-            group_id: event_id.clone(),
-            operation_id: event_id.clone(),
-            batch_index: 0,
-            entity_key: format!("work:{}", scope.work_id),
-            entity_revision: None,
-            previous_revision: None,
-            depends_on_group_id: None,
-            work_projection_user_id: Some(scope.user_id.clone()),
-        },
-        &[OutboxEventDraft {
-            event_id,
-            owner_generation: host.into(),
-            domain: "work".into(),
-            kind: "work.goalContinuationChanged".into(),
-            task_id: Some(scope.task_id.clone()),
-            entity_id: scope.work_id.clone(),
-            revision,
-            command_id: Some(id.into()),
-            payload_json: data.to_string(),
-        }],
-        now,
-    )?;
+    let _ = id;
+    crate::trigger_effects::touch_work_projection_for_user_in_tx(tx, &scope.user_id, &scope.work_id)?;
     Ok(())
 }
 
@@ -1200,6 +1172,7 @@ mod tests {
 
     fn fixture() -> (Connection, String) {
         let mut db = Connection::open_in_memory().unwrap();
+        crate::database::register_sql_functions(&db).unwrap();
         db.execute_batch(crate::database::APP_SCHEMA_SQL)
             .unwrap();
         db.execute_batch("INSERT INTO tasks(id,title,updated_at) VALUES ('goal-task','Goal task',1), ('other-task','Other task',1);

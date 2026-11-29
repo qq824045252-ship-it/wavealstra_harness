@@ -3388,12 +3388,6 @@ CREATE INDEX IF NOT EXISTS gateway_dots_active_binding ON gateway_dots_bindings(
 
 -- Runtime core tables (22)
 
-CREATE TABLE IF NOT EXISTS core_command_receipts (
-  command_id TEXT PRIMARY KEY,
-  command_name TEXT NOT NULL,
-  result_json TEXT NOT NULL,
-  created_at_ms INTEGER NOT NULL
-);
 
 CREATE TABLE IF NOT EXISTS core_cron_occurrences (
   occurrence_key TEXT PRIMARY KEY,
@@ -3656,46 +3650,9 @@ CREATE TABLE IF NOT EXISTS operation_receipts (
 
 CREATE INDEX IF NOT EXISTS idx_operation_receipts_op ON operation_receipts(operation_id);
 
-CREATE TABLE IF NOT EXISTS domain_outbox_groups (
-  group_id TEXT PRIMARY KEY,
-  operation_id TEXT NOT NULL,
-  batch_index INTEGER NOT NULL,
-  entity_key TEXT NOT NULL,
-  entity_revision INTEGER,
-  previous_revision INTEGER,
-  depends_on_group_id TEXT,
-  work_projection_user_id TEXT,
-  published BOOLEAN NOT NULL DEFAULT FALSE,
-  published_seq_start INTEGER,
-  published_seq_end INTEGER,
-  created_at_ms INTEGER NOT NULL
-);
 
-CREATE INDEX IF NOT EXISTS idx_domain_outbox_pending ON domain_outbox_groups(published, created_at_ms);
 
-CREATE TABLE IF NOT EXISTS domain_outbox_events (
-  group_id TEXT NOT NULL,
-  ordinal INTEGER NOT NULL,
-  event_id TEXT NOT NULL UNIQUE,
-  owner_generation TEXT NOT NULL,
-  domain TEXT NOT NULL,
-  kind TEXT NOT NULL,
-  task_id TEXT,
-  entity_id TEXT NOT NULL,
-  revision INTEGER NOT NULL,
-  command_id TEXT,
-  payload_json TEXT NOT NULL,
-  created_at_ms INTEGER NOT NULL,
-  PRIMARY KEY (group_id, ordinal)
-);
 
-CREATE TABLE IF NOT EXISTS core_event_publications (
-  group_id TEXT PRIMARY KEY,
-  core_generation TEXT NOT NULL,
-  seq_start INTEGER NOT NULL,
-  seq_end INTEGER NOT NULL,
-  published_at_ms INTEGER NOT NULL
-);
 
 CREATE TABLE IF NOT EXISTS core_snapshot_retention_leases (
   lease_id TEXT PRIMARY KEY,

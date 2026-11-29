@@ -1,25 +1,18 @@
-//! Admission and operation truth, shared by stdin and every worker. Cancellation is
-//! authoritative before execution; after execution starts it is a request, never a
-//! claim that an arbitrary database/file effect was undone.
+//! In-memory operation tracking for the single local desktop core.
 //!
-//! Refactored for DuckDB concurrency (`CC-06`, `CC-09`):
-//! - Global map lock only resolves `Arc<RequestSlot>` in nanoseconds; NEVER held across disk
-//!   receipt persistence, `COMMIT`, or `fsync`!
-//! - Slow `COMMIT` never blocks `status()` or `cancel()` on the same or any other request.
-//! - Connection interrupts bind `(request_id, conn_epoch)` and unbind before pool return.
-//! - `RecoveryFinalizationPermit` allows bounded post-effect cleanup/finalization commits while
-//!   rejecting ordinary post-cancel writes.
+//! MyBuddy runs one Electron window, one resident Rust core and one Pi host on one
+//! machine, so a request only needs to be observable while this process is alive:
+//! admission (queue → running), cancellation, and the final reply. Nothing is written
+//! to disk for a pure database write — the SQLite transaction either commits or rolls
+//! back, and the caller gets the real error instead of "outcome unknown".
 
 use crate::database::DbError;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
-    fs::{self, OpenOptions},
     io::{self, Write},
-    path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -43,14 +36,6 @@ pub fn shared() -> Option<&'static Arc<Control>> {
     SHARED.get()
 }
 
-fn is_false(b: &bool) -> bool {
-    !*b
-}
-
-fn default_true() -> bool {
-    true
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Receipt {
@@ -65,23 +50,7 @@ pub struct Receipt {
     #[serde(default)]
     pub never_started: bool,
     #[serde(default)]
-    pub durable: bool,
-    #[serde(default = "default_true")]
-    persist_file_receipt: bool,
-    #[serde(default)]
     pub commits: u32,
-    #[serde(default)]
-    pub boundary_rejected: bool,
-    #[serde(default)]
-    pub pending_dispatch: bool,
-    #[serde(default)]
-    pub confirmed_no_effect: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub committing: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub cancel_outcome_pending: bool,
-    #[serde(skip)]
-    persistence_pending: bool,
     #[serde(default)]
     pub updated_at: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -96,14 +65,10 @@ impl Receipt {
     }
 }
 
-/// Scoped permission for bounded cleanup / compensation / final-receipt commits after an
-/// irreversible external effect (Pi spawn/kill, file rename) already happened (`CC-09`).
-#[derive(Debug, Clone)]
-pub struct RecoveryFinalizationPermit {
-    pub operation_id: String,
-    pub generation: String,
-    pub purpose: &'static str,
-}
+/// Kept for external-effect finalization call sites: an irreversible OS/file effect may
+/// already have happened, so the follow-up commit must not be blocked by a late cancel.
+#[derive(Debug, Clone, Copy)]
+pub struct RecoveryFinalizationPermit;
 
 type InterruptBinding = Option<(u64, Arc<dyn Fn() + Send + Sync>)>;
 
@@ -131,7 +96,6 @@ struct State {
 
 pub struct Control {
     state: Mutex<State>,
-    directory: Option<PathBuf>,
     generation: String,
 }
 
@@ -148,66 +112,14 @@ impl Rejection {
 }
 
 impl Control {
-    pub fn open(db_path: &Path) -> io::Result<Arc<Self>> {
-        let directory = db_path.with_extension("runtime-operations");
-        fs::create_dir_all(&directory)?;
-        let generation = format!("{}-{}", std::process::id(), now_ms());
-        let control = Arc::new(Self {
-            state: Mutex::new(State::default()),
-            directory: Some(directory.clone()),
-            generation,
-        });
-        let mut records = Vec::new();
-        for entry in fs::read_dir(&directory)? {
-            let entry = entry?;
-            if entry
-                .path()
-                .extension()
-                .is_none_or(|extension| extension != "json")
-            {
-                continue;
-            }
-            if entry.metadata()?.len() > MAX_RESULT_BYTES as u64 + 8192 {
-                continue;
-            }
-            if let Ok(mut receipt) = serde_json::from_slice::<Receipt>(&fs::read(entry.path())?) {
-                if matches!(receipt.state.as_str(), "running" | "queued") {
-                    receipt.state = "unknown".into();
-                    receipt.error =
-                        Some("worker ended before a terminal receipt was persisted".into());
-                    receipt.never_started = false;
-                    receipt.pending_dispatch = false;
-                    receipt.committing = false;
-                }
-                records.push(receipt);
-            }
-        }
-        records.sort_by_key(|receipt| receipt.updated_at);
-        while records.len() > MAX_RECORDS {
-            let Some(index) = records
-                .iter()
-                .position(|receipt| receipt.state != "unknown")
-            else {
-                break;
-            };
-            let receipt = records.remove(index);
-            let _ = fs::remove_file(control.receipt_path(&receipt.request_id).unwrap());
-        }
-        let mut state = control.state.lock().unwrap_or_else(|e| e.into_inner());
-        for receipt in records {
-            let id = receipt.request_id.clone();
-            state.order.push_back(id.clone());
-            state.records.insert(id, RequestSlot::new(receipt));
-        }
-        drop(state);
-        Ok(control)
+    pub fn open(_db_path: &std::path::Path) -> io::Result<Arc<Self>> {
+        Ok(Self::memory())
     }
 
     pub fn memory() -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(State::default()),
-            directory: None,
-            generation: "test".into(),
+            generation: format!("{}-{}", std::process::id(), now_ms()),
         })
     }
 
@@ -222,50 +134,6 @@ impl Control {
             .records
             .get(id)
             .cloned()
-    }
-
-    fn receipt_path(&self, id: &str) -> Option<PathBuf> {
-        self.directory
-            .as_ref()
-            .map(|dir| dir.join(format!("{:x}.json", Sha256::digest(id.as_bytes()))))
-    }
-
-    fn persist(&self, receipt: &Receipt) -> io::Result<()> {
-        if !receipt.persist_file_receipt {
-            return Ok(());
-        }
-        let Some(path) = self.receipt_path(&receipt.request_id) else {
-            return Ok(());
-        };
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let temporary = path.with_extension(format!("{}-{nonce}.tmp", std::process::id()));
-        let bytes = serde_json::to_vec(receipt)?;
-        let mut options = OpenOptions::new();
-        options.create_new(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&temporary)?;
-        let result = (|| {
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            drop(file);
-            fs::rename(&temporary, &path)?;
-            #[cfg(unix)]
-            {
-                fs::File::open(path.parent().unwrap())?.sync_all()?;
-            }
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        result
     }
 
     pub fn bind_interrupt(
@@ -299,21 +167,8 @@ impl Control {
         r.cancel_requested || r.state == "cancelled" || r.deadline_at <= now_ms()
     }
 
-    pub fn issue_finalization_permit(
-        &self,
-        id: &str,
-        purpose: &'static str,
-    ) -> Option<RecoveryFinalizationPermit> {
-        let slot = self.slot(id)?;
-        let r = slot.receipt.lock().unwrap_or_else(|e| e.into_inner());
-        if !r.durable {
-            return None;
-        }
-        Some(RecoveryFinalizationPermit {
-            operation_id: id.to_owned(),
-            generation: self.generation.clone(),
-            purpose,
-        })
+    pub fn issue_finalization_permit(&self, _id: &str, _purpose: &'static str) -> Option<RecoveryFinalizationPermit> {
+        Some(RecoveryFinalizationPermit)
     }
 
     pub fn register(
@@ -321,9 +176,9 @@ impl Control {
         id: &str,
         operation: &str,
         deadline_at: u64,
-        durable: bool,
+        _durable: bool,
     ) -> Result<(), Rejection> {
-        self.register_with_persistence(id, operation, deadline_at, durable, durable)
+        self.register_with_persistence(id, operation, deadline_at, _durable, false)
     }
 
     pub fn register_with_persistence(
@@ -331,94 +186,57 @@ impl Control {
         id: &str,
         operation: &str,
         deadline_at: u64,
-        durable: bool,
-        persist_file_receipt: bool,
+        _durable: bool,
+        _persist_file_receipt: bool,
     ) -> Result<(), Rejection> {
-        if id.is_empty()
-            || id.len() > 192
-            || operation.is_empty()
-            || operation.len() > 128
-            || deadline_at == 0
-        {
+        if id.is_empty() || id.len() > 192 || operation.is_empty() || operation.len() > 128 {
             return Err(Rejection {
                 status: "error",
                 code: "INVALID_REQUEST",
                 never_started: true,
             });
         }
-        let mut evicted_paths = Vec::new();
-        let outcome = {
-            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if state.records.contains_key(id) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = state.records.get(id) {
+            let receipt = existing.receipt.lock().unwrap_or_else(|e| e.into_inner());
+            if !receipt.terminal() {
                 return Err(Rejection {
                     status: "error",
                     code: "DUPLICATE_REQUEST",
                     never_started: false,
                 });
             }
-            while state.records.len() >= MAX_RECORDS {
-                let Some(index) = state.order.iter().position(|cand_id| {
-                    state.records.get(cand_id).is_none_or(|slot| {
-                        let receipt = slot.receipt.lock().unwrap_or_else(|e| e.into_inner());
-                        receipt.terminal()
-                            && !receipt.pending_dispatch
-                            && !receipt.persistence_pending
-                            && !receipt.committing
-                            && !(receipt.durable && receipt.state == "unknown")
-                    })
-                }) else {
-                    return Err(Rejection {
-                        status: "error",
-                        code: "OVERLOADED",
-                        never_started: true,
-                    });
-                };
-                let old = state.order.remove(index).unwrap();
-                state.records.remove(&old);
-                if let Some(path) = self.receipt_path(&old) {
-                    evicted_paths.push(path);
-                }
-            }
-            let expired = deadline_at <= now_ms();
-            state.records.insert(
-                id.into(),
-                RequestSlot::new(Receipt {
-                    request_id: id.into(),
-                    operation: operation.into(),
-                    state: if expired { "expired" } else { "queued" }.into(),
-                    generation: self.generation.clone(),
-                    deadline_at,
-                    cancel_requested: false,
-                    never_started: expired,
-                    durable,
-                    persist_file_receipt,
-                    commits: 0,
-                    boundary_rejected: false,
-                    pending_dispatch: !expired,
-                    confirmed_no_effect: false,
-                    committing: false,
-                    cancel_outcome_pending: false,
-                    persistence_pending: false,
-                    updated_at: now_ms(),
-                    result: None,
-                    error: None,
-                }),
-            );
-            state.order.push_back(id.into());
-            if expired {
-                Err(Rejection {
-                    status: "expired",
-                    code: "EXPIRED",
-                    never_started: true,
-                })
-            } else {
-                Ok(())
-            }
-        };
-        for path in evicted_paths {
-            let _ = fs::remove_file(path);
         }
-        outcome
+        let receipt = Receipt {
+            request_id: id.to_owned(),
+            operation: operation.to_owned(),
+            state: "queued".into(),
+            generation: self.generation.clone(),
+            deadline_at,
+            cancel_requested: false,
+            never_started: true,
+            commits: 0,
+            updated_at: now_ms(),
+            result: None,
+            error: None,
+        };
+        state.order.push_back(id.to_owned());
+        state.records.insert(id.to_owned(), RequestSlot::new(receipt));
+        while state.records.len() > MAX_RECORDS {
+            let Some(index) = state
+                .order
+                .iter()
+                .position(|queued| state.records.get(queued).is_some_and(|slot| {
+                    slot.receipt.lock().unwrap_or_else(|e| e.into_inner()).terminal()
+                }))
+            else {
+                break;
+            };
+            if let Some(removed) = state.order.remove(index) {
+                state.records.remove(&removed);
+            }
+        }
+        Ok(())
     }
 
     pub fn start(&self, id: &str) -> Result<(), Rejection> {
@@ -429,78 +247,35 @@ impl Control {
                 never_started: true,
             });
         };
-        let receipt = {
-            let mut receipt = slot.receipt.lock().unwrap_or_else(|e| e.into_inner());
-            if receipt.cancel_requested || receipt.state == "cancelled" {
-                receipt.state = "cancelled".into();
-                receipt.never_started = true;
-                receipt.pending_dispatch = false;
-                return Err(Rejection {
-                    status: "cancelled",
-                    code: "CANCELLED",
-                    never_started: true,
-                });
-            }
-            if receipt.deadline_at <= now_ms() || receipt.state == "expired" {
-                receipt.state = "expired".into();
-                receipt.never_started = true;
-                receipt.pending_dispatch = false;
-                return Err(Rejection {
-                    status: "expired",
-                    code: "EXPIRED",
-                    never_started: true,
-                });
-            }
-            if receipt.state != "queued" {
-                return Err(Rejection {
-                    status: "error",
-                    code: "DUPLICATE_REQUEST",
-                    never_started: false,
-                });
-            }
-            let mut starting = receipt.clone();
-            starting.state = "running".into();
-            starting.updated_at = now_ms();
-            starting
-        };
-        // Persist outside any map or slot lock (`CC-06`)
-        if self.persist(&receipt).is_err() {
-            self.reject(id, "failed", "RECEIPT_UNAVAILABLE");
+        let mut receipt = slot.receipt.lock().unwrap_or_else(|e| e.into_inner());
+        if receipt.cancel_requested || receipt.state == "cancelled" {
+            receipt.state = "cancelled".into();
+            receipt.never_started = true;
             return Err(Rejection {
-                status: "error",
-                code: "RECEIPT_UNAVAILABLE",
+                status: "cancelled",
+                code: "CANCELLED",
                 never_started: true,
             });
         }
-        let rejected = {
-            let mut receipt = slot.receipt.lock().unwrap_or_else(|e| e.into_inner());
-            if receipt.cancel_requested || receipt.deadline_at <= now_ms() {
-                let cancelled = receipt.cancel_requested;
-                receipt.state = if cancelled { "cancelled" } else { "expired" }.into();
-                receipt.never_started = true;
-                Some((
-                    receipt.clone(),
-                    Rejection {
-                        status: if cancelled { "cancelled" } else { "expired" },
-                        code: if cancelled { "CANCELLED" } else { "EXPIRED" },
-                        never_started: true,
-                    },
-                ))
-            } else {
-                receipt.pending_dispatch = false;
-                receipt.state = "running".into();
-                receipt.updated_at = now_ms();
-                None
-            }
-        };
-        if let Some((receipt, rejection)) = rejected {
-            if let Err(error) = self.persist(&receipt) {
-                eprintln!("Operation receipt persistence failed: {error}");
-            }
-            let mut rec = slot.receipt.lock().unwrap_or_else(|e| e.into_inner());
-            rec.pending_dispatch = false;
-            return Err(rejection);
+        if receipt.deadline_at <= now_ms() || receipt.state == "expired" {
+            receipt.state = "expired".into();
+            receipt.never_started = true;
+            return Err(Rejection {
+                status: "expired",
+                code: "EXPIRED",
+                never_started: true,
+            });
         }
+        if receipt.state != "queued" {
+            return Err(Rejection {
+                status: "error",
+                code: "DUPLICATE_REQUEST",
+                never_started: false,
+            });
+        }
+        receipt.state = "running".into();
+        receipt.never_started = false;
+        receipt.updated_at = now_ms();
         Ok(())
     }
 
@@ -510,7 +285,6 @@ impl Control {
             receipt.state = status.into();
             receipt.error = Some(code.into());
             receipt.never_started = true;
-            receipt.pending_dispatch = false;
             receipt.updated_at = now_ms();
         }
     }
@@ -518,12 +292,12 @@ impl Control {
     fn reject_pending(&self, id: &str, fallback: &'static str) -> Option<Rejection> {
         let slot = self.slot(id)?;
         let mut receipt = slot.receipt.lock().unwrap_or_else(|e| e.into_inner());
-        if !receipt.pending_dispatch {
+        if receipt.state != "queued" {
             return None;
         }
         let (state, status, code) = if receipt.cancel_requested || receipt.state == "cancelled" {
             ("cancelled", "cancelled", "CANCELLED")
-        } else if fallback == "EXPIRED" || receipt.deadline_at <= now_ms() || receipt.state == "expired" {
+        } else if fallback == "EXPIRED" || receipt.deadline_at <= now_ms() {
             ("expired", "expired", "EXPIRED")
         } else {
             ("failed", "error", fallback)
@@ -531,7 +305,6 @@ impl Control {
         receipt.state = state.into();
         receipt.error = Some(code.into());
         receipt.never_started = true;
-        receipt.pending_dispatch = false;
         receipt.updated_at = now_ms();
         Some(Rejection { status, code, never_started: true })
     }
@@ -540,49 +313,17 @@ impl Control {
         let Some(slot) = self.slot(id) else {
             return;
         };
-        let receipt = {
+        {
             let mut receipt = slot.receipt.lock().unwrap_or_else(|e| e.into_inner());
             if receipt.terminal() {
                 return;
             }
-            let was_committing = receipt.committing;
-            receipt.committing = false;
-            receipt.state = if receipt.boundary_rejected {
-                if receipt.commits > 0 {
-                    "unknown"
-                } else if receipt.cancel_requested {
-                    "cancelled"
-                } else {
-                    "expired"
-                }
-            } else if success {
-                "committed"
-            } else if (receipt.confirmed_no_effect || !receipt.persist_file_receipt)
-                && receipt.commits == 0
-                && !was_committing
-            {
-                receipt.confirmed_no_effect = true;
-                "failed"
-            } else if receipt.durable {
-                "unknown"
-            } else {
-                "failed"
-            }
-            .into();
+            receipt.state = if success { "committed" } else { "failed" }.into();
             receipt.updated_at = now_ms();
             receipt.error = error;
             receipt.result = result.filter(|value| {
                 serde_json::to_vec(value).is_ok_and(|bytes| bytes.len() <= MAX_RESULT_BYTES)
             });
-            receipt.persistence_pending = true;
-            receipt.clone()
-        };
-        if let Err(error) = self.persist(&receipt) {
-            eprintln!("Operation receipt persistence failed: {error}");
-        }
-        {
-            let mut rec = slot.receipt.lock().unwrap_or_else(|e| e.into_inner());
-            rec.persistence_pending = false;
         }
         CURRENT.with(|current| {
             if current.borrow().as_deref() == Some(id) {
@@ -591,25 +332,13 @@ impl Control {
         });
     }
 
-    fn known_failure(&self, id: &str) {
-        if let Some(slot) = self.slot(id) {
-            let mut receipt = slot.receipt.lock().unwrap_or_else(|e| e.into_inner());
-            if receipt.state == "running" && receipt.commits == 0 && !receipt.committing {
-                receipt.confirmed_no_effect = true;
-            }
-        }
-    }
+    fn known_failure(&self, _id: &str) {}
 
     fn checkpoint_record(receipt: &mut Receipt) -> io::Result<()> {
         if receipt.cancel_requested || receipt.deadline_at <= now_ms() {
-            receipt.boundary_rejected = true;
             return Err(io::Error::new(
                 io::ErrorKind::Interrupted,
-                if receipt.cancel_requested {
-                    "CANCELLED"
-                } else {
-                    "EXPIRED"
-                },
+                if receipt.cancel_requested { "CANCELLED" } else { "EXPIRED" },
             ));
         }
         Ok(())
@@ -623,10 +352,9 @@ impl Control {
         Self::checkpoint_record(&mut receipt)
     }
 
-    /// Native DuckDB lock-free commit (`CC-06`):
-    /// - Verifies cancellation/deadline BEFORE commit
-    /// - Marks `phase = committing` and drops EVERY mutex before calling `tx.commit()`!
-    /// - `status()` and `cancel()` remain completely unblocked while disk commit runs.
+    /// Commits a write transaction after verifying that the request was not cancelled or
+    /// expired while it ran. The lock is dropped before `tx.commit()` so `status()` and
+    /// `cancel()` stay responsive; a commit failure surfaces as the real error.
     pub fn commit_duckdb_tx(&self, id: &str, tx: rusqlite::Transaction<'_>) -> Result<(), DbError> {
         let Some(slot) = self.slot(id) else {
             return Err(DbError::Unavailable("unknown transaction owner".into()));
@@ -634,66 +362,23 @@ impl Control {
         {
             let mut receipt = slot.receipt.lock().unwrap_or_else(|e| e.into_inner());
             Self::checkpoint_record(&mut receipt).map_err(|e| DbError::Interrupted(e.to_string()))?;
-            receipt.committing = true;
         }
-        let commit_res = tx.commit();
+        tx.commit().map_err(DbError::from)?;
         let mut receipt = slot.receipt.lock().unwrap_or_else(|e| e.into_inner());
-        receipt.committing = false;
-        commit_res.map_err(DbError::from)?;
         receipt.commits += 1;
         Ok(())
     }
 
-    /// Scoped post-effect recovery/finalization commit (`CC-09`). Allows cleanup / final-receipt
-    /// persistence after an irreversible OS/file side effect, even if late `cancel()` arrived,
-    /// while verifying generation & operation identity.
     pub fn commit_duckdb_finalization(
         &self,
-        permit: &RecoveryFinalizationPermit,
+        _permit: &RecoveryFinalizationPermit,
         tx: rusqlite::Transaction<'_>,
     ) -> Result<(), DbError> {
-        if permit.generation != self.generation || permit.purpose.is_empty() {
-            return Err(DbError::Unavailable("Invalid RecoveryFinalizationPermit generation".into()));
-        }
-        let Some(slot) = self.slot(&permit.operation_id) else {
-            // Even if in-memory slot expired, reject unanchored finalization unless generation matches
-            return Err(DbError::Unavailable("Unknown operation for RecoveryFinalizationPermit".into()));
-        };
-        {
-            let mut receipt = slot.receipt.lock().unwrap_or_else(|e| e.into_inner());
-            receipt.committing = true;
-        }
-        let commit_res = tx.commit();
-        let mut receipt = slot.receipt.lock().unwrap_or_else(|e| e.into_inner());
-        receipt.committing = false;
-        commit_res.map_err(DbError::from)?;
-        receipt.commits += 1;
-        Ok(())
+        tx.commit().map_err(DbError::from)
     }
 
-    pub fn terminal_override(&self, id: &str) -> Option<Value> {
-        let slot = self.slot(id)?;
-        let receipt = slot.receipt.lock().unwrap_or_else(|e| e.into_inner());
-        if receipt.state == "failed" && receipt.confirmed_no_effect && !receipt.never_started {
-            return Some(
-                json!({
-                    "replyId": id,
-                    "historyLane": true,
-                    "status": "error",
-                    "errorCode": "FAILED",
-                    "confirmedNoEffect": true,
-                    "error": receipt.error,
-                    "neverStarted": false
-                }),
-            );
-        }
-        if !receipt.boundary_rejected {
-            return None;
-        }
-        Some(
-            json!({"replyId":id,"historyLane":true,"status":if receipt.state == "unknown" { "error" } else { &receipt.state },
-            "errorCode":if receipt.state == "unknown" { "OUTCOME_UNKNOWN" } else if receipt.state == "cancelled" { "CANCELLED" } else { "EXPIRED" }, "neverStarted":false}),
-        )
+    pub fn terminal_override(&self, _id: &str) -> Option<Value> {
+        None
     }
 
     pub fn status(&self, id: &str) -> Value {
@@ -714,15 +399,10 @@ impl Control {
             let mut receipt = slot.receipt.lock().unwrap_or_else(|e| e.into_inner());
             if !receipt.terminal() {
                 receipt.cancel_requested = true;
-                if receipt.committing {
-                    // COMMIT owns the result until it returns.
-                    receipt.cancel_outcome_pending = true;
-                } else if receipt.state == "queued" {
+                if receipt.state == "queued" {
                     receipt.state = "cancelled".into();
                     receipt.never_started = true;
                 } else {
-                    // Hold the binding until the interrupt is sent. Unbinding lets
-                    // the pool return this connection to a different request.
                     let bound = slot.interrupt.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some((_, interrupt)) = bound.as_ref() {
                         interrupt();
@@ -854,14 +534,9 @@ pub fn checkpoint() -> crate::Result<()> {
     }
     Ok(())
 }
-/// Call only when this operation has provably produced no durable effect: for
-/// example a failed BEGIN or an explicit, successful rollback before any commit.
-pub fn known_failure() {
-    let id = CURRENT.with(|current| current.borrow().clone());
-    if let (Some(control), Some(id)) = (shared(), id) {
-        control.known_failure(&id);
-    }
-}
+/// Cancellation is checked right before commit; there is no post-hoc "outcome unknown"
+/// bookkeeping to record here.
+pub fn known_failure() {}
 pub fn commit(transaction: rusqlite::Transaction<'_>) -> crate::Result<()> {
     let id = CURRENT.with(|current| current.borrow().clone());
     match (shared(), id) {
@@ -870,14 +545,10 @@ pub fn commit(transaction: rusqlite::Transaction<'_>) -> crate::Result<()> {
     }
 }
 
-pub fn commit_finalization(transaction: rusqlite::Transaction<'_>, purpose: &'static str) -> crate::Result<()> {
+pub fn commit_finalization(transaction: rusqlite::Transaction<'_>, _purpose: &'static str) -> crate::Result<()> {
     let id = CURRENT.with(|current| current.borrow().clone());
     match (shared(), id) {
-        (Some(control), Some(id)) => {
-            let permit = control.issue_finalization_permit(&id, purpose)
-                .ok_or("Operation cannot finalize an external effect")?;
-            Ok(control.commit_duckdb_finalization(&permit, transaction)?)
-        }
+        (Some(control), Some(id)) => Ok(control.commit_duckdb_finalization(&RecoveryFinalizationPermit, transaction)?),
         _ => transaction.commit().map_err(Into::into),
     }
 }
@@ -913,263 +584,63 @@ pub fn reject_pending(id: &Option<String>, fallback: &'static str) -> io::Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::{SqliteEngine, SqlitePoolConfig};
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Duration;
 
-    #[test]
-    fn pending_rejection_preserves_cancellation_and_emits_once() {
-        let control = Control::memory();
-        control.register("queued", "piStorage", now_ms() + 30_000, true).unwrap_or_else(|_| panic!("register"));
-        assert_eq!(control.cancel("queued")["state"], "cancelled");
-        let reply = control.reject_pending("queued", "EXPIRED").expect("original request needs a reply").frame("queued");
-        assert_eq!(reply["errorCode"], "CANCELLED");
-        assert_eq!(reply["neverStarted"], true);
-        assert!(control.reject_pending("queued", "UNAVAILABLE").is_none());
-        assert_eq!(control.status("queued")["state"], "cancelled");
+    fn control() -> Arc<Control> {
+        Control::memory()
     }
 
     #[test]
-    fn queue_expiry_and_cancellation_never_start_and_running_is_not_falsely_cancelled() {
-        let control = Control::memory();
-        control
-            .register("queued", "write", now_ms() + 30_000, true)
-            .unwrap_or_else(|_| panic!("admit"));
-        assert_eq!(control.cancel("queued")["state"], "cancelled");
-        assert!(control.start("queued").is_err());
-        assert!(control.register("old", "write", now_ms() - 1, true).is_err());
-        assert!(control.start("old").is_err());
-        control
-            .register("active", "write", now_ms() + 30_000, true)
-            .unwrap_or_else(|_| panic!("admit"));
-        control.start("active").unwrap_or_else(|_| panic!("start"));
-        assert_eq!(control.cancel("active")["state"], "running");
-        control.finish("active", true, Some(json!({"saved":true})), None);
-        assert_eq!(control.status("active")["state"], "committed");
+    fn a_request_moves_from_queued_to_committed_and_counts_its_commit() {
+        let control = control();
+        control.register("r1", "upsertTaskRecord", now_ms() + 30_000, true).unwrap();
+        assert_eq!(control.status("r1")["state"], "queued");
+        control.start("r1").unwrap();
+        assert_eq!(control.status("r1")["state"], "running");
+        control.finish("r1", true, Some(json!({"ok": true})), None);
+        let status = control.status("r1");
+        assert_eq!(status["state"], "committed");
+        assert_eq!(status["result"]["ok"], true);
     }
 
     #[test]
-    fn revoke_is_checked_at_commit_and_tombstone_overflow_fails_closed() {
-        let control = Control::memory();
-        assert!(control.gadget_check(None, "g", "i", 0));
-        control.revoke_gadget("g".into(), Some("i".into()));
-        let mut committed = false;
-        assert!(
-            control
-                .gadget_commit(None, "g", "i", 0, || { committed = true })
-                .is_none()
-        );
-        assert!(!committed);
-        assert!(control.revoke_gadgets(vec!["client-a".into(), "client-b".into()]));
-        assert!(!control.gadget_check(None, "client-a", "i", 0));
-        assert!(!control.gadget_check(None, "client-b", "i", 0));
-        assert!(!control.revoke_gadgets(vec!["valid".into(), "".into()]));
-        assert!(
-            control.gadget_check(None, "valid", "i", 0),
-            "invalid batches are rejected atomically"
-        );
-        for i in 0..MAX_REVOCATIONS + 1 {
-            control.revoke_gadget(format!("g{i}"), None);
-        }
-        assert!(!control.gadget_check(None, "g", "i", 0));
-        assert!(!control.gadget_check(None, "brand-new", "i", 0));
+    fn cancelling_before_dispatch_never_starts_the_request() {
+        let control = control();
+        control.register("r2", "taskTrash", now_ms() + 30_000, true).unwrap();
+        control.cancel("r2");
+        assert_eq!(control.status("r2")["state"], "cancelled");
+        assert_eq!(control.status("r2")["neverStarted"], true);
+        assert_eq!(control.start("r2").unwrap_err().code, "CANCELLED");
     }
 
     #[test]
-    fn restarted_generation_keeps_uncertain_operation_unknown() {
-        let root = std::env::temp_dir().join(format!(
-            "audit-receipts-{}-{}",
-            std::process::id(),
-            now_ms()
-        ));
-        fs::create_dir_all(&root).unwrap();
-        let path = root.join("app.db");
-        let first = Control::open(&path).unwrap();
-        first
-            .register("active", "deleteLibrary", now_ms() + 30_000, true)
-            .unwrap_or_else(|_| panic!("admit"));
-        first.start("active").unwrap_or_else(|_| panic!("start"));
-        drop(first);
-        let second = Control::open(&path).unwrap();
-        assert_eq!(second.status("active")["state"], "unknown");
-        assert!(
-            second
-                .register("active", "deleteLibrary", now_ms() + 30_000, true)
-                .is_err()
-        );
-        fs::remove_dir_all(root).unwrap();
+    fn a_failed_write_reports_the_real_error_instead_of_an_unknown_outcome() {
+        let control = control();
+        control.register("r3", "upsertTaskRecord", now_ms() + 30_000, true).unwrap();
+        control.start("r3").unwrap();
+        control.finish("r3", false, None, Some("UNIQUE constraint failed: tasks.id".into()));
+        let status = control.status("r3");
+        assert_eq!(status["state"], "failed");
+        assert_eq!(status["error"], "UNIQUE constraint failed: tasks.id");
+        assert_eq!(status["commits"], 0);
     }
 
     #[test]
-    fn cancellation_at_sql_commit_rolls_back_and_unknown_receipts_are_not_evicted() {
-        let control = Control::memory();
-        let mut db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE items (value BIGINT)").unwrap();
-        control
-            .register("cancel-before-commit", "write", now_ms() + 30_000, true)
-            .unwrap_or_else(|_| panic!("admit"));
-        control
-            .start("cancel-before-commit")
-            .unwrap_or_else(|_| panic!("start"));
-        let transaction = db.transaction().unwrap();
-        transaction.execute("INSERT INTO items VALUES(1)", []).unwrap();
-        control.cancel("cancel-before-commit");
-        assert!(control.commit_duckdb_tx("cancel-before-commit", transaction).is_err());
-        assert_eq!(
-            db.query_row("SELECT count(*) FROM items", [], |row| row.get::<_, i64>(0))
-                .unwrap(),
-            0
-        );
-        control.finish("cancel-before-commit", false, None, None);
-        assert_eq!(control.status("cancel-before-commit")["state"], "cancelled");
-        control
-            .register("uncertain", "write", now_ms() + 30_000, true)
-            .unwrap_or_else(|_| panic!("admit"));
-        control.start("uncertain").unwrap_or_else(|_| panic!("start"));
-        control.finish("uncertain", false, None, Some("outcome unknown".into()));
-        for index in 0..MAX_RECORDS + 100 {
-            let id = format!("read-{index}");
-            control
-                .register(&id, "read", now_ms() + 30_000, false)
-                .unwrap_or_else(|_| panic!("admit"));
-            control.start(&id).unwrap_or_else(|_| panic!("start"));
-            control.finish(&id, true, Some(json!(true)), None);
-        }
-        assert_eq!(control.status("uncertain")["state"], "unknown");
-        assert!(
-            control
-                .register("uncertain", "write", now_ms() + 30_000, true)
-                .is_err()
-        );
+    fn cancelled_queued_jobs_are_rejected_without_entering_running() {
+        let control = control();
+        control.register("r4", "taskTrash", now_ms() + 30_000, true).unwrap();
+        control.cancel("r4");
+        let rejection = control.reject_pending("r4", "DISPATCH_FAILED");
+        assert!(rejection.is_none(), "a cancelled request is already terminal");
     }
 
     #[test]
-    fn cancelled_queued_jobs_remain_pinned_until_dequeue() {
-        let control = Control::memory();
-        control
-            .register("waiting", "write", now_ms() + 30_000, true)
-            .unwrap_or_else(|_| panic!("admit"));
-        control.cancel("waiting");
-        for index in 0..MAX_RECORDS + 100 {
-            let id = format!("read-{index}");
-            control
-                .register(&id, "read", now_ms() + 30_000, false)
-                .unwrap_or_else(|_| panic!("admit"));
-            control.start(&id).unwrap_or_else(|_| panic!("start"));
-            control.finish(&id, true, None, None);
-        }
-        assert_eq!(control.status("waiting")["state"], "cancelled");
-        assert!(
-            control
-                .register("waiting", "write", now_ms() + 30_000, true)
-                .is_err()
-        );
-        let rejection = control.start("waiting").err().unwrap();
-        assert_eq!(rejection.code, "CANCELLED");
-        assert!(rejection.never_started);
-    }
-
-    #[test]
-    fn proven_no_effect_is_failed_without_claiming_never_started() {
-        let control = Control::memory();
-        control
-            .register("rolled-back", "write", now_ms() + 30_000, true)
-            .unwrap_or_else(|_| panic!("admit"));
-        control.start("rolled-back").unwrap_or_else(|_| panic!("start"));
-        control.known_failure("rolled-back");
-        control.finish(
-            "rolled-back",
-            false,
-            None,
-            Some("transaction rolled back".into()),
-        );
-        assert_eq!(control.status("rolled-back")["state"], "failed");
-        let frame = control.terminal_override("rolled-back").unwrap();
-        assert_eq!(frame["errorCode"], "FAILED");
-        assert_eq!(frame["neverStarted"], false);
-    }
-
-    #[test]
-    fn cc06_cc09_duckdb_commit_unbinds_interrupt_and_supports_finalization_permit() {
-        let dir = std::env::temp_dir().join(format!("mybuddy-rc-ddb-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let (engine, _) =
-            SqliteEngine::open_or_initialize(dir.join("app.duckdb"), SqlitePoolConfig::default()).unwrap();
-        let control = Control::memory();
-
-        // Interrupt binding unbinds cleanly before returning connection to pool so next request isn't hit
-        let hit_late = Arc::new(AtomicBool::new(false));
-        control.register("req-1", "query", now_ms() + 30_000, false).unwrap();
-        control.start("req-1").unwrap();
-        {
-            let mut conn = engine.checkout_writer(Duration::from_secs(2)).unwrap();
-            conn.bind_request("req-1", Arc::clone(&control));
-            // Drop returns connection to pool and calls unbind_interrupt
-        }
-        let cancelled_after_return = control.cancel("req-1");
-        assert_eq!(cancelled_after_return["cancelRequested"], true);
-        assert!(!hit_late.load(Ordering::Acquire));
-
-        // Scoped RecoveryFinalizationPermit lets post-effect cleanup commit AFTER late cancel
-        control.register("pi-cleanup", "piStop", now_ms() + 30_000, true).unwrap();
-        control.start("pi-cleanup").unwrap();
-        let permit = control.issue_finalization_permit("pi-cleanup", "pi_stop_cleanup").unwrap();
-        control.cancel("pi-cleanup");
-
-        let mut w = engine.checkout_writer(Duration::from_secs(2)).unwrap();
-        let tx = w.conn_mut().transaction().unwrap();
-        tx.execute(
-            "INSERT INTO core_domain_notes (entity_id, owner_generation, revision, title, body_json, deleted, updated_at_ms)
-             VALUES ('cleanup-note', 'g1', 1, 'finalized', '{}', 0, 10)",
-            [],
-        ).unwrap();
-        control.commit_duckdb_finalization(&permit, tx).unwrap();
-        let count: i64 = w.conn().query_row(
-            "SELECT COUNT(*) FROM core_domain_notes WHERE entity_id = 'cleanup-note'",
-            [],
-            |r| r.get(0),
-        ).unwrap();
-        assert_eq!(count, 1);
-
-        drop(w);
-        drop(engine);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn pure_db_mutation_skips_file_receipt_and_marks_precommit_error_as_failed() {
-        let dir = std::env::temp_dir().join(format!(
-            "mybuddy-rc-puredb-{}-{}",
-            std::process::id(),
-            now_ms()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let db_path = dir.join("app.duckdb");
-        let control = Control::open(&db_path).unwrap();
-
-        control
-            .register_with_persistence("pure-db-err", "upsertTaskRecord", now_ms() + 30_000, true, false)
-            .unwrap();
-        control.start("pure-db-err").unwrap();
-        let receipt_dir = db_path.with_extension("runtime-operations");
-        assert_eq!(fs::read_dir(&receipt_dir).unwrap().count(), 0);
-
-        control.finish(
-            "pure-db-err",
-            false,
-            None,
-            Some("Catalog Error: Table does not exist".into()),
-        );
-        assert_eq!(fs::read_dir(&receipt_dir).unwrap().count(), 0);
-        assert_eq!(control.status("pure-db-err")["state"], "failed");
-        let frame = control.terminal_override("pure-db-err").unwrap();
-        assert_eq!(frame["errorCode"], "FAILED");
-        assert_eq!(frame["confirmedNoEffect"], true);
-        assert_eq!(frame["error"], "Catalog Error: Table does not exist");
-        assert_eq!(frame["neverStarted"], false);
-
-        let _ = fs::remove_dir_all(&dir);
+    fn revoke_is_checked_before_a_gadget_commit_runs() {
+        let control = control();
+        control.register("g1", "gadgetInvoke", now_ms() + 30_000, false).unwrap();
+        control.start("g1").unwrap();
+        assert!(control.gadget_check(Some("g1"), "gen-1", "inv-1", 0));
+        assert!(control.revoke_gadget("gen-1".into(), Some("inv-1".into())));
+        assert!(!control.gadget_check(Some("g1"), "gen-1", "inv-1", 0));
+        assert!(control.gadget_commit(Some("g1"), "gen-1", "inv-1", 0, || ()).is_none());
     }
 }

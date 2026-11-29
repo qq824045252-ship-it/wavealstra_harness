@@ -22,8 +22,6 @@ interface ActiveExecution {
   control?: Promise<void>;
 }
 
-const MAX_PENDING_DURABLE_PROGRESS = 192;
-const MAX_IN_FLIGHT_DELTAS = 192;
 const DURABLE_RETRY_DELAYS_MS = [0, 50, 150];
 
 export class DurableProgressDeliveryError extends Error {
@@ -38,7 +36,6 @@ export class DurableProgressDeliveryError extends Error {
 class ExecutionProgressStream {
   private readonly inFlight = new Set<Promise<void>>();
   private durableTail?: Promise<void>;
-  private durableQueued = 0;
   private failure?: Error;
   private sealed = false;
   private closed = false;
@@ -52,7 +49,6 @@ class ExecutionProgressStream {
     if (this.closed || this.sealed) return Promise.reject(new DurableProgressDeliveryError("Execution progress stream is closed"));
     if (this.failure) return Promise.reject(this.failure);
     if (ephemeral) {
-      if (this.inFlight.size >= MAX_IN_FLIGHT_DELTAS) return this.overloaded("Live");
       const seq = ++this.sequence;
       const dispatch = () => this.send(progress, undefined, seq);
       const sent = this.durableTail ? this.durableTail.then(dispatch) : dispatch();
@@ -65,25 +61,16 @@ class ExecutionProgressStream {
       return Promise.resolve();
     }
 
-    if (this.durableQueued >= MAX_PENDING_DURABLE_PROGRESS) return this.overloaded("Durable");
-    this.durableQueued++;
     const id = randomUUID();
     const barrier = Promise.all([...this.inFlight, this.durableTail]);
     const task = barrier.then(() => this.sendDurableWithRetry(progress, id));
     this.durableTail = task;
     void task.then(() => {
-      this.durableQueued--;
       if (this.durableTail === task) this.durableTail = undefined;
     }, error => {
-      this.durableQueued--;
       this.failure ??= error;
     });
     return task;
-  }
-
-  private overloaded(kind: string): Promise<never> {
-    this.failure = new DurableProgressDeliveryError(kind + " progress overloaded");
-    return Promise.reject(this.failure);
   }
 
   private async sendDurableWithRetry(progress: unknown, progressId: string): Promise<void> {
@@ -357,7 +344,7 @@ export class ExecutionHostBridge {
         try {
           await this.runner[action]?.(exec.executionId, exec.taskId);
         } catch (error) {
-          result = { status: "unknown", errorMessage: error instanceof Error ? error.message : String(error) };
+          result = { status: "failed", errorMessage: error instanceof Error ? error.message : String(error) };
         }
         if (current.control !== control) return;
         await current.settle(result);
@@ -383,12 +370,11 @@ export class ExecutionHostBridge {
       settle: async result => {
         const control = active.control;
         try {
-          // Settlement must not wait for a progress RPC the far side is still holding:
-          // Core already rejects a stale boundary with STREAM_SEQUENCE_GAP and the retry
-          // below confirms the outstanding sends exactly then.
+          // Settlement only waits for frames already handed to the transport: the
+          // desktop pulls the current view, so no strict stream cursor is confirmed.
           await progressStream.seal();
         } catch (error) {
-          result = { status: "unknown", errorMessage: error instanceof Error ? error.message : String(error) };
+          result = { status: "failed", errorMessage: error instanceof Error ? error.message : String(error) };
         }
         if (client.isClosed || active.control !== control || this.active.get(exec.executionId) !== active) return;
         try {
@@ -400,21 +386,7 @@ export class ExecutionHostBridge {
             ownerGeneration: exec.ownerGeneration,
             hostGeneration: this.hostGeneration,
           });
-          let reply = await settle(result);
-          if (reply.code === "STREAM_SEQUENCE_GAP") {
-            // A settlement can reach Core before the last frame. Only a Core-confirmed
-            // gap requires waiting for outstanding sends and retrying the boundary.
-            try {
-              await progressStream.confirmPending();
-              if (active.control !== control || client.isClosed) return;
-              reply = await settle(result);
-            } catch (error) {
-              result = { status: "unknown", errorMessage: String(error) };
-            }
-            if (reply.code === "STREAM_SEQUENCE_GAP" && active.control === control && !client.isClosed) {
-              reply = await settle({ status: "unknown", errorMessage: result.errorMessage ?? "Core could not confirm the complete execution stream" });
-            }
-          }
+          const reply = await settle(result);
           if (reply.status !== "ok") {
             console.warn("[ExecutionHostBridge] Core rejected settlement:", reply.code ?? reply.status);
             return;

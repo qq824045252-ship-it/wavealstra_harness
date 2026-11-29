@@ -13,11 +13,9 @@ mod native_hooks;
 mod read_hints;
 mod improvement_packages;
 mod improvement_review;
-mod outbox_publisher;
 mod relation_catalog;
 mod resource_gate;
 mod search_postings;
-mod snapshot_cut;
 mod trigger_effects;
 mod artifact_cleanup;
 mod artifact_content;
@@ -59,6 +57,7 @@ mod dots_foreground_data;
 mod dots_proactive_data;
 mod dots_reply_data;
 mod dots_scheduler;
+mod domain_notify;
 mod durable;
 mod durable_task_projection;
 mod task_workspace_authority;
@@ -1563,7 +1562,6 @@ fn dispatch_workspace(
 fn start_read_pool(
     engine: Arc<database::SqliteEngine>,
     gate: Arc<resource_gate::ResourceGate>,
-    outbox: Arc<outbox_publisher::OutboxPublisher>,
     staged: Arc<embedding_index::StagedVectors>,
     executor_tracker: Arc<business_protocol::ExecutorTracker>,
 ) -> io::Result<WorkerPool<Request>> {
@@ -1577,51 +1575,32 @@ fn start_read_pool(
             (
                 Arc::clone(&engine),
                 Arc::clone(&gate),
-                Arc::clone(&outbox),
                 HashMap::<String, durable::HistorySession>::new(),
                 Arc::clone(&staged),
                 Arc::clone(&executor_tracker),
             )
         },
-        |(engine, gate, outbox, durable_sessions, staged, tracker), id, request| {
+        |(engine, gate, durable_sessions, staged, tracker), id, request| {
             if !request_control::begin(&id) {
                 return true;
             }
-            let result = if let Request::CoreEventsSnapshot { domain } = request {
-                (|| -> Result<Data> {
-                    let mut pinned = snapshot_cut::StrongSnapshotCut::acquire(
-                        engine,
-                        gate,
-                        outbox,
-                        &business_protocol::current_core_generation(),
-                        Duration::from_secs(30),
-                        Duration::from_secs(5),
-                    )?;
-                    let data = business_protocol::events_snapshot(pinned.conn(), domain.as_deref())
-                        .map(Data::Json);
-                    let _ = pinned.release_lease();
-                    data
-                })()
-            } else {
-                (|| -> Result<Data> {
-                    let mut pooled = engine.checkout_reader(Duration::from_secs(15))?;
-                    if let (Some(req_id), Some(ctrl)) = (id.as_deref(), request_control::shared()) {
-                        pooled.bind_request(req_id, ctrl.clone());
-                    }
-                    let mut side_effects = None;
-                    read(
-                        pooled.conn_mut(),
-                        engine,
-                        gate,
-                        outbox,
-                        durable_sessions,
-                        staged,
-                        tracker,
-                        &mut side_effects,
-                        request,
-                    )
-                })()
-            };
+            let result = (|| -> Result<Data> {
+                let mut pooled = engine.checkout_reader(Duration::from_secs(15))?;
+                if let (Some(req_id), Some(ctrl)) = (id.as_deref(), request_control::shared()) {
+                    pooled.bind_request(req_id, ctrl.clone());
+                }
+                let mut side_effects = None;
+                read(
+                    pooled.conn_mut(),
+                    engine,
+                    gate,
+                    durable_sessions,
+                    staged,
+                    tracker,
+                    &mut side_effects,
+                    request,
+                )
+            })();
             write_reply(&id, result, false).is_ok()
         },
     )
@@ -1931,7 +1910,6 @@ fn read(
     db: &mut Connection,
     engine: &Arc<database::SqliteEngine>,
     gate: &Arc<resource_gate::ResourceGate>,
-    outbox: &Arc<outbox_publisher::OutboxPublisher>,
     durable_sessions: &mut HashMap<String, durable::HistorySession>,
     staged: &embedding_index::StagedVectors,
     executor_tracker: &business_protocol::ExecutorTracker,
@@ -2113,7 +2091,6 @@ fn read(
             if batches.iter().flatten().any(|write| pi_storage::goal_user_input_task(write).is_some()));
         let result = payload.execute(db).map(Data::Json);
         if result.is_ok() && may_publish_goal {
-            outbox.wake();
         }
         return result;
     }
@@ -2135,17 +2112,8 @@ fn read(
         return Ok(Data::Json(data));
     }
     if let Request::CoreEventsSnapshot { domain } = request {
-        let mut pinned = snapshot_cut::StrongSnapshotCut::acquire(
-            engine,
-            gate,
-            outbox,
-            &business_protocol::current_core_generation(),
-            Duration::from_secs(30),
-            Duration::from_secs(5),
-        )?;
-        let result = business_protocol::events_snapshot(pinned.conn(), domain.as_deref()).map(Data::Json);
-        let _ = pinned.release_lease();
-        return result;
+        let mut pooled = engine.checkout_reader(Duration::from_secs(15))?;
+        return business_protocol::events_snapshot(pooled.conn(), domain.as_deref()).map(Data::Json);
     }
     if let Request::CoreEventsReplay {
         after_seq,
@@ -2550,7 +2518,6 @@ fn read(
             return Ok(Data::Json(serde_json::json!({ "status": "rejected", "code": "executor_fenced" })));
         };
         let result = goal_continuation::write(db, command, &client)?;
-        if result.get("workId").is_some() { outbox.wake(); }
         return Ok(Data::Json(result));
     }
     if let Request::ReadConversationBranchData { query, client } = request {
@@ -2559,7 +2526,6 @@ fn read(
     if let Request::CreateConversationGoal { operation_id, draft } = request {
         let result = conversation_goal_write::create(db, &operation_id, draft)?;
         if result["replayed"].as_bool() == Some(false) {
-            outbox.wake();
         }
         return Ok(Data::Json(result));
     }
@@ -2571,7 +2537,6 @@ fn read(
         };
         let result = conversation_goal_write::mutate(db, &operation_id, mutation, &client)?;
         if result["replayed"].as_bool() == Some(false) {
-            outbox.wake();
         }
         return Ok(Data::Json(result));
     }
@@ -4415,7 +4380,6 @@ fn resource_plan_for_request(request: &Request) -> Vec<resource_gate::ResourceRe
 fn start_database_writer(
     engine: Arc<database::SqliteEngine>,
     gate: Arc<resource_gate::ResourceGate>,
-    outbox: Arc<outbox_publisher::OutboxPublisher>,
     staged: Arc<embedding_index::StagedVectors>,
     executor_tracker: Arc<business_protocol::ExecutorTracker>,
 ) -> io::Result<writer_admission::DatabaseWriter> {
@@ -4427,13 +4391,12 @@ fn start_database_writer(
             (
                 Arc::clone(&engine),
                 Arc::clone(&gate),
-                Arc::clone(&outbox),
                 HashMap::<String, durable::HistorySession>::new(),
                 Arc::clone(&staged),
                 Arc::clone(&executor_tracker),
             )
         },
-        |(engine, gate, outbox, sessions, staged, tracker), id, request, lease| {
+        |(engine, gate, sessions, staged, tracker), id, request, lease| {
             if !request_control::begin(&id) {
                 return true;
             }
@@ -4455,7 +4418,6 @@ fn start_database_writer(
                         command,
                     )?;
                     if fx.data["deferredGoals"].as_u64().is_some_and(|count| count > 0) {
-                        outbox.wake();
                     }
                     let data = fx.data.clone();
                     side_effects = Some(fx);
@@ -4470,7 +4432,6 @@ fn start_database_writer(
                     pooled.conn_mut(),
                     engine,
                     gate,
-                    outbox,
                     sessions,
                     staged,
                     tracker,
@@ -4637,7 +4598,7 @@ fn run() -> Result<()> {
         db_schema::materialize_seeds_and_repairs(init_writer.conn_mut())?;
     }
     let gate = resource_gate::ResourceGate::new(256);
-    let outbox = outbox_publisher::OutboxPublisher::new();
+    let outbox = domain_notify::DomainNotify::new();
     let control = request_control::Control::open(&db_path)?;
     request_control::install(control.clone());
     let host_control = control.clone();
@@ -4674,8 +4635,6 @@ fn run() -> Result<()> {
             let _ = request_control::emit(&serde_json::json!({ "coreEvent": event }));
         }
     }));
-    let publisher_worker = outbox.start_worker(Arc::clone(&engine), Arc::clone(&gate),
-        business_protocol::current_core_generation())?;
     let scheduler_ticker = if std::env::var_os("MYBUDDY_CORE_SUPERVISED").is_some()
         && std::env::var("MYBUDDY_WORK_AUTO_TICK_MS").ok().as_deref() != Some("0")
     {
@@ -4799,7 +4758,6 @@ fn run() -> Result<()> {
                 database_writer = Some(start_database_writer(
                     Arc::clone(&engine),
                     Arc::clone(&gate),
-                    Arc::clone(&outbox),
                     staged.clone(),
                     executor_tracker.clone(),
                 )?);
@@ -4815,7 +4773,6 @@ fn run() -> Result<()> {
                 read_pool = Some(start_read_pool(
                     Arc::clone(&engine),
                     Arc::clone(&gate),
-                    Arc::clone(&outbox),
                     staged.clone(),
                     executor_tracker.clone(),
                 )?);
@@ -5318,7 +5275,6 @@ fn run() -> Result<()> {
                         pooled.conn_mut(),
                         &engine,
                         &gate,
-                        &outbox,
                         &mut durable_sessions,
                         &staged,
                         &executor_tracker,
@@ -5374,8 +5330,6 @@ fn run() -> Result<()> {
         worker.join().map_err(|_| "maintenance worker panicked")?;
     }
     gadget_http_host::stop_all();
-    outbox.close();
-    publisher_worker.join().map_err(|_| "domain outbox publisher panicked")?;
     engine.close();
     Ok(())
 }
@@ -5456,7 +5410,7 @@ mod request_classification_tests {
         let gate = resource_gate::ResourceGate::new(32);
         let hold = gate.acquire(vec![ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), "held".into()))],
             Duration::from_secs(1), || false).expect("hold the first task");
-        let writer = start_database_writer(engine.clone(), gate, outbox_publisher::OutboxPublisher::new(),
+        let writer = start_database_writer(engine.clone(), gate,
             Arc::new(embedding_index::StagedVectors::default()), Arc::new(business_protocol::ExecutorTracker::new()))?;
         for id in ["held", "free"] {
             let request = Request::WriteDurableTaskProjection { request: durable_task_projection::Request::BindBot {
@@ -5517,7 +5471,7 @@ mod request_classification_tests {
         let gate = resource_gate::ResourceGate::new(32);
         let hold = gate.acquire(vec![ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), "held".into()))],
             Duration::from_secs(1), || false).expect("hold the first task");
-        let writer = start_database_writer(engine.clone(), gate, outbox_publisher::OutboxPublisher::new(),
+        let writer = start_database_writer(engine.clone(), gate,
             Arc::new(embedding_index::StagedVectors::default()), Arc::new(business_protocol::ExecutorTracker::new()))?;
         for id in ["held", "free"] {
             let source = (id == "free").then(|| serde_json::json!({
@@ -5574,7 +5528,7 @@ mod request_classification_tests {
             vec![ResourceRequirement::exclusive(ResourceKey::Entity("gateway_channel".into(), "held".into()))],
             Duration::from_secs(1), || false,
         ).expect("hold the first channel");
-        let writer = start_database_writer(engine.clone(), gate, outbox_publisher::OutboxPublisher::new(),
+        let writer = start_database_writer(engine.clone(), gate,
             Arc::new(embedding_index::StagedVectors::default()), Arc::new(business_protocol::ExecutorTracker::new()))?;
         for id in ["held", "free"] {
             let request: Request = serde_json::from_value(serde_json::json!({
@@ -5626,7 +5580,7 @@ mod request_classification_tests {
         let gate = resource_gate::ResourceGate::new(32);
         let hold = gate.acquire(vec![ResourceRequirement::exclusive(ResourceKey::Entity("gateway_delivery".into(), "held".into()))],
             Duration::from_secs(1), || false).expect("hold candidate delivery");
-        let writer = start_database_writer(engine.clone(), gate, outbox_publisher::OutboxPublisher::new(),
+        let writer = start_database_writer(engine.clone(), gate,
             Arc::new(embedding_index::StagedVectors::default()), Arc::new(business_protocol::ExecutorTracker::new()))?;
         for id in ["held", "free"] {
             let request = serde_json::from_value(serde_json::json!({
@@ -5672,7 +5626,7 @@ mod request_classification_tests {
         let gate = resource_gate::ResourceGate::new(32);
         let hold = gate.acquire(vec![ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), "held".into()))],
             Duration::from_secs(1), || false).expect("hold the first task");
-        let writer = start_database_writer(engine.clone(), gate, outbox_publisher::OutboxPublisher::new(),
+        let writer = start_database_writer(engine.clone(), gate,
             Arc::new(embedding_index::StagedVectors::default()), Arc::new(business_protocol::ExecutorTracker::new()))?;
         for id in ["held", "free"] {
             let request: Request = serde_json::from_value(serde_json::json!({
@@ -5714,7 +5668,7 @@ mod request_classification_tests {
         let gate = resource_gate::ResourceGate::new(32);
         let hold = gate.acquire(vec![ResourceRequirement::exclusive(ResourceKey::Entity("bot_primary_user".into(), "held".into()))],
             Duration::from_secs(1), || false).expect("hold the first user's primary role");
-        let writer = start_database_writer(engine.clone(), gate, outbox_publisher::OutboxPublisher::new(),
+        let writer = start_database_writer(engine.clone(), gate,
             Arc::new(embedding_index::StagedVectors::default()), Arc::new(business_protocol::ExecutorTracker::new()))?;
         for id in ["held", "free"] {
             let request: Request = serde_json::from_value(serde_json::json!({
@@ -5764,7 +5718,7 @@ mod request_classification_tests {
         let gate = resource_gate::ResourceGate::new(32);
         let held = gate.acquire(vec![ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), "held".into()))],
             Duration::from_secs(1), || false).expect("hold the original task's write scope");
-        let writer = start_database_writer(engine.clone(), gate, outbox_publisher::OutboxPublisher::new(),
+        let writer = start_database_writer(engine.clone(), gate,
             Arc::new(embedding_index::StagedVectors::default()), Arc::new(business_protocol::ExecutorTracker::new()))?;
         for id in ["held", "free"] {
             let request: Request = serde_json::from_value(json!({
@@ -5824,7 +5778,7 @@ mod request_classification_tests {
             .expect("hold the first task's managed write resources");
         let gc_key = ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), "artifacts".into()));
         assert!(gate.acquire(vec![gc_key], Duration::from_millis(15), || false).is_err());
-        let writer = start_database_writer(engine.clone(), gate, outbox_publisher::OutboxPublisher::new(),
+        let writer = start_database_writer(engine.clone(), gate,
             Arc::new(embedding_index::StagedVectors::default()), Arc::new(business_protocol::ExecutorTracker::new()))?;
         writer.try_send(Some("held-artifact-write".into()), held).expect("enqueue held write");
         writer.try_send(Some("free-artifact-write".into()), make_request("free")?).expect("enqueue unrelated write");
@@ -5871,7 +5825,7 @@ mod request_classification_tests {
         }))?;
         let lock = gate.acquire(resource_plan_for_request(&source), Duration::from_secs(1), || false)
             .expect("hold the resources held by a source write");
-        let writer = start_database_writer(engine.clone(), gate, outbox_publisher::OutboxPublisher::new(),
+        let writer = start_database_writer(engine.clone(), gate,
             Arc::new(embedding_index::StagedVectors::default()), Arc::new(business_protocol::ExecutorTracker::new()))?;
         for (id, name) in [("gdt-held", "Held edit"), ("gdt-free", "Independent edit")] {
             let request: Request = serde_json::from_value(serde_json::json!({
@@ -5919,7 +5873,7 @@ mod request_classification_tests {
         let gate = resource_gate::ResourceGate::new(32);
         let hold = gate.acquire(vec![ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), "board-busy".into()))],
             Duration::from_secs(1), || false).expect("hold the original task's write scope");
-        let writer = start_database_writer(engine.clone(), gate.clone(), outbox_publisher::OutboxPublisher::new(),
+        let writer = start_database_writer(engine.clone(), gate.clone(), 
             Arc::new(embedding_index::StagedVectors::default()), Arc::new(business_protocol::ExecutorTracker::new()))?;
         for (index, (id, action)) in [("board-busy", "today"), ("board-busy", "clear"), ("board-busy", "visit"),
             ("board-free", "today")].into_iter().enumerate() {
@@ -5979,7 +5933,7 @@ mod request_classification_tests {
         let writer = start_database_writer(
             engine.clone(),
             gate.clone(),
-            outbox_publisher::OutboxPublisher::new(),
+            
             Arc::new(embedding_index::StagedVectors::default()),
             Arc::new(business_protocol::ExecutorTracker::new()),
         )?;
@@ -6014,7 +5968,7 @@ mod request_classification_tests {
     }
 
     #[test]
-    fn library_staging_has_durable_receipt_without_application_writer() {
+    fn library_staging_reports_the_real_failure_without_an_application_writer() {
         let request: Request = serde_json::from_value(serde_json::json!({
             "operation": "libraryText", "path": "input.txt", "stagingPath": "index.db",
             "expectedSize": 0, "chunkSize": 1024, "overlap": 32
@@ -6032,8 +5986,11 @@ mod request_classification_tests {
             .unwrap_or_else(|_| panic!("admit"));
         control.start("staging").unwrap_or_else(|_| panic!("start"));
         control.finish("staging", false, None, Some("copy interrupted".into()));
-        assert_eq!(control.status("staging")["state"], "unknown");
-        assert_eq!(control.status("staging")["durable"], true);
+        // Staging writes outlive the reply, but with no receipt journal the
+        // caller is told exactly what happened instead of "unknown".
+        let status = control.status("staging");
+        assert_eq!(status["state"], "failed");
+        assert_eq!(status["error"], "copy interrupted");
     }
 
     #[test]

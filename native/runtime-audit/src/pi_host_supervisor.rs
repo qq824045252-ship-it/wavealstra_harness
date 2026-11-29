@@ -9,7 +9,6 @@ use crate::business_protocol::{
     current_core_generation, dispatch_waiting_executions,
 };
 use crate::database::{SqliteEngine, PooledConnection};
-use crate::outbox_publisher::{OutboxEventDraft, OutboxGroupDraft, append_outbox_group_in_tx};
 use crate::resource_gate::ResourceLease;
 use crate::work_scheduler::now_ms;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -544,39 +543,7 @@ fn defer_interrupted_goals(
             params![now, work_id],
         )?;
         let group_id = format!("goal-continuation-restart:{}", json!([host_generation, work_id]));
-        append_outbox_group_in_tx(
-            tx,
-            &OutboxGroupDraft {
-                group_id: group_id.clone(),
-                operation_id: operation_id.clone(),
-                batch_index: batch_index as i64,
-                entity_key: format!("work:{work_id}"),
-                entity_revision: None,
-                previous_revision: None,
-                depends_on_group_id: None,
-                work_projection_user_id: user_id.clone(),
-            },
-            &[OutboxEventDraft {
-                event_id: group_id,
-                owner_generation: host_generation.into(),
-                domain: "work".into(),
-                kind: "work.goalContinuationDeferred".into(),
-                task_id: Some(task_id.clone()),
-                entity_id: work_id.clone(),
-                revision: *intent_revision,
-                command_id: Some(operation_id.clone()),
-                payload_json: json!({
-                    "taskId": task_id,
-                    "workId": work_id,
-                    "intentRevision": intent_revision,
-                    "attemptSerial": attempt_serial,
-                    "state": "deferred",
-                    "reason": "restart",
-                }).to_string(),
-            }],
-            now,
-        )?;
-    }
+}
     Ok(interrupted.len())
 }
 
@@ -2088,13 +2055,6 @@ mod tests {
         assert!(tracker.is_ready());
         assert_eq!(checkpoint(&db), "igniting");
 
-        let mut stmt = db.prepare(
-            "SELECT task_id, entity_id, work_projection_user_id FROM domain_outbox_events JOIN domain_outbox_groups USING (group_id)
-             WHERE kind = 'work.goalContinuationDeferred'",
-        ).unwrap();
-        let pending = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-            .unwrap().collect::<Result<Vec<(String, String, String)>, _>>().unwrap();
-        assert_eq!(pending, vec![("old-task".into(), "old-goal".into(), "goal-user".into())]);
     }
 
     #[test]

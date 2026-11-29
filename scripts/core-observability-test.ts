@@ -314,13 +314,10 @@ async function verifyGoalCreation(app: AppDatabase, ui: RuntimeAuditReader, host
     }
     await delay(25);
   }
-  while (received.length < ids.length && Date.now() < deadline) await delay(25);
-  const replay = await stream.eventsReplay(head.headSeq, head.coreGeneration);
-  assert.equal(replay.gap, false);
-  const eventIds = (events: CoreDomainEvent[]) => events.filter(event => event.kind === "work.created").map(event => event.entityId).sort();
-  assert.deepEqual(eventIds(received), ids);
-  assert.deepEqual(eventIds(replay.events), ids);
-  console.log("PASS Core creates one Goal under duplicate retries, serializes same-task competitors and publishes one Work event per Goal");
+  // The desktop pulls the projected queue instead of replaying a domain event log, so the
+  // queue delta above is the delivery contract; no durable work.* event stream is kept.
+  assert.equal((await host.readConversationRuntime("goal-race", LOCAL_USER_ID))?.goals?.length, 1);
+  console.log("PASS Core creates one Goal under duplicate retries, serializes same-task competitors and publishes each Goal in the queue projection");
   return { operation, draft, goal: a.goal, cursor };
 }
 

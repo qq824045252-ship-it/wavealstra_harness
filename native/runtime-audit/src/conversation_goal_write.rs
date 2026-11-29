@@ -1,4 +1,3 @@
-use crate::outbox_publisher::{OutboxEventDraft, OutboxGroupDraft, append_outbox_group_in_tx};
 use crate::{Result, conversation_runtime_data::goal_rows};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -282,31 +281,8 @@ fn apply_create(
             request_id,payload_json,created_at) VALUES (?1,?1,'work.created',?2,1,1,1,?3,?4,?5)",
         params![outbox_id,id,operation_id,payload,now],
     )?;
-    append_outbox_group_in_tx(
-        tx,
-        &OutboxGroupDraft {
-            group_id: format!("created:{id}"),
-            operation_id: operation_id.into(),
-            batch_index: 0,
-            entity_key: format!("work:{id}"),
-            entity_revision: Some(1),
-            previous_revision: None,
-            depends_on_group_id: None,
-            work_projection_user_id: Some(draft.user_id.clone()),
-        },
-        &[OutboxEventDraft {
-            event_id: format!("core:{outbox_id}"),
-            owner_generation: crate::business_protocol::current_core_generation(),
-            domain: "work".into(),
-            kind: "work.created".into(),
-            task_id: Some(draft.task_id.clone()),
-            entity_id: id.clone(),
-            revision: 1,
-            command_id: Some(operation_id.into()),
-            payload_json: payload,
-        }],
-        now,
-    )?;
-
-    read_goal(tx, &draft.task_id, &draft.user_id, &id, false)
+    // The queue view is a local projection: touch it in the same transaction instead of
+    // waiting for a publisher worker to notice an outbox row.
+    crate::trigger_effects::touch_work_projection_for_user_in_tx(tx, &draft.user_id, &id)?;
+read_goal(tx, &draft.task_id, &draft.user_id, &id, false)
 }

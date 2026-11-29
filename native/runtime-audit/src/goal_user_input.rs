@@ -1,11 +1,10 @@
 use crate::{
     Result,
-    outbox_publisher::{OutboxEventDraft, OutboxGroupDraft, append_outbox_group_in_tx},
     pi_storage,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{collections::HashMap, path::Path};
 
 #[derive(Deserialize)]
@@ -207,19 +206,7 @@ pub(crate) fn accept(
     if changed == 0 {
         return Ok(());
     }
-    let event_id = format!(
-        "goal-user-input:{}",
-        json!([incarnation, conversation_id, submission_id, entry_id])
-    );
-    append_outbox_group_in_tx(tx,
-        &OutboxGroupDraft { group_id: event_id.clone(), operation_id: event_id.clone(), batch_index: 0,
-            entity_key: format!("work:{}", fence.work_id), entity_revision: None,
-            previous_revision: None, depends_on_group_id: None, work_projection_user_id: Some(user_id) },
-        &[OutboxEventDraft { event_id: event_id.clone(), owner_generation: host.into(), domain: "work".into(),
-            kind: "work.goalContinuationCleared".into(), task_id: Some(fence.task_id.clone()),
-            entity_id: fence.work_id.clone(), revision: fence.intent_revision, command_id: Some(event_id),
-            payload_json: json!({"taskId":fence.task_id,"workId":fence.work_id,"intentRevision":fence.intent_revision,
-                "attemptSerial":fence.attempt_serial,"state":"idle","reason":"user_message",
-                "conversationId":conversation_id,"submissionId":submission_id,"entryId":entry_id}).to_string() }], now)?;
+    let _ = (incarnation, conversation_id, submission_id, entry_id);
+    crate::trigger_effects::touch_work_projection_for_user_in_tx(tx, &user_id, &fence.work_id)?;
     Ok(())
 }

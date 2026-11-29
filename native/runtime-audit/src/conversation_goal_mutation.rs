@@ -1,7 +1,6 @@
 use super::{MAX_CRITERIA, MAX_TOKEN_BUDGET, hash, read_goal, rejected};
 use crate::Result;
-use crate::business_protocol::{ClientContext, current_core_generation};
-use crate::outbox_publisher::{OutboxEventDraft, OutboxGroupDraft, append_outbox_group_in_tx};
+use crate::business_protocol::ClientContext;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
@@ -721,30 +720,6 @@ fn publish_change(
          VALUES (?1,?1,?2,?3,?4,?5,?6,?7,?8,?9)",
         params![event_id, event, m.goal_id, intent, revision, m.expected_owner_epoch, operation_id, payload, now],
     )?;
-    append_outbox_group_in_tx(
-        tx,
-        &OutboxGroupDraft {
-            group_id: format!("goal-change:{change_id}"),
-            operation_id: operation_id.into(),
-            batch_index: 0,
-            entity_key: format!("work:{}", m.goal_id),
-            entity_revision: Some(revision),
-            previous_revision: Some(m.expected_state_version),
-            depends_on_group_id: None,
-            work_projection_user_id: Some(m.user_id.clone()),
-        },
-        &[OutboxEventDraft {
-            event_id: format!("core:{event_id}"),
-            owner_generation: current_core_generation(),
-            domain: "work".into(),
-            kind: "work.conversationGoalChanged".into(),
-            task_id: Some(m.task_id.clone()),
-            entity_id: m.goal_id.clone(),
-            revision,
-            command_id: Some(operation_id.into()),
-            payload_json: payload,
-        }],
-        now,
-    )?;
-    Ok(())
+    crate::trigger_effects::touch_work_projection_for_user_in_tx(tx, &m.user_id, &m.goal_id)?;
+Ok(())
 }
