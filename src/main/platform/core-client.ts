@@ -371,8 +371,12 @@ async function stopEndpoint(endpoint: CoreEndpoint, dataDirectory: string, guard
   deadline: number, signal?: AbortSignal): Promise<void> {
   const remaining = () => Math.max(1, deadline - Date.now());
   let client: RuntimeCoreClient | undefined;
+  // A bare handshake asks for exclusive ownership, and the retired Core is still
+  // serving the previous Pi host, so it would answer busy forever. Say who we are
+  // and shut it down through the ordinary shared channel instead.
+  const identity = { role: "ui" as const, clientId: `version-switch-${process.pid}` };
   while (Date.now() < deadline) {
-    try { client = await connectEndpoint(endpoint, signal, Math.min(ATTEMPT_TIMEOUT_MS, remaining())); break; }
+    try { client = await connectEndpoint(endpoint, signal, Math.min(ATTEMPT_TIMEOUT_MS, remaining()), identity); break; }
     catch (error) {
       if (signal?.aborted) throw error;
       if (!(error instanceof Error) || !error.message.includes("busy")) throw error;

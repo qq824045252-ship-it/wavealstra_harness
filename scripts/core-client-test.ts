@@ -170,7 +170,9 @@ try {
   await initializeCoreDatabase(executable, versionDirectory, versionDatabase, schemaVersion);
   const updatableSource = join(directory, process.platform === "win32" ? "updatable-runtime.exe" : "updatable-runtime");
   copyFileSync(executable!, updatableSource);
-  const versionOptions = { dataDirectory: versionDirectory, timeoutMs: 6_000 };
+  // Join as an ordinary UI client: an exclusive handshake cannot share the Core with
+  // the client that is still attached when the executable changes.
+  const versionOptions = { dataDirectory: versionDirectory, timeoutMs: 6_000, role: "ui" as const };
   let versionClient: RuntimeCoreClient | undefined;
   const recordVersion = () => {
     const value = JSON.parse(readFileSync(join(versionDirectory, "core.json"), "utf8"));
@@ -179,6 +181,12 @@ try {
   try {
     versionClient = await within(connectCoreWorker(updatableSource, versionDatabase, versionOptions), 8_000);
     clients.add(versionClient); const old = recordVersion(); await ping(versionClient);
+    // Keep a second client attached across the switch. An anonymous handshake asks for
+    // exclusive ownership and is answered busy while any client is connected, which is
+    // exactly the state a running Pi host leaves behind.
+    const attached = await within(connectCoreWorker(updatableSource, versionDatabase,
+      { ...versionOptions, role: "ui", clientId: "attached-version-switch" }), 8_000);
+    clients.add(attached); await ping(attached);
     // An executable image may carry an inert trailing overlay on Windows and Linux.
     // Changing the *source* while its shadow copy is running proves it is not locked.
     appendFileSync(updatableSource, "\nmybuddy-core-version-switch-fixture\n");
@@ -188,6 +196,7 @@ try {
     assert.notEqual(current.binaryHash, old.binaryHash);
     assert.notEqual(current.generation, old.generation);
     assert.notEqual(current.workerPid, old.workerPid);
+    clients.delete(attached);
     console.log("PASS replacing source executable leaves the running image intact and authenticated version switching retires the old owner");
   } finally {
     if (versionClient) await close(versionClient);
