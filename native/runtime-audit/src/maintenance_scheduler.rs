@@ -140,9 +140,9 @@ fn ensure_cycle_row(
     now: i64,
 ) -> crate::Result<()> {
     tx.execute(
-        "INSERT INTO core_maintenance_cycles (
-            cycle_key, next_due_at_ms, last_dispatched_at_ms, last_completed_at_ms, in_flight, last_error, updated_at_ms
-         ) VALUES (?1, ?2, NULL, NULL, 0, NULL, ?3)
+        "INSERT INTO core_cycle_state (
+            kind, cycle_key, next_due_at_ms, last_dispatched_at_ms, last_completed_at_ms, in_flight, last_error, updated_at_ms
+         ) VALUES ('maintenance', ?1, ?2, NULL, NULL, 0, NULL, ?3)
          ON CONFLICT DO NOTHING",
         params![cycle_key, default_due_ms, now],
     )?;
@@ -171,7 +171,7 @@ fn cycle_info(tx: &Connection, cycle_key: &str) -> crate::Result<(Option<i64>, O
     Ok(tx
         .query_row(
             "SELECT next_due_at_ms, last_dispatched_at_ms, last_completed_at_ms, in_flight
-             FROM core_maintenance_cycles WHERE cycle_key = ?1",
+             FROM core_cycle_state WHERE kind = 'maintenance' AND cycle_key = ?1",
             [cycle_key],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
@@ -246,7 +246,7 @@ fn dispatch_cycle_execution(
 ) -> crate::Result<bool> {
     if tx
         .query_row(
-            "SELECT 1 FROM core_maintenance_cycles WHERE cycle_key = ?1",
+            "SELECT 1 FROM core_cycle_state WHERE kind = 'maintenance' AND cycle_key = ?1",
             [cycle_key],
             |_| Ok(()),
         )
@@ -283,9 +283,9 @@ fn dispatch_cycle_execution(
 
     let next_due = now + interval_ms.max(250);
     tx.execute(
-        "UPDATE core_maintenance_cycles
+        "UPDATE core_cycle_state
          SET next_due_at_ms = ?1, last_dispatched_at_ms = ?2, in_flight = 1, updated_at_ms = ?2
-         WHERE cycle_key = ?3",
+         WHERE kind = 'maintenance' AND cycle_key = ?3",
         params![next_due, now, cycle_key],
     )?;
 
@@ -460,7 +460,7 @@ pub(crate) fn on_core_execution_state_change(
     {
         return Ok(());
     }
-    if !table_exists(tx, "core_maintenance_cycles")? {
+    if !table_exists(tx, "core_cycle_state")? {
         return Ok(());
     }
     let payload_raw: Option<String> = tx
@@ -486,16 +486,16 @@ pub(crate) fn on_core_execution_state_change(
     let next_due = now + interval_for_cycle(&cfg, &key);
     if exec_status == "completed" {
         tx.execute(
-            "UPDATE core_maintenance_cycles
+            "UPDATE core_cycle_state
              SET in_flight = 0, last_completed_at_ms = ?1, next_due_at_ms = ?2, last_error = NULL, updated_at_ms = ?1
-             WHERE cycle_key = ?3",
+             WHERE kind = 'maintenance' AND cycle_key = ?3",
             params![now, next_due, key],
         )?;
     } else {
         tx.execute(
-            "UPDATE core_maintenance_cycles
+            "UPDATE core_cycle_state
              SET in_flight = 0, next_due_at_ms = ?1, last_error = ?2, updated_at_ms = ?3
-             WHERE cycle_key = ?4",
+             WHERE kind = 'maintenance' AND cycle_key = ?4",
             params![next_due, error_message, now, key],
         )?;
     }
@@ -532,7 +532,7 @@ pub fn execute_read(db: &Connection, command: Command) -> crate::Result<Value> {
             let cfg = load_config(db)?;
             let mut stmt = db.prepare(
                 "SELECT cycle_key, next_due_at_ms, last_dispatched_at_ms, last_completed_at_ms, in_flight, last_error, updated_at_ms
-                 FROM core_maintenance_cycles ORDER BY cycle_key",
+                 FROM core_cycle_state WHERE kind = 'maintenance' ORDER BY cycle_key",
             )?;
             let cycles: Vec<Value> = stmt
                 .query_map([], |r| {
@@ -606,7 +606,7 @@ pub fn execute_write(
             cfg.started = false;
             save_config(&tx, &cfg)?;
             tx.execute(
-                "UPDATE core_maintenance_cycles SET in_flight = 0, updated_at_ms = ?1",
+                "UPDATE core_cycle_state SET in_flight = 0, updated_at_ms = ?1 WHERE kind = 'maintenance'",
                 [now],
             )?;
             tx.execute(
@@ -653,10 +653,10 @@ pub fn execute_write(
         } => {
             let now = at.unwrap_or_else(now_ms);
             tx.execute(
-                "UPDATE core_maintenance_cycles
+                "UPDATE core_cycle_state
                  SET in_flight = 0, last_completed_at_ms = ?1,
                      next_due_at_ms = COALESCE(?2, next_due_at_ms), last_error = NULL, updated_at_ms = ?1
-                 WHERE cycle_key = ?3",
+                 WHERE kind = 'maintenance' AND cycle_key = ?3",
                 params![now, next_due_at_ms, cycle_key],
             )?;
             json!({ "status": "ok", "cycleKey": cycle_key })
@@ -760,7 +760,7 @@ mod tests {
         }
         let (in_flight, last_completed, last_error): (i64, Option<i64>, Option<String>) = conn
             .query_row(
-                "SELECT in_flight, last_completed_at_ms, last_error FROM core_maintenance_cycles WHERE cycle_key = 'library_maintenance'",
+                "SELECT in_flight, last_completed_at_ms, last_error FROM core_cycle_state WHERE kind = 'maintenance' AND cycle_key = 'library_maintenance'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )

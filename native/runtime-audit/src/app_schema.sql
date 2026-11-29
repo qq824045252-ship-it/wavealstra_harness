@@ -3528,15 +3528,21 @@ CREATE TABLE IF NOT EXISTS core_maintenance_config (
   value_json TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS core_maintenance_cycles (
-  cycle_key TEXT PRIMARY KEY,
+-- One row per scheduled cycle. Maintenance, Dots control and the gateway reconnect
+-- cadence all calendar the same four timestamps, so they share this table keyed by kind.
+CREATE TABLE IF NOT EXISTS core_cycle_state (
+  kind TEXT NOT NULL,
+  cycle_key TEXT NOT NULL,
   next_due_at_ms INTEGER,
   last_dispatched_at_ms INTEGER,
   last_completed_at_ms INTEGER,
   in_flight INTEGER NOT NULL DEFAULT 0,
   last_error TEXT,
-  updated_at_ms INTEGER NOT NULL
+  updated_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (kind, cycle_key)
 );
+
+CREATE INDEX IF NOT EXISTS idx_core_cycle_state_due ON core_cycle_state(kind, next_due_at_ms);
 
 CREATE TABLE IF NOT EXISTS core_pi_host_launch_specs (
   storage_root TEXT PRIMARY KEY,
