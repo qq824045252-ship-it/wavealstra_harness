@@ -144,19 +144,34 @@ fn dispatch_gateway_cycle(
         cycle,
         &sha256_hex(&format!("{channel_id}:{cycle}:{now}"))[..8]
     );
-    let idemp_key = format!("gw-ctrl:{channel_id}:{cycle}:{now}");
+    // One row per channel cycle: the key must not carry the dispatch time, otherwise every
+    // tick that finds no live executor adds another waiting_executor row.
+    let idemp_key = format!("gw-ctrl:{channel_id}:{cycle}");
     let payload = json!({
         "resourceKey": format!("gateway:{channel_id}:{cycle}"),
         "gatewayControlCycle": cycle,
         "channelId": channel_id,
         "extra": extra,
     });
-    let inserted = tx.execute(
+    let queued = tx.execute(
         "INSERT INTO core_execution_runs (
             execution_id, idempotency_key, owner_generation, source_role, source_client_id, source_epoch,
             task_id, kind, payload_json, status, revision, attempt, created_at_ms, updated_at_ms
          ) VALUES (?1, ?2, ?3, 'service', 'core-gateway', 0, ?4, 'gateway_control', ?5, 'waiting_executor', 1, 0, ?6, ?6)
-         ON CONFLICT(idempotency_key) DO NOTHING",
+         ON CONFLICT(idempotency_key) DO UPDATE SET
+            execution_id = excluded.execution_id,
+            owner_generation = excluded.owner_generation,
+            payload_json = excluded.payload_json,
+            status = 'waiting_executor',
+            revision = core_execution_runs.revision + 1,
+            attempt = 0,
+            executor_client_id = NULL,
+            executor_epoch = NULL,
+            result_json = NULL,
+            error_message = NULL,
+            wait_reason = NULL,
+            created_at_ms = excluded.created_at_ms,
+            updated_at_ms = excluded.updated_at_ms",
         params![
             exec_id,
             idemp_key,
@@ -166,7 +181,7 @@ fn dispatch_gateway_cycle(
             now,
         ],
     )?;
-    if inserted > 0 {
+    if queued > 0 {
         events.push(append_event(
             tx,
             core_gen,

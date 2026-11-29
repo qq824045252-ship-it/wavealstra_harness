@@ -243,12 +243,16 @@ fn read_inner(db: &Connection, query: Query) -> crate::Result<Value> {
             r#"WITH requested AS (
                SELECT CAST(value AS BIGINT) AS task, min(CAST(key AS BIGINT)) AS position
                FROM json_each(?) GROUP BY CAST(value AS BIGINT)
+             ), picked AS (
+               SELECT r.id,r.revision,r.event,r.nativeTaskId,r.actor,r.tool,r.callId,r.outcome,r."at",
+                      r.seq_ord, p.position,
+                      row_number() OVER (PARTITION BY p.task ORDER BY r."at",r.seq_ord) AS row_rank
+               FROM requested p JOIN native_hook_receipts r ON r.nativeTaskId=p.task
+               WHERE r.taskId=? AND r.conversationId=?
              )
-             SELECT r.id,r.revision,r.event,r.nativeTaskId,r.actor,r.tool,r.callId,r.outcome,r."at"
-             FROM requested p JOIN native_hook_receipts r ON r.nativeTaskId=p.task
-             WHERE r.taskId=? AND r.conversationId=?
-             QUALIFY row_number() OVER (PARTITION BY p.task ORDER BY r."at",r.seq_ord) <= 100
-             ORDER BY p.position,r."at",r.seq_ord"#, params![serde_json::to_string(&task_ids)?, task_id, conversation_id])?.into()),
+             SELECT id,revision,event,nativeTaskId,actor,tool,callId,outcome,"at"
+             FROM picked WHERE row_rank <= 100
+             ORDER BY position,"at",seq_ord"#, params![serde_json::to_string(&task_ids)?, task_id, conversation_id])?.into()),
         Query::NestedFeedback { task_id, conversation_id, parent_task_id } => {
             let mut stmt = db.prepare(
                 r#"SELECT (v.draft ->> '$.title'), r.revision, r.tool, r.message
@@ -420,4 +424,48 @@ pub fn write(db: &mut Connection, mutation: Mutation) -> crate::Result<Value> {
     };
     crate::request_control::commit(tx)?;
     Ok(json!({ "status": "ok", "data": data }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn database() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        crate::database::register_sql_functions(&db).unwrap();
+        db.execute_batch(crate::database::APP_SCHEMA_SQL).unwrap();
+        db
+    }
+
+    fn record(db: &Connection, call_id: &str, generation: i64, at: i64, seq: i64) {
+        db.execute(
+            r#"INSERT INTO native_hook_receipts
+                 (id,revision,taskId,conversationId,nativeTaskId,event,tool,callId,actor,runKey,"at",outcome,message,parentTaskId,seq_ord)
+               VALUES ('hook-a',1,'task-1','conv-1',?1,'afterTool','bash',?2,'subagent','run-1',?3,'pass','',NULL,?4)"#,
+            params![generation, call_id, at, seq],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn generation_receipts_are_capped_per_generation_in_time_order() {
+        let db = database();
+        record(&db, "call-late", 7, 30, 3);
+        record(&db, "call-early", 7, 10, 1);
+        record(&db, "call-middle", 7, 20, 2);
+        record(&db, "call-other-generation", 8, 5, 4);
+        let data = read_inner(
+            &db,
+            Query::GenerationReceipts {
+                task_id: "task-1".into(),
+                conversation_id: "conv-1".into(),
+                task_ids: vec![7],
+            },
+        )
+        .unwrap();
+        let rows = data.as_array().unwrap();
+        assert_eq!(rows.len(), 3, "only the requested generation is returned");
+        let calls = rows.iter().map(|row| row["callId"].as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(calls, ["call-early", "call-middle", "call-late"]);
+    }
 }

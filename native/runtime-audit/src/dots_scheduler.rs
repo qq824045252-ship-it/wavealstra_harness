@@ -141,26 +141,35 @@ fn save_config(tx: &Connection, cfg: &RuntimeDotsConfig) -> crate::Result<()> {
 fn ensure_cycle_row(
     tx: &Connection,
     cycle_key: &str,
-    kind: &str,
     default_due_ms: i64,
     now: i64,
 ) -> crate::Result<()> {
     tx.execute(
         "INSERT INTO core_cycle_state (
            cycle_key, kind, next_due_at_ms, last_dispatched_at_ms, last_completed_at_ms, in_flight, updated_at_ms
-         ) VALUES (?1, ?2, ?3, NULL, NULL, 0, ?4) ON CONFLICT DO NOTHING",
-        params![cycle_key, kind, default_due_ms, now],
+         ) VALUES (?1, 'dots', ?2, NULL, NULL, 0, ?3) ON CONFLICT DO NOTHING",
+        params![cycle_key, default_due_ms, now],
     )?;
     Ok(())
 }
 
 fn seed_cycles(tx: &Connection, now: i64) -> crate::Result<()> {
-    ensure_cycle_row(tx, "google", "google", now, now)?;
-    ensure_cycle_row(tx, "discovery", "discovery", now, now)?;
-    ensure_cycle_row(tx, "proactive_delivery", "proactive_delivery", now, now)?;
-    ensure_cycle_row(tx, "file_watch", "file_watch", now, now)?;
-    ensure_cycle_row(tx, "delegation_recover", "delegation_recover", now, now)?;
-    ensure_cycle_row(tx, "delegation_delivery", "delegation_delivery", now, now)?;
+    // Before the shared table, Dots wrote its cycle key into the kind column as well.
+    // Those rows are derived scheduler state, so drop them instead of migrating them.
+    tx.execute(
+        "DELETE FROM core_cycle_state WHERE kind = cycle_key AND kind <> 'dots'",
+        [],
+    )?;
+    for cycle_key in [
+        "google",
+        "discovery",
+        "proactive_delivery",
+        "file_watch",
+        "delegation_recover",
+        "delegation_delivery",
+    ] {
+        ensure_cycle_row(tx, cycle_key, now, now)?;
+    }
     Ok(())
 }
 
@@ -177,7 +186,7 @@ fn dispatch_cycle_execution(
     let row: Option<(Option<i64>, Option<i64>, i64)> = tx
         .query_row(
             "SELECT next_due_at_ms, last_dispatched_at_ms, in_flight
-             FROM core_cycle_state WHERE kind <> 'maintenance' AND cycle_key = ?1",
+             FROM core_cycle_state WHERE kind = 'dots' AND cycle_key = ?1",
             [cycle_key],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -185,7 +194,7 @@ fn dispatch_cycle_execution(
     let (due_opt, last_disp, in_flight) = match row {
         Some(r) => r,
         None => {
-            ensure_cycle_row(tx, cycle_key, cycle_key, now, now)?;
+            ensure_cycle_row(tx, cycle_key, now, now)?;
             (Some(now), None, 0)
         }
     };
@@ -203,7 +212,7 @@ fn dispatch_cycle_execution(
     tx.execute(
         "UPDATE core_cycle_state
          SET next_due_at_ms = ?1, last_dispatched_at_ms = ?2, in_flight = 1, updated_at_ms = ?2
-         WHERE kind <> 'maintenance' AND cycle_key = ?3",
+         WHERE kind = 'dots' AND cycle_key = ?3",
         params![next_due, now, cycle_key],
     )?;
 
@@ -212,7 +221,9 @@ fn dispatch_cycle_execution(
         cycle_key,
         &sha256_hex(&format!("{cycle_key}:{now}"))[..8]
     );
-    let idemp_key = format!("dots-ctrl:{cycle_key}:{now}");
+    // One row per cycle slot: the key must not carry the dispatch time, otherwise every
+    // tick that finds no live executor would add another waiting_executor row.
+    let idemp_key = format!("dots-ctrl:{cycle_key}");
     let payload = json!({
         "resourceKey": format!("dots-cycle:{cycle_key}"),
         "dotsControlCycle": cycle_key,
@@ -223,7 +234,20 @@ fn dispatch_cycle_execution(
             execution_id, idempotency_key, owner_generation, source_role, source_client_id, source_epoch,
             task_id, kind, payload_json, status, revision, attempt, created_at_ms, updated_at_ms
          ) VALUES (?1, ?2, ?3, 'service', 'core-dots', 0, ?4, 'dots_control', ?5, 'waiting_executor', 1, 0, ?6, ?6)
-         ON CONFLICT(idempotency_key) DO NOTHING",
+         ON CONFLICT(idempotency_key) DO UPDATE SET
+            execution_id = excluded.execution_id,
+            owner_generation = excluded.owner_generation,
+            payload_json = excluded.payload_json,
+            status = 'waiting_executor',
+            revision = core_execution_runs.revision + 1,
+            attempt = 0,
+            executor_client_id = NULL,
+            executor_epoch = NULL,
+            result_json = NULL,
+            error_message = NULL,
+            wait_reason = NULL,
+            created_at_ms = excluded.created_at_ms,
+            updated_at_ms = excluded.updated_at_ms",
         params![
             exec_id,
             idemp_key,
@@ -389,7 +413,7 @@ fn tick_tx(
                 WHEN next_due_at_ms IS NOT NULL AND next_due_at_ms > ?1 THEN ?1 + 1000
                 ELSE next_due_at_ms END,
              updated_at_ms = ?1
-           WHERE kind <> 'maintenance'",
+           WHERE kind = 'dots'",
             [now],
         )?;
     }
@@ -499,14 +523,14 @@ pub(crate) fn on_core_execution_state_change(
         tx.execute(
             "UPDATE core_cycle_state
              SET in_flight = 0, last_completed_at_ms = ?1, updated_at_ms = ?1
-             WHERE kind <> 'maintenance' AND cycle_key = ?2",
+             WHERE kind = 'dots' AND cycle_key = ?2",
             params![now, key],
         )?;
     } else {
         tx.execute(
             "UPDATE core_cycle_state
              SET in_flight = 0, updated_at_ms = ?1
-             WHERE kind <> 'maintenance' AND cycle_key = ?2",
+             WHERE kind = 'dots' AND cycle_key = ?2",
             params![now, key],
         )?;
     }
@@ -533,7 +557,7 @@ pub fn execute_read(db: &Connection, command: Command) -> crate::Result<Value> {
             let cfg = load_config(db)?;
             let mut stmt = db.prepare(
                 "SELECT cycle_key, kind, next_due_at_ms, last_dispatched_at_ms, last_completed_at_ms, in_flight, updated_at_ms
-                 FROM core_cycle_state WHERE kind <> 'maintenance' ORDER BY cycle_key",
+                 FROM core_cycle_state WHERE kind = 'dots' ORDER BY cycle_key",
             )?;
             let cycles: Vec<Value> = stmt
                 .query_map([], |r| {
@@ -628,7 +652,7 @@ pub fn execute_write(
             cfg.started = false;
             save_config(&tx, &cfg)?;
             tx.execute(
-                "UPDATE core_cycle_state SET in_flight = 0, updated_at_ms = ?1 WHERE kind <> 'maintenance'",
+                "UPDATE core_cycle_state SET in_flight = 0, updated_at_ms = ?1 WHERE kind = 'dots'",
                 [now],
             )?;
             tx.execute(
@@ -690,7 +714,7 @@ pub fn execute_write(
                 "UPDATE core_cycle_state
                  SET in_flight = 0, last_completed_at_ms = ?1,
                      next_due_at_ms = COALESCE(?2, next_due_at_ms), updated_at_ms = ?1
-                 WHERE kind <> 'maintenance' AND cycle_key = ?3",
+                 WHERE kind = 'dots' AND cycle_key = ?3",
                 params![now, next_due_at_ms, cycle_key],
             )?;
             json!({ "status": "ok", "cycleKey": cycle_key })
@@ -853,7 +877,15 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(run_count, 2); // Only initial Start (1) + 1 coalesced after 600s sleep jump, NOT 40!
+        assert_eq!(run_count, 1); // One row per cycle slot: the coalesced redispatch revives it, not 40 new rows
+        let revisions: i64 = conn
+            .query_row(
+                "SELECT revision FROM core_execution_runs WHERE idempotency_key = 'dots-ctrl:google'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(revisions, 2); // initial Start + one coalesced redispatch after the 600s sleep jump
 
         // Failed control cycles must clear in_flight without advancing last_completed_at_ms
         let mut settle_events = Vec::new();
@@ -880,7 +912,7 @@ mod tests {
         }
         let (in_flight_after_fail, last_completed_after_fail): (i64, Option<i64>) = conn
             .query_row(
-                "SELECT in_flight, last_completed_at_ms FROM core_cycle_state WHERE kind <> 'maintenance' AND cycle_key = 'google'",
+                "SELECT in_flight, last_completed_at_ms FROM core_cycle_state WHERE kind = 'dots' AND cycle_key = 'google'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )

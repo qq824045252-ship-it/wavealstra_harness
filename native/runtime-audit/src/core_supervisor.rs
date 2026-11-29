@@ -1470,6 +1470,21 @@ fn env_u64(name: &str, default: u64) -> u64 {
 }
 
 /// Unattended Core watchdog: keeps `--supervise` running across worker or supervisor crashes
+/// Delay before the next supervisor attempt. A couple of quick retries cover a crashing
+/// worker, but a permanently broken binary must not relaunch every two seconds forever:
+/// once the failures pile up the delay stretches to a minute and stays there.
+fn restart_delay_ms(base_backoff_ms: u64, consecutive_failures: u32) -> u64 {
+    let exponent = consecutive_failures.saturating_sub(1).min(5);
+    let quick = base_backoff_ms
+        .saturating_mul(1u64 << exponent)
+        .min(2_000);
+    match consecutive_failures {
+        0..=5 => quick,
+        6..=11 => quick.max(30_000),
+        _ => quick.max(60_000),
+    }
+}
+
 /// with exponential backoff that never gives up, while strictly
 /// respecting `stopped_explicitly` (`停止助理`) so explicit stops are never auto-restarted.
 pub fn run_watchdog(data_dir: &Path, db_path: &Path, recover: bool) -> crate::Result<()> {
@@ -1494,7 +1509,7 @@ pub fn run_watchdog(data_dir: &Path, db_path: &Path, recover: bool) -> crate::Re
         return Ok(());
     }
     let base_backoff_ms = env_u64("MYBUDDY_CORE_BACKOFF_MS", 100).max(10);
-    let mut failure_times: VecDeque<Instant> = VecDeque::new();
+    let mut consecutive_failures: u32 = 0;
     let mut total_restarts: u32 = core_lease::read_core_status(&canon_dir)
         .map(|s| s.worker_restart_count)
         .unwrap_or(0);
@@ -1518,10 +1533,9 @@ pub fn run_watchdog(data_dir: &Path, db_path: &Path, recover: bool) -> crate::Re
             return Ok(());
         }
         let now = Instant::now();
-        failure_times.push_back(now);
+        consecutive_failures = consecutive_failures.saturating_add(1);
         total_restarts = total_restarts.saturating_add(1);
-        let exp = (failure_times.len().saturating_sub(1)).min(5) as u32;
-        let delay_ms = base_backoff_ms.saturating_mul(1u64 << exp).min(2_000);
+        let delay_ms = restart_delay_ms(base_backoff_ms, consecutive_failures);
         write_status_best_effort(
             &canon_dir,
             CoreStatus {
@@ -1532,7 +1546,7 @@ pub fn run_watchdog(data_dir: &Path, db_path: &Path, recover: bool) -> crate::Re
                     .unwrap_or_default(),
                 state: "restarting".to_owned(),
                 worker_restart_count: total_restarts,
-                consecutive_failures: failure_times.len() as u32,
+                consecutive_failures,
                 last_worker_exit: Some(format!("supervisor exit: {status}")),
                 updated_at: core_lease::now_ms(),
             },
@@ -1543,6 +1557,19 @@ pub fn run_watchdog(data_dir: &Path, db_path: &Path, recover: bool) -> crate::Re
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn restart_backoff_stretches_once_failures_pile_up() {
+        assert_eq!(restart_delay_ms(100, 1), 100);
+        assert_eq!(restart_delay_ms(100, 3), 400);
+        assert_eq!(restart_delay_ms(100, 5), 1_600);
+        assert_eq!(restart_delay_ms(100, 6), 30_000);
+        assert_eq!(restart_delay_ms(100, 11), 30_000);
+        assert_eq!(restart_delay_ms(100, 12), 60_000);
+        assert_eq!(restart_delay_ms(100, 500), 60_000);
+    }
+
     use super::*;
 
     #[test]

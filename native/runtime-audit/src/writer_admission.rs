@@ -1,22 +1,25 @@
-use crate::resource_gate::{ResourceGate, ResourceLease, ResourceTicket};
-use crate::{
-    DB_WRITE_POOL_METRICS, Request, RequestId, Result, WorkerPool, request_control,
-    resource_plan_for_request,
-};
+//! Single-writer write queue.
+//!
+//! One SQLite writer means the database itself serializes every write; the only job left
+//! here is to hand queued requests to the writer slots in arrival order and to fail them
+//! when their deadline passes. There is no admission policy, no capacity rejection and no
+//! resource ordering: a request that arrives waits its turn or expires.
+
+use crate::resource_gate::ResourceLease;
+use crate::request_control;
+use crate::{DB_WRITE_POOL_METRICS, Request, RequestId, Result, WorkerPool};
 use std::collections::VecDeque;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-const CAPACITY: usize = 128;
 const ADMISSION_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct PendingWrite {
     id: RequestId,
     request: Request,
-    ticket: ResourceTicket,
     deadline: Instant,
 }
 
@@ -27,8 +30,8 @@ struct Queue {
 }
 
 struct Admission {
-    gate: Arc<ResourceGate>,
     queue: Mutex<Queue>,
+    ready: Condvar,
     writer_count: usize,
     granted: AtomicUsize,
     failed: AtomicBool,
@@ -42,21 +45,13 @@ impl Drop for WriterSlot {
             self.0.failed.store(true, Ordering::Release);
         }
         self.0.granted.fetch_sub(1, Ordering::AcqRel);
-        self.0.gate.wake();
+        self.0.ready.notify_all();
     }
 }
 
 struct GrantedWrite {
     request: Request,
-    lease: ResourceLease,
     _slot: WriterSlot,
-}
-
-struct Dispatch {
-    ready: Option<(RequestId, GrantedWrite)>,
-    rejected: Vec<(RequestId, &'static str)>,
-    drained: bool,
-    wait: Duration,
 }
 
 pub(super) struct DatabaseWriter {
@@ -66,47 +61,33 @@ pub(super) struct DatabaseWriter {
 
 impl DatabaseWriter {
     pub fn spawn<S: Send + 'static>(
-        gate: Arc<ResourceGate>,
         workers: usize,
         make_state: impl Fn() -> S,
         handle: impl Fn(&mut S, RequestId, Request, ResourceLease) -> bool + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let admission = Arc::new(Admission {
-            gate,
             queue: Mutex::default(),
-            writer_count: workers,
+            ready: Condvar::new(),
+            writer_count: workers.max(1),
             granted: AtomicUsize::new(0),
             failed: AtomicBool::new(false),
         });
-        let execution = admission.clone();
         let pool = WorkerPool::spawn(
-            "database-writer",
-            workers,
-            workers,
+            "db-writer",
+            workers.max(1),
+            workers.max(1),
             &DB_WRITE_POOL_METRICS,
             make_state,
-            move |state,
-                  id,
-                  GrantedWrite {
-                      request,
-                      lease,
-                      _slot,
-                  }| {
-                if execution.failed.load(Ordering::Acquire) {
-                    let _ = request_control::reject_pending(&id, "UNAVAILABLE");
-                    return false;
-                }
-                let keep_going = handle(state, id, request, lease);
-                if !keep_going {
-                    execution.failed.store(true, Ordering::Release);
-                }
-                keep_going
+            move |state, id, granted: GrantedWrite| {
+                handle(state, id, granted.request, ResourceLease)
             },
         )?;
-        let driver = admission.clone();
-        let dispatcher = thread::Builder::new()
-            .name("database-admission".into())
-            .spawn(move || driver.run(pool))?;
+        let dispatcher = {
+            let admission = Arc::clone(&admission);
+            thread::Builder::new()
+                .name("db-writer-dispatch".into())
+                .spawn(move || admission.run(pool))?
+        };
         Ok(Self {
             admission,
             dispatcher,
@@ -118,46 +99,29 @@ impl DatabaseWriter {
         id: RequestId,
         request: Request,
     ) -> std::result::Result<(), (RequestId, &'static str)> {
-        let mut queue = self
-            .admission
-            .queue
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if queue.closed || self.admission.failed.load(Ordering::Acquire) {
-            return Err((id, "UNAVAILABLE"));
-        }
-        if queue.jobs.len() >= CAPACITY {
-            DB_WRITE_POOL_METRICS
-                .overloaded
-                .fetch_add(1, Ordering::AcqRel);
-            return Err((id, "OVERLOADED"));
-        }
-        let ticket = match self
-            .admission
-            .gate
-            .enqueue(resource_plan_for_request(&request))
         {
-            Ok(ticket) => ticket,
-            Err(_) => {
-                DB_WRITE_POOL_METRICS
-                    .overloaded
-                    .fetch_add(1, Ordering::AcqRel);
-                return Err((id, "OVERLOADED"));
+            let mut queue = self
+                .admission
+                .queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if queue.closed || self.admission.failed.load(Ordering::Acquire) {
+                return Err((id, "UNAVAILABLE"));
             }
-        };
-        queue.jobs.push_back(PendingWrite {
-            id,
-            request,
-            ticket,
-            deadline: Instant::now() + ADMISSION_TIMEOUT,
-        });
-        let queued = queue.jobs.len();
-        DB_WRITE_POOL_METRICS
-            .queued
-            .store(queued, Ordering::Release);
-        DB_WRITE_POOL_METRICS
-            .max_queued
-            .fetch_max(queued, Ordering::AcqRel);
+            queue.jobs.push_back(PendingWrite {
+                id,
+                request,
+                deadline: Instant::now() + ADMISSION_TIMEOUT,
+            });
+            let queued = queue.jobs.len();
+            DB_WRITE_POOL_METRICS
+                .queued
+                .store(queued, Ordering::Release);
+            DB_WRITE_POOL_METRICS
+                .max_queued
+                .fetch_max(queued, Ordering::AcqRel);
+        }
+        self.admission.ready.notify_all();
         Ok(())
     }
 
@@ -167,7 +131,7 @@ impl DatabaseWriter {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .closed = true;
-        self.admission.gate.wake();
+        self.admission.ready.notify_all();
         self.dispatcher
             .join()
             .map_err(|_| "database admission panicked")?
@@ -176,12 +140,18 @@ impl DatabaseWriter {
 }
 
 impl Admission {
-    fn select(self: &Arc<Self>) -> Dispatch {
+    fn take_next(
+        self: &Arc<Self>,
+    ) -> (
+        Option<(RequestId, GrantedWrite)>,
+        Vec<(RequestId, &'static str)>,
+        bool,
+    ) {
         let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
-        let mut rejected = Vec::new();
-        let failed = self.failed.load(Ordering::Acquire);
-        let now = Instant::now();
         let control = request_control::shared();
+        let now = Instant::now();
+        let failed = self.failed.load(Ordering::Acquire);
+        let mut rejected = Vec::new();
         queue.jobs.retain(|job| {
             if job.deadline <= now
                 || job.id.as_deref().is_some_and(|id| {
@@ -198,23 +168,16 @@ impl Admission {
             }
             false
         });
-        let ready = if !failed && self.granted.load(Ordering::Acquire) < self.writer_count {
-            let runnable = queue
-                .jobs
-                .iter_mut()
-                .enumerate()
-                .find_map(|(index, job)| job.ticket.try_grant().map(|lease| (index, lease)));
-            runnable.and_then(|(index, lease)| {
-                let job = queue.jobs.remove(index)?;
+        let next = if !failed && self.granted.load(Ordering::Acquire) < self.writer_count {
+            queue.jobs.pop_front().map(|job| {
                 self.granted.fetch_add(1, Ordering::AcqRel);
-                Some((
+                (
                     job.id,
                     GrantedWrite {
                         request: job.request,
-                        lease,
-                        _slot: WriterSlot(self.clone()),
+                        _slot: WriterSlot(Arc::clone(self)),
                     },
-                ))
+                )
             })
         } else {
             None
@@ -223,23 +186,14 @@ impl Admission {
         DB_WRITE_POOL_METRICS
             .queued
             .store(queued, Ordering::Release);
-        Dispatch {
-            ready,
-            rejected,
-            drained: (queue.closed || failed) && queued == 0,
-            wait: if queued == 0 {
-                Duration::from_secs(60)
-            } else {
-                Duration::from_millis(25)
-            },
-        }
+        let drained = (queue.closed || failed) && queued == 0;
+        (next, rejected, drained)
     }
 
     fn run(self: Arc<Self>, pool: WorkerPool<GrantedWrite>) -> io::Result<()> {
         loop {
-            let generation = self.gate.generation();
-            let dispatch = self.select();
-            for (id, code) in dispatch.rejected {
+            let (next, rejected, drained) = self.take_next();
+            for (id, code) in rejected {
                 if request_control::reject_pending(&id, code).is_err() {
                     self.failed.store(true, Ordering::Release);
                 }
@@ -247,19 +201,26 @@ impl Admission {
                     .completed
                     .fetch_add(1, Ordering::AcqRel);
             }
-            if let Some((id, granted)) = dispatch.ready {
-                if let Err((id, code)) = pool.try_send(id, granted) {
-                    self.failed.store(true, Ordering::Release);
-                    let _ = request_control::reject_pending(&id, code);
-                    DB_WRITE_POOL_METRICS
-                        .completed
-                        .fetch_add(1, Ordering::AcqRel);
+            match next {
+                Some((id, granted)) => {
+                    if let Err((id, code)) = pool.try_send(id, granted) {
+                        self.failed.store(true, Ordering::Release);
+                        let _ = request_control::reject_pending(&id, code);
+                        DB_WRITE_POOL_METRICS
+                            .completed
+                            .fetch_add(1, Ordering::AcqRel);
+                    }
                 }
-            } else if !dispatch.drained {
-                // Cancellation and deadline state also changes outside the resource gate.
-                self.gate.wait_for_change(generation, dispatch.wait);
+                None if !drained => {
+                    let queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+                    let _ = self
+                        .ready
+                        .wait_timeout(queue, Duration::from_millis(25))
+                        .unwrap_or_else(|e| e.into_inner());
+                }
+                None => {}
             }
-            if dispatch.drained {
+            if drained {
                 break;
             }
         }
