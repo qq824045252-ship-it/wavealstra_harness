@@ -145,7 +145,10 @@ fn dispatch_gateway_cycle(
         &sha256_hex(&format!("{channel_id}:{cycle}:{now}"))[..8]
     );
     // One row per channel cycle: the key must not carry the dispatch time, otherwise every
-    // tick that finds no live executor adds another waiting_executor row.
+    // tick that finds no live executor adds another waiting_executor row. A run that is still
+    // dispatching or running keeps its execution id — the executor settles against the id it was
+    // dispatched with. Rows left behind by a previous core generation are dead by definition
+    // (their worker process is gone), so those are revived in place instead of parked forever.
     let idemp_key = format!("gw-ctrl:{channel_id}:{cycle}");
     let payload = json!({
         "resourceKey": format!("gateway:{channel_id}:{cycle}"),
@@ -171,7 +174,9 @@ fn dispatch_gateway_cycle(
             error_message = NULL,
             wait_reason = NULL,
             created_at_ms = excluded.created_at_ms,
-            updated_at_ms = excluded.updated_at_ms",
+            updated_at_ms = excluded.updated_at_ms
+         WHERE core_execution_runs.status NOT IN ('dispatching', 'running')
+            OR core_execution_runs.owner_generation <> ?3",
         params![
             exec_id,
             idemp_key,
@@ -895,6 +900,85 @@ mod tests {
         ensure_protocol_tables(&conn, &core_gen).expect("protocol tables");
         ensure_gateway_scheduler_tables(&conn).expect("gateway tables");
         conn
+    }
+
+    #[test]
+    fn a_live_gateway_cycle_keeps_its_execution_id() {
+        let conn = setup_db();
+        let key = "gw-ctrl:chan-1:reconnect";
+        let t0 = 1_700_000_000_000i64;
+        let mut first_events = Vec::new();
+        assert!(
+            dispatch_gateway_cycle(&conn, "core-gen", "client-gen", "chan-1", "reconnect", json!({}), t0, &mut first_events)
+                .unwrap()
+        );
+        let row = |conn: &Connection| -> (String, String, i64) {
+            conn.query_row(
+                "SELECT execution_id, status, revision FROM core_execution_runs WHERE idempotency_key = ?1",
+                params![key],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap()
+        };
+        let (first_id, first_status, first_rev) = row(&conn);
+        assert_eq!(first_status, "waiting_executor");
+        assert_eq!(first_rev, 1);
+
+        // While the executor is still working the slot must not be overwritten: the running
+        // client settles against the execution id it was dispatched with.
+        conn.execute(
+            "UPDATE core_execution_runs SET status = 'running', updated_at_ms = ?1 WHERE idempotency_key = ?2",
+            params![t0, key],
+        )
+        .unwrap();
+        let mut busy_events = Vec::new();
+        assert!(
+            !dispatch_gateway_cycle(&conn, "core-gen", "client-gen", "chan-1", "reconnect", json!({}), t0 + 5_000, &mut busy_events)
+                .unwrap()
+        );
+        assert!(busy_events.is_empty());
+        let (kept_id, kept_status, kept_rev) = row(&conn);
+        assert_eq!(kept_id, first_id);
+        assert_eq!(kept_status, "running");
+        assert_eq!(kept_rev, 1);
+
+        // A run left behind by a previous core generation can never settle, so it is revived.
+        conn.execute(
+            "UPDATE core_execution_runs SET owner_generation = 'older-core' WHERE idempotency_key = ?1",
+            params![key],
+        )
+        .unwrap();
+        let mut orphan_events = Vec::new();
+        assert!(
+            dispatch_gateway_cycle(&conn, "core-gen", "client-gen", "chan-1", "reconnect", json!({}), t0 + 6_000, &mut orphan_events)
+                .unwrap()
+        );
+        let (orphan_id, orphan_status, orphan_rev) = row(&conn);
+        assert_ne!(orphan_id, first_id);
+        assert_eq!(orphan_status, "waiting_executor");
+        assert_eq!(orphan_rev, 2);
+        conn.execute(
+            "UPDATE core_execution_runs SET owner_generation = 'core-gen', status = 'running' WHERE idempotency_key = ?1",
+            params![key],
+        )
+        .unwrap();
+
+        // Once it finishes the same slot is revived in place for the next tick.
+        conn.execute(
+            "UPDATE core_execution_runs SET status = 'completed' WHERE idempotency_key = ?1",
+            params![key],
+        )
+        .unwrap();
+        let mut next_events = Vec::new();
+        assert!(
+            dispatch_gateway_cycle(&conn, "core-gen", "client-gen", "chan-1", "reconnect", json!({}), t0 + 10_000, &mut next_events)
+                .unwrap()
+        );
+        let (revived_id, revived_status, revived_rev) = row(&conn);
+        assert_ne!(revived_id, first_id);
+        assert_eq!(revived_status, "waiting_executor");
+        assert_eq!(revived_rev, 3, "orphan revival and the next tick each add one revision");
+        assert_eq!(next_events.len(), 1);
     }
 
     #[test]

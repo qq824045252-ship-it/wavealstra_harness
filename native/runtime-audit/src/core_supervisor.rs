@@ -1519,6 +1519,7 @@ pub fn run_watchdog(data_dir: &Path, db_path: &Path, recover: bool) -> crate::Re
         if lifecycle.mode == "stopped_explicitly" {
             return Ok(());
         }
+        let started = Instant::now();
         let mut child = Command::new(&executable)
             .arg("--supervise")
             .arg(&canon_dir)
@@ -1532,8 +1533,7 @@ pub fn run_watchdog(data_dir: &Path, db_path: &Path, recover: bool) -> crate::Re
         if status.success() || lifecycle_after.mode == "stopped_explicitly" {
             return Ok(());
         }
-        let now = Instant::now();
-        consecutive_failures = consecutive_failures.saturating_add(1);
+        consecutive_failures = next_failure_streak(consecutive_failures, started.elapsed());
         total_restarts = total_restarts.saturating_add(1);
         let delay_ms = restart_delay_ms(base_backoff_ms, consecutive_failures);
         write_status_best_effort(
@@ -1555,9 +1555,25 @@ pub fn run_watchdog(data_dir: &Path, db_path: &Path, recover: bool) -> crate::Re
     }
 }
 
+/// A worker that stayed up for a while before dying is a fresh incident, not a crash loop.
+const HEALTHY_RUN: Duration = Duration::from_secs(60);
+
+fn next_failure_streak(previous: u32, lived: Duration) -> u32 {
+    let streak = if lived >= HEALTHY_RUN { 0 } else { previous };
+    streak.saturating_add(1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_lived_worker_resets_the_failure_streak() {
+        assert_eq!(next_failure_streak(0, Duration::from_millis(10)), 1);
+        assert_eq!(next_failure_streak(3, Duration::from_millis(10)), 4);
+        assert_eq!(next_failure_streak(3, Duration::from_secs(60)), 1);
+        assert_eq!(next_failure_streak(11, Duration::from_secs(3_600)), 1);
+    }
 
     #[test]
     fn restart_backoff_stretches_once_failures_pile_up() {
