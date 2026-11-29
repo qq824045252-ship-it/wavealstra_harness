@@ -21,7 +21,7 @@ try {
   const first = interactions.listByTask("task-a")[0];
   assert(first && first.status === "pending" && first.kind === "confirm");
   assert.equal(patches.length, 1, "real interaction service publishes the question");
-  assert.equal(interactions.respond(first.id, true).ok, true);
+  assert.equal((await interactions.respond(first.id, true)).ok, true);
   live = { ...live, documentId: "account-document" };
   const issued = await pending;
   assert(issued.token && issued.initialDocumentId === "login-document");
@@ -42,14 +42,14 @@ try {
   await new Promise(resolve => setTimeout(resolve, 0));
   const cancelQuestion = interactions.listByTask("task-a").find(item => item.status === "pending");
   assert(cancelQuestion);
-  assert.equal(interactions.cancel(cancelQuestion.id).ok, true);
+  assert.equal((await interactions.cancel(cancelQuestion.id)).ok, true);
   await assert.rejects(canceled);
 
   const declined = handoffs.begin({ identity: { ...live }, requestKey: "call-decline", reason: "login", ask, inspectTab });
   await new Promise(resolve => setTimeout(resolve, 0));
   const declineQuestion = interactions.listByTask("task-a").find(item => item.status === "pending");
   assert(declineQuestion);
-  assert.equal(interactions.respond(declineQuestion.id, false).ok, true);
+  assert.equal((await interactions.respond(declineQuestion.id, false)).ok, true);
   await assert.rejects(declined, /did not complete/);
 
   const moved = handoffs.begin({ identity: { ...live }, requestKey: "call-move", reason: "login", ask, inspectTab });
@@ -57,7 +57,7 @@ try {
   const moveQuestion = interactions.listByTask("task-a").find(item => item.status === "pending");
   assert(moveQuestion);
   live = { ...live, webContentsId: 38 };
-  assert.equal(interactions.respond(moveQuestion.id, true).ok, true);
+  assert.equal((await interactions.respond(moveQuestion.id, true)).ok, true);
   await assert.rejects(moved, /tab changed/);
 
   console.log("PASS real persisted user question, answer, cancel, same-tab identity and one-shot verified resume");

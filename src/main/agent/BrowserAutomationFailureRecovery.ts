@@ -113,6 +113,21 @@ export function recordBrowserAutomationFailureRecovery(
   error: unknown,
   toolCallId?: string,
 ): boolean {
+  try {
+    return recordBrowserAutomationFailure(bridge, input, error, toolCallId);
+  } catch (writeError) {
+    // Recovery bookkeeping must never replace the tool result the model already has.
+    console.warn(`[browser-recovery] record failed: ${writeError instanceof Error ? writeError.message : String(writeError)}`);
+    return false;
+  }
+}
+
+function recordBrowserAutomationFailure(
+  bridge: BrowserAutomationRecoveryBridge | undefined,
+  input: BrowserExecInput,
+  error: unknown,
+  toolCallId?: string,
+): boolean {
   const cancelled = error instanceof Error && error.name === "AbortError";
   if (!bridge || !(error instanceof BrowserAutomationError) && !cancelled) return false;
   if (error instanceof Error && cancelled) error = new BrowserAutomationError("CANCELLED", error.message, "details" in error ? error.details : undefined);
@@ -132,7 +147,7 @@ export function recordBrowserAutomationFailureRecovery(
   const operationTarget = needsReceipt && toolCallId !== undefined
     ? `${target}|operation=${encoded(JSON.stringify([ctx.executionId, ctx.assistantMessageId, toolCallId]))}`
     : target;
-  bridge.failures.recordIfAbsent({
+  bridge.failures.recordIfAbsentDetached({
     ...ctx,
     causeCode: causeCode(error),
     phase: preAction ? "observe" : "execute",
@@ -152,6 +167,19 @@ export function settleBrowserAutomationRecovery(
   input: BrowserExecInput,
   output: BrowserExecOutput,
 ): void {
+  try {
+    settleBrowserAutomation(bridge, input, output);
+  } catch (writeError) {
+    // A successful tool call must stay successful even when its recovery note cannot be written.
+    console.warn(`[browser-recovery] settle failed: ${writeError instanceof Error ? writeError.message : String(writeError)}`);
+  }
+}
+
+function settleBrowserAutomation(
+  bridge: BrowserAutomationRecoveryBridge | undefined,
+  input: BrowserExecInput,
+  output: BrowserExecOutput,
+): void {
   if (!bridge) return;
   const ctx = bridge.resolveContext();
   if (!ctx) return;
@@ -163,19 +191,19 @@ export function settleBrowserAutomationRecovery(
     provenTargets.add(browserAutomationRecoveryTarget({ ...input, selector: element.selector }, evidence));
     if (element.id) provenTargets.add(browserAutomationRecoveryTarget({ ...input, selector: `#${element.id}` }, evidence));
   }
-  for (const target of provenTargets) bridge.failures.resolveMatching(ctx.taskId, { target, causeCodes: PRE_ACTION_CAUSE_CODES, sideEffects: "none" });
-  if (surface !== exact) bridge.failures.resolveMatching(ctx.taskId, { target: surface, causeCodes: ["browser-host-unavailable"], sideEffects: "none" });
+  for (const target of provenTargets) bridge.failures.resolveMatchingDetached(ctx.taskId, { target, causeCodes: PRE_ACTION_CAUSE_CODES, sideEffects: "none" });
+  if (surface !== exact) bridge.failures.resolveMatchingDetached(ctx.taskId, { target: surface, causeCodes: ["browser-host-unavailable"], sideEffects: "none" });
 
   if (input.action === "navigate") {
-    bridge.failures.resolveMatching(ctx.taskId, { target: exact, causeCodes: ["browser-navigation-failed"] });
+    bridge.failures.resolveMatchingDetached(ctx.taskId, { target: exact, causeCodes: ["browser-navigation-failed"] });
   } else if (input.action === "press") {
-    bridge.failures.resolveMatching(ctx.taskId, { target: exact, causeCodes: ["browser-focus-failed"] });
+    bridge.failures.resolveMatchingDetached(ctx.taskId, { target: exact, causeCodes: ["browser-focus-failed"] });
   } else if (input.action === "read" || input.action === "screenshot") {
     const uncertainCodes = [...RECOVERABLE_CODES].map(code => `browser-${code.toLowerCase().replaceAll("_", "-")}`);
     // A generic observation can show recovery of the browser surface. It cannot
     // establish whether a previous dispatched business operation took effect.
     for (const target of new Set([exact, uncertainPageTarget(output), "browser:uncertain:surface"])) {
-      bridge.failures.resolveMatching(ctx.taskId, { target, causeCodes: uncertainCodes, sideEffects: "none" });
+      bridge.failures.resolveMatchingDetached(ctx.taskId, { target, causeCodes: uncertainCodes, sideEffects: "none" });
     }
   }
 }

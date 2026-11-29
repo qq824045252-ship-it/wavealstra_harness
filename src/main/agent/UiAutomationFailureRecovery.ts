@@ -54,13 +54,23 @@ export function uiOperationOutcome(input: UiExecInput, error: UiAutomationError)
 }
 
 export function recordUiAutomationFailureRecovery(bridge: UiAutomationRecoveryBridge | undefined, input: UiExecInput, error: unknown): boolean {
+  try {
+    return recordUiAutomationFailure(bridge, input, error);
+  } catch (writeError) {
+    // Recovery bookkeeping must never replace the tool result the model already has.
+    console.warn(`[ui-recovery] record failed: ${writeError instanceof Error ? writeError.message : String(writeError)}`);
+    return false;
+  }
+}
+
+function recordUiAutomationFailure(bridge: UiAutomationRecoveryBridge | undefined, input: UiExecInput, error: unknown): boolean {
   if (!bridge || !(error instanceof UiAutomationError)) return false;
   const dispatched = error.outcome?.dispatch === "dispatched";
   if (!dispatched && !ENVIRONMENT_CODES.some(code => code === error.code)) return false;
   const ctx = bridge.resolveContext();
   if (!ctx) return false;
   const outcome = uiOperationOutcome(input, error);
-  bridge.failures.recordIfAbsent({
+  bridge.failures.recordIfAbsentDetached({
     ...ctx,
     causeCode: outcome.causeCode,
     phase: error.details?.stage === "verify" ? "verify" : outcome.sideEffects !== "none" ? "execute" : "observe",
@@ -74,7 +84,12 @@ export function recordUiAutomationFailureRecovery(bridge: UiAutomationRecoveryBr
 }
 
 export function settleUiAutomationRecovery(bridge: UiAutomationRecoveryBridge | undefined, input: UiExecInput, output: UiExecOutput): void {
-  const ctx = bridge?.resolveContext();
-  if (!bridge || !ctx || output.detail === "unavailable") return;
-  bridge.failures.resolveMatching(ctx.taskId, { target: uiAutomationRecoveryTarget(input), sideEffects: "none", causeCodes: ENVIRONMENT_CODES.map(uiCause) });
+  try {
+    const ctx = bridge?.resolveContext();
+    if (!bridge || !ctx || output.detail === "unavailable") return;
+    bridge.failures.resolveMatchingDetached(ctx.taskId, { target: uiAutomationRecoveryTarget(input), sideEffects: "none", causeCodes: ENVIRONMENT_CODES.map(uiCause) });
+  } catch (writeError) {
+    // A successful tool call must stay successful even when its recovery note cannot be written.
+    console.warn(`[ui-recovery] settle failed: ${writeError instanceof Error ? writeError.message : String(writeError)}`);
+  }
 }

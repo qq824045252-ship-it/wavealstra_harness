@@ -1317,7 +1317,7 @@ export class DotsActions {
           ? (await this.readActionData<{ outcome: string } | null>({ kind: "controlReceipt", operationId: key }, "recordAnswerReceipt"))?.outcome === "answered"
           : Boolean(this.db.connection.prepare("SELECT 1 FROM dots_control_receipts WHERE operation_id=? AND outcome='answered'").get(key)));
       if (!alreadyAnswered) {
-        const reply = this.agent.respondConversationInteraction(question.id, answer);
+        const reply = await this.agent.respondConversationInteraction(question.id, answer);
         if (!reply.ok) throw new Error(reply.message);
         this.pendingControlReceipts.set(key, { targetTaskId: task.id, outcome: "answered" });
       }
@@ -1325,13 +1325,15 @@ export class DotsActions {
       void this.enqueueActionWrite({ kind: "dotsActionRecordAnswer", key, inputKey, taskId: task.id }, "recordAnswer")
         .catch(() => undefined);
     } else {
+      // Answering now goes through Core even on the fixture path, so the interaction settle cannot sit
+      // inside the local transaction; only the receipt bookkeeping does.
+      if (this.control(task.id)) throw new Error("原任务已暂停或问题已经结束");
+      if (!this.db.connection.prepare("SELECT 1 FROM dots_control_receipts WHERE operation_id=? AND outcome='answered'").get(key)) {
+        const reply = await this.agent.respondConversationInteraction(question.id, answer);
+        if (!reply.ok) throw new Error(reply.message);
+      }
       this.db.connection.transaction(() => {
-        if (this.control(task.id)) throw new Error("原任务已暂停或问题已经结束");
-        if (!this.db.connection.prepare("SELECT 1 FROM dots_control_receipts WHERE operation_id=? AND outcome='answered'").get(key)) {
-          const reply = this.agent.respondConversationInteraction(question.id, answer);
-          if (!reply.ok) throw new Error(reply.message);
-          this.db.connection.prepare("INSERT INTO dots_control_receipts VALUES(?,?,'answered')").run(key, task.id);
-        }
+        this.db.connection.prepare("INSERT OR IGNORE INTO dots_control_receipts VALUES(?,?,'answered')").run(key, task.id);
         this.db.connection.prepare("INSERT OR IGNORE INTO dots_control_receipts VALUES(?,?,'answered')").run(inputKey, task.id);
       })();
     }

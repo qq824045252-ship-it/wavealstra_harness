@@ -47,12 +47,12 @@ try {
   assert.equal(notice.body, "A · 选择方案");
   assert.deepEqual(notifications.resolveActivation(notice.id),
     { kind: "task", taskId: "task-a", messageId: "assistant-a", interactionId: pending.id });
-  const invalid = interactions.respond(pending.id, "missing");
+  const invalid = await interactions.respond(pending.id, "missing");
   assert.equal(invalid.ok, false);
-  const accepted = interactions.respond(pending.id, "a");
+  const accepted = await interactions.respond(pending.id, "a");
   assert.equal(accepted.ok, true);
   assert.equal(await answerPromise, "a");
-  assert.equal(interactions.respond(pending.id, "b").ok, false);
+  assert.equal((await interactions.respond(pending.id, "b")).ok, false);
   assert.equal(notifications.list({ unreadOnly: true }).length, 0, "answering in chat clears notification unread state");
 
   const durableContext = { ...ctx, executionId: "durable:task-a:conversation:tool" };
@@ -67,7 +67,7 @@ try {
   assert.equal(restarted.listByTask("task-a").find(item => item.id === durablePending.id)?.status, "pending");
   const resumed = restarted.requestDurable(durableContext, question, { key: "stable-call" });
   assert.equal(notifications.list({ query: question.title, unreadOnly: true }).length, 1, "resuming a pending question keeps a single notice");
-  assert.equal(restarted.respond(durablePending.id, true).ok, true);
+  assert.equal((await restarted.respond(durablePending.id, true)).ok, true);
   assert.equal(await resumed, true);
   assert.equal(await restarted.requestDurable(durableContext, question, { key: "stable-call" }), true, "completed answer is reused after native replay");
   assert.equal(notifications.list({ query: question.title }).length, 1, "replaying an answered question adds no notification");
@@ -96,7 +96,7 @@ try {
   const upgraded = replayService.listByTask(upgradeCtx.taskId);
   assert.equal(upgraded.find(item=>item.title==='确认完成 Work？')!.status,'cancelled');
   assert.equal(upgraded.find(item=>item.title==='请补充目标来源')!.status,'pending','unrelated same-task question remains intact');
-  assert.equal(replayService.cancelDurable(upgradeCtx,'not-this-call').ok,false);
+  assert.equal((await replayService.cancelDurable(upgradeCtx,'not-this-call')).ok,false);
 
   const created = goals.create({ taskId: "task-a", title: "交付", criteria: [{ text: "类型检查通过" }] });
   assert.equal(created.ok, true);
@@ -143,6 +143,37 @@ try {
   assert.equal(rejectedClose.ok, false);
   assert.equal(work.getWork(fileGoal.goal.id)!.lifecycle, "active");
   assert.equal(work.getWork(fileGoal.goal.id)!.criteria[0]!.status, "pending", "failed close preserves committed artifact invalidation");
+
+  // Core mode has no local handle: the questions the main process shows, answers and cancels come
+  // from the Core conversation-runtime view plus what this process wrote through Core.
+  const coreRows = [{
+    id: "interaction-core", task_id: "task-core", execution_id: "execution-core",
+    assistant_message_id: "assistant-core", kind: "confirm" as const, title: "继续执行？",
+    description: null, options_json: JSON.stringify([{ id: "yes", label: "确认" }, { id: "no", label: "取消" }]),
+    min_selections: null, max_selections: null, allow_custom: 0, custom_placeholder: null,
+    status: "pending" as const, answer_json: null, version: 1, created_at: 1, resolved_at: null,
+  }];
+  const coreWrites: Array<Record<string, unknown>> = [];
+  const coreReader = {
+    supervised: true,
+    readConversationRuntime: async () => ({ interactions: coreRows, goals: [] }),
+    batch1Write: async (request: Record<string, unknown>) => {
+      coreWrites.push(request);
+      if (request.kind === "interactionSettle") return { row: { ...coreRows[0], status: "resolved", answer_json: "true", version: 2, resolved_at: 5 } };
+      return { row: { ...coreRows[0], id: String(request.id) } };
+    },
+  };
+  const coreRepo = new ConversationInteractionRepository(undefined, coreReader as never);
+  assert.deepEqual(coreRepo.listByTask("task-core"), [], "an unread projection claims nothing");
+  await coreRepo.hydrate("task-core");
+  assert.equal(coreRepo.listByTask("task-core")[0]?.id, "interaction-core");
+  assert.equal(coreRepo.get("interaction-core")?.status, "pending");
+  assert.equal(coreRepo.pendingByExecution("execution-core")?.id, "interaction-core");
+  const answered = await coreRepo.settleAsync("interaction-core", "resolved", true);
+  assert.equal(answered?.status, "resolved");
+  assert.deepEqual(coreWrites.map(write => write.kind), ["interactionSettle"]);
+  assert.equal(coreWrites[0].taskId, "task-core", "settling needs the task to scope the Core write");
+  assert.equal(coreRepo.pendingByExecution("execution-core"), undefined, "a settled question leaves the projection");
 
   assert.ok(patches.some((patch) => patch.type === "conversation_interaction_snapshot"));
   assert.ok(patches.some((patch) => patch.type === "conversation_goal_snapshot"));

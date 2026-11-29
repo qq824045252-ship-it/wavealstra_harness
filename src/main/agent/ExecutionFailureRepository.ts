@@ -114,6 +114,29 @@ export class ExecutionFailureRepository {
     return JSON.parse(recordJson) as ExecutionFailureDto;
   }
 
+  /**
+   * Recovery bookkeeping that a tool call performs on its own way out: it must never throw, and it
+   * must never wait for the database. In Core mode the read needed to deduplicate is a Rust round
+   * trip, so the write is queued on the tail and the returned record is the one we would have read.
+   */
+  recordIfAbsentDetached(input: FailureInput): ExecutionFailureDto {
+    if (this.native?.writeExecutionFailures && this.rustRequired) {
+      const record = prepareRecord(input);
+      this.enqueueRustWrite(recordIfAbsentRequest(record));
+      return record;
+    }
+    return this.recordIfAbsent(input);
+  }
+
+  /** Resolve matching recovery records without waiting for Core; returns 0 when the count is unknown. */
+  resolveMatchingDetached(taskId: string, input: FailureMatch): number {
+    if (this.native?.writeExecutionFailures && this.rustRequired) {
+      this.enqueueRustWrite(resolveMatchingRequest(taskId, input, Date.now()));
+      return 0;
+    }
+    return this.resolveMatching(taskId, input);
+  }
+
   list(taskId: string, { includeDismissed = false, limit = 100 } = {}): ExecutionFailureDto[] {
     const rows = this.db.prepare(`SELECT record_json AS recordJson, resolved_at AS resolvedAt, dismissed_at AS dismissedAt FROM execution_failures
       WHERE task_id = ? AND (? OR dismissed_at IS NULL) ORDER BY created_at DESC, rowid DESC LIMIT ?`)

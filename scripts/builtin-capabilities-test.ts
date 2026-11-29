@@ -438,6 +438,10 @@ async function main(): Promise<void> {
     assert.equal(platformCalls.at(-1)?.domain, "ui", "ui_exec must route to the ui platform domain");
     await runTool("browser_exec", { action: "tabs" });
     assert.equal(platformCalls.at(-1)?.domain, "browser", "browser_exec must route to the browser platform domain");
+    const browserPayload = platformCalls.at(-1)!.payload as { taskId?: string; taskRoot?: string };
+    assert.equal(browserPayload.taskId, "task-platform-host",
+      "browser actions must carry the hosting task: Electron Main has no durable invocation of its own");
+    assert.equal(browserPayload.taskRoot, root, "the hosting task root travels with the browser action");
     platformOutcome = { status: "waiting_platform", capability: "desktop", code: "PLATFORM_OFFLINE", reason: "Electron Main offline" };
     const offline = await runTool("computer_exec", { action: "list_windows" });
     assert.equal(offline.isError, true, "an offline platform must fail the tool call instead of pretending it ran");

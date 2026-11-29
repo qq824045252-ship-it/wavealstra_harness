@@ -23,15 +23,20 @@ export class ConversationInteractionService {
     private readonly emit: (patch: AgentUiPatch) => void,
   ) {}
 
-  request(ctx: ConversationExecutionContext, request: ConversationInteractionRequest): Promise<ConversationInteractionAnswer> {
+  async request(ctx: ConversationExecutionContext, request: ConversationInteractionRequest): Promise<ConversationInteractionAnswer> {
     if (this.repo.pendingByExecution(ctx.executionId)) throw new Error("当前执行已经在等待用户回答");
-    const interaction = this.repo.insert(this.normalize(ctx, request));
+    const prepared = this.normalize(ctx, request);
+    // The local (fixture) path stays synchronous so a caller can read the question right away.
+    const interaction = this.repo.coreProjection ? await this.repo.insertAsync(prepared) : this.repo.insert(prepared);
+    // Core rejects a second pending question for the same execution; the local projection may be
+    // cold right after a restart, so the refusal can surface here instead of the check above.
+    if (!interaction) throw new Error("当前执行已经在等待用户回答");
     this.publish(interaction);
     return this.wait(interaction);
   }
 
   /** The native tool identity survives replay; cancelling an observer never settles the question. */
-  requestDurable(ctx: ConversationExecutionContext, request: ConversationInteractionRequest, options: {
+  async requestDurable(ctx: ConversationExecutionContext, request: ConversationInteractionRequest, options: {
     key: string;
     signal?: AbortSignal;
     onPending?: (interaction: ConversationInteractionDto) => void;
@@ -39,11 +44,13 @@ export class ConversationInteractionService {
     if (options.signal?.aborted) return Promise.reject(new Error("交互观察已结束"));
     const id = durableInteractionId(ctx, options.key);
     const candidate = { ...this.normalize(ctx, request), id };
-    const prior = this.repo.get(id);
+    const known = this.repo.get(id);
+    const prior = known ?? (this.repo.coreProjection ? (await this.repo.hydrate(ctx.taskId)).find(row => row.id === id) : undefined);
     if (prior && interactionRequestKey(prior) !== interactionRequestKey(candidate)) {
       return Promise.reject(new Error("同一持久交互身份不能用于不同问题"));
     }
-    const interaction = prior ?? this.repo.insert(candidate);
+    const interaction = prior ?? (this.repo.coreProjection ? await this.repo.insertAsync(candidate) : this.repo.insert(candidate));
+    if (!interaction) return Promise.reject(new Error("交互请求未能写入"));
     if (interaction.status === "resolved") {
       return interaction.answer === undefined ? Promise.reject(new Error("交互缺少已保存的回答")) : Promise.resolve(interaction.answer);
     }
@@ -73,24 +80,24 @@ export class ConversationInteractionService {
     });
   }
 
-  respond(id: string, answer: ConversationInteractionAnswer): ConversationInteractionMutationResult {
+  async respond(id: string, answer: ConversationInteractionAnswer): Promise<ConversationInteractionMutationResult> {
     const current = this.repo.get(id);
     if (!current) return { ok: false, code: "not_found", message: "找不到该交互请求" };
     if (current.status !== "pending") return { ok: false, code: "already_resolved", message: "该交互已经结束" };
     const validation = validateAnswer(current, answer);
     if (validation) return { ok: false, code: "invalid_answer", message: validation };
-    const interaction = this.repo.settle(id, "resolved", answer);
+    const interaction = await this.repo.settleAsync(id, "resolved", answer);
     if (!interaction) return { ok: false, code: "already_resolved", message: "该交互已经结束" };
     this.publish(interaction);
     for (const waiter of [...this.waiters.get(id) ?? []]) waiter.resolve(answer);
     return { ok: true, interaction };
   }
 
-  cancel(id: string, reason = "用户取消了回答"): ConversationInteractionMutationResult {
+  async cancel(id: string, reason = "用户取消了回答"): Promise<ConversationInteractionMutationResult> {
     const current = this.repo.get(id);
     if (!current) return { ok: false, code: "not_found", message: "找不到该交互请求" };
     if (current.status !== "pending") return { ok: false, code: "already_resolved", message: "该交互已经结束" };
-    const interaction = this.repo.settle(id, "cancelled");
+    const interaction = await this.repo.settleAsync(id, "cancelled");
     if (!interaction) return { ok: false, code: "already_resolved", message: "该交互已经结束" };
     this.publishCancellation(interaction, reason);
     return { ok: true, interaction };
@@ -98,7 +105,7 @@ export class ConversationInteractionService {
 
   /** Retire one obsolete native tool question on replay, without touching other
    * questions in the same execution or changing any saved user answer. */
-  cancelDurable(ctx: ConversationExecutionContext, key: string, reason?: string): ConversationInteractionMutationResult {
+  cancelDurable(ctx: ConversationExecutionContext, key: string, reason?: string): Promise<ConversationInteractionMutationResult> {
     return this.cancel(durableInteractionId(ctx, key), reason);
   }
 
@@ -111,12 +118,12 @@ export class ConversationInteractionService {
     for (const interaction of await this.repo.cancelPendingInExecution(ctx)) this.publishCancellation(interaction, reason);
   }
 
-  cancelExecution(executionId: string, reason?: string): void {
-    for (const pending of this.repo.listPendingByExecution(executionId)) this.cancel(pending.id, reason ?? "当前执行已中止");
+  async cancelExecution(executionId: string, reason?: string): Promise<void> {
+    for (const pending of this.repo.listPendingByExecution(executionId)) await this.cancel(pending.id, reason ?? "当前执行已中止");
   }
 
-  cancelTask(taskId: string, reason = "当前任务已由用户停止"): void {
-    for (const pending of this.repo.listByTask(taskId)) if (pending.status === "pending") this.cancel(pending.id, reason);
+  async cancelTask(taskId: string, reason = "当前任务已由用户停止"): Promise<void> {
+    for (const pending of this.repo.listByTask(taskId)) if (pending.status === "pending") await this.cancel(pending.id, reason);
   }
 
   listByTask(taskId: string): ConversationInteractionDto[] { return this.repo.listByTask(taskId); }

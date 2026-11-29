@@ -149,7 +149,7 @@ function recordRecovery(bridge: ComputerUseRecoveryBridge, input: Parameters<Exe
     item.target === input.target && item.recovery === input.recovery && item.phase === input.phase);
   const rank = { none: 0, known: 1, unknown: 2 };
   if (existing.length && existing.every(item => rank[item.sideEffects] < rank[input.sideEffects])) bridge.failures.record(input);
-  else bridge.failures.recordIfAbsent(input);
+  else bridge.failures.recordIfAbsentDetached(input);
 }
 
 /** A fresh binding can clear a no-effect lookup failure, not a delivered prefix with the same code. */
@@ -157,7 +157,7 @@ function resolveNoEffectFailures(bridge: ComputerUseRecoveryBridge, taskId: stri
   const unresolved = bridge.failures.list(taskId).filter(item => !item.resolvedAt && item.target === target);
   const safe = codes.filter(code => unresolved.some(item => item.causeCode === code) &&
     unresolved.filter(item => item.causeCode === code).every(item => item.sideEffects === "none"));
-  if (safe.length) bridge.failures.resolveMatching(taskId, { target, causeCodes: safe });
+  if (safe.length) bridge.failures.resolveMatchingDetached(taskId, { target, causeCodes: safe });
 }
 
 function recoveryGuidance(error: WindowsAutomationError): string {
@@ -289,7 +289,7 @@ export function settleComputerUseResultRecovery(bridge: ComputerUseRecoveryBridg
       sideEffects, target, message: `Computer Use ${action} returned, but post-action observation or visual verification was unavailable.`,
       nextAction: "Re-observe the same target before deciding whether another input action is necessary; do not infer success from the attempted action alone." });
   } else if (!incomplete) {
-    bridge.failures.resolveMatching(ctx.taskId, { target, causeCodes: ["computer-post-verification-unavailable"] });
+    bridge.failures.resolveMatchingDetached(ctx.taskId, { target, causeCodes: ["computer-post-verification-unavailable"] });
   }
 
   if (isComputerUseObservationFeedback(output)) return outcome;
@@ -304,13 +304,13 @@ export function settleComputerUseResultRecovery(bridge: ComputerUseRecoveryBridg
       sideEffects, target, message: `桌面操作 ${action} 的结果还无法核实。${checkEvidence ?? ""}`,
       nextAction: "请重新读取同一窗口或控件的状态，再决定下一步。" });
   } else if (state.semantic === "passed" && !incomplete && !observationFailed) {
-    bridge.failures.resolveMatching(ctx.taskId, { target, causeCodes: ["computer-semantic-verification-failed", "computer-semantic-verification-unavailable"] });
+    bridge.failures.resolveMatchingDetached(ctx.taskId, { target, causeCodes: ["computer-semantic-verification-failed", "computer-semantic-verification-unavailable"] });
   }
 
   if (!incomplete && !observationFailed && state.semantic === "passed") {
-    bridge.failures.resolveMatching(ctx.taskId, { target, causeCodes: verifyCodes });
+    bridge.failures.resolveMatchingDetached(ctx.taskId, { target, causeCodes: verifyCodes });
     // Explicit postcondition success is the first point where a prior side-effecting transport uncertainty may be cleared.
-    bridge.failures.resolveMatching(ctx.taskId, { target, causeCodes: OPERATIONAL_CAUSE_CODES });
+    bridge.failures.resolveMatchingDetached(ctx.taskId, { target, causeCodes: OPERATIONAL_CAUSE_CODES });
   }
   return outcome;
 }

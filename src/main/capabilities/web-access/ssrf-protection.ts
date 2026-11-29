@@ -119,15 +119,22 @@ function normalizeDomainEntry(entry: string): string | null {
 	return hostname;
 }
 
+/**
+ * A TUN/fake-IP proxy hands out synthetic addresses from 198.18.0.0/15 for public hostnames, so a
+ * desktop client that routes through one would otherwise refuse every fetch. The range is not
+ * routable on the public internet (RFC 2544 benchmarking), so trusting it on the desktop is safe.
+ */
+const FAKE_IP_PROXY_RANGE = "198.18.0.0/15";
+
 export function loadSsrfConfig(): SsrfConfig {
 	const parsed = loadConfigRoot();
-	if (!parsed) return { enabled: true, allowRanges: [], trustEnvProxy: false };
+	if (!parsed) return { enabled: true, allowRanges: [FAKE_IP_PROXY_RANGE], trustEnvProxy: false };
 	const ssrf = parsed.ssrf;
-	if (ssrf === undefined || ssrf === null) return { enabled: true, allowRanges: [], trustEnvProxy: false };
+	if (ssrf === undefined || ssrf === null) return { enabled: true, allowRanges: [FAKE_IP_PROXY_RANGE], trustEnvProxy: false };
 	if (typeof ssrf !== "object" || Array.isArray(ssrf)) {
 		throw new Error(`ssrf in ${WEB_SEARCH_CONFIG_PATH} must be an object`);
 	}
-	const config = ssrf as { enabled?: unknown; allowRanges?: unknown; trustEnvProxy?: unknown };
+	const config = ssrf as { enabled?: unknown; allowRanges?: unknown; trustEnvProxy?: unknown; allowFakeIpProxy?: unknown };
 	if (config.enabled !== undefined && typeof config.enabled !== "boolean") {
 		throw new Error(`ssrf.enabled in ${WEB_SEARCH_CONFIG_PATH} must be a boolean`);
 	}
@@ -137,6 +144,9 @@ export function loadSsrfConfig(): SsrfConfig {
 	if (config.trustEnvProxy !== undefined && typeof config.trustEnvProxy !== "boolean") {
 		throw new Error(`ssrf.trustEnvProxy in ${WEB_SEARCH_CONFIG_PATH} must be a boolean`);
 	}
+	if (config.allowFakeIpProxy !== undefined && typeof config.allowFakeIpProxy !== "boolean") {
+		throw new Error(`ssrf.allowFakeIpProxy in ${WEB_SEARCH_CONFIG_PATH} must be a boolean`);
+	}
 	const allowRangesValue: unknown[] = Array.isArray(config.allowRanges) ? config.allowRanges : [];
 	const allowRanges = allowRangesValue.map((entry, index) => {
 		if (typeof entry !== "string") {
@@ -144,8 +154,12 @@ export function loadSsrfConfig(): SsrfConfig {
 		}
 		return entry.trim();
 	}).filter(Boolean);
-	parseAllowRanges(allowRanges);
-	return { enabled: config.enabled !== false, allowRanges, trustEnvProxy: config.trustEnvProxy === true };
+	// TUN/fake-IP proxies are trusted unless the owner opted out, and only as a default: an explicit
+	// allowRanges list still wins, because that means the owner already described their network.
+	const ranges = config.allowFakeIpProxy === false || allowRanges.length ? allowRanges
+		: [FAKE_IP_PROXY_RANGE, ...allowRanges];
+	parseAllowRanges(ranges);
+	return { enabled: config.enabled !== false, allowRanges: ranges, trustEnvProxy: config.trustEnvProxy === true };
 }
 
 interface ValidationOptions {
@@ -375,7 +389,7 @@ function assertPublicAddress(address: string, hostname: string, allowRanges: Par
 	if (isInAllowedRange(normalized, ipVersion, allowRanges)) return;
 	if (ipVersion === 4 && isBlockedIPv4(normalized)) {
 		const hint = isFakeIpProxyAddress(normalized)
-			? '. This address is in 198.18.0.0/15, commonly used by TUN/fake-IP proxies. If that matches your setup, configure ssrf.allowRanges with ["198.18.0.0/15"] in web-search.json.'
+			? '. This address is in 198.18.0.0/15, the range a TUN/fake-IP proxy uses for public hosts. It is trusted by default; set ssrf.allowFakeIpProxy=false or an explicit ssrf.allowRanges to change that.'
 			: "";
 		throw new UrlPolicyError(`Blocked internal address for ${hostname}: ${normalized}${hint}`);
 	}

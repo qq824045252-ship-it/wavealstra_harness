@@ -1529,7 +1529,11 @@ export class AgentService {
     const snapshot = await this.runtimeAuditReader?.readConversationRuntime(taskId, LOCAL_USER_ID);
     if (snapshot === undefined) throw new Error("Core 未确认对话状态读取");
     if (!snapshot) return undefined;
-    return projectConversationRuntime(taskId, snapshot, this.goalContinuationPolicy());
+    const projected = projectConversationRuntime(taskId, snapshot, this.goalContinuationPolicy());
+    // The projection the user is looking at is also the one answering/cancelling reads from, so the
+    // Core rows just read are the authoritative copy for that path too.
+    this.conversationInteractionRepo.prime(taskId, projected.interactions);
+    return projected;
   }
 
   async readLiveConversationGoalForTool(taskId: string, workId?: string) {
@@ -1770,14 +1774,14 @@ export class AgentService {
     return this.pendingActions.list(taskId);
   }
 
-  respondConversationInteraction(interactionId: string, answer: ConversationInteractionAnswer): ConversationInteractionMutationResult {
-    const result = this.conversationInteractions.respond(interactionId, answer);
+  async respondConversationInteraction(interactionId: string, answer: ConversationInteractionAnswer): Promise<ConversationInteractionMutationResult> {
+    const result = await this.conversationInteractions.respond(interactionId, answer);
     if (result.ok) void this.durableBots?.refresh(result.interaction.taskId).catch(error => console.warn("[Durable] Interaction projection failed", error));
     return result;
   }
 
-  cancelConversationInteraction(interactionId: string): ConversationInteractionMutationResult {
-    const result = this.conversationInteractions.cancel(interactionId);
+  async cancelConversationInteraction(interactionId: string): Promise<ConversationInteractionMutationResult> {
+    const result = await this.conversationInteractions.cancel(interactionId);
     if (result.ok) void this.durableBots?.refresh(result.interaction.taskId).catch(error => console.warn("[Durable] Interaction projection failed", error));
     return result;
   }
@@ -2202,8 +2206,11 @@ export class AgentService {
   async executePlatformBrowser(
     input: import("../capabilities/BrowserAutomationService").BrowserExecInput,
     signal?: AbortSignal,
+    context?: { taskId?: string; taskRoot?: string },
   ) {
-    return await this.browserAutomation.execute(input, signal);
+    // The Pi session lives in Pi Node Host, so `currentDurableInvocation()` is empty here; the
+    // hosting session forwards its task identity through the platform bridge instead.
+    return await this.browserAutomation.execute(input, signal, context?.taskId ? { taskId: context.taskId, taskRoot: context.taskRoot } : undefined);
   }
 
   handleCoreExecutionEvent(ev: CoreDomainEvent): void {

@@ -49,6 +49,21 @@ try {
   passed++;
   writeFileSync(configPath, JSON.stringify({ ssrf: { enabled: true } }));
   assert.equal(loadSsrfConfig().enabled, true, "configuration updates take effect without restart");
+  // A TUN/fake-IP proxy answers public hostnames with 198.18.0.0/15 addresses; trusting that range by
+  // default keeps fetch_content working on a desktop that routes through one.
+  assert(loadSsrfConfig().allowRanges.includes("198.18.0.0/15"), "fake-IP proxy range is trusted by default");
+  await validateRemoteUrl("https://fakeip.example/page", {
+    ...loadSsrfConfig(), lookup: async () => [{ address: "198.18.0.183", family: 4 }],
+  });
+  passed++;
+  await assert.rejects(validateRemoteUrl("https://fakeip.example/page", {
+    enabled: true, allowRanges: [], lookup: async () => [{ address: "198.18.0.183", family: 4 }],
+  }), /198\.18\.0\.0\/15/, "without the trust the hint still explains the fake-IP range");
+  passed++;
+  writeFileSync(configPath, JSON.stringify({ ssrf: { allowFakeIpProxy: false } }));
+  assert(!loadSsrfConfig().allowRanges.includes("198.18.0.0/15"), "the owner can opt out of fake-IP trust");
+  passed++;
+  writeFileSync(configPath, JSON.stringify({ ssrf: { enabled: true } }));
   await assert.rejects(validateRemoteUrl("http://localhost/page", loadSsrfConfig()), /Blocked internal hostname/);
   passed++;
   writeFileSync(configPath, JSON.stringify({ ssrf: { enabled: "false" } }));

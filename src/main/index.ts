@@ -3322,11 +3322,14 @@ app.whenReady().then(async () => {
         }, signal));
       });
       platformProxy.registerDomainHandler("browser", async (action, payload, signal) => {
-        const req = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;
+        const { taskId, taskRoot, ...req } = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;
         return encodePlatformPayload(await agentService.executePlatformBrowser({
           ...req,
           action: (action || req.action) as import("./capabilities/BrowserAutomationService").BrowserExecAction,
-        }, signal));
+        }, signal, {
+          taskId: typeof taskId === "string" ? taskId : undefined,
+          taskRoot: typeof taskRoot === "string" ? taskRoot : undefined,
+        }));
       });
       const executeDesktop = async (action: string, payload: unknown, signal: AbortSignal) => {
         const req = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;

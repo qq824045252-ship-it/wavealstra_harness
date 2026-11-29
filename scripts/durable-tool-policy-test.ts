@@ -577,7 +577,7 @@ try {
       if (revised) assert.equal((await revised.status(ctx)).status, "queued");
       if (scenario === "edited") assert(goals.update({ goalId: work.workId,
         criterionUpdates: [{ id: work.criteria[0].id, text: "需要重新测试" }] }).ok);
-      assert.equal(interactions.respond(confirm.id, true).ok, true);
+      assert.equal((await interactions.respond(confirm.id, true)).ok, true);
       assert.equal((await original.wait(ctx)).status, "done");
       if (revised) {
         assert.equal((await revised.wait(ctx)).status, "done");
@@ -817,7 +817,7 @@ try {
     const resumed = await runtime.harness.submission(submitted.id, ctx);
     assert(resumed);
     const completed = resumed.wait(ctx);
-    assert.equal(interactions.respond(question.id, true).ok, true);
+    assert.equal((await interactions.respond(question.id, true)).ok, true);
     assert.equal((await completed).status, "done");
     assert.equal(await readFile(join(waiting.cwd, "answer.txt"), "utf8"), "answered");
     assert.equal(interactions.listByTask(waiting.taskId).length, 1, "native replay reuses the original question");
@@ -848,9 +848,9 @@ try {
     const followup = interactions.requestDurable(oldQuestion, { kind: "confirm", title: "允许执行 write？" }, { key: "user-clarification" });
     const actualQuestion = interactions.listByTask(legacyApproval.taskId).find(item => item.status === "pending")!;
     assert(actualQuestion && actualQuestion.id !== oldQuestion.id);
-    assert.equal(interactions.cancelDurable(oldQuestion, "approval:legacy-write").ok, false);
+    assert.equal((await interactions.cancelDurable(oldQuestion, "approval:legacy-write")).ok, false);
     assert.equal(interactions.listByTask(legacyApproval.taskId).find(item => item.id === actualQuestion.id)?.status, "pending", "same text is not an approval identity");
-    assert.equal(interactions.respond(actualQuestion.id, true).ok, true);
+    assert.equal((await interactions.respond(actualQuestion.id, true)).ok, true);
     assert.equal(await followup, true);
   } finally { await upgrading.close(); }
   console.log("PASS persisted old approval resumes after upgrade; same-title clarification survives and can be answered");

@@ -198,5 +198,20 @@ try {
   assert(builtin.includes("recordBrowserAutomationFailureRecovery(bridge.browserRecovery, input, error, tc)"));
   assert(assembler.includes("browserRecovery: { resolveContext: input.resolveConversationContext, failures: this.deps.executionFailures }"));
 
-  console.log("browser automation recovery: PASS (typed errors, safe press targeting, navigation reconciliation, selector preflight, uncertain-side-effect re-observation, invocation filtering, main-session wiring)");
+  // Recovery bookkeeping must never escape the tool call it annotates: a Core that is momentarily
+  // unreachable used to turn a successful browser action into "执行失败记录需要通过 Rust Core 读取或写入".
+  const brokenBridge = {
+    resolveContext: () => ctx,
+    failures: {
+      recordIfAbsentDetached: () => { throw new Error("执行失败记录需要通过 Rust Core 读取或写入"); },
+      resolveMatchingDetached: () => { throw new Error("执行失败记录需要通过 Rust Core 读取或写入"); },
+    },
+  } as never;
+  assert.equal(
+    recordBrowserAutomationFailureRecovery(brokenBridge, { action: "status" } as never, new BrowserAutomationError("HOST_UNAVAILABLE", "gone")),
+    false,
+    "a failed recovery note is reported, not thrown",
+  );
+  settleBrowserAutomationRecovery(brokenBridge, { action: "status" } as never, { action: "status", detail: "ready" } as never);
+  console.log("browser automation recovery: PASS (typed errors, safe press targeting, navigation reconciliation, selector preflight, uncertain-side-effect re-observation, invocation filtering, main-session wiring, resilient recovery writes)");
 } finally { db.close(); }

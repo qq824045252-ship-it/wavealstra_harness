@@ -427,9 +427,9 @@ export class RemoteTaskCommandService {
     answer: RemoteConversationInteractionAnswer,
   ): Promise<RemoteConversationInteractionMutationResult> {
     await this.requireTaskAsync(taskId);
-    const interaction = this.agent.getConversationRuntimeSnapshot(taskId).interactions.find((candidate) => candidate.id === interactionId);
+    const interaction = (await this.agent.readConversationRuntimeSnapshot(taskId))?.interactions.find((candidate) => candidate.id === interactionId);
     if (!interaction) throw new RemoteConflictError("回答请求已失效，请刷新任务状态");
-    const result = this.agent.respondConversationInteraction(interactionId, answer);
+    const result = await this.agent.respondConversationInteraction(interactionId, answer);
     if (result.ok) return result;
     if (result.code === "invalid_answer") throw new RemoteValidationError(result.message);
     throw new RemoteConflictError(result.message);
@@ -437,9 +437,9 @@ export class RemoteTaskCommandService {
 
   async cancelInteraction(taskId: string, interactionId: string): Promise<RemoteConversationInteractionMutationResult> {
     await this.requireTaskAsync(taskId);
-    const interaction = this.agent.getConversationRuntimeSnapshot(taskId).interactions.find((candidate) => candidate.id === interactionId);
+    const interaction = (await this.agent.readConversationRuntimeSnapshot(taskId))?.interactions.find((candidate) => candidate.id === interactionId);
     if (!interaction) throw new RemoteConflictError("回答请求已失效，请刷新任务状态");
-    const result = this.agent.cancelConversationInteraction(interactionId);
+    const result = await this.agent.cancelConversationInteraction(interactionId);
     if (result.ok) return result;
     throw new RemoteConflictError(result.message);
   }

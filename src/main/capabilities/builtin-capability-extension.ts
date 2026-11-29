@@ -798,7 +798,9 @@ export function createBuiltinCapabilityExtension(bridge: BuiltinCapabilityExtens
               // 宿主进程里浏览器实例活在 Electron 主进程；handoff 需要宿主侧的任务交互回调，
               // 只能留在本地路径，因此宿主会话明确拒绝而不是假装已接管。
               if (input.action === "handoff") throw new Error("登录接管需要真实任务交互服务，宿主会话不能经平台桥发起 handoff");
-              result = await invokePlatformCapability<BrowserExecOutput>(bridge, "browser", input.action, { ...input }, signal);
+              // The main process has no durable invocation of its own, so the hosting task identity
+              // travels with the action; without it `tabs`/`open` cannot resolve the task tab.
+              result = await invokePlatformCapability<BrowserExecOutput>(bridge, "browser", input.action, { ...input, taskId: bridge.taskId, taskRoot: bridge.taskRoot }, signal);
             } else {
               result = input.action === "handoff" ? await bridge.browser.beginHandoff(input, signal, { taskId: bridge.taskId, requestKey: context.toolCallId, ask: (request, key, requestedSignal) => bridge.browserHandoff!(request, key, requestedSignal ?? new AbortController().signal) }) : await bridge.browser.execute(input, signal, {
                 taskId: bridge.taskId, taskRoot: bridge.taskRoot, resolveGadgetId: url => resolveDurableGadgetPreview(url, bridge.taskId),

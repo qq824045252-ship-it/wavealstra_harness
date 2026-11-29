@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { TaskWriteQueue } from "../db/TaskWriteQueue";
+import { LOCAL_USER_ID } from "../../shared/bot-work";
 import type { ConversationExecutionContext } from "./ConversationExecutionContext";
 import type {
   ConversationInteractionAnswer,
@@ -21,6 +22,12 @@ type Row = RuntimeConversationInteractionRow;
 
 export class ConversationInteractionRepository {
   private readonly writes = new TaskWriteQueue();
+  /**
+   * In Core mode the main process no longer owns a SQLite handle, so the questions it shows, answers
+   * and cancels are served from this projection. It is refreshed from the Core conversation-runtime
+   * view (the same rows the renderer paints) and updated by every write this process performs.
+   */
+  private readonly coreRows = new Map<string, ConversationInteractionDto[]>();
 
   constructor(
     private readonly fixture: Database.Database | undefined,
@@ -38,6 +45,44 @@ export class ConversationInteractionRepository {
 
   private get rustRequired(): boolean {
     return !this.fixture || Boolean(this.fixture.readonly || this.reader?.supervised);
+  }
+
+  private get coreMode(): boolean {
+    return Boolean(this.reader && this.rustRequired);
+  }
+
+  /** True when reads must come from the Core projection instead of a local handle. */
+  get coreProjection(): boolean {
+    return this.coreMode;
+  }
+
+  private remember(value: ConversationInteractionDto): ConversationInteractionDto {
+    const rows = this.coreRows.get(value.taskId) ?? [];
+    const index = rows.findIndex(row => row.id === value.id);
+    if (index >= 0) rows[index] = value; else rows.push(value);
+    this.coreRows.set(value.taskId, rows);
+    return value;
+  }
+
+  private rememberAll(values: ConversationInteractionDto[]): ConversationInteractionDto[] {
+    for (const value of values) this.remember(value);
+    return values;
+  }
+
+  /** Replace one task's projection with rows the caller already read from Core. */
+  prime(taskId: string, rows: ConversationInteractionDto[]): ConversationInteractionDto[] {
+    if (!this.coreMode) return rows;
+    this.coreRows.set(taskId, rows);
+    return rows;
+  }
+
+  /** Reload one task's questions from the Core view; the projection is the only read path in Core mode. */
+  async hydrate(taskId: string): Promise<ConversationInteractionDto[]> {
+    if (!this.coreMode) return this.listByTask(taskId);
+    const snapshot = await this.reader!.readConversationRuntime(taskId, LOCAL_USER_ID);
+    const rows = (snapshot?.interactions ?? []).map(mapConversationInteraction);
+    this.coreRows.set(taskId, rows);
+    return rows;
   }
 
   private enqueueRustWrite(request: Record<string, unknown> & { taskId?: string }): void {
@@ -61,27 +106,8 @@ export class ConversationInteractionRepository {
     const optionsJson = JSON.stringify(value.options);
     const answerJson = value.answer === undefined ? null : JSON.stringify(value.answer);
     if (this.reader && this.rustRequired) {
-      this.enqueueRustWrite({
-        kind: "interactionInsert",
-        id: value.id,
-        taskId: value.taskId,
-        executionId: value.executionId,
-        assistantMessageId: value.assistantMessageId,
-        kindName: value.kind,
-        title: value.title,
-        description: value.description ?? null,
-        optionsJson,
-        minSelections: value.minSelections ?? null,
-        maxSelections: value.maxSelections ?? null,
-        allowCustom: value.allowCustom ? 1 : 0,
-        customPlaceholder: value.customPlaceholder ?? null,
-        status: value.status,
-        answerJson,
-        version: value.version,
-        createdAt: value.createdAt,
-        resolvedAt: value.resolvedAt ?? null,
-      });
-      return { ...value };
+      this.enqueueRustWrite(insertRequest(value, optionsJson, answerJson));
+      return this.remember({ ...value });
     }
     if (this.db.readonly) throw new Error("只读数据库模式下无法写入 conversation_interactions");
     this.db.prepare(`INSERT INTO conversation_interactions
@@ -102,12 +128,33 @@ export class ConversationInteractionRepository {
     return this.get(value.id)!;
   }
 
+  /**
+   * Insert and only report the question once Core accepted it. The Rust insert refuses a second
+   * pending question for one execution, so the caller gets `undefined` instead of a phantom card.
+   */
+  async insertAsync(value: ConversationInteractionDto): Promise<ConversationInteractionDto | undefined> {
+    if (!this.coreMode) return this.insert(value);
+    const optionsJson = JSON.stringify(value.options);
+    const answerJson = value.answer === undefined ? null : JSON.stringify(value.answer);
+    const reply = await this.writeRust<{ row: Row | null }>(insertRequest(value, optionsJson, answerJson));
+    if (!reply.row) return undefined;
+    return this.remember(mapConversationInteraction(reply.row));
+  }
+
   get(id: string): ConversationInteractionDto | undefined {
+    if (this.coreMode) {
+      for (const rows of this.coreRows.values()) {
+        const found = rows.find(row => row.id === id);
+        if (found) return found;
+      }
+      return undefined;
+    }
     const row = this.db.prepare("SELECT * FROM conversation_interactions WHERE id = ?").get(id) as Row | undefined;
     return row ? mapConversationInteraction(row) : undefined;
   }
 
   listByTask(taskId: string): ConversationInteractionDto[] {
+    if (this.coreMode) return [...(this.coreRows.get(taskId) ?? [])];
     return (this.db.prepare(
       "SELECT * FROM conversation_interactions WHERE task_id=? ORDER BY created_at ASC, rowid ASC",
     ).all(taskId) as Row[]).map(mapConversationInteraction);
@@ -132,13 +179,25 @@ export class ConversationInteractionRepository {
       const current = this.get(id);
       if (!current || current.status !== "pending") return undefined;
       this.enqueueRustWrite({ kind: "interactionSettle", id, taskId: current.taskId, status, answerJson, resolvedAt: now });
-      return { ...current, status, answer, version: current.version + 1, resolvedAt: now };
+      return this.remember({ ...current, status, answer, version: current.version + 1, resolvedAt: now });
     }
     if (this.db.readonly) throw new Error("只读数据库模式下无法更新 conversation_interactions");
     const result = this.db.prepare(`UPDATE conversation_interactions
       SET status=?, answer_json=?, version=version+1, resolved_at=? WHERE id=? AND status='pending'`)
       .run(status, answerJson, now, id);
     return result.changes > 0 ? this.get(id) : undefined;
+  }
+
+  /** Settle through Core and only report success once the row came back settled. */
+  async settleAsync(id: string, status: Exclude<ConversationInteractionStatus, "pending">, answer?: ConversationInteractionAnswer): Promise<ConversationInteractionDto | undefined> {
+    if (!this.coreMode) return this.settle(id, status, answer);
+    const current = this.get(id);
+    if (!current || current.status !== "pending") return undefined;
+    const reply = await this.writeRust<{ row: Row | null }>({
+      kind: "interactionSettle", id, taskId: current.taskId, status,
+      answerJson: answer === undefined ? null : JSON.stringify(answer), resolvedAt: Date.now(),
+    });
+    return reply.row ? this.remember(mapConversationInteraction(reply.row)) : undefined;
   }
 
   async cancelForTask(taskId: string, id: string): Promise<ConversationInteractionDto | undefined> {
@@ -160,6 +219,7 @@ export class ConversationInteractionRepository {
   }
 
   pendingByExecution(executionId: string): ConversationInteractionDto | undefined {
+    if (this.coreMode) return this.listPendingByExecution(executionId)[0];
     const row = this.db.prepare(
       "SELECT * FROM conversation_interactions WHERE execution_id=? AND status='pending' ORDER BY created_at DESC LIMIT 1",
     ).get(executionId) as Row | undefined;
@@ -167,13 +227,22 @@ export class ConversationInteractionRepository {
   }
 
   listPendingByExecution(executionId: string): ConversationInteractionDto[] {
+    if (this.coreMode) {
+      return [...this.coreRows.values()].flat().filter(row => row.executionId === executionId && row.status === "pending");
+    }
     return (this.db.prepare("SELECT * FROM conversation_interactions WHERE execution_id=? AND status='pending' ORDER BY created_at, rowid")
       .all(executionId) as Row[]).map(mapConversationInteraction);
   }
 
   expireAllPending(): ConversationInteractionDto[] {
-    const rows = this.db.prepare("SELECT * FROM conversation_interactions WHERE status='pending'").all() as Row[];
     const now = Date.now();
+    if (this.coreMode) {
+      this.enqueueRustWrite({ kind: "interactionExpireAllPending", resolvedAt: now });
+      return this.rememberAll([...this.coreRows.values()].flat()
+        .filter(row => row.status === "pending")
+        .map(row => ({ ...row, status: "expired" as const, version: row.version + 1, resolvedAt: now })));
+    }
+    const rows = this.db.prepare("SELECT * FROM conversation_interactions WHERE status='pending'").all() as Row[];
     if (this.reader && this.rustRequired) {
       this.enqueueRustWrite({ kind: "interactionExpireAllPending", resolvedAt: now });
       return rows.map((row) => ({ ...mapConversationInteraction(row), status: "expired" as const, version: row.version + 1, resolvedAt: now }));
@@ -185,6 +254,29 @@ export class ConversationInteractionRepository {
     this.db.transaction(() => rows.forEach((row) => settle.run(now, row.id)))();
     return rows.map((row) => this.get(row.id)!).filter(Boolean);
   }
+}
+
+function insertRequest(value: ConversationInteractionDto, optionsJson: string, answerJson: string | null) {
+  return {
+    kind: "interactionInsert",
+    id: value.id,
+    taskId: value.taskId,
+    executionId: value.executionId,
+    assistantMessageId: value.assistantMessageId,
+    kindName: value.kind,
+    title: value.title,
+    description: value.description ?? null,
+    optionsJson,
+    minSelections: value.minSelections ?? null,
+    maxSelections: value.maxSelections ?? null,
+    allowCustom: value.allowCustom ? 1 : 0,
+    customPlaceholder: value.customPlaceholder ?? null,
+    status: value.status,
+    answerJson,
+    version: value.version,
+    createdAt: value.createdAt,
+    resolvedAt: value.resolvedAt ?? null,
+  };
 }
 
 export function mapConversationInteraction(row: RuntimeConversationInteractionRow): ConversationInteractionDto {

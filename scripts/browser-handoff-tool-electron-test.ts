@@ -157,7 +157,7 @@ void (async () => {
     await input.send({ type: "mouseDown", ...rect, button: "left", clickCount: 1 });
     await input.send({ type: "mouseUp", ...rect, button: "left", clickCount: 1 });
     await until(() => page.executeJavaScript("document.querySelector('#status').textContent === 'Signed in'"), "trusted login click must reach the fixture");
-    assert.equal(interactions.respond(question.id, true).ok, true);
+    assert.equal((await interactions.respond(question.id, true)).ok, true);
     const handed = output(await waiting); assert(handed.handoff?.token);
     assert.equal((await guessing).isError, true, "model cannot self-assert handoff completion");
     const resumed = output(await tool.execute("resume-call", { action: "resume", tabId: opened.tabId, token: handed.handoff.token,
