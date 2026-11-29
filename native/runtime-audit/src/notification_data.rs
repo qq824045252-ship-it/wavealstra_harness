@@ -1,6 +1,6 @@
 use crate::Result;
-use duckdb::types::Value as SqlValue;
-use duckdb::{Connection, params, params_from_iter};
+use rusqlite::types::Value as SqlValue;
+use rusqlite::{Connection, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -74,18 +74,18 @@ fn activation(db: &Connection, id: &str, now: i64) -> Result<Value> {
            END AS VARCHAR)
            FROM notifications WHERE id=?1 AND created_at>=?2 AND NOT EXISTS (SELECT 1 FROM stored)
          ), target AS (
-           SELECT target_json, json_extract_string(target_json,'$.kind') AS kind FROM candidate
+           SELECT target_json, (target_json ->> '$.kind') AS kind FROM candidate
          )
          SELECT (SELECT target_json FROM target WHERE
            kind IN ('automation','runtime') OR
-           (kind='task' AND EXISTS (SELECT 1 FROM tasks WHERE id=json_extract_string(target_json,'$.taskId'))) OR
-           (kind='project' AND EXISTS (SELECT 1 FROM projects WHERE id=json_extract_string(target_json,'$.projectId'))) OR
+           (kind='task' AND EXISTS (SELECT 1 FROM tasks WHERE id=(target_json ->> '$.taskId'))) OR
+           (kind='project' AND EXISTS (SELECT 1 FROM projects WHERE id=(target_json ->> '$.projectId'))) OR
            (kind='work' AND EXISTS (SELECT 1 FROM works w JOIN bots b ON b.bot_id=w.owner_bot_id
-             WHERE w.work_id=json_extract_string(target_json,'$.workId'))) OR
+             WHERE w.work_id=(target_json ->> '$.workId'))) OR
            (kind='botConversation' AND EXISTS (SELECT 1 FROM bot_conversations c JOIN bots b ON b.bot_id=c.bot_id
-             WHERE c.conversation_id=json_extract_string(target_json,'$.conversationId')
-               AND c.bot_id=json_extract_string(target_json,'$.botId')
-               AND c.team_id IS NOT DISTINCT FROM json_extract_string(target_json,'$.teamId'))))",
+             WHERE c.conversation_id=(target_json ->> '$.conversationId')
+               AND c.bot_id=(target_json ->> '$.botId')
+               AND c.team_id IS NOT DISTINCT FROM (target_json ->> '$.teamId'))))",
         params![id, now.saturating_sub(RETENTION_MS)],
         |row| row.get(0),
     )?;
@@ -94,7 +94,7 @@ fn activation(db: &Connection, id: &str, now: i64) -> Result<Value> {
     )
 }
 
-pub(crate) fn unread_count(db: &Connection) -> duckdb::Result<i64> {
+pub(crate) fn unread_count(db: &Connection) -> rusqlite::Result<i64> {
     db.query_row(
         "SELECT count(*) FROM notifications WHERE dismissed_at IS NULL AND read_at IS NULL",
         [],
@@ -133,14 +133,14 @@ fn list(
     let has_cursor = before.is_some();
     if let Some(cursor) = before {
         bindings.extend([
-            SqlValue::Double(cursor.created_at),
+            SqlValue::Real(cursor.created_at),
             SqlValue::Text(cursor.id),
         ]);
         if !grouped {
             predicates.push("(created_at, id) < (?, ?)".into());
         }
     }
-    bindings.push(SqlValue::BigInt(i64::from(limit)));
+    bindings.push(SqlValue::Integer(i64::from(limit)));
     let predicate = predicates.join(" AND ");
     let sql = if grouped {
         grouped_sql(&predicate, has_cursor)
@@ -154,13 +154,13 @@ fn list(
     let mut cursor = statement.query(params_from_iter(bindings))?;
     let columns = cursor
         .as_ref()
-        .map(|stmt| stmt.column_names())
+        .map(|stmt| stmt.column_names().into_iter().map(str::to_owned).collect::<Vec<_>>())
         .unwrap_or_default();
     let mut result = Vec::new();
     while let Some(row) = cursor.next()? {
         let mut object = Map::new();
         for (index, name) in columns.iter().enumerate() {
-            let value = crate::database::value_ref_to_json(row.get_ref(index)?)?;
+            let value = crate::database::cell_to_json(row, index)?;
             object.insert(name.clone(), value);
         }
         result.push(Value::Object(object));
@@ -181,13 +181,13 @@ fn grouped_sql(predicate: &str, has_cursor: bool) -> String {
            WHERE {predicate}
          ), grouped AS (
            SELECT *, CAST(CASE
-             WHEN json_extract_string(target_json, '$.kind') = 'work'
-               THEN json_array('work', json_extract_string(target_json, '$.workId'))
-             WHEN json_extract_string(target_json, '$.kind') = 'botConversation'
-               THEN json_array('conversation', json_extract_string(target_json, '$.botId'),
-                 json_extract_string(target_json, '$.teamId'), json_extract_string(target_json, '$.conversationId'))
-             WHEN COALESCE(json_extract_string(target_json, '$.taskId'), task_id) IS NOT NULL
-               THEN json_array('task', COALESCE(json_extract_string(target_json, '$.taskId'), task_id), json_extract_string(target_json, '$.workId'))
+             WHEN (target_json ->> '$.kind') = 'work'
+               THEN json_array('work', (target_json ->> '$.workId'))
+             WHEN (target_json ->> '$.kind') = 'botConversation'
+               THEN json_array('conversation', (target_json ->> '$.botId'),
+                 (target_json ->> '$.teamId'), (target_json ->> '$.conversationId'))
+             WHEN COALESCE((target_json ->> '$.taskId'), task_id) IS NOT NULL
+               THEN json_array('task', COALESCE((target_json ->> '$.taskId'), task_id), (target_json ->> '$.workId'))
              ELSE json_array('notification', id)
            END AS VARCHAR) AS group_key FROM visible
          ), ranked AS (
@@ -289,7 +289,7 @@ pub fn write(db: &mut Connection, mutation: Mutation) -> Reply {
 }
 
 fn apply(db: &mut Connection, mutation: Mutation) -> Result<(bool, i64)> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let changed = match mutation {
         Mutation::MarkRead { id, at } => tx.execute(
             "UPDATE notifications SET read_at=?1 WHERE id=?2 AND dismissed_at IS NULL AND read_at IS NULL",
@@ -327,12 +327,12 @@ fn cleanup(db: &Connection, now: i64) -> Result<bool> {
     )?;
     db.execute(
         "DELETE FROM notification_activation_targets WHERE created_at<?1 OR notification_id IN
-          (SELECT notification_id FROM notification_activation_targets ORDER BY created_at DESC, notification_id DESC OFFSET 1000)",
+          (SELECT notification_id FROM notification_activation_targets ORDER BY created_at DESC, notification_id DESC LIMIT -1 OFFSET 1000)",
         [cutoff],
     )?;
     Ok(db.execute(
         "DELETE FROM notifications WHERE created_at<?1 OR id IN
-          (SELECT id FROM notifications ORDER BY created_at DESC, id DESC OFFSET 1000)",
+          (SELECT id FROM notifications ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET 1000)",
         [cutoff],
     )? > 0)
 }

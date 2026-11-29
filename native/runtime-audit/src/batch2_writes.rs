@@ -5,7 +5,7 @@
 
 use crate::{DOTS_TASK_ID, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use duckdb::{Connection, OptionalExt, named_params, params};
+use rusqlite::{Connection, OptionalExtension, named_params, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -280,7 +280,7 @@ fn decode_optional_bytes(encoded: Option<String>) -> Result<Option<Vec<u8>>> {
     Ok(Some(STANDARD.decode(raw)?))
 }
 
-fn bind_task_cwd_tx(tx: &duckdb::Transaction<'_>, task_id: &str, cwd: &str, at: i64) -> Result<()> {
+fn bind_task_cwd_tx(tx: &rusqlite::Transaction<'_>, task_id: &str, cwd: &str, at: i64) -> Result<()> {
     let exists: Option<String> = tx
         .query_row("SELECT title FROM tasks WHERE id = ?1", [task_id], |r| r.get(0))
         .optional()?;
@@ -307,7 +307,7 @@ fn bind_task_cwd_tx(tx: &duckdb::Transaction<'_>, task_id: &str, cwd: &str, at: 
 
 #[allow(clippy::too_many_arguments)]
 fn upsert_ws_state_tx(
-    tx: &duckdb::Transaction<'_>,
+    tx: &rusqlite::Transaction<'_>,
     task_id: &str,
     directory_name: &str,
     state: &str,
@@ -343,7 +343,7 @@ fn upsert_ws_state_tx(
 }
 
 pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let out = match request {
         Request::RelocateProjectFolder {
             now,
@@ -368,7 +368,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
             }
             drop(update_res);
             let mut update_proj = tx.prepare(
-                "UPDATE projects SET updated_at = GREATEST(updated_at + 1, ?1) WHERE id = ?2",
+                "UPDATE projects SET updated_at = max(updated_at + 1, ?1) WHERE id = ?2",
             )?;
             for pid in affected_project_ids {
                 update_proj.execute(params![now, pid])?;
@@ -744,7 +744,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
         }
         Request::ArchiveTask { id, archived, at } => {
             tx.execute(
-                "UPDATE tasks SET archived = ?1, updated_at = GREATEST(updated_at, ?2) WHERE id = ?3",
+                "UPDATE tasks SET archived = ?1, updated_at = max(updated_at, ?2) WHERE id = ?3",
                 params![i64::from(archived), at, id],
             )?;
             json!({ "ok": true })
@@ -795,7 +795,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
             trash_path,
         } => {
             tx.execute(
-                "UPDATE tasks SET archived = 1, updated_at = GREATEST(updated_at, ?1) WHERE id = ?2",
+                "UPDATE tasks SET archived = 1, updated_at = max(updated_at, ?1) WHERE id = ?2",
                 params![trashed_at, task_id],
             )?;
             upsert_ws_state_tx(
@@ -825,7 +825,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
             bind_task_cwd_tx(&tx, &task_id, &workspace_dir, now)?;
             if had_task {
                 tx.execute(
-                    "UPDATE tasks SET archived = 0, updated_at = GREATEST(updated_at, ?1) WHERE id = ?2",
+                    "UPDATE tasks SET archived = 0, updated_at = max(updated_at, ?1) WHERE id = ?2",
                     params![now, task_id],
                 )?;
             }
@@ -877,14 +877,14 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
                    updated_at = excluded.updated_at
                  RETURNING parent_id, sort_order",
                 named_params! {
-                    "id": id,
-                    "name": name,
-                    "path": path,
-                    "parentId": parent_id,
-                    "sortOrder": sort_order,
-                    "now": at,
-                    "hasParent": has_parent,
-                    "hasSortOrder": has_sort_order,
+                    "$id": id,
+                    "$name": name,
+                    "$path": path,
+                    "$parentId": parent_id,
+                    "$sortOrder": sort_order,
+                    "$now": at,
+                    "$hasParent": has_parent,
+                    "$hasSortOrder": has_sort_order,
                 },
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?;

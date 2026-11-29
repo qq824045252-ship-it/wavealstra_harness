@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -26,13 +26,13 @@ pub struct Save {
     updated_at: i64,
 }
 
-fn owner(db: &Connection, scope: Scope, id: &str) -> duckdb::Result<Option<bool>> {
+fn owner(db: &Connection, scope: Scope, id: &str) -> rusqlite::Result<Option<bool>> {
     let sql = match scope {
         Scope::Project => "SELECT archived != 0 FROM projects WHERE id=?1",
         Scope::Workspace => {
             "WITH RECURSIVE ancestors(id, parent_id, archived) AS (
                 SELECT id, parent_id, archived FROM spaces WHERE id=?1
-                UNION
+                UNION ALL
                 SELECT s.id, s.parent_id, s.archived FROM spaces s JOIN ancestors a ON s.id=a.parent_id
              )
              SELECT EXISTS(SELECT 1 FROM ancestors WHERE archived != 0)
@@ -48,7 +48,7 @@ pub(crate) fn library_owner_writable(
     db: &Connection,
     project: Option<&str>,
     workspace: Option<&str>,
-) -> duckdb::Result<bool> {
+) -> rusqlite::Result<bool> {
     if let Some(id) = project {
         if owner(db, Scope::Project, id)? == Some(true) {
             return Ok(false);
@@ -60,7 +60,7 @@ pub(crate) fn library_owner_writable(
     Ok(true)
 }
 
-fn read_note(db: &Connection, scope: Scope, id: &str) -> duckdb::Result<Note> {
+fn read_note(db: &Connection, scope: Scope, id: &str) -> rusqlite::Result<Note> {
     let sql = match scope {
         Scope::Project => {
             "SELECT content, revision, updated_at FROM project_notes WHERE project_id=?1"
@@ -94,7 +94,7 @@ pub fn read(db: &Connection, scope: Scope, id: &str) -> Result<Value> {
 }
 
 pub fn save(db: &mut Connection, scope: Scope, id: &str, save: Save) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     match owner(&tx, scope, id)? {
         None => return Ok(json!({ "status": "missing" })),
         Some(true) => return Ok(json!({ "status": "archived" })),

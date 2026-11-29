@@ -2,7 +2,7 @@ use crate::{
     Result, library_backup, library_index, library_metadata::ITEMS, library_restore, library_text,
     scoped_notes, sqlite_rows::records,
 };
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -59,7 +59,7 @@ fn ensure_scope(db: &Connection, b: &Batch, space: &str, at: i64) -> Result<()> 
                 Some(project_id),
                 None,
                 db.query_row(
-                    "SELECT left(name,80)||'资料' FROM projects WHERE id=?",
+                    "SELECT substr(name,1,80)||'资料' FROM projects WHERE id=?",
                     [project_id],
                     |r| r.get(0),
                 )?,
@@ -69,7 +69,7 @@ fn ensure_scope(db: &Connection, b: &Batch, space: &str, at: i64) -> Result<()> 
                 None,
                 Some(workspace_id),
                 db.query_row(
-                    "SELECT left(name,80)||'资料' FROM spaces WHERE id=?",
+                    "SELECT substr(name,1,80)||'资料' FROM spaces WHERE id=?",
                     [workspace_id],
                     |r| r.get(0),
                 )?,
@@ -131,7 +131,7 @@ fn existing(db: &Connection, project: &Project) -> Result<Option<Value>> {
     if archived {
         return Err("已归档项目仅可读取".into());
     }
-    let result=db.query_row("SELECT id,json_extract_string(payload_json,'$.libraryItemId') FROM project_events WHERE project_id=? AND source='document' AND ref=? ORDER BY created_at,id LIMIT 1",
+    let result=db.query_row("SELECT id,(payload_json ->> '$.libraryItemId') FROM project_events WHERE project_id=? AND source='document' AND ref=? ORDER BY created_at,id LIMIT 1",
         params![project.id,project.reference],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?)) ).optional()?;
     if let Some((event_id, id)) = result {
         let row = records(
@@ -158,7 +158,7 @@ pub fn apply(db: &mut Connection, b: Batch, at: i64) -> Result<Value> {
     }
     library_text::validate_chunk_sizes(b.chunk_size, b.overlap)?;
     let mut space = b.space_id.clone();
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if let Some(p) = &b.project {
         if let Some(found) = existing(&tx, p)? {
             return Ok(found);
@@ -229,7 +229,7 @@ pub fn apply(db: &mut Connection, b: Batch, at: i64) -> Result<Value> {
             }
             staged.push((path, temp, size));
         }
-        let tx = db.transaction()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if let Some(p) = &b.project {
             if let Some(found) = existing(&tx, p)? {
                 return Ok(found);

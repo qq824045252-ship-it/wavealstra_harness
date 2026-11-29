@@ -1,5 +1,5 @@
 use crate::{Result, sqlite_rows::records};
-use duckdb::{Connection, params};
+use rusqlite::{Connection, params};
 use serde_json::Value;
 
 pub fn read(db: &Connection, task_id: &str, limit: i64) -> Result<Value> {

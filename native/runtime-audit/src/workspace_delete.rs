@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -27,7 +27,7 @@ pub fn write(db: &mut Connection, mutation: Mutation) -> Reply {
 }
 
 fn apply(db: &mut Connection, mutation: Mutation) -> Result<()> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let id = &mutation.id;
     if let Some(roots) = &mutation.archive_roots {
         if !in_archived_selection(&tx, id, roots)? {
@@ -88,7 +88,7 @@ fn in_archived_selection(db: &Connection, id: &str, roots: &[String]) -> Result<
     let sql = format!(
         "WITH RECURSIVE ancestors(id,parent_id,archived) AS (
             SELECT id,parent_id,archived FROM spaces WHERE id=?
-            UNION
+            UNION ALL
             SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN ancestors a ON s.id=a.parent_id
          ), selected_ancestors(id,parent_id,archived) AS (
             SELECT a.id,a.parent_id,a.archived FROM ancestors a WHERE a.id IN ({slots})
@@ -97,9 +97,9 @@ fn in_archived_selection(db: &Connection, id: &str, roots: &[String]) -> Result<
          )
          SELECT EXISTS(SELECT 1 FROM selected_ancestors WHERE archived!=0)"
     );
-    let mut params_vec: Vec<&dyn duckdb::ToSql> = vec![&id];
+    let mut params_vec: Vec<&dyn rusqlite::ToSql> = vec![&id];
     for r in roots {
         params_vec.push(r);
     }
-    Ok(db.query_row(&sql, duckdb::params_from_iter(params_vec), |row| row.get(0))?)
+    Ok(db.query_row(&sql, rusqlite::params_from_iter(params_vec), |row| row.get(0))?)
 }

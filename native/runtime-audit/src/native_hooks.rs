@@ -1,5 +1,5 @@
 use crate::resource_gate::ResourceKey;
-use duckdb::{Connection, OptionalExt, Params, params};
+use rusqlite::{Connection, OptionalExtension, Params, params};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -145,12 +145,15 @@ fn rows(db: &Connection, sql: &str, bindings: impl Params) -> crate::Result<Vec<
     let columns = cursor
         .as_ref()
         .ok_or("missing Hook columns")?
-        .column_names();
+        .column_names()
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
     let mut result = Vec::new();
     while let Some(row) = cursor.next()? {
         let mut item = Map::new();
         for (index, column) in columns.iter().enumerate() {
-            let value = crate::database::value_ref_to_json(row.get_ref(index)?)?;
+            let value = crate::database::cell_to_json(row, index)?;
             item.insert(column.clone(), value);
         }
         result.push(Value::Object(item));
@@ -166,8 +169,8 @@ fn decode_draft(mut row: Value) -> crate::Result<Value> {
 
 const ACTIVE_HOOKS: &str = "
     SELECT h.id, h.revision, h.generation, h.enabled <> 0 AS enabled, v.draft, v.hash,
-      CAST((SELECT to_json(list(r.revision ORDER BY r.revision DESC))
-            FROM native_hook_versions r WHERE r.id = h.id) AS VARCHAR) AS versions
+      (SELECT json_group_array(revision) FROM (
+         SELECT r.revision FROM native_hook_versions r WHERE r.id = h.id ORDER BY r.revision DESC)) AS versions
     FROM native_hooks h JOIN native_hook_versions v ON v.id = h.id AND v.revision = h.revision";
 
 fn active_hooks(db: &Connection, clause: &str, bindings: impl Params) -> crate::Result<Vec<Value>> {
@@ -224,8 +227,8 @@ fn read_inner(db: &Connection, query: Query) -> crate::Result<Value> {
                 "SELECT count(*) FROM json_each(?) s WHERE EXISTS (
                    SELECT 1 FROM native_hook_receipts r
                    WHERE r.id=? AND r.revision=? AND r.outcome='feedback'
-                     AND r.taskId=json_extract_string(s.value,'$.task')
-                     AND r.conversationId=json_extract_string(s.value,'$.conversation')
+                     AND r.taskId=(s.value ->> '$.task')
+                     AND r.conversationId=(s.value ->> '$.conversation')
                      AND r.nativeTaskId=CAST(json_extract(s.value,'$.generation') AS BIGINT))",
                 params![serde_json::to_string(&sources)?, id, revision], |r| r.get(0),
             )?;
@@ -248,7 +251,7 @@ fn read_inner(db: &Connection, query: Query) -> crate::Result<Value> {
              ORDER BY p.position,r."at",r.seq_ord"#, params![serde_json::to_string(&task_ids)?, task_id, conversation_id])?.into()),
         Query::NestedFeedback { task_id, conversation_id, parent_task_id } => {
             let mut stmt = db.prepare(
-                r#"SELECT json_extract_string(v.draft,'$.title'), r.revision, r.tool, r.message
+                r#"SELECT (v.draft ->> '$.title'), r.revision, r.tool, r.message
                  FROM native_hook_receipts r JOIN native_hook_versions v ON r.id=v.id AND r.revision=v.revision
                  WHERE r.taskId=? AND r.conversationId=? AND r.parentTaskId=? AND r.event='afterTool' AND r.outcome<>'pass'
                  ORDER BY r."at",r.seq_ord LIMIT 16"#,
@@ -257,7 +260,7 @@ fn read_inner(db: &Connection, query: Query) -> crate::Result<Value> {
                 let (title, revision, tool, message): (String, i64, String, String) =
                     (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
                 Ok(format!("[Hook · {title} v{revision} · {tool}] {message}"))
-            })?.collect::<duckdb::Result<Vec<_>>>()?;
+            })?.collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(lines.join("\n").into())
         }
         Query::FinishAttempts { task_id, conversation_id, run_key } => {
@@ -282,7 +285,7 @@ fn candidates(db: &Connection, predicate: &str, bindings: impl Params) -> crate:
 }
 
 pub fn read(db: &mut Connection, query: Query) -> crate::Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let data = read_inner(&tx, query)?;
     tx.commit()?;
     Ok(json!({ "status": "ok", "data": data }))
@@ -301,7 +304,7 @@ struct DraftMetadata {
 }
 
 pub fn write(db: &mut Connection, mutation: Mutation) -> crate::Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let data = match mutation {
         Mutation::Publish {
             id,
@@ -348,7 +351,7 @@ pub fn write(db: &mut Connection, mutation: Mutation) -> crate::Result<Value> {
                 )?;
             } else {
                 tx.execute(
-                    "INSERT INTO native_hooks VALUES (?,?,1,1,nextval('native_hook_order'))",
+                    "INSERT INTO native_hooks VALUES (?,?,1,1,(SELECT COALESCE(MAX(ord),0)+1 FROM native_hooks))",
                     params![id, revision],
                 )?;
             }
@@ -399,7 +402,7 @@ pub fn write(db: &mut Connection, mutation: Mutation) -> crate::Result<Value> {
                 return Ok(rejected("Hook 回读凭据与执行结果不符"));
             }
             let changed = tx.execute(
-                r#"INSERT INTO native_hook_receipts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,nextval('native_hook_order'))
+                r#"INSERT INTO native_hook_receipts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(seq_ord),0)+1 FROM native_hook_receipts))
                  ON CONFLICT (id,revision,taskId,conversationId,nativeTaskId,event,callId) DO UPDATE
                  SET "at"=excluded."at",outcome=excluded.outcome,message=excluded.message
                  WHERE excluded."at">=native_hook_receipts."at""#,
@@ -408,7 +411,7 @@ pub fn write(db: &mut Connection, mutation: Mutation) -> crate::Result<Value> {
             )?;
             if let Some(proof) = readback.filter(|_| changed > 0) {
                 tx.execute(
-                    "INSERT INTO native_hook_readback_evidence VALUES (?,?,?,?,?,?,?,nextval('native_hook_order')) ON CONFLICT DO NOTHING",
+                    "INSERT INTO native_hook_readback_evidence VALUES (?,?,?,?,?,?,?,(SELECT COALESCE(MAX(seq_ord),0)+1 FROM native_hook_readback_evidence)) ON CONFLICT DO NOTHING",
                     params![r.id,r.revision,r.task_id,r.conversation_id,run_key,proof.input_entry,proof.observed],
                 )?;
             }

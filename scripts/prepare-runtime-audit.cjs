@@ -18,16 +18,15 @@ const command = argv.find(arg => SUBCOMMANDS.has(arg)) ?? argv.find(arg => !arg.
 const flags = new Set(argv.filter(arg => arg.startsWith("--") && arg !== command));
 const positionals = argv.filter(arg => !arg.startsWith("--") && arg !== command);
 const [directory] = positionals;
-// --force 只跳过 sha256 receipt 缓存；--clean 先删掉 target 目录，让 DuckDB 的 C++ 侧从零重编。
+// --force 只跳过 sha256 receipt 缓存；--clean 先删掉 target 目录，让 rusqlite 的内嵌 SQLite 从零重编。
 const force = flags.has("--force");
 const clean = flags.has("--clean");
 const nodeOs = require("node:os");
 const logicalCpus = typeof nodeOs.availableParallelism === "function"
   ? nodeOs.availableParallelism()
   : (nodeOs.cpus() || []).length || 4;
-// 全量 DuckDB C++ 重编时把每个逻辑核都占满，链接/归档阶段会没有余量，且 14 个 cl.exe
-// 同时啃 unity build 的 TU 很容易把 32 GB 内存压到交换。默认留 2 个核给系统与链接器
-// （16 逻辑核 → 14 个并行编译），需要时用 RUNTIME_AUDIT_JOBS 覆盖。
+// 冷构建时 Rust 依赖与内嵌 SQLite 的 C 编译会把逻辑核占满，链接阶段会没有余量。
+// 默认留 2 个核给系统与链接器（16 逻辑核 → 14 个并行编译），需要时用 RUNTIME_AUDIT_JOBS 覆盖。
 const defaultJobs = Math.max(1, logicalCpus - 2);
 const configuredJobs = Number(process.env.RUNTIME_AUDIT_JOBS);
 const jobs = Number.isInteger(configuredJobs) && configuredJobs > 0 ? configuredJobs : defaultJobs;
@@ -292,10 +291,9 @@ function prepare(target) {
   const packaged = path.join(output, executable);
   const cached = !force && fs.existsSync(packaged) && fs.existsSync(receipt)
     && fs.readFileSync(receipt, "utf8") === digest;
-  // 自测必须过门，但**不能**跑在 DuckDB 的 C++ 阶段前面：`cargo test --no-run` 会把
-  // arrow 等 300 多个 dev-deps 一起压进 cargo jobserver，`cc-rs` 的并行编译只能分到
-  // 1 个 token，于是 316 个 TU 退化成单线程（实测 44 分钟，全程只有 1 个 cl.exe）。
-  // 顺序改成：先出二进制（C++ 阶段独占 jobserver）→ 再跑自测 → 自测通过才发布产物。
+  // 自测必须过门，但**不能**跑在内嵌 SQLite 的 C 编译之前：`cargo test --no-run` 会把
+  // dev-deps 一起压进 cargo jobserver，`cc-rs` 的并行编译只能分到 1 个 token，C 侧就
+  // 退化成单线程。顺序改成：先出二进制（独占 jobserver）→ 再跑自测 → 自测通过才发布产物。
   if (cached) {
     verifyCrateTests(target, build);
     if (target === "win-x64") ensureExecutablesMedium([packaged]);

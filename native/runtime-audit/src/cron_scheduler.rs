@@ -7,7 +7,7 @@ use crate::business_protocol::{
 };
 use crate::work_scheduler::{ParsedCron, cron_next_wake, now_ms, sha256_hex};
 use crate::{DOTS_NO_CHANGE, DOTS_TASK_ID};
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -448,7 +448,7 @@ fn fetch_all_jobs(db: &Connection) -> crate::Result<Vec<CronJobRow>> {
                 c.skill_ids_json, c.connector_ids_json, c.effective_from, c.effective_to,
                 c.welcome_mode, c.project_id,
                 (SELECT COUNT(*) FROM cron_runs WHERE job_id = c.id AND
-                    CASE WHEN json_extract_string(c.execution_json, '$.reminder.kind') = 'bot-reminder'
+                    CASE WHEN (c.execution_json ->> '$.reminder.kind') = 'bot-reminder'
                          THEN status = 'success' ELSE status != 'skipped' END) AS run_count
          FROM cron_jobs c
          ORDER BY c.updated_at DESC",
@@ -467,7 +467,7 @@ fn fetch_job(db: &Connection, id: &str) -> crate::Result<Option<CronJobRow>> {
                 c.skill_ids_json, c.connector_ids_json, c.effective_from, c.effective_to,
                 c.welcome_mode, c.project_id,
                 (SELECT COUNT(*) FROM cron_runs WHERE job_id = c.id AND
-                    CASE WHEN json_extract_string(c.execution_json, '$.reminder.kind') = 'bot-reminder'
+                    CASE WHEN (c.execution_json ->> '$.reminder.kind') = 'bot-reminder'
                          THEN status = 'success' ELSE status != 'skipped' END) AS run_count
          FROM cron_jobs c
          WHERE c.id = ?1",
@@ -478,7 +478,7 @@ fn fetch_job(db: &Connection, id: &str) -> crate::Result<Option<CronJobRow>> {
     .map_err(Into::into)
 }
 
-fn map_cron_job_row(row: &duckdb::Row<'_>) -> duckdb::Result<CronJobRow> {
+fn map_cron_job_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CronJobRow> {
     let exec_raw: Option<String> = row.get(12)?;
     let exec_val: Value = exec_raw
         .as_deref()
@@ -1870,7 +1870,7 @@ pub(crate) fn on_core_execution_state_change(
         };
         tx.execute(
             "UPDATE tasks SET title = CASE WHEN ?1 = '' THEN title ELSE ?1 END, status = ?2,
-             updated_at = GREATEST(updated_at, ?3) WHERE id = ?4",
+             updated_at = max(updated_at, ?3) WHERE id = ?4",
             params![title, task_status, now, tid],
         )?;
     }
@@ -2036,7 +2036,7 @@ pub fn execute_write(
     ensure_protocol_tables(db, &core_gen)?;
     ensure_cron_scheduler_tables(db)?;
 
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let mut events = Vec::new();
     let mut dispatches = Vec::new();
 
@@ -2240,11 +2240,11 @@ pub fn run_supervised_tick(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::CANONICAL_DUCKDB_SCHEMA_SQL;
+    use crate::database::APP_SCHEMA_SQL;
 
     fn setup_db() -> Connection {
         let conn = Connection::open_in_memory().expect("open memory db");
-        conn.execute_batch(CANONICAL_DUCKDB_SCHEMA_SQL).expect("schema");
+        conn.execute_batch(APP_SCHEMA_SQL).expect("schema");
         let core_gen = current_core_generation();
         ensure_protocol_tables(&conn, &core_gen).expect("protocol tables");
         ensure_cron_scheduler_tables(&conn).expect("cron tables");
@@ -2320,7 +2320,7 @@ mod tests {
         // Finish CoalesceJob run first so both are settleable
         let coalesce_exec: String = conn
             .query_row(
-                "SELECT execution_id FROM core_execution_runs WHERE kind = 'cron' AND json_extract_string(payload_json, '$.cronJobId') = 'job-coalesce'",
+                "SELECT execution_id FROM core_execution_runs WHERE kind = 'cron' AND (payload_json ->> '$.cronJobId') = 'job-coalesce'",
                 [],
                 |r| r.get(0),
             )

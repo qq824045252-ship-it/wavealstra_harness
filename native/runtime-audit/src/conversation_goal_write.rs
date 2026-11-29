@@ -1,6 +1,6 @@
 use crate::outbox_publisher::{OutboxEventDraft, OutboxGroupDraft, append_outbox_group_in_tx};
 use crate::{Result, conversation_runtime_data::goal_rows};
-use duckdb::{Connection, OptionalExt, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -73,7 +73,7 @@ fn read_goal(
 }
 
 pub fn create(db: &mut Connection, operation_id: &str, draft: CreateGoal) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let result = create_in_tx(&tx, operation_id, &draft);
     match result {
         Ok(reply) => {
@@ -166,9 +166,9 @@ fn apply_create(
             "SELECT s.work_id FROM conversation_goal_sources s
              JOIN works w ON w.work_id=s.work_id AND w.user_id=?1
              JOIN work_conversations c ON c.work_id=w.work_id AND c.conversation_id=?2
-             WHERE json_extract_string(s.source_json, '$.taskId')=?2
-               AND json_extract_string(s.source_json, '$.conversationId')=?3
-               AND coalesce(json_extract_string(s.source_json, '$.entryId'), json_extract_string(s.source_json, '$.messageId'))=?4
+             WHERE (s.source_json ->> '$.taskId')=?2
+               AND (s.source_json ->> '$.conversationId')=?3
+               AND coalesce((s.source_json ->> '$.entryId'), (s.source_json ->> '$.messageId'))=?4
              ORDER BY w.created_at,s.work_id LIMIT 1",
             params![draft.user_id, draft.task_id, source.conversation_id, source.entry_id.as_ref().unwrap_or(&source.message_id)],
             |row| row.get(0),
@@ -204,9 +204,9 @@ fn apply_create(
     };
     let owner: Option<(String, String)> = tx.query_row(
         "SELECT b.bot_id, COALESCE(m.profile_json, CAST(json_object('expertId',v.expert_id,'revision',v.source_revision,'version',v.version,
-            'systemPromptHash',v.system_prompt_hash,'allowedMcpIds',CAST(v.allowed_mcp_ids_json AS JSON),
-            'allowedSkillIds',CAST(v.allowed_skill_ids_json AS JSON),'allowedConnectorIds',CAST(v.allowed_connector_ids_json AS JSON),
-            'configuration',CAST(v.configuration_json AS JSON),'skillPackages',CAST(v.skill_packages_json AS JSON),
+            'systemPromptHash',v.system_prompt_hash,'allowedMcpIds',json(v.allowed_mcp_ids_json),
+            'allowedSkillIds',json(v.allowed_skill_ids_json),'allowedConnectorIds',json(v.allowed_connector_ids_json),
+            'configuration',json(v.configuration_json),'skillPackages',json(v.skill_packages_json),
             'capturedAt',coalesce(v.adopted_at,v.created_at)) AS VARCHAR))
          FROM bots b JOIN bot_expert_versions v ON v.bot_id=b.bot_id AND v.state='active'
          LEFT JOIN bot_message_execution_settings m ON m.bot_id=b.bot_id AND m.message_id=?4

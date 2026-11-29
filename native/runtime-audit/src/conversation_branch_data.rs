@@ -1,5 +1,5 @@
 use crate::{Result, business_protocol::ClientContext};
-use duckdb::{Connection, OptionalExt, Row};
+use rusqlite::{Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -58,7 +58,7 @@ pub fn read(db: &Connection, query: Query, client: Option<&ClientContext>) -> Re
                         "sourceSessionFile": row.get::<_, String>(1)?,
                     }))
                 })?
-                .collect::<duckdb::Result<Vec<_>>>()?;
+                .collect::<rusqlite::Result<Vec<_>>>()?;
             return Ok(json!({ "rows": rows }));
         }
     };
@@ -78,11 +78,11 @@ pub fn read(db: &Connection, query: Query, client: Option<&ClientContext>) -> Re
     ))?;
     let rows = statement
         .query_map([task_id], map_branch)?
-        .collect::<duckdb::Result<Vec<_>>>()?;
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(json!({ "rows": rows }))
 }
 
-fn map_branch(row: &Row<'_>) -> duckdb::Result<BranchInfo> {
+fn map_branch(row: &Row<'_>) -> rusqlite::Result<BranchInfo> {
     Ok(BranchInfo {
         child_task_id: row.get(0)?,
         parent_task_id: row.get(1)?,

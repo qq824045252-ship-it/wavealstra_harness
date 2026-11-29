@@ -48,7 +48,7 @@ const root = mkdtempSync(join(tmpdir(), "qq-qr-integration-"));
 const coreMode = process.argv.includes("--core");
 const native = coreMode ? locateRuntimeAudit(process.cwd()) : undefined;
 if (coreMode) assert(native && existsSync(native), "Core QR integration requires the verified worker");
-const dbPath = join(root, coreMode ? "app.duckdb" : "test.db");
+const dbPath = join(root, coreMode ? "app.db" : "test.db");
 const db = await AppDatabase.open(dbPath, { runtimeAuditExecutable: native, runtimeAuditSupervised: coreMode });
 const readSaved = async () => (await db.readGatewayChannels("qq-default"))[0]!;
 if (coreMode) assert.equal(db.fixtureConnection, undefined);

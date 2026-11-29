@@ -5,7 +5,7 @@
 //! parent validation, transitive delete closure, RESTRICT pre-checks, and `unique_claims` keys.
 
 use crate::database::DbError;
-use duckdb::Transaction;
+use rusqlite::Transaction;
 use std::collections::{HashMap, HashSet};
 
 #[path = "relation_catalog_data.rs"]
@@ -83,8 +83,8 @@ pub fn validate_parents_for_row(
             .join(" AND ");
         let sql = format!("SELECT COUNT(*) FROM {} WHERE {where_clause}", rel.parent_table);
         let mut stmt = tx.prepare(&sql)?;
-        let params: Vec<&dyn duckdb::ToSql> = child_vals.iter().map(|v| v as &dyn duckdb::ToSql).collect();
-        let count: i64 = stmt.query_row(duckdb::params_from_iter(params), |r| r.get(0))?;
+        let params: Vec<&dyn rusqlite::ToSql> = child_vals.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+        let count: i64 = stmt.query_row(rusqlite::params_from_iter(params), |r| r.get(0))?;
         if count == 0 {
             return Err(DbError::Constraint(format!(
                 "Foreign key constraint failed: {}.{} missing parent in {}",
@@ -109,11 +109,11 @@ pub fn claim_unique(
     let encoded_key = serde_json::to_string(key_parts).unwrap_or_else(|_| key_parts.join("\0"));
     let existing: Option<(String, String)> = match tx.query_row(
         "SELECT owner_table, owner_id FROM unique_claims WHERE claim_namespace = ? AND claim_key = ?",
-        duckdb::params![rule_name, encoded_key],
+        rusqlite::params![rule_name, encoded_key],
         |r| Ok((r.get(0)?, r.get(1)?)),
     ) {
         Ok(v) => Some(v),
-        Err(duckdb::Error::QueryReturnedNoRows) => None,
+        Err(rusqlite::Error::QueryReturnedNoRows) => None,
         Err(e) => return Err(DbError::from(e)),
     };
     if let Some((et, eid)) = existing {
@@ -128,7 +128,7 @@ pub fn claim_unique(
         "INSERT INTO unique_claims (claim_namespace, claim_key, owner_table, owner_id, created_at_ms)
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT (claim_namespace, claim_key) DO NOTHING",
-        duckdb::params![rule_name, encoded_key, owner_table, owner_id, now_ms],
+        rusqlite::params![rule_name, encoded_key, owner_table, owner_id, now_ms],
     )
     .map_err(DbError::from)?;
     if inserted == 0 {
@@ -147,7 +147,7 @@ pub fn release_unique_for_owner(
 ) -> Result<(), DbError> {
     tx.execute(
         "DELETE FROM unique_claims WHERE owner_table = ? AND owner_id = ?",
-        duckdb::params![owner_table, owner_id],
+        rusqlite::params![owner_table, owner_id],
     )?;
     Ok(())
 }
@@ -194,7 +194,7 @@ pub fn delete_cascade_by_single_pk(
             match rel.on_delete {
                 DeleteAction::Restrict | DeleteAction::NoAction => {
                     let sql = format!("SELECT COUNT(*) FROM {} WHERE {child_col} = ?", rel.child_table);
-                    let cnt: i64 = tx.query_row(&sql, duckdb::params![key_val], |r| r.get(0))?;
+                    let cnt: i64 = tx.query_row(&sql, rusqlite::params![key_val], |r| r.get(0))?;
                     if cnt > 0 {
                         // Exclude rows that are already scheduled inside our own cascade set from triggering Restrict
                         let child_pk = primary_id_col(rel.child_table);
@@ -203,7 +203,7 @@ pub fn delete_cascade_by_single_pk(
                             let sel = format!("SELECT {cpk} FROM {} WHERE {child_col} = ?", rel.child_table);
                             let mut stmt = tx.prepare(&sel)?;
                             let ids: Vec<String> = stmt
-                                .query_map(duckdb::params![key_val], |r| r.get::<_, String>(0))?
+                                .query_map(rusqlite::params![key_val], |r| r.get::<_, String>(0))?
                                 .collect::<Result<Vec<_>, _>>()?;
                             for cid in ids {
                                 if !visited.contains(&(rel.child_table.to_owned(), cid)) {
@@ -238,7 +238,7 @@ pub fn delete_cascade_by_single_pk(
                         );
                         let mut stmt = tx.prepare(&sql)?;
                         let child_keys: Vec<String> = stmt
-                            .query_map(duckdb::params![key_val], |r| r.get::<_, String>(0))?
+                            .query_map(rusqlite::params![key_val], |r| r.get::<_, String>(0))?
                             .collect::<Result<Vec<_>, _>>()?;
                         for ck in child_keys {
                             collect_closure(
@@ -282,18 +282,18 @@ pub fn delete_cascade_by_single_pk(
     for (tbl, cols, where_col, where_val) in set_null_ops {
         if tbl.starts_with("__DIRECT_DELETE__:") {
             let del_sql = &cols[0];
-            total_deleted += tx.execute(del_sql, duckdb::params![where_val])?;
+            total_deleted += tx.execute(del_sql, rusqlite::params![where_val])?;
         } else {
             let sets = cols.iter().map(|c| format!("{c} = NULL")).collect::<Vec<_>>().join(", ");
             let sql = format!("UPDATE {tbl} SET {sets} WHERE {where_col} = ?");
-            tx.execute(&sql, duckdb::params![where_val])?;
+            tx.execute(&sql, rusqlite::params![where_val])?;
         }
     }
 
     for (tbl, col, val) in post_order {
         release_unique_for_owner(tx, &tbl, &val)?;
         let sql = format!("DELETE FROM {tbl} WHERE {col} = ?");
-        total_deleted += tx.execute(&sql, duckdb::params![val])?;
+        total_deleted += tx.execute(&sql, rusqlite::params![val])?;
     }
     Ok(total_deleted)
 }
@@ -318,7 +318,7 @@ fn primary_id_col(table: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::{DuckDbEngine, DuckDbPoolConfig};
+    use crate::database::{SqliteEngine, SqlitePoolConfig};
     use std::time::Duration;
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
@@ -335,7 +335,7 @@ mod tests {
 
         let dir = temp_dir("enforces");
         let (engine, _) =
-            DuckDbEngine::open_or_initialize(dir.join("app.duckdb"), DuckDbPoolConfig::default()).unwrap();
+            SqliteEngine::open_or_initialize(dir.join("app.duckdb"), SqlitePoolConfig::default()).unwrap();
         let mut w = engine.checkout_writer(Duration::from_secs(2)).unwrap();
         let tx = w.conn_mut().transaction().unwrap();
 

@@ -1,4 +1,4 @@
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -78,7 +78,7 @@ pub fn run(db: &mut Connection, request: Request) -> Reply {
     })
 }
 
-fn apply(db: &mut Connection, request: Request) -> duckdb::Result<Reply> {
+fn apply(db: &mut Connection, request: Request) -> rusqlite::Result<Reply> {
     match request {
         Request::Read { event_id } => match read_event(db, &event_id)? {
             Some(event) => Ok(Reply::Found {
@@ -106,7 +106,7 @@ fn apply(db: &mut Connection, request: Request) -> duckdb::Result<Reply> {
                     message: "文档内容或引用无效".into(),
                 });
             }
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             match tx
                 .query_row(
                     "SELECT archived!=0 FROM projects WHERE id=?",
@@ -130,7 +130,7 @@ fn apply(db: &mut Connection, request: Request) -> duckdb::Result<Reply> {
                     SELECT id FROM project_events WHERE project_id=?1 ORDER BY created_at DESC,id DESC LIMIT 1000)",
                     params![project_id,id])?;
             }
-            let event = read_event(&tx, &id)?.ok_or(duckdb::Error::QueryReturnedNoRows)?;
+            let event = read_event(&tx, &id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
             tx.commit()?;
             Ok(Reply::Found { event, created })
         }
@@ -139,7 +139,7 @@ fn apply(db: &mut Connection, request: Request) -> duckdb::Result<Reply> {
             event_id,
             triage_status,
         } => {
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let archived = tx
                 .query_row(
                     "SELECT archived!=0 FROM projects WHERE id = ?1",
@@ -171,7 +171,7 @@ fn apply(db: &mut Connection, request: Request) -> duckdb::Result<Reply> {
     }
 }
 
-fn read_event(db: &Connection, event_id: &str) -> duckdb::Result<Option<EventRow>> {
+fn read_event(db: &Connection, event_id: &str) -> rusqlite::Result<Option<EventRow>> {
     db.prepare(
         "SELECT id, project_id, source, kind, title, body, ref, payload_json, triage_status, created_at
          FROM project_events WHERE id = ?1",

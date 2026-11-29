@@ -2,7 +2,7 @@ use crate::{
     Result, library_backup, library_index, library_restore, library_text,
     project_write::{self, Status},
 };
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, io::ErrorKind, path::PathBuf};
@@ -54,7 +54,7 @@ fn plan(db: &Connection, request: &Promotion) -> Result<Option<Destination>> {
     }
     let event: Option<(String, bool)> = db
         .query_row(
-        "SELECT title, CASE WHEN json_valid(payload_json) THEN json_extract_string(payload_json,'$.libraryItemId') IS NOT NULL ELSE FALSE END
+        "SELECT title, CASE WHEN json_valid(payload_json) THEN (payload_json ->> '$.libraryItemId') IS NOT NULL ELSE FALSE END
          FROM project_events WHERE id=?1 AND project_id=?2",
             params![request.event_id, request.project_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
@@ -117,7 +117,7 @@ pub fn promote(db: &mut Connection, request: Promotion) -> Result<Reply> {
     if !library_backup::valid_filename(&filename) {
         return Err("资料文件名无效".into());
     }
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if project_write::has_receipt(&tx, &request.operation_id)? {
         return Ok(Reply::Changed);
     }
@@ -178,7 +178,7 @@ fn apply(
 ) -> Result<Reply> {
     let chunks =
         library_index::document_chunks(&request.content, request.chunk_size, request.overlap)?;
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let Some(current) = plan(&tx, request)? else {
         return Ok(Reply::ExistingPromotion);
     };
@@ -192,7 +192,7 @@ fn apply(
             params![space, request.space_name, request.project_id, request.saved_at],
         )?;
         if inserted != 1 {
-            return Err(duckdb::Error::StatementChangedRows(inserted).into());
+            return Err(rusqlite::Error::ExecuteReturnedResults.into());
         }
     }
     let content = request.content.as_bytes();
@@ -213,7 +213,7 @@ fn apply(
         ],
     )?;
     if inserted != 1 {
-        return Err(duckdb::Error::StatementChangedRows(inserted).into());
+        return Err(rusqlite::Error::ExecuteReturnedResults.into());
     }
     let seed = format!("# {}\n\n", request.title);
     if seed != request.content {
@@ -238,7 +238,7 @@ fn apply(
             request.item_id, request.title, request.promoted_by, request.created_at],
     )?;
     if linked != 1 {
-        return Err(duckdb::Error::StatementChangedRows(linked).into());
+        return Err(rusqlite::Error::ExecuteReturnedResults.into());
     }
     project_write::record_receipt(&tx, &request.operation_id)?;
     crate::request_control::commit(tx)?;

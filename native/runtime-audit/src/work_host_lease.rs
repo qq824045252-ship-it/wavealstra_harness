@@ -1,7 +1,7 @@
 //! Work scheduling ownership uses the same asynchronous writer as application data.
 //! The UI must never synchronously wait for this database's write lock.
 
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -39,7 +39,7 @@ struct Row {
     released_at: Option<i64>,
 }
 
-fn row(db: &Connection) -> duckdb::Result<Option<Row>> {
+fn row(db: &Connection) -> rusqlite::Result<Option<Row>> {
     db.query_row(
         "SELECT authority_id,acquired_at,heartbeat_at,released_at FROM work_host_lease WHERE lease_id='singleton'",
         [],

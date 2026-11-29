@@ -1,5 +1,5 @@
 use crate::{Result, sqlite_rows::records};
-use duckdb::{Connection, OptionalExt, Params, params, params_from_iter, types::Value as SqlValue};
+use rusqlite::{Connection, OptionalExtension, Params, params, params_from_iter, types::Value as SqlValue};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -153,7 +153,7 @@ fn guard_allows(
     if let Some(task) = &guard.enabled_limit_for_task {
         let count = db.query_row(
             "SELECT COUNT(*) FROM cron_jobs WHERE enabled=1 AND id<>?
-             AND json_extract_string(execution_json,'$.sourceTaskId')=? AND json_extract_string(execution_json,'$.reminder.kind') IS DISTINCT FROM 'bot-reminder'",
+             AND (execution_json ->> '$.sourceTaskId')=? AND (execution_json ->> '$.reminder.kind') IS DISTINCT FROM 'bot-reminder'",
             params![id, task],
             |row| row.get::<_, i64>(0),
         )?;
@@ -211,7 +211,7 @@ fn guard_allows(
             db,
             "WITH RECURSIVE parents(id, parent_id, archived) AS (
                 SELECT id, parent_id, archived FROM spaces WHERE id=?1
-                UNION SELECT s.id, s.parent_id, s.archived FROM spaces s JOIN parents p ON p.parent_id=s.id
+                UNION ALL SELECT s.id, s.parent_id, s.archived FROM spaces s JOIN parents p ON p.parent_id=s.id
              ) SELECT 1 FROM tasks WHERE id=?2 AND space_id IS NOT DISTINCT FROM ?1 AND archived=0
                AND NOT EXISTS (SELECT 1 FROM parents WHERE archived<>0)
                AND NOT EXISTS (SELECT 1 FROM task_execution_workspace_state WHERE task_id=?2 AND state='trashed')",
@@ -308,8 +308,8 @@ fn save(
             Some(Value::Null) => SqlValue::Null,
             Some(Value::String(text)) => SqlValue::Text(text.clone()),
             Some(Value::Number(number)) => match number.as_i64() {
-                Some(integer) => SqlValue::BigInt(integer),
-                None => SqlValue::Double(number.as_f64().ok_or("invalid automation plan number")?),
+                Some(integer) => SqlValue::Integer(integer),
+                None => SqlValue::Real(number.as_f64().ok_or("invalid automation plan number")?),
             },
             _ => return Err("invalid automation plan column".into()),
         };
@@ -348,7 +348,7 @@ fn save(
 }
 
 pub fn write(db: &mut Connection, mutation: Mutation) -> Result<bool> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let applied = match mutation {
         Mutation::Save {
             row,
@@ -380,12 +380,12 @@ pub fn write(db: &mut Connection, mutation: Mutation) -> Result<bool> {
     Ok(applied)
 }
 
-pub(crate) fn remove_plan(tx: &duckdb::Transaction<'_>, id: &str) -> Result<()> {
+pub(crate) fn remove_plan(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<()> {
     use crate::relation_catalog::delete_cascade_by_single_pk;
     let runs = tx
         .prepare("SELECT id FROM cron_runs WHERE job_id=?")?
         .query_map([id], |row| row.get::<_, String>(0))?
-        .collect::<duckdb::Result<Vec<_>>>()?;
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     for run in runs {
         delete_cascade_by_single_pk(tx, "cron_runs", "id", &run)?;
     }

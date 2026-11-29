@@ -1,5 +1,5 @@
 use crate::{Result, sqlite_rows::records};
-use duckdb::Connection;
+use rusqlite::Connection;
 use serde_json::Value;
 
 pub fn read(db: &Connection, ancestors: Option<Vec<String>>) -> Result<Value> {
@@ -7,7 +7,7 @@ pub fn read(db: &Connection, ancestors: Option<Vec<String>>) -> Result<Value> {
         Some(keys) => records(db,
             "SELECT b.dir_key,b.project_dir,b.python_path,b.python_version,b.manifest_path,b.bound_at
              FROM json_each(?) candidate JOIN python_project_bindings b
-                 ON b.dir_key=json_extract_string(candidate.value,'$')
+                 ON b.dir_key=candidate.value
              ORDER BY CAST(candidate.key AS BIGINT) LIMIT 1",
             [serde_json::to_string(&keys)?],
         )?,

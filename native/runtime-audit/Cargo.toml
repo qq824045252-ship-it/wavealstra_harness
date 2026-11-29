@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 base64 = "=0.22.1"
-duckdb = { version = "=1.20001.0", features = ["bundled", "json"] }
+rusqlite = { version = "=0.37.0", features = ["bundled", "modern_sqlite", "column_decltype", "functions"] }
 flate2 = "=1.1.10"
 icu_casemap = "=2.3.0"
 icu_locale_core = "=2.3.0"

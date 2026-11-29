@@ -1,6 +1,6 @@
 use crate::resource_gate::{ResourceKey, ResourceRequirement};
 use crate::{Result, scoped_notes, workbench_data::Scope};
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize)]
@@ -216,7 +216,7 @@ impl Mutation {
     }
 }
 
-fn scope_available(db: &Connection, scope: &Scope) -> duckdb::Result<bool> {
+fn scope_available(db: &Connection, scope: &Scope) -> rusqlite::Result<bool> {
     match (scope.scope_type.as_str(), scope.scope_id.as_deref()) {
         ("global", None) => Ok(true),
         ("workspace", Some(id)) => scoped_notes::library_owner_writable(db, None, Some(id)),
@@ -233,7 +233,7 @@ fn gadget_origin_available(
     db: &Connection,
     gadget: &Gadget,
     origin: GadgetOrigin,
-) -> duckdb::Result<bool> {
+) -> rusqlite::Result<bool> {
     let scope = &gadget.scope;
     match origin {
         GadgetOrigin::Generated => {
@@ -274,7 +274,7 @@ pub(crate) fn create_gadget(
     db: &Connection,
     gadget: Gadget,
     origin: GadgetOrigin,
-) -> duckdb::Result<usize> {
+) -> rusqlite::Result<usize> {
     if !scope_available(db, &gadget.scope)? || !gadget_origin_available(db, &gadget, origin)? {
         return Ok(0);
     }
@@ -293,10 +293,10 @@ pub(crate) fn update_gadget(
     id: &str,
     patch: &GadgetPatch,
     updated_at: i64,
-) -> duckdb::Result<usize> {
+) -> rusqlite::Result<usize> {
     db.execute(
         "UPDATE gadgets SET name=coalesce(?2,name),description=CASE WHEN ?3 THEN ?4 ELSE description END,
-            metadata_json=coalesce(?5,metadata_json),updated_at=GREATEST(updated_at,?6) WHERE id=?1",
+            metadata_json=coalesce(?5,metadata_json),updated_at=max(updated_at,?6) WHERE id=?1",
         params![id, patch.name, patch.description.is_some(), patch.description.as_ref().and_then(|value| value.value.as_deref()),
             patch.metadata_json, updated_at],
     )
@@ -309,7 +309,7 @@ pub fn write(db: &mut Connection, operation_id: &str, mutation: Mutation) -> Res
     let (kind, target) = mutation.target();
     let target = target.to_owned();
     let fingerprint = crate::work_scheduler::sha256_hex(&serde_json::to_string(&mutation)?);
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let receipt: Option<(String, String)> = tx
         .query_row(
             "SELECT fingerprint,status FROM workbench_write_receipts WHERE operation_id=?1",
@@ -332,7 +332,7 @@ pub fn write(db: &mut Connection, operation_id: &str, mutation: Mutation) -> Res
     tx.execute(
         "DELETE FROM workbench_write_receipts WHERE operation_id IN (
            SELECT operation_id FROM workbench_write_receipts WHERE target_kind=?1 AND target_id=?2
-           ORDER BY recorded_at DESC, operation_id DESC OFFSET 2048
+           ORDER BY recorded_at DESC, operation_id DESC LIMIT -1 OFFSET 2048
          )",
         params![kind, target],
     )?;
@@ -351,14 +351,14 @@ fn mutate(tx: &Connection, mutation: Mutation) -> Result<Status> {
         }
         Mutation::UpdateGadget { id,patch,updated_at } => update_gadget(tx, &id, &patch, updated_at)?,
         Mutation::TouchGadget { id, updated_at } => tx.execute(
-            "UPDATE gadgets SET updated_at=GREATEST(updated_at, ?2) WHERE id=?1", params![id,updated_at],
+            "UPDATE gadgets SET updated_at=max(updated_at, ?2) WHERE id=?1", params![id,updated_at],
         )?,
         Mutation::MoveGadget { id, scope, updated_at } => {
             if !scope_available(tx, &scope)? {
                 return Ok(Status::ScopeChanged);
             }
             tx.execute(
-                "UPDATE gadgets SET scope_type=?2,scope_id=?3,updated_at=GREATEST(updated_at, ?4) WHERE id=?1",
+                "UPDATE gadgets SET scope_type=?2,scope_id=?3,updated_at=max(updated_at, ?4) WHERE id=?1",
                 params![id,scope.scope_type,scope.scope_id,updated_at],
             )?
         }
@@ -372,7 +372,7 @@ fn mutate(tx: &Connection, mutation: Mutation) -> Result<Status> {
         Mutation::PatchBlueprint { id,name,description,definition,updated_at } => tx.execute(
             "UPDATE blueprints SET name=coalesce(?2,name),description=CASE WHEN ?3 THEN ?4 ELSE description END,
                 kind=coalesce(?5,kind),schema_version=coalesce(?6,schema_version),definition_json=coalesce(?7,definition_json),
-                updated_at=GREATEST(updated_at, ?8) WHERE id=?1",
+                updated_at=max(updated_at, ?8) WHERE id=?1",
             params![id,name,description.is_some(),description.and_then(|patch| patch.value),
                 definition.as_ref().map(|patch| &patch.kind),definition.as_ref().map(|patch| patch.schema_version),
                 definition.as_ref().map(|patch| &patch.definition_json),updated_at],

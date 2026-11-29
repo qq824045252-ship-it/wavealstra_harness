@@ -1,5 +1,5 @@
 use crate::{MAX_REPLY_BYTES, Result};
-use duckdb::{Connection, OptionalExt, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 const PAGE_SIZE: usize = 100;
@@ -67,7 +67,7 @@ type Conversation = (String, Option<String>, i64, Option<i64>);
 type Candidate = (String, i64);
 
 pub fn read(db: &mut Connection, query: Query) -> Result<Page> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let Some((conversation_id, team, revision, archived_at)) = conversation(&tx, &query)? else {
         return Ok(Page::Missing);
     };
@@ -98,17 +98,17 @@ pub fn read(db: &mut Connection, query: Query) -> Result<Page> {
     let mut primary = tx.prepare(&format!(
         "{source_sql} ORDER BY m.ordinal {order} LIMIT {PAGE_SQL_LIMIT}"
     ))?;
-    let mut primary_params: Vec<duckdb::types::Value> = vec![
-        duckdb::types::Value::Text(conversation_id.to_owned()),
-        duckdb::types::Value::BigInt(before),
-        duckdb::types::Value::BigInt(after),
+    let mut primary_params: Vec<rusqlite::types::Value> = vec![
+        rusqlite::types::Value::Text(conversation_id.to_owned()),
+        rusqlite::types::Value::Integer(before),
+        rusqlite::types::Value::Integer(after),
     ];
     if let Some(ids) = &query.message_ids {
-        primary_params.extend(ids.iter().cloned().map(duckdb::types::Value::Text));
+        primary_params.extend(ids.iter().cloned().map(rusqlite::types::Value::Text));
     }
     let mut candidates = primary
-        .query_map(duckdb::params_from_iter(primary_params), candidate)?
-        .collect::<duckdb::Result<Vec<_>>>()?;
+        .query_map(rusqlite::params_from_iter(primary_params), candidate)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut inboxes = tx.prepare(
         "SELECT conversation_id FROM bot_conversations
          WHERE user_id=?1 AND conversation_id LIKE 'bot-inbox-%' AND conversation_id<>?2
@@ -117,7 +117,7 @@ pub fn read(db: &mut Connection, query: Query) -> Result<Page> {
     let mut linked = tx.prepare(&format!(
         "{source_sql} AND EXISTS (
            SELECT 1 FROM bot_work_feedback f JOIN work_conversations t
-             ON t.work_id=json_extract_string(f.metadata_json,'$.workId')
+             ON t.work_id=(f.metadata_json ->> '$.workId')
            WHERE f.message_id=m.message_id AND t.channel_type='bot-delivery' AND t.conversation_id=?
          ) ORDER BY m.ordinal {order} LIMIT {PAGE_SQL_LIMIT}"
     ))?;
@@ -135,16 +135,16 @@ pub fn read(db: &mut Connection, query: Query) -> Result<Page> {
         } else {
             after.max(edge.unwrap_or(after))
         };
-        let mut linked_params: Vec<duckdb::types::Value> = vec![
-            duckdb::types::Value::Text(inbox?),
-            duckdb::types::Value::BigInt(linked_before),
-            duckdb::types::Value::BigInt(linked_after),
+        let mut linked_params: Vec<rusqlite::types::Value> = vec![
+            rusqlite::types::Value::Text(inbox?),
+            rusqlite::types::Value::Integer(linked_before),
+            rusqlite::types::Value::Integer(linked_after),
         ];
         if let Some(ids) = &query.message_ids {
-            linked_params.extend(ids.iter().cloned().map(duckdb::types::Value::Text));
+            linked_params.extend(ids.iter().cloned().map(rusqlite::types::Value::Text));
         }
-        linked_params.push(duckdb::types::Value::Text(conversation_id.to_owned()));
-        let rows = linked.query_map(duckdb::params_from_iter(linked_params), candidate)?;
+        linked_params.push(rusqlite::types::Value::Text(conversation_id.to_owned()));
+        let rows = linked.query_map(rusqlite::params_from_iter(linked_params), candidate)?;
         for row in rows {
             candidates.push(row?);
         }
@@ -201,7 +201,7 @@ pub fn read(db: &mut Connection, query: Query) -> Result<Page> {
     ))?;
     let mut rows = Vec::with_capacity(candidates.len());
     let mut wire_bytes = 256 + conversation_id.len().saturating_mul(6);
-    for row in details.query_map(duckdb::params_from_iter(selected_ids.iter().copied()), message)? {
+    for row in details.query_map(rusqlite::params_from_iter(selected_ids.iter().copied()), message)? {
         let row = row?;
         wire_bytes = wire_bytes.saturating_add(row.wire_bound());
         if wire_bytes >= MAX_REPLY_BYTES {
@@ -218,11 +218,11 @@ pub fn read(db: &mut Connection, query: Query) -> Result<Page> {
     })
 }
 
-fn candidate(row: &Row<'_>) -> duckdb::Result<Candidate> {
+fn candidate(row: &Row<'_>) -> rusqlite::Result<Candidate> {
     Ok((row.get(0)?, row.get(1)?))
 }
 
-fn conversation(db: &Connection, query: &Query) -> duckdb::Result<Option<Conversation>> {
+fn conversation(db: &Connection, query: &Query) -> rusqlite::Result<Option<Conversation>> {
     let projection = "SELECT conversation_id,team_id,revision,archived_at FROM bot_conversations c WHERE user_id=?1";
     let map = |row: &Row<'_>| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?));
     if let Some(id) = &query.conversation_id {
@@ -249,7 +249,7 @@ fn conversation(db: &Connection, query: &Query) -> duckdb::Result<Option<Convers
         .optional()
 }
 
-fn message(row: &Row<'_>) -> duckdb::Result<Message> {
+fn message(row: &Row<'_>) -> rusqlite::Result<Message> {
     Ok(Message {
         message_id: row.get(0)?,
         conversation_id: row.get(1)?,

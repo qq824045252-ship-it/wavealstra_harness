@@ -1,5 +1,5 @@
 use crate::{MAX_REPLY_BYTES, Result};
-use duckdb::{Connection, OptionalExt, Row, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -200,7 +200,7 @@ pub fn run(db: &mut Connection, request: Request) -> Reply {
     }
 }
 
-fn rule_row(row: &Row<'_>) -> duckdb::Result<RuleRow> {
+fn rule_row(row: &Row<'_>) -> rusqlite::Result<RuleRow> {
     Ok(RuleRow {
         id: row.get(0)?,
         revision: row.get(1)?,
@@ -215,23 +215,23 @@ fn apply(db: &mut Connection, request: Request) -> Result<Reply> {
                 db.prepare("SELECT id,revision,config FROM answer_rules ORDER BY rowid DESC")?;
             let rows = stmt
                 .query_map([], rule_row)?
-                .collect::<duckdb::Result<_>>()?;
+                .collect::<rusqlite::Result<_>>()?;
             Ok(Reply::Rules { rows })
         }
         Request::Preview { project_id } => {
             let mut stmt = db.prepare("SELECT id,revision,config FROM answer_rules WHERE enabled=1 AND (project_id IS NULL OR project_id=?1)")?;
             let rows = stmt
                 .query_map([project_id], rule_row)?
-                .collect::<duckdb::Result<_>>()?;
+                .collect::<rusqlite::Result<_>>()?;
             Ok(Reply::Rules { rows })
         }
         Request::TurnState { task_id, input_id } => {
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let rows = {
                 let mut stmt = tx.prepare("SELECT id,revision,config FROM answer_rules
                     WHERE enabled=1 AND (project_id IS NULL OR project_id=(SELECT project_id FROM tasks WHERE id=?1))")?;
                 stmt.query_map([&task_id], rule_row)?
-                    .collect::<duckdb::Result<_>>()?
+                    .collect::<rusqlite::Result<_>>()?
             };
             let prior = tx.query_row(
                 r#"SELECT rule_id,revision,"at",detail,phrase,evidence,scope,status,snapshot FROM answer_rule_turns
@@ -276,7 +276,7 @@ fn apply(db: &mut Connection, request: Request) -> Result<Reply> {
                         uses: row.get(6)?,
                     })
                 })?
-                .collect::<duckdb::Result<_>>()?;
+                .collect::<rusqlite::Result<_>>()?;
             Ok(Reply::Versions { rows })
         }
         Request::History { task_id, input_ids } => {
@@ -285,7 +285,7 @@ fn apply(db: &mut Connection, request: Request) -> Result<Reply> {
         }
         Request::Save { draft } => save(db, draft),
         Request::Remove { id, revision } => {
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let changed = tx.execute(
                 "DELETE FROM answer_rules WHERE id=?1 AND revision=?2",
                 params![id, revision],
@@ -298,7 +298,7 @@ fn apply(db: &mut Connection, request: Request) -> Result<Reply> {
             })
         }
         Request::Annotate { id, revision, note } => {
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let changed = tx.execute(
                 "UPDATE answer_rule_versions SET note=?1 WHERE rule_id=?2 AND revision=?3",
                 params![note, id, revision],
@@ -326,7 +326,7 @@ fn apply(db: &mut Connection, request: Request) -> Result<Reply> {
             status,
             snapshot,
         } => {
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             // A retry owns its original revision. New receipts must still match the live
             // rule, and a withdrawn/deleted rule can only revoke a receipt it already owns.
             let eligible: bool = tx.query_row(
@@ -401,12 +401,12 @@ fn history(db: &Connection, task_id: Option<String>, input_ids: &[String]) -> Re
     let values = task_id.iter().chain(input_ids);
     let result = stmt
         .query_map(params_from_iter(values), row)?
-        .collect::<duckdb::Result<_>>()?;
+        .collect::<rusqlite::Result<_>>()?;
     Ok(result)
 }
 
 fn save(db: &mut Connection, draft: Draft) -> Result<Reply> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let revision = if let Some(expected) = draft.expected_revision {
         let current = tx
             .query_row(

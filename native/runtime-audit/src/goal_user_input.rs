@@ -3,7 +3,7 @@ use crate::{
     outbox_publisher::{OutboxEventDraft, OutboxGroupDraft, append_outbox_group_in_tx},
     pi_storage,
 };
-use duckdb::{OptionalExt, Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path};
@@ -166,7 +166,7 @@ pub(crate) fn accept(
     let committed: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM durable_submissions s JOIN durable_request_keys k
         ON k.store_id=s.store_id AND k.conversation_id=s.conversation_id AND k.submission_id=s.id
         WHERE s.store_id=?1 AND s.conversation_id=?2 AND s.id=?3 AND k.request_id=?4 AND s.status='placed'
-          AND json_extract_string(s.record_json,'$.type')='input' AND try_cast(json_extract_string(s.record_json,'$.entry') AS BIGINT)=?5)",
+          AND (s.record_json ->> '$.type')='input' AND CAST((s.record_json ->> '$.entry') AS BIGINT)=?5)",
         params![store, conversation_id, submission_id, request_key, entry_id], |row| row.get(0))?;
     if !committed {
         return Ok(());
@@ -183,7 +183,7 @@ pub(crate) fn accept(
             AND NOT EXISTS(SELECT 1 FROM task_execution_workspace_state x WHERE x.task_id=t.id AND x.state='trashed')
             AND NOT EXISTS(WITH RECURSIVE parents(id,parent_id,archived) AS (
               SELECT id,parent_id,archived FROM spaces WHERE id=t.space_id
-              UNION SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN parents p ON s.id=p.parent_id
+              UNION ALL SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN parents p ON s.id=p.parent_id
             ) SELECT 1 FROM parents WHERE archived<>0)
             AND NOT EXISTS(SELECT 1 FROM work_conversations other JOIN works candidate USING(work_id)
                  WHERE other.conversation_id=t.id AND other.work_id<>w.work_id AND candidate.lifecycle<>'closed')
@@ -199,7 +199,7 @@ pub(crate) fn accept(
     }
 
     let changed = tx.execute("UPDATE conversation_goal_continuations
-        SET state='idle', defer_reason=NULL, deferred_at=NULL, progress_stalls=0, updated_at=greatest(updated_at+1,?1)
+        SET state='idle', defer_reason=NULL, deferred_at=NULL, progress_stalls=0, updated_at=max(updated_at+1,?1)
         WHERE work_id=?2 AND task_id=?3 AND intent_revision=?4 AND attempt_serial=?5 AND state='deferred'
           AND deferred_at=?6 AND updated_at=?7 AND defer_reason=?8",
         params![now, fence.work_id, fence.task_id, fence.intent_revision, fence.attempt_serial,

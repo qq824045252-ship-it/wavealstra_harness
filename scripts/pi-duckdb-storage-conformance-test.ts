@@ -159,7 +159,7 @@ async function main(): Promise<void> {
   const exe = process.env.MYBUDDY_RUNTIME_AUDIT_EXE?.trim() || locateRuntimeAudit(process.cwd());
   assert(exe, "Could not locate mybuddy-runtime-audit binary");
   const rootDir = await mkdtemp(join(tmpdir(), "mybuddy-pi-duckdb-test-"));
-  const dbPath = join(rootDir, "app.duckdb");
+  const dbPath = join(rootDir, "app.db");
   const { actual: piVersion, expected: expectedPiVersion } = assertExpectedPiVersion();
   let reader: RuntimeAuditReader | undefined;
 

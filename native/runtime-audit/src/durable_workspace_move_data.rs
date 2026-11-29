@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -46,7 +46,7 @@ fn apply(db: &mut Connection, request: &Request) -> Result<()> {
         to_cwd,
         action,
     } = request;
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let state = tx
         .prepare(
             "SELECT t.cwd, b.cwd, m.from_cwd, m.to_cwd
@@ -95,7 +95,7 @@ fn apply(db: &mut Connection, request: &Request) -> Result<()> {
             tx.prepare("UPDATE durable_bot_bindings SET cwd = ?2 WHERE task_id = ?1")?
                 .execute(params![task_id, cwd])?;
             tx.prepare(
-                "UPDATE tasks SET cwd = ?2, updated_at = GREATEST(updated_at, ?3) WHERE id = ?1",
+                "UPDATE tasks SET cwd = ?2, updated_at = max(updated_at, ?3) WHERE id = ?1",
             )?
             .execute(params![task_id, cwd, at])?;
             delete_intent(&tx, request)?;
@@ -108,7 +108,7 @@ fn apply(db: &mut Connection, request: &Request) -> Result<()> {
     Ok(())
 }
 
-fn delete_intent(db: &Connection, request: &Request) -> duckdb::Result<()> {
+fn delete_intent(db: &Connection, request: &Request) -> rusqlite::Result<()> {
     db.prepare(
         "DELETE FROM durable_bot_workspace_moves WHERE task_id = ?1 AND from_cwd = ?2 AND to_cwd = ?3",
     )?

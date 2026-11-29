@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::Connection;
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -91,7 +91,7 @@ const RECEIPTS: &str = "FROM bot_send_receipts r
     WHERE r.user_id=?1 AND c.user_id=?1";
 
 pub fn read(db: &mut Connection, query: Query) -> Result<WorkspaceData> {
-    let snapshot = db.transaction()?;
+    let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if let Query::SpaceDeleteStatus { space_id } = query {
         let exists: bool = snapshot.query_row(
             "SELECT EXISTS(SELECT 1 FROM spaces WHERE id=?1)",
@@ -208,7 +208,7 @@ fn read_spaces(db: &Connection) -> Result<Vec<Space>> {
                 path_missing: false,
             })
         })?
-        .collect::<duckdb::Result<Vec<_>>>()?;
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let effective = effective_archives(&spaces);
     for (space, archived) in spaces.iter_mut().zip(effective) {
         space.effective_archived = archived.unwrap_or(false);
@@ -279,7 +279,7 @@ fn read_history_spaces(db: &Connection, user_id: &str) -> Result<HashSet<String>
         let team_id: Option<String> = row.get(1)?;
         Ok(owner_space(&bot_id, team_id.as_deref()))
     })?;
-    Ok(rows.collect::<duckdb::Result<_>>()?)
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 fn read_navigation(db: &Connection, user_id: &str) -> Result<Navigation> {
@@ -300,21 +300,21 @@ fn read_navigation(db: &Connection, user_id: &str) -> Result<Navigation> {
                 conversation,
             })
         })?
-        .collect::<duckdb::Result<_>>()?;
+        .collect::<rusqlite::Result<_>>()?;
     let mut conversations = db.prepare(&format!("SELECT c.conversation_id,c.bot_id,c.team_id,
         (SELECT m.text FROM bot_messages m WHERE m.conversation_id=c.conversation_id AND m.role='user' ORDER BY m.ordinal LIMIT 1),
         c.created_at,c.updated_at,c.archived_at FROM bot_conversations c WHERE {CONVERSATION_FILTER}
         ORDER BY c.created_at DESC,c.conversation_id"))?;
     let conversations = conversations
         .query_map([user_id], |row| conversation_row(row, "新对话"))?
-        .collect::<duckdb::Result<_>>()?;
+        .collect::<rusqlite::Result<_>>()?;
     Ok(Navigation {
         foreground_requests,
         conversations,
     })
 }
 
-fn conversation_row(row: &duckdb::Row<'_>, empty_title: &str) -> duckdb::Result<Conversation> {
+fn conversation_row(row: &rusqlite::Row<'_>, empty_title: &str) -> rusqlite::Result<Conversation> {
     let bot_id: String = row.get(1)?;
     let team_id: Option<String> = row.get(2)?;
     let title: Option<String> = row.get(3)?;
@@ -383,7 +383,7 @@ fn retain_visible(
         .query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?
-        .collect::<duckdb::Result<HashMap<_, _>>>()?;
+        .collect::<rusqlite::Result<HashMap<_, _>>>()?;
     let mut used = db.prepare("SELECT EXISTS(SELECT 1 FROM (
         SELECT space_id AS space FROM tasks UNION ALL SELECT space_id FROM cron_jobs
         UNION ALL SELECT default_space_id FROM projects UNION ALL SELECT workspace_id FROM workspace_notes
@@ -392,7 +392,7 @@ fn retain_visible(
         UNION ALL SELECT scope_id FROM gadgets WHERE scope_type='workspace'
         UNION ALL SELECT scope_id FROM memory_scopes WHERE scope_type='workspace'
         ) WHERE space=? LIMIT 1)")?;
-    let mut eligible = |space: &Space| -> duckdb::Result<bool> {
+    let mut eligible = |space: &Space| -> rusqlite::Result<bool> {
         Ok(space.path.as_deref().unwrap_or_default().is_empty()
             && names.get(&space.id) == Some(&space.name)
             && !history.contains(space.id.as_str())

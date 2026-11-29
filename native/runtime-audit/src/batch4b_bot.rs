@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -377,7 +377,7 @@ pub struct BotWorkReadScope {
     pub request_id: String,
 }
 
-fn ensure_primary(db: &Connection, user_id: &str, bot_id: &str, assigned_at: i64) -> duckdb::Result<()> {
+fn ensure_primary(db: &Connection, user_id: &str, bot_id: &str, assigned_at: i64) -> rusqlite::Result<()> {
     db.execute(
         "INSERT INTO bot_identity_roles(user_id,role,bot_id,assigned_at)
          SELECT ?1,'primary',?2,?3 WHERE EXISTS(SELECT 1 FROM bots WHERE bot_id=?2 AND user_id=?1)
@@ -1089,7 +1089,7 @@ pub fn apply_tx(tx: &Transaction<'_>, op: BotOp) -> Result<Value> {
             created_at,
         } => {
             conn.execute(
-                "UPDATE bot_collaborations SET next_ordinal=GREATEST(next_ordinal+1, ?1+1), updated_at=GREATEST(updated_at, ?2) WHERE collaboration_id=?3",
+                "UPDATE bot_collaborations SET next_ordinal=max(next_ordinal+1, ?1+1), updated_at=max(updated_at, ?2) WHERE collaboration_id=?3",
                 params![ordinal, created_at, collaboration_id],
             )?;
             conn.execute(
@@ -1118,7 +1118,7 @@ pub fn apply_tx(tx: &Transaction<'_>, op: BotOp) -> Result<Value> {
             created_at,
         } => {
             conn.execute(
-                "UPDATE bot_collaborations SET next_ordinal=GREATEST(next_ordinal+1, ?1+1) WHERE collaboration_id=?2",
+                "UPDATE bot_collaborations SET next_ordinal=max(next_ordinal+1, ?1+1) WHERE collaboration_id=?2",
                 params![ordinal, collaboration_id],
             )?;
             conn.execute(
@@ -1134,7 +1134,7 @@ pub fn apply_tx(tx: &Transaction<'_>, op: BotOp) -> Result<Value> {
                 ],
             )?;
             conn.execute(
-                "UPDATE bot_collaborations SET status=?1,times_json=?2,updated_at=GREATEST(updated_at, ?3) WHERE collaboration_id=?4",
+                "UPDATE bot_collaborations SET status=?1,times_json=?2,updated_at=max(updated_at, ?3) WHERE collaboration_id=?4",
                 params![kind, times_json, created_at, collaboration_id],
             )?;
             Ok(json!({ "ok": true }))
@@ -1152,7 +1152,7 @@ pub fn apply_tx(tx: &Transaction<'_>, op: BotOp) -> Result<Value> {
             )?;
             if changes > 0 {
                 conn.execute(
-                    "UPDATE bot_collaborations SET updated_at=GREATEST(updated_at, ?1) WHERE collaboration_id=?2",
+                    "UPDATE bot_collaborations SET updated_at=max(updated_at, ?1) WHERE collaboration_id=?2",
                     params![updated_at, collaboration_id],
                 )?;
             }
@@ -1169,7 +1169,7 @@ pub fn apply_tx(tx: &Transaction<'_>, op: BotOp) -> Result<Value> {
             )?;
             if changes > 0 {
                 conn.execute(
-                    "UPDATE bot_collaborations SET updated_at=GREATEST(updated_at, ?1) WHERE collaboration_id=?2",
+                    "UPDATE bot_collaborations SET updated_at=max(updated_at, ?1) WHERE collaboration_id=?2",
                     params![now, collaboration_id],
                 )?;
             }

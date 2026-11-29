@@ -1,12 +1,12 @@
 use crate::Result;
-use duckdb::{params, Connection, OptionalExt};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 pub const NO_ACTIVE_RECOVERY: &str =
     "NOT EXISTS(SELECT 1 FROM core_execution_runs x WHERE x.idempotency_key=d.operation_id
     AND NOT (x.status='paused' AND json_extract(x.payload_json,'$.dotsRecovery') IS NOT NULL
-        AND coalesce(json_extract_string(x.result_json,'$.dotsRecoveryDeferred')='true',false)))";
+        AND coalesce((x.result_json ->> '$.dotsRecoveryDeferred')='true',false)))";
 
 const RECONCILE_SCOPE: &str = "t.archived=0 AND t.space_id IS NOT DISTINCT FROM d.space_id
     AND s.path IS NOT DISTINCT FROM d.space_path
@@ -14,7 +14,7 @@ const RECONCILE_SCOPE: &str = "t.archived=0 AND t.space_id IS NOT DISTINCT FROM 
     AND NOT EXISTS (SELECT 1 FROM task_execution_workspace_state w WHERE w.task_id=t.id AND w.state='trashed')
     AND NOT EXISTS (WITH RECURSIVE parents(id,parent_id,archived) AS (
         SELECT id,parent_id,archived FROM spaces WHERE id=t.space_id
-        UNION SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN parents p ON s.id=p.parent_id
+        UNION ALL SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN parents p ON s.id=p.parent_id
     ) SELECT 1 FROM parents WHERE archived<>0)";
 
 #[derive(Deserialize)]
@@ -186,7 +186,7 @@ fn action_data(db: &Connection, query: ActionQuery) -> Result<Value> {
     match query {
         ActionQuery::PendingInputs => Ok(records(
             db,
-            "SELECT task_id, operation_id FROM dots_target_controls WHERE starts_with(operation_id, 'dots-input-')",
+            "SELECT task_id, operation_id FROM dots_target_controls WHERE (substr(operation_id,1,length('dots-input-'))='dots-input-')",
             [],
         )?
         .into()),
@@ -367,7 +367,7 @@ fn action_data(db: &Connection, query: ActionQuery) -> Result<Value> {
                      AND s.path IS NOT DISTINCT FROM d.space_path
                      AND (t.cwd IS NOT DISTINCT FROM d.cwd OR (d.cwd IS NULL AND t.cwd IS NOT DISTINCT FROM d.space_path))) AS matches,
                     d.source_message_id,
-                    (SELECT p.assignment FROM (SELECT json_extract_string(try_cast(plan AS JSON), '$.assignment') AS assignment FROM dots_followup_plans WHERE operation_id = d.operation_id) p) AS assignment
+                    (SELECT p.assignment FROM (SELECT ((CASE WHEN json_valid(plan) THEN plan END) ->> '$.assignment') AS assignment FROM dots_followup_plans WHERE operation_id = d.operation_id) p) AS assignment
              FROM dots_delegations d
              JOIN tasks t ON t.id = d.task_id
              LEFT JOIN spaces s ON s.id = t.space_id
@@ -384,14 +384,14 @@ fn action_data(db: &Connection, query: ActionQuery) -> Result<Value> {
         .into()),
         ActionQuery::TerminalDeliveryReceipt { task_id, seq } => Ok(records(
             db,
-            "SELECT json_extract_string(try_cast(snapshot AS JSON), '$.delivered') AS kind,
-                    json_extract_string(try_cast(snapshot AS JSON), '$.summary') AS summary,
-                    json_extract_string(try_cast(snapshot AS JSON), '$.deliveryKey') AS delivery_key
+            "SELECT ((CASE WHEN json_valid(snapshot) THEN snapshot END) ->> '$.delivered') AS kind,
+                    ((CASE WHEN json_valid(snapshot) THEN snapshot END) ->> '$.summary') AS summary,
+                    ((CASE WHEN json_valid(snapshot) THEN snapshot END) ->> '$.deliveryKey') AS delivery_key
              FROM dots_reply_events r
              JOIN dots_delegations d ON d.operation_id = r.operation_id AND d.task_id = r.task_id
              WHERE r.task_id = ?1 AND d.seq = ?2 AND r.settled = 1
-               AND (json_extract_string(try_cast(snapshot AS JSON), '$.delivered') IN ('question','conclusion')
-                    OR (r.status IN ('completed','failed') AND json_extract_string(try_cast(snapshot AS JSON), '$.delivered') = 'progress'))
+               AND (((CASE WHEN json_valid(snapshot) THEN snapshot END) ->> '$.delivered') IN ('question','conclusion')
+                    OR (r.status IN ('completed','failed') AND ((CASE WHEN json_valid(snapshot) THEN snapshot END) ->> '$.delivered') = 'progress'))
              ORDER BY r.rowid DESC LIMIT 1",
             params![task_id, seq],
         )?
@@ -407,7 +407,7 @@ fn action_data(db: &Connection, query: ActionQuery) -> Result<Value> {
             let prior = records(
                 db,
                 "SELECT d.operation_id,
-                        json_extract_string(try_cast(p.plan AS JSON), '$.assignment') AS assignment,
+                        ((CASE WHEN json_valid(p.plan) THEN p.plan END) ->> '$.assignment') AS assignment,
                         d.text, d.status, d.goal_id
                  FROM dots_delegations d
                  LEFT JOIN dots_followup_plans p ON p.operation_id = d.operation_id
@@ -463,7 +463,7 @@ fn worker(db: &Connection, task: &str, operation: &str, space_ids: Option<&[Stri
     let core_generation = crate::business_protocol::current_core_generation();
     let row = db.query_row("WITH RECURSIVE ancestors(id,parent_id,archived) AS (
            SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN tasks t ON s.id=t.space_id WHERE t.id=?1
-           UNION SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN ancestors a ON s.id=a.parent_id
+           UNION ALL SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN ancestors a ON s.id=a.parent_id
        ), latest AS (SELECT * FROM dots_delegations WHERE task_id=?1 ORDER BY seq DESC LIMIT 1)
        SELECT d.source_message_id,t.space_id,t.cwd,
          t.cwd IS NOT DISTINCT FROM d.cwd OR (d.cwd IS NULL AND t.cwd IS NOT DISTINCT FROM d.space_path) AS same_cwd,
@@ -471,15 +471,15 @@ fn worker(db: &Connection, task: &str, operation: &str, space_ids: Option<&[Stri
        FROM latest d JOIN tasks t ON t.id=d.task_id LEFT JOIN spaces s ON s.id=t.space_id
        WHERE d.operation_id=?2 AND d.goal_id IS NULL
          AND (d.status IN ('pending','running') OR (d.status='blocked' AND d.interaction_id IS NOT NULL))
-         AND (?3 IS NULL OR t.space_id IN (SELECT json_extract_string(value,'$') FROM json_each(?3)))
-         AND t.id<>'mybuddy-dots' AND NOT starts_with(t.id,'gw-') AND NOT regexp_full_match(t.id,'gateway-chat-[a-f0-9]{64}')
+         AND (?3 IS NULL OR t.space_id IN (SELECT value FROM json_each(?3)))
+         AND t.id<>'mybuddy-dots' AND NOT (substr(t.id,1,length('gw-'))='gw-') AND NOT regexp_full_match(t.id,'gateway-chat-[a-f0-9]{64}')
          AND t.archived=0 AND t.external_agent_pin_json IS NULL
          AND NOT EXISTS(SELECT 1 FROM gateway_sidebar_conversations g WHERE g.task_id=t.id)
          AND NOT EXISTS(SELECT 1 FROM work_execution_bindings b WHERE b.task_id=t.id)
          AND NOT EXISTS(SELECT 1 FROM task_execution_workspace_state w WHERE w.task_id=t.id AND w.state='trashed')
          AND (t.space_id IS NULL OR EXISTS(SELECT 1 FROM ancestors WHERE parent_id IS NULL))
-         AND NOT EXISTS(SELECT 1 FROM ancestors WHERE archived<>0 OR starts_with(id,'sp-gw-')
-           OR starts_with(id,'bot-space-') OR starts_with(id,'bot-team-space-') OR starts_with(id,'bot-workspace-group-'))
+         AND NOT EXISTS(SELECT 1 FROM ancestors WHERE archived<>0 OR (substr(id,1,length('sp-gw-'))='sp-gw-')
+           OR (substr(id,1,length('bot-space-'))='bot-space-') OR (substr(id,1,length('bot-team-space-'))='bot-team-space-') OR (substr(id,1,length('bot-workspace-group-'))='bot-workspace-group-'))
          AND t.space_id IS NOT DISTINCT FROM d.space_id AND s.path IS NOT DISTINCT FROM d.space_path
          AND ((t.cwd IS NOT DISTINCT FROM d.cwd OR (d.cwd IS NULL AND t.cwd IS NOT DISTINCT FROM d.space_path))
            OR (d.cwd IS NULL AND d.space_path IS NULL AND t.cwd IS NOT NULL AND NOT EXISTS(SELECT 1 FROM ancestors a JOIN spaces u ON u.id=a.id WHERE u.path IS NOT NULL AND trim(u.path)<>'')))
@@ -500,8 +500,8 @@ fn active(db: &Connection, task: Option<String>, before: Option<i64>, limit: i64
     let size = limit.clamp(1, 256) as usize;
     let mut stmt = db.prepare(&format!("SELECT d.seq,d.operation_id,d.task_id,d.source_message_id,d.title,d.goal_id,
         d.status,d.created_at,d.updated_at,EXISTS (SELECT 1 FROM dots_dependency_waits w WHERE w.operation_id=d.operation_id),
-        rule.status,coalesce(json_extract(try_cast(rule.snapshot AS JSON),'$.policy.trackingPolicy'),
-            json_extract(try_cast(default_rule.config AS JSON),'$.policy.trackingPolicy'))
+        rule.status,coalesce(json_extract((CASE WHEN json_valid(rule.snapshot) THEN rule.snapshot END),'$.policy.trackingPolicy'),
+            json_extract((CASE WHEN json_valid(default_rule.config) THEN default_rule.config END),'$.policy.trackingPolicy'))
         FROM dots_delegations d JOIN tasks t ON t.id=d.task_id LEFT JOIN spaces s ON s.id=t.space_id
         LEFT JOIN answer_rule_turns rule ON rule.task_id='mybuddy-dots' AND rule.input_id=d.source_message_id
         LEFT JOIN answer_rules default_rule ON default_rule.id='dots-default-policy'
@@ -576,8 +576,8 @@ fn list(
         LEFT JOIN dots_tool_observations a USING(operation_id)
         LEFT JOIN dots_dependency_waits w ON w.operation_id=d.operation_id AND d.status='blocked'
           AND EXISTS(SELECT 1 FROM dots_reply_events e WHERE e.operation_id=w.operation_id AND e.status='blocked' AND e.settled=0)
-        WHERE d.seq>?1 AND (?2 IS NULL OR d.source_message_id IN (SELECT json_extract_string(value,'$') FROM json_each(?2)))
-          AND (?3 IS NULL OR t.space_id IN (SELECT json_extract_string(value,'$') FROM json_each(?3)))
+        WHERE d.seq>?1 AND (?2 IS NULL OR d.source_message_id IN (SELECT value FROM json_each(?2)))
+          AND (?3 IS NULL OR t.space_id IN (SELECT value FROM json_each(?3)))
         ORDER BY d.seq LIMIT ?4")?;
     let mut cursor = stmt.query(params![after, sources, spaces, size + 1])?;
     let mut rows = Vec::new();
@@ -640,12 +640,12 @@ pub fn recovery_request(
         .transpose()?;
     let row: Option<(String, String, bool)> = db.query_row("WITH RECURSIVE ancestors(id,parent_id,archived) AS (
             SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN tasks t ON s.id=t.space_id WHERE t.id=?1
-            UNION SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN ancestors a ON s.id=a.parent_id
+            UNION ALL SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN ancestors a ON s.id=a.parent_id
         )
         SELECT d.request_json,d.source_message_id,EXISTS(SELECT 1 FROM dots_proactive_pauses p WHERE p.scope IN ('',coalesce(t.space_id,'')))
         FROM dots_delegations d JOIN tasks t ON t.id=d.task_id LEFT JOIN spaces s ON s.id=t.space_id
         WHERE d.task_id=?1 AND d.operation_id=?2 AND d.seq=?3 AND d.status='pending' AND d.request_json IS NOT NULL
-          AND (?4 IS NULL OR t.space_id IN (SELECT json_extract_string(value,'$') FROM json_each(?4)))
+          AND (?4 IS NULL OR t.space_id IN (SELECT value FROM json_each(?4)))
           AND t.id<>'mybuddy-dots' AND t.archived=0 AND t.external_agent_pin_json IS NULL
           AND NOT EXISTS(SELECT 1 FROM ancestors WHERE archived<>0)
           AND NOT EXISTS(SELECT 1 FROM task_execution_workspace_state w WHERE w.task_id=t.id AND w.state='trashed')
@@ -675,12 +675,13 @@ pub fn recovery_request(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::CANONICAL_DUCKDB_SCHEMA_SQL;
+    use crate::database::APP_SCHEMA_SQL;
 
     #[test]
     fn worker_authority_requires_current_operation_scope_and_live_host_generation() -> Result<()> {
         let db = Connection::open_in_memory()?;
-        db.execute_batch(CANONICAL_DUCKDB_SCHEMA_SQL)?;
+        db.execute_batch(APP_SCHEMA_SQL)?;
+        crate::database::register_sql_functions(&db)?;
         db.execute_batch("INSERT INTO spaces(id,name,created_at,updated_at) VALUES('workspace','Workspace',1,1);
             INSERT INTO tasks(id,title,space_id,updated_at) VALUES('task','Task','workspace',1);
             INSERT INTO dots_delegations(seq,operation_id,task_id,source_message_id,title,status,created_at,updated_at,space_id)

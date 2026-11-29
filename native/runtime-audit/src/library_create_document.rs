@@ -2,7 +2,7 @@ use crate::{
     Result, library_backup, library_index, library_metadata::ITEMS, library_restore, library_text,
     scoped_notes, sqlite_rows::records,
 };
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -128,7 +128,7 @@ pub fn create(db: &mut Connection, doc: Document, at: i64) -> Result<Value> {
         if !(doc.content.starts_with("https://") || doc.content.starts_with("http://")) {
             return Err("仅支持 http(s) 链接".into());
         }
-        let tx = db.transaction()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         doc.check_destination(&tx)?;
         tx.execute("INSERT INTO library_items(id,space_id,collection_id,kind,title,filename,mime_type,size_bytes,owner,url,source_type,extract_status,created_at,updated_at,last_visited_at)
             VALUES(?1,?2,?3,'url',?4,?5,?6,0,coalesce(nullif(trim((SELECT name FROM soul WHERE id=1)),''),'我'),?7,'url','pending',?8,?8,?8)",
@@ -141,7 +141,7 @@ pub fn create(db: &mut Connection, doc: Document, at: i64) -> Result<Value> {
     library_text::validate_chunk_sizes(doc.chunk_size, doc.overlap)?;
     let chunks = library_index::document_chunks(&doc.content, doc.chunk_size, doc.overlap)?;
     let path = library_text::managed_path(&doc.root, &doc.space_id, &doc.id, &filename);
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     doc.check_destination(&tx)?;
     if library_text::open_managed(&doc.root, &path, &doc.space_id, &doc.id)?.is_some() {
         return Err("本地已存在同名受管文件".into());
@@ -157,7 +157,7 @@ pub fn create(db: &mut Connection, doc: Document, at: i64) -> Result<Value> {
     crate::request_control::commit(tx)?;
     let apply = (|| -> Result<Value> {
         library_restore::stage(&path, doc.content.as_bytes(), &doc.operation_id, &doc.id)?;
-        let tx = db.transaction()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         doc.check_destination(&tx)?;
         let mut metadata = serde_json::Map::new();
         if let Some(source) = &doc.clip_source { metadata.insert("clipSource".into(), source.clone()); }

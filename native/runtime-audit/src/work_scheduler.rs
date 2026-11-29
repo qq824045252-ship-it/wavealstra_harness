@@ -5,7 +5,7 @@ use crate::business_protocol::{
     ClientContext, EmittedEvent, ExecutionPromotionCursor, ExecutorTracker, WriteSideEffects, append_event,
     current_core_generation, ensure_tables,
 };
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -1622,7 +1622,7 @@ fn settle_binding_tx(
     if let Some(exec_row) = tx
         .query_row(
             "SELECT execution_id, revision FROM core_execution_runs
-             WHERE json_extract_string(payload_json, '$.bindingId') = ? LIMIT 1",
+             WHERE (payload_json ->> '$.bindingId') = ? LIMIT 1",
             params![binding_id],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
         )
@@ -1852,7 +1852,7 @@ fn tick_tx(
            active_since, last_seen_at, stopped_at, updated_at
          ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
          ON CONFLICT(authority_id) DO UPDATE SET
-           last_scan_at = GREATEST(COALESCE(work_watch_host_state.last_scan_at, excluded.last_scan_at), excluded.last_scan_at),
+           last_scan_at = max(COALESCE(work_watch_host_state.last_scan_at, excluded.last_scan_at), excluded.last_scan_at),
            last_seen_at = excluded.last_seen_at,
            stopped_at = NULL,
            updated_at = excluded.updated_at",
@@ -1864,8 +1864,8 @@ fn tick_tx(
     {
         let mut stmt = tx.prepare(
             "SELECT work_id FROM works WHERE mode = 'watch' AND lifecycle IN ('active', 'paused', 'closing')
-             AND (TRY_CAST(json_extract(watch_rule_json, '$.endsAt') AS DOUBLE) <= ?
-               OR json_extract_string(watch_rule_json, '$.termination.reason') = 'schedule_expired')",
+             AND (CAST(json_extract(watch_rule_json, '$.endsAt') AS DOUBLE) <= ?
+               OR (watch_rule_json ->> '$.termination.reason') = 'schedule_expired')",
         )?;
         for r in stmt.query_map(params![now], |r| r.get::<_, String>(0))? {
             let wid = r?;
@@ -2280,7 +2280,7 @@ fn scan_recovery_tx(
     let mut stmt = tx.prepare(
         "SELECT b.binding_id, b.work_id, b.bot_id, b.status
          FROM work_execution_bindings b
-         JOIN core_execution_runs r ON json_extract_string(r.payload_json, '$.bindingId') = b.binding_id
+         JOIN core_execution_runs r ON (r.payload_json ->> '$.bindingId') = b.binding_id
          WHERE b.invalidated_at IS NULL
            AND b.status IN ('submitted', 'running')
            AND r.status = 'unknown'",
@@ -2521,7 +2521,7 @@ pub fn execute_write(
         } => {
             let now = supplied_now.unwrap_or_else(now_ms);
             let ttl = lease_ttl_ms.unwrap_or(DEFAULT_LEASE_TTL_MS);
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let prev: Option<(String, i64, i64, Option<i64>)> = tx
                 .query_row(
                     "SELECT authority_id, acquired_at, heartbeat_at, released_at FROM work_host_lease WHERE lease_id='singleton'",
@@ -2607,7 +2607,7 @@ pub fn execute_write(
         } => {
             let now = supplied_now.unwrap_or_else(now_ms);
             let ttl = lease_ttl_ms.unwrap_or(DEFAULT_LEASE_TTL_MS);
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if let Some(rej) = check_owner_lease_write(&tx, Some(&owner_id), now, ttl)? {
                 return Ok(rej);
             }
@@ -2628,7 +2628,7 @@ pub fn execute_write(
             now_ms: supplied_now,
         } => {
             let now = supplied_now.unwrap_or_else(now_ms);
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let updated = tx.execute(
                 "UPDATE work_host_lease SET released_at = ? WHERE lease_id = 'singleton' AND authority_id = ?",
                 params![now, owner_id],
@@ -2659,7 +2659,7 @@ pub fn execute_write(
             now_ms: supplied_now,
         } => {
             let now = supplied_now.unwrap_or_else(now_ms);
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if let Some(rej) =
                 check_owner_lease_write(&tx, owner_id.as_deref(), now, DEFAULT_LEASE_TTL_MS)?
             {
@@ -2771,7 +2771,7 @@ pub fn execute_write(
             now_ms: supplied_now,
         } => {
             let now = supplied_now.unwrap_or_else(now_ms);
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if let Some(rej) =
                 check_owner_lease_write(&tx, owner_id.as_deref(), now, DEFAULT_LEASE_TTL_MS)?
             {
@@ -2896,7 +2896,7 @@ pub fn execute_write(
             now_ms: supplied_now,
         } => {
             let now = supplied_now.unwrap_or_else(now_ms);
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if let Some(rej) =
                 check_owner_lease_write(&tx, owner_id.as_deref(), now, DEFAULT_LEASE_TTL_MS)?
             {
@@ -2993,7 +2993,7 @@ pub fn execute_write(
             now_ms: supplied_now,
         } => {
             let now = supplied_now.unwrap_or_else(now_ms);
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if let Some(rej) =
                 check_owner_lease_write(&tx, owner_id.as_deref(), now, DEFAULT_LEASE_TTL_MS)?
             {
@@ -3161,7 +3161,7 @@ pub fn execute_write(
             archived_at,
         } => {
             let now = archived_at.unwrap_or_else(now_ms);
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if let Some(rej) =
                 check_owner_lease_write(&tx, owner_id.as_deref(), now, DEFAULT_LEASE_TTL_MS)?
             {
@@ -3240,7 +3240,7 @@ pub fn execute_write(
             now_ms: supplied_now,
         } => {
             let now = supplied_now.unwrap_or_else(now_ms);
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if let Some(rej) =
                 check_owner_lease_write(&tx, owner_id.as_deref(), now, DEFAULT_LEASE_TTL_MS)?
             {
@@ -3351,7 +3351,7 @@ pub fn execute_write(
             now_ms: supplied_now,
         } => {
             let now = supplied_now.unwrap_or_else(now_ms);
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if let Some(rej) =
                 check_owner_lease_write(&tx, owner_id.as_deref(), now, DEFAULT_LEASE_TTL_MS)?
             {
@@ -3542,7 +3542,7 @@ pub fn execute_write(
             // Note: Legitimate in-flight settlements match their original `(bindingId, ownerEpoch, intentRevision, inputSnapshotId)`
             // identity even across Work host restarts or ownership transitions (`RC-11` / `RC-13`)!
             let now = supplied_now.unwrap_or_else(now_ms);
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let mut events = vec![];
             let data = settle_binding_tx(
                 &tx,
@@ -3584,7 +3584,7 @@ pub fn execute_write(
             now_ms: supplied_now,
         } => {
             let now = supplied_now.unwrap_or_else(now_ms);
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if let Some(rej) =
                 check_owner_lease_write(&tx, owner_id.as_deref(), now, DEFAULT_LEASE_TTL_MS)?
             {
@@ -3672,7 +3672,7 @@ pub fn execute_write(
         } => {
             let now = supplied_now.unwrap_or_else(now_ms);
             let ttl = lease_ttl_ms.unwrap_or(DEFAULT_LEASE_TTL_MS);
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let mut events = vec![];
             let mut dispatches = vec![];
             let data = tick_tx(
@@ -3699,7 +3699,7 @@ pub fn execute_write(
             now_ms: supplied_now,
         } => {
             let now = supplied_now.unwrap_or_else(now_ms);
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if let Some(rej) =
                 check_owner_lease_write(&tx, owner_id.as_deref(), now, DEFAULT_LEASE_TTL_MS)?
             {
@@ -3753,7 +3753,7 @@ fn transition_close_tx(
     now_ms_opt: Option<i64>,
 ) -> crate::Result<WriteSideEffects> {
     let now = now_ms_opt.unwrap_or_else(now_ms);
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if let Some(rej) = check_owner_lease_write(&tx, owner_id, now, DEFAULT_LEASE_TTL_MS)? {
         return Ok(rej);
     }
@@ -3808,7 +3808,7 @@ fn transition_close_tx(
     if let Some((exec_epoch, _)) = tracker.is_online() {
         let mut active_runs_stmt = tx.prepare(
             "SELECT execution_id, revision, owner_generation, task_id FROM core_execution_runs
-             WHERE json_extract_string(payload_json, '$.workId') = ?
+             WHERE (payload_json ->> '$.workId') = ?
                AND status IN ('queued', 'waiting_executor', 'dispatching', 'running', 'pause_requested')",
         )?;
         let active_runs: Vec<(String, i64, String, String)> = active_runs_stmt
@@ -3919,7 +3919,7 @@ pub fn claim_supervised_core_lease(db: &mut Connection) -> crate::Result<bool> {
     let core_gen = current_core_generation();
     ensure_tables(db, &core_gen)?;
     let now = now_ms();
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let core_owner = format!("core:{core_gen}");
     let prev: Option<(String, i64, i64, Option<i64>)> = tx
         .query_row(
@@ -3975,7 +3975,7 @@ mod tests {
 
     fn setup_db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(crate::database::CANONICAL_DUCKDB_SCHEMA_SQL).unwrap();
+        conn.execute_batch(crate::database::APP_SCHEMA_SQL).unwrap();
         ensure_tables(&conn, "test-gen").unwrap();
         conn
     }
@@ -4196,7 +4196,7 @@ mod tests {
                 task_id, kind, payload_json, status, revision, attempt, created_at_ms, updated_at_ms
              ) SELECT 'waiting-' || n, 'waiting-' || n, ?1, 'ui', 'c1', 1, 'task-waiting-' || n,
                 'work_execution', '{\"resourceKey\":\"held\"}', 'queued', 1, 0, n+1, n+1
-             FROM range(1, 1025) AS blocked(n)",
+             FROM (WITH RECURSIVE blocked(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM blocked WHERE n < 1024) SELECT n FROM blocked)",
             [&core_gen],
         ).unwrap();
         db.execute(

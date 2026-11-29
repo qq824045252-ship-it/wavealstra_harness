@@ -9,10 +9,10 @@
 //! - Opens MVCC read tx & runs initial query on `reserved_snapshot_reader` to fix `head_seq`.
 //! - Registers TTL `core_snapshot_retention_leases` BEFORE releasing `CommitShare(Exclusive)`.
 
-use crate::database::{DbError, DuckDbEngine};
+use crate::database::{DbError, SqliteEngine};
 use crate::outbox_publisher::OutboxPublisher;
 use crate::resource_gate::{LockMode, ResourceGate, ResourceKey, ResourceLease, ResourceRequirement};
-use duckdb::Connection;
+use rusqlite::Connection;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, MutexGuard};
 use std::time::Duration;
@@ -32,7 +32,7 @@ pub struct SnapshotOwnerToken<'a> {
 }
 
 impl SnapshotOwnerToken<'_> {
-    pub fn belongs_to(&self, engine: &DuckDbEngine) -> bool {
+    pub fn belongs_to(&self, engine: &SqliteEngine) -> bool {
         self.database_generation == engine.database_generation()
     }
 }
@@ -46,7 +46,7 @@ pub struct PinnedSnapshot<'a> {
     pub min_available_seq: i64,
     reader_guard: MutexGuard<'a, Connection>,
     _lifecycle_lease: ResourceLease,
-    engine: Arc<DuckDbEngine>,
+    engine: Arc<SqliteEngine>,
     ended: bool,
 }
 
@@ -67,7 +67,7 @@ impl<'a> PinnedSnapshot<'a> {
             .unwrap_or_else(|e| e.into_inner());
         pub_guard.execute(
             "DELETE FROM core_snapshot_retention_leases WHERE lease_id = ?",
-            duckdb::params![self.lease_id],
+            rusqlite::params![self.lease_id],
         )?;
         Ok(())
     }
@@ -88,7 +88,7 @@ impl StrongSnapshotCut {
     /// Captures a strong consistent snapshot at a single authoritative `head_seq`, draining all
     /// committed outbox groups first and protecting `seq > head_seq` via TTL retention lease.
     pub fn acquire<'a>(
-        engine: &'a Arc<DuckDbEngine>,
+        engine: &'a Arc<SqliteEngine>,
         gate: &ResourceGate,
         publisher: &OutboxPublisher,
         core_generation: &str,
@@ -182,7 +182,7 @@ impl StrongSnapshotCut {
         if let Err(e) = pub_guard.execute(
             "INSERT INTO core_snapshot_retention_leases (lease_id, core_generation, pinned_head_seq, expires_at_ms, created_at_ms)
              VALUES (?, ?, ?, ?, ?)",
-            duckdb::params![lease_id, core_generation, head_seq, expires_at, now],
+            rusqlite::params![lease_id, core_generation, head_seq, expires_at, now],
         ) {
             let _ = reader_guard.execute_batch("ROLLBACK");
             return Err(DbError::from(e));
@@ -208,7 +208,7 @@ impl StrongSnapshotCut {
 /// and NEVER removes events covered by an active snapshot lease (`expires_at_ms > now`) or needed
 /// for unpublished outbox recovery (`IN-04`).
 pub fn prune_retained_events(
-    engine: &DuckDbEngine,
+    engine: &SqliteEngine,
     gate: &ResourceGate,
     retention_limit: i64,
     now: i64,
@@ -237,7 +237,7 @@ pub fn prune_retained_events(
         // Expire stale leases first
         pub_conn.execute(
             "DELETE FROM core_snapshot_retention_leases WHERE expires_at_ms <= ?",
-            duckdb::params![now],
+            rusqlite::params![now],
         )?;
         let max_seq: i64 = pub_conn
             .query_row("SELECT COALESCE(MAX(seq), 0) FROM core_domain_events", [], |r| r.get(0))?;
@@ -246,7 +246,7 @@ pub fn prune_retained_events(
         let min_pinned: Option<i64> = pub_conn
             .query_row(
                 "SELECT MIN(pinned_head_seq) FROM core_snapshot_retention_leases WHERE expires_at_ms > ?",
-                duckdb::params![now],
+                rusqlite::params![now],
                 |r| r.get(0),
             )
             .ok()
@@ -259,11 +259,11 @@ pub fn prune_retained_events(
         }
         let deleted = pub_conn.execute(
             "DELETE FROM core_domain_events WHERE seq < ?",
-            duckdb::params![cut_before],
+            rusqlite::params![cut_before],
         )?;
         pub_conn.execute(
-            "UPDATE core_event_meta SET min_available_seq = GREATEST(min_available_seq, ?) WHERE id = 1",
-            duckdb::params![cut_before],
+            "UPDATE core_event_meta SET min_available_seq = max(min_available_seq, ?) WHERE id = 1",
+            rusqlite::params![cut_before],
         )?;
         Ok(deleted)
     })();
@@ -283,7 +283,7 @@ pub fn prune_retained_events(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::DuckDbPoolConfig;
+    use crate::database::SqlitePoolConfig;
     use crate::outbox_publisher::{OutboxEventDraft, OutboxGroupDraft, append_outbox_group_in_tx};
     use crate::request_control::Control;
     use crate::resource_gate::{DatabaseWriteExecutor, WriteExecError};
@@ -299,7 +299,7 @@ mod tests {
     #[test]
     fn occupied_snapshot_reader_cannot_queue_another_cut() {
         let dir = temp_dir("reader-busy");
-        let (engine, _) = DuckDbEngine::open_or_initialize(dir.join("app.duckdb"), DuckDbPoolConfig::default()).unwrap();
+        let (engine, _) = SqliteEngine::open_or_initialize(dir.join("app.duckdb"), SqlitePoolConfig::default()).unwrap();
         let gate = ResourceGate::new(8);
         let publisher = OutboxPublisher::new();
         let pinned = engine.reserved_snapshot_reader().lock().unwrap();
@@ -317,7 +317,7 @@ mod tests {
     fn strong_snapshot_cut_drains_outbox_pins_mvcc_head_and_protects_retention_lease() {
         let dir = temp_dir("lease");
         let (engine, _) =
-            DuckDbEngine::open_or_initialize(dir.join("app.duckdb"), DuckDbPoolConfig::default()).unwrap();
+            SqliteEngine::open_or_initialize(dir.join("app.duckdb"), SqlitePoolConfig::default()).unwrap();
         let control = Control::memory();
         let gate = ResourceGate::new(32);
         let exec = DatabaseWriteExecutor::new(Arc::clone(&engine), Arc::clone(&gate), Arc::clone(&control));

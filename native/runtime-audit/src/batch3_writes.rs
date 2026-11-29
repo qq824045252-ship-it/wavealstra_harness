@@ -3,7 +3,7 @@
 
 use crate::Result;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use duckdb::{Connection, OptionalExt, Transaction, named_params, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, named_params, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -901,7 +901,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
     } = request
     {
         let staged = crate::library_text::read_staged_chunks(&file)?;
-        let tx = db.transaction()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if fts_available {
             let joined: String = staged
                 .iter()
@@ -948,7 +948,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
         return Ok(json!({ "ok": true }));
     }
 
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let out = match request {
         Request::LibraryMergeChunkStage { .. } => unreachable!(),
         Request::ArtifactRelocateFolders { changes } => {
@@ -1154,7 +1154,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
             json!({ "ok": true })
         }
         Request::LibraryVisitItem { id, at } => {
-            tx.execute("UPDATE library_items SET last_visited_at=greatest(coalesce(last_visited_at,0),?1)
+            tx.execute("UPDATE library_items SET last_visited_at=max(coalesce(last_visited_at,0),?1)
                         WHERE id=?2 AND trashed_at IS NULL", params![at,id])?;
             active_library_item(&tx,&id)?
         }
@@ -1166,7 +1166,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
             if !crate::scoped_notes::library_owner_writable(&tx,project.as_deref(),workspace.as_deref())? {
                 return Err("已归档的资料只可读取".into());
             }
-            tx.execute("UPDATE library_items SET favorite=?1,updated_at=greatest(updated_at,?2) WHERE id=?3",
+            tx.execute("UPDATE library_items SET favorite=?1,updated_at=max(updated_at,?2) WHERE id=?3",
                 params![i64::from(favorite),at,id])?;
             active_library_item(&tx,&id)?
         }
@@ -1211,39 +1211,39 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
                    source_artifact_id = $sourceArtifactId, original_path = $originalPath,
                    content_hash = CASE WHEN $contentHash IS NOT DISTINCT FROM $previousHash THEN content_hash ELSE $contentHash END,
                    extract_status = $extractStatus,
-                   updated_at = CASE WHEN updated_at = $previousUpdatedAt THEN $updatedAt ELSE GREATEST(updated_at, $updatedAt) END,
+                   updated_at = CASE WHEN updated_at = $previousUpdatedAt THEN $updatedAt ELSE max(updated_at, $updatedAt) END,
                    last_visited_at = $lastVisitedAt,
                    trashed_at = CASE WHEN $trashedAt IS NOT DISTINCT FROM $previousTrash THEN trashed_at ELSE $trashedAt END,
                    note_metadata = CASE WHEN $noteMetadata = $previousMetadata THEN note_metadata ELSE $noteMetadata END
                  WHERE id = $id",
                 named_params! {
-                    "id": id,
-                    "collectionId": collection_id,
-                    "title": title,
-                    "filename": filename,
-                    "mimeType": mime_type,
-                    "sizeBytes": size_bytes,
-                    "owner": owner,
-                    "favorite": favorite,
-                    "url": url,
-                    "sourceType": source_type,
-                    "sourceTaskId": source_task_id,
-                    "sourceArtifactId": source_artifact_id,
-                    "originalPath": original_path,
-                    "contentHash": content_hash,
-                    "extractStatus": extract_status,
-                    "updatedAt": updated_at,
-                    "lastVisitedAt": last_visited_at,
-                    "trashedAt": trashed_at,
-                    "noteMetadata": note_metadata,
-                    "previousCollection": prev_collection,
-                    "previousTitle": prev_title,
-                    "previousFilename": prev_filename,
-                    "previousSize": prev_size,
-                    "previousHash": prev_hash,
-                    "previousTrash": prev_trash,
-                    "previousMetadata": prev_metadata,
-                    "previousUpdatedAt": prev_updated_at,
+                    "$id": id,
+                    "$collectionId": collection_id,
+                    "$title": title,
+                    "$filename": filename,
+                    "$mimeType": mime_type,
+                    "$sizeBytes": size_bytes,
+                    "$owner": owner,
+                    "$favorite": favorite,
+                    "$url": url,
+                    "$sourceType": source_type,
+                    "$sourceTaskId": source_task_id,
+                    "$sourceArtifactId": source_artifact_id,
+                    "$originalPath": original_path,
+                    "$contentHash": content_hash,
+                    "$extractStatus": extract_status,
+                    "$updatedAt": updated_at,
+                    "$lastVisitedAt": last_visited_at,
+                    "$trashedAt": trashed_at,
+                    "$noteMetadata": note_metadata,
+                    "$previousCollection": prev_collection,
+                    "$previousTitle": prev_title,
+                    "$previousFilename": prev_filename,
+                    "$previousSize": prev_size,
+                    "$previousHash": prev_hash,
+                    "$previousTrash": prev_trash,
+                    "$previousMetadata": prev_metadata,
+                    "$previousUpdatedAt": prev_updated_at,
                 },
             )?;
             json!({ "ok": true })
@@ -1409,17 +1409,17 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
                        chunk_hash=excluded.chunk_hash, dimension=excluded.dimension,
                        embedding=excluded.embedding, created_at=excluded.created_at"
                 );
-                let mut p: Vec<duckdb::types::Value> = vec![
-                    duckdb::types::Value::Text(u.model_id),
-                    duckdb::types::Value::Text(u.model_version),
-                    duckdb::types::Value::BigInt(u.dimension),
-                    duckdb::types::Value::Blob(bytes),
-                    duckdb::types::Value::BigInt(u.created_at),
-                    duckdb::types::Value::Text(u.chunk_id),
-                    duckdb::types::Value::Text(u.chunk_hash),
+                let mut p: Vec<rusqlite::types::Value> = vec![
+                    rusqlite::types::Value::Text(u.model_id),
+                    rusqlite::types::Value::Text(u.model_version),
+                    rusqlite::types::Value::Integer(u.dimension),
+                    rusqlite::types::Value::Blob(bytes),
+                    rusqlite::types::Value::Integer(u.created_at),
+                    rusqlite::types::Value::Text(u.chunk_id),
+                    rusqlite::types::Value::Text(u.chunk_hash),
                 ];
-                p.extend(u.eligible_space_ids.into_iter().map(duckdb::types::Value::Text));
-                let changes = tx.execute(&sql, duckdb::params_from_iter(p))?;
+                p.extend(u.eligible_space_ids.into_iter().map(rusqlite::types::Value::Text));
+                let changes = tx.execute(&sql, rusqlite::params_from_iter(p))?;
                 succeeded += i64::from(changes > 0);
             }
             json!({ "succeeded": succeeded })
@@ -1490,7 +1490,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
                         params![id,project],|r|r.get(0)).optional()?;
                     let Some(scope)=scope else {return Ok(json!({"ok":false,"error":"资料不存在或不属于当前项目，不能跨项目附加"}))};
                     tx.execute("INSERT INTO task_library_references(task_id,item_id,project_id,added_at,added_by)
-                       VALUES(?,?,?,epoch_ms(current_timestamp),coalesce(nullif(trim((SELECT name FROM soul WHERE id=1)),''),'我')) ON CONFLICT DO NOTHING",
+                       VALUES(?,?,?,CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER),coalesce(nullif(trim((SELECT name FROM soul WHERE id=1)),''),'我')) ON CONFLICT DO NOTHING",
                        params![task_id,id,scope])?;
                     tx.query_row("SELECT project_id,added_at,added_by FROM task_library_references WHERE task_id=? AND item_id=?",params![task_id,id],|r|
                       Ok(json!({"ok":true,"reference":{"taskId":task_id,"itemId":id,"projectId":r.get::<_,Option<String>>(0)?,
@@ -2056,7 +2056,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
                 tx.execute(
                     "UPDATE memory_evidence
                      SET excerpt = COALESCE(NULLIF(excerpt,''), (
-                       SELECT substr('用户：' || t.user_text || chr(10) || '助手：' || t.assistant_text, 1, 1200)
+                       SELECT substr('用户：' || t.user_text || char(10) || '助手：' || t.assistant_text, 1, 1200)
                        FROM memory_turns t WHERE t.id=memory_evidence.ref_id
                      ))
                      WHERE evidence_kind='conversation' AND ref_id IN (SELECT id FROM memory_turns)",
@@ -2078,7 +2078,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
                     tx.execute(
                         "UPDATE memory_evidence
                          SET excerpt = COALESCE(NULLIF(excerpt,''), (
-                           SELECT substr('用户：' || t.user_text || chr(10) || '助手：' || t.assistant_text, 1, 1200)
+                           SELECT substr('用户：' || t.user_text || char(10) || '助手：' || t.assistant_text, 1, 1200)
                            FROM memory_turns t WHERE t.id=memory_evidence.ref_id
                          )) WHERE evidence_kind='conversation' AND ref_id=?1",
                         [&id],
@@ -2209,7 +2209,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
                          VALUES (?1,?2,?3,?4,?5,?6,?7)
                          ON CONFLICT(memory_id,model_id,model_version) DO UPDATE SET
                            content_hash=excluded.content_hash, dimension=excluded.dimension, embedding=excluded.embedding, created_at=excluded.created_at
-                         WHERE content_hash<>excluded.content_hash OR dimension<>excluded.dimension OR octet_length(embedding)<>octet_length(excluded.embedding)",
+                         WHERE content_hash<>excluded.content_hash OR dimension<>excluded.dimension OR length(CAST(embedding AS BLOB))<>length(CAST(excluded.embedding AS BLOB))",
                         params![memory_id, model_id, model_version, content_hash, dimension, bytes, created_at],
                     )?;
                     if c > 0 { "indexed" } else { "current" }
@@ -2228,7 +2228,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
                     "SELECT message_id, context_json FROM bot_request_runs WHERE message_id=?1",
                 )?;
                 stmt.query_map([&assistant_id], |r| Ok((r.get(0)?, r.get(1)?)))?
-                    .collect::<duckdb::Result<_>>()?
+                    .collect::<rusqlite::Result<_>>()?
             };
             for (mid, raw) in run_rows {
                 let patched = crate::database::patch_json_fields(
@@ -2245,7 +2245,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
                     "SELECT id, metadata_json FROM memory_turns WHERE assistant_message_id=?1",
                 )?;
                 stmt.query_map([&assistant_id], |r| Ok((r.get(0)?, r.get(1)?)))?
-                    .collect::<duckdb::Result<_>>()?
+                    .collect::<rusqlite::Result<_>>()?
             };
             for (tid, raw) in turn_rows {
                 let patched = crate::database::patch_json_fields(
@@ -2300,7 +2300,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
         Request::MemoryTouchProjectScopes { project_ids, now } => {
             for pid in project_ids {
                 tx.execute(
-                    "UPDATE projects SET updated_at = GREATEST(updated_at + 1, ?1) WHERE id = ?2",
+                    "UPDATE projects SET updated_at = max(updated_at + 1, ?1) WHERE id = ?2",
                     params![now, pid],
                 )?;
             }
@@ -2360,10 +2360,10 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
         Request::MemoryOrganizationRecover { now, error } => {
             let matching: Vec<(String, String)> = {
                 let mut stmt = tx.prepare(
-                    "SELECT id, state_json FROM memory_organization_runs WHERE json_extract_string(state_json,'$.run.status')='scanning'",
+                    "SELECT id, state_json FROM memory_organization_runs WHERE (state_json ->> '$.run.status')='scanning'",
                 )?;
                 stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                    .collect::<duckdb::Result<_>>()?
+                    .collect::<rusqlite::Result<_>>()?
             };
             for (rid, raw) in matching {
                 let mut doc: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
@@ -2396,7 +2396,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
             let raw: Option<String> = tx
                 .query_row(
                     "SELECT state_json FROM memory_organization_runs
-                     WHERE id=?1 AND json_extract_string(state_json,'$.run.status') IN ('scanning','paused')",
+                     WHERE id=?1 AND (state_json ->> '$.run.status') IN ('scanning','paused')",
                     [&id],
                     |r| r.get(0),
                 )
@@ -3227,7 +3227,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
                                  WHEN memory_skill_effectiveness.source_memory_ids_json='[]' THEN excluded.source_memory_ids_json
                                  ELSE memory_skill_effectiveness.source_memory_ids_json
                                END,
-                               updated_at=GREATEST(memory_skill_effectiveness.updated_at, excluded.updated_at)",
+                               updated_at=max(memory_skill_effectiveness.updated_at, excluded.updated_at)",
                             params![
                                 exp.id,
                                 tid,
@@ -3256,7 +3256,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
                                  WHEN memory_skill_effectiveness.source_memory_ids_json='[]' THEN excluded.source_memory_ids_json
                                  ELSE memory_skill_effectiveness.source_memory_ids_json
                                END,
-                               updated_at=GREATEST(memory_skill_effectiveness.updated_at, excluded.updated_at)",
+                               updated_at=max(memory_skill_effectiveness.updated_at, excluded.updated_at)",
                             params![
                                 exp.id,
                                 tid,

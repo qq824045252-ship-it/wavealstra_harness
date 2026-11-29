@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -86,7 +86,7 @@ fn check(
 
     let active_count: i64 = db.query_row(
         "SELECT COUNT(*) FROM memory_records WHERE status='active' AND kind='procedure'
-         AND id IN (SELECT json_extract_string(value,'$') FROM json_each(?1))",
+         AND id IN (SELECT value FROM json_each(?1))",
         [&candidate.sources_json],
         |row| row.get(0),
     )?;
@@ -173,7 +173,7 @@ fn reusable_scope(
     )?;
     let scopes: Vec<(String, Option<String>)> = statement
         .query_map([memory_id], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<duckdb::Result<_>>()?;
+        .collect::<rusqlite::Result<_>>()?;
     let work_ids: Vec<&str> = scopes
         .iter()
         .filter_map(|(kind, id)| (kind == "work").then_some(id.as_deref()).flatten())
@@ -211,7 +211,7 @@ fn reusable_scope(
         .query_map(params![*work_id, task_id], |row| {
             Ok((row.get(0)?, row.get(1)?))
         })?
-        .collect::<duckdb::Result<_>>()?;
+        .collect::<rusqlite::Result<_>>()?;
     match bindings.as_slice() {
         [(bot_id, project_id)] if project_id.as_deref().unwrap_or("").is_empty() => {
             Ok(Some(("bot", Some(bot_id.clone()))))

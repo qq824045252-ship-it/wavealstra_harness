@@ -6,7 +6,7 @@ use icu_properties::{
     CodePointMapData,
     props::{GeneralCategory, GeneralCategoryGroup},
 };
-use duckdb::{Connection, params_from_iter, types::Value as Param};
+use rusqlite::{Connection, params_from_iter, types::Value as Param};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},

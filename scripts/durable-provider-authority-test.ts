@@ -25,7 +25,7 @@ assert.deepEqual(durableAuthorityRequestOptions("openai-responses", true), { max
 const executable = locateRuntimeAudit(process.cwd());
 assert(executable, "Provider admission requires the Core worker");
 const root = await mkdtemp(join(await realpath(tmpdir()), "durable-authority-"));
-const database = join(root, "app.duckdb");
+const database = join(root, "app.db");
 const previous = process.env.PI_CODING_AGENT_DIR;
 process.env.PI_CODING_AGENT_DIR = join(root, "agent");
 await mkdir(process.env.PI_CODING_AGENT_DIR);

@@ -1,9 +1,10 @@
+use crate::database::coerce_int_to_bool;
 use crate::{Result, sqlite_rows::records};
-use duckdb::{Connection, params};
+use rusqlite::{Connection, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-const SELECT_BOT: &str = "SELECT b.*, (r.bot_id IS NOT NULL) AS is_primary FROM bots b
+const SELECT_BOT: &str = "SELECT b.*, CAST(r.bot_id IS NOT NULL AS BOOLEAN) AS is_primary FROM bots b
     LEFT JOIN bot_identity_roles r ON r.bot_id=b.bot_id AND r.user_id=b.user_id AND r.role='primary'";
 
 #[derive(Deserialize)]
@@ -33,39 +34,54 @@ pub enum Query {
 }
 
 pub fn bot(db: &Connection, id: &str) -> Result<Value> {
-    Ok(
-        records(db, &format!("{SELECT_BOT} WHERE b.bot_id=?"), [id])?
-            .pop()
-            .unwrap_or(Value::Null),
-    )
+    let mut value = records(db, &format!("{SELECT_BOT} WHERE b.bot_id=?"), [id])?
+        .pop()
+        .unwrap_or(Value::Null);
+    coerce_int_to_bool(&mut value, "is_primary");
+    Ok(value)
+}
+
+/// `is_primary` is computed, so SQLite gives it no declared type; restore the JSON shape.
+fn restore_rows(mut value: Value) -> Value {
+    match value.as_array_mut() {
+        Some(items) => {
+            for item in items {
+                coerce_int_to_bool(item, "is_primary");
+            }
+        }
+        None => coerce_int_to_bool(&mut value, "is_primary"),
+    }
+    value
 }
 
 pub fn read(db: &Connection, query: Query) -> Result<Value> {
     match query {
         Query::Bot { bot_id } => bot(db, &bot_id),
-        Query::List { user_id } => Ok(json!(records(
+        Query::List { user_id } => Ok(restore_rows(json!(records(
             db,
             &format!(
                 "{SELECT_BOT}
             WHERE b.user_id=? ORDER BY b.created_at,b.bot_id"
             ),
             [user_id]
-        )?)),
+        )?))),
         Query::Channel {
             user_id,
             channel_type,
             channel_identifier,
-        } => Ok(records(
-            db,
-            &format!(
-                "{SELECT_BOT}
+        } => Ok(restore_rows(
+            records(
+                db,
+                &format!(
+                    "{SELECT_BOT}
             JOIN bot_channel_bindings c ON c.bot_id=b.bot_id
             WHERE b.user_id=?1 AND c.channel_type=?2 AND c.channel_identifier=?3"
-            ),
-            params![user_id, channel_type, channel_identifier],
-        )?
-        .pop()
-        .unwrap_or(Value::Null)),
+                ),
+                params![user_id, channel_type, channel_identifier],
+            )?
+            .pop()
+            .unwrap_or(Value::Null),
+        )),
         Query::ExportMessage {
             user_id,
             bot_id,

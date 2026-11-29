@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, named_params};
+use rusqlite::{Connection, OptionalExtension, named_params};
 use serde::{Deserialize, Deserializer, Serialize};
 
 fn field<'de, D, T>(deserializer: D) -> std::result::Result<Option<Option<T>>, D::Error>
@@ -87,7 +87,7 @@ pub fn write(db: &mut Connection, mutation: Mutation) -> Reply {
 }
 
 fn apply(db: &mut Connection, mutation: Mutation) -> Result<Reply> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let previous = tx
         .prepare(
             "SELECT project_id,welcome_mode,coalesce(session_file,'')!='',
@@ -191,18 +191,18 @@ fn apply(db: &mut Connection, mutation: Mutation) -> Result<Reply> {
             external_agent_pin_json=CASE WHEN $has_pin THEN $pin ELSE tasks.external_agent_pin_json END,
             done_acked_at=CASE WHEN $has_ack THEN CAST($ack AS BIGINT) ELSE tasks.done_acked_at END",
     )?.execute(named_params! {
-        "id": mutation.id, "title": mutation.title, "preserve_title": mutation.preserve_title,
-        "expected_title": mutation.expected_title, "preserve_workspace": mutation.preserve_workspace,
-        "space": if writes_space { space.as_deref() } else { None }, "writes_space": writes_space,
-        "project": mutation.project_id.as_ref().and_then(|id| id.as_deref()), "has_project": mutation.project_id.is_some(),
-        "status": mutation.status, "activity": activity, "session": mutation.session_file, "cwd": mutation.cwd,
-        "mode": mutation.welcome_mode, "model": mutation.model_id, "permission": mutation.permission_mode,
-        "expert": mutation.expert_id, "preset": mutation.mode_preset_id.as_ref().and_then(|id| id.as_deref()),
-        "has_preset": mutation.mode_preset_id.is_some(), "has_start": mutation.start_at.is_some(),
-        "start": mutation.start_at.flatten(), "has_due": mutation.due_at.is_some(), "due": mutation.due_at.flatten(),
-        "has_sort": mutation.space_sort_order.is_some(), "sort": mutation.space_sort_order.flatten(), "favorite": fav_int,
-        "has_pin": mutation.external_agent_pin_json.is_some(), "pin": mutation.external_agent_pin_json.flatten(),
-        "has_ack": mutation.done_acked_at.is_some(), "ack": mutation.done_acked_at.flatten(),
+        "$id": mutation.id, "$title": mutation.title, "$preserve_title": mutation.preserve_title,
+        "$expected_title": mutation.expected_title, "$preserve_workspace": mutation.preserve_workspace,
+        "$space": if writes_space { space.as_deref() } else { None }, "$writes_space": writes_space,
+        "$project": mutation.project_id.as_ref().and_then(|id| id.as_deref()), "$has_project": mutation.project_id.is_some(),
+        "$status": mutation.status, "$activity": activity, "$session": mutation.session_file, "$cwd": mutation.cwd,
+        "$mode": mutation.welcome_mode, "$model": mutation.model_id, "$permission": mutation.permission_mode,
+        "$expert": mutation.expert_id, "$preset": mutation.mode_preset_id.as_ref().and_then(|id| id.as_deref()),
+        "$has_preset": mutation.mode_preset_id.is_some(), "$has_start": mutation.start_at.is_some(),
+        "$start": mutation.start_at.flatten(), "$has_due": mutation.due_at.is_some(), "$due": mutation.due_at.flatten(),
+        "$has_sort": mutation.space_sort_order.is_some(), "$sort": mutation.space_sort_order.flatten(), "$favorite": fav_int,
+        "$has_pin": mutation.external_agent_pin_json.is_some(), "$pin": mutation.external_agent_pin_json.flatten(),
+        "$has_ack": mutation.done_acked_at.is_some(), "$ack": mutation.done_acked_at.flatten(),
     })?;
     if matches!(mutation.status.as_deref(), Some("completed" | "failed"))
         && previous.as_ref().and_then(|row| row.status.as_deref()) != mutation.status.as_deref()

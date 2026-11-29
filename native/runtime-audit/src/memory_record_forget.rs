@@ -1,6 +1,6 @@
 use super::Reply;
 use crate::{DOTS_TASK_ID, MAX_REPLY_BYTES, Result};
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -23,7 +23,7 @@ struct Target {
     guard_length: Option<i64>,
 }
 
-fn source(db: &Connection, id: &str) -> duckdb::Result<Option<String>> {
+fn source(db: &Connection, id: &str) -> rusqlite::Result<Option<String>> {
     let base: Option<(String, String, String)> = db
         .prepare("SELECT id,title,content FROM memory_records WHERE id=?1")?
         .query_row([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
@@ -41,13 +41,13 @@ fn source(db: &Connection, id: &str) -> duckdb::Result<Option<String>> {
                 "content": r.get::<_, String>(1)?,
             }))
         })?
-        .collect::<duckdb::Result<_>>()?;
+        .collect::<rusqlite::Result<_>>()?;
     let mut e_stmt = db.prepare(
         "SELECT excerpt FROM memory_evidence WHERE memory_id=?1 ORDER BY created_at,rowid",
     )?;
     let evidence: Vec<Value> = e_stmt
         .query_map([&id], |r| Ok(json!({ "excerpt": r.get::<_, Option<String>>(0)? })))?
-        .collect::<duckdb::Result<_>>()?;
+        .collect::<rusqlite::Result<_>>()?;
     let mut s_stmt = db.prepare(
         "SELECT scope_type,scope_id FROM memory_scopes WHERE memory_id=?1 ORDER BY scope_type,scope_id,binding",
     )?;
@@ -58,7 +58,7 @@ fn source(db: &Connection, id: &str) -> duckdb::Result<Option<String>> {
                 "scopeId": r.get::<_, Option<String>>(1)?,
             }))
         })?
-        .collect::<duckdb::Result<_>>()?;
+        .collect::<rusqlite::Result<_>>()?;
     Ok(Some(
         json!({
             "id": id,
@@ -90,7 +90,7 @@ pub(crate) fn snapshot(db: &Connection, id: &str) -> Result<Value> {
 }
 
 pub(crate) fn apply(db: &mut Connection, id: &str, withdrawal: Withdrawal) -> Result<Reply> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if !matches_snapshot(&tx, id, &withdrawal)? {
         return Ok(Reply::Stale);
     }
@@ -120,7 +120,7 @@ pub(super) fn matches_snapshot(
     db: &Connection,
     id: &str,
     withdrawal: &Withdrawal,
-) -> duckdb::Result<bool> {
+) -> rusqlite::Result<bool> {
     Ok(signature(source(db, id)?.as_deref()) == withdrawal.signature)
 }
 
@@ -129,7 +129,7 @@ pub(super) fn persist_targets(
     id: &str,
     withdrawal: &Withdrawal,
     scope: Option<(&str, Option<&str>)>,
-) -> duckdb::Result<()> {
+) -> rusqlite::Result<()> {
     let (scope_type, scope_id) = scope.map_or((None, None), |(kind, id)| (Some(kind), id));
     let mut put = db.prepare(
         "INSERT INTO memory_forget_targets(scope_type,scope_id,fingerprint,text_length,cutoff_at,
@@ -156,7 +156,7 @@ pub(super) fn persist_targets(
     Ok(())
 }
 
-pub(super) fn delete_dots_projections(db: &Connection, id: &str) -> duckdb::Result<()> {
+pub(super) fn delete_dots_projections(db: &Connection, id: &str) -> rusqlite::Result<()> {
     let scenario_ids: Vec<String> = {
         let mut stmt = db.prepare(
             "SELECT id, source_memory_ids_json FROM memory_scenarios WHERE scope_type='task' AND scope_id=?1",
@@ -204,7 +204,7 @@ pub(super) fn delete_dots_projections(db: &Connection, id: &str) -> duckdb::Resu
     Ok(())
 }
 
-fn invalidate_dependents(db: &Connection, id: &str, now: i64) -> duckdb::Result<()> {
+fn invalidate_dependents(db: &Connection, id: &str, now: i64) -> rusqlite::Result<()> {
     for table in ["memory_scenarios", "memory_core_profiles"] {
         db.prepare(&format!(
             "UPDATE {table} AS target SET status='stale',updated_at=?2 WHERE status='active'
@@ -215,13 +215,13 @@ fn invalidate_dependents(db: &Connection, id: &str, now: i64) -> duckdb::Result<
     }
     invalidate_skills(db, id, now)?;
     db.prepare(
-        "UPDATE projects SET updated_at=GREATEST(updated_at+1, ?2)
+        "UPDATE projects SET updated_at=max(updated_at+1, ?2)
          WHERE id IN (SELECT scope_id FROM memory_scopes WHERE memory_id=?1 AND scope_type='project')",
     )?.execute(params![id, now])?;
     Ok(())
 }
 
-pub(super) fn invalidate_skills(db: &Connection, id: &str, now: i64) -> duckdb::Result<()> {
+pub(super) fn invalidate_skills(db: &Connection, id: &str, now: i64) -> rusqlite::Result<()> {
     let is_procedure = db
         .prepare("SELECT 1 FROM memory_records WHERE id=?1 AND kind='procedure'")?
         .exists([id])?;
@@ -256,11 +256,11 @@ pub(super) fn invalidate_skills(db: &Connection, id: &str, now: i64) -> duckdb::
     Ok(())
 }
 
-pub(super) fn hard_delete(db: &duckdb::Transaction<'_>, id: &str) -> duckdb::Result<()> {
+pub(super) fn hard_delete(db: &rusqlite::Transaction<'_>, id: &str) -> rusqlite::Result<()> {
     let scopes: Vec<(String, Option<String>)> = {
         let mut stmt = db.prepare("SELECT scope_type, scope_id FROM memory_scopes WHERE memory_id=?1")?;
         stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<duckdb::Result<_>>()?
+            .collect::<rusqlite::Result<_>>()?
     };
     db.prepare("DELETE FROM memory_candidates WHERE resolved_memory_id=?1")?
         .execute([id])?;

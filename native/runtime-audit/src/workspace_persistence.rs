@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, named_params, params};
+use rusqlite::{Connection, OptionalExtension, named_params, params};
 use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Deserialize)]
@@ -58,7 +58,7 @@ pub fn write(db: &mut Connection, request: Mutation) -> Reply {
 }
 
 fn apply(db: &mut Connection, request: Mutation) -> Result<(Option<String>, f64)> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let saved = save(&tx, request)?;
     crate::request_control::commit(tx)?;
     Ok(saved)
@@ -95,17 +95,17 @@ fn save(db: &Connection, request: Mutation) -> Result<(Option<String>, f64)> {
            path = excluded.path,
            parent_id = excluded.parent_id,
            sort_order = excluded.sort_order,
-           updated_at = GREATEST(spaces.updated_at, excluded.updated_at)
+           updated_at = max(spaces.updated_at, excluded.updated_at)
          RETURNING parent_id, sort_order",
         named_params! {
-            "id": request.id,
-            "name": request.name,
-            "path": request.path,
-            "hasParent": has_parent,
-            "parent": parent_id,
-            "hasSortOrder": has_sort_order,
-            "sortOrder": sort_order,
-            "at": request.at,
+            "$id": request.id,
+            "$name": request.name,
+            "$path": request.path,
+            "$hasParent": has_parent,
+            "$parent": parent_id,
+            "$hasSortOrder": has_sort_order,
+            "$sortOrder": sort_order,
+            "$at": request.at,
         },
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?)

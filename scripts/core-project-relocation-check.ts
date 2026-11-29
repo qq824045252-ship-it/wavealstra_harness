@@ -10,7 +10,7 @@ import { emptyProjectPolicies } from "../src/shared/project-domain";
 
 const root = mkdtempSync(join(tmpdir(), "mybuddy-project-relocation-"));
 const exe = resolve(process.argv[2] ?? "out/native/linux-x64/mybuddy-runtime-audit");
-const path = join(root, "app.duckdb");
+const path = join(root, "app.db");
 await initializeCoreDatabase(exe, root, path, CURRENT_DATABASE_SCHEMA_VERSION);
 const db = await AppDatabase.open(path, { runtimeAuditExecutable: exe, runtimeAuditSupervised: true });
 const reader = db.runtimeAuditReader!;

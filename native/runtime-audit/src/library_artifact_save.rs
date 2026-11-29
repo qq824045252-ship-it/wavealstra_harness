@@ -2,7 +2,7 @@ use crate::{
     Result, library_backup, library_index, library_metadata::ITEMS, library_restore, library_text,
     library_text_save, scoped_notes, sqlite_rows::records,
 };
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -188,7 +188,7 @@ pub fn write(db: &mut Connection, s: Save, at: i64) -> Result<Value> {
         return Err("资料标识无效".into());
     }
     library_text::validate_chunk_sizes(s.chunk_size, s.overlap)?;
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let src = source(&tx, &s)?;
     let prior = existing(&tx, &s)?;
     let id = if let Some(row) = &prior {
@@ -274,7 +274,7 @@ pub fn write(db: &mut Connection, s: Save, at: i64) -> Result<Value> {
         if file_hash(File::open(&temp)?)? != new_hash {
             return Err("源产物已变化".into());
         }
-        let tx = db.transaction()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if src != source(&tx, &s)?
             || existing(&tx, &s)? != prior
             || file_hash(File::open(&src.path)?)? != new_hash

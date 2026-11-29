@@ -30,7 +30,7 @@ import { ListParams, SubagentParams } from "../src/main/capabilities/subagent/sh
 const executable = process.env.RUNTIME_AUDIT_BINARY ?? locateRuntimeAudit(process.cwd());
 assert(executable, "Durable child receipt verification requires the Core worker");
 const root = await mkdtemp(join(await realpath(tmpdir()), "mybuddy-durable-child-"));
-const database = join(root, "app.duckdb");
+const database = join(root, "app.db");
 const core = new RuntimeAuditReader(executable, database, { coreDataDirectory: root });
 const agentDir = join(root, "agent"), cwd = join(root, "workspace"), directory = join(root, "state");
 const previousDir = process.env.PI_CODING_AGENT_DIR;

@@ -163,7 +163,7 @@ mod workspace_preview;
 mod workspace_scan;
 mod workspace_shared_data;
 
-use duckdb::{Connection, types::Value as SqlValue};
+use rusqlite::{Connection, types::Value as SqlValue};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -173,7 +173,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
         mpsc,
     },
     thread,
@@ -209,7 +209,7 @@ impl SqlScope {
     fn parameters(self) -> impl Iterator<Item = SqlValue> {
         self.args.into_iter().map(|value| match value {
             ScopeParam::Text(text) => SqlValue::Text(text),
-            ScopeParam::Integer(integer) => SqlValue::BigInt(integer),
+            ScopeParam::Integer(integer) => SqlValue::Integer(integer),
         })
     }
 }
@@ -1471,7 +1471,7 @@ impl<J: Send + 'static> WorkerPool<J> {
     }
 }
 
-fn start_workspace_scans(engine: Arc<database::DuckDbEngine>) -> io::Result<WorkerPool<WorkspaceJob>> {
+fn start_workspace_scans(engine: Arc<database::SqliteEngine>) -> io::Result<WorkerPool<WorkspaceJob>> {
     let workers = configured_workspace_io_workers();
     WorkerPool::spawn(
         "workspace-scan",
@@ -1542,7 +1542,7 @@ fn start_workspace_scans(engine: Arc<database::DuckDbEngine>) -> io::Result<Work
 
 fn dispatch_workspace(
     worker: &mut Option<WorkerPool<WorkspaceJob>>,
-    engine: &Arc<database::DuckDbEngine>,
+    engine: &Arc<database::SqliteEngine>,
     id: RequestId,
     job: WorkspaceJob,
     _fallback: Data,
@@ -1561,7 +1561,7 @@ fn dispatch_workspace(
 }
 
 fn start_read_pool(
-    engine: Arc<database::DuckDbEngine>,
+    engine: Arc<database::SqliteEngine>,
     gate: Arc<resource_gate::ResourceGate>,
     outbox: Arc<outbox_publisher::OutboxPublisher>,
     staged: Arc<embedding_index::StagedVectors>,
@@ -1651,7 +1651,7 @@ enum InferenceJob {
 }
 
 fn start_inference(
-    engine: Arc<database::DuckDbEngine>,
+    engine: Arc<database::SqliteEngine>,
     staged: Arc<embedding_index::StagedVectors>,
 ) -> Result<(
     mpsc::SyncSender<(RequestId, InferenceJob)>,
@@ -1747,7 +1747,7 @@ type MaintenanceWorker = (
 );
 
 fn start_maintenance(
-    engine: Arc<database::DuckDbEngine>,
+    engine: Arc<database::SqliteEngine>,
     gate: Arc<resource_gate::ResourceGate>,
 ) -> io::Result<MaintenanceWorker> {
     let (send, jobs) = mpsc::sync_channel::<(RequestId, MaintenanceJob)>(8);
@@ -1780,7 +1780,7 @@ fn start_maintenance(
 
 fn dispatch_maintenance(
     worker: &mut Option<MaintenanceWorker>,
-    engine: &Arc<database::DuckDbEngine>,
+    engine: &Arc<database::SqliteEngine>,
     gate: &Arc<resource_gate::ResourceGate>,
     id: RequestId,
     job: MaintenanceJob,
@@ -1804,7 +1804,7 @@ fn dispatch_maintenance(
 }
 
 fn run_maintenance(
-    engine: &database::DuckDbEngine,
+    engine: &database::SqliteEngine,
     gate: &resource_gate::ResourceGate,
     req_id: Option<&str>,
     prepared_restore: &mut Option<(String, library_restore::Backup)>,
@@ -1929,7 +1929,7 @@ fn run_maintenance(
 
 fn read(
     db: &mut Connection,
-    engine: &Arc<database::DuckDbEngine>,
+    engine: &Arc<database::SqliteEngine>,
     gate: &Arc<resource_gate::ResourceGate>,
     outbox: &Arc<outbox_publisher::OutboxPublisher>,
     durable_sessions: &mut HashMap<String, durable::HistorySession>,
@@ -2497,7 +2497,7 @@ fn read(
         return gateway_execution_authority::write(db, command).map(Data::Json);
     }
     if let Request::ReadGatewayAssignment { origin } = request {
-        let tx = db.transaction()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let value = gateway_admission::assignment(&tx, origin)?;
         tx.commit()?;
         return Ok(Data::Json(value));
@@ -2916,7 +2916,7 @@ fn read(
         return diagnostics::write_batch(db, &writer_id, sequence, writes)
             .map(|()| Data::Json(true.into()));
     }
-    let snapshot = db.transaction()?;
+    let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let response = match request {
         Request::WorkHostLease { .. } => unreachable!(),
         Request::Snapshots { task_id, limit } => {
@@ -3246,7 +3246,7 @@ fn read_recovered_gadget_source(
 ) -> Data {
     let mut recover = || -> Result<()> {
         if gadget_source_save::has_pending(root, id)? {
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             gadget_source_save::recover_if_pending(&tx, root, id)?;
             tx.commit()?;
         }
@@ -4413,7 +4413,7 @@ fn resource_plan_for_request(request: &Request) -> Vec<resource_gate::ResourceRe
 }
 
 fn start_database_writer(
-    engine: Arc<database::DuckDbEngine>,
+    engine: Arc<database::SqliteEngine>,
     gate: Arc<resource_gate::ResourceGate>,
     outbox: Arc<outbox_publisher::OutboxPublisher>,
     staged: Arc<embedding_index::StagedVectors>,
@@ -4623,11 +4623,15 @@ fn run() -> Result<()> {
     }
     let db_path = PathBuf::from(argument);
     let worker_lease = core_lease::WorkerLease::from_environment(&db_path)?;
-    let pool_cfg = database::DuckDbPoolConfig {
+    let pool_cfg = database::SqlitePoolConfig {
         read_pool_size: configured_read_pool_workers(),
+        // The store moved from DuckDB to SQLite: a leftover file from the previous engine is a
+        // confirmed handover, so the worker rebuilds it instead of refusing to start. Corruption
+        // and permission failures still surface as errors and never delete data.
+        allow_reset_on_foreign_format: true,
         ..Default::default()
     };
-    let (engine, _open_report) = database::DuckDbEngine::open_or_initialize(&db_path, pool_cfg)?;
+    let (engine, _open_report) = database::SqliteEngine::open_or_initialize(&db_path, pool_cfg)?;
     {
         let mut init_writer = engine.checkout_writer(Duration::from_secs(10))?;
         db_schema::materialize_seeds_and_repairs(init_writer.conn_mut())?;
@@ -5395,7 +5399,7 @@ mod request_classification_tests {
         let path = std::env::temp_dir().join(format!(
             "mybuddy-scheduler-process-{}-{}", std::process::id(), request_control::now_ms(),
         ));
-        let (engine, _) = database::DuckDbEngine::open_or_initialize(
+        let (engine, _) = database::SqliteEngine::open_or_initialize(
             path.join("app.duckdb"), Default::default(),
         )?;
         let gate = resource_gate::ResourceGate::new(32);
@@ -5443,8 +5447,8 @@ mod request_classification_tests {
 
         let now = request_control::now_ms();
         let dir = std::env::temp_dir().join(format!("mybuddy-binding-admission-{}-{now}", std::process::id()));
-        let config = database::DuckDbPoolConfig { read_pool_size: 1, write_pool_size: 2, ..Default::default() };
-        let (engine, _) = database::DuckDbEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
+        let config = database::SqlitePoolConfig { read_pool_size: 1, write_pool_size: 2, ..Default::default() };
+        let (engine, _) = database::SqliteEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
         {
             let db = engine.checkout_writer(Duration::from_secs(1))?;
             db.conn().execute("INSERT INTO tasks(id,title,updated_at) VALUES ('held','Held',?1),('free','Free',?1)", [now])?;
@@ -5490,8 +5494,8 @@ mod request_classification_tests {
 
         let now = request_control::now_ms();
         let dir = std::env::temp_dir().join(format!("mybuddy-goal-admission-{}-{now}", std::process::id()));
-        let config = database::DuckDbPoolConfig { read_pool_size: 1, write_pool_size: 2, ..Default::default() };
-        let (engine, _) = database::DuckDbEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
+        let config = database::SqlitePoolConfig { read_pool_size: 1, write_pool_size: 2, ..Default::default() };
+        let (engine, _) = database::SqliteEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
         {
             let mut db = engine.checkout_writer(Duration::from_secs(1))?;
             db.conn().execute("INSERT INTO tasks(id,title,updated_at) VALUES ('held','Held',?1),('free','Free',?1)", [now])?;
@@ -5543,7 +5547,7 @@ mod request_classification_tests {
         let (expert, usage): (String, i64) = {
             let db = engine.checkout_reader(Duration::from_secs(1))?;
             db.conn().query_row(
-                "SELECT json_extract_string(s.expert_snapshot_json, '$.expertId'), g.usage_cursor
+                "SELECT (s.expert_snapshot_json ->> '$.expertId'), g.usage_cursor
                  FROM conversation_goal_continuations g JOIN work_intent_snapshots s USING (work_id)
                  WHERE g.task_id='free'",
                 [], |row| Ok((row.get(0)?, row.get(1)?)),
@@ -5563,8 +5567,8 @@ mod request_classification_tests {
 
         let now = request_control::now_ms();
         let dir = std::env::temp_dir().join(format!("mybuddy-gateway-channel-admission-{}-{now}", std::process::id()));
-        let config = database::DuckDbPoolConfig { read_pool_size: 1, write_pool_size: 2, ..Default::default() };
-        let (engine, _) = database::DuckDbEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
+        let config = database::SqlitePoolConfig { read_pool_size: 1, write_pool_size: 2, ..Default::default() };
+        let (engine, _) = database::SqliteEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
         let gate = resource_gate::ResourceGate::new(32);
         let hold = gate.acquire(
             vec![ResourceRequirement::exclusive(ResourceKey::Entity("gateway_channel".into(), "held".into()))],
@@ -5607,8 +5611,8 @@ mod request_classification_tests {
         use resource_gate::{ResourceKey, ResourceRequirement};
 
         let dir = std::env::temp_dir().join(format!("mybuddy-gateway-delivery-{}-{}", std::process::id(), request_control::now_ms()));
-        let config = database::DuckDbPoolConfig { read_pool_size: 1, write_pool_size: 2, ..Default::default() };
-        let (engine, _) = database::DuckDbEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
+        let config = database::SqlitePoolConfig { read_pool_size: 1, write_pool_size: 2, ..Default::default() };
+        let (engine, _) = database::SqliteEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
         {
             let db = engine.checkout_writer(Duration::from_secs(1))?;
             for id in ["held", "free"] {
@@ -5633,8 +5637,8 @@ mod request_classification_tests {
         }
         let states = || -> Result<(i64, i64)> {
             let reader = engine.checkout_reader(Duration::from_secs(1))?;
-            Ok(reader.conn().query_row("SELECT sum(retry_count) FILTER (WHERE delivery_id='held')::BIGINT,
-                     sum(retry_count) FILTER (WHERE delivery_id='free')::BIGINT FROM gateway_inbox",
+            Ok(reader.conn().query_row("SELECT sum(retry_count) FILTER (WHERE delivery_id='held'),
+                     sum(retry_count) FILTER (WHERE delivery_id='free') FROM gateway_inbox",
                 [], |r| Ok((r.get(0)?,r.get(1)?)))?)
         };
         let deadline = std::time::Instant::now() + Duration::from_secs(4);
@@ -5659,8 +5663,8 @@ mod request_classification_tests {
 
         let now = request_control::now_ms();
         let dir = std::env::temp_dir().join(format!("mybuddy-interaction-admission-{}-{now}", std::process::id()));
-        let config = database::DuckDbPoolConfig { read_pool_size: 1, write_pool_size: 2, ..Default::default() };
-        let (engine, _) = database::DuckDbEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
+        let config = database::SqlitePoolConfig { read_pool_size: 1, write_pool_size: 2, ..Default::default() };
+        let (engine, _) = database::SqliteEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
         {
             let db = engine.checkout_writer(Duration::from_secs(1))?;
             db.conn().execute("INSERT INTO tasks(id,title,updated_at) VALUES ('held','Held',?1),('free','Free',?1)", [now])?;
@@ -5705,8 +5709,8 @@ mod request_classification_tests {
 
         let now = request_control::now_ms();
         let dir = std::env::temp_dir().join(format!("mybuddy-bot-admission-{}-{now}", std::process::id()));
-        let config = database::DuckDbPoolConfig { read_pool_size: 1, write_pool_size: 2, ..Default::default() };
-        let (engine, _) = database::DuckDbEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
+        let config = database::SqlitePoolConfig { read_pool_size: 1, write_pool_size: 2, ..Default::default() };
+        let (engine, _) = database::SqliteEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
         let gate = resource_gate::ResourceGate::new(32);
         let hold = gate.acquire(vec![ResourceRequirement::exclusive(ResourceKey::Entity("bot_primary_user".into(), "held".into()))],
             Duration::from_secs(1), || false).expect("hold the first user's primary role");
@@ -5751,8 +5755,8 @@ mod request_classification_tests {
 
         let now = request_control::now_ms();
         let dir = std::env::temp_dir().join(format!("mybuddy-snapshot-admission-{}-{now}", std::process::id()));
-        let config = database::DuckDbPoolConfig { write_pool_size: 2, read_pool_size: 1, ..Default::default() };
-        let (engine, _) = database::DuckDbEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
+        let config = database::SqlitePoolConfig { write_pool_size: 2, read_pool_size: 1, ..Default::default() };
+        let (engine, _) = database::SqliteEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
         {
             let db = engine.checkout_writer(Duration::from_secs(1))?;
             db.conn().execute("INSERT INTO tasks(id,title,updated_at) VALUES ('held','Held',?1),('free','Free',?1)", [now])?;
@@ -5799,8 +5803,8 @@ mod request_classification_tests {
 
         let now = request_control::now_ms();
         let dir = std::env::temp_dir().join(format!("mybuddy-artifact-admission-{}-{now}", std::process::id()));
-        let config = database::DuckDbPoolConfig { write_pool_size: 2, read_pool_size: 1, ..Default::default() };
-        let (engine, _) = database::DuckDbEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
+        let config = database::SqlitePoolConfig { write_pool_size: 2, read_pool_size: 1, ..Default::default() };
+        let (engine, _) = database::SqliteEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
         {
             let db = engine.checkout_writer(Duration::from_secs(1))?;
             db.conn().execute("INSERT INTO tasks(id,title,updated_at) VALUES ('held','Held',?1),('free','Free',?1)", [now])?;
@@ -5852,8 +5856,8 @@ mod request_classification_tests {
         let now = request_control::now_ms();
         let dir = std::env::temp_dir().join(format!("mybuddy-workbench-admission-{}-{now}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
-        let config = database::DuckDbPoolConfig { write_pool_size: 2, read_pool_size: 1, ..Default::default() };
-        let (engine, _) = database::DuckDbEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
+        let config = database::SqlitePoolConfig { write_pool_size: 2, read_pool_size: 1, ..Default::default() };
+        let (engine, _) = database::SqliteEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
         {
             let db = engine.checkout_writer(Duration::from_secs(1))?;
             db.conn().execute("INSERT INTO gadgets(id,name,scope_type,type,manifest_path,source_path,created_at,updated_at)
@@ -5904,8 +5908,8 @@ mod request_classification_tests {
         let now = request_control::now_ms();
         let dir = std::env::temp_dir().join(format!("mybuddy-board-admission-{}-{now}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
-        let config = database::DuckDbPoolConfig { write_pool_size: 2, read_pool_size: 1, ..Default::default() };
-        let (engine, _) = database::DuckDbEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
+        let config = database::SqlitePoolConfig { write_pool_size: 2, read_pool_size: 1, ..Default::default() };
+        let (engine, _) = database::SqliteEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
         {
             let database = engine.checkout_writer(Duration::from_secs(1))?;
             database.conn().execute(
@@ -5960,12 +5964,12 @@ mod request_classification_tests {
             request_control::now_ms(),
         ));
         std::fs::create_dir_all(&dir)?;
-        let config = database::DuckDbPoolConfig {
+        let config = database::SqlitePoolConfig {
             write_pool_size: 2,
             read_pool_size: 1,
             ..Default::default()
         };
-        let (engine, _) = database::DuckDbEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
+        let (engine, _) = database::SqliteEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
         let gate = resource_gate::ResourceGate::new(32);
         let hold = gate.acquire(
             vec![ResourceRequirement::exclusive(ResourceKey::PiStore("busy".into()))],

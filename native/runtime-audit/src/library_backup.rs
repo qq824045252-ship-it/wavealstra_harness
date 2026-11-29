@@ -3,7 +3,7 @@ use crate::{
 };
 use base64::{engine::general_purpose::STANDARD, write::EncoderWriter};
 use flate2::{Compression, write::GzEncoder};
-use duckdb::Connection;
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -54,13 +54,13 @@ pub(crate) fn spaces(db: &Connection, owner: &Owner) -> Result<Vec<String>> {
     let mut query = db.prepare(&format!(
         "SELECT id FROM library_spaces WHERE {condition} ORDER BY CASE kind WHEN 'personal' THEN 0 ELSE 1 END,created_at,rowid",
     ))?;
-    let map = |row: &duckdb::Row<'_>| row.get::<_, String>(0);
+    let map = |row: &rusqlite::Row<'_>| row.get::<_, String>(0);
     Ok(if let Some(id) = owner_id {
         query
             .query_map([id.trim_matches(javascript_whitespace)], map)?
-            .collect::<duckdb::Result<_>>()?
+            .collect::<rusqlite::Result<_>>()?
     } else {
-        query.query_map([], map)?.collect::<duckdb::Result<_>>()?
+        query.query_map([], map)?.collect::<rusqlite::Result<_>>()?
     })
 }
 
@@ -239,7 +239,7 @@ fn write_history(
 ) -> Result<()> {
     let versions = records(db,
         "SELECT id,version,content_hash AS contentHash,created_by AS createdBy,created_at AS createdAt,
-                path,snapshot IS NOT NULL AS has_snapshot
+                path,CAST(snapshot IS NOT NULL AS BOOLEAN) AS has_snapshot
          FROM library_versions WHERE item_id=?1 ORDER BY version DESC",
         [item_id],
     )?;

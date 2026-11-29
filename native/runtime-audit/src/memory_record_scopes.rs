@@ -1,6 +1,6 @@
 use super::{DOTS_TASK_ID, Reply, Scope, assert_scope, forget};
 use crate::{Result, memory_records_data};
-use duckdb::{Connection, params};
+use rusqlite::{Connection, params};
 
 pub(super) fn promote(
     db: &mut Connection,
@@ -9,7 +9,7 @@ pub(super) fn promote(
     user_id: &str,
     now: i64,
 ) -> Result<Reply> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if !tx
         .prepare("SELECT 1 FROM memory_records WHERE id=?1")?
         .exists([id])?
@@ -44,7 +44,7 @@ pub(super) fn detach(
     scope_id: Option<&str>,
     withdrawal: forget::Withdrawal,
 ) -> Result<Reply> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if scope_type == "project"
         && tx
             .prepare("SELECT 1 FROM projects WHERE id=?1 AND archived=1")?
@@ -88,7 +88,7 @@ fn invalidate_scope(
     scope_type: &str,
     scope_id: Option<&str>,
     now: i64,
-) -> duckdb::Result<()> {
+) -> rusqlite::Result<()> {
     if matches!(scope_type, "global" | "workspace" | "project") {
         for table in ["memory_scenarios", "memory_core_profiles"] {
             db.prepare(&format!(
@@ -99,7 +99,7 @@ fn invalidate_scope(
         }
     }
     if scope_type == "project" {
-        db.prepare("UPDATE projects SET updated_at=GREATEST(updated_at+1, ?2) WHERE id=?1")?
+        db.prepare("UPDATE projects SET updated_at=max(updated_at+1, ?2) WHERE id=?1")?
             .execute(params![scope_id, now])?;
     }
     Ok(())

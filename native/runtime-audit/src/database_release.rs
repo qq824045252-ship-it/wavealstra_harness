@@ -1,4 +1,14 @@
+//! Release-owned guards for the single-file SQLite database and the one-time cleanup of stores
+//! written by older builds (`DB-05`, `DB-06`).
+//!
+//! The current MyBuddy database is `app.db` (SQLite, rusqlite). A release reset must prove that
+//! file is a real, initialized MyBuddy database before any legacy file is removed, so a wrong
+//! data directory or a half-written file can never be wiped. Cleanup deletes only files whose
+//! format is positively identified: per-store SQLite files from the pre-cutover layout and the
+//! DuckDB files of the engine this build replaced.
+
 use crate::Result;
+use rusqlite::{Connection, OpenFlags};
 use same_file::Handle;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -11,6 +21,15 @@ use std::{
 const STAMP: &str = "database-release.json";
 const STAGED_STAMP: &str = ".database-release.json.pending";
 const SQLITE_SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
+const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
+/// Files of the DuckDB engine this build replaced. They are never opened again.
+const LEGACY_DUCKDB_FILES: [&str; 3] = ["app.duckdb", "app.duckdb.wal", "app.duckdb.tmp"];
+/// Single-file stores of the pre-cutover layout at the data-directory root.
+const LEGACY_SQLITE_BASES: [&str; 3] = [
+    "native-hooks.sqlite",
+    "native-improvement.sqlite",
+    ".mybuddy-writer-lock.sqlite",
+];
 const GATEWAY_CHANNELS: [&str; 9] = [
     "qq-default",
     "weixin-default",
@@ -28,6 +47,8 @@ const GATEWAY_CHANNELS: [&str; 9] = [
 pub(super) struct Stamp {
     pub release_version: String,
     pub database_generation: String,
+    /// Name kept from the DuckDB era: it records that the legacy-store cleanup already ran for
+    /// this data directory, so a later start never deletes the same files twice.
     #[serde(default)]
     pub sqlite_cutover_recorded: bool,
 }
@@ -42,10 +63,10 @@ impl DatabaseRelease {
     pub fn verify(data_dir: &Path, db_path: &Path, release_version: &str) -> Result<Self> {
         if !valid_version(release_version)
             || data_dir.file_name() != Some(OsStr::new(".mybuddy"))
-            || db_path.file_name() != Some(OsStr::new("app.duckdb"))
+            || db_path.file_name() != Some(OsStr::new("app.db"))
         {
             return Err(
-                "Release reset requires a MyBuddy data directory, app.duckdb and a release version"
+                "Release reset requires a MyBuddy data directory, app.db and a release version"
                     .into(),
             );
         }
@@ -60,14 +81,11 @@ impl DatabaseRelease {
             "core.lock",
             "core-worker.lock",
             "core.lease",
-            "app.duckdb",
-            "app.duckdb.wal",
+            "app.db",
+            "app.db-wal",
+            "app.db-shm",
         ] {
             regular_metadata(&root.join(name))?;
-        }
-        let spill = root.join("app.duckdb.tmp");
-        if let Some(meta) = metadata(&spill)? {
-            reject_link(&spill, &meta)?;
         }
         Ok(Self {
             identity: Handle::from_path(&root)?,
@@ -93,82 +111,69 @@ impl DatabaseRelease {
     }
 
     pub fn matches(&self, stamp: Option<&Stamp>) -> bool {
-        stamp.is_some_and(|stamp| stamp.release_version == self.version && stamp.sqlite_cutover_recorded)
+        stamp.is_some_and(|stamp| self.version == stamp.release_version && stamp.sqlite_cutover_recorded)
     }
 
+    /// Proves `app.db` is an initialized MyBuddy database. A missing, empty, read-only, foreign or
+    /// half-written file must fail instead of being replaced.
     pub fn verify_current_database(&self, required: bool) -> Result<()> {
         self.verify_root()?;
-        let path = self.root.join("app.duckdb");
-        let usable = regular_metadata(&path)?.is_some_and(|meta| meta.len() != 0);
-        if !usable {
+        let path = self.root.join("app.db");
+        let Some(meta) = regular_metadata(&path)? else {
             return if required {
-                Err("Previously initialized MyBuddy DuckDB is missing or empty; refusing to replace it".into())
+                Err("Previously initialized MyBuddy database is missing".into())
+            } else {
+                Ok(())
+            };
+        };
+        if meta.len() == 0 {
+            return if required {
+                Err("Previously initialized MyBuddy database is empty; refusing to replace it".into())
             } else {
                 Ok(())
             };
         }
-        let mut header = [0; 12];
-        File::open(path)?.read_exact(&mut header)?;
-        if &header[8..12] != b"DUCK" {
-            return Err("Current-release database does not use DuckDB".into());
+        let mut header = [0; 16];
+        File::open(&path)?.read_exact(&mut header)?;
+        if &header != SQLITE_HEADER {
+            return Err(format!(
+                "MyBuddy database is not a SQLite file: {}",
+                path.display()
+            )
+            .into());
+        }
+        let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let initialized: Option<i64> = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'database_meta'",
+                [],
+                |row| row.get(0),
+            )
+            .ok();
+        if initialized.unwrap_or(0) == 0 {
+            return Err("Previously initialized MyBuddy database has no metadata row".into());
+        }
+        let initialized: bool = conn.query_row(
+            "SELECT initialized FROM database_meta WHERE id = 1",
+            [],
+            |row| row.get::<_, i64>(0).map(|value| value != 0),
+        )?;
+        if !initialized {
+            return Err("Previously initialized MyBuddy database is not initialized".into());
         }
         Ok(())
     }
 
-    /// Only open a positively identified DuckDB. A pre-cutover SQLite file can
-    /// occupy the same path and is validated separately before cleanup.
-    pub fn has_cutover_receipt(&self) -> Result<bool> {
-        use duckdb::{AccessMode, Config, Connection};
-        let path = self.root.join("app.duckdb");
-        if !regular_metadata(&path)?.is_some_and(|m| m.len() >= 12) {
-            return Ok(false);
-        }
-        let mut header = [0; 12];
-        File::open(&path)?.read_exact(&mut header)?;
-        if &header[8..] != b"DUCK" {
-            return Ok(false);
-        }
-        let conn = Connection::open_with_flags(path, Config::default().access_mode(AccessMode::ReadOnly)?)?;
-        if !crate::database::table_exists(&conn, "packaged_sqlite_cutover")? {
-            return Ok(false);
-        }
-        Ok(conn.query_row("SELECT EXISTS (SELECT 1 FROM packaged_sqlite_cutover c JOIN database_meta d ON d.database_generation=c.database_generation WHERE d.id=1)", [], |r| r.get(0))?)
-    }
-
-    pub fn remove_legacy_sqlite_databases(&self) -> Result<Vec<String>> {
+    pub fn remove_legacy_databases(&self) -> Result<Vec<String>> {
         self.verify_root()?;
         writable_file(&self.root.join(STAMP))?;
         writable_file(&self.root.join(STAGED_STAMP))?;
         let mut files = Vec::new();
-        for base in [
-            "app.db",
-            "native-hooks.sqlite",
-            "native-improvement.sqlite",
-            ".mybuddy-writer-lock.sqlite",
-        ] {
+        for base in LEGACY_SQLITE_BASES {
             collect_database(&self.root, base, &mut files)?;
         }
-        // A pre-cutover installation can use the canonical filename for SQLite.
-        // Prove that format before collecting it or any SQLite-style companions.
-        // DuckDB's .wal and .tmp are never cleanup targets.
-        let canonical = self.root.join("app.duckdb");
-        let size = regular_metadata(&canonical)?.map_or(0, |meta| meta.len());
-        let mut magic = [0; 16];
-        if size >= magic.len() as u64 {
-            File::open(&canonical)?.read_exact(&mut magic)?;
-        }
-        let legacy_canonical = &magic == b"SQLite format 3\0";
-        if size == 0 || legacy_canonical {
-            if metadata(&self.root.join("app.duckdb.wal"))?.is_some()
-                || metadata(&self.root.join("app.duckdb.tmp"))?.is_some()
-            {
-                return Err("Cannot create DuckDB while its recovery files remain without a valid database".into());
-            }
-        }
-        if legacy_canonical {
-            collect_database(&self.root, "app.duckdb", &mut files)?;
-        } else {
-            self.verify_current_database(false)?;
+        for name in LEGACY_DUCKDB_FILES {
+            collect_duckdb_file(&self.root.join(name), &mut files)?;
         }
         for dir in [self.root.join("durable"), self.root.join("durable-bots")] {
             collect_stores(&dir, &mut files)?;
@@ -351,6 +356,7 @@ fn collect_file(path: PathBuf, files: &mut Vec<(Handle, PathBuf)>) -> Result<()>
     Ok(())
 }
 
+/// Collects one legacy SQLite store, proving the file really is a SQLite database first.
 fn collect_database(
     directory: &Path,
     base: &str,
@@ -371,7 +377,7 @@ fn collect_database(
             } else {
                 u64::from(stored_page_size)
             };
-            let sqlite = header.starts_with(b"SQLite format 3\0")
+            let sqlite = header.starts_with(SQLITE_HEADER)
                 && (512..=65536).contains(&page_size)
                 && page_size.is_power_of_two()
                 && len >= page_size
@@ -385,6 +391,28 @@ fn collect_database(
         }
         files.push((Handle::from_file(file)?, path));
     }
+    Ok(())
+}
+
+/// Collects a DuckDB file or one of its sidecars; only a positively identified DuckDB survives
+/// this check, so a stray SQLite file at the same name is never deleted.
+fn collect_duckdb_file(path: &Path, files: &mut Vec<(Handle, PathBuf)>) -> Result<()> {
+    let Some(mut file) = writable_file(path)? else {
+        return Ok(());
+    };
+    let len = file.metadata()?.len();
+    if len != 0 {
+        let mut header = [0; 12];
+        // DuckDB writes its magic at offset 8 ("DUCK", with 4 bytes of version twins at [4..8]).
+        if len < header.len() as u64 {
+            return Err(format!("Unrecognized database reset file: {}", path.display()).into());
+        }
+        file.read_exact(&mut header)?;
+        if &header[8..12] != b"DUCK" && &header[4..8] != b"DUCK" {
+            return Err(format!("Unrecognized database reset file: {}", path.display()).into());
+        }
+    }
+    files.push((Handle::from_file(file)?, path.to_path_buf()));
     Ok(())
 }
 

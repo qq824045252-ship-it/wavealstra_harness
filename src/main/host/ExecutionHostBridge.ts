@@ -383,8 +383,10 @@ export class ExecutionHostBridge {
       settle: async result => {
         const control = active.control;
         try {
+          // Settlement must not wait for a progress RPC the far side is still holding:
+          // Core already rejects a stale boundary with STREAM_SEQUENCE_GAP and the retry
+          // below confirms the outstanding sends exactly then.
           await progressStream.seal();
-          await progressStream.confirmPending();
         } catch (error) {
           result = { status: "unknown", errorMessage: error instanceof Error ? error.message : String(error) };
         }

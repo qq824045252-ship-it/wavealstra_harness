@@ -2,7 +2,7 @@ use crate::{
     Result, library_delete,
     project_memory_forget::{self, Withdrawal},
 };
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -13,7 +13,7 @@ pub fn delete(
     root: &Path,
     withdrawal: Withdrawal,
 ) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let prior: Option<String> = tx
         .query_row(
             "SELECT result_json FROM project_delete_receipts WHERE operation_id=?1",
@@ -34,7 +34,7 @@ pub fn delete(
     let job_ids = tx
         .prepare("SELECT id FROM cron_jobs WHERE project_id=?1 ORDER BY id")?
         .query_map([id], |row| row.get::<_, String>(0))?
-        .collect::<duckdb::Result<Vec<_>>>()?;
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     for job in &job_ids {
         crate::cron_plan::remove_plan(&tx, job)?;
     }

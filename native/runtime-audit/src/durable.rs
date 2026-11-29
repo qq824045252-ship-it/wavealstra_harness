@@ -1,6 +1,6 @@
 use crate::Result;
-use crate::database::{DuckDbEngine, ensure_readonly_sql_safe, value_ref_to_json};
-use duckdb::{Connection, OptionalExt, params, params_from_iter, types::Value as SqlValue};
+use crate::database::{SqliteEngine, cell_to_json, ensure_readonly_sql_safe};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value as SqlValue};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
@@ -47,7 +47,7 @@ pub fn store_id_for_path(path: &Path) -> String {
 }
 
 pub fn read(
-    engine: &DuckDbEngine,
+    engine: &SqliteEngine,
     sessions: &mut HashMap<String, HistorySession>,
     session: String,
     action: Action,
@@ -83,7 +83,7 @@ pub fn read(
         .get(&session)
         .ok_or("Durable snapshot is closed")?;
     let mut conn = engine.checkout_reader(Duration::from_secs(5))?;
-    let snapshot = conn.conn_mut().transaction()?;
+    let snapshot = conn.conn_mut().transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let current = crate::pi_storage::live_incarnation_key(&snapshot, &handle.store_id)?;
     if current.as_deref() != Some(handle.incarnation.as_str()) {
         sessions.remove(&session);
@@ -114,10 +114,10 @@ fn parameter(value: Value) -> Result<SqlValue> {
         Value::Null => SqlValue::Null,
         Value::String(text) => SqlValue::Text(text),
         Value::Number(number) => match number.as_i64() {
-            Some(integer) => SqlValue::BigInt(integer),
-            None => SqlValue::Double(number.as_f64().ok_or("invalid DuckDB parameter")?),
+            Some(integer) => SqlValue::Integer(integer),
+            None => SqlValue::Real(number.as_f64().ok_or("invalid DuckDB parameter")?),
         },
-        Value::Bool(b) => SqlValue::Boolean(b),
+        Value::Bool(b) => SqlValue::Integer(if b { 1 } else { 0 }),
         _ => return Err("unsupported DuckDB parameter".into()),
     })
 }
@@ -136,17 +136,17 @@ fn select(
         .into_iter()
         .map(parameter)
         .collect::<Result<Vec<_>>>()?;
-    let refs: Vec<&dyn duckdb::ToSql> = boxed.iter().map(|v| v as &dyn duckdb::ToSql).collect();
+    let refs: Vec<&dyn rusqlite::ToSql> = boxed.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
     let mut rows = statement.query(params_from_iter(refs))?;
     let names: Vec<String> = rows
         .as_ref()
-        .map(|s| s.column_names())
+        .map(|s| s.column_names().into_iter().map(str::to_owned).collect::<Vec<_>>())
         .unwrap_or_default();
     let mut records = Vec::new();
     while let Some(row) = rows.next()? {
         let mut record = Map::new();
         for (index, name) in names.iter().enumerate() {
-            let value = value_ref_to_json(row.get_ref(index)?)?;
+            let value = cell_to_json(row, index)?;
             record.insert(name.clone(), value);
         }
         if first {

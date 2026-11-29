@@ -28,7 +28,7 @@ const agentDir = join(root, ".mybuddy");
 process.env.HOME = process.env.USERPROFILE = root;
 process.env.PI_CODING_AGENT_DIR = agentDir;
 mkdirSync(join(agentDir, "plugins", "mcp"), { recursive: true });
-const database = join(agentDir, "app.duckdb");
+const database = join(agentDir, "app.db");
 const connect = () => new RuntimeAuditReader(executable, database, { coreDataDirectory: agentDir });
 const core = connect();
 const otherCore = new RuntimeAuditReader(executable, database, { coreDataDirectory: agentDir, coreRole: "background-service" });

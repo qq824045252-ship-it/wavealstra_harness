@@ -1,5 +1,5 @@
 use crate::{Result, usage_skills};
-use duckdb::{Connection, params};
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -124,7 +124,7 @@ struct ObservedUsage {
 }
 
 impl ObservedUsage {
-    fn read(row: &duckdb::Row<'_>) -> duckdb::Result<Self> {
+    fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         // Offsets match the common SELECT projection in scan().
         let tokens: f64 = row.get(5)?;
         let legacy_known = tokens > 0.0;
@@ -186,7 +186,7 @@ struct Row {
 }
 
 impl Row {
-    fn read(row: &duckdb::Row<'_>) -> duckdb::Result<Self> {
+    fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         // The full report appends identity and performance columns to the shared projection.
         Ok(Self {
             usage: ObservedUsage::read(row)?,
@@ -481,7 +481,7 @@ fn scan<T>(
     coverage: bool,
     time: RangeInclusive<i64>,
     details: &str,
-    decode: impl Fn(&duckdb::Row<'_>) -> duckdb::Result<T>,
+    decode: impl Fn(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
     mut consume: impl FnMut(T) -> Result<()>,
 ) -> Result<()> {
     let (columns, join) = if coverage {
@@ -627,7 +627,7 @@ struct CsvRow {
 }
 
 impl CsvRow {
-    fn read(row: &duckdb::Row<'_>) -> duckdb::Result<Self> {
+    fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             usage: ObservedUsage::read(row)?,
             time: row.get(13)?,
@@ -698,7 +698,7 @@ pub fn export_csv(db: &Connection, since: i64, coverage: bool) -> Result<String>
         "ts_utc_iso,source_kind,provider,model,input,output,cache_read,cache_write,reasoning,total_tokens,cost,stop_reason,error,ttft_ms,generation_tps,model_wall_ms",
     );
     scan(db, coverage, since..=i64::MAX,
-        ",strftime(epoch_ms(CAST(ts AS BIGINT)), '%Y-%m-%dT%H:%M:%S.%gZ'),source_kind,provider,model,reasoning_tokens,
+        ",(strftime('%Y-%m-%dT%H:%M:%S', ts / 1000, 'unixepoch') || '.' || printf('%03d', ts % 1000) || 'Z'),source_kind,provider,model,reasoning_tokens,
           stop_reason,stop_reason IS NOT DISTINCT FROM 'error' OR COALESCE(error_message,'')<>'',ttft_ms,generation_tps,model_wall_ms",
         CsvRow::read, |row| {
             row.write(&mut csv);
@@ -722,7 +722,7 @@ fn calendar_points(
 }
 
 pub fn read(db: &mut Connection, coverage: bool, report: Report) -> Result<Value> {
-    let snapshot = db.transaction()?;
+    let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let data = match report {
         Report::Summary { since } => {
             let mut summary = Summary::default();

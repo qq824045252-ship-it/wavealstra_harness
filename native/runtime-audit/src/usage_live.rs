@@ -2,7 +2,7 @@ use crate::{
     Result,
     usage_history::{Usage, model_from_id},
 };
-use duckdb::{Connection, named_params, params};
+use rusqlite::{Connection, named_params, params};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -154,18 +154,18 @@ pub fn record(db: &Connection, input: LiveInput, captured: i64, coverage: bool) 
            $started,$first,$complete,$ttft,$decode,$tps,$wall,$response,$turn,$user_turn,0
          ) ON CONFLICT DO NOTHING",
     )?.execute(named_params! {
-        "entry": entry_id, "task": input.task_id, "session": input.session_file,
-        "source": input.source_kind, "detail": input.source_detail, "provider": provider, "model": model,
-        "response_model": response_model, "time": m.timestamp.or(t.completed_at).unwrap_or(captured as f64),
-        "input": new_input.unwrap_or_default(), "output": output.unwrap_or_default(),
-        "cache_read": cache_read.unwrap_or_default(), "cache_write": cache_write.unwrap_or_default(),
-        "cache_write_1h": native.cache_write1h, "reasoning": native.reasoning, "total": total,
-        "cost": cost.unwrap_or_default(), "cost_input": native_cost.input.unwrap_or_default(),
-        "cost_output": native_cost.output.unwrap_or_default(), "cost_read": native_cost.cache_read.unwrap_or_default(),
-        "cost_write": native_cost.cache_write.unwrap_or_default(), "stop": m.stop_reason, "error": m.error_message,
-        "started": t.request_started_at, "first": t.first_response_at, "complete": t.completed_at,
-        "ttft": t.ttft_ms, "decode": t.decode_ms, "tps": t.generation_tps, "wall": t.model_wall_ms,
-        "response": m.response_id, "turn": t.turn_index, "user_turn": input.user_turn,
+        "$entry": entry_id, "$task": input.task_id, "$session": input.session_file,
+        "$source": input.source_kind, "$detail": input.source_detail, "$provider": provider, "$model": model,
+        "$response_model": response_model, "$time": m.timestamp.or(t.completed_at).unwrap_or(captured as f64),
+        "$input": new_input.unwrap_or_default(), "$output": output.unwrap_or_default(),
+        "$cache_read": cache_read.unwrap_or_default(), "$cache_write": cache_write.unwrap_or_default(),
+        "$cache_write_1h": native.cache_write1h, "$reasoning": native.reasoning, "$total": total,
+        "$cost": cost.unwrap_or_default(), "$cost_input": native_cost.input.unwrap_or_default(),
+        "$cost_output": native_cost.output.unwrap_or_default(), "$cost_read": native_cost.cache_read.unwrap_or_default(),
+        "$cost_write": native_cost.cache_write.unwrap_or_default(), "$stop": m.stop_reason, "$error": m.error_message,
+        "$started": t.request_started_at, "$first": t.first_response_at, "$complete": t.completed_at,
+        "$ttft": t.ttft_ms, "$decode": t.decode_ms, "$tps": t.generation_tps, "$wall": t.model_wall_ms,
+        "$response": m.response_id, "$turn": t.turn_index, "$user_turn": input.user_turn,
     })?;
     if coverage {
         db.prepare("INSERT INTO usage_event_coverage VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT DO NOTHING")?

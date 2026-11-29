@@ -3,7 +3,7 @@ use crate::{
     artifact_content::{self, Content, Pending},
     sqlite_rows::records,
 };
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -80,7 +80,7 @@ pub fn write_managed(
         Err(error) => {
             if let Some(pending) = pending {
                 // Verify the receipt after the transaction drops before deleting anything.
-                let recovery = db.transaction()?;
+                let recovery = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
                 if let Some(value) = replay(&recovery, task_id, operation_id, &hash)? {
                     pending.finish();
                     return Ok(ManagedWrite::Saved {
@@ -105,7 +105,7 @@ fn write_managed_inner(
     content: Content,
     pending: &mut Option<Pending>,
 ) -> Result<i64> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if let Some(value) = replay(&tx, task_id, operation_id, hash)? {
         return registration_revision(&value);
     }
@@ -212,7 +212,7 @@ fn register_workspace_output(db: &Connection, task_id: &str, row: ArtifactRow) -
     let mut matches = records(
         db,
         "SELECT * FROM artifacts WHERE task_id=?1 AND source_type='workspace-file'
-         AND lower(replace(entry_file, chr(92), '/'))=lower(replace(?2, chr(92), '/'))
+         AND lower(replace(entry_file, char(92), '/'))=lower(replace(?2, char(92), '/'))
          ORDER BY created_at,rowid LIMIT 1",
         params![task_id, entry_file],
     )?;
@@ -314,7 +314,7 @@ pub fn write(
     mutation: Mutation,
 ) -> Result<Value> {
     let hash = request_hash(&("metadata", &mutation))?;
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if let Some(receipt) = replay(&tx, task_id, operation_id, &hash)? {
         return Ok(receipt);
     }

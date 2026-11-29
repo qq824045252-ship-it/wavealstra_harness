@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, Row, params};
+use rusqlite::{Connection, Row, params};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize)]
@@ -52,7 +52,7 @@ struct Reference {
 }
 
 pub fn read(db: &mut Connection, id: &str) -> Result<Option<Snapshot>> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if !tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM spaces WHERE id=?1)",
         [id],
@@ -65,7 +65,7 @@ pub fn read(db: &mut Connection, id: &str) -> Result<Option<Snapshot>> {
         "WITH RECURSIVE involved(id,name,parent_id,archived) AS (
              SELECT id,name,parent_id,archived FROM spaces WHERE id=?1 OR id IN (
                  SELECT workspace_id FROM library_spaces WHERE workspace_id IS NOT NULL)
-             UNION SELECT s.id,s.name,s.parent_id,s.archived FROM spaces s JOIN involved i ON s.id=i.parent_id
+             UNION ALL SELECT s.id,s.name,s.parent_id,s.archived FROM spaces s JOIN involved i ON s.id=i.parent_id
          ) SELECT id,name,parent_id,archived!=0 FROM involved",
         [id],
         |row| {
@@ -98,9 +98,9 @@ pub fn read(db: &mut Connection, id: &str) -> Result<Option<Snapshot>> {
     )?;
     let references = all(&tx, "WITH RECURSIVE context(id,parent_id) AS (
                                 SELECT id,parent_id FROM spaces WHERE id=?1
-                                UNION SELECT s.id,s.parent_id FROM spaces s JOIN context c ON s.id=c.parent_id
+                                UNION ALL SELECT s.id,s.parent_id FROM spaces s JOIN context c ON s.id=c.parent_id
                               ), refs AS (
-                                SELECT w.workspace_id,w.library_space_id,NULL::VARCHAR AS collection_id,w.created_at,0 AS kind
+                                SELECT w.workspace_id,w.library_space_id,NULL AS collection_id,w.created_at,0 AS kind
                                 FROM workspace_library_links w JOIN context c ON c.id=w.workspace_id
                                 UNION ALL
                                 SELECT w.workspace_id,w.library_space_id,w.collection_id,w.created_at,1 AS kind
@@ -129,13 +129,13 @@ pub fn read(db: &mut Connection, id: &str) -> Result<Option<Snapshot>> {
 fn all<T>(
     db: &Connection,
     sql: &str,
-    params: impl duckdb::Params,
-    map: impl FnMut(&Row<'_>) -> duckdb::Result<T>,
+    params: impl rusqlite::Params,
+    map: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
 ) -> Result<Vec<T>> {
     Ok(db
         .prepare(sql)?
         .query_map(params, map)?
-        .collect::<duckdb::Result<_>>()?)
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 #[derive(Deserialize)]
@@ -174,14 +174,14 @@ pub fn write(db: &mut Connection, mutation: Mutation) -> Reply {
 }
 
 fn apply(db: &mut Connection, mutation: Mutation) -> Result<()> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let workspace = &mutation.workspace_id;
     let library = &mutation.library_space_id;
     let (exists, archived): (bool, bool) = tx.query_row(
         "WITH RECURSIVE ancestors(id,parent_id,archived) AS (
             SELECT id,parent_id,archived FROM spaces WHERE id=?1
-            UNION SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN ancestors a ON s.id=a.parent_id
-         ) SELECT count(*)>0,coalesce(bool_or(archived!=0),FALSE) FROM ancestors",
+            UNION ALL SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN ancestors a ON s.id=a.parent_id
+         ) SELECT count(*)>0,coalesce(max(archived!=0),FALSE) FROM ancestors",
         [workspace], |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     if !exists {

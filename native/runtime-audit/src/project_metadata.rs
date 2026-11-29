@@ -1,5 +1,5 @@
 use crate::{Result, sqlite_rows::records};
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -146,20 +146,20 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
                      ORDER BY created_at ASC"
                 ))?;
                 let cols = {
-                    let mut params_vec: Vec<&dyn duckdb::ToSql> = vec![&project_id];
+                    let mut params_vec: Vec<&dyn rusqlite::ToSql> = vec![&project_id];
                     for id in &ids {
                         params_vec.push(id);
                     }
-                    let mut rows = stmt.query(duckdb::params_from_iter(params_vec))?;
+                    let mut rows = stmt.query(rusqlite::params_from_iter(params_vec))?;
                     let cols: Vec<String> = rows
                         .as_ref()
-                        .map(|s| s.column_names())
+                        .map(|s| s.column_names().into_iter().map(str::to_owned).collect::<Vec<_>>())
                         .unwrap_or_default();
                     let mut out = Vec::new();
                     while let Some(row) = rows.next()? {
                         let mut map = serde_json::Map::new();
                         for (i, name) in cols.iter().enumerate() {
-                            map.insert(name.clone(), crate::database::value_ref_to_json(row.get_ref(i)?)?);
+                            map.insert(name.clone(), crate::database::cell_to_json(row, i)?);
                         }
                         out.push(Value::Object(map));
                     }
@@ -224,7 +224,7 @@ fn context_snapshot(db: &Connection, project_id: &str) -> Result<Value> {
 
 fn select_ids(db: &Connection, sql: &str, project_id: &str) -> Result<Vec<String>> {
     let mut stmt = db.prepare(sql)?;
-    let ids = stmt.query_map([project_id], |row| row.get(0))?.collect::<duckdb::Result<_>>()?;
+    let ids = stmt.query_map([project_id], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
     Ok(ids)
 }
 
@@ -245,9 +245,19 @@ mod tests {
 
     #[test]
     fn project_context_snapshot_and_witness_keep_a_single_cut_during_concurrent_edit() -> Result<()> {
-        let mut reader = Connection::open_in_memory()?;
-        reader.execute_batch(crate::database::CANONICAL_DUCKDB_SCHEMA_SQL)?;
-        reader.execute_batch(
+        // SQLite in-memory databases are private to one connection, so the snapshot
+        // reader and the writer must share a WAL file to prove the cut holds.
+        let dir = std::env::temp_dir().join(format!(
+            "mybuddy-project-cut-{}-{}",
+            std::process::id(),
+            crate::request_control::now_ms()
+        ));
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("app.db");
+        let mut setup = Connection::open(&path)?;
+        setup.execute_batch("PRAGMA journal_mode = WAL")?;
+        setup.execute_batch(crate::database::APP_SCHEMA_SQL)?;
+        setup.execute_batch(
             "INSERT INTO projects (id, name, instructions, created_at, updated_at)
              VALUES ('project', 'Project', 'old instructions', 1, 1);
              INSERT INTO project_expert_policy (project_id, allow_json) VALUES ('project', '[\"expert\"]');
@@ -262,8 +272,10 @@ mod tests {
         )?;
         let snapshot_query = || Query::ContextSnapshot { project_id: "project".into() };
         let witness_query = || Query::ContextWitness { project_id: "project".into() };
-        let mut writer = reader.try_clone()?;
-        let snapshot = reader.transaction()?;
+        setup.close().map_err(|(_, error)| error)?;
+        let mut reader = Connection::open(&path)?;
+        let mut writer = Connection::open(&path)?;
+        let snapshot = reader.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
         let original = read(&snapshot, snapshot_query())?;
         assert_eq!(original["project"]["instructions"], "old instructions");
         assert_eq!(original["project"]["expert_allow"], "[\"expert\"]");
@@ -272,7 +284,7 @@ mod tests {
         assert_eq!(original["pins"][0]["itemTitle"], "Pinned title");
         assert_eq!(original["pins"][0]["note"], "pin note");
 
-        let update = writer.transaction()?;
+        let update = writer.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         update.execute_batch(
             "UPDATE projects SET instructions = 'new instructions', archived = 1, updated_at = 2 WHERE id = 'project';
              UPDATE project_resources SET enabled = 0 WHERE id = 'resource';
@@ -294,6 +306,8 @@ mod tests {
         assert_eq!(read(&reader, witness_query())?, json!({ "enabledResourceIds": [], "pinnedItemIds": [] }));
         assert_eq!(read(&reader, Query::ContextSnapshot { project_id: "missing".into() })?, Value::Null);
         assert_eq!(read(&reader, Query::ContextWitness { project_id: "missing".into() })?, Value::Null);
+        drop((reader, writer));
+        let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
 }
@@ -328,7 +342,7 @@ fn memories(db: &Connection, project: &str) -> Result<Value> {
             "SELECT memory_id,id,evidence_kind,ref_id,ref_title,created_at
              FROM memory_evidence WHERE memory_id IN ({slots}) ORDER BY created_at"
         ))?;
-        let mut ev_rows = stmt.query(duckdb::params_from_iter(mem_ids.iter()))?;
+        let mut ev_rows = stmt.query(rusqlite::params_from_iter(mem_ids.iter()))?;
         while let Some(r) = ev_rows.next()? {
             let mid: String = r.get(0)?;
             ev_map.entry(mid).or_default().push(json!({
@@ -362,7 +376,7 @@ fn memories(db: &Connection, project: &str) -> Result<Value> {
     Ok(result.into())
 }
 
-fn exists(db: &Connection, id: &str) -> duckdb::Result<bool> {
+fn exists(db: &Connection, id: &str) -> rusqlite::Result<bool> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
         [id],
@@ -403,19 +417,19 @@ fn plan_issues(db: &Connection, id: &str, now: i64, kind: IssueKind) -> Result<V
          ORDER BY updated_at DESC,id DESC LIMIT 5"
     ))?;
     let near_due_end = now.saturating_add(3 * DAY);
-    let mut values: Vec<&dyn duckdb::ToSql> = vec![&id, &now];
+    let mut values: Vec<&dyn rusqlite::ToSql> = vec![&id, &now];
     if matches!(kind, IssueKind::NearDue) {
         values.push(&near_due_end);
     }
     let records = statement
-        .query_map(duckdb::params_from_iter(values), |row| {
+        .query_map(rusqlite::params_from_iter(values), |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, i64>(2)?,
             ))
         })?
-        .collect::<duckdb::Result<Vec<_>>>()?;
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(records
         .into_iter()
         .map(|(ref_id, title, due_at)| Issue {

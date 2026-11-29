@@ -19,7 +19,7 @@ import { DOTS_TASK_ID } from "../src/shared/dots";
 const executable = process.env.RUNTIME_AUDIT_BINARY ?? locateRuntimeAudit(process.cwd());
 assert(executable && existsSync(executable), "This test requires the supervised Core worker");
 const root = realpathSync(mkdtempSync(join(tmpdir(), "mybuddy-core-workbench-")));
-const database = join(root, "app.duckdb");
+const database = join(root, "app.db");
 const gadgetRoot = join(root, "gadgets");
 const taskDirectory = join(root, "task-files");
 const instanceDirectory = join(root, "instances");
@@ -219,7 +219,7 @@ try {
   for (const rebuild of [true, false, true]) {
     await ui.close();
     await shutdownCoreWorker(root, database);
-    if (rebuild) for (const file of [database, `${database}.wal`, `${database}.tmp`]) rmSync(file, { force: true });
+    if (rebuild) for (const file of [database, `${database}-wal`, `${database}-shm`]) rmSync(file, { force: true });
     ui = open();
     assert.equal(await ui.artifactById(artifact.id), null);
     assert.deepEqual((await ui.workspaceData({ kind: "spaces" }))?.spaces, []);
@@ -229,5 +229,5 @@ try {
 } finally {
   await Promise.all([ui.close(), host.close()]);
   await shutdownCoreWorker(root, database);
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 }

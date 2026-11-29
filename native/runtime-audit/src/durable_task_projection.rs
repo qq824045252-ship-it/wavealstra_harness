@@ -1,5 +1,5 @@
-use crate::database::{DbError, classify_duckdb_error};
-use duckdb::{Connection, OptionalExt, params, types::ValueRef};
+use crate::database::{DbError, classify_db_error};
+use rusqlite::{Connection, OptionalExtension, params, types::ValueRef};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -140,7 +140,7 @@ pub fn read(db: &Connection, query: Query) -> crate::Result<Value> {
                 JOIN tasks t ON t.id=b.task_id LEFT JOIN task_execution_workspace_state s ON s.task_id=t.id
                 WHERE b.task_id<>? AND coalesce(s.state,'active')<>'trashed'")?;
             Ok(json!(statement.query_map([excluding], |row| row.get::<_,String>(0))?
-                .collect::<duckdb::Result<Vec<_>>>()?))
+                .collect::<rusqlite::Result<Vec<_>>>()?))
         }
         Query::Binding { task_id } => Ok(db.query_row(
             "SELECT b.directory,b.cwd,
@@ -158,7 +158,7 @@ pub fn read(db: &Connection, query: Query) -> crate::Result<Value> {
                  WHERE (?1 IS NULL OR b.task_id>?1) ORDER BY b.task_id LIMIT ?2",
             )?;
             let mut task_ids = statement.query_map(params![after, PAGE_SIZE + 1], |row| row.get::<_, String>(0))?
-                .collect::<duckdb::Result<Vec<_>>>()?;
+                .collect::<rusqlite::Result<Vec<_>>>()?;
             let next = if task_ids.len() > PAGE_SIZE {
                 task_ids.truncate(PAGE_SIZE);
                 task_ids.last().cloned()
@@ -517,7 +517,7 @@ pub fn write(db: &mut Connection, request: &Request) -> Reply {
                 workspaces,
             }
         }
-        Err(error) if matches!(classify_duckdb_error(&error.to_string()), DbError::Busy(_)) => {
+        Err(error) if matches!(classify_db_error(&error.to_string()), DbError::Busy(_)) => {
             Reply::NeedsHost
         }
         Err(error) => Reply::Rejected {
@@ -530,7 +530,7 @@ fn apply(
     db: &mut Connection,
     request: &Request,
 ) -> crate::Result<(Option<f64>, Vec<MessageWorkspace>)> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if matches!(
         request,
         Request::BindBot { .. } | Request::CommitBranch { .. } | Request::QueueWorkspaceMove { .. }
@@ -577,10 +577,10 @@ fn apply(
                 tx.prepare("SELECT updated_at FROM tasks WHERE id = ?1")?
                     .query_row([task_id], |row| {
                         Ok(match row.get_ref(0)? {
-                            ValueRef::BigInt(value) => Some(value as f64),
-                            ValueRef::Int(value) => Some(value as f64),
-                            ValueRef::Double(value) => Some(value),
-                            ValueRef::Float(value) => Some(value as f64),
+                            ValueRef::Integer(value) => Some(value as f64),
+                            
+                            ValueRef::Real(value) => Some(value),
+                            
                             _ => None,
                         })
                     })
@@ -680,7 +680,7 @@ fn read_workspaces(
     db: &Connection,
     task_id: &str,
     requested: &[MessageWorkspace],
-) -> duckdb::Result<Vec<MessageWorkspace>> {
+) -> rusqlite::Result<Vec<MessageWorkspace>> {
     if requested.is_empty() {
         return Ok(Vec::new());
     }
@@ -706,7 +706,7 @@ fn remember_workspaces(
     db: &Connection,
     task_id: &str,
     workspaces: &[MessageWorkspace],
-) -> duckdb::Result<()> {
+) -> rusqlite::Result<()> {
     if !workspaces.is_empty() {
         let mut insert = db.prepare(
             "INSERT INTO durable_bot_message_workspaces (task_id, message_id, cwd)
@@ -731,7 +731,7 @@ mod read_tests {
             "CREATE TABLE tasks(id VARCHAR PRIMARY KEY);
              CREATE TABLE durable_bot_bindings(task_id VARCHAR PRIMARY KEY,directory VARCHAR,cwd VARCHAR);
              CREATE TABLE task_execution_workspace_state(task_id VARCHAR PRIMARY KEY,state VARCHAR);
-             INSERT INTO tasks SELECT 'task-' || lpad(i::VARCHAR, 3, '0') FROM range(514) AS r(i);
+             WITH RECURSIVE seeded(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM seeded WHERE i < 513) INSERT INTO tasks SELECT 'task-' || printf('%03d', i) FROM seeded;
              INSERT INTO durable_bot_bindings SELECT id,id || '/store',id || '/cwd' FROM tasks;
              INSERT INTO durable_bot_bindings VALUES ('orphan','orphan/store','orphan/cwd');
              INSERT INTO task_execution_workspace_state VALUES ('task-257','trashed');",
@@ -776,12 +776,12 @@ mod read_tests {
     }
 
     #[test]
-    fn new_core_read_queries_are_duckdb_compatible() -> crate::Result<()> {
+    fn new_core_read_queries_are_sqlite_compatible() -> crate::Result<()> {
         let mut db = Connection::open_in_memory()?;
-        db.execute_batch(include_str!("duckdb_schema.sql"))?;
+        db.execute_batch(crate::database::APP_SCHEMA_SQL)?;
 
         // Seed minimal rows to exercise non-empty result paths as well as empty paths.
-        // `tasks` has no `created_at` column (see duckdb_schema.sql); only `updated_at`.
+        // `tasks` has no `created_at` column (see app_schema.sql); only `updated_at`.
         db.execute_batch(
             "INSERT INTO spaces(id, name, created_at, updated_at) VALUES ('sp-1', 'Workspace 1', 1, 1);
              INSERT INTO tasks(id, title, space_id, updated_at, context_used_tokens, context_window_tokens, context_cache_hit_rate)

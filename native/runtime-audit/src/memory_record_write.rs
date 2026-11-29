@@ -1,5 +1,5 @@
 use crate::{DOTS_TASK_ID, Result, memory_records_data};
-use duckdb::{Connection, OptionalExt, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -126,9 +126,9 @@ pub fn write(db: &mut Connection, request: Request) -> Reply {
     match apply(db, request) {
         Ok(reply) => reply,
         Err(error) => {
-            if error.downcast_ref::<duckdb::Error>().is_some_and(|e| {
+            if error.downcast_ref::<rusqlite::Error>().is_some_and(|e| {
                 matches!(
-                    crate::database::classify_duckdb_error(&e.to_string()),
+                    crate::database::classify_db_error(&e.to_string()),
                     crate::database::DbError::Busy(_)
                 )
             }) {
@@ -167,7 +167,7 @@ fn apply(db: &mut Connection, request: Request) -> Result<Reply> {
         memory_records_data::candidates::reject(db, &id, at)?;
         return Ok(Reply::CandidateRejected);
     }
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let reply = save_in_tx(&tx, request)?;
     if matches!(reply, Reply::Applied { .. }) {
         tx.commit()?;
@@ -240,7 +240,7 @@ pub(crate) fn save_in_tx(tx: &Transaction<'_>, request: Request) -> Result<Reply
             let mut stmt =
                 tx.prepare("SELECT scope_type, scope_id FROM memory_scopes WHERE memory_id=?1")?;
             stmt.query_map([&record.id], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<duckdb::Result<_>>()?
+                .collect::<rusqlite::Result<_>>()?
         };
         let scope_key = scopes
             .first()
@@ -299,7 +299,7 @@ pub(crate) fn save_in_tx(tx: &Transaction<'_>, request: Request) -> Result<Reply
         }
     }
     tx.prepare(
-        "UPDATE projects SET updated_at=GREATEST(updated_at+1, ?2)
+        "UPDATE projects SET updated_at=max(updated_at+1, ?2)
          WHERE id IN (SELECT scope_id FROM memory_scopes WHERE memory_id=?1 AND scope_type='project')",
     )?.execute(params![record.id, record.updated_at])?;
     let mut detail = memory_records_data::detail(&tx, &record.id)?;
@@ -356,7 +356,7 @@ fn assert_scope(db: &Connection, scope: &Scope, user_id: &str) -> Result<()> {
     if exists { Ok(()) } else { Err(message.into()) }
 }
 
-fn insert(db: &Connection, create: &CreateRecord, scope: &Scope) -> duckdb::Result<()> {
+fn insert(db: &Connection, create: &CreateRecord, scope: &Scope) -> rusqlite::Result<()> {
     let r = &create.record;
     db.prepare(
         "INSERT INTO memory_records(id,kind,title,content,status,importance,confidence,explicit,source_type,
@@ -394,7 +394,7 @@ fn insert(db: &Connection, create: &CreateRecord, scope: &Scope) -> duckdb::Resu
     Ok(())
 }
 
-fn update(db: &Connection, r: &Record) -> duckdb::Result<()> {
+fn update(db: &Connection, r: &Record) -> rusqlite::Result<()> {
     db.prepare(
         "UPDATE memory_records SET kind=?2,title=?3,content=?4,status=?5,importance=?6,confidence=?7,
          explicit=?8,valid_from=?9,valid_until=?10,content_hash=?11,updated_at=?12,metadata_json=?13 WHERE id=?1",
@@ -408,7 +408,7 @@ fn invalidate_projections(
     id: &str,
     now: i64,
     is_update: bool,
-) -> duckdb::Result<()> {
+) -> rusqlite::Result<()> {
     for table in ["memory_scenarios", "memory_core_profiles"] {
         db.prepare(&format!(
             "UPDATE {table} AS target SET status='stale',updated_at=?2 WHERE status='active'

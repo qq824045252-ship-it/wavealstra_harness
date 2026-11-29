@@ -1,5 +1,5 @@
 use crate::{Result, dots_file_revision};
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -97,7 +97,7 @@ struct Watch {
     note: String,
 }
 
-fn watch(row: &duckdb::Row<'_>) -> duckdb::Result<Watch> {
+fn watch(row: &rusqlite::Row<'_>) -> rusqlite::Result<Watch> {
     Ok(Watch {
         id: row.get(0)?,
         task_id: row.get(1)?,
@@ -206,7 +206,7 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
                   AND (NOT ?3 OR state IN ('watching','sending')) ORDER BY id LIMIT 129")?;
             let mut rows = stmt
                 .query_map(params![task_id, after_id, active_only], watch)?
-                .collect::<duckdb::Result<Vec<_>>>()?;
+                .collect::<rusqlite::Result<Vec<_>>>()?;
             let next = if rows.len() > 128 {
                 rows.pop();
                 rows.last().map(|row| row.id.clone())
@@ -267,13 +267,13 @@ fn accepted(db: &Connection, task: &str, watch: &str) -> Result<bool> {
     let request = format!("dots-input-file-{watch}");
     Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM durable_submissions r JOIN durable_stores s USING(store_id)
         WHERE s.store_id=?1 AND NOT s.retired AND r.request_id=?2
-          AND r.status IN ('queued','placed','done','unanswered') AND json_extract_string(r.record_json,'$.type')='input'
-          AND coalesce(json_extract_string(r.record_json,'$.reason'),'') NOT IN ('aborted','reset'))",
+          AND r.status IN ('queued','placed','done','unanswered') AND (r.record_json ->> '$.type')='input'
+          AND coalesce((r.record_json ->> '$.reason'),'') NOT IN ('aborted','reset'))",
         params![store,request], |r| r.get(0))?)
 }
 
 pub fn write(db: &mut Connection, command: Command) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let reply = match command {
         Command::Create { watch } => {
             let valid = current_scope(&tx, &watch.task_id, &watch.space_id, &watch.root)?

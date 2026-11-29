@@ -4,7 +4,7 @@ use base64::{
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
 };
 use flate2::read::MultiGzDecoder;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -490,7 +490,7 @@ pub fn restore(db: &mut Connection, backup: Backup, mut request: Restore) -> Res
     if interrupted {
         recover(db, &request.root, None)?;
     }
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if request.default_space_id.is_empty() {
         use library_backup::Owner;
         let owned = library_backup::spaces(&tx, &request.owner)?;
@@ -501,14 +501,14 @@ pub fn restore(db: &mut Connection, backup: Backup, mut request: Restore) -> Res
         if !owned.contains(&request.default_space_id) {
             let (project, workspace, kind, name) = match &request.owner {
                 Owner::Personal => (None, None, "personal", String::from("我的文档")),
-                Owner::Project { project_id } => (Some(project_id), None, "team", tx.query_row("SELECT left(name,80)||'资料' FROM projects WHERE id=?", [project_id], |row| row.get(0))?),
-                Owner::Workspace { workspace_id } => (None, Some(workspace_id), "team", tx.query_row("SELECT left(name,80)||'资料' FROM spaces WHERE id=?", [workspace_id], |row| row.get(0))?),
+                Owner::Project { project_id } => (Some(project_id), None, "team", tx.query_row("SELECT substr(name,1,80)||'资料' FROM projects WHERE id=?", [project_id], |row| row.get(0))?),
+                Owner::Workspace { workspace_id } => (None, Some(workspace_id), "team", tx.query_row("SELECT substr(name,1,80)||'资料' FROM spaces WHERE id=?", [workspace_id], |row| row.get(0))?),
             };
             if !scoped_notes::library_owner_writable(&tx, project.map(String::as_str), workspace.map(String::as_str))? {
                 return Err("目标资料位置已归档或不可用".into());
             }
             tx.execute("INSERT INTO library_spaces(id,name,kind,project_id,workspace_id,created_at,updated_at)
-                VALUES(?,?,?,?,?,epoch_ms(current_timestamp),epoch_ms(current_timestamp))",params![request.default_space_id,name,kind,project,workspace])?;
+                VALUES(?,?,?,?,?,CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER),CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))",params![request.default_space_id,name,kind,project,workspace])?;
         }
     }
     let planned = plan(&tx, &backup, &order, &request)?;
@@ -558,7 +558,7 @@ fn apply(
         let entry = &mut backup.items[destination.index];
         prepared.push(prepare_item(entry, &destination.space, request)?);
     }
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if plan(&tx, &backup, order, request)? != *planned {
         return Err("资料位置或内容已变化，请刷新后重试".into());
     }
@@ -747,13 +747,13 @@ pub(crate) fn reserve_file(
     space: &str,
     item: &str,
     filename: &str,
-) -> duckdb::Result<()> {
+) -> rusqlite::Result<()> {
     let inserted = db.execute(
         "INSERT INTO library_restore_files(root,operation_id,space_id,item_id,filename) VALUES(?1,?2,?3,?4,?5)",
         params![root, operation, space, item, filename],
     )?;
     if inserted != 1 {
-        return Err(duckdb::Error::StatementChangedRows(inserted));
+        return Err(rusqlite::Error::ExecuteReturnedResults);
     }
     Ok(())
 }
@@ -881,7 +881,7 @@ pub fn recover(db: &mut Connection, root: &Path, operation: Option<&str>) -> Res
         return Err("恢复清理根目录无效".into());
     }
     let root_key = root.to_str().ok_or("恢复清理路径无效")?;
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let jobs = tx
         .prepare(
             "SELECT operation_id,space_id,item_id,filename FROM library_restore_files
@@ -895,7 +895,7 @@ pub fn recover(db: &mut Connection, root: &Path, operation: Option<&str>) -> Res
                 filename: row.get(3)?,
             })
         })?
-        .collect::<duckdb::Result<Vec<_>>>()?;
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut retained = 0;
     for job in jobs {
         match cleanup_file(&tx, root, &job) {

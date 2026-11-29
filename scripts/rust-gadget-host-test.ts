@@ -88,7 +88,7 @@ async function main(): Promise<void> {
   process.env.USERPROFILE = root;
   const dataDir = join(root, ".mybuddy");
   mkdirSync(dataDir, { recursive: true });
-  const dbPath = join(dataDir, "app.duckdb");
+  const dbPath = join(dataDir, "app.db");
 
   const reader = new RuntimeAuditReader(executable, dbPath, { coreDataDirectory: dataDir, coreRole: "ui" });
   let runtime: GadgetRuntime | undefined;

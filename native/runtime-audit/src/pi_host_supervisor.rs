@@ -8,11 +8,11 @@ use crate::business_protocol::{
     ClientContext, EmittedEvent, ExecutorTracker, WriteSideEffects, append_event,
     current_core_generation, dispatch_waiting_executions,
 };
-use crate::database::{DuckDbEngine, PooledConnection};
+use crate::database::{SqliteEngine, PooledConnection};
 use crate::outbox_publisher::{OutboxEventDraft, OutboxGroupDraft, append_outbox_group_in_tx};
 use crate::resource_gate::ResourceLease;
 use crate::work_scheduler::now_ms;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -484,7 +484,7 @@ fn cleanup_cancelled_launch(db: &mut Connection, host_id: &str, host_generation:
 }
 
 fn confirm_spawned_host(
-    tx: &duckdb::Transaction<'_>,
+    tx: &rusqlite::Transaction<'_>,
     host_id: &str,
     host_generation: &str,
     pid: u32,
@@ -517,7 +517,7 @@ fn confirm_spawned_host(
 }
 
 fn defer_interrupted_goals(
-    tx: &duckdb::Transaction<'_>,
+    tx: &rusqlite::Transaction<'_>,
     host_generation: &str,
     now: i64,
 ) -> crate::Result<usize> {
@@ -539,7 +539,7 @@ fn defer_interrupted_goals(
     {
         tx.execute(
             "UPDATE conversation_goal_continuations
-             SET state = 'deferred', defer_reason = 'restart', deferred_at = ?1, updated_at = GREATEST(updated_at, ?1)
+             SET state = 'deferred', defer_reason = 'restart', deferred_at = ?1, updated_at = max(updated_at, ?1)
              WHERE work_id = ?2 AND state = 'igniting'",
             params![now, work_id],
         )?;
@@ -606,7 +606,7 @@ impl<F: FnMut(&mut dyn FnMut()) -> crate::Result<()>> PiHostPhase for DirectPhas
 }
 
 pub struct PiHostWritePhase<'a> {
-    engine: &'a DuckDbEngine,
+    engine: &'a SqliteEngine,
     request_id: Option<&'a str>,
     timeout: Duration,
     connection: Option<PooledConnection>,
@@ -614,7 +614,7 @@ pub struct PiHostWritePhase<'a> {
 }
 
 impl<'a> PiHostWritePhase<'a> {
-    pub fn new(engine: &'a DuckDbEngine, lease: ResourceLease, request_id: Option<&'a str>, timeout: Duration) -> Self {
+    pub fn new(engine: &'a SqliteEngine, lease: ResourceLease, request_id: Option<&'a str>, timeout: Duration) -> Self {
         Self { engine, request_id, timeout, connection: None, lease: Some(lease) }
     }
 }
@@ -710,7 +710,7 @@ pub fn execute_write_in_phase(
 
             // Phase 1: short IMMEDIATE transaction records intent ('launching') & fences stale owners.
             let plan = {
-                let tx = phase.connection()?.transaction()?;
+                let tx = phase.connection()?.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
                 let existing: Option<(String, i64, String, String, i64, i64)> = tx
                     .query_row(
                         "SELECT host_id, pid, host_generation, status, started_at_ms, last_heartbeat_ms
@@ -892,7 +892,7 @@ pub fn execute_write_in_phase(
 
             let finalize_res = (|| -> crate::Result<(EmittedEvent, String)> {
                 let fin_now = now_ms();
-                let tx = phase.connection()?.transaction()?;
+                let tx = phase.connection()?.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
                 let status = confirm_spawned_host(&tx, &next_host_id, &next_gen, pid, fin_now)?
                     .ok_or("PiHost launch intent was superseded before finalization")?;
                 let args_json = serde_json::to_string(&args).unwrap_or_else(|_| "[]".into());
@@ -992,7 +992,7 @@ pub fn execute_write_in_phase(
                     "reason": format!("Pi version mismatch: expected {expected_pi_version}, got {pi_version}"),
                 })));
             }
-            let tx = phase.connection()?.transaction()?;
+            let tx = phase.connection()?.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if is_generation_fenced(&tx, &host_generation) {
                 crate::request_control::commit(tx)?;
                 return Ok(simple_fx(json!({
@@ -1181,7 +1181,7 @@ pub fn execute_write_in_phase(
                     "reason": "capability_manifest_required",
                 })));
             }
-            let tx = phase.connection()?.transaction()?;
+            let tx = phase.connection()?.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if is_generation_fenced(&tx, &host_generation) {
                 crate::request_control::commit(tx)?;
                 return Ok(simple_fx(json!({
@@ -1314,7 +1314,7 @@ pub fn execute_write_in_phase(
             pid,
             host_generation,
         } => {
-            let tx = phase.connection()?.transaction()?;
+            let tx = phase.connection()?.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if is_generation_fenced(&tx, &host_generation) {
                 crate::request_control::commit(tx)?;
                 return Ok(simple_fx(json!({ "accepted": false, "fenced": true, "reason": "generation_fenced" })));
@@ -1333,7 +1333,7 @@ pub fn execute_write_in_phase(
             }
         }
         Command::Stop { host_id, reason } => {
-            let tx = phase.connection()?.transaction()?;
+            let tx = phase.connection()?.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let targets: Vec<(String, i64, String, String)> = if let Some(ref hid) = host_id {
                 let mut stmt = tx.prepare(
                     "SELECT host_id, pid, host_generation, storage_root FROM core_pi_hosts WHERE host_id = ?1 AND status IN ('launching', 'starting', 'bootstrapping', 'running')",
@@ -1395,7 +1395,7 @@ pub fn execute_write_in_phase(
             host_generation,
             reason,
         } => {
-            let tx = phase.connection()?.transaction()?;
+            let tx = phase.connection()?.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let reason_str = reason.unwrap_or_else(|| "manual_fence".into());
             tx.execute(
                 "INSERT INTO core_pi_host_fences (host_generation, reason, fenced_at_ms)
@@ -1559,7 +1559,7 @@ pub fn supervise_tick_in_phase(
         }
 
         if spec.consecutive_failures >= MAX_CONSECUTIVE_CRASH_RESTARTS {
-            let tx = phase.connection()?.transaction()?;
+            let tx = phase.connection()?.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             tx.execute(
                 "UPDATE core_pi_host_launch_specs
                  SET auto_restart = 0, last_error = 'crash_restart_budget_exhausted', updated_at_ms = ?1
@@ -1592,7 +1592,7 @@ pub fn supervise_tick_in_phase(
 
         // Phase 1: fence stale host generation and insert launching intent inside a short TX.
         let (next_host_id, next_gen) = {
-            let tx = phase.connection()?.transaction()?;
+            let tx = phase.connection()?.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let active_rows: Vec<(String, i64, String, String)> = {
                 let mut stmt = tx.prepare(
                     "SELECT host_id, pid, host_generation, status
@@ -1692,7 +1692,7 @@ pub fn supervise_tick_in_phase(
         match spawn_res.expect("spawn executed") {
             Ok(new_pid) => {
                 let finalized = (|| -> crate::Result<Option<EmittedEvent>> {
-                    let tx = phase.connection()?.transaction()?;
+                    let tx = phase.connection()?.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
                     if confirm_spawned_host(&tx, &next_host_id, &next_gen, new_pid, now_ms())?.is_none() {
                         return Ok(None);
                     }
@@ -1751,11 +1751,11 @@ pub fn supervise_tick_in_phase(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use duckdb::Connection;
+    use rusqlite::Connection;
 
     fn setup_test_db() -> Connection {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::database::CANONICAL_DUCKDB_SCHEMA_SQL)
+        db.execute_batch(crate::database::APP_SCHEMA_SQL)
             .unwrap();
         let _ = crate::business_protocol::ensure_tables(&db, &current_core_generation());
         db
@@ -1763,13 +1763,13 @@ mod tests {
 
     #[test]
     fn process_effect_makes_the_only_writer_connection_available() -> crate::Result<()> {
-        use crate::database::DuckDbPoolConfig;
+        use crate::database::SqlitePoolConfig;
         use crate::resource_gate::{ResourceGate, ResourceKey, ResourceRequirement};
 
         let dir = std::env::temp_dir().join(format!("mybuddy-pi-effect-{}-{}", std::process::id(), now_ms()));
         std::fs::create_dir_all(&dir)?;
-        let config = DuckDbPoolConfig { write_pool_size: 1, ..Default::default() };
-        let (engine, _) = DuckDbEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
+        let config = SqlitePoolConfig { write_pool_size: 1, ..Default::default() };
+        let (engine, _) = SqliteEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
         let gate = ResourceGate::new(8);
         let lease = gate.acquire(
             vec![ResourceRequirement::exclusive(ResourceKey::PublisherOrder)],

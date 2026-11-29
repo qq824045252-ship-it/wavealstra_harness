@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -10,7 +10,7 @@ const CURRENT_SCOPE: &str = "t.archived=0 AND t.space_id IS NOT DISTINCT FROM d.
     AND NOT EXISTS (SELECT 1 FROM task_execution_workspace_state w WHERE w.task_id=t.id AND w.state='trashed')
     AND NOT EXISTS (WITH RECURSIVE parents(id,parent_id,archived) AS (
         SELECT id,parent_id,archived FROM spaces WHERE id=t.space_id
-        UNION SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN parents p ON s.id=p.parent_id
+        UNION ALL SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN parents p ON s.id=p.parent_id
     ) SELECT 1 FROM parents WHERE archived<>0)";
 
 #[derive(Deserialize)]
@@ -103,13 +103,15 @@ fn retained(db: &Connection, task: &str, id: &str, source: &str, allow_failed: b
 fn dependency_chain(db: &Connection, task: &str, operation: &str) -> Result<Value> {
     let mut statement = db.prepare(&format!("SELECT d.operation_id,d.source_message_id,d.space_id,d.space_path,d.cwd,d.goal_id,
         d.status,d.text,d.supersedes,({CURRENT_SCOPE}) AS current_scope,v.sha,p.plan,e.settled,
-        json_extract_string(try_cast(e.snapshot AS JSON),'$.delivered')
+        ((CASE WHEN json_valid(e.snapshot) THEN e.snapshot END) ->> '$.delivered')
         FROM dots_delegations root JOIN dots_delegations d ON d.task_id=root.task_id AND d.seq>=root.seq
         JOIN tasks t ON t.id=d.task_id LEFT JOIN spaces s ON s.id=t.space_id
         LEFT JOIN dots_verified_commits v ON v.operation_id=d.operation_id
         LEFT JOIN dots_followup_plans p ON p.operation_id=d.operation_id
-        LEFT JOIN LATERAL (SELECT settled,snapshot FROM dots_reply_events e WHERE e.operation_id=d.operation_id
-            AND e.task_id=d.task_id AND e.status='completed' ORDER BY e.rowid DESC LIMIT 1) e ON true
+        LEFT JOIN (SELECT e.operation_id,e.task_id,e.settled,e.snapshot,
+            row_number() OVER (PARTITION BY e.operation_id,e.task_id ORDER BY e.rowid DESC) AS rn
+          FROM dots_reply_events e WHERE e.status='completed') e
+          ON e.operation_id=d.operation_id AND e.task_id=d.task_id AND e.rn=1
         WHERE root.operation_id=?1 AND root.task_id=?2 ORDER BY d.seq"))?;
     let mut rows = statement.query(params![operation, task])?;
     let mut result = Vec::new();
@@ -148,7 +150,7 @@ fn prerequisite(db: &Connection, task: &str, operation: &str, prerequisite: &str
 fn conclusion(db: &Connection, task: &str, operation: &str) -> Result<Value> {
     let id = format!("dots-goal-close:{operation}");
     let row = db.query_row("SELECT coalesce(w.closure_summary,''),d.source_message_id,w.work_id,w.intent_revision,w.owner_epoch,
-        w.input_snapshot_id,try_cast(json_extract_string(r.result_snapshot_json,'$.stateVersion') AS BIGINT),
+        w.input_snapshot_id,CAST((r.result_snapshot_json ->> '$.stateVersion') AS BIGINT),
         CAST(json_extract(r.result_snapshot_json,'$._controlResult.dotsGoalCompletion') AS VARCHAR)
         FROM dots_delegations d JOIN works w ON w.work_id=d.goal_id
         LEFT JOIN work_operation_receipts r ON r.work_id=w.work_id AND r.user_id=w.user_id AND r.operation_id=w.close_operation_id
@@ -208,7 +210,7 @@ fn automatic_id(task: &str, parent: &str) -> Result<String> {
 }
 
 pub fn write(db: &mut Connection, command: Command) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let reply = match command {
         Command::PutPlan { task_id, operation_id, plan } => {
             if !valid_plan(&plan, &task_id, &operation_id) { return Err("Invalid Dots follow-up identity".into()); }

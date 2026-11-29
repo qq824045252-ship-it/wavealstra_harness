@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -130,7 +130,7 @@ pub fn bind(db: &mut Connection, task_id: &str, expected_version: &str, cwd: &st
     if !Path::new(cwd).is_absolute() {
         return Err("任务工作目录必须是绝对路径".into());
     }
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let mut current = authority(&tx, task_id)?.ok_or("任务已删除")?;
     if current.archived || current.unavailable() || !current.complete_chain
         || current.space_chain.iter().any(|space| space.archived)

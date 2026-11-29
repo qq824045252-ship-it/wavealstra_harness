@@ -1,5 +1,5 @@
 use crate::{Result, javascript_whitespace, semantic_inference};
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -114,7 +114,7 @@ fn library_index_join(space_placeholders: &str) -> String {
         "FROM library_chunks c JOIN library_items i ON i.id=c.item_id
          LEFT JOIN library_chunk_embeddings e ON e.chunk_id=c.id AND e.chunk_hash=c.hash
              AND e.model_id=?1 AND e.model_version=?2 AND e.dimension=?3
-             AND octet_length(e.embedding)=?4
+             AND length(CAST(e.embedding AS BLOB))=?4
          WHERE i.trashed_at IS NULL AND i.space_id IN ({space_placeholders})"
     )
 }
@@ -122,14 +122,14 @@ fn library_index_join(space_placeholders: &str) -> String {
 const MEMORY_INDEX_JOIN: &str = "FROM memory_records m
     LEFT JOIN memory_embeddings e ON e.memory_id=m.id AND e.content_hash=m.content_hash
         AND e.model_id=$model_id AND e.model_version=$model_version AND e.dimension=$dimension
-        AND octet_length(e.embedding)=$bytes
+        AND length(CAST(e.embedding AS BLOB))=$bytes
     WHERE m.status='active'";
 
 impl IndexQueues {
     pub fn query(&mut self, db: &mut Connection, query: IndexQuery) -> Result<QueryResult> {
         let result = match query {
             IndexQuery::LibraryStats { model } => {
-                let tx = db.transaction()?;
+                let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
                 let eligible: Vec<String> = hybrid_spaces(&tx)?.into_iter().collect();
                 let stats = if eligible.is_empty() {
                     IndexStats {
@@ -139,16 +139,16 @@ impl IndexQueues {
                 } else {
                     let ph: Vec<String> = (0..eligible.len()).map(|i| format!("?{}", i + 5)).collect();
                     let join = library_index_join(&ph.join(","));
-                    let mut values: Vec<duckdb::types::Value> = vec![
-                        duckdb::types::Value::Text(model.model_id),
-                        duckdb::types::Value::Text(model.model_version),
-                        duckdb::types::Value::BigInt(model.dimension as i64),
-                        duckdb::types::Value::BigInt((model.dimension as i64) * 4),
+                    let mut values: Vec<rusqlite::types::Value> = vec![
+                        rusqlite::types::Value::Text(model.model_id),
+                        rusqlite::types::Value::Text(model.model_version),
+                        rusqlite::types::Value::Integer(model.dimension as i64),
+                        rusqlite::types::Value::Integer((model.dimension as i64) * 4),
                     ];
-                    values.extend(eligible.into_iter().map(duckdb::types::Value::Text));
+                    values.extend(eligible.into_iter().map(rusqlite::types::Value::Text));
                     tx.query_row(
                         &format!("SELECT COUNT(*), COUNT(e.chunk_id) {join}"),
-                        duckdb::params_from_iter(values),
+                        rusqlite::params_from_iter(values),
                         |row| Ok(IndexStats { total: row.get(0)?, completed: row.get(1)? }),
                     )?
                 };
@@ -160,31 +160,31 @@ impl IndexQueues {
                 after,
                 limit,
             } => {
-                let tx = db.transaction()?;
+                let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
                 let eligible: Vec<String> = hybrid_spaces(&tx)?.into_iter().collect();
                 let rows = if eligible.is_empty() {
                     Vec::new()
                 } else {
                     let ph: Vec<String> = (0..eligible.len()).map(|i| format!("?{}", i + 7)).collect();
                     let join = library_index_join(&ph.join(","));
-                    let mut values: Vec<duckdb::types::Value> = vec![
-                        duckdb::types::Value::Text(model.model_id),
-                        duckdb::types::Value::Text(model.model_version),
-                        duckdb::types::Value::BigInt(model.dimension as i64),
-                        duckdb::types::Value::BigInt((model.dimension as i64) * 4),
-                        after.map_or(duckdb::types::Value::Null, duckdb::types::Value::Text),
-                        duckdb::types::Value::BigInt(i64::from(limit.clamp(1, 100))),
+                    let mut values: Vec<rusqlite::types::Value> = vec![
+                        rusqlite::types::Value::Text(model.model_id),
+                        rusqlite::types::Value::Text(model.model_version),
+                        rusqlite::types::Value::Integer(model.dimension as i64),
+                        rusqlite::types::Value::Integer((model.dimension as i64) * 4),
+                        after.map_or(rusqlite::types::Value::Null, rusqlite::types::Value::Text),
+                        rusqlite::types::Value::Integer(i64::from(limit.clamp(1, 100))),
                     ];
-                    values.extend(eligible.into_iter().map(duckdb::types::Value::Text));
+                    values.extend(eligible.into_iter().map(rusqlite::types::Value::Text));
                     let mut statement = tx.prepare(&format!(
                         "SELECT c.id,c.hash {join}
                          AND e.chunk_id IS NULL AND (?5 IS NULL OR c.id>?5)
                          ORDER BY c.id LIMIT ?6",
                     ))?;
                     statement.query_map(
-                        duckdb::params_from_iter(values),
+                        rusqlite::params_from_iter(values),
                         |row| Ok(Candidate { id: row.get(0)?, hash: row.get(1)? }),
-                    )?.collect::<duckdb::Result<_>>()?
+                    )?.collect::<rusqlite::Result<_>>()?
                 };
                 tx.commit()?;
                 QueryResult::Page(rows)
@@ -194,12 +194,12 @@ impl IndexQueues {
                 queue_id,
                 limit,
             } => {
-                let tx = db.transaction()?;
+                let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
                 let stats = tx.query_row(
                     &format!("SELECT COUNT(*), COUNT(e.memory_id) {MEMORY_INDEX_JOIN}"),
-                    duckdb::named_params! {
-                        "model_id": model.model_id, "model_version": model.model_version,
-                        "dimension": model.dimension, "bytes": model.dimension * 4,
+                    rusqlite::named_params! {
+                        "$model_id": model.model_id, "$model_version": model.model_version,
+                        "$dimension": model.dimension, "$bytes": model.dimension * 4,
                     },
                     |row| {
                         Ok(IndexStats {
@@ -216,12 +216,12 @@ impl IndexQueues {
                          ORDER BY m.updated_at DESC,m.id LIMIT $limit",
                     ))?;
                     let ids = statement.query_map(
-                        duckdb::named_params! {
-                            "model_id": model.model_id, "model_version": model.model_version,
-                            "dimension": model.dimension, "bytes": model.dimension * 4, "limit": count,
+                        rusqlite::named_params! {
+                            "$model_id": model.model_id, "$model_version": model.model_version,
+                            "$dimension": model.dimension, "$bytes": model.dimension * 4, "$limit": count,
                         },
                         |row| row.get(0),
-                    )?.collect::<duckdb::Result<_>>()?;
+                    )?.collect::<rusqlite::Result<_>>()?;
                     self.0.insert(queue_id, ids);
                 } else {
                     self.0.remove(&queue_id);
@@ -234,7 +234,7 @@ impl IndexQueues {
                     .0
                     .get_mut(&queue_id)
                     .ok_or("memory indexing queue expired")?;
-                let tx = db.transaction()?;
+                let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
                 let candidates = {
                     let mut find = tx.prepare(
                         "SELECT content_hash FROM memory_records WHERE id=? AND status='active'",
@@ -249,7 +249,7 @@ impl IndexQueues {
                                 hash,
                             })
                         })
-                        .collect::<duckdb::Result<Vec<_>>>()?
+                        .collect::<rusqlite::Result<Vec<_>>>()?
                 };
                 tx.commit()?;
                 queue.drain(..candidates.len());
@@ -282,7 +282,7 @@ pub fn stage(
             let row = db.query_row(
                 "SELECT kind,title,content,EXISTS(
                     SELECT 1 FROM memory_embeddings e WHERE e.memory_id=m.id AND e.content_hash=m.content_hash
-                    AND e.model_id=? AND e.model_version=? AND e.dimension=? AND octet_length(e.embedding)=?
+                    AND e.model_id=? AND e.model_version=? AND e.dimension=? AND length(CAST(e.embedding AS BLOB))=?
                  ) FROM memory_records m WHERE m.id=? AND m.content_hash=? AND m.status='active'",
                 params![model_id, model_version, dimension, dimension * 4, id, hash],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, bool>(3)?)),
@@ -357,7 +357,7 @@ impl StagedVectors {
                 .map(|token| staged.remove(token).ok_or("staged semantic vector missing"))
                 .collect::<std::result::Result<Vec<_>, _>>()?
         };
-        let tx = db.transaction()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut counts = Counts::default();
         let mut eligible_spaces = None;
         for vector in vectors {
@@ -406,7 +406,7 @@ fn save_memory(
         "INSERT INTO memory_embeddings(memory_id,model_id,model_version,content_hash,dimension,embedding,created_at)
          VALUES (?,?,?,?,?,?,?) ON CONFLICT(memory_id,model_id,model_version) DO UPDATE SET
            content_hash=excluded.content_hash,dimension=excluded.dimension,embedding=excluded.embedding,created_at=excluded.created_at
-         WHERE content_hash<>excluded.content_hash OR dimension<>excluded.dimension OR octet_length(embedding)<>octet_length(excluded.embedding)",
+         WHERE content_hash<>excluded.content_hash OR dimension<>excluded.dimension OR length(CAST(embedding AS BLOB))<>length(CAST(excluded.embedding AS BLOB))",
     )?.execute(params![id, vector.model_id, vector.model_version, hash, vector.dimension, vector.bytes, at])?;
     counts.indexed += saved;
     counts.current += usize::from(saved == 0);
@@ -437,7 +437,7 @@ fn save_library(
         "INSERT INTO library_chunk_embeddings(chunk_id,model_id,model_version,chunk_hash,dimension,embedding,created_at)
          VALUES (?,?,?,?,?,?,?) ON CONFLICT(chunk_id,model_id,model_version) DO UPDATE SET
            chunk_hash=excluded.chunk_hash,dimension=excluded.dimension,embedding=excluded.embedding,created_at=excluded.created_at
-         WHERE chunk_hash<>excluded.chunk_hash OR dimension<>excluded.dimension OR octet_length(embedding)<>octet_length(excluded.embedding)",
+         WHERE chunk_hash<>excluded.chunk_hash OR dimension<>excluded.dimension OR length(CAST(embedding AS BLOB))<>length(CAST(excluded.embedding AS BLOB))",
     )?.execute(params![id, vector.model_id, vector.model_version, hash, vector.dimension, vector.bytes, at])?;
     counts.indexed += saved;
     counts.current += usize::from(saved == 0);
@@ -446,7 +446,7 @@ fn save_library(
 
 type Policies = HashMap<String, (Option<String>, Option<String>)>;
 
-fn index_policies(db: &Connection, sql: &str) -> duckdb::Result<Policies> {
+fn index_policies(db: &Connection, sql: &str) -> rusqlite::Result<Policies> {
     let mut query = db.prepare(sql)?;
     query
         .query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?

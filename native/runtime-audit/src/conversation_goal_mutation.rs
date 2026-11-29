@@ -2,7 +2,7 @@ use super::{MAX_CRITERIA, MAX_TOKEN_BUDGET, hash, read_goal, rejected};
 use crate::Result;
 use crate::business_protocol::{ClientContext, current_core_generation};
 use crate::outbox_publisher::{OutboxEventDraft, OutboxGroupDraft, append_outbox_group_in_tx};
-use duckdb::{Connection, OptionalExt, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
@@ -127,7 +127,7 @@ pub fn mutate(
             "Goal 操作、目标版本或 Token 预算无效",
         ));
     }
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     match mutate_in_tx(&tx, operation_id, &mutation) {
         Ok(reply) => {
             crate::request_control::commit(tx)?;
@@ -177,7 +177,7 @@ fn read_authority(tx: &Connection, m: &GoalMutation) -> Result<Option<Goal>> {
     let mut stmt = tx.prepare(
         "SELECT w.state_version,w.intent_revision,w.owner_epoch,w.source_version,w.title,w.goal_description,
                 w.progress_summary,w.criteria_json,w.active_intent_snapshot_id,w.input_snapshot_id,w.lifecycle,w.mode,
-                c.state,c.defer_reason,c.deferred_at,c.tokens_budget,c.tokens_used,greatest(w.updated_at,c.updated_at)
+                c.state,c.defer_reason,c.deferred_at,c.tokens_budget,c.tokens_used,max(w.updated_at,c.updated_at)
          FROM works w JOIN work_conversations l ON l.work_id=w.work_id AND l.channel_type='desktop'
          JOIN tasks t ON t.id=l.conversation_id
          JOIN conversation_goal_continuations c ON c.work_id=w.work_id AND c.task_id=t.id AND c.intent_revision=w.intent_revision
@@ -601,7 +601,7 @@ fn has_unsettled_work(tx: &Connection, work_id: &str, for_achievement: bool) -> 
           OR EXISTS(SELECT 1 FROM work_action_admissions WHERE work_id=?1 AND state IN ('admitted','unknown'))
           OR EXISTS(SELECT 1 FROM work_blockers WHERE work_id=?1 AND status='open' AND (?2 OR kind='external_effect'))
           OR (?2 AND EXISTS(SELECT 1 FROM work_continuation_plans WHERE work_id=?1 AND state IN ('pending','dispatched') AND json_array_length(gap_items_json)>0))
-          OR EXISTS(SELECT 1 FROM core_execution_runs WHERE json_extract_string(payload_json,'$.workId')=?1
+          OR EXISTS(SELECT 1 FROM core_execution_runs WHERE (payload_json ->> '$.workId')=?1
                     AND status IN ('queued','waiting_executor','dispatching','running','pause_requested','cancel_requested'))",
         params![work_id, for_achievement], |row| row.get(0),
     )?)
@@ -687,7 +687,7 @@ fn update_ledger(
         "UPDATE conversation_goal_continuations SET intent_revision=?1,tokens_budget=?2,tokens_used=?3,state=?4,
             defer_reason=?5,deferred_at=?6,updated_at=?7,
             attempts=CASE WHEN ?8 THEN 0 ELSE attempts END,
-            usage_cursor=CASE WHEN ?8 THEN greatest(usage_cursor,(SELECT coalesce(sum(tokens),0)
+            usage_cursor=CASE WHEN ?8 THEN max(usage_cursor,(SELECT coalesce(sum(tokens),0)
                 FROM conversation_goal_usage_events u WHERE u.task_id=?9)) ELSE usage_cursor END,
             progress_fingerprint=CASE WHEN ?8 OR ?10 THEN NULL ELSE progress_fingerprint END,
             progress_stalls=CASE WHEN ?8 OR ?10 THEN 0 ELSE progress_stalls END,

@@ -6,10 +6,10 @@
 //! values, writes `core_event_publications` + optional `work_projection_streams`, releases DB locks,
 //! and emits notifications strictly in ascending `seq` order.
 
-use crate::database::{DbError, DuckDbEngine};
+use crate::database::{DbError, SqliteEngine};
 use crate::resource_gate::{ResourceGate, ResourceKey, ResourceRequirement};
 use crate::snapshot_cut::SnapshotOwnerToken;
-use duckdb::Transaction;
+use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -83,7 +83,7 @@ pub fn append_outbox_group_in_tx(
            group_id, operation_id, batch_index, entity_key, entity_revision, previous_revision,
            depends_on_group_id, work_projection_user_id, published, published_seq_start, published_seq_end, created_at_ms
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, FALSE, NULL, NULL, ?)",
-        duckdb::params![
+        rusqlite::params![
             group.group_id,
             group.operation_id,
             group.batch_index,
@@ -101,7 +101,7 @@ pub fn append_outbox_group_in_tx(
                group_id, ordinal, event_id, owner_generation, domain, kind, task_id,
                entity_id, revision, command_id, payload_json, created_at_ms
              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            duckdb::params![
+            rusqlite::params![
                 group.group_id,
                 idx as i64,
                 ev.event_id,
@@ -152,7 +152,7 @@ impl OutboxPublisher {
 
     pub fn start_worker(
         self: &Arc<Self>,
-        engine: Arc<DuckDbEngine>,
+        engine: Arc<SqliteEngine>,
         gate: Arc<ResourceGate>,
         generation: String,
     ) -> std::io::Result<JoinHandle<()>> {
@@ -225,7 +225,7 @@ impl OutboxPublisher {
     /// Strictly obeys lock order `DbLifecycle(Shared) -> CommitShare(Shared) -> PublisherOrder(Exclusive)`.
     pub fn publish_pending(
         &self,
-        engine: &DuckDbEngine,
+        engine: &SqliteEngine,
         gate: &ResourceGate,
         core_generation: &str,
     ) -> Result<Vec<PublishedCoreEvent>, DbError> {
@@ -251,10 +251,10 @@ impl OutboxPublisher {
     /// Publish inside a snapshot cut that already owns the publisher permit.
     pub fn publish_pending_with_owner(
         &self,
-        engine: &DuckDbEngine,
+        engine: &SqliteEngine,
         core_generation: &str,
         owner_token: &SnapshotOwnerToken<'_>,
-        conn: &duckdb::Connection,
+        conn: &rusqlite::Connection,
     ) -> Result<Vec<PublishedCoreEvent>, DbError> {
         if !owner_token.belongs_to(engine) {
             return Err(DbError::Unavailable("SnapshotOwnerToken database_generation mismatch".into()));
@@ -264,7 +264,7 @@ impl OutboxPublisher {
 
     fn publish_on_connection(
         &self,
-        conn: &duckdb::Connection,
+        conn: &rusqlite::Connection,
         core_generation: &str,
     ) -> Result<Vec<PublishedCoreEvent>, DbError> {
         conn.execute_batch("BEGIN TRANSACTION")?;
@@ -283,7 +283,7 @@ impl OutboxPublisher {
                 "INSERT INTO core_event_meta (id, core_generation, min_available_seq, retention_limit)
                  VALUES (1, ?, ?, 4096)
                  ON CONFLICT (id) DO NOTHING",
-                duckdb::params![core_generation, min_avail],
+                rusqlite::params![core_generation, min_avail],
             )?;
 
             // Load ALL committed unpublished outbox groups ordered deterministically
@@ -350,11 +350,11 @@ impl OutboxPublisher {
                         } else {
                             let dep_published: Option<bool> = match conn.query_row(
                                 "SELECT published FROM domain_outbox_groups WHERE group_id = ?",
-                                duckdb::params![dep_id],
+                                rusqlite::params![dep_id],
                                 |r| r.get(0),
                             ) {
                                 Ok(v) => Some(v),
-                                Err(duckdb::Error::QueryReturnedNoRows) => None,
+                                Err(rusqlite::Error::QueryReturnedNoRows) => None,
                                 Err(e) => return Err(DbError::from(e)),
                             };
                             if dep_published != Some(true) {
@@ -391,7 +391,7 @@ impl OutboxPublisher {
                     )?;
                     let ev_rows: Vec<(String, String, String, String, Option<String>, String, i64, Option<String>, String, i64)> =
                         ev_stmt
-                            .query_map(duckdb::params![g.group_id], |r| {
+                            .query_map(rusqlite::params![g.group_id], |r| {
                                 Ok((
                                     r.get(0)?,
                                     r.get(1)?,
@@ -428,7 +428,7 @@ impl OutboxPublisher {
                                entity_id, revision, command_id, payload_json, created_at_ms
                              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                              ON CONFLICT (event_id) DO NOTHING",
-                            duckdb::params![
+                            rusqlite::params![
                                 seq,
                                 event_id,
                                 core_generation,
@@ -462,13 +462,13 @@ impl OutboxPublisher {
                         "INSERT INTO core_event_publications (group_id, core_generation, seq_start, seq_end, published_at_ms)
                          VALUES (?, ?, ?, ?, ?)
                          ON CONFLICT (group_id) DO NOTHING",
-                        duckdb::params![g.group_id, core_generation, seq_start, seq_end, now],
+                        rusqlite::params![g.group_id, core_generation, seq_start, seq_end, now],
                     )?;
                     conn.execute(
                         "UPDATE domain_outbox_groups
                          SET published = TRUE, published_seq_start = ?, published_seq_end = ?
                          WHERE group_id = ?",
-                        duckdb::params![seq_start, seq_end, g.group_id],
+                        rusqlite::params![seq_start, seq_end, g.group_id],
                     )?;
                     newly_published_ids.insert(g.group_id.clone());
                     group_ranges.push((g.group_id.clone(), seq_start, seq_end));
@@ -531,7 +531,7 @@ struct OutboxGroupRow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::DuckDbPoolConfig;
+    use crate::database::SqlitePoolConfig;
     use crate::request_control::Control;
     use crate::resource_gate::{DatabaseWriteExecutor, WriteExecError};
     use std::path::PathBuf;
@@ -548,7 +548,7 @@ mod tests {
     fn out_of_order_commits_and_causal_dependencies_publish_contiguously_without_gaps() {
         let dir = temp_dir("causal");
         let (engine, _) =
-            DuckDbEngine::open_or_initialize(dir.join("app.duckdb"), DuckDbPoolConfig::default()).unwrap();
+            SqliteEngine::open_or_initialize(dir.join("app.duckdb"), SqlitePoolConfig::default()).unwrap();
         let control = Control::memory();
         let gate = ResourceGate::new(32);
         let exec = DatabaseWriteExecutor::new(Arc::clone(&engine), Arc::clone(&gate), Arc::clone(&control));

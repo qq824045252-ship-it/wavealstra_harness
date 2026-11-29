@@ -7,9 +7,9 @@
 //! - Time-window validity `[evaluated_at, next_validity_boundary)` + clock-rollback rejection
 //! - Cross-scope move dual invalidation (`old_scope`, `new_scope`) + immediate forget barrier
 
-use crate::database::{DbError, DuckDbEngine};
+use crate::database::{DbError, SqliteEngine};
 use crate::resource_gate::{ResourceGate, ResourceKey, ResourceRequirement};
-use duckdb::{Connection, Transaction};
+use rusqlite::{Connection, Transaction};
 use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,7 +68,7 @@ pub fn record_memory_change_in_tx(
         "INSERT INTO memory_changes (change_id, scope, domain, entity_id, operation_id, created_at_ms)
          VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (change_id) DO NOTHING",
-        duckdb::params![change_id, scope, domain, entity_id, operation_id, now_ms],
+        rusqlite::params![change_id, scope, domain, entity_id, operation_id, now_ms],
     )?;
     Ok(())
 }
@@ -115,16 +115,16 @@ pub fn read_scope_version(
 ) -> Result<ScopeDomainVersion, DbError> {
     let base: (i64, i64) = match conn.query_row(
         "SELECT epoch, retired_count FROM memory_change_bases WHERE scope = ? AND domain = ?",
-        duckdb::params![scope, domain],
+        rusqlite::params![scope, domain],
         |r| Ok((r.get(0)?, r.get(1)?)),
     ) {
         Ok(v) => v,
-        Err(duckdb::Error::QueryReturnedNoRows) => (1, 0),
+        Err(rusqlite::Error::QueryReturnedNoRows) => (1, 0),
         Err(e) => return Err(DbError::from(e)),
     };
     let live_count: i64 = conn.query_row(
         "SELECT COUNT(*) FROM memory_changes WHERE scope = ? AND domain = ?",
-        duckdb::params![scope, domain],
+        rusqlite::params![scope, domain],
         |r| r.get(0),
     )?;
     Ok(ScopeDomainVersion {
@@ -145,7 +145,7 @@ pub fn next_validity_boundary(evaluated_at_ms: i64, boundaries: impl Iterator<It
 /// exact IDs and adding the exact deleted count to `memory_change_bases.retired_count` atomically,
 /// leaving `ScopeDomainVersion.total_events` mathematically invariant!
 pub fn compact_scope_changes(
-    engine: &DuckDbEngine,
+    engine: &SqliteEngine,
     gate: &ResourceGate,
     scope: &str,
     domain: &str,
@@ -168,12 +168,12 @@ pub fn compact_scope_changes(
         .map_err(|e| DbError::Busy(format!("Memory compactor gate failed: {e:?}")))?;
 
     let mut w = engine.checkout_writer(Duration::from_secs(5))?;
-    let tx = w.conn_mut().transaction()?;
+    let tx = w.conn_mut().transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let mut stmt = tx.prepare(
         "SELECT change_id FROM memory_changes WHERE scope = ? AND domain = ? ORDER BY created_at_ms ASC, change_id ASC LIMIT ?",
     )?;
     let ids: Vec<String> = stmt
-        .query_map(duckdb::params![scope, domain, limit as i64], |r| r.get(0))?
+        .query_map(rusqlite::params![scope, domain, limit as i64], |r| r.get(0))?
         .collect::<Result<Vec<_>, _>>()?;
     drop(stmt);
     if ids.is_empty() {
@@ -184,7 +184,7 @@ pub fn compact_scope_changes(
     for id in &ids {
         deleted += tx.execute(
             "DELETE FROM memory_changes WHERE change_id = ?",
-            duckdb::params![id],
+            rusqlite::params![id],
         )?;
     }
     tx.execute(
@@ -193,7 +193,7 @@ pub fn compact_scope_changes(
          ON CONFLICT (scope, domain) DO UPDATE SET
            retired_count = memory_change_bases.retired_count + excluded.retired_count,
            updated_at_ms = excluded.updated_at_ms",
-        duckdb::params![scope, domain, deleted as i64, now_ms],
+        rusqlite::params![scope, domain, deleted as i64, now_ms],
     )?;
     tx.commit()?;
     Ok(deleted)
@@ -202,7 +202,7 @@ pub fn compact_scope_changes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::DuckDbPoolConfig;
+    use crate::database::SqlitePoolConfig;
     use std::path::PathBuf;
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -216,7 +216,7 @@ mod tests {
     fn scope_version_remains_invariant_across_compaction_and_enforces_validity_and_clock_rollback() {
         let dir = temp_dir("in05");
         let (engine, _) =
-            DuckDbEngine::open_or_initialize(dir.join("app.duckdb"), DuckDbPoolConfig::default()).unwrap();
+            SqliteEngine::open_or_initialize(dir.join("app.duckdb"), SqlitePoolConfig::default()).unwrap();
         let gate = ResourceGate::new(32);
 
         {

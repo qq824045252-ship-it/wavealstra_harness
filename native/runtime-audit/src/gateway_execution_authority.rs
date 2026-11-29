@@ -1,5 +1,5 @@
 use crate::{Result, batch4a_writes::ensure_gateway_space_in_tx, gateway_admission};
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -141,7 +141,7 @@ fn task_grant(db: &Connection, task_id: &str) -> Result<Option<String>> {
 }
 
 pub fn read(db: &mut Connection, task_id: &str) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let result = read_authority(&tx, task_id)?;
     tx.commit()?;
     Ok(result)
@@ -199,7 +199,7 @@ fn read_authority(db: &Connection, task_id: &str) -> Result<Value> {
 }
 
 pub fn write(db: &mut Connection, request: Materialize) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     match materialize(&tx, request) {
         Ok(result) => {
             crate::request_control::commit(tx)?;
@@ -230,8 +230,8 @@ fn materialize(db: &Connection, request: Materialize) -> Result<Value> {
         return Ok(denied("ASSIGNMENT_CHANGED"));
     }
     let (platform, audience, text): (String, String, String) = db.query_row(
-        "SELECT platform,coalesce(json_extract_string(payload_json,'$.audience'),'shared'),
-            json_extract_string(payload_json,'$.text') FROM gateway_inbox
+        "SELECT platform,coalesce((payload_json ->> '$.audience'),'shared'),
+            (payload_json ->> '$.text') FROM gateway_inbox
          WHERE channel_id=? AND account_key=? AND chat_id=? AND message_id=?",
         params![channel, source.connection_key, source.chat_id, source.message_id],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),

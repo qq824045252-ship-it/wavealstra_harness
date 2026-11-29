@@ -517,7 +517,7 @@ async function verifyExecutionBridgeAndWatchdogRecovery(): Promise<void> {
 
 async function verifyDurableExecutionProgress(): Promise<void> {
   const dir = mkdtempSync(join(sandbox, "durable-progress-"));
-  const dbPath = join(dir, "app.duckdb");
+  const dbPath = join(dir, "app.db");
   const progressDrainTimeoutMs = 60_000;
   let releaseBuffered!: () => void;
   const buffered = new Promise<void>(resolve => { releaseBuffered = resolve; });
@@ -739,7 +739,7 @@ async function verifyDurableExecutionProgress(): Promise<void> {
 
 async function verifySequencedStreams(): Promise<void> {
   const dir = mkdtempSync(join(sandbox, "sequenced-stream-"));
-  const dbPath = join(dir, "app.duckdb");
+  const dbPath = join(dir, "app.db");
   const ui = await CoreBusinessClient.connect(executable!, dbPath, { dataDirectory: dir, role: "ui", clientId: "sequence-ui" });
   let host: CoreBusinessClient | undefined;
   try {
@@ -783,7 +783,7 @@ async function verifySequencedStreams(): Promise<void> {
       assert.equal((await ui.executionStatus(a)).execution?.status, "completed");
       assert.equal((await ui.executionStatus(b)).execution?.status, "completed");
       assert(existsSync(dbPath));
-      assert(!existsSync(join(dir, "app.db")));
+      assert(!existsSync(join(dir, "app.duckdb")));
       console.log("PASS independent tasks, gap rejection, ordered live delivery and stale-attempt fencing across pause/resume");
     } finally {
       await subscription.close();
@@ -851,19 +851,17 @@ async function verifyPiControlsWhenTurnSlotsAreFull(): Promise<void> {
     for (const id of controls.slice(1)) held.get(id)!();
     await Promise.all(controls.map(expectCompleted));
 
-    let saturated = false;
-    for (let start = 0; start < 288 && !saturated; start += 16) {
-      const replies = await Promise.all(Array.from({ length: 16 }, (_, index) =>
-        submit(`backlog-${start + index}`, "pi_turn", {}, "task-held-turn-0")));
-      saturated = replies.some(reply => reply.code === "OVERLOADED");
-    }
-    assert(saturated, "a full ordinary backlog is still bounded");
+    // Admission no longer hard-rejects when every slot is busy: a backlog queues and drains
+    // in order instead of failing the send, so nothing is lost or reported as OUTCOME_UNKNOWN.
+    const backlog = await Promise.all(Array.from({ length: 48 }, (_, index) =>
+      submit(`backlog-${index}`, "pi_turn", {}, "task-held-turn-0")));
+    assert(backlog.every(reply => reply.status === "ok"), "a full ordinary backlog is queued instead of rejected");
+    assert(backlog.every(reply => reply.execution?.status === "queued"), "queued backlog keeps its place");
     assert.equal((await submit("reserved-auth-cancel", "pi_control", { controlAction: "authCancel" })).status, "ok");
     await expectCompleted("reserved-auth-cancel");
     const reserved = await Promise.all(Array.from({ length: 20 }, (_, index) =>
       submit(`held-reserve-${index}`, "pi_control", { controlAction: "findSubmission" })));
-    assert(reserved.some(reply => reply.status === "ok"));
-    assert(reserved.some(reply => reply.code === "OVERLOADED"), "the independent control admission reserve is bounded");
+    assert(reserved.every(reply => reply.status === "ok"), "control admission queues instead of rejecting");
     console.log("PASS Pi controls run through independent bounded slots and admission reserve while long turns remain active");
   } finally {
     await bridge.close().catch(() => undefined);

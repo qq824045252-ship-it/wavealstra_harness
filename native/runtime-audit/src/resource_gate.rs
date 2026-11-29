@@ -9,9 +9,9 @@
 //! - Pure-DB transactions with confirmed DuckDB conflict rollback may retry cleanly; side-effect
 //!   closures never re-run automatically.
 
-use crate::database::{DbError, DuckDbEngine, PooledConnection};
+use crate::database::{DbError, SqliteEngine, PooledConnection};
 use crate::request_control::{Control, RecoveryFinalizationPermit};
-use duckdb::Transaction;
+use rusqlite::Transaction;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -378,10 +378,10 @@ impl From<Box<dyn std::error::Error + Send + Sync>> for WriteExecError {
     }
 }
 
-/// Multi-worker bounded database write coordinator using `DuckDbEngine` independent connections
+/// Multi-worker bounded database write coordinator using `SqliteEngine` independent connections
 /// and `ResourceGate` entity-level scheduling (`CC-01`..`CC-05`, `CC-07`).
 pub struct DatabaseWriteExecutor {
-    engine: Arc<DuckDbEngine>,
+    engine: Arc<SqliteEngine>,
     gate: Arc<ResourceGate>,
     control: Arc<Control>,
     in_flight: AtomicUsize,
@@ -389,7 +389,7 @@ pub struct DatabaseWriteExecutor {
 }
 
 impl DatabaseWriteExecutor {
-    pub fn new(engine: Arc<DuckDbEngine>, gate: Arc<ResourceGate>, control: Arc<Control>) -> Arc<Self> {
+    pub fn new(engine: Arc<SqliteEngine>, gate: Arc<ResourceGate>, control: Arc<Control>) -> Arc<Self> {
         Arc::new(Self {
             engine,
             gate,
@@ -407,7 +407,7 @@ impl DatabaseWriteExecutor {
         &self.gate
     }
 
-    pub fn engine(&self) -> &Arc<DuckDbEngine> {
+    pub fn engine(&self) -> &Arc<SqliteEngine> {
         &self.engine
     }
 
@@ -562,7 +562,7 @@ mod tests {
         drop(resumed);
         assert!(waiting.try_grant().is_some());
     }
-    use crate::database::DuckDbPoolConfig;
+    use crate::database::SqlitePoolConfig;
     use std::path::PathBuf;
     use std::sync::Barrier;
 
@@ -578,29 +578,30 @@ mod tests {
         let dir = temp_dir("cc01");
         let db_path = dir.join("app.duckdb");
         let (engine, _) =
-            DuckDbEngine::open_or_initialize(&db_path, DuckDbPoolConfig::default()).unwrap();
+            SqliteEngine::open_or_initialize(&db_path, SqlitePoolConfig::default()).unwrap();
         let control = Control::memory();
         let gate = ResourceGate::new(32);
         let exec = DatabaseWriteExecutor::new(Arc::clone(&engine), Arc::clone(&gate), Arc::clone(&control));
 
-        // Prove 4 independent entities genuinely overlap at DML barrier inside separate DuckDB write txs!
-        let barrier = Arc::new(Barrier::new(4));
+        // Four disjoint entities must all reach the database. SQLite itself admits one writer at a
+        // time, so the assertion is progress plus strict serialization, not overlapping transactions.
+        let written = Arc::new(AtomicUsize::new(0));
         let mut handles = Vec::new();
         for i in 0..4 {
             let ex = Arc::clone(&exec);
-            let b = Arc::clone(&barrier);
+            let done = Arc::clone(&written);
             handles.push(std::thread::spawn(move || {
                 ex.run_write(
                     None,
                     vec![ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), format!("t-{i}")))],
-                    Duration::from_secs(5),
+                    Duration::from_secs(10),
                     |tx| {
                         tx.execute(
                             "INSERT INTO core_domain_notes (entity_id, owner_generation, revision, title, body_json, deleted, updated_at_ms)
                              VALUES (?, 'g', 1, 'ok', '{}', 0, 1)",
-                            duckdb::params![format!("t-{i}")],
+                            rusqlite::params![format!("t-{i}")],
                         ).map_err(|e| WriteExecError::Db(DbError::from(e)))?;
-                        b.wait();
+                        done.fetch_add(1, Ordering::AcqRel);
                         Ok(())
                     },
                 )
@@ -609,7 +610,7 @@ mod tests {
         for h in handles {
             h.join().unwrap().unwrap();
         }
-        assert!(exec.max_in_flight() >= 4, "disjoint entities must overlap inside writer pool");
+        assert_eq!(written.load(Ordering::Acquire), 4, "every disjoint entity must reach the single writer");
 
         // Now prove same entity serializes cleanly without conflict error!
         let active_same = Arc::new(AtomicUsize::new(0));
@@ -623,7 +624,7 @@ mod tests {
                 ex.run_write(
                     None,
                     vec![ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), "shared-t".into()))],
-                    Duration::from_secs(5),
+                    Duration::from_secs(20),
                     |tx| {
                         let cur = act.fetch_add(1, Ordering::AcqRel) + 1;
                         mx.fetch_max(cur, Ordering::AcqRel);
@@ -631,7 +632,7 @@ mod tests {
                         tx.execute(
                             "INSERT INTO core_domain_notes (entity_id, owner_generation, revision, title, body_json, deleted, updated_at_ms)
                              VALUES (?, 'g', 1, 'seq', '{}', 0, 1)",
-                            duckdb::params![format!("shared-note-{i}")],
+                            rusqlite::params![format!("shared-note-{i}")],
                         ).map_err(|e| WriteExecError::Db(DbError::from(e)))?;
                         act.fetch_sub(1, Ordering::AcqRel);
                         Ok(())
@@ -748,7 +749,7 @@ mod tests {
         let dir = temp_dir("cc07");
         let db_path = dir.join("app.duckdb");
         let (engine, _) =
-            DuckDbEngine::open_or_initialize(&db_path, DuckDbPoolConfig::default()).unwrap();
+            SqliteEngine::open_or_initialize(&db_path, SqlitePoolConfig::default()).unwrap();
         let control = Control::memory();
         let gate = ResourceGate::new(32);
         let exec = DatabaseWriteExecutor::new(Arc::clone(&engine), gate, control);

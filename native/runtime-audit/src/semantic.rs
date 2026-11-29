@@ -1,5 +1,5 @@
 use crate::{Result, SqlScope};
-use duckdb::{Connection, params_from_iter, types::Value as Param};
+use rusqlite::{Connection, params_from_iter, types::Value as Param};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -66,15 +66,15 @@ pub fn search(db: &Connection, request: Search) -> Result<Vec<Hit>> {
     };
     // The host supplies the same static predicate and bound scope values as its SQLite reader.
     let sql = format!(
-        "{select} AND e.model_id=? AND e.model_version=? AND e.dimension=? AND octet_length(e.embedding)=?
+        "{select} AND e.model_id=? AND e.model_version=? AND e.dimension=? AND length(CAST(e.embedding AS BLOB))=?
          AND ({}){order}",
         request.scope.sql,
     );
     let mut parameters = vec![
         Param::Text(request.model_id),
         Param::Text(request.model_version),
-        Param::BigInt(request.dimension as i64),
-        Param::BigInt((request.dimension * 4) as i64),
+        Param::Integer(request.dimension as i64),
+        Param::Integer((request.dimension * 4) as i64),
     ];
     parameters.extend(request.scope.parameters());
     let mut statement = db.prepare(&sql)?;
@@ -88,7 +88,7 @@ pub fn search(db: &Connection, request: Search) -> Result<Vec<Hit>> {
         if !value.is_finite() || value < request.threshold {
             continue;
         }
-        let hit = || -> duckdb::Result<Hit> {
+        let hit = || -> rusqlite::Result<Hit> {
             Ok(Hit {
                 id: row.get(0)?,
                 hash: row.get(1)?,

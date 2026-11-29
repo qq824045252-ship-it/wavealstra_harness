@@ -2,7 +2,7 @@ use crate::{
     project_memory_forget::{self, Withdrawal, invalidate_projections},
     project_write::{Status, touch, writable_project_scope},
 };
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -63,7 +63,7 @@ pub struct Edit {
 }
 
 impl Evidence {
-    fn belongs_to_project(&self, db: &Connection, project: &str) -> duckdb::Result<bool> {
+    fn belongs_to_project(&self, db: &Connection, project: &str) -> rusqlite::Result<bool> {
         let sql = match self.evidence_kind.as_str() {
             "library_item" => "SELECT EXISTS(SELECT 1 FROM library_items i LEFT JOIN library_spaces s ON s.id=i.space_id
                 WHERE i.id=?1 AND (s.kind='personal' OR s.project_id IS NULL OR s.project_id=?2))",
@@ -83,7 +83,7 @@ pub fn create(
     memory: Memory,
     actor_task_id: Option<&str>,
     promotion: Option<Promotion>,
-) -> duckdb::Result<Status> {
+) -> rusqlite::Result<Status> {
     let status = writable_project_scope(db, project, actor_task_id)?;
     if status != Status::Changed {
         return Ok(status);
@@ -122,7 +122,7 @@ pub fn create(
             params![link.id, project, link.event_id, title, memory.id, memory.title, link.promoted_by, link.created_at],
         )?;
         if inserted != 1 {
-            return Err(duckdb::Error::StatementChangedRows(inserted));
+            return Err(rusqlite::Error::ExecuteReturnedResults);
         }
     }
     invalidate_projections(db, project, memory.created_at)?;
@@ -135,7 +135,7 @@ pub fn edit(
     project: &str,
     edit: Edit,
     actor_task_id: Option<&str>,
-) -> duckdb::Result<Status> {
+) -> rusqlite::Result<Status> {
     let status = writable_project_scope(db, project, actor_task_id)?;
     if status != Status::Changed {
         return Ok(status);
@@ -175,7 +175,7 @@ pub fn edit(
         ],
     )?;
     if changed != 1 {
-        return Err(duckdb::Error::StatementChangedRows(changed));
+        return Err(rusqlite::Error::ExecuteReturnedResults);
     }
     let versioned = db.execute(
         "INSERT INTO memory_revisions(id,memory_id,revision,kind,title,content,status,importance,confidence,
@@ -185,7 +185,7 @@ pub fn edit(
         params![edit.revision_id, revision + 1, edit.id],
     )?;
     if versioned != 1 {
-        return Err(duckdb::Error::StatementChangedRows(versioned));
+        return Err(rusqlite::Error::ExecuteReturnedResults);
     }
     if (previous_kind == "procedure" || edit.kind == "procedure")
         && (previous_kind != edit.kind
@@ -228,7 +228,7 @@ pub fn detach(
     project: &str,
     id: &str,
     withdrawal: Withdrawal,
-) -> duckdb::Result<Status> {
+) -> rusqlite::Result<Status> {
     let status = writable_project_scope(db, project, None)?;
     if status != Status::Changed {
         return Ok(status);
@@ -249,7 +249,7 @@ pub fn detach(
     Ok(Status::Changed)
 }
 
-fn insert_memory(db: &Connection, project: &str, memory: &Memory) -> duckdb::Result<()> {
+fn insert_memory(db: &Connection, project: &str, memory: &Memory) -> rusqlite::Result<()> {
     db.execute(
         "INSERT INTO memory_records(id,kind,title,content,status,importance,confidence,explicit,source_type,
                 source_task_id,content_hash,created_at,updated_at,metadata_json)

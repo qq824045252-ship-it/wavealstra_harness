@@ -7,7 +7,7 @@ use crate::business_protocol::{
     current_core_generation, dispatch_waiting_executions, ensure_tables as ensure_protocol_tables,
 };
 use crate::work_scheduler::{now_ms, sha256_hex};
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -573,7 +573,7 @@ pub fn execute_write(
     ensure_protocol_tables(db, &core_gen)?;
     ensure_dots_scheduler_tables(db)?;
 
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let mut events = Vec::new();
     let mut dispatches = Vec::new();
 
@@ -771,11 +771,11 @@ pub fn run_supervised_tick(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::CANONICAL_DUCKDB_SCHEMA_SQL;
+    use crate::database::APP_SCHEMA_SQL;
 
     fn setup_db() -> Connection {
         let conn = Connection::open_in_memory().expect("open memory db");
-        conn.execute_batch(CANONICAL_DUCKDB_SCHEMA_SQL).expect("schema");
+        conn.execute_batch(APP_SCHEMA_SQL).expect("schema");
         let core_gen = current_core_generation();
         ensure_protocol_tables(&conn, &core_gen).expect("protocol tables");
         ensure_dots_scheduler_tables(&conn).expect("dots tables");
@@ -847,7 +847,7 @@ mod tests {
         assert!(disp_count <= 2);
         let run_count: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM core_execution_runs WHERE kind = 'dots_control' AND json_extract_string(payload_json, '$.dotsControlCycle') = 'google'",
+                "SELECT COUNT(*) FROM core_execution_runs WHERE kind = 'dots_control' AND (payload_json ->> '$.dotsControlCycle') = 'google'",
                 [],
                 |r| r.get(0),
             )
@@ -858,7 +858,7 @@ mod tests {
         let mut settle_events = Vec::new();
         let failed_exec_id: String = conn
             .query_row(
-                "SELECT execution_id FROM core_execution_runs WHERE kind = 'dots_control' AND json_extract_string(payload_json, '$.dotsControlCycle') = 'google' ORDER BY created_at_ms DESC LIMIT 1",
+                "SELECT execution_id FROM core_execution_runs WHERE kind = 'dots_control' AND (payload_json ->> '$.dotsControlCycle') = 'google' ORDER BY created_at_ms DESC LIMIT 1",
                 [],
                 |r| r.get(0),
             )

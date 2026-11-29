@@ -1,7 +1,7 @@
 use crate::Result;
 use crate::resource_gate::ResourceKey;
 use crate::sqlite_rows::records;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -195,7 +195,7 @@ pub fn resource() -> ResourceKey {
 
 fn groups(db: &Connection) -> Result<Vec<Value>> {
     records(db,
-        "SELECT key,kind,scope,count(*) total,max(TRY_CAST(json_extract(replay,'$.repairMs') AS DOUBLE)) cost
+        "SELECT key,kind,scope,count(*) total,max(CAST(json_extract(replay,'$.repairMs') AS DOUBLE)) cost
          FROM improvement_observations GROUP BY key,kind,scope
          HAVING kind<>'sequence' OR count(DISTINCT (task,conversation,json_extract(source,'$.input')))>=2",
         [],
@@ -269,7 +269,7 @@ fn report(db: &Connection, export_week: Option<String>) -> Result<Value> {
     let children = records(
         db,
         "SELECT task,directory,summary FROM improvement_child_evidence
-         ORDER BY TRY_CAST(json_extract(summary,'$.startedAt') AS BIGINT) DESC,task,conversation",
+         ORDER BY CAST(json_extract(summary,'$.startedAt') AS BIGINT) DESC,task,conversation",
         [],
     )?;
     Ok(json!({ "managed": managed(db)?, "items": items, "runs": runs, "children": children }))
@@ -366,35 +366,35 @@ fn subagent_diagnostics(db: &Connection, task: &str, id: &str) -> Result<Value> 
         "WITH requests AS (
             SELECT record_json AS r FROM task_request_diagnostics
             WHERE task_id = ?1
-              AND json_extract_string(try_cast(record_json AS JSON), '$.sourceKind') = 'subagent'
-              AND json_extract_string(try_cast(record_json AS JSON), '$.executionScope') = ?1
-              AND json_extract_string(try_cast(record_json AS JSON), '$.conversationId') = ?2
+              AND ((CASE WHEN json_valid(record_json) THEN record_json END) ->> '$.sourceKind') = 'subagent'
+              AND ((CASE WHEN json_valid(record_json) THEN record_json END) ->> '$.executionScope') = ?1
+              AND ((CASE WHEN json_valid(record_json) THEN record_json END) ->> '$.conversationId') = ?2
          ), execution_ids AS (
             SELECT COALESCE(
-                json_extract_string(try_cast(r AS JSON), '$.executionId'),
-                'durable:' || ?1 || ':' || ?2 || ':' || COALESCE(json_extract_string(try_cast(r AS JSON), '$.generationTaskId'), '')
+                ((CASE WHEN json_valid(r) THEN r END) ->> '$.executionId'),
+                'durable:' || ?1 || ':' || ?2 || ':' || COALESCE(((CASE WHEN json_valid(r) THEN r END) ->> '$.generationTaskId'), '')
             ) AS id FROM requests
             UNION
-            SELECT json_extract_string(try_cast(record_json AS JSON), '$.executionId') AS id
+            SELECT ((CASE WHEN json_valid(record_json) THEN record_json END) ->> '$.executionId') AS id
             FROM task_tool_diagnostics
             WHERE task_id = ?1
-              AND json_extract_string(try_cast(record_json AS JSON), '$.sourceKind') = 'subagent'
-              AND json_extract_string(try_cast(record_json AS JSON), '$.conversationId') = ?2
+              AND ((CASE WHEN json_valid(record_json) THEN record_json END) ->> '$.sourceKind') = 'subagent'
+              AND ((CASE WHEN json_valid(record_json) THEN record_json END) ->> '$.conversationId') = ?2
          ), waits AS (
             SELECT i.* FROM conversation_interactions i
             WHERE i.task_id = ?1 AND i.execution_id IN (SELECT id FROM execution_ids WHERE id IS NOT NULL)
          )
          SELECT
-            count(*)::BIGINT,
-            CASE WHEN count(TRY_CAST(json_extract_string(try_cast(r AS JSON), '$.usage.input') AS DOUBLE)) = count(*)
-                 THEN CAST(sum(TRY_CAST(json_extract_string(try_cast(r AS JSON), '$.usage.input') AS DOUBLE)) AS BIGINT) END,
-            CASE WHEN count(TRY_CAST(json_extract_string(try_cast(r AS JSON), '$.usage.output') AS DOUBLE)) = count(*)
-                 THEN CAST(sum(TRY_CAST(json_extract_string(try_cast(r AS JSON), '$.usage.output') AS DOUBLE)) AS BIGINT) END,
-            CASE WHEN count(TRY_CAST(json_extract_string(try_cast(r AS JSON), '$.usage.cacheRead') AS DOUBLE)) = count(*)
-                 THEN CAST(sum(TRY_CAST(json_extract_string(try_cast(r AS JSON), '$.usage.cacheRead') AS DOUBLE)) AS BIGINT) END,
-            (SELECT count(*)::BIGINT FROM waits),
-            (SELECT count(*)::BIGINT FROM waits WHERE status = 'resolved'),
-            (SELECT CAST(sum(GREATEST(0, resolved_at - created_at)) AS BIGINT) FROM waits WHERE resolved_at IS NOT NULL)
+            count(*),
+            CASE WHEN count(CAST(((CASE WHEN json_valid(r) THEN r END) ->> '$.usage.input') AS DOUBLE)) = count(*)
+                 THEN CAST(sum(CAST(((CASE WHEN json_valid(r) THEN r END) ->> '$.usage.input') AS DOUBLE)) AS BIGINT) END,
+            CASE WHEN count(CAST(((CASE WHEN json_valid(r) THEN r END) ->> '$.usage.output') AS DOUBLE)) = count(*)
+                 THEN CAST(sum(CAST(((CASE WHEN json_valid(r) THEN r END) ->> '$.usage.output') AS DOUBLE)) AS BIGINT) END,
+            CASE WHEN count(CAST(((CASE WHEN json_valid(r) THEN r END) ->> '$.usage.cacheRead') AS DOUBLE)) = count(*)
+                 THEN CAST(sum(CAST(((CASE WHEN json_valid(r) THEN r END) ->> '$.usage.cacheRead') AS DOUBLE)) AS BIGINT) END,
+            (SELECT count(*) FROM waits),
+            (SELECT count(*) FROM waits WHERE status = 'resolved'),
+            (SELECT CAST(sum(max(0, resolved_at - created_at)) AS BIGINT) FROM waits WHERE resolved_at IS NOT NULL)
          FROM requests",
         params![task, id],
         |r| {
@@ -431,17 +431,17 @@ fn source_context(
         let sql = format!(
             "SELECT record_json FROM {table}
              WHERE task_id = ?1
-               AND json_extract_string(try_cast(record_json AS JSON), '$.conversationId') = ?2
-               AND json_extract_string(try_cast(record_json AS JSON), '$.generationTaskId') = ?3
-               AND json_extract_string(try_cast(record_json AS JSON), '$.sourceKind') = ?4
-               AND (json_extract_string(try_cast(record_json AS JSON), '$.executionScope') = ?1
-                    OR json_extract_string(try_cast(record_json AS JSON), '$.executionScope') IS NULL)
+               AND ((CASE WHEN json_valid(record_json) THEN record_json END) ->> '$.conversationId') = ?2
+               AND ((CASE WHEN json_valid(record_json) THEN record_json END) ->> '$.generationTaskId') = ?3
+               AND ((CASE WHEN json_valid(record_json) THEN record_json END) ->> '$.sourceKind') = ?4
+               AND (((CASE WHEN json_valid(record_json) THEN record_json END) ->> '$.executionScope') = ?1
+                    OR ((CASE WHEN json_valid(record_json) THEN record_json END) ->> '$.executionScope') IS NULL)
              ORDER BY started_at LIMIT 64"
         );
         let mut stmt = db.prepare(&sql)?;
         let rows = stmt
             .query_map(params![task, conversation, gen_str, actor], |r| r.get::<_, String>(0))?
-            .collect::<duckdb::Result<Vec<_>>>()?;
+            .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows
             .into_iter()
             .filter_map(|raw| serde_json::from_str::<Value>(&raw).ok())
@@ -515,7 +515,7 @@ fn source_context(
                 "SELECT evidence_id, kind, provenance, source_ref, criterion_ids_json
                  FROM work_evidence
                  WHERE work_id = ?1 AND intent_revision = ?2 AND input_snapshot_id = ?3
-                   AND evidence_id IN (SELECT json_extract_string(value, '$') FROM json_each(?4))
+                   AND evidence_id IN (SELECT value FROM json_each(?4))
                  ORDER BY recorded_at",
                 params![gid, rev, snap, refs],
             )?,
@@ -541,7 +541,7 @@ fn source_context(
 }
 
 pub fn read(db: &mut Connection, query: Query) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let data = read_inner(&tx, query)?;
     tx.commit()?;
     Ok(json!({ "status": "ok", "data": data }))
@@ -559,7 +559,7 @@ fn needs_review(db: &Connection, week: &str) -> Result<bool> {
 }
 
 pub fn write(db: &mut Connection, mutation: Mutation) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let now = crate::request_control::now_ms() as i64;
     let data = match mutation {
         Mutation::Begin { owner, week, at, scheduled } => {
@@ -611,7 +611,7 @@ fn apply(db: &Connection, change: Change) -> Result<Value> {
             let mut added = 0;
             for observation in observations {
                 added += db.execute(
-                    "INSERT INTO improvement_observations VALUES(?,?,?,?,?,?,?,?,?,nextval('improvement_event_order')) ON CONFLICT DO NOTHING",
+                    "INSERT INTO improvement_observations VALUES(?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(seq_ord),0)+1 FROM improvement_observations)) ON CONFLICT DO NOTHING",
                     params![observation.key,observation.kind,observation.scope,task,conversation,observation.entry,
                             observation.source,observation.replay,observation.generation],
                 )?;
@@ -723,11 +723,13 @@ fn apply(db: &Connection, change: Change) -> Result<Value> {
                 params![issues, week],
             )?;
             db.execute(r#"
+                WITH RECURSIVE missed(week) AS (
+                    SELECT date((SELECT max(week) FROM improvement_cycles WHERE week<?2 AND finished=1), '+7 day')
+                    UNION ALL
+                    SELECT date(week, '+7 day') FROM missed WHERE date(week, '+7 day') <= date(?3, '-7 day')
+                )
                 INSERT INTO improvement_cycles(week,"at")
-                SELECT CAST(CAST(week AS DATE) AS VARCHAR),?
-                FROM generate_series((SELECT CAST(max(week) AS DATE) FROM improvement_cycles WHERE week<? AND finished=1) + 7,
-                                     CAST(? AS DATE) - 7,INTERVAL '7 days') AS missed(week)
-                ON CONFLICT DO NOTHING
+                SELECT week, ?1 FROM missed ON CONFLICT DO NOTHING
             "#, params![at,week,week])?;
         }
         Change::MarkExported { week, finished } => {

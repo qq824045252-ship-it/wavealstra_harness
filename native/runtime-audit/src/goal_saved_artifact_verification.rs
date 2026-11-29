@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -111,13 +111,13 @@ pub(super) fn confirm(
     };
     let registered: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM durable_entries e WHERE e.store_id=?1 AND e.kind='mybuddy.artifact-registered'
-           AND json_extract_string(e.record_json,'$.data.path')=?2
-           AND json_extract_string(e.record_json,'$.data.digest')=?3
-           AND json_extract_string(e.record_json,'$.data.snapshotPath')=?4
-           AND json_extract_string(e.record_json,'$.data.previewManifestPath') IS NOT DISTINCT FROM ?5
-           AND TRY_CAST(json_extract(e.record_json,'$.data.toolTaskId') AS BIGINT)=?6
-           AND TRY_CAST(json_extract(e.record_json,'$.data.registeredAt') AS BIGINT)=?7
-           AND (NOT ?8 OR NOT contains(json_extract_string(e.record_json,'$.data.toolCallId'),'#web-bundle:')))",
+           AND (e.record_json ->> '$.data.path')=?2
+           AND (e.record_json ->> '$.data.digest')=?3
+           AND (e.record_json ->> '$.data.snapshotPath')=?4
+           AND (e.record_json ->> '$.data.previewManifestPath') IS NOT DISTINCT FROM ?5
+           AND CAST(json_extract(e.record_json,'$.data.toolTaskId') AS BIGINT)=?6
+           AND CAST(json_extract(e.record_json,'$.data.registeredAt') AS BIGINT)=?7
+           AND (NOT ?8 OR NOT (instr((e.record_json ->> '$.data.toolCallId'),'#web-bundle:')>0)))",
         params![store, source.path, source.digest, source.snapshot_path, source.manifest_path,
             source.tool_task_id, source.registered_at, legacy], |row| row.get(0),
     )?;

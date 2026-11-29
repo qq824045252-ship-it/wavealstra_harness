@@ -41,7 +41,7 @@ const exe = resolve(
       ? "out/native/win-x64/mybuddy-runtime-audit.exe"
       : "out/native/linux-x64/mybuddy-runtime-audit"),
 );
-const path = join(root, "app.duckdb");
+const path = join(root, "app.db");
 await initializeCoreDatabase(exe, root, path, CURRENT_DATABASE_SCHEMA_VERSION);
 const db = await AppDatabase.open(path, {
   runtimeAuditExecutable: exe,
@@ -760,7 +760,7 @@ try {
       process.exitCode = 1;
     }
   }
-  assert.ok(!existsSync(join(root, "app.db")));
+  assert.ok(!existsSync(join(root, "app.duckdb")));
 } finally {
   await db.runtimeAuditReader?.close();
   await shutdownCoreWorker(root, path);

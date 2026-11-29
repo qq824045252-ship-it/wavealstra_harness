@@ -1,5 +1,5 @@
 use crate::{Result, javascript_whitespace, usage_live};
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -412,9 +412,9 @@ pub(super) fn model_from_id(id: &str) -> Option<(&str, &str)> {
     (!provider.is_empty() && !model.is_empty()).then_some((provider, model))
 }
 
-fn has_tasks(db: &Connection) -> duckdb::Result<bool> {
+fn has_tasks(db: &Connection) -> rusqlite::Result<bool> {
     db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_schema='main' AND table_name='tasks')",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='tasks')",
         [],
         |row| row.get(0),
     )
@@ -422,7 +422,7 @@ fn has_tasks(db: &Connection) -> duckdb::Result<bool> {
 
 type Watermark = (Option<String>, Option<u64>, Option<f64>);
 
-fn watermark(db: &Connection, file: &str) -> duckdb::Result<Option<Watermark>> {
+fn watermark(db: &Connection, file: &str) -> rusqlite::Result<Option<Watermark>> {
     db.prepare(
         "SELECT last_entry_id,file_size,file_mtime FROM usage_backfill_state WHERE session_file=?1",
     )?
@@ -466,7 +466,7 @@ fn reconcile(
     )?;
     let live = live
         .query_map([file], |row| row.get::<_, String>(0))?
-        .collect::<duckdb::Result<Vec<_>>>()?;
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut handled = 0;
     let mut claimed = std::collections::HashSet::new();
     let mut claim = db.prepare(
@@ -676,7 +676,7 @@ fn reattribute(db: &Connection) -> Result<usize> {
                 row.get::<_, String>(3)?,
             ))
         })?
-        .collect::<duckdb::Result<Vec<_>>>()?;
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut update = db.prepare("UPDATE usage_events SET provider=?1,model=?2,response_model=COALESCE(response_model,?3) WHERE entry_id=?4")?;
     let mut changed = 0;
     for (id, old_provider, old_model, id_attributed) in rows {
@@ -702,7 +702,7 @@ pub fn run(db: &mut Connection, job: Job) -> Result<Value> {
             if session.assistants.is_empty() && session.overhead.is_empty() {
                 return Ok(json!(0));
             }
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if !unchanged(&file, stamp) {
                 return Ok(json!("changed"));
             }
@@ -728,7 +728,7 @@ pub fn run(db: &mut Connection, job: Job) -> Result<Value> {
                 }
                 Ok(())
             })?;
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if !unchanged(&file, stamp) {
                 return Ok(json!("changed"));
             }
@@ -737,7 +737,7 @@ pub fn run(db: &mut Connection, job: Job) -> Result<Value> {
             count
         }
         Job::Reattribute => {
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let count = reattribute(&tx)?;
             tx.commit()?;
             count
@@ -747,19 +747,19 @@ pub fn run(db: &mut Connection, job: Job) -> Result<Value> {
             captured_at,
             coverage,
         } => {
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let count = usage_live::record(&tx, *input, captured_at, coverage)?;
             tx.commit()?;
             count
         }
         Job::RepairCoverage => {
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let count = usage_live::repair_coverage(&tx)?;
             tx.commit()?;
             count
         }
         Job::SubagentBatch { entries, coverage } => {
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let count = subagent_rows(&tx, entries, coverage)?;
             tx.commit()?;
             count
@@ -770,7 +770,7 @@ pub fn run(db: &mut Connection, job: Job) -> Result<Value> {
             file_size,
             updated_at,
         } => {
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let updated = tx.execute(
                 "UPDATE usage_backfill_state
                  SET last_entry_id = ?1, file_size = ?2, file_mtime = 0, updated_at = ?3
@@ -795,7 +795,7 @@ pub fn run(db: &mut Connection, job: Job) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::parse_iso_timestamp_ms;
-    use duckdb::Connection;
+    use rusqlite::Connection;
 
     #[test]
     fn parses_iso_timestamps_without_sqlite_unixepoch() {
@@ -808,7 +808,7 @@ mod tests {
     }
 
     #[test]
-    fn duckdb_supports_json_and_string_functions_used_across_core() {
+    fn sqlite_supports_json_and_string_functions_used_across_core() {
         let db = Connection::open_in_memory().unwrap();
         let n: i64 = db.query_row("SELECT count(*) FROM json_each('[\"a\",\"b\"]')", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 2);
@@ -816,11 +816,11 @@ mod tests {
         assert_eq!(pos, 7);
         let obj: String = db.query_row("SELECT CAST(json_object('a', 1, 'b', 'x') AS VARCHAR)", [], |r| r.get(0)).unwrap();
         assert!(obj.contains("\"a\""));
-        let ts: String = db.query_row("SELECT strftime(epoch_ms(1795824000123), '%Y-%m-%dT%H:%M:%S.%gZ')", [], |r| r.get(0)).unwrap();
+        let ts: String = db.query_row("SELECT (strftime('%Y-%m-%dT%H:%M:%S', 1795824000123 / 1000, 'unixepoch') || '.' || printf('%03d', 1795824000123 % 1000) || 'Z')", [], |r| r.get(0)).unwrap();
         assert!(ts.starts_with("2026-11-28T"));
         // Verify 2-arg json_each used in conversation_runtime_data.rs
         let two_arg: i64 = db.query_row(
-            "SELECT count(*) FROM json_each('{\"assistantMessageIds\":[\"m1\",\"m2\"]}', '$.assistantMessageIds') j WHERE json_extract_string(j.value,'$')='m2'",
+            "SELECT count(*) FROM json_each('{\"assistantMessageIds\":[\"m1\",\"m2\"]}', '$.assistantMessageIds') j WHERE j.value='m2'",
             [],
             |r| r.get(0),
         ).unwrap();

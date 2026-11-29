@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, params};
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -95,8 +95,8 @@ pub fn repair(db: &mut Connection, preview: &RepairPreview) -> RepairReply {
     }
 }
 
-fn apply_repair(db: &mut Connection, preview: &RepairPreview) -> duckdb::Result<(usize, usize)> {
-    let transaction = db.transaction()?;
+fn apply_repair(db: &mut Connection, preview: &RepairPreview) -> rusqlite::Result<(usize, usize)> {
+    let transaction = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let orphan = orphan_predicate(&transaction)?;
     let (workspace_exists, library_exists) = binding_predicates(&transaction)?;
     let mut deleted_edges = 0;
@@ -123,7 +123,7 @@ fn apply_repair(db: &mut Connection, preview: &RepairPreview) -> duckdb::Result<
 }
 
 pub fn scan(db: &mut Connection) -> Result<Report> {
-    let snapshot = db.transaction()?;
+    let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let mut findings = Vec::new();
     scan_edges(&snapshot, &mut findings)?;
     scan_bindings(&snapshot, &mut findings)?;
@@ -148,15 +148,15 @@ pub fn scan(db: &mut Connection) -> Result<Report> {
     })
 }
 
-fn has_table(db: &Connection, table: &str) -> duckdb::Result<bool> {
+fn has_table(db: &Connection, table: &str) -> rusqlite::Result<bool> {
     db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_schema = 'main' AND table_name = ?1)",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?1)",
         [table],
         |row| row.get(0),
     )
 }
 
-fn orphan_predicate(db: &Connection) -> duckdb::Result<String> {
+fn orphan_predicate(db: &Connection) -> rusqlite::Result<String> {
     let has_artifacts = has_table(db, "artifacts")?;
     let has_library = has_table(db, "library_items")?;
     let exists = |side: &str| {
@@ -289,7 +289,7 @@ impl Dag {
     }
 }
 
-fn binding_predicates(db: &Connection) -> duckdb::Result<(&'static str, &'static str)> {
+fn binding_predicates(db: &Connection) -> rusqlite::Result<(&'static str, &'static str)> {
     let workspace_exists = "EXISTS(SELECT 1 FROM spaces WHERE id = b.workspace_id)";
     let library_exists = if has_table(db, "library_spaces")? {
         "EXISTS(SELECT 1 FROM library_spaces WHERE id = b.library_space_id)"

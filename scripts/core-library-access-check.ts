@@ -8,7 +8,7 @@ import { LibraryService } from "../src/main/library/LibraryService";
 
 const root = mkdtempSync(join(tmpdir(), "mybuddy-library-access-"));
 const exe = resolve(process.argv[2] ?? "out/native/linux-x64/mybuddy-runtime-audit");
-const path = join(root, "app.duckdb");
+const path = join(root, "app.db");
 await initializeCoreDatabase(exe, root, path, CURRENT_DATABASE_SCHEMA_VERSION);
 const open = () => AppDatabase.open(path, {runtimeAuditExecutable:exe, runtimeAuditSupervised:true});
 let db = await open();

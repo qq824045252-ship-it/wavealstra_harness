@@ -1,5 +1,5 @@
 use crate::{MAX_REPLY_BYTES, Result};
-use duckdb::{Connection, OptionalExt, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -43,7 +43,7 @@ struct FileRow {
 }
 
 impl FileRow {
-    fn from_row(row: &Row<'_>) -> duckdb::Result<Self> {
+    fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: row.get(0)?,
             relative_path: row.get(1)?,
@@ -79,7 +79,7 @@ enum Data {
 
 const FILE_FIELDS: &str = "r.id, r.relative_path, r.before_present, r.after_present, r.additions,
     r.deletions, r.stats_available, r.status, r.capture_reason, r.failure_reason";
-const PREVIEW_TOO_LARGE: &str = "GREATEST(coalesce(octet_length(r.before_bytes), 0), coalesce(octet_length(r.after_bytes), 0)) > ?3";
+const PREVIEW_TOO_LARGE: &str = "max(coalesce(length(CAST(r.before_bytes AS BLOB)), 0), coalesce(length(CAST(r.after_bytes AS BLOB)), 0)) > ?3";
 
 pub fn read(db: &Connection, query: Query) -> Result<Value> {
     let data = match query {
@@ -91,7 +91,7 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
             ))?;
             let files = statement
                 .query_map([task_id], FileRow::from_row)?
-                .collect::<duckdb::Result<_>>()?;
+                .collect::<rusqlite::Result<_>>()?;
             Data::List { files }
         }
         Query::PendingCount { task_id } => Data::PendingCount {

@@ -1,5 +1,5 @@
 use crate::{Result, sqlite_rows::records};
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -48,7 +48,7 @@ fn jobs(db: &Connection, job_id: Option<&str>) -> Result<Vec<Value>> {
     records(
         db,
         "SELECT c.*, (SELECT COUNT(*) FROM cron_runs WHERE job_id = c.id AND
-                 CASE WHEN json_extract_string(c.execution_json, '$.reminder.kind') = 'bot-reminder'
+                 CASE WHEN (c.execution_json ->> '$.reminder.kind') = 'bot-reminder'
                       THEN status = 'success' ELSE status != 'skipped' END) AS run_count
              FROM cron_jobs c WHERE ?1 IS NULL OR c.id=?1 ORDER BY c.updated_at DESC",
         [job_id],
@@ -83,11 +83,11 @@ fn runs(db: &Connection, limit: i64, job_ids: Option<Vec<String>>) -> Result<Vec
             let sql = format!(
                 "SELECT * FROM cron_runs WHERE job_id IN ({ph}) ORDER BY started_at DESC, id DESC LIMIT ?1"
             );
-            let mut boxed: Vec<duckdb::types::Value> = vec![duckdb::types::Value::BigInt(limit)];
-            boxed.extend(ids.into_iter().map(duckdb::types::Value::Text));
-            let refs: Vec<&dyn duckdb::ToSql> =
-                boxed.iter().map(|v| v as &dyn duckdb::ToSql).collect();
-            records(db, &sql, duckdb::params_from_iter(refs))
+            let mut boxed: Vec<rusqlite::types::Value> = vec![rusqlite::types::Value::Integer(limit)];
+            boxed.extend(ids.into_iter().map(rusqlite::types::Value::Text));
+            let refs: Vec<&dyn rusqlite::ToSql> =
+                boxed.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+            records(db, &sql, rusqlite::params_from_iter(refs))
         }
         None => records(
             db,

@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -174,7 +174,7 @@ pub fn write_route(
     at: i64,
 ) -> Result<()> {
     db.execute("INSERT INTO gateway_conversation_routes(seq,scope_id,delivery_key,task_id,kind,accepted_at)
-        SELECT coalesce(max(seq),0)+1,?1,?2,?3,?4,?5 FROM gateway_conversation_routes
+        SELECT coalesce(max(seq),0)+1,?1,?2,?3,?4,?5 FROM gateway_conversation_routes WHERE true
         ON CONFLICT(scope_id,delivery_key) DO NOTHING", params![scope, receipt, task, kind, at])?;
     Ok(())
 }
@@ -248,7 +248,7 @@ pub fn assignment(db: &Connection, source: Origin) -> Result<Value> {
 }
 
 pub fn admit(db: &mut Connection, request: Admission) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     match apply(&tx, request) {
         Ok(result) => {
             crate::request_control::commit(tx)?;

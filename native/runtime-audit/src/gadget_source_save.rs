@@ -6,7 +6,7 @@ use crate::{
     },
     library_text::is_link,
 };
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -110,7 +110,7 @@ pub fn save(db: &mut Connection, save: Save) -> Reply {
 
 fn apply_save(db: &mut Connection, save: Save) -> Result<Reply> {
     let gadget = gadget_root(&save.root, &save.id)?;
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if let Some(task_id) = &save.task_id {
         if !crate::workbench_data::task_can_access_gadget(&tx, &save.id, task_id)? {
             return Ok(Reply::ScopeChanged);
@@ -159,7 +159,7 @@ fn apply_save(db: &mut Connection, save: Save) -> Result<Reply> {
                 crate::workbench_write::update_gadget(&tx, &save.id, &update, save.updated_at)?
             }
             None => tx.execute(
-                "UPDATE gadgets SET updated_at=GREATEST(updated_at, ?2) WHERE id=?1",
+                "UPDATE gadgets SET updated_at=max(updated_at, ?2) WHERE id=?1",
                 params![save.id, save.updated_at],
             )?,
         };
@@ -183,7 +183,7 @@ fn apply_save(db: &mut Connection, save: Save) -> Result<Reply> {
         return Ok(tree.saved());
     }
 
-    let recovery = db.transaction()?;
+    let recovery = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let committed = committed_operation(&recovery, &save.id)?;
     let cleanup = recover(&gadget, &journal_dir, committed.as_deref());
     if committed.as_deref() == Some(save.operation_id.as_str()) {
@@ -199,7 +199,7 @@ fn apply_save(db: &mut Connection, save: Save) -> Result<Reply> {
 }
 
 fn cleanup_saved(db: &mut Connection, gadget: &Path, journal: &Path, id: &str) -> Result<()> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     recover(gadget, journal, committed_operation(&tx, id)?.as_deref())
 }
 
@@ -419,7 +419,7 @@ mod tests {
             )
             .map_err(|error| format!("prepare fixture: {error}"))?;
             let mut db = Connection::open(&db_path)?;
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             apply(&gadget, &journal_dir, &journal)
                 .map_err(|error| format!("apply fixture: {error}"))?;
             tx.execute(

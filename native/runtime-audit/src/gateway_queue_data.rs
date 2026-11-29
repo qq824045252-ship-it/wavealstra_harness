@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{params, Connection, OptionalExt};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -25,7 +25,7 @@ pub enum Query {
 }
 
 pub fn read(db: &mut Connection, query: Query) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let result = match query {
         Query::Recovery {
             channel_id,
@@ -64,7 +64,7 @@ pub fn read(db: &mut Connection, query: Query) -> Result<Value> {
                     session_key,
                     page_size + 1
                 ])?;
-                let names = rows.as_ref().map(|s| s.column_names()).unwrap_or_default();
+                let names = rows.as_ref().map(|s| s.column_names().into_iter().map(str::to_owned).collect::<Vec<_>>()).unwrap_or_default();
                 let mut bytes = 4096;
                 while let Some(row) = rows.next()? {
                     if pending.len() == page_size {
@@ -75,7 +75,7 @@ pub fn read(db: &mut Connection, query: Query) -> Result<Value> {
                     for (index, name) in names.iter().enumerate() {
                         entry.insert(
                             name.clone(),
-                            crate::database::value_ref_to_json(row.get_ref(index)?)?,
+                            crate::database::cell_to_json(row, index)?,
                         );
                     }
                     let entry = Value::Object(entry);

@@ -1,5 +1,5 @@
 use crate::{MAX_REPLY_BYTES, Result};
-use duckdb::{Connection, OptionalExt, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -69,7 +69,7 @@ pub fn read(db: &Connection, task_id: &str, after: Option<Cursor>) -> Result<Pag
              error,continued_from_run_id,continuation_mode,output_cursor,artifact_refs_json,resume_supported,
              cancel_supported,cancellation_evidence,verification_status,recovery_state,recovery_message
          FROM external_agent_runs
-         WHERE task_id=?1 AND (?2::BIGINT IS NULL OR started_at>?2 OR (started_at=?2 AND id>?3))
+         WHERE task_id=?1 AND (?2 IS NULL OR started_at>?2 OR (started_at=?2 AND id>?3))
          ORDER BY started_at,id LIMIT ?4",
     )?;
     let mut records = statement.query(params![
@@ -134,7 +134,7 @@ pub fn read(db: &Connection, task_id: &str, after: Option<Cursor>) -> Result<Pag
     Ok(Page { rows, next_cursor })
 }
 
-fn map_row(row: &Row<'_>) -> duckdb::Result<HistoryRow> {
+fn map_row(row: &Row<'_>) -> rusqlite::Result<HistoryRow> {
     Ok(HistoryRow {
         id: row.get("id")?,
         task_id: row.get("task_id")?,

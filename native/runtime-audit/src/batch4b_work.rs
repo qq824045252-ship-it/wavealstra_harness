@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -853,7 +853,7 @@ pub enum WorkOp {
 
 fn has_column(conn: &Connection, table: &str, col: &str) -> Result<bool> {
     let found: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='main' AND table_name=?1 AND column_name=?2",
+        "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name=?2",
         params![table, col],
         |row| row.get(0),
     )?;
@@ -2309,7 +2309,7 @@ pub fn apply_tx(tx: &Transaction<'_>, op: WorkOp) -> Result<Value> {
             let changes = conn.execute(
                 "INSERT INTO work_generated_artifacts(binding_id,path,digest,payload_json)
                  VALUES (?1,?2,?3,?4) ON CONFLICT(binding_id,path,digest) DO UPDATE SET payload_json=excluded.payload_json
-                 WHERE COALESCE(json_extract_string(excluded.payload_json,'$.sourceEntryId'),'') > COALESCE(json_extract_string(work_generated_artifacts.payload_json,'$.sourceEntryId'),'')",
+                 WHERE COALESCE((excluded.payload_json ->> '$.sourceEntryId'),'') > COALESCE((work_generated_artifacts.payload_json ->> '$.sourceEntryId'),'')",
                 params![binding_id, path, digest, payload_json],
             )?;
             Ok(json!({ "ok": true, "changes": changes }))

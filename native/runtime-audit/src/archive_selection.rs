@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::Connection;
+use rusqlite::Connection;
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -27,18 +27,18 @@ pub fn read(
         return Ok(Vec::new());
     }
     let mut clauses = Vec::new();
-    let mut params_vec: Vec<duckdb::types::Value> = vec![duckdb::types::Value::Text(dots_task_id.to_owned())];
+    let mut params_vec: Vec<rusqlite::types::Value> = vec![rusqlite::types::Value::Text(dots_task_id.to_owned())];
     let mut idx = 2;
     if !task_ids.is_empty() {
         let ph = crate::database::placeholders(task_ids.len(), idx);
         idx += task_ids.len();
         clauses.push(format!("id IN ({ph})"));
-        params_vec.extend(task_ids.iter().cloned().map(duckdb::types::Value::Text));
+        params_vec.extend(task_ids.iter().cloned().map(rusqlite::types::Value::Text));
     }
     if !space_ids.is_empty() {
         let ph = crate::database::placeholders(space_ids.len(), idx);
         clauses.push(format!("space_id IN ({ph})"));
-        params_vec.extend(space_ids.iter().cloned().map(duckdb::types::Value::Text));
+        params_vec.extend(space_ids.iter().cloned().map(rusqlite::types::Value::Text));
     }
     let sql = format!(
         "SELECT id,space_id,project_id,archived,cwd,session_file FROM tasks
@@ -46,9 +46,9 @@ pub fn read(
          ORDER BY updated_at DESC, id",
         clauses.join(" OR ")
     );
-    let refs: Vec<&dyn duckdb::ToSql> = params_vec.iter().map(|v| v as &dyn duckdb::ToSql).collect();
+    let refs: Vec<&dyn rusqlite::ToSql> = params_vec.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
     let mut statement = db.prepare(&sql)?;
-    let rows = statement.query_map(duckdb::params_from_iter(refs), |row| {
+    let rows = statement.query_map(rusqlite::params_from_iter(refs), |row| {
         Ok(ArchiveTaskCandidate {
             id: row.get(0)?,
             space_id: row.get(1)?,
@@ -58,5 +58,5 @@ pub fn read(
             session_file: row.get(5)?,
         })
     })?;
-    Ok(rows.collect::<duckdb::Result<_>>()?)
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }

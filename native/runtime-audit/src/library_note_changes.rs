@@ -2,7 +2,7 @@ use crate::{
     Result, library_index, library_metadata::ITEMS, library_text, scoped_notes,
     sqlite_rows::records,
 };
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
@@ -74,7 +74,7 @@ pub fn write(db: &mut Connection, change: Change, updated_at: i64) -> Result<Val
     if let Change::SaveArtifact { save }=change { return crate::library_artifact_save::write(db,save,updated_at); }
     if let Change::Import {batch}=change {return crate::library_import::apply(db,batch,updated_at);}
     if let Change::Create {document}=change { return crate::library_create_document::create(db,document,updated_at); }
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let items = match &change {
         Change::SaveArtifact {..} | Change::Import {..} | Change::Create {..} => unreachable!(),
         Change::Metadata { item, .. } => std::slice::from_ref(item),
@@ -208,7 +208,7 @@ fn restore_item(
 ) -> Result<RestoreItem> {
     let row = db
         .prepare(
-            "UPDATE library_items SET trashed_at=NULL,updated_at=GREATEST(updated_at, ?1)
+            "UPDATE library_items SET trashed_at=NULL,updated_at=max(updated_at, ?1)
          WHERE id=?2 AND coalesce(trashed_at,0)!=0 RETURNING kind,filename,size_bytes",
         )?
         .query_row(params![updated_at, item.id], |row| {

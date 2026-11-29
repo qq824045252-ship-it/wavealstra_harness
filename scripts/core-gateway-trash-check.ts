@@ -18,7 +18,7 @@ import { TaskExecutionWorkspaceLifecycle } from "../src/main/task/TaskExecutionW
 const interrupted = process.argv[3];
 const root = process.argv[4] ?? mkdtempSync(join(tmpdir(), "mybuddy-gateway-trash-"));
 const exe = resolve(process.argv[2] ?? "out/native/linux-x64/mybuddy-runtime-audit");
-const path = join(root, "app.duckdb");
+const path = join(root, "app.db");
 if (!interrupted) await initializeCoreDatabase(exe, root, path, CURRENT_DATABASE_SCHEMA_VERSION);
 const db = await AppDatabase.open(path, { runtimeAuditExecutable: exe, runtimeAuditSupervised: true });
 try {

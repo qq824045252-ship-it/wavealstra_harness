@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, Row};
+use rusqlite::{Connection, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -49,7 +49,7 @@ pub fn read_data(db: &Connection, query: Query) -> Result<Value> {
             "SELECT task_id AS taskId,message_id AS messageId,artifact_id AS artifactId,relation,
              tool_call_id AS toolCallId,created_at AS createdAt FROM artifact_message_refs
              WHERE task_id=?1 AND (?2 IS NULL OR message_id=?2) AND (?3 IS NULL OR artifact_id=?3)
-             ORDER BY created_at,rowid", duckdb::params![task_id, message_id, artifact_id])?.into()),
+             ORDER BY created_at,rowid", rusqlite::params![task_id, message_id, artifact_id])?.into()),
         Query::FileDependencies { artifact_id } => Ok(crate::sqlite_rows::records(db,
             "SELECT artifact_id AS artifactId,file_path AS filePath,dependency_kind AS dependencyKind,
              created_at AS createdAt FROM artifact_file_dependencies WHERE artifact_id=? ORDER BY created_at,rowid",
@@ -163,7 +163,7 @@ pub fn read(db: &Connection, task_ids: &[String]) -> Result<Vec<Snapshot>> {
          LEFT JOIN artifacts a ON a.task_id = q.value
          ORDER BY q.key, a.created_at, a.rowid"
     ))?;
-    let mut rows = stmt.query(duckdb::params_from_iter(task_ids.iter()))?;
+    let mut rows = stmt.query(rusqlite::params_from_iter(task_ids.iter()))?;
     let mut snapshots: Vec<Snapshot> = Vec::new();
     while let Some(row) = rows.next()? {
         let task_id: &str = row.get_ref("requested_task_id")?.as_str()?;

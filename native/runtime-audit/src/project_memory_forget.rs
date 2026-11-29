@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, params};
+use rusqlite::{Connection, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -26,7 +26,7 @@ fn withdrawal_source(
     db: &Connection,
     project: &str,
     memory_id: Option<&str>,
-) -> duckdb::Result<String> {
+) -> rusqlite::Result<String> {
     let mut stmt = db.prepare(
         "SELECT id,title,content FROM memory_records
          WHERE id IN (SELECT memory_id FROM memory_scopes WHERE scope_type='project' AND scope_id=?1)
@@ -35,7 +35,7 @@ fn withdrawal_source(
     )?;
     let mems: Vec<(String, String, String)> = stmt
         .query_map(params![project, memory_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<duckdb::Result<_>>()?;
+        .collect::<rusqlite::Result<_>>()?;
     let mut rev_stmt = db.prepare(
         "SELECT title,content FROM memory_revisions WHERE memory_id=?1 ORDER BY revision DESC",
     )?;
@@ -51,10 +51,10 @@ fn withdrawal_source(
                     "content": r.get::<_, String>(1)?,
                 }))
             })?
-            .collect::<duckdb::Result<_>>()?;
+            .collect::<rusqlite::Result<_>>()?;
         let evidence: Vec<Value> = ev_stmt
             .query_map([&id], |r| Ok(json!({ "excerpt": r.get::<_, Option<String>>(0)? })))?
-            .collect::<duckdb::Result<_>>()?;
+            .collect::<rusqlite::Result<_>>()?;
         out.push(json!({
             "id": id,
             "title": title,
@@ -83,11 +83,11 @@ pub fn is_current(
     project: &str,
     memory_id: Option<&str>,
     withdrawal: &Withdrawal,
-) -> duckdb::Result<bool> {
+) -> rusqlite::Result<bool> {
     Ok(signature(&withdrawal_source(db, project, memory_id)?) == withdrawal.signature)
 }
 
-pub fn invalidate_projections(db: &Connection, project: &str, now: i64) -> duckdb::Result<()> {
+pub fn invalidate_projections(db: &Connection, project: &str, now: i64) -> rusqlite::Result<()> {
     for table in ["memory_scenarios", "memory_core_profiles"] {
         db.execute(
             &format!(
@@ -105,7 +105,7 @@ pub fn detach(
     project: &str,
     memory_id: Option<&str>,
     withdrawal: &Withdrawal,
-) -> duckdb::Result<()> {
+) -> rusqlite::Result<()> {
     let mut put = db.prepare(
         "INSERT INTO memory_forget_targets(scope_type,scope_id,fingerprint,text_length,cutoff_at,
              allowed_message_id,value_fingerprint,guard_fingerprint,guard_length)
@@ -131,7 +131,7 @@ pub fn detach(
              WHERE scope_type='project' AND scope_id=?1 AND (?2 IS NULL OR memory_id=?2)",
         )?;
         stmt.query_map(params![project, memory_id], |r| r.get(0))?
-            .collect::<duckdb::Result<_>>()?
+            .collect::<rusqlite::Result<_>>()?
     };
     if delete_ids.is_empty() {
         return Ok(());
@@ -142,8 +142,8 @@ pub fn detach(
         let mut stmt = db.prepare(&format!(
             "SELECT id FROM memory_records WHERE kind='procedure' AND id IN ({slots})"
         ))?;
-        stmt.query_map(duckdb::params_from_iter(delete_ids.iter()), |r| r.get(0))?
-            .collect::<duckdb::Result<_>>()?
+        stmt.query_map(rusqlite::params_from_iter(delete_ids.iter()), |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?
     };
     if !proc_set.is_empty() {
         let stale_candidates: Vec<String> = {
@@ -177,11 +177,11 @@ pub fn detach(
         let mut stmt = db.prepare(&format!(
             "DELETE FROM memory_scopes WHERE scope_type='project' AND scope_id=? AND memory_id IN ({slots})"
         ))?;
-        let mut p: Vec<&dyn duckdb::ToSql> = vec![&project];
+        let mut p: Vec<&dyn rusqlite::ToSql> = vec![&project];
         for id in &delete_ids {
             p.push(id);
         }
-        stmt.execute(duckdb::params_from_iter(p))?;
+        stmt.execute(rusqlite::params_from_iter(p))?;
     }
     let orphan_ids: Vec<String> = {
         let slots = crate::database::anon_placeholders(delete_ids.len());
@@ -189,8 +189,8 @@ pub fn detach(
             "SELECT id FROM memory_records WHERE id IN ({slots})
              AND NOT EXISTS (SELECT 1 FROM memory_scopes s WHERE s.memory_id=memory_records.id)"
         ))?;
-        stmt.query_map(duckdb::params_from_iter(delete_ids.iter()), |r| r.get(0))?
-            .collect::<duckdb::Result<_>>()?
+        stmt.query_map(rusqlite::params_from_iter(delete_ids.iter()), |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?
     };
     if !orphan_ids.is_empty() {
         let slots = crate::database::anon_placeholders(orphan_ids.len());
@@ -198,42 +198,42 @@ pub fn detach(
         let doc_slots = crate::database::anon_placeholders(doc_keys.len());
         db.execute(
             &format!("DELETE FROM search_postings WHERE doc_key IN ({doc_slots})"),
-            duckdb::params_from_iter(doc_keys.iter()),
+            rusqlite::params_from_iter(doc_keys.iter()),
         )?;
         db.execute(
             &format!("DELETE FROM search_documents WHERE doc_key IN ({doc_slots})"),
-            duckdb::params_from_iter(doc_keys.iter()),
+            rusqlite::params_from_iter(doc_keys.iter()),
         )?;
         db.execute(
             &format!("DELETE FROM memory_candidates WHERE resolved_memory_id IN ({slots})"),
-            duckdb::params_from_iter(orphan_ids.iter()),
+            rusqlite::params_from_iter(orphan_ids.iter()),
         )?;
         db.execute(
             &format!("UPDATE answer_rules SET source_id=NULL WHERE source_id IN ({slots})"),
-            duckdb::params_from_iter(orphan_ids.iter()),
+            rusqlite::params_from_iter(orphan_ids.iter()),
         )?;
         db.execute(
             &format!("DELETE FROM memory_embeddings WHERE memory_id IN ({slots})"),
-            duckdb::params_from_iter(orphan_ids.iter()),
+            rusqlite::params_from_iter(orphan_ids.iter()),
         )?;
         db.execute(
             &format!("DELETE FROM memory_evidence WHERE memory_id IN ({slots})"),
-            duckdb::params_from_iter(orphan_ids.iter()),
+            rusqlite::params_from_iter(orphan_ids.iter()),
         )?;
         let double_params: Vec<&String> = orphan_ids.iter().chain(orphan_ids.iter()).collect();
         db.execute(
             &format!(
                 "DELETE FROM memory_relations WHERE from_memory_id IN ({slots}) OR to_memory_id IN ({slots})"
             ),
-            duckdb::params_from_iter(double_params),
+            rusqlite::params_from_iter(double_params),
         )?;
         db.execute(
             &format!("DELETE FROM memory_revisions WHERE memory_id IN ({slots})"),
-            duckdb::params_from_iter(orphan_ids.iter()),
+            rusqlite::params_from_iter(orphan_ids.iter()),
         )?;
         db.execute(
             &format!("DELETE FROM memory_records WHERE id IN ({slots})"),
-            duckdb::params_from_iter(orphan_ids.iter()),
+            rusqlite::params_from_iter(orphan_ids.iter()),
         )?;
     }
     Ok(())

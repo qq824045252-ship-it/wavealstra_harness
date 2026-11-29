@@ -9,7 +9,7 @@ use crate::{
     managed_storage_owner,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use duckdb::Connection;
+use rusqlite::Connection;
 use serde::Deserialize;
 use std::{
     collections::{HashMap, HashSet},
@@ -241,13 +241,13 @@ pub fn reconcile(db: &mut Connection, path: &Path) -> Result<Vec<String>> {
         return Err("Blueprint 工作空间目录必须是绝对路径".into());
     }
     let root = fs::canonicalize(path)?;
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let paths = {
         let mut query =
             tx.prepare("SELECT path FROM spaces WHERE path IS NOT NULL AND path <> ''")?;
         query
             .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<duckdb::Result<Vec<_>>>()?
+            .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let registered: HashSet<_> = paths.iter().map(|path| path_key(Path::new(path))).collect();
     let mut real_paths = None;

@@ -5,7 +5,7 @@ use crate::{
     library_text, scoped_notes,
     sqlite_rows::records,
 };
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -128,7 +128,7 @@ pub fn apply(db: &Connection, edit: Edit, at: i64) -> Result<Value> {
                     Some(project_id),
                     None,
                     db.query_row(
-                        "SELECT left(name,80)||'资料' FROM projects WHERE id=?",
+                        "SELECT substr(name,1,80)||'资料' FROM projects WHERE id=?",
                         [project_id],
                         |r| r.get(0),
                     )?,
@@ -137,7 +137,7 @@ pub fn apply(db: &Connection, edit: Edit, at: i64) -> Result<Value> {
                     None,
                     Some(workspace_id),
                     db.query_row(
-                        "SELECT left(coalesce(name,'工作空间'),80)||'资料' FROM spaces WHERE id=?",
+                        "SELECT substr(coalesce(name,'工作空间'),1,80)||'资料' FROM spaces WHERE id=?",
                         [workspace_id],
                         |r| r.get(0),
                     )?,
@@ -273,7 +273,7 @@ pub fn apply(db: &Connection, edit: Edit, at: i64) -> Result<Value> {
                 old["collection_id"].as_str()
             };
             if old["title"].as_str() != Some(next) || old["collection_id"].as_str() != folder {
-                db.execute("UPDATE library_items SET title=?,filename=?,collection_id=?,updated_at=GREATEST(updated_at+1,?) WHERE id=?",params![next,filename,folder,at,id])?;
+                db.execute("UPDATE library_items SET title=?,filename=?,collection_id=?,updated_at=max(updated_at+1,?) WHERE id=?",params![next,filename,folder,at,id])?;
                 if title.is_some() {
                     let body: Option<String> = db
                         .query_row(

@@ -1,7 +1,7 @@
 use crate::Result;
 use crate::resource_gate::ResourceKey;
 use crate::sqlite_rows::records;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -209,7 +209,7 @@ fn one(mut rows: Vec<Value>) -> Value {
 fn version_rows(
     db: &Connection,
     predicate: &str,
-    bindings: impl duckdb::Params,
+    bindings: impl rusqlite::Params,
 ) -> Result<Vec<Value>> {
     records(db, &format!("{VERSIONS} {predicate}"), bindings)
 }
@@ -236,11 +236,13 @@ fn report(db: &Connection) -> Result<Value> {
                  count(*) OVER (PARTITION BY id,revision) AS use_count,
                  row_number() OVER (PARTITION BY id,revision ORDER BY "at" DESC,seq_ord DESC) AS position
           FROM improvement_uses
+        ), limited AS (
+          SELECT * FROM ranked WHERE position<=32 ORDER BY id,revision,position
         ), samples AS (
           SELECT id,revision,max(use_count) use_count,
-                 CAST(to_json(list(struct_pack(task:=task,conversation:=conversation,actor:=actor,run:=run,
-                      kind:=kind,event:=event,"at":="at") ORDER BY position)) AS VARCHAR) uses
-          FROM ranked WHERE position<=32 GROUP BY id,revision
+                 json_group_array(json_object('task',task,'conversation',conversation,'actor',actor,'run',run,
+                      'kind',kind,'event',event,'at',"at")) uses
+          FROM limited GROUP BY id,revision
         )
         SELECT v.id,v.revision,v.previous,v.retired,v.hash,(h.revision=v.revision AND h.enabled=1) active,
                s.draft,s.replays,coalesce(u.use_count,0) AS "useCount",coalesce(u.uses,'[]') AS uses
@@ -296,13 +298,13 @@ fn read_inner(db: &Connection, query: Query) -> Result<Value> {
             params![run.task, run.conversation, run.run])?.into()),
         Query::Replays { week } => Ok(records(db,
             "SELECT v.id,v.revision,v.hash,s.draft,s.replays FROM improvement_versions v JOIN improvement_staged s ON s.hash=v.hash
-             WHERE json_extract_string(s.draft,'$.week')=? ORDER BY v.id,v.revision", [week])?.into()),
+             WHERE (s.draft ->> '$.week')=? ORDER BY v.id,v.revision", [week])?.into()),
         Query::Report => report(db),
         Query::Metrics { start, end } => {
             let rows = records(db, r#"
-            SELECT bool_or(event='accepted') accepted,bool_or(event='correction') corrected,
-                   bool_or(event IN ('error','falseTrigger')) error,bool_or(event='falseTrigger') AS "falseTrigger",
-                   bool_or(event='executed') used,bool_or(kind='tool' AND event IN ('passed','missing')) checked
+            SELECT max(event='accepted') accepted,max(event='correction') corrected,
+                   max(event IN ('error','falseTrigger')) error,max(event='falseTrigger') AS "falseTrigger",
+                   max(event='executed') used,max(kind='tool' AND event IN ('passed','missing')) checked
             FROM improvement_uses GROUP BY task,conversation,run HAVING min("at")>=? AND min("at")<?
             "#, params![start, end])?;
             let executions: i64 = db.query_row(
@@ -321,7 +323,7 @@ fn read_inner(db: &Connection, query: Query) -> Result<Value> {
 }
 
 pub fn read(db: &mut Connection, query: Query) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let data = read_inner(&tx, query)?;
     tx.commit()?;
     Ok(json!({ "status": "ok", "data": data }))
@@ -376,7 +378,7 @@ fn set_head(
     // A rollback restores the scope together with the revision it points at.
     db.execute(
         "INSERT INTO improvement_heads
-         SELECT v.id,?,?,?,json_extract_string(s.draft,'$.scope.kind'),json_extract_string(s.draft,'$.scope.id')
+         SELECT v.id,?,?,?,(s.draft ->> '$.scope.kind'),(s.draft ->> '$.scope.id')
          FROM improvement_versions v JOIN improvement_staged s ON s.hash=v.hash WHERE v.id=? AND v.revision=?
          ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,generation=excluded.generation,
            enabled=excluded.enabled,scopeKind=excluded.scopeKind,scopeId=excluded.scopeId",
@@ -420,8 +422,8 @@ fn mark_cohort(db: &Connection, at: i64) -> Result<()> {
     let next_monday = i32::try_from(day - (day + 3).rem_euclid(7) + 7)?;
     db.execute(
         "INSERT INTO improvement_dirty_weeks VALUES (
-           CAST(DATE '1970-01-01' + CAST(? AS INTEGER) AS VARCHAR),
-           nextval('improvement_event_order'))",
+           date('1970-01-01','+'||CAST(? AS TEXT)||' days'),
+           (SELECT COALESCE(MAX(token),0)+1 FROM improvement_dirty_weeks))",
         [next_monday],
     )?;
     Ok(())
@@ -434,7 +436,7 @@ fn record_use(db: &Connection, id: &str, revision: i64, use_: &Usage) -> Result<
         params![id, revision, run.task, run.conversation, run.run], |r| r.get(0),
     )?;
     let added = db.execute(
-        "INSERT INTO improvement_uses VALUES(?,?,?,?,?,?,?,?,?,?,?,nextval('improvement_event_order')) ON CONFLICT DO NOTHING",
+        "INSERT INTO improvement_uses VALUES(?,?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(seq_ord),0)+1 FROM improvement_uses)) ON CONFLICT DO NOTHING",
         params![id,revision,run.task,run.conversation,use_.actor,run.run,use_.kind,use_.event,use_.generation,use_.detail,use_.at],
     )? > 0;
     if added {
@@ -447,7 +449,7 @@ fn record_use(db: &Connection, id: &str, revision: i64, use_: &Usage) -> Result<
 }
 
 pub fn write(db: &mut Connection, mutation: Mutation) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let data = match mutation {
         Mutation::Stage {
             id,
@@ -492,7 +494,7 @@ pub fn write(db: &mut Connection, mutation: Mutation) -> Result<Value> {
                 return Ok(rejected(CONFLICT));
             }
             let staged: Option<(String, i64)> = tx.query_row(
-                "SELECT draft,validated_seq FROM improvement_staged WHERE hash=? AND json_extract_string(draft,'$.id')=?",
+                "SELECT draft,validated_seq FROM improvement_staged WHERE hash=? AND (draft ->> '$.id')=?",
                 params![hash, id], |r| Ok((r.get(0)?, r.get(1)?)),
             ).optional()?;
             let Some((draft, checked)) = staged else {
@@ -577,7 +579,7 @@ pub fn write(db: &mut Connection, mutation: Mutation) -> Result<Value> {
                     return Ok(rejected("回放证据校验失败"));
                 }
                 tx.execute(
-                    "INSERT INTO improvement_regressions VALUES(?,?,?,?,nextval('improvement_event_order')) ON CONFLICT DO NOTHING",
+                    "INSERT INTO improvement_regressions VALUES(?,?,?,?,(SELECT COALESCE(MAX(seq_ord),0)+1 FROM improvement_regressions)) ON CONFLICT DO NOTHING",
                     params![id, proof.hash, proof.input, revision],
                 )?;
             }
@@ -601,7 +603,7 @@ pub fn write(db: &mut Connection, mutation: Mutation) -> Result<Value> {
                 stmt.query_map(params![run.task, run.conversation, run.run], |r| {
                     Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
                 })?
-                .collect::<duckdb::Result<Vec<_>>>()?
+                .collect::<rusqlite::Result<Vec<_>>>()?
             };
             let usage = Usage {
                 run,
@@ -663,7 +665,7 @@ pub fn write(db: &mut Connection, mutation: Mutation) -> Result<Value> {
             json!(
                 tokens
                     .query_map([week], |r| r.get::<_, i64>(0))?
-                    .collect::<duckdb::Result<Vec<_>>>()?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
             )
         }
         Mutation::AcknowledgeWeek { week, tokens } => {
@@ -699,7 +701,7 @@ fn followup(db: &Connection, week: &str, start: i64, end: i64, now: i64) -> Resu
     let versions = records(
         db,
         r#"SELECT v.id,v.revision,v."at",s.draft FROM improvement_versions v
-       JOIN improvement_staged s ON s.hash=v.hash WHERE json_extract_string(s.draft,'$.week')<?"#,
+       JOIN improvement_staged s ON s.hash=v.hash WHERE (s.draft ->> '$.week')<?"#,
         [week],
     )?;
     for version in versions {
@@ -713,11 +715,11 @@ fn followup(db: &Connection, week: &str, start: i64, end: i64, now: i64) -> Resu
         let rows = records(
             db,
             r#"
-            SELECT bool_or(event='accepted') accepted,bool_or(event='correction') corrected,bool_or(event IN ('error','falseTrigger')) error,
-                   bool_or(kind='tool' AND event='executed') tool,
-                   bool_or(kind='hook' AND event IN ('passed','feedback','unknown','error','falseTrigger')) hook,
-                   bool_or(kind='convention' AND event='applied') convention,bool_or(kind='memory' AND event='recalled') memory,
-                   bool_or(kind='skill' AND event='read') skill
+            SELECT max(event='accepted') accepted,max(event='correction') corrected,max(event IN ('error','falseTrigger')) error,
+                   max(kind='tool' AND event='executed') tool,
+                   max(kind='hook' AND event IN ('passed','feedback','unknown','error','falseTrigger')) hook,
+                   max(kind='convention' AND event='applied') convention,max(kind='memory' AND event='recalled') memory,
+                   max(kind='skill' AND event='read') skill
             FROM improvement_uses WHERE id=? AND revision=? AND "at"<=? GROUP BY task,conversation,run HAVING min("at")>=? AND min("at")<?
         "#,
             params![id, revision, now, start.max(at), end],

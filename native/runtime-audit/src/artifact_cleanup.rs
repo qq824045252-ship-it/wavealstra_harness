@@ -2,7 +2,7 @@ use crate::{
     Result, artifact_content::{OWNER, physical_directory}, gadget_files::remove_orphan,
     library_text::is_link, managed_storage_owner,
 };
-use duckdb::Connection;
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, HashSet},
@@ -52,7 +52,7 @@ pub fn clean(db: &mut Connection, root: &Path, cleanup: Cleanup) -> Result<Repor
         return Ok(report);
     }
 
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let live = registered(&tx)?;
     let mut live_targets = None;
     let mut seen = HashSet::new();

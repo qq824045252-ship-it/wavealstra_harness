@@ -1,7 +1,7 @@
 use crate::Result;
 use crate::batch4b_bot::{self, BotOp};
 use crate::batch4b_work::{self, WorkOp};
-use duckdb::{Connection, Transaction};
+use rusqlite::{Connection, Transaction};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -29,7 +29,7 @@ fn apply_op(tx: &Transaction<'_>, op: BatchOp) -> Result<Value> {
 }
 
 pub fn run(conn: &mut Connection, request: Request) -> Result<Value> {
-    let tx = conn.transaction()?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let out = match request {
         Request::Batch { ops } => ops.into_iter().map(|op| apply_op(&tx, op)).collect::<Result<Vec<_>>>()
             .map(|results| json!({ "ok": true, "results": results })),

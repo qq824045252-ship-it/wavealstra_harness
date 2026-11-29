@@ -13,11 +13,11 @@ assert(executable && existsSync(executable), "The real Rust worker is required")
 const tests = join(process.cwd(), "out", "tests"); mkdirSync(tests, { recursive: true });
 const directory = mkdtempSync(join(tests, "core-client-"));
 const dataDirectory = join(directory, "data"); mkdirSync(dataDirectory);
-const database = join(directory, "app.duckdb");
+const database = join(directory, "app.db");
 const historyPath = join(directory, "durable-history");
 const historyText = "Durable history stays readable across UI lifetimes";
 const engineSource = readFileSync(join(process.cwd(), "native/runtime-audit/src/database.rs"), "utf8");
-const schemaVersion = Number(/pub const DUCKDB_SCHEMA_VERSION: \w+ = (\d+);/.exec(engineSource)?.[1]);
+const schemaVersion = Number(/pub const SCHEMA_VERSION: \w+ = (\d+);/.exec(engineSource)?.[1]);
 assert(Number.isSafeInteger(schemaVersion), "Expected the Rust database schema version");
 const endpointPath = join(dataDirectory, "core.json");
 const pids = new Set<number>();
@@ -136,12 +136,12 @@ try {
 
   await within(shutdownCoreWorker(dataDirectory, database), 6_000);
   assert(!existsSync(endpointPath));
-  assert.equal(readFileSync(database).subarray(8, 12).toString("ascii"), "DUCK");
+  assert.equal(readFileSync(database).subarray(0, 16).toString("ascii"), "SQLite format 3\u0000");
   console.log("PASS explicit fixture shutdown releases the detached Core");
 
   const aliasDataDirectory = join(directory, "data-alias");
   symlinkSync(dataDirectory, aliasDataDirectory, process.platform === "win32" ? "junction" : "dir");
-  const aliasDatabase = process.platform === "win32" ? join(directory, "APP.DUCKDB") : database;
+  const aliasDatabase = process.platform === "win32" ? join(directory, "APP.DB") : database;
   try {
     const startVia = async (dir: string, db: string) => {
       const client = await connectCoreWorker(executable!, db, { dataDirectory: dir, timeoutMs: 6_000 });
@@ -166,7 +166,7 @@ try {
   }
 
   const versionDirectory = join(directory, "versions"); mkdirSync(versionDirectory);
-  const versionDatabase = join(versionDirectory, "app.duckdb");
+  const versionDatabase = join(versionDirectory, "app.db");
   await initializeCoreDatabase(executable, versionDirectory, versionDatabase, schemaVersion);
   const updatableSource = join(directory, process.platform === "win32" ? "updatable-runtime.exe" : "updatable-runtime");
   copyFileSync(executable!, updatableSource);

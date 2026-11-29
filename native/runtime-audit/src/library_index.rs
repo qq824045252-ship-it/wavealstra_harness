@@ -1,5 +1,5 @@
 use crate::{Result, library_text};
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{File, symlink_metadata},
@@ -114,7 +114,7 @@ fn version_is_current(
     db: &Connection,
     item: &ItemVersion,
     require_revision: bool,
-) -> duckdb::Result<bool> {
+) -> rusqlite::Result<bool> {
     Ok(db
         .query_row(
             "SELECT 1 FROM library_items WHERE id=? AND space_id=? AND filename=?
@@ -139,7 +139,7 @@ fn version_is_current(
         .is_some())
 }
 
-fn has_item_chunks(db: &Connection, id: &str) -> duckdb::Result<bool> {
+fn has_item_chunks(db: &Connection, id: &str) -> rusqlite::Result<bool> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM library_chunks WHERE item_id=?)",
         [id],
@@ -198,7 +198,7 @@ fn publish_transaction(
     publication: &Publication,
     staged: &[library_text::StagedChunk],
 ) -> Result<Status> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let item = &publication.item;
     if !version_is_current(&tx, item, true)? {
         return Ok(Status::Skipped);
@@ -254,7 +254,7 @@ fn replace_chunks(
     Ok(())
 }
 
-fn prune_chunks(db: &Connection, id: &str, chunk_count: usize) -> duckdb::Result<()> {
+fn prune_chunks(db: &Connection, id: &str, chunk_count: usize) -> rusqlite::Result<()> {
     db.execute(
         "DELETE FROM library_chunk_embeddings
          WHERE chunk_id IN (SELECT id FROM library_chunks WHERE item_id=?)
@@ -338,7 +338,7 @@ pub fn publish_document(db: &mut Connection, publication: DocumentPublication) -
         publication.chunk_size,
         publication.overlap,
     )?;
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let item = &publication.item;
     if !version_is_current(&tx, item, false)? {
         return Ok(Status::Skipped);

@@ -10,7 +10,7 @@ use crate::business_protocol::{
     current_core_generation, dispatch_waiting_executions, ensure_tables as ensure_protocol_tables,
 };
 use crate::work_scheduler::{now_ms, sha256_hex};
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -263,7 +263,7 @@ fn dispatch_cycle_execution(
             "SELECT EXISTS(
                 SELECT 1 FROM core_execution_runs
                 WHERE kind = 'maintenance_control'
-                  AND json_extract_string(payload_json, '$.cycle') = ?1
+                  AND (payload_json ->> '$.cycle') = ?1
                   AND status IN ('queued', 'waiting_executor', 'dispatching', 'running', 'pause_requested', 'cancel_requested')
             )",
             [cycle_key],
@@ -567,7 +567,7 @@ pub fn execute_write(
     ensure_protocol_tables(db, &core_gen)?;
     ensure_maintenance_scheduler_tables(db)?;
 
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let mut events = Vec::new();
     let mut dispatches = Vec::new();
 
@@ -698,11 +698,11 @@ pub fn run_supervised_tick(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::CANONICAL_DUCKDB_SCHEMA_SQL;
+    use crate::database::APP_SCHEMA_SQL;
 
     fn setup_db() -> Connection {
         let conn = Connection::open_in_memory().expect("open memory db");
-        conn.execute_batch(CANONICAL_DUCKDB_SCHEMA_SQL).expect("schema");
+        conn.execute_batch(APP_SCHEMA_SQL).expect("schema");
         let core_gen = current_core_generation();
         ensure_protocol_tables(&conn, &core_gen).expect("protocol tables");
         ensure_maintenance_scheduler_tables(&conn).expect("maintenance tables");
@@ -735,7 +735,7 @@ mod tests {
 
         let exec_id: String = conn
             .query_row(
-                "SELECT execution_id FROM core_execution_runs WHERE kind = 'maintenance_control' AND json_extract_string(payload_json, '$.cycle') = 'library_maintenance' LIMIT 1",
+                "SELECT execution_id FROM core_execution_runs WHERE kind = 'maintenance_control' AND (payload_json ->> '$.cycle') = 'library_maintenance' LIMIT 1",
                 [],
                 |r| r.get(0),
             )
@@ -793,7 +793,7 @@ mod tests {
 
         let first_trash_id: String = conn
             .query_row(
-                "SELECT execution_id FROM core_execution_runs WHERE kind = 'maintenance_control' AND json_extract_string(payload_json, '$.cycle') = 'trash_purge' ORDER BY created_at_ms DESC LIMIT 1",
+                "SELECT execution_id FROM core_execution_runs WHERE kind = 'maintenance_control' AND (payload_json ->> '$.cycle') = 'trash_purge' ORDER BY created_at_ms DESC LIMIT 1",
                 [],
                 |r| r.get(0),
             )

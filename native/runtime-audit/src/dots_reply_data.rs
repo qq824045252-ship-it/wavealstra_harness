@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -113,14 +113,14 @@ fn disposition(db: &Connection, event: &Event) -> Result<Disposition> {
     let row: Option<(String, Option<String>, Option<String>, String, Option<String>, Option<String>, bool, bool, bool)> = db.query_row(
         "WITH RECURSIVE ancestors(id,parent_id,archived) AS (
             SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN tasks t ON s.id=t.space_id WHERE t.id=?1
-            UNION SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN ancestors a ON s.id=a.parent_id
+            UNION ALL SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN ancestors a ON s.id=a.parent_id
         )
         SELECT d.status,d.interaction_id,c.state,d.text,w.lifecycle,w.closure_conclusion,
             EXISTS(SELECT 1 FROM dots_proactive_pauses p WHERE p.scope IN ('',coalesce(d.space_id,''))),
             EXISTS(SELECT 1 FROM dots_delegations newer WHERE newer.task_id=d.task_id AND newer.seq>d.seq
                 AND newer.supersedes=1 AND newer.status<>'superseded'),
             EXISTS(SELECT 1 FROM dots_followup_plans p WHERE p.operation_id=d.operation_id
-                AND try_cast(json_extract_string(p.plan,'$.request.dotsGoalIntentRevision') AS BIGINT)<>w.intent_revision)
+                AND CAST((p.plan ->> '$.request.dotsGoalIntentRevision') AS BIGINT)<>w.intent_revision)
         FROM dots_delegations d JOIN tasks t ON t.id=d.task_id LEFT JOIN spaces s ON s.id=t.space_id
         LEFT JOIN dots_target_controls c ON c.task_id=d.task_id LEFT JOIN works w ON w.work_id=d.goal_id
         WHERE d.task_id=?1 AND d.operation_id=?2 AND t.archived=0 AND NOT EXISTS(SELECT 1 FROM ancestors WHERE archived<>0)
@@ -279,7 +279,7 @@ fn valid_reply(db: &Connection, event: &Event, reply: &Value) -> Result<bool> {
     }
     let id = format!("dots-goal-close:{}", event.operation);
     let row: Option<(String,i64,i64,Option<String>,i64,String)> = db.query_row("SELECT w.work_id,w.intent_revision,w.owner_epoch,w.input_snapshot_id,
-          try_cast(json_extract_string(r.result_snapshot_json,'$.stateVersion') AS BIGINT),
+          CAST((r.result_snapshot_json ->> '$.stateVersion') AS BIGINT),
           CAST(json_extract(r.result_snapshot_json,'$._controlResult.dotsGoalCompletion') AS VARCHAR)
         FROM dots_delegations d JOIN works w ON w.work_id=d.goal_id
         JOIN work_operation_receipts r ON r.work_id=w.work_id AND r.user_id=w.user_id AND r.operation_id=w.close_operation_id
@@ -355,10 +355,10 @@ pub fn commit_is_current(db: &Connection, store: &str, key: &str, record: &Value
         .as_str()
         .unwrap_or_default()
         .replace("\u{e000}", "\u{e000}\u{e000}");
-    let input_entry: Option<i64> = db.query_row("SELECT try_cast(json_extract_string(record_json,'$.entry') AS BIGINT)
+    let input_entry: Option<i64> = db.query_row("SELECT CAST((record_json ->> '$.entry') AS BIGINT)
         FROM durable_submissions WHERE store_id=? AND conversation_id=? AND request_id=? AND status IN ('done','unanswered')
-          AND json_extract_string(record_json,'$.type')='input'
-          AND coalesce(json_extract_string(record_json,'$.reason'),'') NOT IN ('aborted','reset')",
+          AND (record_json ->> '$.type')='input'
+          AND coalesce((record_json ->> '$.reason'),'') NOT IN ('aborted','reset')",
         params![store,conversation,source], |row| row.get(0)).optional()?.flatten();
     let Some(input_entry) = input_entry else {
         return Ok(false);
@@ -367,7 +367,7 @@ pub fn commit_is_current(db: &Connection, store: &str, key: &str, record: &Value
         return Ok(false);
     }
     let source_valid: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM durable_entries WHERE store_id=? AND id=? AND conversation_id=?
-          AND kind='mybuddy.user' AND json_extract_string(record_json,'$.data.mybuddyInput.inputRequestId')=?)",
+          AND kind='mybuddy.user' AND (record_json ->> '$.data.mybuddyInput.inputRequestId')=?)",
         params![store,input_entry,conversation,source], |row| row.get(0))?;
     Ok(source_valid
         && crate::pi_storage::dots_delivery_entry(
@@ -514,7 +514,7 @@ pub fn finish_commit(db: &Connection, store: &str, key: &str, entry_id: i64) -> 
 }
 
 pub fn write(db: &mut Connection, command: Command) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let Some(event) = event(&tx, command.event_key())? else {
         return Ok(json!({"status":"missing"}));
     };
@@ -630,17 +630,17 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
                 .transpose()?;
             let row: Option<(String,String,String)> = db.query_row("WITH RECURSIVE ancestors(id,parent_id,archived) AS (
                     SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN tasks t ON s.id=t.space_id WHERE t.id=?1
-                    UNION SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN ancestors a ON s.id=a.parent_id
+                    UNION ALL SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN ancestors a ON s.id=a.parent_id
                 )
-                SELECT d.operation_id,d.source_message_id,json_extract_string(e.snapshot,'$.deliveryKey')
+                SELECT d.operation_id,d.source_message_id,(e.snapshot ->> '$.deliveryKey')
                 FROM dots_delegations d JOIN dots_reply_events e ON e.operation_id=d.operation_id AND e.task_id=d.task_id
                 JOIN tasks t ON t.id=d.task_id WHERE d.task_id=?1 AND t.id<>'mybuddy-dots' AND t.archived=0 AND e.settled=1
                 AND NOT EXISTS(SELECT 1 FROM ancestors WHERE archived<>0)
                 AND NOT EXISTS(SELECT 1 FROM task_execution_workspace_state w WHERE w.task_id=t.id AND w.state='trashed')
-                AND (?2 IS NULL OR t.space_id IN (SELECT json_extract_string(value,'$') FROM json_each(?2)))
-                AND CASE WHEN json_valid(e.snapshot) THEN json_extract_string(e.snapshot,'$.delivered')='conclusion'
-                    AND json_extract_string(e.snapshot,'$.deliveryKey') IS NOT NULL ELSE false END
-                ORDER BY try_cast(json_extract_string(e.snapshot,'$.deliveredAt') AS BIGINT) DESC,d.seq DESC,e.event_key DESC LIMIT 1",
+                AND (?2 IS NULL OR t.space_id IN (SELECT value FROM json_each(?2)))
+                AND CASE WHEN json_valid(e.snapshot) THEN (e.snapshot ->> '$.delivered')='conclusion'
+                    AND (e.snapshot ->> '$.deliveryKey') IS NOT NULL ELSE false END
+                ORDER BY CAST((e.snapshot ->> '$.deliveredAt') AS BIGINT) DESC,d.seq DESC,e.event_key DESC LIMIT 1",
                 params![task_id,spaces], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
             let Some((operation, source, key)) = row else {
                 return Ok(Value::Null);

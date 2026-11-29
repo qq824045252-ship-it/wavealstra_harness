@@ -6,7 +6,7 @@
 //! permission filtering, and stale-revision protection on publish.
 
 use crate::database::DbError;
-use duckdb::Connection;
+use rusqlite::Connection;
 use icu_casemap::CaseMapper;
 use icu_normalizer::ComposingNormalizer;
 use std::collections::{BTreeMap, HashSet};
@@ -168,11 +168,11 @@ pub fn publish_document_postings_in_tx(
 ) -> Result<bool, DbError> {
     let existing_rev: Option<(i64, String)> = match tx.query_row(
         "SELECT content_revision, content_hash FROM search_documents WHERE doc_key = ?",
-        duckdb::params![doc.doc_key],
+        rusqlite::params![doc.doc_key],
         |r| Ok((r.get(0)?, r.get(1)?)),
     ) {
         Ok(v) => Some(v),
-        Err(duckdb::Error::QueryReturnedNoRows) => None,
+        Err(rusqlite::Error::QueryReturnedNoRows) => None,
         Err(e) => return Err(DbError::from(e)),
     };
     if let Some((cur_rev, _)) = existing_rev
@@ -196,7 +196,7 @@ pub fn publish_document_postings_in_tx(
            content_hash = excluded.content_hash,
            metadata_json = excluded.metadata_json,
            updated_at_ms = excluded.updated_at_ms",
-        duckdb::params![
+        rusqlite::params![
             doc.doc_key,
             doc.domain,
             doc.scope,
@@ -211,14 +211,14 @@ pub fn publish_document_postings_in_tx(
     )?;
     tx.execute(
         "DELETE FROM search_postings WHERE doc_key = ?",
-        duckdb::params![doc.doc_key],
+        rusqlite::params![doc.doc_key],
     )?;
     for p in postings {
         let pos_json = serde_json::to_string(&p.positions).unwrap_or_else(|_| "[]".to_owned());
         tx.execute(
             "INSERT INTO search_postings (token_key, doc_key, field, tf, positions_json)
              VALUES (?, ?, ?, ?, ?)",
-            duckdb::params![p.token_key, doc.doc_key, p.field, p.tf, pos_json],
+            rusqlite::params![p.token_key, doc.doc_key, p.field, p.tf, pos_json],
         )?;
     }
     Ok(true)
@@ -230,11 +230,11 @@ pub fn delete_document_postings_in_tx(
 ) -> Result<(), DbError> {
     tx.execute(
         "DELETE FROM search_postings WHERE doc_key = ?",
-        duckdb::params![doc_key],
+        rusqlite::params![doc_key],
     )?;
     tx.execute(
         "DELETE FROM search_documents WHERE doc_key = ?",
-        duckdb::params![doc_key],
+        rusqlite::params![doc_key],
     )?;
     Ok(())
 }
@@ -291,19 +291,19 @@ pub fn query_postings(
     );
 
     let mut stmt = conn.prepare(&sql)?;
-    let mut params: Vec<&dyn duckdb::ToSql> = Vec::new();
+    let mut params: Vec<&dyn rusqlite::ToSql> = Vec::new();
     for s in allowed_scopes {
-        params.push(s as &dyn duckdb::ToSql);
+        params.push(s as &dyn rusqlite::ToSql);
     }
     if let Some(ref dom) = domain_filter {
-        params.push(dom as &dyn duckdb::ToSql);
+        params.push(dom as &dyn rusqlite::ToSql);
     }
     for tok in &search_tokens {
-        params.push(tok as &dyn duckdb::ToSql);
+        params.push(tok as &dyn rusqlite::ToSql);
     }
 
     let mut rows: Vec<(String, String, String, String, String, String, f64, i64)> = stmt
-        .query_map(duckdb::params_from_iter(params), |r| {
+        .query_map(rusqlite::params_from_iter(params), |r| {
             Ok((
                 r.get(0)?,
                 r.get(1)?,
@@ -332,18 +332,18 @@ pub fn query_postings(
              LIMIT ?"
         );
         let mut p_stmt = conn.prepare(&prefix_sql)?;
-        let mut p_params: Vec<&dyn duckdb::ToSql> = Vec::new();
+        let mut p_params: Vec<&dyn rusqlite::ToSql> = Vec::new();
         for s in allowed_scopes {
-            p_params.push(s as &dyn duckdb::ToSql);
+            p_params.push(s as &dyn rusqlite::ToSql);
         }
         if let Some(ref dom) = domain_filter {
-            p_params.push(dom as &dyn duckdb::ToSql);
+            p_params.push(dom as &dyn rusqlite::ToSql);
         }
         p_params.push(&prefix_pattern);
         let limit_i = (limit * 2) as i64;
         p_params.push(&limit_i);
         let extra: Vec<_> = p_stmt
-            .query_map(duckdb::params_from_iter(p_params), |r| {
+            .query_map(rusqlite::params_from_iter(p_params), |r| {
                 Ok((
                     r.get(0)?,
                     r.get(1)?,
@@ -414,7 +414,7 @@ fn build_snippet(body: &str, _query_norm: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::{DuckDbEngine, DuckDbPoolConfig};
+    use crate::database::{SqliteEngine, SqlitePoolConfig};
     use std::path::PathBuf;
     use std::time::Duration;
 
@@ -429,7 +429,7 @@ mod tests {
     fn supports_cjk_1_2_char_nfkc_model_codes_scope_filter_and_revision_guard() {
         let dir = temp_dir("in06");
         let (engine, _) =
-            DuckDbEngine::open_or_initialize(dir.join("app.duckdb"), DuckDbPoolConfig::default()).unwrap();
+            SqliteEngine::open_or_initialize(dir.join("app.duckdb"), SqlitePoolConfig::default()).unwrap();
 
         let docs = vec![
             SearchDocumentInput {

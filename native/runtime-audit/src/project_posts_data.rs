@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize)]
@@ -48,7 +48,7 @@ pub fn run(db: &mut Connection, request: Request) -> Reply {
 }
 
 fn apply(db: &mut Connection, request: Request) -> Result<Reply> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let reply = match request {
         Request::List { project_id } => {
             project_archived(&tx, &project_id)?;
@@ -113,5 +113,5 @@ fn list_posts(db: &Connection, project_id: &str) -> Result<Vec<Post>> {
             created_at: row.get(3)?,
         })
     })?;
-    Ok(rows.collect::<duckdb::Result<_>>()?)
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }

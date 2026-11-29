@@ -17,7 +17,7 @@ assert(existsSync(binary), `缺少原生 worker：${binary}`);
 mkdirSync(join(ROOT, "out", "tests"), { recursive: true });
 const sandbox = mkdtempSync(join(ROOT, "out", "tests", "core-supervisor-"));
 const dataDir = join(sandbox, "data"); mkdirSync(dataDir);
-const dbPath = join(sandbox, "app.duckdb");
+const dbPath = join(sandbox, "app.db");
 const historyStore = "fixture-history";
 const historyText = "Durable history survives reconnect";
 const endpointFile = join(dataDir, "core.json");
@@ -141,7 +141,7 @@ try {
   // A lease must be exclusive even before endpoint publication, including path aliases.
   const aliasDataDir = join(sandbox, "data-alias");
   symlinkSync(dataDir, aliasDataDir, process.platform === "win32" ? "junction" : "dir");
-  const aliasDbPath = process.platform === "win32" ? join(sandbox, "APP.DUCKDB") : dbPath;
+  const aliasDbPath = process.platform === "win32" ? join(sandbox, "APP.DB") : dbPath;
   const contenders = [startCore(dataDir, dbPath), startCore(aliasDataDir, aliasDbPath), startCore(dataDir, dbPath)];
   const a = await endpoint();
   const first = contenders.find(child => child.pid === a.pid); assert(first);
@@ -152,7 +152,7 @@ try {
   assert.equal(JSON.parse(readFileSync(leaseFile, "utf8")).nonce, a.generation);
   assert.notEqual(a.workerPid, a.pid);
   assert(existsSync(dbPath));
-  console.log("PASS concurrent cold startup creates DuckDB with one OS-held owner and one ready worker");
+  console.log("PASS concurrent cold startup creates the database with one OS-held owner and one ready worker");
 
   const half = connect(a.port, "127.0.0.1"); sockets.add(half);
   half.on("error", () => {}); half.on("close", () => sockets.delete(half));
@@ -232,8 +232,10 @@ try {
   }
   assert(running, "the expensive read must really be in flight before killing its supervisor");
   replacement.kill("SIGKILL"); await within(replacement.exited, "supervisor kill timeout");
+  // The busy worker keeps the worker lock until it notices the closed relay, so a second
+  // supervisor has to lose the handoff race and exit non-zero instead of taking the lease.
   const overlap = startCore();
-  assert.equal(await within(overlap.exited, "replacement did not refuse the live old worker"), 1);
+  assert.equal(await within(overlap.exited, "replacement did not refuse the live old worker", 15_000), 1);
   assert.match(overlap.errorText(), /previous core worker still running/);
   // This fixture deliberately terminates its busy worker after proving the fence.
   process.kill(b.workerPid, "SIGKILL"); await client.close(); await sleep(100);
@@ -246,7 +248,7 @@ try {
   assert.equal(await within(finalCore.exited, "explicit Core shutdown timeout"), 0);
   await client.close();
   assert(!existsSync(endpointFile));
-  assert.equal(readFileSync(dbPath).subarray(8, 12).toString("ascii"), "DUCK");
+  assert.equal(readFileSync(dbPath).subarray(0, 16).toString("ascii"), "SQLite format 3\u0000");
   assert(existsSync(join(dataDir, "core.lock")), "lock inodes stay stable across lifetimes");
   console.log("PASS explicit shutdown reaps the worker and removes discovery metadata");
 } finally {

@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, params};
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -48,7 +48,7 @@ fn apply(db: &mut Connection, request: Restore) -> Result<()> {
     if id.trim().is_empty() || id == crate::DOTS_TASK_ID || gateway_id != request.gateway.is_some() {
         return Err("任务恢复类型错误".into());
     }
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if let Some(gateway) = &request.gateway {
         let owned: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM tasks t JOIN gateway_sidebar_conversations g ON g.task_id=t.id
@@ -84,12 +84,12 @@ fn apply(db: &mut Connection, request: Restore) -> Result<()> {
         };
         tx.execute(
             "INSERT INTO tasks (id,title,updated_at,cwd) VALUES (?1,?2,?3,?4)
-             ON CONFLICT(id) DO UPDATE SET archived=0,updated_at=GREATEST(tasks.updated_at, excluded.updated_at),cwd=excluded.cwd",
+             ON CONFLICT(id) DO UPDATE SET archived=0,updated_at=max(tasks.updated_at, excluded.updated_at),cwd=excluded.cwd",
             params![id, title, request.at, cwd],
         )?;
     } else {
         tx.execute(
-            "UPDATE tasks SET archived=0,updated_at=GREATEST(updated_at, ?2) WHERE id=?1",
+            "UPDATE tasks SET archived=0,updated_at=max(updated_at, ?2) WHERE id=?1",
             params![id, request.at],
         )?;
     }

@@ -1,5 +1,5 @@
 use crate::{Result, gadget_materialize::write_new, library_text::is_link};
-use duckdb::Connection;
+use rusqlite::Connection;
 use std::{fs, io::Read, path::Path};
 
 // Successful writes keep this marker so later startup can prove ownership before sweeping.

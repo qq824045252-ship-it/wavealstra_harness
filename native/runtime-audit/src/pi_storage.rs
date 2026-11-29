@@ -7,8 +7,8 @@
 
 use crate::database::row_bool;
 use crate::Result;
-use duckdb::types::ToSql;
-use duckdb::{params, Connection, OptionalExt};
+use rusqlite::types::ToSql;
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -32,7 +32,7 @@ pub struct Invocation {
 impl Invocation {
     pub fn execute(self, db: &mut Connection) -> Result<Value> {
         if let Some(expected) = &self.expected_incarnation {
-            let snapshot = db.transaction()?;
+            let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let current = live_incarnation_key(&snapshot, self.action.store_id())?;
             if current.as_ref() != Some(expected) {
                 return Ok(OpOutcome::fenced("Durable store was replaced or retired").into_json());
@@ -646,9 +646,9 @@ fn verify_writer_authority(
 
 fn run_in_tx<F>(db: &mut Connection, f: F) -> Result<OpOutcome>
 where
-    F: FnOnce(&duckdb::Transaction<'_>) -> Result<OpOutcome>,
+    F: FnOnce(&rusqlite::Transaction<'_>) -> Result<OpOutcome>,
 {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let outcome = f(&tx)?;
     crate::request_control::commit(tx)?;
     Ok(outcome)
@@ -3382,7 +3382,7 @@ fn scan_documents(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::CANONICAL_DUCKDB_SCHEMA_SQL;
+    use crate::database::APP_SCHEMA_SQL;
     use crate::resource_gate::{ResourceGate, ResourceKey, ResourceRequirement};
     use std::sync::Arc;
     use std::thread;
@@ -3390,7 +3390,7 @@ mod tests {
 
     fn setup_db() -> Connection {
         let conn = Connection::open_in_memory().expect("open in-memory duckdb");
-        conn.execute_batch(CANONICAL_DUCKDB_SCHEMA_SQL)
+        conn.execute_batch(APP_SCHEMA_SQL)
             .expect("apply schema");
         conn
     }

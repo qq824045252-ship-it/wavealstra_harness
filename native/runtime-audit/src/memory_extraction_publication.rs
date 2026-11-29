@@ -3,7 +3,7 @@ use super::{
     read_claimed_batch, receipt, receipt_scope,
 };
 use crate::{Result, memory_record_write};
-use duckdb::{Connection, OptionalExt, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
@@ -162,8 +162,8 @@ fn admitted_private_turn(db: &Connection, task: &str, origin: &Json, text: &str)
         return Ok(false);
     }
     Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM gateway_inbox WHERE channel_id=?1 AND account_key=?2 AND chat_id=?3
-        AND message_id=?4 AND json_extract_string(payload_json,'$.audience')='private'
-        AND trim(json_extract_string(payload_json,'$.text'))=?5)",
+        AND message_id=?4 AND (payload_json ->> '$.audience')='private'
+        AND trim((payload_json ->> '$.text'))=?5)",
         params![source.channel_id, source.connection_key, source.chat_id, source.message_id, text.trim()],|r|r.get(0))?)
 }
 
@@ -206,7 +206,7 @@ fn ordinary_scopes(
     if let Some(space) = &workspace {
         let mut statement = db.prepare("WITH RECURSIVE parents(id,parent_id,archived) AS (
            SELECT id,parent_id,archived FROM spaces WHERE id=?1
-           UNION SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN parents p ON s.id=p.parent_id)
+           UNION ALL SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN parents p ON s.id=p.parent_id)
            SELECT id,parent_id,archived FROM parents ORDER BY id")?;
         let rows = statement
             .query_map([space], |row| {
@@ -216,7 +216,7 @@ fn ordinary_scopes(
                     row.get::<_, i64>(2)?,
                 ))
             })?
-            .collect::<duckdb::Result<Vec<_>>>()?;
+            .collect::<rusqlite::Result<Vec<_>>>()?;
         if !rows.iter().any(|(_, parent, _)| parent.is_none())
             || rows.iter().any(|(_, _, archived)| *archived != 0)
         {
@@ -252,8 +252,8 @@ fn withdrawal_cutoff(
                 .map(|id| ("workspace", id.as_str())),
         )
         .collect::<Vec<_>>();
-    Ok(db.query_row("WITH scopes AS (SELECT json_extract_string(value,'$[0]') AS kind,
-        json_extract_string(value,'$[1]') AS id FROM json_each(?1)), boundaries AS (
+    Ok(db.query_row("WITH scopes AS (SELECT (value ->> '$[0]') AS kind,
+        (value ->> '$[1]') AS id FROM json_each(?1)), boundaries AS (
         SELECT w.cutoff_at FROM memory_forget_watermarks w JOIN scopes s ON w.scope_type=s.kind AND w.scope_id=s.id
         UNION ALL SELECT w.cutoff_at FROM memory_forget_targets w JOIN scopes s ON w.scope_type=s.kind AND w.scope_id=s.id
         ) SELECT MAX(cutoff_at) FROM boundaries", [serde_json::to_string(&scope_keys)?], |row| row.get(0))?)
@@ -265,9 +265,9 @@ fn existing(db: &Connection, scopes: &[Scope], cutoff: Option<i64>, now: i64) ->
         COALESCE((SELECT MAX(r.revision) FROM memory_revisions r WHERE r.memory_id=m.id),0),
         (SELECT COUNT(*) FROM memory_scopes p WHERE p.memory_id=m.id),s.binding,
         EXISTS(SELECT 1 FROM memory_capture_receipts c WHERE c.memory_id=m.id AND c.suppressed=0),
-        (json_extract_string(m.metadata_json,'$.botAutomaticScopePolicy') IS NOT NULL
-          OR json_extract_string(m.metadata_json,'$.gatewayOrigin') IS NOT NULL
-          OR json_extract_string(m.metadata_json,'$.workId') IS NOT NULL
+        ((m.metadata_json ->> '$.botAutomaticScopePolicy') IS NOT NULL
+          OR (m.metadata_json ->> '$.gatewayOrigin') IS NOT NULL
+          OR (m.metadata_json ->> '$.workId') IS NOT NULL
           OR COALESCE(m.source_task_id,'') LIKE 'bot-%' OR COALESCE(m.source_id,'') LIKE 'bot-%'
           OR COALESCE(m.source_task_id,'') LIKE 'gateway-chat-%' OR m.source_task_id IS NOT DISTINCT FROM 'mybuddy-dots'
           OR EXISTS(SELECT 1 FROM work_execution_bindings b WHERE b.task_id=m.source_task_id)
@@ -276,7 +276,7 @@ fn existing(db: &Connection, scopes: &[Scope], cutoff: Option<i64>, now: i64) ->
         WHERE s.scope_type=?1 AND s.scope_id IS NOT DISTINCT FROM ?2 AND m.status='active'
           AND (?3 IS NULL OR m.created_at>?3)
           AND (m.valid_from IS NULL OR m.valid_from<=?4) AND (m.valid_until IS NULL OR m.valid_until>?4)
-          AND COALESCE(json_extract_string(m.metadata_json,'$.dotsPrivateGateway'),'false')<>'true'
+          AND COALESCE((m.metadata_json ->> '$.dotsPrivateGateway'),'false')<>'true'
           AND NOT EXISTS(SELECT 1 FROM memory_scopes p WHERE p.memory_id=m.id AND p.scope_type IN ('bot','work','team','conversation'))
         ORDER BY m.updated_at DESC,m.id,s.id LIMIT 40")?;
     for scope in scopes {

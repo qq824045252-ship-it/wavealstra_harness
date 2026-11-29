@@ -98,7 +98,7 @@ function checkLinks(links, entries) {
       if (name.includes("\\") || name.includes(":") || name.includes("\0") || name.split("/").some(part => !part || part === "." || part === ".."))
         throw new Error("链接路径无效");
     }
-    if (["app.duckdb","app.duckdb.wal"].includes(link.key)) throw new Error("数据库入口不能是链接");
+    if (["app.db","app.db.wal"].includes(link.key)) throw new Error("数据库入口不能是链接");
     const parent = link.key.split("/").slice(0, -1).join("/");
     if (names.has(link.key) || kinds.get(parent) !== "dir" || kinds.get(link.target) !== (link.directory ? "dir" : "file"))
       throw new Error("链接与快照内容不匹配");
@@ -115,14 +115,14 @@ export async function verifyProfile(backup) {
   const entries = await inventory(join(root, "data"));
   if (!identical(entries, manifest.entries)) throw new Error("备份文件与校验清单不符");
   checkLinks(manifest.links, entries);
-  if (!entries.some(e => e.key === "app.duckdb" && e.type === "file")) throw new Error("缺少 app.duckdb");
-  await verifyDatabase(join(root, "data", "app.duckdb"));
+  if (!entries.some(e => e.key === "app.db" && e.type === "file")) throw new Error("缺少 app.db");
+  await verifyDatabase(join(root, "data", "app.db"));
   return manifest;
 }
 
 export async function backupProfile(profile, destination) {
   const root = await realpath(profile);
-  if (!(await lstat(join(root, "app.duckdb"))).isFile()) throw new Error("资料目录缺少 app.duckdb");
+  if (!(await lstat(join(root, "app.db"))).isFile()) throw new Error("资料目录缺少 app.db");
   const lease = claimDurableStorageLease(root);
   let guard;
   try {
@@ -147,7 +147,7 @@ export async function restoreProfile(backup, destination, knownProfile) {
   const root = await realpath(backup);
   const manifest = await verifyProfile(root);
   const known = knownProfile && await realpath(knownProfile);
-  if (known && !(await lstat(join(known, "app.duckdb"))).isFile()) throw new Error("对照资料缺少 app.duckdb");
+  if (known && !(await lstat(join(known, "app.db"))).isFile()) throw new Error("对照资料缺少 app.db");
   const lease = known && claimDurableStorageLease(known);
   let guard;
   try {
@@ -156,7 +156,7 @@ export async function restoreProfile(backup, destination, knownProfile) {
       if (known && inside(known, temporary)) throw new Error("恢复目标应位于对照资料目录之外");
       await copyEntries(join(root, "data"), temporary, manifest.entries);
       if (!identical(await inventory(temporary), manifest.entries)) throw new Error("还原文件校验失败");
-      await verifyDatabase(join(temporary,"app.duckdb"), ...(known ? [join(known,"app.duckdb")] : []));
+      await verifyDatabase(join(temporary,"app.db"), ...(known ? [join(known,"app.db")] : []));
       for (const link of manifest.links) {
         const path = join(temporary, link.key), target = join(temporary, link.target);
         await symlink(relative(dirname(path), target) || ".", path, link.directory ? "dir" : "file");

@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::Connection;
+use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::Value;
 

@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{params, Connection, OptionalExt, Row, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -61,7 +61,7 @@ pub enum WriteReply {
 
 const COLUMNS: &str = "id,type,name,config_json,connected,status_text";
 
-fn row_to_channel(row: &Row<'_>) -> duckdb::Result<Channel> {
+fn row_to_channel(row: &Row<'_>) -> rusqlite::Result<Channel> {
     Ok(Channel {
         id: row.get(0)?,
         r#type: row.get(1)?,
@@ -94,7 +94,7 @@ fn version(db: &Connection, id: &str) -> Result<i64> {
 }
 
 pub fn read_state(db: &mut Connection, id: &str) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let state = ChannelState {
         channel: by_id(&tx, id)?,
         revision: version(&tx, id)?,
@@ -126,7 +126,7 @@ pub fn read(db: &Connection, channel_id: Option<String>) -> Result<Vec<Channel>>
     ))?;
     Ok(stmt
         .query_map([], row_to_channel)?
-        .collect::<duckdb::Result<_>>()?)
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 pub fn write(db: &mut Connection, operation_id: &str, draft: WriteChannel) -> Result<WriteReply> {
@@ -140,7 +140,7 @@ pub fn write(db: &mut Connection, operation_id: &str, draft: WriteChannel) -> Re
     {
         return Ok(WriteReply::Invalid);
     }
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     match write_in_tx(&tx, operation_id, draft) {
         Ok(reply) => {
             crate::request_control::commit(tx)?;

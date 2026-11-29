@@ -13,7 +13,7 @@ import { TaskBoardRepository } from "../src/main/task/TaskBoardRepository";
 const executable = process.env.RUNTIME_AUDIT_BINARY ?? locateRuntimeAudit(process.cwd());
 assert(executable && existsSync(executable), "This test requires the supervised Core worker");
 const root = realpathSync(mkdtempSync(join(tmpdir(), "mybuddy-core-task-board-")));
-const database = join(root, "app.duckdb");
+const database = join(root, "app.db");
 const ui = new RuntimeAuditReader(executable, database, { coreDataDirectory: root });
 const host = new RuntimeAuditReader(executable, database, { coreDataDirectory: root, coreRole: "background-service" });
 const board = new TaskBoardRepository({ core: ui });

@@ -1,5 +1,5 @@
 use crate::{Result, SqlScope};
-use duckdb::{Connection, params_from_iter, types::Value as Param};
+use rusqlite::{Connection, params_from_iter, types::Value as Param};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -44,7 +44,7 @@ fn candidates(db: &Connection, query: Query) -> Result<Vec<Candidate>> {
     let parameters = query
         .scope
         .parameters()
-        .chain([Param::BigInt(query.limit.clamp(1, 2000))]);
+        .chain([Param::Integer(query.limit.clamp(1, 2000))]);
     let candidates = statement
         .query_map(params_from_iter(parameters), |row| {
             Ok(Candidate {
@@ -60,6 +60,6 @@ fn candidates(db: &Connection, query: Query) -> Result<Vec<Candidate>> {
                 binding: row.get(9)?,
             })
         })?
-        .collect::<duckdb::Result<Vec<_>>>()?;
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(candidates)
 }

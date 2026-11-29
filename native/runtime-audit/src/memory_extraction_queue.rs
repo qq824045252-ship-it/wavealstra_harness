@@ -1,10 +1,10 @@
 use crate::{Result, database::anon_placeholders};
-use duckdb::{Connection, OptionalExt, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 pub fn snapshot(db: &mut Connection, task_ids: Option<Vec<String>>) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let mut sql = "SELECT task_id,id,captured_at FROM memory_turns
         WHERE (extraction_state='processing' OR (extraction_state IN ('pending','failed') AND attempt_count<3))".to_owned();
     if let Some(ids) = task_ids.as_ref() {
@@ -41,7 +41,7 @@ fn cutoff(task_ids: Vec<String>, max_time: i64, source_ids: BTreeMap<String, Vec
 
 pub fn retry(db: &mut Connection, user_id: &str, operation_id: &str) -> Result<Value> {
     let caller = format!("memory-extraction-retry:{user_id}");
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let previous: Option<String> = tx.query_row("SELECT result_json FROM operation_receipts
         WHERE caller_scope=?1 AND operation_id=?2 AND batch_index=0", params![caller, operation_id], |row| row.get(0)).optional()?;
     if let Some(previous) = previous {
@@ -59,15 +59,15 @@ pub fn retry(db: &mut Connection, user_id: &str, operation_id: &str) -> Result<V
             LEFT JOIN projects p ON p.id=t.project_id
             WHERE m.extraction_state='failed' AND w.state IS DISTINCT FROM 'trashed' AND t.archived=0 AND t.id<>?1
               AND (nullif(t.project_id,'') IS NULL OR p.archived=0)
-              AND NOT starts_with(t.id,'gateway-chat-') AND NOT starts_with(t.id,'gw-bot-')
-              AND NOT starts_with(t.id,'bot-conversation-') AND NOT starts_with(t.id,'bot-peer-')
+              AND NOT (substr(t.id,1,length('gateway-chat-'))='gateway-chat-') AND NOT (substr(t.id,1,length('gw-bot-'))='gw-bot-')
+              AND NOT (substr(t.id,1,length('bot-conversation-'))='bot-conversation-') AND NOT (substr(t.id,1,length('bot-peer-'))='bot-peer-')
               AND NOT EXISTS(SELECT 1 FROM gateway_sidebar_conversations g WHERE g.task_id=t.id)
               AND NOT EXISTS(SELECT 1 FROM gateway_dots_tasks g WHERE g.task_id=t.id)
               AND NOT EXISTS(SELECT 1 FROM work_execution_bindings b WHERE b.task_id=t.id)
               AND NOT EXISTS(SELECT 1 FROM bot_conversations b WHERE b.conversation_id=t.id)
             ORDER BY m.task_id,m.captured_at,m.rowid")?;
         let rows = stmt.query_map([crate::DOTS_TASK_ID], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?)))?
-            .collect::<duckdb::Result<Vec<_>>>()?;
+            .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut update = tx.prepare("UPDATE memory_turns SET extraction_state='pending',attempt_count=0,last_error=NULL
             WHERE id=? AND extraction_state='failed'")?;
         for (id, task, time) in rows {

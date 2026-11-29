@@ -3,7 +3,7 @@ use crate::{
     blueprint_storage::{Directories, Storage},
     workbench_write::{Gadget, GadgetOrigin, create_gadget},
 };
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::PathBuf};
 
@@ -117,7 +117,7 @@ pub fn write(db: &mut Connection, operation_id: &str, instance: Instance) -> Res
             Ok(status)
         }
         Err(error) => {
-            let recovery = db.transaction()?;
+            let recovery = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if let Some(status) = receipt(&recovery, operation_id)? {
                 directories.finalize();
                 return Ok(status);
@@ -148,7 +148,7 @@ fn write_instance(
     instance: Instance,
     directories: &mut Directories,
 ) -> Result<Status> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if let Some(status) = receipt(&tx, operation_id)? {
         return Ok(status);
     }
@@ -260,7 +260,7 @@ fn write_instance(
     Ok(status)
 }
 
-fn insert_context(db: &Connection, context: Context) -> duckdb::Result<()> {
+fn insert_context(db: &Connection, context: Context) -> rusqlite::Result<()> {
     db.execute("INSERT INTO memory_records(id,kind,title,content,status,importance,confidence,explicit,source_type,
         content_hash,created_at,updated_at,metadata_json) VALUES (?1,'constraint',?2,?3,'active',1,1,1,'import',?4,?5,?5,?6)",
         params![context.id, context.title, context.content, context.content_hash, context.created_at, context.metadata_json])?;

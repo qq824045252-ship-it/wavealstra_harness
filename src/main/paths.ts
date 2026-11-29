@@ -182,7 +182,7 @@ export function getDbPath(): string {
 }
 
 export function getCoreDbPath(): string {
-  return join(getMyBuddyDir(), "app.duckdb");
+  return join(getMyBuddyDir(), "app.db");
 }
 
 export function getModelsPath(): string {

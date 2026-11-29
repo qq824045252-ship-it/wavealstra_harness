@@ -72,8 +72,8 @@ process.env.HOME = home;
 process.env.USERPROFILE = home;
 const root = join(home, ".mybuddy");
 mkdirSync(root);
-const database = join(root, "app.duckdb");
-const legacy = join(root, "app.db");
+const database = join(root, "app.db");
+const legacy = join(root, "app.duckdb");
 writeFileSync(legacy, "isolated legacy profile fixture");
 const background = new RuntimeAuditReader(executable, database, { coreDataDirectory: root, coreRole: "background-service" });
 const backgroundBindings = new PythonProjectBindingStore(background);
@@ -95,7 +95,7 @@ try {
   assert.equal(readFileSync(legacy, "utf8"), "isolated legacy profile fixture");
   assert.equal((await readSoulProfile(application)).name, "MyBuddy");
   const bindings = new PythonProjectBindingStore(ui);
-  console.log("PASS concurrent cold startup converges on the same Core-owned app.duckdb and leaves app.db untouched");
+  console.log("PASS concurrent cold startup converges on the same Core-owned app.db and leaves the legacy DuckDB file untouched");
 
   const event = { channelId: "telegram-default", chatId: "core-chat", direction: "in",
     senderId: "sender-1", senderName: "Local test sender", text: "First message", at } as const;

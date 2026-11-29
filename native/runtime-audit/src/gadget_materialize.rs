@@ -8,7 +8,7 @@ use crate::{
     library_text::is_link,
     workbench_write::{Gadget, GadgetOrigin, create_gadget},
 };
-use duckdb::Connection;
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, OpenOptions},
@@ -129,7 +129,7 @@ fn finish(result: Result<Reply>) -> Reply {
 fn create_files(db: &mut Connection, input: Create) -> Result<Reply> {
     let id = input.gadget.id().to_owned();
     let target = gadget_path(&input.root, &id)?;
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if exists_in_database(&tx, &id)? {
         // The generated ID is stable when a worker reply was lost.
         gadget_root(&input.root, &id)?;
@@ -167,7 +167,7 @@ fn create_files(db: &mut Connection, input: Create) -> Result<Reply> {
         remove_owner(&target, &id);
         return Ok(Reply::Created);
     }
-    let recovery = db.transaction()?;
+    let recovery = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if exists_in_database(&recovery, &id)? {
         remove_owner(&target, &id);
         return Ok(Reply::Created);

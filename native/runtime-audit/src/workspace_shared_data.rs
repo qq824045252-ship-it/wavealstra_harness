@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -57,7 +57,7 @@ pub fn read(
     task_id: Option<&str>,
     include_memories: bool,
 ) -> Result<WorkspaceSharedData> {
-    let snapshot = db.transaction()?;
+    let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let task_space = if let Some(id) = task_id.filter(|id| !id.is_empty()) {
         snapshot
             .query_row("SELECT space_id FROM tasks WHERE id=?1", [id], |row| {
@@ -83,7 +83,7 @@ pub fn read(
                 archived: row.get::<_, i64>(3)? != 0,
             })
         })?;
-        rows.collect::<duckdb::Result<Vec<_>>>()?
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
     let mut items_by_space = Vec::new();
     let mut task_items = Vec::new();

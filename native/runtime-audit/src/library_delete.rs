@@ -1,5 +1,5 @@
 use crate::{Result, library_text, scoped_notes};
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -90,14 +90,14 @@ fn stage_target(db: &Connection, target: &Target, staged: &mut StagedDelete) -> 
             let mut stmt = db.prepare(
                 "WITH RECURSIVE tree(id) AS (
                    SELECT id FROM library_collections WHERE id=?1
-                   UNION
+                   UNION ALL
                    SELECT c.id FROM library_collections c JOIN tree ON c.parent_id=tree.id WHERE c.space_id=?2
                  )
                  SELECT id FROM tree",
             )?;
             let col_ids: Vec<String> = stmt
                 .query_map(params![id, space], |r| r.get(0))?
-                .collect::<duckdb::Result<_>>()?;
+                .collect::<rusqlite::Result<_>>()?;
             staged.collections.extend(col_ids);
             if !staged.collections.is_empty() {
                 let col_vec: Vec<String> = staged.collections.iter().cloned().collect();
@@ -106,11 +106,11 @@ fn stage_target(db: &Connection, target: &Target, staged: &mut StagedDelete) -> 
                     "SELECT id,space_id,kind,filename FROM library_items
                      WHERE space_id=? AND collection_id IN ({slots})"
                 ))?;
-                let mut p: Vec<&dyn duckdb::ToSql> = vec![&space];
+                let mut p: Vec<&dyn rusqlite::ToSql> = vec![&space];
                 for cid in &col_vec {
                     p.push(cid);
                 }
-                let mut rows = q.query(duckdb::params_from_iter(p))?;
+                let mut rows = q.query(rusqlite::params_from_iter(p))?;
                 while let Some(r) = rows.next()? {
                     staged.push_item((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?));
                 }
@@ -140,15 +140,15 @@ fn stage_space_contents(db: &Connection, staged: &mut StagedDelete) -> Result<()
             "SELECT id FROM library_collections WHERE space_id IN ({slots})"
         ))?;
         let cols: Vec<String> = stmt
-            .query_map(duckdb::params_from_iter(space_vec.iter()), |r| r.get(0))?
-            .collect::<duckdb::Result<_>>()?;
+            .query_map(rusqlite::params_from_iter(space_vec.iter()), |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
         staged.collections.extend(cols);
     }
     {
         let mut stmt = db.prepare(&format!(
             "SELECT id,space_id,kind,filename FROM library_items WHERE space_id IN ({slots})"
         ))?;
-        let mut rows = stmt.query(duckdb::params_from_iter(space_vec.iter()))?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(space_vec.iter()))?;
         while let Some(r) = rows.next()? {
             staged.push_item((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?));
         }
@@ -209,23 +209,23 @@ fn apply_staged(db: &Connection, root: &Path, staged: &StagedDelete) -> Result<V
                 "DELETE FROM library_chunk_embeddings WHERE chunk_id IN
                  (SELECT id FROM library_chunks WHERE item_id IN ({slots}))"
             ),
-            duckdb::params_from_iter(item_vec.iter()),
+            rusqlite::params_from_iter(item_vec.iter()),
         )?;
         db.execute(
             &format!("DELETE FROM library_chunks WHERE item_id IN ({slots})"),
-            duckdb::params_from_iter(item_vec.iter()),
+            rusqlite::params_from_iter(item_vec.iter()),
         )?;
         db.execute(
             &format!("DELETE FROM library_versions WHERE item_id IN ({slots})"),
-            duckdb::params_from_iter(item_vec.iter()),
+            rusqlite::params_from_iter(item_vec.iter()),
         )?;
         db.execute(
             &format!("DELETE FROM library_text_saves WHERE item_id IN ({slots})"),
-            duckdb::params_from_iter(item_vec.iter()),
+            rusqlite::params_from_iter(item_vec.iter()),
         )?;
         db.execute(
             &format!("DELETE FROM library_items WHERE id IN ({slots})"),
-            duckdb::params_from_iter(item_vec.iter()),
+            rusqlite::params_from_iter(item_vec.iter()),
         )?;
     }
     if !staged.collections.is_empty() {
@@ -235,7 +235,7 @@ fn apply_staged(db: &Connection, root: &Path, staged: &StagedDelete) -> Result<V
             &format!(
                 "DELETE FROM workspace_library_collection_links WHERE collection_id IN ({slots})"
             ),
-            duckdb::params_from_iter(col_vec.iter()),
+            rusqlite::params_from_iter(col_vec.iter()),
         )?;
     }
     if !staged.spaces.is_empty() {
@@ -245,11 +245,11 @@ fn apply_staged(db: &Connection, root: &Path, staged: &StagedDelete) -> Result<V
             &format!(
                 "DELETE FROM workspace_library_collection_links WHERE library_space_id IN ({slots})"
             ),
-            duckdb::params_from_iter(space_vec.iter()),
+            rusqlite::params_from_iter(space_vec.iter()),
         )?;
         db.execute(
             &format!("DELETE FROM workspace_library_links WHERE library_space_id IN ({slots})"),
-            duckdb::params_from_iter(space_vec.iter()),
+            rusqlite::params_from_iter(space_vec.iter()),
         )?;
     }
     if !staged.collections.is_empty() {
@@ -257,7 +257,7 @@ fn apply_staged(db: &Connection, root: &Path, staged: &StagedDelete) -> Result<V
         let slots = crate::database::anon_placeholders(col_vec.len());
         db.execute(
             &format!("DELETE FROM library_collections WHERE id IN ({slots})"),
-            duckdb::params_from_iter(col_vec.iter()),
+            rusqlite::params_from_iter(col_vec.iter()),
         )?;
     }
     if !staged.spaces.is_empty() {
@@ -265,14 +265,14 @@ fn apply_staged(db: &Connection, root: &Path, staged: &StagedDelete) -> Result<V
         let slots = crate::database::anon_placeholders(space_vec.len());
         db.execute(
             &format!("DELETE FROM library_spaces WHERE id IN ({slots})"),
-            duckdb::params_from_iter(space_vec.iter()),
+            rusqlite::params_from_iter(space_vec.iter()),
         )?;
     }
     Ok(item_vec)
 }
 
 pub(crate) fn delete_project_spaces(
-    tx: &duckdb::Transaction<'_>,
+    tx: &rusqlite::Transaction<'_>,
     root: &Path,
     project_id: &str,
 ) -> Result<Option<Vec<String>>> {
@@ -281,7 +281,7 @@ pub(crate) fn delete_project_spaces(
         let mut stmt = tx.prepare("SELECT id FROM library_spaces WHERE project_id=?1")?;
         let space_ids: Vec<String> = stmt
             .query_map([project_id], |r| r.get(0))?
-            .collect::<duckdb::Result<_>>()?;
+            .collect::<rusqlite::Result<_>>()?;
         staged.spaces.extend(space_ids);
     }
     stage_space_contents(tx, &mut staged)?;
@@ -340,7 +340,7 @@ struct CleanupJob {
 
 pub fn drain(db: &mut Connection, root: &Path) -> Result<usize> {
     let root_key = root_key(root)?;
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let jobs = tx
         .prepare("SELECT space_id,item_id,filename FROM library_file_cleanup WHERE root=?1")?
         .query_map([root_key], |row| {
@@ -350,7 +350,7 @@ pub fn drain(db: &mut Connection, root: &Path) -> Result<usize> {
                 filename: row.get(2)?,
             })
         })?
-        .collect::<duckdb::Result<Vec<_>>>()?;
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut completed = 0;
     for job in jobs {
         let occupied: bool = match &job.filename {

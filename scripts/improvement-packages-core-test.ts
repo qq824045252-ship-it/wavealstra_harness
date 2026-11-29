@@ -15,7 +15,7 @@ import type { MemoryRecordDto } from "../src/shared/memory-kernel";
 const executable = process.env.RUNTIME_AUDIT_BINARY ?? locateRuntimeAudit(process.cwd());
 assert(executable && existsSync(executable), "The real supervised Core worker is required");
 const root = realpathSync(mkdtempSync(join(tmpdir(), "mybuddy-improvement-core-")));
-const database = join(root, "app.duckdb");
+const database = join(root, "app.db");
 const started = Date.parse("2026-11-23T10:00:00Z");
 const week = "2026-11-23";
 const following = "2026-11-30";

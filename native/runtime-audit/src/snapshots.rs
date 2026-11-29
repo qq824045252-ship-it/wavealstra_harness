@@ -1,6 +1,6 @@
 use crate::Result;
 use crate::database::value_ref_to_json;
-use duckdb::{Connection, OptionalExt, named_params, params};
+use rusqlite::{Connection, OptionalExtension, named_params, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -54,7 +54,7 @@ pub fn read(db: &Connection, task_id: &str, limit: u32) -> Result<Value> {
     let mut result = statement.query(params![task_id, limit.clamp(1, 200)])?;
     let columns: Vec<String> = result
         .as_ref()
-        .map(|s| s.column_names())
+        .map(|s| s.column_names().into_iter().map(str::to_owned).collect::<Vec<_>>())
         .unwrap_or_default();
     let mut rows = Vec::new();
     let mut payloads = Payloads::default();
@@ -64,7 +64,7 @@ pub fn read(db: &Connection, task_id: &str, limit: u32) -> Result<Value> {
         for (index, name) in columns.iter().enumerate() {
             let val_ref = row.get_ref(index)?;
             let value = match val_ref {
-                duckdb::types::ValueRef::Text(text) if name.ends_with("_json") => {
+                rusqlite::types::ValueRef::Text(text) if name.ends_with("_json") => {
                     if name != "material_usage_json" {
                         bytes += text.len();
                     }
@@ -89,7 +89,7 @@ pub fn read(db: &Connection, task_id: &str, limit: u32) -> Result<Value> {
 }
 
 pub fn compact(db: &mut Connection, limit: u32) -> Result<usize> {
-    let transaction = db.transaction()?;
+    let transaction = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let migrated = {
         let mut select = transaction.prepare(
             "SELECT id, resolved_instructions_json, resolved_capabilities_json, instructions_hash, capabilities_hash
@@ -115,8 +115,8 @@ pub fn compact(db: &mut Connection, limit: u32) -> Result<usize> {
                     row.get::<_, Option<String>>(4)?,
                 ))
             })?
-            .collect::<duckdb::Result<Vec<_>>>()?;
-        let mut store = |reference: Option<String>, content: String| -> duckdb::Result<String> {
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut store = |reference: Option<String>, content: String| -> rusqlite::Result<String> {
             if let Some(hash) = reference {
                 return Ok(hash);
             }
@@ -241,14 +241,14 @@ fn hash_payload(body: &str) -> String {
     format!("{:x}", Sha256::digest(body.as_bytes()))
 }
 
-fn cleanup_payloads(db: &Connection) -> duckdb::Result<()> {
+fn cleanup_payloads(db: &Connection) -> rusqlite::Result<()> {
     db.execute("DELETE FROM runtime_audit_payloads WHERE hash NOT IN (
         SELECT instructions_hash FROM task_runtime_context_snapshots WHERE instructions_hash IS NOT NULL
         UNION SELECT capabilities_hash FROM task_runtime_context_snapshots WHERE capabilities_hash IS NOT NULL)", [])?;
     Ok(())
 }
 
-fn prune(db: &Connection, task_id: &str, at: i64) -> duckdb::Result<()> {
+fn prune(db: &Connection, task_id: &str, at: i64) -> rusqlite::Result<()> {
     let cutoff = at.saturating_sub(MAX_AGE);
     db.execute(
             "WITH ranked AS (
@@ -264,7 +264,7 @@ fn prune(db: &Connection, task_id: &str, at: i64) -> duckdb::Result<()> {
     Ok(())
 }
 
-fn insert_snapshot(db: &Connection, row: &SnapshotInsert) -> duckdb::Result<usize> {
+fn insert_snapshot(db: &Connection, row: &SnapshotInsert) -> rusqlite::Result<usize> {
     let insertable = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)
             AND NOT EXISTS(SELECT 1 FROM task_runtime_context_snapshots WHERE execution_id=?2)",
@@ -288,13 +288,13 @@ fn insert_snapshot(db: &Connection, row: &SnapshotInsert) -> duckdb::Result<usiz
             $error,$assembly,$model,$permission,$cwd,$materials,$bytes
          )",
         named_params! {
-            "id": row.id, "task": row.task_id, "user": row.user_message_id, "assistant": row.assistant_message_id,
-            "created": row.created_at, "version": row.schema_version, "mode": row.mode, "tag": row.tag_id,
-            "project": row.project_id, "project_at": row.project_updated_at, "instructions": row.instructions,
-            "capabilities": row.capabilities, "warnings": row.warnings, "execution": row.execution_id, "status": row.status,
-            "started": row.started_at, "completed": row.completed_at, "error": row.error, "assembly": row.assembly_hash,
-            "model": row.model_id, "permission": row.permission_mode, "cwd": row.working_directory,
-            "materials": row.material_usage, "bytes": row.storage_bytes,
+            "$id": row.id, "$task": row.task_id, "$user": row.user_message_id, "$assistant": row.assistant_message_id,
+            "$created": row.created_at, "$version": row.schema_version, "$mode": row.mode, "$tag": row.tag_id,
+            "$project": row.project_id, "$project_at": row.project_updated_at, "$instructions": row.instructions,
+            "$capabilities": row.capabilities, "$warnings": row.warnings, "$execution": row.execution_id, "$status": row.status,
+            "$started": row.started_at, "$completed": row.completed_at, "$error": row.error, "$assembly": row.assembly_hash,
+            "$model": row.model_id, "$permission": row.permission_mode, "$cwd": row.working_directory,
+            "$materials": row.material_usage, "$bytes": row.storage_bytes,
         },
     )?;
     prune(db, &row.task_id, row.created_at)?;
@@ -381,7 +381,7 @@ fn append_materials(
     Ok(0)
 }
 
-pub(crate) fn receipt(db: &Connection, write_id: &str) -> duckdb::Result<Option<usize>> {
+pub(crate) fn receipt(db: &Connection, write_id: &str) -> rusqlite::Result<Option<usize>> {
     db.query_row(
         "SELECT result FROM runtime_snapshot_receipts WHERE write_id=?",
         [write_id],
@@ -395,7 +395,7 @@ pub fn mutate(db: &mut Connection, write_id: &str, mutation: Mutation) -> Result
     serde_json::to_writer(&mut digest, &mutation)?;
     let request_hash = format!("{:x}", digest.finalize());
     let task_id = mutation.task_id().map(str::to_owned);
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let previous: Option<(String, usize)> = tx
         .query_row(
             "SELECT request_hash,result FROM runtime_snapshot_receipts WHERE write_id=?",

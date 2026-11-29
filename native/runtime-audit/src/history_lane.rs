@@ -43,7 +43,7 @@ fn reply(id: &str, value: Option<Value>) -> io::Result<()> {
     request_control::emit(&frame)
 }
 fn history_worker(
-    engine: Arc<crate::database::DuckDbEngine>,
+    engine: Arc<crate::database::SqliteEngine>,
 ) -> io::Result<(SyncSender<Job>, thread::JoinHandle<io::Result<()>>)> {
     let (tx, rx) = mpsc::sync_channel::<Job>(48);
     let handle = thread::Builder::new()
@@ -165,7 +165,7 @@ fn control_frame(control: &Control, value: &Value, id: &str) -> io::Result<()> {
 /// Stdin owns admission/control; it NEVER waits for a business queue to make room.
 /// Overload is a correlated neverStarted rejection, leaving cancel/revoke/status live.
 pub(super) fn route_input(
-    engine: Arc<crate::database::DuckDbEngine>,
+    engine: Arc<crate::database::SqliteEngine>,
     control: Arc<Control>,
 ) -> io::Result<(Input, thread::JoinHandle<io::Result<()>>)> {
     let (tx, rx) = mpsc::sync_channel(32);

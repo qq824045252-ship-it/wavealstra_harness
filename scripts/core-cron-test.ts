@@ -25,7 +25,7 @@ type JobState = {
 const executable = process.env.RUNTIME_AUDIT_BINARY ?? locateRuntimeAudit(process.cwd());
 assert(executable && existsSync(executable), "This test requires the supervised Core worker");
 const root = realpathSync(mkdtempSync(join(tmpdir(), "mybuddy-core-cron-")));
-const database = join(root, "app.duckdb");
+const database = join(root, "app.db");
 const ui = new RuntimeAuditReader(executable, database, { coreDataDirectory: root });
 const background = new RuntimeAuditReader(executable, database, { coreDataDirectory: root, coreRole: "background-service" });
 const at = Date.UTC(2035, 0, 1, 12);

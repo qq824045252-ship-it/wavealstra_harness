@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, Row, params, params_from_iter, types::Value};
+use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha256};
@@ -118,11 +118,11 @@ pub fn read(db: &Connection, query: Query, user_id: &str) -> Result<Json> {
                 sql.push_str(&conditions.join(" AND "));
             }
             sql.push_str(" ORDER BY m.captured_at DESC,m.rowid DESC LIMIT ?");
-            values.push(Value::BigInt(i64::from(limit.clamp(1, 2000))));
+            values.push(Value::Integer(i64::from(limit.clamp(1, 2000))));
             let turns = db
                 .prepare(&sql)?
                 .query_map(params_from_iter(values), map_turn)?
-                .collect::<duckdb::Result<Vec<_>>>()?;
+                .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(json!({"kind": "list", "turns": turns}))
         }
         Query::Detail { id } => {
@@ -150,14 +150,14 @@ pub fn read(db: &Connection, query: Query, user_id: &str) -> Result<Json> {
                         trashed: row.get(2)?,
                     })
                 })?
-                .collect::<duckdb::Result<Vec<_>>>()?;
+                .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(json!({"kind": "tasks", "tasks": tasks}))
         }
         Query::SkillLearningStatus => skill_learning_status(db, user_id),
         Query::UndistilledTurns => {
             let mut stmt = db.prepare(
                 "SELECT id, task_id FROM memory_turns
-                 WHERE coalesce(json_extract_string(metadata_json, '$.skillDistilled'), '') NOT IN ('1', 'true')
+                 WHERE coalesce((metadata_json ->> '$.skillDistilled'), '') NOT IN ('1', 'true')
                  ORDER BY task_id, captured_at, id",
             )?;
             let rows = stmt
@@ -167,7 +167,7 @@ pub fn read(db: &Connection, query: Query, user_id: &str) -> Result<Json> {
                         "taskId": row.get::<_, String>(1)?,
                     }))
                 })?
-                .collect::<duckdb::Result<Vec<_>>>()?;
+                .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(json!({ "kind": "undistilledTurns", "rows": rows }))
         }
     }
@@ -222,13 +222,13 @@ fn skill_learning_status(db: &Connection, user_id: &str) -> Result<Json> {
         })?)
 }
 
-fn nonempty(row: &Row<'_>, column: usize) -> duckdb::Result<Option<String>> {
+fn nonempty(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<String>> {
     Ok(row
         .get::<_, Option<String>>(column)?
         .filter(|value| !value.is_empty()))
 }
 
-fn map_turn(row: &Row<'_>) -> duckdb::Result<Turn> {
+fn map_turn(row: &Row<'_>) -> rusqlite::Result<Turn> {
     Ok(Turn {
         id: row.get(0)?,
         task_id: row.get(1)?,
@@ -478,7 +478,7 @@ fn scope_stamp(db: &Connection, user_id: &str, task_id: &str) -> Result<Option<S
             scopes.push(("workspace", space.clone()));
             let mut stmt = db.prepare("WITH RECURSIVE parents(id,parent_id,path,archived) AS (
                 SELECT id,parent_id,path,archived FROM spaces WHERE id=?1
-                UNION SELECT s.id,s.parent_id,s.path,s.archived FROM spaces s JOIN parents p ON s.id=p.parent_id)
+                UNION ALL SELECT s.id,s.parent_id,s.path,s.archived FROM spaces s JOIN parents p ON s.id=p.parent_id)
                 SELECT id,parent_id,path,archived FROM parents ORDER BY id")?;
             parents = stmt
                 .query_map([space], |r| {
@@ -489,7 +489,7 @@ fn scope_stamp(db: &Connection, user_id: &str, task_id: &str) -> Result<Option<S
                         r.get::<_, i64>(3)?,
                     ))
                 })?
-                .collect::<duckdb::Result<_>>()?;
+                .collect::<rusqlite::Result<_>>()?;
             scopes.extend(parents.iter().map(|(id, ..)| ("workspace", id.clone())));
         }
         let work = db.query_row("SELECT w.work_id,w.user_id,w.owner_bot_id,w.project_id,w.intent_revision,w.owner_epoch,o.team_id
@@ -520,7 +520,7 @@ fn scope_stamp(db: &Connection, user_id: &str, task_id: &str) -> Result<Option<S
     let scopes = serde_json::to_string(&scopes)?;
     let mut watermarks = Sha256::new();
     let mut stmt = db.prepare("WITH scopes AS (
-       SELECT json_extract_string(value,'$[0]') AS kind,json_extract_string(value,'$[1]') AS id FROM json_each(?1)
+       SELECT (value ->> '$[0]') AS kind,(value ->> '$[1]') AS id FROM json_each(?1)
       ), versions AS (
        SELECT CAST(json_array('watermark',w.scope_type,w.scope_id,w.cutoff_at,w.allowed_message_id) AS VARCHAR) AS version
          FROM memory_forget_watermarks w WHERE EXISTS(SELECT 1 FROM scopes s WHERE s.kind=w.scope_type AND s.id=w.scope_id)
@@ -633,7 +633,7 @@ fn has_pending(db: &Connection, user_id: &str, task_id: &str) -> Result<bool> {
 fn release_turns(db: &Connection, task_id: &str, claim: &Claim) -> Result<()> {
     for witness in &claim.turns {
         // Reset only this lease's attempt, without restoring any erased or edited source data.
-        db.execute("UPDATE memory_turns SET extraction_state='pending',attempt_count=greatest(0,attempt_count-1),last_error=NULL
+        db.execute("UPDATE memory_turns SET extraction_state='pending',attempt_count=max(0,attempt_count-1),last_error=NULL
             WHERE id=?1 AND task_id=?2 AND attempt_count=?3
               AND (extraction_state='processing' OR (extraction_state='failed' AND last_error IS NULL))",
             params![witness.id, task_id, witness.attempt])?;
@@ -652,7 +652,7 @@ fn pending_batch(
 ) -> Result<Vec<Turn>> {
     let sql = format!("SELECT {TURN_COLUMNS},{TASK_TITLE},COALESCE(w.state='trashed',FALSE) FROM memory_turns m {TASK_JOINS}
        WHERE m.task_id=?2 AND {RETRYABLE} AND m.captured_at<=?3 AND (?5 IS NULL OR m.rowid<=?5)
-       AND (?6 IS NULL OR m.id IN (SELECT json_extract_string(value,'$') FROM json_each(?6)))
+       AND (?6 IS NULL OR m.id IN (SELECT value FROM json_each(?6)))
        ORDER BY m.captured_at,m.rowid LIMIT ?4");
     let mut stmt = db.prepare(&sql)?;
     let mut cursor = stmt.query(params![
@@ -821,7 +821,7 @@ fn within_capture_boundary(
     let ids = turns.iter().map(|turn| &turn.id).collect::<Vec<_>>();
     Ok(db.query_row(
         "SELECT NOT EXISTS(SELECT 1 FROM memory_turns WHERE rowid>?1
-        AND id IN (SELECT json_extract_string(value,'$') FROM json_each(?2)))",
+        AND id IN (SELECT value FROM json_each(?2)))",
         params![high_water, serde_json::to_string(&ids)?],
         |r| r.get(0),
     )?)
@@ -939,7 +939,7 @@ pub fn write_extraction(
     {
         return Err("Invalid memory extraction lease identity".into());
     }
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let now = now_ms();
     let reply = match command {
         ExtractionCommand::Claim {

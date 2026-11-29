@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 
 pub fn latest(db: &Connection) -> Result<Option<String>> {
@@ -26,8 +26,8 @@ pub fn write_progress(db: &Connection, progress: Progress) -> Result<bool> {
     let Some(existing_json): Option<String> = db
         .prepare(
             "SELECT state_json FROM memory_organization_runs
-             WHERE id=?1 AND json_extract_string(state_json,'$.scanId')=?2
-               AND json_extract_string(state_json,'$.run.status')='scanning'",
+             WHERE id=?1 AND (state_json ->> '$.scanId')=?2
+               AND (state_json ->> '$.run.status')='scanning'",
         )?
         .query_row(params![progress.id, progress.scan_id], |row| row.get(0))
         .optional()?
@@ -40,8 +40,8 @@ pub fn write_progress(db: &Connection, progress: Progress) -> Result<bool> {
         .prepare(
             "UPDATE memory_organization_runs
              SET updated_at=?3,state_json=?4
-             WHERE id=?1 AND json_extract_string(state_json,'$.scanId')=?2
-               AND json_extract_string(state_json,'$.run.status')='scanning'",
+             WHERE id=?1 AND (state_json ->> '$.scanId')=?2
+               AND (state_json ->> '$.run.status')='scanning'",
         )?
         .execute(params![
             progress.id,

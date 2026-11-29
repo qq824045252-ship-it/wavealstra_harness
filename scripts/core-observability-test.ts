@@ -27,7 +27,7 @@ import type { ToolDiagnosticEvent } from "../src/shared/task-diagnostics";
 const executable = process.env.RUNTIME_AUDIT_BINARY ?? locateRuntimeAudit(process.cwd());
 assert(executable && existsSync(executable), "This test requires the supervised Core worker");
 const root = realpathSync(mkdtempSync(join(tmpdir(), "mybuddy-core-observability-")));
-const database = join(root, "app.duckdb");
+const database = join(root, "app.db");
 const options = { runtimeAuditExecutable: executable, runtimeAuditSupervised: true };
 const worker = new RuntimeAuditReader(executable, database, { coreDataDirectory: root, coreRole: "background-service" });
 let application: AppDatabase | undefined;

@@ -1,5 +1,5 @@
 use crate::{Result, sqlite_rows::records};
-use duckdb::{Connection, params};
+use rusqlite::{Connection, params};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -49,10 +49,10 @@ const LINEAGE: &str = "WITH RECURSIVE anchor(id) AS (
      SELECT space_id FROM tasks WHERE $kind='task' AND id=$owner
      UNION ALL SELECT $owner WHERE $kind='workspace'
    ), lineage(id,parent_id,archived,depth,visited) AS (
-     SELECT s.id,s.parent_id,s.archived,0,[s.id] FROM spaces s JOIN anchor a ON a.id=s.id
+     SELECT s.id,s.parent_id,s.archived,0,json_array(s.id) FROM spaces s JOIN anchor a ON a.id=s.id
      UNION ALL
-     SELECT s.id,s.parent_id,s.archived,a.depth+1,list_append(a.visited,s.id)
-       FROM spaces s JOIN lineage a ON s.id=a.parent_id WHERE NOT list_contains(a.visited,s.id)
+     SELECT s.id,s.parent_id,s.archived,a.depth+1,json_insert(a.visited,'$[#]',s.id)
+       FROM spaces s JOIN lineage a ON s.id=a.parent_id WHERE NOT EXISTS (SELECT 1 FROM json_each(a.visited) WHERE value=s.id)
    ), requested(scope_type,scope_id,scope_index) AS (
      SELECT $kind,$owner,0 WHERE $kind='workspace' OR EXISTS(SELECT 1 FROM anchor)
      UNION ALL
@@ -71,9 +71,9 @@ pub(crate) fn task_can_access_gadget(
     db: &Connection,
     id: &str,
     task_id: &str,
-) -> duckdb::Result<bool> {
+) -> rusqlite::Result<bool> {
     db.query_row(&format!("{LINEAGE} SELECT EXISTS(SELECT 1 FROM requested r JOIN gadgets g ON {MATCH_SCOPE} WHERE g.id=$id)"),
-        duckdb::named_params! { "kind": "task", "owner": task_id, "id": id }, |row| row.get(0))
+        rusqlite::named_params! { "$kind": "task", "$owner": task_id, "$id": id }, |row| row.get(0))
 }
 
 pub fn read(db: &Connection, query: Query) -> Result<Value> {
@@ -83,15 +83,15 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
                 Vec::new()
             } else {
                 let mut values_sql = Vec::with_capacity(scopes.len());
-                let mut params_vec: Vec<duckdb::types::Value> = Vec::with_capacity(scopes.len() * 3);
+                let mut params_vec: Vec<rusqlite::types::Value> = Vec::with_capacity(scopes.len() * 3);
                 for (idx, sc) in scopes.into_iter().enumerate() {
                     let base = idx * 3 + 1;
                     values_sql.push(format!("(CAST(?{} AS BIGINT), CAST(?{} AS VARCHAR), CAST(?{} AS VARCHAR))", base, base + 1, base + 2));
-                    params_vec.push(duckdb::types::Value::BigInt(idx as i64));
-                    params_vec.push(duckdb::types::Value::Text(sc.scope_type));
+                    params_vec.push(rusqlite::types::Value::Integer(idx as i64));
+                    params_vec.push(rusqlite::types::Value::Text(sc.scope_type));
                     params_vec.push(match sc.scope_id {
-                        Some(id) => duckdb::types::Value::Text(id),
-                        None => duckdb::types::Value::Null,
+                        Some(id) => rusqlite::types::Value::Text(id),
+                        None => rusqlite::types::Value::Null,
                     });
                 }
                 let sql = format!(
@@ -101,8 +101,8 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
                      ORDER BY r.scope_index, g.updated_at DESC, g.id",
                     values_sql.join(", ")
                 );
-                let refs: Vec<&dyn duckdb::ToSql> = params_vec.iter().map(|v| v as &dyn duckdb::ToSql).collect();
-                records(db, &sql, duckdb::params_from_iter(refs))?
+                let refs: Vec<&dyn rusqlite::ToSql> = params_vec.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+                records(db, &sql, rusqlite::params_from_iter(refs))?
             }
         }
         Query::Gadgets { scopes: None } => records(
@@ -119,7 +119,7 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
         Query::InheritedGadgets { scope } => records(db,
             &format!("{LINEAGE} SELECT g.*,r.scope_index FROM requested r JOIN gadgets g ON {MATCH_SCOPE}
                ORDER BY r.scope_index,g.updated_at DESC,g.id"),
-            duckdb::named_params! { "kind": scope.scope_type, "owner": scope.scope_id })?,
+            rusqlite::named_params! { "$kind": scope.scope_type, "$owner": scope.scope_id })?,
         Query::WorkbenchReceipt { operation_id } => records(db,
             "SELECT status FROM workbench_write_receipts WHERE operation_id=?1", params![operation_id])?,
         Query::BlueprintReceipt { operation_id } => records(db,

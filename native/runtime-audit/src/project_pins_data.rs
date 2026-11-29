@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -70,7 +70,7 @@ fn apply(db: &mut Connection, request: Request) -> Result<Reply> {
     if let Request::List { project_id } = request {
         return Ok(Reply::Listed { pins: list(db, &project_id)? });
     }
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let reply = match request {
         Request::List { .. } => unreachable!(),
         Request::Pin {
@@ -166,7 +166,7 @@ pub(crate) fn list(db: &Connection, project_id: &str) -> Result<Vec<Pin>> {
     )?;
     let pins = select
         .query_map([project_id], map_pin)?
-        .collect::<duckdb::Result<_>>()?;
+        .collect::<rusqlite::Result<_>>()?;
     Ok(pins)
 }
 
@@ -177,7 +177,7 @@ fn project_archived(db: &Connection, project_id: &str) -> Result<bool> {
         .ok_or_else(|| format!("项目不存在：{project_id}").into())
 }
 
-fn map_pin(row: &Row<'_>) -> duckdb::Result<Pin> {
+fn map_pin(row: &Row<'_>) -> rusqlite::Result<Pin> {
     Ok(Pin {
         id: row.get(0)?,
         project_id: row.get(1)?,

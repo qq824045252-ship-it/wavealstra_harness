@@ -236,7 +236,7 @@ async function main(): Promise<void> {
 
   const tempRoot = mkdtempSync(join(tmpdir(), "mybuddy-story-lifecycle-"));
   const dataDir = join(tempRoot, ".mybuddy");
-  const dbPath = join(dataDir, "app.duckdb");
+  const dbPath = join(dataDir, "app.db");
   const storageRoot = join(dataDir, "durable-bots");
   const workspaceDir = join(tempRoot, "workspace");
   const gadgetDir = join(tempRoot, "static-gadget");
@@ -417,7 +417,7 @@ async function main(): Promise<void> {
         console.log("PASS real Dots desktop open, prompt receipt, Pi response and history:", phase);
       }
       assert(existsSync(dbPath));
-      assert(!existsSync(join(dataDir, "app.db")));
+      assert(!existsSync(join(dataDir, "app.duckdb")));
       const attempts = process.env.MYBUDDY_SQLITE_ATTEMPTS!;
       assert.equal(existsSync(attempts) ? readFileSync(attempts, "utf8") : "", "");
       console.log("PASS no SQLite open attempted by the desktop service or Pi Host");
@@ -738,7 +738,7 @@ async function main(): Promise<void> {
     } finally {
       historyClient.dispose();
     }
-    assert.equal(existsSync(join(dataDir, "app.db")), false, "Story completed without creating a SQLite application database");
+    assert.equal(existsSync(join(dataDir, "app.duckdb")), false, "Story completed without leaving a legacy DuckDB database");
     await uiUpgraded.closeUiSession();
 
     console.log(`PASS Step 10 Story (§6 Steps 1-10): coreSha256=${coreHash.slice(0, 12)}, effectCount=${llm.getEffectCount()}, ctrlMs=${ctrlElapsedMs.toFixed(2)}`);
@@ -746,7 +746,7 @@ async function main(): Promise<void> {
     if (dotsOnly) {
       const log = process.env.MYBUDDY_SQLITE_ATTEMPTS;
       console.error("[Dots send failure]", JSON.stringify({ sqliteGuard: log && existsSync(log) ? "recorded access" : "no access",
-        appDbExists: existsSync(join(dataDir, "app.db")) }));
+        legacyDuckDbExists: existsSync(join(dataDir, "app.duckdb")) }));
     }
     if (process.env.MYBUDDY_ADMISSION_TRACE === "1") {
       const history = await mainAgent?.loadTaskHistory("task-story-1").catch(() => undefined);

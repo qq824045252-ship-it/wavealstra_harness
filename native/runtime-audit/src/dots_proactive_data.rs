@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -7,17 +7,17 @@ use std::path::Path;
 const DOTS_TASK_ID: &str = "mybuddy-dots";
 const DELIVERY_ALLOWED: &str = "
     NOT EXISTS (SELECT 1 FROM core_dots_control_config WHERE key='runtime'
-      AND json_extract_string(value_json,'$.paused')='true')
+      AND (value_json ->> '$.paused')='true')
     AND NOT EXISTS (SELECT 1 FROM dots_proactive_pauses WHERE scope='')";
 
 pub(crate) fn is_local_scope(db: &Connection, space_id: &str) -> Result<bool> {
     Ok(db.query_row(
         "WITH RECURSIVE ancestors(id,parent_id,archived) AS (
             SELECT id,parent_id,archived FROM spaces WHERE id=?
-            UNION SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN ancestors a ON s.id=a.parent_id
+            UNION ALL SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN ancestors a ON s.id=a.parent_id
         ) SELECT EXISTS(SELECT 1 FROM ancestors WHERE parent_id IS NULL)
-            AND NOT EXISTS(SELECT 1 FROM ancestors WHERE archived<>0 OR starts_with(id,'sp-gw-')
-                OR starts_with(id,'bot-space-') OR starts_with(id,'bot-team-space-') OR starts_with(id,'bot-workspace-group-'))",
+            AND NOT EXISTS(SELECT 1 FROM ancestors WHERE archived<>0 OR (substr(id,1,length('sp-gw-'))='sp-gw-')
+                OR (substr(id,1,length('bot-space-'))='bot-space-') OR (substr(id,1,length('bot-team-space-'))='bot-team-space-') OR (substr(id,1,length('bot-workspace-group-'))='bot-workspace-group-'))",
         [space_id],
         |row| row.get(0),
     )?)
@@ -90,7 +90,7 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
                 ORDER BY queued_at,delivery_key LIMIT 30"))?;
             let rows = stmt.query_map([], |row| {
                 Ok(Pending { delivery_key: row.get(0)?, text: row.get(1)? })
-            })?.collect::<duckdb::Result<Vec<_>>>()?;
+            })?.collect::<rusqlite::Result<Vec<_>>>()?;
             serde_json::to_value(rows)?
         }
         Query::Archives { now } => {
@@ -107,7 +107,7 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
                     workspace: row.get(4)?,
                     queued_at: row.get(5)?,
                 })
-            })?.collect::<duckdb::Result<Vec<_>>>()?;
+            })?.collect::<rusqlite::Result<Vec<_>>>()?;
             serde_json::to_value(rows)?
         }
         Query::Notifications { since } => {
@@ -125,7 +125,7 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
                     body: row.get(3)?,
                     created_at: row.get(4)?,
                 })
-            })?.collect::<duckdb::Result<Vec<_>>>()?;
+            })?.collect::<rusqlite::Result<Vec<_>>>()?;
             serde_json::to_value(rows)?
         }
     })
@@ -160,7 +160,7 @@ fn confirm(db: &Connection, key: &str, message_id: &str) -> Result<&'static str>
 }
 
 pub fn write(db: &mut Connection, command: Command) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let status = match command {
         Command::Enqueue { items } => {
             let mut stmt = tx.prepare("INSERT INTO dots_proactive_delivery(delivery_key,source,text,queued_at)
@@ -186,7 +186,7 @@ pub fn write(db: &mut Connection, command: Command) -> Result<Value> {
                     match (archived_at, retry_at) {
                         (Some(at), None) => tx.execute("UPDATE dots_proactive_delivery SET archived_at=?,archive_retry_at=NULL
                             WHERE delivery_key=? AND archived_at IS NULL", params![at, delivery_key])?,
-                        (None, Some(retry)) => tx.execute("UPDATE dots_proactive_delivery SET archive_retry_at=greatest(coalesce(archive_retry_at,0),?)
+                        (None, Some(retry)) => tx.execute("UPDATE dots_proactive_delivery SET archive_retry_at=max(coalesce(archive_retry_at,0),?)
                             WHERE delivery_key=? AND archived_at IS NULL", params![retry, delivery_key])?,
                         _ => return Err("A Dots archive must record a completion or a retry".into()),
                     };

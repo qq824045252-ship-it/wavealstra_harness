@@ -11,7 +11,7 @@ use crate::search_postings::{
     SearchDocumentInput, delete_document_postings_in_tx, prepare_document_postings,
     publish_document_postings_in_tx,
 };
-use duckdb::{Connection, OptionalExt, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -314,7 +314,7 @@ pub fn on_bot_send_receipt_inserted_in_tx(
                AND r.bot_id = ?2
                AND r.request_id = ?3
                AND c.user_id = r.user_id
-               AND NOT starts_with(c.conversation_id, 'bot-inbox-')
+               AND NOT (substr(c.conversation_id,1,length('bot-inbox-'))='bot-inbox-')
                AND c.source_kind = 'user'
                AND c.ingress_kind = 'desktop'
                AND NOT EXISTS (SELECT 1 FROM bot_peer_inputs p WHERE p.assistant_message_id = a.message_id)",
@@ -374,7 +374,7 @@ pub fn on_bot_message_result_in_tx(
          JOIN bot_conversations c ON c.conversation_id = r.conversation_id
          WHERE r.user_id = 'user-local-primary'
            AND c.user_id = r.user_id
-           AND NOT starts_with(c.conversation_id, 'bot-inbox-')
+           AND NOT (substr(c.conversation_id,1,length('bot-inbox-'))='bot-inbox-')
            AND r.assistant_message_id = ?1",
     )?;
     let mut rows = stmt.query(params![assistant_message_id])?;
@@ -466,7 +466,7 @@ pub fn on_work_updated_touch_collaboration_in_tx(
     updated_at: i64,
 ) -> Result<(), DbError> {
     tx.execute(
-        "UPDATE bot_collaborations SET updated_at = GREATEST(updated_at, ?1) WHERE work_id = ?2",
+        "UPDATE bot_collaborations SET updated_at = max(updated_at, ?1) WHERE work_id = ?2",
         params![updated_at, work_id],
     )?;
     Ok(())
@@ -513,7 +513,7 @@ pub fn cleanup_orphan_runtime_audit_payloads_in_tx(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::{DuckDbEngine, DuckDbPoolConfig};
+    use crate::database::{SqliteEngine, SqlitePoolConfig};
     use std::path::PathBuf;
     use std::time::Duration;
 
@@ -528,7 +528,7 @@ mod tests {
     fn explicit_trigger_effects_cover_all_five_trigger_families_in_duckdb() {
         let dir = temp_dir("all");
         let (engine, _) =
-            DuckDbEngine::open_or_initialize(dir.join("app.duckdb"), DuckDbPoolConfig::default()).unwrap();
+            SqliteEngine::open_or_initialize(dir.join("app.duckdb"), SqlitePoolConfig::default()).unwrap();
         let mut w = engine.checkout_writer(Duration::from_secs(2)).unwrap();
         let tx = w.conn_mut().transaction().unwrap();
 

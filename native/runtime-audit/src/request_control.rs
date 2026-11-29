@@ -627,7 +627,7 @@ impl Control {
     /// - Verifies cancellation/deadline BEFORE commit
     /// - Marks `phase = committing` and drops EVERY mutex before calling `tx.commit()`!
     /// - `status()` and `cancel()` remain completely unblocked while disk commit runs.
-    pub fn commit_duckdb_tx(&self, id: &str, tx: duckdb::Transaction<'_>) -> Result<(), DbError> {
+    pub fn commit_duckdb_tx(&self, id: &str, tx: rusqlite::Transaction<'_>) -> Result<(), DbError> {
         let Some(slot) = self.slot(id) else {
             return Err(DbError::Unavailable("unknown transaction owner".into()));
         };
@@ -650,7 +650,7 @@ impl Control {
     pub fn commit_duckdb_finalization(
         &self,
         permit: &RecoveryFinalizationPermit,
-        tx: duckdb::Transaction<'_>,
+        tx: rusqlite::Transaction<'_>,
     ) -> Result<(), DbError> {
         if permit.generation != self.generation || permit.purpose.is_empty() {
             return Err(DbError::Unavailable("Invalid RecoveryFinalizationPermit generation".into()));
@@ -862,7 +862,7 @@ pub fn known_failure() {
         control.known_failure(&id);
     }
 }
-pub fn commit(transaction: duckdb::Transaction<'_>) -> crate::Result<()> {
+pub fn commit(transaction: rusqlite::Transaction<'_>) -> crate::Result<()> {
     let id = CURRENT.with(|current| current.borrow().clone());
     match (shared(), id) {
         (Some(control), Some(id)) => Ok(control.commit_duckdb_tx(&id, transaction)?),
@@ -870,7 +870,7 @@ pub fn commit(transaction: duckdb::Transaction<'_>) -> crate::Result<()> {
     }
 }
 
-pub fn commit_finalization(transaction: duckdb::Transaction<'_>, purpose: &'static str) -> crate::Result<()> {
+pub fn commit_finalization(transaction: rusqlite::Transaction<'_>, purpose: &'static str) -> crate::Result<()> {
     let id = CURRENT.with(|current| current.borrow().clone());
     match (shared(), id) {
         (Some(control), Some(id)) => {
@@ -913,7 +913,7 @@ pub fn reject_pending(id: &Option<String>, fallback: &'static str) -> io::Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::{DuckDbEngine, DuckDbPoolConfig};
+    use crate::database::{SqliteEngine, SqlitePoolConfig};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
@@ -1003,7 +1003,7 @@ mod tests {
     #[test]
     fn cancellation_at_sql_commit_rolls_back_and_unknown_receipts_are_not_evicted() {
         let control = Control::memory();
-        let mut db = duckdb::Connection::open_in_memory().unwrap();
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
         db.execute_batch("CREATE TABLE items (value BIGINT)").unwrap();
         control
             .register("cancel-before-commit", "write", now_ms() + 30_000, true)
@@ -1095,7 +1095,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let (engine, _) =
-            DuckDbEngine::open_or_initialize(dir.join("app.duckdb"), DuckDbPoolConfig::default()).unwrap();
+            SqliteEngine::open_or_initialize(dir.join("app.duckdb"), SqlitePoolConfig::default()).unwrap();
         let control = Control::memory();
 
         // Interrupt binding unbinds cleanly before returning connection to pool so next request isn't hit

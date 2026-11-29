@@ -483,8 +483,8 @@ async function stopPriorCoreForUpgrade(endpoint: CoreEndpoint, executable: strin
   }
 }
 
-/** The guarded Rust initializer clears legacy SQLite once and preserves DuckDB
- * when the packaged release changes. It alone writes the release stamp. */
+/** The guarded Rust initializer clears the pre-SQLite stores once and preserves the
+ * current database when the packaged release changes. It alone writes the release stamp. */
 export async function preparePackagedCoreDatabase(executable: string, dataDirectory: string, expectedVersion: number,
   releaseVersion: string): Promise<void> {
   if (!RELEASE_VERSION.test(releaseVersion)) throw new Error("MyBuddy 应用版本无效，无法确认升级");
@@ -501,16 +501,15 @@ export async function preparePackagedCoreDatabase(executable: string, dataDirect
     ancestor = parent;
   }
   const directory = await realpath(requestedDirectory);
-  const database = join(directory, "app.duckdb");
+  const database = join(directory, "app.db");
   if (await isCurrentDatabaseRelease(directory, database, releaseVersion)) return;
-  const legacy = join(directory, "app.db");
-  const previous = await readEndpoint(directory, database, legacy);
+  const previous = await readEndpoint(directory, database);
   if (previous) {
     if (await isCurrentDatabaseRelease(directory, database, releaseVersion)) return;
     await optionalRegularFile(previous.dbPath);
     await stopPriorCoreForUpgrade(previous, executable, directory);
   }
-  await initializeCoreDatabase(executable, requestedDirectory, join(requestedDirectory, "app.duckdb"), expectedVersion, releaseVersion);
+  await initializeCoreDatabase(executable, requestedDirectory, join(requestedDirectory, "app.db"), expectedVersion, releaseVersion);
 }
 
 /** Starts only a detached supervisor. Its OS guards arbitrate concurrent launches; the

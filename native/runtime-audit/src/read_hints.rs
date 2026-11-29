@@ -1,5 +1,5 @@
 use crate::resource_gate::ResourceKey;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -83,7 +83,7 @@ struct Hint {
     week: String,
 }
 
-fn hint(row: &duckdb::Row<'_>) -> duckdb::Result<Hint> {
+fn hint(row: &rusqlite::Row<'_>) -> rusqlite::Result<Hint> {
     Ok(Hint {
         key: row.get(0)?,
         task: row.get(1)?,
@@ -113,7 +113,7 @@ pub fn read(db: &Connection, query: Query) -> crate::Result<Value> {
                 let triggers: i64 = r.get(7)?;
                 let repaired: i64 = r.get(8)?;
                 Ok(json!({ "hint": hint, "triggers": triggers, "repaired": repaired, "errors": 0 }))
-            })?.collect::<duckdb::Result<Vec<_>>>()?;
+            })?.collect::<rusqlite::Result<Vec<_>>>()?;
             rows.into()
         }
         Query::State { key } => json!(db.query_row(
@@ -135,7 +135,7 @@ pub fn read(db: &Connection, query: Query) -> crate::Result<Value> {
 }
 
 pub fn write(db: &mut Connection, mutation: Mutation) -> crate::Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let data: Value = match mutation {
         Mutation::Publish {
             scope,

@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -70,7 +70,7 @@ pub fn run(db: &mut Connection, request: Request) -> Reply {
 }
 
 fn apply(db: &mut Connection, request: Request) -> Result<Reply> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let reply = match request {
         Request::GetSettings => Reply::Settings {
             settings: settings(&tx)?,
@@ -118,7 +118,7 @@ fn apply(db: &mut Connection, request: Request) -> Result<Reply> {
     Ok(reply)
 }
 
-fn settings(db: &Connection) -> duckdb::Result<Settings> {
+fn settings(db: &Connection) -> rusqlite::Result<Settings> {
     Ok(db
         .prepare(
             "SELECT mode, decision_model FROM material_retrieval_settings WHERE singleton = 1",
@@ -142,7 +142,7 @@ struct SpacePolicy {
     archived: bool,
 }
 
-fn space_policy(db: &Connection, id: &str) -> duckdb::Result<Option<SpacePolicy>> {
+fn space_policy(db: &Connection, id: &str) -> rusqlite::Result<Option<SpacePolicy>> {
     db.prepare(
         "SELECT s.parent_id, o.mode, s.archived FROM spaces s
          LEFT JOIN material_retrieval_spaces o ON s.id = o.id WHERE s.id = ?1",
@@ -163,7 +163,7 @@ struct ProjectPolicy {
     archived: bool,
 }
 
-fn project_policy(db: &Connection, id: &str) -> duckdb::Result<Option<ProjectPolicy>> {
+fn project_policy(db: &Connection, id: &str) -> rusqlite::Result<Option<ProjectPolicy>> {
     db.prepare(
         "SELECT p.default_space_id, o.mode, p.archived FROM projects p
          LEFT JOIN material_retrieval_projects o ON p.id = o.id WHERE p.id = ?1",
@@ -182,7 +182,7 @@ fn walk_spaces<T>(
     db: &Connection,
     mut space: Option<String>,
     find: impl Fn(&SpacePolicy) -> Option<T>,
-) -> duckdb::Result<Option<(String, T)>> {
+) -> rusqlite::Result<Option<(String, T)>> {
     let mut seen = HashSet::new();
     while let Some(id) = space.filter(|id| !id.is_empty()) {
         if !seen.insert(id.clone()) {
@@ -199,7 +199,7 @@ fn walk_spaces<T>(
     Ok(None)
 }
 
-fn effective_scope(db: &Connection, scope: Option<&Scope>) -> duckdb::Result<ScopeSettings> {
+fn effective_scope(db: &Connection, scope: Option<&Scope>) -> rusqlite::Result<ScopeSettings> {
     let (space_id, override_mode) = match scope {
         Some(Scope::Project { id }) => match project_policy(db, id)? {
             Some(ProjectPolicy {

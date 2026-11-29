@@ -1,18 +1,18 @@
 use crate::Result;
-use crate::database::{local_day_from_ms, value_ref_to_json};
-use duckdb::{Connection, Statement, params, params_from_iter, types::Value as SqlValue};
+use crate::database::{cell_to_json, local_day_from_ms};
+use rusqlite::{Connection, Statement, params, params_from_iter, types::Value as SqlValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
 const HIDDEN: &str = "hidden(id) AS (
     SELECT id FROM spaces WHERE archived=1 {extra}
-    UNION SELECT s.id FROM spaces s JOIN hidden h ON s.parent_id=h.id
+    UNION ALL SELECT s.id FROM spaces s JOIN hidden h ON s.parent_id=h.id
 )";
 const SOURCES: &str = "board_native AS (
     SELECT t.id,t.title,t.space_id,t.status,t.updated_at,t.start_at,t.due_at,
-      t.is_favorited AS pinned,t.done_acked_at AS ack,NULL::VARCHAR AS request_data,
-      NULL::VARCHAR AS source_error,t.project_id
+      t.is_favorited AS pinned,t.done_acked_at AS ack,NULL AS request_data,
+      NULL AS source_error,t.project_id
     FROM tasks t WHERE t.archived=0 AND t.id<>$dots
       AND (t.space_id IS NOT NULL OR NOT regexp_full_match(t.id,'gateway-chat-[a-f0-9]{64}'))
       AND NOT EXISTS (SELECT 1 FROM task_execution_workspace_state w WHERE w.task_id=t.id AND w.state='trashed')
@@ -20,21 +20,21 @@ const SOURCES: &str = "board_native AS (
     SELECT 'bot-request:'||r.bot_id||':'||r.request_id AS id,
       coalesce(nullif(trim(substr(u.text,1,120)),''),'附件对话') AS title,board_space(r.bot_id,c.team_id) AS space_id,
       CASE a.status WHEN 'queued' THEN 'pending' WHEN 'running' THEN 'in_progress' WHEN 'cancelled' THEN 'stopped' ELSE a.status END AS status,
-      a.updated_at,NULL::BIGINT AS start_at,NULL::BIGINT AS due_at,0 AS pinned,NULL::BIGINT AS ack,
+      a.updated_at,NULL AS start_at,NULL AS due_at,0 AS pinned,NULL AS ack,
       CAST(json_object('botId',r.bot_id,'teamId',c.team_id,'conversationId',r.conversation_id,'requestId',r.request_id,
         'messageId',a.message_id,'createdAt',u.created_at,'status',a.status) AS VARCHAR) AS request_data,
-      a.error AS source_error,NULL::VARCHAR AS project_id
+      a.error AS source_error,NULL AS project_id
     FROM bot_send_receipts r JOIN bot_conversations c ON c.conversation_id=r.conversation_id
       JOIN bot_messages u ON u.message_id=r.user_message_id JOIN bot_messages a ON a.message_id=r.assistant_message_id
     WHERE r.user_id='user-local-primary' AND c.user_id=r.user_id
-      AND NOT starts_with(c.conversation_id,'bot-inbox-') AND c.archived_at IS NULL
+      AND NOT (substr(c.conversation_id,1,length('bot-inbox-'))='bot-inbox-') AND c.archived_at IS NULL
   )";
 const VISIBLE: &str = "(b.space_id IS NULL OR b.space_id NOT IN (SELECT id FROM hidden))";
 const WAITS: &str = "board_waits AS MATERIALIZED (
-    SELECT CAST(key AS BIGINT) AS ordinal,json_extract_string(value,'$.id') AS id,
-      json_extract_string(value,'$.token') AS token,json_extract_string(value,'$.message') AS message,
-      json_extract_string(value,'$.detail') AS detail,CAST(json_extract(value,'$.at') AS BIGINT) AS \"at\"
-    FROM json_each(CAST($waits AS JSON))
+    SELECT CAST(key AS BIGINT) AS ordinal,(value ->> '$.id') AS id,
+      (value ->> '$.token') AS token,(value ->> '$.message') AS message,
+      (value ->> '$.detail') AS detail,CAST(json_extract(value,'$.at') AS BIGINT) AS \"at\"
+    FROM json_each($waits)
   )";
 const LATEST_RESULT: &str = "(SELECT d.\"at\" FROM task_board_days d WHERE d.id=b.id AND d.kind='result' ORDER BY d.day DESC LIMIT 1)";
 const AFTER_DEFERRAL: &str = "coalesce((SELECT p.deferred_at FROM task_board_plans p WHERE p.id=b.id AND p.later_until>$now),0)";
@@ -181,8 +181,8 @@ enum BoardAction {
 
 fn board_prefix(ordinary: bool) -> String {
     let extra = if ordinary {
-        "OR starts_with(id,'sp-gw-') OR starts_with(id,'bot-space-')
-         OR starts_with(id,'bot-team-space-') OR starts_with(id,'bot-workspace-group-')"
+        "OR (substr(id,1,length('sp-gw-'))='sp-gw-') OR (substr(id,1,length('bot-space-'))='bot-space-')
+         OR (substr(id,1,length('bot-team-space-'))='bot-team-space-') OR (substr(id,1,length('bot-workspace-group-'))='bot-workspace-group-')"
     } else {
         ""
     };
@@ -193,7 +193,7 @@ fn board_prefix(ordinary: bool) -> String {
 }
 
 pub fn write_action(db: &mut Connection, input: ActionInput) -> Result<()> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let visibility = format!(
         "{}
       SELECT EXISTS(SELECT 1 FROM board_native b WHERE b.id=$id AND {VISIBLE}
@@ -203,8 +203,8 @@ pub fn write_action(db: &mut Connection, input: ActionInput) -> Result<()> {
     let visible: bool = tx.query_row(
         &visibility,
         [
-            ("dots", &crate::DOTS_TASK_ID as &dyn duckdb::ToSql),
-            ("id", &input.id),
+            ("$dots", &crate::DOTS_TASK_ID as &dyn rusqlite::ToSql),
+            ("$id", &input.id),
         ]
         .as_slice(),
         |row| row.get(0),
@@ -252,9 +252,12 @@ type Bindings = HashMap<&'static str, SqlValue>;
 fn parameters<'a>(stmt: &Statement<'_>, params: &'a Bindings) -> Result<Vec<&'a SqlValue>> {
     (1..=stmt.parameter_count())
         .map(|index| {
-            let key = stmt.parameter_name(index)?;
+            let key = stmt
+                .parameter_name(index)
+                .ok_or_else(|| format!("task board statement has no parameter at index {index}"))?;
             params
-                .get(key.as_str())
+                .get(key)
+                .or_else(|| params.get(key.trim_start_matches(['$', ':', '@'])))
                 .ok_or_else(|| format!("missing task board parameter {key}").into())
         })
         .collect()
@@ -272,7 +275,7 @@ fn rows(
     let mut found = Vec::with_capacity(size + 1);
     let names = result
         .as_ref()
-        .map(|stmt| stmt.column_names())
+        .map(|stmt| stmt.column_names().into_iter().map(str::to_owned).collect::<Vec<_>>())
         .unwrap_or_default();
     while let Some(row) = result.next()? {
         if found.len() > size {
@@ -280,7 +283,7 @@ fn rows(
         }
         let mut record = Map::new();
         for (index, name) in names.iter().enumerate() {
-            record.insert(name.clone(), value_ref_to_json(row.get_ref(index)?)?);
+            record.insert(name.clone(), cell_to_json(row, index)?);
         }
         found.push(record);
     }
@@ -316,7 +319,7 @@ fn base_params(query: &Query, size: usize) -> Bindings {
             ),
         ),
         ("term", bind_text(Some(haystack_search(query)))),
-        ("limit", SqlValue::BigInt(size as i64 + 1)),
+        ("limit", SqlValue::Integer(size as i64 + 1)),
         (
             "id",
             bind_text(query.cursor.as_ref().map(|cursor| cursor.id.as_str())),
@@ -352,9 +355,9 @@ fn read_automation(db: &Connection, query: Query) -> Result<Page> {
         ("job", bind_text(query.job_id.as_deref())),
         (
             "at",
-            SqlValue::BigInt(query.cursor.as_ref().map_or(0, |cursor| cursor.at)),
+            SqlValue::Integer(query.cursor.as_ref().map_or(0, |cursor| cursor.at)),
         ),
-        ("from", SqlValue::BigInt(query.calendar.automation_from)),
+        ("from", SqlValue::Integer(query.calendar.automation_from)),
     ]);
     Ok(Page {
         rows: rows(db, &sql, &params, size)?,
@@ -520,8 +523,8 @@ pub fn read(db: &Connection, query: Query) -> Result<Page> {
     };
     let mut ordinary = String::new();
     if let Some(filter) = &q.ordinary {
-        ordinary.push_str("AND NOT starts_with(b.id,'gw-') AND NOT starts_with(b.id,'gateway-chat-')
-          AND NOT starts_with(coalesce(b.space_id,''),'sp-gw-')
+        ordinary.push_str("AND NOT (substr(b.id,1,length('gw-'))='gw-') AND NOT (substr(b.id,1,length('gateway-chat-'))='gateway-chat-')
+          AND NOT (substr(coalesce(b.space_id,''),1,length('sp-gw-'))='sp-gw-')
           AND NOT EXISTS (SELECT 1 FROM tasks ext WHERE ext.id=b.id AND ext.external_agent_pin_json IS NOT NULL)
           AND NOT EXISTS (SELECT 1 FROM gateway_sidebar_conversations g WHERE g.task_id=b.id)
           AND NOT EXISTS (SELECT 1 FROM work_execution_bindings e WHERE e.task_id=b.id)");
@@ -529,7 +532,7 @@ pub fn read(db: &Connection, query: Query) -> Result<Page> {
             ordinary.push_str(" AND b.id=$task");
         }
         if filter.space_ids.is_some() {
-            ordinary.push_str(" AND b.space_id IN (SELECT json_extract_string(value,'$') FROM json_each(CAST($spaces AS JSON)))");
+            ordinary.push_str(" AND b.space_id IN (SELECT value FROM json_each($spaces))");
         }
     }
     let mut prefix = format!("{},{WAITS}", board_prefix(q.ordinary.is_some()));
@@ -561,7 +564,17 @@ pub fn read(db: &Connection, query: Query) -> Result<Page> {
     } else {
         "NULL"
     };
-    let wait_since = if focused { AFTER_DEFERRAL } else { "0" };
+    // The two wait joins are plain derived tables, so they cannot see the outer `b` alias.
+    let wait_since_interaction = if focused {
+        "coalesce((SELECT p.deferred_at FROM task_board_plans p WHERE p.id=i.task_id AND p.later_until>$now),0)"
+    } else {
+        "0"
+    };
+    let wait_since_wait = if focused {
+        "coalesce((SELECT p.deferred_at FROM task_board_plans p WHERE p.id=w2.id AND p.later_until>$now),0)"
+    } else {
+        "0"
+    };
     let sql = format!("{prefix}, page AS MATERIALIZED (SELECT * FROM ({}) ORDER BY rank DESC,\"at\" DESC,id LIMIT $limit)
       SELECT b.*, {unread} AS is_unread,{PLANNED} AS is_planned,{DEFERRED} AS later_until,
         i.id AS question_id,{LATEST_RESULT} AS latest_result,
@@ -574,11 +587,13 @@ pub fn read(db: &Connection, query: Query) -> Result<Page> {
           WHERE task_id=b.id AND type IN ('task.failed','task.completed') ORDER BY created_at DESC,id DESC LIMIT 1
         )) END AS failure,coalesce(i.assistant_message_id,w.message) AS message,
         CASE WHEN i.id IS NULL THEN nullif(w.token,'') END AS tool,{signal} AS signal
-      FROM page b LEFT JOIN LATERAL (SELECT i.id,i.title,i.assistant_message_id FROM conversation_interactions i
-        WHERE i.task_id=b.id AND i.status='pending' AND i.created_at>={wait_since}
-        ORDER BY i.created_at,i.id LIMIT 1) i ON TRUE
-      LEFT JOIN LATERAL (SELECT w2.token,w2.message,w2.detail FROM board_waits w2
-        WHERE w2.id=b.id AND w2.\"at\">={wait_since} ORDER BY (w2.token=''),w2.\"at\",w2.ordinal LIMIT 1) w ON TRUE
+      FROM page b LEFT JOIN (SELECT i.task_id,i.id,i.title,i.assistant_message_id,
+          row_number() OVER (PARTITION BY i.task_id ORDER BY i.created_at,i.id) AS rn
+        FROM conversation_interactions i
+        WHERE i.status='pending' AND i.created_at>={wait_since_interaction}) i ON i.task_id=b.id AND i.rn=1
+      LEFT JOIN (SELECT w2.id,w2.token,w2.message,w2.detail,
+          row_number() OVER (PARTITION BY w2.id ORDER BY (w2.token=''),w2.\"at\",w2.ordinal) AS rn
+        FROM board_waits w2 WHERE w2.\"at\">={wait_since_wait}) w ON w.id=b.id AND w.rn=1
       ORDER BY b.rank DESC,b.\"at\" DESC,b.id", select(true));
     let size = if q.preview {
         4
@@ -589,12 +604,12 @@ pub fn read(db: &Connection, query: Query) -> Result<Page> {
     };
     let mut params = base_params(q, size);
     params.extend([
-        ("now", SqlValue::BigInt(cal.now)),
-        ("today", SqlValue::BigInt(cal.today)),
+        ("now", SqlValue::Integer(cal.now)),
+        ("today", SqlValue::Integer(cal.today)),
         ("day", SqlValue::Text(local_day_from_ms(cal.now))),
-        ("end", SqlValue::BigInt(cal.tomorrow)),
-        ("from", SqlValue::BigInt(from)),
-        ("until", SqlValue::BigInt(until)),
+        ("end", SqlValue::Integer(cal.tomorrow)),
+        ("from", SqlValue::Integer(from)),
+        ("until", SqlValue::Integer(until)),
         ("kind", bind_text(signal_kind)),
         ("lane", bind_text(q.lane.map(Lane::as_str))),
         ("project", bind_text(q.project_id.as_deref())),
@@ -610,11 +625,11 @@ pub fn read(db: &Connection, query: Query) -> Result<Page> {
         ),
         (
             "rank",
-            SqlValue::BigInt(q.cursor.as_ref().map_or(0, |cursor| cursor.rank)),
+            SqlValue::Integer(q.cursor.as_ref().map_or(0, |cursor| cursor.rank)),
         ),
         (
             "at",
-            SqlValue::BigInt(q.cursor.as_ref().map_or(0, |cursor| cursor.at)),
+            SqlValue::Integer(q.cursor.as_ref().map_or(0, |cursor| cursor.at)),
         ),
         ("waits", SqlValue::Text(serde_json::to_string(&q.waits)?)),
     ]);

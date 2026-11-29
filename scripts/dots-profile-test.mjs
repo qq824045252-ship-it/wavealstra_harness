@@ -19,7 +19,7 @@ try {
   const exe = locateRuntimeAudit(process.cwd());
   await preparePackagedCoreDatabase(exe, profile, CURRENT_DATABASE_SCHEMA_VERSION, "0.1.200");
   async function withDatabase(directory, run) {
-    const file=join(directory,"app.duckdb");
+    const file=join(directory,"app.db");
     const db=await AppDatabase.open(file,{runtimeAuditExecutable:exe,runtimeAuditSupervised:true});
     try { return await run(db,db.runtimeAuditReader); }
     finally { await db.runtimeAuditReader.close(); await shutdownCoreWorker(directory,file); }
@@ -110,7 +110,7 @@ try {
   // Exercise a failed open on a separate profile without touching the restored archive.
   const damaged = join(root, "damaged", ".mybuddy");
   await mkdir(damaged, { recursive: true });
-  const damagedFile = join(damaged, "app.duckdb");
+  const damagedFile = join(damaged, "app.db");
   const bytes = Buffer.alloc(8192, 0x67);
   bytes.write("DUCK", 8);
   await writeFile(damagedFile, bytes);

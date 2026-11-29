@@ -4,7 +4,7 @@
 //! artifact verification.
 
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -214,7 +214,7 @@ pub struct GoalToolReturn {
     outcome: Option<String>,
 }
 
-fn interaction_row(row: &duckdb::Row<'_>) -> duckdb::Result<Value> {
+fn interaction_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     Ok(json!({
         "id": row.get::<_, String>(0)?,
         "task_id": row.get::<_, String>(1)?,
@@ -239,7 +239,7 @@ fn interaction_row(row: &duckdb::Row<'_>) -> duckdb::Result<Value> {
 const SELECT_INTERACTION: &str = "SELECT id,task_id,execution_id,assistant_message_id,kind,title,description,options_json,min_selections,max_selections,allow_custom,custom_placeholder,status,answer_json,version,created_at,resolved_at FROM conversation_interactions";
 
 pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let out = match request {
         Request::SavePythonBinding {
             dir_key,
@@ -393,7 +393,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
             let mut stmt = tx.prepare("SELECT record_json FROM execution_attempts WHERE status='running'")?;
             let rows = stmt
                 .query_map([], |r| r.get::<_, String>(0))?
-                .collect::<duckdb::Result<Vec<_>>>()?;
+                .collect::<rusqlite::Result<Vec<_>>>()?;
             drop(stmt);
             let mut update = tx.prepare(
                 "UPDATE execution_attempts SET status='inconclusive',record_json=?1,finished_at=?2
@@ -535,14 +535,14 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
                  max_selections,allow_custom,custom_placeholder,status,answer_json,version,created_at,resolved_at",
             )?;
             let rows = update.query_map(params![resolved_at, task_id, execution_id, assistant_message_id], interaction_row)?
-                .collect::<duckdb::Result<Vec<_>>>()?;
+                .collect::<rusqlite::Result<Vec<_>>>()?;
             json!({ "rows": rows })
         }
         Request::InteractionExpireAllPending { resolved_at } => {
             let mut stmt = tx.prepare("SELECT id FROM conversation_interactions WHERE status='pending'")?;
             let ids = stmt
                 .query_map([], |r| r.get::<_, String>(0))?
-                .collect::<duckdb::Result<Vec<_>>>()?;
+                .collect::<rusqlite::Result<Vec<_>>>()?;
             drop(stmt);
             tx.execute(
                 "UPDATE conversation_interactions SET status='expired', version=version+1, resolved_at=?1 WHERE status='pending'",
@@ -817,9 +817,9 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
                 let mut select = tx.prepare(
                     "SELECT generation_id, metadata FROM conversation_goal_generations
                      WHERE task_id=?1 AND conversation_id=?2 AND work_id=?3
-                     AND json_extract_string(metadata,'$.child.id')=?4
-                     AND json_extract_string(metadata,'$.parent.conversationId')=?5
-                     AND json_extract_string(metadata,'$.parent.generationTaskId')=?6",
+                     AND (metadata ->> '$.child.id')=?4
+                     AND (metadata ->> '$.parent.conversationId')=?5
+                     AND (metadata ->> '$.parent.generationTaskId')=?6",
                 )?;
                 let mut update = tx.prepare(
                     "UPDATE conversation_goal_generations SET metadata=?1
@@ -844,7 +844,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
                             ],
                             |r| Ok((r.get(0)?, r.get(1)?)),
                         )?
-                        .collect::<duckdb::Result<_>>()?;
+                        .collect::<rusqlite::Result<_>>()?;
                     for (gen_id, meta_raw) in matches {
                         let patched = crate::database::patch_json_fields(
                             &meta_raw,
@@ -887,15 +887,15 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
                 let mut stmt = tx.prepare(
                     "SELECT task_id, conversation_id, generation_id, skill_key, evidence_json
                      FROM conversation_goal_learned_skills
-                     WHERE json_extract_string(evidence_json,'$.pathKey')=?1
-                       AND json_extract_string(evidence_json,'$.installedFingerprint')=?2
-                       AND TRY_CAST(json_extract(evidence_json,'$.createdAt') AS BIGINT)<=?3
+                     WHERE (evidence_json ->> '$.pathKey')=?1
+                       AND (evidence_json ->> '$.installedFingerprint')=?2
+                       AND CAST(json_extract(evidence_json,'$.createdAt') AS BIGINT)<=?3
                        AND json_extract(evidence_json,'$.laterInvokedAt') IS NULL",
                 )?;
                 stmt.query_map(params![path_key, fingerprint, at], |r| {
                     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
                 })?
-                .collect::<duckdb::Result<_>>()?
+                .collect::<rusqlite::Result<_>>()?
             };
             let mut upd = tx.prepare(
                 "UPDATE conversation_goal_learned_skills SET evidence_json=?1

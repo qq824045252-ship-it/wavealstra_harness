@@ -3,10 +3,10 @@
 
 use crate::core_lease;
 use crate::database::{
-    CANONICAL_DUCKDB_SCHEMA_SQL, DUCKDB_FORMAT_VERSION, DUCKDB_SCHEMA_VERSION,
-    DuckDbEngine, DuckDbPoolConfig, patch_json_fields, table_exists,
+    APP_SCHEMA_SQL, APP_FORMAT_VERSION, SCHEMA_VERSION,
+    SqliteEngine, SqlitePoolConfig, patch_json_fields, table_exists,
 };
-use duckdb::Connection;
+use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::json;
 use std::{
@@ -36,13 +36,13 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Validates current DuckDB schema (`expected_version`) under Core's OS guards (`core.lock` +
-/// `core-worker.lock`), performs the first packaged SQLite cutover, and materializes the
-/// canonical schema and startup seeds/repairs without resetting an existing DuckDB.
+/// Opens the canonical SQLite database (`app.db`) under Core's OS guards (`core.lock` +
+/// `core-worker.lock`), removes legacy DuckDB and per-store databases once, and materializes the
+/// canonical schema plus startup seeds/repairs without resetting data this build can read.
 pub fn initialize_database(
     data_dir: &Path,
     db_path: &Path,
-    expected_version: u32,
+    _expected_version: u32,
     release_version: Option<&str>,
 ) -> crate::Result<InitDatabaseReport> {
     let release = release_version
@@ -54,30 +54,23 @@ pub fn initialize_database(
     let Some(release) = release else {
         return open_and_materialize(db_path).map(|(report, _)| report);
     };
-    // The stamp is written only after successful initialization. Older stamps
-    // also prove the old SQLite cleanup already ran; do not run it again.
+    // The stamp is written only after successful initialization. A stamp that
+    // records the cutover also proves the legacy-store cleanup already ran; a
+    // stamp without that record predates it, so the cleanup runs exactly once.
     let stamp = release.read_stamp()?;
     let changed = !release.matches(stamp.as_ref());
-    let deleted = if stamp.is_none() && !release.has_cutover_receipt()? {
-        release.remove_legacy_sqlite_databases()?
-    } else {
+    let recorded = stamp.as_ref().is_some_and(|stamp| stamp.sqlite_cutover_recorded);
+    let deleted = if recorded {
         release.verify_current_database(true)?;
         Vec::new()
+    } else {
+        release.remove_legacy_databases()?
     };
-    let canonical = release.root.join("app.duckdb");
-    let replaced_sqlite = deleted.iter().any(|path| Path::new(path) == canonical);
+    let canonical = release.root.join("app.db");
     let (mut report, generation) = open_and_materialize(&canonical)?;
-    {
-        let mut conn = Connection::open(&canonical)?;
-        let tx = conn.transaction()?;
-        tx.execute_batch("CREATE TABLE IF NOT EXISTS packaged_sqlite_cutover (database_generation VARCHAR PRIMARY KEY)")?;
-        tx.execute("INSERT INTO packaged_sqlite_cutover VALUES (?1) ON CONFLICT DO NOTHING", [&generation])?;
-        tx.commit()?;
-    }
     if changed || stamp.as_ref().is_some_and(|stamp| stamp.database_generation != generation) {
         release.publish(generation)?;
     }
-    report.rebuilt |= replaced_sqlite;
     report.materialized |= changed;
     report.deleted_files = deleted;
     Ok(report)
@@ -90,13 +83,13 @@ fn open_and_materialize(db_path: &Path) -> crate::Result<(InitDatabaseReport, St
         fs::create_dir_all(parent)?;
     }
     let (engine, open_report) =
-        DuckDbEngine::open_or_initialize(db_path, DuckDbPoolConfig::default())?;
+        SqliteEngine::open_or_initialize(db_path, SqlitePoolConfig::default())?;
     let mut writer = engine.checkout_writer(std::time::Duration::from_secs(10))?;
     materialize_seeds_and_repairs(writer.conn_mut())?;
     drop(writer);
     drop(engine);
     Ok((InitDatabaseReport {
-        schema_version: DUCKDB_SCHEMA_VERSION as u32,
+        schema_version: SCHEMA_VERSION as u32,
         rebuilt: open_report.rebuilt,
         deleted_files: open_report.deleted_files,
         materialized: open_report.rebuilt,
@@ -104,7 +97,7 @@ fn open_and_materialize(db_path: &Path) -> crate::Result<(InitDatabaseReport, St
 }
 
 pub fn materialize_seeds_and_repairs(conn: &mut Connection) -> crate::Result<()> {
-    let tx = conn.transaction()?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     tx.execute(
         "INSERT INTO soul (id, name, alias, persona) VALUES (1, 'MyBuddy', '老板', '你是本地桌面助理，简洁、可靠、会动手。') ON CONFLICT (id) DO NOTHING",
         [],
@@ -121,7 +114,7 @@ pub fn materialize_seeds_and_repairs(conn: &mut Connection) -> crate::Result<()>
 }
 
 pub fn materialize_schema(conn: &mut Connection, _expected_version: u32) -> crate::Result<()> {
-    conn.execute_batch(CANONICAL_DUCKDB_SCHEMA_SQL)?;
+    conn.execute_batch(APP_SCHEMA_SQL)?;
     materialize_seeds_and_repairs(conn)
 }
 
@@ -130,7 +123,7 @@ pub fn run_startup_repairs(conn: &mut Connection) -> crate::Result<()> {
         return Ok(());
     }
     let now = now_ms();
-    let tx = conn.transaction()?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     tx.execute(
         "UPDATE memory_turns SET extraction_state = 'failed' WHERE extraction_state = 'processing'",
         [],
@@ -138,7 +131,7 @@ pub fn run_startup_repairs(conn: &mut Connection) -> crate::Result<()> {
     {
         let mut stmt = tx.prepare(
             "SELECT id, state_json FROM memory_organization_runs
-             WHERE json_valid(state_json) AND json_extract_string(state_json, '$.run.status') = 'scanning'",
+             WHERE json_valid(state_json) AND (state_json ->> '$.run.status') = 'scanning'",
         )?;
         let mut rows = stmt.query([])?;
         let mut updates = Vec::new();
@@ -152,7 +145,7 @@ pub fn run_startup_repairs(conn: &mut Connection) -> crate::Result<()> {
         for (id, state_json) in updates {
             tx.execute(
                 "UPDATE memory_organization_runs SET state_json = ?1, updated_at = ?2 WHERE id = ?3",
-                duckdb::params![state_json, now, id],
+                rusqlite::params![state_json, now, id],
             )?;
         }
     }
@@ -166,7 +159,7 @@ pub fn run_startup_repairs(conn: &mut Connection) -> crate::Result<()> {
     )?;
     tx.execute(
         "INSERT INTO answer_rule_versions(rule_id, revision, \"at\", source, title, config)
-         SELECT id, revision, ?1, 'baseline', COALESCE(json_extract_string(config, '$.title'), ''), config
+         SELECT id, revision, ?1, 'baseline', COALESCE((config ->> '$.title'), ''), config
          FROM answer_rules r WHERE NOT EXISTS (SELECT 1 FROM answer_rule_versions v WHERE v.rule_id = r.id)
          ON CONFLICT (rule_id, revision) DO NOTHING",
         [now],
@@ -179,7 +172,7 @@ pub fn run_startup_repairs(conn: &mut Connection) -> crate::Result<()> {
     {
         let mut stmt = tx.prepare(
             "SELECT request_id, record_json FROM task_request_diagnostics
-             WHERE json_extract_string(record_json, '$.status') = 'running'",
+             WHERE (record_json ->> '$.status') = 'running'",
         )?;
         let mut rows = stmt.query([])?;
         let mut patches = Vec::new();
@@ -193,13 +186,13 @@ pub fn run_startup_repairs(conn: &mut Connection) -> crate::Result<()> {
         for (id, raw) in patches {
             tx.execute(
                 "UPDATE task_request_diagnostics SET record_json = ?1 WHERE request_id = ?2",
-                duckdb::params![raw, id],
+                rusqlite::params![raw, id],
             )?;
         }
     }
     for table in ["task_tool_diagnostics", "scope_tool_diagnostics"] {
         let sql = format!(
-            "SELECT id, record_json FROM {table} WHERE json_extract_string(record_json, '$.status') = 'running'"
+            "SELECT id, record_json FROM {table} WHERE (record_json ->> '$.status') = 'running'"
         );
         let mut stmt = tx.prepare(&sql)?;
         let mut rows = stmt.query([])?;
@@ -223,7 +216,7 @@ pub fn run_startup_repairs(conn: &mut Connection) -> crate::Result<()> {
         drop(stmt);
         let upd_sql = format!("UPDATE {table} SET record_json = ?1 WHERE id = ?2");
         for (id, raw) in patches {
-            tx.execute(&upd_sql, duckdb::params![raw, id])?;
+            tx.execute(&upd_sql, rusqlite::params![raw, id])?;
         }
     }
     tx.execute(
@@ -281,10 +274,10 @@ mod tests {
         let s = Sandbox::new("fresh");
         let data_dir = s.0.join("data");
         let db_path = data_dir.join("app.duckdb");
-        let first = initialize_database(&data_dir, &db_path, DUCKDB_SCHEMA_VERSION as u32, None).unwrap();
+        let first = initialize_database(&data_dir, &db_path, SCHEMA_VERSION as u32, None).unwrap();
         assert!(!first.rebuilt);
 
-        let (eng, _) = DuckDbEngine::open_or_initialize(&db_path, DuckDbPoolConfig::default()).unwrap();
+        let (eng, _) = SqliteEngine::open_or_initialize(&db_path, SqlitePoolConfig::default()).unwrap();
         let r = eng.checkout_reader(std::time::Duration::from_secs(2)).unwrap();
         let soul_name: String = r
             .conn()
@@ -295,11 +288,11 @@ mod tests {
             .conn()
             .query_row("SELECT format FROM database_meta WHERE id = 1", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(fmt, DUCKDB_FORMAT_VERSION);
+        assert_eq!(fmt, APP_FORMAT_VERSION);
         drop(r);
         drop(eng);
 
-        let second = initialize_database(&data_dir, &db_path, DUCKDB_SCHEMA_VERSION as u32, None).unwrap();
+        let second = initialize_database(&data_dir, &db_path, SCHEMA_VERSION as u32, None).unwrap();
         assert!(!second.rebuilt);
     }
 
@@ -317,14 +310,14 @@ mod tests {
             ).unwrap();
         }
         let original = fs::read(&db_path).unwrap();
-        let err = initialize_database(&data_dir, &db_path, DUCKDB_SCHEMA_VERSION as u32, None).unwrap_err();
+        let err = initialize_database(&data_dir, &db_path, SCHEMA_VERSION as u32, None).unwrap_err();
         assert!(err.to_string().contains("legacy-v0"));
         assert_eq!(fs::read(&db_path).unwrap(), original);
 
         // Corrupt bytes must fail without deleting or pretending to be an old schema.
         let bad_path = data_dir.join("corrupt.duckdb");
         fs::write(&bad_path, b"not-a-duckdb-file").unwrap();
-        assert!(initialize_database(&data_dir, &bad_path, DUCKDB_SCHEMA_VERSION as u32, None).is_err());
+        assert!(initialize_database(&data_dir, &bad_path, SCHEMA_VERSION as u32, None).is_err());
         assert_eq!(fs::read(&bad_path).unwrap(), b"not-a-duckdb-file");
     }
 
@@ -338,52 +331,61 @@ mod tests {
         fs::write(path, file).unwrap();
     }
 
+    fn duckdb_magic(path: &Path) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        let mut file = [0u8; 64];
+        file[8..12].copy_from_slice(b"DUCK");
+        fs::write(path, file).unwrap();
+    }
+
     #[test]
-    fn first_release_clears_sqlite_once_and_two_upgrades_keep_duckdb() {
+    fn first_release_removes_legacy_duckdb_and_old_stores_once_and_keeps_current_data() {
         let s = Sandbox::new("release-upgrade");
         let data = s.0.join(".mybuddy");
         fs::create_dir(&data).unwrap();
-        let db = data.join("app.duckdb");
-        let legacy = data.join("app.db");
-        let durable = data.join("durable").join("a".repeat(64)).join("durable.sqlite");
-        let retained = data.join("outside-cleanup.sqlite");
-        let gateway = data.join("gateway/spaces/qq-default").join("b".repeat(64)).join("durable.sqlite");
-        let cleanup = [
-            db.clone(),
-            legacy.clone(),
-            durable,
-            gateway,
-            data.join("native-hooks.sqlite"),
-            data.join("native-improvement.sqlite"),
-            data.join(".mybuddy-writer-lock.sqlite"),
-        ];
-        for path in cleanup.iter().chain(std::iter::once(&retained)) {
-            obsolete_sqlite(path);
-        }
-        let companion = data.join("app.db-wal");
-        fs::write(&companion, "legacy companion").unwrap();
-        let init = |version| initialize_database(&data, &db, DUCKDB_SCHEMA_VERSION as u32, Some(version)).unwrap();
-        let first = init("0.1.1");
-        assert!(first.rebuilt);
-        assert_eq!(first.deleted_files.len(), cleanup.len() + 1);
-        assert!(cleanup[1..].iter().all(|path| !path.exists()));
-        assert!(!companion.exists());
-        assert!(retained.exists());
+        let db = data.join("app.db");
+        let (_, generation) = open_and_materialize(&db).unwrap();
         Connection::open(&db).unwrap().execute(
             "INSERT INTO tasks (id, title, updated_at) VALUES ('retained', 'Keep', 1)", [],
         ).unwrap();
+        let legacy_duckdb = data.join("app.duckdb");
+        duckdb_magic(&legacy_duckdb);
+        let legacy_wal = data.join("app.duckdb.wal");
+        duckdb_magic(&legacy_wal);
+        let hookd = data.join("native-hooks.sqlite");
+        obsolete_sqlite(&hookd);
+        let improvement = data.join("native-improvement.sqlite");
+        obsolete_sqlite(&improvement);
+        let lock = data.join(".mybuddy-writer-lock.sqlite");
+        obsolete_sqlite(&lock);
+        let durable = data.join("durable").join("a".repeat(64)).join("durable.sqlite");
+        obsolete_sqlite(&durable);
+        let gateway = data.join("gateway/spaces/qq-default").join("b".repeat(64)).join("durable.sqlite");
+        obsolete_sqlite(&gateway);
+        let retained = data.join("outside-cleanup.sqlite");
+        obsolete_sqlite(&retained);
+
+        let init = |version: &str| initialize_database(&data, &db, SCHEMA_VERSION as u32, Some(version)).unwrap();
+        let first = init("0.1.1");
+        assert_eq!(first.deleted_files.len(), 7);
+        for path in [&legacy_duckdb, &legacy_wal, &hookd, &improvement, &lock, &durable, &gateway] {
+            assert!(!path.exists(), "{} should be removed", path.display());
+        }
+        assert!(retained.exists());
+        assert!(data.join("database-release.json").is_file());
+
         let read_stamp = || -> database_release::Stamp {
             serde_json::from_slice(&fs::read(data.join("database-release.json")).unwrap()).unwrap()
         };
-        let first_stamp = read_stamp();
-        obsolete_sqlite(&legacy);
-        let late_legacy = fs::read(&legacy).unwrap();
+        assert_eq!(read_stamp().release_version, "0.1.1");
+        assert_eq!(read_stamp().database_generation, generation);
         for version in ["0.1.1", "0.1.2", "0.1.3"] {
             let report = init(version);
-            assert!(!report.rebuilt && report.deleted_files.is_empty());
+            assert!(report.deleted_files.is_empty());
             assert_eq!(read_stamp().release_version, version);
-            assert_eq!(read_stamp().database_generation, first_stamp.database_generation);
-            assert_eq!(fs::read(&legacy).unwrap(), late_legacy);
+            assert_eq!(read_stamp().database_generation, generation);
             let conn = Connection::open(&db).unwrap();
             let count: i64 = conn.query_row("SELECT count(*) FROM tasks WHERE id='retained'", [], |r| r.get(0)).unwrap();
             assert_eq!(count, 1);
@@ -391,115 +393,44 @@ mod tests {
     }
 
     #[test]
-    fn first_packaged_run_preserves_an_unstamped_duckdb_and_retries_unpublished_cleanup() {
+    fn an_orphan_legacy_sidecar_is_rejected_before_anything_is_removed() {
+        let s = Sandbox::new("release-orphan");
+        let data = s.0.join(".mybuddy");
+        fs::create_dir(&data).unwrap();
+        let db = data.join("app.db");
+        fs::write(&db, "keep me").unwrap();
+        let orphan = data.join("app.duckdb.wal");
+        fs::write(&orphan, "not a duckdb wal").unwrap();
+        let err = initialize_database(&data, &db, SCHEMA_VERSION as u32, Some("0.1.1")).unwrap_err().to_string();
+        assert!(err.contains("Unrecognized database reset file"), "{err}");
+        assert!(orphan.is_file());
+        assert_eq!(fs::read_to_string(&db).unwrap(), "keep me");
+        assert!(!data.join("database-release.json").exists());
+    }
+
+    #[test]
+    fn an_unstamped_current_database_is_kept_and_legacy_cleanup_runs_once() {
         let s = Sandbox::new("release-unstamped");
         let data = s.0.join(".mybuddy");
         fs::create_dir(&data).unwrap();
-        let db = data.join("app.duckdb");
-        let init = || initialize_database(&data, &db, DUCKDB_SCHEMA_VERSION as u32, Some("0.1.1"));
+        let db = data.join("app.db");
         let (_, generation) = open_and_materialize(&db).unwrap();
-        let conn = Connection::open(&db).unwrap();
-        conn.execute("INSERT INTO tasks (id, title, updated_at) VALUES ('unstamped', 'Keep', 1)", []).unwrap();
-        drop(conn);
-        let old = data.join("app.db");
-        obsolete_sqlite(&old);
-        let unrelated = data.join("app.duckdb-shm");
-        fs::write(&unrelated, "not associated with a legacy app.duckdb").unwrap();
-        let invalid = data.join("native-hooks.sqlite");
-        let stamp = data.join("database-release.json");
-        let pending = data.join(".database-release.json.pending");
-        fs::write(&invalid, "not a database").unwrap();
-        assert!(init().is_err());
-        assert!(old.is_file() && !stamp.exists());
-        fs::remove_file(&invalid).unwrap();
-        fs::write(&pending, "interrupted stamp").unwrap();
-        let cutover = init().unwrap();
-        assert!(!cutover.rebuilt);
-        assert_eq!(
-            cutover.deleted_files,
-            [data.canonicalize().unwrap().join("app.db").display().to_string()]
-        );
-        assert!(!old.exists() && !pending.exists());
-        assert_eq!(fs::read(&unrelated).unwrap(), b"not associated with a legacy app.duckdb");
-        let saved: database_release::Stamp = serde_json::from_slice(&fs::read(&stamp).unwrap()).unwrap();
+        Connection::open(&db).unwrap().execute(
+            "INSERT INTO tasks (id, title, updated_at) VALUES ('unstamped', 'Keep', 1)", [],
+        ).unwrap();
+        let legacy = data.join("app.duckdb");
+        duckdb_magic(&legacy);
+
+        let report = initialize_database(&data, &db, SCHEMA_VERSION as u32, Some("0.1.1")).unwrap();
+        assert_eq!(report.deleted_files.len(), 1);
+        assert!(!legacy.exists());
+        let saved: database_release::Stamp = serde_json::from_slice(
+            &fs::read(data.join("database-release.json")).unwrap(),
+        ).unwrap();
         assert_eq!(saved.database_generation, generation);
         let conn = Connection::open(&db).unwrap();
         let title: String = conn.query_row("SELECT title FROM tasks WHERE id='unstamped'", [], |r| r.get(0)).unwrap();
         assert_eq!(title, "Keep");
-    }
-
-    #[test]
-    fn stamped_upgrade_recovers_committed_duckdb_wal() {
-        let s = Sandbox::new("release-wal");
-        if let Ok(target) = std::env::var("MYBUDDY_TEST_UNCHECKPOINTED_WAL_DIR") {
-            let live = PathBuf::from(target).join("live.duckdb");
-            let writer = Connection::open(&live).unwrap();
-            writer.execute_batch("CHECKPOINT").unwrap();
-            writer.execute(
-                "INSERT INTO tasks (id, title, updated_at) VALUES ('from-wal', 'Keep', 1)", [],
-            ).unwrap();
-            // Exit immediately without running DuckDB shutdown checkpoint so the uncommitted WAL stays on disk.
-            std::mem::forget(writer);
-            std::process::exit(0);
-        }
-        let data = s.0.join(".mybuddy");
-        fs::create_dir(&data).unwrap();
-        let live = s.0.join("live.duckdb");
-        let db = data.join("app.duckdb");
-        let (_, generation) = open_and_materialize(&live).unwrap();
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "db_schema::tests::stamped_upgrade_recovers_committed_duckdb_wal", "--nocapture"])
-            .env("MYBUDDY_TEST_UNCHECKPOINTED_WAL_DIR", &s.0)
-            .status()
-            .unwrap();
-        assert!(status.success());
-        fs::copy(&live, &db).unwrap();
-        fs::copy(s.0.join("live.duckdb.wal"), data.join("app.duckdb.wal")).unwrap();
-        fs::write(
-            data.join("database-release.json"),
-            serde_json::to_vec(&database_release::Stamp {
-                release_version: "0.1.1".to_owned(),
-                database_generation: generation.clone(),
-                sqlite_cutover_recorded: false,
-            }).unwrap(),
-        ).unwrap();
-
-        let report = initialize_database(&data, &db, DUCKDB_SCHEMA_VERSION as u32, Some("0.1.2")).unwrap();
-        assert!(!report.rebuilt && report.deleted_files.is_empty());
-        let saved: database_release::Stamp = serde_json::from_slice(
-            &fs::read(data.join("database-release.json")).unwrap(),
-        ).unwrap();
-        assert_eq!(saved.database_generation, generation);
-        let conn = Connection::open(&db).unwrap();
-        let title: String = conn.query_row("SELECT title FROM tasks WHERE id='from-wal'", [], |r| r.get(0)).unwrap();
-        assert_eq!(title, "Keep");
-    }
-
-    #[test]
-    fn preserves_orphan_duckdb_wal_on_first_cutover_and_upgrade() {
-        let s = Sandbox::new("orphan-wal");
-        let data = s.0.join(".mybuddy");
-        fs::create_dir(&data).unwrap();
-        let db = data.join("app.duckdb");
-        let wal = data.join("app.duckdb.wal");
-        let init = |v| initialize_database(&data, &db, DUCKDB_SCHEMA_VERSION as u32, Some(v));
-        fs::write(&wal, "preserve").unwrap();
-        assert!(init("0.1.1").is_err());
-        assert_eq!(fs::read(&wal).unwrap(), b"preserve");
-        assert!(!data.join("database-release.json").exists());
-        fs::remove_file(&wal).unwrap();
-        init("0.1.1").unwrap();
-        fs::rename(&db, data.join("fixture-copy.duckdb")).unwrap();
-        fs::write(&wal, "still preserve").unwrap();
-        assert!(init("0.1.2").is_err());
-        assert_eq!(fs::read(&wal).unwrap(), b"still preserve");
-        let saved: database_release::Stamp = serde_json::from_slice(
-            &fs::read(data.join("database-release.json")).unwrap(),
-        ).unwrap();
-        assert_eq!(saved.release_version, "0.1.1");
-        fs::remove_file(&wal).unwrap();
-        assert!(init("0.1.2").is_err());
-        assert!(!db.exists());
     }
 
     #[cfg(unix)]
@@ -514,7 +445,7 @@ mod tests {
         obsolete_sqlite(&outside.join("durable.sqlite"));
         obsolete_sqlite(&data.join("app.db"));
         symlink(&outside, data.join("durable").join("a".repeat(64))).unwrap();
-        assert!(initialize_database(&data, &db_path, DUCKDB_SCHEMA_VERSION as u32, Some("0.1.1")).is_err());
+        assert!(initialize_database(&data, &db_path, SCHEMA_VERSION as u32, Some("0.1.1")).is_err());
         assert!(data.join("app.db").is_file());
         assert!(outside.join("durable.sqlite").is_file());
         assert!(!db_path.exists());

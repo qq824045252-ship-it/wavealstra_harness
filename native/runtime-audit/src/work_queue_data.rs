@@ -1,5 +1,5 @@
 use crate::{MAX_REPLY_BYTES, Result};
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -39,7 +39,7 @@ enum Event {
 }
 
 pub fn read(db: &mut Connection, query: Query) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let stream = tx
         .query_row(
             "SELECT epoch,sequence FROM work_projection_streams WHERE user_id=?1",
@@ -160,7 +160,7 @@ pub fn mark_read(db: &mut Connection, request: MarkRead) -> Reply {
 }
 
 fn apply_mark(db: &mut Connection, request: MarkRead) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let owns: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM works WHERE work_id=?1 AND user_id=?2)",
         params![request.work_id, request.user_id],

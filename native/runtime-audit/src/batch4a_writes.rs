@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -611,7 +611,7 @@ pub(crate) fn ensure_gateway_space_in_tx(
 }
 
 pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let out = match request {
         // ---------- Notifications ----------
         Request::NotificationCleanup {
@@ -1154,7 +1154,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
                 "blockUnclaimed" => {
                     let did = delivery_id.ok_or("missing delivery_id")?;
                     tx.execute(
-                        "UPDATE gateway_inbox i SET status='blocked',last_error=?2,updated_at=?3
+                        "UPDATE gateway_inbox AS i SET status='blocked',last_error=?2,updated_at=?3
                          WHERE i.delivery_id=?1 AND i.status IN ('pending','blocked','reply_pending')
                            AND NOT EXISTS (SELECT 1 FROM gateway_outbox o
                                WHERE o.delivery_id=i.delivery_id AND o.status NOT IN ('pending','blocked'))",

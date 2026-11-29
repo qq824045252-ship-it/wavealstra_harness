@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -146,7 +146,7 @@ pub fn run(db: &mut Connection, id: &str, operation_id: &str, action: Action) ->
     if id.is_empty() || id.len() > 200 || operation_id.is_empty() || operation_id.len() > 200 {
         return Ok(serde_json::to_value(Receipt::Invalid)?);
     }
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     match run_in_tx(&tx, id, operation_id, action) {
         Ok(result) => {
             crate::request_control::commit(tx)?;
@@ -331,24 +331,24 @@ fn claim_reply(
 
 pub fn recover_interrupted(tx: &Connection, generation: &str, now: i64) -> Result<()> {
     tx.execute(
-        "UPDATE gateway_outbox o SET status='unknown',last_error='send_interrupted',updated_at=?2 WHERE status='sending'
+        "UPDATE gateway_outbox AS o SET status='unknown',last_error='send_interrupted',updated_at=?2 WHERE status='sending'
          AND NOT EXISTS (SELECT 1 FROM operation_receipts r WHERE r.caller_scope='gateway-delivery:' || o.delivery_id
-             AND json_extract_string(r.result_json,'$.status')='claimReply'
-             AND json_extract_string(r.result_json,'$.generation')=?1
-             AND try_cast(json_extract(r.result_json,'$.attempt') AS BIGINT)=o.retry_count)", params![generation, now],
+             AND (r.result_json ->> '$.status')='claimReply'
+             AND (r.result_json ->> '$.generation')=?1
+             AND CAST(json_extract(r.result_json,'$.attempt') AS BIGINT)=o.retry_count)", params![generation, now],
     )?;
     tx.execute(
         "UPDATE gateway_inbox SET status='unknown',last_error='send_interrupted',updated_at=?1
          WHERE status IN ('running','reply_pending') AND delivery_id IN (SELECT delivery_id FROM gateway_outbox WHERE status='unknown')", [now],
     )?;
     tx.execute(
-        "UPDATE gateway_inbox i SET status=CASE WHEN receipt_mode='pi-durable' THEN 'pending' ELSE 'unknown' END,
+        "UPDATE gateway_inbox AS i SET status=CASE WHEN receipt_mode='pi-durable' THEN 'pending' ELSE 'unknown' END,
             last_error=CASE WHEN receipt_mode='pi-durable' THEN 'native_receipt_recovery' ELSE 'native_recovery_unavailable' END,updated_at=?2
          WHERE status='running' AND NOT EXISTS (SELECT 1 FROM gateway_outbox o WHERE o.delivery_id=i.delivery_id)
          AND NOT EXISTS (SELECT 1 FROM operation_receipts r WHERE r.caller_scope='gateway-delivery:' || i.delivery_id
-             AND json_extract_string(r.result_json,'$.status')='claimExecution'
-             AND json_extract_string(r.result_json,'$.generation')=?1
-             AND try_cast(json_extract(r.result_json,'$.attempt') AS BIGINT)=i.retry_count)", params![generation, now],
+             AND (r.result_json ->> '$.status')='claimExecution'
+             AND (r.result_json ->> '$.generation')=?1
+             AND CAST(json_extract(r.result_json,'$.attempt') AS BIGINT)=i.retry_count)", params![generation, now],
     )?;
     Ok(())
 }

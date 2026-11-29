@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -26,45 +26,51 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
     // A pending question still takes precedence over an ordinary newer delegation of the task.
     let mut statement = transaction.prepare(r#"WITH RECURSIVE archived_spaces(id) AS (
         SELECT id FROM spaces WHERE archived<>0
-        UNION SELECT s.id FROM spaces s JOIN archived_spaces a ON s.parent_id=a.id
+        UNION ALL SELECT s.id FROM spaces s JOIN archived_spaces a ON s.parent_id=a.id
     ), chosen AS (
+        SELECT * FROM (
         SELECT d.seq AS sequence,d.operation_id,d.task_id,t.title,s.name AS space,d.status,d.text,d.updated_at,
           d.files,d.interaction_id,d.goal_id,i.assistant_message_id AS question_message_id,
-          i.title AS question_title,i.description AS question_description
+          i.title AS question_title,i.description AS question_description,
+          row_number() OVER (PARTITION BY d.task_id ORDER BY
+            (d.status='blocked' AND i.id IS NOT NULL) DESC,d.seq DESC) AS row_rank
         FROM dots_delegations d JOIN tasks t ON t.id=d.task_id
         LEFT JOIN spaces s ON s.id=t.space_id
         LEFT JOIN conversation_interactions i ON i.id=d.interaction_id AND i.task_id=t.id AND i.status='pending'
         WHERE t.id<>'mybuddy-dots' AND t.archived=0 AND (?1 IS NULL OR t.id>?1)
-          AND (?2 IS NULL OR t.space_id IN (SELECT json_extract_string(value,'$') FROM json_each(?2)))
+          AND (?2 IS NULL OR t.space_id IN (SELECT value FROM json_each(?2)))
           AND NOT EXISTS(SELECT 1 FROM archived_spaces a WHERE a.id=t.space_id)
           AND NOT EXISTS(SELECT 1 FROM task_execution_workspace_state w WHERE w.task_id=t.id AND w.state='trashed')
-        QUALIFY row_number() OVER (PARTITION BY d.task_id ORDER BY
-          (d.status='blocked' AND i.id IS NOT NULL) DESC,d.seq DESC)=1
-        ORDER BY d.task_id LIMIT ?3
+        ) WHERE row_rank=1
+        ORDER BY task_id LIMIT ?3
     ), receipts AS (
-        SELECT r.operation_id,r.event_key,try_cast(r.snapshot AS JSON) AS snapshot
+        SELECT operation_id,event_key,snapshot FROM (
+        SELECT r.operation_id,r.event_key,(CASE WHEN json_valid(r.snapshot) THEN r.snapshot END) AS snapshot,
+          row_number() OVER (PARTITION BY r.operation_id ORDER BY r.rowid DESC) AS row_rank
         FROM dots_reply_events r JOIN chosen d ON r.operation_id=d.operation_id AND r.task_id=d.task_id
           AND r.status=d.status AND r.interaction_id IS NOT DISTINCT FROM d.interaction_id
-        WHERE r.settled=1 AND (json_extract_string(try_cast(r.snapshot AS JSON),'$.delivered') IN ('question','conclusion')
-          OR (r.status IN ('completed','failed') AND json_extract_string(try_cast(r.snapshot AS JSON),'$.delivered')='progress'))
-        QUALIFY row_number() OVER (PARTITION BY r.operation_id ORDER BY r.rowid DESC)=1
+        WHERE r.settled=1 AND (((CASE WHEN json_valid(r.snapshot) THEN r.snapshot END) ->> '$.delivered') IN ('question','conclusion')
+          OR (r.status IN ('completed','failed') AND ((CASE WHEN json_valid(r.snapshot) THEN r.snapshot END) ->> '$.delivered')='progress'))
+        ) WHERE row_rank=1
     ), ready AS (
-        SELECT r.operation_id,json_extract_string(try_cast(r.reply AS JSON),'$.text') AS ready_text
+        SELECT operation_id,ready_text FROM (
+        SELECT r.operation_id,((CASE WHEN json_valid(r.reply) THEN r.reply END) ->> '$.text') AS ready_text,
+          row_number() OVER (PARTITION BY r.operation_id ORDER BY r.rowid DESC) AS row_rank
         FROM dots_reply_events r JOIN chosen d ON r.operation_id=d.operation_id AND r.task_id=d.task_id
-        WHERE r.settled=0 AND json_extract_string(try_cast(r.reply AS JSON),'$.kind')='conclusion'
-        QUALIFY row_number() OVER (PARTITION BY r.operation_id ORDER BY r.rowid DESC)=1
+        WHERE r.settled=0 AND ((CASE WHEN json_valid(r.reply) THEN r.reply END) ->> '$.kind')='conclusion'
+        ) WHERE row_rank=1
     )
     SELECT d.sequence,d.operation_id,d.task_id,d.title,d.space,d.status,d.text,d.updated_at,
-      coalesce(json_array_length(try_cast(d.files AS JSON)),0)::BIGINT AS file_count,
+      coalesce(json_array_length((CASE WHEN json_valid(d.files) THEN d.files END)),0) AS file_count,
       d.interaction_id,d.question_message_id,d.question_title,d.question_description,a."at" AS last_activity_at,
-      coalesce(json_extract_string(e.snapshot,'$.deliveryKey'),e.event_key) AS delivery_key,
-      json_extract_string(e.snapshot,'$.delivered') AS delivered,json_extract_string(e.snapshot,'$.summary') AS summary,
-      try_cast(json_extract_string(e.snapshot,'$.deliveredAt') AS BIGINT) AS delivered_at,
-      try_cast(json_extract_string(e.snapshot,'$.fileCount') AS BIGINT) AS delivered_file_count,
-      json_extract_string(e.snapshot,'$.sourceConclusion') AS source_conclusion,
-      coalesce(json_extract_string(try_cast(p.plan AS JSON),'$.goal'),json_extract_string(try_cast(p.plan AS JSON),'$.assignment')) AS assignment,
+      coalesce((e.snapshot ->> '$.deliveryKey'),e.event_key) AS delivery_key,
+      (e.snapshot ->> '$.delivered') AS delivered,(e.snapshot ->> '$.summary') AS summary,
+      CAST((e.snapshot ->> '$.deliveredAt') AS BIGINT) AS delivered_at,
+      CAST((e.snapshot ->> '$.fileCount') AS BIGINT) AS delivered_file_count,
+      (e.snapshot ->> '$.sourceConclusion') AS source_conclusion,
+      coalesce(((CASE WHEN json_valid(p.plan) THEN p.plan END) ->> '$.goal'),((CASE WHEN json_valid(p.plan) THEN p.plan END) ->> '$.assignment')) AS assignment,
       ready.ready_text,(EXISTS(SELECT 1 FROM dots_reply_events r WHERE r.operation_id=d.operation_id
-        AND r.task_id=d.task_id AND r.status=d.status AND r.settled=0))::BIGINT AS following,
+        AND r.task_id=d.task_id AND r.status=d.status AND r.settled=0)) AS following,
       c.state AS control,w.lifecycle AS goal_lifecycle,w.closure_conclusion AS goal_conclusion,
       dw.prerequisite_id AS dependency_id,dw.title AS dependency_title,dw.deadline_at AS dependency_deadline
     FROM chosen d
@@ -78,7 +84,10 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
     let columns = cursor
         .as_ref()
         .ok_or("Missing Dots activity columns")?
-        .column_names();
+        .column_names()
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
     let mut rows = Vec::new();
     let mut more = false;
     let mut bytes = 4096;
@@ -91,7 +100,7 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
         for (index, name) in columns.iter().enumerate() {
             projection.insert(
                 name.clone(),
-                crate::database::value_ref_to_json(row.get_ref(index)?)?,
+                crate::database::cell_to_json(row, index)?,
             );
         }
         let output = Value::Object(projection);

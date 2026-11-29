@@ -1,5 +1,5 @@
 use crate::{MAX_REPLY_BYTES, Result};
-use duckdb::{Connection, OptionalExt, params_from_iter, types::Value};
+use rusqlite::{Connection, OptionalExtension, params_from_iter, types::Value};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -149,8 +149,8 @@ pub fn read(db: &Connection, query: Query) -> Result<Json> {
             }
             sql.push_str(" ORDER BY m.updated_at DESC, m.id DESC LIMIT ? OFFSET ?");
             values.extend([
-                Value::BigInt(limit.clamp(1, 5000)),
-                Value::BigInt(offset.max(0)),
+                Value::Integer(limit.clamp(1, 5000)),
+                Value::Integer(offset.max(0)),
             ]);
             Ok(match read_records(db, &sql, values)? {
                 Some(records) => json!({"kind": "list", "records": records}),
@@ -234,7 +234,7 @@ pub fn read(db: &Connection, query: Query) -> Result<Json> {
             let mut stmt = db.prepare("SELECT work_id FROM works WHERE user_id = ?1 ORDER BY work_id")?;
             let work_ids = stmt
                 .query_map([&user_id], |r| r.get::<_, String>(0))?
-                .collect::<duckdb::Result<Vec<_>>>()?;
+                .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(json!({ "kind": "userWorks", "workIds": work_ids }))
         }
         Query::WorkCaptureFacts { work_id, user_id } => work_capture_facts(db, &work_id, &user_id),
@@ -260,7 +260,7 @@ fn work_capture_facts(db: &Connection, work_id: &str, user_id: &str) -> Result<J
         db,
         "SELECT title, progress_summary, lifecycle, mode, closure_conclusion, intent_revision, input_snapshot_id
          FROM works WHERE work_id = ?1 AND user_id = ?2",
-        duckdb::params![work_id, user_id],
+        rusqlite::params![work_id, user_id],
     )?
     .pop();
     let Some(work_val) = work else {
@@ -273,12 +273,12 @@ fn work_capture_facts(db: &Connection, work_id: &str, user_id: &str) -> Result<J
         "SELECT deliverable_id, status, summary FROM work_deliverables
          WHERE work_id = ?1 AND intent_revision = ?2 AND input_snapshot_id = ?3 AND status IN ('accepted','proposed')
          ORDER BY created_at DESC, deliverable_id DESC LIMIT 6",
-        duckdb::params![work_id, intent_rev, &snap_id],
+        rusqlite::params![work_id, intent_rev, &snap_id],
     )?;
     let deliverable_total: i64 = db.query_row(
         "SELECT COUNT(*) FROM work_deliverables
          WHERE work_id = ?1 AND intent_revision = ?2 AND input_snapshot_id = ?3 AND status IN ('accepted','proposed')",
-        duckdb::params![work_id, intent_rev, &snap_id],
+        rusqlite::params![work_id, intent_rev, &snap_id],
         |r| r.get(0),
     )?;
     let blockers = crate::sqlite_rows::records(
@@ -306,7 +306,7 @@ fn work_capture_facts(db: &Connection, work_id: &str, user_id: &str) -> Result<J
 fn work_has_shared_origin(db: &Connection, work_id: &str) -> Result<bool> {
     let origin: Option<String> = db
         .query_row(
-            "SELECT json_extract_string(try_cast(o.origin_json AS JSON), '$.audience')
+            "SELECT ((CASE WHEN json_valid(o.origin_json) THEN o.origin_json END) ->> '$.audience')
              FROM works w
              JOIN bot_turn_origins o ON o.user_message_id = w.source_message_id AND o.user_id = w.user_id
              WHERE w.work_id = ?1",
@@ -343,7 +343,7 @@ fn assistant_scope_context(
                  JOIN works w ON w.work_id = b.work_id
                  WHERE b.task_id = ?1 AND w.user_id = ?2
                  ORDER BY b.admitted_at DESC, b.binding_id DESC LIMIT 1",
-                duckdb::params![tid, user_id],
+                rusqlite::params![tid, user_id],
             )?
             .pop();
             match row {
@@ -364,11 +364,11 @@ fn assistant_scope_context(
                 db,
                 "SELECT c.conversation_id, c.bot_id, c.team_id, c.user_id, c.source_kind, b.status,
                         EXISTS(SELECT 1 FROM bot_gateway_conversations g WHERE g.conversation_id = c.conversation_id AND g.audience = 'shared') AS shared,
-                        (c.source_kind = 'peer' OR EXISTS(SELECT 1 FROM bot_peer_inputs p JOIN bot_messages m ON m.message_id = p.user_message_id WHERE m.conversation_id = c.conversation_id AND json_extract_string(try_cast(p.origin_json AS JSON), '$.kind') = 'request')) AS peer
+                        (c.source_kind = 'peer' OR EXISTS(SELECT 1 FROM bot_peer_inputs p JOIN bot_messages m ON m.message_id = p.user_message_id WHERE m.conversation_id = c.conversation_id AND ((CASE WHEN json_valid(p.origin_json) THEN p.origin_json END) ->> '$.kind') = 'request')) AS peer
                  FROM bot_conversations c
                  JOIN bots b ON b.bot_id = c.bot_id AND b.user_id = c.user_id
                  WHERE c.conversation_id = ?1 AND c.user_id = ?2",
-                duckdb::params![cid, user_id],
+                rusqlite::params![cid, user_id],
             )?
             .pop();
             row
@@ -383,7 +383,7 @@ fn assistant_scope_context(
                         (SELECT team_id FROM work_team_ownership WHERE work_id = w.work_id LIMIT 1) AS team_id,
                         EXISTS(SELECT 1 FROM work_teams WHERE work_id = w.work_id) AS is_team
                  FROM works w WHERE w.work_id = ?1 AND w.user_id = ?2",
-                duckdb::params![wid, user_id],
+                rusqlite::params![wid, user_id],
             )?
             .pop();
             match row {
@@ -418,7 +418,7 @@ fn dots_due_projection(db: &Connection, now: i64) -> Result<Json> {
     let next_due: Option<i64> = db
         .query_row(
             "SELECT valid_from FROM memory_records
-             WHERE (source_task_id = 'mybuddy-dots' OR json_extract_string(try_cast(metadata_json AS JSON), '$.dotsPrivateGateway') IN ('true','1'))
+             WHERE (source_task_id = 'mybuddy-dots' OR ((CASE WHEN json_valid(metadata_json) THEN metadata_json END) ->> '$.dotsPrivateGateway') IN ('true','1'))
                AND status = 'active' AND valid_until IS NULL AND valid_from > ?1
              ORDER BY valid_from LIMIT 1",
             [now],
@@ -433,7 +433,7 @@ fn dots_due_projection(db: &Connection, now: i64) -> Result<Json> {
         // `NOT EXISTS (... d.memory_id = m.id)` 会让整条查询在 DuckDB 绑定阶段失败。
         "SELECT m.id, (SELECT MAX(revision) FROM memory_revisions WHERE memory_id = m.id) AS revision
          FROM memory_records m
-         WHERE (m.source_task_id = 'mybuddy-dots' OR json_extract_string(try_cast(m.metadata_json AS JSON), '$.dotsPrivateGateway') IN ('true','1'))
+         WHERE (m.source_task_id = 'mybuddy-dots' OR ((CASE WHEN json_valid(m.metadata_json) THEN m.metadata_json END) ->> '$.dotsPrivateGateway') IN ('true','1'))
            AND m.status = 'active' AND (m.valid_from IS NULL OR m.valid_from <= ?1) AND m.valid_until IS NULL
          ORDER BY m.explicit DESC, m.importance DESC, m.updated_at DESC, m.id LIMIT 120",
         [now],
@@ -454,16 +454,16 @@ fn skill_effectiveness_query(db: &Connection, query: SkillEffectivenessQueryKind
         })),
         SkillEffectivenessQueryKind::ByTurnSkill { task_id, assistant_message_id, skill_id } => Ok(json!({
             "kind": "skillEffectiveness",
-            "row": records(db, "SELECT e.*, t.title AS task_title FROM memory_skill_effectiveness e LEFT JOIN tasks t ON t.id = e.task_id WHERE e.task_id = ?1 AND e.assistant_message_id = ?2 AND e.skill_id = ?3", duckdb::params![task_id, assistant_message_id, skill_id])?.pop(),
+            "row": records(db, "SELECT e.*, t.title AS task_title FROM memory_skill_effectiveness e LEFT JOIN tasks t ON t.id = e.task_id WHERE e.task_id = ?1 AND e.assistant_message_id = ?2 AND e.skill_id = ?3", rusqlite::params![task_id, assistant_message_id, skill_id])?.pop(),
         })),
         SkillEffectivenessQueryKind::InvokedForTurn { task_id, assistant_message_id } => Ok(json!({
             "kind": "skillEffectivenessList",
-            "rows": records(db, "SELECT * FROM memory_skill_effectiveness WHERE task_id = ?1 AND assistant_message_id = ?2 AND invoked_at IS NOT NULL ORDER BY invoked_at, id", duckdb::params![task_id, assistant_message_id])?,
+            "rows": records(db, "SELECT * FROM memory_skill_effectiveness WHERE task_id = ?1 AND assistant_message_id = ?2 AND invoked_at IS NOT NULL ORDER BY invoked_at, id", rusqlite::params![task_id, assistant_message_id])?,
         })),
         SkillEffectivenessQueryKind::LatestInvocationAfter { skill_id, candidate_id, after } => {
             let latest: Option<i64> = db.query_row(
                 "SELECT MAX(invoked_at) FROM memory_skill_effectiveness WHERE skill_id = ?1 AND candidate_id = ?2 AND invoked_at > ?3",
-                duckdb::params![skill_id, candidate_id, after],
+                rusqlite::params![skill_id, candidate_id, after],
                 |r| r.get(0),
             ).optional()?.flatten();
             Ok(json!({ "kind": "skillEffectivenessLatest", "latest": latest }))
@@ -481,13 +481,13 @@ fn skill_effectiveness_query(db: &Connection, query: SkillEffectivenessQueryKind
             let capped = limit.clamp(1, 500);
             let rows = records(db,
                 "SELECT skill_id, candidate_id,
-                    COUNT(*)::BIGINT AS exposures,
-                    SUM(CASE WHEN invoked_at IS NOT NULL THEN 1 ELSE 0 END)::BIGINT AS invocations,
-                    SUM(CASE WHEN invoked_at IS NOT NULL AND outcome = 'completed' THEN 1 ELSE 0 END)::BIGINT AS completed_invocations,
-                    SUM(CASE WHEN invoked_at IS NOT NULL AND outcome = 'failed' THEN 1 ELSE 0 END)::BIGINT AS failed_invocations,
-                    SUM(CASE WHEN invoked_at IS NOT NULL AND feedback_kind = 'helpful' THEN 1 ELSE 0 END)::BIGINT AS helpful_count,
-                    SUM(CASE WHEN invoked_at IS NOT NULL AND feedback_kind = 'needs_revision' THEN 1 ELSE 0 END)::BIGINT AS needs_revision_count,
-                    SUM(CASE WHEN invoked_at IS NOT NULL AND feedback_kind = 'incorrect' THEN 1 ELSE 0 END)::BIGINT AS incorrect_count,
+                    COUNT(*) AS exposures,
+                    SUM(CASE WHEN invoked_at IS NOT NULL THEN 1 ELSE 0 END) AS invocations,
+                    SUM(CASE WHEN invoked_at IS NOT NULL AND outcome = 'completed' THEN 1 ELSE 0 END) AS completed_invocations,
+                    SUM(CASE WHEN invoked_at IS NOT NULL AND outcome = 'failed' THEN 1 ELSE 0 END) AS failed_invocations,
+                    SUM(CASE WHEN invoked_at IS NOT NULL AND feedback_kind = 'helpful' THEN 1 ELSE 0 END) AS helpful_count,
+                    SUM(CASE WHEN invoked_at IS NOT NULL AND feedback_kind = 'needs_revision' THEN 1 ELSE 0 END) AS needs_revision_count,
+                    SUM(CASE WHEN invoked_at IS NOT NULL AND feedback_kind = 'incorrect' THEN 1 ELSE 0 END) AS incorrect_count,
                     MAX(invoked_at) AS last_invoked_at
                  FROM memory_skill_effectiveness
                  GROUP BY skill_id, candidate_id
@@ -504,7 +504,7 @@ fn skill_effectiveness_query(db: &Connection, query: SkillEffectivenessQueryKind
         SkillEffectivenessQueryKind::RevisionList { status, limit } => {
             let capped = limit.clamp(1, 1000);
             let rows = match status {
-                Some(st) => records(db, "SELECT * FROM memory_skill_revision_candidates WHERE status = ?1 ORDER BY updated_at DESC, id ASC LIMIT ?2", duckdb::params![st, capped])?,
+                Some(st) => records(db, "SELECT * FROM memory_skill_revision_candidates WHERE status = ?1 ORDER BY updated_at DESC, id ASC LIMIT ?2", rusqlite::params![st, capped])?,
                 None => records(db, "SELECT * FROM memory_skill_revision_candidates ORDER BY updated_at DESC, id ASC LIMIT ?1", [capped])?,
             };
             Ok(json!({ "kind": "skillRevisionCandidateList", "rows": rows }))
@@ -517,11 +517,11 @@ fn skill_effectiveness_query(db: &Connection, query: SkillEffectivenessQueryKind
                  WHERE skill_id = ?1 AND coalesce(candidate_id, '') = ?2 AND invoked_at IS NOT NULL
                    AND feedback_kind IN ('needs_revision','incorrect')
                  ORDER BY updated_at DESC, id ASC",
-                duckdb::params![skill_id, cid],
+                rusqlite::params![skill_id, cid],
             )?;
             let failed_count: i64 = db.query_row(
                 "SELECT COUNT(*) FROM memory_skill_effectiveness WHERE skill_id = ?1 AND coalesce(candidate_id, '') = ?2 AND invoked_at IS NOT NULL AND outcome = 'failed'",
-                duckdb::params![skill_id, cid],
+                rusqlite::params![skill_id, cid],
                 |r| r.get(0),
             )?;
             Ok(json!({ "kind": "skillRevisionRefreshFacts", "negativeRows": negative_rows, "failedCount": failed_count }))
@@ -530,7 +530,7 @@ fn skill_effectiveness_query(db: &Connection, query: SkillEffectivenessQueryKind
             let cid = candidate_id.unwrap_or_default();
             let staled: i64 = db.query_row(
                 "SELECT COUNT(*) FROM memory_skill_revision_candidates WHERE skill_id = ?1 AND coalesce(base_candidate_id, '') = ?2 AND id <> ?3 AND status IN ('draft','ready')",
-                duckdb::params![skill_id, cid, keep_id],
+                rusqlite::params![skill_id, cid, keep_id],
                 |r| r.get(0),
             )?;
             Ok(json!({ "kind": "skillRevisionStaleCount", "count": staled }))
@@ -573,7 +573,7 @@ fn read_history(db: &Connection, id: &str) -> Result<Json> {
     Ok(json!({"kind": "history", "revisions": revisions}))
 }
 
-pub(crate) fn revision(db: &Connection, id: &str) -> duckdb::Result<i64> {
+pub(crate) fn revision(db: &Connection, id: &str) -> rusqlite::Result<i64> {
     db.prepare("SELECT COALESCE(MAX(revision),0) FROM memory_revisions WHERE memory_id=?")?
         .query_row([id], |row| row.get(0))
 }
@@ -824,36 +824,36 @@ fn read_stats(db: &Connection) -> Result<Json> {
 fn dots_revision_source(db: &Connection, id: &str, revision: Option<i64>, now: i64) -> Result<Json> {
     let empty = json!({"kind":"dotsRevisionSource","source":null});
     let mut stmt = db.prepare("WITH rev AS (
-        SELECT r.*,try_cast(substr(r.change_reason,16) AS JSON) AS ptr FROM memory_revisions r
+        SELECT r.*,(CASE WHEN json_valid(substr(r.change_reason,16)) THEN substr(r.change_reason,16) END) AS ptr FROM memory_revisions r
         WHERE r.memory_id=?1 AND r.revision=coalesce(?2,(SELECT max(revision) FROM memory_revisions WHERE memory_id=?1))
-          AND starts_with(r.change_reason,'dots-source-v1 ')
+          AND (substr(r.change_reason,1,length('dots-source-v1 '))='dots-source-v1 ')
     ) SELECT r.revision,r.change_reason,e.excerpt,t.user_text,t.captured_at,t.task_id
       FROM rev r JOIN memory_records m ON m.id=r.memory_id
       JOIN memory_evidence e ON e.memory_id=m.id
-      LEFT JOIN memory_turns t ON t.id=json_extract_string(r.ptr,'$.turnId')
+      LEFT JOIN memory_turns t ON t.id=(r.ptr ->> '$.turnId')
       WHERE m.status<>'invalid' AND (m.valid_from IS NULL OR m.valid_from<=?3)
         AND (m.valid_until IS NULL OR m.valid_until>?3) AND r.status<>'invalid'
-        AND NOT starts_with(m.id,'mem_weekly_')
+        AND NOT (substr(m.id,1,length('mem_weekly_'))='mem_weekly_')
         AND EXISTS (SELECT 1 FROM memory_scopes s WHERE s.memory_id=m.id AND
            ((s.scope_type='task' AND s.scope_id='mybuddy-dots') OR s.scope_type='global'))
-        AND ((json_extract_string(r.ptr,'$.turnId') IS NULL AND m.source_task_id='mybuddy-dots'
-              AND e.evidence_kind='message' AND e.ref_id=json_extract_string(r.ptr,'$.messageId'))
-          OR (e.evidence_kind='conversation' AND e.ref_id=t.id AND t.user_message_id=json_extract_string(r.ptr,'$.messageId')
+        AND (((r.ptr ->> '$.turnId') IS NULL AND m.source_task_id='mybuddy-dots'
+              AND e.evidence_kind='message' AND e.ref_id=(r.ptr ->> '$.messageId'))
+          OR (e.evidence_kind='conversation' AND e.ref_id=t.id AND t.user_message_id=(r.ptr ->> '$.messageId')
               AND (t.task_id='mybuddy-dots' AND m.source_task_id='mybuddy-dots'
                 OR (m.source_task_id=t.task_id AND m.kind IN ('identity','preference','constraint')
-                  AND json_extract_string(m.metadata_json,'$.dotsPrivateGateway')='true'
+                  AND (m.metadata_json ->> '$.dotsPrivateGateway')='true'
                   AND NOT EXISTS (SELECT 1 FROM memory_scopes s WHERE s.memory_id=m.id AND
                     (s.scope_type<>'task' OR s.scope_id IS DISTINCT FROM 'mybuddy-dots'))
-                  AND json_extract_string(t.metadata_json,'$.gatewayOrigin.audience')='private'
+                  AND (t.metadata_json ->> '$.gatewayOrigin.audience')='private'
                   AND EXISTS (SELECT 1 FROM gateway_dots_tasks g JOIN gateway_dots_admissions a ON a.binding_id=g.binding_id
-                    WHERE g.task_id=t.task_id AND g.binding_id=json_extract_string(t.metadata_json,'$.gatewayOrigin.personalMemoryBindingId')
+                    WHERE g.task_id=t.task_id AND g.binding_id=(t.metadata_json ->> '$.gatewayOrigin.personalMemoryBindingId')
                       AND a.channel_id IN ('qq-default','weixin-default','feishu-default')
-                      AND a.channel_id=json_extract_string(t.metadata_json,'$.gatewayOrigin.channelId')
-                      AND a.connection_key=json_extract_string(t.metadata_json,'$.gatewayOrigin.connectionKey')
-                      AND a.chat_id=json_extract_string(t.metadata_json,'$.gatewayOrigin.chatId')
-                      AND a.message_id=json_extract_string(t.metadata_json,'$.gatewayOrigin.messageId'))))))
+                      AND a.channel_id=(t.metadata_json ->> '$.gatewayOrigin.channelId')
+                      AND a.connection_key=(t.metadata_json ->> '$.gatewayOrigin.connectionKey')
+                      AND a.chat_id=(t.metadata_json ->> '$.gatewayOrigin.chatId')
+                      AND a.message_id=(t.metadata_json ->> '$.gatewayOrigin.messageId'))))))
         ORDER BY e.created_at DESC,e.id LIMIT 1")?;
-    let mut rows=stmt.query(duckdb::params![id,revision,now])?;
+    let mut rows=stmt.query(rusqlite::params![id,revision,now])?;
     let Some(row)=rows.next()? else { return Ok(empty); };
     let revision:i64=row.get(0)?;
     let reason:String=row.get(1)?;
@@ -869,12 +869,12 @@ fn dots_revision_source(db: &Connection, id: &str, revision: Option<i64>, now: i
         AND (cutoff_at>?2 OR cutoff_at=?2 AND (allowed_message_id IS NULL OR allowed_message_id=?3 OR
           ((SELECT ordinal FROM bot_messages WHERE message_id=?3) >
            (SELECT ordinal FROM bot_messages WHERE message_id=allowed_message_id)) IS NOT TRUE))";
-    let args=duckdb::params![task.as_deref().unwrap_or("mybuddy-dots"),at,message];
+    let args=rusqlite::params![task.as_deref().unwrap_or("mybuddy-dots"),at,message];
     let coarse:bool=db.query_row(&format!("SELECT EXISTS(SELECT 1 FROM memory_forget_watermarks WHERE {predicate})"),args,|r|r.get(0))?;
     if coarse {return Ok(empty);}
     let mut stmt=db.prepare(&format!("SELECT fingerprint,text_length,value_fingerprint,guard_fingerprint,guard_length FROM memory_forget_targets WHERE {predicate}"))?;
     let targets=stmt.query_map(args,|r| Ok(json!({"fingerprint":r.get::<_,String>(0)?,"text_length":r.get::<_,i64>(1)?,
         "value_fingerprint":r.get::<_,Option<String>>(2)?,"guard_fingerprint":r.get::<_,Option<String>>(3)?,
-        "guard_length":r.get::<_,Option<i64>>(4)?})))?.collect::<duckdb::Result<Vec<_>>>()?;
+        "guard_length":r.get::<_,Option<i64>>(4)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(json!({"kind":"dotsRevisionSource","source":{"revision":revision,"reason":reason,"excerpt":excerpt,"userText":user_text,"targets":targets}}))
 }

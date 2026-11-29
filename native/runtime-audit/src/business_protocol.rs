@@ -2,7 +2,7 @@
 //! event log with bounded retention and cursor replay/resync, and Core-owned execution slots.
 
 use crate::core_lease::{self, CoreLifecycleState};
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -16,8 +16,6 @@ use std::{
 
 const DEFAULT_RETENTION_LIMIT: i64 = 4096;
 const DEFAULT_REPLAY_LIMIT: usize = 256;
-const MAX_EXECUTION_QUEUE: i64 = 256;
-const PI_CONTROL_QUEUE_RESERVE: i64 = 16;
 const MAX_EXECUTION_SLOTS: i64 = 8;
 
 static EVENT_ID_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -508,7 +506,7 @@ pub fn execute_command(
     match command {
         CommandInput::SetEventRetention { limit } => {
             let clamped = limit.clamp(2, 100_000);
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             tx.execute(
                 "UPDATE core_event_meta SET retention_limit = ? WHERE id = 1",
                 params![clamped],
@@ -552,7 +550,7 @@ pub fn execute_command(
                     shutdown_after_reply: false,
                 });
             }
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if let Some(prev) = tx
                 .query_row(
                     "SELECT result_json FROM core_command_receipts WHERE command_id = ?",
@@ -660,7 +658,7 @@ pub fn execute_command(
             expected_revision,
             owner_generation,
         } => {
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if let Some(prev) = tx
                 .query_row(
                     "SELECT result_json FROM core_command_receipts WHERE command_id = ?",
@@ -855,7 +853,7 @@ pub(crate) fn fetch_execution_tx(conn: &Connection, execution_id: &str) -> crate
     fetch_execution(conn, execution_id)
 }
 
-pub(crate) fn row_to_execution_pub(row: &duckdb::Row<'_>) -> duckdb::Result<ExecutionRow> {
+pub(crate) fn row_to_execution_pub(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExecutionRow> {
     row_to_execution(row)
 }
 
@@ -885,7 +883,7 @@ fn fetch_execution_by_key(conn: &Connection, idempotency_key: &str) -> crate::Re
     .map_err(Into::into)
 }
 
-fn row_to_execution(row: &duckdb::Row<'_>) -> duckdb::Result<ExecutionRow> {
+fn row_to_execution(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExecutionRow> {
     let payload_str: String = row.get(8)?;
     let result_str: Option<String> = row.get(14)?;
     Ok(ExecutionRow {
@@ -1020,7 +1018,7 @@ pub fn execute_execution(
                     shutdown_after_reply: false,
                 });
             }
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let previous = fetch_execution_by_key(&tx, &idempotency_key)?;
             let retry = previous.as_ref().filter(|row| dots_recovery.is_some() && row.execution_id == execution_id
                 && row.task_id == task_id && row.kind == kind
@@ -1037,26 +1035,6 @@ pub fn execute_execution(
                         "coreGeneration": core_gen,
                         "execution": existing,
                     }),
-                    events: vec![],
-                    dispatches: vec![],
-                    shutdown_after_reply: false,
-                });
-            }
-            let queued_count: i64 = tx.query_row(
-                "SELECT COUNT(*) FROM core_execution_runs WHERE status IN ('queued', 'waiting_executor', 'dispatching', 'running', 'pause_requested', 'cancel_requested')",
-                [],
-                |row| row.get(0),
-            )?;
-            // A saturated model backlog must still admit the stop and authentication
-            // responses that can release it. Keep a bounded overflow for those controls.
-            let reserve = if payload.as_ref().is_some_and(|value| crate::work_scheduler::is_lightweight_pi_control(&kind, value)) {
-                PI_CONTROL_QUEUE_RESERVE
-            } else {
-                0
-            };
-            if queued_count >= MAX_EXECUTION_QUEUE + reserve {
-                return Ok(WriteSideEffects {
-                    data: json!({ "status": "rejected", "code": "OVERLOADED", "message": "execution queue limit reached" }),
                     events: vec![],
                     dispatches: vec![],
                     shutdown_after_reply: false,
@@ -1179,7 +1157,7 @@ pub fn execute_execution(
             execution_id,
             expected_revision,
         } => {
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let Some(row) = fetch_execution(&tx, &execution_id)? else {
                 return Ok(WriteSideEffects {
                     data: json!({ "status": "rejected", "code": "NOT_FOUND" }),
@@ -1260,7 +1238,7 @@ pub fn execute_execution(
             if let Some(rejection) = verify_host_generation(db, host_generation.as_deref()) {
                 return Ok(rejection);
             }
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let Some(row) = fetch_execution(&tx, &execution_id)? else {
                 return Ok(WriteSideEffects {
                     data: json!({ "status": "rejected", "code": "NOT_FOUND" }),
@@ -1366,7 +1344,7 @@ pub fn execute_execution(
             if let Some(rejection) = verify_executor_identity(client, &core_gen, owner_generation.as_deref()) {
                 return Ok(rejection);
             }
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let Some(row) = fetch_execution(&tx, &execution_id)? else {
                 return Ok(WriteSideEffects {
                     data: json!({ "status": "rejected", "code": "NOT_FOUND" }),
@@ -1471,7 +1449,7 @@ pub fn execute_execution(
                     shutdown_after_reply: false,
                 });
             }
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let Some(row) = fetch_execution(&tx, &execution_id)? else {
                 return Ok(WriteSideEffects {
                     data: json!({ "status": "rejected", "code": "NOT_FOUND" }),
@@ -1616,7 +1594,7 @@ pub fn execute_execution(
                     shutdown_after_reply: false,
                 });
             }
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let Some(row) = fetch_execution(&tx, &execution_id)? else {
                 return Ok(WriteSideEffects {
                     data: json!({ "status": "rejected", "code": "NOT_FOUND" }),
@@ -1736,7 +1714,7 @@ fn transition_control_execution(
     expected_revision: Option<i64>,
     action: &str,
 ) -> crate::Result<WriteSideEffects> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let Some(row) = fetch_execution(&tx, execution_id)? else {
         return Ok(WriteSideEffects {
             data: json!({ "status": "rejected", "code": "NOT_FOUND" }),
@@ -1826,7 +1804,7 @@ pub fn handle_executor_presence(
     let core_gen = current_core_generation();
     ensure_tables(db, &core_gen)?;
     tracker.set_presence(online, epoch, client_id.clone());
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let mut events = vec![];
     let mut dispatches = vec![];
     let now = now_ms();
@@ -2182,7 +2160,7 @@ pub fn handle_lifecycle(
             });
         }
     }
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let ev = append_event(
         &tx,
         &core_gen,
@@ -2218,7 +2196,7 @@ mod tests {
 
     fn setup_db() -> Connection {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::database::CANONICAL_DUCKDB_SCHEMA_SQL)
+        db.execute_batch(crate::database::APP_SCHEMA_SQL)
             .unwrap();
         ensure_tables(&db, "gen-1").unwrap();
         db

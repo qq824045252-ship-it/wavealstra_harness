@@ -1,5 +1,5 @@
 use crate::{Result, library_text, sqlite_rows::records};
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -101,14 +101,14 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
         }
         Query::DeepCandidates {ids,terms,seen,limit} => {
             if terms.len() > 16 || seen.len() > 36 || limit > 12 { return Err("Invalid evidence query bounds".into()); }
-            let rows=records(db,"WITH terms AS (SELECT lower(unnest(?2::JSON::VARCHAR[])) AS term),
+            let rows=records(db,"WITH terms AS (SELECT lower((SELECT value FROM json_each(?2))) AS term),
                 candidates AS (SELECT c.id AS chunkId,c.item_id AS itemId,i.space_id AS spaceId,i.title,c.content AS text,
                  c.char_offset AS startOffset,c.hash AS chunkHash,
-                 (SELECT count(*) FROM terms WHERE length(term)>=3 AND contains(lower(c.content),term)) AS body_hits,
-                 (SELECT count(*) FROM terms WHERE length(term)>=3 AND (contains(lower(i.title),term) OR contains(lower(i.filename),term))) AS title_hits,
-                 (SELECT count(*) FROM terms WHERE length(term)<3 AND contains(lower(c.content),term)) AS short_hits,c.chunk_index
+                 (SELECT count(*) FROM terms WHERE length(term)>=3 AND (instr(lower(c.content),term)>0)) AS body_hits,
+                 (SELECT count(*) FROM terms WHERE length(term)>=3 AND ((instr(lower(i.title),term)>0) OR (instr(lower(i.filename),term)>0))) AS title_hits,
+                 (SELECT count(*) FROM terms WHERE length(term)<3 AND (instr(lower(c.content),term)>0)) AS short_hits,c.chunk_index
                  FROM library_chunks c JOIN library_items i ON c.item_id=i.id WHERE i.trashed_at IS NULL
-                  AND i.id IN (SELECT unnest(?1::JSON::VARCHAR[])) AND c.id NOT IN (SELECT unnest(?3::JSON::VARCHAR[]))),
+                  AND i.id IN (SELECT (SELECT value FROM json_each(?1))) AND c.id NOT IN (SELECT (SELECT value FROM json_each(?3)))),
                 ranked AS (SELECT *,CASE WHEN body_hits>0 THEN 0 WHEN title_hits>0 AND chunk_index=0 THEN 1
                   WHEN short_hits>0 THEN 2 ELSE 3 END AS tier FROM candidates)
                 SELECT chunkId,itemId,spaceId,title,text,startOffset,chunkHash FROM ranked
@@ -119,10 +119,10 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
         }
         Query::DeepFrequencies {ids,terms} => {
             if terms.len()>24 {return Err("Too many evidence expansion terms".into());}
-            let rows=records(db,"WITH terms AS (SELECT unnest(?2::JSON::VARCHAR[]) AS term),
+            let rows=records(db,"WITH terms AS (SELECT (SELECT value FROM json_each(?2)) AS term),
                 chunks AS (SELECT c.id,lower(c.content) AS body FROM library_chunks c JOIN library_items i ON i.id=c.item_id
-                   WHERE i.trashed_at IS NULL AND i.id IN (SELECT unnest(?1::JSON::VARCHAR[])))
-                SELECT term,least(64,count(chunks.id)) AS hits FROM terms LEFT JOIN chunks ON contains(chunks.body,term)
+                   WHERE i.trashed_at IS NULL AND i.id IN (SELECT (SELECT value FROM json_each(?1))))
+                SELECT term,min(64,count(chunks.id)) AS hits FROM terms LEFT JOIN chunks ON (instr(chunks.body,term)>0)
                 GROUP BY term",params![serde_json::to_string(&ids)?,serde_json::to_string(&terms)?])?;
             Ok(json!(rows))
         }
@@ -130,7 +130,7 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
             let rows=records(db,"SELECT c.id AS chunkId,i.id AS itemId,i.space_id AS spaceId,i.title,c.content AS text,
                 c.char_offset AS startOffset,c.hash AS chunkHash FROM library_chunks c JOIN library_items i ON i.id=c.item_id
                 WHERE i.id=?1 AND i.trashed_at IS NULL AND c.char_offset=?2 AND c.hash=?3
-                AND i.id IN (SELECT unnest(?4::JSON::VARCHAR[])) LIMIT 1",
+                AND i.id IN (SELECT (SELECT value FROM json_each(?4))) LIMIT 1",
                 params![item_id,offset,hash,serde_json::to_string(&ids)?])?;
             Ok(rows.into_iter().next().unwrap_or(Value::Null))
         }
@@ -138,17 +138,17 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
             let rows = records(db, "WITH items AS (SELECT i.id,i.title,i.filename,i.updated_at,
                 lower(coalesce(d.body,'')) AS body,d.doc_key FROM library_items i
                 LEFT JOIN search_documents d ON d.doc_key='library:'||i.id
-                WHERE i.trashed_at IS NULL AND i.kind<>'url' AND i.id IN (SELECT unnest(?1::JSON::VARCHAR[]))),
+                WHERE i.trashed_at IS NULL AND i.kind<>'url' AND i.id IN (SELECT (SELECT value FROM json_each(?1)))),
                 matched AS (SELECT *,CASE WHEN lower(title)=lower(?2) THEN 0
-                    WHEN starts_with(lower(title),lower(?2)) THEN 1
-                    WHEN contains(lower(title),lower(?2)) OR contains(lower(filename),lower(?2)) OR contains(body,lower(?2))
-                      OR EXISTS(SELECT 1 FROM library_chunks c WHERE c.item_id=items.id AND contains(lower(c.content),lower(?2))) THEN 2
-                    WHEN doc_key IS NULL OR (?3<>'' AND EXISTS(SELECT 1 FROM library_chunks c WHERE c.item_id=items.id AND contains(lower(c.content),lower(?3)))) THEN 3
+                    WHEN (substr(lower(title),1,length(lower(?2)))=lower(?2)) THEN 1
+                    WHEN (instr(lower(title),lower(?2))>0) OR (instr(lower(filename),lower(?2))>0) OR (instr(body,lower(?2))>0)
+                      OR EXISTS(SELECT 1 FROM library_chunks c WHERE c.item_id=items.id AND (instr(lower(c.content),lower(?2))>0)) THEN 2
+                    WHEN doc_key IS NULL OR (?3<>'' AND EXISTS(SELECT 1 FROM library_chunks c WHERE c.item_id=items.id AND (instr(lower(c.content),lower(?3))>0))) THEN 3
                     ELSE 4 END AS rank FROM items)
                 SELECT id,rank FROM matched WHERE rank<4 ORDER BY rank,
                     CASE WHEN rank=2 AND length(?2)>2 THEN
                       (length(body)-length(replace(body,lower(?2),''))) /
-                      (1 + 0.75 * length(body) / greatest(1,avg(length(body)) OVER ())) ELSE 0 END DESC,
+                      (1 + 0.75 * length(body) / max(1,avg(length(body)) OVER ())) ELSE 0 END DESC,
                     updated_at DESC,id",
                 params![serde_json::to_string(&ids)?,query,prefix])?;
             Ok(json!(rows))
@@ -157,10 +157,10 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
             let mut out=Vec::new();
             let allowed=serde_json::to_string(&ids)?;
             for (id,hash) in hits.into_iter().take(50) {
-                out.extend(records(db,"SELECT c.id AS chunk_id,c.item_id,c.chunk_index,c.char_offset,left(c.content,160) AS content
+                out.extend(records(db,"SELECT c.id AS chunk_id,c.item_id,c.chunk_index,c.char_offset,substr(c.content,1,160) AS content
                     FROM library_chunks c JOIN library_items i ON i.id=c.item_id JOIN library_chunk_embeddings e ON e.chunk_id=c.id
                     WHERE c.id=? AND c.hash=? AND e.chunk_hash=c.hash AND i.trashed_at IS NULL AND e.model_id=?
-                    AND e.model_version=? AND e.dimension=? AND octet_length(e.embedding)=? AND i.id IN (SELECT unnest(?::JSON::VARCHAR[]))",
+                    AND e.model_version=? AND e.dimension=? AND length(CAST(e.embedding AS BLOB))=? AND i.id IN (SELECT (SELECT value FROM json_each(?)))",
                     params![id,hash,model,version,dimension,dimension*4,allowed])?);
             }
             Ok(json!(out))
@@ -173,7 +173,7 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
             let scope = crate::database::anon_placeholders(spaces.len());
             let trash = if include_trash { "" } else { "AND trashed_at IS NULL" };
             Ok(json!(records(db, &format!("SELECT {ITEMS} FROM library_items WHERE id IN ({slots}) AND space_id IN ({scope}) {trash}"),
-                duckdb::params_from_iter(ids.iter().chain(spaces.iter())))?))
+                rusqlite::params_from_iter(ids.iter().chain(spaces.iter())))?))
         }
         Query::Trash { space_ids, owner } => {
             let space_ids = match owner { Some(owner) => crate::library_backup::spaces(db, &owner)?, None => space_ids };
@@ -188,7 +188,7 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
                      WHERE trashed_at IS NOT NULL AND trashed_at != 0 AND space_id IN ({slots})
                      ORDER BY lower(title), rowid"
                 ),
-                duckdb::params_from_iter(space_ids.iter()),
+                rusqlite::params_from_iter(space_ids.iter()),
             )?;
             let order: std::collections::HashMap<&str, usize> = space_ids
                 .iter()
@@ -330,7 +330,7 @@ pub(crate) fn task_scope(
         return Ok(Value::Null);
     }
 
-    let mut args: Vec<duckdb::types::Value> = vec![
+    let mut args: Vec<rusqlite::types::Value> = vec![
         project_id.clone().into(),
         workspace_id.clone().into(),
         task_id.map(str::to_owned).into(),
@@ -339,7 +339,7 @@ pub(crate) fn task_scope(
         Some(ids) if ids.is_empty() => "AND FALSE".into(),
         Some(ids) => {
             let slots = crate::database::placeholders(ids.len(), args.len() + 1);
-            args.extend(ids.into_iter().map(duckdb::types::Value::Text));
+            args.extend(ids.into_iter().map(rusqlite::types::Value::Text));
             format!("AND i.id IN ({slots})")
         }
         None => String::new(),
@@ -347,7 +347,7 @@ pub(crate) fn task_scope(
     let items = records(db, &format!(
         "WITH RECURSIVE chain(id, parent_id, archived) AS (
            SELECT id, parent_id, archived FROM spaces WHERE id = ?2
-           UNION SELECT s.id, s.parent_id, s.archived FROM spaces s JOIN chain c ON s.id = c.parent_id
+           UNION ALL SELECT s.id, s.parent_id, s.archived FROM spaces s JOIN chain c ON s.id = c.parent_id
          ), active_workspaces(id) AS (
            SELECT id FROM chain WHERE NOT EXISTS (SELECT 1 FROM chain WHERE archived <> 0)
          ), allowed_spaces(id) AS (
@@ -370,7 +370,7 @@ pub(crate) fn task_scope(
              OR EXISTS (SELECT 1 FROM task_library_references a WHERE a.task_id = ?3 AND a.item_id = i.id)
              OR EXISTS (SELECT 1 FROM project_context_pins p WHERE p.project_id = ?1 AND p.item_id = i.id))
            {item_filter} ORDER BY lower(i.title), i.rowid"
-    ), duckdb::params_from_iter(args))?;
+    ), rusqlite::params_from_iter(args))?;
     let visible_items: BTreeSet<_> = items.iter().filter_map(|item| item["id"].as_str()).collect();
     let visible_spaces: BTreeSet<_> = items.iter().filter_map(|item| item["space_id"].as_str()).collect();
     let spaces = if visible_spaces.is_empty() {
@@ -380,12 +380,12 @@ pub(crate) fn task_scope(
         records(db, &format!(
             "SELECT id, name, kind, project_id, workspace_id, created_at, updated_at FROM library_spaces
              WHERE id IN ({slots}) ORDER BY created_at, rowid"
-        ), duckdb::params_from_iter(visible_spaces))?
+        ), rusqlite::params_from_iter(visible_spaces))?
     };
     let reference_ids = |sql: &str, owner_id: Option<&str>| -> Result<Vec<String>> {
         let Some(owner_id) = owner_id else { return Ok(Vec::new()) };
         let mut stmt = db.prepare(sql)?;
-        let ids = stmt.query_map([owner_id], |row| row.get::<_, String>(0))?.collect::<duckdb::Result<Vec<_>>>()?;
+        let ids = stmt.query_map([owner_id], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(ids.into_iter().filter(|id| visible_items.contains(id.as_str())).collect())
     };
     let attached_item_ids = reference_ids(
@@ -407,7 +407,7 @@ mod tests {
     #[test]
     fn task_scope_preserves_attachments_pins_and_folder_boundaries() -> Result<()> {
         let mut db = Connection::open_in_memory()?;
-        db.execute_batch(crate::database::CANONICAL_DUCKDB_SCHEMA_SQL)?;
+        db.execute_batch(crate::database::APP_SCHEMA_SQL)?;
         db.execute_batch(
             "INSERT INTO projects (id,name,created_at,updated_at) VALUES ('ours','Ours',1,1),('other','Other',1,1);
              INSERT INTO spaces (id,name,parent_id,created_at,updated_at) VALUES ('parent','Parent',NULL,1,1),('child','Child','parent',1,1);
@@ -429,7 +429,7 @@ mod tests {
                ('task','attachment',1,'user'),('task','secret',2,'user');
              INSERT INTO project_context_pins (id,project_id,item_id,created_at) VALUES ('pin-link','ours','pin',2);",
         )?;
-        let snapshot = db.transaction()?;
+        let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let catalog = task_scope(&snapshot, Some("task"), Some("other".into()), None, None)?;
         assert_eq!(catalog["projectId"], "ours");
         assert_eq!(catalog["workspaceId"], "child");
@@ -519,7 +519,7 @@ fn read_text_body(
 fn read_version_body(db: &Connection, item_id: &str, version: i64) -> Result<Value> {
     let row = db
         .prepare(
-            "SELECT v.id, v.content_hash, CASE WHEN octet_length(v.snapshot)<=?3 THEN v.snapshot END
+            "SELECT v.id, v.content_hash, CASE WHEN length(CAST(v.snapshot AS BLOB))<=?3 THEN v.snapshot END
          FROM library_items i LEFT JOIN library_versions v ON v.item_id=i.id AND v.version=?2
          WHERE i.id=?1 AND i.trashed_at IS NULL",
         )?
@@ -561,8 +561,8 @@ fn catalog(
             CatalogOwner::Workspace { workspace_id } => ("SELECT l.id FROM library_spaces l JOIN spaces s ON s.id=l.workspace_id WHERE s.id=?", Some(workspace_id.trim())),
         };
         let mut stmt = db.prepare(sql)?;
-        let mut owned = stmt.query_map(duckdb::params_from_iter(id), |row| row.get::<_, String>(0))?
-            .collect::<duckdb::Result<Vec<_>>>()?;
+        let mut owned = stmt.query_map(rusqlite::params_from_iter(id), |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
         if let Some(requested) = &space_ids {
             owned.retain(|id| requested.contains(id));
         }
@@ -583,14 +583,14 @@ fn catalog(
     }
     let items = {
         let mut conds = vec!["trashed_at IS NULL".to_owned()];
-        let mut p: Vec<duckdb::types::Value> = Vec::new();
+        let mut p: Vec<rusqlite::types::Value> = Vec::new();
         if let Some(ids) = &space_ids {
             conds.push(format!("space_id IN ({})", crate::database::anon_placeholders(ids.len())));
-            p.extend(ids.iter().cloned().map(duckdb::types::Value::Text));
+            p.extend(ids.iter().cloned().map(rusqlite::types::Value::Text));
         }
         if let Some(id) = &item_id {
             conds.push("id = ?".to_owned());
-            p.push(duckdb::types::Value::Text(id.clone()));
+            p.push(rusqlite::types::Value::Text(id.clone()));
         }
         records(
             db,
@@ -598,22 +598,22 @@ fn catalog(
                 "SELECT {ITEMS} FROM library_items WHERE {} ORDER BY lower(title), rowid",
                 conds.join(" AND ")
             ),
-            duckdb::params_from_iter(p),
+            rusqlite::params_from_iter(p),
         )?
     };
     let spaces = {
         let mut conds = Vec::new();
-        let mut p: Vec<duckdb::types::Value> = Vec::new();
+        let mut p: Vec<rusqlite::types::Value> = Vec::new();
         if let Some(ids) = &space_ids {
             conds.push(format!("l.id IN ({})", crate::database::anon_placeholders(ids.len())));
-            p.extend(ids.iter().cloned().map(duckdb::types::Value::Text));
+            p.extend(ids.iter().cloned().map(rusqlite::types::Value::Text));
         }
         if let Some(id) = &item_id {
             conds.push(
                 "l.id = (SELECT space_id FROM library_items WHERE id = ? AND trashed_at IS NULL)"
                     .to_owned(),
             );
-            p.push(duckdb::types::Value::Text(id.clone()));
+            p.push(rusqlite::types::Value::Text(id.clone()));
         }
         let where_clause = if conds.is_empty() {
             String::new()
@@ -629,7 +629,7 @@ fn catalog(
                  {where_clause}
                  ORDER BY CASE l.kind WHEN 'personal' THEN 0 ELSE 1 END, l.created_at, l.rowid"
             ),
-            duckdb::params_from_iter(p),
+            rusqlite::params_from_iter(p),
         )?
     };
     let collections = if item_id.is_some() {
@@ -642,7 +642,7 @@ fn catalog(
                 "SELECT id, space_id, parent_id, name, owner, created_at, updated_at
                  FROM library_collections WHERE space_id IN ({slots}) ORDER BY lower(name), rowid"
             ),
-            duckdb::params_from_iter(ids.iter()),
+            rusqlite::params_from_iter(ids.iter()),
         )?
     } else {
         records(
@@ -663,8 +663,8 @@ fn catalog(
              WHERE space_id IN ({slots})"
         ))?;
         statement
-            .query_map(duckdb::params_from_iter(ids.iter()), |row| row.get::<_, String>(0))?
-            .collect::<duckdb::Result<Vec<_>>>()?
+            .query_map(rusqlite::params_from_iter(ids.iter()), |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
     } else {
         let mut statement = db.prepare(
             "SELECT id FROM library_items
@@ -673,7 +673,7 @@ fn catalog(
         )?;
         statement
             .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<duckdb::Result<Vec<_>>>()?
+            .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let used_bytes: i64 = if space_ids.is_none() && item_id.is_none() {
         db.query_row(

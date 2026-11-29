@@ -1,5 +1,5 @@
 use crate::{Result, sqlite_rows::records};
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -221,7 +221,7 @@ fn finish(
         };
         db.execute(
             "UPDATE tasks SET title = CASE WHEN ?1 = '' THEN title ELSE ?1 END, status = ?2,
-            updated_at = GREATEST(updated_at, ?3) WHERE id = ?4",
+            updated_at = max(updated_at, ?3) WHERE id = ?4",
             params![title, task_status, finished_at, task_id],
         )?;
     }
@@ -229,7 +229,7 @@ fn finish(
 }
 
 pub fn write(db: &mut Connection, mutation: Mutation) -> Result<bool> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let committed = match mutation {
         Mutation::Start {
             run,

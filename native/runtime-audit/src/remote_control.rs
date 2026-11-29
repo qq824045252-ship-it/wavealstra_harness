@@ -6,7 +6,7 @@ use crate::business_protocol::{
     ensure_tables as ensure_protocol_tables,
 };
 use crate::work_scheduler::{now_ms, sha256_hex};
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -341,7 +341,7 @@ pub fn execute_write(
     ensure_protocol_tables(db, &core_gen)?;
     ensure_remote_control_tables(db)?;
 
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let mut events = Vec::new();
 
     let data = match command {
@@ -620,11 +620,11 @@ pub fn execute_write(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::CANONICAL_DUCKDB_SCHEMA_SQL;
+    use crate::database::APP_SCHEMA_SQL;
 
     fn setup_db() -> Connection {
         let conn = Connection::open_in_memory().expect("open memory db");
-        conn.execute_batch(CANONICAL_DUCKDB_SCHEMA_SQL).expect("schema");
+        conn.execute_batch(APP_SCHEMA_SQL).expect("schema");
         let core_gen = current_core_generation();
         ensure_protocol_tables(&conn, &core_gen).expect("protocol tables");
         ensure_remote_control_tables(&conn).expect("remote tables");

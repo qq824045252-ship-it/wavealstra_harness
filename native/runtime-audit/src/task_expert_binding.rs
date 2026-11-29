@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize)]
@@ -53,7 +53,7 @@ pub fn read(db: &Connection, task_id: &str) -> Result<Option<State>> {
             let binding = row
                 .get::<_, Option<String>>(2)?
                 .map(|task_id| {
-                    Ok::<_, duckdb::Error>(BindingRow {
+                    Ok::<_, rusqlite::Error>(BindingRow {
                         task_id,
                         desired_json: row.get(3)?,
                         active_json: row.get(4)?,
@@ -79,7 +79,7 @@ pub fn write(db: &mut Connection, mutation: Mutation) -> WriteReply {
 }
 
 fn write_transaction(db: &mut Connection, mutation: Mutation) -> Result<WriteReply> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let Some(before) = read(&tx, &mutation.task_id)? else {
         return Ok(WriteReply::Missing);
     };
@@ -102,7 +102,7 @@ fn write_transaction(db: &mut Connection, mutation: Mutation) -> Result<WriteRep
         ],
     )?;
     tx.execute(
-        "UPDATE tasks SET expert_id=?1, updated_at=GREATEST(updated_at, ?2) WHERE id=?3",
+        "UPDATE tasks SET expert_id=?1, updated_at=max(updated_at, ?2) WHERE id=?3",
         params![&mutation.expert_id, mutation.at, &mutation.task_id],
     )?;
     let state = read(&tx, &mutation.task_id)?.ok_or("task removed while saving expert binding")?;

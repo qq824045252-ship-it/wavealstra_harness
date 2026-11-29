@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -138,7 +138,7 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
             )?;
             let rows = stmt.query_map(params![task_id, conversation_id], |r| Ok(json!({
                 "id":r.get::<_, String>(0)?,"text":r.get::<_, String>(1)?,"prerequisiteId":r.get::<_, String>(2)?,"status":r.get::<_, String>(3)?
-            })))?.collect::<duckdb::Result<Vec<_>>>()?;
+            })))?.collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(json!(rows))
         }
         Query::Candidates {
@@ -160,7 +160,7 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
                     params![conversation_id, task_id, space_id, source_id],
                     |r| r.get::<_, String>(0),
                 )?
-                .collect::<duckdb::Result<Vec<_>>>()?;
+                .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(json!(rows))
         }
     }
@@ -174,7 +174,7 @@ fn prerequisite_current(
     Ok(db.query_row(
         "WITH RECURSIVE parents(id,parent_id,archived) AS (
             SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN tasks t ON t.space_id=s.id WHERE t.id=?1
-            UNION SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN parents p ON s.id=p.parent_id
+            UNION ALL SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN parents p ON s.id=p.parent_id
          ) SELECT EXISTS(SELECT 1 FROM dots_delegations d JOIN tasks t ON t.id=d.task_id LEFT JOIN spaces s ON s.id=t.space_id
              WHERE d.task_id=?1 AND d.operation_id=?2 AND t.archived=0 AND t.external_agent_pin_json IS NULL
                AND NOT EXISTS(SELECT 1 FROM parents WHERE archived<>0)
@@ -209,8 +209,8 @@ fn submission_exists(
     Ok(db.query_row(
         "SELECT EXISTS(SELECT 1 FROM durable_submissions r JOIN durable_stores s USING(store_id)
          WHERE s.store_id=?1 AND NOT s.retired AND r.request_id=?2 AND (?3 IS NULL OR r.id=?3)
-           AND r.status IN ('queued','placed','done','unanswered') AND json_extract_string(r.record_json,'$.type')='input'
-           AND coalesce(json_extract_string(r.record_json,'$.reason'),'') NOT IN ('aborted','reset'))",
+           AND r.status IN ('queued','placed','done','unanswered') AND (r.record_json ->> '$.type')='input'
+           AND coalesce((r.record_json ->> '$.reason'),'') NOT IN ('aborted','reset'))",
         params![store, request, submission_id], |r| r.get(0),
     )?)
 }
@@ -269,7 +269,7 @@ pub fn reserve_in_transaction(
 }
 
 pub fn write(db: &mut Connection, command: Command) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let reply = match command {
         Command::Save {
             requirement,

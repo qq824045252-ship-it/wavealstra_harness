@@ -1,5 +1,5 @@
 use crate::{Result, sqlite_rows::records};
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -33,14 +33,14 @@ pub fn read(db: &mut Connection, query: Query) -> Result<Value> {
         Query::Snapshot { task_id, user_id } => snapshot(db, &task_id, &user_id),
         Query::GoalEvidence { task_id, user_id, goal_id } => goal_evidence(db, &task_id, &user_id, &goal_id),
         Query::GoalActivityGenerations { task_id, user_id, goal_id, intent_revision } => {
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let Some(goal) = scoped_goal(&tx, &task_id, &user_id, &goal_id)? else {
                 return Ok(Value::Null);
             };
             Ok(json!(records(&tx,
                 "SELECT conversation_id AS \"conversationId\",generation_id AS \"generationTaskId\"
                  FROM conversation_goal_generations WHERE work_id=?1 AND task_id=?2
-                 AND try_cast(json_extract(metadata,'$.intentRevision') AS BIGINT)=?3 ORDER BY rowid",
+                 AND CAST(json_extract(metadata,'$.intentRevision') AS BIGINT)=?3 ORDER BY rowid",
                 params![goal.id, task_id, intent_revision])?))
         }
         Query::GoalActivityGeneration { task_id, user_id, conversation_id, generation_task_id } => {
@@ -68,7 +68,7 @@ pub fn read(db: &mut Connection, query: Query) -> Result<Value> {
                  JOIN works w ON w.work_id=g.work_id AND w.user_id=?4
                  JOIN work_conversations c ON c.work_id=g.work_id AND c.conversation_id=g.task_id
                  WHERE g.task_id=?1 AND g.conversation_id=?2
-                   AND EXISTS(SELECT 1 FROM json_each(g.metadata,'$.assistantMessageIds') j WHERE json_extract_string(j.value,'$')=?3)
+                   AND EXISTS(SELECT 1 FROM json_each(g.metadata,'$.assistantMessageIds') j WHERE j.value=?3)
                  ORDER BY g.generation_id DESC LIMIT 1",
                 params![task_id, conversation_id, message_id, user_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
@@ -80,7 +80,7 @@ pub fn read(db: &mut Connection, query: Query) -> Result<Value> {
         }
         Query::AuthoredGoalSkillAtPath { path_key } => {
             let found: bool = db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM conversation_goal_learned_skills WHERE json_extract_string(evidence_json,'$.pathKey')=?)",
+                "SELECT EXISTS(SELECT 1 FROM conversation_goal_learned_skills WHERE (evidence_json ->> '$.pathKey')=?)",
                 [path_key], |row| row.get(0),
             )?;
             Ok(found.into())
@@ -145,7 +145,7 @@ const OWNED_GENERATIONS: &str = ", owned_generations AS (
 )";
 
 fn goal_evidence(db: &mut Connection, task_id: &str, user_id: &str, goal_id: &str) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let Some(goal) = scoped_goal(&tx, task_id, user_id, goal_id)? else {
         return Ok(Value::Null);
     };
@@ -169,27 +169,27 @@ fn goal_evidence(db: &mut Connection, task_id: &str, user_id: &str, goal_id: &st
     )?;
     let diagnostic_requests = activity(
         "SELECT d.record_json FROM task_request_diagnostics d WHERE json_valid(d.record_json)
-           AND json_extract_string(d.record_json,'$.taskId')=d.task_id AND (
-             (json_extract_string(d.record_json,'$.sourceKind')='auxiliary' AND EXISTS (
+           AND (d.record_json ->> '$.taskId')=d.task_id AND (
+             ((d.record_json ->> '$.sourceKind')='auxiliary' AND EXISTS (
                  SELECT 1 FROM owned_auxiliary a WHERE a.task_id=d.task_id
-                   AND a.execution_scope=json_extract_string(d.record_json,'$.executionScope')
+                   AND a.execution_scope=(d.record_json ->> '$.executionScope')
              )) OR (
-                 json_extract_string(d.record_json,'$.sourceKind') IN ('main','subagent')
-                 AND json_extract_string(d.record_json,'$.executionScope')=d.task_id AND EXISTS (
+                 (d.record_json ->> '$.sourceKind') IN ('main','subagent')
+                 AND (d.record_json ->> '$.executionScope')=d.task_id AND EXISTS (
                      SELECT 1 FROM owned_generations g WHERE g.task_id=d.task_id
-                       AND g.conversation_id=json_extract_string(d.record_json,'$.conversationId')
-                       AND g.generation_id=try_cast(json_extract(d.record_json,'$.generationTaskId') AS BIGINT)
+                       AND g.conversation_id=(d.record_json ->> '$.conversationId')
+                       AND g.generation_id=CAST(json_extract(d.record_json,'$.generationTaskId') AS BIGINT)
                  )
              )
            ) ORDER BY d.started_at,d.request_id",
     )?.iter().map(|row| json_field(row, "record_json")).collect::<Result<Vec<_>>>()?;
     let unattributed_auxiliary = activity(
         "SELECT count(*) AS count FROM task_request_diagnostics d WHERE json_valid(d.record_json)
-           AND json_extract_string(d.record_json,'$.taskId')=d.task_id
-           AND json_extract_string(d.record_json,'$.sourceKind')='auxiliary'
+           AND (d.record_json ->> '$.taskId')=d.task_id
+           AND (d.record_json ->> '$.sourceKind')='auxiliary'
            AND EXISTS (SELECT 1 FROM owned_generations g WHERE g.task_id=d.task_id)
            AND NOT EXISTS (SELECT 1 FROM conversation_goal_auxiliary_scopes a WHERE a.task_id=d.task_id
-               AND a.execution_scope=json_extract_string(d.record_json,'$.executionScope'))",
+               AND a.execution_scope=(d.record_json ->> '$.executionScope'))",
     )?;
     let saved_artifact_verifications = records(&tx,
         "SELECT artifact_id AS \"artifactId\",verified_at AS \"verifiedAt\"
@@ -202,7 +202,7 @@ fn goal_evidence(db: &mut Connection, task_id: &str, user_id: &str, goal_id: &st
                       AND later.candidate_id=s.candidate_id AND later.invoked_at>s.invoked_at) AS \"laterInvokedAt\"
          FROM memory_skill_effectiveness s WHERE s.invoked_at IS NOT NULL AND EXISTS (
              SELECT 1 FROM owned_generations g, json_each(g.metadata,'$.assistantMessageIds') message
-             WHERE g.task_id=s.task_id AND json_extract_string(message.value,'$')=s.assistant_message_id
+             WHERE g.task_id=s.task_id AND message.value=s.assistant_message_id
          ) ORDER BY s.invoked_at,s.id",
     )?.into_iter().map(|row| decode_fields(row, &["sourceMemoryIds"])).collect::<Result<Vec<_>>>()?;
     Ok(json!({
@@ -267,8 +267,8 @@ fn work_evidence(db: &Connection, task_id: &str, user_id: &str, goal: &ScopedGoa
     }).collect();
     let artifacts = work(
         "SELECT d.binding_id AS \"bindingId\",d.path,
-               CASE WHEN regexp_full_match(json_extract_string(d.fingerprint_json,'$.digest'),'[a-f0-9]{64}')
-                    THEN json_extract_string(d.fingerprint_json,'$.digest') END AS sha256
+               CASE WHEN regexp_full_match((d.fingerprint_json ->> '$.digest'),'[a-f0-9]{64}')
+                    THEN (d.fingerprint_json ->> '$.digest') END AS sha256
          FROM work_artifact_dependencies d JOIN current_executions e ON e.binding_id=d.binding_id AND e.work_id=d.work_id
          WHERE d.invalidated_at IS NULL ORDER BY e.admitted_at,d.rowid",
     )?.into_iter().map(|row| decode_fields(row, &[])).collect::<Result<Vec<_>>>()?;
@@ -299,7 +299,7 @@ fn decode_fields(mut row: Value, fields: &[&str]) -> Result<Value> {
 }
 
 fn snapshot(db: &mut Connection, task_id: &str, user_id: &str) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let task_exists: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?)",
         [task_id],
@@ -322,7 +322,7 @@ pub(crate) fn goal_rows(
     user_id: &str,
     work_id: Option<&str>,
 ) -> Result<Vec<Value>> {
-    records(db,
+    let mut rows = records(db,
         "WITH linked AS (
             SELECT work_id FROM work_conversations WHERE conversation_id=?1
          ), bound AS (
@@ -351,5 +351,12 @@ pub(crate) fn goal_rows(
          LEFT JOIN conversation_goal_last_check lc ON lc.work_id=c.work_id AND lc.task_id=c.task_id AND lc.intent_revision=c.intent_revision
          LEFT JOIN conversation_goal_last_wake lw ON lw.work_id=c.work_id AND lw.task_id=c.task_id AND lw.intent_revision=c.intent_revision
          WHERE (?3 IS NULL OR w.work_id=?3)
-         ORDER BY w.created_at DESC,w.work_id", params![task_id,user_id,work_id])
+         ORDER BY w.created_at DESC,w.work_id", params![task_id,user_id,work_id])?;
+    // SQLite reports no declared type for boolean expressions, so these arrive as 0/1.
+    for row in &mut rows {
+        for name in ["linked", "live"] {
+            crate::database::coerce_int_to_bool(row, name);
+        }
+    }
+    Ok(rows)
 }

@@ -8,7 +8,7 @@ use crate::{
     remote_image, workspace_preview,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use duckdb::Connection;
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,

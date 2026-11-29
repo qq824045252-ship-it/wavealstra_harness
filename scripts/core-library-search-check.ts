@@ -13,7 +13,7 @@ const root = await mkdtemp(join(tmpdir(), "mybuddy-core-search-"));
 process.env.HOME = root;
 process.env.USERPROFILE = root;
 const exe = resolve(process.argv[2] ?? "out/native/linux-x64/mybuddy-runtime-audit");
-const path = join(root,"app.duckdb");
+const path = join(root,"app.db");
 await initializeCoreDatabase(exe,root,path,CURRENT_DATABASE_SCHEMA_VERSION);
 const db = await AppDatabase.open(path,{runtimeAuditSupervised:true,runtimeAuditExecutable:exe});
 const embed = WorkspaceSemanticProvider.prototype.embed;

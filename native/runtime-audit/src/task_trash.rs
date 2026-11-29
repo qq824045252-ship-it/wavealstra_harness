@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -40,7 +40,7 @@ pub fn list(db: &Connection) -> Result<Vec<TrashedTask>> {
             directory_missing: true,
         })
     })?;
-    Ok(rows.collect::<duckdb::Result<_>>()?)
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 pub fn check_directories(root: &Path, mut rows: Vec<TrashedTask>) -> Vec<TrashedTask> {
@@ -76,7 +76,7 @@ pub fn due(db: &Connection, now: i64) -> Result<Vec<DueTask>> {
             project_id: row.get(1)?,
         })
     })?;
-    Ok(rows.collect::<duckdb::Result<_>>()?)
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 #[derive(Serialize)]
@@ -152,7 +152,7 @@ fn apply_purge(db: &mut Connection, request: Purge) -> Result<()> {
     if id == crate::DOTS_TASK_ID {
         return Err("Dots 对话不能作为普通任务删除".into());
     }
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let same_entry: bool = tx
         .query_row(
             "SELECT state='trashed' AND updated_at IS NOT DISTINCT FROM ?2 AND trashed_at IS NOT DISTINCT FROM ?3 AND trash_path IS NOT DISTINCT FROM ?4
@@ -202,7 +202,7 @@ pub(crate) fn delete_task_rows_in_tx(tx: &Connection, id: &str) -> Result<()> {
     tx.execute(
         "UPDATE memory_evidence
          SET excerpt=coalesce(nullif(excerpt,''), (
-            SELECT substr('用户：' || t.user_text || chr(10) || '助手：' || t.assistant_text,1,1200)
+            SELECT substr('用户：' || t.user_text || char(10) || '助手：' || t.assistant_text,1,1200)
             FROM memory_turns t WHERE t.id=memory_evidence.ref_id
          ))
          WHERE evidence_kind='conversation' AND ref_id IN (SELECT id FROM memory_turns WHERE task_id=?1)",
@@ -250,7 +250,7 @@ fn in_archive_scope(db: &Connection, id: &str, scope: ArchiveScope) -> Result<bo
     let sql = format!(
         "WITH RECURSIVE ancestors(id,parent_id,archived) AS (
             SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN tasks t ON t.space_id=s.id WHERE t.id=?
-            UNION
+            UNION ALL
             SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN ancestors a ON s.id=a.parent_id
          ), selected_ancestors(id,parent_id,archived) AS (
             SELECT a.id,a.parent_id,a.archived FROM ancestors a WHERE {selected_filter}
@@ -262,12 +262,12 @@ fn in_archive_scope(db: &Connection, id: &str, scope: ArchiveScope) -> Result<bo
              OR EXISTS (SELECT 1 FROM selected_ancestors WHERE archived!=0)
          ))"
     );
-    let mut params_vec: Vec<duckdb::types::Value> = vec![duckdb::types::Value::Text(id.to_owned())];
+    let mut params_vec: Vec<rusqlite::types::Value> = vec![rusqlite::types::Value::Text(id.to_owned())];
     for r in scope.selected_roots {
-        params_vec.push(duckdb::types::Value::Text(r));
+        params_vec.push(rusqlite::types::Value::Text(r));
     }
-    params_vec.push(duckdb::types::Value::Text(id.to_owned()));
-    params_vec.push(duckdb::types::Value::Boolean(explicitly_archived));
-    params_vec.push(duckdb::types::Value::Boolean(directly_selected));
-    Ok(db.query_row(&sql, duckdb::params_from_iter(params_vec), |row| row.get(0))?)
+    params_vec.push(rusqlite::types::Value::Text(id.to_owned()));
+    params_vec.push(rusqlite::types::Value::Integer(if explicitly_archived { 1 } else { 0 }));
+    params_vec.push(rusqlite::types::Value::Integer(if directly_selected { 1 } else { 0 }));
+    Ok(db.query_row(&sql, rusqlite::params_from_iter(params_vec), |row| row.get(0))?)
 }

@@ -3,7 +3,7 @@ use crate::{
     business_protocol::ClientContext,
     outbox_publisher::{OutboxEventDraft, OutboxGroupDraft, append_outbox_group_in_tx},
 };
-use duckdb::{Connection, OptionalExt, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -180,7 +180,7 @@ fn ledger(db: &Connection, scope: &Query) -> Result<Option<Ledger>> {
                 (w.lifecycle='active' AND w.mode<>'watch'
                  AND NOT EXISTS(SELECT 1 FROM work_blockers b WHERE b.work_id=w.work_id AND b.status='open')
                  AND (json_array_length(w.criteria_json)=0 OR EXISTS(SELECT 1 FROM json_each(w.criteria_json) j
-                      WHERE coalesce(json_extract_string(j.value,'$.status'),'pending') NOT IN ('satisfied','waived')))
+                      WHERE coalesce((j.value ->> '$.status'),'pending') NOT IN ('satisfied','waived')))
                  AND NOT EXISTS(SELECT 1 FROM work_conversations other JOIN works candidate USING(work_id)
                       WHERE other.conversation_id=t.id AND other.work_id<>w.work_id AND candidate.lifecycle<>'closed')),
                 d.directory,w.lifecycle
@@ -194,7 +194,7 @@ fn ledger(db: &Connection, scope: &Query) -> Result<Option<Ledger>> {
            AND NOT EXISTS(SELECT 1 FROM task_execution_workspace_state x WHERE x.task_id=t.id AND x.state='trashed')
            AND NOT EXISTS(WITH RECURSIVE parents(id,parent_id,archived) AS (
              SELECT id,parent_id,archived FROM spaces WHERE id=t.space_id
-             UNION SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN parents p ON s.id=p.parent_id
+             UNION ALL SELECT s.id,s.parent_id,s.archived FROM spaces s JOIN parents p ON s.id=p.parent_id
            ) SELECT 1 FROM parents WHERE archived<>0)",
         params![scope.user_id, scope.task_id, scope.work_id],
         |row| Ok(Ledger {
@@ -207,7 +207,7 @@ fn ledger(db: &Connection, scope: &Query) -> Result<Option<Ledger>> {
 }
 
 pub fn read(db: &mut Connection, scope: Query) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let Some(row) = ledger(&tx, &scope)? else {
         return Ok(Value::Null);
     };
@@ -239,7 +239,7 @@ pub fn read_request(db: &mut Connection, query: ReadRequest) -> Result<Value> {
 }
 
 fn active_claim(db: &mut Connection, query: &ActiveQuery) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let scope = &query.scope;
     let Some(ledger) = ledger(&tx, scope)? else {
         return Ok(reject("scope_changed"));
@@ -282,7 +282,7 @@ fn active_claim(db: &mut Connection, query: &ActiveQuery) -> Result<Value> {
     for id in inputs {
         let source: Option<(String, String, Option<String>)> = tx.query_row("SELECT s.status,s.record_json,e.record_json FROM durable_submissions s
             LEFT JOIN durable_entries e ON e.store_id=s.store_id AND e.conversation_id=s.conversation_id
-              AND e.id=try_cast(json_extract(s.record_json,'$.entry') AS BIGINT)
+              AND e.id=CAST(json_extract(s.record_json,'$.entry') AS BIGINT)
             WHERE s.store_id=?1 AND s.conversation_id=?2 AND s.id=?3", params![query.store_id, query.conversation_id,id],
             |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional()?;
         let Some((status, submission, entry)) = source else {
@@ -375,7 +375,7 @@ fn current_store(
 }
 
 pub fn write(db: &mut Connection, command: Command, client: &ClientContext) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let now = i64::try_from(crate::request_control::now_ms())?;
     let result = match command {
         Command::RecordResponse(args) => record_response(&tx, args, client, now),
@@ -527,8 +527,8 @@ fn generation_owner(
     conversation: i64,
     generation: i64,
 ) -> Result<Option<(String, i64, i64)>> {
-    db.query_row("SELECT work_id,try_cast(json_extract(metadata,'$.intentRevision') AS BIGINT),
-                  try_cast(json_extract(metadata,'$.ownerEpoch') AS BIGINT) FROM conversation_goal_generations
+    db.query_row("SELECT work_id,CAST(json_extract(metadata,'$.intentRevision') AS BIGINT),
+                  CAST(json_extract(metadata,'$.ownerEpoch') AS BIGINT) FROM conversation_goal_generations
                   WHERE task_id=?1 AND conversation_id=?2 AND generation_id=?3", params![task, conversation.to_string(), generation],
         |row| Ok((row.get(0)?, row.get::<_, Option<i64>>(1)?.unwrap_or(0), row.get::<_, Option<i64>>(2)?.unwrap_or(0))))
         .optional().map_err(Into::into)
@@ -612,10 +612,10 @@ fn record_response(
     // A manual reset starts after its observed source entry across the same Pi store. It does
     // not let a delayed first observation of older output spend the reset budget.
     let before_window: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM operation_receipts WHERE caller_scope=?1
-        AND json_extract_string(result_json,'$.status')='claimed' AND json_extract_string(result_json,'$.trigger')='continued'
-        AND json_extract_string(result_json,'$.storeId')=?2 AND try_cast(json_extract(result_json,'$.storeCreatedAt') AS BIGINT)=?3
-        AND try_cast(json_extract(result_json,'$.intentRevision') AS BIGINT)=?4
-        AND try_cast(json_extract(result_json,'$.sourceEntryId') AS BIGINT)>=?5)",
+        AND (result_json ->> '$.status')='claimed' AND (result_json ->> '$.trigger')='continued'
+        AND (result_json ->> '$.storeId')=?2 AND CAST(json_extract(result_json,'$.storeCreatedAt') AS BIGINT)=?3
+        AND CAST(json_extract(result_json,'$.intentRevision') AS BIGINT)=?4
+        AND CAST(json_extract(result_json,'$.sourceEntryId') AS BIGINT)>=?5)",
         params![caller_scope(&scope), store, created_at, revision, args.entry_id], |result| result.get(0))?;
     if before_window {
         return Ok(json!({ "status":"ignored", "reason":"older_budget_window" }));
@@ -637,10 +637,10 @@ fn record_response(
         .filter(|budget| *budget > 0);
     let exhaust = row.state == "idle" && budget.is_some_and(|limit| used >= limit);
     tx.execute("UPDATE conversation_goal_continuations SET tokens_used=?1,
-                usage_cursor=least(usage_cursor,?3-?2)+?2,last_token_at=?4,
+                usage_cursor=min(usage_cursor,?3-?2)+?2,last_token_at=?4,
                 state=CASE WHEN ?5 THEN 'exhausted' ELSE state END,
                 defer_reason=CASE WHEN ?5 THEN 'budget' ELSE defer_reason END,
-                deferred_at=CASE WHEN ?5 THEN ?4 ELSE deferred_at END, updated_at=greatest(updated_at+1,?4) WHERE work_id=?6",
+                deferred_at=CASE WHEN ?5 THEN ?4 ELSE deferred_at END, updated_at=max(updated_at+1,?4) WHERE work_id=?6",
         params![used, tokens, MAX_JSON_INTEGER, now, exhaust, scope.work_id])?;
     let reply = json!({ "status":"accounted", "replayed":false, "tokensAdded":tokens, "workId":scope.work_id,
         "intentRevision":revision,"tokensUsed":used,"state":if exhaust { "exhausted" } else { &row.state } });
@@ -982,7 +982,7 @@ fn claim(tx: &Transaction<'_>, args: &Claim, now: i64) -> Result<Value> {
     let used = if manual { 0 } else { row.tokens_used };
     tx.execute("UPDATE conversation_goal_continuations SET state='igniting',attempts=?1,attempt_serial=?2,tokens_used=?3,
         progress_fingerprint=?4,progress_stalls=CASE WHEN ?5 THEN 0 ELSE progress_stalls END,run_cursor=?6,
-        last_continuation_at=?7,deferred_at=NULL,defer_reason=NULL,updated_at=greatest(updated_at+1,?7) WHERE work_id=?8",
+        last_continuation_at=?7,deferred_at=NULL,defer_reason=NULL,updated_at=max(updated_at+1,?7) WHERE work_id=?8",
         params![attempt, serial, used, args.progress_fingerprint, manual, args.source_entry_id, now, scope.work_id])?;
     save_check(
         tx,
@@ -1022,7 +1022,7 @@ fn stop(
     let scope = &args.query;
     tx.execute(
         "UPDATE conversation_goal_continuations SET state=?1,defer_reason=?2,deferred_at=?3,
-                updated_at=greatest(updated_at+1,?3) WHERE work_id=?4",
+                updated_at=max(updated_at+1,?3) WHERE work_id=?4",
         params![state, reason, now, scope.work_id],
     )?;
     save_check(
@@ -1145,7 +1145,7 @@ fn report(tx: &Transaction<'_>, args: &ReportAttempt, now: i64) -> Result<Value>
     let defer_reason = (state != "idle").then_some(reason);
     let deferred_at = defer_reason.map(|_| now);
     tx.execute("UPDATE conversation_goal_continuations SET state=?1,defer_reason=?2,deferred_at=?3,attempts=?4,
-        progress_stalls=?5,progress_fingerprint=coalesce(?6,progress_fingerprint),updated_at=greatest(updated_at+1,?7) WHERE work_id=?8",
+        progress_stalls=?5,progress_fingerprint=coalesce(?6,progress_fingerprint),updated_at=max(updated_at+1,?7) WHERE work_id=?8",
         params![state, defer_reason, deferred_at, attempts, stalls, args.progress_fingerprint, now, scope.work_id])?;
     save_check(tx, scope, row.intent_revision, "settled", reason, now)?;
     if wake {
@@ -1200,7 +1200,7 @@ mod tests {
 
     fn fixture() -> (Connection, String) {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::database::CANONICAL_DUCKDB_SCHEMA_SQL)
+        db.execute_batch(crate::database::APP_SCHEMA_SQL)
             .unwrap();
         db.execute_batch("INSERT INTO tasks(id,title,updated_at) VALUES ('goal-task','Goal task',1), ('other-task','Other task',1);
             INSERT INTO works (work_id,user_id,owner_bot_id,title,authorization_json,active_intent_snapshot_id,input_snapshot_id,created_by,created_at,updated_at)

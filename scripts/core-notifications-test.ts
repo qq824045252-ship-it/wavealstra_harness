@@ -16,7 +16,7 @@ import { DEFAULT_NOTIFICATION_PREFERENCES, type NotificationDto } from "../src/s
 const executable = process.env.RUNTIME_AUDIT_BINARY ?? locateRuntimeAudit(process.cwd());
 assert(executable && existsSync(executable), "This test requires the supervised Core worker");
 const root = realpathSync(mkdtempSync(join(tmpdir(), "mybuddy-core-notifications-")));
-const database = join(root, "app.duckdb");
+const database = join(root, "app.db");
 const open = (coreRole?: "background-service") => new RuntimeAuditReader(executable, database, { coreDataDirectory: root, coreRole });
 let ui = open();
 const background = open("background-service");

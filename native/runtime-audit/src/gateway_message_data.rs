@@ -1,6 +1,6 @@
-use crate::database::{DbError, classify_duckdb_error};
+use crate::database::{DbError, classify_db_error};
 use crate::{MAX_REPLY_BYTES, Result};
-use duckdb::{Connection, params, params_from_iter, types::Value};
+use rusqlite::{Connection, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 
 /// Rows the log keeps; the host write prunes to the same bound.
@@ -55,15 +55,15 @@ pub enum WriteReply {
 pub fn append(db: &mut Connection, message: &Append) -> Result<WriteReply> {
     match apply(db, message) {
         Ok(()) => Ok(WriteReply::Saved),
-        Err(error) if matches!(classify_duckdb_error(&error.to_string()), DbError::Busy(_)) => {
+        Err(error) if matches!(classify_db_error(&error.to_string()), DbError::Busy(_)) => {
             Ok(WriteReply::NeedsHost)
         }
         Err(error) => Err(error.into()),
     }
 }
 
-fn apply(db: &mut Connection, message: &Append) -> duckdb::Result<()> {
-    let tx = db.transaction()?;
+fn apply(db: &mut Connection, message: &Append) -> rusqlite::Result<()> {
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let next_id: i64 = tx.query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM gateway_messages", [], |r| r.get(0))?;
     tx.execute(
         "INSERT INTO gateway_messages (id, channel_id, chat_id, direction, sender_id, sender_name, text, created_at)
@@ -107,7 +107,7 @@ pub fn read(db: &Connection, query: Query) -> Result<Option<Vec<Message>>> {
         params.push(Value::Text(chat));
     }
     sql.push_str(" ORDER BY created_at DESC,id DESC LIMIT ?");
-    params.push(Value::BigInt(query.limit.clamp(1, 1_000)));
+    params.push(Value::Integer(query.limit.clamp(1, 1_000)));
     let mut stmt = db.prepare(&sql)?;
     let messages = stmt.query_map(params_from_iter(params), |row| {
         Ok(Message {

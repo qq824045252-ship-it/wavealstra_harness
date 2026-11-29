@@ -6,7 +6,7 @@ use crate::business_protocol::{
     current_core_generation, dispatch_waiting_executions, ensure_tables as ensure_protocol_tables,
 };
 use crate::work_scheduler::{now_ms, sha256_hex};
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -430,7 +430,7 @@ pub fn execute_write(
     ensure_protocol_tables(db, &core_gen)?;
     ensure_gateway_scheduler_tables(db)?;
 
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let mut events = Vec::new();
     let mut dispatches = Vec::new();
 
@@ -506,7 +506,7 @@ pub fn execute_write(
                    enabled = 1,
                    paused = 0,
                    status = 'connected',
-                   generation = GREATEST(core_gateway_channels.generation + 1, excluded.generation),
+                   generation = max(core_gateway_channels.generation + 1, excluded.generation),
                    offline_attempts = 0,
                    next_reconnect_at_ms = NULL,
                    last_connected_at_ms = excluded.last_connected_at_ms,
@@ -657,7 +657,7 @@ pub fn execute_write(
                     "INSERT INTO gateway_inbox (
                         delivery_id, platform, channel_id, account_key, session_key, message_id,
                         chat_id, payload_json, payload_hash, status, retry_count, receipt_mode, created_at, updated_at
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE(json_extract_string(?7, '$.chatId'), ''), ?7, ?8, 'pending', 0, ?9, ?10, ?10)",
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE((?7 ->> '$.chatId'), ''), ?7, ?8, 'pending', 0, ?9, ?10, ?10)",
                     params![
                         delivery_id,
                         platform,
@@ -871,11 +871,11 @@ pub fn run_supervised_tick(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::CANONICAL_DUCKDB_SCHEMA_SQL;
+    use crate::database::APP_SCHEMA_SQL;
 
     fn setup_db() -> Connection {
         let conn = Connection::open_in_memory().expect("open memory db");
-        conn.execute_batch(CANONICAL_DUCKDB_SCHEMA_SQL).expect("schema");
+        conn.execute_batch(APP_SCHEMA_SQL).expect("schema");
         let core_gen = current_core_generation();
         ensure_protocol_tables(&conn, &core_gen).expect("protocol tables");
         ensure_gateway_scheduler_tables(&conn).expect("gateway tables");
@@ -1045,7 +1045,7 @@ mod tests {
         assert!(dispatches.iter().any(|v| v == "slack-default:reconcileUnknown:del-1"));
         assert!(!dispatches.iter().any(|v| v.as_str().unwrap().contains("del-unq")));
         let query: String = conn.query_row("SELECT payload_json FROM core_execution_runs
-            WHERE json_extract_string(payload_json,'$.extra.deliveryId')='del-1'", [], |r| r.get(0)).unwrap();
+            WHERE (payload_json ->> '$.extra.deliveryId')='del-1'", [], |r| r.get(0)).unwrap();
         let query: Value = serde_json::from_str(&query).unwrap();
         assert_eq!(query["extra"]["attempt"], 1);
         assert_eq!(query["extra"]["accountKey"], acct);

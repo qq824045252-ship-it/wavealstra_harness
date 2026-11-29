@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -120,7 +120,7 @@ fn turn(db: &Connection, input: &str, rule: Option<&Rule>) -> Result<Option<Turn
         WHERE input_id=?1 ORDER BY rowid")?.query_map([input], |row| Ok(ReadRow {
             call_id: row.get(0)?, source: row.get(1)?, description: row.get(2)?,
             characters: row.get::<_, i64>(3)?.max(0) as usize, excerpt: row.get(4)?,
-        }))?.collect::<duckdb::Result<Vec<_>>>()?;
+        }))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let used = reads.iter().map(|row| row.characters).sum();
     let exhausted = frozen.is_some_and(|(_, exhausted)| exhausted != 0) || reads.len() >= limits.calls || used >= limits.characters;
     Ok(Some(Turn { policy, limits, reads, used, exhausted }))
@@ -175,7 +175,7 @@ fn prefix(text: &str, mut remaining: usize) -> (&str, usize) {
 }
 
 pub fn write(db: &mut Connection, command: Command) -> Result<Value> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let reply = match command {
         Command::Freeze { input_id } => match turn(&tx, &input_id, None)? {
             Some(state) => { freeze(&tx, &input_id, &state.policy)?; state.projection() }

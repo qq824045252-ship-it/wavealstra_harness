@@ -1,5 +1,5 @@
 use crate::Result;
-use duckdb::{Connection, OptionalExt, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 
@@ -451,7 +451,7 @@ fn write_trace(db: &Connection, request: TraceRequest) -> Result<()> {
     Ok(())
 }
 
-fn task_exists(db: &Connection, task_id: &str) -> duckdb::Result<bool> {
+fn task_exists(db: &Connection, task_id: &str) -> rusqlite::Result<bool> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)",
         [task_id],
@@ -566,7 +566,7 @@ pub fn write_batch(db: &mut Connection, writer_id: &str, sequence: i64, writes: 
     if writes.is_empty() || writes.len() > 64 || writer_id.is_empty() || writer_id.len() > 128 || sequence < 1 {
         return Err("invalid diagnostic batch size".into());
     }
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let claimed = tx.execute(
         "INSERT INTO runtime_diagnostic_writers(writer_id,sequence) VALUES(?,?)
          ON CONFLICT(writer_id) DO UPDATE SET sequence=excluded.sequence WHERE runtime_diagnostic_writers.sequence<excluded.sequence",
@@ -687,8 +687,9 @@ pub fn read(
     now: f64,
 ) -> Result<DiagnosticPage> {
     let limit = limit.map(|value| value.clamp(1, 500) as i64);
-    let page_size = limit.map(|value| value + 1);
-    let skip = if limit.is_some() { offset } else { 0 };
+    // SQLite rejects a NULL bound to LIMIT/OFFSET ("datatype mismatch"), unlike DuckDB.
+    let page_size = limit.map_or(-1, |value| value + 1);
+    let skip = if limit.is_some() { offset as i64 } else { 0 };
     let mut request_statement = db.prepare(
         "SELECT record_json FROM task_request_diagnostics WHERE task_id=?1
          ORDER BY started_at DESC,request_id DESC LIMIT ?2 OFFSET ?3",
