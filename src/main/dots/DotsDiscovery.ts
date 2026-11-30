@@ -69,7 +69,7 @@ export class DotsDiscovery {
     private readonly deliver: Deliver,
     private readonly search: DreamSearch,
     private readonly curate: DreamCurate,
-    private readonly preferenceScore: (tag: DreamTag) => number,
+    private readonly preferenceScore: (tag: DreamTag) => number | Promise<number>,
     private readonly fetchFeed = readDotsRss,
     private readonly now = Date.now,
     private readonly random = Math.random,
@@ -158,7 +158,7 @@ export class DotsDiscovery {
   async exploreDream(signal: AbortSignal) {
     const config = this.preferences().dream;
     const now = this.now(), state = this.read<DreamState>("dream");
-    const tag = this.chooseDreamTag(config, state, now);
+    const tag = await this.chooseDreamTag(config, state, now);
     if (!tag) return { items: [], message: "请先在 Dream 设置中启用至少一个兴趣标签。" };
     try {
       const { items, summaryFailed } = await this.findDreamItems(tag, state, now, signal);
@@ -291,7 +291,7 @@ export class DotsDiscovery {
     }
     if (state.queue && current()) this.deliverDream(state);
     if (!manual && (state.nextAt ?? Infinity) > now) return;
-    const tag = this.chooseDreamTag(config, state, now);
+    const tag = await this.chooseDreamTag(config, state, now);
     if (!tag) return;
     try {
       const { items, summaryFailed } = await this.findDreamItems(tag, state, now, signal, current);
@@ -316,12 +316,13 @@ export class DotsDiscovery {
     if (state.queue && current()) this.deliverDream(state);
   }
 
-  private chooseDreamTag(config: DreamSettings, state: DreamState, now: number) {
-    const topics = config.tags.filter(item => item.enabled).map(item => {
+  private async chooseDreamTag(config: DreamSettings, state: DreamState, now: number) {
+    const topics = await Promise.all(config.tags.filter(item => item.enabled).map(async item => {
       const last = state.explored?.[item.id] ?? 0;
-      const weight = config.useMemory ? Math.min(4, Math.max(0, this.preferenceScore(item))) : 0;
+      const score = config.useMemory ? await this.preferenceScore(item) : 0;
+      const weight = config.useMemory ? Math.min(4, Math.max(0, score)) : 0;
       return { item, priority: (now - last) * (1 + weight / 4) };
-    });
+    }));
     return topics.sort((a, b) => b.priority - a.priority)[0]?.item;
   }
 

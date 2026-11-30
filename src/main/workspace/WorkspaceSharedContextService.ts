@@ -215,6 +215,29 @@ export class WorkspaceSharedContextService {
     return this.db.connection.transaction(() => this.promoteInTransaction(itemId, fromSpaceId, opts)).immediate();
   }
 
+  /** Core-safe promote: reads the record and spaces through domain IPC instead of the local SQLite connection. */
+  async promoteAsync(itemId: string, fromSpaceId: string, opts?: { now?: number; includeArchived?: boolean }): Promise<WorkspacePromoteResult> {
+    if (!this.db.coreIdentity) return this.promote(itemId, fromSpaceId, opts);
+    const record = await this.memory.readRecord(itemId);
+    if (!record) return { ok: false, error: `来源条目不存在：${itemId}` };
+    const sourceBinding = record.scopes.find((scope) => scope.scopeType === "workspace" && scope.scopeId === fromSpaceId);
+    if (!sourceBinding) return { ok: false, error: `记忆不属于来源空间：${fromSpaceId}` };
+    if (sourceBinding.binding !== "owned") return { ok: false, error: "仅来源空间拥有的本地记忆可提升；已提升记忆不能继续逐级提升" };
+    const can = this.canPromoteIn(await this.db.readSpaces(), fromSpaceId, opts);
+    if (!can.ok) return can;
+    const alreadyExisted = record.scopes.some((scope) => scope.scopeType === "workspace" && scope.scopeId === can.parentId);
+    const updated = alreadyExisted ? record : await this.memory.promoteSettingsScope(itemId, "workspace", can.parentId);
+    const origin = updated.scopes.find((scope) => scope.scopeType === "workspace" && scope.binding === "owned");
+    const promotedItem: WorkspaceSharedContextItem = {
+      id: updated.id, spaceId: can.parentId,
+      content: updated.content ? `${updated.title} — ${updated.content}` : updated.title,
+      createdAt: updated.createdAt, updatedAt: updated.updatedAt, kind: updated.kind, source: "promoted",
+      sourceTaskId: updated.sourceTaskId,
+      promotedFrom: origin?.scopeId ? { spaceId: origin.scopeId, itemId: updated.id } : { spaceId: fromSpaceId, itemId: updated.id },
+    };
+    return { ok: true, targetParentId: can.parentId, promotedItem, alreadyExisted };
+  }
+
   private promoteInTransaction(itemId: string, fromSpaceId: string, opts?: { now?: number; includeArchived?: boolean }): WorkspacePromoteResult {
     const record = this.memory.get(itemId);
     if (!record) return { ok: false, error: `来源条目不存在：${itemId}` };
@@ -327,7 +350,14 @@ export class WorkspaceSharedContextService {
    * Uses single source effective map (no forked hierarchy).
    */
   canPromote(fromSpaceId: string, opts?: { includeArchived?: boolean }): { ok: true; parentId: string } | { ok: false; error: string } {
-    const spaces = this.db.listSpaces();
+    return this.canPromoteIn(this.db.listSpaces(), fromSpaceId, opts);
+  }
+
+  private canPromoteIn(
+    spaces: SpaceDto[],
+    fromSpaceId: string,
+    opts?: { includeArchived?: boolean },
+  ): { ok: true; parentId: string } | { ok: false; error: string } {
     const byId = new Map(spaces.map((s) => [s.id, s]));
     const origin = byId.get(fromSpaceId);
     if (!origin) return { ok: false, error: `来源空间不存在：${fromSpaceId}` };

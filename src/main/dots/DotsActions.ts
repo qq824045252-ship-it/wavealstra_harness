@@ -34,7 +34,7 @@ import { DOTS_TASK_ID, dotsLocalSpacePath, isDotsAutomaticInput, type DotsAssist
 import { gatewayChannelForSpace, isGatewayConversation } from "../../shared/gateway-task";
 import { assertSafeEntryName, listWorkspaceFiles, readWorkspaceFile } from "../workspace/WorkspaceService";
 
-type Agent = Pick<AgentService, "dotsLibrary" | "dotsAnswerEvidenceAllowed" | "dotsAnswerEvidenceAllowedAsync" | "isTaskBusy" | "findSubmission" | "prompt" | "assertDelegationAdmissible" | "listDotsExecutionConfigurations" | "stopDotsTarget" | "loadTaskHistory" | "isDotsOrdinaryTask" | "isDotsOrdinaryTaskAsync" | "dotsSubmission" | "getConversationRuntimeSnapshot" | "readConversationRuntimeSnapshot" | "respondConversationInteraction" | "dotsMemoryReferenceCurrent" | "dotsInputVersion" | "getAppSettings" | "dotsScheduleIds" | "dotsScheduleIdsAsync" | "dotsScheduleOwnerTask" | "dotsScheduleOwnerTaskAsync" | "controlDotsSchedule" | "controlDotsScheduleAsync" | "holdDotsSchedule" | "holdDotsScheduleAsync" | "assertDotsScheduleInput" | "getConversationGoals" | "readLiveConversationGoalForTool" | "resolveTaskExecutionWorkspaceCwd" | "resolveTaskExecutionWorkspaceCwdAsync" | "matchesDotsInitialPrivateWorkspace" | "matchesDotsInitialPrivateWorkspaceAsync">;
+type Agent = Pick<AgentService, "dotsLibrary" | "dotsAnswerEvidenceAllowed" | "dotsAnswerEvidenceAllowedAsync" | "isTaskBusy" | "findSubmission" | "prompt" | "assertDelegationAdmissible" | "listDotsExecutionConfigurations" | "stopDotsTarget" | "loadTaskHistory" | "isDotsOrdinaryTask" | "isDotsOrdinaryTaskAsync" | "dotsSubmission" | "getConversationRuntimeSnapshot" | "readConversationRuntimeSnapshot" | "respondConversationInteraction" | "dotsMemoryReferenceCurrent" | "dotsMemoryReferenceCurrentAsync" | "dotsInputVersion" | "getAppSettings" | "dotsScheduleIds" | "dotsScheduleIdsAsync" | "dotsScheduleOwnerTask" | "dotsScheduleOwnerTaskAsync" | "controlDotsSchedule" | "controlDotsScheduleAsync" | "holdDotsSchedule" | "holdDotsScheduleAsync" | "assertDotsScheduleInput" | "getConversationGoals" | "readLiveConversationGoalForTool" | "resolveTaskExecutionWorkspaceCwd" | "resolveTaskExecutionWorkspaceCwdAsync" | "matchesDotsInitialPrivateWorkspace" | "matchesDotsInitialPrivateWorkspaceAsync">;
 type DiagnosticAgent = Pick<AgentService, "getTaskDiagnostics" | "getTaskFailuresForDiagnosis">;
 export interface DotsActionHooks {
   observeProgress?(taskId: string, operationId: string, identity: string, at: number): void;
@@ -820,7 +820,7 @@ export class DotsActions {
     await this.watches.validateForSubmit(request, this.preferences.spaceIds);
     await this.followups.validateInCore(request);
     for (const ref of request.dotsMemoryRefs ?? []) {
-      if (!this.agent.dotsMemoryReferenceCurrent(request.taskId, ref.id, ref.revision))
+      if (!await this.agent.dotsMemoryReferenceCurrentAsync(request.taskId, ref.id, ref.revision))
         throw new DotsIntentChanged("记忆引用已更新、已停用或超出共享范围");
     }
     if (request.dotsGoalId) {
@@ -2403,11 +2403,19 @@ ${input.text}`),
     const goalIntentRevision = core ? liveGoal?.versionGuard.expectedIntentRevision : goalWork?.intentRevision;
     instructions.push(followupInstructions);
     if (goal) instructions.push("本次工作关联原任务 Goal："+goal.title+"（"+goal.id+"）。达到条件后通过 conversation_goal_propose_complete 提交最终交付正文和逐项依据。验收通过后，应用会将已验收的正文和登记文件回传至原对话。此后直接结束本轮，最后一条助手消息仅保留原任务的执行记录。");
+    let resumedMemoryRefs: AgentPromptRequest["dotsMemoryRefs"];
+    if (resumed && !followUp && resumed.request.dotsMemoryRefs?.length) {
+      const kept: NonNullable<AgentPromptRequest["dotsMemoryRefs"]> = [];
+      for (const ref of resumed.request.dotsMemoryRefs) {
+        if (await this.agent.dotsMemoryReferenceCurrentAsync(task.id, ref.id, ref.revision)) kept.push(ref);
+      }
+      resumedMemoryRefs = kept;
+    }
     const request: AgentPromptRequest = {
       taskId: task.id, spaceId: task.spaceId ?? undefined,
       ...(newTask ? executionConfiguration : {}),
       userMessageId: operationId, assistantMessageId: "dots-reply-" + identity,
-      dotsMemoryRefs: input.memoryRefs ?? (followUp ? undefined : resumed?.request.dotsMemoryRefs?.filter(ref => this.agent.dotsMemoryReferenceCurrent(task.id, ref.id, ref.revision))), dotsGoalId: goal?.id,
+      dotsMemoryRefs: input.memoryRefs ?? resumedMemoryRefs, dotsGoalId: goal?.id,
       dotsForegroundInputs: foreground?.revisions,
       ...(requiredCapabilities.length ? { dotsRequiredCapabilities: requiredCapabilities } : {}),
       dotsGoalIntentRevision: goalIntentRevision, dotsGoalUserAcceptance: acceptanceQuote ?? resumed?.request.dotsGoalUserAcceptance,

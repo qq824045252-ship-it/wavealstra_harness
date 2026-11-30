@@ -183,7 +183,8 @@ export class EphemeralContextProjection {
         for (const ref of this.options.delegatedSources?.(turn.userId) ?? []) {
           if (!turn.selected.some(item => item.ref.reference?.id === ref.id)) continue;
           const memory = this.options.memory;
-          if (!this.options.enabled() || !turn.scope.taskId || !memory?.currentDelegationSource(turn.scope.taskId, ref.id, ref.revision))
+          if (!this.options.enabled() || !turn.scope.taskId
+            || !(await memory?.currentDelegationSourceAsync(turn.scope.taskId, ref.id, ref.revision)))
             throw new Error("本轮委派引用的记忆已变化，请使用当前版本重新交办");
         }
         for (const item of turn.selected) if (item.validate) checks.add(item.validate);

@@ -453,6 +453,40 @@ export class MemoryService {
     return this.repository.listByScopes({ scopes: [{ scopeType, scopeId }], statuses, limit })
       .map((item) => item.memory);
   }
+
+  /**
+   * Core-safe counterpart of listExactScope. The wire query filters one status at a time,
+   * so a multi-status read is a small fan-out merged with the same ranking as the host query.
+   */
+  async readExactScope(
+    scopeType: MemoryScopeType,
+    scopeId: string | undefined,
+    statuses: MemoryRecordDto["status"][] = ["active"],
+    limit = 2000,
+  ): Promise<MemoryRecordDto[]> {
+    if (!this.usesCoreRecall) return this.listExactScope(scopeType, scopeId, statuses, limit);
+    const merged: MemoryRecordDto[] = [];
+    for (const status of new Set(statuses)) {
+      merged.push(...await this.repository.readFiltered({ scopeType, scopeId, status, limit }));
+      if (merged.length >= limit) break;
+    }
+    const seen = new Set<string>();
+    return merged
+      .sort((a, b) => b.importance - a.importance || Number(b.explicit) - Number(a.explicit)
+        || b.updatedAt - a.updatedAt || b.id.localeCompare(a.id))
+      .filter((record) => !seen.has(record.id) && Boolean(seen.add(record.id)))
+      .slice(0, limit);
+  }
+
+  /** Core-safe counterpart of MemoryRepository.listScopeRecords (candidate reconciliation). */
+  async readScopeRecords(
+    scopeType: MemoryScopeType,
+    scopeId?: string,
+    status: MemoryRecordDto["status"] = "active",
+  ): Promise<MemoryRecordDto[]> {
+    if (!this.usesCoreRecall) return this.repository.listScopeRecords(scopeType, scopeId, status);
+    return this.repository.readFiltered({ scopeType, scopeId, status, limit: 5000 });
+  }
   history(id: string): MemoryRevisionDto[] { return this.repository.listRevisions(id); }
   readHistory(id: string): Promise<MemoryRevisionDto[]> { return this.repository.readRevisions(id); }
   stats(): MemoryKernelStats { return this.repository.stats(); }

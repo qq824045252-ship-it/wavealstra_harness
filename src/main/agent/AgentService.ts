@@ -661,6 +661,11 @@ export class AgentService {
     return Boolean(this.memoryService.currentDelegationSource(taskId, id, revision));
   }
 
+  async dotsMemoryReferenceCurrentAsync(taskId: string, id: string, revision: number): Promise<boolean> {
+    if (this.dotsMemoryMode() === "off") return false;
+    return Boolean(await this.memoryService.currentDelegationSourceAsync(taskId, id, revision));
+  }
+
   async dotsInputVersion(taskId: string) {
     if (!this.durableBots) throw new Error("任务执行服务尚未就绪");
     return this.durableBots.dotsInputVersion(taskId);

@@ -1576,11 +1576,11 @@ function registerIpc(memoryKernel: MemoryService): void {
     assertGoogleSettingsSender(event);
     dotsGoogleAccounts.cancel(googleAccount(value));
   });
-  const dreamPreferences = () => {
+  const dreamPreferences = async () => {
     const settings = googleSettings.read();
     if (!settings.memoryEnabled || settings.dotsSettings?.memoryMode === "off") return [];
     const now = Date.now();
-    return memoryKernel.listExactScope("task", DOTS_TASK_ID, ["active"], 120)
+    return (await memoryKernel.readExactScope("task", DOTS_TASK_ID, ["active"], 120))
       .filter(entry => entry.kind === "preference" && (!entry.validFrom || entry.validFrom <= now) && (!entry.validUntil || entry.validUntil >= now));
   };
   dotsDiscovery = new DotsDiscovery(join(getMyBuddyDir(), "dots", "discovery"),
@@ -1626,7 +1626,7 @@ function registerIpc(memoryKernel: MemoryService): void {
     tag => {
       const words = [tag.name, ...tag.query.split(/[\s、，,]+/)].map(word => word.toLowerCase()).filter(word => word.length >= 2);
       return dreamPreferences()
-        .filter(entry => words.some(word => `${entry.title} ${entry.content}`.toLowerCase().includes(word))).length;
+        .then(entries => entries.filter(entry => words.some(word => `${entry.title} ${entry.content}`.toLowerCase().includes(word))).length);
     },
     undefined,
     undefined,
@@ -1642,11 +1642,12 @@ function registerIpc(memoryKernel: MemoryService): void {
     await dotsDiscovery.run(kind, typeof id === "string" ? id : undefined);
     return dotsDiscovery.status();
   });
-  ipcMain.handle(DotsDiscoveryIpc.suggestTags, event => {
+  ipcMain.handle(DotsDiscoveryIpc.suggestTags, async event => {
     assertGoogleSettingsSender(event);
     const currentTags = normalizeDreamSettings(googleSettings.read().dotsSettings?.dream).tags;
     const names = new Set(currentTags.map(tag => tag.name.toLowerCase()));
-    return [...new Set(dreamPreferences().sort((a, b) => b.importance - a.importance || b.updatedAt - a.updatedAt)
+    const preferences = await dreamPreferences();
+    return [...new Set(preferences.sort((a, b) => b.importance - a.importance || b.updatedAt - a.updatedAt)
       .map(entry => entry.title.trim().slice(0, 40)).filter(name => name && !names.has(name.toLowerCase())))].slice(0, 8);
   });
   ipcMain.handle(AgentIpc.listConnectors, () => agentService.readConnectorCatalog());
@@ -2501,14 +2502,14 @@ function registerIpc(memoryKernel: MemoryService): void {
   ipcMain.handle(WorkGraphIpc.observability, () => workGraphService.observability());
   ipcMain.handle(WorkGraphIpc.benchmark, () => workGraphService.benchmark());
 
-  ipcMain.handle(WorkspaceIpc.promote, (_e, req: { itemId: string; fromSpaceId: string }) => {
+  ipcMain.handle(WorkspaceIpc.promote, async (_e, req: { itemId: string; fromSpaceId: string }) => {
     try {
       if (!agentService.getAppSettings().memoryEnabled) {
         return { ok: false as const, error: "记忆已关闭，共享上下文未启用" };
       }
       if (!workspaceSharedContextService) return { ok: false as const, error: "服务未就绪" };
       if (!req?.itemId || !req?.fromSpaceId) return { ok: false as const, error: "参数缺失" };
-      const result = workspaceSharedContextService.promote(req.itemId, req.fromSpaceId);
+      const result = await workspaceSharedContextService.promoteAsync(req.itemId, req.fromSpaceId);
       if (!result.ok) return { ok: false as const, error: result.error };
       // Promote success: broadcast memoryChanged for parent (renderer refresh)
       try {

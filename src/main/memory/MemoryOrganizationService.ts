@@ -272,10 +272,8 @@ export class MemoryOrganizationService {
   async readAsync(id: string): Promise<State | undefined> {
     if (!this.db.isOpen) return undefined;
     if (!this.db.coreIdentity) return this.read(id);
-    const raw = await this.db.runtimeAuditReader?.memoryOrganizationLatest();
-    if (!raw) return undefined;
-    const run = JSON.parse(raw) as MemoryOrganizationRun;
-    return run.id === id ? undefined : undefined;
+    this.assertCoreSupported("读取整理进度");
+    return undefined;
   }
 
   private async prepareAsync(): Promise<State> {
@@ -320,6 +318,7 @@ export class MemoryOrganizationService {
   /** Returns immediately; progress and preview survive navigation and process restarts. */
   async startAsync(input: OrganizationModelInput, resumeId?: string): Promise<MemoryOrganizationRun> {
     if (!this.db.coreIdentity) return this.start(input, resumeId);
+    this.assertCoreSupported("开始整理");
     if (this.runningId) throw new Error("记忆整理正在进行，请等待或暂停当前任务。");
     if (!input.isEnabled()) throw new Error("请先开启记忆功能。");
     if (resumeId) throw new Error("Core 模式下暂不支持跨会话恢复，请重新发起整理");
@@ -341,6 +340,7 @@ export class MemoryOrganizationService {
   }
 
   start(input: OrganizationModelInput, resumeId?: string): MemoryOrganizationRun {
+    this.assertCoreSupported("开始整理");
     if (this.runningId) throw new Error("记忆整理正在进行，请等待或暂停当前任务。");
     if (!input.isEnabled()) throw new Error("请先开启记忆功能。");
     let state: State;
@@ -495,9 +495,20 @@ export class MemoryOrganizationService {
     if (!record || stamp(record) !== snapshot.stamp || !this.eligible(record)) throw new Error("记忆在整理期间已改变、删除或归档，请放弃此结果并重新整理。");
   }
   private require(id: string, statuses: MemoryOrganizationRun["status"][]): State {
+    this.assertCoreSupported("继续处理");
     const state = this.read(id);
     if (!state || !statuses.includes(state.run.status)) throw new Error("整理任务不存在或状态已改变，请刷新。");
     return state;
+  }
+
+  /**
+   * Core 模式只暴露 latest run 的 JSON，没有按 id 读取完整整理状态（snapshots/batches）的接口，
+   * 因此整理流程在 Core 下整体不可用。这里给出能力缺口错误，而不是误导性的本地 SQLite 守卫错误。
+   */
+  private assertCoreSupported(action: string): void {
+    if (this.db.coreIdentity) {
+      throw new Error(`记忆整理（${action}）在 Core 模式下不可用：Rust Core 尚未提供按 id 读取整理进度的接口。`);
+    }
   }
   dismiss(id: string): MemoryOrganizationRun {
     if (this.runningId === id) throw new Error("请等待当前批次暂停后再放弃。");
