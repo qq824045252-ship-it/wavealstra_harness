@@ -1284,6 +1284,10 @@ export class RuntimeAuditReader implements PiStorageClient {
     return this.read<string | null>({ operation: "memoryOrganizationLatest" });
   }
 
+  async memoryOrganizationState(id: string): Promise<string | null | undefined> {
+    return this.read<string | null>({ operation: "memoryOrganizationState", id });
+  }
+
   async writeMemoryOrganizationProgress(progress: RuntimeMemoryOrganizationProgress): Promise<boolean | undefined> {
     this.memoryOrganizationProgressCapability ??= this.read<boolean>({ operation: "memoryOrganizationProgressSupported" }).then(result => result === true);
     if (!await this.memoryOrganizationProgressCapability) return;
@@ -3808,7 +3812,7 @@ const READ_ONLY_OPERATIONS = new Set([
   "openWorkspaceArtifact", "openManagedArtifactImage",
   "openRemoteArtifactImage", "taskList", "taskRecord", "applicationDatabaseIdentity", "taskWorkspacePaths", "workspaceData", "readWorkQueue", "readBotHistoryPage", "readBotRegistry", "workspaceSharedData", "pythonProjectBindings",
   "readWorkGraph", "scanWorkGraphIntegrity", "fileBackupList", "readGatewayChannels", "readGatewayChannelState", "readDotsDelegationData", "readDotsReplyData", "readDotsActivityData", "readDotsDeferredData", "readDotsFollowupData", "readDotsForegroundData", "readDotsProactiveData", "readDotsFileWatchData", "readGatewayOutbox", "readGatewayInbox", "readGatewayAssignment", "readGatewayQueue", "readGatewayMessages", "codeReviewData", "readConversationRuntime", "readDurableTaskProjection",
-  "readTaskExpertBinding", "memoryOrganizationLatest", "notificationData", "readNativeHooks", "readPathHints",
+  "readTaskExpertBinding", "memoryOrganizationLatest", "memoryOrganizationState", "notificationData", "readNativeHooks", "readPathHints",
   "readImprovementPackages", "readImprovementReview", "executionFailures", "branchTitle", "readConversationBranchData",
   "archivedTaskCandidates", "listTrashedTasks", "dueTrashedTasks", "taskBoard", "libraryMetadata", "readScopedNote",
   "projectMetadata", "cronData", "workbenchData",

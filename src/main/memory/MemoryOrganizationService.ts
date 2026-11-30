@@ -271,9 +271,11 @@ export class MemoryOrganizationService {
   }
   async readAsync(id: string): Promise<State | undefined> {
     if (!this.db.isOpen) return undefined;
-    if (!this.db.coreIdentity) return this.read(id);
-    this.assertCoreSupported("读取整理进度");
-    return undefined;
+    const worker = this.db.runtimeAuditReader;
+    const stateJson = worker ? await worker.memoryOrganizationState(id) : undefined;
+    if (stateJson !== undefined) return stateJson === null ? undefined : JSON.parse(stateJson) as State;
+    if (this.requiresRustWrites) throw new Error("记忆整理状态读取未获 Core 确认。");
+    return this.read(id);
   }
 
   private async prepareAsync(): Promise<State> {
@@ -502,12 +504,13 @@ export class MemoryOrganizationService {
   }
 
   /**
-   * Core 模式只暴露 latest run 的 JSON，没有按 id 读取完整整理状态（snapshots/batches）的接口，
-   * 因此整理流程在 Core 下整体不可用。这里给出能力缺口错误，而不是误导性的本地 SQLite 守卫错误。
+   * 按 id 读取整理状态已由 `memoryOrganizationState` 支持（见 readAsync），但应用/撤销会跨多条记忆
+   * 写入，必须由 Rust 在单个事务里提交；在该复合命令落地前，这里给出能力缺口错误，
+   * 而不是误导性的本地 SQLite 守卫错误。
    */
   private assertCoreSupported(action: string): void {
     if (this.db.coreIdentity) {
-      throw new Error(`记忆整理（${action}）在 Core 模式下不可用：Rust Core 尚未提供按 id 读取整理进度的接口。`);
+      throw new Error(`记忆整理（${action}）在 Core 模式下暂不可用：应用/撤销需要 Rust 单事务复合命令。`);
     }
   }
   dismiss(id: string): MemoryOrganizationRun {

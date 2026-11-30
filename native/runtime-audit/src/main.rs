@@ -553,6 +553,9 @@ enum Request {
     },
     MemoryOrganizationProgressSupported,
     MemoryOrganizationLatest,
+    MemoryOrganizationState {
+        id: String,
+    },
     WriteMemoryOrganizationProgress {
         progress: memory_organization_data::Progress,
     },
@@ -2594,6 +2597,9 @@ fn read(
     if let Request::MemoryOrganizationLatest = request {
         return memory_organization_data::latest(db).map(|run| Data::Json(run.into()));
     }
+    if let Request::MemoryOrganizationState { id } = request {
+        return memory_organization_data::state(db, &id).map(|state| Data::Json(state.into()));
+    }
     if let Request::WriteMemoryOrganizationProgress { progress } = request {
         return memory_organization_data::write_progress(
             db,
@@ -3076,6 +3082,7 @@ fn read(
         | Request::SoulProfile { .. }
         | Request::MemoryOrganizationProgressSupported
         | Request::MemoryOrganizationLatest
+        | Request::MemoryOrganizationState { .. }
         | Request::WriteMemoryOrganizationProgress { .. }
         | Request::TaskRecordsSupported
         | Request::UpsertTaskRecord { .. }
@@ -3532,6 +3539,7 @@ fn classify_request(request: &Request) -> RequestClassification {
         | Request::ReadDurableTaskProjection { .. }
         | Request::ReadTaskExpertBinding { .. }
         | Request::MemoryOrganizationLatest
+        | Request::MemoryOrganizationState { .. }
         | Request::ExecutionFailures { .. }
         | Request::BranchTitle { .. }
         | Request::ArchivedTaskCandidates { .. }

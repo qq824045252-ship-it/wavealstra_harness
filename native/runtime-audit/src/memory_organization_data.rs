@@ -13,6 +13,16 @@ pub fn latest(db: &Connection) -> Result<Option<String>> {
     Ok(run)
 }
 
+/// Full persisted organization state for one run, including preview snapshots and
+/// batch bookkeeping. The desktop app needs it to resume or apply a run; `latest`
+/// only carries the run summary.
+pub fn state(db: &Connection, id: &str) -> Result<Option<String>> {
+    Ok(db
+        .prepare("SELECT state_json FROM memory_organization_runs WHERE id=?1")?
+        .query_row(params![id], |row| row.get(0))
+        .optional()?)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
