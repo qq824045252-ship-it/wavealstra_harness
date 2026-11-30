@@ -4591,6 +4591,12 @@ fn run() -> Result<()> {
     {
         let mut init_writer = engine.checkout_writer(Duration::from_secs(10))?;
         db_schema::materialize_seeds_and_repairs(init_writer.conn_mut())?;
+        // No executor survives a worker restart, so any row still marked in flight belongs to the
+        // previous generation and would hold its execution slot forever.
+        let swept = business_protocol::sweep_orphaned_executions(init_writer.conn_mut())?;
+        if swept > 0 {
+            eprintln!("[core] settled {swept} orphaned execution(s) from the previous generation");
+        }
     }
     let gate = resource_gate::ResourceGate::new(256);
     let outbox = domain_notify::DomainNotify::new();

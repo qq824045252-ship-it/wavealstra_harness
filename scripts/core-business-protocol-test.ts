@@ -809,18 +809,20 @@ async function verifyPiControlsWhenTurnSlotsAreFull(): Promise<void> {
     await Promise.all(turns.map(id => submit(id, "pi_turn", { resourceKey: `workspace-${id}` })));
     await waitUntil(() => turns.every(id => held.has(id)), "eight independent Pi turns occupy the default execution slots");
 
+    // Every Pi control is a short round-trip against the host, so none of them may consume a turn
+    // slot: the UI has to keep listing models, opening Dots and reading snapshots while eight long
+    // turns are running.
     for (const [action, payload] of [
-      ["abort", {}], ["findSubmission", {}], ["submissionStatus", { wait: false }], ["authRespond", {}], ["authCancel", {}],
+      ["abort", {}], ["findSubmission", {}], ["submissionStatus", { wait: false }],
+      ["authRespond", {}], ["authCancel", {}], ["generateTaskTitle", {}],
+      ["login", {}], ["submissionStatus", { wait: true }],
     ] as const) {
-      const id = `control-${action}`;
+      const id = `control-${action}-${String(payload.wait ?? "none")}`;
       assert.equal((await submit(id, "pi_control", { controlAction: action, ...payload })).status, "ok");
       await expectCompleted(id);
     }
+    // Work that runs a model still queues behind the eight-slot turn budget.
     for (const [id, kind, payload] of [
-      ["result-wait", "pi_control", { controlAction: "submissionStatus", wait: true }],
-      ["malformed-wait", "pi_control", { controlAction: "submissionStatus", wait: "true" }],
-      ["title", "pi_control", { controlAction: "generateTaskTitle" }],
-      ["login", "pi_control", { controlAction: "login" }],
       ["compact", "pi_compact", {}],
       ["ninth-turn", "pi_turn", {}],
     ] as const) {
@@ -835,14 +837,16 @@ async function verifyPiControlsWhenTurnSlotsAreFull(): Promise<void> {
     await submit("same-session-turn", "pi_turn", {}, "task-held-turn-0");
     assert.equal((await state("same-session-turn"))?.waitReason, "slots_exhausted");
 
-    const controls = Array.from({ length: 5 }, (_, index) => `held-control-${index}`);
+    const controls = Array.from({ length: 16 }, (_, index) => `held-control-${index}`);
     for (const id of controls) await submit(id, "pi_control", { controlAction: "findSubmission" });
-    await waitUntil(() => controls.slice(0, 4).every(id => held.has(id)), "four independent Pi controls start even with eight active turns");
-    assert.equal((await state(controls[4]))?.waitReason, "pi_control_slots_exhausted");
+    await waitUntil(() => controls.every(id => held.has(id)), "sixteen independent Pi controls start even with eight active turns");
+    await submit("held-control-over", "pi_control", { controlAction: "findSubmission" });
+    assert.equal((await state("held-control-over"))?.waitReason, "pi_control_slots_exhausted");
     held.get(controls[0])!();
-    await waitUntil(() => held.has(controls[4]), "the next control starts after only a control slot frees up");
+    await waitUntil(() => held.has("held-control-over"), "the next control starts after only a control slot frees up");
     for (const id of controls.slice(1)) held.get(id)!();
-    await Promise.all(controls.map(expectCompleted));
+    held.get("held-control-over")!();
+    await Promise.all([...controls, "held-control-over"].map(expectCompleted));
 
     // Admission no longer hard-rejects when every slot is busy: a backlog queues and drains
     // in order instead of failing the send, so nothing is lost or reported as OUTCOME_UNKNOWN.

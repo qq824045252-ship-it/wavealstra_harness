@@ -1159,15 +1159,11 @@ impl ActiveConflictSet {
     }
 }
 
-pub(crate) fn is_lightweight_pi_control(kind: &str, payload: &Value) -> bool {
-    if kind != "pi_control" {
-        return false;
-    }
-    match payload.get("controlAction").and_then(Value::as_str) {
-        Some("abort" | "authRespond" | "authCancel" | "findSubmission") => true,
-        Some("submissionStatus") => matches!(payload.get("wait"), None | Some(Value::Bool(false))),
-        _ => false,
-    }
+/// Every Pi control is a short round-trip against the host: open Dots, list models, read a
+/// snapshot, abort a turn. None of them runs a model, so none may consume one of the heavy slots
+/// that turn dispatch uses, or one stuck control starves the whole UI.
+pub(crate) fn is_lightweight_pi_control(kind: &str, _payload: &Value) -> bool {
+    kind == "pi_control"
 }
 
 fn candidate_priority_tier(kind: &str, payload: &Value) -> i64 {
@@ -1276,7 +1272,7 @@ pub(crate) fn promote_compatible_executions(
     const PAGE_SIZE: i64 = 128;
     const MAX_PROMOTE_SCAN: usize = 1024;
     const AGING_STEP_MS: i64 = 5_000;
-    const PI_CONTROL_SLOTS: i64 = 4;
+    const PI_CONTROL_SLOTS: i64 = 16;
 
     let previous = tracker.execution_promotion_cursor();
     let through = if let Some(cursor) = &previous {
@@ -4355,5 +4351,69 @@ mod tests {
             )
             .unwrap();
         assert_eq!(blocked.as_deref(), Some("conflict:session:sess-shared:active:exec-key-a"));
+    }
+
+    #[test]
+    fn controls_never_queue_behind_a_full_turn_budget() {
+        let mut db = setup_db();
+        let tracker = ExecutorTracker::new();
+        tracker.set_presence(true, 1, "pi-1".into());
+        let core_gen = current_core_generation();
+        // Eight long turns saturate MAX_EXECUTION_SLOTS (8).
+        for index in 0..8 {
+            db.execute(
+                "INSERT INTO core_execution_runs (
+                    execution_id, idempotency_key, owner_generation, source_role, source_client_id, source_epoch,
+                    task_id, kind, payload_json, status, revision, executor_client_id, executor_epoch, attempt,
+                    created_at_ms, updated_at_ms
+                 ) VALUES (?1, ?2, ?3, 'ui', 'c1', 1, ?4, 'pi_turn', '{}', 'running', 2, 'pi-1', 1, 1, 1000, 1000)",
+                params![
+                    format!("exec-busy-{index}"),
+                    format!("ik-busy-{index}"),
+                    core_gen,
+                    format!("task-busy-{index}")
+                ],
+            )
+            .unwrap();
+        }
+        db.execute(
+            "INSERT INTO core_execution_runs (
+                execution_id, idempotency_key, owner_generation, source_role, source_client_id, source_epoch,
+                task_id, kind, payload_json, status, revision, attempt, created_at_ms, updated_at_ms
+             ) VALUES ('exec-dots', 'ik-dots', ?1, 'ui', 'c1', 1, 'mybuddy-dots', 'pi_control',
+                '{\"controlAction\":\"openDots\"}', 'queued', 1, 0, 20000, 20000)",
+            params![core_gen],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO core_execution_runs (
+                execution_id, idempotency_key, owner_generation, source_role, source_client_id, source_epoch,
+                task_id, kind, payload_json, status, revision, attempt, created_at_ms, updated_at_ms
+             ) VALUES ('exec-turn', 'ik-turn', ?1, 'ui', 'c1', 1, 'task-new', 'pi_turn',
+                '{}', 'queued', 1, 0, 20001, 20001)",
+            params![core_gen],
+        )
+        .unwrap();
+
+        let tx = db.transaction().unwrap();
+        let mut events = Vec::new();
+        let mut dispatches = Vec::new();
+        promote_compatible_executions(&tx, &core_gen, &tracker, &mut events, &mut dispatches).unwrap();
+        tx.commit().unwrap();
+        apply_committed_promotion_dispatches(&tracker, &dispatches);
+
+        let started: Vec<&str> = dispatches
+            .iter()
+            .map(|d| d["coreExecutionDispatch"]["execution"]["executionId"].as_str().unwrap())
+            .collect();
+        assert_eq!(started, vec!["exec-dots"]);
+        let turn_reason: Option<String> = db
+            .query_row(
+                "SELECT wait_reason FROM core_execution_runs WHERE execution_id = 'exec-turn'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(turn_reason.as_deref(), Some("slots_exhausted"));
     }
 }

@@ -1715,6 +1715,66 @@ fn transition_control_execution(
     })
 }
 
+/// Executions never outlive the Core generation that admitted them: their executor is a child
+/// process that exits with the previous worker. A row left in a dispatched state would keep
+/// occupying one of the fixed execution slots for the rest of the database's life, so the new
+/// generation settles them before it serves a single request. Otherwise a handful of half-finished
+/// Pi controls starve every later send with `slots_exhausted`.
+pub fn sweep_orphaned_executions(db: &mut Connection) -> crate::Result<usize> {
+    let core_gen = current_core_generation();
+    ensure_tables(db, &core_gen)?;
+    let now = now_ms();
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let mut stmt = tx.prepare(
+        "SELECT execution_id, revision, owner_generation, attempt FROM core_execution_runs
+         WHERE status IN ('dispatching', 'running', 'pause_requested', 'cancel_requested')",
+    )?;
+    let rows: Vec<(String, i64, String, i64)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    drop(stmt);
+    let reason = "executor exited with the previous Core generation";
+    let mut events = Vec::new();
+    for (execution_id, revision, owner_gen, attempt) in &rows {
+        let next_rev = revision + 1;
+        tx.execute(
+            "UPDATE core_execution_runs
+             SET status = 'failed', revision = ?, error_message = ?, updated_at_ms = ?
+             WHERE execution_id = ?",
+            params![next_rev, reason, now, execution_id],
+        )?;
+        events.push(append_event(
+            &tx,
+            &core_gen,
+            owner_gen,
+            "execution",
+            "execution.failed",
+            execution_id,
+            next_rev,
+            None,
+            &json!({
+                "executionId": execution_id,
+                "attempt": attempt,
+                "status": "failed",
+                "reason": "orphaned_execution",
+            }),
+        )?);
+        crate::work_scheduler::on_core_execution_state_change(
+            &tx,
+            &core_gen,
+            execution_id,
+            "failed",
+            None,
+            Some(reason),
+            now,
+            &mut events,
+        )?;
+    }
+    let swept = rows.len();
+    crate::request_control::commit(tx)?;
+    Ok(swept)
+}
+
 pub fn handle_executor_presence(
     db: &mut Connection,
     tracker: &ExecutorTracker,
@@ -2142,6 +2202,52 @@ mod tests {
             .unwrap();
         ensure_tables(&db, "gen-1").unwrap();
         db
+    }
+
+    #[test]
+    fn a_new_generation_settles_executions_left_in_flight() {
+        let mut db = setup_db();
+        db.execute(
+            "INSERT INTO core_execution_runs (
+               execution_id, idempotency_key, owner_generation, source_role, source_client_id,
+               source_epoch, task_id, kind, payload_json, status, revision, executor_client_id,
+               executor_epoch, attempt, created_at_ms, updated_at_ms
+             ) VALUES ('exec-orphan', 'ik-orphan', 'gen-1', 'ui', 'win-1', 1, 'task-1', 'pi_turn',
+                       '{}', 'running', 3, 'pi-1', 1, 1, 1000, 1000)",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO core_execution_runs (
+               execution_id, idempotency_key, owner_generation, source_role, source_client_id,
+               source_epoch, task_id, kind, payload_json, status, revision, created_at_ms, updated_at_ms
+             ) VALUES ('exec-done', 'ik-done', 'gen-1', 'ui', 'win-1', 1, 'task-1', 'pi_turn',
+                       '{}', 'completed', 2, 1000, 1000)",
+            [],
+        )
+        .unwrap();
+
+        let swept = sweep_orphaned_executions(&mut db).unwrap();
+
+        assert_eq!(swept, 1);
+        let orphan = fetch_execution(&db, "exec-orphan").unwrap().unwrap();
+        assert_eq!(orphan.status, "failed");
+        assert_eq!(orphan.revision, 4);
+        assert_eq!(
+            orphan.error_message.as_deref(),
+            Some("executor exited with the previous Core generation")
+        );
+        let done = fetch_execution(&db, "exec-done").unwrap().unwrap();
+        assert_eq!(done.status, "completed");
+        let events: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM core_domain_events
+                 WHERE entity_id = 'exec-orphan' AND kind = 'execution.failed'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(events, 1);
     }
 
     #[test]

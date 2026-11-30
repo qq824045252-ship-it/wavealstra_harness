@@ -298,6 +298,41 @@ fn spawn_detached_pi_host(
     Ok(child.id())
 }
 
+/// Promotes the turns a restarted host reports as recovered, and settles controls that no executor
+/// can claim any more. Returns `(recovered_turns, expired_controls)`.
+pub(crate) fn settle_recovered_executions(
+    conn: &Connection,
+    host_generation: &str,
+    recovered_task_ids: &[String],
+    now: i64,
+) -> crate::Result<(usize, usize)> {
+    let mut recovered = 0usize;
+    for task_id in recovered_task_ids {
+        // Only a conversation turn is resumable by the host. A transient control that happened to
+        // share the task id (Dots cycles use `mybuddy-dots`) was never handed to this host and
+        // would never be settled by it, so promoting it to `running` kept an execution slot
+        // occupied forever.
+        recovered += conn.execute(
+            "UPDATE core_execution_runs
+             SET status = 'running', owner_generation = ?1, wait_reason = 'recovered_in_host', revision = revision + 1
+             WHERE task_id = ?2 AND kind = 'pi_turn' AND status IN ('queued', 'waiting_executor')",
+            params![host_generation, task_id],
+        )?;
+    }
+    // Controls left behind by the previous host belong to requesters that have long given up.
+    // Nothing can settle them now, so release the slots instead of starving every later send.
+    let expired = conn.execute(
+        "UPDATE core_execution_runs
+         SET status = 'failed', error_message = 'transient control expired before an executor claimed it',
+             revision = revision + 1, updated_at_ms = ?1
+         WHERE kind = 'pi_control'
+           AND status IN ('queued', 'waiting_executor', 'dispatching', 'running')
+           AND updated_at_ms <= ?2",
+        params![now, now - 120_000],
+    )?;
+    Ok((recovered, expired))
+}
+
 fn read_all_hosts(db: &Connection) -> crate::Result<Vec<PiHostRecord>> {
     let mut stmt = db.prepare(
         "SELECT host_id, pid, core_generation, host_generation, storage_root, db_path, pi_version, status,
@@ -1173,13 +1208,19 @@ pub fn execute_write_in_phase(
                 }),
             )?;
             events.push(ev);
-            for task_id in &recovered_task_ids {
-                tx.execute(
-                    "UPDATE core_execution_runs
-                     SET status = 'running', owner_generation = ?1, wait_reason = 'recovered_in_host', revision = revision + 1
-                     WHERE task_id = ?2 AND status IN ('queued', 'waiting_executor')",
-                    params![&host_generation, task_id],
-                )?;
+            let (_, expired) = settle_recovered_executions(&tx, &host_generation, &recovered_task_ids, now)?;
+            if expired > 0 {
+                events.push(append_event(
+                    &tx,
+                    &core_gen,
+                    &host_generation,
+                    "execution",
+                    "execution.expired",
+                    &host_id,
+                    1,
+                    None,
+                    &json!({ "expired": expired, "reason": "transient_control_expired" }),
+                )?);
             }
             tracker.set_ready_capabilities(
                 capabilities.clone().map(|v| v.into_iter().collect()),
@@ -2061,5 +2102,50 @@ mod tests {
             )
             .unwrap();
         assert_eq!(auto_restart, 0);
+    }
+
+    #[test]
+    fn recovery_promotes_turns_but_never_controls() {
+        let db = setup_test_db();
+        let now = 1_000_000;
+        for (id, kind, status) in [
+            ("exec-turn", "pi_turn", "queued"),
+            ("exec-open", "pi_control", "queued"),
+            ("exec-stuck", "pi_control", "running"),
+        ] {
+            db.execute(
+                "INSERT INTO core_execution_runs (
+                   execution_id, idempotency_key, owner_generation, source_role, source_client_id,
+                   source_epoch, task_id, kind, payload_json, status, revision, created_at_ms, updated_at_ms
+                 ) VALUES (?1, ?2, 'gen-1', 'ui', 'c1', 1, 'mybuddy-dots', ?3, '{}', ?4, 1, ?5, ?5)",
+                params![id, format!("ik-{id}"), kind, status, now - 600_000],
+            )
+            .unwrap();
+        }
+
+        let (recovered, expired) =
+            settle_recovered_executions(&db, "gen-2", &["mybuddy-dots".into()], now).unwrap();
+
+        assert_eq!(recovered, 1);
+        assert_eq!(expired, 2);
+        let status = |id: &str| -> String {
+            db.query_row(
+                "SELECT status FROM core_execution_runs WHERE execution_id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(status("exec-turn"), "running");
+        assert_eq!(status("exec-open"), "failed");
+        assert_eq!(status("exec-stuck"), "failed");
+        let reason: Option<String> = db
+            .query_row(
+                "SELECT wait_reason FROM core_execution_runs WHERE execution_id = 'exec-turn'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(reason.as_deref(), Some("recovered_in_host"));
     }
 }
