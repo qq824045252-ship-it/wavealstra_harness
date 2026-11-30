@@ -124,6 +124,14 @@ export class PiNodeHost {
   private closed = false;
   private progressErrors = 0;
   private readonly reportersByTask = new Map<string, Set<ActiveProgressReporter>>();
+  // A durable turn keeps streaming after its dispatch returns, and a second turn can start while
+  // the first one is still running. Progress reporters belong to a dispatch, so the frame that
+  // lands between two dispatches has no recipient at all. Holding the newest durable frame here
+  // lets the next dispatch's reporter apply it: losing the final `busy: false` snapshot is what
+  // left the renderer stuck on "发送中…" forever.
+  private readonly deferredFrames = new Map<string, { progress: unknown; at: number }>();
+  private static readonly DEFERRED_FRAME_TTL_MS = 120_000;
+  private static readonly MAX_DEFERRED_FRAMES = 64;
 
   constructor(private readonly options: PiNodeHostOptions) {
     this.hostId = options.hostId?.trim() || `pi-host-${process.pid}-${randomUUID().slice(0, 8)}`;
@@ -171,6 +179,7 @@ export class PiNodeHost {
       this.reportersByTask.set(taskId, set);
     }
     set.add(reporter);
+    this.flushDeferredFrame(taskId, reporter);
     return () => {
       set?.delete(reporter);
       if (set?.size === 0) this.reportersByTask.delete(taskId);
@@ -179,13 +188,47 @@ export class PiNodeHost {
 
   private pushProgressToTask(taskId: string, progress: unknown, opts?: { ephemeral?: boolean }): void {
     const reporters = this.reportersByTask.get(taskId);
-    if (!reporters?.size) return;
+    if (!reporters?.size) {
+      this.deferFrame(taskId, progress, opts);
+      return;
+    }
+    this.deferredFrames.delete(taskId);
     for (const reporter of reporters) {
       void reporter.reportProgress(progress, opts).catch(error => {
         this.progressErrors += 1;
         console.warn("[PiNodeHost] progress delivery failed:", error instanceof Error ? error.message : String(error));
       });
     }
+  }
+
+  private deferFrame(taskId: string, progress: unknown, opts?: { ephemeral?: boolean }): void {
+    if (opts?.ephemeral) return;
+    const frame = progress as { kind?: unknown; patch?: { type?: unknown } };
+    // Only durable state frames are worth replaying: text deltas are superseded by the next
+    // snapshot, and replaying a lifecycle event would re-announce a turn that already settled.
+    const durable = frame?.kind === "ui_patch"
+      && (frame.patch?.type === "durable_delta" || frame.patch?.type === "durable_snapshot");
+    if (!durable) return;
+    const now = Date.now();
+    for (const [id, held] of this.deferredFrames) {
+      if (now - held.at > PiNodeHost.DEFERRED_FRAME_TTL_MS) this.deferredFrames.delete(id);
+    }
+    if (!this.deferredFrames.has(taskId) && this.deferredFrames.size >= PiNodeHost.MAX_DEFERRED_FRAMES) {
+      const oldest = [...this.deferredFrames.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+      if (oldest) this.deferredFrames.delete(oldest[0]);
+    }
+    this.deferredFrames.set(taskId, { progress, at: now });
+  }
+
+  private flushDeferredFrame(taskId: string, reporter: ActiveProgressReporter): void {
+    const held = this.deferredFrames.get(taskId);
+    if (!held) return;
+    this.deferredFrames.delete(taskId);
+    if (Date.now() - held.at > PiNodeHost.DEFERRED_FRAME_TTL_MS) return;
+    void reporter.reportProgress(held.progress).catch(error => {
+      this.progressErrors += 1;
+      console.warn("[PiNodeHost] deferred frame delivery failed:", error instanceof Error ? error.message : String(error));
+    });
   }
 
   async start(): Promise<{

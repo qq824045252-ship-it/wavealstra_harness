@@ -378,21 +378,32 @@ const computerBatchStepSchema = Type.Object({
   background: Type.Optional(Type.Boolean()),
 }, { additionalProperties: false });
 
+/**
+ * The Windows automation host has no SetWindowPos channel, so these two actions can only ever
+ * fail there. Advertising them anyway costs the agent a wasted round per attempt; the Linux
+ * Hyprland backend implements both through hyprctl.
+ */
+const WINDOW_GEOMETRY_ACTIONS = new Set<string>(["move_window", "resize_window"]);
+const COMPUTER_EXEC_ACTIONS = [
+  "attach_app",
+  "status",
+  "active_window", "list_windows", "inspect_window",
+  "focus_window", "wait_for_window",
+  "screenshot", "screenshot_window", "ocr_window",
+  "inspect_controls", "find_control", "invoke_control", "set_control_value",
+  "move_client", "click_client", "drag_client", "scroll_client",
+  "mouse_down_client", "mouse_up_client", "key_down", "key_up",
+  "paste_text", "drag_screen",
+  "move_window", "resize_window",
+  "mouse_move", "mouse_click", "mouse_drag", "scroll",
+  "key_press", "type_text",
+] as const;
+const availableComputerExecActions = COMPUTER_EXEC_ACTIONS.filter(
+  action => !(currentPlatformId === "windows" && WINDOW_GEOMETRY_ACTIONS.has(action)),
+);
+
 const computerExecSchema = Type.Object({
-  action: Type.Optional(Type.Union([
-    Type.Literal("attach_app"),
-    Type.Literal("status"),
-    Type.Literal("active_window"), Type.Literal("list_windows"), Type.Literal("inspect_window"),
-    Type.Literal("focus_window"), Type.Literal("wait_for_window"),
-    Type.Literal("screenshot"), Type.Literal("screenshot_window"), Type.Literal("ocr_window"),
-    Type.Literal("inspect_controls"), Type.Literal("find_control"), Type.Literal("invoke_control"), Type.Literal("set_control_value"),
-    Type.Literal("move_client"), Type.Literal("click_client"), Type.Literal("drag_client"), Type.Literal("scroll_client"),
-    Type.Literal("mouse_down_client"), Type.Literal("mouse_up_client"), Type.Literal("key_down"), Type.Literal("key_up"),
-    Type.Literal("paste_text"), Type.Literal("drag_screen"),
-    Type.Literal("move_window"), Type.Literal("resize_window"),
-    Type.Literal("mouse_move"), Type.Literal("mouse_click"), Type.Literal("mouse_drag"), Type.Literal("scroll"),
-    Type.Literal("key_press"), Type.Literal("type_text"),
-  ])),
+  action: Type.Optional(Type.Union(availableComputerExecActions.map(action => Type.Literal(action)))),
   actions: Type.Optional(Type.Array(computerBatchStepSchema, {
     minItems: 1,
     maxItems: 8,

@@ -166,8 +166,10 @@ function requireShort(value: string | undefined, label: string, max = 4_000): st
   return normalized;
 }
 
-function normalizeKeyToken(token: string): string {
-  const normalized = token.trim().toUpperCase();
+export function normalizeKeyToken(token: string): string {
+  // `Page_Down`, `page-down` and `page down` all name the same key, and a model that guesses a
+  // separator used to lose the whole call on a naming detail. Fold separators before the lookup.
+  const normalized = token.trim().replace(/[\s_-]+/g, "").toUpperCase();
   const aliases: Record<string, string> = {
     CTRL: "ControlKey", CONTROL: "ControlKey", SHIFT: "ShiftKey", ALT: "Menu",
     ENTER: "Enter", RETURN: "Enter", ESC: "Escape", ESCAPE: "Escape", TAB: "Tab",
@@ -180,9 +182,30 @@ function normalizeKeyToken(token: string): string {
     VOLUMEUP: "VolumeUp", VOLUMEDOWN: "VolumeDown", VOLUMEMUTE: "VolumeMute",
   };
   if (aliases[normalized]) return aliases[normalized];
+  // Canonical names that already appear as alias targets (`ControlKey`, `PageDown`, …) round-trip,
+  // so a model that reads the tool result and passes the same spelling back keeps working.
+  const canonical = Object.values(aliases).find(value => value.toUpperCase() === normalized);
+  if (canonical) return canonical;
   if (/^F(?:[1-9]|1[0-9]|2[0-4])$/.test(normalized)) return normalized;
   if (/^[A-Z0-9]$/.test(normalized)) return normalized;
-  throw new Error(`不支持的按键：${token}`);
+  throw new Error(`不支持的按键：${token}（示例：PageDown、ControlKey、VK_A、F5）`);
+}
+
+/**
+ * `scroll`/`scroll_client` measure distance in `delta_x`/`delta_y` (or wheel `notches`), but a
+ * model that just placed a click with `x`/`y` keeps the habit and passes the distance there.
+ * Reading a bare `x`/`y` as the scroll distance (only when no delta was given) turns that guess
+ * into a working call instead of a rejected round.
+ */
+export function scrollIntent(input: ComputerExecInput): { deltaX: number; deltaY: number; notches?: number } {
+  const deltaX = Math.round(input.deltaX ?? 0);
+  const deltaY = Math.round(input.deltaY ?? 0);
+  if (deltaX || deltaY || input.notches) return { deltaX, deltaY, notches: input.notches };
+  return {
+    deltaX: Number.isFinite(input.x) ? Math.round(Number(input.x)) : 0,
+    deltaY: Number.isFinite(input.y) ? Math.round(Number(input.y)) : 0,
+    notches: undefined,
+  };
 }
 
 function safeArtifactName(window: WindowInfo, extension = "png"): string {
@@ -760,11 +783,32 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
       || current.processId !== observation.window.processId
       || current.className !== observation.window.className
       || current.dpi !== observation.window.dpi;
-    if (identityChanged || geometryChanged) {
-      throw new WindowsAutomationError("STALE_OBSERVATION", "Window identity or client size changed since observation", { observation: observation.window, current });
+    if (identityChanged) {
+      throw new WindowsAutomationError("STALE_OBSERVATION", "Window identity changed since observation", { observation: observation.window, current });
+    }
+    if (geometryChanged) {
+      // A resize or a layout shift moves the client rect, but the window is still the same one and
+      // its element anchors are relative to that rect. Refresh the rect instead of asking for a new
+      // observation: WeChat opens a panel on almost every click, so treating that as staleness
+      // burned a re-observe round on nearly every action.
+      observation.window = current;
     }
     const currentForeground = current.foreground ? current.handle : await this.foregroundHandle(signal);
-    if (!observation.foregroundHandle || currentForeground !== observation.foregroundHandle) throw new WindowsAutomationError("FOCUS_FAILED", "观测后前台窗口已切换或无法确认，请重新观测目标，拒绝基于旧焦点发送输入");
+    if (!observation.foregroundHandle || currentForeground !== observation.foregroundHandle) {
+      // The observation already names the window it belongs to and the host can focus it, so a
+      // changed foreground is something to correct here, not a reason to send the model back
+      // through a full re-observation.
+      const focused = await this.request<"focus_window", { window: unknown }>("focus_window", {
+        target: { windowHandle: current.handle, expectedProcessId: current.processId },
+      }, signal);
+      current = normalizeWindowInfo(focused.window);
+      const after = current.foreground ? current.handle : await this.foregroundHandle(signal);
+      if (!after || after !== current.handle) {
+        throw new WindowsAutomationError("FOCUS_FAILED", "目标窗口未能取得前台焦点，请重新观测后重试", { target: compactWindowInfo(current) });
+      }
+      observation.window = current;
+      observation.foregroundHandle = current.handle;
+    }
     const selectorMismatch = (requested.windowHandle && requested.windowHandle !== current.handle)
       || (requested.processId && requested.processId !== current.processId)
       || (requested.className && requested.className !== current.className)
@@ -1118,8 +1162,9 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
         target, x: requireFinite(input.x, "x"), y: requireFinite(input.y, "y"), x2: requireFinite(input.x2, "x2"), y2: requireFinite(input.y2, "y2"),
         button: input.button, steps: input.steps, durationMs: input.durationMs,
       }, signal);
+      const scroll = scrollIntent(input);
       return this.request("scroll_client", {
-        target, x: input.x, y: input.y, deltaX: input.deltaX, deltaY: input.deltaY, notches: input.notches,
+        target, x: input.x, y: input.y, deltaX: scroll.deltaX, deltaY: scroll.deltaY, notches: scroll.notches,
       }, signal);
     }, signal);
     return { action: input.action, ...(observed.result as object), observation: observed.observation, detail: "window-scoped guarded input" };
@@ -1143,8 +1188,13 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
         return this.request("mouse_click", { x: hasX ? Number(input.x) : undefined, y: hasY ? Number(input.y) : undefined, button: input.button }, signal);
       }
       if (input.action === "mouse_drag") return this.request("mouse_drag", { x: requireFinite(input.x, "x"), y: requireFinite(input.y, "y"), x2: requireFinite(input.x2, "x2"), y2: requireFinite(input.y2, "y2"), button: input.button }, signal);
-      const deltaX = Math.round(input.deltaX ?? 0); const deltaY = Math.round(input.deltaY ?? 0);
-      if (!deltaX && !deltaY) throw new Error("scroll 需要非零 delta_x 或 delta_y");
+      const scroll = scrollIntent(input);
+      // The screen-level host action only understands deltas, so fold wheel notches into them.
+      const deltaX = scroll.deltaX;
+      const deltaY = scroll.deltaY || Math.round((scroll.notches ?? 0) * 120);
+      if (!deltaX && !deltaY) {
+        throw new Error("scroll 需要非零 delta_x、delta_y 或 notches（也可直接传 x/y 作为滚动距离）");
+      }
       return this.request("scroll", { deltaX, deltaY }, signal);
     }, signal);
     return { action: input.action, ...(observed.result as object), observation: observed.observation, detail: "legacy desktop-coordinate fallback" };

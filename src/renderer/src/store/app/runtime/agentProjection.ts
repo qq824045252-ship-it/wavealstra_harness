@@ -100,7 +100,14 @@ export function createAgentProjectionActions(
       }
 
       if (patch.type === "durable_delta") {
-        if (storeContext.runtime.retiredDurableEpochs.get(patch.taskId)?.has(patch.delta.epoch)) return;
+        if (storeContext.runtime.retiredDurableEpochs.get(patch.taskId)?.has(patch.delta.epoch)) {
+          // A writer generation that already retired can still have deltas in flight. Dropping them
+          // silently is how a finished turn stays "发送中…": nothing else asks the live writer for
+          // the revision this window is missing. The resync coalesces concurrent requests, so a
+          // straggler costs at most one extra read.
+          if (!storeContext.runtime.deletedTaskRuntimeTombstones.has(patch.taskId)) resync(patch.taskId, patch.delta);
+          return;
+        }
         if (storeContext.runtime.durableResyncs.has(patch.taskId)) { resync(patch.taskId, patch.delta); return; }
         const known = get().tasks.find(task => task.id === patch.taskId)?.durable;
         const result = applyDurableDelta<ChatMessageDto, DurableBotState>(known?.epoch !== undefined ? known : undefined, patch.delta);

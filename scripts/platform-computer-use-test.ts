@@ -13,6 +13,7 @@ import {
   DEFAULT_LINUX_OCR_LANGUAGES, describeLinuxOcrProvider, ocrInstallCandidates,
   ocrSearchCandidates, resolveOcrProvider,
 } from "../src/main/platform/computer-use/ocr";
+import { normalizeKeyToken, scrollIntent } from "../src/main/platform/computer-use/windows/WindowsComputerUseBackend";
 import { createComputerUseBackend, resetComputerUseBackends } from "../src/main/platform/computer-use/index";
 import { createActivityNotice, noticeMessage, phasePresentation } from "../src/main/platform/computer-use/linux/activityNotice";
 import {
@@ -261,6 +262,23 @@ await check("factory returns a cached backend per platform", () => {
   assert.equal(macos.available, false);
   assert.notEqual(windows, linux);
   resetComputerUseBackends();
+});
+
+await check("windows key names and scroll spellings accept the separators models write", () => {
+  assert.equal(normalizeKeyToken("Page_Down"), "PageDown");
+  assert.equal(normalizeKeyToken("page-down"), "PageDown");
+  assert.equal(normalizeKeyToken(" page down "), "PageDown");
+  assert.equal(normalizeKeyToken("ControlKey"), "ControlKey");
+  assert.throws(() => normalizeKeyToken("no_such_key"), /不支持的按键：no_such_key/);
+  // A model that just clicked with x/y keeps the habit; that guess is the scroll distance now.
+  assert.deepEqual(
+    scrollIntent({ action: "scroll", taskId: "task", x: 0, y: -300 } as never),
+    { deltaX: 0, deltaY: -300, notches: undefined },
+  );
+  assert.deepEqual(
+    scrollIntent({ action: "scroll", taskId: "task", deltaY: -600, y: 5 } as never),
+    { deltaX: 0, deltaY: -600, notches: undefined },
+  );
 });
 
 await check("linux platform switches force renderer accessibility and open the AT-SPI gate", () => {

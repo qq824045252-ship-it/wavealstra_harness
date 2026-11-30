@@ -38,6 +38,20 @@ export async function readTaskHistory(
   }
 }
 
+/** Drops optimistic user bubbles the writer has already accepted (or is still holding). */
+function trimAcknowledgedInputs(
+  snapshot: DurableBotHistory,
+  inputs: Task["botPendingSubmissions"],
+): Task["botPendingSubmissions"] {
+  if (!inputs?.length) return inputs;
+  const acknowledged = new Set([
+    ...snapshot.messages.map(message => message.inputRequestId),
+    ...snapshot.pendingInputs.map(input => input.inputRequestId),
+  ]);
+  const remaining = inputs.filter(input => !acknowledged.has(input.id));
+  return remaining.length === inputs.length ? inputs : remaining;
+}
+
 export function projectDurableHistory(storeContext: AppContext, taskId: string, snapshot: DurableBotHistory): void {
   const { get, set } = storeContext;
   if (storeContext.runtime.deletedTaskRuntimeTombstones.has(taskId)) return;
@@ -51,8 +65,21 @@ export function projectDurableHistory(storeContext: AppContext, taskId: string, 
   if (
     snapshot.epoch !== undefined && known?.durable?.epoch === snapshot.epoch &&
     known.durable.revision >= snapshot.revision
-  )
+  ) {
+    // The snapshot projects nothing new, but it still proves which inputs the writer accepted.
+    // Skipping the trim together with the projection is how one stale revision kept a finished
+    // send on "发送中…": every later snapshot compared equal and returned before reaching it.
+    const remaining = trimAcknowledgedInputs(snapshot, known.botPendingSubmissions);
+    if (remaining !== known.botPendingSubmissions) {
+      set((state) => ({
+        tasks: state.tasks.map((item) =>
+          item.id === taskId
+            ? { ...item, botPendingSubmissions: remaining?.length ? remaining : undefined }
+            : item),
+      }));
+    }
     return;
+  }
   const priorRows = new Map(snapshot.epoch !== undefined && known?.durable?.epoch === snapshot.epoch ? known.durable.messages.map(message => [message.id, message]) : []);
   const priorMessages = new Map(known?.durable && known.durable.historyId !== snapshot.historyId ? [] : known?.messages.map(message => [message.id, message]));
   const messages: ChatMessage[] = snapshot.messages.map((message) => {
@@ -81,11 +108,7 @@ export function projectDurableHistory(storeContext: AppContext, taskId: string, 
   set((state) => {
     const prior = state.tasks.find((task) => task.id === taskId);
     const localInputs = prior?.botPendingSubmissions;
-    const acknowledged = localInputs?.length ? new Set([
-      ...snapshot.messages.map(message => message.inputRequestId),
-      ...snapshot.pendingInputs.map(input => input.inputRequestId),
-    ]) : undefined;
-    const remaining = acknowledged ? localInputs?.filter(input => !acknowledged.has(input.id)) : localInputs;
+    const remaining = trimAcknowledgedInputs(snapshot, localInputs);
     const task: Task = {
       ...prior,
       id: taskId,

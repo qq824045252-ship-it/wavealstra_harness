@@ -444,6 +444,26 @@ export function createSendMessageActions(
             }
             return;
           }
+          // The admission receipt is the writer's own word that this input landed. Waiting for a
+          // snapshot to prove it is how a lost durable frame pins the bubble on "发送中…" forever:
+          // the turn can finish, persist, and still never push a frame back to this window.
+          if (isDurable && result?.receipt) {
+            set((s) => {
+              const current = s.tasks.find((item) => item.id === activeTaskId);
+              const pending = current?.botPendingSubmissions;
+              if (!pending?.some((input) => input.id === userMsgId && input.submitting)) return s;
+              return {
+                tasks: s.tasks.map((item) =>
+                  item.id === activeTaskId
+                    ? {
+                        ...item,
+                        botPendingSubmissions: pending.map((input) =>
+                          input.id === userMsgId ? { ...input, submitting: false } : input),
+                      }
+                    : item),
+              };
+            });
+          }
           // 普通 prompt 的 Promise 在整轮结束后返回，可作为漏失 agent_end 的兜底；
           // steer/followUp 的 Promise 只表示“已入队”，绝不能据此结束 UI 流式态。
           // result 为空兼容热更新期间尚未重启的旧主进程；流式投递按 queued 处理更安全。
