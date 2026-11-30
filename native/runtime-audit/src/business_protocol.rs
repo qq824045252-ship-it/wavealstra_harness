@@ -1877,17 +1877,37 @@ pub fn events_snapshot(db: &Connection, domain_filter: Option<&str>) -> crate::R
         vec![]
     };
     let executions = if domain_filter.is_none() || domain_filter == Some("execution") {
+        // The snapshot only feeds state rebuilding: carrying each execution's payload and result
+        // blobs made it tens of megabytes and pushed the reply past the wire frame limit.
         let mut stmt = db.prepare(
             "SELECT execution_id, idempotency_key, owner_generation, source_role, source_client_id, source_epoch,
-                    task_id, kind, payload_json, status, revision, executor_client_id, executor_epoch, attempt,
-                    result_json, error_message, wait_reason, created_at_ms, updated_at_ms
+                    task_id, kind, status, revision, executor_client_id, executor_epoch, attempt,
+                    error_message, wait_reason, created_at_ms, updated_at_ms
              FROM core_execution_runs ORDER BY created_at_ms DESC LIMIT 512",
         )?;
-        stmt.query_map([], row_to_execution)?
-            .collect::<std::result::Result<Vec<_>, _>>()?
-            .into_iter()
-            .map(|r| serde_json::to_value(r).unwrap_or(Value::Null))
-            .collect::<Vec<_>>()
+        stmt.query_map([], |row| {
+            Ok(json!({
+                "executionId": row.get::<_, String>(0)?,
+                "idempotencyKey": row.get::<_, String>(1)?,
+                "ownerGeneration": row.get::<_, String>(2)?,
+                "sourceRole": row.get::<_, String>(3)?,
+                "sourceClientId": row.get::<_, String>(4)?,
+                "sourceEpoch": row.get::<_, i64>(5)?,
+                "taskId": row.get::<_, String>(6)?,
+                "kind": row.get::<_, String>(7)?,
+                "payload": Value::Object(Default::default()),
+                "status": row.get::<_, String>(8)?,
+                "revision": row.get::<_, i64>(9)?,
+                "executorClientId": row.get::<_, Option<String>>(10)?,
+                "executorEpoch": row.get::<_, Option<i64>>(11)?,
+                "attempt": row.get::<_, i64>(12)?,
+                "errorMessage": row.get::<_, Option<String>>(13)?,
+                "waitReason": row.get::<_, Option<String>>(14)?,
+                "createdAtMs": row.get::<_, i64>(15)?,
+                "updatedAtMs": row.get::<_, i64>(16)?,
+            }))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?
     } else {
         vec![]
     };

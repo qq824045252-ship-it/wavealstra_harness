@@ -219,8 +219,10 @@ export interface ApplicationDatabaseIdentity {
 
 export class RuntimeAuditUnknownOperationError extends Error {
   readonly code = "RUNTIME_OPERATION_UNKNOWN";
-  constructor(readonly requestId: string, readonly operation: string) {
-    super("操作仍在处理或结果尚未确认，请先查看操作状态，避免重复执行");
+  constructor(readonly requestId: string, readonly operation: string, readonly reason?: string) {
+    // The operation and the transport reason are the only way to tell a slow writer apart
+    // from a dead connection once the reply is gone; a bare "unknown" hid both.
+    super(`操作 ${operation} 仍在处理或结果尚未确认${reason ? `（${reason}）` : ""}，请先查看操作状态，避免重复执行`);
     this.name = "RuntimeAuditUnknownOperationError";
   }
 }
@@ -2483,7 +2485,7 @@ export class RuntimeAuditReader implements PiStorageClient {
       this.unconfirmed.set(entry.id, { operation: entry.operation, lane: entry.lane });
       // Receipts remain queryable in Core; the UI diagnostic cache itself is bounded.
       if (this.unconfirmed.size > 1_024) this.unconfirmed.delete(this.unconfirmed.keys().next().value!);
-      entry.reject(new RuntimeAuditUnknownOperationError(entry.id, entry.operation));
+      entry.reject(new RuntimeAuditUnknownOperationError(entry.id, entry.operation, "会话结束时仍未收到回执"));
     } else if (entry.mutation && knownFailure) {
       entry.reject(new RuntimeAuditOperationFailedError(entry.id, entry.operation, failureReason));
     } else if ((entry.mutation || entry.capability) && outcome !== "completed" && value === undefined) {

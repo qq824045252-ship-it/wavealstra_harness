@@ -1144,18 +1144,23 @@ fn write_reply(id: &RequestId, result: Result<Data>, inference: bool) -> Result<
             Reply::Error
         }
     };
+    let wire = |reply| WireReply {
+        history_lane: true,
+        reply_id: id.as_deref(),
+        inference,
+        scan: None,
+        maintenance: None,
+        reply,
+    };
+    let mut line = serde_json::to_vec(&wire(reply))?;
+    if line.len() >= MAX_REPLY_BYTES {
+        // A reply larger than the supervisor's frame limit used to be written anyway, which made
+        // the relay drop the whole session and take the Core down with it. Answer with an error
+        // frame instead so one request fails and the runtime keeps serving everything else.
+        line = serde_json::to_vec(&wire(Reply::Error))?;
+    }
     let mut output = BufWriter::new(io::stdout().lock());
-    serde_json::to_writer(
-        &mut output,
-        &WireReply {
-            history_lane: true,
-            reply_id: id.as_deref(),
-            inference,
-            scan: None,
-            maintenance: None,
-            reply,
-        },
-    )?;
+    output.write_all(&line)?;
     output.write_all(b"\n")?;
     output.flush()?;
     Ok(())
@@ -5325,7 +5330,33 @@ fn run() -> Result<()> {
 }
 
 fn main() {
+    // Temporary diagnostic: the desktop starts this process without a console, so a panic would
+    // otherwise disappear. The trace files are removed once the shutdown reason is understood.
+    let directory = std::env::args()
+        .nth(1)
+        .map(std::path::PathBuf::from)
+        .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
+        .unwrap_or_else(std::env::temp_dir);
+    let hook_directory = directory.clone();
+    std::panic::set_hook(Box::new(move |info| {
+        use std::io::Write;
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(hook_directory.join("core-panic.log"))
+        {
+            let _ = writeln!(file, "{info}");
+        }
+    }));
     if let Err(error) = run() {
+        use std::io::Write;
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(directory.join("core-exit.log"))
+        {
+            let _ = writeln!(file, "run failed: {error}");
+        }
         eprintln!("Runtime audit read failed: {error}");
         std::process::exit(1);
     }

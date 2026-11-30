@@ -516,8 +516,18 @@ export async function preparePackagedCoreDatabase(executable: string, dataDirect
   await initializeCoreDatabase(executable, requestedDirectory, join(requestedDirectory, "app.db"), expectedVersion, releaseVersion);
 }
 
+function isTransportFailure(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /ECONNREFUSED|ECONNRESET|EPIPE|socket|closed|ended|refused/i.test(message);
+}
+
 /** Starts only a detached supervisor. Its OS guards arbitrate concurrent launches; the
  * client never removes a lease or guesses owner death from an unreachable TCP port. */
+function processAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
 export async function connectCoreWorker(executable: string, dbPath: string, options: ConnectCoreOptions): Promise<RuntimeCoreClient> {
   await mkdir(options.dataDirectory, { recursive: true });
   const [database, directory] = await Promise.all([resolveCoreDatabasePath(dbPath), realpath(options.dataDirectory)]);
@@ -525,18 +535,28 @@ export async function connectCoreWorker(executable: string, dbPath: string, opti
   const deadline = Date.now() + (options.timeoutMs ?? CONNECT_TIMEOUT_MS);
   let nextLaunch = 0;
   let lastError: Error | undefined;
+  let endpointFailures = 0;
+  let settledEndpoint = false;
   while (Date.now() < deadline) {
     if (options.signal?.aborted) throw abortError();
     const endpoint = await readEndpoint(directory, database);
+    settledEndpoint = false;
     if (endpoint) {
       try {
         if (endpoint.binaryHash === binary.hash && endpoint.protocol !== PROTOCOL) {
           throw new Error(`Core executable protocol ${endpoint.protocol} does not match host protocol ${PROTOCOL}`);
         }
-        if (endpoint.binaryHash !== binary.hash) {
+        // A stale endpoint (dead supervisor, or a previous image) has to be retired before a new
+        // supervisor may claim the lease; a live endpoint is only ever reused.
+        if (endpoint.binaryHash !== binary.hash || !processAlive(endpoint.pid)) {
           await stopEndpoint(endpoint, directory, binary.executable, deadline, options.signal);
           nextLaunch = 0;
         } else {
+          // The published endpoint owns the lease. Retrying it is the only safe move: launching
+          // another supervisor here makes it take the lease over and kill the healthy Core, and
+          // every client doing that in turn produces the restart loop that dropped Pi host
+          // registrations. Only a transport failure means the endpoint is actually stale.
+          settledEndpoint = true;
           return await connectEndpoint(
             endpoint,
             options.signal,
@@ -546,6 +566,13 @@ export async function connectCoreWorker(executable: string, dbPath: string, opti
         }
       }
       catch (error) { lastError = error as Error; if (options.signal?.aborted) throw error; }
+    }
+    if (settledEndpoint) {
+      endpointFailures = isTransportFailure(lastError) ? endpointFailures + 1 : 0;
+      if (endpointFailures < 2) {
+        await pause(Math.min(ATTEMPT_TIMEOUT_MS, Math.max(1, deadline - Date.now())), options.signal);
+        continue;
+      }
     }
     // A failed lease acquisition exits promptly. Rate limiting prevents startup storms
     // while a previous worker is safely draining after its parent's death.

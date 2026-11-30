@@ -345,9 +345,9 @@ export class CoreBusinessClient {
               }) + "\n");
             } catch { /* ignore */ }
           }
-          reject(new RuntimeAuditUnknownOperationError(requestId, operation));
+          reject(new RuntimeAuditUnknownOperationError(requestId, operation, `超过 ${timeoutMs}ms 未收到回复`));
         } else {
-          const err = new Error(`Core business request timed out: ${operation}`) as Error & { requestId?: string };
+          const err = new Error(`Core business request timed out after ${timeoutMs}ms: ${operation}`) as Error & { requestId?: string };
           err.requestId = requestId;
           reject(err);
         }
@@ -367,7 +367,7 @@ export class CoreBusinessClient {
         clearTimeout(entry.timer);
         if (mutating) {
           this.noteUnconfirmed(requestId, operation);
-          reject(new RuntimeAuditUnknownOperationError(requestId, operation));
+          reject(new RuntimeAuditUnknownOperationError(requestId, operation, `发送失败：${err.message}`));
         } else {
           reject(err);
         }
@@ -823,9 +823,9 @@ export class CoreBusinessClient {
       clearTimeout(entry.timer);
       if (entry.mutating) {
         this.noteUnconfirmed(requestId, entry.operation);
-        entry.reject(new RuntimeAuditUnknownOperationError(requestId, entry.operation));
+        entry.reject(new RuntimeAuditUnknownOperationError(requestId, entry.operation, "连接在回复前关闭"));
       } else {
-        entry.reject(new Error("CoreBusinessClient connection closed"));
+        entry.reject(new Error(`CoreBusinessClient connection closed: ${entry.operation}`));
       }
     }
     this.pending.clear();

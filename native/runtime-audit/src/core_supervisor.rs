@@ -240,6 +240,7 @@ struct Relay {
     stopping: AtomicBool,
     explicit_stop: AtomicBool,
     generation: String,
+    directory: std::path::PathBuf,
 }
 
 fn frame(value: Value) -> Vec<u8> {
@@ -989,12 +990,26 @@ impl Relay {
     }
 }
 
+
+/// Temporary diagnostic: the desktop starts the supervisor without a console, so its stderr is
+/// invisible; this appends the supervision timeline to the data directory instead.
+fn trace(directory: &std::path::Path, message: &str) {
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(directory.join("supervise-trace.log"))
+    {
+        let _ = writeln!(file, "{} {}", core_lease::now_ms(), message);
+    }
+}
+
 fn relay_worker_input(
     mut input: ChildStdin,
     rx: mpsc::Receiver<Vec<u8>>,
     count: Arc<AtomicUsize>,
     bytes: Arc<AtomicUsize>,
-    finished: mpsc::Sender<()>,
+    keep_open: mpsc::Receiver<()>,
 ) {
     thread::spawn(move || {
         for line in rx {
@@ -1004,7 +1019,10 @@ fn relay_worker_input(
                 break;
             }
         }
-        let _ = finished.send(());
+        // The worker treats end-of-input as a shutdown request, so its stdin must outlive the
+        // supervisor's own input queue: the desktop starts the supervisor detached with no stdin
+        // at all, and closing the pipe there stopped the worker a couple of seconds after start.
+        let _ = keep_open.recv();
     });
 }
 
@@ -1016,9 +1034,27 @@ fn relay_worker_output(
 ) {
     thread::spawn(move || {
         let mut reader = BufReader::new(output);
-        while let Ok(Some(bytes)) = read_frame(&mut reader, MAX_FRAME) {
-            let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
-                break;
+        loop {
+            let bytes = match read_frame(&mut reader, MAX_FRAME) {
+                Ok(Some(bytes)) => bytes,
+                Ok(None) => break,
+                Err(error) => {
+                    trace(
+                        relay.directory.as_path(),
+                        &format!("worker output unreadable: {error}"),
+                    );
+                    break;
+                }
+            };
+            let value = match serde_json::from_slice::<Value>(&bytes) {
+                Ok(value) => value,
+                Err(error) => {
+                    trace(
+                        relay.directory.as_path(),
+                        &format!("worker frame skipped: {error}"),
+                    );
+                    continue;
+                }
             };
             if value.get("coreWorkerReady") == Some(&Value::Bool(true)) {
                 let _ = ready.try_send(value);
@@ -1026,6 +1062,7 @@ fn relay_worker_output(
                 relay.deliver(bytes, &value);
             }
         }
+        trace(relay.directory.as_path(), "worker output ended");
         let _ = finished.send(());
     });
 }
@@ -1261,7 +1298,7 @@ fn accept_client(
             let op = value.get("operation").and_then(Value::as_str);
             if op == Some("coreShutdown") {
                 relay.explicit_stop.store(true, Ordering::Release);
-                relay.stopping.store(true, Ordering::Release);
+        relay.stopping.store(true, Ordering::Release);
                 break;
             }
             if op == Some("coreSubscribe") {
@@ -1373,10 +1410,16 @@ pub fn run(data_dir: &Path, db_path: &Path) -> crate::Result<()> {
             stopping: AtomicBool::new(false),
             explicit_stop: AtomicBool::new(false),
             generation: lease.nonce().to_owned(),
+            directory: lease.directory().to_path_buf(),
         });
-        let (finished, worker_finished) = mpsc::channel();
+        let (finished, worker_output_finished) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
-        relay_worker_input(input, rx, input_count, input_bytes, finished.clone());
+        // Only the worker's own output ending means the worker is gone. A closed input queue
+        // just means no client is feeding it (the desktop starts the supervisor detached, with
+        // no stdin at all), and treating that as a worker exit restarted the Core every couple
+        // of seconds, which is what made every Pi host registration fail.
+        let (stdin_keepalive, stdin_keep) = mpsc::channel();
+        relay_worker_input(input, rx, input_count, input_bytes, stdin_keep);
         relay_worker_output(output, relay.clone(), ready_tx, finished);
         let ready = ready_rx
             .recv_timeout(Duration::from_secs(5))
@@ -1402,6 +1445,10 @@ pub fn run(data_dir: &Path, db_path: &Path) -> crate::Result<()> {
                 updated_at: core_lease::now_ms(),
             },
         );
+        trace(
+            lease.directory(),
+            &format!("supervising pid={} worker={worker_pid}", endpoint.pid),
+        );
         eprintln!(
             "[core] supervising {} on 127.0.0.1:{} (pid {}, worker {})",
             data_dir.display(),
@@ -1412,12 +1459,15 @@ pub fn run(data_dir: &Path, db_path: &Path) -> crate::Result<()> {
         let outcome = loop {
             if relay.stopping.load(Ordering::Acquire) {
                 explicitly_stopped = relay.explicit_stop.load(Ordering::Acquire);
+                trace(lease.directory(), "loop end: stopping requested");
                 break Ok(());
             }
-            if worker_finished.try_recv().is_ok() {
+            if worker_output_finished.try_recv().is_ok() {
+                trace(lease.directory(), "loop end: worker output finished");
                 break Err("core worker transport ended".into());
             }
             if let Some(status) = worker.try_wait()? {
+                trace(lease.directory(), &format!("loop end: worker exited {status}"));
                 break Err(format!("core worker exited: {status}").into());
             }
             accept_client(
@@ -1430,6 +1480,7 @@ pub fn run(data_dir: &Path, db_path: &Path) -> crate::Result<()> {
             );
             thread::sleep(POLL);
         };
+        drop(stdin_keepalive);
         relay.stopping.store(true, Ordering::Release);
         let epochs: Vec<u64> = relay
             .routing
