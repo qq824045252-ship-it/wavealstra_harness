@@ -161,15 +161,15 @@ export class ConversationInteractionRepository {
   }
 
   deleteFrom(taskId: string, createdAt: number): number {
-    const count = (this.db.prepare("SELECT COUNT(*) AS n FROM conversation_interactions WHERE task_id=? AND created_at>=?")
-      .get(taskId, createdAt) as { n: number }).n;
     if (this.reader && this.rustRequired) {
       this.enqueueRustWrite({ kind: "interactionDeleteFrom", taskId, createdAt });
-      return count;
+      return 0; // The affected count is only knowable after Core applies the delete.
     }
+    const count = (this.db.prepare("SELECT COUNT(*) AS n FROM conversation_interactions WHERE task_id=? AND created_at>=?")
+      .get(taskId, createdAt) as { n: number }).n;
     if (this.db.readonly) throw new Error("只读数据库模式下无法删除 conversation_interactions");
-    return this.db.prepare("DELETE FROM conversation_interactions WHERE task_id=? AND created_at>=?")
-      .run(taskId, createdAt).changes;
+    this.db.prepare("DELETE FROM conversation_interactions WHERE task_id=? AND created_at>=?").run(taskId, createdAt);
+    return count;
   }
 
   settle(id: string, status: Exclude<ConversationInteractionStatus, "pending">, answer?: ConversationInteractionAnswer): ConversationInteractionDto | undefined {

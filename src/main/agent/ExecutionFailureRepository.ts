@@ -97,14 +97,17 @@ export class ExecutionFailureRepository {
   recordIfAbsent(input: FailureInput): ExecutionFailureDto {
     // Dismissed failures are intentionally absent from list(); if the same failure happens again,
     // create a fresh visible record instead of reviving or silently swallowing the old one.
-    const existing = this.list(input.taskId).find((item) => !item.resolvedAt && item.causeCode === input.causeCode
-      && item.target === input.target && item.recovery === input.recovery && item.phase === input.phase);
-    if (existing) return existing;
+    // The dedupe read must never run in Core mode: there is no local connection to read from, and
+    // the Rust side performs the same comparison inside one transaction.
     if (this.native?.writeExecutionFailures && this.rustRequired) {
       const record = prepareRecord(input);
       this.enqueueRustWrite(recordIfAbsentRequest(record));
       return record;
     }
+    const existing = this.list(input.taskId).find((item) => !item.resolvedAt && item.causeCode === input.causeCode
+      && item.target === input.target && item.recovery === input.recovery && item.phase === input.phase);
+    // A weaker record must never hide newly uncertain delivery, even on the local path.
+    if (existing && sideEffectRank(existing.sideEffects) >= sideEffectRank(input.sideEffects)) return existing;
     return this.record(input);
   }
 
@@ -115,29 +118,12 @@ export class ExecutionFailureRepository {
   }
 
   /**
-   * Recovery bookkeeping that a tool call performs on its own way out: it must never throw, and it
-   * must never wait for the database. In Core mode the read needed to deduplicate is a Rust round
-   * trip, so the write is queued on the tail and the returned record is the one we would have read.
+   * Display read. In Core mode nothing is readable without the Rust round trip, and the synchronous
+   * signature cannot wait for one: callers that must show records use listForDisplay(). Returning an
+   * empty list keeps a bookkeeping read from turning into a fatal error on a tool's way out.
    */
-  recordIfAbsentDetached(input: FailureInput): ExecutionFailureDto {
-    if (this.native?.writeExecutionFailures && this.rustRequired) {
-      const record = prepareRecord(input);
-      this.enqueueRustWrite(recordIfAbsentRequest(record));
-      return record;
-    }
-    return this.recordIfAbsent(input);
-  }
-
-  /** Resolve matching recovery records without waiting for Core; returns 0 when the count is unknown. */
-  resolveMatchingDetached(taskId: string, input: FailureMatch): number {
-    if (this.native?.writeExecutionFailures && this.rustRequired) {
-      this.enqueueRustWrite(resolveMatchingRequest(taskId, input, Date.now()));
-      return 0;
-    }
-    return this.resolveMatching(taskId, input);
-  }
-
   list(taskId: string, { includeDismissed = false, limit = 100 } = {}): ExecutionFailureDto[] {
+    if (!this.fixture) return [];
     const rows = this.db.prepare(`SELECT record_json AS recordJson, resolved_at AS resolvedAt, dismissed_at AS dismissedAt FROM execution_failures
       WHERE task_id = ? AND (? OR dismissed_at IS NULL) ORDER BY created_at DESC, rowid DESC LIMIT ?`)
       .all(taskId, Number(includeDismissed), limit) as ExecutionFailureRow[];
@@ -209,6 +195,12 @@ export class ExecutionFailureRepository {
   }
 
   resolveMatching(taskId: string, input: FailureMatch): number {
+    // Matching rows are selected inside the Rust transaction in Core mode; reading them here first
+    // would need a local connection that does not exist. Zero means the count is unknown, not none.
+    if (this.native?.writeExecutionFailures && this.rustRequired) {
+      this.enqueueRustWrite(resolveMatchingRequest(taskId, input, Date.now()));
+      return 0;
+    }
     const rows = this.db.prepare("SELECT id, cause_code, record_json FROM execution_failures WHERE task_id = ? AND resolved_at IS NULL ORDER BY created_at DESC, rowid DESC").all(taskId) as Array<{ id: string; cause_code: string; record_json: string }>;
     const ids = rows.flatMap((row) => {
       if (input.causeCodes?.length && !input.causeCodes.includes(row.cause_code)) return [];
@@ -222,10 +214,6 @@ export class ExecutionFailureRepository {
       return [row.id];
     });
     const now = Date.now();
-    if (this.native?.writeExecutionFailures && this.rustRequired) {
-      this.enqueueRustWrite(resolveMatchingRequest(taskId, input, now));
-      return ids.length;
-    }
     if (!ids.length) return 0;
     if (this.db.readonly) throw new Error("只读数据库模式下无法修改 execution_failures");
     const update = this.db.prepare("UPDATE execution_failures SET resolved_at = ? WHERE id = ? AND task_id = ? AND resolved_at IS NULL");
@@ -243,6 +231,11 @@ function prepareRecord(input: FailureInput): ExecutionFailureDto {
   return { ...input, message: input.message.slice(0, 8000), nextAction: input.nextAction.slice(0, 2000), id: randomUUID(), createdAt: Date.now() };
 }
 
+/** `none` < `known` < `unknown`: a no-effect error must never hide newly uncertain delivery. */
+function sideEffectRank(sideEffects: ExecutionFailureDto["sideEffects"] | undefined): number {
+  return sideEffects === "unknown" ? 2 : sideEffects === "known" ? 1 : 0;
+}
+
 function recordIfAbsentRequest(record: ExecutionFailureDto) {
   return {
     kind: "recordIfAbsent",
@@ -252,6 +245,7 @@ function recordIfAbsentRequest(record: ExecutionFailureDto) {
     target: record.target ?? null,
     recovery: record.recovery,
     phase: record.phase,
+    sideEffects: record.sideEffects,
     recordJson: JSON.stringify(record),
     createdAt: record.createdAt,
   };

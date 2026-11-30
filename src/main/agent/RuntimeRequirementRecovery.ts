@@ -19,17 +19,24 @@ export async function ensurePresetRuntimeReadyWithRecovery(input: {
     await input.ensureReady();
     if (target) input.failures.resolveMatching(input.taskId, { target, causeCodes: ["runtime-requirement-not-ready"] });
   } catch (error) {
-    if (target) input.failures.record({
-      taskId: input.taskId,
-      assistantMessageId: input.assistantMessageId,
-      causeCode: "runtime-requirement-not-ready",
-      phase: "prepare",
-      recovery: "recoverable",
-      sideEffects: "none",
-      target,
-      message: error instanceof Error ? error.message : String(error),
-      nextAction: "Repair or restart the required runtime, then retry after its readiness check succeeds. The task has not started.",
-    });
+    if (target) {
+      try {
+        input.failures.record({
+          taskId: input.taskId,
+          assistantMessageId: input.assistantMessageId,
+          causeCode: "runtime-requirement-not-ready",
+          phase: "prepare",
+          recovery: "recoverable",
+          sideEffects: "none",
+          target,
+          message: error instanceof Error ? error.message : String(error),
+          nextAction: "Repair or restart the required runtime, then retry after its readiness check succeeds. The task has not started.",
+        });
+      } catch (writeError) {
+        // The readiness failure is the reason the task stopped; a lost note must not mask it.
+        console.warn(`[runtime-recovery] record failed: ${writeError instanceof Error ? writeError.message : String(writeError)}`);
+      }
+    }
     throw error;
   }
 }

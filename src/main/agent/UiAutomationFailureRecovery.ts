@@ -70,7 +70,7 @@ function recordUiAutomationFailure(bridge: UiAutomationRecoveryBridge | undefine
   const ctx = bridge.resolveContext();
   if (!ctx) return false;
   const outcome = uiOperationOutcome(input, error);
-  bridge.failures.recordIfAbsentDetached({
+  bridge.failures.recordIfAbsent({
     ...ctx,
     causeCode: outcome.causeCode,
     phase: error.details?.stage === "verify" ? "verify" : outcome.sideEffects !== "none" ? "execute" : "observe",
@@ -87,7 +87,7 @@ export function settleUiAutomationRecovery(bridge: UiAutomationRecoveryBridge | 
   try {
     const ctx = bridge?.resolveContext();
     if (!bridge || !ctx || output.detail === "unavailable") return;
-    bridge.failures.resolveMatchingDetached(ctx.taskId, { target: uiAutomationRecoveryTarget(input), sideEffects: "none", causeCodes: ENVIRONMENT_CODES.map(uiCause) });
+    bridge.failures.resolveMatching(ctx.taskId, { target: uiAutomationRecoveryTarget(input), sideEffects: "none", causeCodes: ENVIRONMENT_CODES.map(uiCause) });
   } catch (writeError) {
     // A successful tool call must stay successful even when its recovery note cannot be written.
     console.warn(`[ui-recovery] settle failed: ${writeError instanceof Error ? writeError.message : String(writeError)}`);

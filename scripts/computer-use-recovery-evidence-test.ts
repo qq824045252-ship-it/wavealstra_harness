@@ -120,6 +120,7 @@ try {
     computerUseRun: { verification: { postObservation: "verified", visualVerification: "not-required", semanticVerification: "passed" } },
   });
   let evidenceChecks = 0;
+let coreChecks = 0;
   for (const [index, details, expected] of [
     [0, { executed: true }, "known"],
     [1, { executed: "unknown" }, "unknown"],
@@ -249,5 +250,58 @@ try {
   settleComputerUseResultRecovery(bridge, input, { ...stillOpen, observationStatus: "failed" });
   assert(openFor(input, "computer-post-verification-unavailable"));
 
-  console.log(`computer use recovery evidence: PASS (legacy Windows contracts plus ${evidenceChecks} delivery/batch/uncertainty cases, stable provenance, main-session wiring)`);
+  // Core mode has no local connection: recovery bookkeeping must queue a write instead of reading
+  // the ledger, because a throw here would replace the computer_exec result with a bookkeeping error.
+  const queued: Array<Record<string, unknown>> = [];
+  const coreFailures = new ExecutionFailureRepository(undefined, {
+    executionFailures: async () => [],
+    dismissExecutionFailure: async () => undefined,
+    writeExecutionFailures: async <T,>(request: Record<string, unknown>) => { queued.push(request); return {} as T; },
+  });
+  const coreBridge = { resolveContext: () => ctx, failures: coreFailures };
+  assert.deepEqual(coreFailures.list("task"), [], "a Core-mode ledger read is empty, not fatal");
+  assert.equal(recordComputerUseFailureRecovery(coreBridge, click, new WindowsAutomationError("REQUEST_TIMEOUT", "timeout")), true);
+  await coreFailures.flush();
+  const queuedRecord = queued.find(request => request.kind === "recordIfAbsent");
+  assert(queuedRecord, "recovery queues the record write instead of reading first");
+  assert.equal(queuedRecord!.sideEffects, "unknown", "an input timeout stays uncertain through the queued write");
+  assert.equal(recordComputerUseFailureRecovery(coreBridge, click, new WindowsAutomationError("WINDOW_NOT_FOUND", "gone")), true);
+  await coreFailures.flush();
+  assert.equal(queued.filter(request => request.kind === "recordIfAbsent").length, 2);
+  settleComputerUseResultRecovery(coreBridge, click, { action: "click_client", window: target, executed: true });
+  await coreFailures.flush();
+  assert(queued.some(request => request.kind === "resolveMatching" && request.sideEffects === "none"),
+    "a proven no-effect target resolves without a local read");
+  coreChecks = 4;
+
+  // Rank rule: an earlier no-effect record must not hide a later attempt whose delivery is uncertain.
+  const rankDb = new Database(":memory:");
+  rankDb.exec("CREATE TABLE tasks(id TEXT PRIMARY KEY); INSERT INTO tasks VALUES ('task');");
+  const rankRepo = new ExecutionFailureRepository(rankDb);
+  const rankInput = { taskId: "task", target: "computer:click_client:hwnd=1", causeCode: "computer-request-timeout",
+    phase: "execute" as const, recovery: "recoverable" as const, message: "m", nextAction: "n" };
+  const noEffect = rankRepo.recordIfAbsent({ ...rankInput, sideEffects: "none" }).id;
+  const uncertain = rankRepo.recordIfAbsent({ ...rankInput, sideEffects: "unknown" }).id;
+  assert.notEqual(uncertain, noEffect, "uncertain delivery is recorded beside the no-effect row");
+  assert.equal(rankRepo.recordIfAbsent({ ...rankInput, sideEffects: "unknown" }).id, uncertain,
+    "two uncertain attempts of the same failure deduplicate");
+  rankDb.close();
+  coreChecks = 5;
+
+  // Even when the ledger write itself fails (Core closed mid-flight), the recovery hook is bookkeeping:
+  // it must swallow the write error and leave the tool's own result intact.
+  const throwingFailures = {
+    list: () => [],
+    record: () => { throw new Error("CoreBusinessClient is closed"); },
+    recordIfAbsent: () => { throw new Error("CoreBusinessClient is closed"); },
+    resolveMatching: () => { throw new Error("CoreBusinessClient is closed"); },
+  } as unknown as ExecutionFailureRepository;
+  const throwingBridge = { resolveContext: () => ctx, failures: throwingFailures };
+  assert.equal(recordComputerUseFailureRecovery(throwingBridge, click, new WindowsAutomationError("REQUEST_TIMEOUT", "timeout")), false,
+    "a failing ledger write never escapes the recovery hook");
+  const settledWithBrokenLedger = settleComputerUseResultRecovery(throwingBridge, click, { ...stillOpen, observationStatus: "failed" });
+  assert(settledWithBrokenLedger, "settlement still reports the desktop outcome when the ledger is unavailable");
+  coreChecks = 6;
+
+  console.log(`computer use recovery evidence: PASS (legacy Windows contracts plus ${evidenceChecks} delivery/batch/uncertainty cases, ${coreChecks} Core-mode bookkeeping cases, stable provenance, main-session wiring)`);
 } finally { db.close(); }

@@ -18,6 +18,20 @@ export function recordSkillAuthoringFailureRecovery(
   intent: string,
   error: unknown,
 ): boolean {
+  try {
+    return recordSkillAuthoringFailureInner(bridge, intent, error);
+  } catch (writeError) {
+    // Skill authoring already reported its own failure; the note must not replace it.
+    console.warn(`[skill-recovery] record failed: ${writeError instanceof Error ? writeError.message : String(writeError)}`);
+    return false;
+  }
+}
+
+function recordSkillAuthoringFailureInner(
+  bridge: SkillAuthoringRecoveryBridge | undefined,
+  intent: string,
+  error: unknown,
+): boolean {
   if (!bridge || !(error instanceof SkillAuthoringPartialStateError)) return false;
   const ctx = bridge.resolveContext();
   if (!ctx) return false;
@@ -38,6 +52,19 @@ export function recordSkillAuthoringFailureRecovery(
 }
 
 export function settleSkillAuthoringRecovery(
+  bridge: SkillAuthoringRecoveryBridge | undefined,
+  intent: string,
+  result: unknown,
+): void {
+  try {
+    settleSkillAuthoringInner(bridge, intent, result);
+  } catch (writeError) {
+    // The authored package already exists; a lost settlement note must not turn it into a failure.
+    console.warn(`[skill-recovery] settle failed: ${writeError instanceof Error ? writeError.message : String(writeError)}`);
+  }
+}
+
+function settleSkillAuthoringInner(
   bridge: SkillAuthoringRecoveryBridge | undefined,
   intent: string,
   result: unknown,

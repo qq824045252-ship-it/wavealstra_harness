@@ -756,12 +756,15 @@ export class UsageStatsService {
       case "models": return this.drilldown(report.rangeDays, now);
       case "dashboard": return this.dashboard(report.rangeDays, now);
       case "trend": return this.trend(report.rangeDays, now);
-      case "heatmap": return this.heatmap(report.year);
-      case "monthly": return this.monthly();
+      case "heatmap": return this.fixture ? this.heatmap(report.year) : weekHeatmap([], report.year);
+      case "monthly": return this.fixture ? this.monthly() : monthlySummary([]);
     }
   }
 
   private nativeReport(report: UsageReport, now: number): RuntimeUsageReport | undefined {
+    // Month/week bounds are read from the local ledger; without a handle the report is empty rather
+    // than an exception on a connection that Core owns.
+    if (!this.fixture && (report.kind === "monthly" || report.kind === "heatmap")) return undefined;
     if (report.kind === "monthly") {
       const first = this.db.prepare("SELECT ts FROM usage_events ORDER BY ts ASC LIMIT 1").pluck().get() as number | undefined;
       if (first === undefined) return { kind: "monthly", calendar: { buckets: [], end: 0 } };

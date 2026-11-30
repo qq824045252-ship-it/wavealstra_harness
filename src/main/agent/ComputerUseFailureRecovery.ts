@@ -143,21 +143,21 @@ function deliverySummary(evidence: DeliveryEvidence): string {
   return facts.length ? ` Evidence: ${facts.join("; ")}.` : "";
 }
 
-/** Deduplication must not let an earlier no-effect error hide newly uncertain delivery. */
+/**
+ * Deduplication must not let an earlier no-effect error hide newly uncertain delivery. That rank
+ * rule now lives in `recordIfAbsent` itself, so bookkeeping never has to read the failure list first
+ * — in Core mode such a read is a fatal error on the tool's way out.
+ */
 function recordRecovery(bridge: ComputerUseRecoveryBridge, input: Parameters<ExecutionFailureRepository["recordIfAbsent"]>[0]): void {
-  const existing = bridge.failures.list(input.taskId).filter(item => !item.resolvedAt && item.causeCode === input.causeCode &&
-    item.target === input.target && item.recovery === input.recovery && item.phase === input.phase);
-  const rank = { none: 0, known: 1, unknown: 2 };
-  if (existing.length && existing.every(item => rank[item.sideEffects] < rank[input.sideEffects])) bridge.failures.record(input);
-  else bridge.failures.recordIfAbsentDetached(input);
+  bridge.failures.recordIfAbsent(input);
 }
 
-/** A fresh binding can clear a no-effect lookup failure, not a delivered prefix with the same code. */
+/**
+ * A fresh binding can clear a no-effect lookup failure, not a delivered prefix with the same code.
+ * Matching on `sideEffects: "none"` keeps that distinction inside the write instead of reading it.
+ */
 function resolveNoEffectFailures(bridge: ComputerUseRecoveryBridge, taskId: string, target: string, codes: readonly string[]): void {
-  const unresolved = bridge.failures.list(taskId).filter(item => !item.resolvedAt && item.target === target);
-  const safe = codes.filter(code => unresolved.some(item => item.causeCode === code) &&
-    unresolved.filter(item => item.causeCode === code).every(item => item.sideEffects === "none"));
-  if (safe.length) bridge.failures.resolveMatchingDetached(taskId, { target, causeCodes: safe });
+  if (codes.length) bridge.failures.resolveMatching(taskId, { target, causeCodes: codes, sideEffects: "none" });
 }
 
 function recoveryGuidance(error: WindowsAutomationError): string {
@@ -181,6 +181,16 @@ function recoveryGuidance(error: WindowsAutomationError): string {
 }
 
 export function recordComputerUseFailureRecovery(bridge: ComputerUseRecoveryBridge | undefined, input: ComputerExecInput, error: unknown): boolean {
+  try {
+    return recordComputerUseFailureRecoveryInner(bridge, input, error);
+  } catch (writeError) {
+    // A tool that already failed must report its own failure, not the bookkeeping one.
+    console.warn(`[computer-recovery] record failed: ${writeError instanceof Error ? writeError.message : String(writeError)}`);
+    return false;
+  }
+}
+
+function recordComputerUseFailureRecoveryInner(bridge: ComputerUseRecoveryBridge | undefined, input: ComputerExecInput, error: unknown): boolean {
   if (!bridge || !(error instanceof WindowsAutomationError) || error.code === "REQUEST_CANCELLED") return false;
   const ctx = bridge.resolveContext();
   if (!ctx) return false;
@@ -263,6 +273,17 @@ export function isComputerUseObservationFeedback(output: ComputerExecOutput): bo
 }
 
 export function settleComputerUseResultRecovery(bridge: ComputerUseRecoveryBridge | undefined, input: ComputerExecInput, output: ComputerExecOutput): DesktopOperationOutcome | undefined {
+  try {
+    return settleComputerUseResultRecoveryInner(bridge, input, output);
+  } catch (writeError) {
+    // A successful tool call must stay successful even when its recovery note cannot be written.
+    console.warn(`[computer-recovery] settle failed: ${writeError instanceof Error ? writeError.message : String(writeError)}`);
+    // The outcome itself is pure evidence about the tool result, so it survives a failed ledger write.
+    return computerOperationResult(input, output).outcome;
+  }
+}
+
+function settleComputerUseResultRecoveryInner(bridge: ComputerUseRecoveryBridge | undefined, input: ComputerExecInput, output: ComputerExecOutput): DesktopOperationOutcome | undefined {
   const { evidence, state, sideEffects, observationFailed, outcome } = computerOperationResult(input, output);
   if (!bridge) return outcome;
   const ctx = bridge.resolveContext();
@@ -289,7 +310,7 @@ export function settleComputerUseResultRecovery(bridge: ComputerUseRecoveryBridg
       sideEffects, target, message: `Computer Use ${action} returned, but post-action observation or visual verification was unavailable.`,
       nextAction: "Re-observe the same target before deciding whether another input action is necessary; do not infer success from the attempted action alone." });
   } else if (!incomplete) {
-    bridge.failures.resolveMatchingDetached(ctx.taskId, { target, causeCodes: ["computer-post-verification-unavailable"] });
+    bridge.failures.resolveMatching(ctx.taskId, { target, causeCodes: ["computer-post-verification-unavailable"] });
   }
 
   if (isComputerUseObservationFeedback(output)) return outcome;
@@ -304,13 +325,13 @@ export function settleComputerUseResultRecovery(bridge: ComputerUseRecoveryBridg
       sideEffects, target, message: `桌面操作 ${action} 的结果还无法核实。${checkEvidence ?? ""}`,
       nextAction: "请重新读取同一窗口或控件的状态，再决定下一步。" });
   } else if (state.semantic === "passed" && !incomplete && !observationFailed) {
-    bridge.failures.resolveMatchingDetached(ctx.taskId, { target, causeCodes: ["computer-semantic-verification-failed", "computer-semantic-verification-unavailable"] });
+    bridge.failures.resolveMatching(ctx.taskId, { target, causeCodes: ["computer-semantic-verification-failed", "computer-semantic-verification-unavailable"] });
   }
 
   if (!incomplete && !observationFailed && state.semantic === "passed") {
-    bridge.failures.resolveMatchingDetached(ctx.taskId, { target, causeCodes: verifyCodes });
+    bridge.failures.resolveMatching(ctx.taskId, { target, causeCodes: verifyCodes });
     // Explicit postcondition success is the first point where a prior side-effecting transport uncertainty may be cleared.
-    bridge.failures.resolveMatchingDetached(ctx.taskId, { target, causeCodes: OPERATIONAL_CAUSE_CODES });
+    bridge.failures.resolveMatching(ctx.taskId, { target, causeCodes: OPERATIONAL_CAUSE_CODES });
   }
   return outcome;
 }

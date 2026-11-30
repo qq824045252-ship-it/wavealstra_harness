@@ -122,6 +122,7 @@ export class ConversationGoalActivity {
   }
 
   generation(identity: Identity): OwnedGoalRun | undefined {
+    if (!this.fixture) return undefined; // Core mode reads goal activity through the Core view.
     const row = this.db.prepare(`SELECT work_id,metadata,outcome FROM conversation_goal_generations
       WHERE task_id=? AND conversation_id=? AND generation_id=?`).get(identity.taskId, identity.conversationId, identity.generationTaskId) as
       { work_id: string; metadata: string; outcome: GoalActivityRun["status"] | null } | undefined;
@@ -138,6 +139,7 @@ export class ConversationGoalActivity {
   }
 
   generationsForRevision(taskId: string, goalId: string, intentRevision: number): GoalActivityIdentity[] {
+    if (!this.fixture) return [];
     return this.db.prepare(`SELECT conversation_id AS conversationId, generation_id AS generationTaskId
       FROM conversation_goal_generations WHERE work_id=? AND task_id=? AND json_extract(metadata,'$.intentRevision')=?
       ORDER BY rowid`).all(goalId, taskId, intentRevision) as GoalActivityIdentity[];
@@ -186,6 +188,7 @@ export class ConversationGoalActivity {
   }
 
   ownerForMessage(taskId: string, conversationId: string, messageId: string): GoalActivityOwner | undefined {
+    if (!this.fixture) return undefined;
     const result = this.db.prepare(`SELECT work_id AS goalId, json_extract(metadata,'$.intentRevision') AS intentRevision
       FROM conversation_goal_generations WHERE task_id=? AND conversation_id=?
       AND EXISTS(SELECT 1 FROM json_each(metadata,'$.assistantMessageIds') WHERE value=?) ORDER BY generation_id DESC LIMIT 1`)
@@ -257,6 +260,7 @@ export class ConversationGoalActivity {
   }
 
   authoredSkillAtPath(pathKey: string): boolean {
+    if (!this.fixture) return false;
     return Boolean(this.db.prepare(`SELECT 1 FROM conversation_goal_learned_skills
       WHERE json_extract(evidence_json,'$.pathKey')=? LIMIT 1`).get(pathKey));
   }

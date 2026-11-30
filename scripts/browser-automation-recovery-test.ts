@@ -198,20 +198,25 @@ try {
   assert(builtin.includes("recordBrowserAutomationFailureRecovery(bridge.browserRecovery, input, error, tc)"));
   assert(assembler.includes("browserRecovery: { resolveContext: input.resolveConversationContext, failures: this.deps.executionFailures }"));
 
-  // Recovery bookkeeping must never escape the tool call it annotates: a Core that is momentarily
-  // unreachable used to turn a successful browser action into "执行失败记录需要通过 Rust Core 读取或写入".
-  const brokenBridge = {
-    resolveContext: () => ctx,
-    failures: {
-      recordIfAbsentDetached: () => { throw new Error("执行失败记录需要通过 Rust Core 读取或写入"); },
-      resolveMatchingDetached: () => { throw new Error("执行失败记录需要通过 Rust Core 读取或写入"); },
+  // Recovery bookkeeping must never escape the tool call it annotates. In Core mode the dedupe read
+  // happens inside the Rust write, so a Core that refuses the write is warned about, never thrown.
+  const attempted: string[] = [];
+  const brokenFailures = new ExecutionFailureRepository(undefined, {
+    executionFailures: async () => { throw new Error("执行失败记录需要通过 Rust Core 读取或写入"); },
+    dismissExecutionFailure: async () => undefined,
+    writeExecutionFailures: async (request: Record<string, unknown>) => {
+      attempted.push(String(request.kind));
+      throw new Error("执行失败记录需要通过 Rust Core 读取或写入");
     },
-  } as never;
+  });
+  const brokenBridge = { resolveContext: () => ctx, failures: brokenFailures } as never;
   assert.equal(
     recordBrowserAutomationFailureRecovery(brokenBridge, { action: "status" } as never, new BrowserAutomationError("HOST_UNAVAILABLE", "gone")),
-    false,
-    "a failed recovery note is reported, not thrown",
+    true,
+    "the note is queued even while Core refuses the write",
   );
   settleBrowserAutomationRecovery(brokenBridge, { action: "status" } as never, { action: "status", detail: "ready" } as never);
+  await brokenFailures.flush();
+  assert(attempted.includes("recordIfAbsent"), "the write reached Core instead of a local read");
   console.log("browser automation recovery: PASS (typed errors, safe press targeting, navigation reconciliation, selector preflight, uncertain-side-effect re-observation, invocation filtering, main-session wiring, resilient recovery writes)");
 } finally { db.close(); }

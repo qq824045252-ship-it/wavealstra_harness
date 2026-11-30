@@ -93,6 +93,8 @@ export class ExecutionAttemptRepository {
   }
 
   findDurable(context: ConversationExecutionContext, toolCallId: string): ExecutionAttempt | undefined {
+    // No local handle means Core owns the row; synchronous callers get "unknown" rather than a throw.
+    if (!this.fixture) return undefined;
     const row = this.db.prepare("SELECT record_json FROM execution_attempts WHERE id=?")
       .get(durableAttemptId(context, toolCallId)) as { record_json: string } | undefined;
     return row ? JSON.parse(row.record_json) as ExecutionAttempt : undefined;
@@ -162,12 +164,14 @@ export class ExecutionAttemptRepository {
 
   /** A recovered native result can settle an attempt marked uncertain during startup. */
   settleDurable(record: ExecutionAttempt): void {
-    const prior = this.findDurable(record, record.toolCallId);
-    if (!this.validateDurableSettlement(record, prior)) return;
     if (this.reader && this.rustRequired) {
+      // Core validates the prior row and the receipt inside the write; reading them here would need
+      // a local connection that does not exist in Core mode.
       this.enqueueRustWrite(this.settlementRequest(record));
       return;
     }
+    const prior = this.findDurable(record, record.toolCallId);
+    if (!this.validateDurableSettlement(record, prior)) return;
     if (prior.status === "running") { this.update(record); return; }
     if (this.db.readonly) throw new Error("只读数据库模式下无法写入 execution_attempts");
     this.db.prepare("UPDATE execution_attempts SET status=?,record_json=?,finished_at=? WHERE id=? AND status='inconclusive'")
@@ -219,10 +223,11 @@ export class ExecutionAttemptRepository {
   }
 
   update(record: ExecutionAttempt): void {
-    if (!this.db.prepare("SELECT 1 FROM execution_attempts WHERE id=? AND task_id=? AND execution_id=? AND assistant_message_id=? AND tool_call_id=? AND target=? AND status='running'").get(record.id, record.taskId, record.executionId, record.assistantMessageId, record.toolCallId, record.target)) throw new Error("Stale execution attempt update");
     if (record.status === "passed" && record.protocolVersion === 1 && !this.hasMatchingVerification(record)) throw new Error("Execution attempt has no matching passed verifier evidence");
     const recordJson = JSON.stringify(record);
     if (this.reader && this.rustRequired) {
+      // The stale-row check belongs to the Rust UPDATE (status='running'); a local SELECT here would
+      // throw before the write is ever queued.
       this.enqueueRustWrite({
         kind: "executionAttemptUpdate",
         id: record.id,
@@ -237,6 +242,7 @@ export class ExecutionAttemptRepository {
       });
       return;
     }
+    if (!this.db.prepare("SELECT 1 FROM execution_attempts WHERE id=? AND task_id=? AND execution_id=? AND assistant_message_id=? AND tool_call_id=? AND target=? AND status='running'").get(record.id, record.taskId, record.executionId, record.assistantMessageId, record.toolCallId, record.target)) throw new Error("Stale execution attempt update");
     if (this.db.readonly) throw new Error("只读数据库模式下无法写入 execution_attempts");
     const changed = this.db.prepare(`UPDATE execution_attempts SET status=?,record_json=?,finished_at=?
       WHERE id=? AND task_id=? AND execution_id=? AND assistant_message_id=? AND status='running'`)
@@ -261,6 +267,7 @@ export class ExecutionAttemptRepository {
   }
 
   list(ctx: ConversationExecutionContext): ExecutionAttempt[] {
+    if (!this.fixture) return [];
     return (this.db.prepare(`SELECT record_json FROM execution_attempts
       WHERE task_id=? AND execution_id=? AND assistant_message_id=? ORDER BY rowid`)
       .all(ctx.taskId, ctx.executionId, ctx.assistantMessageId) as Array<{ record_json: string }>)
@@ -280,6 +287,7 @@ export class ExecutionAttemptRepository {
   }
 
   recoverInterrupted(): ExecutionAttempt[] {
+    if (!this.fixture) return [];
     const rows = this.db.prepare("SELECT record_json FROM execution_attempts WHERE status='running'").all() as Array<{ record_json: string }>;
     const recovered: ExecutionAttempt[] = [];
     for (const row of rows) {

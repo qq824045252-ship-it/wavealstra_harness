@@ -69,7 +69,7 @@ export function recordPromptFailureRecovery(input: {
 }): PromptFailureClassification | null {
   const classified = classifyPromptFailure(input.error);
   if (!classified) return null;
-  input.failures.recordIfAbsentDetached({ taskId: input.taskId, executionId: input.executionId, assistantMessageId: input.assistantMessageId,
+  input.failures.recordIfAbsent({ taskId: input.taskId, executionId: input.executionId, assistantMessageId: input.assistantMessageId,
     causeCode: classified.causeCode, phase: "execute", recovery: classified.recovery, sideEffects: "unknown",
     target: promptFailureTarget(input.modelKey), message: classified.message.slice(0, 8000), nextAction: classified.nextAction });
   return classified;

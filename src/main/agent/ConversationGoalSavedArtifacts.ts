@@ -61,6 +61,8 @@ export class ConversationGoalSavedArtifacts {
   }
 
   read(workId: string, evidence: NonNullable<GoalActivityDto["nativeEvidence"]>): GoalSavedArtifactDto[] {
+    // No local handle: verification rows are unreadable here, artifacts still project from evidence.
+    if (!this.fixture) return projectGoalSavedArtifacts(evidence, []);
     const rows = this.db.prepare("SELECT artifact_id, verified_at FROM conversation_goal_saved_artifact_verification WHERE work_id=?")
       .all(workId) as Array<{ artifact_id: string; verified_at: number }>;
     return projectGoalSavedArtifacts(evidence, rows.map(row => ({ artifactId: row.artifact_id, verifiedAt: row.verified_at })));

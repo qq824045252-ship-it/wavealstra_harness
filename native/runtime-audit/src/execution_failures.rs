@@ -70,6 +70,7 @@ pub enum WriteRequest {
         target: Option<String>,
         recovery: String,
         phase: String,
+        side_effects: Option<String>,
         record_json: String,
         created_at: i64,
     },
@@ -84,6 +85,15 @@ pub enum WriteRequest {
         side_effects: Option<String>,
         at: i64,
     },
+}
+
+/// `none` < `known` < `unknown`, matching how recovery cards rank a delivered side effect.
+fn side_effect_rank(side_effects: Option<&str>) -> u8 {
+    match side_effects {
+        Some("unknown") => 2,
+        Some("known") => 1,
+        _ => 0,
+    }
 }
 
 fn insert_and_prune(
@@ -127,6 +137,7 @@ pub fn write(db: &mut Connection, request: WriteRequest) -> Result<Value> {
             target,
             recovery,
             phase,
+            side_effects,
             record_json,
             created_at,
         } => {
@@ -161,7 +172,12 @@ pub fn write(db: &mut Connection, request: WriteRequest) -> Result<Value> {
                     && parsed["recovery"].as_str() == Some(recovery.as_str())
                     && parsed["phase"].as_str() == Some(phase.as_str())
                 {
-                    existing = Some(raw);
+                    // A record that proved no effect must not swallow a later attempt with uncertain
+                    // delivery: only dedupe when the stored side effects are at least as strong.
+                    let stored = side_effect_rank(parsed["sideEffects"].as_str());
+                    if stored >= side_effect_rank(side_effects.as_deref()) {
+                        existing = Some(raw);
+                    }
                     break;
                 }
             }

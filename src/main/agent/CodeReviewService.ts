@@ -106,6 +106,7 @@ export class CodeReviewService {
   }
 
   pendingCount(taskId: string): number {
+    if (!this.fixture) return 0; // Core mode reads it through readPendingCount().
     const row = this.db.prepare("SELECT COUNT(*) AS count FROM task_code_review WHERE task_id = ? AND status = 'pending'")
       .get(taskId) as { count: number };
     return row.count;
@@ -121,6 +122,7 @@ export class CodeReviewService {
   }
 
   list(taskId: string): CodeReviewFile[] {
+    if (!this.fixture) return []; // Core mode reads it through readList().
     // Keep before/after BLOBs off the list IPC and out of SQLite's result.
     const sql = `SELECT id, relative_path, before_present, after_present, additions, deletions, stats_available,
       status, capture_reason, failure_reason FROM task_code_review WHERE task_id = ?
@@ -147,7 +149,7 @@ export class CodeReviewService {
   }
 
   private hasTask(taskId: string): boolean {
-    return Boolean(this.db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(taskId));
+    return Boolean(this.fixture?.prepare("SELECT 1 FROM tasks WHERE id = ?").get(taskId));
   }
 
   private read(query: RuntimeCodeReviewQuery): Promise<RuntimeCodeReviewData | undefined> | undefined {

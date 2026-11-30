@@ -390,6 +390,8 @@ export class RuntimeContextSnapshotRepository {
   }
 
   list(taskId: string, limit = 50): RuntimeContextSnapshotDto[] {
+    // In Core mode the rows live behind the reader; readList() is the path that may wait for it.
+    if (!this.fixture) return [];
     const safeLimit = Math.max(1, Math.min(200, Math.trunc(limit)));
     const rows = this.db.prepare(
       `${selectSnapshots} WHERE s.task_id = ? ORDER BY s.created_at DESC, s.rowid DESC LIMIT ?`,
