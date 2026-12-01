@@ -81,6 +81,18 @@ const edit = calls[0].payload.request as Record<string, unknown>;
 ok(() => assert.equal(edit.html, "<b>x</b>"), "html 原样下发");
 ok(() => assert.equal(edit.officeSelection, undefined), "HTML 场景不带 officeSelection");
 
+// —— 用户的真实入口：✨ 触发的 enhance:prompt ——
+// 上一条只证明「文本生成会转发」；这里走完整链路（PromptEnhancementService 组装
+// 环境 → generate → 转发），覆盖 ✨ 按钮实际调用的路径。
+calls.length = 0;
+const enhanced = await agent.enhancePrompt({ surface: "new-task", input: "帮我看看这个报错" });
+ok(() => assert.equal(enhanced.text, "OK"), "enhancePrompt 在 Core 托管下返回宿主结果");
+ok(() => assert.equal(calls[0].payload.controlAction, "auxiliaryText"), "增强走 auxiliaryText");
+const enhanceRequest = calls[0].payload.request as Record<string, unknown>;
+ok(() => assert.equal(enhanceRequest.kind, "prompt-enhance"), "增强的 kind 正确");
+ok(() => assert.match(String(enhanceRequest.prompt), /帮我看看这个报错/), "用户原文进入 prompt");
+ok(() => assert.match(String(enhanceRequest.instructions), /Prompt Enhance/), "系统指令带到宿主侧");
+
 console.log(`aux-routing: passed=${passed}`);
 await db.close();
 process.exit(0);
