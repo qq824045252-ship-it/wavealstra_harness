@@ -103,6 +103,8 @@ export interface AppSettings {
   skillModeFilterEnabled: boolean;
   /** 点击关闭窗口时最小化到系统托盘（默认开启） */
   closeToTray: boolean;
+  inputPredictionEnabled: boolean;
+  inputPredictionModelId: string;
   /** Explicitly paired external owner identities, scoped to a verified channel account. */
   /** Keep an independent host alive after the desktop client exits. */
   residentHostEnabled: boolean;
@@ -254,6 +256,8 @@ const DEFAULTS: AppSettings = {
   modelPreferences: {},
   skillModeFilterEnabled: true,
   closeToTray: true,
+  inputPredictionEnabled: true,
+  inputPredictionModelId: "",
   residentHostEnabled: false,
   autostartEnabled: false,
   notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES },
@@ -334,6 +338,8 @@ export class AppSettingsStore {
       merged.dotsPromptSections = normalizeDotsPromptSections(raw.dotsPromptSections);
       merged.dotsPromptAppend = normalizeDotsPromptText(raw.dotsPromptAppend);
       merged.residentHostEnabled = raw.residentHostEnabled === true;
+      if (typeof raw.inputPredictionEnabled === "boolean") merged.inputPredictionEnabled = raw.inputPredictionEnabled;
+      if (typeof raw.inputPredictionModelId === "string") merged.inputPredictionModelId = raw.inputPredictionModelId.trim();
       merged.autostartEnabled = raw.autostartEnabled === true;
       delete (merged as AppSettings & Record<string, unknown>).gatewayBotBindings;
       delete (merged as AppSettings & Record<string, unknown>).backupFiles;

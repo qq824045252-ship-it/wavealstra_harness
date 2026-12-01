@@ -1968,6 +1968,26 @@ function registerIpc(memoryKernel: MemoryService): void {
   ipcMain.handle(AgentIpc.generateTaskTitle, async (_e, taskId: string) =>
     agentService.generateTaskTitle(taskId),
   );
+  ipcMain.handle(AgentIpc.predictInput, async (_e, req: import("../shared/input-prediction").InputPredictionRequest) => {
+    if (!req || typeof req !== "object") return { suggestion: "" };
+    const mode = req.mode === "inline" ? "inline" : "next_turn";
+    const draft = typeof req.draft === "string" ? req.draft.slice(-400) : "";
+    const recentMessages = Array.isArray(req.recentMessages)
+      ? req.recentMessages
+          .slice(-6)
+          .filter((m): m is { role: "user" | "assistant"; text: string } =>
+            Boolean(m && (m.role === "user" || m.role === "assistant") && typeof m.text === "string"))
+          .map((m) => ({ role: m.role, text: m.text.slice(-600) }))
+      : [];
+    return await agentService.predictInput({
+      taskId: typeof req.taskId === "string" ? req.taskId : "",
+      mode,
+      draft,
+      recentMessages,
+      welcomeMode: typeof req.welcomeMode === "string" ? req.welcomeMode : undefined,
+      modelId: typeof req.modelId === "string" ? req.modelId : undefined,
+    });
+  });
   ipcMain.handle(AgentIpc.listLoginProviders, () => agentService.listLoginProviders());
   ipcMain.handle(AgentIpc.setProviderEnabled, (_e, providerId: string, enabled: boolean) =>
     agentService.setProviderEnabled(providerId, enabled),

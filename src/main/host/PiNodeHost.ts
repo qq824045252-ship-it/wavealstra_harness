@@ -14,6 +14,7 @@ import type {
 import { DOTS_TASK_ID } from "../../shared/dots";
 import type { ConversationGoalVersionWitness } from "../../shared/conversation-goal";
 import type { ConversationInteractionAnswer } from "../../shared/conversation-interaction";
+import type { InputPredictionRequest } from "../../shared/input-prediction";
 import { normalizeDreamSettings, normalizeRssSubscriptions } from "../../shared/dots-discovery";
 import { normalizeDotsGoogleRules } from "../../shared/dots-google";
 import { resolveDotsPreferences } from "../../shared/dots-settings";
@@ -937,6 +938,10 @@ export class PiNodeHost {
       }
       case "generateTaskTitle": {
         const res = await agent.generateTaskTitle(String(payload.taskId ?? dispatch.execution.taskId), payload.maxTokens as number | undefined);
+        return { status: "completed", result: res };
+      }
+      case "predictInput": {
+        const res = await agent.predictInput(payload.request as InputPredictionRequest);
         return { status: "completed", result: res };
       }
       case "listModels": {

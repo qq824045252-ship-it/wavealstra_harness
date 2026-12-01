@@ -628,6 +628,8 @@ const api = {
       ipcRenderer.invoke(AgentIpc.listTaskUserQuestions, taskId, query),
     generateTaskTitle: (taskId: string): Promise<TaskTitleSuggestionDto> =>
       ipcRenderer.invoke(AgentIpc.generateTaskTitle, taskId),
+    predictInput: (req: import("../shared/input-prediction").InputPredictionRequest): Promise<import("../shared/input-prediction").InputPredictionResult> =>
+      ipcRenderer.invoke(AgentIpc.predictInput, req),
     listLoginProviders: (): Promise<LoginProviderDto[]> =>
       ipcRenderer.invoke(AgentIpc.listLoginProviders),
     setProviderEnabled: (providerId: string, enabled: boolean): Promise<ModelInfoDto[]> =>

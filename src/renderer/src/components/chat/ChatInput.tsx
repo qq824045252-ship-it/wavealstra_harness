@@ -28,6 +28,7 @@ import { canTriggerEnhance } from "@/features/prompt-enhance/policy";
 import { PromptEnhanceControl } from "@/features/prompt-enhance/PromptEnhanceControl";
 import type { PromptEnhanceContext } from "@/features/prompt-enhance/types";
 import { usePromptEnhance } from "@/features/prompt-enhance/usePromptEnhance";
+import { useInputPrediction } from "@/features/input-prediction/useInputPrediction";
 import { resolveStreamingSendPlan } from "@/utils/streamingSend";
 import { heroPlaceholder } from "./heroCopy";
 import { isHeroSuggestion } from "./heroSuggest";
@@ -510,6 +511,26 @@ export default function ChatInput({
     // hook 内部防御性门控需要真实 BTW 态（不只依赖 UI disabled）
     isBtwActive: () => btwActive,
   });
+
+  const [predictionEnabled, setPredictionEnabled] = useState(true);
+  const [predictionComposing, setPredictionComposing] = useState(false);
+  const [caretAtEnd, setCaretAtEnd] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    void window.api?.agent?.getAppSettings?.().then((s) => {
+      if (alive && s) setPredictionEnabled(s.inputPredictionEnabled !== false);
+    }).catch(() => undefined);
+    const onSettingsChanged = () => {
+      void window.api?.agent?.getAppSettings?.().then((s) => {
+        if (alive && s) setPredictionEnabled(s.inputPredictionEnabled !== false);
+      }).catch(() => undefined);
+    };
+    window.addEventListener("mybuddy:app-settings-changed", onSettingsChanged);
+    return () => {
+      alive = false;
+      window.removeEventListener("mybuddy:app-settings-changed", onSettingsChanged);
+    };
+  }, []);
   /** 通过 + → 专家 选择；与 task.expertId / draft.expertId 同步，可 × 取消 */
   const [pendingExpertId, setPendingExpertId] = useState<string | null>(
     () => activeTask?.expertId ?? draft?.expertId ?? null,
@@ -1109,6 +1130,38 @@ export default function ChatInput({
     btwActive,
   });
 
+  const hasPendingInteraction = Boolean(
+    activeTask?.messages.some((m) => m.interactions?.some((item) => item.status === "pending")),
+  );
+  const predictionBlocked =
+    variant === "home" ||
+    btwActive ||
+    btwOverlayOpen ||
+    preparingWorktree ||
+    enhance.status === "enhancing" ||
+    hasPendingInteraction ||
+    Boolean(activeTask && taskHasActiveExecution(activeTask)) ||
+    attachments.length > 0 ||
+    refFiles.length > 0 ||
+    refTasks.length > 0 ||
+    chatSelections.length > 0;
+  const prediction = useInputPrediction({
+    enabled: predictionEnabled,
+    taskId: activeTaskId,
+    messages: activeTask?.messages ?? [],
+    draft: text,
+    caretAtEnd,
+    composing: predictionComposing,
+    blocked: predictionBlocked,
+    welcomeMode,
+    modelId: activeModelId || undefined,
+  });
+
+  const syncCaretAtEnd = (el: HTMLTextAreaElement | null): void => {
+    if (!el) return;
+    setCaretAtEnd(el.selectionStart === el.selectionEnd && el.selectionEnd === el.value.length);
+  };
+
   const onKeyDown = (e: React.KeyboardEvent): void => {
     // 仅在 BTW 输入语境下 Esc 关闭，且其它弹层打开时不抢 Esc
     // （useDismissOnClickOutside 在 window 监听 Esc，弹层优先自行关闭）
@@ -1137,6 +1190,39 @@ export default function ChatInput({
     if (e.key === "Tab" && slashMatches.length > 0) {
       e.preventDefault();
       attachSkill(slashMatches[0]!);
+      return;
+    }
+    // 输入框幽灵文字预测：Tab / 末尾 → 全量采纳，Ctrl/Alt+→ 逐段采纳，Esc 清除
+    if (prediction.ghostText && !e.nativeEvent.isComposing) {
+      if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const next = prediction.acceptAll();
+        if (next !== null) {
+          e.preventDefault();
+          setText(next);
+          return;
+        }
+      }
+      if (e.key === "ArrowRight" && (e.ctrlKey || e.altKey) && !e.shiftKey && !e.metaKey) {
+        const next = prediction.acceptNextSegment();
+        if (next !== null) {
+          e.preventDefault();
+          setText(next);
+          return;
+        }
+      }
+      if (e.key === "ArrowRight" && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && caretAtEnd) {
+        const next = prediction.acceptAll();
+        if (next !== null) {
+          e.preventDefault();
+          setText(next);
+          return;
+        }
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        prediction.dismiss();
+        return;
+      }
     }
   };
 
@@ -1544,6 +1630,14 @@ export default function ChatInput({
           maxHeight={variant === "home" ? 220 : 180}
           className="input-textarea"
           rows={variant === "home" ? 3 : 2}
+          ghostText={btwActive ? undefined : prediction.ghostText}
+          onCompositionStart={() => setPredictionComposing(true)}
+          onCompositionEnd={(e) => {
+            setPredictionComposing(false);
+            syncCaretAtEnd(e.currentTarget);
+          }}
+          onSelect={(e) => syncCaretAtEnd(e.currentTarget)}
+          onClick={(e) => syncCaretAtEnd(e.currentTarget)}
           placeholder={
             btwActive
               ? "临时问一句…"

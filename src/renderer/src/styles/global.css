@@ -3501,6 +3501,52 @@ html[data-theme="dark"] .task-ref-chip {
   color: var(--fg-muted);
 }
 
+.input-ghost-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.input-ghost-wrap > .input-textarea {
+  position: relative;
+  z-index: 1;
+}
+
+.input-ghost-mirror {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  font-family: inherit;
+  color: transparent;
+}
+
+.input-ghost-prefix {
+  visibility: hidden;
+}
+
+.input-ghost-suffix {
+  color: var(--fg-muted);
+  opacity: 0.58;
+}
+
+.input-ghost-kbd {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 16px;
+  font-family: inherit;
+  color: var(--fg-muted);
+  border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.28));
+  border-radius: 4px;
+  opacity: 0.65;
+  vertical-align: 1px;
+}
+
 .input-toolbar {
   display: flex;
   align-items: center;
