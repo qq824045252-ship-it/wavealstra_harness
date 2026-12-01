@@ -89,7 +89,7 @@ export function reportPlatformCredentialBackend(
     console.log(`[safeStorage] linux backend=${status.backend} available=${status.available}`);
     if (!status.ready) {
       console.warn(
-        "[safeStorage] gnome-libsecret 未就绪。请安装并解锁 gnome-keyring（libsecret），否则 Slack、API 与 MCP 凭据无法保存。见 docs/omarchy-linux.md",
+        "[safeStorage] gnome-libsecret 未就绪。请安装并解锁 gnome-keyring（libsecret），否则 Slack、API 与 MCP 凭据无法保存。见 docs/linux-computer-use.md",
       );
     }
   } catch (error) {

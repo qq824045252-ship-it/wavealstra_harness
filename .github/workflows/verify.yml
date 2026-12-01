@@ -85,23 +85,23 @@ jobs:
 
       - name: Typecheck
         working-directory: C:\r
-        run: pnpm -s typecheck
+        run: pnpm run typecheck
 
       # 若干部件用例直接读 out/main 产物（image-resize-worker.js、out/main/index.js、
       # configurePiCodemodeAssets 的 assets 目录）。CI 从不构建 → 这些用例必然 ENOENT，
       # 那是"门禁缺前置条件"，不是真回归，所以套件之前先构建一次。
       - name: Build out/ (部件用例的前置产物)
         working-directory: C:\r
-        run: pnpm -s build
+        run: pnpm run build
 
       - name: Scoped library UI (real Electron renderer)
         working-directory: C:\r
         shell: pwsh
         run: |
           Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
-          pnpm -s test:project-materials-ui
+          pnpm run test:project-materials-ui
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm -s test:workspace-notes-ui
+          pnpm run test:workspace-notes-ui
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload scoped library UI evidence
@@ -120,7 +120,7 @@ jobs:
       # the unrelated desktop automation suite or accessing a real profile.
       - name: Media settings UI (isolated Electron profile)
         working-directory: C:\r
-        run: pnpm -s test:media-capabilities-ui
+        run: pnpm run test:media-capabilities-ui
 
       - name: Upload media settings screenshots
         if: always()
@@ -140,13 +140,13 @@ jobs:
         # （acp-remote 409、slack-gateway 超时、pi-native-core-tools 取消顺序）。
         env:
           TEST_ALL_JOBS: 2
-        run: pnpm -s test:all
+        run: pnpm run test:all
 
       - name: Verify built product assets
         working-directory: C:\r
         env:
           TEST_ALL_JOBS: "2"
-        run: pnpm -s test:all:artifacts
+        run: pnpm run test:all:artifacts
 
   verify-linux:
     # 本机开发/发布目标是 Linux（Omarchy/Wayland），必须有一条 Linux 门禁，
@@ -188,22 +188,22 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Typecheck
-        run: pnpm -s typecheck
+        run: pnpm run typecheck
 
       # 同 verify-windows：部件用例要读 out/main 产物，套件前先构建。
       - name: Build out/ (部件用例的前置产物)
-        run: pnpm -s build
+        run: pnpm run build
 
       - name: Full default suite (ratchet gate, headless X)
         # 同 verify-windows：降并发，避免 CPU 争用把超时断言变成假红。
         env:
           TEST_ALL_JOBS: 2
-        run: xvfb-run -a pnpm -s test:all
+        run: xvfb-run -a pnpm run test:all
 
       - name: Verify built product assets
         env:
           TEST_ALL_JOBS: "2"
-        run: pnpm -s test:all:artifacts
+        run: pnpm run test:all:artifacts
 
   verify-native:
     # 原生路径验收：真实 worker 二进制 + 已写成 `--native` 的业务用例 + crate 自测。
@@ -257,7 +257,7 @@ jobs:
 
       - name: Native contract gate
         working-directory: ${{ runner.os == 'Windows' && 'C:\r' || github.workspace }}
-        run: pnpm -s test:all:native
+        run: pnpm run test:all:native
 
   verify-windows-gui:
     # GUI 套件：默认套件 + GUI 类（真实 Electron 窗口/Tray/桌面自动化），
@@ -304,12 +304,12 @@ jobs:
 
       - name: Typecheck
         working-directory: C:\r
-        run: pnpm -s typecheck
+        run: pnpm run typecheck
 
       # 部分 GUI 用例直接启动 out/main/index.js（consult-entry、startup perf），先构建。
       - name: Build app for GUI tests
         working-directory: C:\r
-        run: pnpm -s build
+        run: pnpm run build
 
       - name: GUI suite (default + GUI, no ratchet tolerance hiding)
         working-directory: C:\r

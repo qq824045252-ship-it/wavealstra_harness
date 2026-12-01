@@ -4,17 +4,17 @@
 
 - **Branching**: `main` is the only active local branch. Commit and push only when explicitly requested; there is no standing release authorization.
 - **Push to `main`**: When asked to commit and push, `git fetch` and rebase onto `origin/main`, fast-forward merge into `main`, push `origin main`, and delete any temporary remote branch. Only push a feature branch when a PR/review is explicitly requested.
-- **Dev verification only**: After edits, verify with `pnpm -s typecheck` + targeted `pnpm -s test:<name>`, and run `pnpm dev` for live UI checks. Do **not** run `pnpm -s build`, `pack:*`, `dist*`, `electron-builder`, version bumps, or shortcut updates unless explicitly requested.
+- **Dev verification only**: After edits, verify with `pnpm run typecheck` + targeted `pnpm run test:<name>`, and run `pnpm dev` for live UI checks. Do **not** run `pnpm run build`, `pack:*`, `dist*`, `electron-builder`, version bumps, or shortcut updates unless explicitly requested.
 - **Baseline versions**: Node.js 26, `pnpm@12.14.0`, Pi SDK `1.5.0` only (pinned in `src/main/capabilities/subagent/worker-launcher.mjs` as `EXPECTED_PI_VERSION`). Do not reintroduce compatibility layers for older Pi versions.
 
 ## Testing & Quality Gates
 
-- **Typecheck**: `pnpm -s typecheck` (includes `scripts/`).
-- **Full headless gate**: `pnpm -s test:all` (GUI/NETWORK/DATASET/ARTIFACT buckets are classified in `scripts/test-all.mjs`; use `--list` / `--audit` to inspect).
+- **Typecheck**: `pnpm run typecheck` (includes `scripts/`).
+- **Full headless gate**: `pnpm run test:all` (GUI/NETWORK/DATASET/ARTIFACT buckets are classified in `scripts/test-all.mjs`; use `--list` / `--audit` to inspect).
 - **Artifacts / GUI / Native gates**:
-  - `pnpm -s test:all:artifacts`: verifies built `out/main` assets without triggering a build.
-  - `pnpm -s test:all:gui`: requires a real desktop session (unset `ELECTRON_RUN_AS_NODE` for Electron UI tests: `env -u ELECTRON_RUN_AS_NODE pnpm -s test:<ui>`). GUI tests must use temporary `userData`/HOME and never read `~/.mybuddy` credentials.
-  - `pnpm -s test:all:native`: builds and validates the real Rust Core binary (`out/native/<platform>/mybuddy-runtime-audit*`, protocol version `121`).
+  - `pnpm run test:all:artifacts`: verifies built `out/main` assets without triggering a build.
+  - `pnpm run test:all:gui`: requires a real desktop session (unset `ELECTRON_RUN_AS_NODE` for Electron UI tests: `env -u ELECTRON_RUN_AS_NODE pnpm run test:<ui>`). GUI tests must use temporary `userData`/HOME and never read `~/.mybuddy` credentials.
+  - `pnpm run test:all:native`: builds and validates the real Rust Core binary (`out/native/<platform>/mybuddy-runtime-audit*`, protocol version `121`).
 - **Assertions**: Prefer asserting runtime behavior over `readFileSync` source-text matching. Read version/schema constants from code (`CURRENT_DATABASE_SCHEMA_VERSION`, `EXPECTED_PI_VERSION`) instead of hardcoding.
 - **Git Bash note**: Run `esbuild` through `pnpm` scripts rather than raw CLI commands (MSYS path conversion mangles `--alias:@/...`).
 
@@ -45,7 +45,7 @@
 ## Explicit Release Workflow
 
 - Only run when packaging/release is explicitly requested:
-  - `afterPack` runs `scripts/verify-packaged-app.cjs` (unpacked payload + worker `--version` == `EXPECTED_PI_VERSION`, plus Linux AT-SPI/input-guardian handshake). Manual check: `pnpm -s verify:packaged -- --app-dir <dir>`.
+  - `afterPack` runs `scripts/verify-packaged-app.cjs` (unpacked payload + worker `--version` == `EXPECTED_PI_VERSION`, plus Linux AT-SPI/input-guardian handshake). Manual check: `pnpm run verify:packaged -- --app-dir <dir>`.
   - `electron-builder` 26.x rewrites root `package.json` in place during packaging; `scripts/check-root-package-json.cjs` backs up and restores it from `HEAD`. Always check `git status` after manual `electron-builder` runs.
   - Linux formal release: `pnpm run remote:build && pnpm exec electron-vite build && pnpm exec electron-builder --linux AppImage deb --publish never`, followed by root `package.json` guard, `test:all:artifacts`, and isolated packaged verification.
   - When updating shortcuts, read back target, working directory, icon, and AppUserModelID. Retain one accepted desktop release; never interrupt active user tasks.
