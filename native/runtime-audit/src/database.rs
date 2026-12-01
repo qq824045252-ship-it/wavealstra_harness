@@ -781,18 +781,16 @@ fn ensure_schema_and_meta(conn: &Connection) -> Result<String, DbError> {
         && ver as u64 == SCHEMA_VERSION
         && initialized
     {
+        // 已存在的库也要跑一遍 app_schema.sql。
+        //
+        // 它全是 `CREATE ... IF NOT EXISTS`（外加一条 `INSERT ... ON CONFLICT DO NOTHING`），
+        // 对已有对象是空操作，但能把「后来加进 schema 却没人给老库建」的表补上。
+        // 之前这里只重放 PI / GATEWAY 两份脚本，导致 app_schema.sql 里新增的
+        // `core_cycle_state` 在老库上永远不存在，每次启动都报
+        // `no such table: core_cycle_state`，Dots 周期调度静默不跑。
+        conn.execute_batch(APP_SCHEMA_SQL)?;
         conn.execute_batch(PI_SCHEMA_SQL)?;
         conn.execute_batch(GATEWAY_EXECUTION_SCHEMA_SQL)?;
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS usage_event_coverage (
-                entry_id TEXT PRIMARY KEY,
-                input_known INTEGER NOT NULL,
-                output_known INTEGER NOT NULL,
-                cache_read_known INTEGER NOT NULL,
-                cache_write_known INTEGER NOT NULL,
-                cost_known INTEGER NOT NULL
-            );",
-        )?;
         return Ok(gen_id);
     }
 
@@ -1144,6 +1142,43 @@ mod tests {
         let stored: i64 = r.conn().query_row("SELECT COUNT(*) FROM tasks WHERE id='visible'", [], |row| row.get(0)).unwrap();
         assert_eq!(stored, 1, "a committed write must be visible to a fresh reader");
         drop(r);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 老库缺表要能自愈。
+    ///
+    /// 现场：线上库 schema_version 已是 8，却**没有** `core_cycle_state` —— 因为它是
+    /// 后来加进 app_schema.sql 的，而已有库的打开路径只重放 PI / GATEWAY 两份脚本。
+    /// 结果每次启动都报 `no such table: core_cycle_state`，Dots 周期调度静默不跑。
+    #[test]
+    fn reopening_an_existing_database_restores_tables_added_to_the_app_schema() {
+        let dir = temp_dir("schema-self-heal");
+        let db_path = dir.join("app.db");
+        {
+            let (engine, _) =
+                SqliteEngine::open_or_initialize(&db_path, SqlitePoolConfig::default()).unwrap();
+            let w = engine.checkout_writer(Duration::from_secs(2)).unwrap();
+            // 模拟「这个库建于该表加入 schema 之前」：删掉它，但保留数据库身份与版本。
+            w.conn().execute("DROP TABLE core_cycle_state", []).unwrap();
+            drop(w);
+        }
+        {
+            let (engine, _) =
+                SqliteEngine::open_or_initialize(&db_path, SqlitePoolConfig::default()).unwrap();
+            let r = engine.checkout_reader(Duration::from_secs(2)).unwrap();
+            let restored: i64 = r
+                .conn()
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='core_cycle_state'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(
+                restored, 1,
+                "重开老库必须把 app_schema.sql 里后加的表补齐，否则调度器永远报 no such table"
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

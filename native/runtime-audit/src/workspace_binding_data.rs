@@ -111,7 +111,9 @@ pub fn read(db: &mut Connection, id: &str) -> Result<Option<Snapshot>> {
         Ok(Reference { workspace_id: row.get(0)?, library_space_id: row.get(1)?, collection_id: row.get(2)? })
     })?;
     let owned_item_count = tx.query_row(
-        "SELECT count(*)::UBIGINT FROM library_items i JOIN library_spaces s ON s.id=i.space_id
+        // `::UBIGINT` 是 DuckDB 的转型语法，SQLite 直接报 unrecognized token ":"，
+        // 会让整条工作空间绑定快照永远失败（日志里成片的 workspaceBindingSnapshot failed）。
+        "SELECT count(*) FROM library_items i JOIN library_spaces s ON s.id=i.space_id
                                         WHERE s.workspace_id=?1 AND i.trashed_at IS NULL",
         [id],
         |row| row.get(0),
@@ -235,4 +237,40 @@ fn apply(db: &mut Connection, mutation: Mutation) -> Result<()> {
     };
     tx.commit()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::database::APP_SCHEMA_SQL;
+
+    /// `count(*)::UBIGINT` 是 DuckDB 的转型语法，SQLite 报 `unrecognized token: ":"`。
+    /// 这条查询是工作空间绑定快照的一部分，语法一坏就整条快照永远失败——日志里成片的
+    /// `workspaceBindingSnapshot failed` 就是它。这里执行真实 SQL，残留语法会立刻红。
+    #[test]
+    fn snapshot_query_runs_on_sqlite() -> Result<()> {
+        let mut db = Connection::open_in_memory()?;
+        db.execute_batch(APP_SCHEMA_SQL)?;
+        crate::database::register_sql_functions(&db)?;
+        db.execute_batch(
+            "INSERT INTO spaces(id,name,created_at,updated_at) VALUES('ws','Workspace',1,1);
+             INSERT INTO library_spaces(id,workspace_id,name,kind,created_at,updated_at) VALUES('ls','ws','Space','team',1,1);
+             INSERT INTO library_items(id,space_id,title,kind,filename,created_at,updated_at) VALUES('it','ls','Item','file','it.txt',1,1);",
+        )?;
+        let snapshot = read(&mut db, "ws")?.ok_or("workspace should exist")?;
+        assert_eq!(snapshot.owned_item_count, 1, "统计列要能真的数出来");
+        Ok(())
+    }
+
+    /// 没有条目时也要能跑（count 走的是同一个表达式）。
+    #[test]
+    fn snapshot_query_handles_empty_library() -> Result<()> {
+        let mut db = Connection::open_in_memory()?;
+        db.execute_batch(APP_SCHEMA_SQL)?;
+        crate::database::register_sql_functions(&db)?;
+        db.execute("INSERT INTO spaces(id,name,created_at,updated_at) VALUES('ws','Workspace',1,1)", [])?;
+        let snapshot = read(&mut db, "ws")?.ok_or("workspace should exist")?;
+        assert_eq!(snapshot.owned_item_count, 0);
+        Ok(())
+    }
 }
