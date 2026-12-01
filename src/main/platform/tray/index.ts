@@ -41,6 +41,13 @@ export interface PlatformTrayBehavior {
   degradedResidency: boolean;
   /** 右键菜单绑定方式（见 `TrayMenuBinding`）。 */
   menuBinding: TrayMenuBinding;
+  /**
+   * 菜单标签里的 `&` 是否要转义成 `&&`。
+   *
+   * Windows 把 `&` 当助记符前缀（`R&D` 会显示成 `RD` 并给 D 加下划线），
+   * 菜单标签里带用户剪贴板文本时必须转义；GTK（`_`）与 macOS 不解析 `&`。
+   */
+  escapeMenuMnemonics: boolean;
 }
 
 type TrayBehaviorDefaults = Omit<PlatformTrayBehavior, "platform">;
@@ -54,6 +61,7 @@ const TRAY_BEHAVIORS: Record<PlatformId, TrayBehaviorDefaults> = {
     supportsBalloon: true,
     degradedResidency: false,
     menuBinding: "popUpContextMenu",
+    escapeMenuMnemonics: true,
   },
   linux: {
     iconAsset: trayPngPath,
@@ -64,6 +72,7 @@ const TRAY_BEHAVIORS: Record<PlatformId, TrayBehaviorDefaults> = {
     supportsBalloon: false,
     degradedResidency: true,
     menuBinding: "setContextMenu",
+    escapeMenuMnemonics: false,
   },
   macos: {
     iconAsset: trayIcoPath,
@@ -73,6 +82,7 @@ const TRAY_BEHAVIORS: Record<PlatformId, TrayBehaviorDefaults> = {
     supportsBalloon: false,
     degradedResidency: false,
     menuBinding: "popUpContextMenu",
+    escapeMenuMnemonics: false,
   },
 };
 
