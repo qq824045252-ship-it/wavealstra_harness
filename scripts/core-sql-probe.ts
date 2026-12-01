@@ -25,7 +25,12 @@ if (process.env.MYBUDDY_CORE_SQL_PROBE_SKIP === "1") {
 
 const executable = locateRuntimeAudit(process.cwd());
 if (!executable) throw new Error("需要真实的 Rust worker 二进制");
-const reader = new RuntimeAuditReader(executable, join(homedir(), ".mybuddy", "app.db"));
+const dataDirectory = join(homedir(), ".mybuddy");
+// 复用 app 正在跑的那个 Core（受监督），不要另起一个 worker 抢同一个库：
+// 独立 worker 会在 Core 持有写租约时读不到库，表现为「Rust reader unavailable」。
+const reader = new RuntimeAuditReader(executable, join(dataDirectory, "app.db"), {
+  coreDataDirectory: dataDirectory,
+});
 
 let passed = 0;
 const ok = (check: () => void, label: string): void => {

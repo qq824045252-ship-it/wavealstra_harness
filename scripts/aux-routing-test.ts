@@ -93,6 +93,18 @@ ok(() => assert.equal(enhanceRequest.kind, "prompt-enhance"), "增强的 kind �
 ok(() => assert.match(String(enhanceRequest.prompt), /帮我看看这个报错/), "用户原文进入 prompt");
 ok(() => assert.match(String(enhanceRequest.instructions), /Prompt Enhance/), "系统指令带到宿主侧");
 
+// —— 未迁移路径：必须给出「尚未迁移到 Core 执行通道」，而不是假装启动没完成 ——
+// 对话分支是同一批漏网路径（三个方法都只碰 durableBots）。措辞统一后，
+// 用户看到的是「这个能力还没迁移」，而不是「执行服务尚未初始化」这种误导。
+const branchError = await agent.previewConversationBranch({} as never).then(
+  () => undefined,
+  (error: unknown) => error as Error,
+);
+ok(() => assert.ok(branchError), "对话分支预览在 Core 托管下必须失败");
+ok(() => assert.match(branchError!.message, /尚未迁移到 Core 执行通道/),
+  `未迁移路径的报错点明原因（拿到：${branchError?.message ?? "无错误"}）`);
+ok(() => assert.doesNotMatch(branchError!.message, /尚未初始化/), "不再用「尚未初始化」掩盖未迁移");
+
 console.log(`aux-routing: passed=${passed}`);
 await db.close();
 process.exit(0);

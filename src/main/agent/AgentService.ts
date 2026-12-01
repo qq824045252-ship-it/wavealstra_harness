@@ -797,6 +797,29 @@ export class AgentService {
   private readonly sessionExtensions: SessionExtensionAssembler;
   private durableBots: DurableBotService | undefined;
   private durableModels: ModelRuntime | undefined;
+
+  /**
+   * 宿主执行边界的唯一入口。
+   *
+   * `AgentService` 一个类跑两种身份：`host`（Pi Node Host，持有全部执行能力）与
+   * `isolated-client`（Electron Main，`init()` 直接 return，三个执行字段必为空）。
+   * 类型层看不出差别，所以每条需要用执行器的路径都必须从这里取，拿不到就给出
+   * 一致且可操作的错误——而不是各自抛「执行服务尚未初始化」，让人误以为是启动竞态。
+   */
+  private hostExecution(feature: string): { bots: DurableBotService; models: ModelRuntime } {
+    if (!this.durableBots || !this.durableModels) {
+      throw this.hostUnavailable(feature);
+    }
+    return { bots: this.durableBots, models: this.durableModels };
+  }
+
+  /** 同一个「宿主执行器缺失」原因，只在一个地方措辞。 */
+  private hostUnavailable(feature: string): Error {
+    return new Error(this.executionMode === "isolated-client"
+      ? `${feature}需要宿主执行器；当前由 Rust Core 托管（isolated-client），该能力尚未迁移到 Core 执行通道`
+      : `${feature}需要宿主执行器，但执行服务尚未初始化`);
+  }
+
   private readonly emittedArtifactPaths = new Map<string, Set<string>>();
   /** 3C：Artifact Domain 注入（Main 装配时传入；Agent 只负责 ingest 与消息关联） */
   private artifactService: ArtifactService | null = null;
@@ -2104,18 +2127,15 @@ export class AgentService {
   }
 
   async previewConversationBranch(request: CreateConversationBranchRequest): Promise<DurableBranchAnchor> {
-    if (!this.durableBots) throw new Error("执行服务尚未初始化");
-    return this.durableBots.previewBranch(request);
+    return this.hostExecution("对话分支预览").bots.previewBranch(request);
   }
 
   async materializeConversationBranch(sourceTaskId: string, childTaskId: string, cwd: string, anchor: DurableBranchAnchor): Promise<MaterializedDurableBranch> {
-    if (!this.durableBots) throw new Error("执行服务尚未初始化");
-    return this.durableBots.materializeBranch(sourceTaskId, childTaskId, cwd, anchor);
+    return this.hostExecution("对话分支落地").bots.materializeBranch(sourceTaskId, childTaskId, cwd, anchor);
   }
 
   commitConversationBranch(taskId: string, cwd: string, branch: MaterializedDurableBranch): void {
-    if (!this.durableBots) throw new Error("执行服务尚未初始化");
-    this.durableBots.commitBranch(taskId, cwd, branch);
+    this.hostExecution("对话分支提交").bots.commitBranch(taskId, cwd, branch);
   }
 
   async cloneConversationRuntimeHistory(sourceTaskId: string, childTaskId: string): Promise<void> {
@@ -2806,7 +2826,7 @@ export class AgentService {
       // Isolated Pi Node Host handles Durable session resumption under its own single writer lease.
       return [];
     }
-    if (!this.durableBots) throw new Error("执行服务尚未初始化");
+    if (!this.durableBots) throw this.hostUnavailable("恢复持久任务");
     if (this.db.coreIdentity) {
       void this.reconcileCoreTaskConnectors().catch(error => console.warn("[AgentService] taskConnectorIds reconcile failed", error));
     }
@@ -2908,7 +2928,7 @@ export class AgentService {
         payload: { controlAction: "openDots" },
       });
     }
-    if (!this.durableBots) throw new Error("执行服务尚未初始化");
+    if (!this.durableBots) throw this.hostUnavailable("打开 Dots");
     return this.durableBots.openDots();
   }
 
@@ -3576,17 +3596,17 @@ export class AgentService {
   }
 
   prepareGatewayTrashRestore(taskId: string, legacy: string, destination: string): void {
-    if (!this.durableBots) throw new Error("执行服务尚未初始化");
+    if (!this.durableBots) throw this.hostUnavailable("恢复网关回收站");
     this.durableBots.prepareGatewayTrashRestore(taskId, legacy, destination);
   }
 
   async appendDotsReply(reply: import("../../shared/dots").DotsAssistantReply, isCurrent: () => boolean = () => true, outboxEventKey?: string) {
-    if (!this.durableBots) throw new Error("执行服务尚未初始化");
+    if (!this.durableBots) throw this.hostUnavailable("写入 Dots 回复");
     return this.durableBots.appendDotsReply(reply, isCurrent, outboxEventKey);
   }
 
   async appendDotsProactive(key: string, text: string, isCurrent: () => boolean) {
-    if (!this.durableBots) throw new Error("执行服务尚未初始化");
+    if (!this.durableBots) throw this.hostUnavailable("写入 Dots 主动消息");
     return this.durableBots.appendDotsProactive(key, text, isCurrent);
   }
 
@@ -3622,7 +3642,7 @@ export class AgentService {
         throw new Error("Core 未确认当前渠道会话的执行权限。");
       }
     }
-    if (!this.durableBots) throw new Error("执行服务尚未初始化");
+    if (!this.durableBots) throw this.hostUnavailable("网关回合");
     return this.durableBots.runGatewayTurn(request);
   }
 
@@ -7226,7 +7246,7 @@ export class AgentService {
         throw err;
       }
     }
-    if (!this.durableBots) throw new Error("执行服务尚未初始化");
+    if (!this.durableBots) throw this.hostUnavailable("发送消息");
     // Core checks the witness when it first places the actual user entry.
     this.workFixture?.continuations.noteUserInput(req.taskId);
     const goalUserInput = this.db.coreIdentity && options?.foregroundUser && req.taskId !== DOTS_TASK_ID
@@ -7251,7 +7271,7 @@ export class AgentService {
       });
       return res ?? undefined;
     }
-    if (!this.durableBots) throw new Error("执行服务尚未初始化");
+    if (!this.durableBots) throw this.hostUnavailable("查询提交");
     return this.durableBots.findSubmission(taskId, operationId);
   }
 
@@ -7265,7 +7285,7 @@ export class AgentService {
         payload: { controlAction: "submissionStatus", receipt, wait: false },
       });
     }
-    if (!this.durableBots) throw new Error("执行服务尚未初始化");
+    if (!this.durableBots) throw this.hostUnavailable("查询提交状态");
     return this.durableBots.submissionStatus(receipt);
   }
 
@@ -7279,7 +7299,7 @@ export class AgentService {
         payload: { controlAction: "submissionStatus", receipt, wait: true },
       });
     }
-    if (!this.durableBots) throw new Error("执行服务尚未初始化");
+    if (!this.durableBots) throw this.hostUnavailable("等待提交");
     return this.durableBots.submissionStatus(receipt, true);
   }
 
@@ -7337,7 +7357,7 @@ export class AgentService {
       });
       return;
     }
-    if (!this.durableBots) throw new Error("执行服务尚未初始化");
+    if (!this.durableBots) throw this.hostUnavailable("删除用户消息");
     await this.revokeTaskMemoryExtraction(req.taskId);
     const deletedFrom = await this.durableBots.deleteUserMessage(req);
     if (deletedFrom) this.conversationInteractions.deleteFrom(req.taskId, deletedFrom);
