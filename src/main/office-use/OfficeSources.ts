@@ -98,8 +98,8 @@ export async function saveOfficeAs(
 export async function resolveOfficeTarget(request: OfficeOpen, ports: OfficeSourcePorts): Promise<OfficeFileTarget> {
   const { source } = request;
   if (source.type === "artifact") {
-    const descriptor = ports.artifacts.get(source.id);
-    const path = ports.artifacts.entryPathOf(source.id);
+    const descriptor = await ports.artifacts.readDescriptor(source.id);
+    const path = descriptor ? ports.artifacts.entryPathOfDescriptor(descriptor) : null;
     if (!descriptor || !path || descriptor.kind !== "office" || (source.taskId && source.taskId !== descriptor.taskId)) {
       throw new Error("办公产物不属于当前任务或已移除");
     }
@@ -115,8 +115,8 @@ export async function resolveOfficeTarget(request: OfficeOpen, ports: OfficeSour
       basename(name, extname(name)) + "." + originalKind;
     const root = descriptor.source.rootDir;
     const check = async (): Promise<void> => {
-      const current = ports.artifacts.get(source.id);
-      const entry = ports.artifacts.entryPathOf(source.id);
+      const current = await ports.artifacts.readDescriptor(source.id);
+      const entry = current ? ports.artifacts.entryPathOfDescriptor(current) : null;
       if (!current || current.kind !== "office" || current.taskId !== descriptor.taskId || !entry ||
           !equalPath(entry, path) || current.source.type !== descriptor.source.type ||
           !equalPath(current.source.rootDir, root) ||
@@ -130,7 +130,7 @@ export async function resolveOfficeTarget(request: OfficeOpen, ports: OfficeSour
     await check();
     return { path, name: fileName, kind, base64, taskId: descriptor.taskId,
       identity: JSON.stringify(["artifact", descriptor.taskId, descriptor.id, path]),
-      check, published: () => ports.artifacts.notifyHtmlSaved(path) };
+      check, published: () => ports.artifacts.notifyHtmlSaved(path, descriptor.id) };
   }
   if (source.type === "work") {
     const { name, path } = await ports.saved.verifiedSnapshot(source.file);
@@ -154,21 +154,21 @@ export async function resolveOfficeTarget(request: OfficeOpen, ports: OfficeSour
   if (source.type === "library") {
     const owner = source.owner;
     if (!owner) throw new Error("请选择资料所属位置");
-    const item = ports.library.resolveOfficeItem(source.id, owner, source.reference);
+    const item = await ports.library.resolveOfficeItemAsync(source.id, owner, source.reference);
     const path = ports.library.absolutePath(item);
     const name = basename(item.filename);
     const kind = editorKindFor(name);
     if (!kind) throw new Error("此资料不是受支持的 Office 文件");
     const readOnly = Boolean(source.readOnly || source.reference);
-    const validateScope = (write = false): void => {
-      const current = ports.library.resolveOfficeItem(source.id, owner, source.reference, write);
+    const validateScope = async (write = false): Promise<void> => {
+      const current = await ports.library.resolveOfficeItemAsync(source.id, owner, source.reference, write);
       if (current.spaceId !== item.spaceId || current.collectionId !== item.collectionId ||
           !equalPath(ports.library.absolutePath(current), path)) {
         throw new Error("资料位置已变化，请重新打开");
       }
     };
     const check = async (): Promise<void> => {
-      validateScope();
+      await validateScope();
       await plainFile(path);
     };
     await check();
@@ -177,14 +177,14 @@ export async function resolveOfficeTarget(request: OfficeOpen, ports: OfficeSour
       identity: JSON.stringify(["library", item.spaceId, item.collectionId, item.id, path]),
       copy: async (bytes, unchanged) => {
         if (readOnly) throw new Error("当前资料只读");
-        validateScope(true);
+        await validateScope(true);
         const directory = await mkdtemp(join(await realpath(ports.storageRoot), "office-library-"));
         const temporary = join(directory, copyName(name));
         try {
           await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
           await (unchanged ?? check)();
-          validateScope(true);
-          const saved = ports.library.importFile({
+          await validateScope(true);
+          const saved = await ports.library.importFileAsync({
             sourcePath: temporary, spaceId: item.spaceId, collectionId: item.collectionId,
           });
           return "已保存资料副本 " + saved.filename;

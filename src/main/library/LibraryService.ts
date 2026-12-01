@@ -1716,6 +1716,35 @@ export class LibraryService {
     return item;
   }
 
+  async resolveOfficeItemAsync(
+    id: string,
+    owner: LibraryOwnerScope,
+    reference?: LibraryOwnerReference,
+    write = false,
+  ): Promise<LibraryItemDto> {
+    if (!this.db.coreIdentity) return this.resolveOfficeItem(id, owner, reference, write);
+    if (write && reference) throw new Error("引用资料只可读取");
+    const snapshot = await this.readSnapshot({
+      owner,
+      itemId: id,
+      ...(reference?.spaceId ? { spaceId: reference.spaceId } : {}),
+    });
+    const item = snapshot.items.find((entry) => entry.id === id);
+    if (
+      !item ||
+      item.kind !== "office" ||
+      (reference?.itemId && reference.itemId !== item.id) ||
+      (reference?.collectionId !== undefined && item.collectionId !== reference.collectionId)
+    ) {
+      throw new Error("办公文档已不属于当前资料范围");
+    }
+    if (write) {
+      await this.checkFolderImportDestination(owner, item.spaceId, item.collectionId);
+    }
+    this.assertManagedFile(this.absolutePath(item));
+    return item;
+  }
+
   async noteImageUrlAsync(itemId: string, href: string, version?: number): Promise<string> {
     if (!this.db.coreIdentity) return this.noteImageUrl(itemId, href, version);
     const source = await this.readContentAsync(itemId);

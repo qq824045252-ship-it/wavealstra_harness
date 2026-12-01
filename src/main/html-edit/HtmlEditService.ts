@@ -9,7 +9,7 @@ import { EDIT_WORLD, editorCommand, editorScript, editorSetState, editorSnapshot
 
 interface Target { window: BrowserWindow; view: WebContentsView; artifactId?: string; path?: string; version?: number }
 interface Dependencies {
-  resolve(request: HtmlEditStart): Target;
+  resolve(request: HtmlEditStart): Target | Promise<Target>;
   exitCapture(): void;
   draftDir: string;
   contentSaved(path: string): void | Promise<void>;
@@ -34,7 +34,7 @@ export class HtmlEditService {
     this.starting = true;
     try {
       if (!request || !["browser", "artifact"].includes(request.target)) throw new Error("无效的编辑目标");
-      const target = this.deps.resolve(request);
+      const target = await this.deps.resolve(request);
       if (sender !== target.window.webContents) throw new Error("编辑请求必须来自应用窗口");
       await this.stop();
       this.deps.exitCapture();
@@ -213,7 +213,7 @@ export class HtmlEditService {
       this.syncSnapshot(s, snapshot, true);
       if (!s.path) { s.status = "网站页面只支持临时编辑，不会写回远端"; await this.publish(s); return; }
       if (!snapshot.patches.length) { s.status = "没有待保存的修改"; await this.publish(s); return; }
-      const current = this.deps.resolve(s.request);
+      const current = await this.deps.resolve(s.request);
       if (current.view !== s.target.view || (current.version != null && s.target.version != null && current.version !== s.target.version)) throw new Error("页面版本已变化，请重新进入编辑");
       const html = s.source.apply(snapshot.patches), path = s.path, target = s.target, request = s.request;
       saveHtmlFile(path, s.hash, html);

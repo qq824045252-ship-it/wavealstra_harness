@@ -592,7 +592,6 @@ export class AgentService {
   /** Execution ids still in flight for a task: one conversation can run several turns. */
   private readonly activeRemoteTasks = new Map<string, Set<string>>();
   /** Tasks whose last snapshot we forwarded still claimed a running turn. */
-  private readonly durableSettlePending = new Set<string>();
   private readonly remoteExecutionListeners = new Map<string, Set<(ev: CoreDomainEvent) => void>>();
   private readonly patchListeners = new Set<(patch: AgentUiPatch) => void>();
   /** 会话文件历史解析缓存：key = sessionFile + cwd，value = 文件指纹 + 解析结果 */
@@ -1781,12 +1780,42 @@ export class AgentService {
   }
 
   async respondConversationInteraction(interactionId: string, answer: ConversationInteractionAnswer): Promise<ConversationInteractionMutationResult> {
+    if (this.executionMode === "isolated-client" && !this.conversationInteractions.hasWaiter(interactionId)) {
+      const taskId = this.conversationInteractionRepo.get(interactionId)?.taskId ?? "__interaction__";
+      const requestId = `pi-ctrl-interaction-respond:${interactionId}:${randomUUID()}`;
+      const result = await this.submitCorePiExecution<ConversationInteractionMutationResult>({
+        executionId: requestId,
+        idempotencyKey: requestId,
+        taskId,
+        kind: "pi_control",
+        payload: { controlAction: "respondConversationInteraction", interactionId, answer },
+      });
+      if (result.ok) {
+        this.emitPatch({ type: "conversation_interaction", taskId: result.interaction.taskId, interaction: result.interaction });
+      }
+      return result;
+    }
     const result = await this.conversationInteractions.respond(interactionId, answer);
     if (result.ok) void this.durableBots?.refresh(result.interaction.taskId).catch(error => console.warn("[Durable] Interaction projection failed", error));
     return result;
   }
 
   async cancelConversationInteraction(interactionId: string): Promise<ConversationInteractionMutationResult> {
+    if (this.executionMode === "isolated-client" && !this.conversationInteractions.hasWaiter(interactionId)) {
+      const taskId = this.conversationInteractionRepo.get(interactionId)?.taskId ?? "__interaction__";
+      const requestId = `pi-ctrl-interaction-cancel:${interactionId}:${randomUUID()}`;
+      const result = await this.submitCorePiExecution<ConversationInteractionMutationResult>({
+        executionId: requestId,
+        idempotencyKey: requestId,
+        taskId,
+        kind: "pi_control",
+        payload: { controlAction: "cancelConversationInteraction", interactionId },
+      });
+      if (result.ok) {
+        this.emitPatch({ type: "conversation_interaction", taskId: result.interaction.taskId, interaction: result.interaction });
+      }
+      return result;
+    }
     const result = await this.conversationInteractions.cancel(interactionId);
     if (result.ok) void this.durableBots?.refresh(result.interaction.taskId).catch(error => console.warn("[Durable] Interaction projection failed", error));
     return result;
@@ -2286,20 +2315,11 @@ export class AgentService {
     if (ev.kind === "execution.running" && taskId) {
       this.trackRemoteExecution(taskId, executionId);
     } else if (ev.kind === "execution.completed" || ev.kind === "execution.failed" || ev.kind === "execution.cancelled" || ev.kind === "execution.paused" || ev.kind === "execution.unknown") {
-      // Settlement events carry no taskId, so recover it from the prompt receipt (only real
-      // submissions have one) and from the running-execution map.
-      const settledTasks = new Set<string>();
-      const receiptTaskId = (payload.result as { receipt?: { taskId?: unknown } } | undefined)?.receipt?.taskId;
-      if (typeof receiptTaskId === "string" && this.durableSettlePending.has(receiptTaskId)) settledTasks.add(receiptTaskId);
-      if (taskId && this.durableSettlePending.has(taskId)) settledTasks.add(taskId);
       for (const tid of [...this.activeRemoteTasks.keys()]) {
-        if (!this.remoteExecutionIds(tid).includes(executionId)) continue;
-        this.untrackRemoteExecution(tid, executionId);
-        if (this.durableSettlePending.has(tid)) settledTasks.add(tid);
+        if (this.remoteExecutionIds(tid).includes(executionId)) {
+          this.untrackRemoteExecution(tid, executionId);
+        }
       }
-      // The host stops forwarding progress once its reporter is untracked, so the frame that
-      // finally clears `busy` can be dropped. Ask the writer directly and forward the result.
-      for (const tid of settledTasks) void this.settleDurableSnapshot(tid);
     }
     if (ev.kind === "execution.progress" && payload.progress && typeof payload.progress === "object") {
       const progress = payload.progress as {
@@ -2313,11 +2333,6 @@ export class AgentService {
           this.trackRemoteExecution(progress.patch.taskId, executionId);
         } else if (progress.patch.type === "assistant_end" && "taskId" in progress.patch) {
           this.untrackRemoteExecution(progress.patch.taskId, executionId);
-        }
-        // Remember which tasks the renderer last saw as busy: only those need a settle frame.
-        if (progress.patch.type === "durable_snapshot") {
-          if (progress.patch.snapshot.busy) this.durableSettlePending.add(progress.patch.taskId);
-          else this.durableSettlePending.delete(progress.patch.taskId);
         }
         this.emitPatch(progress.patch);
       } else if (progress.kind === "task_lifecycle" && progress.event) {
@@ -6924,22 +6939,6 @@ export class AgentService {
     } catch {
       return null;
     }
-  }
-
-  /**
-   * Settlement fallback. `submission.wait()` can resolve before the runtime clears `live.run`,
-   * and the host drops progress as soon as its reporter is untracked, so the frame that finally
-   * reports `busy: false` may never reach the renderer. Ask the writer for the live snapshot and
-   * forward it once the turn really is over.
-   */
-  private async settleDurableSnapshot(taskId: string): Promise<void> {
-    const history = await this.loadTaskHistory(taskId, undefined, "current", { liveBaseline: true })
-      .catch(() => undefined);
-    const snapshot = history?.durable;
-    if (!snapshot || typeof snapshot.epoch !== "string" || typeof snapshot.revision !== "number") return;
-    if (snapshot.busy) return;
-    this.durableSettlePending.delete(taskId);
-    this.emitPatch({ type: "durable_snapshot", taskId, snapshot });
   }
 
   /**

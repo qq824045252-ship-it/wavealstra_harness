@@ -8,6 +8,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { promisify } from "node:util";
 
+import { coreChildEnvironment } from "./core-environment";
+
 const execFileAsync = promisify(execFile);
 
 const PROTOCOL = 89;
@@ -53,7 +55,7 @@ export async function acquireCoreDatabaseGuard(executable: string, dataDirectory
   if (options.signal?.aborted) throw abortError();
   const child = spawn(executable, ["--guard-core-database", directory], {
     windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
-    env: { ...(process.env.SystemRoot && { SystemRoot: process.env.SystemRoot }), ...(process.env.TZ && { TZ: process.env.TZ }) },
+    env: coreChildEnvironment(),
   });
   let stderr = "";
   child.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-8_192); });
@@ -579,9 +581,8 @@ export async function connectCoreWorker(executable: string, dbPath: string, opti
     if (Date.now() >= nextLaunch) {
       const child = spawn(binary.executable, ["--supervise", directory, database], {
         detached: true, stdio: "ignore", windowsHide: true,
-        env: {
-          ...(process.env.SystemRoot && { SystemRoot: process.env.SystemRoot }),
-          ...(process.env.TZ && { TZ: process.env.TZ }),
+        // 工具 shell 是这条链的后代：继承应用环境，工具才不会丢掉 PATH / ProgramFiles。
+        env: coreChildEnvironment({
           ...(process.env.MYBUDDY_WORK_AUTO_TICK_MS && { MYBUDDY_WORK_AUTO_TICK_MS: process.env.MYBUDDY_WORK_AUTO_TICK_MS }),
           ...(process.env.MYBUDDY_PI_HOST_STARTUP_GRACE_MS && { MYBUDDY_PI_HOST_STARTUP_GRACE_MS: process.env.MYBUDDY_PI_HOST_STARTUP_GRACE_MS }),
           ...(process.env.MYBUDDY_PI_HOST_HEARTBEAT_TIMEOUT_MS && { MYBUDDY_PI_HOST_HEARTBEAT_TIMEOUT_MS: process.env.MYBUDDY_PI_HOST_HEARTBEAT_TIMEOUT_MS }),
@@ -591,7 +592,7 @@ export async function connectCoreWorker(executable: string, dbPath: string, opti
           ...(process.env.MYBUDDY_ORT_INTER_THREADS && { MYBUDDY_ORT_INTER_THREADS: process.env.MYBUDDY_ORT_INTER_THREADS }),
           ...(process.env.MYBUDDY_TEST_GADGET_FSYNC_DELAY_MATCH && { MYBUDDY_TEST_GADGET_FSYNC_DELAY_MATCH: process.env.MYBUDDY_TEST_GADGET_FSYNC_DELAY_MATCH }),
           ...(process.env.MYBUDDY_TEST_GADGET_SPAWN_FAIL_ONCE && { MYBUDDY_TEST_GADGET_SPAWN_FAIL_ONCE: process.env.MYBUDDY_TEST_GADGET_SPAWN_FAIL_ONCE }),
-        },
+        }),
       });
       child.on("error", error => { lastError = error; });
       child.unref();

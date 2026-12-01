@@ -1967,6 +1967,29 @@ fn read(
         )
         .map(Data::Json);
     }
+    if let Request::CoreExecution {
+        action:
+            business_protocol::ExecutionRequest::HostEvent {
+                task_id,
+                progress,
+                host_generation,
+                ephemeral,
+            },
+        client,
+    } = request
+    {
+        let ctx = client.unwrap_or_else(|| {
+            business_protocol::ClientContext::synthetic(&business_protocol::current_core_generation())
+        });
+        return business_protocol::execute_host_event(
+            &ctx,
+            &task_id,
+            progress,
+            host_generation.as_deref(),
+            ephemeral,
+        )
+        .map(Data::Json);
+    }
     if let Request::CoreExecution { action, client } = request {
         if let business_protocol::ExecutionRequest::Status { execution_id } = action {
             return business_protocol::execute_execution_read(db, &execution_id).map(Data::Json);
@@ -3298,7 +3321,11 @@ fn classify_request(request: &Request) -> RequestClassification {
         | Request::StageEmbedding { .. }
         | Request::SemanticModelProbe { .. } => class(ExecutionLane::Inference, false, false, true),
         Request::CoreExecution { action, .. } => {
-            if matches!(action, business_protocol::ExecutionRequest::ExecutorProgress { ephemeral: true, .. }) {
+            if matches!(
+                action,
+                business_protocol::ExecutionRequest::ExecutorProgress { ephemeral: true, .. }
+                    | business_protocol::ExecutionRequest::HostEvent { .. }
+            ) {
                 class(ExecutionLane::InlineFast, false, false, false)
             } else if business_protocol::execution_is_read_only(action) {
                 class(ExecutionLane::ReadPool, false, false, true)

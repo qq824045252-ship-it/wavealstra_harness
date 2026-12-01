@@ -10,7 +10,7 @@ import type { SavedArtifactActions } from "./SavedArtifactActions";
 
 interface Drawing { path: string; name: string; identity: string; readOnly: false; readVerified?: () => Promise<Buffer> }
 interface Ports {
-  artifacts: Pick<ArtifactService, "get" | "entryPathOf">;
+  artifacts: Pick<ArtifactService, "readDescriptor" | "entryPathOfDescriptor">;
   saved: Pick<SavedArtifactActions, "verifiedSnapshot" | "readVerifiedBytes">;
   storageRoot: string;
   locateCli: () => Promise<string>;
@@ -31,8 +31,8 @@ export async function resolveCadCraftFile(source: CadCraftSource, ports: Ports):
   if (source?.type !== "artifact" || typeof source.taskId !== "string" || typeof source.id !== "string") {
     throw new Error("CAD 图纸来源无效");
   }
-  const descriptor = ports.artifacts.get(source.id);
-  const entry = ports.artifacts.entryPathOf(source.id);
+  const descriptor = await ports.artifacts.readDescriptor(source.id);
+  const entry = descriptor ? ports.artifacts.entryPathOfDescriptor(descriptor) : null;
   if (descriptor?.taskId !== source.taskId || descriptor.source.type !== "workspace-file" || !entry) {
     throw new Error("CAD 图纸已移除或已离开当前任务的登记目录");
   }

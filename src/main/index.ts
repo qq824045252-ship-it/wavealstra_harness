@@ -452,6 +452,7 @@ let compositionReady = false;
 let interfaceRequested = false;
 let coreUiClient: CoreBusinessClient | undefined;
 let uiReconnect: UiReconnectController | undefined;
+let coreMaintenanceTask: Promise<void> | null = null;
 const reclaimManager = new WebContentsReclaimManager();
 const platformProxy = new PlatformCapabilityProxy();
 const mainTimerRegistry = new MainTimerRegistry();
@@ -562,6 +563,115 @@ function notifyProjectAttention(projectId: string): void {
 }
 
 /** 刷新/崩溃恢复前收起原生叠加层，避免 WebContentsView 盖住刚重载的空白页 */
+async function launchSupervisedPiNodeHost(): Promise<void> {
+  if (!runtimeAuditExecutablePath || !db?.databasePath) return;
+  const dataDir = getMyBuddyDir();
+  const dbFile = db.databasePath;
+  try {
+    const scriptPath = await ensurePiNodeHostScript(app.getAppPath());
+    const versions = assertExpectedPiVersion(app.getAppPath());
+    const client = coreUiClient && !coreUiClient.isClosed ? coreUiClient : db.runtimeAuditReader;
+    await client?.piHost({
+      action: "launch",
+      executable: process.execPath,
+      scriptPath,
+      dataDirectory: dataDir,
+      dbPath: dbFile,
+      storageRoot: join(dataDir, "durable-bots"),
+      piVersion: versions.actual,
+      expectedPiVersion: versions.expected,
+      runtimeAuditExecutable: runtimeAuditExecutablePath,
+      autoRestart: true,
+      extraEnv: {
+        MYBUDDY_APP_PATH: app.getAppPath(),
+        MYBUDDY_APP_VERSION: app.getVersion(),
+        MYBUDDY_IS_PACKAGED: app.isPackaged ? "1" : "0",
+      },
+    });
+  } catch (error) {
+    console.warn("[PiNodeHost] 启动隔离 Pi Node Host 失败:", error instanceof Error ? error.message : String(error));
+  }
+}
+
+async function activateCoreSchedulers(client: CoreBusinessClient, reason: string): Promise<void> {
+  const settings = agentService.getAppSettings();
+  await client.assistantLifecycle("activate", {
+    residentEnabled: settings.residentHostEnabled === true,
+    autostartEnabled: settings.autostartEnabled === true,
+    reason,
+  });
+  await client.cronScheduler({ action: "start" }).catch(() => undefined);
+  await client.dotsScheduler({
+    action: "start",
+    paused: settings.dotsSettings?.followupMode === "paused",
+  }).catch(() => undefined);
+  await client.maintenanceScheduler({ action: "start" }).catch(() => undefined);
+}
+
+function runCoreMaintenance(label: string, task: () => Promise<void>): void {
+  if (coreMaintenanceTask) return;
+  coreMaintenanceTask = (async () => {
+    trayService?.refreshMenu();
+    try {
+      await task();
+      trayService?.showNotification({ title: "MyBuddy 后台服务", body: `${label}完成` });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error(`[Tray] ${label}失败:`, error);
+      trayService?.showNotification({ title: "MyBuddy 后台服务", body: `${label}失败：${detail}` });
+    } finally {
+      coreMaintenanceTask = null;
+      trayService?.refreshMenu();
+    }
+  })();
+}
+
+function createTrayCoreControls() {
+  return {
+    statusLabel: () => {
+      if (coreMaintenanceTask) return "状态：正在重启…";
+      const state = uiReconnect?.getState();
+      if (!state) return "状态：未启用 Core";
+      return state.connected ? "状态：Rust Core 运行中" : "状态：Rust Core 已断开 / 重连中";
+    },
+    isBusy: () => Boolean(coreMaintenanceTask),
+    onRestartPiHost: () => {
+      runCoreMaintenance("重启 Pi 宿主", async () => {
+        const client = coreUiClient && !coreUiClient.isClosed ? coreUiClient : db?.runtimeAuditReader;
+        await client?.piHost({ action: "stop", reason: "tray_restart_pi_host" }).catch(() => undefined);
+        await launchSupervisedPiNodeHost();
+      });
+    },
+    onRestartCore: () => {
+      runCoreMaintenance("重启 Rust Core", async () => {
+        if (!runtimeAuditExecutablePath || !db?.databasePath || db.databasePath === ":memory:") {
+          throw new Error("当前未运行在 Rust Core 模式");
+        }
+        const activeClient = coreUiClient && !coreUiClient.isClosed ? coreUiClient : undefined;
+        if (activeClient) {
+          await activeClient.cronScheduler({ action: "stop" }).catch(() => undefined);
+          await activeClient.dotsScheduler({ action: "stop" }).catch(() => undefined);
+          await activeClient.gatewayScheduler({ action: "stop" }).catch(() => undefined);
+          await activeClient.maintenanceScheduler({ action: "stop" }).catch(() => undefined);
+          await activeClient.piHost({ action: "stop", reason: "tray_restart_core" }).catch(() => undefined);
+          await activeClient.assistantLifecycle("stop", { reason: "tray_restart_core" }).catch(() => undefined);
+        }
+        await uiReconnect?.closeUiSession().catch(() => undefined);
+        coreUiClient = undefined;
+        await shutdownCoreWorker(getMyBuddyDir(), db.databasePath).catch(() => undefined);
+        await uiReconnect?.openUiSession();
+        const freshClient = uiReconnect?.getClient();
+        if (!freshClient) throw new Error("Rust Core 重新连接失败");
+        coreUiClient = freshClient;
+        platformProxy.attachCoreClient(freshClient, { platformGeneration: `main-${process.pid}` });
+        await launchSupervisedPiNodeHost();
+        await activateCoreSchedulers(freshClient, "tray_restart_core");
+        broadcastToWindows(DbIpc.projectTaskChanged, { resynced: true });
+      });
+    },
+  };
+}
+
 function hideNativeOverlays(): void {
   try {
     browserHost.hide();
@@ -781,7 +891,8 @@ function createWindow(): void {
   trayService = new TrayService();
   trayService.initialize(win, { onBeforeReload: hideNativeOverlays, onShow: showClientInterface,
     onExitInterface: () => residentLifecycle.exitInterface(), onStopAssistant: () => residentLifecycle.stop(),
-    residentEnabled: () => residentLifecycle.resident || agentService.getAppSettings().residentHostEnabled === true });
+    residentEnabled: () => residentLifecycle.resident || agentService.getAppSettings().residentHostEnabled === true,
+    coreControls: createTrayCoreControls() });
   trayService.setCloseToTray(agentService.getAppSettings().closeToTray !== false);
   notificationService?.setDesktopDelivery(
     presentDesktopNotification,
@@ -3395,47 +3506,18 @@ app.whenReady().then(async () => {
           void notificationService?.catchupFromCore().catch(() => undefined);
           broadcastToWindows(DbIpc.projectTaskChanged, { resynced: true });
         },
+        onConnectionState: () => {
+          trayService?.refreshMenu();
+        },
       });
       await controller.openUiSession();
       const client = controller.getClient()!;
       coreUiClient = client;
       platformProxy.attachCoreClient(client, { platformGeneration: `main-${process.pid}` });
-      try {
-        const scriptPath = await ensurePiNodeHostScript(app.getAppPath());
-        const versions = assertExpectedPiVersion(app.getAppPath());
-        await db.runtimeAuditReader?.piHost({
-          action: "launch",
-          executable: process.execPath,
-          scriptPath,
-          dataDirectory: dataDir,
-          dbPath: dbFile,
-          storageRoot: join(dataDir, "durable-bots"),
-          piVersion: versions.actual,
-          expectedPiVersion: versions.expected,
-          runtimeAuditExecutable: runtimeAuditExecutablePath!,
-          autoRestart: true,
-          extraEnv: {
-            MYBUDDY_APP_PATH: app.getAppPath(),
-            MYBUDDY_APP_VERSION: app.getVersion(),
-            MYBUDDY_IS_PACKAGED: app.isPackaged ? "1" : "0",
-          },
-        });
-      } catch (error) {
-        console.warn("[PiNodeHost] 启动隔离 Pi Node Host 失败:", error instanceof Error ? error.message : String(error));
-      }
+      await launchSupervisedPiNodeHost();
       const startupSettings = agentService.getAppSettings();
       void notificationService?.catchupFromCore().catch(() => undefined);
-      await client.assistantLifecycle("activate", {
-        residentEnabled: startupSettings.residentHostEnabled === true,
-        autostartEnabled: startupSettings.autostartEnabled === true,
-        reason: residentLifecycle.resident ? "resident_boot" : "app_ready",
-      });
-      await client.cronScheduler({ action: "start" }).catch(() => undefined);
-      await client.dotsScheduler({
-        action: "start",
-        paused: startupSettings.dotsSettings?.followupMode === "paused",
-      }).catch(() => undefined);
-      await client.maintenanceScheduler({ action: "start" }).catch(() => undefined);
+      await activateCoreSchedulers(client, residentLifecycle.resident ? "resident_boot" : "app_ready");
       await syncCoreAutostart({
         executable: runtimeAuditExecutablePath!,
         dataDirectory: dataDir,
@@ -3679,7 +3761,7 @@ app.whenReady().then(async () => {
   selectionPopover = new SelectionPopover(() => selectionStore!.getState());
   htmlEditService = new HtmlEditService({
     draftDir: join(getMyBuddyDir(), "html-edit-drafts"),
-    resolve: (request) => {
+    resolve: async (request) => {
       const surface = request.target === "browser" ? browserHost.captureSurface : artifactPreviewHost.captureSurface;
       if (!surface || (request.target === "browser" ? !browserHost.visible : !surface.view.getVisible())) throw new Error("请先打开要编辑的 HTML 页面");
       if (request.target === "browser") return surface;
@@ -3687,8 +3769,8 @@ app.whenReady().then(async () => {
       if (!request.artifactId || active?.artifactId !== request.artifactId) throw new Error("产物已切换，请重新进入编辑");
       const previewUrl = new URL(surface.view.webContents.getURL());
       if (previewUrl.protocol !== "mybuddy-artifact:" || previewUrl.pathname !== `/${encodeURIComponent(request.artifactId)}/`) throw new Error("请返回产物入口页后编辑；内部子页面暂不支持写回");
-      const artifact = artifactDomainService?.get(request.artifactId);
-      const path = artifactDomainService?.entryPathOf(request.artifactId);
+      const artifact = await artifactDomainService?.readDescriptor(request.artifactId);
+      const path = artifact ? artifactDomainService?.entryPathOfDescriptor(artifact) : null;
       if (!artifact || artifact.kind !== "html" || !path) throw new Error("HTML 产物源文件不可用");
       return { ...surface, artifactId: artifact.id, path, version: artifact.version };
     },
@@ -3732,7 +3814,7 @@ app.whenReady().then(async () => {
   // Workspace Shared Context（Phase 2B）：memories 复用 + 分层 digest 注入 prompt chain（最小接入，保持其它上下文顺序）
   workspaceSharedContextService = new WorkspaceSharedContextService(db);
   promptContextService = new PromptContextService({
-    getArtifact: (artifactId) => {
+    getArtifact: async (artifactId) => {
       if (artifactId === BROWSER_CAPTURE_ARTIFACT_ID && browserHost.url) {
         return {
           id: BROWSER_CAPTURE_ARTIFACT_ID,
@@ -3747,7 +3829,7 @@ app.whenReady().then(async () => {
           updatedAt: Date.now(),
         };
       }
-      return artifactDomainService?.get(artifactId) ?? null;
+      return (await artifactDomainService?.readDescriptor(artifactId)) ?? null;
     },
     readContent: async (artifactId) => {
       if (artifactId === BROWSER_CAPTURE_ARTIFACT_ID) {
@@ -3873,19 +3955,19 @@ app.whenReady().then(async () => {
   // 4B：WebArtifactRuntime + ArtifactProtocol 装配——资源解析唯一入口是 Domain
   // （ArtifactSourceResolver 注入；PreviewHost 不再接触 resolver/协议/磁盘路径）
   artifactRuntime = new WebArtifactRuntime({
-    filePathOf: (artifactId) => {
-      const descriptor = artifactDomainService?.get(artifactId);
+    filePathOf: async (artifactId) => {
+      const descriptor = await artifactDomainService?.readDescriptor(artifactId);
       return descriptor?.source.type === "workspace-file" ? descriptor.source.entryFile : null;
     },
     contentOf: async (artifactId) => {
-      const descriptor = artifactDomainService?.get(artifactId);
+      const descriptor = await artifactDomainService?.readDescriptor(artifactId);
       if (!descriptor) return null;
       // workspace-file：入口即磁盘文件，返回 null 让 Runtime 走 filePathOf 读盘
       if (descriptor.source.type === "workspace-file") return null;
       const content = await artifactDomainService.readContent(artifactId);
       return content?.content ?? null;
     },
-    rootOf: (artifactId) => artifactDomainService?.rootOf(artifactId) ?? null,
+    rootOf: async (artifactId) => (await artifactDomainService?.readRootOf(artifactId)) ?? null,
   });
   artifactProtocol = new ArtifactProtocol(artifactRuntime, async (artifactId, variant, options) =>
     artifactDomainService?.openImageVariant(artifactId, variant, options) ?? null,
@@ -3928,7 +4010,7 @@ app.whenReady().then(async () => {
       addBlocker: (token) => surfaceCoordinator.addBlocker(SURFACE_MAIN, token),
       removeBlocker: (token) => surfaceCoordinator.removeBlocker(SURFACE_MAIN, token),
       getWebContents: () => artifactPreviewHost.webContentsView?.webContents ?? null,
-      getArtifactVersion: (artifactId) => artifactDomainService?.get(artifactId)?.version ?? null,
+      getArtifactVersion: async (artifactId) => (await artifactDomainService?.readDescriptor(artifactId))?.version ?? null,
       getSurfaceGeneration: () => surfaceCoordinator.getState(SURFACE_MAIN)?.generation ?? 0,
       onSurfaceChanged: (listener) =>
         surfaceCoordinator.onSurfaceChanged((info) =>
@@ -4067,7 +4149,8 @@ app.whenReady().then(async () => {
     trayService = new TrayService();
     trayService.initialize(null, { onShow: showClientInterface,
       onExitInterface: () => residentLifecycle.exitInterface(), onStopAssistant: () => residentLifecycle.stop(),
-      residentEnabled: () => true });
+      residentEnabled: () => true,
+      coreControls: createTrayCoreControls() });
     notificationService?.setDesktopDelivery(presentDesktopNotification, () => false);
     console.log(`[ResidentHost] online pid=${process.pid} storage=${getMyBuddyDir()}`);
   }

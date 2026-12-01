@@ -1079,6 +1079,12 @@ export type AgentUiPatch =
       interaction: import("./conversation-interaction").ConversationInteractionDto;
     }
   | {
+      /** In-place update of an interaction the message already carries (Core-mediated answer or cancel). */
+      type: "conversation_interaction";
+      taskId: string;
+      interaction: import("./conversation-interaction").ConversationInteractionDto;
+    }
+  | {
       type: "conversation_goal_snapshot";
       taskId: string;
       goal?: import("./conversation-goal").ConversationGoalDto;

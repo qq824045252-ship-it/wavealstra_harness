@@ -26,6 +26,10 @@ export class ArtifactRegistry {
     return this.byId.get(id);
   }
 
+  listAll(): ArtifactDescriptor[] {
+    return [...this.byId.values()];
+  }
+
   listByTask(taskId: string): ArtifactDescriptor[] {
     const ids = this.byTask.get(taskId);
     if (!ids) return [];

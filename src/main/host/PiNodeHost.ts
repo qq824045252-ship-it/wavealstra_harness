@@ -13,6 +13,7 @@ import type {
 } from "../../shared/agent-ipc";
 import { DOTS_TASK_ID } from "../../shared/dots";
 import type { ConversationGoalVersionWitness } from "../../shared/conversation-goal";
+import type { ConversationInteractionAnswer } from "../../shared/conversation-interaction";
 import { normalizeDreamSettings, normalizeRssSubscriptions } from "../../shared/dots-discovery";
 import { normalizeDotsGoogleRules } from "../../shared/dots-google";
 import { resolveDotsPreferences } from "../../shared/dots-settings";
@@ -123,15 +124,6 @@ export class PiNodeHost {
   private offReconnect?: () => void;
   private closed = false;
   private progressErrors = 0;
-  private readonly reportersByTask = new Map<string, Set<ActiveProgressReporter>>();
-  // A durable turn keeps streaming after its dispatch returns, and a second turn can start while
-  // the first one is still running. Progress reporters belong to a dispatch, so the frame that
-  // lands between two dispatches has no recipient at all. Holding the newest durable frame here
-  // lets the next dispatch's reporter apply it: losing the final `busy: false` snapshot is what
-  // left the renderer stuck on "发送中…" forever.
-  private readonly deferredFrames = new Map<string, { progress: unknown; at: number }>();
-  private static readonly DEFERRED_FRAME_TTL_MS = 120_000;
-  private static readonly MAX_DEFERRED_FRAMES = 64;
 
   constructor(private readonly options: PiNodeHostOptions) {
     this.hostId = options.hostId?.trim() || `pi-host-${process.pid}-${randomUUID().slice(0, 8)}`;
@@ -172,62 +164,13 @@ export class PiNodeHost {
     return this.bridge?.connection;
   }
 
-  private trackTaskReporter(taskId: string, reporter: ActiveProgressReporter): () => void {
-    let set = this.reportersByTask.get(taskId);
-    if (!set) {
-      set = new Set();
-      this.reportersByTask.set(taskId, set);
-    }
-    set.add(reporter);
-    this.flushDeferredFrame(taskId, reporter);
-    return () => {
-      set?.delete(reporter);
-      if (set?.size === 0) this.reportersByTask.delete(taskId);
-    };
-  }
-
+  /** Publishes task UI/lifecycle updates on the persistent host connection, independent of any dispatch. */
   private pushProgressToTask(taskId: string, progress: unknown, opts?: { ephemeral?: boolean }): void {
-    const reporters = this.reportersByTask.get(taskId);
-    if (!reporters?.size) {
-      this.deferFrame(taskId, progress, opts);
-      return;
-    }
-    this.deferredFrames.delete(taskId);
-    for (const reporter of reporters) {
-      void reporter.reportProgress(progress, opts).catch(error => {
-        this.progressErrors += 1;
-        console.warn("[PiNodeHost] progress delivery failed:", error instanceof Error ? error.message : String(error));
-      });
-    }
-  }
-
-  private deferFrame(taskId: string, progress: unknown, opts?: { ephemeral?: boolean }): void {
-    if (opts?.ephemeral) return;
-    const frame = progress as { kind?: unknown; patch?: { type?: unknown } };
-    // Only durable state frames are worth replaying: text deltas are superseded by the next
-    // snapshot, and replaying a lifecycle event would re-announce a turn that already settled.
-    const durable = frame?.kind === "ui_patch"
-      && (frame.patch?.type === "durable_delta" || frame.patch?.type === "durable_snapshot");
-    if (!durable) return;
-    const now = Date.now();
-    for (const [id, held] of this.deferredFrames) {
-      if (now - held.at > PiNodeHost.DEFERRED_FRAME_TTL_MS) this.deferredFrames.delete(id);
-    }
-    if (!this.deferredFrames.has(taskId) && this.deferredFrames.size >= PiNodeHost.MAX_DEFERRED_FRAMES) {
-      const oldest = [...this.deferredFrames.entries()].sort((a, b) => a[1].at - b[1].at)[0];
-      if (oldest) this.deferredFrames.delete(oldest[0]);
-    }
-    this.deferredFrames.set(taskId, { progress, at: now });
-  }
-
-  private flushDeferredFrame(taskId: string, reporter: ActiveProgressReporter): void {
-    const held = this.deferredFrames.get(taskId);
-    if (!held) return;
-    this.deferredFrames.delete(taskId);
-    if (Date.now() - held.at > PiNodeHost.DEFERRED_FRAME_TTL_MS) return;
-    void reporter.reportProgress(held.progress).catch(error => {
+    const client = this.bridge?.connection;
+    if (!client || client.isClosed) return;
+    void client.hostEvent(taskId, progress, this.hostGeneration, opts).catch(error => {
       this.progressErrors += 1;
-      console.warn("[PiNodeHost] deferred frame delivery failed:", error instanceof Error ? error.message : String(error));
+      console.warn("[PiNodeHost] progress delivery failed:", error instanceof Error ? error.message : String(error));
     });
   }
 
@@ -697,25 +640,20 @@ export class PiNodeHost {
     const runner: ExecutionBridgeRunner = {
       start: async (dispatch: CoreExecutionDispatch, helpers) => {
         const taskId = dispatch.execution.taskId;
-        const untrack = this.trackTaskReporter(taskId, helpers);
-        try {
-          if (dispatch.execution.kind === "pi_turn") {
-            return await this.runPiTurnDispatch(agent, dispatch, helpers);
-          }
-          if (dispatch.execution.kind === "pi_compact") {
-            const outcome = await agent.compactTask(taskId);
-            return { status: outcome.ok ? "completed" : "failed", result: outcome };
-          }
-          if (dispatch.execution.kind === "pi_control") {
-            return await this.runPiControlDispatch(agent, dispatch, helpers);
-          }
-          if (dispatch.execution.kind === "maintenance_control") {
-            return await this.runMaintenanceControlDispatch(dispatch);
-          }
-          return await baseRunner.start(dispatch, helpers);
-        } finally {
-          untrack();
+        if (dispatch.execution.kind === "pi_turn") {
+          return await this.runPiTurnDispatch(agent, dispatch, helpers);
         }
+        if (dispatch.execution.kind === "pi_compact") {
+          const outcome = await agent.compactTask(taskId);
+          return { status: outcome.ok ? "completed" : "failed", result: outcome };
+        }
+        if (dispatch.execution.kind === "pi_control") {
+          return await this.runPiControlDispatch(agent, dispatch, helpers);
+        }
+        if (dispatch.execution.kind === "maintenance_control") {
+          return await this.runMaintenanceControlDispatch(dispatch);
+        }
+        return await baseRunner.start(dispatch, helpers);
       },
       cancel: async (executionId, taskId) => {
         if (taskId === DOTS_TASK_ID || executionId.startsWith("dots-")) {
@@ -871,13 +809,12 @@ export class PiNodeHost {
     catch { if (dotsRecovery) return deferred; }
     if (existing?.receipt) {
       await helpers.reportProgress({ kind: "submission_receipt", result: existing }).catch(() => undefined);
-      await this.flushDurableSnapshot(agent, req.taskId, helpers);
+      await this.flushDurableSnapshot(agent, req.taskId);
       if (existing.receipt.status === "done") return { status: "completed", result: existing };
       if (existing.receipt.status === "unanswered") return { status: "unknown", result: existing };
       if (payload.waitForSettled === false) return { status: "completed", result: existing };
       const settled = await agent.waitForSubmission(existing.receipt);
-      await this.awaitDurableIdle(agent, req.taskId);
-      await this.flushDurableSnapshot(agent, req.taskId, helpers);
+      await this.flushDurableSnapshot(agent, req.taskId);
       return this.settledResult(settled);
     }
 
@@ -894,14 +831,13 @@ export class PiNodeHost {
     const accepted = await agent.prompt(req, { durableAdmissionOnly: payload.durableAdmissionOnly ?? true,
       foregroundUser: dispatch.execution.sourceRole === "ui" && !dotsRecovery });
     await helpers.reportProgress({ kind: "submission_receipt", result: accepted }).catch(() => undefined);
-    await this.flushDurableSnapshot(agent, req.taskId, helpers);
+    await this.flushDurableSnapshot(agent, req.taskId);
     if (accepted.cancelled) return { status: "cancelled", result: accepted };
     if (accepted.error) return { status: "failed", result: accepted, errorMessage: accepted.error.message };
     if (!accepted.receipt) return { status: "completed", result: accepted };
     if (payload.waitForSettled === false) return { status: "completed", result: accepted };
     const settled = await agent.waitForSubmission(accepted.receipt);
-    await this.awaitDurableIdle(agent, req.taskId);
-    await this.flushDurableSnapshot(agent, req.taskId, helpers);
+    await this.flushDurableSnapshot(agent, req.taskId);
     return this.settledResult(settled);
   }
 
@@ -917,31 +853,14 @@ export class PiNodeHost {
   private async flushDurableSnapshot(
     agent: AgentService,
     taskId: string,
-    helpers: ActiveProgressReporter,
   ): Promise<void> {
     const history = await agent.loadTaskHistory(taskId, undefined, "current").catch(() => undefined);
     const snapshot = history?.durable;
     if (snapshot && typeof snapshot.epoch === "string" && typeof snapshot.revision === "number") {
-      await helpers.reportProgress({
+      this.pushProgressToTask(taskId, {
         kind: "ui_patch",
         patch: { type: "durable_snapshot", taskId, snapshot },
-      }).catch(() => undefined);
-    }
-  }
-
-  /**
-   * `submission.wait()` resolves as soon as the reply is committed, but the runtime clears
-   * `live.run` a few ticks later, so a snapshot taken in between still reports `busy: true`.
-   * That frame leaves "正在准备回复…", the sidebar spinner and the stop button alive after the
-   * answer is already on screen. Wait for the writer to actually go idle (bounded) so the
-   * settle frame the renderer receives is the terminal one; a queued follow-up keeps the
-   * timeout in place and the frame simply stays busy.
-   */
-  private async awaitDurableIdle(agent: AgentService, taskId: string, timeoutMs = 2_000): Promise<void> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline && !this.closed) {
-      if (!agent.isTaskBusy(taskId)) return;
-      await new Promise(resolve => setTimeout(resolve, 25));
+      });
     }
   }
 
@@ -1005,6 +924,17 @@ export class PiNodeHost {
       case "resumeGoalContinuation":
         return { status: "completed", result: await agent.resumeGoalContinuation(
           String(payload.goalId), dispatch.execution.taskId, payload.witness as ConversationGoalVersionWitness | undefined) };
+      case "respondConversationInteraction": {
+        const res = await agent.respondConversationInteraction(
+          String(payload.interactionId),
+          payload.answer as ConversationInteractionAnswer,
+        );
+        return { status: "completed", result: res };
+      }
+      case "cancelConversationInteraction": {
+        const res = await agent.cancelConversationInteraction(String(payload.interactionId));
+        return { status: "completed", result: res };
+      }
       case "generateTaskTitle": {
         const res = await agent.generateTaskTitle(String(payload.taskId ?? dispatch.execution.taskId), payload.maxTokens as number | undefined);
         return { status: "completed", result: res };
@@ -1150,7 +1080,6 @@ export class PiNodeHost {
     this.offReconnect = undefined;
     this.offPatch?.();
     this.offPatch = undefined;
-    this.reportersByTask.clear();
     this.platformRpc?.dispose();
     this.platformRpc = undefined;
     await this.dotsDiscovery?.close().catch(() => undefined);

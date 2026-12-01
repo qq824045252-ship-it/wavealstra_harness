@@ -53,6 +53,7 @@ import {
   venvPython3RelativePath,
   venvPythonRelativePath,
 } from "../src/main/platform/runtime";
+import { CORE_ENVIRONMENT_INJECTION_VARIABLES, coreChildEnvironment } from "../src/main/platform/core-environment";
 import {
   defaultShellForPlatform,
   posixDefaultShell,
@@ -861,6 +862,41 @@ async function main(): Promise<void> {
     for (const name of ["zsh", "fish", "powershell.exe", "bash_profile", "bashx", ""]) {
       assert(!isBashExecutableName(name), `Bash 可执行名拒绝 ${JSON.stringify(name)}`);
     }
+
+    // Core 进程树的环境继承：工具 shell 是 Core 的后代，不能只传几个变量。
+    const baseEnv = {
+      PATH: "C:\\Windows\\System32;C:\\Program Files\\nodejs",
+      ProgramFiles: "C:\\Program Files",
+      SystemRoot: "C:\\Windows",
+      NODE_OPTIONS: "--require ./hook.cjs",
+      ELECTRON_RUN_AS_NODE: "1",
+      ELECTRON_NO_ASAR: "1",
+      MYBUDDY_TEST_MARKER: "1",
+    } as NodeJS.ProcessEnv;
+    const inherited = coreChildEnvironment({ TZ: "Asia/Shanghai" }, baseEnv, "win32");
+    assertEqual(inherited.PATH, baseEnv.PATH, "工具链继承 PATH（PowerShell 才能找到 node）");
+    assertEqual(inherited.ProgramFiles, "C:\\Program Files", "工具链继承 ProgramFiles（bash 才会选中 Git Bash）");
+    assertEqual(inherited.SystemRoot, "C:\\Windows", "工具链继承 SystemRoot");
+    assertEqual(inherited.MYBUDDY_TEST_MARKER, "1", "工具链继承其余应用环境变量");
+    assertEqual(inherited.TZ, "Asia/Shanghai", "显式覆盖优先于继承值");
+    for (const name of CORE_ENVIRONMENT_INJECTION_VARIABLES) {
+      assert(inherited[name] === undefined, `注入变量 ${name} 不进入 Core 进程树`);
+    }
+    const repaired = coreChildEnvironment({}, { SystemRoot: "D:\\Windows" } as NodeJS.ProcessEnv, "win32");
+    assertEqual(repaired.ProgramFiles, programFilesDefault("win32"), "Windows 上 ProgramFiles 缺失时补系统默认值");
+    assertEqual(repaired.SystemDrive, "D:", "SystemDrive 跟随 SystemRoot");
+    assertEqual(repaired["ProgramFiles(x86)"], "D:\\Program Files (x86)", "ProgramFiles(x86) 跟随 SystemDrive");
+    assertEqual(repaired.COMSPEC, "D:\\Windows\\System32\\cmd.exe", "COMSPEC 跟随 SystemRoot");
+    assertEqual(repaired.PATHEXT, ".COM;.EXE;.BAT;.CMD", "PATHEXT 缺失时补系统默认值");
+    assertEqual(
+      repaired.PATH,
+      "D:\\Windows\\System32;D:\\Windows;D:\\Windows\\System32\\Wbem;D:\\Windows\\System32\\WindowsPowerShell\\v1.0",
+      "Windows 上 PATH 缺失时退到系统默认搜索路径",
+    );
+    assertEqual(coreChildEnvironment({}, { Path: "C:\\only" } as NodeJS.ProcessEnv, "win32").PATH, undefined, "已有 Path 时不重复注入 PATH");
+    const posix = coreChildEnvironment({}, { PATH: "/usr/bin" } as NodeJS.ProcessEnv, "linux");
+    assertEqual(posix.ProgramFiles, undefined, "POSIX 不注入 Windows 目录变量");
+    assertEqual(posix.SystemRoot, undefined, "POSIX 不注入 SystemRoot");
   }
 
   console.log(`\n结果: passed=${passed} failed=${failed}`);

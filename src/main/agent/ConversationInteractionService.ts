@@ -80,6 +80,11 @@ export class ConversationInteractionService {
     });
   }
 
+  /** True when a live tool call in this process is actively awaiting this interaction. */
+  hasWaiter(id: string): boolean {
+    return Boolean(this.waiters.get(id)?.size);
+  }
+
   async respond(id: string, answer: ConversationInteractionAnswer): Promise<ConversationInteractionMutationResult> {
     const current = this.repo.get(id);
     if (!current) return { ok: false, code: "not_found", message: "找不到该交互请求" };

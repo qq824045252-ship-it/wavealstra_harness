@@ -72,7 +72,7 @@ export function createDrawioUseExtension(ports: Ports): ExtensionFactory {
     try { path = assertPathInsideTask(root, requested); }
     catch (error) {
       const artifacts = ports.artifacts();
-      const artifact = artifacts?.findByEntryFile(ports.taskId, requested);
+      const artifact = await artifacts?.findByEntryFileAsync(ports.taskId, requested);
       if (artifact?.source.type === "workspace-file") path = assertPathInsideTask(artifact.source.rootDir, requested);
       else if (isAbsolute(source) && isChatAttachment(context, requested)) path = requested;
       else throw error;

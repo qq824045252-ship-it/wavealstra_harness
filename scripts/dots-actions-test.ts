@@ -29,6 +29,15 @@ const { TerminalHost } = await import("../src/main/terminal/TerminalHost");
 const { TaskTerminalService } = await import("../src/main/terminal/TaskTerminalService");
 const runtimeAuditExecutable = process.env.MYBUDDY_DOTS_FILE_TEST_NATIVE;
 if (runtimeAuditExecutable) assert.ok(existsSync(runtimeAuditExecutable));
+// Core 的 ActionQuery 用 action 自带动作名，外层 kind 必须是 actionData。合成写错时
+// Core 直接回 INVALID_REQUEST，Dots 只看到 undefined，所有动作读取一起失效。
+const { dotsActionDataQuery } = await import("../src/main/platform/runtime-audit");
+assert.deepEqual(dotsActionDataQuery({ kind: "taskLinkCount", sourceMessageId: "m-1" }),
+  { kind: "actionData", action: "taskLinkCount", sourceMessageId: "m-1" },
+  "Dots 动作查询：外层 kind=actionData，动作名放在 action");
+assert.deepEqual(dotsActionDataQuery({ kind: "controlState", taskId: "t-1", action: "ignored" }),
+  { taskId: "t-1", action: "controlState", kind: "actionData" },
+  "Dots 动作查询：多余字段不得顶替判别键");
 const db = new AppDatabase(join(root, "app.db"), { runtimeAuditExecutable });
 new (await import("../src/main/artifact/ArtifactRepository")).ArtifactRepository(db.connection);
 db.openDots();

@@ -468,7 +468,13 @@ export class ArtifactService {
 
   async readDescriptor(id: string): Promise<ArtifactDescriptor | null> {
     const artifact = await this.runtimeAuditReader?.artifactById(id);
-    if (artifact !== undefined) return artifact && isOutputArtifact(artifact) ? artifact : null;
+    if (artifact !== undefined) {
+      if (artifact && isOutputArtifact(artifact)) {
+        this.registry.upsert(artifact);
+        return artifact;
+      }
+      return null;
+    }
     if (this.requiresRustWrites) throw new Error("成果读取未获 Rust Core 确认");
     return this.get(id);
   }
@@ -501,6 +507,11 @@ export class ArtifactService {
     return descriptor ? this.entryPathOfDescriptor(descriptor) : null;
   }
 
+  async readEntryPath(artifactId: string): Promise<string | null> {
+    const descriptor = await this.readDescriptor(artifactId);
+    return descriptor ? this.entryPathOfDescriptor(descriptor) : null;
+  }
+
   entryPathOfDescriptor(descriptor: ArtifactDescriptor): string | null {
     if (descriptor.source.type === "managed-content") {
       if (!this.storage.exists(descriptor.source.storagePath)) return null;
@@ -516,12 +527,19 @@ export class ArtifactService {
   }
 
   /** Local visual-editor commits update both managed and workspace-backed aliases. */
-  notifyHtmlSaved(path: string): Promise<void> {
+  notifyHtmlSaved(path: string, knownArtifactId?: string): Promise<void> {
     return this.runWithArtifactWrites(async () => {
       const normalized = normalizePathForComparison(path);
+      const candidates = new Map<string, ArtifactDescriptor>();
+      const list = this.fixture ? this.repository.listAll() : this.registry.listAll();
+      for (const descriptor of list) candidates.set(descriptor.id, descriptor);
+      if (knownArtifactId && !candidates.has(knownArtifactId)) {
+        const known = await this.readDescriptor(knownArtifactId);
+        if (known) candidates.set(known.id, known);
+      }
       const matches = new Map<string, string[]>();
-      for (const descriptor of this.repository.listAll()) {
-        const entry = this.entryPathOf(descriptor.id);
+      for (const descriptor of candidates.values()) {
+        const entry = this.entryPathOfDescriptor(descriptor);
         if (!entry || normalizePathForComparison(entry) !== normalized) continue;
         const ids = matches.get(descriptor.taskId) ?? [];
         ids.push(descriptor.id);
@@ -538,7 +556,15 @@ export class ArtifactService {
    */
   rootOf(artifactId: string): string | null {
     const descriptor = this.get(artifactId);
-    if (!descriptor) return null;
+    return descriptor ? this.rootOfDescriptor(descriptor) : null;
+  }
+
+  async readRootOf(artifactId: string): Promise<string | null> {
+    const descriptor = await this.readDescriptor(artifactId);
+    return descriptor ? this.rootOfDescriptor(descriptor) : null;
+  }
+
+  rootOfDescriptor(descriptor: ArtifactDescriptor): string {
     if (descriptor.source.type === "workspace-file") return descriptor.source.rootDir;
     // managed-content：storagePath = <taskId>/<artifactId>/index.<ext>（相对 storage root）
     const idx = Math.max(
@@ -723,7 +749,7 @@ export class ArtifactService {
    */
   setFileDependencies(
     artifactId: string,
-    filePaths: string[],
+    dependencies: Array<string | { filePath: string; dependencyKind?: string }>,
     dependencyKind = "runtime",
   ): ArtifactFileDependency[] {
     const descriptor = this.get(artifactId);
@@ -733,12 +759,14 @@ export class ArtifactService {
     }
     const root = descriptor.source.rootDir;
     const normalized: Array<{ filePath: string; dependencyKind?: string }> = [];
-    for (const raw of filePaths) {
+    for (const dependency of dependencies) {
+      const raw = typeof dependency === "string" ? dependency : dependency.filePath;
+      const kind = typeof dependency === "string" ? dependencyKind : dependency.dependencyKind ?? dependencyKind;
       const abs = resolve(raw);
       if (!isPathInsideOrEqual(root, abs)) {
         throw new Error(`依赖路径必须位于 artifact rootDir 内：${abs} ∉ ${root}`);
       }
-      normalized.push({ filePath: abs, dependencyKind });
+      normalized.push({ filePath: abs, dependencyKind: kind });
     }
     if (this.requiresRustWrites) {
       const reader = this.requireBatch3Reader("更新产物依赖");
@@ -1140,6 +1168,16 @@ export class ArtifactService {
     return null;
   }
 
+  async findByEntryFileAsync(taskId: string, filePath: string): Promise<ArtifactDescriptor | null> {
+    const norm = filePath.replace(/\\/g, "/").toLowerCase();
+    for (const d of await this.readTaskArtifacts(taskId)) {
+      if (d.source.type === "workspace-file" && d.source.entryFile.replace(/\\/g, "/").toLowerCase() === norm) {
+        return d;
+      }
+    }
+    return null;
+  }
+
   // ---------- 对话分支克隆（实施规划 §9.2） ----------
 
   /**
@@ -1164,7 +1202,7 @@ export class ArtifactService {
     targetRoot: string;
   }): Promise<{ inheritedCount: number; skippedCount: number; warnings: string[] }> {
     const result = { inheritedCount: 0, skippedCount: 0, warnings: [] as string[] };
-    const sourceArtifacts = this.listByTask(input.parentTaskId);
+    const sourceArtifacts = await this.readTaskArtifacts(input.parentTaskId);
     for (const descriptor of sourceArtifacts) {
       const toolCallId = descriptor.createdByToolCallId;
       if (!toolCallId) {
@@ -1249,7 +1287,7 @@ export class ArtifactService {
 
     const cloned = await this.register(registration);
     // 文件依赖重新映射（§9.2-7）：相对 rootDir 的依赖按同一映射规则落到 targetRoot
-    const deps = this.repository.listFileDependencies(descriptor.id);
+    const deps = await this.readFileDependencies(descriptor.id);
     if (deps.length > 0 && descriptor.source.type === "workspace-file") {
       const { rootDir } = descriptor.source;
       const mappedDeps = deps.map((d) => {
@@ -1267,7 +1305,7 @@ export class ArtifactService {
           return { filePath: d.filePath, dependencyKind: d.dependencyKind };
         }
       });
-      this.repository.replaceFileDependencies(
+      this.setFileDependencies(
         cloned.id,
         mappedDeps.map((d) => ({ filePath: d.filePath, dependencyKind: d.dependencyKind })),
       );

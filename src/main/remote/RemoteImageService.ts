@@ -14,7 +14,7 @@ const REMOTE_IMAGE_FAILURES = {
   tooLarge: [413, '图片超过 16 MB 预览限制'],
   unsupported: [415, '该产物不是可预览的图片'],
 } as const;
-export type RemoteArtifactReader = Pick<ArtifactService, 'get' | 'getSnapshot' | 'entryPathOf' | 'listMessageRefs'>;
+export type RemoteArtifactReader = Pick<ArtifactService, 'readDescriptor' | 'readTaskArtifacts' | 'entryPathOfDescriptor' | 'readMessageRefs'>;
 export interface RemoteImageReadOptions { head: boolean; signal?: AbortSignal }
 export class RemoteImageError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -47,7 +47,7 @@ export class RemoteImageService {
     const task = await this.db.readTask(taskId, { includeExpertBinding: false });
     const source = this.source();
     if (!task || !source) return { ...history, imageArtifacts: [] };
-    const descriptors = source.getSnapshot(taskId).artifacts.filter(d => d.taskId === taskId && rasterCandidate(d));
+    const descriptors = (await source.readTaskArtifacts(taskId)).filter(d => d.taskId === taskId && rasterCandidate(d));
     const images: RemoteImageArtifact[] = descriptors.map(d => {
       const entry = d.source.type === 'workspace-file' ? d.source.entryFile : typeof d.capabilities.diskPath === 'string' ? d.capabilities.diskPath : undefined;
       const sources: string[] = entry ? [entry] : [];
@@ -56,7 +56,7 @@ export class RemoteImageService {
         mimeType: d.mimeType, sources, createdAt: d.createdAt,
         createdByMessageId: d.createdByMessageId, createdByToolCallId: d.createdByToolCallId };
     });
-    const refs = source.listMessageRefs(taskId);
+    const refs = await source.readMessageRefs(taskId);
     return { ...history, imageArtifacts: images, messages: history.messages.map(message => {
       if (message.role !== 'assistant') return message;
       const tools = new Map((message.tools ?? []).map(t => [t.id, t.tool]));
@@ -77,10 +77,10 @@ export class RemoteImageService {
     taskId: string, artifactId: string, version?: number, options: RemoteImageReadOptions = { head: false },
   ): Promise<{ body: Buffer | ReadableStream<Uint8Array> | null; byteLength: number; mimeType: string; version: number }> {
     const source = this.source();
-    const d = source?.get(artifactId);
+    const d = await source?.readDescriptor(artifactId);
     if (!(await this.db.readTask(taskId, { includeExpertBinding: false })) || !source || !d || d.taskId !== taskId || !rasterCandidate(d)) throw new RemoteImageError(404, '图片产物不存在');
     if (version !== undefined && version !== d.version) throw new RemoteImageError(409, '图片版本已变化，请刷新');
-    const entry = source.entryPathOf(d.id);
+    const entry = source.entryPathOfDescriptor(d);
     if (!entry || !inside(d.source.rootDir, entry)) throw new RemoteImageError(404, '图片文件不可用');
     const root = resolve(d.source.rootDir);
     const native = await this.db.runtimeAuditReader?.openRemoteArtifactImage(

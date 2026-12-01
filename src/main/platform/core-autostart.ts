@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { prepareCoreBinary } from "./core-client";
+import { coreChildEnvironment } from "./core-environment";
 import { currentPlatformId, type PlatformId } from "./index";
 
 const execFileAsync = promisify(execFile);
@@ -174,11 +175,8 @@ export async function launchCoreWatchdog(
     detached: true,
     stdio: "ignore",
     windowsHide: true,
-    env: {
-      ...(process.env.SystemRoot && { SystemRoot: process.env.SystemRoot }),
-      ...(process.env.TZ && { TZ: process.env.TZ }),
-      ...options?.env,
-    },
+    // 自启动的 Core 同样带着整条工具链：环境必须和交互启动一致。
+    env: coreChildEnvironment(options?.env),
   });
   child.unref();
   return { pid: child.pid, executable: prepared.executable };

@@ -44,8 +44,8 @@ export interface CaptureModeDeps {
   removeBlocker(token: string): void;
   /** 当前 WCV 的 webContents（PageInspectionService 统一底层；null = 无 WCV） */
   getWebContents(): PageWebContentsLike | null;
-  /** Domain 版本（ArtifactService.get(id).version） */
-  getArtifactVersion(artifactId: string): number | null;
+  /** Domain 版本（ArtifactService.readDescriptor(id).version） */
+  getArtifactVersion(artifactId: string): number | null | Promise<number | null>;
   /** 当前 surface generation（NativeSurfaceCoordinator） */
   getSurfaceGeneration(): number;
   /**
@@ -119,7 +119,7 @@ export class CaptureModeController {
     const sessionId = ++this.sessionSeq;
     this.sessionId = sessionId;
     this.sessionArtifactId = artifactId;
-    this.sessionArtifactVersion = this.deps.getArtifactVersion(artifactId) ?? -1;
+    this.sessionArtifactVersion = (await this.deps.getArtifactVersion(artifactId)) ?? -1;
     this.sessionSurfaceGeneration = this.deps.getSurfaceGeneration();
 
     // 唯一底层：PageInspectionService.acquire（同 wc 幂等复用；防双 attach）

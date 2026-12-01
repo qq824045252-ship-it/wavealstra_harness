@@ -170,6 +170,7 @@ function isMutatingCoreBusinessPayload(payload: Record<string, unknown>): boolea
     const action = typeof payload.action === "string" ? payload.action : "";
     if (action === "status") return false;
     if (action === "executorProgress" && payload.ephemeral === true) return false;
+    if (action === "hostEvent") return false;
     return true;
   }
   if (
@@ -709,6 +710,22 @@ export class CoreBusinessClient {
       ...(options?.ephemeral ? { ephemeral: true } : {}),
       ...(options?.streamSeq !== undefined ? { streamSeq: options.streamSeq } : {}),
       ...(options?.progressId ? { progressId: options.progressId } : {}),
+    });
+  }
+
+  async hostEvent(
+    taskId: string,
+    progress: unknown,
+    hostGeneration?: string,
+    options?: { ephemeral?: boolean },
+  ): Promise<Record<string, unknown>> {
+    return await this.request({
+      operation: "coreExecution",
+      action: "hostEvent",
+      taskId,
+      progress,
+      ...(hostGeneration ? { hostGeneration } : {}),
+      ...(options?.ephemeral ? { ephemeral: true } : {}),
     });
   }
 

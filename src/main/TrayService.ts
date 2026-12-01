@@ -50,6 +50,12 @@ export class TrayService {
     onExitInterface?: () => void;
     onStopAssistant?: () => void;
     residentEnabled?: () => boolean;
+    coreControls?: {
+      statusLabel: () => string;
+      isBusy?: () => boolean;
+      onRestartPiHost: () => void;
+      onRestartCore: () => void;
+    };
     /** 测试注入。生产路径走 Electron Tray。抛错视为托盘不可用。 */
     createTray?: (image: NativeImage) => Tray;
   }): void {
@@ -77,6 +83,23 @@ export class TrayService {
       const makeMenu = () => Menu.buildFromTemplate([
         { label: "显示 MyBuddy", click: () => this.showMainWindow() },
         { label: "刷新", click: () => this.reloadMainWindow() },
+        ...(options?.coreControls ? [{
+          label: "后台服务 (Rust Core)",
+          submenu: [
+            { label: options.coreControls.statusLabel(), enabled: false },
+            { type: "separator" as const },
+            {
+              label: "重启 Pi 宿主",
+              enabled: !(options.coreControls.isBusy?.() ?? false),
+              click: () => options.coreControls?.onRestartPiHost(),
+            },
+            {
+              label: "重启 Rust Core（含 Pi 宿主）",
+              enabled: !(options.coreControls.isBusy?.() ?? false),
+              click: () => options.coreControls?.onRestartCore(),
+            },
+          ],
+        }] : []),
         { type: "separator" },
         ...(options?.onExitInterface ? [{ label: "退出界面，助理保持在线", enabled: options.residentEnabled?.() ?? false,
           click: () => options.onExitInterface?.() }] : []),

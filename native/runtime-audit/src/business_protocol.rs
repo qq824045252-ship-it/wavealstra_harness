@@ -775,6 +775,14 @@ pub enum ExecutionRequest {
         #[serde(default)]
         host_generation: Option<String>,
     },
+    HostEvent {
+        task_id: String,
+        progress: Value,
+        #[serde(default)]
+        host_generation: Option<String>,
+        #[serde(default)]
+        ephemeral: bool,
+    },
 }
 
 pub fn execution_is_read_only(req: &ExecutionRequest) -> bool {
@@ -936,6 +944,42 @@ pub fn execute_ephemeral_progress(
     })?;
     if let Some(code) = rejected { return Ok(json!({ "status": "rejected", "code": code })); }
     Ok(json!({ "status": "ok", "ephemeral": true, "coreGeneration": core_gen }))
+}
+
+pub fn execute_host_event(
+    client: &ClientContext,
+    task_id: &str,
+    progress: Value,
+    host_generation: Option<&str>,
+    ephemeral: bool,
+) -> crate::Result<Value> {
+    let core_gen = current_core_generation();
+    if let Some(rejection) = verify_executor_identity(client) {
+        return Ok(rejection.data);
+    }
+    let seq = EVENT_ID_SEQ.fetch_add(1, Ordering::AcqRel);
+    let event = json!({
+        "seq": 0,
+        "ephemeral": true,
+        "reliable": !ephemeral,
+        "eventId": format!("host-{}-{seq}", &core_gen[..core_gen.len().min(8)]),
+        "coreGeneration": core_gen,
+        "ownerGeneration": host_generation.unwrap_or(""),
+        "domain": "execution",
+        "kind": "execution.progress",
+        "entityId": format!("host:{task_id}"),
+        "revision": 0,
+        "payload": {
+            "taskId": task_id,
+            "progress": progress,
+        },
+        "createdAtMs": now_ms(),
+    });
+    crate::request_control::emit(&json!({ "coreStreamEvent": event }))?;
+    if ephemeral {
+        EPHEMERAL_PROGRESS_EMITTED.fetch_add(1, Ordering::Relaxed);
+    }
+    Ok(json!({ "status": "ok", "coreGeneration": core_gen }))
 }
 
 pub fn execute_execution(
@@ -1345,6 +1389,26 @@ pub fn execute_execution(
             Ok(WriteSideEffects {
                 data,
                 events: vec![ev],
+                dispatches: vec![],
+                shutdown_after_reply: false,
+            })
+        }
+        ExecutionRequest::HostEvent {
+            task_id,
+            progress,
+            host_generation,
+            ephemeral,
+        } => {
+            let data = execute_host_event(
+                client,
+                &task_id,
+                progress,
+                host_generation.as_deref(),
+                ephemeral,
+            )?;
+            Ok(WriteSideEffects {
+                data,
+                events: vec![],
                 dispatches: vec![],
                 shutdown_after_reply: false,
             })

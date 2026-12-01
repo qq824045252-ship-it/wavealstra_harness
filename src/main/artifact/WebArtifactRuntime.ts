@@ -27,11 +27,11 @@ import { resolveByteRange } from "./ByteRange";
  */
 export interface ArtifactSourceResolver {
   /** workspace-file 的 entryFile 绝对路径；非 workspace-file / 未知 id → null */
-  filePathOf(artifactId: string): string | null;
+  filePathOf(artifactId: string): string | null | Promise<string | null>;
   /** 入口文档内容；managed-content → Domain storage 读取；workspace-file → null（走磁盘） */
   contentOf(artifactId: string): Promise<string | null>;
   /** 资源解析 root 边界：workspace-file → rootDir；managed-content → storage 目录；未知 → null */
-  rootOf(artifactId: string): string | null;
+  rootOf(artifactId: string): string | null | Promise<string | null>;
 }
 
 export interface WebResourceResult {
@@ -139,7 +139,7 @@ export class WebArtifactRuntime {
    * 404：artifact/资源不存在；403：路径逃逸或边界外。
    */
   async resolve(artifactId: string, subPath: string, options: WebResourceOptions = {}): Promise<WebResourceResult> {
-    const root = this.resolver.rootOf(artifactId);
+    const root = await this.resolver.rootOf(artifactId);
 
     // 入口文档
     if (subPath === "") {
@@ -152,7 +152,7 @@ export class WebArtifactRuntime {
           cachePolicy: "no-store",
         };
       }
-      const entryFile = this.resolver.filePathOf(artifactId);
+      const entryFile = await this.resolver.filePathOf(artifactId);
       if (entryFile && root) {
         const result = this.readFile(entryFile, root, options);
         return result ?? notFound();

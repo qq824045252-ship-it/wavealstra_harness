@@ -115,8 +115,8 @@ async function inputDrawing(ports: Ports, context: ExtensionContext, root: strin
     checked = assertPathInsideTask(root, requested);
   } catch (error) {
     const artifacts = ports.artifacts();
-    const descriptor = artifacts?.findByEntryFile(ports.taskId, requested);
-    const entry = descriptor && artifacts?.entryPathOf(descriptor.id);
+    const descriptor = await artifacts?.findByEntryFileAsync(ports.taskId, requested);
+    const entry = descriptor ? artifacts?.entryPathOfDescriptor(descriptor) : null;
     if (descriptor?.source.type === "workspace-file" && entry && resolvedPathKey(entry) === resolvedPathKey(requested)) {
       checked = assertPathInsideTask(descriptor.source.rootDir, entry);
     } else if (isAbsolute(raw) && isChatAttachment(context, requested)) {

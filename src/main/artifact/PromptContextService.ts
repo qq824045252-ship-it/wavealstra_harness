@@ -37,8 +37,8 @@ export const SELECTION_CHANGED_REASON = "selection-changed";
 
 /** Service 依赖（装配处注入；测试全 mock） */
 export interface PromptContextDeps {
-  /** Artifact 元数据（ArtifactService.get） */
-  getArtifact(artifactId: string): ArtifactDescriptor | null;
+  /** Artifact 元数据（ArtifactService.readDescriptor） */
+  getArtifact(artifactId: string): ArtifactDescriptor | null | Promise<ArtifactDescriptor | null>;
   /** Artifact 内容（ArtifactService.readContent：唯一合法读取路径，带 root 边界） */
   readContent(artifactId: string): Promise<{
     content: string;
@@ -80,7 +80,7 @@ export class PromptContextService {
     artifactId: string,
     opts?: { expectedSelection?: ChatSelectionRef },
   ): Promise<PromptContextResult> {
-    const artifact = this.deps.getArtifact(artifactId);
+    const artifact = await this.deps.getArtifact(artifactId);
     if (!artifact) return { ok: false, reason: "artifact-not-found" };
 
     const content = await this.deps.readContent(artifactId);

@@ -19,7 +19,11 @@ export async function readTaskHistory(
   taskHistoryReads.set(taskId, request);
   const ownsRead = () => taskHistoryReads.get(taskId) === request && !deletedTaskRuntimeTombstones.has(taskId);
   try {
-    const history = await context.getApi()?.agent?.loadTaskHistory?.(taskId);
+    const history = await context.getApi()?.agent?.loadTaskHistory?.(
+      taskId,
+      undefined,
+      initial?.epoch !== undefined ? { liveBaseline: true } : undefined,
+    );
     if (!ownsRead()) return "superseded";
     const latest = current();
     const read = history?.durable;
@@ -57,7 +61,9 @@ export function projectDurableHistory(storeContext: AppContext, taskId: string, 
   if (storeContext.runtime.deletedTaskRuntimeTombstones.has(taskId)) return;
   const known = get().tasks.find((task) => task.id === taskId);
   if (snapshot.epoch !== undefined && storeContext.runtime.retiredDurableEpochs.get(taskId)?.has(snapshot.epoch)) return;
-  if (known?.durable?.epoch !== undefined && known.durable.epoch !== snapshot.epoch) {
+  // Only a newer live writer epoch retires the previous one. Storage-backed reads
+  // strip `epoch` intentionally and must never blacklist an active writer.
+  if (snapshot.epoch !== undefined && known?.durable?.epoch !== undefined && known.durable.epoch !== snapshot.epoch) {
     const retired = storeContext.runtime.retiredDurableEpochs.get(taskId) ?? new Set<string>();
     retired.add(known.durable.epoch);
     storeContext.runtime.retiredDurableEpochs.set(taskId, retired);

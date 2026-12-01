@@ -470,12 +470,22 @@ impl Relay {
                     .get("coreGeneration")
                     .and_then(Value::as_str)
                     .unwrap_or("");
+                let reliable = stream_ev
+                    .get("reliable")
+                    .and_then(Value::as_bool)
+                    == Some(true);
                 for client in state.clients.values_mut() {
                     if let Some(sub) = client.subscribed.as_ref()
                         && sub.core_generation == event_gen
-                        && !client.output.push_ephemeral(bytes.clone())
                     {
-                        failed_epochs.push(client.epoch);
+                        let delivered = if reliable {
+                            client.output.push(bytes.clone(), true)
+                        } else {
+                            client.output.push_ephemeral(bytes.clone())
+                        };
+                        if !delivered {
+                            failed_epochs.push(client.epoch);
+                        }
                     }
                 }
             } else if let Some(event) = value.get("coreEvent") {

@@ -314,6 +314,24 @@ export function createAgentProjectionActions(
             return { ...current, capabilityNotices: patch.notices };
           }
 
+          if (patch.type === "conversation_interaction") {
+            // Core 侧应答/取消后只回这一条 patch：按 interaction id 就地替换所在消息，
+            // 不新建消息，也不推进 updatedAt（交互回执不是新产出）。
+            return {
+              ...current,
+              messages: current.messages.map((m) =>
+                m.interactions?.some((item) => item.id === patch.interaction.id)
+                  ? {
+                      ...m,
+                      interactions: m.interactions.map((item) =>
+                        item.id === patch.interaction.id ? patch.interaction : item,
+                      ),
+                    }
+                  : m,
+              ),
+            };
+          }
+
           if (patch.type === "conversation_goal_snapshot") {
             // 元数据快照不是新产出：推进 updatedAt 会让侧栏按 updatedAt DESC
             // 反复重排（多条任务交替变"刚刚"→ 列表来回跳），也会让已确认的

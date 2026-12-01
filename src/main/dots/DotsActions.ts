@@ -188,7 +188,7 @@ export class DotsActions {
     return this.db.coreIdentity ? this.db.runtimeAuditReader : undefined;
   }
 
-  private async readActionData<T>(query: Record<string, unknown>, label: string): Promise<T> {
+  private async readActionData<T>(query: Record<string, unknown> & { kind: string }, label: string): Promise<T> {
     const reader = this.coreReader;
     if (!reader) throw new Error(`Core 模式下缺少 Dots 动作读取通道: ${label}`);
     const result = await reader.readDotsActionData<T>(query);
@@ -1297,10 +1297,14 @@ export class DotsActions {
     if (!this.coreReader) return this.summary(task);
     const running = this.agent.isTaskBusy(task.id);
     const [latest, ctrl] = await Promise.all([
-      this.readActionData<{ latestStatus: string | null; dependency: boolean }>({ kind: "latestStatusCheck", taskId: task.id }, "summaryStatus"),
+      // Core answers {latest:{status,has_wait},answered}; has_wait matches the active-list
+      // reconciliation in dots_delegation_data::active.
+      this.readActionData<{ latest: { status: string; has_wait: boolean } | null }>(
+        { kind: "latestStatusCheck", taskId: task.id }, "summaryStatus"),
       this.controlAsync(task.id),
     ]);
-    const status = latest.latestStatus === "blocked" ? latest.dependency ? "waiting_dependency" : "waiting_input" : running ? "in_progress" : task.status;
+    const status = latest.latest?.status === "blocked" ? latest.latest.has_wait ? "waiting_dependency" : "waiting_input"
+      : running ? "in_progress" : task.status;
     return { id: task.id, title: task.title, link: taskLink(task), spaceId: task.spaceId, status, dotsState: ctrl?.state,
       running, updatedAt: task.updatedAt };
   }

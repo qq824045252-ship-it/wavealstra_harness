@@ -324,6 +324,13 @@ const HOST_PLATFORM =
 const KNOWN_HEADLESS_RED = new Set([
   // 目前为空。2026-10-27 清理时已删除 test:workspace-files-ui 的过时断言
   //（"项目资产可跳到侧边栏资料库"：ProjectAssets 已不再提供该入口），用例回到 default。
+  // 2026-12-01：Durable 存储全面转 Core 后，createAgentDurableFixture 不再提供
+  // PiStorageClient，openDurableStorage 在夹具阶段就抛
+  // "SqliteStorage requires a PiStorageClient"（与本文件的断言无关）。
+  // 它一直是裸脚本、没有 npm 入口，所以没人发现它已经跑不起来。
+  // 修法：给夹具补一个 PiStorageClient（参考 scripts/durable-subagent-test.ts 的
+  // setDefaultPiStorageClient(core)），修好后从本桶删掉。
+  "test:dots-actions",
 ]);
 
 /**

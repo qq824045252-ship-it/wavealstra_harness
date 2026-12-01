@@ -20,6 +20,7 @@ import type { ExecutionFailureDismissReply, ExecutionFailureRow } from "../agent
 import type { ExecutionAttempt } from "../agent/ExecutionAttemptRepository";
 import type { ConversationExecutionContext } from "../agent/ConversationExecutionContext";
 import type { TaskContextUsageSnapshot } from "../agent/TaskContextUsageWrites";
+import { getRuntimeLogger } from "../runtime-logging";
 import type { RuntimeNotificationMutation, RuntimeNotificationQuery, RuntimeNotificationSqlRow, RuntimeNotificationWriteReply } from "../notification/NotificationRepository";
 import type { NativeHookMutation, NativeHookQuery } from "../agent/hooks/NativeHookStore";
 import type { ReadHintMutation, ReadHintQuery } from "../agent/hooks/ReadRecoveryHints";
@@ -245,6 +246,37 @@ export class RuntimeAuditOperationFailedError extends Error {
   }
 }
 
+/**
+ * Core rejected the frame itself (discriminator/schema drift). This is a code bug: retrying the
+ * same request cannot succeed, so it must reject loudly instead of reading as "no data".
+ */
+export class RuntimeAuditProtocolError extends Error {
+  readonly code = "RUNTIME_PROTOCOL_ERROR";
+  constructor(readonly requestId: string, readonly operation: string, readonly reason?: string) {
+    super(`与 Rust Core 的协议不匹配（${operation}${reason ? `：${reason}` : ""}），请求体或字段名需要修正，重试不会成功`);
+    this.name = "RuntimeAuditProtocolError";
+  }
+}
+
+/** Failed Core requests leave a line in main-YYYYMMDD.log: the UI toast alone hid every one of them. */
+function logRuntimeAuditFailure(
+  operation: string,
+  lane: AuditLane,
+  outcome: RuntimeAuditOutcome,
+  errorCode?: string,
+  reason?: string,
+): void {
+  try {
+    getRuntimeLogger().warn(
+      "runtime-audit",
+      `Core 请求未完成 operation=${operation} lane=${lane} outcome=${outcome}`
+        + `${errorCode ? ` errorCode=${errorCode}` : ""}${reason ? ` message=${reason}` : ""}`,
+    );
+  } catch {
+    /* 日志本身失败不得影响请求结果 */
+  }
+}
+
 export interface RuntimeAuditReaderOptions {
   /** Production opts in to the directory-owned Core. Isolated fixtures use direct stdio. */
   coreDataDirectory?: string;
@@ -264,6 +296,21 @@ export interface PiStorageClient {
 }
 
 export type NativePersistenceReply<T> = { status: "ok"; data: T } | { status: "rejected"; message: string };
+
+/**
+ * Dots action reads carry two discriminators: the envelope `kind: "actionData"` and the
+ * action itself in `action` (`native/runtime-audit/src/dots_delegation_data.rs` → `ActionQuery`).
+ * They may not share a key: Core rejects a body whose `kind` is the action name as
+ * `INVALID_REQUEST`, and the caller only sees an undefined reply here.
+ */
+export type DotsActionDataQuery = Record<string, unknown> & { kind: string };
+
+export function dotsActionDataQuery(query: DotsActionDataQuery): Record<string, unknown> {
+  const { kind, ...fields } = query;
+  if (typeof kind !== "string" || !kind.trim()) throw new Error("Dots 动作查询缺少动作名");
+  // Fixed keys last: an extra field can never silently replace the discriminators.
+  return { ...fields, kind: "actionData", action: kind };
+}
 
 /** One worker per host database for read-only queries and bounded writes. */
 export class RuntimeAuditReader implements PiStorageClient {
@@ -1159,8 +1206,8 @@ export class RuntimeAuditReader implements PiStorageClient {
       query: { kind: "worker", taskId, operationId, spaceIds, hostGeneration } });
   }
 
-  readDotsActionData<T = unknown>(query: Record<string, unknown>): Promise<T | undefined> {
-    return this.read<T>({ operation: "readDotsDelegationData", query: { kind: "actionData", ...query } });
+  readDotsActionData<T = unknown>(query: DotsActionDataQuery): Promise<T | undefined> {
+    return this.read<T>({ operation: "readDotsDelegationData", query: dotsActionDataQuery(query) });
   }
 
   writeGatewayChannel(operationId: string, channel: GatewayChannelRecord, expected: GatewayChannelRecord | null,
@@ -1177,7 +1224,8 @@ export class RuntimeAuditReader implements PiStorageClient {
   }
 
   readGatewayRecovery(query: RuntimeGatewayRecoveryQuery): Promise<RuntimeGatewayRecovery | undefined> {
-    return this.read({ operation: "readGatewayQueue", query: { kind: "recovery", ...query } });
+    // 判别键放最后：query 里万一带 kind，也不能顶替 envelope。
+    return this.read({ operation: "readGatewayQueue", query: { ...query, kind: "recovery" } });
   }
 
   readGatewayContinuation(deliveryId: string): Promise<{ kind: "continuation"; operationId: string | null } | undefined> {
@@ -1329,7 +1377,8 @@ export class RuntimeAuditReader implements PiStorageClient {
   }
 
   readExecutionAttempt(id: string, execution: ConversationExecutionContext, toolCallId: string): Promise<ExecutionAttempt | null | undefined> {
-    return this.read({ operation: "readDurableTaskProjection", query: { kind: "executionAttempt", ...execution, toolCallId, id } });
+    // 判别键放最后：execution 若带 kind 也不得顶替 envelope。
+    return this.read({ operation: "readDurableTaskProjection", query: { ...execution, kind: "executionAttempt", toolCallId, id } });
   }
 
   readDurableTaskBinding(taskId: string): Promise<{ directory: string; cwd: string; trashed: boolean } | null | undefined> {
@@ -1469,7 +1518,8 @@ export class RuntimeAuditReader implements PiStorageClient {
   }
 
   registerBot(request: RuntimeBotRegistration): Promise<RuntimeBotRegistrationReply | undefined> {
-    return this.batch4bWrite<RuntimeBotRegistrationReply>({ op: "botUpsert", ...request });
+    // 判别键放最后：request 里同名 op 不得覆盖实际动作。
+    return this.batch4bWrite<RuntimeBotRegistrationReply>({ ...request, op: "botUpsert" });
   }
 
   readBotRegistry(query: RuntimeBotListQuery): Promise<RuntimeBotRow[] | undefined>;
@@ -1592,7 +1642,7 @@ export class RuntimeAuditReader implements PiStorageClient {
   }
 
   async writeTaskBoardNote(note: { id: string; kindName: "follow" | "visit" | "read" | "result"; detail: string; at: number }): Promise<boolean> {
-    const result = await this.batch2Write<{ ok: boolean }>({ kind: "taskBoardNote", ...note });
+    const result = await this.batch2Write<{ ok: boolean }>({ ...note, kind: "taskBoardNote" });
     return result?.ok === true;
   }
 
@@ -2474,7 +2524,7 @@ export class RuntimeAuditReader implements PiStorageClient {
     if (index >= 0) queue.splice(index, 1);
   }
 
-  private settle(entry: AuditRequest, outcome: RuntimeAuditOutcome, value?: unknown, uncertain = false, knownFailure = false, failureReason?: string): void {
+  private settle(entry: AuditRequest, outcome: RuntimeAuditOutcome, value?: unknown, uncertain = false, knownFailure = false, failureReason?: string, errorCode?: string): void {
     if (entry.settled) return;
     if (entry.capability && outcome === "completed" && typeof value !== "boolean"
       && !(entry.operation === "gadgetState" && (value as { kind?: string } | null)?.kind === "supported")) outcome = "failed";
@@ -2485,6 +2535,15 @@ export class RuntimeAuditReader implements PiStorageClient {
     this.recordOutcome(entry.lane, entry.operation, outcome, {
       enqueuedAt: entry.enqueuedAt, startedAt: entry.startedAt, finishedAt: Date.now(),
     });
+    // Protocol drift is deterministic: reject even for reads, and say which operation broke.
+    if (errorCode === "INVALID_REQUEST") {
+      logRuntimeAuditFailure(entry.operation, entry.lane, outcome, errorCode, failureReason);
+      entry.reject(new RuntimeAuditProtocolError(entry.id, entry.operation, failureReason));
+      return;
+    }
+    if (outcome !== "completed" && outcome !== "cancelled") {
+      logRuntimeAuditFailure(entry.operation, entry.lane, outcome, errorCode, failureReason);
+    }
     if (uncertain && entry.mutation) {
       this.unconfirmed.set(entry.id, { operation: entry.operation, lane: entry.lane });
       // Receipts remain queryable in Core; the UI diagnostic cache itself is bounded.
@@ -2871,6 +2930,9 @@ export class RuntimeAuditReader implements PiStorageClient {
       const settle = session.history.get(historyId);
       if (!settle) return;
       session.history.delete(historyId);
+      if (reply.status !== "ok") {
+        logRuntimeAuditFailure(`history:${historyId}`, "database", "failed", typeof reply.errorCode === "string" ? reply.errorCode : undefined);
+      }
       settle(reply.status === "ok" ? reply.data : undefined);
       return;
     }
@@ -2907,8 +2969,9 @@ export class RuntimeAuditReader implements PiStorageClient {
     } else {
       if (entry.lane === "database") this.unavailable();
       if (entry.lane === "inference") this.recordInferenceFailure();
-      const knownFailure = (reply.confirmedNoEffect === true || reply.errorCode === "FAILED") && reply.neverStarted !== true;
-      this.settle(entry, "failed", undefined, reply.neverStarted !== true && !knownFailure, knownFailure, reply.error);
+      const errorCode = typeof reply.errorCode === "string" ? reply.errorCode : undefined;
+      const knownFailure = (reply.confirmedNoEffect === true || errorCode === "FAILED") && reply.neverStarted !== true;
+      this.settle(entry, "failed", undefined, reply.neverStarted !== true && !knownFailure, knownFailure, reply.error, errorCode);
     }
     this.releaseExecution(entry);
   }
