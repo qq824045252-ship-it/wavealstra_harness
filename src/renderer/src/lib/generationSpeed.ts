@@ -34,7 +34,22 @@ function seconds(ms: number): string {
   return value < 60 ? `${value.toFixed(1)}s` : `${Math.floor(value / 60)}m ${Math.floor(value % 60)}s`;
 }
 
-export function generationSpeedView(input: GenerationSpeedInput, now: number): {
+/**
+ * 这个渲染进程开始观察的时刻。
+ *
+ * 重启/刷新后，正在跑的那轮回复会被历史快照复原，它的 `startedAt`/`updatedAt`
+ * 是**上一个进程**写的时刻。拿它算 `now - startedAt` 会把「重启前已经过去的
+ * 时间」当成「这一轮等了多久」——界面就会出现「等待 52m 55s」这种谁也没等过的数字。
+ * 早于本进程启动的时间戳一律视为未知，只显示状态、不显示时长。
+ */
+const RENDERER_OBSERVING_SINCE = Date.now();
+
+export function generationSpeedView(
+  input: GenerationSpeedInput,
+  now: number,
+  /** 注入点：测试用；默认本渲染进程开始观察的时刻。 */
+  observingSince = RENDERER_OBSERVING_SINCE,
+): {
   label: string;
   detail: string;
 } | null {
@@ -68,15 +83,19 @@ export function generationSpeedView(input: GenerationSpeedInput, now: number): {
     label = "整理上下文";
     details.push("正在压缩上下文，此时不统计生成速度。");
   } else if (stats?.phase === "generating") {
-    const stalled = now - stats.updatedAt >= 3000;
+    // 复原出来的行：updatedAt 早于本进程启动，就此断言「停了多久」是在编数字。
+    const observed = stats.updatedAt >= observingSince;
+    const stalled = observed && now - stats.updatedAt >= 3000;
     label = stalled ? `等待输出 ${seconds(now - stats.updatedAt)}`
       : hasTps ? `≈${tps.toFixed(1)} tok/s` : "正在生成";
     details.push(stalled ? "流式输出暂未更新，恢复后继续显示速度。"
+      : !observed ? "本次是从历史快照恢复的回复，没有本进程内的流式观测。"
       : "实时估算：当前模型调用收到的文本、思考和工具参数，按字符粗估 token；每半秒刷新。");
     details.push("估算值不用于用量计费；结束后使用模型返回的 token 数计算平均速度。");
   } else {
     const waitingSince = activityTimeOrUndefined(stats?.startedAt) ?? createdAt;
-    label = waitingSince === undefined ? "等待输出" : `等待 ${seconds(now - waitingSince)}`;
+    const observed = waitingSince !== undefined && waitingSince >= observingSince;
+    label = observed ? `等待 ${seconds(now - waitingSince)}` : "等待输出";
     details.push("等待模型输出，首响应等待不计入生成速度。");
   }
   // A retry makes the current attempt the long one (large tool arguments); show it, don't hide it.

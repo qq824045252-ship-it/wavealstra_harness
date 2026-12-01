@@ -2845,6 +2845,8 @@ export class AgentService {
         }
       },
       emit: patch => this.emitPatch(patch),
+      // UI 补丁只在当前进程里活着；这份落库让重启后还能读到上次的用量。
+      persistContextUsage: (taskId, usage) => this.contextUsageWrites.enqueue({ taskId, ...usage }),
     }));
   }
 

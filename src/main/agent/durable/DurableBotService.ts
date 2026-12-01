@@ -174,6 +174,13 @@ export interface DurableBotServiceOptions {
   compactionEngine?: () => ContextManagementEngine;
   /** 上下文管理状态投影回调：只做 UI 投影，绝不在这里等待或阻塞运行时线程。 */
   onContextStatus?: (taskId: string, status: ContextManagementStatusDto) => void;
+  /**
+   * 上下文用量的**落库**回调（与 `emit` 的 UI 投影分开）。
+   *
+   * 只 emit 不落库，重启后 registry 为空，`getContextUsage` 只能回落到
+   * `tasks.context_used_tokens`——那里永远是 NULL，于是「上下文用量」面板重启即空。
+   */
+  persistContextUsage?: (taskId: string, usage: { usedTokens: number | null; contextWindow: number; cacheHitRate: number | null }) => void;
   emit: (patch: AgentUiPatch) => void;
   projectArtifacts?: (taskId: string, snapshot: DurableBotSnapshot, before: Map<string, string>, cwd: string, messageWorkspaces?: ReadonlyMap<string, string>) => Promise<void>;
   thinking?: (task: TaskDto, request: AgentPromptRequest) => ModelThinkingLevel | undefined | Promise<ModelThinkingLevel | undefined>;
@@ -845,7 +852,15 @@ export class DurableBotService {
             : { type: "durable_snapshot", taskId, snapshot });
           previousSnapshot = snapshot;
           writer ??= Promise.resolve().then(writePending);
-          if (snapshot.contextUsage) this.options.emit({ type: "context_usage", taskId, ...snapshot.contextUsage });
+          if (snapshot.contextUsage) {
+            this.options.emit({ type: "context_usage", taskId, ...snapshot.contextUsage });
+            // UI 补丁只在本进程里有效；落库才让重启后的面板有数可读。
+            this.options.persistContextUsage?.(taskId, {
+              usedTokens: snapshot.contextUsage.usedTokens ?? null,
+              contextWindow: snapshot.contextUsage.contextWindow,
+              cacheHitRate: snapshot.contextUsage.cacheHitRate ?? null,
+            });
+          }
         },
         onProjected: async snapshot => {
           if (snapshot.busy || snapshot.queued) return;
