@@ -13,7 +13,6 @@ const bindingSchema = z.object({
   cwd: z.string().min(1), instructions: z.string(), snapshot: z.string().optional(), input: z.string().optional(),
   model: z.object({ provider: z.string(), modelId: z.string() }),
   thinking: z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]).optional(),
-  deadline: z.number().optional(),
 });
 export type DurableAuxiliaryBinding = z.infer<typeof bindingSchema>;
 

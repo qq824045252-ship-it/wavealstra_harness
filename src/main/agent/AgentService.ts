@@ -111,6 +111,13 @@ import type { CoreBusinessClient, CoreDomainEvent } from "../platform/core-busin
 
 export type AgentExecutionMode = "in-process" | "host" | "isolated-client";
 
+/**
+ * 一次性辅助生成（增强 / 专家草稿 / Dots 播报）的单次尝试预算。
+ * 必须按「每次尝试」计时：曾经把它固化进可复用的 binding.json，
+ * 同一 requestId 的重试会继承上一轮的时刻，底因修好后仍立刻报超时。
+ */
+const AUXILIARY_TEXT_DEADLINE_MS = 120_000;
+
 interface AgentServiceDependencies {
   models?: ModelRuntime;
   executionMode?: AgentExecutionMode;
@@ -7421,9 +7428,10 @@ export class AgentService {
     reasoningPreferenceModelId?: string; onSnapshot?: (snapshot: DurableBotSnapshot) => void;
   }) {
     const models = this.durableModels;
-    // isolated-client（受 Core 托管）时 init() 直接 return，这里必然为空：
-    // 该能力还没迁移到 Core 执行通道，重试永远不会成功，别让用户反复点。
-    if (!models) throw new Error("当前由 Rust Core 托管执行，提示词增强/BTW/AI 编辑尚未迁移到 Core 执行通道，请暂用其他入口");
+    // isolated-client（受 Core 托管）时 init() 直接 return，这里必然为空。
+    // 一次性辅助生成（增强/专家草稿/Dots）与选区改写已改走 pi_control 通道；
+    // 只有 BTW 仍需要宿主持有的流式会话与快照，重试永远不会成功。
+    if (!models) throw new Error("当前由 Rust Core 托管执行，BTW 临时会话尚未迁移到 Core 执行通道，请暂用其他入口");
     const opened = await openDurableAuxiliary({ agentDir: getMyBuddyDir(), id: input.id, models,
       initialize: async () => {
         const parent = input.parentTaskId ? await this.db.readTask(input.parentTaskId, { includeExpertBinding: false }) : undefined;
@@ -7443,7 +7451,7 @@ export class AgentService {
           cwd: input.cwd, instructions: input.instructions, snapshot: input.snapshot, input: input.prompt,
           model: { provider: model.provider, modelId: model.id },
           thinking: preferred && levels.includes(preferred) ? preferred : levels[0],
-          ...(input.kind === "btw" ? {} : { deadline: Date.now() + 120_000 }) };
+          };
       },
       runtime: async binding => {
         if (binding.kind !== input.kind || binding.parentTaskId !== input.parentTaskId) throw new Error("辅助会话身份与请求不一致");
@@ -7521,14 +7529,72 @@ export class AgentService {
       if (existing.parentTaskId !== input.parentTaskId) throw new Error("辅助请求不属于当前任务");
       return existing.result;
     }
-    const result = this.executeAuxiliaryText(input);
+    const result = this.auxiliaryTextRunsOnHost() ? this.executeAuxiliaryTextOnHost(input) : this.executeAuxiliaryText(input);
     this.auxiliaryTextResults.set(input.id, { parentTaskId: input.parentTaskId, result });
     return result.finally(() => this.auxiliaryTextResults.delete(input.id));
+  }
+
+  /**
+   * 受 Core 托管（isolated-client）时主进程没有模型运行时与 Durable 服务：
+   * 一次性文本生成交给 Pi Node Host 执行，而不是在这里抛「尚未初始化」。
+   * BTW 需要流式与会话生命周期，仍走宿主本地实现（见 openAuxiliaryRuntime 的守卫）。
+   */
+  private auxiliaryTextRunsOnHost(): boolean {
+    return this.executionMode === "isolated-client" && !this.modelRuntime && Boolean(this.coreClientProvider?.());
+  }
+
+  /** Core 侧的一次性辅助生成：身份与输入原样下发，宿主用自己的模型运行时执行。 */
+  private async executeAuxiliaryTextOnHost(
+    input: Parameters<AgentService["executeAuxiliaryText"]>[0],
+  ): Promise<string> {
+    input.signal?.throwIfAborted();
+    const text = await this.submitCorePiExecution<string>({
+      executionId: `pi-ctrl-aux-text:${randomUUID()}`,
+      idempotencyKey: `aux-text:${randomUUID()}`,
+      // 辅助生成不隶属于某个任务的对话轮次；Core 只要求非空 taskId。
+      taskId: input.parentTaskId ?? "__auxiliary__",
+      kind: "pi_control",
+      payload: {
+        controlAction: "auxiliaryText",
+        request: {
+          id: input.id, kind: input.kind, parentTaskId: input.parentTaskId, cwd: input.cwd,
+          instructions: input.instructions, prompt: input.prompt, modelId: input.modelId, thinking: input.thinking,
+        },
+      },
+      timeoutMs: AUXILIARY_TEXT_DEADLINE_MS + 30_000,
+    });
+    if (typeof text !== "string") throw new Error("辅助生成未返回文本");
+    return text;
+  }
+
+  /** Pi Node Host 入口：Core 托管的 Main 通过 pi_control 转发到这里执行。 */
+  async runAuxiliaryTextForHost(input: {
+    id: string; kind: DurableAuxiliaryBinding["kind"]; parentTaskId?: string; cwd: string;
+    instructions: string; prompt: string; modelId?: string; thinking?: "off" | "low";
+  }): Promise<string> {
+    return await this.executeAuxiliaryText(input);
+  }
+
+  /** Pi Node Host 入口：HTML / Office 选区改写。 */
+  async proposeSelectedEditForHost(input: {
+    modelId: string; instruction: string; html?: string; officeSelection?: string; timeoutMs?: number;
+  }): Promise<string> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error("AI 编辑超时")), input.timeoutMs ?? 120_000);
+    timer.unref?.();
+    try {
+      return input.html !== undefined
+        ? await this.proposeHtmlEdit(input.modelId, input.html, input.instruction, controller.signal)
+        : await this.proposeOfficeEdit(input.modelId, input.officeSelection ?? "", input.instruction, controller.signal);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async executeAuxiliaryText(input: Parameters<AgentService["openAuxiliaryRuntime"]>[0] & { prompt: string; signal?: AbortSignal; observationSignal?: AbortSignal }): Promise<string> {
     const { runtime, binding } = await this.openAuxiliaryRuntime(input);
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const attemptStartedAt = Date.now();
     const stop = () => { void runtime.abort().catch(() => {}); };
     const detach = () => { void runtime.close().catch(() => {}); };
     input.signal?.addEventListener("abort", stop, { once: true });
@@ -7538,8 +7604,10 @@ export class AgentService {
       input.observationSignal?.throwIfAborted();
       const submission = await runtime.submit(binding.input ?? input.prompt, `${binding.id}:input`);
       const status = await submission.status(BACKGROUND_CONTEXT);
-      if (status.status !== "done" && status.status !== "unanswered" && binding.deadline) {
-        const remaining = binding.deadline - Date.now();
+      // 截止时间按「本次尝试」计算。固化进 binding.json 会让同一 requestId 的重试
+      // 直接继承上一轮的时刻，底因修好后仍然一上来就报「草稿生成已超时」。
+      if (status.status !== "done" && status.status !== "unanswered" && binding.kind !== "btw") {
+        const remaining = AUXILIARY_TEXT_DEADLINE_MS - (Date.now() - attemptStartedAt);
         if (remaining <= 0) { await runtime.abort(); throw new Error("草稿生成已超时"); }
         timer = setTimeout(stop, remaining);
       }
@@ -8233,11 +8301,39 @@ export class AgentService {
 
   /** No tools or session mutation: the editor receives a proposal, never an automatic write. */
   async proposeHtmlEdit(modelId: string, html: string, instruction: string, signal: AbortSignal): Promise<string> {
+    if (this.auxiliaryTextRunsOnHost()) {
+      return await this.submitSelectedEditToHost({ modelId, instruction, html }, signal);
+    }
     return this.proposeSelectedEdit(modelId, { instruction, untrustedHtml: html }, signal, true);
   }
 
   async proposeOfficeEdit(modelId: string, selection: string, instruction: string, signal: AbortSignal): Promise<string> {
+    if (this.auxiliaryTextRunsOnHost()) {
+      return await this.submitSelectedEditToHost({ modelId, instruction, officeSelection: selection }, signal);
+    }
     return this.proposeSelectedEdit(modelId, { instruction, officeSelection: selection }, signal, false);
+  }
+
+  /**
+   * Core 托管时主进程没有模型运行时：选区改写交给 Pi Node Host。
+   * 之前这里直接落到 resolveEnabledModel，用户看到的是「所选模型不在 Pi enabledModels
+   * 可用范围内」——一句与真实原因无关的误导。
+   */
+  private async submitSelectedEditToHost(
+    request: { modelId: string; instruction: string; html?: string; officeSelection?: string },
+    signal: AbortSignal,
+  ): Promise<string> {
+    signal.throwIfAborted();
+    const text = await this.submitCorePiExecution<string>({
+      executionId: `pi-ctrl-selected-edit:${randomUUID()}`,
+      idempotencyKey: `selected-edit:${randomUUID()}`,
+      taskId: "__auxiliary__",
+      kind: "pi_control",
+      payload: { controlAction: "proposeSelectedEdit", request },
+      timeoutMs: 180_000,
+    });
+    if (typeof text !== "string" || !text) throw new Error("模型未返回修改内容");
+    return text;
   }
 
   private async proposeSelectedEdit(modelId: string, input: Record<string,string>, signal: AbortSignal, html: boolean): Promise<string> {

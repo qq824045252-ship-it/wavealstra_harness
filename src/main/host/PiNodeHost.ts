@@ -994,6 +994,31 @@ export class PiNodeHost {
         const text = await agent.generateDotsDream(String(payload.prompt ?? ""), ac.signal);
         return { status: "completed", result: text };
       }
+      // Thin-client Main has no model runtime: one-shot auxiliary text (prompt enhance,
+      // expert authoring) runs here, on the host that owns the session store.
+      case "auxiliaryText": {
+        const request = payload.request as
+          | { id: string; kind: "btw" | "prompt-enhance" | "authoring" | "dots-report"; parentTaskId?: string;
+              cwd: string; instructions: string; prompt: string; modelId?: string; thinking?: "off" | "low" }
+          | undefined;
+        if (!request || typeof request.id !== "string" || typeof request.prompt !== "string") {
+          return { status: "failed", errorMessage: "辅助生成请求缺少 id/prompt" };
+        }
+        const text = await agent.runAuxiliaryTextForHost(request);
+        return { status: "completed", result: text };
+      }
+      // Same reason: HTML / Office selection rewrite reads the model runtime that only the host owns.
+      case "proposeSelectedEdit": {
+        const request = payload.request as
+          | { modelId: string; instruction: string; html?: string; officeSelection?: string; timeoutMs?: number }
+          | undefined;
+        if (!request || typeof request.modelId !== "string" || typeof request.instruction !== "string"
+          || (request.html === undefined && request.officeSelection === undefined)) {
+          return { status: "failed", errorMessage: "编辑改写请求缺少 modelId/instruction/选区" };
+        }
+        const text = await agent.proposeSelectedEditForHost(request);
+        return { status: "completed", result: text };
+      }
       default:
         return { status: "failed", errorMessage: `Unsupported Pi control action: ${control}` };
     }

@@ -232,6 +232,9 @@ const NETWORK_TESTS = new Set([
   "test:multi-search-live",
   "test:durable-bot",
   "test:browser-automation-recovery",
+  // 需要真实的 app + Rust Core + Pi Node Host 在跑，还要请求真实模型：
+  // 验证 Core 托管的 Main 经 pi_control 走宿主模型运行时（增强 / 选区改写）。
+  "test:aux-host",
 ]);
 
 const DATASET_TESTS = new Set([
