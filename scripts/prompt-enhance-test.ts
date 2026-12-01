@@ -207,7 +207,9 @@ const policySrc = readFileSync(join(repo, "src/renderer/src/features/prompt-enha
 {
   const enhanceStart = promptEnhancementService.indexOf("async enhance(");
   ok(enhanceStart >= 0, "D1 PromptEnhancementService.enhance exists");
-  const enhanceEnd = promptEnhancementService.indexOf("private resolveWorkspaceCwd(");
+  // 方法已随 Core 迁移改名（...Async）：锚点跟不上就会把整段切片切错，
+  // 断言看起来还在跑，实际检查的是空字符串。
+  const enhanceEnd = promptEnhancementService.indexOf("private async resolveWorkspaceCwdAsync(");
   const enhanceSection = promptEnhancementService.slice(
     enhanceStart,
     enhanceEnd > enhanceStart ? enhanceEnd : enhanceStart + 6000,
@@ -257,7 +259,7 @@ const policySrc = readFileSync(join(repo, "src/renderer/src/features/prompt-enha
     /expertId: req\.expertId/.test(enhanceSection),
     "D12e enhancePrompt 把 req.expertId 传入 new-task 环境构建",
   );
-  const newTaskEnvStart = promptEnhancementService.indexOf("private buildEnvironmentContextForNewTask(");
+  const newTaskEnvStart = promptEnhancementService.indexOf("private async buildEnvironmentContextForNewTaskAsync(");
   const newTaskEnvEnd = promptEnhancementService.indexOf("private buildEnvironmentLines(");
   ok(
     newTaskEnvStart >= 0 && newTaskEnvEnd > newTaskEnvStart,
@@ -315,8 +317,11 @@ const policySrc = readFileSync(join(repo, "src/renderer/src/features/prompt-enha
   ok(EnhanceIpc.prompt === "enhance:prompt", "F2 enhance 通道命名独立（enhance:prompt）");
   ok(/enhance: \{/.test(preload) && /EnhanceIpc\.prompt/.test(preload), "F3 preload 暴露 enhance.prompt 桥");
   ok(/EnhancePromptRequest/.test(preload) && /EnhancePromptResult/.test(preload), "F4 类型契约完整（EnhancePromptRequest/Result）");
-  ok(!/improve/.test(preload), "F5 preload 无旧 improve 命名残留");
-  ok(!/improve/.test(chatInput), "F6 ChatInput 无旧 improve 命名残留");
+  // 只禁旧的 enhance/improve 命名，别误伤后来长出来的 skill improvement API
+  // （generateSkillImprovementDraft / NativeImprovementIpc 是另一条能力线）。
+  const legacyImproveNaming = /\bimprovePrompt\b|\bimproveEnhance\b|\bimprove\s*:\s*\{/;
+  ok(!legacyImproveNaming.test(preload), "F5 preload 无旧 improve 命名残留");
+  ok(!legacyImproveNaming.test(chatInput), "F6 ChatInput 无旧 improve 命名残留");
   const enhanceIdx = chatInput.indexOf("<PromptEnhanceControl");
   ok(enhanceIdx >= 0, "F7 ChatInput 含 PromptEnhanceControl");
   ok(!chatInput.includes("语音输入") && !chatInput.includes("<IconMic"), "F8 语音输入已移除（输入法自带语音）");

@@ -7421,7 +7421,9 @@ export class AgentService {
     reasoningPreferenceModelId?: string; onSnapshot?: (snapshot: DurableBotSnapshot) => void;
   }) {
     const models = this.durableModels;
-    if (!models) throw new Error("模型运行时尚未初始化");
+    // isolated-client（受 Core 托管）时 init() 直接 return，这里必然为空：
+    // 该能力还没迁移到 Core 执行通道，重试永远不会成功，别让用户反复点。
+    if (!models) throw new Error("当前由 Rust Core 托管执行，提示词增强/BTW/AI 编辑尚未迁移到 Core 执行通道，请暂用其他入口");
     const opened = await openDurableAuxiliary({ agentDir: getMyBuddyDir(), id: input.id, models,
       initialize: async () => {
         const parent = input.parentTaskId ? await this.db.readTask(input.parentTaskId, { includeExpertBinding: false }) : undefined;
