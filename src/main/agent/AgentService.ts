@@ -7207,7 +7207,7 @@ export class AgentService {
           taskId: req.taskId || "__predict__",
           kind: "pi_control",
           payload: { controlAction: "predictInput", request: req },
-          timeoutMs: 4_000,
+          timeoutMs: 6_000,
         });
       } catch {
         return { suggestion: "" };
@@ -7215,16 +7215,21 @@ export class AgentService {
     }
     if (!this.modelRuntime) return { suggestion: "" };
     try {
+      const draft = (req.draft ?? "").slice(-400);
+      const isInline = req.mode === "inline" && draft.length > 0;
+      // 路线 C：回合结束空输入框优先走主会话只读热缓存 Fork（100% 复用原 system/tools/messages 前缀）
+      if (!isInline && !settings.inputPredictionModelId && req.taskId) {
+        const forked = await this.predictNextTurnFromHotCacheFork(req.taskId);
+        if (forked) return { suggestion: forked };
+      }
       const model = await this.resolvePredictionModel(settings.inputPredictionModelId, req.modelId);
       if (!model) return { suggestion: "" };
-      const draft = (req.draft ?? "").slice(-400);
       const recent = (req.recentMessages ?? [])
         .slice(-6)
         .map((m) => `${m.role === "user" ? "用户" : "助手"}：${String(m.text ?? "").trim().slice(-600)}`)
         .filter(Boolean)
         .join("\n\n");
       if (!recent && !draft.trim()) return { suggestion: "" };
-      const isInline = req.mode === "inline" && draft.length > 0;
       const systemPrompt = isInline
         ? "你是一个聊天输入框行内续写器。根据对话上下文和用户已经输入的前缀，只输出紧接在前缀之后的简短续写片段（不超过 40 个汉字或 80 个英文字符）。要求：不要重复用户已输入的前缀，不要引号、换行、解释或客套话；如果不确定如何续写，输出空字符串。"
         : "你是一个聊天输入框下一句预测器。根据刚刚结束的对话，预测用户最可能紧接着发送的下一句简短指令或追问（不超过 28 个汉字或 60 个英文字符）。要求：站在用户视角、自然口语、直接可执行；不要引号、编号、换行或解释；如果没有明显后续动作，输出空字符串。";
@@ -7262,6 +7267,59 @@ export class AgentService {
       return { suggestion: raw.length > 120 ? raw.slice(0, 120) : raw };
     } catch {
       return { suggestion: "" };
+    }
+  }
+
+  /**
+   * 复用主会话刚刚热好的 KV Cache 做只读 Fork：
+   * - 原样保留 systemPrompt / tools / messages，并拼上刚结束的 assistantMessage；
+   * - 绝不写入 DurableBotRuntime 持久化历史；
+   * - DeepSeek 缓存有效期 1h–24h（按 20h 窗口），其余厂商按 10 分钟热窗口；
+   * - 若主模型开启重思考（high/xhigh）或请求失败/超时，返回空串由调用方无缝降级到轻量快模型。
+   */
+  private async predictNextTurnFromHotCacheFork(taskId: string): Promise<string> {
+    if (!this.modelRuntime) return "";
+    const fork = this.durableBots?.livePredictionFork(taskId);
+    if (!fork) return "";
+    const isDeepSeek = /deepseek/i.test(fork.model.provider) || /deepseek/i.test(fork.model.id);
+    const maxAgeMs = isDeepSeek ? 20 * 60 * 60_000 : 10 * 60_000;
+    if (Date.now() - fork.capturedAt > maxAgeMs) return "";
+    if (fork.reasoning === "high" || fork.reasoning === "xhigh") return "";
+    try {
+      const response = await this.modelRuntime.completeSimple(
+        fork.model,
+        {
+          ...fork.context,
+          messages: [
+            ...fork.context.messages,
+            fork.assistantMessage,
+            {
+              role: "user",
+              content: "[输入框预测] 请站在用户视角，基于上面完整对话预测用户最可能紧接着发送的下一句简短指令或追问（不超过 28 个汉字或 60 个英文字符）。要求：直接可执行、自然口语，不要引号、编号、换行、前缀或解释；如果没有明显后续动作，只输出空内容。",
+              timestamp: Date.now(),
+            },
+          ],
+        },
+        {
+          signal: AbortSignal.timeout(4_500),
+          maxTokens: 512,
+          cacheRetention: "none",
+          ...(fork.reasoning ? { reasoning: fork.reasoning } : {}),
+        },
+      );
+      if (response.stopReason === "error" || response.stopReason === "aborted") return "";
+      const raw = response.content
+        .filter((part) => part.type === "text")
+        .map((part) => (part.type === "text" ? part.text : ""))
+        .join(" ")
+        .replace(/[\r\n]+/g, " ")
+        .replace(/^[「『“‘"']+|[」』”’"']+$/g, "")
+        .replace(/^(?:下一句|建议|预测|用户)[:：]\s*/, "")
+        .trim();
+      if (!raw) return "";
+      return raw.length > 120 ? raw.slice(0, 120) : raw;
+    } catch {
+      return "";
     }
   }
 
