@@ -128,3 +128,6 @@ electron.vite.config.*.mjs
 # Vivion-generated local reports and the PowerShell cache
 /.tmp/answers/
 /Microsoft/Windows/PowerShell/ModuleAnalysisCache
+
+# Local ad-hoc audit probes and decision logs
+.audit/

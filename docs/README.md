@@ -13,7 +13,3 @@
 | API 与媒体 | [API 服务设置](api-service-settings.md)、[DeepSeek](deepseek-api.md)、[语音与媒体](multimodal-capabilities.md) |
 | 渠道 | [钉钉](dingtalk-gateway.md)、[Discord](discord-gateway.md)、[QQ](qq-gateway.md)、[个人微信 iLink](weixin-ilink.md) |
 | 许可 | [第三方通知](third-party-notices.md) |
-
-## 验收记录
-
-[DuckDB 迁移实测](reviews/duckdb-acceptance-2026-11-26.md) 和 [其他评审记录](reviews/) 记录各自版本及实测范围。现行门禁见 [AGENTS.md](../AGENTS.md)。
