@@ -16,7 +16,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { AppDatabase, CURRENT_DATABASE_SCHEMA_VERSION } from "../src/main/db/AppDatabase";
@@ -633,6 +633,7 @@ async function main(): Promise<void> {
     };
 
     const outPath = join(process.cwd(), "docs", "reviews", "rust-backend", "2026-11-26-1413d720", "concurrency-benchmark-results.json");
+    mkdirSync(dirname(outPath), { recursive: true });
     writeFileSync(outPath, JSON.stringify(report, null, 2));
     console.log(JSON.stringify(report, null, 2));
     console.log(`PASS bench:rust-core-concurrency -> ${outPath}`);

@@ -488,7 +488,6 @@ const singletonBoundaries = new Set([
   APP_STORE_FACADE_PATH,
   appPath("store.ts"),
   appPath("hooks.ts"),
-  appPath("compat.ts"),
 ]);
 for (const module of modules.values()) {
   walk(module.program, (value) => {

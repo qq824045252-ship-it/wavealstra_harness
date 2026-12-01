@@ -1,4 +1,9 @@
 /** Stable public entry point. State, operations and runtime have one implementation in app/. */
+import { appContext } from "./app/store";
+import { hydrateExternalAgentHistory as hydrateHistory } from "./app/runtime/taskHydration";
+import { applySelectionMirror as applyMirror } from "./app/runtime/selectionMirror";
+import type { SelectionState } from "../../../shared/selection";
+
 export { useAppStore } from "./app/store";
 export {
   useActiveTask,
@@ -16,10 +21,12 @@ export {
   selectVisibleActiveTaskArtifacts,
 } from "./app/hooks";
 export { currentTerminalOwnerKey } from "./app/selectors";
-export {
-  hydrateExternalAgentHistory,
-  applySelectionMirror,
-} from "./app/compat";
+export function hydrateExternalAgentHistory(taskId: string): void {
+  hydrateHistory(appContext, taskId);
+}
+export function applySelectionMirror(state: SelectionState): void {
+  applyMirror(appContext, state);
+}
 export {
   upsertTextBlock,
   freezeFinalTextSegment,
