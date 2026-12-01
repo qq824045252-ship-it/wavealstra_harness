@@ -241,6 +241,8 @@ const NETWORK_TESTS = new Set([
   // 需要真实的 app + Pi Node Host 在跑：BTW 的宿主持久化与流式补丁回传。
   // 加 MYBUDDY_BTW_PROMPT=1 会真的请求一次模型（默认只验证生命周期命令）。
   "test:btw-host",
+  // 需要真实的 app + Core 在跑：上下文用量的落库读写往返（写入后会还原）。
+  "test:context-usage",
 ]);
 
 const DATASET_TESTS = new Set([
