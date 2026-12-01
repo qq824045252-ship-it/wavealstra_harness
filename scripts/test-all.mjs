@@ -238,6 +238,9 @@ const NETWORK_TESTS = new Set([
   // 需要真实的 app + Rust Core 在跑：用真实二进制执行三条曾被 DuckDB 语法污染的
   // SQL（path hints / improvement 复盘），验证迁移残留不会再次逃到界面。
   "test:core-sql",
+  // 需要真实的 app + Pi Node Host 在跑：BTW 的宿主持久化与流式补丁回传。
+  // 加 MYBUDDY_BTW_PROMPT=1 会真的请求一次模型（默认只验证生命周期命令）。
+  "test:btw-host",
 ]);
 
 const DATASET_TESTS = new Set([

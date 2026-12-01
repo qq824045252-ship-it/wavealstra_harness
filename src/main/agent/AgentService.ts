@@ -797,6 +797,11 @@ export class AgentService {
   private readonly sessionExtensions: SessionExtensionAssembler;
   private durableBots: DurableBotService | undefined;
   private durableModels: ModelRuntime | undefined;
+  /**
+   * 宿主侧执行 BTW 命令时绑定：会话快照补丁改走 progress 事件回给 Main，
+   * 而不是 broadcast 到一个没有渲染层的进程。
+   */
+  private btwPatchSink: ((patch: AgentUiPatch) => void) | undefined;
 
   /**
    * 宿主执行边界的唯一入口。
@@ -1187,6 +1192,11 @@ export class AgentService {
       libraryWorkspace: this.libraryWorkspaceContext,
       resolveTaskExecutionWorkspaceCwd: taskId => this.resolveTaskExecutionWorkspaceCwd(taskId),
       assembleModePreview: request => this.assembleModePreview(request),
+      assembleTaskSegmentsAsync: async (taskId: string) => {
+        const task = await this.db.readTask(taskId, { includeExpertBinding: false });
+        if (!task) throw new Error("BTW 父任务不存在");
+        return (await this.prepareDurableAssembly(task)).segments;
+      },
       history: (taskId, before) => {
         if (!this.durableBots) throw new Error("执行服务尚未初始化");
         return this.durableBots.history(taskId, before);
@@ -1195,7 +1205,30 @@ export class AgentService {
         cwd: request.cwd, instructions: request.segments.join("\n\n"), snapshot: request.snapshot, modelId: request.modelId,
         reasoningPreference: request.reasoningPreference, reasoningPreferenceModelId: request.reasoningPreferenceModelId,
         onSnapshot: request.onSnapshot })).runtime,
-      emitPatch: (btwId, patch) => broadcast(BtwIpc.event, { ...patch, btwId } satisfies BtwUiPatch),
+      // 宿主侧没有渲染层：BTW 补丁若被 control 执行绑定，就走 progress 回给 Main。
+      emitPatch: (btwId, patch) => {
+        if (this.btwPatchSink) { this.btwPatchSink(patch); return; }
+        broadcast(BtwIpc.event, { ...patch, btwId } satisfies BtwUiPatch);
+      },
+      // Core 托管时宿主才有 runtime：整条 BTW 走 pi_control，快照经 progress 事件回推。
+      ...(this.executionMode === "isolated-client" ? {
+        remote: {
+          start: async (request: BtwStartRequest) => {
+            await this.submitBtwControl("start", request.btwId, { request });
+          },
+          prompt: async (request: BtwPromptRequest) => {
+            await this.submitBtwControl("prompt", request.btwId, { request });
+          },
+          abort: async (btwId: string) => { await this.submitBtwControl("abort", btwId, {}); },
+          close: async (btwId: string) => { await this.submitBtwControl("close", btwId, {}); },
+          // keepalive 是渲染层心跳，fire-and-forget：失败只能记日志，不能变成未处理拒绝。
+          keepalive: async (btwIds: string[]) => {
+            await this.submitBtwControl("keepalive", btwIds[0] ?? "", { btwIds }).catch(error => {
+              console.warn("[BTW] keepalive 失败:", error instanceof Error ? error.message : String(error));
+            });
+          },
+        },
+      } : {}),
     });
     this.promptEnhancement = new PromptEnhancementService({
       db: this.db, registry: this.registry, settings: this.settingsStore, taskWorkspace: this.taskWorkspace,
@@ -7593,6 +7626,36 @@ export class AgentService {
     instructions: string; prompt: string; modelId?: string; thinking?: "off" | "low";
   }): Promise<string> {
     return await this.executeAuxiliaryText(input);
+  }
+
+  /**
+   * BTW 的远端入口（Main 侧）：宿主持有 runtime，Main 只发控制命令。
+   * 快照补丁走 progress 事件（`btw_patch`），转成 `BtwIpc.event` 给渲染层。
+   */
+  private async submitBtwControl(
+    op: "start" | "prompt" | "abort" | "close" | "keepalive",
+    btwId: string,
+    extra: Record<string, unknown>,
+  ): Promise<void> {
+    await this.submitCorePiExecution<{ ok: true }>({
+      executionId: `pi-ctrl-btw:${op}:${btwId}:${randomUUID()}`,
+      idempotencyKey: `btw:${op}:${btwId}:${randomUUID()}`,
+      taskId: "__auxiliary__",
+      kind: "pi_control",
+      payload: { controlAction: "btw", op, btwId, ...extra },
+      // 一轮问答可能很久；abort/close 是短命令，走同一上限也不会被拖住。
+      timeoutMs: 15 * 60_000,
+      onProgress: progress => {
+        if (progress.kind !== "btw_patch") return;
+        const patch = progress.patch as AgentUiPatch | undefined;
+        if (patch) broadcast(BtwIpc.event, { ...patch, btwId } satisfies BtwUiPatch);
+      },
+    });
+  }
+
+  /** Pi Node Host 入口：把快照补丁绑定到本次 control 的 progress 通道。 */
+  bindBtwPatchSink(sink: ((patch: AgentUiPatch) => void) | undefined): void {
+    this.btwPatchSink = sink;
   }
 
   /** Pi Node Host 入口：HTML / Office 选区改写。 */

@@ -1019,6 +1019,32 @@ export class PiNodeHost {
         const text = await agent.proposeSelectedEditForHost(request);
         return { status: "completed", result: text };
       }
+      // BTW 是长驻多轮会话：宿主才是 runtime 的持有者，Main 只发命令、收快照补丁。
+      case "btw": {
+        const op = String(payload.op ?? "");
+        const btwId = String(payload.btwId ?? "");
+        if (!btwId) return { status: "failed", errorMessage: "BTW 命令缺少 btwId" };
+        const report = (patch: unknown) => {
+          void helpers.reportProgress({ kind: "btw_patch", patch }, { ephemeral: true }).catch(error => {
+            this.progressErrors += 1;
+            console.warn("[PiNodeHost] btw patch delivery failed:", error instanceof Error ? error.message : String(error));
+          });
+        };
+        agent.bindBtwPatchSink(report);
+        try {
+          switch (op) {
+            case "start": await agent.startBtw(payload.request as never); break;
+            case "prompt": await agent.btwPrompt(payload.request as never); break;
+            case "abort": await agent.btwAbort(btwId); break;
+            case "close": await agent.btwClose(btwId); break;
+            case "keepalive": agent.btwKeepalive((payload.btwIds as string[] | undefined) ?? [btwId]); break;
+            default: return { status: "failed", errorMessage: `Unknown BTW op: ${op}` };
+          }
+        } finally {
+          agent.bindBtwPatchSink(undefined);
+        }
+        return { status: "completed", result: { ok: true } };
+      }
       default:
         return { status: "failed", errorMessage: `Unsupported Pi control action: ${control}` };
     }

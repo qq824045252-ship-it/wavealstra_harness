@@ -25,9 +25,25 @@ export interface BtwSessionServiceDependencies {
   libraryWorkspace: LibraryWorkspaceContextService;
   resolveTaskExecutionWorkspaceCwd: (taskId: string) => string;
   assembleModePreview: (request: AssembleModePreviewRequest) => AssemblyTraceDto;
+  /**
+   * Core 模式下的等价装配。同步版会经 `expertBindings.active()` 直连本地 SQLite，
+   * 在宿主里必抛「此操作仍依赖本地 SQLite」——BTW 之前就是死在这里。
+   */
+  assembleTaskSegmentsAsync?: (taskId: string) => Promise<ReadonlyArray<{ id: string; content: string }>>;
   history: (taskId: string, beforeEntryId?: number) => Promise<TaskHistoryDto>;
   openRuntime: (input: BtwStartRequest & { cwd: string; segments: string[]; snapshot: string; onSnapshot: (snapshot: DurableBotSnapshot) => void }) => Promise<DurableBotRuntime>;
   emitPatch: (btwId: string, patch: AgentUiPatch) => void;
+  /**
+   * Core 托管（isolated-client）时的远端执行：会话由 Pi Node Host 持有，
+   * 本地没有 runtime 可用。给了它就整条走远端，不再碰 openRuntime。
+   */
+  remote?: {
+    start(request: BtwStartRequest): Promise<void>;
+    prompt(request: BtwPromptRequest): Promise<void>;
+    abort(btwId: string): Promise<void>;
+    close(btwId: string): Promise<void>;
+    keepalive(ids: string[]): Promise<void>;
+  };
 }
 interface BtwSessionEntry { parentTaskId: string; runtime: DurableBotRuntime; lastSeenAt: number }
 
@@ -67,6 +83,10 @@ export class BtwSessionService {
   private async baseContextAsync(parentTaskId: string, cwd: string): Promise<string[]> {
     const task = await this.deps.db.readTask(parentTaskId, { includeExpertBinding: false });
     if (!task) throw new Error("BTW 父任务不存在");
+    if (this.deps.assembleTaskSegmentsAsync && (this.deps.db.coreIdentity || this.deps.db.runtimeAuditReader)) {
+      return await this.deps.libraryWorkspace.renderBtwProjectContextSegmentsAsync(
+        await this.deps.assembleTaskSegmentsAsync(parentTaskId), parentTaskId);
+    }
     const assembly = this.deps.assembleModePreview({
       welcomeMode: task.welcomeMode ?? DEFAULT_WELCOME_MODE, projectId: task.projectId,
       modePresetId: task.modePresetId, expertId: normalizeSingleExpertId(task.expertId),
@@ -77,6 +97,7 @@ export class BtwSessionService {
   }
 
   async start(request: BtwStartRequest): Promise<void> {
+    if (this.deps.remote) return await this.deps.remote.start(request);
     await this.closing.get(request.btwId);
     const active = this.sessions.get(request.btwId);
     if (active) {
@@ -95,7 +116,10 @@ export class BtwSessionService {
   private async open(request: BtwStartRequest): Promise<void> {
     if (!canStartBtwSession(this.sessions.size + this.opening.size, false)) throw new Error(`BTW 会话数量已达上限（${BTW_MAX_SESSIONS}）`);
     if (!await this.deps.db.readTask(request.parentTaskId, { includeExpertBinding: false })) throw new Error("BTW 父任务不存在");
-    const cwd = this.deps.db.coreIdentity
+    // 只要有 Core reader 就必须走异步解析：同步那条会用 db.connection 直连本地 SQLite，
+    // 在宿主/受托管进程里必抛「此操作仍依赖本地 SQLite」。此前只判 coreIdentity，
+    // 宿主的 db 有 reader 但没有 coreIdentity，于是 BTW 一开就炸。
+    const cwd = (this.deps.db.coreIdentity || this.deps.db.runtimeAuditReader)
       ? await resolveTaskWorkspaceCwdAsync(this.deps.db, this.deps.taskWorkspace, request.parentTaskId)
       : this.deps.resolveTaskExecutionWorkspaceCwd(request.parentTaskId);
     let previous: DurableBotSnapshot | undefined;
@@ -116,6 +140,7 @@ export class BtwSessionService {
   }
 
   async prompt(request: BtwPromptRequest): Promise<void> {
+    if (this.deps.remote) return await this.deps.remote.prompt(request);
     await this.opening.get(request.btwId);
     const entry = this.sessions.get(request.btwId);
     if (!entry) throw new Error("BTW 会话不存在或已销毁");
@@ -126,12 +151,14 @@ export class BtwSessionService {
   }
 
   async abort(btwId: string): Promise<void> {
+    if (this.deps.remote) return await this.deps.remote.abort(btwId);
     await this.opening.get(btwId);
     const entry = this.sessions.get(btwId);
     if (entry) { await entry.runtime.abort(); entry.lastSeenAt = Date.now(); }
   }
 
   async close(btwId: string): Promise<void> {
+    if (this.deps.remote) return await this.deps.remote.close(btwId);
     await this.opening.get(btwId);
     const entry = this.sessions.get(btwId);
     if (!entry) return;
@@ -142,6 +169,7 @@ export class BtwSessionService {
   }
 
   keepalive(ids: string[]): void {
+    if (this.deps.remote) { void this.deps.remote.keepalive(ids); return; }
     for (const id of ids) { const entry = this.sessions.get(id); if (entry) entry.lastSeenAt = Date.now(); }
   }
 

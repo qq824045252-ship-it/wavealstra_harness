@@ -105,6 +105,16 @@ ok(() => assert.match(branchError!.message, /尚未迁移到 Core 执行通道/)
   `未迁移路径的报错点明原因（拿到：${branchError?.message ?? "无错误"}）`);
 ok(() => assert.doesNotMatch(branchError!.message, /尚未初始化/), "不再用「尚未初始化」掩盖未迁移");
 
+// —— BTW：Core 托管下必须走 pi_control，而不是抛「宿主执行器缺失」 ——
+calls.length = 0;
+await agent.startBtw({ btwId: "btw-probe-1", parentTaskId: "task-1" } as never);
+ok(() => assert.equal(calls[0]?.payload.controlAction, "btw"), "BTW 走 pi_control");
+ok(() => assert.equal(calls[0]?.payload.op, "start"), "BTW 命令带 op");
+ok(() => assert.equal(calls[0]?.payload.btwId, "btw-probe-1"), "BTW 命令带 btwId");
+calls.length = 0;
+await agent.btwAbort("btw-probe-1");
+ok(() => assert.equal(calls[0]?.payload.op, "abort"), "BTW abort 同样走通道");
+
 console.log(`aux-routing: passed=${passed}`);
 await db.close();
 process.exit(0);

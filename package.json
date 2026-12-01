@@ -523,6 +523,7 @@
     "test:aux-routing": "esbuild scripts/aux-routing-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/aux-routing-test.mjs && node scripts/test-guard.mjs out/tests/aux-routing-test.mjs",
     "test:core-sql": "esbuild scripts/core-sql-probe.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/core-sql-probe.mjs && node scripts/test-guard.mjs --host-home out/tests/core-sql-probe.mjs",
     "test:workspace-mtime": "esbuild scripts/workspace-mtime-contract-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/workspace-mtime-contract-test.mjs && node scripts/test-guard.mjs out/tests/workspace-mtime-contract-test.mjs",
+    "test:btw-host": "esbuild scripts/btw-host-probe.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/btw-host-probe.mjs && node scripts/test-guard.mjs --host-home out/tests/btw-host-probe.mjs",
     "test:answer-routing-dev": "node scripts/answer-routing-dev-test.cjs",
     "test:answer-routing-versions": "esbuild scripts/answer-routing-versions-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/answer-routing-versions-test.mjs && node scripts/test-guard.mjs out/tests/answer-routing-versions-test.mjs",
     "test:answer-routing-versions-ui": "node scripts/run-tsgo-ui-test.mjs scripts/answer-routing-versions-dom-test.tsx",
