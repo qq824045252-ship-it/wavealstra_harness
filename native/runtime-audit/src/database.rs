@@ -361,7 +361,7 @@ pub struct OpenReport {
     pub deleted_files: Vec<String>,
 }
 
-/// Exclusive owner of one `app.duckdb` database and its bounded independent connections.
+/// Exclusive owner of one `app.db` SQLite database and its bounded independent connections.
 pub struct SqliteEngine {
     db_path: PathBuf,
     database_generation: String,
@@ -1055,7 +1055,7 @@ mod tests {
     #[test]
     fn initializes_full_duckdb_schema_preserves_reopen_and_rejects_corrupt_or_readonly() {
         let dir = temp_dir("init-persist");
-        let db_path = dir.join("app.duckdb");
+        let db_path = dir.join("app.db");
         let (engine, rep1) =
             SqliteEngine::open_or_initialize(&db_path, SqlitePoolConfig::default()).unwrap();
         assert!(!rep1.rebuilt);
@@ -1095,7 +1095,7 @@ mod tests {
 
         // Corrupt bytes file must fail WITHOUT auto-deleting!
         let corrupt_dir = temp_dir("corrupt");
-        let corrupt_db = corrupt_dir.join("app.duckdb");
+        let corrupt_db = corrupt_dir.join("app.db");
         fs::write(&corrupt_db, b"NOT_A_DUCKDB_FILE_CORRUPT_HEADER").unwrap();
         let corrupt_res =
             SqliteEngine::open_or_initialize(&corrupt_db, SqlitePoolConfig { allow_reset_on_mismatch: true, ..Default::default() });
@@ -1104,7 +1104,7 @@ mod tests {
 
         // Permission/readonly error must fail WITHOUT deleting!
         let ro_dir = temp_dir("readonly");
-        let ro_db = ro_dir.join("app.duckdb");
+        let ro_db = ro_dir.join("app.db");
         let (eng_ro, _) = SqliteEngine::open_or_initialize(&ro_db, SqlitePoolConfig::default()).unwrap();
         drop(eng_ro);
         let mut perms = fs::metadata(&ro_db).unwrap().permissions();
@@ -1128,7 +1128,7 @@ mod tests {
     #[test]
     fn committed_writer_rows_are_visible_to_fresh_readers() {
         let dir = temp_dir("visibility");
-        let (engine, _) = SqliteEngine::open_or_initialize(dir.join("app.duckdb"), SqlitePoolConfig::default()).unwrap();
+        let (engine, _) = SqliteEngine::open_or_initialize(dir.join("app.db"), SqlitePoolConfig::default()).unwrap();
         {
             let mut w = engine.checkout_writer(Duration::from_secs(2)).unwrap();
             let tx = w.conn_mut().transaction().unwrap();
@@ -1188,7 +1188,7 @@ mod tests {
         // "four transactions overlap" (that was the DuckDB model) but "four independent
         // connections all make progress without a global mutex deadlocking them".
         let dir = temp_dir("concurrent-conns");
-        let db_path = dir.join("app.duckdb");
+        let db_path = dir.join("app.db");
         let (engine, _) =
             SqliteEngine::open_or_initialize(&db_path, SqlitePoolConfig::default()).unwrap();
         let mut handles = Vec::new();

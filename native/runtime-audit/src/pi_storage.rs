@@ -1,6 +1,6 @@
-//! Native DuckDB persistence backend for Pi 1.5.0 `Storage` (`PI-01` .. `PI-07`, `CC-03`, `CC-08`).
+//! Native SQLite persistence backend for Pi 1.5.0 `Storage` (`PI-01` .. `PI-07`, `CC-03`, `CC-08`).
 //!
-//! All logical Pi stores live inside `app.duckdb` partitioned by `store_id`.
+//! All logical Pi stores live inside `app.db` partitioned by `store_id`.
 //! Multi-store concurrency uses `ResourceKey::PiStore(store_id)` so distinct stores
 //! commit concurrently while writes to the same store serialize and fence by
 //! `writer_epoch` + `host_generation`.
@@ -3386,7 +3386,7 @@ mod tests {
     use std::time::Duration;
 
     fn setup_db() -> Connection {
-        let conn = Connection::open_in_memory().expect("open in-memory duckdb");
+        let conn = Connection::open_in_memory().expect("open in-memory sqlite");
         conn.execute_batch(APP_SCHEMA_SQL)
             .expect("apply schema");
         conn
