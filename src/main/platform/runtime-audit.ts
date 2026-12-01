@@ -258,6 +258,19 @@ export class RuntimeAuditProtocolError extends Error {
   }
 }
 
+/**
+ * A read that Core executed and failed — a real SQL/IO error, not "no such row".
+ * Resolving these to `undefined` made every caller invent its own story ("存储不可用"),
+ * which is how a DuckDB-era `count(DISTINCT (a,b))` survived migration unseen.
+ */
+export class RuntimeAuditReadFailedError extends Error {
+  readonly code = "RUNTIME_READ_FAILED";
+  constructor(readonly requestId: string, readonly operation: string, readonly reason?: string) {
+    super(`Rust Core 执行读取失败（${operation}）${reason ? `：${reason}` : ""}`);
+    this.name = "RuntimeAuditReadFailedError";
+  }
+}
+
 /** Failed Core requests leave a line in main-YYYYMMDD.log: the UI toast alone hid every one of them. */
 function logRuntimeAuditFailure(
   operation: string,
@@ -2544,6 +2557,13 @@ export class RuntimeAuditReader implements PiStorageClient {
     if (outcome !== "completed" && outcome !== "cancelled") {
       logRuntimeAuditFailure(entry.operation, entry.lane, outcome, errorCode, failureReason);
     }
+    // A read Core actually executed and failed. Resolving it to `undefined` made callers
+    // invent their own story ("存储不可用"), which is how a DuckDB-era
+    // `count(DISTINCT (a,b))` stayed invisible through the whole migration.
+    if (!entry.mutation && !entry.capability && outcome === "failed") {
+      entry.reject(new RuntimeAuditReadFailedError(entry.id, entry.operation, failureReason));
+      return;
+    }
     if (uncertain && entry.mutation) {
       this.unconfirmed.set(entry.id, { operation: entry.operation, lane: entry.lane });
       // Receipts remain queryable in Core; the UI diagnostic cache itself is bounded.
@@ -2906,6 +2926,7 @@ export class RuntimeAuditReader implements PiStorageClient {
       parallelReads?: number; parallelWorkspaceIo?: number;
       status?: string; data?: unknown; inference?: boolean; scan?: boolean; maintenance?: boolean; replyId?: unknown;
       neverStarted?: boolean; errorCode?: string; confirmedNoEffect?: boolean; error?: string;
+      message?: string;
       dotsFileWatches?: Array<{ id: string; lost: boolean }>;
     };
     try { reply = JSON.parse(line); } catch { this.stop(session, "protocol"); return; }
@@ -2970,8 +2991,14 @@ export class RuntimeAuditReader implements PiStorageClient {
       if (entry.lane === "database") this.unavailable();
       if (entry.lane === "inference") this.recordInferenceFailure();
       const errorCode = typeof reply.errorCode === "string" ? reply.errorCode : undefined;
+      // Core now sends the real SQL/IO message with the frame ("row value misused", …).
+      // Reading failures are deterministic: reject them instead of resolving undefined, which
+      // used to surface as "存储不可用" while the actual database error was thrown away.
+      const reason = typeof reply.error === "string" && reply.error
+        ? reply.error
+        : typeof reply.message === "string" && reply.message ? reply.message : undefined;
       const knownFailure = (reply.confirmedNoEffect === true || errorCode === "FAILED") && reply.neverStarted !== true;
-      this.settle(entry, "failed", undefined, reply.neverStarted !== true && !knownFailure, knownFailure, reply.error, errorCode);
+      this.settle(entry, "failed", undefined, reply.neverStarted !== true && !knownFailure, knownFailure, reason, errorCode);
     }
     this.releaseExecution(entry);
   }

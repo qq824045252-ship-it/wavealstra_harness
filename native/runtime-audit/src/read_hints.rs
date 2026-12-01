@@ -104,7 +104,10 @@ pub fn read(db: &Connection, query: Query) -> crate::Result<Value> {
                 "SELECT p.key,p.task,p.cwd,p.missing,p.found,p.enabled,p.week,
                         coalesce(u.triggers,0),coalesce(u.repaired,0)
                  FROM path_hints p LEFT JOIN (
-                   SELECT key,count(*) triggers,count(DISTINCT (conversation,run)) FILTER (WHERE repaired=1) repaired
+                   -- DuckDB 的 count(DISTINCT (a,b)) 是行值去重，SQLite 不支持（row value misused）。
+                   -- json_array 无分隔符冲突，且能把 NULL 一并纳入去重。
+                   SELECT key,count(*) triggers,
+                          count(DISTINCT json_array(conversation,run)) FILTER (WHERE repaired=1) repaired
                    FROM path_hint_uses GROUP BY key
                  ) u ON p.key=u.key ORDER BY p.key",
             )?;
@@ -217,4 +220,48 @@ pub fn write(db: &mut Connection, mutation: Mutation) -> crate::Result<Value> {
     };
     crate::request_control::commit(tx)?;
     Ok(json!({ "status": "ok", "data": data }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::database::APP_SCHEMA_SQL;
+
+    /// DuckDB 的行值去重 `count(DISTINCT (a,b))` 在 SQLite 是语法错误
+    /// （"row value misused"）。这条用例直接执行真实 SQL，迁移残留会立刻红。
+    #[test]
+    fn list_query_runs_on_sqlite() -> crate::Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(APP_SCHEMA_SQL)?;
+        crate::database::register_sql_functions(&db)?;
+        db.execute_batch(
+            "INSERT INTO path_hints(key,task,cwd,missing,found,enabled,week)
+                VALUES('k','task','/w','a.ts','src/a.ts',1,'2026-W49');
+             INSERT INTO path_hint_uses(key,conversation,run,call,repaired)
+                VALUES('k','c','r','1',0),('k','c','r','2',0),('k','c','r2','1',1);",
+        )?;
+        let reply = read(&db, Query::List)?;
+        let rows = reply["data"].as_array().ok_or("missing data")?;
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row["hint"]["key"], "k");
+        assert_eq!(row["triggers"], 3, "三次触发都计入");
+        assert_eq!(row["repaired"], 1, "只有 repaired=1 的 (conversation,run) 去重后被计数");
+        Ok(())
+    }
+
+    /// 空表也要能跑：LEFT JOIN 的 coalesce 分支同样走同一段 SQL。
+    #[test]
+    fn list_query_handles_empty_uses() -> crate::Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(APP_SCHEMA_SQL)?;
+        crate::database::register_sql_functions(&db)?;
+        db.execute("INSERT INTO path_hints(key,task,cwd,missing,found,enabled,week)
+            VALUES('k','task','/w','a.ts','src/a.ts',1,'2026-W49')", [])?;
+        let reply = read(&db, Query::List)?;
+        let row = &reply["data"].as_array().ok_or("missing data")?[0];
+        assert_eq!(row["triggers"], 0);
+        assert_eq!(row["repaired"], 0);
+        Ok(())
+    }
 }

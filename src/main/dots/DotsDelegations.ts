@@ -777,6 +777,24 @@ export class DotsDelegations {
     if (changed) { this.notify(); this.refresh(taskId); this.refreshDependentTasks(operationId); }
   }
 
+  /**
+   * 生产读取入口：Core 模式下走 `dots_delegation_data` 的 list 查询。
+   * 同步的 `list()` 只为 SQLite 夹具保留——业务层直接调它会在 Core 模式抛错。
+   */
+  async listAsync(sourceIds?: string[]): Promise<DotsDelegation[]> {
+    const core = this.core;
+    if (!core) return this.list(sourceIds);
+    const rows = await core.readDotsDelegations(sourceIds);
+    if (!this.pendingDelegations.size) return rows;
+    const byOp = new Map<string, DotsDelegation>(rows.map(row => [row.id, row]));
+    for (const [, pending] of this.pendingDelegations) {
+      if (sourceIds && !sourceIds.includes(String(pending.source_message_id))) continue;
+      // 尚未落库的委派以内存行为准；已有行则保留其排序位置。
+      byOp.set(String(pending.operation_id), toDelegation(pending));
+    }
+    return [...byOp.values()];
+  }
+
   list(sourceIds?: string[]): DotsDelegation[] {
     if (sourceIds && !sourceIds.length) return [];
     const select = `SELECT d.*, EXISTS(SELECT 1 FROM dots_reply_events e WHERE e.operation_id=d.operation_id) AS proactive_reply

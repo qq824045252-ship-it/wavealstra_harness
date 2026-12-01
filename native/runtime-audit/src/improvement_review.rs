@@ -197,7 +197,8 @@ fn groups(db: &Connection) -> Result<Vec<Value>> {
     records(db,
         "SELECT key,kind,scope,count(*) total,max(CAST(json_extract(replay,'$.repairMs') AS DOUBLE)) cost
          FROM improvement_observations GROUP BY key,kind,scope
-         HAVING kind<>'sequence' OR count(DISTINCT (task,conversation,json_extract(source,'$.input')))>=2",
+         -- DuckDB 行值去重在 SQLite 会报 row value misused；json_array 是等价的 SQLite 写法。
+         HAVING kind<>'sequence' OR count(DISTINCT json_array(task,conversation,json_extract(source,'$.input')))>=2",
         [],
     )
 }
@@ -313,7 +314,8 @@ fn read_inner(db: &Connection, query: Query) -> Result<Value> {
                 WHERE kind IN ('correction','handoff','redundant','recovery','childDelivery','childSteer','deliveryContract','oscillation','sequence','progress')
                 AND (kind<>'sequence' OR key IN (
                     SELECT key FROM improvement_observations WHERE kind='sequence' GROUP BY key
-                    HAVING count(DISTINCT (task,conversation,json_extract(source,'$.input')))>=2
+                    -- 同上：DuckDB 行值 distinct → SQLite json_array distinct。
+                    HAVING count(DISTINCT json_array(task,conversation,json_extract(source,'$.input')))>=2
                 ))
             )
             SELECT r.key,r.source FROM ranked r WHERE r.position=1 AND NOT EXISTS (
@@ -785,4 +787,56 @@ fn apply(db: &Connection, change: Change) -> Result<Value> {
         }
     }
     Ok(Value::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::database::APP_SCHEMA_SQL;
+
+    fn seeded() -> Result<Connection> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(APP_SCHEMA_SQL)?;
+        crate::database::register_sql_functions(&db)?;
+        Ok(db)
+    }
+
+    /// `groups()` 里的 HAVING 曾写 DuckDB 的行值去重 `count(DISTINCT (task,conversation,…))`，
+    /// SQLite 直接报 "row value misused"。这里执行真实 SQL，残留语法会让用例立刻红。
+    #[test]
+    fn groups_query_runs_on_sqlite_and_dedupes_sequences() -> Result<()> {
+        let db = seeded()?;
+        let insert = "INSERT INTO improvement_observations(key,kind,scope,task,conversation,entry,source,seq_ord)
+            VALUES(?,?,?,?,?,?,?,?)";
+        // 同一个 (task,conversation,input) 两条 sequence → 不满足 >=2 去重，不应成组。
+        db.execute(insert, params!["k1", "sequence", "scope", "t1", "c1", 1, r#"{"input":"same"}"#, 1])?;
+        db.execute(insert, params!["k1", "sequence", "scope", "t1", "c1", 2, r#"{"input":"same"}"#, 2])?;
+        // 不同 input 的两条 sequence → 去重后 2，应当成组。
+        db.execute(insert, params!["k2", "sequence", "scope", "t2", "c2", 1, r#"{"input":"a"}"#, 3])?;
+        db.execute(insert, params!["k2", "sequence", "scope", "t2", "c2", 2, r#"{"input":"b"}"#, 4])?;
+        // 非 sequence 的组无条件保留。
+        db.execute(insert, params!["k3", "correction", "scope", "t3", "c3", 1, r#"{"input":"x"}"#, 5])?;
+        let rows = groups(&db)?;
+        let keys: Vec<&str> = rows.iter().filter_map(|row| row["key"].as_str()).collect();
+        assert!(!keys.contains(&"k1"), "同一 input 的重复 sequence 不得成组");
+        assert!(keys.contains(&"k2"), "不同 input 的 sequence 去重后 ≥2，应成组");
+        assert!(keys.contains(&"k3"), "非 sequence 的观察无条件成组");
+        Ok(())
+    }
+
+    /// 点「立即复盘」走的是 AssessmentCandidates 的 CTE，同一段 HAVING 写了两遍。
+    #[test]
+    fn assessment_candidates_query_runs_on_sqlite() -> Result<()> {
+        let mut db = seeded()?;
+        let insert = "INSERT INTO improvement_observations(key,kind,scope,task,conversation,entry,source,seq_ord)
+            VALUES(?,?,?,?,?,?,?,?)";
+        db.execute(insert, params!["k2", "sequence", "scope", "t2", "c2", 1, r#"{"input":"a"}"#, 1])?;
+        db.execute(insert, params!["k2", "sequence", "scope", "t2", "c2", 2, r#"{"input":"b"}"#, 2])?;
+        let value = read(&mut db, Query::AssessmentCandidates { week: "2026-W49".into() })?;
+        // read() 统一包成 {"status":"ok","data":…}，候选列表在 data 里。
+        let rows = value["data"].as_array().ok_or("expected rows")?;
+        assert_eq!(rows.len(), 1, "只有去重后 ≥2 的 sequence 组进入候选");
+        assert_eq!(rows[0]["key"], "k2");
+        Ok(())
+    }
 }

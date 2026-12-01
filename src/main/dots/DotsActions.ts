@@ -46,7 +46,8 @@ export interface DotsActionHooks {
   rememberOrigin?(sourceId:string, origin:DotsReplyOrigin):void | Promise<void>;
   link(targetTaskId: string, operationId: string, sourceMessageId: string, supersedes: boolean, request: AgentPromptRequest,
     deferred?: DeferredReservation): void | Promise<void>;
-  list?(): DotsDelegation[];
+  /** Reads are async in Core mode: the sync form only exists to serve SQLite fixtures. */
+  list?(): DotsDelegation[] | Promise<DotsDelegation[]>;
   changed?(): void;
   failed?(targetTaskId: string, operationId: string, reason: string): void;
 }
@@ -1255,8 +1256,16 @@ export class DotsActions {
     return { status: "awaiting_outcome" as const, text: "交付尚未确认。" };
   }
 
-  private deliveries(task: TaskDto) {
-    return (this.hooks.list?.() ?? []).filter(item => item.taskId === task.id).sort((a,b) => b.updatedAt - a.updatedAt).slice(0, 5)
+  /**
+   * 委派列表在 Core 模式下是异步读（`DotsDelegations.listAsync` 走 Core）。
+   * 同步的 `list()` 只在 SQLite 夹具下成立，直接调到会抛「仅用于夹具」。
+   */
+  private async listRows(): Promise<DotsDelegation[]> {
+    return (await this.hooks.list?.()) ?? [];
+  }
+
+  private async deliveries(task: TaskDto) {
+    return (await this.listRows()).filter(item => item.taskId === task.id).sort((a,b) => b.updatedAt - a.updatedAt).slice(0, 5)
       .map(item => {
         const result = this.delegationResult(item);
         return { operationId: item.id, goalId: item.goalId, status: result.status, interactionId: item.interactionId,
@@ -1266,8 +1275,8 @@ export class DotsActions {
   }
 
   private async deliveriesAsync(task: TaskDto) {
-    if (!this.coreReader) return this.deliveries(task);
-    const items = (this.hooks.list?.() ?? []).filter(item => item.taskId === task.id).sort((a,b) => b.updatedAt - a.updatedAt).slice(0, 5);
+    if (!this.coreReader) return await this.deliveries(task);
+    const items = (await this.listRows()).filter(item => item.taskId === task.id).sort((a,b) => b.updatedAt - a.updatedAt).slice(0, 5);
     return Promise.all(items.map(async item => {
       const result = await this.delegationResultAsync(item);
       return { operationId: item.id, goalId: item.goalId, status: result.status, interactionId: item.interactionId,
@@ -1425,7 +1434,7 @@ export class DotsActions {
       if (matches.length === 1) return matches[0];
       return;
     }
-    const items = (this.hooks.list?.() ?? []).filter(row => row.status === "blocked" && !row.interactionId && row.text.includes(path));
+    const items = (await this.listRows()).filter(row => row.status === "blocked" && !row.interactionId && row.text.includes(path));
     const candidates: { taskId: string; operationId: string }[] = [];
     for (const row of items) {
       const [task, latestOp, ctrl] = await Promise.all([
@@ -1629,7 +1638,7 @@ ${input.text}`),
       if (!textRef || (offset ?? 0) > 0 && !textVersion) throw new Error("请使用上次返回的 readTextCall 读取正文。");
       let text: string | undefined;
       if ("operationId" in textRef) {
-        const item = (this.hooks.list?.() ?? []).find(row => row.id === textRef.operationId && row.taskId === task.id);
+    const item = (await this.listRows()).find(row => row.id === textRef.operationId && row.taskId === task.id);
         if (item) text = (await this.delegationResultAsync(item)).text;
       } else if ("answerEntryId" in textRef) {
         const binding = core
@@ -1800,7 +1809,7 @@ ${input.text}`),
       }
       case "deliveries": {
         const query = input.query?.trim().toLowerCase() ?? "";
-        const links = this.hooks.list?.() ?? [];
+    const links = await this.listRows();
         const candidates = (input.cursor ? [] : links).filter(item => !input.targetTaskId || item.taskId === input.targetTaskId);
         const hits: Array<NativeResultHit | Pick<DotsDelegation, "title" | "text" | "artifacts" | "taskId" | "goalId"> & {
           status: ReturnType<DotsActions["delegationResult"]>["status"]; textTruncated?: true; readTextCall?: ReturnType<typeof dotsTextCall>;
@@ -2244,7 +2253,7 @@ ${input.text}`),
       let prior: Array<{operation_id: string; assignment?: string; quote?: string}>;
       if (core) {
         const linkedRows = await this.readActionData<Array<{ task_id: string }>>({ kind: "sourceLinks", sourceMessageId: sourceId }, "delegatePriorLinks");
-        const list = (this.hooks.list?.() ?? []).filter(r => r.sourceMessageId === sourceId && r.taskId === "dots-job-" + r.id.slice("dots-input-".length));
+    const list = (await this.listRows()).filter(r => r.sourceMessageId === sourceId && r.taskId === "dots-job-" + r.id.slice("dots-input-".length));
         const seenOps = new Set<string>();
         prior = [];
         const addPriorOp = async (taskId: string, opId?: string) => {
@@ -2438,7 +2447,7 @@ ${input.text}`),
       let committedLink: Promise<void> | void | undefined;
       if (core) {
         if (foreground?.priorOperationId) {
-          const latestOperation = this.hooks.list?.().filter(r => r.taskId === task.id).at(-1)?.id
+          const latestOperation = (await this.listRows()).filter(r => r.taskId === task.id).at(-1)?.id
             ?? await this.latestOperationAsync(task.id);
           if (latestOperation !== foreground.priorOperationId && latestOperation !== operationId)
             throw new DotsForegroundUnavailable("原任务的交办已变化，未续办旧事项。");
@@ -2446,7 +2455,7 @@ ${input.text}`),
         if (foreground?.validateEvidenceAsync) await foreground.validateEvidenceAsync();
         else foreground?.validateEvidence?.();
         const opExists = (creating || foreground?.revisions || continuationIdentity) && (
-          this.hooks.list?.().some(r => r.id === operationId)
+          (await this.listRows()).some(r => r.id === operationId)
           || Boolean((await this.readActionData<{ status: string | null } | null>({ kind: "delegationStatus", operationId }, "linkCheck"))?.status)
         );
         if (opExists) {
@@ -2493,16 +2502,19 @@ ${input.text}`),
           await link();
         }
       } else {
+        // 列表在 Core 模式下是异步读；先取一次快照，linkPhase 内部保持同步，
+        // 这样夹具分支仍能整体跑在一个 SQLite 事务里。
+        const linkRows = await this.listRows();
         const linkPhase = () => {
           if (foreground?.priorOperationId) {
-            const latestOperation = this.hooks.list?.().filter(r => r.taskId === task.id).at(-1)?.id
+            const latestOperation = linkRows.filter(r => r.taskId === task.id).at(-1)?.id
               ?? (this.db.connection.prepare("SELECT operation_id FROM dots_delegations WHERE task_id=? ORDER BY seq DESC LIMIT 1")
                 .pluck().get(task.id) as string | undefined);
             if (latestOperation !== foreground.priorOperationId && latestOperation !== operationId)
               throw new DotsForegroundUnavailable("原任务的交办已变化，未续办旧事项。");
           }
           foreground?.validateEvidence?.();
-          if ((creating || foreground?.revisions || continuationIdentity) && (this.hooks.list?.().some(r => r.id === operationId)
+          if ((creating || foreground?.revisions || continuationIdentity) && (linkRows.some(r => r.id === operationId)
             || this.db.connection.prepare("SELECT 1 FROM dots_delegations WHERE operation_id=?").get(operationId))) {
             if (foreground?.revisions && this.db.fixtureConnection) this.foreground.linked(sourceId);
             return { alreadyLinked: true, committedLink: undefined };
@@ -2696,7 +2708,7 @@ ${input.text}`),
         : (this.db.connection.prepare("SELECT outcome FROM dots_control_receipts WHERE operation_id=?").get(identity) as { outcome: string } | undefined));
       if (existing) return outcome(existing.outcome);
       if (!allowed && expected === undefined) {
-        const last = (this.hooks.list?.() ?? []).filter(row => row.taskId === task.id).at(-1);
+        const last = (await this.listRows()).filter(row => row.taskId === task.id).at(-1);
         const watches = core ? await this.watches.readList(task.id) : this.watches.list(task.id);
         const schedules = core ? await this.agent.dotsScheduleIdsAsync(false, { taskId: task.id }) : this.agent.dotsScheduleIds(false, { taskId: task.id });
         const hasFollowups = watches.length || schedules.length;
@@ -2769,7 +2781,7 @@ ${input.text}`),
         ? (await this.readActionData<Array<{ operation_id: string }>>({ kind: "unsettledReplyOps" }, "controlBatchUnsettled")).map(r => r.operation_id)
         : (this.db.connection.prepare("SELECT DISTINCT operation_id FROM dots_reply_events WHERE settled=0")
             .pluck().all() as string[]));
-      const linked = new Map((this.hooks.list?.() ?? []).filter(row =>
+      const linked = new Map((await this.listRows()).filter(row =>
         ["pending","running","blocked"].includes(row.status) || unsettled.has(row.id)).map(row => [row.taskId,row.id]));
       const subscriptions = (core ? await this.watches.readList() : this.watches.list()).filter(row => ["watching","sending","paused"].includes(row.state));
       const dbPaused = core

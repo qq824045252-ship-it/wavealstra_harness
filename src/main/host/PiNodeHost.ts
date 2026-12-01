@@ -339,7 +339,7 @@ export class PiNodeHost {
       agent,
       {
         link: (...args) => dotsDelegations.link(...args),
-        list: () => dotsDelegations.list(),
+        list: () => dotsDelegations.listAsync(),
         observeTool: event => dotsDelegations.observeTool(event),
         observeProgress: (...args) => dotsDelegations.observeProgress(...args),
         rememberOrigin: (source, origin) => dotsDelegations.rememberOrigin(source, origin),

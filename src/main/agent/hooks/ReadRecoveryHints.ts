@@ -49,7 +49,9 @@ export class ReadRecoveryHints {
   constructor(private readonly core: Pick<RuntimeAuditReader, "readPathHints" | "writePathHints"> | undefined) {}
 
   private data<T>(reply: NativePersistenceReply<T> | undefined): T {
-    if (!reply) throw new Error("Core 路径经验存储不可用");
+    // Core 的读失败现在会 reject 并带真实 SQL/IO 错误（RuntimeAuditReadFailedError）；
+    // 走到这里只剩「没有接入 Core」一种情况，别再拿它冒充存储故障。
+    if (!reply) throw new Error("路径经验存储需要 Rust Core（当前未接入）");
     if (reply.status === "rejected") throw new Error(reply.message);
     return reply.data;
   }

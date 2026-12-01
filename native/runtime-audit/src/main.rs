@@ -1099,7 +1099,12 @@ enum Data {
 #[serde(tag = "status", rename_all = "camelCase")]
 enum Reply {
     Ok { data: Data },
-    Error,
+    /// The real database/IO error travels with the frame. Dropping it left the desktop with a
+    /// bare `status: "error"` and no way to tell a DuckDB-era SQL leftover from a dead Core.
+    Error {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
 }
 
 /// The id a request was dispatched with. Absent when the caller sent none; such a
@@ -1144,7 +1149,7 @@ fn write_reply(id: &RequestId, result: Result<Data>, inference: bool) -> Result<
         Ok(data) => Reply::Ok { data },
         Err(error) => {
             eprintln!("Runtime audit request failed: {error}");
-            Reply::Error
+            Reply::Error { error: Some(error.to_string()) }
         }
     };
     let wire = |reply| WireReply {
@@ -1160,7 +1165,9 @@ fn write_reply(id: &RequestId, result: Result<Data>, inference: bool) -> Result<
         // A reply larger than the supervisor's frame limit used to be written anyway, which made
         // the relay drop the whole session and take the Core down with it. Answer with an error
         // frame instead so one request fails and the runtime keeps serving everything else.
-        line = serde_json::to_vec(&wire(Reply::Error))?;
+        line = serde_json::to_vec(&wire(Reply::Error {
+            error: Some(format!("reply exceeds {MAX_REPLY_BYTES} bytes")),
+        }))?;
     }
     let mut output = BufWriter::new(io::stdout().lock());
     output.write_all(&line)?;
@@ -1220,7 +1227,7 @@ fn write_maintenance_reply(id: &RequestId, result: Result<Data>) -> Result<()> {
         Ok(data) => Reply::Ok { data },
         Err(error) => {
             eprintln!("Runtime audit maintenance failed: {error}");
-            Reply::Error
+            Reply::Error { error: Some(error.to_string()) }
         }
     };
     let mut output = BufWriter::new(io::stdout().lock());

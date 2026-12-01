@@ -20,6 +20,38 @@ const UPDATE = process.argv.includes("--update");
 
 const USAGE = /\bdb\.connection\b/;
 
+/**
+ * 同步夹具访问器：这些方法只能读本地 SQLite 夹具，Core 模式下必抛
+ * 「仅用于夹具」。业务层调到它们，就等于把「读不到」伪装成「没有数据」——
+ * `DotsDelegations.list()` 就是这么让 deliveries / 任务详情在 Core 模式下崩的。
+ * 每条都必须有异步替代（`listAsync` 等），并且只允许在自己的实现文件里出现。
+ */
+const SYNC_FIXTURE_ACCESSORS: Array<{ pattern: RegExp; allow: RegExp; hint: string }> = [
+  {
+    pattern: /\bdotsDelegations\.list\(/,
+    allow: /src\/main\/dots\//,
+    hint: "改用 dotsDelegations.listAsync()（走 Core dots_delegation_data 的 list 查询）",
+  },
+];
+
+/** 只在 main 里扫；`allow` 之外的任何调用都算新增的同步夹具依赖。 */
+function findSyncFixtureCalls(): string[] {
+  const hits: string[] = [];
+  for (const file of walk(SOURCE_ROOT)) {
+    const rel = relative(ROOT, file).replaceAll("\\", "/");
+    if (SYNC_FIXTURE_ACCESSORS.some(rule => rule.allow.test(rel))) continue;
+    const text = readFileSync(file, "utf8");
+    text.split("\n").forEach((line, index) => {
+      const trimmed = line.trim();
+      if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) return;
+      for (const rule of SYNC_FIXTURE_ACCESSORS) {
+        if (rule.pattern.test(line)) hits.push(`${rel}:${index + 1} → ${rule.hint}`);
+      }
+    });
+  }
+  return hits;
+}
+
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
     const path = join(dir, name);
@@ -54,6 +86,7 @@ function readBaseline(): Record<string, number> {
 
 const current = countDirectConnections();
 const baseline = readBaseline();
+const syncFixtureCalls = findSyncFixtureCalls();
 
 if (UPDATE) {
   const next: Record<string, number> = {};
@@ -75,6 +108,13 @@ if (added.length) {
   console.error("[core-sqlite-guard] 新增了本地 SQLite 直连（Core 模式下会抛守卫错误）：");
   for (const entry of added) console.error(`  - ${entry}`);
   console.error("请改用领域 IPC / RuntimeAuditReader；确属既有基线调整才可运行 --update。");
+  process.exit(1);
+}
+
+// 同步夹具访问器没有基线：只要出现就失败（有异步替代，迁移成本为一条 await）。
+if (syncFixtureCalls.length) {
+  console.error("[core-sqlite-guard] 业务层调用了同步夹具访问器（Core 模式下必抛「仅用于夹具」）：");
+  for (const entry of syncFixtureCalls) console.error(`  - ${entry}`);
   process.exit(1);
 }
 

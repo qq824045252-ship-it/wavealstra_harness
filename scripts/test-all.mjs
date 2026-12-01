@@ -235,6 +235,9 @@ const NETWORK_TESTS = new Set([
   // 需要真实的 app + Rust Core + Pi Node Host 在跑，还要请求真实模型：
   // 验证 Core 托管的 Main 经 pi_control 走宿主模型运行时（增强 / 选区改写）。
   "test:aux-host",
+  // 需要真实的 app + Rust Core 在跑：用真实二进制执行三条曾被 DuckDB 语法污染的
+  // SQL（path hints / improvement 复盘），验证迁移残留不会再次逃到界面。
+  "test:core-sql",
 ]);
 
 const DATASET_TESTS = new Set([
