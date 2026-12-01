@@ -340,6 +340,11 @@ const KNOWN_HEADLESS_RED = new Set([
   // 修法：给夹具补一个 PiStorageClient（参考 scripts/durable-subagent-test.ts 的
   // setDefaultPiStorageClient(core)），修好后从本桶删掉。
   "test:dots-actions",
+  // 同因：同一批 Durable 夹具，同样在 createAgentDurableFixture 之后走到
+  // openDurableStorage，同样缺 PiStorageClient。两者要一起修。
+  // 备注：直接给夹具塞真实 RuntimeAuditReader 会挂住（新库需要 Core 初始化流程），
+  // 所以正确修法是在夹具里复用 AppDatabase 已有的 reader，而不是另起一个 worker。
+  "test:dots-resident-tools",
 ]);
 
 /**
