@@ -242,7 +242,8 @@ const NETWORK_TESTS = new Set([
   // 加 MYBUDDY_BTW_PROMPT=1 会真的请求一次模型（默认只验证生命周期命令）。
   "test:btw-host",
   // 需要真实的 app + Core 在跑：上下文用量的落库读写往返（写入后会还原）。
-  "test:context-usage",
+  // 注意别和既有的 test:context-usage（分类占比用例）撞名——撞了会静默覆盖它。
+  "test:context-usage-persist",
 ]);
 
 const DATASET_TESTS = new Set([
