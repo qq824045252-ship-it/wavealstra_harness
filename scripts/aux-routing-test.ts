@@ -1,0 +1,86 @@
+/**
+ * aux-routing-test —— 受 Core 托管时，辅助生成必须转发给宿主，而不是就地抛错。
+ *
+ * 这条断言盯的是一个真实事故：`isolated-client`（Core 托管的 Main）下
+ * `durableModels` / `modelRuntime` 必为 undefined，增强、专家草稿、Dots 播报、
+ * 选区改写全都在主进程直接抛「模型运行时尚未初始化」或「所选模型不在可用范围」，
+ * 渲染层只显示一句「增强失败，请重试」。类型层看不出来（同一个类两用），
+ * 实机也不容易复现，所以用假 Core 客户端把「是否转发」钉成行为断言。
+ *
+ * 不建真实 Core、不发模型请求：只验证主进程的转发决策与请求形状。
+ */
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+
+const root = mkdtempSync(join(tmpdir(), "aux-routing-"));
+process.env.USERPROFILE = root;
+process.env.HOME = root;
+
+const { AppDatabase } = await import("../src/main/db/AppDatabase");
+const { AgentService } = await import("../src/main/agent/AgentService");
+
+interface Submitted {
+  executionId: string;
+  kind: string;
+  taskId: string;
+  payload: Record<string, unknown>;
+}
+
+/** 只实现 AgentService 用到的那一小块：submitExecution 立即回执 completed。 */
+function fakeCore(calls: Submitted[], result: string) {
+  return {
+    isClosed: false,
+    onCoreEvent: () => () => {},
+    submitExecution: async (input: Submitted) => {
+      calls.push(input);
+      return { status: "ok", execution: { status: "completed", result } };
+    },
+  } as never;
+}
+
+const db = new AppDatabase(join(root, "app.db"));
+const calls: Submitted[] = [];
+const agent = await AgentService.open(db, undefined, {
+  executionMode: "isolated-client",
+  coreClient: () => fakeCore(calls, "OK"),
+});
+
+let passed = 0;
+const ok = (check: () => void, label: string): void => {
+  try { check(); } catch (error) { throw new Error(`断言失败：${label}`, { cause: error }); }
+  passed += 1;
+  console.log(`  ✓ ${label}`);
+};
+
+// —— 一次性文本生成（提示词增强 / 专家草稿 / Dots 播报共用） ——
+const text = await (agent as unknown as {
+  runAuxiliaryText: (input: Record<string, unknown>) => Promise<string>;
+}).runAuxiliaryText({
+  id: `enhance:${randomUUID()}`, kind: "prompt-enhance", cwd: root,
+  instructions: "只输出 OK", prompt: "## 用户原始输入\n你好", thinking: "off",
+});
+ok(() => assert.equal(text, "OK"), "受 Core 托管时辅助生成返回宿主结果，而不是抛「尚未初始化」");
+ok(() => assert.equal(calls.length, 1), "辅助生成只提交一次 pi_control");
+ok(() => assert.equal(calls[0].kind, "pi_control"), "走 pi_control 通道（Rust 侧无需新 kind）");
+ok(() => assert.equal(calls[0].payload.controlAction, "auxiliaryText"), "controlAction=auxiliaryText");
+const request = calls[0].payload.request as Record<string, unknown>;
+ok(() => assert.equal(request.kind, "prompt-enhance"), "kind 原样下发，宿主据此区分 authoring / dots-report");
+ok(() => assert.equal(request.prompt, "## 用户原始输入\n你好"), "prompt 原样下发");
+ok(() => assert.equal(request.instructions, "只输出 OK"), "instructions 原样下发");
+ok(() => assert.equal(calls[0].taskId, "__auxiliary__"), "无父任务时用占位 taskId（Core 只要求非空）");
+
+// —— 选区改写（HTML / Office AI 编辑） ——
+calls.length = 0;
+const edited = await agent.proposeHtmlEdit("magpie/opencode-go/deepseek-v4-flash", "<b>x</b>", "加粗", new AbortController().signal);
+ok(() => assert.equal(edited, "OK"), "选区改写同样走宿主通道");
+ok(() => assert.equal(calls[0].payload.controlAction, "proposeSelectedEdit"), "controlAction=proposeSelectedEdit");
+const edit = calls[0].payload.request as Record<string, unknown>;
+ok(() => assert.equal(edit.html, "<b>x</b>"), "html 原样下发");
+ok(() => assert.equal(edit.officeSelection, undefined), "HTML 场景不带 officeSelection");
+
+console.log(`aux-routing: passed=${passed}`);
+await db.close();
+process.exit(0);
