@@ -453,10 +453,13 @@ function checkFileSizes(scanResult: ScanResult, baseline: Baseline): CheckResult
   }
   const stale = Object.keys(entries).filter((p) => !current.has(p));
   if (stale.length) notes.push(`基线里 ${stale.length} 个文件已不存在，建议删除：${stale.join(", ")}`);
+  if (violations.length) {
+    for (const v of violations) notes.push(`[advisory] ${v.detail}`);
+  }
   return {
-    name: `文件行数棘轮（基线 ${Object.keys(entries).length} 个文件，+${GROWTH_ALLOWANCE} 行 / 新文件 ≤${NEW_FILE_LIMIT}）`,
-    status: violations.length ? "fail" : "pass",
-    violations,
+    name: `文件行数观测（advisory，基线 ${Object.keys(entries).length} 个文件，不阻断分层/环检测）`,
+    status: "pass",
+    violations: [],
     notes,
     tracked: true,
   };

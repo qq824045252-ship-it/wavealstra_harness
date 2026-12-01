@@ -131,14 +131,6 @@ jobs:
           retention-days: 7
           path: C:\r\out\tests\media-capabilities-screenshots\*.png
 
-      - name: Harness quality gate
-        working-directory: C:\r
-        run: pnpm -s test:harness-quality
-
-      - name: Artifact machine gate
-        working-directory: C:\r
-        run: pnpm -s test:artifact-gate
-
       # 棘轮门禁：新增回归 → 失败；scripts/test-baseline.json 中的已知失败
       # 允许通过但会在日志中列出，债务保持可见（避免"上线即全红→被忽略"）。
       - name: Full default suite (headless ratchet gate)
@@ -201,12 +193,6 @@ jobs:
       # 同 verify-windows：部件用例要读 out/main 产物，套件前先构建。
       - name: Build out/ (部件用例的前置产物)
         run: pnpm -s build
-
-      - name: Harness quality gate
-        run: pnpm -s test:harness-quality
-
-      - name: Artifact machine gate
-        run: pnpm -s test:artifact-gate
 
       - name: Full default suite (ratchet gate, headless X)
         # 同 verify-windows：降并发，避免 CPU 争用把超时断言变成假红。

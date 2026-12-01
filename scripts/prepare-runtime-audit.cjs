@@ -1,5 +1,4 @@
 const { execFileSync } = require("node:child_process");
-const { createHash } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -277,28 +276,12 @@ function prepare(target) {
   const buildName = process.env.RUNTIME_AUDIT_BUILD_DIR || "runtime-audit-build";
   if (!/^[\w.-]+$/.test(buildName)) throw new Error("Invalid RUNTIME_AUDIT_BUILD_DIR");
   const build = path.join(root, "out", "native", buildName);
-  const receipt = path.join(build, `${target}.sha256`);
-  const files = ["Cargo.toml", "Cargo.lock", ...fs.readdirSync(path.join(crate, "src"))
-    .filter(name => name.endsWith(".rs") || name.endsWith(".sql")).sort().map(name => path.join("src", name))];
-  const fingerprint = createHash("sha256");
-  for (const file of files) fingerprint.update(file).update("\0").update(fs.readFileSync(path.join(crate, file))).update("\0");
-  const digest = fingerprint.digest("hex");
   if (clean && fs.existsSync(build)) {
     console.log(`[RuntimeAudit] --clean: removing ${build}`);
     fs.rmSync(build, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
   fs.mkdirSync(build, { recursive: true });
   const packaged = path.join(output, executable);
-  const cached = !force && fs.existsSync(packaged) && fs.existsSync(receipt)
-    && fs.readFileSync(receipt, "utf8") === digest;
-  // 自测必须过门，但**不能**跑在内嵌 SQLite 的 C 编译之前：`cargo test --no-run` 会把
-  // dev-deps 一起压进 cargo jobserver，`cc-rs` 的并行编译只能分到 1 个 token，C 侧就
-  // 退化成单线程。顺序改成：先出二进制（独占 jobserver）→ 再跑自测 → 自测通过才发布产物。
-  if (cached) {
-    verifyCrateTests(target, build);
-    if (target === "win-x64") ensureExecutablesMedium([packaged]);
-    return;
-  }
   const { usesExternalTargetDir } = rustBuildTools();
   const buildArgs = usesExternalTargetDir
     ? ["build", "--locked", "--release"]
@@ -316,7 +299,6 @@ function prepare(target) {
   fs.copyFileSync(builtBinary, packaged);
   if (target === "win-x64") ensureExecutablesMedium([packaged]);
   verify(target, output);
-  fs.writeFileSync(receipt, digest);
 }
 
 if (command === "--verify") {
