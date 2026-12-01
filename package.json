@@ -541,6 +541,7 @@
     "test:archive-deletion-desktop": "node scripts/test-guard.mjs scripts/archive-deletion-desktop-test.cjs",
     "test:pi104-features": "esbuild scripts/pi104-features-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/pi-electron-stub.ts --outfile=out/tests/pi104-features-test.mjs && node scripts/test-guard.mjs out/tests/pi104-features-test.mjs",
     "test:all": "node scripts/test-all.mjs",
+    "test:run": "node scripts/run-test.mjs",
     "test:all:gui": "node scripts/test-all.mjs --include-gui",
     "test:all:audit": "node scripts/test-all.mjs --audit",
     "test:core-supervisor": "node scripts/test-guard.mjs node scripts/core-supervisor-test.mjs",
