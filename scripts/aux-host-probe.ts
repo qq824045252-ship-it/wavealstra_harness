@@ -8,6 +8,11 @@
  *
  * 用法（需要 app 在跑，Core 与 Pi Node Host 已就绪）：
  *   pnpm test:aux-host
+ *
+ * 注意：必须用真实家目录（`--host-home`）。test-guard 默认把 HOME 换成沙箱，
+ * 那样会连到另一个没有 Pi Node Host 的 Core，表现为「150s 内没有终态」。
+ * 因此本用例在 NETWORK 桶、不进 default：它会用真实模型跑两次，并在
+ * `core_execution_runs` 留下 `probe-*` 行作为证据。
  * 无 Core 的机器上用 MYBUDDY_AUX_PROBE_SKIP=1 跳过。
  */
 import assert from "node:assert/strict";
