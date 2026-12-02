@@ -306,6 +306,9 @@ enum Request {
     ReadGatewayMessages {
         query: gateway_message_data::Query,
     },
+    GatewayMessageStats {
+        query: gateway_message_data::StatsQuery,
+    },
     GatewayMessageWriteSupported,
     AppendGatewayMessage {
         message: gateway_message_data::Append,
@@ -2511,6 +2514,11 @@ fn read(
     if let Request::ReadGatewayMessages { query } = request {
         return gateway_message_data::read(db, query).map(Data::GatewayMessages);
     }
+    if let Request::GatewayMessageStats { query } = request {
+        return Ok(Data::Json(serde_json::to_value(gateway_message_data::stats(
+            db, query,
+        )?)?));
+    }
     if let Request::AppendGatewayMessage { message } = request {
         return gateway_message_data::append(db, &message)
             .map(Data::GatewayMessageWrite);
@@ -3062,6 +3070,7 @@ fn read(
         | Request::GatewayAdmitInbound { .. }
         | Request::GatewayDeliveryControl { .. }
         | Request::ReadGatewayMessages { .. }
+        | Request::GatewayMessageStats { .. }
         | Request::GatewayMessageWriteSupported
         | Request::AppendGatewayMessage { .. }
         | Request::CodeReviewData { .. }
@@ -3595,6 +3604,7 @@ fn classify_request(request: &Request) -> RequestClassification {
         | Request::ReadGatewayAssignment { .. }
         | Request::ReadGatewayQueue { .. }
         | Request::ReadGatewayMessages { .. }
+        | Request::GatewayMessageStats { .. }
         | Request::TaskBoard { .. }
         | Request::ArtifactSnapshots { .. }
         | Request::ArtifactData { .. }

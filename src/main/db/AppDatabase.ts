@@ -5159,6 +5159,29 @@ export class AppDatabase {
     return this.listGatewayMessages(opts);
   }
 
+  /** Retention accounting for the same filter without loading rows. */
+  async readGatewayMessageStats(opts: { channelId?: string; chatId?: string } = {}): Promise<{ count: number; oldestAt?: number }> {
+    const stats = !this.inTransaction
+      ? await this.runtimeAuditReader?.readGatewayMessageStats(opts)
+      : undefined;
+    if (stats) return { count: stats.count, oldestAt: stats.oldestAt ?? undefined };
+    if (!this.sqlite) throw new Error("Core 未确认网关消息统计");
+    const where: string[] = [];
+    const params: Record<string, string> = {};
+    if (opts.channelId) {
+      where.push("channel_id = @channelId");
+      params.channelId = opts.channelId;
+    }
+    if (opts.chatId) {
+      where.push("chat_id = @chatId");
+      params.chatId = opts.chatId;
+    }
+    const row = this.db.prepare(
+      `SELECT count(*) AS count, min(created_at) AS oldestAt FROM gateway_messages${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`,
+    ).get(params) as { count: number; oldestAt: number | null };
+    return { count: row.count, oldestAt: row.oldestAt ?? undefined };
+  }
+
   listGatewayMessages(opts: GatewayListMessagesRequest): GatewayMessageDto[] {
     const limit = Math.min(Math.max(opts.limit ?? 200, 1), 1000);
     let sql = `SELECT id, channel_id, chat_id, direction, sender_id, sender_name, text, created_at

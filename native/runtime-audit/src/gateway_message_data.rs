@@ -29,6 +29,20 @@ pub struct Message {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct StatsQuery {
+    channel_id: Option<String>,
+    chat_id: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stats {
+    count: i64,
+    oldest_at: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Append {
     channel_id: String,
     chat_id: String,
@@ -135,6 +149,24 @@ pub fn read(db: &Connection, query: Query) -> Result<Option<Vec<Message>>> {
     Ok(Some(result))
 }
 
+/// Retention accounting for the same filter as `read`, without loading the rows.
+pub fn stats(db: &Connection, query: StatsQuery) -> Result<Stats> {
+    let mut sql = String::from("SELECT count(*), min(created_at) FROM gateway_messages WHERE 1=1");
+    let mut params = Vec::new();
+    if let Some(channel) = query.channel_id.filter(|id| !id.is_empty()) {
+        sql.push_str(" AND channel_id=?");
+        params.push(Value::Text(channel));
+    }
+    if let Some(chat) = query.chat_id.filter(|id| !id.is_empty()) {
+        sql.push_str(" AND chat_id=?");
+        params.push(Value::Text(chat));
+    }
+    let (count, oldest_at) = db.query_row(&sql, params_from_iter(params), |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, Option<f64>>(1)?))
+    })?;
+    Ok(Stats { count, oldest_at })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,6 +247,13 @@ mod tests {
             saved(&mut db, &message);
         }
         assert_eq!(count(&db), RETAINED_MESSAGES);
+        let stats = stats(
+            &db,
+            StatsQuery { channel_id: None, chat_id: None },
+        )
+        .expect("read stats");
+        assert_eq!(stats.count, RETAINED_MESSAGES);
+        assert_eq!(stats.oldest_at, Some(1_010.0));
         let oldest: String = db
             .query_row(
                 "SELECT text FROM gateway_messages ORDER BY created_at, id LIMIT 1",
@@ -223,5 +262,32 @@ mod tests {
             )
             .expect("read oldest row");
         assert_eq!(oldest, "msg-10");
+    }
+
+    #[test]
+    fn stats_honour_the_same_filters_as_read() {
+        let mut db = database();
+        let mut other = event("other chat", 900.0);
+        other.chat_id = "456".into();
+        saved(&mut db, &event("first", 1_000.0));
+        saved(&mut db, &event("second", 2_000.0));
+        saved(&mut db, &other);
+        let all = stats(&db, StatsQuery { channel_id: None, chat_id: None }).expect("stats all");
+        assert_eq!(all.count, 3);
+        assert_eq!(all.oldest_at, Some(900.0));
+        let chat = stats(
+            &db,
+            StatsQuery { channel_id: Some("telegram-default".into()), chat_id: Some("123".into()) },
+        )
+        .expect("stats chat");
+        assert_eq!(chat.count, 2);
+        assert_eq!(chat.oldest_at, Some(1_000.0));
+        let empty = stats(
+            &db,
+            StatsQuery { channel_id: Some("missing".into()), chat_id: None },
+        )
+        .expect("stats empty");
+        assert_eq!(empty.count, 0);
+        assert_eq!(empty.oldest_at, None);
     }
 }

@@ -1272,6 +1272,10 @@ export class RuntimeAuditReader implements PiStorageClient {
     }));
   }
 
+  async readGatewayMessageStats(query: { channelId?: string; chatId?: string }): Promise<{ count: number; oldestAt?: number } | undefined> {
+    return this.read<{ count: number; oldestAt?: number }>({ operation: "gatewayMessageStats", query });
+  }
+
   async appendGatewayMessage(message: RuntimeGatewayMessageWrite): Promise<RuntimeGatewayMessageWriteReply | undefined> {
     this.gatewayMessageWriteCapability ??= this.read<boolean>({ operation: "gatewayMessageWriteSupported" }).then(result => result === true);
     if (!await this.gatewayMessageWriteCapability) return { status: "needsHost" };
@@ -3906,7 +3910,7 @@ const READ_ONLY_OPERATIONS = new Set([
   "workspaceFilePreview", "workspaceScan", "dotsFileRevision", "startDotsFileWatch", "stopDotsFileWatch",
   "openWorkspaceArtifact", "openManagedArtifactImage",
   "openRemoteArtifactImage", "taskList", "taskRecord", "applicationDatabaseIdentity", "taskWorkspacePaths", "workspaceData", "readWorkQueue", "readBotHistoryPage", "readBotRegistry", "workspaceSharedData", "pythonProjectBindings",
-  "readWorkGraph", "scanWorkGraphIntegrity", "fileBackupList", "readGatewayChannels", "readGatewayChannelState", "readDotsDelegationData", "readDotsReplyData", "readDotsActivityData", "readDotsDeferredData", "readDotsFollowupData", "readDotsForegroundData", "readDotsProactiveData", "readDotsFileWatchData", "readGatewayOutbox", "readGatewayInbox", "readGatewayAssignment", "readGatewayQueue", "readGatewayMessages", "codeReviewData", "readConversationRuntime", "readDurableTaskProjection",
+  "readWorkGraph", "scanWorkGraphIntegrity", "fileBackupList", "readGatewayChannels", "readGatewayChannelState", "readDotsDelegationData", "readDotsReplyData", "readDotsActivityData", "readDotsDeferredData", "readDotsFollowupData", "readDotsForegroundData", "readDotsProactiveData", "readDotsFileWatchData", "readGatewayOutbox", "readGatewayInbox", "readGatewayAssignment", "readGatewayQueue", "readGatewayMessages", "gatewayMessageStats", "codeReviewData", "readConversationRuntime", "readDurableTaskProjection",
   "readTaskExpertBinding", "memoryOrganizationLatest", "memoryOrganizationState", "notificationData", "readNativeHooks", "readPathHints",
   "readImprovementPackages", "readImprovementReview", "executionFailures", "branchTitle", "readConversationBranchData",
   "archivedTaskCandidates", "listTrashedTasks", "dueTrashedTasks", "taskBoard", "libraryMetadata", "readScopedNote",
