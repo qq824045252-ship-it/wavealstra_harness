@@ -5345,7 +5345,8 @@ export class AppDatabase {
     if (this.sqlite) return this.getTaskContextUsage(taskId);
     const usage = await this.runtimeAuditReader?.readTaskContextUsage(taskId);
     if (usage === undefined) throw new Error("Core 未确认任务上下文用量");
-    return usage;
+    // Match the SQLite fixture rule: a row without a known token count carries no usage.
+    return usage && usage.usedTokens != null ? usage : null;
   }
 
   async readConversationBranchByRequestId(requestId: string): Promise<ConversationBranchInfoDto | undefined> {

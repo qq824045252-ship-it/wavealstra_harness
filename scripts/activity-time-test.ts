@@ -19,7 +19,10 @@ import { join } from "node:path";
 const sandbox = mkdtempSync(join(tmpdir(), "mybuddy-activity-time-test-"));
 process.env.USERPROFILE = sandbox;
 process.env.HOME = sandbox;
-process.on("exit", () => rmSync(sandbox, { recursive: true, force: true }));
+process.on("exit", () => {
+  try { rmSync(sandbox, { recursive: true, force: true }); }
+  catch { /* the supervised Core may still hold the directory; explicit shutdown below is the primary cleanup */ }
+});
 
 const {
   advanceActivity,
@@ -32,6 +35,7 @@ const { mapTaskRowToTask } = await import("../src/renderer/src/store/app/tasks/t
 const { AppDatabase } = await import("../src/main/db/AppDatabase");
 const { TaskContextUsageWrites } = await import("../src/main/agent/TaskContextUsageWrites");
 const { locateRuntimeAudit } = await import("../src/main/platform/runtime-audit");
+const { shutdownCoreWorker } = await import("../src/main/platform/core-client");
 const { DurableHistoryProjection } = await import("../src/main/agent/durable/DurableHistoryProjection");
 
 const INSTANT = 1_700_000_000_000;
@@ -84,26 +88,27 @@ assert.equal(isActivityTime(mapped.updatedAt), true, "a row read with a corrupt 
 const native = process.argv.includes("--native");
 const runtimeAuditExecutable = native ? locateRuntimeAudit(process.cwd()) : undefined;
 if (native) assert.ok(runtimeAuditExecutable && existsSync(runtimeAuditExecutable));
-const db = new AppDatabase(join(sandbox, "app.db"), { runtimeAuditExecutable });
+const db = runtimeAuditExecutable
+  ? await AppDatabase.open(join(sandbox, "app.db"), { runtimeAuditExecutable, runtimeAuditSupervised: true })
+  : new AppDatabase(join(sandbox, "app.db"));
 try {
-  db.upsertTask({ id: "fresh", title: "fresh", updatedAt: 0, welcomeMode: "general" });
-  assert.equal(isActivityTime(db.getTask("fresh")?.updatedAt), true, "a brand new row never starts at epoch 0");
+  await db.writeTaskRecord({ id: "fresh", title: "fresh", updatedAt: 0 });
+  assert.equal(isActivityTime((await db.readTask("fresh"))?.updatedAt), true, "a brand new row never starts at epoch 0");
 
-  db.upsertTask({ id: "task", title: "task", updatedAt: INSTANT, welcomeMode: "general" });
-  assert.equal(db.getTask("task")?.updatedAt, INSTANT);
+  await db.writeTaskRecord({ id: "task", title: "task", updatedAt: INSTANT });
+  assert.equal((await db.readTask("task"))?.updatedAt, INSTANT);
 
-  db.upsertTask({ id: "task", title: "renamed", updatedAt: 0, welcomeMode: "general" });
-  assert.equal(db.getTask("task")?.updatedAt, INSTANT, "a projected epoch 0 is never written to tasks.updated_at");
-  assert.equal(db.getTask("task")?.title, "renamed", "the rest of the row still updates");
+  await db.writeTaskRecord({ id: "task", title: "renamed", updatedAt: 0 });
+  assert.equal((await db.readTask("task"))?.updatedAt, INSTANT, "a projected epoch 0 is never written to tasks.updated_at");
+  assert.equal((await db.readTask("task"))?.title, "renamed", "the rest of the row still updates");
 
-  db.upsertTask({ id: "task", title: "task", updatedAt: INSTANT - 60_000, welcomeMode: "general" });
-  assert.equal(db.getTask("task")?.updatedAt, INSTANT, "tasks.updated_at never moves backwards");
+  await db.writeTaskRecord({ id: "task", title: "task", updatedAt: INSTANT - 60_000 });
+  assert.equal((await db.readTask("task"))?.updatedAt, INSTANT, "tasks.updated_at never moves backwards");
 
-  db.upsertTask({ id: "task", title: "task", updatedAt: INSTANT + 60_000, welcomeMode: "general" });
-  assert.equal(db.getTask("task")?.updatedAt, INSTANT + 60_000, "a newer instant is stored");
+  await db.writeTaskRecord({ id: "task", title: "task", updatedAt: INSTANT + 60_000 });
+  assert.equal((await db.readTask("task"))?.updatedAt, INSTANT + 60_000, "a newer instant is stored");
 
-  db.setTaskContextUsage("fresh", 50, 4096, 0.5);
-  if (native) db.connection.pragma("query_only = ON");
+  await db.writeTaskContextUsageBatch([{ taskId: "fresh", usedTokens: 50, contextWindow: 4096, cacheHitRate: 0.5 }]);
   const persisted = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const writes = new TaskContextUsageWrites(async batch => {
@@ -115,23 +120,24 @@ try {
     writes.enqueue({ taskId: "task", usedTokens: 100, contextWindow: 4096, cacheHitRate: null });
     writes.enqueue({ taskId: "task", usedTokens: 300, contextWindow: 4096, cacheHitRate: 0.25 });
     await persisted.promise;
-    assert.deepEqual(db.getTaskContextUsage("task"), { usedTokens: 300, contextWindow: 4096, cacheHitRate: 0.25 });
+    assert.deepEqual(await db.readTaskContextUsage("task"), { usedTokens: 300, contextWindow: 4096, cacheHitRate: 0.25 });
 
     writes.enqueue({ taskId: "task", usedTokens: 120, contextWindow: 8192, cacheHitRate: null });
     writes.enqueue({ taskId: "fresh", usedTokens: null, contextWindow: 4096, cacheHitRate: null });
     assert.deepEqual(writes.latest("task"), { taskId: "task", usedTokens: 120, contextWindow: 8192, cacheHitRate: null });
-    assert.equal(db.getTaskContextUsage("task")?.usedTokens, 300);
+    assert.equal((await db.readTaskContextUsage("task"))?.usedTokens, 300);
   } finally {
     release.resolve();
     await writes.close();
   }
-  assert.deepEqual(db.getTaskContextUsage("task"), { usedTokens: 120, contextWindow: 8192, cacheHitRate: null });
-  assert.equal(db.getTaskContextUsage("fresh"), null);
-  assert.equal(db.getTask("task")?.updatedAt, INSTANT + 60_000);
+  assert.deepEqual(await db.readTaskContextUsage("task"), { usedTokens: 120, contextWindow: 8192, cacheHitRate: null });
+  assert.equal(await db.readTaskContextUsage("fresh"), null);
+  assert.equal((await db.readTask("task"))?.updatedAt, INSTANT + 60_000);
   console.log("PASS latest context usage survives a pending write and preserves activity time");
 } finally {
   await db.runtimeAuditReader?.close();
   db.close();
+  if (runtimeAuditExecutable) await shutdownCoreWorker(sandbox, join(sandbox, "app.db"));
 }
 
 // 4. durable 历史投影：最近活动与窗口无关 -------------------------------------
