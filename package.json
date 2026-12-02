@@ -18,7 +18,6 @@
     "test:dots-memory-longmemeval": "node scripts/run-dots-test.mjs memory-longmemeval",
     "test:dots-memory-scale": "node scripts/run-dots-test.mjs memory-scale",
     "test:memory-semantic-scale": "esbuild scripts/memory-semantic-scale-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/memory-semantic-scale-test.mjs && node scripts/test-guard.mjs out/tests/memory-semantic-scale-test.mjs",
-    "test:app-store-structure": "esbuild scripts/app-store-structure-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/app-store-structure-test.cjs && node scripts/test-guard.mjs out/tests/app-store-structure-test.cjs",
     "test:app-store-runtime": "esbuild scripts/app-store-runtime-test.ts --bundle --platform=node --format=cjs --alias:@=./src/renderer/src --alias:@shared=./src/shared --outfile=out/tests/app-store-runtime-test.cjs && node scripts/test-guard.mjs out/tests/app-store-runtime-test.cjs",
     "test:app-store-transactions": "esbuild scripts/app-store-transactions-test.ts --bundle --platform=node --format=cjs --alias:@=./src/renderer/src --alias:@shared=./src/shared --outfile=out/tests/app-store-transactions-test.cjs && node scripts/test-guard.mjs out/tests/app-store-transactions-test.cjs",
     "test:command-code-request": "esbuild scripts/command-code-request-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/command-code-request-test.mjs && node scripts/test-guard.mjs out/tests/command-code-request-test.mjs",

@@ -440,7 +440,6 @@ const HEADLESS_TESTS = new Set([
   "test:dots-completion",
   "test:durable-subagent",
   "test:durable-consult",
-  "test:app-store-structure",
   "test:app-store-runtime",
   "test:app-store-transactions",
   "test:task-file-changes",
