@@ -26,13 +26,13 @@
 ## 回归入口
 
 ```sh
-pnpm -s typecheck
-pnpm -s test:deepseek-model-settings-ui
-pnpm -s test:media-capabilities-dom
-pnpm -s test:deepseek-connection
-pnpm -s test:deepseek-search
-pnpm -s test:deepseek-media-provider
-pnpm -s test:openrouter-capabilities
+pnpm run typecheck
+pnpm run test:deepseek-model-settings-ui
+pnpm run test:media-capabilities-dom
+pnpm run test:deepseek-connection
+pnpm run test:deepseek-search
+pnpm run test:deepseek-media-provider
+pnpm run test:openrouter-capabilities
 ```
 
 `test:deepseek-model-settings-ui` 现包含统一服务商的配置逻辑及 DOM 检查；保留原来的模型开关、保存、重开、关闭和协议限制用例。`api-service-settings-test.ts` 使用实际共享模块，覆盖所有预设、多个账户、失效引用、保存依赖、不支持的能力、原生选项及无关参数保留。

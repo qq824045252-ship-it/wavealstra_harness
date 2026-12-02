@@ -7,7 +7,7 @@
  *  3. 整页重载后，已确认的绿点仍不复活
  *  4. 滚轮或触摸上拉前插历史，点「回到底部」恢复实时窗口
  *
- * 运行：pnpm -s test:remote-task-dot-ui-desktop
+ * 运行：pnpm run test:remote-task-dot-ui-desktop
  */
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 process.chdir(path.resolve(__dirname, '..'));

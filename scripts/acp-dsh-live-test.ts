@@ -16,7 +16,7 @@
  * 副作用：会像正常使用 dsh 一样在 `~/.dsh/sessions` 留一条会话记录，并在给定 cwd 下
  * 让 dsh 工作（本用例用临时目录）；结束时 `session/close`。
  *
- * 运行：`pnpm -s test:acp-dsh-live`（GUARD_HOME=host，需要真实家目录里的凭据）
+ * 运行：`pnpm run test:acp-dsh-live`（GUARD_HOME=host，需要真实家目录里的凭据）
  */
 import assert from "node:assert/strict";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";

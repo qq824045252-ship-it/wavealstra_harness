@@ -11,7 +11,7 @@
  * Only counts, hashes and token numbers are printed; no prompt text, no session
  * ids in clear, no credentials.
  *
- *   node scripts/cache-usage-audit.mjs [days]      # or: pnpm -s cache:audit -- 7
+ *   node scripts/cache-usage-audit.mjs [days]      # or: pnpm run cache:audit -- 7
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";

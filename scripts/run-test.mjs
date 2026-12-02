@@ -3,9 +3,9 @@
  * run-test.mjs — 通用单测执行入口，避免每加一个测试都在 package.json 写一条 esbuild 样板命令。
  *
  * 用法：
- *   pnpm -s test:run memory-kernel            # 自动解析 scripts/memory-kernel-test.ts
- *   pnpm -s test:run scripts/foo-test.ts      # 直接传入脚本路径
- *   pnpm -s test:run foo-test.mjs -- --flag   # 透传测试参数
+ *   pnpm run test:run memory-kernel            # 自动解析 scripts/memory-kernel-test.ts
+ *   pnpm run test:run scripts/foo-test.ts      # 直接传入脚本路径
+ *   pnpm run test:run foo-test.mjs -- --flag   # 透传测试参数
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
@@ -19,7 +19,7 @@ const target = sep === -1 ? rawArgs[0] : rawArgs.slice(0, sep)[0];
 const passArgs = sep === -1 ? rawArgs.slice(1) : rawArgs.slice(sep + 1);
 
 if (!target) {
-  console.error("用法: pnpm -s test:run <name-or-script-path> [-- <args...>]");
+  console.error("用法: pnpm run test:run <name-or-script-path> [-- <args...>]");
   process.exit(2);
 }
 

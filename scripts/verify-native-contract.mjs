@@ -5,7 +5,7 @@
  * 准备原生 worker，运行已登记的 Core 业务验收。
  * 二进制缺失或任何业务用例返回非零退出码都会让验收失败。
  *
- * 用法：pnpm -s test:all:native
+ * 用法：pnpm run test:all:native
  * 环境：需要 Rust 工具链与可写的隔离测试目录。
  */
 import { spawnSync } from "node:child_process";

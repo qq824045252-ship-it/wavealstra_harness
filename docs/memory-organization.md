@@ -21,6 +21,6 @@
 
 ## 验证
 
-- `pnpm -s test:memory-organization`：超过 500 条的全量覆盖、所有范围、共享绑定、归档跳过、预览／应用／撤销、证据、重复运行、并发修改、事务回滚、暂停恢复、硬删除撤销、拆分、冲突和增量去重。
-- `pnpm -s test:memory-ui`：在真实 Electron 中检查页面交互、明暗主题和窄窗口布局。
-- `pnpm -s test:memory-organization-desktop`：默认检查 dev 构建。也可运行 `node scripts/memory-organization-desktop-test.cjs <MyBuddy.exe>` 检查实际安装包。使用独立临时 HOME、数据库和本地 HTTP 模型，不读取真实账号凭据；验证从 UI 发起、真实模型请求、进程重启后的预览恢复、应用和撤销。
+- `pnpm run test:memory-organization`：超过 500 条的全量覆盖、所有范围、共享绑定、归档跳过、预览／应用／撤销、证据、重复运行、并发修改、事务回滚、暂停恢复、硬删除撤销、拆分、冲突和增量去重。
+- `pnpm run test:memory-ui`：在真实 Electron 中检查页面交互、明暗主题和窄窗口布局。
+- `pnpm run test:memory-organization-desktop`：默认检查 dev 构建。也可运行 `node scripts/memory-organization-desktop-test.cjs <MyBuddy.exe>` 检查实际安装包。使用独立临时 HOME、数据库和本地 HTTP 模型，不读取真实账号凭据；验证从 UI 发起、真实模型请求、进程重启后的预览恢复、应用和撤销。

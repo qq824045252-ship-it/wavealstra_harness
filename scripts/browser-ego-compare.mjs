@@ -16,7 +16,7 @@ async function run(command, args, options = {}) {
 }
 
 const packageManager = env.npm_execpath;
-if (!packageManager) throw Error("Run with pnpm -s test:browser-ego-parity");
+if (!packageManager) throw Error("Run with pnpm run test:browser-ego-parity");
 const space = env.MYBUDDY_EGO_TEST_SPACE;
 if (space && !/^\d+$/.test(space)) throw Error("Expected a numeric fixture task space");
 const dir = join(resolve("out/diagnostics/browser-ego-parity"), new Date().toISOString().replace(/[:.]/g, "-"));

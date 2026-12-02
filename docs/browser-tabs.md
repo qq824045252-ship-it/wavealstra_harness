@@ -56,7 +56,7 @@ The `hover` array accepts one to eight locators. Each locator can specify `selec
 
 Native `<details>` disclosures appear through their first `<summary>` control, with role `button` and an `expanded` state. Hidden descendants report `hiddenBy` with the observed summary reference needed to reveal them. Nested disclosures report the outermost closed ancestor first. The service does not expand disclosures automatically. Successful actions through an observed reference also settle pre-action failures for that returned element's proven `#id` alias.
 
-The real task `日历任务笔记三合一Gadget设计` exposed missing summary semantics, an attempt to click a copy button inside a closed disclosure, and a recovery card left after `#capInput` was successfully filled through its node reference. Its native journal also contains ordinary request errors: `fill.value` instead of `fill.text`, an `after.maxChars` value below the schema minimum, and a selector that did not match the document. These errors are distinct from unsupported frames or Shadow DOM. The original Gadget HTML and data were served read-only in an isolated Electron profile to verify summary discovery, disclosure expansion, copy-button visibility and capture-input filling. No live task state, source data, pending submissions or system clipboard was changed. Rerun that optional check by setting `BROWSER_GADGET_FIXTURE_DIR` to the Gadget's `code` directory before `pnpm -s test:browser-task-execution-electron`.
+The real task `日历任务笔记三合一Gadget设计` exposed missing summary semantics, an attempt to click a copy button inside a closed disclosure, and a recovery card left after `#capInput` was successfully filled through its node reference. Its native journal also contains ordinary request errors: `fill.value` instead of `fill.text`, an `after.maxChars` value below the schema minimum, and a selector that did not match the document. These errors are distinct from unsupported frames or Shadow DOM. The original Gadget HTML and data were served read-only in an isolated Electron profile to verify summary discovery, disclosure expansion, copy-button visibility and capture-input filling. No live task state, source data, pending submissions or system clipboard was changed. Rerun that optional check by setting `BROWSER_GADGET_FIXTURE_DIR` to the Gadget's `code` directory before `pnpm run test:browser-task-execution-electron`.
 
 `scroll` uses `delta_x` and `delta_y`, with positive values moving right and down. Without a locator, it sends wheel input within the current viewport. With a locator, it scrolls the observed container. `select` accepts an array of option values in `values`, dispatches DOM `input` and `change` events, and checks the accepted selection. These select events are synthetic. Custom dropdowns use `hover` and `click`. `check` accepts `checked: true` or `false` and does not click when the requested state already holds. `press` focuses the element and sends the key without an extra click.
 
@@ -120,13 +120,13 @@ The current tab's `status.renewal` reports `cookie_extended` only when the site 
 
 ## 与 ego-browser 对照验收
 
-`pnpm -s test:browser-ego-parity` 需要本机 ego-browser 和桌面会话。该命令启动同一个临时网站，依次驱动真实 ego-browser 和 MyBuddy Electron，比较服务端数据、下载字节、网页事件与最终页面状态。每次运行在 `out/diagnostics/browser-ego-parity/` 下保存两端的逐项 JSON 和汇总。任一项缺失或失败，命令返回非零。单独运行 `pnpm -s test:browser-parity-electron` 可验证 MyBuddy 支持的场景。
+`pnpm run test:browser-ego-parity` 需要本机 ego-browser 和桌面会话。该命令启动同一个临时网站，依次驱动真实 ego-browser 和 MyBuddy Electron，比较服务端数据、下载字节、网页事件与最终页面状态。每次运行在 `out/diagnostics/browser-ego-parity/` 下保存两端的逐项 JSON 和汇总。任一项缺失或失败，命令返回非零。单独运行 `pnpm run test:browser-parity-electron` 可验证 MyBuddy 支持的场景。
 
 页面脚本可对 DOM 副本作 JavaScript 计算，用 `editSelector` 指定一个已观察文本框后可将计算结果写回实际表单。`listen` 订阅真实控件事件，`evaluate` 可通过 `listenerId` 读取其类型、可信标记和时间戳。每次脚本计算使用独立环境。在脚本中直接给网页注册回调、让它在下一次操作时执行，是完整对照中单列的一项差异。
 
 `fetch` 用当前网站会话读取或写入同源业务 API，公开的跨域 GET/HEAD 遵循浏览器 CORS 检查。`fetch` 配合 `download` 可将同源二进制文件保存到任务目录。`click` 配合 `files` 支持网页临时创建的文件选择器。`paste` 可给编辑器发送带纯文本和清理过的 HTML 的粘贴事件，系统剪贴板保持独立。`drag` 的 `points` 和 `modifiers` 可组合成画布内的连续笔划。
 
-登录专项另跑 `pnpm -s test:browser-handoff-tool-electron`。测试通过已注册的工具验证密码、扫码和验证码交接、原任务继续、跨进程续期，以及应用关闭期间访问凭据过期、重开后由网站刷新授权恢复的情况。
+登录专项另跑 `pnpm run test:browser-handoff-tool-electron`。测试通过已注册的工具验证密码、扫码和验证码交接、原任务继续、跨进程续期，以及应用关闭期间访问凭据过期、重开后由网站刷新授权恢复的情况。
 
 ## 现场报告回归补充
 

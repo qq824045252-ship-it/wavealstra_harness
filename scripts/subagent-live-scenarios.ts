@@ -3,7 +3,7 @@
  * PowerShell:
  * $env:MYBUDDY_SUBAGENT_LIVE='1'
  * $env:MYBUDDY_SUBAGENT_LIVE_MODELS=Join-Path $env:USERPROFILE '.mybuddy/models.json'
- * pnpm -s test:subagent:live
+ * pnpm run test:subagent:live
  * Optional: MYBUDDY_SUBAGENT_LIVE_SCENARIOS and MYBUDDY_SUBAGENT_LIVE_MODEL.
  * All writes, auth storage and model-catalog storage stay in the test directory.
  */

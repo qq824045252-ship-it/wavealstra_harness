@@ -559,7 +559,7 @@ if (skippedByPlatform.length > 0) names = names.filter((n) => !skippedByPlatform
 if (filter) names = names.filter((n) => n.includes(filter));
 names.sort();
 if (!artifactsOnly && !includeArtifacts && !includeLive) {
-  console.log(`[test-all] ARTIFACT 单独验收 ${ARTIFACT_TESTS.size} 项：授权完整构建后运行 pnpm -s test:all:artifacts（本命令不触发产品构建）。`);
+  console.log(`[test-all] ARTIFACT 单独验收 ${ARTIFACT_TESTS.size} 项：授权完整构建后运行 pnpm run test:all:artifacts（本命令不触发产品构建）。`);
 }
 
 if (args.includes("--list") || args.includes("--audit")) {

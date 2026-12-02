@@ -5,7 +5,7 @@
  * 只读源库（整份复制到隔离 profile，应用只写副本，绝不触碰 ~/.mybuddy/app.db）。
  *
  * 运行：
- *   MYBUDDY_DESKTOP_EXECUTABLE=<MyBuddy.exe> MYBUDDY_STATUS_DOT_LIVE_DB=<~/.mybuddy/app.db> pnpm -s test:task-status-dot:live
+ *   MYBUDDY_DESKTOP_EXECUTABLE=<MyBuddy.exe> MYBUDDY_STATUS_DOT_LIVE_DB=<~/.mybuddy/app.db> pnpm run test:task-status-dot:live
  */
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const os = require('node:os'), cp = require('node:child_process'), net = require('node:net');

@@ -206,9 +206,9 @@ Agent 使用 `gadget_read` 查看准确源码和 revision，使用 `gadget_call`
 
 ## 验证与设计选择
 
-- `pnpm -s test:gadget-backend` 验证真实后台进程、HTTP、页面 SDK、持久数据、命令、取消和故障恢复。
-- `pnpm -s test:gadget-backend-dev` 用隔离配置启动可见的 `pnpm dev`，验证实际 IPC、内置浏览器、SDK、Electron Node 和重启后的持久数据。
-- `pnpm -s test:gadget-save-copies` 和 `pnpm -s test:gadget-runtime-lifecycle` 检查现有生命周期与复用行为。
+- `pnpm run test:gadget-backend` 验证真实后台进程、HTTP、页面 SDK、持久数据、命令、取消和故障恢复。
+- `pnpm run test:gadget-backend-dev` 用隔离配置启动可见的 `pnpm dev`，验证实际 IPC、内置浏览器、SDK、Electron Node 和重启后的持久数据。
+- `pnpm run test:gadget-save-copies` 和 `pnpm run test:gadget-runtime-lifecycle` 检查现有生命周期与复用行为。
 
 设计比较了固定宿主动作注册表和可编程后台。注册表要求每接入一种 CLI 就修改 MyBuddy，通用性不足；可编程后台成为实现基础，同时采用统一的状态存储、会话校验、执行管理和 HTTP 文件隔离。共享 BrowserHost 的 Node 设置保持不变。
 
@@ -233,11 +233,11 @@ Code Mode 直接取得 `revision`、`chunk`、`truncated` 和 `nextCursor`。修
 修复脚本仅适用于这份已有页面结构，结构不匹配时拒绝修改。操作前必须指定 Gadget ID：
 
 ```sh
-pnpm -s repair:calendar <gadgetId>
-pnpm -s repair:calendar:verify <gadgetId>
-pnpm -s repair:calendar <gadgetId> --apply
+pnpm run repair:calendar <gadgetId>
+pnpm run repair:calendar:verify <gadgetId>
+pnpm run repair:calendar <gadgetId> --apply
 ```
 
 第一步在 `out/diagnostics/calendar-sync-repair/<gadgetId>/` 保存源码备份和待应用补丁；第二步使用隔离数据库与真实 Gadget 工具验证分页、revision 更新、后台重启及命令执行；第三步按原 revision 应用，并备份、替换所属任务工作区的 `sync.mjs`。随后重启该 Gadget。此修复只同步日历，保留已有任务和 Keep 快照。
 
-在所属任务工作区执行 `node sync.mjs <gadgetId> --full` 可以回填完整历史；省略 `--full` 使用增量同步。脚本不接受显示天数参数，防止再次把页面窗口当作同步边界。`pnpm -s test:calendar-sync` 验证分页、历史保留、删除合并、token 失效、失败时原子保留和独立的重复日程查询；`pnpm -s test:gadget-history-recovery-electron` 验证真实 Durable Code Mode 的源码分页与更新链路。
+在所属任务工作区执行 `node sync.mjs <gadgetId> --full` 可以回填完整历史；省略 `--full` 使用增量同步。脚本不接受显示天数参数，防止再次把页面窗口当作同步边界。`pnpm run test:calendar-sync` 验证分页、历史保留、删除合并、token 失效、失败时原子保留和独立的重复日程查询；`pnpm run test:gadget-history-recovery-electron` 验证真实 Durable Code Mode 的源码分页与更新链路。

@@ -120,7 +120,7 @@ export async function run() {
   await enter("搜索当前分类", "verificationCommands");
   const commandField = PSTACK_SKILLS.find(skill => skill.id === "poteto-mode")!.parameters.find(p => p.id === "verificationCommands")!;
   assert(await field(commandField.label) instanceof HTMLTextAreaElement, "Project checks need a multiline editor");
-  await enter(commandField.label, "pnpm -s typecheck\npnpm -s test:workflow");
+  await enter(commandField.label, "pnpm run typecheck\npnpm run test:workflow");
   await enter("搜索当前分类", "no-item-matches-this");
   assert(document.querySelector(".pstack-empty"), "Missing empty search state");
 
@@ -201,7 +201,7 @@ export async function run() {
   assert(policy.presets?.some(tag => tag.id === "parallel-editor"), "A workflow save overwrote changes in another mode settings window");
   assert(config.skills["benchmark-checklist"].parameters.samplesPerVariant === 7 && !config.skills["principle-attack-the-premise"].enabled, "Lost skill edits");
   assert(config.skills.architect.parameters.checkpoint === true && config.playbooks.eval.parameters.rubricCount === 5 && !config.playbooks.eval.enabled, "Lost playbook edits");
-  assert(config.skills["poteto-mode"].parameters.verificationCommands === "pnpm -s typecheck\npnpm -s test:workflow", "Lost multiline project checks");
+  assert(config.skills["poteto-mode"].parameters.verificationCommands === "pnpm run typecheck\npnpm run test:workflow", "Lost multiline project checks");
   assert(config.roles["architect-runners"].count === 3 && config.roles["architect-runners"].model === "fixture/alpha" &&
     config.roles["architect-runners"].effort === "medium" && config.roles["architect-runners"].isolation === "worktree", "Lost role edits");
   assert(config.thermos.changedLines === 37 && config.thermos.fileLines === 780 && config.thermos.specialCases === 4 &&

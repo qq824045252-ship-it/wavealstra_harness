@@ -8,7 +8,7 @@
  *  3. 运行中能观察到状态（执行中/等待授权）；如出现权限卡片会自动拒绝，避免测试改动文件
  *  4. 最终气泡结束且带上 ACP Agent 名称
  *
- * 运行：MYBUDDY_ACP_TEST_AGENT=OpenCode pnpm -s test:acp-remote-android-e2e:live
+ * 运行：MYBUDDY_ACP_TEST_AGENT=OpenCode pnpm run test:acp-remote-android-e2e:live
  */
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
