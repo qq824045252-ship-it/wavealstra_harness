@@ -430,11 +430,17 @@ export class PiNodeHost {
           dedupeKey: notice.key,
         });
       },
-      undefined,
-      undefined,
-      { coreControlled: true },
     );
     this.dotsGoogleMonitor = dotsGoogleMonitor;
+
+    const memoryKernel = new MemoryService(this.db);
+    const dreamPreferences = async () => {
+      const settings = agent.getAppSettings();
+      if (!settings.memoryEnabled || settings.dotsSettings?.memoryMode === "off") return [];
+      const now = Date.now();
+      return (await memoryKernel.readExactScope("task", DOTS_TASK_ID, ["active"], 120))
+        .filter(entry => entry.kind === "preference" && (!entry.validFrom || entry.validFrom <= now) && (!entry.validUntil || entry.validUntil >= now));
+    };
 
     const dotsDiscovery = new DotsDiscovery(
       join(this.dataDirectory, "dots", "discovery"),
@@ -491,11 +497,11 @@ export class PiNodeHost {
         if (!selected.length) throw new Error("Dream 模型未返回可验证的条目编号。");
         return selected;
       },
-      () => 0,
-      undefined,
-      undefined,
-      undefined,
-      { coreControlled: true },
+      tag => {
+        const words = [tag.name, ...tag.query.split(/[\s、，,]+/)].map(word => word.toLowerCase()).filter(word => word.length >= 2);
+        return dreamPreferences()
+          .then(entries => entries.filter(entry => words.some(word => `${entry.title} ${entry.content}`.toLowerCase().includes(word))).length);
+      },
     );
     this.dotsDiscovery = dotsDiscovery;
     agent.setDotsResident({
@@ -555,7 +561,7 @@ export class PiNodeHost {
     if (tasks.status === "rejected") throw tasks.reason;
     if (notices.status === "rejected") throw notices.reason;
     const recoveredTaskIds = tasks.value;
-    dotsProactive.start();
+    cronService.refreshDotsPolicy();
 
     // 5. Background maintenance services owned strictly under Core's maintenance_control dispatches.
     const libraryService = new LibraryService(this.db, {
@@ -563,7 +569,6 @@ export class PiNodeHost {
     });
     this.libraryService = libraryService;
     const projectRepository = new ProjectRepository(this.db.fixtureConnection, this.db.runtimeAuditReader);
-    const memoryKernel = new MemoryService(this.db);
     const projectService = new ProjectService(projectRepository, memoryKernel);
     this.projectService = projectService;
     this.attentionTracker = new ProjectAttentionTracker(projectService);
@@ -612,8 +617,7 @@ export class PiNodeHost {
           return;
         case "proactive":
         case "proactive_delivery":
-          await dotsProactive.refresh();
-          await dotsProactive.flushWrites();
+          await dotsProactive.runCycle();
           return;
         case "file_watch":
         case "watches":
@@ -1050,6 +1054,111 @@ export class PiNodeHost {
         }
         return { status: "completed", result: { ok: true } };
       }
+      case "dotsGoogleStatus": {
+        return { status: "completed", result: this.dotsGoogleMonitor?.status() ?? { gmail: {}, calendar: {} } };
+      }
+      case "dotsGoogleRefresh": {
+        if (!this.dotsGoogleMonitor) {
+          return { status: "failed", errorMessage: "Dots Google 监视器尚未初始化" };
+        }
+        if (payload.wait === true) {
+          await this.dotsGoogleMonitor.runCycle();
+        } else {
+          void this.dotsGoogleMonitor.runCycle().catch(error => {
+            console.error("[PiNodeHost] dotsGoogleRefresh failed:", error);
+          });
+        }
+        return { status: "completed", result: this.dotsGoogleMonitor.status() };
+      }
+      case "dotsDiscoveryStatus": {
+        return { status: "completed", result: this.dotsDiscovery?.status() ?? { rss: {}, dream: {} } };
+      }
+      case "dotsDiscoveryRun": {
+        if (!this.dotsDiscovery) {
+          return { status: "failed", errorMessage: "Dots 常驻探索尚未初始化" };
+        }
+        const kind = payload.kind;
+        if (kind !== "rss" && kind !== "dream") {
+          return { status: "failed", errorMessage: "未知的常驻能力。" };
+        }
+        await this.dotsDiscovery.run(kind, typeof payload.id === "string" ? payload.id : undefined);
+        return { status: "completed", result: this.dotsDiscovery.status() };
+      }
+      case "dotsSettingsRefresh": {
+        this.cronService?.refreshDotsPolicy();
+        this.dotsActions?.preferencesChanged();
+        const tasks: Promise<void>[] = [];
+        if (this.dotsGoogleMonitor) tasks.push(this.dotsGoogleMonitor.runCycle());
+        if (this.dotsDiscovery) tasks.push(this.dotsDiscovery.runCycle());
+        if (this.dotsProactiveDelivery) tasks.push(this.dotsProactiveDelivery.runCycle());
+        if (payload.wait === true) {
+          const settled = await Promise.allSettled(tasks);
+          const failed = settled.find((item): item is PromiseRejectedResult => item.status === "rejected");
+          if (failed) {
+            const msg = failed.reason instanceof Error ? failed.reason.message : String(failed.reason);
+            console.error("[PiNodeHost] dotsSettingsRefresh failed:", failed.reason);
+            return { status: "failed", errorMessage: msg };
+          }
+        } else {
+          for (const task of tasks) {
+            void task.catch(error => {
+              console.error("[PiNodeHost] dotsSettingsRefresh background cycle failed:", error);
+            });
+          }
+        }
+        return { status: "completed", result: { ok: true } };
+      }
+      case "cronList": {
+        if (!this.cronService) return { status: "failed", errorMessage: "自动化调度服务尚未初始化" };
+        return { status: "completed", result: await this.cronService.readJobs() };
+      }
+      case "cronOverview": {
+        if (!this.cronService) return { status: "failed", errorMessage: "自动化调度服务尚未初始化" };
+        return { status: "completed", result: await this.cronService.readOverview() };
+      }
+      case "cronRuns": {
+        if (!this.cronService) return { status: "failed", errorMessage: "自动化调度服务尚未初始化" };
+        const limit = typeof payload.limit === "number" ? payload.limit : undefined;
+        return { status: "completed", result: await this.cronService.listRuns(limit) };
+      }
+      case "cronUpsert": {
+        if (!this.cronService) return { status: "failed", errorMessage: "自动化调度服务尚未初始化" };
+        const saved = await this.cronService.saveUserPlan(payload.job as import("../../shared/agent-ipc").CronJobDto);
+        return { status: "completed", result: saved };
+      }
+      case "cronSetEnabled": {
+        if (!this.cronService) return { status: "failed", errorMessage: "自动化调度服务尚未初始化" };
+        await this.cronService.setUserPlanEnabled(String(payload.id ?? ""), Boolean(payload.enabled));
+        return { status: "completed", result: { ok: true } };
+      }
+      case "cronRemove": {
+        if (!this.cronService) return { status: "failed", errorMessage: "自动化调度服务尚未初始化" };
+        await this.cronService.deleteUserPlan(String(payload.id ?? ""));
+        return { status: "completed", result: { ok: true } };
+      }
+      case "cronRunNow": {
+        if (!this.cronService) return { status: "failed", errorMessage: "自动化调度服务尚未初始化" };
+        await this.cronService.runNow(String(payload.id ?? ""));
+        return { status: "completed", result: { ok: true } };
+      }
+      case "cronDisableProject": {
+        if (!this.cronService) return { status: "failed", errorMessage: "自动化调度服务尚未初始化" };
+        await this.cronService.withPlanMaintenance(() => this.cronService!.disableProject(String(payload.projectId ?? "")));
+        return { status: "completed", result: { ok: true } };
+      }
+      case "cronDisableTask": {
+        if (!this.cronService) return { status: "failed", errorMessage: "自动化调度服务尚未初始化" };
+        await this.cronService.withPlanMaintenance(() => this.cronService!.disableTask(String(payload.taskId ?? "")));
+        return { status: "completed", result: { ok: true } };
+      }
+      case "cronSuspendDots": {
+        this.cronService?.suspendDotsTimers();
+        return { status: "completed", result: { ok: true } };
+      }
+      case "cronResumeDots": {
+        this.cronService?.resumeDotsTimers();
+        return { status: "completed", result: { ok: true } };
+      }
       default:
         return { status: "failed", errorMessage: `Unsupported Pi control action: ${control}` };
     }
@@ -1077,15 +1186,19 @@ export class PiNodeHost {
         if (!this.projectService || !this.attentionTracker) {
           return { status: "failed", errorMessage: "CAPABILITY_UNAVAILABLE: project cadence services not initialized" };
         }
+        const projectList = await this.projectService.readList(true);
+        const projectNameById = new Map(projectList.map(p => [p.id, p.name]));
         const projectIds = Array.isArray(payload.projectIds) && payload.projectIds.length > 0
           ? payload.projectIds.map(String)
-          : (await this.projectService.readList(true)).map(p => p.id);
+          : projectList.map(p => p.id);
         const notifiedProjects: string[] = [];
         for (const projectId of projectIds) {
           try { this.projectService.generateActionProposals(projectId); } catch { /* ignore in readonly/best-effort */ }
           const digest = await this.attentionTracker.readChange(projectId);
           if (digest && (digest.blockerCount > 0 || digest.atRiskCount > 0 || digest.needsConfirmation > 0)) {
-            const projectName = this.projectService.get(projectId)?.name ?? "项目";
+            const projectName = projectNameById.get(projectId)
+              ?? (await this.projectService.readDetails(projectId))?.name
+              ?? "项目";
             const detail = [
               digest.blockerCount > 0 ? `${digest.blockerCount} 个阻塞` : "",
               digest.atRiskCount > 0 ? `${digest.atRiskCount} 个风险` : "",

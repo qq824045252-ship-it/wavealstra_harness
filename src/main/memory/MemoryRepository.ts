@@ -70,7 +70,11 @@ export class MemoryRepository {
     }
   }
 
-  private get conn() { return this.db.connection; }
+  private get conn() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("记忆记录需要通过 Rust Core 读取");
+    return conn;
+  }
 
   private get fixtureQueries() {
     if (!this.prepared) throw new Error("记忆记录需要通过 Rust Core 读取");

@@ -212,7 +212,9 @@ export class WorkspaceSharedContextService {
    * Repeated promote yields alreadyExisted=true and does not duplicate MemoryRecord or scope.
    */
   promote(itemId: string, fromSpaceId: string, opts?: { now?: number; includeArchived?: boolean }): WorkspacePromoteResult {
-    return this.db.connection.transaction(() => this.promoteInTransaction(itemId, fromSpaceId, opts)).immediate();
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下请使用 promoteAsync 提升工作空间共享上下文");
+    return conn.transaction(() => this.promoteInTransaction(itemId, fromSpaceId, opts)).immediate();
   }
 
   /** Core-safe promote: reads the record and spaces through domain IPC instead of the local SQLite connection. */

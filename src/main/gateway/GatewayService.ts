@@ -225,7 +225,7 @@ export class GatewayService {
   ) {
     this.settingsStore = options.settingsStore ?? new AppSettingsStore();
     const native = db.runtimeAuditReader;
-    const inboxFixture = native?.supervised ? undefined : db.connection;
+    const inboxFixture = native?.supervised ? undefined : db.fixtureConnection;
     const journal = options.durableInbox !== false && (native?.supervised || inboxFixture)
       ? new GatewayDeliveryJournal(inboxFixture, { native }) : undefined;
     this.dotsBindings = inboxFixture ? new GatewayDotsBindings(inboxFixture, native) : undefined;

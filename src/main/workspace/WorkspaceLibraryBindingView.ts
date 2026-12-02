@@ -38,7 +38,9 @@ export function workspaceLibraryBindingView(
   workspaceId: string,
 ): WorkspaceLibraryBindingListView {
   const ws = workspaceId?.trim();
-  return db.connection.transaction(() => {
+  const conn = db.fixtureConnection;
+  if (!conn) throw new Error("Core 模式下请使用 readWorkspaceLibraryBindingView 读取工作空间资料绑定");
+  return conn.transaction(() => {
     const workspaces = db.listSpaces();
     if (!ws || !workspaces.some(space => space.id === ws)) throw new Error("工作空间不存在");
     const references = [ws, ...db.getSpaceAncestors(ws).map(space => space.id)].flatMap(workspaceId => {
@@ -48,7 +50,7 @@ export function workspaceLibraryBindingView(
         ...targets.collections.map(target => ({ workspaceId, ...target })),
       ];
     });
-    const ownedItemCount = (db.connection.prepare(`SELECT count(*) AS count FROM library_items i
+    const ownedItemCount = (conn.prepare(`SELECT count(*) AS count FROM library_items i
       JOIN library_spaces s ON s.id=i.space_id WHERE s.workspace_id=? AND i.trashed_at IS NULL`).get(ws) as { count: number }).count;
     return renderWorkspaceLibraryBindingView(ws, {
       workspaces, references, ownedItemCount, collections: library.listCollections(),

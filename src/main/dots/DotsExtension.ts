@@ -252,7 +252,7 @@ export function dotsExtension(actions: DotsActions, settings: () => Partial<Dots
         const approval = dotsRetryApprovalInput(invocation.foregroundInputs ?? []);
         const conversationId = invocation.presentationConversationId ?? invocation.native.conversationId;
         const question = approval && await durableDotsRetryQuestion(invocation.native, invocation.context, conversationId, approval.entryId);
-        if (approval && question && actions.isRetryApprovalQuestion(question)) {
+        if (approval && question && await actions.isRetryApprovalQuestionAsync(question)) {
           if (input.targetTaskId && input.targetTaskId !== question.taskId || input.operationId && input.operationId !== question.operationId)
             throw new Error("用户确认的是重试上一条问题对应的原任务。请使用该任务和原交办。");
           const checkRetry = async () => {

@@ -126,7 +126,11 @@ export class MemorySkillRevisionService {
 
   constructor(private readonly db: AppDatabase) {}
 
-  private get conn() { return this.db.connection; }
+  private get conn() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下技能修订候选需经 Rust 核心读写");
+    return conn;
+  }
 
   private get requiresRustWrites(): boolean {
     return Boolean(this.db.readonly || this.db.runtimeAuditReader?.supervised);

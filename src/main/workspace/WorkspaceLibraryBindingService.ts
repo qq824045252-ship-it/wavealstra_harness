@@ -51,8 +51,14 @@ export class WorkspaceLibraryBindingService {
     throw new Error("未收到资料关联保存确认，请刷新后查看状态");
   }
 
+  private requireFixture() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下工作空间资料关联需经 Rust 核心读写");
+    return conn;
+  }
+
   private writeTargetOnHost({ kind, workspaceId, librarySpaceId, collectionId }: RuntimeWorkspaceBindingMutation): void {
-    const connection = this.db.connection;
+    const connection = this.requireFixture();
     connection.transaction(() => {
       const workspace = this.db.getSpace(workspaceId);
       if (!workspace) throw new Error("工作空间不存在");
@@ -74,7 +80,7 @@ export class WorkspaceLibraryBindingService {
   bind(workspaceId: string, librarySpaceId: string): void {
     const ws = this.requireNonEmpty(workspaceId, "workspaceId");
     const ls = this.requireNonEmpty(librarySpaceId, "librarySpaceId");
-    this.db.connection
+    this.requireFixture()
       .prepare(
         `INSERT OR IGNORE INTO workspace_library_links (workspace_id, library_space_id, created_at)
          VALUES (?, ?, ?)`,
@@ -86,7 +92,7 @@ export class WorkspaceLibraryBindingService {
   unbind(workspaceId: string, librarySpaceId: string): void {
     const ws = this.requireNonEmpty(workspaceId, "workspaceId");
     const ls = this.requireNonEmpty(librarySpaceId, "librarySpaceId");
-    this.db.connection
+    this.requireFixture()
       .prepare(`DELETE FROM workspace_library_links WHERE workspace_id = ? AND library_space_id = ?`)
       .run(ws, ls);
   }
@@ -96,7 +102,7 @@ export class WorkspaceLibraryBindingService {
     const ws = this.requireNonEmpty(workspaceId, "workspaceId");
     const ls = this.requireNonEmpty(librarySpaceId, "librarySpaceId");
     const cid = this.requireNonEmpty(collectionId, "collectionId");
-    this.db.connection
+    this.requireFixture()
       .prepare(
         `INSERT OR IGNORE INTO workspace_library_collection_links
            (workspace_id, library_space_id, collection_id, created_at)
@@ -109,7 +115,7 @@ export class WorkspaceLibraryBindingService {
   unbindCollection(workspaceId: string, collectionId: string): void {
     const ws = this.requireNonEmpty(workspaceId, "workspaceId");
     const cid = this.requireNonEmpty(collectionId, "collectionId");
-    this.db.connection
+    this.requireFixture()
       .prepare(`DELETE FROM workspace_library_collection_links WHERE workspace_id = ? AND collection_id = ?`)
       .run(ws, cid);
   }
@@ -118,7 +124,7 @@ export class WorkspaceLibraryBindingService {
   listByWorkspace(workspaceId: string): string[] {
     const ws = workspaceId.trim();
     if (!ws) return [];
-    const rows = this.db.connection
+    const rows = this.requireFixture()
       .prepare(
         `SELECT library_space_id FROM workspace_library_links
          WHERE workspace_id = ? ORDER BY created_at, library_space_id`,
@@ -130,7 +136,7 @@ export class WorkspaceLibraryBindingService {
   listCollectionsByWorkspace(workspaceId: string): WorkspaceLibraryCollectionBinding[] {
     const ws = workspaceId.trim();
     if (!ws) return [];
-    const rows = this.db.connection
+    const rows = this.requireFixture()
       .prepare(
         `SELECT library_space_id, collection_id FROM workspace_library_collection_links
          WHERE workspace_id = ? ORDER BY created_at, collection_id`,
@@ -150,7 +156,7 @@ export class WorkspaceLibraryBindingService {
   listByLibrarySpace(librarySpaceId: string): string[] {
     const ls = librarySpaceId.trim();
     if (!ls) return [];
-    const rows = this.db.connection
+    const rows = this.requireFixture()
       .prepare(
         `SELECT workspace_id FROM workspace_library_links
          WHERE library_space_id = ? ORDER BY created_at, workspace_id`,
@@ -162,7 +168,7 @@ export class WorkspaceLibraryBindingService {
   listByCollection(collectionId: string): string[] {
     const cid = collectionId.trim();
     if (!cid) return [];
-    const rows = this.db.connection
+    const rows = this.requireFixture()
       .prepare(
         `SELECT workspace_id FROM workspace_library_collection_links
          WHERE collection_id = ? ORDER BY created_at, workspace_id`,
@@ -181,14 +187,15 @@ export class WorkspaceLibraryBindingService {
     const ids = [...scopeSpaceIds].map((id) => id.trim()).filter(Boolean);
     if (ids.length === 0) return { librarySpaceIds: [], collections: [] };
     const placeholders = ids.map(() => "?").join(",");
-    const spaceRows = this.db.connection
+    const conn = this.requireFixture();
+    const spaceRows = conn
       .prepare(
         `SELECT DISTINCT library_space_id FROM workspace_library_links
          WHERE workspace_id IN (${placeholders})
          ORDER BY library_space_id`,
       )
       .all(...ids) as Array<{ library_space_id: string }>;
-    const collectionRows = this.db.connection
+    const collectionRows = conn
       .prepare(
         `SELECT DISTINCT library_space_id, collection_id FROM workspace_library_collection_links
          WHERE workspace_id IN (${placeholders})

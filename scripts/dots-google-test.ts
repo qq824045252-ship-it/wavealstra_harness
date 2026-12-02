@@ -5,6 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { DotsGoogleAccounts, type runDotsGoogle } from "../src/main/dots/DotsGoogleAccounts";
 import { DotsGoogleMonitor } from "../src/main/dots/DotsGoogleMonitor";
+import { isDotsGoogleScheduleStalled } from "../src/shared/dots-google";
 import { normalizeDotsSettings } from "../src/shared/dots-settings";
 
 const root = await mkdtemp(join(tmpdir(), "mybuddy-dots-google-"));
@@ -74,48 +75,65 @@ try {
     gmail: { accounts: ["personal"], intervalMinutes: 5 },
     calendar: { accounts: ["company"], mode: "daily", dailyTime: "08:45" },
   } }).google;
-  const startMonitoring = () => {
+  const createMonitor = () => {
     const monitor = new DotsGoogleMonitor(restarted, () => rules, () => paused,
       notice => events.push(notice.title + " · " + notice.body), command, () => clock);
     monitors.push(monitor);
-    monitor.start();
     return monitor;
   };
-  const until = async (condition: () => boolean) => {
-    for (let attempt = 0; attempt < 60; attempt++) {
-      if (condition()) return;
-      await delay(10);
-    }
-    assert(condition(), "timed check did not settle");
-  };
-  let monitor = startMonitoring();
-  await until(() => monitor.status().gmail.personal?.checkedAt === clock && monitor.status().calendar.company?.checkedAt === clock);
+  // Fresh instance executes immediately on runCycle() with no start() gate or local timer.
+  let monitor = createMonitor();
+  await monitor.runCycle();
+  assert.equal(monitor.status().gmail.personal?.checkedAt, clock);
+  assert.equal(monitor.status().calendar.company?.checkedAt, clock);
   assert.deepEqual(events, []);
   assert.equal(monitor.status().gmail.personal?.nextAt, new Date(2026, 10, 24, 8, 5).getTime());
   assert.equal(monitor.status().calendar.company?.nextAt, new Date(2026, 10, 24, 8, 45).getTime());
+  assert.equal(isDotsGoogleScheduleStalled(rules.gmail, monitor.status().gmail.personal, false, new Date(2026, 10, 24, 8, 15).getTime()), false);
+  assert.equal(isDotsGoogleScheduleStalled(rules.gmail, monitor.status().gmail.personal, false, new Date(2026, 10, 24, 8, 15, 1).getTime()), true);
+  assert.equal(isDotsGoogleScheduleStalled(rules.gmail, monitor.status().gmail.personal, true, new Date(2026, 10, 24, 12, 0).getTime()), false);
 
   clock = new Date(2026, 10, 24, 8, 5).getTime();
-  monitor.refresh();
-  await until(() => monitor.status().gmail.personal?.checkedAt === clock);
+  await monitor.runCycle();
+  assert.equal(monitor.status().gmail.personal?.checkedAt, clock);
+  assert.equal(monitor.status().gmail.personal?.nextAt, new Date(2026, 10, 24, 8, 10).getTime());
   assert.deepEqual(events, ["Dots · 个人邮箱 · 收件箱有 2 封新邮件。"]);
   assert.equal(calendarApis, 1);
 
   clock = new Date(2026, 10, 24, 8, 10).getTime();
   paused = true;
-  monitor.refresh();
+  await monitor.runCycle();
   assert.equal(events.length, 1);
   paused = false;
-  monitor.refresh();
-  await until(() => monitor.status().gmail.personal?.checkedAt === clock && events.length === 2);
+  await monitor.runCycle();
+  assert.equal(monitor.status().gmail.personal?.checkedAt, clock);
+  assert.equal(events.length, 2);
   assert.match(events[1], /公司日历.*08:40.*公司例会/);
   await monitor.close();
   await restarted.login("company");
   clock += 60_000;
-  monitor = startMonitoring();
-  monitor.refresh();
+  monitor = createMonitor();
+  await monitor.runCycle();
   assert.equal(events.length, 2);
   assert.equal(calendarApis, 1);
-  console.log("PASS Dots Google browser authorization, account isolation, failed replacement recovery, independent checks, and reminder dedupe after restart");
+
+  // Unexpected top-level delivery/host failure surfaces instead of being silently swallowed.
+  const failingMonitor = new DotsGoogleMonitor(
+    restarted,
+    () => ({ ...rules, gmail: { ...rules.gmail, intervalMinutes: 3 } }),
+    () => false,
+    () => { throw new Error("deliver boom"); },
+    async (dir, args, options) => {
+      if (args.includes("history")) {
+        return { historyId: "103", history: [{ messagesAdded: [{ message: { id: "third" } }] }] };
+      }
+      return command(dir, args, options);
+    },
+    () => clock + 60_000,
+  );
+  monitors.push(failingMonitor);
+  await assert.rejects(() => failingMonitor.runCycle(), /deliver boom/);
+  console.log("PASS Dots Google browser authorization, account isolation, failed replacement recovery, independent checks, stalled detection, and observable errors");
 } finally {
   await Promise.all(monitors.map(monitor => monitor.close()));
   await accounts.close();

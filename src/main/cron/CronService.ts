@@ -104,6 +104,60 @@ function buildExecutionPrompt(
   return `【自动化任务配置】\n${lines.join("\n")}\n\n${job.prompt}`;
 }
 
+export function dispatchCronCoreEvent(
+  event: { domain: string; kind: string; entityId: string; payload: unknown },
+  deps: {
+    broadcast: (payload: unknown) => void;
+    onProjectRun?: (projectId: string, summary: { runId: string; jobName: string; status: "success" | "failed"; error?: string }) => void;
+    onRunNotification?: (summary: {
+      runId: string;
+      jobId: string;
+      jobName: string;
+      taskId: string;
+      projectId?: string;
+      status: "success" | "failed";
+      error?: string;
+      message?: string;
+    }) => void;
+    onDotsReminder?: (event: { jobId: string; jobName: string; occurrence: number }) => void;
+    authorizeDotsNotification?: (source: string) => Promise<boolean>;
+    isStopped?: () => boolean;
+  },
+): void {
+  if (event.domain !== "cron" || deps.isStopped?.()) return;
+  const payload = (event.payload && typeof event.payload === "object" ? event.payload : {}) as Record<string, unknown>;
+  if (event.kind === "cron.jobUpdated" || event.kind === "cron.runStarted" || event.kind === "cron.runSkipped" || event.kind === "cron.runSettled") {
+    deps.broadcast(payload);
+    return;
+  }
+  if (event.kind === "cron.dotsReminder") {
+    const jobId = typeof payload.jobId === "string" ? payload.jobId : "";
+    const jobName = typeof payload.jobName === "string" ? payload.jobName : "";
+    const occurrence = typeof payload.occurrence === "number" ? payload.occurrence : 0;
+    if (jobId) deps.onDotsReminder?.({ jobId, jobName, occurrence });
+    return;
+  }
+  if (event.kind === "cron.runSummary") {
+    const jobId = typeof payload.jobId === "string" ? payload.jobId : "";
+    const jobName = typeof payload.jobName === "string" ? payload.jobName : "";
+    const runId = typeof payload.runId === "string" ? payload.runId : "";
+    const taskId = typeof payload.taskId === "string" ? payload.taskId : undefined;
+    const projectId = typeof payload.projectId === "string" ? payload.projectId : undefined;
+    const status = payload.status === "success" ? "success" : "failed";
+    const error = typeof payload.error === "string" ? payload.error : undefined;
+    const message = typeof payload.message === "string" ? payload.message : undefined;
+    const notifyUser = payload.notifyUser === true;
+    if (projectId) deps.onProjectRun?.(projectId, { runId, jobName, status, error });
+    if (notifyUser && taskId) {
+      const publish = () => deps.onRunNotification?.({ runId, jobId, jobName, taskId, projectId, status, error, ...(message ? { message } : {}) });
+      if (taskId !== DOTS_TASK_ID || !deps.authorizeDotsNotification) publish();
+      else void deps.authorizeDotsNotification(`cron-${runId}-input`)
+        .then(allowed => { if (allowed && !deps.isStopped?.()) publish(); })
+        .catch(err => console.warn("[CronService] 无法复核 Dots 定时消息授权", err));
+    }
+  }
+}
+
 export class CronService {
   private readonly timers = new Map<string, SegmentedTimer>();
   private readonly runningJobs = new Set<string>();
@@ -133,8 +187,9 @@ export class CronService {
     private readonly weeklyMaintenance?: {start(): void; stopSchedule(): void},
     private readonly dotsReminderSink?: (event: { jobId: string; jobName: string; occurrence: number }) => void,
   ) {
-    if (this.coreOwnsScheduling || db.readonly) return;
-    db.connection.exec(`CREATE TABLE IF NOT EXISTS cron_run_inputs (
+    const fixture = db.fixtureConnection;
+    if (this.coreOwnsScheduling || !fixture || db.readonly) return;
+    fixture.exec(`CREATE TABLE IF NOT EXISTS cron_run_inputs (
       run_id TEXT PRIMARY KEY REFERENCES cron_runs(id) ON DELETE CASCADE, request_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS dots_schedule_origins(job_id TEXT PRIMARY KEY REFERENCES cron_jobs(id) ON DELETE CASCADE,
         source TEXT NOT NULL, conversation INTEGER NOT NULL, entry INTEGER NOT NULL);
@@ -144,6 +199,12 @@ export class CronService {
         holder TEXT NOT NULL, PRIMARY KEY(job_id,holder));
       CREATE TABLE IF NOT EXISTS dots_schedule_notices(job_id TEXT PRIMARY KEY REFERENCES cron_jobs(id) ON DELETE CASCADE,
         occurrence INTEGER NOT NULL)`);
+  }
+
+  private get fixture() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下禁止直接访问 cron SQLite 表");
+    return conn;
   }
 
   private get coreOwnsScheduling(): boolean {
@@ -184,38 +245,14 @@ export class CronService {
   }
 
   handleCoreEvent(event: { domain: string; kind: string; entityId: string; payload: unknown }): void {
-    if (event.domain !== "cron" || this.stopped) return;
-    const payload = (event.payload && typeof event.payload === "object" ? event.payload : {}) as Record<string, unknown>;
-    if (event.kind === "cron.jobUpdated" || event.kind === "cron.runStarted" || event.kind === "cron.runSkipped" || event.kind === "cron.runSettled") {
-      broadcast(CronIpc.event, payload);
-      return;
-    }
-    if (event.kind === "cron.dotsReminder") {
-      const jobId = typeof payload.jobId === "string" ? payload.jobId : "";
-      const jobName = typeof payload.jobName === "string" ? payload.jobName : "";
-      const occurrence = typeof payload.occurrence === "number" ? payload.occurrence : 0;
-      if (jobId) this.dotsReminderSink?.({ jobId, jobName, occurrence });
-      return;
-    }
-    if (event.kind === "cron.runSummary") {
-      const jobId = typeof payload.jobId === "string" ? payload.jobId : "";
-      const jobName = typeof payload.jobName === "string" ? payload.jobName : "";
-      const runId = typeof payload.runId === "string" ? payload.runId : "";
-      const taskId = typeof payload.taskId === "string" ? payload.taskId : undefined;
-      const projectId = typeof payload.projectId === "string" ? payload.projectId : undefined;
-      const status = payload.status === "success" ? "success" : "failed";
-      const error = typeof payload.error === "string" ? payload.error : undefined;
-      const message = typeof payload.message === "string" ? payload.message : undefined;
-      const notifyUser = payload.notifyUser === true;
-      if (projectId) this.notifyProjectRun({ id: jobId, name: jobName, projectId }, runId, status, error);
-      if (notifyUser && taskId) {
-        const publish = () => this.runNotificationSink?.({ runId, jobId, jobName, taskId, projectId, status, error, ...(message ? { message } : {}) });
-        if (taskId !== DOTS_TASK_ID) publish();
-        else void this.readDotsRunAuthorization({ kind: "dotsRunAuthorization", source: `cron-${runId}-input`, purpose: "notification" })
-          .then(allowed => { if (allowed && !this.stopped) publish(); })
-          .catch(error => console.warn("[CronService] 无法复核 Dots 定时消息授权", error));
-      }
-    }
+    dispatchCronCoreEvent(event, {
+      broadcast: payload => broadcast(CronIpc.event, payload),
+      onProjectRun: (projectId, summary) => this.notifyProjectRun({ id: "", name: summary.jobName, projectId }, summary.runId, summary.status, summary.error),
+      onRunNotification: summary => this.runNotificationSink?.(summary),
+      onDotsReminder: reminder => this.dotsReminderSink?.(reminder),
+      authorizeDotsNotification: source => this.readDotsRunAuthorization({ kind: "dotsRunAuthorization", source, purpose: "notification" }),
+      isStopped: () => this.stopped,
+    });
   }
 
   start(): void {
@@ -293,35 +330,40 @@ export class CronService {
   }
 
   suspendDotsTimers(): void {
-    if (!this.started) return;
-    this.dotsSuspended = true;
+    if (this.stopped) return;
     if (this.coreOwnsScheduling) {
-      void this.syncCoreConfig().catch(() => undefined);
+      this.dotsSuspended = true;
+      void this.syncCoreConfig().catch(error => console.warn("[CronService] syncCoreConfig failed on suspend:", error));
       return;
     }
+    if (!this.started) return;
+    this.dotsSuspended = true;
     for (const job of this.listForTask(DOTS_TASK_ID)) this.disarm(job.id);
   }
 
   resumeDotsTimers(): void {
-    if (!this.started || !this.dotsSuspended) return;
-    this.dotsSuspended = false;
+    if (this.stopped || !this.dotsSuspended) return;
     if (this.coreOwnsScheduling) {
-      void this.syncCoreConfig().catch(() => undefined);
+      this.dotsSuspended = false;
+      void this.syncCoreConfig().catch(error => console.warn("[CronService] syncCoreConfig failed on resume:", error));
       return;
     }
+    if (!this.started) return;
+    this.dotsSuspended = false;
     for (const job of this.listForTask(DOTS_TASK_ID)) {
       if (job.enabled && !this.runningJobs.has(job.id)) this.arm(job, true);
     }
   }
 
   refreshDotsPolicy(): void {
-    if (!this.started) return;
+    if (this.stopped) return;
     if (this.coreOwnsScheduling) {
       void this.syncCoreConfig()
         .then(() => this.db.runtimeAuditReader?.cronScheduler?.({ action: "scanRecovery" }))
-        .catch(() => undefined);
+        .catch(error => console.warn("[CronService] refreshDotsPolicy failed:", error));
       return;
     }
+    if (!this.started) return;
     for (const run of this.db.listRunningCronRuns()) {
       const job = this.db.getCronJob(run.jobId);
       if (job?.sourceTaskId !== DOTS_TASK_ID || this.runningJobs.has(job.id)) continue;
@@ -359,7 +401,7 @@ export class CronService {
 
   private scheduleOwner(jobId: string) {
     if (this.coreOwnsScheduling) throw new Error("Core 模式下禁止同步读取 dots_schedule_scopes");
-    return this.db.connection.prepare("SELECT task_id AS taskId, space_id AS spaceId FROM dots_schedule_scopes WHERE job_id=?")
+    return this.fixture.prepare("SELECT task_id AS taskId, space_id AS spaceId FROM dots_schedule_scopes WHERE job_id=?")
       .get(jobId) as { taskId?: string; spaceId?: string } | undefined;
   }
 
@@ -437,14 +479,14 @@ export class CronService {
       }
       return false;
     }
-    return Boolean(this.db.connection.prepare("SELECT 1 FROM dots_schedule_holds WHERE job_id=? AND (holder<>'manual' OR ?=0)")
+    return Boolean(this.fixture.prepare("SELECT 1 FROM dots_schedule_holds WHERE job_id=? AND (holder<>'manual' OR ?=0)")
       .get(jobId, Number(ignoreManualHold)));
   }
 
   private currentScheduleHolders(jobId: string): Set<string> {
     const pending = this.pendingScheduleHolds.get(jobId);
     if (pending !== undefined) return new Set(pending);
-    const rows = this.db.connection.prepare("SELECT holder FROM dots_schedule_holds WHERE job_id=?").all(jobId) as Array<{ holder: string }>;
+    const rows = this.fixture.prepare("SELECT holder FROM dots_schedule_holds WHERE job_id=?").all(jobId) as Array<{ holder: string }>;
     return new Set(rows.map(r => r.holder));
   }
 
@@ -469,10 +511,10 @@ export class CronService {
     if (this.coreOwnsScheduling) throw new Error("Core 模式下禁止同步检查 dotsFollowupPaused");
     const owner = jobId ? this.scheduleOwner(jobId) : undefined;
     if (jobId && this.hasScheduleHold(jobId, ignoreManualHold)) return true;
-    if (owner?.taskId && this.db.connection.prepare("SELECT 1 FROM sqlite_master WHERE name='dots_target_controls'").get()
-      && this.db.connection.prepare("SELECT 1 FROM dots_target_controls WHERE task_id=?").get(owner.taskId)) return true;
-    return !!this.db.connection.prepare("SELECT 1 FROM sqlite_master WHERE name='dots_proactive_pauses'").get() &&
-      !!this.db.connection.prepare("SELECT 1 FROM dots_proactive_pauses WHERE scope IN ('',?)").get(spaceId ?? owner?.spaceId ?? "");
+    if (owner?.taskId && this.fixture.prepare("SELECT 1 FROM sqlite_master WHERE name='dots_target_controls'").get()
+      && this.fixture.prepare("SELECT 1 FROM dots_target_controls WHERE task_id=?").get(owner.taskId)) return true;
+    return !!this.fixture.prepare("SELECT 1 FROM sqlite_master WHERE name='dots_proactive_pauses'").get() &&
+      !!this.fixture.prepare("SELECT 1 FROM dots_proactive_pauses WHERE scope IN ('',?)").get(spaceId ?? owner?.spaceId ?? "");
   }
 
   async holdDotsScheduleAsync(id: string, holder: string, pause: boolean): Promise<string> {
@@ -521,14 +563,14 @@ export class CronService {
       }
       return this.getForTask(DOTS_TASK_ID, id).status;
     }
-    return this.db.connection.transaction(() => {
+    return this.fixture.transaction(() => {
       const job = this.requireTaskJob(DOTS_TASK_ID, id);
-      const holds = this.db.connection.prepare("SELECT 1 FROM dots_schedule_holds WHERE job_id=?");
+      const holds = this.fixture.prepare("SELECT 1 FROM dots_schedule_holds WHERE job_id=?");
       if (pause && !job.cancelledAt && (job.enabled || holds.get(id))) {
-        this.db.connection.prepare("INSERT OR IGNORE INTO dots_schedule_holds VALUES(?,?)").run(id, holder);
+        this.fixture.prepare("INSERT OR IGNORE INTO dots_schedule_holds VALUES(?,?)").run(id, holder);
         if (job.enabled) this.setEnabled(id, false);
       } else if (!pause) {
-        const changed = this.db.connection.prepare("DELETE FROM dots_schedule_holds WHERE job_id=? AND holder=?").run(id, holder).changes;
+        const changed = this.fixture.prepare("DELETE FROM dots_schedule_holds WHERE job_id=? AND holder=?").run(id, holder).changes;
         if (changed && !job.cancelledAt && (job.maxRuns === undefined || (job.runCount ?? 0) < job.maxRuns)
           && !this.unavailableReason(job) && !this.dotsFollowupPaused(DOTS_TASK_ID, id)) this.setEnabled(id, true);
       }
@@ -549,7 +591,7 @@ export class CronService {
         if (!allowed) throw new DotsIntentChanged("原定时跟进已暂停、取消或不可用");
       });
     }
-    const run = this.db.connection.prepare("SELECT job_id FROM cron_runs WHERE id=? AND task_id=?")
+    const run = this.fixture.prepare("SELECT job_id FROM cron_runs WHERE id=? AND task_id=?")
       .get(source.slice("cron-".length, -"-input".length), DOTS_TASK_ID) as { job_id: string } | undefined;
     const job = run && this.db.getCronJob(run.job_id);
     if (!job || job.sourceTaskId !== DOTS_TASK_ID || job.cancelledAt !== undefined || this.unavailableReason(job) || this.dotsPolicy(job) !== "continue"
@@ -713,11 +755,11 @@ export class CronService {
       if (job.enabled && this.started) this.arm(job, true);
       return job;
     }
-    return this.db.connection.transaction(() => {
+    return this.fixture.transaction(() => {
       const job = create();
-      this.db.connection.prepare("INSERT INTO dots_schedule_origins VALUES(?,?,?,?)")
+      this.fixture.prepare("INSERT INTO dots_schedule_origins VALUES(?,?,?,?)")
         .run(job.id, provenance.source, provenance.origin.conversationId, provenance.origin.entryId);
-      if (provenance.owner) this.db.connection.prepare("INSERT INTO dots_schedule_scopes VALUES(?,?,?)")
+      if (provenance.owner) this.fixture.prepare("INSERT INTO dots_schedule_scopes VALUES(?,?,?)")
         .run(job.id, provenance.owner.taskId ?? null, provenance.owner.spaceId ?? null);
       if (job.enabled && this.started) this.arm(job, true);
       return job;
@@ -964,12 +1006,12 @@ export class CronService {
       this.setEnabled(id, enabled);
       return;
     }
-    this.db.connection.transaction(() => {
+    this.fixture.transaction(() => {
       if (enabled) {
-        this.db.connection.prepare("DELETE FROM dots_schedule_holds WHERE job_id=? AND holder='manual'").run(id);
+        this.fixture.prepare("DELETE FROM dots_schedule_holds WHERE job_id=? AND holder='manual'").run(id);
         this.setEnabled(id, true);
       } else {
-        this.db.connection.prepare("INSERT OR IGNORE INTO dots_schedule_holds VALUES(?,'manual')").run(id);
+        this.fixture.prepare("INSERT OR IGNORE INTO dots_schedule_holds VALUES(?,'manual')").run(id);
         this.setEnabled(id, false);
       }
     })();
@@ -1031,7 +1073,7 @@ export class CronService {
   removeProject(projectId: string): void {
     const ids = this.requiresRustWrites
       ? this.removeProjectData(projectId)
-      : this.db.connection.transaction(() => this.removeProjectData(projectId)).immediate();
+      : this.fixture.transaction(() => this.removeProjectData(projectId)).immediate();
     this.publishRemovedProjectJobs(ids);
   }
 
@@ -1075,7 +1117,8 @@ export class CronService {
     this.disarm(job.id);
     if (this.coreOwnsScheduling) {
       if (!this.stopped && this.db.runtimeAuditReader?.cronScheduler) {
-        void this.db.runtimeAuditReader.cronScheduler({ action: "refreshJob", jobId: job.id, restoring }).catch(() => undefined);
+        void this.db.runtimeAuditReader.cronScheduler({ action: "refreshJob", jobId: job.id, restoring })
+          .catch(error => console.warn("[CronService] refreshJob failed:", job.id, error));
       }
       return;
     }
@@ -1140,8 +1183,8 @@ export class CronService {
             });
             if (notice?.changed) this.dotsReminderSink?.(event);
           } else {
-            this.db.connection.transaction(() => {
-              const written = this.db.connection.prepare(`INSERT INTO dots_schedule_notices VALUES(?,?) ON CONFLICT(job_id)
+            this.fixture.transaction(() => {
+              const written = this.fixture.prepare(`INSERT INTO dots_schedule_notices VALUES(?,?) ON CONFLICT(job_id)
                 DO UPDATE SET occurrence=excluded.occurrence WHERE occurrence<excluded.occurrence`).run(event.jobId,event.occurrence);
               if (written.changes) this.dotsReminderSink?.(event);
             })();
@@ -1423,7 +1466,7 @@ export class CronService {
 
   private projectUnavailableReason(projectId?: string): string | undefined {
     if (!projectId) return undefined;
-    const row = this.db.connection
+    const row = this.fixture
       .prepare("SELECT archived FROM projects WHERE id = ?")
       .get(projectId) as { archived: number } | undefined;
     if (!row) return "所属项目不存在，自动化已停用";

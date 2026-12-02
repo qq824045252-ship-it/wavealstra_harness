@@ -148,7 +148,11 @@ export class MemorySkillLearningService {
     this.memories = memories ?? new MemoryRepository(db);
   }
 
-  private get conn() { return this.db.connection; }
+  private get conn() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下技能学习候选需经 Rust 核心读写");
+    return conn;
+  }
 
   private get requiresRustWrites(): boolean {
     return Boolean(this.db.readonly || this.db.runtimeAuditReader?.supervised);

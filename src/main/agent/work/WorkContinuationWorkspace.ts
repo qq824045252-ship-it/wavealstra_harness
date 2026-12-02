@@ -6,9 +6,11 @@ import type { WorkService } from "./WorkService";
  * execution directory. Renderer Task.cwd and arbitrary task ancestry grant nothing.
  * A new Durable store/Task still owns the continuation's execution identity. */
 export function resolveWorkContinuationCwd(db: AppDatabase, works: WorkService, taskId: string): string | undefined {
+  const conn = db.fixtureConnection;
+  if (!conn) throw new Error("Core 模式下补跑目录解析需经 Rust 核心查询");
   const request = z.object({ work_id: z.string(), continuation_plan_id: z.string().nullable(),
     intent_revision: z.number(), input_snapshot_id: z.string(), state: z.string() }).optional()
-    .parse(db.connection.prepare("SELECT work_id,continuation_plan_id,intent_revision,input_snapshot_id,state FROM work_dispatch_requests WHERE task_id=?").get(taskId));
+    .parse(conn.prepare("SELECT work_id,continuation_plan_id,intent_revision,input_snapshot_id,state FROM work_dispatch_requests WHERE task_id=?").get(taskId));
   if (!request?.continuation_plan_id) return undefined;
   const work = works.getWork(request.work_id);
   const plan = works.partialResults.plans(request.work_id).find(item => item.planId === request.continuation_plan_id);

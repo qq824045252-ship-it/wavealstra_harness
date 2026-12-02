@@ -33,14 +33,9 @@ import { GoogleWorkspaceWriteIpc } from "../shared/google-workspace-write";
 import { googleWorkspaceWriteService } from "./connectors/GoogleWorkspaceWriteService";
 import { GoogleWorkspaceIpc } from "../shared/google-workspace";
 import { googleWorkspaceService } from "./connectors/GoogleWorkspaceService";
-import { DotsGoogleIpc, normalizeDotsGoogleRules, type DotsGoogleAccount, type DotsGoogleStatus } from "../shared/dots-google";
+import { DotsGoogleIpc, type DotsGoogleAccount, type DotsGoogleStatus } from "../shared/dots-google";
 import { DotsGoogleAccounts } from "./dots/DotsGoogleAccounts";
-import { DotsGoogleMonitor } from "./dots/DotsGoogleMonitor";
-import { DotsGoogleReads } from "./dots/DotsGoogleReads";
-import { DotsDiscovery } from "./dots/DotsDiscovery";
-import { DotsProactiveDelivery } from "./dots/DotsProactiveDelivery";
-import { DotsDiscoveryIpc, normalizeDreamSettings, normalizeRssSubscriptions } from "../shared/dots-discovery";
-import { search as searchDotsPublicWeb } from "./capabilities/web-access/gemini-search";
+import { DotsDiscoveryIpc, normalizeDreamSettings, type DotsDiscoveryStatus } from "../shared/dots-discovery";
 import { AppSettingsStore } from "./AppSettingsStore";
 import "./agent-environment";
 import type { BrowserOpenOptions } from "../shared/browser-tabs";
@@ -243,8 +238,7 @@ import { PromptContextService } from "./artifact/PromptContextService";
 import { WorkspaceSharedContextService } from "./workspace/WorkspaceSharedContextService";
 import { SelectionStore } from "./artifact/SelectionStore";
 import { WebArtifactRuntime } from "./artifact/WebArtifactRuntime";
-import { CronService } from "./cron/CronService";
-import { TaskTerminalService } from "./terminal/TaskTerminalService";
+import { dispatchCronCoreEvent } from "./cron/CronService";
 import { AppDatabase, CURRENT_DATABASE_SCHEMA_VERSION } from "./db/AppDatabase";
 import { TaskBoardRepository } from "./task/TaskBoardRepository";
 import { DotsIpc, DOTS_TASK_ID } from "../shared/dots";
@@ -409,12 +403,8 @@ let externalAgentRuntime: ExternalAgentRuntime;
 let conversationBranchService: ConversationBranchService;
 /** 扩展栏终端宿主（按 taskId 保活 PTY；App 退出时 dispose） */
 let terminalHost: TerminalHost | null = null;
-let cronService: CronService;
 let dotsReporting: DotsReporting | undefined;
 let dotsGoogleAccounts: DotsGoogleAccounts;
-let dotsGoogleMonitor: DotsGoogleMonitor;
-let dotsDiscovery: DotsDiscovery;
-let dotsProactiveDelivery: DotsProactiveDelivery;
 let gatewayService: GatewayService;
 let memoryGatewayController: MemoryGatewayController | null = null;
 let externalCliMemoryBridge: ExternalCliMemoryBridge | null = null;
@@ -911,7 +901,7 @@ function registerIpc(memoryKernel: MemoryService): void {
     db.runtimeAuditReader);
   dotsDelegations = dots;
   dotsActions = new DotsActions(db, agentService, {
-    link: (...args) => dots.link(...args), list: () => dots.list(),
+    link: (...args) => dots.link(...args), list: () => dots.listAsync(),
     observeTool: event => dots.observeTool(event),
     observeProgress: (...args) => dots.observeProgress(...args),
     rememberOrigin: (source, origin) => dots.rememberOrigin(source, origin),
@@ -947,30 +937,21 @@ function registerIpc(memoryKernel: MemoryService): void {
     db.runtimeAuditReader);
   dotsReporting = reporting;
   agentService.setDotsForeground(() => reporting.beginForeground());
-  if (db.fixtureConnection) dots.connect((job, request) => actions.followup(job, request), (reply, current) => reporting.append(reply, current),
-    taskId => actions.allowsResult(taskId), kind => actions.allowsReply(kind));
   agentService.setDotsActions(dotsActions);
   agentService.setDotsDesktopPreview(dotsDesktopPreview);
   ipcMain.handle(DotsIpc.open, () => agentService.openDots());
   ipcMain.handle(DotsIpc.newConversation, () => agentService.newDotsConversation());
   ipcMain.handle(DotsIpc.list, (_event, sourceIds?: string[]) => {
     const core = db.runtimeAuditReader;
-    return core?.supervised
-      ? core.readDotsDelegations(sourceIds, resolveDotsPreferences(agentService.getAppSettings().dotsSettings).spaceIds)
-      : dots.list(sourceIds).filter(row => actions.allowsResult(row.taskId));
+    if (!core?.supervised) throw new Error("Dots 委派列表需要 Rust Core");
+    return core.readDotsDelegations(sourceIds, resolveDotsPreferences(agentService.getAppSettings().dotsSettings).spaceIds);
   });
   ipcMain.handle(DotsIpc.activity, () => activity.readList(resolveDotsPreferences(agentService.getAppSettings().dotsSettings).spaceIds));
   ipcMain.handle(DotsIpc.report, () => reporting.snapshot());
   ipcMain.handle(DotsIpc.taskDelivery, async (_event, taskId: string) => {
     const core = db.runtimeAuditReader;
-    if (core?.supervised) {
-      return await core.readLatestDotsReply(taskId, resolveDotsPreferences(agentService.getAppSettings().dotsSettings).spaceIds);
-    }
-    const visible = () => taskId !== DOTS_TASK_ID && actions.allowsResult(taskId) && !db.isTaskEffectiveArchived(taskId)
-      && db.getTaskExecutionWorkspaceState(taskId)?.state !== "trashed";
-    if (!visible()) return;
-    const delivery = await dots.latestTaskDelivery(taskId);
-    return visible() ? delivery : undefined;
+    if (!core?.supervised) throw new Error("Dots 交付状态需要 Rust Core");
+    return await core.readLatestDotsReply(taskId, resolveDotsPreferences(agentService.getAppSettings().dotsSettings).spaceIds);
   });
   ipcMain.handle(DotsIpc.getPromptSegments, () => agentService.getDotsPromptSegments());
   agentService.onPatch(patch => dots.onPatch(patch));
@@ -1644,25 +1625,10 @@ function registerIpc(memoryKernel: MemoryService): void {
       join(homedir(), "Library", "Application Support", "gws")],
   );
   const googleSettings = new AppSettingsStore();
-  dotsProactiveDelivery = new DotsProactiveDelivery(db.fixtureConnection,
-    () => googleSettings.read().dotsSettings?.followupMode === "paused",
-    (key, text, current) => agentService.appendDotsProactive(key, text, current),
-    db.runtimeAuditReader);
-  dotsGoogleMonitor = new DotsGoogleMonitor(dotsGoogleAccounts,
-    () => normalizeDotsGoogleRules(googleSettings.read().dotsSettings?.google),
-    () => googleSettings.read().dotsSettings?.followupMode === "paused",
-    notice => {
-      dotsProactiveDelivery.post({ ...notice, source: "Google" });
-      notificationService.post({
-        type: "reminder.due", level: "info", title: notice.title, body: notice.body,
-        sourceType: "automation", sourceId: "dots-google", taskId: DOTS_TASK_ID, dedupeKey: notice.key,
-      });
-    },
-    undefined,
-    undefined,
-    { coreControlled: Boolean(db.runtimeAuditReader?.supervised) },
-  );
-  const googleStatus = (): DotsGoogleStatus => ({ accounts: dotsGoogleAccounts.status(), sources: dotsGoogleMonitor.status() });
+  const googleStatus = async (): Promise<DotsGoogleStatus> => ({
+    accounts: dotsGoogleAccounts.status(),
+    sources: await agentService.dispatchHostControl<DotsGoogleStatus["sources"]>("dotsGoogleStatus", {}, { taskId: "__dots_google__" }),
+  });
   const googleAccount = (value: unknown): DotsGoogleAccount => {
     if (value !== "personal" && value !== "company") throw new Error("未知的 Google 账号位置。");
     return value;
@@ -1675,14 +1641,14 @@ function registerIpc(memoryKernel: MemoryService): void {
   ipcMain.handle(DotsGoogleIpc.login, async (event, value) => {
     assertGoogleSettingsSender(event);
     await dotsGoogleAccounts.login(googleAccount(value));
-    dotsGoogleMonitor.refresh();
-    return googleStatus();
+    const sources = await agentService.dispatchHostControl<DotsGoogleStatus["sources"]>("dotsGoogleRefresh", {}, { taskId: "__dots_google__" });
+    return { accounts: dotsGoogleAccounts.status(), sources };
   });
   ipcMain.handle(DotsGoogleIpc.check, async (event, value) => {
     assertGoogleSettingsSender(event);
     await dotsGoogleAccounts.check(googleAccount(value));
-    dotsGoogleMonitor.refresh();
-    return googleStatus();
+    const sources = await agentService.dispatchHostControl<DotsGoogleStatus["sources"]>("dotsGoogleRefresh", {}, { taskId: "__dots_google__" });
+    return { accounts: dotsGoogleAccounts.status(), sources };
   });
   ipcMain.handle(DotsGoogleIpc.cancelLogin, (event, value) => {
     assertGoogleSettingsSender(event);
@@ -1695,64 +1661,18 @@ function registerIpc(memoryKernel: MemoryService): void {
     return (await memoryKernel.readExactScope("task", DOTS_TASK_ID, ["active"], 120))
       .filter(entry => entry.kind === "preference" && (!entry.validFrom || entry.validFrom <= now) && (!entry.validUntil || entry.validUntil >= now));
   };
-  dotsDiscovery = new DotsDiscovery(join(getMyBuddyDir(), "dots", "discovery"),
-    () => {
-      const { dotsSettings } = googleSettings.read();
-      return { rss: normalizeRssSubscriptions(dotsSettings?.rss), dream: normalizeDreamSettings(dotsSettings?.dream),
-        paused: dotsSettings?.followupMode === "paused" };
-    },
-    notice => {
-      dotsProactiveDelivery.post(notice);
-      notificationService.post({
-        type: "automation.completed", level: "info", title: notice.title, body: notice.body,
-        sourceType: "automation", sourceId: "dots-discovery", taskId: DOTS_TASK_ID, dedupeKey: notice.key,
-      });
-    },
-    async (query, signal) => {
-      const result = await searchDotsPublicWeb(query, {
-        signal, numResults: 6, recencyFilter: "week", includeContent: false,
-        budget: { remaining: 3, deadline: Date.now() + 30_000 },
-      });
-      if (!result.results.length && !result.providerRuns?.some(run => run.status === "success" || run.status === "empty"))
-        throw new Error("网页搜索没有可用结果回执。");
-      return result.results;
-    },
-    async (topic, items, signal) => {
-      const output = await agentService.generateDotsDream(JSON.stringify({
-        topic, results: items.map((item, index) => ({ index: index + 1, title: item.title, excerpt: item.summary })),
-      }), AbortSignal.any([signal, AbortSignal.timeout(45_000)]));
-      const parsed = JSON.parse(output.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")) as {
-        items?: Array<{ index: number; summary: string }>;
-      };
-      const seen = new Set<number>();
-      const selected = (Array.isArray(parsed.items) ? parsed.items : []).flatMap(item => {
-        if (!Number.isInteger(item?.index) || seen.has(item.index) || typeof item.summary !== "string" || !item.summary.trim()) return [];
-        const original = items[item.index - 1];
-        if (!original) return [];
-        seen.add(item.index);
-        return [{ ...original, summary: item.summary.trim().slice(0, 220) }];
-      }).slice(0, 3);
-      if (!selected.length) throw new Error("Dream 模型未返回可验证的条目编号。");
-      return selected;
-    },
-    tag => {
-      const words = [tag.name, ...tag.query.split(/[\s、，,]+/)].map(word => word.toLowerCase()).filter(word => word.length >= 2);
-      return dreamPreferences()
-        .then(entries => entries.filter(entry => words.some(word => `${entry.title} ${entry.content}`.toLowerCase().includes(word))).length);
-    },
-    undefined,
-    undefined,
-    undefined,
-    { coreControlled: Boolean(db.runtimeAuditReader?.supervised) },
-  );
-  agentService.setDotsResident({ discovery: dotsDiscovery,
-    google: new DotsGoogleReads(dotsGoogleAccounts, () => normalizeDotsGoogleRules(googleSettings.read().dotsSettings?.google)) });
-  ipcMain.handle(DotsDiscoveryIpc.status, event => { assertGoogleSettingsSender(event); return dotsDiscovery.status(); });
+  ipcMain.handle(DotsDiscoveryIpc.status, event => {
+    assertGoogleSettingsSender(event);
+    return agentService.dispatchHostControl<DotsDiscoveryStatus>("dotsDiscoveryStatus", {}, { taskId: "__dots_discovery__" });
+  });
   ipcMain.handle(DotsDiscoveryIpc.run, async (event, kind, id) => {
     assertGoogleSettingsSender(event);
     if (kind !== "rss" && kind !== "dream") throw new Error("未知的常驻能力。");
-    await dotsDiscovery.run(kind, typeof id === "string" ? id : undefined);
-    return dotsDiscovery.status();
+    return await agentService.dispatchHostControl<DotsDiscoveryStatus>(
+      "dotsDiscoveryRun",
+      { kind, id: typeof id === "string" ? id : undefined },
+      { taskId: "__dots_discovery__", timeoutMs: 120_000 },
+    );
   });
   ipcMain.handle(DotsDiscoveryIpc.suggestTags, async event => {
     assertGoogleSettingsSender(event);
@@ -1837,9 +1757,8 @@ function registerIpc(memoryKernel: MemoryService): void {
       }
     }
     if (ordinary.dotsSettings !== undefined) {
-      dotsGoogleMonitor?.refresh();
-      dotsDiscovery?.refresh();
-      void dotsProactiveDelivery?.refresh();
+      void agentService.dispatchHostControl("dotsSettingsRefresh", {}, { taskId: "__dots_settings__" })
+        .catch(error => console.warn("[Dots] 通知宿主刷新常驻配置失败:", error));
       broadcastToWindows(DotsIpc.changed, null);
     }
     // 关闭到托盘开关实时生效
@@ -2072,18 +1991,24 @@ function registerIpc(memoryKernel: MemoryService): void {
   });
   ipcMain.handle(DbIpc.archiveProject, async (_e, id: string, archived: boolean) => {
     try {
-      const project = await cronService.withPlanMaintenance(async () => {
-        const saved = await projectService.archiveAsync(id, archived);
-        if (archived) await cronService.disableProject(id);
-        return saved;
-      });
+      const project = await projectService.archiveAsync(id, archived);
+      if (archived) {
+        await agentService.dispatchHostControl("cronDisableProject", { projectId: id }, { taskId: "__cron__" });
+      }
       return { ok: true as const, project };
     } catch (err) {
       return { ok: false as const, error: err instanceof Error ? err.message : String(err) };
     }
   });
   ipcMain.handle(DbIpc.deleteProject, (_e, id: string) => deleteProjectWithLifecycle(id, {
-    db, projects: projectService, library: libraryService, cron: cronService,
+    db, projects: projectService, library: libraryService,
+    cron: {
+      withPlanMaintenance: fn => Promise.resolve(fn()),
+      removeProjectData: () => { throw new Error("Core 项目删除服务尚未初始化"); },
+      publishRemovedProjectJobs: jobIds => {
+        for (const jobId of jobIds) broadcastToWindows(CronIpc.event, { type: "remove", id: jobId });
+      },
+    },
     cancelCadence: projectId => cadenceEngine?.cancel(projectId),
   }));
 
@@ -2462,7 +2387,7 @@ function registerIpc(memoryKernel: MemoryService): void {
     await taskLifecycle.trash(id);
     dots.refresh();
     broadcastToWindows(DotsIpc.changed, null);
-    try { workGraphService.cleanupByNode("task", id); } catch {}
+    try { await workGraphService.cleanupByNodeAsync("task", id); } catch (error) { console.warn("[WorkGraph] cleanupByNodeAsync(task) failed:", id, error); }
     if (prevProjectId) {
       broadcastToWindows(DbIpc.projectTaskChanged, { projectId: prevProjectId });
       notifyProjectAttention(prevProjectId);
@@ -2512,7 +2437,7 @@ function registerIpc(memoryKernel: MemoryService): void {
   ipcMain.handle(DbIpc.deleteSpace, async (_e, id: string) => {
     const result = await deleteEmptyWorkspace(db, id, [
       { name: "工作空间工具", run: () => gadgetService.deleteByWorkspace(id) },
-      { name: "空间关联", run: () => { workGraphService.cleanupByNode("workspace", id); } },
+      { name: "空间关联", run: () => workGraphService.cleanupByNodeAsync("workspace", id) },
       { name: "终端", run: () => { terminalHost?.close({ workspaceId: id }); } },
     ]);
     if (result.ok && result.warning) console.warn(`[WorkspaceDeletion] ${result.warning}`);
@@ -2747,15 +2672,24 @@ function registerIpc(memoryKernel: MemoryService): void {
   ipcMain.handle(MemoryIpc.rejectSkillRevisionCandidate, (_e, id: string) => agentService.rejectKernelSkillRevisionCandidate(id));
   ipcMain.handle(MemoryIpc.reindexSemantic, (_e, limit?: number) => agentService.reindexKernelMemory(limit));
 
-  // Cron
-  ipcMain.handle(CronIpc.list, () => cronService.readJobs());
-  ipcMain.handle(CronIpc.overview, () => cronService.readOverview());
-  ipcMain.handle(CronIpc.runs, (_e, limit?: number) => cronService.listRuns(limit));
-  ipcMain.handle(CronIpc.upsert, (_e, job: CronJobDto) => cronService.saveUserPlan(job));
-  ipcMain.handle(CronIpc.setEnabled, (_e, id: string, enabled: boolean) => cronService.setUserPlanEnabled(id, enabled));
-  ipcMain.handle(CronIpc.remove, (_e, id: string) => cronService.deleteUserPlan(id));
+  // Cron (single instance owned by PiNodeHost; Main forwards IPC via pi_control)
+  ipcMain.handle(CronIpc.list, () => agentService.dispatchHostControl("cronList", {}, { taskId: "__cron__" }));
+  ipcMain.handle(CronIpc.overview, () => agentService.dispatchHostControl("cronOverview", {}, { taskId: "__cron__" }));
+  ipcMain.handle(CronIpc.runs, (_e, limit?: number) => agentService.dispatchHostControl("cronRuns", { limit }, { taskId: "__cron__" }));
+  ipcMain.handle(CronIpc.upsert, async (_e, job: CronJobDto) => {
+    const saved = await agentService.dispatchHostControl<CronJobDto>("cronUpsert", { job }, { taskId: "__cron__" });
+    broadcastToWindows(CronIpc.event, { type: "upsert", job: saved });
+    return saved;
+  });
+  ipcMain.handle(CronIpc.setEnabled, async (_e, id: string, enabled: boolean) => {
+    await agentService.dispatchHostControl("cronSetEnabled", { id, enabled }, { taskId: "__cron__" });
+  });
+  ipcMain.handle(CronIpc.remove, async (_e, id: string) => {
+    await agentService.dispatchHostControl("cronRemove", { id }, { taskId: "__cron__" });
+    broadcastToWindows(CronIpc.event, { type: "remove", id });
+  });
   ipcMain.handle(CronIpc.runNow, async (_e, id: string) => {
-    await cronService.runNow(id);
+    await agentService.dispatchHostControl("cronRunNow", { id }, { taskId: "__cron__" });
   });
 
   // Gateway
@@ -3392,21 +3326,24 @@ app.whenReady().then(async () => {
   powerMonitor.on("resume", () => {
     if (supervised) {
       const activeClient = uiReconnect?.getClient() ?? coreUiClient;
-      void activeClient?.maintenanceScheduler({ action: "triggerCycle", cycleKey: "project_cadence", trigger: "resume" }).catch(() => undefined);
-      void activeClient?.dotsScheduler({ action: "tick", simulateSleepJump: true }).catch(() => undefined);
+      void activeClient?.maintenanceScheduler({ action: "triggerCycle", cycleKey: "project_cadence", trigger: "resume" })
+        .catch(error => console.warn("[PowerMonitor] project_cadence resume trigger failed:", error));
+      void activeClient?.dotsScheduler({ action: "tick", simulateSleepJump: true })
+        .catch(error => console.warn("[PowerMonitor] dotsScheduler resume tick failed:", error));
+      void agentService?.dispatchHostControl("cronResumeDots", {}, { taskId: "__cron__" })
+        .catch(error => console.warn("[PowerMonitor] cronResumeDots failed:", error));
       agentService?.onSystemResume();
       return;
     }
-    cronService?.resumeDotsTimers();
-    dotsGoogleMonitor?.refresh();
-    dotsDiscovery?.refresh();
-    void dotsProactiveDelivery?.refresh();
     cadenceEngine?.catchUp();
     void cadenceEngine?.scheduleAllAsync();
     agentService?.onSystemResume();
   });
   powerMonitor.on("suspend", () => {
-    cronService?.suspendDotsTimers();
+    if (supervised) {
+      void agentService?.dispatchHostControl("cronSuspendDots", {}, { taskId: "__cron__" })
+        .catch(error => console.warn("[PowerMonitor] cronSuspendDots failed:", error));
+    }
     agentService?.onSystemSuspend();
   });
   // 外部输入入口层：通用事件契约（source/kind 白名单 + 有界校验），ingest 后仅触发既有收敛
@@ -3502,7 +3439,46 @@ app.whenReady().then(async () => {
       uiReconnect = controller;
       const dispatchEvent = (ev: import("./platform/core-business-client").CoreDomainEvent): void => {
         agentService.handleCoreExecutionEvent(ev);
-        cronService?.handleCoreEvent(ev);
+        dispatchCronCoreEvent(ev, {
+          broadcast: payload => broadcastToWindows(CronIpc.event, payload),
+          onProjectRun: (projectId, summary) => {
+            try {
+              projectEventIngestor.ingest(projectId, cronRunEventInput(summary));
+            } catch (err) {
+              console.warn(`[index] 定时任务事件投递失败 ${projectId}：`, err);
+            }
+          },
+          onRunNotification: summary => {
+            notificationService.post({
+              type: summary.status === "success" ? "automation.completed" : "automation.failed",
+              level: summary.status === "success" ? "success" : "error",
+              title: summary.message ? summary.jobName : summary.status === "success" ? "自动化已完成" : "自动化执行失败",
+              body: summary.message ?? `${summary.jobName}${summary.error ? ` · ${summary.error}` : ""}`,
+              sourceType: "automation",
+              sourceId: summary.jobId,
+              taskId: summary.taskId,
+              projectId: summary.projectId,
+              dedupeKey: `automation:${summary.jobId}:run:${summary.runId}:terminal`,
+            });
+          },
+          onDotsReminder: event => notificationService.post({
+            type: "reminder.due", level: "info", title: event.jobName, body: "定时跟进已到期。你可以让 Dots 继续处理。",
+            sourceType: "automation", sourceId: event.jobId, taskId: DOTS_TASK_ID,
+            dedupeKey: `dots-timer:${event.jobId}:${event.occurrence}`,
+          }),
+          authorizeDotsNotification: async source => {
+            const reader = db.runtimeAuditReader;
+            if (!reader?.cronData) return false;
+            const state = await reader.cronData<{ allowed: boolean; ownerSpaceId: string | null }>({
+              kind: "dotsRunAuthorization",
+              source,
+              purpose: "notification",
+            });
+            if (state?.allowed !== true) return false;
+            const current = resolveDotsPreferences(agentService.getAppSettings().dotsSettings);
+            return current.spaceIds === null || (state.ownerSpaceId !== null && current.spaceIds.includes(state.ownerSpaceId));
+          },
+        });
         dotsDelegations?.handleCoreEvent(ev);
         notificationService?.handleCoreEvent(ev);
         if (ev.domain === "maintenance" && ev.kind === "maintenance.controlSettled") {
@@ -3599,7 +3575,7 @@ app.whenReady().then(async () => {
         if (!taskLifecycle) throw new Error("TaskExecutionWorkspaceLifecycle 尚未初始化");
         return taskLifecycle.trash(id);
       } },
-    { cleanupByNode: (kind, id) => workGraphService.cleanupByNode(kind, id) },
+    { cleanupByNode: (kind, id) => workGraphService.cleanupByNodeAsync(kind, id) },
   );
   const taskNotifications = createCoreTaskNotificationListeners(db, {
     publish: notificationService.post.bind(notificationService),
@@ -3663,7 +3639,7 @@ app.whenReady().then(async () => {
       }
       // Ordinary trash retains lifecycle's best-effort handling; explicit archive purge uses strict shutdown.
       const errors: string[] = [];
-      await cronService?.withPlanMaintenance(() => cronService.disableTask(taskId));
+      await agentService.dispatchHostControl("cronDisableTask", { taskId }, { taskId: "__cron__" });
       try { await agentService.releaseTaskForDeletion(taskId); }
       catch (error) { errors.push(`任务会话：${error instanceof Error ? error.message : String(error)}`); }
       // 终端：任务删除/归档 → kill 该任务 PTY（cwd 即将移入回收区）
@@ -3704,12 +3680,12 @@ app.whenReady().then(async () => {
     lifecycle: taskLifecycle,
     afterDeleteSpace: async (spaceId) => {
       terminalHost?.close({ workspaceId: spaceId });
-      memoryKernel.detachAllInScope("workspace", spaceId);
-      workGraphService.cleanupByNode("workspace", spaceId);
+      await memoryKernel.detachAllInScopeAsync("workspace", spaceId);
+      await workGraphService.cleanupByNodeAsync("workspace", spaceId);
       await gadgetService.deleteByWorkspace(spaceId);
     },
     afterDeleteTask: async (task, sessionFiles) => {
-      memoryKernel.detachAllInScope("task", task.id);
+      await memoryKernel.detachAllInScopeAsync("task", task.id);
       for (const sessionFile of sessionFiles) {
         await removeManagedTaskSession(db, { ...task, sessionFile }, join(process.env.PI_CODING_AGENT_DIR || getMyBuddyDir(), "sessions"));
       }
@@ -4064,60 +4040,31 @@ app.whenReady().then(async () => {
       return { artifacts: history.artifacts ?? [], cwd: history.cwd };
     },
   };
-  cronService = new CronService(
-    db,
-    agentService,
-    (projectId, summary) => {
-      // 第二真实 source adapter：project-bound 定时任务完成/失败 → 项目事件（摘要+stable ref；不触发 promotion）
-      try {
-        projectEventIngestor.ingest(projectId, cronRunEventInput(summary));
-      } catch (err) {
-        console.warn(`[index] 定时任务事件投递失败 ${projectId}：`, err);
-      }
-    },
-    (summary) => {
-      notificationService.post({
-        type: summary.status === "success" ? "automation.completed" : "automation.failed",
-        level: summary.status === "success" ? "success" : "error",
-        title: summary.message ? summary.jobName : summary.status === "success" ? "自动化已完成" : "自动化执行失败",
-        body: summary.message ?? `${summary.jobName}${summary.error ? ` · ${summary.error}` : ""}`,
-        sourceType: "automation",
-        sourceId: summary.jobId,
-        taskId: summary.taskId,
-        projectId: summary.projectId,
-        dedupeKey: `automation:${summary.jobId}:run:${summary.runId}:terminal`,
-      });
-    },
-    agentService.nativeImprovement,
-    event => notificationService.post({
-      type:"reminder.due", level:"info", title:event.jobName, body:"定时跟进已到期。你可以让 Dots 继续处理。",
-      sourceType:"automation", sourceId:event.jobId, taskId:DOTS_TASK_ID,
-      dedupeKey:`dots-timer:${event.jobId}:${event.occurrence}`,
-    }),
-  );
   // 外部输入适配器（首个：IM/Gateway 投递指令 `@项目 <名>：内容` → 项目事件；fail-open）
   gatewayService = new GatewayService(db, agentService, (msg) => {
     const directive = parseProjectMessageDirective(msg.text);
     if (!directive) return;
-    const project = projectService.resolveProjectByName(directive.projectName);
-    if (!project) return;
-    try {
-      projectEventIngestor.ingest(project.id, {
-        source: "gateway",
-        kind: "message",
-        title: `外部消息（${msg.senderName ?? msg.channelId}）`,
-        body: directive.content || undefined,
-        ref: msg.messageId,
-      });
-    } catch (err) {
-      console.warn(`[index] 项目事件投递失败 ${project.id}：`, err);
-    }
+    void projectService.readProjectByName(directive.projectName).then((project) => {
+      if (!project) return;
+      try {
+        projectEventIngestor.ingest(project.id, {
+          source: "gateway",
+          kind: "message",
+          title: `外部消息（${msg.senderName ?? msg.channelId}）`,
+          body: directive.content || undefined,
+          ref: msg.messageId,
+        });
+      } catch (err) {
+        console.warn(`[index] 项目事件投递失败 ${project.id}：`, err);
+      }
+    }).catch((err) => {
+      console.warn(`[index] 项目名称解析失败 ${directive.projectName}：`, err);
+    });
   });
   gatewayService.setTrashedWorkspaceRestorer(async (taskId) => {
     await taskLifecycle.restoreFromTrash(taskId);
     broadcastToWindows(AgentIpc.event, { type: "gateway_conversation_restored", taskId });
   });
-  agentService.setLocalWorkflowServices({ cron: cronService, terminal: new TaskTerminalService(terminalHost) });
   await agentService.init();
   // User-requested design retirement: use the same recoverable deletion as the task UI.
   for (const legacy of (await db.readNonTrashedTasks({ includeExpertBindings: false })).filter(task => (task.welcomeMode as string) === "design")) {
@@ -4186,30 +4133,12 @@ app.whenReady().then(async () => {
   }
 
   await agentService.resumePersistedTasks();
-  if (!db.runtimeAuditReader?.supervised) void dotsDelegations?.recover(request => agentService.prompt(request, { durableAdmissionOnly: true }), id => {
-    const task = db.getTask(id);
-    return !!task && !task.externalAgentPin && agentService.isDotsOrdinaryTask(id) && !db.isTaskEffectiveArchived(id)
-      && db.getTaskExecutionWorkspaceState(id)?.state !== "trashed";
-  }, async (id, operation) => Boolean((await agentService.findSubmission(id, operation))?.receipt),
-    (request, source) => dotsActions?.mayRecover(request, source) ?? true,
-    (id, cwd) => agentService.matchesDotsInitialPrivateWorkspace(id, cwd))
-    .catch(error => console.warn("[Dots] 恢复委派失败", error));
-  if (db.fixtureConnection) dotsActions?.startFileWatches();
   startupMark("restoreDelivered");
-  mainTimerRegistry.mark("dots-cron-loops", "background-maintenance", mainRolePolicy.ownsDotsAndCronLoops);
-  if (mainRolePolicy.ownsDotsAndCronLoops) {
-    cronService.start();
-    dotsGoogleMonitor.start();
-    void dotsProactiveDelivery.restoreNotifications(key => dotsDiscovery.retainedLinks(key)).catch(error =>
-      console.warn("[Dots] 恢复主动通知失败", error));
-    dotsProactiveDelivery.start();
-    dotsDiscovery.start();
-  } else {
-    void db.runtimeAuditReader?.dotsScheduler?.({
-      action: "start",
-      paused: agentService.getAppSettings().dotsSettings?.followupMode === "paused",
-    }).catch(() => undefined);
-  }
+  mainTimerRegistry.mark("dots-cron-loops", "background-maintenance", false);
+  void db.runtimeAuditReader?.dotsScheduler?.({
+    action: "start",
+    paused: agentService.getAppSettings().dotsSettings?.followupMode === "paused",
+  }).catch(error => console.warn("[Dots] Core dotsScheduler start failed:", error));
   startupMark("cronReady");
   // 启动时恢复上次已连接的 IM 通道（Telegram 长轮询 / 飞书 / 企微 / 微信）
   void gatewayService.restoreChannels().catch(error => {
@@ -4273,8 +4202,7 @@ app.on("before-quit", (event) => {
     try { trayService?.dispose(); } catch { /* best effort */ }
     dotsDelegations?.close();
     await dotsActions?.closeFileWatches();
-    await Promise.allSettled([dotsGoogleMonitor?.close(), dotsGoogleAccounts?.close(), dotsDiscovery?.close(), dotsProactiveDelivery?.close()]);
-    try { cronService?.stop(); } catch { /* best effort */ }
+    await Promise.allSettled([dotsGoogleAccounts?.close()]);
     try { cadenceEngine?.shutdown(); } catch { /* best effort */ }
     try { surfaceCoordinator.dispose(); } catch { /* best effort */ }
     try { captureModeController?.dispose(); } catch { /* best effort */ }
@@ -4300,8 +4228,6 @@ app.on("before-quit", (event) => {
       ].filter((pending): pending is Promise<void> => Boolean(pending)));
     } catch { /* best effort */ }
     try { await semanticIndexStopped; } catch { /* best effort */ }
-    await cronService?.flushWrites();
-    await dotsProactiveDelivery?.close();
     await dotsActions?.flushWrites();
     await dotsDelegations?.flushWrites();
     await dotsReporting?.flushWrites();

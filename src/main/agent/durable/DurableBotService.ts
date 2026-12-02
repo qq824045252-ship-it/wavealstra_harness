@@ -289,7 +289,9 @@ export class DurableBotService {
       throw new Error("渠道任务已有冲突的工作目录绑定");
     }
     if (binding && !sameWorkspacePath(binding.cwd, destination)) {
-      db.connection.prepare("INSERT INTO durable_bot_workspace_moves VALUES (?, ?, ?)").run(taskId, binding.cwd, destination);
+      const conn = db.fixtureConnection;
+      if (!conn) throw new Error("Core 模式下工作目录搬迁需经 Rust 核心执行");
+      conn.prepare("INSERT INTO durable_bot_workspace_moves VALUES (?, ?, ?)").run(taskId, binding.cwd, destination);
     } else {
       db.bindTaskExecutionWorkspaceCwd(taskId, destination);
     }
@@ -330,9 +332,15 @@ export class DurableBotService {
     return await readGoalNativeEvidence(binding.directory, runs);
   }
 
+  private requireFixture() {
+    const conn = this.options.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下禁止同步读取 Durable 绑定表");
+    return conn;
+  }
+
   private binding(taskId: string): BotBinding | undefined {
     if (this.core) throw new Error("Core 模式下请使用异步 readBinding");
-    return this.options.db.connection.prepare("SELECT * FROM durable_bot_bindings WHERE task_id = ?").get(taskId) as BotBinding | undefined;
+    return this.requireFixture().prepare("SELECT * FROM durable_bot_bindings WHERE task_id = ?").get(taskId) as BotBinding | undefined;
   }
 
   private async readBinding(taskId: string): Promise<BotBinding | undefined> {
@@ -425,7 +433,7 @@ export class DurableBotService {
         after = page.next ?? undefined;
       } while (after !== undefined && !this.closing);
     } else {
-      const bindings = this.options.db.connection.prepare("SELECT task_id FROM durable_bot_bindings").pluck().all() as string[];
+      const bindings = this.requireFixture().prepare("SELECT task_id FROM durable_bot_bindings").pluck().all() as string[];
       admission.enqueue(bindings);
     }
     const report = await admission.drain();
@@ -670,13 +678,13 @@ export class DurableBotService {
           context: convertToLlm(legacy.buildSessionContext().messages),
         } : undefined;
       };
-      const projectionCheckpoint = core ? state?.memoryProjectionEntryId : (db.connection.prepare(
+      const projectionCheckpoint = core ? state?.memoryProjectionEntryId : (this.requireFixture().prepare(
         "SELECT entry_id FROM durable_bot_memory_projection WHERE task_id = ?").get(taskId) as { entry_id: number } | undefined)?.entry_id;
       let previousSnapshot: DurableBotSnapshot | undefined;
       let settledKey: string | undefined;
       // One task + binding read per synchronous permission phase. Approval/resource re-checks
       // land after a microtask, so the gate has already expired and they read fresh state.
-      const readActivity = core ? undefined : db.connection.prepare("SELECT updated_at FROM tasks WHERE id = ?").pluck();
+      const readActivity = core ? undefined : this.requireFixture().prepare("SELECT updated_at FROM tasks WHERE id = ?").pluck();
       let indexedActivity = task.updatedAt;
       const pendingOrigins = new Map<string, string>();
       let pendingSnapshot: DurableBotSnapshot | undefined;
@@ -1322,7 +1330,7 @@ export class DurableBotService {
 
   private hasDotsDelegation(taskId: string, requestId?: string): boolean {
     if (this.core) throw new Error("Core 模式下禁止同步读取 dots_delegations");
-    const db = this.options.db.connection;
+    const db = this.requireFixture();
     if (taskId === DOTS_TASK_ID || !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dots_delegations'").get()) return false;
     return requestId === undefined
       ? Boolean(db.prepare("SELECT 1 FROM dots_delegations WHERE task_id=? LIMIT 1").get(taskId))
@@ -1331,7 +1339,7 @@ export class DurableBotService {
 
   private deliveredDotsInput(taskId: string): string | undefined {
     if (this.core) throw new Error("Core 模式下禁止同步读取 dots_reply_events");
-    const db = this.options.db.connection;
+    const db = this.requireFixture();
     if (!this.hasDotsDelegation(taskId) || !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dots_reply_events'").get()) return;
     return db.prepare(`SELECT latest.operation_id FROM (
       SELECT operation_id,status FROM dots_delegations WHERE task_id=? ORDER BY seq DESC LIMIT 1
@@ -1356,7 +1364,7 @@ export class DurableBotService {
           const core = this.core;
           const snapshot = core && await core.readConversationRuntime(taskId, LOCAL_USER_ID);
           if (core && snapshot === undefined) throw new Error("Core 未确认原任务待答问题");
-          const fixture = core ? undefined : new ConversationInteractionRepository(this.options.db.connection);
+          const fixture = core ? undefined : new ConversationInteractionRepository(this.requireFixture());
           const pending = new Map(snapshot?.interactions.filter(row => row.status === "pending").map(row => [row.execution_id, row]));
           for (const slot of [...live.tools ?? [], ...live.nestedTools ?? []]) {
             if (!slot.taskId || slot.status === "done") continue;
@@ -1375,7 +1383,7 @@ export class DurableBotService {
           acceptance = await core.readDotsFollowupData({ kind: "conclusion", taskId, operationId });
           if (acceptance === undefined) throw new Error("Core 未确认原任务 Goal 回执");
         } else if (this.hasDotsDelegation(taskId, operationId)) {
-          acceptance = dotsGoalConclusion(this.options.db.connection, taskId, operationId);
+          acceptance = dotsGoalConclusion(this.requireFixture(), taskId, operationId);
         }
       }
       const proof = acceptance?.completion?.native;
@@ -1797,7 +1805,7 @@ export class DurableBotService {
           rmSync(channelDir, { recursive: true, force: true });
         }
       } else {
-        this.options.db.connection.transaction(() => {
+        this.requireFixture().transaction(() => {
           if (this.options.db.getTask(taskId)) throw new Error("网关会话已重新创建，不能清理存储");
           rmSync(directory, { recursive: true, force: true });
           for (const channelDir of channelDirs) {

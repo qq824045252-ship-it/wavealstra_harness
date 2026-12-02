@@ -61,7 +61,7 @@ export interface RemoteTrashLifecycle {
 }
 /** 远程删除后清理工作图节点；失败只告警，与桌面端一致不阻断删除。 */
 export interface RemoteWorkGraphCleanup {
-  cleanupByNode(kind: "task", id: string): unknown;
+  cleanupByNode(kind: "task", id: string): unknown | Promise<unknown>;
 }
 
 /** 任务永久删除（purge）时清理其远程附件目录；失败只告警，不阻断删除流程 */
@@ -468,8 +468,8 @@ export class RemoteTaskCommandService {
     }
     if (this.lifecycle) await this.lifecycle.trash(taskId);
     // 无生命周期实现时（仅测试/降级）退化为落库标记，保证远端语义一致。
-    else this.db.connection.prepare("UPDATE tasks SET archived = 1 WHERE id = ?").run(taskId);
-    try { this.workGraph?.cleanupByNode("task", taskId); } catch { /* 与桌面端一致：清理失败不阻断删除 */ }
+    else await this.db.archiveTaskAsync(taskId, true);
+    try { await this.workGraph?.cleanupByNode("task", taskId); } catch { /* 与桌面端一致：清理失败不阻断删除 */ }
     // 附件目录保留到最后 purge：回收区内的任务仍可从桌面端恢复。
   }
 

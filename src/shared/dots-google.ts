@@ -64,6 +64,19 @@ export interface DotsGoogleApi {
   cancelLogin(account: DotsGoogleAccount): Promise<void>;
 }
 
+export function isDotsGoogleScheduleStalled(
+  rule: DotsGoogleRule,
+  check: DotsGoogleSourceStatus | undefined,
+  paused: boolean,
+  now = Date.now(),
+): boolean {
+  if (paused || !check || typeof check.nextAt !== "number" || !Number.isFinite(check.nextAt)) return false;
+  const thresholdMs = rule.mode === "interval"
+    ? 2 * Math.max(1, rule.intervalMinutes) * 60_000
+    : 10 * 60_000;
+  return now - check.nextAt > thresholdMs;
+}
+
 export const DotsGoogleIpc = {
   status: "dots-google:status",
   login: "dots-google:login",

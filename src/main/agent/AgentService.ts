@@ -838,7 +838,7 @@ export class AgentService {
   readonly usageStats: UsageStatsService;
 
   /** 显式 promote：子级条目 -> immediate parent（幂等，不自动跨级，archived/cycle/missing 校验） */
-  promoteWorkspaceSharedContextItem(itemId: string, fromSpaceId: string): { ok: true; targetParentId: string; alreadyExisted: boolean } | { ok: false; error: string } {
+  promoteWorkspaceSharedContextItem(itemId: string, fromSpaceId: string): Promise<{ ok: true; targetParentId: string; alreadyExisted: boolean } | { ok: false; error: string }> {
     return this.libraryWorkspaceContext.promoteSharedContextItem(itemId, fromSpaceId);
   }
 
@@ -2420,6 +2420,21 @@ export class AgentService {
     }
     return this.db.fixtureConnection?.prepare("SELECT directory, cwd FROM durable_bot_bindings WHERE task_id = ?")
       .get(taskId) as { directory: string; cwd: string } | undefined;
+  }
+
+  async dispatchHostControl<T = unknown>(
+    controlAction: string,
+    payload: Record<string, unknown> = {},
+    options?: { taskId?: string; timeoutMs?: number },
+  ): Promise<T> {
+    return await this.submitCorePiExecution<T>({
+      executionId: `pi-ctrl-${controlAction}:${randomUUID()}`,
+      idempotencyKey: `${controlAction}:${randomUUID()}`,
+      taskId: options?.taskId ?? `__host_control_${controlAction}__`,
+      kind: "pi_control",
+      payload: { controlAction, ...payload },
+      timeoutMs: options?.timeoutMs,
+    });
   }
 
   private async submitCorePiExecution<T>(input: {
@@ -5262,14 +5277,16 @@ export class AgentService {
 
   private runtimeBotId(taskId?: string): string | undefined {
     if (!taskId) return;
-    const binding = this.db.connection.prepare(`SELECT b.bot_id,b.work_id FROM work_execution_bindings b
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下请使用 runtimeBotIdAsync 查询任务归属 Bot");
+    const binding = conn.prepare(`SELECT b.bot_id,b.work_id FROM work_execution_bindings b
       JOIN works w ON w.work_id=b.work_id AND w.user_id=?
       WHERE b.task_id=? AND b.invalidated_at IS NULL AND b.owner_epoch=w.owner_epoch
         AND b.intent_revision=w.intent_revision AND b.input_snapshot_id=w.input_snapshot_id
       ORDER BY b.admitted_at DESC,b.rowid DESC LIMIT 1`).get(LOCAL_USER_ID, taskId) as { bot_id: string; work_id: string } | undefined;
     if (binding) return botWorkHasSharedOrigin(this.db, binding.work_id)
-      || Boolean(this.db.connection.prepare("SELECT 1 FROM work_teams WHERE work_id=?").get(binding.work_id)) ? undefined : binding.bot_id;
-    if (this.db.connection.prepare("SELECT 1 FROM work_execution_bindings WHERE task_id=? LIMIT 1").get(taskId)) return;
+      || Boolean(conn.prepare("SELECT 1 FROM work_teams WHERE work_id=?").get(binding.work_id)) ? undefined : binding.bot_id;
+    if (conn.prepare("SELECT 1 FROM work_execution_bindings WHERE task_id=? LIMIT 1").get(taskId)) return;
     return this.botRegistry.resolveBotByChannel("desktop", JSON.stringify([LOCAL_USER_ID, taskId]))?.botId;
   }
 
@@ -8354,7 +8371,7 @@ export class AgentService {
       isEnabled: () => !this.memoryDisposed && this.settingsStore.read().memoryEnabled,
     }, resumeId));
   }
-  pauseKernelMemoryOrganization(id: string) { return this.memoryOrganization.pause(id); }
+  pauseKernelMemoryOrganization(id: string) { return this.memoryOrganization.pauseAsync(id); }
   applyKernelMemoryOrganization(id: string) { return this.memoryOrganization.apply(id); }
   undoKernelMemoryOrganization(id: string) { return this.memoryOrganization.undo(id); }
   dismissKernelMemoryOrganization(id: string) { return this.memoryOrganization.dismiss(id); }

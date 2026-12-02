@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { discoverySchedule, normalizeDreamSettings, normalizeRssSubscriptions } from "../src/shared/dots-discovery";
+import { discoverySchedule, isDotsDiscoveryScheduleStalled, normalizeDreamSettings, normalizeRssSubscriptions } from "../src/shared/dots-discovery";
 import { DotsDiscovery, nextDiscoveryRun } from "../src/main/dots/DotsDiscovery";
 import { parseDotsRss } from "../src/main/dots/DotsRss";
 
@@ -56,20 +56,21 @@ const instance = () => {
     () => clock,
     () => 0.5,
   );
-  host.start();
   running.push(host);
   return host;
-};
-const until = async (condition: () => boolean) => {
-  for (let attempt = 0; attempt < 100 && !condition(); attempt++) await delay(10);
-  assert(condition(), "discovery did not settle");
 };
 
 try {
   let host = instance();
-  await until(() => host.status().rss.daily.checkedAt === clock && host.status().rss.instant.checkedAt === clock && host.status().dream.nextAt === at(10));
+  await host.runCycle();
+  assert.equal(host.status().rss.daily.checkedAt, clock);
+  assert.equal(host.status().rss.instant.checkedAt, clock);
+  assert.equal(host.status().dream.nextAt, at(10));
   assert.equal(notices.length, 0);
   assert.equal(terms.length, 0);
+  assert.equal(isDotsDiscoveryScheduleStalled(rss[1].schedule, host.status().rss.instant, false, at(8, 15)), false);
+  assert.equal(isDotsDiscoveryScheduleStalled(rss[1].schedule, host.status().rss.instant, false, at(8, 16)), true);
+  assert.equal(isDotsDiscoveryScheduleStalled(rss[1].schedule, host.status().rss.instant, true, at(12, 0)), false);
   const cachedFeedPath = join(root, "rss-daily.json");
   const cachedFeed = JSON.parse(await readFile(cachedFeedPath, "utf8"));
   delete cachedFeed.recent;
@@ -82,22 +83,27 @@ try {
 
   feedVersion = 2;
   clock = at(8, 10);
-  host.refresh();
-  await until(() => notices.length === 1 && host.status().rss.daily.pending === 1);
+  await host.runCycle();
+  assert.equal(notices.length, 1);
+  assert.equal(host.status().rss.daily.pending, 1);
   assert.equal(notices[0].title, "Dots · RSS · 即时");
   assert.match(notices[0].body, /更新标题/);
   clock = at(8, 30);
-  host.refresh();
-  await until(() => notices.length === 2 && host.status().rss.daily.pending === 0);
+  await host.runCycle();
+  assert.equal(notices.length, 2);
+  assert.equal(host.status().rss.daily.pending, 0);
   assert.equal(notices[1].title, "Dots · RSS · 日读");
   assert(host.status().rss.daily.recent?.some(entry => entry.url === "https://news.example.test/news/new"));
 
   await host.close();
   host = instance();
-  await until(() => host.status().dream.nextAt === at(10) && !host.status().dream.running);
+  await host.runCycle();
+  assert.equal(host.status().dream.nextAt, at(10));
+  assert.equal(host.status().dream.running, false);
   clock = at(10);
-  host.refresh();
-  await until(() => notices.length === 3 && !host.status().dream.running);
+  await host.runCycle();
+  assert.equal(notices.length, 3);
+  assert.equal(host.status().dream.running, false);
   assert.deepEqual(terms, ["公开电子设计资讯"]);
   assert.equal(notices[2].title, "Dots · Dream · 电子");
   assert.equal(host.status().dream.recent?.[0].summary, "精选解读");
@@ -106,7 +112,23 @@ try {
   assert.equal(notices.length, 3);
   paused = true;
   await assert.rejects(host.run("dream"), /已暂停/);
-  console.log("PASS RSS and Atom parsing, timed and immediate delivery, Dream topic privacy, window persistence, and content dedupe");
+  paused = false;
+
+  // Unexpected preferenceScore failure surfaces from runCycle() instead of silent swallow.
+  const failingHost = new DotsDiscovery(
+    root,
+    () => ({ rss: [], dream, paused: false }),
+    () => {},
+    async () => [],
+    async () => [],
+    () => { throw new Error("memory score boom"); },
+    undefined,
+    () => at(34),
+    () => 0.5,
+  );
+  running.push(failingHost);
+  await assert.rejects(() => failingHost.runCycle(), /memory score boom/);
+  console.log("PASS RSS and Atom parsing, timed and immediate delivery, Dream topic privacy, window persistence, stalled detection, and observable errors");
 } finally {
   await Promise.all(running.map(host => host.close()));
   await rm(root, { recursive: true, force: true });

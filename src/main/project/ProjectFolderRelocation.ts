@@ -40,8 +40,14 @@ export class ProjectFolderRelocation {
   private readonly pending = new Map<string, { projectId: string; target: string; fingerprint: string; expires: number }>();
   constructor(private readonly db: AppDatabase, private readonly isTaskBusy: (id: string) => boolean, private readonly getArtifacts: () => ArtifactService | undefined = () => undefined) {}
 
+  private requireFixture() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下项目目录迁移需经 Rust 核心快照与写入");
+    return conn;
+  }
+
   private inspect(projectId: string, targetPath: string, core?: CoreSnapshot): Omit<ProjectFolderPreview, "token"> & { artifactChanges: ArtifactFolderChange[] } {
-    const projects = core ? core.projects.map(p => ({ id: p.id, name: p.name, updatedAt: p.updated_at, defaultSpaceId: p.default_space_id, archived: Boolean(p.archived) })) : new ProjectRepository(this.db.connection).list(true);
+    const projects = core ? core.projects.map(p => ({ id: p.id, name: p.name, updatedAt: p.updated_at, defaultSpaceId: p.default_space_id, archived: Boolean(p.archived) })) : new ProjectRepository(this.requireFixture()).list(true);
     const project = projects.find(p => p.id === projectId);
     if (!project || project.archived || !project.defaultSpaceId) throw new Error("项目未设置可修改的默认文件夹");
     const coreSpaces = core?.spaces.map(s => ({ ...s, parentId: s.parent_id, archived: Boolean(s.archived) }));
@@ -82,9 +88,9 @@ export class ProjectFolderRelocation {
       const existingPath = existsSync(item.path) ? realpathSync(item.path) : resolve(item.path);
       if (within(target, existingPath)) throw new Error(`新位置已关联其他文件夹：${item.name}`);
     }
-    const allTasks = core?.tasks ?? this.db.connection.prepare("SELECT id, title, project_id, space_id FROM tasks ORDER BY id").all() as Array<{ id: string; title: string; project_id: string | null; space_id: string | null }>;
+    const allTasks = core?.tasks ?? this.requireFixture().prepare("SELECT id, title, project_id, space_id FROM tasks ORDER BY id").all() as Array<{ id: string; title: string; project_id: string | null; space_id: string | null }>;
     const artifacts = this.getArtifacts();
-    if (!artifacts && !core && this.db.connection.prepare("SELECT 1 FROM sqlite_master WHERE name = 'artifacts'").get()) throw new Error("产物服务尚未就绪，请稍后重试");
+    if (!artifacts && !core && this.requireFixture().prepare("SELECT 1 FROM sqlite_master WHERE name = 'artifacts'").get()) throw new Error("产物服务尚未就绪，请稍后重试");
     const taskIds = new Set(allTasks.map(task => task.id));
     const artifactChanges = core ? inspectArtifactFolderRelocation({
       listAll: () => core.artifacts.map(artifactFromRow),
@@ -99,15 +105,15 @@ export class ProjectFolderRelocation {
       return { ...task, newCwd };
     }).filter((task) => task.newCwd || artifactTasks.has(task.id));
     if (tasks.some((task) => this.isTaskBusy(task.id))) throw new Error("有关联任务正在执行，请结束执行后重试");
-    const allReferences = core?.references ?? this.db.connection.prepare("SELECT id, title, value, project_id FROM project_resources WHERE kind = 'file' ORDER BY id").all() as Array<{ id: string; title: string; value: string; project_id: string }>;
+    const allReferences = core?.references ?? this.requireFixture().prepare("SELECT id, title, value, project_id FROM project_resources WHERE kind = 'file' ORDER BY id").all() as Array<{ id: string; title: string; value: string; project_id: string }>;
     const movedReferences = allReferences.filter((resource) => isAbsolute(resource.value) && within(space.path!, resource.value));
     const affectedProjectIds = new Set([projectId, ...tasks.flatMap((task) => task.project_id ? [task.project_id] : []), ...movedReferences.map((resource) => resource.project_id)]);
     const affectedProjects = projects.filter((item) => {
       const cwd = resolveCwd(item.defaultSpaceId);
       return affectedProjectIds.has(item.id) || (cwd !== null && within(space.path!, cwd));
     }).map((item) => ({ id: item.id, name: item.name, updatedAt: item.updatedAt, archived: item.archived === true, defaultSpaceId: item.defaultSpaceId })).sort((a, b) => a.id.localeCompare(b.id));
-    if (core || this.db.connection.prepare("SELECT 1 FROM sqlite_master WHERE name = 'external_agent_runs'").get()) {
-      const running = core?.runs ?? this.db.connection.prepare("SELECT cwd FROM external_agent_runs WHERE status IN ('starting','working','blocked')").all() as Array<{ cwd: string }>;
+    if (core || this.requireFixture().prepare("SELECT 1 FROM sqlite_master WHERE name = 'external_agent_runs'").get()) {
+      const running = core?.runs ?? this.requireFixture().prepare("SELECT cwd FROM external_agent_runs WHERE status IN ('starting','working','blocked')").all() as Array<{ cwd: string }>;
       if (running.some((run) => within(space.path!, run.cwd))) throw new Error("此目录还有外部子任务运行，请先结束执行");
     }
     const references = movedReferences.map((resource) => {
@@ -180,14 +186,15 @@ export class ProjectFolderRelocation {
       this.getArtifacts()?.publishFolderRelocation(artifactEvents);
       return;
     }
-    this.db.connection.transaction(() => {
+    const conn = this.requireFixture();
+    conn.transaction(() => {
       const fresh = this.inspect(pending.projectId, pending.target);
       if (hash(JSON.stringify(fresh)) !== pending.fingerprint) throw new Error("目录、任务或资料已发生变化，请重新预览");
       artifactEvents = this.getArtifacts()?.applyFolderRelocation(fresh.artifactChanges) ?? [];
       const now = Date.now();
-      for (const folder of fresh.folders!) this.db.connection.prepare("UPDATE spaces SET path = ?, updated_at = ? WHERE id = ?").run(folder.newPath, now, folder.id);
-      for (const resource of fresh.references) this.db.connection.prepare("UPDATE project_resources SET value = ?, updated_at = ? WHERE id = ? AND project_id = ?").run(resource.newPath, now, resource.id, resource.projectId);
-      for (const affected of fresh.affectedProjects!) this.db.connection.prepare("UPDATE projects SET updated_at = MAX(updated_at + 1, ?) WHERE id = ?").run(now, affected.id);
+      for (const folder of fresh.folders!) conn.prepare("UPDATE spaces SET path = ?, updated_at = ? WHERE id = ?").run(folder.newPath, now, folder.id);
+      for (const resource of fresh.references) conn.prepare("UPDATE project_resources SET value = ?, updated_at = ? WHERE id = ? AND project_id = ?").run(resource.newPath, now, resource.id, resource.projectId);
+      for (const affected of fresh.affectedProjects!) conn.prepare("UPDATE projects SET updated_at = MAX(updated_at + 1, ?) WHERE id = ?").run(now, affected.id);
     })();
     this.getArtifacts()?.publishFolderRelocation(artifactEvents);
   }

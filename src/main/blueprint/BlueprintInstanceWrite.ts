@@ -41,11 +41,11 @@ export type RuntimeBlueprintInstanceStatus =
 
 export class BlueprintCommitUnconfirmed extends Error {}
 
-export async function writeBlueprintInstance(db: Pick<AppDatabase, "runtimeAuditReader" | "readonly" | "connection">,
+export async function writeBlueprintInstance(db: Pick<AppDatabase, "runtimeAuditReader" | "readonly" | "fixtureConnection">,
   instance: RuntimeBlueprintInstance): Promise<RuntimeBlueprintInstanceStatus | undefined> {
   const reader = db.runtimeAuditReader;
   const rustRequired = Boolean(reader?.supervised || db.readonly);
-  if (!reader || (!rustRequired && db.connection.inTransaction)) {
+  if (!reader || (!rustRequired && db.fixtureConnection?.inTransaction)) {
     if (rustRequired) throw new Error("只读数据库模式下蓝图实例化需要 Rust 核心确认");
     return;
   }

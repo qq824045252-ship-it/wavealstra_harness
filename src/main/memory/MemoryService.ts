@@ -137,6 +137,12 @@ export class MemoryService {
     }
   }
 
+  private get fixture() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下禁止直接访问 memory SQLite 表");
+    return conn;
+  }
+
   private get requiresRustWrites(): boolean {
     return Boolean(this.db.readonly || this.db.runtimeAuditReader?.supervised);
   }
@@ -167,7 +173,7 @@ export class MemoryService {
 
   private runTx<T>(fn: () => T, immediate = false): T {
     if (this.requiresRustWrites) return fn();
-    const tx = this.db.connection.transaction(fn);
+    const tx = this.fixture.transaction(fn);
     return immediate ? tx.immediate() : tx();
   }
 
@@ -243,7 +249,7 @@ export class MemoryService {
 
   getDotsRevisionSource(id: string, revision: number): DotsRevisionSource | undefined {
     const ctx = { taskId: DOTS_TASK_ID };
-    const row = this.db.connection.prepare("SELECT change_reason,content FROM memory_revisions WHERE memory_id=? AND revision=?")
+    const row = this.fixture.prepare("SELECT change_reason,content FROM memory_revisions WHERE memory_id=? AND revision=?")
       .get(id, revision) as { change_reason?: string; content: string } | undefined;
     const ref = dotsSourcePointer(row?.change_reason);
     if (!ref || this.contextSnapshotRevocationReason({ id, revision }, ctx)) return;
@@ -251,7 +257,7 @@ export class MemoryService {
     if (!evidence) return;
     const turn = ref.turnId ? this.getTurn(ref.turnId) : undefined;
     if (ref.turnId && (!turn || turn.userMessageId !== ref.messageId || (turn.taskId !== DOTS_TASK_ID
-      && !gatewayDotsMemorySource(this.db.connection, turn.taskId, turn.metadata.gatewayOrigin, false)))) return;
+      && !gatewayDotsMemorySource(this.fixture, turn.taskId, turn.metadata.gatewayOrigin, false)))) return;
     const linked = evidence.find(e => turn ? e.evidenceKind === "conversation" && e.refId === turn.id
       : e.evidenceKind === "message" && e.refId === ref.messageId);
     if (!linked) return;
@@ -583,7 +589,7 @@ export class MemoryService {
       throw new Error("请选择要删除的技能历史记录。");
     }
     const table = request.kind === "candidate" ? "memory_skill_candidates" : "memory_skill_revision_candidates";
-    const conn = this.db.connection;
+    const conn = this.fixture;
     if (this.requiresRustWrites) {
       if (request.all) {
         const count = Number((conn.prepare(`SELECT COUNT(1) n FROM ${table} WHERE status IN ('stale','rejected')`).get() as { n: number }).n);
@@ -709,7 +715,7 @@ export class MemoryService {
       });
       return;
     }
-    const touch = this.db.connection.prepare(
+    const touch = this.fixture.prepare(
       "UPDATE projects SET updated_at = MAX(updated_at + 1, ?) WHERE id = ?",
     );
     for (const projectId of projectIds) touch.run(now, projectId);
@@ -823,7 +829,7 @@ export class MemoryService {
 
   private resolveDotsScope = (kind: "project" | "workspace", name: string, id?: string, allowTaskId = true): { id?: string; name: string } | undefined => {
     const rows = kind === "project"
-      ? this.db.connection.prepare("SELECT id,name FROM projects WHERE archived=0").all() as Array<{ id: string; name: string }>
+      ? this.fixture.prepare("SELECT id,name FROM projects WHERE archived=0").all() as Array<{ id: string; name: string }>
       : this.db.listSpaces().filter(space => !space.effectiveArchived);
     const canonicalName = (value: string) => value.normalize("NFKC").toLowerCase().trim().replace(/\s+/gu, " ");
     if (id) {
@@ -899,8 +905,8 @@ export class MemoryService {
     });
   }
 
-  prepareUpdate(current: MemoryRecordDto, request: MemoryUpdateRequest): MemoryRecordDto | undefined {
-    this.assertRecordWritable(current);
+  prepareUpdate(current: MemoryRecordDto, request: MemoryUpdateRequest, skipHostProjectGuard = false): MemoryRecordDto | undefined {
+    if (!skipHostProjectGuard) this.assertRecordWritable(current);
     const title = request.title === undefined ? current.title : cleanText(request.title, MEMORY_TITLE_MAX_CHARS);
     const content = request.content === undefined ? current.content : cleanMultilineText(request.content, MEMORY_CONTENT_MAX_CHARS);
     if (!title) throw new Error("记忆标题不能为空");
@@ -969,7 +975,21 @@ export class MemoryService {
       if (current?.kind !== "detail" || current.revision === undefined) return this.update(request);
       if (!current.record) throw new Error(`记忆不存在：${request.id}`);
       const previous = memoryRecordFromWire(current.record);
-      const next = this.prepareUpdate(previous, request);
+      const projectIds = previous.scopes
+        .filter((scope) => scope.scopeType === "project" && scope.scopeId)
+        .map((scope) => scope.scopeId!);
+      if (projectIds.length > 0) {
+        const projectsRes = await worker.memoryRecordsData({ kind: "projects", includeArchived: true });
+        if (projectsRes?.kind === "projects") {
+          const archivedSet = new Set(projectsRes.projects.filter(p => p.archived).map(p => p.id));
+          if (projectIds.some(id => archivedSet.has(id))) {
+            throw new Error("项目已归档（只读），不能修改其关联记忆");
+          }
+        } else if (!this.requiresRustWrites) {
+          this.assertRecordWritable(previous);
+        }
+      }
+      const next = this.prepareUpdate(previous, request, true);
       if (!next) return previous;
       const mutation = updateMemoryWrite(next, current.revision, request.changedBy ?? "manual", request.changeReason ?? "updated");
       if (!nativeMemoryWriteCompatible(mutation)) return this.update(request);
@@ -1102,7 +1122,7 @@ export class MemoryService {
   }
 
   latestWithdrawalAt(taskId: string): number {
-    const lookup = this.db.connection.prepare(`SELECT MAX(stamp) AS stamp FROM (
+    const lookup = this.fixture.prepare(`SELECT MAX(stamp) AS stamp FROM (
       SELECT MAX(cutoff_at) AS stamp FROM memory_forget_watermarks WHERE scope_type=@scopeType AND scope_id=@scopeId
       UNION ALL SELECT MAX(cutoff_at) FROM memory_forget_targets WHERE scope_type=@scopeType AND scope_id=@scopeId)`);
     return this.resolveScopeChain({ taskId }).reduce((latest, scope) => {
@@ -1187,9 +1207,10 @@ export class MemoryService {
         return { detached: true, forgotten: reply.forgotten };
       }
     }
+    if (this.requiresRustWrites) throw new Error("作用域移除需要 Rust 核心确认");
     return this.runTx(() => {
       if (scopeType === "project" && scopeId) {
-        const row = this.db.connection.prepare("SELECT archived FROM projects WHERE id=?").get(scopeId) as { archived: number } | undefined;
+        const row = this.fixture.prepare("SELECT archived FROM projects WHERE id=?").get(scopeId) as { archived: number } | undefined;
         if (row?.archived) throw new Error("项目已归档（只读），不能修改其关联记忆");
       }
       const current = this.get(id);
@@ -1204,7 +1225,7 @@ export class MemoryService {
 
   /** Project/Workspace lifecycle cleanup. Exact scope only; inherited scopes are untouched. */
   detachAllInScope(scopeType: Exclude<MemoryScopeType, "global">, scopeId: string): { detached: number; forgotten: number } {
-    const ids = (this.db.connection.prepare(
+    const ids = (this.fixture.prepare(
       "SELECT DISTINCT memory_id FROM memory_scopes WHERE scope_type=? AND scope_id=?",
     ).all(scopeType, scopeId) as Array<{ memory_id: string }>).map((row) => row.memory_id);
     let detached = 0;
@@ -1504,7 +1525,7 @@ export class MemoryService {
   async searchBaselines(requests: MemorySearchRequest[]): Promise<{ version: number; hits: MemorySearchHit[][] } | undefined> {
     if (this.usesCoreRecall) return undefined;
     const runtime = this.db.runtimeAuditReader;
-    const db = this.db.connection;
+    const db = this.fixture;
     if (!runtime || !db.open || db.inTransaction) return undefined;
     const version = searchEpoch(db, "text_version");
     if (!requests.length) return { version, hits: [] };
@@ -1539,7 +1560,7 @@ export class MemoryService {
     const candidates = new Map(hits.map(hit => [hit.memory.id, hit]));
     const scopes = this.resolveScopeChain(request);
     const where = memorySearchWhere({ scopes, statuses: request.statuses, kinds: request.kinds });
-    const neighbors = (before: boolean) => this.db.connection.prepare(`SELECT e.memory_id FROM memory_evidence e
+    const neighbors = (before: boolean) => this.fixture.prepare(`SELECT e.memory_id FROM memory_evidence e
       JOIN memory_records m ON m.id=e.memory_id WHERE e.evidence_kind=? AND e.ref_id=?
         AND e.rowid ${before ? "<" : ">"} (SELECT rowid FROM memory_evidence WHERE id=?) AND ${where.sql}
       ORDER BY e.rowid ${before ? "DESC" : "ASC"} LIMIT 2`);
@@ -1677,14 +1698,14 @@ export class MemoryService {
     });
     if (!input.isEnabled()) return empty();
     const botSource = botMemorySource(this.db, input.taskId);
-    const gatewayPrivate = isGatewayConversation(input.taskId) && hasGatewayDotsMemory(this.db.connection, input.taskId);
+    const gatewayPrivate = isGatewayConversation(input.taskId) && hasGatewayDotsMemory(this.fixture, input.taskId);
     const dotsPersonal = input.taskId === DOTS_TASK_ID && !input.skillBatch;
     const automaticOnly = Boolean(botSource) || input.taskId === DOTS_TASK_ID || gatewayPrivate;
     if (botSource?.peer) return empty();
     if (/^(?:bot-conversation-|bot-peer-)/.test(input.taskId) && (!botSource || botSource.status !== "active")) return empty();
     const rawTurns = botSource ? (input.sourceTurns ?? []).map((turn): MemoryTurnDto | undefined => {
       if (botPeerMemoryInput(this.db, turn.userMessageId)) return undefined;
-      const row = this.db.connection.prepare(`SELECT u.text,u.created_at,u.rowid AS source_ordinal FROM bot_send_receipts r
+      const row = this.fixture.prepare(`SELECT u.text,u.created_at,u.rowid AS source_ordinal FROM bot_send_receipts r
         JOIN bot_messages u ON u.message_id=r.user_message_id AND u.role='user' AND u.status='completed'
         JOIN bot_messages a ON a.message_id=r.assistant_message_id AND a.role='assistant' AND a.status='completed'
         WHERE r.user_id=? AND r.bot_id=? AND r.conversation_id=? AND r.user_message_id=? AND r.assistant_message_id=?
@@ -1787,7 +1808,7 @@ export class MemoryService {
           && candidate.operationHint !== "forget" && candidate.operationHint !== "resolve"
           && supportingTurns.some(turn => botMemoryTextEligible(turn.userText) && !botMemoryConversationOnly(turn.userText)
             && botMemoryWriteEvidenceAllowed(turn.userText, candidate.userEvidence ?? "")
-            && gatewayDotsMemorySource(this.db.connection, input.taskId, turn.metadata.gatewayOrigin, true));
+            && gatewayDotsMemorySource(this.fixture, input.taskId, turn.metadata.gatewayOrigin, true));
         const scope = privateDotsSource || dotsPersonal ? { scopeType: "task" as const, scopeId: DOTS_TASK_ID }
           : botSource && localFact && !temporary
           ? sourceWork ? { scopeType: "work" as const, scopeId: sourceWork } : { scopeType: "conversation" as const, scopeId: input.taskId }
@@ -1858,7 +1879,7 @@ export class MemoryService {
         // The model may correctly return no new method because an earlier L1 pass
         // already saved it. Include those grounded procedures in this same review queue.
         const ids = sourceTurns.map(turn => turn.id);
-        const linked = this.db.connection.prepare(`SELECT DISTINCT m.id FROM memory_records m
+        const linked = this.fixture.prepare(`SELECT DISTINCT m.id FROM memory_records m
           JOIN memory_evidence e ON e.memory_id=m.id
           WHERE m.kind='procedure' AND m.status='active' AND e.evidence_kind='conversation'
             AND e.ref_id IN (${ids.map(() => "?").join(",")})`).all(...ids) as Array<{ id: string }>;
@@ -1965,7 +1986,7 @@ export class MemoryService {
     const botSource = botMemorySource(this.db, candidate.taskId);
     let grounded: ReturnType<typeof groundDotsClaim>;
     const privateDotsSource = isGatewayConversation(candidate.taskId) && candidate.scopeType === "task" && candidate.scopeId === DOTS_TASK_ID;
-    if (privateDotsSource && (force || !hasGatewayDotsMemory(this.db.connection, candidate.taskId))) {
+    if (privateDotsSource && (force || !hasGatewayDotsMemory(this.fixture, candidate.taskId))) {
       this.repository.resolveCandidate(candidate.id, "rejected");
       return { status: "rejected" };
     }
@@ -1979,7 +2000,7 @@ export class MemoryService {
         if (turn && original?.taskId === candidate.taskId && original.userMessageId
           && original.userMessageId === turn.userMessageId && (!privateDotsSource || botMemoryTextEligible(original.userText)
             && !botMemoryConversationOnly(original.userText) && botMemoryWriteEvidenceAllowed(original.userText, raw.userEvidence ?? "")
-            && gatewayDotsMemorySource(this.db.connection, candidate.taskId, original.metadata.gatewayOrigin, true))) {
+            && gatewayDotsMemorySource(this.fixture, candidate.taskId, original.metadata.gatewayOrigin, true))) {
           grounded = groundDotsClaim(candidate, { messageId: original.userMessageId, turnId: turn.id,
             text: turn.userText, originalText: original.userText, createdAt: original.capturedAt }, raw.userEvidence, {
             declaration: raw.applicability, resolveName: this.resolveDotsScope,
@@ -2009,7 +2030,7 @@ export class MemoryService {
     if (candidate.taskId === DOTS_TASK_ID && sourceTurns.length) {
       const originalIds = sourceTurns.flatMap(turn => turn.userMessageId ? [turn.userMessageId] : []);
       if (originalIds.length) {
-        const explicitWrites = this.db.connection.prepare(`SELECT DISTINCT m.id FROM memory_records m
+        const explicitWrites = this.fixture.prepare(`SELECT DISTINCT m.id FROM memory_records m
           JOIN memory_evidence e ON e.memory_id=m.id WHERE m.status='active' AND e.evidence_kind='message'
           AND e.ref_id IN (${originalIds.map(() => "?").join(",")})
           AND ((m.kind=? AND m.content=?) OR (m.source_task_id=? AND e.excerpt=? AND m.content=?))`)
@@ -2043,7 +2064,7 @@ export class MemoryService {
     if (grounded && candidate.replaces && (!best || best.score < 0.95)) {
       // A stored quotation may have a different title from the extractor's
       // original subject. Only a unique, committed, in-scope antecedent qualifies.
-      const refs = this.db.connection.prepare(`SELECT DISTINCT resolved_memory_id id FROM memory_candidates
+      const refs = this.fixture.prepare(`SELECT DISTINCT resolved_memory_id id FROM memory_candidates
         WHERE task_id=? AND status='committed' AND title=? AND resolved_memory_id IS NOT NULL`).all(candidate.taskId, candidate.replaces) as Array<{ id: string }>;
       const prior = matches.filter(record => refs.some(ref => ref.id === record.id));
       if (prior.length === 1) best = { m: prior[0]!, score: 1 };
@@ -2052,7 +2073,7 @@ export class MemoryService {
       ? dotsSubject(candidate.replaces, best.m.title) : undefined;
     let overrideId: string | undefined;
     if (incomingCondition && incomingCondition.kind !== "unresolved" && candidate.replaces && grounded?.stance === "statement") {
-      const priorCandidates = this.db.connection.prepare(`SELECT DISTINCT resolved_memory_id id FROM memory_candidates
+      const priorCandidates = this.fixture.prepare(`SELECT DISTINCT resolved_memory_id id FROM memory_candidates
         WHERE task_id=? AND status='committed' AND title=? AND resolved_memory_id IS NOT NULL`).all(candidate.taskId, candidate.replaces) as Array<{ id: string }>;
       const unscopedDefaults = [...records, ...this.repository.listScopeRecords("global")]
         .filter(record => record.status === "active" && !dotsRecordApplicability(record) && record.kind === grounded.kind
@@ -2195,7 +2216,7 @@ export class MemoryService {
   }
 
   private isCapturedSnapshot(id: string): boolean {
-    return Boolean(this.db.connection.prepare("SELECT 1 FROM memory_capture_receipts WHERE memory_id=? AND suppressed=0").get(id));
+    return Boolean(this.fixture.prepare("SELECT 1 FROM memory_capture_receipts WHERE memory_id=? AND suppressed=0").get(id));
   }
   private canMutateFromTask(taskId: string, memory: MemoryRecordDto): boolean {
     if (this.isCapturedSnapshot(memory.id)) return false;
@@ -2228,7 +2249,7 @@ export class MemoryService {
   }
 
   private channelBotId(taskId: string): string | undefined {
-    const row = this.db.connection.prepare(`SELECT bot_id FROM bot_channel_bindings
+    const row = this.fixture.prepare(`SELECT bot_id FROM bot_channel_bindings
       WHERE channel_type='desktop' AND channel_identifier=?`).get(JSON.stringify([LOCAL_USER_ID, taskId])) as { bot_id: string } | undefined;
     return row?.bot_id ?? botMemorySource(this.db, taskId)?.bot_id;
   }
@@ -2305,10 +2326,10 @@ export class MemoryService {
   allowsPersonalBotBaseline(request: MemorySearchRequest): boolean {
     if (!this.resolveScopeChain(request).some(scope => scope.scopeType === "bot")) return false;
     if (!request.taskId) return true;
-    const hasTeams = this.db.connection.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_teams'").get();
-    if (hasTeams && this.db.connection.prepare(`SELECT 1 FROM work_execution_bindings b
+    const hasTeams = this.fixture.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_teams'").get();
+    if (hasTeams && this.fixture.prepare(`SELECT 1 FROM work_execution_bindings b
       JOIN work_teams t ON t.work_id=b.work_id WHERE b.task_id=? LIMIT 1`).get(request.taskId)) return false;
-    return !this.db.connection.prepare("SELECT 1 FROM bot_conversations WHERE conversation_id=? AND team_id IS NOT NULL").get(request.taskId);
+    return !this.fixture.prepare("SELECT 1 FROM bot_conversations WHERE conversation_id=? AND team_id IS NOT NULL").get(request.taskId);
   }
 
   resolveScopeChain(request: MemorySearchRequest) {
@@ -2360,14 +2381,14 @@ export class MemoryService {
       return;
     }
     if (!scopeId?.trim()) throw new Error(`${scopeType} 记忆必须携带 scopeId`);
-    if (scopeType === "bot" && !this.db.connection.prepare("SELECT 1 FROM bots WHERE bot_id=?").get(scopeId)) throw new Error("Bot 不存在");
+    if (scopeType === "bot" && !this.fixture.prepare("SELECT 1 FROM bots WHERE bot_id=?").get(scopeId)) throw new Error("Bot 不存在");
     if (scopeType === "conversation" && !botMemorySource(this.db, scopeId)) throw new Error("对话不存在");
-    if (scopeType === "work" && !this.db.connection.prepare("SELECT 1 FROM works WHERE work_id=? AND user_id=?").get(scopeId, LOCAL_USER_ID)) throw new Error("Work 不存在");
-    if (scopeType === "team" && !this.db.connection.prepare("SELECT 1 FROM work_team_templates WHERE template_id=? AND user_id=?").get(scopeId, LOCAL_USER_ID)) throw new Error("团队不存在");
+    if (scopeType === "work" && !this.fixture.prepare("SELECT 1 FROM works WHERE work_id=? AND user_id=?").get(scopeId, LOCAL_USER_ID)) throw new Error("Work 不存在");
+    if (scopeType === "team" && !this.fixture.prepare("SELECT 1 FROM work_team_templates WHERE template_id=? AND user_id=?").get(scopeId, LOCAL_USER_ID)) throw new Error("团队不存在");
     if (scopeType === "workspace" && !this.db.getSpace(scopeId)) throw new Error(`工作空间不存在：${scopeId}`);
     if (scopeType === "task" && !this.db.getTask(scopeId)) throw new Error(`任务不存在：${scopeId}`);
     if (scopeType === "project") {
-      const row = this.db.connection.prepare("SELECT archived FROM projects WHERE id=?").get(scopeId) as { archived: number } | undefined;
+      const row = this.fixture.prepare("SELECT archived FROM projects WHERE id=?").get(scopeId) as { archived: number } | undefined;
       if (!row) throw new Error(`项目不存在：${scopeId}`);
       if (row.archived) throw new Error("项目已归档（只读），不能写入项目记忆");
     }
@@ -2378,7 +2399,7 @@ export class MemoryService {
       .filter((scope) => scope.scopeType === "project" && scope.scopeId)
       .map((scope) => scope.scopeId!);
     if (projectIds.length === 0) return;
-    const archived = this.db.connection
+    const archived = this.fixture
       .prepare(`SELECT id FROM projects WHERE archived=1 AND id IN (${projectIds.map(() => "?").join(",")}) LIMIT 1`)
       .get(...projectIds) as { id: string } | undefined;
     if (archived) throw new Error("项目已归档（只读），不能修改其关联记忆");

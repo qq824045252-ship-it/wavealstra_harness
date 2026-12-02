@@ -31,22 +31,23 @@ export class MemorySkillDistillation {
     if (!options.enabled()) throw new Error("请先开启记忆，再提炼历史对话。");
     const isCore = Boolean(this.db.coreIdentity);
     // Only IDs are retained across model calls. Fetch source bodies a batch at a time.
-    const initialRows = isCore
+    const fixture = this.db.fixtureConnection;
+    const initialRows = isCore || !fixture
       ? []
-      : (this.db.connection.prepare(`SELECT id, task_id FROM memory_turns
+      : (fixture.prepare(`SELECT id, task_id FROM memory_turns
           WHERE json_extract(metadata_json,'$.skillDistilled') IS NOT 1 ORDER BY task_id,captured_at,rowid`).all() as Array<{ id: string; task_id: string }>);
     const progress: SkillDistillationProgress = { state: "running", total: initialRows.length, checked: 0, skipped: 0, created: 0 };
     this.progress = progress;
     const controller = this.controller = new AbortController();
     const run = async () => {
-      const rows = isCore
+      const rows = isCore || !fixture
         ? (await this.turns.readUndistilledTurns(2000)).map(row => ({ id: row.id, task_id: row.taskId }))
         : initialRows;
       progress.total = rows.length;
-      const requiresRust = Boolean(this.db.readonly || this.db.runtimeAuditReader?.supervised);
-      const mark = requiresRust
+      const requiresRust = Boolean(this.db.readonly || this.db.runtimeAuditReader?.supervised || !fixture);
+      const mark = requiresRust || !fixture
         ? null
-        : this.db.connection.prepare("UPDATE memory_turns SET metadata_json=json_set(metadata_json,'$.skillDistilled',1) WHERE id=?");
+        : fixture.prepare("UPDATE memory_turns SET metadata_json=json_set(metadata_json,'$.skillDistilled',1) WHERE id=?");
       for (let i = 0; i < rows.length;) {
         if (controller.signal.aborted || !options.enabled()) break;
         const taskId = rows[i].task_id;
@@ -83,8 +84,8 @@ export class MemorySkillDistillation {
         if (controller.signal.aborted || !options.enabled()) break;
         // Fully filtered source batches perform no model call and have no candidates to save.
         if (!completed && enabled()) {
-          if (requiresRust) complete(0);
-          else this.db.connection.transaction(() => complete(0))();
+          if (requiresRust || !fixture) complete(0);
+          else fixture.transaction(() => complete(0))();
         }
         else if (!completed) progress.skipped += ids.length;
         this.changed();

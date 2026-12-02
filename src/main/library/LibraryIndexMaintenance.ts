@@ -605,7 +605,9 @@ export class LibraryIndexMaintenance {
   }
 
   get semanticIndexStats() {
-    const row = this.db.connection.prepare(`
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下请使用 readSemanticIndexStats 读取语义索引状态");
+    const row = conn.prepare(`
       SELECT COUNT(*) AS total, COUNT(e.chunk_id) AS completed
       FROM library_chunks c JOIN library_items i ON i.id = c.item_id
       ${SEMANTIC_INDEX_JOIN}

@@ -157,10 +157,10 @@ export default function DotsSettingsTab() {
         <nav className="dots-resident-nav" aria-label="常驻能力分类">{residentCapabilities.map(name =>
           <button type="button" className="btn" key={name} aria-pressed={resident === name}
             onClick={() => { setResident(name); setSaved(""); }}>{name}</button>)}</nav>
-        {resident === "Google" ? <DotsGoogleSettings rules={prefs.google}
+        {resident === "Google" ? <DotsGoogleSettings rules={prefs.google} paused={prefs.followupMode === "paused"}
           onSave={(source, rule) => void save(source === "gmail" ? "邮箱设置" : "日历设置", { google: { ...prefs.google, [source]: rule } })} />
           : <DotsDiscoverySettings key={resident} kind={resident === "RSS" ? "rss" : "dream"}
-            rss={prefs.rss} dream={prefs.dream}
+            rss={prefs.rss} dream={prefs.dream} paused={prefs.followupMode === "paused"}
             saveRss={rss => save("RSS 订阅", { rss })} saveDream={dream => save("Dream 设置", { dream })} />}
       </>}
       {section === "模型与记忆" && <>

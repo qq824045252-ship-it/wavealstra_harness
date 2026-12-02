@@ -434,7 +434,7 @@ async function runRc24ReclaimAndThinMain(tempRoot: string, runtimeAuditExecutabl
       "RC-24: FileBackupService refuses silent Node restore fallback under supervised Core",
     );
 
-    // Confirm Dots background monitors create zero local timers when coreControlled / supervised is true
+    // Confirm Dots background monitors have no local start/timer state machine and execute directly on runCycle()
     const dotsGoogle = new DotsGoogleMonitor(
       {} as never,
       () => ({ gmail: { enabled: false, accounts: [] }, calendar: { enabled: false, accounts: [] } } as never),
@@ -442,10 +442,10 @@ async function runRc24ReclaimAndThinMain(tempRoot: string, runtimeAuditExecutabl
       () => {},
       undefined,
       Date.now,
-      { coreControlled: true },
     );
-    dotsGoogle.start();
-    assert.equal((dotsGoogle as unknown as { timer?: unknown }).timer, undefined, "RC-24: DotsGoogleMonitor starts no local interval timer in coreControlled mode");
+    await dotsGoogle.runCycle();
+    assert.equal((dotsGoogle as unknown as { timer?: unknown }).timer, undefined, "RC-24: DotsGoogleMonitor has no local interval timer");
+    assert.equal("start" in dotsGoogle, false, "RC-24: DotsGoogleMonitor has no local start() gate");
     await dotsGoogle.close();
 
     const dotsDiscovery = new DotsDiscovery(
@@ -458,10 +458,10 @@ async function runRc24ReclaimAndThinMain(tempRoot: string, runtimeAuditExecutabl
       undefined,
       Date.now,
       Math.random,
-      { coreControlled: true },
     );
-    dotsDiscovery.start();
-    assert.equal((dotsDiscovery as unknown as { timer?: unknown }).timer, undefined, "RC-24: DotsDiscovery starts no local interval timer in coreControlled mode");
+    await dotsDiscovery.runCycle();
+    assert.equal((dotsDiscovery as unknown as { timer?: unknown }).timer, undefined, "RC-24: DotsDiscovery has no local interval timer");
+    assert.equal("start" in dotsDiscovery, false, "RC-24: DotsDiscovery has no local start() gate");
     await dotsDiscovery.close();
 
     const dotsDelivery = new DotsProactiveDelivery(
@@ -470,13 +470,17 @@ async function runRc24ReclaimAndThinMain(tempRoot: string, runtimeAuditExecutabl
       async () => ({ status: "pending" }),
       { supervised: true, batch4aWrite: async () => undefined } as never,
     );
-    dotsDelivery.start();
-    assert.equal((dotsDelivery as unknown as { timer?: unknown }).timer, undefined, "RC-24: DotsProactiveDelivery starts no local interval timer under supervised Core");
+    await dotsDelivery.runCycle();
+    assert.equal((dotsDelivery as unknown as { timer?: unknown }).timer, undefined, "RC-24: DotsProactiveDelivery has no local interval timer");
+    assert.equal("start" in dotsDelivery, false, "RC-24: DotsProactiveDelivery has no local start() gate");
     await dotsDelivery.close();
 
     const indexSrc = readFileSync(join(process.cwd(), "src", "main", "index.ts"), "utf8");
     for (const marker of ["UiReconnectController", "WebContentsReclaimManager", "PlatformCapabilityProxy", "supervisedCore"]) {
       assert(indexSrc.includes(marker), `RC-24: src/main/index.ts must wire ${marker}`);
+    }
+    for (const forbidden of ["new DotsGoogleMonitor(", "new DotsDiscovery(", "new DotsProactiveDelivery(", "new CronService("]) {
+      assert(!indexSrc.includes(forbidden), `RC-24: src/main/index.ts must not instantiate periodic service ${forbidden}`);
     }
     console.log("PASS RC-24: WebContents reclaim/restore, platform waiting proxy, resident Core handoff, zero fallback/timers");
   } finally {

@@ -210,7 +210,9 @@ export class MemoryGatewayController {
     if (scopeType === "task" && !this.db.getTask(id)) throw new Error(`任务不存在：${id}`);
     if (scopeType === "workspace" && !this.db.getSpace(id)) throw new Error(`工作空间不存在：${id}`);
     if (scopeType === "project") {
-      const row = this.db.connection.prepare("SELECT 1 FROM projects WHERE id=?").get(id);
+      const conn = this.db.fixtureConnection;
+      if (!conn) throw new Error("Core 模式下请使用 validateScopeExistsAsync 校验项目范围");
+      const row = conn.prepare("SELECT 1 FROM projects WHERE id=?").get(id);
       if (!row) throw new Error(`项目不存在：${id}`);
     }
   }

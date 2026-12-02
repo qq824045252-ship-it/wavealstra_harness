@@ -730,6 +730,12 @@ export class ProjectService {
     return this.repository.list(true).find((project) => project.name === target);
   }
 
+  async readProjectByName(name: string): Promise<ProjectDto | undefined> {
+    const target = name.trim();
+    if (!target) return undefined;
+    return (await this.readList(true)).find((project) => project.name === target);
+  }
+
   listTodos(projectId: string): ProjectTodoDto[] {
     if (!this.repository.get(projectId)) throw new Error(`项目不存在：${projectId}`);
     return this.repository.listTodos(projectId);

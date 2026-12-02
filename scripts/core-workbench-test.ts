@@ -137,7 +137,7 @@ try {
   };
   try {
     assert.deepEqual(await writeBlueprintInstance({ runtimeAuditReader: ui, get readonly() { return localLookup(); },
-      get connection() { return localLookup(); } }, instance), { kind: "committed", skippedLibraries: [] });
+      get fixtureConnection() { return localLookup(); } }, instance), { kind: "committed", skippedLibraries: [] });
     assert.equal(attempts, 1, "the durable receipt answers the lost reply without replaying the mutation");
   } finally {
     ui.instantiateBlueprint = writeInstance;

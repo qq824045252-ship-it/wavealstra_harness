@@ -13,12 +13,19 @@ export class HistoricalBotReader {
   constructor(private readonly db: AppDatabase, private readonly bots: BotRegistry,
     private readonly works: WorkService, private readonly images?: BotReportImageService) {}
 
+  private requireFixture() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下历史 Bot 读取需经 Rust 核心查询");
+    return conn;
+  }
+
   messageForHtmlExport(request: MessageHtmlRequest) {
     const bot = this.bots.getBot(request.botId);
     if (!bot || bot.userId !== LOCAL_USER_ID) throw new Error("Bot 不属于当前用户");
-    const messages = new BotConversationRepository(this.db.connection);
+    const conn = this.requireFixture();
+    const messages = new BotConversationRepository(conn);
     const conversation = messages.conversation(LOCAL_USER_ID, request.botId, request.conversationId);
-    const sourceKind = this.db.connection.prepare('SELECT source_kind FROM bot_conversations WHERE conversation_id=? AND user_id=?').pluck().get(request.conversationId, LOCAL_USER_ID);
+    const sourceKind = conn.prepare('SELECT source_kind FROM bot_conversations WHERE conversation_id=? AND user_id=?').pluck().get(request.conversationId, LOCAL_USER_ID);
     if (!conversation || conversation.bot_id !== request.botId || sourceKind !== "user") throw new Error("消息不属于可导出的用户会话");
     if (conversation.team_id && !this.works.teams.foregroundTemplates(LOCAL_USER_ID, request.botId).some(team => team.templateId === conversation.team_id)) throw new Error("团队不存在或负责人已变化");
     const message = messages.message(request.messageId);
@@ -40,7 +47,7 @@ export class HistoricalBotReader {
   }
 
   private async readPage(input: BotHistoryRequest) {
-    const db = this.db.connection;
+    const db = this.requireFixture();
     const native = this.db.runtimeAuditReader;
     this.assertHistoryAccess(input);
     const conversations = new BotConversationRepository(db);

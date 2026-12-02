@@ -21,9 +21,15 @@ export class WorkspaceNotesService {
     return this.persistence.read(workspaceId, "workspaceId", () => this.readOnHost(workspaceId));
   }
 
+  private requireFixture() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下工作空间便签需经 Rust 核心读写");
+    return conn;
+  }
+
   private readOnHost(workspaceId: string): WorkspaceNoteDto {
     if (!this.db.getSpace(workspaceId)) throw new Error(errors.missing);
-    return this.db.connection.prepare(`SELECT workspace_id AS workspaceId, content, revision, updated_at AS updatedAt
+    return this.requireFixture().prepare(`SELECT workspace_id AS workspaceId, content, revision, updated_at AS updatedAt
       FROM workspace_notes WHERE workspace_id = ?`).get(workspaceId) as WorkspaceNoteDto
       ?? { workspaceId, content: "", revision: 0, updatedAt: 0 };
   }
@@ -34,12 +40,13 @@ export class WorkspaceNotesService {
   }
 
   private saveOnHost(request: WorkspaceNoteSaveRequest, updatedAt: number): WorkspaceNoteDto {
-    return this.db.connection.transaction(() => {
+    const conn = this.requireFixture();
+    return conn.transaction(() => {
       const current = this.readOnHost(request.workspaceId);
       if (this.db.getSpace(request.workspaceId)?.effectiveArchived) throw new Error(errors.archived);
       if (current.revision !== request.expectedRevision) throw new Error(errors.conflict);
       const next = { workspaceId: request.workspaceId, content: request.content, revision: current.revision + 1, updatedAt };
-      this.db.connection.prepare(`INSERT INTO workspace_notes (workspace_id, content, revision, updated_at) VALUES (?, ?, ?, ?)
+      conn.prepare(`INSERT INTO workspace_notes (workspace_id, content, revision, updated_at) VALUES (?, ?, ?, ?)
         ON CONFLICT(workspace_id) DO UPDATE SET content=excluded.content, revision=excluded.revision, updated_at=excluded.updated_at`)
         .run(next.workspaceId, next.content, next.revision, next.updatedAt);
       return next;

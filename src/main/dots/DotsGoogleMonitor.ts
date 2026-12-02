@@ -77,8 +77,7 @@ function reminder(value: unknown): Reminder | undefined {
 }
 
 export class DotsGoogleMonitor {
-  private timer?: ReturnType<typeof setInterval>;
-  private started = false;
+  private closed = false;
   private readonly active = new Map<string, { controller: AbortController; done: Promise<void> }>();
 
   constructor(
@@ -88,23 +87,10 @@ export class DotsGoogleMonitor {
     private readonly deliver: (notice: Notice) => void,
     private readonly run = runDotsGoogle,
     private readonly now = Date.now,
-    private readonly options: { coreControlled?: boolean } = {},
   ) {}
 
-  start() {
-    if (this.started) return;
-    this.started = true;
-    if (!this.options.coreControlled && !this.timer) {
-      this.timer = setInterval(() => this.refresh(), 15_000);
-      this.timer.unref();
-    }
-    this.refresh();
-  }
-
   async close() {
-    this.started = false;
-    if (this.timer) clearInterval(this.timer);
-    this.timer = undefined;
+    this.closed = true;
     const pending = [...this.active.values()];
     for (const { controller } of pending) controller.abort();
     await Promise.allSettled(pending.map(({ done }) => done));
@@ -137,9 +123,10 @@ export class DotsGoogleMonitor {
     return status;
   }
 
-  refresh() {
-    if (!this.started || this.paused()) return;
+  private launchScans(): Promise<void>[] {
+    if (this.closed || this.paused()) return [];
     const rules = this.rules();
+    const launched: Promise<void>[] = [];
     for (const source of dotsGoogleSources) {
       const rule = rules[source];
       for (const account of dotsGoogleAccounts) {
@@ -147,19 +134,30 @@ export class DotsGoogleMonitor {
         const connection = this.accounts.current(account);
         if (!connection?.access[source].ready) continue;
         const key = `${account}:${source}`;
-        if (this.active.has(key)) continue;
+        const existing = this.active.get(key);
+        if (existing) {
+          launched.push(existing.done);
+          continue;
+        }
         const controller = new AbortController();
         const done = this.scan(account, source, rule, connection.directory, connection.email, controller.signal)
-          .catch(() => undefined)
           .finally(() => { this.active.delete(key); });
         this.active.set(key, { controller, done });
+        launched.push(done);
       }
     }
+    return launched;
   }
 
   async runCycle(): Promise<void> {
-    this.refresh();
-    await Promise.allSettled([...this.active.values()].map(item => item.done));
+    if (this.closed || this.paused()) return;
+    const active = [...new Set([...this.launchScans(), ...[...this.active.values()].map(item => item.done)])];
+    const settled = await Promise.allSettled(active);
+    const failed = settled.find((item): item is PromiseRejectedResult => item.status === "rejected");
+    if (failed) {
+      console.error("[DotsGoogleMonitor] runCycle failed:", failed.reason);
+      throw failed.reason;
+    }
   }
 
   private async scan(account: DotsGoogleAccount, source: DotsGoogleSource, rule: DotsGoogleRule,
@@ -177,14 +175,15 @@ export class DotsGoogleMonitor {
     const query = (args: string[], params: Record<string, unknown>) =>
       this.run(directory, [...args, "--params", JSON.stringify(params)], { signal });
     if (state.stamp !== stamp || state.nextAt === undefined || state.nextAt <= now) {
+      let gmailNotice: Notice | undefined;
       try {
         if (source === "gmail") {
           const gmail = await this.scanGmail(query, state, now);
           if (!current()) return;
-          if (gmail.count) this.deliver({
+          if (gmail.count) gmailNotice = {
             key: `${identity}:gmail:${state.cursor}`, title: `Dots · ${accountLabel[account]}邮箱`,
             body: `收件箱有 ${gmail.count} 封新邮件。`,
-          });
+          };
           state.cursor = gmail.cursor;
         } else {
           const events = await this.scanCalendar(query, now);
@@ -199,6 +198,7 @@ export class DotsGoogleMonitor {
         state.nextAt = Math.min(nextDotsGoogleCheck(rule, now), now + 5 * minute);
         state.message = error instanceof DotsGoogleError ? error.message : "检查失败，将稍后重试。";
       }
+      if (gmailNotice) this.deliver(gmailNotice);
       state.stamp = stamp;
       atomicWriteJson(file, state);
     }

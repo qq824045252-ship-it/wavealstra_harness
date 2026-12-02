@@ -64,8 +64,6 @@ export class DotsFileWatches {
   private readonly handles = new Map<string, { close(): void }>();
   private readonly flights = new Map<string, Promise<void>>();
   private readonly dirty = new Set<string>();
-  private timer?: ReturnType<typeof setInterval>;
-  private started = false;
   private closed = false;
   private writeTail = Promise.resolve();
   private pendingWriteCount = 0;
@@ -73,13 +71,19 @@ export class DotsFileWatches {
   private readonly pendingRows = new Map<string, FileWatch>();
 
   constructor(private readonly db: AppDatabase, private readonly host: Host) {
-    if (!db.readonly) {
-      db.connection.exec(`CREATE TABLE IF NOT EXISTS dots_file_watches(
+    if (db.fixtureConnection && !db.readonly) {
+      db.fixtureConnection.exec(`CREATE TABLE IF NOT EXISTS dots_file_watches(
         id TEXT PRIMARY KEY,task_id TEXT NOT NULL,space_id TEXT NOT NULL,root TEXT NOT NULL,file TEXT NOT NULL,
         instruction TEXT NOT NULL,source TEXT NOT NULL,baseline TEXT NOT NULL,input_version TEXT NOT NULL,
         state TEXT NOT NULL,note TEXT NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS dots_file_watch_notices(watch_id TEXT NOT NULL,revision TEXT NOT NULL,PRIMARY KEY(watch_id,revision))`);
     }
+  }
+
+  private get fixture() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下禁止同步读取 dots_file_watches");
+    return conn;
   }
 
   private get requiresRustWrites(): boolean {
@@ -109,7 +113,7 @@ export class DotsFileWatches {
 
   private get(id: string) {
     if (this.core) throw new Error("Core 模式下禁止同步读取 dots_file_watches");
-    return this.pendingRows.get(id) ?? (this.db.connection.prepare("SELECT * FROM dots_file_watches WHERE id=?").get(id) as FileWatch | undefined);
+    return this.pendingRows.get(id) ?? (this.fixture.prepare("SELECT * FROM dots_file_watches WHERE id=?").get(id) as FileWatch | undefined);
   }
 
   private async revision(root: string, file: string, verifyRoot = false): Promise<string> {
@@ -189,7 +193,7 @@ export class DotsFileWatches {
 
   list(taskId?: string) {
     if (this.core) throw new Error("Core 模式下请使用异步 readList 读取 dots_file_watches");
-    const rows = this.db.connection.prepare("SELECT * FROM dots_file_watches WHERE (? IS NULL OR task_id=?) ORDER BY rowid DESC").all(taskId ?? null, taskId ?? null) as FileWatch[];
+    const rows = this.fixture.prepare("SELECT * FROM dots_file_watches WHERE (? IS NULL OR task_id=?) ORDER BY rowid DESC").all(taskId ?? null, taskId ?? null) as FileWatch[];
     const byId = new Map(rows.map(r => [r.id, r]));
     for (const [id, pending] of this.pendingRows) {
       if (!taskId || pending.task_id === taskId) byId.set(id, pending);
@@ -253,7 +257,7 @@ export class DotsFileWatches {
       this.wake(id);
       return this.project(this.get(id)!);
     }
-    this.db.connection.prepare(`INSERT OR IGNORE INTO dots_file_watches
+    this.fixture.prepare(`INSERT OR IGNORE INTO dots_file_watches
       (id,task_id,space_id,root,file,instruction,source,baseline,input_version,state) VALUES(?,?,?,?,?,?,?,?,?,'watching')`)
       .run(id, taskId, spaceId, root, local, instruction, source, baseline, version);
     this.wake(id);
@@ -348,7 +352,7 @@ export class DotsFileWatches {
       for (const id of ids) this.wake(id);
       return;
     }
-    this.db.connection.prepare("UPDATE dots_file_watches SET state='watching',note='',input_version=? WHERE task_id=? AND state='paused'").run(inputVersion, taskId);
+    this.fixture.prepare("UPDATE dots_file_watches SET state='watching',note='',input_version=? WHERE task_id=? AND state='paused'").run(inputVersion, taskId);
     for (const id of ids) this.wake(id);
   }
 
@@ -387,19 +391,15 @@ export class DotsFileWatches {
   }
 
   refresh() {
-    if (this.core) return;
-    const rows = this.db.connection.prepare("SELECT id FROM dots_file_watches WHERE state IN ('watching','sending')").all() as {id: string}[];
+    if (this.core || this.closed) return;
+    const rows = this.fixture.prepare("SELECT id FROM dots_file_watches WHERE state IN ('watching','sending')").all() as {id: string}[];
     for (const row of rows) this.wake(row.id);
   }
 
-  start() {
-    if (this.started) return;
+  /** Fixture-only helper for tests that close and reopen the same in-process instance. */
+  reopenFixture() {
+    if (this.core) return;
     this.closed = false;
-    this.started = true;
-    if (!this.db.runtimeAuditReader?.supervised) {
-      this.timer = setInterval(() => this.refresh(), 30_000);
-      this.timer.unref();
-    }
     this.refresh();
   }
 
@@ -407,7 +407,6 @@ export class DotsFileWatches {
     if (!this.core) throw new Error("文件订阅的监督周期需要 Core");
     if (this.closed) return Promise.resolve();
     if (this.coreCycle) return this.coreCycle;
-    this.started = true;
     this.coreCycle = this.checkCoreWatches(spaceIds, mode).finally(() => { this.coreCycle = undefined; });
     return this.coreCycle;
   }
@@ -430,16 +429,16 @@ export class DotsFileWatches {
     };
     try {
       for await (const row of this.coreRows(undefined, true)) {
-        if (!this.started) break;
+        if (this.closed) break;
         if (discovered.has(row.task_id)) continue;
         discovered.add(row.task_id);
         // A task's backlog stays in Core. It can never hide another task from this discovery scan.
         const current = run(async () => {
-          if (!this.started) return;
+          if (this.closed) return;
           await check(row).catch(error => recordFailure(row.id, error));
-          if (!this.started) return;
+          if (this.closed) return;
           for await (const next of this.coreRows(row.task_id, true, row.id)) {
-            if (!this.started) return;
+            if (this.closed) return;
             await check(next).catch(error => recordFailure(next.id, error));
           }
         }).catch(error => recordFailure(row.id, error)).finally(() => {
@@ -450,7 +449,7 @@ export class DotsFileWatches {
     } finally {
       await Promise.all(pending);
     }
-    if (this.started && failure) throw failure.error;
+    if (!this.closed && failure) throw failure.error;
   }
 
   private async checkCoreWatch(row: FileWatch, spaceIds: readonly string[] | null, mode: FollowupMode) {
@@ -463,7 +462,7 @@ export class DotsFileWatches {
     if (scope.held) return;
     if (resolvedPathKey(scope.root) !== resolvedPathKey(row.root)) throw new DotsIntentChanged("空间已改绑，文件订阅已失效");
     const revision = await this.revision(row.root, row.file, true);
-    if (revision === row.baseline && row.state === "watching" || !this.started || !await this.coreFileAllowed(row.root, row.file, spaceIds)) return;
+    if (revision === row.baseline && row.state === "watching" || this.closed || !await this.coreFileAllowed(row.root, row.file, spaceIds)) return;
     if (mode === "notify") {
       if (row.state === "watching" && this.host.notify) {
         const identity = { id: row.id, taskId: row.task_id, inputVersion: row.input_version, revision };
@@ -479,7 +478,7 @@ export class DotsFileWatches {
     }
     if (row.state === "watching" && !await this.transition(row, "sending", "已观察到文件版本变化")) return;
     const sending = await this.coreWatch(row.id);
-    if (sending?.state !== "sending" || sending.input_version !== row.input_version || !this.started) return;
+    if (sending?.state !== "sending" || sending.input_version !== row.input_version || this.closed) return;
     const request = this.fileRequest(sending);
     await this.validateForSubmit(request, spaceIds);
     const result = await this.host.send(request, row.source);
@@ -495,10 +494,7 @@ export class DotsFileWatches {
   }
 
   async close() {
-    this.started = false;
     this.closed = true;
-    if (this.timer) clearInterval(this.timer);
-    this.timer = undefined;
     for (const handle of this.handles.values()) handle.close();
     this.handles.clear();
     this.dirty.clear();
@@ -522,7 +518,7 @@ export class DotsFileWatches {
         resumePaused: false,
       }, "update");
     } else {
-      const result = this.db.connection.prepare("UPDATE dots_file_watches SET state=?, note=? WHERE id=? AND (state<>? OR note<>?)").run(state, note, id, state, note);
+      const result = this.fixture.prepare("UPDATE dots_file_watches SET state=?, note=? WHERE id=? AND (state<>? OR note<>?)").run(state, note, id, state, note);
       changed = result.changes > 0;
     }
     if (state !== "watching" && state !== "sending") {
@@ -542,7 +538,7 @@ export class DotsFileWatches {
       }
     });
     const current = this.get(row.id);
-    if (!this.started || !current || !active(current)) {
+    if (this.closed || !current || !active(current)) {
       native?.close();
       return;
     }
@@ -562,7 +558,7 @@ export class DotsFileWatches {
   }
 
   private wake(id: string) {
-    if (!this.started || this.core) return;
+    if (this.closed || this.core) return;
     if (this.flights.has(id)) { this.dirty.add(id); return; }
     const flight = this.check(id).catch(error => {
       const row = this.get(id);
@@ -587,23 +583,24 @@ export class DotsFileWatches {
     }
     this.validateRoot(row);
     const current = await this.revision(row.root, row.file, true);
-    if (!this.started || !active(this.get(id)!)) return;
+    if (this.closed || !active(this.get(id)!)) return;
     try { await this.arm(row); }
     catch (error) {
       // Some filesystems support stat but not native notifications. The ordinary
       // reconciliation scan still compares their recorded file revisions.
       const current = this.get(id);
-      if (!this.started || !current || !active(current)) return;
+      if (this.closed || !current || !active(current)) return;
       this.update(id, current.state, "正在定期核对文件版本：" + String(error));
     }
     // Close the registration gap: re-read after installing the native watcher.
     const observed = current === row.baseline ? await this.revision(row.root, row.file) : current;
-    if (!this.started || !active(this.get(id)!) || (observed === row.baseline && row.state === "watching")
+    if (this.closed || !active(this.get(id)!) || (observed === row.baseline && row.state === "watching")
       || this.host.pathAllowed?.(resolve(row.root,row.file)) === false) return;
     if (this.host.proactivePaused(row.space_id)) {
       if (this.host.mayNotify?.(row.space_id) && this.host.notify) {
-        this.db.connection.transaction(() => {
-          if (this.db.connection.prepare("INSERT OR IGNORE INTO dots_file_watch_notices VALUES (?,?)").run(id, observed).changes) {
+        const conn = this.fixture;
+        conn.transaction(() => {
+          if (conn.prepare("INSERT OR IGNORE INTO dots_file_watch_notices VALUES (?,?)").run(id, observed).changes) {
             this.host.notify?.({id,revision:observed,taskId:row.task_id,file:row.file});
           }
         })();

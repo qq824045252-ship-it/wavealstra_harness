@@ -59,8 +59,7 @@ export function nextDiscoveryRun(schedule: DiscoverySchedule, now: number, rando
 function keepUnique(values: string[], max: number) { return [...new Set(values)].slice(0, max); }
 
 export class DotsDiscovery {
-  private timer?: ReturnType<typeof setInterval>;
-  private started = false;
+  private closed = false;
   private readonly active = new Map<string, { controller: AbortController; done: Promise<void> }>();
 
   constructor(
@@ -73,23 +72,10 @@ export class DotsDiscovery {
     private readonly fetchFeed = readDotsRss,
     private readonly now = Date.now,
     private readonly random = Math.random,
-    private readonly options: { coreControlled?: boolean } = {},
   ) {}
 
-  start() {
-    if (this.started) return;
-    this.started = true;
-    if (!this.options.coreControlled && !this.timer) {
-      this.timer = setInterval(() => this.refresh(), 15_000);
-      this.timer.unref();
-    }
-    this.refresh();
-  }
-
   async close() {
-    this.started = false;
-    if (this.timer) clearInterval(this.timer);
-    this.timer = undefined;
+    this.closed = true;
     const pending = [...this.active.values()];
     for (const { controller } of pending) controller.abort();
     await Promise.allSettled(pending.map(item => item.done));
@@ -179,8 +165,8 @@ export class DotsDiscovery {
     return done;
   }
 
-  refresh() {
-    if (!this.started) return;
+  async runCycle(): Promise<void> {
+    if (this.closed) return;
     const { rss, dream, paused } = this.preferences();
     if (paused) {
       for (const { controller } of this.active.values()) controller.abort();
@@ -194,17 +180,25 @@ export class DotsDiscovery {
       return state.stamp !== JSON.stringify(feed.schedule) || (state.scanAt ?? 0) <= now ||
         (state.nextAt ?? 0) <= now;
     }).slice(0, rssSlots);
-    for (const feed of due) void this.run("rss", feed.id, false).catch(() => undefined);
-    if (dream.enabled && dream.tags.some(tag => tag.enabled) && !this.active.has("dream"))
-      void this.run("dream", undefined, false).catch(() => undefined);
-  }
-
-  async runCycle(): Promise<void> {
-    this.refresh();
-    await Promise.allSettled([...this.active.values()].map(item => item.done));
+    const launched: Promise<void>[] = [];
+    for (const feed of due) launched.push(this.run("rss", feed.id, false));
+    if (dream.enabled && dream.tags.some(tag => tag.enabled) && !this.active.has("dream")) {
+      launched.push(this.run("dream", undefined, false));
+    }
+    const active = [...new Set([...launched, ...[...this.active.values()].map(item => item.done)])];
+    const settled = await Promise.allSettled(active);
+    const failed = settled.find((item): item is PromiseRejectedResult => item.status === "rejected");
+    if (failed) {
+      console.error("[DotsDiscovery] runCycle failed:", failed.reason);
+      throw failed.reason;
+    }
   }
 
   async run(kind: "rss" | "dream", id?: string, manual = true) {
+    if (this.closed) {
+      if (manual) throw new Error("Dots 常驻探索已停止。");
+      return;
+    }
     const { rss, dream, paused } = this.preferences();
     if (paused) {
       if (manual) throw new Error("Dots 主动跟进已暂停。");

@@ -31,6 +31,12 @@ export class WorkMemoryCapture {
     this.writeTail = next.then(() => undefined, () => undefined);
   }
 
+  private requireFixture() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下工作记忆捕获需经 Rust 核心查询");
+    return conn;
+  }
+
   /** Lightweight startup scan; yields between small batches so foreground remains responsive. */
   async catchUp(isActive: () => boolean): Promise<{ processed: number; failed: number }> {
     const result = { processed: 0, failed: 0 };
@@ -40,7 +46,7 @@ export class WorkMemoryCapture {
           const res = await this.db.runtimeAuditReader?.memoryRecordsData({ kind: "userWorks", userId: LOCAL_USER_ID });
           return res?.kind === "userWorks" ? res.workIds : [];
         })())
-      : (this.db.connection.prepare('SELECT work_id FROM works WHERE user_id=? ORDER BY work_id')
+      : (this.requireFixture().prepare('SELECT work_id FROM works WHERE user_id=? ORDER BY work_id')
           .all(LOCAL_USER_ID) as Array<{ work_id: string }>).map(r => r.work_id);
     for (let index = 0; index < workIds.length; index++) {
       if (index % 20 === 0) await new Promise<void>(resolve => setImmediate(resolve));
@@ -124,15 +130,16 @@ export class WorkMemoryCapture {
 
   capture(workId: string): string | undefined {
     let changed = false;
+    const conn = this.requireFixture();
     const runCapture = (): string | undefined => {
       const key = `work-summary:${workId}`;
-      const receipt = this.db.connection.prepare("SELECT * FROM memory_capture_receipts WHERE source_key=?").get(key) as
+      const receipt = conn.prepare("SELECT * FROM memory_capture_receipts WHERE source_key=?").get(key) as
         { memory_id: string; content_hash: string; suppressed: number } | undefined;
       const repaired = receipt && repairWorkMemorySnapshot(this.db, this.memory, workId, receipt.memory_id);
       if (repaired) { receipt.suppressed = 0; receipt.content_hash = ""; }
       if (receipt?.suppressed) return undefined;
       const existing = receipt ? this.memory.get(receipt.memory_id) : undefined;
-      const latestRevision = existing ? this.db.connection.prepare(
+      const latestRevision = existing ? conn.prepare(
         'SELECT changed_by FROM memory_revisions WHERE memory_id=? ORDER BY revision DESC LIMIT 1'
       ).get(existing.id) as { changed_by: string } | undefined : undefined;
       // A manual correction or unbinding transfers ownership away from this capture source.
@@ -143,11 +150,11 @@ export class WorkMemoryCapture {
         if (this.requiresRustWrites) {
           this.enqueueBatch3("抑制工作记忆回执", { kind: "workMemorySuppressReceipt", sourceKey: key, updatedAt: Date.now() });
         } else {
-          this.db.connection.prepare("UPDATE memory_capture_receipts SET suppressed=1,updated_at=? WHERE source_key=?").run(Date.now(), key);
+          conn.prepare("UPDATE memory_capture_receipts SET suppressed=1,updated_at=? WHERE source_key=?").run(Date.now(), key);
         }
         return undefined;
       }
-      const work = this.db.connection.prepare(`SELECT title,progress_summary,lifecycle,mode,closure_conclusion,intent_revision,input_snapshot_id
+      const work = conn.prepare(`SELECT title,progress_summary,lifecycle,mode,closure_conclusion,intent_revision,input_snapshot_id
         FROM works WHERE work_id=? AND user_id=?`).get(workId, LOCAL_USER_ID) as {
           title: string; progress_summary: string | null; lifecycle: string; mode: string; closure_conclusion: string | null;
           intent_revision: number; input_snapshot_id: string;
@@ -155,15 +162,15 @@ export class WorkMemoryCapture {
       if (!work) return undefined;
       // Never persist credential-bearing text, raw transcripts, tool arguments, or authorization JSON.
       const safe = (value: string | null, limit = 350): string => value && botMemoryTextEligible(value) ? value.slice(0, limit) : "";
-      const deliverables = this.db.connection.prepare(`SELECT deliverable_id,status,summary FROM work_deliverables
+      const deliverables = conn.prepare(`SELECT deliverable_id,status,summary FROM work_deliverables
         WHERE work_id=? AND intent_revision=? AND input_snapshot_id=? AND status IN ('accepted','proposed') ORDER BY created_at DESC,deliverable_id DESC LIMIT 6`)
         .all(workId, work.intent_revision, work.input_snapshot_id) as Array<{ deliverable_id: string; status: string; summary: string }>;
       deliverables.reverse();
-      const blockers = this.db.connection.prepare("SELECT reason FROM work_blockers WHERE work_id=? AND status='open' ORDER BY waiting_for_user_input DESC,created_at DESC,blocker_id DESC LIMIT 6")
+      const blockers = conn.prepare("SELECT reason FROM work_blockers WHERE work_id=? AND status='open' ORDER BY waiting_for_user_input DESC,created_at DESC,blocker_id DESC LIMIT 6")
         .all(workId) as Array<{ reason: string }>;
-      const deliverableTotal = (this.db.connection.prepare(`SELECT COUNT(*) n FROM work_deliverables WHERE work_id=? AND intent_revision=? AND input_snapshot_id=? AND status IN ('accepted','proposed')`)
+      const deliverableTotal = (conn.prepare(`SELECT COUNT(*) n FROM work_deliverables WHERE work_id=? AND intent_revision=? AND input_snapshot_id=? AND status IN ('accepted','proposed')`)
         .get(workId,work.intent_revision,work.input_snapshot_id) as {n:number}).n;
-      const blockerTotal = (this.db.connection.prepare("SELECT COUNT(*) n FROM work_blockers WHERE work_id=? AND status='open'").get(workId) as {n:number}).n;
+      const blockerTotal = (conn.prepare("SELECT COUNT(*) n FROM work_blockers WHERE work_id=? AND status='open'").get(workId) as {n:number}).n;
       const lines = [
         `事项：${safe(work.title, 160) || '标题含私密内容，未收录'}`,
         `模式：${work.mode === 'watch' ? '持续追踪（单轮产出不代表结束）' : '一次性委托'}；状态：${work.lifecycle}；结论：${work.closure_conclusion ?? '尚未结案'}`,
@@ -172,7 +179,7 @@ export class WorkMemoryCapture {
         ...blockers.map(b => safe(b.reason, 250) ? `未决事项：${safe(b.reason, 250)}` : ''),
         `当前版本成果 ${deliverableTotal} 条（展示最近 ${deliverables.length} 条；其余 ${deliverableTotal-deliverables.length} 条保留在事项记录）`,
         ...deliverables.map(d => {
-          const evidenceCount = this.db.connection.prepare(`SELECT COUNT(*) AS n FROM work_evidence e
+          const evidenceCount = conn.prepare(`SELECT COUNT(*) AS n FROM work_evidence e
             WHERE e.work_id=? AND e.input_snapshot_id=? AND e.intent_revision=? AND EXISTS
             (SELECT 1 FROM work_deliverables d,json_each(d.evidence_refs_json) r WHERE d.deliverable_id=? AND r.value=e.evidence_id)`)
             .get(workId, work.input_snapshot_id, work.intent_revision, d.deliverable_id) as { n: number };
@@ -195,14 +202,14 @@ export class WorkMemoryCapture {
           updatedAt: Date.now(),
         });
       } else {
-        this.db.connection.prepare(`INSERT INTO memory_capture_receipts(source_key,memory_id,content_hash,updated_at) VALUES(?,?,?,?)
+        conn.prepare(`INSERT INTO memory_capture_receipts(source_key,memory_id,content_hash,updated_at) VALUES(?,?,?,?)
           ON CONFLICT(source_key) DO UPDATE SET content_hash=excluded.content_hash,updated_at=excluded.updated_at`)
           .run(key, record.id, contentHash, Date.now());
       }
       changed = true;
       return record.id;
     };
-    const result = this.requiresRustWrites ? runCapture() : this.db.connection.transaction(runCapture)();
+    const result = this.requiresRustWrites ? runCapture() : conn.transaction(runCapture)();
     if (changed) this.onChanged?.();
     return result;
   }

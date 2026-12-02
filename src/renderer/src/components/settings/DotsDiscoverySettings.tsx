@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { discoverySchedule, discoveryUrl, type DiscoverySchedule, type DiscoveryStatus, type DotsDiscoveryStatus,
+import { discoverySchedule, discoveryUrl, isDotsDiscoveryScheduleStalled, type DiscoverySchedule, type DiscoveryStatus, type DotsDiscoveryStatus,
   type DreamSettings, type DreamTag, type RssSubscription } from "@shared/dots-discovery";
 import { SettingsInput, SettingsSection, SettingsSelect } from "./SettingsPrimitives";
 
@@ -33,13 +33,16 @@ function scheduleText(rule: DiscoverySchedule) {
   return rule.mode === "new" ? `每 ${rule.minutes} 分钟检查，有新内容就推送` : `每 ${rule.minutes} 分钟汇总`;
 }
 
-function Details({ state, showRunning = true, checking = false, openRecent }: {
-  state?: DiscoveryStatus; showRunning?: boolean; checking?: boolean; openRecent?: boolean;
+function Details({ state, showRunning = true, checking = false, stalled = false, openRecent }: {
+  state?: DiscoveryStatus; showRunning?: boolean; checking?: boolean; stalled?: boolean; openRecent?: boolean;
 }) {
   if (!state) return checking ? <p role="status">正在检查…</p> : null;
   const busy = checking || Boolean(state.running && showRunning);
   return <>
     {busy && <p role="status">正在检查…</p>}
+    {!busy && stalled && state.nextAt && <p className="dots-schedule-stalled" role="alert">
+      调度停滞：已超过预期检查时间（计划 {new Date(state.nextAt).toLocaleString()}）
+    </p>}
     {!busy && state.message && <p className="settings-field-hint" role="status">{state.message}</p>}
     {!busy && !state.message && state.newItems !== undefined && <p className="settings-field-hint" role="status">
       {state.newItems ? `检查完成，本次发现 ${state.newItems} 条新内容。` : "检查完成，暂无新增内容。"}
@@ -130,12 +133,13 @@ function DreamSchedule({ value, save }: { value: DreamSettings; save(value: Drea
   </form>;
 }
 
-export default function DotsDiscoverySettings({ kind, rss, dream, saveRss, saveDream }: {
-  kind: "rss" | "dream"; rss: RssSubscription[]; dream: DreamSettings;
+export default function DotsDiscoverySettings({ kind, rss, dream, paused = false, saveRss, saveDream }: {
+  kind: "rss" | "dream"; rss: RssSubscription[]; dream: DreamSettings; paused?: boolean;
   saveRss(value: RssSubscription[]): Promise<boolean>; saveDream(value: DreamSettings): Promise<boolean>;
 }) {
   const api = window.api?.dotsDiscovery;
   const [status, setStatus] = useState<DotsDiscoveryStatus>();
+  const [now, setNow] = useState(() => Date.now());
   const [editing, setEditing] = useState<string>();
   const [running, setRunning] = useState<string>();
   const [openRssPreview, setOpenRssPreview] = useState<string>();
@@ -148,7 +152,12 @@ export default function DotsDiscoverySettings({ kind, rss, dream, saveRss, saveD
   useEffect(() => {
     if (!api) return;
     let attached = true;
-    const read = () => void api.status().then(value => { if (attached) setStatus(value); }).catch(() => {
+    const read = () => void api.status().then(value => {
+      if (attached) {
+        setStatus(value);
+        setNow(Date.now());
+      }
+    }).catch(() => {
       if (attached) setError("无法读取运行状态，请重启 MyBuddy 后重试。");
     });
     read();
@@ -194,7 +203,9 @@ export default function DotsDiscoverySettings({ kind, rss, dream, saveRss, saveD
           <button type="button" className="btn" onClick={() => { if (editing === item.id) setEditing(undefined); void saveRss(rss.filter(feed => feed.id !== item.id)); }}>移除</button>
         </div>
       </div>
-      <Details state={status?.rss[item.id]} checking={running === item.id} openRecent={openRssPreview === item.id ? true : undefined} />
+      <Details state={status?.rss[item.id]} checking={running === item.id}
+        stalled={item.enabled && isDotsDiscoveryScheduleStalled(item.schedule, status?.rss[item.id], paused, now)}
+        openRecent={openRssPreview === item.id ? true : undefined} />
     </div>)}
     {editing ? <RssEditor key={editing} item={rssEdit} rows={rss} cancel={() => setEditing(undefined)}
       onSave={item => { const next = rssEdit ? rss.map(feed => feed.id === item.id ? item : feed) : [...rss, item];
@@ -211,7 +222,8 @@ export default function DotsDiscoverySettings({ kind, rss, dream, saveRss, saveD
         {!hasEnabledTag && <p id="dots-dream-topic-hint" className="settings-field-hint">
           {dream.tags.length ? "启用至少一个兴趣标签后就能探索。" : "先添加一个兴趣标签，告诉 Dream 想了解什么。"}
         </p>}
-        <Details state={status?.dream} showRunning={false} />
+        <Details state={status?.dream} showRunning={false}
+          stalled={dream.enabled && hasEnabledTag && isDotsDiscoveryScheduleStalled(dream.schedule, status?.dream, paused, now)} />
         {error && <p role="alert">{error}</p>}
       </div>
     </SettingsSection>

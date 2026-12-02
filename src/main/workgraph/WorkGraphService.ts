@@ -57,7 +57,9 @@ export class WorkGraphService {
 
   /** Add typed edge with full validation; returns existing edge on duplicate (idempotent). */
   addEdge(req: WorkGraphAddEdgeRequest): { edge: WorkGraphEdgeDto; created: boolean } {
-    return this.db.connection.transaction(() => this.insertValidatedEdge(req)).immediate();
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下请使用 writeEdge 写入关联边");
+    return conn.transaction(() => this.insertValidatedEdge(req)).immediate();
   }
 
   async writeEdge(req: WorkGraphAddEdgeRequest): Promise<{ edge: WorkGraphEdgeDto; created: boolean }> {
@@ -368,7 +370,8 @@ export class WorkGraphService {
   }
 
   private assertEntityExists(type: WorkGraphNodeType, id: string): void {
-    const conn = this.db.connection;
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下实体存在性校验由 Rust 核心执行");
     switch (type) {
       case "workspace": {
         const r = conn.prepare(`SELECT 1 FROM spaces WHERE id=? LIMIT 1`).get(id) as unknown;

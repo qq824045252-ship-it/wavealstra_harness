@@ -22,11 +22,17 @@ const PROTECTED = "任务已删除或在回收站中";
 export class DurableWorkspaceMoves {
   constructor(private readonly db: AppDatabase) {}
 
+  private requireFixture() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下 Durable 工作目录搬迁需经 Rust 核心读写");
+    return conn;
+  }
+
   read(taskId: string): DurableWorkspaceMove | undefined {
     if (this.db.runtimeAuditReader?.supervised) {
       throw new Error("Core 模式下请使用异步 readAsync 读取 Durable 工作目录搬迁状态");
     }
-    return this.db.connection.prepare<[string], DurableWorkspaceMove>(`
+    return this.requireFixture().prepare<[string], DurableWorkspaceMove>(`
       SELECT from_cwd AS fromCwd, to_cwd AS toCwd FROM durable_bot_workspace_moves WHERE task_id = ?
     `).get(taskId);
   }
@@ -51,12 +57,12 @@ export class DurableWorkspaceMoves {
     } else if (rustRequired) {
       throw new Error("只读模式下任务工作目录搬迁需要 Rust 核心确认");
     }
-    this.db.connection.transaction(() => this.writeOnHost(request)).immediate();
+    this.requireFixture().transaction(() => this.writeOnHost(request)).immediate();
   }
 
   private writeOnHost(request: RuntimeDurableWorkspaceMoveRequest): void {
     const { taskId, fromCwd, toCwd } = request;
-    const db = this.db.connection;
+    const db = this.requireFixture();
     const state = db.prepare<[string], {
       taskCwd: string | null;
       bound: string | null;

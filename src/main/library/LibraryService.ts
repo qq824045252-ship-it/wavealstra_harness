@@ -910,10 +910,16 @@ export class LibraryService {
     return [root.id, ...this.repo.listCollectionsRecursive(root.spaceId, root.id).map((c) => c.id)];
   }
 
+  private requireFixture() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下资料库元数据读写需经 Rust 核心执行");
+    return conn;
+  }
+
   /** 项目是否归档（写工具门禁：归档项目只读） */
   isProjectArchived(projectId: string): boolean {
     try {
-      const row = this.db.connection
+      const row = this.requireFixture()
         .prepare(`SELECT archived FROM projects WHERE id = ?`)
         .get(projectId) as { archived: number } | undefined;
       return Boolean(row?.archived);
@@ -925,7 +931,7 @@ export class LibraryService {
   /** Artifact 来源作用域（Agent save_artifact 校验：本任务或同项目任务的产物才可晋升） */
   getArtifactScope(artifactId: string): { taskId: string | null; projectId: string | null } | null {
     try {
-      const row = this.db.connection
+      const row = this.requireFixture()
         .prepare(
           `SELECT a.task_id, t.project_id
            FROM artifacts a
@@ -1023,7 +1029,7 @@ export class LibraryService {
           mkdirSync(spacePath, { recursive: true });
         };
         if (this.requiresRustWrites) commitSpace();
-        else this.db.connection.transaction(commitSpace).immediate();
+        else this.requireFixture().transaction(commitSpace).immediate();
         rowInserted = true;
       } else {
         this.repo.insertSpace(space);
@@ -1095,7 +1101,7 @@ export class LibraryService {
   private deleteSpaceUnchecked(space: LibrarySpaceDto): void {
     const items = this.requiresRustWrites
       ? this.deleteSpaceMetadata(space.id)
-      : this.db.connection.transaction(() => this.deleteSpaceMetadata(space.id))();
+      : this.requireFixture().transaction(() => this.deleteSpaceMetadata(space.id))();
     this.removeSpaceFiles(space.id, items);
   }
 
@@ -1132,7 +1138,7 @@ export class LibraryService {
     };
     const { spaces, result } = this.requiresRustWrites
       ? runDelete()
-      : this.db.connection.transaction(runDelete).immediate();
+      : this.requireFixture().transaction(runDelete).immediate();
     for (const space of spaces) this.removeSpaceFiles(space.id, space.items);
     return result;
   }
@@ -1238,7 +1244,7 @@ export class LibraryService {
   async promoteProjectEventDocument(request: ProjectLibraryPromotion): Promise<"changed" | "existingPromotion" | undefined> {
     const useHost = () => {
       if (this.requiresRustWrites) throw new Error("项目资料保存需要 Rust 核心");
-      if (request.actorTaskId && !this.db.connection.prepare("SELECT 1 FROM tasks WHERE id=? AND project_id=?")
+      if (request.actorTaskId && !this.requireFixture().prepare("SELECT 1 FROM tasks WHERE id=? AND project_id=?")
         .get(request.actorTaskId, request.projectId)) {
         throw new Error("任务的项目归属已变化，请重新读取");
       }
@@ -1640,7 +1646,7 @@ export class LibraryService {
         }
       };
       if (this.requiresRustWrites) runRestore();
-      else this.db.connection.transaction(runRestore).immediate();
+      else this.requireFixture().transaction(runRestore).immediate();
       return { restored, skipped };
     } catch (error) {
       for (const item of written) this.removeFileAfterDurableDelete(item);
@@ -1806,7 +1812,7 @@ export class LibraryService {
 
   private setNoteTrashedOnHost(owner: LibraryOwnerScope, ids: string[], trash: boolean): void {
     const items = this.requireOwnedNoteItems(owner, ids, true);
-    this.db.connection.transaction(() => {
+    this.requireFixture().transaction(() => {
       for (const item of items) {
         if (Boolean(item.trashedAt) === trash) continue;
         const next = { ...item, trashedAt: trash ? Date.now() : undefined, updatedAt: Date.now() };
@@ -1845,7 +1851,7 @@ export class LibraryService {
     })) return;
     if (this.requiresRustWrites) throw new Error("笔记移动未收到 Rust 核心确认");
     const items = this.requireNoteMove(owner, ids, collectionId);
-    this.db.connection.transaction(() => {
+    this.requireFixture().transaction(() => {
       for (const item of items) this.repo.updateItem({ ...item, collectionId, updatedAt: Date.now() }, item);
     })();
   }
@@ -1951,9 +1957,10 @@ export class LibraryService {
     if (this.requiresRustWrites) {
       this.repo.deleteItem(item.id);
     } else {
-      this.db.connection.transaction(() => {
+      const conn = this.requireFixture();
+      conn.transaction(() => {
         try { (this.db as any).deleteChunkEmbeddings?.(item.id); } catch {}
-        try { this.db.connection.prepare(`DELETE FROM library_chunk_embeddings WHERE chunk_id IN (SELECT id FROM library_chunks WHERE item_id=?)`).run(item.id); } catch {}
+        try { conn.prepare(`DELETE FROM library_chunk_embeddings WHERE chunk_id IN (SELECT id FROM library_chunks WHERE item_id=?)`).run(item.id); } catch {}
         this.repo.deleteItem(item.id); // repository also removes FTS/chunks before deleting the row
       })();
     }
@@ -2361,7 +2368,7 @@ export class LibraryService {
         }
         return { folder: collections.get(plan.root)!, fileCount: files.length, skippedEntries: plan.skippedEntries };
       };
-      return this.requiresRustWrites ? commitFolder() : this.db.connection.transaction(commitFolder)();
+      return this.requiresRustWrites ? commitFolder() : this.requireFixture().transaction(commitFolder)();
     } catch (error) {
       for (const item of published) this.removeFileAfterDurableDelete(item);
       throw error;
@@ -3097,7 +3104,7 @@ export class LibraryService {
       }
     };
     if (this.requiresRustWrites) runDelete();
-    else this.db.connection.transaction(runDelete)();
+    else this.requireFixture().transaction(runDelete)();
     for (const item of items) this.removeFileAfterDurableDelete(item);
   }
   private seedWelcomeIfEmpty(space: LibrarySpaceDto): void {
@@ -3126,11 +3133,12 @@ export class LibraryService {
 
   private listLocalArtifacts(ownerName: string): LibraryArtifactDto[] {
     try {
-      const tables = this.db.connection
+      const conn = this.requireFixture();
+      const tables = conn
         .prepare(`SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'artifacts'`)
         .get() as { found: number } | undefined;
       if (!tables) return [];
-      const rows = this.db.connection
+      const rows = conn
         .prepare(
           `SELECT a.id, a.task_id, a.space_id, a.kind, a.title, a.updated_at, t.title AS task_title, s.name AS space_name
            FROM artifacts a
@@ -3171,7 +3179,7 @@ export class LibraryService {
     storage_path: string | null;
   } | null {
     try {
-      const row = this.db.connection
+      const row = this.requireFixture()
         .prepare(
           `SELECT id, task_id, kind, title, mime_type, source_type, entry_file, root_dir, storage_path
            FROM artifacts WHERE id = ?`,
@@ -3229,7 +3237,7 @@ export class LibraryService {
       return workspace ? { ...space, workspaceName: workspace.name ?? undefined } : space;
     }
     if (!space.projectId) return space;
-    const row = this.db.connection
+    const row = this.requireFixture()
       .prepare(`SELECT name FROM projects WHERE id = ?`)
       .get(space.projectId) as { name: string } | undefined;
     return row ? { ...space, projectName: row.name } : space;
@@ -3237,7 +3245,7 @@ export class LibraryService {
 
   private projectExists(projectId: string): boolean {
     try {
-      const row = this.db.connection
+      const row = this.requireFixture()
         .prepare(`SELECT 1 AS found FROM projects WHERE id = ?`)
         .get(projectId) as { found: number } | undefined;
       return Boolean(row);
@@ -3263,7 +3271,7 @@ export class LibraryService {
   }
 
   private assertTaskProjectWritable(taskId: string): void {
-    const row = this.db.connection
+    const row = this.requireFixture()
       .prepare(`SELECT p.archived FROM tasks t LEFT JOIN projects p ON p.id = t.project_id WHERE t.id = ?`)
       .get(taskId) as { archived: number | null } | undefined;
     if (row?.archived) throw new Error(ARCHIVED_PROJECT_WRITE_GUIDANCE);

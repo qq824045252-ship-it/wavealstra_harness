@@ -68,7 +68,7 @@ export class GatewayRouter {
       route = assignment;
     } else {
       if (hasStableConversationMessageId(transportMessageId)) origin.personalMemoryBindingId = this.options.dotsBindings?.admit(origin, msg.replyRoute);
-      const fixture = db?.fixtureConnection ?? (db && !db.runtimeAuditReader?.supervised ? db.connection : undefined);
+      const fixture = db?.fixtureConnection;
       const fallback = gatewayConversationId(origin);
       if (command && !fixture) return "会话存储不可用，未开启新会话。";
       route = fixture ? reserveGatewayConversation(fixture, origin, command, undefined, db?.runtimeAuditReader)

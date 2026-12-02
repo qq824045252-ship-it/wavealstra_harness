@@ -3,23 +3,31 @@ import { LOCAL_USER_ID } from "../../shared/bot-work";
 import { hasSensitiveMemoryContent } from "./MemoryTextSafety";
 import { MemoryInstructionDocument, memoryRememberClause } from "./MemoryIntent";
 
+function requireFixture(db: AppDatabase, message: string) {
+  const conn = db.fixtureConnection;
+  if (!conn) throw new Error(message);
+  return conn;
+}
+
 /** Rechecked at write/extraction time, including delayed L0 turns. */
 export function botPeerMemoryInput(db: AppDatabase, messageId: string | undefined): boolean {
   if (db.coreIdentity) throw new Error("Core 数据库禁止同步读取 bot_peer_inputs");
-  return Boolean(messageId && db.connection.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_peer_inputs'").get()
-    && db.connection.prepare("SELECT 1 FROM bot_peer_inputs WHERE user_message_id=? OR assistant_message_id=?").get(messageId, messageId));
+  const conn = requireFixture(db, "Core 数据库禁止同步读取 bot_peer_inputs");
+  return Boolean(messageId && conn.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_peer_inputs'").get()
+    && conn.prepare("SELECT 1 FROM bot_peer_inputs WHERE user_message_id=? OR assistant_message_id=?").get(messageId, messageId));
 }
 
 export function botWorkHasSharedOrigin(db: AppDatabase, workId: string): boolean {
   if (db.coreIdentity) throw new Error("Core 数据库禁止同步读取 bot_turn_origins");
-  if (!db.connection.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_turn_origins'").get()) return false;
-  const origin = db.connection.prepare(`SELECT json_extract(o.origin_json,'$.audience') audience FROM works w
+  const conn = requireFixture(db, "Core 数据库禁止同步读取 bot_turn_origins");
+  if (!conn.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_turn_origins'").get()) return false;
+  const origin = conn.prepare(`SELECT json_extract(o.origin_json,'$.audience') audience FROM works w
     JOIN bot_turn_origins o ON o.user_message_id=w.source_message_id AND o.user_id=w.user_id WHERE w.work_id=?`)
     .get(workId) as { audience: string } | undefined;
   if (origin) return origin.audience !== "private";
   // An old/deleted Gateway source has no proof of a private audience. Do not
   // introduce personal Bot memory into an execution whose origin is unknown.
-  return Boolean(db.connection.prepare(`SELECT 1 FROM works w JOIN gateway_work_targets t
+  return Boolean(conn.prepare(`SELECT 1 FROM works w JOIN gateway_work_targets t
     ON t.user_id=w.user_id AND t.source_message_id=w.source_message_id WHERE w.work_id=?`).get(workId));
 }
 
@@ -63,16 +71,17 @@ export async function readBotMemorySource(
 
 export function botMemorySource(db: AppDatabase, conversationId: string, userId = LOCAL_USER_ID) {
   if (db.coreIdentity) throw new Error("Core 数据库要求使用异步 readBotMemorySource 读取");
-  const source = db.connection.prepare(`SELECT c.conversation_id,c.bot_id,c.team_id,c.user_id,c.source_kind,b.status
+  const conn = requireFixture(db, "Core 数据库要求使用异步 readBotMemorySource 读取");
+  const source = conn.prepare(`SELECT c.conversation_id,c.bot_id,c.team_id,c.user_id,c.source_kind,b.status
     FROM bot_conversations c JOIN bots b ON b.bot_id=c.bot_id AND b.user_id=c.user_id
     WHERE c.conversation_id=? AND c.user_id=?`).get(conversationId, userId) as {
       conversation_id: string; bot_id: string; team_id: string | null; user_id: string; source_kind: string; status: string;
     } | undefined;
   if (!source) return;
-  const origins = db.connection.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_gateway_conversations'").get();
-  const shared = Boolean(origins && db.connection.prepare("SELECT 1 FROM bot_gateway_conversations WHERE conversation_id=? AND audience='shared'").get(conversationId));
-  const peers = db.connection.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_peer_inputs'").get();
-  const peer = source.source_kind === "peer" || Boolean(peers && db.connection.prepare(`SELECT 1 FROM bot_peer_inputs p JOIN bot_messages m ON m.message_id=p.user_message_id
+  const origins = conn.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_gateway_conversations'").get();
+  const shared = Boolean(origins && conn.prepare("SELECT 1 FROM bot_gateway_conversations WHERE conversation_id=? AND audience='shared'").get(conversationId));
+  const peers = conn.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_peer_inputs'").get();
+  const peer = source.source_kind === "peer" || Boolean(peers && conn.prepare(`SELECT 1 FROM bot_peer_inputs p JOIN bot_messages m ON m.message_id=p.user_message_id
     WHERE m.conversation_id=? AND json_extract(p.origin_json,'$.kind')='request' LIMIT 1`).get(conversationId));
   return { ...source, shared, peer };
 }
@@ -115,17 +124,18 @@ export function botMemoryWriteEvidenceAllowed(userText: string, evidence: string
 /** Resolve a single real input to its Work, never from candidate text or a model-selected ID. */
 export function botMemoryWorkForSource(db: AppDatabase, conversationId: string, userMessageId: string, userId = LOCAL_USER_ID): string | undefined {
   if (db.coreIdentity) throw new Error("Core 数据库禁止同步读取 works");
-  const source = db.connection.prepare(`SELECT 1 FROM bot_send_receipts r JOIN bot_messages m ON m.message_id=r.user_message_id
+  const conn = requireFixture(db, "Core 数据库禁止同步读取 works");
+  const source = conn.prepare(`SELECT 1 FROM bot_send_receipts r JOIN bot_messages m ON m.message_id=r.user_message_id
     JOIN bot_conversations c ON c.conversation_id=r.conversation_id AND c.user_id=r.user_id
     WHERE r.user_id=? AND r.conversation_id=? AND r.user_message_id=? AND m.role='user'
       AND m.conversation_id=r.conversation_id AND m.bot_id=r.bot_id AND m.request_id=r.request_id`)
     .get(userId, conversationId, userMessageId);
   if (!source) return;
-  const tables = new Set((db.connection.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{name:string}>).map(row=>row.name));
+  const tables = new Set((conn.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{name:string}>).map(row=>row.name));
   if (!tables.has('works')) return;
   const ids = new Set<string>();
   const collect = (sql: string) => {
-    for (const row of db.connection.prepare(sql).all(userId,userMessageId) as Array<{work_id:string}>) ids.add(row.work_id);
+    for (const row of conn.prepare(sql).all(userId,userMessageId) as Array<{work_id:string}>) ids.add(row.work_id);
   };
   collect('SELECT work_id FROM works WHERE user_id=? AND source_message_id=?');
   if (tables.has('work_intent_snapshots')) collect(`SELECT w.work_id FROM works w JOIN work_intent_snapshots s ON s.work_id=w.work_id
@@ -154,7 +164,7 @@ export function botMemoryAutomaticBoundary(db: AppDatabase, memory: import("../.
   const source = botMemorySource(db, memory.sourceId);
   if (!source && !/^(?:bot-conversation-|bot-gateway-)/.test(memory.sourceId)) return;
   if (!source) return { scopeType: "conversation", scopeId: memory.sourceId };
-  const rows = db.connection.prepare(`SELECT t.user_message_id,m.text,e.excerpt FROM memory_evidence e
+  const rows = requireFixture(db, "Core 数据库禁止同步读取 memory_evidence").prepare(`SELECT t.user_message_id,m.text,e.excerpt FROM memory_evidence e
     JOIN memory_turns t ON t.id=e.ref_id AND t.task_id=?
     JOIN bot_send_receipts r ON r.user_message_id=t.user_message_id AND r.conversation_id=t.task_id AND r.user_id=?
     JOIN bot_messages m ON m.message_id=r.user_message_id AND m.role='user' AND m.bot_id=r.bot_id

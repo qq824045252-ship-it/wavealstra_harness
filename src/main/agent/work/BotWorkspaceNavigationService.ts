@@ -20,9 +20,15 @@ export class BotWorkspaceNavigationService {
     this.ensure(id, kind === 'bot' ? 'Bot' : 'Bot团队', null);
     return id;
   }
+  private requireFixture() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下 Bot 工作空间导航需经 Rust 核心查询");
+    return conn;
+  }
+
   private ensure(id: string, name: string, parentId: string | null): void {
     this.ensureRegistry();
-    const conn = this.db.connection;
+    const conn = this.requireFixture();
     const rust = requiresWorkRustWrites(conn);
     const old = overlayReadOne<{ id: string; name: string; parentId: string | null }>(conn, 'spaces', id, () => {
       const s = this.db.getSpace(id);
@@ -63,18 +69,19 @@ export class BotWorkspaceNavigationService {
     }
   }
   ensureBot(botId: string): string {
-    const bot = this.db.connection.prepare('SELECT display_name FROM bots WHERE bot_id=? AND user_id=?').get(botId, this.userId) as {display_name:string} | undefined;
+    const bot = this.requireFixture().prepare('SELECT display_name FROM bots WHERE bot_id=? AND user_id=?').get(botId, this.userId) as {display_name:string} | undefined;
     if (!bot) throw new Error('Bot 不属于当前用户');
     const id = botWorkspaceSpaceId(botId); this.ensure(id, `${bot.display_name} · 工作空间`, this.group('bot')); return id;
   }
   ensureTeam(teamId: string, fallbackName?: string): string {
-    const team = this.db.connection.prepare('SELECT name FROM work_team_templates WHERE template_id=? AND user_id=?').get(teamId, this.userId) as {name:string} | undefined;
+    const team = this.requireFixture().prepare('SELECT name FROM work_team_templates WHERE template_id=? AND user_id=?').get(teamId, this.userId) as {name:string} | undefined;
     if (!team && !fallbackName) throw new Error('团队不存在');
     const id = teamWorkspaceSpaceId(teamId); this.ensure(id, `${team?.name ?? fallbackName} · 工作空间`, this.group('team')); return id;
   }
   spaceForWork(workId: string, botId: string): string {
-    if (!this.db.connection.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_team_ownership'").get()) return this.ensureBot(botId);
-    const team = this.db.connection.prepare(`SELECT o.team_id,o.team_name FROM work_team_ownership o JOIN works w ON w.work_id=o.work_id WHERE o.work_id=? AND w.user_id=?`).get(workId,this.userId) as {team_id:string;team_name:string}|undefined;
+    const conn = this.requireFixture();
+    if (!conn.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_team_ownership'").get()) return this.ensureBot(botId);
+    const team = conn.prepare(`SELECT o.team_id,o.team_name FROM work_team_ownership o JOIN works w ON w.work_id=o.work_id WHERE o.work_id=? AND w.user_id=?`).get(workId,this.userId) as {team_id:string;team_name:string}|undefined;
     return team ? this.ensureTeam(team.team_id,team.team_name) : this.ensureBot(botId);
   }
 
@@ -98,10 +105,11 @@ export class BotWorkspaceNavigationService {
   // This only omits generated empty folders from the view. It never deletes user data.
   private visibleSpaces(historySpaces: ReadonlySet<string>) {
     const spaces = this.db.listSpaces();
-    if (!this.db.connection.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_workspace_navigation_spaces'").get()) return spaces;
-    const generated = new Map((this.db.connection.prepare('SELECT space_id,auto_name FROM bot_workspace_navigation_spaces').all() as {space_id:string;auto_name:string}[]).map(row => [row.space_id,row.auto_name]));
+    const conn = this.requireFixture();
+    if (!conn.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_workspace_navigation_spaces'").get()) return spaces;
+    const generated = new Map((conn.prepare('SELECT space_id,auto_name FROM bot_workspace_navigation_spaces').all() as {space_id:string;auto_name:string}[]).map(row => [row.space_id,row.auto_name]));
     const groupIds = new Set(['bot','team'].map(kind => `bot-workspace-group-${kind}-${digest(this.userId)}`));
-    const used = this.db.connection.prepare(`SELECT 1 FROM (
+    const used = conn.prepare(`SELECT 1 FROM (
       SELECT space_id AS space FROM tasks UNION ALL SELECT space_id FROM cron_jobs
       UNION ALL SELECT default_space_id FROM projects UNION ALL SELECT workspace_id FROM workspace_notes
       UNION ALL SELECT workspace_id FROM library_spaces UNION ALL SELECT workspace_id FROM workspace_library_links
@@ -122,7 +130,7 @@ export class BotWorkspaceNavigationService {
   }
 
   snapshot({ repair = true }: {repair?: boolean} = {}): BotWorkspaceNavigationDto {
-    const conn = this.db.connection;
+    const conn = this.requireFixture();
     const rust = requiresWorkRustWrites(conn);
     const run = () => {
       const lookupSpace = (botId: string, teamId: string | null) => repair

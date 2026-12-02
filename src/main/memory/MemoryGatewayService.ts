@@ -80,7 +80,7 @@ export interface MemoryGatewayResolvedContext {
 
 export class MemoryGatewayError extends Error {
   constructor(
-    public readonly code: "invalid_request" | "invalid_context" | "not_found" | "forbidden_scope" | "access_denied" | "memory_disabled" | "write_disabled",
+    public readonly code: "invalid_request" | "invalid_context" | "not_found" | "forbidden_scope" | "access_denied" | "memory_disabled" | "write_disabled" | "service_unavailable",
     message: string,
     public readonly httpStatus: number,
   ) {
@@ -174,7 +174,9 @@ export class MemoryGatewayService {
     }
 
     if (suppliedProjectId) {
-      const exists = this.db.connection.prepare("SELECT 1 FROM projects WHERE id=?").get(suppliedProjectId);
+      const conn = this.db.fixtureConnection;
+      if (!conn) throw new MemoryGatewayError("service_unavailable", "Core 模式下请使用异步作用域校验", 503);
+      const exists = conn.prepare("SELECT 1 FROM projects WHERE id=?").get(suppliedProjectId);
       if (!exists) throw new MemoryGatewayError("not_found", `project not found: ${suppliedProjectId}`, 404);
     }
     if (suppliedWorkspaceId && !this.db.getSpace(suppliedWorkspaceId)) {
@@ -189,8 +191,50 @@ export class MemoryGatewayService {
     return resolved;
   }
 
+  async resolveContextAsync(input: MemoryGatewayContextInput = {}): Promise<MemoryGatewayResolvedContext> {
+    if (!this.db.coreIdentity) return this.resolveContext(input);
+    this.requireMemoryEnabled();
+    const taskId = cleanId(input.taskId);
+    const suppliedProjectId = cleanId(input.projectId);
+    const suppliedWorkspaceId = cleanId(input.workspaceId);
+
+    if (taskId) {
+      const task = await this.db.readTask(taskId, { includeExpertBinding: false });
+      if (!task) throw new MemoryGatewayError("not_found", `task not found: ${taskId}`, 404);
+      const projectId = task.projectId ?? undefined;
+      const workspaceId = task.spaceId ?? undefined;
+      if (suppliedProjectId && suppliedProjectId !== projectId) {
+        throw new MemoryGatewayError("invalid_context", "projectId does not match authoritative task context", 400);
+      }
+      if (suppliedWorkspaceId && suppliedWorkspaceId !== workspaceId) {
+        throw new MemoryGatewayError("invalid_context", "workspaceId does not match authoritative task context", 400);
+      }
+      const resolved = { taskId, projectId, workspaceId, includeInherited: input.includeInherited !== false };
+      this.assertAccessContext(resolved);
+      return resolved;
+    }
+
+    if (suppliedProjectId) {
+      const details = await this.db.runtimeAuditReader?.projectMetadata<{ project: { id: string } } | null>({
+        kind: "details",
+        projectId: suppliedProjectId,
+      });
+      if (!details) throw new MemoryGatewayError("not_found", `project not found: ${suppliedProjectId}`, 404);
+    }
+    if (suppliedWorkspaceId && !await this.db.readSpace(suppliedWorkspaceId)) {
+      throw new MemoryGatewayError("not_found", `workspace not found: ${suppliedWorkspaceId}`, 404);
+    }
+    const resolved = {
+      projectId: suppliedProjectId,
+      workspaceId: suppliedWorkspaceId,
+      includeInherited: input.includeInherited !== false,
+    };
+    this.assertAccessContext(resolved);
+    return resolved;
+  }
+
   async search(input: MemoryGatewaySearchInput): Promise<MemorySearchHit[]> {
-    const context = this.resolveContext(input);
+    const context = await this.resolveContextAsync(input);
     for (const kind of input.kinds ?? []) assertKnownKind(kind);
     for (const status of input.statuses ?? []) assertKnownStatus(status);
     for (const scope of input.scopeTypes ?? []) assertKnownScope(scope);
@@ -211,7 +255,7 @@ export class MemoryGatewayService {
   }
 
   async resolveMemoryContext(input: MemoryGatewayContextRequest) {
-    const context = this.resolveContext(input);
+    const context = await this.resolveContextAsync(input);
     for (const kind of input.kinds ?? []) assertKnownKind(kind);
     for (const status of input.statuses ?? []) assertKnownStatus(status);
     for (const scope of input.scopeTypes ?? []) assertKnownScope(scope);

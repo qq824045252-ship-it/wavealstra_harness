@@ -189,6 +189,12 @@ export class DotsActions {
     return this.db.coreIdentity ? this.db.runtimeAuditReader : undefined;
   }
 
+  private get fixture() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下禁止直接访问 dots SQLite 表");
+    return conn;
+  }
+
   private async readActionData<T>(query: Record<string, unknown> & { kind: string }, label: string): Promise<T> {
     const reader = this.coreReader;
     if (!reader) throw new Error(`Core 模式下缺少 Dots 动作读取通道: ${label}`);
@@ -230,8 +236,8 @@ export class DotsActions {
     private readonly board: Pick<TaskBoardRepository, "page">) {
     this.foreground = new DotsForegroundReads(db.fixtureConnection, db.runtimeAuditReader);
     this.deferred = new DotsDeferredRequirements(db.fixtureConnection, db.runtimeAuditReader);
-    if (!db.readonly && !db.coreIdentity) {
-      db.connection.exec(`CREATE TABLE IF NOT EXISTS dots_control_batches(id TEXT PRIMARY KEY, selection TEXT NOT NULL);
+    if (!db.readonly && !db.coreIdentity && db.fixtureConnection) {
+      db.fixtureConnection.exec(`CREATE TABLE IF NOT EXISTS dots_control_batches(id TEXT PRIMARY KEY, selection TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS dots_proactive_pauses(scope TEXT PRIMARY KEY,timer_ids TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS dots_continuation_targets(source TEXT NOT NULL,task_id TEXT NOT NULL,
           prior_operation_id TEXT,assignment_quote TEXT,PRIMARY KEY(source,task_id))`);
@@ -309,8 +315,8 @@ export class DotsActions {
 
   startFileWatches() {
     if (!this.db.fixtureConnection) return;
-    this.watches.start();
-    const rows = this.db.connection.prepare("SELECT task_id,operation_id FROM dots_target_controls WHERE operation_id LIKE 'dots-input-%'").all() as
+    this.watches.reopenFixture();
+    const rows = this.fixture.prepare("SELECT task_id,operation_id FROM dots_target_controls WHERE operation_id LIKE 'dots-input-%'").all() as
       Array<{task_id:string;operation_id:string}>;
     this.controlRecovery = Promise.all([this.followups.recoverGoals(), this.recoverForegroundHandoffs(),...rows.map(async row => {
       try {
@@ -373,7 +379,7 @@ export class DotsActions {
       const control = this.control(taskId);
       if (!operationId || operationId !== latest || (control && control.operation_id !== operationId)) return false;
       this.assertContinuationScope(task, operationId);
-      return Boolean(this.db.connection.prepare(`SELECT 1 FROM dots_delegations
+      return Boolean(this.fixture.prepare(`SELECT 1 FROM dots_delegations
         WHERE task_id=? AND operation_id=? AND goal_id IS NULL
           AND (status IN ('pending','running') OR (status='blocked' AND interaction_id IS NOT NULL))`).get(taskId, operationId));
     } catch { return false; }
@@ -382,7 +388,7 @@ export class DotsActions {
   private workerPrerequisite(taskId: string, operationId: string, prerequisiteId: string) {
     const task = this.task(taskId);
     this.assertContinuationScope(task, operationId);
-    const source = this.db.connection.prepare(`SELECT p.task_id AS taskId,p.title,p.status,p.text,d.created_at AS createdAt,
+    const source = this.fixture.prepare(`SELECT p.task_id AS taskId,p.title,p.status,p.text,d.created_at AS createdAt,
       v.sha AS verifiedCommit,
       c.state AS control,
       EXISTS(SELECT 1 FROM dots_delegations newer WHERE newer.task_id=p.task_id AND newer.seq>p.seq
@@ -403,7 +409,7 @@ export class DotsActions {
   validateWorkerDependency(taskId: string, operationId: string, prerequisiteOperationId: string) {
     if (!this.isActiveWorkerOperation(taskId, operationId)) throw new DotsIntentChanged("原交办已改向、暂停或结束");
     const upstream = this.workerPrerequisite(taskId, operationId, prerequisiteOperationId);
-    if (operationId.startsWith("dots-input-auto-") && this.db.connection.prepare(`SELECT 1 FROM dots_dependency_waits w JOIN dots_delegations d ON d.operation_id=w.operation_id
+    if (operationId.startsWith("dots-input-auto-") && this.fixture.prepare(`SELECT 1 FROM dots_dependency_waits w JOIN dots_delegations d ON d.operation_id=w.operation_id
       WHERE d.task_id=? AND w.prerequisite_id=? AND w.operation_id<>?`).get(taskId, prerequisiteOperationId, operationId))
       throw new DotsIntentChanged("此任务已经等待过同一个依赖，请使用已收到的依赖结果或回报具体阻塞");
     return { operationId: prerequisiteOperationId, title: upstream.title, deadlineAt: upstream.createdAt + 24 * 60 * 60 * 1000 };
@@ -463,7 +469,7 @@ export class DotsActions {
 
   canAdvanceGoal(taskId: string, goalId: string) {
     if (this.control(taskId)) return false;
-    const latest = this.db.connection.prepare("SELECT goal_id FROM dots_delegations WHERE task_id=? ORDER BY seq DESC LIMIT 1")
+    const latest = this.fixture.prepare("SELECT goal_id FROM dots_delegations WHERE task_id=? ORDER BY seq DESC LIMIT 1")
       .pluck().get(taskId);
     return latest !== goalId || this.autonomousForTask(taskId);
   }
@@ -498,7 +504,7 @@ export class DotsActions {
   }
 
   private manuallyHeld(spaceId?: string | null) {
-    return Boolean(this.db.connection.prepare("SELECT 1 FROM dots_proactive_pauses WHERE scope IN ('',?) LIMIT 1").get(spaceId ?? ""));
+    return Boolean(this.fixture.prepare("SELECT 1 FROM dots_proactive_pauses WHERE scope IN ('',?) LIMIT 1").get(spaceId ?? ""));
   }
 
   preferencesChanged() {
@@ -588,7 +594,7 @@ export class DotsActions {
     const name = originalText ? taskSearchSpaceName(originalText) : undefined;
     const requested = requestedSpace === undefined ? undefined : this.space(requestedSpace);
     if (name === undefined) return requested;
-    const spaces = this.db.connection.prepare("SELECT id,name,parent_id AS parentId FROM spaces").all() as
+    const spaces = this.fixture.prepare("SELECT id,name,parent_id AS parentId FROM spaces").all() as
       Pick<SpaceDto, "id" | "name" | "parentId">[];
     const byId = new Map(spaces.map(space => [space.id, space]));
     const matching = spaces.filter(space => normalizeTaskTitle(space.name) === name
@@ -628,7 +634,7 @@ export class DotsActions {
     const linkedIds = source
       ? (core
         ? (await this.readActionData<Array<{ task_id: string }>>({ kind: "sourceLinks", sourceMessageId: source }, "findTasksLinks")).map(r => r.task_id)
-        : this.db.connection.prepare("SELECT DISTINCT task_id FROM dots_delegations WHERE source_message_id=?").pluck().all(source) as string[])
+        : this.fixture.prepare("SELECT DISTINCT task_id FROM dots_delegations WHERE source_message_id=?").pluck().all(source) as string[])
       : [];
     if (!term && !spaceId && !linkedIds.length) throw new Error("请提供任务标题、获准的工作空间或接续本轮已关联的事项");
     const linked = new Set(linkedIds);
@@ -640,7 +646,7 @@ export class DotsActions {
             && (allowedSpaces === null || Boolean(t.spaceId && allowedSpaces.includes(t.spaceId)))
             && (Boolean(term || spaceId) || linked.has(t.id)))
           .map(t => ({ id: t.id, title: t.title, updatedAt: t.updatedAt, full: t }))
-      : (this.db.connection.prepare(`SELECT id,title,updated_at AS updatedAt FROM tasks
+      : (this.fixture.prepare(`SELECT id,title,updated_at AS updatedAt FROM tasks
           WHERE id<>@dotsId AND archived=0
           AND (@spaceId IS NULL OR space_id=@spaceId)
           AND (@allowedSpaces IS NULL OR space_id IN (SELECT value FROM json_each(@allowedSpaces)))
@@ -682,7 +688,7 @@ export class DotsActions {
     if (this.pendingTargetControls.has(taskId)) {
       return this.pendingTargetControls.get(taskId) ?? undefined;
     }
-    return this.db.connection.prepare("SELECT state,operation_id FROM dots_target_controls WHERE task_id=?").get(taskId) as
+    return this.fixture.prepare("SELECT state,operation_id FROM dots_target_controls WHERE task_id=?").get(taskId) as
       { state: "paused" | "stopped"; operation_id: string } | undefined;
   }
 
@@ -698,7 +704,7 @@ export class DotsActions {
 
   scheduleScope(source: string, taskId?: string, spaceId?: string) {
     if (!taskId && !spaceId) {
-      const links = this.db.connection.prepare("SELECT DISTINCT task_id FROM dots_delegations WHERE source_message_id=? LIMIT 2")
+      const links = this.fixture.prepare("SELECT DISTINCT task_id FROM dots_delegations WHERE source_message_id=? LIMIT 2")
         .pluck().all(source) as string[];
       if (links.length > 1) throw new Error("这条交办包含多个任务，请指定定时跟进的任务或空间");
       taskId = links[0];
@@ -742,7 +748,7 @@ export class DotsActions {
 
   assertAdmission(request: AgentPromptRequest) {
     if (!request.userMessageId.startsWith("dots-input-")) return;
-    const delegation = this.db.connection.prepare(`SELECT d.source_message_id, (${dotsDelegationScopeMatches}) AS same_scope,
+    const delegation = this.fixture.prepare(`SELECT d.source_message_id, (${dotsDelegationScopeMatches}) AS same_scope,
       (d.status='pending' AND d.cwd IS NULL AND d.space_path IS NULL AND s.path IS NULL AND t.space_id IS d.space_id) AS first_workspace
       FROM dots_delegations d JOIN tasks t ON t.id=d.task_id LEFT JOIN spaces s ON s.id=t.space_id
       WHERE d.operation_id=? AND d.task_id=?`).get(request.userMessageId, request.taskId) as
@@ -784,7 +790,7 @@ export class DotsActions {
           alsoObserve: null,
         }, "assertAdmissionCwd").catch(() => undefined);
       } else {
-        this.db.connection.prepare("UPDATE dots_delegations SET cwd=? WHERE operation_id=? AND task_id=? AND status='pending' AND cwd IS NULL")
+        this.fixture.prepare("UPDATE dots_delegations SET cwd=? WHERE operation_id=? AND task_id=? AND status='pending' AND cwd IS NULL")
           .run(initialCwd, request.userMessageId, request.taskId);
       }
     }
@@ -915,8 +921,8 @@ export class DotsActions {
       }
       return;
     }
-    this.db.connection.transaction(() => {
-      const changed = this.db.connection.prepare("DELETE FROM dots_target_controls WHERE task_id=? AND operation_id=?").run(request.taskId, request.userMessageId);
+    this.fixture.transaction(() => {
+      const changed = this.fixture.prepare("DELETE FROM dots_target_controls WHERE task_id=? AND operation_id=?").run(request.taskId, request.userMessageId);
       if (changed.changes && control.state === "paused") {
         if (JSON.parse(version)[1] === submissionId) this.releaseTaskHolds(request.taskId, version);
         else this.watches.controlTarget(request.taskId, "stop");
@@ -945,7 +951,7 @@ export class DotsActions {
         ? (await this.readActionData<{ target_task_id: string; outcome: string } | null>({
             kind: "controlReceipt", operationId: resumeId, targetTaskId: task.id,
           }, "resumeFinishedTurnReceipt"))?.outcome
-        : (this.db.connection.prepare("SELECT outcome FROM dots_control_receipts WHERE operation_id=? AND target_task_id=?")
+        : (this.fixture.prepare("SELECT outcome FROM dots_control_receipts WHERE operation_id=? AND target_task_id=?")
             .pluck().get(resumeId, task.id) as string | undefined);
     if (saved) previousId = saved;
     if (!previousId) return;
@@ -967,7 +973,7 @@ export class DotsActions {
           ? (await this.readActionData<{ outcome: string } | null>({
               kind: "controlReceipt", operationId: resumeId, targetTaskId: task.id,
             }, "resumeFinishedTurnCheck"))?.outcome === previousId
-          : Boolean(this.db.connection.prepare("SELECT 1 FROM dots_control_receipts WHERE operation_id=? AND target_task_id=? AND outcome=?").get(resumeId, task.id, previousId));
+          : Boolean(this.fixture.prepare("SELECT 1 FROM dots_control_receipts WHERE operation_id=? AND target_task_id=? AND outcome=?").get(resumeId, task.id, previousId));
       if (!dbReceipt) {
         const latestPlan = core ? await this.followups.readLatestPlan(task.id) : this.followups.latestPlan(task.id);
         if (latestPlan?.request.userMessageId !== previousId || (await this.controlAsync(task.id))?.operation_id !== control?.operation_id)
@@ -999,13 +1005,13 @@ export class DotsActions {
       this.hooks.changed?.();
       return { ...(core ? await this.summaryAsync(task) : this.summary(task)), resumed: true, receipt };
     }
-    this.db.connection.transaction(() => {
-      if (this.db.connection.prepare("SELECT 1 FROM dots_control_receipts WHERE operation_id=? AND target_task_id=? AND outcome=?").get(resumeId, task.id, previousId)) return;
+    this.fixture.transaction(() => {
+      if (this.fixture.prepare("SELECT 1 FROM dots_control_receipts WHERE operation_id=? AND target_task_id=? AND outcome=?").get(resumeId, task.id, previousId)) return;
       if (this.followups.latestPlan(task.id)?.request.userMessageId !== previousId || this.control(task.id)?.operation_id !== control?.operation_id)
         throw new DotsIntentChanged("恢复期间事项已变化，请查询原任务");
-      this.db.connection.prepare("DELETE FROM dots_target_controls WHERE task_id=?").run(task.id);
+      this.fixture.prepare("DELETE FROM dots_target_controls WHERE task_id=?").run(task.id);
       this.releaseTaskHolds(task.id, version);
-      this.db.connection.prepare("INSERT INTO dots_control_receipts VALUES(?,?,?)").run(resumeId, task.id, previousId);
+      this.fixture.prepare("INSERT INTO dots_control_receipts VALUES(?,?,?)").run(resumeId, task.id, previousId);
     })();
     // The original completion event can now continue or deliver against its original plan.
     this.hooks.changed?.();
@@ -1013,7 +1019,7 @@ export class DotsActions {
   }
 
   private latestOperation(taskId: string): string | null {
-    return (this.db.connection.prepare("SELECT operation_id FROM dots_delegations WHERE task_id=? ORDER BY seq DESC LIMIT 1")
+    return (this.fixture.prepare("SELECT operation_id FROM dots_delegations WHERE task_id=? ORDER BY seq DESC LIMIT 1")
       .pluck().get(taskId) as string | undefined) ?? null;
   }
 
@@ -1029,16 +1035,33 @@ export class DotsActions {
     // Previously delivered failure questions have only the text and the outbox receipt.
     return /(?:^|\n\n)原任务(?:执行失败|没有接收本次执行)/u.test(reply.text)
       && Object.values(dotsRetryQuestions).some(question => reply.text.endsWith("\n\n" + question))
-      && Boolean(this.db.connection.prepare(`SELECT 1 FROM dots_reply_events
+      && Boolean(this.fixture.prepare(`SELECT 1 FROM dots_reply_events
         WHERE event_key=? AND operation_id=? AND task_id=? AND status='failed' AND settled=1
           AND json_extract(snapshot,'$.delivered')='question'`).get(reply.deliveryKey, reply.operationId, reply.taskId));
+  }
+
+  async isRetryApprovalQuestionAsync(reply: DotsAssistantReply): Promise<boolean> {
+    if (reply.kind !== "question") return false;
+    if (reply.retryApproval) return true;
+    if (!this.coreReader) return this.isRetryApprovalQuestion(reply);
+    if (!/(?:^|\n\n)原任务(?:执行失败|没有接收本次执行)/u.test(reply.text)
+      || !Object.values(dotsRetryQuestions).some(question => reply.text.endsWith("\n\n" + question))) {
+      return false;
+    }
+    const receipt = await this.readActionData<{ kind: string | null } | null>({
+      kind: "terminalDeliveryReceipt",
+      taskId: reply.taskId,
+      operationId: reply.operationId,
+      status: "failed",
+    }, "isRetryApprovalQuestion");
+    return receipt?.kind === "question";
   }
 
   requiresResumeInstruction(input: DotsActionInput): boolean {
     if (input.action === "resume") return true;
     if (input.action !== "delegate" || !input.targetTaskId) return false;
     const task = this.task(input.targetTaskId, input.spaceId);
-    const status = this.db.connection.prepare("SELECT status FROM dots_delegations WHERE task_id=? ORDER BY seq DESC LIMIT 1")
+    const status = this.fixture.prepare("SELECT status FROM dots_delegations WHERE task_id=? ORDER BY seq DESC LIMIT 1")
       .pluck().get(task.id);
     return task.status === "stopped" || status === "failed" || Boolean(this.control(task.id));
   }
@@ -1055,14 +1078,14 @@ export class DotsActions {
   private continuationTarget(source: string, taskId: string, originalText?: string, quote?: string) {
     const contKey = `${source}\0${taskId}`;
     const pendingCont = this.pendingContinuationTargets.get(contKey);
-    const exists = Boolean(pendingCont) || Boolean(this.db.connection.prepare("SELECT 1 FROM dots_continuation_targets WHERE source=? AND task_id=?").get(source, taskId));
+    const exists = Boolean(pendingCont) || Boolean(this.fixture.prepare("SELECT 1 FROM dots_continuation_targets WHERE source=? AND task_id=?").get(source, taskId));
     if (!exists)
       this.assertSeparateContinuation(source, originalText, quote, taskId);
     if (this.requiresRustWrites) {
       const priorOp = pendingCont ? pendingCont.priorOperationId : this.latestOperation(taskId);
       const nextQuote = pendingCont?.assignmentQuote ?? (quote ?? null);
       if (!pendingCont) {
-        const dbExisting = this.db.connection.prepare("SELECT prior_operation_id, assignment_quote FROM dots_continuation_targets WHERE source=? AND task_id=?")
+        const dbExisting = this.fixture.prepare("SELECT prior_operation_id, assignment_quote FROM dots_continuation_targets WHERE source=? AND task_id=?")
           .get(source, taskId) as { prior_operation_id: string | null; assignment_quote: string | null } | undefined;
         const resolved = dbExisting
           ? { priorOperationId: dbExisting.prior_operation_id, assignmentQuote: dbExisting.assignment_quote ?? (quote ?? null) }
@@ -1089,10 +1112,10 @@ export class DotsActions {
       }, "continuationTarget").catch(() => undefined);
       return pendingCont.priorOperationId;
     }
-    this.db.connection.prepare(`INSERT INTO dots_continuation_targets VALUES(?,?,?,?)
+    this.fixture.prepare(`INSERT INTO dots_continuation_targets VALUES(?,?,?,?)
       ON CONFLICT(source,task_id) DO UPDATE SET assignment_quote=COALESCE(assignment_quote,excluded.assignment_quote)`)
       .run(source, taskId, this.latestOperation(taskId), quote ?? null);
-    return this.db.connection.prepare("SELECT prior_operation_id FROM dots_continuation_targets WHERE source=? AND task_id=?")
+    return this.fixture.prepare("SELECT prior_operation_id FROM dots_continuation_targets WHERE source=? AND task_id=?")
       .pluck().get(source, taskId) as string | null;
   }
 
@@ -1137,7 +1160,7 @@ export class DotsActions {
   }
 
   private assertSeparateContinuation(source: string, originalText?: string, assignment?: string, targetTaskId?: string) {
-    const dbRows = this.db.connection.prepare("SELECT task_id, assignment_quote FROM dots_continuation_targets WHERE source=? AND task_id IS NOT ?")
+    const dbRows = this.fixture.prepare("SELECT task_id, assignment_quote FROM dots_continuation_targets WHERE source=? AND task_id IS NOT ?")
       .all(source, targetTaskId ?? null) as Array<{ task_id: string; assignment_quote: string | null }>;
     const quotesByTask = new Map(dbRows.map(row => [row.task_id, row.assignment_quote]));
     const prefix = `${source}\0`;
@@ -1169,7 +1192,7 @@ export class DotsActions {
   }
 
   private assertContinuationScope(task: TaskDto, operationId: string) {
-    const scope = this.db.connection.prepare(`SELECT (${dotsDelegationScopeMatches}) AS matches,
+    const scope = this.fixture.prepare(`SELECT (${dotsDelegationScopeMatches}) AS matches,
       (t.space_id IS d.space_id AND d.cwd IS NULL AND d.space_path IS NULL AND s.path IS NULL) AS private_workspace
       FROM dots_delegations d JOIN tasks t ON t.id=d.task_id LEFT JOIN spaces s ON s.id=t.space_id
       WHERE d.operation_id=? AND d.task_id=?`).get(operationId, task.id) as {matches: number; private_workspace: number} | undefined;
@@ -1212,12 +1235,12 @@ export class DotsActions {
     if (row.dependencyWait) return { status: "waiting_dependency" as const, text: row.text };
     const outcome = readDotsWorkerOutcome(row.text);
     const terminal = row.status === "completed" || row.status === "failed";
-    const receipt = terminal ? this.db.connection.prepare(`SELECT json_extract(snapshot,'$.delivered') AS kind,
+    const receipt = terminal ? this.fixture.prepare(`SELECT json_extract(snapshot,'$.delivered') AS kind,
       json_extract(snapshot,'$.summary') AS summary FROM dots_reply_events
       WHERE operation_id=? AND task_id=? AND status=? AND settled=1 AND json_valid(snapshot)
       ORDER BY rowid DESC LIMIT 1`).get(row.id, row.taskId, row.status) as { kind: string; summary?: string | null } | undefined : undefined;
     if (receipt?.kind === "conclusion") {
-      const accepted = row.goalId ? dotsGoalConclusion(this.db.connection, row.taskId, row.id) : undefined;
+      const accepted = row.goalId ? dotsGoalConclusion(this.fixture, row.taskId, row.id) : undefined;
       if (accepted || !row.goalId && row.status === "completed")
         return { status: "completed" as const, text: accepted?.text ?? (outcome ? dotsDeliveryText(outcome) : row.text),
           artifacts: accepted?.completion?.artifacts };
@@ -1293,7 +1316,7 @@ export class DotsActions {
 
   private summary(task: TaskDto) {
     const running = this.agent.isTaskBusy(task.id);
-    const latest = this.db.connection.prepare(`SELECT d.status,EXISTS(SELECT 1 FROM dots_dependency_waits w
+    const latest = this.fixture.prepare(`SELECT d.status,EXISTS(SELECT 1 FROM dots_dependency_waits w
       JOIN dots_reply_events e ON e.operation_id=w.operation_id AND e.status='blocked' AND e.settled=0
       WHERE w.operation_id=d.operation_id) AS dependency FROM dots_delegations d WHERE d.task_id=? ORDER BY d.seq DESC LIMIT 1`)
       .get(task.id) as { status: string; dependency: number } | undefined;
@@ -1328,7 +1351,7 @@ export class DotsActions {
       const alreadyAnswered = this.pendingControlReceipts.get(key)?.outcome === "answered"
         || (core
           ? (await this.readActionData<{ outcome: string } | null>({ kind: "controlReceipt", operationId: key }, "recordAnswerReceipt"))?.outcome === "answered"
-          : Boolean(this.db.connection.prepare("SELECT 1 FROM dots_control_receipts WHERE operation_id=? AND outcome='answered'").get(key)));
+          : Boolean(this.fixture.prepare("SELECT 1 FROM dots_control_receipts WHERE operation_id=? AND outcome='answered'").get(key)));
       if (!alreadyAnswered) {
         const reply = await this.agent.respondConversationInteraction(question.id, answer);
         if (!reply.ok) throw new Error(reply.message);
@@ -1341,13 +1364,13 @@ export class DotsActions {
       // Answering now goes through Core even on the fixture path, so the interaction settle cannot sit
       // inside the local transaction; only the receipt bookkeeping does.
       if (this.control(task.id)) throw new Error("原任务已暂停或问题已经结束");
-      if (!this.db.connection.prepare("SELECT 1 FROM dots_control_receipts WHERE operation_id=? AND outcome='answered'").get(key)) {
+      if (!this.fixture.prepare("SELECT 1 FROM dots_control_receipts WHERE operation_id=? AND outcome='answered'").get(key)) {
         const reply = await this.agent.respondConversationInteraction(question.id, answer);
         if (!reply.ok) throw new Error(reply.message);
       }
-      this.db.connection.transaction(() => {
-        this.db.connection.prepare("INSERT OR IGNORE INTO dots_control_receipts VALUES(?,?,'answered')").run(key, task.id);
-        this.db.connection.prepare("INSERT OR IGNORE INTO dots_control_receipts VALUES(?,?,'answered')").run(inputKey, task.id);
+      this.fixture.transaction(() => {
+        this.fixture.prepare("INSERT OR IGNORE INTO dots_control_receipts VALUES(?,?,'answered')").run(key, task.id);
+        this.fixture.prepare("INSERT OR IGNORE INTO dots_control_receipts VALUES(?,?,'answered')").run(inputKey, task.id);
       })();
     }
     this.hooks.changed?.();
@@ -1424,7 +1447,7 @@ export class DotsActions {
         !/(?:接着|继续|接续|续办)/u.test(latest.text) ||
         /(?:不要|别|不必|无需)(?:再)?(?:委派|继续|接着|续办)|(?:只|仅)(?:在|用)(?:这个|当前|本)对话/u.test(latest.text)) return;
     if (!this.coreReader) {
-      const matches = this.db.connection.prepare(
+      const matches = this.fixture.prepare(
         "SELECT d.task_id AS taskId,d.operation_id AS operationId FROM dots_delegations d " +
         "JOIN dots_reply_origins o ON o.source=d.source_message_id WHERE o.conversation=? AND o.entry<? " +
         "AND d.space_id=? AND d.status='blocked' AND d.interaction_id IS NULL AND instr(d.text,?)>0 " +
@@ -1472,7 +1495,7 @@ export class DotsActions {
         await fresh();
         await current();
         const response = result as { content?: string; text?: string; path?: string; truncated?: boolean; canonicalFile?: string };
-        if (response.canonicalFile && !this.agent.dotsAnswerEvidenceAllowed({ kind: "file", path: response.canonicalFile }))
+        if (response.canonicalFile && !await this.agent.dotsAnswerEvidenceAllowedAsync({ kind: "file", path: response.canonicalFile }))
           throw new DotsForegroundUnavailable("读取授权在交付之前已撤销");
         const source = input.action === "read_file" ? "file:" + resolvedPathKey(response.canonicalFile!)
           : input.action === "read_material" ? "material:" + input.itemId
@@ -1643,7 +1666,7 @@ ${input.text}`),
       } else if ("answerEntryId" in textRef) {
         const binding = core
           ? await core.readDurableTaskBinding(task.id)
-          : (this.db.connection.prepare("SELECT directory FROM durable_bot_bindings WHERE task_id=?").get(task.id) as { directory: string } | undefined);
+          : (this.fixture.prepare("SELECT directory FROM durable_bot_bindings WHERE task_id=?").get(task.id) as { directory: string } | undefined);
         if (binding && Number.isSafeInteger(textRef.answerEntryId) && textRef.answerEntryId > 0)
           text = await readNativeResultText(binding.directory, textRef.answerEntryId, textRef.historyId);
       } else {
@@ -1838,10 +1861,10 @@ ${input.text}`),
           if (!task || !(core ? await this.ordinaryAsync(task, spacesById) : this.ordinary(task))) continue;
           const binding = core
             ? await core.readDurableTaskBinding(task.id)
-            : (this.db.connection.prepare("SELECT directory FROM durable_bot_bindings WHERE task_id=?").get(task.id) as {directory:string} | undefined);
+            : (this.fixture.prepare("SELECT directory FROM durable_bot_bindings WHERE task_id=?").get(task.id) as {directory:string} | undefined);
           if (!binding) continue;
           const found = await nativeResultHits({...task, link:taskLink(task)}, binding.directory, query, delegated, offset + 21 - hits.length,
-            core ? undefined : this.db.connection, core);
+            core ? undefined : this.fixture, core);
           await this.taskAsync(task.id, input.spaceId, false, spacesById);
           hits.push(...found);
         }
@@ -1934,12 +1957,12 @@ ${input.text}`),
       const pendingPrior = this.pendingControlReceipts.get(key)?.outcome;
       const prior = pendingPrior !== undefined
         ? { outcome: pendingPrior }
-        : (this.db.connection.prepare("SELECT outcome FROM dots_control_receipts WHERE operation_id=?").get(key) as {outcome:string} | undefined);
+        : (this.fixture.prepare("SELECT outcome FROM dots_control_receipts WHERE operation_id=?").get(key) as {outcome:string} | undefined);
       if (prior) return JSON.parse(prior.outcome) as {scope:string;proactive:string;schedules:Array<{id:string;state:string}>};
       const pendingPause = this.pendingProactivePauses.get(scope);
       const saved = pendingPause !== undefined
         ? (pendingPause ? { timer_ids: pendingPause } : undefined)
-        : (this.db.connection.prepare("SELECT timer_ids FROM dots_proactive_pauses WHERE scope=?").get(scope) as {timer_ids:string} | undefined);
+        : (this.fixture.prepare("SELECT timer_ids FROM dots_proactive_pauses WHERE scope=?").get(scope) as {timer_ids:string} | undefined);
       const ids: string[] = saved ? JSON.parse(saved.timer_ids) : pause ? this.agent.dotsScheduleIds(false, scope ? { spaceId: scope } : undefined) : [];
       let schedules: Array<{ id: string; state: string }>;
       if (this.requiresRustWrites) {
@@ -1961,13 +1984,13 @@ ${input.text}`),
           holds: [],
         }, "pauseProactive");
       } else {
-        schedules = this.db.connection.transaction(() => {
-          if (pause) this.db.connection.prepare("INSERT OR IGNORE INTO dots_proactive_pauses VALUES(?,?)").run(scope,JSON.stringify(ids));
-          else this.db.connection.prepare("DELETE FROM dots_proactive_pauses WHERE scope=?").run(scope);
+        schedules = this.fixture.transaction(() => {
+          if (pause) this.fixture.prepare("INSERT OR IGNORE INTO dots_proactive_pauses VALUES(?,?)").run(scope,JSON.stringify(ids));
+          else this.fixture.prepare("DELETE FROM dots_proactive_pauses WHERE scope=?").run(scope);
           const existing = new Set(this.agent.dotsScheduleIds());
           const rows = ids.filter(id => existing.has(id)).map(id => ({ id, state: this.agent.holdDotsSchedule(id, "proactive:" + scope, pause) }));
           const receipt = {scope:scope || "all",proactive:pause ? "paused" : "enabled", schedules:rows};
-          this.db.connection.prepare("INSERT INTO dots_control_receipts VALUES(?,?,?)").run(key,DOTS_TASK_ID,JSON.stringify(receipt));
+          this.fixture.prepare("INSERT INTO dots_control_receipts VALUES(?,?,?)").run(key,DOTS_TASK_ID,JSON.stringify(receipt));
           return rows;
         })();
       }
@@ -2098,7 +2121,7 @@ ${input.text}`),
         ? await this.readActionData<{status: DotsDelegation["status"]; request_json: string | null; text: string; goal_id: string | null} | null>({
             kind: "delegationReplay", operationId, taskId: continuingTask.id,
           }, "continuationReplay") ?? undefined
-        : this.db.connection.prepare("SELECT status,request_json,text,goal_id FROM dots_delegations WHERE operation_id=? AND task_id=?")
+        : this.fixture.prepare("SELECT status,request_json,text,goal_id FROM dots_delegations WHERE operation_id=? AND task_id=?")
             .get(operationId, continuingTask.id) as {status: DotsDelegation["status"]; request_json: string | null; text: string; goal_id: string | null} | undefined;
       if (replay) {
         const accepted = await this.agent.findSubmission(continuingTask.id, operationId);
@@ -2118,7 +2141,7 @@ ${input.text}`),
         const status = continuationBase
           ? (core
             ? (await this.readActionData<{ status: string | null } | null>({ kind: "delegationStatus", operationId: continuationBase }, "followUpStatus"))?.status
-            : this.db.connection.prepare("SELECT status FROM dots_delegations WHERE operation_id=?").pluck().get(continuationBase))
+            : this.fixture.prepare("SELECT status FROM dots_delegations WHERE operation_id=?").pluck().get(continuationBase))
           : undefined;
         if (continuingTask.status === "stopped" || status === "failed" || await this.controlAsync(continuingTask.id))
           throw new Error("原任务已经暂停、停止或失败。若用户明确要求恢复或重跑，请使用 resume。");
@@ -2134,7 +2157,7 @@ ${input.text}`),
         ? (await this.readActionData<{ operation_id: string; source_message_id: string; status: DotsDelegation["status"] } | null>({
             kind: "latestDelegationMeta", taskId: target.id,
           }, "answerLatest")) ?? undefined
-        : (this.db.connection.prepare(`SELECT operation_id AS id, source_message_id AS source, status
+        : (this.fixture.prepare(`SELECT operation_id AS id, source_message_id AS source, status
             FROM dots_delegations WHERE task_id=? ORDER BY seq DESC LIMIT 1`).get(target.id) as
             { id: string; source: string; status: DotsDelegation["status"] } | undefined);
       const latestInfo = latest
@@ -2145,7 +2168,7 @@ ${input.text}`),
       const priorAnswer = digest(JSON.stringify(["dots-answer-input", target.id, sourceId]));
       const priorAnswered = core
         ? (await this.readActionData<{ outcome: string } | null>({ kind: "controlReceipt", operationId: priorAnswer }, "priorAnswer"))?.outcome === "answered"
-        : Boolean(this.db.connection.prepare("SELECT 1 FROM dots_control_receipts WHERE operation_id=? AND outcome='answered'").get(priorAnswer));
+        : Boolean(this.fixture.prepare("SELECT 1 FROM dots_control_receipts WHERE operation_id=? AND outcome='answered'").get(priorAnswer));
       if (priorAnswered)
         return { ...(core ? await this.summaryAsync(target) : this.summary(target)), operationId: answerOp, interactionId: input.interactionId, answered: true };
       const priorBlocked = explicitAnswer ? answerOp : (core ? await this.followups.readLatestPlan(target.id) : this.followups.latestPlan(target.id))?.parent;
@@ -2153,7 +2176,7 @@ ${input.text}`),
         const continuation = "dots-input-" + digest(JSON.stringify(["answer-blocked", priorBlocked, sourceId]));
         const hasActiveContinuation = core
           ? (await this.readActionData<{ exists: boolean }>({ kind: "delegationActiveExists", operationId: continuation, taskId: target.id }, "answerBlocked")).exists
-          : Boolean(this.db.connection.prepare("SELECT 1 FROM dots_delegations WHERE operation_id=? AND task_id=? AND status NOT IN ('failed','superseded')")
+          : Boolean(this.fixture.prepare("SELECT 1 FROM dots_delegations WHERE operation_id=? AND task_id=? AND status NOT IN ('failed','superseded')")
               .get(continuation, target.id));
         if (hasActiveContinuation) {
           const admission = await this.agent.findSubmission(target.id, continuation);
@@ -2270,7 +2293,7 @@ ${input.text}`),
           if (r.task_id.startsWith("dots-job-")) await addPriorOp(r.task_id, "dots-input-" + r.task_id.slice("dots-job-".length));
         }
       } else {
-        prior = this.db.connection.prepare(`SELECT d.operation_id, json_extract(p.plan,'$.assignment') AS assignment,
+        prior = this.fixture.prepare(`SELECT d.operation_id, json_extract(p.plan,'$.assignment') AS assignment,
           json_extract(p.plan,'$.assignmentQuote') AS quote
           FROM dots_delegations d LEFT JOIN dots_followup_plans p ON p.operation_id=d.operation_id
           WHERE d.source_message_id=? AND d.space_id=? AND d.task_id='dots-job-' || substr(d.operation_id,12) ORDER BY d.seq`)
@@ -2317,7 +2340,7 @@ ${input.text}`),
       if (!(core ? await this.db.readTask(id, { includeExpertBinding: false }) : this.db.getTask(id))) {
         const hasAny = core
           ? (await this.readActionData<{ exists: boolean }>({ kind: "hasAnyDelegation", taskId: id }, "delegateDeleted")).exists
-          : Boolean(this.db.connection.prepare("SELECT 1 FROM dots_delegations WHERE task_id=?").get(id));
+          : Boolean(this.fixture.prepare("SELECT 1 FROM dots_delegations WHERE task_id=?").get(id));
         if (hasAny) throw new Error("原任务已删除");
         // 可预期的失败（默认模型在该工作空间不可用等）必须在建任务之前抛出：
         // 先建记录再校验会让异常路径把一条 pending 空壳永久留在看板「排队中」。
@@ -2346,7 +2369,7 @@ ${input.text}`),
     const priorGoal = input.action === "steer" || (continuePlan && !followUp)
       ? (core
         ? (await this.readActionData<{ goal_id: string | null } | null>({ kind: "latestDelegationMeta", taskId: task.id }, "priorGoal")) ?? undefined
-        : this.db.connection.prepare("SELECT goal_id FROM dots_delegations WHERE task_id=? ORDER BY seq DESC LIMIT 1")
+        : this.fixture.prepare("SELECT goal_id FROM dots_delegations WHERE task_id=? ORDER BY seq DESC LIMIT 1")
             .get(task.id) as { goal_id: string | null } | undefined)
       : undefined;
     const requestedGoalId = input.goalId ?? priorGoal?.goal_id;
@@ -2508,14 +2531,14 @@ ${input.text}`),
         const linkPhase = () => {
           if (foreground?.priorOperationId) {
             const latestOperation = linkRows.filter(r => r.taskId === task.id).at(-1)?.id
-              ?? (this.db.connection.prepare("SELECT operation_id FROM dots_delegations WHERE task_id=? ORDER BY seq DESC LIMIT 1")
+              ?? (this.fixture.prepare("SELECT operation_id FROM dots_delegations WHERE task_id=? ORDER BY seq DESC LIMIT 1")
                 .pluck().get(task.id) as string | undefined);
             if (latestOperation !== foreground.priorOperationId && latestOperation !== operationId)
               throw new DotsForegroundUnavailable("原任务的交办已变化，未续办旧事项。");
           }
           foreground?.validateEvidence?.();
           if ((creating || foreground?.revisions || continuationIdentity) && (linkRows.some(r => r.id === operationId)
-            || this.db.connection.prepare("SELECT 1 FROM dots_delegations WHERE operation_id=?").get(operationId))) {
+            || this.fixture.prepare("SELECT 1 FROM dots_delegations WHERE operation_id=?").get(operationId))) {
             if (foreground?.revisions && this.db.fixtureConnection) this.foreground.linked(sourceId);
             return { alreadyLinked: true, committedLink: undefined };
           }
@@ -2547,7 +2570,7 @@ ${input.text}`),
                 receiptOutcome: null,
               }, "resumeUpdateOp").catch(() => undefined);
             } else {
-              this.db.connection.prepare("UPDATE dots_target_controls SET operation_id=? WHERE task_id=?").run(operationId, task.id);
+              this.fixture.prepare("UPDATE dots_target_controls SET operation_id=? WHERE task_id=?").run(operationId, task.id);
             }
           }
           if (!previous) {
@@ -2578,7 +2601,7 @@ ${input.text}`),
           if (foreground?.revisions) this.foreground.linked(sourceId);
           return { alreadyLinked: false, committedLink };
         };
-        ({ alreadyLinked, committedLink } = this.requiresRustWrites ? linkPhase() : this.db.connection.transaction(linkPhase)());
+        ({ alreadyLinked, committedLink } = this.requiresRustWrites ? linkPhase() : this.fixture.transaction(linkPhase)());
       }
       if (committedLink) {
         await committedLink;
@@ -2592,7 +2615,7 @@ ${input.text}`),
           }, "persistedReplay");
           persisted = replay?.status === "pending" ? replay.request_json ?? undefined : undefined;
         } else {
-          persisted = this.db.connection.prepare(
+          persisted = this.fixture.prepare(
             "SELECT request_json FROM dots_delegations WHERE operation_id=? AND status='pending'"
           ).pluck().get(operationId) as string | undefined;
         }
@@ -2633,7 +2656,7 @@ ${input.text}`),
       this.hooks.failedTask?.({ taskId, title: task.title, reason });
       return;
     }
-    const updated = this.db.connection.prepare("UPDATE tasks SET status='failed',updated_at=? WHERE id=? AND (status IS NULL OR status IN ('planning','pending'))")
+    const updated = this.fixture.prepare("UPDATE tasks SET status='failed',updated_at=? WHERE id=? AND (status IS NULL OR status IN ('planning','pending'))")
       .run(Date.now(), taskId);
     if (!updated.changes) return;
     this.hooks.failedTask?.({ taskId, title: task.title, reason });
@@ -2650,7 +2673,7 @@ ${input.text}`),
     const pending = this.pendingControlReceipts.get(operation);
     const id = pending?.outcome === "space_changed"
       ? pending.targetTaskId
-      : (this.db.connection.prepare("SELECT target_task_id FROM dots_control_receipts WHERE operation_id=? AND outcome='space_changed'").pluck().get(operation) as string | undefined);
+      : (this.fixture.prepare("SELECT target_task_id FROM dots_control_receipts WHERE operation_id=? AND outcome='space_changed'").pluck().get(operation) as string | undefined);
     return id ? spaceLink(this.space(id)) : undefined;
   }
 
@@ -2686,10 +2709,10 @@ ${input.text}`),
       return savedBefore;
     }
     const mutatedId = await mutate();
-    const space = this.db.connection.transaction(() => {
+    const space = this.fixture.transaction(() => {
       const saved = this.spaceReceipt(operation);
       if (saved) return saved;
-      this.db.connection.prepare("INSERT INTO dots_control_receipts VALUES(?,?,'space_changed')").run(operation, mutatedId);
+      this.fixture.prepare("INSERT INTO dots_control_receipts VALUES(?,?,'space_changed')").run(operation, mutatedId);
       return spaceLink(this.space(mutatedId));
     }).immediate();
     this.hooks.changed?.();
@@ -2705,7 +2728,7 @@ ${input.text}`),
       const pendingExisting = this.pendingControlReceipts.get(identity);
       const existing = pendingExisting ?? (core
         ? (await this.readActionData<{ outcome: string } | null>({ kind: "controlReceipt", operationId: identity }, "controlTaskReceipt")) ?? undefined
-        : (this.db.connection.prepare("SELECT outcome FROM dots_control_receipts WHERE operation_id=?").get(identity) as { outcome: string } | undefined));
+        : (this.fixture.prepare("SELECT outcome FROM dots_control_receipts WHERE operation_id=?").get(identity) as { outcome: string } | undefined));
       if (existing) return outcome(existing.outcome);
       if (!allowed && expected === undefined) {
         const last = (await this.listRows()).filter(row => row.taskId === task.id).at(-1);
@@ -2748,18 +2771,18 @@ ${input.text}`),
         this.hooks.changed?.();
         return outcome(control);
       }
-      this.db.connection.transaction(() => {
+      this.fixture.transaction(() => {
         this.watches.controlTarget(task.id, action);
         for (const id of this.agent.dotsScheduleIds(false, {taskId: task.id})) {
           if (action === "stop") this.agent.controlDotsSchedule(id, "stop");
           else this.agent.holdDotsSchedule(id, "task:" + task.id, true);
         }
-        this.db.connection.prepare("INSERT INTO dots_control_receipts(operation_id,target_task_id,outcome) VALUES(?,?,?)").run(identity, task.id, "stop_outcome_unknown");
-        this.db.connection.prepare(`INSERT INTO dots_target_controls(task_id,state,operation_id) VALUES(?,?,?)
+        this.fixture.prepare("INSERT INTO dots_control_receipts(operation_id,target_task_id,outcome) VALUES(?,?,?)").run(identity, task.id, "stop_outcome_unknown");
+        this.fixture.prepare(`INSERT INTO dots_target_controls(task_id,state,operation_id) VALUES(?,?,?)
           ON CONFLICT(task_id) DO UPDATE SET state=excluded.state,operation_id=excluded.operation_id`).run(task.id, action === "pause" ? "paused" : "stopped", identity);
       })();
       const control = expected === null ? "future_work_only" : await this.agent.stopDotsTarget(task.id, expected);
-      this.db.connection.prepare("UPDATE dots_control_receipts SET outcome=? WHERE operation_id=?").run(control, identity);
+      this.fixture.prepare("UPDATE dots_control_receipts SET outcome=? WHERE operation_id=?").run(control, identity);
       this.hooks.changed?.();
       return outcome(control);
   }
@@ -2773,20 +2796,20 @@ ${input.text}`),
       ? { selection: this.pendingControlBatches.get(id)! }
       : core
         ? (await this.readActionData<{ selection: string } | null>({ kind: "controlBatch", id }, "controlBatch")) ?? undefined
-        : (this.db.connection.prepare("SELECT selection FROM dots_control_batches WHERE id=?").get(id) as {selection:string} | undefined);
+        : (this.fixture.prepare("SELECT selection FROM dots_control_batches WHERE id=?").get(id) as {selection:string} | undefined);
     let selection: Selection;
     if (saved) selection = JSON.parse(saved.selection);
     else {
       const unsettled = new Set(core
         ? (await this.readActionData<Array<{ operation_id: string }>>({ kind: "unsettledReplyOps" }, "controlBatchUnsettled")).map(r => r.operation_id)
-        : (this.db.connection.prepare("SELECT DISTINCT operation_id FROM dots_reply_events WHERE settled=0")
+        : (this.fixture.prepare("SELECT DISTINCT operation_id FROM dots_reply_events WHERE settled=0")
             .pluck().all() as string[]));
       const linked = new Map((await this.listRows()).filter(row =>
         ["pending","running","blocked"].includes(row.status) || unsettled.has(row.id)).map(row => [row.taskId,row.id]));
       const subscriptions = (core ? await this.watches.readList() : this.watches.list()).filter(row => ["watching","sending","paused"].includes(row.state));
       const dbPaused = core
         ? (await this.readActionData<Array<{ task_id: string }>>({ kind: "pausedTasks" }, "controlBatchPaused")).map(r => r.task_id)
-        : (this.db.connection.prepare("SELECT task_id FROM dots_target_controls WHERE state='paused'").all() as {task_id:string}[]).map(r => r.task_id);
+        : (this.fixture.prepare("SELECT task_id FROM dots_target_controls WHERE state='paused'").all() as {task_id:string}[]).map(r => r.task_id);
       const pausedSet = new Set(dbPaused);
       for (const [tid, pendingCtrl] of this.pendingTargetControls) {
         if (pendingCtrl?.state === "paused") pausedSet.add(tid);
@@ -2823,8 +2846,8 @@ ${input.text}`),
         this.pendingControlBatches.set(id, selectionJson);
         await this.enqueueActionWrite({ kind: "dotsActionControlBatchSave", id, selectionJson }, "controlBatchSave");
       } else {
-        this.db.connection.prepare("INSERT OR IGNORE INTO dots_control_batches VALUES(?,?)").run(id, JSON.stringify(selection));
-        selection = JSON.parse((this.db.connection.prepare("SELECT selection FROM dots_control_batches WHERE id=?").get(id) as {selection:string}).selection);
+        this.fixture.prepare("INSERT OR IGNORE INTO dots_control_batches VALUES(?,?)").run(id, JSON.stringify(selection));
+        selection = JSON.parse((this.fixture.prepare("SELECT selection FROM dots_control_batches WHERE id=?").get(id) as {selection:string}).selection);
       }
     }
     const schedules: Array<{ id: string; status: string } | { id: string; error: string }> = [];
@@ -2835,7 +2858,7 @@ ${input.text}`),
           const prior = this.pendingControlReceipts.get(key)
             ?? (core
               ? (await this.readActionData<{ outcome: string } | null>({ kind: "controlReceipt", operationId: key }, "controlBatchScheduleReceipt")) ?? undefined
-              : (this.db.connection.prepare("SELECT outcome FROM dots_control_receipts WHERE operation_id=?").get(key) as {outcome:string} | undefined));
+              : (this.fixture.prepare("SELECT outcome FROM dots_control_receipts WHERE operation_id=?").get(key) as {outcome:string} | undefined));
           if (prior) {
             schedules.push({ id: scheduleId, status: prior.outcome });
             continue;
@@ -2847,14 +2870,14 @@ ${input.text}`),
           await this.enqueueActionWrite({ kind: "dotsActionControlReceipt", operationId: key, targetTaskId: DOTS_TASK_ID, outcome: result, insertIgnore: false }, "controlBatchSchedule");
           schedules.push({ id: scheduleId, status: result });
         } else {
-          const status = this.db.connection.transaction(() => {
+          const status = this.fixture.transaction(() => {
             const key = JSON.stringify([id,"schedule",scheduleId]);
-            const prior = this.db.connection.prepare("SELECT outcome FROM dots_control_receipts WHERE operation_id=?").get(key) as {outcome:string} | undefined;
+            const prior = this.fixture.prepare("SELECT outcome FROM dots_control_receipts WHERE operation_id=?").get(key) as {outcome:string} | undefined;
             if (prior) return prior.outcome;
             const owner = action === "pause" && this.agent.dotsScheduleOwnerTask(scheduleId);
             const target = owner && selection.tasks.find(t => t.taskId === owner);
             const result = target ? this.agent.holdDotsSchedule(scheduleId, "task:" + target.taskId, true) : this.agent.controlDotsSchedule(scheduleId,action);
-            this.db.connection.prepare("INSERT INTO dots_control_receipts VALUES(?,?,?)").run(key,DOTS_TASK_ID,result);
+            this.fixture.prepare("INSERT INTO dots_control_receipts VALUES(?,?,?)").run(key,DOTS_TASK_ID,result);
             return result;
           })();
           schedules.push({ id: scheduleId, status });

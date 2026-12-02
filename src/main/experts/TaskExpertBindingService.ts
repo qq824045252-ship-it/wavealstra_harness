@@ -84,8 +84,14 @@ export class TaskExpertBindingService {
     }
   }
 
+  private get fixture() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下禁止直接访问 task_expert_bindings");
+    return conn;
+  }
+
   private get requiresRustWrites(): boolean {
-    return this.db.readonly;
+    return Boolean(this.db.readonly || this.db.runtimeAuditReader?.supervised);
   }
 
   async flush(): Promise<void> {
@@ -104,7 +110,7 @@ export class TaskExpertBindingService {
   }
 
   private row(taskId: string): BindingRow | undefined {
-    return this.db.connection.prepare("SELECT * FROM task_expert_bindings WHERE task_id = ?").get(taskId) as BindingRow | undefined;
+    return this.fixture.prepare("SELECT * FROM task_expert_bindings WHERE task_id = ?").get(taskId) as BindingRow | undefined;
   }
   /** Pure table read: also used by AppDatabase.mapTaskRow, so it must not call getTask. */
   get(taskId: string): TaskExpertBindingDto | null {
@@ -121,7 +127,7 @@ export class TaskExpertBindingService {
     const result = new Map<string, TaskExpertBindingDto | null>();
     for (let offset = 0; offset < unique.length; offset += TASK_BINDING_BATCH) {
       const chunk = unique.slice(offset, offset + TASK_BINDING_BATCH);
-      const rows = this.db.connection
+      const rows = this.fixture
         .prepare(`SELECT * FROM task_expert_bindings WHERE task_id IN (${chunk.map(() => "?").join(",")})`)
         .all(...chunk) as BindingRow[];
       for (const row of rows) result.set(row.task_id, this.decode(row));
@@ -164,8 +170,8 @@ export class TaskExpertBindingService {
         });
         return;
       }
-      this.db.connection.transaction(() => {
-        this.db.connection.prepare(`INSERT INTO task_expert_bindings(task_id,desired_json,active_json,desired_skills_json,active_skills_json,warnings_json,updated_at)
+      this.fixture.transaction(() => {
+        this.fixture.prepare(`INSERT INTO task_expert_bindings(task_id,desired_json,active_json,desired_skills_json,active_skills_json,warnings_json,updated_at)
         VALUES (?,?,?,?,?,'[]',?) ON CONFLICT(task_id) DO UPDATE SET desired_json=excluded.desired_json,
         active_json=excluded.active_json,desired_skills_json=excluded.desired_skills_json,
         active_skills_json=excluded.active_skills_json,warnings_json='[]',updated_at=excluded.updated_at`)
@@ -286,8 +292,8 @@ export class TaskExpertBindingService {
       return this.get(taskId) ?? result;
     } catch (error) {
       const warning = `原专家无法迁移，已解除旧引用：${error instanceof Error ? error.message : String(error)}`;
-      this.db.connection.transaction(() => {
-        this.db.connection.prepare(`INSERT INTO task_expert_bindings(task_id, desired_json, active_json, warnings_json, updated_at)
+      this.fixture.transaction(() => {
+        this.fixture.prepare(`INSERT INTO task_expert_bindings(task_id, desired_json, active_json, warnings_json, updated_at)
           VALUES (?, NULL, NULL, ?, ?)`).run(taskId, JSON.stringify([warning]), Date.now());
         this.db.setTaskExpertId(taskId, null);
       })();
@@ -295,19 +301,17 @@ export class TaskExpertBindingService {
     }
   }
 
-  private async ensureLegacyAsync(taskId: string): Promise<void> {
+  private async ensureLegacyAsync(taskId: string, initialState?: RuntimeTaskExpertBindingState): Promise<void> {
     if (!this.requiresRustWrites) {
       this.ensureLegacy(taskId);
       return;
     }
-    const existing = this.get(taskId);
-    if (existing) return;
-    const task = this.db.getTask(taskId);
-    if (!task) throw new Error("任务不存在");
-    if (!task.expertId) return;
+    const state = initialState ?? await this.db.runtimeAuditReader?.readTaskExpertBinding(taskId);
+    if (!state) throw new Error("任务不存在");
+    if (state.binding || !state.expertId) return;
     let revisionDir: string | undefined;
     try {
-      const prepared = this.prepareSave({ taskId, expertId: task.expertId, expectedRevision: null }, undefined);
+      const prepared = this.prepareSave({ taskId, expertId: state.expertId, expectedRevision: null }, undefined);
       revisionDir = prepared.revisionDir;
       const { mutation } = prepared;
       await this.enqueueBatch2("迁移任务专家", {
@@ -342,7 +346,7 @@ export class TaskExpertBindingService {
     if (native === null) throw new Error("任务不存在");
     const state = native ?? this.hostState(taskId);
     if (state.binding || !state.expertId) return state;
-    await this.ensureLegacyAsync(taskId);
+    await this.ensureLegacyAsync(taskId, state);
     const refreshed = this.db.inTransaction ? undefined : await this.db.runtimeAuditReader?.readTaskExpertBinding(taskId);
     return refreshed ?? this.hostState(taskId);
   }
@@ -383,7 +387,7 @@ export class TaskExpertBindingService {
       }
     }
     try {
-      return this.db.connection.transaction(() => {
+      return this.fixture.transaction(() => {
         this.writeDesired(mutation);
         return this.get(request.taskId)!;
       }).immediate();
@@ -410,10 +414,10 @@ export class TaskExpertBindingService {
       if (reply.status === "missing") throw new Error("任务不存在");
       if (reply.status === "rejected") throw new Error(reply.message);
       if (this.requiresRustWrites) throw new Error("人设保存无法回退到宿主 SQLite");
-      state = this.db.connection.transaction(() => {
+      state = this.fixture.transaction(() => {
         if (!this.db.getTask(request.taskId)) throw new Error("任务不存在");
         this.writeDesired(mutation);
-        this.db.connection.prepare("UPDATE tasks SET expert_id=?, updated_at=MAX(updated_at, ?) WHERE id=?")
+        this.fixture.prepare("UPDATE tasks SET expert_id=?, updated_at=MAX(updated_at, ?) WHERE id=?")
           .run(mutation.expertId, mutation.at, request.taskId);
         return this.hostState(request.taskId);
       }).immediate();
@@ -488,7 +492,7 @@ export class TaskExpertBindingService {
   private writeDesired(mutation: RuntimeTaskExpertBindingMutation): void {
     const current = this.row(mutation.taskId);
     if ((current?.desired_json ?? null) !== mutation.expectedDesiredJson) throw new Error("人设已被修改，请刷新后重试");
-    this.db.connection.prepare(`INSERT INTO task_expert_bindings(task_id, desired_json, active_json, desired_skills_json, active_skills_json, warnings_json, updated_at)
+    this.fixture.prepare(`INSERT INTO task_expert_bindings(task_id, desired_json, active_json, desired_skills_json, active_skills_json, warnings_json, updated_at)
       VALUES (?, ?, NULL, ?, '[]', '[]', ?) ON CONFLICT(task_id) DO UPDATE SET
       desired_json=excluded.desired_json, desired_skills_json=excluded.desired_skills_json, warnings_json='[]', updated_at=excluded.updated_at`)
       .run(mutation.taskId, mutation.desiredJson, mutation.desiredSkillsJson, mutation.at);
@@ -508,7 +512,7 @@ export class TaskExpertBindingService {
       });
       return current ? { ...current, active: current.desired, pending: false } : null;
     }
-    this.db.connection.prepare(`UPDATE task_expert_bindings SET active_json=desired_json,
+    this.fixture.prepare(`UPDATE task_expert_bindings SET active_json=desired_json,
       active_skills_json=desired_skills_json, updated_at=? WHERE task_id=?`).run(updatedAt, taskId);
     return this.get(taskId);
   }

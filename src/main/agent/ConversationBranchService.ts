@@ -273,11 +273,12 @@ export class ConversationBranchService {
         createdAt: Date.now(),
         task: candidate,
       };
-      if (this.deps.db.readonly || this.deps.db.runtimeAuditReader?.supervised) {
+      const fixture = this.deps.db.fixtureConnection;
+      if (!fixture || this.deps.db.readonly || this.deps.db.runtimeAuditReader?.supervised) {
         await this.deps.db.createConversationBranchTaskAsync(branchParams);
         this.deps.agent.commitConversationBranch(childTaskId, childCwd, materialized);
       } else {
-        this.deps.db.connection.transaction(() => {
+        fixture.transaction(() => {
           this.deps.db.createConversationBranchTask(branchParams);
           this.deps.agent.commitConversationBranch(childTaskId, childCwd, materialized);
         }).immediate();

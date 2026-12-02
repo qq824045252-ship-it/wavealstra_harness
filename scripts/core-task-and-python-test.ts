@@ -1647,12 +1647,10 @@ try {
         { status: "pending" });
       assert.deepEqual(await pendingProactive(), [savedNotice]);
 
-      proactive.start();
       await assert.rejects(proactive.refresh(), /Fixture dropped the committed proactive acknowledgement/);
       assert.deepEqual([appendedNotices, recoveredNotices], [1, 0]);
       assert.deepEqual(await pendingProactive(), [savedNotice]);
       await proactive.close();
-      proactivePeer.start();
       await proactivePeer.refresh();
       assert.deepEqual([appendedNotices, recoveredNotices], [1, 1]);
       assert.deepEqual(await pendingProactive(), []);

@@ -109,8 +109,14 @@ export class MemorySemanticProvider {
     }
   }
 
+  private requireFixture() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下记忆语义索引需经 Rust 核心读写");
+    return conn;
+  }
+
   private async indexOnHost(record: IndexableMemory): Promise<IndexOutcome> {
-    const conn = this.db.connection;
+    const conn = this.requireFixture();
     if (!conn.open) return "skipped";
     const vector = await this.runtime.embed(`${record.kind}: ${record.title}\n${record.content}`.trim());
     if (vector.length !== SEMANTIC_DIMENSION) throw new Error(`Memory embedding dimension mismatch: ${vector.length}`);
@@ -218,7 +224,7 @@ export class MemorySemanticProvider {
   }
 
   private async backfillOnHost(limit?: number): Promise<MemoryIndexResult> {
-    const conn = this.db.connection;
+    const conn = this.requireFixture();
     const rows = conn.prepare(`SELECT m.id, e.memory_id IS NOT NULL AS ready FROM memory_records m
       LEFT JOIN memory_embeddings e ON e.memory_id=m.id AND e.model_id=? AND e.model_version=?
         AND e.content_hash=m.content_hash AND e.dimension=? AND length(e.embedding)=?
@@ -250,7 +256,7 @@ export class MemorySemanticProvider {
     const q = query.trim();
     if (!q || !scope.scopes.length) return [];
     const queryVec = await this.runtime.embed(q);
-    const conn = this.db.connection;
+    const conn = this.requireFixture();
     if (!conn.open) return [];
     const hits: MemorySemanticHit[] = [];
     const keep = Math.max(1, Math.min(100, limit));

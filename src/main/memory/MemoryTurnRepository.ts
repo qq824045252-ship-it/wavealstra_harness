@@ -100,7 +100,11 @@ export class MemoryTurnRepository {
   private writeTail: Promise<void> = Promise.resolve();
 
   constructor(private readonly db: AppDatabase) {}
-  private get conn() { return this.db.connection; }
+  private get conn() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下记忆回合存储需经 Rust 核心读写");
+    return conn;
+  }
 
   private get requiresRustWrites(): boolean {
     return Boolean(this.db.readonly || this.db.runtimeAuditReader?.supervised);

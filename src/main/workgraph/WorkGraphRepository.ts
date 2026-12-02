@@ -42,7 +42,9 @@ export class WorkGraphRepository {
   constructor(private readonly db: AppDatabase) {}
 
   private get conn(): Database.Database {
-    return this.db.connection;
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下关联图读写需经 Rust 核心执行");
+    return conn;
   }
 
   insertEdge(row: EdgeRow): void {

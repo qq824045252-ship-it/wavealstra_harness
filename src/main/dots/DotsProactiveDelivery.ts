@@ -56,8 +56,7 @@ function recoveredNotice(row: CoreNotification, findLinks: (key: string) => Disc
 }
 
 export class DotsProactiveDelivery {
-  private timer?: ReturnType<typeof setInterval>;
-  private started = false;
+  private closed = false;
   private flight?: Promise<void>;
   private writeTail = Promise.resolve();
   private pendingWriteCount = 0;
@@ -85,7 +84,7 @@ export class DotsProactiveDelivery {
   }
 
   private get requiresRustWrites(): boolean {
-    return this.db.readonly || Boolean(this.native?.supervised);
+    return Boolean(this.fixture?.readonly) || Boolean(this.native?.supervised);
   }
 
   flushWrites(): Promise<void> {
@@ -190,21 +189,10 @@ export class DotsProactiveDelivery {
     void this.refresh();
   }
 
-  start() {
-    if (this.started) return;
-    this.started = true;
-    if (this.core) return;
-    if (!this.native?.supervised && !this.timer) {
-      this.timer = setInterval(() => void this.refresh(), 5_000);
-      this.timer.unref();
-    }
-    void this.refresh();
-  }
-
   refresh() {
-    if (!this.started || this.paused()) return Promise.resolve();
+    if (this.closed || this.paused()) return Promise.resolve();
     if (this.flight) return this.flight;
-    const current = () => this.started && !this.paused();
+    const current = () => !this.closed && !this.paused();
     const core = this.core;
     if (core) {
       this.flight = this.drainCore(core, current).finally(() => { this.flight = undefined; });
@@ -317,10 +305,13 @@ export class DotsProactiveDelivery {
     }
   }
 
+  async runCycle(): Promise<void> {
+    await this.refresh();
+    await this.flushWrites();
+  }
+
   async close() {
-    this.started = false;
-    if (this.timer) clearInterval(this.timer);
-    this.timer = undefined;
+    this.closed = true;
     await this.flight;
     await this.writeTail;
   }

@@ -97,7 +97,11 @@ export class AgentLoadoutObservationService {
 
   constructor(private readonly db: AppDatabase) {}
 
-  private get conn() { return this.db.connection; }
+  private get conn() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下装配观测记录需经 Rust 核心读写");
+    return conn;
+  }
 
   flush(): Promise<void> {
     return this.writeTail;

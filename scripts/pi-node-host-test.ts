@@ -696,6 +696,44 @@ async function main() {
     assert.equal(followUp.receipt?.status, "done", "RC-21: New turn after crash recovery completes cleanly on same store");
     console.log("PASS RC-21: Crash recovery, single writer lease, stale generation fence, unknown preserved, and zero duplicate effects");
 
+    // Verify Main thin-client forwards periodic service status/refresh/cron controls to PiNodeHost via pi_control,
+    // and that PiNodeHost executes DotsDiscovery.runCycle() directly (advancing nextAt) without any start() gate.
+    const googleStatus = await mainAgent.dispatchHostControl<{ gmail: Record<string, unknown>; calendar: Record<string, unknown> }>(
+      "dotsGoogleStatus",
+      {},
+      { taskId: "__dots_google__" },
+    );
+    assert(googleStatus && typeof googleStatus.gmail === "object" && typeof googleStatus.calendar === "object",
+      "pi_control dotsGoogleStatus returns host monitor status");
+
+    const futureHour = (new Date().getHours() + 2) % 24;
+    const futureTime = `${String(futureHour).padStart(2, "0")}:30`;
+    await mainAgent.updateAppSettings({
+      dotsSettings: {
+        followupMode: "continue",
+        dream: {
+          enabled: true,
+          useMemory: false,
+          schedule: { mode: "daily", minutes: 60, time: futureTime, windowStart: "09:00", windowEnd: "21:00" },
+          tags: [{ id: "host-e2e-tag", name: "测试", query: "测试", enabled: true }],
+        },
+      },
+    });
+    await mainAgent.dispatchHostControl("dotsSettingsRefresh", { wait: true }, { taskId: "__dots_settings__" });
+    const discoveryStatus = await mainAgent.dispatchHostControl<{ dream: { nextAt?: number }; rss: Record<string, unknown> }>(
+      "dotsDiscoveryStatus",
+      {},
+      { taskId: "__dots_discovery__" },
+    );
+    assert(typeof discoveryStatus.dream.nextAt === "number" && discoveryStatus.dream.nextAt > Date.now(),
+      `pi_control dotsSettingsRefresh advances Dream nextAt without start(), got ${JSON.stringify(discoveryStatus.dream)}`);
+
+    const cronJobs = await mainAgent.dispatchHostControl<unknown[]>("cronList", {}, { taskId: "__cron__" });
+    assert(Array.isArray(cronJobs), "pi_control cronList returns jobs from single PiNodeHost CronService");
+    const cronOverview = await mainAgent.dispatchHostControl<{ jobs: unknown[]; runs: unknown[] }>("cronOverview", {}, { taskId: "__cron__" });
+    assert(Array.isArray(cronOverview.jobs) && Array.isArray(cronOverview.runs), "pi_control cronOverview returns overview from PiNodeHost");
+    console.log("PASS Single-owner periodic services: pi_control routes Dots Google/Discovery/Cron to PiNodeHost and advances schedule without start()");
+
     await uiClient.piHost({ action: "stop", reason: "test_complete" });
     await until(() => !alive(relaunchRes.pid!), "Explicit Core stop terminates Pi Node Host");
   } catch (err) {

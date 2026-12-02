@@ -74,8 +74,10 @@ export function resolveLibraryTaskScope(
 
   // 失效的任务或归属不能降级为个人资料，也不能借 fallback 升权。
   if (resolvedTaskId && !task) return scope;
+  const fixture = db.fixtureConnection;
+  if (!fixture) throw new Error("Core 模式下任务资料作用域需经 Rust 核心查询");
   const project = projectId
-    ? db.connection.prepare("SELECT archived FROM projects WHERE id = ?").get(projectId) as { archived: number } | undefined
+    ? fixture.prepare("SELECT archived FROM projects WHERE id = ?").get(projectId) as { archived: number } | undefined
     : undefined;
   const workspace = workspaceId ? db.getSpace(workspaceId) : undefined;
   if ((projectId && !project) || (workspaceId && !workspace)) return scope;
@@ -144,7 +146,7 @@ export function resolveLibraryTaskScope(
   };
   if (resolvedTaskId) for (const ref of repo.listReferencesByTask(resolvedTaskId)) addItem(ref.itemId);
   if (projectId) {
-    const pins = db.connection.prepare("SELECT item_id FROM project_context_pins WHERE project_id = ?")
+    const pins = fixture.prepare("SELECT item_id FROM project_context_pins WHERE project_id = ?")
       .all(projectId) as Array<{ item_id: string }>;
     for (const pin of pins) addItem(pin.item_id);
   }

@@ -243,7 +243,7 @@ export class LibraryWorkspaceContextService {
       project: this.projectContext.resolveTask(taskId),
       items: library.listItemsInScope(library.resolveTaskScope(taskId)),
       attachedItemIds: library.listTaskReferences(taskId).items.map((item) => item.id),
-      output: [...new ProjectNotesService(this.db).sources(taskId), ...await new WorkspaceNotesService(this.db).sources(taskId)],
+      output: [...await new ProjectNotesService(this.db).sources(taskId), ...await new WorkspaceNotesService(this.db).sources(taskId)],
       readOnly,
       validate: (access) => this.validateEvidenceAccess(taskId, access),
     });
@@ -354,11 +354,11 @@ export class LibraryWorkspaceContextService {
     return output;
   }
 
-  promoteSharedContextItem(
+  async promoteSharedContextItem(
     itemId: string,
     fromSpaceId: string,
-  ): { ok: true; targetParentId: string; alreadyExisted: boolean } | { ok: false; error: string } {
-    const result = this.workspaceSharedContext.promote(itemId, fromSpaceId);
+  ): Promise<{ ok: true; targetParentId: string; alreadyExisted: boolean } | { ok: false; error: string }> {
+    const result = await this.workspaceSharedContext.promoteAsync(itemId, fromSpaceId);
     if (!result.ok) return result;
     return {
       ok: true,

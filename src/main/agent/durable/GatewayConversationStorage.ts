@@ -7,7 +7,9 @@ import { claimDurableStorageLease } from "./DurableStorageLease";
 
 /** Include archived and trashed conversations without opening them or changing their lifecycle. */
 export function organizeGatewayConversationStores(db: AppDatabase, agentDir: string): void {
-  const rows = db.connection.prepare(`SELECT b.task_id, b.directory, g.channel_id
+  const conn = db.fixtureConnection;
+  if (!conn) throw new Error("Core 模式下渠道会话目录整理需经 Rust 核心查询");
+  const rows = conn.prepare(`SELECT b.task_id, b.directory, g.channel_id
     FROM durable_bot_bindings b JOIN gateway_sidebar_conversations g ON g.task_id = b.task_id`).all() as
     Array<{ task_id: string; directory: string; channel_id: string }>;
   for (const row of rows) {
@@ -32,7 +34,9 @@ export function gatewayConversationDirectory(db: AppDatabase, taskId: string, ch
   if (db.readonly || db.coreIdentity) {
     throw new Error("渠道会话目录绑定需要通过主写入核心同步");
   }
-  db.connection.transaction(() => {
+  const conn = db.fixtureConnection;
+  if (!conn) throw new Error("渠道会话目录绑定需要通过主写入核心同步");
+  conn.transaction(() => {
     const destination = lstatSync(target, { throwIfNoEntry: false });
     if (destination && !destination.isDirectory()) throw new Error("渠道会话目录无效");
     const source = lstatSync(originalDirectory, { throwIfNoEntry: false });
@@ -45,7 +49,7 @@ export function gatewayConversationDirectory(db: AppDatabase, taskId: string, ch
       throw new Error("原渠道会话记录缺失");
     }
     // If the process exited after rename, only the destination exists. Finish that same move.
-    db.connection.prepare("UPDATE durable_bot_bindings SET directory = ? WHERE task_id = ? AND directory = ?")
+    conn.prepare("UPDATE durable_bot_bindings SET directory = ? WHERE task_id = ? AND directory = ?")
       .run(target, taskId, previousDirectory);
   }).immediate();
   return target;

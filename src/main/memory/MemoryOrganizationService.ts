@@ -78,12 +78,18 @@ export class MemoryOrganizationService {
         now: Date.now(),
         error: "上次整理已中断，可从已保存的进度继续。",
       });
-    } else {
-      db.connection.prepare(`UPDATE memory_organization_runs SET updated_at=@at,
+    } else if (db.fixtureConnection) {
+      db.fixtureConnection.prepare(`UPDATE memory_organization_runs SET updated_at=@at,
         state_json=json_set(state_json,'$.run.status','paused','$.run.updatedAt',@at,'$.run.error',@error)
         WHERE json_extract(state_json,'$.run.status')='scanning'`)
         .run({ at: Date.now(), error: "上次整理已中断，可从已保存的进度继续。" });
     }
+  }
+
+  private get fixture() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下禁止直接访问 memory_organization_runs");
+    return conn;
   }
 
   private get requiresRustWrites(): boolean {
@@ -106,7 +112,7 @@ export class MemoryOrganizationService {
 
   private read(id: string): State | undefined {
     if (!this.db.isOpen) return undefined;
-    const row = this.db.connection.prepare("SELECT state_json FROM memory_organization_runs WHERE id=?").get(id) as { state_json: string } | undefined;
+    const row = this.fixture.prepare("SELECT state_json FROM memory_organization_runs WHERE id=?").get(id) as { state_json: string } | undefined;
     return row ? JSON.parse(row.state_json) as State : undefined;
   }
   private save(state: State): void {
@@ -121,12 +127,12 @@ export class MemoryOrganizationService {
       });
       return;
     }
-    this.db.connection.prepare(`INSERT INTO memory_organization_runs(id,created_at,updated_at,state_json) VALUES (?,?,?,?)
+    this.fixture.prepare(`INSERT INTO memory_organization_runs(id,created_at,updated_at,state_json) VALUES (?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,state_json=excluded.state_json`)
       .run(state.run.id, state.run.createdAt, state.run.updatedAt, JSON.stringify(state));
   }
   private exists(id: string): boolean {
-    return this.db.isOpen && Boolean(this.db.connection.prepare("SELECT 1 FROM memory_organization_runs WHERE id=?").get(id));
+    return this.db.isOpen && Boolean(this.fixture.prepare("SELECT 1 FROM memory_organization_runs WHERE id=?").get(id));
   }
   private async saveProgress(run: MemoryOrganizationRun, scanId: string): Promise<boolean> {
     if (!this.db.isOpen) return false;
@@ -137,13 +143,13 @@ export class MemoryOrganizationService {
     if (result !== undefined) return result;
     if (this.requiresRustWrites) return false;
     if (!this.db.isOpen) return false;
-    return this.db.connection.prepare(`UPDATE memory_organization_runs
+    return this.fixture.prepare(`UPDATE memory_organization_runs
       SET updated_at=@at,state_json=json_set(state_json,'$.run',json(@runJson))
       WHERE id=@id AND json_extract(state_json,'$.scanId')=@scanId AND json_extract(state_json,'$.run.status')='scanning'`)
       .run({ id: run.id, scanId, at: run.updatedAt, runJson }).changes > 0;
   }
   latest(): MemoryOrganizationRun | null {
-    const row = this.db.connection.prepare("SELECT json_extract(state_json,'$.run') AS run_json FROM memory_organization_runs ORDER BY created_at DESC,rowid DESC LIMIT 1").get() as { run_json: string } | undefined;
+    const row = this.fixture.prepare("SELECT json_extract(state_json,'$.run') AS run_json FROM memory_organization_runs ORDER BY created_at DESC,rowid DESC LIMIT 1").get() as { run_json: string } | undefined;
     return row ? JSON.parse(row.run_json) as MemoryOrganizationRun : null;
   }
   async readLatest(): Promise<MemoryOrganizationRun | null> {
@@ -212,11 +218,11 @@ export class MemoryOrganizationService {
         const task = scope.scopeId ? this.db.getTask(scope.scopeId) : undefined;
         if (!task || this.db.isTaskEffectiveArchived(task.id) || this.db.getTaskExecutionWorkspaceState(task.id)?.state === "trashed") return false;
         if (task.projectId) {
-          const project = this.db.connection.prepare("SELECT archived FROM projects WHERE id=?").get(task.projectId) as { archived: number } | undefined;
+          const project = this.fixture.prepare("SELECT archived FROM projects WHERE id=?").get(task.projectId) as { archived: number } | undefined;
           if (!project || project.archived) return false;
         }
       } else if (scope.scopeType === "project") {
-        const row = this.db.connection.prepare("SELECT archived FROM projects WHERE id=?").get(scope.scopeId ?? "") as { archived: number } | undefined;
+        const row = this.fixture.prepare("SELECT archived FROM projects WHERE id=?").get(scope.scopeId ?? "") as { archived: number } | undefined;
         if (!row || row.archived) return false;
       }
     }
@@ -377,7 +383,7 @@ export class MemoryOrganizationService {
   private pauseSaved(id: string): MemoryOrganizationRun | undefined {
     const at = Date.now();
     if (this.requiresRustWrites) {
-      const row = this.db.connection.prepare(`SELECT json_extract(state_json,'$.run') AS run_json FROM memory_organization_runs
+      const row = this.fixture.prepare(`SELECT json_extract(state_json,'$.run') AS run_json FROM memory_organization_runs
         WHERE id=@id AND json_extract(state_json,'$.run.status') IN ('scanning','paused')`)
         .get({ id }) as { run_json: string } | undefined;
       if (!row) return undefined;
@@ -387,7 +393,7 @@ export class MemoryOrganizationService {
       const parsed = JSON.parse(row.run_json) as MemoryOrganizationRun;
       return { ...parsed, status: "paused", updatedAt: at };
     }
-    const row = this.db.connection.prepare(`UPDATE memory_organization_runs SET updated_at=@at,
+    const row = this.fixture.prepare(`UPDATE memory_organization_runs SET updated_at=@at,
       state_json=json_set(state_json,'$.run.status','paused','$.run.updatedAt',@at)
       WHERE id=@id AND json_extract(state_json,'$.run.status') IN ('scanning','paused')
       RETURNING json_extract(state_json,'$.run') AS run_json`)
@@ -553,7 +559,7 @@ export class MemoryOrganizationService {
             if (this.requiresRustWrites) {
               this.memory.repository.removeAllScopes(record.id);
             } else {
-              this.db.connection.prepare("DELETE FROM memory_scopes WHERE memory_id=?").run(record.id);
+              this.fixture.prepare("DELETE FROM memory_scopes WHERE memory_id=?").run(record.id);
             }
             const copiedScopes: MemoryRecordDto["scopes"] = [];
             for (const scope of base.scopes) {
@@ -573,7 +579,7 @@ export class MemoryOrganizationService {
           for (const source of sources) for (const evidence of source.evidence) {
             const current = currentRecord(record.id);
             const exists = current.evidence.some((e) => e.evidenceKind === evidence.evidenceKind && e.refId === evidence.refId)
-              || (!this.requiresRustWrites && Boolean(this.db.connection.prepare("SELECT 1 FROM memory_evidence WHERE memory_id=? AND evidence_kind=? AND ref_id=?").get(record.id, evidence.evidenceKind, evidence.refId)));
+              || (!this.requiresRustWrites && Boolean(this.fixture.prepare("SELECT 1 FROM memory_evidence WHERE memory_id=? AND evidence_kind=? AND ref_id=?").get(record.id, evidence.evidenceKind, evidence.refId)));
             if (exists) continue;
             const evidenceId = `mev_${randomUUID()}`;
             const addedEv = { ...evidence, id: evidenceId, memoryId: record.id };
@@ -624,7 +630,7 @@ export class MemoryOrganizationService {
       }
     };
     if (this.requiresRustWrites) runApply();
-    else this.db.connection.transaction(runApply)();
+    else this.fixture.transaction(runApply)();
     this.changed(); return state.run;
   }
   undo(id: string): MemoryOrganizationRun {
@@ -655,13 +661,13 @@ export class MemoryOrganizationService {
           stateJson: JSON.stringify(state),
         });
       } else {
-        for (const evidenceId of state.addedEvidenceIds ?? []) this.db.connection.prepare("DELETE FROM memory_evidence WHERE id=?").run(evidenceId);
-        for (const relationId of state.addedRelationIds ?? []) this.db.connection.prepare("DELETE FROM memory_relations WHERE id=?").run(relationId);
+        for (const evidenceId of state.addedEvidenceIds ?? []) this.fixture.prepare("DELETE FROM memory_evidence WHERE id=?").run(evidenceId);
+        for (const relationId of state.addedRelationIds ?? []) this.fixture.prepare("DELETE FROM memory_relations WHERE id=?").run(relationId);
         this.save(state);
       }
     };
     if (this.requiresRustWrites) runUndo();
-    else this.db.connection.transaction(runUndo)();
+    else this.fixture.transaction(runUndo)();
     this.changed(); return state.run;
   }
 }

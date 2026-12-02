@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
-import { dotsGoogleAccounts, dotsGoogleSources, type DotsGoogleAccount, type DotsGoogleRule, type DotsGoogleRules,
+import { dotsGoogleAccounts, dotsGoogleSources, isDotsGoogleScheduleStalled, type DotsGoogleAccount, type DotsGoogleRule, type DotsGoogleRules,
   type DotsGoogleSource, type DotsGoogleStatus } from "@shared/dots-google";
 import { SettingsInput, SettingsSection, SettingsSelect } from "./SettingsPrimitives";
 
 const labels = { personal: "个人账号", company: "公司账号" } as const;
 const sources = { gmail: "Gmail 邮箱", calendar: "Google 日历" } as const;
 
-function RuleForm({ source, value, status, onSave }: {
+function RuleForm({ source, value, status, paused, now, onSave }: {
   source: DotsGoogleSource;
   value: DotsGoogleRule;
   status?: DotsGoogleStatus;
+  paused: boolean;
+  now: number;
   onSave(rule: DotsGoogleRule): void;
 }) {
   const [rule, setRule] = useState(value);
@@ -23,12 +25,16 @@ function RuleForm({ source, value, status, onSave }: {
           const selected = rule.accounts.includes(account);
           const access = status?.accounts[account].connection?.access[source];
           const check = status?.sources[source][account];
+          const stalled = selected && Boolean(access?.ready) && isDotsGoogleScheduleStalled(value, check, paused, now);
           return <label key={account} className="dots-config-check">
             <input type="checkbox" checked={selected} disabled={!selected && !access?.ready}
               onChange={event => setRule(previous => ({ ...previous, accounts: event.target.checked
                 ? [...previous.accounts, account] : previous.accounts.filter(item => item !== account) }))} />
             <span>{labels[account]}{!access?.ready && <small>{access?.message ?? "先连接 Google 账号"}</small>}
-              {check?.message ? <small role="status">{check.message}</small> : check?.nextAt &&
+              {stalled && check?.nextAt && <small role="alert" className="dots-schedule-stalled">
+                调度停滞：已超过预期检查时间（计划 {new Date(check.nextAt).toLocaleString()}）
+              </small>}
+              {check?.message ? <small role="status">{check.message}</small> : !stalled && check?.nextAt &&
                 <small>下次检查 {new Date(check.nextAt).toLocaleString()}</small>}</span>
           </label>;
         })}
@@ -50,12 +56,14 @@ function RuleForm({ source, value, status, onSave }: {
   </SettingsSection>;
 }
 
-export default function DotsGoogleSettings({ rules, onSave }: {
+export default function DotsGoogleSettings({ rules, paused = false, onSave }: {
   rules: DotsGoogleRules;
+  paused?: boolean;
   onSave(source: DotsGoogleSource, rule: DotsGoogleRule): void;
 }) {
   const api = window.api?.dotsGoogle;
   const [status, setStatus] = useState<DotsGoogleStatus>();
+  const [now, setNow] = useState(() => Date.now());
   const [pending, setPending] = useState<{ account: DotsGoogleAccount; type: "login" | "check" }>();
   const [error, setError] = useState("");
   useEffect(() => {
@@ -64,7 +72,10 @@ export default function DotsGoogleSettings({ rules, onSave }: {
     const update = async () => {
       try {
         const next = await api.status();
-        if (active) setStatus(next);
+        if (active) {
+          setStatus(next);
+          setNow(Date.now());
+        }
       } catch { if (active) setError("无法读取 Google 连接状态，请重启 MyBuddy 后重试。"); }
     };
     void update();
@@ -114,6 +125,6 @@ export default function DotsGoogleSettings({ rules, onSave }: {
       {error && <p role="alert">{error}</p>}
     </SettingsSection>
     {dotsGoogleSources.map(source => <RuleForm key={source + JSON.stringify(rules[source])} source={source}
-      value={rules[source]} status={status} onSave={rule => onSave(source, rule)} />)}
+      value={rules[source]} status={status} paused={paused} now={now} onSave={rule => onSave(source, rule)} />)}
   </>;
 }

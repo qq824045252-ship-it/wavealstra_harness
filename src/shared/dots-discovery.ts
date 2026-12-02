@@ -25,6 +25,19 @@ export interface DotsDiscoveryApi {
   run(kind: "rss" | "dream", id?: string): Promise<DotsDiscoveryStatus>;
   suggestTags(): Promise<string[]>;
 }
+export function isDotsDiscoveryScheduleStalled(
+  schedule: DiscoverySchedule,
+  state: DiscoveryStatus | undefined,
+  paused: boolean,
+  now = Date.now(),
+): boolean {
+  if (paused || !state || state.running || typeof state.nextAt !== "number" || !Number.isFinite(state.nextAt)) return false;
+  const thresholdMs = schedule.mode === "interval" || schedule.mode === "new"
+    ? 2 * Math.max(1, schedule.minutes) * 60_000
+    : 10 * 60_000;
+  return now - state.nextAt > thresholdMs;
+}
+
 export const DotsDiscoveryIpc = { status: "dots-discovery:status", run: "dots-discovery:run", suggestTags: "dots-discovery:suggest-tags" } as const;
 
 export function discoveryUrl(value: string, base?: string): string | undefined {

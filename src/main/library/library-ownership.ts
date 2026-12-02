@@ -9,6 +9,12 @@ export interface LibraryOwnerReference {
   itemId?: string;
 }
 
+function requireFixture(db: AppDatabase) {
+  const conn = db.fixtureConnection;
+  if (!conn) throw new Error("Core 模式下资料归属检查需经 Rust 核心执行");
+  return conn;
+}
+
 /** 在同步保存入口、任何文件/条目变更之前校验，拒绝另一个窗口改绑后的旧页面请求。 */
 export function assertArtifactSaveOwner(
   db: AppDatabase,
@@ -21,7 +27,7 @@ export function assertArtifactSaveOwner(
     throw new Error("目标资料空间不属于当前查看的归属，请刷新后重试");
   }
   // artifacts.space_id 是历史快照；只能信任来源任务此刻的 project_id / space_id。
-  const source = db.connection.prepare(`SELECT t.project_id, t.space_id
+  const source = requireFixture(db).prepare(`SELECT t.project_id, t.space_id
     FROM artifacts a JOIN tasks t ON t.id = a.task_id WHERE a.id = ?`).get(artifactId) as {
       project_id: string | null;
       space_id: string | null;
@@ -47,7 +53,7 @@ export function ownedLibraryQueryScope(
     spaces = repo.listSpaces().filter((space) => !space.projectId && !space.workspaceId);
   } else if (owner.type === "project" && owner.projectId?.trim()) {
     const id = owner.projectId.trim();
-    if (!db.connection.prepare("SELECT 1 FROM projects WHERE id = ?").get(id)) return empty();
+    if (!requireFixture(db).prepare("SELECT 1 FROM projects WHERE id = ?").get(id)) return empty();
     spaces = repo.listProjectSpaces(id);
   } else if (owner.type === "workspace" && owner.workspaceId?.trim()) {
     const id = owner.workspaceId.trim();
@@ -92,7 +98,7 @@ export function ensureOwnedLibrarySpace(
     if (owner.type === "project") {
       const projectId = owner.projectId?.trim();
       if (!projectId) throw new Error("项目不能为空");
-      const project = db.connection.prepare("SELECT name FROM projects WHERE id = ?").get(projectId) as { name: string } | undefined;
+      const project = requireFixture(db).prepare("SELECT name FROM projects WHERE id = ?").get(projectId) as { name: string } | undefined;
       if (!project) throw new Error("项目不存在");
       return repo.listProjectSpaces(projectId)[0]
         ?? createSpace({ projectId, name: `${project.name.slice(0, 80)}资料` });
@@ -108,5 +114,5 @@ export function ensureOwnedLibrarySpace(
     throw new Error("未知资料归属类型");
   };
   if (db.readonly || db.runtimeAuditReader?.supervised) return run();
-  return db.connection.transaction(run).immediate();
+  return requireFixture(db).transaction(run).immediate();
 }

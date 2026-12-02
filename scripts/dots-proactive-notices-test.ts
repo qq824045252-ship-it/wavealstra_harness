@@ -75,7 +75,7 @@ const discovery = new DotsDiscovery(join(root, "sources"), () => ({ rss, dream, 
 );
 try {
   restore();
-  outbox.start();
+  await outbox.runCycle();
   assert.equal((await history()).length, 0);
   paused = false;
   await outbox.refresh();
@@ -124,8 +124,7 @@ try {
   await fixture.agent.resumePersistedTasks();
   outbox = new DotsProactiveDelivery(db.connection, () => false, append);
   restore();
-  outbox.start();
-  await outbox.refresh();
+  await outbox.runCycle();
   assert.deepEqual((await history()).map(row => row.id), sent.map(row => row.id));
   assert.equal((await fixture.agent.openDots()).cwd, firstWorkspace);
   const newRoot = join(root, "custom-workspaces");

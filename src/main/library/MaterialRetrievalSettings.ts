@@ -36,8 +36,14 @@ export function ensureMaterialRetrievalTables(conn: AppDatabase["connection"]): 
   `);
 }
 
+function requireFixture(db: AppDatabase) {
+  const conn = db.fixtureConnection;
+  if (!conn) throw new Error("Core 模式下资料检索设置需经 Rust 核心读写");
+  return conn;
+}
+
 export function getMaterialRetrievalSettings(db: AppDatabase): MaterialRetrievalSettings {
-  const row = db.connection.prepare(`
+  const row = requireFixture(db).prepare(`
     SELECT mode, decision_model AS decisionModel FROM material_retrieval_settings WHERE singleton = 1
   `).get() as MaterialRetrievalSettings | undefined;
   return row ?? { mode: "hybrid", decisionModel: null };
@@ -60,7 +66,7 @@ export function setMaterialRetrievalSettings(
   const settings = { ...getMaterialRetrievalSettings(db), ...patch };
   validateMode(settings.mode);
   validateDecisionModel(settings.decisionModel);
-  db.connection.prepare(`
+  requireFixture(db).prepare(`
     INSERT INTO material_retrieval_settings (singleton, mode, decision_model)
     VALUES (1, @mode, @decisionModel)
     ON CONFLICT(singleton) DO UPDATE SET mode = excluded.mode, decision_model = excluded.decision_model
@@ -132,13 +138,14 @@ export function resolveMaterialRetrievalScope(
   db: AppDatabase,
   scope?: MaterialRetrievalScope,
 ): MaterialRetrievalScopeSettings {
+  const conn = requireFixture(db);
   const global = getMaterialRetrievalSettings(db).mode;
-  const stmt = db.connection.prepare(SELECT_SPACE_POLICY + " WHERE s.id = ?");
+  const stmt = conn.prepare(SELECT_SPACE_POLICY + " WHERE s.id = ?");
   const getSpace = (id: string) => stmt.get(id) as SpaceRow | undefined;
   let spaceId: string | null = null;
   let override: MaterialRetrievalMode | null = null;
   if (scope?.kind === "project") {
-    const project = db.connection.prepare(SELECT_PROJECT_POLICY + " WHERE p.id = ?").get(scope.id) as ProjectRow | undefined;
+    const project = conn.prepare(SELECT_PROJECT_POLICY + " WHERE p.id = ?").get(scope.id) as ProjectRow | undefined;
     if (project?.mode) return { override: project.mode, effective: project.mode, source: "project", sourceId: project.id };
     spaceId = project?.default_space_id ?? null;
   } else if (scope?.kind === "space") {
@@ -157,9 +164,10 @@ export function setMaterialRetrievalScope(
     throw new Error("资料检索范围设置在只读/受监督模式下仅允许通过 Rust 核心保存");
   }
   if (scope?.kind !== "space" && scope?.kind !== "project") throw new Error("未知的资料检索范围");
+  const conn = requireFixture(db);
   const isProject = scope.kind === "project";
   if (isProject) {
-    const project = db.connection.prepare("SELECT archived, default_space_id AS spaceId FROM projects WHERE id = ?")
+    const project = conn.prepare("SELECT archived, default_space_id AS spaceId FROM projects WHERE id = ?")
       .get(scope.id) as { archived: number; spaceId: string | null } | undefined;
     if (!project) throw new Error("资料检索范围已不存在");
     if (project.archived || (project.spaceId && db.isSpaceEffectiveArchived(project.spaceId))) {
@@ -172,10 +180,10 @@ export function setMaterialRetrievalScope(
   }
   const table = isProject ? "material_retrieval_projects" : "material_retrieval_spaces";
   if (mode === null) {
-    db.connection.prepare(`DELETE FROM ${table} WHERE id = ?`).run(scope.id);
+    conn.prepare(`DELETE FROM ${table} WHERE id = ?`).run(scope.id);
   } else {
     validateMode(mode);
-    db.connection.prepare(`
+    conn.prepare(`
       INSERT INTO ${table} (id, mode) VALUES (?, ?)
       ON CONFLICT(id) DO UPDATE SET mode = excluded.mode
     `).run(scope.id, mode);
@@ -223,10 +231,11 @@ export async function writeMaterialRetrievalScope(
 }
 
 export function hybridLibrarySpaceIds(db: AppDatabase): string[] {
+  const conn = requireFixture(db);
   const global = getMaterialRetrievalSettings(db).mode;
-  const spaces = new Map((db.connection.prepare(SELECT_SPACE_POLICY).all() as SpaceRow[]).map(row => [row.id, row]));
-  const projects = new Map((db.connection.prepare(SELECT_PROJECT_POLICY).all() as ProjectRow[]).map(row => [row.id, row]));
-  const owners = db.connection.prepare("SELECT id, workspace_id, project_id FROM library_spaces").all() as Array<{
+  const spaces = new Map((conn.prepare(SELECT_SPACE_POLICY).all() as SpaceRow[]).map(row => [row.id, row]));
+  const projects = new Map((conn.prepare(SELECT_PROJECT_POLICY).all() as ProjectRow[]).map(row => [row.id, row]));
+  const owners = conn.prepare("SELECT id, workspace_id, project_id FROM library_spaces").all() as Array<{
     id: string; workspace_id: string | null; project_id: string | null;
   }>;
   const getSpace = (id: string) => spaces.get(id);

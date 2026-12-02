@@ -163,7 +163,9 @@ export class MemoryCognitionService {
 
   /** Every projection-capable scope that owns at least one L1 memory. */
   private allScopesWithMemories(): MemoryProjectionScope[] {
-    const rows = this.db.connection.prepare(
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下记忆认知投影需经 Rust 核心查询");
+    const rows = conn.prepare(
       "SELECT DISTINCT scope_type, scope_id FROM memory_scopes WHERE scope_type IN ('global','workspace','project')",
     ).all() as Array<{ scope_type: string; scope_id: string | null }>;
     const scopes = rows.map((row) => ({

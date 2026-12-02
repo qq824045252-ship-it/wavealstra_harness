@@ -29,8 +29,14 @@ export interface IntegrityReport {
   summary: Record<string, number>;
 }
 
+function requireFixture(db: AppDatabase) {
+  const conn = db.fixtureConnection;
+  if (!conn) throw new Error("Core 模式下完整性扫描与修复需经 Rust 核心执行");
+  return conn;
+}
+
 function hasEntity(db: AppDatabase, type: string, id: string): boolean {
-  const conn = db.connection;
+  const conn = requireFixture(db);
   switch (type) {
     case "workspace": return Boolean(conn.prepare(`SELECT 1 FROM spaces WHERE id=? LIMIT 1`).get(id));
     case "task": return Boolean(conn.prepare(`SELECT 1 FROM tasks WHERE id=? LIMIT 1`).get(id));
@@ -60,7 +66,7 @@ export async function scanIntegrity(db: AppDatabase): Promise<IntegrityReport> {
 
 function checkIntegrity(db: AppDatabase): IntegrityReport {
   const findings: IntegrityFinding[] = [];
-  const conn = db.connection as unknown as {
+  const conn = requireFixture(db) as unknown as {
     prepare: (s: string) => { all: (...a: unknown[]) => Array<Record<string, unknown>>; get: (...a: unknown[]) => unknown };
   };
 
@@ -222,7 +228,7 @@ export async function applyRepair(db: AppDatabase, preview: RepairPreview): Prom
 }
 
 function applyRepairOnHost(db: AppDatabase, preview: RepairPreview): RepairCounts {
-  const conn = db.connection;
+  const conn = requireFixture(db);
   return conn.transaction(() => {
     let deletedEdges = 0;
     let deletedBindings = 0;

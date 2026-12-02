@@ -57,22 +57,30 @@ export class LibraryTextSaves {
     while (pending.size) await Promise.all(pending.values());
   }
 
+  private requireFixture() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下笔记保存恢复由 Rust 核心执行");
+    return conn;
+  }
+
   wasCommitted(id: string, operationId: string): boolean {
-    return Boolean(this.db.connection.prepare(
+    return Boolean(this.requireFixture().prepare(
       "SELECT 1 FROM library_text_saves WHERE item_id=? AND operation_id=? AND committed=1",
     ).get(id, operationId));
   }
 
   recoverItem(id: string): void {
+    const conn = this.db.fixtureConnection;
+    if (!conn) return;
     if (this.db.readonly || this.db.runtimeAuditReader?.supervised) {
-      const intent = this.db.connection.prepare(
+      const intent = conn.prepare(
         "SELECT * FROM library_text_saves WHERE item_id=? AND root=? AND committed=0",
       ).get(id, this.root) as Intent | undefined;
       if (intent) this.restore(intent);
       return;
     }
-    this.db.connection.transaction(() => {
-      const intent = this.db.connection.prepare(
+    conn.transaction(() => {
+      const intent = conn.prepare(
         "SELECT * FROM library_text_saves WHERE item_id=? AND root=? AND committed=0",
       ).get(id, this.root) as Intent | undefined;
       if (intent) this.restore(intent);
@@ -80,7 +88,9 @@ export class LibraryTextSaves {
   }
 
   private recoverInterruptedSaves(): void {
-    const pending = this.db.connection.prepare(
+    const conn = this.db.fixtureConnection;
+    if (!conn) return;
+    const pending = conn.prepare(
       "SELECT item_id FROM library_text_saves WHERE root=? AND committed=0",
     ).all(this.root) as { item_id: string }[];
     for (const { item_id } of pending) {
@@ -119,7 +129,7 @@ export class LibraryTextSaves {
       }).catch((err) => console.warn("[Library] 清理笔记保存记录失败", err));
       return;
     }
-    this.db.connection.prepare(
+    this.requireFixture().prepare(
       "DELETE FROM library_text_saves WHERE item_id=? AND operation_id=? AND committed=0",
     ).run(item_id, operation_id);
   }

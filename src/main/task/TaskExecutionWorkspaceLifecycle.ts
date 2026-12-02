@@ -234,9 +234,15 @@ export class TaskExecutionWorkspaceLifecycle {
     this.setArchiveOnHost(taskId, archived);
   }
 
+  private requireFixture() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下任务生命周期写入需经 Rust 核心执行");
+    return conn;
+  }
+
   private setArchiveOnHost(taskId: string, archived: boolean): TaskExecutionWorkspaceStateRow {
     this.assertTaskId(taskId);
-    return this.db.connection.transaction(() => {
+    return this.requireFixture().transaction(() => {
       const existing = this.db.getTaskExecutionWorkspaceState(taskId);
       if (existing?.state === "trashed") throw archiveTrashError(taskId, archived);
       const now = Date.now();
@@ -394,9 +400,10 @@ export class TaskExecutionWorkspaceLifecycle {
       }
       return;
     }
-    if (!this.db.connection.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='durable_bot_bindings'").get()) return;
+    const conn = this.requireFixture();
+    if (!conn.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='durable_bot_bindings'").get()) return;
     const path = normalizePathForComparison(this.activeWorkspaceDir(taskId));
-    const bindings = this.db.connection.prepare("SELECT task_id,cwd FROM durable_bot_bindings WHERE task_id!=?").all(taskId) as Array<{ task_id: string; cwd: string }>;
+    const bindings = conn.prepare("SELECT task_id,cwd FROM durable_bot_bindings WHERE task_id!=?").all(taskId) as Array<{ task_id: string; cwd: string }>;
     if (bindings.some(binding => normalizePathForComparison(binding.cwd) === path && this.db.getTask(binding.task_id)
       && this.db.getTaskExecutionWorkspaceState(binding.task_id)?.state !== "trashed")) {
       throw new TaskLifecycleConflictError("原执行目录仍被其他补跑任务使用，请先回收引用此目录的任务");
@@ -571,7 +578,7 @@ export class TaskExecutionWorkspaceLifecycle {
   private commitRestoreOnHost(state: TaskExecutionWorkspaceStateRow, files: LocalRestoreFiles, at: number): void {
     const { taskId } = state;
     try {
-      this.db.connection.transaction(() => {
+      this.requireFixture().transaction(() => {
         if (!this.isSameTrashEntry(state)) {
           throw new TaskLifecycleError(`恢复中止：回收站条目已变化：${taskId}`);
         }

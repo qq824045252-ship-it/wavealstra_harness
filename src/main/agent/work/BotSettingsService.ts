@@ -34,10 +34,16 @@ export class BotSettingsService {
       connectorIds: profile.configuration?.sourceExpertId ? [] : profile.allowedConnectorIds };
   }
 
+  private requireFixture() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下 Bot 设置读写需经 Rust 核心执行");
+    return conn;
+  }
+
   get(botId: string): BotSettingsDto {
     const bot = this.bots.getBot(botId);
     if (!bot || bot.userId !== this.userId) throw new Error("Bot 不属于当前用户");
-    const row = this.db.connection.prepare("SELECT settings_json FROM bot_execution_settings WHERE bot_id=?").get(botId) as {settings_json: string} | undefined;
+    const row = this.requireFixture().prepare("SELECT settings_json FROM bot_execution_settings WHERE bot_id=?").get(botId) as {settings_json: string} | undefined;
     if (row) return JSON.parse(row.settings_json) as BotSettingsDto;
     const id = createHash("sha256").update(botId).digest("hex").slice(0, 24);
     const profile = bot.expertProfile;
@@ -50,7 +56,7 @@ export class BotSettingsService {
 
   messageSettings(messageId: string | undefined, botId: string) {
     if (!messageId) return undefined;
-    const row = this.db.connection.prepare("SELECT settings_json,profile_json FROM bot_message_execution_settings WHERE message_id=? AND bot_id=?")
+    const row = this.requireFixture().prepare("SELECT settings_json,profile_json FROM bot_message_execution_settings WHERE message_id=? AND bot_id=?")
       .get(messageId, botId) as { settings_json: string; profile_json: string } | undefined;
     return row ? { settings: JSON.parse(row.settings_json) as BotSettingsDto,
       profile: JSON.parse(row.profile_json) as import("../../../shared/bot-work").ExpertConfigSnapshotDto } : undefined;
@@ -58,7 +64,7 @@ export class BotSettingsService {
 
   /** Peer Work keeps the human as its source while executing B's frozen setup. */
   workMessageSettings(work: Pick<import("../../../shared/bot-work").WorkDto, "workId" | "sourceMessageId" | "inputSnapshotId">, botId: string) {
-    const db = this.db.connection;
+    const db = this.requireFixture();
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE name='bot_collaboration_work_context'").get()) {
       const source = z.object({ receiver: z.string().nullable() }).optional().parse(db.prepare(`SELECT
         json_extract(x.context_json,'$.receiverUserMessageId') receiver FROM bot_collaboration_work_context x
@@ -84,7 +90,7 @@ export class BotSettingsService {
   }
 
   taskWorkspace(taskId: string): string | undefined {
-    const row = this.db.connection.prepare(`SELECT s.settings_json FROM bot_work_settings s
+    const row = this.requireFixture().prepare(`SELECT s.settings_json FROM bot_work_settings s
       JOIN work_dispatch_requests d ON d.work_id=s.work_id WHERE d.task_id=?
       UNION ALL SELECT s.settings_json FROM bot_work_settings s JOIN work_team_executions t ON t.work_id=s.work_id WHERE t.task_id=? LIMIT 1`).get(taskId, taskId) as {settings_json: string} | undefined;
     if (!row) return undefined;

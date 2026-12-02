@@ -228,16 +228,10 @@ export async function removeManagedTaskSession(db: AppDatabase, task: Pick<TaskD
   if (!isPathInsideOrEqual(root, file) || file === root || !existsSync(file)) return;
   if (!existsSync(root) || !isPathInsideOrEqual(realpathSync.native(root), realpathSync.native(file))) return;
   const samePath = (candidate?: string) => Boolean(candidate && normalizePathForComparison(candidate) === normalizePathForComparison(file));
-  if (db.coreIdentity) {
-    const tasks = await db.readNonTrashedTasks({ includeExpertBindings: false });
-    if (tasks.some((other) => samePath(other.sessionFile))) return;
-    const branches = await db.readConversationBranchSessionFiles();
-    if (branches.some((branch) => samePath(branch.sourceSessionFile))) return;
-  } else {
-    if (db.listTasks().some((other) => samePath(other.sessionFile))) return;
-    const branches = db.connection.prepare("SELECT source_session_file FROM conversation_branches").all() as Array<{ source_session_file: string }>;
-    if (branches.some((branch) => samePath(branch.source_session_file))) return;
-  }
+  const tasks = await db.readNonTrashedTasks({ includeExpertBindings: false });
+  if (tasks.some((other) => samePath(other.sessionFile))) return;
+  const branches = await db.readConversationBranchSessionFiles();
+  if (branches.some((branch) => samePath(branch.sourceSessionFile))) return;
   rmSync(file, { force: true });
 }
 

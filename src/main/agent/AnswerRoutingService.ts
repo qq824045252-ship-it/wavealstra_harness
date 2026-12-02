@@ -285,40 +285,46 @@ export class AnswerRoutingService {
         at INTEGER NOT NULL, source TEXT NOT NULL, title TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', config TEXT NOT NULL,
         PRIMARY KEY(rule_id, revision));
       CREATE INDEX IF NOT EXISTS answer_rule_versions_recent ON answer_rule_versions(rule_id, revision DESC);`);
-    db.connection.transaction(() => {
-      const copies = db.connection.prepare("SELECT * FROM answer_rules WHERE source_id IS NOT NULL AND source_hash IS NOT NULL").all() as Row[];
-      const clean = db.connection.prepare("UPDATE answer_rules SET config=?,source_hash=NULL WHERE id=?");
+    fixture.transaction(() => {
+      const copies = fixture.prepare("SELECT * FROM answer_rules WHERE source_id IS NOT NULL AND source_hash IS NOT NULL").all() as Row[];
+      const clean = fixture.prepare("UPDATE answer_rules SET config=?,source_hash=NULL WHERE id=?");
       for (const row of copies) {
         const rule = JSON.parse(row.config) as AnswerRuleDraft;
         const extra = rule.sourcePrefixLength ? rule.instruction.slice(rule.sourcePrefixLength).trimStart() : "";
         clean.run(JSON.stringify({ ...rule, instruction: extra, sourcePrefixLength: undefined, sourceHash: undefined }), row.id);
       }
-      const columns = db.connection.pragma("table_info(answer_rule_turns)") as Array<{ name: string }>;
+      const columns = fixture.pragma("table_info(answer_rule_turns)") as Array<{ name: string }>;
       if (!columns.some(column => column.name === "snapshot"))
-        db.connection.exec("ALTER TABLE answer_rule_turns ADD COLUMN snapshot TEXT");
+        fixture.exec("ALTER TABLE answer_rule_turns ADD COLUMN snapshot TEXT");
       const fallback = { ...newAnswerRule(), title: "默认调度策略", instruction: "按本轮请求和已知任务状态选择直答或委派。",
         policy: defaultDotsSchedulingPolicy() };
-      db.connection.prepare(`INSERT OR IGNORE INTO answer_rules(id,revision,enabled,config) VALUES(?,1,1,?)`)
+      fixture.prepare(`INSERT OR IGNORE INTO answer_rules(id,revision,enabled,config) VALUES(?,1,1,?)`)
         .run(defaultAnswerRuleId, JSON.stringify(fallback));
-      const versionColumns = db.connection.pragma("table_info(answer_rule_versions)") as Array<{ name: string }>;
+      const versionColumns = fixture.pragma("table_info(answer_rule_versions)") as Array<{ name: string }>;
       if (!versionColumns.some(column => column.name === "note"))
-        db.connection.exec("ALTER TABLE answer_rule_versions ADD COLUMN note TEXT NOT NULL DEFAULT ''");
+        fixture.exec("ALTER TABLE answer_rule_versions ADD COLUMN note TEXT NOT NULL DEFAULT ''");
       // 首次升级时只记录当前这一版的起点；更早的历史不可重建，不伪造。
-      const unversioned = db.connection.prepare(`SELECT id,revision,config FROM answer_rules r
+      const unversioned = fixture.prepare(`SELECT id,revision,config FROM answer_rules r
         WHERE NOT EXISTS (SELECT 1 FROM answer_rule_versions v WHERE v.rule_id=r.id)`).all() as Array<Pick<Row, "id" | "revision" | "config">>;
-      const seedVersion = db.connection.prepare(`INSERT OR IGNORE INTO answer_rule_versions(rule_id,revision,at,source,title,config)
+      const seedVersion = fixture.prepare(`INSERT OR IGNORE INTO answer_rule_versions(rule_id,revision,at,source,title,config)
         VALUES(?,?,?,'baseline',?,?)`);
       for (const row of unversioned) {
         const config = JSON.parse(row.config) as AnswerRuleDraft;
         seedVersion.run(row.id, row.revision, Date.now(), config.title ?? "", row.config);
       }
       if (columns.some(column => column.name === "status")) return;
-      db.connection.exec(`
+      fixture.exec(`
         ALTER TABLE answer_rule_turns ADD COLUMN status TEXT NOT NULL DEFAULT 'applied';
         UPDATE answer_rule_turns SET status='revoked'
           WHERE detail LIKE '本轮回答调度已撤销：%'
              OR CASE WHEN json_valid(evidence) THEN json_extract(evidence, '$.status') END = 'revoked';`);
     }).immediate();
+  }
+
+  private get fixture() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下禁止直接访问 answer_rules");
+    return conn;
   }
 
   private currentRule(row: RuleRow, taskId?: string): AnswerRule {
@@ -336,7 +342,7 @@ export class AnswerRoutingService {
   }
 
   list(): AnswerRule[] {
-    return (this.db.connection.prepare("SELECT id,revision,config FROM answer_rules ORDER BY rowid DESC").all() as RuleRow[])
+    return (this.fixture.prepare("SELECT id,revision,config FROM answer_rules ORDER BY rowid DESC").all() as RuleRow[])
       .map(row => this.currentRule(row));
   }
 
@@ -354,7 +360,7 @@ export class AnswerRoutingService {
   }
 
   rulesForTask(taskId: string): AnswerRule[] {
-    const rows = this.db.connection.prepare("SELECT * FROM answer_rules WHERE project_id IS NULL OR project_id=? ORDER BY project_id IS NULL, rowid DESC")
+    const rows = this.fixture.prepare("SELECT * FROM answer_rules WHERE project_id IS NULL OR project_id=? ORDER BY project_id IS NULL, rowid DESC")
       .all(this.taskScope(taskId)) as Row[];
     return rows.map(row => this.currentRule(row, taskId)).filter(rule => !rule.sourceUnavailable);
   }
@@ -395,9 +401,43 @@ export class AnswerRoutingService {
     return { draft, updating: updating ? version : undefined };
   }
 
+  private async resolveSaveForTaskDraftAsync(taskId: string, input: unknown): Promise<{ draft: AnswerRuleDraft; updating: { id: string; revision: number } | undefined }> {
+    if (!this.db.coreIdentity && this.db.fixtureConnection) return this.resolveSaveForTaskDraft(taskId, input);
+    const { changes, version, scope } = z.object({
+      changes: chatChanges, version: versionSchema.strict().optional(), scope: z.enum(["project", "global"]).optional(),
+    }).strict().parse(input);
+    const task = await this.db.readTask(taskId, { includeExpertBinding: false });
+    if (!task) throw new Error("当前对话已不存在");
+    const project = task.projectId ?? null;
+    if (scope === "project" && !project) throw new Error("当前对话没有所属项目");
+    const projectId = scope === "global" ? null : project;
+    const allRules = await this.readList();
+    const rules = allRules.filter(rule => (rule.projectId === null || rule.projectId === project) && !rule.sourceUnavailable);
+    const current = version && rules.find(rule => rule.id === version.id);
+    if (version && (!current || current.revision !== version.revision)) throw conflict();
+    if (current?.projectId && projectId !== current.projectId) throw new Error("项目规则不能直接改为全局，请另建全局规则。");
+    const updating = current && current.projectId === projectId;
+    if (current && !updating && changes.enabled === false) throw new Error("这是全局规则。若要在所有对话停用，请明确选择 global。");
+    const draft = { ...(current ?? newAnswerRule()), ...changes, projectId };
+    if (draft.sourcePrefixLength && current && !draft.instruction.startsWith(current.instruction.slice(0, draft.sourcePrefixLength) + "\n")) {
+      delete draft.sourcePrefixLength;
+    }
+    if (changes.evidenceFile && changes.evidenceLibraryItemId === undefined) draft.evidenceLibraryItemId = null;
+    if (changes.evidenceLibraryItemId) {
+      const item = this.coreAccess ? await this.coreAccess.readLibraryItem(taskId, changes.evidenceLibraryItemId) : undefined;
+      if (!item) throw new EvidenceFailure("denied", "资料不在当前任务可读取的范围");
+      if (!eligibleAnswerEvidenceItem(item)) throw new Error("请选择可预读的文本资料");
+      if (changes.evidenceFile === undefined) draft.evidenceFile = "";
+    }
+    if (!updating && rules.some(rule => rule.projectId === projectId && rule.title === draft.title.trim())) {
+      throw new Error("已有同名规则，请读取该规则的 ID 和版本后修改。");
+    }
+    return { draft, updating: updating ? version : undefined };
+  }
+
   saveForTask(taskId: string, input: unknown): AnswerRule {
     if (this.db.readonly || this.db.coreIdentity) throw new Error("只读数据库模式下请使用 saveForTaskAsync");
-    return this.db.connection.transaction(() => {
+    return this.fixture.transaction(() => {
       const { draft, updating } = this.resolveSaveForTaskDraft(taskId, input);
       return this.save(draft, updating);
     }).immediate();
@@ -405,7 +445,7 @@ export class AnswerRoutingService {
 
   async saveForTaskAsync(taskId: string, input: unknown): Promise<AnswerRule> {
     if (!this.db.runtimeAuditReader) return this.saveForTask(taskId, input);
-    const { draft, updating } = this.resolveSaveForTaskDraft(taskId, input);
+    const { draft, updating } = await this.resolveSaveForTaskDraftAsync(taskId, input);
     return this.persistSettings(draft, updating, "save");
   }
 
@@ -461,7 +501,7 @@ export class AnswerRoutingService {
   save(input: AnswerRuleDraft, expected?: { id: string; revision: number }, source: "save" | "restore" = "save"): AnswerRule {
     const draft = this.parseDraft(input, expected);
     const version = expected === undefined ? undefined : versionSchema.parse(expected);
-    return this.db.connection.transaction(() => {
+    return this.fixture.transaction(() => {
       const memory = draft.sourceMemoryId ? this.source(draft.sourceMemoryId) : undefined;
       let stored = draft;
       if (draft.sourceMemoryId) {
@@ -474,7 +514,7 @@ export class AnswerRoutingService {
       }
       const id = version?.id ?? randomUUID();
       const config = JSON.stringify(stored);
-      const existing = version ? this.db.connection.prepare("SELECT * FROM answer_rules WHERE id=?").get(id) as StoredRow | undefined : undefined;
+      const existing = version ? this.fixture.prepare("SELECT * FROM answer_rules WHERE id=?").get(id) as StoredRow | undefined : undefined;
       if (version && (!existing || existing.revision !== version.revision)) throw conflict();
       // 内容完全相同的保存不产生新版本：版本列表里的每一版都对应一次真实改动。
       if (existing && existing.config === config && existing.project_id === draft.projectId
@@ -483,14 +523,14 @@ export class AnswerRoutingService {
       const args = [draft.projectId, draft.sourceMemoryId, null, Number(draft.enabled), config, id];
       let revision: number;
       if (version) {
-        const result = this.db.connection.prepare(`UPDATE answer_rules SET project_id=?,source_id=?,source_hash=?,enabled=?,config=?,
+        const result = this.fixture.prepare(`UPDATE answer_rules SET project_id=?,source_id=?,source_hash=?,enabled=?,config=?,
           revision=revision+1 WHERE id=? AND revision=?`).run(...args, version.revision);
         if (!result.changes) throw conflict();
         revision = version.revision + 1;
-        if (!draft.enabled) this.db.connection.prepare(
+        if (!draft.enabled) this.fixture.prepare(
           "UPDATE answer_rule_turns SET status='revoked' WHERE rule_id=? AND status='applied'").run(id);
       } else {
-        this.db.connection.prepare("INSERT INTO answer_rules(project_id,source_id,source_hash,enabled,config,id,revision) VALUES(?,?,?,?,?,?,1)").run(...args);
+        this.fixture.prepare("INSERT INTO answer_rules(project_id,source_id,source_hash,enabled,config,id,revision) VALUES(?,?,?,?,?,?,1)").run(...args);
         revision = 1;
       }
       this.recordVersion(id, revision, source, config);
@@ -500,9 +540,9 @@ export class AnswerRoutingService {
 
   private recordVersion(id: string, revision: number, source: "save" | "restore", config: string): void {
     const title = (JSON.parse(config) as AnswerRuleDraft).title ?? "";
-    this.db.connection.prepare(`INSERT OR REPLACE INTO answer_rule_versions(rule_id,revision,at,source,title,config)
+    this.fixture.prepare(`INSERT OR REPLACE INTO answer_rule_versions(rule_id,revision,at,source,title,config)
       VALUES(?,?,?,?,?,?)`).run(id, revision, Date.now(), source, title, config);
-    this.db.connection.prepare(`DELETE FROM answer_rule_versions WHERE rule_id=? AND revision NOT IN (
+    this.fixture.prepare(`DELETE FROM answer_rule_versions WHERE rule_id=? AND revision NOT IN (
       SELECT revision FROM answer_rule_versions WHERE rule_id=? ORDER BY revision DESC LIMIT ?)`)
       .run(id, id, maxAnswerRuleVersions);
   }
@@ -510,7 +550,7 @@ export class AnswerRoutingService {
   /** 从新到旧的保存历史。第一条对应当前版本。 */
   versions(id: string): AnswerRuleVersion[] {
     const ruleId = identifier.parse(id);
-    const rows = this.db.connection.prepare(`SELECT v.revision,v.at,v.source,v.title,v.note,v.config,
+    const rows = this.fixture.prepare(`SELECT v.revision,v.at,v.source,v.title,v.note,v.config,
         (SELECT COUNT(*) FROM answer_rule_turns t WHERE t.rule_id=v.rule_id AND t.revision=v.revision AND t.status='applied') AS uses
       FROM answer_rule_versions v WHERE v.rule_id=? ORDER BY v.revision DESC LIMIT 200`).all(ruleId) as
       VersionRow[];
@@ -544,13 +584,36 @@ export class AnswerRoutingService {
   }
 
   async restoreSettings(id: string, revision: number): Promise<AnswerRule> {
-    const { config, expected } = this.restoration(id, revision);
+    const { config, expected } = await this.restorationAsync(id, revision);
     return this.persistSettings(config, expected, "restore");
+  }
+
+  private async restorationAsync(id: string, revision: number) {
+    if (!this.db.coreIdentity && this.db.fixtureConnection) return this.restoration(id, revision);
+    const target = versionSchema.parse({ id, revision });
+    const rust = this.db.runtimeAuditReader;
+    if (!rust) throw new Error("回答调度恢复核心未就绪");
+    const [rulesRes, versionsRes] = await Promise.all([
+      rust.answerRoutingData({ kind: "list" }),
+      rust.answerRoutingData({ kind: "versions", id: target.id }),
+    ]);
+    if (rulesRes?.status !== "rules" || versionsRes?.status !== "versions") {
+      throw new Error("回答调度版本读取未获 Rust Core 确认");
+    }
+    const current = rulesRes.rows.find(row => row.id === target.id);
+    if (!current) throw new Error("规则已删除，请刷新后重试");
+    if (target.revision === current.revision) throw new Error("这已经是当前版本");
+    const versionRow = versionsRes.rows.find(row => row.revision === target.revision);
+    if (!versionRow) throw new Error(`找不到第 ${target.revision} 版`);
+    const config = JSON.parse(versionRow.config) as AnswerRuleDraft;
+    if (config.sourceMemoryId) throw new Error("这条规则跟随记忆来源，请在记忆中修改");
+    if (target.id === defaultAnswerRuleId && !config.policy) throw new Error("这一版没有可恢复的调度策略");
+    return { config, expected: { id: target.id, revision: current.revision } };
   }
 
   private restoration(id: string, revision: number) {
     const target = versionSchema.parse({ id, revision });
-    const current = this.db.connection.prepare("SELECT * FROM answer_rules WHERE id=?").get(target.id) as StoredRow | undefined;
+    const current = this.fixture.prepare("SELECT * FROM answer_rules WHERE id=?").get(target.id) as StoredRow | undefined;
     if (!current) throw new Error("规则已删除，请刷新后重试");
     if (target.revision === current.revision) throw new Error("这已经是当前版本");
     const version = this.readVersionConfig(target.id, target.revision);
@@ -565,7 +628,7 @@ export class AnswerRoutingService {
   annotate(id: string, revision: number, note: string): void {
     const target = versionSchema.parse({ id, revision });
     const text = z.string().trim().max(120, "备注最多 120 字").parse(note);
-    const result = this.db.connection.prepare("UPDATE answer_rule_versions SET note=? WHERE rule_id=? AND revision=?")
+    const result = this.fixture.prepare("UPDATE answer_rule_versions SET note=? WHERE rule_id=? AND revision=?")
       .run(text, target.id, target.revision);
     if (!result.changes) throw new Error("找不到这个版本");
   }
@@ -602,7 +665,7 @@ export class AnswerRoutingService {
   }
 
   private readVersionConfig(id: string, revision: number): { config: AnswerRuleDraft } {
-    const row = this.db.connection.prepare("SELECT config FROM answer_rule_versions WHERE rule_id=? AND revision=?")
+    const row = this.fixture.prepare("SELECT config FROM answer_rule_versions WHERE rule_id=? AND revision=?")
       .get(id, revision) as { config: string } | undefined;
     if (!row) throw new Error(`找不到第 ${revision} 版`);
     return { config: JSON.parse(row.config) as AnswerRuleDraft };
@@ -645,14 +708,14 @@ export class AnswerRoutingService {
 
   private projectLabel(projectId: string | null): string {
     if (!projectId) return "Dots（全局）";
-    const row = this.db.connection.prepare("SELECT name FROM projects WHERE id=?").get(projectId) as { name: string } | undefined;
+    const row = this.fixture.prepare("SELECT name FROM projects WHERE id=?").get(projectId) as { name: string } | undefined;
     return row?.name ? `项目 ${row.name}` : `项目 ${projectId}`;
   }
 
   remove(id: string, revision: number): void {
     versionSchema.parse({ id, revision });
     if (id === defaultAnswerRuleId) throw new Error("默认调度策略不可删除");
-    if (!this.db.connection.prepare("DELETE FROM answer_rules WHERE id=? AND revision=?").run(id, revision).changes) throw conflict();
+    if (!this.fixture.prepare("DELETE FROM answer_rules WHERE id=? AND revision=?").run(id, revision).changes) throw conflict();
   }
 
   async removeSettings(id: string, revision: number): Promise<void> {
@@ -679,13 +742,13 @@ export class AnswerRoutingService {
   }
 
   hasRulesForTask(taskId: string): boolean {
-    return this.turns.has(taskId) || !!this.db.connection.prepare(`SELECT 1 FROM answer_rules WHERE enabled=1 AND
+    return this.turns.has(taskId) || !!this.fixture.prepare(`SELECT 1 FROM answer_rules WHERE enabled=1 AND
       (project_id IS NULL OR project_id=(SELECT project_id FROM tasks WHERE id=?))
       UNION ALL SELECT 1 FROM answer_rule_turns WHERE task_id=? LIMIT 1`).get(taskId, taskId);
   }
 
   preview(query: string, projectId: string | null, taskId?: string): AnswerRuleMatch | null {
-    const rows = this.db.connection.prepare("SELECT id,revision,config FROM answer_rules WHERE enabled=1 AND (project_id IS NULL OR project_id=?)").all(projectId) as RuleRow[];
+    const rows = this.fixture.prepare("SELECT id,revision,config FROM answer_rules WHERE enabled=1 AND (project_id IS NULL OR project_id=?)").all(projectId) as RuleRow[];
     return this.previewRows(query, projectId, rows, taskId);
   }
 
@@ -748,7 +811,7 @@ export class AnswerRoutingService {
 
   private async readTurnState(taskId: string, inputId: string): Promise<Extract<RuntimeAnswerRoutingReply, {status: "turnState"}>> {
     if (!this.db.coreIdentity) {
-      const fixture = this.db.connection;
+      const fixture = this.fixture;
       const rows = fixture.prepare(`SELECT id,revision,config FROM answer_rules WHERE enabled=1 AND
         (project_id IS NULL OR project_id=(SELECT project_id FROM tasks WHERE id=?))`).all(taskId) as RuleRow[];
       const prior = fixture.prepare(`SELECT rule_id,revision,at,detail,phrase,evidence,scope,status,snapshot
@@ -880,7 +943,7 @@ export class AnswerRoutingService {
           kind: "previousEvidence", taskId: input.taskId, inputId: input.inputId, ruleId: rule.id, at: prior?.at ?? Date.now(),
         }) : undefined;
         if (core && preceding?.status !== "previousEvidence") throw new Error("上轮引用读取未获 Rust Core 确认");
-        const previous = preceding?.status === "previousEvidence" ? preceding : this.db.connection.prepare(`SELECT evidence FROM answer_rule_turns
+        const previous = preceding?.status === "previousEvidence" ? preceding : this.fixture.prepare(`SELECT evidence FROM answer_rule_turns
           WHERE task_id=? AND rule_id=? AND input_id<>? AND at<=? ORDER BY at DESC LIMIT 1`)
           .get(input.taskId, rule.id, input.inputId, prior?.at ?? Date.now()) as { evidence: string | null } | undefined;
         const previousRead: AnswerRuleEvidence | null = previous?.evidence ? JSON.parse(previous.evidence) : null;
@@ -933,7 +996,7 @@ export class AnswerRoutingService {
         return next;
       }
       if (this.db.readonly || this.db.coreIdentity) throw new Error("只读数据库模式下无法写入回答调度记录");
-      this.db.connection.prepare(`INSERT INTO answer_rule_turns(task_id,input_id,rule_id,revision,title,at,detail,phrase,evidence,scope,status,snapshot)
+      this.fixture.prepare(`INSERT INTO answer_rule_turns(task_id,input_id,rule_id,revision,title,at,detail,phrase,evidence,scope,status,snapshot)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(task_id,input_id) DO UPDATE SET detail=excluded.detail,evidence=excluded.evidence,status=excluded.status
         WHERE answer_rule_turns.rule_id=excluded.rule_id AND answer_rule_turns.revision=excluded.revision
           AND (answer_rule_turns.status<>'revoked' OR excluded.status='revoked')`)
@@ -1008,7 +1071,7 @@ export class AnswerRoutingService {
   private historyRows({ taskId, inputIds }: HistoryRequest): UseRow[] {
     if (taskId && !inputIds.length) return [];
     const filter = taskId ? `WHERE u.task_id=? AND u.input_id IN (${inputIds.map(() => "?").join(",")})` : "";
-    return this.db.connection.prepare(`WITH uses AS (
+    return this.fixture.prepare(`WITH uses AS (
       SELECT task_id,input_id,rule_id,title,revision,at,detail,phrase,evidence,status,snapshot FROM answer_rule_turns
       UNION ALL
       SELECT task_id,input_id,rule_id,title,revision,at,detail,NULL,NULL,NULL,NULL FROM answer_rule_uses old

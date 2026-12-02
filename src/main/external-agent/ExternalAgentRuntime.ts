@@ -248,7 +248,7 @@ export class ExternalAgentRuntime {
     if (!this.requiresRustWrites) {
       this.ensureSchema();
       // 上一次 MyBuddy 进程异常退出时，不允许把无主 ACP Run 永久显示为 running/blocked。
-      this.db.connection.prepare(`
+      this.fixture.prepare(`
         UPDATE external_agent_runs
            SET status='failed',
                completed_at=COALESCE(completed_at, ?),
@@ -264,10 +264,16 @@ export class ExternalAgentRuntime {
                END
          WHERE status IN ('starting','working','blocked')
       `).run(Date.now());
-      this.db.connection.exec("UPDATE external_agent_runs SET cancellation_evidence='unconfirmed' WHERE cancellation_evidence='requested'");
+      this.fixture.exec("UPDATE external_agent_runs SET cancellation_evidence='unconfirmed' WHERE cancellation_evidence='requested'");
     } else if (this.db.runtimeAuditReader) {
       this.enqueueBatch2("恢复中断的外部子任务", { kind: "externalAgentRecoverInterrupted", now: Date.now() });
     }
+  }
+
+  private get fixture() {
+    const conn = this.db.fixtureConnection;
+    if (!conn) throw new Error("Core 模式下禁止直接访问 external_agent_runs");
+    return conn;
   }
 
   private get requiresRustWrites(): boolean {
@@ -295,7 +301,8 @@ export class ExternalAgentRuntime {
   }
 
   private ensureSchema(): void {
-    this.db.connection.exec(`
+    const conn = this.fixture;
+    conn.exec(`
       CREATE TABLE IF NOT EXISTS external_agent_runs (
         id TEXT PRIMARY KEY,
         task_id TEXT NOT NULL,
@@ -323,39 +330,39 @@ export class ExternalAgentRuntime {
       CREATE INDEX IF NOT EXISTS idx_external_agent_runs_task_started
         ON external_agent_runs(task_id, started_at);
     `);
-    const columns = this.db.connection.prepare(`PRAGMA table_info(external_agent_runs)`).all() as Array<{ name: string }>;
+    const columns = conn.prepare(`PRAGMA table_info(external_agent_runs)`).all() as Array<{ name: string }>;
     if (!columns.some((column) => column.name === "display_text")) {
-      this.db.connection.exec(`ALTER TABLE external_agent_runs ADD COLUMN display_text TEXT`);
+      conn.exec(`ALTER TABLE external_agent_runs ADD COLUMN display_text TEXT`);
     }
     if (!columns.some((column) => column.name === "continued_from_run_id")) {
-      this.db.connection.exec(`ALTER TABLE external_agent_runs ADD COLUMN continued_from_run_id TEXT`);
+      conn.exec(`ALTER TABLE external_agent_runs ADD COLUMN continued_from_run_id TEXT`);
     }
     if (!columns.some((column) => column.name === "continuation_mode")) {
-      this.db.connection.exec(`ALTER TABLE external_agent_runs ADD COLUMN continuation_mode TEXT`);
+      conn.exec(`ALTER TABLE external_agent_runs ADD COLUMN continuation_mode TEXT`);
     }
     if (!columns.some((column) => column.name === "output_cursor")) {
-      this.db.connection.exec(`ALTER TABLE external_agent_runs ADD COLUMN output_cursor INTEGER NOT NULL DEFAULT 0`);
+      conn.exec(`ALTER TABLE external_agent_runs ADD COLUMN output_cursor INTEGER NOT NULL DEFAULT 0`);
     }
     if (!columns.some((column) => column.name === "artifact_refs_json")) {
-      this.db.connection.exec(`ALTER TABLE external_agent_runs ADD COLUMN artifact_refs_json TEXT NOT NULL DEFAULT '[]'`);
+      conn.exec(`ALTER TABLE external_agent_runs ADD COLUMN artifact_refs_json TEXT NOT NULL DEFAULT '[]'`);
     }
     if (!columns.some((column) => column.name === "resume_supported")) {
-      this.db.connection.exec(`ALTER TABLE external_agent_runs ADD COLUMN resume_supported INTEGER NOT NULL DEFAULT 0`);
+      conn.exec(`ALTER TABLE external_agent_runs ADD COLUMN resume_supported INTEGER NOT NULL DEFAULT 0`);
     }
     if (!columns.some((column) => column.name === "cancellation_evidence")) {
-      this.db.connection.exec("ALTER TABLE external_agent_runs ADD COLUMN cancellation_evidence TEXT");
+      conn.exec("ALTER TABLE external_agent_runs ADD COLUMN cancellation_evidence TEXT");
     }
     if (!columns.some((column) => column.name === "cancel_supported")) {
-      this.db.connection.exec(`ALTER TABLE external_agent_runs ADD COLUMN cancel_supported INTEGER NOT NULL DEFAULT 1`);
+      conn.exec(`ALTER TABLE external_agent_runs ADD COLUMN cancel_supported INTEGER NOT NULL DEFAULT 1`);
     }
     if (!columns.some((column) => column.name === "verification_status")) {
-      this.db.connection.exec(`ALTER TABLE external_agent_runs ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'not_verified'`);
+      conn.exec(`ALTER TABLE external_agent_runs ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'not_verified'`);
     }
     if (!columns.some((column) => column.name === "recovery_state")) {
-      this.db.connection.exec(`ALTER TABLE external_agent_runs ADD COLUMN recovery_state TEXT NOT NULL DEFAULT 'none'`);
+      conn.exec(`ALTER TABLE external_agent_runs ADD COLUMN recovery_state TEXT NOT NULL DEFAULT 'none'`);
     }
     if (!columns.some((column) => column.name === "recovery_message")) {
-      this.db.connection.exec(`ALTER TABLE external_agent_runs ADD COLUMN recovery_message TEXT`);
+      conn.exec(`ALTER TABLE external_agent_runs ADD COLUMN recovery_message TEXT`);
     }
   }
 
@@ -467,9 +474,19 @@ export class ExternalAgentRuntime {
     const cwd = await this.resolveCwd(request.taskId);
     let continuation: ActiveRun["continuation"];
     if (request.continueFromRunId?.trim()) {
-      const source = this.db.connection.prepare(`
-        SELECT id, task_id, agent_id, cwd, session_id FROM external_agent_runs WHERE id=?
-      `).get(request.continueFromRunId.trim()) as { id: string; task_id: string; agent_id: string; cwd: string; session_id: string | null } | undefined;
+      const continueId = request.continueFromRunId.trim();
+      let source: { id: string; task_id: string; agent_id: string; cwd: string; session_id: string | null } | undefined;
+      if (this.db.fixtureConnection) {
+        source = this.db.fixtureConnection.prepare(`
+          SELECT id, task_id, agent_id, cwd, session_id FROM external_agent_runs WHERE id=?
+        `).get(continueId) as { id: string; task_id: string; agent_id: string; cwd: string; session_id: string | null } | undefined;
+      } else {
+        const history = await this.readHistory(request.taskId);
+        const found = history.runs.find((item) => item.runId === continueId);
+        if (found) {
+          source = { id: found.runId, task_id: found.taskId, agent_id: found.agentId, cwd: found.cwd, session_id: found.sessionId ?? null };
+        }
+      }
       if (!source) throw new Error("找不到要续聊的 ACP Run");
       if (source.task_id !== request.taskId) throw new Error("ACP 续聊不能跨 Task");
       if (source.agent_id !== request.agentId) throw new Error("ACP 续聊必须使用同一个 Agent");
@@ -528,7 +545,7 @@ export class ExternalAgentRuntime {
         continuationMode: continuation ? null : "new",
       });
     } else {
-      this.db.connection.prepare(`
+      this.fixture.prepare(`
         INSERT INTO external_agent_runs (
           id, task_id, agent_id, agent_name, protocol, status, cwd,
           user_message_id, assistant_message_id, prompt, display_text, attachments_json, started_at,
@@ -553,6 +570,7 @@ export class ExternalAgentRuntime {
     }
 
     const active: ActiveRun = { dto, continuation, cancelled: false };
+    this.toolsCache.set(runId, []);
     this.activeRuns.set(runId, active);
     void this.execute(active, manifest, request);
     return { runId, queued: true };
@@ -782,7 +800,7 @@ export class ExternalAgentRuntime {
         evidence,
       });
     } else {
-      this.db.connection.prepare("UPDATE external_agent_runs SET cancellation_evidence=? WHERE id=?").run(evidence, run.dto.runId);
+      this.fixture.prepare("UPDATE external_agent_runs SET cancellation_evidence=? WHERE id=?").run(evidence, run.dto.runId);
     }
     if (evidence !== "requested") this.observeRun(run, { cancellation: evidence });
   }
@@ -841,7 +859,7 @@ export class ExternalAgentRuntime {
       });
       return;
     }
-    this.db.connection.prepare(`UPDATE external_agent_runs SET continuation_mode=? WHERE id=?`).run(mode, run.dto.runId);
+    this.fixture.prepare(`UPDATE external_agent_runs SET continuation_mode=? WHERE id=?`).run(mode, run.dto.runId);
   }
 
   private setCapabilities(run: ActiveRun, resumeSupported: boolean): void {
@@ -856,7 +874,7 @@ export class ExternalAgentRuntime {
       });
       return;
     }
-    this.db.connection.prepare(`UPDATE external_agent_runs SET resume_supported=?, cancel_supported=? WHERE id=?`)
+    this.fixture.prepare(`UPDATE external_agent_runs SET resume_supported=?, cancel_supported=? WHERE id=?`)
       .run(resumeSupported ? 1 : 0, cancelSupported, run.dto.runId);
   }
 
@@ -868,7 +886,7 @@ export class ExternalAgentRuntime {
       });
       return;
     }
-    this.db.connection.prepare(`UPDATE external_agent_runs SET recovery_state=?, recovery_message=? WHERE id=?`)
+    this.fixture.prepare(`UPDATE external_agent_runs SET recovery_state=?, recovery_message=? WHERE id=?`)
       .run(state, message ?? null, run.dto.runId);
   }
 
@@ -886,7 +904,7 @@ export class ExternalAgentRuntime {
       });
       return;
     }
-    this.db.connection.prepare(`UPDATE external_agent_runs SET artifact_refs_json=?, verification_status='workspace_observed' WHERE id=?`)
+    this.fixture.prepare(`UPDATE external_agent_runs SET artifact_refs_json=?, verification_status='workspace_observed' WHERE id=?`)
       .run(artifactRefsJson, run.dto.runId);
   }
 
@@ -914,7 +932,7 @@ export class ExternalAgentRuntime {
       });
       return;
     }
-    this.db.connection.prepare(`
+    this.fixture.prepare(`
       UPDATE external_agent_runs SET status=?, session_id=COALESCE(?, session_id),
         completed_at=COALESCE(?, completed_at), error=?, cancel_supported=? WHERE id=?
     `).run(status, extra?.sessionId ?? null, extra?.completedAt ?? null, extra?.error ?? null, cancelSupported, run.dto.runId);
@@ -933,14 +951,19 @@ export class ExternalAgentRuntime {
       });
       return;
     }
-    this.db.connection.prepare(`UPDATE external_agent_runs SET ${column} = ${column} || ?, output_cursor=? WHERE id = ?`)
+    this.fixture.prepare(`UPDATE external_agent_runs SET ${column} = ${column} || ?, output_cursor=? WHERE id = ?`)
       .run(delta, run.dto.outputCursor, run.dto.runId);
   }
 
   private readTools(runId: string): StoredTool[] {
     const cached = this.toolsCache.get(runId);
     if (cached) return cached;
-    const row = this.db.connection.prepare(`SELECT tools_json FROM external_agent_runs WHERE id=?`).get(runId) as { tools_json: string } | undefined;
+    if (!this.db.fixtureConnection) {
+      const empty: StoredTool[] = [];
+      this.toolsCache.set(runId, empty);
+      return empty;
+    }
+    const row = this.db.fixtureConnection.prepare(`SELECT tools_json FROM external_agent_runs WHERE id=?`).get(runId) as { tools_json: string } | undefined;
     if (!row) return [];
     try {
       const parsed = JSON.parse(row.tools_json) as StoredTool[];
@@ -962,7 +985,7 @@ export class ExternalAgentRuntime {
       });
       return;
     }
-    this.db.connection.prepare(`UPDATE external_agent_runs SET tools_json=?, output_cursor=? WHERE id=?`)
+    this.fixture.prepare(`UPDATE external_agent_runs SET tools_json=?, output_cursor=? WHERE id=?`)
       .run(toolsJson, run.dto.outputCursor, run.dto.runId);
   }
 
