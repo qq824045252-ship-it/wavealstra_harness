@@ -409,6 +409,12 @@ export class AppDatabase {
       setDefaultPiStorageClient(core.reader);
       return;
     }
+    if (options.runtimeAuditExecutable && !options.runtimeAuditSupervised && dbPath !== ":memory:") {
+      // A local better-sqlite3 connection and a Core worker cannot own the same file: the
+      // worker classifies a host-created schema as uninitialized and may reset it while this
+      // process still holds the file open. Core-backed databases must go through open().
+      throw new Error("使用 Rust Core 时必须通过 AppDatabase.open(..., { runtimeAuditSupervised: true }) 打开数据库；不支持本地 SQLite 与 Core worker 双持有");
+    }
     if (options.runtimeAuditSupervised && dbPath !== ":memory:") {
       throw new Error("受监督的数据库必须通过 AppDatabase.open 连接 Rust Core");
     }
