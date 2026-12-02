@@ -816,10 +816,11 @@ export class TaskExecutionWorkspaceLifecycle {
 
     // A torn 渠道restore may have moved bytes already. Never delete the task row over that copy.
     const activeDir = await this.activeWorkspaceDirAsync(taskId);
-    const gatewayDir = this.db.coreIdentity && isGatewayConversation(taskId)
-      ? (await coreGatewayLifecyclePaths(this.db, this.workspace, taskId)).legacy
-      : gatewayTaskWorkspace(this.db, taskId).resolveTaskExecutionWorkspaceDir(taskId);
-    if (isGatewayConversation(taskId) && (isPlainDirectory(activeDir) || isPlainDirectory(gatewayDir))) {
+    const gatewayDir = !isGatewayConversation(taskId) ? undefined
+      : this.db.coreIdentity
+        ? (await coreGatewayLifecyclePaths(this.db, this.workspace, taskId)).legacy
+        : gatewayTaskWorkspace(this.db, taskId).resolveTaskExecutionWorkspaceDir(taskId);
+    if (isGatewayConversation(taskId) && (isPlainDirectory(activeDir) || (gatewayDir !== undefined && isPlainDirectory(gatewayDir)))) {
       throw new TaskLifecycleConflictError("渠道任务仍有原位数据，拒绝永久清理");
     }
     let removedTrashDir = false;
