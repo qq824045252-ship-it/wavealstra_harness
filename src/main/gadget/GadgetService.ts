@@ -36,13 +36,13 @@ export interface GadgetServiceDependencies {
   storage: GadgetStorage;
   registry: GadgetRegistry;
   runtime: GadgetRuntime;
-  workspaceExists(id: string): boolean;
-  workspaceEffectiveArchived(id: string): boolean;
-  taskExists(id: string): boolean;
-  taskWorkspaceId(id: string): string | null;
+  workspaceExists(id: string): boolean | Promise<boolean>;
+  workspaceEffectiveArchived(id: string): boolean | Promise<boolean>;
+  taskExists(id: string): boolean | Promise<boolean>;
+  taskWorkspaceId(id: string): string | null | Promise<string | null>;
   resolveTaskDirectory?(id: string): string;
   resolveTaskDirectoryAsync?(id: string): Promise<string>;
-  workspaceAncestors(id: string): string[];
+  workspaceAncestors(id: string): string[] | Promise<string[]>;
   artifacts?: GadgetArtifactReader;
   onChanged?(event: GadgetChangedEvent): void;
 }
@@ -80,18 +80,8 @@ export class GadgetService {
     return this.deps.storage.recover(() => this.deps.repository.storageIds());
   }
 
-  create(request: GadgetCreateRequest): GadgetDescriptor {
-    const { descriptor, manifest } = this.planCreate(request);
-    this.deps.storage.create(descriptor.id, manifest, request.files);
-    try {
-      return this.created(this.deps.repository.create(descriptor));
-    } catch (error) {
-      return this.rollbackNewGadget(descriptor.id, error);
-    }
-  }
-
   async createAsync(request: GadgetCreateRequest): Promise<GadgetDescriptor> {
-    const { descriptor, manifest } = this.planCreate(request, this.deps.repository.usesCore);
+    const { descriptor, manifest } = await this.planCreate(request, this.deps.repository.usesCore);
     return this.mutate(descriptor.id, async () => {
       if (await this.deps.storage.createNative(descriptor, manifest, { files: request.files })) {
         return this.created(descriptor);
@@ -106,19 +96,19 @@ export class GadgetService {
     });
   }
 
-  private planCreate(request: GadgetCreateRequest, scopeIsStaged = false): { descriptor: GadgetDescriptor; manifest: GadgetManifest } {
+  private async planCreate(request: GadgetCreateRequest, scopeIsStaged = false): Promise<{ descriptor: GadgetDescriptor; manifest: GadgetManifest }> {
     const name = request.name.trim();
     if (!name) throw new Error("Gadget 名称不能为空");
     if (name.length > 120) throw new Error("Gadget 名称不能超过 120 字符");
     if ((request.description?.length ?? 0) > 2_000) throw new Error("Gadget 描述不能超过 2000 字符");
     assertGadgetScope(request.scope);
-    if (!scopeIsStaged) this.assertScopeTarget(request.scope);
+    if (!scopeIsStaged) await this.assertScopeTarget(request.scope);
     const createdByTaskId = request.createdByTaskId?.trim() || (request.scope.type === "task" ? request.scope.taskId : undefined);
-    if (createdByTaskId && !scopeIsStaged && !this.deps.taskExists(createdByTaskId)) throw new Error(`创建来源任务不存在：${createdByTaskId}`);
+    if (createdByTaskId && !scopeIsStaged && !await this.deps.taskExists(createdByTaskId)) throw new Error(`创建来源任务不存在：${createdByTaskId}`);
     if (request.scope.type === "task" && createdByTaskId !== request.scope.taskId) {
       throw new Error("Task Gadget 的创建来源必须是同一任务");
     }
-    if (!scopeIsStaged && request.scope.type === "workspace" && createdByTaskId && this.deps.taskWorkspaceId(createdByTaskId) !== request.scope.workspaceId) {
+    if (!scopeIsStaged && request.scope.type === "workspace" && createdByTaskId && await this.deps.taskWorkspaceId(createdByTaskId) !== request.scope.workspaceId) {
       throw new Error("Workspace Gadget 的创建来源任务不属于目标工作空间");
     }
     const metadata = request.metadata === undefined ? {} : normalizeJsonRecord(request.metadata, "Gadget metadata");
@@ -170,24 +160,9 @@ export class GadgetService {
     return pending;
   }
 
-  get(id: string): GadgetListItem | null {
-    const descriptor = this.deps.repository.get(id);
-    return descriptor ? { ...descriptor, runtime: this.deps.registry.runtime(id) } : null;
-  }
-
   async read(id: string): Promise<GadgetListItem | null> {
     const descriptor = await this.deps.repository.read(id);
     return descriptor ? { ...descriptor, runtime: this.deps.registry.runtime(id) } : null;
-  }
-
-  update(request: GadgetUpdateRequest): GadgetDescriptor {
-    const edit = this.prepareUpdate(request, this.require(request.gadgetId));
-    try {
-      if (edit.manifestChanged) this.deps.storage.writeManifest(edit.updated.id, edit.nextManifest);
-      return this.updated(this.deps.repository.update(edit.updated), request.defaultConfig !== undefined);
-    } catch (error) {
-      return this.rollbackManifest(edit, error);
-    }
   }
 
   async updateAsync(request: GadgetUpdateRequest): Promise<GadgetDescriptor> {
@@ -254,32 +229,28 @@ export class GadgetService {
     return saved;
   }
 
-  list(request: GadgetListRequest = {}): GadgetListItem[] {
-    const scopes = this.listScopes(request);
-    return this.projectList(this.deps.repository.listScoped(scopes), scopes);
-  }
-
   async readList(request: GadgetListRequest = {}): Promise<GadgetListItem[]> {
     if (this.deps.repository.usesCore && request.includeInherited && request.scope && request.scope.type !== "global") {
       return this.projectList(await this.deps.repository.readInherited(request.scope));
     }
-    const scopes = this.listScopes(request);
+    const scopes = await this.listScopes(request);
     const rows = await this.deps.repository.readScoped(scopes);
-    if (request.includeInherited && request.scope && request.scope.type !== "global" &&
-        JSON.stringify(scopes?.slice(1)) !== JSON.stringify(this.listScopes(request)?.slice(1))) {
-      const current = this.listScopes(request);
-      return this.projectList(await this.deps.repository.readScoped(current), current);
+    if (request.includeInherited && request.scope && request.scope.type !== "global") {
+      const current = await this.listScopes(request);
+      if (JSON.stringify(scopes?.slice(1)) !== JSON.stringify(current?.slice(1))) {
+        return this.projectList(await this.deps.repository.readScoped(current), current);
+      }
     }
     return this.projectList(rows, scopes);
   }
 
-  private listScopes({ scope, includeInherited }: GadgetListRequest): GadgetScope[] | undefined {
+  private async listScopes({ scope, includeInherited }: GadgetListRequest): Promise<GadgetScope[] | undefined> {
     if (!scope) return undefined;
     assertGadgetScope(scope);
     if (!includeInherited || scope.type === "global") return [scope];
     const workspaceIds = scope.type === "workspace"
-      ? this.deps.workspaceAncestors(scope.workspaceId)
-      : this.visibleWorkspaceIds(scope.taskId);
+      ? await this.deps.workspaceAncestors(scope.workspaceId)
+      : await this.visibleWorkspaceIds(scope.taskId);
     const scopes: GadgetScope[] = [scope, ...workspaceIds.map(workspaceId => ({ type: "workspace" as const, workspaceId }))];
     if (scope.type === "task") scopes.push({ type: "global" });
     return scopes;
@@ -299,24 +270,18 @@ export class GadgetService {
     });
   }
 
-  getForTask(id: string, taskId: string): GadgetListItem {
-    if (this.deleting.has(id)) throw new Error("Gadget 正在删除：" + id);
-    const gadget = this.get(id);
-    if (!gadget) throw new Error(`Gadget 不存在：${id}`);
-    this.assertVisibleToTask(gadget, taskId);
-    return gadget;
-  }
-
   async readForTask(id: string, taskId: string): Promise<GadgetListItem> {
-    if (!this.deps.repository.usesCore) return this.getForTask(id, taskId);
-    const descriptor = await this.deps.repository.readForTask(id, taskId);
-    if (!descriptor || this.deleting.has(id)) throw new Error("当前任务不可访问该 Gadget，作用域可能已变化");
+    if (this.deleting.has(id)) throw new Error("Gadget 正在删除：" + id);
+    const core = this.deps.repository.usesCore;
+    const descriptor = core
+      ? await this.deps.repository.readForTask(id, taskId)
+      : await this.deps.repository.read(id);
+    if (!descriptor) {
+      if (core) throw new Error("当前任务不可访问该 Gadget，作用域可能已变化");
+      throw new Error(`Gadget 不存在：${id}`);
+    }
+    if (!core) await this.assertVisibleToTask(descriptor, taskId);
     return { ...descriptor, runtime: this.deps.registry.runtime(id) };
-  }
-
-  readSource(id: string): GadgetSourceSnapshot {
-    this.require(id);
-    return this.deps.storage.readSource(id);
   }
 
   async readSourceAsync(id: string): Promise<GadgetSourceSnapshot> {
@@ -324,14 +289,6 @@ export class GadgetService {
       await this.readRequired(id);
       return this.deps.storage.readSourceAsync(id);
     });
-  }
-
-  updateSource(request: GadgetSourceUpdateRequest): GadgetSourceSnapshot {
-    const current = this.require(request.gadgetId);
-    const updated = { ...current, updatedAt: Date.now() };
-    const snapshot = this.deps.storage.updateSource(request, () => { this.deps.repository.update(updated); });
-    this.sourceUpdated(updated, snapshot);
-    return snapshot;
   }
 
   async updateSourceAsync(request: GadgetSourceUpdateRequest, taskId?: string): Promise<GadgetSourceSnapshot> {
@@ -394,23 +351,13 @@ export class GadgetService {
     return result;
   }
 
-  /** Independent source/configuration snapshot. Runtime data and browser sessions are not shared. */
-  copyScope(id: string, scope: GadgetScope): GadgetDescriptor {
-    assertGadgetScope(scope);
-    this.assertScopeTarget(scope);
-    const descriptor = this.planCopy(this.require(id), scope);
-    this.materializeCopy(id, descriptor);
-    try { return this.created(this.deps.repository.create(descriptor)); }
-    catch (error) { return this.rollbackNewGadget(descriptor.id, error); }
-  }
-
   async copyScopeAsync(id: string, scope: GadgetScope): Promise<GadgetDescriptor> {
     return this.mutate(id, async () => {
       assertGadgetScope(scope);
       const core = this.deps.repository.usesCore;
-      if (!core) this.assertScopeTarget(scope);
+      if (!core) await this.assertScopeTarget(scope);
       const original = core && scope.type === "task" ? await this.readForTask(id, scope.taskId) : await this.readRequired(id);
-      const descriptor = this.planCopy(original, scope, !core);
+      const descriptor = await this.planCopy(original, scope, !core);
       const source = await this.deps.storage.inspectNative(id);
       if (source) {
         if (!source.paths.length) throw new Error("Gadget 入口文件不存在，不能保存空源码副本");
@@ -431,9 +378,9 @@ export class GadgetService {
     this.deps.storage.create(descriptor.id, snapshot.manifest, snapshot.files);
   }
 
-  private planCopy(original: GadgetDescriptor, scope: GadgetScope, checkHostScope = true): GadgetDescriptor {
+  private async planCopy(original: GadgetDescriptor, scope: GadgetScope, checkHostScope = true): Promise<GadgetDescriptor> {
     // A task destination must already be able to see the source; never copy another task's private tool.
-    if (checkHostScope && scope.type === "task") this.assertVisibleToTask(original, scope.taskId);
+    if (checkHostScope && scope.type === "task") await this.assertVisibleToTask(original, scope.taskId);
     const metadata = normalizeJsonRecord(original.metadata, "Gadget metadata");
     const copyId = `gdt-${randomUUID()}`;
     const paths = this.deps.storage.paths(copyId);
@@ -451,17 +398,10 @@ export class GadgetService {
     };
   }
 
-  moveScope(id: string, scope: GadgetScope): GadgetDescriptor {
-    assertGadgetScope(scope);
-    this.assertScopeTarget(scope);
-    if (!this.deps.repository.get(id)) throw new Error(`Gadget 不存在：${id}`);
-    return this.updated(this.deps.repository.moveScope(id, scope));
-  }
-
   async moveScopeAsync(id: string, scope: GadgetScope): Promise<GadgetDescriptor> {
     return this.mutate(id, async () => {
       assertGadgetScope(scope);
-      if (!this.deps.repository.usesCore) this.assertScopeTarget(scope);
+      if (!this.deps.repository.usesCore) await this.assertScopeTarget(scope);
       await this.readRequired(id);
       return this.updated(await this.deps.repository.moveScopeAsync(id, scope));
     });
@@ -577,13 +517,13 @@ export class GadgetService {
     for (const { descriptor } of gadgets) await this.delete(descriptor.id);
   }
 
-  planBlueprintGadget(input: Omit<GadgetCreateRequest, "createdByTaskId">, planned: {
+  async planBlueprintGadget(input: Omit<GadgetCreateRequest, "createdByTaskId">, planned: {
     workspaces: ReadonlySet<string>; tasks: ReadonlySet<string>;
-  }): BlueprintGadgetPlan {
+  }): Promise<BlueprintGadgetPlan> {
     const scope = input.scope;
     const scopeIsStaged = scope.type === "workspace" ? planned.workspaces.has(scope.workspaceId)
       : scope.type === "task" && planned.tasks.has(scope.taskId);
-    return { ...this.planCreate(input, scopeIsStaged), files: input.files };
+    return { ...await this.planCreate(input, scopeIsStaged), files: input.files };
   }
 
   blueprintGadgetFiles(plan: BlueprintGadgetPlan) {
@@ -594,9 +534,9 @@ export class GadgetService {
     this.deps.storage.create(plan.descriptor.id, plan.manifest, plan.files);
   }
 
-  insertBlueprintGadget(descriptor: GadgetDescriptor): void {
-    this.assertScopeTarget(descriptor.scope);
-    this.deps.repository.create(descriptor);
+  async insertBlueprintGadget(descriptor: GadgetDescriptor): Promise<void> {
+    await this.assertScopeTarget(descriptor.scope);
+    await this.deps.repository.createAsync(descriptor, { kind: "generated" });
   }
 
   publishBlueprintGadget(descriptor: GadgetDescriptor): void { this.created(descriptor); }
@@ -629,7 +569,7 @@ export class GadgetService {
       const gadget = await this.readForTask(input.gadgetId, input.taskId);
       const title = input.title?.trim() || gadget.name;
       const readOnHost = () => {
-        this.getForTask(gadget.id, input.taskId);
+        if (this.deleting.has(gadget.id)) throw new Error("Gadget 正在删除：" + gadget.id);
         const entry = this.deps.storage.readEntry(gadget.id);
         this.assertStandaloneHtml(entry.manifest);
         return entry.content;
@@ -646,6 +586,11 @@ export class GadgetService {
           }, readOnHost);
         }
       }
+      if (this.deps.repository.usesCore) {
+        // Core could not hand over the native manifest; still reject backend gadgets with the
+        // product error instead of the generic "not confirmed" message.
+        this.assertStandaloneHtml((await this.deps.storage.readSourceAsync(gadget.id)).manifest);
+      }
       if (this.deps.repository.usesCore) throw new Error("Gadget 成果导出未获 Rust Core 确认");
       return artifacts.write({ taskId: input.taskId, title, content: readOnHost() });
     });
@@ -655,21 +600,16 @@ export class GadgetService {
     if (manifest.backend) throw new Error("这个 Gadget 包含后台，独立 HTML Artifact 无法运行它。请保存到任务目录或另存为 Blueprint；导出报告时请生成不依赖后台的 HTML。");
   }
 
-  /** Only Main resolves the destination; renderer paths and active-task state are not trusted. */
-  saveToTaskDirectory(input: GadgetSaveToTaskDirectoryRequest): GadgetSaveToTaskDirectoryResult {
-    const gadget = this.getForTask(input.gadgetId, input.taskId);
-    if (!this.deps.resolveTaskDirectory) throw new Error("任务工作目录尚未连接");
-    const directory = this.deps.resolveTaskDirectory(input.taskId);
-    return saveGadgetToTaskDirectory(directory, gadget, this.deps.storage.readSource(gadget.id));
-  }
-
   async saveToTaskDirectoryAsync(input: GadgetSaveToTaskDirectoryRequest): Promise<GadgetSaveToTaskDirectoryResult> {
     return this.mutate(input.gadgetId, async () => {
       await this.readForTask(input.gadgetId, input.taskId);
       const source = await this.deps.storage.inspectNative(input.gadgetId);
       if (!source) {
         if (this.deps.repository.usesCore) throw new Error("Gadget 源码导出未获 Rust Core 确认");
-        return this.saveToTaskDirectory(input);
+        const gadget = await this.readForTask(input.gadgetId, input.taskId);
+        if (!this.deps.resolveTaskDirectory) throw new Error("任务工作目录尚未连接");
+        const directory = this.deps.resolveTaskDirectory(input.taskId);
+        return saveGadgetToTaskDirectory(directory, gadget, this.deps.storage.readSource(input.gadgetId));
       }
       const gadget = await this.readForTask(input.gadgetId, input.taskId);
       if (!this.deps.resolveTaskDirectoryAsync && !this.deps.resolveTaskDirectory) throw new Error("任务工作目录尚未连接");
@@ -697,13 +637,6 @@ export class GadgetService {
     await this.deps.runtime.dispose(id);
   }
 
-  private require(id: string): GadgetDescriptor {
-    if (this.deleting.has(id)) throw new Error(`Gadget 正在删除：${id}`);
-    const descriptor = this.deps.repository.get(id);
-    if (!descriptor) throw new Error(`Gadget 不存在：${id}`);
-    return descriptor;
-  }
-
   private async readRequired(id: string): Promise<GadgetDescriptor> {
     const descriptor = await this.deps.repository.read(id);
     if (this.deleting.has(id)) throw new Error(`Gadget 正在删除：${id}`);
@@ -711,30 +644,30 @@ export class GadgetService {
     return descriptor;
   }
 
-  private assertScopeTarget(scope: GadgetScope): void {
+  private async assertScopeTarget(scope: GadgetScope): Promise<void> {
     if (scope.type === "workspace") {
-      if (!this.deps.workspaceExists(scope.workspaceId)) throw new Error(`工作空间不存在：${scope.workspaceId}`);
-      if (this.deps.workspaceEffectiveArchived(scope.workspaceId)) throw new Error(`工作空间已归档，不能作为 Gadget 目标：${scope.workspaceId}`);
+      if (!await this.deps.workspaceExists(scope.workspaceId)) throw new Error(`工作空间不存在：${scope.workspaceId}`);
+      if (await this.deps.workspaceEffectiveArchived(scope.workspaceId)) throw new Error(`工作空间已归档，不能作为 Gadget 目标：${scope.workspaceId}`);
     }
-    if (scope.type === "task" && !this.deps.taskExists(scope.taskId)) throw new Error(`任务不存在：${scope.taskId}`);
+    if (scope.type === "task" && !await this.deps.taskExists(scope.taskId)) throw new Error(`任务不存在：${scope.taskId}`);
   }
 
-  private assertVisibleToTask(gadget: GadgetDescriptor, taskId: string): void {
-    if (!this.deps.taskExists(taskId)) throw new Error(`任务不存在：${taskId}`);
+  private async assertVisibleToTask(gadget: GadgetDescriptor, taskId: string): Promise<void> {
+    if (!await this.deps.taskExists(taskId)) throw new Error(`任务不存在：${taskId}`);
     if (gadget.scope.type === "global") return;
     if (gadget.scope.type === "task") {
       if (gadget.scope.taskId !== taskId) throw new Error("当前任务不可访问其它任务的私有 Gadget");
       return;
     }
-    if (!this.visibleWorkspaceIds(taskId).includes(gadget.scope.workspaceId)) {
+    if (!(await this.visibleWorkspaceIds(taskId)).includes(gadget.scope.workspaceId)) {
       throw new Error("目标任务不在该 Workspace Gadget 的可见作用域内");
     }
   }
 
-  private visibleWorkspaceIds(taskId: string): string[] {
-    if (!this.deps.taskExists(taskId)) throw new Error(`任务不存在：${taskId}`);
-    const id = this.deps.taskWorkspaceId(taskId);
-    return id ? [id, ...this.deps.workspaceAncestors(id)] : [];
+  private async visibleWorkspaceIds(taskId: string): Promise<string[]> {
+    if (!await this.deps.taskExists(taskId)) throw new Error(`任务不存在：${taskId}`);
+    const id = await this.deps.taskWorkspaceId(taskId);
+    return id ? [id, ...await this.deps.workspaceAncestors(id)] : [];
   }
 
   private emitChanged(event: GadgetChangedEvent): void {

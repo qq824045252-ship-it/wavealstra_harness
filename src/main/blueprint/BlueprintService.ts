@@ -163,7 +163,7 @@ export class BlueprintService {
       const planned = { workspaces: new Set(Object.values(workspaceIdsByKey)), tasks: new Set(Object.values(taskIdsByKey)) };
       for (const gadget of plan.gadgets) {
         const scope = this.resolveGadgetScope(gadget, request.gadgetScope, workspaceIdsByKey, taskIdsByKey);
-        const plannedGadget = this.deps.gadgetService.planBlueprintGadget({
+        const plannedGadget = await this.deps.gadgetService.planBlueprintGadget({
           name: gadget.name, description: gadget.description, scope, entry: gadget.manifest.entry,
           files: gadget.sourceFiles, defaultConfig: gadget.manifest.defaultConfig, backend: gadget.manifest.backend,
           metadata: gadget.metadata, blueprintId: blueprint.id,
@@ -200,7 +200,8 @@ export class BlueprintService {
       let skippedLibraries: string[];
       if (!status) {
         if (nativeFiles) materializeOnHost();
-        skippedLibraries = this.insertOnHost(instance, contexts, gadgets.map(gadget => gadget.descriptor));
+        skippedLibraries = this.insertOnHost(instance, contexts);
+        for (const gadget of gadgets) await this.deps.gadgetService.insertBlueprintGadget(gadget.descriptor);
       } else {
         switch (status.kind) {
           case "committed": skippedLibraries = status.skippedLibraries; break;
@@ -231,7 +232,7 @@ export class BlueprintService {
     return { blueprintId: blueprint.id, workspaceIdsByKey, taskIdsByKey, gadgetIdsByKey, warnings, missing: plan.missing };
   }
 
-  private insertOnHost(instance: RuntimeBlueprintInstance, contexts: MemoryRecordDto[], gadgets: GadgetDescriptor[]): string[] {
+  private insertOnHost(instance: RuntimeBlueprintInstance, contexts: MemoryRecordDto[]): string[] {
     return this.deps.db.transaction(() => {
       if (!this.deps.repository.get(instance.blueprintId)) throw new Error(`Blueprint 不存在：${instance.blueprintId}`);
       for (const workspace of instance.workspaces) this.deps.db.createSpace(workspace);
@@ -249,7 +250,6 @@ export class BlueprintService {
         this.deps.libraryBindings.bind(binding.workspaceId, binding.librarySpaceId);
       }
       for (const context of contexts) this.memory.insertBlueprintContext(context);
-      for (const gadget of gadgets) this.deps.gadgetService.insertBlueprintGadget(gadget);
       return skipped;
     });
   }
