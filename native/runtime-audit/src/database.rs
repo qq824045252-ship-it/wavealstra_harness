@@ -734,7 +734,12 @@ fn probe_existing_meta(db_path: &Path) -> Result<Option<(String, u64, String)>, 
         |r| r.get(0),
     )?;
     if has_meta == 0 {
-        return Ok(None);
+        // A readable SQLite file without `database_meta` was not created by this engine
+        // (host-created fixture, interrupted migration, or an older TS writer). Report it
+        // as a mismatching version so the reset policy decides; the foreign-engine reset
+        // must never delete it. Zero-byte stubs and confirmed DuckDB files are handled
+        // before this point.
+        return Ok(Some((APP_FORMAT_VERSION.to_owned(), 0, String::new())));
     }
     let row = conn.query_row(
         "SELECT format, schema_version, database_generation, initialized FROM database_meta WHERE id = 1",
@@ -1218,6 +1223,37 @@ mod tests {
         drop(r);
 
         drop(engine);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn uninitialized_sqlite_without_meta_is_rejected_instead_of_deleted() {
+        let dir = temp_dir("no-meta-preserved");
+        let db_path = dir.join("app.db");
+        {
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE host_fixture (id INTEGER PRIMARY KEY, note TEXT);
+                 INSERT INTO host_fixture(note) VALUES ('keep-me');",
+            )
+            .unwrap();
+        }
+        let result = SqliteEngine::open_or_initialize(
+            &db_path,
+            SqlitePoolConfig { allow_reset_on_foreign_format: true, ..Default::default() },
+        );
+        let error = result.err().expect("a host-created SQLite file must not be adopted silently");
+        assert!(
+            matches!(error, DbError::SchemaMismatch { found_version: Some(0), .. }),
+            "expected schema mismatch, got {error:?}"
+        );
+        assert!(db_path.exists(), "a valid SQLite file without database_meta must never be deleted");
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        let note: String = conn
+            .query_row("SELECT note FROM host_fixture", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(note, "keep-me");
+        drop(conn);
         let _ = fs::remove_dir_all(&dir);
     }
 }
