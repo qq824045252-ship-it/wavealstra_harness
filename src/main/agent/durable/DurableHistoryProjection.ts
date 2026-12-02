@@ -157,7 +157,8 @@ export class DurableHistoryProjection {
       const proactive = readDotsProactive(entry);
       if (proactive) {
         this.rows.set(id, { id, role: "assistant", entryId: String(entry.id), projectionVersion: 1,
-          text: proactive.text, createdAt: proactive.deliveredAt, dotsProactive: true });
+          text: proactive.text, createdAt: proactive.deliveredAt, dotsProactive: true,
+          ...(proactive.todo ? { dotsTodo: proactive.todo } : {}) });
         this.observedAt = latestActivityTime(this.observedAt, proactive.deliveredAt);
         this.dirty = true;
         continue;

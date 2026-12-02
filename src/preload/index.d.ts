@@ -428,6 +428,24 @@ export interface PreloadApi {
     dismissAll: () => Promise<void>;
     onChanged: (callback: (event: NotificationChangedEvent) => void) => () => void;
   };
+  /** Dots 待办（收件箱）。捕获在 Core 的通知事务内完成，这里只读与动作。 */
+  dotsTodo: {
+    list: (request?: import("../shared/todo-domain").DotsTodoListRequest) =>
+      Promise<import("../shared/todo-domain").DotsTodoDto[]>;
+    count: () => Promise<import("../shared/todo-domain").DotsTodoCounts>;
+    create: (input: { title: string; body?: string; dueAt?: number }) =>
+      Promise<import("../shared/todo-domain").DotsTodoDto>;
+    update: (input: { id: string; title?: string; body?: string; dueAt?: number; priority?: "high"; expectedUpdatedAt?: number }) =>
+      Promise<"saved" | "stale" | "missing">;
+    setStatus: (id: string, status: import("../shared/todo-domain").DotsTodoStatus, expectedUpdatedAt?: number) =>
+      Promise<"saved" | "stale" | "missing" | "unchanged">;
+    markRead: (id: string) => Promise<"saved" | "missing">;
+    snooze: (id: string, until: number) => Promise<"saved" | "missing">;
+    readSettings: () => Promise<import("../shared/todo-domain").DotsTodoSettings>;
+    writeSettings: (next: Partial<import("../shared/todo-domain").DotsTodoSettings>) =>
+      Promise<import("../shared/todo-domain").DotsTodoSettings>;
+    onChanged: (callback: () => void) => () => void;
+  };
   /** 对话分支（Branch in new task）：窄 API，不暴露 SessionManager/路径（§6.1） */
   conversationBranch: {
     preview: (request: CreateConversationBranchRequest) => Promise<ConversationBranchPreviewDto>;

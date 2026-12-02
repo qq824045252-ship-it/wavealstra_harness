@@ -583,6 +583,20 @@ export const DbIpc = {
   getSemanticModelStatus: "db:getSemanticModelStatus",
 } as const;
 
+/** Dots 待办（收件箱）IPC 通道。 */
+export const DotsTodoIpc = {
+  list: "dotsTodo:list",
+  count: "dotsTodo:count",
+  create: "dotsTodo:create",
+  update: "dotsTodo:update",
+  setStatus: "dotsTodo:setStatus",
+  markRead: "dotsTodo:markRead",
+  snooze: "dotsTodo:snooze",
+  readSettings: "dotsTodo:readSettings",
+  writeSettings: "dotsTodo:writeSettings",
+  changed: "dotsTodo:changed",
+} as const;
+
 export const WorkspaceIpc = {
   getView: "workspace:getSharedContextView",
   promote: "workspace:promoteSharedContextItem",
@@ -1555,6 +1569,8 @@ export interface AppSettingsDto {
   dotsPromptSections?: DotsPromptSections;
   /** Dots 会话的追加提示词：只在 Dots 会话生效，空字符串 = 不追加。 */
   dotsPromptAppend?: string;
+  /** Dots 待办（收件箱）：总开关与跟催节奏。 */
+  dotsTodoSettings?: import("./todo-domain").DotsTodoSettings;
   /** Read-only runtime support, independent of saved settings on disk. */
   dotsSettingsRuntime?: true;
   dotsDefaultWorkspaceRoot?: string;
@@ -2144,6 +2160,8 @@ export interface ChatMessageDto {
   finalAssistantReply?: boolean;
   dotsDelivery?: import("./dots").DotsAssistantReply;
   dotsProactive?: true;
+  /** 跟催消息携带的待办引用（发送时快照）；普通提醒没有。 */
+  dotsTodo?: import("./todo-domain").DotsTodoRef;
   /** Stable request identity for reconciling a locally submitted bubble with durable history. */
   inputRequestId?: string;
   /** Host-authored foreground input identity; never inferred from displayed text. */

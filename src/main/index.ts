@@ -107,6 +107,8 @@ import type {
   WebSearchConfigDto,
 } from "../shared/agent-ipc";
 import { ARTIFACT_SNAPSHOT_BATCH_SIZE, ArtifactDomainIpc } from "../shared/artifact-ipc";
+import { DotsTodoIpc } from "../shared/agent-ipc";
+import type { DotsTodoListRequest, DotsTodoSettings, DotsTodoStatus } from "../shared/todo-domain";
 import { ConversationRuntimeIpc } from "../shared/conversation-runtime";
 import type { ConversationInteractionRespondRequest } from "../shared/conversation-interaction";
 import type { ConversationGoalCreateRequest, ConversationGoalUpdateRequest, ConversationGoalVersionWitness } from "../shared/conversation-goal";
@@ -315,6 +317,7 @@ import { shouldQuitOnAllWindowsClosed, windowOpenProperties } from "./platform/l
 import { configureCrashReporting, createProcessGoneReporter, installFaultHandlers } from "./crash-reporting";
 import { getRuntimeLogger } from "./runtime-logging";
 import { NotificationService } from "./notification/NotificationService";
+import { TodoInboxService, type CreateTodoInput, type UpdateTodoInput } from "./todo/TodoInboxService";
 import { NotificationIpc, type NotificationListRequest } from "../shared/notification";
 import {
   RemoteAccessIpc,
@@ -411,6 +414,7 @@ let externalCliMemoryBridge: ExternalCliMemoryBridge | null = null;
 let remoteAccessController: RemoteAccessController | null = null;
 let trayService: TrayService;
 let notificationService: NotificationService;
+let todoInboxService: TodoInboxService;
 let notificationActivation: WindowsNotificationActivation | undefined;
 const earlyNotificationArguments: string[] = [];
 const pendingNotificationActivations: string[] = [];
@@ -990,6 +994,37 @@ function registerIpc(memoryKernel: MemoryService): void {
   ipcMain.handle(NotificationIpc.markAllRead, () => notificationService.writeMarkAllRead());
   ipcMain.handle(NotificationIpc.dismiss, (_event, id: string) => notificationService.writeDismiss(id));
   ipcMain.handle(NotificationIpc.dismissAll, () => notificationService.writeDismissAll());
+
+  const notifyTodosChanged = (): void => broadcastToWindows(DotsTodoIpc.changed, { at: Date.now() });
+  ipcMain.handle(DotsTodoIpc.list, (_event, request?: DotsTodoListRequest) => todoInboxService.listAsync(request ?? {}));
+  ipcMain.handle(DotsTodoIpc.count, () => todoInboxService.countAsync());
+  ipcMain.handle(DotsTodoIpc.create, async (_event, input: CreateTodoInput) => {
+    const todo = await todoInboxService.createAsync(input);
+    notifyTodosChanged();
+    return todo;
+  });
+  ipcMain.handle(DotsTodoIpc.update, async (_event, input: UpdateTodoInput) => {
+    const status = await todoInboxService.updateAsync(input);
+    if (status === "saved") notifyTodosChanged();
+    return status;
+  });
+  ipcMain.handle(DotsTodoIpc.setStatus, async (_event, id: string, status: DotsTodoStatus, expectedUpdatedAt?: number) => {
+    const result = await todoInboxService.setStatusAsync(id, status, expectedUpdatedAt);
+    if (result === "saved") notifyTodosChanged();
+    return result;
+  });
+  ipcMain.handle(DotsTodoIpc.markRead, async (_event, id: string) => {
+    const result = await todoInboxService.markReadAsync(id);
+    if (result === "saved") notifyTodosChanged();
+    return result;
+  });
+  ipcMain.handle(DotsTodoIpc.snooze, async (_event, id: string, until: number) => {
+    const result = await todoInboxService.snoozeAsync(id, until);
+    if (result === "saved") notifyTodosChanged();
+    return result;
+  });
+  ipcMain.handle(DotsTodoIpc.readSettings, () => todoInboxService.readSettings());
+  ipcMain.handle(DotsTodoIpc.writeSettings, (_event, next: Partial<DotsTodoSettings>) => todoInboxService.writeSettings(next));
   ipcMain.handle(RemoteAccessIpc.status, () => remoteAccessController?.status());
   ipcMain.handle(RemoteAccessIpc.configure, (_event, request: RemoteConfigureRequest) => {
     if (!remoteAccessController) throw new Error("Remote Access 未初始化");
@@ -3277,6 +3312,10 @@ app.whenReady().then(async () => {
     broadcastToWindows(NotificationIpc.changed, event);
     remoteAccessController?.publishNotificationChanged(event);
   });
+  todoInboxService = new TodoInboxService({ core: db.runtimeAuditReader });
+  // 捕获发生在 Core 事务里，设置必须先落 Core 再开始收；读不到配置时默认开启。
+  void todoInboxService.writeSettings(todoInboxService.readSettings())
+    .catch(error => console.warn("[TodoInbox] settings sync failed", error));
   void notificationService.cleanupStored().catch(error => console.warn("[NotificationService] cleanup failed", error));
   libraryService = new LibraryService(db);
   workspaceLibraryBindingService = new WorkspaceLibraryBindingService(db);

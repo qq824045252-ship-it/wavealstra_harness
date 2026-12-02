@@ -1,9 +1,9 @@
-//! Rust-owned DuckDB application database initialization, schema verification, one-time
-//! SQLite cutover, seed materialization, and startup maintenance (`Step 4`, `DB-01`, `DB-05`, `DB-06`).
+//! Rust-owned SQLite application database initialization, schema verification, one-time
+//! legacy cutover, seed materialization, and startup maintenance (`Step 4`, `DB-01`, `DB-05`, `DB-06`).
 
 use crate::core_lease;
 use crate::database::{
-    APP_SCHEMA_SQL, APP_FORMAT_VERSION, SCHEMA_VERSION,
+    APP_SCHEMA_SQL, SCHEMA_VERSION,
     SqliteEngine, SqlitePoolConfig, patch_json_fields, table_exists,
 };
 use rusqlite::Connection;
@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::json;
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -97,6 +97,7 @@ fn open_and_materialize(db_path: &Path) -> crate::Result<(InitDatabaseReport, St
 }
 
 pub fn materialize_seeds_and_repairs(conn: &mut Connection) -> crate::Result<()> {
+    ensure_additive_schema(conn)?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     tx.execute(
         "INSERT INTO soul (id, name, alias, persona) VALUES (1, 'MyBuddy', '老板', '你是本地桌面助理，简洁、可靠、会动手。') ON CONFLICT (id) DO NOTHING",
@@ -116,6 +117,61 @@ pub fn materialize_seeds_and_repairs(conn: &mut Connection) -> crate::Result<()>
 pub fn materialize_schema(conn: &mut Connection, _expected_version: u32) -> crate::Result<()> {
     conn.execute_batch(APP_SCHEMA_SQL)?;
     materialize_seeds_and_repairs(conn)
+}
+
+/// 老库不会重跑 `APP_SCHEMA_SQL`（版本匹配就跳过），所以新增的表和列要在这里补。
+/// 全部幂等：表用 `IF NOT EXISTS`，列先查 `PRAGMA table_info` 再加。
+fn ensure_additive_schema(conn: &Connection) -> crate::Result<()> {
+    if !table_exists(conn, "tasks")? {
+        return Ok(());
+    }
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS dots_todos (
+           id TEXT PRIMARY KEY,
+           title TEXT NOT NULL,
+           body TEXT,
+           source_kind TEXT NOT NULL CHECK (source_kind IN ('reminder','digest','task','manual')),
+           source_id TEXT,
+           merge_key TEXT,
+           source_ref TEXT,
+           status TEXT NOT NULL DEFAULT 'inbox' CHECK (status IN ('inbox','doing','done','archived')),
+           priority TEXT,
+           due_at INTEGER,
+           snoozed_until INTEGER,
+           read_at INTEGER,
+           claimed_at INTEGER,
+           last_reminded_at INTEGER,
+           follow_up_count INTEGER NOT NULL DEFAULT 0,
+           merged_count INTEGER NOT NULL DEFAULT 1,
+           task_id TEXT,
+           project_todo_id TEXT,
+           created_at INTEGER NOT NULL,
+           updated_at INTEGER NOT NULL,
+           done_at INTEGER
+         );
+         CREATE UNIQUE INDEX IF NOT EXISTS dots_todos_source
+           ON dots_todos(source_id) WHERE source_id IS NOT NULL;
+         CREATE UNIQUE INDEX IF NOT EXISTS dots_todos_active_merge
+           ON dots_todos(merge_key) WHERE merge_key IS NOT NULL AND status IN ('inbox','doing');
+         CREATE INDEX IF NOT EXISTS dots_todos_board
+           ON dots_todos(status, created_at DESC);",
+    )?;
+    add_column_if_missing(conn, "dots_proactive_delivery", "todo_json", "TEXT")?;
+    Ok(())
+}
+
+fn add_column_if_missing(conn: &Connection, table: &str, column: &str, kind: &str) -> crate::Result<()> {
+    if !table_exists(conn, table)? {
+        return Ok(());
+    }
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let columns = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !columns.iter().any(|name| name == column) {
+        conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"), [])?;
+    }
+    Ok(())
 }
 
 pub fn run_startup_repairs(conn: &mut Connection) -> crate::Result<()> {
@@ -247,6 +303,8 @@ pub fn run_startup_repairs(conn: &mut Connection) -> crate::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::APP_FORMAT_VERSION;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static SEQ: AtomicU64 = AtomicU64::new(1);

@@ -327,6 +327,7 @@ import { createCodexImageCapabilityProvider } from "../capabilities/CodexImageCa
 import { getPythonRuntimeService } from "../runtime/pythonRuntimeInstance";
 import { ProjectService } from "../project/ProjectService";
 import { RuntimeRequirementOrchestrator, type ProfessionalToolRuntimeFacade } from "../professional-tools/RuntimeRequirementOrchestrator";
+import type { DotsTodoRef } from "../../shared/todo-domain";
 import {
   createExecutionBackendFromSettings,
   normalizeIsolationLevel,
@@ -3659,9 +3660,9 @@ export class AgentService {
     return this.durableBots.appendDotsReply(reply, isCurrent, outboxEventKey);
   }
 
-  async appendDotsProactive(key: string, text: string, isCurrent: () => boolean) {
+  async appendDotsProactive(key: string, text: string, todo: DotsTodoRef | undefined, isCurrent: () => boolean) {
     if (!this.durableBots) throw this.hostUnavailable("写入 Dots 主动消息");
-    return this.durableBots.appendDotsProactive(key, text, isCurrent);
+    return this.durableBots.appendDotsProactive(key, text, todo, isCurrent);
   }
 
   async releaseDurableTask(taskId: string): Promise<void> { await this.durableBots?.release(taskId); }

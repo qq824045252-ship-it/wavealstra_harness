@@ -30,6 +30,7 @@ export const dotsCapabilityOptions = [
   { id: "scheduling", label: "定时计划和文件订阅", description: "让 Dots 新建、修改或恢复定时计划与文件订阅。关闭后仍可查看、暂停或取消已有计划。" },
   { id: "answerRouting", label: "调度", description: "允许 Dots 按保存的流程和规则为本轮对话选择处理方式，并使用对话中的规则工具。" },
   { id: "memoryTools", label: "记忆工具", description: "允许 Dots 主动查询、保存、更正和遗忘统一记忆。" },
+  { id: "todoInbox", label: "待办收件箱", description: "允许 Dots 在对话里查看和整理你的待办。只读查询不会改动未读状态。" },
 ] as const;
 
 export type DotsCapability = typeof dotsCapabilityOptions[number]["id"];
@@ -55,6 +56,10 @@ export const dotsOperations = {
   memory_search: ["memoryTools", "查找记忆"], memory_get: ["memoryTools", "读取记忆"],
   memory_history: ["memoryTools", "查看记忆历史"], memory_create: ["memoryTools", "写入记忆"],
   memory_update: ["memoryTools", "更正记忆"], memory_promote: ["memoryTools", "提升记忆范围"], memory_forget: ["memoryTools", "遗忘记忆"],
+  todos: ["todoInbox", "查看待办"], todo_get: ["todoInbox", "读取待办详情"],
+  todo_create: ["todoInbox", "记一条待办"], todo_update: ["todoInbox", "修改待办"],
+  todo_complete: ["todoInbox", "完成待办"], todo_reopen: ["todoInbox", "重新打开待办"],
+  todo_snooze: ["todoInbox", "把待办推后"], todo_archive: ["todoInbox", "归档待办"],
 } as const satisfies Record<string, readonly [DotsCapability, string]>;
 export type DotsOperation = keyof typeof dotsOperations;
 export interface DotsSettings extends Record<DotsCapability, boolean> {

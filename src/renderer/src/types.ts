@@ -124,6 +124,8 @@ export interface ChatMessage {
   id: string;
   dotsDelivery?: import("../../shared/dots").DotsAssistantReply;
   dotsProactive?: true;
+  /** 跟催消息携带的待办引用（发送时快照）。 */
+  dotsTodo?: import("../../shared/todo-domain").DotsTodoRef;
   inputRequestId?: string;
   /** Renderer only: this bubble has not yet been accepted into durable history. */
   submitting?: boolean;
@@ -396,6 +398,7 @@ export type PermissionMode = "default" | "readonly" | "auto";
 export type Page =
   | "chat"
   | "task-board"
+  | "todo"
   | "assistant"
   | "projects"
   | "experts"

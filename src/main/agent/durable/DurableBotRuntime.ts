@@ -91,6 +91,7 @@ import { mergeContextUsage } from "../../usage/context-usage-merge";
 import { GenerationTiming, generationContentTokens } from "../../usage/generation-timing";
 import { deepseekCitationMarkdown } from "../../../shared/deepseek";
 import type { RuntimeAuditReader } from "../../platform/runtime-audit";
+import type { DotsTodoRef } from "../../../shared/todo-domain";
 
 type BotInputMetadata = DurableInputMetadata;
 
@@ -873,9 +874,9 @@ export class DurableBotRuntime {
     return outcome;
   }
 
-  async appendDotsProactive(key: string, text: string, isCurrent: () => boolean) {
+  async appendDotsProactive(key: string, text: string, todo: DotsTodoRef | undefined, isCurrent: () => boolean) {
     if (this.options.readOnly || this.options.taskId !== DOTS_TASK_ID) throw new Error("主动消息只能写入 Dots 会话");
-    const outcome = await appendDurableDotsProactive(this.conversation, key, text, isCurrent);
+    const outcome = await appendDurableDotsProactive(this.conversation, key, text, todo, isCurrent);
     if (outcome.status !== "pending") await this.refresh();
     return outcome;
   }

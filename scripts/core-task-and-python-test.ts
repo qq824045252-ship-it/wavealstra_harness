@@ -21,6 +21,7 @@ import { DurableTaskProjection } from "../src/main/agent/durable/DurableTaskProj
 import { DurableWorkspaceMoves } from "../src/main/agent/durable/DurableWorkspaceMoves";
 import { SqliteStorage, StorageFencedError, sqliteStoreInfo, resolveStoreId } from "../src/main/agent/durable/SqliteStorage";
 import { appendDurableDotsProactive, readDotsProactive } from "../src/main/agent/durable/DurableDotsProactive";
+import type { DotsTodoRef } from "../src/shared/todo-domain";
 import { appendDurableDotsReply, DOTS_REPLY_ENTRY, DOTS_OUTBOX_WRITE_REVOKED, readCommittedDotsDeliveries } from "../src/main/agent/durable/DurableDotsReply";
 import { BotRegistry } from "../src/main/agent/work/BotRegistry";
 import { createArtifactDomain, ensureTaskLegacyMigrated } from "../src/main/artifact/ArtifactDomainSetup";
@@ -1619,8 +1620,8 @@ try {
     const notice = { key: proactiveKey, source: "RSS" as const, title: "Digest", body: "First body" };
     let appendedNotices = 0;
     let recoveredNotices = 0;
-    const append = async (key: string, text: string, current: () => boolean) => {
-      const outcome = await appendDurableDotsProactive(reopenedOrigin, key, text, current);
+    const append = async (key: string, text: string, todo: DotsTodoRef | undefined, current: () => boolean) => {
+      const outcome = await appendDurableDotsProactive(reopenedOrigin, key, text, todo, current);
       if (outcome.status === "appended") {
         appendedNotices++;
         throw new Error("Fixture dropped the committed proactive acknowledgement");

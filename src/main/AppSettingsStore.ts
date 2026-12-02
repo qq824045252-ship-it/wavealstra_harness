@@ -13,6 +13,7 @@ import { getMyBuddyDir } from "./paths";
 import { readDiskSpaceFallback } from "./platform/fs-security";
 import type { PermissionMode, DiskSpaceDto } from "../shared/agent-ipc";
 import { dotsPromptCategories, normalizeDotsSettings, maxDotsPromptChars, type DotsPromptSections, type DotsSettings } from "../shared/dots-settings";
+import { DEFAULT_DOTS_TODO_SETTINGS, normalizeDotsTodoSettings, type DotsTodoSettings } from "../shared/todo-domain";
 import {
   normalizeExternalAgentConfigOptions,
   normalizeExternalAgentConfigSelections,
@@ -82,6 +83,8 @@ export interface AppSettings {
   dotsPromptSections: DotsPromptSections;
   /** Dots 会话的追加提示词；空字符串 = 不追加。 */
   dotsPromptAppend: string;
+  /** Dots 待办（收件箱）：总开关与跟催节奏。来源跟随常驻能力，不单独配置。 */
+  dotsTodoSettings: DotsTodoSettings;
   automaticSemanticRecall: boolean;
   /** External Agent Memory Gateway master switch (loopback only). */
   memoryGatewayEnabled: boolean;
@@ -264,6 +267,7 @@ const DEFAULTS: AppSettings = {
   dotsPromptOverride: "",
   dotsPromptSections: {},
   dotsPromptAppend: "",
+  dotsTodoSettings: { ...DEFAULT_DOTS_TODO_SETTINGS },
   fontSize: DEFAULT_FONT_SCALE,
   fontFamily: "",
   uiFontSize: DEFAULT_UI_FONT_SIZE,
@@ -334,6 +338,7 @@ export class AppSettingsStore {
       const merged = { ...DEFAULTS, ...migrateLegacyShellPreferences(raw).settings } as AppSettings;
       merged.desktopAppearance = raw.desktopAppearance ? normalizeDesktopAppearance(raw.desktopAppearance) : null;
       merged.dotsSettings = normalizeDotsSettings(raw.dotsSettings);
+      merged.dotsTodoSettings = normalizeDotsTodoSettings(raw.dotsTodoSettings);
       merged.dotsPromptOverride = normalizeDotsPromptText(raw.dotsPromptOverride).trim();
       merged.dotsPromptSections = normalizeDotsPromptSections(raw.dotsPromptSections);
       merged.dotsPromptAppend = normalizeDotsPromptText(raw.dotsPromptAppend);

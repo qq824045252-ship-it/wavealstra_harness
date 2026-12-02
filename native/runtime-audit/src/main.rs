@@ -54,6 +54,7 @@ mod dots_file_watch_data;
 mod dots_followup_data;
 mod dots_foreground_data;
 mod dots_proactive_data;
+mod dots_todo_data;
 mod dots_reply_data;
 mod dots_scheduler;
 mod domain_notify;
@@ -274,6 +275,8 @@ enum Request {
     WriteDotsForegroundData { command: dots_foreground_data::Command },
     ReadDotsProactiveData { query: dots_proactive_data::Query },
     WriteDotsProactiveData { command: dots_proactive_data::Command },
+    ReadDotsTodoData { query: dots_todo_data::Query },
+    WriteDotsTodoData { command: dots_todo_data::Command },
     ReadDotsFileWatchData { query: dots_file_watch_data::Query },
     WriteDotsFileWatchData { command: dots_file_watch_data::Command },
     WriteGatewayChannel {
@@ -2473,6 +2476,12 @@ fn read(
     if let Request::WriteDotsProactiveData { command } = request {
         return dots_proactive_data::write(db, command).map(Data::Json);
     }
+    if let Request::ReadDotsTodoData { query } = request {
+        return dots_todo_data::read(db, query).map(Data::Json);
+    }
+    if let Request::WriteDotsTodoData { command } = request {
+        return dots_todo_data::write(db, command).map(Data::Json);
+    }
     if let Request::ReadDotsFileWatchData { query } = request {
         return dots_file_watch_data::read(db, query).map(Data::Json);
     }
@@ -3057,6 +3066,8 @@ fn read(
         | Request::WriteDotsForegroundData { .. }
         | Request::ReadDotsProactiveData { .. }
         | Request::WriteDotsProactiveData { .. }
+        | Request::ReadDotsTodoData { .. }
+        | Request::WriteDotsTodoData { .. }
         | Request::ReadDotsFileWatchData { .. }
         | Request::WriteDotsFileWatchData { .. }
         | Request::WriteGatewayChannel { .. }
@@ -3496,6 +3507,7 @@ fn classify_request(request: &Request) -> RequestClassification {
         | Request::WriteDotsFollowupData { .. }
         | Request::WriteDotsForegroundData { .. }
         | Request::WriteDotsProactiveData { .. }
+        | Request::WriteDotsTodoData { .. }
         | Request::WriteDotsFileWatchData { .. }
         | Request::GatewayAdmitInbound { .. }
         | Request::GatewayDeliveryControl { .. }
@@ -3596,6 +3608,7 @@ fn classify_request(request: &Request) -> RequestClassification {
         | Request::ReadDotsFollowupData { .. }
         | Request::ReadDotsForegroundData { .. }
         | Request::ReadDotsProactiveData { .. }
+        | Request::ReadDotsTodoData { .. }
         | Request::ReadDotsFileWatchData { .. }
         | Request::ReadGatewayOutbox { .. }
         | Request::ReadGatewayInbox { .. }

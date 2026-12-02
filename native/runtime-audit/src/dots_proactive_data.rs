@@ -38,6 +38,8 @@ pub struct Notice {
     source: String,
     text: String,
     queued_at: i64,
+    /// 待办跟催携带的引用快照；普通提醒为空。Core 只存不解释。
+    todo_json: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -59,6 +61,7 @@ pub enum Command {
 struct Pending {
     delivery_key: String,
     text: String,
+    todo_json: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -85,11 +88,11 @@ struct Notification {
 pub fn read(db: &Connection, query: Query) -> Result<Value> {
     Ok(match query {
         Query::Pending => {
-            let mut stmt = db.prepare(&format!("SELECT delivery_key,text FROM dots_proactive_delivery
+            let mut stmt = db.prepare(&format!("SELECT delivery_key,text,todo_json FROM dots_proactive_delivery
                 WHERE message_id IS NULL AND {DELIVERY_ALLOWED}
                 ORDER BY queued_at,delivery_key LIMIT 30"))?;
             let rows = stmt.query_map([], |row| {
-                Ok(Pending { delivery_key: row.get(0)?, text: row.get(1)? })
+                Ok(Pending { delivery_key: row.get(0)?, text: row.get(1)?, todo_json: row.get(2)? })
             })?.collect::<rusqlite::Result<Vec<_>>>()?;
             serde_json::to_value(rows)?
         }
@@ -163,14 +166,14 @@ pub fn write(db: &mut Connection, command: Command) -> Result<Value> {
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let status = match command {
         Command::Enqueue { items } => {
-            let mut stmt = tx.prepare("INSERT INTO dots_proactive_delivery(delivery_key,source,text,queued_at)
-                VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING")?;
+            let mut stmt = tx.prepare("INSERT INTO dots_proactive_delivery(delivery_key,source,text,queued_at,todo_json)
+                VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")?;
             for item in items {
                 if item.delivery_key.trim().is_empty() || item.text.trim().is_empty() ||
-                    !matches!(item.source.as_str(), "Google" | "RSS" | "Dream") {
+                    !matches!(item.source.as_str(), "Google" | "RSS" | "Dream" | "Todo") {
                     return Err("Invalid Dots proactive notice".into());
                 }
-                stmt.execute(params![item.delivery_key, item.source, item.text, item.queued_at])?;
+                stmt.execute(params![item.delivery_key, item.source, item.text, item.queued_at, item.todo_json])?;
             }
             "saved"
         }

@@ -569,7 +569,7 @@ pub fn execute_write(
                 dedupe_key,
                 created_at: now,
             };
-            let inserted = crate::notification_data::insert(&tx, &notice, None, true, false)?;
+            let (inserted, _) = crate::notification_data::insert(&tx, &notice, None, true, false)?;
             let unread_count = crate::notification_data::unread_count(&tx)?;
             if inserted {
                 events.push(append_event(

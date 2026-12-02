@@ -7,6 +7,7 @@ export function historyMessageToChatMessage(m: ChatMessageDto): ChatMessage {
     id: m.id,
     dotsDelivery: m.dotsDelivery,
     dotsProactive: m.dotsProactive,
+    ...(m.dotsTodo ? { dotsTodo: m.dotsTodo } : {}),
     inputRequestId: m.inputRequestId,
     goalContinuation: m.goalContinuation,
     role: m.role,

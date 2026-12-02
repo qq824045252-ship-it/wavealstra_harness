@@ -29,6 +29,7 @@ pub struct DotsProactiveEnqueueInput {
     pub source: String,
     pub text: String,
     pub queued_at: i64,
+    pub todo_json: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1216,8 +1217,8 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
         Request::DotsProactiveEnqueueMany { items } => {
             for item in items {
                 tx.execute(
-                    "INSERT INTO dots_proactive_delivery(delivery_key,source,text,queued_at) VALUES (?1,?2,?3,?4) ON CONFLICT DO NOTHING",
-                    params![item.delivery_key, item.source, item.text, item.queued_at],
+                    "INSERT INTO dots_proactive_delivery(delivery_key,source,text,queued_at,todo_json) VALUES (?1,?2,?3,?4,?5) ON CONFLICT DO NOTHING",
+                    params![item.delivery_key, item.source, item.text, item.queued_at, item.todo_json],
                 )?;
             }
             json!({ "ok": true })

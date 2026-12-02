@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import { discoveryUrl, type DiscoveryItem } from "../../shared/dots-discovery";
 import { DOTS_TASK_ID } from "../../shared/dots";
+import type { DotsTodoRef } from "../../shared/todo-domain";
 import type { DotsProactiveOutcome } from "../agent/durable/DurableDotsProactive";
 import { RuntimeAuditUnknownOperationError, type RuntimeAuditReader } from "../platform/runtime-audit";
 import { saveDotsBrief, type DotsResidentSource } from "./DotsWorkspace";
@@ -12,9 +13,23 @@ export interface DotsProactiveNotice {
   body: string;
   items?: DiscoveryItem[];
   intro?: string;
+  /** 跟催待办时携带的引用；普通提醒没有。 */
+  todo?: DotsTodoRef;
 }
 
 const escapeMarkdown = (text: string) => text.replace(/[\\`*_{}\[\]<>()#+.!|~]/g, "\\$&");
+
+/** 从队列行的 JSON 还原待办引用；损坏或缺失就当普通提醒投递。 */
+function parseTodoRef(raw: string | null | undefined): DotsTodoRef | undefined {
+  if (!raw) return undefined;
+  try {
+    const value = JSON.parse(raw) as Partial<DotsTodoRef>;
+    if (typeof value.id !== "string" || !value.id || typeof value.title !== "string" || !value.title) return undefined;
+    return { ...value, id: value.id, title: value.title, sourceKind: value.sourceKind ?? "reminder" } as DotsTodoRef;
+  } catch {
+    return undefined;
+  }
+}
 
 function noticeText(notice: DotsProactiveNotice) {
   const title = "**" + escapeMarkdown(notice.title.replace(/\s+/g, " ")) + "**";
@@ -38,8 +53,8 @@ interface TaskNoticeRow {
 }
 
 type CoreReader = Pick<RuntimeAuditReader, "batch4aWrite" | "supervised" | "readDotsProactiveData" | "writeDotsProactiveData">;
-type QueuedNotice = { deliveryKey: string; source: DotsResidentSource; text: string; queuedAt: number };
-type PendingDelivery = Pick<QueuedNotice, "deliveryKey" | "text">;
+type QueuedNotice = { deliveryKey: string; source: DotsResidentSource; text: string; queuedAt: number; todoJson?: string | null };
+type PendingDelivery = Pick<QueuedNotice, "deliveryKey" | "text" | "todoJson">;
 type PendingArchive = QueuedNotice & { messageId: string; workspace: string };
 type CoreNotification = {
   dedupeKey: string;
@@ -60,17 +75,23 @@ export class DotsProactiveDelivery {
   private flight?: Promise<void>;
   private writeTail = Promise.resolve();
   private pendingWriteCount = 0;
-  private readonly pendingRows = new Map<string, { delivery_key: string; source: DotsResidentSource; text: string; queued_at: number; message_id: string | null; workspace: string | null; archived_at: number | null; archive_retry_at: number | null }>();
+  private readonly pendingRows = new Map<string, { delivery_key: string; source: DotsResidentSource; text: string; queued_at: number; todo_json: string | null; message_id: string | null; workspace: string | null; archived_at: number | null; archive_retry_at: number | null }>();
 
   constructor(private readonly fixture: Database.Database | undefined, private readonly paused: () => boolean,
-    private readonly append: (key: string, text: string, isCurrent: () => boolean) => Promise<DotsProactiveOutcome>,
+    private readonly append: (key: string, text: string, todo: DotsTodoRef | undefined, isCurrent: () => boolean) => Promise<DotsProactiveOutcome>,
     private readonly native?: CoreReader) {
     if (!fixture && !native?.supervised) throw new Error("Dots 主动投递需要 Core");
     if (fixture && !fixture.readonly) {
       fixture.exec(`CREATE TABLE IF NOT EXISTS dots_proactive_delivery (
         delivery_key TEXT PRIMARY KEY, source TEXT NOT NULL, text TEXT NOT NULL, queued_at INTEGER NOT NULL,
+        todo_json TEXT,
         message_id TEXT, workspace TEXT, archived_at INTEGER, archive_retry_at INTEGER
       )`);
+      // 老夹具库没有 todo_json：补一列，不动已有数据。
+      const columns = fixture.prepare("PRAGMA table_info(dots_proactive_delivery)").all() as { name: string }[];
+      if (!columns.some((column) => column.name === "todo_json")) {
+        fixture.exec("ALTER TABLE dots_proactive_delivery ADD COLUMN todo_json TEXT");
+      }
     }
   }
 
@@ -105,21 +126,22 @@ export class DotsProactiveDelivery {
 
   private enqueue(notice: DotsProactiveNotice, timestamp: number) {
     const text = noticeText(notice);
+    const todoJson = notice.todo ? JSON.stringify(notice.todo) : null;
     if (this.requiresRustWrites) {
       if (!this.pendingRows.has(notice.key)) {
         this.pendingRows.set(notice.key, {
-          delivery_key: notice.key, source: notice.source, text, queued_at: timestamp,
+          delivery_key: notice.key, source: notice.source, text, queued_at: timestamp, todo_json: todoJson,
           message_id: null, workspace: null, archived_at: null, archive_retry_at: null,
         });
       }
       this.enqueueWrite({
         kind: "dotsProactiveEnqueueMany",
-        items: [{ deliveryKey: notice.key, source: notice.source, text, queuedAt: timestamp }],
+        items: [{ deliveryKey: notice.key, source: notice.source, text, queuedAt: timestamp, todoJson }],
       }, "enqueue");
       return;
     }
-    this.db.prepare("INSERT OR IGNORE INTO dots_proactive_delivery(delivery_key,source,text,queued_at) VALUES (?,?,?,?)")
-      .run(notice.key, notice.source, text, timestamp);
+    this.db.prepare("INSERT OR IGNORE INTO dots_proactive_delivery(delivery_key,source,text,queued_at,todo_json) VALUES (?,?,?,?,?)")
+      .run(notice.key, notice.source, text, timestamp, todoJson);
   }
 
   private async writeCore<T>(command: Record<string, unknown>): Promise<T> {
@@ -143,7 +165,10 @@ export class DotsProactiveDelivery {
   }
 
   post(notice: DotsProactiveNotice) {
-    if (this.core) return this.enqueueCore([{ deliveryKey: notice.key, source: notice.source, text: noticeText(notice), queuedAt: Date.now() }]);
+    if (this.core) return this.enqueueCore([{
+      deliveryKey: notice.key, source: notice.source, text: noticeText(notice), queuedAt: Date.now(),
+      todoJson: notice.todo ? JSON.stringify(notice.todo) : null,
+    }]);
     this.enqueue(notice, Date.now());
     void this.refresh();
   }
@@ -170,11 +195,11 @@ export class DotsProactiveDelivery {
         const text = noticeText({ key: row.dedupe_key, source, title: row.title, body: row.body ?? "", items: findLinks(row.dedupe_key) });
         if (!this.pendingRows.has(row.dedupe_key)) {
           this.pendingRows.set(row.dedupe_key, {
-            delivery_key: row.dedupe_key, source, text, queued_at: row.created_at,
+            delivery_key: row.dedupe_key, source, text, queued_at: row.created_at, todo_json: null,
             message_id: null, workspace: null, archived_at: null, archive_retry_at: null,
           });
         }
-        return { deliveryKey: row.dedupe_key, source, text, queuedAt: row.created_at };
+        return { deliveryKey: row.dedupe_key, source, text, queuedAt: row.created_at, todoJson: null };
       });
       if (items.length) this.enqueueWrite({ kind: "dotsProactiveEnqueueMany", items }, "restoreNotifications");
       void this.refresh();
@@ -199,12 +224,14 @@ export class DotsProactiveDelivery {
       return this.flight;
     }
     const drain = async () => {
-      const dbRows = this.db.prepare("SELECT delivery_key,text FROM dots_proactive_delivery WHERE message_id IS NULL ORDER BY queued_at,rowid LIMIT 30")
-        .all() as { delivery_key: string; text: string }[];
+      const dbRows = this.db.prepare("SELECT delivery_key,text,todo_json FROM dots_proactive_delivery WHERE message_id IS NULL ORDER BY queued_at,rowid LIMIT 30")
+        .all() as { delivery_key: string; text: string; todo_json: string | null }[];
       const rowMap = new Map(dbRows.map(r => [r.delivery_key, r]));
       for (const pending of this.pendingRows.values()) {
         if (pending.message_id === null && !rowMap.has(pending.delivery_key)) {
-          rowMap.set(pending.delivery_key, { delivery_key: pending.delivery_key, text: pending.text });
+          rowMap.set(pending.delivery_key, {
+            delivery_key: pending.delivery_key, text: pending.text, todo_json: pending.todo_json,
+          });
         } else if (pending.message_id !== null) {
           rowMap.delete(pending.delivery_key);
         }
@@ -212,7 +239,7 @@ export class DotsProactiveDelivery {
       const rows = [...rowMap.values()].slice(0, 30);
       for (const row of rows) {
         if (!current()) return;
-        const result = await this.append(row.delivery_key, row.text, current);
+        const result = await this.append(row.delivery_key, row.text, parseTodoRef(row.todo_json), current);
         if (result.status === "pending") break;
         if (this.requiresRustWrites) {
           const prev = this.pendingRows.get(row.delivery_key);
@@ -278,7 +305,7 @@ export class DotsProactiveDelivery {
     if (!pending) throw new Error("Core 未确认 Dots 主动消息队列");
     for (const row of pending) {
       if (!current()) return;
-      const result = await this.append(row.deliveryKey, row.text, current);
+      const result = await this.append(row.deliveryKey, row.text, parseTodoRef(row.todoJson), current);
       if (result.status === "pending") break;
       const confirmed = await this.writeCore<{ status: string }>({
         kind: "confirm", deliveryKey: row.deliveryKey, messageId: result.messageId,

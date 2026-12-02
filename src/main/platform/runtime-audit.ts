@@ -1159,6 +1159,14 @@ export class RuntimeAuditReader implements PiStorageClient {
     return this.read({ operation: "writeDotsProactiveData", command });
   }
 
+  readDotsTodoData<T>(query: Record<string, unknown>): Promise<T | undefined> {
+    return this.read({ operation: "readDotsTodoData", query });
+  }
+
+  writeDotsTodoData<T>(command: Record<string, unknown>): Promise<T | undefined> {
+    return this.read({ operation: "writeDotsTodoData", command });
+  }
+
   readDotsFileWatchData<T>(query: Record<string, unknown>): Promise<T | undefined> {
     return this.read({ operation: "readDotsFileWatchData", query });
   }
@@ -3911,6 +3919,7 @@ const READ_ONLY_OPERATIONS = new Set([
   "openWorkspaceArtifact", "openManagedArtifactImage",
   "openRemoteArtifactImage", "taskList", "taskRecord", "applicationDatabaseIdentity", "taskWorkspacePaths", "workspaceData", "readWorkQueue", "readBotHistoryPage", "readBotRegistry", "workspaceSharedData", "pythonProjectBindings",
   "readWorkGraph", "scanWorkGraphIntegrity", "fileBackupList", "readGatewayChannels", "readGatewayChannelState", "readDotsDelegationData", "readDotsReplyData", "readDotsActivityData", "readDotsDeferredData", "readDotsFollowupData", "readDotsForegroundData", "readDotsProactiveData", "readDotsFileWatchData", "readGatewayOutbox", "readGatewayInbox", "readGatewayAssignment", "readGatewayQueue", "readGatewayMessages", "gatewayMessageStats", "codeReviewData", "readConversationRuntime", "readDurableTaskProjection",
+  "readDotsTodoData",
   "readTaskExpertBinding", "memoryOrganizationLatest", "memoryOrganizationState", "notificationData", "readNativeHooks", "readPathHints",
   "readImprovementPackages", "readImprovementReview", "executionFailures", "branchTitle", "readConversationBranchData",
   "archivedTaskCandidates", "listTrashedTasks", "dueTrashedTasks", "taskBoard", "libraryMetadata", "readScopedNote",

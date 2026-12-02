@@ -10,6 +10,14 @@ registerHooks({
   let path;
   if(specifier.startsWith('@/'))path=resolve(compiled,'src/renderer/src',specifier.slice(2));
   else if(specifier.startsWith('@shared/'))path=resolve(compiled,'src/shared',specifier.slice(8));
+  // 裸包名走 package exports 会指到 .tsx 源码，这里改指向编译产物。
+  else if(specifier==='@mybuddy/shared')path=resolve(compiled,'shared/src/index');
+  else if(specifier==='@mybuddy/shared/icons'){
+   const icons=resolve(compiled,'shared/src/icons.js');
+   if(existsSync(icons))return {url:pathToFileURL(icons).href,shortCircuit:true};
+   return {url:'data:text/javascript,export const createUiIcon=()=>function Icon(){return null};export const UiIcon=function Icon(){return null};',shortCircuit:true};
+  }
+  else if(specifier.startsWith('@mybuddy/shared/'))path=resolve(compiled,'shared/src',specifier.slice('@mybuddy/shared/'.length));
   else if(specifier.startsWith('.')&&context.parentURL?.startsWith('file:'))path=fileURLToPath(new URL(specifier,context.parentURL));
   if(path){
    if(path.endsWith('.css'))return {url:'data:text/javascript,export default {}',shortCircuit:true};

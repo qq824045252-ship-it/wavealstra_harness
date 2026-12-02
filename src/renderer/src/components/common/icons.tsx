@@ -50,6 +50,7 @@ export function IconPin(props: IconProps): React.JSX.Element {
   return <UiIcon name={props.fill === "currentColor" ? "tab-active" : "pin"} {...props} />;
 }
 export const IconArchive = createUiIcon("archive");
+export const IconMail = createUiIcon("mail");
 export const IconAt = createUiIcon("mention");
 export const IconTrash = createUiIcon("trash");
 export const IconRotate = createUiIcon("history");

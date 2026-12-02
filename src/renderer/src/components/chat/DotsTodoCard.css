@@ -1,0 +1,102 @@
+/* 跟催消息里的待办卡片：只给动作入口，不改写历史气泡。 */
+
+.dots-todo-card {
+  margin-top: 8px;
+  max-width: 460px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-sm);
+}
+.dots-todo-card.is-settled { opacity: .72; }
+
+.dots-todo-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+
+.dots-todo-card-kind {
+  flex: 0 0 auto;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-hover);
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 19px;
+}
+
+.dots-todo-card-title {
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dots-todo-card-flag {
+  flex: 0 0 auto;
+  color: var(--danger);
+  font-size: 11px;
+  font-weight: 600;
+}
+.dots-todo-card-flag::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: middle;
+}
+
+.dots-todo-card-meta {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+
+.dots-todo-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+}
+
+.dots-todo-card-actions button {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--surface-main);
+  color: var(--fg-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.dots-todo-card-actions button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+.dots-todo-card-actions button:disabled { opacity: .5; cursor: default; }
+
+.dots-todo-card-note {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+
+/* 来源色条：和待办页一致。 */
+.dots-todo-card[data-source="reminder"] { border-left: 3px solid var(--accent); }
+.dots-todo-card[data-source="digest"] { border-left: 3px solid var(--success); }
+.dots-todo-card[data-source="task"] { border-left: 3px solid var(--warning); }
+.dots-todo-card[data-source="manual"] { border-left: 3px solid var(--fg-muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  .dots-todo-card-actions button { transition: none; }
+}

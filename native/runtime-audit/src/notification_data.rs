@@ -311,7 +311,21 @@ fn apply(db: &mut Connection, mutation: Mutation) -> Result<(bool, i64)> {
         )? > 0,
         Mutation::Cleanup { now } => cleanup(&tx, now)?,
         Mutation::Publish { record, target_json, in_app, desktop } => {
-            insert(&tx, &record, target_json.as_deref(), in_app, desktop)?
+            let (inserted, accepted) = insert(&tx, &record, target_json.as_deref(), in_app, desktop)?;
+            // 待办捕获与通知写入在同一事务里：有通知就必有待办。
+            // 只有真正新插入的通知才捕获，重复 dedupe_key 不生成或合并第二遍。
+            if inserted {
+                crate::dots_todo_data::capture(&tx, &crate::dots_todo_data::CapturedNotification {
+                    id: &record.id,
+                    notification_type: &record.notification_type,
+                    title: &record.title,
+                    body: record.body.as_deref(),
+                    source_id: record.source_id.as_deref(),
+                    dedupe_key: record.dedupe_key.as_deref(),
+                    created_at: record.created_at,
+                })?;
+            }
+            accepted
         }
     };
     let count = unread_count(&tx)?;
@@ -343,7 +357,7 @@ pub(crate) fn insert(
     target_json: Option<&str>,
     in_app: bool,
     desktop: bool,
-) -> Result<bool> {
+) -> Result<(bool, bool)> {
     let now = crate::core_lease::now_ms() as i64;
     let cutoff = now.saturating_sub(DESKTOP_DEDUPE_MS);
     if let Some(key) = record.dedupe_key.as_deref() {
@@ -353,7 +367,7 @@ pub(crate) fn insert(
             |row| row.get(0),
         )?;
         if recent_claim {
-            return Ok(false);
+            return Ok((false, false));
         }
         if !in_app && desktop {
             let in_bell: bool = db.query_row(
@@ -362,7 +376,7 @@ pub(crate) fn insert(
                 |row| row.get(0),
             )?;
             if in_bell {
-                return Ok(false);
+                return Ok((false, false));
             }
             db.execute(
                 "INSERT INTO notification_desktop_claims VALUES (?1,?2)
@@ -388,5 +402,5 @@ pub(crate) fn insert(
             params![record.id, target_json, record.created_at],
         )?;
     }
-    Ok(accepted)
+    Ok((inserted, accepted))
 }

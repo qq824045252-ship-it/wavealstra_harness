@@ -74,6 +74,7 @@ import type { durableCompletedTurns } from "./DurableTurnProjection";
 import type { TaskExpertBindingService } from "../../experts/TaskExpertBindingService";
 import type { ToolDiagnosticEvent } from "../../../shared/task-diagnostics";
 import type { CreateConversationBranchRequest } from "../../../shared/conversation-branch";
+import type { DotsTodoRef } from "../../../shared/todo-domain";
 import { captureDurableBranch, resolveDurableBranch, type DurableBranchAnchor, type MaterializedDurableBranch } from "./DurableTaskBranch";
 
 interface BotBinding { directory: string; cwd: string }
@@ -1723,9 +1724,9 @@ export class DurableBotService {
     });
   }
 
-  async appendDotsProactive(key: string, text: string, isCurrent: () => boolean) {
+  async appendDotsProactive(key: string, text: string, todo: DotsTodoRef | undefined, isCurrent: () => boolean) {
     await this.options.db.openDotsAsync();
-    return this.withRecovery(DOTS_TASK_ID, open => open.runtime.appendDotsProactive(key, text, isCurrent));
+    return this.withRecovery(DOTS_TASK_ID, open => open.runtime.appendDotsProactive(key, text, todo, isCurrent));
   }
 
   async stopObservedRun(taskId: string, inputVersion?: string): Promise<"idle" | "stop_requested" | "intent_changed"> {

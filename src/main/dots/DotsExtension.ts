@@ -99,7 +99,8 @@ export function assembleDotsPrompt(memoryMode: DotsSettings["memoryMode"], overr
 
 const controls = ["pause", "stop", "pause_all", "stop_all", "file_watches", "cancel_watch", "pause_proactive"] as const;
 const configuredActions = ["find_tasks", "task", "execution_configs", "spaces", "deliveries", "materials", "read_material", "files", "read_file",
-  "bind", "create_space", "rename", "defer", "delegate", "steer", "resume", "follow_up", "answer", "watch_file", "resume_proactive"] as const satisfies readonly (keyof typeof dotsOperations)[];
+  "bind", "create_space", "rename", "defer", "delegate", "steer", "resume", "follow_up", "answer", "watch_file", "resume_proactive",
+  "todos", "todo_get", "todo_create", "todo_update", "todo_complete", "todo_reopen", "todo_snooze", "todo_archive"] as const satisfies readonly (keyof typeof dotsOperations)[];
 
 function actionAllowed(action: DotsActionInput["action"], settings: Partial<DotsSettings> | undefined): boolean {
   return controls.some(key => key === action) || configuredActions.some(key => key === action) && dotsOperationEnabled(settings, action);
@@ -122,6 +123,9 @@ export function dotsExtension(actions: DotsActions, settings: () => Partial<Dots
       "任务消息或交付标有 textTruncated 时，用其 readTextCall 读取同一条完整正文。按返回的 readTextCall 逐页续读，并按偏移顺序拼接 text。",
       "watch_file 订阅原任务空间里的单个相对文件路径，传 text 指定变化后要办的事。文件新增、元数据变化或删除只触发一次。file_watches 查看，cancel_watch 传原任务与 watchId 取消。pause_all 或 stop_all 控制 Dots 已关联的活动事项，可指定 spaceId。未指定空间时也会暂停或取消 Dots 自有计划。pause_proactive 或 resume_proactive 暂停或恢复主动跟进，保留正在运行的普通任务。",
       "goalId 关联到原任务已有 Goal。用户明确约定本任务的交付格式、语言或篇幅时，将允许转发给执行器的相应原文填入 deliveryInstruction，即使 text 已提及也要填写。用户明确表示由自己验收时，使用 goalUserAcceptanceQuote 引用该约定。",
+      "todos 列出用户的待办收件箱，todo_get 读一条详情。这两个是只读的：查询不会把待办标成已读，也不影响 Dots 的跟催。用 todoFilter 选范围（inbox 默认、today、overdue、done、archive），query 搜标题和正文。",
+      "todo_create 记一条待办（todoTitle 必填，todoNote/todoDueAt 可选）；todo_update 改标题、正文或到期；todo_complete / todo_reopen 改完成状态；todo_snooze 推后到 todoSnoozeUntil；todo_archive 归档（可撤销，没有删除）。",
+      "改待办前先用 todos 找到那条，按返回的 id 操作，不要凭标题猜 id。用户说「刚才那封邮件」「那条提醒」时，找最近一条同类待办并回述标题，找不到就问。待办不是任务：查执行进度用 find_tasks，别把两者混着说。",
     ].join("\n"),
     parameters: Type.Object({
       handoffOperationId: Type.Optional(Type.String({description:"仅当用户明确授权在原任务续办时，和 targetTaskId 一起提供该任务最新交办操作 ID。仅借用任务查资料时不要填。"})),
@@ -173,6 +177,14 @@ export function dotsExtension(actions: DotsActions, settings: () => Partial<Dots
       dateKind: Type.Optional(Type.Union((["follow", "result", "due", "updated"] as const).map(k => Type.Literal(k)))),
       cursor: Type.Optional(Type.Object({ rank: Type.Integer(), at: Type.Integer(), id: Type.String() })),
       text: Type.Optional(Type.String()), offset: Type.Optional(Type.Integer({ minimum: 0 })),
+      todoId: Type.Optional(Type.String({ minLength: 1, maxLength: 120, description: "todos 返回的待办 id。" })),
+      todoFilter: Type.Optional(Type.Union((["inbox", "today", "overdue", "done", "archive"] as const).map(kind => Type.Literal(kind)), {
+        description: "仅用于 todos。默认 inbox（未处理）；today 只列今天的；overdue 只列逾期的。",
+      })),
+      todoTitle: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: "仅用于 todo_create / todo_update 的标题。" })),
+      todoNote: Type.Optional(Type.String({ maxLength: 4000, description: "仅用于 todo_create / todo_update 的正文。" })),
+      todoDueAt: Type.Optional(Type.Integer({ description: "仅用于 todo_create / todo_update 的截止时间（毫秒时间戳）。" })),
+      todoSnoozeUntil: Type.Optional(Type.Integer({ description: "仅用于 todo_snooze 的推后时间（毫秒时间戳），必须晚于现在。" })),
     }, { additionalProperties: false }),
     execute: async (_id, input: DotsActionInput) => {
       const invocation = currentDurableInvocation();

@@ -57,6 +57,8 @@ import {
   type PythonRuntimeStatus,
 } from "../shared/python-runtime";
 import { WorkspaceIpc } from "../shared/agent-ipc";
+import { DotsTodoIpc } from "../shared/agent-ipc";
+import type { DotsTodoCounts, DotsTodoDto, DotsTodoListRequest, DotsTodoSettings, DotsTodoStatus } from "../shared/todo-domain";
 import { ConversationRuntimeIpc } from "../shared/conversation-runtime";
 import { ExternalAgentIpc, type ExternalAgentDescriptorDto, type ExternalAgentHistoryDto, type ExternalAgentId, type ExternalAgentPromptRequest, type ExternalAgentPromptResult, type ExternalAgentResolvePermissionRequest, type ExternalAgentRunDto, type ExternalAgentSetConfigOptionRequest, type ExternalAgentTestResultDto, type ExternalAgentUiEvent } from "../shared/external-agent";
 import type { ConversationRuntimeApi } from "../shared/conversation-runtime";
@@ -747,6 +749,28 @@ const api = {
       const handler = (_: Electron.IpcRendererEvent, event: NotificationChangedEvent): void => callback(event);
       ipcRenderer.on(NotificationIpc.changed, handler);
       return () => ipcRenderer.removeListener(NotificationIpc.changed, handler);
+    },
+  },
+
+  /** Dots 待办（收件箱）。所有写操作都回到 Core，捕获发生在 Core 的通知事务里。 */
+  dotsTodo: {
+    list: (request?: DotsTodoListRequest): Promise<DotsTodoDto[]> => ipcRenderer.invoke(DotsTodoIpc.list, request),
+    count: (): Promise<DotsTodoCounts> => ipcRenderer.invoke(DotsTodoIpc.count),
+    create: (input: { title: string; body?: string; dueAt?: number }): Promise<DotsTodoDto> =>
+      ipcRenderer.invoke(DotsTodoIpc.create, input),
+    update: (input: { id: string; title?: string; body?: string; dueAt?: number; priority?: "high"; expectedUpdatedAt?: number }):
+      Promise<"saved" | "stale" | "missing"> => ipcRenderer.invoke(DotsTodoIpc.update, input),
+    setStatus: (id: string, status: DotsTodoStatus, expectedUpdatedAt?: number):
+      Promise<"saved" | "stale" | "missing" | "unchanged"> => ipcRenderer.invoke(DotsTodoIpc.setStatus, id, status, expectedUpdatedAt),
+    markRead: (id: string): Promise<"saved" | "missing"> => ipcRenderer.invoke(DotsTodoIpc.markRead, id),
+    snooze: (id: string, until: number): Promise<"saved" | "missing"> => ipcRenderer.invoke(DotsTodoIpc.snooze, id, until),
+    readSettings: (): Promise<DotsTodoSettings> => ipcRenderer.invoke(DotsTodoIpc.readSettings),
+    writeSettings: (next: Partial<DotsTodoSettings>): Promise<DotsTodoSettings> =>
+      ipcRenderer.invoke(DotsTodoIpc.writeSettings, next),
+    onChanged: (callback: () => void): (() => void) => {
+      const handler = (): void => callback();
+      ipcRenderer.on(DotsTodoIpc.changed, handler);
+      return () => ipcRenderer.removeListener(DotsTodoIpc.changed, handler);
     },
   },
 

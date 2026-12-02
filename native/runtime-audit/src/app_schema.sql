@@ -2828,11 +2828,47 @@ CREATE TABLE IF NOT EXISTS dots_proactive_delivery (
   source TEXT NOT NULL,
   text TEXT NOT NULL,
   queued_at INTEGER NOT NULL,
+  todo_json TEXT,
   message_id TEXT,
   workspace TEXT,
   archived_at INTEGER,
   archive_retry_at INTEGER
 );
+
+CREATE TABLE IF NOT EXISTS dots_todos (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  body TEXT,
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('reminder','digest','task','manual')),
+  source_id TEXT,
+  merge_key TEXT,
+  source_ref TEXT,
+  status TEXT NOT NULL DEFAULT 'inbox' CHECK (status IN ('inbox','doing','done','archived')),
+  priority TEXT,
+  due_at INTEGER,
+  snoozed_until INTEGER,
+  read_at INTEGER,
+  claimed_at INTEGER,
+  last_reminded_at INTEGER,
+  follow_up_count INTEGER NOT NULL DEFAULT 0,
+  merged_count INTEGER NOT NULL DEFAULT 1,
+  task_id TEXT,
+  project_todo_id TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  done_at INTEGER
+);
+
+-- 单条幂等：同一条通知重放不重复生成待办。
+CREATE UNIQUE INDEX IF NOT EXISTS dots_todos_source
+  ON dots_todos(source_id) WHERE source_id IS NOT NULL;
+
+-- 同类合并：只锁活跃态。完成/归档释放键，下一封新邮件干净生成新卡。
+CREATE UNIQUE INDEX IF NOT EXISTS dots_todos_active_merge
+  ON dots_todos(merge_key) WHERE merge_key IS NOT NULL AND status IN ('inbox','doing');
+
+CREATE INDEX IF NOT EXISTS dots_todos_board
+  ON dots_todos(status, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS bot_gateway_continuations(
   delivery_id TEXT PRIMARY KEY,

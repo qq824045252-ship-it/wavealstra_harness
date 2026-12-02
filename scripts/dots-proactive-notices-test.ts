@@ -8,6 +8,7 @@ import { DotsDiscovery } from "../src/main/dots/DotsDiscovery";
 import { DotsProactiveDelivery } from "../src/main/dots/DotsProactiveDelivery";
 import { mapRemoteHistoryMessage } from "../src/main/remote/RemoteDtoMapper";
 import { createDotsWorkspace } from "../src/main/dots/DotsWorkspace";
+import type { DotsTodoRef } from "../src/shared/todo-domain";
 
 const root = mkdtempSync(join(tmpdir(), "mybuddy-dots-notices-"));
 process.env.HOME = root;
@@ -49,7 +50,8 @@ db.openDots();
 db.connection.prepare("INSERT INTO durable_bot_bindings(task_id,backend,directory,cwd) VALUES (?,'pi-durable',?,?)")
   .run(DOTS_TASK_ID, previousStorage, previousWorkspace);
 let paused = true;
-const append = (key: string, text: string, current: () => boolean) => fixture.agent.appendDotsProactive(key, text, current);
+const append = (key: string, text: string, todo: DotsTodoRef | undefined, current: () => boolean) =>
+  fixture.agent.appendDotsProactive(key, text, todo, current);
 let outbox = new DotsProactiveDelivery(db.connection, () => paused, append);
 const history = async () => (await fixture.agent.loadTaskHistory(DOTS_TASK_ID)).messages.filter(row => row.dotsProactive);
 db.connection.prepare(`INSERT INTO notifications

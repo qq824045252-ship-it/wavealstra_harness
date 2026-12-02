@@ -11,6 +11,7 @@ import { readableChatReply } from "@/lib/chatReplyMarkdown";
 import { allowsDotsProseLayout, layoutDotsProse } from "@/lib/dotsReplyLayout";
 import { ChatReplyOutline } from "./ChatReplyOutline";
 import { DotsDeliveryLink } from "./DotsResult";
+import DotsTodoCard from "./DotsTodoCard";
 import { stripInjectedUserPromptTail, userPromptDisplayText } from "@shared/user-prompt-display";
 import { selectionLabelsFromPrompt } from "@shared/selection-display";
 import { requestUserInputDisplayText } from "@shared/request-user-input-fallback";
@@ -285,11 +286,14 @@ function MessageActionBar({
   copyText,
   moreItems,
   importable = true,
+  time,
 }: {
   copyText: string;
   moreItems?: Array<{ label: string; onClick: () => void; danger?: boolean }>;
   /** BTW 面板内隐藏「导入到输入框」（该操作语义属于主 Composer） */
   importable?: boolean;
+  /** Dots 会话的发送时间：与复制按钮同一行，替代气泡下方独立的一行时间 */
+  time?: { iso: string; label: string; title: string };
 }): React.JSX.Element {
   const fillComposer = useAppStore((s) => s.fillComposer);
   const [copyState, setCopyState] = useState<CopyState>("idle");
@@ -354,6 +358,11 @@ function MessageActionBar({
 
   return (
     <div className="msg-action-bar">
+      {time && (
+        <time className="dots-msg-time dots-msg-time-action" dateTime={time.iso} title={time.title}>
+          {time.label}
+        </time>
+      )}
       <button
         type="button"
         className={`msg-action-btn${copyState === "copied" ? " is-copied" : ""}`}
@@ -742,19 +751,17 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
           {message.submissionFailed && <div className="bot-submission-status" role="status">未发送</div>}
           {goalError && <div className="conversation-interaction-error" role="alert">{goalError}</div>}
         </div>
-        {!btw && taskId === DOTS_TASK_ID && message.createdAt > 0 && (
-          <time
-            className="dots-msg-time dots-msg-time-user"
-            dateTime={new Date(message.createdAt).toISOString()}
-            title={new Date(message.createdAt).toLocaleString("zh-CN")}
-          >
-            {formatDotsMessageTime(message.createdAt)}
-          </time>
-        )}
         {/* 用户每条消息外侧右下角：复制 / 导入 / 更多（助手消息不显示） */}
         {!message.submitting && !message.submissionFailed && <MessageActionBar
           copyText={text}
           importable={!btw}
+          time={!btw && taskId === DOTS_TASK_ID && message.createdAt > 0
+            ? {
+                iso: new Date(message.createdAt).toISOString(),
+                label: formatDotsMessageTime(message.createdAt),
+                title: new Date(message.createdAt).toLocaleString("zh-CN"),
+              }
+            : undefined}
           moreItems={
             btw
               ? []
@@ -920,6 +927,9 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
           {artifactCount > 0 && (
             <ArtifactChipRow ids={chipIds} allArtifacts={chipSource} />
           )}
+
+          {/* 跟催消息自带待办引用时，给一排可直接操作的按钮，不用切到待办页。 */}
+          {message.dotsTodo && <DotsTodoCard todo={message.dotsTodo} />}
 
           {!btw && !dotsReply && Boolean(message.externalAgent?.runId && message.externalAgent.resumeSupported === true) && !message.streaming && (
             <div className="msg-links">

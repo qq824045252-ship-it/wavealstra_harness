@@ -4,7 +4,8 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { assertManagedWritePathSafe, atomicWriteFileSync } from "../library/library-file-io";
 
 const residentDirectory = "常驻能力";
-export type DotsResidentSource = "Google" | "RSS" | "Dream";
+/** 常驻能力的来源；"Todo" 是 Dots 自己的待办跟催，同样归档成简报。 */
+export type DotsResidentSource = "Google" | "RSS" | "Dream" | "Todo";
 
 export function validateDotsWorkspaceRoot(path: string): string {
   if (!isAbsolute(path)) throw new Error("请选择一个现有的绝对目录。");

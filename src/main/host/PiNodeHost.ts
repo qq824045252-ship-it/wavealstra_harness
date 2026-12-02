@@ -30,6 +30,9 @@ import { DotsGoogleAccounts } from "../dots/DotsGoogleAccounts";
 import { DotsGoogleMonitor } from "../dots/DotsGoogleMonitor";
 import { DotsGoogleReads } from "../dots/DotsGoogleReads";
 import { DotsProactiveDelivery } from "../dots/DotsProactiveDelivery";
+import { TodoFollowUp } from "../todo/TodoFollowUp";
+import { TodoInboxService } from "../todo/TodoInboxService";
+import { normalizeDotsTodoSettings } from "../../shared/todo-domain";
 import { DotsReporting } from "../dots/DotsReporting";
 import { GadgetRegistry } from "../gadget/GadgetRegistry";
 import { GadgetRepository } from "../gadget/GadgetRepository";
@@ -402,10 +405,19 @@ export class PiNodeHost {
     const dotsProactive = new DotsProactiveDelivery(
       this.db.fixtureConnection,
       () => agent.getAppSettings().dotsSettings?.followupMode === "paused",
-      (key, text, current) => agent.appendDotsProactive(key, text, current),
+      (key, text, todo, current) => agent.appendDotsProactive(key, text, todo, current),
       this.db.runtimeAuditReader,
     );
     this.dotsProactiveDelivery = dotsProactive;
+
+    // 待办跟催：只认领 Dots 自己推送的、未读的，按设置节奏补一次；已读即停。
+    const todoFollowUp = new TodoFollowUp(
+      new TodoInboxService({ core: this.db.runtimeAuditReader, fixture: this.db.fixtureConnection }),
+      () => normalizeDotsTodoSettings(agent.getAppSettings().dotsTodoSettings),
+      (notice) => {
+        dotsProactive.post({ key: notice.key, source: "Todo", title: "Dots · 待办还没看", body: notice.text, todo: notice.todo });
+      },
+    );
 
     const dotsGoogleAccounts = new DotsGoogleAccounts(
       join(this.dataDirectory, "dots", "google"),
@@ -617,6 +629,7 @@ export class PiNodeHost {
           return;
         case "proactive":
         case "proactive_delivery":
+          await todoFollowUp.runCycle();
           await dotsProactive.runCycle();
           return;
         case "file_watch":
