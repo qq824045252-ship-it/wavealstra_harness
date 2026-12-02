@@ -126,7 +126,7 @@ export class DotsDiscovery {
         const result = await this.fetchFeed(feed.url, {}, signal);
         signal.throwIfAborted();
         const seen = state.seen && new Set(state.seen);
-        return { name: feed.name, items: (result.entries ?? []).slice(0, 5).map(({ id, title, url }) => ({ title, url,
+        return { name: feed.name, items: (result.entries ?? []).slice(0, 5).map(({ id, title, url, summary }) => ({ title, url, summary,
           newSinceLastCheck: seen ? !seen.has(id) || state.queue?.some(item => item.id === id) === true : undefined })) };
       } catch {
         signal.throwIfAborted();
@@ -242,7 +242,7 @@ export class DotsDiscovery {
             state.newItems = unseen.length;
             state.queue = [...unseen, ...(state.queue ?? [])].slice(0, 250);
           }
-          state.recent = read.entries.slice(0, 8).map(({ title, url }) => ({ title, url }));
+          state.recent = read.entries.slice(0, 8).map(({ title, url, summary }) => ({ title, url, summary }));
           state.seen = keepUnique([...read.entries.map(entry => entry.id), ...seen], 800);
         }
         state.etag = read.etag;
@@ -263,7 +263,7 @@ export class DotsDiscovery {
       state.nextAt = feed.schedule.mode === "new" ? state.scanAt : nextDiscoveryRun(feed.schedule, now).nextAt;
     this.save(key, state);
     if (!deliveryDue || !state.queue?.length || !current()) return;
-    const items = state.queue.slice(0, 8).map(({ title, url }) => ({ title, url }));
+    const items = state.queue.slice(0, 8).map(({ title, url, summary }) => ({ title, url, summary }));
     this.deliver({ key: `${key}:${digest([feed.url, ...state.queue.map(item => item.id)])}`, source: "RSS", title: `Dots · RSS · ${feed.name}`,
       intro: `发现 ${state.queue.length} 条新内容。`, items,
       body: `发现 ${state.queue.length} 条新内容。\n` + items.slice(0, 4).map(item => item.title).join("\n") });

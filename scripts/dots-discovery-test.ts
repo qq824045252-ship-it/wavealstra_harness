@@ -10,11 +10,21 @@ import { parseDotsRss } from "../src/main/dots/DotsRss";
 const at = (hours: number, minutes = 0) => new Date(2026, 10, 24, hours, minutes).getTime();
 const base = "https://news.example.test/feed";
 const rssDoc = (entries: string) => `<rss version="2.0"><channel><title>Updates</title>${entries}</channel></rss>`;
-const item = (id: string, title: string) => `<item><title>${title}</title><guid>${id}</guid><link>/news/${id}</link></item>`;
+const item = (id: string, title: string) => `<item><title>${title}</title><guid>${id}</guid><link>/news/${id}</link><description><![CDATA[<p>摘要-${id}</p>]]></description></item>`;
 assert.deepEqual(parseDotsRss(rssDoc(item("alpha", "Alpha &amp; Beta")), base).map(({ title, url }) => ({ title, url })),
   [{ title: "Alpha & Beta", url: "https://news.example.test/news/alpha" }]);
 assert.deepEqual(parseDotsRss(`<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>new</id><title>Atom item</title><link href="/atom"/></entry></feed>`, base)
   .map(({ title, url }) => ({ title, url })), [{ title: "Atom item", url: "https://news.example.test/atom" }]);
+assert.equal(parseDotsRss(rssDoc(item("alpha", "Alpha &amp; Beta")), base)[0]?.summary, "摘要-alpha");
+assert.equal(parseDotsRss(rssDoc('<item><title>HTML 摘要</title><link>/news/html</link><guid>html</guid>'
+  + '<description><![CDATA[<p>正文 &amp; 说明</p><script>bad()</script>]]></description></item>'), base)[0]?.summary, "正文 & 说明");
+assert.equal(parseDotsRss('<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><item>'
+  + '<title>完整正文</title><link>/news/full</link><guid>full</guid><content:encoded><![CDATA[<p>完整正文内容</p>]]></content:encoded>'
+  + '</item></channel></rss>', base)[0]?.summary, "完整正文内容");
+assert.equal(parseDotsRss(`<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>s</id><title>Atom 摘要</title><link href="/atom-summary"/>`
+  + `<summary type="html">&lt;b&gt;原子摘要&lt;/b&gt;</summary></entry></feed>`, base)[0]?.summary, "原子摘要");
+assert.equal(parseDotsRss(rssDoc('<item><title>只有标题</title><link>/news/plain</link><guid>plain</guid></item>'), base)[0]?.summary, undefined,
+  "源本身没给正文时不要编造摘要");
 assert.throws(() => parseDotsRss('<!DOCTYPE rss [<!ENTITY x SYSTEM "file:///fixture">]><rss/>', base), /XML 声明/);
 assert.deepEqual(parseDotsRss(rssDoc('<item><title>Unsafe</title><link>javascript:alert(1)</link></item>'), base), []);
 
@@ -24,7 +34,7 @@ assert.equal(overnightSlot.windowEnd, at(2));
 assert(overnightSlot.nextAt > at(1) && overnightSlot.nextAt < at(2));
 
 const root = await mkdtemp(join(tmpdir(), "mybuddy-discovery-"));
-const notices: { key: string; title: string; body: string }[] = [];
+const notices: { key: string; title: string; body: string; items?: { title: string; summary?: string }[] }[] = [];
 const terms: string[] = [];
 const running: DotsDiscovery[] = [];
 let clock = at(8);
@@ -68,6 +78,10 @@ try {
   assert.equal(host.status().dream.nextAt, at(10));
   assert.equal(notices.length, 0);
   assert.equal(terms.length, 0);
+  // 模型看到的回执是 JSON 文本，按序列化后的形状断言。
+  const receipt = JSON.parse(JSON.stringify(await host.readRss(undefined, new AbortController().signal)));
+  assert.equal(receipt.feeds[0]?.items[0]?.summary, "摘要-old", "读取回执要带上订阅正文摘要");
+  assert.equal(receipt.feeds[0]?.items[0]?.title, "既有内容");
   assert.equal(isDotsDiscoveryScheduleStalled(rss[1].schedule, host.status().rss.instant, false, at(8, 15)), false);
   assert.equal(isDotsDiscoveryScheduleStalled(rss[1].schedule, host.status().rss.instant, false, at(8, 16)), true);
   assert.equal(isDotsDiscoveryScheduleStalled(rss[1].schedule, host.status().rss.instant, true, at(12, 0)), false);
@@ -78,6 +92,7 @@ try {
   await writeFile(cachedFeedPath, JSON.stringify(cachedFeed));
   await host.run("rss", "daily");
   assert.equal(host.status().rss.daily.recent?.[0]?.title, "既有内容", "没有新条目时，手动检查也能查看现有内容");
+  assert.equal(host.status().rss.daily.recent?.[0]?.summary, "摘要-old");
   assert.equal(host.status().rss.daily.newItems, 0);
   assert.equal(notices.length, 0, "手动预览不会将基线内容作为新增推送");
 
@@ -88,6 +103,7 @@ try {
   assert.equal(host.status().rss.daily.pending, 1);
   assert.equal(notices[0].title, "Dots · RSS · 即时");
   assert.match(notices[0].body, /更新标题/);
+  assert.equal(notices[0].items?.[0]?.summary, "摘要-new", "推送条目沿用订阅正文摘要");
   clock = at(8, 30);
   await host.runCycle();
   assert.equal(notices.length, 2);

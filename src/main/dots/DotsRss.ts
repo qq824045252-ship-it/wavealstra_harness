@@ -8,11 +8,45 @@ export interface RssValidators { etag?: string; modified?: string }
 export type RssResponse = RssValidators & { entries?: RssEntry[] };
 
 const feedLimit = 1024 * 1024;
+const summaryLimit = 500;
 const elementName = (node: Element) => (node.localName ?? node.tagName).toLowerCase();
 const children = (node: Element) => Array.from(node.childNodes)
   .filter((child): child is Element => child.nodeType === 1);
 const child = (node: Element, name: string) => children(node).find(item => elementName(item) === name);
 const text = (node: Element, name: string) => child(node, name)?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+
+const namedEntities: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " " };
+function decodeEntity(_match: string, token: string) {
+  const name = token.toLowerCase();
+  if (!name.startsWith("#")) return namedEntities[name] ?? "";
+  const code = name.startsWith("#x") ? Number.parseInt(name.slice(2), 16) : Number.parseInt(name.slice(1), 10);
+  return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+}
+
+// 订阅正文几乎总是 HTML（CDATA 包裹），先去掉标记和脚本，再把实体还原成可读文本。
+function plainText(value: string) {
+  return value
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<br\s*\/?>/gi, " ")
+    .replace(/<\/(?:p|div|li|ul|ol|h[1-6]|blockquote|tr|td)>/gi, " ")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, decodeEntity)
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// Atom 用 summary/content，RSS 用 description/content:encoded；带前缀的同名节点（media: 等）只作后备。
+function entrySummary(entry: Element, names: readonly string[]) {
+  const nodes = children(entry);
+  for (const name of names) {
+    const matches = nodes.filter(node => elementName(node) === name && (node.textContent ?? "").trim());
+    const node = matches.find(item => !item.prefix) ?? matches[0];
+    const value = node ? plainText(node.textContent ?? "").slice(0, summaryLimit) : "";
+    if (value) return value;
+  }
+  return undefined;
+}
 
 export function parseDotsRss(xml: string, base: string): RssEntry[] {
   if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Error("订阅包含不支持的 XML 声明。");
@@ -33,7 +67,8 @@ export function parseDotsRss(xml: string, base: string): RssEntry[] {
     const url = link && discoveryUrl(link, base);
     if (!title || !url) continue;
     const id = createHash("sha256").update(text(entry, format === "feed" ? "id" : "guid") || url).digest("hex");
-    unique.set(id, { id, title, url });
+    const summary = entrySummary(entry, format === "feed" ? ["summary", "content"] : ["description", "encoded", "summary", "content"]);
+    unique.set(id, { id, title, url, ...(summary ? { summary } : {}) });
   }
   return [...unique.values()];
 }
