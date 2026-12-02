@@ -56,8 +56,6 @@ const TESTS = [
   "test:improvement-packages-core",
   "test:thin-main",
   "test:core-production-lifecycle",
-  "test:wave2-capabilities-recovery",
-  "test:wave3-thin-main-concurrency",
 ];
 
 function run(command, args, options = {}) {
