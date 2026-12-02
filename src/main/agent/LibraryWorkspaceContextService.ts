@@ -152,7 +152,7 @@ export class LibraryWorkspaceContextService {
   }
 
   /** Revalidate the original binding, including removed pins/attachments/resources after restart. */
-  validateEvidenceAccess(taskId: string, access: EvidenceAccess): void {
+  async validateEvidenceAccess(taskId: string, access: EvidenceAccess): Promise<void> {
     const projectId = this.db.getTask(taskId)?.projectId ?? null;
     switch (access.kind) {
       case "project-note": return new ProjectNotesService(this.db).assertAvailable(taskId, access.projectId);
@@ -235,7 +235,7 @@ export class LibraryWorkspaceContextService {
   }
 
   /** Fresh source facts; selection and all quotas are owned by Context Projection. */
-  projectionSources(taskId: string, readOnly = false): SupplementalEvidence[] {
+  async projectionSources(taskId: string, readOnly = false): Promise<SupplementalEvidence[]> {
     const task = this.db.getTask(taskId);
     const library = this.library();
     return this.buildProjectionSources({
@@ -243,7 +243,7 @@ export class LibraryWorkspaceContextService {
       project: this.projectContext.resolveTask(taskId),
       items: library.listItemsInScope(library.resolveTaskScope(taskId)),
       attachedItemIds: library.listTaskReferences(taskId).items.map((item) => item.id),
-      output: [...new ProjectNotesService(this.db).sources(taskId), ...new WorkspaceNotesService(this.db).sources(taskId)],
+      output: [...new ProjectNotesService(this.db).sources(taskId), ...await new WorkspaceNotesService(this.db).sources(taskId)],
       readOnly,
       validate: (access) => this.validateEvidenceAccess(taskId, access),
     });

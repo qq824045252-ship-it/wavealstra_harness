@@ -2758,8 +2758,8 @@ export class AgentService {
           this.latestAutomaticRecall = { ...receipt, at: Date.now(), taskId: task.id };
         },
         enabled: () => task.id === DOTS_TASK_ID ? this.dotsMemoryMode() !== "off" : this.settingsStore.read().memoryEnabled,
-        supplementalEvidence: () => this.db.coreIdentity ? this.libraryWorkspaceContext.readProjectionSources(task.id)
-          : [...this.libraryWorkspaceContext.projectionSources(task.id), ...new WorkCollaborationContext(this.workService).sources(task.id)],
+        supplementalEvidence: async () => this.db.coreIdentity ? this.libraryWorkspaceContext.readProjectionSources(task.id)
+          : [...await this.libraryWorkspaceContext.projectionSources(task.id), ...new WorkCollaborationContext(this.workService).sources(task.id)],
         validateEvidenceAccess: access => {
           if (!this.db.coreIdentity) return access.kind === "work-collaboration"
             ? new WorkCollaborationContext(this.workService).validate(task.id, access)
@@ -3319,7 +3319,10 @@ export class AgentService {
         workBinding: () => this.workService.repo.bindingForTask(task.id),
         readOnlyWorkspace: readOnlyTag,
         allowGitBranchOrWorktree: () => !readOnlyTag,
-        workspaceNotes: () => [new ProjectNotesService(this.db).forSubagent(task.id), new WorkspaceNotesService(this.db).forSubagent(task.id)].filter(Boolean).join("\n\n"),
+        workspaceNotes: async () => [
+          await new ProjectNotesService(this.db).forSubagent(task.id),
+          await new WorkspaceNotesService(this.db).forSubagent(task.id),
+        ].filter(Boolean).join("\n\n"),
         onChange: () => { for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send(SubagentIpc.event); },
       })] };
   }

@@ -123,7 +123,7 @@ export interface DurableSubagentOptions {
     Promise<{ models: string[]; documents?: Record<string,string>[] } | undefined>;
   excludedModels?: (api: ToolExecutionApi, ctx: Context) => Promise<ReadonlySet<string>>;
   permissionMode: () => PermissionMode;
-  workspaceNotes?: () => string;
+  workspaceNotes?: () => string | Promise<string>;
   onChange?: () => void;
   observedUsage?: (conversationId: string) => import("../../../shared/task-diagnostics").ConversationUsageReceipt;
   allowGitBranchOrWorktree?: () => boolean;
@@ -515,7 +515,7 @@ async function planDispatch(params: Invocation, api: ToolExecutionApi, context: 
       id: `durable-${createHash("sha256").update(options.taskId).digest("hex").slice(0, 12)}-${api.taskId}-${index}`,
       displayName: names[index]!,
       agentName: item.agent,
-      task: privateGroup?.documents ? item.task : appendWorkspaceNotes(item.task, options.workspaceNotes?.() ?? ""),
+      task: privateGroup?.documents ? item.task : appendWorkspaceNotes(item.task, (await options.workspaceNotes?.()) ?? ""),
       ...(privateGroup?.documents && { documents: privateGroup.documents[index] ?? {} }),
       sourceCwd: options.cwd,
       isolation,
