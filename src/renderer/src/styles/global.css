@@ -3506,15 +3506,17 @@ html[data-theme="dark"] .task-ref-chip {
   width: 100%;
 }
 
-.input-ghost-wrap > .input-textarea {
+.input-ghost-wrap > textarea.input-textarea {
+  display: block;
   position: relative;
   z-index: 1;
 }
 
-.input-ghost-mirror {
+.input-ghost-wrap > .input-ghost-mirror {
   position: absolute;
   inset: 0;
   z-index: 0;
+  min-height: 0;
   pointer-events: none;
   overflow: hidden;
   white-space: pre-wrap;
