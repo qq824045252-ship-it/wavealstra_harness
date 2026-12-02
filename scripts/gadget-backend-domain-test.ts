@@ -16,16 +16,16 @@ import { BlueprintInstantiationPlanner } from "../src/main/blueprint/BlueprintIn
 import { BlueprintService } from "../src/main/blueprint/BlueprintService";
 import { WorkspaceLibraryBindingService } from "../src/main/workspace/WorkspaceLibraryBindingService";
 import { locateRuntimeAudit } from "../src/main/platform/runtime-audit";
+import { shutdownCoreWorker } from "../src/main/platform/core-client";
 
 const useNative = process.argv.includes("--native");
 const runtimeAuditExecutable = useNative ? locateRuntimeAudit(process.cwd()) : undefined;
 if (useNative) assert(runtimeAuditExecutable && existsSync(runtimeAuditExecutable));
 const root = mkdtempSync(join(tmpdir(), "gadget-domain-"));
-const db = new AppDatabase(useNative ? join(root, "app.db") : ":memory:", { runtimeAuditExecutable });
-const storage = new GadgetStorage(join(root, "gadgets"), db.runtimeAuditReader);
-if (useNative) storage.updateSource = () => { throw new Error("Native save unexpectedly used the host fallback"); };
-const registry = new GadgetRegistry();
-const runtime = new GadgetRuntime(storage, registry, undefined, db.runtimeAuditReader);
+let db: AppDatabase;
+let storage: GadgetStorage;
+let registry: GadgetRegistry;
+let runtime: GadgetRuntime;
 const deadline = setTimeout(() => { console.error("gadget domain test exceeded 60s"); process.exit(1); }, 60_000);
 type Tool = { name: string; parameters: { type?: string }; execute: (id: string, input: never) => Promise<{ isError?: boolean; details?: unknown; content: Array<{ text: string }> }> };
 const backend = { entry: "server/index.mjs", commands: ["node"], environment: ["LANG"], timeoutMs: 1000 };
@@ -36,17 +36,34 @@ const source = (version: string) => `export default async function(ctx) { return
 } }; }`;
 
 async function main(): Promise<void> {
+  db = runtimeAuditExecutable
+    ? await AppDatabase.open(join(root, "app.db"), { runtimeAuditExecutable, runtimeAuditSupervised: true })
+    : new AppDatabase(":memory:");
+  storage = new GadgetStorage(join(root, "gadgets"), db.runtimeAuditReader);
+  if (useNative) storage.updateSource = () => { throw new Error("Native save unexpectedly used the host fallback"); };
+  registry = new GadgetRegistry();
+  runtime = new GadgetRuntime(storage, registry, undefined, db.runtimeAuditReader);
   const wsPath = join(root, "workspace"); mkdirSync(wsPath);
-  const ws = db.createSpace({ name: "Domain", path: wsPath });
-  for (const id of ["task-a", "task-b"]) db.upsertTask({ id, title: id, spaceId: ws.id, updatedAt: Date.now() });
+  const ws = useNative
+    ? await db.writeWorkspaceUpsert({ id: "sp-gadget-domain", name: "Domain", path: wsPath })
+    : db.createSpace({ name: "Domain", path: wsPath });
+  for (const id of ["task-a", "task-b"]) {
+    if (useNative) await db.writeTaskRecord({ id, title: id, spaceId: ws.id, updatedAt: Date.now() });
+    else db.upsertTask({ id, title: id, spaceId: ws.id, updatedAt: Date.now() });
+  }
   let writes = 0;
-  const service = new GadgetService({ repository: new GadgetRepository(db.connection), storage, registry, runtime,
-    workspaceExists: id => Boolean(db.getSpace(id)), workspaceEffectiveArchived: () => false,
-    taskExists: id => Boolean(db.getTask(id)), taskWorkspaceId: id => db.getTask(id)?.spaceId ?? null,
-    workspaceAncestors: id => db.getSpaceAncestors(id).map(space => space.id), resolveTaskDirectory: () => wsPath,
+  const repository = new GadgetRepository(useNative ? { core: db.runtimeAuditReader! } : db.connection);
+  const service = new GadgetService({ repository, storage, registry, runtime,
+    workspaceExists: async id => Boolean(useNative ? await db.readSpace(id) : db.getSpace(id)),
+    workspaceEffectiveArchived: async id => (useNative ? (await db.readSpace(id))?.effectiveArchived : db.getSpace(id)?.effectiveArchived) === true,
+    taskExists: async id => Boolean(useNative ? await db.readTask(id) : db.getTask(id)),
+    taskWorkspaceId: async id => (useNative ? (await db.readTask(id))?.spaceId : db.getTask(id)?.spaceId) ?? null,
+    workspaceAncestors: async id => (useNative ? await db.readSpaceAncestors(id) : db.getSpaceAncestors(id))
+      .filter(space => !space.effectiveArchived).map(space => space.id),
+    resolveTaskDirectory: () => wsPath,
     artifacts: { read: async () => null, write: async () => { writes++; return { artifactId: "unexpected" }; } },
   });
-  const blueprint = new BlueprintService({ repository: new BlueprintRepository(db.connection), resolver: new BlueprintResolver(),
+  const blueprint = new BlueprintService({ repository: new BlueprintRepository(useNative ? { core: db.runtimeAuditReader! } : db.connection), resolver: new BlueprintResolver(),
     planner: new BlueprintInstantiationPlanner(), db, gadgetService: service, libraryBindings: new WorkspaceLibraryBindingService(db),
     librarySpaceExists: () => false, workspaceInstancesRoot: join(root, "instances") });
   function toolsFor(taskId: string): Tool[] {
@@ -65,7 +82,7 @@ async function main(): Promise<void> {
     files: [{ path: "index.html", content: "<html><body>backend</body></html>" }, { path: backend.entry, content: source("one") }] });
   assert.equal(created.isError, undefined, JSON.stringify(created));
   const id = (created.details as { gadgetId: string }).gadgetId;
-  assert.deepEqual(service.readSource(id).manifest.backend, backend);
+  assert.deepEqual((await service.readSourceAsync(id)).manifest.backend, backend);
   for (const operation of ["status", "logs"]) {
     assert.equal((await invoke("gadget_runtime", { gadgetId: id, operation })).isError, undefined);
     assert.equal(registry.runtime(id).status, "stopped");
@@ -89,42 +106,42 @@ async function main(): Promise<void> {
   const update = await invoke("gadget_update", { gadgetId: id, expectedRevision: revision, backend: changedBackend,
     files: [{ path: backend.entry, content: source("two") }] });
   assert.equal(update.isError, undefined, JSON.stringify(update));
-  assert.deepEqual(service.readSource(id).manifest.backend, changedBackend);
+  assert.deepEqual((await service.readSourceAsync(id)).manifest.backend, changedBackend);
   assert.deepEqual(await call(id, "read"), { value: "original", theme: "dark", version: "two" });
-  const copy = service.copyScope(id, { type: "workspace", workspaceId: ws.id });
+  const copy = (await service.copyScopeAsync(id, { type: "workspace", workspaceId: ws.id }));
   const captured = await blueprint.captureGadget(id);
   const instance = await blueprint.instantiate({ blueprintId: captured.id, gadgetScope: { type: "workspace", workspaceId: ws.id } });
   const blueprintId = Object.values(instance.gadgetIdsByKey)[0];
   for (const clone of [copy.id, blueprintId]) {
-    assert.deepEqual(service.readSource(clone).manifest.backend, changedBackend);
+    assert.deepEqual((await service.readSourceAsync(clone)).manifest.backend, changedBackend);
     assert.deepEqual(await call(clone, "read"), { value: null, theme: "light", version: "two" });
     assert.equal(await call(clone, "set", clone), clone);
   }
   const beforeDefaults = registry.runtime(id).pid;
-  service.update({ gadgetId: id, defaultConfig: { theme: "updated-default" } });
+  (await service.updateAsync({ gadgetId: id, defaultConfig: { theme: "updated-default" } }));
   assert.equal((await service.health(id)).status, "running");
   assert.notEqual(registry.runtime(id).pid, beforeDefaults);
   assert.deepEqual(await call(id, "read"), { value: "original", theme: "dark", version: "two" }, "saved overrides survive a default configuration change");
-  await runtime.request(service.getForTask(id, "task-a"), "config", { operation: "delete", key: "theme" });
+  await runtime.request((await service.readForTask(id, "task-a")), "config", { operation: "delete", key: "theme" });
   assert.deepEqual(await call(id, "read"), { value: "original", theme: "updated-default", version: "two" });
   await call(id, "configure", "dark");
   assert.deepEqual(await call(id, "read"), { value: "original", theme: "dark", version: "two" });
-  const exportResult = service.saveToTaskDirectory({ gadgetId: id, taskId: "task-a" });
+  const exportResult = (await service.saveToTaskDirectoryAsync({ gadgetId: id, taskId: "task-a" }));
   assert.deepEqual(JSON.parse(readFileSync(join(exportResult.directory, "gadget.json"), "utf8")).backend, changedBackend);
   assert.equal(existsSync(join(exportResult.directory, "data")), false);
   await assert.rejects(service.exportArtifact({ gadgetId: id, taskId: "task-a" }), /后台/);
   assert.equal(writes, 0);
-  const staticGadget = service.create({ name: "Upgrade existing HTML", scope: { type: "task", taskId: "task-a" },
-    files: [{ path: "index.html", content: "<h1>existing UI retained</h1>" }], defaultConfig: { theme: "before" } });
+  const staticGadget = (await service.createAsync({ name: "Upgrade existing HTML", scope: { type: "task", taskId: "task-a" },
+    files: [{ path: "index.html", content: "<h1>existing UI retained</h1>" }], defaultConfig: { theme: "before" } }));
   await runtime.request(staticGadget, "storage", { operation: "set", key: "value", value: "before-backend" });
-  service.update({ gadgetId: staticGadget.id, defaultConfig: { theme: "after" } });
+  (await service.updateAsync({ gadgetId: staticGadget.id, defaultConfig: { theme: "after" } }));
   assert.equal((await service.health(staticGadget.id)).status, "running");
   assert.equal(await runtime.request(staticGadget, "config", { operation: "get", key: "theme" }), "after");
-  const staticSnapshot = service.readSource(staticGadget.id);
+  const staticSnapshot = (await service.readSourceAsync(staticGadget.id));
   await service.updateSourceAsync({ gadgetId: staticGadget.id, expectedRevision: staticSnapshot.revision, backend,
     files: [{ path: backend.entry, content: source("added") }] });
   assert.deepEqual(await call(staticGadget.id, "read"), { value: "before-backend", theme: "after", version: "added" });
-  const added = service.readSource(staticGadget.id);
+  const added = (await service.readSourceAsync(staticGadget.id));
   await service.updateSourceAsync({ gadgetId: staticGadget.id, expectedRevision: added.revision, backend: null,
     files: [{ path: "index.html", content: "<h1>existing UI retained</h1>" }] });
   await service.health(staticGadget.id);
@@ -148,27 +165,30 @@ async function main(): Promise<void> {
   assert.equal(processCreated.isError, undefined, JSON.stringify(processCreated));
   const processId = (processCreated.details as { gadgetId: string }).gadgetId;
   assert.deepEqual(await call(processId, "store", "before update"), { value: "before update", theme: "system" });
-  const processSnapshot = service.readSource(processId);
+  const processSnapshot = (await service.readSourceAsync(processId));
   const updatedProcess = await invoke("gadget_update", {
     gadgetId: processId, expectedRevision: processSnapshot.revision,
     files: [worker], backend: { ...processBackend, args: ["worker.cjs", "updated"] },
   });
   assert.equal(updatedProcess.isError, undefined, JSON.stringify(updatedProcess));
   assert.equal((await call(processId, "echo") as { arg: string }).arg, "updated");
-  assert.equal(await runtime.request(service.get(processId)!, "storage", { operation: "get", key: "external" }), "before update");
+  assert.equal(await runtime.request((await service.read(processId))!, "storage", { operation: "get", key: "external" }), "before update");
   const savedProcess = await blueprint.captureGadget(processId);
   const clonedProcess = await blueprint.instantiate({ blueprintId: savedProcess.id, gadgetScope: { type: "workspace", workspaceId: ws.id } });
   const clonedId = Object.values(clonedProcess.gadgetIdsByKey)[0];
   assert.equal((await call(clonedId, "echo") as { arg: string }).arg, "updated");
-  assert.equal(await runtime.request(service.get(clonedId)!, "storage", { operation: "get", key: "external" }), null);
+  assert.equal(await runtime.request((await service.read(clonedId))!, "storage", { operation: "get", key: "external" }), null);
   console.log("gadget-backend-domain-test: ok");
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
-  try { await runtime.disposeAll(); } finally {
-    await db.runtimeAuditReader?.close();
-    db.close();
-    rmSync(root, { recursive: true, force: true });
+  try { if (runtime) await runtime.disposeAll(); } finally {
+    if (db) {
+      await db.runtimeAuditReader?.close();
+      db.close();
+      if (useNative) await shutdownCoreWorker(root, join(root, "app.db"));
+    }
+    try { rmSync(root, { recursive: true, force: true }); } catch { /* supervised Core may still hold the directory */ }
     clearTimeout(deadline);
   }
 });

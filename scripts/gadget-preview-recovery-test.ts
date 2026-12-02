@@ -26,12 +26,12 @@ async function main() {
   createGadgetAgentExtension({ taskId: "preview-task", service, resolveWorkspaceId: () => space.id,
     getPermissionMode: () => "auto", requestApproval: async () => true })({ registerTool: (tool: any) => tools.push(tool) } as any);
   const call = (name: string, params: any) => tools.find(tool => tool.name === name).execute("fixture", params);
-  const gadget = service.create({ name: "Preview", scope: { type: "task", taskId: "preview-task" },
-    files: [{ path: "index.html", content: "<body>before update</body>" }, { path: "asset.css", content: "body{color:navy}" }] });
+  const gadget = (await service.createAsync({ name: "Preview", scope: { type: "task", taskId: "preview-task" },
+    files: [{ path: "index.html", content: "<body>before update</body>" }, { path: "asset.css", content: "body{color:navy}" }] }));
   const report: unknown[] = [];
   try {
     const first = await service.start(gadget.id); assert.equal(first.status, "running");
-    const updated = await call("gadget_update", { gadgetId: gadget.id, expectedRevision: service.readSource(gadget.id).revision,
+    const updated = await call("gadget_update", { gadgetId: gadget.id, expectedRevision: (await service.readSourceAsync(gadget.id)).revision,
       files: [{ path: "index.html", content: "<body>after update</body>" }] });
     assert.equal(updated.isError, undefined); assert.equal(updated.details.runtime.pid, first.pid); assert.equal(updated.details.runtime.url, first.url);
     assert.match(await (await fetch(first.url!)).text(), /after update/);
@@ -40,7 +40,7 @@ async function main() {
     // Normal lifecycle simulates the stale in-memory URL after app restart.
     // Stop only this fixture's owned preview through its public service.
     await service.stop(gadget.id);
-    const stopped = await call("gadget_update", { gadgetId: gadget.id, expectedRevision: service.readSource(gadget.id).revision,
+    const stopped = await call("gadget_update", { gadgetId: gadget.id, expectedRevision: (await service.readSourceAsync(gadget.id)).revision,
       files: [{ path: "index.html", content: "<body>saved after process exit</body>" }] });
     assert.equal(stopped.isError, undefined, "successful source save must not become a failed edit");
     assert.notEqual(stopped.details.runtime.status, "running");

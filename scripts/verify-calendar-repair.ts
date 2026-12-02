@@ -29,8 +29,8 @@ createGadgetAgentExtension({taskId:'fixture',service,resolveWorkspaceId:()=>null
   {registerTool:(tool:never)=>tools.push(tool)} as unknown as ExtensionAPI);
 const execute=async(name:string,input:object)=>{const tool=tools.find(tool=>tool.name===name);assert(tool);return tool.execute(name,input as never)};
 async function main(){try {
-  const gadget=service.create({name:before.manifest.name,scope:{type:'task',taskId:'fixture'},entry:before.manifest.entry,
-    files:before.files,defaultConfig:before.manifest.defaultConfig,backend:before.manifest.backend});
+  const gadget=(await service.createAsync({name:before.manifest.name,scope:{type:'task',taskId:'fixture'},entry:before.manifest.entry,
+    files:before.files,defaultConfig:before.manifest.defaultConfig,backend:before.manifest.backend}));
   let cursor:string|undefined,revision:string|undefined,joined='',pages=0;
   do {
     const read=await execute('gadget_read',{gadgetId:gadget.id,path:before.manifest.entry,maxBytes:2000,...(cursor?{cursor}:{})});
@@ -54,10 +54,10 @@ async function main(){try {
   const value=(loaded.details as {value:{tasks:unknown[];notes:unknown[];events:unknown[]}}).value;
   assert.deepEqual(value.tasks,previous.tasks);assert.deepEqual(value.notes,previous.notes);
   const conflict=await execute('gadget_update',{...patch,gadgetId:gadget.id,expectedRevision:revision});assert.equal(conflict.isError,true);
-  const html=service.readSource(gadget.id).files.find(file=>file.path===before.manifest.entry)!.content;
+  const html=(await service.readSourceAsync(gadget.id)).files.find(file=>file.path===before.manifest.entry)!.content;
   const script=/<script>([\s\S]*?)<\/script>/i.exec(html)?.[1];assert(script);new Script(script);
   const receipt={passed:true,pages,originalBytes:Buffer.byteLength(joined),nativeToolSequence:['gadget_read','gadget_update','gadget_call'],
-    revision,updatedRevision:(updated.details as {revision:string}).revision,sourceFiles:service.readSource(gadget.id).files.map(file=>file.path),
+    revision,updatedRevision:(updated.details as {revision:string}).revision,sourceFiles:(await service.readSourceAsync(gadget.id)).files.map(file=>file.path),
     beforePid:opened.pid,afterPid:state.pid,preservedTasks:value.tasks.length,preservedNotes:value.notes.length,conflictRejected:true};
   fs.writeFileSync(path.join(output,'tool-verification.json'),JSON.stringify(receipt,null,2));console.log(JSON.stringify(receipt));
 } finally{await runtime.disposeAll();db.close();fs.rmSync(root,{recursive:true,force:true})}}

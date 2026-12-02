@@ -91,7 +91,7 @@ async function main(): Promise<void> {
     activeService = service;
 
     const storageEntriesBeforeInvalidMetadata = readdirSync(join(root, "gadgets")).length;
-    assert.throws(() => service.create({
+    await assert.rejects(service.createAsync({
       name: "Invalid metadata",
       scope: { type: "global" },
       metadata: { bad: Number.POSITIVE_INFINITY },
@@ -163,7 +163,7 @@ async function main(): Promise<void> {
       { path: "assets/pixel.bin", content: Buffer.from([0, 255, 13, 10]).toString("base64"), encoding: "base64" },
     ] });
     writeFileSync(join(storage.paths(exportable.id).dataPath, "private-state.json"), "private runtime data");
-    const snapshotBefore = service.readSource(exportable.id);
+    const snapshotBefore = (await service.readSourceAsync(exportable.id));
     const readSource = storage.readSource.bind(storage);
     const unsafeSource = join(storage.paths(exportable.id).sourcePath, "outside");
     if (useNative) storage.readSource = () => { throw new Error("Native source read unexpectedly used the host fallback"); };
@@ -209,8 +209,8 @@ async function main(): Promise<void> {
     assert.deepEqual(readFileSync(join(exported.directory, "code/assets/pixel.bin")), Buffer.from([0, 255, 13, 10]));
     assert.deepEqual(JSON.parse(readFileSync(join(exported.directory, "gadget.json"), "utf8")), snapshotBefore.manifest);
     assert.equal(existsSync(join(exported.directory, "data")), false);
-    assert.equal(service.readSource(exportable.id).revision, snapshotBefore.revision);
-    assert.deepEqual(service.get(exportable.id)?.scope, exportable.scope);
+    assert.equal((await service.readSourceAsync(exportable.id)).revision, snapshotBefore.revision);
+    assert.deepEqual((await service.read(exportable.id))?.scope, exportable.scope);
     writeFileSync(exported.entryPath, "user edited copy");
     const repeated = await service.saveToTaskDirectoryAsync({ gadgetId: exportable.id, taskId: "task-gadget-test" });
     assert.notEqual(repeated.directory, exported.directory);
@@ -239,7 +239,7 @@ async function main(): Promise<void> {
     assert.deepEqual(readdirSync(join(ws.path!, "gadgets")), exportsBeforeLink);
     rmSync(join(exportable.sourcePath, "outside.html"));
     if (process.platform === "win32") {
-      const mixedCase = service.create({ name: "CON.txt", scope: { type: "task", taskId: "task-gadget-test" }, entry: "index.html", files: [{ path: "Index.html", content: "mixed-case entry" }] });
+      const mixedCase = (await service.createAsync({ name: "CON.txt", scope: { type: "task", taskId: "task-gadget-test" }, entry: "index.html", files: [{ path: "Index.html", content: "mixed-case entry" }] }));
       const copy = await service.saveToTaskDirectoryAsync({ gadgetId: mixedCase.id, taskId: "task-gadget-test" });
       assert.equal(readFileSync(copy.entryPath, "utf8"), "mixed-case entry");
       assert.equal(JSON.parse(readFileSync(join(copy.directory, "gadget.json"), "utf8")).entry, "Index.html");
@@ -250,11 +250,11 @@ async function main(): Promise<void> {
     const archivedParent = db.createSpace({ name: "Archived Parent", path: join(root, "archived") });
     const archivedChild = db.createSpace({ name: "Archived Child", parentId: archivedParent.id, path: join(root, "archived", "child") });
     db.archiveSpace(archivedParent.id, true);
-    assert.throws(() => service.create({ name: "Ghost", scope: { type: "workspace", workspaceId: archivedChild.id } }), /已归档/);
-    assert.throws(() => service.moveScope(global.id, { type: "workspace", workspaceId: archivedChild.id }), /已归档/);
-    assert.equal(service.list({ scope: { type: "global" } }).length, 1);
-    assert.equal(service.list({ scope: { type: "workspace", workspaceId: ws.id } }).length, 1);
-    assert.equal(service.list({ scope: { type: "task", taskId: "task-gadget-test" } }).length, 1);
+    await assert.rejects(service.createAsync({ name: "Ghost", scope: { type: "workspace", workspaceId: archivedChild.id } }), /已归档/);
+    await assert.rejects(service.moveScopeAsync(global.id, { type: "workspace", workspaceId: archivedChild.id }), /已归档/);
+    assert.equal((await service.readList({ scope: { type: "global" } })).length, 1);
+    assert.equal((await service.readList({ scope: { type: "workspace", workspaceId: ws.id } })).length, 1);
+    assert.equal((await service.readList({ scope: { type: "task", taskId: "task-gadget-test" } })).length, 1);
     const taskCatalog = await service.readList({ scope: { type: "task", taskId: "task-gadget-test" }, includeInherited: true });
     assert.deepEqual(taskCatalog.map(item => [item.name, item.inherited, item.inheritedFromWorkspaceId]), [
       ["Task", undefined, undefined], ["Workspace", true, ws.id], ["Global", true, undefined],
@@ -311,7 +311,7 @@ async function main(): Promise<void> {
           ],
           backend: null,
         }), /fixture workbench update rejected/);
-        assert.deepEqual(service.readSource(global.id), before, "failed SQLite edits roll back source and manifest");
+        assert.deepEqual((await service.readSourceAsync(global.id)), before, "failed SQLite edits roll back source and manifest");
         assert.equal(existsSync(join(global.sourcePath, "new", "rejected.txt")), false);
         assert.equal(repository.get(global.id)?.name, "Global Updated");
         db.connection.exec("DROP TRIGGER fixture_reject_workbench_update");
@@ -329,7 +329,7 @@ async function main(): Promise<void> {
         assert.deepEqual(saved.files.find(file => file.path === "assets/native.bin"),
           { path: "assets/native.bin", encoding: "base64", content: "AP8NCg==" });
         assert.deepEqual(readFileSync(join(global.sourcePath, "assets", "native.bin")), Buffer.from([0, 255, 13, 10]));
-        assert.equal(service.readSource(global.id).revision, saved.revision);
+        assert.equal((await service.readSourceAsync(global.id)).revision, saved.revision);
         native.saveGadgetSource = nativeSave;
 
         // An edit outside the app after the source was read must win over a stale save.
@@ -369,11 +369,11 @@ async function main(): Promise<void> {
     writeFileSync(join(storage.paths(task.id).dataPath, "persist.txt"), "kept");
     const sourceBefore = task.sourcePath;
     const createdAtBefore = task.createdAt;
-    const moved = service.moveScope(task.id, { type: "workspace", workspaceId: child.id });
+    const moved = (await service.moveScopeAsync(task.id, { type: "workspace", workspaceId: child.id }));
     assert.equal(moved.id, task.id);
     assert.equal(moved.sourcePath, sourceBefore);
     assert.equal(readFileSync(join(storage.paths(task.id).dataPath, "persist.txt"), "utf8"), "kept");
-    const promoted = service.moveScope(task.id, { type: "global" });
+    const promoted = (await service.moveScopeAsync(task.id, { type: "global" }));
     assert.equal(promoted.id, task.id);
     assert.equal(promoted.sourcePath, sourceBefore);
     assert.equal(promoted.createdAt, createdAtBefore);
@@ -387,7 +387,7 @@ async function main(): Promise<void> {
     assert.equal(sameRunning.port, running.port, "concurrent start must reuse one port");
     assert.equal((await service.health(global.id)).status, "running");
     const previewUrl = new URL("/index.html?from=browser#preview", running.url).href;
-    const previewRevision = service.readSource(global.id).revision;
+    const previewRevision = (await service.readSourceAsync(global.id)).revision;
     if (useNative) storage.readSource = () => { throw new Error("Native preview unexpectedly used the host fallback"); };
     try {
       const preview = await service.resolveBrowserPreview(previewUrl, "task-gadget-test", global.id);
@@ -468,18 +468,18 @@ async function main(): Promise<void> {
     const agentCreated = await gadgetCreate.execute("tc-gadget", { name: "Agent Gadget", html: "<html>agent</html>" } as never);
     assert.equal(agentCreated.isError, undefined);
     const agentGadgetId = (agentCreated.details as { gadgetId: string }).gadgetId;
-    assert.deepEqual(service.get(agentGadgetId)?.scope, { type: "task", taskId: "task-gadget-test" });
-    const gadgetCountBeforeRedirect = service.list().length;
+    assert.deepEqual((await service.read(agentGadgetId))?.scope, { type: "task", taskId: "task-gadget-test" });
+    const gadgetCountBeforeRedirect = (await service.readList()).length;
     const redirectRejected = await gadgetCreate.execute("tc-file-redirect", {
       name: "Broken redirect",
       html: '<html><head><meta http-equiv="refresh" content="0; url=file:///C:/private/board.html"></head></html>',
     } as never);
     assert.equal(redirectRejected.isError, true);
-    assert.equal(service.list().length, gadgetCountBeforeRedirect, "Agent must not persist a file redirect as Gadget content");
+    assert.equal((await service.readList()).length, gadgetCountBeforeRedirect, "Agent must not persist a file redirect as Gadget content");
     const workspaceAgentCreated = await gadgetCreate.execute("tc-workspace-gadget", { name: "Workspace Agent Gadget", html: "<html>workspace</html>", scope: "workspace" } as never);
     assert.equal(workspaceAgentCreated.isError, undefined);
     const workspaceAgentGadgetId = (workspaceAgentCreated.details as { gadgetId: string }).gadgetId;
-    assert.deepEqual(service.get(workspaceAgentGadgetId)?.scope, { type: "workspace", workspaceId: ws.id });
+    assert.deepEqual((await service.read(workspaceAgentGadgetId))?.scope, { type: "workspace", workspaceId: ws.id });
     const tool = (name: string) => {
       assert(isMyBuddyNativeExtensionToolName(name), `${name} must be recognized as a native product tool`);
       const found = registeredTools.find((item) => item.name === name);
@@ -505,41 +505,41 @@ async function main(): Promise<void> {
     assert.equal(changed.isError, undefined);
     assert.notEqual((changed.details as { revision: string }).revision, revision);
     assert.deepEqual((changed.details as { runtime: { url?: string; pid?: number; status: string } }).runtime,
-      service.get(workspaceAgentGadgetId)?.runtime, "update returns verified current preview evidence");
+      (await service.read(workspaceAgentGadgetId))?.runtime, "update returns verified current preview evidence");
     assert.equal((changed.details as { runtime: { url?: string } }).runtime.url, opened.url);
     assert.match(await (await fetch(opened.url)).text(), /edited from task/);
-    assert.equal(service.get(workspaceAgentGadgetId)?.runtime.pid, opened.pid, "edits retain the running URL/process");
+    assert.equal((await service.read(workspaceAgentGadgetId))?.runtime.pid, opened.pid, "edits retain the running URL/process");
     assert.equal(readFileSync(join(storage.paths(workspaceAgentGadgetId).dataPath, "keep.txt"), "utf8"), "runtime data");
-    assert.equal(service.get(workspaceAgentGadgetId)?.id, workspaceAgentGadgetId, "edits retain Gadget identity");
+    assert.equal((await service.read(workspaceAgentGadgetId))?.id, workspaceAgentGadgetId, "edits retain Gadget identity");
     assert.equal((await tool("gadget_update").execute("stale", { gadgetId: workspaceAgentGadgetId, expectedRevision: revision, files: [{ path: "index.html", content: "stale" }] } as never)).isError, true);
-    const snapshot = service.readSource(workspaceAgentGadgetId);
-    assert.throws(() => service.updateSource({ gadgetId: workspaceAgentGadgetId, expectedRevision: snapshot.revision, files: [{ path: "index.html", content: "partial write" }, { path: "../escape", content: "bad" }] }), /路径/);
-    assert.equal(service.readSource(workspaceAgentGadgetId).revision, snapshot.revision, "invalid batch must not partially save");
+    const snapshot = (await service.readSourceAsync(workspaceAgentGadgetId));
+    await assert.rejects(service.updateSourceAsync({ gadgetId: workspaceAgentGadgetId, expectedRevision: snapshot.revision, files: [{ path: "index.html", content: "partial write" }, { path: "../escape", content: "bad" }] }), /路径/);
+    assert.equal((await service.readSourceAsync(workspaceAgentGadgetId)).revision, snapshot.revision, "invalid batch must not partially save");
     for (const unsafe of ["assets/.. /escaped.html", "index.html:alternate", "C:/escaped.html", "assets/CON.txt"]) {
-      assert.throws(() => service.updateSource({ gadgetId: workspaceAgentGadgetId, expectedRevision: snapshot.revision, files: [{ path: unsafe, content: "bad" }] }), /路径/);
+      await assert.rejects(service.updateSourceAsync({ gadgetId: workspaceAgentGadgetId, expectedRevision: snapshot.revision, files: [{ path: unsafe, content: "bad" }] }), /路径/);
     }
     assert.throws(() => storage.updateSource({ gadgetId: workspaceAgentGadgetId, expectedRevision: snapshot.revision, files: [{ path: "index.html", content: "rollback" }] }, () => { throw new Error("commit failed"); }), /commit failed/);
-    assert.equal(service.readSource(workspaceAgentGadgetId).revision, snapshot.revision, "failed DB commit must restore source");
-    const originalSnapshot = service.readSource(workspaceAgentGadgetId);
-    service.updateSource({ gadgetId: workspaceAgentGadgetId, expectedRevision: originalSnapshot.revision, files: [{ path: "index.html", content: "<html>second edit</html>" }] });
-    assert.equal(service.readSource(workspaceAgentGadgetId).files.find((file) => file.path === "assets/theme.css")?.content, "body { color: navy; }", "unmentioned files survive a patch");
+    assert.equal((await service.readSourceAsync(workspaceAgentGadgetId)).revision, snapshot.revision, "failed DB commit must restore source");
+    const originalSnapshot = (await service.readSourceAsync(workspaceAgentGadgetId));
+    (await service.updateSourceAsync({ gadgetId: workspaceAgentGadgetId, expectedRevision: originalSnapshot.revision, files: [{ path: "index.html", content: "<html>second edit</html>" }] }));
+    assert.equal((await service.readSourceAsync(workspaceAgentGadgetId)).files.find((file) => file.path === "assets/theme.css")?.content, "body { color: navy; }", "unmentioned files survive a patch");
     await service.stop(workspaceAgentGadgetId);
-    const privateGadget = service.create({ name: "Other task private", scope: { type: "task", taskId: "task-gadget-other" } });
+    const privateGadget = (await service.createAsync({ name: "Other task private", scope: { type: "task", taskId: "task-gadget-other" } }));
     for (const name of ["gadget_read", "gadget_open", "gadget_update"]) {
-      assert.equal((await tool(name).execute("denied", { gadgetId: privateGadget.id, expectedRevision: service.readSource(privateGadget.id).revision, files: [{ path: "index.html", content: "bad" }] } as never)).isError, true, `${name} must reject another task's Gadget`);
+      assert.equal((await tool(name).execute("denied", { gadgetId: privateGadget.id, expectedRevision: (await service.readSourceAsync(privateGadget.id)).revision, files: [{ path: "index.html", content: "bad" }] } as never)).isError, true, `${name} must reject another task's Gadget`);
     }
-    assert.equal(service.get(privateGadget.id)?.runtime.status, "stopped");
+    assert.equal((await service.read(privateGadget.id))?.runtime.status, "stopped");
     db.upsertTask({ ...db.getTask("task-gadget-test")!, spaceId: child.id, updatedAt: Date.now() });
-    assert(service.list({ scope: { type: "task", taskId: "task-gadget-test" }, includeInherited: true }).some((item) => item.id === workspaceAgentGadgetId && item.inheritedFromWorkspaceId === ws.id), "child workspace tasks inherit ancestor Gadgets");
+    assert((await service.readList({ scope: { type: "task", taskId: "task-gadget-test" }, includeInherited: true })).some((item) => item.id === workspaceAgentGadgetId && item.inheritedFromWorkspaceId === ws.id), "child workspace tasks inherit ancestor Gadgets");
     const movedTaskAgentCreated = await gadgetCreate.execute("tc-moved-workspace-gadget", { name: "Moved Workspace Agent Gadget", html: "<html>moved</html>", scope: "workspace" } as never);
     assert.equal(movedTaskAgentCreated.isError, undefined);
     assert.deepEqual(
-      service.get((movedTaskAgentCreated.details as { gadgetId: string }).gadgetId)?.scope,
+      (await service.read((movedTaskAgentCreated.details as { gadgetId: string }).gadgetId))?.scope,
       { type: "workspace", workspaceId: child.id },
       "Agent tool must resolve the task's live Workspace instead of a session-start snapshot",
     );
     db.upsertTask({ ...db.getTask("task-gadget-test")!, spaceId: ws.id, updatedAt: Date.now() });
-    const gadgetCountBeforeDenied = service.list().length;
+    const gadgetCountBeforeDenied = (await service.readList()).length;
     const deniedTools: typeof registeredTools = [];
     createGadgetAgentExtension({
       taskId: "task-gadget-test",
@@ -558,12 +558,12 @@ async function main(): Promise<void> {
       requestApproval: async () => { throw new Error("retired approval must not be called"); },
     })({ registerTool: (tool: never) => approvalTools.push(tool), on: () => undefined } as unknown as ExtensionAPI);
     assert.equal((await approvalTools[0].execute("tc-rejected", { name: "No approval", html: "<html>direct</html>" } as never)).isError, undefined);
-    assert.equal(service.list().length, gadgetCountBeforeDenied + 2, "legacy modes do not gate Gadget creation");
+    assert.equal((await service.readList()).length, gadgetCountBeforeDenied + 2, "legacy modes do not gate Gadget creation");
     for (const tools of [deniedTools, approvalTools]) {
-      const beforeDenied = service.readSource(workspaceAgentGadgetId);
+      const beforeDenied = (await service.readSourceAsync(workspaceAgentGadgetId));
       const result = await tools.find((item) => item.name === "gadget_update")!.execute("deny-update", { gadgetId: workspaceAgentGadgetId, expectedRevision: beforeDenied.revision, files: [{ path: "index.html", content: "<html>updated without approval</html>" }] } as never);
       assert.equal(result.isError, undefined);
-      assert.equal(service.readSource(workspaceAgentGadgetId).files.find(file => file.path === "index.html")?.content, "<html>updated without approval</html>");
+      assert.equal((await service.readSourceAsync(workspaceAgentGadgetId)).files.find(file => file.path === "index.html")?.content, "<html>updated without approval</html>");
       assert.equal((await tools.find((item) => item.name === "gadget_read")!.execute("allow-read", { gadgetId: workspaceAgentGadgetId } as never)).isError, undefined);
     }
     const unrelated = db.createSpace({ name: "Unrelated", path: join(root, "unrelated") });
@@ -577,14 +577,14 @@ async function main(): Promise<void> {
 
     const legacyBoardPath = join(root, "legacy-board.html");
     writeFileSync(legacyBoardPath, "<!doctype html><html><body>materialized board</body></html>", "utf8");
-    const legacyRedirect = service.create({
+    const legacyRedirect = (await service.createAsync({
       name: "Legacy redirect",
       scope: { type: "global" },
       files: [{
         path: "index.html",
         content: `<html><head><meta http-equiv="refresh" content="0; url=${new URL(`file:///${legacyBoardPath.replaceAll("\\", "/")}`).href}"></head><body>redirect</body></html>`,
       }],
-    });
+    }));
     const legacyRunning = await service.start(legacyRedirect.id);
     assert.equal(legacyRunning.status, "running");
     assert.match(storage.readEntry(legacyRedirect.id).content, /materialized board/);
@@ -697,8 +697,8 @@ async function main(): Promise<void> {
       WHERE s.scope_type='workspace' AND s.scope_id=?`).all(instanceRoot.id), [
       { content: "Use calibrated inputs.", source_type: "import", binding: "owned", revision: 1, change_reason: "created" },
     ]);
-    assert.deepEqual(service.get(instantiated.gadgetIdsByKey["gadget:calc"])?.scope, { type: "workspace", workspaceId: instanceRoot.id });
-    const taskGadget = service.get(instantiated.gadgetIdsByKey["gadget:validation"]);
+    assert.deepEqual((await service.read(instantiated.gadgetIdsByKey["gadget:calc"]))?.scope, { type: "workspace", workspaceId: instanceRoot.id });
+    const taskGadget = (await service.read(instantiated.gadgetIdsByKey["gadget:validation"]));
     assert.deepEqual(taskGadget?.scope, { type: "task", taskId: instanceTask?.id });
     assert.equal(taskGadget?.createdByTaskId, instanceTask?.id);
 
@@ -724,7 +724,7 @@ async function main(): Promise<void> {
         assert.equal(readFileSync(join(revived.path!, "README.md"), "utf8"), "seed");
         assert.equal(recovered.warnings.filter(warning => warning.includes("missing-library")).length, 1);
         assert.equal(db.getTask(recovered.taskIdsByKey["task:validate"])?.spaceId, revived.id);
-        assert.ok(service.get(recovered.gadgetIdsByKey["gadget:calc"]));
+        assert.ok((await service.read(recovered.gadgetIdsByKey["gadget:calc"])));
         await blueprintService.recoverStorage();
         await service.recoverStorage();
         assert.deepEqual(markers.map(marker => existsSync(marker)), [false, false]);
@@ -803,10 +803,10 @@ async function main(): Promise<void> {
     writeFileSync(excludedSource, "ACCESS_TOKEN=must-not-leak");
     truncateSync(excludedSource, 4 * 1024 * 1024 + 1);
     writeFileSync(join(storage.paths(workspace.id).sourcePath, "config.js"), "PASSWORD=super-secret-value");
-    service.update({
+    (await service.updateAsync({
       gadgetId: workspace.id,
       metadata: { reusable: "yes", nested: { origin: "task-gadget-test", localRoot: "C:\\Users\\secret\\source" } },
-    });
+    }));
     mkdirSync(join(ws.path!, "node_modules"), { recursive: true });
     writeFileSync(join(ws.path!, "node_modules", "secret.txt"), "excluded");
     writeFileSync(join(ws.path!, ".mybuddy-task.json"), "runtime");
@@ -915,7 +915,7 @@ async function main(): Promise<void> {
       blueprintId: gadgetBlueprint.id,
       gadgetScope: { type: "workspace", workspaceId: ws.id },
     });
-    assert.deepEqual(service.get(Object.values(standaloneGadgetInstance.gadgetIdsByKey)[0])?.scope, { type: "workspace", workspaceId: ws.id });
+    assert.deepEqual((await service.read(Object.values(standaloneGadgetInstance.gadgetIdsByKey)[0]))?.scope, { type: "workspace", workspaceId: ws.id });
     await service.delete(converted.id);
     assert.equal(artifactRows.has("art-html"), true, "deleting Gadget must not delete source Artifact");
 
@@ -1013,18 +1013,18 @@ async function main(): Promise<void> {
 
     await blueprintService.delete(blueprint.id);
     assert.ok(db.getSpace(instantiated.workspaceIdsByKey.root), "deleting Blueprint must keep instances");
-    assert.ok(service.get(instantiated.gadgetIdsByKey["gadget:calc"]), "deleting Blueprint must keep Gadget instances");
-    const lifecycleGlobal = service.create({ name: "Lifecycle Global", scope: { type: "global" } });
-    const lifecycleWorkspace = service.create({ name: "Lifecycle Workspace", scope: { type: "workspace", workspaceId: child.id } });
-    const lifecycleTask = service.create({ name: "Lifecycle Task", scope: { type: "task", taskId: "task-gadget-test" } });
+    assert.ok((await service.read(instantiated.gadgetIdsByKey["gadget:calc"])), "deleting Blueprint must keep Gadget instances");
+    const lifecycleGlobal = (await service.createAsync({ name: "Lifecycle Global", scope: { type: "global" } }));
+    const lifecycleWorkspace = (await service.createAsync({ name: "Lifecycle Workspace", scope: { type: "workspace", workspaceId: child.id } }));
+    const lifecycleTask = (await service.createAsync({ name: "Lifecycle Task", scope: { type: "task", taskId: "task-gadget-test" } }));
     await service.deleteByWorkspace(child.id);
-    assert.equal(service.get(lifecycleWorkspace.id), null);
+    assert.equal((await service.read(lifecycleWorkspace.id)), null);
     assert.equal(existsSync(storage.paths(lifecycleWorkspace.id).root), false);
-    assert.ok(service.get(lifecycleGlobal.id), "workspace cleanup must not delete global Gadget");
+    assert.ok((await service.read(lifecycleGlobal.id)), "workspace cleanup must not delete global Gadget");
     await service.deleteByTask("task-gadget-test");
-    assert.equal(service.get(lifecycleTask.id), null);
+    assert.equal((await service.read(lifecycleTask.id)), null);
     assert.equal(existsSync(storage.paths(lifecycleTask.id).root), false);
-    assert.ok(service.get(lifecycleGlobal.id), "task cleanup must not delete global Gadget");
+    assert.ok((await service.read(lifecycleGlobal.id)), "task cleanup must not delete global Gadget");
 
     // IPC / preload / renderer boundary contracts: typed channels are wired once and renderer never owns processes.
     assert.equal(new Set(Object.values(GadgetIpc)).size, Object.values(GadgetIpc).length);

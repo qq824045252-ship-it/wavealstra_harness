@@ -34,8 +34,8 @@ const service = new GadgetService({ repository: new GadgetRepository(db.connecti
   workspaceEffectiveArchived: () => false, taskExists: (id: string) => Boolean(db.getTask(id)),
   taskWorkspaceId: (id: string) => db.getTask(id)?.spaceId ?? null, workspaceAncestors: () => [],
 } as any);
-const gadget = service.create({ name: "VPS fixture", scope: { type: "workspace", workspaceId: space.id },
-  files: [{ path: "index.html", content: "<!doctype html><html><body><h1>VPS original</h1><p>Keep fixture marker 7821.</p></body></html>" }] });
+const gadget = (await service.createAsync({ name: "VPS fixture", scope: { type: "workspace", workspaceId: space.id },
+  files: [{ path: "index.html", content: "<!doctype html><html><body><h1>VPS original</h1><p>Keep fixture marker 7821.</p></body></html>" }] }));
 const extension = createGadgetAgentExtension({ taskId: "live-fixture", service, getPermissionMode: () => "auto",
   getWorkspaceId: () => space.id, requestApproval: async () => { throw Error("No approval expected in this isolated fixture"); } } as any);
 const definitions: any[] = []; await extension({ registerTool: (tool: any) => definitions.push(tool) } as any);
@@ -63,9 +63,9 @@ try {
   await session.prompt("当前工作空间已有一个名为 VPS fixture 的 Gadget。请找到它，读取现有源码，把页面主标题改成 VPS live verified，保留其他内容，再打开。不要创建新 Gadget。");
   assert(!session.state.errorMessage, session.state.errorMessage);
   assert.deepEqual(calls, ["gadget_list", "gadget_read", "gadget_update", "gadget_open"]);
-  const html = service.readSource(gadget.id).files.find(file => file.path === "index.html")!.content;
+  const html = (await service.readSourceAsync(gadget.id)).files.find(file => file.path === "index.html")!.content;
   assert(html.includes("VPS live verified")); assert(html.includes("Keep fixture marker 7821."));
   assert(events.includes("open-requested"));
-  assert.equal(service.list({ scope: { type: "workspace", workspaceId: space.id } }).length, 1);
+  assert.equal((await service.readList({ scope: { type: "workspace", workspaceId: space.id } })).length, 1);
   console.log(JSON.stringify({ passed: true, model: modelId, calls, fixture: root, updatedSameGadget: true, openRequested: true }));
 } finally { clearTimeout(timeout); session.dispose(); await host.disposeAll(); db.close(); }

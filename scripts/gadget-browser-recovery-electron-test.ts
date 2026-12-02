@@ -25,8 +25,8 @@ const timer=setTimeout(()=>app.exit(1),60000);
 (async()=>{await app.whenReady();win=new BrowserWindow({show:false,width:1000,height:800});await win.loadURL("data:text/html,isolated Gadget browser recovery");host=new BrowserHost(()=>true);host.attach(win);host.setBounds({x:0,y:0,width:900,height:700});
 const browser=new BrowserAutomationService(()=>host!);browser.setGadgetPreviewResolver((url,taskId,gadgetId)=>service.resolveBrowserPreview(url,taskId,gadgetId));
 const a={taskId:"task-a"},b={taskId:"task-b"};
-const gadget=service.create({name:"Gadget A",scope:{type:"task",taskId:a.taskId},files:[{path:"index.html",content:"<body><h1>Version 1</h1><input id='note'><button id='save' onclick='document.body.dataset.writes=String(Number(document.body.dataset.writes||0)+1)'>Save once</button></body>"}]});
-service.update({gadgetId:gadget.id,name:"Renamed without source reload"});assert.equal(events.at(-1)?.sourceChanged,undefined,"metadata updates must not invalidate retained documents");
+const gadget=(await service.createAsync({name:"Gadget A",scope:{type:"task",taskId:a.taskId},files:[{path:"index.html",content:"<body><h1>Version 1</h1><input id='note'><button id='save' onclick='document.body.dataset.writes=String(Number(document.body.dataset.writes||0)+1)'>Save once</button></body>"}]}));
+(await service.updateAsync({gadgetId:gadget.id,name:"Renamed without source reload"}));assert.equal(events.at(-1)?.sourceChanged,undefined,"metadata updates must not invalidate retained documents");
 const first=await service.start(gadget.id);assert.equal(first.status,"running");
 const initial=await browser.execute({action:"navigate",url:first.url},undefined,a);assert(initial.tabId);const page=host.getTabHost(initial.tabId)!;const firstWc=page.inspectionWebContents!.id;
 await browser.execute({action:"read"},undefined,a);await browser.execute({action:"fill",selector:"#note",text:"UNSAVED-A"},undefined,a);
@@ -40,14 +40,14 @@ const beforeUnauthorized=(await service.health(gadget.id)).pid;await assert.reje
 await assert.rejects(browser.execute({action:"navigate",url:first.url!.replace("127.0.0.1","localhost")},undefined,b),e=>e instanceof BrowserAutomationError && /其它任务/.test(e.message));
 assert.equal(await service.resolveBrowserPreview("http://127.0.0.1:1/",a.taskId),null);report.checks.push({name:"task-and-origin-boundary",passed:true});
 await browser.execute({action:"read"},undefined,a);await browser.execute({action:"click",selector:"#save"},undefined,a);assert.equal(await page.inspectionWebContents!.executeJavaScript("document.body.dataset.writes"),"1");
-const revision=service.readSource(gadget.id).revision;await service.stop(gadget.id);const stopped=service.get(gadget.id)!.runtime;assert.equal(stopped.diagnostics?.reason,"explicit_stop");assert.equal(stopped.url,undefined);
-const recovered=await browser.execute({action:"navigate",url:first.url},undefined,a);assert.equal(recovered.tabId,initial.tabId);assert.equal(recovered.recoveredFromUrl,first.url);assert.notEqual(recovered.url,first.url);assert.equal(service.readSource(gadget.id).revision,revision);assert.equal(await page.inspectionWebContents!.executeJavaScript("document.body.dataset.writes"),undefined,"no replay of the earlier click");
+const revision=(await service.readSourceAsync(gadget.id)).revision;await service.stop(gadget.id);const stopped=(await service.read(gadget.id))!.runtime;assert.equal(stopped.diagnostics?.reason,"explicit_stop");assert.equal(stopped.url,undefined);
+const recovered=await browser.execute({action:"navigate",url:first.url},undefined,a);assert.equal(recovered.tabId,initial.tabId);assert.equal(recovered.recoveredFromUrl,first.url);assert.notEqual(recovered.url,first.url);assert.equal((await service.readSourceAsync(gadget.id)).revision,revision);assert.equal(await page.inspectionWebContents!.executeJavaScript("document.body.dataset.writes"),undefined,"no replay of the earlier click");
 report.checks.push({name:"normal-stop-old-url-recovers-by-gadget-id",oldUrl:first.url,newUrl:recovered.url,sameTab:true,noWriteReplay:true,diagnostics:stopped.diagnostics});
-const updated=service.readSource(gadget.id);service.updateSource({gadgetId:gadget.id,expectedRevision:updated.revision,files:[{path:"index.html",content:updated.files[0].content.replace("Version 1","Version 2")}]});
+const updated=(await service.readSourceAsync(gadget.id));(await service.updateSourceAsync({gadgetId:gadget.id,expectedRevision:updated.revision,files:[{path:"index.html",content:updated.files[0].content.replace("Version 1","Version 2")}]}));
 assert.equal(events.at(-1)?.sourceChanged,true,"source writes must explicitly invalidate retained documents");
 await browser.execute({action:"navigate",url:recovered.url},undefined,a);assert.match((await browser.execute({action:"read"},undefined,a)).text!,/Version 2/);report.checks.push({name:"source-revision-refreshes-same-url",passed:true});
 const freshAutomation = new BrowserAutomationService(()=>host!);freshAutomation.setGadgetPreviewResolver((url,id,gadgetId)=>service.resolveBrowserPreview(url,id,gadgetId));
-const again=service.readSource(gadget.id);service.updateSource({gadgetId:gadget.id,expectedRevision:again.revision,files:[{path:"index.html",content:again.files[0].content.replace("Version 2","Version 3")}]});
+const again=(await service.readSourceAsync(gadget.id));(await service.updateSourceAsync({gadgetId:gadget.id,expectedRevision:again.revision,files:[{path:"index.html",content:again.files[0].content.replace("Version 2","Version 3")}]}));
 await freshAutomation.execute({action:"navigate",url:recovered.url},undefined,a);assert.match((await freshAutomation.execute({action:"read"},undefined,a)).text!,/Version 3/);report.checks.push({name:"first-automation-refreshes-untracked-source-revision",passed:true});
 await service.stop(gadget.id);const many=await Promise.all(Array.from({length:6},()=>service.resolveBrowserPreview(first.url!,a.taskId)));assert.equal(new Set(many.map(value=>value!.runtime.pid)).size,1);report.checks.push({name:"concurrent-recovery-one-child",pid:many[0]!.runtime.pid});
 host.closeTab(initial.tabId);for(let i=0;i<50&&host.getTabHost(initial.tabId);i++)await new Promise(r=>setTimeout(r,20));
@@ -70,7 +70,7 @@ report.checks.push({name:"local-file-revisit-preserves-input-until-source-change
 // Simulate a reused port in two owned runtime generations without allocating or touching that port.
 const collisionRuntime={start:async(d:GadgetDescriptor)=>({gadgetId:d.id,status:"running" as const,url:"http://127.0.0.1:41999/",port:41999,pid:123})} as unknown as GadgetRuntime;
 const collision=new GadgetService({repository,storage,registry:new GadgetRegistry(),runtime:collisionRuntime,workspaceExists:()=>false,workspaceEffectiveArchived:()=>false,taskExists:id=>[a.taskId,b.taskId].includes(id),taskWorkspaceId:()=>null,workspaceAncestors:()=>[]});
-const otherGadget=collision.create({name:"Other task",scope:{type:"task",taskId:b.taskId},files:[{path:"index.html",content:"<body>Other task</body>"}]});
+const otherGadget=(await collision.createAsync({name:"Other task",scope:{type:"task",taskId:b.taskId},files:[{path:"index.html",content:"<body>Other task</body>"}]}));
 await collision.start(gadget.id);await collision.start(otherGadget.id);
 await assert.rejects(collision.resolveBrowserPreview("http://localhost:41999/",a.taskId),/不同 Gadget/);
 assert.equal((await collision.resolveBrowserPreview("http://localhost:41999/",a.taskId,gadget.id))!.gadgetId,gadget.id);
