@@ -67,6 +67,8 @@ export async function verifyConversationBranchLineage(db: AppDatabase, backgroun
   assert.deepEqual(await service.getInfo(workspaceChild), { ...info, parentExists: false });
   assert.deepEqual((await service.listChildren(parentId)).map(row => row.parentExists), [false, false]);
   assert.deepEqual(await background.applicationDatabaseIdentity(), db.coreIdentity);
-  assert.equal(await background.readConversationBranchData("children", parentId), undefined);
+  // Core now rejects an executed read instead of resolving it to undefined; the role check
+  // must surface as a read failure rather than look like "no rows".
+  await assert.rejects(background.readConversationBranchData("children", parentId), /restricted to the desktop UI client/);
   console.log("PASS Core conversation lineage preserves visible direct children and deleted-parent history, and rejects non-UI reads");
 }

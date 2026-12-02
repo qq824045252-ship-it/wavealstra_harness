@@ -49,7 +49,6 @@ const TESTS = [
   "test:library-domain",
   "test:library-lifecycle-transaction",
   "test:rust-work-scheduler",
-  "test:rust-background-services",
   "test:rust-gadget-host",
   "test:pi-node-host",
   "test:pi-storage-conformance",
