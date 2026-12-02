@@ -10,7 +10,7 @@ pub struct TaskRow {
     space_id: Option<String>,
     project_id: Option<String>,
     status: Option<String>,
-    updated_at: i64,
+    updated_at: f64,
     session_file: Option<String>,
     cwd: Option<String>,
     welcome_mode: Option<String>,
