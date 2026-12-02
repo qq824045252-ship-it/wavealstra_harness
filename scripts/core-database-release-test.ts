@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { AppDatabase, CURRENT_DATABASE_SCHEMA_VERSION } from "../src/main/db/AppDatabase";
-import { initializeCoreDatabase, preparePackagedCoreDatabase, shutdownCoreWorker } from "../src/main/platform/core-client";
+import { initializeCoreDatabase, shutdownCoreWorker } from "../src/main/platform/core-client";
+import { preparePackagedCoreDatabase } from "../src/main/platform/core-package-upgrade";
 import { locateRuntimeAudit } from "../src/main/platform/runtime-audit";
 
 const executable = process.env.RUNTIME_AUDIT_BINARY ?? locateRuntimeAudit(process.cwd());

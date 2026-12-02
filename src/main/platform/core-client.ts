@@ -13,14 +13,14 @@ import { coreChildEnvironment } from "./core-environment";
 const execFileAsync = promisify(execFile);
 
 const PROTOCOL = 89;
-const CONNECT_TIMEOUT_MS = 12_000;
-const ATTEMPT_TIMEOUT_MS = 1_200;
+export const CONNECT_TIMEOUT_MS = 12_000;
+export const ATTEMPT_TIMEOUT_MS = 1_200;
 const MAX_HANDSHAKE_BYTES = 8_192;
-const RELEASE_VERSION = /^[0-9][a-zA-Z0-9.+-]{0,127}$/;
+export const RELEASE_VERSION = /^[0-9][a-zA-Z0-9.+-]{0,127}$/;
 
 export type CoreClientRole = "ui" | "execution-host" | "background-service";
 
-interface CoreEndpoint {
+export interface CoreEndpoint {
   pid: number;
   workerPid: number;
   port: number;
@@ -200,7 +200,7 @@ function abortError(): Error {
   return error;
 }
 
-async function pause(milliseconds: number, signal?: AbortSignal): Promise<void> {
+export async function pause(milliseconds: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) throw abortError();
   await new Promise<void>((resolvePause, reject) => {
     const done = () => { signal?.removeEventListener("abort", abort); resolvePause(); };
@@ -210,7 +210,7 @@ async function pause(milliseconds: number, signal?: AbortSignal): Promise<void> 
   });
 }
 
-function samePath(a: string, b: string): boolean {
+export function samePath(a: string, b: string): boolean {
   // Native canonical Windows paths may include the extended-length prefix.
   const normal = (path: string) => resolve(path.replace(/^\\\\\?\\/, ""));
   return process.platform === "win32" ? normal(a).toLowerCase() === normal(b).toLowerCase() : normal(a) === normal(b);
@@ -231,7 +231,7 @@ async function resolveCoreDatabasePath(path: string): Promise<string> {
   return join(await realpath(dirname(path)), basename(path));
 }
 
-async function readEndpoint(dataDirectory: string, ...databases: string[]): Promise<CoreEndpoint | undefined> {
+export async function readEndpoint(dataDirectory: string, ...databases: string[]): Promise<CoreEndpoint | undefined> {
   let value: Partial<CoreEndpoint>;
   try { value = JSON.parse(await readFile(join(dataDirectory, "core.json"), "utf8")) as Partial<CoreEndpoint>; }
   catch (error) {
@@ -253,7 +253,7 @@ async function readEndpoint(dataDirectory: string, ...databases: string[]): Prom
   return value as CoreEndpoint;
 }
 
-function connectEndpoint(endpoint: CoreEndpoint, signal?: AbortSignal, timeoutMs = ATTEMPT_TIMEOUT_MS, identity?: { role?: CoreClientRole; clientId?: string }): Promise<RuntimeCoreClient> {
+export function connectEndpoint(endpoint: CoreEndpoint, signal?: AbortSignal, timeoutMs = ATTEMPT_TIMEOUT_MS, identity?: { role?: CoreClientRole; clientId?: string }): Promise<RuntimeCoreClient> {
   return new Promise((resolveClient, reject) => {
     if (signal?.aborted) { reject(abortError()); return; }
     const socket = connect({ host: "127.0.0.1", port: endpoint.port });
@@ -307,7 +307,7 @@ function connectEndpoint(endpoint: CoreEndpoint, signal?: AbortSignal, timeoutMs
 }
 
 const binaryFingerprints = new Map<string, { stamp: string; hash: string }>();
-async function fingerprint(file: string, published = false): Promise<string> {
+export async function fingerprint(file: string, published = false): Promise<string> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const before = await stat(file, { bigint: true });
     const stamp = `${before.dev}:${before.ino}:${before.size}:${before.mtimeNs}:${before.ctimeNs}`;
@@ -330,7 +330,7 @@ async function fingerprint(file: string, published = false): Promise<string> {
   throw new Error("Core executable changed while its fingerprint was being read");
 }
 
-function immutableBinaryPath(dataDirectory: string, hash: string): string {
+export function immutableBinaryPath(dataDirectory: string, hash: string): string {
   return join(dataDirectory, "core-binaries", hash, process.platform === "win32" ? "mybuddy-runtime-audit.exe" : "mybuddy-runtime-audit");
 }
 
@@ -394,7 +394,7 @@ async function stopEndpoint(endpoint: CoreEndpoint, dataDirectory: string, guard
   await waitForCoreDatabaseOwnership(guardExecutable, dataDirectory, deadline, signal);
 }
 
-async function waitForCoreDatabaseOwnership(guardExecutable: string, dataDirectory: string, deadline: number, signal?: AbortSignal): Promise<void> {
+export async function waitForCoreDatabaseOwnership(guardExecutable: string, dataDirectory: string, deadline: number, signal?: AbortSignal): Promise<void> {
   // Endpoint disappearance alone does not prove a worker is gone. Acquiring both OS
   // guards proves the retired parent and its worker released ownership before reuse.
   const remaining = () => Math.max(1, deadline - Date.now());
@@ -407,115 +407,6 @@ async function waitForCoreDatabaseOwnership(guardExecutable: string, dataDirecto
     } catch (error) { last = error; await pause(Math.min(20, remaining()), signal); }
   }
   throw new Error(`Core did not release process ownership: ${String(last)}`);
-}
-
-async function optionalRegularFile(path: string) {
-  try {
-    const metadata = await lstat(path);
-    if (!metadata.isFile()) throw new Error(`升级数据库要求使用普通文件：${path}`);
-    return metadata;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
-}
-
-async function isCurrentDatabaseRelease(directory: string, database: string, releaseVersion: string): Promise<boolean> {
-  const stamp = join(directory, "database-release.json");
-  const [databaseFile, stampFile] = await Promise.all([optionalRegularFile(database), optionalRegularFile(stamp)]);
-  if (!stampFile) return false;
-  if (stampFile.size > 4096) throw new Error("数据库版本记录过大，无法确认升级");
-  const saved = JSON.parse(await readFile(stamp, "utf8")) as { releaseVersion?: unknown; databaseGeneration?: unknown; sqliteCutoverRecorded?: unknown } | null;
-  if (typeof saved?.releaseVersion !== "string" || !RELEASE_VERSION.test(saved.releaseVersion) ||
-      typeof saved.databaseGeneration !== "string" || !saved.databaseGeneration.trim() || Object.keys(saved).some(key => !["releaseVersion", "databaseGeneration", "sqliteCutoverRecorded"].includes(key)) ||
-      (saved.sqliteCutoverRecorded !== undefined && typeof saved.sqliteCutoverRecorded !== "boolean")) {
-    throw new Error("数据库版本记录无效，无法确认升级");
-  }
-  return Boolean(databaseFile?.size) && saved.sqliteCutoverRecorded === true && saved.releaseVersion === releaseVersion;
-}
-
-async function stopPriorCoreForUpgrade(endpoint: CoreEndpoint, executable: string, directory: string): Promise<void> {
-  const transport = await connectEndpoint(endpoint, undefined, ATTEMPT_TIMEOUT_MS, { role: "ui", clientId: `package-upgrade-${process.pid}` }).catch(error => {
-    if ((error as NodeJS.ErrnoException).code === "ECONNREFUSED") return undefined;
-    throw error;
-  });
-  // A stale descriptor does not prove ownership is free. The initializer will
-  // still have to acquire both guards before touching any database file.
-  if (!transport) return;
-  const { CoreBusinessClient } = await import("./core-business-client");
-  const { RuntimeAuditUnknownOperationError } = await import("./runtime-audit");
-  const prior = CoreBusinessClient.attachAuthenticated(transport);
-  let stopUnconfirmed: Error | undefined;
-  try {
-    const original = immutableBinaryPath(directory, endpoint.binaryHash);
-    if (await fingerprint(original) !== endpoint.binaryHash) throw new Error("升级前 Core 可执行文件身份校验失败");
-    const status = await prior.piHost<{ hosts?: Array<{ pid: number; status: string; dbPath: string }> }>({ action: "status" });
-    if (!Array.isArray(status.hosts)) throw new Error("Core 未确认旧 Pi 宿主列表");
-    const hosts = status.hosts.filter(host => ["launching", "starting", "bootstrapping", "running"].includes(host.status));
-    if (hosts.some(host => !Number.isSafeInteger(host.pid) || host.pid < 0 || host.pid === process.pid ||
-        typeof host.dbPath !== "string" || !samePath(host.dbPath, endpoint.dbPath))) throw new Error("升级前 Pi 宿主归属未确认");
-    const stopped = await prior.piHost<{ stopped?: number }>({ action: "stop", reason: "package_upgrade" });
-    if (typeof stopped.stopped !== "number" || !Number.isSafeInteger(stopped.stopped) || stopped.stopped < 0) {
-      throw new Error("Core 未确认旧 Pi 宿主已停止");
-    }
-    const stillRunning = ({ pid }: { pid: number }) => {
-      if (!pid) return false;
-      try { process.kill(pid, 0); return true; }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
-        throw error;
-      }
-    };
-    const deadline = Date.now() + CONNECT_TIMEOUT_MS;
-    while (hosts.some(stillRunning)) {
-      if (Date.now() >= deadline) throw new Error("旧 Pi 宿主在升级前未退出");
-      await pause(40);
-    }
-    try {
-      const reply = await prior.assistantLifecycle("stop", { reason: "package_upgrade" });
-      if (reply.status !== "ok" || reply.state.mode !== "stopped_explicitly") throw new Error("Core 未确认升级停机");
-    } catch (error) {
-      if (!(error instanceof RuntimeAuditUnknownOperationError)) throw error;
-      stopUnconfirmed = error;
-    }
-  } finally {
-    await prior.close();
-  }
-  await waitForCoreDatabaseOwnership(executable, directory, Date.now() + CONNECT_TIMEOUT_MS);
-  if (stopUnconfirmed) {
-    const { readCoreLifecycleFile } = await import("./core-autostart");
-    const lifecycle = await readCoreLifecycleFile(directory);
-    if (lifecycle.mode !== "stopped_explicitly" || lifecycle.reason !== "package_upgrade") throw stopUnconfirmed;
-  }
-}
-
-/** The guarded Rust initializer clears the pre-SQLite stores once and preserves the
- * current database when the packaged release changes. It alone writes the release stamp. */
-export async function preparePackagedCoreDatabase(executable: string, dataDirectory: string, expectedVersion: number,
-  releaseVersion: string): Promise<void> {
-  if (!RELEASE_VERSION.test(releaseVersion)) throw new Error("MyBuddy 应用版本无效，无法确认升级");
-  if (!(await stat(executable)).isFile()) throw new Error("Rust 核心程序缺失，无法检查发行版本数据库");
-  await access(executable, constants.X_OK);
-  const requestedDirectory = resolve(dataDirectory);
-  if (basename(requestedDirectory) !== ".mybuddy") throw new Error("升级数据库要求使用 MyBuddy 数据目录");
-  await mkdir(requestedDirectory, { recursive: true });
-  let ancestor = requestedDirectory;
-  for (;;) {
-    if (!(await lstat(ancestor)).isDirectory()) throw new Error("升级数据库要求使用普通 MyBuddy 数据目录");
-    const parent = dirname(ancestor);
-    if (parent === ancestor) break;
-    ancestor = parent;
-  }
-  const directory = await realpath(requestedDirectory);
-  const database = join(directory, "app.db");
-  if (await isCurrentDatabaseRelease(directory, database, releaseVersion)) return;
-  const previous = await readEndpoint(directory, database);
-  if (previous) {
-    if (await isCurrentDatabaseRelease(directory, database, releaseVersion)) return;
-    await optionalRegularFile(previous.dbPath);
-    await stopPriorCoreForUpgrade(previous, executable, directory);
-  }
-  await initializeCoreDatabase(executable, requestedDirectory, join(requestedDirectory, "app.db"), expectedVersion, releaseVersion);
 }
 
 function isTransportFailure(error: unknown): boolean {
