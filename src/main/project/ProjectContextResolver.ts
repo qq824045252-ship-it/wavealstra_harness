@@ -82,6 +82,13 @@ export class ProjectContextResolver {
     return context ? this.resolve(context.project, context.todos, context.pins) : null;
   }
 
+  /** Core-safe variant of resolveTask; the host path keeps the synchronous read. */
+  async readResolvedTask(taskId: string): Promise<ResolvedProjectContext | null> {
+    if (!this.db.runtimeAuditReader?.supervised) return this.resolveTask(taskId);
+    const projectId = (await this.db.readTask(taskId, { includeExpertBinding: false }))?.projectId;
+    return projectId ? this.readResolvedProject(projectId) : null;
+  }
+
   private resolve(project: ProjectDetailsDto, todos: ProjectTodoDto[], pins: ProjectContextPinDto[]): ResolvedProjectContext {
     // Archived Projects remain a dynamic context source for Tasks that were
     // already bound. Archive only hides the Project and blocks new bindings.
@@ -115,6 +122,13 @@ export class ProjectContextResolver {
   inspectProjectResources(projectId: string): ProjectResourceInspectionDto | null {
     const project = this.projects.get(projectId);
     return project ? this.resolveResources(project).inspection : null;
+  }
+
+  /** Core-safe variant of inspectProjectResources. */
+  async readInspection(projectId: string): Promise<ProjectResourceInspectionDto | null> {
+    if (!this.db.runtimeAuditReader?.supervised) return this.inspectProjectResources(projectId);
+    const context = await this.projects.readContextSnapshot(projectId);
+    return context ? this.resolveResources(context.project).inspection : null;
   }
 
   /**
