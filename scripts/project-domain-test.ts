@@ -81,10 +81,8 @@ async function readResource(projectId: string, resourceId: string) {
   return (await service.readDetails(projectId))?.resources.find((resource) => resource.id === resourceId);
 }
 
-/** Resolve a Task's Project context without the host-only resolver.resolveTask(). */
 async function resolvedTask(taskId: string) {
-  const task = await db.readTask(taskId);
-  return task?.projectId ? resolver.readResolvedProject(task.projectId) : null;
+  return resolver.readResolvedTask(taskId);
 }
 
 type AuditInput = Parameters<RuntimeContextSnapshotRepository["record"]>[0];
@@ -867,15 +865,12 @@ try {
   const largeFile = join(root, "large.txt");
   writeFileSync(largeFile, "z".repeat(64 * 1024 + 1));
   const tooLarge = await service.createResourceAsync({ projectId: healthProject.id, kind: "file", title: "Large", value: largeFile });
-  // inspectProjectResources is host-only; Core proves the same selection through the resolved context.
-  if (!useNative) {
-    const inspection = resolver.inspectProjectResources(healthProject.id);
-    assert.equal(inspection?.items.find((item) => item.resourceId === nearBudget.id)?.status, "ready");
-    assert.equal(inspection?.items.find((item) => item.resourceId === budgetSkipped.id)?.status, "ready");
-    assert.equal(inspection?.items.find((item) => item.resourceId === missing.id)?.status, "missing");
-    assert.equal(inspection?.items.find((item) => item.resourceId === binary.id)?.status, "binary");
-    assert.equal(inspection?.items.find((item) => item.resourceId === tooLarge.id)?.status, "ready");
-  }
+  const inspection = await resolver.readInspection(healthProject.id);
+  assert.equal(inspection?.items.find((item) => item.resourceId === nearBudget.id)?.status, "ready");
+  assert.equal(inspection?.items.find((item) => item.resourceId === budgetSkipped.id)?.status, "ready");
+  assert.equal(inspection?.items.find((item) => item.resourceId === missing.id)?.status, "missing");
+  assert.equal(inspection?.items.find((item) => item.resourceId === binary.id)?.status, "binary");
+  assert.equal(inspection?.items.find((item) => item.resourceId === tooLarge.id)?.status, "ready");
   const healthDetails = async () => (await service.readDetails(healthProject.id))!;
   const healthContext = async () => (await resolver.readResolvedProject(healthProject.id))!;
   assert.equal((await healthDetails()).resources.find(item => item.id === nearBudget.id)?.title, "项目参考名称".repeat(100));

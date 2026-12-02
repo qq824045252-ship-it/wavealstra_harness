@@ -130,11 +130,8 @@ async function dbTest(): Promise<void> {
       assert((await list({ channelId: "telegram-default", chatId: "native" })).length === 2, "同一时刻不同文本仍然追加");
     }
 
-    // 容量控制：库内只保留最近 3000 条。Core 读接口单次上限 1000 条且没有 offset，
-    // 所以按 chat 分片写入，才能在不直连 SQLite 的前提下逐片计数：
-    //   - 10 条 probe-*（每 chat 一条）压在最旧处，任何 >3000 的保留上限都会留下其中一条；
-    //   - bulk-a/b/c 共 3010 条是最新的数据，保留上限为 3000 时 bulk-a 正好被裁掉最旧 10 条。
-    // 于是 "probe 全空 + bulk-a 只剩 990 条（最早为 bulk-a-10）" 唯一确定保留上限 = 3000。
+    // 容量控制：库内只保留最近 3000 条。写入 10 条 probe-* 与 bulk-a/b/c 共 3010 条后，
+    // stats 直接给出裁剪后的行数与最早时间，再配合分片读确认保留的是最新数据。
     const base = Date.now();
     for (let i = 0; i < 10; i++) {
       await write({ channelId: "telegram-default", chatId: `probe-${i}`, direction: "in", text: `probe-${i}`, at: base - 2000 + i });
@@ -156,10 +153,17 @@ async function dbTest(): Promise<void> {
       }
     }
 
-    const survivors = await Promise.all(
-      Array.from({ length: 10 }, (_, i) => list({ channelId: "telegram-default", chatId: `probe-${i}` })),
-    );
-    assert(survivors.every(rows => rows.length === 0), "超出保留上限的最旧消息全部被裁剪");
+    const stats = await db.readGatewayMessageStats({ channelId: "telegram-default" });
+    assert(stats.count === 3000, `容量裁剪到 3000（实际 ${stats.count}）`);
+    assert(stats.oldestAt === base + 10, `保留的是最新 3000 条（最早 at=${stats.oldestAt}）`);
+    for (let i = 0; i < 10; i++) {
+      const probe = await db.readGatewayMessageStats({ channelId: "telegram-default", chatId: `probe-${i}` });
+      assert(probe.count === 0 && probe.oldestAt === undefined, `超出保留上限的最旧消息全部被裁剪（probe-${i}）`);
+    }
+    const bulkStats = await db.readGatewayMessageStats({ channelId: "telegram-default", chatId: "bulk-a" });
+    assert(bulkStats.count === 990 && bulkStats.oldestAt === base + 10, `bulk-a 剩 990 条（${bulkStats.count}）`);
+    const missingStats = await db.readGatewayMessageStats({ channelId: "telegram-default", chatId: "missing" });
+    assert(missingStats.count === 0 && missingStats.oldestAt === undefined, "空筛选返回 0 条");
 
     const bulkA = await list({ channelId: "telegram-default", chatId: "bulk-a", limit: 1000 });
     assert(bulkA.length === 990 && bulkA[0].text === "bulk-a-10" && bulkA[bulkA.length - 1].text === "bulk-a-999",
