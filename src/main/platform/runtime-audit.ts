@@ -2997,7 +2997,12 @@ export class RuntimeAuditReader implements PiStorageClient {
       const reason = typeof reply.error === "string" && reply.error
         ? reply.error
         : typeof reply.message === "string" && reply.message ? reply.message : undefined;
-      const knownFailure = (reply.confirmedNoEffect === true || errorCode === "FAILED") && reply.neverStarted !== true;
+      // A worker error frame is a pre-commit failure: core write paths run inside a
+      // transaction, so an Err reply means nothing was committed. Treat it as a real
+      // failure (Route B: only committed/failed) instead of degrading a plain SQL error
+      // into the unknown-receipt state.
+      const explicitFailure = reply.status === "error" && (reason !== undefined || errorCode !== undefined);
+      const knownFailure = (reply.confirmedNoEffect === true || errorCode === "FAILED" || explicitFailure) && reply.neverStarted !== true;
       this.settle(entry, "failed", undefined, reply.neverStarted !== true && !knownFailure, knownFailure, reason, errorCode);
     }
     this.releaseExecution(entry);
