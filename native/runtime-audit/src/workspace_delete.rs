@@ -68,6 +68,9 @@ fn apply(db: &mut Connection, mutation: Mutation) -> Result<()> {
           SELECT 1 FROM task_execution_workspace_state w WHERE w.task_id=tasks.id AND w.state='trashed')",
         [id],
     )?;
+    // projects.default_space_id is ON DELETE SET NULL in the relation catalog; without a real FK
+    // the deleted workspace would otherwise stay referenced as a Project's default folder.
+    tx.execute("UPDATE projects SET default_space_id=NULL WHERE default_space_id=?1", [id])?;
     for sql in [
         "DELETE FROM workspace_library_links WHERE workspace_id=?1 OR library_space_id IN (SELECT id FROM library_spaces WHERE workspace_id=?1)",
         "DELETE FROM workspace_library_collection_links WHERE workspace_id=?1 OR library_space_id IN (SELECT id FROM library_spaces WHERE workspace_id=?1)",

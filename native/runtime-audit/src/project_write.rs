@@ -318,12 +318,26 @@ fn apply(db: &Connection, mutation: Mutation) -> rusqlite::Result<Status> {
             if status != Status::Changed {
                 return Ok(status);
             }
-            if db.execute(
-                "DELETE FROM project_resources WHERE id=?1 AND project_id=?2",
-                params![id, project_id],
-            )? == 0
-            {
+            // project_resources.parent_id is ON DELETE CASCADE in the relation catalog; the schema
+            // has no real FK, so the descendant subtree must be removed here in one transaction.
+            let subtree: Vec<String> = {
+                let mut statement = db.prepare(
+                    "WITH RECURSIVE subtree(id) AS (
+                        SELECT id FROM project_resources WHERE id=?1 AND project_id=?2
+                        UNION ALL
+                        SELECT p.id FROM project_resources p JOIN subtree s ON p.parent_id=s.id
+                         WHERE p.project_id=?2
+                     ) SELECT id FROM subtree",
+                )?;
+                let rows = statement.query_map(params![id, project_id], |row| row.get(0))?;
+                rows.collect::<rusqlite::Result<Vec<String>>>()?
+            };
+            if subtree.is_empty() {
                 return Ok(Status::Missing);
+            }
+            let mut remove = db.prepare("DELETE FROM project_resources WHERE id=?1 AND project_id=?2")?;
+            for resource_id in subtree {
+                remove.execute(params![resource_id, project_id])?;
             }
             touch(db, &project_id, updated_at)?;
         }
