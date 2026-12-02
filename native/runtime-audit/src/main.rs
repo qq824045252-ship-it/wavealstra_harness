@@ -44,7 +44,6 @@ mod cron_plan;
 mod cron_scheduler;
 mod cron_write;
 mod db_schema;
-mod database_release;
 mod diagnostics;
 mod dots_delegation_data;
 mod dots_activity_data;
@@ -1955,7 +1954,7 @@ fn read(
                 attempt,
                 progress,
                 owner_generation,
-                host_generation,
+                host_generation: _,
                 ephemeral: true,
                 stream_seq,
                 ..

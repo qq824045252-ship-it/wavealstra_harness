@@ -516,33 +516,28 @@ fn confirm_spawned_host(
 
 fn defer_interrupted_goals(
     tx: &rusqlite::Transaction<'_>,
-    host_generation: &str,
     now: i64,
 ) -> crate::Result<usize> {
     let mut stmt = tx.prepare(
-        "SELECT c.work_id, c.task_id, c.intent_revision, c.attempt_serial, w.user_id
+        "SELECT c.work_id, w.user_id
          FROM conversation_goal_continuations c LEFT JOIN works w USING (work_id)
          WHERE c.state = 'igniting' ORDER BY c.work_id",
     )?;
     let interrupted = stmt
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?,
-                row.get::<_, i64>(3)?, row.get::<_, Option<String>>(4)?))
-        })?
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)))?
         .collect::<Result<Vec<_>, _>>()?;
     drop(stmt);
-    let operation_id = format!("pi-host-bootstrap:{host_generation}");
-    for (batch_index, (work_id, task_id, intent_revision, attempt_serial, user_id)) in
-        interrupted.iter().enumerate()
-    {
+    for (work_id, user_id) in &interrupted {
         tx.execute(
             "UPDATE conversation_goal_continuations
              SET state = 'deferred', defer_reason = 'restart', deferred_at = ?1, updated_at = max(updated_at, ?1)
              WHERE work_id = ?2 AND state = 'igniting'",
             params![now, work_id],
         )?;
-        let group_id = format!("goal-continuation-restart:{}", json!([host_generation, work_id]));
-}
+        if let Some(uid) = user_id {
+            crate::trigger_effects::touch_work_projection_for_user_in_tx(tx, uid, work_id)?;
+        }
+    }
     Ok(interrupted.len())
 }
 
@@ -1066,7 +1061,7 @@ pub fn execute_write_in_phase(
             let deferred_goals = if another_live_owner {
                 0
             } else {
-                defer_interrupted_goals(&tx, &host_generation, now)?
+                defer_interrupted_goals(&tx, now)?
             };
             let ev = append_event(
                 &tx,
@@ -1666,6 +1661,7 @@ mod tests {
 
     fn setup_test_db() -> Connection {
         let db = Connection::open_in_memory().unwrap();
+        crate::database::register_sql_functions(&db).unwrap();
         db.execute_batch(crate::database::APP_SCHEMA_SQL)
             .unwrap();
         let _ = crate::business_protocol::ensure_tables(&db, &current_core_generation());

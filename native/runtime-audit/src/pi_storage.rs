@@ -606,7 +606,31 @@ fn check_host_generation_not_fenced(db: &Connection, host_generation: Option<&st
     let Some(host_gen) = host_generation else {
         return Ok(None);
     };
-    Ok(None)
+    let has_table: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'core_pi_hosts')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_table {
+        return Ok(None);
+    }
+    // Unregistered hosts (in-process / standalone fixtures) have no row; only a registered
+    // generation marked stopped/retired/failed is rejected.
+    let state: Option<(String, Option<i64>)> = db
+        .query_row(
+            "SELECT status, stopped_at_ms FROM core_pi_hosts WHERE host_generation = ?1",
+            [host_gen],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((status, stopped_at)) = state else {
+        return Ok(None);
+    };
+    let running = stopped_at.is_none() && matches!(status.as_str(), "starting" | "bootstrapping" | "running");
+    if running {
+        return Ok(None);
+    }
+    Ok(Some(format!("Host generation {host_gen} is not running (status={status})")))
 }
 
 fn verify_writer_authority(
@@ -3804,5 +3828,68 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("does not match the copied record"));
+    }
+
+    #[test]
+    fn retired_host_generation_is_fenced_on_open_and_commit() {
+        let mut db = setup_db();
+        let now = now_ms();
+        db.execute(
+            "INSERT INTO core_pi_hosts
+                (host_id, pid, core_generation, host_generation, storage_root, db_path, pi_version, status, started_at_ms, last_heartbeat_ms, stopped_at_ms, last_error)
+             VALUES (?1, 1234, 'core-1', ?2, '/tmp/s', '/tmp/a.db', '1.5.0', 'running', ?3, ?3, NULL, NULL)",
+            params!["host-1", "gen-live", now],
+        )
+        .unwrap();
+
+        let opened = execute(
+            &mut db,
+            Action::OpenWriter {
+                store_id: "store-retire".into(),
+                host_generation: Some("gen-live".into()),
+                lease_holder: Some("holder-1".into()),
+                lease_ttl_ms: Some(30_000),
+                expected_writer_epoch: None,
+                force_takeover: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(opened["ok"], true);
+        let epoch = opened["data"]["writerEpoch"].as_i64().unwrap();
+
+        // Mark the registered host generation retired.
+        db.execute(
+            "UPDATE core_pi_hosts SET status = 'retired', stopped_at_ms = ?1 WHERE host_generation = ?2",
+            params![now + 10, "gen-live"],
+        )
+        .unwrap();
+
+        let late_commit = execute(
+            &mut db,
+            Action::Commit {
+                store_id: "store-retire".into(),
+                writer_epoch: epoch,
+                host_generation: Some("gen-live".into()),
+                batches: vec![vec![]],
+            },
+        )
+        .unwrap();
+        assert_eq!(late_commit["ok"], false);
+        assert_eq!(late_commit["kind"], "fenced");
+
+        let late_open = execute(
+            &mut db,
+            Action::OpenWriter {
+                store_id: "store-retire-new".into(),
+                host_generation: Some("gen-live".into()),
+                lease_holder: Some("holder-1".into()),
+                lease_ttl_ms: Some(30_000),
+                expected_writer_epoch: None,
+                force_takeover: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(late_open["ok"], false);
+        assert_eq!(late_open["kind"], "fenced");
     }
 }

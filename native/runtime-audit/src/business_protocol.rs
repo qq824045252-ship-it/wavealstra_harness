@@ -5,7 +5,6 @@ use crate::core_lease::{self, CoreLifecycleState};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::Path,
@@ -123,6 +122,7 @@ impl StreamOrder {
         Ok(None)
     }
 
+    #[cfg(test)]
     fn complete(&self, last: Option<u64>) -> bool {
         if self.legacy { return last.is_none(); }
         self.pending.is_empty() && match last {
@@ -901,7 +901,7 @@ pub fn execute_ephemeral_progress(
     execution_id: &str,
     attempt: i64,
     progress: Value,
-    owner_generation: Option<&str>,
+    _owner_generation: Option<&str>,
     stream_seq: Option<u64>,
 ) -> crate::Result<Value> {
     let core_gen = current_core_generation();
@@ -1317,7 +1317,7 @@ pub fn execute_execution(
             owner_generation,
             host_generation,
             ephemeral,
-            progress_id,
+            progress_id: _,
             stream_seq,
         } => {
             if !ephemeral && stream_seq.is_some() {
@@ -1330,7 +1330,7 @@ pub fn execute_execution(
                     &execution_id,
                     attempt,
                     progress,
-                    owner_generation.as_deref(),
+                    owner_generation.as_deref().or(host_generation.as_deref()),
                     stream_seq,
                 )?;
                 return Ok(WriteSideEffects {
@@ -1343,7 +1343,9 @@ pub fn execute_execution(
             if let Some(rejection) = verify_executor_identity(client) {
                 return Ok(rejection);
             }
-            if let Some(rejection) = verify_host_running(db, owner_generation.as_deref())? {
+            if let Some(rejection) =
+                verify_host_running(db, owner_generation.as_deref().or(host_generation.as_deref()))?
+            {
                 return Ok(rejection);
             }
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -1421,7 +1423,7 @@ pub fn execute_execution(
             error_message,
             owner_generation,
             host_generation,
-            last_stream_seq,
+            last_stream_seq: _,
         } => {
             if let Some(rejection) = verify_executor_identity(client) {
                 return Ok(rejection);
