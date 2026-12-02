@@ -90,10 +90,10 @@ try {
   const unrelatedPersonal = library.createItem({ spaceId: "personal", kind: "markdown", title: "Unreferenced personal document" });
   const personalAttached = library.createItem({ spaceId: "personal", kind: "markdown", title: "Explicit personal attachment" });
   library.attachToTask({ itemId: personalAttached.id, taskId: "task-context" });
-  assert(context.projectionSources("task-context").some(source => source.id === "workspace-note:workspace-context" && source.text.includes("Manual workspace note")), "saved notes enter actual task evidence projection");
+  assert((await context.projectionSources("task-context")).some(source => source.id === "workspace-note:workspace-context" && source.text.includes("Manual workspace note")), "saved notes enter actual task evidence projection");
 
   await new ProjectNotesService(db).save({ projectId: "proj-a", content: "# Shared project note", expectedRevision: 0 });
-  assert(context.projectionSources("task-context").some(source => source.id === "project-note:proj-a" && source.text.includes("Shared project note")));
+  assert((await context.projectionSources("task-context")).some(source => source.id === "project-note:proj-a" && source.text.includes("Shared project note")));
 
   const first = context.resolveTask("task-context", true);
   assert.equal(context.library(), library, "extensions and context assembly must share one LibraryService truth source");
@@ -105,21 +105,21 @@ try {
   assert(first.libraryCatalog?.includes(ownDoc.title) && first.libraryCatalog.includes(inheritedDoc.title), "catalog includes current and inherited workspace materials");
   assert(first.libraryCatalog?.includes(personalAttached.title), "catalog includes an explicit personal reference");
   assert(!first.libraryCatalog?.includes(siblingDoc.title) && !first.libraryCatalog?.includes(unrelatedPersonal.title), "catalog does not broaden references into sibling or personal libraries");
-  const projectedIds = new Set(context.projectionSources("task-context").map((source) => source.id));
+  const projectedIds = new Set((await context.projectionSources("task-context")).map((source) => source.id));
   assert(projectedIds.has(`library:${ownDoc.id}`) && projectedIds.has(`library:${inheritedDoc.id}`) && projectedIds.has(`library:${personalAttached.id}`));
   assert(!projectedIds.has(`library:${siblingDoc.id}`) && !projectedIds.has(`library:${unrelatedPersonal.id}`), "evidence projection uses the same scope as catalog/tools");
   const referenceFolder = library.createCollection({ spaceId: "personal", name: "Temporary reference" });
   const referenceDoc = library.createItem({ spaceId: "personal", collectionId: referenceFolder.id, kind: "markdown", title: "Revocable reference" });
   const bindings = new WorkspaceLibraryBindingService(db);
   bindings.bindCollection("workspace-context", "personal", referenceFolder.id);
-  const source = context.projectionSources("task-context").find((entry) => entry.id === `library:${referenceDoc.id}`);
+  const source = (await context.projectionSources("task-context")).find((entry) => entry.id === `library:${referenceDoc.id}`);
   assert(source, "bound folder contributes scoped evidence");
-  source.validate();
+  await source.validate();
   bindings.unbindCollection("workspace-context", referenceFolder.id);
-  assert.throws(() => source.validate(), /不可见/, "pending evidence is revoked when its folder reference is removed");
+  await assert.rejects(async () => source.validate(), /不可见/, "pending evidence is revoked when its folder reference is removed");
   const access = source.access;
   assert(access);
-  assert.throws(() => context.validateEvidenceAccess("task-context", access), /不可见/, "restored evidence revalidates the same live scope");
+  await assert.rejects(async () => context.validateEvidenceAccess("task-context", access), /不可见/, "restored evidence revalidates the same live scope");
 
   const trace = assemblePrompt({
     welcomeMode: "working",
