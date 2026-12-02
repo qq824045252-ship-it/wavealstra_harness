@@ -10582,6 +10582,20 @@ html[data-theme="dark"] .hub-toast.err {
   opacity: 1;
 }
 
+.dots-msg-time {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.dots-msg-time-user {
+  margin-top: 3px;
+  padding-right: 4px;
+}
+
 /* ============ 侧边栏折叠 ============ */
 
 .sidebar-expand-float {

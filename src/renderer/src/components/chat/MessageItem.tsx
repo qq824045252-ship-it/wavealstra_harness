@@ -75,6 +75,21 @@ const COLLAPSE_MAX_HEIGHT_PX = 96;
 
 const EMPTY_ARTIFACTS: Artifact[] = [];
 
+function formatDotsMessageTime(ts: number): string {
+  const date = new Date(ts);
+  const now = new Date();
+  const time = clockTime(ts);
+  if (
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+  ) {
+    return time;
+  }
+  const md = `${date.getMonth() + 1}/${date.getDate()} ${time}`;
+  return date.getFullYear() === now.getFullYear() ? md : `${date.getFullYear()}/${md}`;
+}
+
 /**
  * 从完整 prompt 抽出技能 / MCP / 连接器名（历史恢复用；当前会话优先读 message 字段）。
  */
@@ -727,6 +742,15 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
           {message.submissionFailed && <div className="bot-submission-status" role="status">未发送</div>}
           {goalError && <div className="conversation-interaction-error" role="alert">{goalError}</div>}
         </div>
+        {!btw && taskId === DOTS_TASK_ID && message.createdAt > 0 && (
+          <time
+            className="dots-msg-time dots-msg-time-user"
+            dateTime={new Date(message.createdAt).toISOString()}
+            title={new Date(message.createdAt).toLocaleString("zh-CN")}
+          >
+            {formatDotsMessageTime(message.createdAt)}
+          </time>
+        )}
         {/* 用户每条消息外侧右下角：复制 / 导入 / 更多（助手消息不显示） */}
         {!message.submitting && !message.submissionFailed && <MessageActionBar
           copyText={text}
@@ -834,6 +858,15 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
                 : taskId === DOTS_TASK_ID ? <span>MyBuddy Dots</span> : <span className="brand-mybuddy"><span className="brand-my">My</span><span className="brand-buddy">Buddy</span></span>
             )}
           </span>
+          {dotsReply && message.createdAt > 0 && (
+            <time
+              className="dots-msg-time"
+              dateTime={new Date(message.createdAt).toISOString()}
+              title={new Date(message.createdAt).toLocaleString("zh-CN")}
+            >
+              {formatDotsMessageTime(message.createdAt)}
+            </time>
+          )}
           <ChatReplyOutline reply={replyBody} streaming={message.streaming} />
           {dotsReply && !message.streaming && nonEmptyFinalTextBlocks(message.finalBlocks).length > 0 && (
             <button type="button" className="icon-btn" aria-label="复制回复" title="复制回复" onClick={() => void copyFinalText()}>
