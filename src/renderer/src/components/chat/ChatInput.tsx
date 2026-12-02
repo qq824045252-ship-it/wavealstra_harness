@@ -432,7 +432,6 @@ export default function ChatInput({
     refFiles.length > 0 ||
     refTasks.length > 0 ||
     effectiveExternalAgent !== null;
-  const showStreamingMode = executing && hasStreamingDraft && !btwActive;
 
   const [addOpen, setAddOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
@@ -1337,9 +1336,8 @@ export default function ChatInput({
       {stopNotice && stopNotice.taskId === activeTaskId && <div className="consult-composer-notice" role="status">{stopNotice.text}</div>}
       {worktreeTaskId && worktreeError && <div className="mcp-auth-error" role="alert">消息未发送。{worktreeError}</div>}
       <div className="input-box">
-        {(hasAttachChips || showStreamingMode) && (
-          <div className="input-top-row">
         {hasAttachChips && (
+          <div className="input-top-row">
           <div className="input-attach-chips">
             {consultRequested && <span className="attach-chip" data-testid="consult-chip" title="仅当前消息；由主模型显式调用会诊工具">
               <IconUsers size={13} /><span className="attach-chip-name">多模型会诊 · 本条</span>
@@ -1579,50 +1577,6 @@ export default function ChatInput({
             <ComposerAttachmentChips attachments={attachments.filter(a => !refFiles.some(f => f.path && f.path === a.path))}
               onRemove={attachment => setAttachments(previous => previous.filter(item => (item.path ?? item.name) !== (attachment.path ?? attachment.name)))} />
           </div>
-        )}
-        {showStreamingMode && (
-          <div className="streaming-composer-bar">
-            <div className="streaming-composer-actions" ref={streamingModeAnchorRef}>
-              <button
-                type="button"
-                className="streaming-mode-trigger"
-                aria-expanded={streamingModeOpen}
-                aria-haspopup="menu"
-                onClick={() => {
-                  setModelOpen(false);
-                  setAddOpen(false);
-                  setWorkspaceOpen(false);
-                  setStreamingModeOpen((v) => !v);
-                }}
-                title={STREAMING_SEND_MODE_DESCRIPTIONS[streamingSendMode]}
-              >
-                <IconLink size={13} />
-                <span>{STREAMING_SEND_MODE_LABELS[streamingSendMode]}</span>
-                <IconChevronDown size={12} />
-              </button>
-              {streamingModeOpen && (
-                <div className="streaming-mode-menu" role="menu">
-                  {(["continue", "steer", "interrupt"] as StreamingSendMode[]).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      className={`streaming-mode-item${streamingSendMode === mode ? " active" : ""}`}
-                      role="menuitem"
-                      onClick={() => {
-                        setStreamingSendMode(mode);
-                        setStreamingModeOpen(false);
-                        textareaRef.current?.focus();
-                      }}
-                    >
-                      <span>{STREAMING_SEND_MODE_LABELS[mode]}</span>
-                      <small>{STREAMING_SEND_MODE_DESCRIPTIONS[mode]}</small>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
           </div>
         )}
         <ChatComposer
@@ -1898,15 +1852,54 @@ export default function ChatInput({
                   避免按钮语义与实际路由不一致；主任务 stop 按钮保留（显式主任务控制）。
                   Enhance 进行中同样隐藏：continue 不得与增强并发（send() 内部另有防御） */}
               {hasStreamingDraft && !btwActive && !effectiveExternalAgent && enhance.status !== "enhancing" && (
-                <button
-                  type="button"
-                  className="send-btn"
-                  onClick={() => void send()}
-                  title={`${STREAMING_SEND_MODE_LABELS[streamingSendMode]} (Enter)`}
-                  aria-label={STREAMING_SEND_MODE_LABELS[streamingSendMode]}
-                >
-                  <IconArrowUp size={16} />
-                </button>
+                <div className="send-split-group" ref={streamingModeAnchorRef}>
+                  <button
+                    type="button"
+                    className="send-btn send-split-main"
+                    onClick={() => void send()}
+                    title={`${STREAMING_SEND_MODE_LABELS[streamingSendMode]} (Enter)`}
+                    aria-label={STREAMING_SEND_MODE_LABELS[streamingSendMode]}
+                  >
+                    <span className="send-split-label">{STREAMING_SEND_MODE_LABELS[streamingSendMode]}</span>
+                    <IconArrowUp size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="send-btn send-split-toggle streaming-mode-trigger"
+                    aria-expanded={streamingModeOpen}
+                    aria-haspopup="menu"
+                    aria-label={`切换发送方式（当前：${STREAMING_SEND_MODE_LABELS[streamingSendMode]}）`}
+                    title={STREAMING_SEND_MODE_DESCRIPTIONS[streamingSendMode]}
+                    onClick={() => {
+                      setModelOpen(false);
+                      setAddOpen(false);
+                      setWorkspaceOpen(false);
+                      setStreamingModeOpen((v) => !v);
+                    }}
+                  >
+                    <IconChevronDown size={13} />
+                  </button>
+                  {streamingModeOpen && (
+                    <div className="streaming-mode-menu" role="menu">
+                      {(["continue", "steer", "interrupt"] as StreamingSendMode[]).map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          className={`streaming-mode-item${streamingSendMode === mode ? " active" : ""}`}
+                          role="menuitem"
+                          onClick={() => {
+                            setStreamingSendMode(mode);
+                            setStreamingModeOpen(false);
+                            textareaRef.current?.focus();
+                          }}
+                        >
+                          <span>{STREAMING_SEND_MODE_LABELS[mode]}</span>
+                          <small>{STREAMING_SEND_MODE_DESCRIPTIONS[mode]}</small>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
               <button
                 type="button"

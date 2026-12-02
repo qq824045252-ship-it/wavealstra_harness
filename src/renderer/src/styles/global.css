@@ -2805,7 +2805,7 @@ html[data-theme="dark"] .msg-detail-frame {
   container-name: input-box;
 }
 
-/* 附件芯片与发送模式（引导/继续/打断）同一行：芯片左、模式右 */
+/* 附件芯片行：仅在存在附件/引用时出现（发送模式已并入发送按钮，见 .send-split-group） */
 .input-top-row {
   display: flex;
   align-items: center;
@@ -2813,45 +2813,6 @@ html[data-theme="dark"] .msg-detail-frame {
   gap: 8px;
   padding: 8px 12px 0;
   min-width: 0;
-}
-
-.streaming-composer-bar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-shrink: 0;
-  margin-left: auto;
-  color: var(--fg-secondary);
-  font-size: 13px;
-  line-height: 1;
-}
-
-.streaming-mode-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.streaming-composer-actions {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.streaming-mode-trigger {
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 8px;
-  font-weight: 600;
-  color: var(--fg-secondary);
-}
-
-.streaming-mode-trigger:hover {
-  background: var(--bg-hover);
-  color: var(--fg);
 }
 
 /* ============ BTW（临时上下文分支） ============ */
@@ -2882,7 +2843,7 @@ html[data-theme="dark"] .msg-detail-frame {
   color: var(--accent, #3b82f6);
 }
 
-/* 输入框顶部薄状态条（未发首轮时）；视觉参考 streaming-composer-bar，但独立 class */
+/* 输入框顶部薄状态条（未发首轮时）；独立 class，不复用附件芯片行 */
 .btw-status-bar,
 .btw-collapsed-bar {
   display: flex;
@@ -19861,6 +19822,50 @@ html[data-theme="dark"] .task-item.active {
   color: var(--primary-fg);
 }
 
+/* 流式发送分体按钮：[ 引导 ↑ | ∨ ]，替代原顶部独立条，避免挤占首行输入空间 */
+.send-split-group {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  height: 32px;
+  border-radius: var(--radius-md);
+  background: var(--primary);
+  flex-shrink: 0;
+}
+
+.input-box .input-toolbar .send-split-group .send-btn.send-split-main {
+  width: auto;
+  height: 32px;
+  padding: 0 8px 0 11px;
+  gap: 4px;
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
+  background: transparent;
+  color: var(--primary-fg);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.input-box .input-toolbar .send-split-group .send-btn.send-split-toggle {
+  width: 24px;
+  height: 32px;
+  padding: 0;
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  border-left: 1px solid color-mix(in srgb, var(--primary-fg) 22%, transparent);
+  background: transparent;
+  color: var(--primary-fg);
+}
+
+/* 需要压过 chat-design.css 的 .send-btn:not(.stop-btn) 与其中 :hover（后者加载更晚、特异性更高） */
+.input-box .input-toolbar .send-split-group .send-btn.send-split-main:not(:disabled):hover,
+.input-box .input-toolbar .send-split-group .send-btn.send-split-toggle:not(:disabled):hover,
+.input-box .input-toolbar .send-split-group .send-btn.send-split-toggle:not(:disabled)[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--primary-fg) 14%, transparent);
+  color: var(--primary-fg);
+  opacity: 1;
+}
+
 .input-chip,
 .input-pill,
 .composer-chip,
@@ -20481,6 +20486,14 @@ html[data-theme="dark"] .extension-artifact-item.active {
   .model-trigger:hover,
   .model-trigger[aria-expanded="true"] {
     background: var(--bg-hover);
+  }
+
+  .send-split-label {
+    display: none;
+  }
+
+  .input-box .input-toolbar .send-split-group .send-btn.send-split-main {
+    padding: 0 8px;
   }
 }
 
