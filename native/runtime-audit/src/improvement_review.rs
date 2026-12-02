@@ -731,7 +731,7 @@ fn apply(db: &Connection, change: Change) -> Result<Value> {
                     SELECT date(week, '+7 day') FROM missed WHERE date(week, '+7 day') <= date(?3, '-7 day')
                 )
                 INSERT INTO improvement_cycles(week,"at")
-                SELECT week, ?1 FROM missed ON CONFLICT DO NOTHING
+                SELECT week, ?1 FROM missed WHERE true ON CONFLICT DO NOTHING
             "#, params![at,week,week])?;
         }
         Change::MarkExported { week, finished } => {

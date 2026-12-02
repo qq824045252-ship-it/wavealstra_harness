@@ -228,7 +228,7 @@ fn report(db: &Connection) -> Result<Value> {
         r#"WHERE v.revision=h.revision ORDER BY v."at" DESC,v.id"#,
         [],
     )?;
-    let versions = records(
+    let mut versions = records(
         db,
         r#"
         WITH ranked AS (
@@ -252,6 +252,9 @@ fn report(db: &Connection) -> Result<Value> {
     "#,
         [],
     )?;
+    for row in versions.iter_mut() {
+        crate::database::coerce_int_to_bool(row, "active");
+    }
     let outcomes = records(
         db,
         "SELECT result FROM improvement_results ORDER BY week DESC,id,revision DESC",
@@ -712,18 +715,28 @@ fn followup(db: &Connection, week: &str, start: i64, end: i64, now: i64) -> Resu
         let at = version["at"].as_i64().ok_or("missing package timestamp")?;
         let draft: Value =
             serde_json::from_str(version["draft"].as_str().ok_or("missing package draft")?)?;
-        let rows = records(
+        let mut rows = records(
             db,
             r#"
-            SELECT max(event='accepted') accepted,max(event='correction') corrected,max(event IN ('error','falseTrigger')) error,
-                   max(kind='tool' AND event='executed') tool,
-                   max(kind='hook' AND event IN ('passed','feedback','unknown','error','falseTrigger')) hook,
-                   max(kind='convention' AND event='applied') convention,max(kind='memory' AND event='recalled') memory,
-                   max(kind='skill' AND event='read') skill
+            SELECT CAST(max(event='accepted') AS BOOLEAN) accepted,
+                   CAST(max(event='correction') AS BOOLEAN) corrected,
+                   CAST(max(event IN ('error','falseTrigger')) AS BOOLEAN) error,
+                   CAST(max(kind='tool' AND event='executed') AS BOOLEAN) tool,
+                   CAST(max(kind='hook' AND event IN ('passed','feedback','unknown','error','falseTrigger')) AS BOOLEAN) hook,
+                   CAST(max(kind='convention' AND event='applied') AS BOOLEAN) convention,
+                   CAST(max(kind='memory' AND event='recalled') AS BOOLEAN) memory,
+                   CAST(max(kind='skill' AND event='read') AS BOOLEAN) skill
             FROM improvement_uses WHERE id=? AND revision=? AND "at"<=? GROUP BY task,conversation,run HAVING min("at")>=? AND min("at")<?
         "#,
             params![id, revision, now, start.max(at), end],
         )?;
+        // SQLite reports no decltype for expression columns, so flags computed in SQL stay
+        // integers; restore the boolean shape before counts()/assets compare with `true`.
+        for row in rows.iter_mut() {
+            for field in ["accepted", "corrected", "error", "tool", "hook", "convention", "memory", "skill"] {
+                crate::database::coerce_int_to_bool(row, field);
+            }
+        }
         let kind = draft["scope"]["kind"]
             .as_str()
             .ok_or("missing package scope kind")?;
