@@ -101,14 +101,14 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
         }
         Query::DeepCandidates {ids,terms,seen,limit} => {
             if terms.len() > 16 || seen.len() > 36 || limit > 12 { return Err("Invalid evidence query bounds".into()); }
-            let rows=records(db,"WITH terms AS (SELECT lower((SELECT value FROM json_each(?2))) AS term),
-                candidates AS (SELECT c.id AS chunkId,c.item_id AS itemId,i.space_id AS spaceId,i.title,c.content AS text,
-                 c.char_offset AS startOffset,c.hash AS chunkHash,
-                 (SELECT count(*) FROM terms WHERE length(term)>=3 AND (instr(lower(c.content),term)>0)) AS body_hits,
-                 (SELECT count(*) FROM terms WHERE length(term)>=3 AND ((instr(lower(i.title),term)>0) OR (instr(lower(i.filename),term)>0))) AS title_hits,
-                 (SELECT count(*) FROM terms WHERE length(term)<3 AND (instr(lower(c.content),term)>0)) AS short_hits,c.chunk_index
-                 FROM library_chunks c JOIN library_items i ON c.item_id=i.id WHERE i.trashed_at IS NULL
-                  AND i.id IN (SELECT (SELECT value FROM json_each(?1))) AND c.id NOT IN (SELECT (SELECT value FROM json_each(?3)))),
+            let rows=records(db,"WITH terms AS (SELECT lower(value) AS term FROM json_each(?2)),
+                 candidates AS (SELECT c.id AS chunkId,c.item_id AS itemId,i.space_id AS spaceId,i.title,c.content AS text,
+                  c.char_offset AS startOffset,c.hash AS chunkHash,
+                  (SELECT count(*) FROM terms WHERE length(term)>=3 AND (instr(lower(c.content),term)>0)) AS body_hits,
+                  (SELECT count(*) FROM terms WHERE length(term)>=3 AND ((instr(lower(i.title),term)>0) OR (instr(lower(i.filename),term)>0))) AS title_hits,
+                  (SELECT count(*) FROM terms WHERE length(term)<3 AND (instr(lower(c.content),term)>0)) AS short_hits,c.chunk_index
+                  FROM library_chunks c JOIN library_items i ON c.item_id=i.id WHERE i.trashed_at IS NULL
+                   AND i.id IN (SELECT value FROM json_each(?1)) AND c.id NOT IN (SELECT value FROM json_each(?3))),
                 ranked AS (SELECT *,CASE WHEN body_hits>0 THEN 0 WHEN title_hits>0 AND chunk_index=0 THEN 1
                   WHEN short_hits>0 THEN 2 ELSE 3 END AS tier FROM candidates)
                 SELECT chunkId,itemId,spaceId,title,text,startOffset,chunkHash FROM ranked
@@ -119,9 +119,9 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
         }
         Query::DeepFrequencies {ids,terms} => {
             if terms.len()>24 {return Err("Too many evidence expansion terms".into());}
-            let rows=records(db,"WITH terms AS (SELECT (SELECT value FROM json_each(?2)) AS term),
+            let rows=records(db,"WITH terms AS (SELECT value AS term FROM json_each(?2)),
                 chunks AS (SELECT c.id,lower(c.content) AS body FROM library_chunks c JOIN library_items i ON i.id=c.item_id
-                   WHERE i.trashed_at IS NULL AND i.id IN (SELECT (SELECT value FROM json_each(?1))))
+                   WHERE i.trashed_at IS NULL AND i.id IN (SELECT value FROM json_each(?1)))
                 SELECT term,min(64,count(chunks.id)) AS hits FROM terms LEFT JOIN chunks ON (instr(chunks.body,term)>0)
                 GROUP BY term",params![serde_json::to_string(&ids)?,serde_json::to_string(&terms)?])?;
             Ok(json!(rows))
@@ -130,7 +130,7 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
             let rows=records(db,"SELECT c.id AS chunkId,i.id AS itemId,i.space_id AS spaceId,i.title,c.content AS text,
                 c.char_offset AS startOffset,c.hash AS chunkHash FROM library_chunks c JOIN library_items i ON i.id=c.item_id
                 WHERE i.id=?1 AND i.trashed_at IS NULL AND c.char_offset=?2 AND c.hash=?3
-                AND i.id IN (SELECT (SELECT value FROM json_each(?4))) LIMIT 1",
+                AND i.id IN (SELECT value FROM json_each(?4)) LIMIT 1",
                 params![item_id,offset,hash,serde_json::to_string(&ids)?])?;
             Ok(rows.into_iter().next().unwrap_or(Value::Null))
         }
@@ -138,7 +138,7 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
             let rows = records(db, "WITH items AS (SELECT i.id,i.title,i.filename,i.updated_at,
                 lower(coalesce(d.body,'')) AS body,d.doc_key FROM library_items i
                 LEFT JOIN search_documents d ON d.doc_key='library:'||i.id
-                WHERE i.trashed_at IS NULL AND i.kind<>'url' AND i.id IN (SELECT (SELECT value FROM json_each(?1)))),
+                WHERE i.trashed_at IS NULL AND i.kind<>'url' AND i.id IN (SELECT value FROM json_each(?1))),
                 matched AS (SELECT *,CASE WHEN lower(title)=lower(?2) THEN 0
                     WHEN (substr(lower(title),1,length(lower(?2)))=lower(?2)) THEN 1
                     WHEN (instr(lower(title),lower(?2))>0) OR (instr(lower(filename),lower(?2))>0) OR (instr(body,lower(?2))>0)
@@ -160,7 +160,7 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
                 out.extend(records(db,"SELECT c.id AS chunk_id,c.item_id,c.chunk_index,c.char_offset,substr(c.content,1,160) AS content
                     FROM library_chunks c JOIN library_items i ON i.id=c.item_id JOIN library_chunk_embeddings e ON e.chunk_id=c.id
                     WHERE c.id=? AND c.hash=? AND e.chunk_hash=c.hash AND i.trashed_at IS NULL AND e.model_id=?
-                    AND e.model_version=? AND e.dimension=? AND length(CAST(e.embedding AS BLOB))=? AND i.id IN (SELECT (SELECT value FROM json_each(?)))",
+                    AND e.model_version=? AND e.dimension=? AND length(CAST(e.embedding AS BLOB))=? AND i.id IN (SELECT value FROM json_each(?))",
                     params![id,hash,model,version,dimension,dimension*4,allowed])?);
             }
             Ok(json!(out))

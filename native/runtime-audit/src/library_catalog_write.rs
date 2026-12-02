@@ -131,7 +131,9 @@ pub fn apply(db: &Connection, edit: Edit, at: i64) -> Result<Value> {
                         "SELECT substr(name,1,80)||'资料' FROM projects WHERE id=?",
                         [project_id],
                         |r| r.get(0),
-                    )?,
+                    )
+                    .optional()?
+                    .ok_or("项目不存在")?,
                 ),
                 Owner::Workspace { workspace_id } => (
                     None,
@@ -140,7 +142,9 @@ pub fn apply(db: &Connection, edit: Edit, at: i64) -> Result<Value> {
                         "SELECT substr(coalesce(name,'工作空间'),1,80)||'资料' FROM spaces WHERE id=?",
                         [workspace_id],
                         |r| r.get(0),
-                    )?,
+                    )
+                    .optional()?
+                    .ok_or("工作空间不存在")?,
                 ),
             };
             if !scoped_notes::library_owner_writable(
