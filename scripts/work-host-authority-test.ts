@@ -8,6 +8,7 @@ import { Worker } from "node:worker_threads";
 import Database from "better-sqlite3";
 import { AppDatabase } from "../src/main/db/AppDatabase";
 import { locateRuntimeAudit } from "../src/main/platform/runtime-audit";
+import { shutdownCoreWorker } from "../src/main/platform/core-client";
 import { WorkHostAuthority, type RuntimeWorkHostLeaseRequest,
   type WorkHostLeaseWriter } from "../src/main/agent/work/WorkHostAuthority";
 
@@ -93,15 +94,16 @@ async function verifyRealRustWriter(): Promise<void> {
   const executable = locateRuntimeAudit(process.cwd());
   assert(executable && existsSync(executable), "native Work ownership requires the real Rust worker");
   const path = join(directory, "native.db");
-  const db = new AppDatabase(path, { runtimeAuditExecutable: executable });
+  const db = await AppDatabase.open(path, { runtimeAuditExecutable: executable, runtimeAuditSupervised: true });
   const reader = db.runtimeAuditReader!;
-  const authority = new WorkHostAuthority(db.connection, "rust-owner", 60_000, () => Date.now(), reader);
+  // No host connection exists at all under Core ownership, which is stronger than query_only.
+  const authority = new WorkHostAuthority(undefined, "rust-owner", 60_000, () => Date.now(), reader, true);
   let worker: Worker | undefined;
   try {
-    db.connection.pragma("query_only = ON");
     authority.start();
-    await authority.flush();
+    for (let i = 0; i < 200 && !authority.isAuthority(); i++) await delay(25);
     assert(authority.isAuthority(), "Rust acquires even when host writes are forbidden");
+    assert(authority.status().holderAuthorityId?.startsWith("core:"), "Core owns the Work scheduling lease");
     const workerSource = `const {workerData,parentPort}=require('node:worker_threads');
       const Database=require(workerData.driver); const db=new Database(workerData.path);
       db.exec('BEGIN IMMEDIATE');parentPort.postMessage('locked');
@@ -113,20 +115,21 @@ async function verifyRealRustWriter(): Promise<void> {
     await delay(10);
     assert(performance.now() - start < 300, "Rust lock contention does not freeze the Node event loop");
     await authority.flush();
-    assert.equal(authority.isAuthority(), false, "a failed renewal does not extend authority");
+    assert(authority.isAuthority(), "Core keeps the lease while an external writer holds the lock");
     const exited = once(worker, "exit");
     worker.postMessage("release");
     await exited;
     worker = undefined;
     authority.acquire();
     await authority.flush();
-    assert(authority.isAuthority(), "ownership recovers after the writer lock is released");
+    assert(authority.isAuthority(), "ownership persists after the writer lock is released");
   } finally {
     if (worker) await worker.terminate();
     authority.stop();
     await authority.flush();
     await reader.close();
     db.close();
+    await shutdownCoreWorker(directory, path);
   }
   console.log("PASS native Work ownership: Rust-only write, real lock contention, responsive main loop and recovery");
 }
@@ -136,5 +139,5 @@ try {
   await verifyNativeAuthorityLifecycle();
   if (native) await verifyRealRustWriter();
 } finally {
-  rmSync(directory, { recursive: true, force: true });
+  try { rmSync(directory, { recursive: true, force: true }); } catch { /* supervised Core may still hold the directory */ }
 }

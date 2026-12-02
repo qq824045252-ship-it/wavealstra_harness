@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import Database from "better-sqlite3";
 import { AppDatabase } from "../src/main/db/AppDatabase";
 import { CoreBusinessClient } from "../src/main/platform/core-business-client";
 import { shutdownCoreWorker } from "../src/main/platform/core-client";
@@ -54,21 +55,23 @@ try {
       readonly: true,
     });
     try {
-      const bots = new BotRegistry(app.connection);
-      const works = new WorkService(app.connection, { bots, runtimeAuditReader: app.runtimeAuditReader });
+      const fixture = new Database(autoDbPath, { readonly: true });
+      const bots = new BotRegistry(fixture);
+      const works = new WorkService(fixture, { bots, runtimeAuditReader: app.runtimeAuditReader });
       assert.throws(
         () => works.scheduler.start(500),
         /Rust Core owns Work scheduling/,
         "Main WorkWatchScheduler.start() must refuse to run under supervised Core",
       );
 
-      const auth = new WorkHostAuthority(app.connection, "main-observer", 60_000, () => Date.now(), app.runtimeAuditReader, true);
+      const auth = new WorkHostAuthority(fixture, "main-observer", 60_000, () => Date.now(), app.runtimeAuditReader, true);
       auth.start();
       await waitUntil(() => auth.isAuthority(), "supervised Core claims core:<gen> lease automatically");
       const status = auth.status();
       assert(status.holderAuthorityId?.startsWith("core:"), `expected core:<gen> holder, got ${status.holderAuthorityId}`);
       auth.stop();
       await auth.flush();
+      fixture.close();
       await app.runtimeAuditReader?.close();
     } finally {
       app.close();

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import Database from "better-sqlite3";
 import { AppDatabase, CURRENT_DATABASE_SCHEMA_VERSION } from "../src/main/db/AppDatabase";
 import { WorkPhase5Facts } from "../src/main/agent/work/WorkPhase5Facts";
 import { WorkService } from "../src/main/agent/work/WorkService";
@@ -368,11 +369,13 @@ async function runRc24ReclaimAndThinMain(tempRoot: string, runtimeAuditExecutabl
     readonly: true,
   });
   try {
-    const workService = new WorkService(db.connection, {
+    const workFixture = new Database(dbPath, { readonly: true });
+    const workService = new WorkService(workFixture, {
       bots: { list: () => [], get: () => undefined } as never,
+      runtimeAuditReader: db.runtimeAuditReader,
       now: Date.now,
     });
-    const workFacts = new WorkPhase5Facts(workService, Date.now, db.connection);
+    const workFacts = new WorkPhase5Facts(workService, Date.now, workFixture);
     const deniedCardRead = await workFacts.writeRead({
       kind: "user",
       userId: "u1",
@@ -393,8 +396,9 @@ async function runRc24ReclaimAndThinMain(tempRoot: string, runtimeAuditExecutabl
       markWorkCardRead: async () => ({ status: "needsHost" }),
     });
     assert.equal(deniedCardRead.ok, false, "RC-24: Supervised WorkPhase5Facts refuses silent needsHost fallback");
+    workFixture.close();
 
-    const projection = new DurableTaskProjection(db.connection, {
+    const projection = new DurableTaskProjection(undefined, {
       supervised: true,
       writeDurableTaskProjection: async () => ({ status: "needsHost" }),
     });
@@ -411,7 +415,7 @@ async function runRc24ReclaimAndThinMain(tempRoot: string, runtimeAuditExecutabl
       "RC-24: DurableWorkspaceMoves routes through real Rust Core rather than local SQLite",
     );
     const fakeNeedsHostMoves = new DurableWorkspaceMoves({
-      connection: db.connection,
+      connection: undefined,
       runtimeAuditReader: {
         supervised: true,
         writeDurableWorkspaceMove: async () => ({ status: "needsHost" as const }),
@@ -461,7 +465,7 @@ async function runRc24ReclaimAndThinMain(tempRoot: string, runtimeAuditExecutabl
     await dotsDiscovery.close();
 
     const dotsDelivery = new DotsProactiveDelivery(
-      db.connection,
+      undefined,
       () => true,
       async () => ({ status: "pending" }),
       { supervised: true, batch4aWrite: async () => undefined } as never,

@@ -24,6 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppDatabase } from "../src/main/db/AppDatabase";
 import { locateRuntimeAudit } from "../src/main/platform/runtime-audit";
+import { shutdownCoreWorker } from "../src/main/platform/core-client";
 import {
   TaskLifecycleConflictError,
   TaskLifecycleError,
@@ -49,13 +50,15 @@ async function check(name: string, fn: () => void | Promise<void>): Promise<void
   }
 }
 
-function makeEnv(runtimeAuditExecutable?: string) {
+async function makeEnv(runtimeAuditExecutable?: string) {
   const root = mkdtempSync(join(tmpdir(), "mybuddy-lifecycle-"));
   const workspacesRoot = join(root, "task-workspaces");
   const trashRoot = join(root, "task-workspaces-trash");
   mkdirSync(workspacesRoot, { recursive: true });
   mkdirSync(trashRoot, { recursive: true });
-  const db = new AppDatabase(join(root, "app.db"), { runtimeAuditExecutable });
+  const db = runtimeAuditExecutable
+    ? await AppDatabase.open(join(root, "app.db"), { runtimeAuditExecutable, runtimeAuditSupervised: true })
+    : new AppDatabase(join(root, "app.db"));
   const workspace = new TaskExecutionWorkspace(workspacesRoot);
   const purged: string[] = [];
   const lifecycle = new TaskExecutionWorkspaceLifecycle({
@@ -75,9 +78,11 @@ function makeEnv(runtimeAuditExecutable?: string) {
     workspace,
     lifecycle,
     purged,
-    close: () => {
+    close: async () => {
+      await db.runtimeAuditReader?.close();
       db.close();
-      rmSync(root, { recursive: true, force: true });
+      if (runtimeAuditExecutable) await shutdownCoreWorker(root, join(root, "app.db"));
+      try { rmSync(root, { recursive: true, force: true }); } catch { /* supervised Core may still hold the directory */ }
     },
   };
 }
@@ -87,46 +92,54 @@ async function main(): Promise<void> {
     const native = process.argv.includes("--native");
     const runtimeAuditExecutable = native ? locateRuntimeAudit(process.cwd()) : undefined;
     if (native) assert.ok(runtimeAuditExecutable);
-    const env = makeEnv(runtimeAuditExecutable);
+    const env = await makeEnv(runtimeAuditExecutable);
     try {
       const id = "life-archive";
       const dir = env.workspace.ensureTaskExecutionWorkspace(id);
       writeFileSync(join(dir, "note.md"), "keep");
-      env.db.upsertTask({ id, title: "归档测", updatedAt: Date.now(), cwd: dir });
-
-      if (native) env.db.connection.pragma("query_only = ON");
+      await env.db.writeTaskRecord({ id, title: "归档测", updatedAt: Date.now(), cwd: dir });
       await env.lifecycle.writeArchive(id, true);
       assert.equal(readFileSync(join(dir, "note.md"), "utf8"), "keep");
-      assert.equal(env.db.getTask(id)?.archived, true);
-      assert.equal(env.db.getTaskExecutionWorkspaceState(id)?.state, "archived");
+      assert.equal((await env.db.readTask(id))?.archived, true);
+      assert.equal((await env.db.readTaskExecutionWorkspaceState(id))?.state, "archived");
 
       await env.lifecycle.writeArchive(id, false);
-      assert.equal(env.db.getTask(id)?.archived, false);
-      assert.equal(env.db.getTaskExecutionWorkspaceState(id)?.state, "active");
+      assert.equal((await env.db.readTask(id))?.archived, false);
+      assert.equal((await env.db.readTaskExecutionWorkspaceState(id))?.state, "active");
       assert.equal(readFileSync(join(dir, "note.md"), "utf8"), "keep");
-      if (native) env.db.connection.pragma("query_only = OFF");
 
-      env.db.connection.exec(`CREATE TRIGGER reject_archive BEFORE UPDATE OF archived ON tasks
-        WHEN NEW.id='life-archive' AND NEW.archived=1
-        BEGIN SELECT RAISE(ABORT, 'archive fixture failure'); END`);
-      if (native) env.db.connection.pragma("query_only = ON");
-      await assert.rejects(env.lifecycle.writeArchive(id, true), /archive fixture failure/);
-      assert.equal(env.db.getTask(id)?.archived, false);
-      assert.equal(env.db.getTaskExecutionWorkspaceState(id)?.state, "active");
-      if (native) env.db.connection.pragma("query_only = OFF");
-      env.db.connection.exec("DROP TRIGGER reject_archive");
+      if (native) {
+        // Core has no host trigger seam; inject the same rejected write at the reader boundary.
+        const failing = Object.create(env.db.runtimeAuditReader!);
+        failing.setSidebarArchive = async () => ({ status: "rejected", message: "archive fixture failure" });
+        const proxyDb = new Proxy(env.db, {
+          get(target, prop) { return prop === "runtimeAuditReader" ? failing : Reflect.get(target, prop, target); },
+        });
+        const failingLifecycle = new TaskExecutionWorkspaceLifecycle({
+          db: proxyDb as never, workspace: env.workspace, trashRoot: env.trashRoot, purgeAfterMs: 60_000,
+          onPurgeArtifacts: () => {},
+        });
+        await assert.rejects(failingLifecycle.writeArchive(id, true), /archive fixture failure/);
+      } else {
+        env.db.connection.exec(`CREATE TRIGGER reject_archive BEFORE UPDATE OF archived ON tasks
+          WHEN NEW.id='life-archive' AND NEW.archived=1
+          BEGIN SELECT RAISE(ABORT, 'archive fixture failure'); END`);
+        await assert.rejects(env.lifecycle.writeArchive(id, true), /archive fixture failure/);
+        env.db.connection.exec("DROP TRIGGER reject_archive");
+      }
+      assert.equal((await env.db.readTask(id))?.archived, false);
+      assert.equal((await env.db.readTaskExecutionWorkspaceState(id))?.state, "active");
 
       await env.lifecycle.trash(id);
       await assert.rejects(env.lifecycle.writeArchive(id, false), /回收区/);
-      assert.equal(env.db.getTaskExecutionWorkspaceState(id)?.state, "trashed");
+      assert.equal((await env.db.readTaskExecutionWorkspaceState(id))?.state, "trashed");
     } finally {
-      await env.db.runtimeAuditReader?.close();
-      env.close();
+      await env.close();
     }
   });
 
   await check("trash：move 到回收区 + 保留 task 行 + 幂等", async () => {
-    const env = makeEnv();
+    const env = await makeEnv();
     try {
       const id = "life-trash";
       const dir = env.workspace.ensureTaskExecutionWorkspace(id);
@@ -149,12 +162,12 @@ async function main(): Promise<void> {
       assert.equal(r2.state, "trashed");
       assert.equal(r2.trashPath, r1.trashPath);
     } finally {
-      env.close();
+      await env.close();
     }
   });
 
   await check("trash：无目录时仅标记 metadata", async () => {
-    const env = makeEnv();
+    const env = await makeEnv();
     try {
       const id = "life-nodir";
       env.db.upsertTask({ id, title: "无目录", updatedAt: Date.now() });
@@ -164,12 +177,12 @@ async function main(): Promise<void> {
       assert.equal(env.db.getTaskExecutionWorkspaceState(id)?.state, "trashed");
       assert.ok(env.db.getTask(id));
     } finally {
-      env.close();
+      await env.close();
     }
   });
 
   await check("trash：manifest 冲突拒绝，不移动", async () => {
-    const env = makeEnv();
+    const env = await makeEnv();
     try {
       const id = "life-mismatch";
       const dir = env.workspace.resolveTaskExecutionWorkspaceDir(id);
@@ -185,12 +198,12 @@ async function main(): Promise<void> {
       assert.ok(existsSync(join(dir, "x.md")), "拒绝后目录必须仍在原位");
       assert.equal(env.db.getTaskExecutionWorkspaceState(id)?.state, undefined);
     } finally {
-      env.close();
+      await env.close();
     }
   });
 
   await check("trash：真实共享绑定阻止源目录回收；先回收引用任务后安全移动源文件", async () => {
-    const env = makeEnv();
+    const env = await makeEnv();
     try {
       const source = "shared-source", child = "shared-continuation";
       const dir = env.workspace.ensureTaskExecutionWorkspace(source);
@@ -223,11 +236,11 @@ async function main(): Promise<void> {
       assert(!existsSync(dir));
       assert.equal(readFileSync(join(sourceTrash.trashPath, "proof.txt"), "utf8"), "shared source bytes");
       assert.equal(env.db.getTaskExecutionWorkspaceState(source)?.state, "trashed");
-    } finally { env.close(); }
+    } finally { await env.close(); }
   });
 
   await check("trash：停止回调等待期间新增共享绑定，第二道检查拒绝且不移动文件", async () => {
-    const env = makeEnv();
+    const env = await makeEnv();
     let release!: () => void;
     let trash: Promise<unknown> | undefined;
     try {
@@ -257,12 +270,12 @@ async function main(): Promise<void> {
       assert.equal(env.db.getTask(source)?.archived, false);
       assert.equal(env.db.getTask(child)?.cwd, dir);
     } finally {
-      release?.(); await trash?.catch(() => {}); env.close();
+      release?.(); await trash?.catch(() => {}); await env.close();
     }
   });
 
   await check("restore：移回工作区 + 解归档", async () => {
-    const env = makeEnv();
+    const env = await makeEnv();
     try {
       const id = "life-restore";
       const dir = env.workspace.ensureTaskExecutionWorkspace(id);
@@ -281,12 +294,12 @@ async function main(): Promise<void> {
       assert.equal(env.db.getTask(id)?.cwd, dir);
       if (trashed.trashPath) assert.ok(!existsSync(trashed.trashPath));
     } finally {
-      env.close();
+      await env.close();
     }
   });
 
   await check("restore：目标被其他任务占用 → 冲突停止", async () => {
-    const env = makeEnv();
+    const env = await makeEnv();
     try {
       const id = "life-conflict";
       const dir = env.workspace.ensureTaskExecutionWorkspace(id);
@@ -306,12 +319,12 @@ async function main(): Promise<void> {
       assert.ok(existsSync(trashed.trashPath!), "冲突时 trash 副本不得被删");
       assert.equal(env.db.getTaskExecutionWorkspaceState(id)?.state, "trashed");
     } finally {
-      env.close();
+      await env.close();
     }
   });
 
   await check("purge：期限前拒绝；force 永久清理", async () => {
-    const env = makeEnv();
+    const env = await makeEnv();
     try {
       const id = "life-purge";
       const dir = env.workspace.ensureTaskExecutionWorkspace(id);
@@ -330,12 +343,12 @@ async function main(): Promise<void> {
       assert.equal(env.db.getTaskExecutionWorkspaceState(id), undefined);
       assert.ok(env.purged.includes(id));
     } finally {
-      env.close();
+      await env.close();
     }
   });
 
   await check("purgeExpired：只清到期项", async () => {
-    const env = makeEnv();
+    const env = await makeEnv();
     try {
       const id = "life-expired";
       const dir = env.workspace.ensureTaskExecutionWorkspace(id);
@@ -352,12 +365,12 @@ async function main(): Promise<void> {
       assert.equal(results[0].taskId, id);
       assert.equal(env.db.getTask(id), undefined);
     } finally {
-      env.close();
+      await env.close();
     }
   });
 
   await check("orphan：扫描 / 移入回收区 / 认领", async () => {
-    const env = makeEnv();
+    const env = await makeEnv();
     try {
       // 有 manifest 但无 task 行
       const ghostId = "ghost-task";
@@ -393,12 +406,12 @@ async function main(): Promise<void> {
       assert.ok(existsSync(moved.trashPath));
       assert.ok(!existsSync(bare));
     } finally {
-      env.close();
+      await env.close();
     }
   });
 
   await check("非 active 状态：trashed 任务不可 archive", async () => {
-    const env = makeEnv();
+    const env = await makeEnv();
     try {
       const id = "life-no-arch";
       const dir = env.workspace.ensureTaskExecutionWorkspace(id);
@@ -406,7 +419,7 @@ async function main(): Promise<void> {
       await env.lifecycle.trash(id);
       assert.throws(() => env.lifecycle.archive(id), TaskLifecycleError);
     } finally {
-      env.close();
+      await env.close();
     }
   });
 
