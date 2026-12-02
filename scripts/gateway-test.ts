@@ -1,16 +1,18 @@
 import { gatewayInboundIdentity } from "../src/main/gateway/gateway-inbound-identity";
 /**
- * Gateway 冒烟测试：DB 迁移/消息落库/容量控制、Telegram md→HTML、消息切分、
- * 幂等去重守卫、白名单判断。
+ * Gateway 冒烟测试：网关日志落库/查询/容量控制（`--native` 走受监督 Rust Core）、
+ * 宿主写入协议、Telegram md→HTML、消息切分、幂等去重守卫、白名单判断。
  * 运行：pnpm test:gateway（esbuild bundle + node 直跑，不依赖 electron）
+ *       pnpm test:gateway -- --native（受监督 Core：out/native/<platform>/mybuddy-runtime-audit）
  */
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type Server } from "node:http";
-import Database from "better-sqlite3";
 import { AppDatabase } from "../src/main/db/AppDatabase";
-import { locateRuntimeAudit } from "../src/main/platform/runtime-audit";
+import { shutdownCoreWorker } from "../src/main/platform/core-client";
+import { locateRuntimeAudit, type RuntimeGatewayMessageWrite } from "../src/main/platform/runtime-audit";
+import type { GatewayListMessagesRequest } from "../src/shared/gateway-ipc-types";
 import { mdToHtml, splitTelegramText, TelegramChannelAdapter } from "../src/main/gateway/channels";
 import {
   createIdempotencyGuard,
@@ -30,130 +32,163 @@ function assert(cond: boolean, label: string): void {
   }
 }
 
+/**
+ * The gateway log is driven through the async domain surface in both modes: the host
+ * SQLite fixture takes the synchronous fallback inside `readGatewayMessages`/
+ * `writeGatewayMessage`, the supervised Core takes the worker commands. No assertion
+ * below opens a second SQLite handle on the file, so the same code proves either owner.
+ */
 async function dbTest(): Promise<void> {
-  console.log("== DB：gateway_messages 迁移/落库/查询 ==");
+  console.log("== DB：gateway_messages 落库/查询 ==");
   const dir = mkdtempSync(join(tmpdir(), "gw-test-"));
-  const dbPath = join(dir, "test.db");
+  const dbPath = join(dir, "app.db");
   const native = process.argv.includes("--native");
   const runtimeAuditExecutable = native ? locateRuntimeAudit(process.cwd()) : undefined;
   if (native && (!runtimeAuditExecutable || !existsSync(runtimeAuditExecutable))) throw new Error("Rust worker missing");
-  const db = new AppDatabase(dbPath, { runtimeAuditExecutable });
+  const db = runtimeAuditExecutable
+    ? await AppDatabase.open(dbPath, { runtimeAuditExecutable, runtimeAuditSupervised: true })
+    : new AppDatabase(dbPath);
+  const list = (query: GatewayListMessagesRequest) => db.readGatewayMessages(query);
+  const write = (message: RuntimeGatewayMessageWrite) => db.writeGatewayMessage(message);
+  try {
+    // 空库可查
+    assert((await list({})).length === 0, "空库 readGatewayMessages 返回 []");
 
-  // 空库可查
-  assert(db.listGatewayMessages({}).length === 0, "空库 listGatewayMessages 返回 []");
+    // 落库
+    await write({
+      channelId: "telegram-default",
+      chatId: "123",
+      direction: "in",
+      senderId: "456",
+      senderName: "alice",
+      text: "你好",
+      at: 1000,
+    });
+    await write({
+      channelId: "telegram-default",
+      chatId: "123",
+      direction: "out",
+      text: "回复",
+      at: 2000,
+    });
+    await write({
+      channelId: "feishu-default",
+      chatId: "chat-x",
+      direction: "in",
+      text: "飞书消息",
+      at: 3000,
+    });
 
-  // 落库
-  db.insertGatewayMessage({
-    channelId: "telegram-default",
-    chatId: "123",
-    direction: "in",
-    senderId: "456",
-    senderName: "alice",
-    text: "你好",
-    at: 1000,
-  });
-  db.insertGatewayMessage({
-    channelId: "telegram-default",
-    chatId: "123",
-    direction: "out",
-    text: "回复",
-    at: 2000,
-  });
-  db.insertGatewayMessage({
-    channelId: "feishu-default",
-    chatId: "chat-x",
-    direction: "in",
-    text: "飞书消息",
-    at: 3000,
-  });
+    const all = await list({});
+    assert(all.length === 3, "3 条消息全部落库");
+    assert(all[0].at === 1000 && all[1].at === 2000 && all[2].at === 3000, "查询按时间升序返回");
 
-  let all = db.listGatewayMessages({});
-  assert(all.length === 3, "3 条消息全部落库");
-  assert(all[0].at === 1000 && all[1].at === 2000 && all[2].at === 3000, "查询按时间升序返回");
+    const tg = await list({ channelId: "telegram-default", chatId: "123" });
+    assert(tg.length === 2, "按 channel+chat 过滤");
+    assert(tg[0].senderName === "alice" && tg[0].direction === "in", "sender/direction 字段完整");
 
-  const tg = db.listGatewayMessages({ channelId: "telegram-default", chatId: "123" });
-  assert(tg.length === 2, "按 channel+chat 过滤");
-  assert(tg[0].senderName === "alice" && tg[0].direction === "in", "sender/direction 字段完整");
+    const limited = await list({ limit: 1 });
+    assert(limited.length === 1 && limited[0].at === 3000, "limit 取最新");
 
-  const limited = db.listGatewayMessages({ limit: 1 });
-  assert(limited.length === 1 && limited[0].at === 3000, "limit 取最新");
-
-  if (native) {
-    db.insertGatewayMessage({ channelId: "telegram-default", chatId: "123", direction: "out", text: "同一时间", at: 2000 });
-    db.connection.exec("CREATE TEMP TABLE gateway_messages AS SELECT * FROM main.gateway_messages WHERE 0");
-    try {
-      const latest = await db.readGatewayMessages({ channelId: "telegram-default", chatId: "123", limit: 2 });
-      assert(latest.map(row => `${row.id}:${row.text}`).join(",") === "2:回复,4:同一时间", "Rust 组合筛选并保留相同时间的写入顺序");
-      const all = await db.readGatewayMessages({ channelId: "", chatId: "" });
-      assert(all[0]?.senderId === "456" && all[0]?.senderName === "alice" &&
-        all[3]?.channelId === "feishu-default", "Rust 保留发送者元数据及空筛选的跨渠道历史");
-    } finally {
-      db.connection.exec("DROP TABLE temp.gateway_messages");
-    }
-    // A read-only host connection makes a stored row proof that the worker wrote it.
-    const nativeMessage = {
-      channelId: "telegram-default", chatId: "native", direction: "out" as const,
-      senderId: "456", senderName: "alice", text: "worker 写入", at: 4001,
-    };
-    db.connection.pragma("query_only = ON");
-    try {
-      let hostRefused = false;
-      try {
-        db.insertGatewayMessage({ channelId: "telegram-default", chatId: "native", direction: "out", text: "宿主直写", at: 4000 });
-      } catch {
-        hostRefused = true;
+    if (native) {
+      // Core 独占文件：宿主侧既没有可读也没有可写的 SQLite，任何落库都必须经过 worker。
+      // 这一条取代了旧的 `query_only` 自检（宿主连接被置为只读后仍能读到 worker 写入）。
+      const hostRefused: string[] = [];
+      for (const api of ["connection", "insertGatewayMessage", "listGatewayMessages"] as const) {
+        try {
+          if (api === "connection") void db.connection;
+          else if (api === "insertGatewayMessage") {
+            db.insertGatewayMessage({ channelId: "telegram-default", chatId: "native", direction: "out", text: "宿主直写", at: 4000 });
+          } else db.listGatewayMessages({});
+        } catch (error) {
+          hostRefused.push(api);
+          assert(String((error as Error)?.message).includes("此操作仍依赖本地 SQLite"), `${api} 在 Core 模式下拒绝本地 SQLite`);
+        }
       }
-      assert(hostRefused, "宿主连接 query_only 后直接写入被拒绝（夹具自检）");
-      await db.writeGatewayMessage(nativeMessage);
-      const written = db.listGatewayMessages({ channelId: "telegram-default", chatId: "native" });
+      assert(hostRefused.length === 3, `Core 模式下宿主无法直连网关日志（实际拒绝 ${hostRefused.join(",")}）`);
+
+      await write({ channelId: "telegram-default", chatId: "123", direction: "out", text: "同一时间", at: 2000 });
+      const latest = await list({ channelId: "telegram-default", chatId: "123", limit: 2 });
+      assert(latest.map(row => `${row.id}:${row.text}`).join(",") === "2:回复,4:同一时间", "Core 组合筛选并保留相同时间的写入顺序");
+      const history = await list({ channelId: "", chatId: "" });
+      assert(history[0]?.senderId === "456" && history[0]?.senderName === "alice" &&
+        history[3]?.channelId === "feishu-default", "Core 保留发送者元数据及空筛选的跨渠道历史");
+
+      // A stored row is proof the worker wrote it: the host has no SQLite handle to write with.
+      const nativeMessage = {
+        channelId: "telegram-default", chatId: "native", direction: "out" as const,
+        senderId: "456", senderName: "alice", text: "worker 写入", at: 4001,
+      };
+      await write(nativeMessage);
+      const written = await list({ channelId: "telegram-default", chatId: "native" });
       assert(written.length === 1 && written[0].text === "worker 写入" &&
         written[0].senderId === "456" && written[0].senderName === "alice",
-      "query_only 下 writeGatewayMessage 仍落库且发送者字段完整（由 Rust 写入）");
-      await db.writeGatewayMessage(nativeMessage);
-      assert(db.listGatewayMessages({ channelId: "telegram-default", chatId: "native" }).length === 1, "重放相同事件不重复落库");
-      await db.writeGatewayMessage({ ...nativeMessage, text: "同一时刻另一条" });
-      assert(db.listGatewayMessages({ channelId: "telegram-default", chatId: "native" }).length === 2, "同一时刻不同文本仍然追加");
-    } finally {
-      db.connection.pragma("query_only = OFF");
+      "writeGatewayMessage 落库且发送者字段完整（由 Rust 写入）");
+      await write(nativeMessage);
+      assert((await list({ channelId: "telegram-default", chatId: "native" })).length === 1, "重放相同事件不重复落库");
+      await write({ ...nativeMessage, text: "同一时刻另一条" });
+      assert((await list({ channelId: "telegram-default", chatId: "native" })).length === 2, "同一时刻不同文本仍然追加");
     }
-  }
 
-  // 容量控制：>3000 条裁剪到 3000
-  const now = Date.now();
-  for (let i = 0; i < 3010; i++) {
-    db.insertGatewayMessage({
-      channelId: "telegram-default",
-      chatId: "bulk",
-      direction: "in",
-      text: `msg-${i}`,
-      at: now + i,
-    });
-  }
-  const bulk = db.listGatewayMessages({ channelId: "telegram-default", chatId: "bulk", limit: 1000 });
-  assert(bulk.length === 1000, `查询 limit 上限 1000（实际 ${bulk.length}）`);
-  // 容量控制：库内只保留最近 3000 条（直连 SQL 数行，绕开 list 的 limit 上限）
-  const raw = new Database(dbPath);
-  const row = raw
-    .prepare(
-      `SELECT COUNT(*) AS c FROM gateway_messages WHERE channel_id = 'telegram-default' AND chat_id = 'bulk'`,
-    )
-    .get() as { c: number };
-  const first = raw
-    .prepare(
-      `SELECT text FROM gateway_messages WHERE channel_id = 'telegram-default' AND chat_id = 'bulk' ORDER BY created_at, id LIMIT 1`,
-    )
-    .get() as { text: string };
-  raw.close();
-  assert(row.c === 3000, `容量裁剪到 3000（实际 ${row.c}）`);
-  assert(first.text === "msg-10", `裁剪保留最新（库内最早为 msg-10，实际 ${first.text}）`);
-  // list 语义：limit 截断时取最近 N 条、按时间升序返回（聊天历史习惯）
-  assert(bulk[0].text === "msg-2010", `list 返回最近 1000 条升序（实际 ${bulk[0].text}）`);
+    // 容量控制：库内只保留最近 3000 条。Core 读接口单次上限 1000 条且没有 offset，
+    // 所以按 chat 分片写入，才能在不直连 SQLite 的前提下逐片计数：
+    //   - 10 条 probe-*（每 chat 一条）压在最旧处，任何 >3000 的保留上限都会留下其中一条；
+    //   - bulk-a/b/c 共 3010 条是最新的数据，保留上限为 3000 时 bulk-a 正好被裁掉最旧 10 条。
+    // 于是 "probe 全空 + bulk-a 只剩 990 条（最早为 bulk-a-10）" 唯一确定保留上限 = 3000。
+    const base = Date.now();
+    for (let i = 0; i < 10; i++) {
+      await write({ channelId: "telegram-default", chatId: `probe-${i}`, direction: "in", text: `probe-${i}`, at: base - 2000 + i });
+    }
+    const shards = [
+      { chatId: "bulk-a", count: 1000, from: 0 },
+      { chatId: "bulk-b", count: 1000, from: 1000 },
+      { chatId: "bulk-c", count: 1010, from: 2000 },
+    ];
+    for (const shard of shards) {
+      for (let i = 0; i < shard.count; i++) {
+        await write({
+          channelId: "telegram-default",
+          chatId: shard.chatId,
+          direction: "in",
+          text: `${shard.chatId}-${i}`,
+          at: base + shard.from + i,
+        });
+      }
+    }
 
-  await db.runtimeAuditReader?.close();
-  db.close();
-  rmSync(dir, { recursive: true, force: true });
+    const survivors = await Promise.all(
+      Array.from({ length: 10 }, (_, i) => list({ channelId: "telegram-default", chatId: `probe-${i}` })),
+    );
+    assert(survivors.every(rows => rows.length === 0), "超出保留上限的最旧消息全部被裁剪");
+
+    const bulkA = await list({ channelId: "telegram-default", chatId: "bulk-a", limit: 1000 });
+    assert(bulkA.length === 990 && bulkA[0].text === "bulk-a-10" && bulkA[bulkA.length - 1].text === "bulk-a-999",
+      `容量裁剪到 3000 且保留最新（bulk-a 剩 ${bulkA.length} 条，最早为 ${bulkA[0]?.text}）`);
+    const bulkB = await list({ channelId: "telegram-default", chatId: "bulk-b", limit: 1000 });
+    assert(bulkB.length === 1000 && bulkB[0].text === "bulk-b-0", `未越界的分片完整保留（bulk-b ${bulkB.length} 条）`);
+
+    const bulkC = await list({ channelId: "telegram-default", chatId: "bulk-c", limit: 1000 });
+    assert(bulkC.length === 1000, `查询 limit 上限 1000（实际 ${bulkC.length}）`);
+    // list 语义：limit 截断时取最近 N 条、按时间升序返回（聊天历史习惯）
+    assert(bulkC[0].text === "bulk-c-10" && bulkC[bulkC.length - 1].text === "bulk-c-1009",
+      `list 返回最近 1000 条升序（实际 ${bulkC[0]?.text}..${bulkC[bulkC.length - 1]?.text}）`);
+    const capped = await list({ channelId: "telegram-default", chatId: "bulk-c", limit: 5000 });
+    assert(capped.length === 1000 && capped[0].text === bulkC[0].text, "超过 1000 的 limit 被夹到 1000");
+  } finally {
+    await db.runtimeAuditReader?.close();
+    db.close();
+    if (native) await shutdownCoreWorker(dir, dbPath);
+    // The worker's handles can outlive the shutdown reply by a moment on Windows.
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+    catch { /* supervised Core may still hold the directory */ }
+  }
 }
 
+/**
+ * The host fallback contract of `writeGatewayMessage`, on a host-owned fixture (a Core
+ * database refuses every fallback, so this protocol only exists where a host SQLite
+ * handle owns the file). `--native` also runs it: it never touches the supervised log.
+ */
 async function gatewayMessageWriteTest(): Promise<void> {
   console.log("== 消息写入：Rust 优先 / needsHost 回退 / 未知结果拒绝 ==");
   const dir = mkdtempSync(join(tmpdir(), "gw-write-"));
