@@ -43,12 +43,21 @@ const SELECT_ROW = `SELECT id,title,body,source_kind,source_id,merge_key,source_
   due_at,snoozed_until,read_at,claimed_at,last_reminded_at,follow_up_count,merged_count,
   task_id,project_todo_id,created_at,updated_at,done_at FROM dots_todos`;
 
+/** 夹具（better-sqlite3）返回 SQL 列名；Core 返回 camelCase DTO。两种形状分开映射。 */
 interface Row {
   id: string; title: string; body: string | null; source_kind: string; source_id: string | null;
   merge_key: string | null; source_ref: string | null; status: string; priority: string | null;
   due_at: number | null; snoozed_until: number | null; read_at: number | null; claimed_at: number | null;
   last_reminded_at: number | null; follow_up_count: number; merged_count: number; task_id: string | null;
   project_todo_id: string | null; created_at: number; updated_at: number; done_at: number | null;
+}
+
+interface CoreRow {
+  id: string; title: string; body?: string | null; sourceKind: string; sourceId?: string | null;
+  mergeKey?: string | null; sourceRef?: string | null; status: string; priority?: string | null;
+  dueAt?: number | null; snoozedUntil?: number | null; readAt?: number | null; claimedAt?: number | null;
+  lastRemindedAt?: number | null; followUpCount: number; mergedCount: number; taskId?: string | null;
+  projectTodoId?: string | null; createdAt: number; updatedAt: number; doneAt?: number | null;
 }
 
 const optional = <T>(value: T | null | undefined): T | undefined => value ?? undefined;
@@ -76,6 +85,33 @@ function mapRow(row: Row): DotsTodoDto {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     doneAt: optional(row.done_at),
+  };
+}
+
+/** Core 的 JSON 已经是 camelCase，读错了会得到 undefined（例如日期变 Invalid Date）。 */
+function mapCoreRow(row: CoreRow): DotsTodoDto {
+  return {
+    id: row.id,
+    title: row.title,
+    body: optional(row.body),
+    sourceKind: row.sourceKind as DotsTodoDto["sourceKind"],
+    sourceId: optional(row.sourceId),
+    mergeKey: optional(row.mergeKey),
+    sourceRef: optional(row.sourceRef),
+    status: row.status as DotsTodoStatus,
+    priority: optional(row.priority) as DotsTodoDto["priority"],
+    dueAt: optional(row.dueAt),
+    snoozedUntil: optional(row.snoozedUntil),
+    readAt: optional(row.readAt),
+    claimedAt: optional(row.claimedAt),
+    lastRemindedAt: optional(row.lastRemindedAt),
+    followUpCount: row.followUpCount,
+    mergedCount: row.mergedCount,
+    taskId: optional(row.taskId),
+    projectTodoId: optional(row.projectTodoId),
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    doneAt: optional(row.doneAt),
   };
 }
 
@@ -156,8 +192,8 @@ export class TodoInboxService {
     const statuses = (request.statuses ?? []).filter((status) => STATUSES.has(status));
     const limit = Math.min(Math.max(request.limit ?? 100, 1), 200);
     if (this.core) {
-      const rows = await this.readCore<Row[] | null>({ kind: "list", statuses, query: request.query ?? null, limit });
-      return (rows ?? []).map(mapRow);
+      const rows = await this.readCore<CoreRow[] | null>({ kind: "list", statuses, query: request.query ?? null, limit });
+      return (rows ?? []).map(mapCoreRow);
     }
     const fixture = this.fixture;
     if (!fixture) throw new Error("Dots 待办需要数据源");
@@ -220,8 +256,8 @@ export class TodoInboxService {
 
   async getAsync(id: string): Promise<DotsTodoDto | undefined> {
     if (this.core) {
-      const row = await this.readCore<Row | null>({ kind: "get", id });
-      return row ? mapRow(row) : undefined;
+      const row = await this.readCore<CoreRow | null>({ kind: "get", id });
+      return row ? mapCoreRow(row) : undefined;
     }
     const fixture = this.fixture;
     if (!fixture) throw new Error("Dots 待办需要数据源");
@@ -311,8 +347,8 @@ export class TodoInboxService {
   async claimableAsync(settings: DotsTodoSettings, now = Date.now(), limit = 3): Promise<DotsTodoDto[]> {
     const hours = Math.max(1, settings.followUpHours);
     if (this.core) {
-      const rows = await this.readCore<Row[] | null>({ kind: "claimable", mode: settings.followUp, hours, now, limit });
-      return (rows ?? []).map(mapRow);
+      const rows = await this.readCore<CoreRow[] | null>({ kind: "claimable", mode: settings.followUp, hours, now, limit });
+      return (rows ?? []).map(mapCoreRow);
     }
     const fixture = this.fixture;
     if (!fixture) throw new Error("Dots 待办需要数据源");

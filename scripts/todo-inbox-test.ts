@@ -7,7 +7,7 @@
 import Database from "better-sqlite3";
 import { TodoInboxService } from "../src/main/todo/TodoInboxService";
 import { TodoFollowUp } from "../src/main/todo/TodoFollowUp";
-import { defaultSnoozeUntil } from "../src/renderer/src/lib/dotsTodoPresentation";
+import { defaultSnoozeUntil, formatTodoTime } from "../src/renderer/src/lib/dotsTodoPresentation";
 import { buildDotsTodoBrief, dotsTodoClaimable, formatDotsTodoTitle, DEFAULT_DOTS_TODO_SETTINGS } from "../src/shared/todo-domain";
 
 const SCHEMA = `
@@ -125,6 +125,38 @@ console.log("merge & idempotency");
     VALUES ('todo-c','重复','reminder','gmail-2','inbox',0,1,1,1) ON CONFLICT DO NOTHING`).run();
   check("same source_id does not insert twice", duplicate.changes === 0, duplicate.changes);
   db.close();
+}
+
+console.log("core row shape (camelCase)");
+{
+  // Core 返回 camelCase；夹具返回 SQL 列名。这条曾经读错字段，日期变 Invalid Date，
+  // 页面直接抛 `RangeError: Invalid time value`。
+  const camel = {
+    id: "todo-core", title: "Dots · Dream · AI热点新闻", body: null,
+    sourceKind: "digest", sourceId: "dream:x", mergeKey: "dream", sourceRef: "n-1",
+    status: "inbox", priority: null, dueAt: null, snoozedUntil: null, readAt: null,
+    claimedAt: null, lastRemindedAt: null, followUpCount: 0, mergedCount: 1,
+    taskId: null, projectTodoId: null,
+    createdAt: 1796277702938, updatedAt: 1796277702938, doneAt: null,
+  };
+  const service = new TodoInboxService({
+    core: {
+      readDotsTodoData: async (query: { kind?: string }) => (query?.kind === "list" ? [camel] : null),
+      writeDotsTodoData: async () => ({ status: "saved" }),
+    } as never,
+  }, {
+    read: () => ({ dotsTodoSettings: { ...DEFAULT_DOTS_TODO_SETTINGS } }) as never,
+    write: (partial) => partial as never,
+  });
+  const rows = await service.listAsync({});
+  const row = rows[0];
+  check("core list maps createdAt from camelCase", row?.createdAt === camel.createdAt, row?.createdAt);
+  check("core list maps sourceKind from camelCase", row?.sourceKind === "digest", row?.sourceKind);
+  check("core list maps mergeKey from camelCase", row?.mergeKey === "dream", row?.mergeKey);
+  // 关键回归：格式化不得抛错，否则整棵渲染树会被 ErrorBoundary 换掉。
+  let formatted = "";
+  try { formatted = formatTodoTime(row!.createdAt); } catch { formatted = "THREW"; }
+  check("mapped date formats without throwing", formatted !== "THREW" && formatted.length > 0, formatted);
 }
 
 console.log("follow-up claims");
