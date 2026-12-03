@@ -10554,9 +10554,12 @@ html[data-theme="dark"] .hub-toast.err {
   flex-shrink: 0;
 }
 
-.dots-msg-time-user {
-  margin-top: 3px;
-  padding-right: 4px;
+/* Dots 会话里紧跟复制按钮：与 30px 图标按钮同一行居中 */
+.dots-msg-time-action {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 2px;
+  padding: 0 2px;
 }
 
 /* ============ 侧边栏折叠 ============ */
@@ -19828,9 +19831,11 @@ html[data-theme="dark"] .task-item.active {
   display: inline-flex;
   align-items: stretch;
   height: 32px;
-  border-radius: var(--radius-md);
-  background: var(--primary);
+  /* 跟随主机发送按钮：暖色 --accent-button，而不是接近纯黑的 --primary */
+  border-radius: var(--radius-sm);
+  background: var(--accent-button);
   flex-shrink: 0;
+  transition: background var(--motion-fast) ease;
 }
 
 .input-box .input-toolbar .send-split-group .send-btn.send-split-main {
@@ -19838,9 +19843,9 @@ html[data-theme="dark"] .task-item.active {
   height: 32px;
   padding: 0 8px 0 11px;
   gap: 4px;
-  border-radius: var(--radius-md) 0 0 var(--radius-md);
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
   background: transparent;
-  color: var(--primary-fg);
+  color: var(--accent-button-fg);
   font-size: 12.5px;
   font-weight: 600;
   line-height: 1;
@@ -19851,19 +19856,27 @@ html[data-theme="dark"] .task-item.active {
   width: 24px;
   height: 32px;
   padding: 0;
-  border-radius: 0 var(--radius-md) var(--radius-md) 0;
-  border-left: 1px solid color-mix(in srgb, var(--primary-fg) 22%, transparent);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  border-left: 1px solid color-mix(in srgb, var(--accent-button-fg) 26%, transparent);
   background: transparent;
-  color: var(--primary-fg);
+  color: var(--accent-button-fg);
 }
 
 /* 需要压过 chat-design.css 的 .send-btn:not(.stop-btn) 与其中 :hover（后者加载更晚、特异性更高） */
 .input-box .input-toolbar .send-split-group .send-btn.send-split-main:not(:disabled):hover,
 .input-box .input-toolbar .send-split-group .send-btn.send-split-toggle:not(:disabled):hover,
 .input-box .input-toolbar .send-split-group .send-btn.send-split-toggle:not(:disabled)[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--primary-fg) 14%, transparent);
-  color: var(--primary-fg);
+  /* 按钮自身保持透明，悬停只让整组变深，避免两半各自变色露出接缝 */
+  background: transparent;
+  color: var(--accent-button-fg);
   opacity: 1;
+}
+
+/* 与主机发送按钮同款悬停：整组按 accent-button 混色加深 */
+.send-split-group:has(.send-split-main:not(:disabled):hover),
+.send-split-group:has(.send-split-toggle:not(:disabled):hover),
+.send-split-group:has(.send-split-toggle[aria-expanded="true"]) {
+  background: color-mix(in srgb, var(--accent-button) 90%, var(--fg));
 }
 
 .input-chip,
