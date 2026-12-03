@@ -3,6 +3,7 @@ import { defaultSnoozeUntil, formatDue, isDuePast } from "@/lib/dotsTodoPresenta
 import { TODO_SOURCE_LABELS } from "@/lib/dotsTodoPresentation";
 import { useAppStore } from "@/store/appStore";
 import type { DotsTodoRef } from "../../../../shared/todo-domain";
+import { OPEN_TODO_INBOX_EVENT } from "./DotsTodoInbox";
 import "./DotsTodoCard.css";
 
 type CardState = "idle" | "busy" | "read" | "snoozed" | "stale";
@@ -19,7 +20,6 @@ export default function DotsTodoCard({ todo }: { todo: DotsTodoRef }): React.JSX
   const [note, setNote] = useState("");
   const openDots = useAppStore((s) => s.openDots);
   const fillComposer = useAppStore((s) => s.fillComposer);
-  const setPage = useAppStore((s) => s.setPage);
   const client = window.api?.dotsTodo;
   const busy = state === "busy";
   const settled = state === "read" || state === "snoozed" || state === "stale";
@@ -74,7 +74,8 @@ export default function DotsTodoCard({ todo }: { todo: DotsTodoRef }): React.JSX
           aria-label={`明天再说：${todo.title}`}>稍后</button>
         <button type="button" onClick={handOff} disabled={busy || settled}
           aria-label={`交给 Dots：${todo.title}`}>转任务</button>
-        <button type="button" onClick={() => setPage("todo")} aria-label="打开待办页">打开待办</button>
+        <button type="button" onClick={() => window.dispatchEvent(new Event(OPEN_TODO_INBOX_EVENT))}
+          aria-label="展开 Dots 头部的待办收件箱">打开待办</button>
       </div>
       {note && <p className="dots-todo-card-note" role="status">{note}</p>}
     </div>

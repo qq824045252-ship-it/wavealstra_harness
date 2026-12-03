@@ -398,7 +398,6 @@ export type PermissionMode = "default" | "readonly" | "auto";
 export type Page =
   | "chat"
   | "task-board"
-  | "todo"
   | "assistant"
   | "projects"
   | "experts"

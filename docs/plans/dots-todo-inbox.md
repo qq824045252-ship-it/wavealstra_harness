@@ -221,8 +221,10 @@ CREATE INDEX IF NOT EXISTS dots_todos_board
 
 ### 4.1 入口
 
-- **Rail**：紧挨「任务看板」的旁边（第 2 个模块，已确认），图标用现成的 `mail` glyph（`shared/src/icons.generated.ts:110`，需在 `components/common/icons.tsx` 补一行 `IconMail`）。徽标沿用 accent 圆点/数字（参考 `.assistant-conv-unread`），不要引入第四种标记色。新内容到达且页面不可见时，图标做一次 200ms 投递脉冲。
-- **页面**：`App.tsx` 按 mailbox 的写法挂 `<DesktopSectionSidebar title="待办" /> + <TodoInboxPage />`；左列是「收件箱 / 今天 / 已归档 / 来源」筛选，不新建标题栏。
+- **入口在 Dots 里**：Dots 聊天头部「所有任务」图标旁边，`<DotsTodoInbox />` 紧挨 `<DotsAllTasks />`（`ChatView.tsx`）。信封图标 `IconMail` + 未处理数字角标（accent 胶囊，和 `.dots-activity-badge` 同款）。
+- **承载是弹层，不是独立页**：`popover="auto"`，复用 `.dots-all-tasks` 的弹层外壳（`position-area` 定位、焦点环、`.dots-all-tasks-more` 按钮色）。
+- **邮箱本体也在这里**：面板头部是 `Mailbox` 插画（紧凑 44×38），新条目到达时信封落进投递口；节奏设置在面板内展开，不跳设置页。
+- 独立页 `TodoInboxPage` / `page === "todo"` 路由**已删除**（曾提交在 `ffbd1bfd`，需要时可从 git 取回）。主导航不再有「待办」模块。
 
 ### 4.2 布局
 
@@ -444,8 +446,8 @@ CREATE INDEX IF NOT EXISTS dots_todos_board
 ### 与规划的差异
 
 1. **「交给 Dots」是预填而非直接建任务**：闪电按钮会 `openDots()` 并把 `buildDotsTodoBrief` 填进输入框，由用户确认后发出。没有自动写回 `task_id`——渲染层拿不到委托回执，写回会变成猜。等 `delegate` 回执能回到渲染层再补。
-2. **跟催设置 UI 放在页面内**（页头时钟按钮），没有新增「设置 → Dots → 常驻能力 → 待办」子页；配置本身已落到 `AppSettingsStore.dotsTodoSettings` 并同步进 `core_dots_control_config`，搬进设置页只是换入口。
-3. **Rail 角标为 30s 轮询 + `changed` 事件**，不是常驻推送；够用但不是实时。
+2. **跟催设置 UI 在收件箱面板内**（头部时钟按钮展开），没有新增「设置 → Dots → 常驻能力 → 待办」子页；配置本身已落到 `AppSettingsStore.dotsTodoSettings` 并同步进 `core_dots_control_config`，搬进设置页只是换入口。
+3. **入口迁移过**：第一版误做成主导航模块，现已改回 Dots 头部「所有任务」旁边（见 4.1）。Core / 捕获 / IPC / 对话工具那一层不受影响。
 4. **`source_ref` 回链**已经入库，但详情页还没有「打开原对话」按钮——`source_ref` 存的是通知 id，不是对话消息 id，跳不过去。
 5. **跟催只有文本**：M5 按设置补一句「你还有 1 件自己推送的待办没看」，没有做成带「已读/稍后/转任务」按钮的卡片。卡片需要给 `dots_proactive_delivery` 加 `todo_id` 并把引用带进 durable 条目与投影，是独立一轮的活。
    > 已补：`dots_proactive_delivery.todo_json` + durable 条目 `todo` + 投影 `dotsTodo` + `DotsTodoCard`（已读 / 稍后 / 转任务 / 打开待办）。

@@ -1,11 +1,11 @@
 /**
- * Dots 待办页面：渲染与动作接线（DOM 级）。
- * 只验证「数据和点击接对了」，不验证像素。
+ * Dots 头部的待办收件箱（DOM 级）：入口、列表、动作、节奏设置。
+ * 只验证数据和点击接对了，不验证像素。
  */
 import assert from "node:assert/strict";
 import { parseHTML } from "linkedom";
 import React, { act } from "react";
-import type { DotsTodoCounts, DotsTodoDto } from "../src/shared/todo-domain";
+import type { DotsTodoCounts, DotsTodoDto, DotsTodoSettings } from "../src/shared/todo-domain";
 
 const { window } = parseHTML('<html><body><div id="root"></div></body></html>');
 Object.assign(globalThis, {
@@ -17,7 +17,7 @@ const now = Date.now();
 const rows: DotsTodoDto[] = [
   {
     id: "todo-mail", title: "收件箱有 4 封新邮件", body: "其中 1 封来自财务。",
-    sourceKind: "reminder", status: "inbox", mergedCount: 4, followUpCount: 0,
+    sourceKind: "reminder", mergeKey: "gmail:personal", status: "inbox", mergedCount: 4, followUpCount: 0,
     createdAt: now - 60_000, updatedAt: now,
   },
   {
@@ -28,18 +28,24 @@ const rows: DotsTodoDto[] = [
 ];
 const counts: DotsTodoCounts = { open: 2, unread: 1, overdue: 0, archived: 0 };
 
-const calls: { setStatus: string[][]; markRead: string[]; snooze: string[] } = { setStatus: [], markRead: [], snooze: [] };
+const calls: {
+  setStatus: string[][]; markRead: string[]; snooze: string[]; settings: Partial<DotsTodoSettings>[];
+} = { setStatus: [], markRead: [], snooze: [], settings: [] };
+let settings: DotsTodoSettings = { enabled: true, followUp: "once", followUpHours: 24 };
 
 (window as unknown as { api: unknown }).api = {
   dotsTodo: {
     list: async () => rows,
     count: async () => counts,
-    readSettings: async () => ({ enabled: true, followUp: "once", followUpHours: 24 }),
-    writeSettings: async (next: unknown) => ({ enabled: true, followUp: "once", followUpHours: 24, ...next as object }),
+    readSettings: async () => settings,
+    writeSettings: async (next: Partial<DotsTodoSettings>) => {
+      calls.settings.push(next);
+      settings = { ...settings, ...next };
+      return settings;
+    },
     onChanged: () => () => undefined,
     markRead: async (id: string) => {
       calls.markRead.push(id);
-      // 模拟 Core：已读落库后，刷新读到的就是已读状态。
       const row = rows.find((item) => item.id === id);
       if (row) row.readAt = Date.now();
       return "saved" as const;
@@ -55,40 +61,49 @@ const calls: { setStatus: string[][]; markRead: string[]; snooze: string[] } = {
 };
 
 async function main(): Promise<void> {
-  const { default: TodoInboxPage } = await import("../src/renderer/src/components/pages/TodoInboxPage");
+  const { DotsTodoInbox } = await import("../src/renderer/src/components/chat/DotsTodoInbox");
   const { createRoot } = await import("react-dom/client");
   const root = createRoot(document.getElementById("root")!);
-  await act(async () => root.render(<TodoInboxPage />));
+  await act(async () => root.render(<DotsTodoInbox />));
 
-  const letters = document.querySelectorAll(".todo-letter");
-  assert.equal(letters.length, 2, "renders one card per open todo");
+  const entry = document.querySelector(".dots-activity-entry");
+  assert(entry, "the Dots header exposes a todo entry next to 所有任务");
+  assert(entry!.getAttribute("aria-label")?.startsWith("待办，2 条未处理"),
+    `entry label carries the open count, got ${entry!.getAttribute("aria-label")}`);
 
-  const titles = [...document.querySelectorAll(".todo-letter-title")].map((node) => node.textContent);
-  assert(titles.includes("处理 4 条提醒"), `merged reminder shows an action title, got ${titles.join(" | ")}`);
-  assert(titles.includes("给王工回电话"), "manual todo keeps its own title");
+  assert(document.querySelector(".dots-todo-inbox"), "the entry owns a popover panel");
+  assert(document.querySelector(".todo-mailbox"), "the panel keeps the mailbox shape");
 
-  const unread = document.querySelectorAll(".todo-letter.is-unread");
-  assert.equal(unread.length, 1, "only the unread todo is marked");
+  const items = document.querySelectorAll(".dots-todo-inbox li");
+  assert.equal(items.length, 2, "lists every open todo");
 
-  assert(document.body.textContent?.includes("未处理"), "stats render");
+  const titles = [...document.querySelectorAll(".dots-todo-inbox-heading strong")].map((node) => node.textContent);
+  assert(titles.includes("处理 4 封新邮件"), `merged reminder uses the mail wording, got ${titles.join(" | ")}`);
 
-  const firstCheck = document.querySelector(".todo-letter-check");
-  assert(firstCheck, "each card exposes a complete control");
-  await act(async () => (firstCheck as HTMLElement).click());
-  assert.equal(calls.setStatus.length, 1, "complete calls setStatus once");
-  assert.equal(calls.setStatus[0]![1], "done", "complete sets status=done");
-  assert.equal(calls.setStatus[0]![2], String(now), "complete sends the updatedAt witness");
+  const done = [...document.querySelectorAll(".dots-todo-inbox-act.is-done")] as HTMLElement[];
+  await act(async () => done[0]!.click());
+  assert.equal(calls.setStatus.length, 1, "完成 calls setStatus once");
+  assert.equal(calls.setStatus[0]![1], "done", "完成 sets status=done");
+  assert.equal(calls.setStatus[0]![2], String(now), "完成 sends the updatedAt witness");
 
-  const bodies = [...document.querySelectorAll(".todo-letter-body")] as HTMLElement[];
-  await act(async () => bodies[1]!.click());
-  assert.deepEqual(calls.markRead, [], "opening an already-read todo does not re-stamp read_at");
-  await act(async () => bodies[0]!.click());
-  assert.deepEqual(calls.markRead, ["todo-mail"], "opening an unread todo marks it read");
+  const readButtons = [...document.querySelectorAll(".dots-todo-inbox-act:not(.is-done)")] as HTMLElement[];
+  const markReadButton = readButtons.find((button) => button.getAttribute("aria-label")?.startsWith("标记已读"));
+  assert(markReadButton, "unread rows offer 已读");
+  await act(async () => markReadButton!.click());
+  assert.deepEqual(calls.markRead, ["todo-mail"], "已读 calls markRead for the unread row only");
 
-  assert(document.body.textContent?.includes("Dots 不再提醒这条"), "detail explains that read stops follow-up");
+  // 节奏设置：面板里就能改，不用回设置页。
+  const rhythm = document.querySelector(".dots-todo-inbox-rhythm") as HTMLElement;
+  assert(rhythm, "the panel exposes the reminder cadence");
+  await act(async () => rhythm.click());
+  const daily = [...document.querySelectorAll(".dots-todo-inbox-settings [role='group'] button")]
+    .find((button) => button.textContent === "每天跟进") as HTMLElement;
+  assert(daily, "cadence options render");
+  await act(async () => daily.click());
+  assert.deepEqual(calls.settings, [{ followUp: "daily" }], "changing cadence persists through writeSettings");
 
   await act(async () => root.unmount());
-  console.log("PASS todo inbox page: list, merged title, unread mark, complete witness, mark-read on open");
+  console.log("PASS dots todo inbox: entry, mailbox, list, complete, read, cadence");
 }
 
 void main().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -1,0 +1,53 @@
+/* 邮箱插画与投递动画；色值全部走主题 token。 */
+
+.todo-mailbox {
+  --todo-box: var(--accent);
+  --todo-box-dark: color-mix(in srgb, var(--accent) 72%, var(--fg));
+  --todo-post: var(--border-strong);
+  display: block;
+  width: 96px;
+  height: 82px;
+  overflow: visible;
+}
+.todo-mailbox.is-compact { width: 44px; height: 38px; }
+
+.todo-mailbox-flag { transform-box: fill-box; transform-origin: 50% 100%; }
+.todo-mailbox-body { transition: fill var(--motion-ui); }
+
+.todo-mailbox-art { display: grid; place-items: center; }
+.todo-mailbox-art.is-dinging { animation: todo-ding 200ms ease-out; }
+
+/* 飞入的信封 */
+.todo-envelope {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 34px;
+  height: 25px;
+  border-radius: 3px;
+  background: #fdf7ec;
+  border: 1px solid #cbbca6;
+  box-shadow: 0 6px 14px rgb(0 0 0 / 18%);
+  z-index: 80;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.todo-envelope::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 2px;
+  background:
+    linear-gradient(150deg, transparent 46%, #c9b79f 47%, #c9b79f 50%, transparent 51%),
+    linear-gradient(210deg, transparent 46%, #c9b79f 47%, #c9b79f 50%, transparent 51%);
+}
+
+@keyframes todo-ding {
+  0% { transform: translateY(0); }
+  40% { transform: translateY(2px); }
+  100% { transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .todo-mailbox-art.is-dinging { animation: none; }
+}
