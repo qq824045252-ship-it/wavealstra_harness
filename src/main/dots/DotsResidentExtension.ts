@@ -15,7 +15,6 @@ const targets: Record<DotsResidentSourceId, RegExp> = {
   rss: /\brss\b|订阅(?:源|内容|条目|更新|文章)?|\bfeeds?\b/iu,
   dream: /\bdream\b|探索(?:结果|简报)|兴趣探索/iu,
 };
-const requests = /查|看|读|列|汇总|告诉|有(?:没有|什么|哪些|啥)|探索|新鲜事|更新了吗|\b(?:read|check|list|show|review|find|fetch|explore|what|search)\b/iu;
 const denial = /(?:别|不要|禁止|不用|无需|不必|暂不|先不)\s*(?:查|读取|访问|查看|搜索|探索)|\b(?:do not|don't|never)\s+(?:check|read|search|access|explore)\b/iu;
 const about = /怎么用|如何设置|怎么设置|为什么|是什么意思|举例|比如|假设|\b(?:how to|why|example|suppose)\b/iu;
 
@@ -23,9 +22,14 @@ function sourceText(text: string) {
   return dotsInstructionText(text).normalize("NFKC").replace(/“[^”]*”|「[^」]*」|`[^`]*`/gu, "").trim();
 }
 
+/**
+ * 只判断「本轮这句话提到了哪一项常驻能力」；要不要查由模型决定。
+ * 这里曾有一份中文动词白名单（查/看/读/列…），「邮件也可以了，你帮我测试下」这种
+ * 正常口语不在里面，模型已经决定调用也会被宿主按正则挡成「本轮没有要求查询」。
+ */
 function requestedSources(text: string) {
   const clean = sourceText(text);
-  if (about.test(clean) || denial.test(clean) || !requests.test(clean)) return [];
+  if (about.test(clean) || denial.test(clean)) return [];
   return dotsResidentSources.filter(source => targets[source].test(clean));
 }
 
@@ -77,7 +81,7 @@ export function dotsResidentExtension(services: DotsResidentServices, settings: 
       const id = latest?.id ?? invocation?.sourceUserMessageId;
       const text = latest?.text ?? invocation?.sourceDisplayText ?? "";
       if (invocation?.execution.taskId !== DOTS_TASK_ID || !id || isDotsAutomaticInput(id) || !requestedSources(text).includes(input.source))
-        throw new Error("本轮用户没有要求查询这一项常驻能力。");
+        throw new Error("本轮用户没有提到这一项常驻能力，不能在本轮查询。");
       const check = async () => {
         signal?.throwIfAborted();
         await checkCurrentToolInput();

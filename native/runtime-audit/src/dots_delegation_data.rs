@@ -73,13 +73,15 @@ pub enum ActionQuery {
     HasAnyDelegation { task_id: String },
     SourceLinks { source_message_id: String },
     TaskLinkCount { source_message_id: String },
-    LatestStatusCheck { task_id: String, key: String, input_key: String },
+    /// `summaryAsync` reads only `latest`; `key`/`input_key` feed the `answered` probe and are
+    /// absent from that frame, so they default instead of rejecting the whole delegate request.
+    LatestStatusCheck { task_id: String, #[serde(default)] key: String, #[serde(default)] input_key: String },
     ContinuationTarget { source: String, task_id: String },
     OtherContinuationTargets { source: String, excluding_task_id: String },
     AutoWaitMatch { task_id: String, prerequisite_id: String },
     ScopeMatches { operation_id: String, task_id: String },
     UnsettledReplyOps,
-    TerminalDeliveryReceipt { task_id: String, seq: i64 },
+    TerminalDeliveryReceipt { task_id: String, operation_id: String, status: String },
     PendingSteerCheck {
         task_id: String,
         goal_id: Option<String>,
@@ -382,18 +384,20 @@ fn action_data(db: &Connection, query: ActionQuery) -> Result<Value> {
             [],
         )?
         .into()),
-        ActionQuery::TerminalDeliveryReceipt { task_id, seq } => Ok(records(
+        ActionQuery::TerminalDeliveryReceipt {
+            task_id,
+            operation_id,
+            status,
+        } => Ok(records(
             db,
-            "SELECT ((CASE WHEN json_valid(snapshot) THEN snapshot END) ->> '$.delivered') AS kind,
-                    ((CASE WHEN json_valid(snapshot) THEN snapshot END) ->> '$.summary') AS summary,
-                    ((CASE WHEN json_valid(snapshot) THEN snapshot END) ->> '$.deliveryKey') AS delivery_key
-             FROM dots_reply_events r
-             JOIN dots_delegations d ON d.operation_id = r.operation_id AND d.task_id = r.task_id
-             WHERE r.task_id = ?1 AND d.seq = ?2 AND r.settled = 1
-               AND (((CASE WHEN json_valid(snapshot) THEN snapshot END) ->> '$.delivered') IN ('question','conclusion')
-                    OR (r.status IN ('completed','failed') AND ((CASE WHEN json_valid(snapshot) THEN snapshot END) ->> '$.delivered') = 'progress'))
-             ORDER BY r.rowid DESC LIMIT 1",
-            params![task_id, seq],
+            // Same receipt the SQLite fixture path selects: this operation's settled answer.
+            "SELECT json_extract(snapshot,'$.delivered') AS kind,
+                    json_extract(snapshot,'$.summary') AS summary
+             FROM dots_reply_events
+             WHERE operation_id = ?1 AND task_id = ?2 AND status = ?3 AND settled = 1
+               AND json_valid(snapshot)
+             ORDER BY rowid DESC LIMIT 1",
+            params![operation_id, task_id, status],
         )?
         .pop()
         .unwrap_or(Value::Null)),
@@ -721,6 +725,41 @@ mod tests {
                 VALUES(2,'next','task','next-input','Task','running',2,2,'workspace');",
         )?;
         assert_eq!(active()?, Value::Null);
+        Ok(())
+    }
+
+    /// The host sends these exact bodies (`DotsActions.summaryAsync`,
+    /// `isRetryApprovalQuestionAsync`, `delegationResultAsync`). Required-field drift here
+    /// rejected every delegate with `INVALID_REQUEST`, so decode them from the wire shape.
+    #[test]
+    fn host_action_frames_decode_and_read_the_latest_delegation() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(APP_SCHEMA_SQL)?;
+        crate::database::register_sql_functions(&db)?;
+        db.execute_batch(
+            "INSERT INTO spaces(id,name,created_at,updated_at) VALUES('workspace','Workspace',1,1);
+             INSERT INTO tasks(id,title,space_id,updated_at) VALUES('task','Task','workspace',1);
+             INSERT INTO dots_delegations(seq,operation_id,task_id,source_message_id,title,status,created_at,updated_at,space_id)
+                 VALUES(1,'op-1','task','input','Task','failed',1,1,'workspace');
+             INSERT INTO dots_reply_events(event_key,operation_id,task_id,status,settled,snapshot)
+                 VALUES('event-1','op-1','task','failed',1,'{\"delivered\":\"question\",\"summary\":\"原任务执行失败\"}');",
+        )?;
+        let frame = |value: Value| -> Result<Query> { Ok(serde_json::from_value(value)?) };
+
+        let status = frame(json!({"kind":"actionData","action":"latestStatusCheck","taskId":"task"}))?;
+        assert_eq!(read(&db, status)?["latest"]["status"], json!("failed"));
+
+        let receipt = frame(json!({"kind":"actionData","action":"terminalDeliveryReceipt",
+            "taskId":"task","operationId":"op-1","status":"failed"}))?;
+        assert_eq!(
+            read(&db, receipt)?,
+            json!({"kind":"question","summary":"原任务执行失败"})
+        );
+
+        // A receipt belongs to the operation that owns it: another operation cannot borrow it.
+        let other = frame(json!({"kind":"actionData","action":"terminalDeliveryReceipt",
+            "taskId":"task","operationId":"op-2","status":"failed"}))?;
+        assert_eq!(read(&db, other)?, Value::Null);
         Ok(())
     }
 }

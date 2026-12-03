@@ -3,10 +3,31 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { DotsGoogleAccounts, type runDotsGoogle } from "../src/main/dots/DotsGoogleAccounts";
+import { DotsGoogleAccounts, dotsGoogleReceipt, type runDotsGoogle } from "../src/main/dots/DotsGoogleAccounts";
 import { DotsGoogleMonitor } from "../src/main/dots/DotsGoogleMonitor";
 import { isDotsGoogleScheduleStalled } from "../src/shared/dots-google";
 import { normalizeDotsSettings } from "../src/shared/dots-settings";
+
+// gws 回执：空结果是空 stdout（公司邮箱没有未读时实测 0 字节、exit 0），
+// 代理登录时前面多一行浏览器链接，个别版本在后面补日志。
+assert.deepEqual(dotsGoogleReceipt(""), {});
+assert.deepEqual(dotsGoogleReceipt(" \r\n"), {});
+assert.deepEqual(dotsGoogleReceipt('{\n  "messages": []\n}\n'), { messages: [] });
+assert.deepEqual(
+  dotsGoogleReceipt('https://accounts.google.com/o/oauth2/auth?state=fixture\n{"kind":"calendar#events"}'),
+  { kind: "calendar#events" },
+);
+assert.deepEqual(
+  dotsGoogleReceipt('{"kind":"calendar#events"}\nfetched 1 event in 240ms'),
+  { kind: "calendar#events" },
+);
+// 噪声里的花括号不能把正确回执一起带偏。
+assert.deepEqual(
+  dotsGoogleReceipt('progress {2/3}\n{"kind":"calendar#events"}'),
+  { kind: "calendar#events" },
+);
+assert.equal(dotsGoogleReceipt("Using keyring backend: keyring"), undefined);
+assert.equal(dotsGoogleReceipt("[1,2,3]"), undefined);
 
 const root = await mkdtemp(join(tmpdir(), "mybuddy-dots-google-"));
 const clientDirectory = join(root, "client");

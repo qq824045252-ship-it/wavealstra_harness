@@ -918,7 +918,7 @@ mod read_tests {
             ActionQuery::AutoWaitMatch { task_id: "t-1".into(), prerequisite_id: "p-1".into() },
             ActionQuery::ScopeMatches { operation_id: "op-1".into(), task_id: "t-1".into() },
             ActionQuery::UnsettledReplyOps,
-            ActionQuery::TerminalDeliveryReceipt { task_id: "t-1".into(), seq: 1 },
+            ActionQuery::TerminalDeliveryReceipt { task_id: "t-1".into(), operation_id: "op-1".into(), status: "failed".into() },
             ActionQuery::PendingSteerCheck { task_id: "t-1".into(), goal_id: Some("g-1".into()), operation_id: Some("op-1".into()), continue_plan: true, follow_up: false },
             ActionQuery::BranchPersistenceCheck { child_task_id: "t-1".into() },
         ] {

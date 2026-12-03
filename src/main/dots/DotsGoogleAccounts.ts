@@ -40,6 +40,55 @@ function replyError(text: string): string {
   return "gws 请求失败，请检查网络后重试。";
 }
 
+/** Index of the closing quote for the JSON string that opens at `start`, or -1. */
+function stringEnd(text: string, start: number): number {
+  for (let index = start + 1; index < text.length; index += 1) {
+    if (text[index] === "\\") index += 1;
+    else if (text[index] === '"') return index;
+  }
+  return -1;
+}
+
+/** Index of the `}` that closes the object opening at `start`, or -1 when it never closes. */
+function objectEnd(text: string, start: number): number {
+  let depth = 0;
+  for (let index = start; index < text.length; index += 1) {
+    if (text[index] === '"') {
+      const close = stringEnd(text, index);
+      if (close === -1) return -1;
+      index = close;
+    } else if (text[index] === "{") depth += 1;
+    else if (text[index] === "}" && --depth === 0) return index;
+  }
+  return -1;
+}
+
+/** Long credentials or tokens must never reach logs or the user-visible error. */
+function gwsText(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, 240)
+    .replace(/(ya29\.[\w.-]+|eyJ[\w.-]{8,}|1\/\/[\w.-]{8,})/g, "<token>");
+}
+
+/**
+ * gws 打印的是一个 JSON 回执，但两端都不干净：代理登录时前面会多一行浏览器链接，
+ * 个别版本会在 JSON 后面补日志；结果为空时它只写 stderr、stdout 一个字节都没有
+ * （例如没有未读邮件）。按位置盲切 `indexOf("{")` 到末尾会把这两种情况都判成坏回执。
+ * 空输出按空回执处理；否则逐个候选 `{` 做括号配对，取第一个能解析的完整对象。
+ */
+export function dotsGoogleReceipt(stdout: string): Json | undefined {
+  const text = stdout.replace(/^\uFEFF/, "");
+  if (!text.trim()) return {};
+  for (let start = text.indexOf("{"); start !== -1; start = text.indexOf("{", start + 1)) {
+    const end = objectEnd(text, start);
+    if (end === -1) continue;
+    try {
+      const value: unknown = JSON.parse(text.slice(start, end + 1));
+      if (value && typeof value === "object" && !Array.isArray(value)) return value as Json;
+    } catch { /* 日志行也可能带花括号：继续找真正的回执。 */ }
+  }
+  return undefined;
+}
+
 export const runDotsGoogle: Command = async (directory, args, options) => {
   const environment = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] =>
     entry[1] !== undefined && !/^(?:GOOGLE_WORKSPACE_|GOOGLE_APPLICATION_CREDENTIALS$|GWS_|ELECTRON_RUN_AS_NODE$)/i.test(entry[0])));
@@ -60,13 +109,15 @@ export const runDotsGoogle: Command = async (directory, args, options) => {
       }
       throw new DotsGoogleError(replyError(output), status);
     }
-    // Proxy-enabled gws prints the browser URL on stdout ahead of the JSON receipt.
-    const start = result.stdout.indexOf("{");
-    let data: unknown;
-    try { data = JSON.parse(result.stdout.slice(start === -1 ? 0 : start)); }
-    catch { throw new DotsGoogleError("gws 未返回有效的 JSON 回执。"); }
-    if (!data || typeof data !== "object" || Array.isArray(data)) throw new DotsGoogleError("gws 回执格式无效。");
-    return data as Json;
+    const data = dotsGoogleReceipt(result.stdout);
+    if (!data) {
+      const stdout = gwsText(result.stdout);
+      console.warn("[DotsGoogleAccounts] gws 回执无法解析", {
+        command: args.slice(0, 3).join(" "), stdout: stdout || "(empty)", stderr: gwsText(result.stderr),
+      });
+      throw new DotsGoogleError(`gws 未返回有效的 JSON 回执。${stdout ? `gws 输出：${stdout}` : "gws 没有返回任何输出。"}`);
+    }
+    return data;
   } finally { await runner.dispose(); }
 };
 
@@ -158,11 +209,13 @@ export class DotsGoogleAccounts {
       this.run(directory, ["calendar", "events", "list", "--params", '{"calendarId":"primary","maxResults":1,"fields":"kind"}'], { signal }),
     ]);
     signal.throwIfAborted();
-    if (gmail.status === "fulfilled" && emailFrom(gmail.value.emailAddress)?.toLowerCase() !== email.toLowerCase())
+    const reported = gmail.status === "fulfilled" ? emailFrom(gmail.value.emailAddress) : undefined;
+    if (reported && reported.toLowerCase() !== email.toLowerCase())
       throw new DotsGoogleError("Gmail 回执的账号与登录账号不一致，请重新登录。");
     return {
       email, checkedAt: Date.now(), access: {
-        gmail: gmail.status === "fulfilled" ? { ready: true } : { ready: false, message: errorMessage(gmail.reason) },
+        gmail: gmail.status === "rejected" ? { ready: false, message: errorMessage(gmail.reason) }
+          : reported ? { ready: true } : { ready: false, message: "Gmail 没有返回账号信息，请检查 gws 输出。" },
         calendar: calendar.status === "fulfilled" && calendar.value.kind === "calendar#events"
           ? { ready: true } : { ready: false, message: calendar.status === "rejected" ? errorMessage(calendar.reason) : "日历返回了无效回执。" },
       },
