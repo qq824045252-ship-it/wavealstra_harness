@@ -45,15 +45,6 @@ pub enum Command {
     },
 }
 
-impl Command {
-    pub fn task_id(&self) -> &str {
-        match self {
-            Self::Save { requirement, .. } => &requirement.task_id,
-            Self::Accept { task_id, .. } => task_id,
-        }
-    }
-}
-
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Requirement {

@@ -47,16 +47,6 @@ pub struct Mutation {
     done_acked_at: Option<Option<f64>>,
 }
 
-impl Mutation {
-    pub fn task_id(&self) -> &str {
-        &self.id
-    }
-
-    pub fn may_create_workspace(&self) -> bool {
-        self.workspace_fallback.is_some()
-    }
-}
-
 #[derive(Serialize)]
 #[serde(
     tag = "status",

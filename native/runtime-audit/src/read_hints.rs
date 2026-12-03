@@ -1,4 +1,3 @@
-use crate::resource_gate::ResourceKey;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -55,21 +54,6 @@ pub enum Mutation {
         conversation: String,
         run: String,
     },
-}
-
-impl Mutation {
-    pub fn resource(&self) -> ResourceKey {
-        let scope = match self {
-            Self::Publish { scope, .. }
-            | Self::Disable { scope, .. }
-            | Self::RecordUse { scope, .. }
-            | Self::Repair { scope, .. } => scope,
-        };
-        ResourceKey::Entity(
-            "read-hint-scope".into(),
-            json!([scope.task, scope.cwd]).to_string(),
-        )
-    }
 }
 
 #[derive(Serialize)]

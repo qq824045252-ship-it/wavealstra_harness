@@ -12,9 +12,10 @@ import { createMemoryExtension } from "../src/main/memory/memory-extension";
 import { readCoreMemoryContext } from "../src/main/agent/CoreMemoryContextProjection";
 import { MemoryTurnRepository, prepareMemoryTurn } from "../src/main/memory/MemoryTurnRepository";
 import { initializeCoreDatabase, shutdownCoreWorker } from "../src/main/platform/core-client";
+import { locateRuntimeAudit } from "../src/main/platform/runtime-audit";
 
 const root = mkdtempSync(join(tmpdir(), "mybuddy-dots-source-"));
-const exe = resolve(process.argv[2] ?? "out/native/linux-x64/mybuddy-runtime-audit");
+const exe = resolve(process.argv[2] ?? locateRuntimeAudit(process.cwd()) ?? "");
 const path = join(root, "app.db");
 await initializeCoreDatabase(exe, root, path, CURRENT_DATABASE_SCHEMA_VERSION);
 let db = await AppDatabase.open(path, { runtimeAuditExecutable: exe, runtimeAuditSupervised: true });
@@ -159,7 +160,8 @@ try {
   const recovered = await readCoreMemoryContext(restarted,{taskId:DOTS_TASK_ID,query:"preferences"});
   assert(recovered.text.includes(privateQuote));
   assert(!recovered.text.includes(quote));
-  assert.equal(existsSync(join(root, "app.db")), false);
+  assert.equal(existsSync(join(root, "app.db")), true);
+  assert.equal(existsSync(join(root, "app.duckdb")), false);
   console.log("PASS Dots/Gateway candidate publication, private admission, forged sender, revoked binding, automatic evidence and post-restart withdrawal");
   console.log("PASS Dots memory_get verifies an original turn, source ownership, scope, hash and historical targeted withdrawal");
 } finally {

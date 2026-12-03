@@ -157,7 +157,7 @@ pub fn read(db: &Connection, query: Query, user_id: &str) -> Result<Json> {
         Query::UndistilledTurns => {
             let mut stmt = db.prepare(
                 "SELECT id, task_id FROM memory_turns
-                 WHERE coalesce((metadata_json ->> '$.skillDistilled'), '') NOT IN ('1', 'true')
+                 WHERE coalesce((metadata_json ->> '$.skillDistilled'), 0) NOT IN (1, '1', 'true')
                  ORDER BY task_id, captured_at, id",
             )?;
             let rows = stmt
@@ -293,27 +293,6 @@ pub enum ExtractionCommand {
         basis_stamp: String,
         candidates: Vec<publication::Candidate>,
     },
-}
-
-impl ExtractionCommand {
-    pub fn task_id(&self) -> &str {
-        match self {
-            Self::Claim { lease, .. }
-            | Self::Renew { lease, .. }
-            | Self::Settle { lease, .. }
-            | Self::Publish { lease, .. } => &lease.task_id,
-        }
-    }
-
-    pub fn publication_scopes(&self) -> Vec<(&str, Option<&str>)> {
-        match self {
-            Self::Publish { candidates, .. } => candidates
-                .iter()
-                .map(|candidate| (candidate.scope_type.as_str(), candidate.scope_id.as_deref()))
-                .collect(),
-            _ => Vec::new(),
-        }
-    }
 }
 
 #[derive(Deserialize)]

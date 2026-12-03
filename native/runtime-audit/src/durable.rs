@@ -83,7 +83,7 @@ pub fn read(
         .get(&session)
         .ok_or("Durable snapshot is closed")?;
     let mut conn = engine.checkout_reader(Duration::from_secs(5))?;
-    let snapshot = conn.conn_mut().transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let snapshot = conn.conn_mut().transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
     let current = crate::pi_storage::live_incarnation_key(&snapshot, &handle.store_id)?;
     if current.as_deref() != Some(handle.incarnation.as_str()) {
         sessions.remove(&session);
@@ -115,10 +115,10 @@ fn parameter(value: Value) -> Result<SqlValue> {
         Value::String(text) => SqlValue::Text(text),
         Value::Number(number) => match number.as_i64() {
             Some(integer) => SqlValue::Integer(integer),
-            None => SqlValue::Real(number.as_f64().ok_or("invalid DuckDB parameter")?),
+            None => SqlValue::Real(number.as_f64().ok_or("invalid SQLite parameter")?),
         },
         Value::Bool(b) => SqlValue::Integer(if b { 1 } else { 0 }),
-        _ => return Err("unsupported DuckDB parameter".into()),
+        _ => return Err("unsupported SQLite parameter".into()),
     })
 }
 

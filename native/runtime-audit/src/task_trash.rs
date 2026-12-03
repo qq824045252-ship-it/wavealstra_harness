@@ -110,12 +110,6 @@ pub struct Purge {
     archive_scope: Option<ArchiveScope>,
 }
 
-impl Purge {
-    pub fn task_id(&self) -> &str {
-        &self.task_id
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ArchiveScope {

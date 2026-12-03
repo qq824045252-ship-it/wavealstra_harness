@@ -55,7 +55,7 @@ async function inventory(root, capturing = false) {
     for (const name of (await readdir(directory)).sort()) {
       const path = join(directory, name), key = prefix + name;
       if (capturing && (!prefix || /^durable\/[a-f0-9]{64}\/$/.test(prefix)) && isDurableLeaseFile(name)) continue;
-      if (capturing && !prefix && /^app\.db(?:-wal|-shm|-journal)?$/.test(name)) continue;
+      if (capturing && !prefix && (/^app\.db-(?:wal|shm|journal)$/.test(name) || /^app\.duckdb(?:\.wal|\.tmp)?$/.test(name))) continue;
       if (capturing && !prefix && ["core.lock","core-worker.lock","core.json","core.lease","core-status.json"].includes(name)) continue;
       const stat = await lstat(path);
       if (stat.isDirectory()) {
@@ -98,7 +98,7 @@ function checkLinks(links, entries) {
       if (name.includes("\\") || name.includes(":") || name.includes("\0") || name.split("/").some(part => !part || part === "." || part === ".."))
         throw new Error("链接路径无效");
     }
-    if (["app.db","app.db.wal"].includes(link.key)) throw new Error("数据库入口不能是链接");
+    if (["app.db","app.db-wal","app.db-shm","app.db-journal"].includes(link.key)) throw new Error("数据库入口不能是链接");
     const parent = link.key.split("/").slice(0, -1).join("/");
     if (names.has(link.key) || kinds.get(parent) !== "dir" || kinds.get(link.target) !== (link.directory ? "dir" : "file"))
       throw new Error("链接与快照内容不匹配");

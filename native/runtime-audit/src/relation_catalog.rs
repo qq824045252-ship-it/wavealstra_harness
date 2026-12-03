@@ -6,7 +6,9 @@
 
 use crate::database::DbError;
 use rusqlite::Transaction;
-use std::collections::{HashMap, HashSet};
+#[cfg(test)]
+use std::collections::HashMap;
+use std::collections::HashSet;
 
 #[path = "relation_catalog_data.rs"]
 pub mod data;
@@ -27,6 +29,7 @@ pub struct FkRelation {
     pub on_delete: DeleteAction,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy)]
 pub struct PartialUniqueRule {
     pub name: &'static str,
@@ -42,6 +45,7 @@ fn valid_ident(s: &str) -> bool {
 
 /// Validates every parent reference defined for `child_table` inside `tx` (`IN-01`).
 /// Only single- or composite-key non-NULL bindings are checked (matching SQL `MATCH SIMPLE`).
+#[cfg(test)]
 pub fn validate_parents_for_row(
     tx: &Transaction<'_>,
     child_table: &str,
@@ -97,7 +101,8 @@ pub fn validate_parents_for_row(
     Ok(())
 }
 
-/// Inserts a claim into `unique_claims` for a partial-unique predicate (fails cleanly with `Constraint` on duplicate without aborting the outer DuckDB transaction).
+/// Inserts a claim into `unique_claims` for a partial-unique predicate (fails cleanly with `Constraint` on duplicate).
+#[cfg(test)]
 pub fn claim_unique(
     tx: &Transaction<'_>,
     rule_name: &str,
@@ -332,10 +337,14 @@ mod tests {
     fn catalog_covers_all_155_fks_and_14_partial_unique_rules_and_enforces_cascade_setnull_restrict_and_claims() {
         assert_eq!(data::FK_RELATIONS.len(), 155);
         assert_eq!(data::PARTIAL_UNIQUE_RULES.len(), 14);
+        assert!(data::PARTIAL_UNIQUE_RULES.iter().all(|rule| {
+            !rule.name.is_empty() && !rule.table.is_empty() && !rule.columns.is_empty() && !rule.predicate_sql.is_empty()
+        }));
+        assert!(data::PARTIAL_UNIQUE_RULES.iter().any(|rule| rule.case_insensitive));
 
         let dir = temp_dir("enforces");
         let (engine, _) =
-            SqliteEngine::open_or_initialize(dir.join("app.duckdb"), SqlitePoolConfig::default()).unwrap();
+            SqliteEngine::open_or_initialize(dir.join("app.db"), SqlitePoolConfig::default()).unwrap();
         let mut w = engine.checkout_writer(Duration::from_secs(2)).unwrap();
         let tx = w.conn_mut().transaction().unwrap();
 

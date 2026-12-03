@@ -91,7 +91,7 @@ const RECEIPTS: &str = "FROM bot_send_receipts r
     WHERE r.user_id=?1 AND c.user_id=?1";
 
 pub fn read(db: &mut Connection, query: Query) -> Result<WorkspaceData> {
-    let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
     if let Query::SpaceDeleteStatus { space_id } = query {
         let exists: bool = snapshot.query_row(
             "SELECT EXISTS(SELECT 1 FROM spaces WHERE id=?1)",

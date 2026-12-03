@@ -123,7 +123,7 @@ fn apply_repair(db: &mut Connection, preview: &RepairPreview) -> rusqlite::Resul
 }
 
 pub fn scan(db: &mut Connection) -> Result<Report> {
-    let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
     let mut findings = Vec::new();
     scan_edges(&snapshot, &mut findings)?;
     scan_bindings(&snapshot, &mut findings)?;

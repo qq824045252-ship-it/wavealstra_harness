@@ -33,7 +33,7 @@ pub fn read(db: &mut Connection, query: Query) -> Result<Value> {
         Query::Snapshot { task_id, user_id } => snapshot(db, &task_id, &user_id),
         Query::GoalEvidence { task_id, user_id, goal_id } => goal_evidence(db, &task_id, &user_id, &goal_id),
         Query::GoalActivityGenerations { task_id, user_id, goal_id, intent_revision } => {
-            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
             let Some(goal) = scoped_goal(&tx, &task_id, &user_id, &goal_id)? else {
                 return Ok(Value::Null);
             };
@@ -145,7 +145,7 @@ const OWNED_GENERATIONS: &str = ", owned_generations AS (
 )";
 
 fn goal_evidence(db: &mut Connection, task_id: &str, user_id: &str, goal_id: &str) -> Result<Value> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
     let Some(goal) = scoped_goal(&tx, task_id, user_id, goal_id)? else {
         return Ok(Value::Null);
     };
@@ -299,7 +299,7 @@ fn decode_fields(mut row: Value, fields: &[&str]) -> Result<Value> {
 }
 
 fn snapshot(db: &mut Connection, task_id: &str, user_id: &str) -> Result<Value> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
     let task_exists: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?)",
         [task_id],

@@ -14,7 +14,6 @@ mod read_hints;
 mod improvement_packages;
 mod improvement_review;
 mod relation_catalog;
-mod resource_gate;
 mod search_postings;
 mod trigger_effects;
 mod artifact_cleanup;
@@ -57,7 +56,6 @@ mod dots_proactive_data;
 mod dots_todo_data;
 mod dots_reply_data;
 mod dots_scheduler;
-mod domain_notify;
 mod durable;
 mod durable_task_projection;
 mod task_workspace_authority;
@@ -1581,7 +1579,6 @@ fn dispatch_workspace(
 
 fn start_read_pool(
     engine: Arc<database::SqliteEngine>,
-    gate: Arc<resource_gate::ResourceGate>,
     staged: Arc<embedding_index::StagedVectors>,
     executor_tracker: Arc<business_protocol::ExecutorTracker>,
 ) -> io::Result<WorkerPool<Request>> {
@@ -1594,13 +1591,12 @@ fn start_read_pool(
         move || {
             (
                 Arc::clone(&engine),
-                Arc::clone(&gate),
                 HashMap::<String, durable::HistorySession>::new(),
                 Arc::clone(&staged),
                 Arc::clone(&executor_tracker),
             )
         },
-        |(engine, gate, durable_sessions, staged, tracker), id, request| {
+        |(engine, durable_sessions, staged, tracker), id, request| {
             if !request_control::begin(&id) {
                 return true;
             }
@@ -1613,7 +1609,6 @@ fn start_read_pool(
                 read(
                     pooled.conn_mut(),
                     engine,
-                    gate,
                     durable_sessions,
                     staged,
                     tracker,
@@ -1747,7 +1742,6 @@ type MaintenanceWorker = (
 
 fn start_maintenance(
     engine: Arc<database::SqliteEngine>,
-    gate: Arc<resource_gate::ResourceGate>,
 ) -> io::Result<MaintenanceWorker> {
     let (send, jobs) = mpsc::sync_channel::<(RequestId, MaintenanceJob)>(8);
     let worker = thread::Builder::new()
@@ -1761,7 +1755,7 @@ fn start_maintenance(
                 // A panicking job replies with an error and leaves the thread serving:
                 // it must never take the shared process (or a later job) with it.
                 let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run_maintenance(&engine, &gate, id.as_deref(), &mut prepared_restore, job)
+                    run_maintenance(&engine, id.as_deref(), &mut prepared_restore, job)
                 })) {
                     Ok(result) => result,
                     Err(_) => Err("maintenance job panicked".into()),
@@ -1780,12 +1774,11 @@ fn start_maintenance(
 fn dispatch_maintenance(
     worker: &mut Option<MaintenanceWorker>,
     engine: &Arc<database::SqliteEngine>,
-    gate: &Arc<resource_gate::ResourceGate>,
     id: RequestId,
     job: MaintenanceJob,
 ) -> Result<()> {
     if worker.is_none() {
-        *worker = start_maintenance(Arc::clone(engine), Arc::clone(gate)).ok();
+        *worker = start_maintenance(Arc::clone(engine)).ok();
     }
     match worker {
         Some((sender, _)) => match sender.try_send((id, job)) {
@@ -1804,45 +1797,35 @@ fn dispatch_maintenance(
 
 fn run_maintenance(
     engine: &database::SqliteEngine,
-    gate: &resource_gate::ResourceGate,
     req_id: Option<&str>,
     prepared_restore: &mut Option<(String, library_restore::Backup)>,
     job: MaintenanceJob,
 ) -> Result<Data> {
-    let checkout_with_gate = |domain_key: &str, also: Option<&str>| -> Result<(resource_gate::ResourceLease, database::PooledConnection)> {
-        use resource_gate::{ResourceKey, ResourceRequirement};
-        let mut plan = vec![
-            ResourceRequirement::shared(ResourceKey::DbLifecycle),
-            ResourceRequirement::shared(ResourceKey::CommitShare),
-            ResourceRequirement::exclusive(ResourceKey::MaintenanceCycle(domain_key.to_owned())),
-            ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), domain_key.to_owned())),
-        ];
-        plan.extend(also.map(|name| ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), name.to_owned()))));
-        let lease = gate
-            .acquire(plan, Duration::from_secs(30), || {
-                req_id
-                    .and_then(|id| request_control::shared().map(|c| c.is_cancelled_or_expired(id)))
-                    .unwrap_or(false)
-            })
-            .map_err(|e| -> Box<dyn Error> { format!("Maintenance gate acquire failed: {e:?}").into() })?;
+    let checkout_writer = || -> Result<database::PooledConnection> {
+        if req_id
+            .and_then(|id| request_control::shared().map(|c| c.is_cancelled_or_expired(id)))
+            .unwrap_or(false)
+        {
+            return Err("Maintenance request cancelled before start".into());
+        }
         let mut writer = engine.checkout_writer(Duration::from_secs(30))?;
         if let (Some(id), Some(ctrl)) = (req_id, request_control::shared()) {
             writer.bind_request(id, ctrl.clone());
         }
-        Ok((lease, writer))
+        Ok(writer)
     };
 
     match job {
         MaintenanceJob::CleanupArtifactFiles { root, cleanup } => {
-            let (_lease, mut writer) = checkout_with_gate("artifacts", None)?;
+            let mut writer = checkout_writer()?;
             artifact_cleanup::clean(writer.conn_mut(), &root, cleanup).map(Data::ArtifactCleanup)
         }
         MaintenanceJob::DeleteLibrary { root, target } => {
-            let (_lease, mut writer) = checkout_with_gate("library", None)?;
+            let mut writer = checkout_writer()?;
             library_delete::delete(writer.conn_mut(), &root, target).map(Data::Json)
         }
         MaintenanceJob::DrainLibraryCleanup { root } => {
-            let (_lease, mut writer) = checkout_with_gate("library", None)?;
+            let mut writer = checkout_writer()?;
             library_delete::drain(writer.conn_mut(), &root).map(|completed| Data::Json(completed.into()))
         }
         MaintenanceJob::ExportLibraryBackup {
@@ -1850,7 +1833,7 @@ fn run_maintenance(
             owner,
             staging,
         } => {
-            let (_lease, mut writer) = checkout_with_gate("library", None)?;
+            let mut writer = checkout_writer()?;
             let status = library_backup::export(writer.conn_mut(), &root, owner, &staging)?;
             Ok(Data::Json(serde_json::to_value(status)?))
         }
@@ -1886,7 +1869,7 @@ fn run_maintenance(
             let (_, backup) = prepared_restore
                 .take()
                 .ok_or("missing prepared library backup")?;
-            let (_lease, mut writer) = checkout_with_gate("library", None)?;
+            let mut writer = checkout_writer()?;
             Ok(Data::Json(
                 match library_restore::restore(writer.conn_mut(), backup, restore) {
                     Ok(Some(receipt)) => {
@@ -1900,7 +1883,7 @@ fn run_maintenance(
             ))
         }
         MaintenanceJob::RecoverLibraryRestores { root } => {
-            let (_lease, mut writer) = checkout_with_gate("library", None)?;
+            let mut writer = checkout_writer()?;
             library_text_save::recover(writer.conn_mut(), &root)?;
             let count = library_restore::recover(writer.conn_mut(), &root, None)?;
             Ok(Data::Json(count.into()))
@@ -1911,12 +1894,12 @@ fn run_maintenance(
             root,
             withdrawal,
         } => {
-            let (_lease, mut writer) = checkout_with_gate("projects", Some("cron"))?;
+            let mut writer = checkout_writer()?;
             project_delete::delete(writer.conn_mut(), &operation_id, &id, &root, withdrawal)
                 .map(Data::Json)
         }
         MaintenanceJob::PromoteProjectEventToLibrary { promotion } => {
-            let (_lease, mut writer) = checkout_with_gate("library", None)?;
+            let mut writer = checkout_writer()?;
             let result = project_library_promotion::promote(writer.conn_mut(), promotion)
                 .unwrap_or_else(|error| project_library_promotion::Reply::Rejected {
                     message: error.to_string(),
@@ -1929,7 +1912,6 @@ fn run_maintenance(
 fn read(
     db: &mut Connection,
     engine: &Arc<database::SqliteEngine>,
-    gate: &Arc<resource_gate::ResourceGate>,
     durable_sessions: &mut HashMap<String, durable::HistorySession>,
     staged: &embedding_index::StagedVectors,
     executor_tracker: &business_protocol::ExecutorTracker,
@@ -2146,7 +2128,7 @@ fn read(
         return Ok(Data::Json(data));
     }
     if let Request::CoreEventsSnapshot { domain } = request {
-        let mut pooled = engine.checkout_reader(Duration::from_secs(15))?;
+        let pooled = engine.checkout_reader(Duration::from_secs(15))?;
         return business_protocol::events_snapshot(pooled.conn(), domain.as_deref()).map(Data::Json);
     }
     if let Request::CoreEventsReplay {
@@ -2505,7 +2487,7 @@ fn read(
         return gateway_execution_authority::write(db, command).map(Data::Json);
     }
     if let Request::ReadGatewayAssignment { origin } = request {
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
         let value = gateway_admission::assignment(&tx, origin)?;
         tx.commit()?;
         return Ok(Data::Json(value));
@@ -2929,7 +2911,7 @@ fn read(
         return diagnostics::write_batch(db, &writer_id, sequence, writes)
             .map(|()| Data::Json(true.into()));
     }
-    let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
     let response = match request {
         Request::WorkHostLease { .. } => unreachable!(),
         Request::Snapshots { task_id, limit } => {
@@ -3728,9 +3710,9 @@ fn request_may_mutate(request: &Request) -> bool {
     classify_request(request).may_mutate
 }
 
-/// Only requests that touch external processes or managed files outside DuckDB need
-/// external `.runtime-operations/*.json` fsync receipts. Pure DuckDB writes rely on
-/// DuckDB's atomic transaction/WAL commit instead of triple-fsyncing every mutation.
+/// Only requests that touch external processes or managed files outside SQLite need
+/// external `.runtime-operations/*.json` fsync receipts. Pure SQLite writes rely on
+/// SQLite's atomic WAL transaction commit instead of triple-fsyncing every mutation.
 fn request_has_external_effect(request: &Request) -> bool {
     let class = classify_request(request);
     if !class.may_mutate {
@@ -3780,666 +3762,8 @@ fn emit_side_effects(effects: Option<business_protocol::WriteSideEffects>) {
     }
 }
 
-fn resource_plan_for_request(request: &Request) -> Vec<resource_gate::ResourceRequirement> {
-    use resource_gate::{ResourceKey, ResourceRequirement};
-    const GOAL_CONTINUATION_DOMAINS: [&str; 6] = ["batch1", "batch4b", "executor_presence", "pi_host", "tasks", "workspaces"];
-    let mut plan = vec![
-        ResourceRequirement::shared(ResourceKey::DbLifecycle),
-        ResourceRequirement::shared(ResourceKey::CommitShare),
-    ];
-    match request {
-        Request::CoreWorkScheduler { .. } | Request::WorkHostLease { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::PublisherOrder));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::ExecutionAdmission));
-        }
-        Request::CreateConversationGoal { operation_id, draft } => {
-            plan.push(ResourceRequirement::shared(ResourceKey::ExecutionAdmission));
-            for domain in ["tasks", "batch4b"] {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-            }
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), draft.task_id.clone())));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity(
-                format!("conversation-goal:{}", draft.user_id), operation_id.clone(),
-            )));
-        }
-        Request::MutateConversationGoal { operation_id, mutation, .. } => {
-            plan.push(ResourceRequirement::shared(ResourceKey::ExecutionAdmission));
-            for domain in ["batch1", "batch4b", "tasks", "workspaces"] {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-            }
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), mutation.task_id.clone())));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("work".into(), mutation.goal_id.clone())));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity(
-                format!("conversation-goal:{}", mutation.user_id), operation_id.clone(),
-            )));
-        }
-        Request::WriteGoalContinuation { command, .. } => {
-            for domain in GOAL_CONTINUATION_DOMAINS {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-            }
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), command.task_id().into())));
-            if !command.store_id().is_empty() {
-                plan.push(ResourceRequirement::exclusive(ResourceKey::PiStore(command.store_id().into())));
-            }
-            if let Some(work_id) = command.work_id() {
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("work".into(), work_id.into())));
-            }
-        }
-        Request::CoreMaintenanceScheduler { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::PublisherOrder));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::MaintenanceCycle(
-                "maintenance_scheduler".into(),
-            )));
-        }
-        Request::PiStorage { payload } => {
-            if !payload.action.is_read_only() && !payload.action.store_id().is_empty() {
-                plan.push(ResourceRequirement::exclusive(ResourceKey::PiStore(
-                    payload.action.store_id().to_string(),
-                )));
-            }
-            if let pi_storage::Action::Commit { batches, .. } = &payload.action {
-                for (task_id, work_id) in batches.iter().flatten().filter_map(goal_continuation::placement_resources) {
-                    plan.extend(GOAL_CONTINUATION_DOMAINS.map(|domain|
-                        ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into()))));
-                    plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), task_id.into())));
-                    plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("work".into(), work_id.into())));
-                }
-                if batches.iter().flatten().any(pi_storage::is_dots_cron_input) {
-                    for domain in ["cron", "batch4a", "batch2", "tasks", "workspaces", "projects"] {
-                        plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-                    }
-                    plan.push(ResourceRequirement::shared(ResourceKey::Entity("task".into(), DOTS_TASK_ID.into())));
-                }
-                for task in batches.iter().flatten().filter_map(pi_storage::goal_user_input_task) {
-                    plan.extend(["batch4b", "tasks", "workspaces"].map(|domain|
-                        ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into()))));
-                    plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), task.into())));
-                }
-                for (event_key, record) in batches.iter().flatten().filter_map(pi_storage::dots_outbox_entry) {
-                    plan.extend(["batch2", "batch4a", "tasks", "workspaces", "work_graph"].map(|domain|
-                        ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into()))));
-                    if let Some(task) = record["data"]["taskId"].as_str() {
-                        plan.push(ResourceRequirement::shared(ResourceKey::Entity("task".into(), task.into())));
-                    }
-                    plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("dots_reply".into(), event_key.into())));
-                }
-            }
-        }
-        Request::CoreCommand { .. }
-        | Request::CoreExecution { .. }
-        | Request::CoreEventsRetention { .. }
-        | Request::AssistantLifecycle { .. }
-        | Request::CoreExecutorPresence { .. }
-        | Request::CoreCronScheduler { .. }
-        | Request::CoreDotsScheduler { .. }
-        | Request::CoreGatewayScheduler { .. }
-        | Request::CoreRemoteControl { .. }
-        | Request::CorePiHost { .. } => {
-            let domain = match request {
-                Request::CoreCommand { .. } => "core_command",
-                Request::CoreExecution { .. } => "core_execution",
-                Request::CoreEventsRetention { .. } => "core_events",
-                Request::AssistantLifecycle { .. } => "assistant_lifecycle",
-                Request::CoreExecutorPresence { .. } => "executor_presence",
-                Request::CoreCronScheduler { .. } => "cron",
-                Request::CoreDotsScheduler { .. } => "dots_scheduler",
-                Request::CoreGatewayScheduler { .. } => "gateway_scheduler",
-                Request::CoreRemoteControl { command: remote_control::Command::PublishNotification { .. }, .. } => "notifications",
-                Request::CoreRemoteControl { .. } => "remote_control",
-                Request::CorePiHost { .. } => "pi_host",
-                _ => "core",
-            };
-            plan.push(ResourceRequirement::exclusive(ResourceKey::PublisherOrder));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                domain.into(),
-            )));
-            if matches!(request, Request::CorePiHost { command: pi_host_supervisor::Command::Bootstrap { .. }, .. }) {
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), "batch4b".into())));
-            }
-            if matches!(request, Request::CoreGatewayScheduler { command: gateway_scheduler::Command::Start { .. }, .. }) {
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), "gateway_delivery_recovery".into())));
-            }
-            if matches!(request, Request::CoreCronScheduler { command: cron_scheduler::Command::SetDotsProactive { .. }, .. }) {
-                for domain in ["tasks", "workspaces", "projects", "batch4a"] {
-                    plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-                }
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), "dots_proactive".into())));
-            }
-            if let Request::CoreExecution { action: business_protocol::ExecutionRequest::Submit { task_id, dots_recovery: Some(_), .. }, .. } = request {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "cron".into())));
-                plan.extend(["batch2", "batch4a", "tasks", "workspaces", "work_graph"].map(|name|
-                    ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), name.into()))));
-                plan.push(ResourceRequirement::shared(ResourceKey::Entity("task".into(), task_id.clone())));
-            }
-            if matches!(request, Request::CoreExecution { action: business_protocol::ExecutionRequest::ExecutorSettled { .. }, .. }
-                | Request::CoreExecutorPresence { .. }) {
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), "cron".into())));
-            }
-            if let Request::CoreGatewayScheduler { command: gateway_scheduler::Command::TrackOutbound { delivery_id, .. }
-                | gateway_scheduler::Command::SettleUnknown { delivery_id, .. }, .. } = request {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "batch4a".into())));
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("gateway_delivery".into(), delivery_id.clone())));
-            }
-        }
-        Request::AcknowledgeTaskDone { task_id, .. }
-        | Request::SetTaskDueDate { task_id, .. }
-        | Request::EditTaskSidebar { task_id, .. }
-        | Request::DismissExecutionFailure { task_id, .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity(
-                "task".into(),
-                task_id.clone(),
-            )));
-        }
-        Request::WriteArtifact { task_id, .. } | Request::WriteManagedArtifact { task_id, .. } => {
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "tasks".into())));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), task_id.clone())));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity(
-                "artifact_task".into(),
-                task_id.clone(),
-            )));
-            if matches!(request, Request::WriteManagedArtifact { .. }) {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "artifacts".into())));
-            }
-            if let Request::WriteManagedArtifact { content: artifact_content::Content::Gadget { id, .. }, .. } = request {
-                plan.extend(workbench_write::gadget_resources(id));
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "workspaces".into())));
-            }
-        }
-        Request::ReadGadgetSource { id, .. }
-        | Request::ReadGadgetManifest { id, .. }
-        | Request::CaptureBlueprintGadget { id, .. }
-        | Request::RemoveGadgetFiles { id, .. } => {
-            plan.extend(workbench_write::gadget_resources(id));
-        }
-        Request::UpsertTaskRecord { mutation } => {
-            plan.extend(["tasks", "projects"].map(|domain|
-                ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into()))));
-            let workspaces = ResourceKey::Namespace("domain".into(), "workspaces".into());
-            plan.push(if mutation.may_create_workspace() { ResourceRequirement::exclusive(workspaces) }
-                else { ResourceRequirement::shared(workspaces) });
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), mutation.task_id().into())));
-        }
-        Request::WriteTaskBoardAction { input } => {
-            for domain in ["tasks", "workspaces"] {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-            }
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), input.id.clone())));
-            if input.id.starts_with("bot-request:") {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "batch4b".into())));
-            }
-        }
-        Request::WriteDurableTaskProjection { request } => {
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "tasks".into())));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), request.task_id().into())));
-            if matches!(request, durable_task_projection::Request::BindWorkspaceCwd { .. }) {
-                for domain in ["workspaces", "batch2"] {
-                    plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-                }
-            }
-            for directory in request.directories().into_iter().flatten() {
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("durable_directory".into(), directory.into())));
-            }
-        }
-        Request::WriteTaskContextUsage { .. }
-        | Request::WriteTaskExpertBinding { .. }
-        | Request::RestoreTrashedTask { .. }
-        | Request::AlignTrashRetention { .. }
-        | Request::WriteExecutionFailures { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "tasks".into(),
-            )));
-        }
-        Request::PurgeTrashedTask { purge } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), "tasks".into())));
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "snapshots".into())));
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "conversation_interactions".into())));
-            if gateway_execution_authority::gateway_task_id(purge.task_id()) {
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), "gateway_admission".into())));
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "batch4a".into())));
-            }
-        }
-        Request::WriteMemoryRecord { .. }
-        | Request::CaptureMemory { .. }
-        | Request::WriteMemoryOrganizationProgress { .. }
-        | Request::PublishEmbeddings { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "memory".into(),
-            )));
-        }
-        Request::PublishLibraryIndex { .. }
-        | Request::PublishLibraryDocument { .. }
-        | Request::WriteLibraryNote { .. }
-        | Request::SaveLibraryText { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "library".into(),
-            )));
-        }
-        Request::WriteProject { .. }
-        | Request::ProjectPins { .. }
-        | Request::ProjectPosts { .. }
-        | Request::ProjectEventData { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "projects".into(),
-            )));
-        }
-        Request::UpsertWorkspace { .. }
-        | Request::DeleteWorkspace { .. }
-        | Request::MoveWorkspaceTree { .. }
-        | Request::SetSidebarArchive { .. }
-        | Request::WriteWorkspaceLabel { .. }
-        | Request::WriteWorkspaceBinding { .. }
-        | Request::WriteDurableWorkspaceMove { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "workspaces".into(),
-            )));
-        }
-        Request::WriteWorkGraph { .. }
-        | Request::ApplyWorkGraphRepair { .. }
-        | Request::MarkWorkCardRead { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "work_graph".into(),
-            )));
-        }
-        Request::WriteCronPlan { mutation } => {
-            plan.extend(["tasks", "projects", "workspaces"].map(|domain|
-                ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into()))));
-            plan.extend(mutation.guarded_tasks().map(|id| ResourceRequirement::shared(ResourceKey::Entity("task".into(), id.clone()))));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), "cron".into())));
-        }
-        Request::WriteCronRun { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "cron".into(),
-            )));
-        }
-        Request::WriteGatewayChannel { draft, .. } => {
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "batch4a".into())));
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "gateway_scheduler".into())));
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "gateway_tick".into())));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("gateway_channel".into(), draft.channel.id.clone())));
-        }
-        Request::WriteDotsReplyData { command } => {
-            plan.extend(["batch2", "batch4a", "tasks", "workspaces", "work_graph"].map(|domain|
-                ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into()))));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("dots_reply".into(), command.event_key().into())));
-        }
-        Request::WriteDotsForegroundData { command } => {
-            for domain in ["batch4a", "answer_routing"] {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-            }
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("dots_foreground".into(), command.input_id().into())));
-        }
-        Request::WriteDotsDeferredData { command } => {
-            for domain in ["batch4a", "tasks", "workspaces"] {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-            }
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), command.task_id().into())));
-        }
-        Request::WriteDotsFollowupData { command } => {
-            let batch = ResourceKey::Namespace("domain".into(), "batch4a".into());
-            plan.push(if command.links_delegation() { ResourceRequirement::exclusive(batch) } else { ResourceRequirement::shared(batch) });
-            for domain in ["tasks", "workspaces"] {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-            }
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), command.task_id().into())));
-            if command.checks_dots_schedule() {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "cron".into())));
-            }
-        }
-        Request::WriteDotsProactiveData { .. } => {
-            for domain in ["batch4a", "tasks"] {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-            }
-            plan.push(ResourceRequirement::shared(ResourceKey::Entity("task".into(), DOTS_TASK_ID.into())));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), "dots_proactive".into())));
-        }
-        Request::WriteDotsFileWatchData { command } => {
-            for domain in ["batch4a", "tasks", "workspaces"] {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-            }
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), command.task_id().into())));
-        }
-        Request::GatewayDeliveryControl { delivery_id, .. } => {
-            for domain in ["batch4a", "gateway_delivery_recovery"] {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-            }
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("gateway_delivery".into(), delivery_id.clone())));
-        }
-        Request::GatewayAdmitInbound { .. } => {
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "batch4a".into())));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), "gateway_admission".into())));
-        }
-        Request::MaterializeGatewayTask { command } => {
-            for domain in ["gateway_admission", "workspaces"] {
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), domain.into())));
-            }
-            for domain in ["batch4a", "batch4b", "tasks", "work_graph", "gateway_scheduler", "gateway_tick"] {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-            }
-            plan.push(ResourceRequirement::shared(ResourceKey::Entity("gateway_channel".into(), command.channel_id().into())));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), command.task_id().into())));
-        }
-        Request::AppendGatewayMessage { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "gateway".into(),
-            )));
-        }
-        Request::CompactSnapshots { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "snapshots".into(),
-            )));
-        }
-        Request::MutateSnapshot { write_id, mutation } => {
-            let scope = ResourceKey::Namespace("domain".into(), "snapshots".into());
-            if let Some(task_id) = mutation.task_id() {
-                plan.push(ResourceRequirement::shared(scope));
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "tasks".into())));
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), task_id.into())));
-            } else {
-                plan.push(ResourceRequirement::exclusive(scope));
-            }
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("snapshot_write".into(), write_id.clone())));
-            if let Some((id, execution_id)) = mutation.insertion_keys() {
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("runtime_snapshot".into(), id.into())));
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("snapshot_execution".into(), execution_id.into())));
-            }
-        }
-        Request::WriteDiagnostics { writer_id, writes, .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("diagnostic_writer".into(), writer_id.clone())));
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "tasks".into())));
-            for write in writes {
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("diagnostic_record".into(), write.record_key())));
-                plan.extend(write.task_ids().map(|id| ResourceRequirement::shared(ResourceKey::Entity("task".into(), id.into()))));
-            }
-        }
-        Request::UsageHistory { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "usage".into(),
-            )));
-        }
-        Request::WriteNotification { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "notifications".into(),
-            )));
-        }
-        Request::WriteNativeHooks { mutation } => {
-            plan.push(ResourceRequirement::exclusive(mutation.resource()));
-        }
-        Request::WritePathHints { mutation } => {
-            plan.push(ResourceRequirement::exclusive(mutation.resource()));
-        }
-        Request::WriteImprovementPackages { mutation } => {
-            plan.extend(mutation.resources().into_iter().map(ResourceRequirement::exclusive));
-        }
-        Request::WriteImprovementReview { .. } => {
-            plan.push(ResourceRequirement::exclusive(improvement_review::resource()));
-        }
-        Request::AnswerRoutingData { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "answer_routing".into(),
-            )));
-        }
-        Request::MaterialRetrievalData { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "material_retrieval".into(),
-            )));
-        }
-        Request::SoulProfile { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "soul_profile".into(),
-            )));
-        }
-        Request::SaveScopedNote { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "scoped_notes".into(),
-            )));
-        }
-        Request::WriteWorkbench { operation_id, mutation } => {
-            plan.extend(mutation.resources(operation_id));
-        }
-        Request::InstantiateBlueprint { operation_id, instance } => {
-            plan.extend(instance.resources(operation_id));
-        }
-        Request::CreateGadgetFiles { create } => plan.extend(create.resources()),
-        Request::SaveGadgetSource { save } => plan.extend(save.resources()),
-        Request::ExportGadgetFiles { export } => plan.extend(export.resources()),
-        Request::ReconcileBlueprintStorage { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "blueprint-storage".into(),
-            )));
-        }
-        Request::ReconcileGadgetStorage { .. } => {
-            plan.push(ResourceRequirement::exclusive(workbench_write::gadget_namespace()));
-        }
-        Request::Batch1Write { request: batch1_writes::Request::SavePythonBinding { dir_key, .. }
-            | batch1_writes::Request::RemovePythonBinding { dir_key }, } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity(
-                "python-project-binding".into(), dir_key.clone(),
-            )));
-        }
-        Request::Batch1Write { request: batch1_writes::Request::InteractionInsert { task_id, id, .. }
-          | batch1_writes::Request::InteractionSettle { task_id, id, .. } } => {
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "conversation_interactions".into())));
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "tasks".into())));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), task_id.clone())));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("conversation_interaction".into(), id.clone())));
-            if let Request::Batch1Write { request: batch1_writes::Request::InteractionInsert { execution_id, .. } } = request {
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("interaction_execution".into(), execution_id.clone())));
-            }
-        }
-        Request::Batch1Write { request:
-            batch1_writes::Request::InteractionDeleteFrom { task_id, .. }
-            | batch1_writes::Request::InteractionCancelExecution { task_id, .. }
-        } => {
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "conversation_interactions".into())));
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "tasks".into())));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), task_id.clone())));
-        }
-        Request::Batch1Write { request: batch1_writes::Request::InteractionExpireAllPending { .. } } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), "conversation_interactions".into())));
-        }
-        Request::Batch1Write { request:
-            batch1_writes::Request::LoadoutRecordTurn { task_id, .. }
-            | batch1_writes::Request::LoadoutMarkSkillUsed { task_id, .. }
-            | batch1_writes::Request::LoadoutMarkOutcome { task_id, .. }
-            | batch1_writes::Request::LoadoutAbortPending { task_id, .. }
-            | batch1_writes::Request::LoadoutClear { task_id: Some(task_id) }
-        } => {
-            for domain in ["tasks", "batch1", "loadout_observations"] {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-            }
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), task_id.clone())));
-        }
-        Request::Batch1Write { request: batch1_writes::Request::LoadoutClear { task_id: None } } => {
-            for domain in ["tasks", "loadout_observations"] {
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), domain.into())));
-            }
-        }
-        Request::Batch1Write { request:
-            batch1_writes::Request::ExecutionAttemptInsert { task_id, .. }
-            | batch1_writes::Request::ExecutionAttemptUpdate { task_id, .. }
-            | batch1_writes::Request::ExecutionAttemptSettleDurable { task_id, .. }
-        } => {
-            for domain in ["tasks", "batch1", "execution_attempts"] {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-            }
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), task_id.clone())));
-        }
-        Request::Batch1Write { request: batch1_writes::Request::ExecutionAttemptRecoverInterrupted { .. } } => {
-            for domain in ["tasks", "execution_attempts"] {
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), domain.into())));
-            }
-        }
-        Request::Batch1Write { request:
-            batch1_writes::Request::GoalActivityAdmit { task_id, .. }
-            | batch1_writes::Request::GoalActivitySettle { task_id, .. }
-            | batch1_writes::Request::GoalActivityRecordTool { task_id, .. }
-            | batch1_writes::Request::GoalActivityRecordSkill { task_id, .. }
-        } => {
-            for domain in ["tasks", "batch1", "batch4b", "work_graph"] {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-            }
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), task_id.clone())));
-        }
-        Request::Batch1Write { request: batch1_writes::Request::GoalSavedArtifactConfirm {
-            task_id, work_id, artifact_id, source, ..
-        } } => {
-            for domain in ["tasks", "workspaces", "batch1", "batch4b"] {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-            }
-            plan.push(ResourceRequirement::shared(ResourceKey::Entity("task".into(), task_id.clone())));
-            plan.push(ResourceRequirement::shared(ResourceKey::Entity("task".into(), source.task_id().into())));
-            plan.push(ResourceRequirement::shared(ResourceKey::Entity("work".into(), work_id.clone())));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity(
-                format!("goal-artifact:{work_id}"), artifact_id.clone(),
-            )));
-        }
-        Request::Batch1Write { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "batch1".into(),
-            )));
-        }
-        Request::Batch2Write { request: batch2_writes::Request::OpenDots { .. } } => {
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "tasks".into())));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), DOTS_TASK_ID.into())));
-        }
-        Request::Batch2Write { request: batch2_writes::Request::DeleteTask { id } } => {
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "tasks".into())));
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "snapshots".into())));
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "conversation_interactions".into())));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), id.clone())));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), "memory".into())));
-            if gateway_execution_authority::gateway_task_id(id) {
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), "gateway_admission".into())));
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "batch4a".into())));
-            }
-        }
-        Request::Batch2Write { request: batch2_writes::Request::TaskBoardNote { id, .. } } => {
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "tasks".into())));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), id.clone())));
-        }
-        Request::Batch2Write { request: batch2_writes::Request::CodeReviewUpsert { task_id, .. } } => {
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "tasks".into())));
-            plan.push(ResourceRequirement::shared(ResourceKey::Entity("task".into(), task_id.clone())));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), "batch2".into())));
-        }
-        Request::Batch2Write { request: batch2_writes::Request::RebindLegacyTaskWorkspacePaths { cwd_updates, trash_updates } } => {
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "tasks".into())));
-            plan.extend(batch2_writes::rebind_task_ids(cwd_updates, trash_updates).map(|id|
-                ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), id.into()))));
-        }
-        Request::Batch2Write { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "batch2".into(),
-            )));
-        }
-        Request::Batch3Write { request } => {
-            if let Some(task_ids) = request.artifact_tasks() {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "tasks".into())));
-                for id in task_ids {
-                    for domain in ["task", "artifact_task"] {
-                        plan.push(ResourceRequirement::exclusive(ResourceKey::Entity(domain.into(), id.into())));
-                    }
-                }
-            } else {
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), "batch3".into())));
-            }
-        }
-        Request::WriteMemoryTurnExtraction { command, .. } => {
-            plan.push(ResourceRequirement::shared(ResourceKey::ExecutionAdmission));
-            for domain in ["memory", "tasks", "workspaces", "projects", "batch2", "batch3", "batch4a",
-                "batch4b", "work_graph", "gateway_admission", "general_write"] {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-            }
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("task".into(), command.task_id().into())));
-            for (scope_type, scope_id) in command.publication_scopes() {
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Entity(
-                    format!("memory_extraction_{scope_type}"), scope_id.unwrap_or_default().into(),
-                )));
-            }
-        }
-        Request::RetryMemoryExtractionQueue { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), "memory".into())));
-            for domain in ["tasks", "batch2", "batch3", "workspaces"] {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-            }
-        }
-        Request::Batch4aWrite { .. } => {
-            let domain = match request {
-                Request::Batch4aWrite { request: batch4a_writes::Request::CronUpsertJob { .. }
-                    | batch4a_writes::Request::CronSetEnabled { .. }
-                    | batch4a_writes::Request::CronRemoveJob { .. }
-                    | batch4a_writes::Request::CronInsertRun { .. }
-                    | batch4a_writes::Request::CronRecoverRuns { .. }
-                    | batch4a_writes::Request::CronHoldDotsSchedule { .. }
-                    | batch4a_writes::Request::CronSaveDotsProvenance { .. }
-                    | batch4a_writes::Request::CronRecordDotsNotice { .. }, .. } => "cron",
-                _ => "batch4a",
-            };
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), domain.into())));
-            if let Request::Batch4aWrite { request: batch4a_writes::Request::DotsDelegationReconcile { task_id, .. }
-                | batch4a_writes::Request::DotsDelegationLink { task_id, .. }, .. } = request {
-                for domain in ["batch2", "tasks", "workspaces"] {
-                    plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into())));
-                }
-                plan.push(ResourceRequirement::shared(ResourceKey::Entity("task".into(), task_id.clone())));
-            }
-            if matches!(request, Request::Batch4aWrite { request:
-                batch4a_writes::Request::DotsDelegationLink { source_message_id, .. }
-                | batch4a_writes::Request::DotsFollowupGoalAccepted { source_message_id, .. }, ..
-            } if cron_scheduler::dots_run_id(source_message_id).is_some()) {
-                plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "cron".into())));
-            }
-            if matches!(request, Request::Batch4aWrite { request: batch4a_writes::Request::GatewayDeliveryOp { op, .. } } if op == "recoverInterrupted") {
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), "gateway_delivery_recovery".into())));
-            }
-        }
-        Request::Batch4bWrite { request: batch4b_writes::Request::Single(batch4b_writes::BatchOp::Bot(
-            batch4b_bot::BotOp::BotUpsert(registration),
-        )) } => {
-            plan.push(ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "batch4b".into())));
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("bot".into(), registration.bot_id.clone())));
-            if registration.primary {
-                plan.push(ResourceRequirement::exclusive(ResourceKey::Entity("bot_primary_user".into(), registration.user_id.clone())));
-            }
-        }
-        Request::Batch4bWrite { .. } => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "batch4b".into(),
-            )));
-        }
-        _ => {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "general_write".into(),
-            )));
-        }
-    }
-    plan
-}
-
 fn start_database_writer(
     engine: Arc<database::SqliteEngine>,
-    gate: Arc<resource_gate::ResourceGate>,
     staged: Arc<embedding_index::StagedVectors>,
     executor_tracker: Arc<business_protocol::ExecutorTracker>,
 ) -> io::Result<writer_admission::DatabaseWriter> {
@@ -4449,13 +3773,12 @@ fn start_database_writer(
         move || {
             (
                 Arc::clone(&engine),
-                Arc::clone(&gate),
                 HashMap::<String, durable::HistorySession>::new(),
                 Arc::clone(&staged),
                 Arc::clone(&executor_tracker),
             )
         },
-        |(engine, gate, sessions, staged, tracker), id, request, lease| {
+        |(engine, sessions, staged, tracker), id, request| {
             if !request_control::begin(&id) {
                 return true;
             }
@@ -4468,7 +3791,7 @@ fn start_database_writer(
                         )
                     });
                     let mut phase = pi_host_supervisor::PiHostWritePhase::new(
-                        engine, lease, id.as_deref(), Duration::from_secs(30),
+                        engine, id.as_deref(), Duration::from_secs(30),
                     );
                     let fx = pi_host_supervisor::execute_write_in_phase(
                         &mut phase,
@@ -4476,13 +3799,10 @@ fn start_database_writer(
                         &ctx,
                         command,
                     )?;
-                    if fx.data["deferredGoals"].as_u64().is_some_and(|count| count > 0) {
-                    }
                     let data = fx.data.clone();
                     side_effects = Some(fx);
                     return Ok(Data::Json(data));
                 }
-                let _lease = lease;
                 let mut pooled = engine.checkout_writer(Duration::from_secs(30))?;
                 if let (Some(req_id), Some(ctrl)) = (id.as_deref(), request_control::shared()) {
                     pooled.bind_request(req_id, ctrl.clone());
@@ -4490,7 +3810,6 @@ fn start_database_writer(
                 read(
                     pooled.conn_mut(),
                     engine,
-                    gate,
                     sessions,
                     staged,
                     tracker,
@@ -4553,24 +3872,6 @@ impl Drop for SchedulerTickerGuard {
             let _ = handle.join();
         }
     }
-}
-
-fn acquire_scheduler_phase(
-    gate: &resource_gate::ResourceGate,
-    stop: &std::sync::atomic::AtomicBool,
-    phase: &str,
-) -> Option<resource_gate::ResourceLease> {
-    use resource_gate::{ResourceKey, ResourceRequirement};
-    gate.acquire(
-        vec![
-            ResourceRequirement::shared(ResourceKey::DbLifecycle),
-            ResourceRequirement::shared(ResourceKey::CommitShare),
-            ResourceRequirement::exclusive(ResourceKey::PublisherOrder),
-            ResourceRequirement::exclusive(ResourceKey::Namespace("domain".into(), phase.into())),
-        ],
-        Duration::from_secs(5),
-        || stop.load(std::sync::atomic::Ordering::Acquire),
-    ).ok()
 }
 
 fn run() -> Result<()> {
@@ -4662,8 +3963,6 @@ fn run() -> Result<()> {
             eprintln!("[core] settled {swept} orphaned execution(s) from the previous generation");
         }
     }
-    let gate = resource_gate::ResourceGate::new(256);
-    let outbox = domain_notify::DomainNotify::new();
     let control = request_control::Control::open(&db_path)?;
     request_control::install(control.clone());
     let host_control = control.clone();
@@ -4695,11 +3994,6 @@ fn run() -> Result<()> {
     // The input thread owns stdin so history reads cannot queue behind the main loop. It
     // forwards the transport id with each request, which is what lets replies be correlated.
     let (requests, input) = history_lane::route_input(Arc::clone(&engine), control)?;
-    outbox.subscribe(Arc::new(|events| {
-        for event in events {
-            let _ = request_control::emit(&serde_json::json!({ "coreEvent": event }));
-        }
-    }));
     let scheduler_ticker = if std::env::var_os("MYBUDDY_CORE_SUPERVISED").is_some()
         && std::env::var("MYBUDDY_WORK_AUTO_TICK_MS").ok().as_deref() != Some("0")
     {
@@ -4710,59 +4004,58 @@ fn run() -> Result<()> {
             .clamp(50, 30_000);
         let mut ticker = SchedulerTickerGuard::new();
         let pi_engine = Arc::clone(&engine);
-        let pi_gate = Arc::clone(&gate);
         let pi_tracker = executor_tracker.clone();
         ticker.start("pi-host-supervision", interval_ms, move |stop| {
-            let fx = acquire_scheduler_phase(&pi_gate, stop, "pi_host_tick").and_then(|lease| {
-                let mut phase = pi_host_supervisor::PiHostWritePhase::new(
-                    &pi_engine, lease, None, Duration::from_secs(5),
-                );
-                pi_host_supervisor::supervise_tick_in_phase(&mut phase, &pi_tracker)
-                    .ok()
-                    .flatten()
-            });
+            if stop.load(Ordering::Acquire) {
+                return;
+            }
+            let mut phase = pi_host_supervisor::PiHostWritePhase::new(
+                &pi_engine, None, Duration::from_secs(5),
+            );
+            let fx = pi_host_supervisor::supervise_tick_in_phase(&mut phase, &pi_tracker)
+                .ok()
+                .flatten();
             emit_side_effects(fx);
         })?;
         let tick_engine = Arc::clone(&engine);
-        let tick_gate = Arc::clone(&gate);
         let tick_tracker = executor_tracker.clone();
         ticker.start("work-scheduler-tick", interval_ms, move |stop_flag| {
-            let acquire_phase = |phase: &str| acquire_scheduler_phase(&tick_gate, stop_flag, phase);
-            let lease_held = acquire_phase("work_lease")
-                .and_then(|_lease| {
-                    let mut conn = tick_engine.checkout_writer(Duration::from_secs(5)).ok()?;
-                    work_scheduler::claim_supervised_core_lease(conn.conn_mut()).ok()
-                })
+            if stop_flag.load(Ordering::Acquire) {
+                return;
+            }
+            let lease_held = tick_engine
+                .checkout_writer(Duration::from_secs(5))
+                .ok()
+                .and_then(|mut conn| work_scheduler::claim_supervised_core_lease(conn.conn_mut()).ok())
                 .unwrap_or(false);
             if lease_held {
                 let core_gen = business_protocol::current_core_generation();
                 let ctx = business_protocol::ClientContext::synthetic(&core_gen);
 
-                let work_fx = acquire_phase("work_tick").and_then(|_lease| {
-                    let mut conn = tick_engine.checkout_writer(Duration::from_secs(5)).ok()?;
-                    work_scheduler::execute_write(
-                        conn.conn_mut(),
-                        &tick_tracker,
-                        &ctx,
-                        work_scheduler::Command::Tick {
-                            owner_id: Some(format!("core:{core_gen}")),
-                            now_ms: None,
-                            lease_ttl_ms: None,
-                        },
-                    )
-                    .ok()
-                });
-                if work_fx
-                    .as_ref()
-                    .is_some_and(|fx| !fx.events.is_empty() || !fx.dispatches.is_empty())
-                {
-                    emit_side_effects(work_fx);
+                if !stop_flag.load(Ordering::Acquire) {
+                    let work_fx = tick_engine.checkout_writer(Duration::from_secs(5)).ok().and_then(|mut conn| {
+                        work_scheduler::execute_write(
+                            conn.conn_mut(),
+                            &tick_tracker,
+                            &ctx,
+                            work_scheduler::Command::Tick {
+                                owner_id: Some(format!("core:{core_gen}")),
+                                now_ms: None,
+                                lease_ttl_ms: None,
+                            },
+                        )
+                        .ok()
+                    });
+                    if work_fx
+                        .as_ref()
+                        .is_some_and(|fx| !fx.events.is_empty() || !fx.dispatches.is_empty())
+                    {
+                        emit_side_effects(work_fx);
+                    }
                 }
 
                 if !stop_flag.load(Ordering::Acquire) {
-                    let cron_fx = acquire_phase("cron_tick").and_then(|_lease| {
-                        let mut conn =
-                            tick_engine.checkout_writer(Duration::from_secs(5)).ok()?;
+                    let cron_fx = tick_engine.checkout_writer(Duration::from_secs(5)).ok().and_then(|mut conn| {
                         cron_scheduler::run_supervised_tick(conn.conn_mut(), &tick_tracker)
                             .ok()
                             .flatten()
@@ -4771,9 +4064,7 @@ fn run() -> Result<()> {
                 }
 
                 if !stop_flag.load(Ordering::Acquire) {
-                    let dots_fx = acquire_phase("dots_tick").and_then(|_lease| {
-                        let mut conn =
-                            tick_engine.checkout_writer(Duration::from_secs(5)).ok()?;
+                    let dots_fx = tick_engine.checkout_writer(Duration::from_secs(5)).ok().and_then(|mut conn| {
                         dots_scheduler::run_supervised_tick(conn.conn_mut(), &tick_tracker)
                             .ok()
                             .flatten()
@@ -4782,9 +4073,7 @@ fn run() -> Result<()> {
                 }
 
                 if !stop_flag.load(Ordering::Acquire) {
-                    let gw_fx = acquire_phase("gateway_tick").and_then(|_lease| {
-                        let mut conn =
-                            tick_engine.checkout_writer(Duration::from_secs(5)).ok()?;
+                    let gw_fx = tick_engine.checkout_writer(Duration::from_secs(5)).ok().and_then(|mut conn| {
                         gateway_scheduler::run_supervised_tick(
                             conn.conn_mut(),
                             &tick_tracker,
@@ -4796,9 +4085,7 @@ fn run() -> Result<()> {
                 }
 
                 if !stop_flag.load(Ordering::Acquire) {
-                    let maint_fx = acquire_phase("maintenance_tick").and_then(|_lease| {
-                        let mut conn =
-                            tick_engine.checkout_writer(Duration::from_secs(5)).ok()?;
+                    let maint_fx = tick_engine.checkout_writer(Duration::from_secs(5)).ok().and_then(|mut conn| {
                         maintenance_scheduler::run_supervised_tick(
                             conn.conn_mut(),
                             &tick_tracker,
@@ -4822,7 +4109,6 @@ fn run() -> Result<()> {
             if database_writer.is_none() {
                 database_writer = Some(start_database_writer(
                     Arc::clone(&engine),
-                    Arc::clone(&gate),
                     staged.clone(),
                     executor_tracker.clone(),
                 )?);
@@ -4837,7 +4123,6 @@ fn run() -> Result<()> {
             if read_pool.is_none() {
                 read_pool = Some(start_read_pool(
                     Arc::clone(&engine),
-                    Arc::clone(&gate),
                     staged.clone(),
                     executor_tracker.clone(),
                 )?);
@@ -5209,7 +4494,6 @@ fn run() -> Result<()> {
                 dispatch_maintenance(
                     &mut maintenance,
                     &engine,
-                    &gate,
                     id,
                     MaintenanceJob::CleanupArtifactFiles { root, cleanup },
                 )?;
@@ -5219,7 +4503,6 @@ fn run() -> Result<()> {
                 dispatch_maintenance(
                     &mut maintenance,
                     &engine,
-                    &gate,
                     id,
                     MaintenanceJob::DeleteLibrary { root, target },
                 )?;
@@ -5229,7 +4512,6 @@ fn run() -> Result<()> {
                 dispatch_maintenance(
                     &mut maintenance,
                     &engine,
-                    &gate,
                     id,
                     MaintenanceJob::DrainLibraryCleanup { root },
                 )?;
@@ -5243,7 +4525,6 @@ fn run() -> Result<()> {
                 dispatch_maintenance(
                     &mut maintenance,
                     &engine,
-                    &gate,
                     id,
                     MaintenanceJob::ExportLibraryBackup {
                         root,
@@ -5260,7 +4541,6 @@ fn run() -> Result<()> {
                 dispatch_maintenance(
                     &mut maintenance,
                     &engine,
-                    &gate,
                     id,
                     MaintenanceJob::PrepareLibraryRestore {
                         operation_id,
@@ -5273,7 +4553,6 @@ fn run() -> Result<()> {
                 dispatch_maintenance(
                     &mut maintenance,
                     &engine,
-                    &gate,
                     id,
                     MaintenanceJob::DiscardLibraryRestore { operation_id },
                 )?;
@@ -5283,7 +4562,6 @@ fn run() -> Result<()> {
                 dispatch_maintenance(
                     &mut maintenance,
                     &engine,
-                    &gate,
                     id,
                     MaintenanceJob::RestoreLibraryBackup { restore },
                 )?;
@@ -5293,7 +4571,6 @@ fn run() -> Result<()> {
                 dispatch_maintenance(
                     &mut maintenance,
                     &engine,
-                    &gate,
                     id,
                     MaintenanceJob::RecoverLibraryRestores { root },
                 )?;
@@ -5308,7 +4585,6 @@ fn run() -> Result<()> {
                 dispatch_maintenance(
                     &mut maintenance,
                     &engine,
-                    &gate,
                     id,
                     MaintenanceJob::DeleteProject {
                         operation_id,
@@ -5323,7 +4599,6 @@ fn run() -> Result<()> {
                 dispatch_maintenance(
                     &mut maintenance,
                     &engine,
-                    &gate,
                     id,
                     MaintenanceJob::PromoteProjectEventToLibrary { promotion },
                 )?;
@@ -5339,8 +4614,7 @@ fn run() -> Result<()> {
                     read(
                         pooled.conn_mut(),
                         &engine,
-                        &gate,
-                        &mut durable_sessions,
+                            &mut durable_sessions,
                         &staged,
                         &executor_tracker,
                         &mut side_effects,
@@ -5445,18 +4719,15 @@ mod request_classification_tests {
             "mybuddy-scheduler-process-{}-{}", std::process::id(), request_control::now_ms(),
         ));
         let (engine, _) = database::SqliteEngine::open_or_initialize(
-            path.join("app.duckdb"), Default::default(),
+            path.join("app.db"), Default::default(),
         )?;
-        let gate = resource_gate::ResourceGate::new(32);
         let mut ticker = SchedulerTickerGuard::new();
         let (waiting, pi_waiting) = channel();
         let (release, wait_for_release) = channel();
         let (committed, work_committed) = channel();
         let pi_engine = Arc::clone(&engine);
-        let pi_gate = Arc::clone(&gate);
-        ticker.start("test-pi-supervisor", 30_000, move |stop| {
-            let lease = acquire_scheduler_phase(&pi_gate, stop, "pi_host_tick").expect("Pi phase");
-            let mut phase = PiHostWritePhase::new(&pi_engine, lease, None, Duration::from_secs(2));
+        ticker.start("test-pi-supervisor", 30_000, move |_stop| {
+            let mut phase = PiHostWritePhase::new(&pi_engine, None, Duration::from_secs(2));
             phase.connection().expect("Pi writer");
             phase.process_effect(AfterProcessEffect::Resume, &mut || {
                 waiting.send(()).expect("report Pi wait");
@@ -5465,8 +4736,7 @@ mod request_classification_tests {
         })?;
         pi_waiting.recv_timeout(Duration::from_secs(3))?;
         let work_engine = Arc::clone(&engine);
-        ticker.start("test-work-scheduler", 30_000, move |stop| {
-            let _lease = acquire_scheduler_phase(&gate, stop, "work_tick").expect("work phase");
+        ticker.start("test-work-scheduler", 30_000, move |_stop| {
             let mut writer = work_engine.checkout_writer(Duration::from_secs(2)).expect("work writer");
             writer.conn_mut().execute(
                 "INSERT INTO tasks(id,title,updated_at) VALUES ('independent','Independent',1)", [],
@@ -5487,8 +4757,6 @@ mod request_classification_tests {
     }
     #[test]
     fn blocked_store_writes_leave_a_worker_available_for_an_independent_store() -> Result<()> {
-        use resource_gate::{ResourceKey, ResourceRequirement};
-
         let dir = std::env::temp_dir().join(format!(
             "mybuddy-writer-admission-{}-{}",
             std::process::id(),
@@ -5500,17 +4768,9 @@ mod request_classification_tests {
             read_pool_size: 1,
             ..Default::default()
         };
-        let (engine, _) = database::SqliteEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
-        let gate = resource_gate::ResourceGate::new(32);
-        let hold = gate.acquire(
-            vec![ResourceRequirement::exclusive(ResourceKey::PiStore("busy".into()))],
-            Duration::from_secs(1),
-            || false,
-        ).expect("hold the busy store until the independent write commits");
+        let (engine, _) = database::SqliteEngine::open_or_initialize(dir.join("app.db"), config)?;
         let writer = start_database_writer(
             engine.clone(),
-            gate.clone(),
-            
             Arc::new(embedding_index::StagedVectors::default()),
             Arc::new(business_protocol::ExecutorTracker::new()),
         )?;
@@ -5536,7 +4796,6 @@ mod request_classification_tests {
             drop(reader);
             thread::sleep(Duration::from_millis(10));
         };
-        drop(hold);
         writer.shutdown()?;
         drop(engine);
         std::fs::remove_dir_all(dir)?;

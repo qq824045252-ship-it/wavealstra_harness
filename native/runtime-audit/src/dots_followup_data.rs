@@ -36,25 +36,6 @@ pub enum Command {
     AdoptGoal { task_id: String, operation_id: String, prior_operation_id: String, now: i64, plan: Value },
 }
 
-impl Command {
-    pub fn task_id(&self) -> &str {
-        match self {
-            Self::PutPlan { task_id, .. } | Self::AnchorAssignment { task_id, .. }
-            | Self::CaptureCommitBase { task_id, .. } | Self::AdoptGoal { task_id, .. } => task_id,
-        }
-    }
-
-    pub fn links_delegation(&self) -> bool { matches!(self, Self::AdoptGoal { .. }) }
-
-    pub fn checks_dots_schedule(&self) -> bool {
-        match self {
-            Self::PutPlan { plan, .. } | Self::AnchorAssignment { plan, .. } | Self::AdoptGoal { plan, .. } =>
-                plan["source"].as_str().and_then(crate::cron_scheduler::dots_run_id).is_some(),
-            Self::CaptureCommitBase { .. } => false,
-        }
-    }
-}
-
 fn stored_plan(db: &Connection, operation: &str) -> Result<Option<Value>> {
     let raw = db.query_row("SELECT plan FROM dots_followup_plans WHERE operation_id=?", [operation],
         |row| row.get::<_, String>(0)).optional()?;

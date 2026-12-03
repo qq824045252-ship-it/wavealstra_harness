@@ -93,7 +93,7 @@ try {
   await assert.rejects(verifyProfile(archive), /校验清单不符/);
   await assert.rejects(restoreProfile(archive, staleTarget), /校验清单不符/);
   await assert.rejects(access(staleTarget), { code: "ENOENT" });
-  await assert.rejects(access(join(profile,"app.db")), {code:"ENOENT"});
+  await assert.rejects(access(join(profile,"app.duckdb")), {code:"ENOENT"});
   await rename(profile, join(root,"offline-original"));
   await preparePackagedCoreDatabase(exe, restored, CURRENT_DATABASE_SCHEMA_VERSION, "0.1.201");
   const stamp = JSON.parse(await readFile(join(restored, "database-release.json"), "utf8"));
@@ -107,7 +107,7 @@ try {
     assert.deepEqual(snapshot.artifacts.map(row => row.id), ["profile-result"]);
     assert.equal((await service.readContent("profile-result")).content, body);
   });
-  await assert.rejects(access(join(restored,"app.db")), {code:"ENOENT"});
+  await assert.rejects(access(join(restored,"app.duckdb")), {code:"ENOENT"});
   // Exercise a failed open on a separate profile without touching the restored archive.
   const damaged = join(root, "damaged", ".mybuddy");
   await mkdir(damaged, { recursive: true });
@@ -119,9 +119,9 @@ try {
     if (stamped) await writeFile(join(damaged, "database-release.json"), JSON.stringify(stamp));
     await assert.rejects(preparePackagedCoreDatabase(exe, damaged, CURRENT_DATABASE_SCHEMA_VERSION, "0.1.202"));
     assert.deepEqual(await readFile(damagedFile), bytes);
-    await assert.rejects(access(join(damaged, "app.db")), {code:"ENOENT"});
+    await assert.rejects(access(join(damaged, "app.duckdb")), {code:"ENOENT"});
   }
-  console.log("PASS corrupt DuckDB retained byte-for-byte on failed unstamped and stamped upgrades");
+  console.log("PASS corrupt/foreign database retained byte-for-byte on failed unstamped and stamped upgrades");
   console.log("PASS restored cold snapshot survives a packaged release upgrade with original task, generation and managed artifact body");
   console.log("PASS cold profile backup and restore: host exclusion, committed WAL, source history, artifact, latest withdrawal, revoked binding, stale snapshot, corruption and existing destination");
 } finally { await rm(root, { recursive: true, force: true }); }

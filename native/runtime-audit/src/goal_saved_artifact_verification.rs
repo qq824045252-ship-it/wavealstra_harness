@@ -20,10 +20,6 @@ pub struct Source {
 }
 
 impl Source {
-    pub(crate) fn task_id(&self) -> &str {
-        &self.task_id
-    }
-
     fn artifact_id(&self) -> Result<Option<String>> {
         if self.digest.len() != 64
             || !self.digest.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())

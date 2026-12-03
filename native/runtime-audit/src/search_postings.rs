@@ -1,4 +1,4 @@
-//! Rust-side NFKC/CJK/model-identifier tokenization & DuckDB `search_documents` /
+//! Rust-side NFKC/CJK/model-identifier tokenization & SQLite `search_documents` /
 //! `search_postings` inverted index (`IN-06`).
 //!
 //! Preserves CJK 1–2 character queries, NFKC/case-folding, model-code/identifier tokens
@@ -9,7 +9,9 @@ use crate::database::DbError;
 use rusqlite::Connection;
 use icu_casemap::CaseMapper;
 use icu_normalizer::ComposingNormalizer;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
+#[cfg(test)]
+use std::collections::HashSet;
 
 #[derive(Debug, Clone)]
 pub struct SearchDocumentInput {
@@ -32,6 +34,7 @@ pub struct PreparedPosting {
     pub positions: Vec<usize>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone)]
 pub struct SearchHit {
     pub doc_key: String,
@@ -240,6 +243,7 @@ pub fn delete_document_postings_in_tx(
 }
 
 /// Scope-first filtered search returning ranked results with title weighting and bounded snippets.
+#[cfg(test)]
 pub fn query_postings(
     conn: &Connection,
     allowed_scopes: &[&str],
@@ -401,6 +405,7 @@ pub fn query_postings(
     Ok(hits)
 }
 
+#[cfg(test)]
 fn build_snippet(body: &str, _query_norm: &str, max_chars: usize) -> String {
     let chars: Vec<char> = body.chars().take(max_chars).collect();
     let s: String = chars.into_iter().collect();
@@ -479,6 +484,10 @@ mod tests {
         let cjk2 = query_postings(r.conn(), &["ws-allowed"], None, "进度", 10).unwrap();
         assert_eq!(cjk2.len(), 1);
         assert_eq!(cjk2[0].doc_key, "doc-cjk-1");
+        assert_eq!(cjk2[0].domain, "memory");
+        assert_eq!(cjk2[0].scope, "ws-allowed");
+        assert_eq!(cjk2[0].entity_id, "m1");
+        assert!(!cjk2[0].title.is_empty() && !cjk2[0].snippet.is_empty());
 
         // 1-char Chinese query
         let cjk1 = query_postings(r.conn(), &["ws-allowed"], None, "销", 10).unwrap();

@@ -7,8 +7,9 @@ use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
 pub fn verify(file: &Path, known: Option<&Path>) -> Result<()> {
+    let main_path = file.canonicalize()?;
     let db = Connection::open_with_flags(
-        file,
+        attach_uri(&main_path, true)?,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
     )?;
     let valid = |schema: &str| -> Result<()> {
@@ -47,7 +48,7 @@ pub fn verify(file: &Path, known: Option<&Path>) -> Result<()> {
     }
     if let Some(known) = known {
         let path = known.canonicalize()?;
-        db.execute("ATTACH DATABASE ?1 AS later", [attach_uri(&path)?])?;
+        db.execute("ATTACH DATABASE ?1 AS later", [attach_uri(&path, false)?])?;
         valid("later")?;
         // A later profile may only add forget records, never drop the ones this copy already had.
         for (table, keys, newer) in [
@@ -94,11 +95,14 @@ pub fn verify(file: &Path, known: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-/// `ATTACH` needs a URI to force read-only mode, and URIs need percent-encoded path separators.
-fn attach_uri(path: &Path) -> Result<String> {
+/// `ATTACH` and cold-backup opens need a URI to force read-only (and `immutable=1` on cold
+/// copies so SQLite never materializes `-shm` sidecars inside the verified backup directory).
+fn attach_uri(path: &Path, immutable: bool) -> Result<String> {
     let raw = path.to_str().ok_or("对照资料路径无效")?;
-    let mut encoded = String::with_capacity(raw.len() + 16);
-    for byte in raw.as_bytes() {
+    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(raw);
+    let normalized = stripped.replace('\\', "/");
+    let mut encoded = String::with_capacity(normalized.len() + 16);
+    for byte in normalized.as_bytes() {
         match byte {
             b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => {
                 encoded.push(*byte as char)
@@ -106,5 +110,7 @@ fn attach_uri(path: &Path) -> Result<String> {
             _ => encoded.push_str(&format!("%{byte:02X}")),
         }
     }
-    Ok(format!("file:{encoded}?mode=ro"))
+    let prefix = if encoded.starts_with('/') { "file:" } else { "file:///" };
+    let suffix = if immutable { "?mode=ro&immutable=1" } else { "?mode=ro" };
+    Ok(format!("{prefix}{encoded}{suffix}"))
 }

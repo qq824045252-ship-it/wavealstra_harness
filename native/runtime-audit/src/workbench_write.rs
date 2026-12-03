@@ -1,4 +1,3 @@
-use crate::resource_gate::{ResourceKey, ResourceRequirement};
 use crate::{Result, scoped_notes, workbench_data::Scope};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -22,14 +21,6 @@ pub struct Gadget {
 impl Gadget {
     pub(crate) fn id(&self) -> &str {
         &self.id
-    }
-
-    pub(crate) fn scope_resources(&self) -> Vec<ResourceRequirement> {
-        self.scope
-            .task_resource()
-            .into_iter()
-            .chain(self.created_by_task_id.as_deref().map(shared_task))
-            .collect()
     }
 }
 
@@ -138,36 +129,6 @@ impl Status {
     }
 }
 
-pub(crate) fn shared_task(id: &str) -> ResourceRequirement {
-    ResourceRequirement::shared(ResourceKey::Entity("task".into(), id.into()))
-}
-
-pub(crate) fn gadget_namespace() -> ResourceKey {
-    ResourceKey::Namespace("domain".into(), "gadgets".into())
-}
-
-pub(crate) fn gadget_resources(id: &str) -> Vec<ResourceRequirement> {
-    vec![
-        ResourceRequirement::shared(gadget_namespace()),
-        ResourceRequirement::exclusive(ResourceKey::Entity("gadget".into(), id.into())),
-    ]
-}
-
-pub(crate) fn scope_namespaces() -> [ResourceRequirement; 2] {
-    ["tasks", "workspaces"].map(|domain| {
-        ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), domain.into()))
-    })
-}
-
-impl Scope {
-    pub(crate) fn task_resource(&self) -> Option<ResourceRequirement> {
-        (self.scope_type == "task")
-            .then(|| self.scope_id.as_deref())
-            .flatten()
-            .map(shared_task)
-    }
-}
-
 impl Mutation {
     fn target(&self) -> (&'static str, &str) {
         match self {
@@ -179,40 +140,6 @@ impl Mutation {
             Self::CreateBlueprint { blueprint } => ("blueprint", &blueprint.id),
             Self::PatchBlueprint { id, .. } | Self::DeleteBlueprint { id } => ("blueprint", id),
         }
-    }
-
-    pub(crate) fn resources(&self, operation_id: &str) -> Vec<ResourceRequirement> {
-        let (kind, id) = self.target();
-        let mut plan = vec![ResourceRequirement::exclusive(ResourceKey::Entity(
-            "workbench-operation".into(),
-            operation_id.into(),
-        ))];
-        if kind == "gadget" {
-            plan.extend(gadget_resources(id));
-            match self {
-                Self::CreateGadget { gadget, origin } => {
-                    plan.extend(scope_namespaces());
-                    plan.extend(gadget.scope_resources());
-                    if let GadgetOrigin::Copy { source_id } = origin {
-                        plan.push(ResourceRequirement::shared(ResourceKey::Entity(
-                            "gadget".into(),
-                            source_id.clone(),
-                        )));
-                    }
-                }
-                Self::MoveGadget { scope, .. } => {
-                    plan.extend(scope_namespaces());
-                    plan.extend(scope.task_resource());
-                }
-                _ => {}
-            }
-        } else {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity(
-                kind.into(),
-                id.into(),
-            )));
-        }
-        plan
     }
 }
 

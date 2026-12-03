@@ -167,18 +167,15 @@ impl Control {
         r.cancel_requested || r.state == "cancelled" || r.deadline_at <= now_ms()
     }
 
-    pub fn issue_finalization_permit(&self, _id: &str, _purpose: &'static str) -> Option<RecoveryFinalizationPermit> {
-        Some(RecoveryFinalizationPermit)
-    }
-
+    #[cfg(test)]
     pub fn register(
         &self,
         id: &str,
         operation: &str,
         deadline_at: u64,
-        _durable: bool,
+        durable: bool,
     ) -> Result<(), Rejection> {
-        self.register_with_persistence(id, operation, deadline_at, _durable, false)
+        self.register_with_persistence(id, operation, deadline_at, durable, false)
     }
 
     pub fn register_with_persistence(
@@ -332,8 +329,6 @@ impl Control {
         });
     }
 
-    fn known_failure(&self, _id: &str) {}
-
     fn checkpoint_record(receipt: &mut Receipt) -> io::Result<()> {
         if receipt.cancel_requested || receipt.deadline_at <= now_ms() {
             return Err(io::Error::new(
@@ -355,7 +350,7 @@ impl Control {
     /// Commits a write transaction after verifying that the request was not cancelled or
     /// expired while it ran. The lock is dropped before `tx.commit()` so `status()` and
     /// `cancel()` stay responsive; a commit failure surfaces as the real error.
-    pub fn commit_duckdb_tx(&self, id: &str, tx: rusqlite::Transaction<'_>) -> Result<(), DbError> {
+    pub fn commit_tx(&self, id: &str, tx: rusqlite::Transaction<'_>) -> Result<(), DbError> {
         let Some(slot) = self.slot(id) else {
             return Err(DbError::Unavailable("unknown transaction owner".into()));
         };
@@ -369,7 +364,7 @@ impl Control {
         Ok(())
     }
 
-    pub fn commit_duckdb_finalization(
+    pub fn commit_finalization_tx(
         &self,
         _permit: &RecoveryFinalizationPermit,
         tx: rusqlite::Transaction<'_>,
@@ -540,7 +535,7 @@ pub fn known_failure() {}
 pub fn commit(transaction: rusqlite::Transaction<'_>) -> crate::Result<()> {
     let id = CURRENT.with(|current| current.borrow().clone());
     match (shared(), id) {
-        (Some(control), Some(id)) => Ok(control.commit_duckdb_tx(&id, transaction)?),
+        (Some(control), Some(id)) => Ok(control.commit_tx(&id, transaction)?),
         _ => transaction.commit().map_err(Into::into),
     }
 }
@@ -548,7 +543,7 @@ pub fn commit(transaction: rusqlite::Transaction<'_>) -> crate::Result<()> {
 pub fn commit_finalization(transaction: rusqlite::Transaction<'_>, _purpose: &'static str) -> crate::Result<()> {
     let id = CURRENT.with(|current| current.borrow().clone());
     match (shared(), id) {
-        (Some(control), Some(id)) => Ok(control.commit_duckdb_finalization(&RecoveryFinalizationPermit, transaction)?),
+        (Some(control), Some(_)) => Ok(control.commit_finalization_tx(&RecoveryFinalizationPermit, transaction)?),
         _ => transaction.commit().map_err(Into::into),
     }
 }

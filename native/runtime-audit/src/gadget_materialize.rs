@@ -1,4 +1,3 @@
-use crate::resource_gate::{ResourceKey, ResourceRequirement};
 use crate::{
     Result,
     gadget_files::{
@@ -29,22 +28,6 @@ pub struct Create {
     backend_entry: Option<String>,
 }
 
-impl Create {
-    pub(crate) fn resources(&self) -> Vec<ResourceRequirement> {
-        use crate::workbench_write::{gadget_resources, scope_namespaces};
-        let mut plan = gadget_resources(self.gadget.id());
-        plan.extend(scope_namespaces());
-        plan.extend(self.gadget.scope_resources());
-        if let Material::Copy { source_id, .. } = &self.source {
-            plan.push(ResourceRequirement::exclusive(ResourceKey::Entity(
-                "gadget".into(),
-                source_id.clone(),
-            )));
-        }
-        plan
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(
     tag = "kind",
@@ -68,18 +51,6 @@ pub struct Export {
     manifest: String,
     entry: String,
     readme: String,
-}
-
-impl Export {
-    pub(crate) fn resources(&self) -> Vec<ResourceRequirement> {
-        use crate::workbench_write::{gadget_resources, scope_namespaces, shared_task};
-        let mut plan = gadget_resources(&self.id);
-        if let Some(task_id) = &self.task_id {
-            plan.extend(scope_namespaces());
-            plan.push(shared_task(task_id));
-        }
-        plan
-    }
 }
 
 #[derive(Serialize)]

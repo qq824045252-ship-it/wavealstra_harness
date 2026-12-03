@@ -228,13 +228,6 @@ impl Mutation {
             Self::Clear { task_id } => task_id.as_deref(),
         }
     }
-
-    pub(crate) fn insertion_keys(&self) -> Option<(&str, &str)> {
-        let Self::Insert { snapshot } = self else {
-            return None;
-        };
-        Some((&snapshot.id, &snapshot.execution_id))
-    }
 }
 
 fn hash_payload(body: &str) -> String {

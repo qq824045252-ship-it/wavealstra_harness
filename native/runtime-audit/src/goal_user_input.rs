@@ -151,7 +151,7 @@ pub(crate) fn accept(
     tx: &Transaction<'_>,
     store: &str,
     incarnation: &str,
-    host: &str,
+    _host: &str,
     now: i64,
     placement: Placement,
 ) -> Result<()> {

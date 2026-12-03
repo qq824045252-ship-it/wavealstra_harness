@@ -35,15 +35,6 @@ pub enum Command {
     Linked { input_id: String },
 }
 
-impl Command {
-    pub fn input_id(&self) -> &str {
-        match self {
-            Self::Freeze { input_id } | Self::Charge { input_id, .. }
-            | Self::Handoff { input_id, .. } | Self::Linked { input_id } => input_id,
-        }
-    }
-}
-
 #[derive(Deserialize)]
 struct Limits {
     calls: usize,

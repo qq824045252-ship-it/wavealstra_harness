@@ -429,7 +429,7 @@ mod tests {
                ('task','attachment',1,'user'),('task','secret',2,'user');
              INSERT INTO project_context_pins (id,project_id,item_id,created_at) VALUES ('pin-link','ours','pin',2);",
         )?;
-        let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
         let catalog = task_scope(&snapshot, Some("task"), Some("other".into()), None, None)?;
         assert_eq!(catalog["projectId"], "ours");
         assert_eq!(catalog["workspaceId"], "child");

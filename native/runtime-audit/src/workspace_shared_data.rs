@@ -57,7 +57,7 @@ pub fn read(
     task_id: Option<&str>,
     include_memories: bool,
 ) -> Result<WorkspaceSharedData> {
-    let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
     let task_space = if let Some(id) = task_id.filter(|id| !id.is_empty()) {
         snapshot
             .query_row("SELECT space_id FROM tasks WHERE id=?1", [id], |row| {

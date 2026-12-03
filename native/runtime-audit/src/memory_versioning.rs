@@ -7,11 +7,16 @@
 //! - Time-window validity `[evaluated_at, next_validity_boundary)` + clock-rollback rejection
 //! - Cross-scope move dual invalidation (`old_scope`, `new_scope`) + immediate forget barrier
 
-use crate::database::{DbError, SqliteEngine};
-use crate::resource_gate::{ResourceGate, ResourceKey, ResourceRequirement};
-use rusqlite::{Connection, Transaction};
+use crate::database::DbError;
+#[cfg(test)]
+use crate::database::SqliteEngine;
+use rusqlite::Transaction;
+#[cfg(test)]
+use rusqlite::Connection;
+#[cfg(test)]
 use std::time::Duration;
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScopeDomainVersion {
     pub scope: String,
@@ -20,6 +25,7 @@ pub struct ScopeDomainVersion {
     pub total_events: i64,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone)]
 pub struct SearchCacheEntry {
     pub scope: String,
@@ -30,6 +36,7 @@ pub struct SearchCacheEntry {
     pub next_validity_boundary_ms: Option<i64>,
 }
 
+#[cfg(test)]
 impl SearchCacheEntry {
     pub fn is_valid(
         &self,
@@ -74,6 +81,7 @@ pub fn record_memory_change_in_tx(
 }
 
 /// Cross-scope move invalidation appends changes to BOTH `old_scope` and `new_scope` in the same tx.
+#[cfg(test)]
 pub fn record_cross_scope_move_in_tx(
     tx: &Transaction<'_>,
     base_change_id: &str,
@@ -108,6 +116,7 @@ pub fn record_cross_scope_move_in_tx(
 }
 
 /// Reads `(epoch, retired_count + COUNT(visible changes))` inside one consistent read snapshot.
+#[cfg(test)]
 pub fn read_scope_version(
     conn: &Connection,
     scope: &str,
@@ -137,6 +146,7 @@ pub fn read_scope_version(
 
 /// Computes `next_validity_boundary_ms` across candidate records' `valid_from` / `valid_until`
 /// strictly greater than `evaluated_at_ms`.
+#[cfg(test)]
 pub fn next_validity_boundary(evaluated_at_ms: i64, boundaries: impl Iterator<Item = i64>) -> Option<i64> {
     boundaries.filter(|&ts| ts > evaluated_at_ms).min()
 }
@@ -144,29 +154,14 @@ pub fn next_validity_boundary(evaluated_at_ms: i64, boundaries: impl Iterator<It
 /// Compacts an explicit selected batch of `change_id`s for `(scope, domain)` by deleting ONLY those
 /// exact IDs and adding the exact deleted count to `memory_change_bases.retired_count` atomically,
 /// leaving `ScopeDomainVersion.total_events` mathematically invariant!
+#[cfg(test)]
 pub fn compact_scope_changes(
     engine: &SqliteEngine,
-    gate: &ResourceGate,
     scope: &str,
     domain: &str,
     limit: usize,
     now_ms: i64,
 ) -> Result<usize, DbError> {
-    let _lease = gate
-        .acquire(
-            vec![
-                ResourceRequirement::shared(ResourceKey::DbLifecycle),
-                ResourceRequirement::shared(ResourceKey::CommitShare),
-                ResourceRequirement::exclusive(ResourceKey::Entity(
-                    "memory_compactor".into(),
-                    format!("{scope}:{domain}"),
-                )),
-            ],
-            Duration::from_secs(5),
-            || false,
-        )
-        .map_err(|e| DbError::Busy(format!("Memory compactor gate failed: {e:?}")))?;
-
     let mut w = engine.checkout_writer(Duration::from_secs(5))?;
     let tx = w.conn_mut().transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let mut stmt = tx.prepare(
@@ -216,8 +211,7 @@ mod tests {
     fn scope_version_remains_invariant_across_compaction_and_enforces_validity_and_clock_rollback() {
         let dir = temp_dir("in05");
         let (engine, _) =
-            SqliteEngine::open_or_initialize(dir.join("app.duckdb"), SqlitePoolConfig::default()).unwrap();
-        let gate = ResourceGate::new(32);
+            SqliteEngine::open_or_initialize(dir.join("app.db"), SqlitePoolConfig::default()).unwrap();
 
         {
             let mut w = engine.checkout_writer(Duration::from_secs(2)).unwrap();
@@ -239,7 +233,7 @@ mod tests {
         };
 
         // Compact 4 changes in proj-1 atomically: version vector total_events MUST remain 6!
-        let compacted = compact_scope_changes(&engine, &gate, "proj-1", "text", 4, 300).unwrap();
+        let compacted = compact_scope_changes(&engine, "proj-1", "text", 4, 300).unwrap();
         assert_eq!(compacted, 4);
         let v_after = {
             let r = engine.checkout_reader(Duration::from_secs(2)).unwrap();
@@ -256,6 +250,8 @@ mod tests {
             evaluated_at_ms: 1000,
             next_validity_boundary_ms: next_validity_boundary(1000, [500, 1500, 2000].into_iter()),
         };
+        assert_eq!(cache.scope, "proj-1");
+        assert_eq!(cache.domain, "text");
         assert_eq!(cache.next_validity_boundary_ms, Some(1500));
         assert!(cache.is_valid(&v_after, 1, 1200));
         assert!(!cache.is_valid(&v_after, 1, 1500), "expired at valid_until boundary");

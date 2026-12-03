@@ -215,25 +215,6 @@ pub enum Write {
     Tool { event: ToolEvent },
 }
 
-impl Write {
-    pub(crate) fn record_key(&self) -> String {
-        match self {
-            Self::Trace { request } => format!("request:{}", request.id),
-            Self::Tool { event } => format!("tool:{}:{}:{}",
-                event.execution_scope.as_deref().or(event.task_id.as_deref()).unwrap_or(""),
-                event.conversation_id, event.tool_task_id),
-        }
-    }
-
-    pub(crate) fn task_ids(&self) -> impl Iterator<Item = &str> {
-        let (trace, task) = match self {
-            Self::Trace { request } => (request.events.as_slice(), None),
-            Self::Tool { event } => (&[][..], event.task_id.as_deref()),
-        };
-        trace.iter().filter_map(|event| event.task_id.as_deref()).chain(task)
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TraceRequest {

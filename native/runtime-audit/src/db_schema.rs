@@ -3,8 +3,7 @@
 
 use crate::core_lease;
 use crate::database::{
-    APP_SCHEMA_SQL, SCHEMA_VERSION,
-    SqliteEngine, SqlitePoolConfig, patch_json_fields, table_exists,
+    SCHEMA_VERSION, SqliteEngine, SqlitePoolConfig, patch_json_fields, table_exists,
 };
 use rusqlite::Connection;
 use serde::Serialize;
@@ -112,11 +111,6 @@ pub fn materialize_seeds_and_repairs(conn: &mut Connection) -> crate::Result<()>
     tx.commit()?;
     run_startup_repairs(conn)?;
     Ok(())
-}
-
-pub fn materialize_schema(conn: &mut Connection, _expected_version: u32) -> crate::Result<()> {
-    conn.execute_batch(APP_SCHEMA_SQL)?;
-    materialize_seeds_and_repairs(conn)
 }
 
 /// 老库不会重跑 `APP_SCHEMA_SQL`（版本匹配就跳过），所以新增的表和列要在这里补。

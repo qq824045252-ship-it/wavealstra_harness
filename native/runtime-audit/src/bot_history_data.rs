@@ -67,7 +67,7 @@ type Conversation = (String, Option<String>, i64, Option<i64>);
 type Candidate = (String, i64);
 
 pub fn read(db: &mut Connection, query: Query) -> Result<Page> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
     let Some((conversation_id, team, revision, archived_at)) = conversation(&tx, &query)? else {
         return Ok(Page::Missing);
     };

@@ -23,16 +23,6 @@ struct MaterializeOrigin {
     personal_memory_binding_id: Option<String>,
 }
 
-impl Materialize {
-    pub fn task_id(&self) -> &str {
-        &self.task_id
-    }
-
-    pub fn channel_id(&self) -> &str {
-        &self.origin.source.channel_id
-    }
-}
-
 #[derive(PartialEq)]
 struct ExecutionIdentity {
     channel_id: String,
@@ -81,12 +71,11 @@ pub(crate) fn gateway_task_id(task_id: &str) -> bool {
 }
 
 fn channel_path(db: &Connection, channel: &str) -> Result<PathBuf> {
-    let database: String = db.query_row(
-        "SELECT path FROM duckdb_databases() WHERE database_name=current_database()",
-        [],
-        |row| row.get(0),
-    )?;
-    let directory = Path::new(&database).parent().ok_or("Gateway database path has no parent")?;
+    let database = db
+        .path()
+        .filter(|path| !path.is_empty())
+        .ok_or("Gateway database path is unavailable")?;
+    let directory = Path::new(database).parent().ok_or("Gateway database path has no parent")?;
     Ok(directory.join("gateway").join("spaces").join(channel))
 }
 
@@ -141,7 +130,7 @@ fn task_grant(db: &Connection, task_id: &str) -> Result<Option<String>> {
 }
 
 pub fn read(db: &mut Connection, task_id: &str) -> Result<Value> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
     let result = read_authority(&tx, task_id)?;
     tx.commit()?;
     Ok(result)
@@ -304,4 +293,30 @@ fn materialize(db: &Connection, request: Materialize) -> Result<Value> {
                 identity.sender_id, identity.platform, identity.audience, identity.binding_id])?;
     }
     Ok(json!({ "status": "ready", "created": created }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::database::{SqliteEngine, SqlitePoolConfig};
+    use std::time::Duration;
+
+    #[test]
+    fn channel_path_uses_sqlite_database_file_without_duckdb_system_tables() {
+        let dir = std::env::temp_dir().join(format!(
+            "mybuddy-gw-auth-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("app.db");
+        let (engine, _) =
+            SqliteEngine::open_or_initialize(&db_path, SqlitePoolConfig::default()).unwrap();
+        let reader = engine.checkout_reader(Duration::from_secs(2)).unwrap();
+        let resolved = channel_path(reader.conn(), "qq-default").unwrap();
+        assert_eq!(resolved, dir.join("gateway").join("spaces").join("qq-default"));
+        drop(reader);
+        drop(engine);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

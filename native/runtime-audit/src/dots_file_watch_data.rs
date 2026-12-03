@@ -60,15 +60,6 @@ pub enum Command {
     },
 }
 
-impl Command {
-    pub fn task_id(&self) -> &str {
-        match self {
-            Self::Create { watch } => &watch.task_id,
-            Self::Transition { task_id, .. } | Self::Notice { task_id, .. } => task_id,
-        }
-    }
-}
-
 #[derive(Deserialize)]
 pub struct Draft {
     id: String,

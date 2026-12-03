@@ -9,7 +9,6 @@ use crate::business_protocol::{
     current_core_generation, dispatch_waiting_executions,
 };
 use crate::database::{SqliteEngine, PooledConnection};
-use crate::resource_gate::ResourceLease;
 use crate::work_scheduler::now_ms;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -571,19 +570,19 @@ pub struct PiHostWritePhase<'a> {
     request_id: Option<&'a str>,
     timeout: Duration,
     connection: Option<PooledConnection>,
-    lease: Option<ResourceLease>,
+    finished: bool,
 }
 
 impl<'a> PiHostWritePhase<'a> {
-    pub fn new(engine: &'a SqliteEngine, lease: ResourceLease, request_id: Option<&'a str>, timeout: Duration) -> Self {
-        Self { engine, request_id, timeout, connection: None, lease: Some(lease) }
+    pub fn new(engine: &'a SqliteEngine, request_id: Option<&'a str>, timeout: Duration) -> Self {
+        Self { engine, request_id, timeout, connection: None, finished: false }
     }
 }
 
 impl PiHostPhase for PiHostWritePhase<'_> {
     fn connection(&mut self) -> crate::Result<&mut Connection> {
-        if self.lease.is_none() {
-            return Err("PiHost phase has no write permit".into());
+        if self.finished {
+            return Err("PiHost phase has already finished".into());
         }
         if self.connection.is_none() {
             let mut connection = self.engine.checkout_writer(self.timeout)?;
@@ -597,19 +596,10 @@ impl PiHostPhase for PiHostWritePhase<'_> {
 
     fn process_effect(&mut self, next: AfterProcessEffect, effect: &mut dyn FnMut()) -> crate::Result<()> {
         drop(self.connection.take());
-        let lease = self.lease.take().ok_or("PiHost phase has no permit to release")?;
-        match next {
-            AfterProcessEffect::Resume => {
-                let suspended = lease.suspend();
-                effect();
-                self.lease = Some(suspended.resume(self.timeout)
-                    .map_err(|error| format!("PiHost phase could not resume: {error:?}"))?);
-            }
-            AfterProcessEffect::Finish => {
-                drop(lease);
-                effect();
-            }
+        if matches!(next, AfterProcessEffect::Finish) {
+            self.finished = true;
         }
+        effect();
         Ok(())
     }
 }
@@ -1515,7 +1505,7 @@ pub fn supervise_tick_in_phase(
                 })?
                 .collect::<Result<Vec<_>, _>>()?
             };
-            for (prev_id, prev_pid, prev_gen, prev_status) in active_rows {
+            for (prev_id, prev_pid, _prev_gen, prev_status) in active_rows {
                 tx.execute(
                     "UPDATE core_pi_hosts SET status = 'crashed', stopped_at_ms = ?1, last_error = ?2 WHERE host_id = ?3",
                     params![
@@ -1671,19 +1661,12 @@ mod tests {
     #[test]
     fn process_effect_makes_the_only_writer_connection_available() -> crate::Result<()> {
         use crate::database::SqlitePoolConfig;
-        use crate::resource_gate::{ResourceGate, ResourceKey, ResourceRequirement};
 
         let dir = std::env::temp_dir().join(format!("mybuddy-pi-effect-{}-{}", std::process::id(), now_ms()));
         std::fs::create_dir_all(&dir)?;
         let config = SqlitePoolConfig { write_pool_size: 1, ..Default::default() };
-        let (engine, _) = SqliteEngine::open_or_initialize(dir.join("app.duckdb"), config)?;
-        let gate = ResourceGate::new(8);
-        let lease = gate.acquire(
-            vec![ResourceRequirement::exclusive(ResourceKey::PublisherOrder)],
-            Duration::from_secs(1),
-            || false,
-        ).expect("initial Pi host permit");
-        let mut phase = PiHostWritePhase::new(&engine, lease, None, Duration::from_secs(1));
+        let (engine, _) = SqliteEngine::open_or_initialize(dir.join("app.db"), config)?;
+        let mut phase = PiHostWritePhase::new(&engine, None, Duration::from_secs(1));
         phase.connection()?;
         let mut other_writer_count = 0_i64;
         phase.process_effect(AfterProcessEffect::Resume, &mut || {

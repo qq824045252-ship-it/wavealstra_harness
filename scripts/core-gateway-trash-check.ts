@@ -12,12 +12,13 @@ import { AppDatabase, CURRENT_DATABASE_SCHEMA_VERSION } from "../src/main/db/App
 import { encodeCronPlan } from "../src/main/db/CronPlanPersistence";
 import { gatewayChannelDirectory } from "../src/main/gateway/gateway-task-space";
 import { initializeCoreDatabase, shutdownCoreWorker } from "../src/main/platform/core-client";
+import { locateRuntimeAudit } from "../src/main/platform/runtime-audit";
 import { TaskExecutionWorkspace } from "../src/main/task/TaskExecutionWorkspace";
 import { TaskExecutionWorkspaceLifecycle } from "../src/main/task/TaskExecutionWorkspaceLifecycle";
 
 const interrupted = process.argv[3];
 const root = process.argv[4] ?? mkdtempSync(join(tmpdir(), "mybuddy-gateway-trash-"));
-const exe = resolve(process.argv[2] ?? "out/native/linux-x64/mybuddy-runtime-audit");
+const exe = resolve(process.argv[2] ?? locateRuntimeAudit(process.cwd()) ?? "");
 const path = join(root, "app.db");
 if (!interrupted) await initializeCoreDatabase(exe, root, path, CURRENT_DATABASE_SCHEMA_VERSION);
 const db = await AppDatabase.open(path, { runtimeAuditExecutable: exe, runtimeAuditSupervised: true });
@@ -123,7 +124,8 @@ try {
     assert.equal(existsSync(trashed.trashPath), false);
     console.log("PASS", mode, "Gateway SIGKILL after both renames, collision rejection and startup recovery preserve contents, channel and durable binding");
   }
-  assert.equal(existsSync(join(root, "app.db")), false);
+  assert.equal(existsSync(join(root, "app.db")), true);
+  assert.equal(existsSync(join(root, "app.duckdb")), false);
 } finally {
   await db.runtimeAuditReader?.close();
   await shutdownCoreWorker(root, path);

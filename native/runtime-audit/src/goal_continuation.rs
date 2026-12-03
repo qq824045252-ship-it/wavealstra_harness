@@ -98,32 +98,6 @@ pub enum Command {
     ReportAttempt(ReportAttempt),
 }
 
-impl Command {
-    pub fn task_id(&self) -> &str {
-        match self {
-            Self::RecordResponse(args) => &args.task_id,
-            Self::Claim(args) => &args.query.task_id,
-            Self::ReportAttempt(args) => &args.query.task_id,
-        }
-    }
-
-    pub fn work_id(&self) -> Option<&str> {
-        match self {
-            Self::RecordResponse(_) => None,
-            Self::Claim(args) => Some(&args.query.work_id),
-            Self::ReportAttempt(args) => Some(&args.query.work_id),
-        }
-    }
-
-    pub fn store_id(&self) -> &str {
-        match self {
-            Self::RecordResponse(args) => &args.store_id,
-            Self::Claim(args) => &args.store_id,
-            Self::ReportAttempt(args) => &args.store_id,
-        }
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum ActiveQueryKind {
@@ -206,7 +180,7 @@ fn ledger(db: &Connection, scope: &Query) -> Result<Option<Ledger>> {
 }
 
 pub fn read(db: &mut Connection, scope: Query) -> Result<Value> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
     let Some(row) = ledger(&tx, &scope)? else {
         return Ok(Value::Null);
     };
@@ -238,7 +212,7 @@ pub fn read_request(db: &mut Connection, query: ReadRequest) -> Result<Value> {
 }
 
 fn active_claim(db: &mut Connection, query: &ActiveQuery) -> Result<Value> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
     let scope = &query.scope;
     let Some(ledger) = ledger(&tx, scope)? else {
         return Ok(reject("scope_changed"));
@@ -466,14 +440,13 @@ fn apply_once(
 fn publish(
     tx: &Transaction<'_>,
     scope: &Query,
-    host: &str,
-    id: &str,
-    revision: i64,
+    _host: &str,
+    _id: &str,
+    _revision: i64,
     mut data: Value,
-    now: i64,
+    _now: i64,
 ) -> Result<()> {
     data["taskId"] = json!(scope.task_id);
-    let _ = id;
     crate::trigger_effects::touch_work_projection_for_user_in_tx(tx, &scope.user_id, &scope.work_id)?;
     Ok(())
 }
@@ -651,14 +624,6 @@ fn marker_string(marker: &Value, key: &str) -> Option<String> {
 
 fn decode_wire_string(encoded: &str) -> Option<String> {
     String::from_utf16(&crate::pi_storage::decode_pi_string(encoded)).ok()
-}
-
-pub(crate) fn placement_resources(write: &Value) -> Option<(String, String)> {
-    let marker = placement_marker(write)?;
-    Some((
-        marker_string(marker, "taskId")?,
-        marker_string(marker, "workId")?,
-    ))
 }
 
 /// The authorized automatic input must place on the exact idle conversation seen by the claim.

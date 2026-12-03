@@ -46,7 +46,6 @@ pub fn read_application_identity(db: &Connection) -> rusqlite::Result<Applicatio
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DbError {
-    Conflict(String),
     Constraint(String),
     Interrupted(String),
     Permission(String),
@@ -66,7 +65,6 @@ pub enum DbError {
 impl fmt::Display for DbError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Conflict(m) => write!(f, "SQLite write conflict: {m}"),
             Self::Constraint(m) => write!(f, "SQLite constraint error: {m}"),
             Self::Interrupted(m) => write!(f, "SQLite query interrupted: {m}"),
             Self::Permission(m) => write!(f, "SQLite permission denied: {m}"),
@@ -215,7 +213,6 @@ struct PoolInner {
 
 pub struct BoundedConnPool {
     state: Arc<(Mutex<PoolInner>, Condvar)>,
-    capacity: usize,
     is_writer: bool,
 }
 
@@ -235,14 +232,6 @@ impl PooledConnection {
 
     pub fn conn_mut(&mut self) -> &mut Connection {
         self.conn.as_mut().expect("connection present")
-    }
-
-    pub fn epoch(&self) -> u64 {
-        self.epoch
-    }
-
-    pub fn interrupt_handle(&self) -> Arc<InterruptHandle> {
-        Arc::clone(&self.interrupt_handle)
     }
 
     /// Binds an active request so `Control::cancel(request_id)` interrupts this query ONLY while
@@ -289,13 +278,8 @@ impl BoundedConnPool {
                 }),
                 Condvar::new(),
             )),
-            capacity,
             is_writer,
         }
-    }
-
-    pub fn capacity(&self) -> usize {
-        self.capacity
     }
 
     pub fn checkout(&self, timeout: Duration) -> Result<PooledConnection, DbError> {
@@ -349,28 +333,34 @@ pub fn db_sidecars(db_path: &Path) -> [PathBuf; 3] {
         s.push(ext);
         PathBuf::from(s)
     };
-    [suffix(".wal"), suffix("-shm"), db_path.to_path_buf()]
+    [suffix("-wal"), suffix("-shm"), db_path.to_path_buf()]
+}
+
+fn legacy_duckdb_sidecars(db_path: &Path) -> [PathBuf; 2] {
+    let raw = db_path.as_os_str();
+    let suffix = |ext: &str| {
+        let mut s = raw.to_os_string();
+        s.push(ext);
+        PathBuf::from(s)
+    };
+    [suffix(".wal"), suffix(".tmp")]
 }
 
 #[derive(Debug, Clone)]
 pub struct OpenReport {
-    pub db_path: PathBuf,
     pub database_generation: String,
-    pub schema_version: u64,
     pub rebuilt: bool,
     pub deleted_files: Vec<String>,
 }
 
 /// Exclusive owner of one `app.db` SQLite database and its bounded independent connections.
 pub struct SqliteEngine {
-    db_path: PathBuf,
+    #[cfg(test)]
     database_generation: String,
     config: SqlitePoolConfig,
     _root_conn: Mutex<Connection>,
     write_pool: BoundedConnPool,
     read_pool: BoundedConnPool,
-    reserved_snapshot_reader: Mutex<Connection>,
-    reserved_publisher_owner: Mutex<Connection>,
     closed: AtomicBool,
 }
 
@@ -379,7 +369,7 @@ impl SqliteEngine {
     ///
     /// Rules (`DB-05`, `DB-06`):
     /// - Confirmed incompatible format/version is deleted ONLY when `config.allow_reset_on_mismatch`
-    ///   is true (removing ONLY confirmed SQLite file + `.wal` + `.tmp` sidecars).
+    ///   is true (removing ONLY confirmed SQLite file + `-wal` + `-shm` sidecars).
     /// - Existing valid databases keep all data across restarts.
     /// - I/O, permission, busy, and corrupt-file errors fail explicitly without wiping data.
     pub fn open_or_initialize(
@@ -424,7 +414,10 @@ impl SqliteEngine {
                             expected_version: SCHEMA_VERSION,
                         });
                     }
-                    deleted_files = remove_confirmed_duckdb_files(&sidecars)?;
+                    deleted_files = remove_database_files(&sidecars)?;
+                    if format == "duckdb" {
+                        deleted_files.extend(remove_database_files(&legacy_duckdb_sidecars(&path))?);
+                    }
                     rebuilt = true;
                 }
                 Ok(None) => {
@@ -441,7 +434,7 @@ impl SqliteEngine {
                             expected_version: SCHEMA_VERSION,
                         });
                     } else {
-                        deleted_files = remove_confirmed_duckdb_files(&sidecars)?;
+                        deleted_files = remove_database_files(&sidecars)?;
                         rebuilt = true;
                     }
                 }
@@ -451,14 +444,14 @@ impl SqliteEngine {
                 }
             }
         } else if sidecars.iter().any(|p| p.exists()) {
-            // Orphan WAL/TMP without main db file
+            // Orphan WAL/SHM without main db file
             if !config.allow_reset_on_mismatch {
                 return Err(DbError::Corrupt(format!(
                     "Orphan SQLite sidecar (WAL/SHM) exists without main database file {}",
                     path.display()
                 )));
             }
-            deleted_files = remove_confirmed_duckdb_files(&sidecars)?;
+            deleted_files = remove_database_files(&sidecars)?;
             rebuilt = true;
         }
 
@@ -473,34 +466,25 @@ impl SqliteEngine {
         for _ in 0..config.read_pool_size {
             readers.push(open_connection(&path, true, &config)?);
         }
-        let reserved_snapshot_reader = open_connection(&path, true, &config)?;
-        let reserved_publisher_owner = open_connection(&path, false, &config)?;
 
         let engine = Arc::new(Self {
-            db_path: path.clone(),
+            #[cfg(test)]
             database_generation: db_gen.clone(),
             config,
             _root_conn: Mutex::new(root_conn),
             write_pool: BoundedConnPool::from_connections(writers, true),
             read_pool: BoundedConnPool::from_connections(readers, false),
-            reserved_snapshot_reader: Mutex::new(reserved_snapshot_reader),
-            reserved_publisher_owner: Mutex::new(reserved_publisher_owner),
             closed: AtomicBool::new(false),
         });
         let report = OpenReport {
-            db_path: path,
             database_generation: db_gen,
-            schema_version: SCHEMA_VERSION,
             rebuilt,
             deleted_files,
         };
         Ok((engine, report))
     }
 
-    pub fn db_path(&self) -> &Path {
-        &self.db_path
-    }
-
+    #[cfg(test)]
     pub fn database_generation(&self) -> &str {
         &self.database_generation
     }
@@ -521,14 +505,6 @@ impl SqliteEngine {
             return Err(DbError::Unavailable("SqliteEngine closed".into()));
         }
         self.read_pool.checkout(timeout)
-    }
-
-    pub fn reserved_snapshot_reader(&self) -> &Mutex<Connection> {
-        &self.reserved_snapshot_reader
-    }
-
-    pub fn reserved_publisher_owner(&self) -> &Mutex<Connection> {
-        &self.reserved_publisher_owner
     }
 
     pub fn close(&self) {
@@ -692,21 +668,21 @@ pub(crate) fn register_sql_functions(conn: &Connection) -> rusqlite::Result<()> 
     })
 }
 
-/// Magic bytes of the DuckDB file format this engine replaced. A file starting with them is a
-/// confirmed legacy database, not a corrupt SQLite one, so reset policy (not corruption policy)
-/// decides what happens to it.
+/// Magic bytes of the DuckDB file format this engine replaced. DuckDB writes `"DUCK"` at offset 8
+/// (after an 8-byte checksum) or offset 4 in older layouts; a file carrying it is a confirmed
+/// legacy database, not a corrupt SQLite one, so reset policy decides what happens to it.
 const LEGACY_DUCKDB_MAGIC: &[u8; 4] = b"DUCK";
 
 fn is_legacy_duckdb_file(path: &Path) -> bool {
     use std::io::Read;
-    let mut magic = [0u8; 4];
-    match fs::File::open(path).and_then(|mut f| f.read_exact(&mut magic)) {
-        Ok(()) => &magic == LEGACY_DUCKDB_MAGIC,
+    let mut header = [0u8; 12];
+    match fs::File::open(path).and_then(|mut f| f.read_exact(&mut header)) {
+        Ok(()) => &header[8..12] == LEGACY_DUCKDB_MAGIC || &header[4..8] == LEGACY_DUCKDB_MAGIC,
         Err(_) => false,
     }
 }
 
-fn remove_confirmed_duckdb_files(targets: &[PathBuf; 3]) -> Result<Vec<String>, DbError> {
+fn remove_database_files(targets: &[PathBuf]) -> Result<Vec<String>, DbError> {
     let mut removed = Vec::new();
     for target in targets {
         if !target.exists() {
@@ -880,26 +856,6 @@ pub fn cell_to_json(row: &rusqlite::Row<'_>, index: usize) -> crate::Result<serd
     Ok(value)
 }
 
-pub fn json_to_sql_value(v: serde_json::Value) -> crate::Result<rusqlite::types::Value> {
-    use rusqlite::types::Value as SqlVal;
-    use serde_json::Value;
-    Ok(match v {
-        Value::Null => SqlVal::Null,
-        Value::Bool(b) => SqlVal::Integer(if b { 1 } else { 0 }),
-        Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                SqlVal::Integer(i)
-            } else if let Some(u) = n.as_u64() {
-                SqlVal::Integer(i64::try_from(u).map_err(|_| "integer parameter overflow")?)
-            } else {
-                SqlVal::Real(n.as_f64().ok_or("invalid float JSON parameter")?)
-            }
-        }
-        Value::String(s) => SqlVal::Text(s),
-        Value::Array(_) | Value::Object(_) => SqlVal::Text(serde_json::to_string(&v)?),
-    })
-}
-
 /// Applies SQLite `json_set(raw, '$.path', val, ...)` patches cleanly in Rust without
 /// relying on dialect-specific `json_set` SQL functions.
 pub fn patch_json_fields(raw: &str, patches: &[(&str, serde_json::Value)]) -> String {
@@ -1045,7 +1001,6 @@ pub fn ensure_readonly_sql_safe(sql: &str) -> crate::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Barrier;
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -1254,6 +1209,60 @@ mod tests {
             .unwrap();
         assert_eq!(note, "keep-me");
         drop(conn);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn orphan_sqlite_wal_sidecar_fails_closed_without_reset_and_resets_when_allowed() {
+        let dir = temp_dir("orphan-wal");
+        let db_path = dir.join("app.db");
+        let wal_path = dir.join("app.db-wal");
+        fs::write(&wal_path, b"stale-wal-bytes").unwrap();
+
+        let err = SqliteEngine::open_or_initialize(&db_path, SqlitePoolConfig::default())
+            .err()
+            .expect("orphan app.db-wal without app.db must fail closed");
+        assert!(matches!(err, DbError::Corrupt(_)), "got {err:?}");
+        assert!(wal_path.exists());
+
+        let (engine, report) = SqliteEngine::open_or_initialize(
+            &db_path,
+            SqlitePoolConfig { allow_reset_on_mismatch: true, ..Default::default() },
+        )
+        .unwrap();
+        assert!(report.rebuilt);
+        assert!(report.deleted_files.iter().any(|p| p.ends_with("app.db-wal")));
+        drop(engine);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_duckdb_magic_at_offset_8_triggers_foreign_format_reset() {
+        let dir = temp_dir("duckdb-offset8");
+        let db_path = dir.join("app.db");
+        let legacy_wal = dir.join("app.db.wal");
+        let mut bytes = [0u8; 64];
+        bytes[8..12].copy_from_slice(b"DUCK");
+        fs::write(&db_path, bytes).unwrap();
+        fs::write(&legacy_wal, bytes).unwrap();
+
+        let err = SqliteEngine::open_or_initialize(&db_path, SqlitePoolConfig::default())
+            .err()
+            .expect("legacy DuckDB file must fail closed when reset is disabled");
+        assert!(
+            matches!(err, DbError::SchemaMismatch { found_format: Some(ref f), .. } if f == "duckdb"),
+            "expected duckdb schema mismatch, got {err:?}"
+        );
+        assert!(db_path.exists());
+
+        let (engine, report) = SqliteEngine::open_or_initialize(
+            &db_path,
+            SqlitePoolConfig { allow_reset_on_foreign_format: true, ..Default::default() },
+        )
+        .unwrap();
+        assert!(report.rebuilt);
+        assert!(!legacy_wal.exists(), "legacy .wal sidecar should be removed with DuckDB reset");
+        drop(engine);
         let _ = fs::remove_dir_all(&dir);
     }
 }

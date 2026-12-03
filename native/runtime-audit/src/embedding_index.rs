@@ -129,7 +129,7 @@ impl IndexQueues {
     pub fn query(&mut self, db: &mut Connection, query: IndexQuery) -> Result<QueryResult> {
         let result = match query {
             IndexQuery::LibraryStats { model } => {
-                let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
                 let eligible: Vec<String> = hybrid_spaces(&tx)?.into_iter().collect();
                 let stats = if eligible.is_empty() {
                     IndexStats {
@@ -160,7 +160,7 @@ impl IndexQueues {
                 after,
                 limit,
             } => {
-                let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
                 let eligible: Vec<String> = hybrid_spaces(&tx)?.into_iter().collect();
                 let rows = if eligible.is_empty() {
                     Vec::new()
@@ -194,7 +194,7 @@ impl IndexQueues {
                 queue_id,
                 limit,
             } => {
-                let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
                 let stats = tx.query_row(
                     &format!("SELECT COUNT(*), COUNT(e.memory_id) {MEMORY_INDEX_JOIN}"),
                     rusqlite::named_params! {
@@ -234,7 +234,7 @@ impl IndexQueues {
                     .0
                     .get_mut(&queue_id)
                     .ok_or("memory indexing queue expired")?;
-                let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
                 let candidates = {
                     let mut find = tx.prepare(
                         "SELECT content_hash FROM memory_records WHERE id=? AND status='active'",

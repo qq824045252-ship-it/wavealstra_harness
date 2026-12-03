@@ -5,7 +5,6 @@
 //! when their deadline passes. There is no admission policy, no capacity rejection and no
 //! resource ordering: a request that arrives waits its turn or expires.
 
-use crate::resource_gate::ResourceLease;
 use crate::request_control;
 use crate::{DB_WRITE_POOL_METRICS, Request, RequestId, Result, WorkerPool};
 use std::collections::VecDeque;
@@ -63,7 +62,7 @@ impl DatabaseWriter {
     pub fn spawn<S: Send + 'static>(
         workers: usize,
         make_state: impl Fn() -> S,
-        handle: impl Fn(&mut S, RequestId, Request, ResourceLease) -> bool + Send + Sync + 'static,
+        handle: impl Fn(&mut S, RequestId, Request) -> bool + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let admission = Arc::new(Admission {
             queue: Mutex::default(),
@@ -79,7 +78,7 @@ impl DatabaseWriter {
             &DB_WRITE_POOL_METRICS,
             make_state,
             move |state, id, granted: GrantedWrite| {
-                handle(state, id, granted.request, ResourceLease)
+                handle(state, id, granted.request)
             },
         )?;
         let dispatcher = {

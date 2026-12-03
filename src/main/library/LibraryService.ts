@@ -682,7 +682,7 @@ export class LibraryService {
         if (vector) {
           const ranked = await reader.semantic({target:"library",limit:50,dimension:SEMANTIC_DIMENSION,
             modelId:SEMANTIC_MODEL_ID,modelVersion:SEMANTIC_MODEL_VERSION,query:vector,threshold:SEMANTIC_THRESHOLD,
-            scope:{sql:"li.id IN (SELECT unnest(?::JSON::VARCHAR[]))",args:[JSON.stringify(ids)]}});
+            scope:{sql:"li.id IN (SELECT value FROM json_each(?))",args:[JSON.stringify(ids)]}});
           if (!ranked) throw new Error("Core 未确认资料语义排序");
           if (ranked.length) {
             const chunks = await reader.libraryMetadata<Array<{chunk_id:string;item_id:string;chunk_index:number;char_offset:number;content:string}>>({

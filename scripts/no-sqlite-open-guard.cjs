@@ -1,4 +1,4 @@
-// Preload for pure-DuckDB service gates. Report attempted opens even when callers catch their errors.
+// Preload for Core-only service gates. Report attempted direct TS SQLite opens even when callers catch their errors.
 const Module = require("node:module");
 const { appendFileSync } = require("node:fs");
 const attempts = process.env.MYBUDDY_SQLITE_ATTEMPTS;

@@ -58,23 +58,6 @@ pub struct Guard {
     dots: Option<DotsGuard>,
 }
 
-impl Mutation {
-    pub(crate) fn guarded_tasks(&self) -> impl Iterator<Item = &String> {
-        match self {
-            Self::Save { guard, .. } => guard.as_ref(),
-            Self::Remove { .. } => None,
-        }
-        .into_iter()
-        .flat_map(|guard| {
-            guard
-                .tasks
-                .iter()
-                .chain(guard.target_task_id.iter())
-                .chain(guard.dots.iter().filter_map(|dots| dots.task_id.as_ref()))
-        })
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DotsGuard {

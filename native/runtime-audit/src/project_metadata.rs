@@ -254,7 +254,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir)?;
         let path = dir.join("app.db");
-        let mut setup = Connection::open(&path)?;
+        let setup = Connection::open(&path)?;
         setup.execute_batch("PRAGMA journal_mode = WAL")?;
         setup.execute_batch(crate::database::APP_SCHEMA_SQL)?;
         setup.execute_batch(

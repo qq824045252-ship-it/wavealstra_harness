@@ -39,7 +39,7 @@ enum Event {
 }
 
 pub fn read(db: &mut Connection, query: Query) -> Result<Value> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
     let stream = tx
         .query_row(
             "SELECT epoch,sequence FROM work_projection_streams WHERE user_id=?1",

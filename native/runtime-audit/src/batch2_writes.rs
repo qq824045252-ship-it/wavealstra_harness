@@ -262,10 +262,6 @@ pub enum Request {
     },
 }
 
-pub(crate) fn rebind_task_ids<'a>(cwds: &'a [(String, String, String)], trash: &'a [(String, String, String)]) -> impl Iterator<Item = &'a str> {
-    cwds.iter().chain(trash).map(|(id, _, _)| id.as_str())
-}
-
 pub(crate) fn task_workspace_paths(db: &Connection) -> Result<Value> {
     Ok(json!({
         "cwds": crate::sqlite_rows::records(db, "SELECT id, cwd AS path FROM tasks WHERE cwd IS NOT NULL", [])?,

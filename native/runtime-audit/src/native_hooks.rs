@@ -1,4 +1,3 @@
-use crate::resource_gate::ResourceKey;
 use rusqlite::{Connection, OptionalExtension, Params, params};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -117,26 +116,6 @@ pub enum Mutation {
         parent_task_id: Option<i64>,
         readback: Option<Readback>,
     },
-}
-
-impl Mutation {
-    pub fn resource(&self) -> ResourceKey {
-        match self {
-            Self::Publish { id, .. } | Self::Activate { id, .. } => {
-                ResourceKey::Entity("native-hook".into(), id.clone())
-            }
-            Self::Record { receipt, .. } => ResourceKey::Entity(
-                "native-hook-session".into(),
-                json!([
-                    receipt.id,
-                    receipt.revision,
-                    receipt.task_id,
-                    receipt.conversation_id
-                ])
-                .to_string(),
-            ),
-        }
-    }
 }
 
 fn rows(db: &Connection, sql: &str, bindings: impl Params) -> crate::Result<Vec<Value>> {
@@ -289,7 +268,7 @@ fn candidates(db: &Connection, predicate: &str, bindings: impl Params) -> crate:
 }
 
 pub fn read(db: &mut Connection, query: Query) -> crate::Result<Value> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
     let data = read_inner(&tx, query)?;
     tx.commit()?;
     Ok(json!({ "status": "ok", "data": data }))

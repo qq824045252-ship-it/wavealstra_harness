@@ -418,7 +418,7 @@ fn dots_due_projection(db: &Connection, now: i64) -> Result<Json> {
     let next_due: Option<i64> = db
         .query_row(
             "SELECT valid_from FROM memory_records
-             WHERE (source_task_id = 'mybuddy-dots' OR ((CASE WHEN json_valid(metadata_json) THEN metadata_json END) ->> '$.dotsPrivateGateway') IN ('true','1'))
+             WHERE (source_task_id = 'mybuddy-dots' OR ((CASE WHEN json_valid(metadata_json) THEN metadata_json END) ->> '$.dotsPrivateGateway') IN (1, '1', 'true'))
                AND status = 'active' AND valid_until IS NULL AND valid_from > ?1
              ORDER BY valid_from LIMIT 1",
             [now],
@@ -433,7 +433,7 @@ fn dots_due_projection(db: &Connection, now: i64) -> Result<Json> {
         // `NOT EXISTS (... d.memory_id = m.id)` 会让整条查询在 DuckDB 绑定阶段失败。
         "SELECT m.id, (SELECT MAX(revision) FROM memory_revisions WHERE memory_id = m.id) AS revision
          FROM memory_records m
-         WHERE (m.source_task_id = 'mybuddy-dots' OR ((CASE WHEN json_valid(m.metadata_json) THEN m.metadata_json END) ->> '$.dotsPrivateGateway') IN ('true','1'))
+         WHERE (m.source_task_id = 'mybuddy-dots' OR ((CASE WHEN json_valid(m.metadata_json) THEN m.metadata_json END) ->> '$.dotsPrivateGateway') IN (1, '1', 'true'))
            AND m.status = 'active' AND (m.valid_from IS NULL OR m.valid_from <= ?1) AND m.valid_until IS NULL
          ORDER BY m.explicit DESC, m.importance DESC, m.updated_at DESC, m.id LIMIT 120",
         [now],
@@ -841,7 +841,7 @@ fn dots_revision_source(db: &Connection, id: &str, revision: Option<i64>, now: i
           OR (e.evidence_kind='conversation' AND e.ref_id=t.id AND t.user_message_id=(r.ptr ->> '$.messageId')
               AND (t.task_id='mybuddy-dots' AND m.source_task_id='mybuddy-dots'
                 OR (m.source_task_id=t.task_id AND m.kind IN ('identity','preference','constraint')
-                  AND (m.metadata_json ->> '$.dotsPrivateGateway')='true'
+                  AND (m.metadata_json ->> '$.dotsPrivateGateway') IN (1, '1', 'true')
                   AND NOT EXISTS (SELECT 1 FROM memory_scopes s WHERE s.memory_id=m.id AND
                     (s.scope_type<>'task' OR s.scope_id IS DISTINCT FROM 'mybuddy-dots'))
                   AND (t.metadata_json ->> '$.gatewayOrigin.audience')='private'

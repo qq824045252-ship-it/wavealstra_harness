@@ -179,7 +179,7 @@ function main(): void {
   }
 
   if (!args.db) {
-    console.error("请用 --db 指定现有的历史 SQLite 副本。当前 DuckDB 资料不使用该审计工具。");
+    console.error("请用 --db 指定现有的历史 SQLite 副本。当前 Core 资料不使用该审计工具。");
     process.exitCode = 2;
     return;
   }

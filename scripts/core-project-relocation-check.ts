@@ -5,11 +5,12 @@ import { join, resolve } from "node:path";
 import { AppDatabase, CURRENT_DATABASE_SCHEMA_VERSION } from "../src/main/db/AppDatabase";
 import { artifactToRow } from "../src/main/artifact/ArtifactRepository";
 import { initializeCoreDatabase, shutdownCoreWorker } from "../src/main/platform/core-client";
+import { locateRuntimeAudit } from "../src/main/platform/runtime-audit";
 import { ProjectFolderRelocation } from "../src/main/project/ProjectFolderRelocation";
 import { emptyProjectPolicies } from "../src/shared/project-domain";
 
 const root = mkdtempSync(join(tmpdir(), "mybuddy-project-relocation-"));
-const exe = resolve(process.argv[2] ?? "out/native/linux-x64/mybuddy-runtime-audit");
+const exe = resolve(process.argv[2] ?? locateRuntimeAudit(process.cwd()) ?? "");
 const path = join(root, "app.db");
 await initializeCoreDatabase(exe, root, path, CURRENT_DATABASE_SCHEMA_VERSION);
 const db = await AppDatabase.open(path, { runtimeAuditExecutable: exe, runtimeAuditSupervised: true });
@@ -57,7 +58,7 @@ try {
   };
   await verify(old, 1);
   // Two distinct stored dependencies resolve to the same key after relocation.
-  // DuckDB rejects the second insert after the workspace, reference and artifact updates.
+  // SQLite rejects the second insert after the workspace, reference and artifact updates.
   const setDependencies = (paths: string[]) => reader.batch3Write({ kind: "artifactSetFileDependencies",
     artifactId: "result", taskId: "task", dependencies: paths.map(filePath => ({ filePath, dependencyKind: "runtime" })), createdAt: 2 });
   assert.ok(await setDependencies([join(old, "asset.txt"), join(next, "asset.txt")]));
@@ -75,7 +76,8 @@ try {
   await service.commit(confirmed.token);
   await verify(next, 2);
   await assert.rejects(service.commit(confirmed.token), /预览已失效/);
-  assert.equal(existsSync(join(root, "app.db")), false);
+  assert.equal(existsSync(join(root, "app.db")), true);
+  assert.equal(existsSync(join(root, "app.duckdb")), false);
   console.log("PASS project relocation preview, expiry, changed file rejection, constraint rollback, retry, workspace/reference/artifact/dependency paths and version");
 } finally {
   await reader.close();

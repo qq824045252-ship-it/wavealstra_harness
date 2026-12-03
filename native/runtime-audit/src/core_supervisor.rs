@@ -232,7 +232,7 @@ struct Routing {
 
 struct Relay {
     routing: Mutex<Routing>,
-    input: mpsc::SyncSender<Vec<u8>>,
+    input: Mutex<Option<mpsc::SyncSender<Vec<u8>>>>,
     input_count: Arc<AtomicUsize>,
     input_bytes: Arc<AtomicUsize>,
     handshakes: AtomicUsize,
@@ -312,12 +312,24 @@ impl Relay {
         let size = bytes.len();
         self.input_count.fetch_add(1, Ordering::AcqRel);
         self.input_bytes.fetch_add(size, Ordering::AcqRel);
-        if self.input.try_send(bytes).is_err() {
+        let sent = self
+            .input
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|tx| tx.try_send(bytes)))
+            .is_some_and(|result| result.is_ok());
+        if !sent {
             self.input_count.fetch_sub(1, Ordering::AcqRel);
             self.input_bytes.fetch_sub(size, Ordering::AcqRel);
             return false;
         }
         true
+    }
+
+    fn close_input(&self) {
+        if let Ok(mut guard) = self.input.lock() {
+            guard.take();
+        }
     }
 
     fn disconnect(&self, epoch: u64) {
@@ -1349,9 +1361,20 @@ fn accept_client(
     });
 }
 
-fn stop_worker(worker: &mut Child) -> crate::Result<()> {
+fn stop_worker(worker: &mut Child, graceful: bool) -> crate::Result<()> {
     if worker.try_wait()?.is_some() {
         return Ok(());
+    }
+    if graceful {
+        // Give the worker time to observe stdin EOF, drain pools, and run
+        // `PRAGMA wal_checkpoint(TRUNCATE)` in `SqliteEngine::close()` before forcing exit.
+        let grace_deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < grace_deadline {
+            if worker.try_wait()?.is_some() {
+                return Ok(());
+            }
+            thread::sleep(POLL);
+        }
     }
     worker.kill()?;
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -1412,7 +1435,7 @@ pub fn run(data_dir: &Path, db_path: &Path) -> crate::Result<()> {
         let input_bytes = Arc::new(AtomicUsize::new(0));
         let relay = Arc::new(Relay {
             routing: Mutex::new(Routing::default()),
-            input: tx,
+            input: Mutex::new(Some(tx)),
             input_count: input_count.clone(),
             input_bytes: input_bytes.clone(),
             handshakes: AtomicUsize::new(0),
@@ -1490,7 +1513,6 @@ pub fn run(data_dir: &Path, db_path: &Path) -> crate::Result<()> {
             );
             thread::sleep(POLL);
         };
-        drop(stdin_keepalive);
         relay.stopping.store(true, Ordering::Release);
         let epochs: Vec<u64> = relay
             .routing
@@ -1501,9 +1523,11 @@ pub fn run(data_dir: &Path, db_path: &Path) -> crate::Result<()> {
         for epoch in epochs {
             relay.disconnect(epoch);
         }
+        relay.close_input();
+        drop(stdin_keepalive);
         outcome
     })();
-    let stopped = stop_worker(&mut worker);
+    let stopped = stop_worker(&mut worker, result.is_ok());
     let generation = lease.nonce().to_owned();
     let prev = core_lease::read_core_status(lease.directory());
     let restart_count = prev.as_ref().map(|s| s.worker_restart_count).unwrap_or(0);
@@ -1643,7 +1667,6 @@ fn next_failure_streak(previous: u32, lived: Duration) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
 
     #[test]
     fn a_long_lived_worker_resets_the_failure_streak() {

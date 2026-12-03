@@ -37,7 +37,6 @@ const WAITS: &str = "board_waits AS MATERIALIZED (
     FROM json_each($waits)
   )";
 const LATEST_RESULT: &str = "(SELECT d.\"at\" FROM task_board_days d WHERE d.id=b.id AND d.kind='result' ORDER BY d.day DESC LIMIT 1)";
-const AFTER_DEFERRAL: &str = "coalesce((SELECT p.deferred_at FROM task_board_plans p WHERE p.id=b.id AND p.later_until>$now),0)";
 const QUESTION: &str =
     "SELECT i.id FROM conversation_interactions i WHERE i.task_id=b.id AND i.status='pending'";
 const DEFERRED: &str = "(SELECT later_until FROM task_board_plans p WHERE p.id=b.id)";

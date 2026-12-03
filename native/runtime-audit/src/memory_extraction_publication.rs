@@ -276,7 +276,7 @@ fn existing(db: &Connection, scopes: &[Scope], cutoff: Option<i64>, now: i64) ->
         WHERE s.scope_type=?1 AND s.scope_id IS NOT DISTINCT FROM ?2 AND m.status='active'
           AND (?3 IS NULL OR m.created_at>?3)
           AND (m.valid_from IS NULL OR m.valid_from<=?4) AND (m.valid_until IS NULL OR m.valid_until>?4)
-          AND COALESCE((m.metadata_json ->> '$.dotsPrivateGateway'),'false')<>'true'
+          AND COALESCE((m.metadata_json ->> '$.dotsPrivateGateway'), 0) NOT IN (1, '1', 'true')
           AND NOT EXISTS(SELECT 1 FROM memory_scopes p WHERE p.memory_id=m.id AND p.scope_type IN ('bot','work','team','conversation'))
         ORDER BY m.updated_at DESC,m.id,s.id LIMIT 40")?;
     for scope in scopes {

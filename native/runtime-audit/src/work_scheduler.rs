@@ -1476,30 +1476,6 @@ pub(crate) fn apply_committed_promotion_dispatches(tracker: &ExecutorTracker, di
     }
 }
 
-/// Rebuilds `ExecutorTracker` active execution entries directly from committed DB rows.
-pub(crate) fn reconcile_executor_tracker_from_db(
-    conn: &Connection,
-    tracker: &ExecutorTracker,
-) -> crate::Result<usize> {
-    let Some((online_epoch, _)) = tracker.is_online() else {
-        return Ok(0);
-    };
-    let mut stmt = conn.prepare(
-        "SELECT execution_id, attempt, executor_epoch, owner_generation
-         FROM core_execution_runs
-         WHERE status IN ('dispatching', 'running') AND executor_epoch = ?",
-    )?;
-    let rows: Vec<(String, i64, i64, String)> = stmt
-        .query_map(params![online_epoch as i64], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    for (eid, attempt, epoch, owner_gen) in &rows {
-        tracker.register_active_execution(eid, *attempt, *epoch as u64, owner_gen);
-    }
-    Ok(rows.len())
-}
-
 /// Hooks `CoreExecution` settlement back into `work_execution_bindings`, `work_deliverables`,
 /// `work_automatic_recovery`, and closing settlement when a `core_execution_runs` row is bound to a Work.
 pub(crate) fn on_core_execution_state_change(

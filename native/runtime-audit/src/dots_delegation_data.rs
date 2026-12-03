@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 pub const NO_ACTIVE_RECOVERY: &str =
     "NOT EXISTS(SELECT 1 FROM core_execution_runs x WHERE x.idempotency_key=d.operation_id
     AND NOT (x.status='paused' AND json_extract(x.payload_json,'$.dotsRecovery') IS NOT NULL
-        AND coalesce((x.result_json ->> '$.dotsRecoveryDeferred')='true',false)))";
+        AND coalesce((x.result_json ->> '$.dotsRecoveryDeferred') IN (1, '1', 'true'), false)))";
 
 const RECONCILE_SCOPE: &str = "t.archived=0 AND t.space_id IS NOT DISTINCT FROM d.space_id
     AND s.path IS NOT DISTINCT FROM d.space_path

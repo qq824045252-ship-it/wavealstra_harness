@@ -485,9 +485,7 @@ pub enum Request {
         state_action: String,
         ids: Vec<String>,
         now: i64,
-        error: Option<String>,
         task_id: Option<String>,
-        remaining_pending: Option<i64>,
     },
     MemoryTurnDelete {
         delete_all: bool,
@@ -730,19 +728,6 @@ pub enum Request {
         feedback_note: Option<String>,
         at: i64,
     },
-}
-
-impl Request {
-    pub fn artifact_tasks(&self) -> Option<Vec<&str>> {
-        match self {
-            Self::ArtifactRelocateFolders { changes } => Some(changes.iter().map(|c| c.task_id.as_str()).collect()),
-            Self::ArtifactUpdateMetadata { task_id, .. }
-            | Self::ArtifactAddMessageRef { task_id, .. }
-            | Self::ArtifactSetFileDependencies { task_id, .. }
-            | Self::ArtifactMarkLegacyMigrated { task_id, .. } => Some(vec![task_id.as_str()]),
-            _ => None,
-        }
-    }
 }
 
 fn require_artifact(db: &Connection, task_id: &str, id: &str) -> Result<()> {

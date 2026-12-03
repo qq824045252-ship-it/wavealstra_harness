@@ -101,7 +101,7 @@ export async function verifyPackagedDurable() {
     const passive = await openDurablePassiveStorage(join(directory, "state"), context, probeReader);
     assert(passive); await passive.close(context);
     assert.equal(await durableStorageExists(join(directory, "state"), probeReader), true);
-    return { version: VERSION, runtime: "pi-durable", backend: "duckdb", ownedChild: true, recoveredReceipt: true, effectCount: writes };
+    return { version: VERSION, runtime: "pi-durable", backend: "sqlite", ownedChild: true, recoveredReceipt: true, effectCount: writes };
   } finally {
     await harness?.close(context);
     lease?.release();

@@ -94,7 +94,7 @@ fn version(db: &Connection, id: &str) -> Result<i64> {
 }
 
 pub fn read_state(db: &mut Connection, id: &str) -> Result<Value> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
     let state = ChannelState {
         channel: by_id(&tx, id)?,
         revision: version(&tx, id)?,

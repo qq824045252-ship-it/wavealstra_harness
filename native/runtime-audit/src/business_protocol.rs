@@ -255,16 +255,6 @@ impl ExecutorTracker {
         }
     }
 
-    pub fn set_capabilities(&self, capabilities: Option<HashSet<String>>) {
-        let has_manifest = capabilities.is_some();
-        if let Ok(mut guard) = self.capabilities.lock() {
-            *guard = capabilities;
-        }
-        if has_manifest {
-            self.ready.store(true, Ordering::Release);
-        }
-    }
-
     pub fn set_ready_capabilities(&self, capabilities: Option<HashSet<String>>, require_manifest: bool) {
         if let Ok(mut guard) = self.capabilities.lock() {
             *guard = capabilities;
@@ -273,6 +263,7 @@ impl ExecutorTracker {
         self.ready.store(true, Ordering::Release);
     }
 
+    #[cfg(test)]
     pub fn is_ready(&self) -> bool {
         if !self.ready.load(Ordering::Acquire) {
             return false;
@@ -760,14 +751,11 @@ pub enum ExecutionRequest {
         host_generation: Option<String>,
         #[serde(default)]
         ephemeral: bool,
-        #[serde(default)]
-        progress_id: Option<String>,
         stream_seq: Option<u64>,
     },
     ExecutorSettled {
         execution_id: String,
         attempt: i64,
-        last_stream_seq: Option<u64>,
         status: String, // "completed" | "failed" | "cancelled" | "paused" | "unknown"
         result: Option<Value>,
         error_message: Option<String>,
@@ -1317,7 +1305,6 @@ pub fn execute_execution(
             owner_generation,
             host_generation,
             ephemeral,
-            progress_id: _,
             stream_seq,
         } => {
             if !ephemeral && stream_seq.is_some() {
@@ -1423,7 +1410,6 @@ pub fn execute_execution(
             error_message,
             owner_generation,
             host_generation,
-            last_stream_seq: _,
         } => {
             if let Some(rejection) = verify_executor_identity(client) {
                 return Ok(rejection);
@@ -2623,13 +2609,13 @@ mod tests {
 
         let second = execute_ephemeral_progress(&tracker, &exec, "exec-eph-1", 1, json!("third"), None, Some(3)).unwrap();
         assert_eq!(second["status"], "ok");
-        let settled = |last| ExecutionRequest::ExecutorSettled {
+        let settled = || ExecutionRequest::ExecutorSettled {
             execution_id: "exec-eph-1".into(), attempt: 1, status: "completed".into(),
-            last_stream_seq: last, result: None, error_message: None, owner_generation: None, host_generation: None,
+            result: None, error_message: None, owner_generation: None, host_generation: None,
         };
         // A settlement is accepted whatever cursor the client reports: the desktop pulls the
         // current view instead of replaying a strict stream sequence.
-        let done = execute_execution(&mut db, &tracker, &exec, settled(None)).unwrap();
+        let done = execute_execution(&mut db, &tracker, &exec, settled()).unwrap();
         assert_eq!(done.data["status"], "ok");
         assert!(count_events(&db) > events_before);
         assert_eq!(fetch_execution(&db, "exec-eph-1").unwrap().unwrap().status, "completed");

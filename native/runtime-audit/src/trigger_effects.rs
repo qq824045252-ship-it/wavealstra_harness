@@ -64,6 +64,7 @@ pub fn touch_work_projection_for_user_in_tx(
     Ok(seq)
 }
 
+#[cfg(test)]
 pub fn touch_work_projection_for_work_in_tx(
     tx: &Connection,
     work_id: &str,
@@ -81,23 +82,7 @@ pub fn touch_work_projection_for_work_in_tx(
     Ok(Some(touch_work_projection_for_user_in_tx(tx, &uid, work_id)?))
 }
 
-pub fn touch_work_projection_for_notification_in_tx(
-    tx: &Connection,
-    notification_id: &str,
-) -> Result<Option<i64>, DbError> {
-    let work_id: Option<String> = tx
-        .query_row(
-            "SELECT work_id FROM work_notifications WHERE notification_id = ?1",
-            params![notification_id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let Some(wid) = work_id else {
-        return Ok(None);
-    };
-    touch_work_projection_for_work_in_tx(tx, &wid)
-}
-
+#[cfg(test)]
 pub fn record_work_notification_identity_in_tx(
     tx: &Connection,
     notification_id: &str,
@@ -185,58 +170,6 @@ pub fn on_memory_record_deleted_in_tx(
     drop(stmt);
     for id in to_delete {
         tx.execute("DELETE FROM memory_organization_runs WHERE id = ?1", params![id])?;
-    }
-    Ok(())
-}
-
-pub fn on_memory_scope_changed_in_tx(
-    tx: &Transaction<'_>,
-    memory_id: &str,
-    scope_type: &str,
-    scope_id: Option<&str>,
-    operation_id: &str,
-    now_ms: i64,
-) -> Result<(), DbError> {
-    let scope_key = format_scope_key(scope_type, scope_id);
-    record_memory_change_in_tx(
-        tx,
-        &next_change_id("mem-scope", memory_id, now_ms),
-        &scope_key,
-        "memory",
-        memory_id,
-        operation_id,
-        now_ms,
-    )?;
-    Ok(())
-}
-
-pub fn on_memory_embedding_changed_in_tx(
-    tx: &Transaction<'_>,
-    memory_id: &str,
-    operation_id: &str,
-    now_ms: i64,
-) -> Result<(), DbError> {
-    let mut stmt = tx.prepare(
-        "SELECT scope_type, scope_id FROM memory_scopes WHERE memory_id = ?1",
-    )?;
-    let mut rows = stmt.query(params![memory_id])?;
-    let mut scopes = Vec::new();
-    while let Some(row) = rows.next()? {
-        scopes.push((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?));
-    }
-    drop(rows);
-    drop(stmt);
-    for (scope_type, scope_id) in scopes {
-        let scope_key = format_scope_key(&scope_type, scope_id.as_deref());
-        record_memory_change_in_tx(
-            tx,
-            &next_change_id("mem-vec", memory_id, now_ms),
-            &scope_key,
-            "vector",
-            memory_id,
-            operation_id,
-            now_ms,
-        )?;
     }
     Ok(())
 }
@@ -329,40 +262,6 @@ pub fn on_bot_send_receipt_inserted_in_tx(
     Ok(())
 }
 
-pub fn on_bot_send_receipt_deleted_in_tx(
-    tx: &Connection,
-    bot_id: &str,
-    request_id: &str,
-) -> Result<(), DbError> {
-    let board_id = format!("bot-request:{bot_id}:{request_id}");
-    tx.execute("DELETE FROM task_board_days WHERE id = ?1", params![board_id])?;
-    tx.execute("DELETE FROM task_board_plans WHERE id = ?1", params![board_id])?;
-    Ok(())
-}
-
-pub fn on_bot_peer_input_inserted_in_tx(
-    tx: &Connection,
-    assistant_message_id: &str,
-) -> Result<(), DbError> {
-    let mut stmt = tx.prepare(
-        "SELECT bot_id, request_id FROM bot_send_receipts WHERE assistant_message_id = ?1",
-    )?;
-    let mut rows = stmt.query(params![assistant_message_id])?;
-    let mut ids = Vec::new();
-    while let Some(r) = rows.next()? {
-        ids.push(format!("bot-request:{}:{}", r.get::<_, String>(0)?, r.get::<_, String>(1)?));
-    }
-    drop(rows);
-    drop(stmt);
-    for id in ids {
-        tx.execute(
-            "DELETE FROM task_board_days WHERE kind = 'follow' AND id = ?1",
-            params![id],
-        )?;
-    }
-    Ok(())
-}
-
 pub fn on_bot_message_result_in_tx(
     tx: &Connection,
     assistant_message_id: &str,
@@ -394,6 +293,7 @@ pub fn on_bot_message_result_in_tx(
 // Family D: Bot Message & Collaboration Revision Triggers (11 triggers)
 // =========================================================================
 
+#[cfg(test)]
 pub fn bump_bot_message_revision_in_tx(tx: &Connection, message_id: &str) -> Result<(), DbError> {
     tx.execute(
         "INSERT INTO bot_message_revisions (message_id, revision) VALUES (?1, 1)
@@ -403,6 +303,7 @@ pub fn bump_bot_message_revision_in_tx(tx: &Connection, message_id: &str) -> Res
     Ok(())
 }
 
+#[cfg(test)]
 pub fn on_bot_collaboration_message_inserted_in_tx(
     tx: &Connection,
     message_id: &str,
@@ -420,79 +321,11 @@ pub fn on_bot_collaboration_message_inserted_in_tx(
     Ok(())
 }
 
-pub fn bump_bot_collaboration_source_revision_in_tx(
-    tx: &Connection,
-    collaboration_id: &str,
-) -> Result<(), DbError> {
-    tx.execute(
-        "UPDATE bot_message_revisions
-         SET revision = revision + 1
-         WHERE message_id IN (
-           SELECT user_message_id FROM bot_collaboration_requests WHERE collaboration_id = ?1
-           UNION
-           SELECT assistant_message_id FROM bot_collaboration_requests WHERE collaboration_id = ?1
-         )",
-        params![collaboration_id],
-    )?;
-    tx.execute(
-        "UPDATE bot_conversations
-         SET revision = revision + 1
-         WHERE conversation_id IN (
-           SELECT conversation_id FROM bot_collaboration_requests WHERE collaboration_id = ?1
-         )",
-        params![collaboration_id],
-    )?;
-    Ok(())
-}
-
-pub fn on_bot_collaboration_link_inserted_in_tx(
-    tx: &Connection,
-    conversation_id: &str,
-    user_message_id: &str,
-    assistant_message_id: &str,
-) -> Result<(), DbError> {
-    bump_bot_message_revision_in_tx(tx, user_message_id)?;
-    bump_bot_message_revision_in_tx(tx, assistant_message_id)?;
-    tx.execute(
-        "UPDATE bot_conversations SET revision = revision + 1 WHERE conversation_id = ?1",
-        params![conversation_id],
-    )?;
-    Ok(())
-}
-
-pub fn on_work_updated_touch_collaboration_in_tx(
-    tx: &Connection,
-    work_id: &str,
-    updated_at: i64,
-) -> Result<(), DbError> {
-    tx.execute(
-        "UPDATE bot_collaborations SET updated_at = max(updated_at, ?1) WHERE work_id = ?2",
-        params![updated_at, work_id],
-    )?;
-    Ok(())
-}
-
-pub fn on_bot_peer_call_changed_in_tx(
-    tx: &Connection,
-    parent_message_id: &str,
-) -> Result<(), DbError> {
-    tx.execute(
-        "UPDATE bot_message_revisions SET revision = revision + 1 WHERE message_id = ?1",
-        params![parent_message_id],
-    )?;
-    tx.execute(
-        "UPDATE bot_conversations
-         SET revision = revision + 1
-         WHERE conversation_id = (SELECT conversation_id FROM bot_messages WHERE message_id = ?1)",
-        params![parent_message_id],
-    )?;
-    Ok(())
-}
-
 // =========================================================================
 // Family E: Runtime Snapshot Payload GC Trigger (1 trigger)
 // =========================================================================
 
+#[cfg(test)]
 pub fn cleanup_orphan_runtime_audit_payloads_in_tx(
     tx: &Connection,
     instructions_hash: Option<&str>,

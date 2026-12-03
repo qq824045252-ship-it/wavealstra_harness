@@ -20,39 +20,6 @@ pub struct Instance {
     storage: Option<Storage>,
 }
 
-impl Instance {
-    pub(crate) fn resources(
-        &self,
-        operation_id: &str,
-    ) -> Vec<crate::resource_gate::ResourceRequirement> {
-        use crate::resource_gate::{ResourceKey, ResourceRequirement};
-        let mut plan = vec![
-            ResourceRequirement::exclusive(ResourceKey::Entity(
-                "blueprint-operation".into(),
-                operation_id.into(),
-            )),
-            ResourceRequirement::shared(ResourceKey::Entity(
-                "blueprint".into(),
-                self.blueprint_id.clone(),
-            )),
-            ResourceRequirement::exclusive(ResourceKey::Namespace(
-                "domain".into(),
-                "workspaces".into(),
-            )),
-            ResourceRequirement::shared(ResourceKey::Namespace("domain".into(), "library".into())),
-            ResourceRequirement::shared(ResourceKey::Namespace(
-                "domain".into(),
-                "blueprint-storage".into(),
-            )),
-            ResourceRequirement::shared(crate::workbench_write::gadget_namespace()),
-        ];
-        plan.extend(self.gadgets.iter().map(|gadget| {
-            ResourceRequirement::exclusive(ResourceKey::Entity("gadget".into(), gadget.id().into()))
-        }));
-        plan
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Workspace {

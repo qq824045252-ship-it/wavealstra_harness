@@ -31,18 +31,6 @@ pub struct Save {
     update: Option<crate::workbench_write::GadgetPatch>,
 }
 
-impl Save {
-    pub(crate) fn resources(&self) -> Vec<crate::resource_gate::ResourceRequirement> {
-        use crate::workbench_write::{gadget_resources, scope_namespaces, shared_task};
-        let mut plan = gadget_resources(&self.id);
-        if let Some(task_id) = &self.task_id {
-            plan.extend(scope_namespaces());
-            plan.push(shared_task(task_id));
-        }
-        plan
-    }
-}
-
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum Reply {

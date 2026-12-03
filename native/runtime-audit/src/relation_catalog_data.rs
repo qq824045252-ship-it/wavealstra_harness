@@ -1,5 +1,7 @@
 // Auto-generated static catalog of all 155 FK relations and 14 partial unique claim rules.
-use crate::relation_catalog::{DeleteAction, FkRelation, PartialUniqueRule};
+use crate::relation_catalog::{DeleteAction, FkRelation};
+#[cfg(test)]
+use crate::relation_catalog::PartialUniqueRule;
 
 pub static FK_RELATIONS: &[FkRelation] = &[
     FkRelation { child_table: "agent_loadout_observations", parent_table: "tasks", columns: &[("task_id", "id")], on_delete: DeleteAction::Cascade },
@@ -159,6 +161,7 @@ pub static FK_RELATIONS: &[FkRelation] = &[
     FkRelation { child_table: "core_cron_schedule_state", parent_table: "cron_jobs", columns: &[("job_id", "id")], on_delete: DeleteAction::Cascade },
 ];
 
+#[cfg(test)]
 pub static PARTIAL_UNIQUE_RULES: &[PartialUniqueRule] = &[
     PartialUniqueRule { name: "gateway_dots_active_binding", table: "gateway_dots_bindings", columns: &["channel_id"], predicate_sql: "active=1", case_insensitive: false },
     PartialUniqueRule { name: "idx_notifications_dedupe", table: "notifications", columns: &["dedupe_key"], predicate_sql: "dedupe_key IS NOT NULL", case_insensitive: false },

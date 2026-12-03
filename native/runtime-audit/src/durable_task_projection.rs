@@ -440,20 +440,6 @@ impl Request {
             | Self::QueueWorkspaceMove { task_id, .. } => task_id,
         }
     }
-
-    pub fn directories(&self) -> [Option<&str>; 2] {
-        match self {
-            Self::BindBot { directory, .. } | Self::CommitBranch { directory, .. } => {
-                [Some(directory), None]
-            }
-            Self::RebindGatewayDirectory {
-                previous_directory,
-                next_directory,
-                ..
-            } => [Some(previous_directory), Some(next_directory)],
-            _ => [None, None],
-        }
-    }
 }
 
 #[derive(Deserialize, Serialize)]

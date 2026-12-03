@@ -722,7 +722,7 @@ fn calendar_points(
 }
 
 pub fn read(db: &mut Connection, coverage: bool, report: Report) -> Result<Value> {
-    let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
     let data = match report {
         Report::Summary { since } => {
             let mut summary = Summary::default();

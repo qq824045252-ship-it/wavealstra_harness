@@ -25,7 +25,7 @@ pub enum Query {
 }
 
 pub fn read(db: &mut Connection, query: Query) -> Result<Value> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
     let result = match query {
         Query::Recovery {
             channel_id,

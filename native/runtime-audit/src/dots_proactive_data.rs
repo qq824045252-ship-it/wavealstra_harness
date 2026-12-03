@@ -7,7 +7,7 @@ use std::path::Path;
 const DOTS_TASK_ID: &str = "mybuddy-dots";
 const DELIVERY_ALLOWED: &str = "
     NOT EXISTS (SELECT 1 FROM core_dots_control_config WHERE key='runtime'
-      AND (value_json ->> '$.paused')='true')
+      AND (value_json ->> '$.paused') IN (1, '1', 'true'))
     AND NOT EXISTS (SELECT 1 FROM dots_proactive_pauses WHERE scope='')";
 
 pub(crate) fn is_local_scope(db: &Connection, space_id: &str) -> Result<bool> {

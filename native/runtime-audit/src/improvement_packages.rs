@@ -1,5 +1,4 @@
 use crate::Result;
-use crate::resource_gate::ResourceKey;
 use crate::sqlite_rows::records;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
@@ -158,42 +157,6 @@ pub enum Mutation {
     },
 }
 
-fn package(id: &str) -> ResourceKey {
-    ResourceKey::Entity("improvement-package".into(), id.into())
-}
-
-fn run_key(run: &Run) -> ResourceKey {
-    ResourceKey::Entity(
-        "improvement-run".into(),
-        json!([run.task, run.conversation, run.run]).to_string(),
-    )
-}
-
-impl Mutation {
-    pub fn resources(&self) -> Vec<ResourceKey> {
-        match self {
-            Self::Stage { id, .. }
-            | Self::Activate { id, .. }
-            | Self::Disable { id, .. }
-            | Self::Revert { id, .. } => vec![package(id)],
-            Self::Record { id, usage, .. } => vec![package(id), run_key(&usage.run)],
-            Self::Correction { run, .. } => vec![run_key(run)],
-            Self::IndexInputs {
-                task, conversation, ..
-            } => vec![ResourceKey::Entity(
-                "improvement-inputs".into(),
-                json!([task, conversation]).to_string(),
-            )],
-            Self::Followup { week, .. } | Self::AcknowledgeWeek { week, .. } => {
-                vec![ResourceKey::Entity(
-                    "improvement-report".into(),
-                    week.clone(),
-                )]
-            }
-        }
-    }
-}
-
 const VERSIONS: &str = "SELECT v.id,v.revision,h.generation,(h.enabled=1 AND v.retired=0) enabled,
     v.previous,v.hash,s.draft FROM improvement_heads h JOIN improvement_versions v ON v.id=h.id
     JOIN improvement_staged s ON s.hash=v.hash";
@@ -326,7 +289,7 @@ fn read_inner(db: &Connection, query: Query) -> Result<Value> {
 }
 
 pub fn read(db: &mut Connection, query: Query) -> Result<Value> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
     let data = read_inner(&tx, query)?;
     tx.commit()?;
     Ok(json!({ "status": "ok", "data": data }))

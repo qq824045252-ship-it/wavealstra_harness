@@ -1,5 +1,4 @@
 use crate::Result;
-use crate::resource_gate::ResourceKey;
 use crate::sqlite_rows::records;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
@@ -187,10 +186,6 @@ pub enum Change {
         assessment: Option<String>,
         error: Option<String>,
     },
-}
-
-pub fn resource() -> ResourceKey {
-    ResourceKey::Entity("improvement-review".into(), "lease".into())
 }
 
 fn groups(db: &Connection) -> Result<Vec<Value>> {
@@ -543,7 +538,7 @@ fn source_context(
 }
 
 pub fn read(db: &mut Connection, query: Query) -> Result<Value> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
     let data = read_inner(&tx, query)?;
     tx.commit()?;
     Ok(json!({ "status": "ok", "data": data }))

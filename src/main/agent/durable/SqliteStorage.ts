@@ -80,7 +80,7 @@ interface PiStorageEnvelope<T> {
 
 const resolvedStoreIdCache = new Map<string, string>();
 
-// JavaScript strings may contain isolated UTF-16 surrogates. Rust JSON and DuckDB
+// JavaScript strings may contain isolated UTF-16 surrogates. Rust JSON and SQLite
 // require valid Unicode. Escape the marker itself to preserve every string identity.
 function encodePiString(value: string): string {
   return value.replace(/[\ud800-\udfff\ue000]/gu, character => {

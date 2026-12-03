@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { AppDatabase, CURRENT_DATABASE_SCHEMA_VERSION } from "../src/main/db/AppDatabase";
 import { initializeCoreDatabase, shutdownCoreWorker } from "../src/main/platform/core-client";
+import { locateRuntimeAudit } from "../src/main/platform/runtime-audit";
 import { LibraryService } from "../src/main/library/LibraryService";
 import { WorkspaceSemanticProvider, SEMANTIC_DIMENSION, SEMANTIC_MODEL_ID, SEMANTIC_MODEL_VERSION } from "../src/main/retrieval/WorkspaceSemanticProvider";
 import { writeMaterialRetrievalSettings } from "../src/main/library/MaterialRetrievalSettings";
@@ -12,7 +13,7 @@ import { writeMaterialRetrievalSettings } from "../src/main/library/MaterialRetr
 const root = await mkdtemp(join(tmpdir(), "mybuddy-core-search-"));
 process.env.HOME = root;
 process.env.USERPROFILE = root;
-const exe = resolve(process.argv[2] ?? "out/native/linux-x64/mybuddy-runtime-audit");
+const exe = resolve(process.argv[2] ?? locateRuntimeAudit(process.cwd()) ?? "");
 const path = join(root,"app.db");
 await initializeCoreDatabase(exe,root,path,CURRENT_DATABASE_SCHEMA_VERSION);
 const db = await AppDatabase.open(path,{runtimeAuditSupervised:true,runtimeAuditExecutable:exe});
@@ -46,7 +47,7 @@ try {
   assert.deepEqual(await ids("tangerine"),[strong.id,weak.id]);
   console.log("PASS scoped body, short CJK, title precedence, reference and favorite filter through workbench search");
 
-  // Deterministic inference fixture only. DuckDB stores and ranks the actual
+  // Deterministic inference fixture only. Core SQLite stores and ranks the actual
   // model/version/dimension vectors through production publication and search.
   const vector=new Float32Array(SEMANTIC_DIMENSION);
   vector[0]=1;
@@ -58,7 +59,7 @@ try {
   assert.deepEqual(indexed,{succeeded:1});
   const matches = await db.runtimeAuditReader!.semantic({target:"library",limit:50,dimension:SEMANTIC_DIMENSION,
     modelId:SEMANTIC_MODEL_ID,modelVersion:SEMANTIC_MODEL_VERSION,query:vector,threshold:0.5,
-    scope:{sql:"li.id IN (SELECT unnest(?::JSON::VARCHAR[]))",args:[JSON.stringify([note.id])]}});
+    scope:{sql:"li.id IN (SELECT value FROM json_each(?))",args:[JSON.stringify([note.id])]}});
   assert.equal(matches?.[0]?.id,note.id+"#0");
   let embedded=0;
   WorkspaceSemanticProvider.prototype.embed=async()=>{embedded++;return vector;};
@@ -73,8 +74,9 @@ try {
     return vector;
   };
   assert.deepEqual(await ids("unrelated query words",{filter:{favorite:true}}),[]);
-  console.log("PASS real scoped DuckDB vector publication, ranking, keyword policy and revocation during inference");
-  await assert.rejects(access(join(root,"app.db")),{code:"ENOENT"});
+  console.log("PASS real scoped Core SQLite vector publication, ranking, keyword policy and revocation during inference");
+  await access(join(root,"app.db"));
+  await assert.rejects(access(join(root,"app.duckdb")),{code:"ENOENT"});
 } finally {
   WorkspaceSemanticProvider.prototype.embed=embed;
   await db.runtimeAuditReader?.close();

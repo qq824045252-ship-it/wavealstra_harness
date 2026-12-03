@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 pub fn snapshot(db: &mut Connection, task_ids: Option<Vec<String>>) -> Result<Value> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
     let mut sql = "SELECT task_id,id,captured_at FROM memory_turns
         WHERE (extraction_state='processing' OR (extraction_state IN ('pending','failed') AND attempt_count<3))".to_owned();
     if let Some(ids) = task_ids.as_ref() {

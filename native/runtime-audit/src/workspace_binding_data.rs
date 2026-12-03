@@ -52,7 +52,7 @@ struct Reference {
 }
 
 pub fn read(db: &mut Connection, id: &str) -> Result<Option<Snapshot>> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
     if !tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM spaces WHERE id=?1)",
         [id],

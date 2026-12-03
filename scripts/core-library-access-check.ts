@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { AppDatabase, CURRENT_DATABASE_SCHEMA_VERSION } from "../src/main/db/AppDatabase";
 import { initializeCoreDatabase, shutdownCoreWorker } from "../src/main/platform/core-client";
+import { locateRuntimeAudit } from "../src/main/platform/runtime-audit";
 import { LibraryService } from "../src/main/library/LibraryService";
 
 const root = mkdtempSync(join(tmpdir(), "mybuddy-library-access-"));
-const exe = resolve(process.argv[2] ?? "out/native/linux-x64/mybuddy-runtime-audit");
+const exe = resolve(process.argv[2] ?? locateRuntimeAudit(process.cwd()) ?? "");
 const path = join(root, "app.db");
 await initializeCoreDatabase(exe, root, path, CURRENT_DATABASE_SCHEMA_VERSION);
 const open = () => AppDatabase.open(path, {runtimeAuditExecutable:exe, runtimeAuditSupervised:true});
@@ -59,7 +60,8 @@ try {
     const hits = await restored.searchAsync({query:"child body",owner:{type:"personal"}});
     assert(hits.some(hit=>hit.id===child.id));
   }
-  assert.equal(existsSync(join(root,"app.db")),false);
+  assert.equal(existsSync(join(root,"app.db")),true);
+  assert.equal(existsSync(join(root,"app.duckdb")),false);
   console.log("PASS library access: root/all/folder listing, item lookup, managed file location, concurrent visit and favorite, restart, archived workspace and missing items");
 } finally {
   await close();

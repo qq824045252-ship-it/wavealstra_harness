@@ -32,7 +32,7 @@ pub struct Invocation {
 impl Invocation {
     pub fn execute(self, db: &mut Connection) -> Result<Value> {
         if let Some(expected) = &self.expected_incarnation {
-            let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let snapshot = db.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
             let current = live_incarnation_key(&snapshot, self.action.store_id())?;
             if current.as_ref() != Some(expected) {
                 return Ok(OpOutcome::fenced("Durable store was replaced or retired").into_json());
@@ -1013,7 +1013,6 @@ struct DocAddressKey {
 
 #[derive(Clone)]
 struct DocMeta {
-    id: i64,
     encoded_kind: String,
     history: Option<String>,
     fork_mode: Option<String>,
@@ -1415,7 +1414,6 @@ fn load_doc_meta(tx: &Connection, store_id: &str, doc_id: i64) -> Result<Option<
                     _ => ScopeKey::Session,
                 };
                 Ok(DocMeta {
-                    id: row.get(0)?,
                     encoded_kind: row.get(1)?,
                     history: row.get(2)?,
                     fork_mode: row.get(3)?,
@@ -1875,10 +1873,6 @@ fn dots_cron_input(write: &Value) -> Option<(&Value, &str)> {
     let source = value["requestId"].as_str()?;
     crate::cron_scheduler::dots_run_id(source)?;
     Some((value, source))
-}
-
-pub(crate) fn is_dots_cron_input(write: &Value) -> bool {
-    dots_cron_input(write).is_some()
 }
 
 fn dots_cron_placements_current(db: &Connection, store_id: &str, batch: &[Value]) -> Result<bool> {
@@ -3404,10 +3398,7 @@ fn scan_documents(
 mod tests {
     use super::*;
     use crate::database::APP_SCHEMA_SQL;
-    use crate::resource_gate::{ResourceGate, ResourceKey, ResourceRequirement};
-    use std::sync::Arc;
     use std::thread;
-    use std::time::Duration;
 
     fn setup_db() -> Connection {
         let conn = Connection::open_in_memory().expect("open in-memory sqlite");
@@ -3580,22 +3571,10 @@ mod tests {
 
     #[test]
     fn copy_with_seven_delta_ops_and_multi_store_parallel_gate() {
-        let gate = Arc::new(ResourceGate::new(64));
         let mut handles = Vec::new();
-        // Verify 4 independent stores serialize cleanly on ResourceKey::PiStore
         for idx in 0..4 {
-            let g = gate.clone();
             handles.push(thread::spawn(move || {
                 let store_id = format!("store-{idx}");
-                let lease = g
-                    .acquire(
-                        vec![ResourceRequirement::exclusive(ResourceKey::PiStore(
-                            store_id.clone(),
-                        ))],
-                        Duration::from_secs(2),
-                        || false,
-                    )
-                    .expect("acquire store gate");
                 let mut db = setup_db();
                 let open = execute(
                     &mut db,
@@ -3680,7 +3659,6 @@ mod tests {
                     copied["data"]["baseValue"],
                     json!({ "text": "hello duck", "arr": [3, 8, 9, 1] })
                 );
-                drop(lease);
             }));
         }
         for h in handles {
