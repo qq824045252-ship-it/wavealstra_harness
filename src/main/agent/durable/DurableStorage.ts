@@ -25,11 +25,11 @@ export async function openDurableStorage(directory: string, context: Context, op
   const lease = claimDurableStorageLease(directory);
   try {
     const path = await ensureDurableSqlite(directory, context);
-    return { storage: await SqliteStorage.open(await DurableSqliteDatabase.open(path)), lease };
+    return { storage: await SqliteStorage.openExisting(await DurableSqliteDatabase.open(path)), lease };
   } catch (error) { lease.release(); throw error; }
 }
 /** No ownership/repair/bootstrap writes or task execution. SQLite snapshot lasts until close. */
 export async function openDurablePassiveStorage(directory: string, _context: Context): Promise<Storage | undefined> {
   const path = selectedDurableSqlite(directory);
-  return path ? SqliteStorage.open(await DurableSqliteDatabase.open(path, { snapshot: true })) : undefined;
+  return path ? SqliteStorage.openReadOnly(await DurableSqliteDatabase.open(path, { readonly: true, snapshot: true })) : undefined;
 }

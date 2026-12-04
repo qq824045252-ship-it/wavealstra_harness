@@ -459,7 +459,7 @@ async function verifyDotsIdentity(fixture: Awaited<ReturnType<typeof start>>) {
       const output = await send(channelId, message, prompt, true);
       const offered = contexts.get(prompt)?.tools ?? [];
       assert(offered.includes("read"), "the actual native read tool must be installed");
-      assert(!offered.some(tool => !["read", "write", "edit", "memory_search", "memory_get", "memory_history", "memory_create", "memory_update"].includes(tool)), offered.join(","));
+      assert(!offered.some(tool => !["read", "write", "edit", "memory_search", "memory_get", "memory_history", "memory_create", "memory_update", "acp_status", "acp_search", "acp_retrieve", "acp_compress"].includes(tool)), offered.join(","));
       return output;
     };
     assert.deepEqual(await sharedRead("read-local", local), ["IN_SCOPE_TEST_FILE"]);

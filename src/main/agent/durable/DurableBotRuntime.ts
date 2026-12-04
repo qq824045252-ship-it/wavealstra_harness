@@ -2194,7 +2194,10 @@ function botExtension(
       if (!manager) return undefined;
       // BC 安全文本前缀通过 SDK 提交真实 head；受保护的固定 cut 拒绝，手动/溢出仍使用有界 fallback。
       const decision = await manager.beforeCompact({ reason: compaction.reason, messages: compaction.messages, entries: compaction.entries, firstKept: compaction.firstKept }, api, context);
-      if (decision === undefined) return undefined;
+      if (decision === undefined) {
+        manager.markNativeCompaction();
+        return undefined;
+      }
       if ("summary" in decision) {
         manager.markNativeCompaction();
         return { kind: "summary" as const, summary: decision.summary };

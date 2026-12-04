@@ -89,7 +89,7 @@ async function discardOldArtifacts(directory: string): Promise<void> {
 }
 async function artifactKind(path: string, context: Context): Promise<'empty' | 'old' | 'current'> {
   if (lstatSync(path).size === 0) return 'empty';
-  const database = await DurableSqliteDatabase.open(path, {  });
+  const database = await DurableSqliteDatabase.open(path, { readonly: true });
   try {
     const schema = await database.get<{ name: string }>("SELECT name FROM sqlite_master WHERE type='table' AND name='durable_schema'");
     if (!schema) return 'old';
@@ -99,7 +99,7 @@ async function artifactKind(path: string, context: Context): Promise<'empty' | '
   } finally { await database.close(); }
   // Exact schema alone is not proof that the current artifact is healthy.
   // Invalid current metadata is an error, never permission to erase live facts.
-  const current = await SqliteStorage.open(await DurableSqliteDatabase.open(path, {  }));
+  const current = await SqliteStorage.openReadOnly(await DurableSqliteDatabase.open(path, { readonly: true }));
   await current.close(context);
   return 'current';
 }

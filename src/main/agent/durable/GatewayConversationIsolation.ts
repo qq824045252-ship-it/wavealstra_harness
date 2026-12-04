@@ -8,7 +8,8 @@ import { gatewayChannelSpaceId, isGatewayConversation } from "../../../shared/ga
 
 const fileTools = new Set(["read", "write", "edit"]);
 const memoryTools = new Set(["memory_search", "memory_get", "memory_history", "memory_create", "memory_update"]);
-const allowsGatewayTool = (name: string): boolean => fileTools.has(name) || memoryTools.has(name);
+const contextTools = new Set(["acp_status", "acp_search", "acp_retrieve", "acp_compress"]);
+const allowsGatewayTool = (name: string): boolean => fileTools.has(name) || memoryTools.has(name) || contextTools.has(name);
 
 function assertGatewayFilePath(cwd: string, tool: string, args: unknown): void {
   const input = args as { path?: unknown } | undefined;
