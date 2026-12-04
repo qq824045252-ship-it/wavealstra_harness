@@ -76,44 +76,44 @@ for (const [pid, name] of [["proj-a", "项目A"], ["proj-b", "项目B"]] as cons
 
 /* ---- 1. Shared Context：goal/currentStage + pins CRUD 与隔离 ---- */
 {
-  const updated = projects.update({ id: "proj-a", goal: "交付仪表选型方案", currentStage: "方案确认中" });
+  const updated = await projects.updateAsync({ id: "proj-a", goal: "交付仪表选型方案", currentStage: "方案确认中" });
   ok(updated.goal === "交付仪表选型方案" && updated.currentStage === "方案确认中", "goal/currentStage 经 updateProject 落库");
 
-  const personalItem = library.createItem({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "个人基线资料" });
-  const bSpace = library.createSpace({ name: "B资料", projectId: "proj-b" });
-  const bItem = library.createItem({ spaceId: bSpace.id, kind: "markdown", title: "B机密资料" });
+  const personalItem = await library.createItemAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "个人基线资料" });
+  const bSpace = await library.createSpaceAsync({ name: "B资料", projectId: "proj-b" });
+  const bItem = await library.createItemAsync({ spaceId: bSpace.id, kind: "markdown", title: "B机密资料" });
 
-  const pinPersonal = projects.pinProjectItem({ projectId: "proj-a", itemId: personalItem.id });
+  const pinPersonal = await projects.pinProjectItemAsync({ projectId: "proj-a", itemId: personalItem.id });
   ok(pinPersonal.itemTitle === "个人基线资料", "personal 条目可被项目 A pin（跨项目主动引用允许）");
-  const pinB = projects.pinProjectItem({ projectId: "proj-b", itemId: bItem.id });
+  const pinB = await projects.pinProjectItemAsync({ projectId: "proj-b", itemId: bItem.id });
   ok(pinB.itemId === bItem.id, "B 项目可 pin 自己项目条目");
-  ok(projects.listProjectPins("proj-a").length === 1, "A pins 只有 personal");
-  assert.throws(
-    () => projects.pinProjectItem({ projectId: "proj-a", itemId: bItem.id }),
+  ok((await projects.listProjectPinsAsync("proj-a")).length === 1, "A pins 只有 personal");
+  await assert.rejects(
+    () => projects.pinProjectItemAsync({ projectId: "proj-a", itemId: bItem.id }),
     /跨项目/,
     "A 不能 pin B 的条目（跨项目拒绝）",
   );
-  const again = projects.pinProjectItem({ projectId: "proj-a", itemId: personalItem.id });
-  ok(projects.listProjectPins("proj-a").length === 1, "重复 pin 幂等（UNIQUE）");
-  projects.unpinProjectItem({ projectId: "proj-a", itemId: personalItem.id });
-  ok(projects.listProjectPins("proj-a").length === 0, "unpin 生效");
-  projects.pinProjectItem({ projectId: "proj-a", itemId: personalItem.id });
+  const again = await projects.pinProjectItemAsync({ projectId: "proj-a", itemId: personalItem.id });
+  ok((await projects.listProjectPinsAsync("proj-a")).length === 1, "重复 pin 幂等（UNIQUE）");
+  await projects.unpinProjectItemAsync({ projectId: "proj-a", itemId: personalItem.id });
+  ok((await projects.listProjectPinsAsync("proj-a")).length === 0, "unpin 生效");
+  await projects.pinProjectItemAsync({ projectId: "proj-a", itemId: personalItem.id });
 
   // item 删除 → pin 级联清理（memory 不受影响）
-  library.deleteItem(bItem.id);
-  ok(projects.listProjectPins("proj-b").length === 0, "item 删除后 pin 级联清理");
+  await library.deleteItemAsync(bItem.id);
+  ok((await projects.listProjectPinsAsync("proj-b")).length === 0, "item 删除后 pin 级联清理");
 
   // 项目删除 → pins 级联
   db.connection.prepare(`INSERT INTO projects (id, name, created_at, updated_at) VALUES ('proj-del', '待删', 1, 1)`).run();
-  const delSpace = library.createSpace({ name: "待删资料", projectId: "proj-del" });
-  const delItem = library.createItem({ spaceId: delSpace.id, kind: "markdown", title: "待删条目" });
-  projects.pinProjectItem({ projectId: "proj-del", itemId: delItem.id });
-  projects.update({ id: "proj-del", goal: "x" });
-  projects.createMemory({ projectId: "proj-del", kind: "fact", title: "待删记忆" });
+  const delSpace = await library.createSpaceAsync({ name: "待删资料", projectId: "proj-del" });
+  const delItem = await library.createItemAsync({ spaceId: delSpace.id, kind: "markdown", title: "待删条目" });
+  await projects.pinProjectItemAsync({ projectId: "proj-del", itemId: delItem.id });
+  await projects.updateAsync({ id: "proj-del", goal: "x" });
+  await projects.createMemoryAsync({ projectId: "proj-del", kind: "fact", title: "待删记忆" });
   // 与应用接线一致：先清项目资料，再由 ProjectService 清理 Memory scope 和项目行。
   library.deleteProjectLibrary("proj-del");
   projects.delete("proj-del");
-  ok(projects.listProjectPins("proj-del").length === 0, "项目删除后 pins 级联清理");
+  ok((await projects.listProjectPinsAsync("proj-del")).length === 0, "项目删除后 pins 级联清理");
   const memCount = db.connection
     .prepare(`SELECT COUNT(*) AS n FROM memory_scopes WHERE scope_type = 'project' AND scope_id = 'proj-del'`)
     .get() as { n: number };
@@ -126,28 +126,28 @@ for (const [pid, name] of [["proj-a", "项目A"], ["proj-b", "项目B"]] as cons
 
 /* ---- 2. Memory evidence：有效/跨项目拒绝/item 删除后 memory 保留 ---- */
 {
-  const personalItem = library.createItem({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "证据-个人" });
-  const aSpace = library.createSpace({ name: "A资料", projectId: "proj-a" });
-  const aItem = library.createItem({ spaceId: aSpace.id, kind: "markdown", title: "证据-A" });
-  const bSpace = library.createSpace({ name: "B资料2", projectId: "proj-b" });
-  const bItem = library.createItem({ spaceId: bSpace.id, kind: "markdown", title: "证据-B" });
+  const personalItem = await library.createItemAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "证据-个人" });
+  const aSpace = await library.createSpaceAsync({ name: "A资料", projectId: "proj-a" });
+  const aItem = await library.createItemAsync({ spaceId: aSpace.id, kind: "markdown", title: "证据-A" });
+  const bSpace = await library.createSpaceAsync({ name: "B资料2", projectId: "proj-b" });
+  const bItem = await library.createItemAsync({ spaceId: bSpace.id, kind: "markdown", title: "证据-B" });
   db.connection.prepare(`INSERT INTO tasks (id, title, updated_at, project_id) VALUES ('task-x', 'X任务', 1, 'proj-a')`).run();
 
-  const m1 = projects.createMemory(
+  const m1 = await projects.createMemoryAsync(
     { projectId: "proj-a", kind: "decision", title: "选型结论", evidenceItemIds: [personalItem.id, aItem.id], evidenceTaskId: "task-x" },
     { sourceType: "agent", sourceTaskId: "task-x" },
   );
   ok(m1.evidence.length === 3, "evidence 结构化落库（library×2 + task×1）");
   ok(m1.evidence.some((e) => e.evidenceKind === "library" && e.refTitle === "证据-A"), "library evidence 带标题快照");
-  assert.throws(
-    () => projects.createMemory({ projectId: "proj-a", kind: "fact", title: "越界", evidenceItemIds: [bItem.id] }),
+  await assert.rejects(
+    () => projects.createMemoryAsync({ projectId: "proj-a", kind: "fact", title: "越界", evidenceItemIds: [bItem.id] }),
     /其他项目/,
     "跨项目 evidence 拒绝",
   );
   ok(projects.listMemory("proj-a").length === 1, "拒绝后 memory 未写入");
 
   // item 删除 → memory 保留，evidence 解析为 missing
-  library.deleteItem(aItem.id);
+  await library.deleteItemAsync(aItem.id);
   const after = projects.getMemory("proj-a", m1.id)!;
   ok(after !== undefined, "evidence 指向的 item 删除后 memory 保留");
   const libEv = after.evidence.filter((e) => e.evidenceKind === "library");
@@ -155,51 +155,51 @@ for (const [pid, name] of [["proj-a", "项目A"], ["proj-b", "项目B"]] as cons
   ok(libEv.some((e) => e.refId === aItem.id && e.refTitle === "证据-A"), "已删 evidence 保留来源标题快照");
 
   // progress kind + importance + memory search
-  const progress = projects.createMemory(
+  const progress = await projects.createMemoryAsync(
     { projectId: "proj-a", kind: "progress", title: "样机已完成", importance: 3 },
     { sourceType: "agent", sourceTaskId: "task-x" },
   );
   ok(progress.kind === "progress" && progress.importance === 3, "progress kind + importance 落库");
-  const hits = projects.searchMemory("proj-a", "样机");
+  const hits = await projects.searchMemoryAsync("proj-a", "样机");
   ok(hits.some((h) => h.id === progress.id), "memory search 命中（importance 优先）");
 
-  const doomed = projects.createMemory({
+  const doomed = await projects.createMemoryAsync({
     projectId: "proj-a",
     kind: "fact",
     title: "错误沉淀",
     evidenceItemIds: [personalItem.id],
   });
   ok(doomed.evidence.length === 1, "待删记忆带证据");
-  projects.deleteMemory({ projectId: "proj-a", id: doomed.id });
+  await projects.deleteMemoryAsync({ projectId: "proj-a", id: doomed.id });
   ok(projects.getMemory("proj-a", doomed.id) === undefined, "人手删除记忆后条目消失");
   const leftover = db.connection
     .prepare(`SELECT COUNT(*) AS n FROM memory_evidence WHERE memory_id = ?`)
     .get(doomed.id) as { n: number };
   ok(leftover.n === 0, "人手删除记忆后证据清理");
-  projects.deleteMemory({ projectId: "proj-a", id: "mem_missing" });
+  await projects.deleteMemoryAsync({ projectId: "proj-a", id: "mem_missing" });
   ok(true, "删除不存在的记忆幂等");
 }
 
 /* ---- 3. Retrieval：FTS/排名/项目过滤/二进制 metadata-only ---- */
 {
   const aSpace = library.listProjectSpaces("proj-a")[0]!;
-  library.createItem({ spaceId: aSpace.id, kind: "markdown", title: "仪表密封选型" });
-  const md = library.createItem({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "通用指南" });
-  library.writeContent({ id: md.id, content: "# 通用指南\n\n乙腈介质的密封圈选型要点：氯丁橡胶。\n" });
-  const bin = library.createItem({ spaceId: aSpace.id, kind: "csv", title: "对照表" });
-  library.writeContent({ id: bin.id, content: "材料,适配\n氯丁橡胶,是\n" });
+  await library.createItemAsync({ spaceId: aSpace.id, kind: "markdown", title: "仪表密封选型" });
+  const md = await library.createItemAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "通用指南" });
+  await library.writeContentAsync({ id: md.id, content: "# 通用指南\n\n乙腈介质的密封圈选型要点：氯丁橡胶。\n" });
+  const bin = await library.createItemAsync({ spaceId: aSpace.id, kind: "csv", title: "对照表" });
+  await library.writeContentAsync({ id: bin.id, content: "材料,适配\n氯丁橡胶,是\n" });
 
   // 项目预览同样按统一作用域查询；个人资料必须经精确引用。
   const privateHits = library.retrieve("氯丁橡胶", { projectId: "proj-a", limit: 10 });
   ok(!privateHits.some((h) => h.itemId === md.id), "仅项目检索不自动读取个人资料");
-  projects.pinProjectItem({ projectId: "proj-a", itemId: md.id });
+  await projects.pinProjectItemAsync({ projectId: "proj-a", itemId: md.id });
   const ftsHits = library.retrieve("氯丁橡胶", { projectId: "proj-a", limit: 10 });
   ok(ftsHits.some((h) => h.itemId === md.id && h.snippet.length > 0), "显式固定资料 FTS 正文命中并带 snippet");
   ok(ftsHits.every((h) => h.spaceId === aSpace.id || h.itemId === md.id), "检索范围 = 当前项目 + 精确固定资料");
   const bHits = library.retrieve("氯丁橡胶", { projectId: "proj-b", limit: 10 });
   ok(!bHits.some((h) => h.spaceId === aSpace.id), "项目 B 检索不命中 A 的项目资料");
   ok(!bHits.some((h) => h.spaceId === LIBRARY_PERSONAL_SPACE_ID), "项目 A 的固定引用不扩大项目 B 的个人资料权限");
-  projects.unpinProjectItem({ projectId: "proj-a", itemId: md.id });
+  await projects.unpinProjectItemAsync({ projectId: "proj-a", itemId: md.id });
   ok(!library.retrieve("氯丁橡胶", { projectId: "proj-a", limit: 10 }).some((h) => h.itemId === md.id), "取消固定后仅项目检索即时撤权");
   ok(library.retrieve("氯丁橡胶", { projectId: "missing-project", limit: 10 }).length === 0, "失效项目检索不会回落个人范围");
   // 标题 exact 排名优先于 FTS
@@ -209,7 +209,7 @@ for (const [pid, name] of [["proj-a", "项目A"], ["proj-b", "项目B"]] as cons
   const prefix = library.retrieve("仪表", { projectId: "proj-a", limit: 10 });
   ok(prefix.find((h) => h.title === "仪表密封选型")?.rank === 1, "标题 prefix 命中 rank=1");
   // 二进制/非文本：metadata-only（snippet 空，不伪造已理解）
-  library.writeContent({ id: bin.id, content: "材料,适配\n氯丁橡胶,是\n" });
+  await library.writeContentAsync({ id: bin.id, content: "材料,适配\n氯丁橡胶,是\n" });
   const binHits = library.retrieve("对照表", { projectId: "proj-a", limit: 10 });
   const binHit = binHits.find((h) => h.itemId === bin.id);
   ok(binHit && binHit.snippet === "", "csv 命中 snippet 空（检索只给元数据，正文按需 library_read）");
@@ -222,20 +222,21 @@ for (const [pid, name] of [["proj-a", "项目A"], ["proj-b", "项目B"]] as cons
 {
   const aSpace = library.listProjectSpaces("proj-a")[0]!;
   const longTitle = "项目资料长标题".repeat(100);
-  const longItem = library.createItem({ spaceId: aSpace.id, kind: "markdown", title: longTitle });
-  assert.equal(library.readContent(longItem.id).item.title, longTitle);
-  assert.equal(library.updateItem({ id: longItem.id, title: `${longTitle}更新` }).title, `${longTitle}更新`);
+  const longItem = await library.createItemAsync({ spaceId: aSpace.id, kind: "markdown", title: longTitle });
+  assert.equal((await library.readContentAsync(longItem.id)).item.title, longTitle);
+  assert.equal((await library.updateItemAsync({ id: longItem.id, title: `${longTitle}更新` })).title, `${longTitle}更新`);
   assert.equal(library.updateTextContent({ id: longItem.id, title: longTitle, content: "完整正文" }).title, longTitle);
-  assert.equal(library.readContent(longItem.id).content, "完整正文");
-  assert.equal(library.createUrl({ spaceId: aSpace.id, url: "https://example.com", title: longTitle }).title, longTitle);
-  assert.throws(() => library.createItem({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: longTitle }), /标题不能超过/);
-  const pinnedItem = library.createItem({ spaceId: aSpace.id, kind: "markdown", title: "固定文档" });
-  projects.pinProjectItem({ projectId: "proj-a", itemId: pinnedItem.id });
-  projects.pinProjectItem({ projectId: "proj-a", itemId: library.createItem({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "固定-个人" }).id });
+  assert.equal((await library.readContentAsync(longItem.id)).content, "完整正文");
+  assert.equal((await library.createUrlAsync({ spaceId: aSpace.id, url: "https://example.com", title: longTitle })).title, longTitle);
+  await assert.rejects(() => library.createItemAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: longTitle }), /标题不能超过/);
+  const pinnedItem = await library.createItemAsync({ spaceId: aSpace.id, kind: "markdown", title: "固定文档" });
+  await projects.pinProjectItemAsync({ projectId: "proj-a", itemId: pinnedItem.id });
+  await projects.pinProjectItemAsync({ projectId: "proj-a", itemId: (await library.createItemAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "固定-个人" })).id });
 
-  const extraPins = Array.from({ length: 15 }, (_, i) => library.createItem({ spaceId: aSpace.id, kind: "markdown", title: `长期固定-${i}` }));
-  for (const item of extraPins) projects.pinProjectItem({ projectId: "proj-a", itemId: item.id });
-  ok(extraPins.every(item => projects.listProjectPins("proj-a").some(pin => pin.itemId === item.id)), "超过十条固定资料全部保存");
+  const extraPins = await Promise.all(Array.from({ length: 15 }, (_, i) => library.createItemAsync({ spaceId: aSpace.id, kind: "markdown", title: `长期固定-${i}` })));
+  for (const item of extraPins) await projects.pinProjectItemAsync({ projectId: "proj-a", itemId: item.id });
+  const allPins = await projects.listProjectPinsAsync("proj-a");
+  ok(extraPins.every(item => allPins.some(pin => pin.itemId === item.id)), "超过十条固定资料全部保存");
   const ctx = resolver.resolveProject("proj-a")!;
   ok(extraPins.every(item => renderProjectPinnedRefs(ctx.sharedContext!)?.includes(item.id)), "全部固定引用完整渲染");
   ok(ctx.sharedContext?.goal === "交付仪表选型方案" && ctx.sharedContext.pinned.length >= 2, "resolver 产出 sharedContext");
@@ -350,17 +351,17 @@ for (const [pid, name] of [["proj-a", "项目A"], ["proj-b", "项目B"]] as cons
 /* ---- 6. Hardening：FTS rename/特殊字符/空查询/pin 上限/只读文案/事务回滚 ---- */
 {
   // FTS rename 同步：重命名后 FTS 标题随动
-  const md = library.createItem({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "旧标题文档" });
-  library.writeContent({ id: md.id, content: "# 旧标题文档\n\n独特内容甲。\n" });
-  library.updateItem({ id: md.id, title: "新标题文档" });
+  const md = await library.createItemAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "旧标题文档" });
+  await library.writeContentAsync({ id: md.id, content: "# 旧标题文档\n\n独特内容甲。\n" });
+  await library.updateItemAsync({ id: md.id, title: "新标题文档" });
   const byNewTitle = library.retrieve("新标题文档", { limit: 10 });
   ok(byNewTitle.some((h) => h.itemId === md.id && h.rank === 0), "FTS/索引重命名同步（新标题 exact）");
   const byNewFts = library.retrieve("独特内容甲", { limit: 10 });
   ok(byNewFts.some((h) => h.itemId === md.id), "重命名后 FTS 正文仍可命中");
 
   // 特殊字符 / 引号 / 标点 / 空查询
-  const special = library.createItem({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: `引号\"测试` });
-  library.writeContent({ id: special.id, content: `内容含引号 \" 与反斜杠 \\\\。` });
+  const special = await library.createItemAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: `引号\"测试` });
+  await library.writeContentAsync({ id: special.id, content: `内容含引号 \" 与反斜杠 \\\\。` });
   let threw = false;
   try {
     library.retrieve(`引号\"测试`, { limit: 10 });
@@ -375,17 +376,17 @@ for (const [pid, name] of [["proj-a", "项目A"], ["proj-b", "项目B"]] as cons
 
   // pin 硬上限（独立项目，避免与既有 pin 干扰）
   db.connection.prepare(`INSERT INTO projects (id, name, created_at, updated_at) VALUES ('proj-cap', '上限项目', 1, 1)`).run();
-  const capSpace = library.createSpace({ name: "上限测试资料", projectId: "proj-cap" });
+  const capSpace = await library.createSpaceAsync({ name: "上限测试资料", projectId: "proj-cap" });
   for (let i = 0; i < 10; i += 1) {
-    const item = library.createItem({ spaceId: capSpace.id, kind: "markdown", title: `上限条目${i}` });
-    projects.pinProjectItem({ projectId: "proj-cap", itemId: item.id });
+    const item = await library.createItemAsync({ spaceId: capSpace.id, kind: "markdown", title: `上限条目${i}` });
+    await projects.pinProjectItemAsync({ projectId: "proj-cap", itemId: item.id });
   }
-  const extra = library.createItem({ spaceId: capSpace.id, kind: "markdown", title: "第 11 条" });
-  projects.pinProjectItem({ projectId: "proj-cap", itemId: extra.id });
-  ok(projects.listProjectPins("proj-cap").length === 11, "第 11 条 pin 可保存");
+  const extra = await library.createItemAsync({ spaceId: capSpace.id, kind: "markdown", title: "第 11 条" });
+  await projects.pinProjectItemAsync({ projectId: "proj-cap", itemId: extra.id });
+  ok((await projects.listProjectPinsAsync("proj-cap")).length === 11, "第 11 条 pin 可保存");
   // 重复 pin 已有条目不受上限影响（幂等早退）
-  const first = projects.listProjectPins("proj-cap")[0]!;
-  ok(projects.pinProjectItem({ projectId: "proj-cap", itemId: first.itemId }).itemId === first.itemId, "重复 pin 幂等早退，不受上限影响");
+  const first = (await projects.listProjectPinsAsync("proj-cap"))[0]!;
+  ok((await projects.pinProjectItemAsync({ projectId: "proj-cap", itemId: first.itemId })).itemId === first.itemId, "重复 pin 幂等早退，不受上限影响");
 
   // 只读文案：libraryReadable=false 时 pinned 段不提示 library_read
   const ctx = resolver.resolveProject("proj-a")!;
@@ -397,13 +398,13 @@ for (const [pid, name] of [["proj-a", "项目A"], ["proj-b", "项目B"]] as cons
   ok(!catalogRo.includes("library_search") && catalogRo.includes("告知用户"), "只读面目录文案不提示不存在的工具");
 
   // 超长 instructions budget
-  projects.update({ id: "proj-a", instructions: "规".repeat(5000) });
+  await projects.updateAsync({ id: "proj-a", instructions: "规".repeat(5000) });
   const ctxLong = resolver.resolveProject("proj-a")!;
   const segsLong = assembleProjectContextSegments(ctxLong);
   const projectSeg = segsLong.find((s) => s.id === "project")!;
   ok(projectSeg.chars <= 2100, `超长 instructions 被预算截断（${projectSeg.chars} 字符）`);
   ok(projectSeg.content.includes("已截断"), "截断带可读提示");
-  projects.update({ id: "proj-a", instructions: null });
+  await projects.updateAsync({ id: "proj-a", instructions: null });
 
   // 事务回滚：非法 evidence kind → Memory Kernel 不留半成品
   assert.throws(
@@ -459,37 +460,37 @@ for (const [pid, name] of [["proj-a", "项目A"], ["proj-b", "项目B"]] as cons
     )
     .run(artFile, artDir);
 
-  const m = projects.createMemory(
+  const m = await projects.createMemoryAsync(
     { projectId: "proj-a", kind: "fact", title: "带任务与产物证据", evidenceTaskId: "task-ev", evidenceArtifactIds: ["art-ev"] },
     { sourceType: "agent", sourceTaskId: "task-ev" },
   );
   ok(m.evidence.some((e) => e.evidenceKind === "task") && m.evidence.some((e) => e.evidenceKind === "artifact"), "task/artifact 证据落库");
   // 跨项目 task/artifact 拒绝
   db.connection.prepare(`INSERT INTO tasks (id, title, updated_at, project_id) VALUES ('task-b-ev', 'B任务', 1, 'proj-b')`).run();
-  assert.throws(
-    () => projects.createMemory({ projectId: "proj-a", kind: "fact", title: "越界", evidenceTaskId: "task-b-ev" }),
+  await assert.rejects(
+    () => projects.createMemoryAsync({ projectId: "proj-a", kind: "fact", title: "越界", evidenceTaskId: "task-b-ev" }),
     /其他项目/,
     "跨项目 task evidence 拒绝",
   );
-  assert.throws(
-    () => projects.createMemory({ projectId: "proj-a", kind: "fact", title: "越界", evidenceArtifactIds: ["art-b"] }),
+  await assert.rejects(
+    () => projects.createMemoryAsync({ projectId: "proj-a", kind: "fact", title: "越界", evidenceArtifactIds: ["art-b"] }),
     /不存在/,
     "不存在的 artifact evidence 拒绝",
   );
 
   // artifact 重存一致性：源变化 → 副本更新 + 版本；跨 collection → 移动
-  const saved = library.saveArtifact({ artifactId: "art-ev", spaceId: LIBRARY_PERSONAL_SPACE_ID });
+  const saved = await library.saveArtifactAsync({ artifactId: "art-ev", spaceId: LIBRARY_PERSONAL_SPACE_ID });
   const hashV1 = saved.contentHash;
   writeFileSync(artFile, "# v2 内容已更新\n");
-  const resaved = library.saveArtifact({ artifactId: "art-ev", spaceId: LIBRARY_PERSONAL_SPACE_ID });
+  const resaved = await library.saveArtifactAsync({ artifactId: "art-ev", spaceId: LIBRARY_PERSONAL_SPACE_ID });
   ok(resaved.id === saved.id, "同空间重存复用同一条目");
   ok(resaved.contentHash !== hashV1, "源内容变化后 contentHash 更新（不静默返回旧副本）");
   ok(library.listVersions(saved.id).length === 1, "内容变化记录 LibraryVersion（旧 hash）");
-  ok(library.readContent(saved.id).content.includes("v2"), "受管副本已更新为 v2");
-  const coll = library.createCollection({ spaceId: LIBRARY_PERSONAL_SPACE_ID, name: "归档夹" });
-  const moved = library.saveArtifact({ artifactId: "art-ev", spaceId: LIBRARY_PERSONAL_SPACE_ID, collectionId: coll.id });
+  ok((await library.readContentAsync(saved.id)).content.includes("v2"), "受管副本已更新为 v2");
+  const coll = await library.createCollectionAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, name: "归档夹" });
+  const moved = await library.saveArtifactAsync({ artifactId: "art-ev", spaceId: LIBRARY_PERSONAL_SPACE_ID, collectionId: coll.id });
   ok(moved.id === saved.id && moved.collectionId === coll.id, "跨 collection 保存 = 移动现有条目");
-  const sameHash = library.saveArtifact({ artifactId: "art-ev", spaceId: LIBRARY_PERSONAL_SPACE_ID, collectionId: coll.id });
+  const sameHash = await library.saveArtifactAsync({ artifactId: "art-ev", spaceId: LIBRARY_PERSONAL_SPACE_ID, collectionId: coll.id });
   ok(sameHash.updatedAt === moved.updatedAt, "内容未变且集合未变 → 幂等 no-op（不写不 bump）");
 
   // 删除 task/artifact → evidence 保留（intended missing，memory 不删）
@@ -604,12 +605,12 @@ const reportIncompleteRun = () => {
 };
 process.once("beforeExit", reportIncompleteRun);
 void (async () => {
-  const bItem = library.createItem({
-    spaceId: library.createSpace({ name: "B资料3", projectId: "proj-b" }).id,
+  const bItem = await library.createItemAsync({
+    spaceId: (await library.createSpaceAsync({ name: "B资料3", projectId: "proj-b" })).id,
     kind: "markdown",
     title: "B机密上下文测试",
   });
-  const personalCtxItem = library.createItem({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "个人可固定条目" });
+  const personalCtxItem = await library.createItemAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "个人可固定条目" });
 
   interface CtxTool {
     name: string;
@@ -666,15 +667,15 @@ void (async () => {
   ok(projects.getSharedContext("proj-a").goal === null, "A: 清空真实落库");
   const longGoal = await callCtx(toolsA, "project_context_update", { goal: "长".repeat(301) });
   ok(longGoal.isError === true, "A: goal 超限（301 字符）被拒");
-  const noop = projects.updateSharedContext("proj-a", {});
+  const noop = await projects.updateSharedContextAsync("proj-a", {});
   ok(noop.goal === null && noop.currentStage === "方案确认中", "service: 空 patch no-op 返回现状");
   // 恢复 goal 供后续断言
-  projects.updateSharedContext("proj-a", { goal: "交付仪表选型方案" });
+  await projects.updateSharedContextAsync("proj-a", { goal: "交付仪表选型方案" });
 
   const pinHidden = await callCtx(toolsA, "project_context_pin", { itemId: personalCtxItem.id });
   ok(pinHidden.isError === true && pinHidden.content[0].text.includes("不可见"), "A: 未引用的个人资料不能经 pin 自行授权");
-  ok(!projects.listProjectPins("proj-a").some((pin) => pin.itemId === personalCtxItem.id), "A: 拒绝的 pin 不产生持久引用");
-  library.attachToTask({ taskId: "task-ctx-proj-a-default", itemId: personalCtxItem.id });
+  ok(!(await projects.listProjectPinsAsync("proj-a")).some((pin) => pin.itemId === personalCtxItem.id), "A: 拒绝的 pin 不产生持久引用");
+  await library.attachToTaskAsync({ taskId: "task-ctx-proj-a-default", itemId: personalCtxItem.id });
   const pinOwn = await callCtx(toolsA, "project_context_pin", { itemId: personalCtxItem.id });
   ok(pinOwn.isError === undefined, "A: 用户显式附加的个人资料允许 pin");
   const pinCross = await callCtx(toolsA, "project_context_pin", { itemId: bItem.id });
@@ -685,7 +686,7 @@ void (async () => {
   db.connection.prepare("DELETE FROM project_context_pins WHERE id = 'invalid-context-pin'").run();
   const unpinOwn = await callCtx(toolsA, "project_context_unpin", { itemId: personalCtxItem.id });
   ok(unpinOwn.isError === undefined, "A: unpin 正常");
-  ok(!projects.listProjectPins("proj-a").some((p) => p.itemId === personalCtxItem.id), "A: unpin 真实落库");
+  ok(!(await projects.listProjectPinsAsync("proj-a")).some((p) => p.itemId === personalCtxItem.id), "A: unpin 真实落库");
 
   // 未绑定任务：所有工具受控错误（不泄露任何项目上下文）
   const toolsUnbound = makeCtxExtension(null, "default");
@@ -711,7 +712,7 @@ void (async () => {
 
   // pin 上限经工具同样拒绝（复用 service 上限）
   const toolsCap = makeCtxExtension("proj-cap", "default");
-  const capExtra = library.createItem({ spaceId: library.listProjectSpaces("proj-cap")[0]!.id, kind: "markdown", title: "工具第 11 条" });
+  const capExtra = await library.createItemAsync({ spaceId: library.listProjectSpaces("proj-cap")[0]!.id, kind: "markdown", title: "工具第 11 条" });
   const capPin = await callCtx(toolsCap, "project_context_pin", { itemId: capExtra.id });
   ok(capPin.isError === undefined, "工具可固定超过十条资料");
 
@@ -719,7 +720,7 @@ void (async () => {
   db.upsertTask({ id: "task-ctx-proj-a-default", title: "已改绑", updatedAt: 2, projectId: "proj-b", welcomeMode: "coding" });
   const reboundGet = await callCtx(toolsA, "project_context_get");
   ok(reboundGet.isError === undefined && !reboundGet.content[0].text.includes("交付仪表选型方案"), "context 工具按持久任务的最新项目解析");
-  const aCtxItem = library.createItem({ spaceId: library.listProjectSpaces("proj-a")[0]!.id, kind: "markdown", title: "旧项目上下文资料" });
+  const aCtxItem = await library.createItemAsync({ spaceId: library.listProjectSpaces("proj-a")[0]!.id, kind: "markdown", title: "旧项目上下文资料" });
   const reboundPin = await callCtx(toolsA, "project_context_pin", { itemId: aCtxItem.id });
   ok(reboundPin.isError === true, "任务改绑后不能使用旧项目资料授权 pin");
   db.connection.prepare("DELETE FROM tasks WHERE id = 'task-ctx-proj-a-default'").run();
@@ -736,15 +737,15 @@ void (async () => {
   db.connection.prepare(`INSERT INTO tasks (id, title, updated_at) VALUES ('task-knone', '无项目任务', 1)`).run();
   const aSpace = library.listProjectSpaces("proj-a")[0]!;
   const bSpace = library.listProjectSpaces("proj-b")[0]!;
-  const aDoc = library.createItem({ spaceId: aSpace.id, kind: "markdown", title: "A密封件技术文档" });
-  library.writeContent({ id: aDoc.id, content: "# A文档\n\n乙腈介质高温密封圈选型记录。\n" });
-  const bDoc = library.createItem({ spaceId: bSpace.id, kind: "markdown", title: "B财务机密文档" });
-  library.writeContent({ id: bDoc.id, content: "# B文档\n\n预算与报价机密内容。\n" });
-  const personalDoc = library.createItem({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "个人通用知识库" });
-  library.writeContent({ id: personalDoc.id, content: "# 个人\n\n通用密封材料对比表。\n" });
-  const pinnedA = library.createItem({ spaceId: aSpace.id, kind: "markdown", title: "A固定基线" });
-  projects.pinProjectItem({ projectId: "proj-a", itemId: pinnedA.id });
-  library.attachToTask({ itemId: aDoc.id, taskId: "task-ka" });
+  const aDoc = await library.createItemAsync({ spaceId: aSpace.id, kind: "markdown", title: "A密封件技术文档" });
+  await library.writeContentAsync({ id: aDoc.id, content: "# A文档\n\n乙腈介质高温密封圈选型记录。\n" });
+  const bDoc = await library.createItemAsync({ spaceId: bSpace.id, kind: "markdown", title: "B财务机密文档" });
+  await library.writeContentAsync({ id: bDoc.id, content: "# B文档\n\n预算与报价机密内容。\n" });
+  const personalDoc = await library.createItemAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "个人通用知识库" });
+  await library.writeContentAsync({ id: personalDoc.id, content: "# 个人\n\n通用密封材料对比表。\n" });
+  const pinnedA = await library.createItemAsync({ spaceId: aSpace.id, kind: "markdown", title: "A固定基线" });
+  await projects.pinProjectItemAsync({ projectId: "proj-a", itemId: pinnedA.id });
+  await library.attachToTaskAsync({ itemId: aDoc.id, taskId: "task-ka" });
 
   // 1. scope：A 任务可见本项目与显式引用，不可见 B（3 字符查询走 FTS）
   const rA = retrieval.search("task-ka", "密封圈");
@@ -755,16 +756,16 @@ void (async () => {
   ok(rA.hits.find((h) => h.itemId === aDoc.id)?.tier === "task-explicit", "A: 附加条目 tier=task-explicit");
   const rPin = retrieval.search("task-ka", "固定基线");
   ok(rPin.hits.find((h) => h.itemId === pinnedA.id)?.tier === "pinned", "A: 固定引用 tier=pinned");
-  const ordinary = library.createItem({ spaceId: aSpace.id, kind: "markdown", title: "A普通知识库" });
+  const ordinary = await library.createItemAsync({ spaceId: aSpace.id, kind: "markdown", title: "A普通知识库" });
   const rPlain = retrieval.search("task-ka", "知识库");
   ok(rPlain.hits.find((h) => h.itemId === ordinary.id)?.tier === "plain", "A: 普通本项目命中 tier=plain");
   ok(!rPlain.hits.some((h) => h.itemId === personalDoc.id), "A: 未显式引用的个人资料不进入检索");
   await assert.rejects(retrieval.read("task-ka", personalDoc.id), /可见范围/, "A: 直接itemId读取同样拒绝未经引用的个人资料");
-  library.attachToTask({ taskId: "task-ka", itemId: personalDoc.id });
+  await library.attachToTaskAsync({ taskId: "task-ka", itemId: personalDoc.id });
   const personalRef = retrieval.search("task-ka", "知识库");
   ok(personalRef.hits.find((h) => h.itemId === personalDoc.id)?.tier === "task-explicit", "A: 显式附加后个人资料可检索且tier准确");
   // 同一 item 同时附加+固定 → 只出现一次且取最高层 task-explicit
-  projects.pinProjectItem({ projectId: "proj-a", itemId: aDoc.id });
+  await projects.pinProjectItemAsync({ projectId: "proj-a", itemId: aDoc.id });
   const rDedup = retrieval.search("task-ka", "乙腈介质");
   const dedupHits = rDedup.hits.filter((h) => h.itemId === aDoc.id);
   ok(dedupHits.length === 1 && dedupHits[0]!.tier === "task-explicit", "A: 同 item 去重且取最高层");
@@ -780,8 +781,8 @@ void (async () => {
   // 5. 预算：limit clamp + snippet 截断
   const rCap = retrieval.search("task-ka", "文档", { limit: 100 });
   ok(rCap.hits.length <= 20 && rCap.budget.effectiveLimit === 20, "limit 超限被钳制到 20");
-  const longDoc = library.createItem({ spaceId: aSpace.id, kind: "markdown", title: "长文档" });
-  library.writeContent({ id: longDoc.id, content: `# 长文档\n\n${"片".repeat(6000)}` });
+  const longDoc = await library.createItemAsync({ spaceId: aSpace.id, kind: "markdown", title: "长文档" });
+  await library.writeContentAsync({ id: longDoc.id, content: `# 长文档\n\n${"片".repeat(6000)}` });
   const rLong = retrieval.search("task-ka", "片片片");
   const longHit = rLong.hits.find((h) => h.itemId === longDoc.id);
   ok(longHit && longHit.snippet.length <= 300, "snippet ≤300 字符");
@@ -800,7 +801,7 @@ void (async () => {
        VALUES ('art-k', 'task-ka', 'pdf', 'workspace-file', ?, ?, 1, '{}', '图纸', 'application/pdf', 1, 1)`,
     )
     .run(binFile, artDir);
-  const binItem = library.saveArtifact({ artifactId: "art-k", spaceId: aSpace.id });
+  const binItem = await library.saveArtifactAsync({ artifactId: "art-k", spaceId: aSpace.id });
   const readBin = await retrieval.read("task-ka", binItem.id);
   ok(readBin.requiresFileAccess && readBin.content === "" && !readBin.content.includes("�"), "二进制 read: requiresFileAccess 且无乱码");
   ok(readBin.managedPath !== undefined, "二进制 read: 给出受管路径（供文件工具）");
@@ -819,7 +820,7 @@ void (async () => {
   }
   ok(readNoneErr.includes("可见范围"), "unbound 读 A 条目被拒");
   // 7. evidence 闭环：检索命中 → memory evidence（复用既有校验）
-  const ev = projects.createMemory(
+  const ev = await projects.createMemoryAsync(
     { projectId: "proj-a", kind: "fact", title: "检索结论", evidenceItemIds: [aDoc.id] },
     { sourceType: "agent", sourceTaskId: "task-ka" },
   );
@@ -827,10 +828,10 @@ void (async () => {
   // 8. 生命周期：删除 item → 检索不悬空；删除 task → tier 回落；项目删除 → 全部消失
   const rBeforeDel = retrieval.search("task-ka", "固定基线");
   ok(rBeforeDel.hits.some((h) => h.itemId === pinnedA.id), "删除前可检索");
-  library.deleteItem(pinnedA.id);
+  await library.deleteItemAsync(pinnedA.id);
   const rAfterDel = retrieval.search("task-ka", "固定基线");
   ok(!rAfterDel.hits.some((h) => h.itemId === pinnedA.id), "item 删除后检索不返回悬空条目");
-  library.deleteItem(aDoc.id);
+  await library.deleteItemAsync(aDoc.id);
   const rAfterTaskDel = retrieval.search("task-ka", "乙腈介质");
   ok(!rAfterTaskDel.hits.some((h) => h.itemId === aDoc.id), "item 删除后 FTS/refs 不悬空");
   db.deleteTask("task-ka");
@@ -870,9 +871,9 @@ void (async () => {
   ok(kSearchUnbound.content[0].text.includes("无默认长期资料"), "工具: 独立任务不自动获得个人资料标注");
   // 10. registry：文本抽取 + 二进制 unsupported + symlink 守卫
   ok((await retrieval.getExtractionStatus(longDoc)).status === "extracted", "registry: 文本类抽取成功");
-  const previewText = library.createItem({ spaceId: aSpace.id, kind: "markdown", title: "大文本预览" });
+  const previewText = await library.createItemAsync({ spaceId: aSpace.id, kind: "markdown", title: "大文本预览" });
   const previewInput = "字段".repeat(150 * 1024);
-  library.writeContent({ id: previewText.id, content: previewInput });
+  await library.writeContentAsync({ id: previewText.id, content: previewInput });
   const preview = await new ContentExtractorRegistry().extract("markdown", "text/markdown", library.absolutePath(previewText));
   ok(preview.status === "extracted" && preview.truncated && preview.text === previewInput.slice(0, EXTRACT_MAX_OUTPUT_CHARS),
     "registry: 大于 256 KiB 的 UTF-8 文件返回有截断标记的预算内原文");
@@ -881,7 +882,7 @@ void (async () => {
   const juncOutside = join(root, "k-outside");
   mkdirSync(juncOutside, { recursive: true });
   writeFileSync(join(juncOutside, "secret.txt"), "库外机密");
-  const guardItem = library.createItem({ spaceId: aSpace.id, kind: "markdown", title: "守卫目标" });
+  const guardItem = await library.createItemAsync({ spaceId: aSpace.id, kind: "markdown", title: "守卫目标" });
   const guardPath = library.absolutePath(guardItem);
   require("node:fs").rmSync(guardPath, { force: true });
   let guardLinked = false;
@@ -993,10 +994,10 @@ void (async () => {
     writeFileSync(xlsxFile, xlsxBuf as unknown as Uint8Array);
     writeFileSync(pdfFile, pdfBuf as unknown as Uint8Array);
 
-    const docxItem = library.importFile({ spaceId: aSpace.id, sourcePath: docxFile });
-    const pptxItem = library.importFile({ spaceId: aSpace.id, sourcePath: pptxFile });
-    const xlsxItem = library.importFile({ spaceId: aSpace.id, sourcePath: xlsxFile });
-    const pdfItem = library.importFile({ spaceId: aSpace.id, sourcePath: pdfFile });
+    const docxItem = await library.importFileAsync({ spaceId: aSpace.id, sourcePath: docxFile });
+    const pptxItem = await library.importFileAsync({ spaceId: aSpace.id, sourcePath: pptxFile });
+    const xlsxItem = await library.importFileAsync({ spaceId: aSpace.id, sourcePath: xlsxFile });
+    const pdfItem = await library.importFileAsync({ spaceId: aSpace.id, sourcePath: pdfFile });
     ok(docxItem.kind === "office" && pdfItem.kind === "pdf" && xlsxItem.kind === "office", "office/pdf 导入 kind 正确");
     ok(/wordprocessingml/.test(docxItem.mimeType), "docx 精确 mime（抽取器匹配）");
     const extractedItems = [docxItem, pptxItem, xlsxItem, pdfItem];
@@ -1032,7 +1033,7 @@ void (async () => {
       const smallPath = join(offDir, "small-index.txt");
       const smallMarker = "小文件Rust回填检索词";
       writeFileSync(smallPath, smallMarker);
-      const small = library.importFile({ spaceId: aSpace.id, sourcePath: smallPath });
+      const small = await library.importFileAsync({ spaceId: aSpace.id, sourcePath: smallPath });
       assert.equal((await library.recoverTextFtsCoverageV2()).failed, 0);
       db.connection.prepare("DELETE FROM library_chunks WHERE item_id=?").run(small.id);
       db.connection.prepare("DELETE FROM library_chunks_fts WHERE item_id=?").run(small.id);
@@ -1080,15 +1081,15 @@ void (async () => {
       archive.file(fixture.media, largeOfficeBytes);
       const path = join(offDir, fixture.name);
       writeFileSync(path, await archive.generateAsync({ type: "nodebuffer", compression: "STORE" }));
-      const item = library.importFile({ spaceId: aSpace.id, sourcePath: path });
+      const item = await library.importFileAsync({ spaceId: aSpace.id, sourcePath: path });
       await library.indexExtractedText(item.id);
       ok(retrieval.search("task-ka", fixture.query).hits.some(hit => hit.itemId === item.id),
         `FTS: ${fixture.name} 超过 40 MiB，仍命中正文`);
-      library.deleteItem(item.id);
+      await library.deleteItemAsync(item.id);
     }
     const largePdfFile = join(offDir, "large.pdf");
     writeFileSync(largePdfFile, buildMinimalPdf("LargePdfEvidence limited range", 65 * 1024 * 1024));
-    const largePdf = library.importFile({ spaceId: aSpace.id, sourcePath: largePdfFile });
+    const largePdf = await library.importFileAsync({ spaceId: aSpace.id, sourcePath: largePdfFile });
     await library.indexExtractedText(largePdf.id);
     ok(retrieval.search("task-ka", "LargePdfEvidence").hits.some(hit => hit.itemId === largePdf.id),
       "FTS: 超过 64 MiB 的 PDF 按字节区间读取并命中正文");
@@ -1099,7 +1100,7 @@ void (async () => {
     await reopenedLibrary.flushPendingIndexes();
     ok(retrieval.search("task-ka", "LargePdfEvidence").hits.some(hit => hit.itemId === largePdf.id),
       "启动后重新索引旧版因体积跳过的 PDF");
-    library.deleteItem(largePdf.id);
+    await library.deleteItemAsync(largePdf.id);
 
     // 跨项目隔离：B 任务搜不到 A 的 office 文档
     const officeB = retrieval.search("task-kb", "密封圈选型");
@@ -1115,14 +1116,14 @@ void (async () => {
     // 损坏样例：截断 docx / 加密 zip / 损坏 pdf
     const corruptFile = join(offDir, "corrupt.docx");
     writeFileSync(corruptFile, (docxBuf as unknown as Uint8Array).slice(0, 30));
-    const corruptItem = library.importFile({ spaceId: aSpace.id, sourcePath: corruptFile });
+    const corruptItem = await library.importFileAsync({ spaceId: aSpace.id, sourcePath: corruptFile });
     await library.indexExtractedText(corruptItem.id);
     ok((await retrieval.getExtractionStatus(corruptItem)).status !== "extracted", "损坏 docx → 抽取失败（降级）");
     const corruptRead = await retrieval.read("task-ka", corruptItem.id);
     ok(corruptRead.requiresFileAccess === true && corruptRead.content === "", "损坏 docx read 降级 requiresFileAccess");
     const corruptPdfFile = join(offDir, "corrupt.pdf");
     writeFileSync(corruptPdfFile, Buffer.from("%PDF-1.4 broken truncated"));
-    const corruptPdf = library.importFile({ spaceId: aSpace.id, sourcePath: corruptPdfFile });
+    const corruptPdf = await library.importFileAsync({ spaceId: aSpace.id, sourcePath: corruptPdfFile });
     await library.indexExtractedText(corruptPdf.id);
     ok((await retrieval.getExtractionStatus(corruptPdf)).status !== "extracted", "损坏 pdf → 抽取失败（降级）");
 
@@ -1132,7 +1133,7 @@ void (async () => {
     const encBuf = await encZip.generateAsync({ type: "nodebuffer" });
     const encFile = join(offDir, "enc.docx");
     writeFileSync(encFile, encBuf as unknown as Uint8Array);
-    const encItem = library.importFile({ spaceId: aSpace.id, sourcePath: encFile });
+    const encItem = await library.importFileAsync({ spaceId: aSpace.id, sourcePath: encFile });
     await library.indexExtractedText(encItem.id);
     const encStatus = await retrieval.getExtractionStatus(encItem);
     ok(encStatus.status === "extracted", "普通 DOCX 的 ZIP 内容抽取正常");
@@ -1147,7 +1148,7 @@ void (async () => {
     );
     const bombFile = join(offDir, "bomb.docx");
     writeFileSync(bombFile, bombBuf as unknown as Uint8Array);
-    const bombItem = library.importFile({ spaceId: aSpace.id, sourcePath: bombFile });
+    const bombItem = await library.importFileAsync({ spaceId: aSpace.id, sourcePath: bombFile });
     await library.indexExtractedText(bombItem.id);
     const bombStatus = await retrieval.getExtractionStatus(bombItem);
     ok(bombStatus.status !== "extracted", `zip bomb 被拒（${bombStatus.error ?? "uncompressed 超限"}）`);
@@ -1161,7 +1162,7 @@ void (async () => {
     );
     const bigFile = join(offDir, "big.docx");
     writeFileSync(bigFile, bigBuf as unknown as Uint8Array);
-    const bigItem = library.importFile({ spaceId: aSpace.id, sourcePath: bigFile });
+    const bigItem = await library.importFileAsync({ spaceId: aSpace.id, sourcePath: bigFile });
     await library.indexExtractedText(bigItem.id);
     const bigStatus = await retrieval.getExtractionStatus(bigItem);
     ok(bigStatus.status === "extracted" && bigStatus.truncated === true, "大文本 docx → extracted + truncated（200KB 预算）");
@@ -1179,7 +1180,7 @@ void (async () => {
          VALUES ('art-office', 'task-ka', 'office', 'workspace-file', ?, ?, 1, '{}', '报告', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 1, 1)`,
       )
       .run(artDocx, artDir2);
-    const savedOffice = library.saveArtifact({ artifactId: "art-office", spaceId: aSpace.id });
+    const savedOffice = await library.saveArtifactAsync({ artifactId: "art-office", spaceId: aSpace.id });
     await library.indexExtractedText(savedOffice.id);
     ok(retrieval.search("task-ka", "密封圈选型 DOCX 文档内容乙腈").hits.some((h) => h.itemId === savedOffice.id), "saveArtifact docx 可检索");
     // 改写源文件 → 重新保存 → 副本与索引更新（不返回陈旧索引）
@@ -1189,20 +1190,20 @@ void (async () => {
       },
     );
     writeFileSync(artDocx, v2Buf as unknown as Uint8Array);
-    const refreshed = library.saveArtifact({ artifactId: "art-office", spaceId: aSpace.id });
+    const refreshed = await library.saveArtifactAsync({ artifactId: "art-office", spaceId: aSpace.id });
     await library.indexExtractedText(refreshed.id);
     ok(retrieval.search("task-ka", "更新后的 V2 文档新术语").hits.some((h) => h.itemId === refreshed.id), "更新后 FTS 不陈旧（新术语可检索）");
     ok(!retrieval.search("task-ka", "密封圈选型 DOCX 文档内容乙腈").hits.some((h) => h.itemId === refreshed.id), "更新后旧术语不再命中（旧索引已清）");
 
     // 删除：office 条目删除后检索不悬空
-    library.deleteItem(docxItem.id);
+    await library.deleteItemAsync(docxItem.id);
     ok(!retrieval.search("task-ka", "密封圈选型").hits.some((h) => h.itemId === docxItem.id), "删除后 office 检索不悬空");
 
     // junction 守卫：office 受管文件被替换为 junction → 抽取拒绝（不读库外）
     const jOff = join(root, "office-outside");
     mkdirSync(jOff, { recursive: true });
     writeFileSync(join(jOff, "secret.txt"), "库外机密");
-    const officeGuardItem = library.importFile({ spaceId: aSpace.id, sourcePath: docxFile });
+    const officeGuardItem = await library.importFileAsync({ spaceId: aSpace.id, sourcePath: docxFile });
     const officeGuardPath = library.absolutePath(officeGuardItem);
     require("node:fs").rmSync(officeGuardPath, { force: true });
     let officeLinked = false;
@@ -1223,7 +1224,7 @@ void (async () => {
     await library.flushPendingIndexes();
 
     // 16. 启动恢复：pending/error/缺 FTS 的 office 条目重新入队；unsupported 不再重试
-    const recItem = library.importFile({ spaceId: aSpace.id, sourcePath: docxFile });
+    const recItem = await library.importFileAsync({ spaceId: aSpace.id, sourcePath: docxFile });
     // 模拟中断：status=pending 且无 FTS 行
     db.connection
       .prepare(`UPDATE library_items SET extract_status = 'pending' WHERE id = ?`)
@@ -1239,7 +1240,7 @@ void (async () => {
       "恢复后 FTS 可检索（重启自愈）",
     );
     // 已 extracted 但 FTS 行缺失 → 恢复补索引
-    const ftsMissing = library.importFile({ spaceId: aSpace.id, sourcePath: pptxFile });
+    const ftsMissing = await library.importFileAsync({ spaceId: aSpace.id, sourcePath: pptxFile });
     await library.indexExtractedText(ftsMissing.id);
     db.connection.prepare(`DELETE FROM library_fts WHERE item_id = ?`).run(ftsMissing.id);
     await library.recoverPendingExtractions();
@@ -1282,10 +1283,10 @@ void (async () => {
   // The second Agent retrieval family must not bypass or omit the shared workspace scope.
   db.createSpace({ id: "knowledge-workspace", name: "Knowledge workspace" });
   db.createSpace({ id: "knowledge-other", name: "Other workspace" });
-  const workspaceLibrary = library.ensureOwnedSpace({ type: "workspace", workspaceId: "knowledge-workspace" });
-  const otherLibrary = library.ensureOwnedSpace({ type: "workspace", workspaceId: "knowledge-other" });
-  const workspaceDoc = library.createItem({ spaceId: workspaceLibrary.id, kind: "markdown", title: "Scoped workspace knowledge" });
-  const otherDoc = library.createItem({ spaceId: otherLibrary.id, kind: "markdown", title: "Scoped workspace knowledge private" });
+  const workspaceLibrary = await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "knowledge-workspace" });
+  const otherLibrary = await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "knowledge-other" });
+  const workspaceDoc = await library.createItemAsync({ spaceId: workspaceLibrary.id, kind: "markdown", title: "Scoped workspace knowledge" });
+  const otherDoc = await library.createItemAsync({ spaceId: otherLibrary.id, kind: "markdown", title: "Scoped workspace knowledge private" });
   db.upsertTask({ id: "task-workspace-knowledge", title: "Workspace task", updatedAt: 1, spaceId: "knowledge-workspace", projectId: null });
   const workspaceHits = retrieval.search("task-workspace-knowledge", "Scoped workspace knowledge");
   ok(workspaceHits.scope === "workspace" && workspaceHits.hits.some((hit) => hit.itemId === workspaceDoc.id), "knowledge工具自动包含当前工作空间自有资料");
@@ -1296,8 +1297,8 @@ void (async () => {
   await assert.rejects(retrieval.read("unknown-knowledge-task", personalDoc.id), /可见范围/);
 
   // A slow PDF extraction must not outlive the grant that allowed it to start.
-  const delayedFolder = library.createCollection({ spaceId: LIBRARY_PERSONAL_SPACE_ID, name: "Delayed extraction references" });
-  const delayedPdf = library.importFile({
+  const delayedFolder = await library.createCollectionAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, name: "Delayed extraction references" });
+  const delayedPdf = await library.importFileAsync({
     spaceId: LIBRARY_PERSONAL_SPACE_ID,
     collectionId: delayedFolder.id,
     sourcePath: join(root, "office-samples", "方案.pdf"),
@@ -1338,18 +1339,18 @@ void (async () => {
     await assert.rejects(movedRead, /可见范围/);
     ok(true, "提取期间任务移出引用工作空间后拒绝返回旧范围正文");
 
-    library.attachToTask({ taskId: "task-workspace-knowledge", itemId: delayedPdf.id });
+    await library.attachToTaskAsync({ taskId: "task-workspace-knowledge", itemId: delayedPdf.id });
     const finishDetached = delayExtraction();
     const detachedRead = retrieval.read("task-workspace-knowledge", delayedPdf.id);
-    library.detachFromTask({ taskId: "task-workspace-knowledge", itemId: delayedPdf.id });
+    await library.detachFromTaskAsync({ taskId: "task-workspace-knowledge", itemId: delayedPdf.id });
     finishDetached(extracted);
     await assert.rejects(detachedRead, /可见范围/);
     ok(true, "提取期间解除单条任务附加后同样即时撤权");
 
-    library.attachToTask({ taskId: "task-workspace-knowledge", itemId: delayedPdf.id });
+    await library.attachToTaskAsync({ taskId: "task-workspace-knowledge", itemId: delayedPdf.id });
     const finishDeleted = delayExtraction();
     const deletedRead = retrieval.read("task-workspace-knowledge", delayedPdf.id);
-    library.deleteItem(delayedPdf.id);
+    await library.deleteItemAsync(delayedPdf.id);
     finishDeleted(extracted);
     await assert.rejects(deletedRead, /已删除|可见范围/);
     ok(true, "提取期间原资料删除后不返回悬空正文或文件路径");

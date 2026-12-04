@@ -137,6 +137,13 @@ export interface CorePlatformInvokeEvent {
   timeoutMs?: number;
 }
 
+export interface CoreHostControlInvokeEvent {
+  callId: string;
+  action: string;
+  taskId: string;
+  payload: Record<string, unknown>;
+}
+
 export interface CorePlatformCancelEvent {
   invocationId: string;
   callerEpoch?: number;
@@ -199,6 +206,8 @@ export class CoreBusinessClient {
   private readonly platformAvailabilityListeners = new Set<(event: CorePlatformAvailabilityEvent) => void>();
   private readonly platformInvokeListeners = new Set<(event: CorePlatformInvokeEvent) => void>();
   private readonly platformCancelListeners = new Set<(event: CorePlatformCancelEvent) => void>();
+  private readonly hostControlInvokeListeners = new Set<(event: CoreHostControlInvokeEvent) => void>();
+  private readonly pendingHostControlInvokes: CoreHostControlInvokeEvent[] = [];
   private readonly closeListeners = new Set<() => void>();
   private readonly seenEvents = new Set<string>();
   private lastPlatformAvailability?: CorePlatformAvailabilityEvent;
@@ -260,6 +269,17 @@ export class CoreBusinessClient {
     return () => { this.closeListeners.delete(listener); };
   }
 
+  onHostControlInvoke(listener: (event: CoreHostControlInvokeEvent) => void): () => void {
+    this.hostControlInvokeListeners.add(listener);
+    if (this.pendingHostControlInvokes.length > 0) {
+      const buffered = this.pendingHostControlInvokes.splice(0);
+      for (const invoke of buffered) {
+        try { listener(invoke); } catch { /* ignore */ }
+      }
+    }
+    return () => { this.hostControlInvokeListeners.delete(listener); };
+  }
+
   onPlatformAvailability(listener: (event: CorePlatformAvailabilityEvent) => void): () => void {
     this.platformAvailabilityListeners.add(listener);
     if (this.lastPlatformAvailability) {
@@ -314,6 +334,39 @@ export class CoreBusinessClient {
       invocationId,
       outcome,
     });
+  }
+
+  /** Direct in-memory RPC to the live PiNodeHost via Core supervisor (no SQLite queue or event bus). */
+  async callHostControl<T = unknown>(
+    action: string,
+    payload: Record<string, unknown>,
+    taskId: string,
+    timeoutMs = 120_000,
+  ): Promise<T> {
+    return await this.request<T>(
+      {
+        operation: "coreHostControlRequest",
+        callId: randomUUID(),
+        action,
+        taskId,
+        payload,
+      },
+      Math.max(5_000, timeoutMs),
+    );
+  }
+
+  async replyHostControl(
+    callId: string,
+    outcome: { ok: true; result: unknown } | { ok: false; errorMessage: string },
+  ): Promise<{ delivered: boolean }> {
+    return await this.request<{ delivered: boolean }>(
+      {
+        operation: "coreHostControlReply",
+        callId,
+        ...outcome,
+      },
+      15_000,
+    );
   }
 
   async sendPlatformCancel<T = { cancelled: boolean }>(invocationId: string): Promise<T> {
@@ -802,6 +855,15 @@ export class CoreBusinessClient {
       if (frame.corePlatformCancel && typeof frame.corePlatformCancel === "object") {
         const cancel = frame.corePlatformCancel as CorePlatformCancelEvent;
         for (const fn of this.platformCancelListeners) fn(cancel);
+        continue;
+      }
+      if (frame.coreHostControlInvoke && typeof frame.coreHostControlInvoke === "object") {
+        const invoke = frame.coreHostControlInvoke as CoreHostControlInvokeEvent;
+        if (this.hostControlInvokeListeners.size === 0) {
+          if (this.pendingHostControlInvokes.length < 64) this.pendingHostControlInvokes.push(invoke);
+        } else {
+          for (const fn of this.hostControlInvokeListeners) fn(invoke);
+        }
         continue;
       }
       const replyId = typeof frame.replyId === "string" ? frame.replyId : undefined;

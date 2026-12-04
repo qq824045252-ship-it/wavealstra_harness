@@ -1,5 +1,5 @@
 import { defineDoc } from "@earendil-works/pi-durable";
-import type { JsonRepresentation } from "@earendil-works/chord";
+import type { JsonRepresentation } from "@earendil-works/chord/json";
 import type { DurableChildIdentity } from "./DurableSubagents";
 import type { SubagentStopRequestSource } from "../../../shared/agent-ipc";
 

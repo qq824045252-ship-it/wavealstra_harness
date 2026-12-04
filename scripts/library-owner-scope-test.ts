@@ -10,6 +10,8 @@ import { LibraryService } from "../src/main/library/LibraryService";
 import { WorkspaceLibraryBindingService } from "../src/main/workspace/WorkspaceLibraryBindingService";
 import type { LibraryItemDto } from "../src/shared/library-ipc";
 
+void (async () => {
+
 const root = mkdtempSync(join(tmpdir(), "mybuddy-library-owner-scope-"));
 const db = new AppDatabase(join(root, "scope.db"));
 const library = new LibraryService(db, { libraryRoot: join(root, "library") });
@@ -24,9 +26,9 @@ function task(id: string, projectId: string | null, workspaceId: string | null):
   db.connection.prepare("INSERT INTO tasks(id,title,status,updated_at,project_id,space_id) VALUES (?,?,'pending',1,?,?)")
     .run(id, id, projectId, workspaceId);
 }
-function item(spaceId: string, title: string, collectionId: string | null = null, body = "scopebodyneedle"): LibraryItemDto {
-  const created = library.createItem({ spaceId, collectionId, kind: "markdown", title: `scopeprobe ${title}` });
-  library.writeContent({ id: created.id, content: body });
+async function item(spaceId: string, title: string, collectionId: string | null = null, body = "scopebodyneedle"): Promise<LibraryItemDto> {
+  const created = await library.createItemAsync({ spaceId, collectionId, kind: "markdown", title: `scopeprobe ${title}` });
+  await library.writeContentAsync({ id: created.id, content: body });
   return library.getItem(created.id)!;
 }
 function hasItem(items: Array<{ id: string }>, expected: LibraryItemDto): boolean {
@@ -48,48 +50,48 @@ try {
   task("project-only", "p1", null);
   task("rebound", "p2", "sibling");
 
-  const personal = library.ensureOwnedSpace({ type: "personal" });
-  const p1 = library.createSpace({ name: "First project library", projectId: "p1" });
-  const p1Second = library.createSpace({ name: "Second project library", projectId: "p1" });
-  assert.equal(library.ensureOwnedSpace({ type: "project", projectId: "p1" }).id, p1.id, "existing project spaces reuse the first stable owner");
-  const p2 = library.ensureOwnedSpace({ type: "project", projectId: "p2" });
-  const ownedRoot = library.ensureOwnedSpace({ type: "workspace", workspaceId: "root" });
-  const ownedChild = library.ensureOwnedSpace({ type: "workspace", workspaceId: "child" });
-  const ownedGrandchild = library.ensureOwnedSpace({ type: "workspace", workspaceId: "grandchild" });
-  const ownedSibling = library.ensureOwnedSpace({ type: "workspace", workspaceId: "sibling" });
-  const external = library.ensureOwnedSpace({ type: "workspace", workspaceId: "external" });
-  const referenced = library.ensureOwnedSpace({ type: "workspace", workspaceId: "referenced" });
-  assert.equal(library.ensureOwnedSpace({ type: "workspace", workspaceId: "child" }).id, ownedChild.id, "workspace owner is lazy and idempotent");
+  const personal = await library.ensureOwnedSpaceAsync({ type: "personal" });
+  const p1 = await library.createSpaceAsync({ name: "First project library", projectId: "p1" });
+  const p1Second = await library.createSpaceAsync({ name: "Second project library", projectId: "p1" });
+  assert.equal((await library.ensureOwnedSpaceAsync({ type: "project", projectId: "p1" })).id, p1.id, "existing project spaces reuse the first stable owner");
+  const p2 = await library.ensureOwnedSpaceAsync({ type: "project", projectId: "p2" });
+  const ownedRoot = await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "root" });
+  const ownedChild = await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "child" });
+  const ownedGrandchild = await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "grandchild" });
+  const ownedSibling = await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "sibling" });
+  const external = await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "external" });
+  const referenced = await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "referenced" });
+  assert.equal((await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "child" })).id, ownedChild.id, "workspace owner is lazy and idempotent");
   assert.equal(library.snapshot().spaces.find((space) => space.id === ownedChild.id)?.workspaceName, "child");
-  assert.throws(() => library.createSpace({ name: "Conflicting ownership", projectId: "p1", workspaceId: "child" }), /归属/);
-  assert.throws(() => library.ensureOwnedSpace({ type: "workspace", workspaceId: "missing" }), /不存在/);
+  await assert.rejects(() => library.createSpaceAsync({ name: "Conflicting ownership", projectId: "p1", workspaceId: "child" }), /归属/);
+  await assert.rejects(() => library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "missing" }), /不存在/);
   assert.throws(() => db.connection.prepare("UPDATE library_spaces SET project_id = 'p1' WHERE id = ?").run(ownedChild.id), /constraint/i, "database also enforces mutually exclusive owners");
 
-  const privatePersonal = item(personal.id, "private personal");
-  const attachedPersonal = item(personal.id, "attached personal");
-  const pinnedPersonal = item(personal.id, "pinned personal");
-  const sharedFolder = library.createCollection({ spaceId: personal.id, name: "Explicit shared folder" });
-  const nestedFolder = library.createCollection({ spaceId: personal.id, parentId: sharedFolder.id, name: "Nested shared" });
-  const sharedPersonal = item(personal.id, "folder reference", sharedFolder.id);
-  const nestedPersonal = item(personal.id, "nested reference", nestedFolder.id);
-  const projectItem = item(p1.id, "project owner");
-  const projectSecondItem = item(p1Second.id, "second project owner");
-  const otherProjectItem = item(p2.id, "other project");
-  const inheritedItem = item(ownedRoot.id, "ancestor owner");
-  const directItem = item(ownedChild.id, "current owner");
-  const childItem = item(ownedGrandchild.id, "direct child opt in");
-  const siblingItem = item(ownedSibling.id, "sibling hidden");
-  const boundItem = item(external.id, "whole bound workspace");
-  const referencedItem = item(referenced.id, "single referenced workspace");
-  const referenceSibling = item(referenced.id, "unreferenced sibling asset");
+  const privatePersonal = await item(personal.id, "private personal");
+  const attachedPersonal = await item(personal.id, "attached personal");
+  const pinnedPersonal = await item(personal.id, "pinned personal");
+  const sharedFolder = await library.createCollectionAsync({ spaceId: personal.id, name: "Explicit shared folder" });
+  const nestedFolder = await library.createCollectionAsync({ spaceId: personal.id, parentId: sharedFolder.id, name: "Nested shared" });
+  const sharedPersonal = await item(personal.id, "folder reference", sharedFolder.id);
+  const nestedPersonal = await item(personal.id, "nested reference", nestedFolder.id);
+  const projectItem = await item(p1.id, "project owner");
+  const projectSecondItem = await item(p1Second.id, "second project owner");
+  const otherProjectItem = await item(p2.id, "other project");
+  const inheritedItem = await item(ownedRoot.id, "ancestor owner");
+  const directItem = await item(ownedChild.id, "current owner");
+  const childItem = await item(ownedGrandchild.id, "direct child opt in");
+  const siblingItem = await item(ownedSibling.id, "sibling hidden");
+  const boundItem = await item(external.id, "whole bound workspace");
+  const referencedItem = await item(referenced.id, "single referenced workspace");
+  const referenceSibling = await item(referenced.id, "unreferenced sibling asset");
   bindings.bindCollection("root", personal.id, sharedFolder.id);
   bindings.bind("root", external.id);
   bindings.bind("root", p2.id);
-  library.attachToTask({ itemId: attachedPersonal.id, taskId: "combined" });
-  library.attachToTask({ itemId: referencedItem.id, taskId: "combined" });
+  await library.attachToTaskAsync({ itemId: attachedPersonal.id, taskId: "combined" });
+  await library.attachToTaskAsync({ itemId: referencedItem.id, taskId: "combined" });
   db.connection.prepare("INSERT INTO project_context_pins(id,project_id,item_id,created_at) VALUES ('pin-personal','p1',?,1),('pin-other-project','p1',?,1)")
     .run(pinnedPersonal.id, otherProjectItem.id);
-  assert.throws(() => library.attachToTask({ itemId: otherProjectItem.id, taskId: "combined" }), /跨项目/);
+  await assert.rejects(() => library.attachToTaskAsync({ itemId: otherProjectItem.id, taskId: "combined" }), /跨项目/);
 
   const scope = library.resolveTaskScope("combined", "p2");
   assert.equal(scope.projectId, "p1", "persisted task project overrides fallback");
@@ -118,16 +120,16 @@ try {
   assert(catalog.includes(inheritedItem.title) && catalog.includes(pinnedPersonal.title));
   assert(!catalog.includes(privatePersonal.title) && !catalog.includes(otherProjectItem.title));
 
-  assert.equal(library.defaultSpaceForTask("combined").id, p1.id, "project is the preferred save owner");
-  assert.equal(library.defaultSpaceForTask("work-only").id, ownedChild.id, "workspace is the next save owner");
+  assert.equal((await library.defaultSpaceForTaskAsync("combined")).id, p1.id, "project is the preferred save owner");
+  assert.equal((await library.defaultSpaceForTaskAsync("work-only")).id, ownedChild.id, "workspace is the next save owner");
   assert.equal(library.resolveTaskScope("standalone").defaultOwner, null, "temporary tasks have no default persistent library owner");
-  assert.throws(() => library.defaultSpaceForTask("standalone"), /独立任务没有长期资料库/);
+  await assert.rejects(() => library.defaultSpaceForTaskAsync("standalone"), /独立任务没有长期资料库/);
   assert.deepEqual(library.listItemsForTask("standalone"), [], "temporary tasks cannot automatically read legacy personal documents");
   assert(!library.formatCatalog(36, { taskId: "standalone" }).includes(privatePersonal.title), "temporary task catalog cannot include unreferenced legacy documents");
   assert.equal(hasItem(library.listItemsForTask("project-only"), privatePersonal), false);
   assert.equal(library.resolveTaskScope("missing", "p1").defaultOwner, null, "unknown task cannot borrow a fallback project");
   assert.deepEqual(library.listItemsForTask("missing", "p1"), []);
-  assert.throws(() => library.defaultSpaceForTask("missing", "p1"), /有效任务/);
+  await assert.rejects(() => library.defaultSpaceForTaskAsync("missing", "p1"), /有效任务/);
   assert.equal(library.resolveTaskScope(undefined, null, { workspaceFallback: "missing" }).defaultOwner, null);
   assert.equal(library.resolveTaskScope(undefined, "p1").projectId, "p1");
   const draftScope = library.resolveTaskScope(undefined, null, { workspaceFallback: "child" });
@@ -141,9 +143,9 @@ try {
   workspace("lazy-owner");
   task("lazy-task", null, "lazy-owner");
   assert.equal(library.listWorkspaceSpaces("lazy-owner").length, 0);
-  const lazyOwner = library.defaultSpaceForTask("lazy-task");
+  const lazyOwner = await library.defaultSpaceForTaskAsync("lazy-task");
   assert.equal(lazyOwner.workspaceId, "lazy-owner");
-  assert.equal(library.defaultSpaceForTask("lazy-task").id, lazyOwner.id);
+  assert.equal((await library.defaultSpaceForTaskAsync("lazy-task")).id, lazyOwner.id);
 
   const extended = library.resolveTaskScope("combined", null, { additionalWorkspaceIds: ["grandchild", "sibling"] });
   assert(library.isItemVisibleInScope(childItem, extended), "explicit direct child can contribute read sources");
@@ -152,15 +154,15 @@ try {
   assert.equal(library.isItemVisibleInScope(childItem, library.resolveTaskScope("root-task", null, { additionalWorkspaceIds: ["grandchild"] })), false, "grandchildren cannot be requested directly");
 
   // Rebinding a task cannot preserve access to its former project through a stale explicit reference.
-  library.attachToTask({ itemId: otherProjectItem.id, taskId: "rebound" });
+  await library.attachToTaskAsync({ itemId: otherProjectItem.id, taskId: "rebound" });
   db.connection.prepare("UPDATE tasks SET project_id = 'p1' WHERE id = 'rebound'").run();
   assert.equal(hasItem(library.listItemsForTask("rebound"), otherProjectItem), false);
   assert.equal(library.listTaskReferences("rebound").items.length, 0);
   assert.equal(library.formatTaskAttachments("rebound"), null);
 
   // Owner search is restricted before ranking/limit and a reference can only narrow the real owner.
-  const legacy = library.createSpace({ name: "Historical unowned space" });
-  const legacyItem = item(legacy.id, "legacy personal entry");
+  const legacy = await library.createSpaceAsync({ name: "Historical unowned space" });
+  const legacyItem = await item(legacy.id, "legacy personal entry");
   assert(hasItem(library.searchOwnedScope("scopeprobe", { type: "personal" }), legacyItem));
   assert.deepEqual(new Set(library.searchOwnedScope("scopeprobe", { type: "workspace", workspaceId: "child" }).map((entry) => entry.id)), new Set([directItem.id]));
   assert.deepEqual(new Set(library.searchOwnedScope("scopeprobe", { type: "personal" }, { spaceId: personal.id, collectionId: sharedFolder.id }).map((entry) => entry.id)), new Set([sharedPersonal.id, nestedPersonal.id]));
@@ -181,28 +183,28 @@ try {
   db.connection.prepare(`INSERT INTO artifacts(id,task_id,space_id,kind,source_type,entry_file,root_dir,version,capabilities_json,created_at,updated_at)
     VALUES ('owned-artifact','artifact-source','child','markdown','workspace-file',?,?,1,'{}',1,1)`).run(artifactFile, root);
   const itemCountBeforeRejectedSave = library.listAllItems().length;
-  assert.throws(() => library.saveArtifact({ artifactId: "owned-artifact", spaceId: p2.id, owner: { type: "project", projectId: "p1" } }), /目标资料空间/);
-  assert.throws(() => library.saveArtifact({ artifactId: "owned-artifact", spaceId: p2.id, owner: { type: "project", projectId: "p2" } }), /来源任务/);
-  assert.throws(() => library.saveArtifact({ artifactId: "owned-artifact", spaceId: personal.id, owner: { type: "personal" } }), /来源任务/);
+  await assert.rejects(() => library.saveArtifactAsync({ artifactId: "owned-artifact", spaceId: p2.id, owner: { type: "project", projectId: "p1" } }), /目标资料空间/);
+  await assert.rejects(() => library.saveArtifactAsync({ artifactId: "owned-artifact", spaceId: p2.id, owner: { type: "project", projectId: "p2" } }), /来源任务/);
+  await assert.rejects(() => library.saveArtifactAsync({ artifactId: "owned-artifact", spaceId: personal.id, owner: { type: "personal" } }), /来源任务/);
   assert.equal(library.listAllItems().length, itemCountBeforeRejectedSave, "rejected source/target owners create no library items");
-  const savedArtifact = library.saveArtifact({ artifactId: "owned-artifact", spaceId: p1.id, owner: { type: "project", projectId: "p1" } });
+  const savedArtifact = await library.saveArtifactAsync({ artifactId: "owned-artifact", spaceId: p1.id, owner: { type: "project", projectId: "p1" } });
   assert.equal(readFileSync(library.absolutePath(savedArtifact), "utf8"), "initial artifact payload");
   db.connection.prepare("UPDATE tasks SET project_id = 'p2', space_id = 'sibling' WHERE id = 'artifact-source'").run();
   writeFileSync(artifactFile, "changed after source task moved");
-  assert.throws(() => library.saveArtifact({ artifactId: "owned-artifact", spaceId: p1.id, owner: { type: "project", projectId: "p1" } }), /来源任务/);
-  assert.throws(() => library.saveArtifact({ artifactId: "owned-artifact", spaceId: ownedChild.id, owner: { type: "workspace", workspaceId: "child" } }), /来源任务/);
+  await assert.rejects(() => library.saveArtifactAsync({ artifactId: "owned-artifact", spaceId: p1.id, owner: { type: "project", projectId: "p1" } }), /来源任务/);
+  await assert.rejects(() => library.saveArtifactAsync({ artifactId: "owned-artifact", spaceId: ownedChild.id, owner: { type: "workspace", workspaceId: "child" } }), /来源任务/);
   assert.equal(readFileSync(library.absolutePath(savedArtifact), "utf8"), "initial artifact payload", "stale owner is rejected before refreshing an existing saved copy");
   assert.equal(library.listAllItems().length, itemCountBeforeRejectedSave + 1);
-  assert.equal(library.saveArtifact({ artifactId: "owned-artifact", spaceId: ownedSibling.id, owner: { type: "workspace", workspaceId: "sibling" } }).sourceArtifactId, "owned-artifact", "workspace ownership uses the live task, not stale artifacts.space_id");
+  assert.equal((await library.saveArtifactAsync({ artifactId: "owned-artifact", spaceId: ownedSibling.id, owner: { type: "workspace", workspaceId: "sibling" } })).sourceArtifactId, "owned-artifact", "workspace ownership uses the live task, not stale artifacts.space_id");
   db.connection.prepare("UPDATE tasks SET project_id = NULL WHERE id = 'artifact-source'").run();
-  assert.throws(() => library.saveArtifact({ artifactId: "owned-artifact", spaceId: personal.id, owner: { type: "personal" } }), /来源任务/, "personal rejects tasks that still belong to a workspace");
+  await assert.rejects(() => library.saveArtifactAsync({ artifactId: "owned-artifact", spaceId: personal.id, owner: { type: "personal" } }), /来源任务/, "personal rejects tasks that still belong to a workspace");
   db.connection.prepare("UPDATE tasks SET space_id = NULL WHERE id = 'artifact-source'").run();
-  assert.equal(library.saveArtifact({ artifactId: "owned-artifact", spaceId: personal.id, owner: { type: "personal" } }).sourceArtifactId, "owned-artifact");
+  assert.equal((await library.saveArtifactAsync({ artifactId: "owned-artifact", spaceId: personal.id, owner: { type: "personal" } })).sourceArtifactId, "owned-artifact");
 
   // Many out-of-scope, strongly matching documents must not consume the result limit.
-  const precision = item(personal.id, "precise explicit reference", null, `precisionsearchterm ${"padding ".repeat(200)}`);
-  library.attachToTask({ itemId: precision.id, taskId: "project-only" });
-  for (let i = 0; i < 12; i += 1) item(personal.id, `hidden rank ${i}`, null, "precisionsearchterm");
+  const precision = await item(personal.id, "precise explicit reference", null, `precisionsearchterm ${"padding ".repeat(200)}`);
+  await library.attachToTaskAsync({ itemId: precision.id, taskId: "project-only" });
+  for (let i = 0; i < 12; i += 1) await item(personal.id, `hidden rank ${i}`, null, "precisionsearchterm");
   assert.deepEqual(library.retrieveInScope("precisionsearchterm", library.resolveTaskScope("project-only"), { limit: 1 }).map((hit) => hit.itemId), [precision.id]);
   assert.deepEqual(repo.searchChunks("precisionsearchterm", { spaceIds: new Set(), itemIds: new Set([precision.id]), limit: 1 }).map((hit) => hit.itemId), [precision.id]);
   assert.deepEqual(library.retrieve("precisionsearchterm", { itemIds: new Set([precision.id]), limit: 1 }).map((hit) => hit.itemId), [precision.id], "item-only query does not default back to all spaces");
@@ -210,24 +212,24 @@ try {
   db.archiveSpace("external", true);
   assert(library.isItemVisibleInScope(boundItem, library.resolveTaskScope("combined")), "explicit archived sources remain readable as historical evidence");
   assert.equal(library.isItemWritableInScope(boundItem, library.resolveTaskScope("combined")), false);
-  assert.throws(() => library.writeContent({ id: boundItem.id, content: "must not write" }), /归档/);
+  await assert.rejects(() => library.writeContentAsync({ id: boundItem.id, content: "must not write" }), /归档/);
   db.archiveSpace("external", false);
   db.connection.prepare("UPDATE projects SET archived = 1 WHERE id = 'p1'").run();
   assert.equal(library.resolveTaskScope("combined").writableSpaceIds.size, 0, "archived project makes the entire task read only");
   assert.equal(library.isItemWritableInScope(directItem, scope), false, "cached scopes revalidate project archival");
-  assert.throws(() => library.defaultSpaceForTask("combined"), /归档/);
-  assert.throws(() => library.attachToTask({ itemId: privatePersonal.id, taskId: "combined" }), /归档/);
-  assert.throws(() => library.detachFromTask({ itemId: attachedPersonal.id, taskId: "combined" }), /归档/);
+  await assert.rejects(() => library.defaultSpaceForTaskAsync("combined"), /归档/);
+  await assert.rejects(() => library.attachToTaskAsync({ itemId: privatePersonal.id, taskId: "combined" }), /归档/);
+  await assert.rejects(() => library.detachFromTaskAsync({ itemId: attachedPersonal.id, taskId: "combined" }), /归档/);
   db.connection.prepare("UPDATE projects SET archived = 0 WHERE id = 'p1'").run();
   db.connection.exec("INSERT INTO projects(id,name,archived,created_at,updated_at) VALUES ('archived-empty','Archived without library',1,1,1)");
   task("archived-empty-task", "archived-empty", "child");
-  assert.throws(() => library.defaultSpaceForTask("archived-empty-task"), /归档/);
+  await assert.rejects(() => library.defaultSpaceForTaskAsync("archived-empty-task"), /归档/);
   assert.equal(library.listProjectSpaces("archived-empty").length, 0, "default resolution cannot create a library for an archived project");
 
   // A workspace deletion must preserve owned documents and every task/binding until the user clears it.
   workspace("delete-leaf");
-  const deleteOwner = library.ensureOwnedSpace({ type: "workspace", workspaceId: "delete-leaf" });
-  const protectedItem = item(deleteOwner.id, "protected document");
+  const deleteOwner = await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "delete-leaf" });
+  const protectedItem = await item(deleteOwner.id, "protected document");
   const protectedPath = library.absolutePath(protectedItem);
   assert(db.hasSpaceDeleteBlockers("delete-leaf"), "preflight blocks deletion before any dependent service side effects");
   assert.throws(() => db.deleteSpace("delete-leaf"), /自有资料/);
@@ -235,7 +237,7 @@ try {
   assert.throws(() => db.deleteSpaceTree("root"), /自有资料/);
   assert.equal(db.getTask("combined")?.spaceId, "child", "failed tree deletion is atomic");
   assert(db.getSpace("root") && db.getSpace("child"));
-  library.deleteItem(protectedItem.id);
+  await library.deleteItemAsync(protectedItem.id);
   bindings.bind("delete-leaf", personal.id);
   bindings.bind("root", deleteOwner.id);
   db.deleteSpace("delete-leaf");
@@ -249,16 +251,16 @@ try {
   let migrating = new AppDatabase(migrationPath);
   migrating.connection.exec("INSERT INTO projects(id,name,created_at,updated_at) VALUES ('mp','Migration Project',1,1); INSERT INTO spaces(id,name,created_at,updated_at) VALUES ('mw','Migration Workspace',1,1); INSERT INTO tasks(id,title,status,updated_at,project_id,space_id) VALUES ('mt','Migration Task','pending',1,'mp','mw')");
   let migrationLibrary = new LibraryService(migrating, { libraryRoot: migrationLibraryRoot });
-  const oldOwner = migrationLibrary.createSpace({ name: "Existing library", projectId: "mp" });
-  const oldFolder = migrationLibrary.createCollection({ spaceId: oldOwner.id, name: "Existing folder" });
-  const oldItem = migrationLibrary.createItem({ spaceId: oldOwner.id, collectionId: oldFolder.id, kind: "markdown", title: "Existing preserved file" });
-  migrationLibrary.writeContent({ id: oldItem.id, content: "project historical revision" });
-  migrationLibrary.writeContent({ id: oldItem.id, content: "unchanged migration payload" });
-  const oldPersonalOwner = migrationLibrary.ensureOwnedSpace({ type: "personal" });
-  const oldPersonal = migrationLibrary.createItem({ spaceId: oldPersonalOwner.id, kind: "markdown", title: "Existing personal document" });
-  migrationLibrary.writeContent({ id: oldPersonal.id, content: "personal historical revision" });
-  migrationLibrary.writeContent({ id: oldPersonal.id, content: "personal migration payload" });
-  migrationLibrary.attachToTask({ itemId: oldItem.id, taskId: "mt" });
+  const oldOwner = await migrationLibrary.createSpaceAsync({ name: "Existing library", projectId: "mp" });
+  const oldFolder = await migrationLibrary.createCollectionAsync({ spaceId: oldOwner.id, name: "Existing folder" });
+  const oldItem = await migrationLibrary.createItemAsync({ spaceId: oldOwner.id, collectionId: oldFolder.id, kind: "markdown", title: "Existing preserved file" });
+  await migrationLibrary.writeContentAsync({ id: oldItem.id, content: "project historical revision" });
+  await migrationLibrary.writeContentAsync({ id: oldItem.id, content: "unchanged migration payload" });
+  const oldPersonalOwner = await migrationLibrary.ensureOwnedSpaceAsync({ type: "personal" });
+  const oldPersonal = await migrationLibrary.createItemAsync({ spaceId: oldPersonalOwner.id, kind: "markdown", title: "Existing personal document" });
+  await migrationLibrary.writeContentAsync({ id: oldPersonal.id, content: "personal historical revision" });
+  await migrationLibrary.writeContentAsync({ id: oldPersonal.id, content: "personal migration payload" });
+  await migrationLibrary.attachToTaskAsync({ itemId: oldItem.id, taskId: "mt" });
   new WorkspaceLibraryBindingService(migrating).bindCollection("mw", oldOwner.id, oldFolder.id);
   migrating.connection.prepare("INSERT INTO project_context_pins(id,project_id,item_id,created_at) VALUES ('migration-pin','mp',?,1)").run(oldItem.id);
   const oldPath = migrationLibrary.absolutePath(oldItem);
@@ -298,12 +300,12 @@ try {
   assert.equal(migrationLibrary.listTaskReferences("mt").items[0]?.id, oldItem.id);
   assert.equal(new WorkspaceLibraryBindingService(migrating).listCollectionsByWorkspace("mw")[0]?.collectionId, oldFolder.id);
   assert.equal((migrating.connection.prepare("SELECT item_id FROM project_context_pins WHERE id = 'migration-pin'").get() as { item_id: string }).item_id, oldItem.id);
-  const newOwnerId = migrationLibrary.ensureOwnedSpace({ type: "workspace", workspaceId: "mw" }).id;
+  const newOwnerId = (await migrationLibrary.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "mw" })).id;
   migrating.close();
   migrating = new AppDatabase(migrationPath);
   migrationLibrary = new LibraryService(migrating, { libraryRoot: migrationLibraryRoot });
-  assert.equal(migrationLibrary.ensureOwnedSpace({ type: "workspace", workspaceId: "mw" }).id, newOwnerId, "additive migration and lazy ownership stay idempotent after restart");
-  assert.equal(migrationLibrary.ensureOwnedSpace({ type: "project", projectId: "mp" }).id, oldOwner.id);
+  assert.equal((await migrationLibrary.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "mw" })).id, newOwnerId, "additive migration and lazy ownership stay idempotent after restart");
+  assert.equal((await migrationLibrary.ensureOwnedSpaceAsync({ type: "project", projectId: "mp" })).id, oldOwner.id);
   for (const entry of preservedVersions) assert.deepEqual(migrationLibrary.listVersions(entry.itemId), entry.versions, "a second startup does not rewrite version history");
   migrating.close();
 
@@ -312,3 +314,8 @@ try {
   db.close();
   rmSync(root, { recursive: true, force: true });
 }
+
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

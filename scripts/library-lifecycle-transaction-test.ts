@@ -44,8 +44,8 @@ async function verifyHostLifecycleTransactions(): Promise<void> {
     const personal = library.ensureReady();
 
     // 1. title-only metadata update must compensate when FTS refresh fails.
-    const text = library.createItem({ spaceId: personal.id, collectionId: null, kind: "markdown", title: "Old Unique Title" });
-    library.writeContent({ id: text.id, content: "body-stable" });
+    const text = await library.createItemAsync({ spaceId: personal.id, collectionId: null, kind: "markdown", title: "Old Unique Title" });
+    await library.writeContentAsync({ id: text.id, content: "body-stable" });
     const realRefreshFts = internal.refreshFts.bind(internal);
     let ftsCalls = 0;
     internal.refreshFts = (item: unknown) => {
@@ -53,18 +53,18 @@ async function verifyHostLifecycleTransactions(): Promise<void> {
       if (ftsCalls === 1) throw new Error("fixture title fts failure");
       return realRefreshFts(item);
     };
-    assert.throws(() => library.updateItem({ id: text.id, title: "New Unique Title" }), /fixture title fts failure/);
+    await assert.rejects(() => library.updateItemAsync({ id: text.id, title: "New Unique Title" }), /fixture title fts failure/);
     internal.refreshFts = realRefreshFts;
     assert.equal(library.getItem(text.id)!.title, "Old Unique Title", "title metadata restored after FTS failure");
-    assert(library.search("Old Unique Title").some((row) => row.id === text.id), "old FTS title restored");
-    assert.equal(library.search("New Unique Title").some((row) => row.id === text.id), false, "failed title never leaks into FTS");
+    assert((await library.searchAsync({ query: "Old Unique Title" })).some((row) => row.id === text.id), "old FTS title restored");
+    assert.equal((await library.searchAsync({ query: "New Unique Title" })).some((row) => row.id === text.id), false, "failed title never leaks into FTS");
 
     // 2. Collection recursive deletion: any DB failure rolls back all rows before files are touched.
-    const space = library.createSpace({ name: "Project Space", projectId: "p1" });
-    const parent = library.createCollection({ spaceId: space.id, parentId: null, name: "Parent" });
-    const child = library.createCollection({ spaceId: space.id, parentId: parent.id, name: "Child" });
-    const pItem = library.createItem({ spaceId: space.id, collectionId: parent.id, kind: "markdown", title: "Parent item" });
-    const cItem = library.createItem({ spaceId: space.id, collectionId: child.id, kind: "markdown", title: "Child item" });
+    const space = await library.createSpaceAsync({ name: "Project Space", projectId: "p1" });
+    const parent = await library.createCollectionAsync({ spaceId: space.id, parentId: null, name: "Parent" });
+    const child = await library.createCollectionAsync({ spaceId: space.id, parentId: parent.id, name: "Child" });
+    const pItem = await library.createItemAsync({ spaceId: space.id, collectionId: parent.id, kind: "markdown", title: "Parent item" });
+    const cItem = await library.createItemAsync({ spaceId: space.id, collectionId: child.id, kind: "markdown", title: "Child item" });
     const pPath = library.absolutePath(pItem);
     const cPath = library.absolutePath(cItem);
     const realDeleteCollection = repo.deleteCollection.bind(repo);
@@ -74,13 +74,13 @@ async function verifyHostLifecycleTransactions(): Promise<void> {
       if (collectionDeletes === 1) throw new Error("fixture collection DB failure");
       return realDeleteCollection(id);
     };
-    assert.throws(() => library.deleteCollection(parent.id), /fixture collection DB failure/);
+    await assert.rejects(() => library.deleteCollectionAsync(parent.id), /fixture collection DB failure/);
     repo.deleteCollection = realDeleteCollection;
     assert(library.getCollection(parent.id), "parent collection row survives rolled-back delete");
     assert(library.getCollection(child.id), "child collection row survives rolled-back delete");
     assert(library.getItem(pItem.id) && library.getItem(cItem.id), "item rows survive rolled-back collection delete");
     assert(existsSync(pPath) && existsSync(cPath), "managed files are untouched before durable collection commit");
-    library.deleteCollection(parent.id);
+    await library.deleteCollectionAsync(parent.id);
     assert.equal(library.getCollection(parent.id), null);
     assert.equal(library.getCollection(child.id), null);
     assert.equal(library.getItem(pItem.id), null);
@@ -89,21 +89,21 @@ async function verifyHostLifecycleTransactions(): Promise<void> {
     assert.equal(existsSync(cPath), false);
 
     // 3. Space deletion: failure at the final space-row delete rolls back item/collection deletion too.
-    const doomed = library.createSpace({ name: "Doomed Space", projectId: "p1" });
-    const doomedCollection = library.createCollection({ spaceId: doomed.id, parentId: null, name: "Folder" });
-    const doomedRootItem = library.createItem({ spaceId: doomed.id, collectionId: null, kind: "markdown", title: "Root item" });
-    const doomedNestedItem = library.createItem({ spaceId: doomed.id, collectionId: doomedCollection.id, kind: "markdown", title: "Nested item" });
+    const doomed = await library.createSpaceAsync({ name: "Doomed Space", projectId: "p1" });
+    const doomedCollection = await library.createCollectionAsync({ spaceId: doomed.id, parentId: null, name: "Folder" });
+    const doomedRootItem = await library.createItemAsync({ spaceId: doomed.id, collectionId: null, kind: "markdown", title: "Root item" });
+    const doomedNestedItem = await library.createItemAsync({ spaceId: doomed.id, collectionId: doomedCollection.id, kind: "markdown", title: "Nested item" });
     const rootPath = library.absolutePath(doomedRootItem);
     const nestedPath = library.absolutePath(doomedNestedItem);
     const realDeleteSpace = repo.deleteSpace.bind(repo);
     repo.deleteSpace = () => { throw new Error("fixture space DB failure"); };
-    assert.throws(() => library.deleteSpace(doomed.id), /fixture space DB failure/);
+    await assert.rejects(() => library.deleteSpaceAsync(doomed.id), /fixture space DB failure/);
     repo.deleteSpace = realDeleteSpace;
     assert(library.getSpace(doomed.id), "space row survives transaction rollback");
     assert(library.getCollection(doomedCollection.id), "collection row survives space rollback");
     assert(library.getItem(doomedRootItem.id) && library.getItem(doomedNestedItem.id), "all item rows survive space rollback");
     assert(existsSync(rootPath) && existsSync(nestedPath), "all files survive space rollback");
-    library.deleteSpace(doomed.id);
+    await library.deleteSpaceAsync(doomed.id);
     assert.equal(library.getSpace(doomed.id), null);
     assert.equal(library.getCollection(doomedCollection.id), null);
     assert.equal(library.getItem(doomedRootItem.id), null);
@@ -112,7 +112,7 @@ async function verifyHostLifecycleTransactions(): Promise<void> {
     assert.equal(existsSync(nestedPath), false);
 
     // 4. Item deletion removes its chunk embeddings and search rows in the same transaction.
-    const embedded = library.createItem({ spaceId: personal.id, kind: "markdown", title: "向量级联", content: "墨岩向量关键字" });
+    const embedded = await library.createItemAsync({ spaceId: personal.id, kind: "markdown", title: "向量级联", content: "墨岩向量关键字" });
     const embeddedPath = library.absolutePath(embedded);
     const chunk = db.connection.prepare("SELECT id,hash FROM library_chunks WHERE item_id=? LIMIT 1")
       .get(embedded.id) as { id: string; hash: string } | undefined;
@@ -122,21 +122,21 @@ async function verifyHostLifecycleTransactions(): Promise<void> {
         VALUES (?, 'fixture', '1', ?, 1, ?, 1)
       `).run(chunk.id, chunk.hash, Buffer.alloc(4));
     }
-    library.deleteItem(embedded.id);
+    await library.deleteItemAsync(embedded.id);
     if (chunk) {
       assert.equal(db.connection.prepare("SELECT 1 FROM library_chunk_embeddings WHERE chunk_id=?").get(chunk.id), undefined,
         "item deletion cascades vector rows");
     }
-    assert.deepEqual(library.search("墨岩向量关键字"), [], "item deletion clears the search row");
+    assert.deepEqual(await library.searchAsync({ query: "墨岩向量关键字" }), [], "item deletion clears the search row");
     assert.equal(existsSync(embeddedPath), false, "item deletion removes the managed file after the durable delete");
 
     // 5. Without a Rust writer the cleanup queue stays inert: it never touches a live item's file.
-    const live = library.createItem({ spaceId: personal.id, kind: "markdown", title: "保留文件", content: "同 ID 有效资料" });
+    const live = await library.createItemAsync({ spaceId: personal.id, kind: "markdown", title: "保留文件", content: "同 ID 有效资料" });
     const livePath = library.absolutePath(live);
     db.connection.prepare("INSERT INTO library_file_cleanup VALUES (?,?,?,?)")
       .run(libraryRoot, live.spaceId, live.id, live.filename);
     await library.recoverFileDeletes();
-    assert.equal(library.readContent(live.id).content, "同 ID 有效资料", "stale cleanup cannot delete an occupied path");
+    assert.equal((await library.readContentAsync(live.id)).content, "同 ID 有效资料", "stale cleanup cannot delete an occupied path");
     assert.equal(existsSync(livePath), true, "the live item keeps its managed file");
     db.connection.prepare("DELETE FROM library_file_cleanup WHERE item_id=?").run(live.id);
 
@@ -195,8 +195,8 @@ async function verifyNativeDeletion(): Promise<void> {
     let deleteAttempts = 0;
     let receiptQueries = 0;
     let hostDeletes = 0;
-    const hostDelete = service.deleteItem.bind(service);
-    service.deleteItem = () => { hostDeletes += 1; throw new Error("unknown delete must not fall back to Host"); };
+    const hostDelete = (service as any).deleteItem.bind(service);
+    (service as any).deleteItem = () => { hostDeletes += 1; throw new Error("unknown delete must not fall back to Host"); };
     reader().deleteLibrary = async () => {
       deleteAttempts += 1;
       throw new RuntimeAuditUnknownOperationError("fixture-unconfirmed-delete", "deleteLibrary");
@@ -216,7 +216,7 @@ async function verifyNativeDeletion(): Promise<void> {
     assert(existsSync(pendingPath), "an unconfirmed operation is not reported as a completed deletion");
     reader().deleteLibrary = deleteWithReply;
     reader().queryOperation = queryReceipt;
-    service.deleteItem = hostDelete;
+    (service as any).deleteItem = hostDelete;
     await service.deleteItemAsync(pending.id);
 
     let committedReply: RuntimeLibraryDeleteReply | undefined;

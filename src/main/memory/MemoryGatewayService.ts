@@ -307,15 +307,15 @@ export class MemoryGatewayService {
     };
   }
 
-  get(input: MemoryGatewayIdInput): MemoryRecordDto {
-    const context = this.resolveContext(input);
-    return this.externalizeMemory(this.requireVisible(cleanId(input.id, 120) ?? "", context));
+  async get(input: MemoryGatewayIdInput): Promise<MemoryRecordDto> {
+    const context = await this.resolveContextAsync(input);
+    return this.externalizeMemory(await this.requireVisibleAsync(cleanId(input.id, 120) ?? "", context));
   }
 
-  history(input: MemoryGatewayIdInput) {
-    const context = this.resolveContext(input);
-    const memory = this.requireVisible(cleanId(input.id, 120) ?? "", context);
-    const revisions = this.memory.history(memory.id);
+  async history(input: MemoryGatewayIdInput) {
+    const context = await this.resolveContextAsync(input);
+    const memory = await this.requireVisibleAsync(cleanId(input.id, 120) ?? "", context);
+    const revisions = await this.memory.readHistory(memory.id);
     if (this.isOwnerAccess) return revisions;
     const readableScopes = memory.scopes.filter((scope) => this.scopeReadableByPrincipal(scope.scopeType, scope.scopeId));
     const accessSince = this.options.accessPrincipal?.accessSince;
@@ -328,18 +328,18 @@ export class MemoryGatewayService {
     return revisions.filter((revision) => revision.createdAt > visibleSince);
   }
 
-  stats() {
+  async stats() {
     this.requireMemoryEnabled();
     if (!this.isOwnerAccess) throw new MemoryGatewayError("access_denied", "delegated grants cannot read owner-level Memory statistics", 403);
-    return this.memory.stats();
+    return this.memory.readStats();
   }
 
-  create(input: MemoryGatewayCreateInput): MemoryRecordDto {
+  async create(input: MemoryGatewayCreateInput): Promise<MemoryRecordDto> {
     this.requireMemoryEnabled();
     this.requireWrite();
     assertKnownKind(input.kind);
-    const context = this.resolveContext(input);
-    const scope = this.resolveCreateScope(input, context);
+    const context = await this.resolveContextAsync(input);
+    const scope = await this.resolveCreateScopeAsync(input, context);
     const sourceRef = cleanId(input.sourceRef, 500) ?? "memory-gateway";
     const request: MemoryCreateRequest = {
       kind: input.kind,
@@ -366,15 +366,18 @@ export class MemoryGatewayService {
         excerpt: input.sourceExcerpt,
       }],
     };
-    return this.externalizeMemory(this.memory.create(request));
+    const created = this.db.coreIdentity
+      ? await this.memory.createSettingsMemory(request)
+      : this.memory.create(request);
+    return this.externalizeMemory(created);
   }
 
-  update(input: MemoryGatewayUpdateInput): MemoryRecordDto {
+  async update(input: MemoryGatewayUpdateInput): Promise<MemoryRecordDto> {
     this.requireMemoryEnabled();
     this.requireWrite();
-    const context = this.resolveContext(input);
+    const context = await this.resolveContextAsync(input);
     const id = cleanId(input.id, 120) ?? "";
-    const current = this.requireVisible(id, context);
+    const current = await this.requireVisibleAsync(id, context);
     this.assertWritableMemory(current);
     if (input.kind !== undefined) assertKnownKind(input.kind);
     if (input.status !== undefined) assertKnownStatus(input.status);
@@ -391,7 +394,7 @@ export class MemoryGatewayService {
       externalLastAccessName: actorName,
     };
     const requestedReason = input.changeReason?.trim();
-    return this.externalizeMemory(this.memory.update({
+    const patch = {
       id,
       kind: input.kind,
       title: input.title,
@@ -402,48 +405,56 @@ export class MemoryGatewayService {
       validFrom: input.validFrom,
       validUntil: input.validUntil,
       metadata,
-      changedBy: "tool",
+      changedBy: "tool" as const,
       changeReason: `${this.externalSourceId()}: ${requestedReason || "external update"}`,
-    }));
+    };
+    const updated = this.db.coreIdentity
+      ? await this.memory.updateSettingsMemory(patch)
+      : this.memory.update(patch);
+    return this.externalizeMemory(updated);
   }
 
-  forget(input: MemoryGatewayIdInput): { id: string; forgotten: true } {
+  async forget(input: MemoryGatewayIdInput): Promise<{ id: string; forgotten: true }> {
     this.requireMemoryEnabled();
     this.requireWrite();
-    const context = this.resolveContext(input);
+    const context = await this.resolveContextAsync(input);
     const id = cleanId(input.id, 120) ?? "";
-    const current = this.requireVisible(id, context);
+    const current = await this.requireVisibleAsync(id, context);
     this.assertWritableMemory(current);
-    this.memory.forget(id);
+    if (this.db.coreIdentity) await this.memory.forgetSettingsMemory(id);
+    else this.memory.forget(id);
     return { id, forgotten: true };
   }
 
-  promote(input: MemoryGatewayPromoteInput): MemoryRecordDto {
+  async promote(input: MemoryGatewayPromoteInput): Promise<MemoryRecordDto> {
     this.requireMemoryEnabled();
     this.requireWrite();
-    const context = this.resolveContext(input);
+    const context = await this.resolveContextAsync(input);
     if (!context.taskId) {
       throw new MemoryGatewayError("forbidden_scope", "memory promotion requires an authoritative taskId context", 403);
     }
     const id = cleanId(input.id, 120) ?? "";
-    const memory = this.requireVisible(id, context);
+    const memory = await this.requireVisibleAsync(id, context);
     this.assertWritableMemory(memory);
     assertKnownScope(input.targetScopeType);
     const targetScopeId = cleanId(input.targetScopeId);
     this.assertWritableScope(input.targetScopeType, targetScopeId);
-    if (!this.memory.canPromoteFromTask(context.taskId, input.targetScopeType, targetScopeId)) {
+    if (!await this.memory.canPromoteFromTaskAsync(context.taskId, input.targetScopeType, targetScopeId)) {
       throw new MemoryGatewayError("forbidden_scope", "target scope is outside the authoritative task context", 403);
     }
     if (input.targetScopeType === "global" && !GLOBAL_DIRECT_WRITE_KINDS.has(memory.kind)) {
       throw new MemoryGatewayError("forbidden_scope", `${memory.kind} memories cannot be promoted to global`, 403);
     }
-    return this.externalizeMemory(this.memory.promote(id, input.targetScopeType, targetScopeId));
+    const promoted = this.db.coreIdentity
+      ? await this.memory.promoteFromTaskAsync(context.taskId, id, input.targetScopeType, targetScopeId)
+      : this.memory.promote(id, input.targetScopeType, targetScopeId);
+    return this.externalizeMemory(promoted);
   }
 
-  private resolveCreateScope(
+  private async resolveCreateScopeAsync(
     input: MemoryGatewayCreateInput,
     context: MemoryGatewayResolvedContext,
-  ): { scopeType: MemoryScopeType; scopeId?: string } {
+  ): Promise<{ scopeType: MemoryScopeType; scopeId?: string }> {
     if (context.taskId) {
       const principal = this.options.accessPrincipal;
       const inferred = principal?.kind === "grant" && principal.scopeType !== "all"
@@ -453,8 +464,8 @@ export class MemoryGatewayService {
               ? { scopeType: "workspace" as const, scopeId: context.workspaceId }
               : principal.scopeType === "task"
                 ? { scopeType: "task" as const, scopeId: context.taskId }
-                : this.memory.inferAgentScope(context.taskId))
-        : this.memory.inferAgentScope(context.taskId);
+                : await this.memory.inferAgentScopeAsync(context.taskId))
+        : await this.memory.inferAgentScopeAsync(context.taskId);
       if (!input.scopeType) {
         this.assertWritableScope(inferred.scopeType, inferred.scopeId);
         return inferred;
@@ -558,6 +569,29 @@ export class MemoryGatewayService {
   private externalSourceId(): string {
     const principal = this.options.accessPrincipal;
     return principal ? `memory-gateway:${principal.id}` : "memory-gateway:owner";
+  }
+
+  private async requireVisibleAsync(id: string, context: MemoryGatewayResolvedContext): Promise<MemoryRecordDto> {
+    if (!id) throw new MemoryGatewayError("not_found", "memory not found in the requested context", 404);
+    if (this.memory.usesCoreRecall) {
+      let memory: MemoryRecordDto | undefined;
+      if (context.taskId) {
+        memory = (await this.memory.readCurrentCoreMemory(id, context))?.memory;
+      } else {
+        const record = await this.memory.readRecord(id);
+        if (record && record.status !== "invalid") {
+          const chain = await this.memory.resolveScopeChainAsync(context);
+          if (record.scopes.some((s) => chain.some((c) => c.scopeType === s.scopeType && (c.scopeId ?? "") === (s.scopeId ?? "")))) {
+            memory = record;
+          }
+        }
+      }
+      if (!memory || !this.memoryReadableByPrincipal(memory)) {
+        throw new MemoryGatewayError("not_found", "memory not found in the requested context", 404);
+      }
+      return memory;
+    }
+    return this.requireVisible(id, context);
   }
 
   private requireVisible(id: string, context: MemoryGatewayResolvedContext): MemoryRecordDto {

@@ -63,13 +63,13 @@ async function main(): Promise<void> {
     // [1] Runtime failure is only corroborating evidence and cannot independently create a revision.
     let refresh = await agent.refreshKernelSkillRevisionCandidates();
     assert.equal(refresh.evaluated, 1);
-    assert.equal(agent.kernelSkillRevisionCandidates(undefined, 20).length, 0, "failed outcome alone must not create Revision Candidate");
+    assert.equal((await agent.kernelSkillRevisionCandidates(undefined, 20)).length, 0, "failed outcome alone must not create Revision Candidate");
 
     // [2] Explicit negative feedback without concrete note is reviewable but cannot be approved.
     effectiveness.setFeedback(invocation.id, "needs_revision");
     refresh = await agent.refreshKernelSkillRevisionCandidates();
     assert.equal(refresh.created, 1);
-    let revisions = agent.kernelSkillRevisionCandidates(undefined, 20);
+    let revisions = await agent.kernelSkillRevisionCandidates(undefined, 20);
     const draft = revisions.find((item) => item.skillId === installed.id && item.baseCandidateId === baseCandidateId && item.status === "draft");
     assert.ok(draft, "note-less negative feedback creates draft revision");
     assert.equal(draft!.failedInvocationCount, 1, "failed invocation is retained as corroborating evidence");
@@ -79,7 +79,7 @@ async function main(): Promise<void> {
     // [3] A concrete correction creates a ready candidate and preserves the full v1 snapshot.
     effectiveness.setFeedback(invocation.id, "needs_revision", "输出前必须校验输入单位，单位不一致时先转换，不能直接计算。");
     refresh = await agent.refreshKernelSkillRevisionCandidates();
-    revisions = agent.kernelSkillRevisionCandidates(undefined, 20);
+    revisions = await agent.kernelSkillRevisionCandidates(undefined, 20);
     const ready = revisions.find((item) => item.skillId === installed.id && item.baseCandidateId === baseCandidateId && item.status === "ready");
     assert.ok(ready, "explicit feedback note promotes a new revision candidate to ready");
     assert.equal(ready!.baseInstructions, baseSource!.instructions, "candidate stores immutable base Skill snapshot");
@@ -88,7 +88,7 @@ async function main(): Promise<void> {
     const stableReadyId = ready!.id;
     effectiveness.setFeedback(invocation.id, "needs_revision", "输出前必须校验输入单位，单位不一致时先转换，不能直接计算。");
     const sameFeedbackRefresh = await agent.refreshKernelSkillRevisionCandidates();
-    const sameReady = agent.kernelSkillRevisionCandidates(undefined, 20).find((item) => item.id === stableReadyId);
+    const sameReady = (await agent.kernelSkillRevisionCandidates(undefined, 20)).find((item) => item.id === stableReadyId);
     assert.equal(sameFeedbackRefresh.created, 0, "re-saving identical negative feedback must not churn Revision Candidate ids");
     assert.equal(sameReady?.status, "ready", "same evidence content keeps the same ready candidate");
 
@@ -119,8 +119,8 @@ async function main(): Promise<void> {
       toolCallId: "read-v2",
     });
     effectiveness.markTurnOutcome("rev-task", "a-v2", "completed");
-    agent.setKernelSkillFeedback(v2Invocation.id, "incorrect", "遇到未知单位时必须停止并向用户确认，不允许猜测。");
-    const v3Ready = agent.kernelSkillRevisionCandidates(undefined, 20).find(
+    await agent.setKernelSkillFeedback(v2Invocation.id, "incorrect", "遇到未知单位时必须停止并向用户确认，不允许猜测。");
+    const v3Ready = (await agent.kernelSkillRevisionCandidates(undefined, 20)).find(
       (item) => item.skillId === installed.id && item.baseCandidateId === ready!.id && item.status === "ready",
     );
     assert.ok(v3Ready, "v2 negative feedback generates a version-isolated v3 candidate");
@@ -132,7 +132,7 @@ async function main(): Promise<void> {
       /已发生变化/,
       "manual Skill edits after candidate generation must block approval",
     );
-    assert.equal(agent.kernelSkillRevisionCandidates(undefined, 20).find((item) => item.id === v3Ready!.id)?.status, "stale");
+    assert.equal((await agent.kernelSkillRevisionCandidates(undefined, 20)).find((item) => item.id === v3Ready!.id)?.status, "stale");
     assert.match(readFileSync(skillPath, "utf-8"), /Do not overwrite me/, "stale approval guard preserves manual edit bytes");
 
     // [7] Uninstalled learned Skills cannot leave actionable revision candidates behind.
@@ -152,12 +152,12 @@ async function main(): Promise<void> {
       kind: "command",
     });
     effectiveness.markTurnOutcome("rev-task", "a-orphan", "completed");
-    agent.setKernelSkillFeedback(orphanEff.id, "needs_revision", "新版本必须先检查目标对象是否存在。");
-    const orphanReady = agent.kernelSkillRevisionCandidates(undefined, 50).find((item) => item.skillId === orphan.id && item.status === "ready");
+    await agent.setKernelSkillFeedback(orphanEff.id, "needs_revision", "新版本必须先检查目标对象是否存在。");
+    const orphanReady = (await agent.kernelSkillRevisionCandidates(undefined, 50)).find((item) => item.skillId === orphan.id && item.status === "ready");
     assert.ok(orphanReady);
     skills.uninstall(orphan.id);
     await agent.refreshKernelSkillRevisionCandidates();
-    assert.equal(agent.kernelSkillRevisionCandidates(undefined, 50).find((item) => item.id === orphanReady!.id)?.status, "stale", "uninstalling learned Skill stales open revision candidates");
+    assert.equal((await agent.kernelSkillRevisionCandidates(undefined, 50)).find((item) => item.id === orphanReady!.id)?.status, "stale", "uninstalling learned Skill stales open revision candidates");
 
     // [8] Crash recovery: file replacement already happened while DB candidate is still ready.
     const crash = skills.installLearnedSkill({
@@ -176,8 +176,8 @@ async function main(): Promise<void> {
       kind: "command",
     });
     effectiveness.markTurnOutcome("rev-task", "a-crash", "completed");
-    agent.setKernelSkillFeedback(crashEff.id, "incorrect", "新版必须输出 recovery marker。");
-    const crashReady = agent.kernelSkillRevisionCandidates(undefined, 50).find((item) => item.skillId === crash.id && item.status === "ready");
+    await agent.setKernelSkillFeedback(crashEff.id, "incorrect", "新版必须输出 recovery marker。");
+    const crashReady = (await agent.kernelSkillRevisionCandidates(undefined, 50)).find((item) => item.skillId === crash.id && item.status === "ready");
     assert.ok(crashReady);
     // Simulate successful filesystem swap immediately before process death: do not mark DB materialized.
     skills.installLearnedSkill({
@@ -191,7 +191,7 @@ async function main(): Promise<void> {
       sourceMemoryIds: crashReady!.sourceMemoryIds,
       scopeType: "global",
     });
-    assert.equal(agent.kernelSkillRevisionCandidates(undefined, 50).find((item) => item.id === crashReady!.id)?.status, "ready");
+    assert.equal((await agent.kernelSkillRevisionCandidates(undefined, 50)).find((item) => item.id === crashReady!.id)?.status, "ready");
     const recovered = await agent.approveKernelSkillRevisionCandidate(crashReady!.id);
     assert.equal(recovered.candidate.status, "materialized", "approval recovers file-swapped/DB-unmarked crash window");
     assert.equal(recovered.candidate.materializedVersion, "1.0.1", "crash recovery must not bump to an accidental second patch version");

@@ -29,8 +29,7 @@ import type {
 /** 主进程判定"任务空闲"，由 AgentService 窄接口提供（§11.2） */
 export interface ConversationBranchAgentPort {
   isTaskBusy(taskId: string): boolean;
-  resolveTaskExecutionWorkspaceCwd(taskId: string): string;
-  resolveTaskExecutionWorkspaceCwdAsync?(taskId: string): Promise<string>;
+  resolveTaskExecutionWorkspaceCwdAsync(taskId: string): Promise<string>;
   getAppSettings(): { conversationBranchEnabled?: boolean; taskConnectorIds?: Record<string, string[]> };
   setTaskConnectorIds(taskId: string, connectorIds: string[]): void;
   previewConversationBranch(request: CreateConversationBranchRequest): Promise<DurableBranchAnchor>;
@@ -81,9 +80,7 @@ export class ConversationBranchService {
     if (this.deps.agent.isTaskBusy(task.id)) {
       return failure("TASK_BUSY", "当前任务仍在运行，请先停止生成后再创建分支。");
     }
-    const sourceCwd = this.deps.agent.resolveTaskExecutionWorkspaceCwdAsync
-      ? await this.deps.agent.resolveTaskExecutionWorkspaceCwdAsync(task.id)
-      : this.deps.agent.resolveTaskExecutionWorkspaceCwd(task.id);
+    const sourceCwd = await this.deps.agent.resolveTaskExecutionWorkspaceCwdAsync(task.id);
     const strategy = await this.resolveStrategyAsync(task, req.workspaceStrategy);
     const preview: ConversationBranchPreviewDto = { ok: true, strategy };
     if (strategy === "current_snapshot") {
@@ -167,9 +164,7 @@ export class ConversationBranchService {
       return fail("TASK_BUSY", "当前任务仍在运行，请先停止生成后再创建分支。");
     }
 
-    const sourceCwd = this.deps.agent.resolveTaskExecutionWorkspaceCwdAsync
-      ? await this.deps.agent.resolveTaskExecutionWorkspaceCwdAsync(task.id)
-      : this.deps.agent.resolveTaskExecutionWorkspaceCwd(task.id);
+    const sourceCwd = await this.deps.agent.resolveTaskExecutionWorkspaceCwdAsync(task.id);
     let resolved: DurableBranchAnchor;
     try {
       resolved = await this.deps.agent.previewConversationBranch(req);

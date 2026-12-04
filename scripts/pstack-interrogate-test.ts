@@ -154,9 +154,11 @@ try {
       const observed = Object.create(api) as Api;
       Object.defineProperty(observed, "executeTool", { value: async (...args: Parameters<Api["executeTool"]>) => {
         const result = await api.executeTool(...args);
+        if ("result" in result && typeof result.result === "function") return result;
+        const completed = result as unknown as { details?: unknown };
         if (mode === "missing-receipt") return { ...result, details: {} };
         if (mode === "contradicted") {
-          const details = structuredClone(result.details) as { executionReceipt: { status: string } };
+          const details = structuredClone(completed.details) as { executionReceipt: { status: string } };
           details.executionReceipt.status = "passed";
           return { ...result, details };
         }

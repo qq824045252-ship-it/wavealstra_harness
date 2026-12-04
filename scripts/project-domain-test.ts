@@ -1164,7 +1164,7 @@ try {
       new ProjectRepository(beforeRestart.connection),
       new MemoryService(beforeRestart, { semantic: false }),
     );
-    const restartProject = restartService.create({ name: "Restart Project", instructions: "Persist me" });
+    const restartProject = await restartService.createAsync({ name: "Restart Project", instructions: "Persist me" });
     beforeRestart.upsertTask({
       id: "restart-task",
       title: "Restart Task",

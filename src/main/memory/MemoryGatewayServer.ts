@@ -222,7 +222,7 @@ export function createMemoryGatewayMcpServer(gateway: MemoryGatewayService): Mcp
     inputSchema: idRequestSchema,
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, async (input) => {
-    try { return toolResult(gateway.get(input)); } catch (error) { return toolError(error); }
+    try { return toolResult(await gateway.get(input)); } catch (error) { return toolError(error); }
   });
 
   server.registerTool("memory_history", {
@@ -230,7 +230,7 @@ export function createMemoryGatewayMcpServer(gateway: MemoryGatewayService): Mcp
     inputSchema: idRequestSchema,
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, async (input) => {
-    try { return toolResult(gateway.history(input)); } catch (error) { return toolError(error); }
+    try { return toolResult(await gateway.history(input)); } catch (error) { return toolError(error); }
   });
 
   server.registerTool("memory_context", {
@@ -246,7 +246,7 @@ export function createMemoryGatewayMcpServer(gateway: MemoryGatewayService): Mcp
       description: "Read owner-level Memory Kernel statistics.",
       annotations: { readOnlyHint: true, openWorldHint: false },
     }, async () => {
-      try { return toolResult(gateway.stats()); } catch (error) { return toolError(error); }
+      try { return toolResult(await gateway.stats()); } catch (error) { return toolError(error); }
     });
   }
 
@@ -256,7 +256,7 @@ export function createMemoryGatewayMcpServer(gateway: MemoryGatewayService): Mcp
       inputSchema: createSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     }, async (input) => {
-      try { return toolResult(gateway.create(input)); } catch (error) { return toolError(error); }
+      try { return toolResult(await gateway.create(input)); } catch (error) { return toolError(error); }
     });
 
     server.registerTool("memory_update", {
@@ -264,7 +264,7 @@ export function createMemoryGatewayMcpServer(gateway: MemoryGatewayService): Mcp
       inputSchema: updateSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     }, async (input) => {
-      try { return toolResult(gateway.update(input)); } catch (error) { return toolError(error); }
+      try { return toolResult(await gateway.update(input)); } catch (error) { return toolError(error); }
     });
 
     server.registerTool("memory_promote", {
@@ -272,7 +272,7 @@ export function createMemoryGatewayMcpServer(gateway: MemoryGatewayService): Mcp
       inputSchema: promoteSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     }, async (input) => {
-      try { return toolResult(gateway.promote(input)); } catch (error) { return toolError(error); }
+      try { return toolResult(await gateway.promote(input)); } catch (error) { return toolError(error); }
     });
 
     server.registerTool("memory_forget", {
@@ -280,7 +280,7 @@ export function createMemoryGatewayMcpServer(gateway: MemoryGatewayService): Mcp
       inputSchema: idRequestSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     }, async (input) => {
-      try { return toolResult(gateway.forget(input)); } catch (error) { return toolError(error); }
+      try { return toolResult(await gateway.forget(input)); } catch (error) { return toolError(error); }
     });
   }
 
@@ -431,7 +431,7 @@ export class MemoryGatewayServer {
 
   private async handleHttpApi(req: IncomingMessage, res: ServerResponse, path: string, gateway: MemoryGatewayService): Promise<void> {
     if (req.method === "GET" && path === "/v1/memory/stats") {
-      sendJson(res, 200, { ok: true, data: gateway.stats() });
+      sendJson(res, 200, { ok: true, data: await gateway.stats() });
       return;
     }
     if (req.method !== "POST") {
@@ -442,13 +442,13 @@ export class MemoryGatewayServer {
     let data: unknown;
     switch (path) {
       case "/v1/memory/search": data = await gateway.search(searchSchema.parse(body)); break;
-      case "/v1/memory/get": data = gateway.get(idRequestSchema.parse(body)); break;
-      case "/v1/memory/history": data = gateway.history(idRequestSchema.parse(body)); break;
+      case "/v1/memory/get": data = await gateway.get(idRequestSchema.parse(body)); break;
+      case "/v1/memory/history": data = await gateway.history(idRequestSchema.parse(body)); break;
       case "/v1/memory/context": data = await gateway.resolveMemoryContext(memoryContextSchema.parse(body)); break;
-      case "/v1/memory/create": data = gateway.create(createSchema.parse(body)); break;
-      case "/v1/memory/update": data = gateway.update(updateSchema.parse(body)); break;
-      case "/v1/memory/forget": data = gateway.forget(idRequestSchema.parse(body)); break;
-      case "/v1/memory/promote": data = gateway.promote(promoteSchema.parse(body)); break;
+      case "/v1/memory/create": data = await gateway.create(createSchema.parse(body)); break;
+      case "/v1/memory/update": data = await gateway.update(updateSchema.parse(body)); break;
+      case "/v1/memory/forget": data = await gateway.forget(idRequestSchema.parse(body)); break;
+      case "/v1/memory/promote": data = await gateway.promote(promoteSchema.parse(body)); break;
       default:
         sendJson(res, 404, { ok: false, error: { code: "not_found", message: "route not found" } });
         return;

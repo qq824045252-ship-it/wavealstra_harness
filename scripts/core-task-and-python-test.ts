@@ -1527,7 +1527,7 @@ try {
   const seeded = await writer.commit([[{ type: "conversation", value: { id: originId } },
     { type: "conversation", value: { id: otherConversationId } }, userEntry(originEntry, originId), userEntry(otherEntry, otherConversationId),
     inputReceipt(submission, originId, originEntry), inputReceipt(otherSubmission, otherConversationId, otherEntry)]], () => undefined, BACKGROUND_CONTEXT);
-  assert.equal(seeded.stored, 1, seeded.refused instanceof Error ? seeded.refused.message : undefined);
+  assert.equal(seeded.stored, 1, seeded.kind === "refused" && seeded.refused instanceof Error ? seeded.refused.message : undefined);
   await ui.batch4aWrite({ kind: "dotsReplyRememberOrigin", source: originalSource, conversationId: originId, entryId: originEntry });
   await recordForegroundPolicy(originalSource);
   const handoffDraft = { spaceId: space.id, text: "First proposed handoff",

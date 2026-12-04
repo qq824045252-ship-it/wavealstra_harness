@@ -80,11 +80,11 @@ async function main(): Promise<void> {
   ok(DbIpc.getProjectStatus === "db:getProjectStatus" && DbIpc.recordProjectReview === "db:recordProjectReview", "0. UI IPC 通道常量已注册（Cockpit 接线契约）");
 
   /* 1. 派生规则：任务/计划/记忆 → blockers/atRisks/nextActions/health */
-  const todoOverdue = projects.createTodo({ projectId: "proj-a", title: "逾期交付项", status: "doing", dueAt: NOW - 5 * DAY, priority: "high" });
-  const todoDoing = projects.createTodo({ projectId: "proj-a", title: "正常进行项", status: "doing", dueAt: NOW + 2 * DAY });
-  projects.createTodo({ projectId: "proj-a", title: "已完成项", status: "done" });
-  projects.createMemory({ projectId: "proj-a", kind: "risk", title: "供应商风险", importance: 2 }, { sourceType: "agent", sourceTaskId: "task-a1" });
-  projects.createMemory({ projectId: "proj-a", kind: "open_question", title: "交付范围待确认", importance: 3 }, { sourceType: "manual" });
+  const todoOverdue = await projects.createTodoAsync({ projectId: "proj-a", title: "逾期交付项", status: "doing", dueAt: NOW - 5 * DAY, priority: "high" });
+  const todoDoing = await projects.createTodoAsync({ projectId: "proj-a", title: "正常进行项", status: "doing", dueAt: NOW + 2 * DAY });
+  await projects.createTodoAsync({ projectId: "proj-a", title: "已完成项", status: "done" });
+  await projects.createMemoryAsync({ projectId: "proj-a", kind: "risk", title: "供应商风险", importance: 2 }, { sourceType: "agent", sourceTaskId: "task-a1" });
+  await projects.createMemoryAsync({ projectId: "proj-a", kind: "open_question", title: "交付范围待确认", importance: 3 }, { sourceType: "manual" });
 
   const snap = await projects.readStatusSnapshot("proj-a", NOW);
   assert.deepEqual(snap, projects.buildStatusSnapshot("proj-a", NOW));
@@ -103,11 +103,11 @@ async function main(): Promise<void> {
   ok(snap.memory.openQuestions === 1 && snap.memory.risks === 1, "1j. 记忆统计正确");
 
   /* 2. 状态变化 → 快照实时派生（无缓存） */
-  projects.updateTodo({ id: todoOverdue.id, status: "done" });
+  await projects.updateTodoAsync({ id: todoOverdue.id, status: "done" });
   const snap2 = await projects.readStatusSnapshot("proj-a", NOW);
   ok(snap2.blockers.every((b) => b.refId !== todoOverdue.id), "2. 逾期项完成后 blockers 即时消失（派生无缓存）");
   ok(snap2.health === "yellow" || snap2.health === "red", "2b. 停滞任务仍保持非 green");
-  projects.updateTodo({ id: todoOverdue.id, status: "doing", dueAt: NOW - 5 * DAY });
+  await projects.updateTodoAsync({ id: todoOverdue.id, status: "doing", dueAt: NOW - 5 * DAY });
 
   /* 3. A/B 隔离：B 快照不含 A 内容 */
   const snapB = await projects.readStatusSnapshot("proj-b", NOW);
@@ -149,16 +149,16 @@ async function main(): Promise<void> {
   ok(roStatus.isError === undefined, "5e. readonly 允许读状态");
   const roReview = await toolsRo.get("project_review")!.execute("tc", { note: "x" } as never);
   ok(roReview.isError !== true, "5f. legacy readonly no longer blocks the requested operation");
-  projects.archive("proj-a", true);
+  await projects.archiveAsync("proj-a", true);
   const archReview = await toolsA.get("project_review")!.execute("tc", { note: "x" } as never);
   ok(archReview.isError === true && archReview.content[0].text.includes("归档"), "5g. 归档项目拒绝 review");
   const archStatus = await toolsA.get("project_status_get")!.execute("tc", {} as never);
   ok(archStatus.isError === undefined, "5h. 归档项目仍可读状态");
-  projects.archive("proj-a", false);
+  await projects.archiveAsync("proj-a", false);
 
   /* 6. 删除级联：项目删除 → reviews 随 FK 清理 */
   db.connection.prepare(`INSERT INTO projects (id, name, created_at, updated_at) VALUES ('proj-del', '待删', 1, 1)`).run();
-  projects.recordReview("proj-del", "r", "task:x");
+  await projects.recordReviewAsync("proj-del", "r", "task:x");
   new ProjectRepository(db.connection).delete("proj-del");
   const orphanCount = db.connection.prepare(`SELECT COUNT(*) AS n FROM project_reviews WHERE project_id = 'proj-del'`).get() as { n: number };
   ok(orphanCount.n === 0, "6. 项目删除后 reviews 级联清理（无孤儿）");
@@ -182,7 +182,7 @@ async function main(): Promise<void> {
   ok(snapRestart.atRisks.some((b) => b.title === "供应商风险"), "8b. 重启后派生快照一致");
 
   /* 9. Action Proposals：生成规则 / 幂等 / stale（recommendation-only） */
-  proj2.updateTodo({ id: todoOverdue.id, status: "todo", dueAt: NOW - 5 * DAY });
+  await proj2.updateTodoAsync({ id: todoOverdue.id, status: "todo", dueAt: NOW - 5 * DAY });
   const proposalsA = proj2.generateActionProposals("proj-a", NOW);
   const fpCount = new Map<string, number>();
   for (const p of proposalsA) fpCount.set(`${p.actionType}:${p.targetRef ?? ""}`, (fpCount.get(`${p.actionType}:${p.targetRef ?? ""}`) ?? 0) + 1);
@@ -195,7 +195,7 @@ async function main(): Promise<void> {
   ok(again.length === proposalsA.length, "9e. 重复生成不堆叠（同指纹 upsert）");
   ok(proj2.getTodo(planProposal!.targetRef!)?.status === "todo", "9f. 建议生成不写入计划状态");
   // 源变化 → obsolete/stale，而非悬空。
-  proj2.updateTodo({ id: planProposal!.targetRef!, status: "done" });
+  await proj2.updateTodoAsync({ id: planProposal!.targetRef!, status: "done" });
   const regen = proj2.generateActionProposals("proj-a", NOW);
   ok(regen.some((p) => p.id === planProposal!.id && (p.status === "stale" || p.status === "obsolete")), "9h. 源完成后建议失效但保留审计");
   ok(!toolsA.has("project_action_apply"), "9k. 建议层没有任何 apply 入口");
@@ -230,7 +230,7 @@ async function main(): Promise<void> {
   ok(att2!.atRiskCount < att1!.atRiskCount, "11g1. 完成停滞任务后 atRisk 减少");
   // 再解决记忆风险 → 完全收敛（badge 消失语义）
   const riskItem = proj2.listMemory("proj-a").find((m) => m.title === "供应商风险")!;
-  proj2.updateMemory({ projectId: "proj-a", id: riskItem.id, status: "resolved" });
+  await proj2.updateMemoryAsync({ projectId: "proj-a", id: riskItem.id, status: "resolved" });
   const att3 = await tracker.readChange("proj-a", NOW);
   ok(att3 !== null && att3!.blockerCount === 0 && att3!.health !== "red", "11g2. 全部阻塞解决后 attention 自动收敛");
   // 隔离：B 的 attention 独立（B 无阻塞）

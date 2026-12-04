@@ -7,6 +7,8 @@ import { MemoryService } from "../src/main/memory/MemoryService";
 import { LOCAL_USER_ID } from "../src/shared/bot-work";
 import type { MemoryScopeType, MemorySearchRequest } from "../src/shared/memory-kernel";
 
+void (async () => {
+
 // Real MemoryService and SQLite behavior; no model/mock retrieval or production data.
 const db = new AppDatabase(":memory:");
 try {
@@ -65,7 +67,7 @@ try {
   // The native subagent memory extension is bound to its parentTaskId, not the executing Bot hint.
   const childBinding = { parentTaskId: "t2", executorBotId: "b" };
   check({ taskId: childBinding.parentTaskId, botId: childBinding.executorBotId }, [a.id,w1.id,project.id], [b.id]);
-  assert(memory.resolveScopeChain({taskId:childBinding.parentTaskId}).some(scope => scope.scopeType==='bot' && scope.scopeId==='a'));
+  assert((await memory.resolveScopeChainAsync({taskId:childBinding.parentTaskId})).some(scope => scope.scopeType==='bot' && scope.scopeId==='a'));
   db.connection.prepare("INSERT INTO work_teams(work_id,user_id,operation_id,request_hash,plan_json,intent_revision,input_snapshot_id,created_at) VALUES('w2',?,'op-team','hash','{}',1,'input',1)").run(LOCAL_USER_ID);
   db.connection.prepare("INSERT INTO work_team_ownership(work_id,team_id,team_name) VALUES('w2','team-a','Team A')").run();
   check({ taskId: "t3" }, [team.id, w2.id, project.id, shared.id], [a.id, b.id, w1.id, legacyGlobal.id]);
@@ -83,3 +85,8 @@ try {
   ]), { scenarios: 0, profiles: 0 });
   console.log("Assistant scope behavior passed: Bot isolation, team privacy, explicit public sharing, conversation isolation, Work across tasks and project across Works");
 } finally { db.close(); }
+
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

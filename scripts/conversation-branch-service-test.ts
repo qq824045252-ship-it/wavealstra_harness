@@ -81,7 +81,7 @@ const bots = new DurableBotService({ db, models, agentDir, mcpDir: join(agentDir
 let enabled = true;
 const port: ConversationBranchAgentPort = {
   isTaskBusy: taskId => bots.busy(taskId),
-  resolveTaskExecutionWorkspaceCwd: taskId => db.getTask(taskId)?.cwd ?? workspace.ensureTaskExecutionWorkspace(taskId),
+  resolveTaskExecutionWorkspaceCwdAsync: async taskId => db.getTask(taskId)?.cwd ?? workspace.ensureTaskExecutionWorkspace(taskId),
   getAppSettings: () => ({ conversationBranchEnabled: enabled }), setTaskConnectorIds: () => {},
   previewConversationBranch: request => bots.previewBranch(request),
   materializeConversationBranch: (...args) => bots.materializeBranch(...args),

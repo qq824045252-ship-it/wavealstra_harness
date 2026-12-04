@@ -10,6 +10,7 @@
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse as parseTs } from "@babel/parser";
 
 const ROOT = existsSync(join(process.cwd(), "src", "main"))
   ? process.cwd()
@@ -84,9 +85,267 @@ function readBaseline(): Record<string, number> {
   }
 }
 
+type AstNode = Record<string, any>;
+
+function traverse(node: unknown, visitors: Record<string, (n: AstNode, ancestors: AstNode[]) => void>, ancestors: AstNode[] = []): void {
+  if (!node || typeof node !== "object") return;
+  if (Array.isArray(node)) {
+    for (const item of node) traverse(item, visitors, ancestors);
+    return;
+  }
+  const typed = node as AstNode;
+  if (typeof typed.type !== "string") return;
+  visitors[typed.type]?.(typed, ancestors);
+  ancestors.push(typed);
+  for (const key of Object.keys(typed)) {
+    if (key === "loc" || key === "start" || key === "end" || key === "tokens" || key === "comments") continue;
+    const value = typed[key];
+    if (value && typeof value === "object") traverse(value, visitors, ancestors);
+  }
+  ancestors.pop();
+}
+
+/**
+ * AST 级双轨守卫：自动发现 src/main 下所有同时定义了 `foo` 与 `fooAsync` 的类方法，
+ * 禁止任何 Agent 工具扩展（*-extension.ts / *Extension.ts）误调同步版 `foo`。
+ * 只要出现就失败（无基线），防止 Core 模式下再次漏写 `Async`。
+ */
+function findExtensionDualTrackSyncCalls(): string[] {
+  const extractTypeName = (typeAnn: AstNode | null | undefined): string | null => {
+    if (!typeAnn) return null;
+    let t: AstNode = typeAnn.type === "TSTypeAnnotation" ? typeAnn.typeAnnotation : typeAnn;
+    if (t.type === "TSUnionType") {
+      const nonNull = (t.types as AstNode[]).filter((x) => x.type !== "TSNullKeyword" && x.type !== "TSUndefinedKeyword");
+      if (nonNull.length === 1) t = nonNull[0];
+    }
+    return t.type === "TSTypeReference" && t.typeName?.type === "Identifier" ? String(t.typeName.name) : null;
+  };
+  const extractInlineProps = (typeAnn: AstNode | null | undefined): Map<string, string> | null => {
+    if (!typeAnn) return null;
+    const t: AstNode = typeAnn.type === "TSTypeAnnotation" ? typeAnn.typeAnnotation : typeAnn;
+    if (t.type !== "TSTypeLiteral") return null;
+    const props = new Map<string, string>();
+    for (const member of t.members as AstNode[]) {
+      if (member.type === "TSPropertySignature" && member.key?.type === "Identifier") {
+        const tn = extractTypeName(member.typeAnnotation);
+        if (tn) props.set(String(member.key.name), tn);
+      }
+    }
+    return props;
+  };
+
+  const classDualMethods = new Map<string, Set<string>>();
+  const classFields = new Map<string, Map<string, string>>();
+  const interfaceProps = new Map<string, Map<string, string>>();
+  const parsedExtensions: Array<{ rel: string; ast: AstNode }> = [];
+
+  for (const file of walk(SOURCE_ROOT)) {
+    const rel = relative(ROOT, file).replaceAll("\\", "/");
+    if (rel.includes(".test.") || rel.includes("__tests__")) continue;
+    const ast = parseTs(readFileSync(file, "utf8"), {
+      sourceType: "module",
+      plugins: ["typescript", "decorators-legacy"],
+      errorRecovery: true,
+    }) as unknown as AstNode;
+    if (/(?:-extension|Extension)\.ts$/.test(rel)) parsedExtensions.push({ rel, ast });
+
+    traverse(ast, {
+      TSInterfaceDeclaration(node) {
+        const name = String(node.id.name);
+        const props = interfaceProps.get(name) ?? new Map<string, string>();
+        for (const m of node.body.body as AstNode[]) {
+          if (m.type === "TSPropertySignature" && m.key?.type === "Identifier") {
+            const tn = extractTypeName(m.typeAnnotation);
+            if (tn) props.set(String(m.key.name), tn);
+          }
+        }
+        interfaceProps.set(name, props);
+      },
+      TSTypeAliasDeclaration(node) {
+        const props = extractInlineProps(node.typeAnnotation);
+        if (props) interfaceProps.set(String(node.id.name), props);
+      },
+      ClassDeclaration(node) {
+        if (!node.id) return;
+        const className = String(node.id.name);
+        const methods = new Map<string, boolean>();
+        const fields = new Map<string, string>();
+        for (const item of node.body.body as AstNode[]) {
+          if ((item.type === "ClassMethod" || item.type === "ClassProperty") && item.key?.type === "Identifier") {
+            const mName = String(item.key.name);
+            methods.set(mName, Boolean(item.async));
+            if (item.type === "ClassProperty") {
+              const tn = extractTypeName(item.typeAnnotation);
+              if (tn) fields.set(mName, tn);
+              else if (item.value?.type === "NewExpression" && item.value.callee?.type === "Identifier") {
+                fields.set(mName, String(item.value.callee.name));
+              }
+            }
+            if (item.type === "ClassMethod" && item.kind === "constructor") {
+              for (const p of item.params as AstNode[]) {
+                if (p.type === "TSParameterProperty" && p.parameter?.type === "Identifier") {
+                  const tn = extractTypeName(p.parameter.typeAnnotation);
+                  if (tn) fields.set(String(p.parameter.name), tn);
+                }
+              }
+            }
+            if (item.type === "ClassMethod" && item.kind === "get") {
+              const tn = extractTypeName(item.returnType);
+              if (tn) fields.set(mName, tn);
+            }
+          }
+        }
+        const dual = new Set<string>();
+        for (const [mName, isAsync] of methods) {
+          if (!isAsync && !mName.endsWith("Async") && methods.has(`${mName}Async`)) dual.add(mName);
+        }
+        if (dual.size) classDualMethods.set(className, dual);
+        if (fields.size) classFields.set(className, fields);
+      },
+    });
+  }
+
+  const hits: string[] = [];
+  for (const { rel, ast } of parsedExtensions) {
+    const varTypes = new Map<string, string>();
+    const inlineObjTypes = new Map<string, Map<string, string>>();
+    const recordParam = (p: AstNode): void => {
+      const id: AstNode = p.type === "TSParameterProperty" ? p.parameter : p.type === "AssignmentPattern" ? p.left : p;
+      if (id.type === "Identifier") {
+        const tn = extractTypeName(id.typeAnnotation);
+        if (tn) varTypes.set(String(id.name), tn);
+        const inline = extractInlineProps(id.typeAnnotation);
+        if (inline) inlineObjTypes.set(String(id.name), inline);
+      } else if (id.type === "ObjectPattern") {
+        const tn = extractTypeName(id.typeAnnotation);
+        const propMap = extractInlineProps(id.typeAnnotation) ?? (tn ? (interfaceProps.get(tn) ?? classFields.get(tn)) : null);
+        if (propMap) {
+          for (const prop of id.properties as AstNode[]) {
+            if (prop.type === "ObjectProperty" && prop.key?.type === "Identifier") {
+              const local = prop.value?.type === "Identifier" ? String(prop.value.name)
+                : prop.value?.type === "AssignmentPattern" && prop.value.left?.type === "Identifier" ? String(prop.value.left.name) : null;
+              const propType = propMap.get(String(prop.key.name));
+              if (local && propType) varTypes.set(local, propType);
+            }
+          }
+        }
+      }
+    };
+    const resolveExprType = (expr: AstNode | null | undefined): string | null => {
+      if (!expr) return null;
+      if (expr.type === "TSNonNullExpression") return resolveExprType(expr.expression);
+      if (expr.type === "TSAsExpression") return extractTypeName(expr.typeAnnotation) ?? resolveExprType(expr.expression);
+      if (expr.type === "Identifier") return varTypes.get(String(expr.name)) ?? null;
+      if (expr.type === "NewExpression" && expr.callee?.type === "Identifier") return String(expr.callee.name);
+      if (expr.type === "MemberExpression" && !expr.computed && expr.property?.type === "Identifier") {
+        const prop = String(expr.property.name);
+        if (expr.object?.type === "Identifier" && inlineObjTypes.has(String(expr.object.name))) {
+          return inlineObjTypes.get(String(expr.object.name))?.get(prop) ?? null;
+        }
+        const objType = resolveExprType(expr.object);
+        if (objType) return classFields.get(objType)?.get(prop) ?? interfaceProps.get(objType)?.get(prop) ?? null;
+      }
+      return null;
+    };
+
+    traverse(ast, {
+      FunctionDeclaration(n) { (n.params as AstNode[]).forEach(recordParam); },
+      ArrowFunctionExpression(n) { (n.params as AstNode[]).forEach(recordParam); },
+      FunctionExpression(n) { (n.params as AstNode[]).forEach(recordParam); },
+      ClassMethod(n) { (n.params as AstNode[]).forEach(recordParam); },
+      VariableDeclarator(n) {
+        if (n.id?.type === "Identifier") {
+          const tn = extractTypeName(n.id.typeAnnotation) ?? resolveExprType(n.init);
+          if (tn) varTypes.set(String(n.id.name), tn);
+        }
+      },
+    });
+    traverse(ast, {
+      VariableDeclarator(n) {
+        if (n.id?.type === "ObjectPattern" && n.init) {
+          const objType = resolveExprType(n.init);
+          const propMap = (n.init.type === "Identifier" ? inlineObjTypes.get(String(n.init.name)) : undefined)
+            ?? (objType ? (interfaceProps.get(objType) ?? classFields.get(objType)) : undefined);
+          if (propMap) {
+            for (const prop of n.id.properties as AstNode[]) {
+              if (prop.type === "ObjectProperty" && prop.key?.type === "Identifier") {
+                const local = prop.value?.type === "Identifier" ? String(prop.value.name)
+                  : prop.value?.type === "AssignmentPattern" && prop.value.left?.type === "Identifier" ? String(prop.value.left.name) : null;
+                const propType = propMap.get(String(prop.key.name));
+                if (local && propType) varTypes.set(local, propType);
+              }
+            }
+          }
+        } else if (n.id?.type === "Identifier" && !varTypes.has(String(n.id.name)) && n.init) {
+          const tn = resolveExprType(n.init);
+          if (tn) varTypes.set(String(n.id.name), tn);
+        }
+      },
+    });
+    traverse(ast, {
+      CallExpression(node) {
+        const callee = node.callee as AstNode;
+        if (callee?.type !== "MemberExpression" || callee.computed || callee.property?.type !== "Identifier") return;
+        const methodName = String(callee.property.name);
+        const recvType = resolveExprType(callee.object);
+        if (!recvType || !classDualMethods.get(recvType)?.has(methodName)) return;
+        const line = node.loc?.start?.line ?? 0;
+        hits.push(`${rel}:${line} → ${recvType}.${methodName}() 有异步版本，请改用 await ${methodName}Async()`);
+      },
+    });
+  }
+  return hits;
+}
+
+const ZERO_PUBLIC_DUAL_TRACK_SERVICES: ReadonlyArray<{ file: string; className: string }> = [
+  { file: "src/main/dots/DotsActions.ts", className: "DotsActions" },
+  { file: "src/main/memory/MemoryService.ts", className: "MemoryService" },
+  { file: "src/main/agent/AgentService.ts", className: "AgentService" },
+  { file: "src/main/project/ProjectService.ts", className: "ProjectService" },
+  { file: "src/main/library/LibraryService.ts", className: "LibraryService" },
+];
+
+/**
+ * 收口后的核心 Service 禁止重新暴露公开同步 + *Async 双轨方法：
+ * 任何新加公开同步兄弟方法都会在此门禁失败，确保编译器（tsc）静态兜底所有调用点。
+ */
+function findPublicDualTrackMethods(): string[] {
+  const hits: string[] = [];
+  for (const { file, className } of ZERO_PUBLIC_DUAL_TRACK_SERVICES) {
+    const abs = join(ROOT, file);
+    const ast = parseTs(readFileSync(abs, "utf8"), {
+      sourceType: "module",
+      plugins: ["typescript", "decorators-legacy"],
+    }) as unknown as AstNode;
+    traverse(ast, {
+      ClassDeclaration(node) {
+        if (!node.id || String(node.id.name) !== className) return;
+        const methods = new Map<string, { public: boolean; line: number }>();
+        for (const item of node.body.body as AstNode[]) {
+          if (item.type === "ClassMethod" && item.key?.type === "Identifier") {
+            const vis = item.accessibility ? String(item.accessibility) : "public";
+            methods.set(String(item.key.name), {
+              public: vis === "public",
+              line: item.loc?.start?.line ?? 0,
+            });
+          }
+        }
+        for (const [mName, info] of methods) {
+          if (info.public && !mName.endsWith("Async") && methods.has(`${mName}Async`)) {
+            hits.push(`${file}:${info.line} → ${className}.${mName}() 与 ${mName}Async() 同时公开，请保持单轨异步或将夹具同步实现设为 private`);
+          }
+        }
+      },
+    });
+  }
+  return hits;
+}
+
 const current = countDirectConnections();
 const baseline = readBaseline();
 const syncFixtureCalls = findSyncFixtureCalls();
+const extensionDualTrackCalls = findExtensionDualTrackSyncCalls();
+const publicDualTrackMethods = findPublicDualTrackMethods();
 
 if (UPDATE) {
   const next: Record<string, number> = {};
@@ -115,6 +374,18 @@ if (added.length) {
 if (syncFixtureCalls.length) {
   console.error("[core-sqlite-guard] 业务层调用了同步夹具访问器（Core 模式下必抛「仅用于夹具」）：");
   for (const entry of syncFixtureCalls) console.error(`  - ${entry}`);
+  process.exit(1);
+}
+
+if (extensionDualTrackCalls.length) {
+  console.error("[core-sqlite-guard] Agent 工具扩展调用了存在 *Async 兄弟方法的同步接口（Core 模式下易抛错）：");
+  for (const entry of extensionDualTrackCalls) console.error(`  - ${entry}`);
+  process.exit(1);
+}
+
+if (publicDualTrackMethods.length) {
+  console.error("[core-sqlite-guard] 核心 Service 暴露了公开同步 + *Async 双轨方法（违反单轨收敛契约）：");
+  for (const entry of publicDualTrackMethods) console.error(`  - ${entry}`);
   process.exit(1);
 }
 

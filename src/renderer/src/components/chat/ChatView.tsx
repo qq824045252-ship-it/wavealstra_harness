@@ -69,14 +69,14 @@ const TURN_TOP_OFFSET = 8;
 const RECENT_CHAT_ROWS = 100;
 const OLDER_HISTORY_EDGE_PX = 360;
 
-/** An explicit jump mounts estimated rows. Place synchronously before paint, then settle after adjacent rows measure. */
-function settleChatPlacement(place: () => void, finish: () => void): () => void {
-  place();
-  let remaining = 3;
+/** An explicit jump mounts estimated rows. Place synchronously before paint, then settle only if layout moved. */
+function settleChatPlacement(place: () => boolean, finish: () => void): () => void {
+  const settledNow = place();
+  let remaining = settledNow ? 1 : 3;
   let frame = requestAnimationFrame(function settle() {
-    place();
-    if (--remaining > 0) frame = requestAnimationFrame(settle);
-    else finish();
+    const done = place();
+    if (done || --remaining <= 0) finish();
+    else frame = requestAnimationFrame(settle);
   });
   return () => cancelAnimationFrame(frame);
 }
@@ -309,7 +309,14 @@ function HistoryPopup({ messages, taskId, historyId, onClose, onJumpToMessage }:
   );
 }
 
-type ReadingPosition = { messageId?: string; offset: number; following: boolean; scrollTop?: number };
+type ReadingPosition = {
+  messageId?: string;
+  offset: number;
+  following: boolean;
+  scrollTop?: number;
+  tailSpace?: number;
+  lastRowKey?: string;
+};
 const readingPositions = new Map<string, ReadingPosition>();
 const savedFloors = new Map<string, string | null>();
 const MAX_SAVED_FLOORS = 64;
@@ -323,13 +330,28 @@ function rememberFloor(key: string, rowKey: string | null): void {
   }
 }
 
-function readPosition(scroller: HTMLElement, following: boolean): ReadingPosition {
+function readPosition(
+  scroller: HTMLElement,
+  following: boolean,
+  spacer?: HTMLElement | null,
+  lastRowKey?: string,
+): ReadingPosition {
   const top = scroller.getBoundingClientRect().top;
+  const tailSpace = spacer ? Number.parseFloat(spacer.style.height) || 0 : undefined;
   for (const row of scroller.querySelectorAll<HTMLElement>(".chat-virtual-rows > [role=listitem]")) {
     const rect = row.getBoundingClientRect();
-    if (rect.bottom > top) return { messageId: row.id.slice(4), offset: rect.top - top, following, scrollTop: scroller.scrollTop };
+    if (rect.bottom > top) {
+      return {
+        messageId: row.id.slice(4),
+        offset: rect.top - top,
+        following,
+        scrollTop: scroller.scrollTop,
+        tailSpace,
+        lastRowKey,
+      };
+    }
   }
-  return { offset: 0, following, scrollTop: scroller.scrollTop };
+  return { offset: 0, following, scrollTop: scroller.scrollTop, tailSpace, lastRowKey };
 }
 
 export default function ChatView(): React.JSX.Element {
@@ -435,16 +457,27 @@ export default function ChatView(): React.JSX.Element {
     historyJumpRequest.current = undefined;
   }, [readingKey]);
 
+  const lastRowKey = rows.at(-1)?.key;
+  const lastRowKeyRef = useRef(lastRowKey);
+  lastRowKeyRef.current = lastRowKey;
+
   useLayoutEffect(() => {
-    if (!readingKey || savedFloor || !rows.length || (rows.length < RECENT_CHAT_ROWS && history.before !== undefined)) return;
+    if (!readingKey || savedFloor || !rows.length) return;
     setFloor({ key: readingKey, rowKey: rows[recentStart].key });
-  }, [readingKey, savedFloor, rows, recentStart, history.before]);
+  }, [readingKey, savedFloor, rows, recentStart, setFloor]);
 
   useEffect(() => {
-    if (readingKey && !savedFloor && rows.length < RECENT_CHAT_ROWS && history.before !== undefined) {
-      void history.loadEarlier();
-    }
-  }, [readingKey, savedFloor, rows.length, history.before, history.loadEarlier]);
+    if (!readingKey || history.before === undefined) return;
+    // Only auto-fetch an older page when the latest window has zero visible rows or doesn't yet
+    // fill one viewport (otherwise long tool-heavy tasks would eagerly crawl back to entry #1).
+    const el = scrollRef.current;
+    const needsViewportFill = rows.length === 0
+      || (el !== null && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight + 48);
+    if (!needsViewportFill) return;
+    void history.loadEarlier().then(loaded => {
+      if (loaded && rows.length === 0) setFloor({ key: readingKey, rowKey: null });
+    });
+  }, [readingKey, rows.length, history.before, history.loadEarlier, setFloor]);
 
   const requestEarlier = useCallback(() => {
     if (!readingKey || earlierRequest.current) return;
@@ -481,18 +514,21 @@ export default function ChatView(): React.JSX.Element {
     return reply?.role === "assistant" ? reply : displayMessages[index];
   }, [displayMessages, turnTarget, activeChatId, notificationTarget]);
   const savedPosition = readingKey ? readingPositions.get(readingKey) : undefined;
-  const restoringSavedId = openedHistoryRef.current !== readingKey && savedPosition && !savedPosition.following
-    ? savedPosition.messageId
-    : undefined;
-  const initialScrollOffset = savedPosition && !savedPosition.following ? savedPosition.scrollTop : undefined;
+  const isFirstOpenRender = openedHistoryRef.current !== readingKey;
+  const restoringSavedId = isFirstOpenRender ? savedPosition?.messageId : undefined;
+  const firstOpenPinId = isFirstOpenRender && !savedPosition && !showLatest ? latestUserMessageId ?? undefined : undefined;
+  const initialScrollOffset = savedPosition?.scrollTop;
   const targetId = pendingJump?.messageId ?? turnMessage?.id ?? restoringSavedId;
   const targetIndex = targetId ? rows.findIndex(row => row.message.id === targetId) : -1;
   const firstVisibleIndex = targetIndex >= 0 ? Math.min(startIndex, targetIndex) : startIndex;
   const visibleRows = useMemo(() => rows.slice(firstVisibleIndex), [rows, firstVisibleIndex]);
   const [pinRequest, setPinRequest] = useState<{ key: string; id: string }>();
   const pinTarget = pinRequest?.key === readingKey ? pinRequest?.id : undefined;
-  const lastMessageId = showLatest || pinTarget ? rows.at(-1)?.message.id : undefined;
-  const mountedTargets = useMemo(() => [targetId, pinTarget, lastMessageId], [targetId, pinTarget, lastMessageId]);
+  const lastMessageId = showLatest || pinTarget || firstOpenPinId ? rows.at(-1)?.message.id : undefined;
+  const mountedTargets = useMemo(
+    () => [targetId, pinTarget ?? firstOpenPinId, lastMessageId],
+    [targetId, pinTarget, firstOpenPinId, lastMessageId],
+  );
   const [searchedTarget, setSearchedTarget] = useState<typeof notificationTarget | typeof turnTarget>();
   const messageTarget = notificationTarget ?? (turnTarget?.taskId === activeChatId ? turnTarget : undefined);
   const canReadEarlier = history.before !== undefined;
@@ -579,43 +615,53 @@ export default function ChatView(): React.JSX.Element {
     return settleChatPlacement(() => {
       const el = scrollRef.current;
       const node = document.getElementById(`msg-${pendingJump.messageId}`);
-      if (!el || !node || !el.contains(node)) return;
+      if (!el || !node || !el.contains(node)) return false;
       stopFollowingLatest();
       commitFollow(onHistoryJump(followStateRef.current));
       const offset = node.getBoundingClientRect().top - el.getBoundingClientRect().top;
-      applyProgrammaticScrollTop(el.scrollTop + offset - pendingJump.offset);
-      readingPositions.set(readingKey, readPosition(el, false));
+      const delta = offset - pendingJump.offset;
+      if (Math.abs(delta) > 1) applyProgrammaticScrollTop(el.scrollTop + delta);
+      readingPositions.set(readingKey, readPosition(el, false, tailSpaceRef.current, lastRowKeyRef.current));
+      return Math.abs(delta) <= 1;
     }, () => setHistoryJump(undefined));
-  }, [pendingJump, readingKey, targetIndex, startIndex, rows, stopFollowingLatest, commitFollow, applyProgrammaticScrollTop]);
+  }, [pendingJump, readingKey, targetIndex, startIndex, rows, setFloor, stopFollowingLatest, commitFollow, applyProgrammaticScrollTop]);
 
   const pinUserMessageToTop = useCallback(() => {
     if (readingKey && latestUserMessageId) setPinRequest({ key: readingKey, id: latestUserMessageId });
   }, [readingKey, latestUserMessageId]);
 
+  const placePinMessage = useCallback((messageId: string): boolean => {
+    const el = scrollRef.current;
+    const spacer = tailSpaceRef.current;
+    const node = document.getElementById(`msg-${messageId}`);
+    if (!el || !spacer || !node || !el.contains(node)) return false;
+    stopFollowingLatest();
+    const viewportTop = el.getBoundingClientRect().top + el.clientTop;
+    const position = chatPinPosition({
+      scrollTop: el.scrollTop,
+      naturalHeight: el.scrollTop + spacer.getBoundingClientRect().top - viewportTop
+        + (Number.parseFloat(getComputedStyle(el).paddingBottom) || 0),
+      viewportHeight: el.clientHeight,
+      anchorOffset: node.getBoundingClientRect().top - viewportTop,
+      topInset: TURN_TOP_OFFSET,
+    });
+    const prevTail = Number.parseFloat(spacer.style.height) || 0;
+    const prevTop = el.scrollTop;
+    // Keep the reserve stable between explicit placements. Streaming, tool
+    // events, and assistant completion do not toggle it or write scrollTop.
+    spacer.style.height = `${position.tailSpace}px`;
+    commitFollow(onResetForTask(followStateRef.current));
+    applyProgrammaticScrollTop(position.top);
+    if (readingKey) {
+      readingPositions.set(readingKey, readPosition(el, true, spacer, lastRowKeyRef.current));
+    }
+    return Math.abs(prevTail - position.tailSpace) <= 1 && Math.abs(prevTop - el.scrollTop) <= 1;
+  }, [applyProgrammaticScrollTop, commitFollow, readingKey, stopFollowingLatest]);
+
   useLayoutEffect(() => {
     if (!pinTarget) return;
-    return settleChatPlacement(() => {
-      const el = scrollRef.current;
-      const spacer = tailSpaceRef.current;
-      const node = document.getElementById(`msg-${pinTarget}`);
-      if (!el || !spacer || !node || !el.contains(node)) return;
-      stopFollowingLatest();
-      const viewportTop = el.getBoundingClientRect().top + el.clientTop;
-      const position = chatPinPosition({
-        scrollTop: el.scrollTop,
-        naturalHeight: el.scrollTop + spacer.getBoundingClientRect().top - viewportTop
-          + (Number.parseFloat(getComputedStyle(el).paddingBottom) || 0),
-        viewportHeight: el.clientHeight,
-        anchorOffset: node.getBoundingClientRect().top - viewportTop,
-        topInset: TURN_TOP_OFFSET,
-      });
-      // Keep the reserve stable between explicit placements. Streaming, tool
-      // events, and assistant completion do not toggle it or write scrollTop.
-      spacer.style.height = `${position.tailSpace}px`;
-      commitFollow(onResetForTask(followStateRef.current));
-      applyProgrammaticScrollTop(position.top);
-    }, () => setPinRequest(undefined));
-  }, [applyProgrammaticScrollTop, commitFollow, pinTarget, stopFollowingLatest]);
+    return settleChatPlacement(() => placePinMessage(pinTarget), () => setPinRequest(undefined));
+  }, [pinTarget, placePinMessage]);
 
   const scrollToLatest = useCallback((): void => {
     const el = scrollRef.current;
@@ -627,7 +673,7 @@ export default function ChatView(): React.JSX.Element {
     commitFollow(onResetForTask(followStateRef.current));
     const scrollToEnd = () => {
       applyProgrammaticScrollTop(el.scrollHeight);
-      readingPositions.set(readingKey, { offset: 0, following: true });
+      readingPositions.set(readingKey, readPosition(el, true, spacer, lastRowKeyRef.current));
     };
     scrollToEnd();
     // Delivery rows and attachments can change the height after the first layout.
@@ -656,19 +702,60 @@ export default function ChatView(): React.JSX.Element {
       }
     }
     if (firstOpen && !localQuestionArrived) {
+      const el = scrollRef.current;
+      const spacer = tailSpaceRef.current;
       const saved = readingPositions.get(readingKey);
-      if (saved?.messageId && !saved.following) {
-        if (rows.some(row => row.message.id === saved.messageId)) {
-          setHistoryJump({ key: readingKey, messageId: saved.messageId, offset: saved.offset });
-        } else {
-          void jumpToHistoryQuestion(saved.messageId, saved.offset);
+      if (saved) {
+        if (spacer) spacer.style.height = `${saved.tailSpace ?? 0}px`;
+        const unchangedTail = saved.lastRowKey !== undefined && saved.lastRowKey === lastRowKey;
+        if (!saved.following && saved.messageId) {
+          if (el && saved.scrollTop !== undefined) applyProgrammaticScrollTop(saved.scrollTop);
+          if (el) {
+            const node = document.getElementById(`msg-${saved.messageId}`);
+            if (node && el.contains(node)) {
+              stopFollowingLatest();
+              commitFollow(onHistoryJump(followStateRef.current));
+              const delta = (node.getBoundingClientRect().top - el.getBoundingClientRect().top) - saved.offset;
+              if (Math.abs(delta) > 1) applyProgrammaticScrollTop(el.scrollTop + delta);
+              readingPositions.set(readingKey, readPosition(el, false, spacer, lastRowKey));
+              if (Math.abs(delta) <= 2) return;
+            }
+          }
+          if (rows.some(row => row.message.id === saved.messageId)) {
+            setHistoryJump({ key: readingKey, messageId: saved.messageId, offset: saved.offset });
+          } else {
+            void jumpToHistoryQuestion(saved.messageId, saved.offset);
+          }
+          return;
         }
+        if (saved.following && unchangedTail && el && saved.scrollTop !== undefined) {
+          stopFollowingLatest();
+          commitFollow(onResetForTask(followStateRef.current));
+          applyProgrammaticScrollTop(saved.scrollTop);
+          if (saved.messageId) {
+            const node = document.getElementById(`msg-${saved.messageId}`);
+            if (node && el.contains(node)) {
+              const delta = (node.getBoundingClientRect().top - el.getBoundingClientRect().top) - saved.offset;
+              if (Math.abs(delta) > 1) applyProgrammaticScrollTop(el.scrollTop + delta);
+            }
+          }
+          readingPositions.set(readingKey, readPosition(el, true, spacer, lastRowKey));
+          return;
+        }
+      } else if (spacer) {
+        spacer.style.height = "0px";
+      }
+      if (latestUserMessageId) {
+        // Place synchronously before paint using the pre-mounted firstOpenPinId target, then
+        // only enter settleChatPlacement if the node wasn't mounted yet or shifted.
+        if (!placePinMessage(latestUserMessageId)) pinUserMessageToTop();
         return;
       }
     }
     if (firstOpen || localQuestionArrived) pinUserMessageToTop();
   }, [task?.id, readingKey, hasMessages, history.loading, latestUserMessageId, showLatest, notificationTarget, turnTarget?.taskId,
-    rows, pinUserMessageToTop, scrollToLatest, jumpToHistoryQuestion]);
+    rows, lastRowKey, pinUserMessageToTop, placePinMessage, scrollToLatest, jumpToHistoryQuestion,
+    applyProgrammaticScrollTop, commitFollow, stopFollowingLatest]);
 
   useLayoutEffect(() => {
     if (!turnMessage || history.loading) return;
@@ -749,7 +836,7 @@ export default function ChatView(): React.JSX.Element {
         commitFollow(next);
       }
       if (readingKey && !history.loading) {
-        readingPositions.set(readingKey, readPosition(el, next.follow));
+        readingPositions.set(readingKey, readPosition(el, next.follow, tailSpaceRef.current, lastRowKeyRef.current));
       }
     };
     const markWheelIntent = (event: WheelEvent): void => {

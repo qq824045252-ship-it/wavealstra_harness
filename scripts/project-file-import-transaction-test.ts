@@ -45,7 +45,7 @@ try {
   assert.equal(projects.listProjectEvents("p1").length, 0);
 
   // 2. Pre-existing Library Space survives, but failed item is removed.
-  const existing = library.createSpace({ name: "existing", projectId: "p2" });
+  const existing = await library.createSpaceAsync({ name: "existing", projectId: "p2" });
   const path2 = source("existing-space.md", "two");
   (ingestor as any).ingest = () => { throw new Error("fixture existing-space ingest failure"); };
   await assert.rejects(() => importer.importFile("p2", path2), /fixture existing-space ingest failure/);
@@ -62,7 +62,7 @@ try {
   (library as any).getExtractedText = async (item: any) => {
     if (!injected) {
       injected = true;
-      const winner = library.importFile({ spaceId: item.spaceId, sourcePath: path3 });
+      const winner = await library.importFileAsync({ spaceId: item.spaceId, sourcePath: path3 });
       winnerItemId = winner.id;
       realIngest("p3", {
         source: "document",
@@ -86,7 +86,7 @@ try {
 
   // 4. Library import failure after lazy space creation must not leave an empty space.
   const path4 = source("library-fail.md", "four");
-  const realImportFile = library.importFile.bind(library);
+  const realImportFile = (library as any).importFile.bind(library);
   (library as any).importFile = () => { throw new Error("fixture library import failure"); };
   await assert.rejects(() => importer.importFile("p4", path4), /fixture library import failure/);
   (library as any).importFile = realImportFile;
@@ -94,9 +94,9 @@ try {
 
   // 5. Rollback failure is explicit and points at the residual item.
   const path5 = source("rollback-fail.md", "five");
-  const p4space = library.createSpace({ name: "p4 residual", projectId: "p4" });
+  const p4space = await library.createSpaceAsync({ name: "p4 residual", projectId: "p4" });
   (ingestor as any).ingest = () => { throw new Error("fixture event failure before rollback"); };
-  const realDeleteItem = library.deleteItem.bind(library);
+  const realDeleteItem = (library as any).deleteItem.bind(library);
   (library as any).deleteItem = () => { throw new Error("fixture item rollback failure"); };
   let partial: ProjectDocumentImportPartialStateError | undefined;
   try {

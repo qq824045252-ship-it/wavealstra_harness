@@ -49,10 +49,10 @@ async function main() {
       db.createSpace({ id: "water", name: "Water", parentId: "root" });
 
       // library spaces（真实 LibraryService.createSpace）
-      const libRoot = lib.createSpace({ name: "lib-root" } as any);
-      const libWater = lib.createSpace({ name: "lib-water" } as any);
-      const libOther = lib.createSpace({ name: "lib-other" } as any);
-      const publicFolder = lib.createCollection({ spaceId: libRoot.id, parentId: null, name: "公共知识" } as any);
+      const libRoot = await lib.createSpaceAsync({ name: "lib-root" } as any);
+      const libWater = await lib.createSpaceAsync({ name: "lib-water" } as any);
+      const libOther = await lib.createSpaceAsync({ name: "lib-other" } as any);
+      const publicFolder = await lib.createCollectionAsync({ spaceId: libRoot.id, parentId: null, name: "公共知识" } as any);
       libRootId = libRoot.id;
       libOtherId = libOther.id;
 
@@ -94,12 +94,12 @@ async function main() {
       eq(binding.listByWorkspace("water"), [libWater.id], "unbind idempotent");
 
       // collection delete cleanup
-      lib.deleteCollection(publicFolder.id);
+      await lib.deleteCollectionAsync(publicFolder.id);
       eq(binding.listCollectionsByWorkspace("root"), [], "library collection delete 清理对应 binding");
 
       // workspace delete cleanup（空叶子空间）
       binding.bind("root", libOther.id);
-      const waterFolder = lib.createCollection({ spaceId: libWater.id, parentId: null, name: "water-folder" } as any);
+      const waterFolder = await lib.createCollectionAsync({ spaceId: libWater.id, parentId: null, name: "water-folder" } as any);
       binding.bindCollection("water", libWater.id, waterFolder.id);
       db.deleteSpace("water"); // water 无子/任务，可删
       eq(binding.listByLibrarySpace(libWater.id), [], "workspace delete 清理对应 space binding");
@@ -107,7 +107,7 @@ async function main() {
 
       // library space delete cleanup
       binding.bind("root", libWater.id);
-      lib.deleteSpace(libWater.id);
+      await lib.deleteSpaceAsync(libWater.id);
       eq(binding.listByLibrarySpace(libWater.id), [], "library space delete 清理对应 binding");
       eq(
         binding.listByWorkspace("root").sort(),

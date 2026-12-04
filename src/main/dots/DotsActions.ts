@@ -36,7 +36,7 @@ import { DOTS_TASK_ID, dotsLocalSpacePath, isDotsAutomaticInput, type DotsAssist
 import { gatewayChannelForSpace, isGatewayConversation } from "../../shared/gateway-task";
 import { assertSafeEntryName, listWorkspaceFiles, readWorkspaceFile } from "../workspace/WorkspaceService";
 
-type Agent = Pick<AgentService, "dotsLibrary" | "dotsAnswerEvidenceAllowed" | "dotsAnswerEvidenceAllowedAsync" | "isTaskBusy" | "findSubmission" | "prompt" | "assertDelegationAdmissible" | "listDotsExecutionConfigurations" | "stopDotsTarget" | "loadTaskHistory" | "isDotsOrdinaryTask" | "isDotsOrdinaryTaskAsync" | "dotsSubmission" | "getConversationRuntimeSnapshot" | "readConversationRuntimeSnapshot" | "respondConversationInteraction" | "dotsMemoryReferenceCurrent" | "dotsMemoryReferenceCurrentAsync" | "dotsInputVersion" | "getAppSettings" | "dotsScheduleIds" | "dotsScheduleIdsAsync" | "dotsScheduleOwnerTask" | "dotsScheduleOwnerTaskAsync" | "controlDotsSchedule" | "controlDotsScheduleAsync" | "holdDotsSchedule" | "holdDotsScheduleAsync" | "assertDotsScheduleInput" | "getConversationGoals" | "readLiveConversationGoalForTool" | "resolveTaskExecutionWorkspaceCwd" | "resolveTaskExecutionWorkspaceCwdAsync" | "matchesDotsInitialPrivateWorkspace" | "matchesDotsInitialPrivateWorkspaceAsync">;
+type Agent = Pick<AgentService, "dotsLibrary" | "dotsAnswerEvidenceAllowedAsync" | "isTaskBusy" | "findSubmission" | "prompt" | "assertDelegationAdmissible" | "listDotsExecutionConfigurations" | "stopDotsTarget" | "loadTaskHistory" | "isDotsOrdinaryTaskAsync" | "dotsSubmission" | "getConversationRuntimeSnapshot" | "readConversationRuntimeSnapshot" | "respondConversationInteraction" | "dotsMemoryReferenceCurrentAsync" | "dotsInputVersion" | "getAppSettings" | "dotsScheduleIdsAsync" | "dotsScheduleOwnerTaskAsync" | "controlDotsScheduleAsync" | "holdDotsScheduleAsync" | "assertDotsScheduleInput" | "getConversationGoals" | "readLiveConversationGoalForTool" | "resolveTaskExecutionWorkspaceCwdAsync" | "matchesDotsInitialPrivateWorkspaceAsync" | "dotsFixtureActions">;
 type DiagnosticAgent = Pick<AgentService, "getTaskDiagnostics" | "getTaskFailuresForDiagnosis">;
 export interface DotsActionHooks {
   observeProgress?(taskId: string, operationId: string, identity: string, at: number): void;
@@ -346,7 +346,7 @@ export class DotsActions {
         return agent.prompt(request, { durableAdmissionOnly: true });
       },
       proactivePaused: spaceId => !this.autonomousIn(spaceId),
-      pathAllowed: path => agent.dotsAnswerEvidenceAllowed({kind:"file",path}),
+      pathAllowed: path => agent.dotsFixtureActions().dotsAnswerEvidenceAllowed({kind:"file",path}),
       mayNotify: spaceId => this.preferences.followupMode === "notify" && this.allowsSpace(spaceId) && !this.manuallyHeld(spaceId),
       notify: this.hooks.fileNotice,
       failed: (...args) => this.hooks.failed?.(...args), changed: () => this.hooks.changed?.(),
@@ -446,7 +446,7 @@ export class DotsActions {
     return source;
   }
 
-  validateWorkerDependency(taskId: string, operationId: string, prerequisiteOperationId: string) {
+  private validateWorkerDependency(taskId: string, operationId: string, prerequisiteOperationId: string) {
     if (!this.isActiveWorkerOperation(taskId, operationId)) throw new DotsIntentChanged("原交办已改向、暂停或结束");
     const upstream = this.workerPrerequisite(taskId, operationId, prerequisiteOperationId);
     if (operationId.startsWith("dots-input-auto-") && this.fixture.prepare(`SELECT 1 FROM dots_dependency_waits w JOIN dots_delegations d ON d.operation_id=w.operation_id
@@ -571,7 +571,7 @@ export class DotsActions {
     return space;
   }
 
-  previewWorkspace(spaceId: string): string {
+  private previewWorkspace(spaceId: string): string {
     return required(this.db.resolveWorkspaceExecutionPath(this.space(spaceId).id, { requireExisting: true }) ?? undefined, "已绑定的空间目录");
   }
 
@@ -587,7 +587,7 @@ export class DotsActions {
 
   private ordinary(task: TaskDto) {
     return task.id !== DOTS_TASK_ID && !task.id.startsWith("gw-") && !isGatewayConversation(task.id)
-      && !task.externalAgentPin && !task.gatewaySidebarChannelId && !gatewayChannelForSpace(task.spaceId ?? "") && this.agent.isDotsOrdinaryTask(task.id)
+      && !task.externalAgentPin && !task.gatewaySidebarChannelId && !gatewayChannelForSpace(task.spaceId ?? "") && this.agent.dotsFixtureActions().isDotsOrdinaryTask(task.id)
       && (!task.spaceId || this.isLocalSpace(this.db.getSpace(task.spaceId) ?? {id: task.spaceId, name: ""}));
   }
 
@@ -742,7 +742,7 @@ export class DotsActions {
     }, "controlState") ?? undefined;
   }
 
-  scheduleScope(source: string, taskId?: string, spaceId?: string) {
+  private scheduleScope(source: string, taskId?: string, spaceId?: string) {
     if (!taskId && !spaceId) {
       const links = this.fixture.prepare("SELECT DISTINCT task_id FROM dots_delegations WHERE source_message_id=? LIMIT 2")
         .pluck().all(source) as string[];
@@ -781,12 +781,12 @@ export class DotsActions {
     // Snapshot the execution directory after its first resolution, before submitting to Durable.
     if (this.db.fixtureConnection) {
       const task = this.db.getTask(request.taskId);
-      if (task && !task.cwd) this.agent.resolveTaskExecutionWorkspaceCwd(request.taskId);
+      if (task && !task.cwd) this.agent.dotsFixtureActions().resolveTaskExecutionWorkspaceCwd(request.taskId);
     }
     return this.hooks.link(request.taskId, request.userMessageId, source, supersedes, request, deferred);
   }
 
-  assertAdmission(request: AgentPromptRequest) {
+  private assertAdmission(request: AgentPromptRequest) {
     if (!request.userMessageId.startsWith("dots-input-")) return;
     const delegation = this.fixture.prepare(`SELECT d.source_message_id, (${dotsDelegationScopeMatches}) AS same_scope,
       (d.status='pending' AND d.cwd IS NULL AND d.space_path IS NULL AND s.path IS NULL AND t.space_id IS d.space_id) AS first_workspace
@@ -799,14 +799,14 @@ export class DotsActions {
       throw new DotsIntentChanged("自动移交授权已撤销");
     const task = this.task(request.taskId, request.spaceId);
     const initialCwd = delegation?.same_scope === 0 && delegation.first_workspace && task.cwd &&
-      this.agent.matchesDotsInitialPrivateWorkspace(task.id, task.cwd) ? task.cwd : undefined;
+      this.agent.dotsFixtureActions().matchesDotsInitialPrivateWorkspace(task.id, task.cwd) ? task.cwd : undefined;
     if (delegation?.same_scope === 0 && !initialCwd) throw new DotsIntentChanged("原任务或工作空间已变化，请核对后重新交办");
     if (this.agent.getConversationRuntimeSnapshot(request.taskId).interactions.some(row => row.status === "pending"))
       throw new DotsIntentChanged("原任务正在等待答复，请通过原问题继续");
     this.watches.validate(request);
     this.followups.validate(request);
     for (const ref of request.dotsMemoryRefs ?? []) {
-      if (!this.agent.dotsMemoryReferenceCurrent(request.taskId, ref.id, ref.revision)) throw new DotsIntentChanged("记忆引用已更新、已停用或超出共享范围");
+      if (!this.agent.dotsFixtureActions().dotsMemoryReferenceCurrent(request.taskId, ref.id, ref.revision)) throw new DotsIntentChanged("记忆引用已更新、已停用或超出共享范围");
     }
     if (request.dotsGoalId) {
       const goals = this.agent.getConversationGoals();
@@ -972,8 +972,9 @@ export class DotsActions {
 
   private releaseTaskHolds(taskId: string, version: string) {
     this.watches.resumeTarget(taskId, version);
-    for (const id of this.agent.dotsScheduleIds(false, { taskId }))
-      this.agent.holdDotsSchedule(id, "task:" + taskId, false);
+    const fixtureAgent = this.agent.dotsFixtureActions();
+    for (const id of fixtureAgent.dotsScheduleIds(false, { taskId }))
+      fixtureAgent.holdDotsSchedule(id, "task:" + taskId, false);
   }
 
   private async releaseTaskHoldsAsync(taskId: string, version: string) {
@@ -1069,7 +1070,7 @@ export class DotsActions {
     return meta?.operation_id ?? null;
   }
 
-  isRetryApprovalQuestion(reply: DotsAssistantReply): boolean {
+  private isRetryApprovalQuestion(reply: DotsAssistantReply): boolean {
     if (reply.kind !== "question") return false;
     if (reply.retryApproval) return true;
     // Previously delivered failure questions have only the text and the outbox receipt.
@@ -1097,7 +1098,7 @@ export class DotsActions {
     return receipt?.kind === "question";
   }
 
-  requiresResumeInstruction(input: DotsActionInput): boolean {
+  private requiresResumeInstruction(input: DotsActionInput): boolean {
     if (input.action === "resume") return true;
     if (input.action !== "delegate" || !input.targetTaskId) return false;
     const task = this.task(input.targetTaskId, input.spaceId);
@@ -1236,7 +1237,7 @@ export class DotsActions {
       (t.space_id IS d.space_id AND d.cwd IS NULL AND d.space_path IS NULL AND s.path IS NULL) AS private_workspace
       FROM dots_delegations d JOIN tasks t ON t.id=d.task_id LEFT JOIN spaces s ON s.id=t.space_id
       WHERE d.operation_id=? AND d.task_id=?`).get(operationId, task.id) as {matches: number; private_workspace: number} | undefined;
-    if (scope?.matches || (scope?.private_workspace && task.cwd && this.agent.matchesDotsInitialPrivateWorkspace(task.id, task.cwd))) return;
+    if (scope?.matches || (scope?.private_workspace && task.cwd && this.agent.dotsFixtureActions().matchesDotsInitialPrivateWorkspace(task.id, task.cwd))) return;
     throw new DotsIntentChanged("原交办的工作空间已变化，请核对执行目录后重新交办");
   }
 
@@ -1657,7 +1658,7 @@ ${input.text}`),
       if (allowed.some(item => {
         try {
           return !(bound && realpathSync(bound) === canonicalRoot && realpathSync(item.canonical) === item.canonical &&
-            this.agent.dotsAnswerEvidenceAllowed({ kind: "file", path: item.canonical }));
+            this.agent.dotsFixtureActions().dotsAnswerEvidenceAllowed({ kind: "file", path: item.canonical }));
         } catch { return true; }
       }))
         throw new DotsForegroundUnavailable("等待移交期间文件佐证权限已变化。");
@@ -2076,14 +2077,15 @@ ${input.text}`),
       const saved = pendingPause !== undefined
         ? (pendingPause ? { timer_ids: pendingPause } : undefined)
         : (this.fixture.prepare("SELECT timer_ids FROM dots_proactive_pauses WHERE scope=?").get(scope) as {timer_ids:string} | undefined);
-      const ids: string[] = saved ? JSON.parse(saved.timer_ids) : pause ? this.agent.dotsScheduleIds(false, scope ? { spaceId: scope } : undefined) : [];
+      const ids: string[] = saved ? JSON.parse(saved.timer_ids) : pause ? await this.agent.dotsScheduleIdsAsync(false, scope ? { spaceId: scope } : undefined) : [];
       let schedules: Array<{ id: string; state: string }>;
       if (this.requiresRustWrites) {
         const timerIdsJson = pause ? JSON.stringify(ids) : null;
         this.pendingProactivePauses.set(scope, timerIdsJson);
-        const existing = new Set(this.agent.dotsScheduleIds());
-        const now = Date.now();
-        schedules = ids.filter(id => existing.has(id)).map(id => ({ id, state: this.agent.holdDotsSchedule(id, "proactive:" + scope, pause) }));
+        const existing = new Set(await this.agent.dotsScheduleIdsAsync());
+        schedules = await Promise.all(
+          ids.filter(id => existing.has(id)).map(async id => ({ id, state: await this.agent.holdDotsScheduleAsync(id, "proactive:" + scope, pause) })),
+        );
         const receipt = { scope: scope || "all", proactive: pause ? "paused" : "enabled", schedules };
         const receiptJson = JSON.stringify(receipt);
         this.pendingControlReceipts.set(key, { targetTaskId: DOTS_TASK_ID, outcome: receiptJson });
@@ -2100,8 +2102,9 @@ ${input.text}`),
         schedules = this.fixture.transaction(() => {
           if (pause) this.fixture.prepare("INSERT OR IGNORE INTO dots_proactive_pauses VALUES(?,?)").run(scope,JSON.stringify(ids));
           else this.fixture.prepare("DELETE FROM dots_proactive_pauses WHERE scope=?").run(scope);
-          const existing = new Set(this.agent.dotsScheduleIds());
-          const rows = ids.filter(id => existing.has(id)).map(id => ({ id, state: this.agent.holdDotsSchedule(id, "proactive:" + scope, pause) }));
+          const fixtureAgent = this.agent.dotsFixtureActions();
+          const existing = new Set(fixtureAgent.dotsScheduleIds());
+          const rows = ids.filter(id => existing.has(id)).map(id => ({ id, state: fixtureAgent.holdDotsSchedule(id, "proactive:" + scope, pause) }));
           const receipt = {scope:scope || "all",proactive:pause ? "paused" : "enabled", schedules:rows};
           this.fixture.prepare("INSERT INTO dots_control_receipts VALUES(?,?,?)").run(key,DOTS_TASK_ID,JSON.stringify(receipt));
           return rows;
@@ -2846,7 +2849,7 @@ ${input.text}`),
       if (!allowed && expected === undefined) {
         const last = (await this.listRows()).filter(row => row.taskId === task.id).at(-1);
         const watches = core ? await this.watches.readList(task.id) : this.watches.list(task.id);
-        const schedules = core ? await this.agent.dotsScheduleIdsAsync(false, { taskId: task.id }) : this.agent.dotsScheduleIds(false, { taskId: task.id });
+        const schedules = await this.agent.dotsScheduleIdsAsync(false, { taskId: task.id });
         const hasFollowups = watches.length || schedules.length;
         if (!last && !hasFollowups) throw new Error("没有可控制的既有 Dots 事项");
         expected = null;
@@ -2886,9 +2889,10 @@ ${input.text}`),
       }
       this.fixture.transaction(() => {
         this.watches.controlTarget(task.id, action);
-        for (const id of this.agent.dotsScheduleIds(false, {taskId: task.id})) {
-          if (action === "stop") this.agent.controlDotsSchedule(id, "stop");
-          else this.agent.holdDotsSchedule(id, "task:" + task.id, true);
+        const fixtureAgent = this.agent.dotsFixtureActions();
+        for (const id of fixtureAgent.dotsScheduleIds(false, {taskId: task.id})) {
+          if (action === "stop") fixtureAgent.controlDotsSchedule(id, "stop");
+          else fixtureAgent.holdDotsSchedule(id, "task:" + task.id, true);
         }
         this.fixture.prepare("INSERT INTO dots_control_receipts(operation_id,target_task_id,outcome) VALUES(?,?,?)").run(identity, task.id, "stop_outcome_unknown");
         this.fixture.prepare(`INSERT INTO dots_target_controls(task_id,state,operation_id) VALUES(?,?,?)
@@ -2987,9 +2991,10 @@ ${input.text}`),
             const key = JSON.stringify([id,"schedule",scheduleId]);
             const prior = this.fixture.prepare("SELECT outcome FROM dots_control_receipts WHERE operation_id=?").get(key) as {outcome:string} | undefined;
             if (prior) return prior.outcome;
-            const owner = action === "pause" && this.agent.dotsScheduleOwnerTask(scheduleId);
+            const fixtureAgent = this.agent.dotsFixtureActions();
+            const owner = action === "pause" && fixtureAgent.dotsScheduleOwnerTask(scheduleId);
             const target = owner && selection.tasks.find(t => t.taskId === owner);
-            const result = target ? this.agent.holdDotsSchedule(scheduleId, "task:" + target.taskId, true) : this.agent.controlDotsSchedule(scheduleId,action);
+            const result = target ? fixtureAgent.holdDotsSchedule(scheduleId, "task:" + target.taskId, true) : fixtureAgent.controlDotsSchedule(scheduleId,action);
             this.fixture.prepare("INSERT INTO dots_control_receipts VALUES(?,?,?)").run(key,DOTS_TASK_ID,result);
             return result;
           })();

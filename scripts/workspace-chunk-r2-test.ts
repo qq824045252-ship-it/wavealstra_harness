@@ -149,11 +149,11 @@ async function verifyMaterialRetrievalPolicy(): Promise<void> {
 async function verifyMaterialRetrievalIndex(): Promise<void> {
   await withTmpDb(async (db, dir) => {
     const lib = new LibraryService(db, { libraryRoot: join(dir, "library") });
-    const personal = lib.ensureOwnedSpace({ type: "personal" });
-    const first = lib.createItem({ spaceId: personal.id, kind: "markdown", title: "First", content: "" });
-    const second = lib.createItem({ spaceId: personal.id, kind: "markdown", title: "Second", content: "" });
+    const personal = await lib.ensureOwnedSpaceAsync({ type: "personal" });
+    const first = await lib.createItemAsync({ spaceId: personal.id, kind: "markdown", title: "First", content: "" });
+    const second = await lib.createItemAsync({ spaceId: personal.id, kind: "markdown", title: "Second", content: "" });
     const [earlyId, lateId] = first.id < second.id ? [first.id, second.id] : [second.id, first.id];
-    const write = (id: string, content: string) => lib.writeContent({ id, content });
+    const write = (id: string, content: string) => lib.writeContentAsync({ id, content });
     const embeddings = (id: string) => (db.connection.prepare(
       "SELECT embedding FROM library_chunk_embeddings WHERE chunk_id = ?",
     ).pluck().all(`${id}#0`) as Buffer[]).map(bytes => bytes.readFloatLE());
@@ -179,11 +179,11 @@ async function verifyMaterialRetrievalIndex(): Promise<void> {
       return new Float32Array(SEMANTIC_DIMENSION).fill(values.get(text)!);
     };
     try {
-      write(lateId, originalText);
+      await write(lateId, originalText);
       lib.startSemanticIndexing();
       await until(() => !!blocked, "等待首个片段进入向量计算");
-      write(earlyId, earlyText);
-      write(lateId, updatedText);
+      await write(earlyId, earlyText);
+      await write(lateId, updatedText);
       pauseNext = true;
       blocked!.release();
       await until(() => blocked?.text === earlyText, "靠前的新片段应在下一轮进入向量计算");
@@ -195,9 +195,9 @@ async function verifyMaterialRetrievalIndex(): Promise<void> {
 
       const project = { kind: "project", id: "retrieval-race-project" } as const;
       addProject(db, project.id);
-      const scope = lib.ensureOwnedSpace({ type: "project", projectId: project.id });
+      const scope = await lib.ensureOwnedSpaceAsync({ type: "project", projectId: project.id });
       pauseNext = true;
-      const item = lib.createItem({ spaceId: scope.id, kind: "markdown", title: "Strategy", content: strategyText });
+      const item = await lib.createItemAsync({ spaceId: scope.id, kind: "markdown", title: "Strategy", content: strategyText });
       await until(() => !!blocked, "等待项目片段开始计算");
       setMaterialRetrievalScope(db, project, "keyword");
       lib.scheduleSemanticIndex();
@@ -227,7 +227,7 @@ async function verifyLargeTextIndex(): Promise<void> {
   await withTmpDb(async (db, dir) => {
     const lib = new LibraryService(db, { libraryRoot: join(dir, "library") });
     addProject(db, "large-text-project");
-    const space = lib.ensureOwnedSpace({ type: "project", projectId: "large-text-project" });
+    const space = await lib.ensureOwnedSpaceAsync({ type: "project", projectId: "large-text-project" });
     const path = join(dir, "large-index.txt");
     const utf8Anchor = "🧭界面断点见证";
     const longPhrase = Array.from({ length: 46 }, (_, index) => `词${index}:`).join("");
@@ -450,9 +450,9 @@ async function main() {
     db.createSpace(mkSpace("root", "Root", null));
     db.createSpace(mkSpace("water", "Water", "root"));
     db.createSpace(mkSpace("dust", "Dust", "root"));
-    const libWater = lib.ensureOwnedSpace({ type: "workspace", workspaceId: "water" });
-    const libDust = lib.ensureOwnedSpace({ type: "workspace", workspaceId: "dust" });
-    const libRoot = lib.ensureOwnedSpace({ type: "workspace", workspaceId: "root" });
+    const libWater = await lib.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "water" });
+    const libDust = await lib.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "dust" });
+    const libRoot = await lib.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "root" });
     binding.bind("root", libRoot.id);
     binding.bind("water", libWater.id);
     binding.bind("dust", libDust.id);
@@ -538,7 +538,7 @@ async function main() {
     const itemA = await mkItem(lib, sp.id, "bf old A", longText);
     const longTextB = syntheticLong(sp.id, "BF2", 80);
     const itemB = await mkItem(lib, sp.id, "bf old B", longTextB);
-    const empty = lib.createItem({ spaceId: sp.id, kind: "markdown", title: "blank note", content: "" });
+    const empty = await lib.createItemAsync({ spaceId: sp.id, kind: "markdown", title: "blank note", content: "" });
     const repo: any = (lib as any).repo;
     // 人为制造旧态：清掉 chunks（模拟 v14 升级到 v15 前的旧数据）
     repo.deleteChunks(itemA.id);

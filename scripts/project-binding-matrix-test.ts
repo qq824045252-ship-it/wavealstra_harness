@@ -7,6 +7,8 @@ import { MemoryService } from "../src/main/memory/MemoryService";
 import { ProjectRepository } from "../src/main/project/ProjectRepository";
 import { ProjectService } from "../src/main/project/ProjectService";
 
+void (async () => {
+
 const root = mkdtempSync(join(tmpdir(), "mybuddy-project-binding-matrix-"));
 try {
   const db = new AppDatabase(join(root, "app.db"));
@@ -19,10 +21,10 @@ try {
   db.upsertSpace({ id: "space-b", name: "目录 B", path: b });
   db.upsertSpace({ id: "space-shared", name: "共享目录", path: shared });
 
-  const p1 = service.create({ name: "项目一" });
-  const p2 = service.create({ name: "项目二" });
-  service.update({ id: p1.id, defaultSpaceId: "space-a" });
-  service.update({ id: p2.id, defaultSpaceId: "space-shared" });
+  const p1 = await service.createAsync({ name: "项目一" });
+  const p2 = await service.createAsync({ name: "项目二" });
+  await service.updateAsync({ id: p1.id, defaultSpaceId: "space-a" });
+  await service.updateAsync({ id: p2.id, defaultSpaceId: "space-shared" });
 
   db.upsertTask({ id: "p1-a", title: "A", projectId: p1.id, spaceId: "space-a", updatedAt: 1 });
   db.upsertTask({ id: "p1-b", title: "B", projectId: p1.id, spaceId: "space-b", updatedAt: 2 });
@@ -38,13 +40,13 @@ try {
   assert.equal(service.get(p1.id)?.defaultSpaceId, "space-a", "task bindings never rewrite Project default directory");
   assert.equal(service.get(p2.id)?.defaultSpaceId, "space-shared");
 
-  service.update({ id: p1.id, defaultSpaceId: "space-b" });
+  await service.updateAsync({ id: p1.id, defaultSpaceId: "space-b" });
   assert.equal(db.getTask("p1-a")?.spaceId, "space-a");
   assert.equal(db.getTask("p1-b")?.spaceId, "space-b");
   assert.equal(db.getTask("p1-independent")?.spaceId, undefined, "changing Project default must not bind an existing independent task");
 
   db.upsertSpace({ id: "space-missing", name: "失效目录", path: join(root, "does-not-exist") });
-  assert.throws(() => service.update({ id: p1.id, defaultSpaceId: "space-missing" }), /路径不可用/);
+  await assert.rejects(() => service.updateAsync({ id: p1.id, defaultSpaceId: "space-missing" }), /路径不可用/);
   assert.equal(service.get(p1.id)?.defaultSpaceId, "space-b", "failed default update must preserve previous valid binding");
 
   service.delete(p1.id);
@@ -57,3 +59,7 @@ try {
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

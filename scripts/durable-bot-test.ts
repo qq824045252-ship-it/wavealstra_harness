@@ -293,11 +293,11 @@ assert(artifactVisibleForDisplay("pages/a.html", policy.artifactPolicy, ["deck.p
   const task = { id: taskId, title: "项目资料验证", cwd, projectId, updatedAt: 1 };
   db.upsertTask(task);
   const library = new LibraryService(db, { libraryRoot: join(cwd, "library") });
-  const space = library.createSpace({ name: "受管资料", projectId });
-  const item = library.createItem({ kind: "markdown", title: "发布记录", spaceId: space.id });
+  const space = await library.createSpaceAsync({ name: "受管资料", projectId });
+  const item = await library.createItemAsync({ kind: "markdown", title: "发布记录", spaceId: space.id });
   const firstText = "项目资料版本 10";
   const secondText = "项目资料版本 11";
-  library.writeContent({ id: item.id, content: firstText });
+  await library.writeContentAsync({ id: item.id, content: firstText });
   const routing = new AnswerRoutingService(db, () => undefined, undefined, () => library);
   const rule = routing.save({ ...answerRuleExamples[1], evidenceLibraryItemId: item.id });
   let allowed = true;
@@ -314,7 +314,7 @@ assert(artifactVisibleForDisplay("pages/a.html", policy.artifactPolicy, ["deck.p
     const reopened = new AnswerRoutingService(db, () => undefined, undefined, () => library);
     assert.match((await prepare("input-a", reopened))?.text ?? "", /项目资料版本 10/);
     assert.deepEqual(reopened.history({ taskId, inputId: "input-a" })[0], aReceipt);
-    library.writeContent({ id: item.id, content: secondText });
+    await library.writeContentAsync({ id: item.id, content: secondText });
     const b = await prepare("input-b");
     assert(b);
     assert.match(b.text, /项目资料版本 11/);
@@ -339,7 +339,7 @@ assert(artifactVisibleForDisplay("pages/a.html", policy.artifactPolicy, ["deck.p
     db.upsertTask(task);
     const beforeDeletion = await prepare("before-delete");
     assert(beforeDeletion);
-    library.deleteItem(item.id);
+    await library.deleteItemAsync(item.id);
     assert.throws(() => beforeDeletion.validate(), /权限或来源已撤销/);
     await prepare("missing-material");
     assert.equal(routing.history({ taskId, inputId: "missing-material" })[0].evidence?.status, "not-found");

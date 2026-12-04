@@ -80,7 +80,7 @@ async function assertDotsTimerAuthorization(dots: ReturnType<typeof encodeCronPl
     const receipt = (id: SubmissionId, requestId: string) => ({ type: "submission" as const,
       value: { id, conversationId, requestId, type: "input" as const, status: "queued" as const } });
     const queued = await store.commit([[receipt(inputId, source)]], () => undefined, context);
-    assert.equal(queued.stored, 1, String(queued.refused ?? ""));
+    assert.equal(queued.stored, 1, queued.kind === "refused" ? String(queued.refused) : "");
     const placement = (text: string) => [{ type: "entry" as const,
       value: { id: entryId, conversationId, kind: "mybuddy.user", data: { mybuddyInput: { inputRequestId: source, text } } } },
       { type: "submission" as const, value: { ...receipt(inputId, source).value, status: "placed" as const, entry: entryId } }];
@@ -96,10 +96,10 @@ async function assertDotsTimerAuthorization(dots: ReturnType<typeof encodeCronPl
     assert.deepEqual(await readAuthorization(continuation), denied);
     const revokedPlacement = await store.commit([placement(request.text)], () => undefined, context);
     assert.equal(revokedPlacement.stored, 0);
-    assert.match(String(revokedPlacement.refused ?? ""), /定时输入的授权已撤销/);
+    assert.match(revokedPlacement.kind === "refused" ? String(revokedPlacement.refused) : "", /定时输入的授权已撤销/);
     assert.equal(await store.entry(entryId, context), undefined);
     const ordinaryQueued = await store.commit([[receipt(ordinaryInputId, "normal-user-input")]], () => undefined, context);
-    assert.equal(ordinaryQueued.stored, 1, String(ordinaryQueued.refused ?? ""));
+    assert.equal(ordinaryQueued.stored, 1, ordinaryQueued.kind === "refused" ? String(ordinaryQueued.refused) : "");
     await background.batch4aWrite(link).catch(() => undefined);
     assert.deepEqual(await ui.readDotsDelegations([source]), []);
     const held = await snapshot(ui, dots.id);
@@ -112,7 +112,7 @@ async function assertDotsTimerAuthorization(dots: ReturnType<typeof encodeCronPl
     assert.deepEqual((await ui.readDotsDelegations([source])).map(row => row.id), [operationId]);
     assert.equal((await store.commit([placement("Different content")], () => undefined, context)).stored, 0);
     const acceptedPlacement = await store.commit([placement(request.text)], () => undefined, context);
-    assert.equal(acceptedPlacement.stored, 1, String(acceptedPlacement.refused ?? ""));
+    assert.equal(acceptedPlacement.stored, 1, acceptedPlacement.kind === "refused" ? String(acceptedPlacement.refused) : "");
     assert.equal((await store.entry(entryId, context))?.entry.kind, "mybuddy.user");
     assert.equal((await store.commit([[receipt(await store.mintId<SubmissionId>(), source)]], () => undefined, context)).stored, 0);
 

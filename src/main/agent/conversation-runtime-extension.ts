@@ -264,7 +264,7 @@ export function createConversationRuntimeExtension(bridge: ConversationRuntimeBr
           // evaluate the user's stop condition, so return without an interaction.
           const work = goals.workService.getWork(goal.id);
           if (work?.mode === "watch") {
-            bridge.interaction.cancelDurable(context, id, "持续委托由前台核对结束，不再等待旧版完成确认");
+            await bridge.interaction.cancelDurableAsync(context, id, "持续委托由前台核对结束，不再等待旧版完成确认");
             return result("这是持续委托的一轮观察，不需要用户确认完成。请直接交付本轮实际观察、停止条件及对应证据后结束本轮回复；前台会依据原委托核对并自动处理持续委托的结束。不要调用 automation_exec 取消订阅，Work 的调度不是普通 automation。此回执没有宣布目标达成，也没有停止后续检查。", {
               confirmed: false, handledBy: "watch_supervision", observationRequired: true,
             });

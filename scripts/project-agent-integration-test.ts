@@ -30,7 +30,7 @@ type AgentUiPatch = import("../src/shared/agent-ipc").AgentUiPatch;
 
 const db = new AppDatabase(join(root, "app.db"));
 const projects = new ProjectService(new ProjectRepository(db.connection), new MemoryService(db, { semantic: false }));
-const project = projects.create({
+const project = await projects.createAsync({
   name: "Runtime integration",
   instructions: "Project instructions reach the real prompt path.",
   policies: {
@@ -41,7 +41,7 @@ const project = projects.create({
 });
 const liveResourcePath = join(root, "runtime-resource.md");
 writeFileSync(liveResourcePath, "resource revision one", "utf8");
-projects.createResource({
+await projects.createResourceAsync({
   projectId: project.id,
   kind: "file",
   title: "Live runtime resource",
@@ -85,7 +85,7 @@ const patches: AgentUiPatch[] = [];
 const unsubscribe = agent.onPatch((patch) => patches.push(patch));
 
 try {
-  const inspection = agent.inspectRuntimeContext("runtime-task");
+  const inspection = await agent.inspectRuntimeContextAsync("runtime-task");
   assert.equal(requests.length, 0, "Inspector must not invoke a model");
   assert.equal(inspection.basis, "current_configuration");
   assert.equal(inspection.effectiveAt, "next_resolution");
@@ -109,7 +109,7 @@ try {
     "Inspector must include exhaustive background MCP diagnostics",
   );
 
-  const preview = agent.assembleModePreview({
+  const preview = await agent.assembleModePreviewAsync({
     welcomeMode: "coding",
     projectId: project.id,
     modePresetId: "required-mcp-test",
@@ -149,7 +149,7 @@ try {
   const refreshedSnapshots = await agent.listRuntimeContextSnapshots("runtime-task");
   assert.equal(refreshedSnapshots[0]?.assemblyHash, snapshots[0]?.assemblyHash);
   assert(!refreshedSnapshots[0]?.resolvedInstructions.some(segment => segment.content.includes("resource revision two")));
-  projects.update({ id: project.id, instructions: "Changed after execution" });
+  await projects.updateAsync({ id: project.id, instructions: "Changed after execution" });
   assert(snapshots[0]?.resolvedInstructions.some(segment => segment.content.includes(project.instructions!)), "prior audit is immutable");
   const notice = patches.find(patch => patch.type === "capability_notices");
   assert(notice?.type === "capability_notices");
@@ -168,13 +168,13 @@ try {
   assert.equal((db.connection.prepare("SELECT COUNT(*) AS n FROM task_runtime_context_snapshots WHERE task_id = ?").get("no-project-task") as { n: number }).n, 0, "task purge cascades audit rows");
   db.upsertTask({ id: "global-gate-task", title: "Unavailable capabilities", updatedAt: 1, welcomeMode: "coding", expertId: "missing-expert" });
   agent.setTaskConnectorIds("global-gate-task", ["missing-connector"]);
-  const unavailable = agent.inspectRuntimeContext("global-gate-task");
+  const unavailable = await agent.inspectRuntimeContextAsync("global-gate-task");
   assert.equal(unavailable.capabilities.find(item => item.kind === "expert")?.reason, "global_disabled");
   assert.equal(unavailable.capabilities.find(item => item.kind === "connector")?.reason, "global_disabled");
   await fixture.prompt({ taskId: "global-gate-task", text: "run", userMessageId: "global-user", assistantMessageId: "global-answer", expertId: "missing-expert", connectorIds: ["missing-connector"] });
-  projects.createResource({ projectId: project.id, kind: "text", title: "Shared context", value: "Auxiliary project resource" });
-  projects.createTodo({ projectId: project.id, title: "Read-only plan item", status: "doing" });
-  projects.createMemory({ projectId: project.id, kind: "decision", title: "Shared decision", content: "Auxiliary project memory" });
+  await projects.createResourceAsync({ projectId: project.id, kind: "text", title: "Shared context", value: "Auxiliary project resource" });
+  await projects.createTodoAsync({ projectId: project.id, title: "Read-only plan item", status: "doing" });
+  await projects.createMemoryAsync({ projectId: project.id, kind: "decision", title: "Shared decision", content: "Auxiliary project memory" });
   await agent.startBtw({ btwId: "btw-plan-test", parentTaskId: "runtime-task" });
   await agent.btwPrompt({ btwId: "btw-plan-test", userMessageId: "btw-turn-1", assistantMessageId: "btw-answer-1", text: "summarize" });
   const btw = requests.at(-1)!;

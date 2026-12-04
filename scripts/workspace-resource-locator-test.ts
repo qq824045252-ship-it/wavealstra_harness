@@ -44,8 +44,8 @@ function mkTask(db: AppDatabase, id: string, spaceId: string | null, projectId: 
 }
 
 async function mkItem(lib: LibraryService, spaceId: string, title: string, content: string) {
-  const item = lib.createItem({ spaceId, kind: "markdown", title } as any);
-  lib.writeContent({ id: item.id, content });
+  const item = await lib.createItemAsync({ spaceId, kind: "markdown", title } as any);
+  await lib.writeContentAsync({ id: item.id, content });
   return item;
 }
 
@@ -75,11 +75,11 @@ async function main() {
     db.createSpace(mkSpace("erp", "ERP", null));
 
     // 工作空间自有资料：无需重复绑定；继承当前/祖先，兄弟保持隔离
-    const libRoot = lib.ensureOwnedSpace({ type: "workspace", workspaceId: "root" });
-    const libRd = lib.ensureOwnedSpace({ type: "workspace", workspaceId: "rd" });
-    const libWater = lib.ensureOwnedSpace({ type: "workspace", workspaceId: "water" });
-    const libDust = lib.ensureOwnedSpace({ type: "workspace", workspaceId: "dust" });
-    const libErp = lib.ensureOwnedSpace({ type: "workspace", workspaceId: "erp" });
+    const libRoot = await lib.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "root" });
+    const libRd = await lib.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "rd" });
+    const libWater = await lib.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "water" });
+    const libDust = await lib.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "dust" });
+    const libErp = await lib.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "erp" });
 
 
     const iRoot = await mkItem(lib, libRoot.id, "root doc", "shared marker root");
@@ -117,10 +117,10 @@ async function main() {
     db.createSpace(mkSpace("grand", "Grand", "child"));
     db.createSpace(mkSpace("archchild", "ArchChild", "water"));
 
-    const libWater = lib.ensureOwnedSpace({ type: "workspace", workspaceId: "water" });
-    const libChild = lib.ensureOwnedSpace({ type: "workspace", workspaceId: "child" });
-    const libGrand = lib.ensureOwnedSpace({ type: "workspace", workspaceId: "grand" });
-    const libArch = lib.ensureOwnedSpace({ type: "workspace", workspaceId: "archchild" });
+    const libWater = await lib.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "water" });
+    const libChild = await lib.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "child" });
+    const libGrand = await lib.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "grand" });
+    const libArch = await lib.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "archchild" });
 
     const iChild = await mkItem(lib, libChild.id, "child doc", "child marker");
     const iGrand = await mkItem(lib, libGrand.id, "grand doc", "grand marker");
@@ -159,9 +159,9 @@ async function main() {
 
     db.createSpace(mkSpace("ws", "WS", null));
 
-    const libBoundSame = lib.createSpace({ name: "BoundSame", projectId: projA } as any);
-    const libBoundWrong = lib.createSpace({ name: "BoundWrong", projectId: projB } as any);
-    const libUnboundSame = lib.createSpace({ name: "UnboundSame", projectId: projA } as any);
+    const libBoundSame = await lib.createSpaceAsync({ name: "BoundSame", projectId: projA } as any);
+    const libBoundWrong = await lib.createSpaceAsync({ name: "BoundWrong", projectId: projB } as any);
+    const libUnboundSame = await lib.createSpaceAsync({ name: "UnboundSame", projectId: projA } as any);
 
     binding.bind("ws", libBoundSame.id);
     binding.bind("ws", libBoundWrong.id);
@@ -199,13 +199,13 @@ async function main() {
     db.createSpace(mkSpace("child", "Child", "root"));
     lib.ensureReady();
 
-    const publicFolder = lib.createCollection({ spaceId: "personal", parentId: null, name: "公共知识" } as any);
-    const publicChild = lib.createCollection({ spaceId: "personal", parentId: publicFolder.id, name: "子目录" } as any);
-    const privateFolder = lib.createCollection({ spaceId: "personal", parentId: null, name: "私人目录" } as any);
+    const publicFolder = await lib.createCollectionAsync({ spaceId: "personal", parentId: null, name: "公共知识" } as any);
+    const publicChild = await lib.createCollectionAsync({ spaceId: "personal", parentId: publicFolder.id, name: "子目录" } as any);
+    const privateFolder = await lib.createCollectionAsync({ spaceId: "personal", parentId: null, name: "私人目录" } as any);
 
     const make = async (title: string, collectionId: string | null) => {
-      const item = lib.createItem({ spaceId: "personal", collectionId, kind: "markdown", title } as any);
-      lib.writeContent({ id: item.id, content: `COLLSCOPE ${title}` });
+      const item = await lib.createItemAsync({ spaceId: "personal", collectionId, kind: "markdown", title } as any);
+      await lib.writeContentAsync({ id: item.id, content: `COLLSCOPE ${title}` });
       return item;
     };
     const inRoot = await make("COLLSCOPE-A", publicFolder.id);
@@ -231,7 +231,7 @@ async function main() {
     const proj = "proj-cn";
     addProject(db, proj);
 
-    const libSpace = lib.createSpace({ name: "T", projectId: proj } as any);
+    const libSpace = await lib.createSpaceAsync({ name: "T", projectId: proj } as any);
     binding.bind("ws", libSpace.id);
 
     const itemTemp = await mkItem(lib, libSpace.id, "报告", "温度补偿 参数 需要 校准");
@@ -270,7 +270,7 @@ async function main() {
     const loc = new WorkspaceResourceLocator(db, lib, binding);
     const proj = "proj-sot";
     addProject(db, proj);
-    const libSpace = lib.createSpace({ name: "S", projectId: proj } as any);
+    const libSpace = await lib.createSpaceAsync({ name: "S", projectId: proj } as any);
     binding.bind("ws", libSpace.id);
     const item = await mkItem(lib, libSpace.id, "sot", "sot body hello 真实正文");
     await lib.flushPendingIndexes();
@@ -280,7 +280,7 @@ async function main() {
     ok(res.hits.length > 0, "search 有结果");
     const hit = res.hits[0]!;
     ok(!("content" in (hit as any)) && !("body" in (hit as any)) && !("documentText" in (hit as any)), "hit 不含 body/fullContent/documentText");
-    const read = lib.readContent(hit.id);
+    const read = await lib.readContentAsync(hit.id);
     ok(read.content.includes("真实正文"), "library_read 读真实正文");
   });
 
@@ -292,7 +292,7 @@ async function main() {
     const loc = new WorkspaceResourceLocator(db, lib, binding);
     const proj = "proj-inj";
     addProject(db, proj);
-    const libSpace = lib.createSpace({ name: "S", projectId: proj } as any);
+    const libSpace = await lib.createSpaceAsync({ name: "S", projectId: proj } as any);
     binding.bind("ws", libSpace.id);
     await mkItem(lib, libSpace.id, "inj", "inject body hello");
     await lib.flushPendingIndexes();
@@ -317,7 +317,7 @@ async function main() {
       await mkItem(lib, "personal", "scope-token", `scope-token private-${i} semantic content`);
     }
     const referenced = await mkItem(lib, "personal", "scope-token explicitly attached", "scope-token permitted semantic content");
-    lib.attachToTask({ taskId: "scope-task", itemId: referenced.id });
+    await lib.attachToTaskAsync({ taskId: "scope-task", itemId: referenced.id });
     await lib.flushPendingIndexes();
     const loc = new WorkspaceResourceLocator(db, lib);
     eq(loc.search({ taskId: "scope-task", query: "scope-token", limit: 1 }).hits.map((hit) => hit.id), [referenced.id], "精确引用在SQL排名前限制，合法命中不被其他个人资料挤掉");
@@ -355,7 +355,7 @@ async function main() {
     const paused = new WorkspaceResourceLocator(db, lib, undefined, { semanticProvider: new WorkspaceSemanticProvider(db, { runtime: pausedRuntime }) });
     const pending = paused.searchAsync({ taskId: "scope-task", query: "unmatched semantic synonym", mode: "semantic" });
     await started;
-    lib.detachFromTask({ taskId: "scope-task", itemId: referenced.id });
+    await lib.detachFromTaskAsync({ taskId: "scope-task", itemId: referenced.id });
     release();
     eq((await pending).hits, [], "异步语义检索期间取消引用，返回前撤销旧结果");
     if (reader) {
@@ -376,8 +376,8 @@ async function main() {
     addProject(db, "unrelated-project");
     mkTask(db, "fusion-task", null, "fusion-project");
     const lib = new LibraryService(db, { libraryRoot: join(dir, "library") });
-    const owned = lib.ensureOwnedSpace({ type: "project", projectId: "fusion-project" });
-    const unrelated = lib.ensureOwnedSpace({ type: "project", projectId: "unrelated-project" });
+    const owned = await lib.ensureOwnedSpaceAsync({ type: "project", projectId: "fusion-project" });
+    const unrelated = await lib.ensureOwnedSpaceAsync({ type: "project", projectId: "unrelated-project" });
     const exact = await mkItem(lib, owned.id, "KJ7708", "Exact index");
     const vectorMatch = await mkItem(lib, owned.id, "Inspection notes", "Inspection covers KJ7708 pressure calibration.");
     const lexicalOnly = await mkItem(lib, owned.id, "Maintenance notes", "Maintenance logs include KJ7708 output.");

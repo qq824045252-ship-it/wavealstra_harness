@@ -432,9 +432,9 @@ fn tick_tx(
     {
         dispatched.push("delegation_recover");
     }
-    let has_prepared_replies: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM dots_reply_events WHERE settled=0 AND reply IS NOT NULL)",
+    let has_pending_replies: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM dots_reply_events WHERE settled=0)",
         [], |row| row.get(0))?;
-    if has_prepared_replies
+    if has_pending_replies
         && dispatch_cycle_execution(tx, core_gen, client_gen, "delegation_delivery", 2_000, now, false, events)?
     {
         dispatched.push("delegation_delivery");
@@ -919,5 +919,46 @@ mod tests {
             .unwrap();
         assert_eq!(in_flight_after_fail, 0);
         assert_eq!(last_completed_after_fail, None);
+    }
+
+    #[test]
+    fn unprepared_reply_event_dispatches_delegation_delivery() {
+        let mut conn = setup_db();
+        let tracker = ExecutorTracker::default();
+        let ctx = ClientContext::synthetic("test-gen");
+        let t0 = 1_700_000_000_000i64;
+
+        execute_write(
+            &mut conn,
+            &tracker,
+            &ctx,
+            Command::Start {
+                paused: Some(true),
+                now_ms: Some(t0),
+            },
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO dots_reply_events(event_key,operation_id,task_id,status,interaction_id,snapshot,reply,settled)
+             VALUES('ev-unprepared','op-1','task-1','completed',NULL,'{}',NULL,0)",
+            [],
+        )
+        .unwrap();
+        let tick = execute_write(
+            &mut conn,
+            &tracker,
+            &ctx,
+            Command::Tick {
+                now_ms: Some(t0 + 2_500),
+                simulate_sleep_jump: Some(false),
+            },
+        )
+        .unwrap();
+        let dispatched = tick.data["dispatched"].as_array().unwrap();
+        assert!(
+            dispatched.iter().any(|v| v == "delegation_delivery"),
+            "expected delegation_delivery in {:?}",
+            dispatched
+        );
     }
 }

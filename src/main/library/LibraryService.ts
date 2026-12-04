@@ -400,8 +400,27 @@ export class LibraryService {
     return personal;
   }
 
-  ensureOwnedSpace(owner: LibraryOwnerScope): LibrarySpaceDto {
+  /** @internal SQLite 夹具同步路径专用（Core 模式由 async 接口承载） */
+  fixtureLibraryActions() {
+    if (this.db.coreIdentity) throw new Error("Core 模式下禁止调用同步资料库夹具桥接");
+    return {
+      readContent: (id: string, maxChars?: number) => this.readContent(id, maxChars),
+      createItem: (req: LibraryCreateItemRequest, clipSource?: LibraryClipSource, tags?: string[]) =>
+        this.createItem(req, clipSource, tags),
+      writeContent: (req: LibraryWriteContentRequest) => this.writeContent(req),
+      deleteItem: (id: string) => this.deleteItem(id),
+      createSpace: (req: LibraryCreateSpaceRequest) => this.createSpace(req),
+      deleteSpace: (id: string) => this.deleteSpace(id),
+    };
+  }
+
+  private ensureOwnedSpace(owner: LibraryOwnerScope): LibrarySpaceDto {
     return this.withOwnerName(ensureOwnedLibrarySpace(this.db, this.repo, owner, (req) => this.createSpace(req), () => this.ensureReady()));
+  }
+
+  async readTaskProjectId(taskId: string): Promise<string | null> {
+    if (!this.db.coreIdentity) return this.resolveTaskScope(taskId).projectId;
+    return (await this.db.readTask(taskId, { includeExpertBinding: false }))?.projectId ?? null;
   }
 
   resolveTaskScope(taskId?: string | null, projectFallback?: string | null, options?: LibraryTaskScopeOptions): LibraryTaskScope {
@@ -786,7 +805,7 @@ export class LibraryService {
     return this.retrieve(query, { ...queryScopeForTask(scope), limit: opts?.limit });
   }
 
-  defaultSpaceForTask(taskId?: string | null, projectFallback?: string | null): LibrarySpaceDto {
+  private defaultSpaceForTask(taskId?: string | null, projectFallback?: string | null): LibrarySpaceDto {
     const scope = this.resolveTaskScope(taskId, projectFallback);
     if (!scope.defaultOwner) {
       const task = scope.taskId ? this.db.getTask(scope.taskId) : undefined;
@@ -798,6 +817,23 @@ export class LibraryService {
       throw new Error("当前任务的资料归属已归档或不可写");
     }
     return space;
+  }
+
+  async defaultSpaceForTaskAsync(taskId?: string | null, projectFallback?: string | null): Promise<LibrarySpaceDto> {
+    if (!this.db.coreIdentity) return this.defaultSpaceForTask(taskId, projectFallback);
+    const task = taskId ? await this.db.readTask(taskId, { includeExpertBinding: false }) : undefined;
+    const projectId = task?.projectId ?? projectFallback ?? null;
+    const workspaceId = task?.spaceId ?? null;
+    const owner: LibraryOwnerScope | null = projectId
+      ? { type: "project", projectId }
+      : workspaceId
+        ? { type: "workspace", workspaceId }
+        : null;
+    if (!owner) {
+      if (task && !task.projectId && !task.spaceId) throw new Error("独立任务没有长期资料库，请将长期资料归入项目或工作空间");
+      throw new Error("无法确定有效任务的资料归属");
+    }
+    return this.ensureOwnedSpaceAsync(owner);
   }
 
   snapshot(): LibrarySnapshotDto {
@@ -1000,7 +1036,7 @@ export class LibraryService {
       changeCollection:req.collectionId !== undefined,collectionId:req.collectionId}));
   }
 
-  createSpace(req: LibraryCreateSpaceRequest): LibrarySpaceDto {
+  private createSpace(req: LibraryCreateSpaceRequest): LibrarySpaceDto {
     const { projectId } = req;
     if (projectId && req.workspaceId) throw new Error("资料空间只能归属于一个项目或工作空间");
     if (req.workspaceId && !this.db.getSpace(req.workspaceId)) throw new Error("工作空间不存在");
@@ -1067,7 +1103,7 @@ export class LibraryService {
     return this.repo.listWorkspaceSpaces(workspaceId).map((space) => this.withOwnerName(space));
   }
 
-  renameSpace(id: string, name: string): LibrarySpaceDto {
+  private renameSpace(id: string, name: string): LibrarySpaceDto {
     const space = this.repo.getSpace(id);
     if (!space) throw new Error("空间不存在");
     if (space.kind === "personal") throw new Error("个人文档空间不能改名");
@@ -1082,7 +1118,7 @@ export class LibraryService {
    * 删除空间：递归删除其全部集合/条目/受管文件后删空间行。
    * 项目资料随项目删除（deleteProjectLibrary）走同一路径，语义一致。
    */
-  deleteSpace(id: string): void {
+  private deleteSpace(id: string): void {
     this.deleteSpaceUnchecked(this.requireDeletableSpace(id));
   }
 
@@ -1167,7 +1203,7 @@ export class LibraryService {
     if (result?.status !== "saved") throw new Error("Core 未确认文件夹及其关联已保存");
   }
 
-  createCollection(req: LibraryCreateCollectionRequest): LibraryCollectionDto {
+  private createCollection(req: LibraryCreateCollectionRequest): LibraryCollectionDto {
     this.requireWritableSpace(req.spaceId);
     const parentId = req.parentId ?? null;
     if (parentId) this.requireCollectionInSpace(req.spaceId, parentId);
@@ -1185,7 +1221,7 @@ export class LibraryService {
     return collection;
   }
 
-  renameCollection(req: LibraryRenameCollectionRequest): LibraryCollectionDto {
+  private renameCollection(req: LibraryRenameCollectionRequest): LibraryCollectionDto {
     const collection = this.repo.getCollection(req.id);
     if (!collection) throw new Error("集合不存在");
     this.requireWritableSpace(collection.spaceId);
@@ -1195,7 +1231,7 @@ export class LibraryService {
   }
 
   /** 移动集合：必须同空间；禁止移入自身/后代（环校验）；禁止跨 scope/project */
-  moveCollection(req: LibraryMoveCollectionRequest): LibraryCollectionDto {
+  private moveCollection(req: LibraryMoveCollectionRequest): LibraryCollectionDto {
     const collection = this.repo.getCollection(req.id);
     if (!collection) throw new Error("集合不存在");
     this.requireWritableSpace(collection.spaceId);
@@ -1217,7 +1253,7 @@ export class LibraryService {
   }
 
   /** 删除集合：递归删除子集合 + 全部条目（受管文件） */
-  deleteCollection(id: string): void {
+  private deleteCollection(id: string): void {
     const collection = this.repo.getCollection(id);
     if (!collection) throw new Error("集合不存在");
     this.requireWritableSpace(collection.spaceId);
@@ -1292,7 +1328,7 @@ export class LibraryService {
     })());
   }
 
-  createItem(req: LibraryCreateItemRequest, clipSource?: LibraryClipSource, tags?: string[]): LibraryItemDto {
+  private createItem(req: LibraryCreateItemRequest, clipSource?: LibraryClipSource, tags?: string[]): LibraryItemDto {
     this.requireWritableSpace(req.spaceId);
     if (req.collectionId) this.requireCollectionInSpace(req.spaceId, req.collectionId);
     const title = this.itemTitle(req.spaceId, req.title?.trim() || defaultTitle(req.kind));
@@ -1357,7 +1393,7 @@ export class LibraryService {
     throw new Error("Core 未确认链接保存，请刷新资料库查看");
   }
 
-  createUrl(req: LibraryCreateUrlRequest): LibraryItemDto {
+  private createUrl(req: LibraryCreateUrlRequest): LibraryItemDto {
     this.requireWritableSpace(req.spaceId);
     if (req.collectionId) this.requireCollectionInSpace(req.spaceId, req.collectionId);
     const url = this.parseLibraryUrl(req.url);
@@ -1385,7 +1421,7 @@ export class LibraryService {
     return item;
   }
 
-  updateItem(req: LibraryUpdateItemRequest): LibraryItemDto {
+  private updateItem(req: LibraryUpdateItemRequest): LibraryItemDto {
     const item = this.repo.getItem(req.id);
     if (!item) throw new Error("条目不存在");
     this.requireWritableSpace(item.spaceId);
@@ -1708,7 +1744,7 @@ export class LibraryService {
     if (collectionId) this.requireCollectionInSpace(spaceId, collectionId);
   }
 
-  resolveOfficeItem(id: string, owner: LibraryOwnerScope, reference?: LibraryOwnerReference, write = false): LibraryItemDto {
+  private resolveOfficeItem(id: string, owner: LibraryOwnerScope, reference?: LibraryOwnerReference, write = false): LibraryItemDto {
     const item = this.repo.getItem(id);
     if (!item || item.kind !== "office" ||
       !this.itemInQueryScope(item, ownedLibraryQueryScope(this.db, this.repo, owner, reference))) {
@@ -1765,7 +1801,7 @@ export class LibraryService {
     return this.previewUrl(target.id);
   }
 
-  noteImageUrl(itemId: string, href: string, version?: number): string {
+  private noteImageUrl(itemId: string, href: string, version?: number): string {
     const source = this.readContent(itemId);
     const body = version === undefined ? source.content : this.readVersion(itemId, version);
     if (!body.includes(href)) throw new Error("图片未关联到此笔记");
@@ -1886,7 +1922,7 @@ export class LibraryService {
       { owner, merge: {sources}, tags });
   }
 
-  mergeNotes(owner: LibraryOwnerScope, ids: string[]): LibraryItemDto {
+  private mergeNotes(owner: LibraryOwnerScope, ids: string[]): LibraryItemDto {
     const items = this.requireOwnedNoteItems(owner, ids);
     if (items.length < 2 || items.some((item) => item.kind !== "markdown" || item.spaceId !== items[0].spaceId)) {
       throw new Error("请选择同一资料位置的至少两篇 Markdown 笔记");
@@ -1931,7 +1967,7 @@ export class LibraryService {
     })());
   }
 
-  addNoteImage(owner: LibraryOwnerScope, spaceId: string, collectionId: string | null, name: string, mime: string, bytes: Uint8Array): LibraryItemDto {
+  private addNoteImage(owner: LibraryOwnerScope, spaceId: string, collectionId: string | null, name: string, mime: string, bytes: Uint8Array): LibraryItemDto {
     this.requireOwnedNoteDestination(owner, spaceId, collectionId);
     const extension = new Map([["image/png", ".png"], ["image/jpeg", ".jpg"], ["image/webp", ".webp"],
       ["image/gif", ".gif"], ["image/avif", ".avif"], ["image/bmp", ".bmp"]]).get(mime);
@@ -1947,7 +1983,7 @@ export class LibraryService {
     return this.commitNewManagedItem(item, () => this.writeManagedFile(item, Buffer.from(bytes)));
   }
 
-  deleteItem(id: string): void {
+  private deleteItem(id: string): void {
     const item = this.repo.getItem(id);
     if (!item) throw new Error("条目不存在");
     this.requireWritableSpace(item.spaceId);
@@ -2073,7 +2109,7 @@ export class LibraryService {
   }
 
   /** 文本类正文；非文本返回受管路径 + requiresFileAccess，禁止 utf8 直读二进制 */
-  readContent(id: string, maxChars?: number): LibraryContentDto {
+  private readContent(id: string, maxChars?: number): LibraryContentDto {
     return this.contentFromItem(this.repo.getItem(id), maxChars);
   }
 
@@ -2112,7 +2148,7 @@ export class LibraryService {
    * 写入正文（仅文本类）：版本快照（旧内容 hash）→ 原子写（temp+fsync+rename）→ DB 更新。
    * 崩溃顺序：任一步中断都不会静默不一致（文件为真相源，版本行只增不覆盖）。
    */
-  writeContent(req: LibraryWriteContentRequest): LibraryItemDto {
+  private writeContent(req: LibraryWriteContentRequest): LibraryItemDto {
     return this.updateTextContent(req);
   }
 
@@ -2379,7 +2415,7 @@ export class LibraryService {
     }
   }
 
-  importFile(req: LibraryImportFileRequest): LibraryItemDto {
+  private importFile(req: LibraryImportFileRequest): LibraryItemDto {
     return this.importPreparedFile(req, this.prepareImportedFile(req));
   }
 
@@ -2611,7 +2647,7 @@ export class LibraryService {
     })());
   }
 
-  saveArtifact(req: LibrarySaveArtifactRequest): LibraryItemDto {
+  private saveArtifact(req: LibrarySaveArtifactRequest): LibraryItemDto {
     if (req.owner !== undefined) assertArtifactSaveOwner(this.db, this.repo, req.owner, req.spaceId, req.artifactId);
     this.requireWritableSpace(req.spaceId);
     if (req.collectionId) this.requireCollectionInSpace(req.spaceId, req.collectionId);
@@ -2767,7 +2803,7 @@ export class LibraryService {
 
   /** 搜索：标题/文件名和完整正文。
    *  opts 缺省 = 用户级全量（UI）；显式 { projectId } 也必须通过统一作用域解析。 */
-  search(
+  private search(
     query: string,
     opts?: {
       projectId?: string | null;
@@ -3026,7 +3062,7 @@ export class LibraryService {
     })};
   }
 
-  attachToTask(req: LibraryAttachRequest): LibraryTaskReferenceDto {
+  private attachToTask(req: LibraryAttachRequest): LibraryTaskReferenceDto {
     const item = this.repo.getItem(req.itemId);
     if (!item) throw new Error("条目不存在");
     const task = this.db.getTask(req.taskId);
@@ -3048,7 +3084,7 @@ export class LibraryService {
     return ref;
   }
 
-  detachFromTask(req: LibraryDetachRequest): void {
+  private detachFromTask(req: LibraryDetachRequest): void {
     this.assertTaskProjectWritable(req.taskId);
     this.repo.deleteReference(req.taskId, req.itemId);
   }

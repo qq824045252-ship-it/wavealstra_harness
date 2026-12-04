@@ -9,7 +9,7 @@ import type { EventEmitter } from "node:events";
 import type { TaskDiagnosticsDto, ToolDiagnosticEvent } from "../../shared/task-diagnostics";
 import type { ExternalAgentHistoryCursor, ExternalAgentHistoryPage } from "../external-agent/ExternalAgentHistoryData";
 import type { ConversationBranchInfoDto } from "../../shared/conversation-branch";
-import type { SpaceDto, TaskDto, TaskSidebarEdit, TaskUserQuestionsDto } from "../../shared/agent-ipc";
+import type { AgentPromptRequest, SpaceDto, TaskDto, TaskSidebarEdit, TaskUserQuestionsDto } from "../../shared/agent-ipc";
 import type { TrashedTaskDto } from "../../shared/archive-deletion";
 import type { WorkspaceIconAppearance } from "../../shared/workspace-icon";
 import type { ArchiveTaskCandidate } from "../task/ArchivedContentDeletion";
@@ -32,7 +32,7 @@ import type { FileBackupInfoDto } from "../../shared/agent-ipc";
 import type { GatewayListMessagesRequest, GatewayMessageDto } from "../../shared/gateway-ipc-types";
 import type { TaskWriteGrantRow } from "../../shared/external-write";
 import type { GatewayChannelRecord } from "../db/gateway-channel-store";
-import type { DotsAssistantReply, DotsDelegation, DotsTaskDelivery } from "../../shared/dots";
+import type { DotsAssistantReply, DotsDelegation, DotsReplyOrigin, DotsTaskDelivery } from "../../shared/dots";
 import type { DotsSchedulingPolicy } from "../../shared/answer-routing";
 import type { DotsForegroundCommand, DotsForegroundQuery } from "../dots/DotsForegroundReads";
 import type { DeferredRequirementsCommand, DeferredRequirementsQuery } from "../dots/DotsDeferredRequirements";
@@ -159,7 +159,20 @@ export type RuntimeDotsActiveDelegation = Pick<DotsDelegation, "id" | "taskId" |
     trackingRevoked: boolean; trackingPolicy: DotsSchedulingPolicy["trackingPolicy"] | null };
 export type RuntimeDotsRecoveryGuard = { sequence: number; spaceIds: string[] | null; allowAutomatic: boolean };
 type RuntimeDotsPage<Row> = { rows: Row[]; nextAfterSeq: number | null };
-type RuntimeDotsReplyState = { status: "prepared"; reply: DotsAssistantReply }
+export type RuntimeDotsUnpreparedReply = {
+  status: "unprepared";
+  eventKey: string;
+  operationId: string;
+  taskId: string;
+  eventStatus: string;
+  interactionId: string | null;
+  snapshot: string;
+  request: AgentPromptRequest | null;
+  destination: { sourceMessageId: string; origin: DotsReplyOrigin | null };
+  lastSampleDeliveredAt: number | null;
+};
+export type RuntimeDotsReplyState = { status: "prepared"; reply: DotsAssistantReply }
+  | RuntimeDotsUnpreparedReply
   | { status: "settled" | "missing" | "held" | "stale" | "invalid" };
 export type RuntimeGatewayChannelTransition =
   | { kind: "connect"; accountKey: string | null; personalMemoryOwnerId?: string }
@@ -1191,7 +1204,7 @@ export class RuntimeAuditReader implements PiStorageClient {
     }
   }
 
-  readDotsPendingReplies(afterKey?: string): Promise<{ rows: { eventKey: string; taskId: string }[]; nextKey: string | null } | undefined> {
+  readDotsPendingReplies(afterKey?: string): Promise<{ rows: { eventKey: string; taskId: string; status?: string; prepared?: boolean }[]; nextKey: string | null } | undefined> {
     return this.read({ operation: "readDotsReplyData", query: { kind: "pending", afterKey, limit: 128 } });
   }
 
@@ -1201,6 +1214,32 @@ export class RuntimeAuditReader implements PiStorageClient {
 
   inspectDotsReply(eventKey: string): Promise<RuntimeDotsReplyState | undefined> {
     return this.read({ operation: "writeDotsReplyData", command: { kind: "inspect", eventKey } });
+  }
+
+  settleDotsReply(eventKey: string, expectedSnapshot: string): Promise<RuntimeDotsReplyState | undefined> {
+    return this.read({ operation: "writeDotsReplyData", command: { kind: "settle", eventKey, expectedSnapshot } });
+  }
+
+  observeDotsReplySample(input: {
+    eventKey: string;
+    operationId: string;
+    taskId: string;
+    sampleFingerprint: string;
+    snapshot: Record<string, unknown>;
+    now: number;
+  }): Promise<{ changed: boolean } | undefined> {
+    return this.read({
+      operation: "writeDotsReplyData",
+      command: {
+        kind: "observeSample",
+        eventKey: input.eventKey,
+        operationId: input.operationId,
+        taskId: input.taskId,
+        sampleFingerprint: input.sampleFingerprint,
+        snapshot: input.snapshot,
+        now: input.now,
+      },
+    });
   }
 
   readDotsReportContext(operationId: string, deliveryKey: string): Promise<{

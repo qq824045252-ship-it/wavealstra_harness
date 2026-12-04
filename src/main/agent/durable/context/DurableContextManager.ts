@@ -118,6 +118,7 @@ export class DurableContextManager {
   private manualAbort?: AbortController;
   private pendingArchive?: { refs: Record<string, DurableContextRefLocator[]>; blocks: Record<string, number[]> };
   private cachedProviderSessionId?: string;
+  private lastMediaDeclineKey?: string;
 
   constructor(private readonly host: DurableContextManagerHost) {
     this.status = {
@@ -576,8 +577,12 @@ export class DurableContextManager {
       if (input.messages.some(message => Array.isArray(message.content) && message.content.some(
         part => part.type !== "text" && part.type !== "thinking" && part.type !== "toolCall",
       ))) {
-        this.fail("无法安全整理包含图片或其他非文本附件的历史，原始附件仍保留",
-          new Error("文本摘要不能替代原始附件；请保留当前历史并切换更大窗口模型，或缩小输入后重试。"));
+        const declineKey = `${input.reason}:${input.firstKept ?? ""}:${input.entries?.at(-1)?.id ?? input.messages.length}`;
+        if (declineKey !== this.lastMediaDeclineKey) {
+          this.lastMediaDeclineKey = declineKey;
+          this.fail("无法安全整理包含图片或其他非文本附件的历史，原始附件仍保留",
+            new Error("文本摘要不能替代原始附件；请保留当前历史并切换更大窗口模型，或缩小输入后重试。"));
+        }
         return { decline: true };
       }
       const inputBudget = Math.max(4_096, Math.floor(policy.window * 0.45));

@@ -16,6 +16,10 @@ const MEASURED_WIDTH_TOLERANCE_PX = 24;
 
 type MeasuredRowHeight = { height: number; width: number };
 const measuredRowHeights = new Map<string, Map<string, MeasuredRowHeight>>();
+// Match `.message-list { padding: 16px 0 24px; gap: 26px; }` on first mount and retain
+// the most recently measured values across task switches so remounting starts exact.
+let lastMeasuredLayout = { margin: 16, gap: 26 };
+let lastScrollerWidth = 0;
 
 function readMeasuredHeight(conversationKey: string, rowKey: string, width: number): number | undefined {
   const bucket = measuredRowHeights.get(conversationKey);
@@ -180,18 +184,22 @@ export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRe
   const cacheKey = readingKey ?? taskId;
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
-  const scrollerWidthRef = useRef(0);
-  const [layout, setLayout] = useState({ margin: 0, gap: 18 });
+  const scrollerWidthRef = useRef(scrollRef.current?.clientWidth || lastScrollerWidth);
+  const [layout, setLayout] = useState(() => lastMeasuredLayout);
   useLayoutEffect(() => {
     const list = listRef.current;
     const scroller = scrollRef.current;
     if (!list || !scroller) return;
     const measure = () => {
-      scrollerWidthRef.current = scroller.clientWidth;
+      if (scroller.clientWidth > 0) {
+        scrollerWidthRef.current = scroller.clientWidth;
+        lastScrollerWidth = scroller.clientWidth;
+      }
       const style = getComputedStyle(list);
       const gap = Number.parseFloat(style.rowGap) || 0;
       const margin = list.getBoundingClientRect().top - scroller.getBoundingClientRect().top
         - scroller.clientTop + scroller.scrollTop + (Number.parseFloat(style.paddingTop) || 0);
+      if (margin >= 0 && gap > 0) lastMeasuredLayout = { margin, gap };
       setLayout(previous => previous.margin === margin && previous.gap === gap ? previous : { margin, gap });
     };
     measure();
@@ -204,7 +212,7 @@ export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRe
   const getItemKey = useCallback((index: number) => rows[index].key, [rows]);
   const estimateSize = useCallback((index: number) => {
     const row = rows[index];
-    const width = scrollerWidthRef.current || scrollRef.current?.clientWidth || 0;
+    const width = scrollerWidthRef.current || scrollRef.current?.clientWidth || lastScrollerWidth;
     const cached = readMeasuredHeight(cacheKey, row.key, width);
     if (cached !== undefined) return cached;
     return row.progress ? 44 : estimateMessageHeight(row.message);
@@ -214,7 +222,7 @@ export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRe
     if (size > 0) {
       const index = Number(element.getAttribute("data-index"));
       const row = Number.isInteger(index) ? rowsRef.current[index] : undefined;
-      const width = scrollerWidthRef.current || scrollRef.current?.clientWidth || 0;
+      const width = scrollerWidthRef.current || scrollRef.current?.clientWidth || lastScrollerWidth;
       if (row && width > 0) writeMeasuredHeight(cacheKey, row.key, size, width);
     }
     return size;
@@ -225,7 +233,7 @@ export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRe
     getItemKey,
     estimateSize,
     measureElement: measureRow,
-    initialRect: { width: 800, height: 640 },
+    initialRect: { width: scrollerWidthRef.current || 800, height: scrollRef.current?.clientHeight || 640 },
     initialOffset: () => initialScrollOffset ?? Number.MAX_SAFE_INTEGER,
     overscan: 3,
     gap: layout.gap,
@@ -233,7 +241,7 @@ export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRe
     anchorTo: "end",
     // Prepend keeps a row anchor. ChatView owns scrolling to the latest row, including its tail spacer.
     scrollEndThreshold: -1,
-    useAnimationFrameWithResizeObserver: true,
+    useAnimationFrameWithResizeObserver: false,
     scrollToFn: (offset, { adjustments = 0 }) => writeScrollTop(offset + adjustments),
     rangeExtractor: range => {
       const indexes = defaultRangeExtractor(range);

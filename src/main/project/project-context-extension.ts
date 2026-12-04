@@ -84,8 +84,8 @@ export function createProjectContextExtension(bridge: ProjectContextExtensionBri
   const service = bridge.projectService;
   const library = bridge.libraryService;
 
-  const requireProject = (): string => {
-    const projectId = library.resolveTaskScope(bridge.taskId).projectId;
+  const requireProjectAsync = async (): Promise<string> => {
+    const projectId = await library.readTaskProjectId(bridge.taskId);
     if (!projectId) {
       throw new ContextToolError(
         "当前任务未绑定任何项目，无法访问项目上下文。请在项目页把任务关联到项目。",
@@ -94,7 +94,15 @@ export function createProjectContextExtension(bridge: ProjectContextExtensionBri
     return projectId;
   };
 
-  const visibleSummary = (summary: ProjectSharedContextSummary): ProjectSharedContextSummary => {
+  const visibleSummaryAsync = async (summary: ProjectSharedContextSummary): Promise<ProjectSharedContextSummary> => {
+    if (library.importsThroughCore) {
+      const pinned: ProjectSharedContextSummary["pinned"] = [];
+      for (const pin of summary.pinned) {
+        const item = await library.readTaskItem(bridge.taskId, pin.itemId);
+        if (item) pinned.push(pin);
+      }
+      return { ...summary, pinned };
+    }
     const scope = library.resolveTaskScope(bridge.taskId);
     return {
       ...summary,
@@ -106,8 +114,8 @@ export function createProjectContextExtension(bridge: ProjectContextExtensionBri
   };
 
   /** 写操作门禁：归档项目拒绝写入（与 project_memory_* 一致） */
-  const guardWritable = (projectId: string): void => {
-    const project = service.get(projectId);
+  const guardWritableAsync = async (projectId: string): Promise<void> => {
+    const project = await service.readDetails(projectId);
     if (project?.archived) {
       throw new ContextToolError(ARCHIVED_PROJECT_WRITE_GUIDANCE);
     }
@@ -123,8 +131,8 @@ export function createProjectContextExtension(bridge: ProjectContextExtensionBri
       parameters: Type.Object({}, { additionalProperties: false }),
       execute: async () => {
         try {
-          const projectId = requireProject();
-          const summary = visibleSummary(service.getSharedContext(projectId));
+          const projectId = await requireProjectAsync();
+          const summary = await visibleSummaryAsync(await service.readSharedContextAsync(projectId));
           return textResult(renderContext(summary), { projectId, summary });
         } catch (error) {
           return errorResult(error);
@@ -147,12 +155,12 @@ export function createProjectContextExtension(bridge: ProjectContextExtensionBri
       ),
       execute: async (_toolCallId: string, params: { goal?: string | null; currentStage?: string | null }) => {
         try {
-          const projectId = requireProject();
-          guardWritable(projectId);
+          const projectId = await requireProjectAsync();
+          await guardWritableAsync(projectId);
           const patch: { goal?: string | null; currentStage?: string | null } = {};
           if (params.goal !== undefined) patch.goal = params.goal;
           if (params.currentStage !== undefined) patch.currentStage = params.currentStage;
-          const summary = visibleSummary(service.updateSharedContext(projectId, patch));
+          const summary = await visibleSummaryAsync(await service.updateSharedContextAsync(projectId, patch));
           return textResult(`已更新项目上下文（id=${projectId}）。\n${renderContext(summary)}`, { projectId, summary });
         } catch (error) {
           return errorResult(error);
@@ -172,13 +180,20 @@ export function createProjectContextExtension(bridge: ProjectContextExtensionBri
       ),
       execute: async (_toolCallId: string, params: { itemId: string }) => {
         try {
-          const projectId = requireProject();
-          guardWritable(projectId);
-          const item = library.getItem(params.itemId);
-          if (!item || !library.isItemVisibleInScope(item, library.resolveTaskScope(bridge.taskId))) {
-            throw new ContextToolError("资料不存在或当前任务不可见；未引用的个人/工作空间资料和跨项目资料不能固定。");
+          const projectId = await requireProjectAsync();
+          await guardWritableAsync(projectId);
+          if (!library.importsThroughCore) {
+            const item = library.getItem(params.itemId);
+            if (!item || !library.isItemVisibleInScope(item, library.resolveTaskScope(bridge.taskId))) {
+              throw new ContextToolError("资料不存在或当前任务不可见；未引用的个人/工作空间资料和跨项目资料不能固定。");
+            }
+          } else {
+            const item = await library.readTaskItem(bridge.taskId, params.itemId);
+            if (!item) {
+              throw new ContextToolError("资料不存在或当前任务不可见；未引用的个人/工作空间资料和跨项目资料不能固定。");
+            }
           }
-          const pin = service.pinProjectItem({ projectId, itemId: params.itemId });
+          const pin = await service.pinProjectItemAsync({ projectId, itemId: params.itemId });
           return textResult(
             `已固定资料（id=${params.itemId}）到项目 ${projectId} 的上下文。`,
             { projectId, pin },
@@ -200,9 +215,9 @@ export function createProjectContextExtension(bridge: ProjectContextExtensionBri
       ),
       execute: async (_toolCallId: string, params: { itemId: string }) => {
         try {
-          const projectId = requireProject();
-          guardWritable(projectId);
-          service.unpinProjectItem({ projectId, itemId: params.itemId });
+          const projectId = await requireProjectAsync();
+          await guardWritableAsync(projectId);
+          await service.unpinProjectItemAsync({ projectId, itemId: params.itemId });
           return textResult(`已解除固定（id=${params.itemId}）。`);
         } catch (error) {
           return errorResult(error);

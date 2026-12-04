@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import { copyJson } from "@earendil-works/chord";
+import { copyJson } from "@earendil-works/chord/json";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Cursor, EntryRecord, Harness, Storage, TaskId } from "@earendil-works/pi-durable";
 import type { SubagentUsage } from "../../../shared/subagent-model-config";

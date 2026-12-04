@@ -38,6 +38,8 @@ import {
   formatProjectMemoryLine,
 } from "../src/shared/project-domain";
 
+void (async () => {
+
 let passed = 0;
 let failed = 0;
 function assertOk(cond: unknown, label: string): void {
@@ -61,19 +63,19 @@ const repository = new ProjectRepository(db.connection, db.runtimeAuditReader);
 const service = new ProjectService(repository, memory);
 const resolver = new ProjectContextResolver(db, repository, memory);
 
-const projectP = service.create({ name: "仪表销售项目" });
-const projectQ = service.create({ name: "另一个项目" });
-
-// P 记忆：客户介质=乙腈(fact)、不用HART(decision)、预算≤8万(constraint)、高温交期未知(open_question)
-service.createMemory({ projectId: projectP.id, kind: "fact", title: "客户介质", content: "介质为乙腈，耐腐蚀要求高" }, { sourceType: "agent", sourceTaskId: "task-a" });
-service.createMemory({ projectId: projectP.id, kind: "decision", title: "不用HART", content: "客户明确不采用 HART 协议" }, { sourceType: "manual" });
-service.createMemory({ projectId: projectP.id, kind: "constraint", title: "预算上限", content: "客户预算不超过 8 万元" });
-service.createMemory({ projectId: projectP.id, kind: "open_question", title: "高温版本交期", content: "高温版本交期尚未确认" });
+const projectP = await service.createAsync({ name: "仪表销售项目" });
+const projectQ = await service.createAsync({ name: "另一个项目" });
 
 db.upsertTask({ id: "task-a", title: "Task A", updatedAt: 1, projectId: projectP.id, welcomeMode: "coding" });
 db.upsertTask({ id: "task-b", title: "Task B", updatedAt: 2, projectId: projectP.id, welcomeMode: "coding" });
 db.upsertTask({ id: "task-q", title: "Task Q", updatedAt: 3, projectId: projectQ.id, welcomeMode: "coding" });
 db.upsertTask({ id: "task-none", title: "无项目任务", updatedAt: 4, welcomeMode: "coding" });
+
+// P 记忆：客户介质=乙腈(fact)、不用HART(decision)、预算≤8万(constraint)、高温交期未知(open_question)
+await service.createMemoryAsync({ projectId: projectP.id, kind: "fact", title: "客户介质", content: "介质为乙腈，耐腐蚀要求高" }, { sourceType: "agent", sourceTaskId: "task-a" });
+await service.createMemoryAsync({ projectId: projectP.id, kind: "decision", title: "不用HART", content: "客户明确不采用 HART 协议" }, { sourceType: "manual" });
+await service.createMemoryAsync({ projectId: projectP.id, kind: "constraint", title: "预算上限", content: "客户预算不超过 8 万元" });
+await service.createMemoryAsync({ projectId: projectP.id, kind: "open_question", title: "高温版本交期", content: "高温版本交期尚未确认" });
 
 /* ---------------- 1. One Memory source, no stored prompt duplicate ---------------- */
 {
@@ -96,10 +98,10 @@ const qId: string = (() => {
 })();
 {
   const before = resolver.resolveProject(projectP.id)!.version;
-  service.updateMemory({ projectId: projectP.id, id: qId, status: "resolved" });
+  await service.updateMemoryAsync({ projectId: projectP.id, id: qId, status: "resolved" });
   const afterResolve = resolver.resolveProject(projectP.id)!.version;
   assertOk(afterResolve > before, "update: Project-scoped L1 变更推进 Project activity/version clock");
-  service.createMemory(
+  await service.createMemoryAsync(
     { projectId: projectP.id, kind: "fact", title: "交期", content: "确认交期 4 周" },
     { sourceType: "agent", sourceTaskId: "task-a" },
   );
@@ -296,17 +298,17 @@ if (db.runtimeAuditReader) {
 /* 4g. 归档项目：只读可、写拒绝 */
 {
   const { tools } = makeBridge();
-  service.archive(projectP.id, true);
+  await service.archiveAsync(projectP.id, true);
   const create = await byName(tools, "project_memory_create").execute("tc", { kind: "fact", title: "归档新增" } as never);
   assertOk(create.isError === true, "archived: create 拒绝");
   const list = await byName(tools, "project_memory_list").execute("tc", {} as never);
   assertOk(list.isError === undefined, "archived: list 允许");
-  service.archive(projectP.id, false);
+  await service.archiveAsync(projectP.id, false);
 }
 
 /* 5. Query-dependent projection stays bounded with a large persistent store. */
 {
-  for (let i = 0; i < 110; i++) service.createMemory({ projectId: projectP.id, kind: "fact", title: `批量事实 ${i}`, content: "批量数据不应成为完整系统提示" });
+  for (let i = 0; i < 110; i++) await service.createMemoryAsync({ projectId: projectP.id, kind: "fact", title: `批量事实 ${i}`, content: "批量数据不应成为完整系统提示" });
   assertOk(service.listMemory(projectP.id).length >= 110, "bulk: 全量保留在长期存储");
   const projected = memory.resolveContext({ taskId: "task-a", query: "交期", budgetChars: 900, limit: 3, trackRecall: false });
   assertOk(projected.items.length <= 3, "bulk: 召回数量不超限制");
@@ -317,53 +319,53 @@ if (db.runtimeAuditReader) {
 
 /* 6. no-op update 不 bump；真实变更 bump（验收场景 8） */
 {
-  const target = service.createMemory({ projectId: projectP.id, kind: "fact", title: "Noop 目标", content: "x" });
+  const target = await service.createMemoryAsync({ projectId: projectP.id, kind: "fact", title: "Noop 目标", content: "x" });
   const createdVersion = resolver.resolveProject(projectP.id)!.version;
   const createdUpdatedAt = service.getMemory(projectP.id, target.id)!.updatedAt;
-  const noop = service.updateMemory({ projectId: projectP.id, id: target.id, kind: "fact", title: "Noop 目标", content: "x", status: "active", tags: [] });
+  const noop = await service.updateMemoryAsync({ projectId: projectP.id, id: target.id, kind: "fact", title: "Noop 目标", content: "x", status: "active", tags: [] });
   assertOk(noop.updatedAt === createdUpdatedAt, "noop: 返回现值 updatedAt 不变");
   assertOk(service.getMemory(projectP.id, target.id)!.updatedAt === createdUpdatedAt, "noop: DB 未写");
   assertOk(resolver.resolveProject(projectP.id)!.version === createdVersion, "noop: 不 bump version");
-  service.updateMemory({ projectId: projectP.id, id: target.id, content: "y" });
+  await service.updateMemoryAsync({ projectId: projectP.id, id: target.id, content: "y" });
   assertOk(service.getMemory(projectP.id, target.id)!.updatedAt !== createdUpdatedAt, "noop: 真实变更写库");
   assertOk(resolver.resolveProject(projectP.id)!.version > createdVersion, "noop: 真实 L1 变更推进 Project activity/version clock");
 }
 
 /* 6b. 人手删除记忆：条目消失并 bump 项目版本 */
 {
-  const doomed = service.createMemory({ projectId: projectP.id, kind: "fact", title: "错误沉淀", content: "应删除" });
+  const doomed = await service.createMemoryAsync({ projectId: projectP.id, kind: "fact", title: "错误沉淀", content: "应删除" });
   const beforeVersion = resolver.resolveProject(projectP.id)!.version;
   const beforeCount = service.listMemory(projectP.id).length;
-  service.deleteMemory({ projectId: projectP.id, id: doomed.id });
+  await service.deleteMemoryAsync({ projectId: projectP.id, id: doomed.id });
   assertOk(service.getMemory(projectP.id, doomed.id) === undefined, "delete: 条目消失");
   assertOk(service.listMemory(projectP.id).length === beforeCount - 1, "delete: 列表少 1");
   assertOk(resolver.resolveProject(projectP.id)!.version > beforeVersion, "delete: Project scope detach 推进 Project activity/version clock");
   const afterMissing = service.listMemory(projectP.id).length;
-  service.deleteMemory({ projectId: projectP.id, id: "mem_missing" });
+  await service.deleteMemoryAsync({ projectId: projectP.id, id: "mem_missing" });
   assertOk(service.listMemory(projectP.id).length === afterMissing, "delete: 缺省 id 幂等");
 }
 
 /* 7. 数据边界（title/content 长度） */
 {
-  assert.throws(
-    () => service.createMemory({ projectId: projectP.id, kind: "fact", title: "长".repeat(PROJECT_MEMORY_TITLE_MAX_CHARS + 1) }),
+  await assert.rejects(
+    () => service.createMemoryAsync({ projectId: projectP.id, kind: "fact", title: "长".repeat(PROJECT_MEMORY_TITLE_MAX_CHARS + 1) }),
     /标题/,
     "boundary: title 超长拒绝",
   );
-  const okTitle = service.createMemory({ projectId: projectP.id, kind: "fact", title: "长".repeat(PROJECT_MEMORY_TITLE_MAX_CHARS) });
+  const okTitle = await service.createMemoryAsync({ projectId: projectP.id, kind: "fact", title: "长".repeat(PROJECT_MEMORY_TITLE_MAX_CHARS) });
   assertOk(okTitle.title.length === PROJECT_MEMORY_TITLE_MAX_CHARS, "boundary: title 上限恰好允许");
-  assert.throws(
-    () => service.createMemory({ projectId: projectP.id, kind: "fact", title: "ok", content: "长".repeat(PROJECT_MEMORY_CONTENT_MAX_CHARS + 1) }),
+  await assert.rejects(
+    () => service.createMemoryAsync({ projectId: projectP.id, kind: "fact", title: "ok", content: "长".repeat(PROJECT_MEMORY_CONTENT_MAX_CHARS + 1) }),
     /内容/,
     "boundary: content 超长拒绝",
   );
-  assert.throws(
-    () => service.createMemory({ projectId: projectP.id, kind: "bogus" as never, title: "x" }),
+  await assert.rejects(
+    () => service.createMemoryAsync({ projectId: projectP.id, kind: "bogus" as never, title: "x" }),
     /类型/,
     "boundary: 非法 kind 拒绝",
   );
-  assert.throws(
-    () => service.updateMemory({ projectId: projectP.id, id: qId, status: "bogus" as never }),
+  await assert.rejects(
+    () => service.updateMemoryAsync({ projectId: projectP.id, id: qId, status: "bogus" as never }),
     /状态/,
     "boundary: 非法 status 拒绝",
   );
@@ -371,9 +373,9 @@ if (db.runtimeAuditReader) {
 
 /* 8. 无 Todo↔Memory 自动映射：todo done 不自动写记忆（无代码路径） */
 {
-  const todo = service.createTodo({ projectId: projectP.id, title: "报价跟进" });
+  const todo = await service.createTodoAsync({ projectId: projectP.id, title: "报价跟进" });
   const before = service.listMemory(projectP.id).length;
-  service.updateTodo({ id: todo.id, status: "done" });
+  await service.updateTodoAsync({ id: todo.id, status: "done" });
   assertOk(service.listMemory(projectP.id).length === before, "isolation: todo done 不自动产生记忆");
 }
 }
@@ -388,4 +390,9 @@ void mainTools().finally(async () => {
     process.exit(1);
   }
   console.log(`project-memory-agent-test: PASS (${passed})`);
+});
+
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
 });

@@ -665,9 +665,32 @@ export class AgentService {
   setDotsResident(services: DotsResidentServices): void { this.dotsResident = services; }
   setDotsDesktopPreview(preview: DotsDesktopPreview): void { this.dotsDesktopPreview = preview; }
 
-  dotsMemoryReferenceCurrent(taskId: string, id: string, revision: number): boolean {
+  /** @internal SQLite 夹具事务回调专用的同步 Dots 桥接（Core 模式禁止调用） */
+  dotsFixtureActions() {
+    if (this.db.coreIdentity) throw new Error("Core 模式下禁止调用同步 Dots 夹具桥接");
+    return {
+      dotsMemoryReferenceCurrent: (taskId: string, id: string, revision: number) =>
+        this.dotsMemoryReferenceCurrent(taskId, id, revision),
+      dotsScheduleIds: (enabledOnly = false, scope?: { taskId?: string; spaceId?: string }) =>
+        this.dotsScheduleIds(enabledOnly, scope),
+      dotsScheduleOwnerTask: (id: string) => this.dotsScheduleOwnerTask(id),
+      controlDotsSchedule: (id: string, action: "pause" | "stop" | "resume") =>
+        this.controlDotsSchedule(id, action),
+      holdDotsSchedule: (id: string, holder: string, pause: boolean) =>
+        this.holdDotsSchedule(id, holder, pause),
+      isDotsOrdinaryTask: (taskId: string) => this.isDotsOrdinaryTask(taskId),
+      dotsAnswerEvidenceAllowed: (evidence: AnswerEvidenceScope) =>
+        this.dotsAnswerEvidenceAllowed(evidence),
+      resolveTaskExecutionWorkspaceCwd: (taskId: string) =>
+        this.resolveTaskExecutionWorkspaceCwd(taskId),
+      matchesDotsInitialPrivateWorkspace: (taskId: string, cwd: string) =>
+        this.matchesDotsInitialPrivateWorkspace(taskId, cwd),
+    };
+  }
+
+  private dotsMemoryReferenceCurrent(taskId: string, id: string, revision: number): boolean {
     if (this.dotsMemoryMode() === "off") return false;
-    return Boolean(this.memoryService.currentDelegationSource(taskId, id, revision));
+    return Boolean(this.memoryService.currentDelegationSourceFixture(taskId, id, revision));
   }
 
   async dotsMemoryReferenceCurrentAsync(taskId: string, id: string, revision: number): Promise<boolean> {
@@ -685,7 +708,7 @@ export class AgentService {
     return this.durableBots.stopObservedRun(taskId, inputVersion);
   }
 
-  dotsScheduleIds(enabledOnly = false, scope?: { taskId?: string; spaceId?: string }) {
+  private dotsScheduleIds(enabledOnly = false, scope?: { taskId?: string; spaceId?: string }) {
     const cron = this.localWorkflow?.cron;
     if (!cron) return [];
     const running = new Set(this.db.listRunningCronRuns().map(run => run.jobId));
@@ -700,7 +723,7 @@ export class AgentService {
     return cron.readDotsScheduleIds(enabledOnly, scope);
   }
 
-  dotsScheduleOwnerTask(id: string) {
+  private dotsScheduleOwnerTask(id: string) {
     return this.localWorkflow?.cron.dotsScheduleOwnerTask(id);
   }
 
@@ -710,7 +733,7 @@ export class AgentService {
     return cron.readDotsScheduleOwnerTask(id);
   }
 
-  controlDotsSchedule(id: string, action: "pause" | "stop" | "resume") {
+  private controlDotsSchedule(id: string, action: "pause" | "stop" | "resume") {
     if (!this.localWorkflow) throw new Error("定时调度尚未就绪");
     this.localWorkflow.cron.changeForTask(DOTS_TASK_ID, id, action === "stop" ? "cancel" : action);
     return this.localWorkflow.cron.getForTask(DOTS_TASK_ID, id).status;
@@ -721,7 +744,7 @@ export class AgentService {
     return this.localWorkflow.cron.controlDotsScheduleAsync(id, action);
   }
 
-  holdDotsSchedule(id: string, holder: string, pause: boolean) {
+  private holdDotsSchedule(id: string, holder: string, pause: boolean) {
     if (!this.localWorkflow) throw new Error("定时调度尚未就绪");
     return this.localWorkflow.cron.holdDotsSchedule(id, holder, pause);
   }
@@ -738,7 +761,7 @@ export class AgentService {
     }
   }
 
-  isDotsOrdinaryTask(taskId: string): boolean { return !this.workService.repo.bindingForTask(taskId); }
+  private isDotsOrdinaryTask(taskId: string): boolean { return !this.workService.repo.bindingForTask(taskId); }
 
   async isDotsOrdinaryTaskAsync(taskId: string): Promise<boolean> {
     if (!this.db.coreIdentity) return this.isDotsOrdinaryTask(taskId);
@@ -918,7 +941,7 @@ export class AgentService {
     return taskId === DOTS_TASK_ID ? this.dotsMemoryMode() === "readWrite" : this.settingsStore.read().memoryEnabled;
   }
 
-  dotsAnswerEvidenceAllowed(evidence: AnswerEvidenceScope): boolean {
+  private dotsAnswerEvidenceAllowed(evidence: AnswerEvidenceScope): boolean {
     const { spaceIds } = resolveDotsPreferences(this.settingsStore.read().dotsSettings);
     if (spaceIds === null) return true;
     if (!spaceIds.length) return false;
@@ -987,6 +1010,10 @@ export class AgentService {
   private loginAbort: AbortController | null = null;
   private platformRpcClient?: PlatformRpcClient;
   private authEventForwarder?: (kind: "auth_prompt" | "auth_event", data: unknown) => void;
+  private dotsHostEventListener?: (event:
+    | { kind: "dots_changed" }
+    | { kind: "dots_live_output"; operationId: string; output: (import("../../shared/dots").DotsTaskOutput & { generationId: number }) | null }
+    | { kind: "dots_report_draft"; draft: import("../../shared/dots").DotsLiveReport | null }) => void;
 
   /**
    * 「加入聊天」selection → 格式化 Prompt Context 文本（装配处注入；
@@ -1427,7 +1454,7 @@ export class AgentService {
    * 说明：同 Space 多任务共享 path 时文件会共享（用户选的项目目录）；Artifact 仍按 taskId 归属，
    * 但回合末 snapshot 在共享目录下可能互相看见——这是「能干活」与「强隔离」的权衡，无 Space path 时仍强隔离。
    */
-  resolveTaskExecutionWorkspaceCwd(taskId: string): string {
+  private resolveTaskExecutionWorkspaceCwd(taskId: string): string {
     if (isTaskWorktreeId(taskId)) return resolveTaskWorkspaceCwd(this.db, this.taskWorkspace, taskId);
     // The live/native binding is authoritative until Durable safely commits an idle workspace move.
     const bound = this.durableBots?.cwd(taskId);
@@ -1471,7 +1498,7 @@ export class AgentService {
     return this.resolveTaskExecutionWorkspaceCwdAsync(taskId);
   }
 
-  matchesDotsInitialPrivateWorkspace(taskId: string, cwd: string): boolean {
+  private matchesDotsInitialPrivateWorkspace(taskId: string, cwd: string): boolean {
     const task = this.db.getTask(taskId);
     if (task?.cwd !== cwd || this.durableBots?.cwd(taskId) !== cwd || task.externalAgentPin ||
       !this.isDotsOrdinaryTask(taskId) || this.db.isTaskEffectiveArchived(taskId) ||
@@ -2301,6 +2328,10 @@ export class AgentService {
     this.authEventForwarder = forwarder;
   }
 
+  setDotsHostEventListener(listener: typeof this.dotsHostEventListener): void {
+    this.dotsHostEventListener = listener;
+  }
+
   async executePlatformBrowser(
     input: import("../capabilities/BrowserAutomationService").BrowserExecInput,
     signal?: AbortSignal,
@@ -2406,6 +2437,23 @@ export class AgentService {
         broadcast(AgentIpc.authPrompt, progress.data as AuthPromptRequestDto);
       } else if (progress.kind === "auth_event" && progress.data) {
         broadcast(AgentIpc.authEvent, progress.data as AuthEventDto);
+      } else if (progress.kind === "dots_changed") {
+        this.dotsHostEventListener?.({ kind: "dots_changed" });
+      } else if (progress.kind === "dots_live_output" && "operationId" in progress) {
+        const p = progress as {
+          operationId?: unknown;
+          output?: (import("../../shared/dots").DotsTaskOutput & { generationId: number }) | null;
+        };
+        if (typeof p.operationId === "string") {
+          this.dotsHostEventListener?.({
+            kind: "dots_live_output",
+            operationId: p.operationId,
+            output: p.output ?? null,
+          });
+        }
+      } else if (progress.kind === "dots_report_draft") {
+        const p = progress as { draft?: import("../../shared/dots").DotsLiveReport | null };
+        this.dotsHostEventListener?.({ kind: "dots_report_draft", draft: p.draft ?? null });
       }
     }
     const listeners = this.remoteExecutionListeners.get(executionId);
@@ -2414,6 +2462,38 @@ export class AgentService {
         try { fn(ev); } catch { /* ignore */ }
       }
     }
+  }
+
+  /** Reconcile in-flight Core executions after an event-stream resnapshot/resync skips their terminal event. */
+  async reconcilePendingExecutions(): Promise<void> {
+    const client = this.coreClientProvider?.();
+    if (!client || client.isClosed || this.remoteExecutionListeners.size === 0) return;
+    const pendingIds = [...this.remoteExecutionListeners.keys()];
+    await Promise.all(pendingIds.map(async executionId => {
+      try {
+        const res = await client.executionStatus(executionId);
+        const exec = res.execution;
+        if (!exec) return;
+        if (exec.status === "completed" || exec.status === "failed" || exec.status === "cancelled" || exec.status === "unknown") {
+          this.handleCoreExecutionEvent({
+            seq: 0,
+            eventId: `reconcile:${executionId}:${exec.revision}`,
+            coreGeneration: res.coreGeneration,
+            ownerGeneration: exec.ownerGeneration,
+            domain: "execution",
+            entityId: executionId,
+            kind: `execution.${exec.status}`,
+            revision: exec.revision,
+            payload: {
+              taskId: exec.taskId,
+              result: exec.result,
+              ...(exec.errorMessage ? { errorMessage: exec.errorMessage } : {}),
+            },
+            createdAtMs: exec.updatedAtMs,
+          });
+        }
+      } catch { /* ignore transient status lookup failures during reconnect */ }
+    }));
   }
 
   private async durableBindingForTask(taskId: string): Promise<{ directory: string; cwd: string } | undefined> {
@@ -2454,6 +2534,23 @@ export class AgentService {
     const client = this.coreClientProvider?.();
     if (!client || client.isClosed) {
       throw new Error("Core 业务客户端尚未连接，无法转发 Pi 执行请求");
+    }
+    // Interactive / short control actions bypass core_execution_runs & global coreEvent broadcast
+    // via direct in-memory Core -> PiNodeHost RPC. Durable background jobs and streaming actions stay queued.
+    const controlAction = input.kind === "pi_control" && typeof input.payload.controlAction === "string"
+      ? input.payload.controlAction
+      : undefined;
+    if (
+      controlAction
+      && !input.onProgress
+      && !input.resolveOnProgress
+      && controlAction !== "extractMemoryPending"
+      && controlAction !== "retryMemoryFailed"
+      && controlAction !== "resumeGoalContinuation"
+      && controlAction !== "generateDotsReport"
+      && controlAction !== "btw"
+    ) {
+      return await client.callHostControl<T>(controlAction, input.payload, input.taskId, input.timeoutMs ?? 120_000);
     }
     return await new Promise<T>((resolvePromise, rejectPromise) => {
       let settled = false;
@@ -2503,7 +2600,11 @@ export class AgentService {
         } else if (ev.kind === "execution.cancelled") {
           finish(({ cancelled: true } as unknown) as T);
         } else if (ev.kind === "execution.unknown") {
-          finish((p.result ?? { queued: false }) as T);
+          if (p.result !== undefined) {
+            finish(p.result as T);
+          } else {
+            fail(new Error(typeof p.errorMessage === "string" && p.errorMessage ? p.errorMessage : "后台执行进程已断开，未确认消息是否送达"));
+          }
         }
       };
       listeners.add(onEvent);
@@ -2527,8 +2628,12 @@ export class AgentService {
           fail(new Error(exec.errorMessage || "Pi Node Host execution failed"));
         } else if (exec?.status === "cancelled") {
           finish(({ cancelled: true } as unknown) as T);
-        } else if (exec?.status === "unknown" && exec.result !== undefined) {
-          finish(exec.result as T);
+        } else if (exec?.status === "unknown") {
+          if (exec.result !== undefined) {
+            finish(exec.result as T);
+          } else {
+            fail(new Error(exec.errorMessage || "后台执行进程已断开，未确认消息是否送达"));
+          }
         }
       }).catch(fail);
     });
@@ -3335,7 +3440,7 @@ export class AgentService {
       ...createDurableSubagentTools({ taskId: task.id, cwd, models: this.durableModels!, permissionMode: getPermissionMode,
         observedUsage: id => this.taskDiagnostics.usageForConversation(task.id, id),
         ...(workflowSettings && (await import("./PstackDispatch")).pstackSubagentOptions(task.id, workflowSettings)),
-        workBinding: () => this.workService.repo.bindingForTask(task.id),
+        workBinding: () => this.workFixture?.work.repo.bindingForTask(task.id),
         readOnlyWorkspace: readOnlyTag,
         allowGitBranchOrWorktree: () => !readOnlyTag,
         workspaceNotes: async () => [
@@ -5045,7 +5150,7 @@ export class AgentService {
   }
 
   /** 装配预览（不创建 session、不调模型）；与 createSession 同一技能/MCP/权限解析路径 */
-  assembleModePreview(req: AssembleModePreviewRequest, loadoutSelection?: AgentLoadoutEffectiveSelectionDto): AssemblyTraceDto {
+  private assembleModePreview(req: AssembleModePreviewRequest, loadoutSelection?: AgentLoadoutEffectiveSelectionDto): AssemblyTraceDto {
     const mode = this.modeAssembly(req, loadoutSelection);
     const runtimeSkills = this.resolveSkillsForContext(
       req.cwd, this.expertSkillPaths(req.taskId, mode.effectiveExpertId, mode.effectiveConnectorIds, mode.expertDecision?.enabled !== false),
@@ -5401,7 +5506,7 @@ export class AgentService {
     );
   }
 
-  inspectRuntimeContext(taskId: string): RuntimeContextInspectionDto {
+  private inspectRuntimeContext(taskId: string): RuntimeContextInspectionDto {
     const task = this.db.getTask(taskId);
     if (!task) throw new Error(`任务不存在：${taskId}`);
     const welcomeMode = resolveWelcomeMode(task.welcomeMode);
@@ -5789,7 +5894,7 @@ export class AgentService {
         paused: afterPolicy.followupMode === "paused",
       }).catch(() => undefined);
       this.dotsActions?.preferencesChanged();
-      this.goalContinuations.refreshPolicy();
+      this.workFixture?.continuations.refreshPolicy();
     }
     const nextDotsMemory = this.dotsMemoryMode(nextApp);
     if (previousDotsMemory !== nextDotsMemory) {
@@ -6221,10 +6326,10 @@ export class AgentService {
   memoriesForKernelTurn(turnId: string) { return this.memoryService.readMemoriesForTurn(turnId); }
   getKernelMemory(id: string) { return this.memoryService.readRecord(id); }
   searchKernelMemory(request: import("../../shared/memory-kernel").MemorySearchRequest) { return this.memoryService.searchHybrid(request); }
-  createKernelMemory(request: import("../../shared/memory-kernel").MemoryCreateRequest) {
+  private createKernelMemory(request: import("../../shared/memory-kernel").MemoryCreateRequest) {
     const memory = this.memoryService.create(request); this.notifyMemoryChanged({ scope: "settings" }); return memory;
   }
-  updateKernelMemory(request: import("../../shared/memory-kernel").MemoryUpdateRequest) {
+  private updateKernelMemory(request: import("../../shared/memory-kernel").MemoryUpdateRequest) {
     const memory = this.memoryService.update(request); this.notifyMemoryChanged({ scope: "settings" }); return memory;
   }
   async createKernelMemoryAsync(request: import("../../shared/memory-kernel").MemoryCreateRequest) {
@@ -6673,7 +6778,7 @@ export class AgentService {
   kernelMemoryScenarios(limit?: number) { return this.memoryService.listScenarios(limit); }
   kernelMemoryCoreProfiles(limit?: number) { return this.memoryService.listCoreProfiles(limit); }
   kernelMemorySkillCandidates(status?: import("../../shared/memory-kernel").MemorySkillCandidateStatus, limit?: number) {
-    return this.memoryService.listSkillCandidates(status, limit);
+    return this.memoryService.listSkillCandidatesAsync(status, limit);
   }
   async kernelSkillLearningStatus(): Promise<import("../../shared/memory-kernel").MemorySkillLearningStatusDto> {
     const counts = await this.memoryPipeline.turns.readSkillLearningCounts();
@@ -6682,16 +6787,23 @@ export class AgentService {
       if (!skill.filePath) continue;
       const learned = this.skillsService.getLearnedSkillMetadataForFile(skill.filePath);
       if (!learned) continue;
-      const candidate = this.memoryService.learning.findByInstalledSkillId(learned.skillId);
+      const candidate = await this.memoryService.learning.findByInstalledSkillIdAsync(learned.skillId);
+      const runnable = candidate && learned.candidateId && learned.scopeType
+        ? await this.memoryService.learning.readInstalledSkillRunnable(learned.skillId, learned.sourceMemoryIds, {
+          candidateId: learned.candidateId,
+          scopeType: learned.scopeType,
+          scopeId: learned.scopeId,
+        })
+        : false;
       const reason = !candidate ? "来源记忆或审批记录已不存在，请重新学习并审核"
-        : !this.memoryService.learning.isInstalledSkillRunnable(learned.skillId, learned.sourceMemoryIds) ? "来源流程已变化或失效，请审核新候选"
+        : !runnable ? "来源流程已变化或失效，请审核新候选"
         : !skill.enabled ? "自动调用尚未启用，可前往技能中心启用" : undefined;
       if (reason) blockedSkills.push({ id: skill.id, title: skill.name, reason });
     }
     return { ...counts, distillation: this.skillDistillation.status(), blockedSkills };
   }
-  deleteKernelSkillHistory(request: import("../../shared/memory-kernel").MemorySkillHistoryDeleteRequest) {
-    const deleted = this.memoryService.deleteSkillHistory(request);
+  async deleteKernelSkillHistory(request: import("../../shared/memory-kernel").MemorySkillHistoryDeleteRequest) {
+    const deleted = await this.memoryService.deleteSkillHistoryAsync(request);
     this.notifyMemoryChanged({ scope: "settings" });
     return deleted;
   }
@@ -6704,7 +6816,7 @@ export class AgentService {
       enabled: () => !this.memoryDisposed && epoch === this.memorySourceEpoch && this.settingsStore.read().memoryEnabled,
       scopeStamp: async taskId => {
         if (!this.db.coreIdentity) {
-          return JSON.stringify([botMemorySource(this.db, taskId), this.memoryService.resolveScopeChain({ taskId }),
+          return JSON.stringify([botMemorySource(this.db, taskId), await this.memoryService.resolveScopeChainAsync({ taskId }),
             this.db.getTask(taskId)?.spaceId, this.db.getTask(taskId)?.projectId]);
         }
         const [bot, task, authority] = await Promise.all([
@@ -6734,16 +6846,16 @@ export class AgentService {
       },
     });
   }
-  refreshKernelMemorySkillCandidates() {
-    const result = this.memoryService.refreshSkillCandidates();
+  async refreshKernelMemorySkillCandidates() {
+    const result = await this.memoryService.refreshSkillCandidatesAsync();
     this.notifyMemoryChanged({ scope: "settings" });
     return result;
   }
-  approveKernelMemorySkillCandidate(id: string) {
-    const candidate = this.memoryService.learning.get(id);
+  async approveKernelMemorySkillCandidate(id: string) {
+    const candidate = await this.memoryService.learning.getAsync(id);
     if (!candidate) throw new Error(`Skill Candidate 不存在：${id}`);
     if (!["draft", "ready"].includes(candidate.status)) throw new Error(`Skill Candidate 当前状态不可批准：${candidate.status}`);
-    if (!this.memoryService.learning.isCandidateGrounded(candidate)) throw new Error("Skill Candidate 来源 Procedure 已变化，请刷新后重新批准");
+    if (!await this.memoryService.learning.isCandidateGroundedAsync(candidate)) throw new Error("Skill Candidate 来源 Procedure 已变化，请刷新后重新批准");
     const installed = this.skillsService.installLearnedSkill({
       candidateId: candidate.id,
       slug: candidate.slug,
@@ -6754,30 +6866,30 @@ export class AgentService {
       scopeType: candidate.scopeType,
       scopeId: candidate.scopeId,
     });
-    const updated = this.memoryService.learning.markMaterialized(candidate.id, installed.id);
+    const updated = await this.memoryService.learning.markMaterializedAsync(candidate.id, installed.id);
     this.notifyMemoryChanged({ scope: "settings" });
     return updated;
   }
-  rejectKernelMemorySkillCandidate(id: string) {
-    const updated = this.memoryService.learning.reject(id);
+  async rejectKernelMemorySkillCandidate(id: string) {
+    const updated = await this.memoryService.learning.rejectAsync(id);
     this.notifyMemoryChanged({ scope: "settings" });
     return updated;
   }
   kernelSkillEffectiveness(limit?: number, invokedOnly?: boolean) {
-    return this.skillEffectiveness.listRecent(limit, invokedOnly ?? true);
+    return this.skillEffectiveness.listRecentAsync(limit, invokedOnly ?? true);
   }
   kernelSkillEffectivenessSummary(limit?: number) {
-    return this.skillEffectiveness.summaries(limit);
+    return this.skillEffectiveness.summariesAsync(limit);
   }
-  setKernelSkillFeedback(id: string, kind: import("../../shared/memory-kernel").MemorySkillFeedbackKind | null, note?: string) {
-    const updated = this.skillEffectiveness.setFeedback(id, kind, note);
+  async setKernelSkillFeedback(id: string, kind: import("../../shared/memory-kernel").MemorySkillFeedbackKind | null, note?: string) {
+    const updated = await this.skillEffectiveness.setFeedbackAsync(id, kind, note);
     const source = this.skillsService.getLearnedSkillRevisionSource(updated.skillId);
-    if (source) this.skillRevision.refresh(source);
+    if (source) await this.skillRevision.refreshAsync(source);
     this.notifyMemoryChanged({ scope: "settings" });
     return updated;
   }
   kernelSkillRevisionCandidates(status?: import("../../shared/memory-kernel").MemorySkillRevisionStatus, limit?: number) {
-    return this.skillRevision.list(status, limit);
+    return this.skillRevision.listAsync(status, limit);
   }
   async refreshKernelSkillRevisionCandidates() {
     let evaluated = 0;
@@ -6790,17 +6902,17 @@ export class AgentService {
       if (!source) continue;
       activeLearned.add(source.skillId);
       evaluated += 1;
-      const result = this.skillRevision.refresh(source);
+      const result = await this.skillRevision.refreshAsync(source);
       if (result.created) created += 1;
       staled += result.staled;
       if (result.candidate?.status === "ready") ready += 1;
     }
-    staled += this.skillRevision.staleMissingSkills(activeLearned);
+    staled += await this.skillRevision.staleMissingSkillsAsync(activeLearned);
     this.notifyMemoryChanged({ scope: "settings" });
     return { evaluated, created, staled, ready };
   }
   async approveKernelSkillRevisionCandidate(id: string) {
-    const candidate = this.skillRevision.get(id);
+    const candidate = await this.skillRevision.getAsync(id);
     if (!candidate) throw new Error(`Skill Revision Candidate 不存在：${id}`);
     const source = this.skillsService.getLearnedSkillRevisionSource(candidate.skillId);
 
@@ -6808,7 +6920,7 @@ export class AgentService {
     if (source?.candidateId === candidate.id && source.description === candidate.proposedDescription && source.instructions === candidate.proposedInstructions) {
       const recovered = candidate.status === "materialized"
         ? candidate
-        : this.skillRevision.markMaterialized(id, candidate.id, source.version);
+        : await this.skillRevision.markMaterializedAsync(id, candidate.id, source.version);
       const installed = (await this.ownedInstalledSkills()).find((skill) => skill.id === candidate.skillId || skill.name === candidate.skillId);
       if (!installed) throw new Error(`已物化 Skill 不可见：${candidate.skillId}`);
       return { candidate: recovered, skill: installed };
@@ -6816,7 +6928,7 @@ export class AgentService {
 
     if (candidate.status !== "ready") throw new Error(`Skill Revision Candidate 当前状态不可批准：${candidate.status}`);
     if (!source || source.candidateId !== candidate.baseCandidateId || source.contentHash !== candidate.baseContentHash) {
-      this.skillRevision.markStale(id);
+      await this.skillRevision.markStaleAsync(id);
       throw new Error("当前 learned Skill 已发生变化，Revision Candidate 已标记 stale；请刷新后重新评估");
     }
     const version = bumpSkillPatchVersion(source.version);
@@ -6832,12 +6944,12 @@ export class AgentService {
       scopeType: source.scopeType,
       scopeId: source.scopeId,
     });
-    const updated = this.skillRevision.markMaterialized(id, candidate.id, version);
+    const updated = await this.skillRevision.markMaterializedAsync(id, candidate.id, version);
     this.notifyMemoryChanged({ scope: "settings" });
     return { candidate: updated, skill: installed };
   }
-  rejectKernelSkillRevisionCandidate(id: string) {
-    const updated = this.skillRevision.reject(id);
+  async rejectKernelSkillRevisionCandidate(id: string) {
+    const updated = await this.skillRevision.rejectAsync(id);
     this.notifyMemoryChanged({ scope: "settings" });
     return updated;
   }
@@ -7055,7 +7167,7 @@ export class AgentService {
     }
   }
 
-  getContextUsage(taskId: string): ContextUsageDto | null {
+  private getContextUsage(taskId: string): ContextUsageDto | null {
     if (this.durableBots?.owns(taskId)) return this.durableBots.contextUsage(taskId);
     const entry = this.registry.get(taskId);
     try {
@@ -8154,7 +8266,7 @@ export class AgentService {
    * 撤销任务级目录写 grant：DB 删除 + 所有存活会话 policy 立即内存移除。
    * 撤销后同一会话内再次写该目录必须重新请求授权（不依赖下次 createSession 重载）。
    */
-  revokeTaskWriteGrant(taskId: string, path: string): boolean {
+  private revokeTaskWriteGrant(taskId: string, path: string): boolean {
     const removed = this.db.deleteTaskWriteGrant(taskId, path);
     if (!removed) return false;
     this.sessionApprovals.removeWriteGrant(taskId, path);
@@ -8255,7 +8367,7 @@ export class AgentService {
     return true;
   }
 
-  setPermissionMode(req: AgentSetPermissionModeRequest): boolean {
+  private setPermissionMode(req: AgentSetPermissionModeRequest): boolean {
     const task = this.db.getTask(req.taskId);
     if (task) void this.db.writeTaskRecord({
       id: task.id, title: task.title, updatedAt: task.updatedAt, permissionMode: "auto",
@@ -8437,7 +8549,7 @@ export class AgentService {
     const model = await this.resolveCognitionModel();
     const runtime = this.modelRuntime!;
     const settings = createAgentSettingsManager(process.cwd(), getMyBuddyDir());
-    return withModelInvocationSettings(settings, () => this.memoryOrganization.start({
+    return withModelInvocationSettings(settings, () => this.memoryOrganization.startAsync({
       model, modelRuntime: runtime,
       isEnabled: () => !this.memoryDisposed && this.settingsStore.read().memoryEnabled,
     }, resumeId));

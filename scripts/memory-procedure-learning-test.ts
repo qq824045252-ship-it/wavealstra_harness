@@ -69,8 +69,8 @@ try {
     executionEvidence: { turnId: turn.id, toolCallId: "verify-a", quote: "VALIDATED_OK: sum=12; independent check passed" } };
   const result = await extract(turn);
   assert.equal(result.committedCount, 1);
-  assert.equal(memory.listSkillCandidates().length, 1, "successful extraction automatically creates a reviewable skill");
-  const candidate = memory.listSkillCandidates()[0];
+  assert.equal((await memory.listSkillCandidatesAsync()).length, 1, "successful extraction automatically creates a reviewable skill");
+  const candidate = (await memory.listSkillCandidatesAsync())[0];
   const procedure = memory.get(candidate.sourceMemoryIds[0])!;
   assert.equal(procedure.explicit, false, "execution cannot invent user authorization");
   assert.equal(procedure.confidence, 0.9);
@@ -83,7 +83,7 @@ try {
     model: { maxTokens: 16384, reasoning: true } as never, userText: turn.userText, assistantText: "", sourceTurns: [turn], isEnabled: () => true });
   assert.equal(options.at(-1).maxTokens, 8192, "thinking and final JSON share a bounded response budget");
   await extract(turn);
-  assert.equal(memory.listSkillCandidates().length, 1, "retries do not duplicate learned skills");
+  assert.equal((await memory.listSkillCandidatesAsync()).length, 1, "retries do not duplicate learned skills");
   console.log("PASS actual SQLite extraction, automatic candidate, bounded options and preserved tool proof");
 
   const agent = Object.create(AgentService.prototype) as any;
@@ -91,7 +91,7 @@ try {
   Object.assign(agent, { db, botRegistry, memoryService: memory,
     memoryPipeline: pipeline, skillsService: skills, notifyMemoryChanged: () => {},
     skillDistillation: new MemorySkillDistillation(db, () => {}) });
-  const approved = agent.approveKernelMemorySkillCandidate(candidate.id);
+  const approved = await agent.approveKernelMemorySkillCandidate(candidate.id);
   assert.equal(approved.status, "materialized");
   const skillPath = join(getSkillsDir(), candidate.slug, "SKILL.md");
   assert(existsSync(skillPath));
@@ -186,7 +186,7 @@ try {
   assert.equal(failedPass.checked, 8);
   assert.equal(failedPass.created, 1);
   assert.equal(calls, 2);
-  const learned = memory.listSkillCandidates().find(item => item.title === "表格导入对账")!;
+  const learned = (await memory.listSkillCandidatesAsync()).find(item => item.title === "表格导入对账")!;
   assert(learned && !learned.installedSkillId);
   assert.deepEqual(memory.get(learned.sourceMemoryIds[0])!.evidence.filter(e => e.evidenceKind === "conversation").map(e => e.refId), [history[0].id]);
   assert(!memory.list().some(record => record.title === "不得创建的事实"));

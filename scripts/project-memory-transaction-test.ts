@@ -22,7 +22,7 @@ async function checkSearch(db: AppDatabase, projects: ProjectService, memory: Me
   await projects.deleteMemoryAsync({ projectId: "search-a", id: withdrawn.id });
 
   const query = "校𠀀泵检查";
-  const expected = projects.searchMemory("search-a", query);
+  const expected = await projects.searchMemoryAsync("search-a", query);
   assert.ok(expected.some(item => item.id === matching.id));
   assert.ok(expected.some(item => item.id === similar.id));
   const runtime = db.runtimeAuditReader;
@@ -155,7 +155,7 @@ async function main(): Promise<void> {
       assert.deepEqual((await projects.readMemoryList("p2")).map(row => row.id), [outside.id]);
       await assert.rejects(projects.readMemoryList("missing"), /项目不存在/);
     } finally { projects.listMemory = readOnHost; }
-    assert.equal(projects.searchMemory("p1", "silver")[0]?.id, item.id);
+    assert.equal((await projects.searchMemoryAsync("p1", "silver"))[0]?.id, item.id);
     assert.deepEqual(scenarioState(), [{ id: "p1-view", status: "stale" }, { id: "p2-view", status: "active" }]);
     assert.ok(projects.get("p1")!.updatedAt > startingClock);
     const unchangedClock = projects.get("p1")!.updatedAt;
@@ -224,7 +224,7 @@ async function main(): Promise<void> {
     }
     assert.equal(memory.get(item.id), undefined);
     assert.deepEqual(memory.history(item.id), []);
-    assert.equal(projects.searchMemory("p1", "silver").length, 0);
+    assert.equal((await projects.searchMemoryAsync("p1", "silver")).length, 0);
     for (const text of ["ReleaseMarker is bronze", "ReleaseMarker is silver", "EvidenceMarker is ruby",
       ...(native ? ["ReleaseMarker is platinum"] : [])]) {
       assert.equal(watermarks.sourceFilter([scope])(text, "", 1).userText, "", text);

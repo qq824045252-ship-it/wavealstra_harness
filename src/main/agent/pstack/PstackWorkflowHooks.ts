@@ -109,7 +109,7 @@ export function createPstackWorkflowHooks(options: WorkflowOptions) {
     const current = await currentWorkflow(api, ctx);
     if (!current) return;
     const result = await gate(api, ctx, current);
-    return result?.continue ? { continue: result.continue } : undefined;
+    return result?.continue ? { kind: "continue", continue: result.continue } : undefined;
   };
   return { beforeTool, onYield, afterResponse, afterTool: captureAuthoredSkill(options) };
 }

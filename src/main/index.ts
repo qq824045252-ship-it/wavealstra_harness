@@ -624,21 +624,21 @@ function runCoreMaintenance(label: string, task: () => Promise<void>): void {
 function createTrayCoreControls() {
   return {
     statusLabel: () => {
-      if (coreMaintenanceTask) return "状态：正在重启…";
+      if (coreMaintenanceTask) return "状态：正在重启后台服务…";
       const state = uiReconnect?.getState();
-      if (!state) return "状态：未启用 Core";
-      return state.connected ? "状态：Rust Core 运行中" : "状态：Rust Core 已断开 / 重连中";
+      if (!state) return "核心服务：未启用";
+      return state.connected ? "核心服务：运行中" : "核心服务：已断开 / 重连中";
     },
     isBusy: () => Boolean(coreMaintenanceTask),
     onRestartPiHost: () => {
-      runCoreMaintenance("重启 Pi 宿主", async () => {
+      runCoreMaintenance("重启 Agent 引擎", async () => {
         const client = coreUiClient && !coreUiClient.isClosed ? coreUiClient : db?.runtimeAuditReader;
         await client?.piHost({ action: "stop", reason: "tray_restart_pi_host" }).catch(() => undefined);
         await launchSupervisedPiNodeHost();
       });
     },
     onRestartCore: () => {
-      runCoreMaintenance("重启 Rust Core", async () => {
+      runCoreMaintenance("重启全部后台服务", async () => {
         if (!runtimeAuditExecutablePath || !db?.databasePath || db.databasePath === ":memory:") {
           throw new Error("当前未运行在 Rust Core 模式");
         }
@@ -903,6 +903,7 @@ function registerIpc(memoryKernel: MemoryService): void {
     () => broadcastToWindows(DotsIpc.changed, null),
     () => resolveDotsPreferences(agentService.getAppSettings().dotsSettings).summaryIntervalSeconds * 1_000,
     db.runtimeAuditReader);
+  dots.setCoreReconcileEnabled(!db.coreIdentity);
   dotsDelegations = dots;
   dotsActions = new DotsActions(db, agentService, {
     link: (...args) => dots.link(...args), list: () => dots.listAsync(),
@@ -934,6 +935,7 @@ function registerIpc(memoryKernel: MemoryService): void {
   const actions = dotsActions;
   const activity = new DotsActivity(db.fixtureConnection, id => !db.coreIdentity && actions.allowsResult(id) && !db.isTaskEffectiveArchived(id)
     && db.getTaskExecutionWorkspaceState(id)?.state !== "trashed", id => dots.taskLiveOutput(id), db.runtimeAuditReader);
+  let remoteDotsReportDraft: import("../shared/dots").DotsLiveReport | null = null;
   const reporting = new DotsReporting(db.fixtureConnection, () => agentService.isTaskBusy(DOTS_TASK_ID),
     (prompt, signal, onText) => agentService.generateDotsReport(prompt, signal, onText),
     (reply, current, eventKey) => agentService.appendDotsReply(reply, current, eventKey),
@@ -943,6 +945,16 @@ function registerIpc(memoryKernel: MemoryService): void {
   agentService.setDotsForeground(() => reporting.beginForeground());
   agentService.setDotsActions(dotsActions);
   agentService.setDotsDesktopPreview(dotsDesktopPreview);
+  agentService.setDotsHostEventListener(event => {
+    if (event.kind === "dots_changed") {
+      broadcastToWindows(DotsIpc.changed, null);
+    } else if (event.kind === "dots_live_output") {
+      dots.setExternalLiveOutput(event.operationId, event.output);
+    } else if (event.kind === "dots_report_draft") {
+      remoteDotsReportDraft = event.draft;
+      broadcastToWindows(DotsIpc.reportChanged, event.draft);
+    }
+  });
   ipcMain.handle(DotsIpc.open, () => agentService.openDots());
   ipcMain.handle(DotsIpc.newConversation, () => agentService.newDotsConversation());
   ipcMain.handle(DotsIpc.list, (_event, sourceIds?: string[]) => {
@@ -951,7 +963,7 @@ function registerIpc(memoryKernel: MemoryService): void {
     return core.readDotsDelegations(sourceIds, resolveDotsPreferences(agentService.getAppSettings().dotsSettings).spaceIds);
   });
   ipcMain.handle(DotsIpc.activity, () => activity.readList(resolveDotsPreferences(agentService.getAppSettings().dotsSettings).spaceIds));
-  ipcMain.handle(DotsIpc.report, () => reporting.snapshot());
+  ipcMain.handle(DotsIpc.report, () => remoteDotsReportDraft ?? reporting.snapshot());
   ipcMain.handle(DotsIpc.taskDelivery, async (_event, taskId: string) => {
     const core = db.runtimeAuditReader;
     if (!core?.supervised) throw new Error("Dots 交付状态需要 Rust Core");
@@ -3530,16 +3542,19 @@ app.whenReady().then(async () => {
           coreUiClient = controller.getClient();
           platformProxy.attachCoreClient(coreUiClient, { platformGeneration: `main-${process.pid}` });
           void notificationService?.catchupFromCore().catch(() => undefined);
+          void agentService.reconcilePendingExecutions().catch(() => undefined);
         },
         onResync: () => {
           coreUiClient = controller.getClient();
           platformProxy.attachCoreClient(coreUiClient, { platformGeneration: `main-${process.pid}` });
           void notificationService?.catchupFromCore().catch(() => undefined);
+          void agentService.reconcilePendingExecutions().catch(() => undefined);
         },
         onHydrate: () => {
           coreUiClient = controller.getClient();
           platformProxy.attachCoreClient(coreUiClient, { platformGeneration: `main-${process.pid}` });
           void notificationService?.catchupFromCore().catch(() => undefined);
+          void agentService.reconcilePendingExecutions().catch(() => undefined);
           broadcastToWindows(DbIpc.projectTaskChanged, { resynced: true });
         },
         onConnectionState: () => {
@@ -3641,13 +3656,21 @@ app.whenReady().then(async () => {
   // · 空间终端 cwd = 空间绑定的真实文件夹（未绑定/不可用直接抛错，不静默回退）
   // Interactive terminal preferences are independent of Pi's Bash shellPath.
   terminalHost = new TerminalHost({
-    resolveCwd: (taskId) => {
-      if (db.coreIdentity) throw new Error("Core 数据库要求使用异步终端任务目录解析");
-      return agentService.resolveTaskExecutionWorkspaceCwd(taskId);
-    },
+    resolveCwdAsync: (taskId) => agentService.resolveTaskExecutionWorkspaceCwdAsync(taskId),
     resolveWorkspaceCwd: (workspaceId) => {
       if (db.coreIdentity) throw new Error("Core 数据库要求使用异步终端空间目录解析");
       const space = db.getSpace(workspaceId);
+      if (!space) throw new Error(`工作空间不存在：${workspaceId}`);
+      return resolveBoundWorkspaceCwd(space, (p) => {
+        try {
+          return existsSync(p) && statSync(p).isDirectory();
+        } catch {
+          return false;
+        }
+      });
+    },
+    resolveWorkspaceCwdAsync: async (workspaceId) => {
+      const space = db.coreIdentity ? await db.readSpace(workspaceId) : db.getSpace(workspaceId);
       if (!space) throw new Error(`工作空间不存在：${workspaceId}`);
       return resolveBoundWorkspaceCwd(space, (p) => {
         try {
@@ -3925,30 +3948,39 @@ app.whenReady().then(async () => {
     storage: gadgetStorage,
     registry: gadgetRegistry,
     runtime: gadgetRuntime,
-    workspaceExists: (id) => {
-      if (db.coreIdentity) throw new Error("Core 数据库要求使用异步 Gadget 工作空间查询");
-      return Boolean(db.getSpace(id));
+    workspaceExists: async (id) => {
+      const space = db.coreIdentity ? await db.readSpace(id) : db.getSpace(id);
+      return Boolean(space);
     },
-    workspaceEffectiveArchived: (id) => {
-      if (db.coreIdentity) throw new Error("Core 数据库要求使用异步 Gadget 工作空间查询");
-      return db.getSpace(id)?.effectiveArchived === true;
+    workspaceEffectiveArchived: async (id) => {
+      const space = db.coreIdentity ? await db.readSpace(id) : db.getSpace(id);
+      return space?.effectiveArchived === true;
     },
-    taskExists: (id) => {
-      if (db.coreIdentity) throw new Error("Core 数据库要求使用异步 Gadget 任务查询");
-      return Boolean(db.getTask(id));
+    taskExists: async (id) => {
+      const task = db.coreIdentity ? await db.readTask(id, { includeExpertBinding: false }) : db.getTask(id);
+      return Boolean(task);
     },
-    taskWorkspaceId: (id) => {
-      if (db.coreIdentity) throw new Error("Core 数据库要求使用异步 Gadget 任务查询");
-      return db.getTask(id)?.spaceId ?? null;
-    },
-    resolveTaskDirectory: (id) => {
-      if (db.coreIdentity) throw new Error("Core 数据库要求使用异步 Gadget 目录解析");
-      return agentService.resolveTaskExecutionWorkspaceCwd(id);
+    taskWorkspaceId: async (id) => {
+      const task = db.coreIdentity ? await db.readTask(id, { includeExpertBinding: false }) : db.getTask(id);
+      return task?.spaceId ?? null;
     },
     resolveTaskDirectoryAsync: (id) => agentService.resolveTaskExecutionWorkspaceCwdAsync(id),
-    workspaceAncestors: (id) => {
-      if (db.coreIdentity) throw new Error("Core 数据库要求使用异步 Gadget 祖先查询");
-      return db.getSpaceAncestors(id).filter((space) => !space.effectiveArchived).map((space) => space.id);
+    workspaceAncestors: async (id) => {
+      if (!db.coreIdentity) {
+        return db.getSpaceAncestors(id).filter((space) => !space.effectiveArchived).map((space) => space.id);
+      }
+      const spaces = new Map((await db.readSpaces()).map((space) => [space.id, space]));
+      const out: string[] = [];
+      const visited = new Set<string>([id]);
+      let cursor = spaces.get(id)?.parentId ?? null;
+      while (cursor && !visited.has(cursor)) {
+        visited.add(cursor);
+        const anc = spaces.get(cursor);
+        if (!anc) break;
+        if (!anc.effectiveArchived) out.push(anc.id);
+        cursor = anc.parentId ?? null;
+      }
+      return out;
     },
     onChanged: (event) => {
       if (event.type === "updated" && event.sourceChanged) browserHost.markGadgetUpdated(event.gadgetId);

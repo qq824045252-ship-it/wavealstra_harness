@@ -19,6 +19,8 @@ import {
 import { ProjectAttentionTracker } from "../src/main/project/ProjectAttention";
 import type { ProjectAttentionDigestDto } from "../src/shared/project-domain";
 
+void (async () => {
+
 let passed = 0;
 let failed = 0;
 function ok(cond: unknown, label: string): void {
@@ -51,12 +53,12 @@ db.connection
     ('t6', '失败任务', ${NOW - 2 * DAY}, 'proj-a', 'failed', 0),
     ('t4', 'B任务', ${NOW - 1 * DAY}, 'proj-b', 'in_progress', 0)`)
   .run();
-projects.createTodo({ projectId: "proj-a", title: "5 天后到期", dueAt: NOW + 5 * DAY });
-projects.createTodo({ projectId: "proj-a", title: "1 天后到期", dueAt: NOW + 1 * DAY });
-projects.createTodo({ projectId: "proj-a", title: "10 天后到期", dueAt: NOW + 10 * DAY });
-projects.createTodo({ projectId: "proj-a", title: "已过期已完成", dueAt: NOW - 1 * DAY, status: "done" });
-projects.createTodo({ projectId: "proj-c", title: "C 临期", dueAt: NOW + 2 * DAY });
-projects.createTodo({ projectId: "proj-c", title: "C 远期", dueAt: NOW + 100 * DAY });
+await projects.createTodoAsync({ projectId: "proj-a", title: "5 天后到期", dueAt: NOW + 5 * DAY });
+await projects.createTodoAsync({ projectId: "proj-a", title: "1 天后到期", dueAt: NOW + 1 * DAY });
+await projects.createTodoAsync({ projectId: "proj-a", title: "10 天后到期", dueAt: NOW + 10 * DAY });
+await projects.createTodoAsync({ projectId: "proj-a", title: "已过期已完成", dueAt: NOW - 1 * DAY, status: "done" });
+await projects.createTodoAsync({ projectId: "proj-c", title: "C 临期", dueAt: NOW + 2 * DAY });
+await projects.createTodoAsync({ projectId: "proj-c", title: "C 远期", dueAt: NOW + 100 * DAY });
 
 interface FakeTimer {
   fn: () => void;
@@ -307,4 +309,9 @@ async function main(): Promise<void> {
 void main().catch((err) => {
   console.error("project-cadence-test: FAILED", err);
   process.exitCode = 1;
+});
+
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
 });

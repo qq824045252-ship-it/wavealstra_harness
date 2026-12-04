@@ -4,7 +4,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from '
 import { open, rename, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
-import type { Context } from '@earendil-works/chord';
+import type { Context } from '@earendil-works/chord/context';
 import { CURRENT_SQLITE_SCHEMA_VERSION, SqliteStorage } from '@earendil-works/pi-durable/storage/sqlite';
 import { DurableSqliteDatabase } from './DurableSqliteDatabase';
 import { syncPublishedDirectory } from '../../platform/fs-durability';
@@ -96,11 +96,19 @@ async function artifactKind(path: string, context: Context): Promise<'empty' | '
     const row = await database.get<{ version: unknown }>('SELECT version FROM durable_schema WHERE singleton=1');
     const version = z.object({ version: z.number().int().nonnegative() }).parse(row).version;
     if (version !== CURRENT_SQLITE_SCHEMA_VERSION) return 'old';
+    // Exact schema alone is not proof that the current artifact is healthy.
+    // Invalid current metadata is an error, never permission to erase live facts.
+    const metadata = await database.get<{ next_id?: unknown; next_seq?: unknown }>('SELECT next_id, next_seq FROM durable_metadata WHERE singleton=1');
+    const nextId = Number(metadata?.next_id);
+    if (typeof metadata?.next_id !== 'string' || !/^[1-9][0-9]*$/.test(metadata.next_id)
+      || !Number.isInteger(nextId) || nextId < 2 || nextId > Number.MAX_SAFE_INTEGER + 1
+      || String(nextId) !== metadata.next_id
+      || typeof metadata?.next_seq !== 'number' || !Number.isInteger(metadata.next_seq)
+      || metadata.next_seq < 1 || metadata.next_seq > Number.MAX_SAFE_INTEGER + 1) {
+      throw new Error('Durable SQLite metadata is invalid');
+    }
   } finally { await database.close(); }
-  // Exact schema alone is not proof that the current artifact is healthy.
-  // Invalid current metadata is an error, never permission to erase live facts.
-  const current = await SqliteStorage.openReadOnly(await DurableSqliteDatabase.open(path, { readonly: true }));
-  await current.close(context);
+  void context;
   return 'current';
 }
 

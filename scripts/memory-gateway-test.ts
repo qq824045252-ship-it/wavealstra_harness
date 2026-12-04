@@ -90,7 +90,7 @@ try {
   );
 
   const writable = new MemoryGatewayService(db, memory, { writeEnabled: true });
-  const created = writable.create({
+  const created = await writable.create({
     taskId: "task-a",
     kind: "procedure",
     title: "Gateway procedure",
@@ -115,18 +115,18 @@ try {
     () => Promise.resolve(writable.create({ taskId: "task-a", kind: "preference", title: "must promote", scopeType: "global" })),
     "forbidden_scope",
   );
-  const globalCreated = writable.create({ kind: "preference", title: "Portable preference", scopeType: "global" });
+  const globalCreated = await writable.create({ kind: "preference", title: "Portable preference", scopeType: "global" });
   assert(globalCreated.scopes.some((scope) => scope.scopeType === "global"));
 
   await expectGatewayError(
     () => Promise.resolve(writable.update({ taskId: "task-a", id: projectB.id, title: "cross-project" })),
     "not_found",
   );
-  const updated = writable.update({ taskId: "task-a", id: created.id, content: "Updated through gateway", changeReason: "test" });
+  const updated = await writable.update({ taskId: "task-a", id: created.id, content: "Updated through gateway", changeReason: "test" });
   assert.equal(updated.content, "Updated through gateway");
   assert(memory.history(created.id).some((revision) => revision.changedBy === "tool"), "gateway update uses revision-safe MemoryService path");
 
-  const promoted = writable.promote({ taskId: "task-a", id: created.id, targetScopeType: "global" });
+  const promoted = await writable.promote({ taskId: "task-a", id: created.id, targetScopeType: "global" });
   assert(promoted.scopes.some((scope) => scope.scopeType === "global" && scope.binding === "promoted"));
   await expectGatewayError(
     () => Promise.resolve(writable.promote({ taskId: "task-a", id: projectA.id, targetScopeType: "global" })),
@@ -137,8 +137,8 @@ try {
     "forbidden_scope",
   );
 
-  const disposable = writable.create({ taskId: "task-a", kind: "progress", title: "Disposable" });
-  writable.forget({ taskId: "task-a", id: disposable.id });
+  const disposable = await writable.create({ taskId: "task-a", kind: "progress", title: "Disposable" });
+  await writable.forget({ taskId: "task-a", id: disposable.id });
   assert.equal(memory.get(disposable.id), undefined);
   await expectGatewayError(() => Promise.resolve(writable.forget({ taskId: "task-a", id: projectB.id })), "not_found");
 
@@ -297,7 +297,7 @@ try {
   const allRead = access.create({ name: "All scopes reader", mode: "read", scopeType: "all" });
   await new Promise((resolve) => setTimeout(resolve, 4));
   memory.update({ id: global.id, content: "global after all-grant access", changedBy: "manual", changeReason: "post-all-grant edit" });
-  const allHistory = writable.withAccess(access.authenticate(allRead.token)!).history({ id: global.id });
+  const allHistory = await writable.withAccess(access.authenticate(allRead.token)!).history({ id: global.id });
   assert(allHistory.some((revision) => revision.content === "global after all-grant access"));
   assert(!allHistory.some((revision) => revision.content === "Prefer deterministic tests"), "all delegated grant cannot read revisions from before access");
 

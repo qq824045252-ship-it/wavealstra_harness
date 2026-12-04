@@ -1,8 +1,8 @@
 diff --git a/dist/config.d.ts b/dist/config.d.ts
-index eee6b21..fd6e0bc 100644
+index 30f0d69..62f727e 100644
 --- a/dist/config.d.ts
 +++ b/dist/config.d.ts
-@@ -133,4 +133,6 @@ export declare function getSessionsDir(): string;
+@@ -138,4 +138,6 @@ export declare function getSessionsDir(): string;
  /** Get path to debug log file */
  export declare function getDebugLogPath(): string;
  export {};
@@ -11,7 +11,7 @@ index eee6b21..fd6e0bc 100644
  //# sourceMappingURL=config.d.ts.map
 \ No newline at end of file
 diff --git a/dist/config.js b/dist/config.js
-index 8566260..98a6524 100644
+index fc54807..aa77a18 100644
 --- a/dist/config.js
 +++ b/dist/config.js
 @@ -382,7 +382,9 @@ export function getReadmePath() {
@@ -45,14 +45,13 @@ index 8566260..98a6524 100644
      const specifier = resolveCodemodeWorkerSpecifier(runtime, import.meta.url);
      if (runtime !== "bundled-node" || !(specifier instanceof URL))
 diff --git a/dist/extensions/mcp/index.d.ts b/dist/extensions/mcp/index.d.ts
-index 2ee96fa..11a53ac 100644
+index 2ee96fa..fd8c044 100644
 --- a/dist/extensions/mcp/index.d.ts
 +++ b/dist/extensions/mcp/index.d.ts
-@@ -30,7 +30,34 @@ import { type LoadedMcpConfig, type McpServerConfigPatch, type McpServerEntry }
+@@ -30,7 +30,33 @@ import { type LoadedMcpConfig, type McpServerConfigPatch, type McpServerEntry }
  import type { McpOAuthCredentialStore } from "./oauth.ts";
  import type { McpTransportFactory } from "./runtime.ts";
  export type { McpTransportFactory } from "./runtime.ts";
-+
 +/** Host-side desktop integration; never exported to model tools or codemode. */
 +export interface McpHostServerStatus {
 +    name: string;
@@ -84,24 +83,19 @@ index 2ee96fa..11a53ac 100644
      loadConfig?: (ctx: ExtensionContext) => LoadedMcpConfig;
      /** Defaults to stdio and streamable HTTP transports built from the server config. */
 diff --git a/dist/extensions/mcp/index.js b/dist/extensions/mcp/index.js
-index 8ebc6df..ed3ea8b 100644
+index 073dcb0..b0995c7 100644
 --- a/dist/extensions/mcp/index.js
 +++ b/dist/extensions/mcp/index.js
-@@ -95,9 +95,11 @@ function truncate(text, max) {
-         return text;
-     return max <= 1 ? "" : `${text.slice(0, max - 1).trimEnd()}…`;
- }
--/** First line of the configured description, or of the server instructions once connected. */
-+/** First line of the configured description; never the connection's live instructions. */
- function serverSummary(server) {
--    const text = server.entry.config.description?.trim() || server.connection?.instructions || "";
-+    // Config only on purpose: live instructions arrive mid-session, rewrite the system prompt, and
-+    // invalidate the whole cached prompt prefix.
-+    const text = server.entry.config.description?.trim() || "";
-     return (text.split("\n", 1)[0] ?? "").trim();
- }
- /**
-@@ -232,7 +234,21 @@ export function createMcpExtension(options = {}) {
+@@ -122,7 +122,7 @@ export function renderServersSection(servers) {
+         : Math.min(MAX_SERVER_DESCRIPTION_CHARS, Math.floor((MAX_SERVERS_SECTION_CHARS - size(kept)) / kept) - 2);
+     const lines = listed.slice(0, kept).map((server, index) => {
+         const summary = perServer > 0
+-            ? truncate(mcpServerSummary(server.entry.config.description, server.connection?.instructions), perServer)
++            ? truncate(mcpServerSummary(server.entry.config.description, undefined), perServer)
+             : "";
+         return summary ? `${heads[index]}: ${summary}` : heads[index];
+     });
+@@ -230,7 +230,21 @@ export function createMcpExtension(options = {}) {
              return work;
          };
          const listeners = new Set();
@@ -123,11 +117,10 @@ index 8ebc6df..ed3ea8b 100644
              for (const listener of listeners)
                  listener();
          };
-@@ -968,7 +984,40 @@ export function createMcpExtension(options = {}) {
+@@ -966,7 +980,41 @@ export function createMcpExtension(options = {}) {
              ensureDiscoveryActive(ctx);
              ctx.ui.notify(`Signed in to MCP server "${name}" (${server.connection?.tools.length ?? 0} tools).`, "info");
          };
--        pi.on("session_start", (_event, ctx) => {
 +        const hostServer = async (name) => {
 +            if (session.signal.aborted) throw new Error('MCP session is closed');
 +            await pending;
@@ -160,26 +153,20 @@ index 8ebc6df..ed3ea8b 100644
 +                emitChange();
 +                return result;
 +            },
-+        });        pi.on("session_start", (_event, ctx) => {
++        });
+         pi.on("session_start", (_event, ctx) => {
 +            hostContext = ctx;
              const loaded = (options.loadConfig ?? defaultLoadConfig)(ctx);
              configErrors = loaded.errors;
              projectConfig = loaded.projectConfig;
-@@ -1202,4 +1251,4 @@ function defaultLoadConfig(ctx) {
-     return loadMcpConfig({ agentDir: getAgentDir(), cwd: ctx.cwd, projectTrusted: ctx.isProjectTrusted() });
- }
- export default createMcpExtension();
--//# sourceMappingURL=index.js.map
-\ No newline at end of file
-+//# sourceMappingURL=index.js.map
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 2472338..9d8966c 100644
+index 69cd52b..8c631a3 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -42,4 +42,8 @@ export { convertToPng } from "./utils/image-convert.ts";
  export { formatDimensionNote, type ResizedImage, resizeImage } from "./utils/image-resize.ts";
  export { detectSupportedImageMimeTypeFromFile } from "./utils/mime.ts";
- export { getPowerShellConfig, getShellConfig } from "./utils/shell.ts";
+ export { getPowerShellConfig, getShellConfig, SHELL_COMMAND_ENV_VAR, type ShellConfig } from "./utils/shell.ts";
 +export { setEmbeddedQuickJSWasmPath, setCodemodeWorkerUrl } from "./config.ts";
 +export { McpOAuthCredentialStore, createMcpAuthProvider, type McpOAuthSettings, type McpSignInPrompt } from "./extensions/mcp/oauth.ts";
 +export { FileAuthStorageBackend, InMemoryAuthStorageBackend, type AuthStorageBackend } from "./core/auth-storage.ts";
@@ -187,37 +174,15 @@ index 2472338..9d8966c 100644
  //# sourceMappingURL=index.d.ts.map
 \ No newline at end of file
 diff --git a/dist/index.js b/dist/index.js
-index ab5cfcc..9d44665 100644
+index 592c645..88dbf4d 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -51,4 +51,7 @@ export { formatDimensionNote, resizeImage } from "./utils/image-resize.js";
  export { detectSupportedImageMimeTypeFromFile } from "./utils/mime.js";
  // Shell utilities
- export { getPowerShellConfig, getShellConfig } from "./utils/shell.js";
+ export { getPowerShellConfig, getShellConfig, SHELL_COMMAND_ENV_VAR } from "./utils/shell.js";
 +export { setEmbeddedQuickJSWasmPath, setCodemodeWorkerUrl } from "./config.js";
 +export { McpOAuthCredentialStore, createMcpAuthProvider } from "./extensions/mcp/oauth.js";
 +export { FileAuthStorageBackend, InMemoryAuthStorageBackend } from "./core/auth-storage.js";
  //# sourceMappingURL=index.js.map
 \ No newline at end of file
-diff --git a/dist/core/tools/grep.js b/dist/core/tools/grep.js
---- a/dist/core/tools/grep.js
-+++ b/dist/core/tools/grep.js
-@@ -185,7 +185,8 @@
-                                 settle(() => reject(new Error("Operation aborted")));
-                                 return;
-                             }
--                            if (!killedDueToLimit && code !== 0 && code !== 1) {
-+                            const partial = code === 2 && matches.length > 0;
-+                            if (!killedDueToLimit && !partial && code !== 0 && code !== 1) {
-                                 const errorMsg = stderr.trim() || `ripgrep exited with code ${code}`;
-                                 settle(() => reject(new Error(errorMsg)));
-                                 return;
-@@ -219,6 +220,8 @@
-                             const details = {};
-                             // Build actionable notices for truncation and match limits.
-                             const notices = [];
-+                            if ((partial || killedDueToLimit) && stderr.trim())
-+                                notices.push("Partial search; unreadable paths: " + stderr.trim().slice(0, 1000));
-                             if (matchLimitReached) {
-                                 notices.push(`${effectiveLimit} matches limit reached. Use limit=${effectiveLimit * 2} for more, or refine pattern`);
-                                 details.matchLimitReached = effectiveLimit;

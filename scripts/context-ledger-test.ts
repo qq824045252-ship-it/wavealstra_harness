@@ -302,8 +302,44 @@ try {
     assert.equal(captures.length, count);
     session.dispose();
   }
+  // Regression: Rust Core serde_json sorts object keys alphabetically when round-tripping
+  // mybuddy.context-ledger entries. blockKey/digest must be canonical so supplemental evidence
+  // does not trigger non-versioned-evidence-restart on every turn and memory additions deduplicate.
+  {
+    const sortKeys = (value: unknown): unknown => {
+      if (value === null || typeof value !== "object") return value;
+      if (Array.isArray(value)) return value.map(sortKeys);
+      const out: Record<string, unknown> = {};
+      for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+        out[key] = sortKeys((value as Record<string, unknown>)[key]);
+      }
+      return out;
+    };
+    const coreSorted = await boot(undefined, true);
+    session = coreSorted.session;
+    const rawAppend = session.sessionManager.appendCustomEntry.bind(session.sessionManager);
+    session.sessionManager.appendCustomEntry = (customType: string, data?: unknown) =>
+      rawAppend(customType, sortKeys(data));
+    callsInTurn = 1;
+    await session.prompt("calibration with sorted core ledger keys");
+    let branch = session.sessionManager.getBranch();
+    const resetsAfterTurn1 = branch.filter(e => e.type === "custom" && e.customType === CONTEXT_RESET_TYPE);
+    const ledgersAfterTurn1 = branch.filter(e => e.type === "custom" && e.customType === CONTEXT_LEDGER_TYPE);
+    assert.equal(resetsAfterTurn1.length, 0, "sorted-key Core ledger must not trigger context-reset on tool rounds");
+    assert.equal(ledgersAfterTurn1.length, 1, "tool rounds inside one user turn must reuse the single context-ledger");
+    callsInTurn = 0;
+    await session.prompt("calibration second turn dedup with sorted keys");
+    branch = session.sessionManager.getBranch();
+    const resetsAfterTurn2 = branch.filter(e => e.type === "custom" && e.customType === CONTEXT_RESET_TYPE);
+    const ledgersAfterTurn2 = branch.filter(e => e.type === "custom" && e.customType === CONTEXT_LEDGER_TYPE);
+    assert.equal(resetsAfterTurn2.length, 0, "second user turn must not reset after sorted-key round-trip");
+    assert.equal(ledgersAfterTurn2.length, 2);
+    const secondAdditions = ((ledgersAfterTurn2[1] as { data?: { additions?: unknown[] } }).data?.additions ?? []);
+    assert.equal(secondAdditions.length, 0, "already-admitted memory and supplemental refs must deduplicate across sorted-key turns");
+    session.dispose();
+  }
   assert.equal(transportCalls, 0);
-  console.log(`PASS damaged references and restored access witnesses; ${captures.length} serialized requests, no network`);
+  console.log(`PASS damaged references, sorted-key Core round-trip, and restored access witnesses; ${captures.length} serialized requests, no network`);
 } finally {
   session?.dispose();
   await runtimeReader?.close();

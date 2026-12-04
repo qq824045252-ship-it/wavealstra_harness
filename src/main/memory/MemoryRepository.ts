@@ -115,7 +115,7 @@ export class MemoryRepository {
       sourceKey,
       updatedAt: Date.now(),
     });
-    const cached = this.pendingRecords.get(memoryId) ?? this.get(memoryId);
+    const cached = this.pendingRecords.get(memoryId) ?? (this.prepared ? this.get(memoryId) : undefined);
     if (cached) {
       this.pendingRecords.set(memoryId, {
         ...cached,
@@ -653,7 +653,7 @@ export class MemoryRepository {
           createdAt: evidence.createdAt,
         },
       });
-      const cached = this.get(evidence.memoryId);
+      const cached = this.pendingRecords.get(evidence.memoryId) ?? (this.prepared ? this.get(evidence.memoryId) : undefined);
       if (cached && !cached.evidence.some((e) => e.evidenceKind === evidence.evidenceKind && e.refId === evidence.refId)) {
         this.pendingRecords.set(evidence.memoryId, { ...cached, evidence: [...cached.evidence, { ...evidence }] });
       }

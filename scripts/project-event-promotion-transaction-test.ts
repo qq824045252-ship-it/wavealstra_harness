@@ -149,7 +149,7 @@ async function checkAtomicMemoryPromotion(): Promise<void> {
   assert.deepEqual(memory.get(created.targetId)?.evidence.map(evidence => [evidence.evidenceKind, evidence.refId, evidence.refTitle]),
     [["project_event", event.id, "Calibration checked"]]);
   assert.deepEqual([created.promotion.eventTitle, created.promotion.promotedBy], ["Calibration checked", "agent"]);
-  projects.deleteMemory({ projectId: "p4", id: created.targetId });
+  await projects.deleteMemoryAsync({ projectId: "p4", id: created.targetId });
   const duplicate = await create();
   assert.deepEqual([duplicate.reused, duplicate.targetMissing, duplicate.targetId], [true, true, created.targetId]);
   assert.equal(projects.listMemory("p4").length, 0);
@@ -230,7 +230,7 @@ async function checkLibraryPromotion(): Promise<void> {
   assert.equal(library.listProjectSpaces("p5").length, 0);
   assert.equal(promotionCount("p5", event.id, "library"), 0);
   assert.deepEqual(readdirSync(library.root).sort(), before);
-  assert.equal(library.search("moonbridgefixture").length, 0);
+  assert.equal((await library.searchAsync({ query: "moonbridgefixture" })).length, 0);
 
   const results = await Promise.all(Array.from({ length: 8 }, promote));
   const created = results.find(result => !result.reused)!;
@@ -241,9 +241,9 @@ async function checkLibraryPromotion(): Promise<void> {
   assert.deepEqual(spaces.map(space => space.name), ["P5·项目资料"]);
   const space = spaces[0]!;
   assert.deepEqual(library.listItems(space.id).map(item => item.id), [created.targetId]);
-  assert.equal(library.readContent(created.targetId).content, "Instrument passed moonbridgefixture.");
+  assert.equal((await library.readContentAsync(created.targetId)).content, "Instrument passed moonbridgefixture.");
   assert.equal(library.readVersion(created.targetId, 1), "# Calibration page\n\n");
-  assert.deepEqual(library.search("moonbridgefixture").map(item => item.id), [created.targetId]);
+  assert.deepEqual((await library.searchAsync({ query: "moonbridgefixture" })).map(item => item.id), [created.targetId]);
   assert.deepEqual([created.promotion.eventTitle, created.targetTitle], ["Calibration notes", "Calibration page"]);
 
   const other = ingestor.ingest("p5", { source: "manual", kind: "note", title: "Existing project space", ref: "library-existing" });
@@ -259,7 +259,7 @@ async function checkLibraryPromotion(): Promise<void> {
       const recovered = await saveOther();
       assert.equal(recovered.reused, false);
       assert.equal(library.getItem(recovered.targetId)?.spaceId, space.id);
-      assert.equal(library.readContent(recovered.targetId).content, "Other original content.");
+      assert.equal((await library.readContentAsync(recovered.targetId)).content, "Other original content.");
     } finally { native.promoteProjectEventToLibrary = write; }
 
     db.upsertTask({ id: "library-actor", title: "Document task", updatedAt: 1, projectId: "p5" });
@@ -292,7 +292,7 @@ async function checkLibraryPromotion(): Promise<void> {
     const saved = await saveOther();
     assert.equal(library.getItem(saved.targetId)?.spaceId, space.id);
   }
-  library.deleteItem(created.targetId);
+  await library.deleteItemAsync(created.targetId);
   const repeated = await promote();
   assert.deepEqual([repeated.reused, repeated.targetMissing, repeated.targetId], [true, true, created.targetId]);
   assert.equal(library.listItems(space.id).length, 1);
@@ -327,7 +327,7 @@ try {
   assert.equal(promotionCount("p2", evLib.id, "library"), 0);
 
   // 4. Existing project Library Space is preserved while only the failed target item is removed.
-  const existingSpace = library.createSpace({ name: "Existing P3", projectId: "p3" });
+  const existingSpace = await library.createSpaceAsync({ name: "Existing P3", projectId: "p3" });
   const evLibExisting = ingestor.ingest("p3", { source: "manual", kind: "note", title: "lib-existing", ref: "lib-existing" });
   (projects as any).insertProjectEventPromotion = () => { throw new Error("fixture existing-space link failure"); };
   assert.throws(() => promoter.promote(evLibExisting.id, { targetKind: "library", libraryTitle: "temporary existing", libraryContent: "body" }), /fixture existing-space link failure/);
@@ -337,7 +337,7 @@ try {
 
   // 5. Simulated UNIQUE winner: durable winner is returned and this attempt's new target is removed.
   const evRace = ingestor.ingest("p1", { source: "manual", kind: "note", title: "race", ref: "race" });
-  const winner = projects.createTodo({ projectId: "p1", title: "winner todo" });
+  const winner = await projects.createTodoAsync({ projectId: "p1", title: "winner todo" });
   const beforeRaceTodos = projects.listTodos("p1").length;
   (projects as any).insertProjectEventPromotion = (attempt: ProjectEventPromotionDto) => {
     const winnerPromotion: ProjectEventPromotionDto = {
@@ -359,7 +359,7 @@ try {
   // 6. If compensation itself fails, do not hide the residual target.
   const evPartial = ingestor.ingest("p1", { source: "manual", kind: "note", title: "partial", ref: "partial" });
   (projects as any).insertProjectEventPromotion = () => { throw new Error("fixture link failure before rollback"); };
-  const realDeleteTodo = projects.deleteTodo.bind(projects);
+  const realDeleteTodo = (projects as any).deleteTodo.bind(projects);
   (projects as any).deleteTodo = () => { throw new Error("fixture rollback failure"); };
   let partial: ProjectEventPromotionPartialStateError | undefined;
   try {

@@ -198,17 +198,17 @@ async function main(): Promise<void> {
       if (i === 420) targetId = item.id;
     }
     await lib.flushPendingIndexes();
-    const libraryMetric = measure("library.search specific/800", 25, () => {
-      const rows = lib.search("UNIQUE-PERF-NEEDLE-420");
+    const libraryMetric = await measureAsync("library.search specific/800", 25, async () => {
+      const rows = await lib.searchAsync({ query: "UNIQUE-PERF-NEEDLE-420" });
       if (!rows.some((row) => row.id === targetId)) throw new Error("library benchmark target missing");
     });
     metrics.push(libraryMetric);
-    metrics.push(measure("library.search miss/800", 12, () => {
-      const rows = lib.search("THIS-TERM-DOES-NOT-EXIST-998877");
+    metrics.push(await measureAsync("library.search miss/800", 12, async () => {
+      const rows = await lib.searchAsync({ query: "THIS-TERM-DOES-NOT-EXIST-998877" });
       if (rows.length !== 0) throw new Error("library miss benchmark unexpectedly matched");
     }));
-    metrics.push(measure("library.search short/800", 12, () => {
-      const rows = lib.search("仪");
+    metrics.push(await measureAsync("library.search short/800", 12, async () => {
+      const rows = await lib.searchAsync({ query: "仪" });
       if (rows.length === 0) throw new Error("library short benchmark should match filler text");
     }));
 

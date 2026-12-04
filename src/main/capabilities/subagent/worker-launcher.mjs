@@ -2,7 +2,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-const EXPECTED_PI_VERSION = "1.5.0";
+const EXPECTED_PI_VERSION = "1.8.0";
 const entry = realpathSync(resolve(process.argv[2] ?? ""));
 const manifest = JSON.parse(readFileSync(join(dirname(entry), "package.json"), "utf8"));
 if (manifest.name !== "@wavealstra/pi-durable-probe" || manifest.version !== EXPECTED_PI_VERSION) throw new Error("Packaged Durable version mismatch");

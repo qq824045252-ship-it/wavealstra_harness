@@ -218,7 +218,7 @@ try {
       assert.equal(pending.pending, true);
     } finally { (agent as any).sessionLifecycle.releaseIfIdle = releaseIfIdle; }
     for (const welcomeMode of ["working", "coding"] as const) {
-      const trace = agent.assembleModePreview({ taskId: "custom-ordinary", welcomeMode, cwd });
+      const trace = await agent.assembleModePreviewAsync({ taskId: "custom-ordinary", welcomeMode, cwd });
       assert(trace.segments.some(segment => segment.id === "expert" && segment.content.includes("CUSTOM_WITHOUT_TEMPLATE")), `${welcomeMode} preserves custom identity without sourceExpertId`);
     }
     assert.deepEqual((agent as any).expertConnectorIds("custom-ordinary", ["manual-connector"]), ["manual-connector", "from-identity"]);

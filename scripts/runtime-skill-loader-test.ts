@@ -53,7 +53,7 @@ async function main(): Promise<void> {
   const db = new AppDatabase(join(root, "app.db"));
   const governanceMemory = new MemoryService(db, { semantic: false });
   const learnedSkillsService = new SkillsService();
-  const installGovernedLearnedSkill = (input: {
+  const installGovernedLearnedSkill = async (input: {
     slug: string;
     title: string;
     description: string;
@@ -71,8 +71,8 @@ async function main(): Promise<void> {
       explicit: true,
       confidence: 1,
     });
-    governanceMemory.refreshSkillCandidates(); // Explicit user review flow; creating memory does not auto-promote skills.
-    const candidate = governanceMemory.listSkillCandidates().find((item) => item.sourceMemoryIds.includes(procedure.id));
+    await governanceMemory.refreshSkillCandidatesAsync(); // Explicit user review flow; creating memory does not auto-promote skills.
+    const candidate = (await governanceMemory.listSkillCandidatesAsync()).find((item) => item.sourceMemoryIds.includes(procedure.id));
     if (!candidate) throw new Error(`missing governance candidate for ${input.slug}`);
     const installed = learnedSkillsService.installLearnedSkill({
       candidateId: candidate.id,
@@ -92,7 +92,7 @@ async function main(): Promise<void> {
   // Global skills（~/.mybuddy/plugins/skills）：g-ok 允许，g-deny 被 Tag 拒绝
   write(join(getSkillsDir(), "g-ok", "SKILL.md"), skillMd("g-ok"));
   write(join(getSkillsDir(), "g-deny", "SKILL.md"), skillMd("g-deny"));
-  const learnedInstalled = installGovernedLearnedSkill({
+  const learnedInstalled = await installGovernedLearnedSkill({
     slug: "learned-runtime-ok",
     title: "Learned Runtime OK",
     description: "learned runtime policy fixture",
@@ -211,7 +211,7 @@ async function main(): Promise<void> {
     ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       "eff-ordinary-collision", "skill-task", "a-collision", "g-ok", "old-learned-candidate", "[]", 1, 2, "command", "completed", 3, 3,
     );
-    const inspection = agent.inspectRuntimeContext("skill-task");
+    const inspection = await agent.inspectRuntimeContextAsync("skill-task");
     assert(inspection.loadout.basis === "recommendation_only", "[L4] Runtime Inspector exposes Loadout as recommendation-only projection");
     const actualLearned = inspection.loadout.capabilities.find((item) => item.kind === "skill" && item.id === "learned-runtime-ok");
     assert(actualLearned?.actual === true, "[L4] Inspector Loadout is grounded in authoritative actual assembly");
@@ -349,12 +349,12 @@ async function main(): Promise<void> {
     db.connection.prepare(`INSERT INTO projects (id,name,description,instructions,created_at,updated_at,archived,resource_budget_chars)
       VALUES (?,?,?,?,?,?,0,128000)`).run("scope-proj-b", "Scope Project B", null, null, Date.now(), Date.now());
 
-    installGovernedLearnedSkill({
+    await installGovernedLearnedSkill({
       slug: "learned-scope-ws", title: "Workspace Scoped",
       description: "workspace-only learned skill", instructions: "# Workspace Scoped\n\nUse only in workspace A lineage.",
       scopeType: "workspace", scopeId: "scope-a",
     });
-    installGovernedLearnedSkill({
+    await installGovernedLearnedSkill({
       slug: "learned-scope-project", title: "Project Scoped",
       description: "project-only learned skill", instructions: "# Project Scoped\n\nUse only in project A.",
       scopeType: "project", scopeId: "scope-proj-a",
@@ -382,9 +382,9 @@ async function main(): Promise<void> {
     scopedNames = loaderNames();
     assert(scopedNames.includes("learned-scope-ws"), "[L7] child Workspace inherits parent Workspace learned Skill");
     assert(scopedNames.includes("learned-scope-project"), "[L7] same Project sees Project learned Skill");
-    const childInspection = agent.inspectRuntimeContext("scope-task-child");
+    const childInspection = await agent.inspectRuntimeContextAsync("scope-task-child");
     assert(childInspection.loadout.capabilities.some((item) => item.id === "learned-scope-ws"), "[L7] Inspector uses the same learned-scope boundary as runtime");
-    const siblingInspection = agent.inspectRuntimeContext("scope-task-b");
+    const siblingInspection = await agent.inspectRuntimeContextAsync("scope-task-b");
     assert(!siblingInspection.loadout.capabilities.some((item) => item.id === "learned-scope-ws"), "[L7] Loadout does not recommend out-of-scope learned Skill to sibling Workspace");
   }
 
@@ -393,7 +393,7 @@ async function main(): Promise<void> {
   {
     const collisionCwd = join(root, "collision-project-b");
     db.upsertSpace({ id: "scope-collision-space", name: "Collision B", path: collisionCwd, archived: false });
-    const outOfScope = scopedSkillsForCollision();
+    const outOfScope = await scopedSkillsForCollision();
     function scopedSkillsForCollision() {
       return installGovernedLearnedSkill({
         slug: "scope-collision", title: "Out of scope collision",
@@ -418,7 +418,7 @@ async function main(): Promise<void> {
     assert(Boolean(collisionSkill), "[L8] same-named Project skill survives when Global learned Skill is out of scope");
     assert(collisionSkill?.filePath.toLowerCase().includes(join(".pi", "skills", "scope-collision").toLowerCase()), "[L8] loader selects Project skill, not out-of-scope learned winner");
     assert(collisionSkill?.filePath !== outOfScope.filePath, "[L8] out-of-scope learned Skill never occupies first-wins slot");
-    const collisionInspection = agent.inspectRuntimeContext("scope-collision-task");
+    const collisionInspection = await agent.inspectRuntimeContextAsync("scope-collision-task");
     assert(collisionInspection.loadout.capabilities.some((item) => item.kind === "skill" && item.id === "scope-collision"), "[L8] Loadout shares scope-before-collision semantics");
   }
 
@@ -435,7 +435,7 @@ async function main(): Promise<void> {
       id: "missing-loadout-task", title: "Inspect missing recommendations", modePresetId: "missing-loadout",
       updatedAt: Date.now(), welcomeMode: "coding",
     });
-    const missingInspection = agent.inspectRuntimeContext("missing-loadout-task");
+    const missingInspection = await agent.inspectRuntimeContextAsync("missing-loadout-task");
     const missingExpert = missingInspection.loadout.capabilities.find((item) => item.kind === "expert" && item.id === "missing-review-expert");
     const missingConnector = missingInspection.loadout.capabilities.find((item) => item.kind === "connector" && item.id === "missing-github-connector");
     assert(missingExpert?.recommended === true && missingExpert.blocked === true && missingExpert.blockReason === "not_installed", "[L9] missing recommended Expert is visible as blocked:not_installed");
@@ -542,7 +542,7 @@ async function main(): Promise<void> {
     const { LOCAL_USER_ID } = await import("../src/shared/bot-work");
     const registry = new BotRegistry(db.connection);
     registry.registerBot({botId:"copied-b",userId:LOCAL_USER_ID,displayName:"Executor B"});
-    const method = installGovernedLearnedSkill({slug:"learned-copied-b",title:"B copied method",description:"B current method",
+    const method = await installGovernedLearnedSkill({slug:"learned-copied-b",title:"B copied method",description:"B current method",
       instructions:"Read real input and independently verify the output.",scopeType:"bot",scopeId:"copied-b"});
     const original = learnedSkillsService.getLearnedSkillRevisionSource(method.id)!;
     const taskId="copied-b-task";

@@ -111,9 +111,9 @@ async function main(): Promise<void> {
     const parent = db.createSpace({ name: "Ancestor" });
     const child = db.createSpace({ name: "Child", parentId: parent.id });
     const library = new LibraryService(db, { libraryRoot: join(dir, "library") });
-    const space = library.createSpace({ name: "Indexed documents", workspaceId: child.id });
-    const item = library.createItem({ title: "Calibration", kind: "markdown", spaceId: space.id });
-    library.writeContent({ id: item.id, content: "资料库的传感器检定与标定" });
+    const space = await library.createSpaceAsync({ name: "Indexed documents", workspaceId: child.id });
+    const item = await library.createItemAsync({ title: "Calibration", kind: "markdown", spaceId: space.id });
+    await library.writeContentAsync({ id: item.id, content: "资料库的传感器检定与标定" });
     const chunk = db.connection.prepare("SELECT id,hash FROM library_chunks WHERE item_id=?").get(item.id) as { id: string; hash: string };
     const librarySource = { kind: "library" as const, ...chunk };
     const disabled = await stage(librarySource);
@@ -170,8 +170,8 @@ async function main(): Promise<void> {
     assert.deepEqual(await reader.embeddingIndex({ kind: "memoryPage", queueId, limit: 1 }), []);
     assert.equal(await reader.embeddingIndex({ kind: "closeMemoryQueue", queueId }), true);
 
-    const newItem = library.createItem({ title: "Unindexed doc", kind: "markdown", spaceId: space.id });
-    library.writeContent({ id: newItem.id, content: "未写入向量的原文" });
+    const newItem = await library.createItemAsync({ title: "Unindexed doc", kind: "markdown", spaceId: space.id });
+    await library.writeContentAsync({ id: newItem.id, content: "未写入向量的原文" });
     const pending = db.connection.prepare("SELECT id,hash FROM library_chunks WHERE item_id=?").get(newItem.id) as {
       id: string; hash: string;
     };

@@ -6,6 +6,8 @@ import { AppDatabase } from "../src/main/db/AppDatabase";
 import { ArtifactRepository } from "../src/main/artifact/ArtifactRepository";
 import { LibraryMaterializationPartialStateError, LibraryService } from "../src/main/library/LibraryService";
 
+void (async () => {
+
 const root = mkdtempSync(join(tmpdir(), "mybuddy-library-atomic-"));
 // 隔离 HOME：LibraryService 把资料库文件写到 ~/.mybuddy/library（POSIX 的 os.homedir() 读 HOME），
 // 只把 SQLite 放进临时目录而不同时隔离 HOME，会把夹具文档写进真实用户资料库。
@@ -38,7 +40,7 @@ try {
   const beforeFiles1 = new Set(managedFiles(personal.id));
   const realInsertItem = repo.insertItem.bind(repo);
   repo.insertItem = () => { throw new Error("fixture item insert failure"); };
-  assert.throws(() => library.createItem({ spaceId: personal.id, collectionId: null, kind: "markdown", title: "insert-fail" }), /fixture item insert failure/);
+  await assert.rejects(() => library.createItemAsync({ spaceId: personal.id, collectionId: null, kind: "markdown", title: "insert-fail" }), /fixture item insert failure/);
   repo.insertItem = realInsertItem;
   assert.equal(itemCount(), before1, "failed insert must not leave a DB item row");
   assert.deepEqual(new Set(managedFiles(personal.id)), beforeFiles1, "failed insert must remove materialized file");
@@ -48,7 +50,7 @@ try {
   const beforeFiles2 = new Set(managedFiles(personal.id));
   const realRefreshFts = internal.refreshFts.bind(internal);
   internal.refreshFts = () => { throw new Error("fixture fts failure"); };
-  assert.throws(() => library.createItem({ spaceId: personal.id, collectionId: null, kind: "markdown", title: "fts-fail" }), /fixture fts failure/);
+  await assert.rejects(() => library.createItemAsync({ spaceId: personal.id, collectionId: null, kind: "markdown", title: "fts-fail" }), /fixture fts failure/);
   internal.refreshFts = realRefreshFts;
   assert.equal(itemCount(), before2, "FTS failure must roll back DB item row");
   assert.deepEqual(new Set(managedFiles(personal.id)), beforeFiles2, "FTS failure must roll back managed file");
@@ -57,7 +59,7 @@ try {
   const before3 = itemCount();
   const beforeFiles3 = new Set(managedFiles(personal.id));
   repo.insertItem = () => { throw new Error("fixture import insert failure"); };
-  assert.throws(() => library.importFile({ spaceId: personal.id, sourcePath }), /fixture import insert failure/);
+  await assert.rejects(() => library.importFileAsync({ spaceId: personal.id, sourcePath }), /fixture import insert failure/);
   repo.insertItem = realInsertItem;
   assert.equal(itemCount(), before3);
   assert.deepEqual(new Set(managedFiles(personal.id)), beforeFiles3, "import DB failure must remove copied file");
@@ -71,7 +73,7 @@ try {
   const before4 = itemCount();
   const beforeFiles4 = new Set(managedFiles(personal.id));
   repo.insertItem = () => { throw new Error("fixture artifact insert failure"); };
-  assert.throws(() => library.saveArtifact({ artifactId: "a1", spaceId: personal.id, collectionId: null }), /fixture artifact insert failure/);
+  await assert.rejects(() => library.saveArtifactAsync({ artifactId: "a1", spaceId: personal.id, collectionId: null }), /fixture artifact insert failure/);
   repo.insertItem = realInsertItem;
   assert.equal(itemCount(), before4);
   assert.deepEqual(new Set(managedFiles(personal.id)), beforeFiles4, "artifact save DB failure must remove copied file");
@@ -82,7 +84,7 @@ try {
   repo.deleteItem = () => { throw new Error("fixture rollback delete failure"); };
   let partial: LibraryMaterializationPartialStateError | undefined;
   try {
-    library.createItem({ spaceId: personal.id, collectionId: null, kind: "markdown", title: "rollback-fail" });
+    await library.createItemAsync({ spaceId: personal.id, collectionId: null, kind: "markdown", title: "rollback-fail" });
   } catch (error) {
     if (error instanceof LibraryMaterializationPartialStateError) partial = error;
     else throw error;
@@ -94,13 +96,13 @@ try {
   assert(existsSync(partial!.retainedPath!), "file is retained when DB row rollback fails, avoiding a dangling DB row");
   assert(db.connection.prepare("SELECT 1 FROM library_items WHERE id=?").get(partial!.entityId), "DB row is still present when rollback deletion failed");
   // cleanup fixture through normal service path
-  library.deleteItem(partial!.entityId);
+  await library.deleteItemAsync(partial!.entityId);
 
   // 6. Space row insert failure must not create a directory.
   const beforeSpaces = new Set(readdirSync(libraryRoot));
   const realInsertSpace = repo.insertSpace.bind(repo);
   repo.insertSpace = () => { throw new Error("fixture space insert failure"); };
-  assert.throws(() => library.createSpace({ name: "fail-space", projectId: "p1" }), /fixture space insert failure/);
+  await assert.rejects(() => library.createSpaceAsync({ name: "fail-space", projectId: "p1" }), /fixture space insert failure/);
   repo.insertSpace = realInsertSpace;
   assert.deepEqual(new Set(readdirSync(libraryRoot)), beforeSpaces, "space insert failure must not create storage directory");
 
@@ -109,3 +111,7 @@ try {
   db.close();
   rmSync(root, { recursive: true, force: true });
 }
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

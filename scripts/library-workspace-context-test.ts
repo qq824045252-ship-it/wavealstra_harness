@@ -58,19 +58,19 @@ try {
   await new WorkspaceNotesService(db).save({ workspaceId: "workspace-context", content: "# Manual workspace note", expectedRevision: 0 });
   insertProject("proj-a", "Project A");
   insertProject("proj-b", "Project B");
-  projects.update({ id: "proj-a", goal: "A goal should disappear after rebind", currentStage: "A stage" });
-  projects.update({ id: "proj-b", goal: "B goal is current", currentStage: "B stage" });
+  await projects.updateAsync({ id: "proj-a", goal: "A goal should disappear after rebind", currentStage: "A stage" });
+  await projects.updateAsync({ id: "proj-b", goal: "B goal is current", currentStage: "B stage" });
 
-  const spaceA = library.createSpace({ name: "A library", projectId: "proj-a" });
-  const spaceB = library.createSpace({ name: "B library", projectId: "proj-b" });
-  const attached = library.createItem({ spaceId: spaceA.id, kind: "markdown", title: "Attached A document" });
-  const pinnedOnly = library.createItem({ spaceId: spaceA.id, kind: "markdown", title: "Pinned A baseline" });
-  const bDoc = library.createItem({ spaceId: spaceB.id, kind: "markdown", title: "B current catalog document" });
-  library.writeContent({ id: attached.id, content: "attached evidence" });
-  library.writeContent({ id: pinnedOnly.id, content: "pinned evidence" });
-  library.writeContent({ id: bDoc.id, content: "current B evidence" });
-  projects.pinProjectItem({ projectId: "proj-a", itemId: attached.id });
-  projects.pinProjectItem({ projectId: "proj-a", itemId: pinnedOnly.id });
+  const spaceA = await library.createSpaceAsync({ name: "A library", projectId: "proj-a" });
+  const spaceB = await library.createSpaceAsync({ name: "B library", projectId: "proj-b" });
+  const attached = await library.createItemAsync({ spaceId: spaceA.id, kind: "markdown", title: "Attached A document" });
+  const pinnedOnly = await library.createItemAsync({ spaceId: spaceA.id, kind: "markdown", title: "Pinned A baseline" });
+  const bDoc = await library.createItemAsync({ spaceId: spaceB.id, kind: "markdown", title: "B current catalog document" });
+  await library.writeContentAsync({ id: attached.id, content: "attached evidence" });
+  await library.writeContentAsync({ id: pinnedOnly.id, content: "pinned evidence" });
+  await library.writeContentAsync({ id: bDoc.id, content: "current B evidence" });
+  await projects.pinProjectItemAsync({ projectId: "proj-a", itemId: attached.id });
+  await projects.pinProjectItemAsync({ projectId: "proj-a", itemId: pinnedOnly.id });
 
   db.upsertTask({
     id: "task-context",
@@ -80,16 +80,16 @@ try {
     spaceId: "workspace-context",
     welcomeMode: "working",
   });
-  library.attachToTask({ itemId: attached.id, taskId: "task-context" });
-  const ownSpace = library.ensureOwnedSpace({ type: "workspace", workspaceId: "workspace-context" });
-  const parentSpace = library.ensureOwnedSpace({ type: "workspace", workspaceId: "workspace-parent" });
-  const siblingSpace = library.ensureOwnedSpace({ type: "workspace", workspaceId: "workspace-sibling" });
-  const ownDoc = library.createItem({ spaceId: ownSpace.id, kind: "markdown", title: "Current workspace document" });
-  const inheritedDoc = library.createItem({ spaceId: parentSpace.id, kind: "markdown", title: "Inherited parent document" });
-  const siblingDoc = library.createItem({ spaceId: siblingSpace.id, kind: "markdown", title: "Hidden sibling document" });
-  const unrelatedPersonal = library.createItem({ spaceId: "personal", kind: "markdown", title: "Unreferenced personal document" });
-  const personalAttached = library.createItem({ spaceId: "personal", kind: "markdown", title: "Explicit personal attachment" });
-  library.attachToTask({ itemId: personalAttached.id, taskId: "task-context" });
+  await library.attachToTaskAsync({ itemId: attached.id, taskId: "task-context" });
+  const ownSpace = await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "workspace-context" });
+  const parentSpace = await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "workspace-parent" });
+  const siblingSpace = await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "workspace-sibling" });
+  const ownDoc = await library.createItemAsync({ spaceId: ownSpace.id, kind: "markdown", title: "Current workspace document" });
+  const inheritedDoc = await library.createItemAsync({ spaceId: parentSpace.id, kind: "markdown", title: "Inherited parent document" });
+  const siblingDoc = await library.createItemAsync({ spaceId: siblingSpace.id, kind: "markdown", title: "Hidden sibling document" });
+  const unrelatedPersonal = await library.createItemAsync({ spaceId: "personal", kind: "markdown", title: "Unreferenced personal document" });
+  const personalAttached = await library.createItemAsync({ spaceId: "personal", kind: "markdown", title: "Explicit personal attachment" });
+  await library.attachToTaskAsync({ itemId: personalAttached.id, taskId: "task-context" });
   assert((await context.projectionSources("task-context")).some(source => source.id === "workspace-note:workspace-context" && source.text.includes("Manual workspace note")), "saved notes enter actual task evidence projection");
 
   await new ProjectNotesService(db).save({ projectId: "proj-a", content: "# Shared project note", expectedRevision: 0 });
@@ -108,8 +108,8 @@ try {
   const projectedIds = new Set((await context.projectionSources("task-context")).map((source) => source.id));
   assert(projectedIds.has(`library:${ownDoc.id}`) && projectedIds.has(`library:${inheritedDoc.id}`) && projectedIds.has(`library:${personalAttached.id}`));
   assert(!projectedIds.has(`library:${siblingDoc.id}`) && !projectedIds.has(`library:${unrelatedPersonal.id}`), "evidence projection uses the same scope as catalog/tools");
-  const referenceFolder = library.createCollection({ spaceId: "personal", name: "Temporary reference" });
-  const referenceDoc = library.createItem({ spaceId: "personal", collectionId: referenceFolder.id, kind: "markdown", title: "Revocable reference" });
+  const referenceFolder = await library.createCollectionAsync({ spaceId: "personal", name: "Temporary reference" });
+  const referenceDoc = await library.createItemAsync({ spaceId: "personal", collectionId: referenceFolder.id, kind: "markdown", title: "Revocable reference" });
   const bindings = new WorkspaceLibraryBindingService(db);
   bindings.bindCollection("workspace-context", "personal", referenceFolder.id);
   const source = (await context.projectionSources("task-context")).find((entry) => entry.id === `library:${referenceDoc.id}`);
@@ -192,7 +192,7 @@ try {
     { id: "workspace", content: "STALE WORKSPACE" },
     { id: "expert", content: "Keep expert role" },
   ];
-  library.detachFromTask({ itemId: attached.id, taskId: "task-context" });
+  await library.detachFromTaskAsync({ itemId: attached.id, taskId: "task-context" });
   db.upsertTask({
     id: "task-context",
     title: "Context task",

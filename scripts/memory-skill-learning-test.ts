@@ -51,7 +51,7 @@ async function main(): Promise<void> {
       explicit: true,
       confidence: 1,
     });
-    assert.equal(memory.listSkillCandidates().length, 0, "non-procedure memory must never create Skill Candidate");
+    assert.equal((await memory.listSkillCandidatesAsync()).length, 0, "non-procedure memory must never create Skill Candidate");
 
     memory.create({
       kind: "procedure",
@@ -64,7 +64,7 @@ async function main(): Promise<void> {
       confidence: 0.95,
       importance: 2,
     });
-    assert.equal(memory.listSkillCandidates().length, 0, "task-only procedure must stay out of reusable Skill learning");
+    assert.equal((await memory.listSkillCandidatesAsync()).length, 0, "task-only procedure must stay out of reusable Skill learning");
 
     const projectProcedure = memory.create({
       kind: "procedure",
@@ -78,9 +78,9 @@ async function main(): Promise<void> {
       importance: 2,
       evidence: [{ evidenceKind: "task", refId: "task-learn-1" }],
     });
-    assert.equal(memory.listSkillCandidates().length, 0, "procedures require explicit candidate evaluation");
-    memory.refreshSkillCandidates();
-    let candidate = memory.listSkillCandidates().find((item) => item.sourceMemoryIds.includes(projectProcedure.id));
+    assert.equal((await memory.listSkillCandidatesAsync()).length, 0, "procedures require explicit candidate evaluation");
+    await memory.refreshSkillCandidatesAsync();
+    let candidate = (await memory.listSkillCandidatesAsync()).find((item) => item.sourceMemoryIds.includes(projectProcedure.id));
     assert.ok(candidate);
     assert.equal(candidate!.status, "draft", "one-task project procedure starts as draft");
     assert.equal(candidate!.distinctTaskCount, 1);
@@ -101,9 +101,9 @@ async function main(): Promise<void> {
       refTitle: "second task support",
       createdAt: Date.now(),
     });
-    let refreshed = memory.refreshSkillCandidates();
+    let refreshed = await memory.refreshSkillCandidatesAsync();
     assert.ok(refreshed.evaluated >= 1);
-    candidate = memory.listSkillCandidates().find((item) => item.sourceMemoryIds.includes(projectProcedure.id));
+    candidate = (await memory.listSkillCandidatesAsync()).find((item) => item.sourceMemoryIds.includes(projectProcedure.id));
     assert.ok(candidate);
     assert.equal(candidate!.distinctTaskCount, 2);
     assert.equal(candidate!.completedTaskCount, 1, "in-progress supporting task is provenance but not a successful support");
@@ -117,8 +117,8 @@ async function main(): Promise<void> {
       status: "completed",
       updatedAt: Date.now(),
     });
-    refreshed = memory.refreshSkillCandidates();
-    candidate = memory.listSkillCandidates().find((item) => item.sourceMemoryIds.includes(projectProcedure.id));
+    refreshed = await memory.refreshSkillCandidatesAsync();
+    candidate = (await memory.listSkillCandidatesAsync()).find((item) => item.sourceMemoryIds.includes(projectProcedure.id));
     assert.equal(candidate!.status, "ready", "same procedure supported by a second completed task becomes ready");
     assert.equal(candidate!.completedTaskCount, 2, "only completed supporting tasks count toward automatic readiness");
 
@@ -133,18 +133,18 @@ async function main(): Promise<void> {
       confidence: 0.9,
       importance: 2,
     });
-    memory.refreshSkillCandidates();
-    const projectCandidateBeforePromotion = memory.listSkillCandidates().find((item) => item.sourceMemoryIds.includes(promotedProcedure.id));
+    await memory.refreshSkillCandidatesAsync();
+    const projectCandidateBeforePromotion = (await memory.listSkillCandidatesAsync()).find((item) => item.sourceMemoryIds.includes(promotedProcedure.id));
     assert.equal(projectCandidateBeforePromotion?.scopeType, "project");
     const promotedMemory = memory.promote(promotedProcedure.id, "global");
     assert.ok(promotedMemory.scopes.some((scope) => scope.scopeType === "global"));
     assert.equal(memory.learning.get(projectCandidateBeforePromotion!.id)?.status, "stale", "promotion changes reusable scope and stales old Project candidate");
-    memory.refreshSkillCandidates();
-    const lineageAfterPromotion = memory.listSkillCandidates().filter((item) => item.sourceMemoryIds.includes(promotedProcedure.id));
+    await memory.refreshSkillCandidatesAsync();
+    const lineageAfterPromotion = (await memory.listSkillCandidatesAsync()).filter((item) => item.sourceMemoryIds.includes(promotedProcedure.id));
     assert.ok(lineageAfterPromotion.some((item) => item.scopeType === "global" && (item.status === "draft" || item.status === "ready")), "promotion creates a new Global candidate for review");
 
     db.deleteTask("task-learn-2");
-    refreshed = memory.refreshSkillCandidates();
+    refreshed = await memory.refreshSkillCandidatesAsync();
     candidate = memory.learning.get(candidate!.id);
     assert.equal(candidate?.completedTaskCount, 1, "purging a supporting task removes it from successful support count");
     assert.equal(candidate?.status, "draft", "ready candidate falls back to draft when repeated-success evidence is purged");
@@ -172,7 +172,7 @@ async function main(): Promise<void> {
       refTitle: "replacement completed task support",
       createdAt: Date.now(),
     });
-    memory.refreshSkillCandidates();
+    await memory.refreshSkillCandidatesAsync();
     candidate = memory.learning.get(candidate!.id);
     assert.equal(candidate?.completedTaskCount, 2);
     assert.equal(candidate?.status, "ready", "new completed-task support can promote the same unchanged procedure back to ready");
@@ -187,8 +187,8 @@ async function main(): Promise<void> {
       confidence: 1,
       importance: 2,
     });
-    memory.refreshSkillCandidates();
-    const globalCandidate = memory.listSkillCandidates().find((item) => item.sourceMemoryIds.includes(globalProcedure.id));
+    await memory.refreshSkillCandidatesAsync();
+    const globalCandidate = (await memory.listSkillCandidatesAsync()).find((item) => item.sourceMemoryIds.includes(globalProcedure.id));
     assert.equal(globalCandidate?.status, "ready", "explicit global procedure can be ready without fake repetition");
 
     const approved = candidate!;
@@ -249,8 +249,8 @@ async function main(): Promise<void> {
     assert.equal(oldAfterUpdate?.status, "stale", "old approved candidate becomes stale after source procedure changes");
     assert.equal(memory.learning.isInstalledSkillRunnable(installed.id, approved.sourceMemoryIds), false, "stale source governance excludes the old learned Skill from runtime");
     assert.equal(readFileSync(skillPath, "utf-8"), originalSkill, "background learning must never rewrite an installed Skill");
-    memory.refreshSkillCandidates();
-    const newCandidate = memory.listSkillCandidates().find((item) =>
+    await memory.refreshSkillCandidatesAsync();
+    const newCandidate = (await memory.listSkillCandidatesAsync()).find((item) =>
       item.sourceMemoryIds.includes(projectProcedure.id) && item.id !== approved.id && (item.status === "draft" || item.status === "ready"),
     );
     assert.ok(newCandidate, "changed procedure produces a new reviewable candidate revision");
@@ -276,7 +276,7 @@ async function main(): Promise<void> {
     assert.equal(memory.learning.isInstalledSkillRunnable(updatedInstalled.id, newCandidate!.sourceMemoryIds), false, "forgotten Procedure prevents the materialized Skill from running");
     assert.ok(existsSync(skillPath), "forget does not silently uninstall or rewrite the already materialized Skill");
 
-    const rejectCandidate = memory.listSkillCandidates().find((item) => item.id === globalCandidate!.id);
+    const rejectCandidate = (await memory.listSkillCandidatesAsync()).find((item) => item.id === globalCandidate!.id);
     assert.ok(rejectCandidate);
     const rejected = memory.learning.reject(rejectCandidate!.id);
     assert.equal(rejected.status, "rejected");

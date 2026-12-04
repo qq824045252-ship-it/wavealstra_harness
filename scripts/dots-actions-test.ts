@@ -575,8 +575,8 @@ try {
   await until(() => listWatches().some(w => w.id === restoring.id && w.state === "watching"),"committed native resume restored the product hold");
   await success({action:"cancel_watch",targetTaskId:task.id,watchId:restoring.id});
 
-  const shared = agent.createKernelMemory({ title:"共享事实", content:"reference-evidence-7462", kind:"fact", sourceType:"manual", scopeType:"global" });
-  const secret = agent.createKernelMemory({ title:"Dots 私人", content:"private Dots fact", kind:"fact", sourceType:"manual", scopeType:"task", scopeId: DOTS_TASK_ID });
+  const shared = await agent.createKernelMemoryAsync({ title:"共享事实", content:"reference-evidence-7462", kind:"fact", sourceType:"manual", scopeType:"global" });
+  const secret = await agent.createKernelMemoryAsync({ title:"Dots 私人", content:"private Dots fact", kind:"fact", sourceType:"manual", scopeType:"task", scopeId: DOTS_TASK_ID });
   const revision = (await agent.kernelMemoryHistory(shared.id))[0]!.revision;
   const lookup = (id: string) => id === shared.id ? { revision, content: shared.content } : undefined;
   for (const [name, args] of [["memory_search", { query: "reference-evidence-7462" }], ["memory_get", { id: shared.id }]] as const) {
@@ -944,7 +944,7 @@ try {
   await success({action:"spaces"});
   assert.deepEqual([...new Set(fixture.requests.slice(beforeFollow).filter(req=>req.tools.includes("dots_action")).map(req=>req.modelId))],["fixture/model"]);
   assert.equal(agent.getAppSettings().dotsSettings?.modelId,null);
-  const readingSample = agent.createKernelMemory({ kind: "fact", title: "锆蓝货柜习惯",
+  const readingSample = await agent.createKernelMemoryAsync({ kind: "fact", title: "锆蓝货柜习惯",
     content: "同批锆蓝纸箱需要贴上日期标签。", scopeType: "task", scopeId: DOTS_TASK_ID, sourceType: "manual" });
   await agent.updateAppSettings({ dotsSettings: { memoryLimits: resolveDotsMemoryLimits({ searchPreviewChars: 4 }) } });
   await agent.updateAppSettings({ dotsSettings: { modelId: null } });

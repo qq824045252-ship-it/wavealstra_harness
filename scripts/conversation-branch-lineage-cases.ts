@@ -17,7 +17,7 @@ export async function verifyConversationBranchLineage(db: AppDatabase, backgroun
   const unexpectedAgentCall = (): never => { throw new Error("Lineage reads must be independent of the agent"); };
   const agent: ConversationBranchAgentPort = {
     isTaskBusy: unexpectedAgentCall,
-    resolveTaskExecutionWorkspaceCwd: unexpectedAgentCall,
+    resolveTaskExecutionWorkspaceCwdAsync: unexpectedAgentCall,
     getAppSettings: unexpectedAgentCall,
     setTaskConnectorIds: unexpectedAgentCall,
     previewConversationBranch: unexpectedAgentCall,

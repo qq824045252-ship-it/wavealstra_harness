@@ -337,7 +337,12 @@ export class MemoryService {
     return this.forgetWatermarks.projectEvidence(memory, scopes);
   }
 
-  currentDelegationSource(taskId: string, id: string, revision: number): MemoryRecordDto | undefined {
+  /** @internal Fixture-only synchronous lookup; Core callers must use currentDelegationSourceAsync. */
+  currentDelegationSourceFixture(taskId: string, id: string, revision: number): MemoryRecordDto | undefined {
+    return this.currentDelegationSource(taskId, id, revision);
+  }
+
+  private currentDelegationSource(taskId: string, id: string, revision: number): MemoryRecordDto | undefined {
     const now = Date.now();
     const record = this.getForRecall(id, { taskId, statuses: ["active"] });
     if (record?.status !== "active" || (record.validFrom !== undefined && record.validFrom > now)
@@ -409,7 +414,7 @@ export class MemoryService {
   }
 
   /** Default durable scope for an Agent write: Project > Workspace > Task. Global requires explicit selection. */
-  inferAgentScope(taskId: string): { scopeType: MemoryScopeType; scopeId?: string } {
+  private inferAgentScope(taskId: string): { scopeType: MemoryScopeType; scopeId?: string } {
     if (isGatewayConversation(taskId)) return { scopeType: "task", scopeId: taskId };
     const work = this.workMemoryScope(taskId);
     if (work) return { scopeType: "work", scopeId: work.work_id };
@@ -525,9 +530,9 @@ export class MemoryService {
 
   listScenarios(limit = 300): MemoryScenarioDto[] { return this.cognition.listScenarios(limit); }
   listCoreProfiles(limit = 100): MemoryCoreProfileDto[] { return this.cognition.listCoreProfiles(limit); }
-  listSkillCandidates(status?: import("../../shared/memory-kernel").MemorySkillCandidateStatus, limit?: number) { return this.learning.list(status, limit); }
+  private listSkillCandidates(status?: import("../../shared/memory-kernel").MemorySkillCandidateStatus, limit?: number) { return this.learning.list(status, limit); }
   listSkillCandidatesAsync(status?: import("../../shared/memory-kernel").MemorySkillCandidateStatus, limit?: number) { return this.learning.listAsync(status, limit); }
-  refreshSkillCandidates() { return this.learning.refresh(); }
+  private refreshSkillCandidates() { return this.learning.refresh(); }
   refreshSkillCandidatesAsync() { return this.learning.refreshAsync(); }
   async deleteSkillHistoryAsync(request: import("../../shared/memory-kernel").MemorySkillHistoryDeleteRequest): Promise<number> {
     if (!this.db.coreIdentity) return this.deleteSkillHistory(request);
@@ -581,7 +586,7 @@ export class MemoryService {
     }
     return count;
   }
-  deleteSkillHistory(request: import("../../shared/memory-kernel").MemorySkillHistoryDeleteRequest): number {
+  private deleteSkillHistory(request: import("../../shared/memory-kernel").MemorySkillHistoryDeleteRequest): number {
     if (!request || !["candidate", "revision"].includes(request.kind)
       || (request.all !== undefined && typeof request.all !== "boolean")
       || (request.ids !== undefined && (!Array.isArray(request.ids) || request.ids.some((id) => typeof id !== "string" || !id.trim())))
@@ -794,8 +799,118 @@ export class MemoryService {
 
   indexSavedMemory(record: MemoryRecordDto): void { this.queueSemanticIndex(record); }
 
+  private async buildAsyncDotsScopeResolver(applicability?: unknown): Promise<(kind: "project" | "workspace", name: string, id?: string, allowTaskId?: boolean) => { id?: string; name: string } | undefined> {
+    const [projectsRes, spaces] = await Promise.all([
+      this.db.runtimeAuditReader?.memoryRecordsData({ kind: "projects", includeArchived: false }),
+      this.db.readSpaces(),
+    ]);
+    const projectRows = projectsRes?.kind === "projects"
+      ? projectsRes.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name }))
+      : [];
+    const spaceRows = spaces.filter(space => !space.effectiveArchived).map(s => ({ id: s.id, name: s.name }));
+    const rawId = applicability && typeof applicability === "object" && "id" in applicability && typeof (applicability as { id?: unknown }).id === "string"
+      ? (applicability as { id: string }).id.trim()
+      : "";
+    const prefetchedTask = rawId && !projectRows.some(r => r.id === rawId) && !spaceRows.some(r => r.id === rawId)
+      ? await this.db.readTask(rawId, { includeExpertBinding: false })
+      : undefined;
+    const canonicalName = (value: string) => value.normalize("NFKC").toLowerCase().trim().replace(/\s+/gu, " ");
+    return (kind, name, id, allowTaskId = true) => {
+      const rows = kind === "project" ? projectRows : spaceRows;
+      if (id) {
+        const direct = rows.find(row => row.id === id);
+        const task = !direct && allowTaskId && prefetchedTask?.id === id ? prefetchedTask : undefined;
+        const boundId = kind === "project" ? task?.projectId : task?.spaceId;
+        const match = direct ?? rows.find(row => row.id === boundId);
+        if (name && match && canonicalName(match.name) !== name) return;
+        return match && { id: match.id, name: canonicalName(match.name) };
+      }
+      if (!name || /^(?:这(?:个|项|里|里这)?|那(?:个|项)?|该|此|当前|甲方|乙方|客户|this|that|current|the|client|customer)$/iu.test(name)) return;
+      const matches = rows.filter(row => canonicalName(row.name) === name);
+      return matches.length <= 1 ? { name, id: matches[0]?.id } : undefined;
+    };
+  }
+
+  private async persistCoreTaskCreation(request: MemoryCreateRequest, revisionReason = "created"): Promise<MemoryRecordDto> {
+    const worker = this.db.runtimeAuditReader;
+    if (!worker) throw new Error("记忆新建需要 Rust 核心确认");
+    if (request.sourceTaskId && request.sourceType === "agent") {
+      const needsScopeGuard = isGatewayConversation(request.sourceTaskId)
+        || Boolean(await resolveWorkMemoryScopeAsync(this.db, request.sourceTaskId))
+        || Boolean(await this.channelBotIdAsync(request.sourceTaskId));
+      if (needsScopeGuard && !await this.canPromoteFromTaskAsync(request.sourceTaskId, request.scopeType, request.scopeId)) {
+        throw new Error("记忆写入范围不属于当前 Bot、团队、项目或 Work");
+      }
+    }
+    const prepared = this.buildRecord(request, Date.now(), "core");
+    const mutation = createMemoryWrite(prepared, revisionReason);
+    if (!nativeMemoryWriteCompatible(mutation)) {
+      throw new Error("记忆包含无法保存的字符或时间");
+    }
+    const reply = await worker.writeMemoryRecord(mutation);
+    if (reply?.status === "rejected") throw new Error(reply.message);
+    if (reply?.status !== "applied") throw new Error("记忆新建未确认，请刷新后再试");
+    const saved = memoryRecordFromWire(reply.record);
+    this.publishSettingsWrite(saved);
+    if (saved.kind === "procedure") {
+      try { await this.learning.invalidateByMemoryIdsAsync([saved.id]); } catch (error) { console.warn("[MemoryKernel] skill candidate invalidation failed", error); }
+    }
+    return saved;
+  }
+
+  async createFromTaskAsync(
+    request: MemoryCreateRequest,
+    source?: DotsSourceInput,
+    sourceQuote?: string,
+    applicability?: unknown,
+  ): Promise<MemoryRecordDto> {
+    if (!this.db.coreIdentity) return this.createFromTask(request, source, sourceQuote, applicability);
+    if (request.sourceTaskId !== DOTS_TASK_ID) return this.persistCoreTaskCreation(request);
+    if (!source) throw new Error("缺少本轮用户原话，未写入 Dots 记忆");
+    const globalCreate = request.scopeType === "global";
+    const resolveName = await this.buildAsyncDotsScopeResolver(applicability);
+    const bound = groundDotsClaim(request, source, sourceQuote, {
+      declaration: applicability,
+      resolveName,
+      changeDefault: globalCreate,
+      globalCreate,
+    });
+    if (!bound) throw new Error("未写入记忆：sourceQuote 须逐字引用本轮支持这条规则的原话；范围声明放在 applicability.evidence");
+    if (isDotsSingleUse(bound.quote, source.text)) throw new Error("本次例外只用于当前请求，无需写入长期记忆");
+    if (globalCreate && bound.applicability) {
+      throw new Error(bound.applicability.kind === "unresolved"
+        ? "未写入全局记忆：本轮原话未能确认这条规则的全局适用范围"
+        : "未写入全局记忆：本轮原话将这条规则限定在指定项目或工作空间");
+    }
+    if (globalCreate && (bound.kind !== request.kind || bound.stance !== "statement" && !bound.explicit)) {
+      throw new Error("未写入全局记忆：请用本轮用户明确制定的原文作为 content");
+    }
+    const groundedRequest: MemoryCreateRequest = {
+      ...request,
+      kind: bound.kind,
+      title: bound.title,
+      content: bound.content,
+      confidence: bound.confidence,
+      explicit: bound.explicit,
+      ...(bound.applicability ? {
+        scopeType: "task",
+        scopeId: DOTS_TASK_ID,
+        metadata: { ...request.metadata, dotsApplicability: bound.applicability },
+      } : {}),
+      evidence: [{ evidenceKind: "message", refId: source.messageId, excerpt: bound.quote }],
+    };
+    const content = cleanMultilineText(bound.content, MEMORY_CONTENT_MAX_CHARS);
+    const scopedRecords = await this.readExactScope(groundedRequest.scopeType, groundedRequest.scopeId, ["active"]);
+    const existing = scopedRecords.find(record =>
+      record.sourceTaskId === DOTS_TASK_ID && record.status === "active" && record.content === content
+      && record.evidence.some(evidence => evidence.evidenceKind === "message" && evidence.refId === source.messageId && evidence.excerpt === bound.quote)
+      && record.scopes.some(scope => scope.scopeType === groundedRequest.scopeType && scope.scopeId === groundedRequest.scopeId)
+      && sameDotsApplicability(dotsRecordApplicability(record), bound.applicability));
+    return existing ?? this.persistCoreTaskCreation(groundedRequest, bound.reason);
+  }
+
   /** Model tools carry their host-bound task identity separately from memory provenance. */
-  createFromTask(request: MemoryCreateRequest, source?: DotsSourceInput, sourceQuote?: string, applicability?: unknown): MemoryRecordDto {
+  private createFromTask(request: MemoryCreateRequest, source?: DotsSourceInput, sourceQuote?: string, applicability?: unknown): MemoryRecordDto {
     if (request.sourceTaskId !== DOTS_TASK_ID) return this.create(request);
     if (!source) throw new Error("缺少本轮用户原话，未写入 Dots 记忆");
     const globalCreate = request.scopeType === "global";
@@ -857,7 +972,116 @@ export class MemoryService {
     return Boolean(this.resolveDotsScope(scope.kind, current.name)) && matchesDotsApplicability({ ...scope, name: current.name }, query);
   }
 
-  updateFromTask(taskId: string, request: MemoryUpdateRequest, source?: DotsSourceInput, sourceQuote?: string,
+  async updateFromTaskAsync(
+    taskId: string,
+    request: MemoryUpdateRequest,
+    source?: DotsSourceInput,
+    sourceQuote?: string,
+    applicability?: unknown,
+  ): Promise<MemoryRecordDto> {
+    if (!this.db.coreIdentity) return this.updateFromTask(taskId, request, source, sourceQuote, applicability);
+    const atom = await this.readCurrentCoreMemory(request.id, { taskId: taskId === "transient" ? undefined : taskId, includeInherited: true });
+    if (!atom) throw new Error("记忆不存在或不属于当前任务可见作用域");
+    if (!await this.canMutateFromTaskAsync(taskId, atom.memory)) {
+      throw new Error("当前 Bot / Work 执行者不能改写共享事实或其他身份的记忆，请修改原属范围或仅移除当前绑定");
+    }
+    const record = atom.memory;
+    if (taskId === DOTS_TASK_ID && source) {
+      const resolveName = await this.buildAsyncDotsScopeResolver(applicability);
+      const claim = {
+        kind: request.kind ?? record.kind,
+        title: request.title ?? record.title,
+        content: request.content,
+        explicit: request.explicit,
+        confidence: request.confidence,
+      };
+      const bound = groundDotsClaim(claim, source, sourceQuote, {
+        declaration: applicability,
+        resolveName,
+        changeDefault: ["preference", "constraint", "identity", "procedure"].includes(record.kind),
+      });
+      if (!bound) throw new Error("请在 sourceQuote 中提供本轮用户消息的一段明确原话，以定位这次更新");
+      if (isDotsSingleUse(bound.quote, source.text)) throw new Error("本次例外只用于当前请求，长期规则继续适用");
+      const changeMeaning = request.title !== undefined || request.content !== undefined;
+      const excerpt = bound.quote;
+      const newCondition = bound.applicability;
+      const priorCondition = dotsRecordApplicability(record);
+      if (changeMeaning && priorCondition && !newCondition) throw new Error("更新项目例外时请保留原适用条件");
+      if (!changeMeaning && !sameDotsApplicability(newCondition, priorCondition) && newCondition) {
+        throw new Error("项目例外不能改变原默认记录的状态");
+      }
+      if (changeMeaning && newCondition && !sameDotsApplicability(newCondition, priorCondition)) {
+        const inferred = await this.inferAgentScopeAsync(taskId);
+        return this.persistCoreTaskCreation({
+          ...inferred,
+          title: bound.title,
+          content: bound.content,
+          kind: bound.kind,
+          explicit: bound.explicit,
+          confidence: bound.confidence,
+          sourceType: "agent",
+          sourceTaskId: taskId,
+          metadata: {
+            dotsApplicability: newCondition,
+            ...(!priorCondition && newCondition.kind !== "unresolved" && (bound.stance === "statement" || bound.explicit) && bound.kind === record.kind
+              ? { dotsOverrides: record.id } : {}),
+          },
+          evidence: [{ evidenceKind: "message", refId: source.messageId, excerpt }],
+        }, bound.reason);
+      }
+      if (changeMeaning && (bound.stance === "reported" || bound.stance === "uncertain"
+        || record.kind === "decision" && bound.stance !== "statement")) {
+        const inferred = await this.inferAgentScopeAsync(taskId);
+        return this.persistCoreTaskCreation({
+          ...inferred,
+          title: bound.title,
+          content: bound.content,
+          kind: "fact",
+          explicit: false,
+          confidence: bound.confidence,
+          sourceType: "agent",
+          sourceTaskId: taskId,
+          evidence: [{ evidenceKind: "message", refId: source.messageId, excerpt }],
+        }, bound.reason);
+      }
+      this.repository.addEvidence({
+        id: `mev_${randomUUID()}`,
+        memoryId: request.id,
+        evidenceKind: "message",
+        refId: source.messageId,
+        excerpt,
+        createdAt: source.createdAt,
+      });
+      await this.repository.flush();
+      const title = !request.title && record.title !== record.content.slice(0, 76) ? record.title : bound.title;
+      return this.updateSettingsMemory({
+        ...request,
+        ...(changeMeaning ? {
+          kind: bound.kind,
+          title,
+          content: bound.content,
+          confidence: bound.confidence,
+          explicit: bound.explicit,
+          ...(newCondition ? { metadata: { ...record.metadata, dotsApplicability: newCondition } } : {}),
+        } : {}),
+        changeReason: bound.reason,
+      });
+    }
+    if (source) {
+      this.repository.addEvidence({
+        id: `mev_${randomUUID()}`,
+        memoryId: request.id,
+        evidenceKind: "message",
+        refId: source.messageId,
+        excerpt: source.text.slice(0, 1200),
+        createdAt: source.createdAt,
+      });
+      await this.repository.flush();
+    }
+    return this.updateSettingsMemory(request);
+  }
+
+  private updateFromTask(taskId: string, request: MemoryUpdateRequest, source?: DotsSourceInput, sourceQuote?: string,
     applicability?: unknown): MemoryRecordDto {
     return this.runTx(() => {
       this.assertTaskMemoryWritable(taskId, request.id);
@@ -1184,6 +1408,19 @@ export class MemoryService {
     return { detached: true, forgotten };
   }
 
+  async detachFromTaskAsync(
+    id: string,
+    scopeType: MemoryScopeType,
+    scopeId?: string,
+    source?: MemoryForgetSource,
+  ): Promise<{ detached: boolean; forgotten: boolean }> {
+    if (!this.db.coreIdentity) {
+      this.assertMemoryWritable(id);
+      return this.detachScope(id, scopeType, scopeId, source);
+    }
+    return this.detachSettingsScope(id, scopeType, scopeId);
+  }
+
   async detachSettingsScope(id: string, scopeType: MemoryScopeType, scopeId?: string): Promise<{ detached: boolean; forgotten: boolean }> {
     const worker = await this.settingsScopeWorker(id, scopeType, scopeId);
     if (worker) {
@@ -1224,7 +1461,12 @@ export class MemoryService {
   }
 
   /** Project/Workspace lifecycle cleanup. Exact scope only; inherited scopes are untouched. */
-  detachAllInScope(scopeType: Exclude<MemoryScopeType, "global">, scopeId: string): { detached: number; forgotten: number } {
+  /** @internal Fixture-only synchronous cleanup inside SQLite transactions; Core callers must use detachAllInScopeAsync. */
+  detachAllInScopeFixture(scopeType: Exclude<MemoryScopeType, "global">, scopeId: string): { detached: number; forgotten: number } {
+    return this.detachAllInScope(scopeType, scopeId);
+  }
+
+  private detachAllInScope(scopeType: Exclude<MemoryScopeType, "global">, scopeId: string): { detached: number; forgotten: number } {
     const ids = (this.fixture.prepare(
       "SELECT DISTINCT memory_id FROM memory_scopes WHERE scope_type=? AND scope_id=?",
     ).all(scopeType, scopeId) as Array<{ memory_id: string }>).map((row) => row.memory_id);
@@ -1260,7 +1502,7 @@ export class MemoryService {
     return { detached, forgotten };
   }
 
-  canPromoteFromTask(taskId: string, targetScopeType: MemoryScopeType, targetScopeId?: string): boolean {
+  private canPromoteFromTask(taskId: string, targetScopeType: MemoryScopeType, targetScopeId?: string): boolean {
     if (isGatewayConversation(taskId)) return targetScopeType === "task" && targetScopeId === taskId;
     const work = this.workMemoryScope(taskId);
     if (work) return (targetScopeType === "task" && targetScopeId === taskId)
@@ -1338,7 +1580,7 @@ export class MemoryService {
     return this.promoteSettingsScope(id, scopeType, scopeId);
   }
 
-  promoteFromTask(taskId: string, id: string, scopeType: MemoryScopeType, scopeId?: string): MemoryRecordDto {
+  private promoteFromTask(taskId: string, id: string, scopeType: MemoryScopeType, scopeId?: string): MemoryRecordDto {
     return this.runTx(() => {
       this.assertTaskMemoryWritable(taskId, id);
       if (taskId !== "transient" && !this.canPromoteFromTask(taskId, scopeType, scopeId)) {
@@ -2332,8 +2574,17 @@ export class MemoryService {
     return !this.fixture.prepare("SELECT 1 FROM bot_conversations WHERE conversation_id=? AND team_id IS NOT NULL").get(request.taskId);
   }
 
-  resolveScopeChain(request: MemorySearchRequest) {
+  /** @internal Fixture-only synchronous scope chain; Core callers must use resolveScopeChainAsync. */
+  resolveScopeChainFixture(request: MemorySearchRequest) {
+    return this.resolveScopeChain(request);
+  }
+
+  private resolveScopeChain(request: MemorySearchRequest) {
     return resolveAssistantScopeChain(this.db, request, taskId => this.channelBotId(taskId));
+  }
+
+  resolveScopeChainAsync(request: MemorySearchRequest) {
+    return resolveAssistantScopeChainAsync(this.db, request, taskId => this.channelBotIdAsync(taskId));
   }
 
   bestMatchedScope(memory: MemoryRecordDto, chain: Array<{ scopeType: MemoryScopeType; scopeId?: string; distance: number }>) {

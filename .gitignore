@@ -131,3 +131,6 @@ electron.vite.config.*.mjs
 
 # Local ad-hoc audit probes and decision logs
 .audit/
+
+# Harness 会话运行时状态（events/inbox/blob 与工作区锁，本机产物，不入库）
+.sourceharness/

@@ -320,10 +320,7 @@ export function createProjectEventExtension(bridge: ProjectEventExtensionBridge)
       try {
         const projectId = requireProject();
         requireScopedEvent(projectId, eventId);
-        const updated =
-          status === "dismissed"
-            ? bridge.service.dismissProjectEvent(projectId, eventId)
-            : bridge.service.reopenProjectEvent(projectId, eventId);
+        const updated = await bridge.service.writeProjectEventTriage(projectId, eventId, status);
         return textResult(
           `已${verb}（event=${updated.id}，triage=${updated.triageStatus}）：${updated.title}`,
           { projectId, event: updated },

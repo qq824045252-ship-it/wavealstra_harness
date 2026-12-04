@@ -57,6 +57,9 @@ export class DotsDelegations {
   private readonly recoveryFlights = new Set<Promise<void>>();
   private readonly liveOutput = new Map<string, DotsTaskOutput & { generationId: number }>();
   private liveNotify?: ReturnType<typeof setTimeout>;
+  private liveOutputListener?: (operationId: string, output: (DotsTaskOutput & { generationId: number }) | null) => void;
+  private coreReplyReadyListener?: (taskId: string) => void;
+  private coreReconcileEnabled = true;
   private readonly writes = new TaskWriteQueue();
   private pendingWriteCount = 0;
   private readonly pendingToolReceiptKeys = new Set<string>();
@@ -181,19 +184,53 @@ export class DotsDelegations {
     return this.liveOutput.get(operationId);
   }
 
-  private showOutput(operationId: string, generationId: number, text: string, active: boolean) {
-    const preview = text.trim().slice(0, 1200);
-    const previous = this.liveOutput.get(operationId);
-    if (!preview || previous && previous.generationId > generationId) return;
-    if (previous?.generationId === generationId &&
-      ((!previous.active && active) || (previous.text === preview && previous.active === active))) return;
-    this.liveOutput.set(operationId, { generationId, text: preview, active });
-    if (this.liveNotify) return;
+  setLiveOutputListener(listener?: (operationId: string, output: (DotsTaskOutput & { generationId: number }) | null) => void): void {
+    this.liveOutputListener = listener;
+  }
+
+  setCoreReplyReadyListener(listener?: (taskId: string) => void): void {
+    this.coreReplyReadyListener = listener;
+  }
+
+  setCoreReconcileEnabled(enabled: boolean): void {
+    this.coreReconcileEnabled = enabled;
+  }
+
+  setExternalLiveOutput(operationId: string, output: (DotsTaskOutput & { generationId: number }) | null): void {
+    if (this.disposed) return;
+    if (!output) {
+      if (!this.liveOutput.delete(operationId)) return;
+      this.scheduleLiveNotify();
+      return;
+    }
+    this.showOutput(operationId, output.generationId, output.text, output.active, false);
+  }
+
+  private scheduleLiveNotify(): void {
+    if (this.liveNotify || this.disposed) return;
     this.liveNotify = setTimeout(() => {
       this.liveNotify = undefined;
       if (!this.disposed) this.notify();
     }, 80);
     this.liveNotify.unref();
+  }
+
+  private showOutput(operationId: string, generationId: number, text: string, active: boolean, forward = true) {
+    const preview = text.trim().slice(0, 1200);
+    const previous = this.liveOutput.get(operationId);
+    if (!preview || previous && previous.generationId > generationId) return;
+    if (previous?.generationId === generationId &&
+      ((!previous.active && active) || (previous.text === preview && previous.active === active))) return;
+    const entry = { generationId, text: preview, active };
+    this.liveOutput.set(operationId, entry);
+    if (forward) this.liveOutputListener?.(operationId, entry);
+    this.scheduleLiveNotify();
+  }
+
+  private clearOutput(operationId: string) {
+    if (!this.liveOutput.delete(operationId)) return;
+    this.liveOutputListener?.(operationId, null);
+    this.scheduleLiveNotify();
   }
 
   private dependencyWait(operation: string, pendingOnly = false) {
@@ -542,7 +579,7 @@ export class DotsDelegations {
   async recover(submit: RecoverSubmit, available: RecoverAvailable,
     accepted: RecoverAccepted = async (taskId, operationId) => Boolean(await this.inspect(taskId, operationId)),
     allowed: RecoverPolicy = () => true,
-    initialWorkspaceMatches?: (taskId: string, cwd: string) => boolean): Promise<void> {
+    initialWorkspaceMatches?: (taskId: string, cwd: string) => boolean | Promise<boolean>): Promise<void> {
     if (this.disposed) return;
     await this.outbox.recoverDelivered(() => !this.disposed)
       .catch(error => console.warn("[Dots] 恢复已交付任务的列表状态失败", error));
@@ -558,7 +595,7 @@ export class DotsDelegations {
     this.refresh();
   }
 
-  private async recoverInitialWorkspaces(matches: (taskId: string, cwd: string) => boolean) {
+  private async recoverInitialWorkspaces(matches: (taskId: string, cwd: string) => boolean | Promise<boolean>) {
     // These links predate directory resolution. Only adopt the original task's private directory.
     const scope = `FROM dots_delegations d JOIN tasks t ON t.id=d.task_id
       LEFT JOIN spaces s ON s.id=t.space_id JOIN durable_bot_bindings b ON b.task_id=t.id AND b.cwd=t.cwd
@@ -575,12 +612,12 @@ export class DotsDelegations {
       SELECT d.seq ${scope} AND d.seq=? AND d.status=? AND t.cwd=?) RETURNING *`);
     await Promise.all(rows.map(async row => {
       try {
-        if (this.disposed || !matches(row.task_id, row.workspace)) return;
+        if (this.disposed || !await matches(row.task_id, row.workspace)) return;
         let result: Result | undefined;
         if (row.status === "completed") {
           if (readDotsWorkerOutcome(row.text)?.dotsState !== "complete") return;
           result = await this.inspect(row.task_id, row.operation_id);
-          if (this.disposed || result?.status !== "completed" || !matches(row.task_id, row.workspace)) return;
+          if (this.disposed || result?.status !== "completed" || !await matches(row.task_id, row.workspace)) return;
           const outcome = readDotsWorkerOutcome(result.text);
           if (outcome?.dotsState !== "complete" || (!outcome.result.trim() && !result.artifacts.length)) return;
         }
@@ -728,8 +765,12 @@ export class DotsDelegations {
       void this.writes.run([taskId], async () => {
         for await (const row of this.core!.readActiveDotsDelegations(taskId)) {
           if (row.id !== operationId || row.status !== "pending") continue;
-          const written = await this.reconcileCoreResult(row, { status: "failed", text: reason, artifacts: [] });
-          if (written.changed && !this.disposed) this.notify();
+          this.clearOutput(row.id);
+          const written = await this.reconcileCoreResult(row, { status: "failed", text: reason, artifacts: [] }, false);
+          if (written.changed && !this.disposed) {
+            this.notify();
+            this.coreReplyReadyListener?.(row.taskId);
+          }
           return;
         }
       }).catch(error => console.warn("[DotsDelegations] 记录派发失败状态失败", error));
@@ -837,7 +878,8 @@ export class DotsDelegations {
   refresh(taskId?: string): void {
     if (this.disposed) return;
     if (this.core) {
-      if (taskId !== DOTS_TASK_ID) this.refreshInCore(taskId);
+      if (taskId === DOTS_TASK_ID) this.coreReplyReadyListener?.(DOTS_TASK_ID);
+      else this.refreshInCore(taskId);
       return;
     }
     if (taskId === DOTS_TASK_ID) {
@@ -871,16 +913,18 @@ export class DotsDelegations {
 
   private retryLater(taskId: string, outboxOnly = false) {
     if (this.disposed || this.retries.has(taskId)) return;
+    const delayMs = this.core ? 2_000 : Math.min(2_000, this.outbox.nextSampleDelay(taskId) ?? 2_000);
     const timer = setTimeout(() => {
       this.retries.delete(taskId);
       if (outboxOnly) this.flushActivity(taskId);
       else this.refresh(taskId);
-    }, Math.min(2_000, this.outbox.nextSampleDelay(taskId) ?? 2_000));
+    }, delayMs);
     timer.unref();
     this.retries.set(taskId, timer);
   }
 
   private refreshInCore(taskId?: string): void {
+    if (!this.coreReconcileEnabled) return;
     const key = taskId ?? DOTS_TASK_ID;
     if (this.flights.has(key)) { this.dirty.add(key); return; }
     const flight = (async () => {
@@ -900,12 +944,21 @@ export class DotsDelegations {
         const result = await this.inspect(row.taskId, row.id);
         if (this.disposed) return;
         if (!result) continue;
-        if (this.sampleIntervalMs && result.status === "running" && result.observation) {
-          this.showOutput(row.id, result.observation.generationId, result.observation.preview, false);
+        const tracking = row.trackingRevoked ? undefined : row.trackingPolicy ?? defaultDotsSchedulingPolicy().trackingPolicy;
+        const sample = this.sampleIntervalMs && result.status === "running" ? result.observation : undefined;
+        if (sample) {
+          this.showOutput(row.id, sample.generationId, sample.preview, false);
         }
-        if (result.status !== "running") this.liveOutput.delete(row.id);
-        const written = await this.reconcileCoreResult(row, result);
-        if (written.changed && !this.disposed) this.notify();
+        if (result.status !== "running") this.clearOutput(row.id);
+        const written = await this.reconcileCoreResult(row, result, Boolean(sample));
+        let sampleObserved = false;
+        if (sample && tracking?.milestones && !this.disposed) {
+          sampleObserved = await this.observeCoreSample(row, result, sample);
+        }
+        if ((written.changed || sampleObserved) && !this.disposed) {
+          this.notify();
+          this.coreReplyReadyListener?.(row.taskId);
+        }
         if (written.staleSnapshot) this.dirty.add(key);
       }
     })().catch(error => {
@@ -918,14 +971,49 @@ export class DotsDelegations {
     this.flights.set(key, flight);
   }
 
-  private reconcileCoreResult(row: RuntimeDotsActiveDelegation, result: Result) {
+  private async observeCoreSample(
+    row: RuntimeDotsActiveDelegation,
+    result: Result,
+    sample: DotsWorkerObservation,
+  ): Promise<boolean> {
+    const key = createHash("sha256").update(JSON.stringify([row.id, "sample", sample.id])).digest("hex");
+    const sampleFingerprint = createHash("sha256").update(sample.text.replace(/\s+/gu, " ").trim()).digest("hex");
+    const now = Date.now();
+    const snapshot = {
+      id: row.id,
+      taskId: row.taskId,
+      sourceMessageId: row.sourceMessageId,
+      title: row.title,
+      status: "running",
+      ...(row.goalId ? { goalId: row.goalId } : {}),
+      createdAt: row.createdAt,
+      updatedAt: Math.max(now, row.updatedAt),
+      text: sample.text,
+      artifacts: result.artifacts,
+    };
+    const write = () => this.core!.observeDotsReplySample({
+      eventKey: key,
+      operationId: row.id,
+      taskId: row.taskId,
+      sampleFingerprint,
+      snapshot,
+      now,
+    });
+    const reply = await write().catch(error => {
+      if (error instanceof RuntimeAuditUnknownOperationError) return write();
+      throw error;
+    });
+    return Boolean(reply?.changed);
+  }
+
+  private reconcileCoreResult(row: RuntimeDotsActiveDelegation, result: Result, hasSample = false) {
     const now = Math.max(Date.now(), row.updatedAt + 1);
     const { status, text, interactionId, artifacts, dependencyWait, verifiedCommit, citations, acceptedGoalReceiptId } = result;
     const tracking = row.trackingRevoked ? undefined : row.trackingPolicy ?? defaultDotsSchedulingPolicy().trackingPolicy;
     const snapshot = { id: row.id, taskId: row.taskId, sourceMessageId: row.sourceMessageId, title: row.title, status,
       goalId: row.goalId ?? undefined, createdAt: row.createdAt, updatedAt: now, text, artifacts, interactionId, dependencyWait,
       citations, acceptedGoalReceiptId };
-    const observation = status !== "running" || (tracking?.milestones && text.trim()) ? {
+    const observation = status !== "running" || (!hasSample && tracking?.milestones && text.trim()) ? {
       eventKey: createHash("sha256").update(JSON.stringify([row.id, status, interactionId ?? "", status === "running" ? text : ""])).digest("hex"),
       operationId: row.id, taskId: row.taskId, status, interactionId: interactionId ?? null,
       snapshot: JSON.stringify(snapshot), restoreSilentlySettled: false,

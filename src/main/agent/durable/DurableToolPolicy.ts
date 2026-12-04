@@ -1,3 +1,4 @@
+import { NON_RETRYABLE_HOST_TAG } from "./DurableLoopGuard";
 import { TOOL_NOT_STARTED_MEMO } from "./DurableToolOutcome";
 import { readDesktopOperationOutcome } from "../DesktopOperationOutcome";
 import { isNativeNotStarted, nativeAssistantEntry } from "./DurableToolLifecycle";
@@ -95,10 +96,10 @@ export function createDurableToolPolicy(options: DurableToolPolicyOptions): {
           const summary = summarizeToolInput(call.name, call.arguments);
           return { block: `${reason}${summary.summary ? `（${summary.summary}）` : ""}` };
         };
-        if (options.toolAllowed && !await options.toolAllowed(call.name)) return refuse(`当前任务工具不可用：${call.name}`);
+        if (options.toolAllowed && !await options.toolAllowed(call.name)) return refuse(`${NON_RETRYABLE_HOST_TAG} 当前任务工具不可用：${call.name}`);
         call = policyCall(call);
         if (call.name !== originalCall.name && options.toolAllowed && !await options.toolAllowed(call.name)) {
-          return refuse(`当前任务工具不可用：${call.name}`);
+          return refuse(`${NON_RETRYABLE_HOST_TAG} 当前任务工具不可用：${call.name}`);
         }
         const executionIdentity = await identity(api, context, call);
         // Retire only the old approval identity for this exact native call. Normal

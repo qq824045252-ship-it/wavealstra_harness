@@ -37,6 +37,8 @@ import {
   PROJECT_PLAN_ACTIVE_SLICE_MAX_ITEMS,
 } from "../src/shared/project-domain";
 
+void (async () => {
+
 let passed = 0;
 let failed = 0;
 function assertOk(cond: unknown, label: string): void {
@@ -60,21 +62,21 @@ const repository = new ProjectRepository(db.connection, db.runtimeAuditReader);
 const service = new ProjectService(repository, memory);
 const resolver = new ProjectContextResolver(db, repository, memory);
 
-const projectP = service.create({ name: "仪表销售项目" });
-const projectQ = service.create({ name: "另一个项目" });
+const projectP = await service.createAsync({ name: "仪表销售项目" });
+const projectQ = await service.createAsync({ name: "另一个项目" });
 
 // P 计划：需求确认(done)、技术选型(doing, high, 临近截止)、报价(todo, high) + 60 个批量项
-const doneReq = service.createTodo({ projectId: projectP.id, title: "需求确认", status: "done" });
-const doingTech = service.createTodo({
+const doneReq = await service.createTodoAsync({ projectId: projectP.id, title: "需求确认", status: "done" });
+const doingTech = await service.createTodoAsync({
   projectId: projectP.id,
   title: "技术选型",
   status: "doing",
   priority: "high",
   dueAt: new Date(2026, 7, 25).getTime(),
 });
-service.createTodo({ projectId: projectP.id, title: "报价", status: "todo", priority: "high" });
+await service.createTodoAsync({ projectId: projectP.id, title: "报价", status: "todo", priority: "high" });
 for (let i = 0; i < 60; i += 1) {
-  service.createTodo({ projectId: projectP.id, title: `批量项 ${String(i).padStart(2, "0")}` });
+  await service.createTodoAsync({ projectId: projectP.id, title: `批量项 ${String(i).padStart(2, "0")}` });
 }
 
 db.upsertTask({ id: "task-a", title: "Task A", updatedAt: 1, projectId: projectP.id, welcomeMode: "coding" });
@@ -102,15 +104,15 @@ db.upsertTask({ id: "task-none", title: "无项目任务", updatedAt: 4, welcome
 {
   const ctxA = resolver.resolveTask("task-a")!;
   const versionBefore = ctxA.version;
-  service.updateTodo({ id: doingTech.id, status: "done" });
+  await service.updateTodoAsync({ id: doingTech.id, status: "done" });
   const ctxAfter = resolver.resolveTask("task-a")!;
   assertOk(ctxAfter.version !== versionBefore, "version: todo update 触发版本变化");
   assertOk(ctxAfter.planSummary?.byStatus.done === 2, "version: 更新后计数反映（done=2）");
-  service.updateTodo({ id: doingTech.id, status: "doing" });
+  await service.updateTodoAsync({ id: doingTech.id, status: "doing" });
   assertOk(resolver.resolveTask("task-a")!.version !== ctxAfter.version, "version: 恢复后版本再变");
-  const temp = service.createTodo({ projectId: projectP.id, title: "临时项" });
+  const temp = await service.createTodoAsync({ projectId: projectP.id, title: "临时项" });
   const versionWithTemp = resolver.resolveProject(projectP.id)!.version;
-  service.deleteTodo(temp.id);
+  await service.deleteTodoAsync(temp.id);
   assertOk(resolver.resolveProject(projectP.id)!.version !== versionWithTemp, "version: todo delete 触发版本变化");
   assertOk(service.listTodos(projectP.id).length === 63, "version: 删除已生效");
 }
@@ -282,21 +284,21 @@ const createdId: string = await (async () => {
   assertOk(update.isError !== true, "legacy readonly: update allowed");
   const list = await byName(tools, "project_plan_list").execute("tc", {} as never);
   assertOk(list.isError === undefined, "readonly: list 允许");
-  service.deleteTodo((create.details as { todo: { id: string } }).todo.id);
-  service.updateTodo({ id: doingTech.id, status: previousStatus });
+  await service.deleteTodoAsync((create.details as { todo: { id: string } }).todo.id);
+  await service.updateTodoAsync({ id: doingTech.id, status: previousStatus });
 }
 
 /* 4h. 归档项目：只读可、写拒绝（与人类 UI 一致） */
 {
   const { tools } = makeBridge();
-  service.archive(projectP.id, true);
+  await service.archiveAsync(projectP.id, true);
   const create = await byName(tools, "project_plan_create").execute("tc", { title: "归档新增" } as never);
   assertOk(create.isError === true, "archived: create 拒绝");
   const update = await byName(tools, "project_plan_update").execute("tc", { id: createdId, status: "done" } as never);
   assertOk(update.isError === true, "archived: update 拒绝");
   const list = await byName(tools, "project_plan_list").execute("tc", {} as never);
   assertOk(list.isError === undefined, "archived: list 允许");
-  service.archive(projectP.id, false);
+  await service.archiveAsync(projectP.id, false);
 }
 
 /* 5. 无状态强绑定：任务完成不自动改计划（验收场景 5） */
@@ -346,26 +348,26 @@ const createdId: string = await (async () => {
 /* 收口 C. title ≤500 数据边界（service 层强制，任何入口不可绕过） */
 {
   const longTitle = "长".repeat(501);
-  assert.throws(() => service.createTodo({ projectId: projectP.id, title: longTitle }), /500/, "title: create 501 拒绝");
-  assert.throws(
-    () => service.createTodo({ projectId: projectP.id, title: ` ${longTitle}` }),
+  await assert.rejects(() => service.createTodoAsync({ projectId: projectP.id, title: longTitle }), /500/, "title: create 501 拒绝");
+  await assert.rejects(
+    () => service.createTodoAsync({ projectId: projectP.id, title: ` ${longTitle}` }),
     /500/,
     "title: trim 后 501 也拒绝",
   );
-  const ok500 = service.createTodo({ projectId: projectP.id, title: "长".repeat(500) });
+  const ok500 = await service.createTodoAsync({ projectId: projectP.id, title: "长".repeat(500) });
   assertOk(ok500.title.length === 500, "title: create 500 恰好允许");
-  assert.throws(() => service.updateTodo({ id: ok500.id, title: longTitle }), /500/, "title: update 501 拒绝");
-  const upd500 = service.updateTodo({ id: ok500.id, title: "长".repeat(500) });
+  await assert.rejects(() => service.updateTodoAsync({ id: ok500.id, title: longTitle }), /500/, "title: update 501 拒绝");
+  const upd500 = await service.updateTodoAsync({ id: ok500.id, title: "长".repeat(500) });
   assertOk(upd500.title.length === 500, "title: update 500 恰好允许");
 }
 
 /* 收口 D. no-op update：不改 updatedAt、不 bump project version；真实变更仍 bump */
 {
-  const target = service.createTodo({ projectId: projectP.id, title: "Noop 目标", status: "doing" });
+  const target = await service.createTodoAsync({ projectId: projectP.id, title: "Noop 目标", status: "doing" });
   const createdVersion = resolver.resolveProject(projectP.id)!.version;
   const createdUpdatedAt = service.getTodo(target.id)!.updatedAt;
   // 完全相同 patch（null 清除语义：当前无 description/assignee/priority/startAt/dueAt，tags 空）
-  const noop = service.updateTodo({
+  const noop = await service.updateTodoAsync({
     id: target.id,
     status: "doing",
     description: null,
@@ -379,33 +381,33 @@ const createdId: string = await (async () => {
   assert.equal(service.getTodo(target.id)!.updatedAt, createdUpdatedAt, "noop: DB 未写");
   assert.equal(resolver.resolveProject(projectP.id)!.version, createdVersion, "noop: 不 bump project version");
   // tags 同序同值 → no-op；顺序不同 → 真实变更
-  service.updateTodo({ id: target.id, tags: ["x", "y"] });
+  await service.updateTodoAsync({ id: target.id, tags: ["x", "y"] });
   const tagsV1 = resolver.resolveProject(projectP.id)!.version;
   const tagsU1 = service.getTodo(target.id)!.updatedAt;
-  service.updateTodo({ id: target.id, tags: ["x", "y"] });
+  await service.updateTodoAsync({ id: target.id, tags: ["x", "y"] });
   assert.equal(service.getTodo(target.id)!.updatedAt, tagsU1, "noop: tags 同值不改 updatedAt");
   assert.equal(resolver.resolveProject(projectP.id)!.version, tagsV1, "noop: tags 同值不 bump");
-  service.updateTodo({ id: target.id, tags: ["y", "x"] });
+  await service.updateTodoAsync({ id: target.id, tags: ["y", "x"] });
   assert.notEqual(service.getTodo(target.id)!.updatedAt, tagsU1, "noop: tags 顺序变化是真实变更");
   // title 首尾空格 → trim 后同值 → no-op
   const u2 = service.getTodo(target.id)!.updatedAt;
-  service.updateTodo({ id: target.id, title: "  Noop 目标  " });
+  await service.updateTodoAsync({ id: target.id, title: "  Noop 目标  " });
   assert.equal(service.getTodo(target.id)!.updatedAt, u2, "noop: title trim 后同值不改");
   // 真实变更仍 bump
   const v2 = resolver.resolveProject(projectP.id)!.version;
-  service.updateTodo({ id: target.id, status: "done" });
+  await service.updateTodoAsync({ id: target.id, status: "done" });
   assert.notEqual(resolver.resolveProject(projectP.id)!.version, v2, "noop: 真实变更仍 bump");
 }
 
 /* 收口 E. 单条超预算 active 项被 skip，后续正常 doing/high 项仍在，预算不超 */
 {
-  const huge = service.createTodo({
+  const huge = await service.createTodoAsync({
     projectId: projectP.id,
     title: "超长项",
     status: "doing",
     assignee: "负责人".repeat(600), // line 远超 MAX_CHARS，且 doing 排序最前
   });
-  const normal = service.createTodo({
+  const normal = await service.createTodoAsync({
     projectId: projectP.id,
     title: "正常进行项",
     status: "doing",
@@ -550,4 +552,9 @@ void main().then(() => {
   await db.runtimeAuditReader?.close();
   db.close();
   rmSync(root, { recursive: true, force: true });
+});
+
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
 });

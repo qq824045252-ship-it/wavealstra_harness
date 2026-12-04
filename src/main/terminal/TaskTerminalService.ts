@@ -54,7 +54,7 @@ export class TaskTerminalService {
     }
     if (terminals.size >= 4) throw new Error("This task already owns four active terminals");
     const terminalId = `agent-${randomUUID()}`;
-    const info = this.host.open({ taskId, terminalId, cols, rows }, true);
+    const info = await this.host.openAsync({ taskId, terminalId, cols, rows }, true);
     if (!info.alive) {
       this.host.release(this.owner(taskId, terminalId));
       throw new Error(`Terminal failed to start: ${info.exitReason}`);

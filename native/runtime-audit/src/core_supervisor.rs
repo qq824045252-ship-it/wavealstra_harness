@@ -222,12 +222,19 @@ struct PlatformInFlight {
     owner_epoch: u64,
 }
 
+struct HostControlInFlight {
+    caller_epoch: u64,
+    caller_request_id: String,
+    host_epoch: u64,
+}
+
 #[derive(Default)]
 struct Routing {
     clients: HashMap<u64, ActiveClient>,
     owners: HashMap<String, u64>,
     platform_owner: Option<PlatformOwner>,
     platform_requests: HashMap<String, PlatformInFlight>,
+    host_control_requests: HashMap<String, HostControlInFlight>,
 }
 
 struct Relay {
@@ -457,8 +464,33 @@ impl Relay {
                 ));
             }
         }
+        let mut disconnected_host_control_callers: Vec<(Arc<PriorityOutput>, Value)> = Vec::new();
+        let orphaned_host_calls: Vec<String> = state
+            .host_control_requests
+            .iter()
+            .filter_map(|(call_id, req)| (req.host_epoch == epoch).then_some(call_id.clone()))
+            .collect();
+        for call_id in orphaned_host_calls {
+            if let Some(req) = state.host_control_requests.remove(&call_id)
+                && let Some(caller) = state.clients.get(&req.caller_epoch)
+            {
+                disconnected_host_control_callers.push((
+                    Arc::clone(&caller.output),
+                    json!({
+                        "replyId": req.caller_request_id,
+                        "status": "error",
+                        "code": "HOST_UNAVAILABLE",
+                        "message": "Pi Node Host disconnected while control call was in flight"
+                    }),
+                ));
+            }
+        }
+        state.host_control_requests.retain(|_, req| req.caller_epoch != epoch);
         drop(state);
         for (out, _inv, msg) in disconnected_platform_callers {
+            let _ = out.push(frame(msg), true);
+        }
+        for (out, msg) in disconnected_host_control_callers {
             let _ = out.push(frame(msg), true);
         }
         for (out, msg) in host_availability_notices {
@@ -862,6 +894,155 @@ impl Relay {
                             "data": outcome
                         })),
                     ));
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if let Some(sender) = state.clients.get(&epoch) {
+                pushes.push((
+                    Arc::clone(&sender.output),
+                    frame(json!({
+                        "replyId": id,
+                        "status": "ok",
+                        "data": { "delivered": delivered }
+                    })),
+                ));
+            }
+        }
+        for (out, msg) in pushes {
+            let _ = out.push(msg, true);
+        }
+        true
+    }
+
+    fn handle_host_control_request(&self, epoch: u64, value: &Value) -> bool {
+        let Some(id) = value.get("requestId").and_then(Value::as_str) else {
+            return false;
+        };
+        let call_id = value
+            .get("callId")
+            .and_then(Value::as_str)
+            .unwrap_or(id)
+            .to_owned();
+        let action = value
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let task_id = value
+            .get("taskId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let payload = value.get("payload").cloned().unwrap_or_else(|| json!({}));
+        let mut immediate_reply: Option<(Arc<PriorityOutput>, Vec<u8>)> = None;
+        let mut forward: Option<(u64, Arc<PriorityOutput>, Vec<u8>)> = None;
+        if let Ok(mut state) = self.routing.lock() {
+            let host = state
+                .clients
+                .values()
+                .filter(|c| c.role == ClientRole::ExecutionHost)
+                .max_by_key(|c| c.epoch)
+                .map(|c| (c.epoch, Arc::clone(&c.output)));
+            if let Some((host_epoch, host_out)) = host {
+                state.host_control_requests.insert(
+                    call_id.clone(),
+                    HostControlInFlight {
+                        caller_epoch: epoch,
+                        caller_request_id: id.to_owned(),
+                        host_epoch,
+                    },
+                );
+                forward = Some((
+                    host_epoch,
+                    host_out,
+                    frame(json!({
+                        "coreHostControlInvoke": {
+                            "callId": call_id,
+                            "action": action,
+                            "taskId": task_id,
+                            "payload": payload
+                        }
+                    })),
+                ));
+            } else if let Some(caller) = state.clients.get(&epoch) {
+                immediate_reply = Some((
+                    Arc::clone(&caller.output),
+                    frame(json!({
+                        "replyId": id,
+                        "status": "error",
+                        "code": "HOST_UNAVAILABLE",
+                        "message": "Pi Node Host is not connected"
+                    })),
+                ));
+            }
+        }
+        if let Some((_host_epoch, host_out, msg)) = forward {
+            if !host_out.push(msg, true) {
+                if let Ok(mut state) = self.routing.lock() {
+                    state.host_control_requests.remove(&call_id);
+                    if let Some(caller) = state.clients.get(&epoch) {
+                        immediate_reply = Some((
+                            Arc::clone(&caller.output),
+                            frame(json!({
+                                "replyId": id,
+                                "status": "error",
+                                "code": "HOST_UNAVAILABLE",
+                                "message": "Failed to deliver host control call to Pi Node Host"
+                            })),
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some((caller_out, msg)) = immediate_reply {
+            let _ = caller_out.push(msg, true);
+        }
+        true
+    }
+
+    fn handle_host_control_reply(&self, epoch: u64, value: &Value) -> bool {
+        let Some(id) = value.get("requestId").and_then(Value::as_str) else {
+            return false;
+        };
+        let Some(call_id) = value.get("callId").and_then(Value::as_str) else {
+            return false;
+        };
+        let ok = value.get("ok").and_then(Value::as_bool).unwrap_or(false);
+        let result = value.get("result").cloned().unwrap_or(Value::Null);
+        let error_message = value
+            .get("errorMessage")
+            .and_then(Value::as_str)
+            .unwrap_or("Pi Node Host control call failed")
+            .to_owned();
+        let mut pushes: Vec<(Arc<PriorityOutput>, Vec<u8>)> = Vec::new();
+        if let Ok(mut state) = self.routing.lock() {
+            let matches_host = state
+                .host_control_requests
+                .get(call_id)
+                .is_some_and(|req| req.host_epoch == epoch);
+            let delivered = if matches_host {
+                if let Some(req) = state.host_control_requests.remove(call_id)
+                    && let Some(caller) = state.clients.get(&req.caller_epoch)
+                {
+                    let reply = if ok {
+                        json!({
+                            "replyId": req.caller_request_id,
+                            "status": "ok",
+                            "data": result
+                        })
+                    } else {
+                        json!({
+                            "replyId": req.caller_request_id,
+                            "status": "error",
+                            "code": "HOST_CONTROL_FAILED",
+                            "message": error_message
+                        })
+                    };
+                    pushes.push((Arc::clone(&caller.output), frame(reply)));
                     true
                 } else {
                     false
@@ -1349,6 +1530,18 @@ fn accept_client(
             }
             if op == Some("corePlatformCancel") {
                 if !relay.handle_platform_cancel(epoch, &value) {
+                    break;
+                }
+                continue;
+            }
+            if op == Some("coreHostControlRequest") {
+                if !relay.handle_host_control_request(epoch, &value) {
+                    break;
+                }
+                continue;
+            }
+            if op == Some("coreHostControlReply") {
+                if !relay.handle_host_control_reply(epoch, &value) {
                     break;
                 }
                 continue;

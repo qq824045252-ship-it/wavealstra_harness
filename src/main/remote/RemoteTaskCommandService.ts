@@ -307,7 +307,7 @@ export class RemoteTaskCommandService {
     } catch (error) {
       throw new RemoteValidationError(error instanceof Error ? error.message : String(error));
     }
-    const run = runtime.history(taskId).runs.find((candidate) => candidate.runId === runId);
+    const run = (await runtime.readHistory(taskId)).runs.find((candidate) => candidate.runId === runId);
     if (!run) throw new RemoteConflictError("ACP Run 未能建立，请稍后重试");
     return { run: mapRemoteAcpRun(run), userMessageId, assistantMessageId };
   }
@@ -362,7 +362,7 @@ export class RemoteTaskCommandService {
         assistantMessageId,
         ...(attachments?.length ? { attachments } : {}),
       })).runId;
-      const run = runtime.history(taskId).runs.find((candidate) => candidate.runId === runId);
+      const run = (await runtime.readHistory(taskId)).runs.find((candidate) => candidate.runId === runId);
       if (!run) throw new RemoteConflictError("ACP Run 未能建立，请稍后重试");
       const created = await this.requireTaskAsync(taskId);
       return {
@@ -423,9 +423,7 @@ export class RemoteTaskCommandService {
   private async isResumableInTask(run: ExternalAgentRunDto, taskId: string): Promise<boolean> {
     if (!run.sessionId || !run.capabilities.resumeSupported) return false;
     try {
-      const current = typeof this.agent.resolveTaskExecutionWorkspaceCwdAsync === "function"
-        ? await this.agent.resolveTaskExecutionWorkspaceCwdAsync(taskId)
-        : this.agent.resolveTaskExecutionWorkspaceCwd(taskId);
+      const current = await this.agent.resolveTaskExecutionWorkspaceCwdAsync(taskId);
       return samePath(run.cwd, current);
     } catch {
       return false;

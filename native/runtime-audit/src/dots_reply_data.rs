@@ -64,12 +64,27 @@ pub enum Command {
     Inspect {
         event_key: String,
     },
+    Settle {
+        event_key: String,
+        expected_snapshot: String,
+    },
+    ObserveSample {
+        event_key: String,
+        operation_id: String,
+        task_id: String,
+        sample_fingerprint: String,
+        snapshot: Value,
+        now: i64,
+    },
 }
 
 impl Command {
     pub fn event_key(&self) -> &str {
         match self {
-            Self::Prepare { event_key, .. } | Self::Inspect { event_key } => event_key,
+            Self::Prepare { event_key, .. }
+            | Self::Inspect { event_key }
+            | Self::Settle { event_key, .. }
+            | Self::ObserveSample { event_key, .. } => event_key,
         }
     }
 }
@@ -515,6 +530,81 @@ pub fn finish_commit(db: &Connection, store: &str, key: &str, entry_id: i64) -> 
 
 pub fn write(db: &mut Connection, command: Command) -> Result<Value> {
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if let Command::ObserveSample {
+        event_key,
+        operation_id,
+        task_id,
+        sample_fingerprint,
+        snapshot,
+        now,
+    } = command
+    {
+        let running: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM dots_delegations WHERE operation_id=?1 AND task_id=?2 AND status='running')",
+            params![operation_id, task_id],
+            |r| r.get(0),
+        )?;
+        let result = if !running {
+            json!({"changed":false})
+        } else {
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM dots_reply_events
+                  WHERE operation_id=?1 AND status='sample'
+                    AND (event_key=?2 OR (CASE WHEN json_valid(snapshot) THEN snapshot ->> '$.sampleFingerprint' END)=?3))",
+                params![operation_id, event_key, sample_fingerprint],
+                |r| r.get(0),
+            )?;
+            if exists {
+                json!({"changed":false})
+            } else {
+                let queued: Option<(String, String)> = tx
+                    .query_row(
+                        "SELECT event_key, snapshot FROM dots_reply_events
+                         WHERE operation_id=?1 AND status='sample' AND settled=0 AND reply IS NULL
+                         ORDER BY rowid DESC LIMIT 1",
+                        [&operation_id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                let mut sampled_at = now;
+                let mut report_at: Option<Value> = None;
+                if let Some((prev_key, prev_snapshot)) = queued {
+                    if let Ok(prev_val) = serde_json::from_str::<Value>(&prev_snapshot) {
+                        if let Some(prev_sampled) = prev_val.get("sampledAt").and_then(Value::as_i64)
+                        {
+                            sampled_at = prev_sampled;
+                        }
+                        if let Some(prev_report) = prev_val.get("reportAt").filter(|v| !v.is_null())
+                        {
+                            report_at = Some(prev_report.clone());
+                        }
+                    }
+                    tx.execute(
+                        "UPDATE dots_reply_events SET settled=1,snapshot='' WHERE event_key=?1 AND settled=0 AND reply IS NULL",
+                        [&prev_key],
+                    )?;
+                }
+                let mut obj = match snapshot {
+                    Value::Object(map) => map,
+                    _ => return Err("Dots 采样快照必须是对象".into()),
+                };
+                obj.insert("sampledAt".into(), json!(sampled_at));
+                obj.insert("sampleFingerprint".into(), json!(sample_fingerprint));
+                if let Some(report) = report_at {
+                    obj.insert("reportAt".into(), report);
+                }
+                let snapshot_str = serde_json::to_string(&Value::Object(obj))?;
+                let inserted = tx.execute(
+                    "INSERT INTO dots_reply_events(event_key,operation_id,task_id,status,interaction_id,snapshot)
+                     VALUES(?1,?2,?3,'sample',NULL,?4) ON CONFLICT DO NOTHING",
+                    params![event_key, operation_id, task_id, snapshot_str],
+                )?;
+                json!({"changed": inserted > 0})
+            }
+        };
+        crate::request_control::commit(tx)?;
+        return Ok(result);
+    }
     let Some(event) = event(&tx, command.event_key())? else {
         return Ok(json!({"status":"missing"}));
     };
@@ -564,9 +654,84 @@ pub fn write(db: &mut Connection, command: Command) -> Result<Value> {
                         }
                     }
                 } else {
-                    json!({"status":"missing"})
+                    match disposition(&tx, &event)? {
+                        Disposition::Active => {
+                            let source: String = tx.query_row(
+                                "SELECT source_message_id FROM dots_delegations WHERE operation_id=?1 AND task_id=?2",
+                                params![event.operation, event.task],
+                                |r| r.get(0),
+                            )?;
+                            let (dest_source, dest_origin) = original_destination(&tx, &source)?;
+                            let request: Option<Value> = tx
+                                .query_row(
+                                    "SELECT request FROM dots_followup_requests WHERE operation_id=?1",
+                                    [&event.operation],
+                                    |r| r.get::<_, String>(0),
+                                )
+                                .optional()?
+                                .map(|raw| serde_json::from_str(&raw))
+                                .transpose()?;
+                            let last_sample_delivered_at: Option<i64> = if event.status == "sample"
+                            {
+                                tx.query_row(
+                                    "SELECT MAX(CAST((snapshot ->> '$.deliveredAt') AS BIGINT))
+                                     FROM dots_reply_events
+                                     WHERE operation_id=?1 AND status='sample' AND settled=1 AND json_valid(snapshot)",
+                                    [&event.operation],
+                                    |r| r.get(0),
+                                )
+                                .optional()?
+                                .flatten()
+                            } else {
+                                None
+                            };
+                            json!({
+                                "status": "unprepared",
+                                "eventKey": event.key,
+                                "operationId": event.operation,
+                                "taskId": event.task,
+                                "eventStatus": event.status,
+                                "interactionId": event.interaction,
+                                "snapshot": event.snapshot,
+                                "request": request,
+                                "destination": {
+                                    "sourceMessageId": dest_source,
+                                    "origin": dest_origin,
+                                },
+                                "lastSampleDeliveredAt": last_sample_delivered_at,
+                            })
+                        }
+                        Disposition::Hold => json!({"status":"held"}),
+                        Disposition::Obsolete => {
+                            settle(&tx, &event, None)?;
+                            json!({"status":"stale"})
+                        }
+                    }
                 }
             }
+            Command::Settle {
+                expected_snapshot,
+                ..
+            } => {
+                if event.snapshot != expected_snapshot {
+                    json!({"status":"stale"})
+                } else if let Some(reply) = event.reply.as_ref() {
+                    let record = match dots_store(&tx)? {
+                        Some(store) => commit_record(&tx, &store, reply)?,
+                        None => None,
+                    };
+                    if let Some(record) = record {
+                        settle(&tx, &event, Some(&record))?;
+                        json!({"status":"settled"})
+                    } else {
+                        json!({"status":"prepared","reply":reply})
+                    }
+                } else {
+                    settle(&tx, &event, None)?;
+                    json!({"status":"settled"})
+                }
+            }
+            Command::ObserveSample { .. } => unreachable!(),
         }
     };
     crate::request_control::commit(tx)?;
@@ -609,8 +774,8 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
         }
         Query::Pending { after_key, limit } => {
             let size = limit.clamp(1, 256) as usize;
-            let mut stmt = db.prepare("SELECT event_key,task_id FROM dots_reply_events
-                WHERE settled=0 AND reply IS NOT NULL AND (?1 IS NULL OR event_key>?1) ORDER BY event_key LIMIT ?2")?;
+            let mut stmt = db.prepare("SELECT event_key,task_id,status,reply IS NOT NULL FROM dots_reply_events
+                WHERE settled=0 AND (?1 IS NULL OR event_key>?1) ORDER BY event_key LIMIT ?2")?;
             let mut rows = stmt.query(params![after_key, size + 1])?;
             let mut values = Vec::new();
             let mut last = None;
@@ -619,7 +784,12 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
                     return Ok(json!({"rows":values,"nextKey":last}));
                 }
                 let key: String = row.get(0)?;
-                values.push(json!({"eventKey":key,"taskId":row.get::<_, String>(1)?}));
+                values.push(json!({
+                    "eventKey": key,
+                    "taskId": row.get::<_, String>(1)?,
+                    "status": row.get::<_, String>(2)?,
+                    "prepared": row.get::<_, bool>(3)?,
+                }));
                 last = Some(key);
             }
             Ok(json!({"rows":values,"nextKey":null}))
@@ -677,5 +847,224 @@ pub fn read(db: &Connection, query: Query) -> Result<Value> {
                 .collect::<Vec<_>>();
             Ok(json!({"deliveryKey":key,"operationId":operation,"artifacts":artifacts}))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::database::APP_SCHEMA_SQL;
+
+    fn setup_db() -> Connection {
+        let conn = Connection::open_in_memory().expect("open memory db");
+        conn.execute_batch(APP_SCHEMA_SQL).expect("schema");
+        conn
+    }
+
+    fn seed_delegation(db: &Connection, task_id: &str, op_id: &str, source_id: &str, status: &str) {
+        db.execute(
+            "INSERT INTO spaces(id,name,path,archived,created_at,updated_at) VALUES('sp-1','Workspace','/tmp/ws',0,1000,1000) ON CONFLICT DO NOTHING",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO tasks(id,title,space_id,cwd,archived,updated_at) VALUES(?1,'Task','sp-1','/tmp/ws',0,1000) ON CONFLICT DO NOTHING",
+            [task_id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO dots_reply_origins(source,conversation,entry) VALUES(?1,7,42) ON CONFLICT DO NOTHING",
+            [source_id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO dots_delegations(seq,operation_id,task_id,source_message_id,title,status,text,files,created_at,updated_at,space_id,space_path,cwd)
+             VALUES(1,?1,?2,?3,'Task',?4,'done','[]',1000,1001,'sp-1','/tmp/ws','/tmp/ws')",
+            params![op_id, task_id, source_id, status],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn unprepared_inspect_prepare_and_settle_lifecycle() {
+        let mut db = setup_db();
+        seed_delegation(&db, "task-1", "op-1", "src-1", "completed");
+        let snapshot = json!({
+            "id": "op-1",
+            "taskId": "task-1",
+            "sourceMessageId": "src-1",
+            "title": "Task",
+            "status": "completed",
+            "text": "done",
+            "artifacts": [],
+            "createdAt": 1000,
+            "updatedAt": 1001
+        })
+        .to_string();
+        db.execute(
+            "INSERT INTO dots_followup_requests(operation_id,request) VALUES('op-1',?1)",
+            [json!({"taskId":"task-1","userMessageId":"op-1","text":"do work"}).to_string()],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO dots_reply_events(event_key,operation_id,task_id,status,interaction_id,snapshot,reply,settled)
+             VALUES('ev-1','op-1','task-1','completed',NULL,?1,NULL,0)",
+            [&snapshot],
+        )
+        .unwrap();
+
+        let pending = read(
+            &db,
+            Query::Pending {
+                after_key: None,
+                limit: 32,
+            },
+        )
+        .unwrap();
+        assert_eq!(pending["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(pending["rows"][0]["eventKey"], json!("ev-1"));
+        assert_eq!(pending["rows"][0]["prepared"], json!(false));
+
+        let inspected = write(
+            &mut db,
+            Command::Inspect {
+                event_key: "ev-1".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(inspected["status"], json!("unprepared"));
+        assert_eq!(inspected["eventStatus"], json!("completed"));
+        assert_eq!(inspected["destination"]["sourceMessageId"], json!("src-1"));
+        assert_eq!(
+            inspected["destination"]["origin"],
+            json!({"conversationId": 7, "entryId": 42})
+        );
+        assert_eq!(inspected["request"]["text"], json!("do work"));
+
+        // Hold when proactively paused
+        db.execute("INSERT INTO dots_proactive_pauses(scope,timer_ids) VALUES('','[]')", [])
+            .unwrap();
+        let held = write(
+            &mut db,
+            Command::Inspect {
+                event_key: "ev-1".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(held["status"], json!("held"));
+        db.execute("DELETE FROM dots_proactive_pauses", []).unwrap();
+
+        // Settle silently removes followup request for terminal events
+        let settled = write(
+            &mut db,
+            Command::Settle {
+                event_key: "ev-1".into(),
+                expected_snapshot: snapshot,
+            },
+        )
+        .unwrap();
+        assert_eq!(settled["status"], json!("settled"));
+        let req_count: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM dots_followup_requests WHERE operation_id='op-1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(req_count, 0);
+    }
+
+    #[test]
+    fn observe_sample_dedupes_preserves_timing_and_reports_last_delivered() {
+        let mut db = setup_db();
+        seed_delegation(&db, "task-2", "op-2", "src-2", "running");
+
+        let base_snapshot = json!({
+            "id": "op-2",
+            "taskId": "task-2",
+            "sourceMessageId": "src-2",
+            "title": "Task",
+            "status": "running",
+            "text": "step 1",
+            "artifacts": [],
+            "createdAt": 1000,
+            "updatedAt": 1001
+        });
+        let first = write(
+            &mut db,
+            Command::ObserveSample {
+                event_key: "sample-1".into(),
+                operation_id: "op-2".into(),
+                task_id: "task-2".into(),
+                sample_fingerprint: "fp-1".into(),
+                snapshot: base_snapshot.clone(),
+                now: 5000,
+            },
+        )
+        .unwrap();
+        assert_eq!(first["changed"], json!(true));
+
+        // Duplicate fingerprint is rejected
+        let dup = write(
+            &mut db,
+            Command::ObserveSample {
+                event_key: "sample-1-dup".into(),
+                operation_id: "op-2".into(),
+                task_id: "task-2".into(),
+                sample_fingerprint: "fp-1".into(),
+                snapshot: base_snapshot.clone(),
+                now: 6000,
+            },
+        )
+        .unwrap();
+        assert_eq!(dup["changed"], json!(false));
+
+        // Newer sample supersedes queued sample and preserves original sampledAt=5000
+        let mut second_snapshot = base_snapshot.clone();
+        second_snapshot["text"] = json!("step 2");
+        let second = write(
+            &mut db,
+            Command::ObserveSample {
+                event_key: "sample-2".into(),
+                operation_id: "op-2".into(),
+                task_id: "task-2".into(),
+                sample_fingerprint: "fp-2".into(),
+                snapshot: second_snapshot,
+                now: 7000,
+            },
+        )
+        .unwrap();
+        assert_eq!(second["changed"], json!(true));
+
+        let old_settled: i64 = db
+            .query_row(
+                "SELECT settled FROM dots_reply_events WHERE event_key='sample-1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(old_settled, 1);
+
+        // Simulate an earlier delivered sample so lastSampleDeliveredAt is surfaced
+        db.execute(
+            "INSERT INTO dots_reply_events(event_key,operation_id,task_id,status,interaction_id,snapshot,reply,settled)
+             VALUES('sample-0','op-2','task-2','sample',NULL,?1,NULL,1)",
+            [json!({"delivered":"progress","deliveredAt":4200,"sampleFingerprint":"fp-0"}).to_string()],
+        )
+        .unwrap();
+
+        let inspected = write(
+            &mut db,
+            Command::Inspect {
+                event_key: "sample-2".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(inspected["status"], json!("unprepared"));
+        assert_eq!(inspected["eventStatus"], json!("sample"));
+        assert_eq!(inspected["lastSampleDeliveredAt"], json!(4200));
+        let parsed_snap: Value = serde_json::from_str(inspected["snapshot"].as_str().unwrap()).unwrap();
+        assert_eq!(parsed_snap["sampledAt"], json!(5000));
+        assert_eq!(parsed_snap["sampleFingerprint"], json!("fp-2"));
     }
 }

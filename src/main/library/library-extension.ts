@@ -155,10 +155,9 @@ export function createLibraryExtension(bridge: LibraryExtensionBridge): Extensio
     guardWritableForSpace(item.spaceId);
   };
 
-  const defaultSpaceId = (): string => {
-    // Check project lifecycle before creating a destination container.
-    guardWritable();
-    return service.defaultSpaceForTask(bridge.taskId, projectFallback()).id;
+  const defaultSpaceIdAsync = async (): Promise<string> => {
+    if (!service.importsThroughCore) guardWritable();
+    return (await service.defaultSpaceForTaskAsync(bridge.taskId, projectFallback())).id;
   };
 
   const targetTaskId = (requested?: string): string => {
@@ -375,21 +374,24 @@ export function createLibraryExtension(bridge: LibraryExtensionBridge): Extensio
         params: { kind: "markdown" | "html" | "csv"; title: string; content?: string; spaceId?: string; collectionId?: string },
       ) => {
         try {
-          const spaceId = params.spaceId?.trim() || defaultSpaceId();
-          guardWritableForSpace(spaceId);
-          if (params.collectionId) {
-            const collection = service.getCollection(params.collectionId);
-            if (!collection || collection.spaceId !== spaceId) {
-              throw new LibraryToolError("目标集合不存在或不属于同一空间（跨项目/跨作用域拒绝）");
+          const spaceId = params.spaceId?.trim() || await defaultSpaceIdAsync();
+          if (!service.importsThroughCore) {
+            guardWritableForSpace(spaceId);
+            if (params.collectionId) {
+              const collection = service.getCollection(params.collectionId);
+              if (!collection || collection.spaceId !== spaceId) {
+                throw new LibraryToolError("目标集合不存在或不属于同一空间（跨项目/跨作用域拒绝）");
+              }
             }
           }
-          const created = service.createItem({
+          const created = await service.createItemAsync({
             spaceId,
             collectionId: params.collectionId ?? null,
             kind: params.kind,
             title: params.title,
+            ...(service.importsThroughCore && params.content !== undefined && params.content !== "" ? { content: params.content } : {}),
           });
-          if (params.content !== undefined && params.content !== "") {
+          if (!service.importsThroughCore && params.content !== undefined && params.content !== "") {
             try {
               await service.writeContentAsync({ id: created.id, content: params.content });
             } catch (err) {
@@ -402,7 +404,7 @@ export function createLibraryExtension(bridge: LibraryExtensionBridge): Extensio
               throw err;
             }
           }
-          const finalItem = service.getItem(created.id)!;
+          const finalItem = (await service.readItemAsync(created.id)) ?? created;
           return textResult(
             `已新建资料：\n${itemSummary(finalItem)}`,
             { item: finalItem },
@@ -431,9 +433,9 @@ export function createLibraryExtension(bridge: LibraryExtensionBridge): Extensio
       ),
       execute: async (_toolCallId: string, params: { id: string; content?: string; title?: string }) => {
         try {
-          const item = service.getItem(params.id);
+          const item = await service.readItemAsync(params.id);
           if (!item) throw new LibraryToolError(`资料条目不存在：${params.id}`);
-          guardWritableForItem(item);
+          if (!service.importsThroughCore) guardWritableForItem(item);
           if (item.kind !== "markdown" && item.kind !== "html" && item.kind !== "csv") {
             throw new LibraryToolError("该条目是受管文件（非文本），不能用字符串写入（用文件工具处理）");
           }
@@ -441,7 +443,7 @@ export function createLibraryExtension(bridge: LibraryExtensionBridge): Extensio
           if (params.content !== undefined) {
             updated = await service.writeContentAsync({ id: item.id, content: params.content, title: params.title?.trim() });
           } else if (params.title !== undefined && params.title.trim() !== item.title) {
-            updated = service.updateItem({ id: item.id, title: params.title.trim() });
+            updated = await service.updateItemAsync({ id: item.id, title: params.title.trim() });
           }
           return textResult(`已更新资料：\n${itemSummary(updated)}`, { item: updated });
         } catch (error) {
@@ -475,7 +477,7 @@ export function createLibraryExtension(bridge: LibraryExtensionBridge): Extensio
             const item = await service.saveTaskArtifact(params, bridge.taskId, bridge.taskId ? undefined : projectFallback());
             return textResult(`已保存产物到资料库：\n${itemSummary(item)}`, {item});
           }
-          const spaceId = params.spaceId?.trim() || defaultSpaceId();
+          const spaceId = params.spaceId?.trim() || await defaultSpaceIdAsync();
           guardWritableForSpace(spaceId);
           if (params.collectionId) {
             const collection = service.getCollection(params.collectionId);
@@ -491,7 +493,7 @@ export function createLibraryExtension(bridge: LibraryExtensionBridge): Extensio
           if (!ownTask && !sameProject) {
             throw new LibraryToolError("产物不属于当前任务或当前项目，拒绝晋升（跨项目隔离）");
           }
-          const saved = service.saveArtifact({ artifactId: params.artifactId, spaceId, collectionId: params.collectionId ?? null });
+          const saved = await service.saveArtifactAsync({ artifactId: params.artifactId, spaceId, collectionId: params.collectionId ?? null });
           return textResult(
             `已保存产物到资料库：\n${itemSummary(saved)}`,
             { item: saved },
@@ -519,15 +521,17 @@ export function createLibraryExtension(bridge: LibraryExtensionBridge): Extensio
       ),
       execute: async (_toolCallId: string, params: { name: string; spaceId?: string; parentId?: string }) => {
         try {
-          const spaceId = params.spaceId?.trim() || defaultSpaceId();
-          guardWritableForSpace(spaceId);
-          if (params.parentId) {
-            const parent = service.getCollection(params.parentId);
-            if (!parent || parent.spaceId !== spaceId) {
-              throw new LibraryToolError("父集合不存在或不属于同一空间（跨项目/跨作用域拒绝）");
+          const spaceId = params.spaceId?.trim() || await defaultSpaceIdAsync();
+          if (!service.importsThroughCore) {
+            guardWritableForSpace(spaceId);
+            if (params.parentId) {
+              const parent = service.getCollection(params.parentId);
+              if (!parent || parent.spaceId !== spaceId) {
+                throw new LibraryToolError("父集合不存在或不属于同一空间（跨项目/跨作用域拒绝）");
+              }
             }
           }
-          const collection = service.createCollection({ spaceId, parentId: params.parentId ?? null, name: params.name });
+          const collection = await service.createCollectionAsync({ spaceId, parentId: params.parentId ?? null, name: params.name });
           return textResult(
             `已新建集合：${collection.name} · id=${collection.id} · space=${collection.spaceId}${collection.parentId ? ` · parent=${collection.parentId}` : ""}`,
             { collection },
@@ -561,31 +565,35 @@ export function createLibraryExtension(bridge: LibraryExtensionBridge): Extensio
         try {
           const target = params.collectionId ?? null;
           if (params.type === "item") {
-            const item = service.getItem(params.id);
+            const item = await service.readItemAsync(params.id);
             if (!item) throw new LibraryToolError(`条目不存在：${params.id}`);
-            guardWritableForItem(item);
-            if (target) {
-              const collection = service.getCollection(target);
-              if (!collection || collection.spaceId !== item.spaceId) {
-                throw new LibraryToolError("目标集合不存在或不属于同一空间（跨项目/跨作用域拒绝）");
+            if (!service.importsThroughCore) {
+              guardWritableForItem(item);
+              if (target) {
+                const collection = service.getCollection(target);
+                if (!collection || collection.spaceId !== item.spaceId) {
+                  throw new LibraryToolError("目标集合不存在或不属于同一空间（跨项目/跨作用域拒绝）");
+                }
               }
             }
-            const moved = service.updateItem({ id: item.id, collectionId: target });
+            const moved = await service.updateItemAsync({ id: item.id, collectionId: target });
             return textResult(
               `已移动条目：${item.title} · id=${moved.id} · collection=${moved.collectionId ?? "（根）"} · space=${moved.spaceId}`,
               { item: moved },
             );
           }
-          const collection = service.getCollection(params.id);
-          if (!collection) throw new LibraryToolError(`集合不存在：${params.id}`);
-          guardWritableForSpace(collection.spaceId);
-          if (target) {
-            const parent = service.getCollection(target);
-            if (!parent || parent.spaceId !== collection.spaceId) {
-              throw new LibraryToolError("目标父集合不存在或不属于同一空间（跨项目/跨作用域拒绝）");
+          if (!service.importsThroughCore) {
+            const collection = service.getCollection(params.id);
+            if (!collection) throw new LibraryToolError(`集合不存在：${params.id}`);
+            guardWritableForSpace(collection.spaceId);
+            if (target) {
+              const parent = service.getCollection(target);
+              if (!parent || parent.spaceId !== collection.spaceId) {
+                throw new LibraryToolError("目标父集合不存在或不属于同一空间（跨项目/跨作用域拒绝）");
+              }
             }
           }
-          const moved = service.moveCollection({ id: collection.id, parentId: target });
+          const moved = await service.moveCollectionAsync({ id: params.id, parentId: target });
           return textResult(
             `已移动集合：${moved.name} · id=${moved.id} · parent=${moved.parentId ?? "（根）"} · space=${moved.spaceId}`,
             { collection: moved },

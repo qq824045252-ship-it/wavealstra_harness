@@ -93,12 +93,12 @@ export class ProjectDocumentImporter {
       return { event: existing, item: itemId ? this.library.getItem(itemId) : null, reused: true };
     }
 
-    const resolved = this.resolveProjectLibrarySpace(currentProject);
+    const resolved = await this.resolveProjectLibrarySpace(currentProject);
     let item: LibraryItemDto | undefined;
     try {
       item = await this.library.importFileAsync({ spaceId: resolved.space.id, sourcePath: path });
     } catch (error) {
-      this.rollbackImportOrThrow(projectId, resolved, undefined, error);
+      await this.rollbackImportOrThrow(projectId, resolved, undefined, error);
       throw error;
     }
 
@@ -133,7 +133,7 @@ export class ProjectDocumentImporter {
         },
       });
     } catch (error) {
-      this.rollbackImportOrThrow(projectId, resolved, item, error);
+      await this.rollbackImportOrThrow(projectId, resolved, item, error);
       throw error;
     }
 
@@ -141,7 +141,7 @@ export class ProjectDocumentImporter {
     // In that case ingest() returns the winner event. Keep only the item referenced by that event.
     const durableItemId = typeof event.payload?.libraryItemId === "string" ? event.payload.libraryItemId : undefined;
     if (durableItemId !== item.id) {
-      this.rollbackImportOrThrow(
+      await this.rollbackImportOrThrow(
         projectId,
         resolved,
         item,
@@ -156,15 +156,15 @@ export class ProjectDocumentImporter {
     return { event, item, reused: false };
   }
 
-  private rollbackImportOrThrow(
+  private async rollbackImportOrThrow(
     projectId: string,
     resolved: ProjectLibrarySpaceResolution,
     item: LibraryItemDto | undefined,
     originalError: unknown,
-  ): void {
+  ): Promise<void> {
     try {
-      if (item && this.library.getItem(item.id)) this.library.deleteItem(item.id);
-      if (resolved.created) this.deleteProjectLibrarySpaceIfEmpty(resolved.space.id);
+      if (item && this.library.getItem(item.id)) await this.library.deleteItemAsync(item.id);
+      if (resolved.created) await this.deleteProjectLibrarySpaceIfEmpty(resolved.space.id);
     } catch (rollbackError) {
       throw new ProjectDocumentImportPartialStateError(
         projectId,
@@ -176,18 +176,18 @@ export class ProjectDocumentImporter {
     }
   }
   /** 项目资料空间：已有则复用；本次惰性创建则标记 ownership，失败时只删除本次空空间。 */
-  private resolveProjectLibrarySpace(project: { id: string; name?: string }): ProjectLibrarySpaceResolution {
+  private async resolveProjectLibrarySpace(project: { id: string; name?: string }): Promise<ProjectLibrarySpaceResolution> {
     const spaces = this.library.listProjectSpaces(project.id);
     if (spaces.length > 0) return { space: spaces[0]!, created: false };
     return {
-      space: this.library.createSpace({ name: `${project.name ?? "项目"}·项目资料`, projectId: project.id }),
+      space: await this.library.createSpaceAsync({ name: `${project.name ?? "项目"}·项目资料`, projectId: project.id }),
       created: true,
     };
   }
 
-  private deleteProjectLibrarySpaceIfEmpty(spaceId: string): void {
+  private async deleteProjectLibrarySpaceIfEmpty(spaceId: string): Promise<void> {
     if (this.library.listItems(spaceId).length > 0) return;
     if (this.library.listCollections(spaceId).length > 0) return;
-    if (this.library.getSpace(spaceId)) this.library.deleteSpace(spaceId);
+    if (this.library.getSpace(spaceId)) await this.library.deleteSpaceAsync(spaceId);
   }
 }

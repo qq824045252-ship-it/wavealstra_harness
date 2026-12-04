@@ -17,7 +17,7 @@ export async function ensurePresetRuntimeReadyWithRecovery(input: {
   const target = runtimeRequirementRecoveryTarget(input.preset);
   try {
     await input.ensureReady();
-    if (target) input.failures.resolveMatching(input.taskId, { target, causeCodes: ["runtime-requirement-not-ready"] });
+    if (target) await input.failures.resolveMatchingAsync(input.taskId, { target, causeCodes: ["runtime-requirement-not-ready"] });
   } catch (error) {
     if (target) {
       try {

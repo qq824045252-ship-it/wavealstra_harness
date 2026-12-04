@@ -132,13 +132,17 @@ export function resolveBoundWorkspaceCwd(
 }
 
 export interface TerminalHostDeps {
-  /** 任务工作目录唯一权威解析（可抛错，如任务已删除） */
-  resolveCwd: (taskId: string) => string;
+  /** 任务工作目录同步解析（仅本地夹具/单测使用；生产路径请传 resolveCwdAsync） */
+  resolveCwd?: (taskId: string) => string;
+  /** 异步任务工作目录解析（Core 模式下优先使用） */
+  resolveCwdAsync?: (taskId: string) => Promise<string>;
   /**
    * 空间工作目录唯一权威解析（本阶段新增）：返回该空间绑定的真实文件夹。
    * 未绑定文件夹必须抛错 —— workspace 终端绝不静默回退到隔离目录/home/C:\。
    */
   resolveWorkspaceCwd?: (workspaceId: string) => string;
+  /** 异步空间工作目录解析（Core 模式下优先使用） */
+  resolveWorkspaceCwdAsync?: (workspaceId: string) => Promise<string>;
   /** Interactive terminal preference; undefined uses the platform default. */
   getShellPath?: (cwd: string) => string | undefined;
   /** 当前 Shell 隔离等级（默认 cwd-only 语义：仅注入任务根标记，不做写路径限制） */
@@ -177,16 +181,21 @@ interface TerminalSession {
 export { defaultShellForPlatform };
 
 export class TerminalHost {
-  private readonly deps: Required<TerminalHostDeps>;
+  private readonly deps: Required<Omit<TerminalHostDeps, "resolveCwdAsync" | "resolveWorkspaceCwdAsync">>
+    & Pick<TerminalHostDeps, "resolveCwdAsync" | "resolveWorkspaceCwdAsync">;
   private readonly sessions = new Map<string, TerminalSession>();
   private send: TerminalHostSend = () => {};
 
   constructor(deps: TerminalHostDeps) {
     this.deps = {
-      resolveCwd: deps.resolveCwd,
+      resolveCwd: deps.resolveCwd ?? (() => {
+        throw new Error("任务终端未配置同步 resolveCwd，请使用异步 openAsync");
+      }),
+      resolveCwdAsync: deps.resolveCwdAsync,
       resolveWorkspaceCwd: deps.resolveWorkspaceCwd ?? (() => {
         throw new Error("workspace 终端未配置 resolveWorkspaceCwd");
       }),
+      resolveWorkspaceCwdAsync: deps.resolveWorkspaceCwdAsync,
       getShellPath: deps.getShellPath ?? (() => undefined),
       getIsolationLevel: deps.getIsolationLevel ?? (() => "cwd-only"),
       getPathEntries: deps.getPathEntries ?? (() => []),
@@ -261,6 +270,17 @@ export class TerminalHost {
     if (existing) this.killSession(existing, "killed");
     const session = this.spawn(owner, req.cols, req.rows, resolvedCwd, trackScreen);
     return this.toInfo(session);
+  }
+
+  async openAsync(req: TerminalOpenRequest, trackScreen?: boolean, resolvedCwdOverride?: string): Promise<TerminalSessionInfo> {
+    const owner = ownerFromRequest(req);
+    if (!owner) throw new Error("terminal:open 必须提供 taskId 或 workspaceId");
+    const resolvedCwd = resolvedCwdOverride ?? (
+      owner.kind === "task"
+        ? (this.deps.resolveCwdAsync ? await this.deps.resolveCwdAsync(owner.id) : this.deps.resolveCwd(owner.id))
+        : (this.deps.resolveWorkspaceCwdAsync ? await this.deps.resolveWorkspaceCwdAsync(owner.id) : this.deps.resolveWorkspaceCwd(owner.id))
+    );
+    return this.open(req, trackScreen, resolvedCwd);
   }
 
   /** 杀当前会话并 spawn 新会话（新 sessionId、清空 ring） */

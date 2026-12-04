@@ -17,7 +17,7 @@ export type ProjectionScope = Pick<MemorySearchRequest, "taskId" | "projectId" |
 export const CONTEXT_LEDGER_TYPE = "mybuddy.context-ledger";
 export const CONTEXT_RESET_TYPE = "mybuddy.context-reset";
 export const CONTEXT_LEDGER_VERSION = 1;
-const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const digest = (value: unknown) => createHash("sha256").update(canonicalJson(value)).digest("hex");
 const scopeKey = (scope: ProjectionScope) => JSON.stringify([scope.taskId ?? null, scope.projectId ?? null, scope.workspaceId ?? null]);
 const memorySourceKey = (source: { id: string; revision: number }) => JSON.stringify([source.id, source.revision]);
 type CoreMemorySnapshotRevision = NonNullable<Awaited<ReturnType<MemoryService["readCoreContextSnapshot"]>>>;
@@ -382,7 +382,7 @@ export class EphemeralContextProjection {
       if (mode !== "disabled") resolved = projectMemoryContext(memory, input, hits, this.options.delegatedSources?.(userId), baselines);
     }
     const currentPreferences = resolved?.currentPreferences
-      ?? (memory && !memory.usesCoreRecall && memory.resolveScopeChain(scope).some(item => item.scopeType === "work")
+      ?? (memory && !memory.usesCoreRecall && (await memory.resolveScopeChainAsync(scope)).some(item => item.scopeType === "work")
         ? { status: "unavailable" as const, sources: [] } : undefined);
     // Charge the fixed control envelope against evidence capacity when possible.
     // Like the capsule wrapper, it still applies at zero optional-evidence budget:
@@ -414,7 +414,7 @@ export class EphemeralContextProjection {
     for (const source of supplemental) {
       const contentHash = digest(source.text);
       const previous = [...this.bodies.values()].find(item => item.ref.id === source.id && item.ref.revision === source.revision
-        && item.ref.contentHash === contentHash && JSON.stringify(item.ref.supplemental?.access) === JSON.stringify(source.access));
+        && item.ref.contentHash === contentHash && canonicalJson(item.ref.supplemental?.access) === canonicalJson(source.access));
       // Budget changes must not repeatedly shorten an already admitted version.
       const body = `[来源 ${source.id}@${source.revision}]\n${source.text}`;
       const text = previous?.text ?? (source.explicitProjectReference

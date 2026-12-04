@@ -262,8 +262,8 @@ try {
   assert.equal(race.list().find(row => row.id === "new-quote")?.interactionId, "exact-question");
   race.close();
   const library = agent.dotsLibrary();
-  const notes = library.ensureOwnedSpace({ type: "workspace", workspaceId: space.id });
-  const note = library.createItem({ spaceId: notes.id, kind: "markdown", title: "报价约定", content: "报价有效七天" });
+  const notes = await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: space.id });
+  const note = await library.createItemAsync({ spaceId: notes.id, kind: "markdown", title: "报价约定", content: "报价有效七天" });
   const readNote = (scope: { spaceId?: string; targetTaskId?: string }, version?: number) =>
     actions.execute(DOTS_TASK_ID, undefined, { action: "read_material", itemId: note.id, ...scope, version });
   const search = await actions.execute(DOTS_TASK_ID, undefined, { action: "materials", spaceId: space.id, query: "报价约定" });
@@ -277,11 +277,11 @@ try {
   assert.ok(earlier && "text" in earlier && earlier.text === "报价有效七天");
   const otherSpace = db.createSpace({ id: "sp-other", name: "客户 B" });
   await assert.rejects(() => readNote({ spaceId: otherSpace.id }, version), /范围/);
-  library.attachToTask({ taskId: DOTS_TASK_ID, itemId: note.id });
+  await library.attachToTaskAsync({ taskId: DOTS_TASK_ID, itemId: note.id });
   await readNote({}, version);
-  library.detachFromTask({ taskId: DOTS_TASK_ID, itemId: note.id });
+  await library.detachFromTaskAsync({ taskId: DOTS_TASK_ID, itemId: note.id });
   await assert.rejects(() => readNote({}, version), /范围/);
-  library.deleteItem(note.id);
+  await library.deleteItemAsync(note.id);
   await assert.rejects(() => readNote({ spaceId: space.id }, version), /范围/);
   console.log("PASS Dots scoped material lookup, latest and pinned read, revoked and deleted material");
   db.transaction(() => {

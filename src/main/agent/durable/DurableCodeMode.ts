@@ -1,6 +1,7 @@
 import { CodemodeSandbox, type CodemodeSandboxOptions } from "@earendil-works/pi-codemode";
 import { createCodemodeTool } from "@earendil-works/pi-durable/codemode";
-import type { JsonObject, ToolRegistration } from "@earendil-works/pi-durable";
+import type { Context } from "@earendil-works/chord/context";
+import type { JsonObject, NestedToolCall, NestedToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import { persistDurableImages } from "./DurableImages";
 import { capabilityResultFromDetails } from "../../../shared/capability-result";
 import { searchReportFromDetails } from "../../../shared/web-search";
@@ -25,11 +26,12 @@ export function createDurableCodeMode(
     const fileOperations: JsonObject[] = [];
     let order = 0;
     const proxy = new Proxy(api, { get(target, key) {
-      if (key === "executeTool") return async (...input: Parameters<typeof api.executeTool>) => {
-        const [tool, args] = input;
+      if (key === "executeTool") return async (...input: [string, JsonObject, Context, { key?: string; wait?: boolean }?]) => {
+        const [tool, args, callContext, callOptions] = input;
         const start = ++order;
-        const result = await target.executeTool(...input);
-        const [, , , callOptions] = input;
+        const raw = await (target.executeTool as (...a: typeof input) => Promise<NestedToolExecutionResult | NestedToolCall>)(tool, args, callContext, callOptions);
+        if ("result" in raw && typeof raw.result === "function") return raw;
+        const result = raw as NestedToolExecutionResult;
         const callId = callOptions?.key && `${target.callId}/${callOptions.key}`;
         const identity = { conversationId: target.conversationId, toolTaskId: result.taskId, toolName: tool, callId };
         const executionReceipt = callId ? matchingNativeExecutionReceipt(result, identity) : undefined;

@@ -232,7 +232,8 @@ export class ProjectEventPromoter {
     promotedBy: "user" | "agent",
     sourceTaskId?: string,
   ): CreatedPromotionTarget {
-    const created = this.projects.createMemory(
+    const fixtureProjects = this.projects.fixturePromoterActions();
+    const created = fixtureProjects.createMemory(
       this.memoryRequest(event, request),
       {
         sourceType: promotedBy === "agent" ? "agent" : "manual",
@@ -242,7 +243,7 @@ export class ProjectEventPromoter {
     return {
       targetId: created.id,
       targetTitle: created.title,
-      rollback: () => this.projects.deleteMemory({ projectId: event.projectId, id: created.id }),
+      rollback: () => fixtureProjects.deleteMemory({ projectId: event.projectId, id: created.id }),
     };
   }
 
@@ -262,11 +263,12 @@ export class ProjectEventPromoter {
   ): CreatedPromotionTarget {
     const todo = this.todoRequest(request);
     if (!todo.title) throw new Error("提升为计划项必须显式指定标题");
-    const created = this.projects.createTodo({ projectId: event.projectId, ...todo });
+    const fixtureProjects = this.projects.fixturePromoterActions();
+    const created = fixtureProjects.createTodo({ projectId: event.projectId, ...todo });
     return {
       targetId: created.id,
       targetTitle: created.title,
-      rollback: () => this.projects.deleteTodo(created.id),
+      rollback: () => fixtureProjects.deleteTodo(created.id),
     };
   }
 
@@ -287,8 +289,9 @@ export class ProjectEventPromoter {
     const resolved = this.resolveProjectLibrarySpace(event.projectId);
     let createdId: string | undefined;
     let createdTitle: string | undefined;
+    const fixtureLibrary = this.library.fixtureLibraryActions();
     try {
-      const created = this.library.createItem({
+      const created = fixtureLibrary.createItem({
         spaceId: resolved.space.id,
         collectionId: null,
         kind: "markdown",
@@ -296,10 +299,10 @@ export class ProjectEventPromoter {
       });
       createdId = created.id;
       createdTitle = created.title;
-      this.library.writeContent({ id: created.id, content });
+      fixtureLibrary.writeContent({ id: created.id, content });
     } catch (error) {
       try {
-        if (createdId && this.library.getItem(createdId)) this.library.deleteItem(createdId);
+        if (createdId && this.library.getItem(createdId)) fixtureLibrary.deleteItem(createdId);
         if (resolved.created) this.deleteProjectLibrarySpaceIfEmpty(resolved.space.id);
       } catch (rollbackError) {
         throw new ProjectEventPromotionPartialStateError(
@@ -319,7 +322,7 @@ export class ProjectEventPromoter {
       targetId,
       targetTitle: createdTitle,
       rollback: () => {
-        if (this.library.getItem(targetId)) this.library.deleteItem(targetId);
+        if (this.library.getItem(targetId)) fixtureLibrary.deleteItem(targetId);
         if (resolved.created) this.deleteProjectLibrarySpaceIfEmpty(resolved.space.id);
       },
     };
@@ -340,13 +343,13 @@ export class ProjectEventPromoter {
     if (spaces.length > 0) return { space: spaces[0]!, created: false };
     const project = this.projects.get(projectId);
     const name = `${project?.name ?? "项目"}·项目资料`;
-    return { space: this.library.createSpace({ name, projectId }), created: true };
+    return { space: this.library.fixtureLibraryActions().createSpace({ name, projectId }), created: true };
   }
 
   private deleteProjectLibrarySpaceIfEmpty(spaceId: string): void {
     if (this.library.listItems(spaceId).length > 0) return;
     if (this.library.listCollections(spaceId).length > 0) return;
-    if (this.library.getSpace(spaceId)) this.library.deleteSpace(spaceId);
+    if (this.library.getSpace(spaceId)) this.library.fixtureLibraryActions().deleteSpace(spaceId);
   }
   /** 目标存在性（幂等复用时的降级判断） */
   private resolveTarget(

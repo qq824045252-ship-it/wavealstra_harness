@@ -313,9 +313,9 @@ try {
   const coding = agent.getModeProfile("coding");
   assert(!coding.policy.presets?.some(tag => tag.id === PSTACK_THERMOS_ID));
   assert(!requests[0].includes("pstack_workflow"));
-  const modePrompt = (mode: "coding" | "working" | "general", tag?: string) =>
-    agent.assembleModePreview({ welcomeMode: mode, modePresetId: tag }).appendParts.join("\n");
-  assert(!modePrompt("coding", "bugfix-test").includes("pstack_workflow"));
+  const modePrompt = async (mode: "coding" | "working" | "general", tag?: string) =>
+    (await agent.assembleModePreviewAsync({ welcomeMode: mode, modePresetId: tag })).appendParts.join("\n");
+  assert(!(await modePrompt("coding", "bugfix-test")).includes("pstack_workflow"));
   const legacy = { id: "pstack-thermos", label: "个人流程", promptAddon: "personal recipe" };
   const flow = normalizePstackSettings(undefined);
   flow.thermos.reviewerRole = "interrogate-reviewers";
@@ -326,17 +326,17 @@ try {
   assert(!agent.getModeProfile("coding").policy.presets?.some(tag => tag.id === PSTACK_THERMOS_ID));
   assert.equal(agent.getModeProfile("coding").policy.presets?.find(tag => tag.id === legacy.id)?.promptAddon, legacy.promptAddon);
   for (const tag of [undefined, ...agent.getModeProfile("coding").policy.presets!.map(p => p.id), PSTACK_THERMOS_ID]) {
-    const prompt=modePrompt("coding", tag);
+    const prompt = await modePrompt("coding", tag);
     assert.match(prompt, /按用户目标和任务复杂度自行决定是否使用可选工作流/);
     assert(prompt.includes("pstack_workflow status") && prompt.includes("路由指引本身不启动流程"),
       "Coding mode exposes optional poteto routing without starting a workflow: " + tag);
     assert(prompt.includes("普通交流及只需阅读代码的解释继续直接回答"), "Ordinary conversation retains its direct path: " + tag);
   }
-  assert(modePrompt("coding", legacy.id).includes(legacy.promptAddon));
-  assert(!modePrompt("working", PSTACK_THERMOS_ID).includes("pstack_workflow"));
-  assert(!modePrompt("general", "native").includes("pstack_workflow"));
+  assert((await modePrompt("coding", legacy.id)).includes(legacy.promptAddon));
+  assert(!(await modePrompt("working", PSTACK_THERMOS_ID)).includes("pstack_workflow"));
+  assert(!(await modePrompt("general", "native")).includes("pstack_workflow"));
   const selected = { welcomeMode: "coding" as const, modePresetId: "minimal" };
-  assert(!agent.assembleModePreview(selected).skillFilter.visible.includes(PSTACK_THERMOS_ID));
+  assert(!(await agent.assembleModePreviewAsync(selected)).skillFilter.visible.includes(PSTACK_THERMOS_ID));
   const request = { ...selected, taskId: "pstack", modelId: "fixture/cron", text: "PSTACK_NATIVE_RUN 修复本地测试样例，严格看下质量，先不要合并",
     userMessageId: "pstack-input", assistantMessageId: "pstack-output" };
   db.upsertTask({ id: request.taskId, title: "Workflow", ...selected, modelId: request.modelId, updatedAt: 1 });
@@ -535,10 +535,10 @@ try {
     await agent.releaseDurableTask(taskId);
   }
   agent.saveModePolicy("coding", { ...agent.getModeProfile("coding").policy, pstackThermosEnabled: false });
-  assert(!agent.assembleModePreview(selected).skillFilter.visible.includes(PSTACK_THERMOS_ID));
+  assert(!(await agent.assembleModePreviewAsync(selected)).skillFilter.visible.includes(PSTACK_THERMOS_ID));
   assert.equal(agent.getModeProfile("coding").policy.presets?.find(tag => tag.id === legacy.id)?.promptAddon, legacy.promptAddon);
   const count = requests.length;
-  assert(!modePrompt("coding", selected.modePresetId).includes("pstack_workflow"));
+  assert(!(await modePrompt("coding", selected.modePresetId)).includes("pstack_workflow"));
   await agent.prompt({ ...request, text: "ORDINARY_AFTER_PSTACK",
     userMessageId: "ordinary-after", assistantMessageId: "ordinary-answer" }, { durableAdmissionOnly: false });
   assert.equal(requests.length, count + 1, "a normal turn after disabling must settle without workflow gates");
@@ -564,7 +564,7 @@ try {
   routerDisabledFlow.skills["poteto-mode"].enabled=false;
   routerDisabledFlow.skills["poteto-mode"].parameters.preferredPlaybook="feature";
   agent.saveModePolicy("coding",{...agent.getModeProfile("coding").policy,pstackThermos:routerDisabledFlow});
-  assert(!modePrompt("coding","minimal").includes("已启用 poteto 任务路由"),"A disabled router is not advertised in the system instructions");
+  assert(!(await modePrompt("coding","minimal")).includes("已启用 poteto 任务路由"),"A disabled router is not advertised in the system instructions");
   const routerDisabledTask="disabled-poteto", routerDisabledRoot=workspaces.ensureTaskExecutionWorkspace(routerDisabledTask);
   writeFileSync(join(routerDisabledRoot,"tested.txt"),"verified\n");
   db.upsertTask({id:routerDisabledTask,title:"Explicit method with poteto disabled",cwd:routerDisabledRoot,...selected,modelId:request.modelId,updatedAt:1});

@@ -213,7 +213,7 @@ console.log("== 5. inspectRuntimeContext：真实夹具里确实返回 mcpContex
   const fixture = await createAgentDurableFixture(home, db);
   const { agent } = fixture;
   try {
-    const before = agent.inspectRuntimeContext(taskId);
+    const before = await agent.inspectRuntimeContextAsync(taskId);
     eq(before.mcpContext, null, "bot 尚未打开 → mcpContext = null，且不会为统计去建 host/连接服务器");
 
     await fixture.prompt({
@@ -224,7 +224,7 @@ console.log("== 5. inspectRuntimeContext：真实夹具里确实返回 mcpContex
       welcomeMode: "coding",
     });
 
-    const after = agent.inspectRuntimeContext(taskId);
+    const after = await agent.inspectRuntimeContextAsync(taskId);
     eq(
       after.mcpContext,
       { chars: 1088, tools: 5, servers: 0 },
@@ -234,14 +234,14 @@ console.log("== 5. inspectRuntimeContext：真实夹具里确实返回 mcpContex
     eq(after.mcpContext?.tools, after.mcpContext ? 5 : null, "tools 字段 = 5 个元工具");
     eq(after.mcpContext?.servers, 0, "servers 字段 = 已配置服务器数");
     eq(
-      agent.inspectRuntimeContext(taskId).mcpContext,
+      (await agent.inspectRuntimeContextAsync(taskId)).mcpContext,
       after.mcpContext,
       "重复检视是只读投影：数字稳定，不会触发新的装配",
     );
 
     await agent.releaseDurableTask(taskId);
     eq(
-      agent.inspectRuntimeContext(taskId).mcpContext,
+      (await agent.inspectRuntimeContextAsync(taskId)).mcpContext,
       null,
       "bot 释放/退役后回到 null，不返回陈旧数字（渲染层据此显示「—」）",
     );

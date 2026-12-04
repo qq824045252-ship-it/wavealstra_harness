@@ -37,10 +37,10 @@ const projectService = new ProjectService(new ProjectRepository(db.connection), 
 // 项目 A / B 资料空间与条目
 for (const [pid, name] of [["proj-a", "项目A"], ["proj-b", "项目B"]] as const) {
   db.connection.prepare(`INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)`).run(pid, name, 1, 1);
-  const space = service.createSpace({ name: `${name}资料`, projectId: pid });
-  service.createItem({ spaceId: space.id, kind: "markdown", title: `${name}机密文档` });
+  const space = await service.createSpaceAsync({ name: `${name}资料`, projectId: pid });
+  await service.createItemAsync({ spaceId: space.id, kind: "markdown", title: `${name}机密文档` });
 }
-const personalItem = service.createItem({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "个人文档" });
+const personalItem = await service.createItemAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "个人文档" });
 
 // 二进制条目（pdf）
 const artifactDir = join(root, "art");
@@ -63,7 +63,7 @@ db.connection
      VALUES ('art-pdf', 'task-a', 'pdf', 'workspace-file', ?, ?, 1, '{}', '规格书', 'application/pdf', 1, 1)`,
   )
   .run(pdf, artifactDir);
-const pdfItem = service.saveArtifact({ artifactId: "art-pdf", spaceId: LIBRARY_PERSONAL_SPACE_ID });
+const pdfItem = await service.saveArtifactAsync({ artifactId: "art-pdf", spaceId: LIBRARY_PERSONAL_SPACE_ID });
 
 interface RegisteredTool {
   name: string;
@@ -166,7 +166,7 @@ async function main(): Promise<void> {
   /* 2. 项目 A 任务：A + 先前已显式附加的 personal 可见，未引用 personal 与 B 全路径拒绝 */
   {
     const tools = makeExtension("proj-a");
-    service.attachToTask({ itemId: personalItem.id, taskId: "task-current" });
+    await service.attachToTaskAsync({ itemId: personalItem.id, taskId: "task-current" });
     const list = await call(tools, "library_list", {});
     const text = list.content[0].text;
     ok(text.includes("个人文档") && text.includes("项目A机密文档"), "A: list 含 personal + A");
@@ -176,23 +176,23 @@ async function main(): Promise<void> {
     ok(search.content[0].text.includes("项目A机密文档"), "A: search 含 A");
     const readB = await call(tools, "library_read", { id: bItem.id });
     ok(readB.isError === true && readB.content[0].text.includes("跨项目"), "A: 直读 B 条目被拒（跨项目）");
-    const longItem = service.createItem({ spaceId: aItem.spaceId, kind: "markdown", title: "长资料" });
+    const longItem = await service.createItemAsync({ spaceId: aItem.spaceId, kind: "markdown", title: "长资料" });
     const longBody = `${"长".repeat(1_000_005)}末尾标记`;
-    service.writeContent({ id: longItem.id, content: longBody });
-    assert.equal(service.readContent(longItem.id).content, longBody, "项目资料可保存超过旧上限的完整正文");
+    await service.writeContentAsync({ id: longItem.id, content: longBody });
+    assert.equal((await service.readContentAsync(longItem.id)).content, longBody, "项目资料可保存超过旧上限的完整正文");
     const longRead = await call(tools, "library_read", { id: longItem.id });
     assert.equal(longRead.content[0].text.endsWith(longBody), true, "工具返回完整正文而非截断预览");
     const readA = await call(tools, "library_read", { id: aItem.id });
     ok(readA.isError === undefined && readA.content[0].text.includes("项目A机密文档"), "A: 读 A 条目正常");
     const readPersonal = await call(tools, "library_read", { id: personalItem.id });
     ok(readPersonal.isError === undefined, "A: 读已附加的 personal 正常");
-    service.writeContent({ id: personalItem.id, content: "界".repeat(4000) + "超限正文尾标" });
+    await service.writeContentAsync({ id: personalItem.id, content: "界".repeat(4000) + "超限正文尾标" });
     const boundedRead = await call(tools, "library_read", { id: personalItem.id });
     const details = boundedRead.details as { content: { content: string; contentTruncated: boolean } };
     assert.equal(details.content.content, "界".repeat(4000), "非项目工具详情也只包含 4000 字符");
     assert.equal(details.content.contentTruncated, true);
     assert(!boundedRead.content[0].text.includes("超限正文尾标"));
-    const unrelated = service.createItem({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "未经引用的个人秘密" });
+    const unrelated = await service.createItemAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "未经引用的个人秘密" });
     ok(!(await call(tools, "library_list", { spaceId: LIBRARY_PERSONAL_SPACE_ID })).content[0].text.includes(unrelated.title), "A: 单条引用不会放大为整个个人库");
     ok(!(await call(tools, "library_search", { query: "未经引用" })).content[0].text.includes(unrelated.title), "A: 搜索不含未经引用的个人资料");
     ok((await call(tools, "library_read", { id: unrelated.id })).isError === true, "A: 直接传个人 itemId 不能绕过引用范围");
@@ -218,7 +218,7 @@ async function main(): Promise<void> {
   /* 4. 二进制门禁：显式附加旧 PDF 后可按授权读取受管路径，无乱码 */
   {
     const tools = makeExtension("proj-a", "task-pdf");
-    service.attachToTask({ itemId: pdfItem.id, taskId: "task-pdf" });
+    await service.attachToTaskAsync({ itemId: pdfItem.id, taskId: "task-pdf" });
     const read = await call(tools, "library_read", { id: pdfItem.id });
     ok(read.isError === undefined, "pdf: 读取不报错");
     const text = read.content[0].text;
@@ -253,14 +253,14 @@ async function main(): Promise<void> {
   /* 6. readonly 权限：attach/detach 拒绝，读工具不受影响（与 project_memory_* 门禁一致） */
   {
     const tools = makeReadonlyExtension("proj-a", "task-ro");
-    service.attachToTask({ itemId: personalItem.id, taskId: "task-ro" });
+    await service.attachToTaskAsync({ itemId: personalItem.id, taskId: "task-ro" });
     const attach = await call(tools, "library_attach_to_task", { id: personalItem.id });
     ok(attach.isError !== true, "legacy readonly: attach succeeds");
     const detach = await call(tools, "library_detach_from_task", { id: personalItem.id });
     ok(detach.isError !== true, "legacy readonly: detach succeeds");
     const list = await call(tools, "library_list", {});
     ok(list.isError === undefined, "readonly: list 允许");
-    service.attachToTask({ itemId: personalItem.id, taskId: "task-ro" });
+    await service.attachToTaskAsync({ itemId: personalItem.id, taskId: "task-ro" });
     const read = await call(tools, "library_read", { id: personalItem.id });
     ok(read.isError === undefined, "readonly: read 允许");
     // 非 readonly 会话 attach/detach 正常（回归）
@@ -276,8 +276,8 @@ async function main(): Promise<void> {
     const toolsA = makeExtension("proj-a");
     const aSpace = service.listProjectSpaces("proj-a")[0]!.id;
     const bSpace = service.listProjectSpaces("proj-b")[0]!.id;
-    const bColl = service.createCollection({ spaceId: bSpace, name: "B集合" });
-    const aColl = service.createCollection({ spaceId: aSpace, name: "A集合" });
+    const bColl = await service.createCollectionAsync({ spaceId: bSpace, name: "B集合" });
+    const aColl = await service.createCollectionAsync({ spaceId: aSpace, name: "A集合" });
     const bItem = service.listAllItems().find((i) => i.title === "项目B机密文档")!;
 
     // create_text：当前项目自有资料允许；其他空间/集合拒绝
@@ -292,7 +292,7 @@ async function main(): Promise<void> {
     ok(created.content[0].text.includes("space=" + aSpace), "A: 返回值含 spaceId（无绝对路径）");
     ok(!created.content[0].text.includes("path="), "A: 返回值不含绝对路径");
     const createdId = (created.details as { item: { id: string } }).item.id;
-    ok(service.readContent(createdId).content.includes("密封圈方案要点"), "A: 正文真实落库");
+    ok((await service.readContentAsync(createdId)).content.includes("密封圈方案要点"), "A: 正文真实落库");
     ok(service.getItem(createdId)?.collectionId === aColl.id, "A: 集合归属正确");
     const crossSpace = await call(toolsA, "library_create_text", { kind: "markdown", title: "越界", spaceId: bSpace });
     ok(crossSpace.isError === true && crossSpace.content[0].text.includes("当前任务范围"), "A: create_text 到 B 空间被拒");
@@ -303,10 +303,10 @@ async function main(): Promise<void> {
     const updated = await call(toolsA, "library_update_text", { id: createdId, content: "# A沉淀文档\n\n新术语乙腈密封圈。\n" });
     ok(updated.isError === undefined, "A: update_text 成功");
     ok(service.listVersions(createdId).length >= 1, "A: 更新产生版本快照");
-    ok(service.readContent(createdId).content.includes("新术语乙腈密封圈"), "A: 正文已更新");
-    const searchNew = service.search("新术语乙腈密封圈");
+    ok((await service.readContentAsync(createdId)).content.includes("新术语乙腈密封圈"), "A: 正文已更新");
+    const searchNew = await service.searchAsync({ query: "新术语乙腈密封圈" });
     ok(searchNew.some((r) => r.id === createdId), "A: 新词可检索（FTS 刷新）");
-    const searchOld = service.search("密封圈方案要点");
+    const searchOld = await service.searchAsync({ query: "密封圈方案要点" });
     ok(!searchOld.some((r) => r.id === createdId), "A: 旧词不再命中（FTS 不陈旧）");
     // update B 条目拒绝；二进制条目字符串写入拒绝
     const updB = await call(toolsA, "library_update_text", { id: bItem.id, content: "x" });
@@ -315,7 +315,7 @@ async function main(): Promise<void> {
     const updBin = await call(toolsA, "library_update_text", { id: binItem.id, content: "x" });
     ok(updB.isError === true || updBin.isError === true, "A: 二进制条目字符串写入被拒");
     // 删除后受控报错
-    service.deleteItem(createdId);
+    await service.deleteItemAsync(createdId);
     const updDeleted = await call(toolsA, "library_update_text", { id: createdId, content: "x" });
     ok(updDeleted.isError === true, "删除后 update 受控报错");
 
@@ -350,7 +350,7 @@ async function main(): Promise<void> {
     assert.deepEqual(service.listSpaces(), beforeDeniedSpaces, "拒绝晋升不创建资料空间");
 
     // create_collection / move：同空间允许；跨空间拒绝；根移动成功
-    const personalColl = service.createCollection({ spaceId: LIBRARY_PERSONAL_SPACE_ID, name: "个人沉淀夹" });
+    const personalColl = await service.createCollectionAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, name: "个人沉淀夹" });
     const collCreated = await call(toolsA, "library_create_collection", { name: "沉淀夹", spaceId: aSpace, parentId: aColl.id });
     ok(collCreated.isError === undefined, "A: create_collection 同空间成功");
     const collB = await call(toolsA, "library_create_collection", { name: "越界夹", spaceId: bSpace });
@@ -382,19 +382,19 @@ async function main(): Promise<void> {
     ok(roUpdate.isError !== true, "legacy readonly: update_text succeeds");
 
     // 归档项目：默认目标仍是该项目并拒绝写入，不偷偷降级写入个人库；读取保留
-    projectService.archive("proj-a", true);
+    await projectService.archiveAsync("proj-a", true);
     const archCreate = await call(toolsA, "library_create_text", { kind: "markdown", title: "x", spaceId: aSpace });
     ok(archCreate.isError === true && archCreate.content[0].text.includes("归档"), "归档: 写 A 项目空间被拒");
-    assert.throws(() => service.createItem({ spaceId: aSpace, kind: "markdown", title: "IPC 旁路" }), /归档/);
-    assert.throws(() => service.writeContent({ id: aItem.id, content: "IPC 旁路" }), /归档/);
-    assert.throws(() => service.deleteItem(aItem.id), /归档/);
-    assert.throws(() => service.attachToTask({ taskId: "task-current", itemId: personalItem.id }), /归档/);
+    await assert.rejects(() => service.createItemAsync({ spaceId: aSpace, kind: "markdown", title: "IPC 旁路" }), /归档/);
+    await assert.rejects(() => service.writeContentAsync({ id: aItem.id, content: "IPC 旁路" }), /归档/);
+    await assert.rejects(() => service.deleteItemAsync(aItem.id), /归档/);
+    await assert.rejects(() => service.attachToTaskAsync({ taskId: "task-current", itemId: personalItem.id }), /归档/);
     ok(service.getItem(aItem.id) !== null, "归档: LibraryService 直连写入口同样拒绝且原条目仍在");
     const archPersonal = await call(toolsA, "library_create_text", { kind: "markdown", title: "归档期个人笔记" });
     ok(archPersonal.isError === true, "归档: 默认写明确拒绝，不改写个人库作为退路");
     const archRead = await call(toolsA, "library_read", { id: aItem.id });
     ok(archRead.isError === undefined, "归档: read 允许");
-    projectService.archive("proj-a", false);
+    await projectService.archiveAsync("proj-a", false);
   }
 
   /* 8. 工作空间资料：继承可读、直属可写；显式文件夹/单条引用不放大授权 */
@@ -409,15 +409,15 @@ async function main(): Promise<void> {
     db.createSpace({ id: "materials-sibling", name: "兄弟空间", parentId: "materials-parent" });
     db.createSpace({ id: "materials-grandchild", name: "直属子空间", parentId: "materials-child" });
     db.createSpace({ id: "materials-deep", name: "孙空间", parentId: "materials-grandchild" });
-    const own = service.ensureOwnedSpace({ type: "workspace", workspaceId: "materials-child" });
-    const parent = service.ensureOwnedSpace({ type: "workspace", workspaceId: "materials-parent" });
-    const sibling = service.ensureOwnedSpace({ type: "workspace", workspaceId: "materials-sibling" });
-    const child = service.ensureOwnedSpace({ type: "workspace", workspaceId: "materials-grandchild" });
-    const deep = service.ensureOwnedSpace({ type: "workspace", workspaceId: "materials-deep" });
-    const parentDoc = service.createItem({ spaceId: parent.id, kind: "markdown", title: "继承资料" });
-    const siblingDoc = service.createItem({ spaceId: sibling.id, kind: "markdown", title: "兄弟独立资料" });
-    const childDoc = service.createItem({ spaceId: child.id, kind: "markdown", title: "子空间资料" });
-    const deepDoc = service.createItem({ spaceId: deep.id, kind: "markdown", title: "孙空间资料" });
+    const own = await service.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "materials-child" });
+    const parent = await service.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "materials-parent" });
+    const sibling = await service.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "materials-sibling" });
+    const child = await service.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "materials-grandchild" });
+    const deep = await service.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "materials-deep" });
+    const parentDoc = await service.createItemAsync({ spaceId: parent.id, kind: "markdown", title: "继承资料" });
+    const siblingDoc = await service.createItemAsync({ spaceId: sibling.id, kind: "markdown", title: "兄弟独立资料" });
+    const childDoc = await service.createItemAsync({ spaceId: child.id, kind: "markdown", title: "子空间资料" });
+    const deepDoc = await service.createItemAsync({ spaceId: deep.id, kind: "markdown", title: "孙空间资料" });
     const tools = makeExtension(null, "task-workspace", "materials-child");
     const created = await call(tools, "library_create_text", { kind: "markdown", title: "空间自有文档", content: "工作空间自己的内容" });
     ok(!created.isError && (created.details as { item: { spaceId: string } }).item.spaceId === own.id, "工作空间任务默认创建到本空间资料");
@@ -430,8 +430,8 @@ async function main(): Promise<void> {
     ok((await call(tools, "library_read", { id: deepDoc.id, explicitDirectChildSpaceId: "materials-deep" })).isError === true, "临时子空间参数不能越级到孙空间");
     ok((await call(tools, "library_read", { id: childDoc.id })).isError === true, "临时子空间读取不持久扩大范围");
 
-    const folder = service.createCollection({ spaceId: LIBRARY_PERSONAL_SPACE_ID, name: "显式参考文件夹" });
-    const referenced = service.createItem({ spaceId: LIBRARY_PERSONAL_SPACE_ID, collectionId: folder.id, kind: "markdown", title: "引用文件夹文档" });
+    const folder = await service.createCollectionAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, name: "显式参考文件夹" });
+    const referenced = await service.createItemAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, collectionId: folder.id, kind: "markdown", title: "引用文件夹文档" });
     new WorkspaceLibraryBindingService(db).bindCollection("materials-parent", LIBRARY_PERSONAL_SPACE_ID, folder.id);
     const list = await call(tools, "library_list", { spaceId: LIBRARY_PERSONAL_SPACE_ID });
     ok(list.content[0].text.includes(referenced.title) && !list.content[0].text.includes(personalItem.title), "个人库只列出祖先显式绑定的文件夹，不放大到根目录");

@@ -1,5 +1,5 @@
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
-import { copyJson } from "@earendil-works/chord";
+import { copyJson } from "@earendil-works/chord/json";
 import { defineDocFamily, GenerationTask, type ConversationId, type Cursor, type Storage, type TaskId, type Tx } from "@earendil-works/pi-durable";
 import type { GoalActivityIdentity, GoalNativeEvidence } from "../../../shared/conversation-goal-activity";
 import { openDurablePassiveStorage } from "./DurableStorage";

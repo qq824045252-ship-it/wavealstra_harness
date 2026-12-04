@@ -33,7 +33,7 @@ async function main(): Promise<void> {
   try {
     const ws = db.createSpace({ id: "space-x", name: "X", path: "C:/X" });
     const projects = new ProjectService(new ProjectRepository(db.connection), memory);
-    const project = projects.create({ name: "仪表项目" });
+    const project = await projects.createAsync({ name: "仪表项目" });
     const now = Date.now();
     db.upsertTask({ id: "task-proj", title: "项目任务", updatedAt: now, spaceId: ws.id, projectId: project.id, welcomeMode: "coding" });
     db.upsertTask({ id: "task-plain", title: "普通任务", updatedAt: now + 1, spaceId: ws.id, welcomeMode: "coding" });

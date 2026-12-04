@@ -30,14 +30,14 @@ try {
   db.createSpace({ id: "parent", name: "父空间", parentId: null });
   db.createSpace({ id: "child", name: "子空间", parentId: "parent" });
   db.createSpace({ id: "sibling", name: "同级空间", parentId: "parent" });
-  const own = library.ensureOwnedSpace({ type: "workspace", workspaceId: "child" });
-  const parent = library.ensureOwnedSpace({ type: "workspace", workspaceId: "parent" });
-  const sibling = library.ensureOwnedSpace({ type: "workspace", workspaceId: "sibling" });
-  const ownItem = library.createItem({ spaceId: own.id, kind: "markdown", title: "子空间文档" });
-  const source = library.createItem({ spaceId: sibling.id, kind: "markdown", title: "引用源文档" });
+  const own = await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "child" });
+  const parent = await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "parent" });
+  const sibling = await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "sibling" });
+  const ownItem = await library.createItemAsync({ spaceId: own.id, kind: "markdown", title: "子空间文档" });
+  const source = await library.createItemAsync({ spaceId: sibling.id, kind: "markdown", title: "引用源文档" });
   const personal = library.ensureReady();
-  const folder = library.createCollection({ spaceId: personal.id, name: "规范" });
-  const nested = library.createCollection({ spaceId: personal.id, parentId: folder.id, name: "实现细则" });
+  const folder = await library.createCollectionAsync({ spaceId: personal.id, name: "规范" });
+  const nested = await library.createCollectionAsync({ spaceId: personal.id, parentId: folder.id, name: "实现细则" });
   await writeBinding("bind", { workspaceId: "parent", librarySpaceId: personal.id, collectionId: folder.id });
   await writeBinding("bind", { workspaceId: "child", librarySpaceId: sibling.id });
   bindings.bind("child", own.id); // Old duplicate binding must not turn an owned location into a reference.
@@ -75,8 +75,8 @@ try {
   assert.equal(cleanupCalls, 0, "A failed material ownership gate must preserve gadgets too");
   assert.ok(db.getSpace("child"));
   db.createSpace({ id: "empty", name: "空空间" });
-  const emptyLibrary = library.ensureOwnedSpace({ type: "workspace", workspaceId: "empty" });
-  const emptyFolder = library.createCollection({ spaceId: emptyLibrary.id, name: "空资料夹" });
+  const emptyLibrary = await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "empty" });
+  const emptyFolder = await library.createCollectionAsync({ spaceId: emptyLibrary.id, name: "空资料夹" });
   bindings.bind("parent", emptyLibrary.id);
   bindings.bindCollection("child", emptyLibrary.id, emptyFolder.id);
   db.upsertTask({ id: "in-bin", title: "已回收任务", spaceId: "empty", spaceSortOrder: 4000, updatedAt: 1 });
@@ -86,7 +86,7 @@ try {
     assert.equal(db.getSpace("empty"), undefined, "Database deletion commits before asynchronous irreversible cleanup");
     if (useNative) db.connection.pragma("query_only = OFF");
     await Promise.resolve();
-    assert.throws(() => library.ensureOwnedSpace({ type: "workspace", workspaceId: "empty" }), /工作空间不存在/, "Late material creation cannot resurrect a deleted owner");
+    await assert.rejects(() => library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "empty" }), /工作空间不存在/, "Late material creation cannot resurrect a deleted owner");
     throw new Error("模拟运行时清理失败");
   } }, { name: "剩余清理", run: () => { cleanupCalls += 1; } }]);
   assert.equal(deleted.ok, true, "A post-commit cleanup failure must not claim the workspace still exists");

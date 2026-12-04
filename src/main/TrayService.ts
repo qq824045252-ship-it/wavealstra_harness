@@ -251,20 +251,20 @@ export class TrayService {
     const options = this.menuOptions;
     return [
       { label: "显示 MyBuddy", click: () => this.showMainWindow() },
-      { label: "刷新", click: () => this.reloadMainWindow() },
+      { label: "刷新界面", click: () => this.reloadMainWindow() },
       ...this.buildClipboardMenuItems(),
       ...(options?.coreControls ? [{
-        label: "后台服务 (Rust Core)",
+        label: "后台服务",
         submenu: [
           { label: options.coreControls.statusLabel(), enabled: false },
           { type: "separator" as const },
           {
-            label: "重启 Pi 宿主",
+            label: "重启 Agent 引擎",
             enabled: !(options.coreControls.isBusy?.() ?? false),
             click: () => options.coreControls?.onRestartPiHost(),
           },
           {
-            label: "重启 Rust Core（含 Pi 宿主）",
+            label: "重启全部后台服务",
             enabled: !(options.coreControls.isBusy?.() ?? false),
             click: () => options.coreControls?.onRestartCore(),
           },

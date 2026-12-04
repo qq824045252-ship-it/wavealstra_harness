@@ -2,8 +2,7 @@ import { realpath } from "node:fs/promises";
 import { win32 } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
-import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { resolveToolPath, type FileMutationPathResolver } from "@earendil-works/pi-durable/tools";
+import { getOrThrow, type ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { currentPlatformId, type PlatformId } from "./index";
 
 type BashWorkspaceTarget = { cwd: string; path: string };
@@ -64,19 +63,35 @@ export async function resolveBashWorkspaceTarget(raw: string, env: ExecutionEnv 
   return target;
 }
 
+const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
+
+async function resolveToolPath(env: ExecutionEnv, path: string, context: Context): Promise<string> {
+  const normalized = path.replace(UNICODE_SPACES, " ");
+  return getOrThrow(await env.absolutePath(normalized.startsWith("@") ? normalized.slice(1) : normalized, context));
+}
+
 export async function resolveFileMutationTarget(raw: string, env: ExecutionEnv, context: Context): Promise<FileMutationTarget> {
   const alias = windowsBashWorkspaceAlias(raw.replace(/^@/, ""));
   if (alias !== undefined) return { ...await resolveBashWorkspaceTarget(alias, env, context), bashAlias: true };
   return { cwd: env.cwd, path: await resolveToolPath(env, raw, context) };
 }
 
-export const admittedFileMutationPath: FileMutationPathResolver = async (path, api, context) => {
-  const target = await api.memo<FileMutationTarget>(FILE_MUTATION_TARGET_MEMO, context);
-  if (!target || target.path !== path || target.cwd !== api.env?.cwd) throw new Error("Admitted file target changed before execution");
-  // A Bash alias is limited to the workspace even if a junction changes after admission.
-  if (target.bashAlias) await assertBashWorkspaceTarget(target);
-  return target.path;
-};
+/** Enforce the admission-checked mutation target without patching pi-durable write/edit tools. */
+export function withAdmittedFileMutationPath(tool: ToolRegistration): ToolRegistration {
+  return {
+    ...tool,
+    execute: async (args, api, context) => {
+      const input = (args as { path?: unknown }).path;
+      const target = await api.memo<FileMutationTarget>(FILE_MUTATION_TARGET_MEMO, context);
+      if (!target || typeof input !== "string" || target.path !== input || target.cwd !== api.env?.cwd) {
+        throw new Error("Admitted file target changed before execution");
+      }
+      // A Bash alias is limited to the workspace even if a junction changes after admission.
+      if (target.bashAlias) await assertBashWorkspaceTarget(target);
+      return tool.execute({ ...(args as Record<string, unknown>), path: target.path }, api, context);
+    },
+  };
+}
 
 /** Retains original tool validation, filesystem semantics and artifact registration. */
 export function withWindowsBashWorkspacePath(tool: ToolRegistration, platform: PlatformId = currentPlatformId): ToolRegistration {

@@ -42,21 +42,21 @@ async function main(): Promise<void> {
     if (runtime) assert.equal(await runtime.supportsProjectWrites("deletion"), true);
     db.connection.exec(`INSERT INTO projects(id,name,created_at,updated_at) VALUES ('target','Target',1,1),('other','Other',1,1)`);
     db.upsertTask({ id: "kept-task", title: "Retained conversation", projectId: "target", cwd: root, updatedAt: 1 });
-    const todo = projects.createTodo({ projectId: "target", title: "Owned plan" });
-    const otherTodo = projects.createTodo({ projectId: "other", title: "Outside plan" });
+    const todo = await projects.createTodoAsync({ projectId: "target", title: "Owned plan" });
+    const otherTodo = await projects.createTodoAsync({ projectId: "other", title: "Outside plan" });
     const edge = db.connection.prepare(`INSERT INTO work_graph_edges(id,from_type,from_id,relation,to_type,to_id,created_at,updated_at)
       VALUES (?, ?, ?, 'RELATES_TO', 'task', 'kept-task', 1, 1)`);
     edge.run("owned-plan-edge", "plan", todo.id);
     edge.run("owned-project-edge", "project", "target");
     edge.run("outside-edge", "plan", otherTodo.id);
-    const ownedSpace = library.createSpace({ name: "Owned documents", projectId: "target" });
-    const collection = library.createCollection({ name: "Owned folder", spaceId: ownedSpace.id });
-    const owned = library.createItem({ spaceId: ownedSpace.id, collectionId: collection.id, kind: "markdown", title: "Owned note", content: "owned file" });
+    const ownedSpace = await library.createSpaceAsync({ name: "Owned documents", projectId: "target" });
+    const collection = await library.createCollectionAsync({ name: "Owned folder", spaceId: ownedSpace.id });
+    const owned = await library.createItemAsync({ spaceId: ownedSpace.id, collectionId: collection.id, kind: "markdown", title: "Owned note", content: "owned file" });
     library.ensureReady();
-    const personal = library.createItem({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "Personal note", content: "personal file" });
+    const personal = await library.createItemAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "Personal note", content: "personal file" });
     const ownedPath = library.absolutePath(owned);
     const personalPath = library.absolutePath(personal);
-    library.attachToTask({ itemId: owned.id, taskId: "kept-task" });
+    await library.attachToTaskAsync({ itemId: owned.id, taskId: "kept-task" });
     for (const [jobId, projectId] of [["owned-job", "target"], ["outside-job", "other"]]) {
       db.upsertCronJob({ id: jobId, name: jobId, projectId, prompt: "fixture prompt", scheduleType: "every",
         scheduleExpr: "1h", timezone: "UTC", enabled: true, createdAt: 1, updatedAt: 1 });
@@ -78,7 +78,7 @@ async function main(): Promise<void> {
     assert.equal(projects.get("target")?.archived, true);
     assert.equal(db.getTask("kept-task")?.projectId, "target");
     assert.equal(projects.listTodos("target").length, 1);
-    assert.equal(library.readContent(owned.id).content, "owned file");
+    assert.equal((await library.readContentAsync(owned.id)).content, "owned file");
     assert.equal(library.listTaskReferences("kept-task").items.length, 1);
     assert.ok(memory.get(privateMemory.id));
     assert.equal(memory.get(sharedMemory.id)?.scopes.length, 2);
@@ -95,7 +95,7 @@ async function main(): Promise<void> {
           memory.update({ id: privateMemory.id, content: "ReleaseTag is platinum" });
           const stale = await request(...args);
           assert.equal(stale.status, "memoryChanged");
-          assert.equal(library.readContent(owned.id).content, "owned file");
+          assert.equal((await library.readContentAsync(owned.id)).content, "owned file");
           staleRejected = true;
           return stale;
         }
@@ -119,7 +119,7 @@ async function main(): Promise<void> {
     assert.equal(library.getItem(owned.id), null);
     assert.equal(existsSync(ownedPath), false);
     assert.equal(existsSync(personalPath), true);
-    assert.equal(library.readContent(personal.id).content, "personal file");
+    assert.equal((await library.readContentAsync(personal.id)).content, "personal file");
     assert.equal(library.listTaskReferences("kept-task").items.length, 0);
     assert.equal(memory.get(privateMemory.id), undefined);
     assert.deepEqual(memory.get(sharedMemory.id)?.scopes.map(scope => scope.scopeType), ["global"]);
@@ -138,7 +138,7 @@ async function main(): Promise<void> {
     let blockedCleanup: { path: string; stashed: string } | undefined;
     if (runtime) {
       db.connection.exec(`INSERT INTO projects(id,name,created_at,updated_at) VALUES ('cleanup','Cleanup',1,1)`);
-      const space = library.createSpace({ name: "Cleanup documents", projectId: "cleanup" });
+      const space = await library.createSpaceAsync({ name: "Cleanup documents", projectId: "cleanup" });
       const path = join(library.root, space.id);
       const stashed = path + ".stashed";
       renameSync(path, stashed);

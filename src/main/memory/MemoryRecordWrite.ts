@@ -49,14 +49,14 @@ function mutableFields(record: MemoryRecordDto): MutableFields {
   };
 }
 
-export function createMemoryWrite(record: MemoryRecordDto): RuntimeMemorySaveRequest {
+export function createMemoryWrite(record: MemoryRecordDto, reason = "created"): RuntimeMemorySaveRequest {
   const { sourceType, sourceId, sourceTaskId, createdAt, evidence } = record;
   const { scopeType, scopeId } = record.scopes[0];
   return {
     kind: "create",
     record: { ...mutableFields(record), sourceType, sourceId, sourceTaskId, createdAt, evidence },
     scope: { id: randomUUID(), scopeType, scopeId },
-    revision: { revisionId: randomUUID(), changedAt: Date.now(), changedBy: sourceType, reason: "created" },
+    revision: { revisionId: randomUUID(), changedAt: Date.now(), changedBy: sourceType, reason },
     userId: LOCAL_USER_ID,
   };
 }

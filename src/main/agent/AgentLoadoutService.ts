@@ -89,7 +89,7 @@ export class AgentLoadoutService {
       skillPaths,
       { projectId: task.projectId, workspaceId: task.spaceId, taskId: task.id },
     );
-    const memoryScopeChain = d.memoryService.resolveScopeChain({ taskId, projectId: task.projectId ?? undefined,
+    const memoryScopeChain = d.memoryService.resolveScopeChainFixture({ taskId, projectId: task.projectId ?? undefined,
       workspaceId: task.spaceId ?? undefined, includeInherited: true });
     const memoryContext = d.memoryEnabled()
       ? { items: d.memoryService.search({

@@ -61,7 +61,7 @@ try {
   let embeddings = 0;
   SemanticRuntime.prototype.embed = async () => { embeddings++; return queryVector; };
   const semantic = new MemoryService(db);
-  const where = memorySearchWhere({ scopes: semantic.resolveScopeChain({ botId: "scale-owner", conversationId: receipt.conversationId,
+  const where = memorySearchWhere({ scopes: await semantic.resolveScopeChainAsync({ botId: "scale-owner", conversationId: receipt.conversationId,
     scopeTypes: ["global", "conversation", "bot"], includeInherited: true }) });
   const vectorPlan = db.connection.prepare(`EXPLAIN QUERY PLAN SELECT e.memory_id,e.embedding,e.dimension,e.content_hash,m.content_hash AS current_hash
     FROM memory_embeddings e CROSS JOIN memory_records m ON m.id=e.memory_id WHERE e.model_id=? AND e.model_version=? AND ${where.sql}

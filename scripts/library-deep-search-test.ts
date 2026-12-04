@@ -18,22 +18,22 @@ async function main() {
       INSERT INTO tasks(id,title,status,updated_at,project_id) VALUES ('task','Task','pending',1,'local');`);
     const owner: LibraryOwnerScope = { type: "project", projectId: "local" };
     const other: LibraryOwnerScope = { type: "project", projectId: "foreign" };
-    const space = library.ensureOwnedSpace(owner);
-    const external = library.ensureOwnedSpace(other);
-    const docs = library.createCollection({ spaceId: space.id, name: "Evidence" });
-    const add = (spaceId: string, title: string, content: string, collectionId?: string) => {
-      const item = library.createItem({ spaceId, collectionId, kind: "markdown", title });
-      library.writeContent({ id: item.id, content });
+    const space = await library.ensureOwnedSpaceAsync(owner);
+    const external = await library.ensureOwnedSpaceAsync(other);
+    const docs = await library.createCollectionAsync({ spaceId: space.id, name: "Evidence" });
+    const add = async (spaceId: string, title: string, content: string, collectionId?: string) => {
+      const item = await library.createItemAsync({ spaceId, collectionId, kind: "markdown", title });
+      await library.writeContentAsync({ id: item.id, content });
       return item.id;
     };
-    const seed = add(space.id, "Index", "Norlite service follows rule BX-73.", docs.id);
-    const bridge = add(space.id, "Routing", "BX-73 delegates entitlement to ALTA-86.", docs.id);
+    const seed = await add(space.id, "Index", "Norlite service follows rule BX-73.", docs.id);
+    const bridge = await add(space.id, "Routing", "BX-73 delegates entitlement to ALTA-86.", docs.id);
     const finalText = `${"other ".repeat(200)}ALTA-86 coverage lasts 45 days.`;
-    const final = add(space.id, "Policy", finalText, docs.id);
-    const outside = add(external.id, "Private", "Norlite BX-73 ALTA-86 is confidential.");
-    const filtered = add(space.id, "Outside folder", "Norlite BX-73 is outside the selected folder.");
-    const short = add(space.id, "Short keyword", "撤销适用于这一条记录。", docs.id);
-    const titleOnly = add(space.id, "Omega handbook", "Use form K23 for renewal.", docs.id);
+    const final = await add(space.id, "Policy", finalText, docs.id);
+    const outside = await add(external.id, "Private", "Norlite BX-73 ALTA-86 is confidential.");
+    const filtered = await add(space.id, "Outside folder", "Norlite BX-73 is outside the selected folder.");
+    const short = await add(space.id, "Short keyword", "撤销适用于这一条记录。", docs.id);
+    const titleOnly = await add(space.id, "Omega handbook", "Use form K23 for renewal.", docs.id);
     const repo = new LibraryRepository(db.connection);
     assert.deepEqual([...repo.deepSearchTermFrequencies({ spaceIds: new Set(), collectionIds: new Set([docs.id]) },
       ["norlite", "confidential"])], [["norlite", 1], ["confidential", 0]]);
@@ -89,7 +89,7 @@ async function main() {
         await validate();
         assert.fail("must stop before dispatch");
       }), /资料范围或索引已变化/);
-    library.writeContent({ id: final, content: "The policy has changed." });
+    await library.writeContentAsync({ id: final, content: "The policy has changed." });
     assert.throws(() => library.readOwnedEvidence({ ...request, itemId: hit.itemId, source: hit.source }), /片段已更新/);
     console.log("library-deep-search-test: ok");
   } finally {

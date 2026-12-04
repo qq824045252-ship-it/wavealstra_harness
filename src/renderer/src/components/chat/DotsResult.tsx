@@ -10,9 +10,23 @@ import { ArtifactChip } from "../common/FileBadge";
 import { IconDots } from "../common/icons";
 
 const labels = { pending: "已排队", running: "执行中", blocked: "需要你回复", completed: "已完成", failed: "失败", superseded: "已改向" };
+const EMPTY_DELEGATIONS: DotsDelegation[] = [];
+const delegationsCache = new Map<string, DotsDelegation[]>();
+const taskDeliveryCache = new Map<string, DotsTaskDelivery | undefined>();
+
+function cacheSet<K, V>(map: Map<K, V>, key: K, value: V, max = 32): void {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}
 
 export function useDotsDelegations(sourceKey: string | undefined) {
-  const [rows, setRows] = useState<DotsDelegation[]>([]);
+  const [loaded, setLoaded] = useState<{ key: string; rows: DotsDelegation[] } | undefined>(() =>
+    sourceKey && delegationsCache.has(sourceKey) ? { key: sourceKey, rows: delegationsCache.get(sourceKey)! } : undefined,
+  );
   const [error, setError] = useState("");
   useEffect(() => {
     const api = window.api?.dots;
@@ -23,7 +37,10 @@ export function useDotsDelegations(sourceKey: string | undefined) {
       const current = ++generation;
       void api.list(sourceIds).then(items => {
         if (current !== generation) return;
-        setRows(items);
+        const prev = delegationsCache.get(sourceKey);
+        const next = prev && JSON.stringify(prev) === JSON.stringify(items) ? prev : items;
+        cacheSet(delegationsCache, sourceKey, next);
+        setLoaded(previous => previous?.key === sourceKey && previous.rows === next ? previous : { key: sourceKey, rows: next });
         setError("");
       }).catch(reason => { if (current === generation) setError(String(reason)); });
     };
@@ -31,11 +48,18 @@ export function useDotsDelegations(sourceKey: string | undefined) {
     refresh();
     return () => { generation++; unsubscribe(); };
   }, [sourceKey]);
+  const rows = !sourceKey
+    ? EMPTY_DELEGATIONS
+    : loaded?.key === sourceKey
+      ? loaded.rows
+      : (delegationsCache.get(sourceKey) ?? EMPTY_DELEGATIONS);
   return { rows, error };
 }
 
 export function useTaskDotsDelivery(taskId: string | undefined) {
-  const [loaded, setLoaded] = useState<{ taskId: string; delivery?: DotsTaskDelivery }>();
+  const [loaded, setLoaded] = useState<{ taskId: string; delivery?: DotsTaskDelivery } | undefined>(() =>
+    taskId && taskDeliveryCache.has(taskId) ? { taskId, delivery: taskDeliveryCache.get(taskId) } : undefined,
+  );
   useEffect(() => {
     const api = window.api?.dots;
     if (!taskId || !api?.taskDelivery) return;
@@ -43,10 +67,14 @@ export function useTaskDotsDelivery(taskId: string | undefined) {
     const refresh = () => {
       const current = ++generation;
       void api.taskDelivery(taskId).then(delivery => {
-        if (current === generation) setLoaded({ taskId, delivery });
+        if (current !== generation) return;
+        const prev = taskDeliveryCache.get(taskId);
+        const next = prev && delivery && JSON.stringify(prev) === JSON.stringify(delivery) ? prev : delivery;
+        cacheSet(taskDeliveryCache, taskId, next);
+        setLoaded(previous => previous?.taskId === taskId && previous.delivery === next ? previous : { taskId, delivery: next });
       }).catch(error => {
         if (current !== generation) return;
-        setLoaded({ taskId });
+        setLoaded(previous => previous?.taskId === taskId && previous.delivery === undefined ? previous : { taskId });
         console.warn("[Dots] 读取最近交付失败", error);
       });
     };
@@ -54,7 +82,8 @@ export function useTaskDotsDelivery(taskId: string | undefined) {
     refresh();
     return () => { generation++; unsubscribe(); };
   }, [taskId]);
-  return loaded?.taskId === taskId ? loaded?.delivery : undefined;
+  if (!taskId) return undefined;
+  return loaded?.taskId === taskId ? loaded.delivery : taskDeliveryCache.get(taskId);
 }
 
 export function DotsDeliveryLink({ deliveryKey }: { deliveryKey: string }) {

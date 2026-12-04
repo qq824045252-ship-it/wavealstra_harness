@@ -328,7 +328,23 @@ export class ProjectService {
     return project;
   }
 
-  create(request: ProjectCreateRequest): ProjectDetailsDto {
+  /** @internal SQLite 夹具同步路径专用（Core 模式下由 async 接口承载） */
+  fixturePromoterActions() {
+    return {
+      createMemory: (request: ProjectMemoryCreateRequest, source?: ProjectMemorySource) =>
+        this.createMemory(request, source),
+      deleteMemory: (request: ProjectMemoryDeleteRequest) => this.deleteMemory(request),
+      createTodo: (request: ProjectTodoCreateRequest) => this.createTodo(request),
+      deleteTodo: (id: string) => this.deleteTodo(id),
+    };
+  }
+
+  /** @internal SQLite 夹具同步检索专用（Core 模式下请用 listProjectPinsAsync） */
+  listProjectPinsFixture(projectId: string): ProjectContextPinDto[] {
+    return this.listProjectPins(projectId);
+  }
+
+  private create(request: ProjectCreateRequest): ProjectDetailsDto {
     const { project, policies } = this.prepareCreate(request);
     return this.repository.create(project, policies);
   }
@@ -364,7 +380,7 @@ export class ProjectService {
     return { project, policies: normalizePolicies(request.policies) };
   }
 
-  update(request: ProjectUpdateRequest): ProjectDetailsDto {
+  private update(request: ProjectUpdateRequest): ProjectDetailsDto {
     const { project, policies } = this.prepareUpdate(request);
     return this.repository.update(project, policies);
   }
@@ -404,7 +420,7 @@ export class ProjectService {
     return { project, policies, defaultSpacePath, expectedUpdatedAt: current.updatedAt };
   }
 
-  duplicate(request: ProjectDuplicateRequest): ProjectDetailsDto {
+  private duplicate(request: ProjectDuplicateRequest): ProjectDetailsDto {
     const { project, policies, resources } = this.prepareDuplicate(request);
     return this.repository.createWithResources(project, policies, resources);
   }
@@ -456,7 +472,7 @@ export class ProjectService {
     return { project, policies: normalizePolicies(source.policies), resources, source: { id: source.id, updatedAt: source.updatedAt } };
   }
 
-  archive(id: string, archived: boolean): ProjectDetailsDto {
+  private archive(id: string, archived: boolean): ProjectDetailsDto {
     const current = this.requireProject(id);
     const project = this.repository.archive(
       id,
@@ -479,11 +495,11 @@ export class ProjectService {
   }
 
   delete(id: string): void {
-    this.memoryService.detachAllInScope("project", id);
+    this.memoryService.detachAllInScopeFixture("project", id);
     this.repository.delete(id);
   }
 
-  createResource(request: ProjectResourceCreateRequest): ProjectResourceDto {
+  private createResource(request: ProjectResourceCreateRequest): ProjectResourceDto {
     return this.repository.createResource(this.prepareResourceCreate(request).resource);
   }
 
@@ -514,7 +530,7 @@ export class ProjectService {
     return { resource, expectedUpdatedAt: project.updatedAt };
   }
 
-  updateResource(request: ProjectResourceUpdateRequest): ProjectResourceDto {
+  private updateResource(request: ProjectResourceUpdateRequest): ProjectResourceDto {
     return this.repository.updateResource(this.prepareResourceUpdate(request).resource);
   }
 
@@ -552,7 +568,7 @@ export class ProjectService {
     return { resource, expectedUpdatedAt: project.updatedAt };
   }
 
-  deleteResource(id: string): void {
+  private deleteResource(id: string): void {
     const current = this.repository.getResource(id);
     if (!current) return;
     const project = this.requireWritableProject(current.projectId);
@@ -776,7 +792,7 @@ export class ProjectService {
     catch (error) { console.warn("[ProjectService] plan refresh failed", error); }
   }
 
-  createTodo(request: ProjectTodoCreateRequest): ProjectTodoDto {
+  private createTodo(request: ProjectTodoCreateRequest): ProjectTodoDto {
     return this.repository.createTodo(this.prepareTodoCreate(request));
   }
 
@@ -811,7 +827,7 @@ export class ProjectService {
     };
   }
 
-  updateTodo(request: ProjectTodoUpdateRequest): ProjectTodoDto {
+  private updateTodo(request: ProjectTodoUpdateRequest): ProjectTodoDto {
     const { todo, unchanged } = this.prepareTodoUpdate(request);
     return unchanged ? todo : this.repository.updateTodo(todo);
   }
@@ -863,7 +879,7 @@ export class ProjectService {
     return { todo, unchanged, expectedUpdatedAt: current.updatedAt };
   }
 
-  deleteTodo(id: string): void {
+  private deleteTodo(id: string): void {
     const current = this.repository.getTodo(id);
     if (!current) return;
     this.requireWritableProjectSummary(current.projectId);
@@ -962,7 +978,7 @@ export class ProjectService {
    * evidence（结构化证据）：library 条目必须属于 personal 或当前 project（跨项目拒绝）；
    * task/artifact id 仅记录引用，不校验存在性（删除后为 evidence missing，memory 保留）。
    */
-  createMemory(
+  private createMemory(
     request: ProjectMemoryCreateRequest,
     source?: ProjectMemorySource,
   ): ProjectMemoryItemDto {
@@ -1063,7 +1079,7 @@ export class ProjectService {
    * 单项结构化更新（字段级比较，no-op 不写 DB、不 bump 版本）；
    * 真实变化经 Memory Kernel 落库，并同步推进 Project activity/version clock。
    */
-  updateMemory(request: ProjectMemoryUpdateRequest): ProjectMemoryItemDto {
+  private updateMemory(request: ProjectMemoryUpdateRequest): ProjectMemoryItemDto {
     const { update } = this.prepareProjectMemoryUpdate(request);
     return kernelMemoryToProject(this.memoryService.update(update), request.projectId);
   }
@@ -1125,7 +1141,7 @@ export class ProjectService {
   }
 
   /** 人手删除（UI/IPC）；Agent 工具不暴露 delete，过时用 superseded/resolved。缺省 id 幂等。 */
-  deleteMemory(request: ProjectMemoryDeleteRequest): void {
+  private deleteMemory(request: ProjectMemoryDeleteRequest): void {
     this.requireWritableProjectSummary(request.projectId);
     const current = this.memoryService.get(request.id);
     if (!current?.scopes.some((scope) => scope.scopeType === "project" && scope.scopeId === request.projectId)) return;
@@ -1151,7 +1167,7 @@ export class ProjectService {
     throw new Error("项目记忆仍在更新，请稍后重试删除");
   }
 
-  searchMemory(projectId: string, query: string, limit = 20): ProjectMemoryItemDto[] {
+  private searchMemory(projectId: string, query: string, limit = 20): ProjectMemoryItemDto[] {
     return this.memoryService.search(this.memorySearchRequest(projectId, query, limit))
       .map(hit => kernelMemoryToProject(hit.memory, projectId));
   }
@@ -1174,7 +1190,7 @@ export class ProjectService {
   /* ---------------- Project Shared Context：pinned library refs ---------------- */
 
   /** 固定 Library 条目到项目上下文（只引用不复制）。personal 或本项目条目可 pin；跨项目拒绝。 */
-  pinProjectItem(request: ProjectContextPinRequest): ProjectContextPinDto {
+  private pinProjectItem(request: ProjectContextPinRequest): ProjectContextPinDto {
     const project = this.requireWritableProject(request.projectId);
     const existing = this.repository.listPins(request.projectId).find((p) => p.itemId === request.itemId);
     if (existing) return existing;
@@ -1214,7 +1230,7 @@ export class ProjectService {
     throw new Error("固定资料未确认，请刷新后重试");
   }
 
-  unpinProjectItem(request: ProjectContextUnpinRequest): void {
+  private unpinProjectItem(request: ProjectContextUnpinRequest): void {
     this.requireWritableProject(request.projectId);
     this.repository.deletePin(request.projectId, request.itemId);
   }
@@ -1228,7 +1244,7 @@ export class ProjectService {
     throw new Error("解除固定未确认，请刷新后重试");
   }
 
-  listProjectPins(projectId: string): ProjectContextPinDto[] {
+  private listProjectPins(projectId: string): ProjectContextPinDto[] {
     return this.repository.listPins(projectId);
   }
 
@@ -1254,16 +1270,29 @@ export class ProjectService {
     };
   }
 
+  async readSharedContextAsync(projectId: string): Promise<ProjectSharedContextSummary> {
+    const project = await this.readDetails(projectId);
+    if (!project) throw new Error(`项目不存在：${projectId}`);
+    const pinned = await this.listProjectPinsAsync(projectId);
+    return {
+      projectId,
+      goal: project.goal?.trim() || null,
+      currentStage: project.currentStage?.trim() || null,
+      instructions: project.instructions?.trim() || null,
+      pinned,
+    };
+  }
+
   /**
    * 局部更新 Shared Context（goal/currentStage；instructions 由项目设置维护，不在 Agent 工具面）。
    * 字段长度上限与 prompt 预算一致（goal≤300/currentStage≤200），超限拒绝；
    * 真实变化经 updateProject 落库并单调 bump projects.updated_at（版本/审计语义）。
    */
-  updateSharedContext(
+  private updateSharedContext(
     projectId: string,
     patch: { goal?: string | null; currentStage?: string | null },
   ): ProjectSharedContextSummary {
-    const current = this.requireWritableProject(projectId);
+    this.requireWritableProject(projectId);
     const update: ProjectUpdateRequest = { id: projectId };
     if (patch.goal !== undefined) {
       const goal = cleanOptional(patch.goal);
@@ -1284,6 +1313,35 @@ export class ProjectService {
     }
     this.update(update);
     return this.getSharedContext(projectId);
+  }
+
+  async updateSharedContextAsync(
+    projectId: string,
+    patch: { goal?: string | null; currentStage?: string | null },
+  ): Promise<ProjectSharedContextSummary> {
+    const current = await this.readDetails(projectId);
+    if (!current) throw new Error(`项目不存在：${projectId}`);
+    if (current.archived) throw new Error(ARCHIVED_PROJECT_WRITE_GUIDANCE);
+    const update: ProjectUpdateRequest = { id: projectId };
+    if (patch.goal !== undefined) {
+      const goal = cleanOptional(patch.goal);
+      if (goal && goal.length > PROJECT_CONTEXT_GOAL_MAX_CHARS) {
+        throw new Error(`项目目标不能超过 ${PROJECT_CONTEXT_GOAL_MAX_CHARS} 字符`);
+      }
+      update.goal = goal ?? null;
+    }
+    if (patch.currentStage !== undefined) {
+      const stage = cleanOptional(patch.currentStage);
+      if (stage && stage.length > PROJECT_CONTEXT_STAGE_MAX_CHARS) {
+        throw new Error(`当前阶段不能超过 ${PROJECT_CONTEXT_STAGE_MAX_CHARS} 字符`);
+      }
+      update.currentStage = stage ?? null;
+    }
+    if (update.goal === undefined && update.currentStage === undefined) {
+      return this.readSharedContextAsync(projectId);
+    }
+    await this.updateAsync(update);
+    return this.readSharedContextAsync(projectId);
   }
 
   private normalizeEvidence(
@@ -1521,7 +1579,7 @@ export class ProjectService {
   }
 
   /** 记录一次项目 review（审计/派生标记：只影响 lastReviewedAt，不影响派生计算） */
-  recordReview(projectId: string, note: string | undefined, createdBy: string, actor?: ProjectWriteActor): ProjectReviewDto {
+  private recordReview(projectId: string, note: string | undefined, createdBy: string, actor?: ProjectWriteActor): ProjectReviewDto {
     return this.repository.commitWriteOnHost(() => {
       this.requireWritableProjectSummary(projectId, actor);
       const review = this.prepareReview(projectId, note, createdBy);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { JsonValue } from "@earendil-works/chord";
+import type { JsonValue } from "@earendil-works/chord/json";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { GenerationTask, ROOT_CONVERSATION_ID, type DocumentId, type EntryId, type StorageWrite, type SubmissionId, type TaskId } from "@earendil-works/pi-durable";
 import type { AgentService } from "../src/main/agent/AgentService";
@@ -59,7 +59,7 @@ async function saveNativeEvidence(
       scope: { kind: "session" }, key: JSON.stringify([String(conversationId), generationId]) },
       content: { kind: "base", version: 1, value: { events } } });
     const saved = await storage.commit([writes], () => undefined, BACKGROUND_CONTEXT);
-    assert.equal(saved.stored, 1, String(saved.refused ?? ""));
+    assert.equal(saved.stored, 1, saved.kind === "refused" ? String(saved.refused) : "");
     assert.deepEqual(await reader.batch1Write({ kind: "goalActivityAdmit", userId: LOCAL_USER_ID, taskId,
       conversationId: String(conversationId), generationId, workId,
       metadataJson: JSON.stringify({ intentRevision: versions.expectedIntentRevision, ownerEpoch: versions.expectedOwnerEpoch, assistantMessageIds: [] }),

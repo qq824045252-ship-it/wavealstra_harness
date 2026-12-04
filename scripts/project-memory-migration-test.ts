@@ -7,6 +7,8 @@ import { MemoryService } from "../src/main/memory/MemoryService";
 import { ProjectRepository } from "../src/main/project/ProjectRepository";
 import { ProjectService } from "../src/main/project/ProjectService";
 
+void (async () => {
+
 let passed = 0;
 let failed = 0;
 function ok(cond: unknown, label: string): void {
@@ -25,10 +27,10 @@ try {
   const kernel = new MemoryService(db, { semantic: false });
   const repo = new ProjectRepository(db.connection);
   const service = new ProjectService(repo, kernel);
-  const project = service.create({ name: "Current Project" });
+  const project = await service.createAsync({ name: "Current Project" });
   db.upsertTask({ id: "task-current", title: "Current Task", projectId: project.id, updatedAt: 1 });
   const beforeMemoryAt = service.get(project.id)!.updatedAt;
-  const memory = service.createMemory(
+  const memory = await service.createMemoryAsync(
     { projectId: project.id, kind: "decision", title: "Current decision", content: "current schema only" },
     { sourceType: "agent", sourceTaskId: "task-current" },
   );
@@ -44,7 +46,7 @@ try {
   const reopenedService = new ProjectService(new ProjectRepository(reopened.connection), reopenedKernel);
   ok(reopenedService.get(project.id)?.name === "Current Project", "same-version reopen preserves current project data");
   ok(reopenedService.listMemory(project.id).some((item) => item.id === memory.id), "same-version reopen preserves current project memory");
-  const shared = reopenedService.createMemory(
+  const shared = await reopenedService.createMemoryAsync(
     { projectId: project.id, kind: "fact", title: "Shared across scopes" },
     { sourceType: "manual" },
   );
@@ -75,8 +77,8 @@ try {
   ok(reset.schemaVersion === CURRENT_DATABASE_SCHEMA_VERSION, "old project database resets directly to current schema");
   ok(resetService.get("old-project") === undefined, "old project data is intentionally discarded");
   ok(!tableExists(reset, "project_memory"), "reset database does not recreate legacy project_memory");
-  const newProject = resetService.create({ name: "After Reset" });
-  const newMemory = resetService.createMemory(
+  const newProject = await resetService.createAsync({ name: "After Reset" });
+  const newMemory = await resetService.createMemoryAsync(
     { projectId: newProject.id, kind: "fact", title: "usable after reset" },
     { sourceType: "manual" },
   );
@@ -91,3 +93,8 @@ if (failed) {
   process.exit(1);
 }
 console.log(`project-memory-migration-test: PASS (${passed})`);
+
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

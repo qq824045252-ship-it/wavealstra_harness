@@ -399,7 +399,7 @@ console.log("PASS branch evidence provenance, child access checks and fail-close
   let memory = new MemoryService(db, { semantic: false });
   const preference = "苗圃巡检表总是先记录新芽数量。";
   const source = { messageId: "nursery-user", text: preference, createdAt: Date.now() };
-  const atom = memory.createFromTask({ kind: "preference", title: "苗圃巡检表", content: preference,
+  const atom = await memory.createFromTaskAsync({ kind: "preference", title: "苗圃巡检表", content: preference,
     scopeType: "task", scopeId: taskId, sourceTaskId: taskId, sourceType: "user" }, source);
   let limits = resolveDotsMemoryLimits({ profileChars: 7 });
   const profileExcerpts = (messages: Message[]) => messages.flatMap(message => typeof message.content === "string"

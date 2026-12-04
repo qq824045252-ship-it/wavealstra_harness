@@ -18,7 +18,7 @@ export function readDotsLibrary(library: LibraryService, scope: ReturnType<Libra
     const text = library.readVersion(item.id, input.version);
     return { ...ref, version: input.version, text: text.slice(0, 4000), truncated: text.length > 4000 };
   }
-  const body = library.readContent(item.id, 4000);
+  const body = library.fixtureLibraryActions().readContent(item.id, 4000);
   return { ...ref, contentHash: item.contentHash, text: body.content, truncated: !!body.contentTruncated,
     url: item.url, file: body.requiresFileAccess || undefined,
     versions: library.listVersions(item.id).map(({ version, contentHash }) => ({ version, contentHash })) };

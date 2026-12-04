@@ -102,7 +102,7 @@ try {
   assert.doesNotMatch(context.text, /worker-own-memory/);
   assert.equal(memory.canAccess(other.id, { taskId: "collaborator-root" }), true);
   assert.equal(memory.canAccess(own.id, { taskId: "collaborator-root" }), false);
-  assert.throws(() => memory.updateFromTask("collaborator-root", { id: other.id, content: "stolen" }), /不能改写共享事实|作用域|scope/i);
+  await assert.rejects(() => memory.updateFromTaskAsync("collaborator-root", { id: other.id, content: "stolen" }), /不能改写共享事实|作用域|scope/i);
   assert.equal("budget" in works.getWork(work.workId)!, false);
   const messages = collaboration.history(work.workId);
   db.close();

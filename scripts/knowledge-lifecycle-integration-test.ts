@@ -26,6 +26,8 @@ import { assemblePrompt } from "../src/main/agent/PromptAssembly";
 import { emptyModePolicy, type ModeProfileDto } from "../src/shared/mode-profile";
 import { LIBRARY_CONTENT_MAX_CHARS, LIBRARY_NAME_MAX_CHARS, LIBRARY_TITLE_MAX_CHARS } from "../src/shared/library-ipc";
 
+void (async () => {
+
 let passed = 0;
 function ok(cond: unknown, label: string): void {
   if (cond) {
@@ -77,9 +79,9 @@ const retrieval = new ProjectKnowledgeRetrieval(db, library, projects);
 for (const [pid, name] of [["proj-a", "项目A"], ["proj-b", "项目B"]] as const) {
   db.connection.prepare(`INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)`).run(pid, name, 1, 1);
 }
-const aSpace = library.createSpace({ name: "A资料", projectId: "proj-a" }).id;
-const bSpace = library.createSpace({ name: "B资料", projectId: "proj-b" }).id;
-const aColl = library.createCollection({ spaceId: aSpace, name: "A沉淀夹" });
+const aSpace = (await library.createSpaceAsync({ name: "A资料", projectId: "proj-a" })).id;
+const bSpace = (await library.createSpaceAsync({ name: "B资料", projectId: "proj-b" })).id;
+const aColl = await library.createCollectionAsync({ spaceId: aSpace, name: "A沉淀夹" });
 db.connection
   .prepare(`INSERT INTO tasks (id, title, updated_at, project_id) VALUES ('task-a', 'A任务', 1, 'proj-a'), ('task-b', 'B任务', 1, 'proj-b'), ('task-none', '无项目', 1, NULL)`)
   .run();
@@ -220,7 +222,7 @@ async function main(): Promise<void> {
   ok(memAfter.evidence.some((e) => e.refId === createdId), "4d. evidence 仍指向同 item（不悬空）");
 
   /* 5. 删除：retrieval 不悬空 + evidence missing 保留 */
-  library.deleteItem(createdId);
+  await library.deleteItemAsync(createdId);
   const afterDel = await call(knowA, "project_knowledge_search", { query: "氟橡胶密封圈结论" });
   ok(!afterDel.content[0].text.includes("生命周期沉淀文档"), "5. 删除后检索不悬空");
   const memMissing = projects.getMemory("proj-a", memId)!;
@@ -278,7 +280,7 @@ async function main(): Promise<void> {
   ok((await call(ctxRo, "project_context_update", { goal: "x" })).isError !== true, "8c. legacy readonly: context update 不限制执行");
   ok((await call(ctxRo, "project_context_pin", { itemId: savedId })).isError !== true, "8d. legacy readonly: pin 不限制执行");
   ok((await call(memRo, "project_memory_create", { kind: "fact", title: "x" })).isError !== true, "8e. legacy readonly: memory create 不限制执行");
-  projects.archive("proj-a", true);
+  await projects.archiveAsync("proj-a", true);
   const archWrite = await call(libA, "library_create_text", { kind: "markdown", title: "x", spaceId: aSpace });
   ok(archWrite.isError === true && archWrite.content[0].text.includes("归档") && archWrite.content[0].text.includes("独立任务也不提供个人资料库"), "8f. 归档统一文案（无个人资料写入退路）");
   const archPersonal = await call(libA, "library_create_text", { kind: "markdown", title: "归档期笔记" });
@@ -286,22 +288,22 @@ async function main(): Promise<void> {
   const personalTools = new Map<string, Tool>();
   registerExtension(createLibraryExtension({ service: library, taskId: "task-none" }), personalTools);
   ok((await call(personalTools, "library_create_text", { kind: "markdown", title: "独立个人笔记" })).isError === true, "8g2. 独立任务不建立长期个人资料库");
-  projects.archive("proj-a", false);
+  await projects.archiveAsync("proj-a", false);
 
   db.connection.prepare("INSERT INTO spaces (id, name, created_at, updated_at) VALUES (?, ?, 1, 1)").run("limits-workspace", "长度边界工作空间");
-  const cappedSpace = library.createSpace({ name: "工作空间资料", workspaceId: "limits-workspace" });
+  const cappedSpace = await library.createSpaceAsync({ name: "工作空间资料", workspaceId: "limits-workspace" });
   const longTitle = "长".repeat(LIBRARY_TITLE_MAX_CHARS + 1);
   const longContent = "x".repeat(LIBRARY_CONTENT_MAX_CHARS + 1);
-  assert.throws(() => library.createItem({ spaceId: cappedSpace.id, kind: "markdown", title: longTitle }), new RegExp(`标题不能超过 ${LIBRARY_TITLE_MAX_CHARS}`));
-  assert.throws(() => library.createCollection({ spaceId: aSpace, name: "长".repeat(LIBRARY_NAME_MAX_CHARS + 1) }), new RegExp(`集合名称不能超过 ${LIBRARY_NAME_MAX_CHARS}`));
-  const capText = library.createItem({ spaceId: cappedSpace.id, kind: "markdown", title: "上限文本" });
-  assert.throws(() => library.writeContent({ id: capText.id, content: longContent }), new RegExp(`正文不能超过 ${LIBRARY_CONTENT_MAX_CHARS}`));
-  const capTitle = library.createItem({ spaceId: cappedSpace.id, kind: "markdown", title: "长".repeat(LIBRARY_TITLE_MAX_CHARS) });
+  await assert.rejects(() => library.createItemAsync({ spaceId: cappedSpace.id, kind: "markdown", title: longTitle }), new RegExp(`标题不能超过 ${LIBRARY_TITLE_MAX_CHARS}`));
+  await assert.rejects(() => library.createCollectionAsync({ spaceId: aSpace, name: "长".repeat(LIBRARY_NAME_MAX_CHARS + 1) }), new RegExp(`集合名称不能超过 ${LIBRARY_NAME_MAX_CHARS}`));
+  const capText = await library.createItemAsync({ spaceId: cappedSpace.id, kind: "markdown", title: "上限文本" });
+  await assert.rejects(() => library.writeContentAsync({ id: capText.id, content: longContent }), new RegExp(`正文不能超过 ${LIBRARY_CONTENT_MAX_CHARS}`));
+  const capTitle = await library.createItemAsync({ spaceId: cappedSpace.id, kind: "markdown", title: "长".repeat(LIBRARY_TITLE_MAX_CHARS) });
   ok(capTitle.title.length === LIBRARY_TITLE_MAX_CHARS, "8h. 工作空间资料保留标题与正文上限，标题恰好上限允许");
-  const projectLong = library.createItem({ spaceId: aSpace, kind: "markdown", title: longTitle });
-  library.writeContent({ id: projectLong.id, content: longContent });
-  assert.equal(library.readContent(projectLong.id).item.title, longTitle);
-  assert.equal(library.readContent(projectLong.id).content, longContent);
+  const projectLong = await library.createItemAsync({ spaceId: aSpace, kind: "markdown", title: longTitle });
+  await library.writeContentAsync({ id: projectLong.id, content: longContent });
+  assert.equal((await library.readContentAsync(projectLong.id)).item.title, longTitle);
+  assert.equal((await library.readContentAsync(projectLong.id)).content, longContent);
   ok(true, "8h2. 项目资料完整保留超出非项目上限的标题与正文");
 
   /* 8i. pdfjs 噪音抑制：抽取期间已知噪音不入 console.warn，真实 warn 放行，抽取后恢复
@@ -313,7 +315,7 @@ async function main(): Promise<void> {
   console.warn = (...args: unknown[]) => warns.push(args.map(String).join(" "));
   let noiseItemId = "";
   try {
-    const noiseItem = library.importFile({ spaceId: aSpace, sourcePath: corruptPdfPath });
+    const noiseItem = await library.importFileAsync({ spaceId: aSpace, sourcePath: corruptPdfPath });
     noiseItemId = noiseItem.id;
     await library.indexExtractedText(noiseItem.id);
   } finally {
@@ -366,3 +368,8 @@ void main().catch((err) => {
 });
 
 
+
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

@@ -8,6 +8,8 @@ import { AppDatabase, CURRENT_DATABASE_SCHEMA_VERSION } from "../src/main/db/App
 import { MemoryService } from "../src/main/memory/MemoryService";
 import { MemoryPipelineManager } from "../src/main/memory/MemoryPipelineManager";
 
+void (async () => {
+
 function ids<T extends { memory: { id: string } }>(hits: T[]): Set<string> {
   return new Set(hits.map((hit) => hit.memory.id));
 }
@@ -109,10 +111,10 @@ try {
   assert.ok(lexical.some((hit) => hit.memory.id === project.id), "token similarity should find related project decision");
 
   // Actor-side promotion boundary: current/ancestor allowed, sibling/foreign project denied.
-  assert.equal(memory.canPromoteFromTask("task-a", "workspace", root.id), true);
-  assert.equal(memory.canPromoteFromTask("task-a", "workspace", sibling.id), false);
-  assert.equal(memory.canPromoteFromTask("task-a", "project", "proj-a"), true);
-  assert.equal(memory.canPromoteFromTask("task-a", "project", "proj-foreign"), false);
+  assert.equal(await memory.canPromoteFromTaskAsync("task-a", "workspace", root.id), true);
+  assert.equal(await memory.canPromoteFromTaskAsync("task-a", "workspace", sibling.id), false);
+  assert.equal(await memory.canPromoteFromTaskAsync("task-a", "project", "proj-a"), true);
+  assert.equal(await memory.canPromoteFromTaskAsync("task-a", "project", "proj-foreign"), false);
 
   // Promotion adds a binding to the SAME record; no content clone / duplicate record.
   const beforeTotal = memory.stats().total;
@@ -535,3 +537,8 @@ try {
 } finally {
   rmSync(recoveryRoot, { recursive: true, force: true });
 }
+
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

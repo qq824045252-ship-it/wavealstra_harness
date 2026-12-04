@@ -33,8 +33,31 @@ const initial = (id: string): DurableBotSnapshot => ({
   messages: [...questions(id, id === "A" ? 236 : 261, 359), { id: id + "-answer", role: "assistant", createdAt: 360, entryId: "360", text: "", streaming: true }],
 });
 
+const tallReply = (task: string, n: number): ChatMessageDto => ({
+  id: task + "-a" + n,
+  createdAt: n,
+  entryId: String(n),
+  role: "assistant",
+  text: Array.from({ length: 14 }, (_, i) => `### Section ${n}.${i + 1}\n\nParagraph ${i + 1} with code \`const value_${i} = ${n * 10 + i};\` and detailed analysis for ${task}.`).join("\n\n"),
+  streaming: false,
+});
+const tallToolHeavy = (id: string): DurableBotSnapshot => ({
+  epoch: id + "-writer", revision: 1, historyId: id + "-history", backend: "pi-durable", conversationId: "1",
+  busy: false, queued: 0, compacting: false, pendingInputs: [], toolMode: "native", historyBefore: 500,
+  messages: [
+    question(id, 501), tallReply(id, 502),
+    question(id, 503), tallReply(id, 504),
+    question(id, 505), tallReply(id, 506),
+    question(id, 507), tallReply(id, 508),
+  ],
+});
+
 export async function verify() {
-  const host = new Map(["A", "B"].map(id => [id, initial(id)]));
+  const host = new Map<string, DurableBotSnapshot>([
+    ["A", initial("A")],
+    ["B", initial("B")],
+    ["C", tallToolHeavy("C")],
+  ]);
   const reads: string[] = [];
   const held: Array<{ id: string; before: number; resolve(history: TaskHistoryDto): void }> = [];
   const page = (id: string, before: number): TaskHistoryDto => ({
@@ -62,7 +85,7 @@ export async function verify() {
     if (deliver) state().applyAgentPatch({ type: "durable_delta", taskId: "A", delta: durableDelta(prev, next, metadata) });
   };
 
-  useAppStore.setState({ tasks: ["A", "B"].map(id => ({ id, title: id, welcomeMode: "general", messages: [], updatedAt: 1 })) });
+  useAppStore.setState({ tasks: ["A", "B", "C"].map(id => ({ id, title: id, welcomeMode: "general", messages: [], updatedAt: 1 })) });
   activate("A");
   const root = createRoot(document.getElementById("root")!);
   const viewport = () => document.querySelector<HTMLElement>(".message-scroll")!;
@@ -248,6 +271,43 @@ export async function verify() {
   check(shown("B", 260) && rows().every(row => row.id.startsWith("msg-B-")), "late A or obsolete B history replaced current B");
   check(!mixedCommits.length, "rendered another task's row during a switch: " + mixedCommits);
   checkWindowSize();
+
+  // Regression: a tool-heavy task with < 100 messages whose viewport is already full must NOT
+  // eagerly backfill older pages on open, and returning to the bottom of a tall reply must
+  // restore the exact scroll position on frame 0..4 without jumping back up to the last question.
+  activate("C");
+  await waitFor(() => Boolean(document.getElementById("msg-C-a508")), "C did not render its tall reply");
+  await frame();
+  await frame();
+  check(held.filter(request => request.id === "C").length === 0,
+    "opening a viewport-full task with <100 rows eagerly fetched older history: " + scrollDetails());
+  const cEl = viewport();
+  cEl.scrollTop = cEl.scrollHeight;
+  cEl.dispatchEvent(new Event("scroll"));
+  await frame();
+  const cBottomScrollTop = cEl.scrollTop;
+  const cLastNode = document.getElementById("msg-C-a508")!;
+  check(cLastNode !== null, "C bottom reply missing after scrolling to end");
+  const cBottomRectTop = rowOffset(cLastNode);
+  check(cBottomScrollTop > 500, "C tall reply should be scrollable past 500px, got " + cBottomScrollTop);
+
+  activate("A");
+  await frame();
+  activate("C");
+  const singleFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+  for (let f = 0; f <= 4; f++) {
+    const el = viewport();
+    const node = document.getElementById("msg-C-a508");
+    check(node !== null, `frame ${f}: C bottom reply missing on return switch`);
+    check(Math.abs(el.scrollTop - cBottomScrollTop) <= 2,
+      `frame ${f}: C scrollTop jumped on return switch (expected ${cBottomScrollTop}, got ${el.scrollTop})`);
+    check(Math.abs(rowOffset(node) - cBottomRectTop) <= 2,
+      `frame ${f}: C bottom reply shifted vertically on return switch (expected ${cBottomRectTop}, got ${rowOffset(node)})`);
+    if (f < 4) await singleFrame();
+  }
+  check(held.filter(request => request.id === "C").length === 0,
+    "returning to C triggered unexpected earlier-page fetch");
+
   root.unmount();
   return { resyncReads, preservedAnchor: originalAnchor.id, inputY };
 }

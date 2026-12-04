@@ -62,6 +62,7 @@ export function withDurableFileReadEvidence(tool: ToolRegistration): ToolRegistr
     } });
     try {
       const result = await tool.execute(args, observedApi, context);
+      if ("kind" in result) return result;
       const contentSha256 = !result.isError ? bytes?.digest() : undefined;
       if (attempt && contentSha256) attempt.contentSha256 = contentSha256;
       return attempt ? { ...result, details: { ...result.details as object, [NATIVE_FILE_READ_ATTEMPT]: attempt } } : result;

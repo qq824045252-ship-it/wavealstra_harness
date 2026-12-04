@@ -87,9 +87,9 @@ async function catalogSuite(): Promise<void> {
     const own = await catalog.ensureOwnedSpaceAsync(personal);
     const folder = await catalog.createCollectionAsync({ spaceId: own.id, name: "笔记分类" });
     const unicode = await catalog.createItemAsync({ spaceId: own.id, kind: "html", title: "Unicode 正文", content: "😀字" });
-    const readOnHost = catalog.readContent.bind(catalog);
+    const readOnHost = (catalog as any).readContent.bind(catalog);
     if (useNative) {
-      catalog.readContent = (id, maxChars) => {
+      (catalog as any).readContent = (id: string, maxChars?: number) => {
         assert.notEqual(id, unicode.id, "bounded text reads must use the Rust worker");
         return readOnHost(id, maxChars);
       };
@@ -101,7 +101,7 @@ async function catalogSuite(): Promise<void> {
     const rendered = await catalog.readContentAsync(unicode.id);
     assert.equal(rendered.content, "😀字");
     assert.equal(rendered.previewUrl, catalog.previewUrl(unicode.id));
-    catalog.readContent = readOnHost;
+    (catalog as any).readContent = readOnHost;
     await catalog.deleteItemAsync(unicode.id);
     const projectSpace = await catalog.ensureOwnedSpaceAsync(project);
     const secret = await catalog.createItemAsync({ spaceId: projectSpace.id, kind: "markdown", title: "项目笔记", content: "# Project" });
@@ -567,7 +567,7 @@ async function fixtureSuite(): Promise<void> {
   const owner = { type: "personal" as const };
   service.ensureReady();
   // 引导文没有派生 FTS 行，先清空个人空间，避免它混进 FTS 覆盖候选。
-  for (const seeded of service.listItems(LIBRARY_PERSONAL_SPACE_ID)) service.deleteItem(seeded.id);
+  for (const seeded of service.listItems(LIBRARY_PERSONAL_SPACE_ID)) await service.deleteItemAsync(seeded.id);
   try {
     /* ---- schema 形状 ---- */
     assert.equal(db.schemaVersion, CURRENT_DATABASE_SCHEMA_VERSION);
@@ -583,39 +583,39 @@ async function fixtureSuite(): Promise<void> {
     assert.ok(!itemKindSql.includes("'folder'"), "items kind 不再含 folder");
 
     /* ---- FTS 覆盖维护（只扫描受影响尺寸带） ---- */
-    const tail = service.createItem({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "FTS 尾部覆盖" });
-    service.writeContent({ id: tail.id, content: "A".repeat(220 * 1024) + "\nTAIL-FTS-UNIQUE-220K\n" });
-    assert.ok(service.search("TAIL-FTS-UNIQUE-220K").some((h) => h.id === tail.id), "FTS 覆盖 200KB 之后、256KB 上限内的正文");
+    const tail = await service.createItemAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "FTS 尾部覆盖" });
+    await service.writeContentAsync({ id: tail.id, content: "A".repeat(220 * 1024) + "\nTAIL-FTS-UNIQUE-220K\n" });
+    assert.ok((await service.searchAsync({ query: "TAIL-FTS-UNIQUE-220K" })).some((h) => h.id === tail.id), "FTS 覆盖 200KB 之后、256KB 上限内的正文");
     db.connection.prepare(`UPDATE library_fts SET body = substr(body, 1, ?) WHERE item_id = ?`).run(200 * 1024, tail.id);
     db.connection.prepare(`INSERT INTO library_index_state(key,value,updated_at) VALUES ('text-fts-coverage-version','1',?) ON CONFLICT(key) DO UPDATE SET value='1', updated_at=excluded.updated_at`).run(Date.now());
     const legacyService = new LibraryService(db, { libraryRoot });
-    assert.ok(legacyService.search("TAIL-FTS-UNIQUE-220K").some((h) => h.id === tail.id), "重启后 v2 未完成时只扫描迁移候选，旧 200KB FTS 仍保留尾部搜索语义");
+    assert.ok((await legacyService.searchAsync({ query: "TAIL-FTS-UNIQUE-220K" })).some((h) => h.id === tail.id), "重启后 v2 未完成时只扫描迁移候选，旧 200KB FTS 仍保留尾部搜索语义");
     const upgraded = await legacyService.recoverTextFtsCoverageV2({ batchSize: 1 });
     assert.equal(upgraded.processed, 1, "FTS v2 只重建受影响尺寸带条目");
     assert.equal(upgraded.failed, 0);
-    assert.ok(legacyService.search("TAIL-FTS-UNIQUE-220K").some((h) => h.id === tail.id), "FTS v2 升级恢复 200–256KB 历史正文覆盖");
+    assert.ok((await legacyService.searchAsync({ query: "TAIL-FTS-UNIQUE-220K" })).some((h) => h.id === tail.id), "FTS v2 升级恢复 200–256KB 历史正文覆盖");
     assert.deepEqual(await legacyService.recoverTextFtsCoverageV2({ batchSize: 1 }), { processed: 0, failed: 0 }, "FTS v2 checkpoint 后重复启动零重建");
     db.connection.prepare(`DELETE FROM library_fts WHERE item_id = ?`).run(tail.id);
     const restartedService = new LibraryService(db, { libraryRoot });
-    assert.ok(restartedService.search("TAIL-FTS-UNIQUE-220K").some((h) => h.id === tail.id), "重启后缺 FTS 行只对缺失条目 targeted fallback，不漏搜正文");
+    assert.ok((await restartedService.searchAsync({ query: "TAIL-FTS-UNIQUE-220K" })).some((h) => h.id === tail.id), "重启后缺 FTS 行只对缺失条目 targeted fallback，不漏搜正文");
     const repairedMissing = await restartedService.recoverTextFtsCoverageV2({ batchSize: 1 });
     assert.deepEqual(repairedMissing, { processed: 1, failed: 0 }, "v2 checkpoint 后仍修复新出现的缺 FTS 行");
     assert.deepEqual(await restartedService.recoverTextFtsCoverageV2({ batchSize: 1 }), { processed: 0, failed: 0 }, "缺失行修复后再次恢复零工作");
-    restartedService.deleteItem(tail.id);
+    await restartedService.deleteItemAsync(tail.id);
 
     /* ---- 版本快照损坏后不可内联打开 ---- */
-    const versioned = service.createItem({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "历史快照损坏", content: "版本一" });
-    service.writeContent({ id: versioned.id, content: "版本二" });
+    const versioned = await service.createItemAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "历史快照损坏", content: "版本一" });
+    await service.writeContentAsync({ id: versioned.id, content: "版本二" });
     db.connection.prepare("UPDATE library_versions SET snapshot=? WHERE item_id=? AND version=1")
       .run(Buffer.from("损坏快照"), versioned.id);
     await assert.rejects(service.readVersionBody(versioned.id, 1), /正文副本已不可用/);
 
     /* ---- 导出格式等价 + 旧导出器兼容恢复 + 非法 mime 拒绝 ---- */
-    const clip = service.createItem({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "摘录笔记", content: "摘录正文" });
+    const clip = await service.createItemAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "摘录笔记", content: "摘录正文" });
     db.connection.prepare("UPDATE library_items SET note_metadata=json_set(note_metadata,'$.clipSource',json(?)) WHERE id=?")
       .run(JSON.stringify({ title: "摘录", url: "https://example.com/clip", capturedAt: 1, internalPath: "fixture-private" }), clip.id);
-    service.writeContent({ id: clip.id, content: "摘录正文更新" });
-    const bookmark = service.createUrl({ spaceId: LIBRARY_PERSONAL_SPACE_ID, title: "备份书签", url: "https://example.com/backup" });
+    await service.writeContentAsync({ id: clip.id, content: "摘录正文更新" });
+    const bookmark = await service.createUrlAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, title: "备份书签", url: "https://example.com/backup" });
     await service.trashNotes(owner, [bookmark.id]);
     await service.flushPendingTextWrites();
     const legacyArchive = JSON.parse(JSON.stringify(libraryNotesBackup.parse(service.createNoteBackup(owner))));
@@ -682,67 +682,67 @@ async function fixtureSuite(): Promise<void> {
       )
       .run(artifactFile, artifactDir, binFile, artifactDir);
 
-    const saved = service.saveArtifact({ artifactId: "art-1", spaceId: LIBRARY_PERSONAL_SPACE_ID });
+    const saved = await service.saveArtifactAsync({ artifactId: "art-1", spaceId: LIBRARY_PERSONAL_SPACE_ID });
     assert.equal(saved.sourceType, "artifact");
     assert.equal(saved.sourceTaskId, "task-art");
     assert.equal(saved.sourceArtifactId, "art-1");
     assert.ok(existsSync(artifactFile), "原始产物文件不被移动/删除");
-    const again = service.saveArtifact({ artifactId: "art-1", spaceId: LIBRARY_PERSONAL_SPACE_ID });
+    const again = await service.saveArtifactAsync({ artifactId: "art-1", spaceId: LIBRARY_PERSONAL_SPACE_ID });
     assert.equal(again.id, saved.id, "同 artifact 同目标空间幂等（返回已有条目）");
     db.connection
       .prepare(`INSERT INTO projects (id, name, created_at, updated_at) VALUES ('proj-save', '产物项目', 1, 1)`)
       .run();
-    const otherSpace = service.createSpace({ name: "产物落点", projectId: "proj-save" });
-    const otherTarget = service.saveArtifact({ artifactId: "art-1", spaceId: otherSpace.id });
+    const otherSpace = await service.createSpaceAsync({ name: "产物落点", projectId: "proj-save" });
+    const otherTarget = await service.saveArtifactAsync({ artifactId: "art-1", spaceId: otherSpace.id });
     assert.notEqual(otherTarget.id, saved.id, "不同目标空间允许另存");
-    service.deleteSpace(otherSpace.id);
+    await service.deleteSpaceAsync(otherSpace.id);
 
     // 二进制门禁：readContent 不得 utf8 直读
-    const bin = service.saveArtifact({ artifactId: "art-2", spaceId: LIBRARY_PERSONAL_SPACE_ID });
-    const binContent = service.readContent(bin.id);
+    const bin = await service.saveArtifactAsync({ artifactId: "art-2", spaceId: LIBRARY_PERSONAL_SPACE_ID });
+    const binContent = await service.readContentAsync(bin.id);
     assert.equal(binContent.requiresFileAccess, true);
     assert.equal(binContent.content, "");
     assert.ok(binContent.managedPath && existsSync(binContent.managedPath!));
-    assert.throws(() => service.writeContent({ id: bin.id, content: "x" }), /非文本/);
+    await assert.rejects(() => service.writeContentAsync({ id: bin.id, content: "x" }), /非文本/);
 
     const largeFileSize = 256 * 1024 * 1024 + 5;
     const largeSource = join(root, "我的资料", "huge.bin");
-    const large = service.importFile({ spaceId: LIBRARY_PERSONAL_SPACE_ID, sourcePath: largeSource });
+    const large = await service.importFileAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, sourcePath: largeSource });
     assert.equal(large.sizeBytes, largeFileSize);
     assert.equal(sha256File(service.absolutePath(large)), sha256File(largeSource));
-    service.deleteItem(large.id);
+    await service.deleteItemAsync(large.id);
 
     db.connection.prepare(`INSERT INTO artifacts (id, task_id, kind, source_type, entry_file, root_dir, created_at, updated_at)
       VALUES ('art-large', 'task-art', 'file', 'workspace-file', ?, ?, 1, 1)`).run(largeSource, root);
-    const largeArtifact = service.saveArtifact({ artifactId: "art-large", spaceId: LIBRARY_PERSONAL_SPACE_ID });
+    const largeArtifact = await service.saveArtifactAsync({ artifactId: "art-large", spaceId: LIBRARY_PERSONAL_SPACE_ID });
     assert.equal(statSync(service.absolutePath(largeArtifact)).size, largeFileSize);
     assert.equal(largeArtifact.contentHash, sha256File(largeSource));
-    assert.equal(service.saveArtifact({ artifactId: "art-large", spaceId: LIBRARY_PERSONAL_SPACE_ID }).id, largeArtifact.id);
-    service.deleteItem(largeArtifact.id);
+    assert.equal((await service.saveArtifactAsync({ artifactId: "art-large", spaceId: LIBRARY_PERSONAL_SPACE_ID })).id, largeArtifact.id);
+    await service.deleteItemAsync(largeArtifact.id);
 
     const previousLargeText = "项目正文\n".repeat(110_000);
     writeFileSync(artifactFile, previousLargeText);
-    service.saveArtifact({ artifactId: "art-1", spaceId: LIBRARY_PERSONAL_SPACE_ID });
+    await service.saveArtifactAsync({ artifactId: "art-1", spaceId: LIBRARY_PERSONAL_SPACE_ID });
     writeFileSync(artifactFile, "新版正文");
-    service.saveArtifact({ artifactId: "art-1", spaceId: LIBRARY_PERSONAL_SPACE_ID });
+    await service.saveArtifactAsync({ artifactId: "art-1", spaceId: LIBRARY_PERSONAL_SPACE_ID });
     const previousVersion = service.listVersions(saved.id)[0]!;
     assert.equal(service.readVersion(saved.id, previousVersion.version), previousLargeText);
     const storedVersion = db.connection.prepare("SELECT path, snapshot IS NULL AS file_backed FROM library_versions WHERE id=?")
       .get(previousVersion.id) as { path: string; file_backed: number };
     assert.equal(storedVersion.file_backed, 1, "大文本版本保存在受管文件中");
 
-    service.deleteItem(saved.id);
+    await service.deleteItemAsync(saved.id);
     assert(!existsSync(storedVersion.path), "删除源资料时清理文件版本");
-    service.deleteItem(bin.id);
+    await service.deleteItemAsync(bin.id);
 
     /* ---- 项目删除：级联清理项目资料（personal 不受影响） ---- */
     db.connection.prepare(`INSERT INTO projects (id, name, created_at, updated_at) VALUES ('proj-del', '待删项目', 1, 1)`).run();
     db.connection.prepare(`INSERT INTO tasks(id,title,status,updated_at,project_id) VALUES ('task-proj-del','项目资料删除测试','pending',1,'proj-del')`).run();
-    const projectSpace = service.createSpace({ name: "待删资料", projectId: "proj-del" });
-    const projectFolder = service.createCollection({ spaceId: projectSpace.id, name: "归档" });
-    const projectItem = service.createItem({ spaceId: projectSpace.id, collectionId: projectFolder.id, kind: "markdown", title: "项目文档" });
+    const projectSpace = await service.createSpaceAsync({ name: "待删资料", projectId: "proj-del" });
+    const projectFolder = await service.createCollectionAsync({ spaceId: projectSpace.id, name: "归档" });
+    const projectItem = await service.createItemAsync({ spaceId: projectSpace.id, collectionId: projectFolder.id, kind: "markdown", title: "项目文档" });
     const projectItemPath = service.absolutePath(projectItem);
-    service.attachToTask({ itemId: projectItem.id, taskId: "task-proj-del" });
+    await service.attachToTaskAsync({ itemId: projectItem.id, taskId: "task-proj-del" });
     service.deleteProjectLibrary("proj-del");
     assert.equal(service.snapshot().spaces.some((s) => s.id === projectSpace.id), false, "项目资料空间被删除");
     assert.equal(service.getItem(projectItem.id), null);
@@ -756,8 +756,8 @@ async function fixtureSuite(): Promise<void> {
     db.connection
       .prepare(`INSERT INTO projects (id, name, created_at, updated_at) VALUES ('proj-junc', 'junction项目', 1, 1)`)
       .run();
-    const junctionSpace = service.createSpace({ name: "junction资料", projectId: "proj-junc" });
-    const victim = service.createItem({ spaceId: junctionSpace.id, kind: "markdown", title: "受害文档" });
+    const junctionSpace = await service.createSpaceAsync({ name: "junction资料", projectId: "proj-junc" });
+    const victim = await service.createItemAsync({ spaceId: junctionSpace.id, kind: "markdown", title: "受害文档" });
     const spaceDir = join(libraryRoot, junctionSpace.id);
     const outsideCount = (): number => readdirSync(outsideWrite).length;
     rmSync(spaceDir, { recursive: true, force: true });
@@ -771,32 +771,32 @@ async function fixtureSuite(): Promise<void> {
     if (junctionLinked) {
       console.log("  [library-domain] junction 写路径守卫分支已执行（本机支持 junction）");
       const before = outsideCount();
-      assert.throws(
-        () => service.createItem({ spaceId: junctionSpace.id, kind: "markdown", title: "越界新建" }),
+      await assert.rejects(
+        () => service.createItemAsync({ spaceId: junctionSpace.id, kind: "markdown", title: "越界新建" }),
         /符号链接|junction/,
         "createItem 拒绝 junction 空间目录",
       );
-      assert.throws(
-        () => service.writeContent({ id: victim.id, content: "越界写入" }),
+      await assert.rejects(
+        () => service.writeContentAsync({ id: victim.id, content: "越界写入" }),
         /符号链接|junction/,
         "writeContent 拒绝 junction 空间目录",
       );
       const src2 = join(fixtureRoot, "note2.md");
       writeFileSync(src2, "import");
-      assert.throws(
-        () => service.importFile({ spaceId: junctionSpace.id, sourcePath: src2 }),
+      await assert.rejects(
+        () => service.importFileAsync({ spaceId: junctionSpace.id, sourcePath: src2 }),
         /符号链接|junction/,
         "importFile 拒绝 junction 空间目录",
       );
-      assert.throws(
-        () => service.saveArtifact({ artifactId: "art-1", spaceId: junctionSpace.id }),
+      await assert.rejects(
+        () => service.saveArtifactAsync({ artifactId: "art-1", spaceId: junctionSpace.id }),
         /符号链接|junction/,
         "saveArtifact 拒绝 junction 空间目录",
       );
       assert.equal(outsideCount(), before, "库外目录无任何新文件（写入被完整拦截）");
       rmSync(spaceDir, { force: true });
     }
-    service.deleteSpace(junctionSpace.id);
+    await service.deleteSpaceAsync(junctionSpace.id);
 
     /* ---- 原子写 helper（成功 + 失败路径） ---- */
     const atomicTarget = join(fixtureRoot, "atomic", "doc.md");
@@ -815,34 +815,34 @@ async function fixtureSuite(): Promise<void> {
 
     /* ---- catalog 限域 + 装配段 ---- */
     db.connection.prepare(`INSERT INTO projects (id, name, created_at, updated_at) VALUES ('proj-cat', '目录项目', 1, 1)`).run();
-    const catalogSpace = service.createSpace({ name: "目录项目资料", projectId: "proj-cat" });
-    service.createItem({ spaceId: catalogSpace.id, kind: "markdown", title: "项目机密文档" });
-    const personalItem = service.createItem({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "个人文档甲" });
+    const catalogSpace = await service.createSpaceAsync({ name: "目录项目资料", projectId: "proj-cat" });
+    await service.createItemAsync({ spaceId: catalogSpace.id, kind: "markdown", title: "项目机密文档" });
+    const personalItem = await service.createItemAsync({ spaceId: LIBRARY_PERSONAL_SPACE_ID, kind: "markdown", title: "个人文档甲" });
     const catPersonal = service.formatCatalog(36, { projectId: null });
     assert.ok(!catPersonal.includes("个人文档甲"), "unbound/independent task catalog must not include legacy personal documents");
     assert.ok(catPersonal.includes("独立任务没有长期资料库"));
     assert.ok(!catPersonal.includes("项目机密文档"), "未绑定任务不注入项目资料");
     const catProject = service.formatCatalog(36, { projectId: "proj-cat" });
     assert.ok(catProject.includes("项目机密文档") && !catProject.includes("个人文档甲"), "仅项目预览也不能自动注入个人资料");
-    assert.deepEqual(service.search("个人文档甲", { projectId: "proj-cat" }), [], "仅项目搜索不会泄露个人资料");
+    assert.deepEqual(service.retrieve("个人文档甲", { projectId: "proj-cat" }), [], "仅项目搜索不会泄露个人资料");
     db.connection.prepare("INSERT INTO project_context_pins(id,project_id,item_id,created_at) VALUES ('catalog-pin','proj-cat',?,1)").run(personalItem.id);
     assert.ok(service.formatCatalog(36, { projectId: "proj-cat" }).includes("个人文档甲"), "项目预览遵循精确固定资料引用");
-    assert.deepEqual(service.search("个人文档甲", { projectId: "proj-cat" }).map((row) => row.id), [personalItem.id]);
+    assert.deepEqual(service.retrieve("个人文档甲", { projectId: "proj-cat" }).map((row) => row.itemId), [personalItem.id]);
     db.connection.prepare("DELETE FROM project_context_pins WHERE id = 'catalog-pin'").run();
     assert.ok(!service.formatCatalog(36, { projectId: "proj-cat" }).includes("个人文档甲"), "取消固定后预览即时撤权");
-    assert.deepEqual(service.search("个人文档甲", { projectId: "missing-project" }), [], "失效项目不可回落到个人范围");
+    assert.deepEqual(service.retrieve("个人文档甲", { projectId: "missing-project" }), [], "失效项目不可回落到个人范围");
     assert.ok(!service.formatCatalog(36, { projectId: "missing-project" }).includes("个人文档甲"));
     const catOther = service.formatCatalog(36, { projectId: "proj-1" });
     assert.ok(!catOther.includes("项目机密文档"), "其他项目不可见");
     // 任务附件段：附加幂等 + 附件摘要进入装配段
     db.connection.exec(`INSERT INTO tasks(id,title,status,updated_at) VALUES ('task-x','引用测试','pending',1)`);
-    service.attachToTask({ itemId: personalItem.id, taskId: "task-x" });
-    service.attachToTask({ itemId: personalItem.id, taskId: "task-x" });
+    await service.attachToTaskAsync({ itemId: personalItem.id, taskId: "task-x" });
+    await service.attachToTaskAsync({ itemId: personalItem.id, taskId: "task-x" });
     assert.equal(service.listTaskReferences("task-x").items.length, 1, "重复附加幂等");
     const attachments = service.formatTaskAttachments("task-x");
     assert.ok(attachments && attachments.includes("个人文档甲") && attachments.includes("已附加到本任务"));
     assert.equal(service.formatTaskAttachments("task-empty"), null);
-    service.deleteSpace(catalogSpace.id);
+    await service.deleteSpaceAsync(catalogSpace.id);
 
     const profile: ModeProfileDto = {
       id: "working",
@@ -951,7 +951,7 @@ async function verifyRestoreRollback(fixtureRoot: string, archive: string, itemI
     await assert.rejects(library.importNoteBackup(owner, archive), /FOREIGN KEY/);
     const storedItem = db.connection.prepare("SELECT 1 FROM library_items WHERE id=?");
     assert(corrupt.items.every(({ item }) => storedItem.get(item.id) === undefined));
-    const space = library.ensureOwnedSpace(owner);
+    const space = await library.ensureOwnedSpaceAsync(owner);
     const dir = join(libraryRoot, space.id);
     assert(readdirSync(dir).every(name => !name.startsWith(".mybuddy-restore-") && !name.startsWith(itemId)));
     assert.deepEqual(db.connection.prepare("SELECT item_id FROM library_restore_files").all(), []);

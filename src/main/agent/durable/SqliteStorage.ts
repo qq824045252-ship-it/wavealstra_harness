@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import type { Context, JsonValue } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
 import { apply, type Op } from "@earendil-works/chord/delta";
 import {
   StorageRequestError,
@@ -432,8 +433,8 @@ export class SqliteStorage implements Storage {
         receive(i, res.seqs[i] as Seq);
       }
       return res.refused !== undefined
-        ? { stored: res.stored, refused: new Error(res.refused) }
-        : { stored: res.stored };
+        ? { kind: "refused", stored: res.stored, refused: new Error(res.refused) }
+        : { kind: "stored", stored: res.stored };
     });
   }
 

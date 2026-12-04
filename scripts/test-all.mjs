@@ -255,6 +255,7 @@ const DATASET_TESTS = new Set([
   "test:core-client", // Production Core socket adapter; requires the real supervised worker.
   "test:core-task-and-python", // Task writes, workspace reference safety, and Python binding resolution on the same database.
   "test:core-cron", // Real Core snapshots, expected plan state, and cleanup of scheduling references.
+  "test:core-dots-reply-loop", // Real Core pending replies: details, streaming sample, followup and quiet settle.
   "test:core-notifications", // Two Core clients, persisted desktop activation and bell state.
   "test:core-task-board", // Supervisor-backed DuckDB board pages and concurrent actions.
   "test:core-workbench", // Real Gadget files, scope checks and Blueprint receipts through Core.

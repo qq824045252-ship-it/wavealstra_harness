@@ -1,7 +1,7 @@
 import { isGatewayConversation } from "../../../shared/gateway-task";
 import { DOTS_TASK_ID } from "../../../shared/dots";
 import { randomUUID } from "node:crypto";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Message, Models } from "@earendil-works/pi-ai";
 import type { Conversation, Cursor, EntryId, EntryRecord } from "@earendil-works/pi-durable";
@@ -43,10 +43,10 @@ export class DurableEvidenceProjection {
       } });
   }
 
-  private usesDotsPersonalScope(scope: ProjectionScope): boolean {
+  private async usesDotsPersonalScope(scope: ProjectionScope): Promise<boolean> {
     const memory = this.options.memory;
     return scope.taskId === DOTS_TASK_ID || Boolean(scope.taskId && isGatewayConversation(scope.taskId)
-      && (memory?.usesCoreRecall || memory?.resolveScopeChain(scope).some(item => item.scopeType === "task" && item.scopeId === DOTS_TASK_ID)));
+      && (memory?.usesCoreRecall || (memory && (await memory.resolveScopeChainAsync(scope)).some(item => item.scopeType === "task" && item.scopeId === DOTS_TASK_ID))));
   }
 
   private readDotsWithdrawal(): number {
@@ -106,7 +106,7 @@ export class DurableEvidenceProjection {
     const scope = await this.options.scope();
     assertCurrent();
     const isDots = scope.taskId === DOTS_TASK_ID;
-    const personalScope = this.usesDotsPersonalScope(scope);
+    const personalScope = await this.usesDotsPersonalScope(scope);
     const withdrawal = personalScope ? this.readDotsWithdrawal() : 0;
     this.projectedWithdrawal = withdrawal;
     this.projectedPersonalScope = personalScope;
@@ -217,7 +217,7 @@ export class DurableEvidenceProjection {
     return async () => {
       const scope = await this.options.scope();
       await guard();
-      if (!this.usesDotsPersonalScope(scope) || this.readDotsWithdrawal() !== withdrawal || await this.projection.requiresFreshDotsHistory(scope))
+      if (!await this.usesDotsPersonalScope(scope) || this.readDotsWithdrawal() !== withdrawal || await this.projection.requiresFreshDotsHistory(scope))
         throw new Error("Dots 的记忆在本次请求期间已变化，请重新发送");
     };
   }

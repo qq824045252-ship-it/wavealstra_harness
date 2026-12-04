@@ -81,9 +81,9 @@ const cases: Array<[string, (f: Fixture) => Promise<void> | void]> = [
     assert(!projectMemoryContext(f.memory, {taskId: "worker", query: "核对行程安排", trackRecall: false}).items.some(item => item.id === f.own.id));
     assert(!projectMemoryContext(f.memory, {taskId: "ordinary", query: "统计季度库存数量", trackRecall: false}).items.some(item => item.scopeType === "bot"));
   }],
-  ["current Work preference state does not promote historical formats or generic constraints", f => {
+  ["current Work preference state does not promote historical formats or generic constraints", async f => {
     f.memory.update({id: f.own.id, content: "每次结果末尾写松露标记"});
-    const workId = f.memory.inferAgentScope("worker").scopeId!;
+    const workId = (await f.memory.inferAgentScopeAsync("worker")).scopeId!;
     f.db.connection.prepare("UPDATE works SET progress_summary=? WHERE work_id=?").run("历史结果：库存 3 件。松露标记", workId);
     const snapshot = new WorkMemoryCapture(f.db, f.memory).capture(workId)!;
     const originalFacts = f.memory.get(snapshot)!.content;
@@ -127,8 +127,8 @@ const cases: Array<[string, (f: Fixture) => Promise<void> | void]> = [
     assert.deepEqual(filtered.currentPreferences!.sources,[]);
     assert(filtered.items.every(item=>item.kind==="fact"),"preference baseline cannot override explicit kind filters");
   }],
-  ["current Work preference state retains team and explicit public boundaries", f => {
-    const workId=f.memory.inferAgentScope("worker").scopeId!;
+  ["current Work preference state retains team and explicit public boundaries", async f => {
+    const workId=(await f.memory.inferAgentScopeAsync("worker")).scopeId!;
     f.db.connection.prepare("INSERT INTO work_team_templates(template_id,user_id,operation_id,request_hash,name,plan_json,created_at) VALUES('pref-team',?,'pref-team-op','hash','Pref Team','{}',1)").run(LOCAL_USER_ID);
     f.db.connection.prepare("INSERT INTO work_teams(work_id,user_id,operation_id,request_hash,plan_json,intent_revision,input_snapshot_id,created_at) VALUES(?,?,?,'test','{}',1,'test',?)")
       .run(workId,LOCAL_USER_ID,"team-test",Date.now());
@@ -150,16 +150,16 @@ const cases: Array<[string, (f: Fixture) => Promise<void> | void]> = [
       .run(work.work_id,LOCAL_USER_ID,"team-test",Date.now());
     assert(!projectMemoryContext(f.memory,{taskId:"worker",query:"统计季度库存数量",trackRecall:false}).items.some(x=>x.id===f.own.id));
   }],
-  ["scope hints cannot override execution identity or resurrect legacy team owner memory", f => {
-    const workId = f.memory.inferAgentScope("worker").scopeId!;
-    const chain = f.memory.resolveScopeChain({ taskId: "worker", conversationId: "untrusted-conversation", botId: "other-bot", projectId: "unrelated-project", teamId: "other-team" });
+  ["scope hints cannot override execution identity or resurrect legacy team owner memory", async f => {
+    const workId = (await f.memory.inferAgentScopeAsync("worker")).scopeId!;
+    const chain = await f.memory.resolveScopeChainAsync({ taskId: "worker", conversationId: "untrusted-conversation", botId: "other-bot", projectId: "unrelated-project", teamId: "other-team" });
     assert(!chain.some(scope => scope.scopeId === "other-bot" || scope.scopeId === "unrelated-project" || scope.scopeId === "other-team"));
-    const ordinary = f.memory.resolveScopeChain({ taskId: "ordinary", projectId: "unrelated-project", workspaceId: "foreign-space" });
+    const ordinary = await f.memory.resolveScopeChainAsync({ taskId: "ordinary", projectId: "unrelated-project", workspaceId: "foreign-space" });
     assert(ordinary.some(scope => scope.scopeType === "project" && scope.scopeId === "shared-project"));
     assert(!ordinary.some(scope => scope.scopeId === "unrelated-project" || scope.scopeId === "foreign-space"));
     f.db.connection.prepare("INSERT INTO work_teams(work_id,user_id,operation_id,request_hash,plan_json,intent_revision,input_snapshot_id,created_at) VALUES (?,?,?,'test','{}',1,'test',?)")
       .run(workId, LOCAL_USER_ID, "legacy-team", Date.now());
-    assert(!f.memory.resolveScopeChain({ workId }).some(scope => scope.scopeType === "bot"), "legacy team without ownership must not inherit owner private scope");
+    assert(!(await f.memory.resolveScopeChainAsync({ workId })).some(scope => scope.scopeType === "bot"), "legacy team without ownership must not inherit owner private scope");
     assert(!f.memory.canAccess(f.own.id, { workId }));
   }],
   ["worker reads authorized facts but cannot update or rebind them", async f => {
@@ -179,7 +179,7 @@ const cases: Array<[string, (f: Fixture) => Promise<void> | void]> = [
     assert.equal((await tool("memory_create", { kind: "preference", title: "worker global guess", scopeType: "global" })).isError, true);
     assert(!((await tool("memory_create", { kind: "fact", title: "worker checkpoint", content: "pending validation" })).isError));
     const local = f.memory.search({ taskId: "worker", query: "worker checkpoint" }).find(hit => hit.memory.title === "worker checkpoint")!.memory;
-    assert.deepEqual(local.scopes.map(({ scopeType, scopeId }) => ({ scopeType, scopeId })), [{ scopeType: "work", scopeId: f.memory.inferAgentScope("worker").scopeId }]);
+    assert.deepEqual(local.scopes.map(({ scopeType, scopeId }) => ({ scopeType, scopeId })), [{ scopeType: "work", scopeId: (await f.memory.inferAgentScopeAsync("worker")).scopeId }]);
     assert(!((await tool("memory_update", { id: local.id, content: "revised local hypothesis" })).isError));
     f.memory.promote(local.id, "project", "shared-project");
     assert.equal((await tool("memory_update", { id: local.id, content: "overwrite confirmed fact via retained task scope" })).isError, true);
@@ -196,7 +196,7 @@ const cases: Array<[string, (f: Fixture) => Promise<void> | void]> = [
       "ordinary task Global behavior is preserved");
   }],
   ["automatic candidates and native tools cannot replace the system Work facts projection", async f => {
-    const workId = f.memory.inferAgentScope("worker").scopeId!;
+    const workId = (await f.memory.inferAgentScopeAsync("worker")).scopeId!;
     f.db.connection.prepare("UPDATE works SET mode='watch' WHERE work_id=?").run(workId);
     const capture = new WorkMemoryCapture(f.db, f.memory);
     const id = capture.capture(workId)!;
@@ -219,7 +219,7 @@ const cases: Array<[string, (f: Fixture) => Promise<void> | void]> = [
     for (const mode of ["repair", "suppressed", "manual", "unbound", "deleted", "foreign-source"]) {
       const f = fixture();
       try {
-        const workId=f.memory.inferAgentScope("worker").scopeId!;
+        const workId=(await f.memory.inferAgentScopeAsync("worker")).scopeId!;
         const capture=new WorkMemoryCapture(f.db,f.memory),id=capture.capture(workId)!;
         f.memory.repository.insertCandidate({id:"old-candidate",taskId:mode==="foreign-source"?"ordinary":"worker",kind:"progress",title:"Work 事实与未决事项",content:"old auto rewrite",scopeType:"work",scopeId:workId,confidence:1,importance:1,explicit:true,operationHint:"update",status:"pending",createdAt:Date.now()});
         f.memory.update({id,content:"old auto rewrite",changedBy:"user",changeReason:"candidate:old-candidate"});
@@ -258,7 +258,8 @@ const cases: Array<[string, (f: Fixture) => Promise<void> | void]> = [
     const result = await extract(f, "create", "new worker-local finding", "a new unconfirmed checkpoint", "task");
     assert.equal(result.committedCount, 1, "new extraction remains in the execution scope");
     const local = f.memory.search({ taskId: "worker", query: "new worker-local finding" }).find(hit => hit.memory.title === "new worker-local finding")!.memory;
-    assert(local.scopes.every(scope => scope.scopeType === "work" && scope.scopeId === f.memory.inferAgentScope("worker").scopeId));
+    const expectedWorkId = (await f.memory.inferAgentScopeAsync("worker")).scopeId;
+    assert(local.scopes.every(scope => scope.scopeType === "work" && scope.scopeId === expectedWorkId));
   }],
   ["Work prompt loads approved derived evidence using the authoritative project", f => {
     const scope = { scopeType: "project" as const, scopeId: "shared-project" };

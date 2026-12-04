@@ -299,7 +299,7 @@ async function main(): Promise<void> {
   } as never);
   const documentLink = projects.findProjectEventPromotion("proj-a", evAgent.id, "library");
   ok(!agentDocument.isError && documentLink?.promotedBy === "agent" &&
-    library.readContent(documentLink.targetId).content === "验收范围确认完毕。", "11m. Agent 保存资料正文及来源链接");
+    (await library.readContentAsync(documentLink.targetId)).content === "验收范围确认完毕。", "11m. Agent 保存资料正文及来源链接");
 
   /* ============ 12. 重启持久化（关闭重开，事件/链接/目标全在） ============ */
   await db.runtimeAuditReader?.close();

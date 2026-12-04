@@ -236,12 +236,12 @@ if (!isMainThread) {
     const foregroundPrompt = projectMemoryContext(memory, { taskId: "private-bot-chat", limit: 30, trackRecall: false });
     assert.match(foregroundPrompt.text, /other bot private/);
     assert.doesNotMatch(foregroundPrompt.text, /own bot private|personal global/);
-    assert.deepEqual(memory.inferAgentScope("private-bot-chat"), { scopeType: "bot", scopeId: "analyst-bot" });
-    assert.equal(memory.canPromoteFromTask("private-bot-chat", "global"), false);
-    assert.deepEqual(memory.inferAgentScope("memory-task"), { scopeType: "work", scopeId: scoped.workId });
-    assert.equal(memory.canPromoteFromTask("memory-task", "global"), false);
-    assert.equal(memory.canPromoteFromTask("memory-task", "project", "shared-project"), true);
-    assert.equal(memory.canPromoteFromTask("memory-task", "project", "unbound-project"), false);
+    assert.deepEqual(await memory.inferAgentScopeAsync("private-bot-chat"), { scopeType: "bot", scopeId: "analyst-bot" });
+    assert.equal(await memory.canPromoteFromTaskAsync("private-bot-chat", "global"), false);
+    assert.deepEqual(await memory.inferAgentScopeAsync("memory-task"), { scopeType: "work", scopeId: scoped.workId });
+    assert.equal(await memory.canPromoteFromTaskAsync("memory-task", "global"), false);
+    assert.equal(await memory.canPromoteFromTaskAsync("memory-task", "project", "shared-project"), true);
+    assert.equal(await memory.canPromoteFromTaskAsync("memory-task", "project", "unbound-project"), false);
     assert.throws(() => memory.create({ kind: "fact", title: "speculation", scopeType: "global", sourceType: "agent", sourceTaskId: "memory-task" }), /记忆写入范围不属于当前/);
     assert(memory.search({ limit: 30 }).some(hit => hit.memory.id === global.id), "ordinary memory context retains global behavior");
 

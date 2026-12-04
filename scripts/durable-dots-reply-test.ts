@@ -97,7 +97,7 @@ export async function verifyDurableDotsReplies(root: string) {
     assert.equal((await agent.appendDotsReply({ ...reply, origin: undefined, deliveryKey: "old-after-branch" })).status, "discarded");
     assert.equal((await agent.appendDotsReply(reply, () => false)).status, "existing");
     assert.equal((await agent.loadTaskHistory(DOTS_TASK_ID)).messages.length, 0);
-    const workerCwd = agent.resolveTaskExecutionWorkspaceCwd(reply.taskId);
+    const workerCwd = await agent.resolveTaskExecutionWorkspaceCwdAsync(reply.taskId);
     await writeFile(join(workerCwd, "partial.tsv"), "A1\t卷一");
     workerStage = "register";
     const partialRequest = "request-with-partial-work";

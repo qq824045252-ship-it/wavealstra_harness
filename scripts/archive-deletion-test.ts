@@ -27,11 +27,11 @@ function env(hooks: Partial<TaskExecutionWorkspaceLifecycleOptions> = {}, runtim
   const lifecycle = new TaskExecutionWorkspaceLifecycle({ db, workspace, trashRoot: join(root, "trash"),
     beforeTrash: (id) => { stopped.push(id); }, onPurgeArtifacts: (id) => { artifacts.push(id); }, ...hooks });
   const deletion = new ArchivedContentDeletion({ db, lifecycle,
-    afterDeleteTask: (task, sessionFiles) => {
-      memory.detachAllInScope("task", task.id);
+    afterDeleteTask: async (task, sessionFiles) => {
+      await memory.detachAllInScopeAsync("task", task.id);
       for (const sessionFile of sessionFiles) removeManagedTaskSession(db, { ...task, sessionFile }, sessionsRoot);
     },
-    afterDeleteSpace: (id) => { memory.detachAllInScope("workspace", id); },
+    afterDeleteSpace: async (id) => { await memory.detachAllInScopeAsync("workspace", id); },
   });
   const task = (id: string, spaceId?: string, archived = false, sessionFile?: string) => {
     const dir = workspace.ensureTaskExecutionWorkspace(id);
@@ -174,9 +174,9 @@ async function main() {
       const siblingTaskPath = e.task("protected-sibling-task", "protected-empty");
       e.task("clear-task", "clear-root");
       const library = new LibraryService(e.db, { libraryRoot: join(e.root, "library") });
-      const owner = library.ensureOwnedSpace({ type: "workspace", workspaceId: "protected-docs" });
-      const document = library.createItem({ spaceId: owner.id, kind: "markdown", title: "Keep this material" });
-      library.writeContent({ id: document.id, content: "preserved library content" });
+      const owner = await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "protected-docs" });
+      const document = await library.createItemAsync({ spaceId: owner.id, kind: "markdown", title: "Keep this material" });
+      await library.writeContentAsync({ id: document.id, content: "preserved library content" });
       const documentPath = library.absolutePath(document);
       e.db.archiveSpace("protected-root", true);
       e.db.archiveSpace("clear-root", true);
@@ -214,7 +214,7 @@ async function main() {
     e = env({ onPurge: async () => {
       await Promise.resolve();
       e.db.archiveSpace("material-race", false);
-      const document = library.createItem({ spaceId: ownerId, kind: "markdown", title: "Added during cleanup" });
+      const document = await library.createItemAsync({ spaceId: ownerId, kind: "markdown", title: "Added during cleanup" });
       addedDocumentPath = library.absolutePath(document);
       e.db.archiveSpace("material-race", true);
     } });
@@ -222,7 +222,7 @@ async function main() {
       e.db.createSpace({ id: "material-race", name: "Material race" });
       e.task("material-race-task", "material-race");
       library = new LibraryService(e.db, { libraryRoot: join(e.root, "library") });
-      ownerId = library.ensureOwnedSpace({ type: "workspace", workspaceId: "material-race" }).id;
+      ownerId = (await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: "material-race" })).id;
       e.db.archiveSpace("material-race", true);
       const deletion = new ArchivedContentDeletion({ db: e.db, lifecycle: e.lifecycle,
         afterDeleteSpace: (id) => { assert.equal(e.db.getSpace(id), undefined); gadgetCleanup.push(id); },

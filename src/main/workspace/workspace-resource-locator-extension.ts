@@ -56,10 +56,7 @@ export function createWorkspaceResourceLocatorExtension(
             explicitDirectChildSpaceId: params.explicitDirectChildSpaceId ?? null,
             mode,
           };
-          const result =
-            mode === "auto" || mode === "semantic"
-              ? await (locator as any).searchAsync(req)
-              : locator.search(req);
+          const result = await locator.searchAsync(req);
           const semanticTelemetry = (result as any).semanticTelemetry ?? null;
           const telemetry = {
             durationMs: Date.now() - started,

@@ -1273,7 +1273,7 @@ async function main(): Promise<void> {
       agent as unknown as { modeProfiles: { getProfile(m: string): import("../src/shared/mode-profile").ModeProfileDto } }
     ).modeProfiles.getProfile("coding");
     const expected = resolveEffectiveModePolicy(profile.policy, resolveModePreset(profile.policy, "code-review"));
-    const trace = agent.assembleModePreview({
+    const trace = await agent.assembleModePreviewAsync({
       welcomeMode: "coding",
       modePresetId: "code-review",
       expertId: "demo-expert",
@@ -1290,7 +1290,7 @@ async function main(): Promise<void> {
     );
     assert(trace.skillFilter.visible.includes("gamma"), "P3-1：预览包含 Active Connector 私有技能");
     assert(trace.skillFilter.visible.includes("beta"), "P3-1：预览包含当前专家私有技能");
-    const narrowedTrace = agent.assembleModePreview({
+    const narrowedTrace = await agent.assembleModePreviewAsync({
       welcomeMode: "coding",
       modePresetId: "code-review",
       expertId: "demo-expert",
@@ -1339,7 +1339,7 @@ async function main(): Promise<void> {
       }).length === 0,
       "E：disabled 专家不进会话候选路径",
     );
-    const trace2 = agent.assembleModePreview({ welcomeMode: "coding", expertId: "demo-expert" });
+    const trace2 = await agent.assembleModePreviewAsync({ welcomeMode: "coding", expertId: "demo-expert" });
     assert(
       !trace2.skillFilter.visible.includes("beta"),
       "E：预览不再包含 disabled 专家私有技能",

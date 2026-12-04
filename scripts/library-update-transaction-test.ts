@@ -8,6 +8,8 @@ import { ArtifactRepository } from "../src/main/artifact/ArtifactRepository";
 import { LibraryService, LibraryUpdatePartialStateError } from "../src/main/library/LibraryService";
 import { locateRuntimeAudit } from "../src/main/platform/runtime-audit";
 
+void (async () => {
+
 const root = mkdtempSync(join(tmpdir(), "mybuddy-library-update-tx-"));
 // 隔离 HOME：LibraryService 把资料库文件写到 ~/.mybuddy/library（POSIX 的 os.homedir() 读 HOME），
 // 只把 SQLite 放进临时目录而不同时隔离 HOME，会把夹具文档写进真实用户资料库。
@@ -21,11 +23,11 @@ const internal = library as any;
 const repo = internal.repo;
 
 function versions(id: string): number { return library.listVersions(id).length; }
-function content(id: string): string { return library.readContent(id).content; }
+async function content(id: string): Promise<string> { return (await library.readContentAsync(id)).content; }
 
 try {
-  const text = library.createItem({ spaceId: personal.id, collectionId: null, kind: "markdown", title: "Original" });
-  library.writeContent({ id: text.id, content: "old body" });
+  const text = await library.createItemAsync({ spaceId: personal.id, collectionId: null, kind: "markdown", title: "Original" });
+  await library.writeContentAsync({ id: text.id, content: "old body" });
   const baseline = library.getItem(text.id)!;
   const baselineVersions = versions(text.id);
 
@@ -42,7 +44,7 @@ try {
     /fixture fts update failure/,
   );
   internal.refreshFts = realRefreshFts;
-  assert.equal(content(text.id), "old body", "text file restored after post-write FTS failure");
+  assert.equal(await content(text.id), "old body", "text file restored after post-write FTS failure");
   assert.equal(library.getItem(text.id)!.title, baseline.title, "metadata restored after FTS failure");
   assert.equal(library.getItem(text.id)!.contentHash, baseline.contentHash);
   assert.equal(versions(text.id), baselineVersions, "failed update does not leave a fake version row");
@@ -57,7 +59,7 @@ try {
   };
   assert.throws(() => library.updateTextContent({ id: text.id, content: "another body" }), /fixture metadata update failure/);
   repo.updateItem = realUpdateItem;
-  assert.equal(content(text.id), "old body", "file restored when metadata commit fails");
+  assert.equal(await content(text.id), "old body", "file restored when metadata commit fails");
   assert.equal(versions(text.id), baselineVersions);
 
   // 3. If a compensation step fails, residual state is explicit rather than hidden.
@@ -75,7 +77,7 @@ try {
   repo.deleteVersion = realDeleteVersion;
   internal.refreshFts = realRefreshFts;
   assert(partial, "rollback failure produces typed partial-state error");
-  assert.equal(content(text.id), "old body", "even with version rollback failure, managed file was restored");
+  assert.equal(await content(text.id), "old body", "even with version rollback failure, managed file was restored");
   // Remove the residual version fixture so later assertions stay isolated.
   for (const version of library.listVersions(text.id).filter((v: any) => v.version > baselineVersions)) realDeleteVersion(version.id);
 
@@ -85,7 +87,7 @@ try {
   const artifactPath = join(root, "artifact.md");
   writeFileSync(artifactPath, "artifact-v1", "utf8");
   db.connection.prepare(`INSERT INTO artifacts(id,task_id,kind,source_type,entry_file,root_dir,version,capabilities_json,created_at,updated_at) VALUES ('a1','t1','markdown','workspace-file',?,?,1,'{}',1,1)`).run(artifactPath, root);
-  const saved = library.saveArtifact({ artifactId: "a1", spaceId: personal.id, collectionId: null });
+  const saved = await library.saveArtifactAsync({ artifactId: "a1", spaceId: personal.id, collectionId: null });
   const savedPath = library.absolutePath(saved);
   const oldSavedBytes = readFileSync(savedPath, "utf8");
   const oldSavedMeta = library.getItem(saved.id)!;
@@ -97,7 +99,7 @@ try {
     if (ftsCalls === 1) throw new Error("fixture artifact refresh fts failure");
     return realRefreshFts(item);
   };
-  assert.throws(() => library.saveArtifact({ artifactId: "a1", spaceId: personal.id, collectionId: null }), /fixture artifact refresh fts failure/);
+  await assert.rejects(() => library.saveArtifactAsync({ artifactId: "a1", spaceId: personal.id, collectionId: null }), /fixture artifact refresh fts failure/);
   internal.refreshFts = realRefreshFts;
   assert.equal(readFileSync(savedPath, "utf8"), oldSavedBytes, "artifact managed copy restored after refresh failure");
   assert.equal(library.getItem(saved.id)!.contentHash, oldSavedMeta.contentHash, "artifact metadata restored");
@@ -105,15 +107,15 @@ try {
   assert.equal(existsSync(savedPath + ".rollback"), false);
 
   // 5. Delete DB failure must keep the managed file; durable row never points to a missing file.
-  const deleteTarget = library.createItem({ spaceId: personal.id, collectionId: null, kind: "markdown", title: "Delete me" });
+  const deleteTarget = await library.createItemAsync({ spaceId: personal.id, collectionId: null, kind: "markdown", title: "Delete me" });
   const deletePath = library.absolutePath(deleteTarget);
   const realDeleteItem = repo.deleteItem.bind(repo);
   repo.deleteItem = () => { throw new Error("fixture DB delete failure"); };
-  assert.throws(() => library.deleteItem(deleteTarget.id), /fixture DB delete failure/);
+  await assert.rejects(() => library.deleteItemAsync(deleteTarget.id), /fixture DB delete failure/);
   repo.deleteItem = realDeleteItem;
   assert(library.getItem(deleteTarget.id), "DB row remains after failed durable delete");
   assert(existsSync(deletePath), "managed file remains while DB row remains");
-  library.deleteItem(deleteTarget.id);
+  await library.deleteItemAsync(deleteTarget.id);
   assert.equal(library.getItem(deleteTarget.id), null);
   assert.equal(existsSync(deletePath), false, "file cleanup happens only after durable row deletion");
 
@@ -133,8 +135,8 @@ async function verifyNativeSave() {
   try {
     let service = new LibraryService(database, { libraryRoot });
     const owner = { type: "personal" as const };
-    const space = service.ensureOwnedSpace(owner);
-    const note = service.createItem({ spaceId: space.id, kind: "markdown", title: "原题", content: "荒漠波纹原文😀" });
+    const space = await service.ensureOwnedSpaceAsync(owner);
+    const note = await service.createItemAsync({ spaceId: space.id, kind: "markdown", title: "原题", content: "荒漠波纹原文😀" });
     const id = note.id;
     const path = service.absolutePath(note);
     const reader = database.runtimeAuditReader!;
@@ -222,4 +224,9 @@ async function verifyNativeSave() {
 if (process.argv.includes("--native")) void verifyNativeSave().catch(error => {
   console.error(error);
   process.exitCode = 1;
+});
+
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
 });

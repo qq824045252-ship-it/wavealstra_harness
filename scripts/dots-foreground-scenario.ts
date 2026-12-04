@@ -168,7 +168,7 @@ export async function verifyForegroundScheduling(root: string) {
 
     phase = "recipe";
     foregroundCalls = 0;
-    const cwd = agent.resolveTaskExecutionWorkspaceCwd(DOTS_TASK_ID);
+    const cwd = await agent.resolveTaskExecutionWorkspaceCwdAsync(DOTS_TASK_ID);
     writeFileSync(join(cwd, "recipe-context.txt"), "synthetic recipe notes");
     policy({ characters: 2_000, sources: 3, calls: 3 });
     const rule = agent.answerRouting.save({ title: "食谱临摹规则", include: ["食谱临摹"], exclude: [],
@@ -209,8 +209,8 @@ export async function verifyForegroundScheduling(root: string) {
     agent.answerRouting.save({ ...disabled, enabled: true }, disabled);
     assert.throws(() => new DotsForegroundReads(db.connection).state("recipe-summary"), /已撤销/);
     const library = agent.dotsLibrary();
-    const materials = library.ensureOwnedSpace({ type: "workspace", workspaceId: space.id });
-    const note = library.createItem({ spaceId: materials.id, kind: "markdown", title: "台账佐证", content: "历史资料正文" });
+    const materials = await library.ensureOwnedSpaceAsync({ type: "workspace", workspaceId: space.id });
+    const note = await library.createItemAsync({ spaceId: materials.id, kind: "markdown", title: "台账佐证", content: "历史资料正文" });
     library.updateTextContent({ id: note.id, content: "当前资料正文" });
     materialId = note.id;
     materialVersion = library.listVersions(note.id)[0].version;

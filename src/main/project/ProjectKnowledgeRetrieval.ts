@@ -61,7 +61,7 @@ export class ProjectKnowledgeRetrieval {
     }
     if (projectId) {
       try {
-        if (this.projects.listProjectPins(projectId).some((p) => p.itemId === itemId)) {
+        if (this.projects.listProjectPinsFixture(projectId).some((p) => p.itemId === itemId)) {
           return "pinned";
         }
       } catch {
@@ -89,7 +89,48 @@ export class ProjectKnowledgeRetrieval {
   async searchAsync(taskId: string, query: string, opts?: { limit?: number; kind?: LibraryItemKind }): Promise<ProjectKnowledgeSearchResultDto> {
     const requestedLimit = this.requestedLimit(opts?.limit);
     const raw = await this.library.retrieveForTaskAsync(query, taskId, requestedLimit * 2, opts?.kind);
-    return this.searchResult(taskId, this.library.resolveTaskScope(taskId), raw, requestedLimit, opts?.kind);
+    if (!this.library.importsThroughCore) {
+      return this.searchResult(taskId, this.library.resolveTaskScope(taskId), raw, requestedLimit, opts?.kind);
+    }
+    const projectId = await this.library.readTaskProjectId(taskId);
+    const hits: ProjectKnowledgeHitDto[] = [];
+    let inferredScope: ProjectKnowledgeSearchResultDto["scope"] = projectId ? "project" : "personal";
+    for (const hit of raw) {
+      if (opts?.kind && hit.kind !== opts.kind) continue;
+      if (hits.length >= requestedLimit) break;
+      const visible = await this.library.readTaskItem(taskId, hit.itemId);
+      const item = visible?.item;
+      if (!item) continue;
+      if (!projectId && visible.workspaceId) inferredScope = "workspace";
+      hits.push({
+        itemId: hit.itemId,
+        title: hit.title,
+        kind: hit.kind,
+        spaceId: hit.spaceId,
+        snippet: (hit.snippet ?? "").slice(0, KNOWLEDGE_SNIPPET_MAX_CHARS),
+        rank: hit.rank,
+        tier: await this.tierOfAsync(taskId, projectId, hit.itemId),
+        readable: Boolean(
+          item &&
+            (this.isTextKind(item.kind) ||
+              (this.isExtractableKind(item.kind) &&
+                item.extractStatus !== "unsupported" &&
+                item.extractStatus !== "error")),
+        ),
+        favorite: hit.favorite,
+        sourceType: hit.sourceType,
+        sourceTaskId: hit.sourceTaskId,
+        sourceArtifactId: item?.sourceArtifactId,
+        updatedAt: hit.updatedAt,
+      });
+    }
+    return {
+      taskId,
+      projectId,
+      scope: inferredScope,
+      hits,
+      budget: { requestedLimit, effectiveLimit: KNOWLEDGE_SEARCH_MAX_LIMIT },
+    };
   }
 
   private requestedLimit(limit?: number): number {
@@ -137,16 +178,45 @@ export class ProjectKnowledgeRetrieval {
     };
   }
 
+  private async tierOfAsync(taskId: string, projectId: string | null, itemId: string): Promise<ProjectKnowledgeHitDto["tier"]> {
+    if (!this.library.importsThroughCore) return this.tierOf(taskId, projectId, itemId);
+    try {
+      if ((await this.library.readTaskReferences(taskId)).items.some((r) => r.id === itemId)) {
+        return "task-explicit";
+      }
+    } catch {
+      /* 忽略 */
+    }
+    if (projectId) {
+      try {
+        if ((await this.projects.listProjectPinsAsync(projectId)).some((p) => p.itemId === itemId)) {
+          return "pinned";
+        }
+      } catch {
+        /* 忽略 */
+      }
+    }
+    return "plain";
+  }
+
   /** 作用域读取：文本类/Office/PDF 内联（≤4000 字符）；抽取失败或不可抽取 → requiresFileAccess + 受管路径；URL → 链接 */
   async read(taskId: string, itemId: string): Promise<ProjectKnowledgeReadResult> {
-    const scope = this.library.resolveTaskScope(taskId);
-    const { projectId } = scope;
-    const item = this.library.getItem(itemId);
-    if (!item) throw new Error(`资料条目不存在：${itemId}`);
-    if (!this.library.isItemVisibleInScope(item, scope)) {
-      throw new Error("该条目不在当前任务可见范围（跨项目或未引用的其他资料不可访问）");
+    let projectId: string | null;
+    let item: LibraryItemDto | null;
+    if (this.library.importsThroughCore) {
+      projectId = await this.library.readTaskProjectId(taskId);
+      item = (await this.library.readTaskItem(taskId, itemId))?.item ?? null;
+      if (!item) throw new Error(`资料条目不存在或不在当前任务可见范围：${itemId}`);
+    } else {
+      const scope = this.library.resolveTaskScope(taskId);
+      projectId = scope.projectId;
+      item = this.library.getItem(itemId);
+      if (!item) throw new Error(`资料条目不存在：${itemId}`);
+      if (!this.library.isItemVisibleInScope(item, scope)) {
+        throw new Error("该条目不在当前任务可见范围（跨项目或未引用的其他资料不可访问）");
+      }
     }
-    const tier = this.tierOf(taskId, projectId, itemId);
+    const tier = await this.tierOfAsync(taskId, projectId, itemId);
     if (item.kind === "url") {
       return { item, tier, content: "", requiresFileAccess: false, url: item.url, truncated: false };
     }
@@ -167,7 +237,7 @@ export class ProjectKnowledgeRetrieval {
     let extractionNote = "";
     if (this.isTextKind(item.kind)) {
       try {
-        const prefix = this.library.readContent(itemId, KNOWLEDGE_READ_MAX_CHARS);
+        const prefix = await this.library.readContentAsync(itemId, KNOWLEDGE_READ_MAX_CHARS);
         raw = prefix.content;
         textTruncated = Boolean(prefix.contentTruncated);
       } catch {
@@ -184,8 +254,13 @@ export class ProjectKnowledgeRetrieval {
       const extracted = await this.library.getExtractedText(item);
       // Extraction can outlive a binding, attachment, task move, or deletion. Recheck
       // before returning either extracted content or the fallback managed-file path.
-      const current = this.library.getItem(itemId);
-      if (!current || !this.library.isItemVisibleInScope(current, this.library.resolveTaskScope(taskId))) {
+      const current = this.library.importsThroughCore
+        ? (await this.library.readTaskItem(taskId, itemId))?.item ?? null
+        : (() => {
+          const found = this.library.getItem(itemId);
+          return found && this.library.isItemVisibleInScope(found, this.library.resolveTaskScope(taskId)) ? found : null;
+        })();
+      if (!current) {
         throw new Error("资料已删除或已离开当前任务可见范围，请重新检索");
       }
       if (extracted.status !== "extracted" || !extracted.text) {

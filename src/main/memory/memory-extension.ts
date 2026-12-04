@@ -81,7 +81,12 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
     workspaceId: bridge.resolveWorkspaceId?.() ?? undefined,
     includeInherited: true,
   });
-  const requireVisible = (id: string) => {
+  const requireVisibleAsync = async (id: string): Promise<MemoryRecordDto> => {
+    if (bridge.service.usesCoreRecall) {
+      const saved = await bridge.service.readCurrentCoreMemory(id, context());
+      if (!saved) throw new Error("记忆不存在或不属于当前任务可见作用域");
+      return saved.memory;
+    }
     if (!bridge.service.canAccess(id, context())) throw new Error("记忆不存在或不属于当前任务可见作用域");
     const memory = bridge.service.getForRecall(id, context());
     if (!memory) throw new Error("记忆不存在");
@@ -114,14 +119,51 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
           });
           readable("memory_search");
           if (limits) {
-            const matches = hits.flatMap(({ memory }) => {
-              const current = bridge.service.getForRecall(memory.id, context());
-              const revision = bridge.service.history(memory.id)[0]?.revision;
-              if (!current || !revision || current.status !== memory.status || current.contentHash !== memory.contentHash) return [];
-              return [{ id: current.id, revision, title: current.title, status: current.status,
-                source: dotsToolSource(bridge.service, current.id, revision, false),
-                excerpt: current.content.slice(0, limits.searchPreviewChars), hasMore: current.content.length > limits.searchPreviewChars }];
-            });
+            const matches: Array<{
+              id: string;
+              revision: number;
+              title: string;
+              status: MemoryStatus;
+              source: unknown;
+              excerpt: string;
+              hasMore: boolean;
+            }> = [];
+            for (const { memory } of hits) {
+              if (bridge.service.usesCoreRecall) {
+                const saved = await bridge.service.readCurrentCoreMemory(memory.id, context());
+                if (!saved || saved.memory.status !== memory.status || saved.memory.contentHash !== memory.contentHash) continue;
+                const revSource = await bridge.service.readDotsRevisionSource(bridge.taskId, saved.memory.id, saved.revision);
+                const source = revSource && !isSensitive(revSource.quote) ? {
+                  author: "用户",
+                  messageId: revSource.messageId,
+                  capturedAt: revSource.capturedAt,
+                  stance: revSource.stance,
+                  applicability: revSource.applicability,
+                } : undefined;
+                matches.push({
+                  id: saved.memory.id,
+                  revision: saved.revision,
+                  title: saved.memory.title,
+                  status: saved.memory.status,
+                  source,
+                  excerpt: saved.memory.content.slice(0, limits.searchPreviewChars),
+                  hasMore: saved.memory.content.length > limits.searchPreviewChars,
+                });
+              } else {
+                const current = bridge.service.getForRecall(memory.id, context());
+                const revision = bridge.service.history(memory.id)[0]?.revision;
+                if (!current || !revision || current.status !== memory.status || current.contentHash !== memory.contentHash) continue;
+                matches.push({
+                  id: current.id,
+                  revision,
+                  title: current.title,
+                  status: current.status,
+                  source: dotsToolSource(bridge.service, current.id, revision, false),
+                  excerpt: current.content.slice(0, limits.searchPreviewChars),
+                  hasMore: current.content.length > limits.searchPreviewChars,
+                });
+              }
+            }
             return textResult(JSON.stringify({ matches }), { count: matches.length, hits: matches.map(({ id, revision }) => ({ id, revision })) });
           }
           return textResult(
@@ -153,8 +195,8 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
           const saved = native ? await bridge.service.readCurrentCoreMemory(params.id, context()) : undefined;
           if (native && !saved) throw new Error("记忆不存在或不属于当前任务可见作用域");
           readable("memory_get");
-          const memory = saved?.memory ?? requireVisible(params.id);
-          const revision = saved?.revision ?? bridge.service.history(memory.id)[0]?.revision ?? 0;
+          const memory = saved?.memory ?? await requireVisibleAsync(params.id);
+          const revision = saved?.revision ?? (await bridge.service.readHistory(memory.id))[0]?.revision ?? 0;
           const dotsSource = !native && bridge.taskId === DOTS_TASK_ID ? dotsToolSource(bridge.service, memory.id, revision, true) : undefined;
           return textResult([
             short(memory),
@@ -191,7 +233,7 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
       execute: async (_id: string, params: { kind: MemoryKind; title: string; content?: string; sourceQuote?: unknown; applicability?: unknown; importance?: number; confidence?: number; scopeType?: MemoryScopeType }) => {
         try {
           writable();
-          const inferred = bridge.service.inferAgentScope(bridge.taskId);
+          const inferred = await bridge.service.inferAgentScopeAsync(bridge.taskId);
           let scope = inferred;
           if (params.scopeType === "global") {
             if (!["identity", "preference", "constraint", "procedure"].includes(params.kind)) throw new Error("Agent 不应把项目事实/决策直接提升为 Global；请使用当前项目/工作空间 scope");
@@ -203,15 +245,15 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
                 !("kind" in params.applicability) || params.applicability.kind !== params.scopeType)
               throw new Error("Dots 专属记忆请省略 scopeType，用 applicability 提供项目或工作空间及其范围原话");
           } else if (params.scopeType === "project" && inferred.scopeType === "work") {
-            const project = bridge.service.resolveScopeChain({ taskId: bridge.taskId }).find(item => item.scopeType === "project");
-            if (!project || !bridge.service.canPromoteFromTask(bridge.taskId, "project", project.scopeId)) throw new Error("当前 Work 没有绑定项目");
+            const project = (await bridge.service.resolveScopeChainAsync({ taskId: bridge.taskId })).find(item => item.scopeType === "project");
+            if (!project || !await bridge.service.canPromoteFromTaskAsync(bridge.taskId, "project", project.scopeId)) throw new Error("当前 Work 没有绑定项目");
             scope = { scopeType: "project", scopeId: project.scopeId };
           } else if (params.scopeType && params.scopeType !== inferred.scopeType) {
             // Explicit promotion is a separate auditable operation; create cannot silently jump scope.
             throw new Error(`当前默认写入 scope=${inferred.scopeType}；跨 scope 请先创建，再用 memory_promote 显式提升`);
           }
           const source = bridge.sourceInput?.();
-          const memory = bridge.service.createFromTask({
+          const memory = await bridge.service.createFromTaskAsync({
             kind: params.kind,
             title: params.title,
             content: params.content,
@@ -252,17 +294,17 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
       }, { additionalProperties: false }),
       execute: async (_id: string, params: { id: string; title?: string; content?: string; sourceQuote?: unknown; applicability?: unknown; status?: MemoryStatus; importance?: number; confidence?: number }) => {
         try {
-          writable(); requireVisible(params.id);
-          const revision = bridge.taskId === DOTS_TASK_ID ? bridge.service.history(params.id)[0]?.revision : undefined;
+          writable(); await requireVisibleAsync(params.id);
+          const revision = bridge.taskId === DOTS_TASK_ID ? (await bridge.service.readHistory(params.id))[0]?.revision : undefined;
           const { sourceQuote, applicability, ...update } = params;
-          const memory = bridge.service.updateFromTask(bridge.taskId, { ...update, changedBy: "agent", changeReason: `agent task ${bridge.taskId}` }, bridge.sourceInput?.(), typeof sourceQuote === "string" ? sourceQuote : undefined, applicability);
+          const memory = await bridge.service.updateFromTaskAsync(bridge.taskId, { ...update, changedBy: "agent", changeReason: `agent task ${bridge.taskId}` }, bridge.sourceInput?.(), typeof sourceQuote === "string" ? sourceQuote : undefined, applicability);
           if (memory.id !== params.id) {
             const scope = bridge.taskId === DOTS_TASK_ID ? dotsRecordApplicability(memory) : undefined;
             return textResult(
               `已单独保存${scope?.kind === "unresolved" ? "待明确适用范围的原话" : scope ? "有适用条件的例外" : "来源说明"}（${memory.id}）。原记忆（${params.id}）仍然有效。\n${short(memory)}`,
               { memory, originalId: params.id, newId: memory.id, outcome: scope?.kind === "unresolved" ? "scope_unresolved" : scope ? "scope_exception_created" : "source_note_created" });
           }
-          if (revision !== undefined && bridge.service.history(params.id)[0]?.revision === revision) {
+          if (revision !== undefined && (await bridge.service.readHistory(params.id))[0]?.revision === revision) {
             return textResult(`记忆现有版本未发生变化。\n${short(memory)}`, { memory, outcome: "unchanged" });
           }
           return textResult(`已更新：${short(memory)}`, { memory });
@@ -283,17 +325,17 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
       execute: async (_id: string, params: { id: string; targetScopeType: MemoryScopeType; targetScopeId?: string }) => {
         try {
           writable();
-          const memory = requireVisible(params.id);
+          const memory = await requireVisibleAsync(params.id);
           const condition = bridge.taskId === DOTS_TASK_ID ? dotsRecordApplicability(memory) : undefined;
           if (condition?.kind === "unresolved") throw new Error("无法提升：这条记忆的适用范围尚未确认");
           if (condition) throw new Error(`无法提升：这条记忆仅适用于${condition.kind === "project" ? "项目" : "工作空间"}「${condition.name}」`);
-          if (bridge.taskId !== "transient" && !bridge.service.canPromoteFromTask(bridge.taskId, params.targetScopeType, params.targetScopeId)) {
+          if (bridge.taskId !== "transient" && !await bridge.service.canPromoteFromTaskAsync(bridge.taskId, params.targetScopeType, params.targetScopeId)) {
             throw new Error("目标作用域不属于当前任务的 Project / Workspace 祖先 / 当前 Task，拒绝越界提升");
           }
           if (params.targetScopeType === "global" && !["identity", "preference", "constraint", "procedure"].includes(memory.kind)) {
             throw new Error("项目事实/决策/风险不能直接提升为 Global");
           }
-          const promoted = bridge.service.promoteFromTask(bridge.taskId, params.id, params.targetScopeType, params.targetScopeId);
+          const promoted = await bridge.service.promoteFromTaskAsync(bridge.taskId, params.id, params.targetScopeType, params.targetScopeId);
           return textResult(`已提升作用域（同一 Memory，无正文复制）：${short(promoted)}`, { memory: promoted });
         } catch (error) { return errorResult(error); }
       },
@@ -309,13 +351,12 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
           const source = bridge.sourceInput?.();
           const clauses = source && MemoryInstructionDocument.parse(source.text).removalIntents().filter(intent => intent.kind === "forget");
           if (!source || !clauses?.length) throw new Error("未移除记忆：本轮用户没有明确要求遗忘");
-          const memory = requireVisible(params.id);
-          const chain = bridge.service.resolveScopeChain(context());
+          const memory = await requireVisibleAsync(params.id);
+          const chain = await bridge.service.resolveScopeChainAsync(context());
           const scopes = memory.scopes.filter(scope => (!params.scopeType || params.scopeType === scope.scopeType)
             && chain.some(item => item.scopeType === scope.scopeType && item.scopeId === scope.scopeId));
           if (scopes.length !== 1) throw new Error("请选择唯一的可见记忆作用域");
-          bridge.service.assertMemoryWritable(memory.id);
-          const result = bridge.service.detachScope(memory.id, scopes[0].scopeType, scopes[0].scopeId,
+          const result = await bridge.service.detachFromTaskAsync(memory.id, scopes[0].scopeType, scopes[0].scopeId,
             { ...source, requestClauses: clauses.map(intent => intent.clause) });
           return textResult("已从所选范围移除记忆", { id: memory.id, ...result });
         } catch (error) { return errorResult(error); }
@@ -330,8 +371,8 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
       execute: async (_id: string, params: { id: string }) => {
         try {
           readable("memory_history");
-          requireVisible(params.id);
-          const history = bridge.service.history(params.id);
+          await requireVisibleAsync(params.id);
+          const history = await bridge.service.readHistory(params.id);
           const previewChars = dotsLimits()?.historyPreviewChars ?? 300;
           return textResult(history.length ? history.map((r) => `r${r.revision} ${new Date(r.createdAt).toISOString()} [${r.status}] ${r.title} — ${r.content.slice(0, previewChars)} (${r.changedBy}${r.changeReason ? `, ${r.changeReason}` : ""})`).join("\n") : "暂无 revision。", { history });
         } catch (error) { return errorResult(error); }

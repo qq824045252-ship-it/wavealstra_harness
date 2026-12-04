@@ -110,7 +110,7 @@ function baselineRequests(memory: MemoryService, input: MemorySearchRequest, wor
 
 export async function readMemoryContextBaselines(memory: MemoryService, input: MemorySearchRequest): Promise<MemoryContextBaselines | undefined> {
   if (memory.usesCoreRecall) return;
-  const requests = baselineRequests(memory, input, memory.resolveScopeChain(input).some(scope => scope.scopeType === "work"));
+  const requests = baselineRequests(memory, input, (await memory.resolveScopeChainAsync(input)).some(scope => scope.scopeType === "work"));
   const kinds = BASELINE_KINDS.filter(kind => requests[kind] !== undefined);
   const candidates = await memory.searchBaselines(kinds.map(kind => requests[kind]!));
   return candidates && { version: candidates.version, hits: Object.fromEntries(kinds.map((kind, index) => [kind, candidates.hits[index]])) };
@@ -148,7 +148,7 @@ export function projectMemoryContext(
     bytes += size;
     return true;
   };
-  const chain = memory.resolveScopeChain(input);
+  const chain = memory.resolveScopeChainFixture(input);
   const workScope = chain.some(scope => scope.scopeType === "work");
   const requests = baselineRequests(memory, input, workScope);
   const baseline = (kind: BaselineKind) => {
@@ -279,7 +279,7 @@ export function projectMemoryContext(
   }
   const delegatedHits: MemorySearchHit[] = [];
   for (const { id, revision } of delegatedSources.slice(0, 8)) {
-    const record = input.taskId && memory.currentDelegationSource(input.taskId, id, revision);
+    const record = input.taskId && memory.currentDelegationSourceFixture(input.taskId, id, revision);
     if (!record || !visible(id)) continue;
     delegatedHits.push({ memory: record, score: 1, reasons: ["dots-delegation"], scopeDistance: 0 });
   }

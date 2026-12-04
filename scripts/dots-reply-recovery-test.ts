@@ -319,7 +319,7 @@ async function open(fault?: "before" | "after" | "waitForStop" | "unchanged" | "
         if (fault === "dependencyDeadline") {
           const waiting = journal.list([fault]).find(job => job.title === "依赖集成");
           assert(waiting);
-          const { deadlineAt } = actions.validateWorkerDependency(waiting.taskId, waiting.id, operationId);
+          const { deadlineAt } = await actions.validateWorkerDependencyAsync(waiting.taskId, waiting.id, operationId);
           db.connection.prepare("UPDATE dots_delegations SET created_at=created_at+? WHERE operation_id=?")
             .run(Date.now() + 3500 - deadlineAt, waiting.id);
         }
@@ -462,7 +462,7 @@ async function open(fault?: "before" | "after" | "waitForStop" | "unchanged" | "
   });
   await agent.resumePersistedTasks();
   await journal.recover(async req => { replayAdmissions++; return agent.prompt(req); }, () => true,
-    undefined, undefined, (id, cwd) => agent.matchesDotsInitialPrivateWorkspace(id, cwd));
+    undefined, undefined, (id, cwd) => agent.matchesDotsInitialPrivateWorkspaceAsync(id, cwd));
   return {fixture, db, agent, journal, cron, actions, timerNotices, fileNotices, progressNotices, reached:() => faultReached,
     blockedRecoveryWrite: () => blockedRecoveryWrite, enteredTimer:()=>enteredTimer, downstreamContinuations: () => downstreamContinuations,
     releaseTimer, async close() {
@@ -895,9 +895,9 @@ try {
     {action:"create_space",spaceId:scope,name:"dots-private-scope"}),/未授权/);
   assert.equal(policies.db.findChildSpaceByName(scope,"dots-private-scope"),undefined);
   const library = policies.agent.dotsLibrary();
-  const deniedShelf = library.ensureOwnedSpace({type:"workspace",workspaceId:denied.id});
-  const hiddenNote = library.createItem({spaceId:deniedShelf.id,kind:"markdown",title:"不可见资料",content:"越权资料内容"});
-  library.attachToTask({taskId:DOTS_TASK_ID,itemId:hiddenNote.id});
+  const deniedShelf = await library.ensureOwnedSpaceAsync({type:"workspace",workspaceId:denied.id});
+  const hiddenNote = await library.createItemAsync({spaceId:deniedShelf.id,kind:"markdown",title:"不可见资料",content:"越权资料内容"});
+  await library.attachToTaskAsync({taskId:DOTS_TASK_ID,itemId:hiddenNote.id});
   await assert.rejects(policies.actions.execute(DOTS_TASK_ID,undefined,{action:"read_material",itemId:hiddenNote.id}),/当前范围/);
   await assert.rejects(policies.actions.execute(DOTS_TASK_ID,"cancel-hidden-known-task",{action:"stop",targetTaskId:"dots-private-task"}),/没有可控制/);
   await setMode("paused", []);
@@ -1078,7 +1078,7 @@ async function delegateInventory(host: Awaited<ReturnType<typeof open>>, source:
     const history = (await originalHost.agent.loadTaskHistory(DOTS_TASK_ID)).messages;
     const delivery = history.find(message => message.dotsDelivery?.sourceMessageId === legacySource);
     assert(delivery?.dotsDelivery);
-    assert.equal(originalHost.agent.getContextUsage(DOTS_TASK_ID)?.usedTokens, 2,
+    assert.equal((await originalHost.agent.getContextUsageAsync(DOTS_TASK_ID))?.usedTokens, 2,
       "a delivered result preserves the foreground model's last measured context use");
     originalDate = delivery.createdAt;
     originalHost.db.connection.prepare("UPDATE dots_reply_events SET snapshot='' WHERE event_key=?").run(delivery.dotsDelivery.deliveryKey);

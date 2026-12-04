@@ -24,6 +24,7 @@ import { search as searchDotsPublicWeb } from "../capabilities/web-access/gemini
 import { CronService } from "../cron/CronService";
 import { AppDatabase } from "../db/AppDatabase";
 import { DotsActions } from "../dots/DotsActions";
+import { deliverCoreDotsReplies } from "../dots/CoreDotsReplyDriver";
 import { DotsDelegations } from "../dots/DotsDelegations";
 import { DotsDiscovery } from "../dots/DotsDiscovery";
 import { DotsGoogleAccounts } from "../dots/DotsGoogleAccounts";
@@ -123,9 +124,13 @@ export class PiNodeHost {
   private bridge?: ExecutionHostBridge;
   private dotsRecoveryCursor = 0;
   private dotsReplyCursor?: string;
+  private dotsReplyFlight?: Promise<void>;
+  private dotsReplyDirty = false;
   private heartbeatTimer?: ReturnType<typeof setInterval>;
   private offPatch?: () => void;
   private offReconnect?: () => void;
+  private offHostControl?: () => void;
+  private offCoreEvent?: () => void;
   private closed = false;
   private progressErrors = 0;
 
@@ -241,12 +246,43 @@ export class PiNodeHost {
       storage: gadgetStorage,
       registry: gadgetRegistry,
       runtime: gadgetRuntime,
-      workspaceExists: id => Boolean(this.db?.getSpace(id)),
-      workspaceEffectiveArchived: id => this.db?.getSpace(id)?.effectiveArchived === true,
-      taskExists: id => Boolean(this.db?.getTask(id)),
-      taskWorkspaceId: id => this.db?.getTask(id)?.spaceId ?? null,
-      resolveTaskDirectory: id => agent.resolveTaskExecutionWorkspaceCwd(id),
-      workspaceAncestors: id => this.db?.getSpaceAncestors(id).filter(s => !s.effectiveArchived).map(s => s.id) ?? [],
+      workspaceExists: async id => {
+        if (!this.db) return false;
+        const space = this.db.coreIdentity ? await this.db.readSpace(id) : this.db.getSpace(id);
+        return Boolean(space);
+      },
+      workspaceEffectiveArchived: async id => {
+        if (!this.db) return false;
+        const space = this.db.coreIdentity ? await this.db.readSpace(id) : this.db.getSpace(id);
+        return space?.effectiveArchived === true;
+      },
+      taskExists: async id => {
+        if (!this.db) return false;
+        const task = this.db.coreIdentity ? await this.db.readTask(id, { includeExpertBinding: false }) : this.db.getTask(id);
+        return Boolean(task);
+      },
+      taskWorkspaceId: async id => {
+        if (!this.db) return null;
+        const task = this.db.coreIdentity ? await this.db.readTask(id, { includeExpertBinding: false }) : this.db.getTask(id);
+        return task?.spaceId ?? null;
+      },
+      resolveTaskDirectoryAsync: id => agent.resolveTaskExecutionWorkspaceCwdAsync(id),
+      workspaceAncestors: async id => {
+        if (!this.db) return [];
+        if (!this.db.coreIdentity) return this.db.getSpaceAncestors(id).filter(s => !s.effectiveArchived).map(s => s.id);
+        const spaces = new Map((await this.db.readSpaces()).map(s => [s.id, s]));
+        const out: string[] = [];
+        const visited = new Set<string>([id]);
+        let cursor = spaces.get(id)?.parentId ?? null;
+        while (cursor && !visited.has(cursor)) {
+          visited.add(cursor);
+          const anc = spaces.get(cursor);
+          if (!anc) break;
+          if (!anc.effectiveArchived) out.push(anc.id);
+          cursor = anc.parentId ?? null;
+        }
+        return out;
+      },
       artifacts: {
         read: async artifactId => {
           const descriptor = await artifactDomain.service.readDescriptor(artifactId);
@@ -274,9 +310,20 @@ export class PiNodeHost {
 
     // 3. Workflow Cron + Terminal bridge (Core owns all Cron ticks; never call cronService.start() here)
     const terminalHost = new TerminalHost({
-      resolveCwd: taskId => agent.resolveTaskExecutionWorkspaceCwd(taskId),
+      resolveCwdAsync: taskId => agent.resolveTaskExecutionWorkspaceCwdAsync(taskId),
       resolveWorkspaceCwd: workspaceId => {
         const space = this.db?.getSpace(workspaceId);
+        if (!space) throw new Error(`工作空间不存在：${workspaceId}`);
+        return resolveBoundWorkspaceCwd(space, p => {
+          try {
+            return existsSync(p) && statSync(p).isDirectory();
+          } catch {
+            return false;
+          }
+        });
+      },
+      resolveWorkspaceCwdAsync: async workspaceId => {
+        const space = this.db?.coreIdentity ? await this.db.readSpace(workspaceId) : this.db?.getSpace(workspaceId);
         if (!space) throw new Error(`工作空间不存在：${workspaceId}`);
         return resolveBoundWorkspaceCwd(space, p => {
           try {
@@ -330,13 +377,22 @@ export class PiNodeHost {
 
     // 4. Dots runtime & Core-controlled monitors (zero local polling timers)
     const taskBoard = new TaskBoardRepository({ core: this.db.runtimeAuditReader });
+    const notifyDotsChanged = () => {
+      this.pushProgressToTask(DOTS_TASK_ID, { kind: "dots_changed" }, { ephemeral: true });
+    };
     const dotsDelegations = new DotsDelegations(
       this.db.fixtureConnection,
       (id, operation) => agent.dotsSubmission(id, operation),
-      () => undefined,
+      notifyDotsChanged,
       () => resolveDotsPreferences(agent.getAppSettings().dotsSettings).summaryIntervalSeconds * 1_000,
       this.db.runtimeAuditReader,
     );
+    dotsDelegations.setLiveOutputListener((operationId, output) => {
+      this.pushProgressToTask(DOTS_TASK_ID, { kind: "dots_live_output", operationId, output }, { ephemeral: true });
+    });
+    dotsDelegations.setCoreReplyReadyListener(() => {
+      this.scheduleDotsReplyDelivery();
+    });
     this.dotsDelegations = dotsDelegations;
     const dotsActions = new DotsActions(
       this.db,
@@ -347,7 +403,11 @@ export class PiNodeHost {
         observeTool: event => dotsDelegations.observeTool(event),
         observeProgress: (...args) => dotsDelegations.observeProgress(...args),
         rememberOrigin: (source, origin) => dotsDelegations.rememberOrigin(source, origin),
-        changed: () => { dotsDelegations.refresh(); },
+        changed: () => {
+          dotsDelegations.refresh();
+          notifyDotsChanged();
+          this.scheduleDotsReplyDelivery();
+        },
         failed: (...args) => dotsDelegations.failed(...args),
         preferences: () => resolveDotsPreferences(agent.getAppSettings().dotsSettings),
         fileNotice: event => notifications.publishPersisted({
@@ -389,7 +449,7 @@ export class PiNodeHost {
       () => agent.isTaskBusy(DOTS_TASK_ID),
       (prompt, signal, onText) => agent.generateDotsReport(prompt, signal, onText),
       (reply, current, eventKey) => agent.appendDotsReply(reply, current, eventKey),
-      () => undefined,
+      draft => this.pushProgressToTask(DOTS_TASK_ID, { kind: "dots_report_draft", draft }, { ephemeral: true }),
       this.db.runtimeAuditReader,
     );
     this.dotsReporting = dotsReporting;
@@ -703,6 +763,52 @@ export class PiNodeHost {
       recovered: string[],
     ): Promise<boolean> => {
       platformRpc.attach(client);
+      this.offCoreEvent?.();
+      this.offCoreEvent = client.onCoreEvent(ev => {
+        dotsDelegations.handleCoreEvent(ev);
+      });
+      this.offHostControl?.();
+      this.offHostControl = client.onHostControlInvoke(invoke => {
+        void (async () => {
+          try {
+            const rpcDispatch: CoreExecutionDispatch = {
+              targetRole: "execution-host",
+              targetEpoch: 0,
+              coreGeneration: "",
+              action: "start",
+              execution: {
+                executionId: `rpc:${invoke.callId}`,
+                idempotencyKey: invoke.callId,
+                ownerGeneration: "",
+                sourceRole: "ui",
+                sourceClientId: "",
+                sourceEpoch: 0,
+                taskId: invoke.taskId,
+                kind: "pi_control",
+                payload: { ...invoke.payload, controlAction: invoke.action },
+                status: "running",
+                revision: 1,
+                attempt: 1,
+                createdAtMs: Date.now(),
+                updatedAtMs: Date.now(),
+              },
+            };
+            const noopHelpers: ActiveProgressReporter = { reportProgress: async () => undefined };
+            const outcome = await this.runPiControlDispatch(agent, rpcDispatch, noopHelpers);
+            if (outcome.status === "completed") {
+              await client.replyHostControl(invoke.callId, { ok: true, result: outcome.result }).catch(() => undefined);
+            } else {
+              await client.replyHostControl(invoke.callId, {
+                ok: false,
+                errorMessage: outcome.errorMessage || "Pi Node Host control call failed",
+              }).catch(() => undefined);
+            }
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            await client.replyHostControl(invoke.callId, { ok: false, errorMessage: msg }).catch(() => undefined);
+          }
+        })();
+      });
       const registration = await client.piHost<{
         accepted?: boolean;
         rejected?: boolean;
@@ -778,28 +884,41 @@ export class PiNodeHost {
     this.dotsRecoveryCursor = page.nextAfterSeq ?? 0;
   }
 
+  private scheduleDotsReplyDelivery(): void {
+    if (this.closed || !this.agentService || !this.dotsReporting || !this.dotsActions || this.db?.fixtureConnection) return;
+    void this.deliverDotsReplies(this.agentService, this.dotsReporting).catch(error => {
+      console.warn("[Dots] 即时回传触发失败", error);
+    });
+  }
+
   private async deliverDotsReplies(agent: AgentService, reporting: DotsReporting): Promise<void> {
-    const db = this.db, core = db?.runtimeAuditReader;
-    if (!db || !core) throw new Error("Core Dots 回传未就绪");
-    const page = await core.readDotsPendingReplies(this.dotsReplyCursor);
-    if (!page) throw new Error("Core 未确认 Dots 待回传结果");
-    for (const { eventKey, taskId } of page.rows) {
-      if (this.closed) return;
-      const state = await core.inspectDotsReply(eventKey);
-      if (state?.status !== "prepared") continue;
-      const reply = state.reply;
-      const task = await db.readTask(taskId, { includeExpertBinding: false });
-      if (!task) continue;
-      const current = () => {
-        const prefs = resolveDotsPreferences(agent.getAppSettings().dotsSettings);
-        return !this.closed && (prefs.spaceIds === null || Boolean(task.spaceId && prefs.spaceIds.includes(task.spaceId)))
-          && (reply.kind !== "progress" || prefs.followupMode !== "paused");
-      };
-      if (!current()) continue;
-      try { await reporting.append(reply, current, eventKey); }
-      catch (error) { console.warn("[Dots] 已保存回传等待重试", eventKey, error); }
+    if (this.dotsReplyFlight) {
+      this.dotsReplyDirty = true;
+      return this.dotsReplyFlight;
     }
-    this.dotsReplyCursor = page.nextKey ?? undefined;
+    const run = (async () => {
+      do {
+        this.dotsReplyDirty = false;
+        const db = this.db, core = db?.runtimeAuditReader, actions = this.dotsActions;
+        if (!db || !core || !actions) throw new Error("Core Dots 回传未就绪");
+        const result = await deliverCoreDotsReplies({
+          core,
+          readTask: taskId => db.readTask(taskId, { includeExpertBinding: false }),
+          preferences: () => resolveDotsPreferences(agent.getAppSettings().dotsSettings),
+          followup: (job, request) => actions.followup(job, request),
+          allowsReply: kind => actions.allowsReply(kind),
+          append: (reply, current, eventKey) => reporting.append(reply, current, eventKey),
+          alive: () => !this.closed,
+          onChanged: () => this.pushProgressToTask(DOTS_TASK_ID, { kind: "dots_changed" }, { ephemeral: true }),
+          cursor: this.dotsReplyCursor,
+        });
+        this.dotsReplyCursor = result.nextCursor;
+      } while (this.dotsReplyDirty && !this.closed);
+    })().finally(() => {
+      this.dotsReplyFlight = undefined;
+    });
+    this.dotsReplyFlight = run;
+    return run;
   }
 
   private async runPiTurnDispatch(
@@ -1269,6 +1388,10 @@ export class PiNodeHost {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = undefined;
     }
+    this.offHostControl?.();
+    this.offHostControl = undefined;
+    this.offCoreEvent?.();
+    this.offCoreEvent = undefined;
     this.offReconnect?.();
     this.offReconnect = undefined;
     this.offPatch?.();

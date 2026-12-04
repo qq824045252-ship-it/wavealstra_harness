@@ -205,8 +205,8 @@ async function benchWorkload1And3And4(exe: string, root: string) {
       hostGeneration: `gen-${c}`,
       storageRoot: join(dir, "durable-bots"),
       dbPath,
-      piVersion: "1.5.0",
-      expectedPiVersion: "1.5.0",
+      piVersion: "1.8.0",
+      expectedPiVersion: "1.8.0",
       capabilities: ["pi_turn", "work_turn"],
     });
 

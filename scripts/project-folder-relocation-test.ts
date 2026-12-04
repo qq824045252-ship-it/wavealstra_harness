@@ -25,11 +25,11 @@ try {
   mkdirSync(oldPath); writeFileSync(join(oldPath, "spec.txt"), "specification".repeat(6000));
   const repository = new ProjectRepository(db.connection);
   const projects = new ProjectService(repository, {} as any);
-  const project = projects.create({ name: "Relocation" });
+  const project = await projects.createAsync({ name: "Relocation" });
   db.upsertSpace({ id: "folder", name: "folder", path: oldPath });
-  projects.update({ id: project.id, defaultSpaceId: "folder" });
+  await projects.updateAsync({ id: project.id, defaultSpaceId: "folder" });
   db.upsertTask({ id: "task", title: "Task", updatedAt: 1, projectId: project.id, spaceId: "folder" });
-  const resource = projects.createResource({ projectId: project.id, kind: "file", title: "Spec", value: join(oldPath, "spec.txt") });
+  const resource = await projects.createResourceAsync({ projectId: project.id, kind: "file", title: "Spec", value: join(oldPath, "spec.txt") });
   writeFileSync(join(oldPath, "result.html"), "<h1>Result</h1>");
   writeFileSync(join(oldPath, "style.css"), "h1{color:red}");
   const artifactRepository = new ArtifactRepository(db.connection);
@@ -47,8 +47,8 @@ try {
   writeFileSync(join(managedDir, "index.html"), "managed content");
   artifactRepository.insert({ id: "managed-result", taskId: "task", kind: "html", source: { type: "managed-content", rootDir: oldPath, storagePath: "task/managed-result/index.html" }, version: 1, capabilities: {}, createdAt: 2, updatedAt: 2 });
   artifacts.rebuildRegistry();
-  const sharedProject = projects.create({ name: "Shared" });
-  projects.update({ id: sharedProject.id, defaultSpaceId: "folder" });
+  const sharedProject = await projects.createAsync({ name: "Shared" });
+  await projects.updateAsync({ id: sharedProject.id, defaultSpaceId: "folder" });
   renameSync(oldPath, newPath);
   const failures = new ExecutionFailureRepository(db.connection);
   const workspace = new TaskExecutionWorkspace(join(root, "isolated"));
@@ -130,7 +130,7 @@ try {
   db.upsertSpace({ id: "nested", name: "Nested", path: join(oldPath, "nested"), parentId: "folder" });
   db.upsertSpace({ id: "virtual", name: "Inherited", parentId: "nested" });
   db.upsertSpace({ id: "unmoved", name: "Outside", path: outside, parentId: "folder" });
-  const sharedRef = projects.createResource({ projectId: sharedProject.id, kind: "file", title: "Shared spec", value: join(oldPath, "spec.txt") });
+  const sharedRef = await projects.createResourceAsync({ projectId: sharedProject.id, kind: "file", title: "Shared spec", value: join(oldPath, "spec.txt") });
   db.upsertTask({ id: "inherited", title: "Inherited task", updatedAt: 1, spaceId: "virtual", projectId: sharedProject.id });
   db.upsertTask({ id: "independent", title: "Independent shared task", updatedAt: 1, spaceId: "folder" });
   db.upsertTask({ id: "unmoved-task", title: "Outside task", updatedAt: 1, spaceId: "unmoved", projectId: sharedProject.id });
