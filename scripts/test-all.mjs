@@ -335,7 +335,6 @@ const HEADLESS_TESTS = new Set([
   "test:durable-context-entrypoints",
   "test:durable-context-window-matrix",
   "test:durable-context-summary-limit",
-  "test:durable-storage-replay-api",
   "test:durable-storage-lease",
   "test:durable-delete-stop",
   "test:gadget-save-copies",
