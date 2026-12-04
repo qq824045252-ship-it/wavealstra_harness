@@ -1,5 +1,6 @@
 /** Node-only headless fixtures: no bundler, no provider calls. */
-import {registerHooks,stripTypeScriptTypes} from 'node:module';
+import {registerHooks} from 'node:module';
+import {transformSync} from 'esbuild';
 import {readFileSync,existsSync,statSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL,fileURLToPath} from 'node:url';
@@ -17,7 +18,7 @@ registerHooks({
   return next(specifier,context);
  },
  load(url,context,next){
-  if(url.startsWith('file:')&&url.endsWith('.ts'))return {format:'module',source:stripTypeScriptTypes(readFileSync(fileURLToPath(url),'utf8'),{mode:'transform',sourceUrl:url}),shortCircuit:true};
+  if(url.startsWith('file:')&&/\.(ts|tsx)$/.test(url)){const filename=fileURLToPath(url);return {format:'module',source:transformSync(readFileSync(filename,'utf8'),{loader:filename.endsWith('.tsx')?'tsx':'ts',format:'esm',sourcefile:filename}).code,shortCircuit:true};}
   return next(url,context);
  }
 });

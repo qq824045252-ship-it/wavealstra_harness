@@ -1,6 +1,7 @@
 // Node 24's built-in TypeScript transform: no bundler, emitted files, or caches.
 // This runner covers .ts behavior tests only, not TSX or browser/layout tests.
-import { registerHooks, stripTypeScriptTypes } from 'node:module';
+import { registerHooks } from 'node:module';
+import { transformSync } from 'esbuild';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve, join, extname, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -26,8 +27,10 @@ registerHooks({
   load(url, context, nextLoad) {
     if (url.startsWith('file:')) {
       const filename = fileURLToPath(url);
-      if (local(filename) && filename.endsWith('.ts')) {
-        return { format:'module', source:stripTypeScriptTypes(readFileSync(filename, 'utf8'), {mode:'transform',sourceUrl:url}), shortCircuit:true };
+      if (local(filename) && /\.(ts|tsx)$/.test(filename)) {
+        return { format:'module', source: transformSync(readFileSync(filename, 'utf8'), {
+          loader: filename.endsWith('.tsx') ? 'tsx' : 'ts', format: 'esm', sourcefile: filename,
+        }).code, shortCircuit:true };
       }
     }
     return nextLoad(url, context);
