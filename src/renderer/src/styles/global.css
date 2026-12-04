@@ -23927,3 +23927,6 @@ html[data-theme="dark"] .chat-column.task-ambient[data-mode="general"] {
 .browser-space-preview > span { margin:auto; }
 
 .desktop-page-loading { min-height: 100%; background: var(--bg); }
+
+/* PR3: skip layout work for settled history rows; the streaming row stays fully measured. */
+.msg-row:not(.streaming) { content-visibility: auto; contain-intrinsic-size: auto 120px; }

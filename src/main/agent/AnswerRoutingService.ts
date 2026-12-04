@@ -556,6 +556,7 @@ export class AnswerRoutingService {
   }
 
   private async prepareFirstRequest(input: Turn): Promise<PreparedRoute | undefined> {
+    if (!this.memoryEnabled()) return;
     const task = this.db.getTask(input.taskId);
     if (!task) return;
     const prior = this.db.connection.prepare(`SELECT rule_id,revision,at,detail,phrase,evidence,scope,status,snapshot FROM answer_rule_turns

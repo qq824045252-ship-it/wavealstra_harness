@@ -833,7 +833,7 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
     && layoutQuestion.blocks.every(block => block.type !== "text" || allowsDotsProseLayout(block.text));
 
   return (
-    <div className={`msg-row${message.presentationKey && message.streaming ? " bot-message-enter" : ""}`}>
+    <div className={`msg-row${message.streaming ? " streaming" : ""}${message.presentationKey && message.streaming ? " bot-message-enter" : ""}`}>
       <ChatImageScope taskId={taskId ?? null}><div className="msg-body">
         <div className="assistant-avatar-row">
           <div
