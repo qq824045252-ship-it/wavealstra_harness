@@ -297,6 +297,125 @@ fn merge_key_for(dedupe: &str) -> Option<String> {
     None
 }
 
+const CRON_MERGE: &str = "cron:";
+
+/// `cron_plan` 写入一条 Dots 一次性提醒后，同一事务里把它映射成待办：
+/// 创建即可见（`due_at`），但 `snoozed_until` 顶住跟催，到点前不会被提前催。
+pub(crate) fn sync_cron_reminder(
+    db: &Connection,
+    plan_id: &str,
+    title: &str,
+    body: Option<&str>,
+    fire_at: i64,
+    now: i64,
+) -> Result<()> {
+    let title = title.trim();
+    // 与通知捕获同一口径：收件箱关掉时不写新卡，重开后再由触发通知补齐。
+    if title.is_empty() || !settings(db).enabled {
+        return Ok(());
+    }
+    let merge_key = format!("{CRON_MERGE}{plan_id}");
+    let active: Option<String> = db
+        .query_row(
+            &format!(
+                "SELECT id FROM dots_todos WHERE merge_key=? AND status IN ({OPEN_STATUS}) LIMIT 1"
+            ),
+            [&merge_key],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match active {
+        Some(id) => {
+            db.execute(
+                "UPDATE dots_todos SET title=?2, body=?3, due_at=?4, snoozed_until=?4,
+                    source_ref=?5, updated_at=?6 WHERE id=?1",
+                params![id, title, body, fire_at, plan_id, now],
+            )?;
+        }
+        None => {
+            db.execute(
+                "INSERT INTO dots_todos(id,title,body,source_kind,merge_key,source_ref,status,due_at,
+                    snoozed_until,follow_up_count,merged_count,created_at,updated_at)
+                 VALUES ('todo-' || lower(hex(randomblob(16))),?1,?2,'reminder',?3,?4,'inbox',?5,?5,0,1,?6,?6)",
+                params![title, body, merge_key, plan_id, fire_at, now],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// 计划被删除、停用或不再是 Dots 一次性提醒：归档活跃卡，别留一张永远不会到点的提醒。
+pub(crate) fn archive_cron_reminder(db: &Connection, plan_id: &str, now: i64) -> Result<()> {
+    db.execute(
+        &format!(
+            "UPDATE dots_todos SET status='archived', updated_at=?2
+             WHERE merge_key=?1 AND status IN ({OPEN_STATUS})"
+        ),
+        params![format!("{CRON_MERGE}{plan_id}"), now],
+    )?;
+    Ok(())
+}
+
+/// 到点触发时通知只带 `dots-timer:<plan>:<occurrence>`：一次性计划的合并键由此还原，
+/// 周期计划保持原来的一次一条，不折叠。
+fn cron_plan_merge(db: &Connection, dedupe_key: Option<&str>) -> Result<Option<String>> {
+    let Some(rest) = dedupe_key.and_then(|key| key.strip_prefix("dots-timer:")) else {
+        return Ok(None);
+    };
+    let plan = rest.split(':').next().unwrap_or("").trim();
+    if plan.is_empty() {
+        return Ok(None);
+    }
+    // 只有「Dots 自己的、一次性」计划才有预建卡；派给别的任务的一次性跟进仍按次成条。
+    let once: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM cron_jobs WHERE id=?1 AND schedule_type='at'
+           AND (execution_json ->> '$.sourceTaskId')='mybuddy-dots'
+           AND (execution_json ->> '$.target.taskId')='mybuddy-dots')",
+        [plan],
+        |row| row.get(0),
+    )?;
+    Ok(once.then(|| format!("{CRON_MERGE}{plan}")))
+}
+
+/// 待办 → 计划的反向关联：`merge_key = cron:<plan>`。
+fn linked_plan(db: &Connection, todo_id: &str) -> Result<Option<String>> {
+    let merge: Option<String> = db
+        .query_row(
+            "SELECT merge_key FROM dots_todos WHERE id=?",
+            [todo_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(merge.and_then(|key| key.strip_prefix(CRON_MERGE).map(str::to_string)))
+}
+
+/// 提前办完/归档：这条一次性计划不再到点打扰。
+fn disable_linked_plan(db: &Connection, todo_id: &str, now: i64) -> Result<()> {
+    let Some(plan) = linked_plan(db, todo_id)? else {
+        return Ok(());
+    };
+    db.execute(
+        "UPDATE cron_jobs SET enabled=0, updated_at=?2
+         WHERE id=?1 AND schedule_type='at' AND enabled=1",
+        params![plan, now],
+    )?;
+    Ok(())
+}
+
+/// 推后提醒：一次性计划的触发时间一起顺延；返回是否真的改到了计划。
+fn retime_linked_plan(db: &Connection, todo_id: &str, until: i64, now: i64) -> Result<bool> {
+    let Some(plan) = linked_plan(db, todo_id)? else {
+        return Ok(false);
+    };
+    let changed = db.execute(
+        "UPDATE cron_jobs SET schedule_expr=?2, updated_at=?3
+         WHERE id=?1 AND schedule_type='at' AND enabled=1",
+        params![plan, crate::cron_scheduler::format_iso8601_utc_ms(until), now],
+    )?;
+    Ok(changed > 0)
+}
+
 struct Settings {
     enabled: bool,
 }
@@ -325,6 +444,11 @@ pub(crate) fn capture(tx: &Connection, record: &CapturedNotification<'_>) -> Res
         record.dedupe_key,
     ) else {
         return Ok(());
+    };
+    // 一次性 Dots 提醒在计划创建时就已经有卡：触发通知必须折叠回那张卡，不能再开一张。
+    let merge_key = match merge_key {
+        Some(key) => Some(key),
+        None => cron_plan_merge(tx, record.dedupe_key)?,
     };
     // 捕获绝不能因为文案长度让通知写入回滚：超长一律截断，空标题跳过。
     let title = record.title.trim();
@@ -366,12 +490,15 @@ pub(crate) fn capture(tx: &Connection, record: &CapturedNotification<'_>) -> Res
         ).optional()?;
         if let Some((id, snoozed_until)) = active {
             let now = crate::core_lease::now_ms() as i64;
-            let keep_snooze = snoozed_until.map(|until| until > now).unwrap_or(false);
+            // 到点触发就该露出来：清空 snooze，正式变成未读到期态。
+            let due = merge_key.starts_with(CRON_MERGE);
+            let keep_snooze = !due && snoozed_until.map(|until| until > now).unwrap_or(false);
             tx.execute(
                 "UPDATE dots_todos SET merged_count=merged_count+1, title=?, body=?, updated_at=?,
-                    source_ref=?, read_at=CASE WHEN ? THEN read_at ELSE NULL END
+                    source_ref=?, read_at=CASE WHEN ? THEN read_at ELSE NULL END,
+                    snoozed_until=CASE WHEN ? THEN NULL ELSE snoozed_until END
                  WHERE id=?",
-                params![title, body, now, record.id, keep_snooze, id],
+                params![title, body, now, record.id, keep_snooze, due, id],
             )?;
             return Ok(());
         }
@@ -445,11 +572,16 @@ pub fn write(db: &mut Connection, command: Command) -> Result<Value> {
             if previous == next {
                 return Ok(json!({ "status": "unchanged" }));
             }
+            // 提前办完的那条一次性提醒不该再到点打扰。
+            let closing = matches!(next.as_str(), "done" | "archived");
             let done_at = if next == "done" { Some(now) } else { None };
             tx.execute(
                 "UPDATE dots_todos SET status=?2, done_at=coalesce(?3,done_at), updated_at=?4 WHERE id=?1",
                 params![id, next, done_at, now],
             )?;
+            if closing {
+                disable_linked_plan(&tx, &id, now)?;
+            }
             "saved"
         }
         Command::MarkRead { id, at } => {
@@ -466,6 +598,9 @@ pub fn write(db: &mut Connection, command: Command) -> Result<Value> {
                 params![id, until, now],
             )?;
             if changed == 0 { return Ok(json!({ "status": "missing" })) }
+            if retime_linked_plan(&tx, &id, until, now)? {
+                tx.execute("UPDATE dots_todos SET due_at=?2 WHERE id=?1", params![id, until])?;
+            }
             "saved"
         }
         Command::Settings { enabled, follow_up, follow_up_hours } => {
@@ -496,4 +631,228 @@ pub fn write(db: &mut Connection, command: Command) -> Result<Value> {
     };
     crate::request_control::commit(tx)?;
     Ok(json!({ "status": status, "id": created_id }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cron_plan::{Mutation, write as write_plan};
+    use crate::database::{APP_SCHEMA_SQL, register_sql_functions};
+
+    const PLAN: &str = "plan-site-record";
+
+    fn test_db() -> Result<Connection> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(APP_SCHEMA_SQL)?;
+        register_sql_functions(&db)?;
+        Ok(db)
+    }
+
+    fn plan(id: &str, schedule_type: &str, schedule_expr: &str, source: &str, target: &str) -> Mutation {
+        let execution = json!({
+            "reminder": null, "sourceTaskId": source,
+            "target": { "kind": "task", "taskId": target },
+            "maxRuns": null, "restartPolicy": null, "missedRuns": null, "cancelledAt": null,
+        });
+        serde_json::from_value(json!({
+            "kind": "save",
+            "row": {
+                "id": id, "name": "网站备案提醒", "prompt": "提醒我提交备案材料",
+                "schedule_type": schedule_type, "schedule_expr": schedule_expr,
+                "timezone": "Asia/Shanghai", "space_id": null, "cwd": null, "enabled": 1,
+                "created_at": 1, "updated_at": 1, "last_run_at": null, "permission_mode": null,
+                "welcome_mode": null, "model_id": null, "expert_id": null,
+                "skill_ids_json": "[]", "connector_ids_json": "[]",
+                "effective_from": null, "effective_to": null, "project_id": null,
+                "execution_json": execution.to_string(),
+            },
+        }))
+        .expect("plan save frame decodes")
+    }
+
+    fn fire_at() -> i64 {
+        crate::core_lease::now_ms() as i64 + 7_200_000
+    }
+
+    fn once_plan(id: &str, fire: i64) -> Mutation {
+        plan(
+            id,
+            "at",
+            &crate::cron_scheduler::format_iso8601_utc_ms(fire),
+            "mybuddy-dots",
+            "mybuddy-dots",
+        )
+    }
+
+    fn card_id(db: &Connection) -> Result<Option<String>> {
+        Ok(db
+            .query_row(
+                "SELECT id FROM dots_todos WHERE merge_key=?",
+                [format!("{CRON_MERGE}{PLAN}")],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    fn claimable(db: &Connection, now: i64) -> Result<Vec<Value>> {
+        let rows = read(
+            db,
+            Query::Claimable { mode: "daily".into(), hours: 1, now, limit: Some(10) },
+        )?;
+        Ok(rows.as_array().cloned().unwrap_or_default())
+    }
+
+    #[test]
+    fn a_dots_once_plan_creates_one_visible_card_that_does_not_nag_early() -> Result<()> {
+        let mut db = test_db()?;
+        let now = crate::core_lease::now_ms() as i64;
+        let fire = fire_at();
+        assert!(write_plan(&mut db, once_plan(PLAN, fire))?);
+
+        let (kind, merge, status, due, snoozed, read_at, merged): (
+            String,
+            String,
+            String,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+            i64,
+        ) = db.query_row(
+            "SELECT source_kind, merge_key, status, due_at, snoozed_until, read_at, merged_count
+             FROM dots_todos WHERE merge_key=?",
+            [format!("{CRON_MERGE}{PLAN}")],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                ))
+            },
+        )?;
+        assert_eq!(kind, "reminder");
+        assert_eq!(merge, format!("{CRON_MERGE}{PLAN}"));
+        assert_eq!(status, "inbox");
+        assert_eq!(due, Some(fire));
+        assert_eq!(snoozed, Some(fire), "到点前用 snooze 顶住跟催");
+        assert_eq!(read_at, None);
+        assert_eq!(merged, 1);
+
+        assert!(claimable(&db, now)?.is_empty(), "到点前不得进入跟催候选");
+        assert_eq!(claimable(&db, fire + 1)?.len(), 1, "到点后进入跟催候选");
+
+        // 周期计划与派给其它任务的计划保持现状：不进收件箱。
+        assert!(write_plan(&mut db, plan("plan-daily", "every", "24h", "mybuddy-dots", "mybuddy-dots"))?);
+        assert!(write_plan(&mut db, plan("plan-task", "at", &crate::cron_scheduler::format_iso8601_utc_ms(fire), "mybuddy-dots", "task-other"))?);
+        let cards: i64 =
+            db.query_row("SELECT count(*) FROM dots_todos WHERE merge_key IS NOT NULL", [], |row| row.get(0))?;
+        assert_eq!(cards, 1);
+
+        // 收件箱关闭时不写新卡，和通知捕获同一口径。
+        db.execute(
+            "INSERT INTO core_dots_control_config(key,value_json) VALUES ('todoInbox','{\"enabled\":false}')",
+            [],
+        )?;
+        assert!(write_plan(&mut db, once_plan("plan-off", fire + 1_000))?);
+        let off: i64 = db.query_row(
+            "SELECT count(*) FROM dots_todos WHERE merge_key=?",
+            [format!("{CRON_MERGE}plan-off")],
+            |row| row.get(0),
+        )?;
+        assert_eq!(off, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn the_firing_notice_folds_into_the_same_card_and_clears_the_snooze() -> Result<()> {
+        let mut db = test_db()?;
+        let fire = fire_at();
+        assert!(write_plan(&mut db, once_plan(PLAN, fire))?);
+
+        let dedupe = format!("dots-timer:{PLAN}:{fire}");
+        let notice = CapturedNotification {
+            id: "notice-1",
+            notification_type: "reminder.due",
+            title: "网站备案提醒",
+            body: Some("定时跟进已到期。你可以让 Dots 继续处理。"),
+            source_id: Some(PLAN),
+            dedupe_key: Some(&dedupe),
+            created_at: fire,
+        };
+        capture(&db, &notice)?;
+        capture(&db, &notice)?;
+
+        let count: i64 = db.query_row(
+            "SELECT count(*) FROM dots_todos WHERE merge_key=?",
+            [format!("{CRON_MERGE}{PLAN}")],
+            |row| row.get(0),
+        )?;
+        assert_eq!(count, 1, "到点通知折叠回原卡，不新建第二条");
+        let (snoozed, read_at, merged): (Option<i64>, Option<i64>, i64) = db.query_row(
+            "SELECT snoozed_until, read_at, merged_count FROM dots_todos WHERE merge_key=?",
+            [format!("{CRON_MERGE}{PLAN}")],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        assert_eq!(snoozed, None, "到点后清空 snooze");
+        assert_eq!(read_at, None, "到点后是未读到期态");
+        assert!(merged >= 2);
+        assert_eq!(claimable(&db, fire + 1)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn finishing_the_card_early_disables_the_plan() -> Result<()> {
+        let mut db = test_db()?;
+        let fire = fire_at();
+        assert!(write_plan(&mut db, once_plan(PLAN, fire))?);
+        let id = card_id(&db)?.expect("card exists");
+        write(&mut db, Command::SetStatus { id, status: "done".into(), expected_updated_at: None })?;
+        let enabled: i64 = db.query_row("SELECT enabled FROM cron_jobs WHERE id=?", [PLAN], |row| row.get(0))?;
+        assert_eq!(enabled, 0, "提前办完不再到点打扰");
+        Ok(())
+    }
+
+    #[test]
+    fn snoozing_the_card_moves_the_plan() -> Result<()> {
+        let mut db = test_db()?;
+        let fire = fire_at();
+        assert!(write_plan(&mut db, once_plan(PLAN, fire))?);
+        let id = card_id(&db)?.expect("card exists");
+        let later = fire + 86_400_000;
+        write(&mut db, Command::Snooze { id: id.clone(), until: later })?;
+
+        let (expr, enabled): (String, i64) =
+            db.query_row("SELECT schedule_expr, enabled FROM cron_jobs WHERE id=?", [PLAN], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?;
+        assert_eq!(expr, crate::cron_scheduler::format_iso8601_utc_ms(later), "计划触发时间一起顺延");
+        assert_eq!(enabled, 1, "顺延不改变启停");
+        let due: Option<i64> =
+            db.query_row("SELECT due_at FROM dots_todos WHERE id=?", [&id], |row| row.get(0))?;
+        assert_eq!(due, Some(later), "卡的截止时间跟着走，不会显示成逾期");
+        Ok(())
+    }
+
+    #[test]
+    fn removing_the_plan_archives_the_card() -> Result<()> {
+        let mut db = test_db()?;
+        let fire = fire_at();
+        assert!(write_plan(&mut db, once_plan(PLAN, fire))?);
+        let current = crate::sqlite_rows::records(&db, "SELECT * FROM cron_jobs WHERE id=?", [PLAN])?
+            .pop()
+            .expect("plan row");
+        let remove: Mutation =
+            serde_json::from_value(json!({ "kind": "remove", "id": PLAN, "expected": current }))?;
+        assert!(write_plan(&mut db, remove)?);
+        let status: String = db.query_row(
+            "SELECT status FROM dots_todos WHERE merge_key=?",
+            [format!("{CRON_MERGE}{PLAN}")],
+            |row| row.get(0),
+        )?;
+        assert_eq!(status, "archived");
+        Ok(())
+    }
 }

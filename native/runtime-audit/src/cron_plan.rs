@@ -3,6 +3,8 @@ use rusqlite::{Connection, OptionalExtension, Params, params, params_from_iter, 
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+const DOTS_TASK_ID: &str = "mybuddy-dots";
+
 const COLUMNS: &[&str] = &[
     "id",
     "name",
@@ -231,6 +233,58 @@ fn same_provenance(db: &Connection, id: &str, provenance: &Provenance) -> Result
     }
 }
 
+/// `mybuddy-dots` 自己的一次性提醒：发起方和目标都是 Dots，到点只提醒、不回话。
+/// 返回 (标题, 正文, 触发毫秒)；其它计划一律不进待办收件箱。
+fn dots_once_reminder(row: &Map<String, Value>) -> Option<(String, Option<String>, i64)> {
+    if row.get("schedule_type").and_then(Value::as_str) != Some("at")
+        || !matches!(row.get("enabled"), Some(Value::Number(number)) if number.as_i64() == Some(1))
+    {
+        return None;
+    }
+    let execution: Value =
+        serde_json::from_str(row.get("execution_json").and_then(Value::as_str)?).ok()?;
+    if execution.get("sourceTaskId").and_then(Value::as_str) != Some(DOTS_TASK_ID)
+        || execution
+            .get("target")
+            .and_then(|target| target.get("taskId"))
+            .and_then(Value::as_str)
+            != Some(DOTS_TASK_ID)
+    {
+        return None;
+    }
+    let title = row.get("name").and_then(Value::as_str)?.trim().to_string();
+    if title.is_empty() {
+        return None;
+    }
+    let fire_at =
+        crate::cron_scheduler::parse_iso8601_utc_ms(row.get("schedule_expr")?.as_str()?)?;
+    Some((
+        title,
+        row.get("prompt").and_then(Value::as_str).map(str::to_string),
+        fire_at,
+    ))
+}
+
+/// 把 `cron_jobs` 的当前行同步成待办收件箱里的那张卡（或归档）。
+/// 计划写入、删除、启停都在各自的事务里调用它，调用方不必再判断计划类型。
+pub(crate) fn sync_reminder_todo(db: &Connection, plan_id: &str) -> Result<()> {
+    let now = crate::core_lease::now_ms() as i64;
+    let row = records(db, "SELECT * FROM cron_jobs WHERE id=?", [plan_id])?
+        .pop()
+        .and_then(|value| value.as_object().cloned());
+    match row.as_ref().and_then(dots_once_reminder) {
+        Some((title, body, fire_at)) => crate::dots_todo_data::sync_cron_reminder(
+            db,
+            plan_id,
+            &title,
+            body.as_deref(),
+            fire_at,
+            now,
+        ),
+        None => crate::dots_todo_data::archive_cron_reminder(db, plan_id, now),
+    }
+}
+
 fn save(
     db: &Connection,
     row: Map<String, Value>,
@@ -327,6 +381,8 @@ fn save(
         }
         None => {}
     }
+    // 计划行就是提醒的唯一来源：同一事务里把待办收件箱对齐过去。
+    sync_reminder_todo(db, id)?;
     Ok(true)
 }
 
@@ -373,5 +429,7 @@ pub(crate) fn remove_plan(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<()
         delete_cascade_by_single_pk(tx, "cron_runs", "id", &run)?;
     }
     delete_cascade_by_single_pk(tx, "cron_jobs", "id", id)?;
+    // 计划没了，卡也不能留：否则收件箱里会躺一张永远不会到点的提醒。
+    sync_reminder_todo(tx, id)?;
     Ok(())
 }

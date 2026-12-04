@@ -362,6 +362,22 @@ pub(crate) fn parse_iso8601_utc_ms(expr: &str) -> Option<i64> {
     Some(wall_ms - offset_minutes * 60_000)
 }
 
+/// Inverse of [`parse_iso8601_utc_ms`] for the `at` schedule form: epoch ms → `...Z`.
+/// Re-scheduling a one-shot plan from the todo inbox writes this back into `schedule_expr`.
+pub(crate) fn format_iso8601_utc_ms(ms: i64) -> String {
+    let days = ms.div_euclid(86_400_000);
+    let rem = ms.rem_euclid(86_400_000);
+    let (year, month, day) = crate::work_scheduler::civil_from_days(days);
+    let seconds = rem / 1_000;
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        seconds / 3_600,
+        (seconds % 3_600) / 60,
+        seconds % 60,
+        rem % 1_000
+    )
+}
+
 fn within_effective_range(job: &CronJobRow, at_ms: i64) -> &'static str {
     if let Some(from) = job.effective_from
         && at_ms < from

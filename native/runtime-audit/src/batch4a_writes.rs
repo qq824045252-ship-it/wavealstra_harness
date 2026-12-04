@@ -796,6 +796,8 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
                     connector_ids_json, effective_from, effective_to, project_id, execution_json
                 ],
             )?;
+            // 取消/改写一条 Dots 一次性提醒，收件箱里的卡跟着走。
+            crate::cron_plan::sync_reminder_todo(&tx, &id)?;
             json!({ "ok": true })
         }
         Request::CronSetEnabled {
@@ -807,6 +809,8 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
                 "UPDATE cron_jobs SET enabled = ?1, updated_at = ?2 WHERE id = ?3",
                 params![enabled, updated_at, id],
             )?;
+            // 启停一条 Dots 一次性提醒，待办卡跟着建/归档，别留一张永远不会到点的卡。
+            crate::cron_plan::sync_reminder_todo(&tx, &id)?;
             json!({ "ok": true })
         }
         Request::CronRemoveJob { id } => {
