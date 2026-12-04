@@ -796,16 +796,18 @@ export class PiNodeHost {
             const noopHelpers: ActiveProgressReporter = { reportProgress: async () => undefined };
             const outcome = await this.runPiControlDispatch(agent, rpcDispatch, noopHelpers);
             if (outcome.status === "completed") {
-              await client.replyHostControl(invoke.callId, { ok: true, result: outcome.result }).catch(() => undefined);
+              await client.replyHostControl(invoke.callId, { ok: true, result: outcome.result })
+                .catch(error => console.warn("[PiNodeHost] host control reply failed:", error));
             } else {
               await client.replyHostControl(invoke.callId, {
                 ok: false,
                 errorMessage: outcome.errorMessage || "Pi Node Host control call failed",
-              }).catch(() => undefined);
+              }).catch(error => console.warn("[PiNodeHost] host control reply failed:", error));
             }
           } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
-            await client.replyHostControl(invoke.callId, { ok: false, errorMessage: msg }).catch(() => undefined);
+            await client.replyHostControl(invoke.callId, { ok: false, errorMessage: msg })
+              .catch(replyError => console.warn("[PiNodeHost] host control reply failed:", replyError));
           }
         })();
       });
@@ -932,22 +934,15 @@ export class PiNodeHost {
       waitForSettled?: boolean;
       dotsRecovery?: RuntimeDotsRecoveryGuard;
     };
-    const req: AgentPromptRequest = {
-      ...payload,
-      taskId: dispatch.execution.taskId,
-      userMessageId: payload.userMessageId ?? dispatch.execution.idempotencyKey,
-      assistantMessageId: payload.assistantMessageId ?? `asst-${dispatch.execution.idempotencyKey}`,
-      text: typeof payload.text === "string"
-        ? payload.text
-        : (typeof payload.prompt === "string" ? payload.prompt : ""),
-    } as AgentPromptRequest;
+    const req = this.promptRequestFor(dispatch, payload);
 
     const deferred = { status: "paused" as const, result: { dotsRecoveryDeferred: true } };
     let existing: Awaited<ReturnType<AgentService["findSubmission"]>>;
     try { existing = await agent.findSubmission(req.taskId, req.userMessageId); }
     catch { if (dotsRecovery) return deferred; }
     if (existing?.receipt) {
-      await helpers.reportProgress({ kind: "submission_receipt", result: existing }).catch(() => undefined);
+      try { await helpers.reportProgress({ kind: "submission_receipt", result: existing }); }
+      catch (error) { console.warn("[PiNodeHost] submission receipt delivery failed:", error); }
       await this.flushDurableSnapshot(agent, req.taskId);
       if (existing.receipt.status === "done") return { status: "completed", result: existing };
       if (existing.receipt.status === "unanswered") return { status: "unknown", result: existing };
@@ -969,7 +964,8 @@ export class PiNodeHost {
 
     const accepted = await agent.prompt(req, { durableAdmissionOnly: payload.durableAdmissionOnly ?? true,
       foregroundUser: dispatch.execution.sourceRole === "ui" && !dotsRecovery });
-    await helpers.reportProgress({ kind: "submission_receipt", result: accepted }).catch(() => undefined);
+    try { await helpers.reportProgress({ kind: "submission_receipt", result: accepted }); }
+    catch (error) { console.warn("[PiNodeHost] submission receipt delivery failed:", error); }
     await this.flushDurableSnapshot(agent, req.taskId);
     if (accepted.cancelled) return { status: "cancelled", result: accepted };
     if (accepted.error) return { status: "failed", result: accepted, errorMessage: accepted.error.message };
@@ -978,6 +974,21 @@ export class PiNodeHost {
     const settled = await agent.waitForSubmission(accepted.receipt);
     await this.flushDurableSnapshot(agent, req.taskId);
     return this.settledResult(settled);
+  }
+
+  private promptRequestFor(
+    dispatch: CoreExecutionDispatch,
+    payload: Partial<AgentPromptRequest> & { prompt?: string },
+  ): AgentPromptRequest {
+    return {
+      ...payload,
+      taskId: dispatch.execution.taskId,
+      userMessageId: payload.userMessageId ?? dispatch.execution.idempotencyKey,
+      assistantMessageId: payload.assistantMessageId ?? `asst-${dispatch.execution.idempotencyKey}`,
+      text: typeof payload.text === "string"
+        ? payload.text
+        : (typeof payload.prompt === "string" ? payload.prompt : ""),
+    } as AgentPromptRequest;
   }
 
   /**
@@ -1037,6 +1048,16 @@ export class PiNodeHost {
       case "deleteUserMessage": {
         await agent.deleteUserMessage(payload.request as AgentDeleteUserMessageRequest);
         return { status: "completed", result: { ok: true } };
+      }
+      case "prompt_admit": {
+        const request = { ...payload } as Record<string, unknown>;
+        for (const key of ["controlAction", "waitForSettled", "dotsRecovery", "durableAdmissionOnly"]) delete request[key];
+        const req = this.promptRequestFor(dispatch, request as Partial<AgentPromptRequest> & { prompt?: string });
+        // Admission is the whole contract here: the turn keeps streaming through HostEvent, so the
+        // caller never waits on a Core execution run (or a progress frame) for a healthy generation.
+        const accepted = await agent.prompt(req, { durableAdmissionOnly: true, foregroundUser: true });
+        await this.flushDurableSnapshot(agent, req.taskId);
+        return { status: "completed", result: accepted };
       }
       case "findSubmission": {
         const res = await agent.findSubmission(String(payload.taskId), String(payload.operationId));

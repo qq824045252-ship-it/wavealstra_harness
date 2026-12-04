@@ -7622,8 +7622,14 @@ export class AgentService {
     }
     if (this.executionMode === "isolated-client") {
       const opId = req.userMessageId?.trim() || randomUUID();
+      const admitted = { ...req, userMessageId: opId };
+      if (options?.durableAdmissionOnly !== false) {
+        // Admission is a direct host RPC. The turn itself keeps streaming through HostEvent, so
+        // agent:prompt never holds a timer on a healthy generation: a lost submission_receipt
+        // used to turn a long turn into "Core Pi execution timed out" while the UI was live.
+        return await this.dispatchHostControl<AgentPromptResult>("prompt_admit", admitted, { taskId: req.taskId });
+      }
       const executionId = `pi:${req.taskId}:${opId}`;
-      const waitForSettled = options?.durableAdmissionOnly === false;
       this.trackRemoteExecution(req.taskId, executionId);
       try {
         return await this.submitCorePiExecution<AgentPromptResult>({
@@ -7631,10 +7637,9 @@ export class AgentService {
           idempotencyKey: opId,
           taskId: req.taskId,
           kind: "pi_turn",
-          payload: { ...req, userMessageId: opId, durableAdmissionOnly: options?.durableAdmissionOnly ?? true, waitForSettled: true },
-          resolveOnProgress: waitForSettled ? undefined : progress => (
-            progress.kind === "submission_receipt" ? progress.result as AgentPromptResult : undefined
-          ),
+          // Only callers that explicitly wait for settlement (dotsRecovery, scripts) use the
+          // Core execution queue; foreground sends above bypass it.
+          payload: { ...admitted, durableAdmissionOnly: false, waitForSettled: true },
         });
       } catch (err) {
         this.untrackRemoteExecution(req.taskId, executionId);

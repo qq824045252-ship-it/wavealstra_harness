@@ -19,6 +19,7 @@ import { assertExpectedPiVersion, installedPiVersion, readExpectedPiVersion } fr
 import { CoreBusinessClient } from "../src/main/platform/core-business-client";
 import { initializeCoreDatabase, shutdownCoreWorker } from "../src/main/platform/core-client";
 import { locateRuntimeAudit } from "../src/main/platform/runtime-audit";
+import type { AgentPromptResult } from "../src/shared/agent-ipc";
 import type { Models } from "@earendil-works/pi-ai";
 
 function alive(pid: number): boolean {
@@ -504,10 +505,15 @@ async function main() {
       role: "ui",
       clientId: "test-check-1",
     });
-    await until(async () => {
-      const exec = await checkClient.executionStatus("pi:task-graceful:msg-graceful-1");
-      return exec.execution?.status === "completed";
-    }, "Core marks graceful execution completed");
+    // Foreground prompts admit through a direct host RPC, so there is no pi_turn execution row.
+    // The durable submission is the surviving record: the host must still know it and settle it.
+    const foundGraceful = await checkClient.callHostControl<AgentPromptResult>("findSubmission",
+      { taskId: "task-graceful", operationId: "msg-graceful-1" }, "task-graceful");
+    assert(foundGraceful?.receipt, "host keeps the admitted submission after the Main client disconnects");
+    const settledGraceful = await checkClient.callHostControl<AgentPromptResult>("submissionStatus",
+      { receipt: foundGraceful.receipt, wait: true }, "task-graceful");
+    assert.equal(settledGraceful.error, undefined, JSON.stringify(settledGraceful.error));
+    assert.equal(settledGraceful.receipt?.status, "done", "host completed the admitted turn without Main");
     const statusAfterGraceful = await checkClient.piHost<{ activeHost?: { pid?: number; alive?: boolean } }>({ action: "status" });
     assert.equal(statusAfterGraceful?.activeHost?.pid, piHostPid, "RC-20: Same Pi Host PID remains active after UI quit");
     assert.equal(statusAfterGraceful?.activeHost?.alive, true);
@@ -537,10 +543,12 @@ async function main() {
       role: "ui",
       clientId: "test-check-2",
     });
-    await until(async () => {
-      const exec = await checkSigkillClient.executionStatus("pi:task-sigkill:msg-sigkill-1");
-      return exec.execution?.status === "completed";
-    }, "Core marks sigkill execution completed");
+    const foundSigkill = await checkSigkillClient.callHostControl<AgentPromptResult>("findSubmission",
+      { taskId: "task-sigkill", operationId: "msg-sigkill-1" }, "task-sigkill");
+    assert(foundSigkill?.receipt, "host keeps the admitted submission after Main is SIGKILLed");
+    const settledSigkill = await checkSigkillClient.callHostControl<AgentPromptResult>("submissionStatus",
+      { receipt: foundSigkill.receipt, wait: true }, "task-sigkill");
+    assert.equal(settledSigkill.receipt?.status, "done", "host completed the admitted turn after Main was SIGKILLed");
     await checkSigkillClient.close();
     console.log("PASS RC-20B: Forced Electron Main SIGKILL leaves Core + isolated Pi Node Host executing without launching new Electron host");
 
