@@ -4,7 +4,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from '
 import { open, rename, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
-import type { Context } from '@earendil-works/chord';
+import type { Context } from '@earendil-works/chord/context';
 import { CURRENT_SQLITE_SCHEMA_VERSION, SqliteStorage } from '@earendil-works/pi-durable/storage/sqlite';
 import { DurableSqliteDatabase } from './DurableSqliteDatabase';
 import { syncPublishedDirectory } from '../../platform/fs-durability';
@@ -89,7 +89,7 @@ async function discardOldArtifacts(directory: string): Promise<void> {
 }
 async function artifactKind(path: string, context: Context): Promise<'empty' | 'old' | 'current'> {
   if (lstatSync(path).size === 0) return 'empty';
-  const database = await DurableSqliteDatabase.open(path, { readonly: true });
+  const database = await DurableSqliteDatabase.open(path, {  });
   try {
     const schema = await database.get<{ name: string }>("SELECT name FROM sqlite_master WHERE type='table' AND name='durable_schema'");
     if (!schema) return 'old';
@@ -99,7 +99,7 @@ async function artifactKind(path: string, context: Context): Promise<'empty' | '
   } finally { await database.close(); }
   // Exact schema alone is not proof that the current artifact is healthy.
   // Invalid current metadata is an error, never permission to erase live facts.
-  const current = await SqliteStorage.openReadOnly(await DurableSqliteDatabase.open(path, { readonly: true }));
+  const current = await SqliteStorage.open(await DurableSqliteDatabase.open(path, {  }));
   await current.close(context);
   return 'current';
 }

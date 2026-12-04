@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { copyJson, type JsonRepresentation } from "@earendil-works/chord";
+import { copyJson, type JsonRepresentation } from "@earendil-works/chord/json";
 import { withAbortSignal } from "@earendil-works/chord/context";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";

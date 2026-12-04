@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { mkdir, readFile, realpath, rmdir, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { copyJson, type JsonRepresentation } from "@earendil-works/chord";
+import { copyJson, type JsonRepresentation } from "@earendil-works/chord/json";
 import { withAbortSignal, type Context } from "@earendil-works/chord/context";
 import { getSupportedThinkingLevels, type Message } from "@earendil-works/pi-ai";
 import {
@@ -869,7 +869,7 @@ async function runChild(item: PlannedChild, dispatch: Dispatch, api: ToolExecuti
             if (!acceptingSteers) return { unavailable: "child_cancelling" };
             const live = await tx.doc(LiveDoc, created.id);
             if (!live.run || live.run.afterRun !== undefined) return { unavailable: "conversation_idle" };
-            await child.submit(tx, { type: "input", content: instruction, requestId: key, whenBusy: "steer",
+            await child.admit(tx, { type: "input", content: instruction, requestId: key, whenBusy: "steer",
               whenIdle: "reject", entry: { kind: STEER_ENTRY_KIND, data: { requestId, origin } } });
             await recordSteerInstruction(tx, created.id, key, instruction, origin);
             return null;

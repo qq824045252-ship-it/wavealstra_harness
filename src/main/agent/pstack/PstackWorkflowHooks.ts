@@ -61,7 +61,7 @@ export function createPstackWorkflowHooks(options: WorkflowOptions) {
     const identity = "[MyBuddy pstack " + inputs.join(",") + "]";
     const nudges = messages.filter(text => text.startsWith(identity)).length;
     if (nudges >= 2) return { unfinished: "pstack 工作流尚未通过完成检查。当前剧本为 " + run.playbook + "。请查看当前阶段，补齐证据，或记录具体阻碍。" } as const;
-    return { continue: identity + " The native workflow has not completed. Call pstack_workflow status, then finish the required phase or call block with the specific dependency." } as const;
+    return { kind: "continue" as const, continue: identity + " The native workflow has not completed. Call pstack_workflow status, then finish the required phase or call block with the specific dependency." } as const;
   }
   const afterResponse: GenerationHooks["afterResponse"] = async (answer, api, ctx) => {
     if (!options.active() || !["stop", "length", "toolUse"].includes(answer.stopReason) || answer.content.some(c => c.type === "toolCall")) return;
@@ -97,7 +97,7 @@ export function createPstackWorkflowHooks(options: WorkflowOptions) {
     const current = await currentWorkflow(api, ctx);
     if (!current) return;
     const result = await gate(api, ctx, current);
-    return result?.continue ? { continue: result.continue } : undefined;
+    return result?.continue ? { kind: "continue" as const, continue: result.continue } : undefined;
   };
   return { beforeTool, onYield, afterResponse, afterTool: captureAuthoredSkill(options) };
 }

@@ -1,7 +1,7 @@
 import { isGatewayConversation } from "../../../shared/gateway-task";
 import { DOTS_TASK_ID } from "../../../shared/dots";
 import { randomUUID } from "node:crypto";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Message, Models } from "@earendil-works/pi-ai";
 import type { Conversation, Cursor, EntryId, EntryRecord } from "@earendil-works/pi-durable";

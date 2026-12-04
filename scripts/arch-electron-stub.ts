@@ -27,7 +27,19 @@ export class WebContentsView {
   setVisible(): void {}
   setBounds(): void {}
 }
-export default { app, shell, BrowserWindow, WebContentsView };
+export class BaseWindow {
+  contentView = {
+    addChildView: (): void => undefined,
+    removeChildView: (): void => undefined,
+  };
+  isDestroyed(): boolean { return false; }
+  destroy(): void {}
+}
+export const session = {
+  fromPartition: () => ({ setPermissionRequestHandler: () => undefined }),
+  defaultSession: { setPermissionRequestHandler: () => undefined },
+};
+export default { app, shell, BrowserWindow, WebContentsView, BaseWindow, session };
 export const dialog = { showSaveDialog: async () => ({ canceled: true }) };
 
 /** No encryption available in this non-Electron fixture. Never silently store plaintext. */

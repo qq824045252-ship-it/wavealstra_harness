@@ -1,18 +1,20 @@
 diff --git a/dist/config.d.ts b/dist/config.d.ts
-index a1f218a4a88ec94c1b8a0cfc3a571cfdb4b70274..1073f74bdb96e28258b28faab93c60030a003f56 100644
+index 30f0d69..62f727e 100644
 --- a/dist/config.d.ts
 +++ b/dist/config.d.ts
-@@ -124,3 +124,5 @@ export declare function getSessionsDir(): string;
+@@ -138,4 +138,6 @@ export declare function getSessionsDir(): string;
+ /** Get path to debug log file */
  export declare function getDebugLogPath(): string;
  export {};
- //# sourceMappingURL=config.d.ts.map
 +/** Host-supplied URL of the original bundled Codemode worker. */
 +export declare function setCodemodeWorkerUrl(url: URL): void;
+ //# sourceMappingURL=config.d.ts.map
+\ No newline at end of file
 diff --git a/dist/config.js b/dist/config.js
-index 62eb303e5ca396e4107081868790506673344faa..15e3d5a0979fb5735cbc07a0d700bc8d6e554b79 100644
+index fc54807..aa77a18 100644
 --- a/dist/config.js
 +++ b/dist/config.js
-@@ -363,7 +363,9 @@ export function getReadmePath() {
+@@ -382,7 +382,9 @@ export function getReadmePath() {
  }
  /** Get path to docs directory */
  export function getDocsPath() {
@@ -23,7 +25,7 @@ index 62eb303e5ca396e4107081868790506673344faa..15e3d5a0979fb5735cbc07a0d700bc8d
  }
  /** Get path to examples directory */
  export function getExamplesPath() {
-@@ -392,6 +394,10 @@ export function getBundledInteractiveAssetPath(name) {
+@@ -411,6 +413,10 @@ export function getBundledInteractiveAssetPath(name) {
      return join(getInteractiveAssetsDir(), name);
  }
  let quickJSWasmPath;
@@ -34,7 +36,7 @@ index 62eb303e5ca396e4107081868790506673344faa..15e3d5a0979fb5735cbc07a0d700bc8d
  /** Called by the Bun entry with the path of the QuickJS wasm file embedded in the compiled executable. */
  export function setEmbeddedQuickJSWasmPath(path) {
      quickJSWasmPath = path;
-@@ -421,6 +427,7 @@ let codemodeWorkerDataUrl;
+@@ -440,6 +446,7 @@ let codemodeWorkerDataUrl;
   * The Bun and Node release builds both pass the worker as an extra entrypoint.
   */
  export function getCodemodeWorkerSpecifier() {
@@ -43,14 +45,13 @@ index 62eb303e5ca396e4107081868790506673344faa..15e3d5a0979fb5735cbc07a0d700bc8d
      const specifier = resolveCodemodeWorkerSpecifier(runtime, import.meta.url);
      if (runtime !== "bundled-node" || !(specifier instanceof URL))
 diff --git a/dist/extensions/mcp/index.d.ts b/dist/extensions/mcp/index.d.ts
-index 2ee96fad28b6b73c84a3a9410e56cc78c16ab807..9d157dd00d167587a57dba3a1e18e13ecef7f2e5 100644
+index 2ee96fa..fd8c044 100644
 --- a/dist/extensions/mcp/index.d.ts
 +++ b/dist/extensions/mcp/index.d.ts
 @@ -30,7 +30,33 @@ import { type LoadedMcpConfig, type McpServerConfigPatch, type McpServerEntry }
  import type { McpOAuthCredentialStore } from "./oauth.ts";
  import type { McpTransportFactory } from "./runtime.ts";
  export type { McpTransportFactory } from "./runtime.ts";
-+
 +/** Host-side desktop integration; never exported to model tools or codemode. */
 +export interface McpHostServerStatus {
 +    name: string;
@@ -58,6 +59,7 @@ index 2ee96fad28b6b73c84a3a9410e56cc78c16ab807..9d157dd00d167587a57dba3a1e18e13e
 +    enabled: boolean;
 +    toolCount: number;
 +    resourceCount: number;
++    hasResources?: boolean;
 +    exposure: string;
 +    error?: string;
 +    oauth: boolean;
@@ -68,7 +70,7 @@ index 2ee96fad28b6b73c84a3a9410e56cc78c16ab807..9d157dd00d167587a57dba3a1e18e13e
 +    getStatus(): McpHostSnapshot;
 +    close(): Promise<void>;
 +    reconnect(name: string): Promise<void>;
-+    signIn(name: string, prompt: import('./oauth.ts').McpSignInPrompt): Promise<void>;
++    signIn(name: string, prompt: import('./oauth.ts').McpSignInPrompt, cancel?: AbortSignal): Promise<void>;
 +    signOut(name: string): Promise<boolean>;
 +}
 +
@@ -81,12 +83,21 @@ index 2ee96fad28b6b73c84a3a9410e56cc78c16ab807..9d157dd00d167587a57dba3a1e18e13e
      loadConfig?: (ctx: ExtensionContext) => LoadedMcpConfig;
      /** Defaults to stdio and streamable HTTP transports built from the server config. */
 diff --git a/dist/extensions/mcp/index.js b/dist/extensions/mcp/index.js
-index fa266f3c5a398afc16cb57bac2f2a7c7db3c6ac2..b281af872a009ba7beed97ef334d87f17fee9884 100644
+index 073dcb0..b0995c7 100644
 --- a/dist/extensions/mcp/index.js
 +++ b/dist/extensions/mcp/index.js
-@@ -220,7 +220,20 @@ export function createMcpExtension(options = {}) {
-                 override: entry.override !== undefined,
-             }));
+@@ -122,7 +122,7 @@ export function renderServersSection(servers) {
+         : Math.min(MAX_SERVER_DESCRIPTION_CHARS, Math.floor((MAX_SERVERS_SECTION_CHARS - size(kept)) / kept) - 2);
+     const lines = listed.slice(0, kept).map((server, index) => {
+         const summary = perServer > 0
+-            ? truncate(mcpServerSummary(server.entry.config.description, server.connection?.instructions), perServer)
++            ? truncate(mcpServerSummary(server.entry.config.description, undefined), perServer)
+             : "";
+         return summary ? `${heads[index]}: ${summary}` : heads[index];
+     });
+@@ -230,7 +230,21 @@ export function createMcpExtension(options = {}) {
+             return work;
+         };
          const listeners = new Set();
 +        let hostContext;
 +        const hostSnapshot = () => ({
@@ -94,7 +105,8 @@ index fa266f3c5a398afc16cb57bac2f2a7c7db3c6ac2..b281af872a009ba7beed97ef334d87f1
 +                const c = server.connection;
 +                const url = c?.oauthUrl;
 +                return { name: server.entry.name, state: !isEnabled(server) ? 'disabled' : c?.state ?? 'connecting',
-+                    enabled: isEnabled(server), toolCount: c?.tools.length ?? 0, resourceCount: c?.resources.length ?? 0,
++                    enabled: isEnabled(server), toolCount: c?.tools.length ?? 0,
++                    hasResources: !!c?.hasResources, resourceCount: c?.hasResources ? 1 : 0,
 +                    exposure: exposureOf(server.entry), error: c?.error, oauth: !!url,
 +                    hasCredentials: !!(url && credentials?.tokens(server.entry.name, url)) };
 +            }), errors: [...configErrors],
@@ -105,14 +117,14 @@ index fa266f3c5a398afc16cb57bac2f2a7c7db3c6ac2..b281af872a009ba7beed97ef334d87f1
              for (const listener of listeners)
                  listener();
          };
-@@ -871,7 +884,41 @@ export function createMcpExtension(options = {}) {
+@@ -966,7 +980,41 @@ export function createMcpExtension(options = {}) {
              ensureDiscoveryActive(ctx);
              ctx.ui.notify(`Signed in to MCP server "${name}" (${server.connection?.tools.length ?? 0} tools).`, "info");
          };
 +        const hostServer = async (name) => {
-+            if (!sessionActive) throw new Error('MCP session is closed');
++            if (session.signal.aborted) throw new Error('MCP session is closed');
 +            await pending;
-+            if (!sessionActive) throw new Error('MCP session is closed');
++            if (session.signal.aborted) throw new Error('MCP session is closed');
 +            const server = findServer(name);
 +            if (!server) throw new Error('MCP server is not enabled in this session: ' + name);
 +            if (!isEnabled(server)) throw new Error('MCP server is disabled: ' + name);
@@ -121,17 +133,17 @@ index fa266f3c5a398afc16cb57bac2f2a7c7db3c6ac2..b281af872a009ba7beed97ef334d87f1
 +        options.onController?.({
 +            getStatus: hostSnapshot,
 +            close: async () => {
-+                sessionActive = false; hostContext = undefined; generation++;
++                session.abort(); hostContext = undefined;
 +                const closing = connections(); servers = []; emitChange();
-+                await Promise.all(closing.map(connection => connection.close()));
++                await Promise.all([...backgroundActions, ...closing.map(connection => connection.close())]);
 +            },
 +            reconnect: async (name) => {
 +                const failure = await reconnect(await hostServer(name));
 +                if (failure) throw new Error(failure);
 +                if (hostContext) ensureDiscoveryActive(hostContext);
 +            },
-+            signIn: async (name, prompt) => {
-+                const failure = await signIn(await hostServer(name), prompt);
++            signIn: async (name, prompt, cancel) => {
++                const failure = await signIn(await hostServer(name), prompt, cancel);
 +                if (failure) throw new Error(failure);
 +                if (hostContext) ensureDiscoveryActive(hostContext);
 +                emitChange();
@@ -147,34 +159,30 @@ index fa266f3c5a398afc16cb57bac2f2a7c7db3c6ac2..b281af872a009ba7beed97ef334d87f1
              const loaded = (options.loadConfig ?? defaultLoadConfig)(ctx);
              configErrors = loaded.errors;
              projectConfig = loaded.projectConfig;
-@@ -1010,6 +1057,7 @@ export function createMcpExtension(options = {}) {
-         });
-         pi.on("session_shutdown", async () => {
-             sessionActive = false;
-+            hostContext = undefined;
-             generation++;
-             const closing = connections();
-             servers = [];
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 9f9bd7370e5ecc288de58d20e81b2a0aadb6ea4b..563e4d08c7cb32eb06470b486051f49e49781821 100644
+index 69cd52b..8c631a3 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
-@@ -42,3 +42,7 @@ export { formatDimensionNote, type ResizedImage, resizeImage } from "./utils/ima
+@@ -42,4 +42,8 @@ export { convertToPng } from "./utils/image-convert.ts";
+ export { formatDimensionNote, type ResizedImage, resizeImage } from "./utils/image-resize.ts";
  export { detectSupportedImageMimeTypeFromFile } from "./utils/mime.ts";
- export { getPowerShellConfig, getShellConfig } from "./utils/shell.ts";
- //# sourceMappingURL=index.d.ts.map
+ export { getPowerShellConfig, getShellConfig, SHELL_COMMAND_ENV_VAR, type ShellConfig } from "./utils/shell.ts";
 +export { setEmbeddedQuickJSWasmPath, setCodemodeWorkerUrl } from "./config.ts";
 +export { McpOAuthCredentialStore, createMcpAuthProvider, type McpOAuthSettings, type McpSignInPrompt } from "./extensions/mcp/oauth.ts";
 +export { FileAuthStorageBackend, InMemoryAuthStorageBackend, type AuthStorageBackend } from "./core/auth-storage.ts";
 +export type { McpHostController, McpHostSnapshot, McpHostServerStatus } from "./extensions/mcp/index.ts";
+ //# sourceMappingURL=index.d.ts.map
+\ No newline at end of file
 diff --git a/dist/index.js b/dist/index.js
-index c48934f78d61fd5f5f8008bc9e09d8c4558d330a..de37ee3f2aec79adf69a1cb36ef20052d74f7e8c 100644
+index 592c645..88dbf4d 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -51,3 +51,6 @@ export { detectSupportedImageMimeTypeFromFile } from "./utils/mime.js";
+@@ -51,4 +51,7 @@ export { formatDimensionNote, resizeImage } from "./utils/image-resize.js";
+ export { detectSupportedImageMimeTypeFromFile } from "./utils/mime.js";
  // Shell utilities
- export { getPowerShellConfig, getShellConfig } from "./utils/shell.js";
- //# sourceMappingURL=index.js.map
+ export { getPowerShellConfig, getShellConfig, SHELL_COMMAND_ENV_VAR } from "./utils/shell.js";
 +export { setEmbeddedQuickJSWasmPath, setCodemodeWorkerUrl } from "./config.js";
 +export { McpOAuthCredentialStore, createMcpAuthProvider } from "./extensions/mcp/oauth.js";
 +export { FileAuthStorageBackend, InMemoryAuthStorageBackend } from "./core/auth-storage.js";
+ //# sourceMappingURL=index.js.map
+\ No newline at end of file

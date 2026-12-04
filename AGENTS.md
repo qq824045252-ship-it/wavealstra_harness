@@ -5,7 +5,7 @@
 - **Branching**: `main` is the only active local branch. Commit and push only when explicitly requested; there is no standing release authorization.
 - **Push to `main`**: When asked to commit and push, `git fetch` and rebase onto `origin/main`, fast-forward merge into `main`, push `origin main`, and delete any temporary remote branch. Only push a feature branch when a PR/review is explicitly requested.
 - **Dev verification only**: After edits, verify with `pnpm run typecheck` + targeted `pnpm run test:<name>`, and run `pnpm dev` for live UI checks. Do **not** run `pnpm run build`, `pack:*`, `dist*`, `electron-builder`, version bumps, or shortcut updates unless explicitly requested.
-- **Baseline versions**: Node.js 26, `pnpm@12.14.0`, Pi SDK `1.5.0` only (pinned in `src/main/capabilities/subagent/worker-launcher.mjs` as `EXPECTED_PI_VERSION`). Do not reintroduce compatibility layers for older Pi versions.
+- **Baseline versions**: Node.js 26, `pnpm@12.14.0`, Pi SDK `1.8.0` only (pinned in `src/main/capabilities/subagent/worker-launcher.mjs` as `EXPECTED_PI_VERSION`). Do not reintroduce compatibility layers for older Pi versions.
 
 ## Testing & Quality Gates
 

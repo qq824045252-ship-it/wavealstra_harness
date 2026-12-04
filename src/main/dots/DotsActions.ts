@@ -12,7 +12,6 @@ import { dotsResultExcerpt, nativeResultHits, readNativeResultText, type NativeR
 import { resolvedPathKey } from "../platform/paths";
 import { TodoInboxService } from "../todo/TodoInboxService";
 import { formatDotsTodoTitle, type DotsTodoDto, type DotsTodoStatus } from "../../shared/todo-domain";
-import { AppSettingsStore } from "../AppSettingsStore";
 import { limitTaskTitle } from "../../shared/task-title";
 import { DotsFileWatches } from "./DotsFileWatches";
 import { readDotsLibrary } from "./DotsLibrary";
@@ -214,7 +213,10 @@ export class DotsActions {
     private readonly board = new TaskBoardRepository(db.connection)) {
     this.foreground = new DotsForegroundReads(db.connection);
     this.deferred = new DotsDeferredRequirements(db.connection);
-    this.todos = new TodoInboxService({ fixture: db.connection }, new AppSettingsStore());
+    this.todos = new TodoInboxService({ fixture: db.connection }, {
+      read: () => ({ dotsTodoSettings: this.agent.getAppSettings().dotsTodoSettings }),
+      write: () => { throw new Error("请从设置页保存待办设置"); },
+    });
     db.connection.exec(`CREATE TABLE IF NOT EXISTS dots_control_batches(id TEXT PRIMARY KEY, selection TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS dots_proactive_pauses(scope TEXT PRIMARY KEY,timer_ids TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS dots_continuation_targets(source TEXT NOT NULL,task_id TEXT NOT NULL,

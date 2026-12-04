@@ -1,6 +1,7 @@
 import { restoreDotsPreferenceQuote } from "./DotsMemoryEvidence";
 import { createHash } from "node:crypto";
 import { DOTS_TASK_ID } from "../../shared/dots";
+import { canonicalJson } from "../../shared/bot-work-phase5";
 import { defaultDotsMemoryLimits, type DotsMemoryLimits } from "../../shared/dots-limits";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AgentSession, ExtensionFactory, SessionEntry } from "@earendil-works/pi-coding-agent";
@@ -14,7 +15,7 @@ export type ProjectionScope = Pick<MemorySearchRequest, "taskId" | "projectId" |
 export const CONTEXT_LEDGER_TYPE = "mybuddy.context-ledger";
 export const CONTEXT_RESET_TYPE = "mybuddy.context-reset";
 export const CONTEXT_LEDGER_VERSION = 1;
-const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const digest = (value: unknown) => createHash("sha256").update(canonicalJson(value)).digest("hex");
 const scopeKey = (scope: ProjectionScope) => JSON.stringify([scope.taskId ?? null, scope.projectId ?? null, scope.workspaceId ?? null]);
 
 interface EvidenceRef {
@@ -317,7 +318,7 @@ export class EphemeralContextProjection {
     for (const source of this.options.supplementalEvidence()) {
       const contentHash = digest(source.text);
       const previous = [...this.bodies.values()].find(item => item.ref.id === source.id && item.ref.revision === source.revision
-        && item.ref.contentHash === contentHash && JSON.stringify(item.ref.supplemental?.access) === JSON.stringify(source.access));
+        && item.ref.contentHash === contentHash && canonicalJson(item.ref.supplemental?.access) === canonicalJson(source.access));
       // Budget changes must not repeatedly shorten an already admitted version.
       const body = `[来源 ${source.id}@${source.revision}]\n${source.text}`;
       const text = previous?.text ?? (source.explicitProjectReference

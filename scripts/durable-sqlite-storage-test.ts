@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
-import type { JsonValue } from '@earendil-works/chord';
+import type { JsonValue } from '@earendil-works/chord/json';
 import { SqliteStorage, type SqliteExecutor } from '@earendil-works/pi-durable/storage/sqlite';
 import { MemoryStorage, type ConversationId, type EntryId, type DocumentId, type TaskId, type SubmissionId, type Seq, type StorageWrite } from '@earendil-works/pi-durable';
 import { DurableSqliteDatabase } from '../src/main/agent/durable/DurableSqliteDatabase';
