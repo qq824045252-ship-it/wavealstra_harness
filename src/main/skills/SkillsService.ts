@@ -14,6 +14,10 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+
+function directoryMtime(dir: string): number {
+  try { return statSync(dir).mtimeMs; } catch { return 0; }
+}
 import { loadSkills, loadSkillsFromDir, type ResourceDiagnostic, type Skill as PiSkill } from "@earendil-works/pi-coding-agent";
 import type { SkillDto } from "../../shared/agent-ipc";
 import { getExpertMarketDir, getPluginsDir, getMyBuddyDir, getSkillsDir } from "../paths";
@@ -471,6 +475,7 @@ function scanLocalSkillMarket(): MarketSkillDto[] {
 }
 
 export class SkillsService {
+  private static installedCache?: { key: string; at: number; value: SkillDto[] };
   /**
    * 列出候选技能：默认 = 全局技能（~/.mybuddy/plugins/skills + 项目 .pi/skills）。
    * extraSkillPaths = 当前会话附加来源（专家 Private Skills / 激活连接器 Private Skills），
@@ -507,6 +512,9 @@ export class SkillsService {
   }
 
   listInstalled(cwd?: string, extraSkillPaths: string[] = [], context: { botId?: string } = {}): SkillDto[] {
+    const cacheKey = JSON.stringify([cwd ?? "", extraSkillPaths, context.botId ?? "", directoryMtime(getSkillsDir())]);
+    const cached = SkillsService.installedCache;
+    if (cached && cached.key === cacheKey && Date.now() - cached.at < 1_000) return cached.value;
     getSkillsDir();
     guardStrayRootSkillBeforeScan();
     const { skills } = loadSkills({
@@ -515,8 +523,10 @@ export class SkillsService {
       skillPaths: extraSkillPaths,
       includeDefaults: true,
     });
-    return skills.filter(skill => this.isLearnedSkillVisibleForBot(skill.filePath, context.botId))
+    const value = skills.filter(skill => this.isLearnedSkillVisibleForBot(skill.filePath, context.botId))
       .map((s) => this.mapLoadedSkill(s));
+    SkillsService.installedCache = { key: cacheKey, at: Date.now(), value };
+    return value;
   }
 
   /**

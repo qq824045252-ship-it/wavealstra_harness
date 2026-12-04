@@ -19,6 +19,12 @@ export interface WhereFirstDeps {
 const defaultExecFileSync: NonNullable<WhereFirstDeps["execFileSync"]> = (command, args, options) =>
   String(execFileSync(command, args, options));
 
+const whereFirstCache = new Map<string, string | null>();
+
+export function clearWhereFirstCache(): void {
+  whereFirstCache.clear();
+}
+
 /** `where`（Windows）/ `which`（POSIX）。`exe: true` 时 Windows 用 `where.exe`。 */
 export function whereCommand(platform: NodeJS.Platform = currentNodePlatform, options: { exe?: boolean } = {}): string {
   if (platform === "win32") return options.exe ? "where.exe" : "where";
@@ -46,6 +52,8 @@ export function whereFirst(
   platform: NodeJS.Platform = currentNodePlatform,
   deps: WhereFirstDeps = {},
 ): string | null {
+  const cacheKey = `${platform}:${command}`;
+  if (!deps.execFileSync && whereFirstCache.has(cacheKey)) return whereFirstCache.get(cacheKey)!;
   const run = deps.execFileSync ?? defaultExecFileSync;
   try {
     const output = run(whereCommand(platform, { exe: true }), [command], {
@@ -53,8 +61,11 @@ export function whereFirst(
       windowsHide: true,
       stdio: ["ignore", "pipe", "ignore"],
     });
-    return pickExecutablePath(output.split(/\r?\n/), platform);
+    const resolved = pickExecutablePath(output.split(/\r?\n/), platform);
+    if (!deps.execFileSync) whereFirstCache.set(cacheKey, resolved);
+    return resolved;
   } catch {
+    if (!deps.execFileSync) whereFirstCache.set(cacheKey, null);
     return null;
   }
 }

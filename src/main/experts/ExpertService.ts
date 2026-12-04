@@ -875,6 +875,7 @@ function copyPackageSkills(
 /* ------------------------------------------------------------------ */
 
 export class ExpertService {
+  private static installedCache?: { rootMtime: number; at: number; value: ExpertDto[] };
   private readonly mcpConfig = new McpConfigService();
 
   /* ---------- 市场 ---------- */
@@ -972,6 +973,9 @@ export class ExpertService {
 
   listInstalled(): ExpertDto[] {
     const root = getExpertsDir();
+    const rootMtime = (() => { try { return statSync(root).mtimeMs; } catch { return 0; } })();
+    const cached = ExpertService.installedCache;
+    if (cached && cached.rootMtime === rootMtime && Date.now() - cached.at < 1_000) return cached.value;
     const out: ExpertDto[] = [];
     for (const name of readdirSync(root)) {
       if (name.startsWith(".")) continue; // Pending swaps and recovery backups are not installed templates.
@@ -985,7 +989,9 @@ export class ExpertService {
       if (!stored) continue;
       out.push(toExpertDto(dir, stored));
     }
-    return out.sort((a, b) => (b.installedAt ?? 0) - (a.installedAt ?? 0));
+    const value = out.sort((a, b) => (b.installedAt ?? 0) - (a.installedAt ?? 0));
+    ExpertService.installedCache = { rootMtime, at: Date.now(), value };
+    return value;
   }
 
   getDetail(id: string): ExpertDetailDto {

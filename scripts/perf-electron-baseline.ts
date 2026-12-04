@@ -90,6 +90,24 @@ for (let i = 0; i < 5; i++) {
 const vectorSnapshot = getMainPerfSnapshot();
 const vectorMainBlockMs = Math.max(...vectorTimes);
 
+const { SemanticWorkerHost } = await import("../src/main/retrieval/SemanticWorkerHost");
+const workerHost = new SemanticWorkerHost();
+for (let start = 0; start < 10_000; start += 500) {
+  const items: Array<{ id: string; vector: Float32Array }> = [];
+  for (let row = start; row < start + 500; row++) {
+    items.push({ id: `row-${row}`, vector: vectors.subarray(row * dimensions, (row + 1) * dimensions) });
+  }
+  await workerHost.upsert(items);
+}
+const workerTimes: number[] = [];
+for (let i = 0; i < 3; i++) await workerHost.search(query, 10);
+for (let i = 0; i < 5; i++) {
+  const started = performance.now();
+  await workerHost.search(query, 10);
+  workerTimes.push(performance.now() - started);
+}
+await workerHost.close();
+
 const skills = new SkillsService();
 const experts = new ExpertService();
 const connectors = new ConnectorService();
@@ -133,6 +151,7 @@ const report = {
   vector_search_10k_ms: summary(vectorTimes),
   vector_search_main_block_ms: round(vectorMainBlockMs),
   vector_search_probe_max_ms: vectorSnapshot.blockMaxMs,
+  vector_search_worker_ms: summary(workerTimes),
   session_assemble_ms: { total20: round(assembleTimes.reduce((sum, value) => sum + value, 0)), ...summary(assembleTimes) },
   renderer_initial_js_kb: rendererInitialJsKb === null ? null : round(rendererInitialJsKb),
   markdown_stream_frame_ms: summary(streamTimes),

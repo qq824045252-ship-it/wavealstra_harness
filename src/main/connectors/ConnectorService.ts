@@ -231,12 +231,17 @@ function readJson<T>(path: string): T | null {
 }
 
 export class ConnectorService {
+  private static listCache?: { rootMtime: number; at: number; value: LocalConnectorDto[] };
   /** 扫描本地市场的全部连接器 */
   list(): LocalConnectorDto[] {
+    const root = getConnectorsDir();
+    const rootMtime = (() => { try { return statSync(root).mtimeMs; } catch { return 0; } })();
+    const cached = ConnectorService.listCache;
+    if (cached && cached.rootMtime === rootMtime && Date.now() - cached.at < 1_000) return cached.value;
     const hidden = readHiddenConnectorIds();
     const out: LocalConnectorDto[] = [];
     const seenIds = new Set<string>();
-    const installedRoot = getConnectorsDir();
+    const installedRoot = root;
     const installedIds = new Set(
       readdirSync(installedRoot)
         .filter((n) => {
@@ -319,7 +324,9 @@ export class ConnectorService {
       // 缺省 enabled（旧安装无该字段）视为启用，保证不破坏旧行为
       dto.enabled = reg?.enabled !== false;
     }
-    return out.sort((a, b) => Number(b.installed) - Number(a.installed) || a.name.localeCompare(b.name, "zh"));
+    const value = out.sort((a, b) => Number(b.installed) - Number(a.installed) || a.name.localeCompare(b.name, "zh"));
+    ConnectorService.listCache = { rootMtime, at: Date.now(), value };
+    return value;
   }
 
   /** 从本地目录导入连接器包到用户市场，并立即安装其 Private Skills。 */
