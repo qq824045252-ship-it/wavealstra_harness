@@ -65,15 +65,23 @@ function testIdenticalCallRepeatAndPollingAllowance(): void {
     assert.equal(after, undefined);
   }
 
-  // Identical call with identical output (or key-reordered identical args) warns on 3rd and blocks on 4th.
+  // Identical success polling is allowed through 4 unchanged outputs; warns on 5th, blocks on 6th.
   const cA = { name: "bash", arguments: { command: "echo hi", cwd: "/tmp" } };
   const cB = { name: "bash", arguments: { cwd: "/tmp", command: "echo hi" } };
   assert.equal(guard.afterTool("c1", "r1", cA, okResult("hi"), false), undefined);
   assert.equal(guard.afterTool("c1", "r1", cB, okResult("hi"), false), undefined);
-  const warn3 = guard.afterTool("c1", "r1", cA, okResult("hi"), false);
-  assert.ok(textOf(warn3).includes(LOOP_GUARD_TAG), "3rd identical no-progress call must warn");
-  const block4 = guard.beforeTool("c1", "r1", cB);
-  assert.ok(block4?.block.includes(LOOP_GUARD_TAG), "4th identical call must be blocked");
+  assert.equal(guard.afterTool("c1", "r1", cA, okResult("hi"), false), undefined);
+  assert.equal(guard.afterTool("c1", "r1", cB, okResult("hi"), false), undefined);
+  const warn5 = guard.afterTool("c1", "r1", cA, okResult("hi"), false);
+  assert.ok(textOf(warn5).includes(LOOP_GUARD_TAG), "5th identical no-progress call must warn");
+  const block6 = guard.beforeTool("c1", "r1", cB);
+  assert.ok(block6?.block.includes(LOOP_GUARD_TAG), "6th identical call must be blocked");
+
+  // A changed output is progress and resets the success polling streak.
+  const guard2 = new DurableToolLoopGuard();
+  for (let i = 0; i < 4; i++) guard2.afterTool("c1", "r1", cA, okResult("hi"), false);
+  assert.equal(guard2.afterTool("c1", "r1", cA, okResult("now done"), false), undefined);
+  assert.equal(guard2.beforeTool("c1", "r1", cA), undefined, "progress resets the polling count");
 }
 
 function testSameErrorStreakWithTweakedArgsAndInterleavedReads(): void {

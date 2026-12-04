@@ -7,6 +7,9 @@ export const LOOP_GUARD_TAG = "[LOOP_GUARD]";
 export const TURN_BUDGET_TAG = "[TURN_BUDGET]";
 
 const IDENTICAL_CALL_WARN_COUNT = 3;
+// Slow builds and page loads legitimately poll the same unchanged result more often
+// than a failing call; only give up on success-state polling after five identical outputs.
+const IDENTICAL_SUCCESS_WARN_COUNT = 5;
 const SAME_ERROR_WARN_COUNT = 3;
 const SAME_ERROR_BLOCK_COUNT = 4;
 const NON_RETRYABLE_BLOCK_COUNT = 2;
@@ -87,6 +90,8 @@ interface RunLoopState {
   sameCallKey?: string;
   sameCallCount: number;
   sameCallOutputDigest?: string;
+  /** The current identical-call streak is a repeated error, not a no-change success poll. */
+  sameCallErrored: boolean;
   toolErrorStreaks: Map<string, { sig: string; count: number }>;
   blockedNonRetryableTools: Set<string>;
   /**
@@ -101,6 +106,10 @@ function appendResultNote(result: ToolExecutionResult, note: string): ToolExecut
   const existing = result.output ?? [];
   if (existing.some(block => block.type === "text" && block.text.includes(note))) return result;
   return { ...result, output: [...existing, { type: "text", text: note }] };
+}
+
+function identicalCallWarnCount(state: RunLoopState): number {
+  return state.sameCallErrored ? IDENTICAL_CALL_WARN_COUNT : IDENTICAL_SUCCESS_WARN_COUNT;
 }
 
 /**
@@ -118,6 +127,7 @@ export class DurableToolLoopGuard {
     const fresh: RunLoopState = {
       runKey,
       sameCallCount: 0,
+      sameCallErrored: false,
       toolErrorStreaks: new Map(),
       blockedNonRetryableTools: new Set(),
       blockedErrorCalls: new Set(),
@@ -146,7 +156,8 @@ export class DurableToolLoopGuard {
         block: `${LOOP_GUARD_TAG} 已阻止重复调用：工具 ${call.name} 使用相同参数已连续返回相同错误且无进展。请修改参数或输入、更换方案，或直接向用户说明阻碍并结束。`,
       };
     }
-    if (state.sameCallKey === callKey && state.sameCallCount >= IDENTICAL_CALL_WARN_COUNT) {
+    const warnCount = identicalCallWarnCount(state);
+    if (state.sameCallKey === callKey && state.sameCallCount >= warnCount) {
       return {
         block: `${LOOP_GUARD_TAG} 已阻止第 ${state.sameCallCount + 1} 次重复调用：工具 ${call.name} 使用相同参数已连续重复或无变化 ${state.sameCallCount} 次。请停止重复调用，更换方案或直接向用户汇报结果。`,
       };
@@ -180,16 +191,20 @@ export class DurableToolLoopGuard {
         state.sameCallCount = 1;
         state.sameCallOutputDigest = undefined;
       }
+      state.sameCallErrored = true;
     } else if (state.sameCallKey === callKey && state.sameCallOutputDigest === outputDigest) {
       state.sameCallCount += 1;
+      state.sameCallErrored = false;
     } else {
       state.sameCallKey = callKey;
       state.sameCallCount = 1;
       state.sameCallOutputDigest = outputDigest;
+      state.sameCallErrored = false;
     }
 
-    if (state.sameCallCount === IDENTICAL_CALL_WARN_COUNT) {
-      notes.push(`${LOOP_GUARD_TAG} 该调用（${call.name}）已连续重复/无变化 ${IDENTICAL_CALL_WARN_COUNT} 次，禁止继续重复；下一次相同调用将被直接拦截，请更换方案或直接向用户说明结果并结束。`);
+    const warnCount = identicalCallWarnCount(state);
+    if (state.sameCallCount === warnCount) {
+      notes.push(`${LOOP_GUARD_TAG} 该调用（${call.name}）已连续重复/无变化 ${warnCount} 次，禁止继续重复；下一次相同调用将被直接拦截，请更换方案或直接向用户说明结果并结束。`);
     }
 
     if (!isError) {
