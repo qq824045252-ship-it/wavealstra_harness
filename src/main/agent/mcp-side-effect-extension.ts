@@ -61,8 +61,6 @@ export function createMcpSideEffectExtension(bridge: McpSideEffectBridge): Exten
       if (bridge.ensureRuntimeReady && isManagedToolProvider(identity.providerId)) {
         try {
           await bridge.ensureRuntimeReady(identity.providerId);
-          const active = bridge.resolveExecutionContext?.();
-          if (active) bridge.executionFailures?.resolveMatching(active.taskId, { target: `mcp-runtime:${identity.providerId}`, causeCodes: ["mcp-runtime-not-ready"] });
         } catch (error) {
           const active = bridge.resolveExecutionContext?.();
           if (active) bridge.executionFailures?.record({ ...active, causeCode: "mcp-runtime-not-ready", phase: "prepare", recovery: "recoverable", sideEffects: "none",
@@ -74,6 +72,15 @@ export function createMcpSideEffectExtension(bridge: McpSideEffectBridge): Exten
               error instanceof Error ? error.message : String(error)
             }`,
           };
+        }
+        const active = bridge.resolveExecutionContext?.();
+        if (active && bridge.executionFailures) {
+          // Recovery bookkeeping must never turn a ready runtime into a blocked tool call.
+          try {
+            await bridge.executionFailures.resolveMatchingAsync(active.taskId, { target: `mcp-runtime:${identity.providerId}`, causeCodes: ["mcp-runtime-not-ready"] });
+          } catch (error) {
+            console.warn("[MCP] 清理恢复记录失败，不影响工具调用", error);
+          }
         }
       }
 

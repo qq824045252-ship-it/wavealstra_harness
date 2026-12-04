@@ -27,8 +27,8 @@ async function result(run: () => unknown) {
 }
 
 export function createAnswerRuleExtension(taskId: string, service: AnswerRoutingService): ExtensionFactory {
-  const preview = (question: string) => {
-    const hit = service.preview(question, service.taskScope(taskId), taskId);
+  const preview = async (question: string) => {
+    const hit = await service.previewForTaskAsync(taskId, question);
     return hit ? { id: hit.rule.id, revision: hit.rule.revision, title: hit.rule.title, matchedPhrase: hit.phrase } : null;
   };
   return pi => {
@@ -36,9 +36,9 @@ export function createAnswerRuleExtension(taskId: string, service: AnswerRouting
       name: "answer_rule_list", label: "查看回答规则",
       description: "查找当前项目和全局可用的回答调度规则（含停用规则）。修改或停用前读取当前 id 和 revision；查不到时可省略 query 分页查看。",
       parameters: Type.Object({ query: Type.Optional(Type.String()), offset: Type.Optional(Type.Integer({ minimum: 0 })) }),
-      execute: async (_id, { query, offset = 0 }) => result(() => {
+      execute: async (_id, { query, offset = 0 }) => result(async () => {
         const needle = query?.trim().toLowerCase();
-        const rules = service.rulesForTask(taskId).filter(rule => !needle || [rule.title, rule.instruction, ...rule.include, ...rule.exclude]
+        const rules = (await service.rulesForTaskAsync(taskId)).filter(rule => !needle || [rule.title, rule.instruction, ...rule.include, ...rule.exclude]
           .some(str => str.toLowerCase().includes(needle)));
         return { rules: rules.slice(offset, offset + 12).map(describe), total: rules.length,
           nextOffset: offset + 12 < rules.length ? offset + 12 : null };
@@ -53,14 +53,14 @@ export function createAnswerRuleExtension(taskId: string, service: AnswerRouting
           evidenceFailure: Type.Union([Type.Literal("mark-unverified"), Type.Literal("verify")]) })) }),
       execute: async (_id, { testQuestion, ...input }) => result(async () => {
         const saved = describe(await service.saveForTaskAsync(taskId, input));
-        return { saved, ...(testQuestion ? { question: testQuestion, matched: preview(testQuestion) } : {}) };
+        return { saved, ...(testQuestion ? { question: testQuestion, matched: await preview(testQuestion) } : {}) };
       }),
     });
     pi.registerTool({
       name: "answer_rule_test", label: "测试规则匹配",
       description: "测试一句普通问法在当前项目实际会命中哪条已保存规则。仅执行匹配，不读取资料或生成回答。",
       parameters: Type.Object({ question: text }),
-      execute: async (_id, { question }) => result(() => ({ question, matched: preview(question) })),
+      execute: async (_id, { question }) => result(async () => ({ question, matched: await preview(question) })),
     });
   };
 }

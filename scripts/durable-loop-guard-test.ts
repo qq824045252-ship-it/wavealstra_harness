@@ -79,24 +79,43 @@ function testIdenticalCallRepeatAndPollingAllowance(): void {
 function testSameErrorStreakWithTweakedArgsAndInterleavedReads(): void {
   const guard = new DurableToolLoopGuard();
   for (let i = 1; i <= 4; i++) {
-    assert.equal(guard.beforeTool("c1", "r1", { name: "pstack_workflow", arguments: { action: "advance", note: `v${i}` } }), undefined);
+    const call = { name: "pstack_workflow", arguments: { action: "advance", note: `v${i}` } };
+    assert.equal(guard.beforeTool("c1", "r1", call), undefined);
     const out = guard.afterTool(
       "c1",
       "r1",
-      { name: "pstack_workflow", arguments: { action: "advance", note: `v${i}` } },
+      call,
       errResult("Pass the current stage ID and its concrete outcome. req=12345678-1234-1234-1234-1234567890ab"),
       true,
     );
     if (i < 3) assert.equal(out, undefined);
     if (i === 3) assert.ok(textOf(out).includes(LOOP_GUARD_TAG), "3rd same-error failure must warn");
-    if (i === 4) assert.ok(textOf(out).includes(LOOP_GUARD_TAG), "4th same-error failure must trip breaker");
+    if (i === 4) assert.match(textOf(out), /相同参数/u, "4th same-error failure must scope the breaker to this exact call");
     // Interleave an unrelated read tool: must NOT clear pstack_workflow's per-tool error streak.
     guard.afterTool("c1", "r1", { name: "read", arguments: { path: `f${i}.ts` } }, okResult(`content ${i}`), false);
   }
-  const blocked = guard.beforeTool("c1", "r1", { name: "pstack_workflow", arguments: { action: "advance", note: "v5" } });
-  assert.ok(blocked?.block.includes(LOOP_GUARD_TAG), "5th attempt after 4 consecutive same-error failures must be blocked");
+  assert.equal(guard.beforeTool("c1", "r1", { name: "pstack_workflow", arguments: { action: "advance", note: "v5" } }), undefined,
+    "a new argument must still be allowed after 4 same-error failures");
+  const blocked = guard.beforeTool("c1", "r1", { name: "pstack_workflow", arguments: { action: "advance", note: "v4" } });
+  assert.ok(blocked?.block.includes(LOOP_GUARD_TAG), "the exact call that kept failing stays blocked");
   // Nested calls (e.g. inside codemode script) are not blocked.
   assert.equal(guard.beforeTool("c1", "r1", { name: "pstack_workflow", arguments: {}, parent: { taskId: 1 as TaskId, callId: "nested-1" } }), undefined);
+}
+
+function testGenericToolNotLockedAfterSameError(): void {
+  const guard = new DurableToolLoopGuard();
+  const error = errResult("error TS2345: Argument of type 'string' is not assignable to parameter of type 'number'.");
+  for (let i = 1; i <= 4; i++) {
+    const call = { name: "bash", arguments: { command: `pnpm test -- case-${i}` } };
+    assert.equal(guard.beforeTool("c1", "r1", call), undefined, `bash attempt ${i} must run`);
+    guard.afterTool("c1", "r1", call, error, true);
+  }
+  assert.equal(guard.beforeTool("c1", "r1", { name: "bash", arguments: { command: "pnpm test -- case-5" } }), undefined,
+    "a different bash command must still run after 4 identical errors");
+  assert.equal(guard.beforeTool("c1", "r1", { name: "edit", arguments: { path: "src/a.ts", old: "x", new: "y" } }), undefined,
+    "other generic tools are unaffected");
+  const replay = guard.beforeTool("c1", "r1", { name: "bash", arguments: { command: "pnpm test -- case-4" } });
+  assert.ok(replay?.block.includes(LOOP_GUARD_TAG), "only the exact call that kept failing is blocked");
 }
 
 function testConsecutiveAllErrorRoundsCircuitBreaker(): void {
@@ -269,13 +288,15 @@ async function main(): Promise<void> {
   console.log("PASS testIdenticalCallRepeatAndPollingAllowance");
   testSameErrorStreakWithTweakedArgsAndInterleavedReads();
   console.log("PASS testSameErrorStreakWithTweakedArgsAndInterleavedReads");
+  testGenericToolNotLockedAfterSameError();
+  console.log("PASS testGenericToolNotLockedAfterSameError");
   testConsecutiveAllErrorRoundsCircuitBreaker();
   console.log("PASS testConsecutiveAllErrorRoundsCircuitBreaker");
   testTurnBudgetNoticeScaling();
   console.log("PASS testTurnBudgetNoticeScaling");
   await testEndToEndRuntimeBudgetAndLoopGuard();
   console.log("PASS testEndToEndRuntimeBudgetAndLoopGuard");
-  console.log("[durable-loop-guard] 6 behavior groups passed");
+  console.log("[durable-loop-guard] 7 behavior groups passed");
 }
 
 void main().catch(error => {

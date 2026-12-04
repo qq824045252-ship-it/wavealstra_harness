@@ -752,14 +752,31 @@ export class AnswerRoutingService {
     return this.previewRows(query, projectId, rows, taskId);
   }
 
-  async readPreview(query: string, projectId: string | null): Promise<AnswerRuleMatch | null> {
+  /** Core-safe rule list for one task, used by the answer-rule tool; Core mode has no local fixture. */
+  async rulesForTaskAsync(taskId: string): Promise<AnswerRule[]> {
+    if (!this.db.coreIdentity && this.db.fixtureConnection) return this.rulesForTask(taskId);
+    const task = await this.db.readTask(taskId, { includeExpertBinding: false });
+    if (!task) throw new Error("当前对话已不存在");
+    const project = task.projectId ?? null;
+    return (await this.readList()).filter(rule => (rule.projectId === null || rule.projectId === project) && !rule.sourceUnavailable);
+  }
+
+  /** Core-safe preview for one task, used by the answer-rule tools; Core mode has no local fixture. */
+  async previewForTaskAsync(taskId: string, query: string): Promise<AnswerRuleMatch | null> {
+    if (!this.db.coreIdentity && this.db.fixtureConnection) return this.preview(query, this.taskScope(taskId), taskId);
+    const task = await this.db.readTask(taskId, { includeExpertBinding: false });
+    if (!task) throw new Error("当前对话已不存在");
+    return this.readPreview(query, task.projectId ?? null, taskId);
+  }
+
+  async readPreview(query: string, projectId: string | null, taskId?: string): Promise<AnswerRuleMatch | null> {
     const result = await this.db.runtimeAuditReader?.answerRoutingData({ kind: "preview", projectId });
     if (result?.status === "rules") {
-      const rules = await Promise.all(result.rows.map(row => this.readTurnRule(row, DOTS_TASK_ID)));
-      return this.matchRules(query, projectId, rules);
+      const rules = await Promise.all(result.rows.map(row => this.readTurnRule(row, taskId ?? DOTS_TASK_ID)));
+      return this.matchRules(query, projectId, rules, taskId);
     }
     if (this.db.coreIdentity) throw new Error("回答调度预览未获 Rust Core 确认");
-    return this.preview(query, projectId);
+    return this.preview(query, projectId, taskId);
   }
 
   private previewRows(query: string, projectId: string | null, rows: readonly RuleRow[], taskId?: string): AnswerRuleMatch | null {

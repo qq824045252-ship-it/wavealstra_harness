@@ -54,7 +54,11 @@ function requireContext(bridge: ConversationRuntimeBridge): ConversationExecutio
 async function requestInteraction(bridge: ConversationRuntimeBridge, context: ConversationExecutionContext,
   request: ConversationInteractionRequest, signal: AbortSignal, toolCallId: string): Promise<ConversationInteractionAnswer> {
   if (bridge.requestInteraction) return bridge.requestInteraction(context, request, signal, toolCallId);
-  const onAbort = () => bridge.interaction.cancelExecution(context.executionId, "当前执行已中止");
+  const onAbort = () => {
+    void bridge.interaction.cancelExecutionAsync(context, "当前执行已中止").catch(error => {
+      console.warn("[interaction] 中止回答失败", error);
+    });
+  };
   signal?.addEventListener("abort", onAbort, { once: true });
   try { return await bridge.interaction.request(context, request); }
   finally { signal?.removeEventListener("abort", onAbort); }

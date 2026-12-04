@@ -154,6 +154,24 @@ await settingsWrite(() => routing.removeSettings(savedSettings.id, 4));
 assert.equal((await routing.readList()).some(rule => rule.id === savedSettings.id), false);
 assert.ok((await routing.readList()).some(rule => rule.title === "天气"));
 assert.deepEqual(await routing.readVersions(savedSettings.id), []);
+
+// Core mode has no local fixture: the answer-rule tools must read through RuntimeAuditReader.
+{
+  const config = JSON.stringify({ title: "天气", include: ["天气"], exclude: [], instruction: "按出行时段回答",
+    evidenceFile: "", enabled: true, projectId: "core-project", sourceMemoryId: null });
+  const coreDb = {
+    fixtureConnection: undefined, coreIdentity: { owner: "core" },
+    readTask: async (id: string) => id === DOTS_TASK_ID ? { projectId: "core-project" } : undefined,
+    runtimeAuditReader: { answerRoutingData: async ({ kind }: { kind: string }) => {
+      if (kind === "list" || kind === "preview") return { status: "rules", rows: [{ id: "core-weather", revision: 1, config }] };
+      throw new Error(`unexpected Core answer-routing request: ${kind}`);
+    } },
+  } as unknown as AppDatabase;
+  const coreRouting = new AnswerRoutingService(coreDb, () => undefined);
+  assert.deepEqual((await coreRouting.rulesForTaskAsync(DOTS_TASK_ID)).map(rule => rule.id), ["core-weather"]);
+  assert.equal((await coreRouting.previewForTaskAsync(DOTS_TASK_ID, "上海天气"))?.rule.id, "core-weather");
+}
+
 await db.runtimeAuditReader?.close();
 console.log("answer-routing versions ok");
 db.close();

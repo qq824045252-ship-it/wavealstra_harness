@@ -175,7 +175,7 @@ try {
   const registered = new Map<string, any>();
   let mode = "watch", interactions = 0, updates = 0;
   const bridge: any = { resolveContext: () => ({ taskId: "watch-task" }),
-    interaction: { cancelDurable: () => ({ ok: false, code: "not_found" }) },
+    interaction: { cancelDurableAsync: async () => undefined },
     requestInteraction: async () => { interactions++; return true; },
     goal: { getLive: () => ({ id: "watch", title: "发布准备" }),
       workService: { getWork: () => ({ mode, stateVersion: 1, intentRevision: 1, ownerEpoch: 1, criteria: [] }) },

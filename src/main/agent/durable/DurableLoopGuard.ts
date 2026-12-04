@@ -89,7 +89,11 @@ interface RunLoopState {
   sameCallOutputDigest?: string;
   toolErrorStreaks: Map<string, { sig: string; count: number }>;
   blockedNonRetryableTools: Set<string>;
-  blockedErrorTools: Set<string>;
+  /**
+   * Exact calls (`name::canonicalArgs`), never bare tool names: a failed `edit` or `bash`
+   * command must not lock the whole generic tool for the rest of the run.
+   */
+  blockedErrorCalls: Set<string>;
   consecutiveErrorRounds: number;
 }
 
@@ -102,6 +106,8 @@ function appendResultNote(result: ToolExecutionResult, note: string): ToolExecut
 /**
  * Per-conversation, per-run tool loop-breaking guard and non-retryable host-error tagger.
  * Tracks top-level model tool calls (nested Code Mode leaf calls are skipped so scripts can iterate).
+ * Non-retryable host limits may disable one tool by name; ordinary repeated errors only block
+ * the exact call that keeps failing, so a new argument or command is still allowed.
  */
 export class DurableToolLoopGuard {
   private readonly states = new Map<string, RunLoopState>();
@@ -114,7 +120,7 @@ export class DurableToolLoopGuard {
       sameCallCount: 0,
       toolErrorStreaks: new Map(),
       blockedNonRetryableTools: new Set(),
-      blockedErrorTools: new Set(),
+      blockedErrorCalls: new Set(),
       consecutiveErrorRounds: 0,
     };
     this.states.set(conversationId, fresh);
@@ -134,12 +140,12 @@ export class DurableToolLoopGuard {
         block: `${LOOP_GUARD_TAG} 工具 ${call.name} 此前已连续命中不可重试的宿主限制，已阻止继续重试。请不要再调用此工具，改用其他方式或直接向用户说明该限制。`,
       };
     }
-    if (state.blockedErrorTools.has(call.name)) {
+    const callKey = `${call.name}::${canonicalJson(call.arguments)}`;
+    if (state.blockedErrorCalls.has(callKey)) {
       return {
-        block: `${LOOP_GUARD_TAG} 工具 ${call.name} 已连续多次返回相同错误且无进展，已阻止继续重试。请更换其他方案，或直接向用户说明阻碍并结束。`,
+        block: `${LOOP_GUARD_TAG} 已阻止重复调用：工具 ${call.name} 使用相同参数已连续返回相同错误且无进展。请修改参数或输入、更换方案，或直接向用户说明阻碍并结束。`,
       };
     }
-    const callKey = `${call.name}::${canonicalJson(call.arguments)}`;
     if (state.sameCallKey === callKey && state.sameCallCount >= IDENTICAL_CALL_WARN_COUNT) {
       return {
         block: `${LOOP_GUARD_TAG} 已阻止第 ${state.sameCallCount + 1} 次重复调用：工具 ${call.name} 使用相同参数已连续重复或无变化 ${state.sameCallCount} 次。请停止重复调用，更换方案或直接向用户汇报结果。`,
@@ -188,7 +194,7 @@ export class DurableToolLoopGuard {
 
     if (!isError) {
       state.toolErrorStreaks.delete(call.name);
-      state.blockedErrorTools.delete(call.name);
+      state.blockedErrorCalls.delete(callKey);
       state.blockedNonRetryableTools.delete(call.name);
     } else {
       const errSig = normalizeToolErrorSignature(text);
@@ -203,8 +209,8 @@ export class DurableToolLoopGuard {
       } else if (count === SAME_ERROR_WARN_COUNT) {
         notes.push(`${LOOP_GUARD_TAG} 工具 ${call.name} 已连续 ${SAME_ERROR_WARN_COUNT} 次返回相同错误，禁止继续盲目重试；请核查前置条件/参数、改换其他方案，或直接向用户说明阻碍并结束。`);
       } else if (count >= SAME_ERROR_BLOCK_COUNT) {
-        state.blockedErrorTools.add(call.name);
-        notes.push(`${LOOP_GUARD_TAG} 工具 ${call.name} 已连续 ${count} 次返回相同错误且无进展，后续调用将被直接拦截，请停止重试并总结汇报。`);
+        state.blockedErrorCalls.add(callKey);
+        notes.push(`${LOOP_GUARD_TAG} 工具 ${call.name} 已连续 ${count} 次返回相同错误且无进展；本次调用（相同参数）后续将被直接拦截。请修改参数或输入、改换方案，或向用户说明阻碍并结束。`);
       }
     }
 
