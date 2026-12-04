@@ -397,6 +397,7 @@ let dotsDiscovery: DotsDiscovery | undefined;
 let dotsProactiveDelivery: DotsProactiveDelivery | undefined;
 let todoFollowUp: TodoFollowUp | undefined;
 let todoFollowUpTimer: ReturnType<typeof setInterval> | undefined;
+let notifyDotsTodosChanged: (() => void) | undefined;
 let externalAgentRuntime: ExternalAgentRuntime;
 /** 对话分支（Branch in new task）服务 */
 let conversationBranchService: ConversationBranchService;
@@ -763,6 +764,10 @@ function createWindow(): void {
 function registerIpc(): void {
   registerFileDialogIpc();
   const taskBoard = new TaskBoardRepository(db.connection);
+  const todoInboxService = new TodoInboxService({ fixture: db.connection }, new AppSettingsStore());
+  const notifyTodosChanged = (): void => broadcastToWindows(DotsTodoIpc.changed, { at: Date.now() });
+  todoInboxService.setChangedListener(notifyTodosChanged);
+  notifyDotsTodosChanged = notifyTodosChanged;
   const dots = new DotsDelegations(db.connection, (id, operation) => agentService.dotsSubmission(id, operation),
     () => broadcastToWindows(DotsIpc.changed, null),
     () => resolveDotsPreferences(agentService.getAppSettings().dotsSettings).summaryIntervalSeconds * 1_000);
@@ -793,7 +798,7 @@ function registerIpc(): void {
       sourceType:"task", sourceId:event.taskId, taskId:event.taskId,
       dedupeKey:`task:${event.taskId}:dispatch-failed`,
     }),
-  }, taskBoard);
+  }, taskBoard, todoInboxService);
   const actions = dotsActions;
   const activity = new DotsActivity(db.connection, id => actions.allowsResult(id) && !db.isTaskEffectiveArchived(id)
     && db.getTaskExecutionWorkspaceState(id)?.state !== "trashed", id => dots.taskLiveOutput(id));
@@ -825,7 +830,6 @@ function registerIpc(): void {
   dotsProactiveDelivery = new DotsProactiveDelivery(db.connection,
     () => dotsSettings()?.followupMode === "paused",
     (key, text, todo, current) => agentService.appendDotsProactive(key, text, todo, current));
-  const todoInboxService = new TodoInboxService({ fixture: db.connection }, new AppSettingsStore());
   todoFollowUp = new TodoFollowUp(
     todoInboxService,
     () => todoInboxService.readSettings(),
@@ -833,7 +837,6 @@ function registerIpc(): void {
       dotsProactiveDelivery?.post({ key: notice.key, source: "Todo", title: "Dots · 待办还没看", body: notice.text, todo: notice.todo });
     },
   );
-  const notifyTodosChanged = (): void => broadcastToWindows(DotsTodoIpc.changed, { at: Date.now() });
   ipcMain.handle(DotsTodoIpc.list, (_event, request?: DotsTodoListRequest) => todoInboxService.listAsync(request ?? {}));
   ipcMain.handle(DotsTodoIpc.count, () => todoInboxService.countAsync());
   ipcMain.handle(DotsTodoIpc.create, async (_event, input: CreateTodoInput) => {
@@ -3231,6 +3234,8 @@ app.whenReady().then(async () => {
   notificationService.setChangedListener((event) => {
     broadcastToWindows(NotificationIpc.changed, event);
     remoteAccessController?.publishNotificationChanged(event);
+    // Captured todos share the notification transaction; the inbox must hear about it too.
+    notifyDotsTodosChanged?.();
   });
   libraryService = new LibraryService(db);
   workspaceLibraryBindingService = new WorkspaceLibraryBindingService(db);

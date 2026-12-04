@@ -11,7 +11,7 @@ import { dotsCalendarContext } from "./DotsCalendar";
 import { dotsResultExcerpt, nativeResultHits, readNativeResultText, type NativeResultHit } from "./DotsNativeResults";
 import { resolvedPathKey } from "../platform/paths";
 import { TodoInboxService } from "../todo/TodoInboxService";
-import { formatDotsTodoTitle, type DotsTodoDto, type DotsTodoStatus } from "../../shared/todo-domain";
+import { formatDotsTodoTitle, normalizeDotsTodoSettings, type DotsTodoDto, type DotsTodoStatus } from "../../shared/todo-domain";
 import { limitTaskTitle } from "../../shared/task-title";
 import { DotsFileWatches } from "./DotsFileWatches";
 import { readDotsLibrary } from "./DotsLibrary";
@@ -210,11 +210,11 @@ export class DotsActions {
   private controlRecovery?: Promise<void>;
 
   constructor(private readonly db: AppDatabase, private readonly agent: Agent & DiagnosticAgent, private readonly hooks: DotsActionHooks,
-    private readonly board = new TaskBoardRepository(db.connection)) {
+    private readonly board = new TaskBoardRepository(db.connection), todos?: TodoInboxService) {
     this.foreground = new DotsForegroundReads(db.connection);
     this.deferred = new DotsDeferredRequirements(db.connection);
-    this.todos = new TodoInboxService({ fixture: db.connection }, {
-      read: () => ({ dotsTodoSettings: this.agent.getAppSettings().dotsTodoSettings }),
+    this.todos = todos ?? new TodoInboxService({ fixture: db.connection }, {
+      read: () => ({ dotsTodoSettings: normalizeDotsTodoSettings(this.agent.getAppSettings().dotsTodoSettings) }),
       write: () => { throw new Error("请从设置页保存待办设置"); },
     });
     db.connection.exec(`CREATE TABLE IF NOT EXISTS dots_control_batches(id TEXT PRIMARY KEY, selection TEXT NOT NULL);

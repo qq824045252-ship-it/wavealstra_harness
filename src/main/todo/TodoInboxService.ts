@@ -118,9 +118,19 @@ export function retimeLinkedPlan(db: Database.Database, todoId: string, until: n
 
 export class TodoInboxService {
   private readonly db: Database.Database;
+  private changedListener?: () => void;
 
   constructor(private readonly source: TodoInboxSource, private readonly settingsStore: TodoSettingsStore) {
     this.db = source.fixture;
+  }
+
+  /** UI 刷新通知：Dots 工具与通知捕获都走这里，避免只刷新 IPC 路径。 */
+  setChangedListener(listener: (() => void) | undefined): void {
+    this.changedListener = listener;
+  }
+
+  private changed(): void {
+    try { this.changedListener?.(); } catch { /* UI refresh is best effort */ }
   }
 
   readSettings(): DotsTodoSettings {
@@ -179,6 +189,7 @@ export class TodoInboxService {
       .run(id, title, body ?? null, `manual:${randomUUID()}`, input.dueAt ?? null, now, now);
     const created = await this.getAsync(id);
     if (!created) throw new Error("待办已写入但读取失败");
+    this.changed();
     return created;
   }
 
@@ -196,6 +207,7 @@ export class TodoInboxService {
     this.db.prepare(`UPDATE dots_todos SET title=coalesce(?,title), body=coalesce(?,body),
       due_at=coalesce(?,due_at), priority=?, updated_at=? WHERE id=?`)
       .run(title, body, input.dueAt ?? null, input.priority ?? null, Date.now(), input.id);
+    this.changed();
     return "saved";
   }
 
@@ -211,6 +223,7 @@ export class TodoInboxService {
       this.db.prepare("UPDATE dots_todos SET status=?, done_at=coalesce(?,done_at), updated_at=? WHERE id=?")
         .run(status, status === "done" ? now : null, now, id);
       if (status === "done" || status === "archived") disableLinkedPlan(this.db, id, now);
+      this.changed();
       return "saved";
     })();
   }
@@ -218,6 +231,7 @@ export class TodoInboxService {
   /** 已读即停：写 read_at 后 Dots 不再跟进这条，但待办仍在收件箱等用户处理。 */
   async markReadAsync(id: string): Promise<"saved" | "missing"> {
     const changed = this.db.prepare("UPDATE dots_todos SET read_at=coalesce(read_at,?) WHERE id=?").run(Date.now(), id).changes;
+    if (changed) this.changed();
     return changed ? "saved" : "missing";
   }
 
@@ -231,6 +245,7 @@ export class TodoInboxService {
       if (!changed) return "missing";
       if (retimeLinkedPlan(this.db, id, until, now))
         this.db.prepare("UPDATE dots_todos SET due_at=? WHERE id=?").run(until, id);
+      this.changed();
       return "saved";
     })();
   }
