@@ -173,13 +173,13 @@ pub(super) fn route_input(
         let mut history=None;
         let mut stdin=io::stdin().lock();
         while let Some(line)=frame(&mut stdin)? {
-            let value:Value=match serde_json::from_slice(&line) {Ok(value)=>value,Err(_)=>{request_control::emit(&json!({"replyId":"","status":"error","errorCode":"INVALID_REQUEST","neverStarted":true}))?;continue;}};
+            let value:Value=match serde_json::from_slice(&line) {Ok(value)=>value,Err(error)=>{request_control::emit(&json!({"replyId":"","status":"error","errorCode":"INVALID_REQUEST","neverStarted":true,"error":error.to_string()}))?;continue;}};
             let id=value.get("requestId").and_then(Value::as_str).unwrap_or("").to_owned();
-            if id.is_empty() || id.len()>192 {request_control::emit(&Rejection{status:"error",code:"INVALID_REQUEST",never_started:true}.frame(&id))?;continue;}
+            if id.is_empty() || id.len()>192 {request_control::emit(&Rejection{status:"error",code:"INVALID_REQUEST",never_started:true}.frame_with_error(&id,"missing or invalid requestId"))?;continue;}
             if value.get("operation").and_then(Value::as_str)==Some("control") {control_frame(&control,&value,&id)?;continue;}
             let operation=value.get("operation").and_then(Value::as_str).unwrap_or("").to_owned();
             let deadline=value.get("deadlineAt").and_then(Value::as_u64).unwrap_or(0);
-            let request=match serde_json::from_value::<Request>(value) {Ok(request)=>request,Err(_)=>{request_control::emit(&Rejection{status:"error",code:"INVALID_REQUEST",never_started:true}.frame(&id))?;continue;}};
+            let request=match serde_json::from_value::<Request>(value) {Ok(request)=>request,Err(error)=>{request_control::emit(&Rejection{status:"error",code:"INVALID_REQUEST",never_started:true}.frame_with_error(&id,&error.to_string()))?;continue;}};
             if let Err(error)=control.register_with_persistence(&id,&operation,deadline,crate::request_may_mutate(&request),crate::request_has_external_effect(&request)) {request_control::emit(&error.frame(&id))?;continue;}
             match request {
                 Request::HistoryRead{request_id,session,action}=>{

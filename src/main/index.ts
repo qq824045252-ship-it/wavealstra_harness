@@ -1812,11 +1812,11 @@ function registerIpc(memoryKernel: MemoryService): void {
   ipcMain.handle(MemoryGatewayIpc.listGrants, () => memoryGatewayController?.listGrants() ?? []);
   ipcMain.handle(MemoryGatewayIpc.createGrant, (_e, request: MemoryGatewayCreateGrantRequest) => {
     if (!memoryGatewayController) throw new Error("Memory Gateway 未初始化");
-    return memoryGatewayController.createGrant(request);
+    return memoryGatewayController.createGrantAsync(request);
   });
   ipcMain.handle(MemoryGatewayIpc.updateGrant, (_e, request: MemoryGatewayUpdateGrantRequest) => {
     if (!memoryGatewayController) throw new Error("Memory Gateway 未初始化");
-    return memoryGatewayController.updateGrant(request);
+    return memoryGatewayController.updateGrantAsync(request);
   });
   ipcMain.handle(MemoryGatewayIpc.rotateGrant, (_e, id: string) => {
     if (!memoryGatewayController) throw new Error("Memory Gateway 未初始化");
@@ -1972,7 +1972,7 @@ function registerIpc(memoryKernel: MemoryService): void {
   ipcMain.handle(AgentIpc.resetModeProfile, (_e, id) => agentService.resetModeProfile(id));
   ipcMain.handle(AgentIpc.openModesDir, (_e, id?) => agentService.openModesDir(id));
   ipcMain.handle(AgentIpc.openModeFile, (_e, id, target) => agentService.openModeFile(id, target));
-  ipcMain.handle(AgentIpc.assembleModePreview, (_e, req) => agentService.assembleModePreview(req));
+  ipcMain.handle(AgentIpc.assembleModePreview, (_e, req) => agentService.assembleModePreviewAsync(req));
   ipcMain.handle(AgentIpc.inspectRuntimeContext, (_e, taskId: string) =>
     agentService.inspectSavedRuntimeContext(taskId),
   );

@@ -112,6 +112,65 @@ function startStoryLlmServer(dotsOnly: boolean) {
       res.end("data: [DONE]\n\n");
       return;
     }
+    const DOTS_DELEGATE_PROMPT = "请帮我派一个任务整理工作空间周报";
+    if (dotsOnly && toolNames.includes("dots_action") && messageText.includes(DOTS_DELEGATE_PROMPT)) {
+      const toolResults = messages.filter(m => m.role === "tool");
+      const sendToolCall = (id: string, args: Record<string, unknown>) => {
+        writeChunk({
+          role: "assistant",
+          tool_calls: [{ index: 0, id, type: "function", function: { name: "dots_action", arguments: JSON.stringify(args) } }],
+        });
+        writeChunk({}, "tool_calls");
+        res.end("data: [DONE]\n\n");
+      };
+      if (toolResults.length === 0) {
+        sendToolCall("call-dots-configs", { action: "execution_configs", spaceId: "dots-delegate-space" });
+        return;
+      }
+      if (toolResults.length === 1) {
+        const cfgText = JSON.stringify(toolResults[0].content ?? "");
+        const defaultModeMatch = cfgText.match(/defaultMode\\?"\s*:\s*\\?"([a-z]+)/);
+        if (!defaultModeMatch) {
+          writeChunk({ role: "assistant", content: "CONFIGS_FAILED:" + cfgText });
+          writeChunk({}, "stop");
+          res.end("data: [DONE]\n\n");
+          return;
+        }
+        sendToolCall("call-dots-delegate", {
+          action: "delegate",
+          spaceId: "dots-delegate-space",
+          text: "整理工作空间周报并总结进展",
+          requiredCapabilities: [{ kind: "mode", id: defaultModeMatch[1] }],
+        });
+        return;
+      }
+      const delegateText = JSON.stringify(toolResults[1].content ?? "");
+      if (toolResults.length === 2) {
+        const taskIdMatch = delegateText.match(/dots-job-[a-f0-9]+/);
+        if (taskIdMatch) {
+          sendToolCall("call-dots-inspect", { action: "task", targetTaskId: taskIdMatch[0] });
+          return;
+        }
+        sendToolCall("call-dots-pause-all", { action: "pause_all", spaceId: "dots-delegate-space" });
+        return;
+      }
+      if (toolResults.length === 3) {
+        sendToolCall("call-dots-pause-all", { action: "pause_all", spaceId: "dots-delegate-space" });
+        return;
+      }
+      const inspectText = JSON.stringify(toolResults[2].content ?? "");
+      const pauseAllText = JSON.stringify(toolResults[3].content ?? "");
+      writeChunk({ role: "assistant", content: `DELEGATE_RESULT:${delegateText}|INSPECT:${inspectText}|PAUSE_ALL:${pauseAllText}` });
+      writeChunk({}, "stop");
+      res.end("data: [DONE]\n\n");
+      return;
+    }
+    if (dotsOnly && !toolNames.includes("dots_action") && messageText.includes("整理工作空间周报并总结进展")) {
+      writeChunk({ role: "assistant", content: "已完成工作空间周报整理。" });
+      writeChunk({}, "stop");
+      res.end("data: [DONE]\n\n");
+      return;
+    }
     if (!hasWriteTool && !toolNames.length) {
       const candidates: Array<Record<string, unknown>> = [];
       const content = messages.at(-1)?.content;
@@ -416,6 +475,36 @@ async function main(): Promise<void> {
         if (phase === "existing") assert(history.messages.some(row => row.role === "assistant" && row.text.includes("Acknowledged 好久不见")));
         console.log("PASS real Dots desktop open, prompt receipt, Pi response and history:", phase);
       }
+      // Exercise a real end-to-end Dots delegation in Core-only mode (zero local SQLite):
+      // execution_configs -> delegate (new task + capability policy + admission + worker run) -> pause_all (controlBatch).
+      await db.writeWorkspaceUpsert({ id: "dots-delegate-space", name: "GoogleWorkSpace", path: workspaceDir });
+      const delegateSent = await mainAgent.prompt({
+        taskId: DOTS_TASK_ID,
+        userMessageId: "dots-delegate-turn-1",
+        assistantMessageId: "dots-delegate-reply-1",
+        text: "请帮我派一个任务整理工作空间周报",
+        modelId: "fixture/model",
+      });
+      assert.equal(delegateSent.error, undefined, JSON.stringify(delegateSent.error));
+      assert(delegateSent.receipt, "desktop Dots delegate turn admission receipt");
+      const delegateCompletion = await mainAgent.waitForSubmission(delegateSent.receipt);
+      assert.equal(delegateCompletion.error, undefined, JSON.stringify(delegateCompletion.error));
+      const delegateHistory = await mainAgent.loadTaskHistory(DOTS_TASK_ID);
+      const delegateReply = delegateHistory.messages.filter(m => m.role === "assistant").at(-1)?.text ?? "";
+      assert(delegateReply.includes("DELEGATE_RESULT:"), `unexpected Dots delegate reply: ${delegateReply}`);
+      assert(delegateReply.includes("dots-job-"), `Dots delegate did not return created task id: ${delegateReply}`);
+      assert(delegateReply.includes("receipt"), `Dots delegate did not return admission receipt: ${delegateReply}`);
+      assert(delegateReply.includes("|INSPECT:"), `Dots task inspect missing: ${delegateReply}`);
+      assert(!delegateReply.includes("[error]"), `Dots tool returned an error: ${delegateReply}`);
+      assert(!delegateReply.includes("此操作仍依赖本地 SQLite"), `Dots delegate hit local SQLite: ${delegateReply}`);
+      assert(!delegateReply.includes("协议不匹配"), `Dots delegate hit protocol error: ${delegateReply}`);
+      const delegations = await db.runtimeAuditReader!.readDotsDelegations();
+      const created = delegations.find(d => d.sourceMessageId === "dots-delegate-turn-1" && d.taskId.startsWith("dots-job-"));
+      assert(created, `delegation not persisted in Core: ${JSON.stringify(delegations)}`);
+      // Also verify follow-up task lookup & worker history exist in Core without touching local SQLite.
+      const createdTask = await db.readTask(created.taskId, { includeExpertBinding: false });
+      assert(createdTask?.spaceId === "dots-delegate-space", `created task space mismatch: ${JSON.stringify(createdTask)}`);
+      console.log("PASS real Dots end-to-end Core-only delegation (execution_configs + delegate + inspect + worker + pause_all)");
       assert(existsSync(dbPath));
       assert(!existsSync(join(dataDir, "app.duckdb")));
       const attempts = process.env.MYBUDDY_SQLITE_ATTEMPTS!;

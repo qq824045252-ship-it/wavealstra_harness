@@ -572,12 +572,15 @@ export class GatewayService {
   setWorkNotificationWake(wake: (() => void) | undefined): void { this.workNotificationWake = wake; }
 
   /** Checks the live endpoint, not just its last saved "connected" flag. */
-  checkWorkTarget(value: GatewayWorkTarget): string | undefined {
+  checkWorkTarget(
+    value: GatewayWorkTarget,
+    channels?: readonly { id: string; type: string; connected: boolean }[],
+  ): string | undefined {
     const parsed = gatewayWorkTargetSchema.safeParse(value);
     if (!parsed.success) return "Gateway 通知目标身份无效";
     const target = parsed.data;
     const adapter = this.adapters.get(target.channelId);
-    const saved = this.db.listGatewayChannels().find(row => row.id === target.channelId);
+    const saved = (channels ?? this.db.listGatewayChannels()).find(row => row.id === target.channelId);
     if (this.stopping || !saved?.connected || !adapter?.isConnected() || !this.channelPolicies.has(target.channelId)) {
       return "Gateway 渠道未连接或已停用，通知等待恢复";
     }
@@ -593,8 +596,9 @@ export class GatewayService {
   }
 
   async sendWorkNotification(input: GatewayWorkSendInput): Promise<GatewayWorkSendResult> {
+    const channels = this.db.coreIdentity ? await this.db.readGatewayChannels() : undefined;
     const check = () => {
-      const rejected = this.checkWorkTarget(input.target);
+      const rejected = this.checkWorkTarget(input.target, channels);
       if (rejected) throw new GatewayWorkNotSentError(rejected);
       input.assertCurrent();
     };

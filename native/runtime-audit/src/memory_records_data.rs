@@ -348,6 +348,7 @@ fn assistant_scope_context(
             .pop();
             match row {
                 Some(mut val) => {
+                    crate::database::coerce_int_to_bool(&mut val, "is_team");
                     let wid = val["work_id"].as_str().unwrap_or_default().to_owned();
                     val["shared"] = json!(work_has_shared_origin(db, &wid)?);
                     Some(val)
@@ -371,7 +372,11 @@ fn assistant_scope_context(
                 rusqlite::params![cid, user_id],
             )?
             .pop();
-            row
+            row.map(|mut val| {
+                crate::database::coerce_int_to_bool(&mut val, "shared");
+                crate::database::coerce_int_to_bool(&mut val, "peer");
+                val
+            })
         }
         None => None,
     };
@@ -388,6 +393,7 @@ fn assistant_scope_context(
             .pop();
             match row {
                 Some(mut val) => {
+                    crate::database::coerce_int_to_bool(&mut val, "is_team");
                     let id = val["work_id"].as_str().unwrap_or_default().to_owned();
                     val["shared"] = json!(work_has_shared_origin(db, &id)?);
                     Some(val)

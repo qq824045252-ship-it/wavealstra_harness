@@ -68,4 +68,86 @@ ok(() => assert.ok(protocol instanceof RuntimeAuditProtocolError), "协议错误
 ok(() => assert.match(protocol.message, /重试不会成功/), "协议错误文案说明重试无用（避免用户反复点）");
 ok(() => assert.equal(protocol.operation, "readDotsDelegationData"), "协议错误带出 operation，日志可直接定位");
 
+// —— 4. DotsActions.ts 全部 readActionData 调用与 Rust ActionQuery 字段对齐（防止 null/缺字段漂移） ——
+const snakeToCamel = (name: string): string => name.replace(/_([a-z])/g, (_, ch: string) => ch.toUpperCase());
+const rustSource = readFileSync(join(repo, "native/runtime-audit/src/dots_delegation_data.rs"), "utf8");
+const actionEnumMatch = rustSource.match(/pub enum ActionQuery\s*\{([\s\S]*?)\n\}/);
+ok(() => assert.ok(actionEnumMatch, "找到 Rust ActionQuery 定义"), "找到 Rust ActionQuery 定义");
+
+type RustField = { camel: string; optional: boolean; defaulted: boolean };
+const rustVariants = new Map<string, Map<string, RustField>>();
+{
+  const body = actionEnumMatch![1].replace(/\/\/[^\n]*/g, "");
+  let index = 0;
+  while (index < body.length) {
+    const head = body.slice(index).match(/^\s*([A-Z][A-Za-z0-9]*)\s*(\{|,)/);
+    if (!head) {
+      index += 1;
+      continue;
+    }
+    const variantName = head[1][0].toLowerCase() + head[1].slice(1);
+    index += head[0].length;
+    const fields = new Map<string, RustField>();
+    if (head[2] === "{") {
+      const end = body.indexOf("}", index);
+      const rawFields = body.slice(index, end);
+      index = end + 1;
+      for (const fieldMatch of rawFields.matchAll(/(#\[serde\(default\)\]\s*)?([a-z_][a-z0-9_]*)\s*:\s*([^,}]+)/g)) {
+        const defaulted = Boolean(fieldMatch[1]);
+        const camel = snakeToCamel(fieldMatch[2]);
+        const typeText = fieldMatch[3].trim();
+        const optional = typeText.startsWith("Option<");
+        fields.set(camel, { camel, optional, defaulted });
+      }
+    }
+    rustVariants.set(variantName, fields);
+  }
+}
+
+const actionsSource = readFileSync(join(repo, "src/main/dots/DotsActions.ts"), "utf8");
+const callSites: Array<{ line: number; action: string; body: string }> = [];
+for (const match of actionsSource.matchAll(/readActionData(?:<[\s\S]*?>)?\s*\(\s*\{([\s\S]*?)\}\s*,/g)) {
+  const objectBody = match[1];
+  const kindMatch = objectBody.match(/\bkind\s*:\s*"([^"]+)"/);
+  if (!kindMatch) continue;
+  const line = actionsSource.slice(0, match.index ?? 0).split("\n").length;
+  callSites.push({ line, action: kindMatch[1], body: objectBody });
+}
+
+ok(() => {
+  assert.ok(callSites.length >= 25, `预期至少 25 处 readActionData 调用，实际 ${callSites.length}`);
+  const issues: string[] = [];
+  for (const site of callSites) {
+    const rustFields = rustVariants.get(site.action);
+    if (!rustFields) {
+      issues.push(`DotsActions.ts:${site.line} action="${site.action}" 在 Rust ActionQuery 中不存在`);
+      continue;
+    }
+    const sent = new Map<string, boolean>();
+    for (const part of site.body.split(",")) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const kv = trimmed.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([\s\S]+)$/);
+      if (kv) {
+        const key = kv[1];
+        if (key === "kind") continue;
+        const nullable = /\bnull\b/.test(kv[2]);
+        sent.set(key, nullable);
+      } else {
+        const shorthand = trimmed.match(/^([A-Za-z_][A-Za-z0-9_]*)$/);
+        if (shorthand && shorthand[1] !== "kind") sent.set(shorthand[1], false);
+      }
+    }
+    for (const [camel, meta] of rustFields) {
+      if (!sent.has(camel) && !meta.optional && !meta.defaulted) {
+        issues.push(`DotsActions.ts:${site.line} action="${site.action}" 缺少 Rust 必填字段 "${camel}"`);
+      }
+      if (sent.get(camel) === true && !meta.optional) {
+        issues.push(`DotsActions.ts:${site.line} action="${site.action}" 可能传 null 给 Rust 非 Option 字段 "${camel}"`);
+      }
+    }
+  }
+  assert.deepEqual(issues, []);
+}, `全部 ${callSites.length} 处 readActionData 调用与 Rust ActionQuery 必填/可空契约一致`);
+
 console.log(`dots-protocol: passed=${passed}`);

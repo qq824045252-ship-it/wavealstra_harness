@@ -256,7 +256,7 @@ export class BlueprintService {
 
   async captureDefinition(workspaceId: string, options: BlueprintCaptureOptions, confirmedDefinition?: BlueprintDefinition): Promise<BlueprintDescriptor> {
     // Keep origin validation even when committing an exact preview supplied by the capture dialog.
-    if (!this.deps.db.getSpace(workspaceId)) throw new Error(`工作空间不存在：${workspaceId}`);
+    if (!await this.deps.db.readSpace(workspaceId)) throw new Error(`工作空间不存在：${workspaceId}`);
     const definition = confirmedDefinition
       ? normalizeBlueprintDefinition(confirmedDefinition)
       : await this.previewCaptureDefinition(workspaceId, options);
@@ -264,7 +264,9 @@ export class BlueprintService {
   }
 
   async previewCaptureDefinition(workspaceId: string, options: BlueprintCaptureOptions): Promise<BlueprintDefinition> {
-    const root = this.deps.db.getSpace(workspaceId);
+    const spaces = await this.deps.db.readSpaces();
+    const spaceById = new Map(spaces.map((space) => [space.id, space]));
+    const root = spaceById.get(workspaceId);
     if (!root) throw new Error(`工作空间不存在：${workspaceId}`);
     const selected = new Map<string, string>();
     for (const item of options.selectedFiles ?? []) {
@@ -272,7 +274,9 @@ export class BlueprintService {
       selected.set(normalized.toLocaleLowerCase(), normalized);
     }
     if (selected.size > BLUEPRINT_MAX_FILES) throw new Error(`Blueprint 选择文件不能超过 ${BLUEPRINT_MAX_FILES} 个`);
-    const tasks = options.includeTasks !== false ? this.deps.db.listTasks() : [];
+    const tasks = options.includeTasks !== false
+      ? await this.deps.db.readNonTrashedTasks({ includeExpertBindings: false })
+      : [];
     const capturedWorkspaceIds = new Set<string>();
     let workspaceSequence = 0;
     let taskSequence = 0;
@@ -280,7 +284,7 @@ export class BlueprintService {
     const captureNode = async (id: string): Promise<WorkspaceBlueprintNode> => {
       if (capturedWorkspaceIds.has(id)) throw new Error(`Workspace 树存在循环或重复引用：${id}`);
       capturedWorkspaceIds.add(id);
-      const workspace = this.deps.db.getSpace(id);
+      const workspace = spaceById.get(id);
       if (!workspace) throw new Error(`工作空间不存在：${id}`);
       const workspaceKey = `workspace:${++workspaceSequence}`;
       const node: WorkspaceBlueprintNode = { key: workspaceKey, name: workspace.name };
@@ -302,7 +306,7 @@ export class BlueprintService {
         }
         if (bounded.length) node.defaultContext = bounded.join("\n\n");
       }
-      const bindings = this.deps.libraryBindings.listByWorkspace(id);
+      const bindings = await this.deps.libraryBindings.readByWorkspace(id);
       if (bindings.length) node.libraryBindings = bindings.map((librarySpaceId) => ({ librarySpaceId, optional: true }));
       const workspaceTasks = tasks.filter(task => task.spaceId === id && !task.archived);
       if (workspaceTasks.length) node.tasks = workspaceTasks.map((task) => ({
@@ -323,7 +327,7 @@ export class BlueprintService {
         node.files = await this.captureWorkspaceFiles(id, workspace.path, [...selected.values()]);
       }
       if (options.includeChildren !== false) {
-        const children = this.deps.db.getSpaceChildren(id).filter((space) => !space.effectiveArchived);
+        const children = spaces.filter((space) => space.parentId === id && !space.effectiveArchived);
         if (children.length) {
           node.children = [];
           for (const child of children) node.children.push(await captureNode(child.id));
@@ -340,9 +344,9 @@ export class BlueprintService {
   }
 
   private async captureWorkspaceFiles(workspaceId: string, root: string, paths: string[]): Promise<NonNullable<WorkspaceBlueprintNode["files"]>> {
-    if (this.deps.db.getSpace(workspaceId)?.path !== root) throw new Error("工作空间目录已变化，请重新预览");
+    if ((await this.deps.db.readSpace(workspaceId))?.path !== root) throw new Error("工作空间目录已变化，请重新预览");
     const capture = await this.deps.db.runtimeAuditReader?.captureBlueprintWorkspace(root, paths, BLUEPRINT_CAPTURE_DENY_PATTERN);
-    if (this.deps.db.getSpace(workspaceId)?.path !== root) throw new Error("工作空间目录已变化，请重新预览");
+    if ((await this.deps.db.readSpace(workspaceId))?.path !== root) throw new Error("工作空间目录已变化，请重新预览");
     if (capture?.status === "captured") return capture.files.map(decodeBlueprintFile);
     if (capture?.status === "rejected") throw new Error(capture.message);
     const budget = { totalBytes: 0 };

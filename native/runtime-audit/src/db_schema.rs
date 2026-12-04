@@ -151,6 +151,57 @@ fn ensure_additive_schema(conn: &Connection) -> crate::Result<()> {
            ON dots_todos(status, created_at DESC);",
     )?;
     add_column_if_missing(conn, "dots_proactive_delivery", "todo_json", "TEXT")?;
+    replace_table_if_missing_column(
+        conn,
+        "work_closure_review_corrections",
+        "operation_id",
+        "CREATE TABLE work_closure_review_corrections (
+           operation_id TEXT PRIMARY KEY,
+           work_id TEXT NOT NULL,
+           binding_id TEXT NOT NULL,
+           original_close_operation_id TEXT NOT NULL,
+           original_conclusion TEXT NOT NULL,
+           original_summary TEXT,
+           original_closed_at INTEGER NOT NULL,
+           evidence_json TEXT NOT NULL,
+           decision_json TEXT NOT NULL,
+           created_at INTEGER NOT NULL
+         )",
+    )?;
+    replace_table_if_missing_column(
+        conn,
+        "work_report_contexts",
+        "work_id",
+        "CREATE TABLE work_report_contexts (
+           binding_id TEXT PRIMARY KEY,
+           work_id TEXT NOT NULL,
+           task_id TEXT NOT NULL,
+           intent_revision INTEGER NOT NULL,
+           owner_epoch INTEGER NOT NULL,
+           input_snapshot_id TEXT NOT NULL,
+           context_json TEXT NOT NULL
+         )",
+    )?;
+    Ok(())
+}
+
+fn replace_table_if_missing_column(
+    conn: &Connection,
+    table: &str,
+    required_column: &str,
+    create_sql: &str,
+) -> crate::Result<()> {
+    if !table_exists(conn, table)? {
+        return Ok(());
+    }
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let columns = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !columns.iter().any(|name| name == required_column) {
+        // Older generated app_schema.sql had incompatible 4-col / 3-col stubs that could never accept inserts.
+        conn.execute_batch(&format!("DROP TABLE {table}; {create_sql};"))?;
+    }
     Ok(())
 }
 
@@ -501,5 +552,67 @@ mod tests {
         assert!(data.join("app.db").is_file());
         assert!(outside.join("durable.sqlite").is_file());
         assert!(!db_path.exists());
+    }
+
+    #[test]
+    fn additive_schema_repairs_work_tables_and_learned_skill_read_uses_evidence_key() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(crate::database::APP_SCHEMA_SQL).unwrap();
+        // Simulate an older app.db created before the work_closure_review_corrections &
+        // work_report_contexts column fix.
+        conn.execute_batch(
+            "DROP TABLE work_closure_review_corrections;
+             CREATE TABLE work_closure_review_corrections (
+               binding_id TEXT PRIMARY KEY, action TEXT NOT NULL, detail_json TEXT NOT NULL, created_at INTEGER NOT NULL
+             );
+             DROP TABLE work_report_contexts;
+             CREATE TABLE work_report_contexts (
+               binding_id TEXT PRIMARY KEY, context_json TEXT NOT NULL, updated_at INTEGER NOT NULL
+             );",
+        )
+        .unwrap();
+        ensure_additive_schema(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO work_closure_review_corrections VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            rusqlite::params!["op-1", "w-1", "b-1", "close-1", "failed", "sum", 1, "{}", "{}", 2],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO work_report_contexts (binding_id,work_id,task_id,intent_revision,owner_epoch,input_snapshot_id,context_json)
+             VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            rusqlite::params!["b-1", "w-1", "t-1", 1, 1, "snap-1", "{}"],
+        )
+        .unwrap();
+
+        // Verify batch1_writes GoalActivityRecordAuthoredSkillRead uses real column `evidence_key`.
+        conn.execute(
+            "INSERT INTO conversation_goal_learned_skills VALUES (?1,?2,?3,?4,?5)",
+            rusqlite::params![
+                "t-1",
+                "c-1",
+                1,
+                "k-1",
+                r#"{"pathKey":"p-1","installedFingerprint":"fp-1","createdAt":10}"#
+            ],
+        )
+        .unwrap();
+        crate::batch1_writes::run(
+            &mut conn,
+            crate::batch1_writes::Request::GoalActivityRecordAuthoredSkillRead {
+                path_key: "p-1".into(),
+                fingerprint: "fp-1".into(),
+                at: 20,
+            },
+        )
+        .unwrap();
+        let updated: String = conn
+            .query_row(
+                "SELECT evidence_json FROM conversation_goal_learned_skills WHERE evidence_key='k-1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&updated).unwrap();
+        assert_eq!(parsed["laterInvokedAt"], serde_json::json!(20));
     }
 }

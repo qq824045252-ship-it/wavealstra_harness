@@ -109,6 +109,10 @@ impl Rejection {
     pub fn frame(&self, id: &str) -> Value {
         json!({"replyId":id,"historyLane":true,"status":self.status,"errorCode":self.code,"neverStarted":self.never_started})
     }
+
+    pub fn frame_with_error(&self, id: &str, error: &str) -> Value {
+        json!({"replyId":id,"historyLane":true,"status":self.status,"errorCode":self.code,"neverStarted":self.never_started,"error":error})
+    }
 }
 
 impl Control {

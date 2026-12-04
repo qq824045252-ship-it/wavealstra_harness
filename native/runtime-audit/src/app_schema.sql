@@ -2906,16 +2906,26 @@ CREATE TABLE IF NOT EXISTS gateway_dots_tasks (
 );
 
 CREATE TABLE IF NOT EXISTS work_closure_review_corrections (
-  binding_id TEXT PRIMARY KEY,
-  action TEXT NOT NULL,
-  detail_json TEXT NOT NULL,
+  operation_id TEXT PRIMARY KEY,
+  work_id TEXT NOT NULL,
+  binding_id TEXT NOT NULL,
+  original_close_operation_id TEXT NOT NULL,
+  original_conclusion TEXT NOT NULL,
+  original_summary TEXT,
+  original_closed_at INTEGER NOT NULL,
+  evidence_json TEXT NOT NULL,
+  decision_json TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS work_report_contexts (
   binding_id TEXT PRIMARY KEY,
-  context_json TEXT NOT NULL,
-  updated_at INTEGER NOT NULL
+  work_id TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  intent_revision INTEGER NOT NULL,
+  owner_epoch INTEGER NOT NULL,
+  input_snapshot_id TEXT NOT NULL,
+  context_json TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS runtime_diagnostic_writers (

@@ -24,6 +24,7 @@ pub enum Query {
     List {
         task_id: Option<String>,
         after_id: Option<String>,
+        #[serde(default)]
         active_only: bool,
     },
     NoticePending {

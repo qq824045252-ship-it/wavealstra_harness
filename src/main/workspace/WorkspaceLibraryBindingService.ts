@@ -133,6 +133,17 @@ export class WorkspaceLibraryBindingService {
     return rows.map((r) => r.library_space_id);
   }
 
+  async readByWorkspace(workspaceId: string): Promise<string[]> {
+    if (!this.db.coreIdentity) return this.listByWorkspace(workspaceId);
+    const ws = workspaceId.trim();
+    if (!ws) return [];
+    const snapshot = await this.db.runtimeAuditReader?.workspaceBindingSnapshot(ws);
+    if (!snapshot) return [];
+    return [...new Set(snapshot.references
+      .filter((ref) => ref.workspaceId === ws && ref.collectionId === null)
+      .map((ref) => ref.librarySpaceId))];
+  }
+
   listCollectionsByWorkspace(workspaceId: string): WorkspaceLibraryCollectionBinding[] {
     const ws = workspaceId.trim();
     if (!ws) return [];

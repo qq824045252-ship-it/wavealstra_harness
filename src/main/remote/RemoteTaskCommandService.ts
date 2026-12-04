@@ -26,7 +26,10 @@ import { getMyBuddyDir } from "../paths";
 import { samePath } from "../platform/core-client";
 import { mapRemoteAcpRun, mapRemoteTask } from "./RemoteDtoMapper";
 
-interface ProjectLookup { get(id: string): unknown | undefined }
+interface ProjectLookup {
+  get(id: string): unknown | undefined;
+  readDetails?(id: string): Promise<unknown | undefined>;
+}
 
 /** 远程上传附件的原始字节上限（与 zod 的 base64 长度上限对齐） */
 const ATTACHMENT_MAX_BYTES = 4 * 1024 * 1024;
@@ -96,13 +99,16 @@ export class RemoteTaskCommandService {
     try {
       const operation = this.operationIdentity(request.operationId);
       const taskId = `remote-${operation}`;
-      if (this.db.getTask(taskId)) return this.promptExisting(taskId, request);
+      if (await this.db.readTask(taskId, { includeExpertBinding: false })) return this.promptExisting(taskId, request);
       const text = request.text.trim();
       // P1 修复：纯附件消息合法（schema 已保证 text/attachments 至少其一）
       if (!text && !request.attachments?.length) throw new RemoteValidationError("消息不能为空");
-      const space = request.spaceId ? this.db.getSpace(request.spaceId) : undefined;
+      const space = request.spaceId ? await this.db.readSpace(request.spaceId) : undefined;
       if (request.spaceId && (!space || space.effectiveArchived)) throw new RemoteValidationError("Workspace 不存在或不可用");
-      if (request.projectId && !this.projects.get(request.projectId)) throw new RemoteValidationError("Project 不存在");
+      const project = request.projectId
+        ? (this.projects.readDetails ? await this.projects.readDetails(request.projectId) : this.projects.get(request.projectId))
+        : undefined;
+      if (request.projectId && !project) throw new RemoteValidationError("Project 不存在");
       // Validate new-task configuration only; never gate tools or alter existing tasks.
       const welcomeMode = resolveWelcomeMode(request.welcomeMode);
       if (request.modePresetId && !this.agent.getModeProfile(welcomeMode).policy.presets?.some(tag => tag.id === request.modePresetId)) {
@@ -319,9 +325,12 @@ export class RemoteTaskCommandService {
   async createWithAcp(request: RemoteAcpCreateRequest): Promise<RemoteAcpCreateResponse> {
     const text = request.text.trim();
     if (!text && !request.attachments?.length) throw new RemoteValidationError("消息不能为空");
-    const space = request.spaceId ? this.db.getSpace(request.spaceId) : undefined;
+    const space = request.spaceId ? await this.db.readSpace(request.spaceId) : undefined;
     if (request.spaceId && (!space || space.effectiveArchived)) throw new RemoteValidationError("Workspace 不存在或不可用");
-    if (request.projectId && !this.projects.get(request.projectId)) throw new RemoteValidationError("Project 不存在");
+    const project = request.projectId
+      ? (this.projects.readDetails ? await this.projects.readDetails(request.projectId) : this.projects.get(request.projectId))
+      : undefined;
+    if (request.projectId && !project) throw new RemoteValidationError("Project 不存在");
     const welcomeMode = resolveWelcomeMode(request.welcomeMode);
     if (request.modePresetId && !this.agent.getModeProfile(welcomeMode).policy.presets?.some(tag => tag.id === request.modePresetId)) {
       throw new RemoteValidationError("所选 Tag 不属于当前模式或已被删除，请刷新后重新选择");
@@ -461,8 +470,8 @@ export class RemoteTaskCommandService {
    */
   async deleteTask(taskId: string): Promise<void> {
     if (taskId === DOTS_TASK_ID) throw new RemoteConflictError("MyBuddy Dots 对话不能删除");
-    this.requireTask(taskId);
-    if (this.db.isTaskEffectiveArchived(taskId)) throw new RemoteConflictError("任务已在回收区或已归档");
+    await this.requireTaskAsync(taskId);
+    if (await this.db.isTaskEffectiveArchivedAsync(taskId)) throw new RemoteConflictError("任务已在回收区或已归档");
     // ACP 子进程同样算「任务正在执行」：删除前必须没有活着的 run，
     // 否则进程会在任务被回收后继续写工作目录。
     if (this.agent.isTaskBusy(taskId) || this.externalAgent?.active(taskId).length) {

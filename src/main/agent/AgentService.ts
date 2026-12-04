@@ -3514,21 +3514,21 @@ export class AgentService {
     return modelId;
   }
 
-  listDotsExecutionConfigurations(spaceId: string): DotsExecutionCatalog {
-    const cwd = this.db.resolveWorkspaceExecutionPath(spaceId, { requireExisting: true });
+  async listDotsExecutionConfigurations(spaceId: string): Promise<DotsExecutionCatalog> {
+    const cwd = await this.db.resolveWorkspaceExecutionPathAsync(spaceId, { requireExisting: true });
     if (!cwd) throw new Error("需要已绑定的工作空间目录。");
     const activeConnectors = this.connectorsService.list().filter(item => this.connectorsService.isActive(item.id));
     const eligibleConnectors = new Set<string>();
     const profiles = this.listModeProfiles();
-    const modes = profiles.map(({ id, labelZh }) => {
+    const modes = await Promise.all(profiles.map(async ({ id, labelZh }) => {
       const profile = this.modeProfiles.getProfile(id);
-      const { capabilities, skillFilter, mcpFilter } = this.assembleModePreview({
+      const { capabilities, skillFilter, mcpFilter } = await this.assembleModePreviewAsync({
         spaceId, cwd, welcomeMode: id, connectorIds: activeConnectors.map(item => item.id),
       });
       for (const item of capabilities ?? []) if (item.kind === "connector" && item.enabled) eligibleConnectors.add(item.id);
       return { id, label: labelZh, presets: (profile.policy.presets ?? []).map(({ id, label }) => ({ id, label })),
         skills: skillFilter.visible, mcp: mcpFilter.enabled };
-    });
+    }));
     const experts = this.listExperts().filter(expert => expert.installed && expert.enabled && profiles.some(({ id }) =>
       resolveRuntimeContextPolicy({ welcomeMode: id, profile: this.modeProfiles.getProfile(id), projectContext: null,
         expertId: expert.id, expertGloballyEnabled: this.expertsService.isRuntimeAvailable(expert.id) }).expertDecision?.enabled));
@@ -3548,7 +3548,7 @@ export class AgentService {
     const configuration = options?.configuration;
     if (task && configuration) throw new Error("原任务沿用已保存的执行配置。");
     const cwd = task ? task.cwd ?? await this.resolveTaskWorkspaceForAdmission(task.id)
-      : (spaceId ? this.db.resolveWorkspaceExecutionPath(spaceId) : undefined) ?? process.cwd();
+      : (spaceId ? await this.db.resolveWorkspaceExecutionPathAsync(spaceId) : undefined) ?? process.cwd();
     const requirements = [...(options?.requiredCapabilities ?? [])];
     if (configuration?.welcomeMode) requirements.push({ kind: "mode", id: configuration.welcomeMode });
     if (configuration?.modePresetId) requirements.push({ kind: "preset", id: configuration.modePresetId });
@@ -3565,12 +3565,15 @@ export class AgentService {
     configuration?: DotsExecutionConfiguration): Promise<void> {
     const modePresetId = task?.modePresetId ?? configuration?.modePresetId;
     if (task && this.db.coreIdentity && task.cwd !== cwd) task = { ...task, cwd };
-    const assembly = task && this.db.coreIdentity ? await this.prepareDurableAssembly(task) : this.assembleModePreview({
-      taskId: task?.id, spaceId: task?.spaceId ?? spaceId, projectId: task?.projectId, cwd,
-      welcomeMode: resolveWelcomeMode(task?.welcomeMode, configuration?.welcomeMode), permissionMode: task?.permissionMode,
-      modePresetId, connectorIds: configuration?.connectorIds,
-      expertId: (task && this.expertBindings.active(task.id)?.sourceExpertId) || task?.expertId || configuration?.expertId,
-    });
+    const assembly = task && this.db.coreIdentity
+      ? await this.prepareDurableAssembly(task)
+      : await this.assembleModePreviewAsync({
+          taskId: task?.id, spaceId: task?.spaceId ?? spaceId, projectId: task?.projectId, cwd,
+          welcomeMode: resolveWelcomeMode(task?.welcomeMode, configuration?.welcomeMode), permissionMode: task?.permissionMode,
+          modePresetId, connectorIds: configuration?.connectorIds,
+          expertId: (task && !this.db.coreIdentity ? this.expertBindings.active(task.id)?.sourceExpertId : undefined)
+            || task?.expertId || configuration?.expertId,
+        });
     const profile = this.modeProfiles.getProfile(assembly.welcomeMode);
     const preset = resolveModePreset(profile.policy, modePresetId, profile.id);
     const permission = resolveEffectivePermission(task?.permissionMode, profile.policy.suggestedPermissionMode,
@@ -5043,6 +5046,26 @@ export class AgentService {
     const mode = this.modeAssembly(req, loadoutSelection);
     const runtimeSkills = this.resolveSkillsForContext(
       req.cwd, this.expertSkillPaths(req.taskId, mode.effectiveExpertId, mode.effectiveConnectorIds, mode.expertDecision?.enabled !== false),
+      { projectId: req.projectId, workspaceId: req.spaceId, taskId: req.taskId ?? undefined },
+    );
+    return this.renderModeAssembly(mode, runtimeSkills, loadoutSelection);
+  }
+
+  async assembleModePreviewAsync(
+    req: AssembleModePreviewRequest,
+    loadoutSelection?: AgentLoadoutEffectiveSelectionDto,
+  ): Promise<AssemblyTraceDto> {
+    if (!this.db.coreIdentity) return this.assembleModePreview(req, loadoutSelection);
+    const [task, projectContext, soul] = await Promise.all([
+      req.taskId ? this.db.readTask(req.taskId) : null,
+      req.projectId ? this.projectContextResolver.readResolvedProject(req.projectId) : null,
+      readSoulProfile(this.db),
+    ]);
+    const identity = task?.expertBinding?.active ?? null;
+    const mode = this.modeAssembly(req, loadoutSelection, { identity, projectContext, soul });
+    const runtimeSkills = await this.resolveSkillsForContextAsync(
+      req.cwd,
+      this.expertSkillPaths(req.taskId, mode.effectiveExpertId, mode.effectiveConnectorIds, mode.expertDecision?.enabled !== false),
       { projectId: req.projectId, workspaceId: req.spaceId, taskId: req.taskId ?? undefined },
     );
     return this.renderModeAssembly(mode, runtimeSkills, loadoutSelection);
@@ -7007,7 +7030,8 @@ export class AgentService {
       }
       // 重启后 registry 无活跃会话：回退到 prompt 结束时落库的快照，
       // 让 UI 在历史消息恢复时仍能显示上次的用量，而不是未知。
-      const snapshot = this.contextUsageWrites.latest(taskId) ?? this.db.getTaskContextUsage(taskId);
+      const snapshot = this.contextUsageWrites.latest(taskId)
+        ?? (this.db.coreIdentity ? null : this.db.getTaskContextUsage(taskId));
       if (snapshot?.usedTokens == null) return null;
       return {
         taskId,

@@ -885,7 +885,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
         } => {
             let matching: Vec<(String, String, i64, String, String)> = {
                 let mut stmt = tx.prepare(
-                    "SELECT task_id, conversation_id, generation_id, skill_key, evidence_json
+                    "SELECT task_id, conversation_id, generation_id, evidence_key, evidence_json
                      FROM conversation_goal_learned_skills
                      WHERE (evidence_json ->> '$.pathKey')=?1
                        AND (evidence_json ->> '$.installedFingerprint')=?2
@@ -899,7 +899,7 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
             };
             let mut upd = tx.prepare(
                 "UPDATE conversation_goal_learned_skills SET evidence_json=?1
-                 WHERE task_id=?2 AND conversation_id=?3 AND generation_id=?4 AND skill_key=?5",
+                 WHERE task_id=?2 AND conversation_id=?3 AND generation_id=?4 AND evidence_key=?5",
             )?;
             for (tid, cid, gid, key, raw) in matching {
                 let patched =

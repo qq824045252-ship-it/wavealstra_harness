@@ -74,10 +74,22 @@ pub enum ActionQuery {
     SourceLinks { source_message_id: String },
     TaskLinkCount { source_message_id: String },
     /// `summaryAsync` reads only `latest`; `key`/`input_key` feed the `answered` probe and are
-    /// absent from that frame, so they default instead of rejecting the whole delegate request.
-    LatestStatusCheck { task_id: String, #[serde(default)] key: String, #[serde(default)] input_key: String },
+    /// absent (or null) from that frame, so they default instead of rejecting the delegate request.
+    LatestStatusCheck {
+        task_id: String,
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        input_key: Option<String>,
+    },
     ContinuationTarget { source: String, task_id: String },
-    OtherContinuationTargets { source: String, excluding_task_id: String },
+    /// `assertSeparateContinuationAsync` sends `excludingTaskId: targetTaskId ?? null` on every
+    /// new delegation (where `targetTaskId` is undefined), so `excluding_task_id` MUST accept null/absent.
+    OtherContinuationTargets {
+        source: String,
+        #[serde(default)]
+        excluding_task_id: Option<String>,
+    },
     AutoWaitMatch { task_id: String, prerequisite_id: String },
     ScopeMatches { operation_id: String, task_id: String },
     UnsettledReplyOps,
@@ -86,7 +98,9 @@ pub enum ActionQuery {
         task_id: String,
         goal_id: Option<String>,
         operation_id: Option<String>,
+        #[serde(default)]
         continue_plan: bool,
+        #[serde(default)]
         follow_up: bool,
     },
     BranchPersistenceCheck { child_task_id: String },
@@ -232,7 +246,7 @@ fn action_data(db: &Connection, query: ActionQuery) -> Result<Value> {
                     |r| r.get(0),
                 )
                 .optional()?;
-            Ok(json!({ "selection": selection }))
+            Ok(selection.map_or(Value::Null, |selection| json!({ "selection": selection })))
         }
         ActionQuery::ProactivePause { scope } => {
             let timer_ids: Option<String> = db
@@ -317,7 +331,7 @@ fn action_data(db: &Connection, query: ActionQuery) -> Result<Value> {
             key,
             input_key,
         } => {
-            let latest = records(
+            let mut latest = records(
                 db,
                 "SELECT d.operation_id, d.status, d.source_message_id,
                     EXISTS(SELECT 1 FROM dots_dependency_waits w WHERE w.operation_id = d.operation_id) AS has_wait
@@ -326,9 +340,10 @@ fn action_data(db: &Connection, query: ActionQuery) -> Result<Value> {
             )?
             .pop()
             .unwrap_or(Value::Null);
+            crate::database::coerce_int_to_bool(&mut latest, "has_wait");
             let answered: bool = db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM dots_control_receipts WHERE operation_id IN (?1, ?2) AND outcome = 'answered')",
-                params![key, input_key],
+                params![key.as_deref().unwrap_or(""), input_key.as_deref().unwrap_or("")],
                 |r| r.get(0),
             )?;
             Ok(json!({ "latest": latest, "answered": answered }))
@@ -363,21 +378,25 @@ fn action_data(db: &Connection, query: ActionQuery) -> Result<Value> {
         ActionQuery::ScopeMatches {
             operation_id,
             task_id,
-        } => Ok(records(
-            db,
-            "SELECT (t.space_id IS NOT DISTINCT FROM d.space_id
-                     AND s.path IS NOT DISTINCT FROM d.space_path
-                     AND (t.cwd IS NOT DISTINCT FROM d.cwd OR (d.cwd IS NULL AND t.cwd IS NOT DISTINCT FROM d.space_path))) AS matches,
-                    d.source_message_id,
-                    (SELECT p.assignment FROM (SELECT ((CASE WHEN json_valid(plan) THEN plan END) ->> '$.assignment') AS assignment FROM dots_followup_plans WHERE operation_id = d.operation_id) p) AS assignment
-             FROM dots_delegations d
-             JOIN tasks t ON t.id = d.task_id
-             LEFT JOIN spaces s ON s.id = t.space_id
-             WHERE d.operation_id = ?1 AND d.task_id = ?2",
-            params![operation_id, task_id],
-        )?
-        .pop()
-        .unwrap_or(Value::Null)),
+        } => {
+            let mut row = records(
+                db,
+                "SELECT (t.space_id IS NOT DISTINCT FROM d.space_id
+                         AND s.path IS NOT DISTINCT FROM d.space_path
+                         AND (t.cwd IS NOT DISTINCT FROM d.cwd OR (d.cwd IS NULL AND t.cwd IS NOT DISTINCT FROM d.space_path))) AS matches,
+                        d.source_message_id,
+                        (SELECT p.assignment FROM (SELECT ((CASE WHEN json_valid(plan) THEN plan END) ->> '$.assignment') AS assignment FROM dots_followup_plans WHERE operation_id = d.operation_id) p) AS assignment
+                 FROM dots_delegations d
+                 JOIN tasks t ON t.id = d.task_id
+                 LEFT JOIN spaces s ON s.id = t.space_id
+                 WHERE d.operation_id = ?1 AND d.task_id = ?2",
+                params![operation_id, task_id],
+            )?
+            .pop()
+            .unwrap_or(Value::Null);
+            crate::database::coerce_int_to_bool(&mut row, "matches");
+            Ok(row)
+        }
         ActionQuery::UnsettledReplyOps => Ok(records(
             db,
             "SELECT DISTINCT operation_id FROM dots_reply_events WHERE settled = 0",
@@ -728,9 +747,9 @@ mod tests {
         Ok(())
     }
 
-    /// The host sends these exact bodies (`DotsActions.summaryAsync`,
-    /// `isRetryApprovalQuestionAsync`, `delegationResultAsync`). Required-field drift here
-    /// rejected every delegate with `INVALID_REQUEST`, so decode them from the wire shape.
+    /// The host sends these exact bodies (`DotsActions.*`). Required-field or nullability drift
+    /// rejects delegates with `INVALID_REQUEST`, so decode and execute every host ActionQuery
+    /// directly from its wire shape.
     #[test]
     fn host_action_frames_decode_and_read_the_latest_delegation() -> Result<()> {
         let db = Connection::open_in_memory()?;
@@ -739,15 +758,24 @@ mod tests {
         db.execute_batch(
             "INSERT INTO spaces(id,name,created_at,updated_at) VALUES('workspace','Workspace',1,1);
              INSERT INTO tasks(id,title,space_id,updated_at) VALUES('task','Task','workspace',1);
+             INSERT INTO tasks(id,title,space_id,updated_at) VALUES('task-2','Task 2','workspace',2);
              INSERT INTO dots_delegations(seq,operation_id,task_id,source_message_id,title,status,created_at,updated_at,space_id)
                  VALUES(1,'op-1','task','input','Task','failed',1,1,'workspace');
              INSERT INTO dots_reply_events(event_key,operation_id,task_id,status,settled,snapshot)
-                 VALUES('event-1','op-1','task','failed',1,'{\"delivered\":\"question\",\"summary\":\"原任务执行失败\"}');",
+                 VALUES('event-1','op-1','task','failed',1,'{\"delivered\":\"question\",\"summary\":\"原任务执行失败\"}');
+             INSERT INTO dots_continuation_targets(source,task_id,prior_operation_id,assignment_quote)
+                 VALUES('input','task','op-1','quote-a'),('input','task-2',NULL,'quote-b');
+             INSERT INTO dots_control_batches(id,selection) VALUES('batch-1','{\"tasks\":[]}');",
         )?;
         let frame = |value: Value| -> Result<Query> { Ok(serde_json::from_value(value)?) };
 
         let status = frame(json!({"kind":"actionData","action":"latestStatusCheck","taskId":"task"}))?;
-        assert_eq!(read(&db, status)?["latest"]["status"], json!("failed"));
+        let status_res = read(&db, status)?;
+        assert_eq!(status_res["latest"]["status"], json!("failed"));
+        assert_eq!(status_res["latest"]["has_wait"], json!(false));
+
+        let status_null_keys = frame(json!({"kind":"actionData","action":"latestStatusCheck","taskId":"task","key":null,"inputKey":null}))?;
+        assert_eq!(read(&db, status_null_keys)?["answered"], json!(false));
 
         let receipt = frame(json!({"kind":"actionData","action":"terminalDeliveryReceipt",
             "taskId":"task","operationId":"op-1","status":"failed"}))?;
@@ -760,6 +788,61 @@ mod tests {
         let other = frame(json!({"kind":"actionData","action":"terminalDeliveryReceipt",
             "taskId":"task","operationId":"op-2","status":"failed"}))?;
         assert_eq!(read(&db, other)?, Value::Null);
+
+        // Every new delegation calls `otherContinuationTargets` with `excludingTaskId: null`.
+        let all_targets = frame(json!({"kind":"actionData","action":"otherContinuationTargets",
+            "source":"input","excludingTaskId":null}))?;
+        let all_rows = read(&db, all_targets)?;
+        assert_eq!(all_rows.as_array().map(Vec::len), Some(2));
+
+        let omitted_target = frame(json!({"kind":"actionData","action":"otherContinuationTargets",
+            "source":"input"}))?;
+        assert_eq!(read(&db, omitted_target)?.as_array().map(Vec::len), Some(2));
+
+        let filtered_targets = frame(json!({"kind":"actionData","action":"otherContinuationTargets",
+            "source":"input","excludingTaskId":"task"}))?;
+        assert_eq!(
+            read(&db, filtered_targets)?,
+            json!([{"task_id":"task-2","assignment_quote":"quote-b"}])
+        );
+
+        // `controlBatch` MUST return null when absent so `if (saved) JSON.parse(saved.selection)` skips it.
+        let missing_batch = frame(json!({"kind":"actionData","action":"controlBatch","id":"missing"}))?;
+        assert_eq!(read(&db, missing_batch)?, Value::Null);
+        let present_batch = frame(json!({"kind":"actionData","action":"controlBatch","id":"batch-1"}))?;
+        assert_eq!(read(&db, present_batch)?, json!({"selection":"{\"tasks\":[]}"}));
+
+        // `scopeMatches` coerces SQLite 0/1 to a real JSON boolean.
+        let scope = frame(json!({"kind":"actionData","action":"scopeMatches","operationId":"op-1","taskId":"task"}))?;
+        let scope_res = read(&db, scope)?;
+        assert_eq!(scope_res["matches"], json!(true));
+        assert_eq!(scope_res["source_message_id"], json!("input"));
+
+        // Smoke-check every remaining ActionQuery wire shape used by DotsActions.ts.
+        for payload in [
+            json!({"kind":"actionData","action":"pendingInputs"}),
+            json!({"kind":"actionData","action":"controlState","taskId":"task"}),
+            json!({"kind":"actionData","action":"pausedTasks"}),
+            json!({"kind":"actionData","action":"controlReceipt","operationId":"op-1"}),
+            json!({"kind":"actionData","action":"controlReceipt","operationId":"op-1","targetTaskId":"task"}),
+            json!({"kind":"actionData","action":"proactivePause","scope":"workspace"}),
+            json!({"kind":"actionData","action":"isProactivePaused","spaceId":null}),
+            json!({"kind":"actionData","action":"latestDelegationMeta","taskId":"task"}),
+            json!({"kind":"actionData","action":"delegationReplay","operationId":"op-1","taskId":"task"}),
+            json!({"kind":"actionData","action":"delegationStatus","operationId":"op-1"}),
+            json!({"kind":"actionData","action":"delegationActiveExists","operationId":"op-1","taskId":"task"}),
+            json!({"kind":"actionData","action":"hasAnyDelegation","taskId":"task"}),
+            json!({"kind":"actionData","action":"sourceLinks","sourceMessageId":"input"}),
+            json!({"kind":"actionData","action":"taskLinkCount","sourceMessageId":"input"}),
+            json!({"kind":"actionData","action":"continuationTarget","source":"input","taskId":"task"}),
+            json!({"kind":"actionData","action":"autoWaitMatch","taskId":"task","prerequisiteId":"op-0"}),
+            json!({"kind":"actionData","action":"unsettledReplyOps"}),
+            json!({"kind":"actionData","action":"pendingSteerCheck","taskId":"task"}),
+            json!({"kind":"actionData","action":"branchPersistenceCheck","childTaskId":"task"}),
+        ] {
+            let decoded = frame(payload)?;
+            let _ = read(&db, decoded)?;
+        }
         Ok(())
     }
 }
