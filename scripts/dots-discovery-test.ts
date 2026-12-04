@@ -1,0 +1,151 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { discoverySchedule, isDotsDiscoveryScheduleStalled, normalizeDreamSettings, normalizeRssSubscriptions } from "../src/shared/dots-discovery";
+import { DotsDiscovery, nextDiscoveryRun } from "../src/main/dots/DotsDiscovery";
+import { parseDotsRss } from "../src/main/dots/DotsRss";
+
+const at = (hours: number, minutes = 0) => new Date(2026, 10, 24, hours, minutes).getTime();
+const base = "https://news.example.test/feed";
+const rssDoc = (entries: string) => `<rss version="2.0"><channel><title>Updates</title>${entries}</channel></rss>`;
+const item = (id: string, title: string) => `<item><title>${title}</title><guid>${id}</guid><link>/news/${id}</link><description><![CDATA[<p>摘要-${id}</p>]]></description></item>`;
+assert.deepEqual(parseDotsRss(rssDoc(item("alpha", "Alpha &amp; Beta")), base).map(({ title, url }) => ({ title, url })),
+  [{ title: "Alpha & Beta", url: "https://news.example.test/news/alpha" }]);
+assert.deepEqual(parseDotsRss(`<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>new</id><title>Atom item</title><link href="/atom"/></entry></feed>`, base)
+  .map(({ title, url }) => ({ title, url })), [{ title: "Atom item", url: "https://news.example.test/atom" }]);
+assert.equal(parseDotsRss(rssDoc(item("alpha", "Alpha &amp; Beta")), base)[0]?.summary, "摘要-alpha");
+assert.equal(parseDotsRss(rssDoc('<item><title>HTML 摘要</title><link>/news/html</link><guid>html</guid>'
+  + '<description><![CDATA[<p>正文 &amp; 说明</p><script>bad()</script>]]></description></item>'), base)[0]?.summary, "正文 & 说明");
+assert.equal(parseDotsRss('<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><item>'
+  + '<title>完整正文</title><link>/news/full</link><guid>full</guid><content:encoded><![CDATA[<p>完整正文内容</p>]]></content:encoded>'
+  + '</item></channel></rss>', base)[0]?.summary, "完整正文内容");
+assert.equal(parseDotsRss(`<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>s</id><title>Atom 摘要</title><link href="/atom-summary"/>`
+  + `<summary type="html">&lt;b&gt;原子摘要&lt;/b&gt;</summary></entry></feed>`, base)[0]?.summary, "原子摘要");
+assert.equal(parseDotsRss(rssDoc('<item><title>只有标题</title><link>/news/plain</link><guid>plain</guid></item>'), base)[0]?.summary, undefined,
+  "源本身没给正文时不要编造摘要");
+assert.throws(() => parseDotsRss('<!DOCTYPE rss [<!ENTITY x SYSTEM "file:///fixture">]><rss/>', base), /XML 声明/);
+assert.deepEqual(parseDotsRss(rssDoc('<item><title>Unsafe</title><link>javascript:alert(1)</link></item>'), base), []);
+
+const overnight = discoverySchedule({ mode: "random", windowStart: "22:00", windowEnd: "02:00" }, "dream");
+const overnightSlot = nextDiscoveryRun(overnight, at(1), () => 0.5);
+assert.equal(overnightSlot.windowEnd, at(2));
+assert(overnightSlot.nextAt > at(1) && overnightSlot.nextAt < at(2));
+
+const root = await mkdtemp(join(tmpdir(), "mybuddy-discovery-"));
+const notices: { key: string; title: string; body: string; items?: { title: string; summary?: string }[] }[] = [];
+const terms: string[] = [];
+const running: DotsDiscovery[] = [];
+let clock = at(8);
+let feedVersion = 1;
+const rss = normalizeRssSubscriptions([
+  { id: "daily", name: "日读", url: base, enabled: true, schedule: { mode: "daily", time: "08:30" } },
+  { id: "instant", name: "即时", url: base + "/instant", enabled: true, schedule: { mode: "new", minutes: 5 } },
+]);
+let paused = false;
+const dream = normalizeDreamSettings({
+  enabled: true, useMemory: true, schedule: discoverySchedule({ mode: "random", windowStart: "09:00", windowEnd: "11:00" }, "dream"),
+  tags: [{ id: "woods", name: "徒步", query: "公开徒步路线资讯", enabled: true },
+    { id: "electronics", name: "电子", query: "公开电子设计资讯", enabled: true }],
+});
+const instance = () => {
+  const host = new DotsDiscovery(root, () => ({ rss, dream, paused }), notice => notices.push(notice),
+    async query => {
+      terms.push(query);
+      return [{ title: "公开资料", url: "https://article.example.test/new?utm_source=a", snippet: "公开摘要" },
+        { title: "不可点击", url: "javascript:alert(1)", snippet: "" }];
+    },
+    async (_topic, sources) => sources.map(source => ({ ...source, summary: "精选解读" })),
+    tag => tag.id === "electronics" ? 2 : 0,
+    async (url, validators) => {
+      if (validators.etag === String(feedVersion)) return validators;
+      const entry = item("old", "既有内容") + (feedVersion > 1 ? item("new", "更新标题") : "");
+      return { etag: String(feedVersion), entries: parseDotsRss(rssDoc(entry), url) };
+    },
+    () => clock,
+    () => 0.5,
+  );
+  running.push(host);
+  return host;
+};
+
+try {
+  let host = instance();
+  await host.runCycle();
+  assert.equal(host.status().rss.daily.checkedAt, clock);
+  assert.equal(host.status().rss.instant.checkedAt, clock);
+  assert.equal(host.status().dream.nextAt, at(10));
+  assert.equal(notices.length, 0);
+  assert.equal(terms.length, 0);
+  // 模型看到的回执是 JSON 文本，按序列化后的形状断言。
+  const receipt = JSON.parse(JSON.stringify(await host.readRss(undefined, new AbortController().signal)));
+  assert.equal(receipt.feeds[0]?.items[0]?.summary, "摘要-old", "读取回执要带上订阅正文摘要");
+  assert.equal(receipt.feeds[0]?.items[0]?.title, "既有内容");
+  assert.equal(isDotsDiscoveryScheduleStalled(rss[1].schedule, host.status().rss.instant, false, at(8, 15)), false);
+  assert.equal(isDotsDiscoveryScheduleStalled(rss[1].schedule, host.status().rss.instant, false, at(8, 16)), true);
+  assert.equal(isDotsDiscoveryScheduleStalled(rss[1].schedule, host.status().rss.instant, true, at(12, 0)), false);
+  const cachedFeedPath = join(root, "rss-daily.json");
+  const cachedFeed = JSON.parse(await readFile(cachedFeedPath, "utf8"));
+  delete cachedFeed.recent;
+  delete cachedFeed.newItems;
+  await writeFile(cachedFeedPath, JSON.stringify(cachedFeed));
+  await host.run("rss", "daily");
+  assert.equal(host.status().rss.daily.recent?.[0]?.title, "既有内容", "没有新条目时，手动检查也能查看现有内容");
+  assert.equal(host.status().rss.daily.recent?.[0]?.summary, "摘要-old");
+  assert.equal(host.status().rss.daily.newItems, 0);
+  assert.equal(notices.length, 0, "手动预览不会将基线内容作为新增推送");
+
+  feedVersion = 2;
+  clock = at(8, 10);
+  await host.runCycle();
+  assert.equal(notices.length, 1);
+  assert.equal(host.status().rss.daily.pending, 1);
+  assert.equal(notices[0].title, "Dots · RSS · 即时");
+  assert.match(notices[0].body, /更新标题/);
+  assert.equal(notices[0].items?.[0]?.summary, "摘要-new", "推送条目沿用订阅正文摘要");
+  clock = at(8, 30);
+  await host.runCycle();
+  assert.equal(notices.length, 2);
+  assert.equal(host.status().rss.daily.pending, 0);
+  assert.equal(notices[1].title, "Dots · RSS · 日读");
+  assert(host.status().rss.daily.recent?.some(entry => entry.url === "https://news.example.test/news/new"));
+
+  await host.close();
+  host = instance();
+  await host.runCycle();
+  assert.equal(host.status().dream.nextAt, at(10));
+  assert.equal(host.status().dream.running, false);
+  clock = at(10);
+  await host.runCycle();
+  assert.equal(notices.length, 3);
+  assert.equal(host.status().dream.running, false);
+  assert.deepEqual(terms, ["公开电子设计资讯"]);
+  assert.equal(notices[2].title, "Dots · Dream · 电子");
+  assert.equal(host.status().dream.recent?.[0].summary, "精选解读");
+  assert.equal(host.status().dream.nextAt, at(34));
+  await host.run("dream");
+  assert.equal(notices.length, 3);
+  paused = true;
+  await assert.rejects(host.run("dream"), /已暂停/);
+  paused = false;
+
+  // Unexpected preferenceScore failure surfaces from runCycle() instead of silent swallow.
+  const failingHost = new DotsDiscovery(
+    root,
+    () => ({ rss: [], dream, paused: false }),
+    () => {},
+    async () => [],
+    async () => [],
+    () => { throw new Error("memory score boom"); },
+    undefined,
+    () => at(34),
+    () => 0.5,
+  );
+  running.push(failingHost);
+  await assert.rejects(() => failingHost.runCycle(), /memory score boom/);
+  console.log("PASS RSS and Atom parsing, timed and immediate delivery, Dream topic privacy, window persistence, stalled detection, and observable errors");
+} finally {
+  await Promise.all(running.map(host => host.close()));
+  await rm(root, { recursive: true, force: true });
+}

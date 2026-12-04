@@ -5,6 +5,8 @@ import { SavedArtifactIpc, type SavedArtifactRequest, type SavedArtifactPreview 
 import { CadCraftIpc, type CadCraftSource } from "../shared/cadcraft";
 import { GoogleWorkspaceWriteIpc, type GoogleWorkspaceWriteApi } from "../shared/google-workspace-write";
 import { GoogleWorkspaceIpc, type GoogleWorkspaceApi } from "../shared/google-workspace";
+import { DotsGoogleIpc, type DotsGoogleApi } from "../shared/dots-google";
+import { DotsDiscoveryIpc, type DotsDiscoveryApi } from "../shared/dots-discovery";
 import type { BrowserOpenOptions, BrowserTabInfo, BrowserTabsState } from "../shared/browser-tabs";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { ProjectNotesIpc, type ProjectNoteSaveRequest } from "../shared/project-notes";
@@ -1565,6 +1567,19 @@ const api = {
     readMail: request => ipcRenderer.invoke(GoogleWorkspaceIpc.readMail, request),
     listEvents: request => ipcRenderer.invoke(GoogleWorkspaceIpc.listEvents, request),
   } satisfies GoogleWorkspaceApi,
+
+  dotsGoogle: {
+    status: () => ipcRenderer.invoke(DotsGoogleIpc.status),
+    login: account => ipcRenderer.invoke(DotsGoogleIpc.login, account),
+    check: account => ipcRenderer.invoke(DotsGoogleIpc.check, account),
+    cancelLogin: account => ipcRenderer.invoke(DotsGoogleIpc.cancelLogin, account),
+  } satisfies DotsGoogleApi,
+
+  dotsDiscovery: {
+    status: () => ipcRenderer.invoke(DotsDiscoveryIpc.status),
+    run: (kind, id) => ipcRenderer.invoke(DotsDiscoveryIpc.run, kind, id),
+    suggestTags: () => ipcRenderer.invoke(DotsDiscoveryIpc.suggestTags),
+  } satisfies DotsDiscoveryApi,
 
   projectNotes: {
     read: (projectId: string) => ipcRenderer.invoke(ProjectNotesIpc.read, projectId),

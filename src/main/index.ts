@@ -225,6 +225,14 @@ import { TaskTerminalService } from "./terminal/TaskTerminalService";
 import { AppDatabase } from "./db/AppDatabase";
 import { TaskBoardRepository } from "./task/TaskBoardRepository";
 import { DotsIpc, DOTS_TASK_ID } from "../shared/dots";
+import { DotsGoogleIpc, normalizeDotsGoogleRules, type DotsGoogleAccount, type DotsGoogleStatus } from "../shared/dots-google";
+import { DotsGoogleAccounts } from "./dots/DotsGoogleAccounts";
+import { DotsGoogleMonitor } from "./dots/DotsGoogleMonitor";
+import { DotsGoogleReads } from "./dots/DotsGoogleReads";
+import { DotsDiscovery } from "./dots/DotsDiscovery";
+import { DotsProactiveDelivery } from "./dots/DotsProactiveDelivery";
+import { DotsDiscoveryIpc, normalizeDreamSettings, normalizeRssSubscriptions } from "../shared/dots-discovery";
+import { search as searchDotsPublicWeb } from "./capabilities/web-access/gemini-search";
 import { DotsReporting } from "./dots/DotsReporting";
 import { DotsActivity } from "./dots/DotsActivity";
 import { resolveDotsPreferences } from "../shared/dots-settings";
@@ -378,6 +386,10 @@ let agentService: AgentService;
 let dotsDelegations: DotsDelegations | undefined;
 let dotsActions: DotsActions | undefined;
 const dotsDesktopPreview = new DotsDesktopPreview();
+let dotsGoogleAccounts: DotsGoogleAccounts | undefined;
+let dotsGoogleMonitor: DotsGoogleMonitor | undefined;
+let dotsDiscovery: DotsDiscovery | undefined;
+let dotsProactiveDelivery: DotsProactiveDelivery | undefined;
 let externalAgentRuntime: ExternalAgentRuntime;
 /** 对话分支（Branch in new task）服务 */
 let conversationBranchService: ConversationBranchService;
@@ -787,6 +799,125 @@ function registerIpc(): void {
     taskId => actions.allowsResult(taskId), kind => actions.allowsReply(kind));
   agentService.setDotsActions(dotsActions);
   agentService.setDotsDesktopPreview(dotsDesktopPreview);
+  dotsGoogleAccounts = new DotsGoogleAccounts(join(getMyBuddyDir(), "dots", "google"),
+    url => shell.openExternal(url),
+    async () => {
+      const result = await dialog.showOpenDialog({
+        title: "选择 Google 桌面应用的 OAuth 客户端配置",
+        filters: [{ name: "OAuth 客户端 JSON", extensions: ["json"] }],
+        properties: ["openFile"],
+      });
+      return result.canceled ? undefined : result.filePaths[0];
+    },
+    [process.env.GOOGLE_WORKSPACE_CLI_CONFIG_DIR, join(homedir(), ".config", "gws"),
+      process.env.APPDATA && join(process.env.APPDATA, "gws"),
+      process.env.XDG_CONFIG_HOME && join(process.env.XDG_CONFIG_HOME, "gws"),
+      join(homedir(), "Library", "Application Support", "gws")],
+  );
+  const dotsSettings = () => agentService.getAppSettings().dotsSettings;
+  dotsProactiveDelivery = new DotsProactiveDelivery(db.connection,
+    () => dotsSettings()?.followupMode === "paused",
+    (key, text, current) => agentService.appendDotsProactive(key, text, current));
+  dotsGoogleMonitor = new DotsGoogleMonitor(dotsGoogleAccounts,
+    () => normalizeDotsGoogleRules(dotsSettings()?.google),
+    () => dotsSettings()?.followupMode === "paused",
+    notice => {
+      dotsProactiveDelivery?.post({ ...notice, source: "Google" });
+      notificationService.publish({
+        type: "reminder.due", level: "info", title: notice.title, body: notice.body,
+        sourceType: "automation", sourceId: "dots-google", taskId: DOTS_TASK_ID, dedupeKey: notice.key,
+      });
+    },
+  );
+  const googleStatus = (): DotsGoogleStatus => ({ accounts: dotsGoogleAccounts!.status(), sources: dotsGoogleMonitor!.status() });
+  const googleAccount = (value: unknown): DotsGoogleAccount => {
+    if (value !== "personal" && value !== "company") throw new Error("未知的 Google 账号位置。");
+    return value;
+  };
+  const assertGoogleSettingsSender = (event: Parameters<typeof isMainAppWindowRequest>[0]) => {
+    const url = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href;
+    if (!isMainAppWindowRequest(event, botManagementWindow, url)) throw new Error("请从 MyBuddy 设置连接 Google。");
+  };
+  ipcMain.handle(DotsGoogleIpc.status, event => { assertGoogleSettingsSender(event); return googleStatus(); });
+  ipcMain.handle(DotsGoogleIpc.login, async (event, value) => {
+    assertGoogleSettingsSender(event);
+    await dotsGoogleAccounts!.login(googleAccount(value));
+    dotsGoogleMonitor!.refresh();
+    return googleStatus();
+  });
+  ipcMain.handle(DotsGoogleIpc.check, async (event, value) => {
+    assertGoogleSettingsSender(event);
+    await dotsGoogleAccounts!.check(googleAccount(value));
+    dotsGoogleMonitor!.refresh();
+    return googleStatus();
+  });
+  ipcMain.handle(DotsGoogleIpc.cancelLogin, (event, value) => {
+    assertGoogleSettingsSender(event);
+    dotsGoogleAccounts!.cancel(googleAccount(value));
+  });
+  const dreamPreferences = () => agentService.dotsDreamPreferences();
+  dotsDiscovery = new DotsDiscovery(join(getMyBuddyDir(), "dots", "discovery"),
+    () => {
+      const settings = dotsSettings();
+      return { rss: normalizeRssSubscriptions(settings?.rss), dream: normalizeDreamSettings(settings?.dream),
+        paused: settings?.followupMode === "paused" };
+    },
+    notice => {
+      dotsProactiveDelivery?.post(notice);
+      notificationService.publish({
+        type: "automation.completed", level: "info", title: notice.title, body: notice.body,
+        sourceType: "automation", sourceId: "dots-discovery", taskId: DOTS_TASK_ID, dedupeKey: notice.key,
+      });
+    },
+    async (query, signal) => {
+      const result = await searchDotsPublicWeb(query, {
+        signal, numResults: 6, recencyFilter: "week", includeContent: false,
+        budget: { remaining: 3, deadline: Date.now() + 30_000 },
+      });
+      if (!result.results.length && !result.providerRuns?.some(run => run.status === "success" || run.status === "empty"))
+        throw new Error("网页搜索没有可用结果回执。");
+      return result.results;
+    },
+    async (topic, items, signal) => {
+      const output = await agentService.generateDotsDream(JSON.stringify({
+        topic, results: items.map((item, index) => ({ index: index + 1, title: item.title, excerpt: item.summary })),
+      }), AbortSignal.any([signal, AbortSignal.timeout(45_000)]));
+      const parsed = JSON.parse(output.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")) as {
+        items?: Array<{ index: number; summary: string }>;
+      };
+      const seen = new Set<number>();
+      const selected = (Array.isArray(parsed.items) ? parsed.items : []).flatMap(item => {
+        if (!Number.isInteger(item?.index) || seen.has(item.index) || typeof item.summary !== "string" || !item.summary.trim()) return [];
+        const original = items[item.index - 1];
+        if (!original) return [];
+        seen.add(item.index);
+        return [{ ...original, summary: item.summary.trim().slice(0, 220) }];
+      }).slice(0, 3);
+      if (!selected.length) throw new Error("Dream 模型未返回可验证的条目编号。");
+      return selected;
+    },
+    tag => {
+      const words = [tag.name, ...tag.query.split(/[\s、，,]+/)].map(word => word.toLowerCase()).filter(word => word.length >= 2);
+      return dreamPreferences()
+        .filter(entry => words.some(word => `${entry.title} ${entry.content}`.toLowerCase().includes(word))).length;
+    },
+  );
+  agentService.setDotsResident({ discovery: dotsDiscovery,
+    google: new DotsGoogleReads(dotsGoogleAccounts, () => normalizeDotsGoogleRules(dotsSettings()?.google)) });
+  ipcMain.handle(DotsDiscoveryIpc.status, event => { assertGoogleSettingsSender(event); return dotsDiscovery!.status(); });
+  ipcMain.handle(DotsDiscoveryIpc.run, async (event, kind, id) => {
+    assertGoogleSettingsSender(event);
+    if (kind !== "rss" && kind !== "dream") throw new Error("未知的常驻能力。");
+    await dotsDiscovery!.run(kind, typeof id === "string" ? id : undefined);
+    return dotsDiscovery!.status();
+  });
+  ipcMain.handle(DotsDiscoveryIpc.suggestTags, event => {
+    assertGoogleSettingsSender(event);
+    const currentTags = normalizeDreamSettings(dotsSettings()?.dream).tags;
+    const names = new Set(currentTags.map(tag => tag.name.toLowerCase()));
+    return [...new Set(dreamPreferences().sort((a, b) => b.importance - a.importance || b.updatedAt - a.updatedAt)
+      .map(entry => entry.title.trim().slice(0, 40)).filter(name => name && !names.has(name.toLowerCase())))].slice(0, 8);
+  });
   ipcMain.handle(DotsIpc.open, () => db.openDots());
   ipcMain.handle(DotsIpc.newConversation, () => agentService.newDotsConversation());
   ipcMain.handle(DotsIpc.list, (_event, sourceIds?: string[]) => dots.list(sourceIds).filter(row => actions.allowsResult(row.taskId)));
@@ -1512,7 +1643,12 @@ function registerIpc(): void {
       await remoteAccessController.configure({ enabled: remoteAccessEnabled, port: remoteAccessPort, baseUrl: remoteAccessBaseUrl });
     }
     const next = await agentService.updateAppSettings(ordinary);
-    if (ordinary.dotsSettings !== undefined) broadcastToWindows(DotsIpc.changed, null);
+    if (ordinary.dotsSettings !== undefined) {
+      dotsGoogleMonitor?.refresh();
+      dotsDiscovery?.refresh();
+      void dotsProactiveDelivery?.refresh();
+      broadcastToWindows(DotsIpc.changed, null);
+    }
     // 关闭到托盘开关实时生效
     trayService?.setCloseToTray(next.closeToTray !== false);
     trayService?.refreshMenu();
@@ -3737,6 +3873,10 @@ app.whenReady().then(async () => {
   dotsActions?.startFileWatches();
   startupMark("restoreDelivered");
   cronService.start();
+  dotsGoogleMonitor?.start();
+  dotsProactiveDelivery?.restoreNotifications(key => dotsDiscovery?.retainedLinks(key));
+  dotsProactiveDelivery?.start();
+  dotsDiscovery?.start();
   startupMark("cronReady");
   // 启动时恢复上次已连接的 IM 通道（Telegram 长轮询 / 飞书 / 企微 / 微信）
   void gatewayService.restoreChannels().finally(() => startupMark("gatewayRestored"));
@@ -3802,6 +3942,7 @@ app.on("before-quit", (event) => {
     try { trayService?.dispose(); } catch { /* best effort */ }
     dotsDelegations?.close();
     await dotsActions?.closeFileWatches();
+    try { await Promise.allSettled([dotsGoogleMonitor?.close(), dotsGoogleAccounts?.close(), dotsDiscovery?.close(), dotsProactiveDelivery?.close()]); } catch { /* best effort */ }
     try { cronService?.stop(); } catch { /* best effort */ }
     try { cadenceEngine?.shutdown(); } catch { /* best effort */ }
     try { surfaceCoordinator.dispose(); } catch { /* best effort */ }
