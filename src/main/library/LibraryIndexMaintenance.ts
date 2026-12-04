@@ -8,6 +8,10 @@ import { readUtf8Prefix } from "./library-file-io";
 import { LARGE_LIBRARY_TEXT_BYTES, readLibraryTextParts } from "./library-text-parts";
 import { getSemanticRuntime } from "../retrieval/SemanticRuntime";
 import {
+  notifyWorkspaceChunksDeleted,
+  notifyWorkspaceChunksUpserted,
+} from "../retrieval/WorkspaceSemanticProvider";
+import {
   ContentExtractorRegistry,
   EXTRACT_MAX_OUTPUT_CHARS,
   libraryIndexExtractionBudget,
@@ -164,7 +168,9 @@ export class LibraryIndexMaintenance {
     }
     try {
       const conn = ((this.db as any).connection ?? (this.db as any).db ?? (this.db as any));
+      const chunkIds = (conn.prepare(`SELECT id FROM library_chunks WHERE item_id=?`).all(itemId) as Array<{ id: string }>).map((r) => r.id);
       conn.prepare(`DELETE FROM library_chunk_embeddings WHERE chunk_id IN (SELECT id FROM library_chunks WHERE item_id=?)`).run(itemId);
+      if (chunkIds.length > 0) notifyWorkspaceChunksDeleted(this.db, chunkIds);
     } catch (err) {
       console.warn(`[Library] 删除条目 embedding 失败 ${itemId}：`, err);
     }
@@ -174,6 +180,7 @@ export class LibraryIndexMaintenance {
     const conn = ((this.db as any).connection ?? (this.db as any).db ?? (this.db as any));
     const ph = chunkIds.map(() => "?").join(",");
     conn.prepare(`DELETE FROM library_chunk_embeddings WHERE chunk_id IN (${ph})`).run(...chunkIds);
+    notifyWorkspaceChunksDeleted(this.db, chunkIds);
   }
   /**
    * Delete every embedding for `itemId` whose `chunk_hash` no longer matches its chunk's current hash.
@@ -185,7 +192,10 @@ export class LibraryIndexMaintenance {
    */
   private deleteStaleEmbeddingsForItem(itemId: string): void {
     const conn = ((this.db as any).connection ?? (this.db as any).db ?? (this.db as any));
+    const staleIds = (conn.prepare(`SELECT chunk_id FROM library_chunk_embeddings WHERE chunk_id IN (SELECT id FROM library_chunks WHERE item_id = ?) AND chunk_hash != (SELECT hash FROM library_chunks WHERE library_chunks.id = library_chunk_embeddings.chunk_id)`).all(itemId) as Array<{ chunk_id: string }>).map((r) => r.chunk_id);
+    if (staleIds.length === 0) return;
     conn.prepare(`DELETE FROM library_chunk_embeddings WHERE chunk_id IN (SELECT id FROM library_chunks WHERE item_id = ?) AND chunk_hash != (SELECT hash FROM library_chunks WHERE library_chunks.id = library_chunk_embeddings.chunk_id)`).run(itemId);
+    notifyWorkspaceChunksDeleted(this.db, staleIds);
   }
 
   /** 文本 body 读取（复用 refreshFts/refreshChunksForItem 的读取路径）：文本类→文件；office/pdf→抽取正文 */
@@ -220,13 +230,14 @@ export class LibraryIndexMaintenance {
   /**
    * FTS text recovery：分批补齐旧版限长索引和缺失的派生行，完成后记录覆盖版本。
    */
-  async recoverTextFtsCoverageV2(opts?: { batchSize?: number; signal?: AbortSignal }): Promise<{ processed: number; failed: number }> {
+  async recoverTextFtsCoverageV2(opts?: { batchSize?: number; yieldMs?: number; signal?: AbortSignal }): Promise<{ processed: number; failed: number }> {
     if (!this.repo.ftsAvailable()) return { processed: 0, failed: 0 };
     const stateKey = "text-fts-coverage-version";
     const needsCoverageUpgrade = Number(this.repo.getIndexState(stateKey) ?? 0) < TEXT_FTS_COVERAGE_VERSION;
     this.refreshTextFtsFallbackState();
     const ids = [...this.textFtsFallbackIds];
-    const batchSize = Math.max(1, Math.min(100, Math.floor(opts?.batchSize ?? 20)));
+    const batchSize = Math.max(1, Math.min(100, Math.floor(opts?.batchSize ?? 10)));
+    const yieldMs = Math.max(0, opts?.yieldMs ?? 20);
     let processed = 0;
     let failed = 0;
     for (let offset = 0; offset < ids.length; offset += batchSize) {
@@ -241,7 +252,7 @@ export class LibraryIndexMaintenance {
           console.warn(`[Library] FTS text recovery failed ${id}:`, error);
         }
       }
-      await new Promise<void>((resolvePromise) => setTimeout(resolvePromise, 0));
+      await new Promise<void>((resolvePromise) => setTimeout(resolvePromise, yieldMs));
     }
     if (!opts?.signal?.aborted && failed === 0 && needsCoverageUpgrade) this.repo.setIndexState(stateKey, String(TEXT_FTS_COVERAGE_VERSION));
     if (!opts?.signal?.aborted) this.refreshTextFtsFallbackState();
@@ -256,8 +267,9 @@ export class LibraryIndexMaintenance {
    * - 不污染 library_fts：只写 library_chunks / library_chunks_fts
    * - 不自动注入 Prompt：仅维护索引，Search 仍只返回 lightweight hit
    */
-  async backfillMissingChunks(opts?: { batchSize?: number; signal?: AbortSignal; onProgress?: (done: number, totalHint: number) => void }): Promise<{ processed: number; succeeded: number; failed: number; skipped: number }> {
-    const batchSize = Math.max(1, Math.min(100, Math.round(opts?.batchSize ?? 20)));
+  async backfillMissingChunks(opts?: { batchSize?: number; yieldMs?: number; signal?: AbortSignal; onProgress?: (done: number, totalHint: number) => void }): Promise<{ processed: number; succeeded: number; failed: number; skipped: number }> {
+    const batchSize = Math.max(1, Math.min(100, Math.round(opts?.batchSize ?? 10)));
+    const yieldMs = Math.max(0, opts?.yieldMs ?? 20);
     const signal = opts?.signal;
     let processed = 0, succeeded = 0, failed = 0, skipped = 0;
     // 空笔记、附件和失败项可能仍没有 chunk。本次运行只处理每个候选一次。
@@ -306,8 +318,8 @@ export class LibraryIndexMaintenance {
         }
       }
       opts?.onProgress?.(processed, totalHint);
-      // 每批让出事件循环，避免老用户几千份文档卡主线程
-      await new Promise<void>((r) => setTimeout(r, 0));
+      // 每批主动让出事件循环，避免老用户几千份文档与首屏/用户交互抢主线程
+      await new Promise<void>((r) => setTimeout(r, yieldMs));
     }
     return { processed, succeeded, failed, skipped };
   }
@@ -402,7 +414,7 @@ export class LibraryIndexMaintenance {
           id: string; hash: string; content: string;
         }>;
         if (!batch.length) break;
-        const embeddings: Array<{ chunk: typeof batch[number]; bytes: Buffer }> = [];
+        const embeddings: Array<{ chunk: typeof batch[number]; vector: Float32Array; bytes: Buffer }> = [];
         for (const chunk of batch) {
           if (opts?.signal?.aborted) return result;
           result.processed++;
@@ -410,7 +422,7 @@ export class LibraryIndexMaintenance {
           try {
             const vector = await runtime.embed(chunk.content);
             if (vector.length !== SEMANTIC_DIMENSION) throw new Error("语义向量维度不匹配");
-            embeddings.push({ chunk, bytes: Buffer.from(new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength)) });
+            embeddings.push({ chunk, vector, bytes: Buffer.from(new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength)) });
           } catch (err) {
             result.failed++;
             console.warn("[Library] 片段语义索引失败：", chunk.id, err);
@@ -418,14 +430,19 @@ export class LibraryIndexMaintenance {
         }
         if (opts?.signal?.aborted) return result;
         const currentEligible = JSON.stringify(hybridLibrarySpaceIds(this.db));
+        const committed: Array<{ chunkId: string; chunkHash: string; vector: Float32Array }> = [];
         conn.transaction(() => {
-          for (const { chunk, bytes } of embeddings) {
+          for (const { chunk, vector, bytes } of embeddings) {
             const { changes } = store.run(SEMANTIC_MODEL_ID, SEMANTIC_MODEL_VERSION, SEMANTIC_DIMENSION,
               bytes, Date.now(), chunk.id, chunk.hash, currentEligible);
-            if (changes) result.succeeded++;
+            if (changes) {
+              result.succeeded++;
+              committed.push({ chunkId: chunk.id, chunkHash: chunk.hash, vector });
+            }
             else result.skipped++;
           }
         })();
+        if (committed.length > 0) notifyWorkspaceChunksUpserted(this.db, committed);
         opts?.onProgress?.(result.processed, totalHint);
         await new Promise<void>(resolve => setTimeout(resolve, 0));
       }

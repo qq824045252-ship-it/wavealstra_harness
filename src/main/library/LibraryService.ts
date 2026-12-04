@@ -10,7 +10,7 @@ import { getMaterialRetrievalSettings, hybridLibrarySpaceIds, resolveMaterialRet
 import type { LibraryQueryScope } from "./library-query-scope";
 import { hiddenLibraryCollectionIds, isVisibleLibraryFile } from "../../shared/library-visibility";
 import { SemanticRouter } from "../retrieval/SemanticRouter";
-import { WorkspaceSemanticProvider, type SemanticCandidate } from "../retrieval/WorkspaceSemanticProvider";
+import { notifyWorkspaceChunksDeleted, WorkspaceSemanticProvider, type SemanticCandidate } from "../retrieval/WorkspaceSemanticProvider";
 import { fuseHits } from "../workspace/WorkspaceResourceLocator.semantic";
 import type { WorkspaceResourceHit } from "../../shared/workspace-resource-locator";
 import { LibraryRepository } from "./LibraryRepository";
@@ -1205,11 +1205,16 @@ export class LibraryService {
     this.indexMaintenance.forgetItem(id);
     // Durable metadata is the commit point. Never delete the managed file first: a DB failure
     // must not leave a live Library row pointing at a missing file.
+    let deletedChunkIds: string[] = [];
     this.db.connection.transaction(() => {
       try { (this.db as any).deleteChunkEmbeddings?.(item.id); } catch {}
-      try { this.db.connection.prepare(`DELETE FROM library_chunk_embeddings WHERE chunk_id IN (SELECT id FROM library_chunks WHERE item_id=?)`).run(item.id); } catch {}
+      try {
+        deletedChunkIds = (this.db.connection.prepare(`SELECT id FROM library_chunks WHERE item_id=?`).all(item.id) as Array<{ id: string }>).map((r) => r.id);
+        this.db.connection.prepare(`DELETE FROM library_chunk_embeddings WHERE chunk_id IN (SELECT id FROM library_chunks WHERE item_id=?)`).run(item.id);
+      } catch {}
       this.repo.deleteItem(item.id); // repository also removes FTS/chunks before deleting the row
     })();
+    if (deletedChunkIds.length > 0) notifyWorkspaceChunksDeleted(this.db, deletedChunkIds);
     try { this.removeFile(item); }
     catch (error) {
       // DB row is already gone; an orphan file is safer than a dangling durable row and can be reconciled later.

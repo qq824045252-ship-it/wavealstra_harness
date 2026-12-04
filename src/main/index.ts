@@ -124,6 +124,7 @@ import {
 import { LibraryProtocol } from "./library/LibraryProtocol";
 import { LibraryService } from "./library/LibraryService";
 import { getSemanticRuntime } from "./retrieval/SemanticRuntime";
+import { closeAllSemanticWorkers } from "./retrieval/SemanticWorkerHost";
 import { runLibraryNoteOperation } from "./library/LibraryNoteOperations";
 import { registerFileDialogIpc, showOpenFileDialog, showSaveFileDialog } from "./FileDialogService";
 import { WorkspaceLibraryBindingService } from "./workspace/WorkspaceLibraryBindingService";
@@ -377,6 +378,33 @@ applyPlatformCommandLineSwitches(app);
 
 let db: AppDatabase;
 let libraryService: LibraryService;
+let deferredLibraryIndexScheduled = false;
+let deferredLibraryIndexTimer: ReturnType<typeof setTimeout> | undefined;
+let deferredLibraryIndexController: AbortController | undefined;
+
+function scheduleDeferredLibraryIndexing(): void {
+  if (deferredLibraryIndexScheduled || !libraryService) return;
+  deferredLibraryIndexScheduled = true;
+  const controller = new AbortController();
+  deferredLibraryIndexController = controller;
+  deferredLibraryIndexTimer = setTimeout(() => {
+    deferredLibraryIndexTimer = undefined;
+    if (controller.signal.aborted || !libraryService) return;
+    // FTS v2：只异步重建旧版 200–256 KiB 文本覆盖；checkpoint 后以后启动零成本。
+    void libraryService.recoverTextFtsCoverageV2({ batchSize: 10, yieldMs: 20, signal: controller.signal }).then((result) => {
+      if (result.processed > 0) console.log(`[Library] FTS v2 coverage refresh：${JSON.stringify(result)}`);
+    }).catch((err) => {
+      console.warn("[Library] FTS v2 coverage refresh failed：", err);
+    });
+    // R2 P2：旧数据 chunk backfill（延迟至首屏加载后启动，每批让出 20ms 事件循环）
+    void libraryService.backfillMissingChunks({ batchSize: 10, yieldMs: 20, signal: controller.signal }).then((r) => {
+      if (r.processed > 0) console.log(`[Library] chunk backfill 完成：${JSON.stringify(r)}`);
+    }).catch((err) => {
+      console.warn("[Library] chunk backfill 失败：", err);
+    });
+  }, 2000);
+  deferredLibraryIndexTimer.unref?.();
+}
 let workspaceLibraryBindingService: WorkspaceLibraryBindingService;
 let workGraphService: WorkGraphService;
 let libraryProtocol: LibraryProtocol | null = null;
@@ -677,6 +705,7 @@ function createWindow(): void {
     startupMark("rendererLoaded");
     probeStartupPhase("rendererLoaded");
     win.webContents.send("theme:request");
+    scheduleDeferredLibraryIndexing();
     if (process.env.MYBUDDY_PERF_STARTUP === "1" && !perfStartupReported) {
       perfStartupReported = true;
       const payload = JSON.stringify({ processToRendererLoadedMs: process.uptime() * 1000 });
@@ -3252,19 +3281,8 @@ app.whenReady().then(async () => {
   void libraryService.recoverPendingExtractions().catch((err) => {
     console.warn("[Library] 启动抽取恢复失败：", err);
   });
-  // FTS v2：只异步重建旧版 200–256 KiB 文本覆盖；checkpoint 后以后启动零成本。
-  void libraryService.recoverTextFtsCoverageV2({ batchSize: 20 }).then((result) => {
-    if (result.processed > 0) console.log(`[Library] FTS v2 coverage refresh：${JSON.stringify(result)}`);
-  }).catch((err) => {
-    console.warn("[Library] FTS v2 coverage refresh failed：", err);
-  });
-  // R2 P2：旧数据 chunk backfill（不阻塞启动：DB migration 仅建表，此处异步分批回填 library_chunks）
-  // 恢复边界：extraction 恢复保证 library_fts/extract_status；chunk backfill 保证 library_chunks/FTS，两者互补
-  void libraryService.backfillMissingChunks({ batchSize: 20 }).then((r) => {
-    if (r.processed > 0) console.log(`[Library] chunk backfill 完成：${JSON.stringify(r)}`);
-  }).catch((err) => {
-    console.warn("[Library] chunk backfill 失败：", err);
-  });
+  // FTS v2 与 chunk backfill 延迟到主窗口 did-finish-load 后 2 秒启动，每批（batchSize: 10）让出 20ms 事件循环，
+  // 不与首屏和用户交互抢主线程（见 scheduleDeferredLibraryIndexing）。
   libraryService.startSemanticIndexing();
   libraryProtocol = new LibraryProtocol(libraryService);
   const projectRepository = new ProjectRepository(db.connection);
@@ -4021,6 +4039,11 @@ app.on("before-quit", (event) => {
       return false;
     }
     const semanticIndexStopped = libraryService?.stopSemanticIndexing();
+    if (deferredLibraryIndexTimer) {
+      clearTimeout(deferredLibraryIndexTimer);
+      deferredLibraryIndexTimer = undefined;
+    }
+    deferredLibraryIndexController?.abort();
     try { browserHost.dispose(); } catch { /* best effort */ }
     try { trayService?.dispose(); } catch { /* best effort */ }
     dotsDelegations?.close();
@@ -4053,6 +4076,7 @@ app.on("before-quit", (event) => {
       ].filter((pending): pending is Promise<void> => Boolean(pending)));
     } catch { /* best effort */ }
     try { await semanticIndexStopped; } catch { /* best effort */ }
+    try { await closeAllSemanticWorkers(); } catch { /* best effort */ }
     // Keep the data-directory mutex held until the last database writer is closed.
     db?.close();
     hostDataLease?.release();
