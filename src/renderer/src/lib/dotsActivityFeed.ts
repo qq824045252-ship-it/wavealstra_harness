@@ -60,5 +60,5 @@ function subscribe(listener: () => void): () => void {
 }
 
 export function useDotsActivity(): Snapshot {
-  return useSyncExternalStore(subscribe, () => snapshot);
+  return useSyncExternalStore(subscribe, () => snapshot, () => snapshot);
 }
