@@ -217,6 +217,7 @@ export class DurableBotService {
   }
   cwd(taskId: string): string | undefined { return this.workspaceMove(taskId)?.to_cwd ?? this.binding(taskId)?.cwd; }
   liveConversationId(taskId: string): string | undefined { return this.opened.get(taskId)?.runtime.snapshot.conversationId; }
+  livePredictionFork(taskId: string) { return this.opened.get(taskId)?.runtime.livePredictionFork(); }
   /** Called only within a Gateway trash restore transaction. Native cwd stays authoritative until migration commits. */
   prepareGatewayTrashRestore(taskId: string, legacy: string, destination: string): void {
     const { db } = this.options;

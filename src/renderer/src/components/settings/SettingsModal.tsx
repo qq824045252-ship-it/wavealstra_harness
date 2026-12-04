@@ -321,6 +321,7 @@ function SystemTab(): React.JSX.Element {
   const [language, setLanguage] = useState("zh-CN");
   const [proxyUrl, setProxyUrl] = useState("");
   const [closeToTray, setCloseToTray] = useState(true);
+  const [inputPredictionEnabled, setInputPredictionEnabled] = useState(true);
   const [residentHostEnabled, setResidentHostEnabled] = useState(false);
   const [hint, setHint] = useState("");
   const [fontHint, setFontHint] = useState("");
@@ -381,6 +382,7 @@ function SystemTab(): React.JSX.Element {
         setLanguage(settings.language || "zh-CN");
         setProxyUrl(settings.proxyUrl || "");
         setCloseToTray(settings.closeToTray !== false);
+        setInputPredictionEnabled(settings.inputPredictionEnabled !== false);
         setResidentHostEnabled(settings.residentHostEnabled === true);
         setTypography(applyFontSettings(resolveFontSettings(settings)));
         setCodeTheme(nextCodeTheme);
@@ -631,6 +633,20 @@ function SystemTab(): React.JSX.Element {
             <option value="zh-CN">中文(简体)</option>
             <option value="en">English</option>
           </select>
+        </Row>
+        <Row label="输入框预测" desc="回合结束后预生成下一句建议，输入停顿时提供行内续写（Tab 采纳，Ctrl+→ 逐段采纳）。">
+          <Toggle on={inputPredictionEnabled} onChange={(enabled) => {
+            setInputPredictionEnabled(enabled);
+            void window.api?.agent?.updateAppSettings?.({ inputPredictionEnabled: enabled })
+              .then(() => {
+                window.dispatchEvent(new Event("mybuddy:app-settings-changed"));
+                setHint(enabled ? "已开启输入框预测" : "已关闭输入框预测");
+              })
+              .catch((error) => {
+                setInputPredictionEnabled(!enabled);
+                setErrorMsg(error instanceof Error ? error.message : String(error));
+              });
+          }} />
         </Row>
         <Row label="关闭时最小化到托盘" desc="关闭窗口后后台继续运行；托盘图标可恢复，菜单可退出。">
           <Toggle on={closeToTray} onChange={(v) => void toggleCloseToTray(v)} />

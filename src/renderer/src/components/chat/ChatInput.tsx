@@ -28,6 +28,7 @@ import { canTriggerEnhance } from "@/features/prompt-enhance/policy";
 import { PromptEnhanceControl } from "@/features/prompt-enhance/PromptEnhanceControl";
 import type { PromptEnhanceContext } from "@/features/prompt-enhance/types";
 import { usePromptEnhance } from "@/features/prompt-enhance/usePromptEnhance";
+import { useInputPrediction } from "@/features/input-prediction/useInputPrediction";
 import { resolveStreamingSendPlan } from "@/utils/streamingSend";
 import { heroPlaceholder } from "./heroCopy";
 import { isHeroSuggestion } from "./heroSuggest";
@@ -431,7 +432,6 @@ export default function ChatInput({
     refFiles.length > 0 ||
     refTasks.length > 0 ||
     effectiveExternalAgent !== null;
-  const showStreamingMode = executing && hasStreamingDraft && !btwActive;
 
   const [addOpen, setAddOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
@@ -510,6 +510,26 @@ export default function ChatInput({
     // hook 内部防御性门控需要真实 BTW 态（不只依赖 UI disabled）
     isBtwActive: () => btwActive,
   });
+
+  const [predictionEnabled, setPredictionEnabled] = useState(true);
+  const [predictionComposing, setPredictionComposing] = useState(false);
+  const [caretAtEnd, setCaretAtEnd] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    void window.api?.agent?.getAppSettings?.().then((s) => {
+      if (alive && s) setPredictionEnabled(s.inputPredictionEnabled !== false);
+    }).catch(() => undefined);
+    const onSettingsChanged = () => {
+      void window.api?.agent?.getAppSettings?.().then((s) => {
+        if (alive && s) setPredictionEnabled(s.inputPredictionEnabled !== false);
+      }).catch(() => undefined);
+    };
+    window.addEventListener("mybuddy:app-settings-changed", onSettingsChanged);
+    return () => {
+      alive = false;
+      window.removeEventListener("mybuddy:app-settings-changed", onSettingsChanged);
+    };
+  }, []);
   /** 通过 + → 专家 选择；与 task.expertId / draft.expertId 同步，可 × 取消 */
   const [pendingExpertId, setPendingExpertId] = useState<string | null>(
     () => activeTask?.expertId ?? draft?.expertId ?? null,
@@ -1109,6 +1129,38 @@ export default function ChatInput({
     btwActive,
   });
 
+  const hasPendingInteraction = Boolean(
+    activeTask?.messages.some((m) => m.interactions?.some((item) => item.status === "pending")),
+  );
+  const predictionBlocked =
+    variant === "home" ||
+    btwActive ||
+    btwOverlayOpen ||
+    preparingWorktree ||
+    enhance.status === "enhancing" ||
+    hasPendingInteraction ||
+    Boolean(activeTask && taskHasActiveExecution(activeTask)) ||
+    attachments.length > 0 ||
+    refFiles.length > 0 ||
+    refTasks.length > 0 ||
+    chatSelections.length > 0;
+  const prediction = useInputPrediction({
+    enabled: predictionEnabled,
+    taskId: activeTaskId,
+    messages: activeTask?.messages ?? [],
+    draft: text,
+    caretAtEnd,
+    composing: predictionComposing,
+    blocked: predictionBlocked,
+    welcomeMode,
+    modelId: activeModelId || undefined,
+  });
+
+  const syncCaretAtEnd = (el: HTMLTextAreaElement | null): void => {
+    if (!el) return;
+    setCaretAtEnd(el.selectionStart === el.selectionEnd && el.selectionEnd === el.value.length);
+  };
+
   const onKeyDown = (e: React.KeyboardEvent): void => {
     // 仅在 BTW 输入语境下 Esc 关闭，且其它弹层打开时不抢 Esc
     // （useDismissOnClickOutside 在 window 监听 Esc，弹层优先自行关闭）
@@ -1137,6 +1189,39 @@ export default function ChatInput({
     if (e.key === "Tab" && slashMatches.length > 0) {
       e.preventDefault();
       attachSkill(slashMatches[0]!);
+      return;
+    }
+    // 输入框幽灵文字预测：Tab / 末尾 → 全量采纳，Ctrl/Alt+→ 逐段采纳，Esc 清除
+    if (prediction.ghostText && !e.nativeEvent.isComposing) {
+      if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const next = prediction.acceptAll();
+        if (next !== null) {
+          e.preventDefault();
+          setText(next);
+          return;
+        }
+      }
+      if (e.key === "ArrowRight" && (e.ctrlKey || e.altKey) && !e.shiftKey && !e.metaKey) {
+        const next = prediction.acceptNextSegment();
+        if (next !== null) {
+          e.preventDefault();
+          setText(next);
+          return;
+        }
+      }
+      if (e.key === "ArrowRight" && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && caretAtEnd) {
+        const next = prediction.acceptAll();
+        if (next !== null) {
+          e.preventDefault();
+          setText(next);
+          return;
+        }
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        prediction.dismiss();
+        return;
+      }
     }
   };
 
@@ -1251,9 +1336,8 @@ export default function ChatInput({
       {stopNotice && stopNotice.taskId === activeTaskId && <div className="consult-composer-notice" role="status">{stopNotice.text}</div>}
       {worktreeTaskId && worktreeError && <div className="mcp-auth-error" role="alert">消息未发送。{worktreeError}</div>}
       <div className="input-box">
-        {(hasAttachChips || showStreamingMode) && (
-          <div className="input-top-row">
         {hasAttachChips && (
+          <div className="input-top-row">
           <div className="input-attach-chips">
             {consultRequested && <span className="attach-chip" data-testid="consult-chip" title="仅当前消息；由主模型显式调用会诊工具">
               <IconUsers size={13} /><span className="attach-chip-name">多模型会诊 · 本条</span>
@@ -1493,50 +1577,6 @@ export default function ChatInput({
             <ComposerAttachmentChips attachments={attachments.filter(a => !refFiles.some(f => f.path && f.path === a.path))}
               onRemove={attachment => setAttachments(previous => previous.filter(item => (item.path ?? item.name) !== (attachment.path ?? attachment.name)))} />
           </div>
-        )}
-        {showStreamingMode && (
-          <div className="streaming-composer-bar">
-            <div className="streaming-composer-actions" ref={streamingModeAnchorRef}>
-              <button
-                type="button"
-                className="streaming-mode-trigger"
-                aria-expanded={streamingModeOpen}
-                aria-haspopup="menu"
-                onClick={() => {
-                  setModelOpen(false);
-                  setAddOpen(false);
-                  setWorkspaceOpen(false);
-                  setStreamingModeOpen((v) => !v);
-                }}
-                title={STREAMING_SEND_MODE_DESCRIPTIONS[streamingSendMode]}
-              >
-                <IconLink size={13} />
-                <span>{STREAMING_SEND_MODE_LABELS[streamingSendMode]}</span>
-                <IconChevronDown size={12} />
-              </button>
-              {streamingModeOpen && (
-                <div className="streaming-mode-menu" role="menu">
-                  {(["continue", "steer", "interrupt"] as StreamingSendMode[]).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      className={`streaming-mode-item${streamingSendMode === mode ? " active" : ""}`}
-                      role="menuitem"
-                      onClick={() => {
-                        setStreamingSendMode(mode);
-                        setStreamingModeOpen(false);
-                        textareaRef.current?.focus();
-                      }}
-                    >
-                      <span>{STREAMING_SEND_MODE_LABELS[mode]}</span>
-                      <small>{STREAMING_SEND_MODE_DESCRIPTIONS[mode]}</small>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
           </div>
         )}
         <ChatComposer
@@ -1544,6 +1584,14 @@ export default function ChatInput({
           maxHeight={variant === "home" ? 220 : 180}
           className="input-textarea"
           rows={variant === "home" ? 3 : 2}
+          ghostText={btwActive ? undefined : prediction.ghostText}
+          onCompositionStart={() => setPredictionComposing(true)}
+          onCompositionEnd={(e) => {
+            setPredictionComposing(false);
+            syncCaretAtEnd(e.currentTarget);
+          }}
+          onSelect={(e) => syncCaretAtEnd(e.currentTarget)}
+          onClick={(e) => syncCaretAtEnd(e.currentTarget)}
           placeholder={
             btwActive
               ? "临时问一句…"
@@ -1804,15 +1852,54 @@ export default function ChatInput({
                   避免按钮语义与实际路由不一致；主任务 stop 按钮保留（显式主任务控制）。
                   Enhance 进行中同样隐藏：continue 不得与增强并发（send() 内部另有防御） */}
               {hasStreamingDraft && !btwActive && !effectiveExternalAgent && enhance.status !== "enhancing" && (
-                <button
-                  type="button"
-                  className="send-btn"
-                  onClick={() => void send()}
-                  title={`${STREAMING_SEND_MODE_LABELS[streamingSendMode]} (Enter)`}
-                  aria-label={STREAMING_SEND_MODE_LABELS[streamingSendMode]}
-                >
-                  <IconArrowUp size={16} />
-                </button>
+                <div className="send-split-group" ref={streamingModeAnchorRef}>
+                  <button
+                    type="button"
+                    className="send-btn send-split-main"
+                    onClick={() => void send()}
+                    title={`${STREAMING_SEND_MODE_LABELS[streamingSendMode]} (Enter)`}
+                    aria-label={STREAMING_SEND_MODE_LABELS[streamingSendMode]}
+                  >
+                    <span className="send-split-label">{STREAMING_SEND_MODE_LABELS[streamingSendMode]}</span>
+                    <IconArrowUp size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="send-btn send-split-toggle streaming-mode-trigger"
+                    aria-expanded={streamingModeOpen}
+                    aria-haspopup="menu"
+                    aria-label={`切换发送方式（当前：${STREAMING_SEND_MODE_LABELS[streamingSendMode]}）`}
+                    title={STREAMING_SEND_MODE_DESCRIPTIONS[streamingSendMode]}
+                    onClick={() => {
+                      setModelOpen(false);
+                      setAddOpen(false);
+                      setWorkspaceOpen(false);
+                      setStreamingModeOpen((v) => !v);
+                    }}
+                  >
+                    <IconChevronDown size={13} />
+                  </button>
+                  {streamingModeOpen && (
+                    <div className="streaming-mode-menu" role="menu">
+                      {(["continue", "steer", "interrupt"] as StreamingSendMode[]).map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          className={`streaming-mode-item${streamingSendMode === mode ? " active" : ""}`}
+                          role="menuitem"
+                          onClick={() => {
+                            setStreamingSendMode(mode);
+                            setStreamingModeOpen(false);
+                            textareaRef.current?.focus();
+                          }}
+                        >
+                          <span>{STREAMING_SEND_MODE_LABELS[mode]}</span>
+                          <small>{STREAMING_SEND_MODE_DESCRIPTIONS[mode]}</small>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
               <button
                 type="button"

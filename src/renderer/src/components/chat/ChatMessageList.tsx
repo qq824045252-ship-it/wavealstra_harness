@@ -1,5 +1,5 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useState, type RefObject } from "react";
-import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { defaultRangeExtractor, measureElement as defaultMeasureElement, useVirtualizer } from "@tanstack/react-virtual";
 import { DOTS_TASK_ID, isDotsAutomaticInput, type DotsDelegation, type DotsLiveReport, type DotsTaskDelivery } from "@shared/dots";
 import type { ConversationGoalDto } from "@shared/conversation-goal";
 import type { Artifact, ChatMessage } from "@/types";
@@ -9,6 +9,42 @@ import { estimateMessageHeight } from "@/lib/messageSizeEstimate";
 import ChatMarkdown from "./ChatMarkdown";
 import { DotsDeliveryFiles, DotsResult } from "./DotsResult";
 import MessageItem from "./MessageItem";
+
+const MAX_MEASURED_CONVERSATIONS = 24;
+const MAX_MEASURED_ROWS_PER_CONVERSATION = 400;
+const MEASURED_WIDTH_TOLERANCE_PX = 24;
+
+type MeasuredRowHeight = { height: number; width: number };
+const measuredRowHeights = new Map<string, Map<string, MeasuredRowHeight>>();
+
+function readMeasuredHeight(conversationKey: string, rowKey: string, width: number): number | undefined {
+  const bucket = measuredRowHeights.get(conversationKey);
+  const entry = bucket?.get(rowKey);
+  if (!entry) return undefined;
+  if (width > 0 && Math.abs(entry.width - width) > MEASURED_WIDTH_TOLERANCE_PX) return undefined;
+  return entry.height;
+}
+
+function writeMeasuredHeight(conversationKey: string, rowKey: string, height: number, width: number): void {
+  if (!Number.isFinite(height) || height <= 0) return;
+  let bucket = measuredRowHeights.get(conversationKey);
+  if (!bucket) {
+    bucket = new Map();
+  } else {
+    measuredRowHeights.delete(conversationKey);
+  }
+  measuredRowHeights.set(conversationKey, bucket);
+  if (measuredRowHeights.size > MAX_MEASURED_CONVERSATIONS) {
+    const oldest = measuredRowHeights.keys().next().value;
+    if (oldest !== undefined) measuredRowHeights.delete(oldest);
+  }
+  bucket.delete(rowKey);
+  bucket.set(rowKey, { height, width });
+  if (bucket.size > MAX_MEASURED_ROWS_PER_CONVERSATION) {
+    const oldestRow = bucket.keys().next().value;
+    if (oldestRow !== undefined) bucket.delete(oldestRow);
+  }
+}
 
 function DotsProgressHistory({ entries }: { entries: readonly ChatMessage[] }) {
   const [open, setOpen] = useState(false);
@@ -125,12 +161,14 @@ export function buildChatMessageRows(taskId: string | undefined, messages: reado
   return rows;
 }
 
-export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRef, rows, taskId, messages,
+export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRef, rows, taskId, readingKey, initialScrollOffset, messages,
   mountedTargets, writeScrollTop, artifacts, visibleArtifacts, onGoalCreated, toolFocusMessageId }: {
   listRef: RefObject<HTMLDivElement | null>;
   scrollRef: RefObject<HTMLDivElement | null>;
   rows: readonly MessageRow[];
   taskId: string;
+  readingKey?: string;
+  initialScrollOffset?: number;
   messages: readonly ChatMessage[];
   mountedTargets: readonly (string | undefined)[];
   writeScrollTop: (top: number) => void;
@@ -139,12 +177,17 @@ export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRe
   onGoalCreated: (goal: ConversationGoalDto) => void;
   toolFocusMessageId?: string;
 }) {
+  const cacheKey = readingKey ?? taskId;
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const scrollerWidthRef = useRef(0);
   const [layout, setLayout] = useState({ margin: 0, gap: 18 });
   useLayoutEffect(() => {
     const list = listRef.current;
     const scroller = scrollRef.current;
     if (!list || !scroller) return;
     const measure = () => {
+      scrollerWidthRef.current = scroller.clientWidth;
       const style = getComputedStyle(list);
       const gap = Number.parseFloat(style.rowGap) || 0;
       const margin = list.getBoundingClientRect().top - scroller.getBoundingClientRect().top
@@ -159,14 +202,31 @@ export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRe
   }, [listRef, scrollRef]);
 
   const getItemKey = useCallback((index: number) => rows[index].key, [rows]);
-  const estimateSize = useCallback((index: number) => rows[index].progress ? 44 : estimateMessageHeight(rows[index].message), [rows]);
+  const estimateSize = useCallback((index: number) => {
+    const row = rows[index];
+    const width = scrollerWidthRef.current || scrollRef.current?.clientWidth || 0;
+    const cached = readMeasuredHeight(cacheKey, row.key, width);
+    if (cached !== undefined) return cached;
+    return row.progress ? 44 : estimateMessageHeight(row.message);
+  }, [cacheKey, rows, scrollRef]);
+  const measureRow = useCallback((element: Element, entry: ResizeObserverEntry | undefined, instance: Parameters<typeof defaultMeasureElement>[2]) => {
+    const size = defaultMeasureElement(element, entry, instance);
+    if (size > 0) {
+      const index = Number(element.getAttribute("data-index"));
+      const row = Number.isInteger(index) ? rowsRef.current[index] : undefined;
+      const width = scrollerWidthRef.current || scrollRef.current?.clientWidth || 0;
+      if (row && width > 0) writeMeasuredHeight(cacheKey, row.key, size, width);
+    }
+    return size;
+  }, [cacheKey, scrollRef]);
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
     getItemKey,
     estimateSize,
+    measureElement: measureRow,
     initialRect: { width: 800, height: 640 },
-    initialOffset: () => Number.MAX_SAFE_INTEGER,
+    initialOffset: () => initialScrollOffset ?? Number.MAX_SAFE_INTEGER,
     overscan: 3,
     gap: layout.gap,
     scrollMargin: layout.margin,

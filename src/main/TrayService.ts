@@ -1,6 +1,13 @@
-import { app, BrowserWindow, Menu, nativeImage, Notification, Tray, type NativeImage } from "electron";
+import { app, BrowserWindow, Menu, nativeImage, Notification, Tray, type MenuItemConstructorOptions, type NativeImage } from "electron";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+  ClipboardHistory,
+  clipboardEntryLabel,
+  createElectronClipboardPort,
+  type ClipboardHistoryOptions,
+  type ClipboardPort,
+} from "./clipboard/ClipboardHistory";
 import { getMyBuddyDir } from "./paths";
 import { shouldRemainResidentAfterClose } from "./platform/tray/residency";
 import { resolveTrayPlatformBehavior, trayIconAsset, type PlatformTrayBehavior } from "./platform/tray";
@@ -13,10 +20,25 @@ const HINT_FILE = "close-to-tray-hint.json";
 /** 系统托盘首次隐藏到托盘时提示策略对应的处理器。 */
 type HideHintHandler = () => void;
 
+export interface TrayServiceOptions {
+  onBeforeReload?: () => void;
+  onShow?: () => void;
+  onExitInterface?: () => void;
+  onStopAssistant?: () => void;
+  residentEnabled?: () => boolean;
+  /** 剪贴板读写端口（测试注入；生产走 Electron clipboard）。 */
+  clipboard?: ClipboardPort;
+  /** 剪贴板历史容量与轮询间隔（默认 5 条 / 1s）。 */
+  clipboardHistory?: ClipboardHistoryOptions;
+  /** 测试注入。生产路径走 Electron Tray。抛错视为托盘不可用。 */
+  createTray?: (image: NativeImage) => Tray;
+}
+
 /**
  * 系统托盘：点击关闭窗口时最小化到后台（默认开启）。
  * - 托盘左键/双击 → 恢复主窗口
- * - 托盘右键 → 菜单（显示 MyBuddy / 刷新 / 退出）
+ * - 托盘右键 → 菜单（显示 MyBuddy / 刷新 / 剪贴板 / 退出）
+ * - 「剪贴板」子菜单：最近的复制内容，点一条写回系统剪贴板
  * - 首次隐藏到托盘时按平台策略提示一次（Windows 气泡 / Linux 通知 / macOS 不提示）
  * - Linux 托盘创建失败时仍驻留进程，避免关窗误停提醒 / cron / Gateway
  *
@@ -30,6 +52,8 @@ export class TrayService {
   private hintShown = false;
   private degradedHintShown = false;
   private trayUnavailable = false;
+  private clipboardHistory: ClipboardHistory | null = null;
+  private menuOptions: TrayServiceOptions | null = null;
   private readonly liveNotifications = new Set<Notification>();
   /** 平台行为（图标格式/缩放/标签/提示策略/降级驻留） */
   private readonly behavior: PlatformTrayBehavior = resolveTrayPlatformBehavior();
@@ -44,18 +68,14 @@ export class TrayService {
   private refreshMenuHandle: (() => void) | undefined;
 
   /** 绑定主窗口：创建托盘并接管关闭行为 */
-  initialize(win: BrowserWindow | null, options?: {
-    onBeforeReload?: () => void;
-    onShow?: () => void;
-    onExitInterface?: () => void;
-    onStopAssistant?: () => void;
-    residentEnabled?: () => boolean;
-    /** 测试注入。生产路径走 Electron Tray。抛错视为托盘不可用。 */
-    createTray?: (image: NativeImage) => Tray;
-  }): void {
+  initialize(win: BrowserWindow | null, options: TrayServiceOptions = {}): void {
     this.win = win;
-    this.onBeforeReload = options?.onBeforeReload ?? null;
-    this.onShow = options?.onShow;
+    this.menuOptions = options;
+    this.onBeforeReload = options.onBeforeReload ?? null;
+    this.onShow = options.onShow;
+    // 重复 initialize 时先收掉上一轮的历史轮询，避免定时器泄漏
+    this.clipboardHistory?.dispose();
+    this.clipboardHistory = null;
     const createTray = options?.createTray ?? ((image: NativeImage) => new Tray(image.isEmpty() ? nativeImage.createEmpty() : image));
 
     try {
@@ -74,21 +94,11 @@ export class TrayService {
       const tray = createTray(icon);
       tray.setToolTip(this.behavior.initialLabel);
 
-      const makeMenu = () => Menu.buildFromTemplate([
-        { label: "显示 MyBuddy", click: () => this.showMainWindow() },
-        { label: "刷新", click: () => this.reloadMainWindow() },
-        { type: "separator" },
-        ...(options?.onExitInterface ? [{ label: "退出界面，助理保持在线", enabled: options.residentEnabled?.() ?? false,
-          click: () => options.onExitInterface?.() }] : []),
-        {
-          label: options?.onStopAssistant ? "停止助理并退出" : "退出",
-          click: () => {
-            this.quitting = true;
-            if (options?.onStopAssistant) options.onStopAssistant();
-            else app.quit();
-          },
-        },
-      ]);
+      // 剪贴板历史：数据只留在内存，菜单里点一条写回系统剪贴板
+      this.clipboardHistory = new ClipboardHistory(options?.clipboard ?? createElectronClipboardPort(), options?.clipboardHistory);
+      this.clipboardHistory.onChange = () => this.refreshMenu();
+
+      const makeMenu = () => Menu.buildFromTemplate(this.buildMenuTemplate());
       let contextMenu = makeMenu();
       this.refreshMenuHandle = () => {
         contextMenu = makeMenu();
@@ -108,6 +118,7 @@ export class TrayService {
       } else {
         tray.on("right-click", () => { this.refreshMenu(); tray.popUpContextMenu(contextMenu); });
       }
+      this.clipboardHistory.start();
       this.tray = tray;
       this.trayUnavailable = false;
       console.log(`[Tray] 系统托盘已初始化 (${this.behavior.iconFormat})`);
@@ -204,6 +215,9 @@ export class TrayService {
 
   /** 退出前销毁托盘，避免图标残留 */
   dispose(): void {
+    this.clipboardHistory?.dispose();
+    this.clipboardHistory = null;
+    this.menuOptions = null;
     this.refreshMenuHandle = undefined;
     this.quitting = true;
     for (const notice of this.liveNotifications) {
@@ -224,6 +238,53 @@ export class TrayService {
       trayUnavailable: this.trayUnavailable,
       quitting: this.quitting,
     });
+  }
+
+  /** 原生右键菜单模板（Windows/macOS 由 popUpContextMenu 弹出，Linux 由宿主渲染）。 */
+  private buildMenuTemplate(): MenuItemConstructorOptions[] {
+    const options = this.menuOptions;
+    return [
+      { label: "显示 MyBuddy", click: () => this.showMainWindow() },
+      { label: "刷新", click: () => this.reloadMainWindow() },
+      ...this.buildClipboardMenuItems(),
+      { type: "separator" },
+      ...(options?.onExitInterface ? [{ label: "退出界面，助理保持在线", enabled: options.residentEnabled?.() ?? false,
+        click: () => options.onExitInterface?.() }] : []),
+      {
+        label: options?.onStopAssistant ? "停止助理并退出" : "退出",
+        click: () => {
+          this.quitting = true;
+          if (options?.onStopAssistant) options.onStopAssistant();
+          else app.quit();
+        },
+      },
+    ];
+  }
+
+  /**
+   * 「剪贴板」子菜单：最近的复制内容，点一条写回系统剪贴板。
+   *
+   * 内容来自 ClipboardHistory 的轮询（最多 1s 前的快照，readText 很便宜）。点击只
+   * 写回剪贴板，不做自动粘贴——粘贴动作留给前台应用决定，免得抢焦点。
+   */
+  private buildClipboardMenuItems(): MenuItemConstructorOptions[] {
+    const history = this.clipboardHistory;
+    if (!history) return [];
+    const entries = history.list();
+    const items: MenuItemConstructorOptions[] = entries.length === 0
+      ? [{ label: "暂无记录", enabled: false }]
+      : entries.map((entry) => ({
+          label: this.menuLabel(clipboardEntryLabel(entry)),
+          click: () => { void history.restore(entry); },
+        }));
+    items.push({ type: "separator" });
+    items.push({ label: "清空历史", enabled: entries.length > 0, click: () => history.clear() });
+    return [{ label: "剪贴板", submenu: items }];
+  }
+
+  /** Windows 把 `&` 当助记符前缀：剪贴板文本里的 `&` 要转义，否则字符会被吃掉。 */
+  private menuLabel(text: string): string {
+    return this.behavior.escapeMenuMnemonics ? text.replace(/&/g, "&&") : text;
   }
 
   /** 首次隐藏到托盘时按平台策略提示一次（跨会话持久化到 ~/.mybuddy） */

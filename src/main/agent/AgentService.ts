@@ -244,6 +244,7 @@ import { SessionLifecycleManager } from "./SessionLifecycleManager";
 import { SessionEventCoordinator } from "./SessionEventCoordinator";
 import { BtwSessionService } from "./BtwSessionService";
 import { PromptEnhancementService } from "./PromptEnhancementService";
+import type { InputPredictionRequest, InputPredictionResult } from "../../shared/input-prediction";
 import { diffRuntimeAssembly, fingerprintRuntimeAssembly } from "./RuntimeAssemblyFingerprint";
 import { collectSessionSkillPaths } from "./sessionSkillPaths";
 import {
@@ -5294,6 +5295,135 @@ export class AgentService {
       ? "模型的思考占满了输出预算，没有生成任务名；请重试"
       : "模型没有返回任务名");
     return { title: clean.slice(0, 40) };
+  }
+
+  /**
+   * 输入框幽灵文字预测（纯瞬时、无持久会话、不碰主对话 KV Cache）：
+   * - 优先选配置的预测模型，其次自动挑选轻量快速模型，再退回当前对话模型；
+   * - 任何超时或失败均静默返回空串，绝不打断用户输入。
+   */
+  async predictInput(req: InputPredictionRequest): Promise<InputPredictionResult> {
+    const settings = this.getAppSettings();
+    if (settings.inputPredictionEnabled === false) return { suggestion: "" };
+    if (!this.modelRuntime) return { suggestion: "" };
+    try {
+      const draft = (req.draft ?? "").slice(-400);
+      const isInline = req.mode === "inline" && draft.length > 0;
+      // 回合结束的空输入框优先复用主会话只读热缓存 Fork（100% 复用原 system/tools/messages 前缀）。
+      if (!isInline && !settings.inputPredictionModelId && req.taskId) {
+        const forked = await this.predictNextTurnFromHotCacheFork(req.taskId);
+        if (forked) return { suggestion: forked };
+      }
+      const model = await this.resolvePredictionModel(settings.inputPredictionModelId, req.modelId);
+      if (!model) return { suggestion: "" };
+      const recent = (req.recentMessages ?? [])
+        .slice(-6)
+        .map((m) => `${m.role === "user" ? "用户" : "助手"}：${String(m.text ?? "").trim().slice(-600)}`)
+        .filter(Boolean)
+        .join("\n\n");
+      if (!recent && !draft.trim()) return { suggestion: "" };
+      const systemPrompt = isInline
+        ? "你是一个聊天输入框行内续写器。根据对话上下文和用户已经输入的前缀，只输出紧接在前缀之后的简短续写片段（不超过 40 个汉字或 80 个英文字符）。要求：不要重复用户已输入的前缀，不要引号、换行、解释或客套话；如果不确定如何续写，输出空字符串。"
+        : "你是一个聊天输入框下一句预测器。根据刚刚结束的对话，预测用户最可能紧接着发送的下一句简短指令或追问（不超过 28 个汉字或 60 个英文字符）。要求：站在用户视角、自然口语、直接可执行；不要引号、编号、换行或解释；如果没有明显后续动作，输出空字符串。";
+      const userPrompt = isInline
+        ? `${recent ? `最近对话：\n${recent}\n\n` : ""}当前已输入前缀（只输出紧接其后的续写，禁止重复前缀）：\n${draft}`
+        : `当前模式：${req.welcomeMode || "general"}\n最近对话：\n${recent}\n\n预测用户下一句最可能发什么：`;
+      const response = await this.modelRuntime.completeSimple(
+        model,
+        {
+          systemPrompt,
+          messages: [{ role: "user", content: userPrompt, timestamp: Date.now() }],
+        },
+        { signal: AbortSignal.timeout(3_000), maxTokens: 512, cacheRetention: "none" },
+      );
+      if (response.stopReason === "error" || response.stopReason === "aborted") return { suggestion: "" };
+      let raw = response.content
+        .filter((part) => part.type === "text")
+        .map((part) => (part.type === "text" ? part.text : ""))
+        .join(" ")
+        .replace(/[\r\n]+/g, " ")
+        .replace(/^[「『“‘"']+|[」』”’"']+$/g, "");
+      if (isInline) {
+        const trimmedDraft = draft.trimStart();
+        if (raw.startsWith(draft)) raw = raw.slice(draft.length);
+        else if (trimmedDraft && raw.trimStart().startsWith(trimmedDraft)) raw = raw.trimStart().slice(trimmedDraft.length);
+        raw = raw.replace(/\s+$/, "");
+      } else {
+        raw = raw.replace(/^(?:下一句|建议|预测|用户)[:：]\s*/, "").trim();
+      }
+      if (!raw.trim()) return { suggestion: "" };
+      return { suggestion: raw.length > 120 ? raw.slice(0, 120) : raw };
+    } catch {
+      return { suggestion: "" };
+    }
+  }
+
+  /** 复用主会话刚热好的 KV Cache 做只读 Fork；重思考或过冷时返回空串，由调用方降级。 */
+  private async predictNextTurnFromHotCacheFork(taskId: string): Promise<string> {
+    if (!this.modelRuntime) return "";
+    const fork = this.durableBots?.livePredictionFork(taskId);
+    if (!fork) return "";
+    const isDeepSeek = /deepseek/i.test(fork.model.provider) || /deepseek/i.test(fork.model.id);
+    const maxAgeMs = isDeepSeek ? 20 * 60 * 60_000 : 10 * 60_000;
+    if (Date.now() - fork.capturedAt > maxAgeMs) return "";
+    if (fork.reasoning === "high" || fork.reasoning === "xhigh") return "";
+    try {
+      const response = await this.modelRuntime.completeSimple(
+        fork.model,
+        {
+          ...fork.context,
+          messages: [
+            ...fork.context.messages,
+            fork.assistantMessage,
+            {
+              role: "user",
+              content: "[输入框预测] 请站在用户视角，基于上面完整对话预测用户最可能紧接着发送的下一句简短指令或追问（不超过 28 个汉字或 60 个英文字符）。要求：直接可执行、自然口语，不要引号、编号、换行、前缀或解释；如果没有明显后续动作，只输出空内容。",
+              timestamp: Date.now(),
+            },
+          ],
+        },
+        {
+          signal: AbortSignal.timeout(4_500),
+          maxTokens: 512,
+          cacheRetention: "none",
+          ...(fork.reasoning ? { reasoning: fork.reasoning } : {}),
+        },
+      );
+      if (response.stopReason === "error" || response.stopReason === "aborted") return "";
+      const raw = response.content
+        .filter((part) => part.type === "text")
+        .map((part) => (part.type === "text" ? part.text : ""))
+        .join(" ")
+        .replace(/[\r\n]+/g, " ")
+        .replace(/^[「『“‘"']+|[」』”’"']+$/g, "")
+        .replace(/^(?:下一句|建议|预测|用户)[:：]\s*/, "")
+        .trim();
+      if (!raw) return "";
+      return raw.length > 120 ? raw.slice(0, 120) : raw;
+    } catch {
+      return "";
+    }
+  }
+
+  private async resolvePredictionModel(configuredModelId?: string, activeModelId?: string) {
+    if (configuredModelId) {
+      const configured = await this.resolveEnabledModel(configuredModelId);
+      if (configured) return configured;
+    }
+    const available = await this.modelRuntime?.getAvailable().catch(() => []);
+    if (available && available.length > 0) {
+      const activeProvider = activeModelId?.includes("/") ? activeModelId.slice(0, activeModelId.indexOf("/")) : undefined;
+      const fastPattern = /(?:flash|mini|haiku|lite|fast|nano|turbo|small)/i;
+      const fastModels = available.filter((m) => fastPattern.test(m.id));
+      const sameProviderFast = activeProvider ? fastModels.find((m) => m.provider === activeProvider) : undefined;
+      if (sameProviderFast) return sameProviderFast;
+      if (fastModels[0]) return fastModels[0];
+    }
+    if (activeModelId) {
+      const active = await this.resolveEnabledModel(activeModelId);
+      if (active) return active;
+    }
+    return await this.resolveAutomaticModel();
   }
 
   /** 对话开头的前 N token：durable 直接读 entry 流，旧会话退回历史消息。 */

@@ -106,6 +106,8 @@ export interface AppSettings {
   skillModeFilterEnabled: boolean;
   /** 点击关闭窗口时最小化到系统托盘（默认开启） */
   closeToTray: boolean;
+  inputPredictionEnabled: boolean;
+  inputPredictionModelId: string;
   /** Explicitly paired external owner identities, scoped to a verified channel account. */
   /** Keep an independent host alive after the desktop client exits. */
   residentHostEnabled: boolean;
@@ -255,6 +257,8 @@ const DEFAULTS: AppSettings = {
   modelPreferences: {},
   skillModeFilterEnabled: true,
   closeToTray: true,
+  inputPredictionEnabled: true,
+  inputPredictionModelId: "",
   residentHostEnabled: false,
   notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES },
   dotsPromptOverride: "",
@@ -336,6 +340,8 @@ export class AppSettingsStore {
       merged.dotsPromptAppend = normalizeDotsPromptText(raw.dotsPromptAppend);
       merged.dotsTodoSettings = normalizeDotsTodoSettings(raw.dotsTodoSettings);
       merged.residentHostEnabled = raw.residentHostEnabled === true;
+      if (typeof raw.inputPredictionEnabled === "boolean") merged.inputPredictionEnabled = raw.inputPredictionEnabled;
+      if (typeof raw.inputPredictionModelId === "string") merged.inputPredictionModelId = raw.inputPredictionModelId.trim();
       delete (merged as AppSettings & Record<string, unknown>).gatewayBotBindings;
       delete (merged as AppSettings & Record<string, unknown>).backupFiles;
       const piSettings = SettingsManager.create(process.cwd(), getMyBuddyDir());
@@ -432,6 +438,8 @@ export class AppSettingsStore {
     if (partial.dotsPromptSections !== undefined) next.dotsPromptSections = normalizeDotsPromptSections(partial.dotsPromptSections, current.dotsPromptSections);
     if (partial.dotsPromptAppend !== undefined) next.dotsPromptAppend = normalizeDotsPromptText(partial.dotsPromptAppend);
     if (partial.dotsTodoSettings !== undefined) next.dotsTodoSettings = normalizeDotsTodoSettings(partial.dotsTodoSettings);
+    if (partial.inputPredictionEnabled !== undefined) next.inputPredictionEnabled = partial.inputPredictionEnabled === true;
+    if (partial.inputPredictionModelId !== undefined) next.inputPredictionModelId = String(partial.inputPredictionModelId).trim();
     delete (next as AppSettings & Record<string, unknown>).backupFiles;
     // 已下线：场景模型推荐的残留字段，下一次写入即从 settings.json 清掉。
     delete (next as AppSettings & Record<string, unknown>).taskModelRecommendations;

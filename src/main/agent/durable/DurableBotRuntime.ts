@@ -112,6 +112,14 @@ const ResponseTiming = defineDoc({ kind: "mybuddy.response-timing", version: 1, 
   initial: () => ({ completed: {} as Record<string, number>, speed: {} as Record<string, { tps: number | null; ttftMs: number | null }> }),
 });
 
+export interface LivePredictionForkContext {
+  model: Parameters<Models["streamSimple"]>[0];
+  context: Parameters<Models["streamSimple"]>[1];
+  assistantMessage: AssistantMessage;
+  reasoning?: NonNullable<Parameters<Models["streamSimple"]>[2]>["reasoning"];
+  capturedAt: number;
+}
+
 export interface DurableBotOptions {
   codeReview?: import("./DurableCodeReview").DurableCodeReview;
   /** Native passive viewer: never configure, recover, admit or settle work. */
@@ -395,7 +403,7 @@ export class DurableBotRuntime {
         const opened = await requestHarness;
         if (!opened) throw new Error("前台工具无法持久化本次执行凭据。");
         return opened.commit(operation, context);
-      }));
+      }, fork => { if (runtime) runtime.latestPredictionFork = fork; }));
     let harness: Harness | undefined;
     try {
       harness = await Harness.open(storage, {
@@ -563,12 +571,18 @@ export class DurableBotRuntime {
       (id, message) => this.recordResponse(id, message),
       (code, context, conversationId) => this.prewarmCodeMode(code, context, conversationId), () => this.evidence,
       (call, api, context) => this.recordSkillRead(call, api, context), (id, context) => this.harness.getTask(id, context),
-      (conversationId, context) => this.contextManagerFor(conversationId, context), this.harness.commit.bind(this.harness)));
+      (conversationId, context) => this.contextManagerFor(conversationId, context), this.harness.commit.bind(this.harness),
+      fork => { this.latestPredictionFork = fork; }));
   }
 
   /** Harness settings getter 的同步窗口来源；未知时返回 0，让策略回退保守值。 */
   currentModelWindow(): number { return this.modelWindow; }
   currentModelKey(): string | undefined { return this.modelKeyCache; }
+  private latestPredictionFork?: LivePredictionForkContext;
+  /** 最近一次主回合结束时的只读前缀快照（100% 复用原 system/tools/messages 以命中热 KV Cache）。 */
+  livePredictionFork(): LivePredictionForkContext | undefined {
+    return this.snapshot.busy ? undefined : this.latestPredictionFork;
+  }
 
   /** 工具 schema 的保守 token 估算：压力判断必须计入工具定义，否则会低估出站请求。 */
   private toolTokenCache = 0;
@@ -1777,6 +1791,7 @@ const modelUsageEvidence = new WeakMap<Models, WeakMap<AbortSignal, ProviderUsag
 type RequestGuard = (providerMessages?: readonly Message[]) => void;
 const modelRequestGuards = new WeakMap<Models, WeakMap<AbortSignal, RequestGuard>>();
 const recoveryToolRequests = new WeakMap<Models, WeakMap<AbortSignal, DotsRecoveryToolScope>>();
+const modelRequestSnapshots = new WeakMap<Models, WeakMap<AbortSignal, Omit<LivePredictionForkContext, "assistantMessage" | "capturedAt">>>();
 
 /**
  * Durable has no AgentSession, so a task invocation's abort signal identifies its model requests and the
@@ -1794,6 +1809,7 @@ function taskScopedModels(models: Models, cwd: string,
   const guards = new WeakMap<AbortSignal, RequestGuard>();
   const recoveryTools = new WeakMap<AbortSignal, DotsRecoveryToolScope>();
   const evidence = new WeakMap<AbortSignal, ProviderUsageEvidence>();
+  const requestSnapshots = new WeakMap<AbortSignal, Omit<LivePredictionForkContext, "assistantMessage" | "capturedAt">>();
   const scoped = new Proxy(models, { get(target, key) {
     if (key === "getModel") return (provider: string, id: string) => target.getModel(provider === "azure-openai-responses" ? "azure" : provider, id);
     if (key === "streamSimple") return (...args: Parameters<Models["streamSimple"]>) => {
@@ -1819,6 +1835,7 @@ function taskScopedModels(models: Models, cwd: string,
             : message),
         }
         : args[1];
+      if (signal) requestSnapshots.set(signal, { model: args[0], context: input, reasoning: options?.reasoning });
       return withModelInvocationSettings(settings, () => target.streamSimple(args[0], input, {
         ...options,
         ...(supportsUsageObservation(args[0].api)?{fetch:withUsageEvidence(options?.fetch??globalThis.fetch,observed,args[0].api)}:{}),
@@ -1868,6 +1885,7 @@ function taskScopedModels(models: Models, cwd: string,
   modelRequestGuards.set(scoped, guards);
   recoveryToolRequests.set(scoped, recoveryTools);
   modelUsageEvidence.set(scoped,evidence);
+  modelRequestSnapshots.set(scoped, requestSnapshots);
   return scoped;
 }
 
@@ -1890,6 +1908,7 @@ function botExtension(
   readNativeTask?: (id: Parameters<Harness["getTask"]>[0], context: Parameters<Harness["getTask"]>[1]) => ReturnType<Harness["getTask"]>,
   getContextManager?: (conversationId: Conversation["id"], context: Context) => Promise<DurableContextManager | undefined>,
   commit?: Harness["commit"],
+  onMainFork?: (fork: LivePredictionForkContext) => void,
 ) {
   const childConversation = async (api: Pick<HookApi, "snapshot" | "conversationId">, context: Parameters<ToolRegistration["execute"]>[2]) =>
     Boolean((await api.snapshot(DurableSubagentIdentity, api.conversationId, context))?.value || (await api.snapshot(DurableConsultIdentity, api.conversationId, context))?.key);
@@ -2259,6 +2278,11 @@ function botExtension(
         sourceKind: await childConversation(api, context) ? "subagent" : "main",usageEvidence:raw,usagePresence:usagePresence(raw) }); }
       catch (error) { console.warn("[Durable] Request diagnostics failed", error); }
       await recordResponse(api.taskId, message);
+      if (onMainFork && context.abortSignal && !await childConversation(api, context)
+        && message.stopReason !== "toolUse" && message.stopReason !== "error" && message.stopReason !== "aborted") {
+        const captured = modelRequestSnapshots.get(options.models)?.get(context.abortSignal);
+        if (captured) onMainFork({ ...captured, assistantMessage: message, capturedAt: Date.now() });
+      }
       if (context.abortSignal && recoveryToolRequests.get(options.models)?.has(context.abortSignal)) return;
       const codes = message.content.flatMap(content => content.type === "toolCall" && content.name === "codemode"
         ? [(content.arguments as { code?: unknown }).code].filter((code): code is string => typeof code === "string")

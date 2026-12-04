@@ -390,6 +390,8 @@ export interface PreloadApi {
     loadTaskHistory: (taskId: string, beforeEntryId?: TaskHistoryTarget) => Promise<TaskHistoryDto>;
     listTaskUserQuestions: (taskId: string, query?: TaskUserQuestionsQuery) => Promise<TaskUserQuestionsDto>;
     generateTaskTitle: (taskId: string) => Promise<TaskTitleSuggestionDto>;
+    predictInput: (req: import("../shared/input-prediction").InputPredictionRequest) =>
+      Promise<import("../shared/input-prediction").InputPredictionResult>;
     listLoginProviders: () => Promise<import("../shared/agent-ipc").LoginProviderDto[]>;
     setProviderEnabled: (providerId: string, enabled: boolean) => Promise<ModelInfoDto[]>;
     listCredentials: () => Promise<import("../shared/agent-ipc").CredentialInfoDto[]>;

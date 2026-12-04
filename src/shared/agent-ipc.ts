@@ -211,6 +211,7 @@ export const AgentIpc = {
   listTaskUserQuestions: "agent:listTaskUserQuestions",
   /** AI 命名：读对话开头约 1024 token 生成任务名建议 */
   generateTaskTitle: "agent:generateTaskTitle",
+  predictInput: "agent:predictInput",
   /** pi /login 等价：列出可登录 provider、凭证、登录/登出 */
   listLoginProviders: "agent:listLoginProviders",
   setProviderEnabled: "agent:setProviderEnabled",
@@ -1585,6 +1586,10 @@ export interface AppSettingsDto {
   skillModeFilterEnabled?: boolean;
   /** 点击关闭窗口时最小化到系统托盘（默认 true） */
   closeToTray?: boolean;
+  /** 输入框幽灵文字预测（回合结束后下一句预测 + 打字停顿续写，默认 true） */
+  inputPredictionEnabled?: boolean;
+  /** 输入框预测专用模型 ID（留空则自动选择轻量快速模型） */
+  inputPredictionModelId?: string;
   /** 统一通知中心 / 桌面通知策略。 */
   notificationPreferences?: import("./notification").NotificationPreferencesDto;
   /**

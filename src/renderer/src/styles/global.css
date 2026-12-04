@@ -2805,7 +2805,7 @@ html[data-theme="dark"] .msg-detail-frame {
   container-name: input-box;
 }
 
-/* 附件芯片与发送模式（引导/继续/打断）同一行：芯片左、模式右 */
+/* 附件芯片行：仅在存在附件/引用时出现（发送模式已并入发送按钮，见 .send-split-group） */
 .input-top-row {
   display: flex;
   align-items: center;
@@ -2813,45 +2813,6 @@ html[data-theme="dark"] .msg-detail-frame {
   gap: 8px;
   padding: 8px 12px 0;
   min-width: 0;
-}
-
-.streaming-composer-bar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-shrink: 0;
-  margin-left: auto;
-  color: var(--fg-secondary);
-  font-size: 13px;
-  line-height: 1;
-}
-
-.streaming-mode-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.streaming-composer-actions {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.streaming-mode-trigger {
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 8px;
-  font-weight: 600;
-  color: var(--fg-secondary);
-}
-
-.streaming-mode-trigger:hover {
-  background: var(--bg-hover);
-  color: var(--fg);
 }
 
 /* ============ BTW（临时上下文分支） ============ */
@@ -2882,7 +2843,7 @@ html[data-theme="dark"] .msg-detail-frame {
   color: var(--accent, #3b82f6);
 }
 
-/* 输入框顶部薄状态条（未发首轮时）；视觉参考 streaming-composer-bar，但独立 class */
+/* 输入框顶部薄状态条（未发首轮时）；独立 class，不复用附件芯片行 */
 .btw-status-bar,
 .btw-collapsed-bar {
   display: flex;
@@ -3499,6 +3460,54 @@ html[data-theme="dark"] .task-ref-chip {
 
 .input-textarea::placeholder {
   color: var(--fg-muted);
+}
+
+.input-ghost-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.input-ghost-wrap > textarea.input-textarea {
+  display: block;
+  position: relative;
+  z-index: 1;
+}
+
+.input-ghost-wrap > .input-ghost-mirror {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  min-height: 0;
+  pointer-events: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  font-family: inherit;
+  color: transparent;
+}
+
+.input-ghost-prefix {
+  visibility: hidden;
+}
+
+.input-ghost-suffix {
+  color: var(--fg-muted);
+  opacity: 0.58;
+}
+
+.input-ghost-kbd {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 16px;
+  font-family: inherit;
+  color: var(--fg-muted);
+  border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.28));
+  border-radius: 4px;
+  opacity: 0.65;
+  vertical-align: 1px;
 }
 
 .input-toolbar {
@@ -10534,6 +10543,28 @@ html[data-theme="dark"] .hub-toast.err {
 
 .msg-row:hover .msg-time {
   opacity: 1;
+}
+
+.dots-msg-time {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Dots 会话里紧跟复制按钮：与 30px 图标按钮同一行居中 */
+.dots-msg-time-action {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 2px;
+  padding: 0 2px;
+}
+
+.dots-msg-time-user {
+  margin-top: 3px;
+  padding-right: 4px;
 }
 
 /* ============ 侧边栏折叠 ============ */
@@ -19785,6 +19816,60 @@ html[data-theme="dark"] .task-item.active {
   color: var(--primary-fg);
 }
 
+/* 流式发送分体按钮：[ 引导 ↑ | ∨ ]，替代原顶部独立条，避免挤占首行输入空间 */
+.send-split-group {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  height: 32px;
+  /* 跟随主机发送按钮：暖色 --accent-button，而不是接近纯黑的 --primary */
+  border-radius: var(--radius-sm);
+  background: var(--accent-button);
+  flex-shrink: 0;
+  transition: background var(--motion-fast) ease;
+}
+
+.input-box .input-toolbar .send-split-group .send-btn.send-split-main {
+  width: auto;
+  height: 32px;
+  padding: 0 8px 0 11px;
+  gap: 4px;
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  background: transparent;
+  color: var(--accent-button-fg);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.input-box .input-toolbar .send-split-group .send-btn.send-split-toggle {
+  width: 24px;
+  height: 32px;
+  padding: 0;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  border-left: 1px solid color-mix(in srgb, var(--accent-button-fg) 26%, transparent);
+  background: transparent;
+  color: var(--accent-button-fg);
+}
+
+/* 需要压过 chat-design.css 的 .send-btn:not(.stop-btn) 与其中 :hover（后者加载更晚、特异性更高） */
+.input-box .input-toolbar .send-split-group .send-btn.send-split-main:not(:disabled):hover,
+.input-box .input-toolbar .send-split-group .send-btn.send-split-toggle:not(:disabled):hover,
+.input-box .input-toolbar .send-split-group .send-btn.send-split-toggle:not(:disabled)[aria-expanded="true"] {
+  /* 按钮自身保持透明，悬停只让整组变深，避免两半各自变色露出接缝 */
+  background: transparent;
+  color: var(--accent-button-fg);
+  opacity: 1;
+}
+
+/* 与主机发送按钮同款悬停：整组按 accent-button 混色加深 */
+.send-split-group:has(.send-split-main:not(:disabled):hover),
+.send-split-group:has(.send-split-toggle:not(:disabled):hover),
+.send-split-group:has(.send-split-toggle[aria-expanded="true"]) {
+  background: color-mix(in srgb, var(--accent-button) 90%, var(--fg));
+}
+
 .input-chip,
 .input-pill,
 .composer-chip,
@@ -20405,6 +20490,14 @@ html[data-theme="dark"] .extension-artifact-item.active {
   .model-trigger:hover,
   .model-trigger[aria-expanded="true"] {
     background: var(--bg-hover);
+  }
+
+  .send-split-label {
+    display: none;
+  }
+
+  .input-box .input-toolbar .send-split-group .send-btn.send-split-main {
+    padding: 0 8px;
   }
 }
 
