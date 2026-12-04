@@ -21,7 +21,7 @@
 
 - **Single process**: The Electron main process owns SQLite through `better-sqlite3`. There is no Rust core, no `PiNodeHost`, and no `isolated-client`; do not reintroduce a second database owner, RPC layer, or native sidecar.
 - **Storage**: Production data lives in `~/.mybuddy/app.db` (SQLite WAL mode). Main logs: `~/.mybuddy/logs/main-YYYYMMDD.log`; crash dumps: `~/.mybuddy/crashdumps/`.
-- **Current schema only**: `AppDatabase` creates the current schema and compares `user_version`. On mismatch, delete the database and its `-wal`/`-shm` sidecars and recreate it. Do not write migrations or keep discarded backups. Never treat permission, I/O, or corruption errors as an old format.
+- **Current schema only**: `AppDatabase` creates the current schema and compares `user_version`. On mismatch, delete the database, its `-wal`/`-shm` sidecars, and the orphaned `durable/` conversation store, then recreate it. Do not write migrations or keep discarded backups. Never treat permission, I/O, or corruption errors as an old format.
 - **Preserve non-database state**: `~/.mybuddy/settings.json`, `~/.mybuddy/auth.json`, and the `dots/google/` authorization directory must survive a database reset.
 - **Single write path**: Domain writes run directly against `better-sqlite3` in one transaction. Do not add sync/`*Async` dual-track duplication or 1:1 SQL passthrough RPCs.
 - **SQLite performance**: Keep `journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout`, and `PRAGMA wal_checkpoint(TRUNCATE)` on shutdown.

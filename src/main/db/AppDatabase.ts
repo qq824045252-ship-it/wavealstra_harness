@@ -23,7 +23,7 @@ import { WorkspacePathError } from "../workspace/WorkspacePathError";
 import { EXECUTION_ATTEMPT_SCHEMA } from "../agent/ExecutionAttemptRepository";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
-import { basename, extname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { getDbPath, getLibraryDir, mapLegacyRootPath } from "../paths";
 import {
   normalizeStoredAuditInstructions,
@@ -272,6 +272,14 @@ function resetIncompatibleDatabaseFile(dbPath: string): void {
       if (!existsSync(source)) continue;
       rmSync(source);
       deleted.push(source);
+    }
+    // Durable conversations reference the discarded task IDs and can pin an old
+    // tool set. They are unreachable once the database is rebuilt, so drop them
+    // together with the old database instead of restoring orphaned sessions.
+    const durableDir = join(dirname(dbPath), "durable");
+    if (existsSync(durableDir)) {
+      rmSync(durableDir, { recursive: true, force: true });
+      deleted.push(durableDir);
     }
   } catch (error) {
     throw new Error(

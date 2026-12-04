@@ -123,12 +123,16 @@ try {
     assert(!existsSync(`${dbPath}-journal`));
   });
 
-  check("Reset touches only the named database and leaves existing backup files alone", () => {
+  check("Reset keeps unrelated backups but discards the orphaned durable store", () => {
     const dbPath = join(root, "scoped.db"), retained = `${dbPath}.discarded-existing`;
     createIncompatibleDatabase(dbPath);
     writeFileSync(retained, "unrelated prior backup");
+    const durable = join(root, "durable");
+    mkdirSync(durable, { recursive: true });
+    writeFileSync(join(durable, "session.sqlite"), "old conversation pinned to a discarded schema");
     assertEmptyCurrent(dbPath);
     assert.equal(readFileSync(retained, "utf8"), "unrelated prior backup");
+    assert.equal(existsSync(durable), false, "orphaned durable conversations go with the old database");
     assert.deepEqual(discardedBackups(dbPath), [basename(retained)]);
   });
 
