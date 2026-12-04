@@ -5,7 +5,7 @@ import { useAppStore } from "@/store/appStore";
 import Sidebar from "@/components/Sidebar";
 import ChatView from "@/components/chat/ChatView";
 import ChatUploadPreview from "@/components/chat/ChatUploadPreview";
-import ArtifactPanel from "@/components/artifact/ArtifactPanel";
+const ArtifactPanel = lazy(() => import("@/components/artifact/ArtifactPanel"));
 import PanelResizeHandle from "@/components/artifact/PanelResizeHandle";
 import SubagentDrawer from "@/components/chat/SubagentDrawer";
 import PlaceholderPage from "@/components/pages/PlaceholderPage";
@@ -238,7 +238,7 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
             {showArtifactPanel && (
               <>
                 <PanelResizeHandle />
-                <ArtifactPanel />
+                <Suspense fallback={null}><ArtifactPanel /></Suspense>
               </>
             )}
           </>
@@ -265,7 +265,7 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
         ) : page === "gadgets" ? (
           <>
             <div className="content-col"><MyGadgetsView /></div>
-            {showArtifactPanel && <><PanelResizeHandle /><ArtifactPanel /></>}
+            {showArtifactPanel && <><PanelResizeHandle /><Suspense fallback={null}><ArtifactPanel /></Suspense></>}
           </>
         ) : page === "workspace" ? (
           <>
@@ -275,7 +275,7 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
             {showArtifactPanel && (
               <>
                 <PanelResizeHandle />
-                <ArtifactPanel />
+                <Suspense fallback={null}><ArtifactPanel /></Suspense>
               </>
             )}
           </>

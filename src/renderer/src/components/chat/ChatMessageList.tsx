@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useState, type RefObject } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useState, type RefObject } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { DOTS_TASK_ID, isDotsAutomaticInput, type DotsDelegation, type DotsLiveReport, type DotsTaskDelivery } from "@shared/dots";
 import type { ConversationGoalDto } from "@shared/conversation-goal";
@@ -6,7 +6,7 @@ import type { Artifact, ChatMessage } from "@/types";
 import { useAppStore } from "@/store/appStore";
 import { isQuietDotsReply } from "@/lib/botMessagePresentation";
 import { estimateMessageHeight } from "@/lib/messageSizeEstimate";
-import ChatMarkdown from "./ChatMarkdown";
+const ChatMarkdown = lazy(() => import("./ChatMarkdown"));
 import { DotsDeliveryFiles, DotsResult } from "./DotsResult";
 import MessageItem from "./MessageItem";
 
@@ -16,7 +16,9 @@ function DotsProgressHistory({ entries }: { entries: readonly ChatMessage[] }) {
     <summary>阶段进展 · {entries.length} 条</summary>
     {open && entries.map(({ dotsDelivery: delivery }) => delivery && <div key={delivery.deliveryKey} className="dots-progress-history-item">
       <strong>{delivery.title}</strong>
-      {delivery.text && <ChatMarkdown text={delivery.text} streaming={false} resolveTaskFiles={false} />}
+      {delivery.text && <Suspense fallback={<span className="md-chat-fallback">{delivery.text}</span>}>
+        <ChatMarkdown text={delivery.text} streaming={false} resolveTaskFiles={false} />
+      </Suspense>}
       {delivery.artifacts.length > 0 && <DotsDeliveryFiles row={delivery} />}
     </div>)}
   </details>;

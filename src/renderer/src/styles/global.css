@@ -23930,3 +23930,5 @@ html[data-theme="dark"] .chat-column.task-ambient[data-mode="general"] {
 
 /* PR3: skip layout work for settled history rows; the streaming row stays fully measured. */
 .msg-row:not(.streaming) { content-visibility: auto; contain-intrinsic-size: auto 120px; }
+
+.md-chat-fallback { white-space: pre-wrap; }

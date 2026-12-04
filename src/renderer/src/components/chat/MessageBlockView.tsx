@@ -1,8 +1,8 @@
-import { memo } from "react";
+import { lazy, memo, Suspense } from "react";
 import type { ChatMarkdownProps } from "./ChatMarkdown";
 import type { MessageBlock } from "@/types";
 import { splitCanvasDocuments } from "@/lib/canvasDocuments";
-import ChatMarkdown from "./ChatMarkdown";
+const ChatMarkdown = lazy(() => import("./ChatMarkdown"));
 import ToolCallCard from "./ToolCallCard";
 import FileRecordsTable from "./FileRecordsTable";
 import DetailCard, {
@@ -79,7 +79,9 @@ function MessageBlockView({
                 const t = seg.text.trim();
                 if (!t) return null;
                 return (
-                  <ChatMarkdown key={`text-${i}`} text={seg.text} streaming={Boolean(streaming)} replySources={replySources} />
+                  <Suspense key={`text-${i}`} fallback={<span className="md-chat-fallback">{seg.text}</span>}>
+                    <ChatMarkdown text={seg.text} streaming={Boolean(streaming)} replySources={replySources} />
+                  </Suspense>
                 );
               })}
             </div>
@@ -91,7 +93,9 @@ function MessageBlockView({
       // 不再「流式纯文本 div → settled react-markdown 全量重建」。
       return (
         <div key={index} className={className}>
-          <ChatMarkdown text={block.text} streaming={Boolean(streaming)} replySources={replySources} />
+          <Suspense fallback={<span className="md-chat-fallback">{block.text}</span>}>
+            <ChatMarkdown text={block.text} streaming={Boolean(streaming)} replySources={replySources} />
+          </Suspense>
         </div>
       );
     }
