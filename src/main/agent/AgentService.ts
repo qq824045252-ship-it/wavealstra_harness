@@ -138,6 +138,7 @@ import { resolveCompactionPolicy, normalizeCompactionTriggerRatio, normalizeComp
 import type { TaskCompactionStatusDto, TaskCompactionResultDto } from "../../shared/compaction";
 import { resolveContextTokenEstimate } from "../../shared/compaction";
 import { normalizeCompactionEngine, type ContextManagementEngine, type ContextManagementStatusDto } from "../../shared/context-management";
+import { readDurableContextStatus } from "./durable/context/DurableContextStatus";
 import type { ProductCompactionSettings } from "./durable/context/types";
 
 import { UserFontsStore } from "../UserFontsStore";
@@ -2395,6 +2396,8 @@ export class AgentService {
           this.trackRemoteExecution(progress.patch.taskId, executionId);
         } else if (progress.patch.type === "assistant_end" && "taskId" in progress.patch) {
           this.untrackRemoteExecution(progress.patch.taskId, executionId);
+        } else if (progress.patch.type === "compaction_status") {
+          this.recordCompactionState(progress.patch.state);
         }
         this.emitPatch(progress.patch);
       } else if (progress.kind === "task_lifecycle" && progress.event) {
@@ -5807,6 +5810,9 @@ export class AgentService {
       // Durable 的阈值是同步 getter，下一次请求自然读到新值；这里只让已打开的运行时
       // 丢掉按旧阈值派生的缓存并把新状态投影到 UI（没有已打开会话时是空操作）。
       this.durableBots?.refreshCompactionPolicy();
+      if (this.executionMode === "isolated-client") {
+        void this.dispatchHostControl("refreshCompactionPolicy").catch(() => undefined);
+      }
     }
     if (previous.memoryEnabled !== nextApp.memoryEnabled) {
       this.memorySourceEpoch += 1;
@@ -6842,17 +6848,33 @@ export class AgentService {
   private readonly lastCompactionStatus = new Map<string, TaskCompactionStatusDto>();
   private readonly compactionEstimates = new Map<string, { leafId: string; tokens: number }>();
 
+  refreshCompactionPolicy(): void {
+    this.durableBots?.refreshCompactionPolicy();
+  }
+
   async getCompactionStatus(taskId: string): Promise<TaskCompactionStatusDto> {
     const previous = this.lastCompactionStatus.get(taskId);
     // Durable 是唯一真实状态源：查询只读投影，绝不为读状态去打开运行时。
-    const live = await this.durableBots?.contextManagementStatus(taskId);
+    let live = await this.durableBots?.contextManagementStatus(taskId);
+    if (!live && this.executionMode === "isolated-client" && this.runtimeAuditReader) {
+      const binding = await this.durableBindingForTask(taskId).catch(() => undefined);
+      if (binding) {
+        live = await readDurableContextStatus(binding.directory, this.runtimeAuditReader).catch(() => undefined);
+      }
+    }
     // 正在整理时以运行时为准。运行时停在 idle/上一次终态时不能盖掉本地刚发布的
     // running/终态记录（手动操作锁仍在，或运行时尚未投影本次结果）。
     if (live && this.durableCompactionRunning(live)) return this.durableCompactionStatus(taskId, live, previous);
     if (this.manualCompactions.has(taskId)) return previous ?? { taskId, status: "running", reason: "manual" };
-    if (live && (live.phase !== "idle" || live.compaction)) return this.durableCompactionStatus(taskId, live, previous);
+    if (live && (live.phase !== "idle" || live.compaction)) {
+      if (this.executionMode === "isolated-client" && previous) {
+        if (previous.status === "running" && previous.operationId !== live.operationId) return previous;
+        if (previous.status !== "running" && live.operationId && previous.operationId === live.operationId) return previous;
+      }
+      return this.durableCompactionStatus(taskId, live, previous);
+    }
     if (this.registry.get(taskId)?.session.isCompacting) return { taskId, status: "running" };
-    return previous ?? { taskId, status: "idle" };
+    return previous ?? (live ? { taskId, status: "idle", engine: live.engine, blocks: live.blocks } : { taskId, status: "idle" });
   }
 
   private durableCompactionRunning(live: ContextManagementStatusDto): boolean {
@@ -6898,7 +6920,7 @@ export class AgentService {
       absoluteTokens: normalizeCompactionTriggerTokens(settings.compactionTriggerTokens) };
   }
 
-  private publishCompactionState(state: TaskCompactionStatusDto): void {
+  private recordCompactionState(state: TaskCompactionStatusDto): TaskCompactionStatusDto {
     // 手动操作的状态可能由运行时异步投影，发布时操作锁已释放；operationId 仍必须延续，
     // 否则 UI 无法把前后两条状态与同一次点击对上。
     if (state.reason === "manual") {
@@ -6914,10 +6936,25 @@ export class AgentService {
       const oldest = this.lastCompactionStatus.keys().next().value!;
       this.lastCompactionStatus.delete(oldest); this.compactionEstimates.delete(oldest);
     }
-    this.emitPatch({ type: "compaction_status", taskId: state.taskId, state });
+    return state;
   }
 
-  abortCompaction(taskId: string): boolean {
+  private publishCompactionState(state: TaskCompactionStatusDto): void {
+    const recorded = this.recordCompactionState(state);
+    this.emitPatch({ type: "compaction_status", taskId: recorded.taskId, state: recorded });
+  }
+
+  async abortCompaction(taskId: string): Promise<boolean> {
+    if (this.executionMode === "isolated-client") {
+      const operation = this.manualCompactions.get(taskId);
+      if (operation) operation.cancelled = true;
+      try {
+        return await this.dispatchHostControl<boolean>("abortCompaction", { taskId }, { taskId });
+      } catch (error) {
+        console.warn("[Durable] Cannot cancel remote compaction", taskId, error);
+        return false;
+      }
+    }
     const operation = this.manualCompactions.get(taskId);
     if (!operation) return false; // Do not stop an automatic compaction and its running task.
     operation.cancelled = true;
@@ -6928,13 +6965,22 @@ export class AgentService {
   async compactTask(taskId: string): Promise<TaskCompactionResultDto> {
     if (this.executionMode === "isolated-client") {
       if (!await this.db.readTask(taskId, { includeExpertBinding: false })) return { ok: false, code: "NO_SESSION", state: { taskId, status: "skipped", message: "当前任务没有可压缩的会话" } };
-      return await this.submitCorePiExecution<TaskCompactionResultDto>({
-        executionId: `pi-compact:${taskId}:${randomUUID()}`,
-        idempotencyKey: `compact:${taskId}:${randomUUID()}`,
-        taskId,
-        kind: "pi_compact",
-        payload: { taskId },
-      });
+      if (this.manualCompactions.has(taskId)) return { ok: false, code: "TASK_BUSY", state: { taskId, status: "skipped", message: "任务正在执行" } };
+      const operation = { cancelled: false };
+      this.manualCompactions.set(taskId, operation);
+      try {
+        const result = await this.submitCorePiExecution<TaskCompactionResultDto>({
+          executionId: `pi-compact:${taskId}:${randomUUID()}`,
+          idempotencyKey: `compact:${taskId}:${randomUUID()}`,
+          taskId,
+          kind: "pi_compact",
+          payload: { taskId },
+        });
+        if (result?.state) this.recordCompactionState(result.state);
+        return result;
+      } finally {
+        this.manualCompactions.delete(taskId);
+      }
     }
     if (!this.durableBots || !await this.db.readTask(taskId, { includeExpertBinding: false })) return { ok: false, code: "NO_SESSION", state: { taskId, status: "skipped", message: "当前任务没有可压缩的会话" } };
     if (this.manualCompactions.has(taskId) || this.durableBots.busy(taskId)) return { ok: false, code: "TASK_BUSY", state: { taskId, status: "skipped", message: "任务正在执行" } };
@@ -7982,7 +8028,7 @@ export class AgentService {
     }
     this.localWorkflow?.terminal.closeTask(taskId);
     if (this.durableBots?.owns(taskId)) return this.durableBots.abort(taskId);
-    if (this.manualCompactions.has(taskId)) { this.abortCompaction(taskId); return; }
+    if (this.manualCompactions.has(taskId)) { await this.abortCompaction(taskId); return; }
     return this.abortTask(taskId);
   }
 

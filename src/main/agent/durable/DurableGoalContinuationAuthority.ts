@@ -100,15 +100,32 @@ export async function assertDurableGoalContinuation(taskId: string, storage: Aut
   return Boolean(origin);
 }
 
-/** Pi's resumed native compaction supplies its persisted provider session ID rather than a generation hook. */
+const sessionConversationCache = new WeakMap<object, Map<string, ConversationId>>();
+
+/** Pi's resumed native compaction and DurableContextManager both supply the conversation's persisted ProviderDoc.sessionId. */
 export async function assertDurableGoalCompaction(taskId: string, storage: AuthorityStorage & Pick<Storage, "scanConversations">,
   harness: Pick<Harness, "snapshot">, sessionId: string | undefined, context: Context, verify: Verify): Promise<void> {
   if (!sessionId) throw stale();
+  let cache = sessionConversationCache.get(storage);
+  const cachedId = cache?.get(sessionId);
+  if (cachedId !== undefined) {
+    if ((await harness.snapshot(ProviderDoc, cachedId, context))?.sessionId === sessionId) {
+      await assertDurableGoalContinuation(taskId, storage, { conversationId: cachedId, snapshot: harness.snapshot.bind(harness) }, context, verify);
+      return;
+    }
+    cache?.delete(sessionId);
+  }
   let cursor: Cursor | undefined;
   do {
     const page = await storage.scanConversations({}, 100, cursor, context);
     for (const conversation of page.items) {
       if ((await harness.snapshot(ProviderDoc, conversation.id, context))?.sessionId === sessionId) {
+        if (!cache) {
+          cache = new Map();
+          sessionConversationCache.set(storage, cache);
+        }
+        cache.set(sessionId, conversation.id);
+        if (cache.size > 256) cache.delete(cache.keys().next().value!);
         await assertDurableGoalContinuation(taskId, storage, { conversationId: conversation.id, snapshot: harness.snapshot.bind(harness) }, context, verify);
         return;
       }

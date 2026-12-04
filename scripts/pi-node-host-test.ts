@@ -734,6 +734,25 @@ async function main() {
     assert(Array.isArray(cronOverview.jobs) && Array.isArray(cronOverview.runs), "pi_control cronOverview returns overview from PiNodeHost");
     console.log("PASS Single-owner periodic services: pi_control routes Dots Google/Discovery/Cron to PiNodeHost and advances schedule without start()");
 
+    // Verify isolated-client <-> PiNodeHost compaction protocol: structured NOTHING_TO_COMPRESS result
+    // (never fails Core transport), passive/live getCompactionStatus, abortCompaction forwarding, and policy refresh.
+    const compactRes = await mainAgent.compactTask("task-recover");
+    assert.equal(compactRes.ok, false, "short recovered conversation has nothing to compress");
+    assert.equal(compactRes.code, "NOTHING_TO_COMPRESS",
+      `pi_compact must return structured NOTHING_TO_COMPRESS instead of transport error, got ${JSON.stringify(compactRes)}`);
+    assert.equal(compactRes.state.engine, "billion-context",
+      `pi_compact state must report billion-context engine, got ${JSON.stringify(compactRes.state)}`);
+    const compactStatus = await mainAgent.getCompactionStatus("task-recover");
+    assert.equal(compactStatus.status, "skipped",
+      `isolated-client getCompactionStatus must reflect host compaction status, got ${JSON.stringify(compactStatus)}`);
+    assert.equal(compactStatus.engine, "billion-context",
+      `isolated-client getCompactionStatus must report billion-context engine, got ${JSON.stringify(compactStatus)}`);
+    assert.equal(await mainAgent.abortCompaction("task-recover"), false,
+      "isolated-client abortCompaction forwards to PiNodeHost and returns false when idle");
+    await mainAgent.updateAppSettings({ compactionEngine: "native" });
+    await mainAgent.updateAppSettings({ compactionEngine: "billion-context" });
+    console.log("PASS Isolated-client compaction protocol: pi_compact DTO, getCompactionStatus, abortCompaction, and policy refresh");
+
     await uiClient.piHost({ action: "stop", reason: "test_complete" });
     await until(() => !alive(relaunchRes.pid!), "Explicit Core stop terminates Pi Node Host");
   } catch (err) {

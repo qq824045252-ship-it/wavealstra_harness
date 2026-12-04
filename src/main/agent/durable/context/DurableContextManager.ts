@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message, Models } from "@earendil-works/pi-ai";
 import { estimateContextTokens, estimateMessageTokens, estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
-import type { CompactionReason, Conversation, ContextView, DocumentReader, EntryRecord, HookApi } from "@earendil-works/pi-durable";
+import { ProviderDoc, type CompactionReason, type Conversation, type ContextView, type DocumentReader, type EntryRecord, type HookApi } from "@earendil-works/pi-durable";
+import { CoreGoalContinuationRevokedError } from "../../work/CoreGoalContinuationDriver";
 import { DurableContextRefArchive, DurableContextBlockArchive } from "./DurableContextArchive";
 import {
   activeBlocks, blockDocs, createCore, createInitialState, defaultConfig,
@@ -57,6 +58,8 @@ export interface DurableContextManagerHost {
   initialStatus?: ContextManagementStatusDto;
   /** Official indexed document reads; absent in legacy hosts, which retain their old in-document maps. */
   archiveReader?: DocumentReader;
+  /** Optional override for resolving the conversation's canonical ProviderDoc.sessionId. */
+  providerSessionId?: (ctx: Context) => Promise<string | undefined>;
 }
 
 /** 一条 provider 消息与其 Durable 位置（未匹配到 entry 的临时证据消息没有 locator）。 */
@@ -114,6 +117,7 @@ export class DurableContextManager {
   /** 手动整理的取消句柄；取消只停止本次维护，不影响任务停止语义。 */
   private manualAbort?: AbortController;
   private pendingArchive?: { refs: Record<string, DurableContextRefLocator[]>; blocks: Record<string, number[]> };
+  private cachedProviderSessionId?: string;
 
   constructor(private readonly host: DurableContextManagerHost) {
     this.status = {
@@ -466,6 +470,7 @@ export class DurableContextManager {
         processedMessages: outcome.folds > 0 ? outcome.processed : 0 });
       return outcome.projectedApplied ? { messages: outcome.projected } : undefined;
     } catch (error) {
+      if (error instanceof CoreGoalContinuationRevokedError) throw error;
       this.consecutiveFailures++;
       this.fail("自动上下文整理失败", error);
       return this.projectCommitted(messages, ctx);
@@ -590,6 +595,7 @@ export class DurableContextManager {
       return { summary };
     } catch (error) {
       if (operation) await this.rejectOperation(operation, error);
+      if (error instanceof CoreGoalContinuationRevokedError) throw error;
       this.fail("原生压缩兜底摘要失败", error);
       return { decline: true };
     }
@@ -1395,10 +1401,12 @@ export class DurableContextManager {
       return cached;
     }
     let maxTokens = initial;
+    const sessionId = await this.resolveProviderSessionId(ctx);
     for (let attempt = 0; attempt < 3; attempt++) {
       signal?.throwIfAborted();
       const result = await models.completeSimple(model as never, { messages }, {
         maxTokens, cacheRetention: "none", signal,
+        ...(sessionId ? { sessionId } : {}),
       }) as AssistantMessage;
       signal?.throwIfAborted();
       const text = result.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n").trim();
@@ -1424,6 +1432,33 @@ export class DurableContextManager {
       maxTokens = next;
     }
     throw new Error("摘要重试已耗尽，原文保留");
+  }
+
+  /** Resolve this conversation's canonical ProviderDoc.sessionId (matching Pi's ensureProviderSessionId). */
+  private async resolveProviderSessionId(ctx: Context): Promise<string | undefined> {
+    if (this.cachedProviderSessionId) return this.cachedProviderSessionId;
+    if (this.host.providerSessionId) {
+      const resolved = await this.host.providerSessionId(ctx);
+      if (resolved) this.cachedProviderSessionId = resolved;
+      return resolved;
+    }
+    const existing = await this.host.archiveReader?.snapshot(ProviderDoc, this.host.conversation.id, ctx);
+    if (existing?.sessionId) {
+      this.cachedProviderSessionId = existing.sessionId;
+      return existing.sessionId;
+    }
+    // Only materialize ProviderDoc when backed by a real Durable Harness (archiveReader present);
+    // standalone unit-test mocks that only stub DurableContextStateDoc must not be mutated.
+    if (!this.host.archiveReader || typeof this.host.conversation.commit !== "function") return undefined;
+    const created = await this.host.conversation.commit(async tx => {
+      const doc = await tx.doc(ProviderDoc, this.host.conversation.id);
+      return doc?.sessionId;
+    }, ctx);
+    if (typeof created === "string" && created) {
+      this.cachedProviderSessionId = created;
+      return created;
+    }
+    return undefined;
   }
 
   private async resolveModel(models: Models, ctx: Context): Promise<unknown> {

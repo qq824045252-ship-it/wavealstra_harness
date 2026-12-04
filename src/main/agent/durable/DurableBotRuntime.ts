@@ -1956,9 +1956,9 @@ function taskScopedModels(models: Models, cwd: string,
       });
     };
     if (key === "completeSimple") return async (...args: Parameters<Models["completeSimple"]>) => {
-      // Pi's compaction task is the harness's only completeSimple caller. A summarization resumed from its
-      // `summarize` checkpoint never reruns `beforeCompact`, so keep the operation its call form proves
-      // instead of letting that request join the unbound chain with a generation request.
+      // Both Pi's CompactionTask and DurableContextManager call completeSimple for summarization,
+      // supplying the conversation's persisted ProviderDoc.sessionId so Goal continuation authority,
+      // usage accounting, and cache-trace compaction chains stay bound to that exact conversation.
       const signal = args[2]?.signal;
       await beforeProviderRequest?.();
       await verifyCompaction?.(args[2]?.sessionId, signal);
@@ -1967,6 +1967,10 @@ function taskScopedModels(models: Models, cwd: string,
       // Separate persisted IDs from legacy per-open negative counters.
       const conversationId = `${String(args[2]?.sessionId ?? "")}:compaction-v2`;
       const observed=emptyUsageEvidence();
+      const inheritedBoundary = requestTraceBoundary(signal);
+      const compactionBoundary = inheritedBoundary
+        ? () => ({ ...inheritedBoundary(), operation: "compact" as const })
+        : () => ({ operation: "compact" as const });
       const result = await withModelInvocationSettings(settings, () => target.completeSimple(args[0], args[1], {
         ...args[2],
         ...(supportsUsageObservation(args[0].api)?{fetch:withUsageEvidence(args[2]?.fetch??globalThis.fetch,observed,args[0].api)}:{}),
@@ -1979,8 +1983,7 @@ function taskScopedModels(models: Models, cwd: string,
           signal?.throwIfAborted();
           return replacement;
         },
-      }), undefined,
-        requestTraceBoundary(signal) ?? (() => ({ operation: "compact" })));
+      }), undefined, compactionBoundary);
       const message = result as { usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number }; stopReason?: string };
       if (message.usage) onProviderUsage?.({ taskId, conversationId, generationTaskId, usageEvidence:{...observed},usagePresence:usagePresence(observed),
         reported: message.stopReason !== "error" && message.stopReason !== "aborted",

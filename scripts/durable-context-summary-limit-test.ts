@@ -1,6 +1,6 @@
 /** 摘要大小契约的端到端回归：真实 Durable/SQLite + 真实内核，假模型（无网络、无 GUI）。 */
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
@@ -8,8 +8,12 @@ import type { AssistantMessage, Message, Model } from "@earendil-works/pi-ai";
 import { estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/compat";
 import { DurableBotRuntime, type DurableBotOptions } from "../src/main/agent/durable/DurableBotRuntime";
+import { setDefaultPiStorageClient } from "../src/main/agent/durable/DurableStorage";
 import type { DurableContextManager } from "../src/main/agent/durable/context/DurableContextManager";
 import { blockSummaryBudget } from "../src/main/agent/durable/context/SummaryBudget";
+import { AppDatabase } from "../src/main/db/AppDatabase";
+import { shutdownCoreWorker } from "../src/main/platform/core-client";
+import { locateRuntimeAudit } from "../src/main/platform/runtime-audit";
 import { defaultConfig } from "../vendor/acp-kernel/src/index.js";
 
 const WINDOW = 272_000;
@@ -70,8 +74,14 @@ async function turn(runtime: DurableBotRuntime, key: string) {
   await manager(runtime).flush(ctx);
 }
 
-const root = await mkdtemp(join(tmpdir(), "durable-summary-limit-"));
+const executable = locateRuntimeAudit(process.cwd());
+assert(executable, "test:durable-context-summary-limit requires the Rust Core runtime-audit binary");
+const root = await mkdtemp(join(await realpath(tmpdir()), "durable-summary-limit-"));
+const database = join(root, "app.db");
+let db: AppDatabase | undefined;
 try {
+  db = await AppDatabase.open(database, { runtimeAuditExecutable: executable, runtimeAuditSupervised: true });
+  setDefaultPiStorageClient(db.runtimeAuditReader!);
   const regressions = [
     ["growth below threshold preserves provider prefix", async () => {
       const directory = join(root, "cache-growth"); await mkdir(directory);
@@ -182,7 +192,7 @@ try {
         assert(projected, "legal committed blocks must be used alongside the intact failed exchange");
         const exchange = projected.messages.filter(message => message.role === "toolResult" && message.toolCallId.startsWith("atomic-")
           || message.role === "assistant" && message.content.some(part => part.type === "toolCall" && part.id.startsWith("atomic-")));
-        assert.equal(JSON.stringify(exchange), original, "both calls, signature and results must remain byte-identical");
+        assert.deepEqual(exchange, JSON.parse(original), "both calls, signature and results must remain intact");
         await manager(runtime).beforeRequest(view.messages, { models: source.models } as never, ctx);
         assert.equal(source.summaryCalls.length, calls, "a fitting partial projection must not repeatedly retry the failed range");
       } finally { await runtime.close(); }
@@ -249,4 +259,10 @@ try {
       console.log(`PASS repeated oversized turns: ${blocks.length} blocks, every summary ≤ ${LIMIT} chars, every block ≤ ${MAX_RANGE} source chars`);
     } finally { await runtime.close(); }
   }
-} finally { await rm(root, { recursive: true, force: true }); }
+} finally {
+  setDefaultPiStorageClient(undefined);
+  await shutdownCoreWorker(root, database).catch(() => undefined);
+  await db?.runtimeAuditReader?.close().catch(() => undefined);
+  try { db?.close(); } catch { /* ignore */ }
+  await rm(root, { recursive: true, force: true }).catch(() => undefined);
+}

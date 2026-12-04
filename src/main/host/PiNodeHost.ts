@@ -663,7 +663,9 @@ export class PiNodeHost {
         }
         if (dispatch.execution.kind === "pi_compact") {
           const outcome = await agent.compactTask(taskId);
-          return { status: outcome.ok ? "completed" : "failed", result: outcome };
+          // TaskCompactionResultDto carries structured ok/code/state (e.g. NOTHING_TO_COMPRESS,
+          // TASK_BUSY, cancelled); only an unexpected throw should fail the Core transport.
+          return { status: "completed", result: outcome };
         }
         if (dispatch.execution.kind === "pi_control") {
           return await this.runPiControlDispatch(agent, dispatch, helpers);
@@ -900,6 +902,14 @@ export class PiNodeHost {
       case "abort": {
         const res = await agent.abort(String(payload.taskId ?? dispatch.execution.taskId));
         return { status: "completed", result: res ?? null };
+      }
+      case "abortCompaction": {
+        const res = await agent.abortCompaction(String(payload.taskId ?? dispatch.execution.taskId));
+        return { status: "completed", result: res };
+      }
+      case "refreshCompactionPolicy": {
+        agent.refreshCompactionPolicy();
+        return { status: "completed", result: { ok: true } };
       }
       case "regenerate": {
         const res = await agent.regenerate(payload.request as AgentRegenerateRequest);

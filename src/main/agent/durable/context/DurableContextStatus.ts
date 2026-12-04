@@ -1,5 +1,6 @@
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { ROOT_CONVERSATION_ID, type DocumentAddress, type Storage, type ConversationId } from "@earendil-works/pi-durable";
+import type { PiStorageClient } from "../../../platform/runtime-audit";
 import { openDurablePassiveStorage } from "../DurableStorage";
 import { durableStorageOwnerState } from "../DurableStorageLease";
 import { ActiveDurableConversation } from "../DurableConversationBranch";
@@ -10,8 +11,8 @@ import type { ContextManagementStatusDto } from "../../../../shared/context-mana
  * The passive Storage pins one read snapshot through close, so branch, state, native head
  * and submission proof cannot come from different commits of an active writer.
  */
-export async function readDurableContextStatus(directory: string): Promise<ContextManagementStatusDto | undefined> {
-  const storage = await openDurablePassiveStorage(directory, ctx);
+export async function readDurableContextStatus(directory: string, reader?: PiStorageClient): Promise<ContextManagementStatusDto | undefined> {
+  const storage = await openDurablePassiveStorage(directory, ctx, reader);
   if (!storage) return undefined;
   try {
     const read = async (address: DocumentAddress) => {
