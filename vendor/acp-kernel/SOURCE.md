@@ -104,7 +104,7 @@ npm registry 上 `acp-kernel` 的已发布版本停在 **0.0.101**（本次核�
    - 单独 typecheck vendor（用仓库同款编译选项，0 错误）；
    - `esbuild vendor/acp-kernel/src/index.ts --bundle --platform=node --format=esm --target=node20 --outfile=<工作区探针>.mjs` 0 错误；
    - 探针创建 core/state/config 并跑一次 `processTurn`；
-   - `pnpm -s typecheck`；`pnpm -s test:durable-context-management`（及依赖它的 `test:durable-bot`）。
+   - `pnpm run typecheck`；`pnpm run test:durable-context-management`（及依赖它的 `test:durable-bot`）。
 
 ## 许可与署名（必须随产品保留）
 

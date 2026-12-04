@@ -289,11 +289,11 @@ Work B 作为同来源/同宿主的活跃 watch 对照：关闭 A 不改变 B �
 
 实施后执行，本文提交不运行功能门禁：
 
-1. `node scripts/test-all.mjs --audit`、`--list` 核对分类与实际数量；`pnpm -s typecheck` 覆盖 main/web/scripts，Remote 应使用其真实类型/测试入口一并校验。IPC inventory 对原冻结基线比对，不能从改后源码重建基线掩盖新增通道。
+1. `node scripts/test-all.mjs --audit`、`--list` 核对分类与实际数量；`pnpm run typecheck` 覆盖 main/web/scripts，Remote 应使用其真实类型/测试入口一并校验。IPC inventory 对原冻结基线比对，不能从改后源码重建基线掩盖新增通道。
 2. 三个新增 Phase 5 专项、schema/Work/通知/阅读/投影/Remote 受影响测试。
 3. 前序重点：`test:bot-work-phase2-recovery`；Phase 3 的 `native-settlement / partial-settlement / collaboration / handoff / recovery-control / resource-settlement / resource-gate / focus-gate / pause-backlog`；Phase 4 的 `hook-fanout / offline-catchup / schedule-clock / causal-guard / shared-budget / backpressure`，完整脚本前缀分别为 `test:bot-work-phase3-` 与 `test:bot-work-phase4-`。
 4. 投影/UI 与控制回归：`test:bot-work-projection-retention`、`test:bot-work-foreground-contract`、`test:bot-work-read-lifecycle`、`test:bot-work-resume-dispatch`、`test:bot-workspace`、`test:bot-conversation-ui`、`test:db-schema-discard`、`test:ipc-channel-inventory`。
-5. `pnpm -s test:all` 使用原分类、断言、timeout 与失败白名单；记录完整退出码、passed/failed/known failed/regression 和实际环境。发生具体失败再按影响复跑，不预设必须重复全量来取最好的一次。
+5. `pnpm run test:all` 使用原分类、断言、timeout 与失败白名单；记录完整退出码、passed/failed/known failed/regression 和实际环境。发生具体失败再按影响复跑，不预设必须重复全量来取最好的一次。
 6. 按 AGENTS 在隔离用户配置中运行 `pnpm dev`，补真实表单 → preload → IPC → SQLite → 页面回读；手机验证实际配对/Remote 路由与重连。开发模式不代替发行包证据。
 7. 测试完成后冻结实现提交和源码清单/指纹；源码再变按影响重验。报告单独提交并引用实际受测 SHA，不能以报告提交 SHA 冒充实现冻结点。
 

@@ -50,8 +50,8 @@
 
 ## 验证
 
-- `pnpm -s test:work-budget-retirement`：新库无预算表/列；当前 schema 中的预算残留被删除，业务关系、真实失败与未知外部效果保留；覆盖事务回滚、派发和重复启动。`test:db-schema-discard` 验证不兼容旧库直接清理。
+- `pnpm run test:work-budget-retirement`：新库无预算表/列；当前 schema 中的预算残留被删除，业务关系、真实失败与未知外部效果保留；覆盖事务回滚、派发和重复启动。`test:db-schema-discard` 验证不兼容旧库直接清理。
 - 相关专项：`test:bot-work-team-recovery`、`test:bot-work-team-service`、`test:bot-work-phase2*`、`test:bot-work-phase3*`、`test:bot-work-phase4-*`、`test:bot-work-phase5*`、`test:db-schema-discard`。
-- 历史全量门禁（2026-11-09）：`pnpm -s test:all` 以 399/399 通过；不作为本次格式策略更改的验证结果。
-- 真实 Electron：`pnpm -s test:bot-work-recovery-dev` 在临时 HOME + 本地 HTTP 模型夹具下通过单独 Work 恢复，确认预算删除没有破坏真实桌面恢复链路。
+- 历史全量门禁（2026-11-09）：`pnpm run test:all` 以 399/399 通过；不作为本次格式策略更改的验证结果。
+- 真实 Electron：`pnpm run test:bot-work-recovery-dev` 在临时 HOME + 本地 HTTP 模型夹具下通过单独 Work 恢复，确认预算删除没有破坏真实桌面恢复链路。
 - 当前实现不提供旧 profile 的数据迁移或兼容升级。

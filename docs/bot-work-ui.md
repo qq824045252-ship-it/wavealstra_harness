@@ -32,8 +32,8 @@
 
 ### 本轮验证范围
 
-- `pnpm -s typecheck` 通过；Bot 相关专项与共享 Markdown 回归通过。
-- 默认 `pnpm -s test:all`：382 项中 381 通过、1 失败。唯一失败 `test:atspi-transport` 的私有 D-Bus Unix socket 被宿主拒绝，独立提权重试也失败；未更改测试基线、未把失败作为通过。
+- `pnpm run typecheck` 通过；Bot 相关专项与共享 Markdown 回归通过。
+- 默认 `pnpm run test:all`：382 项中 381 通过、1 失败。唯一失败 `test:atspi-transport` 的私有 D-Bus Unix socket 被宿主拒绝，独立提权重试也失败；未更改测试基线、未把失败作为通过。
 - 真实 Linux Electron dev 桌面检查了约 1357px / 961px、深浅主题、聊天和事项列表、详情首屏、抽屉 Tab/Shift+Tab/Esc、Ctrl+K、Enter 发送、Shift+Enter 换行、待决计数更新、未保存预算值跨宽度保留、模式切换后草稿保留、归档取消、结束依据与确认。
 - 桌面流程只使用本地隔离模型夹具。新增验收事项已按取消结束，原历史保留，原草稿与外观恢复。未操作真实支付、权限扩张或外部消息发送。
 - 未运行完整 GUI/打包套件，未构建发行包，未验证真实手机、Windows/macOS、真实外部模型或通知服务。不能用本轮桌面检查替代这些验收。
@@ -59,7 +59,7 @@
 ### 创建流程回归
 
 - `test:bot-create` 覆盖严格校验、宿主身份/权限、原子回滚、并发及丢回执重试、重复名、重开数据库及原 MyBuddy/Task 保留；`test:bot-create-ui` 覆盖 27 个实际 React 事件/状态场景，包括恢复核对、迟到回执和导航竞争。输入法保护是事件级测试，不冒充真实输入法验收。
-- 整合主线版本 0.1.108 后，最终 `pnpm -s typecheck` 通过；默认 `pnpm -s test:all` 为 384 项中 383 通过、1 失败。唯一失败仍为 `test:atspi-transport` 无法创建私有 D-Bus Unix socket；门禁结果如实保留失败，未更新失败基线。新增 store action 与 IPC 通道已在各自接口契约清单中明确登记，并通过检查。
+- 整合主线版本 0.1.108 后，最终 `pnpm run typecheck` 通过；默认 `pnpm run test:all` 为 384 项中 383 通过、1 失败。唯一失败仍为 `test:atspi-transport` 无法创建私有 D-Bus Unix socket；门禁结果如实保留失败，未更新失败基线。新增 store action 与 IPC 通道已在各自接口契约清单中明确登记，并通过检查。
 - 标准 `pnpm dev` 的真实 Linux 桌面已从创建入口填写名称/职责，建立两个新 Bot，检查空对话和身份设置，再分别聊天和委托。创建不增加消息/Task/Work，普通聊天不增加 Task/Work；两个 Bot 的消息、草稿和事项独立。对另一 Bot 的精确 Work ID 发起控制被拒绝，两方事项状态/版本均未变。
 - 停止并重新启动标准 dev 后，两个 Bot 的身份、对话、各自草稿及选中事项恢复；Bot/Work/Task/消息计数与重启前一致，没有重复执行。960px 深色窗口的创建弹窗、初始焦点、Shift+Tab 环绕和 Esc 关闭实测通过，原 MyBuddy 草稿、浅色外观与窗口尺寸已恢复。
 - 只读对比创建前数据库：原 1 个 Bot、1 个专家版本、8 个 Work、50 条 Bot 消息与 11 个 Task 的所有原记录均未改变。两个新增验收 Work 保留待评审，均无活动执行；不把测试记录标成真实目标已完成。

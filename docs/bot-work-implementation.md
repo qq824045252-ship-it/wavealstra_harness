@@ -76,20 +76,20 @@ BW-A07/A08 的 Memory 接线使用已有 Kernel：绑定的 Bot 前台读取自�
 
 ## 运行检查
 
-2026-11-07 提交前复核：58 个源码、脚本和配置文件与全量门禁通过时的 SHA-256 一致；重新运行 `pnpm -s typecheck` 和 `pnpm -s test:bot-work-phase1` 均通过。暂存检查随后仅清除了 `bot-work-schema.ts` 末尾的多余空行，业务代码未变。下表的全量 314 项结果来自前次运行，本次没有重复运行全量套件。
+2026-11-07 提交前复核：58 个源码、脚本和配置文件与全量门禁通过时的 SHA-256 一致；重新运行 `pnpm run typecheck` 和 `pnpm run test:bot-work-phase1` 均通过。暂存检查随后仅清除了 `bot-work-schema.ts` 末尾的多余空行，业务代码未变。下表的全量 314 项结果来自前次运行，本次没有重复运行全量套件。
 
 | 命令 | 结果 |
 | --- | --- |
-| `pnpm -s typecheck` | passed；scripts 新增类型错误为 0 |
-| `pnpm -s test:all` | passed；Windows headless 314 项通过，0 失败，0 已知失败；2 项 Linux 平台限定用例未选中 |
-| `pnpm -s test:bot-work-phase1` | passed；并发 SQLite、渠道与消息引用、可信证据/部分验收/补齐、来源乱序与真实文件变化、专家装配、Memory 实际提示投影、重开持久化 |
-| `pnpm -s test:bot-work-control` | passed；包含此次修复的回归断言 |
-| `pnpm -s test:bot-work-execution` | passed；包含上表五组原生边界断言 |
-| `pnpm -s test:bot-workspace` | passed；这是 renderer/store 与静态 React 渲染检查 |
-| `pnpm -s test:durable-tool-policy` | passed；保留普通模式、只读、MCP、Codemode 嵌套工具与已有恢复策略 |
+| `pnpm run typecheck` | passed；scripts 新增类型错误为 0 |
+| `pnpm run test:all` | passed；Windows headless 314 项通过，0 失败，0 已知失败；2 项 Linux 平台限定用例未选中 |
+| `pnpm run test:bot-work-phase1` | passed；并发 SQLite、渠道与消息引用、可信证据/部分验收/补齐、来源乱序与真实文件变化、专家装配、Memory 实际提示投影、重开持久化 |
+| `pnpm run test:bot-work-control` | passed；包含此次修复的回归断言 |
+| `pnpm run test:bot-work-execution` | passed；包含上表五组原生边界断言 |
+| `pnpm run test:bot-workspace` | passed；这是 renderer/store 与静态 React 渲染检查 |
+| `pnpm run test:durable-tool-policy` | passed；保留普通模式、只读、MCP、Codemode 嵌套工具与已有恢复策略 |
 | `node scripts/test-all.mjs --audit` | passed；新增原生组件测试归 headless |
 | `node scripts/ipc-channel-inventory.mjs --check` | passed；已核对本轮原有新增的 7 个 Bot 通道并更新生成清单 |
-| `pnpm -s test:durable-bot`，额外探查 | failed；既有套件先在最终 busy 断言失败。诊断中等待原生 idle 后继续遇到 Codemode fork store 断言失败；诊断改动均撤回。该套件属于 NETWORK 分类，不在本轮 default headless 通过范围内 |
+| `pnpm run test:durable-bot`，额外探查 | failed；既有套件先在最终 busy 断言失败。诊断中等待原生 idle 后继续遇到 Codemode fork store 断言失败；诊断改动均撤回。该套件属于 NETWORK 分类，不在本轮 default headless 通过范围内 |
 | GUI、移动端、完整 BW 端到端故事、Omarchy | not-run |
 | 本地提交 | 2026-11-07 按用户要求在 `main` 提交 Phase 1 实现与验收记录 |
 | 构建、打包、安装、推送 | not-run；本轮未执行 |
@@ -123,7 +123,7 @@ Phase 3 继续完成资源门控、结算、部分成果和交接。Phase 4 完�
 
 真实 Pi 1.5、临时 SQLite/JSONL 和实际外部效果 fixture 覆盖 BW-A09～A20 及规划关联项。8 个后台强杀窗口各只有一份原绑定、一个实际效果和一份结果；前台取消跨两次强杀没有产生 Task/Work/效果。原生配额/业务失败/工具之后失败保持分类边界，owned child 用量父 10 加子 17 只记 27，原预算和期限不重置。真实 Bot 对话归档时后台继续；普通问答不创建 Task 或 Work；正常退出恢复原请求后仍可发送下一条。
 
-最后冻结源码后 `pnpm -s typecheck` 通过，`pnpm -s test:all` 为 324 passed / 0 failed / 0 known failed。独立运行 NETWORK 的 durable-bot、durable-subagent，以及临时用户配置下真实 `pnpm dev` 页面发送、后台原生结果、卡片和成果/证据详情，均通过。真实 Omarchy、Linux 专属桌面、移动端未运行，不标通过。
+最后冻结源码后 `pnpm run typecheck` 通过，`pnpm run test:all` 为 324 passed / 0 failed / 0 known failed。独立运行 NETWORK 的 durable-bot、durable-subagent，以及临时用户配置下真实 `pnpm dev` 页面发送、后台原生结果、卡片和成果/证据详情，均通过。真实 Omarchy、Linux 专属桌面、移动端未运行，不标通过。
 
 逐项代码、故障计数、最终源码指纹和门禁日志见 [Phase 2 实施与验收记录](reviews/bot-work-phase2-2026-11-07.md)。Git 基线为 `main@63e42fe`，Phase 2 实现与验收记录随同一 main 提交交付，提交号可用 `git log -1 -- docs/reviews/bot-work-phase2-2026-11-07.md` 查询。验收完成后，用户明确授权更新、提交并推送；没有运行发布构建、打包、安装或快捷方式更新。
 
@@ -131,7 +131,7 @@ Phase 3 继续完成资源门控、结算、部分成果和交接。Phase 4 完�
 
 **P3-00～P3-08 已完成实施，组件与 headless 门禁通过；Phase 3 整体验收未完成。** 资源身份、成组准入与单调 fencing 集中在 `WorkResourceGate`；普通 Task、owned child、Code Mode、文件/Shell/MCP 写、桌面与浏览器输入走同一动作 gate，`WorkResourceRecovery` 在安静的原生图与释放回执后才接管。部分成果、必要缺口与只读重新核验接入统一结果 Inbox；暂停积压只消费原 Inbox，each/latest/skip 各自保存事实。八类协作消息、原子交接、发送前重验与通知认领/投递按当前 schema（32）落地，未写旧版本迁移层。
 
-八个 `test:bot-work-phase3-*` headless 用例与 `test:bot-work-phase3:dev` 真实 dev 页面通过；最终 `pnpm -s typecheck` 通过，`pnpm -s test:all` 为 336 passed / 0 failed / 0 known failed / 0 new regressions。本轮较早一次全量门禁的两项新增回归（`test:architecture-graph`、`test:conversation-runtime`）已修复后重跑，未修改失败基线。
+八个 `test:bot-work-phase3-*` headless 用例与 `test:bot-work-phase3:dev` 真实 dev 页面通过；最终 `pnpm run typecheck` 通过，`pnpm run test:all` 为 336 passed / 0 failed / 0 known failed / 0 new regressions。本轮较早一次全量门禁的两项新增回归（`test:architecture-graph`、`test:conversation-runtime`）已修复后重跑，未修改失败基线。
 
 BW-A31 的真实 Windows 桌面输入链仍阻塞：目标窗口聚焦请求返回 `FOCUS_FAILED`，真实前台未改变；没有操作用户业务窗口或关闭用户进程。Linux/Omarchy、移动端与发行包桌面未运行，不标通过。逐项场景、故障窗口和门禁日志见 [Phase 3 实施与验证记录](reviews/bot-work-phase3-2026-11-07.md)。用户明确授权实现、提交和推送；没有升级版本、运行发布 build/pack/dist、安装或更新快捷方式。
 
@@ -158,7 +158,7 @@ BW-A31 的真实 Windows 桌面输入链仍阻塞：目标窗口聚焦请求返�
 
 **P4-00～P4-08 已实施并完成 headless/native 回归；Phase 4 整体验收仍未完成。** 代码基线 `main@a6c55ba`，未提交工作区实现。新增 `bot-work-phase4-schema`（schema 33）、Phase 4 共享契约、`WorkWatchIngress`、`WorkWatchScheduler`、`WorkCausalGuard`、`WorkBudgetService`，并接入真实 `WorkService.ingestSourceEvent/tick/listDueInbox`、`WorkDispatchQueue` 冻结/回填、`AgentService`/`WorkHostAuthority` 启停与 suspend/resume、`DurableBotRuntime` 的 provider 请求/compaction 边界、IPC/preload/投影和 `BotWorkspacePage`。
 
-六个 `test:bot-work-phase4-*` 专项覆盖 BW-A36～BW-A41：路由扇出/latest-source/不可变 each、离线 gap 与 latest/each/skip、IANA/DST/回拨/前跳/零 Hook 期限、因果防环与跨 Work 扇出、共享预算三桶与窗口、固定合并截止和有限背压。Phase 3 九项专项和真实 Pi 原生结算回归通过。最终 `pnpm -s typecheck` 通过；`pnpm -s test:all` 为 **343 passed / 0 failed / 0 known failed / 0 new regressions**；`--audit` 为 headless 345 / GUI 54 / NETWORK 29 / DATASET 2 / pending 0。既有 `test:bot-work-phase3:dev` 在隔离 HOME 下真实 `pnpm dev` 通过；本轮在该页面通过 preload/IPC 保存 Phase 4 订阅并断言「关注与运行/共享预算」投影渲染。期限/预算按钮未逐项点击。
+六个 `test:bot-work-phase4-*` 专项覆盖 BW-A36～BW-A41：路由扇出/latest-source/不可变 each、离线 gap 与 latest/each/skip、IANA/DST/回拨/前跳/零 Hook 期限、因果防环与跨 Work 扇出、共享预算三桶与窗口、固定合并截止和有限背压。Phase 3 九项专项和真实 Pi 原生结算回归通过。最终 `pnpm run typecheck` 通过；`pnpm run test:all` 为 **343 passed / 0 failed / 0 known failed / 0 new regressions**；`--audit` 为 headless 345 / GUI 54 / NETWORK 29 / DATASET 2 / pending 0。既有 `test:bot-work-phase3:dev` 在隔离 HOME 下真实 `pnpm dev` 通过；本轮在该页面通过 preload/IPC 保存 Phase 4 订阅并断言「关注与运行/共享预算」投影渲染。期限/预算按钮未逐项点击。
 
 未运行/blocked：Phase 4 dev 期限/预算按钮逐项点击、Linux/Omarchy/移动端、发行包桌面、真实外部连接器 webhook。Issue #16 回填未由实施会话执行，按交接约定由主会话完成。完整证据、故障修复和实现 SHA 见 [Phase 4 复核报告](reviews/bot-work-phase4-2026-11-07.md)。
 
@@ -166,7 +166,7 @@ BW-A31 的真实 Windows 桌面输入链仍阻塞：目标窗口聚焦请求返�
 
 基于 `main@60a50eec58fbb96cefb1fa4690e430546f2bb57d` 复核并修复来源水位回退、暂停目标分区/容量/回读 CAS、离线分页越过拒收及无回查结果虚报完成；保留并用双连接竞争和故障回滚验证既有 Ingress 即时事务。补充用户/主负责人三版本守卫的 unknown 预算核销、持久审计、迟到可信回执与历史窗口结算；修正多 Work/多冲突阻碍身份和时钟回拨下的请求归属。页面新增核对表单与已结束事项入口，保持列表读取作用域。
 
-恢复测试改为真实核对被强杀 PID 与持久租约到期，并在全量中串行执行该重型套件；原 timeout、业务断言和失败白名单均保持。最终 `pnpm -s typecheck` 通过；两轮完整 `pnpm -s test:all` 均为 **344 passed / 1 failed / 0 known failed / 1 new regression，退出码 1**，唯一失败 `test:atspi-transport` 在基线源码快照也以 D-Bus socket EPERM 复现。两轮 Phase 4 六项、Phase 3 九项以及恢复/性能专项均通过，恢复套件分别 22.8s / 22.7s。
+恢复测试改为真实核对被强杀 PID 与持久租约到期，并在全量中串行执行该重型套件；原 timeout、业务断言和失败白名单均保持。最终 `pnpm run typecheck` 通过；两轮完整 `pnpm run test:all` 均为 **344 passed / 1 failed / 0 known failed / 1 new regression，退出码 1**，唯一失败 `test:atspi-transport` 在基线源码快照也以 D-Bus socket EPERM 复现。两轮 Phase 4 六项、Phase 3 九项以及恢复/性能专项均通过，恢复套件分别 22.8s / 22.7s。
 
 真实 `pnpm dev` 已尝试，Electron 启动时被 Unix socket EPERM 阻碍，新增按钮实际点击仍为 blocked；不宣称全量门禁全绿、Windows 瞬时失败已完成复验或 Phase 4 整体验收完成。schema 保持 33，版本保持 0.1.107，无发布 build/pack/dist。冻结源码指纹 `cd7c759ccbc14a170b8824586b7a19a1ad70ef03c9731e4b874d7ea690141b26`；完整事实、门禁和逐文件指纹见 [Phase 4 加固复核](reviews/bot-work-phase4-followup-2026-11-07.md)。
 
@@ -204,7 +204,7 @@ BW-A31 的真实 Windows 桌面输入链仍阻塞：目标窗口聚焦请求返�
 - **同步**：卡片/效果/汇总表接入既有 user journal，同 `stateVersion` 的阅读变化也能推送；桌面 `mergeWorkList` 修复跨 epoch/scope 快照被本地高版本遮蔽，快照改为原子替换。
 - **生产投递**：`WorkNotificationHost` 随宿主启动/退出，projection 变化唤醒 drain；桌面渠道用 `NotificationService` 落库，效果键即 dedupeKey，重启靠回读结算；“声明可回查但无 lookup”直接失败；unknown 不自动重发。
 - **桌面/移动同步**：Remote 新增 `/v1/work/*`（设备鉴权 + 版本守卫）与 `createRemoteWorkBridge`；移动端 `shared/src/remote-contract.ts` 契约、`RemoteClient` 方法、`remoteWork` store（epoch/scope 原子替换）、`WorkPanel`（列表/详情/未验证范围/卡片已读/实测反馈/unknown 重发/诊断）；SSE 仅唤醒。桌面 `WorkCardsPanel` 与 R09 `BotExpertReview` 已接线。
-- **门禁**：`pnpm -s typecheck` 通过；`--audit` 分类自检 OK；`pnpm -s test:all` = **347 passed / 0 failed / 0 known / 0 regression**（Windows 跳过 2 个 Linux 限定用例）。四个新专项：delivery-dedup（24）、reconnect-diagnostics（13）、e2e-story（10 步）、remote-work-sync（8）。行数棘轮靠拆分 `WorkResultCards`/`WorkPhase5Facts`/`WorkControlGuards` 守住，未放宽基线。
+- **门禁**：`pnpm run typecheck` 通过；`--audit` 分类自检 OK；`pnpm run test:all` = **347 passed / 0 failed / 0 known / 0 regression**（Windows 跳过 2 个 Linux 限定用例）。四个新专项：delivery-dedup（24）、reconnect-diagnostics（13）、e2e-story（10 步）、remote-work-sync（8）。行数棘轮靠拆分 `WorkResultCards`/`WorkPhase5Facts`/`WorkControlGuards` 守住，未放宽基线。
 - **未完成（实机/外部）**：Gateway/外部连接器 Work 出站适配器与真实回查契约、Windows 强杀与 BW-A31、Omarchy/Hyprland 实测、真实手机配对重连、`pnpm dev` 点击回归、发行包证据。BW-A01～BW-A46 的 46 行矩阵已回填（实机项标注 blocked），未取得证据前不宣称 Phase 5 或 BOT-WORK-1.0 交付。
 
 ## Phase 5 后续加固与冻结（2026-11-08）

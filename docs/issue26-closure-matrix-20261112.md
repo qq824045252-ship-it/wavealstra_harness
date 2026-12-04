@@ -59,7 +59,7 @@ Evidence: [full published report](evidence/issue26/real-seven-types-20261112/col
 Reproduce explicitly, not on every edit:
 
 ```sh
-TMPDIR=<private-short-temporary-directory> COLD_CONTEXT_KEEP=1 GUARD_TIMEOUT_S=180 pnpm -s test:durable-context-cold-store
+TMPDIR=<private-short-temporary-directory> COLD_CONTEXT_KEEP=1 GUARD_TIMEOUT_S=180 pnpm run test:durable-context-cold-store
 ```
 
 The full generated corpus is classified DATASET rather than the normal headless gate. `COLD_CONTEXT_SCALES`, `COLD_CONTEXT_SAMPLES` and `COLD_CONTEXT_BC_SCALES` may shorten a smoke run, but a shortened run must not be presented as the full evidence above.

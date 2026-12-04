@@ -5,15 +5,11 @@
  * 背景：仓库有 320+ 个 `test:*` 脚本，但既无聚合入口也无 CI，导致「过期常量」
  * （如断言 Pi 1.0.0 而实际 1.3.0）与「源码文本断言」长期腐烂而无人察觉。
  *
- * 设计（棘轮 ratchet，避免"上线即全红→被忽略"）：
+ * 设计：
  *   - default 套件只跑 headless 用例；GUI/NETWORK/DATASET/ARTIFACT 显式分类后再排除
  *     （见下方显式集合；ARTIFACT 由 CI 在完整构建后单独验收）。
  *   - GUI 类可用 `--include-gui` 单独放行（真实桌面会话）；`--include-live` 放行全部。
- *   - 与 scripts/test-baseline.json 中记录的已知失败对比：
- *       * 新增失败（回归）→ 退出码 1（门禁失败）
- *       * 已知失败仍失败 → 允许，但在输出中列出，债务保持可见
- *       * 已知失败现在通过 → 提示可更新 baseline（不算失败）
- *   - 未在 baseline 中且通过的用例正常通过。
+ *   - 任何失败都让门禁以退出码 1 结束；不维护失败基线。
  *
  * 用法：
  *   node scripts/test-all.mjs                    # default 套件（headless，并行池 + 串行负载敏感池）
@@ -23,20 +19,18 @@
  *   node scripts/test-all.mjs --no-batch-build   # 使用原有逐脚本 pnpm/esbuild 入口
  *   node scripts/test-all.mjs --list             # 只列分类与选中的用例，不执行
  *   node scripts/test-all.mjs --audit            # 只做分类自检（GUI 清单 vs electron 命令）
- *   node scripts/test-all.mjs --update-baseline  # 更新本次选中的用例，保留其余基线条目
  *   node scripts/test-all.mjs --filter=memory    # 只跑名字含 memory 的
  *
  * 退出码：0 = 门禁通过；1 = 新增回归或执行失败；2 = 用法错误。
  */
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { prepareTestBundles } from "./test-bundle-pool.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const BASELINE_PATH = join(ROOT, "scripts", "test-baseline.json");
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 
 /**
@@ -404,7 +398,6 @@ const HEADLESS_TESTS = new Set([
   "test:dots-completion",
   "test:durable-subagent",
   "test:durable-consult",
-  "test:app-store-structure",
   "test:app-store-runtime",
   "test:app-store-transactions",
   "test:task-file-changes",
@@ -438,7 +431,6 @@ function classify(name) {
 }
 
 const args = process.argv.slice(2);
-const updateBaseline = args.includes("--update-baseline");
 const includeLive = args.includes("--include-live");
 const includeGui = args.includes("--include-gui");
 const artifactsOnly = args.includes("--artifacts-only");
@@ -525,7 +517,7 @@ if (skippedByPlatform.length > 0) names = names.filter((n) => !skippedByPlatform
 if (filter) names = names.filter((n) => n.includes(filter));
 names.sort();
 if (!artifactsOnly && !includeArtifacts && !includeLive) {
-  console.log(`[test-all] ARTIFACT 单独验收 ${ARTIFACT_TESTS.size} 项：授权完整构建后运行 pnpm -s test:all:artifacts（本命令不触发产品构建）。`);
+  console.log(`[test-all] ARTIFACT 单独验收 ${ARTIFACT_TESTS.size} 项：授权完整构建后运行 pnpm run test:all:artifacts（本命令不触发产品构建）。`);
 }
 
 if (args.includes("--list") || args.includes("--audit")) {
@@ -571,10 +563,6 @@ if (names.length === 0) {
 const serialNames = names.filter((n) => SERIAL_TEST_PATTERNS.some((re) => re.test(n)));
 const parallelNames = names.filter((n) => !serialNames.includes(n));
 
-const baseline = existsSync(BASELINE_PATH)
-  ? new Set(JSON.parse(readFileSync(BASELINE_PATH, "utf8")).knownFailing ?? [])
-  : new Set();
-
 console.log(
   `[test-all] 运行 ${names.length} 个用例${suiteLabel}${filter ? ` filter=${filter}` : ""}`,
 );
@@ -587,7 +575,6 @@ if (skippedByPlatform.length > 0) {
       skippedByPlatform.map((n) => `${n}(${PLATFORM_ONLY_TESTS.get(n).join("/")})`).join(", "),
   );
 }
-console.log(`[test-all] baseline 已知失败: ${baseline.size}`);
 console.log("");
 
 const failed = [];
@@ -739,9 +726,8 @@ async function runPool(items, worker, concurrency = JOBS) {
       } else {
         failed.push(r.name);
         if (r.infrastructureFailure) infrastructureFailures.add(r.name);
-        const known = !r.infrastructureFailure && baseline.has(r.name);
         console.log(
-          `  ${r.infrastructureFailure === "timeout" ? "TIMEOUT" : "FAIL "} ${r.name}  (${r.secs}s)${r.infrastructureFailure ? `  [执行失败: ${r.infrastructureFailure}]` : known ? "  [baseline 已知]" : "  [新增回归]"}`,
+          `  ${r.infrastructureFailure === "timeout" ? "TIMEOUT" : "FAIL "} ${r.name}  (${r.secs}s)${r.infrastructureFailure ? `  [执行失败: ${r.infrastructureFailure}]` : ""}`,
         );
         // 之前 stdio:"ignore" 让 CI 只看到用例名、看不到任何失败原因。
         const detail = tail(r.output);
@@ -767,49 +753,18 @@ if (serialNames.length > 0) {
 }
 
 const elapsed = ((Date.now() - started) / 1000 / 60).toFixed(1);
-const newRegressions = failed.filter((n) => !infrastructureFailures.has(n) && !baseline.has(n));
-const knownFailureCount = failed.length - newRegressions.length - infrastructureFailures.size;
-const fixedSinceBaseline = passed.filter((n) => baseline.has(n));
 
 console.log("");
 console.log("=".repeat(64));
-console.log(`[test-all] ${elapsed} min · 通过 ${passed.length} · 失败 ${failed.length} · 已知失败 ${knownFailureCount} · 新增回归 ${newRegressions.length}${infrastructureFailures.size ? ` · 执行失败 ${infrastructureFailures.size}` : ""}${timedOut.length ? ` · 超时 ${timedOut.length}` : ""}`);
+console.log(`[test-all] ${elapsed} min · 通过 ${passed.length} · 失败 ${failed.length}${infrastructureFailures.size ? ` · 执行失败 ${infrastructureFailures.size}` : ""}${timedOut.length ? ` · 超时 ${timedOut.length}` : ""}`);
 
 if (timedOut.length > 0) {
   console.log("[test-all] 超时用例（按失败计入门禁）：");
   for (const n of timedOut) console.log(`    - ${n}`);
 }
 
-if (fixedSinceBaseline.length > 0) {
-  console.log(`[test-all] 这些 baseline 用例现在通过，可从 baseline 移除：`);
-  for (const n of fixedSinceBaseline) console.log(`    - ${n}`);
+if (failed.length > 0) {
+  console.log("[test-all] 失败用例（门禁失败）：");
+  for (const n of failed) console.log(`    - ${n}`);
 }
-
-if (newRegressions.length > 0) {
-  console.log("[test-all] 新增回归（门禁失败）：");
-  for (const n of newRegressions) console.log(`    - ${n}`);
-}
-
-if (updateBaseline) {
-  if (infrastructureFailures.size > 0) {
-    console.error("[test-all] 用例执行不完整，基线未更新。");
-    process.exit(1);
-  }
-  // 保留原有 $basis/$remaining 等 provenance，避免 --update-baseline 一次把决策背景抹掉。
-  const previous = existsSync(BASELINE_PATH) ? JSON.parse(readFileSync(BASELINE_PATH, "utf8")) : {};
-  const payload = {
-    ...previous,
-    $comment:
-      "已知失败基线（棘轮）。新增失败会让 test:all 失败；修复后请移除对应条目。每条应附简短原因。",
-    generatedAt: new Date().toISOString(),
-    knownFailing: [...new Set([...baseline].filter((name) => !names.includes(name)).concat(failed))].sort(),
-  };
-  writeFileSync(BASELINE_PATH, JSON.stringify(payload, null, 2) + "\n", "utf8");
-  console.log(`[test-all] 已更新 baseline: ${BASELINE_PATH} (${payload.knownFailing.length} 条)`);
-  process.exit(0);
-}
-
-if (knownFailureCount > 0) {
-  console.log("[test-all] 已知失败仍然可见（见上），但需修复后才能移出 baseline。");
-}
-process.exit(newRegressions.length > 0 || infrastructureFailures.size > 0 ? 1 : 0);
+process.exit(failed.length > 0 ? 1 : 0);

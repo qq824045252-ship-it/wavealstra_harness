@@ -22,7 +22,7 @@
 
 ### 原文十二个验收场景
 
-`pnpm -s test:improvement-release` 经过真实的 Durable、SQLite、QuickJS、文件系统和子代理，使用可重复的模型应答和模拟周界。
+`pnpm run test:improvement-release` 经过真实的 Durable、SQLite、QuickJS、文件系统和子代理，使用可重复的模型应答和模拟周界。
 
 | 序号 | 场景 | 核查的结果 |
 | --- | --- | --- |
@@ -58,7 +58,7 @@
 
 **历史证据边界。** 子代理只有收到原生身份后才计入子会话总数。派发前被拒的项目保留在父工具侧。历史插话没有记录发起方时显示来源未知。旧取消回执只有 aborted 时保留取消状态。有回答和父会话收到返回，各自有独立证据。全局技能版本与人工验收反馈尚无覆盖全部子会话的记录。
 
-只读核对某个本地配置目录可运行 `pnpm -s audit:native-improvement-sources`，也可把配置目录作为首个参数。该命令使用产品的历史读取接口，只输出汇总数量。统计范围是当前配置的全部可读绑定。原生回执以线程内唯一编号去重，模型请求诊断按实际请求计数。
+只读核对某个本地配置目录可运行 `pnpm run audit:native-improvement-sources`，也可把配置目录作为首个参数。该命令使用产品的历史读取接口，只输出汇总数量。统计范围是当前配置的全部可读绑定。原生回执以线程内唯一编号去重，模型请求诊断按实际请求计数。
 
 ## 从哪里学习
 
@@ -100,7 +100,7 @@
 
 ### 验证入口
 
-- `pnpm -s test:improvement-release` 验证五类资产及上表十二个场景。
-- `pnpm -s test:native-improvement` 验证历史扫描、原生 Hook、文件位置经验和周期额度。
-- `pnpm -s test:native-improvement-dev` 打开隔离的开发版 Electron，操作复盘、展开来源和停用按钮，再从原生执行记录核对触发。
-- `pnpm -s test:native-hooks` 覆盖通用 Hook 的并发发布、执行拦截、子代理、Code Mode 和崩溃后固定版本。
+- `pnpm run test:improvement-release` 验证五类资产及上表十二个场景。
+- `pnpm run test:native-improvement` 验证历史扫描、原生 Hook、文件位置经验和周期额度。
+- `pnpm run test:native-improvement-dev` 打开隔离的开发版 Electron，操作复盘、展开来源和停用按钮，再从原生执行记录核对触发。
+- `pnpm run test:native-hooks` 覆盖通用 Hook 的并发发布、执行拦截、子代理、Code Mode 和崩溃后固定版本。

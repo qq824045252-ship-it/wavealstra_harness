@@ -13,16 +13,16 @@ The UI term is **任务工作目录**. This means the concrete execution folder 
 
 ## Verification
 
-- `pnpm -s typecheck`: passed.
-- `pnpm -s test:gadget-blueprint`: passed, extended with exact nested text/binary copies, manifest/source preservation, repeat-save/user-edit protection, task visibility, inherited/personal exports, output-link rejection, existing-file protection and source-link rejection.
-- `pnpm -s test:gadget-save-directory-desktop`: passed against actual Electron dev with an isolated HOME/database and native mouse/keyboard input:
+- `pnpm run typecheck`: passed.
+- `pnpm run test:gadget-blueprint`: passed, extended with exact nested text/binary copies, manifest/source preservation, repeat-save/user-edit protection, task visibility, inherited/personal exports, output-link rejection, existing-file protection and source-link rejection.
+- `pnpm run test:gadget-save-directory-desktop`: passed against actual Electron dev with an isolated HOME/database and native mouse/keyboard input:
   1. Task-side save and repeat-save preservation.
   2. Promote to My Gadgets, cancel a save, then save again without moving the personal tool.
   3. No active task: empty target selection and disabled Save, then native task selection and correct isolated-folder export.
   4. Task switching, private sibling rejection and personal-tool saving.
   5. Missing bound folder produces an error, with no fallback or false success.
   6. Renderer reload preserves original Gadget and independent edited copies.
-- `pnpm -s test:gadget-menu-dev`: passed the final shared-menu regression, including global/workspace/task menus, narrow sizes and 125% zoom; see the local report under `out/diagnostics/gadget-menu`.
+- `pnpm run test:gadget-menu-dev`: passed the final shared-menu regression, including global/workspace/task menus, narrow sizes and 125% zoom; see the local report under `out/diagnostics/gadget-menu`.
 - `node scripts/test-all.mjs --audit`: the new desktop test is explicitly GUI-only.
 
 This change does not modify model prompts/tools or runtime lifecycle. Full headless regression and live-model evaluation were not run for this bounded filesystem/UI feature. Windows filename-case behavior is covered by a Windows-gated regression and source review; this acceptance ran on Linux, not a Windows desktop. No product package or release was built.

@@ -10,7 +10,7 @@
  *  - 无目录的 metadata-only 条目同样可列出/恢复
  *  - 不操作真实 ~/.mybuddy
  *
- * 运行：pnpm -s test:task-trash-retention
+ * 运行：pnpm run test:task-trash-retention
  */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

@@ -32,9 +32,9 @@
 ## 审计
 
 ```text
-pnpm -s cache:trace
-pnpm -s cache:trace -- --session <原生 session UUID 或其 SHA-256>
-pnpm -s cache:trace -- --dir <日志目录>
+pnpm run cache:trace
+pnpm run cache:trace -- --session <原生 session UUID 或其 SHA-256>
+pnpm run cache:trace -- --dir <日志目录>
 ```
 
 结果区分：客户端请求变化、重试时请求变化、前缀稳定但低命中、没有可比前驱、历史日志缺口和 HTTP 覆盖缺口。重试与前一个逻辑请求分开比较，避免第二次发送覆盖掉首次发送时的前缀变化。日志序号用于跨轮转文件恢复顺序。
@@ -43,7 +43,7 @@ pnpm -s cache:trace -- --dir <日志目录>
 
 原始输入和缓存读取必须是非负安全整数，缓存读取不能超过输入总量；缺失或无效时，`rawHitRate` 和 `historyUncachedTokens` 保持 `null`，不归零、不截成 100%，原始值及 SDK 归一化值仍保留供核对。`inputTokenState`、`cacheReadState` 和 `rawUsageState` 分别说明输入、缓存和整组计量的有效性。前驱失败、取消、没有成功终态或没有有效原始输入总量时，不用 SDK 默认零值推算历史大小；稳定前缀标记为 `predecessor-usage-unavailable`，具体原因记录在 `previousUsageState`。前驱的原始输入总量有效且成功时，即使其缓存细分缺失，仍可使用该总量。
 
-`pnpm -s test:cache-trace-audit` 使用纯 Node 夹具检查无效计量、失败或缺失前驱、原始与归一化用量不一致、正常增长/部分复用分类及实际日志 CLI。它不需要模型凭据或桌面，不代表真实任务的缓存命中率得到改善。
+`pnpm run test:cache-trace-audit` 使用纯 Node 夹具检查无效计量、失败或缺失前驱、原始与归一化用量不一致、正常增长/部分复用分类及实际日志 CLI。它不需要模型凭据或桌面，不代表真实任务的缓存命中率得到改善。
 
 子代理 Context Contract 增加按任务路径/符号逐步读取及复用未变化区间的指引。文件变化、截断或证据不足时仍要求重新读取，不截断工具返回、不改写历史，也不降低必要的审查和测试要求。提示指引不等同于已经验证了真实任务的命中率提升。
 
@@ -52,8 +52,8 @@ pnpm -s cache:trace -- --dir <日志目录>
 ## 长历史回放
 
 ```text
-pnpm -s cache:replay -- --session-file <会话 JSONL> --from 80 --count 8
-pnpm -s cache:replay -- --session-file <会话 JSONL> --from 80 --count 8 --live
+pnpm run cache:replay -- --session-file <会话 JSONL> --from 80 --count 8
+pnpm run cache:replay -- --session-file <会话 JSONL> --from 80 --count 8 --live
 ```
 
 默认使用模拟 fetch，禁止实际联网；`--live` 使用已配置的 Magpie 模型，最多 12 次调用，每次有 90 秒超时。Windows 下若包管理器把带引号的文件参数原样传递，可在编译后直接用参数数组调用 `node out/tests/cache-long-session-replay.mjs`。
@@ -95,7 +95,7 @@ Omarchy 隔离目录通过真实 Pi 循环与本机 Magpie 的 `opendesign/deeps
 
 ## Bot 前台真实 GUI 时间前缀修复（2026-11-10）
 
-在 Omarchy 独立 main clone、隔离 HOME 的真实 `pnpm dev` 页面，通过 Bot 输入框发送 1200 行合成 CSV 后连续追问四轮，真实模型为 `opendesign/deepseek-v4.1-flash`，没有创建 Work 或读取真实用户对话。当时的验收入口为 `pnpm -s test:bot-frontdoor:live --cache`；独立 Bot 退役后此命令已删除，不能在当前版本直接复跑。这里保留当时证据，不表示当前普通任务缓存验收已完成。它不是模拟模型或 Pi 底座实验；CDP 驱动真实页面但不宣称验证物理键鼠输入。
+在 Omarchy 独立 main clone、隔离 HOME 的真实 `pnpm dev` 页面，通过 Bot 输入框发送 1200 行合成 CSV 后连续追问四轮，真实模型为 `opendesign/deepseek-v4.1-flash`，没有创建 Work 或读取真实用户对话。当时的验收入口为 `pnpm run test:bot-frontdoor:live --cache`；独立 Bot 退役后此命令已删除，不能在当前版本直接复跑。这里保留当时证据，不表示当前普通任务缓存验收已完成。它不是模拟模型或 Pi 底座实验；CDP 驱动真实页面但不宣称验证物理键鼠输入。
 
 修前四轮均完成，原始输入为 15799 / 15880 / 15984 / 16065 tokens，供应商四次明确报告缓存读取 0。后三次实际 HTTP 请求的旧用户文本不变，但 system 消息中的“本次用户请求时间”逐轮改变，审计分类为 `client-request-changed`。
 

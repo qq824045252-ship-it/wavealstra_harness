@@ -73,7 +73,7 @@
 
 主程序和手机端开发构建已通过；类型检查门禁通过。脚本类型基线从 188 条减至 160 条，只删除 28 条已修复错误，无新增条目。开发输出的原生自检通过：ownedChild=true、recoveredReceipt=true、effectCount=1。这些结果不代表 GUI、真实手机网络或安装包验收通过。
 
-最终 `pnpm -s test:all` 通过：298 项通过，0 项失败，0 项基线失败，0 项新增回归，包含串行性能用例。测试分类审计通过；本机 Windows 排除 2 项 Linux 专属用例。没有运行 GUI/联网/数据集套件，没有打包、升级版本、提交或推送。
+最终 `pnpm run test:all` 通过：298 项通过，0 项失败，0 项基线失败，0 项新增回归，包含串行性能用例。测试分类审计通过；本机 Windows 排除 2 项 Linux 专属用例。没有运行 GUI/联网/数据集套件，没有打包、升级版本、提交或推送。
 
 本轮最终日志在 `artifacts/durable-unification/review-*.log`，其中完整门禁以 `review-test-all-final.log` 为准；前两轮失败记录仅用于解释本轮修复。汇总见 `artifacts/durable-unification/review-validation.md`。
 
@@ -90,10 +90,10 @@
 | 检查 | 结果 |
 | --- | --- |
 | 原始脚本 TypeScript 编译 | 0 错误 |
-| `pnpm -s typecheck` | 通过，基线 0 条 |
-| `pnpm -s remote:typecheck` | 通过 |
-| `pnpm -s build` | 主进程、preload、renderer 开发构建通过 |
-| `pnpm -s test:all` | 298 通过，0 失败，0 已知失败，0 新增回归；含串行性能测试 |
+| `pnpm run typecheck` | 通过，基线 0 条 |
+| `pnpm run remote:typecheck` | 通过 |
+| `pnpm run build` | 主进程、preload、renderer 开发构建通过 |
+| `pnpm run test:all` | 298 通过，0 失败，0 已知失败，0 新增回归；含串行性能测试 |
 | 测试分类审计、Git 差异检查 | 通过 |
 
 本轮日志为 `artifacts/durable-unification/historical-*.log`。未打包、升级版本、提交或推送；未运行 GUI、联网和数据集套件。测试失败基线未修改。

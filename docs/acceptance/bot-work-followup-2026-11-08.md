@@ -24,7 +24,7 @@ Typed question creation remains a service-level API; this change does not add fo
 
 ## Checks performed
 
-- Final `pnpm -s typecheck`: web, main and scripts passed; scripts reported zero errors and zero baseline errors.
+- Final `pnpm run typecheck`: web, main and scripts passed; scripts reported zero errors and zero baseline errors.
 - Official default inventory: 392 headless tests. The 391 permitted tests were run through disjoint official `test:all --filter=... --jobs=1` groups. The previously restricted `test:atspi-transport` was explicitly not attempted. First pass: 389 passed, two failed.
   - `architecture-graph` detected that the added controls exceeded WorkService's file-size cap. Report/reply mutation bodies were extracted into `WorkUserInputControls.ts`; the transaction, actor, version and receipt wrappers remain in WorkService. The final file has 2,497 lines. Architecture checks passed after extraction; no limit or baseline was relaxed.
   - `project-materials-dom` initially timed out waiting for its document editor. After the isolated GUI was stopped, its standalone rerun passed without source, timeout or baseline changes. This first-pass failure is retained in the record; it was not an uninterrupted all-green run.

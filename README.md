@@ -116,14 +116,14 @@ pnpm dev
 
 ```bash
 # 运行全量 TypeScript 类型检查（涵盖 Main / Preload / Renderer / Scripts）
-pnpm -s typecheck
+pnpm run typecheck
 
 # 运行无头棘轮测试套件（Memory Gateway、安全策略门禁、远程协议等）
-pnpm -s test:all
+pnpm run test:all
 
 # 构建产物并打包桌面客户端
 pnpm build
-pnpm -s pack:linux   # Linux 打包（Windows 环境可使用 pnpm -s pack:win）
+pnpm run pack:linux   # Linux 打包（Windows 环境可使用 pnpm run pack:win）
 ```
 
 ## 仓库目录结构

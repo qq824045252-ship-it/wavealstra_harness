@@ -90,14 +90,14 @@ Dots 先在原对话接单。普通任务完成后，Dots 在同一对话追加�
 
 | 用户关心的事 | 可重复的检查 |
 | --- | --- |
-| 主页位置、独立对话、切回原任务、重启后打开原文件 | `pnpm -s test:dots-desktop` 使用隔离配置启动真实 Electron，由测试模型驱动原生会话。`pnpm run test:dots-desktop --excel` 另外在工作区覆盖同名报价表，并在 Dots 内的 GridCraft 验证原版 A1 内容。 |
-| 在空间办事、给原任务改向、回应阻塞、暂停或停止指定范围、到点或文件变化后接续 | `pnpm -s test:dots-actions` 从原生对话工具进入，读取 SQLite、文件系统和执行回执。 |
-| 普通任务交付、同名覆盖、迟到结果、断点恢复、离线补办、资料引用撤销与旧版本读取 | `pnpm -s test:dots-delivery` 读取实际文件，并按来源任务和本次请求核对。 |
-| 一次交办后继续、阻塞时带结果提问、文件变化后接续 | `pnpm -s test:dots-followup` 核对同一普通任务的原生执行回执和原 Dots 对话中的助手消息。 |
-| 定时续办、取消、无变化、重复事件及跨数据库写入中断 | `pnpm -s test:dots-reply-recovery` 在实际写入前后分别中断并重开，核对聊天条目、原始交办和执行次数。 |
+| 主页位置、独立对话、切回原任务、重启后打开原文件 | `pnpm run test:dots-desktop` 使用隔离配置启动真实 Electron，由测试模型驱动原生会话。`pnpm run test:dots-desktop --excel` 另外在工作区覆盖同名报价表，并在 Dots 内的 GridCraft 验证原版 A1 内容。 |
+| 在空间办事、给原任务改向、回应阻塞、暂停或停止指定范围、到点或文件变化后接续 | `pnpm run test:dots-actions` 从原生对话工具进入，读取 SQLite、文件系统和执行回执。 |
+| 普通任务交付、同名覆盖、迟到结果、断点恢复、离线补办、资料引用撤销与旧版本读取 | `pnpm run test:dots-delivery` 读取实际文件，并按来源任务和本次请求核对。 |
+| 一次交办后继续、阻塞时带结果提问、文件变化后接续 | `pnpm run test:dots-followup` 核对同一普通任务的原生执行回执和原 Dots 对话中的助手消息。 |
+| 定时续办、取消、无变化、重复事件及跨数据库写入中断 | `pnpm run test:dots-reply-recovery` 在实际写入前后分别中断并重开，核对聊天条目、原始交办和执行次数。 |
 | 切走后收到文字、附件或失败问题，再次打开仍在 | `pnpm run test:dots-desktop --proactive` 通过隔离桌面发送请求，核对屏幕和原生聊天记录。`--live-handoff` 使用实际模型计算工作区文件中的合计并交付文字。 |
-| 关窗后的常驻宿主、重复启动、冷备份与遗忘 | `pnpm -s test:dots-host` 验证单机接管。跨日观察使用独立参数。[常驻、恢复和七天观察说明](mybuddy-dots-single-host.md) |
-| 记忆规模和质量 | `pnpm -s test:dots-memory-scale` 用十万条记录和十万条持久向量计时。`pnpm -s test:dots-memory-longmemeval` 用独立标注的历史会话核对来源。 |
+| 关窗后的常驻宿主、重复启动、冷备份与遗忘 | `pnpm run test:dots-host` 验证单机接管。跨日观察使用独立参数。[常驻、恢复和七天观察说明](mybuddy-dots-single-host.md) |
+| 记忆规模和质量 | `pnpm run test:dots-memory-scale` 用十万条记录和十万条持久向量计时。`pnpm run test:dots-memory-longmemeval` 用独立标注的历史会话核对来源。 |
 | 每周改进 | `test:native-improvement` 和 `test:improvement-release` 覆盖实际工具调用、改进的复用和回退。[改进记录与使用说明](native-self-improvement.md) |
 
 交付目的地为桌面 Dots 对话。正式渠道账号投递及 A15 已按产品决定移出。A02 的跨入口私人身份与共享范围尚无实机验收结果。数据恢复遵循仓库当前格式策略。还原早期备份时，应按操作说明处理备份日期之后的遗忘。

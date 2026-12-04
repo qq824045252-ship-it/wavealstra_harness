@@ -28,7 +28,7 @@
 
 目前支持受限入站附件及有效 sessionWebhook 内的文本回复；Work 出站使用官方机器人主动发送接口，支持文本与文件交付，仍核对原账号、原始发送者及目标。它不同于被动回复的临时 URL，也不表示可任意向陌生人发消息。不提供完整交互卡片、跨企业或第三方套件能力。没有真实凭据时只能运行本地协议夹具，不能将其称为钉钉生产验收。连接成功仅代表 Stream 建连，实际企业/robot 身份还会逐条核验。
 
-测试：`pnpm -s test:dingtalk-gateway`。测试不访问钉钉，不创建账号，不需要凭据。发布前还应使用测试企业验证后台配置、真实单聊/@群聊、服务端断线、撤销员工权限、机器人停用以及会话地址过期。
+测试：`pnpm run test:dingtalk-gateway`。测试不访问钉钉，不创建账号，不需要凭据。发布前还应使用测试企业验证后台配置、真实单聊/@群聊、服务端断线、撤销员工权限、机器人停用以及会话地址过期。
 
 实现依据：`src/main/gateway/DingTalkStreamAdapter.ts` 的 `inboundContent`、`mediaSources`、`sendWorkNotification`；横向限制见 [渠道能力矩阵](hermes-gateway-parity.md)。本页按 v0.1.109 源码核对，不新增真实企业账号验收结论。
 

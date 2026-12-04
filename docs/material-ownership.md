@@ -96,15 +96,15 @@
 
 生产构建和 headless 门禁不能替代真实 Electron 桌面与 Windows 安装包验收。每次交付报告应分别记录这些验证的实际执行情况。
 
-两套完整界面夹具通过 `renderer-fixture-driver.cjs` 使用同一组业务断言：默认 `pnpm -s test:project-materials-ui` / `pnpm -s test:workspace-notes-ui` 运行真实 Electron；`test:project-materials-dom` / `test:workspace-materials-dom` 显式使用已有 LinkeDOM 运行 React DOM 行为，纳入默认 headless 门禁。DOM 模式明确不验证 CSS 布局、几何可见性、像素截图、原生对话框或安装包，也不生成假截图。可选 Chromium 模式需要环境提供 Playwright 和浏览器，结果单独标记。
+两套完整界面夹具通过 `renderer-fixture-driver.cjs` 使用同一组业务断言：默认 `pnpm run test:project-materials-ui` / `pnpm run test:workspace-notes-ui` 运行真实 Electron；`test:project-materials-dom` / `test:workspace-materials-dom` 显式使用已有 LinkeDOM 运行 React DOM 行为，纳入默认 headless 门禁。DOM 模式明确不验证 CSS 布局、几何可见性、像素截图、原生对话框或安装包，也不生成假截图。可选 Chromium 模式需要环境提供 Playwright 和浏览器，结果单独标记。
 
 Windows PR 验证工作流新增两套原生 Electron 夹具，并保存带后端标识的结果及截图。新增 CI 步骤不代表远程运行已通过；交付报告以实际可见的运行结果为准。
 
 ## v0.1.88 初版验证记录（2026-11-04，提交 `47d583e7`）
 
-- `pnpm -s typecheck` 通过：应用与主进程检查通过，脚本检查未增加基线外错误（现存 176 项、原基线 188 项）。没有更新错误基线以豁免问题。
-- `pnpm -s build` 通过：主进程、preload 和 renderer 均完成生产构建。
-- `pnpm -s test:all -- --jobs=2` 最终通过：266 个 headless 测试入口全部通过、0 项失败、0 项已知失败、0 项新增回归；负载敏感的性能用例单独串行执行，未放宽测试失败基线。
+- `pnpm run typecheck` 通过：应用与主进程检查通过，脚本检查未增加基线外错误（现存 176 项、原基线 188 项）。没有更新错误基线以豁免问题。
+- `pnpm run build` 通过：主进程、preload 和 renderer 均完成生产构建。
+- `pnpm run test:all -- --jobs=2` 最终通过：266 个 headless 测试入口全部通过、0 项失败、0 项已知失败、0 项新增回归；负载敏感的性能用例单独串行执行，未放宽测试失败基线。
 - `node scripts/test-all.mjs --audit` 通过：266 个 headless、46 个 GUI、27 个 NETWORK、1 个 DATASET、0 个 pending，原生 Electron 用例没有混入 headless。
 - `test:library-document-editor` 的 7 项真实 React 生命周期回归通过；`test:scoped-library-manager` 新增的 5 项延迟搜索回归通过。
 - `test:project-materials-dom` 与 `test:workspace-materials-dom` 已实际渲染 React 并执行完整业务断言，均通过并纳入全量门禁。覆盖新建、导入、编辑、移动、删除、成果副本、常用资料、引用只读、取消引用保留原文、保存失败重试、跨项目草稿恢复、归档和工作空间切换时迟到的引用请求。

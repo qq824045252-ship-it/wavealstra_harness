@@ -82,6 +82,6 @@ https://github.com/ranxianglei/acp-kernel（及 https://github.com/ranxianglei/b
   校验与上游字节一致，未做任何修改。完整清单与 npm 版本不可用的原因见
   [vendor/acp-kernel/SOURCE.md](../../vendor/acp-kernel/SOURCE.md)。
 - **升级**：重新 clone → 只读 diff → 整目录全量替换 → 更新本文件与 SOURCE.md 的 SHA/版本/日期 →
-  跑 typecheck 与 `pnpm -s test:durable-context-management`。禁止手改 vendor 源文件；不得移除
+  跑 typecheck 与 `pnpm run test:durable-context-management`。禁止手改 vendor 源文件；不得移除
   版权头或本署名要求。
 - **升级流程/文件计数/构建接线**：见 [vendor/acp-kernel/SOURCE.md](../../vendor/acp-kernel/SOURCE.md)。

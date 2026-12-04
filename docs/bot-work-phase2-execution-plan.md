@@ -62,7 +62,7 @@
 ## 3. 开发前环境门禁（准备条件，不是产品兼容功能）
 
 - 核实 main 与 `ac2b458` 后的新增变更；不要覆盖 Codex/其他开发者的新修改。恢复与 lockfile 一致的依赖和 Pi 1.5.0；不创建旧版本 shim。
-- 执行并分别记录 `pnpm -s typecheck`、`pnpm -s test:bot-work-phase1`、`pnpm -s test:bot-work-review-control`、`pnpm -s test:bot-work-review-execution`、`pnpm -s test:bot-work-review-memory`、`pnpm -s test:bot-work-review-projection`、`pnpm -s test:bot-work-execution`；`test:durable-bot` 先核实分类和依赖，覆盖 busy→idle 与 fork store 两个断言。
+- 执行并分别记录 `pnpm run typecheck`、`pnpm run test:bot-work-phase1`、`pnpm run test:bot-work-review-control`、`pnpm run test:bot-work-review-execution`、`pnpm run test:bot-work-review-memory`、`pnpm run test:bot-work-review-projection`、`pnpm run test:bot-work-execution`；`test:durable-bot` 先核实分类和依赖，覆盖 busy→idle 与 fork store 两个断言。
 - 环境阻塞用 `blocked` + 缺少的具体包/版本/命令报告，不得新增 `test-baseline.json` 条目、放宽断言或擅自改 `EXPECTED_PI_VERSION`。
 - 文档修改本身不要求伪称完整测试已运行。功能开发后才运行本任务定义的联调门禁。
 
@@ -151,7 +151,7 @@
 
 1. 在真实临时 SQLite + Durable JSONL + 本地确定性模型/工具 fixture 上验证核心链路；涉及真实进程恢复的场景必须**强杀/重启并重新打开**，记录实际效果次数和身份映射。fixture 可以证明契约，但不能代替真实 Pi 1.5 运行时。
 2. 为 M1/M2/M3 适量新增行为测试和 `package.json` 测试命令，并遵守既有 headless/GUI/NETWORK 分类；不修改失败基线绕过错误。优先以用户可观察结果和数据库真实状态断言。
-3. 执行 `pnpm -s typecheck`、`pnpm -s test:all`、所有相关 Bot/Work 回归与新增测试；分类明确的网络/GUI/真实 Omarchy/移动端测试按环境能力执行并报告 passed/failed/blocked/not-run，不得静默 skip 或把旧记录算当前通过。
+3. 执行 `pnpm run typecheck`、`pnpm run test:all`、所有相关 Bot/Work 回归与新增测试；分类明确的网络/GUI/真实 Omarchy/移动端测试按环境能力执行并报告 passed/failed/blocked/not-run，不得静默 skip 或把旧记录算当前通过。
 4. 完成代码后新增 `docs/reviews/bot-work-phase2-2026-11-07.md`（如完成日不同可调整日期），逐项记载**代码 SHA、实际运行环境、每个 BW 场景/故障注入、原生与业务状态/效果计数、结果、失败与未运行项**，并同步更新 `docs/bot-work-implementation.md` 的阶段状态；不得篡改原 Phase 1 历史证据。
 5. 本阶段通过不等于 `BOT-WORK-1.0` 整体交付。Phase 3 仍负责全面跨 root 资源门控与团队交接，Phase 4 为订阅与真实用量，Phase 5 为跨端/通知及最终全部 BW-A01～A46 与第 9 节 10 步端到端故事。
 

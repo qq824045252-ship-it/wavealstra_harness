@@ -97,7 +97,7 @@
 ## 3. 开发前基线与验证准备
 
 - 先确认当前 `main` 与 `a6bb4a5` 的差异，保留后来变更；读取 `AGENTS.md`、本计划及冻结验收。按 lockfile 使用真实 Pi 依赖。
-- 在功能改动前记录 `pnpm -s typecheck`、`pnpm -s test:all --filter=bot-work`、`pnpm -s test:subagent-write-conflict`；通过 `node scripts/test-all.mjs --list` / `--audit` 核实分类，按能力运行涉及的 Durable、平台和浏览器基线。
+- 在功能改动前记录 `pnpm run typecheck`、`pnpm run test:all --filter=bot-work`、`pnpm run test:subagent-write-conflict`；通过 `node scripts/test-all.mjs --list` / `--audit` 核实分类，按能力运行涉及的 Durable、平台和浏览器基线。
 - Phase 2 后续报告的 Linux 结果**不是全量 test:all 全绿**：报告记录 16/16 Bot/Work、typecheck 和单独性能补跑通过，全量仍有五项同基线可复现失败，涉及 D-Bus socket 权限、缺少运行产物和缺失 IPC inventory 基线。该历史结果不替代本阶段重新核实；不新增失败白名单、不生成当前输出伪造缺失基线。
 - `AGENTS.md` 默认不授权发布构建。若测试依赖缺失产物或真实桌面，记录具体 blocker、所缺前提和受影响场景；不得为“全绿”擅自 build/pack。文档提交只检查文档一致性，不宣称已执行功能门禁。
 
@@ -245,7 +245,7 @@
 2. 在租约授予后、效果发生而回执未落盘、逐项结果消费、补跑 Outbox 投递前后、交接事务及通知认领/发送等窗口注入故障。关闭并重开实际存储，必要时强杀受控子进程；记录原命名空间、真实效果次数、预算、租约 token、缺口与回执。不得对真实用户进程/输入做破坏性测试。
 3. 为“无关资源并发”“资源冲突等待”“反向多资源无死锁”使用可控屏障与实际顺序断言，限定等待期限；保留已有性能预算，不依赖不可靠的单次 wall-clock 快慢猜结论。
 4. GUI/真实桌面场景使用隔离靶应用与真实会话。Linux/Omarchy 必须遵守 `AGENTS.md` 的 AT-SPI、Hyprland 和发行包验收边界；headless 契约测试不能替代真机。Windows、Linux、浏览器、移动端和发行包证据各列适用/未运行范围；未获授权不为补证据自动打包。
-5. 功能完成后运行 `pnpm -s typecheck`、`pnpm -s test:all`、新增测试及相关定向回归。至少保留 `test:bot-work-resume-dispatch`、`test:bot-work-foreground-contract`、`test:bot-work-read-lifecycle`、`test:bot-work-projection-retention`、`test:db-schema-discard`、既有 Bot/Work 执行/Memory/投影/恢复/用量用例，以及 subagent 写冲突和相关平台用例；按 `--list` 的 NETWORK/GUI 分类如实安排。新增脚本须通过 `node scripts/test-all.mjs --audit`，有 IPC 变更时核对既有通道清单。
+5. 功能完成后运行 `pnpm run typecheck`、`pnpm run test:all`、新增测试及相关定向回归。至少保留 `test:bot-work-resume-dispatch`、`test:bot-work-foreground-contract`、`test:bot-work-read-lifecycle`、`test:bot-work-projection-retention`、`test:db-schema-discard`、既有 Bot/Work 执行/Memory/投影/恢复/用量用例，以及 subagent 写冲突和相关平台用例；按 `--list` 的 NETWORK/GUI 分类如实安排。新增脚本须通过 `node scripts/test-all.mjs --audit`，有 IPC 变更时核对既有通道清单。
 6. 新增 `docs/reviews/bot-work-phase3-YYYY-MM-DD.md`，记录最终代码 SHA、设计基线、平台/依赖、每个 BW 场景、故障点、实际效果/预算/身份与 passed/failed/blocked/not-run；同步更新 [实施记录](bot-work-implementation.md)。不重写 Phase 1/2 历史证据，不把当前环境阻塞改成 passed。
 
 **完成定义：** P3-00～P3-08 全部真实接线，BW-A26～BW-A35 及关联回归有可追查行为证据，必要门禁通过。缺少强制真实环境证据时明确只完成已验证的组件范围并列出未完成项；不得标记 Phase 3 全部验收通过，更不代表 BOT-WORK-1.0 总体交付。

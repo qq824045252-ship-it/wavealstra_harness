@@ -31,12 +31,12 @@ Bot 对话把同一任务的进展、核对记录和结果放入原来的助手�
 
 ## 当时验证入口（部分已退役，不作为当前命令清单）
 
-- `pnpm -s typecheck`
-- `pnpm -s test:bot-task-reply-presentation`
-- `pnpm -s test:bot-task-reply-ui`
-- `pnpm -s test:bot-workspace`
-- `pnpm -s test:bot-incoming-timeline`
-- `pnpm -s test:bot-work-phase5-review-ui`
-- `pnpm -s test:bot-reply-reference-ui`
+- `pnpm run typecheck`
+- `pnpm run test:bot-task-reply-presentation`
+- `pnpm run test:bot-task-reply-ui`
+- `pnpm run test:bot-workspace`
+- `pnpm run test:bot-incoming-timeline`
+- `pnpm run test:bot-work-phase5-review-ui`
+- `pnpm run test:bot-reply-reference-ui`
 
 新增交互测试运行真实 React 组件和受控宿主接口，覆盖并行任务、节点与草稿保留、流式关联、阶段选择、焦点、暂停跟随后的滚动位置以及历史分页。DOM 验证不代替 Electron 的真实桌面布局验收。

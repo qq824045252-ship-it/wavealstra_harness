@@ -35,20 +35,20 @@
 
 | 命令 | 结果 |
 | --- | --- |
-| `pnpm -s typecheck` | 通过（含 `typecheck-scripts`，0 新增错误） |
-| `pnpm -s test:all` | **通过 396 · 失败 0 · 已知失败 0 · 新增回归 0**（2.9 min） |
-| `pnpm -s test:durable-resume-admission` | 7 组：宽度/FIFO、失败释放名额、出队复查、前台 claim、取消、drain 共享、重复入队、enumerated |
-| `pnpm -s test:durable-tool-gate` | 3 组：同阶段单次读取、跨微任务重读、await/reset 重读 |
-| `pnpm -s test:durable-task-projection` | 语句只 prepare 一次；同值不写、外改不被缓存掩盖、`updated_at` 不回退、工作区幂等 |
-| `pnpm -s test:app-store-transactions` | 15 组（新增：侧栏同引用、产物 no-op 保持引用与零通知、晚到目录保选择、bootstrap 分级、关键失败不写半成品） |
-| `pnpm -s test:task-expert-binding` | 新增批量投影断言：一次绑定查询、单条读取一致、无绑定/未初始化服务不炸 |
+| `pnpm run typecheck` | 通过（含 `typecheck-scripts`，0 新增错误） |
+| `pnpm run test:all` | **通过 396 · 失败 0 · 已知失败 0 · 新增回归 0**（2.9 min） |
+| `pnpm run test:durable-resume-admission` | 7 组：宽度/FIFO、失败释放名额、出队复查、前台 claim、取消、drain 共享、重复入队、enumerated |
+| `pnpm run test:durable-tool-gate` | 3 组：同阶段单次读取、跨微任务重读、await/reset 重读 |
+| `pnpm run test:durable-task-projection` | 语句只 prepare 一次；同值不写、外改不被缓存掩盖、`updated_at` 不回退、工作区幂等 |
+| `pnpm run test:app-store-transactions` | 15 组（新增：侧栏同引用、产物 no-op 保持引用与零通知、晚到目录保选择、bootstrap 分级、关键失败不写半成品） |
+| `pnpm run test:task-expert-binding` | 新增批量投影断言：一次绑定查询、单条读取一致、无绑定/未初始化服务不炸 |
 | 另跑 | `durable-bot`、`durable-session-recovery`、`durable-projection`、`durable-sync`、`remote-access`、`durable-history-block`、`durable-workspace-binding`、`bot-work-phase2-recovery`、`artifact-projection`、`core-performance`、`model-refresh`、`model-catalog-update`、`pi100-model-admission`、`model-scope-stale-heal`、`app-store-structure`、`architecture-graph`、`ipc-channel-inventory` |
 
 > 一次 `test:all` 中 `test:gateway-delivery-journal` 在并行负载下超时（fixture timeout）；单独运行与随后完整重跑均通过，未改其代码或基线。`ipc-channel-inventory` 因新增 `perf:mark` 更新了冻结基线（`artifacts/ipc-channel-baseline.json`，仅 +1 channel）。
 
 ### A1 dev 启动分段（0 与 30 个 Durable 绑定）
 
-命令：`pnpm -s measure:issue17:startup --runs=3 --bindings=0|30`（隔离 HOME，`pnpm dev`，3 次；p50/p95，ms）。原始数据：`artifacts/performance/issue-17/<sha>/<run-id>/startup-dev.json`。
+命令：`pnpm run measure:issue17:startup --runs=3 --bindings=0|30`（隔离 HOME，`pnpm dev`，3 次；p50/p95，ms）。原始数据：`artifacts/performance/issue-17/<sha>/<run-id>/startup-dev.json`。
 
 | 阶段 | 0 绑定 p50 / p95 | 30 绑定 p50 / p95 |
 | --- | --- | --- |
@@ -69,7 +69,7 @@
 
 ### 合成测量（不是应用耗时）
 
-`pnpm -s measure:issue17` → `artifacts/performance/issue-17/<sha>/<run-id>/raw.json`：
+`pnpm run measure:issue17` → `artifacts/performance/issue-17/<sha>/<run-id>/raw.json`：
 
 - 侧栏 selector（500 任务 × 20 消息 × 200 次）：同引用 p50 0.058ms / p95 0.101ms；不同对象（仍走比较）p50 0.305ms / p95 0.805ms。
 - 产物对账（200 消息 × 500 次无变化）：`noOpNotifications=0`、`tasks` 引用不变、p50 0.015ms / p95 0.035ms。

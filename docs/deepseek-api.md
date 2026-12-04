@@ -100,23 +100,23 @@ Pi 1.5 继续负责流解析、普通函数调用、推理与取消。原生适�
 以下套件使用隔离存储、真实应用调用链和确定性 HTTP / SSE / WebSocket 夹具，不需要真实 DeepSeek Key：
 
 ```sh
-pnpm -s typecheck
-pnpm -s test:deepseek-connection
-pnpm -s test:deepseek-search
-pnpm -s test:deepseek-media-provider
-pnpm -s test:deepseek-media-integration
-pnpm -s test:deepseek-tts-stream
-pnpm -s test:deepseek-native
-pnpm -s test:deepseek-model-settings-ui
-pnpm -s test:capability-conversation
-pnpm -s test:speech-stream-player
-pnpm -s test:capability-result-dom
-pnpm -s test:web-artifact-runtime
-pnpm -s test:media-capabilities-dom
-pnpm -s test:all:audit
+pnpm run typecheck
+pnpm run test:deepseek-connection
+pnpm run test:deepseek-search
+pnpm run test:deepseek-media-provider
+pnpm run test:deepseek-media-integration
+pnpm run test:deepseek-tts-stream
+pnpm run test:deepseek-native
+pnpm run test:deepseek-model-settings-ui
+pnpm run test:capability-conversation
+pnpm run test:speech-stream-player
+pnpm run test:capability-result-dom
+pnpm run test:web-artifact-runtime
+pnpm run test:media-capabilities-dom
+pnpm run test:all:audit
 ```
 
-真实 Electron 窗口交互另运行 `pnpm -s test:media-capabilities-ui`，需可用图形会话。DOM 或协议夹具通过不代表已进行真实付费 API 调用或桌面发行包验收。
+真实 Electron 窗口交互另运行 `pnpm run test:media-capabilities-ui`，需可用图形会话。DOM 或协议夹具通过不代表已进行真实付费 API 调用或桌面发行包验收。
 
 ## 官方协议依据
 

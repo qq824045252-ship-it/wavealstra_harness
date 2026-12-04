@@ -10,7 +10,7 @@
 
 ## 宿主能力与适配验收
 
-真实模型对照可通过 `pnpm -s pstack:live-case <剧本 ID> <native|original|control> <现有证据目录>` 运行。每次会话使用独立的 MyBuddy 配置、SQLite 数据库和 Git 样本。默认使用设置页选中的模型，子代理读取本机的角色候选。原版组使用个人安装的 pstack 预设和对应剧本；内置组调用编入软件的工具。每组保留原版文件摘要、实际输入、工具调用、子代理回执和完成状态。设置 `PSTACK_LIVE_MODEL` 可选用本机已经配置的候选模型。
+真实模型对照可通过 `pnpm run pstack:live-case <剧本 ID> <native|original|control> <现有证据目录>` 运行。每次会话使用独立的 MyBuddy 配置、SQLite 数据库和 Git 样本。默认使用设置页选中的模型，子代理读取本机的角色候选。原版组使用个人安装的 pstack 预设和对应剧本；内置组调用编入软件的工具。每组保留原版文件摘要、实际输入、工具调用、子代理回执和完成状态。设置 `PSTACK_LIVE_MODEL` 可选用本机已经配置的候选模型。
 
 运行结束后，`node scripts/pstack-live-observe.mjs <证据目录> --save` 汇总阶段、真实模型、触发原因及审查回执，`node scripts/pstack-live-artifacts.mjs <证据目录>` 从工作区重新核对交付。外部写入、尚未收到的人工答复、模型服务报错和测试中断分别保留。PR 监视可以使用真实仓库的只读接口。
 

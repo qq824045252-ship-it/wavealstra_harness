@@ -11,7 +11,7 @@
  * model block in ~/.mybuddy/models.json. Sessions, cwd and artifacts are temp
  * dirs; no user task, history or credential is read beyond the gateway config.
  *
- *   MYBUDDY_CACHE_LIVE=1 pnpm -s test:cache-live
+ *   MYBUDDY_CACHE_LIVE=1 pnpm run test:cache-live
  */
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

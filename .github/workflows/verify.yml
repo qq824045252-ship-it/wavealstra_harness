@@ -85,23 +85,23 @@ jobs:
 
       - name: Typecheck
         working-directory: C:\r
-        run: pnpm -s typecheck
+        run: pnpm run typecheck
 
       # 若干部件用例直接读 out/main 产物（image-resize-worker.js、out/main/index.js、
       # configurePiCodemodeAssets 的 assets 目录）。CI 从不构建 → 这些用例必然 ENOENT，
       # 那是"门禁缺前置条件"，不是真回归，所以套件之前先构建一次。
       - name: Build out/ (部件用例的前置产物)
         working-directory: C:\r
-        run: pnpm -s build
+        run: pnpm run build
 
       - name: Scoped library UI (real Electron renderer)
         working-directory: C:\r
         shell: pwsh
         run: |
           Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
-          pnpm -s test:project-materials-ui
+          pnpm run test:project-materials-ui
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm -s test:workspace-notes-ui
+          pnpm run test:workspace-notes-ui
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload scoped library UI evidence
@@ -120,7 +120,7 @@ jobs:
       # the unrelated desktop automation suite or accessing a real profile.
       - name: Media settings UI (isolated Electron profile)
         working-directory: C:\r
-        run: pnpm -s test:media-capabilities-ui
+        run: pnpm run test:media-capabilities-ui
 
       - name: Upload media settings screenshots
         if: always()
@@ -133,28 +133,22 @@ jobs:
 
       - name: Harness quality gate
         working-directory: C:\r
-        run: pnpm -s test:harness-quality
+        run: pnpm run test:harness-quality
 
-      - name: Artifact machine gate
-        working-directory: C:\r
-        run: pnpm -s test:artifact-gate
-
-      # 棘轮门禁：新增回归 → 失败；scripts/test-baseline.json 中的已知失败
-      # 允许通过但会在日志中列出，债务保持可见（避免"上线即全红→被忽略"）。
-      - name: Full default suite (headless ratchet gate)
+      - name: Full default suite (headless)
         working-directory: C:\r
         # 2 个并发而不是默认 4：runner 只有 4 vCPU，4 个用例同时 spawn
         # node+esbuild+ACP/网关子进程会互相抢 CPU，把带超时/顺序断言的用例拖成假红
         # （acp-remote 409、slack-gateway 超时、pi-native-core-tools 取消顺序）。
         env:
           TEST_ALL_JOBS: 2
-        run: pnpm -s test:all
+        run: pnpm run test:all
 
       - name: Verify built product assets
         working-directory: C:\r
         env:
           TEST_ALL_JOBS: "2"
-        run: pnpm -s test:all:artifacts
+        run: pnpm run test:all:artifacts
 
   verify-linux:
     # 本机开发/发布目标是 Linux（Omarchy/Wayland），必须有一条 Linux 门禁，
@@ -196,28 +190,25 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Typecheck
-        run: pnpm -s typecheck
+        run: pnpm run typecheck
 
       # 同 verify-windows：部件用例要读 out/main 产物，套件前先构建。
       - name: Build out/ (部件用例的前置产物)
-        run: pnpm -s build
+        run: pnpm run build
 
       - name: Harness quality gate
-        run: pnpm -s test:harness-quality
+        run: pnpm run test:harness-quality
 
-      - name: Artifact machine gate
-        run: pnpm -s test:artifact-gate
-
-      - name: Full default suite (ratchet gate, headless X)
+      - name: Full default suite (headless X)
         # 同 verify-windows：降并发，避免 CPU 争用把超时断言变成假红。
         env:
           TEST_ALL_JOBS: 2
-        run: xvfb-run -a pnpm -s test:all
+        run: xvfb-run -a pnpm run test:all
 
       - name: Verify built product assets
         env:
           TEST_ALL_JOBS: "2"
-        run: pnpm -s test:all:artifacts
+        run: pnpm run test:all:artifacts
 
   verify-windows-gui:
     # GUI 套件：默认套件 + GUI 类（真实 Electron 窗口/Tray/桌面自动化），
@@ -264,14 +255,14 @@ jobs:
 
       - name: Typecheck
         working-directory: C:\r
-        run: pnpm -s typecheck
+        run: pnpm run typecheck
 
       # 部分 GUI 用例直接启动 out/main/index.js（consult-entry、startup perf），先构建。
       - name: Build app for GUI tests
         working-directory: C:\r
-        run: pnpm -s build
+        run: pnpm run build
 
-      - name: GUI suite (default + GUI, no ratchet tolerance hiding)
+      - name: GUI suite (default + GUI)
         working-directory: C:\r
         env:
           # GUI 用例自己会拉起 Electron/桌面自动化；runner 只有 4 vCPU，2 路并发时

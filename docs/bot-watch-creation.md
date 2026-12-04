@@ -27,8 +27,8 @@
 
 ## 验证入口
 
-- `pnpm -s test:bot-watch-creation`：真实前台工具、SQLite 重开、派发队列、规则更新、只读重复检查、暂停/恢复、停止、一次性与到期去重。仅 native 模型执行使用适配器夹具。
-- `pnpm -s test:bot-watch-scheduler`：多年离线、latest/each/skip、有界队列、冻结/已绑定保护、真实 host session、时区与 DST。
-- `pnpm -s test:bot-watch:live`：隔离 HOME 的 `pnpm dev`、真实 Electron UI、真实模型、进程重启、到点执行。默认模型代理为 `127.0.0.1:3425/v1`；可用 `BOT_FRONTDOOR_BASE_URL` 和 `BOT_FRONTDOOR_MODEL` 指定已验证代理。没有代理或桌面环境应失败，不得称通过。
+- `pnpm run test:bot-watch-creation`：真实前台工具、SQLite 重开、派发队列、规则更新、只读重复检查、暂停/恢复、停止、一次性与到期去重。仅 native 模型执行使用适配器夹具。
+- `pnpm run test:bot-watch-scheduler`：多年离线、latest/each/skip、有界队列、冻结/已绑定保护、真实 host session、时区与 DST。
+- `pnpm run test:bot-watch:live`：隔离 HOME 的 `pnpm dev`、真实 Electron UI、真实模型、进程重启、到点执行。默认模型代理为 `127.0.0.1:3425/v1`；可用 `BOT_FRONTDOOR_BASE_URL` 和 `BOT_FRONTDOOR_MODEL` 指定已验证代理。没有代理或桌面环境应失败，不得称通过。
 
 不打包、不改真实用户配置、不提升权限、不恢复预算或审批界面。headless renderer 运行只能证明渲染和 IPC，不能声称 Omarchy 桌面输入通过。

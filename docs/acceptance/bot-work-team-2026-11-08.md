@@ -57,8 +57,8 @@
 
 ## 发布候选门禁
 
-- 完整 `pnpm -s typecheck` 通过，脚本棘轮 0 错误、0 基线错误。
-- `TEST_ALL_JOBS=1 pnpm -s test:all`：388 项中 387 通过、1 失败。唯一失败是 `test:atspi-transport` 无法建立本环境的私有 D-Bus/AF_UNIX 通道；没有改成跳过或添加已知失败基线，命令仍返回非零，不能称完整门禁全绿。
+- 完整 `pnpm run typecheck` 通过，脚本棘轮 0 错误、0 基线错误。
+- `TEST_ALL_JOBS=1 pnpm run test:all`：388 项中 387 通过、1 失败。唯一失败是 `test:atspi-transport` 无法建立本环境的私有 D-Bus/AF_UNIX 通道；没有改成跳过或添加已知失败基线，命令仍返回非零，不能称完整门禁全绿。
 - 首轮并发 4 时的材料 DOM 超时、类型检查进程 137 与无界历史恢复探针，最终串行轮全部通过。历史恢复探针修改见上文，其他两项未修改测试门槛。
 - IPC 清单检查、测试分类审计、`git diff --check` 通过。
 

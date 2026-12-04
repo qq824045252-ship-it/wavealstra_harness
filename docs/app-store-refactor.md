@@ -129,19 +129,19 @@ import { useAppStore, selectActiveTaskArtifacts } from "@/store/appStore";
 
 | 入口 | 验证内容 |
 | --- | --- |
-| `pnpm -s test:app-store-structure` | 35 个导出的名称/种类、11 个域、原字段/action、可选标记、装配唯一性和依赖方向 |
-| `pnpm -s test:app-store-runtime` | delta 边界、事件顺序、fallback、订阅清理、重复初始化与实例隔离 |
-| `pnpm -s test:app-store-transactions` | 原子提交、迟到回写、tombstone、selector/hydration/移动队列隔离，以及重试停止目标 |
-| `pnpm -s test:message-lifecycle`、`pnpm -s test:regenerate-lifecycle` | 消息分段、结束/错误状态和重新生成两阶段契约 |
-| `pnpm -s test:streaming-send`、`pnpm -s test:acp-desktop-hydration` | 发送模式/队列路由，以及 ACP 历史补齐 |
-| `pnpm -s test:task-switch`、`pnpm -s test:task-delete-panel`、`pnpm -s test:terminal` | 任务切换、删除收口与终端既有契约 |
-| `pnpm -s test:architecture`、`pnpm -s test:architecture-graph` | 业务集成、导入分层、运行期依赖环和文件规模棘轮 |
-| `pnpm -s typecheck`、`pnpm -s build`、`pnpm -s test:all` | Web/Node/脚本类型检查、构建和默认 headless 完整套件 |
+| `pnpm run test:app-store-structure` | 35 个导出的名称/种类、11 个域、原字段/action、可选标记、装配唯一性和依赖方向 |
+| `pnpm run test:app-store-runtime` | delta 边界、事件顺序、fallback、订阅清理、重复初始化与实例隔离 |
+| `pnpm run test:app-store-transactions` | 原子提交、迟到回写、tombstone、selector/hydration/移动队列隔离，以及重试停止目标 |
+| `pnpm run test:message-lifecycle`、`pnpm run test:regenerate-lifecycle` | 消息分段、结束/错误状态和重新生成两阶段契约 |
+| `pnpm run test:streaming-send`、`pnpm run test:acp-desktop-hydration` | 发送模式/队列路由，以及 ACP 历史补齐 |
+| `pnpm run test:task-switch`、`pnpm run test:task-delete-panel`、`pnpm run test:terminal` | 任务切换、删除收口与终端既有契约 |
+| `pnpm run test:architecture`、`pnpm run test:architecture-graph` | 业务集成、导入分层、运行期依赖环和文件规模棘轮 |
+| `pnpm run typecheck`、`pnpm run build`、`pnpm run test:all` | Web/Node/脚本类型检查、构建和默认 headless 完整套件 |
 
 通过标准是公开契约无意外变化、成员无遗漏/重复、无新增类型错误和测试失败、无新增运行期依赖环。
 文件尺寸基线随拆分收紧；既有失败基线只能清理已修复项，不能添加条目掩盖回归。
 `test:core-performance*` 按现有规则串行执行，避免并行负载干扰测量。
-桌面验收先构建，再在真实桌面环境运行 `pnpm -s test:all:gui`；
+桌面验收先构建，再在真实桌面环境运行 `pnpm run test:all:gui`；
 Windows 打包与安装包 payload 验证按仓库 `AGENTS.md` 执行，并单独记录实际运行结果。
 
 ## 0.1.86 本次验收记录（2026-11-04）
@@ -150,10 +150,10 @@ Windows 打包与安装包 payload 验证按仓库 `AGENTS.md` 执行，并单�
 
 | 检查 | 实际结果 |
 | --- | --- |
-| `pnpm -s typecheck` | 通过；Web/Node 无错误，scripts 棘轮新增 0。仍有 176 条既有 scripts 错误，本次没有扩大基线，并移除一条已修复的夹具错误 |
-| `pnpm -s build` | 主进程、preload、renderer 生产构建通过 |
-| `pnpm -s test:all -- --jobs=2` | 260 个 headless 测试命令通过，失败 0、已知失败 0；包含串行性能门禁 |
-| `pnpm -s test:terminal` | host、bridge、store、Herdr launcher 四组通过 |
+| `pnpm run typecheck` | 通过；Web/Node 无错误，scripts 棘轮新增 0。仍有 176 条既有 scripts 错误，本次没有扩大基线，并移除一条已修复的夹具错误 |
+| `pnpm run build` | 主进程、preload、renderer 生产构建通过 |
+| `pnpm run test:all -- --jobs=2` | 260 个 headless 测试命令通过，失败 0、已知失败 0；包含串行性能门禁 |
+| `pnpm run test:terminal` | host、bridge、store、Herdr launcher 四组通过 |
 | 新 store 专项 | 结构契约通过；runtime 10 组、事务 8 组通过；`artifact_ref.change.path` 保留已验证 |
 | 桌面与安装包 | 当前环境没有真实桌面会话；未执行 GUI 套件、Windows 打包/安装、快捷方式或 packaged payload 验收 |
 

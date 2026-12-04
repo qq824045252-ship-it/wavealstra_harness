@@ -7,7 +7,7 @@
  *  3. 再点 → 收起
  *  4. 重启应用 → 回到默认（全部收起），即使用户上次展开过（产品要求：默认收起）
  *
- * 运行：MYBUDDY_DESKTOP_EXECUTABLE=<MyBuddy.exe> pnpm -s test:sidebar-space-collapse-desktop
+ * 运行：MYBUDDY_DESKTOP_EXECUTABLE=<MyBuddy.exe> pnpm run test:sidebar-space-collapse-desktop
  */
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const os = require('node:os'), cp = require('node:child_process'), net = require('node:net');

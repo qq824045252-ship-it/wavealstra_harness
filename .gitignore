@@ -3,6 +3,7 @@ out/
 dist/
 release/
 release-*/
+.sourceharness/
 *.log
 .DS_Store
 *.tgz

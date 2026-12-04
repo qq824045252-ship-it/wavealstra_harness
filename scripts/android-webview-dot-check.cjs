@@ -7,7 +7,7 @@
  *  2. 点开一个「绿点」任务 → 该任务绿点消失，其它绿点不受影响
  *  3. 本机确认水位写进 localStorage（旧版电脑端没有 ackDone 路由时的兜底）
  *
- * 运行：pnpm -s test:remote-task-dot-android:live
+ * 运行：pnpm run test:remote-task-dot-android:live
  */
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');

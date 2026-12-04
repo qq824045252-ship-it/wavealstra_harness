@@ -42,7 +42,7 @@
 
 示例哈希和大小是格式说明，不能直接用作素材。`id` 一旦采用应保持稳定，名称与文件可以更新。最大 99 条；只允许本目录文件基名，不接受 URL、斜杠或外部文件路径。PNG poster 必填，动图可选。产品只读取显式清单；目录里未列入的图片会让资源检查失败，不自动猜测或搜索临时目录。
 
-资源预算由 `pnpm -s test:bot-avatar-assets` 验证：最大 256×256；poster 静态 PNG ≤128 KiB；GIF ≤1 MiB、2–48 帧、200ms–10s、无限循环且与 poster 尺寸一致；整个清单 ≤32 MiB。逐文件核对 SHA-256 和字节数。未来增加素材先按上述契约完成来源/版权与人工视觉验收，再更新清单、来源台账和资源检查。不得把“已生成”自动视为“已通过审查”。
+资源预算由 `pnpm run test:bot-avatar-assets` 验证：最大 256×256；poster 静态 PNG ≤128 KiB；GIF ≤1 MiB、2–48 帧、200ms–10s、无限循环且与 poster 尺寸一致；整个清单 ≤32 MiB。逐文件核对 SHA-256 和字节数。未来增加素材先按上述契约完成来源/版权与人工视觉验收，再更新清单、来源台账和资源检查。不得把“已生成”自动视为“已通过审查”。
 
 ## 保存、读取与安全边界
 
@@ -64,7 +64,7 @@
 
 以下专项已通过（最终结果参见本次交接报告；不等同于全量 532 项 headless 门禁）：
 
-- `pnpm -s typecheck`：web、main 与 scripts 三层无新增错误；`node scripts/test-all.mjs --audit` 分类自检通过。
+- `pnpm run typecheck`：web、main 与 scripts 三层无新增错误；`node scripts/test-all.mjs --audit` 分类自检通过。
 - `test:bot-avatar-assets`：当前 93 条、186 文件、28,657,002 bytes；类型、闭合路径、哈希、尺寸、循环与预算。
 - `test:bot-avatar-containers`：真实 Photon 红灯复现（738 bytes，实际 4096×4096，旧预检误报 128×128），44 个 PNG/GIF/WebP 畸形容器在主进程及 Worker 解码前被拒绝，正常最大尺寸/渐进 JPEG、动画 poster 与实际 WASM memory.grow 上限。见 `docs/bot-avatar-security-review.md`。
 - `test:bot-avatar-decoder`：真实生成的 Photon/WASM Worker；自制 PNG/JPEG/WebP/GIF，准确首帧、缩小、并发拒绝、损坏文件和 Worker 退出。

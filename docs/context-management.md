@@ -70,25 +70,25 @@
 - **模型主动折叠**：`acp_compress` 在进入内核前判长度；`acp_status` 输出 `summaryLimitChars` / `summaryRangeChars`，模型不必先失败才知道上限。
 - **原生（Pi）压缩**：没有内核门禁，摘要按窗口尽量完整，只有单次请求输入受 24K token 成本上限约束。
 
-验证：`pnpm -s test:durable-summary-budget`（契约数学、CJK 输出预算、拆块、condense）与
-`pnpm -s test:durable-context-summary-limit`（真实内核 + SQLite：超长摘要 condense 后提交；持续拒收时停在宿主侧且
+验证：`pnpm run test:durable-summary-budget`（契约数学、CJK 输出预算、拆块、condense）与
+`pnpm run test:durable-context-summary-limit`（真实内核 + SQLite：超长摘要 condense 后提交；持续拒收时停在宿主侧且
 不提交任何块；连续多轮每块 ≤ 上限）。
 
 ## 4. 命令
 
 ```bash
-pnpm -s typecheck
-pnpm -s test:durable-context-management      # 自动整理/原文回查/重启/设置生效
-pnpm -s test:durable-context-branch-cancel   # 分支 as-of/取消/overflow 兜底/子会话/独立任务分支
-pnpm -s test:durable-context-performance     # 合成 refs 元数据与活动视图测量，不是冷存储/RSS 验收
-pnpm -s test:durable-context-safety          # 原文身份/提交故障/分块/分页/超限输入
-pnpm -s test:durable-summary-budget          # 摘要字符契约、CJK 输出预算、拆块、condense
-pnpm -s test:durable-context-summary-limit   # 真实内核：超长摘要不进入内核、拆块与连续多轮
-pnpm -s test:durable-context-dev:live        # opt-in 真 Electron + 模型六类任务（需实机与本地模型网关）
-pnpm -s test:durable-compaction-settings     # 阈值换算
-pnpm -s test:compaction-settings-ui          # 设置页引擎切换/手动控件 skipped 文案（headless UI）
-pnpm -s test:durable-bot
-pnpm -s test:all
+pnpm run typecheck
+pnpm run test:durable-context-management      # 自动整理/原文回查/重启/设置生效
+pnpm run test:durable-context-branch-cancel   # 分支 as-of/取消/overflow 兜底/子会话/独立任务分支
+pnpm run test:durable-context-performance     # 合成 refs 元数据与活动视图测量，不是冷存储/RSS 验收
+pnpm run test:durable-context-safety          # 原文身份/提交故障/分块/分页/超限输入
+pnpm run test:durable-summary-budget          # 摘要字符契约、CJK 输出预算、拆块、condense
+pnpm run test:durable-context-summary-limit   # 真实内核：超长摘要不进入内核、拆块与连续多轮
+pnpm run test:durable-context-dev:live        # opt-in 真 Electron + 模型六类任务（需实机与本地模型网关）
+pnpm run test:durable-compaction-settings     # 阈值换算
+pnpm run test:compaction-settings-ui          # 设置页引擎切换/手动控件 skipped 文案（headless UI）
+pnpm run test:durable-bot
+pnpm run test:all
 ```
 
 ## 5. 已验证（本机，Windows）
@@ -109,7 +109,7 @@ pnpm -s test:all
 - 设置持久化：默认 `billion-context`，写入 `native` 后重启仍为 native，非法值回退默认。
 - 设置页 UI（headless linkedom）：默认选中“分层摘要”、点击“按比例压缩”后保存会写入 `compactionEngine=native` 且保留阈值；重新加载回显 native，当前引擎显示 Pi 原生压缩；手动控件 skipped 显示“没有可整理的历史”、按钮文案“立即整理上下文”。
 - 性能（headless fixture）：归档 1K/10K/100K 时请求准备 p50 = 1.62/1.82/1.36 ms（不随归档增长，`conversation.entries` 扫描 0 次）；活动视图 200/800/2000 条 p50 = 1.62/6.58/12.14 ms；100K refs 裁剪到 1899，state 文档 114KB。
-- `pnpm -s test:all`：435 通过；15 个失败全部在 HEAD `7b11a2bd` 复现（Windows symlink/缺外部 CLI/既有断言/子进程 SIGABRT），非本次引入。
+- `pnpm run test:all`：435 通过；15 个失败全部在 HEAD `7b11a2bd` 复现（Windows symlink/缺外部 CLI/既有断言/子进程 SIGABRT），非本次引入。
 
 ## 6. 未验证 / 已知限制
 

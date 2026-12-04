@@ -95,18 +95,18 @@ Magpie 协议核验基于官方仓库 [`yetone/magpie@f8987ce6173abacf503fb97f9b
 ## 验证命令
 
 ```sh
-pnpm -s test:baidu-ocr
-pnpm -s test:media-capability-config
-pnpm -s test:media-provider-presets
-pnpm -s test:openrouter-capabilities
-pnpm -s test:magpie-capabilities
-pnpm -s test:unified-media-adapters
-pnpm -s test:media-capability-services
-pnpm -s test:media-capability-extension
-pnpm -s test:media-capabilities-dom
-pnpm -s typecheck
-pnpm -s build
-pnpm -s test:all
+pnpm run test:baidu-ocr
+pnpm run test:media-capability-config
+pnpm run test:media-provider-presets
+pnpm run test:openrouter-capabilities
+pnpm run test:magpie-capabilities
+pnpm run test:unified-media-adapters
+pnpm run test:media-capability-services
+pnpm run test:media-capability-extension
+pnpm run test:media-capabilities-dom
+pnpm run typecheck
+pnpm run build
+pnpm run test:all
 ```
 
-实际 Electron 组件门禁：`pnpm -s test:media-capabilities-ui`。使用隔离 profile、生产全局 CSS 和真实组件，检查五项统一表单、保存/刷新竞态、凭据与旧配置、窄屏和主题布局；截图写入 `out/tests/media-capabilities-screenshots`。它归类为 GUI，并在 Windows CI 的独立步骤执行，不混进无头套件。完整应用流程仍由 `test:local-capabilities-electron` 及原有 Windows GUI/打包验收覆盖。
+实际 Electron 组件门禁：`pnpm run test:media-capabilities-ui`。使用隔离 profile、生产全局 CSS 和真实组件，检查五项统一表单、保存/刷新竞态、凭据与旧配置、窄屏和主题布局；截图写入 `out/tests/media-capabilities-screenshots`。它归类为 GUI，并在 Windows CI 的独立步骤执行，不混进无头套件。完整应用流程仍由 `test:local-capabilities-electron` 及原有 Windows GUI/打包验收覆盖。

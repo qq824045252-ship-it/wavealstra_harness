@@ -58,12 +58,12 @@ Selection is lexical and conservative: named Latin terms or at least two Chinese
 
 ## Checks
 
-- `pnpm -s test:bot-history-context`: deterministic recall, source identity, isolation, correction, privacy, deletion, forget, disabled state and budgets.
-- `pnpm -s test:bot-history-context:live`: independent real-model acceptance cases through the isolated composer.
+- `pnpm run test:bot-history-context`: deterministic recall, source identity, isolation, correction, privacy, deletion, forget, disabled state and budgets.
+- `pnpm run test:bot-history-context:live`: independent real-model acceptance cases through the isolated composer.
 
-- `pnpm -s test:bot-memory`: storage, provenance, scope isolation (including same-title correction/forget), replay, sensitive/opt-out filtering, disabled/cancelled behavior and L0/L1 deletion races.
-- `pnpm -s test:bot-memory-runtime`: actual Durable foreground runtime, completion callback, restart/new conversation recall and request-only evidence withdrawal.
-- `pnpm -s test:bot-memory-live`: isolated `pnpm dev` Electron UI and an actual model endpoint. Learns a synthetic safe fact, switches to another Bot and verifies that its real model receives no private fact, normally restarts Electron, starts a new conversation through UI and recalls it. It then corrects and forgets that fact through natural-language messages, verifies the active records and fresh-chat model replies, and checks that deleted facts are absent from subsequent provider requests. The test never calls the memory mutation API; only record reads are used as independent evidence. Superseding a fact may retain an explicit obsolete-value explanation; the check rejects a separate active old fact rather than treating any textual mention as a stale active value. Requires the configured local model endpoint and real desktop session; no production credentials/profile and no build/package.
+- `pnpm run test:bot-memory`: storage, provenance, scope isolation (including same-title correction/forget), replay, sensitive/opt-out filtering, disabled/cancelled behavior and L0/L1 deletion races.
+- `pnpm run test:bot-memory-runtime`: actual Durable foreground runtime, completion callback, restart/new conversation recall and request-only evidence withdrawal.
+- `pnpm run test:bot-memory-live`: isolated `pnpm dev` Electron UI and an actual model endpoint. Learns a synthetic safe fact, switches to another Bot and verifies that its real model receives no private fact, normally restarts Electron, starts a new conversation through UI and recalls it. It then corrects and forgets that fact through natural-language messages, verifies the active records and fresh-chat model replies, and checks that deleted facts are absent from subsequent provider requests. The test never calls the memory mutation API; only record reads are used as independent evidence. Superseding a fact may retain an explicit obsolete-value explanation; the check rejects a separate active old fact rather than treating any textual mention as a stale active value. Requires the configured local model endpoint and real desktop session; no production credentials/profile and no build/package.
 
 ## Read-only peer consultations
 

@@ -7,7 +7,7 @@
  *  2. 点开面板后能看到「内置 MyBuddy（默认）」与至少一个电脑端 ACP Agent
  *  3. 面板能正常关闭
  *
- * 运行：pnpm -s test:acp-remote-android:live
+ * 运行：pnpm run test:acp-remote-android:live
  */
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');

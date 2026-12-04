@@ -1,5 +1,0 @@
-{
-  "$comment": "scripts/ 的历史 TypeScript 错误基线（棘轮）——只允许减少。修复后请跑 `pnpm -s typecheck:scripts:update-baseline` 重写本文件；切勿为掩盖新错误而新增条目。",
-  "generatedAt": "2026-11-05T23:06:19.997Z",
-  "knownErrors": []
-}

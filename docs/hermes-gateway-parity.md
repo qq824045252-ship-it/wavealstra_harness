@@ -135,8 +135,8 @@
 
 ## 媒体增量历史验证（2026-11-08，de5a749）
 
-- 完整 `pnpm -s typecheck` 通过，含 scripts 类型棘轮，无新增类型错误。
-- 最终 `pnpm -s test:all`：376 项，372 通过，4 失败，**全量门禁未通过**。失败为 `atspi-transport`（当前 D-Bus/运行环境限制）、`image-resize-assets`、`oauth-bundle`、`pi104-features`（未生成产品 build 所需产物）；与补齐前已记录的四项一致。未修改失败基线，未违反禁止 build 的要求。
+- 完整 `pnpm run typecheck` 通过，含 scripts 类型棘轮，无新增类型错误。
+- 最终 `pnpm run test:all`：376 项，372 通过，4 失败，**全量门禁未通过**。失败为 `atspi-transport`（当前 D-Bus/运行环境限制）、`image-resize-assets`、`oauth-bundle`、`pi104-features`（未生成产品 build 所需产物）；与补齐前已记录的四项一致。未修改失败基线，未违反禁止 build 的要求。
 - 8 渠道新媒体测试、公共媒体安全测试、公众号签名测试，以及原生 durable 附件穿透测试均通过。媒体单独并发复验曾发现 Discord 测试固定30ms等待竞态，已改成条件等待；最终全量上述测试通过。未改动的 `media-capabilities-dom` 在额外并发压力下曾失败，单独及最终全量均通过。
 - 分类自检通过，当前 headless376/GUI55/NETWORK29/DATASET2/pending0。没有真实账号、GUI、长时间断网或发行包验收；没有产品 build/pack。
 - 只读复审已关闭本批发现的授权、重投、ACK、缓存恢复与可见状态问题；以上并不意味着所有 Hermes 功能已移植，剩余缺口仍以矩阵为准。

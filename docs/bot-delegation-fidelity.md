@@ -38,7 +38,7 @@ calculations and proposed checks are not authenticated user instructions.
 
 ## Validation and limits
 
-`pnpm -s test:bot-delegation-fidelity` exercises real SQLite receipts, foreground tools,
+`pnpm run test:bot-delegation-fidelity` exercises real SQLite receipts, foreground tools,
 intent snapshots, adapter submission, restart, continuation, amendments, long input,
 role/tenant isolation and user-authored acceptance gates. The sales fixture deliberately
 puts an incorrect calculated total in the model plan and verifies the original rows

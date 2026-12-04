@@ -19,12 +19,12 @@ Later closure audit: the corrected driver completed a new seven-type real Flash/
 
 ## Reproducible checks
 
-- `pnpm -s test:durable-context-safety`: eight production-manager/tool behavior groups with fault-injected transaction storage. No network.
-- `pnpm -s test:durable-context-management`: actual Durable runtime, temporary JSONL storage, recording provider fixture.
-- `pnpm -s test:durable-context-branch-cancel`: as-of branches, cancellation, runtime entrypoints and settings.
-- `pnpm -s test:durable-context-performance`: existing synthetic active/archive-size comparison. This is not a real 100K-entry cold-store benchmark.
-- `pnpm -s typecheck`.
-- `pnpm -s test:durable-context-dev:live`: opt-in actual `pnpm dev` Electron session with an isolated temporary profile, synthetic inputs and transparent recording transport to an available real model. It exercises six task types: log diagnosis, arithmetic, translation, JSON extraction, instruction correction and verbatim original retrieval after a cold restart. An additional Bot foreground status-tool case verifies its real allow-list. It must observe actual summarizer calls and a subsequent provider request containing the compressed view. No production profile or credential files are copied. It belongs to NETWORK, not default headless.
+- `pnpm run test:durable-context-safety`: eight production-manager/tool behavior groups with fault-injected transaction storage. No network.
+- `pnpm run test:durable-context-management`: actual Durable runtime, temporary JSONL storage, recording provider fixture.
+- `pnpm run test:durable-context-branch-cancel`: as-of branches, cancellation, runtime entrypoints and settings.
+- `pnpm run test:durable-context-performance`: existing synthetic active/archive-size comparison. This is not a real 100K-entry cold-store benchmark.
+- `pnpm run typecheck`.
+- `pnpm run test:durable-context-dev:live`: opt-in actual `pnpm dev` Electron session with an isolated temporary profile, synthetic inputs and transparent recording transport to an available real model. It exercises six task types: log diagnosis, arithmetic, translation, JSON extraction, instruction correction and verbatim original retrieval after a cold restart. An additional Bot foreground status-tool case verifies its real allow-list. It must observe actual summarizer calls and a subsequent provider request containing the compressed view. No production profile or credential files are copied. It belongs to NETWORK, not default headless.
 
 ## Verification results
 

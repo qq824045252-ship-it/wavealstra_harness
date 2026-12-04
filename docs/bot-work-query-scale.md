@@ -26,7 +26,7 @@
 
 ## 验证
 
-`pnpm -s test:bot-work-query-scale` 使用真实文件 SQLite，12,076 条 Work、约 399MB（长目标/历史原文）、多用户与成员关系，覆盖：
+`pnpm run test:bot-work-query-scale` 使用真实文件 SQLite，12,076 条 Work、约 399MB（长目标/历史原文）、多用户与成员关系，覆盖：
 
 - 列表禁用 Work hydration / projection 后仍可查询；有限响应、准确计数、状态与字面搜索。
 - 时间戳相同的 1,500 条历史跨 30 页无重无漏，修改进展不打乱游标。

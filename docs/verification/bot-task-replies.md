@@ -7,8 +7,8 @@
 ## 入口与范围
 
 ```sh
-pnpm -s test:bot-task-reply-harness
-pnpm -s test:bot-task-reply:dev
+pnpm run test:bot-task-reply-harness
+pnpm run test:bot-task-reply:dev
 ```
 
 第一条验证本地 TCP 上的模型协议、CDP 驱动和失败报告，不启动 Electron。它按仓库分类列入 NETWORK，**只监听 `127.0.0.1`，不访问外网**。第二条启动隔离的 `pnpm dev`，操作真实 Electron 的 Bot 页面、preload、主进程 IPC、原生执行与 SQLite，再重载渲染器和重启主进程。

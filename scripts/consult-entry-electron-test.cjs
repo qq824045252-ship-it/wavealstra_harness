@@ -17,7 +17,7 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(),'mybuddy-consult-entry-'));
 const agentDir = path.join(home,'.mybuddy');fs.mkdirSync(agentDir,{recursive:true});
 // 隔离原则：默认只写最小夹具，**完全不读真实 ~/.mybuddy**（不碰用户的 auth/models/token）。
 // 需要在本机验证「已保存的多模型会诊配置」深层流程时显式 opt-in：
-//   CONSULT_ENTRY_SEED_USER_PROFILE=1 env -u ELECTRON_RUN_AS_NODE pnpm -s test:consult-entry:desktop
+//   CONSULT_ENTRY_SEED_USER_PROFILE=1 env -u ELECTRON_RUN_AS_NODE pnpm run test:consult-entry:desktop
 const seedFromUserProfile = process.env.CONSULT_ENTRY_SEED_USER_PROFILE === '1';
 if (seedFromUserProfile) {
   const userDir = path.join(os.homedir(),'.mybuddy');
@@ -54,7 +54,7 @@ report.initial=await evaluate('(async()=>{const s=await window.api.agent.getBuil
 // 而不是复制用户 token 去迎合断言。
 if(!report.initial?.multiModelConsult?.enabled){
   console.log('SKIP consult-entry:desktop —— 隔离 profile 未配置多模型会诊（multiModelConsult.enabled=false）');
-  if(!seedFromUserProfile)console.log('  本机深层验证可显式 opt-in：CONSULT_ENTRY_SEED_USER_PROFILE=1 env -u ELECTRON_RUN_AS_NODE pnpm -s test:consult-entry:desktop');
+  if(!seedFromUserProfile)console.log('  本机深层验证可显式 opt-in：CONSULT_ENTRY_SEED_USER_PROFILE=1 env -u ELECTRON_RUN_AS_NODE pnpm run test:consult-entry:desktop');
   // process.exit 不会走下面的 finally，这里显式回收子进程/日志句柄/临时 profile，
   // 否则每次 GUI 全量跑都会在 /tmp 留下 mybuddy-consult-entry-* 目录。
   try{child.kill();}catch{}

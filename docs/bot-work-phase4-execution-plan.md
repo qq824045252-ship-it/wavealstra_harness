@@ -261,7 +261,7 @@ M1～M3 是同一阶段内的依赖顺序，agent 应连续完成 P4-00～P4-08 
 
 依赖顺序：P4-00 → P4-01/02 与 P4-03/04；P4-05/06 在共享身份冻结后可并行，最终由 P4-07/08 串联验证。任务拆分不减少 M1～M3 的联合验收责任。
 
-> 2026-11-07 实施结果：六项 Phase 4 专项、Phase 3 九项前序专项、真实 Pi 原生结算回归与完整 headless 门禁通过。最终 `pnpm -s typecheck` 通过；`pnpm -s test:all` 为 **343 passed / 0 failed / 0 known failed / 0 new regressions**；`--audit` 为 headless 345 / GUI 54 / NETWORK 29 / DATASET 2 / pending 0。剩余未运行/blocked 项、故障修复与实现 SHA 见 [Phase 4 复核](reviews/bot-work-phase4-2026-11-07.md)。
+> 2026-11-07 实施结果：六项 Phase 4 专项、Phase 3 九项前序专项、真实 Pi 原生结算回归与完整 headless 门禁通过。最终 `pnpm run typecheck` 通过；`pnpm run test:all` 为 **343 passed / 0 failed / 0 known failed / 0 new regressions**；`--audit` 为 headless 345 / GUI 54 / NETWORK 29 / DATASET 2 / pending 0。剩余未运行/blocked 项、故障修复与实现 SHA 见 [Phase 4 复核](reviews/bot-work-phase4-2026-11-07.md)。
 
 ## 9. 验收矩阵与必须观察的行为
 
@@ -288,7 +288,7 @@ M1～M3 是同一阶段内的依赖顺序，agent 应连续完成 P4-00～P4-08 
 
 1. 新测试注册 `package.json` 和 `scripts/test-all.mjs` 对应分类，执行 `node scripts/test-all.mjs --audit`；新增 IPC 按既有 inventory 规则核对，不能从改后源码重写基线来掩盖变化。
 2. 运行六个 Phase 4 专项、受影响的 schema/Work/派发/订阅/预算/投影回归、Phase 3 九项专项和适用的原生集成。重点保留 Phase 2 unknown/owned-child 用量、同输入不重跑及 Phase 3 pending_adoption 一次结算。
-3. 执行 `pnpm -s typecheck`、`pnpm -s test:all`。门禁有失败就记录实际退出码；不增加失败白名单，不用静态关键词或缩小断言替代行为。不把之前的 EPERM 自动当成新提交所有失败的解释。
+3. 执行 `pnpm run typecheck`、`pnpm run test:all`。门禁有失败就记录实际退出码；不增加失败白名单，不用静态关键词或缩小断言替代行为。不把之前的 EPERM 自动当成新提交所有失败的解释。
 4. 最终验证绑定一个冻结的实现 SHA；测试后若再改源码，按影响重跑并更新冻结点。审查文档单独提交，指明它验证的实现提交，不能写报告提交的 HEAD 冒充受测源码。
 5. 产出 `docs/reviews/bot-work-phase4-YYYY-MM-DD.md`，写实际环境、命令/退出码、BW ID、注入点、Work/operation/submission/window/causal 身份、关键数据库终态、provider/外部效果计数、passed/failed/blocked/not-run 及证据路径。
 6. 更新 [实施记录](bot-work-implementation.md)、本任务清单和执行 Issue。代码实施完成与全部场景验收通过分开记录；缺失必要平台/集成证据时明确阶段仍未整体验收。

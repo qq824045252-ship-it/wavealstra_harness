@@ -27,7 +27,7 @@
 - 复用现有 TypeScript、SQLite、Pi Durable、原生 Codemode 和子任务能力；执行恢复继续归 Durable，不增加第二套恢复内核。
 - 把现有 Goal 语义提升为唯一 Work 真源，接回既有项目、Memory、权限、工作区、交互卡片、执行证据和诊断。内部表名/类名可以调整，业务语义不变。
 - 对修复增加行为断言，不能以注释、字段存在或源码包含关键词代替行为验收。下面的归档探针仅复现旧草稿，不是产品通过门禁。
-- 实现完成后按当前仓库约定运行 `pnpm -s typecheck` 和相关 `test:*`；需要界面时使用 `pnpm dev`。本任务不包含构建产物、打包或发布操作。
+- 实现完成后按当前仓库约定运行 `pnpm run typecheck` 和相关 `test:*`；需要界面时使用 `pnpm dev`。本任务不包含构建产物、打包或发布操作。
 - 允许内部拆分实现和验证；完整 BOT-WORK-1.0 仍以全部适用 BW 场景及端到端故事为完成定义。该定义不阻止开始实现，也不能用局部完成替代整体完成。
 
 ### 建议执行顺序
@@ -254,8 +254,8 @@ R06 的“同要求、不同代码版本”需要新增正式行为用例。不�
 
 Phase 1 已完成第 4 节规定的数据模型、可信控制、版本和验收契约，并补齐渠道身份、归档后的原生执行保留、专家配置装配及 Memory 隔离接线。源码基于 `0501a10bdeff3b80996b16ad14af38521d6b0200`；Phase 1 改动与本验收记录在同一提交中交付。执行源码 SHA-256 清单位于本机 `out/diagnostics/bot-work-review/phase1-source-manifest.json`。
 
-- [x] `pnpm -s typecheck`：通过，scripts 新增类型错误 0。
-- [x] `pnpm -s test:all`：Windows headless 314 项通过，失败 0，已知失败 0；未扩大失败基线。
+- [x] `pnpm run typecheck`：通过，scripts 新增类型错误 0。
+- [x] `pnpm run test:all`：Windows headless 314 项通过，失败 0，已知失败 0；未扩大失败基线。
 - [x] `test:bot-work-control`：P01～P13 及控制回归在真实 SQLite 上通过。
 - [x] `test:bot-work-phase1`：四连接并发、可信渠道身份、多 Work/消息引用、部分验收与补齐、实际文件观测及来源乱序、真实专家模板与完整技能、Kernel 与提示投影隔离、重开持久化通过。
 - [x] `test:bot-work-execution`：真实 Durable 存储与文件效果的派发/恢复/取消/成果边界通过，包含归档前台对话后原 Work 继续执行。

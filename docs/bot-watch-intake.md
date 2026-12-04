@@ -26,8 +26,8 @@
 
 ## 验证
 
-- `pnpm -s test:bot-watch-intake`：真实前台工具/SQLite/WorkService，验证缺字段、结构矛盾和不合法时间表均不产生 Work 或派发；验证推荐依据持久化、实际下次检查和一次性未来跟进。
-- `pnpm -s test:bot-watch-intent:live`：隔离 HOME 的 `pnpm dev`、真实 Electron UI 和真实模型，覆盖上下文选择持续、英语时间表、历史周期数据、描述监控功能、明确否定及一次未来检查。保存模型建单参数与持久任务事实，不修改生产任务，不进行崩溃注入。
+- `pnpm run test:bot-watch-intake`：真实前台工具/SQLite/WorkService，验证缺字段、结构矛盾和不合法时间表均不产生 Work 或派发；验证推荐依据持久化、实际下次检查和一次性未来跟进。
+- `pnpm run test:bot-watch-intent:live`：隔离 HOME 的 `pnpm dev`、真实 Electron UI 和真实模型，覆盖上下文选择持续、英语时间表、历史周期数据、描述监控功能、明确否定及一次未来检查。保存模型建单参数与持久任务事实，不修改生产任务，不进行崩溃注入。
 
 真实验收发现的澄清、误分类或失败必须留在报告中，不能用测试预填正确参数代替自然语言路径。
 

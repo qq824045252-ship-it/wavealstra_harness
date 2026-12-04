@@ -24,7 +24,7 @@ If the old execution directory has already been physically removed, opening its 
 
 ## Desktop result
 
-`MYBUDDY_DESKTOP_DEV=1 MYBUDDY_WORKSPACE_ONLY=1 pnpm -s test:durable-bot-desktop`: **14 groups passed**, real Electron in the connected desktop, isolated profile and deterministic local provider/MCP.
+`MYBUDDY_DESKTOP_DEV=1 MYBUDDY_WORKSPACE_ONLY=1 pnpm run test:durable-bot-desktop`: **14 groups passed**, real Electron in the connected desktop, isolated profile and deterministic local provider/MCP.
 
 The run covers native input/MCP/write, real selection and clipboard, idle space movement, original artifact preservation and pre-existing target files, relative Code Mode output in the target directory, whole-app normal restart, and an in-flight provider request that retains its old directory until the next idle input rebinds the same native store.
 

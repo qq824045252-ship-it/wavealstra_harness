@@ -6,7 +6,7 @@
 
 ## 红灯证据
 
-先加入并运行 `pnpm -s test:bot-avatar-containers`，然后才修改校验器。自制 `fixtures/bot-avatars/webp-large-first-small-last.webp` 为 738 字节，与复审报告的 1194 字节原件属于同类复现，未声称使用了原件。
+先加入并运行 `pnpm run test:bot-avatar-containers`，然后才修改校验器。自制 `fixtures/bot-avatars/webp-large-first-small-last.webp` 为 738 字节，与复审报告的 1194 字节原件属于同类复现，未声称使用了原件。
 
 ```text
 real decoder: { width: 4096, height: 4096 }
@@ -43,7 +43,7 @@ Node `resourceLimits` 约束 V8 堆，不能当作 WASM 内存沙箱。因此新
 - 红灯先失败，修复后同一真实解码测试转绿。
 - `test:bot-avatar-containers`：**44** 个负例，在主进程和真实产品 Worker 内均拒绝；覆盖多/混合图像块、矛盾 VP8X、坏长度/填充/标记/元数据、PNG 重复头/CRC/APNG/截断、GIF 帧/控制/像素/帧数/时长；另有正常 lossless/lossy-alpha/extended WebP、PNG、GIF、渐进 JPEG、2048² PNG、清理后 poster 与真实 WASM 内存上限。
 - `test:bot-avatar-decoder`、`test:bot-avatar-assets`、`test:bot-avatars`、`test:bot-avatar-ui` 全部通过。上传服务测试明确断言攻击文件进入 normalizer 的次数为 0，超限 poster 不写入持久存储。
-- `pnpm -s typecheck` 与测试分类 audit 通过；未修改测试失败基线。headless 当前分类为 532 项，只运行本次相关专项，未声称全量通过。
+- `pnpm run typecheck` 与测试分类 audit 通过；未修改测试失败基线。headless 当前分类为 532 项，只运行本次相关专项，未声称全量通过。
 - 原有 93 只素材的哈希、186 个资源文件、28,657,002 bytes 和 6 个排除编号均保持不变。
 
 集中日志与逐项退出码：`out/tests/bot-avatar-security-review/`。Worker 改为预检后延迟加载 Photon 后，containers 与 decoder 又分别通过。

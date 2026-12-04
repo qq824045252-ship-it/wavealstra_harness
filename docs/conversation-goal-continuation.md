@@ -210,7 +210,7 @@ RETURNING tokens_used, tokens_budget, state;
 
 ## 10. 测试计划
 
-新增 `scripts/conversation-goal-continuation-test.ts`（`pnpm -s test:conversation-goal-continuation`，纯 Node，默认进 headless 套件），复用 `scripts/agent-durable-fixture.ts`（确定性 provider、真实 AgentService/durable 存储）：
+新增 `scripts/conversation-goal-continuation-test.ts`（`pnpm run test:conversation-goal-continuation`，纯 Node，默认进 headless 套件），复用 `scripts/agent-durable-fixture.ts`（确定性 provider、真实 AgentService/durable 存储）：
 
 1. 建 Goal（两条 criteria），prompt 一轮模型直接收尾 → 断言 `requests.length === 2`（宿主点了火），第二次请求的系统提示词含 `## 对话 Goal` 与"不要以…收尾"，用户入口 metadata 带 `goalContinuation.attempt === 1`。
 2. 第二轮仍不满足 → 第三次点火；`attempts === 2`；把 cap 调成 2 → 第三次不再点火，账本 `state === 'exhausted'`、`defer_reason === 'budget'`。
@@ -263,6 +263,6 @@ RETURNING tokens_used, tokens_budget, state;
 | 历史标记 | `ChatMessageDto.goalContinuation`；`MessageItem` 渲染窄条 | 仍然是 `mybuddy.user` 条目，不新增 entry kind；`displayText` 只写短标签。 |
 | 开关 | settings `conversationGoalContinuationEnabled`（默认开）+ `MYBUDDY_DISABLE_GOAL_CONTINUATION=1` | 关闭后退化为纯提示词契约。 |
 
-验收：`scripts/conversation-goal-continuation-test.ts`（`pnpm -s test:conversation-goal-continuation`）驱动真实 AgentService/Durable/Work/账本，覆盖点火、请求契约、历史标记、轮次上限、显式继续（serial 不复用）、预算、无进展、用户消息清除、暂停/恢复、用户中断（等待输入时 abort）、重启对账与提示词 exhausted 规则。
+验收：`scripts/conversation-goal-continuation-test.ts`（`pnpm run test:conversation-goal-continuation`）驱动真实 AgentService/Durable/Work/账本，覆盖点火、请求契约、历史标记、轮次上限、显式继续（serial 不复用）、预算、无进展、用户消息清除、暂停/恢复、用户中断（等待输入时 abort）、重启对账与提示词 exhausted 规则。
 
 P3 未做：一个对话目前仍只允许一个活跃 Work（`ConversationGoalService.create` 冲突即拒绝），因此"多 Goal"没有独立状态机；watch 模式与绑定执行显式跳过点火。远程端通过 `activeGoal` DTO 透传 `continuation`，没有新增续跑控制 IPC。

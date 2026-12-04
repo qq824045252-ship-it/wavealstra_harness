@@ -114,18 +114,18 @@ The code and regression fixtures for these changes are a response to the user's 
 Run from the repository root with the pinned pnpm version. Keep unrelated working-tree changes intact. The normal release workflow in `AGENTS.md` still applies.
 
 ```sh
-pnpm -s typecheck
-pnpm -s test:platform-computer-use
-pnpm -s test:atspi-driver
-pnpm -s test:atspi-transport
-pnpm -s test:linux-native-backend
-pnpm -s test:linux-native-outcomes
-pnpm -s test:input-guardian
-pnpm -s test:input-guardian-process
-pnpm -s test:linux-worker-packaging
-pnpm -s test:all
-pnpm -s pack:linux
-pnpm -s verify:packaged -- --app-dir release/linux-unpacked
+pnpm run typecheck
+pnpm run test:platform-computer-use
+pnpm run test:atspi-driver
+pnpm run test:atspi-transport
+pnpm run test:linux-native-backend
+pnpm run test:linux-native-outcomes
+pnpm run test:input-guardian
+pnpm run test:input-guardian-process
+pnpm run test:linux-worker-packaging
+pnpm run test:all
+pnpm run pack:linux
+pnpm run verify:packaged -- --app-dir release/linux-unpacked
 ```
 
 `build:linux-computer-use` emits the AT-SPI worker, input guardian, runtime manifest and acceptance assets. `electron.vite.config.ts` invokes the same builder during application builds. Worker assets are unpacked in the distribution. The payload validator starts the shipped workers using the actual packaged Electron executable, checks their handshake and embedded Node version, and rejects a leftover legacy backend payload. It does not capture the screen or assert desktop access.
@@ -133,8 +133,8 @@ pnpm -s verify:packaged -- --app-dir release/linux-unpacked
 On the **real Hyprland user graphical session**, run the GUI suites sequentially:
 
 ```sh
-pnpm -s test:computer-use-linux
-pnpm -s test:computer-use-linux:packaged
+pnpm run test:computer-use-linux
+pnpm run test:computer-use-linux:packaged
 ```
 
 The packaged form launches the normal packaged application with isolated HOME/userData and checks its main-process identity, renderer readiness, version and inherited graphical-session environment. The runner then imports the bundled acceptance entry through that isolated process's local inspector and awaits its exported promise. D-Bus, input and worker creation therefore run inside that same normal packaged main process; the report checks its PID, executable, browser process type and absence of `ELECTRON_RUN_AS_NODE`. A separate Electron fixture runtime must match the package's Electron version; the report records both. The development command runs the suite using the development Electron executable in Node mode and records that different runtime context explicitly.
@@ -197,24 +197,24 @@ The remaining AT-SPI item above was an environment prerequisite, not a product d
 
 | Check | Observed result |
 | --- | --- |
-| `pnpm -s test:atspi-transport` | **PASS, exit 0** — 5 real wire checks: private `dbus-daemon` over a filesystem path **and** a Linux abstract socket, AT-SPI signatures/variants/state words/parent-child refs/hit tests/Unicode-Value readback, event invalidation and subscription cleanup, queue cancellation without `Action.DoAction`, worker crash invalidating old references without replay. |
-| `pnpm -s test:input-guardian-process` | **PASS, exit 0** — 2 real child-process cases (parent SIGKILL drain, guardian SIGKILL fencing) with a private fake ydotool sink. Still not evidence of desktop input delivery. |
-| `pnpm -s test:computer-use-linux` | **PASS, exit 0** — 23 checks against isolated Electron and GTK targets in the real Hyprland session at the host's actual output scale. |
-| `pnpm -s test:all` | **PASS, exit 0** — 382 passed / 0 failed / 0 known-failing / 0 new regressions. `scripts/test-baseline.json` was not modified. |
+| `pnpm run test:atspi-transport` | **PASS, exit 0** — 5 real wire checks: private `dbus-daemon` over a filesystem path **and** a Linux abstract socket, AT-SPI signatures/variants/state words/parent-child refs/hit tests/Unicode-Value readback, event invalidation and subscription cleanup, queue cancellation without `Action.DoAction`, worker crash invalidating old references without replay. |
+| `pnpm run test:input-guardian-process` | **PASS, exit 0** — 2 real child-process cases (parent SIGKILL drain, guardian SIGKILL fencing) with a private fake ydotool sink. Still not evidence of desktop input delivery. |
+| `pnpm run test:computer-use-linux` | **PASS, exit 0** — 23 checks against isolated Electron and GTK targets in the real Hyprland session at the host's actual output scale. |
+| `pnpm run test:all` | **PASS, exit 0** — 382 passed / 0 failed / 0 known-failing / 0 new regressions. `scripts/test-baseline.json` was not modified. |
 
 Host: Omarchy (Arch) on `Linux 7.2.14-arch1-1`, Hyprland/Wayland user session, `dbus-daemon 1.16.2`, Electron **44.5.1** (embedded Node **24.21.0**), test process Node **v26.13.0**. Raw logs: `artifacts/atspi-private-bus-2026-11-08/validation.md` was recorded as local, git-ignored evidence; it is not included in this repository. These are historical reported results, not independently accessible raw logs.
 
 This closes the headless wire-fixture prerequisite only.
 
-Re-checked on the same host after `b688530` (Bot creation): `pnpm -s test:atspi-transport` **PASS 5/5** and `node scripts/test-all.mjs` **384/384 PASS** (2.6 min, 0 known-failing, 0 new regressions). The `b688530` commit message still says "existing host AF_UNIX restriction blocking atspi-transport"; that wording is stale — it repeats the 0.1.93/0.1.98 `EPERM` record and does not apply to this host, where the private `dbus-daemon` bus (filesystem path and abstract socket) binds normally. Treat a red `test:atspi-transport` as an execution-environment prerequisite failure, not as a regression, and re-run it on a host that permits AF_UNIX before reporting it as a product failure.
+Re-checked on the same host after `b688530` (Bot creation): `pnpm run test:atspi-transport` **PASS 5/5** and `node scripts/test-all.mjs` **384/384 PASS** (2.6 min, 0 known-failing, 0 new regressions). The `b688530` commit message still says "existing host AF_UNIX restriction blocking atspi-transport"; that wording is stale — it repeats the 0.1.93/0.1.98 `EPERM` record and does not apply to this host, where the private `dbus-daemon` bus (filesystem path and abstract socket) binds normally. Treat a red `test:atspi-transport` as an execution-environment prerequisite failure, not as a regression, and re-run it on a host that permits AF_UNIX before reporting it as a product failure.
 
 ### Packaged distribution (same day, same host)
 
 | Check | Observed result |
 | --- | --- |
-| `pnpm -s pack:linux` | **PASS, exit 0**. `release/linux-unpacked` built (`0.1.107`); in-build payload gate: 402 unpacked entries, 0 missing, AT-SPI worker + input guardian + Pi **1.5.0** worker handshakes via the packaged Electron; root `package.json` restored from HEAD by `check-root-package-json.cjs`. |
-| `pnpm -s verify:packaged -- --app-dir release/linux-unpacked` | **PASS**. 18,444 asar entries, 402 unpacked, 0 missing, 0 legacy Linux payloads. |
-| `pnpm -s test:computer-use-linux:packaged` | **PASS, exit 0** in 38 s, mode `packaged-main`, **23/23 checks passed** on output scale 1.6 (Hyprland 0.57.1, GTK fixture 4.2.2). |
+| `pnpm run pack:linux` | **PASS, exit 0**. `release/linux-unpacked` built (`0.1.107`); in-build payload gate: 402 unpacked entries, 0 missing, AT-SPI worker + input guardian + Pi **1.5.0** worker handshakes via the packaged Electron; root `package.json` restored from HEAD by `check-root-package-json.cjs`. |
+| `pnpm run verify:packaged -- --app-dir release/linux-unpacked` | **PASS**. 18,444 asar entries, 402 unpacked, 0 missing, 0 legacy Linux payloads. |
+| `pnpm run test:computer-use-linux:packaged` | **PASS, exit 0** in 38 s, mode `packaged-main`, **23/23 checks passed** on output scale 1.6 (Hyprland 0.57.1, GTK fixture 4.2.2). |
 
 Historical evidence location: `artifacts/packaged-acceptance-2026-11-08/validation.md` (not included in this repository; no public replacement is available here). A bounded 5-cycle repeated cold start against one isolated profile also passed (5/5 reached tray readiness, exit 0, schema stayed at 35, no `app.db.discarded-*`, no crash dumps); that is a restart check, **not** a soak.
 
