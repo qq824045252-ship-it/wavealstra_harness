@@ -11,7 +11,6 @@
 import type { AppDatabase } from "../db/AppDatabase";
 import { SemanticModelManager, SEMANTIC_DIMENSION, SEMANTIC_MODEL_ID, SEMANTIC_MODEL_VERSION } from "./SemanticModelManager";
 import { getSemanticRuntime, SemanticUnavailableError } from "./SemanticRuntime";
-import { SemanticWorkerHost } from "./SemanticWorkerHost";
 
 export { SEMANTIC_MODEL_ID, SEMANTIC_MODEL_VERSION, SEMANTIC_DIMENSION };
 export const SEMANTIC_THRESHOLD = 0.50; // cosine global: neg max 0.496 => 0.50 neg FP 0, semantic pos min 0.614 (semantic/long) safe; alias 0.408 filtered but abbreviation 3/3 via lexical
@@ -56,8 +55,6 @@ export function f32ToBlob(vec: Float32Array): Buffer {
 export class WorkspaceSemanticProvider {
   private readonly manager: SemanticModelManager;
   private readonly runtime: ReturnType<typeof getSemanticRuntime>;
-  private worker?: SemanticWorkerHost;
-  private indexedHashes = new Map<string, string>();
 
   constructor(private readonly db: AppDatabase, opts?: { manager?: SemanticModelManager; runtime?: ReturnType<typeof getSemanticRuntime> }) {
     this.manager = opts?.manager ?? new SemanticModelManager();
@@ -127,46 +124,20 @@ export class WorkspaceSemanticProvider {
     if (rows.length === 0) return [];
 
     const scored: Array<{ r: (typeof rows)[number]; s: number }> = [];
-    try {
-      this.worker ??= new SemanticWorkerHost();
-      const nextHashes = new Map<string, string>();
-      const upserts: Array<{ id: string; vector: Float32Array }> = [];
-      for (const r of rows) {
-        if (r.dimension !== SEMANTIC_DIMENSION || r.chunk_hash !== r.cur_hash) continue;
+    for (const r of rows) {
+      try {
+        if (r.dimension !== SEMANTIC_DIMENSION) continue;
+        if (r.chunk_hash !== r.cur_hash) continue;
         const raw = r.embedding as any;
         const byteLen = raw?.byteLength ?? raw?.length ?? 0;
         if (byteLen !== 4 * SEMANTIC_DIMENSION) continue;
         const vec = blobToF32(raw);
         if (vec.length !== SEMANTIC_DIMENSION) continue;
-        nextHashes.set(r.chunk_id, r.chunk_hash);
-        if (this.indexedHashes.get(r.chunk_id) !== r.chunk_hash) upserts.push({ id: r.chunk_id, vector: vec });
-      }
-      const deletes = [...this.indexedHashes.keys()].filter(id => !nextHashes.has(id));
-      if (upserts.length) await this.worker.upsert(upserts);
-      if (deletes.length) await this.worker.delete(deletes);
-      this.indexedHashes = nextHashes;
-      const top = await this.worker.search(qVec, Math.max(200, limit * 8));
-      const byId = new Map(rows.map(r => [r.chunk_id, r]));
-      for (const hit of top) {
-        const r = byId.get(hit.id);
-        if (r && Number.isFinite(hit.score)) scored.push({ r, s: hit.score });
-      }
-    } catch {
-      // The resident worker is an optimization; a failed worker falls back to the
-      // exact in-process scan so search never loses results.
-      scored.length = 0;
-      for (const r of rows) {
-        try {
-          if (r.dimension !== SEMANTIC_DIMENSION || r.chunk_hash !== r.cur_hash) continue;
-          const raw = r.embedding as any;
-          const byteLen = raw?.byteLength ?? raw?.length ?? 0;
-          if (byteLen !== 4 * SEMANTIC_DIMENSION) continue;
-          const vec = blobToF32(raw);
-          if (vec.length !== SEMANTIC_DIMENSION) continue;
-          const s = cosine(qVec, vec);
-          if (Number.isFinite(s)) scored.push({ r, s });
-        } catch { /* skip malformed rows */ }
-      }
+        let finiteVec = true; for (let k = 0; k < vec.length; k++) if (!Number.isFinite(vec[k]!)) { finiteVec = false; break; } if (!finiteVec) continue;
+        const s = cosine(qVec, vec);
+        if (!Number.isFinite(s)) continue;
+        scored.push({ r, s });
+      } catch { continue; }
     }
     const threshold = input.threshold ?? SEMANTIC_THRESHOLD;
     const filtered = scored.filter((x) => x.s >= threshold);

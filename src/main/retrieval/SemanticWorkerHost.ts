@@ -70,6 +70,9 @@ export class SemanticWorkerHost {
   private sequence = 0;
 
   constructor() {
+    // A resident optimization must never keep the host process alive after the
+    // owning window/service is gone (tests and app shutdown rely on this).
+    this.worker.unref();
     this.worker.on("message", (message: { id: number; ok: boolean; result?: unknown; error?: string }) => {
       const entry = this.pending.get(message.id);
       if (!entry) return;
