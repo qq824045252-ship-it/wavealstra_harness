@@ -19,11 +19,10 @@ import { DOTS_TASK_ID } from "@shared/dots";
  *
  * 安全边界：htmlPolicy="safe"（白名单标签渲染，其余转义；不执行 raw HTML / script）。
  */
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, lazy, memo, Suspense, useContext, useEffect, useMemo, useRef, useState } from "react";
 import MarkdownRender, { BlockquoteNode, setCustomComponents } from "markstream-react";
 import type { NodeComponentProps } from "markstream-react";
 import "markstream-react/index.css";
-import hljs from "highlight.js/lib/common";
 import { useAppStore } from "@/store/appStore";
 import { MdFileLink } from "@/components/common/MdFileLink";
 import { LocalFileChip } from "@/components/common/FileBadge";
@@ -33,10 +32,18 @@ import { looksLikeLocalFilePath } from "@/lib/localFilePath";
 import { parseReplyBlock, REPLY_CHART_FENCE, REPLY_TABLE_FENCE } from "@shared/chat-reply-content";
 import { replyCitationExcerpt, resolveReplyCitation } from "@shared/chat-reply-sources";
 import { ChatReplyChart, ChatReplyCitation, ChatReplyTable } from "./ChatReplyContent";
-import ChatReadingDialog from "./ChatReadingDialog";
-import ChatMermaid from "./ChatMermaid";
+const ChatReadingDialog = lazy(() => import("./ChatReadingDialog"));
+const ChatMermaid = lazy(() => import("./ChatMermaid"));
 import ChatCalloutFrame from "./ChatCalloutFrame";
 import { ChatImage } from "./ChatImage";
+
+type HighlightJs = typeof import("highlight.js/lib/common").default;
+let hljs: HighlightJs | undefined;
+let hljsLoading: Promise<HighlightJs> | undefined;
+function loadHljs(): Promise<HighlightJs> {
+  hljsLoading ??= import("highlight.js/lib/common").then((module) => (hljs = module.default));
+  return hljsLoading;
+}
 
 // ---------- markstream 节点形状（与 stream-markdown-parser 输出对齐） ----------
 
@@ -163,7 +170,9 @@ function ChatCodeBlockNode(props: NodeComponentProps<MarkstreamCodeBlockNode>): 
     if (!block) return null;
     return block.kind === "table" ? <ChatReplyTable data={block.data} /> : <ChatReplyChart data={block.data} />;
   }
-  if (language === "mermaid") return <ChatMermaid code={props.node.code ?? ""} loading={props.node.loading} />;
+  if (language === "mermaid") return <Suspense fallback={<pre className="md-fence-source">{props.node.code}</pre>}>
+    <ChatMermaid code={props.node.code ?? ""} loading={props.node.loading} />
+  </Suspense>;
   return <ChatOrdinaryCodeBlockNode {...props} />;
 }
 
@@ -183,16 +192,20 @@ function ChatOrdinaryCodeBlockNode({ node }: NodeComponentProps<MarkstreamCodeBl
       setHighlighted(null);
       return;
     }
+    let cancelled = false;
     const raf = requestAnimationFrame(() => {
-      try {
-        const known = lang && hljs.getLanguage(lang);
-        const out = known ? hljs.highlight(node.code, { language: lang }).value : hljs.highlightAuto(node.code).value;
-        setHighlighted(out);
-      } catch {
-        setHighlighted(null);
-      }
+      void loadHljs().then((module) => {
+        if (cancelled) return;
+        try {
+          const known = lang && module.getLanguage(lang);
+          const out = known ? module.highlight(node.code, { language: lang }).value : module.highlightAuto(node.code).value;
+          setHighlighted(out);
+        } catch {
+          setHighlighted(null);
+        }
+      }).catch(() => undefined);
     });
-    return () => cancelAnimationFrame(raf);
+    return () => { cancelled = true; cancelAnimationFrame(raf); };
   }, [node.code, lang, isStreaming, isMdFence, isSvgFence]);
 
   const [copied, setCopied] = useState(false);
@@ -228,11 +241,11 @@ function ChatOrdinaryCodeBlockNode({ node }: NodeComponentProps<MarkstreamCodeBl
       <pre className={highlighted ? "hljs" : undefined}>
         {displayCode}
       </pre>
-      {reading && <ChatReadingDialog title={lang ? `${lang} 代码` : "完整代码"} onClose={() => setReading(false)}
+      {reading && <Suspense fallback={null}><ChatReadingDialog title={lang ? `${lang} 代码` : "完整代码"} onClose={() => setReading(false)}
         actions={<><button type="button" className="chat-reading-button" onClick={() => setWrapped(value => !value)} aria-pressed={wrapped}>换行</button>
           <button type="button" className="chat-reading-button" onClick={copy}>{copied ? "已复制" : "复制代码"}</button></>}>
         <pre className={wrapped ? "chat-code-wrap" : undefined}>{displayCode}</pre>
-      </ChatReadingDialog>}
+      </ChatReadingDialog></Suspense>}
     </div>
   );
 }
@@ -547,4 +560,3 @@ function ChatMarkdown({
 }
 
 export default memo(ChatMarkdown);
-

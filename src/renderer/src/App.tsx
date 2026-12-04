@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import appIcon from "../../shared/assets/app.png";
 import { applyTheme } from "@/lib/theme";
 import { useAppStore } from "@/store/appStore";
@@ -7,21 +7,21 @@ import ChatView from "@/components/chat/ChatView";
 import ChatUploadPreview from "@/components/chat/ChatUploadPreview";
 import ArtifactPanel from "@/components/artifact/ArtifactPanel";
 import PanelResizeHandle from "@/components/artifact/PanelResizeHandle";
-import SettingsModal from "@/components/settings/SettingsModal";
-import UsageStatsPage from "@/components/account/UsageStatsPage";
-import AssistantPage from "@/components/pages/AssistantPage";
-import HubPage from "@/components/pages/HubPage";
-import ProjectsPage from "@/components/pages/ProjectsPage";
-import TaskBoardPage from "@/components/pages/TaskBoardPage";
-import AutomationPage from "@/components/pages/AutomationPage";
-import FilesPage from "@/components/pages/FilesPage";
-import LibraryPage from "@/components/pages/library/LibraryPage";
-import MailboxPage from "@/components/pages/MailboxPage";
-import NotificationsPage from "@/components/pages/NotificationsPage";
 import SubagentDrawer from "@/components/chat/SubagentDrawer";
 import PlaceholderPage from "@/components/pages/PlaceholderPage";
-import WorkspaceDetail from "@/components/workspace/WorkspaceDetail";
-import MyGadgetsView from "@/components/gadget/MyGadgetsView";
+const SettingsModal = lazy(() => import("@/components/settings/SettingsModal"));
+const UsageStatsPage = lazy(() => import("@/components/account/UsageStatsPage"));
+const AssistantPage = lazy(() => import("@/components/pages/AssistantPage"));
+const HubPage = lazy(() => import("@/components/pages/HubPage"));
+const ProjectsPage = lazy(() => import("@/components/pages/ProjectsPage"));
+const TaskBoardPage = lazy(() => import("@/components/pages/TaskBoardPage"));
+const AutomationPage = lazy(() => import("@/components/pages/AutomationPage"));
+const FilesPage = lazy(() => import("@/components/pages/FilesPage"));
+const LibraryPage = lazy(() => import("@/components/pages/library/LibraryPage"));
+const MailboxPage = lazy(() => import("@/components/pages/MailboxPage"));
+const NotificationsPage = lazy(() => import("@/components/pages/NotificationsPage"));
+const WorkspaceDetail = lazy(() => import("@/components/workspace/WorkspaceDetail"));
+const MyGadgetsView = lazy(() => import("@/components/gadget/MyGadgetsView"));
 import { canvasPanelWidth, PANEL_CHAT_MIN, PANEL_RAIL_WIDTH } from "@/lib/panelWidth";
 import { selectCanvasPanelOpen } from "@/store/app/selectors";
 import { subscribeGadgetBrowser } from "@/lib/gadgetBrowser";
@@ -228,6 +228,7 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
         <DesktopSectionVisibility visible={!settingsOpen}>
         <div className="desktop-page-underlay" hidden={settingsOpen}>
         {isTaskPage(page) && <Sidebar />}
+        <Suspense fallback={<div className="desktop-page-loading" aria-busy="true" />}>
         {page === "chat" ? (
           <>
             <div className="content-col">
@@ -285,12 +286,12 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
             phase="规划中 · 阶段 6"
           /></>
         )}
+        </Suspense>
         </div>
         </DesktopSectionVisibility>
-        {settingsOpen && <SettingsModal desktop />}
+        {settingsOpen && <Suspense fallback={null}><SettingsModal desktop /></Suspense>}
       </div>
       <SubagentDrawer />
     </div>
   );
 }
-
