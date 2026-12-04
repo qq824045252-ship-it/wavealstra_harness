@@ -331,6 +331,7 @@ export class ConnectorService {
 
   /** 从本地目录导入连接器包到用户市场，并立即安装其 Private Skills。 */
   importDirectory(inputDir: string): LocalConnectorDto {
+    ConnectorService.listCache = undefined;
     const source = findConnectorPackageDir(inputDir);
     const id = normalizeImportedConnectorId(basename(source));
     const marketRoot = importedConnectorMarketRoot();
@@ -407,6 +408,7 @@ export class ConnectorService {
    * 返回安装的技能名列表。
    */
   install(id: string): string[] {
+    ConnectorService.listCache = undefined;
     const key = id.trim().toLowerCase();
     const connector = this.list().find((c) => c.id.toLowerCase() === key || c.name.toLowerCase() === key);
     if (!connector) throw new Error(`未找到连接器: ${id}`);
@@ -483,6 +485,7 @@ export class ConnectorService {
    * 停用后其 Private Skills 不再进入会话候选技能集（getPrivateSkillDirs 过滤）。
    */
   setEnabled(id: string, enabled: boolean): void {
+    ConnectorService.listCache = undefined;
     // 注册目录名大小写随安装时的包名，调用方传入的 id 大小写不可控 → 按大小写不敏感解析。
     const regDir = resolveConnectorRegDir(id);
     if (!regDir) {
@@ -509,6 +512,7 @@ export class ConnectorService {
    * 非自有/共享技能绝不动。
    */
   uninstall(id: string): void {
+    ConnectorService.listCache = undefined;
     // 不依赖 list()（会过滤隐藏项）：直接按大小写不敏感解析注册目录
     let regDir: string | null = resolveConnectorRegDir(id);
     let connectorId = id;
@@ -635,6 +639,7 @@ export class ConnectorService {
    * 无磁盘路径时写入隐藏列表。
    */
   deleteFromMarket(id: string): void {
+    ConnectorService.listCache = undefined;
     const key = id.trim();
     if (!key) throw new Error("连接器 id 为空");
 
