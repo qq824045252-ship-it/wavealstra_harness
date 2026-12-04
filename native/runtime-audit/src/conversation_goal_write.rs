@@ -166,8 +166,8 @@ fn apply_create(
              JOIN works w ON w.work_id=s.work_id AND w.user_id=?1
              JOIN work_conversations c ON c.work_id=w.work_id AND c.conversation_id=?2
              WHERE (s.source_json ->> '$.taskId')=?2
-               AND (s.source_json ->> '$.conversationId')=?3
-               AND coalesce((s.source_json ->> '$.entryId'), (s.source_json ->> '$.messageId'))=?4
+               AND CAST((s.source_json ->> '$.conversationId') AS TEXT)=?3
+               AND CAST(coalesce((s.source_json ->> '$.entryId'), (s.source_json ->> '$.messageId')) AS TEXT)=?4
              ORDER BY w.created_at,s.work_id LIMIT 1",
             params![draft.user_id, draft.task_id, source.conversation_id, source.entry_id.as_ref().unwrap_or(&source.message_id)],
             |row| row.get(0),

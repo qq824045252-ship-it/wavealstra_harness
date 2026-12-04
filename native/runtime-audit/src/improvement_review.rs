@@ -423,13 +423,12 @@ fn source_context(
     evidence_refs_json: Option<&str>,
     input_snapshot_id: Option<&str>,
 ) -> Result<Value> {
-    let gen_str = generation.to_string();
     let read_diag = |table: &str| -> Result<Vec<Value>> {
         let sql = format!(
             "SELECT record_json FROM {table}
              WHERE task_id = ?1
-               AND ((CASE WHEN json_valid(record_json) THEN record_json END) ->> '$.conversationId') = ?2
-               AND ((CASE WHEN json_valid(record_json) THEN record_json END) ->> '$.generationTaskId') = ?3
+               AND CAST(((CASE WHEN json_valid(record_json) THEN record_json END) ->> '$.conversationId') AS TEXT) = ?2
+               AND CAST(json_extract((CASE WHEN json_valid(record_json) THEN record_json END), '$.generationTaskId') AS BIGINT) = ?3
                AND ((CASE WHEN json_valid(record_json) THEN record_json END) ->> '$.sourceKind') = ?4
                AND (((CASE WHEN json_valid(record_json) THEN record_json END) ->> '$.executionScope') = ?1
                     OR ((CASE WHEN json_valid(record_json) THEN record_json END) ->> '$.executionScope') IS NULL)
@@ -437,7 +436,7 @@ fn source_context(
         );
         let mut stmt = db.prepare(&sql)?;
         let rows = stmt
-            .query_map(params![task, conversation, gen_str, actor], |r| r.get::<_, String>(0))?
+            .query_map(params![task, conversation, generation, actor], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows
             .into_iter()

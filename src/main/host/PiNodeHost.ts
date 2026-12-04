@@ -918,6 +918,7 @@ export class PiNodeHost {
         const res = payload.wait
           ? await agent.waitForSubmission(receipt)
           : await agent.submissionStatus(receipt);
+        if (payload.wait) await this.flushDurableSnapshot(agent, receipt.taskId);
         return { status: "completed", result: res };
       }
       // Answers the thin client's resync with the live writer's epoch/revision, which

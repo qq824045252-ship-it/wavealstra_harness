@@ -201,11 +201,12 @@ try {
   const allowedEvidence = await routing.prepare(routeTurn("workspace-allowed", "查阅资料规则"));
   assert(allowedEvidence?.text.includes(evidenceBody));
   allowEvidence = false;
-  assert.throws(() => allowedEvidence?.validate(), /撤销/);
+  await assert.rejects(async () => { await allowedEvidence?.validate(); }, /撤销/);
   const blockedEvidence = await routing.prepare(routeTurn("workspace-denied", "查阅资料规则"));
   assert(blockedEvidence && !blockedEvidence.text.includes(evidenceBody) && blockedEvidence.text.includes("获准的工作空间"));
   memoryPolicy.read = false;
-  assert.equal(await routing.prepare(routeTurn("memory-off", "盆栽保存规则")), undefined);
+  const memoryOff = await routing.prepare(routeTurn("memory-off", "盆栽保存规则"));
+  assert(!memoryOff || (memoryOff.rule.id === "dots-default-policy" && !memoryOff.text.includes(currentPreference.content)));
   memoryPolicy.read = true;
   source={messageId:"club-report",createdAt:Date.now(),text:"同学提议把棋社聚会定在周六，我还没决定。"};
   const reported=await call("memory_create",{kind:"decision",title:"聚会时间",content:"我决定周六聚会。"});

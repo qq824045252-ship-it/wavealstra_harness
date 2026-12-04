@@ -857,7 +857,8 @@ export class DurableBotService {
         onSnapshot: snapshot => {
           this.workMetrics.project(taskId, snapshot);
           const { messages: _messages, epoch: _epoch, revision: _revision, ...state } = snapshot;
-          this.options.emit(previousSnapshot?.epoch === snapshot.epoch
+          const settledBusy = previousSnapshot?.busy === true && !snapshot.busy;
+          this.options.emit(previousSnapshot?.epoch === snapshot.epoch && !settledBusy
             ? { type: "durable_delta", taskId, delta: durableDelta(previousSnapshot, snapshot, state) }
             : { type: "durable_snapshot", taskId, snapshot });
           previousSnapshot = snapshot;

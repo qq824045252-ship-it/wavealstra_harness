@@ -3,7 +3,7 @@ import { DOTS_TASK_ID } from "../../shared/dots";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { join, resolve as resolvePath } from "node:path";
+import { join } from "node:path";
 import type {
   RemoteAcpCreateRequest,
   RemoteAcpCreateResponse,
@@ -23,6 +23,7 @@ import type { AppDatabase } from "../db/AppDatabase";
 import type { ExternalAgentRuntime } from "../external-agent/ExternalAgentRuntime";
 import type { ExternalAgentRunDto } from "../../shared/external-agent";
 import { getMyBuddyDir } from "../paths";
+import { samePath } from "../platform/core-client";
 import { mapRemoteAcpRun, mapRemoteTask } from "./RemoteDtoMapper";
 
 interface ProjectLookup { get(id: string): unknown | undefined }
@@ -395,7 +396,7 @@ export class RemoteTaskCommandService {
     newSession?: boolean,
   ): Promise<string | undefined> {
     if (newSession) return undefined;
-    const runs = this.externalAgent!.history(taskId).runs;
+    const runs = (await this.externalAgent!.readHistory(taskId)).runs;
     const requested = continueFromRunId?.trim();
     if (requested) {
       const run = runs.find((candidate) => candidate.runId === requested);
@@ -413,9 +414,10 @@ export class RemoteTaskCommandService {
   private async isResumableInTask(run: ExternalAgentRunDto, taskId: string): Promise<boolean> {
     if (!run.sessionId || !run.capabilities.resumeSupported) return false;
     try {
-      const current = await this.agent.resolveTaskExecutionWorkspaceCwdAsync(taskId);
-      const normalize = (value: string): string => resolvePath(value);
-      return normalize(run.cwd) === normalize(current);
+      const current = typeof this.agent.resolveTaskExecutionWorkspaceCwdAsync === "function"
+        ? await this.agent.resolveTaskExecutionWorkspaceCwdAsync(taskId)
+        : this.agent.resolveTaskExecutionWorkspaceCwd(taskId);
+      return samePath(run.cwd, current);
     } catch {
       return false;
     }

@@ -124,6 +124,7 @@ const agentStub = {
   getModeProfile: (id: string) => ({ labelZh: id, policy: { presets: [] } }),
   // 续聊判定要求「工作目录仍是本任务权威 root」：测试里任务 cwd 就是 workspace
   resolveTaskExecutionWorkspaceCwd: () => workspace,
+  resolveTaskExecutionWorkspaceCwdAsync: async () => workspace,
   abort: async () => undefined,
 } as never;
 const notifications = { unreadCount: () => 0, list: () => [], markRead: () => undefined, markAllRead: () => undefined, dismissAll: () => undefined } as never;

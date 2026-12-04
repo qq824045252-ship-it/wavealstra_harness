@@ -818,8 +818,8 @@ pub fn run(db: &mut Connection, request: Request) -> Result<Value> {
                     "SELECT generation_id, metadata FROM conversation_goal_generations
                      WHERE task_id=?1 AND conversation_id=?2 AND work_id=?3
                      AND (metadata ->> '$.child.id')=?4
-                     AND (metadata ->> '$.parent.conversationId')=?5
-                     AND (metadata ->> '$.parent.generationTaskId')=?6",
+                     AND CAST((metadata ->> '$.parent.conversationId') AS TEXT)=?5
+                     AND CAST(json_extract(metadata, '$.parent.generationTaskId') AS BIGINT)=?6",
                 )?;
                 let mut update = tx.prepare(
                     "UPDATE conversation_goal_generations SET metadata=?1

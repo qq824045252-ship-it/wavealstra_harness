@@ -2309,7 +2309,7 @@ pub fn apply_tx(tx: &Transaction<'_>, op: WorkOp) -> Result<Value> {
             let changes = conn.execute(
                 "INSERT INTO work_generated_artifacts(binding_id,path,digest,payload_json)
                  VALUES (?1,?2,?3,?4) ON CONFLICT(binding_id,path,digest) DO UPDATE SET payload_json=excluded.payload_json
-                 WHERE COALESCE((excluded.payload_json ->> '$.sourceEntryId'),'') > COALESCE((work_generated_artifacts.payload_json ->> '$.sourceEntryId'),'')",
+                 WHERE COALESCE(CAST(json_extract(excluded.payload_json,'$.sourceEntryId') AS BIGINT), -1) > COALESCE(CAST(json_extract(work_generated_artifacts.payload_json,'$.sourceEntryId') AS BIGINT), -1)",
                 params![binding_id, path, digest, payload_json],
             )?;
             Ok(json!({ "ok": true, "changes": changes }))
