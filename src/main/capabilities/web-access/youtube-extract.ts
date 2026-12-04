@@ -1,4 +1,17 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+
+function runExecFile(command: string, args: string[], options: Record<string, unknown>): Promise<Buffer | string> {
+	return new Promise((resolve, reject) => {
+		execFile(command, args, options as never, (error, stdout, stderr) => {
+			if (error) {
+				(error as Error & { stderr?: string }).stderr = String(stderr ?? "");
+				reject(error);
+				return;
+			}
+			resolve(stdout);
+		});
+	});
+}
 import { existsSync, readFileSync } from "node:fs";
 import { activityMonitor } from "./activity.ts";
 import { isGeminiWebAvailable, queryWithCookies } from "./gemini-web.ts";
@@ -154,10 +167,10 @@ function mapYtDlpError(err: unknown): string {
 
 export async function getYouTubeStreamInfo(videoId: string): Promise<StreamResult> {
 	try {
-		const output = execFileSync("yt-dlp", [
+		const output = String(await runExecFile("yt-dlp", [
 			"--print", "duration",
 			"-g", `https://www.youtube.com/watch?v=${videoId}`,
-		], { timeout: 15000, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] }).trim();
+		], { timeout: 15000, encoding: "utf-8" })).trim();
 		const lines = output.split(/\r?\n/);
 		const rawDuration = lines[0]?.trim();
 		const streamUrl = lines[1]?.trim();
@@ -172,10 +185,10 @@ export async function getYouTubeStreamInfo(videoId: string): Promise<StreamResul
 
 async function extractFrameFromStream(streamUrl: string, seconds: number): Promise<FrameResult> {
 	try {
-		const buffer = execFileSync("ffmpeg", [
+		const buffer = await runExecFile("ffmpeg", [
 			"-ss", String(seconds), "-i", streamUrl,
 			"-frames:v", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
-		], { maxBuffer: 5 * 1024 * 1024, timeout: 30000, stdio: ["pipe", "pipe", "pipe"] });
+		], { maxBuffer: 5 * 1024 * 1024, timeout: 30000, encoding: "buffer" }) as Buffer;
 		if (buffer.length === 0) return { error: "ffmpeg failed: empty output" };
 		return { data: buffer.toString("base64"), mimeType: "image/jpeg" };
 	} catch (err) {

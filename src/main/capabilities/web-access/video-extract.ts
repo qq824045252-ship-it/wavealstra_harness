@@ -1,4 +1,17 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+
+function runExecFile(command: string, args: string[], options: Record<string, unknown>): Promise<Buffer | string> {
+	return new Promise((resolve, reject) => {
+		execFile(command, args, options as never, (error, stdout, stderr) => {
+			if (error) {
+				(error as Error & { stderr?: string }).stderr = String(stderr ?? "");
+				reject(error);
+				return;
+			}
+			resolve(stdout);
+		});
+	});
+}
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve, extname, basename, join, dirname } from "node:path";
@@ -208,10 +221,10 @@ function mapFfprobeError(err: unknown): string {
 
 export async function extractVideoFrame(filePath: string, seconds: number = 1): Promise<FrameResult> {
 	try {
-		const buffer = execFileSync("ffmpeg", [
+		const buffer = await runExecFile("ffmpeg", [
 			"-ss", String(seconds), "-i", filePath,
 			"-frames:v", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
-		], { maxBuffer: 5 * 1024 * 1024, timeout: 10000, stdio: ["pipe", "pipe", "pipe"] });
+		], { maxBuffer: 5 * 1024 * 1024, timeout: 10000, encoding: "buffer" }) as Buffer;
 		if (buffer.length === 0) return { error: "ffmpeg failed: empty output" };
 		return { data: buffer.toString("base64"), mimeType: "image/jpeg" };
 	} catch (err) {
@@ -221,12 +234,12 @@ export async function extractVideoFrame(filePath: string, seconds: number = 1): 
 
 export async function getLocalVideoDuration(filePath: string): Promise<number | { error: string }> {
 	try {
-		const output = execFileSync("ffprobe", [
+		const output = String(await runExecFile("ffprobe", [
 			"-v", "quiet",
 			"-show_entries", "format=duration",
 			"-of", "csv=p=0",
 			filePath,
-		], { timeout: 10000, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] }).trim();
+		], { timeout: 10000, encoding: "utf-8" })).trim();
 		const duration = Number.parseFloat(output);
 		if (!Number.isFinite(duration)) return { error: "ffprobe failed: invalid duration output" };
 		return duration;
