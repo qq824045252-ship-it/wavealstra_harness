@@ -879,6 +879,71 @@ function testStoredReadCannotClaimBusy(): void {
   assert.equal(task().status, "in_progress");
 }
 
+/**
+ * Passive task-switch reads drop epoch/revision. When the stored transcript is unchanged,
+ * `projectDurableHistory` must skip the store write completely; when only one message changes,
+ * unchanged rows must keep their exact `ChatMessage` object identity so `memo(MessageItem)` holds.
+ */
+function testStoredReadPreservesUnchangedMessageIdentity(): void {
+  const harness = createRuntimeHarness();
+  harness.store.setState({
+    ...createAgentProjectionActions(harness.context),
+    reconcileTaskMessageArtifacts: () => undefined,
+  } as unknown as Partial<AppState>);
+  const snapshot = (secondText: string) =>
+    ({
+      backend: "pi-durable",
+      historyId: "history-stable",
+      conversationId: "conversation-stable",
+      toolMode: "native",
+      busy: false,
+      status: "completed",
+      queued: 0,
+      pendingInputs: [],
+      compacting: false,
+      messages: [
+        { id: "m-1", role: "user", text: "first question", createdAt: 10, entryId: "1" },
+        { id: "m-2", role: "assistant", text: secondText, createdAt: 20, entryId: "2", finalAssistantReply: true },
+      ],
+    }) as unknown as DurableBotSnapshot;
+
+  harness.store.getState().applyAgentPatch({
+    type: "durable_snapshot",
+    taskId: "task-a",
+    snapshot: snapshot("initial answer"),
+  });
+  const firstMessages = harness.store.getState().tasks[0].messages;
+  const firstRow0 = firstMessages[0];
+  const firstRow1 = firstMessages[1];
+  let notifications = 0;
+  const unsubscribe = harness.store.subscribe(() => { notifications += 1; });
+  try {
+    // Identical passive read (new object instances, epoch undefined): zero store writes.
+    harness.store.getState().applyAgentPatch({
+      type: "durable_snapshot",
+      taskId: "task-a",
+      snapshot: snapshot("initial answer"),
+    });
+    assert.equal(notifications, 0, "identical passive read must not trigger a store notification");
+    assert.equal(harness.store.getState().tasks[0].messages, firstMessages, "identical passive read must keep messages array reference");
+    assert.equal(harness.store.getState().tasks[0].messages[0], firstRow0);
+    assert.equal(harness.store.getState().tasks[0].messages[1], firstRow1);
+
+    // Passive read where only m-2 changed: m-1 keeps its exact object identity.
+    harness.store.getState().applyAgentPatch({
+      type: "durable_snapshot",
+      taskId: "task-a",
+      snapshot: snapshot("updated answer"),
+    });
+    assert.equal(notifications, 1, "changed passive read emits exactly one update");
+    const nextMessages = harness.store.getState().tasks[0].messages;
+    assert.equal(nextMessages[0], firstRow0, "unchanged message must keep its ChatMessage reference");
+    assert.notEqual(nextMessages[1], firstRow1, "changed message must produce an updated ChatMessage");
+  } finally {
+    unsubscribe();
+  }
+}
+
 async function main(): Promise<void> {
   testCoreDeltasImmediatelyReachStore();
   testAdjacentDeltaBoundaries();
@@ -893,8 +958,9 @@ async function main(): Promise<void> {
   await testExternalTaskDiscoveryKeepsApprovals();
   testStoreResourcesOutliveRuntimeDisposal();
   testStoredReadCannotClaimBusy();
+  testStoredReadPreservesUnchangedMessageIdentity();
   console.log(
-    "app store runtime: ok (stream ordering, lifecycle ownership, stale async reads, store resource lifetime, stored-read busy downgrade)",
+    "app store runtime: ok (stream ordering, lifecycle ownership, stale async reads, store resource lifetime, stored-read busy downgrade, passive row reuse)",
   );
 }
 

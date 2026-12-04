@@ -228,8 +228,11 @@ export async function verify() {
   const bRequests = () => held.filter(request => request.id === "B");
   await waitFor(() => bRequests().length === 1, () => "B did not issue its own earlier page request: " + scrollDetails());
   activate("A");
+  check(!document.body.textContent?.includes("正在加载历史对话"), "returning to a loaded task must not flash the blank loading state");
+  check(Boolean(shown("A", 186)), "returning to A must immediately restore its already-loaded earlier history without re-fetching: " + scrollDetails());
   await frame();
   activate("B");
+  check(!document.body.textContent?.includes("正在加载历史对话"), "returning to B must not flash the blank loading state");
   await waitFor(() => visibleRow()?.id === "msg-B-q261", "B's second activation did not restore its reading position");
   await frame();
   viewport().scrollTop = 640;

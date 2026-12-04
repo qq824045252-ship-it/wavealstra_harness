@@ -151,8 +151,9 @@ export function createTaskActivationActions(
           .getApi()
           ?.conversationRuntime?.snapshot(id)
           .then((snapshot) => {
-            set((state) => ({
-              tasks: state.tasks.map((candidate) => {
+            set((state) => {
+              let anyChanged = false;
+              const tasks = state.tasks.map((candidate) => {
                 if (candidate.id !== id) return candidate;
                 const assistantMessages = candidate.messages.filter(
                   (message) => message.role === "assistant",
@@ -193,18 +194,34 @@ export function createTaskActivationActions(
                   interactionsByMessage.set(resolvedMessageId, list);
                 }
                 const goal = snapshot.activeGoal ?? snapshot.goals?.find(item => item.id === candidate.activeGoal?.id);
+                const nextGoal = goal ? latestConversationGoal(candidate.activeGoal, goal) : candidate.activeGoal;
+                const goalChanged =
+                  nextGoal !== candidate.activeGoal &&
+                  JSON.stringify(nextGoal) !== JSON.stringify(candidate.activeGoal);
+                let messagesChanged = false;
+                const nextMessages = candidate.messages.map((message) => {
+                  const incoming = interactionsByMessage.get(message.id);
+                  if (!incoming) return message;
+                  if (
+                    message.interactions &&
+                    message.interactions.length === incoming.length &&
+                    JSON.stringify(message.interactions) === JSON.stringify(incoming)
+                  ) {
+                    return message;
+                  }
+                  messagesChanged = true;
+                  return { ...message, interactions: incoming };
+                });
+                if (!goalChanged && !messagesChanged) return candidate;
+                anyChanged = true;
                 return {
                   ...candidate,
-                  activeGoal: goal ? latestConversationGoal(candidate.activeGoal, goal) : candidate.activeGoal,
-                  messages: candidate.messages.map((message) => ({
-                    ...message,
-                    interactions:
-                      interactionsByMessage.get(message.id) ??
-                      message.interactions,
-                  })),
+                  activeGoal: goalChanged ? nextGoal : candidate.activeGoal,
+                  messages: messagesChanged ? nextMessages : candidate.messages,
                 };
-              }),
-            }));
+              });
+              return anyChanged ? { tasks } : state;
+            });
           })
           .catch((error) =>
             console.warn(
@@ -242,6 +259,7 @@ export function createTaskActivationActions(
         !hasMessages ||
         get().tasks.find((task) => task.id === id)?.durable !== undefined
       ) {
+        const messagesBeforeRead = task?.messages;
         void readTaskHistory(storeContext, id, (history) => {
             if (history.durable) {
               // 模型目录收缩后主进程会把失效的任务模型修复为可解析模型：这里同步任务与输入框，
@@ -254,23 +272,44 @@ export function createTaskActivationActions(
                 )
                   ? history.modelId
                   : undefined;
-              set((s) => ({
-                tasks: s.tasks.map((t) =>
-                  t.id === id
-                    ? {
-                        ...t,
-                        sessionRecovery: history.sessionRecovery,
-                        historyError: history.historyError,
-                        modelRecovery: history.modelRecovery,
-                        modelId: history.modelId ?? t.modelId,
-                      }
-                    : t,
+              const currentTask = get().tasks.find((t) => t.id === id);
+              const nextModelId = history.modelId ?? currentTask?.modelId;
+              const taskMetaChanged = Boolean(
+                currentTask && (
+                  JSON.stringify(currentTask.sessionRecovery) !== JSON.stringify(history.sessionRecovery) ||
+                  currentTask.historyError !== history.historyError ||
+                  JSON.stringify(currentTask.modelRecovery) !== JSON.stringify(history.modelRecovery) ||
+                  currentTask.modelId !== nextModelId
                 ),
-                ...(id !== DOTS_TASK_ID && s.activeTaskId === id && repairedModelId
-                  ? { activeModelId: repairedModelId }
-                  : {}),
-              }));
-              hydrateConversationRuntime();
+              );
+              const activeModelChanged = Boolean(
+                id !== DOTS_TASK_ID && get().activeTaskId === id && repairedModelId && get().activeModelId !== repairedModelId,
+              );
+              if (taskMetaChanged || activeModelChanged) {
+                set((s) => ({
+                  ...(taskMetaChanged
+                    ? {
+                        tasks: s.tasks.map((t) =>
+                          t.id === id
+                            ? {
+                                ...t,
+                                sessionRecovery: history.sessionRecovery,
+                                historyError: history.historyError,
+                                modelRecovery: history.modelRecovery,
+                                modelId: history.modelId ?? t.modelId,
+                              }
+                            : t,
+                        ),
+                      }
+                    : {}),
+                  ...(id !== DOTS_TASK_ID && s.activeTaskId === id && repairedModelId
+                    ? { activeModelId: repairedModelId }
+                    : {}),
+                }));
+              }
+              if (!hasMessages || currentTask?.messages !== messagesBeforeRead) {
+                hydrateConversationRuntime();
+              }
               return;
             }
             const combinedHistoryMessages = history.messages ?? [];
