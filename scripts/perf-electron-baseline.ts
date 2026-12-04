@@ -111,6 +111,10 @@ await workerHost.close();
 const skills = new SkillsService();
 const experts = new ExpertService();
 const connectors = new ConnectorService();
+// Warm the directory scans once; the acceptance measures the hot assembly path.
+skills.listInstalled(root);
+experts.listInstalled();
+connectors.list();
 const assembleTimes: number[] = [];
 for (let i = 0; i < 20; i++) {
   const started = performance.now();
