@@ -69,9 +69,8 @@ const TURN_TOP_OFFSET = 8;
 const RECENT_CHAT_ROWS = 100;
 const OLDER_HISTORY_EDGE_PX = 360;
 
-/** An explicit jump mounts estimated rows. Place synchronously before paint, then settle after adjacent rows measure. */
+/** An explicit jump mounts estimated rows. Release it after the adjacent rows measure. */
 function settleChatPlacement(place: () => void, finish: () => void): () => void {
-  place();
   let remaining = 3;
   let frame = requestAnimationFrame(function settle() {
     place();
@@ -309,27 +308,16 @@ function HistoryPopup({ messages, taskId, historyId, onClose, onJumpToMessage }:
   );
 }
 
-type ReadingPosition = { messageId?: string; offset: number; following: boolean; scrollTop?: number };
+type ReadingPosition = { messageId?: string; offset: number; following: boolean };
 const readingPositions = new Map<string, ReadingPosition>();
-const savedFloors = new Map<string, string | null>();
-const MAX_SAVED_FLOORS = 64;
-
-function rememberFloor(key: string, rowKey: string | null): void {
-  savedFloors.delete(key);
-  savedFloors.set(key, rowKey);
-  if (savedFloors.size > MAX_SAVED_FLOORS) {
-    const oldest = savedFloors.keys().next().value;
-    if (oldest !== undefined) savedFloors.delete(oldest);
-  }
-}
 
 function readPosition(scroller: HTMLElement, following: boolean): ReadingPosition {
   const top = scroller.getBoundingClientRect().top;
   for (const row of scroller.querySelectorAll<HTMLElement>(".chat-virtual-rows > [role=listitem]")) {
     const rect = row.getBoundingClientRect();
-    if (rect.bottom > top) return { messageId: row.id.slice(4), offset: rect.top - top, following, scrollTop: scroller.scrollTop };
+    if (rect.bottom > top) return { messageId: row.id.slice(4), offset: rect.top - top, following };
   }
-  return { offset: 0, following, scrollTop: scroller.scrollTop };
+  return { offset: 0, following };
 }
 
 export default function ChatView(): React.JSX.Element {
@@ -412,16 +400,8 @@ export default function ChatView(): React.JSX.Element {
   const showLatest = useAppStore(s => task?.id !== undefined && s.chatLatestTarget === task.id);
   const rows = useMemo(() => buildChatMessageRows(task?.id, displayMessages, dotsDelegations.rows, taskDelivery),
     [task?.id, displayMessages, dotsDelegations.rows, taskDelivery]);
-  const [floor, setFloorState] = useState<{ key: string; rowKey: string | null }>();
-  const setFloor = useCallback((next: { key: string; rowKey: string | null }) => {
-    rememberFloor(next.key, next.rowKey);
-    setFloorState(next);
-  }, []);
-  const savedFloor = floor?.key === readingKey
-    ? floor
-    : readingKey && savedFloors.has(readingKey)
-      ? { key: readingKey, rowKey: savedFloors.get(readingKey)! }
-      : undefined;
+  const [floor, setFloor] = useState<{ key: string; rowKey: string | null }>();
+  const savedFloor = floor?.key === readingKey ? floor : undefined;
   const recentStart = Math.max(0, rows.length - RECENT_CHAT_ROWS);
   const floorIndex = savedFloor?.rowKey === null ? 0 : rows.findIndex(row => row.key === savedFloor?.rowKey);
   const startIndex = floorIndex < 0 ? recentStart : floorIndex;
@@ -480,12 +460,7 @@ export default function ChatView(): React.JSX.Element {
     const reply = displayMessages[index + 1];
     return reply?.role === "assistant" ? reply : displayMessages[index];
   }, [displayMessages, turnTarget, activeChatId, notificationTarget]);
-  const savedPosition = readingKey ? readingPositions.get(readingKey) : undefined;
-  const restoringSavedId = openedHistoryRef.current !== readingKey && savedPosition && !savedPosition.following
-    ? savedPosition.messageId
-    : undefined;
-  const initialScrollOffset = savedPosition && !savedPosition.following ? savedPosition.scrollTop : undefined;
-  const targetId = pendingJump?.messageId ?? turnMessage?.id ?? restoringSavedId;
+  const targetId = pendingJump?.messageId ?? turnMessage?.id;
   const targetIndex = targetId ? rows.findIndex(row => row.message.id === targetId) : -1;
   const firstVisibleIndex = targetIndex >= 0 ? Math.min(startIndex, targetIndex) : startIndex;
   const visibleRows = useMemo(() => rows.slice(firstVisibleIndex), [rows, firstVisibleIndex]);
@@ -658,17 +633,13 @@ export default function ChatView(): React.JSX.Element {
     if (firstOpen && !localQuestionArrived) {
       const saved = readingPositions.get(readingKey);
       if (saved?.messageId && !saved.following) {
-        if (rows.some(row => row.message.id === saved.messageId)) {
-          setHistoryJump({ key: readingKey, messageId: saved.messageId, offset: saved.offset });
-        } else {
-          void jumpToHistoryQuestion(saved.messageId, saved.offset);
-        }
+        void jumpToHistoryQuestion(saved.messageId, saved.offset);
         return;
       }
     }
     if (firstOpen || localQuestionArrived) pinUserMessageToTop();
   }, [task?.id, readingKey, hasMessages, history.loading, latestUserMessageId, showLatest, notificationTarget, turnTarget?.taskId,
-    rows, pinUserMessageToTop, scrollToLatest, jumpToHistoryQuestion]);
+    pinUserMessageToTop, scrollToLatest, jumpToHistoryQuestion]);
 
   useLayoutEffect(() => {
     if (!turnMessage || history.loading) return;
@@ -1065,8 +1036,6 @@ export default function ChatView(): React.JSX.Element {
             onGoalCreated={setSelectedMessageGoal}
             toolFocusMessageId={notificationTarget?.toolCallId ? turnMessage?.id : undefined}
             taskId={task.id}
-            readingKey={readingKey}
-            initialScrollOffset={initialScrollOffset}
             messages={displayMessages}
             artifacts={artifacts}
             visibleArtifacts={visibleArtifacts}
