@@ -149,5 +149,8 @@ try {
   for (const result of results) console.log(`  ${result}`);
 } finally {
   assert(resolve(root).startsWith(join(tempBase, "mybuddy-db-discard-")));
-  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+  // Windows can hold the temp directory briefly after SQLite closes; cleanup
+  // must not mask the actual schema assertions.
+  try { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 }); }
+  catch (error) { console.warn("[db-schema-discard] cleanup skipped", error instanceof Error ? error.message : error); }
 }

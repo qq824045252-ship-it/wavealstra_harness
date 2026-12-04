@@ -192,6 +192,7 @@ import type {
 } from "../shared/artifact-ipc";
 import { AgentService } from "./agent/AgentService";
 import { armStartupReport, onStartupReport, startupMark, startupMarkEnabled } from "./perf/startupMarks";
+import { probeStartupPhase, startMainLoopProbe } from "./perf/MainLoopProbe";
 import { createTaskInteractionNotificationListener, publishTaskLifecycleNotification } from "./notification/TaskLifecycleNotifications";
 import { ExternalAgentRuntime } from "./external-agent/ExternalAgentRuntime";
 import { ExternalAgentIpc, type ExternalAgentId, type ExternalAgentPromptRequest, type ExternalAgentResolvePermissionRequest, type ExternalAgentSetConfigOptionRequest } from "../shared/external-agent";
@@ -607,6 +608,7 @@ function createWindow(): void {
 
   botManagementWindow = win;
   startupMark("windowCreated");
+  probeStartupPhase("windowCreated");
   win.once("closed", () => { if (botManagementWindow === win) botManagementWindow = null; });
   setUiAutomationMainWindow(win);
   applyPlatformWindowIdentity(win, shellOptions);
@@ -673,6 +675,7 @@ function createWindow(): void {
   win.webContents.on("did-finish-load", () => {
     rendererCrashReloads = 0;
     startupMark("rendererLoaded");
+    probeStartupPhase("rendererLoaded");
     win.webContents.send("theme:request");
     if (process.env.MYBUDDY_PERF_STARTUP === "1" && !perfStartupReported) {
       perfStartupReported = true;
@@ -3192,6 +3195,7 @@ function registerIpc(): void {
 
 app.whenReady().then(async () => {
   if (!hostDataLease) return;
+  if (process.env.MYBUDDY_PERF_PROBE === "1") startMainLoopProbe();
   // Issue #17 A1: phase marks are opt-in and exit once the required phases are recorded.
   if (startupMarkEnabled()) {
     onStartupReport(() => app.exit(0));
@@ -3230,6 +3234,7 @@ app.whenReady().then(async () => {
   // 决策结果缓存于 paths 模块，后续 getters 与本次一致。
   const workspacesMigration = migrateLegacyTaskWorkspacesDirs();
   db = new AppDatabase();
+  probeStartupPhase("dbOpened");
   notificationService = new NotificationService(db);
   notificationService.setChangedListener((event) => {
     broadcastToWindows(NotificationIpc.changed, event);
@@ -3875,11 +3880,13 @@ app.whenReady().then(async () => {
   });
   agentService.setLocalWorkflowServices({ cron: cronService, terminal: new TaskTerminalService(terminalHost) });
   await agentService.init();
+  probeStartupPhase("agentInit");
   // User-requested design retirement: use the same recoverable deletion as the task UI.
   for (const legacy of db.listTasks().filter(task => (task.welcomeMode as string) === "design")) {
     if (db.getTaskExecutionWorkspaceState(legacy.id)?.state !== "trashed") await taskLifecycle.trash(legacy.id);
   }
   registerIpc();
+  probeStartupPhase("ipcRegistered");
   // Subagent 是编译内建能力：直接把 backend 接入稳定 IPC host，不扫描用户目录。
   try {
     installBuiltinSubagentIpc();
@@ -3921,6 +3928,7 @@ app.whenReady().then(async () => {
     ]),
   );
   compositionReady = true;
+  probeStartupPhase("compositionReady");
   if (!residentLifecycle.resident || interfaceRequested) createWindow();
   else {
     trayService = new TrayService();

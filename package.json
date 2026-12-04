@@ -677,6 +677,7 @@
     "test:bot-history-paging-sqlite": "esbuild scripts/bot-history-paging-sqlite-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/bot-history-paging-sqlite-test.mjs && node scripts/test-guard.mjs out/tests/bot-history-paging-sqlite-test.mjs",
     "test:bot-work-summary-query": "esbuild scripts/bot-work-summary-query-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/bot-work-summary-query-test.cjs --external:better-sqlite3 --external:onnxruntime-node --external:electron --alias:@shared=./src/shared && node scripts/test-guard.mjs out/tests/bot-work-summary-query-test.cjs",
     "perf:bot-database": "node scripts/db-growth-perf-run.mjs",
+    "perf:electron-baseline": "esbuild scripts/perf-electron-baseline.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/perf-electron-baseline.mjs --alias:@=./src/renderer/src --alias:@shared=./src/shared --alias:electron=./scripts/arch-electron-stub.ts && node scripts/test-guard.mjs out/tests/perf-electron-baseline.mjs",
     "perf:bot-history": "node scripts/perf-bot-history-query.mjs",
     "test:bot-history-query": "node scripts/perf-bot-history-query.mjs --correctness-only",
     "test:bot-completion-evidence": "esbuild scripts/bot-completion-evidence-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/bot-completion-evidence-test.mjs && node scripts/test-guard.mjs out/tests/bot-completion-evidence-test.mjs",

@@ -252,13 +252,13 @@ function sameLegacyTaskExecutionWorkspaceStateRow(
  * deleted with its SQLite sidecars before materializing an empty current database.
  * Probe/deletion failures abort startup; they are never treated as an old schema.
  */
-function resetIncompatibleDatabaseFile(dbPath: string): void {
+function resetIncompatibleDatabaseFile(dbPath: string, knownVersion?: number): void {
   if (dbPath === ":memory:") return;
   const dbExisted = existsSync(dbPath);
   const files = ["-wal", "-shm", "-journal", ""].map(suffix => `${dbPath}${suffix}`);
   if (!files.some(file => existsSync(file))) return;
-  let version: number | undefined;
-  if (dbExisted) {
+  let version: number | undefined = knownVersion;
+  if (version === undefined && dbExisted) {
     const probe = new Database(dbPath, { readonly: true, fileMustExist: true });
     try { version = Number(probe.pragma("user_version", { simple: true })); }
     finally { probe.close(); }
@@ -296,7 +296,8 @@ function resetIncompatibleDatabaseFile(dbPath: string): void {
 }
 
 export class AppDatabase {
-  private readonly db: Database.Database;
+  private db: Database.Database;
+  private readonly statementCache = new Map<string, Database.Statement>();
   private expertBindingReader?: (taskId: string) => import("../../shared/expert-binding").TaskExpertBindingDto | null;
   /** List projection reads every task's binding in one query instead of one per row. */
   private expertBindingBatchReader?: (taskIds: readonly string[]) => Map<string, import("../../shared/expert-binding").TaskExpertBindingDto | null>;
@@ -310,19 +311,70 @@ export class AppDatabase {
   }
 
   constructor(dbPath = getDbPath()) {
-    resetIncompatibleDatabaseFile(dbPath);
-    this.db = new Database(dbPath);
-    this.db.pragma("journal_mode = WAL");
-    // Table rebuild migrations must run with FK checks disabled. Enforcement is
-    // enabled for every product connection immediately after migration.
-    this.db.pragma("foreign_keys = OFF");
-    try {
-      this.migrate();
-    } catch (cause) {
-      this.db.close();
-      throw new Error(`数据库初始化失败：${cause instanceof Error ? cause.message : String(cause)}`);
+    const existed = existsSync(dbPath);
+    const orphanSidecars = !existed && ["-wal", "-shm", "-journal"].some(suffix => existsSync(`${dbPath}${suffix}`));
+    const malformedSidecar = existed && ["-wal", "-shm", "-journal"].some(suffix => {
+      const file = `${dbPath}${suffix}`;
+      try { return existsSync(file) && statSync(file).isDirectory(); } catch { return false; }
+    });
+    if (malformedSidecar) {
+      // A directory in place of a journal cannot be opened by SQLite; the reset
+      // path reports the deletion failure with the actionable message.
+      resetIncompatibleDatabaseFile(dbPath);
+    } else if (!existed && orphanSidecars) {
+      // No main database means no version to trust; drop orphan journal files first.
+      resetIncompatibleDatabaseFile(dbPath);
     }
-    this.db.pragma("foreign_keys = ON");
+    this.db = new Database(dbPath, { timeout: 5000 });
+    this.db.pragma("journal_mode = WAL");
+    this.db.exec("PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -64000; PRAGMA mmap_size = 268435456;");
+    // Reuse prepared statements for the lifetime of the connection. The wrapper
+    // keeps every existing this.db.prepare(sql) call site unchanged.
+    const prepare = this.db.prepare.bind(this.db);
+    this.db.prepare = ((sql: string) => {
+      let statement = this.statementCache.get(sql);
+      if (!statement) {
+        const created = prepare(sql);
+        statement = created;
+        this.statementCache.set(sql, created);
+      }
+      return statement;
+    }) as Database.Database["prepare"];
+    try {
+      const version = Number(this.db.pragma("user_version", { simple: true }));
+      if (existed && version !== CURRENT_DATABASE_SCHEMA_VERSION) {
+        this.db.close();
+        resetIncompatibleDatabaseFile(dbPath, version);
+        this.statementCache.clear();
+        this.db = new Database(dbPath, { timeout: 5000 });
+        this.db.pragma("journal_mode = WAL");
+        this.db.exec("PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -64000; PRAGMA mmap_size = 268435456;");
+        const prepare = this.db.prepare.bind(this.db);
+        this.db.prepare = ((sql: string) => {
+          let statement = this.statementCache.get(sql);
+          if (!statement) {
+            const created = prepare(sql);
+            statement = created;
+            this.statementCache.set(sql, created);
+          }
+          return statement;
+        }) as Database.Database["prepare"];
+      }
+      // Table rebuild migrations must run with FK checks disabled. Enforcement is
+      // enabled for every product connection immediately after migration.
+      if (version !== CURRENT_DATABASE_SCHEMA_VERSION || !this.schemaMaterialized()) {
+        this.db.pragma("foreign_keys = OFF");
+        this.migrate();
+      }
+      this.db.pragma("foreign_keys = ON");
+    } catch (cause) {
+      try { if (this.db.open) this.db.close(); } catch { /* preserve the original failure */ }
+      throw new Error(`数据库初始化失败：${cause instanceof Error ? cause.message : String(cause)}`);
+    } finally {
+      // Migration-time statements are discarded so runtime never reuses a statement
+      // prepared against an older schema.
+      this.statementCache.clear();
+    }
   }
 
   /** 共享 SQLite 连接（ArtifactRepository 复用同一连接，§6：优先使用现有 SQLite） */
@@ -349,6 +401,7 @@ export class AppDatabase {
         `数据库版本 ${startVersion} 与当前开发 schema ${CURRENT_DATABASE_SCHEMA_VERSION} 不一致；文件库应在打开前被重建`,
       );
     }
+    if (startVersion === CURRENT_DATABASE_SCHEMA_VERSION && this.schemaMaterialized()) return;
 
     this.db.transaction(() => {
       // Existing files must already use CURRENT; new databases are materialized directly.
@@ -399,8 +452,18 @@ export class AppDatabase {
         JOIN tasks t ON t.id = g.task_id WHERE t.space_id IS NOT ('sp-gw-' || g.channel_id)`).all() as
         Array<{ task_id: string; channel_id: string }>;
       for (const row of unbound) this.bindGatewayConversationSpace(row.task_id, row.channel_id);
+      this.db.exec("CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+      this.db.prepare("INSERT INTO app_meta (key, value) VALUES ('schema_materialized', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+        .run(String(CURRENT_DATABASE_SCHEMA_VERSION));
       this.db.pragma(`user_version = ${CURRENT_DATABASE_SCHEMA_VERSION}`);
     })();
+  }
+
+  /** A completed materialization wrote this marker in the same transaction as every ensured table. */
+  private schemaMaterialized(): boolean {
+    const row = this.db.prepare(`SELECT (SELECT value FROM app_meta WHERE key='schema_materialized') AS value
+      FROM sqlite_master WHERE type='table' AND name='app_meta'`).get() as { value?: string } | undefined;
+    return row?.value === String(CURRENT_DATABASE_SCHEMA_VERSION);
   }
 
   /** Persisted scene id moved from "bot" to "general"; migrate rows in place. */
@@ -4044,6 +4107,8 @@ export class AppDatabase {
   }
 
   close(): void {
+    this.statementCache.clear();
+    this.db.pragma("wal_checkpoint(TRUNCATE)");
     this.db.close();
   }
 
