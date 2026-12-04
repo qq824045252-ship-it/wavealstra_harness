@@ -487,6 +487,8 @@
     "test:dots-actions": "node scripts/run-dots-test.mjs actions",
     "test:dots-google": "esbuild scripts/dots-google-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/dots-google-test.mjs && node scripts/test-guard.mjs out/tests/dots-google-test.mjs",
     "test:dots-discovery": "esbuild scripts/dots-discovery-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/dots-discovery-test.mjs && node scripts/test-guard.mjs out/tests/dots-discovery-test.mjs",
+    "test:todo-inbox": "esbuild scripts/todo-inbox-test.ts --bundle --platform=node --format=esm --packages=external --alias:@=./src/renderer/src --alias:@shared=./src/shared --outfile=out/tests/todo-inbox-test.mjs && node scripts/test-guard.mjs out/tests/todo-inbox-test.mjs",
+    "test:todo-cron-sync": "esbuild scripts/todo-cron-sync-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/todo-cron-sync-test.mjs && node scripts/test-guard.mjs out/tests/todo-cron-sync-test.mjs",
     "test:dots-dispatch-failure": "node scripts/run-dots-test.mjs dispatch-failure",
     "test:dots-delivery": "node scripts/run-dots-test.mjs delivery",
     "test:dots-reply-recovery": "node scripts/run-dots-test.mjs reply-recovery",

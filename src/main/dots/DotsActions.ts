@@ -10,6 +10,9 @@ import { dotsGoalConclusion } from "./DotsGoalConclusion";
 import { dotsCalendarContext } from "./DotsCalendar";
 import { dotsResultExcerpt, nativeResultHits, readNativeResultText, type NativeResultHit } from "./DotsNativeResults";
 import { resolvedPathKey } from "../platform/paths";
+import { TodoInboxService } from "../todo/TodoInboxService";
+import { formatDotsTodoTitle, type DotsTodoDto, type DotsTodoStatus } from "../../shared/todo-domain";
+import { AppSettingsStore } from "../AppSettingsStore";
 import { limitTaskTitle } from "../../shared/task-title";
 import { DotsFileWatches } from "./DotsFileWatches";
 import { readDotsLibrary } from "./DotsLibrary";
@@ -57,7 +60,14 @@ export interface DotsActionInput {
   steps?: string[];
   itemId?: string;
   version?: number;
-  action: "materials" | "read_material" | "find_tasks" | "task" | "execution_configs" | "spaces" | "files" | "read_file" | "bind" | "create_space" | "rename" | "defer" | "delegate" | "steer" | "pause" | "stop" | "resume" | "follow_up" | "answer" | "deliveries" | "watch_file" | "file_watches" | "cancel_watch" | "pause_all" | "stop_all" | "pause_proactive" | "resume_proactive";
+  action: "materials" | "read_material" | "find_tasks" | "task" | "execution_configs" | "spaces" | "files" | "read_file" | "bind" | "create_space" | "rename" | "defer" | "delegate" | "steer" | "pause" | "stop" | "resume" | "follow_up" | "answer" | "deliveries" | "watch_file" | "file_watches" | "cancel_watch" | "pause_all" | "stop_all" | "pause_proactive" | "resume_proactive"
+    | "todos" | "todo_get" | "todo_create" | "todo_update" | "todo_complete" | "todo_reopen" | "todo_snooze" | "todo_archive";
+  todoId?: string;
+  todoFilter?: "inbox" | "today" | "overdue" | "done" | "archive";
+  todoTitle?: string;
+  todoNote?: string;
+  todoDueAt?: number;
+  todoSnoozeUntil?: number;
   deferredId?: string;
   memoryRefs?: AgentPromptRequest["dotsMemoryRefs"];
   requiredCapabilities?: AgentPromptRequest["dotsRequiredCapabilities"];
@@ -86,6 +96,34 @@ function required(value: string | undefined, field: string) {
   if (!value?.trim()) throw new Error("缺少" + field);
   return value.trim();
 }
+
+const TODO_SOURCE_NAMES: Record<DotsTodoDto["sourceKind"], string> = {
+  reminder: "提醒", digest: "订阅", task: "任务", manual: "随手记",
+};
+
+/** 对话里回给模型的一条待办摘要：够它判断，不塞整段正文。 */
+function todoLine(todo: DotsTodoDto, now = Date.now()) {
+  const overdue = todo.dueAt != null && todo.dueAt < now && (todo.status === "inbox" || todo.status === "doing");
+  return {
+    id: todo.id,
+    title: formatDotsTodoTitle(todo),
+    source: TODO_SOURCE_NAMES[todo.sourceKind],
+    status: todo.status,
+    ...(todo.body ? { body: todo.body.length > 400 ? todo.body.slice(0, 399) + "…" : todo.body } : {}),
+    ...(todo.dueAt != null ? { dueAt: todo.dueAt } : {}),
+    ...(todo.mergedCount > 1 ? { mergedCount: todo.mergedCount } : {}),
+    ...(overdue ? { overdue: true } : {}),
+    unread: todo.readAt == null,
+    updatedAt: todo.updatedAt,
+  };
+}
+
+function sameLocalDay(at: number, now: number): boolean {
+  const a = new Date(at);
+  const b = new Date(now);
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
 function dotsRequestDigest(sourceId: string, value: string) {
   return createHash("sha256").update(JSON.stringify([sourceId, value])).digest("hex");
 }
@@ -167,6 +205,8 @@ export class DotsActions {
   private readonly handoffs = new Map<string, Promise<unknown>>();
   private readonly followups: DotsFollowup;
   private readonly deferred: DotsDeferredRequirements;
+  /** 对话内的待办读写；只读查询绝不写 read_at，否则会把自己的跟催关掉。 */
+  private readonly todos: TodoInboxService;
   private readonly watches: DotsFileWatches;
   private controlRecovery?: Promise<void>;
 
@@ -174,6 +214,7 @@ export class DotsActions {
     private readonly board = new TaskBoardRepository(db.connection)) {
     this.foreground = new DotsForegroundReads(db.connection);
     this.deferred = new DotsDeferredRequirements(db.connection);
+    this.todos = new TodoInboxService({ fixture: db.connection }, new AppSettingsStore());
     db.connection.exec(`CREATE TABLE IF NOT EXISTS dots_control_batches(id TEXT PRIMARY KEY, selection TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS dots_proactive_pauses(scope TEXT PRIMARY KEY,timer_ids TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS dots_continuation_targets(source TEXT NOT NULL,task_id TEXT NOT NULL,
@@ -990,6 +1031,22 @@ ${input.text}`),
     };
   }
 
+  /** 待办必须按 id 操作；找不到就明确要求重新读取，而不是猜一条相似的。 */
+  private async requireTodo(id: string | undefined): Promise<DotsTodoDto> {
+    const todoId = required(id, "待办 id");
+    const todo = await this.todos.getAsync(todoId);
+    if (!todo) throw new Error("没找到这条待办。请先用 todos 核对 id，再操作。");
+    return todo;
+  }
+
+  private async setTodoStatus(id: string | undefined, status: DotsTodoStatus) {
+    const todo = await this.requireTodo(id);
+    const result = await this.todos.setStatusAsync(todo.id, status, todo.updatedAt);
+    if (result === "stale") throw new Error("这条待办刚被改过，请先用 todos 重新读取再操作。");
+    if (result === "missing") throw new Error("这条待办不在了。");
+    return { id: todo.id, status, changed: result === "saved" };
+  }
+
   async execute(caller: string, source: string | undefined, input: DotsActionInput, originalText?: string, origin?:DotsReplyOrigin, receivedAt?: number, foreground?: {
     read?: true;
     revisions?: string[];
@@ -1109,6 +1166,61 @@ ${input.text}`),
         const task = await this.inspectTask(input, foreground?.offerFollowUp);
         const deferred = this.deferred.pending(task.id, origin?.conversationId);
         return { ...task, ...(deferred.length ? { deferred } : {}) };
+      }
+      case "todos": {
+        // 只读：任何查询都不写 read_at，否则 Dots 会把自己的跟催关掉。
+        const now = Date.now();
+        const wanted = input.todoFilter ?? "inbox";
+        const statuses: DotsTodoStatus[] | undefined = wanted === "inbox" || wanted === "overdue" || wanted === "today"
+          ? ["inbox", "doing"]
+          : wanted === "done" ? ["done"] : ["done", "archived"];
+        const rows = await this.todos.listAsync({ statuses, query: input.query, limit: 60 });
+        const scoped = wanted === "today" ? rows.filter(todo => sameLocalDay(todo.createdAt, now))
+          : wanted === "overdue" ? rows.filter(todo => todo.dueAt != null && todo.dueAt < now)
+            : rows;
+        return {
+          count: scoped.length,
+          ...(scoped.length > 20 ? { shown: 20, hint: "条目较多，建议用 query 缩小范围或用 todoFilter 切换范围。" } : {}),
+          items: scoped.slice(0, 20).map(todo => todoLine(todo, now)),
+          note: "查询不会改变未读与跟催状态。",
+        };
+      }
+      case "todo_get": {
+        return todoLine(await this.requireTodo(input.todoId));
+      }
+      case "todo_create": {
+        const created = await this.todos.createAsync({
+          title: required(input.todoTitle, "待办标题"),
+          body: input.todoNote,
+          dueAt: input.todoDueAt,
+        });
+        return todoLine(created);
+      }
+      case "todo_update": {
+        const todo = await this.requireTodo(input.todoId);
+        const status = await this.todos.updateAsync({
+          id: todo.id,
+          title: input.todoTitle,
+          body: input.todoNote,
+          dueAt: input.todoDueAt,
+          expectedUpdatedAt: todo.updatedAt,
+        });
+        if (status === "stale") throw new Error("这条待办刚被改过，请先用 todos 重新读取再操作。");
+        return { id: todo.id, status };
+      }
+      case "todo_complete":
+        return this.setTodoStatus(input.todoId, "done");
+      case "todo_reopen":
+        return this.setTodoStatus(input.todoId, "inbox");
+      case "todo_archive":
+        return this.setTodoStatus(input.todoId, "archived");
+      case "todo_snooze": {
+        const todo = await this.requireTodo(input.todoId);
+        const until = input.todoSnoozeUntil;
+        if (typeof until !== "number" || !Number.isFinite(until)) throw new Error("todo_snooze 需要 todoSnoozeUntil（毫秒时间戳）。");
+        const status = await this.todos.snoozeAsync(todo.id, until);
+        if (status === "missing") throw new Error("这条待办不在了。");
+        return { id: todo.id, status, snoozedUntil: until };
       }
       case "spaces": return this.db.listSpaces().filter(s => this.allowsSpace(s.id) && !s.effectiveArchived && this.isLocalSpace(s)).map(spaceLink);
       case "files":

@@ -779,9 +779,9 @@ export class DurableBotRuntime {
     return outcome;
   }
 
-  async appendDotsProactive(key: string, text: string, isCurrent: () => boolean) {
+  async appendDotsProactive(key: string, text: string, todo: import("../../../shared/todo-domain").DotsTodoRef | undefined, isCurrent: () => boolean) {
     if (this.options.readOnly || this.options.taskId !== DOTS_TASK_ID) throw new Error("主动消息只能写入 Dots 会话");
-    const outcome = await appendDurableDotsProactive(this.conversation, key, text, isCurrent);
+    const outcome = await appendDurableDotsProactive(this.conversation, key, text, todo, isCurrent);
     if (outcome.status !== "pending") await this.refresh();
     return outcome;
   }

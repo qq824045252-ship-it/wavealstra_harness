@@ -2461,9 +2461,9 @@ export class AgentService {
     return this.durableBots.appendDotsReply(reply, isCurrent);
   }
 
-  async appendDotsProactive(key: string, text: string, isCurrent: () => boolean) {
+  async appendDotsProactive(key: string, text: string, todo: import("../../shared/todo-domain").DotsTodoRef | undefined, isCurrent: () => boolean) {
     if (!this.durableBots) throw new Error("执行服务尚未初始化");
-    return this.durableBots.appendDotsProactive(key, text, isCurrent);
+    return this.durableBots.appendDotsProactive(key, text, todo, isCurrent);
   }
 
   async releaseDurableTask(taskId: string): Promise<void> { await this.durableBots?.release(taskId); }

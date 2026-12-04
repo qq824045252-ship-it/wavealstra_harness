@@ -1,0 +1,127 @@
+/* Dots 聊天头部的待办收件箱：复用 .dots-all-tasks 的弹层外壳。 */
+
+.dots-todo-inbox { width: min(480px, calc(100vw - 24px)); }
+.dots-todo-inbox ul { max-height: min(46vh, 380px); }
+
+.dots-todo-inbox-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-default);
+}
+.dots-todo-inbox-title { display: grid; gap: 1px; min-width: 0; flex: 1; }
+.dots-todo-inbox-title h2 { margin: 0; font-size: 14px; font-weight: 650; }
+.dots-todo-inbox-title small { color: var(--fg-muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+
+.dots-todo-inbox-rhythm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--fg-muted);
+}
+.dots-todo-inbox-rhythm:hover,
+.dots-todo-inbox-rhythm[aria-expanded="true"] { background: var(--bg-hover); color: var(--fg); }
+
+.dots-todo-inbox-settings {
+  display: grid;
+  gap: 7px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-default);
+  background: var(--bg-secondary);
+}
+.dots-todo-inbox-settings p { margin: 0; color: var(--fg-muted); font-size: 11.5px; line-height: 1.5; }
+.dots-todo-inbox-settings [role="group"] { display: flex; gap: 6px; flex-wrap: wrap; }
+.dots-todo-inbox-settings [role="group"] button {
+  min-height: 26px;
+  padding: 3px 9px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--fg-secondary);
+  font-size: 11.5px;
+}
+.dots-todo-inbox-settings [role="group"] button[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border-default));
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-elevated));
+  color: var(--accent);
+  font-weight: 600;
+}
+.dots-todo-inbox-toggle { display: flex; align-items: center; gap: 7px; font-size: 12px; }
+.dots-todo-inbox-toggle input { accent-color: var(--accent); }
+
+.dots-todo-inbox-row { display: flex; align-items: flex-start; gap: 9px; padding: 7px; }
+
+/* 来源色点：和邮件/订阅/任务/手记一一对应 */
+.todo-source-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; margin-top: 6px; }
+.todo-source-reminder { background: var(--accent); }
+.todo-source-digest { background: var(--success); }
+.todo-source-task { background: var(--warning); }
+.todo-source-manual { background: var(--fg-muted); }
+
+.dots-todo-inbox-detail { display: grid; min-width: 0; flex: 1; gap: 3px; }
+
+.dots-todo-inbox-heading { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.dots-todo-inbox-heading strong {
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.dots-todo-inbox li[data-unread="true"] .dots-todo-inbox-heading strong { font-weight: 650; }
+
+.dots-todo-inbox li.is-fresh .dots-todo-inbox-row { animation: todo-letter-in var(--motion-panel) ease-out both; }
+
+.dots-todo-inbox-flag { flex: none; color: var(--danger); font-size: 11px; font-weight: 600; }
+.dots-todo-inbox-flag::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: middle;
+}
+
+.dots-todo-inbox-detail small {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+}
+
+.dots-todo-inbox-actions { display: flex; gap: 1px; flex: none; }
+
+.dots-todo-inbox-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 25px;
+  height: 25px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--fg-muted);
+}
+.dots-todo-inbox-act:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
+.dots-todo-inbox-act.is-done:hover:not(:disabled) { color: var(--success); }
+.dots-todo-inbox-act:disabled { opacity: .45; }
+
+@keyframes todo-letter-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dots-todo-inbox li.is-fresh .dots-todo-inbox-row { animation: none; }
+  .dots-todo-inbox-act { transition: none; }
+}

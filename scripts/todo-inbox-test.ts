@@ -1,0 +1,225 @@
+/**
+ * Dots 待办（收件箱）领域测试。
+ *
+ * 覆盖服务层的读取、动作与乐观锁；捕获在 Core 事务里，这里用同一份 DDL 的
+ * 内存夹具验证「合并只发生在活跃态」和「已读即停」两条不变式。
+ */
+import Database from "better-sqlite3";
+import { TodoInboxService } from "../src/main/todo/TodoInboxService";
+import { TodoFollowUp } from "../src/main/todo/TodoFollowUp";
+import { defaultSnoozeUntil } from "../src/renderer/src/lib/dotsTodoPresentation";
+import { buildDotsTodoBrief, dotsTodoClaimable, formatDotsTodoTitle, DEFAULT_DOTS_TODO_SETTINGS } from "../src/shared/todo-domain";
+
+const SCHEMA = `
+CREATE TABLE dots_todos (
+  id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT,
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('reminder','digest','task','manual')),
+  source_id TEXT, merge_key TEXT, source_ref TEXT,
+  status TEXT NOT NULL DEFAULT 'inbox' CHECK (status IN ('inbox','doing','done','archived')),
+  priority TEXT, due_at INTEGER, snoozed_until INTEGER, read_at INTEGER,
+  claimed_at INTEGER, last_reminded_at INTEGER,
+  follow_up_count INTEGER NOT NULL DEFAULT 0, merged_count INTEGER NOT NULL DEFAULT 1,
+  task_id TEXT, project_todo_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, done_at INTEGER
+);
+CREATE UNIQUE INDEX dots_todos_source ON dots_todos(source_id) WHERE source_id IS NOT NULL;
+CREATE UNIQUE INDEX dots_todos_active_merge ON dots_todos(merge_key)
+  WHERE merge_key IS NOT NULL AND status IN ('inbox','doing');
+CREATE TABLE core_dots_control_config (key TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+`;
+
+let failures = 0;
+function check(label: string, condition: boolean, detail?: unknown): void {
+  if (condition) {
+    console.log(`  ok   ${label}`);
+    return;
+  }
+  failures += 1;
+  console.error(`  FAIL ${label}`, detail === undefined ? "" : detail);
+}
+
+function makeService() {
+  const db = new Database(":memory:");
+  db.exec(SCHEMA);
+  const settings = { current: { dotsTodoSettings: { ...DEFAULT_DOTS_TODO_SETTINGS } } };
+  const service = new TodoInboxService({ fixture: db }, {
+    read: () => settings.current as never,
+    write: (partial) => {
+      settings.current = { ...settings.current, ...partial } as never;
+      return settings.current as never;
+    },
+  });
+  return { db, service, settings };
+}
+
+function insertCaptured(db: Database.Database, input: {
+  id: string; title: string; sourceId: string | null; mergeKey: string | null; createdAt?: number;
+}) {
+  const now = input.createdAt ?? Date.now();
+  db.prepare(`INSERT INTO dots_todos(id,title,body,source_kind,source_id,merge_key,source_ref,status,
+    follow_up_count,merged_count,created_at,updated_at)
+    VALUES (?,?,NULL,'reminder',?,?,'notification-1','inbox',0,1,?,?)`)
+    .run(input.id, input.title, input.sourceId, input.mergeKey, now, now);
+}
+
+console.log("todo inbox");
+{
+  const { db, service } = makeService();
+
+  const created = await service.createAsync({ title: "给王工回电话", body: "讨论联调窗口" });
+  check("create returns the row", created.title === "给王工回电话" && created.sourceKind === "manual");
+
+  const listed = await service.listAsync({});
+  check("list includes the new todo", listed.length === 1 && listed[0]?.id === created.id);
+
+  const counts = await service.countAsync();
+  check("count treats it as open and unread", counts.open === 1 && counts.unread === 1, counts);
+
+  const readResult = await service.markReadAsync(created.id);
+  const afterRead = await service.getAsync(created.id);
+  check("markRead stamps read_at", readResult === "saved" && afterRead?.readAt != null);
+  check("read keeps status inbox (已读 ≠ 处理完)", afterRead?.status === "inbox");
+
+  const beforeSnooze = await service.getAsync(created.id);
+  const snoozed = await service.snoozeAsync(created.id, defaultSnoozeUntil());
+  const afterSnooze = await service.getAsync(created.id);
+  check("snooze writes snoozed_until", snoozed === "saved" && (afterSnooze?.snoozedUntil ?? 0) > 0);
+  check("snooze does not fake a read", afterSnooze?.readAt === beforeSnooze?.readAt);
+
+  const done = await service.setStatusAsync(created.id, "done", afterSnooze!.updatedAt);
+  const afterDone = await service.getAsync(created.id);
+  check("complete sets status and done_at", done === "saved" && afterDone?.status === "done" && afterDone?.doneAt != null);
+
+  // 用比当前更早的时间戳模拟「别处先改过」；同毫秒内两次写不算过期。
+  const stale = await service.setStatusAsync(created.id, "archived", afterSnooze!.updatedAt - 1);
+  check("stale write is rejected instead of overwriting", stale === "stale", stale);
+
+  const archivedCount = (await service.countAsync()).archived;
+  check("archived counter includes done", archivedCount === 1, archivedCount);
+  db.close();
+}
+
+console.log("merge & idempotency");
+{
+  const { db } = makeService();
+  const first = Date.now() - 1000;
+  insertCaptured(db, { id: "todo-a", title: "收件箱有 3 封新邮件", sourceId: "gmail-1", mergeKey: "gmail:personal", createdAt: first });
+
+  // 同类合并：活跃态命中 merge_key。
+  const merged = db.prepare("UPDATE dots_todos SET merged_count=merged_count+1 WHERE merge_key=? AND status IN ('inbox','doing')")
+    .run("gmail:personal");
+  check("active merge hits the open card", merged.changes === 1);
+  const row = db.prepare("SELECT merged_count FROM dots_todos WHERE id='todo-a'").get() as { merged_count: number };
+  check("merged_count increments in place", row.merged_count === 2, row);
+
+  // 归档后释放 merge_key，下一封生成新卡，不复活旧卡。
+  db.prepare("UPDATE dots_todos SET status='archived' WHERE id='todo-a'").run();
+  insertCaptured(db, { id: "todo-b", title: "收件箱有 1 封新邮件", sourceId: "gmail-2", mergeKey: "gmail:personal" });
+  const fresh = db.prepare("SELECT id,merged_count FROM dots_todos WHERE merge_key='gmail:personal' AND status IN ('inbox','doing')")
+    .all() as { id: string; merged_count: number }[];
+  check("archived card releases the merge key", fresh.length === 1 && fresh[0]?.id === "todo-b" && fresh[0]?.merged_count === 1, fresh);
+  const old = db.prepare("SELECT status FROM dots_todos WHERE id='todo-a'").get() as { status: string };
+  check("archived card is not revived", old.status === "archived");
+
+  // 单条幂等：同一个 source_id 不生成第二条。
+  const duplicate = db.prepare(`INSERT INTO dots_todos(id,title,source_kind,source_id,status,follow_up_count,merged_count,created_at,updated_at)
+    VALUES ('todo-c','重复','reminder','gmail-2','inbox',0,1,1,1) ON CONFLICT DO NOTHING`).run();
+  check("same source_id does not insert twice", duplicate.changes === 0, duplicate.changes);
+  db.close();
+}
+
+console.log("follow-up claims");
+{
+  const { db, service } = makeService();
+  const now = Date.now();
+  insertCaptured(db, { id: "todo-r", title: "准备评审材料", sourceId: "gmail-9", mergeKey: null, createdAt: now - 30 * 3_600_000 });
+  await service.createAsync({ title: "随手记一条" });
+
+  const due = await service.claimableAsync(DEFAULT_DOTS_TODO_SETTINGS, now);
+  check("only Dots-pushed reminders are claimable", due.length === 1 && due[0]?.id === "todo-r", due.map((todo) => todo.id));
+
+  const claimed = await service.claimAsync("todo-r", now);
+  const afterClaim = await service.getAsync("todo-r");
+  check("claim books the follow-up", claimed === "saved" && afterClaim?.followUpCount === 1 && afterClaim?.claimedAt === now, afterClaim);
+
+  const again = await service.claimableAsync(DEFAULT_DOTS_TODO_SETTINGS, now + 60_000);
+  check("interval blocks an immediate second nudge", again.length === 0);
+
+  const later = await service.claimableAsync(DEFAULT_DOTS_TODO_SETTINGS, now + 48 * 3_600_000);
+  check("once budget stops after one follow-up", later.length === 0);
+
+  const daily = await service.claimableAsync({ ...DEFAULT_DOTS_TODO_SETTINGS, followUp: "daily" }, now + 25 * 3_600_000);
+  check("daily mode nudges again after the interval", daily.length === 1);
+
+  await service.markReadAsync("todo-r");
+  const afterRead = await service.claimableAsync({ ...DEFAULT_DOTS_TODO_SETTINGS, followUp: "daily" }, now + 100 * 3_600_000);
+  check("read stops every future nudge", afterRead.length === 0);
+  check("claim after read is skipped, not silently applied", (await service.claimAsync("todo-r", now)) === "skipped");
+  db.close();
+}
+
+console.log("follow-up coordinator");
+{
+  const { db, service } = makeService();
+  const now = Date.now();
+  insertCaptured(db, { id: "todo-f", title: "准备评审材料", sourceId: "gmail-10", mergeKey: null, createdAt: now - 30 * 3_600_000 });
+  const posted: { key: string; text: string; todo: { id: string } }[] = [];
+  const followUp = new TodoFollowUp(service, () => ({ ...DEFAULT_DOTS_TODO_SETTINGS }), (notice) => posted.push(notice), () => now);
+  await followUp.runCycle();
+  check("one notice per claimable todo", posted.length === 1 && posted[0]?.todo.id === "todo-f", posted);
+  await followUp.runCycle();
+  check("second cycle does not repeat the same nudge", posted.length === 1, posted.length);
+  check("notice is plain text and tells the user where to act",
+    !posted[0]!.text.includes("**") && posted[0]!.text.includes("待办"), posted[0]!.text);
+  db.close();
+}
+
+console.log("claim rules");
+{
+  const now = Date.now();
+  const base = {
+    id: "t", title: "x", sourceKind: "reminder" as const, status: "inbox" as const,
+    followUpCount: 0, mergedCount: 1, createdAt: now - 25 * 3_600_000, updatedAt: now,
+  };
+  check("unread reminder is claimable after the interval",
+    dotsTodoClaimable({ ...base }, DEFAULT_DOTS_TODO_SETTINGS, now));
+  check("read reminder is never claimable",
+    !dotsTodoClaimable({ ...base, readAt: now - 1000 }, DEFAULT_DOTS_TODO_SETTINGS, now));
+  check("manual todo is never claimed by Dots",
+    !dotsTodoClaimable({ ...base, sourceKind: "manual" }, DEFAULT_DOTS_TODO_SETTINGS, now));
+  check("task todo is never claimed by Dots",
+    !dotsTodoClaimable({ ...base, sourceKind: "task" }, DEFAULT_DOTS_TODO_SETTINGS, now));
+  check("snoozed todo waits",
+    !dotsTodoClaimable({ ...base, snoozedUntil: now + 3_600_000 }, DEFAULT_DOTS_TODO_SETTINGS, now));
+  check("followUp off means never",
+    !dotsTodoClaimable({ ...base }, { ...DEFAULT_DOTS_TODO_SETTINGS, followUp: "off" }, now));
+  check("once mode stops after one follow-up",
+    !dotsTodoClaimable({ ...base, followUpCount: 1, lastRemindedAt: now - 48 * 3_600_000 }, DEFAULT_DOTS_TODO_SETTINGS, now));
+  check("a brand-new todo still passes the interval check",
+    dotsTodoClaimable({ ...base, createdAt: now - 30 * 3_600_000, mergedCount: 3 }, DEFAULT_DOTS_TODO_SETTINGS, now));
+}
+
+console.log("presentation");
+{
+  const todo = {
+    id: "t", title: "收件箱有 1 封新邮件", sourceKind: "reminder" as const, status: "inbox" as const,
+    followUpCount: 0, mergedCount: 4, createdAt: Date.now(), updatedAt: Date.now(),
+    body: "收件箱有 4 封新邮件。其中 1 封来自财务。", sourceRef: "notification-9",
+  };
+  check("merged title becomes an action", formatDotsTodoTitle(todo) === "处理 4 条提醒", formatDotsTodoTitle(todo));
+  check("same-mailbox merge reads as mail",
+    formatDotsTodoTitle({ ...todo, mergeKey: "gmail:personal" }) === "处理 4 封新邮件",
+    formatDotsTodoTitle({ ...todo, mergeKey: "gmail:personal" }));
+  check("feed merge reads as subscription",
+    formatDotsTodoTitle({ ...todo, sourceKind: "digest", mergeKey: "rss:deep-read" }) === "读 4 条订阅更新");
+  check("single item keeps the original title", formatDotsTodoTitle({ ...todo, mergedCount: 1 }) === "收件箱有 1 封新邮件");
+  const brief = buildDotsTodoBrief(todo);
+  check("brief carries the body and the back-reference", brief.includes("其中 1 封来自财务") && brief.includes("notification-9"), brief);
+  check("brief stays within budget", brief.length <= 1500, brief.length);
+}
+
+if (failures > 0) {
+  console.error(`\n${failures} check(s) failed`);
+  process.exitCode = 1;
+} else {
+  console.log("\nall checks passed");
+}

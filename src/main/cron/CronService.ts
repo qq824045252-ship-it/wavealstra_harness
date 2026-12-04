@@ -16,6 +16,7 @@ import { DOTS_NO_CHANGE, DOTS_TASK_ID } from "../../shared/dots";
 import { resolveDotsPreferences, type DotsSettings } from "../../shared/dots-settings";
 import type { AppDatabase } from "../db/AppDatabase";
 import { DotsIntentChanged } from "../dots/DotsNativeIntent";
+import { archiveCronReminder, syncCronReminderTodo } from "../todo/CronTodoSync";
 import { computeNextRunAt, validateSchedule, withinEffectiveRange, scheduleTimer, type SegmentedTimer } from "./CronSchedule";
 
 const storedCronInput = z.object({
@@ -414,7 +415,10 @@ export class CronService {
     if (job.cancelledAt !== undefined) return;
     const now = Date.now();
     const cancelled = { ...job, enabled: false, cancelledAt: now, updatedAt: now };
-    this.db.upsertCronJob(cancelled);
+    this.db.connection.transaction(() => {
+      this.db.upsertCronJob(cancelled);
+      archiveCronReminder(this.db.connection, cancelled.id, now);
+    })();
     this.disarm(id);
     broadcast(CronIpc.event, { type: "upsert", job: this.withNext(cancelled) });
   }
@@ -444,7 +448,10 @@ export class CronService {
     if (unavailable) throw new Error(unavailable);
     delete next.nextRunAt;
     delete next.runCount;
-    this.db.upsertCronJob(next);
+    this.db.connection.transaction(() => {
+      this.db.upsertCronJob(next);
+      syncCronReminderTodo(this.db.connection, next.id);
+    })();
     if (!preserveTimer) {
       this.disarm(next.id);
       if (next.enabled) this.arm(this.db.getCronJob(next.id) ?? next);
@@ -464,8 +471,11 @@ export class CronService {
       if (unavailable) throw new Error(unavailable);
       validateSchedule(job);
     }
-    if (job.reminder) this.db.upsertCronJob({ ...job, enabled, updatedAt: Date.now(), reminder: { ...job.reminder, state: enabled ? "scheduled" : reminderState ?? "paused" } });
-    else this.db.setCronEnabled(id, enabled);
+    this.db.connection.transaction(() => {
+      if (job.reminder) this.db.upsertCronJob({ ...job, enabled, updatedAt: Date.now(), reminder: { ...job.reminder, state: enabled ? "scheduled" : reminderState ?? "paused" } });
+      else this.db.setCronEnabled(id, enabled);
+      syncCronReminderTodo(this.db.connection, id);
+    })();
     this.disarm(id);
     if (enabled) this.arm({ ...job, enabled: true });
     broadcast(CronIpc.event, { type: "upsert", job: this.withNext(this.db.getCronJob(id) ?? { ...job, enabled }) });

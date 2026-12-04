@@ -13,6 +13,8 @@ import {
   type NotificationType,
 } from "../../shared/notification";
 import { NotificationRepository } from "./NotificationRepository";
+import { captureDotsTodo } from "../todo/TodoCapture";
+import { normalizeDotsTodoSettings } from "../../shared/todo-domain";
 
 export interface PublishNotificationInput {
   target?: NotificationActivationTarget;
@@ -145,7 +147,9 @@ export class NotificationService {
     let inserted = false;
     let effective = record;
     if (preferences.inAppEnabled) {
-      const result = this.repository.insert(record);
+      const result = this.repository.insert(record, (db, inserted) => {
+        captureDotsTodo(db, inserted, normalizeDotsTodoSettings(this.settingsStore.read().dotsTodoSettings));
+      });
       inserted = result.inserted;
       effective = result.record;
       if (!inserted) return null;

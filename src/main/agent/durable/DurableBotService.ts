@@ -1300,9 +1300,9 @@ export class DurableBotService {
     return this.withRecovery(DOTS_TASK_ID, open => open.runtime.appendDotsReply(reply, isCurrent));
   }
 
-  async appendDotsProactive(key: string, text: string, isCurrent: () => boolean) {
+  async appendDotsProactive(key: string, text: string, todo: import("../../../shared/todo-domain").DotsTodoRef | undefined, isCurrent: () => boolean) {
     this.options.db.openDots();
-    return this.withRecovery(DOTS_TASK_ID, open => open.runtime.appendDotsProactive(key, text, isCurrent));
+    return this.withRecovery(DOTS_TASK_ID, open => open.runtime.appendDotsProactive(key, text, todo, isCurrent));
   }
 
   async stopObservedRun(taskId: string, inputVersion?: string): Promise<"idle" | "stop_requested" | "intent_changed"> {

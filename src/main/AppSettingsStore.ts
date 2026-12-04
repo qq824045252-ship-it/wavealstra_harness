@@ -13,6 +13,7 @@ import { getMyBuddyDir } from "./paths";
 import { readDiskSpaceFallback } from "./platform/fs-security";
 import type { PermissionMode, DiskSpaceDto } from "../shared/agent-ipc";
 import { dotsPromptCategories, normalizeDotsSettings, maxDotsPromptChars, type DotsPromptSections, type DotsSettings } from "../shared/dots-settings";
+import { DEFAULT_DOTS_TODO_SETTINGS, normalizeDotsTodoSettings, type DotsTodoSettings } from "../shared/todo-domain";
 import {
   normalizeExternalAgentConfigOptions,
   normalizeExternalAgentConfigSelections,
@@ -82,6 +83,8 @@ export interface AppSettings {
   dotsPromptSections: DotsPromptSections;
   /** Dots 会话的追加提示词；空字符串 = 不追加。 */
   dotsPromptAppend: string;
+  /** Dots 待办（收件箱）：总开关与跟催节奏。来源跟随常驻能力，不单独配置。 */
+  dotsTodoSettings: DotsTodoSettings;
   automaticSemanticRecall: boolean;
   /** External Agent Memory Gateway master switch (loopback only). */
   memoryGatewayEnabled: boolean;
@@ -257,6 +260,7 @@ const DEFAULTS: AppSettings = {
   dotsPromptOverride: "",
   dotsPromptSections: {},
   dotsPromptAppend: "",
+  dotsTodoSettings: { ...DEFAULT_DOTS_TODO_SETTINGS },
   fontSize: DEFAULT_FONT_SCALE,
   fontFamily: "",
   uiFontSize: DEFAULT_UI_FONT_SIZE,
@@ -330,6 +334,7 @@ export class AppSettingsStore {
       merged.dotsPromptOverride = normalizeDotsPromptText(raw.dotsPromptOverride).trim();
       merged.dotsPromptSections = normalizeDotsPromptSections(raw.dotsPromptSections);
       merged.dotsPromptAppend = normalizeDotsPromptText(raw.dotsPromptAppend);
+      merged.dotsTodoSettings = normalizeDotsTodoSettings(raw.dotsTodoSettings);
       merged.residentHostEnabled = raw.residentHostEnabled === true;
       delete (merged as AppSettings & Record<string, unknown>).gatewayBotBindings;
       delete (merged as AppSettings & Record<string, unknown>).backupFiles;
@@ -426,6 +431,7 @@ export class AppSettingsStore {
     if (partial.dotsPromptOverride !== undefined) next.dotsPromptOverride = normalizeDotsPromptText(partial.dotsPromptOverride).trim();
     if (partial.dotsPromptSections !== undefined) next.dotsPromptSections = normalizeDotsPromptSections(partial.dotsPromptSections, current.dotsPromptSections);
     if (partial.dotsPromptAppend !== undefined) next.dotsPromptAppend = normalizeDotsPromptText(partial.dotsPromptAppend);
+    if (partial.dotsTodoSettings !== undefined) next.dotsTodoSettings = normalizeDotsTodoSettings(partial.dotsTodoSettings);
     delete (next as AppSettings & Record<string, unknown>).backupFiles;
     // 已下线：场景模型推荐的残留字段，下一次写入即从 settings.json 清掉。
     delete (next as AppSettings & Record<string, unknown>).taskModelRecommendations;

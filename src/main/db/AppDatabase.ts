@@ -352,7 +352,8 @@ export class AppDatabase {
       this.ensureLibraryTables();
       this.ensureProjectKnowledgeTables();
       this.ensureUsageTables();
-      this.ensureNotificationTables();
+    this.ensureNotificationTables();
+    this.ensureDotsTodoTables();
       this.ensureWorkspaceLibraryLinksTables();
       this.ensurePythonProjectBindingTables();
       this.ensureLibraryChunksTables();
@@ -424,6 +425,40 @@ export class AppDatabase {
       CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(read_at, dismissed_at, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_notifications_source ON notifications(source_type, source_id, created_at DESC);
       CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_dedupe ON notifications(dedupe_key) WHERE dedupe_key IS NOT NULL;
+    `);
+  }
+
+  private ensureDotsTodoTables(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS dots_todos (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        body TEXT,
+        source_kind TEXT NOT NULL CHECK (source_kind IN ('reminder','digest','task','manual')),
+        source_id TEXT,
+        merge_key TEXT,
+        source_ref TEXT,
+        status TEXT NOT NULL DEFAULT 'inbox' CHECK (status IN ('inbox','doing','done','archived')),
+        priority TEXT,
+        due_at INTEGER,
+        snoozed_until INTEGER,
+        read_at INTEGER,
+        claimed_at INTEGER,
+        last_reminded_at INTEGER,
+        follow_up_count INTEGER NOT NULL DEFAULT 0,
+        merged_count INTEGER NOT NULL DEFAULT 1,
+        task_id TEXT,
+        project_todo_id TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        done_at INTEGER
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS dots_todos_source
+        ON dots_todos(source_id) WHERE source_id IS NOT NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS dots_todos_active_merge
+        ON dots_todos(merge_key) WHERE merge_key IS NOT NULL AND status IN ('inbox','doing');
+      CREATE INDEX IF NOT EXISTS dots_todos_board
+        ON dots_todos(status, created_at DESC);
     `);
   }
 

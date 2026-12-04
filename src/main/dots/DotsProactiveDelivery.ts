@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import { discoveryUrl, type DiscoveryItem } from "../../shared/dots-discovery";
 import { DOTS_TASK_ID } from "../../shared/dots";
+import type { DotsTodoRef } from "../../shared/todo-domain";
 import type { DotsProactiveOutcome } from "../agent/durable/DurableDotsProactive";
 import { saveDotsBrief, type DotsResidentSource } from "./DotsWorkspace";
 
@@ -11,9 +12,23 @@ export interface DotsProactiveNotice {
   body: string;
   items?: DiscoveryItem[];
   intro?: string;
+  /** 跟催待办时携带的引用；普通提醒没有。 */
+  todo?: DotsTodoRef;
 }
 
 const escapeMarkdown = (text: string) => text.replace(/[\\`*_{}\[\]<>()#+.!|~]/g, "\\$&");
+
+/** 从队列行的 JSON 还原待办引用；损坏或缺失就当普通提醒投递。 */
+function parseTodoRef(raw: string | null | undefined): DotsTodoRef | undefined {
+  if (!raw) return undefined;
+  try {
+    const value = JSON.parse(raw) as Partial<DotsTodoRef>;
+    if (typeof value.id !== "string" || !value.id || typeof value.title !== "string" || !value.title) return undefined;
+    return { ...value, id: value.id, title: value.title, sourceKind: value.sourceKind ?? "reminder" } as DotsTodoRef;
+  } catch {
+    return undefined;
+  }
+}
 
 function noticeText(notice: DotsProactiveNotice) {
   const title = "**" + escapeMarkdown(notice.title.replace(/\s+/g, " ")) + "**";
@@ -41,16 +56,21 @@ export class DotsProactiveDelivery {
   private flight?: Promise<void>;
 
   constructor(private readonly db: Database.Database, private readonly paused: () => boolean,
-    private readonly append: (key: string, text: string, isCurrent: () => boolean) => Promise<DotsProactiveOutcome>) {
+    private readonly append: (key: string, text: string, todo: DotsTodoRef | undefined, isCurrent: () => boolean) => Promise<DotsProactiveOutcome>) {
     db.exec(`CREATE TABLE IF NOT EXISTS dots_proactive_delivery (
       delivery_key TEXT PRIMARY KEY, source TEXT NOT NULL, text TEXT NOT NULL, queued_at INTEGER NOT NULL,
+      todo_json TEXT,
       message_id TEXT, workspace TEXT, archived_at INTEGER, archive_retry_at INTEGER
     )`);
+    const columns = db.prepare("PRAGMA table_info(dots_proactive_delivery)").all() as { name: string }[];
+    if (!columns.some((column) => column.name === "todo_json")) {
+      db.exec("ALTER TABLE dots_proactive_delivery ADD COLUMN todo_json TEXT");
+    }
   }
 
   private enqueue(notice: DotsProactiveNotice, timestamp: number) {
-    this.db.prepare("INSERT OR IGNORE INTO dots_proactive_delivery(delivery_key,source,text,queued_at) VALUES (?,?,?,?)")
-      .run(notice.key, notice.source, noticeText(notice), timestamp);
+    this.db.prepare("INSERT OR IGNORE INTO dots_proactive_delivery(delivery_key,source,text,queued_at,todo_json) VALUES (?,?,?,?,?)")
+      .run(notice.key, notice.source, noticeText(notice), timestamp, notice.todo ? JSON.stringify(notice.todo) : null);
   }
 
   post(notice: DotsProactiveNotice) {
@@ -87,11 +107,11 @@ export class DotsProactiveDelivery {
     if (this.flight) return this.flight;
     const current = () => Boolean(this.timer) && !this.paused();
     const drain = async () => {
-      const rows = this.db.prepare("SELECT delivery_key,text FROM dots_proactive_delivery WHERE message_id IS NULL ORDER BY queued_at,rowid LIMIT 30")
-        .all() as { delivery_key: string; text: string }[];
+      const rows = this.db.prepare("SELECT delivery_key,text,todo_json FROM dots_proactive_delivery WHERE message_id IS NULL ORDER BY queued_at,rowid LIMIT 30")
+        .all() as { delivery_key: string; text: string; todo_json: string | null }[];
       for (const row of rows) {
         if (!current()) return;
-        const result = await this.append(row.delivery_key, row.text, current);
+        const result = await this.append(row.delivery_key, row.text, parseTodoRef(row.todo_json), current);
         if (result.status === "pending") break;
         this.db.prepare("UPDATE dots_proactive_delivery SET message_id=?,workspace=? WHERE delivery_key=?")
           .run(result.messageId, result.workspace ?? null, row.delivery_key);

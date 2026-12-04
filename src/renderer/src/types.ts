@@ -124,6 +124,8 @@ export interface ChatMessage {
   id: string;
   dotsDelivery?: import("../../shared/dots").DotsAssistantReply;
   dotsProactive?: true;
+  /** 待办跟催消息携带的快照引用；普通提醒没有。 */
+  dotsTodo?: import("@shared/todo-domain").DotsTodoRef;
   inputRequestId?: string;
   /** Renderer only: this bubble has not yet been accepted into durable history. */
   submitting?: boolean;

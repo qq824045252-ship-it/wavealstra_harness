@@ -1,6 +1,7 @@
 import { UiIcon } from "@mybuddy/shared/icons";
 import { useDotsDelegations, useTaskDotsDelivery } from "./DotsResult";
 import { DotsAllTasks } from "./DotsActivity";
+import { DotsTodoInbox } from "./DotsTodoInbox";
 import { DOTS_TASK_ID } from "@shared/dots";
 import { openVisitedTask } from "@/lib/taskBoardVisits";
 import { DEFAULT_WELCOME_MODE } from "@shared/mode-profile";
@@ -822,6 +823,7 @@ export default function ChatView(): React.JSX.Element {
       <IconDots size={22} />
       <div className="chat-header-title">MyBuddy Dots</div>
       <DotsAllTasks />
+      <DotsTodoInbox />
       {sidePanelButton}
     </div>
   );

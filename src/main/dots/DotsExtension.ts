@@ -99,7 +99,8 @@ export function assembleDotsPrompt(memoryMode: DotsSettings["memoryMode"], overr
 
 const controls = ["pause", "stop", "pause_all", "stop_all", "file_watches", "cancel_watch", "pause_proactive"] as const;
 const configuredActions = ["find_tasks", "task", "execution_configs", "spaces", "deliveries", "materials", "read_material", "files", "read_file",
-  "bind", "create_space", "rename", "defer", "delegate", "steer", "resume", "follow_up", "answer", "watch_file", "resume_proactive"] as const satisfies readonly (keyof typeof dotsOperations)[];
+  "bind", "create_space", "rename", "defer", "delegate", "steer", "resume", "follow_up", "answer", "watch_file", "resume_proactive",
+  "todos", "todo_get", "todo_create", "todo_update", "todo_complete", "todo_reopen", "todo_snooze", "todo_archive"] as const satisfies readonly (keyof typeof dotsOperations)[];
 
 function actionAllowed(action: DotsActionInput["action"], settings: Partial<DotsSettings> | undefined): boolean {
   return controls.some(key => key === action) || configuredActions.some(key => key === action) && dotsOperationEnabled(settings, action);
@@ -121,6 +122,7 @@ export function dotsExtension(actions: DotsActions, settings: () => Partial<Dots
       "deliveries 按标题、文字或文件名找本地普通任务已有成果，包括用户自行建立的任务。结果给出原任务及登记文件链接。有 nextOffset 时保留 cursor 并传 offset，否则把 next 作为 cursor 从 offset 0 继续。",
       "任务消息或交付标有 textTruncated 时，用其 readTextCall 读取同一条完整正文。按返回的 readTextCall 逐页续读，并按偏移顺序拼接 text。",
       "watch_file 订阅原任务空间里的单个相对文件路径，传 text 指定变化后要办的事。文件新增、元数据变化或删除只触发一次。file_watches 查看，cancel_watch 传原任务与 watchId 取消。pause_all 或 stop_all 控制 Dots 已关联的活动事项，可指定 spaceId。未指定空间时也会暂停或取消 Dots 自有计划。pause_proactive 或 resume_proactive 暂停或恢复主动跟进，保留正在运行的普通任务。",
+      "todos 只读列出待办，可用 todoFilter 选 inbox / today / overdue / done / archive，query 按标题或正文搜索；查询不会改未读状态。todo_get 按 todoId 读取。todo_create 用 todoTitle、todoNote、todoDueAt 记一条。todo_update 改标题、正文或截止时间。todo_complete、todo_reopen、todo_archive 改状态，todo_snooze 传 todoSnoozeUntil（毫秒时间戳）推后。",
       "goalId 关联到原任务已有 Goal。用户明确约定本任务的交付格式、语言或篇幅时，将允许转发给执行器的相应原文填入 deliveryInstruction，即使 text 已提及也要填写。用户明确表示由自己验收时，使用 goalUserAcceptanceQuote 引用该约定。",
     ].join("\n"),
     parameters: Type.Object({
@@ -129,6 +131,12 @@ export function dotsExtension(actions: DotsActions, settings: () => Partial<Dots
       assignmentQuote: Type.Optional(Type.String({minLength:1,maxLength:500,description:"引用本轮明确要求追问或续办的原话，或在同一条消息交办多个独立事项时引用该事项原文"})),
       previousAssignmentQuote: Type.Optional(Type.String({minLength:1,maxLength:500,description:"首项未引用原文时，用此字段补上首项原文，并用 assignmentQuote 引用本次独立事项"})),
       action: Type.Union(dotsAvailableActions(settings()).map(action => Type.Literal(action))), targetTaskId: Type.Optional(Type.String()),
+      todoId: Type.Optional(Type.String({ minLength: 1, maxLength: 120, description: "todos 返回的待办 id。" })),
+      todoFilter: Type.Optional(Type.Union((["inbox", "today", "overdue", "done", "archive"] as const).map(value => Type.Literal(value)))),
+      todoTitle: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+      todoNote: Type.Optional(Type.String({ minLength: 1, maxLength: 4000 })),
+      todoDueAt: Type.Optional(Type.Integer({ minimum: 0, description: "截止时间毫秒时间戳。" })),
+      todoSnoozeUntil: Type.Optional(Type.Integer({ minimum: 0, description: "推后到的毫秒时间戳。" })),
       deferredId: Type.Optional(Type.String({ description: "本轮用户明确要求带上已保存待办时，传 task 返回的 deferred.id。" })),
       steps:Type.Optional(Type.Array(Type.String({minLength:1,maxLength:400}),{minItems:2,maxItems:8})),
       memoryRefs: Type.Optional(Type.Array(Type.Object({ id: Type.String({ minLength: 1, maxLength: 160 }), revision: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }), { maxItems: 8 })),
@@ -238,6 +246,8 @@ export function dotsExtension(actions: DotsActions, settings: () => Partial<Dots
         await checkCurrentInstruction();
         const origin = { conversationId: invocation.presentationConversationId ?? invocation.native.conversationId, entryId: source.entryId };
         const work = { action: input.action, targetTaskId: input.targetTaskId, operationId: input.operationId,
+          todoId: input.todoId, todoFilter: input.todoFilter, todoTitle: input.todoTitle, todoNote: input.todoNote,
+          todoDueAt: input.todoDueAt, todoSnoozeUntil: input.todoSnoozeUntil,
           spaceId: input.spaceId, assignmentQuote, deliveryInstruction: input.deliveryInstruction, requiredCapabilities: input.requiredCapabilities,
           completionItems: input.completionItems, executionConfiguration: input.executionConfiguration, deferredId: input.deferredId };
         return toolResult(await actions.execute(invocation.execution.taskId, source.id, work, source.text, origin, source.createdAt,

@@ -100,8 +100,12 @@ export class NotificationRepository {
     return legacy ? notificationTarget(mapRow(legacy)) : null;
   }
 
-  insert(record: NotificationDto): { record: NotificationDto; inserted: boolean } {
-    return this.db.transaction(() => this.insertRecord(record))();
+  insert(record: NotificationDto, afterInsert?: (db: Database.Database, record: NotificationDto) => void): { record: NotificationDto; inserted: boolean } {
+    return this.db.transaction(() => {
+      const result = this.insertRecord(record);
+      if (result.inserted) afterInsert?.(this.db, result.record);
+      return result;
+    })();
   }
 
   private insertRecord(record: NotificationDto): { record: NotificationDto; inserted: boolean } {

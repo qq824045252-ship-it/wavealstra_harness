@@ -7,6 +7,10 @@ import { GoogleWorkspaceWriteIpc, type GoogleWorkspaceWriteApi } from "../shared
 import { GoogleWorkspaceIpc, type GoogleWorkspaceApi } from "../shared/google-workspace";
 import { DotsGoogleIpc, type DotsGoogleApi } from "../shared/dots-google";
 import { DotsDiscoveryIpc, type DotsDiscoveryApi } from "../shared/dots-discovery";
+import { DotsTodoIpc } from "../shared/agent-ipc";
+import type {
+  DotsTodoCounts, DotsTodoDto, DotsTodoListRequest, DotsTodoSettings, DotsTodoStatus,
+} from "../shared/todo-domain";
 import type { BrowserOpenOptions, BrowserTabInfo, BrowserTabsState } from "../shared/browser-tabs";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { ProjectNotesIpc, type ProjectNoteSaveRequest } from "../shared/project-notes";
@@ -1580,6 +1584,28 @@ const api = {
     run: (kind, id) => ipcRenderer.invoke(DotsDiscoveryIpc.run, kind, id),
     suggestTags: () => ipcRenderer.invoke(DotsDiscoveryIpc.suggestTags),
   } satisfies DotsDiscoveryApi,
+
+  /** Dots 待办（收件箱）：捕获在主进程通知事务内完成，这里只读与动作。 */
+  dotsTodo: {
+    list: (request?: DotsTodoListRequest): Promise<DotsTodoDto[]> => ipcRenderer.invoke(DotsTodoIpc.list, request),
+    count: (): Promise<DotsTodoCounts> => ipcRenderer.invoke(DotsTodoIpc.count),
+    create: (input: { title: string; body?: string; dueAt?: number }): Promise<DotsTodoDto> =>
+      ipcRenderer.invoke(DotsTodoIpc.create, input),
+    update: (input: { id: string; title?: string; body?: string; dueAt?: number; priority?: "high"; expectedUpdatedAt?: number }):
+      Promise<"saved" | "stale" | "missing"> => ipcRenderer.invoke(DotsTodoIpc.update, input),
+    setStatus: (id: string, status: DotsTodoStatus, expectedUpdatedAt?: number):
+      Promise<"saved" | "stale" | "missing" | "unchanged"> => ipcRenderer.invoke(DotsTodoIpc.setStatus, id, status, expectedUpdatedAt),
+    markRead: (id: string): Promise<"saved" | "missing"> => ipcRenderer.invoke(DotsTodoIpc.markRead, id),
+    snooze: (id: string, until: number): Promise<"saved" | "missing"> => ipcRenderer.invoke(DotsTodoIpc.snooze, id, until),
+    readSettings: (): Promise<DotsTodoSettings> => ipcRenderer.invoke(DotsTodoIpc.readSettings),
+    writeSettings: (next: Partial<DotsTodoSettings>): Promise<DotsTodoSettings> =>
+      ipcRenderer.invoke(DotsTodoIpc.writeSettings, next),
+    onChanged: (callback: () => void): (() => void) => {
+      const handler = (): void => callback();
+      ipcRenderer.on(DotsTodoIpc.changed, handler);
+      return () => ipcRenderer.removeListener(DotsTodoIpc.changed, handler);
+    },
+  },
 
   projectNotes: {
     read: (projectId: string) => ipcRenderer.invoke(ProjectNotesIpc.read, projectId),

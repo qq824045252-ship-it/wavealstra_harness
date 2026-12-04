@@ -56,6 +56,7 @@ export const IconRotate = createUiIcon("history");
 export const IconX = createUiIcon("close");
 export const IconCheck = createUiIcon("check");
 export const IconClock = createUiIcon("clock");
+export const IconMail = createUiIcon("mail");
 export const IconTarget = createUiIcon("goal");
 export const IconDownload = createUiIcon("download");
 export const IconExpand = createUiIcon("expand");

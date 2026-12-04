@@ -11,6 +11,7 @@ import { readableChatReply } from "@/lib/chatReplyMarkdown";
 import { allowsDotsProseLayout, layoutDotsProse } from "@/lib/dotsReplyLayout";
 import { ChatReplyOutline } from "./ChatReplyOutline";
 import { DotsDeliveryLink } from "./DotsResult";
+import DotsTodoCard from "./DotsTodoCard";
 import { stripInjectedUserPromptTail, userPromptDisplayText } from "@shared/user-prompt-display";
 import { selectionLabelsFromPrompt } from "@shared/selection-display";
 import { requestUserInputDisplayText } from "@shared/request-user-input-fallback";
@@ -887,6 +888,9 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
           {artifactCount > 0 && (
             <ArtifactChipRow ids={chipIds} allArtifacts={chipSource} />
           )}
+
+          {/* 跟催消息自带待办引用时，给一排可直接操作的按钮，不用切到待办页。 */}
+          {message.dotsTodo && <DotsTodoCard todo={message.dotsTodo} />}
 
           {!btw && !dotsReply && Boolean(message.externalAgent?.runId && message.externalAgent.resumeSupported === true) && !message.streaming && (
             <div className="msg-links">

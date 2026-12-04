@@ -233,6 +233,11 @@ import { DotsDiscovery } from "./dots/DotsDiscovery";
 import { DotsProactiveDelivery } from "./dots/DotsProactiveDelivery";
 import { DotsDiscoveryIpc, normalizeDreamSettings, normalizeRssSubscriptions } from "../shared/dots-discovery";
 import { search as searchDotsPublicWeb } from "./capabilities/web-access/gemini-search";
+import { DotsTodoIpc } from "../shared/agent-ipc";
+import type { DotsTodoListRequest, DotsTodoSettings, DotsTodoStatus } from "../shared/todo-domain";
+import { TodoInboxService, type CreateTodoInput, type UpdateTodoInput } from "./todo/TodoInboxService";
+import { TodoFollowUp } from "./todo/TodoFollowUp";
+import { AppSettingsStore } from "./AppSettingsStore";
 import { DotsReporting } from "./dots/DotsReporting";
 import { DotsActivity } from "./dots/DotsActivity";
 import { resolveDotsPreferences } from "../shared/dots-settings";
@@ -390,6 +395,8 @@ let dotsGoogleAccounts: DotsGoogleAccounts | undefined;
 let dotsGoogleMonitor: DotsGoogleMonitor | undefined;
 let dotsDiscovery: DotsDiscovery | undefined;
 let dotsProactiveDelivery: DotsProactiveDelivery | undefined;
+let todoFollowUp: TodoFollowUp | undefined;
+let todoFollowUpTimer: ReturnType<typeof setInterval> | undefined;
 let externalAgentRuntime: ExternalAgentRuntime;
 /** 对话分支（Branch in new task）服务 */
 let conversationBranchService: ConversationBranchService;
@@ -817,7 +824,45 @@ function registerIpc(): void {
   const dotsSettings = () => agentService.getAppSettings().dotsSettings;
   dotsProactiveDelivery = new DotsProactiveDelivery(db.connection,
     () => dotsSettings()?.followupMode === "paused",
-    (key, text, current) => agentService.appendDotsProactive(key, text, current));
+    (key, text, todo, current) => agentService.appendDotsProactive(key, text, todo, current));
+  const todoInboxService = new TodoInboxService({ fixture: db.connection }, new AppSettingsStore());
+  todoFollowUp = new TodoFollowUp(
+    todoInboxService,
+    () => todoInboxService.readSettings(),
+    notice => {
+      dotsProactiveDelivery?.post({ key: notice.key, source: "Todo", title: "Dots · 待办还没看", body: notice.text, todo: notice.todo });
+    },
+  );
+  const notifyTodosChanged = (): void => broadcastToWindows(DotsTodoIpc.changed, { at: Date.now() });
+  ipcMain.handle(DotsTodoIpc.list, (_event, request?: DotsTodoListRequest) => todoInboxService.listAsync(request ?? {}));
+  ipcMain.handle(DotsTodoIpc.count, () => todoInboxService.countAsync());
+  ipcMain.handle(DotsTodoIpc.create, async (_event, input: CreateTodoInput) => {
+    const todo = await todoInboxService.createAsync(input);
+    notifyTodosChanged();
+    return todo;
+  });
+  ipcMain.handle(DotsTodoIpc.update, async (_event, input: UpdateTodoInput) => {
+    const status = await todoInboxService.updateAsync(input);
+    if (status === "saved") notifyTodosChanged();
+    return status;
+  });
+  ipcMain.handle(DotsTodoIpc.setStatus, async (_event, id: string, status: DotsTodoStatus, expectedUpdatedAt?: number) => {
+    const result = await todoInboxService.setStatusAsync(id, status, expectedUpdatedAt);
+    if (result === "saved") notifyTodosChanged();
+    return result;
+  });
+  ipcMain.handle(DotsTodoIpc.markRead, async (_event, id: string) => {
+    const result = await todoInboxService.markReadAsync(id);
+    if (result === "saved") notifyTodosChanged();
+    return result;
+  });
+  ipcMain.handle(DotsTodoIpc.snooze, async (_event, id: string, until: number) => {
+    const result = await todoInboxService.snoozeAsync(id, until);
+    if (result === "saved") notifyTodosChanged();
+    return result;
+  });
+  ipcMain.handle(DotsTodoIpc.readSettings, () => todoInboxService.readSettings());
+  ipcMain.handle(DotsTodoIpc.writeSettings, (_event, next: Partial<DotsTodoSettings>) => todoInboxService.writeSettings(next));
   dotsGoogleMonitor = new DotsGoogleMonitor(dotsGoogleAccounts,
     () => normalizeDotsGoogleRules(dotsSettings()?.google),
     () => dotsSettings()?.followupMode === "paused",
@@ -3876,6 +3921,11 @@ app.whenReady().then(async () => {
   dotsGoogleMonitor?.start();
   dotsProactiveDelivery?.restoreNotifications(key => dotsDiscovery?.retainedLinks(key));
   dotsProactiveDelivery?.start();
+  void todoFollowUp?.runCycle();
+  if (!todoFollowUpTimer) {
+    todoFollowUpTimer = setInterval(() => { void todoFollowUp?.runCycle(); }, 60_000);
+    todoFollowUpTimer.unref();
+  }
   dotsDiscovery?.start();
   startupMark("cronReady");
   // 启动时恢复上次已连接的 IM 通道（Telegram 长轮询 / 飞书 / 企微 / 微信）
@@ -3943,6 +3993,8 @@ app.on("before-quit", (event) => {
     dotsDelegations?.close();
     await dotsActions?.closeFileWatches();
     try { await Promise.allSettled([dotsGoogleMonitor?.close(), dotsGoogleAccounts?.close(), dotsDiscovery?.close(), dotsProactiveDelivery?.close()]); } catch { /* best effort */ }
+    clearInterval(todoFollowUpTimer);
+    todoFollowUpTimer = undefined;
     try { cronService?.stop(); } catch { /* best effort */ }
     try { cadenceEngine?.shutdown(); } catch { /* best effort */ }
     try { surfaceCoordinator.dispose(); } catch { /* best effort */ }
