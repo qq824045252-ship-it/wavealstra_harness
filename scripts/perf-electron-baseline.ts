@@ -142,6 +142,22 @@ for (let frame = 1; frame <= 50; frame++) {
   parseMarkdownToStructure(slice, md);
   streamTimes.push(performance.now() - started);
 }
+
+const { splitMarkdownStreamBlocks } = await import("../src/shared/markdown-blocks");
+const parsedBlocks = new Set<string>();
+const incrementalTimes: number[] = [];
+for (let frame = 1; frame <= 50; frame++) {
+  const slice = markdown.slice(0, Math.ceil(markdown.length * frame / 50));
+  const started = performance.now();
+  const blocks = splitMarkdownStreamBlocks(slice);
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i]!;
+    if (i < blocks.length - 1 && parsedBlocks.has(block)) continue;
+    parseMarkdownToStructure(block, md);
+    if (i < blocks.length - 1) parsedBlocks.add(block);
+  }
+  incrementalTimes.push(performance.now() - started);
+}
 stopMainLoopProbe();
 database.close();
 
@@ -155,6 +171,7 @@ const report = {
   session_assemble_ms: { total20: round(assembleTimes.reduce((sum, value) => sum + value, 0)), ...summary(assembleTimes) },
   renderer_initial_js_kb: rendererInitialJsKb === null ? null : round(rendererInitialJsKb),
   markdown_stream_frame_ms: summary(streamTimes),
+  markdown_stream_incremental_frame_ms: summary(incrementalTimes),
 };
 console.log("[perf-electron-baseline] baseline");
 console.log(JSON.stringify(report, null, 2));

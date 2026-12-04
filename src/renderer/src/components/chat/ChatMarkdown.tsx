@@ -30,6 +30,7 @@ import { IconCheck, IconCopy } from "@/components/common/icons";
 import SvgFencePreview, { isSvgFenceLanguage, normalizeStandaloneSvgBlocks } from "@/components/common/SvgFencePreview";
 import { looksLikeLocalFilePath } from "@/lib/localFilePath";
 import { parseReplyBlock, REPLY_CHART_FENCE, REPLY_TABLE_FENCE } from "@shared/chat-reply-content";
+import { splitMarkdownStreamBlocks } from "@shared/markdown-blocks";
 import { replyCitationExcerpt, resolveReplyCitation } from "@shared/chat-reply-sources";
 import { ChatReplyChart, ChatReplyCitation, ChatReplyTable } from "./ChatReplyContent";
 const ChatReadingDialog = lazy(() => import("./ChatReadingDialog"));
@@ -504,6 +505,26 @@ export interface ChatMarkdownProps {
   replySources?: ReplySources;
 }
 
+const MarkdownSurface = memo(function MarkdownSurface({ content, final, isDark }: {
+  content: string; final: boolean; isDark: boolean;
+}) {
+  return <MarkdownRender
+    content={content}
+    final={final}
+    htmlPolicy="safe"
+    renderCodeBlocksAsPre
+    batchRendering={false}
+    typewriter={false}
+    fade={false}
+    deferNodesUntilVisible={false}
+    maxLiveNodes={0}
+    viewportPriority={false}
+    smoothStreaming={false}
+    isDark={isDark}
+    customId={CHAT_MARKSTREAM_CUSTOM_ID}
+  />;
+}, (prev, next) => prev.content === next.content && prev.final === next.final && prev.isDark === next.isDark);
+
 function ChatMarkdown({
   text,
   streaming,
@@ -525,34 +546,18 @@ function ChatMarkdown({
   const everStreamedRef = useRef(streaming);
   if (streaming) everStreamedRef.current = true;
   const markstreamFinal = !streaming && !everStreamedRef.current;
+  const parts = useMemo(
+    () => streaming && content.length > 2_000 ? splitMarkdownStreamBlocks(content) : [content],
+    [content, streaming],
+  );
   const replyContext = useMemo(() => replySources && { sources: replySources, streaming }, [replySources, streaming]);
 
   return (
     <div className={`md ${variant === "document" ? "md-doc" : "md-chat"}`}>
       <ReplyContentContext.Provider value={replyContext ?? null}>
       <TaskFileScopeContext.Provider value={resolveTaskFiles}><FenceDepthContext.Provider value={fenceDepth}>
-        <MarkdownRender
-          content={content}
-          final={markstreamFinal}
-          htmlPolicy="safe"
-          renderCodeBlocksAsPre
-          // Disable markstream's internal batch renderer for chat. When the parsed top-level node
-          // count grows, its batching logic resets visibleCount to the initial batch, temporarily
-          // replacing later nodes with placeholders; on long streaming replies that looks like a
-          // large block flashing. The outer message list already owns virtualization.
-          batchRendering={false}
-          typewriter={false}
-          fade={false}
-          deferNodesUntilVisible={false}
-          maxLiveNodes={0}
-          viewportPriority={false}
-          // Chat already receives incremental provider updates. Markstream smoothStreaming adds a
-          // second RAF scheduler on top of those updates; on long replies it repeatedly reconciles the
-          // same growing document and causes visible repaint/flicker. Keep one streaming clock only.
-          smoothStreaming={false}
-          isDark={theme === "dark"}
-          customId={CHAT_MARKSTREAM_CUSTOM_ID}
-        />
+        {parts.map((part, index) => <MarkdownSurface key={index} content={part}
+          final={markstreamFinal} isDark={theme === "dark"} />)}
       </FenceDepthContext.Provider></TaskFileScopeContext.Provider>
       </ReplyContentContext.Provider>
     </div>
