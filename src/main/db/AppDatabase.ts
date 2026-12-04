@@ -362,10 +362,8 @@ export class AppDatabase {
       }
       // Table rebuild migrations must run with FK checks disabled. Enforcement is
       // enabled for every product connection immediately after migration.
-      if (version !== CURRENT_DATABASE_SCHEMA_VERSION || !this.schemaMaterialized()) {
-        this.db.pragma("foreign_keys = OFF");
-        this.migrate();
-      }
+      this.db.pragma("foreign_keys = OFF");
+      this.migrate();
       this.db.pragma("foreign_keys = ON");
     } catch (cause) {
       try { if (this.db.open) this.db.close(); } catch { /* preserve the original failure */ }
@@ -401,8 +399,6 @@ export class AppDatabase {
         `数据库版本 ${startVersion} 与当前开发 schema ${CURRENT_DATABASE_SCHEMA_VERSION} 不一致；文件库应在打开前被重建`,
       );
     }
-    if (startVersion === CURRENT_DATABASE_SCHEMA_VERSION && this.schemaMaterialized()) return;
-
     this.db.transaction(() => {
       // Existing files must already use CURRENT; new databases are materialized directly.
       this.ensureCurrentCoreSchema();
@@ -452,18 +448,8 @@ export class AppDatabase {
         JOIN tasks t ON t.id = g.task_id WHERE t.space_id IS NOT ('sp-gw-' || g.channel_id)`).all() as
         Array<{ task_id: string; channel_id: string }>;
       for (const row of unbound) this.bindGatewayConversationSpace(row.task_id, row.channel_id);
-      this.db.exec("CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-      this.db.prepare("INSERT INTO app_meta (key, value) VALUES ('schema_materialized', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-        .run(String(CURRENT_DATABASE_SCHEMA_VERSION));
       this.db.pragma(`user_version = ${CURRENT_DATABASE_SCHEMA_VERSION}`);
     })();
-  }
-
-  /** A completed materialization wrote this marker in the same transaction as every ensured table. */
-  private schemaMaterialized(): boolean {
-    const row = this.db.prepare(`SELECT (SELECT value FROM app_meta WHERE key='schema_materialized') AS value
-      FROM sqlite_master WHERE type='table' AND name='app_meta'`).get() as { value?: string } | undefined;
-    return row?.value === String(CURRENT_DATABASE_SCHEMA_VERSION);
   }
 
   /** Persisted scene id moved from "bot" to "general"; migrate rows in place. */
@@ -854,7 +840,7 @@ export class AppDatabase {
         description TEXT NOT NULL,
         instructions TEXT NOT NULL,
         status TEXT NOT NULL CHECK (status IN ('draft','ready','rejected','materialized','stale')),
-        scope_type TEXT NOT NULL CHECK (scope_type IN ('global','workspace','project')),
+        scope_type TEXT NOT NULL CHECK (scope_type IN ('global','workspace','project','bot')),
         scope_id TEXT,
         source_memory_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(source_memory_ids_json)),
         source_signature TEXT NOT NULL,
