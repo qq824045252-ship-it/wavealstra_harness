@@ -52,6 +52,7 @@ export function createInitRuntimeActions(
         active = false;
         storeContext.runtime.durableResyncs.clear();
         storeContext.runtime.taskHistoryReads.clear();
+        storeContext.runtime.taskTranscriptOrder.length = 0;
         storeContext.runtime.retiredDurableEpochs.clear();
         const failures: unknown[] = [];
         try {

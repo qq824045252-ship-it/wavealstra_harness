@@ -1,6 +1,7 @@
 import { DOTS_TASK_ID } from "../../../../../shared/dots";
 import { mapTaskRowToTask } from "../tasks/taskMapper";
 import { readTaskHistory } from "../runtime/taskHistoryRead";
+import { evictIdleTaskTranscripts, recordTaskTranscriptUse } from "../runtime/taskTranscriptCache";
 import { defaultModePresetId } from "../../../../../shared/mode-profile";
 import { setHistoryArtifactHints } from "../../../lib/messageArtifactReconcile";
 import type { HistoryArtifactHint } from "../../../lib/messageArtifactReconcile";
@@ -142,6 +143,10 @@ export function createTaskActivationActions(
           task?.modePresetId ??
           defaultModePresetId(task?.welcomeMode ?? get().welcomeMode),
       });
+      // 先把上一个任务让出的正文按 LRU 释放，再给新任务补历史：
+      // 被淘汰的任务再次切入时 messages 为空，下面的 readTaskHistory 会从本地 SQLite 读回。
+      recordTaskTranscriptUse(storeContext.runtime, id);
+      evictIdleTaskTranscripts(storeContext, id);
       if (sidebarTaskTarget && s.sidebarCollapsed) get().toggleSidebar();
       // 打开任务 = 看过结果：清掉「已结束」绿点（持久化，重启不再亮）。仅对已结束未确认的任务写库。
       void get().ackTaskDone(id);

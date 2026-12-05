@@ -12,6 +12,8 @@ export interface AppRuntimeState {
   externalHistoryHydrationRequests: Map<string, { isActive(): boolean }>;
   retiredDurableEpochs: Map<string, Set<string>>;
   taskHistoryReads: Map<string, symbol>;
+  /** LRU order of tasks whose transcript is resident (oldest first, newest last). */
+  taskTranscriptOrder: string[];
   durableResyncs: Map<string, {
     buffered: import("../../../../../shared/durable-bot").DurableBotDelta[];
     overflow: boolean;
@@ -32,6 +34,7 @@ export function createAppRuntimeState(): AppRuntimeState {
     externalHistoryHydrationRequests: new Map(),
     retiredDurableEpochs: new Map(),
     taskHistoryReads: new Map(),
+    taskTranscriptOrder: [],
     durableResyncs: new Map(),
     moveChain: Promise.resolve(),
     idCounter: 0,
