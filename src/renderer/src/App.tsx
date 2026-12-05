@@ -11,6 +11,7 @@ import SubagentDrawer from "@/components/chat/SubagentDrawer";
 import PlaceholderPage from "@/components/pages/PlaceholderPage";
 const SettingsModal = lazy(() => import("@/components/settings/SettingsModal"));
 const QuickSwitcherModal = lazy(() => import("@/components/quick-switcher/QuickSwitcherModal"));
+const SelectionActionBar = lazy(() => import("@/components/chat/SelectionActionBar"));
 const UsageStatsPage = lazy(() => import("@/components/account/UsageStatsPage"));
 const AssistantPage = lazy(() => import("@/components/pages/AssistantPage"));
 const HubPage = lazy(() => import("@/components/pages/HubPage"));
@@ -305,6 +306,7 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
         </DesktopSectionVisibility>
         {settingsOpen && <Suspense fallback={null}><SettingsModal desktop /></Suspense>}
         {quickSwitcherOpen && <Suspense fallback={null}><QuickSwitcherModal onClose={() => setQuickSwitcherOpen(false)} /></Suspense>}
+        <Suspense fallback={null}><SelectionActionBar /></Suspense>
       </div>
       <SubagentDrawer />
     </div>

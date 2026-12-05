@@ -247,6 +247,8 @@ import { RenewalExpiryResident, SqliteRenewalStore } from "./dots/residents/Rene
 import { ParcelResident } from "./dots/residents/ParcelResident";
 import { ImDigestResident, ImMessageBuffer } from "./dots/residents/ImDigestResident";import { MediaFeedResident } from "./dots/residents/MediaFeedResident";import { ReadLaterResident, SqliteReadLaterStore } from "./dots/residents/ReadLaterResident";import { QuickDropResident } from "./dots/residents/QuickDropResident";import { FocusPulseResident, SqliteFocusStore } from "./dots/residents/FocusPulseResident";import { readActiveWindow } from "./platform/foreground-window";import { DailyBriefingResident, type BriefingSource } from "./dots/residents/DailyBriefingResident";
 import { DotsRenewalIpc } from "../shared/dots-renewals";
+import { StarredMessageIpc, starredExcerpt } from "../shared/starred-message";
+import { StarredMessageStore } from "./starred/StarredMessageStore";
 import { DotsImapAuthIpc } from "../shared/dots-imap-auth";
 import { DotsGitHubAuthIpc } from "../shared/dots-github-auth";
 import { DotsProactiveDelivery } from "./dots/DotsProactiveDelivery";
@@ -1251,6 +1253,18 @@ function registerIpc(): void {
     focusPulse: dotsFocusPulse, dailyBriefing: dotsDailyBriefing,
     renewals: dotsRenewals, parcel: dotsParcel, imDigest: dotsImDigest });
   ipcMain.handle(DotsRenewalIpc.list, async event => { assertGoogleSettingsSender(event); return dotsRenewalStore.list(); });
+  // #17 消息星标：写入口唯一，列表按收藏时间倒序。
+  const starredMessages = new StarredMessageStore(db.connection);
+  ipcMain.handle(StarredMessageIpc.list, () => starredMessages.list());
+  ipcMain.handle(StarredMessageIpc.toggle, (_event, input: { taskId?: string; messageId?: string; excerpt?: string }) => {
+    if (!input?.taskId || !input.messageId) throw new Error("缺少 taskId 或 messageId。");
+    return starredMessages.toggle({ taskId: input.taskId, messageId: input.messageId,
+      excerpt: starredExcerpt(String(input.excerpt ?? "")) });
+  });
+  ipcMain.handle(StarredMessageIpc.remove, (_event, input: { taskId?: string; messageId?: string }) => {
+    if (input?.taskId && input.messageId) starredMessages.remove({ taskId: input.taskId, messageId: input.messageId });
+    return { starred: false as const };
+  });
   ipcMain.handle(DotsRenewalIpc.create, async (event, input: { title?: string; category?: string; dueAt?: number; cycle?: string; amount?: number }) => {
     assertGoogleSettingsSender(event);
     if (!input || typeof input.title !== "string" || !input.title.trim()) throw new Error("请填写台账名称。");

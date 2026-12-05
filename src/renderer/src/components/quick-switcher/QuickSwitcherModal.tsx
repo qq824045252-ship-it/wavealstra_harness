@@ -12,6 +12,7 @@ import "./QuickSwitcherModal.css";
 export default function QuickSwitcherModal({ onClose }: { onClose: () => void }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  const [starred, setStarred] = useState<Array<{ taskId: string; messageId: string; excerpt: string }>>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const tasks = useAppStore(s => s.tasks);
   const spaces = useAppStore(s => s.spaces);
@@ -26,19 +27,26 @@ export default function QuickSwitcherModal({ onClose }: { onClose: () => void })
     for (const space of spaces.filter(item => !item.archived)) {
       list.push({ id: space.id, label: space.name, kind: "space", hint: "工作空间" });
     }
+    // 星标消息：Ctrl+K 里直接搜摘录，回车直达原任务的那条消息。
+    for (const row of starred) {
+      list.push({ id: `star:${row.taskId}:${row.messageId}`, label: row.excerpt || "（空消息）",
+        kind: "star", hint: "星标消息", taskId: row.taskId, messageId: row.messageId });
+    }
     list.push({ id: DOTS_TASK_ID, label: "MyBuddy Dots", kind: "dots", hint: "收件箱与待办" });
     return list;
-  }, [tasks, spaces]);
+  }, [tasks, spaces, starred]);
 
   const results = useMemo(() => rankEntries(entries, query), [entries, query]);
 
   useEffect(() => { inputRef.current?.focus(); }, []);
   useEffect(() => { setActive(0); }, [query]);
+  useEffect(() => { void window.api?.starredMessage.list().then(setStarred).catch(() => setStarred([])); }, []);
 
   const run = (entry: QuickEntry | undefined): void => {
     if (!entry) return;
     onClose();
     if (entry.kind === "dots") void openDots({ showLatest: true });
+    else if (entry.kind === "star" && entry.taskId && entry.messageId) setActiveTask(entry.taskId, { messageId: entry.messageId });
     else if (entry.kind === "task") setActiveTask(entry.id);
     // 空间没有直接的「打开」动作：交给用户在主界面里点，这里只负责跳任务。
     else setActiveTask(entry.id, undefined, { revealInSidebar: true });

@@ -7,6 +7,7 @@ import type { DotsResidentApi } from "../shared/dots-resident-test";
 import type { DotsGitHubAuthApi } from "../shared/dots-github-auth";
 import type { DotsImapAuthApi } from "../shared/dots-imap-auth";
 import type { DotsRenewalApi } from "../shared/dots-renewals";
+import type { StarredMessageApi } from "../shared/starred-message";
 import type { BrowserOpenOptions, BrowserTabInfo, BrowserTabsState } from "../shared/browser-tabs";
 import type { BrowserConsoleEventDto, BrowserConsoleSnapshotDto, BrowserConsoleTarget } from "../shared/browser-console";
 import type { ArchivedContentDeletionRequest, ArchivedContentDeletionResult, TrashedTaskDto } from "../shared/archive-deletion";
@@ -213,6 +214,8 @@ export interface PreloadApi {
   dotsImapAuth: DotsImapAuthApi;
   /** 到期台账（dots_renewals）。 */
   dotsRenewal: DotsRenewalApi;
+  /** #17 消息星标。 */
+  starredMessage: StarredMessageApi;
   /** 稍后阅读入队。 */
   dotsReadLater: { enqueue: (url: string) => Promise<unknown> };
   /** Dots 待办（收件箱）。捕获在主进程通知事务内完成，这里只读与动作。 */

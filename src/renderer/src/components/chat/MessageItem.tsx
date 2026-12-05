@@ -23,6 +23,7 @@ import AnswerRoutingReceipt from "@/components/answer-routing/AnswerRoutingRecei
 import ExecutionTimeline, { executionFailureReason } from "./ExecutionTimeline";
 import MessageBlockView from "./MessageBlockView";
 import { ChatImageScope, MessageImages } from "./ChatImage";
+import MessageStar from "./MessageStar";
 import { ConversationInteractionCard } from "./ConversationRuntimeCards";
 import {
   IconCopy,
@@ -838,6 +839,7 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
 
   return (
     <div className={`msg-row${message.streaming ? " streaming" : ""}${message.presentationKey && message.streaming ? " bot-message-enter" : ""}`}>
+      <MessageStar taskId={taskId} messageId={message.id} text={assistantCopyText(message)} />
       <ChatImageScope taskId={taskId ?? null}><div className="msg-body">
         <div className="assistant-avatar-row">
           <div

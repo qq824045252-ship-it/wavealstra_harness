@@ -1,0 +1,41 @@
+/* #17 消息星标：默认只留一盏极淡小星，hover 才浮出按钮。 */
+.msg-row:has(.msg-star) { position: relative; }
+.msg-star { position: absolute; top: 2px; right: 2px; display: inline-flex; }
+
+.msg-star-btn {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg-secondary);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.msg-star-btn:hover { background: var(--chat-composer-surface, #f4eadc); color: var(--fg, #1f1b16); }
+.msg-star-btn:focus-visible { opacity: 1; outline: 2px solid var(--fg-secondary); outline-offset: 1px; }
+
+/* 极淡小星：只在未 hover 时露面，hover 后让位给按钮，不叠两个星。 */
+.msg-star-mark {
+  position: absolute;
+  top: 3px;
+  right: 6px;
+  pointer-events: none;
+  color: var(--fg-secondary);
+  font-size: 11px;
+  opacity: .38;
+  transition: opacity 120ms ease;
+}
+
+.msg-row:hover .msg-star-btn,
+.msg-row:focus-within .msg-star-btn { opacity: .6; }
+.msg-row:hover .msg-star-btn:hover { opacity: 1; }
+.msg-row:hover .msg-star-mark,
+.msg-row:focus-within .msg-star-mark { opacity: 0; }

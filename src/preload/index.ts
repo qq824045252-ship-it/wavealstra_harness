@@ -11,6 +11,7 @@ import { DotsResidentIpc, type DotsResidentApi, type DotsResidentTestRequest, ty
 import { DotsGitHubAuthIpc, type DotsGitHubAuthApi } from "../shared/dots-github-auth";
 import { DotsImapAuthIpc, type DotsImapAuthApi } from "../shared/dots-imap-auth";
 import { DotsRenewalIpc, type DotsRenewalApi } from "../shared/dots-renewals";
+import { StarredMessageIpc, type StarredMessageApi } from "../shared/starred-message";
 import { DotsTodoIpc } from "../shared/agent-ipc";
 import type {
   DotsTodoCounts, DotsTodoDto, DotsTodoListRequest, DotsTodoSettings, DotsTodoStatus,
@@ -1615,6 +1616,13 @@ const api = {
     create: (input: Parameters<DotsRenewalApi["create"]>[0]) => ipcRenderer.invoke(DotsRenewalIpc.create, input),
     remove: (id: string) => ipcRenderer.invoke(DotsRenewalIpc.remove, id),
   } satisfies DotsRenewalApi,
+  /** #17 消息星标：toggle 返回切换后的状态。 */
+  starredMessage: {
+    list: () => ipcRenderer.invoke(StarredMessageIpc.list),
+    toggle: (input: { taskId: string; messageId: string; excerpt: string }) =>
+      ipcRenderer.invoke(StarredMessageIpc.toggle, input),
+    remove: (input: { taskId: string; messageId: string }) => ipcRenderer.invoke(StarredMessageIpc.remove, input),
+  } satisfies StarredMessageApi,
   /** 稍后阅读入队（抓取与摘要在主进程完成）。 */
   dotsReadLater: {
     enqueue: (url: string) => ipcRenderer.invoke("dots-read-later:enqueue", url),
