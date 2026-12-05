@@ -111,3 +111,16 @@ test("no-dots-regex-completion-gate blocks reintroducing regex completion gates"
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("no-dots-regex-completion-gate blocks the resident-read delegate gate", () => {
+  const dir = makeTempRepo({
+    "src/main/dots/DotsExtension.ts": `const resident = standaloneDotsResidentRead(text);\nif (resident) return { status: "direct_read_required" };\n`,
+  });
+  try {
+    const res = runInvariantChecks(dir);
+    assert.equal(res.passed, false);
+    assert.ok(res.violations.some(v => v.rule === "no-dots-regex-completion-gate" && v.file === "src/main/dots/DotsExtension.ts"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

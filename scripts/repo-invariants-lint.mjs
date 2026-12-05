@@ -196,7 +196,7 @@ export function runInvariantChecks(rootDir = DEFAULT_ROOT) {
       add("no-dots-regex-completion-gate", forbidden, "Retired Dots completion-gate / recovery-scope module must not be reintroduced");
     }
   }
-  const dotsGateRe = /\b(DOTS_RECOVER_COMMIT|DotsRecoveryToolScope|dotsCompletionGaps|incompleteAdmission|assertDotsWorkCompletion|missingDotsPartitionRequirements)\b/;
+  const dotsGateRe = /\b(DOTS_RECOVER_COMMIT|DotsRecoveryToolScope|dotsCompletionGaps|incompleteAdmission|assertDotsWorkCompletion|missingDotsPartitionRequirements|standaloneDotsResidentRead|direct_read_required)\b/;
   for (const f of mainFiles) {
     const r = rel(rootDir, f);
     if (/\/(test|tests)\//.test(r)) continue;

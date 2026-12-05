@@ -27,59 +27,10 @@ import type { RenewalExpiryResident } from "./residents/RenewalExpiryResident";
 import type { ParcelResident } from "./residents/ParcelResident";
 import type { ImDigestResident } from "./residents/ImDigestResident";import type { MediaFeedResident } from "./residents/MediaFeedResident";import type { ReadLaterResident } from "./residents/ReadLaterResident";import type { QuickDropResident } from "./residents/QuickDropResident";import type { FocusPulseResident } from "./residents/FocusPulseResident";import type { DailyBriefingResident } from "./residents/DailyBriefingResident";
 
-const targets: Record<DotsResidentSourceId, RegExp> = {
-  gmail: /邮箱|邮件|收件箱|\bgmail\b|\b(?:e-?mails?|inbox)\b/iu,
-  calendar: /日历|日程|行程|安排|\b(?:calendars?|appointments?|agenda|meetings?)\b/iu,
-  rss: /\brss\b|订阅(?:源|内容|条目|更新|文章)?|\bfeeds?\b/iu,
-  dream: /\bdream\b|探索(?:结果|简报)|兴趣探索/iu,
-  weather: /天气|气温|下雨|降雨|台风|大风|高温|降温|\bweather\b/iu,
-  usage: /用量|额度|花费|费用|开销|预算|token|\b(?:usage|budget|cost)\b/iu,
-  clipboard: /剪贴板|复制过|刚复制|\bclipboard\b/iu,
-  "workspace-hygiene": /未提交|未推送|脏|磁盘|仓库|工作区|\b(?:git status|dirty|disk)\b/iu,
-  "repo-pulse": /提交|commit|日报|周报|进展|\b(?:commits?|log)\b/iu,
-  "memory-gardener": /记忆|过期|重复|整理|\b(?:memory|duplicate|stale)\b/iu,
-  github: /github|\bprs?\b|pull request|issues?|release|上游|依赖|\bci\b/iu,
-  "web-watch": /网页|页面|网站(?:变更|更新)|监控页面|\bwebpage\b/iu,
-  uptime: /站点|接口|证书|ssl|域名|宕机|可用性|\b(?:uptime|ttfb|cert)\b/iu,
-  "folder-watch": /文件夹|目录|新文件|落盘|下载完成|\bfolder\b/iu,
-  "process-watch": /端口|进程|开发服务器|服务在跑|\b(?:port|pid)\b/iu,
-  "log-watch": /日志|报错日志|异常日志|\blog ?file\b/iu,
-  imap: /imap|caldav|企业邮箱|邮箱服务器|\bmail ?server\b/iu,
-  "meeting-prep": /会前|开会前|会议准备|会前备忘|\bmeeting prep\b/iu,
-  "waiting-for": /没回音|没回复|催一下|等回复|\bwaiting for\b/iu,
-  renewals: /续费|到期|过期|年费|证件|\brenewal\b|expir/iu,
-  parcel: /快递|物流|包裹|单号|签收|派送|\b(?:parcel|tracking|shipping)\b/iu,
-  "im-digest": /群消息|重要消息|聊天摘要|\bim digest\b/iu,
-  "media-feed": /播客|视频|频道|追更|\b(?:podcast|youtube|atom)\b/iu,
-  "read-later": /稍后阅读|待读|回头再看|\bread later\b/iu,
-  "quick-drop": /随手记|随手发|快速记录|\bquick drop\b/iu,
-  "focus-pulse": /专注|窗口时长|时间去哪|干了多久|\bfocus\b/iu,
-  "daily-briefing": /早报|日报|复盘|晚间汇总|\bbriefing\b/iu,
-};
 const denial = /(?:别|不要|禁止|不用|无需|不必|暂不|先不)\s*(?:查|读取|访问|查看|搜索|探索)|\b(?:do not|don't|never)\s+(?:check|read|search|access|explore)\b/iu;
-const about = /怎么用|如何设置|怎么设置|为什么|是什么意思|举例|比如|假设|\b(?:how to|why|example|suppose)\b/iu;
 
 function sourceText(text: string) {
   return dotsInstructionText(text).normalize("NFKC").replace(/“[^”]*”|「[^」]*」|`[^`]*`/gu, "").trim();
-}
-
-/**
- * 只判断「本轮这句话提到了哪一项常驻能力」；要不要查由模型决定。
- * 这里曾有一份中文动词白名单（查/看/读/列…），「邮件也可以了，你帮我测试下」这种
- * 正常口语不在里面，模型已经决定调用也会被宿主按正则挡成「本轮没有要求查询」。
- */
-function requestedSources(text: string) {
-  const clean = sourceText(text);
-  if (about.test(clean) || denial.test(clean)) return [];
-  return dotsResidentSources.filter(source => targets[source].test(clean));
-}
-
-export function standaloneDotsResidentRead(text: string) {
-  const read = requestedSources(text);
-  const clean = sourceText(text);
-  if (!read.length || clean.length > 88 || /新建任务|委派|派(?:个|一|个新)?任务|原任务|并且|然后|再帮|另外|顺便|提交|推送|截图|写入|删除|转发|发送|实现|代码|修复|设计|(?:已读.{0,4}标记|标记.{0,4}已读)|\b(?:delegate|create a task|send|delete|forward|implement|fix)\b/iu.test(clean)) return;
-  if (clean.split(/[。；;\n]/u).filter(part => part.trim()).length > 1) return;
-  return read[0];
 }
 
 export function dotsResidentEnabled(settings: Partial<DotsSettings> | undefined, source: DotsResidentSourceId) {

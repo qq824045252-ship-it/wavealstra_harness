@@ -64,10 +64,10 @@ const fixture = await createAgentDurableFixture(root, db, async (input, signal) 
   }
   const latestUser = JSON.stringify(input.messages.findLast(message => message.role === "user")?.content ?? "");
   const approvedRetry = latestUser.includes("用户已确认在原任务重试这一步");
-  if (latestUser.includes(retryWithEvidence) && latestUser.includes("当前回合只允许撰写报告")) {
-    assert.deepEqual(tools.map(tool => tool.name), ["dots_task_end"]);
-    assert(input.messages.some(message => message.role === "toolResult" && message.toolCallId === "read-for-retry-report"
-      && !message.isError && JSON.stringify(message.content).includes("客户档案编号 A456")));
+  if (approvedRetry && latestUser.includes(retryWithEvidence) && input.messages.some(message =>
+    message.role === "toolResult" && message.toolCallId === "read-for-retry-report" && !message.isError)) {
+    assert(tools.some(tool => tool.name === "dots_task_end"), "retry keeps the completion tool");
+    assert(input.messages.some(message => JSON.stringify(message.content).includes("客户档案编号 A456")));
     return [{ type: "toolCall", id: "finish-retry-report", name: "dots_task_end",
       arguments: { action: "complete", result: reportFromEvidence, deliveryText: reportFromEvidence } }];
   }
@@ -137,9 +137,11 @@ const fixture = await createAgentDurableFixture(root, db, async (input, signal) 
       readFile = false;
       return [{ type: "toolCall", id: "read-source", name: "read", arguments: { path: "input.txt" } }];
     }
-    if (JSON.stringify(last?.content).includes("collect-finished-before-pause"))
+  if (JSON.stringify(last?.content).includes("collect-finished-before-pause"))
       return [{ type: "text", text: JSON.stringify({ dotsState: "complete", result: "47" }) }];
   }
+  if (approvedRetry && !latestUser.includes(retryWithEvidence))
+    return [{ type: "text", text: "重试结束，未取得可交付结果。" }];
   return [{ type: "text", text: "已收到。" }];
 }, { modelVariants: ["dots-front", "pinned-worker"] });
 const agent = fixture.agent;
@@ -952,7 +954,7 @@ try {
       journal.refresh(retryTarget.id);
       return (await agent.loadTaskHistory(DOTS_TASK_ID)).messages.some(message =>
         message.dotsDelivery?.sourceMessageId === source &&
-        message.dotsDelivery.kind === (reportEvidence ? "conclusion" : "question") && message.text === expected);
+        message.dotsDelivery.kind === "conclusion" && message.text === expected);
     }, expected);
     await journal.drain();
     assert.deepEqual(db.listNonTrashedTasks().map(task => task.id).sort(), beforeRetry);

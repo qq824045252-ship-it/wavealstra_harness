@@ -10,7 +10,7 @@ import { checkCurrentToolInput } from "../agent/durable/DurableToolInputScope";
 import { DotsForegroundUnavailable } from "./DotsForegroundReads";
 import { dotsDeferredInstruction, dotsFollowUpInput, dotsForwardingDenied, dotsInstructionText, dotsResumeInput, dotsRetryApprovalInput, hasDotsResumeInstruction } from "./DotsFollowUpInput";
 import { DOTS_REPLY_STYLE } from "./DotsReplyStyle";
-import { dotsResidentInstructions, standaloneDotsResidentRead } from "./DotsResidentExtension";
+import { dotsResidentInstructions } from "./DotsResidentExtension";
 import type { DotsActions, DotsActionInput } from "./DotsActions";
 
 export const DOTS_ACTION = "dots_action";
@@ -177,16 +177,6 @@ export function dotsExtension(actions: DotsActions, settings: () => Partial<Dots
     execute: async (_id, input: DotsActionInput) => {
       const invocation = currentDurableInvocation();
       if (!invocation) throw new Error("缺少原生工具调用身份");
-      if (input.action === "delegate") {
-        const latest = invocation.foregroundInputs?.at(-1);
-        const resident = standaloneDotsResidentRead(latest?.text ?? invocation.sourceDisplayText ?? "");
-        if (resident && !isDotsAutomaticInput(latest?.id ?? invocation.sourceUserMessageId ?? "")) {
-          const enabled = dotsOperationEnabled(settings(), `resident.${resident}`);
-          const details = { status: "direct_read_required", source: resident, message: enabled
-            ? "用 dots_resident_read 直接读出来回答即可，不用派工。" : "这项常驻能力当前未开启，可以告诉用户去 Dots 设置里打开。" };
-          return { content: [{ type: "text", text: JSON.stringify(details) }], details };
-        }
-      }
       const reading = ["files", "materials", "read_file", "read_material"].includes(input.action);
       const toolResult = (details: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(details) }], details });
       const canFollowUp = actionAllowed("follow_up", settings());
