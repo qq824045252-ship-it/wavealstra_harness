@@ -770,7 +770,9 @@
     "test:conversation-goal-prompt": "esbuild --log-override:impossible-typeof=silent scripts/conversation-goal-prompt-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/conversation-goal-prompt-test.mjs --alias:electron=./scripts/arch-electron-stub.ts && node scripts/test-guard.mjs out/tests/conversation-goal-prompt-test.mjs",
     "test:conversation-goal-continuation": "esbuild --log-override:impossible-typeof=silent scripts/conversation-goal-continuation-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/conversation-goal-continuation-test.mjs --alias:electron=./scripts/arch-electron-stub.ts && node scripts/test-guard.mjs out/tests/conversation-goal-continuation-test.mjs",
     "test:mermaid-svg-xml": "esbuild scripts/mermaid-image-fixture.ts --bundle --platform=browser --format=iife --outfile=out/tests/mermaid-image.js && electron scripts/mermaid-svg-xml-test.cjs",
-    "test:pi-images-1-8": "esbuild scripts/pi18-images-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/pi18-images-test.mjs && node scripts/test-guard.mjs out/tests/pi18-images-test.mjs"
+    "test:pi-images-1-8": "esbuild scripts/pi18-images-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/pi18-images-test.mjs && node scripts/test-guard.mjs out/tests/pi18-images-test.mjs",
+    "lint:invariants": "node scripts/repo-invariants-lint.mjs",
+    "test:repo-invariants": "node --test scripts/repo-invariants-lint.test.mjs"
   },
   "dependencies": {
     "@xmldom/xmldom": "0.9.10",

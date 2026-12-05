@@ -1,5 +1,6 @@
-import { execFile } from "node:child_process";
 import { connect } from "node:net";
+import { findProcess } from "../../platform/process-probe";
+export { findProcess };
 import type { DotsProcessTarget, DotsProcessWatchSettings } from "../../../shared/dots-residents";
 import type { DotsResidentSelfTestOutcome } from "../DotsResidentRegistry";
 
@@ -22,28 +23,6 @@ export const portOpen = (host: string, port: number, timeoutMs = PROBE_TIMEOUT):
   socket.once("connect", () => done(Math.max(1, Math.round(performance.now() - started))));
   socket.once("timeout", () => done(undefined));
   socket.once("error", () => done(undefined));
-});
-
-/** 按平台列进程：Windows 用 tasklist，其它平台用 pgrep。只读、不结束任何进程。 */
-export const findProcess = (match: string): Promise<{ pid: number; name: string } | undefined> => new Promise(resolve => {
-  const args = process.platform === "win32" ? ["/fo", "csv", "/nh"] : ["-fl"];
-  const command = process.platform === "win32" ? "tasklist" : "pgrep";
-  execFile(command, args, { timeout: 5_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
-    if (error) { resolve(undefined); return; }
-    const needle = match.toLowerCase();
-    for (const line of String(stdout).split(/\r?\n/)) {
-      if (!line.toLowerCase().includes(needle)) continue;
-      if (process.platform === "win32") {
-        const columns = line.split('","').map(value => value.replace(/^"|"$/gu, ""));
-        const pid = Number(columns[1]);
-        if (Number.isFinite(pid)) return resolve({ pid, name: columns[0] ?? match });
-      } else {
-        const pid = Number(/^(\d+)/u.exec(line)?.[1]);
-        if (Number.isFinite(pid)) return resolve({ pid, name: line.slice(0, 120) });
-      }
-    }
-    resolve(undefined);
-  });
 });
 
 export const defaultProcessProbe: ProcessProbe = async target => {

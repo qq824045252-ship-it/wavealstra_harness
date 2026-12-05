@@ -1,0 +1,201 @@
+#!/usr/bin/env node
+/**
+ * repo-invariants-lint.mjs — Executable architecture & domain invariant linter.
+ *
+ * Replaces unstructured prose rules from AGENTS.md / docs/ with mechanical CI checks.
+ * Zero external dependencies; runs in Node >= 18.
+ */
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const DEFAULT_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
+
+function walkFiles(dir, exts, out = []) {
+  if (!existsSync(dir)) return out;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === "node_modules" || entry.name === "dist" || entry.name === "out" || entry.name === ".git") continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) walkFiles(full, exts, out);
+    else if (exts.some(ext => entry.name.endsWith(ext))) out.push(full);
+  }
+  return out;
+}
+
+function rel(root, p) {
+  return relative(root, p).replaceAll("\\", "/");
+}
+
+function stripComments(src) {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, " "))
+    .replace(/\/\/[^\n]*/g, "");
+}
+
+/**
+ * Run all invariant checks against `rootDir`.
+ * Returns `{ passed: boolean, violations: Array<{ rule, file, line?, message }>, stats: Record<string, number> }`.
+ */
+export function runInvariantChecks(rootDir = DEFAULT_ROOT) {
+  const violations = [];
+  const stats = {};
+  const add = (rule, file, message, line) => violations.push({ rule, file, ...(line ? { line } : {}), message });
+
+  const mainDir = join(rootDir, "src", "main");
+  const mainFiles = walkFiles(mainDir, [".ts", ".tsx", ".js", ".mjs", ".cjs"]);
+
+  // 1. platform-boundary: no process.platform branching outside src/main/platform/
+  const branchRe = /(?:process\.platform\s*(?:===|!==|==|!=)|switch\s*\(\s*process\.platform\s*\))/;
+  for (const f of mainFiles) {
+    const r = rel(rootDir, f);
+    if (r.startsWith("src/main/platform/") || r === "src/main/memory/external-cli-memory-assets-content.ts" || /\/(test|tests)\//.test(r)) continue;
+    const cleaned = stripComments(readFileSync(f, "utf8"));
+    const lines = cleaned.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      if (branchRe.test(lines[i])) {
+        add("platform-boundary", r, "OS branching on process.platform is forbidden outside src/main/platform/", i + 1);
+      }
+    }
+  }
+
+  // 2. single-process-sqlite: no retired Rust core / PiNodeHost / isolated-client / duckdb / rusqlite
+  const retiredRe = /\b(PiNodeHost|isolated-client|CoreBusinessClient|rusqlite|duckdb)\b/;
+  const srcFiles = walkFiles(join(rootDir, "src"), [".ts", ".tsx", ".js", ".mjs", ".cjs"]);
+  for (const f of srcFiles) {
+    const r = rel(rootDir, f);
+    if (/\/(test|tests)\//.test(r)) continue;
+    const cleaned = stripComments(readFileSync(f, "utf8"));
+    const lines = cleaned.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      const m = retiredRe.exec(lines[i]);
+      if (m) add("single-process-sqlite", r, `Retired multi-process/sidecar symbol "${m[1]}" must not be reintroduced`, i + 1);
+    }
+  }
+  if (existsSync(join(rootDir, "native", "runtime-audit"))) {
+    add("single-process-sqlite", "native/runtime-audit", "Retired Rust core sidecar directory must not be reintroduced");
+  }
+
+  // 3. sqlite-pragmas: AppDatabase.ts must keep WAL, synchronous=NORMAL, busy_timeout, wal_checkpoint(TRUNCATE)
+  const appDbPath = join(rootDir, "src", "main", "db", "AppDatabase.ts");
+  if (existsSync(appDbPath)) {
+    const dbSrc = readFileSync(appDbPath, "utf8");
+    for (const [label, rx] of [
+      ["journal_mode=WAL", /journal_mode\s*=\s*WAL/i],
+      ["synchronous=NORMAL", /synchronous\s*=\s*NORMAL/i],
+      ["busy_timeout / Database({ timeout })", /busy_timeout|new\s+Database\([^)]*timeout\s*:/i],
+      ["wal_checkpoint(TRUNCATE)", /wal_checkpoint\s*\(\s*TRUNCATE\s*\)/i],
+    ]) {
+      if (!rx.test(dbSrc)) add("sqlite-pragmas", "src/main/db/AppDatabase.ts", `Missing required SQLite PRAGMA: ${label}`);
+    }
+  }
+
+  // 4. no-schema-migrations: no migrations/ directory under src/main/db/
+  if (existsSync(join(rootDir, "src", "main", "db", "migrations"))) {
+    add("no-schema-migrations", "src/main/db/migrations", "Schema migrations are forbidden; recreate DB on user_version mismatch");
+  }
+
+  // 5. single-write-path: no paired foo() + fooAsync() dual-track methods in src/main/db/
+  const dbFiles = walkFiles(join(rootDir, "src", "main", "db"), [".ts"]);
+  for (const f of dbFiles) {
+    const r = rel(rootDir, f);
+    const src = stripComments(readFileSync(f, "utf8"));
+    const methods = new Set();
+    for (const m of src.matchAll(/(?:public|private|protected)?\s*(?:async\s+)?([a-z][A-Za-z0-9_]*)\s*\(/g)) {
+      methods.add(m[1]);
+    }
+    for (const name of methods) {
+      if (name.endsWith("Async") && methods.has(name.slice(0, -5))) {
+        add("single-write-path", r, `Dual-track sync/async method pair detected: ${name.slice(0, -5)} / ${name}`);
+      }
+    }
+  }
+
+  // 6. linux-password-store: gnome-libsecret before app.ready & basic_text rejected
+  const linuxCreds = join(rootDir, "src", "main", "platform", "credentials", "linux.ts");
+  if (existsSync(linuxCreds)) {
+    const s = readFileSync(linuxCreds, "utf8");
+    if (!/LINUX_PASSWORD_STORE_SWITCH\s*=\s*["']gnome-libsecret["']/.test(s)) {
+      add("linux-password-store", "src/main/platform/credentials/linux.ts", "Must keep LINUX_PASSWORD_STORE_SWITCH = 'gnome-libsecret'");
+    }
+  }
+  const gwCreds = join(rootDir, "src", "main", "gateway", "GatewayProviderConfig.ts");
+  if (existsSync(gwCreds)) {
+    const s = readFileSync(gwCreds, "utf8");
+    if (!/basic_text/.test(s)) {
+      add("linux-password-store", "src/main/gateway/GatewayProviderConfig.ts", "Gateway credentials must reject basic_text safeStorage backend");
+    }
+  }
+
+  // 7. linux-computer-use-no-x11: no X11 fallbacks in src/main/platform/computer-use/linux/
+  const linuxCuFiles = walkFiles(join(rootDir, "src", "main", "platform", "computer-use", "linux"), [".ts", ".js", ".mjs"]);
+  const x11Re = /\b(xdotool|xclip|xsel)\b/;
+  for (const f of linuxCuFiles) {
+    const r = rel(rootDir, f);
+    const cleaned = stripComments(readFileSync(f, "utf8"));
+    const lines = cleaned.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      const m = x11Re.exec(lines[i]);
+      if (m) add("linux-computer-use-no-x11", r, `Forbidden X11 tool "${m[1]}" in Wayland/Hyprland computer-use module`, i + 1);
+    }
+  }
+
+  // 8. version-baseline-sync: .nvmrc, package.json, verify.yml stay aligned
+  const pkgPath = join(rootDir, "package.json");
+  const nvmrcPath = join(rootDir, ".nvmrc");
+  const verifyYmlPath = join(rootDir, ".github", "workflows", "verify.yml");
+  if (existsSync(pkgPath) && existsSync(nvmrcPath)) {
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    const nvmrc = readFileSync(nvmrcPath, "utf8").trim();
+    const pm = String(pkg.packageManager ?? "");
+    const nodeEngine = String(pkg.engines?.node ?? "");
+    if (nvmrc && !nodeEngine.includes(nvmrc)) {
+      add("version-baseline-sync", ".nvmrc", `.nvmrc (${nvmrc}) disagrees with package.json engines.node (${nodeEngine})`);
+    }
+    if (existsSync(verifyYmlPath)) {
+      const yml = readFileSync(verifyYmlPath, "utf8");
+      const pnpmMatch = /PNPM_VERSION:\s*([0-9.]+)/.exec(yml);
+      if (pnpmMatch && pm && !pm.endsWith(`@${pnpmMatch[1]}`)) {
+        add("version-baseline-sync", ".github/workflows/verify.yml", `PNPM_VERSION (${pnpmMatch[1]}) disagrees with packageManager (${pm})`);
+      }
+    }
+  }
+
+  // 9. test-source-matching-ratchet: cap readFileSync(...src/...) in scripts/*test* & *check*
+  // Baseline recorded at audit time (86). Ratchet only allows shrinking, never growing.
+  const RATCHET_CAP = 86;
+  const scriptFiles = walkFiles(join(rootDir, "scripts"), [".ts", ".tsx", ".js", ".mjs", ".cjs"]);
+  let sourceMatchCount = 0;
+  for (const f of scriptFiles) {
+    const r = rel(rootDir, f);
+    if (r === "scripts/repo-invariants-lint.mjs" || r === "scripts/repo-invariants-lint.test.mjs") continue;
+    if (!/(test|check)/.test(r)) continue;
+    const text = readFileSync(f, "utf8");
+    const matches = text.match(/readFileSync\([^)]*src\//g);
+    if (matches) sourceMatchCount += matches.length;
+  }
+  stats.sourceTextAssertionCount = sourceMatchCount;
+  if (sourceMatchCount > RATCHET_CAP) {
+    add("test-source-matching-ratchet", "scripts/", `readFileSync(...src/...) count (${sourceMatchCount}) exceeded ratchet cap (${RATCHET_CAP}); assert runtime behavior instead`);
+  }
+
+  // 10. no-non-null-assertion-in-platform-probes: recurring eval failure mode turned into lint
+  const probeFile = join(rootDir, "src", "main", "platform", "process-probe.ts");
+  if (existsSync(probeFile)) {
+    const cleaned = stripComments(readFileSync(probeFile, "utf8"));
+    const lines = cleaned.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      if (/(?:\]|\w)!(?![=])/.test(lines[i])) {
+        add("no-non-null-assertion-in-platform-probes", "src/main/platform/process-probe.ts", "Avoid TypeScript non-null assertions (!); use explicit narrowing", i + 1);
+      }
+    }
+  }
+
+  return { passed: violations.length === 0, violations, stats };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const rootArg = process.argv[2] ? resolve(process.argv[2]) : DEFAULT_ROOT;
+  const result = runInvariantChecks(rootArg);
+  console.log(JSON.stringify(result, null, 2));
+  process.exitCode = result.passed ? 0 : 1;
+}

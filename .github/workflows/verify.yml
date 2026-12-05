@@ -87,6 +87,10 @@ jobs:
         working-directory: C:\r
         run: pnpm run typecheck
 
+      - name: Repo invariants lint
+        working-directory: C:\r
+        run: pnpm run lint:invariants && pnpm run test:repo-invariants
+
       # 若干部件用例直接读 out/main 产物（image-resize-worker.js、out/main/index.js、
       # configurePiCodemodeAssets 的 assets 目录）。CI 从不构建 → 这些用例必然 ENOENT，
       # 那是"门禁缺前置条件"，不是真回归，所以套件之前先构建一次。
