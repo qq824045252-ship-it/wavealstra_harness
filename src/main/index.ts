@@ -228,6 +228,9 @@ import { DotsGoogleReads } from "./dots/DotsGoogleReads";
 import { DotsDiscovery } from "./dots/DotsDiscovery";
 import { DotsResidentRegistry } from "./dots/DotsResidentRegistry";
 import { DotsResidentIpc, type DotsResidentTestRequest } from "../shared/dots-resident-test";
+import { WeatherResident } from "./dots/residents/WeatherResident";
+import { UsageBudgetResident } from "./dots/residents/UsageBudgetResident";
+import { ClipboardDigestResident } from "./dots/residents/ClipboardDigestResident";
 import { DotsProactiveDelivery } from "./dots/DotsProactiveDelivery";
 import { DotsDiscoveryIpc, normalizeDreamSettings, normalizeRssSubscriptions } from "../shared/dots-discovery";
 import { search as searchDotsPublicWeb } from "./capabilities/web-access/gemini-search";
@@ -238,7 +241,7 @@ import { TodoFollowUp } from "./todo/TodoFollowUp";
 import { AppSettingsStore } from "./AppSettingsStore";
 import { DotsReporting } from "./dots/DotsReporting";
 import { DotsActivity } from "./dots/DotsActivity";
-import { resolveDotsPreferences } from "../shared/dots-settings";
+import { normalizeDotsSettings, resolveDotsPreferences } from "../shared/dots-settings";
 import { DotsDelegations } from "./dots/DotsDelegations";
 import { DotsActions } from "./dots/DotsActions";
 import { DotsDesktopPreview } from "./dots/DotsDesktopPreview";
@@ -1050,9 +1053,18 @@ function registerIpc(): void {
     },
   );
   const dotsResidentReads = new DotsGoogleReads(dotsGoogleAccounts, () => normalizeDotsGoogleRules(dotsSettings()?.google));
-  agentService.setDotsResident({ discovery: dotsDiscovery, google: dotsResidentReads });
+  // R1 常驻能力：只在被打开时才有实际动作，构造函数本身不联网、不读盘。
+  const dotsWeatherResident = new WeatherResident({ settings: () => normalizeDotsSettings(dotsSettings()).weather });
+  const dotsUsageResident = new UsageBudgetResident({ settings: () => normalizeDotsSettings(dotsSettings()).usage,
+    db: { query: <T,>(sql: string, params: readonly unknown[] = []): T[] => db.connection.prepare(sql).all(...params as never[]) as T[] } });
+  const dotsClipboardResident = new ClipboardDigestResident({ settings: () => normalizeDotsSettings(dotsSettings()).clipboard,
+    source: { list: () => trayService?.clipboardSnapshot().entries ?? [],
+      running: () => trayService?.clipboardSnapshot().running ?? false } });
+  agentService.setDotsResident({ discovery: dotsDiscovery, google: dotsResidentReads,
+    weather: dotsWeatherResident, usage: dotsUsageResident, clipboard: dotsClipboardResident });
   // 常驻能力「单独测试」的唯一入口：每个能力在这里注册只读自检，回执统一由注册表收敛。
-  const dotsResidentRegistry = new DotsResidentRegistry({ settings: dotsSettings, google: dotsResidentReads, discovery: dotsDiscovery });
+  const dotsResidentRegistry = new DotsResidentRegistry({ settings: dotsSettings, google: dotsResidentReads, discovery: dotsDiscovery,
+    residents: { weather: dotsWeatherResident, usage: dotsUsageResident, clipboard: dotsClipboardResident } });
   ipcMain.handle(DotsResidentIpc.test, (event, request: DotsResidentTestRequest) => {
     assertGoogleSettingsSender(event);
     if (!request || typeof request !== "object" || typeof request.capabilityId !== "string" || !request.capabilityId.trim())
@@ -1060,6 +1072,33 @@ function registerIpc(): void {
     return dotsResidentRegistry.test({ capabilityId: request.capabilityId.trim(),
       ...(typeof request.targetId === "string" && request.targetId.trim() ? { targetId: request.targetId.trim() } : {}) });
   });
+  // 常驻能力后台巡检：一个 unref 的分钟级定时器，按各能力的 checkMinutes 决定本轮该跑谁；
+  // 跟进暂停（followupMode === "paused"）时整体静默，只保留设置页的「立即测试」。
+  const lastResidentRun = new Map<string, number>();
+  const residentDeliver = (notice: { key: string; title: string; body: string; source: "Weather" | "Usage" | "Clipboard" }) => {
+    dotsProactiveDelivery?.post({ key: notice.key, source: notice.source, title: notice.title, body: notice.body });
+    notificationService.publish({ type: "automation.completed", level: "info", title: notice.title, body: notice.body,
+      sourceType: "automation", sourceId: "dots-resident", taskId: DOTS_TASK_ID, dedupeKey: notice.key });
+  };
+  const token = new AbortController();
+  const runResidentCycles = async (): Promise<void> => {
+    const settings = normalizeDotsSettings(dotsSettings());
+    if (settings.followupMode === "paused") return;
+    const now = Date.now();
+    const due = (id: string, minutes: number): boolean => {
+      const last = lastResidentRun.get(id) ?? 0;
+      if (now - last < Math.max(1, minutes) * 60_000) return false;
+      lastResidentRun.set(id, now);
+      return true;
+    };
+    if (settings.weather.enabled && due("weather", settings.weather.checkMinutes))
+      await dotsWeatherResident.runCycle(token.signal, residentDeliver).catch(() => undefined);
+    if (settings.usage.enabled && due("usage", settings.usage.checkMinutes))
+      await dotsUsageResident.runCycle(token.signal, residentDeliver).catch(() => undefined);
+  };
+  const residentTimer = setInterval(() => void runResidentCycles(), 60_000);
+  residentTimer.unref?.();
+  app.once("will-quit", () => { clearInterval(residentTimer); token.abort(); });
   ipcMain.handle(DotsDiscoveryIpc.status, event => { assertGoogleSettingsSender(event); return dotsDiscovery!.status(); });
   ipcMain.handle(DotsDiscoveryIpc.run, async (event, kind, id) => {
     assertGoogleSettingsSender(event);
@@ -2761,6 +2800,7 @@ function registerIpc(): void {
   ipcMain.handle(NativeImprovementIpc.report, () => agentService.nativeImprovement.report());
   ipcMain.handle(NativeImprovementIpc.child, (_e, task, conversation) => agentService.nativeImprovement.child(task,conversation));
   ipcMain.handle(NativeImprovementIpc.review, () => agentService.nativeImprovement.review());
+  ipcMain.handle(NativeImprovementIpc.apply, (_e, key) => agentService.nativeImprovement.apply(key));
   ipcMain.handle(NativeImprovementIpc.source, (_e, key, task, conversation, entry) => agentService.nativeImprovement.source(key,task,conversation,entry));
   ipcMain.handle(NativeImprovementIpc.disable, (_e, key, generation) => agentService.nativeImprovement.disable(key, generation));
   ipcMain.handle(NativeHooksIpc.publish, (_e, draft, base) => agentService.nativeHooks.publish(draft, base));

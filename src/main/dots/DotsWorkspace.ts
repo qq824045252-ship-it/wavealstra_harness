@@ -5,7 +5,8 @@ import { assertManagedWritePathSafe, atomicWriteFileSync } from "../library/libr
 
 const residentDirectory = "常驻能力";
 /** 常驻能力的来源；"Todo" 是 Dots 自己的待办跟催，同样归档成简报。 */
-export type DotsResidentSource = "Google" | "RSS" | "Dream" | "Todo";
+/** 常驻能力简报的来源目录名（新增能力时在这里加一个）。 */
+export type DotsResidentSource = "Google" | "RSS" | "Dream" | "Todo" | "Weather" | "Usage" | "Clipboard";
 
 export function validateDotsWorkspaceRoot(path: string): string {
   if (!isAbsolute(path)) throw new Error("请选择一个现有的绝对目录。");

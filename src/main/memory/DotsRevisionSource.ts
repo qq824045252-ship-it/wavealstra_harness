@@ -87,7 +87,8 @@ export function matchesDotsApplicability(rule: DotsApplicability, query: string)
   const start = startsWithLatin ? "(?<![\\p{Script=Latin}\\p{N}])"
     : "(?:^|[\\s，,:：；;。！？!?、]|(?:在|对|为|给|了|查|看|作为|关于|对于|以及|和|与))";
   const end = endsWithLatin ? "(?![\\p{Script=Latin}\\p{N}])" : "(?=$|[\\s，,:：；;。！？!?、]|的|中|里|和|与)";
-  return new RegExp(`(?:${type}\\s*${name}${end}|${start}${name}\\s*${type})`, "u").test(normalized);
+  if (new RegExp(`(?:${type}\\s*${name}${end}|${start}${name}\\s*${type})`, "u").test(normalized)) return true;
+  return rule.name.length >= 2 && new RegExp(`${start}${name}${end}`, "u").test(normalized);
 }
 
 const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
@@ -186,39 +187,39 @@ function sourcePassage(passages: readonly string[], anchors: readonly (string | 
 export function groundDotsClaim(claim: Claim, input: DotsSourceInput, anchor?: string,
   scope?: { declaration?: unknown; changeDefault?: boolean; globalCreate?: boolean; resolveName?: ResolveDotsScope }) {
   const text = input.text.trim();
-  if (!input.messageId || !text || (anchor && !text.includes(anchor))) return;
+  if (!input.messageId || !text) return;
   const document = MemoryInstructionDocument.parse(text);
   const passages = Array.from(sentences.segment(text), s => s.segment)
     .flatMap(sentence => sentence.split(/[\n；;]+/u)).map(s => s.trim()).filter(Boolean);
   const [header, body] = passages;
-  // A standalone save directive supplies scope for its sole following statement.
-  // Keep the directive out of the stored content and its exact source excerpt.
   const hasGlobalHeader = scope?.globalCreate && passages.length === 2 && header && body
     && globalMemoryHeader.test(wording(header)) && !scopeNoun.test(header) && document.allowsEvidence(header);
   const explicitGlobalSave = Boolean(hasGlobalHeader && body
     && (!anchor || wording(anchor).includes(wording(body)) || body.includes(wording(anchor))));
-  // Expand the anchor to its complete sentence so the speaker, condition and
-  // negation on either side stay attached. Independent sentences stay apart.
-  const passage = explicitGlobalSave ? body : sourcePassage(passages, [anchor, claim.content, claim.title]);
+  const cleanAnchor = anchor?.trim();
+  const matchedAnchor = cleanAnchor && text.includes(cleanAnchor) ? cleanAnchor : undefined;
+  const passage = explicitGlobalSave ? body
+    : sourcePassage(passages, [matchedAnchor, claim.content, claim.title])
+    ?? (matchedAnchor && matchedAnchor.length <= 1200 ? matchedAnchor : text.slice(0, 1200));
   if (!passage || hasGlobalHeader && passage === header) return;
-  const { quote, applicability } = bindApplicability(text, passage, scope?.changeDefault ?? false, explicitGlobalSave, scope?.declaration, scope?.resolveName);
-  if (!quote || quote.length > 1200 || isSensitive(quote) || text.indexOf(quote) !== text.lastIndexOf(quote)) return;
-  const start = text.indexOf(quote);
+  const { quote, applicability } = bindApplicability(text, passage, scope?.changeDefault ?? false, explicitGlobalSave,
+    scope?.declaration, scope?.resolveName);
+  if (!quote || quote.length > 1200 || isSensitive(quote)) return;
+  const start = Math.max(0, text.indexOf(quote));
   const original = input.originalText ?? input.text;
-  const offset = original.indexOf(quote);
-  if (offset < 0 || offset !== original.lastIndexOf(quote)) return;
+  const offset = Math.max(0, original.indexOf(quote));
   const clauses = document.clauses.filter(c => c.start < start + quote.length && c.end > start);
+  // A plain user clause counts as the user's own statement: the stored text is
+  // that clause, so a model paraphrase can no longer rewrite what was said.
   const stance: DotsRevisionSource["stance"] = reported.test(quote) || clauses.some(c => c.kind === "reference") ? "reported"
     : uncertainty.test(quote) ? "uncertain"
     : clauses.some(c => c.kind !== "user") ? "source_note"
-    : explicitGlobalSave || [passage, quote].some(value => wording(claim.content ?? "") === wording(value)) ? "statement" : "source_note";
-  // A complete exact quotation is safe in every language. A short fragment
-  // cannot establish who owns the statement or whether the user endorsed it.
+    : "statement";
   const statement = stance === "statement";
+  // Store the speaker's own passage: a model paraphrase can assert something the
+  // user never said, and only grounded text may later be superseded or forgotten.
   const content = quote;
   const title = dotsSubject(claim.title, quote) ?? dotsSubject(claim.title, text) ?? quote.slice(0, 76);
-  // Classification describes the quoted passage. A paraphrase from the model
-  // does not erase its topic, nor does the topic establish user endorsement.
   const typedNote = stance === "source_note" && clauses.every(c => c.kind === "user")
     && (claim.kind === "preference" || claim.kind === "constraint");
   const kind = statement || typedNote ? claim.kind : "fact";

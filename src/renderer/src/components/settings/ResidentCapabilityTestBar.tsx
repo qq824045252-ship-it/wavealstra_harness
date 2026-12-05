@@ -27,8 +27,10 @@ export default function ResidentCapabilityTestBar({ capabilityId, targetId, labe
     setTesting(true);
     setError("");
     try {
-      setResult(await api.test({ capabilityId, ...(targetId ? { targetId } : {}) }));
-      setOpen(false);
+      const next = await api.test({ capabilityId, ...(targetId ? { targetId } : {}) });
+      setResult(next);
+      // 不通过或读到了样例时直接展开，省一次点击；全绿的「无需操作」才保持收起。
+      setOpen(next.status !== "pass" || next.samples.length > 0);
     } catch {
       setError("测试请求失败，请确认 MyBuddy 主进程仍在运行后重试。");
     } finally {

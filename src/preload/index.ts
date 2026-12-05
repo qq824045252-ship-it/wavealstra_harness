@@ -866,6 +866,7 @@ const api = {
     report: () => ipcRenderer.invoke(NativeImprovementIpc.report),
     child: (task,conversation) => ipcRenderer.invoke(NativeImprovementIpc.child,task,conversation),
     review: () => ipcRenderer.invoke(NativeImprovementIpc.review),
+    apply: (key) => ipcRenderer.invoke(NativeImprovementIpc.apply, key),
     source: (key,task,conversation,entry) => ipcRenderer.invoke(NativeImprovementIpc.source,key,task,conversation,entry),
     disable: (key, generation) => ipcRenderer.invoke(NativeImprovementIpc.disable, key, generation),
   } satisfies NativeImprovementApi,

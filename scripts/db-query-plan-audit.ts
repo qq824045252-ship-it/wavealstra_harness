@@ -73,7 +73,8 @@ function seed(db: AppDatabase): void {
       "INSERT INTO usage_events(entry_id,task_id,session_file,source_kind,provider,model,ts,total_tokens,cost_total) VALUES(?,?,?,'main','openai','gpt',?,10,0.01)",
     );
     for (let i = 0; i < usage; i += 1) {
-      event.run(`e-${i}`, `t-${i % tasks}`, `s-${i % tasks}.jsonl`, now - i * 1_000);
+      // 3 分钟一条：12000 条覆盖约 25 天，7 日预算查询才有真实的选择性（否则全表扫描才是最优计划）。
+      event.run(`e-${i}`, `t-${i % tasks}`, `s-${i % tasks}.jsonl`, now - i * 180_000);
     }
 
     const memory = c.prepare(
@@ -178,6 +179,18 @@ const queries: HotQuery[] = [
     source: "UsageStatsService 实时会话回放：WHERE session_file=? AND entry_id LIKE 'live:%' ORDER BY COALESCE(turn_index,0), ts",
     sql: "SELECT entry_id, ts, total_tokens FROM usage_events WHERE session_file = ? AND entry_id LIKE 'live:%' ORDER BY COALESCE(turn_index, 0), ts ASC",
     params: ["s-42.jsonl"],
+  },
+  {
+    id: "usage_events.budget-totals",
+    source: "R1 UsageBudgetResident.totals：今日/近 7 日费用与 token 合计",
+    sql: "SELECT COALESCE(SUM(cost_total),0) AS cost, COALESCE(SUM(total_tokens),0) AS tokens, COUNT(*) AS calls FROM usage_events WHERE ts >= ?",
+    params: [now - 7 * 86_400_000],
+  },
+  {
+    id: "usage_events.budget-top-tasks",
+    source: "R1 UsageBudgetResident.topTasks：窗口内按任务聚合费用 Top N",
+    sql: "SELECT task_id, COALESCE(SUM(cost_total),0) AS cost, COALESCE(SUM(total_tokens),0) AS tokens, COUNT(*) AS calls FROM usage_events WHERE ts >= ? AND task_id IS NOT NULL GROUP BY task_id ORDER BY cost DESC LIMIT ?",
+    params: [now - 7 * 86_400_000, 3],
   },
 
   // ── 4. memory_records / memory_scopes：作用域召回 ───────────────────────────

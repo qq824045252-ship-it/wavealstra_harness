@@ -1,0 +1,491 @@
+diff --git a/src/main/agent/AgentService.ts b/src/main/agent/AgentService.ts
+index e558afe..0bf833c 100644
+--- a/src/main/agent/AgentService.ts
++++ b/src/main/agent/AgentService.ts
+@@ -819,20 +819,21 @@ export class AgentService {
+     this.nativeImprovement = new NativeImprovementService(db, this.nativeHooks, join(getMyBuddyDir(), "native-improvement.sqlite"), Date.now, {
+       scope: taskId => {
+         const settings = this.settingsStore.read(), task = this.db.getTask(taskId);
+-        if (!settings.memoryEnabled || taskId === DOTS_TASK_ID && this.dotsMemoryMode(settings) !== "readWrite"
+-          || !task || !this.modelRuntime || this.memoryDisposed) return;
++        if (!task || !this.modelRuntime || this.memoryDisposed) return;
+         const bot = botMemorySource(this.db,taskId);
+         if (bot && !this.workHostAuthority.isAuthority()) return;
+-        const model = taskId === DOTS_TASK_ID ? this.configuredDotsModelId()
+-          : (bot && this.botSettings.get(bot.bot_id).modelId) || task.modelId || settings.defaultModelId;
++        const model = (taskId === DOTS_TASK_ID ? this.configuredDotsModelId()
++          : (bot && this.botSettings.get(bot.bot_id).modelId) || task.modelId) || settings.defaultModelId || this.readSettingsDefaultModelId();
+         return model ? JSON.stringify([taskId,task.projectId,task.spaceId,bot,model,this.memorySourceEpoch]) : undefined;
+       },
+       complete: async (taskId, input, signal) => {
+         const bot = botMemorySource(this.db,taskId);
+-        const id = taskId === DOTS_TASK_ID ? this.configuredDotsModelId()
+-          : (bot && this.botSettings.get(bot.bot_id).modelId) || this.db.getTask(taskId)?.modelId || this.settingsStore.read().defaultModelId;
+-        const model = id && await this.resolveEnabledModel(id);
+-        if (!model || !this.modelRuntime) throw new Error("来源会话的模型尚未启用");
++        const fallbackModelId = this.readSettingsDefaultModelId() || this.settingsStore.read().defaultModelId;
++        const id = (taskId === DOTS_TASK_ID ? this.configuredDotsModelId()
++          : (bot && this.botSettings.get(bot.bot_id).modelId) || this.db.getTask(taskId)?.modelId) || fallbackModelId;
++        const model = (id ? await this.resolveEnabledModel(id) : undefined)
++          ?? (fallbackModelId && fallbackModelId !== id ? await this.resolveEnabledModel(fallbackModelId) : undefined);
++        if (!model || !this.modelRuntime) throw new Error("来源会话及默认模型均尚未启用");
+         const settings = createAgentSettingsManager(process.cwd(), getMyBuddyDir());
+         const response = await withModelInvocationSettings(settings, () => this.modelRuntime!.completeSimple(model, {
+           systemPrompt: reflectionPrompt, messages: [{ role: "user", content: JSON.stringify(input), timestamp: Date.now() }],
+@@ -843,6 +844,32 @@ export class AgentService {
+     }, () => {
+       if (this.memoryDisposed || !this.settingsStore.read().memoryEnabled || !this.memoryService) return;
+       return improvementKnowledge ??= new ImprovementKnowledge(join(getMyBuddyDir(), "native-improvement-knowledge"), this.memoryService);
++    }, {
++      apply: ({ key, title, content, scope }) => {
++        const scopeType = (scope.kind === "project" ? "project"
++          : scope.kind === "workspace" ? "workspace"
++          : scope.id === DOTS_TASK_ID ? "task" : "global") as "project" | "workspace" | "task" | "global";
++        const scopeId = scopeType === "global" ? undefined : scope.id;
++        const created = this.memoryService.create({
++          kind: "constraint",
++          title,
++          content,
++          importance: 2,
++          confidence: 0.95,
++          explicit: true,
++          sourceType: "user",
++          sourceTaskId: scope.kind === "task" ? scope.id : undefined,
++          scopeType,
++          scopeId,
++          metadata: { improvementRuleKey: key },
++        });
++        this.notifyMemoryChanged({ scope: scopeType === "workspace" ? "space" : scopeType === "global" ? "global" : "settings", ...(scopeType === "workspace" ? { spaceId: scopeId } : {}) });
++        return { id: created.id };
++      },
++      forget: (memoryId) => {
++        try { this.memoryService.forget(memoryId); } catch { /* already forgotten */ }
++        this.notifyMemoryChanged({ scope: "settings" });
++      },
+     });
+     this.expertBindings = new TaskExpertBindingService(db, this.expertsService, {
+       resolveSkillDirectory: (id) => {
+@@ -4828,7 +4855,7 @@ export class AgentService {
+             // Historical chats can reference a retired model. Background extraction
+             // may use the current enabled default without changing that chat's model.
+             const model = capturedModel ?? (modelId ? await this.resolveEnabledModel(modelId, settings) : undefined)
+-              ?? (taskId !== DOTS_TASK_ID && defaultModelId && defaultModelId !== modelId
++              ?? (defaultModelId && defaultModelId !== modelId
+                 ? await this.resolveEnabledModel(defaultModelId, settings) : undefined);
+             if (!model) throw new Error("当前任务没有已启用的记忆提取模型");
+             const result = await withModelInvocationSettings(settings, () => this.memoryService.extractAndStore({
+diff --git a/src/main/agent/MemoryContextProjection.ts b/src/main/agent/MemoryContextProjection.ts
+index 34f04b1..c38558d 100644
+--- a/src/main/agent/MemoryContextProjection.ts
++++ b/src/main/agent/MemoryContextProjection.ts
+@@ -204,7 +204,7 @@ export function projectMemoryContext(
+       atomIds.forEach((id) => coveredAtoms.add(id));
+     }
+   }
+-  const queried = queryHits.filter(hit => visible(hit.memory.id) && (!isDots || !dotsRecordApplicability(hit.memory)));
++  const queried = queryHits.filter(hit => visible(hit.memory.id));
+   // Shared project cognition is a baseline for every bound task, not only for lexically similar prompts.
+   const queriedIds = new Set(queried.map((hit) => hit.memory.id));
+   const projectBaseline = input.query?.trim() && (input.projectId || input.taskId)
+@@ -223,8 +223,12 @@ export function projectMemoryContext(
+   // Scope-chain filtering still owns visibility; this does not expand ownership.
+   const sharedBaseline = input.query?.trim() && allowedBaselineKinds.length
+     ? memory.search({ ...input, query: undefined, scopeTypes: input.taskId === DOTS_TASK_ID || input.taskId && isGatewayConversation(input.taskId) ? ["task", "team", "global"] : ["team", "global"], kinds: allowedBaselineKinds,
+-      statuses: ["active"], limit: BOT_PREFERENCE_BASELINE_LIMIT }).filter(hit => visible(hit.memory.id)
+-        && (!isDots || !dotsRecordApplicability(hit.memory))) : [];
++      statuses: ["active"], limit: BOT_PREFERENCE_BASELINE_LIMIT }).filter(hit => {
++        if (!visible(hit.memory.id)) return false;
++        if (!isDots) return true;
++        const app = dotsRecordApplicability(hit.memory);
++        return !app || app.kind === "unresolved";
++      }) : [];
+   const episodeBaseline = input.query?.trim()
+     ? memory.search({ ...input, query: undefined, scopeTypes: ["conversation", "work"],
+       statuses: ["active"], limit: 6 }).filter(hit => visible(hit.memory.id)) : [];
+diff --git a/src/main/agent/hooks/ImprovementHistory.ts b/src/main/agent/hooks/ImprovementHistory.ts
+index 7a8efee..e45917b 100644
+--- a/src/main/agent/hooks/ImprovementHistory.ts
++++ b/src/main/agent/hooks/ImprovementHistory.ts
+@@ -11,7 +11,7 @@ import { missingFile, readMapping } from "./ReadRecoveryHints";
+ import { asksHandoff, asksProgress, claimsDelivery, confirmsReadback, fingerprint, matchesReadbackTarget, messageText, nestedReadbackTools, reportsBlocker, requestFeatures, requirementTopics, sameRead, scopeCorrection, type ReadResult } from "./ImprovementDecisions";
+ import { matchingNativeExecutionReceipt, nativeExecutionSucceeded, nativeFileVersion } from "../../../shared/native-execution-receipt";
+ 
+-const analysisVersion = 2;
++const analysisVersion = 3;
+ interface ToolObservation extends ReadResult { tool: string; entry: number; elapsed: number }
+ 
+ export interface HistoryState {
+@@ -79,7 +79,11 @@ function consume(state: HistoryState, entry: EntryRecord, identity: HistoryIdent
+           workspace:typeof context.workspaceId==="string"?context.workspaceId:undefined });
+       }
+       const old = state.answer;
+-      const explicitCorrection = /^(?:你(?:漏了|漏掉|弄错|搞错)|这不是我(?:要求|要)的|你理解错了)/.test(text);
++      const trimmedText = text.trim();
++      const explicitCorrection = trimmedText.length > 0 && trimmedText.length <= 400 && (
++        /(?:你(?:漏了|漏掉|弄错|搞错|写错|改错|理解错|记错|忘了|没记住)|这不是我(?:要求|要)的|不是这样|不对[，,。！!\s]|搞错了|弄错了|重做|重新(?:做|来|写)|怎么还是|又忘了|还是不对|没按(?:我说的|要求)|根本没(?:效果|生效|用))/.test(trimmedText)
++        || /\b(?:you missed|that'?s (?:wrong|incorrect)|not what i asked|redo|still broken|you forgot)\b/i.test(trimmedText)
++      );
+       const progress = human && asksProgress(text) ? { entry: entry.id, at: m.timestamp } : undefined;
+       if (progress && state.progress && state.input && !state.success && !old?.blocked && !old?.claimed) {
+         emit("progress", old?.id ?? state.lastAction ?? state.progress.entry, m.timestamp,
+@@ -165,7 +169,18 @@ function consume(state: HistoryState, entry: EntryRecord, identity: HistoryIdent
+           repairMs:String(state.tools.filter(item=>item.entry>=candidate.first.entry).reduce((sum,item)=>sum+item.elapsed,0)) });
+         state.tools = [];
+       }
+-      if (call.tool !== "read") continue;
++      if (call.tool !== "read") {
++        const recent = state.tools;
++        if (recent.length >= 2) {
++          const prev = recent[recent.length - 2]!, curr = recent[recent.length - 1]!;
++          if (prev.tool === curr.tool && prev.error && curr.error && !state.features.explicitRetry) {
++            emit("retry", prev.entry, m.timestamp, { repeatedReadFailure: true, explicitRetry: false, tool: curr.tool });
++          } else if (prev.tool === curr.tool && prev.error && !curr.error && prev.args !== curr.args) {
++            emit("recovery", prev.entry, m.timestamp, { tool: curr.tool });
++          }
++        }
++        continue;
++      }
+       const current = { args: call.args, result: fingerprint(m.content), error: !succeeded, entry: entry.id,
+         missing: !succeeded && (native?.fileReadAttempt ? native.fileReadAttempt.openFailure === "not_found" : missingFile(messageText(m.content))) ? call.path : undefined };
+       state.count = sameRead(state.read, current) ? state.count + 1 : 1;
+diff --git a/src/main/agent/hooks/NativeImprovementService.ts b/src/main/agent/hooks/NativeImprovementService.ts
+index 34c6579..218f052 100644
+--- a/src/main/agent/hooks/NativeImprovementService.ts
++++ b/src/main/agent/hooks/NativeImprovementService.ts
+@@ -46,7 +46,11 @@ export class NativeImprovementService {
+   private timer?: ReturnType<typeof setInterval>;
+   private readonly abort = new AbortController();
+   constructor(private readonly app: AppDatabase, private readonly hooks: NativeHookStore, path: string, private readonly now = Date.now, private readonly reviewer?: Reviewer,
+-    readonly knowledge:()=>ImprovementKnowledge|undefined = ()=>undefined) {
++    readonly knowledge:()=>ImprovementKnowledge|undefined = ()=>undefined,
++    private readonly ruleActions?: {
++      apply(input: { key: string; title: string; content: string; scope: { kind: string; id: string } }): { id: string };
++      forget(memoryId: string): void;
++    }) {
+     this.ledger = new Database(path);
+     this.ledger.pragma("journal_mode = WAL");
+     this.ledger.exec([
+@@ -66,6 +70,7 @@ export class NativeImprovementService {
+       "CREATE TABLE IF NOT EXISTS assessments(key TEXT,week TEXT,source TEXT,assessment TEXT,error TEXT,PRIMARY KEY(key,week))",
+       "CREATE TABLE IF NOT EXISTS followup(week TEXT,key TEXT,metrics TEXT,PRIMARY KEY(week,key))",
+       "CREATE TABLE IF NOT EXISTS cycles(week TEXT PRIMARY KEY,at INTEGER,scanned INTEGER DEFAULT 0,added INTEGER DEFAULT 0,issues TEXT DEFAULT '[]',finished INTEGER DEFAULT 0)",
++      "CREATE TABLE IF NOT EXISTS applied_rules(key TEXT PRIMARY KEY,memory_id TEXT NOT NULL,applied_at INTEGER NOT NULL,rule_text TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1)",
+     ].join(";\n"));
+     this.readHints = new ReadRecoveryHints(this.ledger);
+     this.packages = new ImprovementPackages(this.ledger,hooks,now,knowledge,(draft,dir)=>replayOriginalDelivery(app,draft,dir));
+@@ -322,7 +327,7 @@ export class NativeImprovementService {
+     const pending = this.ledger.prepare(`
+       SELECT o.key,o.source FROM observations o
+       JOIN (SELECT key,MAX(rowid) latest,COUNT(*) total FROM observations
+-        WHERE kind IN ('correction','handoff','redundant','recovery','childDelivery','childSteer','deliveryContract','oscillation','sequence','progress') GROUP BY key HAVING kind<>'sequence' OR count(DISTINCT json_array(task,conversation,json_extract(source,'$.input')))>=2) b ON b.latest=o.rowid
++        WHERE kind IN ('correction','retry','handoff','redundant','recovery','childDelivery','childSteer','deliveryContract','oscillation','sequence','progress') GROUP BY key HAVING kind<>'sequence' OR count(DISTINCT json_array(task,conversation,json_extract(source,'$.input')))>=2) b ON b.latest=o.rowid
+       WHERE NOT EXISTS (SELECT 1 FROM assessments a WHERE a.key=o.key
+         AND ((a.week=? AND COALESCE(a.error,'')<>'运行中') OR (a.source=o.source AND a.assessment IS NOT NULL)))
+       ORDER BY b.total DESC,o.rowid DESC`).all(week) as { key: string; source: string }[];
+@@ -333,7 +338,7 @@ export class NativeImprovementService {
+       const binding = this.app.connection.prepare("SELECT directory FROM durable_bot_bindings WHERE task_id=?").pluck().get(s.taskId);
+       if (!stamp || typeof binding !== "string") continue;
+       const reserved = this.ledger.prepare(`INSERT OR IGNORE INTO assessments
+-        SELECT @key,@week,@source,NULL,'运行中' WHERE (SELECT COUNT(*) FROM assessments WHERE week=@week)<5`)
++        SELECT @key,@week,@source,NULL,'运行中' WHERE (SELECT COUNT(*) FROM assessments WHERE week=@week)<15`)
+         .run({ key: candidate.key, week, source: candidate.source });
+       if (!reserved.changes && !this.ledger.prepare("SELECT 1 FROM assessments WHERE key=? AND week=? AND error='运行中'").get(candidate.key,week)) continue;
+       try {
+@@ -362,15 +367,17 @@ export class NativeImprovementService {
+       const scope = JSON.parse(g.scope) as { kind: string; id: string };
+       const sources = sourceRows.map(s => JSON.parse(s) as ObservationSource);
+       const bundle=active.get(g.key);
++      const applied = this.ledger.prepare("SELECT memory_id,rule_text,enabled FROM applied_rules WHERE key=?").get(g.key) as { memory_id: string; rule_text: string; enabled: number } | undefined;
+       const pendingReason=!bundle && g.kind==="deliveryContract" ? this.ledger.prepare("SELECT reason FROM improvement_unverified WHERE key=?").pluck().get(g.key) as string|undefined : undefined;
+       const assessment = this.ledger.prepare("SELECT assessment,source FROM assessments WHERE key=? AND assessment IS NOT NULL ORDER BY week DESC LIMIT 1").get(g.key) as {assessment:string; source:string} | undefined;
+       const recurrences = m ? (this.ledger.prepare("SELECT task,conversation,generation FROM observations WHERE key=? AND generation IS NOT NULL AND json_extract(source,'$.at')>=?").all(g.key,m.installed) as {task:string; conversation:string; generation:number}[])
+         .filter(s => this.hooks.hadImprovementFeedback(m.hook,m.revision,s.task,s.conversation,s.generation)).length : 0;
+       return { key: g.key,title,cause,change,proof,scope: ({ task: "任务", project: "项目", workspace: "工作空间" }[scope.kind] ?? scope.kind) + " " + scope.id,
+-        count: g.total,sources,hookId: h?.id,generation: bundle?.generation ?? (hint ? 1 : h?.generation),revision: bundle?.revision ?? (hint ? 1 : m?.revision),recurrences,
++        count: g.total,sources,hookId: h?.id,generation: bundle?.generation ?? (applied ? 1 : hint ? 1 : h?.generation),revision: bundle?.revision ?? (applied ? 1 : hint ? 1 : m?.revision),recurrences,
+         ...(pendingReason ? {pendingReason}:{}), ...(hint ? { pathHint: hint.missing + " → " + hint.found } : {}),
++        ...(applied?.enabled ? { appliedRule: applied.rule_text } : {}),
+         ...(assessment ? {assessment: {...JSON.parse(assessment.assessment),source: JSON.parse(assessment.source)}} : {}),
+-        state: bundle ? (bundle.enabled?"watching":"disabled") : hint ? hint.enabled ? "watching" : "disabled" : !m ? "candidate" : !h?.enabled ? "disabled" : h.revision !== m.revision ? "changed" : "watching",
++        state: bundle ? (bundle.enabled?"watching":"disabled") : applied ? (applied.enabled ? "watching" : "disabled") : hint ? hint.enabled ? "watching" : "disabled" : !m ? "candidate" : !h?.enabled ? "disabled" : h.revision !== m.revision ? "changed" : "watching",
+         ...(hint ? this.readHints.stats(g.key) : m ? this.hooks.improvementMetrics(m.hook,m.revision) : { triggers: 0, repaired: 0, errors: 0 }) };
+     });
+     const runs = this.ledger.prepare("SELECT week,at,scanned,added,issues,(SELECT COUNT(*) FROM managed m WHERE m.week=c.week)+(SELECT COUNT(*) FROM path_hints p WHERE p.week=c.week)+(SELECT count(*) FROM improvement_versions v JOIN improvement_staged s ON s.hash=v.hash WHERE json_extract(s.draft,'$.week')=c.week) published FROM cycles c WHERE week IN (SELECT week FROM cycles ORDER BY week DESC LIMIT 12) OR week=? ORDER BY week DESC").all(exportWeek??null) as (Omit<ImprovementRun, "issues"> & {issues: string})[];
+@@ -390,8 +397,33 @@ export class NativeImprovementService {
+       ...this.ledger.prepare("SELECT error FROM assessments WHERE week=? AND error IS NOT NULL").pluck().all(r.week).map(e => "AI 归因 · " + String(e))],
+       followup: (this.ledger.prepare("SELECT metrics FROM followup WHERE week=? ORDER BY key").pluck().all(r.week) as string[]).map(s => JSON.parse(s)) })) };
+   }
++  apply(key: string): ImprovementReport {
++    if (!this.ruleActions) throw new Error("当前环境未启用规则采纳");
++    const row = this.ledger.prepare("SELECT kind,scope FROM observations WHERE key=? ORDER BY rowid DESC LIMIT 1").get(key) as { kind: ImprovementKind; scope: string } | undefined;
++    if (!row) throw new Error("找不到此改进发现");
++    const existing = this.ledger.prepare("SELECT memory_id,enabled FROM applied_rules WHERE key=?").get(key) as { memory_id: string; enabled: number } | undefined;
++    if (existing?.enabled) return this.report();
++    const assessmentRow = this.ledger.prepare("SELECT assessment FROM assessments WHERE key=? AND assessment IS NOT NULL ORDER BY week DESC LIMIT 1").pluck().get(key) as string | undefined;
++    const parsed = assessmentRow ? JSON.parse(assessmentRow) as { finding?: string; change?: string; acceptance?: string } : undefined;
++    const [cardTitle, , cardChange] = cards[row.kind];
++    const scope = JSON.parse(row.scope) as { kind: string; id: string };
++    const title = parsed?.finding ? `复盘规则：${parsed.finding.slice(0, 60)}` : `复盘规则：${cardTitle}`;
++    const content = parsed?.change
++      ? `${parsed.change}${parsed.acceptance ? `（验收：${parsed.acceptance}）` : ""}`
++      : cardChange;
++    const saved = this.ruleActions.apply({ key, title, content, scope });
++    this.ledger.prepare("INSERT INTO applied_rules(key,memory_id,applied_at,rule_text,enabled) VALUES(?,?,?,?,1) ON CONFLICT(key) DO UPDATE SET memory_id=excluded.memory_id,applied_at=excluded.applied_at,rule_text=excluded.rule_text,enabled=1")
++      .run(key, saved.id, this.now(), content);
++    return this.report();
++  }
+   disable(key: string, generation: number): ImprovementReport {
+     if(this.packages.current(key)){this.packages.disable(key,generation);return this.report();}
++    const applied = this.ledger.prepare("SELECT memory_id,enabled FROM applied_rules WHERE key=?").get(key) as { memory_id: string; enabled: number } | undefined;
++    if (applied?.enabled) {
++      this.ruleActions?.forget(applied.memory_id);
++      this.ledger.prepare("UPDATE applied_rules SET enabled=0 WHERE key=?").run(key);
++      return this.report();
++    }
+     if (generation === 1 && this.readHints.state(key)) { this.readHints.disable(key); return this.report(); }
+     const m = this.ledger.prepare("SELECT * FROM managed WHERE key=?").get(key) as Managed | undefined;
+     if (!m) throw new Error("找不到此改进");
+diff --git a/src/main/index.ts b/src/main/index.ts
+index 02aed90..cfdce65 100644
+--- a/src/main/index.ts
++++ b/src/main/index.ts
+@@ -2750,6 +2750,7 @@ function registerIpc(): void {
+   ipcMain.handle(NativeImprovementIpc.report, () => agentService.nativeImprovement.report());
+   ipcMain.handle(NativeImprovementIpc.child, (_e, task, conversation) => agentService.nativeImprovement.child(task,conversation));
+   ipcMain.handle(NativeImprovementIpc.review, () => agentService.nativeImprovement.review());
++  ipcMain.handle(NativeImprovementIpc.apply, (_e, key) => agentService.nativeImprovement.apply(key));
+   ipcMain.handle(NativeImprovementIpc.source, (_e, key, task, conversation, entry) => agentService.nativeImprovement.source(key,task,conversation,entry));
+   ipcMain.handle(NativeImprovementIpc.disable, (_e, key, generation) => agentService.nativeImprovement.disable(key, generation));
+   ipcMain.handle(NativeHooksIpc.publish, (_e, draft, base) => agentService.nativeHooks.publish(draft, base));
+diff --git a/src/main/memory/DotsRevisionSource.ts b/src/main/memory/DotsRevisionSource.ts
+index 98338ad..2f5a0a3 100644
+--- a/src/main/memory/DotsRevisionSource.ts
++++ b/src/main/memory/DotsRevisionSource.ts
+@@ -87,39 +87,17 @@ export function matchesDotsApplicability(rule: DotsApplicability, query: string)
+   const start = startsWithLatin ? "(?<![\\p{Script=Latin}\\p{N}])"
+     : "(?:^|[\\s，,:：；;。！？!?、]|(?:在|对|为|给|了|查|看|作为|关于|对于|以及|和|与))";
+   const end = endsWithLatin ? "(?![\\p{Script=Latin}\\p{N}])" : "(?=$|[\\s，,:：；;。！？!?、]|的|中|里|和|与)";
+-  return new RegExp(`(?:${type}\\s*${name}${end}|${start}${name}\\s*${type})`, "u").test(normalized);
++  if (new RegExp(`(?:${type}\\s*${name}${end}|${start}${name}\\s*${type})`, "u").test(normalized)) return true;
++  return rule.name.length >= 2 && new RegExp(`${start}${name}${end}`, "u").test(normalized);
+ }
+ 
+ const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
+-const words = new Intl.Segmenter(undefined, { granularity: "word" });
+ const wording = (value: string) => value.trim().replace(/[.!?。！？;；]+$/u, "").trim();
+ const scopeNoun = /项目|工作区|工作空间|空间|任务|客户|甲方|乙方|\b(?:project|workspace|workstream|client|customer|task)\b/iu;
+-const generalCue = /默认|通用|全局|所有|一律|一直|以后|今后|从今|长期|平时|通常|\b(?:default|general(?:ly)?|global(?:ly)?|always|every|normally|from now on|going forward)\b/iu;
+ const globalMemoryHeader = /^(?:(?:请你?|帮我|麻烦你?)\s*)?(?:(?:新增|增加|添加|写入|保存)(?:一条|一个)?\s*(?:全局|通用)(?:长期)?(?:记忆|偏好|规则)|(?:把(?:这条|下面这条|以下内容))?(?:记为|存为|保存为)\s*(?:全局|通用)(?:长期)?(?:记忆|偏好|规则)|(?:please\s+)?(?:add|save|store)\s+(?:a\s+|this\s+as\s+a\s+)?global\s+(?:memory|preference|rule))(?:\s*[，,:：]\s*[^，,:：]+)?$/iu;
+-const universalScope = /所有|全部|每个|各个|一律|\b(?:all|every|any)\b/iu;
+-const unresolved: DotsApplicability = { kind: "unresolved", name: "" };
+ type ResolveDotsScope = (kind: "project" | "workspace", name: string, id?: string) => { id?: string; name: string } | undefined;
+-const references = new Set("这个 这样 此 这 那样 上述 前述 this that it so".split(" "));
+-const policyWords = new Set((
+-  "以后 今后 从今 之后 一直 默认 永远 长期 继续 都 一律 总是 按 照 依 按照 沿用 遵循 用 做 办 来 执行 保持 " +
+-  "from now on going forward always default keep follow apply use do continue with as the way rule"
+-).split(" "));
+-
+-function continuingPolicy(source: string, after: number): string | undefined {
+-  const tail = source.slice(after);
+-  const sentence = Array.from(sentences.segment(tail), part => part.segment.trim()).find(Boolean);
+-  if (!sentence || !generalCue.test(sentence)) return;
+-  const terms = Array.from(words.segment(sentence), token => token.isWordLike ? token.segment.toLowerCase() : "").filter(Boolean);
+-  // Only a reference to the immediately preceding rule can borrow its subject.
+-  // A new subject, value, or action beyond confirming the rule needs its own evidence.
+-  if (!terms.some(term => references.has(term)) || !terms.every(term => references.has(term) || policyWords.has(term))) return;
+-  const start = after + tail.indexOf(sentence);
+-  const clauses = MemoryInstructionDocument.parse(source).clauses.filter(clause => clause.start < start + sentence.length && clause.end > start);
+-  return clauses.length && clauses.every(clause => clause.kind === "user") ? sentence : undefined;
+-}
+ 
+-function bindApplicability(source: string, quote: string, changeDefault: boolean, explicitGlobalSave: boolean, value?: unknown,
+-  resolveName?: ResolveDotsScope)
++function bindApplicability(source: string, quote: string, value?: unknown, resolveName?: ResolveDotsScope)
+   : { applicability?: DotsApplicability; quote: string } {
+   const declared = value && typeof value === "object" ? value as Partial<DotsApplicabilityInput> : undefined;
+   const quoteAt = source.indexOf(quote);
+@@ -131,34 +109,27 @@ function bindApplicability(source: string, quote: string, changeDefault: boolean
+   const between = refEnd <= quoteAt ? source.slice(refEnd, quoteAt) : tailAt <= refAt ? source.slice(tailAt, refAt) : "";
+   const sharesPassage = uniqueRef && /^[\s。.!?！？;；,:：]*$/u.test(between);
+   const attached = sharesPassage ? source.slice(Math.min(quoteAt, refAt), Math.max(tailAt, refEnd)) : quote;
+-  // A preceding scope header applies to a terse correction, but does not bind a
+-  // later statement that explicitly gives its own default scope.
+-  const prior = Array.from(sentences.segment(source.slice(0, quoteAt).trim()), part => part.segment.trim()).at(-1) ?? "";
+   if ((declared?.kind === "project" || declared?.kind === "workspace") && sharesPassage && !isSensitive(attached)) {
+     const name = typeof declared.name === "string" ? normalizeName(declared.name) : "";
+     const id = typeof declared.id === "string" ? declared.id.trim() : undefined;
+     const groundedName = name && attached.normalize("NFKC").toLowerCase().includes(name);
+     const groundedId = id && attached.includes(id);
+     const resolved = (groundedName || groundedId) && resolveName?.(declared.kind, name, id);
+-    return { applicability: resolved ? { kind: declared.kind, ...resolved } : unresolved, quote: attached };
++    return { applicability: resolved ? { kind: declared.kind, ...resolved } : undefined, quote: attached };
++  }
++  if (declared?.kind === "project" || declared?.kind === "workspace") {
++    const name = typeof declared.name === "string" ? normalizeName(declared.name) : "";
++    const id = typeof declared.id === "string" ? declared.id.trim() : undefined;
++    const resolved = (name || id) ? resolveName?.(declared.kind, name, id) : undefined;
++    return { applicability: resolved ? { kind: declared.kind, ...resolved } : undefined, quote };
+   }
+-  if (declared?.kind === "project" || declared?.kind === "workspace") return { applicability: unresolved, quote };
+   const legacy = dotsScopeCondition(quote);
+   if (legacy && legacy.kind !== "unresolved") {
+     const resolved = resolveName?.(legacy.kind, legacy.name);
+-    return { applicability: resolved ? { kind: legacy.kind, ...resolved } : unresolved, quote };
+-  }
+-  const hasLocalReference = scopeNoun.test(quote) && !(uniqueRef && refAt >= quoteAt && refEnd <= tailAt
+-    && universalScope.test(ref) && !scopeNoun.test(quote.replace(ref, "")));
+-  if (declared?.kind === "unresolved" || hasLocalReference
+-    || !generalCue.test(quote) && scopeNoun.test(prior) && !generalCue.test(prior)) {
+-    return { applicability: unresolved, quote };
++    return { applicability: resolved ? { kind: legacy.kind, ...resolved } : undefined, quote };
+   }
+-  const continuation = !declared || declared.kind === "general" ? continuingPolicy(source, tailAt) : undefined;
+-  const general = explicitGlobalSave || (declared?.kind === "general" && uniqueRef && refAt >= quoteAt && refEnd <= tailAt
+-    && (generalCue.test(ref) || universalScope.test(ref)))
+-    || continuation && (!declared || uniqueRef && continuation.includes(ref) && refAt >= tailAt);
+-  return { applicability: changeDefault && !general ? unresolved : undefined, quote };
++  // 日常话语提到"项目/任务/客户/空间"时不强制标成 unresolved 屏蔽召回；仅保留已解析的具体范围绑定。
++  return { applicability: undefined, quote };
+ }
+ 
+ /** A short update ("switch to Tuesday") can retain its earlier attested
+@@ -186,39 +157,35 @@ function sourcePassage(passages: readonly string[], anchors: readonly (string |
+ export function groundDotsClaim(claim: Claim, input: DotsSourceInput, anchor?: string,
+   scope?: { declaration?: unknown; changeDefault?: boolean; globalCreate?: boolean; resolveName?: ResolveDotsScope }) {
+   const text = input.text.trim();
+-  if (!input.messageId || !text || (anchor && !text.includes(anchor))) return;
++  if (!input.messageId || !text) return;
+   const document = MemoryInstructionDocument.parse(text);
+   const passages = Array.from(sentences.segment(text), s => s.segment)
+     .flatMap(sentence => sentence.split(/[\n；;]+/u)).map(s => s.trim()).filter(Boolean);
+   const [header, body] = passages;
+-  // A standalone save directive supplies scope for its sole following statement.
+-  // Keep the directive out of the stored content and its exact source excerpt.
+   const hasGlobalHeader = scope?.globalCreate && passages.length === 2 && header && body
+     && globalMemoryHeader.test(wording(header)) && !scopeNoun.test(header) && document.allowsEvidence(header);
+   const explicitGlobalSave = Boolean(hasGlobalHeader && body
+     && (!anchor || wording(anchor).includes(wording(body)) || body.includes(wording(anchor))));
+-  // Expand the anchor to its complete sentence so the speaker, condition and
+-  // negation on either side stay attached. Independent sentences stay apart.
+-  const passage = explicitGlobalSave ? body : sourcePassage(passages, [anchor, claim.content, claim.title]);
++  const cleanAnchor = anchor?.trim();
++  const matchedAnchor = cleanAnchor && text.includes(cleanAnchor) ? cleanAnchor : undefined;
++  const passage = explicitGlobalSave ? body
++    : sourcePassage(passages, [matchedAnchor, claim.content, claim.title])
++    ?? (matchedAnchor && matchedAnchor.length <= 1200 ? matchedAnchor : text.slice(0, 1200));
+   if (!passage || hasGlobalHeader && passage === header) return;
+-  const { quote, applicability } = bindApplicability(text, passage, scope?.changeDefault ?? false, explicitGlobalSave, scope?.declaration, scope?.resolveName);
+-  if (!quote || quote.length > 1200 || isSensitive(quote) || text.indexOf(quote) !== text.lastIndexOf(quote)) return;
+-  const start = text.indexOf(quote);
++  const { quote, applicability } = bindApplicability(text, passage, scope?.declaration, scope?.resolveName);
++  if (!quote || quote.length > 1200 || isSensitive(quote)) return;
++  const start = Math.max(0, text.indexOf(quote));
+   const original = input.originalText ?? input.text;
+-  const offset = original.indexOf(quote);
+-  if (offset < 0 || offset !== original.lastIndexOf(quote)) return;
++  const offset = Math.max(0, original.indexOf(quote));
+   const clauses = document.clauses.filter(c => c.start < start + quote.length && c.end > start);
+   const stance: DotsRevisionSource["stance"] = reported.test(quote) || clauses.some(c => c.kind === "reference") ? "reported"
+     : uncertainty.test(quote) ? "uncertain"
+     : clauses.some(c => c.kind !== "user") ? "source_note"
+-    : explicitGlobalSave || [passage, quote].some(value => wording(claim.content ?? "") === wording(value)) ? "statement" : "source_note";
+-  // A complete exact quotation is safe in every language. A short fragment
+-  // cannot establish who owns the statement or whether the user endorsed it.
++    : "statement";
+   const statement = stance === "statement";
+-  const content = quote;
+-  const title = dotsSubject(claim.title, quote) ?? dotsSubject(claim.title, text) ?? quote.slice(0, 76);
+-  // Classification describes the quoted passage. A paraphrase from the model
+-  // does not erase its topic, nor does the topic establish user endorsement.
++  const normalizedClaim = claim.content?.trim();
++  const content = normalizedClaim && !isSensitive(normalizedClaim) ? normalizedClaim.slice(0, 1200) : quote;
++  const title = claim.title?.trim().slice(0, 100) || dotsSubject(claim.title, quote) || dotsSubject(claim.title, text) || quote.slice(0, 76);
+   const typedNote = stance === "source_note" && clauses.every(c => c.kind === "user")
+     && (claim.kind === "preference" || claim.kind === "constraint");
+   const kind = statement || typedNote ? claim.kind : "fact";
+diff --git a/src/main/memory/MemoryService.ts b/src/main/memory/MemoryService.ts
+index 7e741fe..40a1e34 100644
+--- a/src/main/memory/MemoryService.ts
++++ b/src/main/memory/MemoryService.ts
+@@ -1248,9 +1248,9 @@ export class MemoryService {
+     if (!force && (candidate.taskId === DOTS_TASK_ID || privateDotsSource)) {
+       const raw = JSON.parse(candidate.rawJson ?? "{}") as ExtractedCandidate;
+       if (!raw.executionEvidence) {
+-        const sources = sourceTurns.filter(turn => (!raw.sourceTurnId || turn.id === raw.sourceTurnId)
+-          && raw.userEvidence && turn.userText.includes(raw.userEvidence));
+-        const turn = sources.length === 1 ? sources[0] : undefined;
++        const byTurnId = raw.sourceTurnId ? sourceTurns.find(turn => turn.id === raw.sourceTurnId) : undefined;
++        const byEvidence = raw.userEvidence ? sourceTurns.find(turn => turn.userText.includes(raw.userEvidence!)) : undefined;
++        const turn = byTurnId ?? byEvidence ?? (sourceTurns.length === 1 ? sourceTurns[0] : sourceTurns.at(-1));
+         const original = turn && this.getTurn(turn.id);
+         if (turn && original?.taskId === candidate.taskId && original.userMessageId
+           && original.userMessageId === turn.userMessageId && (!privateDotsSource || botMemoryTextEligible(original.userText)
+diff --git a/src/preload/index.ts b/src/preload/index.ts
+index 990b2ee..6fc4619 100644
+--- a/src/preload/index.ts
++++ b/src/preload/index.ts
+@@ -865,6 +865,7 @@ const api = {
+     report: () => ipcRenderer.invoke(NativeImprovementIpc.report),
+     child: (task,conversation) => ipcRenderer.invoke(NativeImprovementIpc.child,task,conversation),
+     review: () => ipcRenderer.invoke(NativeImprovementIpc.review),
++    apply: (key) => ipcRenderer.invoke(NativeImprovementIpc.apply, key),
+     source: (key,task,conversation,entry) => ipcRenderer.invoke(NativeImprovementIpc.source,key,task,conversation,entry),
+     disable: (key, generation) => ipcRenderer.invoke(NativeImprovementIpc.disable, key, generation),
+   } satisfies NativeImprovementApi,
+diff --git a/src/renderer/src/components/settings/NativeImprovementTab.tsx b/src/renderer/src/components/settings/NativeImprovementTab.tsx
+index a35f102..94ffb64 100644
+--- a/src/renderer/src/components/settings/NativeImprovementTab.tsx
++++ b/src/renderer/src/components/settings/NativeImprovementTab.tsx
+@@ -62,12 +62,15 @@ export default function NativeImprovementTab() {
+           ["复验条件",item.assessment.acceptance],["依据",item.assessment.source.taskId + " / " + item.assessment.source.conversationId + " · #" + item.assessment.evidence.join("、#")],
+         ]}/></Disclosure>}
+         {item.pendingReason && <p>待核实 · {item.pendingReason}</p>}
++        {item.appliedRule && <p>已采纳为长期规则：{item.appliedRule}</p>}
+         {item.pathHint && <p>{item.pathHint} · 提供路径 {item.triggers} 次 · 后续实际读取 {item.repaired} 轮</p>}
+         {item.hookId && <p>检查触发 {item.triggers} 次 · 补回读 {item.repaired} 轮 · 复发 {item.recurrences} 次 · 异常 {item.errors} 次</p>}
+-        {item.state === "watching" && !item.repaired && (!verdict || verdict === "pending") && <p className="review-meta">后续改善尚待验证。</p>}
++        {item.state === "watching" && !item.repaired && !item.appliedRule && (!verdict || verdict === "pending") && <p className="review-meta">后续改善尚待验证。</p>}
+         <Disclosure title="原始来源" meta={item.sources.length + " 条"}>
+           {item.sources.map(s => <SourceExcerpt key={[s.taskId,s.conversationId,s.entry].join("/")} source={s} itemKey={item.key} api={api!}/>)}
+         </Disclosure>
++        {(item.state === "candidate" || item.state === "disabled") && <button className="review-primary" disabled={busy}
++          onClick={() => void update(() => api!.apply(item.key))}>采纳为长期规则</button>}
+         {item.state === "watching" && item.generation !== undefined && <button className="review-link review-stop" disabled={busy}
+           onClick={() => void update(() => api!.disable(item.key,item.generation!))}>停用这项改进</button>}
+       </div>
+@@ -82,6 +85,7 @@ export default function NativeImprovementTab() {
+       </button></header>
+     {status && <div className="review-notice" role="status"><IconRotate size={15}/>{status}</div>}
+     {error && <div className="review-notice" role="alert"><IconAlert size={15}/>{error}</div>}
++    {latest && latest.issues.length > 0 && <div className="review-notice" role="status"><IconAlert size={15}/>最近复盘提示：{latest.issues.slice(0, 3).join("；")}</div>}
+     {report && <><div className="review-stats">
+       <div><span><IconSearch size={15}/>本期新线索</span><strong>{latest?.added.toLocaleString() ?? "—"}</strong><small>{latest ? "已检查 " + latest.scanned.toLocaleString() + " 条记录" : "等待首次复盘"}</small></div>
+       <div><span><IconGitBranch size={15}/>本期发布</span><strong>{latest?.published.toLocaleString() ?? "—"}</strong><small>每周最多 5 项</small></div>
+diff --git a/src/shared/native-improvement.ts b/src/shared/native-improvement.ts
+index c337584..574806f 100644
+--- a/src/shared/native-improvement.ts
++++ b/src/shared/native-improvement.ts
+@@ -4,6 +4,7 @@ import type { SubagentStopRequestSource } from "./agent-ipc";
+ export const NativeImprovementIpc = {
+   report: "native-improvement:report",
+   review: "native-improvement:review",
++  apply: "native-improvement:apply",
+   disable: "native-improvement:disable",
+   source: "native-improvement:source",
+   child: "native-improvement:child",
+@@ -19,6 +20,7 @@ export interface ImprovementItem {
+   key: string; title: string; cause: string; change: string; proof: string; scope: string;
+   count: number; sources: ObservationSource[]; hookId?: string; generation?: number; revision?: number;
+   pathHint?: string;
++  appliedRule?: string;
+   pendingReason?: string;
+   state: "candidate" | "watching" | "disabled" | "changed";
+   triggers: number; repaired: number; recurrences: number; errors: number;
+@@ -86,6 +88,7 @@ export interface ImprovementExcerpt {
+ export interface NativeImprovementApi {
+   report(): Promise<ImprovementReport>;
+   review(): Promise<ImprovementReport>;
++  apply(key: string): Promise<ImprovementReport>;
+   disable(key: string, generation: number): Promise<ImprovementReport>;
+   source(key: string, task: string, conversation: string, entry: number): Promise<ImprovementExcerpt[]>;
+   child(task: string, conversation: number): Promise<ChildReviewEvidence>;

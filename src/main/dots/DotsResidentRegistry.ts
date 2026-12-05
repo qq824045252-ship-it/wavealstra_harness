@@ -7,6 +7,9 @@ import type {
 import { dotsResidentEnabled } from "./DotsResidentExtension";
 import type { DotsGoogleReads } from "./DotsGoogleReads";
 import type { DotsDiscovery } from "./DotsDiscovery";
+import type { WeatherResident } from "./residents/WeatherResident";
+import type { UsageBudgetResident } from "./residents/UsageBudgetResident";
+import type { ClipboardDigestResident } from "./residents/ClipboardDigestResident";
 
 /** 一次自检的只读输入：调用方（注册表）已接好超时与取消。 */
 export interface DotsResidentSelfTestContext {
@@ -33,6 +36,12 @@ export interface DotsResidentRegistryDependencies {
   settings: () => Partial<DotsSettings> | undefined;
   google: Pick<DotsGoogleReads, "read">;
   discovery: Pick<DotsDiscovery, "readRss" | "readDream" | "exploreDream">;
+  /** R1 起按能力注册；未注入的能力不会出现在 capabilityIds() 里。 */
+  residents?: {
+    weather?: WeatherResident;
+    usage?: UsageBudgetResident;
+    clipboard?: ClipboardDigestResident;
+  };
   /** 测试辅助：默认 15 秒。 */
   timeoutMs?: number;
 }
@@ -136,12 +145,18 @@ export class DotsResidentRegistry {
   }
 
   private builtins(): DotsResidentCapability[] {
-    return [
+    const capabilities: DotsResidentCapability[] = [
       this.googleCapability("gmail"),
       this.googleCapability("calendar"),
       this.rssCapability(),
       this.dreamCapability(),
     ];
+    const residents = this.dependencies.residents;
+    if (residents?.weather) capabilities.push({ id: "weather",
+      selfTest: async ({ request, signal }) => residents.weather!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }, signal) });
+    if (residents?.usage) capabilities.push({ id: "usage", selfTest: () => residents.usage!.selfTest() });
+    if (residents?.clipboard) capabilities.push({ id: "clipboard", selfTest: () => residents.clipboard!.selfTest() });
+    return capabilities;
   }
 
   /** Gmail / Calendar 共用一个只读探测：真正调用一次 Dots 已连接的 Google 账号，拿回真实样例。 */
@@ -240,7 +255,7 @@ export class DotsResidentRegistry {
       let samples: DotsResidentTestSample[] = [];
       if (enabled.ok && usable) {
         // 只读探索：exploreDream 不写 state（不推进 explored/seen，不投递），只做一次真实搜索。
-        const explored = await this.dependencies.discovery.exploreDream(signal) as {
+        const explored = await this.dependencies.discovery.exploreDream(signal, request.targetId) as {
           items?: Array<{ title?: string; summary?: string; url?: string }>; message?: string };
         samples = (explored.items ?? []).slice(0, sampleLimit).map(item => ({ title: clean(item.title, "无标题"),
           ...(item.summary ? { subtitle: clean(item.summary, "").slice(0, 160) } : {}), ...(item.url ? { url: item.url } : {}) }));

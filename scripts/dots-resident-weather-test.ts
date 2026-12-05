@@ -1,0 +1,68 @@
+/**
+ * #19 天气常驻能力：城市解析、快照解析、阈值触发、去重推送、失败收敛。
+ * 全部走注入的 fetchJson 替身，不联网。
+ */
+import { WeatherResident } from "../src/main/dots/residents/WeatherResident";
+import { normalizeDotsWeather } from "../src/shared/dots-residents";
+
+let passed = 0;
+const check = (label: string, condition: boolean): void => {
+  if (!condition) throw new Error(`✗ ${label}`);
+  passed += 1; console.log(`  ✓ ${label}`);
+};
+
+const hourly = Array.from({ length: 24 }, (_, index) => ({
+  at: `2026-12-05T${String(index).padStart(2, "0")}:00`,
+  temperatureC: index === 6 ? 4 : 20,
+  precipitationChance: index === 8 ? 85 : 10,
+  windKmh: index === 10 ? 62 : 5,
+}));
+
+const payload = {
+  current: { temperature_2m: 22, apparent_temperature: 21, weather_code: 1, wind_speed_10m: 8, precipitation_probability: 12 },
+  hourly: { time: hourly.map(item => item.at), temperature_2m: hourly.map(item => item.temperatureC),
+    precipitation_probability: hourly.map(item => item.precipitationChance), wind_speed_10m: hourly.map(item => item.windKmh) },
+  daily: { temperature_2m_max: [36], temperature_2m_min: [4] },
+};
+
+const requests: string[] = [];
+const fetchJson = async (url: string) => {
+  requests.push(url);
+  return url.includes("geocoding") ? { results: [{ latitude: 30.27, longitude: 120.15 }] } : payload;
+};
+
+const settings = normalizeDotsWeather({ enabled: true, cities: [{ id: "hz", name: "杭州" }],
+  thresholds: { enabled: true, dropC: 6, rainChance: 70, windKmh: 50, highC: 35 } });
+const resident = () => new WeatherResident({ settings: () => settings, fetchJson, now: () => Date.parse("2026-12-05T00:00:00Z") });
+
+const snapshot = await resident().snapshot(settings.cities[0]!, new AbortController().signal);
+check("地理编码 + 预报两次请求", requests.length === 2 && requests[0]!.includes("geocoding"));
+check("解析当前温度与天气", snapshot.currentC === 22 && snapshot.condition === "多云");
+check("解析 24 小时预报", snapshot.next24h.length === 24 && snapshot.next24h[6]!.temperatureC === 4);
+
+const alerts = resident().alertsFor(snapshot).map(alert => alert.kind);
+check("降温阈值命中", alerts.includes("drop"));
+check("降雨概率命中", alerts.includes("rain"));
+check("大风阈值命中", alerts.includes("wind"));
+check("高温阈值命中", alerts.includes("high"));
+
+const delivered: Array<{ key: string; title: string; body: string; source: string }> = [];
+const cycleResident = resident();
+await cycleResident.runCycle(new AbortController().signal, notice => delivered.push(notice));
+await cycleResident.runCycle(new AbortController().signal, notice => delivered.push(notice));
+check("同一天同一类预警只推一次", delivered.length === 4 && new Set(delivered.map(item => item.key)).size === 4);
+check("推送带城市与数据", delivered[0]!.title.includes("杭州") && delivered[0]!.body.includes("°C"));
+
+const read = await resident().read("hz", new AbortController().signal) as { cities: Array<{ current?: number; alerts?: string[] }> };
+check("对话读取返回城市快照与预警", read.cities[0]?.current === 22 && (read.cities[0]?.alerts?.length ?? 0) === 4);
+
+const offline = new WeatherResident({ settings: () => settings,
+  fetchJson: async () => { throw new Error("天气服务返回 HTTP 503。"); } });
+const failure = await offline.selfTest({ targetId: "hz" });
+check("取数失败 → fail 且给修复建议", failure.status === "fail" && Boolean(failure.remediation?.includes("网络")));
+
+const disabled = new WeatherResident({ settings: () => ({ ...settings, enabled: false }), fetchJson });
+const closed = await disabled.selfTest({});
+check("能力关闭 → fail 并提示去设置里打开", closed.status === "fail" && closed.checks[0]!.detail.includes("未开启"));
+
+console.log(`\ndots-resident-weather: ${passed} checks PASS`);

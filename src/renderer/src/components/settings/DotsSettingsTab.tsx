@@ -8,13 +8,19 @@ import AnswerRoutingTab from "./AnswerRoutingTab";
 import DotsGoogleSettings from "./DotsGoogleSettings";
 import DotsDiscoverySettings from "./DotsDiscoverySettings";
 import DotsPromptSection from "./DotsPromptSection";
+import { lazy, Suspense } from "react";
+
+// R1 常驻能力的设置子页按需加载：只有真正点进「常驻能力」分组时才拉进这些代码。
+const DotsWeatherSettings = lazy(() => import("./DotsWeatherSettings"));
+const DotsUsageBudgetSettings = lazy(() => import("./DotsUsageBudgetSettings"));
+const DotsClipboardSettings = lazy(() => import("./DotsClipboardSettings"));
 import MemoryKernelExplorer from "./MemoryKernelExplorer";
 import { SettingsInput, SettingsSection, SettingsSelect } from "./SettingsPrimitives";
 import "./DotsSettingsTab.css";
 import "./Memory.css";
 
 const sections = ["调度", "提示词", "模型与记忆", "专属记忆", "读取额度", "跟进与空间", "工作目录", "工具与操作", "常驻能力"] as const;
-const residentCapabilities = ["Google", "RSS", "Dream"] as const;
+const residentCapabilities = ["Google", "RSS", "Dream", "天气", "用量", "剪贴板"] as const;
 const dotsMemoryScope = { scopeType: "task", scopeId: DOTS_TASK_ID } as const;
 const allOperations = Object.keys(dotsOperations) as DotsOperation[];
 const memoryWrites = new Set<DotsOperation>(["memory_create", "memory_update", "memory_promote", "memory_forget"]);
@@ -159,6 +165,12 @@ export default function DotsSettingsTab() {
             onClick={() => { setResident(name); setSaved(""); }}>{name}</button>)}</nav>
         {resident === "Google" ? <DotsGoogleSettings rules={prefs.google}
           onSave={(source, rule) => void save(source === "gmail" ? "邮箱设置" : "日历设置", { google: { ...prefs.google, [source]: rule } })} />
+          : resident === "天气" ? <Suspense fallback={<p role="status">正在加载天气设置…</p>}>
+            <DotsWeatherSettings value={prefs.weather} onSave={next => save("天气设置", { weather: next })} /></Suspense>
+          : resident === "用量" ? <Suspense fallback={<p role="status">正在加载用量设置…</p>}>
+            <DotsUsageBudgetSettings value={prefs.usage} onSave={next => save("用量设置", { usage: next })} /></Suspense>
+          : resident === "剪贴板" ? <Suspense fallback={<p role="status">正在加载剪贴板设置…</p>}>
+            <DotsClipboardSettings value={prefs.clipboard} onSave={next => save("剪贴板设置", { clipboard: next })} /></Suspense>
           : <DotsDiscoverySettings key={resident} kind={resident === "RSS" ? "rss" : "dream"}
             rss={prefs.rss} dream={prefs.dream}
             saveRss={rss => save("RSS 订阅", { rss })} saveDream={dream => save("Dream 设置", { dream })} />}

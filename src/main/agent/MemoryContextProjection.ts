@@ -204,7 +204,15 @@ export function projectMemoryContext(
       atomIds.forEach((id) => coveredAtoms.add(id));
     }
   }
-  const queried = queryHits.filter(hit => visible(hit.memory.id) && (!isDots || !dotsRecordApplicability(hit.memory)));
+  // An unresolved scope stays a note pending confirmation, but a resolved
+  // project/workspace binding must not be dropped just because the query only
+  // names its subject.
+  const queried = queryHits.filter(hit => {
+    if (!visible(hit.memory.id)) return false;
+    if (!isDots) return true;
+    const scope = dotsRecordApplicability(hit.memory);
+    return !scope || scope.kind !== "unresolved" && memory.dotsExceptionApplies(hit.memory, input);
+  });
   // Shared project cognition is a baseline for every bound task, not only for lexically similar prompts.
   const queriedIds = new Set(queried.map((hit) => hit.memory.id));
   const projectBaseline = input.query?.trim() && (input.projectId || input.taskId)

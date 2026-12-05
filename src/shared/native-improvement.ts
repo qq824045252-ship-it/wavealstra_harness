@@ -4,6 +4,7 @@ import type { SubagentStopRequestSource } from "./agent-ipc";
 export const NativeImprovementIpc = {
   report: "native-improvement:report",
   review: "native-improvement:review",
+  apply: "native-improvement:apply",
   disable: "native-improvement:disable",
   source: "native-improvement:source",
   child: "native-improvement:child",
@@ -19,6 +20,7 @@ export interface ImprovementItem {
   key: string; title: string; cause: string; change: string; proof: string; scope: string;
   count: number; sources: ObservationSource[]; hookId?: string; generation?: number; revision?: number;
   pathHint?: string;
+  appliedRule?: string;
   pendingReason?: string;
   state: "candidate" | "watching" | "disabled" | "changed";
   triggers: number; repaired: number; recurrences: number; errors: number;
@@ -86,6 +88,7 @@ export interface ImprovementExcerpt {
 export interface NativeImprovementApi {
   report(): Promise<ImprovementReport>;
   review(): Promise<ImprovementReport>;
+  apply(key: string): Promise<ImprovementReport>;
   disable(key: string, generation: number): Promise<ImprovementReport>;
   source(key: string, task: string, conversation: string, entry: number): Promise<ImprovementExcerpt[]>;
   child(task: string, conversation: number): Promise<ChildReviewEvidence>;

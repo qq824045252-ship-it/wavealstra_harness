@@ -11,7 +11,7 @@ import { missingFile, readMapping } from "./ReadRecoveryHints";
 import { asksHandoff, asksProgress, claimsDelivery, confirmsReadback, fingerprint, matchesReadbackTarget, messageText, nestedReadbackTools, reportsBlocker, requestFeatures, requirementTopics, sameRead, scopeCorrection, type ReadResult } from "./ImprovementDecisions";
 import { matchingNativeExecutionReceipt, nativeExecutionSucceeded, nativeFileVersion } from "../../../shared/native-execution-receipt";
 
-const analysisVersion = 2;
+const analysisVersion = 3;
 interface ToolObservation extends ReadResult { tool: string; entry: number; elapsed: number }
 
 export interface HistoryState {
@@ -79,7 +79,11 @@ function consume(state: HistoryState, entry: EntryRecord, identity: HistoryIdent
           workspace:typeof context.workspaceId==="string"?context.workspaceId:undefined });
       }
       const old = state.answer;
-      const explicitCorrection = /^(?:你(?:漏了|漏掉|弄错|搞错)|这不是我(?:要求|要)的|你理解错了)/.test(text);
+      const trimmedText = text.trim();
+      const explicitCorrection = trimmedText.length > 0 && trimmedText.length <= 400 && (
+        /(?:你(?:漏了|漏掉|弄错|搞错|写错|改错|理解错|记错|忘了|没记住)|这不是我(?:要求|要)的|不是这样|不对[，,。！!\s]|搞错了|弄错了|重做|重新(?:做|来|写)|怎么还是|又忘了|还是不对|没按(?:我说的|要求)|根本没(?:效果|生效|用))/.test(trimmedText)
+        || /\b(?:you missed|that'?s (?:wrong|incorrect)|not what i asked|redo|still broken|you forgot)\b/i.test(trimmedText)
+      );
       const progress = human && asksProgress(text) ? { entry: entry.id, at: m.timestamp } : undefined;
       if (progress && state.progress && state.input && !state.success && !old?.blocked && !old?.claimed) {
         emit("progress", old?.id ?? state.lastAction ?? state.progress.entry, m.timestamp,
@@ -165,7 +169,18 @@ function consume(state: HistoryState, entry: EntryRecord, identity: HistoryIdent
           repairMs:String(state.tools.filter(item=>item.entry>=candidate.first.entry).reduce((sum,item)=>sum+item.elapsed,0)) });
         state.tools = [];
       }
-      if (call.tool !== "read") continue;
+      if (call.tool !== "read") {
+        const recent = state.tools;
+        if (recent.length >= 2) {
+          const prev = recent[recent.length - 2]!, curr = recent[recent.length - 1]!;
+          if (prev.tool === curr.tool && prev.error && curr.error && !state.features.explicitRetry) {
+            emit("retry", prev.entry, m.timestamp, { repeatedReadFailure: true, explicitRetry: false, tool: curr.tool });
+          } else if (prev.tool === curr.tool && prev.error && !curr.error && prev.args !== curr.args) {
+            emit("recovery", prev.entry, m.timestamp, { tool: curr.tool });
+          }
+        }
+        continue;
+      }
       const current = { args: call.args, result: fingerprint(m.content), error: !succeeded, entry: entry.id,
         missing: !succeeded && (native?.fileReadAttempt ? native.fileReadAttempt.openFailure === "not_found" : missingFile(messageText(m.content))) ? call.path : undefined };
       state.count = sameRead(state.read, current) ? state.count + 1 : 1;

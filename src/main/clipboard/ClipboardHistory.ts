@@ -62,6 +62,11 @@ export class ClipboardHistory {
     return this.entries;
   }
 
+  /** 轮询是否在跑：常驻能力自检据此区分「历史为空」与「监听没启动」。 */
+  isRunning(): boolean {
+    return this.timer !== null;
+  }
+
   /** 开始轮询：先抓一次当前剪贴板，再按 pollMs 检测变化。 */
   start(): void {
     if (this.timer) return;

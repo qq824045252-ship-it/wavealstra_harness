@@ -819,20 +819,24 @@ export class AgentService {
     this.nativeImprovement = new NativeImprovementService(db, this.nativeHooks, join(getMyBuddyDir(), "native-improvement.sqlite"), Date.now, {
       scope: taskId => {
         const settings = this.settingsStore.read(), task = this.db.getTask(taskId);
-        if (!settings.memoryEnabled || taskId === DOTS_TASK_ID && this.dotsMemoryMode(settings) !== "readWrite"
-          || !task || !this.modelRuntime || this.memoryDisposed) return;
+        // Memory off means no background attribution spend; scanning and draft
+        // rules stay available, and the Dots resident task is no longer clamped
+        // to read-write mode.
+        if (!settings.memoryEnabled || !task || !this.modelRuntime || this.memoryDisposed) return;
         const bot = botMemorySource(this.db,taskId);
         if (bot && !this.workHostAuthority.isAuthority()) return;
-        const model = taskId === DOTS_TASK_ID ? this.configuredDotsModelId()
-          : (bot && this.botSettings.get(bot.bot_id).modelId) || task.modelId || settings.defaultModelId;
+        const model = (taskId === DOTS_TASK_ID ? this.configuredDotsModelId()
+          : (bot && this.botSettings.get(bot.bot_id).modelId) || task.modelId) || settings.defaultModelId || this.readSettingsDefaultModelId();
         return model ? JSON.stringify([taskId,task.projectId,task.spaceId,bot,model,this.memorySourceEpoch]) : undefined;
       },
       complete: async (taskId, input, signal) => {
         const bot = botMemorySource(this.db,taskId);
-        const id = taskId === DOTS_TASK_ID ? this.configuredDotsModelId()
-          : (bot && this.botSettings.get(bot.bot_id).modelId) || this.db.getTask(taskId)?.modelId || this.settingsStore.read().defaultModelId;
-        const model = id && await this.resolveEnabledModel(id);
-        if (!model || !this.modelRuntime) throw new Error("来源会话的模型尚未启用");
+        const fallbackModelId = this.readSettingsDefaultModelId() || this.settingsStore.read().defaultModelId;
+        const id = (taskId === DOTS_TASK_ID ? this.configuredDotsModelId()
+          : (bot && this.botSettings.get(bot.bot_id).modelId) || this.db.getTask(taskId)?.modelId) || fallbackModelId;
+        const model = (id ? await this.resolveEnabledModel(id) : undefined)
+          ?? (fallbackModelId && fallbackModelId !== id ? await this.resolveEnabledModel(fallbackModelId) : undefined);
+        if (!model || !this.modelRuntime) throw new Error("来源会话及默认模型均尚未启用");
         const settings = createAgentSettingsManager(process.cwd(), getMyBuddyDir());
         const response = await withModelInvocationSettings(settings, () => this.modelRuntime!.completeSimple(model, {
           systemPrompt: reflectionPrompt, messages: [{ role: "user", content: JSON.stringify(input), timestamp: Date.now() }],
@@ -843,6 +847,35 @@ export class AgentService {
     }, () => {
       if (this.memoryDisposed || !this.settingsStore.read().memoryEnabled || !this.memoryService) return;
       return improvementKnowledge ??= new ImprovementKnowledge(join(getMyBuddyDir(), "native-improvement-knowledge"), this.memoryService);
+    }, {
+      apply: ({ key, title, content, scope }) => {
+        if (!this.settingsStore.read().memoryEnabled) throw new Error("记忆功能未开启，无法采纳为长期规则");
+        // Adoption keeps the finding's own scope; widening a task observation to
+        // a global rule would apply it to every task that never showed the problem.
+        const scopeType = (scope.kind === "project" ? "project"
+          : scope.kind === "workspace" ? "workspace"
+          : "task") as "project" | "workspace" | "task";
+        const scopeId = scope.id;
+        const created = this.memoryService.create({
+          kind: "constraint",
+          title,
+          content,
+          importance: 2,
+          confidence: 0.95,
+          explicit: true,
+          sourceType: "user",
+          sourceTaskId: scopeType === "task" ? scope.id : undefined,
+          scopeType,
+          scopeId,
+          metadata: { improvementRuleKey: key },
+        });
+        this.notifyMemoryChanged({ scope: "settings" });
+        return { id: created.id };
+      },
+      forget: (memoryId) => {
+        try { this.memoryService.forget(memoryId); } catch { /* already forgotten */ }
+        this.notifyMemoryChanged({ scope: "settings" });
+      },
     });
     this.expertBindings = new TaskExpertBindingService(db, this.expertsService, {
       resolveSkillDirectory: (id) => {
@@ -4828,7 +4861,7 @@ export class AgentService {
             // Historical chats can reference a retired model. Background extraction
             // may use the current enabled default without changing that chat's model.
             const model = capturedModel ?? (modelId ? await this.resolveEnabledModel(modelId, settings) : undefined)
-              ?? (taskId !== DOTS_TASK_ID && defaultModelId && defaultModelId !== modelId
+              ?? (defaultModelId && defaultModelId !== modelId
                 ? await this.resolveEnabledModel(defaultModelId, settings) : undefined);
             if (!model) throw new Error("当前任务没有已启用的记忆提取模型");
             const result = await withModelInvocationSettings(settings, () => this.memoryService.extractAndStore({

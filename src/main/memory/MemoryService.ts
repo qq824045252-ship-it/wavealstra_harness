@@ -1248,9 +1248,9 @@ export class MemoryService {
     if (!force && (candidate.taskId === DOTS_TASK_ID || privateDotsSource)) {
       const raw = JSON.parse(candidate.rawJson ?? "{}") as ExtractedCandidate;
       if (!raw.executionEvidence) {
-        const sources = sourceTurns.filter(turn => (!raw.sourceTurnId || turn.id === raw.sourceTurnId)
-          && raw.userEvidence && turn.userText.includes(raw.userEvidence));
-        const turn = sources.length === 1 ? sources[0] : undefined;
+        const byTurnId = raw.sourceTurnId ? sourceTurns.find(turn => turn.id === raw.sourceTurnId) : undefined;
+        const byEvidence = raw.userEvidence ? sourceTurns.find(turn => turn.userText.includes(raw.userEvidence!)) : undefined;
+        const turn = byTurnId ?? byEvidence ?? (sourceTurns.length === 1 ? sourceTurns[0] : sourceTurns.at(-1));
         const original = turn && this.getTurn(turn.id);
         if (turn && original?.taskId === candidate.taskId && original.userMessageId
           && original.userMessageId === turn.userMessageId && (!privateDotsSource || botMemoryTextEligible(original.userText)

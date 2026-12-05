@@ -151,10 +151,13 @@ export class DotsDiscovery {
     return { checkedAt, items: recent ?? [], message: message ?? (recent?.length ? undefined : "还没有保存过 Dream 探索结果。") };
   }
 
-  async exploreDream(signal: AbortSignal) {
+  async exploreDream(signal: AbortSignal, tagId?: string) {
     const config = this.preferences().dream;
     const now = this.now(), state = this.read<DreamState>("dream");
-    const tag = this.chooseDreamTag(config, state, now);
+    // 单标签：只测这一个标签；不带 tagId 时沿用「按优先级挑一个」的原行为。
+    const tag = tagId
+      ? config.tags.find(item => item.id === tagId && item.enabled)
+      : this.chooseDreamTag(config, state, now);
     if (!tag) return { items: [], message: "请先在 Dream 设置中启用至少一个兴趣标签。" };
     try {
       const { items, summaryFailed } = await this.findDreamItems(tag, state, now, signal);

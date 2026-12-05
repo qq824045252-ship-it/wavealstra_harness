@@ -1,12 +1,16 @@
 import { resolveDotsMemoryLimits, type DotsMemoryLimits } from "./dots-limits";
 import { normalizeDotsGoogleRules, type DotsGoogleRules } from "./dots-google";
 import { normalizeDreamSettings, normalizeRssSubscriptions, type DreamSettings, type RssSubscription } from "./dots-discovery";
+import {
+  normalizeDotsClipboard, normalizeDotsUsageBudget, normalizeDotsWeather,
+  type DotsClipboardSettings, type DotsUsageBudgetSettings, type DotsWeatherSettings,
+} from "./dots-residents";
 
 /** Dots 提示词编辑器每个输入框的字符上限。 */
 export const maxDotsPromptChars = 8000;
 export const DOTS_DESKTOP_PREVIEW = "dots_desktop_preview";
 export const DOTS_RESIDENT_READ = "dots_resident_read";
-export const dotsResidentSources = ["gmail", "calendar", "rss", "dream"] as const;
+export const dotsResidentSources = ["gmail", "calendar", "rss", "dream", "weather", "usage", "clipboard"] as const;
 export type DotsResidentSourceId = typeof dotsResidentSources[number];
 export const dotsSummaryInterval = { defaultSeconds: 15, minSeconds: 1, maxSeconds: 86_400 } as const;
 
@@ -48,6 +52,8 @@ export const dotsOperations = {
   [DOTS_DESKTOP_PREVIEW]: ["desktopPreview", "打开并核对桌面预览"],
   "resident.gmail": ["residentReads", "查询 Gmail 邮箱"], "resident.calendar": ["residentReads", "查询 Google 日历"],
   "resident.rss": ["residentReads", "读取 RSS 订阅"], "resident.dream": ["residentReads", "查看和运行 Dream 探索"],
+  "resident.weather": ["residentReads", "查询天气与预警"], "resident.usage": ["residentReads", "查看模型用量与预算"],
+  "resident.clipboard": ["residentReads", "检索剪贴板摘要"],
   watch_file: ["scheduling", "订阅文件变化"], resume_proactive: ["scheduling", "恢复主动跟进"],
   "schedule.create": ["scheduling", "创建定时计划"], "schedule.update": ["scheduling", "修改定时计划"],
   "schedule.resume": ["scheduling", "恢复定时计划"],
@@ -74,6 +80,9 @@ export interface DotsSettings extends Record<DotsCapability, boolean> {
   google?: DotsGoogleRules;
   rss?: RssSubscription[];
   dream?: DreamSettings;
+  weather?: DotsWeatherSettings;
+  usage?: DotsUsageBudgetSettings;
+  clipboard?: DotsClipboardSettings;
 }
 
 // The former task and space toggles only gated changes. Preserve read access for existing configurations.
@@ -94,6 +103,7 @@ export function dotsOperationEnabled(settings: Partial<DotsSettings> | undefined
 
 export function normalizeDotsSettings(value: unknown, fallback?: DotsSettings): DotsSettings & {
   google: DotsGoogleRules; rss: RssSubscription[]; dream: DreamSettings;
+  weather: DotsWeatherSettings; usage: DotsUsageBudgetSettings; clipboard: DotsClipboardSettings;
 } {
   const input = value && typeof value === "object" ? value as Partial<DotsSettings> : {};
   const groups = Object.fromEntries(dotsCapabilityOptions.map(({ id }) =>
@@ -112,6 +122,9 @@ export function normalizeDotsSettings(value: unknown, fallback?: DotsSettings): 
     google: normalizeDotsGoogleRules(input.google, fallback?.google),
     rss: normalizeRssSubscriptions(input.rss ?? fallback?.rss),
     dream: normalizeDreamSettings(input.dream ?? fallback?.dream),
+    weather: normalizeDotsWeather(input.weather ?? fallback?.weather, fallback?.weather),
+    usage: normalizeDotsUsageBudget(input.usage ?? fallback?.usage, fallback?.usage),
+    clipboard: normalizeDotsClipboard(input.clipboard ?? fallback?.clipboard, fallback?.clipboard),
     modelId: input.modelId === null ? null : typeof input.modelId === "string" ? input.modelId.trim() || null : fallback?.modelId ?? null,
     workspaceRoot: input.workspaceRoot === null ? null : typeof input.workspaceRoot === "string" ? input.workspaceRoot.trim() || null : fallback?.workspaceRoot ?? null,
     memoryMode: ["readWrite", "readOnly", "off"].includes(memoryMode) ? memoryMode : "readWrite",

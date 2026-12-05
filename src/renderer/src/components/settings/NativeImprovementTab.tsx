@@ -62,12 +62,15 @@ export default function NativeImprovementTab() {
           ["复验条件",item.assessment.acceptance],["依据",item.assessment.source.taskId + " / " + item.assessment.source.conversationId + " · #" + item.assessment.evidence.join("、#")],
         ]}/></Disclosure>}
         {item.pendingReason && <p>待核实 · {item.pendingReason}</p>}
+        {item.appliedRule && <p>已采纳为长期规则：{item.appliedRule}</p>}
         {item.pathHint && <p>{item.pathHint} · 提供路径 {item.triggers} 次 · 后续实际读取 {item.repaired} 轮</p>}
         {item.hookId && <p>检查触发 {item.triggers} 次 · 补回读 {item.repaired} 轮 · 复发 {item.recurrences} 次 · 异常 {item.errors} 次</p>}
-        {item.state === "watching" && !item.repaired && (!verdict || verdict === "pending") && <p className="review-meta">后续改善尚待验证。</p>}
+        {item.state === "watching" && !item.repaired && !item.appliedRule && (!verdict || verdict === "pending") && <p className="review-meta">后续改善尚待验证。</p>}
         <Disclosure title="原始来源" meta={item.sources.length + " 条"}>
           {item.sources.map(s => <SourceExcerpt key={[s.taskId,s.conversationId,s.entry].join("/")} source={s} itemKey={item.key} api={api!}/>)}
         </Disclosure>
+        {(item.state === "candidate" || item.state === "disabled") && <button className="review-primary" disabled={busy}
+          onClick={() => void update(() => api!.apply(item.key))}>采纳为长期规则</button>}
         {item.state === "watching" && item.generation !== undefined && <button className="review-link review-stop" disabled={busy}
           onClick={() => void update(() => api!.disable(item.key,item.generation!))}>停用这项改进</button>}
       </div>
@@ -82,6 +85,7 @@ export default function NativeImprovementTab() {
       </button></header>
     {status && <div className="review-notice" role="status"><IconRotate size={15}/>{status}</div>}
     {error && <div className="review-notice" role="alert"><IconAlert size={15}/>{error}</div>}
+    {latest && latest.issues.length > 0 && <div className="review-notice" role="status"><IconAlert size={15}/>最近复盘提示：{latest.issues.slice(0, 3).join("；")}</div>}
     {report && <><div className="review-stats">
       <div><span><IconSearch size={15}/>本期新线索</span><strong>{latest?.added.toLocaleString() ?? "—"}</strong><small>{latest ? "已检查 " + latest.scanned.toLocaleString() + " 条记录" : "等待首次复盘"}</small></div>
       <div><span><IconGitBranch size={15}/>本期发布</span><strong>{latest?.published.toLocaleString() ?? "—"}</strong><small>每周最多 5 项</small></div>

@@ -53,6 +53,14 @@ export class TrayService {
   private degradedHintShown = false;
   private trayUnavailable = false;
   private clipboardHistory: ClipboardHistory | null = null;
+
+  /** 常驻能力读取口：内存里的剪贴板历史与轮询是否在线（不落盘、不外传）。 */
+  clipboardSnapshot(): { entries: readonly string[]; running: boolean } {
+    return {
+      entries: this.clipboardHistory?.list() ?? [],
+      running: this.clipboardHistory?.isRunning() ?? false,
+    };
+  }
   private menuOptions: TrayServiceOptions | null = null;
   private readonly liveNotifications = new Set<Notification>();
   /** 平台行为（图标格式/缩放/标签/提示策略/降级驻留） */
