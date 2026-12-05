@@ -93,7 +93,7 @@ export function McpConfigEditor({ serverName, onClose, onSaved }: {
             <p className="mcp-config-hint">Code Mode 在编码场景通过脚本调用，在办公、设计场景按需发现；直接提供会将工具加入模型上下文。隐藏工具仍保留服务器连接。</p>
             <label className="mcp-config-enabled"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />启用此服务器</label>
             <label>高级配置（JSON）<textarea aria-label="高级配置（JSON）" rows={7} value={advanced} onChange={event => setAdvanced(event.target.value)} spellCheck={false} /></label>
-            <p className="mcp-config-hint">支持 env、cwd、headers、oauth、auth、description、toolExposure 和场景 modes。环境变量用 {"${变量名}"}；OAuth 参数在此配置，授权可在卡片中发起。</p>
+            <p className="mcp-config-hint">支持 env、cwd、headers、oauth、auth、description、toolExposure、protocol 和场景 modes。环境变量用 {"${变量名}"}；OAuth 参数在此配置，授权可在卡片中发起。protocol 用 "auto"（先握手，失败时回退无状态协议）或 "2026-07-28"（只用无状态协议）。</p>
           </>}
           {error && <div className="mcp-config-error" role="alert">{error}</div>}
         </div>

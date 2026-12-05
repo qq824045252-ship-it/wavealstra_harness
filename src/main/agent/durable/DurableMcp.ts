@@ -4,7 +4,8 @@ import { createHash } from "node:crypto";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import { awaitWithContext } from "@earendil-works/chord/context";
 import { createMcpAuthProvider, type ModelRuntime, type McpServerConfig, type LoadedMcpConfig, type McpOAuthCredentialStore } from "@earendil-works/pi-coding-agent";
-import { McpClient, StdioTransport, StreamableHttpTransport, toLlmContent, type AuthProvider, type Tool } from "@earendil-works/pi-mcp";
+import { McpClient, McpInitializeRejectedError, McpTimeoutError, STATELESS_PROTOCOL_VERSION, StdioTransport, StreamableHttpTransport,
+  limitMcpContent, normalizeMcpInputSchema, toMcpModelContent, type AuthProvider, type McpProtocolMode, type Tool } from "@earendil-works/pi-mcp";
 import { defineTool, type ToolRegistration, type JsonObject } from "@earendil-works/pi-durable";
 import { z } from "zod";
 import type { Context } from "@earendil-works/chord/context";
@@ -55,6 +56,17 @@ interface Server {
   connectMs?: number;
   listToolsMs?: number;
   identity?: string;
+  /** Protocol that actually opened the connection (`auto` may have negotiated the stateless revision). */
+  protocol?: McpProtocolMode;
+}
+
+/**
+ * A stdio server that only speaks the stateless revision rejects `initialize` (and may exit). Pi 1.8 answers
+ * with `McpInitializeRejectedError`; a new process started on `server/discover` may still work. A discover
+ * timeout means the server is silent, not stateless, so it is not retried.
+ */
+function statelessRetry(error: unknown): boolean {
+  return error instanceof McpInitializeRejectedError && !(error.discoverError instanceof McpTimeoutError);
 }
 
 /** Task-scoped native Pi transports. Discovery and invocation are ordinary Durable ToolTasks. */
@@ -144,7 +156,7 @@ export class DurableMcp implements ExternalEffectRecovery {
           const catalog = await awaitWithContext(this.catalog(server), context);
           for (const tool of catalog) {
             const name = toolName(server, tool.name);
-            restored.set(name, { ...this.restoreTools([name])[0], description: tool.description ?? server + ": " + tool.name, parameters: Type.Unsafe(tool.inputSchema) });
+            restored.set(name, { ...this.restoreTools([name])[0], description: tool.description ?? server + ": " + tool.name, parameters: Type.Unsafe(normalizeMcpInputSchema(tool.inputSchema)) });
           }
         } catch (error) { if (context.abortSignal?.aborted) throw error; } // One unavailable server cannot hide healthy tools.
       }));
@@ -163,39 +175,60 @@ export class DurableMcp implements ExternalEffectRecovery {
   private client(name: string): Promise<McpClient> {
     const state = this.server(name);
     if (state.connecting) return state.connecting;
-    const client = state.client = new McpClient({ name: "mybuddy-durable", version: "1.0.0", requestTimeoutMs: (state.config.timeout ?? 30) * 1000 });
-    state.connecting = (async () => {
-      const started = performance.now();
-      try {
-        const server = state.config;
-        let transport: StdioTransport | StreamableHttpTransport;
-        let connectionIdentity: unknown;
-        if ("command" in server) {
-          const address = { command: expand(server.command), args: server.args?.map(expand), env: strings(server.env), cwd: server.cwd ? expand(server.cwd) : this.cwd };
-          connectionIdentity = address;
-          transport = new StdioTransport(address);
-        } else {
-          const address = { url: expand(server.url), headers: strings(server.headers) };
-          connectionIdentity = [address, server.auth, server.oauth];
-          transport = new StreamableHttpTransport({ ...address, authProvider: await this.auth(name, server, this.credentials, this.models) });
-        }
-        // Persist only the digest; endpoint, environment and configured account changes invalidate old receipts.
-        state.identity = createHash("sha256").update(JSON.stringify(connectionIdentity)).digest("hex");
-        if (this.closed) throw new Error("MCP host is closed");
-        await client.connect(transport);
-        state.connectMs = Math.round(performance.now() - started);
-        state.error = undefined;
-        this.clearFailure(name);
-        return client;
-      } catch (error) {
-        state.connecting = undefined;
-        state.client = undefined;
-        this.failure(name, state, error);
-        await client.close().catch(() => {});
-        throw error;
+    let connecting: Promise<McpClient>;
+    connecting = this.connect(name, state).catch((error) => {
+      if (state.connecting === connecting) state.connecting = undefined;
+      throw error;
+    });
+    state.connecting = connecting;
+    return connecting;
+  }
+
+  private async connect(name: string, state: Server): Promise<McpClient> {
+    try {
+      return await this.open(name, state, state.protocol ?? state.config.protocol ?? "auto");
+    } catch (error) {
+      // Only an unpinned stdio server is retried, and only once: the retry speaks the stateless revision.
+      if (state.config.protocol || !("command" in state.config) || !statelessRetry(error)) throw error;
+      return await this.open(name, state, STATELESS_PROTOCOL_VERSION, 5_000);
+    }
+  }
+
+  /** One connection attempt with an explicit protocol; the stateless retry is {@link connect}'s. */
+  private async open(name: string, state: Server, protocol: McpProtocolMode, connectTimeoutMs?: number): Promise<McpClient> {
+    const started = performance.now();
+    const client = new McpClient({ name: "mybuddy-durable", version: "1.0.0", protocol,
+      requestTimeoutMs: (state.config.timeout ?? 30) * 1000,
+      ...(connectTimeoutMs === undefined ? {} : { connectTimeoutMs }) });
+    state.client = client;
+    try {
+      const server = state.config;
+      let transport: StdioTransport | StreamableHttpTransport;
+      let connectionIdentity: unknown;
+      if ("command" in server) {
+        const address = { command: expand(server.command), args: server.args?.map(expand), env: strings(server.env), cwd: server.cwd ? expand(server.cwd) : this.cwd };
+        connectionIdentity = { ...address, protocol };
+        transport = new StdioTransport(address);
+      } else {
+        const address = { url: expand(server.url), headers: strings(server.headers) };
+        connectionIdentity = [address, server.auth, server.oauth, protocol];
+        transport = new StreamableHttpTransport({ ...address, authProvider: await this.auth(name, server, this.credentials, this.models) });
       }
-    })();
-    return state.connecting;
+      // Persist only the digest; endpoint, environment, account or negotiated protocol changes invalidate old receipts.
+      state.identity = createHash("sha256").update(JSON.stringify(connectionIdentity)).digest("hex");
+      if (this.closed) throw new Error("MCP host is closed");
+      await client.connect(transport);
+      state.protocol = protocol;
+      state.connectMs = Math.round(performance.now() - started);
+      state.error = undefined;
+      this.clearFailure(name);
+      return client;
+    } catch (error) {
+      if (state.client === client) state.client = undefined;
+      this.failure(name, state, error);
+      await client.close().catch(() => {});
+      throw error;
+    }
   }
 
   private catalog(name: string): Promise<Tool[]> {
@@ -244,12 +277,16 @@ export class DurableMcp implements ExternalEffectRecovery {
     if (matches.length > 1) throw new Error("MCP tool name is ambiguous: " + server + "/" + name);
     const tool = matches[0];
     if (!tool) throw new Error("MCP tool is unavailable or hidden: " + server + "/" + name);
-    const validated = validateToolArguments({ name: tool.name, description: tool.description ?? "", parameters: Type.Unsafe(tool.inputSchema) },
+    // Pi 1.8 owns the schema shape: servers may omit `type`/`properties`, which providers reject.
+    const validated = validateToolArguments({ name: tool.name, description: tool.description ?? "", parameters: Type.Unsafe(normalizeMcpInputSchema(tool.inputSchema)) },
       { type: "toolCall", id: "mcp", name: tool.name, arguments: args as JsonObject });
     const current = checkCurrentToolInput();
     if (current) await current;
     const result = await this.servers.get(server)!.client!.callTool(tool.name, validated, { signal: context.abortSignal });
-    return { output: toLlmContent(result), isError: result.isError === true };
+    // Same model-facing projection and 20 KB output limit as Pi's native MCP path: unpacked embedded resources,
+    // binary resources saved where the model can read them, and resource links naming mcp_read_resource.
+    const { content } = await limitMcpContent(await toMcpModelContent(server, result, { readResourceTool: "mcp_read_resource" }));
+    return { output: content, isError: result.isError === true };
   }
 
   async prepare(name: string, args: JsonObject, operationId: string, context: Context, origin?: { server: string; tool: string }) {
@@ -297,7 +334,7 @@ export class DurableMcp implements ExternalEffectRecovery {
       if (JSON.stringify(current) !== JSON.stringify(intent.contract)) throw new Error("业务回执契约已变化，不能自动确认旧操作");
       const receipt = this.receiptTool(catalog, intent.server, current.receiptTool, current.receiptArgument);
       const args = { [current.receiptArgument]: intent.operationId };
-      const validated = validateToolArguments({ name: receipt.name, description: receipt.description ?? "", parameters: Type.Unsafe(receipt.inputSchema) },
+      const validated = validateToolArguments({ name: receipt.name, description: receipt.description ?? "", parameters: Type.Unsafe(normalizeMcpInputSchema(receipt.inputSchema)) },
         { type: "toolCall", id: intent.operationId, name: receipt.name, arguments: args });
       const result = await this.servers.get(intent.server)!.client!.callTool(receipt.name, validated,
         { signal: AbortSignal.any([...(context.abortSignal ? [context.abortSignal] : []), AbortSignal.timeout(10_000)]) });

@@ -45,6 +45,13 @@ export interface McpServerEntry {
   url?: string;
   headers?: Record<string, string>;
   socket?: string;
+  /**
+   * Pi 1.8 transport. Legacy spellings (`sse`, `streamableHttp`) still arrive from imported expert and
+   * third-party configs, so validation compares the raw string rather than trusting this union.
+   */
+  type?: "stdio" | "http" | "streamable-http" | (string & {});
+  /** Pi 1.8: `auto` negotiates `initialize` then falls back to the stateless revision; `2026-07-28` pins it. */
+  protocol?: "auto" | "2026-07-28";
   auth?: string | { provider: string };
   bearerToken?: string;
   bearerTokenEnv?: string;

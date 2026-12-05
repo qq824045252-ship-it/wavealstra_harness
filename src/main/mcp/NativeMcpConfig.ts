@@ -1,10 +1,18 @@
 import type { LoadedMcpConfig, McpExposure, McpServerConfig } from '@earendil-works/pi-coding-agent';
+import { existsSync } from 'node:fs';
 import type { McpFilterResult } from './McpModeFilter';
 
 const EXPOSURES = new Set<McpExposure>(['codemode', 'deferred', 'direct', 'hidden']);
+/** Pi 1.8 protocol selection: `auto` tries `initialize` first, the stateless revision skips the handshake. */
+const PROTOCOLS = new Set<NonNullable<Extract<McpServerConfig, { url: string }>['protocol']>>(['auto', '2026-07-28']);
 function exposure(value: unknown): McpExposure | undefined {
   if (value === 'codemode-deferred') return 'codemode'; // Pi 0.99.2 canonical alias
   return typeof value === 'string' && EXPOSURES.has(value as McpExposure) ? value as McpExposure : undefined;
+}
+function protocol(value: unknown): NonNullable<Extract<McpServerConfig, { url: string }>['protocol']> | undefined {
+  if (value == null) return undefined;
+  if (typeof value !== 'string' || !PROTOCOLS.has(value as never)) throw new Error('invalid MCP protocol version');
+  return value as NonNullable<Extract<McpServerConfig, { url: string }>['protocol']>;
 }
 function configValue(value: string): string {
   return value.replace(/^\$env:([A-Za-z_][A-Za-z0-9_]*)$/, '${$1}')
@@ -60,12 +68,14 @@ export function toNativeMcpConfig(filtered: McpFilterResult, source = 'mybuddy:r
         ?? (typeof filtered.config.settings?.requestTimeoutMs === 'number' ? filtered.config.settings.requestTimeoutMs / 1000 : undefined);
       if (rawTimeout != null && (typeof rawTimeout !== 'number' || !Number.isFinite(rawTimeout) || rawTimeout <= 0)) throw new Error('timeout must be positive seconds');
       if (entry.description != null && typeof entry.description !== 'string') throw new Error('description must be a string');
+      const selectedProtocol = protocol(entry.protocol);
       const common = {
         ...(typeof entry.description === 'string' ? { description: entry.description } : {}),
         enabled: entry.disabled !== true && entry.enabled !== false,
         exposure: projectExposure(exposure(entry.exposure) ?? (entry.directTools === true ? 'direct' : 'codemode')),
         ...(Object.keys(toolExposure).length ? { toolExposure } : {}),
         ...(typeof rawTimeout === 'number' ? { timeout: rawTimeout } : {}),
+        ...(selectedProtocol ? { protocol: selectedProtocol } : {}),
       };
       let config: McpServerConfig;
       if (typeof entry.url === 'string' && entry.url.trim()) {
@@ -82,7 +92,8 @@ export function toNativeMcpConfig(filtered: McpFilterResult, source = 'mybuddy:r
           if (typeof raw[key] === 'string') oauth[key] = configValue(raw[key]);
         }
         if (raw.clientRegistration != null) {
-          if (raw.clientRegistration !== 'dcr' && raw.clientRegistration !== 'cimd') throw new Error('invalid OAuth clientRegistration');
+          // Pi 1.8 defaults official servers to `auto` (metadata decides DCR or CIMD); `dcr`/`cimd` pin one.
+          if (raw.clientRegistration !== 'auto' && raw.clientRegistration !== 'dcr' && raw.clientRegistration !== 'cimd') throw new Error('invalid OAuth clientRegistration');
           oauth.clientRegistration = raw.clientRegistration;
         }
         if (oauth.authServerMetadataUrl != null) {
@@ -107,6 +118,10 @@ export function toNativeMcpConfig(filtered: McpFilterResult, source = 'mybuddy:r
         config = { ...common, type: 'http', url: entry.url, headers, ...(auth ? { auth } : {}), ...(Object.keys(oauth).length ? { oauth } : {}) };
       } else if (typeof entry.command === 'string' && entry.command.trim()) {
         if (entry.args != null && (!Array.isArray(entry.args) || entry.args.some(arg => typeof arg !== 'string'))) throw new Error('args must be a string array');
+        // cross-spawn 7.1.2 (Pi 1.8) no longer splits a command string into argv on Windows: `"npx -y foo"`
+        // without args fails at spawn time with a bare ENOENT. Ask for the split up front instead.
+        if (entry.args == null && /\s/.test(entry.command.trim()) && !existsSync(entry.command.trim()))
+          throw new Error('command contains spaces but args is empty: put the arguments in args (the Windows launcher no longer splits them)');
         config = { ...common, type: 'stdio', command: entry.command, args: entry.args, env: stringRecord(entry.env), cwd: entry.cwd };
       } else throw new Error('missing stdio command or Streamable HTTP url');
       // These are configured servers, not pi.registerMcpServer registrations.

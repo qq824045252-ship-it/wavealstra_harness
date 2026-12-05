@@ -246,7 +246,7 @@
     "test:task-prompt-mode": "esbuild scripts/task-prompt-mode-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/task-prompt-mode-test.cjs --alias:@=./src/renderer/src --alias:@shared=./src/shared && node scripts/test-guard.mjs out/tests/task-prompt-mode-test.cjs",
     "test:bot-message-presentation": "esbuild scripts/bot-message-presentation-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/bot-message-presentation-test.cjs --alias:@=./src/renderer/src --alias:@shared=./src/shared && node scripts/test-guard.mjs out/tests/bot-message-presentation-test.cjs",
     "test:regenerate-lifecycle": "esbuild scripts/regenerate-lifecycle-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/regenerate-lifecycle-test.cjs --alias:@=./src/renderer/src --alias:@shared=./src/shared --alias:electron=./scripts/arch-electron-stub.ts && node scripts/test-guard.mjs out/tests/regenerate-lifecycle-test.cjs",
-    "test:mcp-mode": "esbuild scripts/mcp-mode-filter-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/mcp-mode-filter-test.cjs && node scripts/test-guard.mjs out/tests/mcp-mode-filter-test.cjs && esbuild scripts/mcp-mode-e2e-check.ts --bundle --platform=node --format=cjs --outfile=out/tests/mcp-mode-e2e-check.cjs && node scripts/test-guard.mjs out/tests/mcp-mode-e2e-check.cjs",
+    "test:mcp-mode": "esbuild scripts/mcp-mode-filter-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/mcp-mode-filter-test.cjs && node scripts/test-guard.mjs out/tests/mcp-mode-filter-test.cjs && esbuild scripts/mcp-mode-e2e-check.ts --bundle --platform=node --format=cjs --outfile=out/tests/mcp-mode-e2e-check.cjs && node scripts/test-guard.mjs out/tests/mcp-mode-e2e-check.cjs && esbuild scripts/durable-mcp-1-8-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/durable-mcp-1-8-test.mjs && node scripts/test-guard.mjs out/tests/durable-mcp-1-8-test.mjs",
     "test:mcp": "esbuild scripts/mcp-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/mcp-test.cjs --external:better-sqlite3 && node scripts/test-guard.mjs out/tests/mcp-test.cjs",
     "test:professional-tools": "esbuild scripts/professional-tools-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/professional-tools-test.cjs && node scripts/test-guard.mjs out/tests/professional-tools-test.cjs",
     "test:professional-tools-live": "esbuild scripts/professional-tools-live-check.ts --bundle --platform=node --format=cjs --outfile=out/tests/professional-tools-live-check.cjs && node scripts/test-guard.mjs out/tests/professional-tools-live-check.cjs",
@@ -352,7 +352,8 @@
     "test:improvement-weekly-report": "esbuild scripts/improvement-weekly-report-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/improvement-weekly-report-test.mjs && node scripts/test-guard.mjs out/tests/improvement-weekly-report-test.mjs",
     "test:improvement-delivery-contract": "node --experimental-strip-types scripts/improvement-delivery-contract-test.ts",
     "test:subagent-display-names": "esbuild scripts/subagent-display-names-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/subagent-display-names-test.mjs && node scripts/test-guard.mjs out/tests/subagent-display-names-test.mjs",
-    "test:mcp-config-parse": "esbuild scripts/mcp-config-parse-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/mcp-config-parse-test.cjs && node scripts/test-guard.mjs out/tests/mcp-config-parse-test.cjs",
+    "test:mcp-config-parse": "esbuild scripts/mcp-config-parse-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/mcp-config-parse-test.cjs && node scripts/test-guard.mjs out/tests/mcp-config-parse-test.cjs && pnpm run test:mcp-native-config-1-8",
+    "test:mcp-native-config-1-8": "esbuild scripts/native-mcp-config-1-8-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/native-mcp-config-1-8-test.cjs && node scripts/test-guard.mjs out/tests/native-mcp-config-1-8-test.cjs",
     "test:mcp-composer-focus": "esbuild scripts/mcp-composer-focus-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/mcp-composer-focus-test.cjs && node scripts/test-guard.mjs out/tests/mcp-composer-focus-test.cjs",
     "test:mcp-section-stability": "esbuild scripts/mcp-section-stability-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/mcp-section-stability-test.mjs && node scripts/test-guard.mjs out/tests/mcp-section-stability-test.mjs",
     "test:runtime-prewarm": "esbuild scripts/runtime-prewarm-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/runtime-prewarm-test.cjs && node scripts/test-guard.mjs out/tests/runtime-prewarm-test.cjs",
@@ -745,7 +746,8 @@
     "repair:calendar:verify": "esbuild scripts/verify-calendar-repair.ts --bundle --platform=node --format=cjs --external:better-sqlite3 --external:electron --outfile=out/tests/verify-calendar-repair.cjs && node scripts/test-guard.mjs out/tests/verify-calendar-repair.cjs",
     "test:conversation-goal-prompt": "esbuild --log-override:impossible-typeof=silent scripts/conversation-goal-prompt-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/conversation-goal-prompt-test.mjs --alias:electron=./scripts/arch-electron-stub.ts && node scripts/test-guard.mjs out/tests/conversation-goal-prompt-test.mjs",
     "test:conversation-goal-continuation": "esbuild --log-override:impossible-typeof=silent scripts/conversation-goal-continuation-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/conversation-goal-continuation-test.mjs --alias:electron=./scripts/arch-electron-stub.ts && node scripts/test-guard.mjs out/tests/conversation-goal-continuation-test.mjs",
-    "test:mermaid-svg-xml": "esbuild scripts/mermaid-image-fixture.ts --bundle --platform=browser --format=iife --outfile=out/tests/mermaid-image.js && electron scripts/mermaid-svg-xml-test.cjs"
+    "test:mermaid-svg-xml": "esbuild scripts/mermaid-image-fixture.ts --bundle --platform=browser --format=iife --outfile=out/tests/mermaid-image.js && electron scripts/mermaid-svg-xml-test.cjs",
+    "test:pi-images-1-8": "esbuild scripts/pi18-images-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/pi18-images-test.mjs && node scripts/test-guard.mjs out/tests/pi18-images-test.mjs"
   },
   "dependencies": {
     "@xmldom/xmldom": "0.9.10",
@@ -908,6 +910,7 @@
       "out/main/quickjs.wasm",
       "out/main/image-resize-worker.js",
       "out/main/photon_rs_bg.wasm",
+      "out/main/pi-images.wasm",
       "out/main/capabilities/subagent/runtime/**/*",
       "out/main/atspi-worker.cjs",
       "out/main/linux-computer-use-runtime.json",
