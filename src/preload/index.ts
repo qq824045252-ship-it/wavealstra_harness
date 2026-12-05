@@ -8,6 +8,7 @@ import { GoogleWorkspaceIpc, type GoogleWorkspaceApi } from "../shared/google-wo
 import { DotsGoogleIpc, type DotsGoogleApi } from "../shared/dots-google";
 import { DotsDiscoveryIpc, type DotsDiscoveryApi } from "../shared/dots-discovery";
 import { DotsResidentIpc, type DotsResidentApi, type DotsResidentTestRequest, type DotsResidentTestResult } from "../shared/dots-resident-test";
+import { DotsGitHubAuthIpc, type DotsGitHubAuthApi } from "../shared/dots-github-auth";
 import { DotsTodoIpc } from "../shared/agent-ipc";
 import type {
   DotsTodoCounts, DotsTodoDto, DotsTodoListRequest, DotsTodoSettings, DotsTodoStatus,
@@ -1593,6 +1594,12 @@ const api = {
     test: (request: DotsResidentTestRequest): Promise<DotsResidentTestResult> =>
       ipcRenderer.invoke(DotsResidentIpc.test, request),
   } satisfies DotsResidentApi,
+  /** GitHub 令牌：只暴露来源与末四位，读写都不经过渲染层明文存储。 */
+  dotsGitHubAuth: {
+    state: () => ipcRenderer.invoke(DotsGitHubAuthIpc.state),
+    saveToken: (token: string) => ipcRenderer.invoke(DotsGitHubAuthIpc.saveToken, token),
+    clearToken: () => ipcRenderer.invoke(DotsGitHubAuthIpc.clearToken),
+  } satisfies DotsGitHubAuthApi,
 
   /** Dots 待办（收件箱）：捕获在主进程通知事务内完成，这里只读与动作。 */
   dotsTodo: {

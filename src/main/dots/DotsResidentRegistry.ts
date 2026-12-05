@@ -13,6 +13,9 @@ import type { ClipboardDigestResident } from "./residents/ClipboardDigestResiden
 import type { WorkspaceHygieneResident } from "./residents/WorkspaceHygieneResident";
 import type { MultiRepoPulseResident } from "./residents/MultiRepoPulseResident";
 import type { MemoryGardenerResident } from "./residents/MemoryGardenerResident";
+import type { GitHubResident } from "./residents/GitHubResident";
+import type { WebWatchResident } from "./residents/WebWatchResident";
+import type { UptimeCertResident } from "./residents/UptimeCertResident";
 
 /** 一次自检的只读输入：调用方（注册表）已接好超时与取消。 */
 export interface DotsResidentSelfTestContext {
@@ -47,6 +50,9 @@ export interface DotsResidentRegistryDependencies {
     workspaceHygiene?: WorkspaceHygieneResident;
     multiRepoPulse?: MultiRepoPulseResident;
     memoryGardener?: MemoryGardenerResident;
+    github?: GitHubResident;
+    webWatch?: WebWatchResident;
+    uptime?: UptimeCertResident;
   };
   /** 测试辅助：默认 15 秒。 */
   timeoutMs?: number;
@@ -167,6 +173,12 @@ export class DotsResidentRegistry {
     if (residents?.multiRepoPulse) capabilities.push({ id: "repo-pulse",
       selfTest: async ({ request, signal }) => residents.multiRepoPulse!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }, signal) });
     if (residents?.memoryGardener) capabilities.push({ id: "memory-gardener", selfTest: () => residents.memoryGardener!.selfTest() });
+    if (residents?.github) capabilities.push({ id: "github",
+      selfTest: async ({ request, signal }) => residents.github!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }, signal) });
+    if (residents?.webWatch) capabilities.push({ id: "web-watch",
+      selfTest: async ({ request, signal }) => residents.webWatch!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }, signal) });
+    if (residents?.uptime) capabilities.push({ id: "uptime",
+      selfTest: async ({ request, signal }) => residents.uptime!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }, signal) });
     return capabilities;
   }
 

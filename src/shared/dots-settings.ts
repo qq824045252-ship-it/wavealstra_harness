@@ -3,9 +3,11 @@ import { normalizeDotsGoogleRules, type DotsGoogleRules } from "./dots-google";
 import { normalizeDreamSettings, normalizeRssSubscriptions, type DreamSettings, type RssSubscription } from "./dots-discovery";
 import {
   normalizeDotsClipboard, normalizeDotsMemoryGardener, normalizeDotsMultiRepoPulse,
-  normalizeDotsUsageBudget, normalizeDotsWeather, normalizeDotsWorkspaceHygiene,
+  normalizeDotsGitHub, normalizeDotsUptime, normalizeDotsUsageBudget, normalizeDotsWeather,
+  normalizeDotsWebWatch, normalizeDotsWorkspaceHygiene,
   type DotsClipboardSettings, type DotsMemoryGardenerSettings, type DotsMultiRepoPulseSettings,
-  type DotsUsageBudgetSettings, type DotsWeatherSettings, type DotsWorkspaceHygieneSettings,
+  type DotsGitHubSettings, type DotsUptimeSettings, type DotsUsageBudgetSettings, type DotsWeatherSettings,
+  type DotsWebWatchSettings, type DotsWorkspaceHygieneSettings,
 } from "./dots-residents";
 
 /** Dots 提示词编辑器每个输入框的字符上限。 */
@@ -13,7 +15,7 @@ export const maxDotsPromptChars = 8000;
 export const DOTS_DESKTOP_PREVIEW = "dots_desktop_preview";
 export const DOTS_RESIDENT_READ = "dots_resident_read";
 export const dotsResidentSources = ["gmail", "calendar", "rss", "dream", "weather", "usage", "clipboard",
-  "workspace-hygiene", "repo-pulse", "memory-gardener"] as const;
+  "workspace-hygiene", "repo-pulse", "memory-gardener", "github", "web-watch", "uptime"] as const;
 export type DotsResidentSourceId = typeof dotsResidentSources[number];
 export const dotsSummaryInterval = { defaultSeconds: 15, minSeconds: 1, maxSeconds: 86_400 } as const;
 
@@ -59,6 +61,8 @@ export const dotsOperations = {
   "resident.clipboard": ["residentReads", "检索剪贴板摘要"],
   "resident.workspace-hygiene": ["residentReads", "查看工作区卫生"], "resident.repo-pulse": ["residentReads", "查看仓库进展"],
   "resident.memory-gardener": ["residentReads", "查看记忆整理建议"],
+  "resident.github": ["residentReads", "查看 GitHub 动态"], "resident.web-watch": ["residentReads", "查看网页变更"],
+  "resident.uptime": ["residentReads", "查看站点与证书状态"],
   watch_file: ["scheduling", "订阅文件变化"], resume_proactive: ["scheduling", "恢复主动跟进"],
   "schedule.create": ["scheduling", "创建定时计划"], "schedule.update": ["scheduling", "修改定时计划"],
   "schedule.resume": ["scheduling", "恢复定时计划"],
@@ -91,6 +95,9 @@ export interface DotsSettings extends Record<DotsCapability, boolean> {
   workspaceHygiene?: DotsWorkspaceHygieneSettings;
   multiRepoPulse?: DotsMultiRepoPulseSettings;
   memoryGardener?: DotsMemoryGardenerSettings;
+  github?: DotsGitHubSettings;
+  webWatch?: DotsWebWatchSettings;
+  uptime?: DotsUptimeSettings;
 }
 
 // The former task and space toggles only gated changes. Preserve read access for existing configurations.
@@ -114,6 +121,7 @@ export function normalizeDotsSettings(value: unknown, fallback?: DotsSettings): 
   weather: DotsWeatherSettings; usage: DotsUsageBudgetSettings; clipboard: DotsClipboardSettings;
   workspaceHygiene: DotsWorkspaceHygieneSettings; multiRepoPulse: DotsMultiRepoPulseSettings;
   memoryGardener: DotsMemoryGardenerSettings;
+  github: DotsGitHubSettings; webWatch: DotsWebWatchSettings; uptime: DotsUptimeSettings;
 } {
   const input = value && typeof value === "object" ? value as Partial<DotsSettings> : {};
   const groups = Object.fromEntries(dotsCapabilityOptions.map(({ id }) =>
@@ -138,6 +146,9 @@ export function normalizeDotsSettings(value: unknown, fallback?: DotsSettings): 
     workspaceHygiene: normalizeDotsWorkspaceHygiene(input.workspaceHygiene ?? fallback?.workspaceHygiene, fallback?.workspaceHygiene),
     multiRepoPulse: normalizeDotsMultiRepoPulse(input.multiRepoPulse ?? fallback?.multiRepoPulse, fallback?.multiRepoPulse),
     memoryGardener: normalizeDotsMemoryGardener(input.memoryGardener ?? fallback?.memoryGardener, fallback?.memoryGardener),
+    github: normalizeDotsGitHub(input.github ?? fallback?.github, fallback?.github),
+    webWatch: normalizeDotsWebWatch(input.webWatch ?? fallback?.webWatch, fallback?.webWatch),
+    uptime: normalizeDotsUptime(input.uptime ?? fallback?.uptime, fallback?.uptime),
     modelId: input.modelId === null ? null : typeof input.modelId === "string" ? input.modelId.trim() || null : fallback?.modelId ?? null,
     workspaceRoot: input.workspaceRoot === null ? null : typeof input.workspaceRoot === "string" ? input.workspaceRoot.trim() || null : fallback?.workspaceRoot ?? null,
     memoryMode: ["readWrite", "readOnly", "off"].includes(memoryMode) ? memoryMode : "readWrite",

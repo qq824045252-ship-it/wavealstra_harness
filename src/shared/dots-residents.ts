@@ -89,6 +89,51 @@ export interface DotsMemoryGardenerSettings {
   checkDays: number;
 }
 
+export type DotsGitHubWatch = "prs" | "issues" | "ci" | "mentions" | "releases";
+
+export interface DotsGitHubRepo {
+  id: string;
+  /** owner/name。 */
+  repo: string;
+  watch: DotsGitHubWatch[];
+}
+
+export interface DotsGitHubSettings {
+  enabled: boolean;
+  repos: DotsGitHubRepo[];
+  checkMinutes: number;
+}
+
+export interface DotsWebWatchItem {
+  id: string;
+  name: string;
+  url: string;
+  /** 关注点描述，只用于展示与推送文案。 */
+  note?: string;
+}
+
+export interface DotsWebWatchSettings {
+  enabled: boolean;
+  items: DotsWebWatchItem[];
+  checkMinutes: number;
+}
+
+export interface DotsUptimeEndpoint {
+  id: string;
+  name: string;
+  url: string;
+  expectStatus: number;
+  timeoutMs: number;
+}
+
+export interface DotsUptimeSettings {
+  enabled: boolean;
+  endpoints: DotsUptimeEndpoint[];
+  /** 证书剩余天数低于这个值告警。 */
+  certDays: number;
+  checkMinutes: number;
+}
+
 export const dotsWeatherDefaults: DotsWeatherSettings = {
   enabled: false,
   cities: [],
@@ -133,6 +178,10 @@ export const dotsMemoryGardenerDefaults: DotsMemoryGardenerSettings = {
   duplicateThreshold: 0.8,
   checkDays: 7,
 };
+
+export const dotsGitHubDefaults: DotsGitHubSettings = { enabled: false, repos: [], checkMinutes: 30 };
+export const dotsWebWatchDefaults: DotsWebWatchSettings = { enabled: false, items: [], checkMinutes: 180 };
+export const dotsUptimeDefaults: DotsUptimeSettings = { enabled: false, endpoints: [], certDays: 14, checkMinutes: 15 };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -246,5 +295,71 @@ export function normalizeDotsMemoryGardener(input: unknown, fallback?: DotsMemor
     staleDays: Math.round(finite(source.staleDays, base.staleDays, 7, 3650)),
     duplicateThreshold: finite(source.duplicateThreshold, base.duplicateThreshold, 0.5, 0.99),
     checkDays: Math.round(finite(source.checkDays, base.checkDays, 1, 90)),
+  };
+}
+
+const GITHUB_WATCH = new Set<string>(["prs", "issues", "ci", "mentions", "releases"]);
+
+export function normalizeDotsGitHub(input: unknown, fallback?: DotsGitHubSettings): DotsGitHubSettings {
+  const source = isObject(input) ? input : {};
+  const base = fallback ?? dotsGitHubDefaults;
+  const repos = (Array.isArray(source.repos) ? source.repos.slice(0, 20) : base.repos).flatMap(raw => {
+    if (!isObject(raw)) return [];
+    // 只接受 owner/name，避免把 URL、GitHub 页面链接或空白写进 API 路径。
+    const repo = clean(raw.repo, 140);
+    if (!/^[\w.-]+\/[\w.-]+$/u.test(repo)) return [];
+    const watch = (Array.isArray(raw.watch) ? raw.watch : ["prs", "issues", "releases"])
+      .map((value: unknown) => String(value)).filter(value => GITHUB_WATCH.has(value)) as DotsGitHubWatch[];
+    return [{ id: clean(raw.id, 64) || `gh-${repo}`, repo, watch: [...new Set(watch)] }];
+  });
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
+    repos,
+    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 10, 720)),
+  };
+}
+
+export function normalizeDotsWebWatch(input: unknown, fallback?: DotsWebWatchSettings): DotsWebWatchSettings {
+  const source = isObject(input) ? input : {};
+  const base = fallback ?? dotsWebWatchDefaults;
+  let index = 0;
+  const items: DotsWebWatchItem[] = (Array.isArray(source.items) ? source.items.slice(0, 20) : base.items).flatMap(raw => {
+    if (!isObject(raw)) return [];
+    const url = clean(raw.url, 500);
+    let valid = false;
+    try { valid = ["http:", "https:"].includes(new URL(url).protocol); } catch { valid = false; }
+    if (!valid) return [];
+    const name = clean(raw.name, 80) || url;
+    const note = clean(raw.note, 120);
+    index += 1;
+    return [{ id: clean(raw.id, 64) || `web-${index}`, name, url, ...(note ? { note } : {}) }];
+  });
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
+    items,
+    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 15, 720)),
+  };
+}
+
+export function normalizeDotsUptime(input: unknown, fallback?: DotsUptimeSettings): DotsUptimeSettings {
+  const source = isObject(input) ? input : {};
+  const base = fallback ?? dotsUptimeDefaults;
+  let index = 0;
+  const endpoints: DotsUptimeEndpoint[] = (Array.isArray(source.endpoints) ? source.endpoints.slice(0, 40) : base.endpoints).flatMap(raw => {
+    if (!isObject(raw)) return [];
+    const url = clean(raw.url, 500);
+    let valid = false;
+    try { valid = ["http:", "https:"].includes(new URL(url).protocol); } catch { valid = false; }
+    if (!valid) return [];
+    index += 1;
+    return [{ id: clean(raw.id, 64) || `uptime-${index}`, name: clean(raw.name, 80) || url, url,
+      expectStatus: Math.round(finite(raw.expectStatus, 200, 100, 599)),
+      timeoutMs: Math.round(finite(raw.timeoutMs, 8_000, 1_000, 30_000)) }];
+  });
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
+    endpoints,
+    certDays: Math.round(finite(source.certDays, base.certDays, 1, 120)),
+    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 5, 720)),
   };
 }

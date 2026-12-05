@@ -4,6 +4,7 @@ import type { GoogleWorkspaceApi } from "../shared/google-workspace";
 import type { DotsGoogleApi } from "../shared/dots-google";
 import type { DotsDiscoveryApi } from "../shared/dots-discovery";
 import type { DotsResidentApi } from "../shared/dots-resident-test";
+import type { DotsGitHubAuthApi } from "../shared/dots-github-auth";
 import type { BrowserOpenOptions, BrowserTabInfo, BrowserTabsState } from "../shared/browser-tabs";
 import type { BrowserConsoleEventDto, BrowserConsoleSnapshotDto, BrowserConsoleTarget } from "../shared/browser-console";
 import type { ArchivedContentDeletionRequest, ArchivedContentDeletionResult, TrashedTaskDto } from "../shared/archive-deletion";
@@ -204,6 +205,8 @@ export interface PreloadApi {
   dotsDiscovery: DotsDiscoveryApi;
   /** 常驻能力「立即测试」：只读自检，返回状态、耗时、逐项检查与真实样例。 */
   dotsResident: DotsResidentApi;
+  /** GitHub 令牌来源与保存：明文只在主进程 safeStorage 里进出。 */
+  dotsGitHubAuth: DotsGitHubAuthApi;
   /** Dots 待办（收件箱）。捕获在主进程通知事务内完成，这里只读与动作。 */
   dotsTodo: {
     list: (request?: import("../shared/todo-domain").DotsTodoListRequest) =>
