@@ -10,9 +10,10 @@
  * - 推送正文带标题 + 摘要，和 Dream 同口径。
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DotsResidentRegistry } from "../src/main/dots/DotsResidentRegistry";
 import { DOTS_TASK_ID } from "../src/shared/dots";
 import { withDurableExecution } from "../src/main/agent/durable/DurableExecutionContext";
 import { dotsResidentExtension } from "../src/main/dots/DotsResidentExtension";
@@ -144,4 +145,81 @@ console.log("== 3) 推送正文带标题与摘要 ==");
   }
 }
 
-console.log(`\ndots-resident-rss: ${passed} checks PASS`);
+console.log("== 4) 常驻能力自检注册表 ==");
+{
+  const gmailItem = { subject: "一封真实邮件", from: "someone@example.com", receivedAt: "2026-12-05T08:00:00.000Z" };
+  const registry = (overrides: {
+    settings?: () => Record<string, unknown> | undefined;
+    read?: (input: { source: string }, accounts: readonly string[], now: number, signal?: AbortSignal) => Promise<unknown>;
+    readRss?: (subscription: string | undefined, signal: AbortSignal) => Promise<unknown>;
+    exploreDream?: (signal: AbortSignal) => Promise<unknown>;
+    timeoutMs?: number;
+  } = {}) => new DotsResidentRegistry({
+    settings: (overrides.settings ?? (() => ({}))) as never,
+    google: { read: (overrides.read ?? (async () => ({ accounts: [] }))) as never },
+    discovery: {
+      readRss: (overrides.readRss ?? (async () => ({ feeds: [] }))) as never,
+      readDream: (() => ({ items: [] })) as never,
+      exploreDream: (overrides.exploreDream ?? (async () => ({ items: [] }))) as never,
+    },
+    ...(overrides.timeoutMs ? { timeoutMs: overrides.timeoutMs } : {}),
+  });
+
+  const gmailPass = await registry({
+    read: async () => ({ accounts: [{ account: "personal", status: "ok", items: [gmailItem] }] }),
+  }).test({ capabilityId: "gmail" });
+  check("gmail 读回内容 → pass 且带样例", gmailPass.status === "pass" && gmailPass.samples[0]?.title === "一封真实邮件");
+  check("回执带耗时与时间戳", gmailPass.latencyMs >= 0 && gmailPass.testedAt > 0);
+
+  const unconnected = await registry({
+    read: async () => ({ accounts: [{ account: "personal", status: "unavailable", message: "未连接" }] }),
+  }).test({ capabilityId: "gmail" });
+  check("gmail 未连接 → fail 且给修复建议", unconnected.status === "fail" && Boolean(unconnected.remediation?.includes("Google")));
+
+  const calendar = await registry({
+    read: async () => ({ accounts: [{ account: "personal", status: "ok", items: [{ title: "周会", startsAt: "2026-12-05T10:00:00+08:00" }] }] }),
+  }).test({ capabilityId: "calendar" });
+  check("calendar 读回日程 → pass", calendar.status === "pass" && calendar.samples[0]?.title === "周会");
+
+  const emptyRss = await registry({ readRss: async () => ({ feeds: [{ name: "早报", items: [] }] }) }).test({ capabilityId: "rss" });
+  check("rss 订阅可访问但没有条目 → warn", emptyRss.status === "warn");
+
+  const brokenRss = await registry({ readRss: async () => { throw new Error("订阅 XML 无法解析。"); } }).test({ capabilityId: "rss" });
+  check("rss 抛错被收敛成 fail（不向渲染层抛裸错）", brokenRss.status === "fail" && brokenRss.summary.includes("测试没有完成"));
+
+  const dreamNoTags = await registry().test({ capabilityId: "dream" });
+  check("dream 没有启用标签 → fail + 修复建议", dreamNoTags.status === "fail" && Boolean(dreamNoTags.remediation?.includes("标签")));
+
+  const unknown = await registry().test({ capabilityId: "not-a-capability" });
+  check("未知能力 → fail 而不是抛错", unknown.status === "fail");
+
+  const slow = registry({ timeoutMs: 40 });
+  slow.register({ id: "slow", selfTest: () => new Promise(() => undefined) });
+  const timedOut = await slow.test({ capabilityId: "slow" });
+  check("超时收敛成 fail 并说明超时", timedOut.status === "fail" && timedOut.summary.includes("超过"));
+}
+
+console.log("== 5) 自检只读（dry-run 无副作用） ==");
+{
+  const root = mkdtempSync(join(tmpdir(), "dots-resident-dry-"));
+  try {
+    const feed = { id: "feed-dry", name: "早报", url: "https://example.com/dry.xml", enabled: true,
+      schedule: { mode: "daily", time: "08:00" } };
+    let deliveries = 0;
+    const discovery = new DotsDiscovery(root,
+      () => ({ rss: [feed] as never, dream: { enabled: false, tags: [], schedule: { mode: "daily", time: "09:00" } } as never, paused: false }),
+      () => { deliveries += 1; throw new Error("自检不应投递通知"); },
+      async () => [], async (_tag, items) => items, () => 0,
+      async () => ({ entries: [{ id: "1", title: "真实标题", url: "https://example.com/1", summary: "摘要" }] }),
+      () => Date.parse("2026-12-05T08:05:00+08:00"), () => 0.5);
+    const registry = new DotsResidentRegistry({ settings: () => ({}), google: { read: async () => ({ accounts: [] }) } as never, discovery });
+    const result = await registry.test({ capabilityId: "rss" });
+    check("自检拿到真实条目", result.status === "pass" && result.samples[0]?.title === "真实标题");
+    check("自检不投递通知", deliveries === 0);
+    check("自检不写 RSS 游标/状态文件", readdirSync(root).length === 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}
+
+console.log(`\ndots-resident: ${passed} checks PASS`);

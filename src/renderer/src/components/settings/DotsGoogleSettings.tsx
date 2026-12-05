@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { dotsGoogleAccounts, dotsGoogleSources, type DotsGoogleAccount, type DotsGoogleRule, type DotsGoogleRules,
   type DotsGoogleSource, type DotsGoogleStatus } from "@shared/dots-google";
 import { SettingsInput, SettingsSection, SettingsSelect } from "./SettingsPrimitives";
+import ResidentCapabilityTestBar from "./ResidentCapabilityTestBar";
 
 const labels = { personal: "个人账号", company: "公司账号" } as const;
 const sources = { gmail: "Gmail 邮箱", calendar: "Google 日历" } as const;
@@ -47,6 +48,12 @@ function RuleForm({ source, value, status, onSave }: {
       </div>
       <button type="submit" className="btn">保存{source === "gmail" ? "邮箱" : "日历"}设置</button>
     </form>
+    <div className="resident-test-row">
+      {dotsGoogleAccounts.some(account => status?.accounts[account].connection)
+        ? dotsGoogleAccounts.filter(account => status?.accounts[account].connection).map(account =>
+          <ResidentCapabilityTestBar key={account} capabilityId={source} targetId={account} label={labels[account]} />)
+        : <ResidentCapabilityTestBar capabilityId={source} disabled={!status} />}
+    </div>
   </SettingsSection>;
 }
 

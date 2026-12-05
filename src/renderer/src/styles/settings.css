@@ -13,3 +13,23 @@
   user-select: all;
 }
 
+
+/* 常驻能力「立即测试」：统一测试条与内联结果面板（所有能力共用一套样式） */
+.resident-test { display: flex; flex-direction: column; gap: 6px; }
+.resident-test-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.resident-test-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.resident-test-badge {
+  font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid var(--border-default, #D0CCC2);
+}
+.resident-test-badge.is-pass { color: #1c7c4a; border-color: #1c7c4a66; background: #1c7c4a14; }
+.resident-test-badge.is-warn { color: #8a6100; border-color: #8a610066; background: #8a610014; }
+.resident-test-badge.is-fail { color: #a3271d; border-color: #a3271d66; background: #a3271d14; }
+.resident-test-panel {
+  display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 10px;
+  background: var(--bg-subtle, #F6F4F0); border: 1px solid var(--border-default, #D0CCC2);
+}
+.resident-test-checks, .resident-test-samples { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.resident-test-checks li[data-ok="false"] { color: #a3271d; }
+.resident-test-samples li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.resident-test-remediation { margin: 0; font-size: 12px; color: #8a6100; }

@@ -7,6 +7,7 @@ import { GoogleWorkspaceWriteIpc, type GoogleWorkspaceWriteApi } from "../shared
 import { GoogleWorkspaceIpc, type GoogleWorkspaceApi } from "../shared/google-workspace";
 import { DotsGoogleIpc, type DotsGoogleApi } from "../shared/dots-google";
 import { DotsDiscoveryIpc, type DotsDiscoveryApi } from "../shared/dots-discovery";
+import { DotsResidentIpc, type DotsResidentApi, type DotsResidentTestRequest, type DotsResidentTestResult } from "../shared/dots-resident-test";
 import { DotsTodoIpc } from "../shared/agent-ipc";
 import type {
   DotsTodoCounts, DotsTodoDto, DotsTodoListRequest, DotsTodoSettings, DotsTodoStatus,
@@ -1586,6 +1587,11 @@ const api = {
     run: (kind, id) => ipcRenderer.invoke(DotsDiscoveryIpc.run, kind, id),
     suggestTags: () => ipcRenderer.invoke(DotsDiscoveryIpc.suggestTags),
   } satisfies DotsDiscoveryApi,
+  /** 常驻能力的「立即测试」：只读自检，回执带状态、耗时、逐项检查与真实样例。 */
+  dotsResident: {
+    test: (request: DotsResidentTestRequest): Promise<DotsResidentTestResult> =>
+      ipcRenderer.invoke(DotsResidentIpc.test, request),
+  } satisfies DotsResidentApi,
 
   /** Dots 待办（收件箱）：捕获在主进程通知事务内完成，这里只读与动作。 */
   dotsTodo: {

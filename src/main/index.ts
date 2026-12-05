@@ -226,6 +226,8 @@ import { DotsGoogleAccounts } from "./dots/DotsGoogleAccounts";
 import { DotsGoogleMonitor } from "./dots/DotsGoogleMonitor";
 import { DotsGoogleReads } from "./dots/DotsGoogleReads";
 import { DotsDiscovery } from "./dots/DotsDiscovery";
+import { DotsResidentRegistry } from "./dots/DotsResidentRegistry";
+import { DotsResidentIpc, type DotsResidentTestRequest } from "../shared/dots-resident-test";
 import { DotsProactiveDelivery } from "./dots/DotsProactiveDelivery";
 import { DotsDiscoveryIpc, normalizeDreamSettings, normalizeRssSubscriptions } from "../shared/dots-discovery";
 import { search as searchDotsPublicWeb } from "./capabilities/web-access/gemini-search";
@@ -1047,8 +1049,17 @@ function registerIpc(): void {
         .filter(entry => words.some(word => `${entry.title} ${entry.content}`.toLowerCase().includes(word))).length;
     },
   );
-  agentService.setDotsResident({ discovery: dotsDiscovery,
-    google: new DotsGoogleReads(dotsGoogleAccounts, () => normalizeDotsGoogleRules(dotsSettings()?.google)) });
+  const dotsResidentReads = new DotsGoogleReads(dotsGoogleAccounts, () => normalizeDotsGoogleRules(dotsSettings()?.google));
+  agentService.setDotsResident({ discovery: dotsDiscovery, google: dotsResidentReads });
+  // 常驻能力「单独测试」的唯一入口：每个能力在这里注册只读自检，回执统一由注册表收敛。
+  const dotsResidentRegistry = new DotsResidentRegistry({ settings: dotsSettings, google: dotsResidentReads, discovery: dotsDiscovery });
+  ipcMain.handle(DotsResidentIpc.test, (event, request: DotsResidentTestRequest) => {
+    assertGoogleSettingsSender(event);
+    if (!request || typeof request !== "object" || typeof request.capabilityId !== "string" || !request.capabilityId.trim())
+      throw new Error("请提供要测试的常驻能力。");
+    return dotsResidentRegistry.test({ capabilityId: request.capabilityId.trim(),
+      ...(typeof request.targetId === "string" && request.targetId.trim() ? { targetId: request.targetId.trim() } : {}) });
+  });
   ipcMain.handle(DotsDiscoveryIpc.status, event => { assertGoogleSettingsSender(event); return dotsDiscovery!.status(); });
   ipcMain.handle(DotsDiscoveryIpc.run, async (event, kind, id) => {
     assertGoogleSettingsSender(event);

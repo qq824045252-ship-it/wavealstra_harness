@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { discoverySchedule, discoveryUrl, type DiscoverySchedule, type DiscoveryStatus, type DotsDiscoveryStatus,
   type DreamSettings, type DreamTag, type RssSubscription } from "@shared/dots-discovery";
 import { SettingsInput, SettingsSection, SettingsSelect } from "./SettingsPrimitives";
+import ResidentCapabilityTestBar from "./ResidentCapabilityTestBar";
 
 function Schedule({ kind, value, update }: {
   kind: "rss" | "dream"; value: DiscoverySchedule; update(schedule: DiscoverySchedule): void;
@@ -184,6 +185,7 @@ export default function DotsDiscoverySettings({ kind, rss, dream, saveRss, saveD
   const tagEdit = dream.tags.find(tag => tag.id === editing);
 
   return kind === "rss" ? <SettingsSection title="RSS 订阅" description="首次检查建立基线。后续发现的新内容按每条订阅的规则推送。所有时间使用此电脑的本地时区。">
+    <div className="resident-test-row"><ResidentCapabilityTestBar capabilityId="rss" /></div>
     {rss.map(item => <div className="dots-discovery-row" key={item.id}>
       <div className="dots-google-account">
         <div><strong>{item.name}</strong><div className="settings-field-hint">{item.enabled ? scheduleText(item.schedule) : "已暂停"}</div></div>
@@ -195,6 +197,7 @@ export default function DotsDiscoverySettings({ kind, rss, dream, saveRss, saveD
         </div>
       </div>
       <Details state={status?.rss[item.id]} checking={running === item.id} openRecent={openRssPreview === item.id ? true : undefined} />
+      <div className="resident-test-row"><ResidentCapabilityTestBar capabilityId="rss" targetId={item.id} label={item.name} /></div>
     </div>)}
     {editing ? <RssEditor key={editing} item={rssEdit} rows={rss} cancel={() => setEditing(undefined)}
       onSave={item => { const next = rssEdit ? rss.map(feed => feed.id === item.id ? item : feed) : [...rss, item];
@@ -203,6 +206,7 @@ export default function DotsDiscoverySettings({ kind, rss, dream, saveRss, saveD
     {error && <p role="alert">{error}</p>}
   </SettingsSection> : <>
     <SettingsSection title="Dream" description="按兴趣标签寻找近期公开内容。记忆只在本机辅助挑选标签，联网时发送下面设置的公开搜索词。">
+      <div className="resident-test-row"><ResidentCapabilityTestBar capabilityId="dream" /></div>
       <DreamSchedule key={JSON.stringify([dream.enabled, dream.useMemory, dream.schedule])} value={dream} save={value => void saveDream(value)} />
       <div className="dots-discovery-run">
         <button type="button" className="btn" disabled={!!exploring}
@@ -226,6 +230,7 @@ export default function DotsDiscoverySettings({ kind, rss, dream, saveRss, saveD
           <button type="button" className="btn" onClick={() => setEditing(tag.id)}>编辑</button>
           <button type="button" className="btn" onClick={() => { if (editing === tag.id) setEditing(undefined); void saveDream({ ...dream, tags: dream.tags.filter(item => item.id !== tag.id) }); }}>移除</button>
         </div>
+        <div className="resident-test-row"><ResidentCapabilityTestBar capabilityId="dream" targetId={tag.id} label={tag.name} /></div>
       </div>)}
       {editing ? <DreamTagEditor key={editing + (suggestion ?? "")} value={tagEdit} suggestion={suggestion} tags={dream.tags} cancel={() => setEditing(undefined)}
         save={tag => { const tags = tagEdit ? dream.tags.map(item => item.id === tag.id ? tag : item) : [...dream.tags, tag];
