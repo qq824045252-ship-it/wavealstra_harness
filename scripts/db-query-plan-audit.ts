@@ -221,6 +221,12 @@ const queries: HotQuery[] = [
     // （替换掉原来的全表扫描 + TEMP B-TREE）。
     allow: "index-scan",
   },
+  {
+    id: "memory.gardener-scan",
+    source: "R1 MemoryGardenerResident：active 记忆按最近更新扫描（疑似过期/重复判定）",
+    sql: "SELECT id, title, content, kind, status, updated_at FROM memory_records WHERE status = 'active' ORDER BY updated_at DESC LIMIT ?",
+    params: [2000],
+  },
 
   // ── 5. library_items / library_chunks：资料库列表与 chunk 读取 ───────────────
   {

@@ -231,6 +231,9 @@ import { DotsResidentIpc, type DotsResidentTestRequest } from "../shared/dots-re
 import { WeatherResident } from "./dots/residents/WeatherResident";
 import { UsageBudgetResident } from "./dots/residents/UsageBudgetResident";
 import { ClipboardDigestResident } from "./dots/residents/ClipboardDigestResident";
+import { WorkspaceHygieneResident } from "./dots/residents/WorkspaceHygieneResident";
+import { MultiRepoPulseResident } from "./dots/residents/MultiRepoPulseResident";
+import { MemoryGardenerResident } from "./dots/residents/MemoryGardenerResident";
 import { DotsProactiveDelivery } from "./dots/DotsProactiveDelivery";
 import { DotsDiscoveryIpc, normalizeDreamSettings, normalizeRssSubscriptions } from "../shared/dots-discovery";
 import { search as searchDotsPublicWeb } from "./capabilities/web-access/gemini-search";
@@ -1060,11 +1063,17 @@ function registerIpc(): void {
   const dotsClipboardResident = new ClipboardDigestResident({ settings: () => normalizeDotsSettings(dotsSettings()).clipboard,
     source: { list: () => trayService?.clipboardSnapshot().entries ?? [],
       running: () => trayService?.clipboardSnapshot().running ?? false } });
+  const dotsWorkspaceHygiene = new WorkspaceHygieneResident({ settings: () => normalizeDotsSettings(dotsSettings()).workspaceHygiene });
+  const dotsMultiRepoPulse = new MultiRepoPulseResident({ settings: () => normalizeDotsSettings(dotsSettings()).multiRepoPulse });
+  const dotsMemoryGardener = new MemoryGardenerResident({ settings: () => normalizeDotsSettings(dotsSettings()).memoryGardener,
+    db: { query: <T,>(sql: string, params: readonly unknown[] = []): T[] => db.connection.prepare(sql).all(...params as never[]) as T[] } });
   agentService.setDotsResident({ discovery: dotsDiscovery, google: dotsResidentReads,
-    weather: dotsWeatherResident, usage: dotsUsageResident, clipboard: dotsClipboardResident });
+    weather: dotsWeatherResident, usage: dotsUsageResident, clipboard: dotsClipboardResident,
+    workspaceHygiene: dotsWorkspaceHygiene, multiRepoPulse: dotsMultiRepoPulse, memoryGardener: dotsMemoryGardener });
   // 常驻能力「单独测试」的唯一入口：每个能力在这里注册只读自检，回执统一由注册表收敛。
   const dotsResidentRegistry = new DotsResidentRegistry({ settings: dotsSettings, google: dotsResidentReads, discovery: dotsDiscovery,
-    residents: { weather: dotsWeatherResident, usage: dotsUsageResident, clipboard: dotsClipboardResident } });
+    residents: { weather: dotsWeatherResident, usage: dotsUsageResident, clipboard: dotsClipboardResident,
+      workspaceHygiene: dotsWorkspaceHygiene, multiRepoPulse: dotsMultiRepoPulse, memoryGardener: dotsMemoryGardener } });
   ipcMain.handle(DotsResidentIpc.test, (event, request: DotsResidentTestRequest) => {
     assertGoogleSettingsSender(event);
     if (!request || typeof request !== "object" || typeof request.capabilityId !== "string" || !request.capabilityId.trim())
@@ -1075,7 +1084,8 @@ function registerIpc(): void {
   // 常驻能力后台巡检：一个 unref 的分钟级定时器，按各能力的 checkMinutes 决定本轮该跑谁；
   // 跟进暂停（followupMode === "paused"）时整体静默，只保留设置页的「立即测试」。
   const lastResidentRun = new Map<string, number>();
-  const residentDeliver = (notice: { key: string; title: string; body: string; source: "Weather" | "Usage" | "Clipboard" }) => {
+  const residentDeliver = (notice: { key: string; title: string; body: string;
+    source: "Weather" | "Usage" | "Clipboard" | "WorkspaceHygiene" | "RepoPulse" | "MemoryGardener" }) => {
     dotsProactiveDelivery?.post({ key: notice.key, source: notice.source, title: notice.title, body: notice.body });
     notificationService.publish({ type: "automation.completed", level: "info", title: notice.title, body: notice.body,
       sourceType: "automation", sourceId: "dots-resident", taskId: DOTS_TASK_ID, dedupeKey: notice.key });
@@ -1095,6 +1105,12 @@ function registerIpc(): void {
       await dotsWeatherResident.runCycle(token.signal, residentDeliver).catch(() => undefined);
     if (settings.usage.enabled && due("usage", settings.usage.checkMinutes))
       await dotsUsageResident.runCycle(token.signal, residentDeliver).catch(() => undefined);
+    if (settings.workspaceHygiene.enabled && due("workspace-hygiene", settings.workspaceHygiene.checkMinutes))
+      await dotsWorkspaceHygiene.runCycle(token.signal, residentDeliver).catch(() => undefined);
+    if (settings.multiRepoPulse.enabled && due("repo-pulse", settings.multiRepoPulse.checkMinutes))
+      await dotsMultiRepoPulse.runCycle(token.signal, residentDeliver).catch(() => undefined);
+    if (settings.memoryGardener.enabled && due("memory-gardener", settings.memoryGardener.checkDays * 24 * 60))
+      await dotsMemoryGardener.runCycle(token.signal, residentDeliver).catch(() => undefined);
   };
   const residentTimer = setInterval(() => void runResidentCycles(), 60_000);
   residentTimer.unref?.();

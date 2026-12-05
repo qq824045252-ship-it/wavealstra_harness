@@ -14,13 +14,16 @@ import { lazy, Suspense } from "react";
 const DotsWeatherSettings = lazy(() => import("./DotsWeatherSettings"));
 const DotsUsageBudgetSettings = lazy(() => import("./DotsUsageBudgetSettings"));
 const DotsClipboardSettings = lazy(() => import("./DotsClipboardSettings"));
+const DotsWorkspaceHygieneSettings = lazy(() => import("./DotsWorkspaceHygieneSettings"));
+const DotsMultiRepoPulseSettings = lazy(() => import("./DotsMultiRepoPulseSettings"));
+const DotsMemoryGardenerSettings = lazy(() => import("./DotsMemoryGardenerSettings"));
 import MemoryKernelExplorer from "./MemoryKernelExplorer";
 import { SettingsInput, SettingsSection, SettingsSelect } from "./SettingsPrimitives";
 import "./DotsSettingsTab.css";
 import "./Memory.css";
 
 const sections = ["调度", "提示词", "模型与记忆", "专属记忆", "读取额度", "跟进与空间", "工作目录", "工具与操作", "常驻能力"] as const;
-const residentCapabilities = ["Google", "RSS", "Dream", "天气", "用量", "剪贴板"] as const;
+const residentCapabilities = ["Google", "RSS", "Dream", "天气", "用量", "剪贴板", "工作区卫生", "多仓库日报", "记忆园丁"] as const;
 const dotsMemoryScope = { scopeType: "task", scopeId: DOTS_TASK_ID } as const;
 const allOperations = Object.keys(dotsOperations) as DotsOperation[];
 const memoryWrites = new Set<DotsOperation>(["memory_create", "memory_update", "memory_promote", "memory_forget"]);
@@ -171,6 +174,12 @@ export default function DotsSettingsTab() {
             <DotsUsageBudgetSettings value={prefs.usage} onSave={next => save("用量设置", { usage: next })} /></Suspense>
           : resident === "剪贴板" ? <Suspense fallback={<p role="status">正在加载剪贴板设置…</p>}>
             <DotsClipboardSettings value={prefs.clipboard} onSave={next => save("剪贴板设置", { clipboard: next })} /></Suspense>
+          : resident === "工作区卫生" ? <Suspense fallback={<p role="status">正在加载工作区卫生设置…</p>}>
+            <DotsWorkspaceHygieneSettings value={prefs.workspaceHygiene} onSave={next => save("工作区卫生设置", { workspaceHygiene: next })} /></Suspense>
+          : resident === "多仓库日报" ? <Suspense fallback={<p role="status">正在加载多仓库日报设置…</p>}>
+            <DotsMultiRepoPulseSettings value={prefs.multiRepoPulse} onSave={next => save("多仓库日报设置", { multiRepoPulse: next })} /></Suspense>
+          : resident === "记忆园丁" ? <Suspense fallback={<p role="status">正在加载记忆园丁设置…</p>}>
+            <DotsMemoryGardenerSettings value={prefs.memoryGardener} onSave={next => save("记忆园丁设置", { memoryGardener: next })} /></Suspense>
           : <DotsDiscoverySettings key={resident} kind={resident === "RSS" ? "rss" : "dream"}
             rss={prefs.rss} dream={prefs.dream}
             saveRss={rss => save("RSS 订阅", { rss })} saveDream={dream => save("Dream 设置", { dream })} />}

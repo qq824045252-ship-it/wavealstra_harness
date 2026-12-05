@@ -52,6 +52,43 @@ export interface DotsClipboardSettings {
   limit: number;
 }
 
+/** #12 / #13 共用的本地仓库条目。 */
+export interface DotsRepoEntry {
+  id: string;
+  /** 绝对路径；空串会被归一化丢弃。 */
+  path: string;
+  name?: string;
+}
+
+export interface DotsWorkspaceHygieneSettings {
+  enabled: boolean;
+  repos: DotsRepoEntry[];
+  /** 下班提醒时间（本地时区 HH:mm）；空串表示只按间隔检查。 */
+  remindAt: string;
+  /** 磁盘剩余低于多少 GB 时提醒。 */
+  diskFreeGb: number;
+  checkMinutes: number;
+}
+
+export interface DotsMultiRepoPulseSettings {
+  enabled: boolean;
+  repos: DotsRepoEntry[];
+  /** 只统计这个作者；空串表示不过滤。 */
+  author: string;
+  /** 日报推送时间（本地时区 HH:mm）。 */
+  dailyAt: string;
+  checkMinutes: number;
+}
+
+export interface DotsMemoryGardenerSettings {
+  enabled: boolean;
+  /** 超过多少天没更新算「疑似过期」。 */
+  staleDays: number;
+  /** 相似度阈值（0–1），只用于生成建议，不动数据。 */
+  duplicateThreshold: number;
+  checkDays: number;
+}
+
 export const dotsWeatherDefaults: DotsWeatherSettings = {
   enabled: false,
   cities: [],
@@ -72,6 +109,29 @@ export const dotsClipboardDefaults: DotsClipboardSettings = {
   enabled: false,
   ignorePatterns: ["sk-", "PRIVATE KEY", "password=", "AKIA"],
   limit: 20,
+};
+
+export const dotsWorkspaceHygieneDefaults: DotsWorkspaceHygieneSettings = {
+  enabled: false,
+  repos: [],
+  remindAt: "",
+  diskFreeGb: 5,
+  checkMinutes: 120,
+};
+
+export const dotsMultiRepoPulseDefaults: DotsMultiRepoPulseSettings = {
+  enabled: false,
+  repos: [],
+  author: "",
+  dailyAt: "18:00",
+  checkMinutes: 60,
+};
+
+export const dotsMemoryGardenerDefaults: DotsMemoryGardenerSettings = {
+  enabled: false,
+  staleDays: 90,
+  duplicateThreshold: 0.8,
+  checkDays: 7,
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -133,5 +193,58 @@ export function normalizeDotsClipboard(input: unknown, fallback?: DotsClipboardS
     enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
     ignorePatterns: patterns,
     limit: Math.round(finite(source.limit, base.limit, 5, 100)),
+  };
+}
+
+function repos(input: unknown, max: number): DotsRepoEntry[] {
+  const result: DotsRepoEntry[] = [];
+  const seen = new Set<string>();
+  for (const raw of Array.isArray(input) ? input.slice(0, max) : []) {
+    if (!isObject(raw)) continue;
+    const path = clean(raw.path, 500);
+    if (!path || seen.has(path)) continue;
+    seen.add(path);
+    const name = clean(raw.name, 80);
+    const id = clean(raw.id, 64) || `repo-${result.length + 1}`;
+    result.push({ id, path, ...(name ? { name } : {}) });
+  }
+  return result;
+}
+
+const clock = (value: unknown, fallback: string): string =>
+  typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/u.test(value) ? value : fallback;
+
+export function normalizeDotsWorkspaceHygiene(input: unknown, fallback?: DotsWorkspaceHygieneSettings): DotsWorkspaceHygieneSettings {
+  const source = isObject(input) ? input : {};
+  const base = fallback ?? dotsWorkspaceHygieneDefaults;
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
+    repos: repos(source.repos ?? base.repos, 20),
+    remindAt: source.remindAt === "" ? "" : clock(source.remindAt, base.remindAt),
+    diskFreeGb: finite(source.diskFreeGb, base.diskFreeGb, 0.5, 500),
+    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 15, 720)),
+  };
+}
+
+export function normalizeDotsMultiRepoPulse(input: unknown, fallback?: DotsMultiRepoPulseSettings): DotsMultiRepoPulseSettings {
+  const source = isObject(input) ? input : {};
+  const base = fallback ?? dotsMultiRepoPulseDefaults;
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
+    repos: repos(source.repos ?? base.repos, 20),
+    author: clean(source.author, 120) || base.author,
+    dailyAt: clock(source.dailyAt, base.dailyAt),
+    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 15, 720)),
+  };
+}
+
+export function normalizeDotsMemoryGardener(input: unknown, fallback?: DotsMemoryGardenerSettings): DotsMemoryGardenerSettings {
+  const source = isObject(input) ? input : {};
+  const base = fallback ?? dotsMemoryGardenerDefaults;
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
+    staleDays: Math.round(finite(source.staleDays, base.staleDays, 7, 3650)),
+    duplicateThreshold: finite(source.duplicateThreshold, base.duplicateThreshold, 0.5, 0.99),
+    checkDays: Math.round(finite(source.checkDays, base.checkDays, 1, 90)),
   };
 }

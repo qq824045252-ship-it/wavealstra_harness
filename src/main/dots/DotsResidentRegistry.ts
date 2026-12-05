@@ -10,6 +10,9 @@ import type { DotsDiscovery } from "./DotsDiscovery";
 import type { WeatherResident } from "./residents/WeatherResident";
 import type { UsageBudgetResident } from "./residents/UsageBudgetResident";
 import type { ClipboardDigestResident } from "./residents/ClipboardDigestResident";
+import type { WorkspaceHygieneResident } from "./residents/WorkspaceHygieneResident";
+import type { MultiRepoPulseResident } from "./residents/MultiRepoPulseResident";
+import type { MemoryGardenerResident } from "./residents/MemoryGardenerResident";
 
 /** 一次自检的只读输入：调用方（注册表）已接好超时与取消。 */
 export interface DotsResidentSelfTestContext {
@@ -41,6 +44,9 @@ export interface DotsResidentRegistryDependencies {
     weather?: WeatherResident;
     usage?: UsageBudgetResident;
     clipboard?: ClipboardDigestResident;
+    workspaceHygiene?: WorkspaceHygieneResident;
+    multiRepoPulse?: MultiRepoPulseResident;
+    memoryGardener?: MemoryGardenerResident;
   };
   /** 测试辅助：默认 15 秒。 */
   timeoutMs?: number;
@@ -156,6 +162,11 @@ export class DotsResidentRegistry {
       selfTest: async ({ request, signal }) => residents.weather!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }, signal) });
     if (residents?.usage) capabilities.push({ id: "usage", selfTest: () => residents.usage!.selfTest() });
     if (residents?.clipboard) capabilities.push({ id: "clipboard", selfTest: () => residents.clipboard!.selfTest() });
+    if (residents?.workspaceHygiene) capabilities.push({ id: "workspace-hygiene",
+      selfTest: async ({ request, signal }) => residents.workspaceHygiene!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }, signal) });
+    if (residents?.multiRepoPulse) capabilities.push({ id: "repo-pulse",
+      selfTest: async ({ request, signal }) => residents.multiRepoPulse!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }, signal) });
+    if (residents?.memoryGardener) capabilities.push({ id: "memory-gardener", selfTest: () => residents.memoryGardener!.selfTest() });
     return capabilities;
   }
 
