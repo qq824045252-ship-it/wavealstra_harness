@@ -2,6 +2,7 @@
  * #26 专注统计：应用分组、空闲暂停、忽略列表、(day, app) 累加。
  */
 import { FocusPulseResident, categorize, type ActiveWindow, type FocusBucket, type FocusStore } from "../src/main/dots/residents/FocusPulseResident";
+import { parseWindowsForeground } from "../src/main/platform/foreground-window";
 import { normalizeDotsFocusPulse } from "../src/shared/dots-residents";
 
 let passed = 0;
@@ -16,6 +17,13 @@ check("会议应用归为会议", categorize(window("ms-teams.exe")) === "meetin
 check("聊天应用归为沟通", categorize(window("WeChat.exe")) === "communication");
 check("浏览器归为浏览", categorize(window("chrome.exe")) === "browsing");
 check("无法归类落到 other", categorize(window("calc.exe", "计算器")) === "other");
+
+// Windows 解析：标题自带 | 时不能把 idleText 切歪（真实窗口标题常见 "GitHub | wavealstra_harness"）。
+const withPipe = parseWindowsForeground("chrome|GitHub | wavealstra_harness|12\r\n");
+check("标题含 | 时整段还原", withPipe?.app === "chrome" && withPipe.title === "GitHub | wavealstra_harness");
+check("标题含 | 时空闲秒数仍正确", withPipe?.idle === false);
+check("空闲超过 300 秒判为 idle", parseWindowsForeground("Code|app.ts|420")?.idle === true);
+check("空输出返回 undefined", parseWindowsForeground("\r\n") === undefined);
 
 const now = Date.parse("2026-12-05T10:00:00Z");
 const buckets: FocusBucket[] = [];

@@ -38,23 +38,36 @@ $pid2 = 0
 [void][Win]::GetWindowThreadProcessId($h, [ref]$pid2)
 $proc = (Get-Process -Id $pid2 -ErrorAction SilentlyContinue).ProcessName
 $li = New-Object Win+LASTINPUTINFO
-$li.cbSize = [uint32]16
+$li.cbSize = [uint32][System.Runtime.InteropServices.Marshal]::SizeOf($li)
 [void][Win]::GetLastInputInfo([ref]$li)
-$idle = [math]::Floor(([Environment]::TickCount - $li.dwTime) / 1000)
+# TickCount 是 32 位无符号计数器，开机 24.8 天后会回绕；先按 uint32 取模再求差。
+$elapsed = ([int64][Environment]::TickCount - [int64]$li.dwTime -band 0xFFFFFFFF)
+$idle = [math]::Floor($elapsed / 1000)
 "$proc|$($sb.ToString())|$idle"
 `.trim();
 
-const parseWindows = (stdout: string): ActiveWindow | undefined => {
+/**
+ * 解析 PowerShell 输出 `进程名|窗口标题|空闲秒数`。
+ *
+ * 窗口标题经常自带 `|`（例如 "GitHub | wavealstra_harness"），所以不能整行 split：
+ * 第一段是进程名、最后一段是空闲秒数，中间全部还原成标题。
+ */
+export const parseWindowsForeground = (stdout: string): ActiveWindow | undefined => {
   const line = stdout.trim().split(/\r?\n/u).filter(Boolean).pop();
   if (!line) return undefined;
-  const [app, title, idleText] = line.split("|");
+  const first = line.indexOf("|");
+  const last = line.lastIndexOf("|");
+  if (first < 0 || last <= first) return undefined;
+  const app = line.slice(0, first).trim();
+  const title = line.slice(first + 1, last);
+  const idleText = line.slice(last + 1).trim();
   if (!app) return undefined;
   const idle = Number(idleText);
   return { app, title: title ?? "", idle: Number.isFinite(idle) && idle >= IDLE_SECONDS };
 };
 
 const readWindows = async (): Promise<ActiveWindow | undefined> =>
-  parseWindows(await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_SCRIPT]));
+  parseWindowsForeground(await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_SCRIPT]));
 
 const readLinux = async (): Promise<ActiveWindow | undefined> => {
   try {
