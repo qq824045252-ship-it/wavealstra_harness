@@ -20,13 +20,17 @@ const DotsMemoryGardenerSettings = lazy(() => import("./DotsMemoryGardenerSettin
 const DotsGitHubSettings = lazy(() => import("./DotsGitHubSettings"));
 const DotsWebWatchSettings = lazy(() => import("./DotsWebWatchSettings"));
 const DotsUptimeSettings = lazy(() => import("./DotsUptimeSettings"));
+const DotsFolderWatcherSettings = lazy(() => import("./DotsFolderWatcherSettings"));
+const DotsProcessWatchSettings = lazy(() => import("./DotsProcessWatchSettings"));
+const DotsLogWatchSettings = lazy(() => import("./DotsLogWatchSettings"));
 import MemoryKernelExplorer from "./MemoryKernelExplorer";
 import { SettingsInput, SettingsSection, SettingsSelect } from "./SettingsPrimitives";
 import "./DotsSettingsTab.css";
 import "./Memory.css";
 
 const sections = ["调度", "提示词", "模型与记忆", "专属记忆", "读取额度", "跟进与空间", "工作目录", "工具与操作", "常驻能力"] as const;
-const residentCapabilities = ["Google", "RSS", "Dream", "天气", "用量", "剪贴板", "工作区卫生", "多仓库日报", "记忆园丁", "GitHub", "网页变更", "站点与证书"] as const;
+const residentCapabilities = ["Google", "RSS", "Dream", "天气", "用量", "剪贴板", "工作区卫生", "多仓库日报", "记忆园丁",
+  "GitHub", "网页变更", "站点与证书", "文件夹哨兵", "进程看门狗", "日志哨兵"] as const;
 const dotsMemoryScope = { scopeType: "task", scopeId: DOTS_TASK_ID } as const;
 const allOperations = Object.keys(dotsOperations) as DotsOperation[];
 const memoryWrites = new Set<DotsOperation>(["memory_create", "memory_update", "memory_promote", "memory_forget"]);
@@ -189,6 +193,12 @@ export default function DotsSettingsTab() {
             <DotsWebWatchSettings value={prefs.webWatch} onSave={next => save("网页变更设置", { webWatch: next })} /></Suspense>
           : resident === "站点与证书" ? <Suspense fallback={<p role="status">正在加载站点巡检设置…</p>}>
             <DotsUptimeSettings value={prefs.uptime} onSave={next => save("站点巡检设置", { uptime: next })} /></Suspense>
+          : resident === "文件夹哨兵" ? <Suspense fallback={<p role="status">正在加载文件夹哨兵设置…</p>}>
+            <DotsFolderWatcherSettings value={prefs.folderWatcher} onSave={next => save("文件夹哨兵设置", { folderWatcher: next })} /></Suspense>
+          : resident === "进程看门狗" ? <Suspense fallback={<p role="status">正在加载进程看门狗设置…</p>}>
+            <DotsProcessWatchSettings value={prefs.processWatch} onSave={next => save("进程看门狗设置", { processWatch: next })} /></Suspense>
+          : resident === "日志哨兵" ? <Suspense fallback={<p role="status">正在加载日志哨兵设置…</p>}>
+            <DotsLogWatchSettings value={prefs.logWatch} onSave={next => save("日志哨兵设置", { logWatch: next })} /></Suspense>
           : <DotsDiscoverySettings key={resident} kind={resident === "RSS" ? "rss" : "dream"}
             rss={prefs.rss} dream={prefs.dream}
             saveRss={rss => save("RSS 订阅", { rss })} saveDream={dream => save("Dream 设置", { dream })} />}

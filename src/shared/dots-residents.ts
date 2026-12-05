@@ -134,6 +134,56 @@ export interface DotsUptimeSettings {
   checkMinutes: number;
 }
 
+export type DotsFolderAction = "notify" | "todo" | "library";
+
+export interface DotsFolderRule {
+  id: string;
+  name: string;
+  path: string;
+  /** 为空表示不过滤后缀。 */
+  extensions: string[];
+  action: DotsFolderAction;
+}
+
+export interface DotsFolderWatcherSettings {
+  enabled: boolean;
+  rules: DotsFolderRule[];
+  /** 文件落盘后等待多久再处理（毫秒），给复制中的文件留出稳定时间。 */
+  settleMs: number;
+}
+
+export interface DotsProcessTarget {
+  id: string;
+  name: string;
+  kind: "port" | "process";
+  /** kind=port 时使用。 */
+  host?: string;
+  port?: number;
+  /** kind=process 时使用：命令行/进程名关键字。 */
+  match?: string;
+}
+
+export interface DotsProcessWatchSettings {
+  enabled: boolean;
+  targets: DotsProcessTarget[];
+  checkSeconds: number;
+}
+
+export interface DotsLogFile {
+  id: string;
+  name: string;
+  path: string;
+  /** 匹配正则；非法正则在归一化时回退默认值。 */
+  pattern: string;
+  cooldownMinutes: number;
+}
+
+export interface DotsLogWatchSettings {
+  enabled: boolean;
+  files: DotsLogFile[];
+  checkMinutes: number;
+}
+
 export const dotsWeatherDefaults: DotsWeatherSettings = {
   enabled: false,
   cities: [],
@@ -182,6 +232,12 @@ export const dotsMemoryGardenerDefaults: DotsMemoryGardenerSettings = {
 export const dotsGitHubDefaults: DotsGitHubSettings = { enabled: false, repos: [], checkMinutes: 30 };
 export const dotsWebWatchDefaults: DotsWebWatchSettings = { enabled: false, items: [], checkMinutes: 180 };
 export const dotsUptimeDefaults: DotsUptimeSettings = { enabled: false, endpoints: [], certDays: 14, checkMinutes: 15 };
+export const dotsFolderWatcherDefaults: DotsFolderWatcherSettings = { enabled: false, rules: [], settleMs: 1_200 };
+export const dotsProcessWatchDefaults: DotsProcessWatchSettings = { enabled: false, targets: [], checkSeconds: 15 };
+export const dotsLogWatchDefaults: DotsLogWatchSettings = {
+  enabled: false, files: [], checkMinutes: 5,
+};
+export const dotsLogWatchDefaultPattern = "ERROR|FATAL|PANIC|Unhandled";
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -361,5 +417,78 @@ export function normalizeDotsUptime(input: unknown, fallback?: DotsUptimeSetting
     endpoints,
     certDays: Math.round(finite(source.certDays, base.certDays, 1, 120)),
     checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 5, 720)),
+  };
+}
+
+const extensions = (input: unknown): string[] =>
+  (Array.isArray(input) ? input : []).map(value => String(value).trim().toLowerCase())
+    .filter(value => /^\.[\w.+-]{1,16}$/u.test(value)).slice(0, 20);
+
+export function normalizeDotsFolderWatcher(input: unknown, fallback?: DotsFolderWatcherSettings): DotsFolderWatcherSettings {
+  const source = isObject(input) ? input : {};
+  const base = fallback ?? dotsFolderWatcherDefaults;
+  let index = 0;
+  const rules = (Array.isArray(source.rules) ? source.rules.slice(0, 20) : base.rules).flatMap(raw => {
+    if (!isObject(raw)) return [];
+    const path = clean(raw.path, 500);
+    if (!path) return [];
+    const action = ["notify", "todo", "library"].includes(String(raw.action)) ? raw.action as DotsFolderAction : "notify";
+    index += 1;
+    return [{ id: clean(raw.id, 64) || `folder-${index}`, name: clean(raw.name, 80) || path, path,
+      extensions: extensions(raw.extensions), action }];
+  });
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
+    rules,
+    settleMs: Math.round(finite(source.settleMs, base.settleMs, 200, 10_000)),
+  };
+}
+
+export function normalizeDotsProcessWatch(input: unknown, fallback?: DotsProcessWatchSettings): DotsProcessWatchSettings {
+  const source = isObject(input) ? input : {};
+  const base = fallback ?? dotsProcessWatchDefaults;
+  let index = 0;
+  const targets: DotsProcessTarget[] = (Array.isArray(source.targets) ? source.targets.slice(0, 20) : base.targets).flatMap((raw): DotsProcessTarget[] => {
+    if (!isObject(raw)) return [];
+    const kind = raw.kind === "process" ? "process" : raw.kind === "port" ? "port" : undefined;
+    if (!kind) return [];
+    index += 1;
+    if (kind === "port") {
+      const port = Math.round(finite(raw.port, 0, 1, 65_535));
+      if (!port) return [];
+      return [{ id: clean(raw.id, 64) || `proc-${index}`, name: clean(raw.name, 80) || `localhost:${port}`,
+        kind, host: clean(raw.host, 64) || "127.0.0.1", port }];
+    }
+    const match = clean(raw.match, 120);
+    if (!match) return [];
+    return [{ id: clean(raw.id, 64) || `proc-${index}`, name: clean(raw.name, 80) || match, kind, match }];
+  });
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
+    targets,
+    checkSeconds: Math.round(finite(source.checkSeconds, base.checkSeconds, 5, 300)),
+  };
+}
+
+const validPattern = (value: string): boolean => { try { new RegExp(value); return true; } catch { return false; } };
+
+export function normalizeDotsLogWatch(input: unknown, fallback?: DotsLogWatchSettings): DotsLogWatchSettings {
+  const source = isObject(input) ? input : {};
+  const base = fallback ?? dotsLogWatchDefaults;
+  let index = 0;
+  const files = (Array.isArray(source.files) ? source.files.slice(0, 20) : base.files).flatMap(raw => {
+    if (!isObject(raw)) return [];
+    const path = clean(raw.path, 500);
+    if (!path) return [];
+    const candidate = clean(raw.pattern, 200);
+    const pattern = candidate && validPattern(candidate) ? candidate : dotsLogWatchDefaultPattern;
+    index += 1;
+    return [{ id: clean(raw.id, 64) || `log-${index}`, name: clean(raw.name, 80) || path, path, pattern,
+      cooldownMinutes: Math.round(finite(raw.cooldownMinutes, 10, 1, 1_440)) }];
+  });
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
+    files,
+    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 1, 120)),
   };
 }

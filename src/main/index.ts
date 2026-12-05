@@ -237,6 +237,9 @@ import { MemoryGardenerResident } from "./dots/residents/MemoryGardenerResident"
 import { GitHubResident, clearStoredGitHubToken, gitHubTokenState, resolveGitHubToken, writeStoredGitHubToken } from "./dots/residents/GitHubResident";
 import { WebWatchResident } from "./dots/residents/WebWatchResident";
 import { UptimeCertResident } from "./dots/residents/UptimeCertResident";
+import { FolderWatcherResident } from "./dots/residents/FolderWatcherResident";
+import { ProcessWatchResident } from "./dots/residents/ProcessWatchResident";
+import { LogWatchResident } from "./dots/residents/LogWatchResident";
 import { DotsGitHubAuthIpc } from "../shared/dots-github-auth";
 import { DotsProactiveDelivery } from "./dots/DotsProactiveDelivery";
 import { DotsDiscoveryIpc, normalizeDreamSettings, normalizeRssSubscriptions } from "../shared/dots-discovery";
@@ -1075,6 +1078,9 @@ function registerIpc(): void {
     token: () => resolveGitHubToken(getMyBuddyDir()) });
   const dotsWebWatchResident = new WebWatchResident({ settings: () => normalizeDotsSettings(dotsSettings()).webWatch });
   const dotsUptimeResident = new UptimeCertResident({ settings: () => normalizeDotsSettings(dotsSettings()).uptime });
+  const dotsFolderWatcher = new FolderWatcherResident({ settings: () => normalizeDotsSettings(dotsSettings()).folderWatcher });
+  const dotsProcessWatch = new ProcessWatchResident({ settings: () => normalizeDotsSettings(dotsSettings()).processWatch });
+  const dotsLogWatch = new LogWatchResident({ settings: () => normalizeDotsSettings(dotsSettings()).logWatch });
   // GitHub 令牌：gh CLI 优先；手填 PAT 走 safeStorage 加密存盘，明文既不进 settings.json 也不回传渲染层。
   ipcMain.handle(DotsGitHubAuthIpc.state, async event => { assertGoogleSettingsSender(event); return gitHubTokenState(getMyBuddyDir()); });
   ipcMain.handle(DotsGitHubAuthIpc.saveToken, async (event, token: unknown) => {
@@ -1091,12 +1097,14 @@ function registerIpc(): void {
   agentService.setDotsResident({ discovery: dotsDiscovery, google: dotsResidentReads,
     weather: dotsWeatherResident, usage: dotsUsageResident, clipboard: dotsClipboardResident,
     workspaceHygiene: dotsWorkspaceHygiene, multiRepoPulse: dotsMultiRepoPulse, memoryGardener: dotsMemoryGardener,
-    github: dotsGitHubResident, webWatch: dotsWebWatchResident, uptime: dotsUptimeResident });
+    github: dotsGitHubResident, webWatch: dotsWebWatchResident, uptime: dotsUptimeResident,
+    folderWatcher: dotsFolderWatcher, processWatch: dotsProcessWatch, logWatch: dotsLogWatch });
   // 常驻能力「单独测试」的唯一入口：每个能力在这里注册只读自检，回执统一由注册表收敛。
   const dotsResidentRegistry = new DotsResidentRegistry({ settings: dotsSettings, google: dotsResidentReads, discovery: dotsDiscovery,
     residents: { weather: dotsWeatherResident, usage: dotsUsageResident, clipboard: dotsClipboardResident,
-      workspaceHygiene: dotsWorkspaceHygiene, multiRepoPulse: dotsMultiRepoPulse, memoryGardener: dotsMemoryGardener,
-    github: dotsGitHubResident, webWatch: dotsWebWatchResident, uptime: dotsUptimeResident } });
+    workspaceHygiene: dotsWorkspaceHygiene, multiRepoPulse: dotsMultiRepoPulse, memoryGardener: dotsMemoryGardener,
+    github: dotsGitHubResident, webWatch: dotsWebWatchResident, uptime: dotsUptimeResident,
+    folderWatcher: dotsFolderWatcher, processWatch: dotsProcessWatch, logWatch: dotsLogWatch } });
   ipcMain.handle(DotsResidentIpc.test, (event, request: DotsResidentTestRequest) => {
     assertGoogleSettingsSender(event);
     if (!request || typeof request !== "object" || typeof request.capabilityId !== "string" || !request.capabilityId.trim())
@@ -1108,7 +1116,8 @@ function registerIpc(): void {
   // 跟进暂停（followupMode === "paused"）时整体静默，只保留设置页的「立即测试」。
   const lastResidentRun = new Map<string, number>();
   const residentDeliver = (notice: { key: string; title: string; body: string;
-    source: "Weather" | "Usage" | "Clipboard" | "WorkspaceHygiene" | "RepoPulse" | "MemoryGardener" | "GitHub" | "WebWatch" | "Uptime" }) => {
+    source: "Weather" | "Usage" | "Clipboard" | "WorkspaceHygiene" | "RepoPulse" | "MemoryGardener"
+      | "GitHub" | "WebWatch" | "Uptime" | "FolderWatch" | "ProcessWatch" | "LogWatch" }) => {
     dotsProactiveDelivery?.post({ key: notice.key, source: notice.source, title: notice.title, body: notice.body });
     notificationService.publish({ type: "automation.completed", level: "info", title: notice.title, body: notice.body,
       sourceType: "automation", sourceId: "dots-resident", taskId: DOTS_TASK_ID, dedupeKey: notice.key });
@@ -1140,10 +1149,28 @@ function registerIpc(): void {
       await dotsWebWatchResident.runCycle(token.signal, residentDeliver).catch(() => undefined);
     if (settings.uptime.enabled && due("uptime", settings.uptime.checkMinutes))
       await dotsUptimeResident.runCycle(token.signal, residentDeliver).catch(() => undefined);
+    // 文件夹监听是句柄型资源：能力关掉就立刻释放，避免 Windows 上占住目录。
+    if (settings.folderWatcher.enabled) dotsFolderWatcher.sync(notice => residentDeliver({ ...notice, source: "FolderWatch" }));
+    else dotsFolderWatcher.dispose();
+    if (settings.logWatch.enabled && due("log-watch", settings.logWatch.checkMinutes))
+      await dotsLogWatch.runCycle(token.signal, residentDeliver).catch(() => undefined);
   };
   const residentTimer = setInterval(() => void runResidentCycles(), 60_000);
   residentTimer.unref?.();
-  app.once("will-quit", () => { clearInterval(residentTimer); token.abort(); });
+  // 端口/进程探测按 15 秒节奏单独跑：共享定时器是分钟级，这里不能复用。
+  const processTimer = setInterval(() => {
+    if (!normalizeDotsSettings(dotsSettings()).processWatch.enabled) return;
+    void dotsProcessWatch.runCycle(token.signal, residentDeliver).catch(() => undefined);
+  }, 15_000);
+  processTimer.unref?.();
+  app.once("will-quit", () => {
+    clearInterval(residentTimer);
+    clearInterval(processTimer);
+    token.abort();
+    // 退出前释放所有本地句柄：目录监听、日志游标。
+    dotsFolderWatcher.dispose();
+    dotsLogWatch.dispose();
+  });
   ipcMain.handle(DotsDiscoveryIpc.status, event => { assertGoogleSettingsSender(event); return dotsDiscovery!.status(); });
   ipcMain.handle(DotsDiscoveryIpc.run, async (event, kind, id) => {
     assertGoogleSettingsSender(event);

@@ -16,6 +16,9 @@ import type { MemoryGardenerResident } from "./residents/MemoryGardenerResident"
 import type { GitHubResident } from "./residents/GitHubResident";
 import type { WebWatchResident } from "./residents/WebWatchResident";
 import type { UptimeCertResident } from "./residents/UptimeCertResident";
+import type { FolderWatcherResident } from "./residents/FolderWatcherResident";
+import type { ProcessWatchResident } from "./residents/ProcessWatchResident";
+import type { LogWatchResident } from "./residents/LogWatchResident";
 
 /** 一次自检的只读输入：调用方（注册表）已接好超时与取消。 */
 export interface DotsResidentSelfTestContext {
@@ -53,6 +56,9 @@ export interface DotsResidentRegistryDependencies {
     github?: GitHubResident;
     webWatch?: WebWatchResident;
     uptime?: UptimeCertResident;
+    folderWatcher?: FolderWatcherResident;
+    processWatch?: ProcessWatchResident;
+    logWatch?: LogWatchResident;
   };
   /** 测试辅助：默认 15 秒。 */
   timeoutMs?: number;
@@ -179,6 +185,12 @@ export class DotsResidentRegistry {
       selfTest: async ({ request, signal }) => residents.webWatch!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }, signal) });
     if (residents?.uptime) capabilities.push({ id: "uptime",
       selfTest: async ({ request, signal }) => residents.uptime!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }, signal) });
+    if (residents?.folderWatcher) capabilities.push({ id: "folder-watch",
+      selfTest: ({ request }) => residents.folderWatcher!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
+    if (residents?.processWatch) capabilities.push({ id: "process-watch",
+      selfTest: ({ request }) => residents.processWatch!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
+    if (residents?.logWatch) capabilities.push({ id: "log-watch",
+      selfTest: ({ request }) => residents.logWatch!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
     return capabilities;
   }
 
