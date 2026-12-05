@@ -1,0 +1,64 @@
+/**
+ * #26 专注统计：应用分组、空闲暂停、忽略列表、(day, app) 累加。
+ */
+import { FocusPulseResident, categorize, type ActiveWindow, type FocusBucket, type FocusStore } from "../src/main/dots/residents/FocusPulseResident";
+import { normalizeDotsFocusPulse } from "../src/shared/dots-residents";
+
+let passed = 0;
+const check = (label: string, condition: boolean): void => {
+  if (!condition) throw new Error(`✗ ${label}`);
+  passed += 1; console.log(`  ✓ ${label}`);
+};
+
+const window = (app: string, title = ""): ActiveWindow => ({ app, title, idle: false });
+check("编辑器归为编码", categorize(window("Code.exe", "app.ts")) === "coding");
+check("会议应用归为会议", categorize(window("ms-teams.exe")) === "meeting");
+check("聊天应用归为沟通", categorize(window("WeChat.exe")) === "communication");
+check("浏览器归为浏览", categorize(window("chrome.exe")) === "browsing");
+check("无法归类落到 other", categorize(window("calc.exe", "计算器")) === "other");
+
+const now = Date.parse("2026-12-05T10:00:00Z");
+const buckets: FocusBucket[] = [];
+const store: FocusStore = {
+  add: (day, app, category, seconds) => {
+    void day;
+    const existing = buckets.find(bucket => bucket.app === app);
+    if (existing) { existing.seconds += seconds; existing.category = category; }
+    else buckets.push({ app, category, seconds });
+  },
+  today: (_day, limit) => buckets.slice().sort((left, right) => right.seconds - left.seconds).slice(0, limit),
+};
+const settings = normalizeDotsFocusPulse({ enabled: true, sampleSeconds: 30, ignore: ["password"] });
+let current: ActiveWindow | undefined = window("Code.exe", "focus.ts");
+const resident = () => new FocusPulseResident({ settings: () => settings, store, now: () => now,
+  reader: async () => current });
+
+const first = await resident().sample();
+check("采样计入编码时长", first.counted && first.category === "coding" && buckets[0]!.seconds === 30);
+
+current = { app: "Code.exe", title: "focus.ts", idle: true };
+const idle = await resident().sample();
+check("空闲/锁屏不累计", !idle.counted && buckets[0]!.seconds === 30);
+
+current = window("KeePass.exe", "password manager");
+const ignored = await resident().sample();
+check("命中忽略列表不累计", !ignored.counted && buckets.length === 1);
+
+current = window("Code.exe", "focus.ts");
+await resident().sample();
+check("同一应用累加到同一桶", buckets[0]!.seconds === 60 && buckets.length === 1);
+
+const selfTest = await resident().selfTest();
+check("自检报告当前应用与今日分钟", selfTest.status === "pass" && selfTest.summary.includes("1 分钟"));
+check("自检样例带应用与分组", (selfTest.samples?.[0]?.subtitle === "coding"));
+
+const read = await resident().read() as { apps: Array<{ minutes: number }>; categories: Array<{ category: string }> };
+check("对话读取按应用与分组给出分钟", read.apps[0]!.minutes === 1 && read.categories[0]!.category === "coding");
+
+const disabled = new FocusPulseResident({ settings: () => ({ ...settings, enabled: false }), store, now: () => now, reader: async () => current });
+check("默认关闭时自检 fail 并说明原因", (await disabled.selfTest()).status === "fail");
+const noReader = new FocusPulseResident({ settings: () => settings, store, now: () => now });
+check("没有平台读取实现时如实说明", (await noReader.selfTest()).status === "warn"
+  && (await noReader.selfTest()).summary.includes("没有窗口读取实现"));
+
+console.log(`\ndots-resident-focus-pulse: ${passed} checks PASS`);

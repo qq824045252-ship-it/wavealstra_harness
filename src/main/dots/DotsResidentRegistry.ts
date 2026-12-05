@@ -25,7 +25,7 @@ import type { WaitingForResident } from "./residents/WaitingForResident";
 import type { RenewalExpiryResident } from "./residents/RenewalExpiryResident";
 import type { ParcelResident } from "./residents/ParcelResident";
 import type { ImDigestResident } from "./residents/ImDigestResident";
-import type { MediaFeedResident } from "./residents/MediaFeedResident";import type { ReadLaterResident } from "./residents/ReadLaterResident";import type { QuickDropResident } from "./residents/QuickDropResident";
+import type { MediaFeedResident } from "./residents/MediaFeedResident";import type { ReadLaterResident } from "./residents/ReadLaterResident";import type { QuickDropResident } from "./residents/QuickDropResident";import type { FocusPulseResident } from "./residents/FocusPulseResident";import type { DailyBriefingResident } from "./residents/DailyBriefingResident";
 
 /** 一次自检的只读输入：调用方（注册表）已接好超时与取消。 */
 export interface DotsResidentSelfTestContext {
@@ -75,6 +75,8 @@ export interface DotsResidentRegistryDependencies {
     mediaFeed?: MediaFeedResident;
     readLater?: ReadLaterResident;
     quickDrop?: QuickDropResident;
+    focusPulse?: FocusPulseResident;
+    dailyBriefing?: DailyBriefingResident;
   };
   /** 测试辅助：默认 15 秒。 */
   timeoutMs?: number;
@@ -220,6 +222,8 @@ export class DotsResidentRegistry {
     if (residents?.readLater) capabilities.push({ id: "read-later",
       selfTest: ({ request }) => residents.readLater!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
     if (residents?.quickDrop) capabilities.push({ id: "quick-drop", selfTest: () => residents.quickDrop!.selfTest() });
+    if (residents?.focusPulse) capabilities.push({ id: "focus-pulse", selfTest: () => residents.focusPulse!.selfTest() });
+    if (residents?.dailyBriefing) capabilities.push({ id: "daily-briefing", selfTest: () => residents.dailyBriefing!.selfTest() });
     return capabilities;
   }
 

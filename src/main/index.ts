@@ -245,7 +245,7 @@ import { MeetingPrepResident } from "./dots/residents/MeetingPrepResident";
 import { WaitingForResident } from "./dots/residents/WaitingForResident";
 import { RenewalExpiryResident, SqliteRenewalStore } from "./dots/residents/RenewalExpiryResident";
 import { ParcelResident } from "./dots/residents/ParcelResident";
-import { ImDigestResident, ImMessageBuffer } from "./dots/residents/ImDigestResident";import { MediaFeedResident } from "./dots/residents/MediaFeedResident";import { ReadLaterResident, SqliteReadLaterStore } from "./dots/residents/ReadLaterResident";import { QuickDropResident } from "./dots/residents/QuickDropResident";
+import { ImDigestResident, ImMessageBuffer } from "./dots/residents/ImDigestResident";import { MediaFeedResident } from "./dots/residents/MediaFeedResident";import { ReadLaterResident, SqliteReadLaterStore } from "./dots/residents/ReadLaterResident";import { QuickDropResident } from "./dots/residents/QuickDropResident";import { FocusPulseResident, SqliteFocusStore } from "./dots/residents/FocusPulseResident";import { DailyBriefingResident, type BriefingSource } from "./dots/residents/DailyBriefingResident";
 import { DotsRenewalIpc } from "../shared/dots-renewals";
 import { DotsImapAuthIpc } from "../shared/dots-imap-auth";
 import { DotsGitHubAuthIpc } from "../shared/dots-github-auth";
@@ -1204,6 +1204,30 @@ function registerIpc(): void {
   const dotsReadLaterStore = new SqliteReadLaterStore(db.connection);
   const dotsReadLater = new ReadLaterResident({ settings: () => normalizeDotsSettings(dotsSettings()).readLater, store: dotsReadLaterStore });
   const dotsQuickDrop = new QuickDropResident({ settings: () => normalizeDotsSettings(dotsSettings()).quickDrop });
+  const dotsFocusStore = new SqliteFocusStore(db.connection);
+  const dotsFocusPulse = new FocusPulseResident({ settings: () => normalizeDotsSettings(dotsSettings()).focusPulse, store: dotsFocusStore });
+  const briefingSources: BriefingSource[] = [
+    { id: "renewals", label: "到期台账", section: "schedule", read: async () => {
+      const due = dotsRenewals.due();
+      return due.length ? `30 天内 ${due.length} 条：${due.slice(0, 3).map(item => `${item.row.title}（${item.daysLeft} 天）`).join("、")}` : undefined; } },
+    { id: "waiting-for", label: "未回音", section: "todos", read: async signal => {
+      const scan = await dotsWaitingFor.read(signal);
+      return scan.overdue.length ? `${scan.overdue.length} 条没回音：${scan.overdue.slice(0, 3).map(item => item.title).join("、")}` : undefined; } },
+    { id: "github", label: "GitHub", section: "engineering", read: async signal => {
+      const result = await dotsGitHubResident.read(signal) as { repos?: Array<Record<string, unknown>> };
+      const count = (result.repos ?? []).reduce((sum, repo) => sum + ((repo.events as unknown[] | undefined)?.length ?? 0), 0);
+      return count ? `${count} 个仓库有新动态` : undefined; } },
+    { id: "media-feed", label: "追更", section: "feeds", read: async signal => {
+      const result = await dotsMediaFeed.read(signal) as { channels?: Array<{ items?: unknown[] }> };
+      const count = (result.channels ?? []).reduce((sum, channel) => sum + (channel.items?.length ?? 0), 0);
+      return count ? `${count} 条新内容` : undefined; } },
+    { id: "focus-pulse", label: "专注", section: "focus", read: async () => {
+      const result = await dotsFocusPulse.read() as { categories?: Array<{ category: string; minutes: number }> };
+      const top = result.categories?.slice(0, 2) ?? [];
+      return top.length ? top.map(item => `${item.category} ${item.minutes} 分钟`).join("、") : undefined; } },
+  ];
+  const dotsDailyBriefing = new DailyBriefingResident({ settings: () => normalizeDotsSettings(dotsSettings()).dailyBriefing,
+    sources: () => briefingSources });
   ipcMain.handle("dots-read-later:enqueue", async (event, url: unknown) => {
     assertGoogleSettingsSender(event);
     if (typeof url !== "string" || !/^https?:\/\//iu.test(url.trim())) throw new Error("请提供 http(s) 链接。");
@@ -1223,6 +1247,7 @@ function registerIpc(): void {
     folderWatcher: dotsFolderWatcher, processWatch: dotsProcessWatch, logWatch: dotsLogWatch,
     imap: dotsImap, meetingPrep: dotsMeetingPrep, waitingFor: dotsWaitingFor,
     mediaFeed: dotsMediaFeed, readLater: dotsReadLater, quickDrop: dotsQuickDrop,
+    focusPulse: dotsFocusPulse, dailyBriefing: dotsDailyBriefing,
     renewals: dotsRenewals, parcel: dotsParcel, imDigest: dotsImDigest });
   ipcMain.handle(DotsRenewalIpc.list, async event => { assertGoogleSettingsSender(event); return dotsRenewalStore.list(); });
   ipcMain.handle(DotsRenewalIpc.create, async (event, input: { title?: string; category?: string; dueAt?: number; cycle?: string; amount?: number }) => {
@@ -1304,7 +1329,12 @@ function registerIpc(): void {
     void dotsProcessWatch.runCycle(token.signal, residentDeliver).catch(() => undefined);
   }, 15_000);
   processTimer.unref?.();
-  app.once("will-quit", () => {
+  // #26 专注采样：独立 unref 定时器，退出时释放；能力关闭时直接跳过。
+  const focusTimer = setInterval(() => {
+    if (!normalizeDotsSettings(dotsSettings()).focusPulse.enabled) return;
+    void dotsFocusPulse.sample().catch(() => undefined);
+  }, 30_000);
+  focusTimer.unref?.();  app.once("will-quit", () => {
     clearInterval(residentTimer);
     clearInterval(processTimer);
     token.abort();

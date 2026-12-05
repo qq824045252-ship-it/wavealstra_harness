@@ -278,6 +278,24 @@ export interface DotsQuickDropSettings {
   enableVoice: boolean;
 }
 
+export interface DotsFocusPulseSettings {
+  /** 默认关闭：窗口统计是敏感能力，必须显式开启。 */
+  enabled: boolean;
+  /** 采样间隔（秒）。 */
+  sampleSeconds: number;
+  /** 忽略的应用（进程名或标题包含即跳过）。 */
+  ignore: string[];
+}
+
+export interface DotsDailyBriefingSettings {
+  enabled: boolean;
+  morningAt: string;
+  eveningAt: string;
+  /** 参与汇总的常驻能力 id；空数组表示全部已启用能力。 */
+  sources: string[];
+  checkMinutes: number;
+}
+
 export const dotsWeatherDefaults: DotsWeatherSettings = {
   enabled: false,
   cities: [],
@@ -349,6 +367,10 @@ export const dotsMediaFeedDefaults: DotsMediaFeedSettings = { enabled: false, ch
 export const dotsReadLaterDefaults: DotsReadLaterSettings = { enabled: false, digestAt: "21:00", autoArchive: false, checkMinutes: 60 };
 export const dotsQuickDropDefaults: DotsQuickDropSettings = {
   enabled: false, defaultKind: "todo", enableImage: false, enableVoice: false,
+};
+export const dotsFocusPulseDefaults: DotsFocusPulseSettings = { enabled: false, sampleSeconds: 30, ignore: [] };
+export const dotsDailyBriefingDefaults: DotsDailyBriefingSettings = {
+  enabled: false, morningAt: "08:30", eveningAt: "21:00", sources: [], checkMinutes: 15,
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -746,5 +768,29 @@ export function normalizeDotsQuickDrop(input: unknown, fallback?: DotsQuickDropS
     defaultKind: source.defaultKind === "note" ? "note" : source.defaultKind === "todo" ? "todo" : base.defaultKind,
     enableImage: typeof source.enableImage === "boolean" ? source.enableImage : base.enableImage,
     enableVoice: typeof source.enableVoice === "boolean" ? source.enableVoice : base.enableVoice,
+  };
+}
+
+export function normalizeDotsFocusPulse(input: unknown, fallback?: DotsFocusPulseSettings): DotsFocusPulseSettings {
+  const source = isObject(input) ? input : {};
+  const base = fallback ?? dotsFocusPulseDefaults;
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
+    sampleSeconds: Math.round(finite(source.sampleSeconds, base.sampleSeconds, 10, 300)),
+    ignore: (Array.isArray(source.ignore) ? source.ignore : base.ignore)
+      .map((value: unknown) => clean(value, 80)).filter(Boolean).slice(0, 40),
+  };
+}
+
+export function normalizeDotsDailyBriefing(input: unknown, fallback?: DotsDailyBriefingSettings): DotsDailyBriefingSettings {
+  const source = isObject(input) ? input : {};
+  const base = fallback ?? dotsDailyBriefingDefaults;
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
+    morningAt: clock(source.morningAt, base.morningAt),
+    eveningAt: clock(source.eveningAt, base.eveningAt),
+    sources: (Array.isArray(source.sources) ? source.sources : base.sources)
+      .map((value: unknown) => clean(value, 64)).filter(Boolean).slice(0, 30),
+    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 5, 120)),
   };
 }
