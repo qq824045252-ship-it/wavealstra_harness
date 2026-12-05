@@ -516,6 +516,8 @@ export class AppDatabase {
         ON dots_todos(merge_key) WHERE merge_key IS NOT NULL AND status IN ('inbox','doing');
       CREATE INDEX IF NOT EXISTS dots_todos_board
         ON dots_todos(status, created_at DESC);
+      CREATE INDEX IF NOT EXISTS dots_todos_open_due
+        ON dots_todos(status, snoozed_until, due_at);
     `);
   }
 
@@ -707,6 +709,9 @@ export class AppDatabase {
       CREATE INDEX IF NOT EXISTS idx_memory_records_kind_updated ON memory_records(kind, updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_memory_records_hash ON memory_records(content_hash);
       CREATE INDEX IF NOT EXISTS idx_memory_records_source_task ON memory_records(source_task_id);
+      -- 设置页「最近更新」浏览：没有这条索引时按 updated_at 排序必须全表扫描 + 临时 B-TREE。
+      CREATE INDEX IF NOT EXISTS idx_memory_records_updated
+        ON memory_records(updated_at DESC, id DESC);
       CREATE INDEX IF NOT EXISTS idx_memory_records_dots_projection
         ON memory_records(kind, updated_at DESC, id)
         WHERE (source_task_id='${DOTS_TASK_ID}' OR json_extract(metadata_json, '$.dotsPrivateGateway')=1)
@@ -1058,6 +1063,8 @@ export class AppDatabase {
       CREATE INDEX IF NOT EXISTS idx_usage_events_ts ON usage_events(ts);
       CREATE INDEX IF NOT EXISTS idx_usage_events_session ON usage_events(session_file, ts);
       CREATE INDEX IF NOT EXISTS idx_usage_events_provider ON usage_events(provider);
+      -- 按任务回看用量：只按 entry_id 主键或 session_file 走索引会把 recent ts 段整段扫过。
+      CREATE INDEX IF NOT EXISTS idx_usage_events_task_ts ON usage_events(task_id, ts);
       CREATE TABLE IF NOT EXISTS usage_backfill_state (
         session_file TEXT PRIMARY KEY,
         last_entry_id TEXT,
@@ -1389,6 +1396,10 @@ export class AppDatabase {
     this.ensureLibraryItemColumns();
     this.ensureLibraryColumn("library_items", "trashed_at", "INTEGER");
     this.ensureLibraryColumn("library_items", "note_metadata", "TEXT");
+    // 资料库列表的真实查询形状：space_id + trashed_at IS NULL + ORDER BY updated_at DESC。
+    // 已有 (space_id, collection_id, updated_at) 只能命中前缀，排序仍要临时 B-TREE。
+    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_library_items_space_active
+      ON library_items(space_id, trashed_at, updated_at DESC)`);
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS library_versions (
         id TEXT PRIMARY KEY,
@@ -1875,6 +1886,12 @@ export class AppDatabase {
         task_id TEXT,
         FOREIGN KEY (job_id) REFERENCES cron_jobs(id)
       );
+      -- 列表页每条自动化都要算 run_count（相关子查询）；缺索引时 cron_runs 被整表扫 N 次。
+      CREATE INDEX IF NOT EXISTS idx_cron_runs_job_started ON cron_runs(job_id, started_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_cron_runs_status_started ON cron_runs(status, started_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_cron_runs_task ON cron_runs(task_id);
+      CREATE INDEX IF NOT EXISTS idx_cron_jobs_enabled_updated ON cron_jobs(enabled, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_cron_jobs_updated ON cron_jobs(updated_at DESC);
 
       CREATE TABLE IF NOT EXISTS gateway_sidebar_conversations (
         task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
@@ -2215,6 +2232,16 @@ export class AppDatabase {
       this.db.exec("UPDATE tasks SET done_acked_at = updated_at");
     }
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_tasks_project_id ON tasks(project_id)");
+    // 热查询覆盖索引（PR6，test:db-query-plan 巡检）：空间内排序列出、空间归档视图、
+    // 到期/逾期看板。缺索引时这三条都是 tasks 全表扫描 + 临时 B-TREE 排序。
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_tasks_space_order
+        ON tasks(space_id, space_sort_order, updated_at, id);
+      CREATE INDEX IF NOT EXISTS idx_tasks_space_archived_updated
+        ON tasks(space_id, archived, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_tasks_archived_due
+        ON tasks(archived, due_at);
+    `);
 
     // P1.5：任务执行工作区生命周期状态（归档/回收/孤儿）；与 tasks.archived 并存
     this.db.exec(`
