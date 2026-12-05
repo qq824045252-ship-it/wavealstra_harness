@@ -14,6 +14,13 @@ const SAME_ERROR_WARN_COUNT = 3;
 const SAME_ERROR_BLOCK_COUNT = 4;
 const NON_RETRYABLE_BLOCK_COUNT = 2;
 const CONSECUTIVE_ERROR_ROUNDS_LIMIT = 6;
+/**
+ * Sliding window over the last calls of a run: catches A → B → A → B alternation, which never
+ * grows a consecutive streak (each switch resets it) but still burns the whole turn budget.
+ */
+const CALL_WINDOW_SIZE = 10;
+const WINDOW_ERROR_COUNT = 3;
+const WINDOW_UNCHANGED_COUNT = 5;
 
 interface NonRetryableRule {
   readonly pattern: RegExp;
@@ -87,6 +94,8 @@ export function turnBudgetNotice(turns: number, maxTurns: number | undefined): s
 
 interface RunLoopState {
   runKey: string;
+  /** The last calls of this run, oldest first: the alternation window. */
+  recentCalls: Array<{ key: string; errored: boolean; digest: string }>;
   sameCallKey?: string;
   sameCallCount: number;
   sameCallOutputDigest?: string;
@@ -100,6 +109,11 @@ interface RunLoopState {
    */
   blockedErrorCalls: Set<string>;
   consecutiveErrorRounds: number;
+  /**
+   * Calls the model pushed after the guard already blocked one in this run. The first block asks
+   * for a text-only wrap-up; the second one ends the run instead of burning the turn budget.
+   */
+  blockedAfterTripCount: number;
 }
 
 function appendResultNote(result: ToolExecutionResult, note: string): ToolExecutionResult {
@@ -110,6 +124,19 @@ function appendResultNote(result: ToolExecutionResult, note: string): ToolExecut
 
 function identicalCallWarnCount(state: RunLoopState): number {
   return state.sameCallErrored ? IDENTICAL_CALL_WARN_COUNT : IDENTICAL_SUCCESS_WARN_COUNT;
+}
+
+/**
+ * Repetition of one exact call inside the sliding window, whatever else was called in between:
+ * the same call failing `WINDOW_ERROR_COUNT` times, or returning the same output
+ * `WINDOW_UNCHANGED_COUNT` times, is a loop rather than progress.
+ */
+function windowTrip(state: RunLoopState, callKey: string): "error" | "unchanged" | undefined {
+  const matches = state.recentCalls.filter(entry => entry.key === callKey);
+  if (matches.filter(entry => entry.errored).length >= WINDOW_ERROR_COUNT) return "error";
+  const successes = matches.filter(entry => !entry.errored);
+  if (successes.length >= WINDOW_UNCHANGED_COUNT && new Set(successes.map(entry => entry.digest)).size === 1) return "unchanged";
+  return undefined;
 }
 
 /**
@@ -126,12 +153,14 @@ export class DurableToolLoopGuard {
     if (existing && existing.runKey === runKey) return existing;
     const fresh: RunLoopState = {
       runKey,
+      recentCalls: [],
       sameCallCount: 0,
       sameCallErrored: false,
       toolErrorStreaks: new Map(),
       blockedNonRetryableTools: new Set(),
       blockedErrorCalls: new Set(),
       consecutiveErrorRounds: 0,
+      blockedAfterTripCount: 0,
     };
     this.states.set(conversationId, fresh);
     return fresh;
@@ -141,28 +170,34 @@ export class DurableToolLoopGuard {
     if (call.parent) return undefined;
     const state = this.stateFor(conversationId, runKey);
     if (state.consecutiveErrorRounds >= CONSECUTIVE_ERROR_ROUNDS_LIMIT) {
-      return {
-        block: `${LOOP_GUARD_TAG} 本轮已连续 ${state.consecutiveErrorRounds} 轮所有工具调用全部失败，已熔断本轮工具执行。请立即停止调用工具，直接向用户总结已完成进度与遇到的阻碍并结束回复。`,
-      };
+      return this.trip(state, `${LOOP_GUARD_TAG} 本轮已连续 ${state.consecutiveErrorRounds} 轮所有工具调用全部失败，已熔断本轮工具执行。请立即停止调用工具，直接向用户总结已完成进度与遇到的阻碍并结束回复。`);
     }
     if (state.blockedNonRetryableTools.has(call.name)) {
-      return {
-        block: `${LOOP_GUARD_TAG} 工具 ${call.name} 此前已连续命中不可重试的宿主限制，已阻止继续重试。请不要再调用此工具，改用其他方式或直接向用户说明该限制。`,
-      };
+      return this.trip(state, `${LOOP_GUARD_TAG} 工具 ${call.name} 此前已连续命中不可重试的宿主限制，已阻止继续重试。请不要再调用此工具，改用其他方式或直接向用户说明该限制。`);
     }
     const callKey = `${call.name}::${canonicalJson(call.arguments)}`;
     if (state.blockedErrorCalls.has(callKey)) {
-      return {
-        block: `${LOOP_GUARD_TAG} 已阻止重复调用：工具 ${call.name} 使用相同参数已连续返回相同错误且无进展。请修改参数或输入、更换方案，或直接向用户说明阻碍并结束。`,
-      };
+      return this.trip(state, `${LOOP_GUARD_TAG} 已阻止重复调用：工具 ${call.name} 使用相同参数已连续返回相同错误且无进展。请修改参数或输入、更换方案，或直接向用户说明阻碍并结束。`);
     }
     const warnCount = identicalCallWarnCount(state);
     if (state.sameCallKey === callKey && state.sameCallCount >= warnCount) {
-      return {
-        block: `${LOOP_GUARD_TAG} 已阻止第 ${state.sameCallCount + 1} 次重复调用：工具 ${call.name} 使用相同参数已连续重复或无变化 ${state.sameCallCount} 次。请停止重复调用，更换方案或直接向用户汇报结果。`,
-      };
+      return this.trip(state, `${LOOP_GUARD_TAG} 已阻止第 ${state.sameCallCount + 1} 次重复调用：工具 ${call.name} 使用相同参数已连续重复或无变化 ${state.sameCallCount} 次。请停止重复调用，更换方案或直接向用户汇报结果。`);
+    }
+    // A → B → A → B never grows a consecutive streak; count per key inside the window instead.
+    const alternation = windowTrip(state, callKey);
+    if (alternation) {
+      const detail = alternation === "error"
+        ? `最近 ${CALL_WINDOW_SIZE} 次工具调用中已重复失败 ${WINDOW_ERROR_COUNT} 次`
+        : `最近 ${CALL_WINDOW_SIZE} 次工具调用中已无变化地返回同一结果 ${WINDOW_UNCHANGED_COUNT} 次`;
+      return this.trip(state, `${LOOP_GUARD_TAG} 已阻止再次调用：工具 ${call.name} 在${detail}（中间还穿插了其他调用，属于来回打转）。请换一种做法，或直接向用户说明结果并结束回复。`);
     }
     return undefined;
+  }
+
+  /** Every block counts: the second one ends the run (see `afterTool`). */
+  private trip(state: RunLoopState, block: string): { block: string } {
+    state.blockedAfterTripCount += 1;
+    return { block };
   }
 
   afterTool(
@@ -184,6 +219,13 @@ export class DurableToolLoopGuard {
 
     const callKey = `${call.name}::${canonicalJson(call.arguments)}`;
     const outputDigest = shortDigest(text);
+    // Only executed calls enter the window: a call the guard itself blocked says nothing new about
+    // the tool, and counting it would make the window trip on its own blocks.
+    const blockedCall = (result.diagnostics ?? []).some(item => item.code === "blocked");
+    if (!blockedCall) {
+      state.recentCalls.push({ key: callKey, errored: isError, digest: outputDigest });
+      if (state.recentCalls.length > CALL_WINDOW_SIZE) state.recentCalls.splice(0, state.recentCalls.length - CALL_WINDOW_SIZE);
+    }
     if (isError) {
       if (state.sameCallKey === callKey) state.sameCallCount += 1;
       else {
@@ -229,8 +271,11 @@ export class DurableToolLoopGuard {
       }
     }
 
-    if (!notes.length) return undefined;
-    return appendResultNote(result, notes.join("\n"));
+    const next = notes.length ? appendResultNote(result, notes.join("\n")) : result;
+    // 熔断后再被拦一次就物理刹车：给这一轮所有结果打上 terminate，由 Pi 原生结束本轮，
+    // 不再陪着模型空转到轮次上限。首次熔断只给提示，模型仍有一次纯文本收尾的机会。
+    if (state.blockedAfterTripCount >= 2) return { ...next, control: { ...next.control, terminate: true } };
+    return notes.length ? next : undefined;
   }
 
   recordRoundOutcome(conversationId: string, runKey: string, totalTools: number, errorTools: number): void {

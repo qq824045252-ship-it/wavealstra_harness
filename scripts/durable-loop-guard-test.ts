@@ -161,6 +161,57 @@ function testTurnBudgetNoticeScaling(): void {
   assert.equal(normalizeToolErrorSignature("err 1796350180979 abcdef0123456789"), "err <epoch> <hex>");
 }
 
+/**
+ * A → B → A → B：每次切换都会重置连续计数，但总调用次数照样烧穿轮次预算。
+ * 滑动窗口按 callKey 在最近 10 次调用里数，命中后第一次只提示收尾，第二次直接 terminate。
+ */
+function testAlternationWindowAndHardBrake(): void {
+  const guard = new DurableToolLoopGuard();
+  const callA = { name: "alt_a", arguments: { q: "same" } };
+  const callB = { name: "alt_b", arguments: { q: "same" } };
+  const errA: ToolExecutionResult = { isError: true, output: [{ type: "text", text: "alt_a failed" }] };
+  const errB: ToolExecutionResult = { isError: true, output: [{ type: "text", text: "alt_b failed" }] };
+  const run = (call: typeof callA, result: ToolExecutionResult) => {
+    assert.equal(guard.beforeTool("c1", "r1", call), undefined, `${call.name} still runs before the window trips`);
+    guard.afterTool("c1", "r1", call, result, true);
+  };
+  run(callA, errA); run(callB, errB);
+  run(callA, errA); run(callB, errB);
+  run(callA, errA); run(callB, errB);
+  const trippedA = guard.beforeTool("c1", "r1", callA);
+  assert.ok(trippedA?.block.includes(LOOP_GUARD_TAG) && trippedA.block.includes("来回打转"),
+    "alternating A/B must trip on the 3rd failure of one key inside the window");
+  const firstBlocked: ToolExecutionResult = { isError: true, diagnostics: [{ severity: "error", code: "blocked", message: trippedA!.block }] };
+  const firstAfter = guard.afterTool("c1", "r1", callA, firstBlocked, true);
+  assert.equal(firstAfter?.control?.terminate, undefined, "the first block only asks for a text wrap-up");
+
+  const trippedB = guard.beforeTool("c1", "r1", callB);
+  assert.ok(trippedB?.block.includes(LOOP_GUARD_TAG), "the other half of the loop is blocked too");
+  const secondBlocked: ToolExecutionResult = { isError: true, diagnostics: [{ severity: "error", code: "blocked", message: trippedB!.block }] };
+  assert.equal(guard.afterTool("c1", "r1", callB, secondBlocked, true)?.control?.terminate, true,
+    "ignoring the first block ends the run instead of burning the turn budget");
+  // Every result of that round must ask to terminate, or Pi keeps the run alive.
+  const lateSuccess: ToolExecutionResult = { output: [{ type: "text", text: "ok" }] };
+  assert.equal(guard.afterTool("c1", "r1", { name: "other_tool", arguments: {} }, lateSuccess, false)?.control?.terminate, true,
+    "once braked, the whole round terminates");
+
+  // 正常探索不该被干预：10 次各不相同、有进展的调用零拦截。
+  const normal = new DurableToolLoopGuard();
+  for (let index = 0; index < 10; index += 1) {
+    const call = { name: "read", arguments: { path: `file-${index}.ts` } };
+    assert.equal(normal.beforeTool("c2", "r2", call), undefined, `normal exploration ${index} must not be blocked`);
+    normal.afterTool("c2", "r2", call, { output: [{ type: "text", text: `content ${index}` }] }, false);
+  }
+  // 无变化轮询 5 次才拦：前 4 次零干预。
+  const poll = new DurableToolLoopGuard();
+  const pollCall = { name: "read", arguments: { path: "status.json" } };
+  for (let index = 0; index < 4; index += 1) {
+    assert.equal(poll.beforeTool("c3", "r3", pollCall), undefined, `poll ${index} must run`);
+    poll.afterTool("c3", "r3", pollCall, { output: [{ type: "text", text: "same" }] }, false);
+  }
+  assert.ok(poll.beforeTool("c3", "r3", pollCall) === undefined, "the 5th identical poll still runs (consecutive warn handles it)");
+}
+
 async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), "mybuddy-loop-guard-"));
   const model: Model<any> = {
@@ -189,7 +240,7 @@ async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
   const observedNotices: string[] = [];
   const observedToolTexts: string[] = [];
   let genCount = 0;
-  let scenario: "host_error_loop" | "turn_budget" = "host_error_loop";
+  let scenario: "host_error_loop" | "turn_budget" | "alternation" = "host_error_loop";
 
   const models: Models = Object.assign(createModels(), {
     getAuth: async () => undefined,
@@ -216,6 +267,9 @@ async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
           } else {
             msg = reply([{ type: "text", text: "stopped after loop guard" }], "stop");
           }
+        } else if (scenario === "alternation") {
+          // 同样的两次失败调用来回切换：不靠连续计数，只能靠窗口拦。
+          msg = reply([{ type: "toolCall", id: `alt-${genCount}`, name: genCount % 2 === 1 ? "alt_a" : "alt_b", arguments: {} }], "toolUse");
         } else {
           // Turn budget scenario with maxTurns=5: keep calling ok_tool until final-turn TURN_BUDGET notice arrives.
           const sawFinal = lastMsg?.role === "user" && typeof lastMsg.content === "string" && lastMsg.content.includes("最后一次生成机会");
@@ -262,6 +316,18 @@ async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
           parameters: { type: "object", properties: { step: { type: "number" } } },
           execute: async (args) => ({ output: [{ type: "text", text: `ok ${JSON.stringify(args)}` }] }),
         },
+        {
+          name: "alt_a",
+          description: "fails the same way every time",
+          parameters: { type: "object", properties: {} },
+          execute: async () => ({ isError: true, output: [{ type: "text", text: "alt_a failed" }] }),
+        },
+        {
+          name: "alt_b",
+          description: "fails the other half of the loop",
+          parameters: { type: "object", properties: {} },
+          execute: async () => ({ isError: true, output: [{ type: "text", text: "alt_b failed" }] }),
+        },
       ],
     });
 
@@ -283,6 +349,45 @@ async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
     assert.equal(settled2.status, "done", "run must finish cleanly via final-turn TURN_BUDGET notice instead of turn_limit");
     await runtime.conversation.waitForIdle(ctx);
     assert.ok(observedNotices.some(n => n.includes(TURN_BUDGET_TAG) && n.includes("最后一次生成机会")), "final-turn TURN_BUDGET notice must reach model");
+
+    // Scenario 3: A → B → A → B 交替失败，必须在约 10 轮内被硬刹车，而不是烧到 maxTurns。
+    scenario = "alternation";
+    genCount = 0;
+    observedNotices.length = 0;
+    const sub3 = await runtime.submit("alternate two failing tools", "req-alternation");
+    const settled3 = await sub3.wait(ctx);
+    // control.terminate 按 Pi 语义结束本轮且不再请求模型：这一轮没有文本答复，结算为 unanswered。
+    // 这正是硬刹车的取舍——宁可这一轮没有答复，也不要空转到轮次上限。
+    assert.equal(settled3.status, "unanswered", "a terminated round settles without another model request");
+    await runtime.conversation.waitForIdle(ctx);
+    assert.ok(genCount <= 10, `alternation must stop within 10 generations（actual ${genCount}）`);
+  } finally {
+    await runtime?.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** installExtension() 重装扩展（Code Mode 预热、native 工具重建）不能重置本轮熔断状态。 */
+async function testInstallExtensionKeepsLoopState(): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), "mybuddy-loop-guard-install-"));
+  let runtime: DurableBotRuntime | undefined;
+  try {
+    runtime = await DurableBotRuntime.open({
+      directory: dir, cwd: dir, storage: new MemoryStorage(), taskId: "test-loop-guard-install",
+      models: Object.assign(createModels(), { getAuth: async () => undefined, getModel: () => undefined }),
+      model: undefined, toolMode: "native", instructions: () => "test", onSnapshot: () => {},
+    });
+    const guard = (runtime as unknown as { loopGuard: DurableToolLoopGuard }).loopGuard;
+    const call = { name: "alt_a", arguments: { q: "same" } };
+    for (let index = 0; index < 3; index += 1) {
+      guard.beforeTool("c", "run", call);
+      guard.afterTool("c", "run", call, { isError: true, output: [{ type: "text", text: "alt_a failed" }] }, true);
+    }
+    assert.ok(guard.beforeTool("c", "run", call)?.block.includes(LOOP_GUARD_TAG), "guard trips before the reinstall");
+    (runtime as unknown as { installExtension(): void }).installExtension();
+    assert.equal((runtime as unknown as { loopGuard: DurableToolLoopGuard }).loopGuard, guard,
+      "installExtension must keep the same guard instance");
+    assert.ok(guard.beforeTool("c", "run", call)?.block.includes(LOOP_GUARD_TAG), "the trip survives the reinstall");
   } finally {
     await runtime?.close();
     rmSync(dir, { recursive: true, force: true });
@@ -302,9 +407,13 @@ async function main(): Promise<void> {
   console.log("PASS testConsecutiveAllErrorRoundsCircuitBreaker");
   testTurnBudgetNoticeScaling();
   console.log("PASS testTurnBudgetNoticeScaling");
+  testAlternationWindowAndHardBrake();
+  console.log("PASS testAlternationWindowAndHardBrake");
   await testEndToEndRuntimeBudgetAndLoopGuard();
   console.log("PASS testEndToEndRuntimeBudgetAndLoopGuard");
-  console.log("[durable-loop-guard] 7 behavior groups passed");
+  await testInstallExtensionKeepsLoopState();
+  console.log("PASS testInstallExtensionKeepsLoopState");
+  console.log("[durable-loop-guard] 9 behavior groups passed");
 }
 
 void main().catch(error => {
