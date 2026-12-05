@@ -21,6 +21,8 @@ export function withShellTerminalGuidance(tool: ToolRegistration): ToolRegistrat
   return { ...tool, description,
     execute: async (args, api, context) => {
       const result = await tool.execute(args, api, context);
+      // A park (kind sleep/wait) carries no output to scan; pass it through unchanged.
+      if ("kind" in result) return result;
       const structured = result.structuredOutput;
       const text = [result.output?.filter(part => part.type === "text").map(part => part.text).join("\n") ?? "",
         structured && typeof structured === "object" && "output" in structured && typeof structured.output === "string" ? structured.output : ""].join("\n");

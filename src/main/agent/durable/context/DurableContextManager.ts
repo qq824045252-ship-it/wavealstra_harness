@@ -508,14 +508,14 @@ export class DurableContextManager {
    * - 其他情况（原生手动/溢出/BC 故障）：若原生输入可能撑爆窗口，用自己的有界摘要替代，
    *   保证 fallback 的摘要请求本身一定装得下；否则沿用原生行为。
    */
-  async beforeCompact(input: { reason: CompactionReason; messages: readonly Message[]; entries?: readonly EntryRecord[]; firstKept?: number }, api: HookApi, ctx: Context): Promise<{ decline: true } | { summary: string } | undefined> {
-    if (this.mutating) return { decline: true };
+  async beforeCompact(input: { reason: CompactionReason; messages: readonly Message[]; entries?: readonly EntryRecord[]; firstKept?: number }, api: HookApi, ctx: Context): Promise<{ kind: "decline" } | { kind: "summary"; summary: string } | undefined> {
+    if (this.mutating) return { kind: "decline" };
     this.mutating = true;
     try { return await this.prepareNativeCompact(input, api, ctx); }
     finally { this.mutating = false; }
   }
 
-  private async prepareNativeCompact(input: { reason: CompactionReason; messages: readonly Message[]; entries?: readonly EntryRecord[]; firstKept?: number }, api: HookApi, ctx: Context): Promise<{ decline: true } | { summary: string } | undefined> {
+  private async prepareNativeCompact(input: { reason: CompactionReason; messages: readonly Message[]; entries?: readonly EntryRecord[]; firstKept?: number }, api: HookApi, ctx: Context): Promise<{ kind: "decline" } | { kind: "summary"; summary: string } | undefined> {
     // 用户显式选择“按比例压缩（Pi 原生）”时，不参与原生压缩协调，完全沿用 Pi 行为。
     if (this.engine !== "billion-context") return undefined;
     const policy = this.resolvePolicy();
@@ -528,18 +528,18 @@ export class DurableContextManager {
         // Only the official compaction task may advance a busy conversation's head. A summary-only
         // hook retires whole completed exchanges; media and unfinished exchanges remain protected.
         // Signed thinking is kept verbatim in cold originals, not rewritten inside an active message.
-        if (!input.entries || input.firstKept === undefined) return { decline: true };
+        if (!input.entries || input.firstKept === undefined) return { kind: "decline" };
         const view = await this.host.conversation.context(ctx);
         const prefixIds = new Set<number>(input.entries.map(entry => entry.id));
         const cut = view.entries.findIndex(entry => entry.id === input.firstKept);
-        if (cut < 1 || JSON.stringify(view.entries.slice(0, cut).map(entry => entry.id)) !== JSON.stringify(input.entries.map(entry => entry.id))) return { decline: true };
+        if (cut < 1 || JSON.stringify(view.entries.slice(0, cut).map(entry => entry.id)) !== JSON.stringify(input.entries.map(entry => entry.id))) return { kind: "decline" };
         const recent = view.entries.filter(entry => entry.model?.length).slice(-3);
-        if (recent.some(entry => prefixIds.has(entry.id)) || !safeSummaryPrefix(input.entries)) return { decline: true };
+        if (recent.some(entry => prefixIds.has(entry.id)) || !safeSummaryPrefix(input.entries)) return { kind: "decline" };
         // Existing BC blocks are indivisible too. Compose wholly-contained committed summaries;
         // never summarize the raw originals of a block that straddles the SDK's fixed boundary.
         for (const block of topLevelBlocks(this.kernelState)) {
           const ids = this.blockEntryIds(block);
-          if (ids.some(id => prefixIds.has(id)) && ids.some(id => !prefixIds.has(id))) return { decline: true };
+          if (ids.some(id => prefixIds.has(id)) && ids.some(id => !prefixIds.has(id))) return { kind: "decline" };
         }
         const build = this.buildCoreMessages(input.messages, input.entries);
         const projected = this.renderProjected(build, this.kernelState);
@@ -561,7 +561,7 @@ export class DurableContextManager {
           nativeCommit: { taskId: api.taskId, firstKept: input.firstKept, summaryDigest: nativeSummaryDigest(summary) },
           afterTokens, message: "BC 前缀摘要已准备，等待原生边界提交" }, ctx);
         this.rebaseNeeded = true;
-        return { summary };
+        return { kind: "summary", summary };
       }
       // Neither our text-only summarizer nor Pi's native summary serializer can preserve
       // opaque media. Decline BEFORE the small-input native fallback as well: returning
@@ -573,7 +573,7 @@ export class DurableContextManager {
       ))) {
         this.fail("无法安全整理包含图片或其他非文本附件的历史，原始附件仍保留",
           new Error("文本摘要不能替代原始附件；请保留当前历史并切换更大窗口模型，或缩小输入后重试。"));
-        return { decline: true };
+        return { kind: "decline" };
       }
       const inputBudget = Math.max(4_096, Math.floor(policy.window * 0.45));
       const inputTokens = Math.max(estimateMessages(input.messages), input.messages.reduce((total, message) => total + estimateMessageTokens(message), 0));
@@ -587,11 +587,11 @@ export class DurableContextManager {
         ...(input.firstKept !== undefined ? { nativeCommit: { taskId: api.taskId, firstKept: input.firstKept,
           summaryDigest: nativeSummaryDigest(summary) } } : {}),
         afterTokens: estimateTextTokens(summary), message: "有界摘要已准备，等待原生压缩边界提交" }, ctx);
-      return { summary };
+      return { kind: "summary", summary };
     } catch (error) {
       if (operation) await this.rejectOperation(operation, error);
       this.fail("原生压缩兜底摘要失败", error);
-      return { decline: true };
+      return { kind: "decline" };
     }
   }
 

@@ -40,7 +40,9 @@ import {
   type Conversation, type ConversationWatch, type ConversationView, type EntryRecord, type EnvTarget, type JsonObject,
   type LiveState, type InboxState, type Storage, type TaskId, type ToolRegistration, type ToolTaskInput, type UserInput, type Cursor, type UsageState, type Submission, type ToolHooks, type EntryId, type HookApi,
 } from "@earendil-works/pi-durable";
-import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { CodingTools, createReadTool } from "@earendil-works/pi-durable/tools";
+import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
+import { getPiImageProcessor } from "../../platform/pi-images";
 import { capabilityResultFromDetails } from "../../../shared/capability-result";
 import { searchReportFromDetails } from "../../../shared/web-search";
 import { consultReportFromDetails } from "../../../shared/multi-model-consult";
@@ -58,7 +60,6 @@ import type { DurableStorageLease } from "./DurableStorageLease";
 import { durableStorageOwnerState } from "./DurableStorageLease";
 import { durableCompletedTurns } from "./DurableTurnProjection";
 import { activityTimeOrUndefined, latestActivityTime } from "../../../../shared/src/activity-time";
-import { withDurableImageRead } from "./DurableImages";
 import { NATIVE_FILE_READ_ATTEMPT, withDurableFileReadEvidence } from "./DurableFileReadEvidence";
 import { withMissingFileRecovery } from "./DurableMissingFile";
 import { createAgentSettingsManager, getAgentBashShellPath } from "../../agent-shell-settings";
@@ -405,6 +406,9 @@ export class DurableBotRuntime {
         if (!opened) throw new Error("前台工具无法持久化本次执行凭据。");
         return opened.commit(operation, context);
       }, fork => { if (runtime) runtime.latestPredictionFork = fork; }));
+    // Pi 1.6+：任何工具（MCP、Code Mode 的 image()、自定义工具）产出的图片在提交给模型前按当前模型上限
+    // 适配一次，并附带 info 诊断；装在 bot 扩展之后，才能看到所有工具的结果。
+    registry.install(createFitImagesExtension(getPiImageProcessor()));
     let harness: Harness | undefined;
     try {
       harness = await Harness.open(storage, {
@@ -574,6 +578,7 @@ export class DurableBotRuntime {
       (call, api, context) => this.recordSkillRead(call, api, context), (id, context) => this.harness.getTask(id, context),
       (conversationId, context) => this.contextManagerFor(conversationId, context), this.harness.commit.bind(this.harness),
       fork => { this.latestPredictionFork = fork; }));
+    this.registry.install(createFitImagesExtension(getPiImageProcessor()));
   }
 
   /** Harness settings getter 的同步窗口来源；未知时返回 0，让策略回退保守值。 */
@@ -1769,10 +1774,13 @@ export class DurableBotRuntime {
  * 平台判定见 `platform/shell-tools.ts`（业务侧不再直接判断 process.platform）。
  */
 function codingTools(directory: string, readonlyShell?: () => boolean): ToolRegistration[] {
+  // Pi 1.8：read 自己用 ImageProcessor 处理图片（流式解码、EXIF 摆正、BMP→PNG、按模型上限缩放），
+  // 取代原先「先让 read 报 unsupported_image，再手写重读一遍文件 + Photon resizeImage」的补偿。
+  const read = createReadTool({ images: getPiImageProcessor() });
   return [
     ...(CodingTools.tools ?? []).map(tool => {
       if (tool.name === "write" || tool.name === "edit") return withAdmittedFileMutationPath(tool);
-      if (tool.name === "read") return withWindowsBashWorkspacePath(withMissingFileRecovery(withDurableFileReadEvidence(withDurableImageRead(tool))));
+      if (tool.name === "read") return withWindowsBashWorkspacePath(withMissingFileRecovery(withDurableFileReadEvidence(read)));
       return withDurableArtifactRegistration(tool, directory);
     }),
     ...createPlatformShellTools().map(tool => withDurableArtifactRegistration(tool, directory)),
@@ -2142,6 +2150,8 @@ function botExtension(
       const scope = await toolRecoveryScope(api, context);
       if (scope && scope.kind !== "report-only") await api.memo(OFFICE_RECOVERY_CREATE_MEMO, true, context);
       const result = await tool.execute(args, api, context);
+      // A park (kind sleep/wait) has no details to register; it must reach the harness untouched.
+      if ("kind" in result) return result;
       const detail = result.details;
       if (!result.isError && (scope || dotsToolOwners.has(api.taskId)) && detail && typeof detail === "object" && !Array.isArray(detail) &&
         detail.status === "created" && typeof detail.path === "string") {
@@ -2194,15 +2204,9 @@ function botExtension(
       if (!manager) return undefined;
       // BC 安全文本前缀通过 SDK 提交真实 head；受保护的固定 cut 拒绝，手动/溢出仍使用有界 fallback。
       const decision = await manager.beforeCompact({ reason: compaction.reason, messages: compaction.messages, entries: compaction.entries, firstKept: compaction.firstKept }, api, context);
-      if (decision === undefined) {
-        manager.markNativeCompaction();
-        return undefined;
-      }
-      if ("summary" in decision) {
-        manager.markNativeCompaction();
-        return { kind: "summary" as const, summary: decision.summary };
-      }
-      return { kind: "decline" as const };
+      // 管理器与 Pi 用同一个契约（kind），只有 decline 表示原生边界不提交。
+      if (decision?.kind !== "decline") manager.markNativeCompaction();
+      return decision;
     } }), hook(GenerationTask, { beforeRequest: async (request, api, context) => {
       // Same signal-keyed contract as modelRequestGuards: the invocation signal identifies the request.
       setRequestTraceBoundary(context.abortSignal, traceBoundary(api, "stream"));

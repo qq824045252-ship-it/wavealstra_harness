@@ -226,6 +226,8 @@ export function withDurableArtifactRegistration(tool: ToolRegistration, director
         }
       }
       const result = await tool.execute(args, api, context);
+      // A park (kind sleep/wait) is not a result: it has no structuredOutput to inspect.
+      if ("kind" in result) return result;
       const receipt = z.object({ exitCode: z.literal(0), output: z.string(), truncated: z.literal(false) }).safeParse(result.structuredOutput);
       if (target && before !== undefined && !result.isError && receipt.success && !receipt.data.output.trim()) {
         try { await register(target, api, context, directory, { previousDigest: before }); }

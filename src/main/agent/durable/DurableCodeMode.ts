@@ -54,6 +54,9 @@ export function createDurableCodeMode(
     } });
     try {
       let result = await createCodemodeTool({ sandbox, models: false }).execute({ code: args.code }, proxy, context);
+      // Pi 1.6+: execute() may park (kind sleep/wait) instead of returning a result. A park carries no
+      // output/details, so it must reach the harness untouched or the run loses its suspension.
+      if ("kind" in result) return result;
       if (fileOperations.length && result.details && typeof result.details === "object" && !Array.isArray(result.details))
         result = { ...result, details: { ...result.details, fileOperations } };
       if (presentations.size && result.details && typeof result.details === "object" && !Array.isArray(result.details)

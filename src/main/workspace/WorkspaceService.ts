@@ -1,6 +1,7 @@
 import { cp, open, lstat, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { cadCraftExtension } from "../../shared/cadcraft";
+import { getPiImageProcessor } from "../platform/pi-images";
 import { MANIFEST_FILENAME, MANIFEST_TMP_SUFFIX } from "../task/TaskExecutionWorkspace";
 import type {
   ArtifactKind,
@@ -253,12 +254,10 @@ export async function officeTextPreview(kind: string, dataUri: string, name: str
  * （width×height×4）才是滚动时反复 evict/重解的根源，CSS 的 maxHeight 不减少它。
  */
 const IMAGE_THUMBNAIL_MAX_EDGE = 1280;
-/** 清单 P0：缩略图质量 q60（源为 webp 时 pi 保持 webp 编码） */
-const IMAGE_THUMBNAIL_JPEG_QUALITY = 60;
 /** 缩略图体积预算：超了让 pi 继续降质/降尺寸，别拿 1MB 的副本当缩略图 */
 const IMAGE_THUMBNAIL_MAX_BYTES = 320 * 1024;
 /**
- * 内联等待预算（实测 pi/photon 解一张 12.6MP 的 JPEG 要约 1.2s，0.9MP 约 0.1s）：
+ * 内联等待预算（Pi 1.8 的 pi-images 流式解码：12MP JPEG 约 0.2s，0.9MP 约 0.03s）：
  * 超出预算就先按原图字节回协议请求，生成继续在后台跑完并进缓存。
  * 缩略图是"下一次看同一张图"的收益，绝不能变成首屏新增的等待。
  */
@@ -303,8 +302,8 @@ function touchThumbnailCache(key: string, value: ThumbnailBytes | undefined): vo
 }
 
 /**
- * 全局并发上限（2）：pi 的 resizeImage 每次调用都会 new 一个 worker 线程。
- * 一条 38 图的消息会并发打进来 38 个 readContent，不限流就是 38 个线程 + 38 份 wasm。
+ * 全局并发上限（2）：一条 38 图的消息会并发打进来 38 个 readContent。
+ * pi-images 是共享实例 + 调用线程解码，峰值内存随并发线性上升，所以仍然限流。
  */
 let thumbnailFreeSlots = 2;
 const thumbnailWaiters: Array<() => void> = [];
@@ -357,39 +356,22 @@ function imageIntrinsicSize(buffer: Buffer): { width: number; height: number } |
   return null;
 }
 
-/**
- * 懒加载 pi 的 resizeImage —— 这里必须是动态 import，不能静态 import。
- *
- * pi 的 barrel（dist/index.js）在模块求值阶段就会拉进 cli/config 初始化，而
- * config.js 依赖 import.meta.url；任何间接 import 到本文件的 esbuild CJS 测试
- * bundle（chat-markdown 等）都会在加载期直接抛 ERR_INVALID_ARG_TYPE。
- * 动态 import 把 pi 的求值推迟到「真的要产缩略图」那一刻，测试与不需要缩略图
- * 的调用方完全不碰它。resizeImage 本身跑 worker 线程，worker 起不来时它会自己
- * 回落 in-process，所以缩略图最坏情况只是慢，不会让预览报错。
- */
-let piImageResize: Promise<typeof import("@earendil-works/pi-coding-agent")> | null = null;
-function loadPiImageResize(): Promise<typeof import("@earendil-works/pi-coding-agent")> {
-  piImageResize ??= import("@earendil-works/pi-coding-agent");
-  return piImageResize;
-}
-
 /** 真做一次降采样（不含缓存/限流）：只在确实缩小过时返回。字节留在主进程。 */
 async function resizeToThumbnail(buffer: Buffer, ext: string): Promise<ThumbnailBytes | undefined> {
   try {
-    const { resizeImage } = await loadPiImageResize();
-    const resized = await resizeImage(buffer, imageMime(ext), {
+    // Pi 1.8：共享 pi-images 实例（空闲 2s 释放内存），不再每张图 new 一个 Photon worker 线程。
+    const resized = await getPiImageProcessor().prepare(buffer, imageMime(ext), {
       maxWidth: IMAGE_THUMBNAIL_MAX_EDGE,
       maxHeight: IMAGE_THUMBNAIL_MAX_EDGE,
       maxBytes: IMAGE_THUMBNAIL_MAX_BYTES,
-      jpegQuality: IMAGE_THUMBNAIL_JPEG_QUALITY,
     });
     // 原图本来就在显示尺寸内时，再产一份等大副本只是白占缓存
-    if (!resized?.wasResized || !resized.data) return undefined;
+    if (!resized?.resized) return undefined;
     return {
       data: Buffer.from(resized.data, "base64"),
       mimeType: resized.mimeType,
-      width: resized.width,
-      height: resized.height,
+      width: resized.resized.to.width,
+      height: resized.resized.to.height,
     };
   } catch {
     return undefined;

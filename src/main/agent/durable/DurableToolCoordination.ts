@@ -159,6 +159,8 @@ export function withDurableToolCoordination(tool: ToolRegistration, fallbackCwd:
       finally {
         if (intent) evidence = await api.memo(NATIVE_FILE_EVIDENCE_MEMO, await verifyFileEffect(intent, context.abortSignal), withoutAbortSignal(context));
       }
+      // A park (kind sleep/wait) is not a result: the call has not run, so no file mutation may be registered.
+      if ("kind" in result) return result;
       if (!result.isError && artifactDirectory && typeof fileArgs?.path === "string" && (!evidence || evidence.status === "passed")) {
         const explicit = evidence?.status === "passed" && tool.name === "write" && await registerRecoveryWrite?.(api, context);
         const captured = await registerNativeMutation(fileArgs.path, api, context, artifactDirectory, evidence, explicit || undefined);
