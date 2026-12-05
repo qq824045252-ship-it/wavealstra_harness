@@ -184,6 +184,40 @@ export interface DotsLogWatchSettings {
   checkMinutes: number;
 }
 
+export interface DotsImapAccount {
+  id: string;
+  label: string;
+  imap: { host: string; port: number; secure: boolean; user: string };
+  /** 可选：同一个账号的 CalDAV 日历地址。 */
+  caldav?: { url: string; user?: string };
+}
+
+export interface DotsImapSettings {
+  enabled: boolean;
+  accounts: DotsImapAccount[];
+  checkMinutes: number;
+}
+
+export interface DotsMeetingPrepSettings {
+  enabled: boolean;
+  /** 提前多少分钟生成备忘。 */
+  leadMinutes: number;
+  includeMails: boolean;
+  includeMemories: boolean;
+  includeTodos: boolean;
+  checkMinutes: number;
+}
+
+export interface DotsWaitingForSettings {
+  enabled: boolean;
+  /** 超过多少小时没回音就算超期。 */
+  hours: number;
+  trackMails: boolean;
+  trackReviews: boolean;
+  trackDelegations: boolean;
+  checkMinutes: number;
+}
+
 export const dotsWeatherDefaults: DotsWeatherSettings = {
   enabled: false,
   cities: [],
@@ -238,6 +272,14 @@ export const dotsLogWatchDefaults: DotsLogWatchSettings = {
   enabled: false, files: [], checkMinutes: 5,
 };
 export const dotsLogWatchDefaultPattern = "ERROR|FATAL|PANIC|Unhandled";
+export const dotsImapDefaults: DotsImapSettings = { enabled: false, accounts: [], checkMinutes: 30 };
+export const dotsMeetingPrepDefaults: DotsMeetingPrepSettings = {
+  enabled: false, leadMinutes: 30, includeMails: true, includeMemories: true, includeTodos: true, checkMinutes: 10,
+};
+export const dotsWaitingForDefaults: DotsWaitingForSettings = {
+  // 目前只有「已发邮件无回复」有真实数据源；PR/委派来源待接入，默认不勾选，避免假装在追踪。
+  enabled: false, hours: 48, trackMails: true, trackReviews: false, trackDelegations: false, checkMinutes: 60,
+};
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -490,5 +532,57 @@ export function normalizeDotsLogWatch(input: unknown, fallback?: DotsLogWatchSet
     enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
     files,
     checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 1, 120)),
+  };
+}
+
+export function normalizeDotsImap(input: unknown, fallback?: DotsImapSettings): DotsImapSettings {
+  const source = isObject(input) ? input : {};
+  const base = fallback ?? dotsImapDefaults;
+  let index = 0;
+  const accounts: DotsImapAccount[] = (Array.isArray(source.accounts) ? source.accounts.slice(0, 10) : base.accounts).flatMap(raw => {
+    if (!isObject(raw)) return [];
+    const imap = isObject(raw.imap) ? raw.imap : {};
+    const host = clean(imap.host, 200);
+    const user = clean(imap.user, 200);
+    if (!host || !user) return [];
+    index += 1;
+    const caldav = isObject(raw.caldav) && clean(raw.caldav.url, 500)
+      ? { url: clean(raw.caldav.url, 500), ...(clean(raw.caldav.user, 200) ? { user: clean(raw.caldav.user, 200) } : {}) }
+      : undefined;
+    return [{ id: clean(raw.id, 64) || `imap-${index}`, label: clean(raw.label, 80) || user,
+      imap: { host, port: Math.round(finite(imap.port, 993, 1, 65_535)),
+        secure: typeof imap.secure === "boolean" ? imap.secure : true, user },
+      ...(caldav ? { caldav } : {}) }];
+  });
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
+    accounts,
+    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 5, 720)),
+  };
+}
+
+export function normalizeDotsMeetingPrep(input: unknown, fallback?: DotsMeetingPrepSettings): DotsMeetingPrepSettings {
+  const source = isObject(input) ? input : {};
+  const base = fallback ?? dotsMeetingPrepDefaults;
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
+    leadMinutes: Math.round(finite(source.leadMinutes, base.leadMinutes, 5, 240)),
+    includeMails: typeof source.includeMails === "boolean" ? source.includeMails : base.includeMails,
+    includeMemories: typeof source.includeMemories === "boolean" ? source.includeMemories : base.includeMemories,
+    includeTodos: typeof source.includeTodos === "boolean" ? source.includeTodos : base.includeTodos,
+    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 5, 120)),
+  };
+}
+
+export function normalizeDotsWaitingFor(input: unknown, fallback?: DotsWaitingForSettings): DotsWaitingForSettings {
+  const source = isObject(input) ? input : {};
+  const base = fallback ?? dotsWaitingForDefaults;
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
+    hours: Math.round(finite(source.hours, base.hours, 1, 720)),
+    trackMails: typeof source.trackMails === "boolean" ? source.trackMails : base.trackMails,
+    trackReviews: typeof source.trackReviews === "boolean" ? source.trackReviews : base.trackReviews,
+    trackDelegations: typeof source.trackDelegations === "boolean" ? source.trackDelegations : base.trackDelegations,
+    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 10, 720)),
   };
 }

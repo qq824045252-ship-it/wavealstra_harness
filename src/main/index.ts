@@ -240,6 +240,10 @@ import { UptimeCertResident } from "./dots/residents/UptimeCertResident";
 import { FolderWatcherResident } from "./dots/residents/FolderWatcherResident";
 import { ProcessWatchResident } from "./dots/residents/ProcessWatchResident";
 import { LogWatchResident } from "./dots/residents/LogWatchResident";
+import { ImapCaldavResident, clearImapCredential, imapCredentialState, readImapSecrets, saveImapCredential } from "./dots/residents/ImapCaldavResident";
+import { MeetingPrepResident } from "./dots/residents/MeetingPrepResident";
+import { WaitingForResident } from "./dots/residents/WaitingForResident";
+import { DotsImapAuthIpc } from "../shared/dots-imap-auth";
 import { DotsGitHubAuthIpc } from "../shared/dots-github-auth";
 import { DotsProactiveDelivery } from "./dots/DotsProactiveDelivery";
 import { DotsDiscoveryIpc, normalizeDreamSettings, normalizeRssSubscriptions } from "../shared/dots-discovery";
@@ -1081,6 +1085,79 @@ function registerIpc(): void {
   const dotsFolderWatcher = new FolderWatcherResident({ settings: () => normalizeDotsSettings(dotsSettings()).folderWatcher });
   const dotsProcessWatch = new ProcessWatchResident({ settings: () => normalizeDotsSettings(dotsSettings()).processWatch });
   const dotsLogWatch = new LogWatchResident({ settings: () => normalizeDotsSettings(dotsSettings()).logWatch });
+  const dotsImap = new ImapCaldavResident({ settings: () => normalizeDotsSettings(dotsSettings()).imap,
+    secrets: () => readImapSecrets(getMyBuddyDir()) });
+  // 会前备忘的数据源：Google 日历/邮箱 + IMAP 邮件 + 待办收件箱。
+  const preparedEvents = async (signal: AbortSignal) => {
+    const calendar = await dotsResidentReads.read({ source: "calendar", days: 1 }, [], Date.now(), signal).catch(() => ({ accounts: [] as Array<Record<string, unknown>> }));
+    const events: Array<{ id: string; title: string; startAt: number; attendees: string[] }> = [];
+    for (const account of calendar.accounts ?? []) {
+      const items = (account as { items?: unknown }).items;
+      if (!Array.isArray(items)) continue;
+      for (const item of items as Array<{ title?: string; startsAt?: string }>) {
+        if (!item.startsAt) continue;
+        events.push({ id: `${item.startsAt}:${item.title ?? ""}`, title: item.title ?? "未命名日程",
+          startAt: Date.parse(item.startsAt), attendees: [] });
+      }
+    }
+    const settings = normalizeDotsSettings(dotsSettings());
+    for (const account of settings.imap.enabled ? settings.imap.accounts : []) {
+      const caldav = await dotsImap.events(account, signal).catch(() => []);
+      for (const event of caldav) {
+        const startAt = Date.parse(event.start);
+        if (Number.isFinite(startAt)) events.push({ id: `${account.id}:${event.start}:${event.title}`, title: event.title, startAt, attendees: [] });
+      }
+    }
+    return events;
+  };
+  const dotsMeetingPrep = new MeetingPrepResident({ settings: () => normalizeDotsSettings(dotsSettings()).meetingPrep,
+    ports: {
+      events: signal => preparedEvents(signal),
+      mails: async (query, signal) => {
+        const settings = normalizeDotsSettings(dotsSettings());
+        const items: Array<{ subject: string; from: string }> = [];
+        for (const account of settings.imap.enabled ? settings.imap.accounts : []) {
+          const mails = await dotsImap.mails(account, 3, signal).catch(() => []);
+          items.push(...mails.map(mail => ({ subject: mail.subject, from: mail.from })));
+        }
+        return items.filter(item => !query || `${item.subject} ${item.from}`.toLowerCase().includes(query.toLowerCase())).slice(0, 3);
+      },
+      // 记忆检索端口尚未接线：MemoryKernel 需要一个明确的只读检索口，接线前这里保持空数组。
+      memories: async () => [],
+      todos: async () => (await todoInboxService.listAsync({ statuses: ["inbox", "doing"], limit: 20 }))
+        .map(todo => ({ title: todo.title })),
+    } });
+  // 「发出去了没回音」：发件箱最后几封 vs 收件箱是否出现回复。
+  const dotsWaitingFor = new WaitingForResident({ settings: () => normalizeDotsSettings(dotsSettings()).waitingFor,
+    ports: {
+      sentMails: async signal => {
+        const settings = normalizeDotsSettings(dotsSettings());
+        const items = [];
+        for (const account of settings.imap.enabled ? settings.imap.accounts : []) {
+          const inbox = await dotsImap.mails(account, 20, signal).catch(() => []);
+          const subjects = new Set(inbox.map(mail => mail.subject.replace(/^(?:re|回复)[:：]\s*/iu, "").trim().toLowerCase()));
+          const sent = await dotsImap.mails(account, 5, signal, "Sent").catch(() => []);
+          for (const mail of sent) {
+            const key = mail.subject.replace(/^(?:re|回复)[:：]\s*/iu, "").trim().toLowerCase();
+            items.push({ kind: "mail" as const, key: `imap-sent:${account.id}:${mail.uid}`, title: mail.subject || "无主题",
+              since: Date.parse(mail.date) || Date.now(), replied: subjects.has(key) });
+          }
+        }
+        return items;
+      },
+      reviewRequests: async () => [],
+      delegations: async () => [],
+      upsertTodo: async input => {
+        const existing = (await todoInboxService.listAsync({ statuses: ["inbox", "doing"], limit: 200 }))
+          .find(todo => todo.title === input.title);
+        if (existing) {
+          await todoInboxService.updateAsync({ id: existing.id, expectedUpdatedAt: existing.updatedAt, body: input.body });
+          return "updated" as const;
+        }
+        await todoInboxService.createAsync({ title: input.title, body: input.body, dueAt: input.dueAt });
+        return "created" as const;
+      },
+    } });
   // GitHub 令牌：gh CLI 优先；手填 PAT 走 safeStorage 加密存盘，明文既不进 settings.json 也不回传渲染层。
   ipcMain.handle(DotsGitHubAuthIpc.state, async event => { assertGoogleSettingsSender(event); return gitHubTokenState(getMyBuddyDir()); });
   ipcMain.handle(DotsGitHubAuthIpc.saveToken, async (event, token: unknown) => {
@@ -1094,11 +1171,29 @@ function registerIpc(): void {
     await clearStoredGitHubToken(getMyBuddyDir());
     return gitHubTokenState(getMyBuddyDir());
   });
+  // IMAP/CalDAV 密码：safeStorage 加密后存 dots/imap-accounts.json，settings.json 里只有主机与账号名。
+  ipcMain.handle(DotsImapAuthIpc.state, async event => { assertGoogleSettingsSender(event);
+    return imapCredentialState(getMyBuddyDir(), normalizeDotsSettings(dotsSettings()).imap.accounts); });
+  ipcMain.handle(DotsImapAuthIpc.save, async (event, request: { accountId?: string; password?: string; caldavPassword?: string }) => {
+    assertGoogleSettingsSender(event);
+    if (!request || typeof request.accountId !== "string" || !request.accountId.trim()) throw new Error("请指定要保存凭据的账号。");
+    await saveImapCredential(getMyBuddyDir(), request.accountId.trim(), {
+      ...(typeof request.password === "string" && request.password ? { password: request.password } : {}),
+      ...(typeof request.caldavPassword === "string" && request.caldavPassword ? { caldavPassword: request.caldavPassword } : {}),
+    });
+    return imapCredentialState(getMyBuddyDir(), normalizeDotsSettings(dotsSettings()).imap.accounts);
+  });
+  ipcMain.handle(DotsImapAuthIpc.clear, async (event, accountId: unknown) => {
+    assertGoogleSettingsSender(event);
+    if (typeof accountId === "string") await clearImapCredential(getMyBuddyDir(), accountId);
+    return imapCredentialState(getMyBuddyDir(), normalizeDotsSettings(dotsSettings()).imap.accounts);
+  });
   agentService.setDotsResident({ discovery: dotsDiscovery, google: dotsResidentReads,
     weather: dotsWeatherResident, usage: dotsUsageResident, clipboard: dotsClipboardResident,
     workspaceHygiene: dotsWorkspaceHygiene, multiRepoPulse: dotsMultiRepoPulse, memoryGardener: dotsMemoryGardener,
     github: dotsGitHubResident, webWatch: dotsWebWatchResident, uptime: dotsUptimeResident,
-    folderWatcher: dotsFolderWatcher, processWatch: dotsProcessWatch, logWatch: dotsLogWatch });
+    folderWatcher: dotsFolderWatcher, processWatch: dotsProcessWatch, logWatch: dotsLogWatch,
+    imap: dotsImap, meetingPrep: dotsMeetingPrep, waitingFor: dotsWaitingFor });
   // 常驻能力「单独测试」的唯一入口：每个能力在这里注册只读自检，回执统一由注册表收敛。
   const dotsResidentRegistry = new DotsResidentRegistry({ settings: dotsSettings, google: dotsResidentReads, discovery: dotsDiscovery,
     residents: { weather: dotsWeatherResident, usage: dotsUsageResident, clipboard: dotsClipboardResident,

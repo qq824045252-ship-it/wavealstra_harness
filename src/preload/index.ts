@@ -9,6 +9,7 @@ import { DotsGoogleIpc, type DotsGoogleApi } from "../shared/dots-google";
 import { DotsDiscoveryIpc, type DotsDiscoveryApi } from "../shared/dots-discovery";
 import { DotsResidentIpc, type DotsResidentApi, type DotsResidentTestRequest, type DotsResidentTestResult } from "../shared/dots-resident-test";
 import { DotsGitHubAuthIpc, type DotsGitHubAuthApi } from "../shared/dots-github-auth";
+import { DotsImapAuthIpc, type DotsImapAuthApi } from "../shared/dots-imap-auth";
 import { DotsTodoIpc } from "../shared/agent-ipc";
 import type {
   DotsTodoCounts, DotsTodoDto, DotsTodoListRequest, DotsTodoSettings, DotsTodoStatus,
@@ -1600,6 +1601,13 @@ const api = {
     saveToken: (token: string) => ipcRenderer.invoke(DotsGitHubAuthIpc.saveToken, token),
     clearToken: () => ipcRenderer.invoke(DotsGitHubAuthIpc.clearToken),
   } satisfies DotsGitHubAuthApi,
+  /** IMAP/CalDAV 凭据：只回「有没有存」，明文只在主进程 safeStorage 里进出。 */
+  dotsImapAuth: {
+    state: () => ipcRenderer.invoke(DotsImapAuthIpc.state),
+    save: (request: { accountId: string; password?: string; caldavPassword?: string }) =>
+      ipcRenderer.invoke(DotsImapAuthIpc.save, request),
+    clear: (accountId: string) => ipcRenderer.invoke(DotsImapAuthIpc.clear, accountId),
+  } satisfies DotsImapAuthApi,
 
   /** Dots 待办（收件箱）：捕获在主进程通知事务内完成，这里只读与动作。 */
   dotsTodo: {

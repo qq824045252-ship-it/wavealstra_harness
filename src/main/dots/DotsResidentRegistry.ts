@@ -19,6 +19,9 @@ import type { UptimeCertResident } from "./residents/UptimeCertResident";
 import type { FolderWatcherResident } from "./residents/FolderWatcherResident";
 import type { ProcessWatchResident } from "./residents/ProcessWatchResident";
 import type { LogWatchResident } from "./residents/LogWatchResident";
+import type { ImapCaldavResident } from "./residents/ImapCaldavResident";
+import type { MeetingPrepResident } from "./residents/MeetingPrepResident";
+import type { WaitingForResident } from "./residents/WaitingForResident";
 
 /** 一次自检的只读输入：调用方（注册表）已接好超时与取消。 */
 export interface DotsResidentSelfTestContext {
@@ -59,6 +62,9 @@ export interface DotsResidentRegistryDependencies {
     folderWatcher?: FolderWatcherResident;
     processWatch?: ProcessWatchResident;
     logWatch?: LogWatchResident;
+    imap?: ImapCaldavResident;
+    meetingPrep?: MeetingPrepResident;
+    waitingFor?: WaitingForResident;
   };
   /** 测试辅助：默认 15 秒。 */
   timeoutMs?: number;
@@ -191,6 +197,10 @@ export class DotsResidentRegistry {
       selfTest: ({ request }) => residents.processWatch!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
     if (residents?.logWatch) capabilities.push({ id: "log-watch",
       selfTest: ({ request }) => residents.logWatch!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
+    if (residents?.imap) capabilities.push({ id: "imap",
+      selfTest: ({ request }) => residents.imap!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
+    if (residents?.meetingPrep) capabilities.push({ id: "meeting-prep", selfTest: ({ signal }) => residents.meetingPrep!.selfTest(signal) });
+    if (residents?.waitingFor) capabilities.push({ id: "waiting-for", selfTest: ({ signal }) => residents.waitingFor!.selfTest(signal) });
     return capabilities;
   }
 
