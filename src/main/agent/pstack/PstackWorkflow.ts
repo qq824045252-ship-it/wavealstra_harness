@@ -5,11 +5,11 @@ import { Type } from "typebox";
 import { dirname, relative, resolve, sep } from "node:path";
 import { PSTACK_PLAYBOOKS, PSTACK_SKILLS, normalizePstackSettings, validatePstackPlan } from "../../../shared/pstack";
 import { createPstackDelegate } from "./PstackDelegate";
-import { codingTagRoute, codingTagSupportsRoute, readOnlyCodingTag } from "../../../shared/pstack/coding-tags";
+import { codingTagSupportsRoute, readOnlyCodingTag } from "../../../shared/pstack/coding-tags";
 import { isPstackObservation } from "./PstackObservationCommand";
 import { contestStep, prepareContestAdvance } from "./PstackContest";
 import { checkEvalExport, createEvalSave, exportEval, requestedEvalFiles } from "./PstackEvalExport";
-import { checked, criteria, detached, failure, live, observation, owner, playbookFor, reviewReasons, routeSettings, runSettings, skillView, stageRole, state, success,
+import { checked, detached, failure, live, observation, owner, playbookFor, REVIEW, reviewReasons, routeSettings, runSettings, skillView, stageRole, state, success,
   transcript, update, view, WorkflowFiles, WorkflowState, type WorkflowOptions, type WorkflowRun } from "./PstackState";
 import { baselineWorkspace, branchReviewBase, measureWorkspace, readPlanFile, reviewBaseline, reviewCommit, reviewScope, verificationCheckout } from "./PstackWorkspace";
 import { checkWorkspaceStamp, latestCheck, passedCurrentCheck, pstackCheckReceipt, reviewMatchesVerification, type PstackCheckReceipt } from "./PstackVerificationEvidence";
@@ -62,7 +62,7 @@ const checkReply = (receipt: PstackCheckReceipt) => ({
 export function createPstackWorkflow(options: WorkflowOptions) {
   const workflow: ToolRegistration = defineTool({
     name: "pstack_workflow", replay: "safe", executionMode: "sequential",
-    description: "Optional pstack workflow. Choose it based on the user's intent and the task's needs, such as an explicitly requested playbook, formal review, or multi-stage change that benefits from staged verification. For ordinary chat or explaining existing code, answer directly using relevant source reads if needed. status lists available workflows and the tag's preferred playbook. start opts this input into a playbook or skill; resume opts into a paused run. skill displays instructions. invoke(skill) runs a supporting method. advance(stage,note) records a stage outcome. verify(shell,command) records a check against the workspace version. review shows Thermos triggers. decision appends to the configured TSV. complete checks current evidence. block(note) records a real dependency.",
+    description: "The pstack native workflow for this session. Start it before editing the repository: status lists the enabled playbooks and the tag's preferred playbook; start opts this input into the chosen playbook or skill; resume opts into a paused run. skill displays instructions. invoke(skill) runs a supporting method. advance(stage,note) records a stage outcome. verify(shell,command) records a check against the workspace version. decision appends to the configured TSV. complete checks current evidence. block(note) records a real dependency.",
     parameters,
     async execute(args, api, ctx) {
       try {
@@ -70,9 +70,10 @@ export function createPstackWorkflow(options: WorkflowOptions) {
         const { action, note } = args;
         const current = await state(api, ctx), run = current?.task === options.taskId ? current : null;
         const settings = run && run.phase !== "complete" && !(action === "start" && args.replace) ? runSettings(run) : normalizePstackSettings(options.settings());
-        const preferred = codingTagRoute(options.tag) ?? settings.skills["poteto-mode"]?.parameters.preferredPlaybook;
+        const preferred = settings.skills["poteto-mode"]?.parameters.preferredPlaybook;
         const tagId = options.tag?.id;
-        const allowedRoute = (id: string) => codingTagSupportsRoute(tagId, id) && !!routeSettings(settings, id)?.enabled;
+        // Thermos 深度质量评审已下线：即使配置里重新打开，也不出现在可选剧本/技能里。
+        const allowedRoute = (id: string) => id !== "skill:" + REVIEW && codingTagSupportsRoute(tagId, id) && !!routeSettings(settings, id)?.enabled;
         const defaultRoute = typeof preferred === "string" && allowedRoute(preferred) ? preferred : "auto";
         if (readOnlyCodingTag(tagId) && (["verify", "decision", "export-eval", "audit", "pr-body"].includes(action) || args.artifactDirectory))
           throw new Error("当前标签只读。请使用 read、find、grep 或 review 核实证据。");
@@ -114,7 +115,7 @@ export function createPstackWorkflow(options: WorkflowOptions) {
           const base = await baselineWorkspace(options.cwd, ctx.abortSignal);
           let reviewBase: string | undefined;
           if (args.baseRef) reviewBase = await reviewCommit(base, args.baseRef, ctx.abortSignal);
-          else if (["skill:thermo-nuclear-code-quality-review", "skill:interrogate","skill:no-comments"].includes(book.id)) {
+          else if (["skill:interrogate", "skill:no-comments"].includes(book.id)) {
             const preferredBase = routeSettings(settings, book.id).parameters.baseRef;
             if (base.head) reviewBase = await branchReviewBase(base, typeof preferredBase === "string" ? preferredBase.trim() : "", ctx.abortSignal);
           }
@@ -305,9 +306,9 @@ export function createPstackWorkflow(options: WorkflowOptions) {
         // A read-only review can deliver a substantiated negative verdict. Missing or invalid member receipts still block delivery.
         const reportedFindings = currentReview && run.tagId === "code-review" && run.review?.passed === false && !run.review.error &&
           !!run.review.members?.length && run.review.members.every(member => !member.error);
-        if (action === "review") return success({ reasons, reviewBase: run.reviewCommit ?? "task start", reviewerRole: settings.thermos.reviewerRole,
+        if (action === "review") return success({ reasons, reviewBase: run.reviewCommit ?? "task start",
           ...(tagId === "code-review" && await reviewBaseline(scope, reviewedDelta.paths, ctx.abortSignal, scoped)),
-          currentReviewPassed: reviewed, currentReviewFinished: reviewed || reportedFindings, criteria: criteria(settings), authoredSkills:scoped.map(f=>({file:f.path,sha256:f.current.digest})), ...reviewedDelta });
+          currentReviewPassed: reviewed, currentReviewFinished: reviewed || reportedFindings, authoredSkills:scoped.map(f=>({file:f.path,sha256:f.current.digest})), ...reviewedDelta });
         const snapshotDone = run.watch?.allowed && ["STATUS", "ORIGIN_STATUS"].includes(run.watch.verdict) && !delta.paths.length &&
           (run.watch.mergedSnapshot || (run.playbook === "babysit" && settings.playbooks.babysit.parameters.mode === "check"));
         if (stage && !snapshotDone) throw new Error("Complete the current stage: " + stage.id);
@@ -331,7 +332,6 @@ export function createPstackWorkflow(options: WorkflowOptions) {
             ...problems.filter(problem => problem !== "file count exceeds inspection limit").map(problem => "- " + problem), "",
             "用户可以单独接受已验证的交付物；流程仍须取得完整指纹才能标记完成。"].join("\n"));
         }
-        if (reasons.length && !reviewed && !reportedFindings) throw new Error("Independent Thermos review required: " + reasons.join(", "));
         let planReceipt: WorkflowRun["plan"];
         if (run.playbook === "multi-phase-plan") {
           const planPath = settings.playbooks["multi-phase-plan"].parameters.planPath;
@@ -370,11 +370,7 @@ export function createPstackWorkflow(options: WorkflowOptions) {
         if ((await measureWorkspace(base, settings.thermos.fileLines, ctx.abortSignal,await authoredFiles(api,ctx,run))).fingerprint !== delta.fingerprint ||
           checkoutSha !== await verificationCheckout(base, ctx.abortSignal))
           throw new Error("Workspace changed while evaluating the completion gate; inspect the latest version.");
-        const thermosOutcome = reportedFindings ? "Thermos 独立审查已完成，代码存在待修复问题。"
-          : reasons.length ? "Thermos 审查通过（" + reasons.join("，") + "）。"
-          : !settings.skills["thermo-nuclear-code-quality-review"]?.enabled ? "Thermos 未触发（任务设置已关闭质量审查）。"
-          : "Thermos 未触发（变更 " + reviewedDelta.changedLines + " 行，未满足本任务启用的审查条件）。";
-        return success(view(await save(async (next, tx) => { next.phase = "complete"; next.thermosOutcome = thermosOutcome;
+        return success(view(await save(async (next, tx) => { next.phase = "complete";
           if (planReceipt) {
             next.plan = planReceipt;
             await recordPstackGoalEvidence(tx, api, { kind: "delivery", path: planReceipt.path, digest: planReceipt.digest });

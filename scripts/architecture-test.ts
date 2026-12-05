@@ -474,7 +474,7 @@ async function main(): Promise<void> {
     assert((preset!.skillPolicy?.prefer ?? []).includes("github"), "code-review skillPolicy 偏好 github（私有技能）");
     assert(!!preset!.promptAddon && preset!.promptAddon!.length > 100, "code-review promptAddon 完整");
     // 其余 coding preset 也按同一机制解析
-    for (const id of ["bugfix-test", "feature-dev", "refactor", "add-tests", "plan-design", "readonly-explain"]) {
+    for (const id of ["potato", "bugfix-test", "feature-dev", "refactor", "add-tests", "plan-design", "readonly-explain"]) {
       const p = resolveModePreset(codingPolicy, id);
       assert(!!p, `${id} preset 可解析`);
       resolveEffectiveModePolicy(codingPolicy, p); // 不抛错即通用

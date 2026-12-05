@@ -369,7 +369,6 @@ try {
     await runtime.close(); runtime = await open();
     const completed = (await status())!.run!;
     assert.equal(completed.phase, "complete"); assert.equal(completed.verification?.passed, true);
-    assert.match(completed.thermosOutcome ?? "", /Thermos 未触发/);
     const history = await runtime.harness.commit(tx => tx.scanEntries({ conversationId: runtime.conversation.id, order: "ascending" }, 180), ctx);
     const errors = history.items.flatMap(e => (e.model ?? []).flatMap(m => m.role === "toolResult" && m.isError ? m.content.flatMap(c => c.type === "text" ? [c.text] : []) : []));
     const confirmed = currentVerificationEvidence(completed, completed.verification!.fingerprint, history.items);
@@ -432,7 +431,8 @@ try {
     await validateInspections(cwd, targets, [{ child: 3, observations }]);
     await assert.rejects(validateInspections(cwd, targets, [{ child: 4, observations: [] }]), /without a successful native read/);
     await assert.rejects(validateInspections(cwd, targets, [{ child: 3, observations }, { child: 4, observations: [{ path: ".mybuddy-task.json", tool: "read", entry: 46 }] }]), /Reviewer 4/);
-    assert(actual.items.some(e => e.model?.some(m => m.role === "assistant" && m.content.some(p => p.type === "text" && p.text.includes("Thermos 未触发")))));
+    assert(!actual.items.some(e => e.model?.some(m => m.role === "assistant" && m.content.some(p => p.type === "text" && p.text.includes("Thermos")))),
+      "Thermos 结论不再拼进回复");
     assert(actual.items.some(e => e.model?.some(m => m.role === "toolResult" && m.isError && m.content.some(p => p.type === "text" && p.text.includes("cannot append a workspace decision log")))));
     const advance = (stage: string) => work("advance", { stage, note: "Observed outcome: " + stage });
     const verification = work("verify", { shell: "bash", command: "node --test behavior.cjs" });
@@ -499,7 +499,8 @@ try {
     const latest = (await status())!.run!.first;
     const mergeHistory = await runtime.harness.commit(tx => tx.scanEntries({ conversationId: runtime.conversation.id, minEntryId: latest, order: "ascending" }, 140), ctx);
     const mergeMessages = mergeHistory.items.flatMap(e => (e.model ?? []).flatMap(m => m.role === "toolResult" ? m.content.flatMap(p => p.type === "text" ? [p.text] : []) : []));
-    assert(mergeMessages.some(s => s.includes('"pre-merge review"')), JSON.stringify(mergeMessages).slice(-5000));
+    assert(!mergeMessages.some(s => /pre-merge review|before merging this workspace/.test(s)),
+      "merge 不再触发 Thermos 前置评审");
     const originalCheck = await readFile(join(cwd, "check.cjs"), "utf8");
     await turn("Test the temporary revision and restore the original check.", "restored-snapshot", [
       work("start", { skill, replace: true, note: "Verify a temporary revision before restoring the baseline." }),
@@ -595,7 +596,8 @@ try {
       const results=entries.items.flatMap(e=>e.model?.flatMap(m=>m.role==="toolResult" && m.toolName==="pstack_workflow"?m.content.flatMap(p=>p.type==="text"?[p.text]:[]):[])??[]);
       const evidence=results.map(t=>{try{return JSON.parse(t)}catch{return null}}).find(x=>x?.authoredSkills);
       assert(evidence,JSON.stringify(results).slice(-2000));assert.deepEqual(evidence.paths,[selected]);assert.equal(evidence.changedLines,1);
-      assert.equal(evidence.largestCrossing,201);assert.deepEqual(evidence.reasons,["file crossed 200 lines"]);
+      assert.equal(evidence.largestCrossing,201);
+      assert.deepEqual(evidence.reasons,[],"Thermos 触发条件已下线：review 不再给出评审理由");
       console.log("PASS assessed installed skill uses its pre-edit fingerprint after durable reopen; unrelated files stay out of review");
     } finally {await auth.close();}
   } finally { for (const [key,value] of Object.entries(originalEnv)) if(value===undefined) delete process.env[key]; else process.env[key]=value; }

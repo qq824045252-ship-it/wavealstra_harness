@@ -26,6 +26,9 @@ export async function verifyEvalHost(dir: string) {
   process.env.PI_CODING_AGENT_DIR = profile;
   const criteria = ["Explain aliases","Treat missing names","Handle duplicate names"], prompt = "Please provide a rule for the roster.";
   const settings = normalizePstackSettings(); settings.playbooks.eval.parameters.rubricCount = 3;
+  // 竞赛两名作者与跨家族评审是显式选择：角色默认已收敛为单人 strong，这里改用 diverse 池。
+  settings.roles["arena-runners"] = { ...settings.roles["arena-runners"], model: "diverse", count: 2 };
+  settings.roles["arena-cross-judge"] = { ...settings.roles["arena-cross-judge"], model: "diverse", count: 1 };
   const cases = ["parent","gpt-reader","deepseek-north","deepseek-south"].map(id => ({id, name:id, provider:"fixture", api:"openai-completions",
     baseUrl:"http://fixture.invalid", reasoning:false, input:["text"], contextWindow:64000, maxTokens:4000,
     cost:{input:0,output:0,cacheRead:0,cacheWrite:0}} satisfies Model<"openai-completions">));

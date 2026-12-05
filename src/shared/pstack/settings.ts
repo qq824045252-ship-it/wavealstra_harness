@@ -129,8 +129,19 @@ function parse(raw: unknown, errors: string[]): PstackSettings {
   };
 }
 
+/** Thermos 深度质量评审只保留底层实现，产品入口已关闭：任何配置来源都不能把它重新打开。 */
+const THERMOS_REVIEW_SKILL = "thermo-nuclear-code-quality-review";
+
+function withoutThermos(settings: PstackSettings): PstackSettings {
+  const review = settings.skills[THERMOS_REVIEW_SKILL];
+  if (review) review.enabled = false;
+  settings.thermos.onRequest = false;
+  settings.thermos.beforeMerge = false;
+  return settings;
+}
+
 export function normalizePstackSettings(raw?: unknown): PstackSettings {
-  return parse(raw, []);
+  return withoutThermos(parse(raw, []));
 }
 
 export function validatePstackSettings(raw: unknown): string[] {

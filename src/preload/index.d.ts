@@ -423,7 +423,7 @@ export interface PreloadApi {
       blockId: ModeBlockId,
       content: string,
     ) => Promise<ModeProfileDto>;
-    saveModePolicy: (id: WelcomeMode, policy: ModePolicyDto, section?: "pstack") => Promise<ModeProfileDto>;
+    saveModePolicy: (id: WelcomeMode, policy: ModePolicyDto) => Promise<ModeProfileDto>;
     resetModeBlock: (id: WelcomeMode, blockId: ModeBlockId) => Promise<ModeProfileDto>;
     resetModePolicy: (id: WelcomeMode) => Promise<ModeProfileDto>;
     resetModeProfile: (id: WelcomeMode) => Promise<ModeProfileDto>;

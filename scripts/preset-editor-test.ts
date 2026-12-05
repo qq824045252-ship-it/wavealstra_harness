@@ -221,7 +221,7 @@ async function main(): Promise<void> {
     // 三模式 seed 一致
     assert(MODE_SEEDS.working.policy.presets?.length === 8, "working 出厂 8 presets");
     assert(MODE_SEEDS.general.policy.presets?.length === 2, "Bot 出厂 2 Tags");
-    assert(MODE_SEEDS.coding.policy.presets?.length === 8, "coding 出厂 8 presets");
+    assert(MODE_SEEDS.coding.policy.presets?.length === 9, "coding 出厂 9 presets");
   }
 
   console.log("\n== 5. buildPresetBarChips：providerMcpIds 与编辑器数据一致 ==");

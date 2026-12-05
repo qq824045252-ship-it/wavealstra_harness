@@ -27,8 +27,8 @@ import { parseSubagentExecutionPolicy, SUBAGENT_POLICY_KEYS } from "../../shared
 import { computerUseRunCoordinator } from "../capabilities/ComputerUseRunCoordinator";
 import { diagnoseSessionModel, probeSkillDependency } from "./SessionDiagnostics";
 import { normalizeSearchPolicy, SEARCH_PROVIDER_IDS } from "../../shared/web-search";
-import { codingWorkflowRequiresGithub, MYBUDDY_GUIDE_SKILL_ID, resolveWelcomeMode } from "../../shared/mode-profile";
-import { normalizePstackSettings } from "../../shared/pstack";
+import { MYBUDDY_GUIDE_SKILL_ID, POTATO_TAG_ID, resolveWelcomeMode } from "../../shared/mode-profile";
+import { loadPstackSettings } from "./pstack/PstackSettingsFile";
 import { readOnlyCodingTag } from "../../shared/pstack/coding-tags";
 import { READONLY_TOOLS as codingReadTools } from "../capabilities/subagent/policy";
 import { isPstackForegroundTool } from "../../shared/pstack/tool-names";
@@ -2138,12 +2138,13 @@ export class AgentService {
           sourceInput: () => currentDurableInvocation()?.memorySource })] : []),
       ], { cwd, models: this.durableModels!, taskId: task.id });
     }
-    const codingPolicy = task.welcomeMode === "coding"
-      ? this.modeProfiles.getProfile("coding").policy : undefined;
-    const workflowSettings = codingPolicy?.pstackThermosEnabled ? normalizePstackSettings(codingPolicy.pstackThermos) : undefined;
+    // pstack 只属于 coding 模式的 potato Tag：其他 Tag 不挂载任何 pstack 工具或 hooks。
+    // 配置来自外置 ~/.mybuddy/pstack.json，与场景 policy.json 解耦。
+    const pstackTag = task.welcomeMode === "coding" && task.modePresetId === POTATO_TAG_ID;
+    const workflowSettings = pstackTag ? loadPstackSettings(getMyBuddyDir()) : undefined;
     const workflow = workflowSettings && (await import("./pstack/PstackWorkflow")).createPstackWorkflow({
       taskId: task.id, cwd, settings: () => workflowSettings,
-      tag: codingPolicy && resolveModePreset(codingPolicy, task.modePresetId),
+      tag: resolveModePreset(this.modeProfiles.getProfile("coding").policy, task.modePresetId),
       active: () => this.pstackActive(this.db.getTask(task.id)),
       githubAvailable: () => this.durableAssembly(this.db.getTask(task.id) ?? task).mcpFilter.enabled.includes("github"),
       worktreeActivity: () => this.db.listTasks().flatMap(item => {
@@ -2292,7 +2293,7 @@ export class AgentService {
   }
 
   private pstackActive(task: TaskDto | null | undefined): boolean {
-    return task?.welcomeMode === "coding" && this.modeProfiles.pstackEnabled();
+    return task?.welcomeMode === "coding" && task.modePresetId === POTATO_TAG_ID;
   }
 
   private durableToolAllowed(task: TaskDto, name: string): boolean {
@@ -3745,8 +3746,8 @@ export class AgentService {
     return this.modeProfiles.saveBlock(id, blockId, content);
   }
 
-  saveModePolicy(id: WelcomeMode, policy: ModePolicyDto, section?: "pstack"): ModeProfileDto {
-    return this.modeProfiles.savePolicy(id, policy, section);
+  saveModePolicy(id: WelcomeMode, policy: ModePolicyDto): ModeProfileDto {
+    return this.modeProfiles.savePolicy(id, policy);
   }
 
   resetModeBlock(id: WelcomeMode, blockId: ModeBlockId): ModeProfileDto {
@@ -3895,9 +3896,6 @@ export class AgentService {
     // 受管 provider preflight 警告（只读，不改变装配结果）
     for (const w of providerWarnings) {
       trace.warnings.push(w);
-    }
-    if (codingWorkflowRequiresGithub(welcomeMode, profile.policy) && !mcpPreview.enabled.includes("github")) {
-      trace.warnings.push("启动 pstack 时需要 GitHub MCP，当前场景未启用该服务。");
     }
     // 重名诊断追加为 warnings（可观测，不改变装配结果）
     for (const name of shadowed) {

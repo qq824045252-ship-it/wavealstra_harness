@@ -1,10 +1,7 @@
 import type { GenerationHooks, HookApi, ToolHooks } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
-import { live, runSettings, state, transcript, WorkflowFiles, type WorkflowOptions } from "./PstackState";
-import { measureWorkspace, reviewScope, verificationCheckout } from "./PstackWorkspace";
-import { reviewMatchesVerification } from "./PstackVerificationEvidence";
-import { MERGE_REVIEW_BLOCK } from "./PstackReviewIntent";
-import { authoredFiles, captureAuthoredSkill } from "./PstackAuthoredSkills";
+import { live, state, transcript, type WorkflowOptions } from "./PstackState";
+import { captureAuthoredSkill } from "./PstackAuthoredSkills";
 import { formatPstackBlock } from "./PstackBlockReport";
 
 const mutatingTools = new Set(["write", "edit", "bash", "powershell", "subagent", "terminal_exec", "execute_code", "apply_patch", "skill_authoring_create"]);
@@ -27,32 +24,12 @@ export function createPstackWorkflowHooks(options: WorkflowOptions) {
     const { run } = current;
     if (run.playbook === "investigation" && ["write", "edit", "apply_patch", "skill_authoring_create"].includes(call.name))
       return { block: "This investigation is read-only. Cite the files in the chat reply; do not create a report or change the workspace." };
-    const command = String(call.arguments.command ?? "");
-    const merge = /\b(?:git(?:\.exe)?(?:\s+(?:-C|-c|--git-dir|--work-tree)(?:\s+|=)(?:"[^"]*"|'[^']*'|[^\s;&|]+))*\s+merge|gh(?:\.exe)?\s+pr\s+merge)(?:\s|$)/i.test(command);
-    if (["bash", "powershell", "terminal_exec"].includes(call.name) && merge && !/\bmerge\s+--(?:abort|quit|help)\b/i.test(command)) {
-      const settings = runSettings(run);
-      if (settings.thermos.beforeMerge && settings.skills["thermo-nuclear-code-quality-review"]?.enabled) {
-        const base = (await api.snapshot(WorkflowFiles, api.conversationId, ctx))?.base;
-        if (!base || !run.review?.passed) return { block: MERGE_REVIEW_BLOCK };
-        try {
-          const owned=await authoredFiles(api,ctx,run);
-          const scope = reviewScope(base, run.reviewCommit);
-          const reviewDelta = await measureWorkspace(scope, settings.thermos.fileLines, ctx.abortSignal, owned);
-          const workspace = scope === base ? reviewDelta : await measureWorkspace(base, settings.thermos.fileLines, ctx.abortSignal, owned);
-          const history = await transcript(api, ctx, run.first);
-          if (reviewDelta.fingerprint !== run.review.fingerprint ||
-            !reviewMatchesVerification(run, workspace, history, await verificationCheckout(base, ctx.abortSignal)))
-            return { block: MERGE_REVIEW_BLOCK };
-        } catch(error) { ctx.abortSignal?.throwIfAborted(); return {block:MERGE_REVIEW_BLOCK+" "+(error as Error).message}; }
-        if (run.phase === "complete") return;
-      }
-    }
     if (run.phase === "running") return;
     return { block: "本轮已启动 pstack 流程。当前流程已暂停或完成，请查看状态后再继续操作。" };
   };
 
   async function gate(api: HookApi, ctx: Context, { first, inputs, run }: NonNullable<Awaited<ReturnType<typeof currentWorkflow>>>) {
-    if (run.phase === "complete") return { complete: true, thermosOutcome: run.thermosOutcome, attention: run.attention,
+    if (run.phase === "complete") return { complete: true, attention: run.attention,
       answerDraft: run.playbook === "investigation" && run.review?.passed ? run.review.answerDraft : undefined } as const;
     if (run.phase === "blocked") return { blocked: run.block } as const;
     const history = await transcript(api, ctx, first);
@@ -77,8 +54,6 @@ export function createPstackWorkflowHooks(options: WorkflowOptions) {
     if (!options.active()) return;
     if (result?.complete) {
       if (result.answerDraft) answer.content = [{type:"text",text:result.answerDraft}];
-      if (result.thermosOutcome && !answer.content.some(part => part.type === "text" && part.text.includes(result.thermosOutcome!)))
-        answer.content = [...answer.content, { type: "text", text: "\n\n" + result.thermosOutcome }];
       if (result.attention) {
         const { models, flags } = result.attention;
         answer.content = [...answer.content, { type: "text", text: "\n\n## Attention\n\nreviewed by " + models.join(", ") + "\n\n" + (flags.length ? flags.map(flag => "- " + flag).join("\n") : "No flags") }];

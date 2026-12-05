@@ -6,7 +6,6 @@ import { readOnlyCodingTag, type CodingTag } from "../../../shared/pstack/coding
 import { auditSchedule, isAutopilot, type inspectPublishedPr, type OwnerReport } from "./PstackDelivery";
 import type { BuildHistory } from "./watch/builds";
 import type { OwnerAuditTick } from "./PstackOwnerMonitor";
-import { MERGE_REVIEW_BLOCK, reviewIntent } from "./PstackReviewIntent";
 import type { ReviewInspection } from "./PstackReviewEvidence";
 import type { ThermosMember } from "./PstackThermosVerdict";
 import type { ProviderDependency } from "./PstackProviderFailure";
@@ -31,7 +30,6 @@ export type WorkflowRun = {
   reviewCommit?: string;
   reviewDependency?: ProviderDependency;
   dispatchDependency?: ProviderDependency;
-  thermosOutcome?: string;
   review: { fingerprint: string; passed: boolean; receipt: DelegateReceipt; inspections?: ReviewInspection[]; reasons?: string[]; error?: string;
     members?: Pick<ThermosMember, "passed" | "error">[]; repairs?: number; inputs?: number[]; verificationKey?: string; checkoutSha?: string | null; answerDraft?: string } | null;
   delegates: DelegateReceipt[];
@@ -136,24 +134,12 @@ export function observation(entries: EntryRecord[]) {
         toolName: message.toolName, callId: message.toolCallId })
       ? [{ entry: entry.id, tool: message.toolName }] : []) : []).at(-1);
 }
-export function reviewReasons(settings: PstackSettings, delta: WorkspaceDelta, entries: EntryRecord[], run?: Pick<WorkflowRun, "playbook">) {
-  if (!settings.skills[REVIEW]?.enabled) return [];
-  const config = settings.thermos;
-  const userText = entries.flatMap(e => e.kind === "pi.user" || e.kind === "mybuddy.user" ? (e.model ?? []).flatMap(m =>
-    m.role === "user" ? typeof m.content === "string" ? [m.content] : m.content.flatMap(p => p.type === "text" ? [p.text] : []) : []) : [])
-    .filter(text => !text.startsWith("[MyBuddy pstack "));
-  const request = reviewIntent(userText);
-  const reasons: string[] = [];
-  if (config.onRequest && request.review) reasons.push("user requested review");
-  if (config.beforeMerge && (request.merge || entries.some(e => e.byTaskId !== undefined && e.kind === "pi.tool-result" &&
-    e.model?.some(m => m.role === "toolResult" && m.isError && ["bash", "powershell", "terminal_exec"].includes(m.toolName) &&
-      m.content.some(c => c.type === "text" && c.text.includes("[error] Tool call blocked: " + MERGE_REVIEW_BLOCK)))))) reasons.push("pre-merge review");
-  if (run?.playbook === "skill:" + REVIEW) reasons.push("Thermos review selected for this workflow");
-  if (delta.changedLines > config.changedLines) reasons.push("changed lines exceed " + config.changedLines);
-  if (delta.largestCrossing) reasons.push("file crossed " + config.fileLines + " lines");
-  if (delta.addedBranches >= config.specialCases && delta.addedBranches > 0) reasons.push("possible new special cases: " + delta.addedBranches);
-  if (delta.unknown.length) reasons.push("workspace measurement needs manual inspection");
-  return reasons;
+/**
+ * Thermos 触发条件已整体下线：底层测量与评审实现保留，但没有任何路径会因行数、特例、merge 或关键词触发独立评审。
+ * 返回空数组是唯一产品语义，workflow complete / delegate / hooks 都据此跳过评审。
+ */
+export function reviewReasons(_settings: PstackSettings, _delta: WorkspaceDelta, _entries: EntryRecord[], _run?: Pick<WorkflowRun, "playbook">): string[] {
+  return [];
 }
 export const criteria = (settings: PstackSettings) => THERMOS_CRITERIA.filter(item => settings.thermos.criteria[item.id]);
 
@@ -180,6 +166,6 @@ export function view(run: WorkflowRun) {
     parameters: routeSettings(settings, book.id).parameters, ...parameterGuidance(book), steps: book.stages.map(s => s.id), completed: run.notes,
     current: stage && { ...stage, roleId: stageRole(settings, stage), skills: stage.skillIds.filter(id => settings.skills[id]?.enabled).map(id => skillView(settings, id)),
       role: stageRole(settings, stage) && resolvePstackRole(settings, stage.roleId!) }, verification: run.verification, red: run.red,
-    review, reviewDependency: run.reviewDependency, dispatchDependency: run.dispatchDependency, thermosOutcome: run.thermosOutcome, reviewBase: run.reviewCommit ?? "task start", watch: run.watch, plan: run.plan, attention: run.attention,
+    review, reviewDependency: run.reviewDependency, dispatchDependency: run.dispatchDependency, reviewBase: run.reviewCommit ?? "task start", watch: run.watch, plan: run.plan, attention: run.attention,
     delegates: run.delegates.map(({ answers: _answers, ...receipt }) => receipt) };
 }

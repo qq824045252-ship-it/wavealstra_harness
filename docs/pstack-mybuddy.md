@@ -1,39 +1,37 @@
 # pstack in MyBuddy
 
-## 在代码开发中启用
+## 在代码开发中使用
 
-在「设置 → 模式与提示词 → 代码开发 → 能力面 → pstack + thermos」勾选启用并保存。初次安装时此功能关闭。开启后，模型可以根据本轮意图选择是否调用 pstack。普通聊天和按需阅读代码可以直接回复。模型启动或恢复工作流后，MyBuddy 会按流程检查当前轮的完成凭据。选中的标签继续提供自己的指令和权限。停用会保留参数，独立的恢复默认操作只重置本流程。
+pstack 原生工作流整组内置于 MyBuddy，入口只有一个：新建或切换到「代码开发」模式，并把 Tag 选成 **Potato**。其他 Tag（最小模式、修 Bug、新功能、重构、补测试、代码审查、方案设计、只读解释、自定义 Tag）完全不挂载 pstack 工具、hooks 或子代理配置，模型不再需要猜「要不要启用工作流」。
 
-在同一页打开「预设 / Tags」，选择标签后可以修改「启用 pstack 时的默认流程」。例如「修 Bug」从复现问题开始，「重构」先记录原有行为，「补测试」要取得测试通过的回执。「最小模式」沿用代码开发的默认设置，设为自动时按任务选择。「代码审查」「方案设计」「只读解释」使用只读工具，交付在对话中。「方案设计」到方案确定即结束。「代码审查」可以交付带位置和依据的缺陷，审查结论会标明仍需修复。
+Potato 会话固定使用 pstack：模型先 `pstack_workflow(action=status)` 看可用剧本，再用 `start` 绑定当前输入；需要分工或独立判断时用 `pstack_delegate` 派发配置角色。剧本不由 Tag 硬映射，默认取 `poteto-mode` 的 `preferredPlaybook`（出厂 `auto`，即由模型从可用清单中选择）。选中的 Tag 继续提供自己的附加指令和权限。
 
-设置页按原流程清单提供 52 项技能（含 24 条原则）、23 套流程的 145 个阶段、17 组角色和 8 项 Thermos 评审准则。每个条目展示其阶段、关联角色和可配置参数。模型页显示候选模型、排除项、推理能力、并发和超时。「全局子代理设置」的变更也影响其他使用子代理的任务。独立角色人数、预算、隔离和评审阈值保存在代码开发配置里。
+配置外置在 `~/.mybuddy/pstack.json`，与场景 `policy.json` 完全解耦：文件不存在时使用出厂默认。文件里可以调整 52 项技能（含 24 条原则）、23 套流程的 145 个阶段、17 组角色和 8 项评审准则，写入后从下一条消息的装配开始生效。以后升级 pstack（`src/shared/pstack/`、`src/main/agent/pstack/`）不需要再改设置页、IPC 或 policy schema。
+
+Thermos 深度质量评审与多模型会审已从产品入口下线：`reviewReasons` 恒为空，merge 不再被拦截，`pstack_delegate(purpose=thermos)` 直接返回错误；评审、竞赛、架构类角色默认改为单人 `strong`。底层剧本、评审工具和 `diverse` 模型池保留，只有显式在 `pstack.json` 里把角色 `model` 设为 `diverse` 才会用到多人。
 
 ## 宿主能力与适配验收
 
-真实模型对照可通过 `pnpm run pstack:live-case <剧本 ID> <native|original|control> <现有证据目录>` 运行。每次会话使用独立的 MyBuddy 配置、SQLite 数据库和 Git 样本。默认使用设置页选中的模型，子代理读取本机的角色候选。原版组使用个人安装的 pstack 预设和对应剧本；内置组调用编入软件的工具。每组保留原版文件摘要、实际输入、工具调用、子代理回执和完成状态。设置 `PSTACK_LIVE_MODEL` 可选用本机已经配置的候选模型。
-
-运行结束后，`node scripts/pstack-live-observe.mjs <证据目录> --save` 汇总阶段、真实模型、触发原因及审查回执，`node scripts/pstack-live-artifacts.mjs <证据目录>` 从工作区重新核对交付。外部写入、尚未收到的人工答复、模型服务报错和测试中断分别保留。PR 监视可以使用真实仓库的只读接口。
-
-改动前先检查了原流程实际调用的能力。真实子会话、模型选择、Git 工作树、定时器、终端和 SQLite 恢复均可复用。原设置只控制标签是否出现，宿主没有记录其阶段、审核独立性或阻止缺证完成。以下为本次原生适配的验证入口。
+改动前先检查了原流程实际调用的能力。真实子会话、模型选择、Git 工作树、定时器、终端和 SQLite 恢复均可复用。以下为本次原生适配的验证入口。
 
 | 能力 | MyBuddy 执行方式 | 验证入口 |
 | --- | --- | --- |
-| 配置与任务范围 | 启用后，主会话向模型提供可选的原生流程工具。模型启动或恢复流程时，将当前输入绑定到对应的验收条件。标签继续控制附加指令和策略。 | `test:local-workflow`、`test:mode`、`test:mode-preset` |
-| 设置保存和重开 | Electron 设置窗口经 IPC 写入隔离的真实模式目录，停用、重开及独立重置均回读配置。 | `test:pstack-settings-ui` |
+| 配置与任务范围 | 只有 coding + Potato Tag 的主会话向模型提供原生流程工具。模型启动或恢复流程时，将当前输入绑定到对应的验收条件。其他 Tag 继续只控制附加指令和策略。 | `test:local-workflow`、`test:mode`、`test:mode-preset` |
+| 配置外置与重开 | `~/.mybuddy/pstack.json` 是唯一配置来源；文件缺失用出厂默认，损坏时装配直接报错而不是静默回退。装配在每个任务开始时读取一次。 | `test:pstack-catalog`、`test:local-workflow` |
 | 分工、执行与中断恢复 | `pstack_workflow` 记录配置快照、当前阶段、阻塞原因和已完成的回执。`pstack_delegate` 把角色配置交给原生子代理。模型池不足时反馈具体原因。 | `test:local-workflow`、`test:pstack-workflow`、`test:durable-subagent` |
-| 验证与 Thermos 审查 | 宿主测量任务开始后的变化，保存真实校验命令的退出码、工作区版本和独立审查员的结果。改动会使旧凭据失效。 | `test:pstack-workflow`、`test:local-workflow` |
+| 验证与独立评审 | 宿主测量任务开始后的变化，保存真实校验命令的退出码、工作区版本和派发角色的结果。改动会使旧凭据失效。 | `test:pstack-workflow`、`test:local-workflow` |
 | 大规模编排和工作树审计 | 任务自己的持久台账管理依赖、派发、结果通知、决策和已验证版本。Git 审计读取真实工作树、脏文件、提交、可选 PR 状态和磁盘占用。 | `test:local-workflow`、`test:pstack-orchestration`、`test:subagent-worktree` |
 | 决策日志 | 只追加六列 TSV，绑定配置路径和父操作，按任务审计日志行。宿主验证并发追加、恢复和文件身份。 | `test:pstack-decision-trail` |
 | PR 监视 | 监视器按所选范围读取单个 PR、依赖链或冻结队列，执行配置的轮询、超时、失败重试与草稿策略。GitHub 查询使用本机已授权的 `gh`。 | `test:pstack-watch` |
 | 本机调度与终端 | 调度沿用 CronService，终端沿用任务所属的 PTY。 | `test:cron-scheduling`、`test:task-terminal:live` |
 
-流程的阶段推进、命令执行、角色分配和凭据校验由宿主完成。设计取舍、评审问题的严重程度、写作方式等判断由模型按该阶段启用的准则完成。变更行数和文件规模可直接测量，条件扫描只能提示可能散落的特例，最终结论由审查员给出。工作区若有其他进程同时写入，宿主只能观察同一份文件的变化。
+流程的阶段推进、命令执行、角色分配和凭据校验由宿主完成。设计取舍、评审问题的严重程度、写作方式等判断由模型按该阶段启用的准则完成。变更行数和文件规模可直接测量，条件扫描只能提示可能散落的特例，最终结论由派发角色给出。工作区若有其他进程同时写入，宿主只能观察同一份文件的变化。
 
-本地代码任务可按需使用 GitHub。在「技能与原则 → 任务路由」选择要求 GitHub MCP 后，MyBuddy 会在启动或恢复 pstack 时检查当前场景是否可用。GitHub 查询和外部写操作各自使用本机已有的工具、凭据与授权。工作流可随软件运行，无需安装 pstack、Bun 或 Commander。云端代理与关机期间调度取决于外部执行环境。
+本地代码任务可按需使用 GitHub。在 `~/.mybuddy/pstack.json` 里把 `skills.poteto-mode.parameters.githubBinding` 设为 `required` 后，MyBuddy 会在启动或恢复 pstack 时检查 GitHub MCP 是否可用。GitHub 查询和外部写操作各自使用本机已有的工具、凭据与授权。工作流可随软件运行，无需安装 pstack、Bun 或 Commander。云端代理与关机期间调度取决于外部执行环境。
 
 GitHub 监视通过已登录的 `gh` 读取 PR、检查和队列。Origin 监视使用已登录的 Origin CLI 及其只读接口。GitHub 已在一个合并完成和一个仍开放的 PR 上对照原版。Origin 已用官方 CLI 实测登录边界，并重放官方响应样例。已认证 Origin 项目的状态仍需相应账户核验。
 
-Windows 设置页用真实 Electron 验证了编辑、保存和重开。工作流回归使用可控制的本地模型服务来重复制造失败。真实模型对照另经 MyBuddy 前台、持久子会话及本机实际配置的模型运行。移植代码的来源与许可见 [第三方声明](third-party/pstack-thermos-LICENSE.txt)。
+工作流回归使用可控制的本地模型服务来重复制造失败。真实模型对照另经 MyBuddy 前台、持久子会话及本机实际配置的模型运行。移植代码的来源与许可见 [第三方声明](third-party/pstack-thermos-LICENSE.txt)。
 
 ## Frozen Bot / Work design
 

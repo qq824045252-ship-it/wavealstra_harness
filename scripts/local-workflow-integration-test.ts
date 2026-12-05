@@ -1,16 +1,14 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parse } from "@babel/parser";
 import { traverseFast } from "@babel/types";
-import { PSTACK_THERMOS_ID } from "../src/shared/mode-profile";
-import { normalizePstackSettings, THERMOS_CRITERIA } from "../src/shared/pstack";
+import { POTATO_TAG_ID } from "../src/shared/mode-profile";
+import { normalizePstackSettings } from "../src/shared/pstack";
 import { checkProviderRecovery, providerFixtureResponse } from "./pstack-provider-recovery-fixture";
 import { assertTagCase, seedTagCase, tagCases, tagFixtureReply } from "./coding-tag-fixture";
 
@@ -29,6 +27,9 @@ traverseFast(bootstrap, node => {
 });
 assert.equal(startupBodies.length, 1, "one app-ready composition owns service startup");
 const startupCalls = new Map<string, number[]>();
+// GatewayService 现在按需懒加载：恢复通道发生在 getGatewayService().then(gw => gw.restoreChannels())，
+// 接收者不再是名为 gatewayService 的变量，所以再按方法名记录一份位置。
+const startupMethods = new Map<string, number[]>();
 traverseFast(startupBodies[0]!, node => {
   if (node.type === "CallExpression" && node.callee.type === "Identifier" && node.callee.name === "createWindow") {
     assert(typeof node.start === "number");
@@ -39,6 +40,8 @@ traverseFast(startupBodies[0]!, node => {
     const key = `${node.callee.object.name}.${node.callee.property.name}`;
     assert.equal(typeof node.start, "number");
     startupCalls.set(key, [...(startupCalls.get(key) ?? []), node.start!]);
+    const method = node.callee.property.name;
+    startupMethods.set(method, [...(startupMethods.get(method) ?? []), node.start!]);
   }
 });
 function startupPosition(call: string): number {
@@ -59,9 +62,9 @@ for (const dependency of ["setSelectionContextResolver", "setArtifactDomain", "s
   assert(startupPosition(`agentService.${dependency}`) < initialization,
     `install ${dependency} before agentService.init()`);
 }
-for (const producer of ["cronService.start", "gatewayService.restoreChannels", "memoryGatewayController.start", "remoteAccessController.start"]) {
+for (const producer of ["cronService.start", "restoreChannels", "memoryGatewayController.start", "remoteAccessController.start"]) {
   // Memory Gateway may also be started later by an IPC handler; the last call is bootstrap.
-  const position = startupCalls.get(producer)?.at(-1);
+  const position = producer.includes(".") ? startupCalls.get(producer)?.at(-1) : startupMethods.get(producer)?.at(-1);
   assert(typeof position === "number" && position > recoveryStart, `${producer} must wait for persisted task recovery`);
 }
 
@@ -72,21 +75,23 @@ const config = join(root, ".mybuddy");
 process.env.PI_CODING_AGENT_DIR = config;
 mkdirSync(config, { recursive: true });
 const requests: string[] = [];
+// pstack 配置外置在 <mybuddyDir>/pstack.json；每个新任务装配 potato 时读取一次。
+const writePstackSettings = (settings?: unknown) =>
+  writeFileSync(join(config, "pstack.json"), JSON.stringify(normalizePstackSettings(settings)));
+let parentRounds = 0;
 const workflowCalls: [string, Record<string, unknown>][] = [
-  ["read", { path: "check.cjs" }],
+  ["pstack_workflow", { action: "status" }],
+  // preferredPlaybook 的出厂值是 auto，只作提示；start 必须显式点名可用剧本或技能。
+  ["pstack_workflow", { action: "start" }],
   ["pstack_workflow", { action: "start", playbook: "runtime-forensics" }],
+  ["read", { path: "check.cjs" }],
   ["write", { path: "tested.txt", content: "verified\n" }],
   ...["capture", "reduce", "experiment", "source", "report"].map(stage =>
     ["pstack_workflow", { action: "advance", stage, note: "Inspected the isolated fixture and its check." }] as [string, Record<string, unknown>]),
-  ["pstack_workflow", { action: "complete" }],
   ["pstack_workflow", { action: "verify", shell: process.platform === "win32" ? "powershell" : "bash", command: "node --test check.cjs" }],
-  ["pstack_workflow", { action: "review" }],
-  ["pstack_delegate", { purpose: "thermos", role: "interrogate-reviewers", tasks: ["Read tested.txt. RUN_THE_SHELL_YOURSELF to verify the project."] }],
-  ["pstack_workflow", { action: "complete" }],
-  ["pstack_delegate", { purpose: "thermos", role: "interrogate-reviewers", tasks: ["Recover the incomplete review."] }],
   ["pstack_workflow", { action: "complete" }],
 ];
-let parentRounds = 0;
+let orchRound = 0;
 const orchestrationCalls: [string, Record<string, unknown>][] = [
   ["pstack_workflow", { action: "start", playbook: "orchestrate" }],
   ["pstack_orchestrate", { action: "unit", id: "parser", track: "core", brief: "Read tested.txt" }],
@@ -100,34 +105,7 @@ const orchestrationCalls: [string, Record<string, unknown>][] = [
   ["pstack_orchestrate", { action: "status" }],
   ["pstack_workflow", { action: "block", note: "Waiting for the caller specification" }],
 ];
-let orchRound = 0;
-const reviewRounds = new Map<string, number>();
-const acceptedDraft = "The first line of tested.txt contains verified.";
-const draftReview = (answerDraft: string): [string, Record<string, unknown>] =>
-  ["pstack_delegate",{purpose:"thermos",role:"interrogate-reviewers",tasks:["Check my explanation."],answerDraft}];
-const draftCalls: [string, Record<string, unknown>][] = [
-  ["pstack_workflow",{action:"start",playbook:"investigation"}],["read",{path:"tested.txt"}],
-  ...["trace","scope","explain","edit"].map(stage => ["pstack_workflow",{action:"advance",stage,note:"Inspected tested.txt."}] as [string,Record<string,unknown>]),
-  draftReview("The first line contains red."), draftReview("The first line contains red."), ["pstack_workflow",{action:"complete"}],
-  draftReview(acceptedDraft), ["pstack_workflow",{action:"complete"}],
-];
-let draftRound=0, draftReads=0;
-let quotaRound=0, billedCalls=0;
-const quotaCalls: [string,Record<string,unknown>][] = [
-  ["pstack_workflow",{action:"start",skill:"principle-prove-it-works"}],
-  ["read",{path:"tested.txt"}],
-  ["pstack_delegate",{purpose:"thermos",role:"interrogate-reviewers",tasks:["Inspect tested.txt."]}],
-  ["pstack_workflow",{action:"resume"}],
-  ["pstack_delegate",{purpose:"thermos",role:"interrogate-reviewers",tasks:["Try again."]}],
-  ["pstack_workflow",{action:"status"}],
-];
-let recoveredRound=0;
-const recoveredQuotaCalls: [string,Record<string,unknown>][] = [
-  ["pstack_workflow",{action:"resume"}],
-  ["pstack_delegate",{purpose:"thermos",role:"interrogate-reviewers",tasks:["Inspect tested.txt after the provider recovered."]}],
-  ["pstack_workflow",{action:"advance",stage:"apply",note:"The same two configured reviewers inspected the file."}],
-  ["pstack_workflow",{action:"complete"}],
-];
+const childRounds = new Map<string, number>();
 const server = createServer(async (request, response) => {
   const chunks: Buffer[] = [];
   for await (const chunk of request) chunks.push(Buffer.from(chunk));
@@ -148,33 +126,12 @@ const server = createServer(async (request, response) => {
       return;
     }
     call=fixture.call; answer=fixture.answer ?? "";
-  } else if (raw.includes("PSTACK_QUOTA_CASE")) {
-    const recovered=raw.includes("PSTACK_REVIEWER_RESTORED");
-    if (body.model==="cron") call=recovered ? recoveredQuotaCalls[recoveredRound++] : quotaCalls[quotaRound++];
-    else if (body.model==="reviewer-b" && !recovered) {
-      billedCalls++;
-      response.writeHead(402,{"content-type":"application/json"});
-      response.end(JSON.stringify({error:{code:"insufficient_balance",message:'Model plan exhausted: {"reset_at":"2026-12-01T00:00:00Z"}'}}));
-      return;
-    } else if (!body.input.some((item:{type:string})=>item.type==="function_call_output")) call=["read",{path:"tested.txt"}];
-    else answer=JSON.stringify({verdict:"pass",findings:[],checks:Object.fromEntries(THERMOS_CRITERIA.map(c=>[c.id,"Read line 1."]))});
-  } else if (raw.includes("PSTACK_DRAFT_CASE") && body.model !== "cron") {
-    if (!body.input.some((item:{type:string}) => item.type === "function_call_output")) {
-      call=["read",{path:"tested.txt"}]; draftReads++;
-    }
-    const good = raw.includes(acceptedDraft);
-    answer=JSON.stringify({verdict:good?"pass":"revise",findings:good?[]:["The source does not contain red."],
-      checks:Object.fromEntries(THERMOS_CRITERIA.map(c=>[c.id,"Read the actual first line of tested.txt."]))});
-  } else if (raw.includes("PSTACK_DRAFT_CASE")) {
-    call=draftCalls[draftRound++];
-    answer="Substituted, unreviewed text.";
   } else if (body.model !== "cron") {
-    const round = (reviewRounds.get(body.model) ?? 0) + 1;
-    reviewRounds.set(body.model, round);
-    if (round === 1 || (body.model === "reviewer-b" && round === 3)) call = ["read", { path: "tested.txt" }];
-    answer = "## 结论\n\n已核对工作区与指定条件。\n\n" + JSON.stringify({ verdict: "pass", findings: [],
-      checks: Object.fromEntries(THERMOS_CRITERIA.map(c => [c.id, "Inspected tested.txt line 1 and the single expected value."])) });
-    if (body.model === "reviewer-b" && round === 2) answer = "I have read tested.txt and all criteria pass.";
+    // pstack 子代理：读一次真实文件，然后给出返回。
+    const round = (childRounds.get(body.model) ?? 0) + 1;
+    childRounds.set(body.model, round);
+    if (round === 1) call = ["read", { path: "tested.txt" }];
+    answer = "Inspected tested.txt and the relevant caller.";
   } else if (raw.includes("PSTACK_ORCH_RUN")) {
     call = orchestrationCalls[orchRound++];
     answer = "Waiting for the caller specification.";
@@ -182,11 +139,12 @@ const server = createServer(async (request, response) => {
     const index = body.input.findLastIndex((item: { role?: string }) => item.role === "user" && JSON.stringify(item).includes("PSTACK_REQUIRED_GITHUB"));
     if (!body.input.slice(index + 1).some((item: { type?: string }) => item.type === "function_call_output"))
       call = ["pstack_workflow", { action: "start", playbook: "investigation" }];
-  } else if (raw.includes("PSTACK_NATIVE_RUN") && !raw.includes("ORDINARY_AFTER_PSTACK")) {
-    // Yield once after opting into the workflow, before producing any verification evidence.
+  } else if (raw.includes("PSTACK_NATIVE_RUN")) {
+    // 在第 3 轮提前给出纯文本回答，验证 pstack hook 会继续到真实完成。
     const round = parentRounds++;
-    if (round !== 2) call = workflowCalls[round < 2 ? round : round - 1];
-    answer = round === 2 ? "已经完成。" : "PSTACK_VERIFIED";
+    const step = round === 3 ? undefined : workflowCalls[round < 3 ? round : round - 1];
+    if (step) { call = step; answer = "PSTACK_VERIFIED"; }
+    else answer = "已经完成。";
   }
   const item = call
     ? { type: "function_call", id: `fc_${requests.length}`, call_id: `call_${requests.length}`, name: call[0], arguments: JSON.stringify(call[1]) }
@@ -198,10 +156,9 @@ const server = createServer(async (request, response) => {
 await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
 const address = server.address();
 assert(address && typeof address !== "string");
-const modelIds = ["cron", "excluded", "reviewer-a", "reviewer-b", "observer", "gpt-author", "claude-observer"];
+const modelIds = ["cron", "observer", "gpt-author", "claude-observer"];
 writeFileSync(join(config, "models.json"), JSON.stringify({ providers: { fixture: { api: "openai-responses", baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: "local-fixture-only", models: modelIds.map(id => ({ id, name: id, reasoning: false, input: ["text"], contextWindow: 128000, maxTokens: 2048, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } })) } } }));
 writeFileSync(join(config, "settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: "cron", enabledModels: modelIds.map(id => "fixture/" + id), permissionMode: "auto", memoryEnabled: false, conversationGoalContinuationEnabled: false, retry: { enabled: false }, compaction: { enabled: false } }));
-writeFileSync(join(config, "subagent.json"), JSON.stringify({ roles: { diverse: ["fixture/excluded", "fixture/reviewer-a", "fixture/reviewer-b"] } }));
 writeFileSync(join(config, "auth.json"), "{}");
 const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
 const { AgentService } = await import("../src/main/agent/AgentService");
@@ -258,29 +215,22 @@ try {
   console.log("PASS registered workflow tools + real timer + AgentService + Pi session + local HTTP model + persisted task output; no production credentials");
 
   const coding = agent.getModeProfile("coding");
-  assert(!coding.policy.presets?.some(tag => tag.id === PSTACK_THERMOS_ID));
+  assert(coding.policy.presets?.some(tag => tag.id === POTATO_TAG_ID), "potato is a shipped coding tag");
   assert(!requests[0].includes("pstack_workflow"));
   const modePrompt = (mode: "coding" | "working" | "general", tag?: string) =>
     agent.assembleModePreview({ welcomeMode: mode, modePresetId: tag }).appendParts.join("\n");
-  assert(!modePrompt("coding", "bugfix-test").includes("pstack_workflow"));
-  const legacy = { id: "pstack-thermos", label: "个人流程", promptAddon: "personal recipe" };
-  const flow = normalizePstackSettings(undefined);
-  flow.thermos.reviewerRole = "interrogate-reviewers";
-  flow.roles["interrogate-reviewers"] = { ...flow.roles["interrogate-reviewers"], model: "diverse", count: 2, isolation: "shared" };
-  flow.skills["setup-pstack"].parameters.excludeModels = "fixture/excluded";
-  flow.roles["how-explorer"].model = "fixture/observer";
-  agent.saveModePolicy("coding", { ...coding.policy, presets: [...coding.policy.presets ?? [], legacy], pstackThermosEnabled: true, pstackThermos: flow });
-  assert(!agent.getModeProfile("coding").policy.presets?.some(tag => tag.id === PSTACK_THERMOS_ID));
+  const legacy = { id: "personal-flow", label: "个人流程", promptAddon: "personal recipe" };
+  agent.saveModePolicy("coding", { ...coding.policy, presets: [...coding.policy.presets ?? [], legacy] });
   assert.equal(agent.getModeProfile("coding").policy.presets?.find(tag => tag.id === legacy.id)?.promptAddon, legacy.promptAddon);
-  for (const tag of [undefined, ...agent.getModeProfile("coding").policy.presets!.map(p => p.id), PSTACK_THERMOS_ID]) {
-    assert.match(modePrompt("coding", tag), /按用户目标和任务复杂度自行决定是否使用可选工作流/);
-    assert(!modePrompt("coding", tag).includes("pstack_workflow"), "Coding mode must not prescribe pstack: " + tag);
+  for (const tag of [undefined, ...agent.getModeProfile("coding").policy.presets!.filter(p => p.id !== POTATO_TAG_ID).map(p => p.id)]) {
+    assert(!modePrompt("coding", tag).includes("pstack_workflow"), "Only potato prescribes pstack: " + tag);
   }
+  assert.match(modePrompt("coding", POTATO_TAG_ID), /本会话始终使用 pstack 原生工作流/);
   assert(modePrompt("coding", legacy.id).includes(legacy.promptAddon));
-  assert(!modePrompt("working", PSTACK_THERMOS_ID).includes("pstack_workflow"));
+  assert(!modePrompt("working", POTATO_TAG_ID).includes("pstack_workflow"));
   assert(!modePrompt("general", "native").includes("pstack_workflow"));
-  const selected = { welcomeMode: "coding" as const, modePresetId: "bugfix-test" };
-  assert(!agent.assembleModePreview(selected).skillFilter.visible.includes(PSTACK_THERMOS_ID));
+
+  const selected = { welcomeMode: "coding" as const, modePresetId: POTATO_TAG_ID };
   const request = { ...selected, taskId: "pstack", modelId: "fixture/cron", text: "PSTACK_NATIVE_RUN 修复本地测试样例，严格看下质量，先不要合并",
     userMessageId: "pstack-input", assistantMessageId: "pstack-output" };
   db.upsertTask({ id: request.taskId, title: "Workflow", ...selected, modelId: request.modelId, updatedAt: 1 });
@@ -288,24 +238,31 @@ try {
   writeFileSync(join(workflowRoot, "check.cjs"), "const assert = require('node:assert/strict'); assert.equal(require('fs').readFileSync('tested.txt','utf8'), 'verified\\n'); console.log('HOST_RECEIPT_CHECK_PASSED');");
   const firstCodingRequest = requests.length;
   await agent.prompt(request, { durableAdmissionOnly: false });
-  assert(requests[firstCodingRequest].includes("Optional pstack workflow") && requests[firstCodingRequest].includes("当前为「修 Bug」场景"));
+  const firstBody = JSON.parse(requests[firstCodingRequest]);
+  assert(firstBody.tools.some((tool: { name: string }) => tool.name === "pstack_workflow"), "potato must mount the pstack tools");
+  assert(requests[firstCodingRequest].includes("The pstack native workflow for this session."), "potato must advertise the native workflow");
+  assert(requests[firstCodingRequest].includes("本会话始终使用 pstack 原生工作流"), "potato mode prompt must prescribe the native workflow");
+  assert(!requests[firstCodingRequest].includes("Optional pstack workflow"));
   assert.equal(parentRounds, workflowCalls.length + 2, "premature answer must trigger a continuation, then complete once");
-  assert.deepEqual([...reviewRounds].sort(), [["reviewer-a", 2], ["reviewer-b", 4]], "only the reviewer without a machine-readable verdict must reread and correct its own receipt");
-  for (const raw of requests.filter(raw => JSON.parse(raw).model !== "cron")) {
-    assert.deepEqual(JSON.parse(raw).tools.map((t: { name: string }) => t.name).sort(), ["find", "grep", "ls", "read"]);
-    assert(raw.includes("HOST_RECEIPT_CHECK_PASSED") && raw.includes("node --test check.cjs") && raw.includes("exitCode"), "Reviewers need the actual matched shell output.");
-    assert(!raw.includes("RUN_THE_SHELL_YOURSELF"), "The parent cannot assign shell execution to a read-only reviewer.");
-  }
+  const codingResults = requests.slice(firstCodingRequest).flatMap(raw => JSON.parse(raw).input ?? [])
+    .filter(item => item.type === "function_call_output").map(item => String(item.output));
+  assert(codingResults.some(text => text.includes('"phase": "idle"') && text.includes('"preferredPlaybook": "auto"')),
+    "status must come from the factory-default pstack.json");
+  assert(codingResults.some(text => text.includes('"runtime-forensics"')), "status must list the enabled playbooks");
+  assert(codingResults.some(text => text.includes("Select an enabled playbook or skill from status for this tag.")),
+    "start must name an enabled playbook or skill instead of trusting preferredPlaybook=auto");
+  assert(codingResults.some(text => text.includes('"phase": "complete"')), "the real workflow must complete");
+  assert(codingResults.some(text => text.includes('"outcome": "passed"') && text.includes("HOST_RECEIPT_CHECK_PASSED")),
+    "verification must record the real shell output");
   assert.equal(readFileSync(join(workflowRoot, "tested.txt"), "utf8"), "verified\n");
-  const toolOutputs = requests.flatMap(raw => JSON.parse(raw).input ?? []).filter(item => item.type === "function_call_output").map(item => JSON.stringify(item.output));
-  assert(toolOutputs.some(s => s.includes("Independent Thermos review required")));
-  assert(toolOutputs.some(s => s.includes("user requested review")) && !toolOutputs.some(s => s.includes("pre-merge review")));
-  const observedTools = [...new Set(toolOutputs)].map(s => s.slice(0, 300));
-  assert(toolOutputs.some(s => s.includes("fixture/reviewer") && s.includes("fingerprint")), `Missing the final review and check. Actual tool results: ${observedTools.join("\n")}`);
+  console.log("PASS potato native workflow: status → explicit start → read → verify → complete with the real shell receipt");
+
+  // pstack.json 外置配置：把 how-explorer 指向 fixture 模型后，编排派发的真实子代理必须使用它。
+  writePstackSettings({ roles: { "how-explorer": { model: "fixture/observer", count: 1, isolation: "shared" } } });
   const orchRoot = workspaces.ensureTaskExecutionWorkspace("pstack-orch");
   writeFileSync(join(orchRoot, "tested.txt"), "verified\n");
   writeFileSync(join(orchRoot, "check.cjs"), readFileSync(join(workflowRoot, "check.cjs")));
-  db.upsertTask({ id: "pstack-orch", title: "Orchestration", welcomeMode: "coding", modelId: request.modelId, updatedAt: 1 });
+  db.upsertTask({ id: "pstack-orch", title: "Orchestration", ...selected, modelId: request.modelId, updatedAt: 1 });
   const git = (...args: string[]) => execFileSync("git", ["-C", orchRoot, ...args], { encoding: "utf8", windowsHide: true }).trim();
   git("init", "-q", "-b", "goal-board");
   git("add", ".");
@@ -317,14 +274,15 @@ try {
   const goal = await agent.createConversationGoal({ taskId: "pstack-orch", title: "Verify the parser work unit", criteria: [{ text: "A native project check verified the parser." }] });
   assert(goal.ok, JSON.stringify(goal));
   const startOrch = requests.length;
-  await agent.prompt({ ...request, modePresetId: null, taskId: "pstack-orch", text: "PSTACK_ORCH_RUN 编排两个任务", userMessageId: "orch-input", assistantMessageId: "orch-output" }, { durableAdmissionOnly: false });
+  await agent.prompt({ ...request, taskId: "pstack-orch", text: "PSTACK_ORCH_RUN 编排两个任务", userMessageId: "orch-input", assistantMessageId: "orch-output" }, { durableAdmissionOnly: false });
   const orchResults: string[] = requests.slice(startOrch).flatMap(raw => JSON.parse(raw).input ?? [])
     .filter(item => item.type === "function_call_output").map(item => item.output);
   assert(orchResults.some(s => s.includes("Unit prerequisites are unverified")), "dependent unit must not start early");
   const board = orchResults.map(s => { try { return JSON.parse(s); } catch { return null; } }).find(value => value?.order?.length && value.units);
   assert.deepEqual(board?.units.map((u: { id: string; status: string }) => [u.id, u.status]), [["parser", "verified"], ["client", "pending"]], orchResults.map(s => String(s).slice(0, 180)).join("\n"));
   assert.deepEqual(board.order, ["parser", "client"]); assert.deepEqual(board.inbox, []);
-  assert.equal(reviewRounds.get("observer"), 2);
+  assert(requests.slice(startOrch).some(raw => JSON.parse(raw).model === "observer"), "pstack.json must configure the dispatched worker model");
+  assert.equal(childRounds.get("observer"), 2, "the dispatched worker reads the real file before returning");
   const beforeClose = (await agent.getConversationGoalEvidence("pstack-orch", goal.goal.id))?.activity?.nativeEvidence;
   assert(beforeClose, "Goal's exact generation owns native orchestration evidence");
   const units = beforeClose.filter(row => row.kind === "unit");
@@ -341,56 +299,16 @@ try {
   assert.deepEqual((await agent.getConversationGoalEvidence("pstack-orch", goal.goal.id))?.activity?.nativeEvidence, beforeClose);
   assert.deepEqual((await agent.getConversationGoalEvidence("pstack-orch", replacement.goal.id))?.activity?.nativeEvidence, []);
   console.log("PASS native orchestration dependency, real nested child, unit verification, inbox drain and ordered frontier");
-  const draftFlow=structuredClone(flow);
-  for(const method of ["how","why","unslop"]) draftFlow.skills[method].enabled=false;
-  agent.saveModePolicy("coding",{...agent.getModeProfile("coding").policy,pstackThermos:draftFlow});
-  const draftRoot=workspaces.ensureTaskExecutionWorkspace("draft");
-  writeFileSync(join(draftRoot,"tested.txt"),"verified\n");
-  db.upsertTask({id:"draft",title:"Reviewed answer",welcomeMode:"coding",modePresetId:"readonly-explain",modelId:request.modelId,updatedAt:1});
-  await agent.prompt({...request,modePresetId:"readonly-explain",taskId:"draft",text:"PSTACK_DRAFT_CASE Read tested.txt. 请独立审查结论。",userMessageId:"draft-in",assistantMessageId:"draft-out"},{durableAdmissionOnly:false});
-  assert.equal(draftReads,4,"Each of two different drafts must get two independent file reads. Repeating a rejected draft must reuse its verdict.");
-  const draftDb=new DatabaseSync(join(config,"durable",createHash("sha256").update("draft").digest("hex"),"durable.sqlite"),{readOnly:true});
-  try {
-    const rows=draftDb.prepare("SELECT record FROM entries WHERE conversation_id=(SELECT MIN(id) FROM conversations) ORDER BY id DESC").all();
-    const final=rows.flatMap(r=>JSON.parse(String(r.record)).model??[]).find(m=>m.role==="assistant"&&m.stopReason==="stop");
-    const userText=final?.content.filter((p:{type:string})=>p.type==="text").map((p:{text:string})=>p.text).join("");
-    assert(userText?.startsWith(acceptedDraft) && !userText.includes("Substituted"),userText);
-  } finally {draftDb.close();}
-  assert.equal(readFileSync(join(draftRoot,"tested.txt"),"utf8"),"verified\n");
-  console.log("PASS read-only investigation revised and delivered its exact approved answer after independent rejection");
-  const quotaRoot=workspaces.ensureTaskExecutionWorkspace("quota");
-  writeFileSync(join(quotaRoot,"tested.txt"),"verified\n");
-  db.upsertTask({id:"quota",title:"Reviewer provider quota",welcomeMode:"coding",modePresetId:legacy.id,modelId:request.modelId,updatedAt:1});
-  const beforeQuota=requests.length;
-  await agent.prompt({...request,modePresetId:legacy.id,taskId:"quota",text:"PSTACK_QUOTA_CASE Review tested.txt. 请独立审查。",userMessageId:"quota-in",assistantMessageId:"quota-out"},{durableAdmissionOnly:false});
-  assert(requests[beforeQuota].includes(legacy.promptAddon) && requests[beforeQuota].includes("Optional pstack workflow"));
-  const dependency=requests.slice(beforeQuota).flatMap(raw=>JSON.parse(raw).input ?? []).filter(i=>i.type==="function_call_output")
-    .map(i=>{try{return JSON.parse(i.output);}catch{return null;}}).find(i=>i?.reviewDependency);
-  assert.equal(dependency?.phase,"blocked");
-  assert.equal(dependency.reviewDependency.failures.length,1);
-  assert.equal(dependency.reviewDependency.failures[0].model,"fixture/reviewer-b");
-  assert.equal(dependency.reviewDependency.failures[0].resetAt,"2026-12-01T00:00:00Z",dependency.reviewDependency.failures[0].error);
-  assert(dependency.reviewDependency.failures[0].child && dependency.reviewDependency.toolTaskId);
-  const observedQuotaOutputs=requests.slice(beforeQuota).filter(raw=>JSON.parse(raw).model==="cron").flatMap(raw=>JSON.parse(raw).input ?? [])
-    .filter(item=>item.type==="function_call_output").map(item=>String(item.output));
-  assert(observedQuotaOutputs.some(text=>text.includes("待服务恢复后可在新消息中继续")),observedQuotaOutputs.map(s=>s.slice(0,180)).join("\n"));
-  assert.equal(billedCalls,1,"Same user turn must not re-dispatch a panel with a known HTTP 402");
-  const initialObservations = requests.length;
-  await agent.prompt({...request,modePresetId:"minimal",taskId:"quota",text:"PSTACK_QUOTA_CASE PSTACK_REVIEWER_RESTORED. The provider is available. Resume the same review of tested.txt.",
-    userMessageId:"quota-new-in",assistantMessageId:"quota-new-out"},{durableAdmissionOnly:false});
-  const resumed = requests.slice(initialObservations).filter(raw=>JSON.parse(raw).model==="cron").flatMap(raw=>JSON.parse(raw).input ?? [])
-    .filter(item=>item.type==="function_call_output").map(item=>{try{return JSON.parse(item.output);}catch{return null;}})
-    .find(item=>item?.phase==="complete");
-  assert.equal(resumed?.review?.passed,true);
-  assert.equal(resumed.reviewDependency,undefined);
-  assert.deepEqual(resumed.review.receipt.models.slice().sort(),["fixture/reviewer-a","fixture/reviewer-b"]);
-  assert.equal(billedCalls,1);
-  console.log("PASS independent reviewer HTTP 402, actual failing model and reset time persist; no repeated dispatch");
-  const roleFlow=structuredClone(flow);
-  for (const role of ["how-explorer","how-explainer","judgment"]) roleFlow.roles[role]={...roleFlow.roles[role],model:"fixture/observer",count:1};
-  roleFlow.roles.judgment.model="fixture/claude-observer";
-  roleFlow.playbooks.orchestrate.parameters.retryLimit=0;
-  agent.saveModePolicy("coding",{...agent.getModeProfile("coding").policy,pstackThermos:roleFlow});
+
+  // 阶段/决策轨迹的 provider 失败仍要记录真实依赖并支持恢复。
+  writePstackSettings({
+    roles: {
+      "how-explorer": { model: "fixture/observer", count: 1 },
+      "how-explainer": { model: "fixture/observer", count: 1 },
+      judgment: { model: "fixture/claude-observer", count: 1 },
+    },
+    playbooks: { orchestrate: { parameters: { retryLimit: 0 } } },
+  });
   await checkProviderRecovery(async (taskId,text,initial)=>{
     const modelId=taskId==="UNIT_PROVIDER_DECISIONS" ? "fixture/gpt-author" : request.modelId;
     if (initial) {
@@ -404,53 +322,42 @@ try {
       .filter(item=>item.type==="function_call_output").flatMap(item=>{try{return [JSON.parse(item.output)];}catch{return [];}});
   },async()=>{await agent.releaseDurableTask("UNIT_PROVIDER_BOARD");});
   console.log("PASS stage and decision provider failures, atomic owner failure receipt, durable reopen and same-unit retry with zero internal retry budget");
-  const tagFlow = normalizePstackSettings(undefined);
-  for (const role of Object.values(tagFlow.roles)) Object.assign(role,{ model:"fixture/observer", count:1, isolation:"shared" });
-  const presetFile = process.env.MYBUDDY_CODING_TAGS_FIXTURE;
-  const tagPresets = presetFile ? JSON.parse(readFileSync(presetFile, "utf8")) :
-    [...coding.policy.presets ?? [], { id:"web-html", label:"HTML 开发", pstackRoute:"feature", promptAddon:"Use Modern Web Guidance." }];
-  agent.saveModePolicy("coding",{...agent.getModeProfile("coding").policy,presets:[...tagPresets,legacy],pstackThermos:tagFlow});
-  for (const [id, preferred] of tagCases) {
+
+  // Tag 矩阵：只有 potato 挂 pstack 并跑真实剧本，其余 Tag 普通回合不出现 pstack。
+  writePstackSettings({});
+  for (const id of tagCases) {
     const taskId = "tag-" + id, cwd = workspaces.ensureTaskExecutionWorkspace(taskId);
-    seedTagCase(id,cwd);
-    if (id === "web-html" && process.env.MYBUDDY_TAG_HTML_GUIDE)
-      writeFileSync(join(cwd,"dialog-guide.md"),readFileSync(process.env.MYBUDDY_TAG_HTML_GUIDE));
-    db.upsertTask({ id:taskId, title:id, cwd, ...selected, modePresetId:id, modelId:request.modelId, updatedAt:1 });
+    seedTagCase(cwd);
+    db.upsertTask({ id:taskId, title:id, cwd, welcomeMode:"coding", modePresetId:id, modelId:request.modelId, updatedAt:1 });
     const begin = requests.length;
-    const text = "CODING_TAG_CASE_" + id + (id === "code-review" ? " 请独立审查 value.cjs。" : "");
-    await agent.prompt({...request,modePresetId:id,taskId,text,userMessageId:taskId+"-in",assistantMessageId:taskId+"-out"},{durableAdmissionOnly:false});
-    assertTagCase(id,preferred,cwd,requests.slice(begin));
-    if (id === "web-html" && process.env.MYBUDDY_TAG_HTML_OUTPUT)
-      writeFileSync(process.env.MYBUDDY_TAG_HTML_OUTPUT,readFileSync(join(cwd,"index.html")));
+    await agent.prompt({...request,modePresetId:id,taskId,text:"CODING_TAG_CASE_" + id,userMessageId:taskId+"-in",assistantMessageId:taskId+"-out"},{durableAdmissionOnly:false});
+    assertTagCase(id,cwd,requests.slice(begin));
+    const tagHistory = await agent.loadTaskHistory(taskId);
+    assert(tagHistory.messages.some(message => message.role === "assistant" && message.text.includes("TAG_CASE_FINISHED")),
+      id + " must persist its ordinary reply");
     await agent.releaseDurableTask(taskId);
   }
-  agent.saveModePolicy("coding", { ...agent.getModeProfile("coding").policy, pstackThermosEnabled: false });
-  assert(!agent.assembleModePreview(selected).skillFilter.visible.includes(PSTACK_THERMOS_ID));
   assert.equal(agent.getModeProfile("coding").policy.presets?.find(tag => tag.id === legacy.id)?.promptAddon, legacy.promptAddon);
-  const count = requests.length;
-  assert(!modePrompt("coding", selected.modePresetId).includes("pstack_workflow"));
-  await agent.prompt({ ...request, text: "ORDINARY_AFTER_PSTACK",
-    userMessageId: "ordinary-after", assistantMessageId: "ordinary-answer" }, { durableAdmissionOnly: false });
-  assert.equal(requests.length, count + 1, "a normal turn after disabling must settle without workflow gates");
-  assert(!JSON.parse(requests.at(-1)!).tools.some((t: {name: string}) => t.name.startsWith("pstack_")));
-  flow.skills["poteto-mode"].parameters.githubBinding = "required";
-  agent.saveModePolicy("coding", { ...agent.getModeProfile("coding").policy, pstackThermosEnabled: true, pstackThermos: flow });
-  const ordinaryWithMissingGithub = requests.length;
-  await agent.prompt({ ...request, text: "ORDINARY_AFTER_PSTACK Hello.", userMessageId: "github-setting-greeting",
-    assistantMessageId: "github-setting-greeting-answer" }, { durableAdmissionOnly: false });
-  assert.equal(requests.length, ordinaryWithMissingGithub + 1, "GitHub is only required if the model calls pstack");
-  assert(JSON.parse(requests.at(-1)!).tools.some((t: {name: string}) => t.name === "pstack_workflow"));
-  for (const modePresetId of [null, selected.modePresetId, legacy.id]) {
-    const taskId = "github-required-" + modePresetId;
-    db.upsertTask({ id: taskId, title: "Optional workflow", welcomeMode: "coding", modePresetId, modelId: request.modelId, updatedAt: 1 });
-    const start = requests.length;
-    await agent.prompt({ ...request, taskId, modePresetId, text: "PSTACK_REQUIRED_GITHUB Start an investigation.",
-      userMessageId: taskId + "-input", assistantMessageId: taskId + "-output" }, { durableAdmissionOnly: false });
-    assert.equal(requests.length, start + 2);
-    assert(JSON.parse(requests.at(-1)!).input.some((item: {type: string; output?: unknown}) =>
-      item.type === "function_call_output" && String(item.output).includes("要求 GitHub MCP")));
-  }
-  console.log("PASS optional workflow, tag instructions, native completion and review, same-task disable, and GitHub checked only after opt-in");
+  assert(!modePrompt("coding", "minimal").includes("pstack_workflow"));
+
+  // GitHub 绑定只在真正 start/resume pstack 时生效；普通对话不受影响。
+  writePstackSettings({ skills: { "poteto-mode": { parameters: { githubBinding: "required" } } } });
+  db.upsertTask({ id: "github-ordinary", title: "Optional workflow", ...selected, modelId: request.modelId, updatedAt: 1 });
+  const ordinaryStart = requests.length;
+  await agent.prompt({ ...request, taskId: "github-ordinary", text: "ORDINARY_AFTER_PSTACK Hello.", userMessageId: "github-ordinary-in",
+    assistantMessageId: "github-ordinary-out" }, { durableAdmissionOnly: false });
+  assert.equal(requests.length, ordinaryStart + 1, "GitHub is only required if the model calls pstack");
+  assert(JSON.parse(requests.at(-1)!).tools.some((tool: {name: string}) => tool.name === "pstack_workflow"));
+  db.upsertTask({ id: "github-required", title: "Required workflow", ...selected, modelId: request.modelId, updatedAt: 1 });
+  const requiredStart = requests.length;
+  await agent.prompt({ ...request, taskId: "github-required", text: "PSTACK_REQUIRED_GITHUB Start an investigation.",
+    userMessageId: "github-required-in", assistantMessageId: "github-required-out" }, { durableAdmissionOnly: false });
+  assert.equal(requests.length, requiredStart + 2, "one start call plus its error output");
+  const requiredBody = JSON.parse(requests.at(-1)!);
+  assert(requiredBody.input.some((item: {type: string; name?: string}) => item.type === "function_call" && item.name === "pstack_workflow"));
+  assert(requiredBody.input.some((item: {type: string; output?: unknown}) =>
+    item.type === "function_call_output" && String(item.output).includes("要求 GitHub MCP")));
+  console.log("PASS potato-only pstack activation, real status→start→read→verify→complete loop, orchestration evidence, provider recovery, tag matrix, and GitHub binding only after opt-in");
 } finally {
   cron.stop();
   await agent.abort("scheduled");

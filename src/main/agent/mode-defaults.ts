@@ -2,6 +2,7 @@ import type { ModeBlockId, ModePolicyDto, ModePresetDto, WelcomeMode } from "../
 import {
   MYBUDDY_GUIDE_SKILL_ID,
   OFFICE_PROVIDER_MCP_IDS,
+  POTATO_TAG_ID,
   WORKING_ARTIFACT_DENY_DEFAULT,
   emptyModePolicy,
   generalModeConfiguration,
@@ -9,7 +10,7 @@ import {
 import { DRAWIO_MCP_SERVER_ID } from "../../shared/professional-tools";
 
 export const CODING_TASK_INTENT_INSTRUCTIONS =
-  "按本轮话语和对话上下文判断用户的意图。普通交流直接回答。用户想理解现有代码、职责或调用链时，用只读工具优先阅读点名的文件，只查到能回答为止。在对话中解释，依据不足时说明边界。详细讲解仍可以是只读请求，不需要执行命令或修改文件。测试、报告、发布等行动也要有本轮任务授权。按用户目标和任务复杂度自行决定是否使用可选工作流。";
+  "按本轮话语和对话上下文判断用户的意图。普通交流直接回答。用户想理解现有代码、职责或调用链时，用只读工具优先阅读点名的文件，只查到能回答为止。在对话中解释，依据不足时说明边界。详细讲解仍可以是只读请求，不需要执行命令或修改文件。测试、报告、发布等行动也要有本轮任务授权。";
 
 /** Stable id keeps existing Penpot configuration and task references compatible. */
 export const PENPOT_PRESET: ModePresetDto = {
@@ -264,6 +265,17 @@ export const CODING_MODE_PRESETS: ModePresetDto[] = [
     id: "minimal",
     label: "最小模式",
     description: "不追加任何 Tag 场景提示词或额外策略，仅使用代码开发基础配置",
+  },
+  {
+    id: POTATO_TAG_ID,
+    label: "Potato",
+    description: "poteto-mode：本会话固定走 pstack 工作流，按任务选剧本并逐步取证",
+    promptAddon:
+      "当前为「Potato」场景：本会话始终使用 pstack 原生工作流，不再判断是否「需要」启用它。\n" +
+      "1. 收到需要改动仓库的任务后，先调用 pstack_workflow(action=status) 看可用剧本，再 pstack_workflow(action=start, playbook=...) 启动；不要先写代码，也不要跳过流程。\n" +
+      "2. 需要分工或独立判断时，用 pstack_delegate 派发当前阶段的配置角色；宿主会记录子任务、实际模型与结论。\n" +
+      "3. 验证用 pstack_workflow(action=verify) 记录真实命令与当前工作区版本；完成前先 action=complete，缺证据就补证据，确实被外部依赖卡住才 block。\n" +
+      "4. 回复按 poteto-mode 风格：先给结论和关键证据，再列改动、验证命令与残留风险。",
   },
   {
     id: "bugfix-test",

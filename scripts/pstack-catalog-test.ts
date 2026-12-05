@@ -54,7 +54,7 @@ assert.notDeepEqual(configured, defaults);
 assert.deepEqual(defaults, normalizePstackSettings());
 assert.throws(() => resolvePstackRole(defaults, "constructor"));
 
-const corrupt = JSON.parse('{"skills":{"__proto__":{"enabled":true},"tdd":{"enabled":"yes"},"setup-pstack":{"parameters":{"budget":"fake"}}},"roles":{"architect-runners":{"model":"diverse","count":1,"effort":"unknown"}},"thermos":{"specialCases":-1,"reviewerRole":"feature"},"playbooks":{"eval":{"parameters":{"rubricCount":2}}}}');
+const corrupt = JSON.parse('{"skills":{"__proto__":{"enabled":true},"tdd":{"enabled":"yes"},"setup-pstack":{"parameters":{"budget":"fake"}}},"roles":{"architect-runners":{"count":0,"effort":"unknown"}},"thermos":{"specialCases":-1,"reviewerRole":"feature"},"playbooks":{"eval":{"parameters":{"rubricCount":2}}}}');
 const errors = validatePstackSettings(corrupt).join("\n");
 for (const field of ["skills.__proto__", "skills.tdd.enabled", "parameters.budget", "roles.architect-runners.count", "roles.architect-runners.effort", "thermos.specialCases", "thermos.reviewerRole", "parameters.rubricCount"]) {
   assert.ok(errors.includes(field), field);

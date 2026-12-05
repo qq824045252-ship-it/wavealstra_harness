@@ -6,7 +6,7 @@ import { preparePstackDispatch } from "../PstackDispatch";
 import { auditParticipant, contestDispatch } from "./PstackContest";
 import { arenaSubmission, arenaSurvivors } from "./PstackArenaSubmission";
 import { resolvePstackRole } from "../../../shared/pstack";
-import { checked, criteria, failure, live, owner, playbookFor, REVIEW, reviewReasons, routeSettings, runSettings, skillView, stageRole, state, success, transcript, update, WorkflowFiles, type WorkflowOptions } from "./PstackState";
+import { checked, criteria, failure, live, owner, playbookFor, reviewReasons, routeSettings, runSettings, skillView, stageRole, state, success, transcript, update, WorkflowFiles, type WorkflowOptions } from "./PstackState";
 import { measureWorkspace, reviewBaseline, reviewScope, verificationCheckout } from "./PstackWorkspace";
 import { auditPstackDecisions } from "./PstackDecisionTrail";
 import { auditTranscript, decisionAuthorsMemo, decisionDigest, independentAttention } from "./PstackAttention";
@@ -49,7 +49,7 @@ const child = z.object({
 export function createPstackDelegate(options: WorkflowOptions): ToolRegistration {
   return defineTool({
     name: "pstack_delegate", executionMode: "sequential", replay: "safe",
-    description: "Dispatch the configured role for this stage. Supply one shared task or one task per worker. For Thermos use purpose=thermos and the configured reviewerRole. For investigation, include the complete proposed answer in answerDraft. For a decision trail use purpose=decisions and role=judgment. The host records child IDs, actual models and findings.",
+    description: "Dispatch the configured role for this stage. Supply one shared task or one task per worker. For investigation, include the complete proposed answer in answerDraft. For a decision trail use purpose=decisions and role=judgment. The host records child IDs, actual models and findings.",
     parameters: Type.Object({ role: Type.String(), tasks: Type.Array(Type.String({ minLength: 1 }), { minItems: 1, maxItems: 200 }),
       purpose: Type.Optional(Type.Union([Type.Literal("stage"), Type.Literal("thermos"), Type.Literal("decisions")])),
       answerDraft: Type.Optional(Type.String({ minLength: 1, maxLength: 24000, description: "Exact user-facing investigation result to review. Revise this text after a substantive finding. The accepted text is delivered to the user." })) }),
@@ -62,9 +62,8 @@ export function createPstackDelegate(options: WorkflowOptions): ToolRegistration
         if (run.operations.includes(api.taskId)) return success("Dispatch already recorded. Read workflow status.");
         const settings = runSettings(run), stage = playbookFor(run).stages[run.stage];
         const thermos = purpose === "thermos";
+        if (thermos) throw new Error("Thermos 深度质量评审已停用：用 pstack_delegate(purpose=stage) 派发当前阶段角色。");
         const decisions = purpose === "decisions";
-        if (thermos && (role !== settings.thermos.reviewerRole || !settings.skills[REVIEW]?.enabled))
-          throw new Error("Thermos needs the configured, enabled reviewer role: " + settings.thermos.reviewerRole);
         if (decisions && (role !== "judgment" || !settings.skills["show-me-your-work"]?.enabled)) throw new Error("Decision audit requires the enabled decision trail and the judgment role.");
         if (!thermos && !decisions && (!stage || !Object.hasOwn(settings.roles, role))) throw new Error("No active stage or configured role.");
         if (!thermos && !decisions && run.playbook === "eval" && (stage.id === "candidates" || stage.id === "judge")) {

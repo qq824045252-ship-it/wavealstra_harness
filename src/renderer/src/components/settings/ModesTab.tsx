@@ -60,15 +60,11 @@ import {
 } from "@/lib/presetEditor";
 import { previewBlockedHint } from "@/lib/modesPreviewGuard";
 import { isRetiredDesignSkill, isRetiredManagedProvider } from "@shared/professional-tools";
-import { normalizePstackSettings, validatePstackSettings, PSTACK_PLAYBOOKS, PSTACK_SKILLS, type PstackSettings } from "@shared/pstack";
-import { codingTagRoute, codingTagSupportsRoute } from "@shared/pstack/coding-tags";
-import PstackSettingsEditor from "./PstackSettingsEditor";
 
-type EditPane = ModeBlockId | "skills" | "mcp" | "artifacts" | "policy" | "presets" | "pstack";
+type EditPane = ModeBlockId | "skills" | "mcp" | "artifacts" | "policy" | "presets";
 
 const PANE_LABELS: Record<EditPane, string> = {
   ...MODE_BLOCK_LABELS,
-  pstack: "pstack + thermos",
   skills: "技能限制",
   mcp: "MCP 限制",
   artifacts: "产物显示过滤",
@@ -77,7 +73,6 @@ const PANE_LABELS: Record<EditPane, string> = {
 };
 
 const PANE_HINTS: Record<EditPane, string> = {
-  pstack: "按任务选择工程流程，并在交付前检查是否需要严格代码审查。",
   goal: "场景目标与角色定位",
   workflow: "推荐工作步骤与节奏",
   delivery: "输出格式与交付物要求",
@@ -159,7 +154,6 @@ function paneIcon(pane: EditPane, size = 15): ReactNode {
       return <IconShield size={size} />;
     case "artifacts":
       return <IconFile size={size} />;
-    case "pstack":
     case "presets":
       return <IconBlocks size={size} />;
     case "policy":
@@ -602,7 +596,6 @@ function CatalogPickList({
  */
 function PresetEditor({
   general = false,
-  coding = false,
   preset,
   idLocked,
   onChange,
@@ -614,7 +607,6 @@ function PresetEditor({
   catalogLoading,
 }: {
   general?: boolean;
-  coding?: boolean;
   preset: ModePresetDto;
   /** 出厂 seed preset 的 id 不可改（避免破坏 defaultModePresetId 解析） */
   idLocked: boolean;
@@ -688,15 +680,6 @@ function PresetEditor({
           <span className="modes-preset-field-label">描述</span>
           <input value={p.description ?? ""} onChange={(e) => patch({ description: e.target.value })} />
         </label>
-        {coding && <label className="modes-preset-field">
-          <span className="modes-preset-field-label">启用 pstack 时的默认流程</span>
-          <select aria-label="启用 pstack 时的默认流程" value={p.pstackRoute ?? ""} onChange={e => patch({ pstackRoute: e.target.value || undefined })}>
-            <option value="">跟随标签默认（{codingTagRoute({ id: p.id }) ?? "代码开发设置"}）</option>
-            <option value="auto">按本次任务选择</option>
-            {PSTACK_PLAYBOOKS.filter(b => codingTagSupportsRoute(p.id, b.id)).map(b => <option key={b.id} value={b.id}>{b.label}</option>)}
-            {PSTACK_SKILLS.filter(s => codingTagSupportsRoute(p.id, "skill:" + s.id)).map(s => <option key={s.id} value={"skill:" + s.id}>{s.label}</option>)}
-          </select>
-        </label>}
         <label className="modes-preset-field">
           <span className="modes-preset-field-label">
             Prompt 附加段（promptAddon，仅新会话生效）
@@ -986,8 +969,6 @@ export default function ModesTab(): React.JSX.Element {
     emptyModePolicy().artifactPolicy,
   );
   const [dirty, setDirty] = useState(false);
-  const [pstackEnabled, setPstackEnabled] = useState(false);
-  const [pstackDraft, setPstackDraft] = useState<PstackSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [hint, setHint] = useState("");
@@ -1094,10 +1075,7 @@ export default function ModesTab(): React.JSX.Element {
   );
 
   const applyProfileToDraft = (p: ModeProfileDto, nextPane: EditPane): void => {
-    if (nextPane === "pstack") {
-      setPstackEnabled(p.policy.pstackThermosEnabled === true);
-      setPstackDraft(normalizePstackSettings(p.policy.pstackThermos));
-    } else if (nextPane === "policy") {
+    if (nextPane === "policy") {
       setDraft(formatPolicy(p.policy));
     } else if (nextPane === "skills") {
       const skill = normalizeSkillPolicy(p.policy.skillPolicy);
@@ -1172,8 +1150,7 @@ export default function ModesTab(): React.JSX.Element {
   }, []);
 
   useEffect(() => {
-    const unavailable = (mode !== "coding" && pane === "pstack") ||
-      (mode === "general" && ["skills", "mcp", "artifacts", "policy"].includes(pane));
+    const unavailable = mode === "general" && ["skills", "mcp", "artifacts", "policy"].includes(pane);
     const next = unavailable ? "goal" : pane;
     setPane(next);
     void load(mode, next);
@@ -1230,7 +1207,6 @@ export default function ModesTab(): React.JSX.Element {
 
   const currentSource = useMemo(() => {
     if (!profile) return null;
-    if (pane === "pstack") return profile.policy.pstackThermosEnabled ? "已启用" : "已停用";
     if (
       pane === "policy" ||
       pane === "skills" ||
@@ -1272,19 +1248,7 @@ export default function ModesTab(): React.JSX.Element {
     setHint("");
     try {
       let next: ModeProfileDto | undefined;
-      if (pane === "pstack") {
-        if (!pstackDraft) throw new Error("内置流程配置尚未载入。");
-        const problems = validatePstackSettings(pstackDraft);
-        if (problems.length) throw new Error(problems.join("；"));
-        const config = normalizePstackSettings(pstackDraft);
-        next = await window.api?.agent?.saveModePolicy?.(mode, {
-          ...profile.policy, pstackThermosEnabled: pstackEnabled, pstackThermos: config,
-        }, "pstack");
-        if (next && ((next.policy.pstackThermosEnabled === true) !== pstackEnabled ||
-          JSON.stringify(normalizePstackSettings(next.policy.pstackThermos)) !== JSON.stringify(config))) {
-          throw new Error("保存回读与编辑内容不同，请检查配置后重试。");
-        }
-      } else if (pane === "policy") {
+      if (pane === "policy") {
         let parsed: ModePolicyDto;
         try {
           parsed = JSON.parse(draft) as ModePolicyDto;
@@ -1337,9 +1301,7 @@ export default function ModesTab(): React.JSX.Element {
     setErrorMsg("");
     try {
       // skills / mcp / artifacts / presets 是 policy 的一部分，恢复整份 policy（与 JSON 策略一致）
-      const next = pane === "pstack"
-        ? await window.api?.agent?.saveModePolicy?.(mode, { ...profile.policy, pstackThermosEnabled: false, pstackThermos: undefined }, "pstack")
-        : pane === "policy" ||
+      const next = pane === "policy" ||
         pane === "skills" ||
         pane === "mcp" ||
         pane === "artifacts" ||
@@ -1398,7 +1360,7 @@ export default function ModesTab(): React.JSX.Element {
   }, [profile, pane]);
 
   const openCurrentFile = async (): Promise<void> => {
-    if (pane === "skills" || pane === "mcp" || pane === "artifacts" || pane === "presets" || pane === "pstack") {
+    if (pane === "skills" || pane === "mcp" || pane === "artifacts" || pane === "presets") {
       await openDir();
       return;
     }
@@ -1448,7 +1410,7 @@ export default function ModesTab(): React.JSX.Element {
         : undefined;
       const t = await window.api?.agent?.assembleModePreview?.({
         welcomeMode: mode,
-        modePresetId: pane === "pstack" ? undefined : selectedPreset?.id ?? selectedPresetId,
+        modePresetId: selectedPreset?.id ?? selectedPresetId,
         expertId: activeTask?.expertId ?? null,
         connectorIds: activeTask?.connectorIds,
         cwd: activeTask?.cwd,
@@ -1457,7 +1419,7 @@ export default function ModesTab(): React.JSX.Element {
       setTrace(t);
       setPreviewOpen(true);
       const mcpHidden = t.mcpFilter?.hidden?.length ?? 0;
-      const scopeNote = pane === "pstack" ? (pstackEnabled ? "可选工作流 pstack + thermos" : "内置流程已关闭") : selectedPreset?.id
+      const scopeNote = selectedPreset?.id
         ? `Tag「${selectedPreset.label}」`
         : "基础 Mode 策略（未选 Tag）";
       setHint(
@@ -1720,13 +1682,6 @@ export default function ModesTab(): React.JSX.Element {
               </div>
               <div className="modes-nav-group">
                 <div className="modes-nav-label">能力面</div>
-                {mode === "coding" && (
-                  <button type="button" className={`modes-nav-item${pane === "pstack" ? " active" : ""}`}
-                    onClick={() => selectPane("pstack")}>
-                    <span className="modes-nav-icon">{paneIcon("pstack")}</span>
-                    <span className="modes-nav-text">{PANE_LABELS.pstack}</span>
-                  </button>
-                )}
                 {mode !== "general" && <>
                 <button
                   type="button"
@@ -1855,17 +1810,6 @@ export default function ModesTab(): React.JSX.Element {
                 </div>
               ) : null}
 
-              {pane === "pstack" && mode === "coding" && pstackDraft && (
-                <PstackSettingsEditor value={pstackDraft} enabled={pstackEnabled} saving={saving} models={modelCatalog}
-                  change={(config, enabled) => {
-                    setPstackEnabled(enabled);
-                    setPstackDraft(config);
-                    setDirty(enabled !== (profile.policy.pstackThermosEnabled === true) ||
-                      JSON.stringify(config) !== JSON.stringify(normalizePstackSettings(profile.policy.pstackThermos)));
-                    setHint("");
-                    setErrorMsg("");
-                  }} />
-              )}
               {pane === "presets" ? (
                 <div className="modes-preset-layout">
                   <div className="modes-preset-rail">
@@ -1922,7 +1866,6 @@ export default function ModesTab(): React.JSX.Element {
                         </div>
                         <PresetEditor
                           general={mode === "general"}
-                          coding={mode === "coding"}
                           preset={selectedPreset}
                           idLocked={isSeedPreset(mode, selectedPreset.id)}
                           onChange={updateSelectedPreset}
@@ -2306,7 +2249,7 @@ export default function ModesTab(): React.JSX.Element {
       <ConfirmDialog
         open={pendingConfirm?.kind === "reset-current"}
         title={`将「${WELCOME_MODE_LABELS[mode]}」的「${PANE_LABELS[pane]}」恢复为出厂默认？`}
-        body={pane === "pstack" ? "这将关闭内置工作流，并恢复技能、流程、模型角色和 Thermos 审查的默认配置。" : "恢复后当前配置会被出厂默认覆盖，此操作不可撤销。"}
+        body="恢复后当前配置会被出厂默认覆盖，此操作不可撤销。"
         confirmLabel="恢复默认"
         danger
         onCancel={() => setPendingConfirm(null)}

@@ -14,6 +14,9 @@ import { saveEvalDocument } from "../src/main/agent/pstack/PstackEvalExport";
 const dir = await mkdtemp(join(tmpdir(), "mb-project-"));
 try {
   const settings = normalizePstackSettings(), criteria = ["Preserve aliases", "Handle missing names", "Explain collisions"];
+  // 多候选竞赛仍受底层支持，但角色默认已是单人；这个用例显式开启两名作者。
+  settings.roles["arena-runners"] = { ...settings.roles["arena-runners"], model: "diverse", count: 2 };
+  settings.roles["arena-cross-judge"] = { ...settings.roles["arena-cross-judge"], model: "diverse", count: 1 };
   settings.playbooks.eval.parameters.rubricCount = 3;
   settings.skills.arena.parameters.rubricCount = 5;
   const run = { playbook: "eval", contests: {}, delegates: [] } as unknown as WorkflowRun;

@@ -2,7 +2,6 @@
 
 import { composeMcpPolicies, composeSkillPolicies } from "./runtime-policy";
 import type { RuntimeRequirementInput } from "./runtime-requirement";
-import type { PstackSettings } from "./pstack";
 
 export type WelcomeMode = "working" | "coding" | "general";
 
@@ -11,6 +10,8 @@ export const DEFAULT_WELCOME_MODE: WelcomeMode = "working";
 export const MYBUDDY_GUIDE_SKILL_ID = "mybuddy";
 /** Former built-in tag. Its stored tasks now follow the coding mode setting. */
 export const PSTACK_THERMOS_ID = "mybuddy-pstack-thermos";
+/** 唯一会挂载 pstack 原生工作流的代码开发 Tag。 */
+export const POTATO_TAG_ID = "potato";
 
 /** Canonical scene ids only; persisted legacy ids are migrated before reads. */
 export function normalizeWelcomeMode(value: unknown): WelcomeMode | null {
@@ -317,8 +318,6 @@ export interface ModeSceneChip {
  * 挂载在 ModePolicyDto.presets 上，随 policy.json 一起持久化（向后兼容：旧文件缺 presets 时回退出厂）。
  */
 export interface ModePresetDto {
-  /** Default native workflow for this coding tag. */
-  pstackRoute?: string;
   /** 通用模式 Tag selects durable tool presentation; both options run on Pi Durable. */
   durableToolMode?: "native" | "codemode";
   /** 场景 preset id（如 web-prototype / general），与 provider 解耦 */
@@ -402,6 +401,7 @@ export const MODE_SEED_PRESET_IDS: Record<WelcomeMode, string[]> = {
   ],
   coding: [
     "minimal",
+    POTATO_TAG_ID,
     "bugfix-test",
     "feature-dev",
     "refactor",
@@ -470,9 +470,6 @@ export function resolveModePresetId(
 }
 
 export interface ModePolicyDto {
-  /** Enable the native workflow for all coding tasks, including tasks with a custom tag. */
-  pstackThermosEnabled?: boolean;
-  pstackThermos?: PstackSettings;
   skillPolicy: ModeSkillPolicy;
   toolPolicy: ModeToolPolicy;
   mcpPolicy: ModeMcpPolicy;
@@ -489,14 +486,6 @@ export interface ModePolicyDto {
   scenes: ModeSceneChip[];
   /** 场景预设列表（各模式出厂可内置；无 preset 时为空数组） */
   presets?: ModePresetDto[];
-}
-
-export function codingWorkflowEnabled(mode: WelcomeMode, policy: ModePolicyDto): boolean {
-  return mode === "coding" && policy.pstackThermosEnabled === true;
-}
-
-export function codingWorkflowRequiresGithub(mode: WelcomeMode, policy: ModePolicyDto): boolean {
-  return codingWorkflowEnabled(mode, policy) && policy.pstackThermos?.skills["poteto-mode"]?.parameters.githubBinding === "required";
 }
 
 export interface ModeBlockDto {

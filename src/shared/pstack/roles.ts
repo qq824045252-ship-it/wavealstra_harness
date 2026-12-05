@@ -22,11 +22,11 @@ export const PSTACK_ROLES = [
   role("why-synthesizer", "原因综合", "区分已证实的设计决定、推断和证据缺口。", "strong"),
   role("reflect-tooling", "复盘工具", "寻找工具调用中的浪费、错误和可重现的教训。", "fast"),
   role("reflect-judgment", "复盘判断与综合", "评估判断偏差、不同意见，归纳可执行的修改。", "strong"),
-  role("arena-runners", "方案竞赛", "每位作者独立完成同一份简报。普通 Arena 使用所选工作区隔离策略，受控评估将每位作者的输入和产物放在各自的盲测文档空间。", "diverse", 2, "worktree"),
-  role("arena-cross-judge", "候选交叉评审", "人数限定可选模型池的大小。只派一名评审者按同一标准匿名审阅全部成果。受控评估要求与所有作者家族不同，普通 Arena 优先与主模型家族不同。", "diverse", 2),
+  role("arena-runners", "方案竞赛", "每位作者独立完成同一份简报。普通 Arena 使用所选工作区隔离策略，受控评估将每位作者的输入和产物放在各自的盲测文档空间。", "strong", 1, "worktree"),
+  role("arena-cross-judge", "候选交叉评审", "人数限定可选模型池的大小。只派一名评审者按同一标准匿名审阅全部成果。受控评估要求与所有作者家族不同，普通 Arena 优先与主模型家族不同。", "strong", 1),
   role("swarm-workers", "并行分工", "对互不冲突的切片分别执行和回报。", "fast", 1, "auto"),
-  role("architect-runners", "架构候选", "独立提交接口、状态与失败边界供选择。", "diverse", 2),
-  role("interrogate-reviewers", "独立评审", "按意图、行为与质量准则核实修改。", "diverse", 3),
+  role("architect-runners", "架构候选", "独立提交接口、状态与失败边界供选择。", "strong", 1),
+  role("interrogate-reviewers", "独立评审", "按意图、行为与质量准则核实修改。", "strong", 1),
 ];
 
 const budgetEfforts: Record<string, string> = { small: "medium", medium: "high", large: "xhigh", unlimited: "max" };

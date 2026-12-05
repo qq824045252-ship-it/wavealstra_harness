@@ -165,9 +165,10 @@ async function verifyHostedCheckReceipt() {
   await writeFile(join(cwd, "desktop-check.cjs"), `process.chdir(${JSON.stringify(reports)}); process.argv[2] = 'title'; require(${JSON.stringify(resolve("scripts/desktop-verification-case-fixture.cjs"))});\n`);
   const agent = fixture.agent;
   await agent.updateAppSettings({ conversationGoalContinuationEnabled: false });
-  agent.saveModePolicy("coding", { ...agent.getModeProfile("coding").policy, pstackThermosEnabled: true });
+  // pstack 只由 coding + potato Tag 激活，配置来自外置的 ~/.mybuddy/pstack.json。
+  await writeFile(join(root, ".mybuddy", "pstack.json"), "{}\n");
   const space = db.upsertSpace({ id: taskId, name: "Hosted desktop check", path: cwd });
-  db.upsertTask({ id: taskId, title: "Compare one checked version", spaceId: space.id, cwd, welcomeMode: "coding", updatedAt: Date.now() });
+  db.upsertTask({ id: taskId, title: "Compare one checked version", spaceId: space.id, cwd, welcomeMode: "coding", modePresetId: "potato", updatedAt: Date.now() });
   const goal = agent.getConversationGoals().create({ taskId, title: "Verify the title case", criteria: [{ text: "Check title width" }] });
   assert(goal.ok);
 
@@ -186,7 +187,7 @@ async function verifyHostedCheckReceipt() {
     return next ? [{ type: "toolCall", name: "pstack_workflow", id: `hosted-check-${action}`, arguments: next }]
       : [{ type: "text", text: "Stored the desktop check." }];
   };
-  await fixture.prompt({ taskId, text: "Verify the desktop title using the check script.", welcomeMode: "coding",
+  await fixture.prompt({ taskId, text: "Verify the desktop title using the check script.", welcomeMode: "coding", modePresetId: "potato",
     userMessageId: "hosted-check", assistantMessageId: "hosted-check-reply" });
   assert(resultText, "the normal MyBuddy tool path must return the check receipt");
   const result = JSON.parse(resultText) as { outcome: string; checkIdentity: PstackCheckIdentity };

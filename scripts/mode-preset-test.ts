@@ -228,11 +228,11 @@ async function main(): Promise<void> {
       JSON.stringify(generalOffice.mcpPolicy?.deny) === JSON.stringify(["drawio-ai"]),
       "general-office deny OFFICE_PROVIDER_MCP_IDS（防 drawio 泄漏）",
     );
-    assert(codingPresets.length === 8, "coding 出厂 8 presets（最小模式 + 原 7 个场景）");
+    assert(codingPresets.length === 9, "coding 出厂 9 presets（最小模式 + potato + 原 7 个场景）");
     assert(
       codingPresets.map((p) => p.id).join(",") ===
-        "minimal,bugfix-test,feature-dev,refactor,add-tests,code-review,plan-design,readonly-explain",
-      "coding preset ids（最小模式排第一 + 原 7 个场景）",
+        "minimal,potato,bugfix-test,feature-dev,refactor,add-tests,code-review,plan-design,readonly-explain",
+      "coding preset ids（最小模式排第一 + potato + 原 7 个场景）",
     );
     const minimalCoding = codingPresets[0]!;
     assert(
@@ -997,12 +997,12 @@ async function main(): Promise<void> {
     );
     const coding2 = store.getProfile("coding");
     assert(
-      coding2.policy.presets?.length === 9 && coding2.policy.presets[0]?.id === "minimal" && coding2.policy.presets.at(-1)?.id === "my-preset",
+      coding2.policy.presets?.length === 10 && coding2.policy.presets[0]?.id === "minimal" && coding2.policy.presets.at(-1)?.id === "my-preset",
       "用户自带 presets => minimal 固定第一 + 用户 preset 保留 + 缺失 seed 并入",
     );
     assert(
       coding2.policy.presets?.map((p) => p.id).join(",") ===
-        "minimal,bugfix-test,feature-dev,refactor,add-tests,code-review,plan-design,readonly-explain,my-preset",
+        "minimal,potato,bugfix-test,feature-dev,refactor,add-tests,code-review,plan-design,readonly-explain,my-preset",
       "并入顺序：minimal 和其余 seed 在前，用户自定义项保留在 seed 区块之后",
     );
   }
@@ -1223,7 +1223,7 @@ async function main(): Promise<void> {
       locked: true,
     });
     assert(
-      codingChips.length === 8 && codingChips.every((c) => c.disabled),
+      codingChips.length === 9 && codingChips.every((c) => c.disabled),
       "coding locked => 全部 disabled（与 design 同语义）",
     );
   }
