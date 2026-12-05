@@ -1265,6 +1265,26 @@ function registerIpc(): void {
     if (input?.taskId && input.messageId) starredMessages.remove({ taskId: input.taskId, messageId: input.messageId });
     return { starred: false as const };
   });
+  // #10 今日简报（只读）：复用 DailyBriefingResident 的并发聚合 + 待办收件箱计数。
+  ipcMain.handle("dots-resident:briefing-preview", async () => {
+    const result = await dotsDailyBriefing.collect();
+    const counts = await todoInboxService.countAsync();
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const doneToday = (await todoInboxService.listAsync({ statuses: ["done"], limit: 200 }))
+      .filter(todo => (todo.doneAt ?? 0) >= startOfToday.getTime()).length;
+    const section = (id: string) => result.lines.filter(line => line.section === id).map(line => line.text);
+    return {
+      sections: {
+        schedule: section("schedule"), todos: section("todos"), engineering: section("engineering"),
+        feeds: section("feeds"), focus: section("focus"),
+      },
+      failed: result.status.filter(item => !item.ok).map(item => item.label),
+      totalMs: result.totalMs,
+      todo: { unread: counts.unread, overdue: counts.overdue, open: counts.open },
+      doneToday,
+    };
+  });
   ipcMain.handle(DotsRenewalIpc.create, async (event, input: { title?: string; category?: string; dueAt?: number; cycle?: string; amount?: number }) => {
     assertGoogleSettingsSender(event);
     if (!input || typeof input.title !== "string" || !input.title.trim()) throw new Error("请填写台账名称。");

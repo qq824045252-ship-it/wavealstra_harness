@@ -2,13 +2,14 @@ import { UiIcon } from "@mybuddy/shared/icons";
 import { useDotsDelegations, useTaskDotsDelivery } from "./DotsResult";
 import { DotsAllTasks } from "./DotsActivity";
 import { DotsTodoInbox } from "./DotsTodoInbox";
+const DotsDailyBriefingDrawer = lazy(() => import("./DotsDailyBriefingDrawer"));
 import { DOTS_TASK_ID } from "@shared/dots";
 import { openVisitedTask } from "@/lib/taskBoardVisits";
 import { DEFAULT_WELCOME_MODE } from "@shared/mode-profile";
 import TaskRecoveryNotice from "./TaskRecoveryNotice";
 import SessionHistoryRecoveryNotice from "./SessionHistoryRecoveryNotice";
 import TaskModelRecoveryNotice from "./TaskModelRecoveryNotice";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDismissOnClickOutside } from "@/hooks/useDismissOnClickOutside";
 import { useActiveTask, useActiveTaskArtifacts, useVisibleTaskArtifacts, useAppStore } from "@/store/appStore";
 import type { Artifact, ChatMessage, Space } from "@/types";
@@ -817,6 +818,7 @@ export default function ChatView(): React.JSX.Element {
 
   // Admission and errors remain visible before the first native message arrives.
   const isDots = task?.id === DOTS_TASK_ID;
+  const [briefingOpen, setBriefingOpen] = useState(false);
   const dotsHeader = (
     <div className="chat-header task-chat-header">
       <CollapsedSidebarActions />
@@ -824,7 +826,9 @@ export default function ChatView(): React.JSX.Element {
       <div className="chat-header-title">MyBuddy Dots</div>
       <DotsAllTasks />
       <DotsTodoInbox />
+      <button type="button" className="dots-briefing-entry" onClick={() => setBriefingOpen(true)}>简报</button>
       {sidePanelButton}
+      {briefingOpen && <Suspense fallback={null}><DotsDailyBriefingDrawer onClose={() => setBriefingOpen(false)} /></Suspense>}
     </div>
   );
   if (!task || (!isDots && task.welcomeMode !== "general" && !hasMessages && !task.sessionFile && !task.durable && !task.botInputError)) {

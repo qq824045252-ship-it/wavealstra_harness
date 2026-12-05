@@ -1,0 +1,75 @@
+/* #10 今日简报：右侧轻抽屉，纸底细边，无仪表盘、无图表。 */
+.briefing-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 58;
+  display: flex;
+  justify-content: flex-end;
+  background: color-mix(in srgb, var(--chat-canvas) 55%, transparent);
+}
+
+.briefing-drawer {
+  width: min(380px, 92vw);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border-default, #d0ccc2);
+  background: var(--chat-card-surface, #faf5ec);
+}
+
+.briefing-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-default, #d0ccc2);
+  font-size: 13px;
+}
+
+.briefing-close {
+  border: 0;
+  background: none;
+  color: var(--fg-secondary);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.briefing-close:hover { background: var(--chat-composer-surface, #f4eadc); }
+
+.briefing-body { flex: 1; overflow: auto; padding: 10px 12px 16px; display: flex; flex-direction: column; gap: 12px; }
+
+.briefing-section h4 {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-secondary);
+}
+.briefing-section p { margin: 0 0 3px; font-size: 13px; line-height: 1.5; }
+
+.briefing-empty { margin: 12px; color: var(--fg-secondary); font-size: 13px; }
+
+.briefing-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-default, #d0ccc2);
+  color: var(--fg-secondary);
+  font-size: 12px;
+}
+
+/* Dots 顶栏的「简报」入口：与收件箱同一行的轻按钮，不加图标块。 */
+.dots-briefing-entry {
+  padding: 3px 9px;
+  border: 1px solid var(--border-default, #d0ccc2);
+  border-radius: 999px;
+  background: none;
+  color: var(--fg-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.dots-briefing-entry:hover { background: var(--chat-composer-surface, #f4eadc); color: var(--fg, #1f1b16); }

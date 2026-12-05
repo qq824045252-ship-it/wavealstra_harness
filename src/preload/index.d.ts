@@ -216,6 +216,8 @@ export interface PreloadApi {
   dotsRenewal: DotsRenewalApi;
   /** #17 消息星标。 */
   starredMessage: StarredMessageApi;
+  /** #10 今日简报预览。 */
+  dailyBriefing: { preview: () => Promise<import("../shared/daily-briefing").DailyBriefingPreview> };
   /** 稍后阅读入队。 */
   dotsReadLater: { enqueue: (url: string) => Promise<unknown> };
   /** Dots 待办（收件箱）。捕获在主进程通知事务内完成，这里只读与动作。 */

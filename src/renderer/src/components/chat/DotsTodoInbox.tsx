@@ -8,7 +8,8 @@ import {
   type DotsTodoSettings,
 } from "../../../../shared/todo-domain";
 import { IconCheck, IconClock, IconMail, IconX } from "@/components/common/icons";
-import { defaultSnoozeUntil, formatTodoTime, isOpen, isOverdue, TODO_SOURCE_LABELS } from "@/lib/dotsTodoPresentation";
+import { formatTodoTime, isOpen, isOverdue, TODO_SOURCE_LABELS } from "@/lib/dotsTodoPresentation";
+import { countdown, snoozePresets } from "@/lib/todoCountdown";
 import { useBlockNativeSurfaces } from "@/hooks/useBlockNativeSurfaces";
 import { DOTS_TASK_ID } from "../../../../shared/dots";
 import { useAppStore } from "@/store/appStore";import { resolveTodoTarget } from "@/lib/wave1Navigation";
@@ -45,6 +46,8 @@ export function DotsTodoInbox() {
   const [busy, setBusy] = useState<string | null>(null);
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
   const [note, setNote] = useState("");
+  /** 延后气泡：一次只开一个，点其它地方即关。 */
+  const [snoozeFor, setSnoozeFor] = useState<string | null>(null);
   const setActiveTask = useAppStore((state) => state.setActiveTask);
   useBlockNativeSurfaces(open);
 
@@ -217,7 +220,13 @@ export function DotsTodoInbox() {
                 <small>
                   {TODO_SOURCE_LABELS[todo.sourceKind]}
                   {todo.mergedCount > 1 ? ` · 合 ${todo.mergedCount} 条` : ""}
-                  <time dateTime={new Date(todo.createdAt).toISOString()}>{formatTodoTime(todo.createdAt)}</time>
+                  {(() => {
+                    // 有截止时间就把倒计时并进元数据行；没有的仍显示创建时间。
+                    const left = countdown(todo.dueAt);
+                    return left
+                      ? <span className={left.overdue ? "dots-todo-inbox-countdown is-overdue" : "dots-todo-inbox-countdown"}>{left.label}</span>
+                      : <time dateTime={new Date(todo.createdAt).toISOString()}>{formatTodoTime(todo.createdAt)}</time>;
+                  })()}
                 </small>
               </span>
               <span className="dots-todo-inbox-actions">
@@ -226,11 +235,24 @@ export function DotsTodoInbox() {
                   onClick={() => void act(todo, () => client!.markRead(todo.id))}>
                   <IconX size={13} />
                 </button>}
-                <button type="button" className="dots-todo-inbox-act" disabled={pending}
-                  title="明天再说" aria-label={`明天再说：${formatDotsTodoTitle(todo)}`}
-                  onClick={() => void act(todo, () => client!.snooze(todo.id, defaultSnoozeUntil()))}>
-                  <IconClock size={13} />
-                </button>
+                <span className="dots-todo-inbox-snooze-anchor">
+                  <button type="button" className="dots-todo-inbox-act" disabled={pending}
+                    title="延后" aria-label={`延后：${formatDotsTodoTitle(todo)}`} aria-expanded={snoozeFor === todo.id}
+                    onClick={() => setSnoozeFor(snoozeFor === todo.id ? null : todo.id)}>
+                    <IconClock size={13} />
+                  </button>
+                  {snoozeFor === todo.id && (
+                    <span className="dots-todo-inbox-snooze" role="menu" aria-label="延后到">
+                      {snoozePresets().map(preset => (
+                        <button type="button" key={preset.id} role="menuitem" className="dots-todo-inbox-snooze-item"
+                          onClick={() => { setSnoozeFor(null);
+                            void act(todo, () => client!.snooze(todo.id, preset.at)); }}>
+                          {preset.label}
+                        </button>
+                      ))}
+                    </span>
+                  )}
+                </span>
                 <button type="button" className="dots-todo-inbox-act is-done" disabled={pending}
                   title="完成" aria-label={`完成：${formatDotsTodoTitle(todo)}`}
                   onClick={() => void act(todo, () => client!.setStatus(todo.id, "done", todo.updatedAt))}>

@@ -1623,6 +1623,10 @@ const api = {
       ipcRenderer.invoke(StarredMessageIpc.toggle, input),
     remove: (input: { taskId: string; messageId: string }) => ipcRenderer.invoke(StarredMessageIpc.remove, input),
   } satisfies StarredMessageApi,
+  /** #10 今日简报：只读预览，不写入任何数据。 */
+  dailyBriefing: {
+    preview: () => ipcRenderer.invoke("dots-resident:briefing-preview"),
+  },
   /** 稍后阅读入队（抓取与摘要在主进程完成）。 */
   dotsReadLater: {
     enqueue: (url: string) => ipcRenderer.invoke("dots-read-later:enqueue", url),
