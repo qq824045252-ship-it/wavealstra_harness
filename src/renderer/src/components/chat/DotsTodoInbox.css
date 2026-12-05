@@ -125,3 +125,28 @@
   .dots-todo-inbox li.is-fresh .dots-todo-inbox-row { animation: none; }
   .dots-todo-inbox-act { transition: none; }
 }
+
+/* 标题区可点即跳原对话：整体继承文字样式，只在 hover 时浮出淡箭头，不新增按钮。 */
+.dots-todo-inbox-open {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.dots-todo-inbox-open:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--fg-secondary); }
+.dots-todo-inbox-open:focus-visible { outline: 2px solid var(--fg-secondary); outline-offset: 2px; }
+.dots-todo-inbox-open-arrow {
+  flex: none;
+  color: var(--fg-secondary);
+  font-size: 11px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.dots-todo-inbox li:hover .dots-todo-inbox-open-arrow,
+.dots-todo-inbox-open:focus-visible .dots-todo-inbox-open-arrow { opacity: .55; }
+.dots-todo-inbox-note { color: var(--fg-secondary); font-size: 12px; }

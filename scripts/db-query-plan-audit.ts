@@ -57,12 +57,18 @@ function seed(db: AppDatabase): void {
   c.exec(`CREATE TABLE IF NOT EXISTS dots_focus_buckets(
     day TEXT NOT NULL, app TEXT NOT NULL, category TEXT NOT NULL,
     seconds INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day, app))`);
+  // 收件箱直达：dots_todos.source_id → dots_proactive_delivery.delivery_key（主键）取 message_id。
+  c.exec(`CREATE TABLE IF NOT EXISTS dots_proactive_delivery(
+    delivery_key TEXT PRIMARY KEY, source TEXT NOT NULL, text TEXT NOT NULL, queued_at INTEGER NOT NULL,
+    todo_json TEXT, message_id TEXT, workspace TEXT, archived_at INTEGER, archive_retry_at INTEGER)`);
   const transaction = c.transaction(() => {
     const renewal = c.prepare("INSERT INTO dots_renewals(id,title,category,due_at,cycle,amount,notified_stage,updated_at) VALUES(?,?,'subscription',?,'yearly',0,'',?)");
     for (let i = 0; i < 2_000; i += 1) renewal.run(`rn-${i}`, `renewal ${i}`, now + i * 3_600_000, now);
     const readLater = c.prepare("INSERT INTO dots_read_later(id,url,title,status,summary,created_at) VALUES(?,?,'','ready','',?)");
     for (let i = 0; i < 2_000; i += 1) readLater.run(`rl-${i}`, `https://example.com/${i}`, now - i * 60_000);
     const focus = c.prepare("INSERT INTO dots_focus_buckets(day,app,category,seconds) VALUES(?,?,'coding',30)");
+    const delivery = c.prepare("INSERT INTO dots_proactive_delivery(delivery_key,source,text,queued_at,message_id) VALUES(?,?,?,?,?)");
+    for (let i = 0; i < 500; i += 1) delivery.run(`dl-${i}`, "RSS", "notice", now - i, `msg-${i}`);
     // 跨 60 天铺开：只查某一天时 day 前缀才有选择性（否则全表扫描才是对的计划）。
     for (let i = 0; i < 2_000; i += 1) {
       const day = new Date(now - Math.floor(i / 34) * 86_400_000).toISOString().slice(0, 10);
@@ -208,6 +214,13 @@ const queries: HotQuery[] = [
     source: "R4 FocusPulseResident.today：当日各应用时长（主键 (day, app) 前缀匹配）",
     sql: "SELECT app,category,seconds FROM dots_focus_buckets WHERE day=? ORDER BY seconds DESC LIMIT ?",
     params: ["2026-12-05", 20],
+    allow: "index-scan",
+  },
+  {
+    id: "dots_todos.inbox-with-message",
+    source: "W1-A 收件箱直达：dots_todos 左连接 dots_proactive_delivery(delivery_key) 取原始 messageId",
+    sql: "SELECT t.id,t.title,t.status,d.message_id AS delivery_message_id FROM dots_todos t LEFT JOIN dots_proactive_delivery d ON d.delivery_key = t.source_id WHERE t.status IN ('inbox','doing') ORDER BY t.created_at DESC LIMIT ?",
+    params: [100],
     allow: "index-scan",
   },
   {

@@ -48,6 +48,11 @@ export interface DotsTodoDto {
   followUpCount: number;
   mergedCount: number;
   taskId?: string;
+  /**
+   * 来源是 Dots 主动推送时，原始对话里的 messageId（用于收件箱直达）。
+   * 其它来源为 undefined。
+   */
+  messageId?: string;
   projectTodoId?: string;
   createdAt: number;
   updatedAt: number;

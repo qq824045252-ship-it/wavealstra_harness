@@ -40,9 +40,12 @@ export interface UpdateTodoInput {
 
 const OPEN: readonly DotsTodoStatus[] = ["inbox", "doing"];
 const STATUSES = new Set<DotsTodoStatus>(["inbox", "doing", "done", "archived"]);
+// 主动推送来源的待办带上原始 messageId（delivery_key 是主键，等值左连接走索引，不新增扫描）：
+// 收件箱点击后可直达 Dots 原对话里的那条消息。
 const SELECT_ROW = `SELECT id,title,body,source_kind,source_id,merge_key,source_ref,status,priority,
   due_at,snoozed_until,read_at,claimed_at,last_reminded_at,follow_up_count,merged_count,
-  task_id,project_todo_id,created_at,updated_at,done_at FROM dots_todos`;
+  task_id,project_todo_id,created_at,updated_at,done_at,d.message_id AS delivery_message_id
+  FROM dots_todos t LEFT JOIN dots_proactive_delivery d ON d.delivery_key = t.source_id`;
 
 interface Row {
   id: string; title: string; body: string | null; source_kind: string; source_id: string | null;
@@ -50,6 +53,7 @@ interface Row {
   due_at: number | null; snoozed_until: number | null; read_at: number | null; claimed_at: number | null;
   last_reminded_at: number | null; follow_up_count: number; merged_count: number; task_id: string | null;
   project_todo_id: string | null; created_at: number; updated_at: number; done_at: number | null;
+  delivery_message_id: string | null;
 }
 
 const optional = <T>(value: T | null | undefined): T | undefined => value ?? undefined;
@@ -73,6 +77,7 @@ function mapRow(row: Row): DotsTodoDto {
     followUpCount: row.follow_up_count,
     mergedCount: row.merged_count,
     taskId: optional(row.task_id),
+    messageId: optional(row.delivery_message_id),
     projectTodoId: optional(row.project_todo_id),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -122,6 +127,11 @@ export class TodoInboxService {
 
   constructor(private readonly source: TodoInboxSource, private readonly settingsStore: TodoSettingsStore) {
     this.db = source.fixture;
+    // 收件箱直达要读 dots_proactive_delivery.message_id。生产环境这张表由 DotsProactiveDelivery 建，
+    // 但轻量测试夹具不一定有；这里补一次 IF NOT EXISTS，让服务自身可独立运行（与 DotsFileWatches 同做法）。
+    this.db.exec(`CREATE TABLE IF NOT EXISTS dots_proactive_delivery(
+      delivery_key TEXT PRIMARY KEY, source TEXT NOT NULL, text TEXT NOT NULL, queued_at INTEGER NOT NULL,
+      todo_json TEXT, message_id TEXT, workspace TEXT, archived_at INTEGER, archive_retry_at INTEGER)`);
   }
 
   /** UI 刷新通知：Dots 工具与通知捕获都走这里，避免只刷新 IPC 路径。 */

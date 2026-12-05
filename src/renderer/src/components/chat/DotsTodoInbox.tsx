@@ -10,6 +10,8 @@ import {
 import { IconCheck, IconClock, IconMail, IconX } from "@/components/common/icons";
 import { defaultSnoozeUntil, formatTodoTime, isOpen, isOverdue, TODO_SOURCE_LABELS } from "@/lib/dotsTodoPresentation";
 import { useBlockNativeSurfaces } from "@/hooks/useBlockNativeSurfaces";
+import { DOTS_TASK_ID } from "../../../../shared/dots";
+import { useAppStore } from "@/store/appStore";import { resolveTodoTarget } from "@/lib/wave1Navigation";
 import { Mailbox, useMailboxDelivery } from "./MailboxArt";
 import "./DotsActivity.css";
 import "./DotsTodoInbox.css";
@@ -42,6 +44,8 @@ export function DotsTodoInbox() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
+  const [note, setNote] = useState("");
+  const setActiveTask = useAppStore((state) => state.setActiveTask);
   useBlockNativeSurfaces(open);
 
   const client = window.api?.dotsTodo;
@@ -105,6 +109,29 @@ export function DotsTodoInbox() {
 
   const rows = (items ?? []).slice(0, limit);
   const total = items?.length ?? 0;
+
+  /**
+   * 点标题直达原对话（#Dots 收件箱直达）。
+   *
+   * 三条路径：待办来自普通任务就直接切该任务；来自 Dots 主动推送就带着 messageId
+   * 切回 Dots 并用既有通知锚点滚到那条消息；都对不上就温和提示，不装作跳成功。
+   */
+  const openTodo = useCallback((todo: DotsTodoDto) => {
+    popover.current?.hidePopover?.();
+    setOpen(false);
+    setNote("");
+    const target = resolveTodoTarget(todo);
+    if (target.kind === "message") {
+      setActiveTask(DOTS_TASK_ID, { messageId: target.messageId });
+      return;
+    }
+    if (target.kind === "task") {
+      setActiveTask(target.taskId);
+      return;
+    }
+    setNote("原对话已归档或无关联消息");
+    window.setTimeout(() => setNote(""), 3000);
+  }, [setActiveTask]);
   const label = counts.open > 0 ? `待办，${counts.open} 条未处理` : "待办";
 
   return <>
@@ -169,6 +196,7 @@ export function DotsTodoInbox() {
 
       {error && <p role="alert">{error}<button type="button" onClick={() => { setError(""); void load(false); }}>重试</button></p>}
       {!error && items === null && <p role="status">正在读取待办…</p>}
+      {note && <p className="dots-todo-inbox-note" role="status">{note}</p>}
       {!error && items !== null && total === 0 && <p role="status">投递口空着。有事可以让 Dots 记一条。</p>}
       {rows.length > 0 && <ul aria-label="Dots 待办">
         {rows.map((todo) => {
@@ -179,10 +207,13 @@ export function DotsTodoInbox() {
             <div className="dots-todo-inbox-row">
               <span className={`todo-source-dot todo-source-${todo.sourceKind}`} aria-hidden="true" />
               <span className="dots-todo-inbox-detail">
-                <span className="dots-todo-inbox-heading">
+                <button type="button" className="dots-todo-inbox-heading dots-todo-inbox-open"
+                  title="打开原对话" aria-label={`打开原对话：${formatDotsTodoTitle(todo)}`}
+                  onClick={() => openTodo(todo)}>
                   <strong>{formatDotsTodoTitle(todo)}</strong>
+                  <span className="dots-todo-inbox-open-arrow" aria-hidden="true">↗</span>
                   {overdue && <span className="dots-todo-inbox-flag">逾期</span>}
-                </span>
+                </button>
                 <small>
                   {TODO_SOURCE_LABELS[todo.sourceKind]}
                   {todo.mergedCount > 1 ? ` · 合 ${todo.mergedCount} 条` : ""}
