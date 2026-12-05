@@ -35,9 +35,14 @@ import "./DotsSettingsTab.css";
 import "./Memory.css";
 
 const sections = ["调度", "提示词", "模型与记忆", "专属记忆", "读取额度", "跟进与空间", "工作目录", "工具与操作", "常驻能力"] as const;
-const residentCapabilities = ["Google", "RSS", "Dream", "天气", "用量", "剪贴板", "工作区卫生", "多仓库日报", "记忆园丁",
-  "GitHub", "网页变更", "站点与证书", "文件夹哨兵", "进程看门狗", "日志哨兵", "邮箱与日历", "会前备忘", "未回音跟进",
-  "到期台账", "快递追踪", "IM 摘要", "视频与播客", "稍后阅读", "随手记", "专注统计", "晨报与复盘"] as const;
+// 26 项常驻能力分四组：分组按钮 + 组内条目，避免在一条长列表里翻找。
+const residentGroups = [
+  { id: "info", label: "信息与天气", items: ["天气", "用量", "网页变更", "视频与播客", "IM 摘要", "快递追踪"] },
+  { id: "dev", label: "研发与运维", items: ["GitHub", "站点与证书", "工作区卫生", "多仓库日报", "进程看门狗", "日志哨兵", "文件夹哨兵"] },
+  { id: "mail", label: "邮件与事务", items: ["Google", "RSS", "Dream", "邮箱与日历", "会前备忘", "未回音跟进", "到期台账"] },
+  { id: "learn", label: "知识与节律", items: ["记忆园丁", "剪贴板", "稍后阅读", "随手记", "专注统计", "晨报与复盘"] },
+] as const;
+const residentCapabilities = residentGroups.flatMap(group => group.items);
 const dotsMemoryScope = { scopeType: "task", scopeId: DOTS_TASK_ID } as const;
 const allOperations = Object.keys(dotsOperations) as DotsOperation[];
 const memoryWrites = new Set<DotsOperation>(["memory_create", "memory_update", "memory_promote", "memory_forget"]);
@@ -84,7 +89,8 @@ function Switch({ label, subject, on, change }: {
 
 export default function DotsSettingsTab() {
   const [section, setSection] = useState<typeof sections[number]>(sections[0]);
-  const [resident, setResident] = useState<typeof residentCapabilities[number]>("Google");
+  const [resident, setResident] = useState<string>("Google");
+  const activeGroup = residentGroups.find(group => (group.items as readonly string[]).includes(resident)) ?? residentGroups[0];
   const showScheduling = section === "调度";
   const [settings, setSettings] = useState<AppSettingsDto>();
   const [models, setModels] = useState<ModelInfoDto[]>([]);
@@ -177,7 +183,10 @@ export default function DotsSettingsTab() {
         <p className="settings-row-desc">Google、RSS 和 Dream 简报保存在当前对话的「常驻能力」目录中，各有一个子目录。</p>
       </SettingsSection>}
       {section === "常驻能力" && <>
-        <nav className="dots-resident-nav" aria-label="常驻能力分类">{residentCapabilities.map(name =>
+        <nav className="dots-resident-nav" aria-label="常驻能力分组">{residentGroups.map(group =>
+          <button type="button" className="btn" key={group.id} aria-pressed={activeGroup.id === group.id}
+            onClick={() => { setResident(group.items[0]); setSaved(""); }}>{group.label}</button>)}</nav>
+        <nav className="dots-resident-nav" aria-label="常驻能力条目">{activeGroup.items.map(name =>
           <button type="button" className="btn" key={name} aria-pressed={resident === name}
             onClick={() => { setResident(name); setSaved(""); }}>{name}</button>)}</nav>
         {resident === "Google" ? <DotsGoogleSettings rules={prefs.google}

@@ -245,7 +245,7 @@ import { MeetingPrepResident } from "./dots/residents/MeetingPrepResident";
 import { WaitingForResident } from "./dots/residents/WaitingForResident";
 import { RenewalExpiryResident, SqliteRenewalStore } from "./dots/residents/RenewalExpiryResident";
 import { ParcelResident } from "./dots/residents/ParcelResident";
-import { ImDigestResident, ImMessageBuffer } from "./dots/residents/ImDigestResident";import { MediaFeedResident } from "./dots/residents/MediaFeedResident";import { ReadLaterResident, SqliteReadLaterStore } from "./dots/residents/ReadLaterResident";import { QuickDropResident } from "./dots/residents/QuickDropResident";import { FocusPulseResident, SqliteFocusStore } from "./dots/residents/FocusPulseResident";import { DailyBriefingResident, type BriefingSource } from "./dots/residents/DailyBriefingResident";
+import { ImDigestResident, ImMessageBuffer } from "./dots/residents/ImDigestResident";import { MediaFeedResident } from "./dots/residents/MediaFeedResident";import { ReadLaterResident, SqliteReadLaterStore } from "./dots/residents/ReadLaterResident";import { QuickDropResident } from "./dots/residents/QuickDropResident";import { FocusPulseResident, SqliteFocusStore } from "./dots/residents/FocusPulseResident";import { readActiveWindow } from "./platform/foreground-window";import { DailyBriefingResident, type BriefingSource } from "./dots/residents/DailyBriefingResident";
 import { DotsRenewalIpc } from "../shared/dots-renewals";
 import { DotsImapAuthIpc } from "../shared/dots-imap-auth";
 import { DotsGitHubAuthIpc } from "../shared/dots-github-auth";
@@ -1205,7 +1205,8 @@ function registerIpc(): void {
   const dotsReadLater = new ReadLaterResident({ settings: () => normalizeDotsSettings(dotsSettings()).readLater, store: dotsReadLaterStore });
   const dotsQuickDrop = new QuickDropResident({ settings: () => normalizeDotsSettings(dotsSettings()).quickDrop });
   const dotsFocusStore = new SqliteFocusStore(db.connection);
-  const dotsFocusPulse = new FocusPulseResident({ settings: () => normalizeDotsSettings(dotsSettings()).focusPulse, store: dotsFocusStore });
+  const dotsFocusPulse = new FocusPulseResident({ settings: () => normalizeDotsSettings(dotsSettings()).focusPulse, store: dotsFocusStore,
+    reader: readActiveWindow });
   const briefingSources: BriefingSource[] = [
     { id: "renewals", label: "到期台账", section: "schedule", read: async () => {
       const due = dotsRenewals.due();
