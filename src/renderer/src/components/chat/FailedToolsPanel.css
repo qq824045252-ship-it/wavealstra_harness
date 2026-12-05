@@ -1,0 +1,73 @@
+/* #4 失败步骤：同色系一列，不加红色大块，只让工具名与原因可读。 */
+.failed-tools-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 57;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 14vh;
+  background: color-mix(in srgb, var(--chat-canvas) 58%, transparent);
+}
+.failed-tools-panel {
+  width: min(560px, 92vw);
+  max-height: 62vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  border: 1px solid var(--border-default, #d0ccc2);
+  background: var(--chat-card-surface, #faf5ec);
+}
+.failed-tools-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-default, #d0ccc2);
+  font-size: 13px;
+}
+.failed-tools-close {
+  border: 0;
+  background: none;
+  color: var(--fg-secondary);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.failed-tools-close:hover { background: var(--chat-composer-surface, #f4eadc); }
+.failed-tools-list { margin: 0; padding: 4px; list-style: none; overflow: auto; }
+.failed-tools-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.failed-tools-row:hover { background: var(--chat-composer-surface, #f4eadc); }
+.failed-tools-tool { font-size: 12px; font-weight: 600; }
+.failed-tools-summary { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.failed-tools-detail { grid-column: 1 / -1; color: var(--fg-secondary); font-size: 12px; line-height: 1.45; }
+.failed-tools-flag { grid-column: 1 / -1; color: var(--fg-secondary); font-size: 11px; }
+
+/* 顶栏的过滤按钮：只在有失败时出现，轻边胶囊。 */
+.failed-tools-entry {
+  padding: 3px 9px;
+  border: 1px solid var(--border-default, #d0ccc2);
+  border-radius: 999px;
+  background: none;
+  color: var(--fg-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.failed-tools-entry:hover { background: var(--chat-composer-surface, #f4eadc); color: var(--fg, #1f1b16); }

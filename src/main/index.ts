@@ -37,7 +37,7 @@ import { closeSync, copyFileSync, existsSync, openSync, statSync, writeFileSync 
 import { tmpdir, homedir } from "node:os";
 import { basename, extname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, protocol, shell } from "electron";
+import { app, BrowserWindow, crashReporter, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, protocol, shell } from "electron";
 import appIconPath from "./assets/app.ico?asset";
 import appPngPath from "../shared/assets/app.png?asset";
 import trayPngPath from "./assets/tray.png?asset";
@@ -1254,6 +1254,23 @@ function registerIpc(): void {
     renewals: dotsRenewals, parcel: dotsParcel, imDigest: dotsImDigest });
   ipcMain.handle(DotsRenewalIpc.list, async event => { assertGoogleSettingsSender(event); return dotsRenewalStore.list(); });
   // #17 消息星标：写入口唯一，列表按收藏时间倒序。
+  let spotlightRegistered = false;
+  // #6 Alt+Space：全局呼出快捷面板。注册失败（被别的应用占用）就保持未注册，UI 不假装可用。
+  ipcMain.handle("spotlight:registered", () => spotlightRegistered);
+  app.whenReady().then(() => {
+    try {
+      spotlightRegistered = globalShortcut.register("Alt+Space", () => {
+        for (const window of BrowserWindow.getAllWindows()) {
+          if (window.isDestroyed()) continue;
+          if (window.isMinimized()) window.restore();
+          window.show();
+          window.focus();
+          window.webContents.send("spotlight:request");
+        }
+      }) && globalShortcut.isRegistered("Alt+Space");
+    } catch { spotlightRegistered = false; }
+  });
+  app.once("will-quit", () => globalShortcut.unregister("Alt+Space"));
   const starredMessages = new StarredMessageStore(db.connection);
   ipcMain.handle(StarredMessageIpc.list, () => starredMessages.list());
   ipcMain.handle(StarredMessageIpc.toggle, (_event, input: { taskId?: string; messageId?: string; excerpt?: string }) => {

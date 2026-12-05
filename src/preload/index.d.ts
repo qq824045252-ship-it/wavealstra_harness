@@ -273,6 +273,9 @@ export interface PreloadApi {
   botWork: import("../shared/bot-work-ipc").BotWorkApi;
   setTheme: (theme: import("../shared/desktop-theme").AppThemeMode, palette?: import("../shared/desktop-theme").DesktopPalette) => void;
   onThemeRequest: (callback: () => void) => void;
+  /** #6 Alt+Space：返回取消订阅函数。 */
+  onSpotlightRequest: (callback: () => void) => () => void;
+  spotlightRegistered: () => Promise<boolean>;
   pickLocalFile: (editorPreview?: boolean) => Promise<WorkspaceFilePreviewDto | null>;
   pickLocalFolder: () => Promise<{ path: string; name: string } | null>;
   /** 目录是否仍在磁盘上（空间文件夹被挪走后为 false） */

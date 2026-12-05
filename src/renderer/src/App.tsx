@@ -105,6 +105,9 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  // #6 Alt+Space：主进程注册成功才会推送，这里只负责开面板。
+  useEffect(() => window.api?.onSpotlightRequest(() => setQuickSwitcherOpen(true)), []);
+
   const selectModule = (destination: Page): void => {
     const state = useAppStore.getState();
     if (!state.settingsOpen && (

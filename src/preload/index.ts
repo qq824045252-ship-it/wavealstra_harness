@@ -375,6 +375,13 @@ const api = {
   onThemeRequest: (callback: () => void): void => {
     ipcRenderer.on("theme:request", () => callback());
   },
+  /** #6 Alt+Space 全局热键：主进程注册成功后才回推，渲染层据此打开快捷面板。 */
+  onSpotlightRequest: (callback: () => void): (() => void) => {
+    const handler = (): void => callback();
+    ipcRenderer.on("spotlight:request", handler);
+    return () => ipcRenderer.removeListener("spotlight:request", handler);
+  },
+  spotlightRegistered: (): Promise<boolean> => ipcRenderer.invoke("spotlight:registered"),
   pickLocalFile: (editorPreview?: boolean): Promise<LocalFilePayload | null> =>
     ipcRenderer.invoke("workspace:pickLocalFile", editorPreview),
   pickLocalFolder: (): Promise<{ path: string; name: string } | null> =>

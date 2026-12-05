@@ -3,6 +3,8 @@ import { useDotsDelegations, useTaskDotsDelivery } from "./DotsResult";
 import { DotsAllTasks } from "./DotsActivity";
 import { DotsTodoInbox } from "./DotsTodoInbox";
 const DotsDailyBriefingDrawer = lazy(() => import("./DotsDailyBriefingDrawer"));
+const FailedToolsPanel = lazy(() => import("./FailedToolsPanel"));
+import { collectFailedTools, failedToolsLabel } from "@/lib/failedTools";
 import { DOTS_TASK_ID } from "@shared/dots";
 import { openVisitedTask } from "@/lib/taskBoardVisits";
 import { DEFAULT_WELCOME_MODE } from "@shared/mode-profile";
@@ -819,6 +821,9 @@ export default function ChatView(): React.JSX.Element {
   // Admission and errors remain visible before the first native message arrives.
   const isDots = task?.id === DOTS_TASK_ID;
   const [briefingOpen, setBriefingOpen] = useState(false);
+  // #4 失败工具：整段对话里 status=error/denied 的调用；没有就完全不出现。
+  const failedTools = useMemo(() => collectFailedTools(displayMessages), [displayMessages]);
+  const [failedOpen, setFailedOpen] = useState(false);
   const dotsHeader = (
     <div className="chat-header task-chat-header">
       <CollapsedSidebarActions />
@@ -827,8 +832,16 @@ export default function ChatView(): React.JSX.Element {
       <DotsAllTasks />
       <DotsTodoInbox />
       <button type="button" className="dots-briefing-entry" onClick={() => setBriefingOpen(true)}>简报</button>
+      {failedTools.length > 0 && (
+        <button type="button" className="failed-tools-entry" onClick={() => setFailedOpen(true)}>
+          {failedToolsLabel(failedTools.length)}
+        </button>
+      )}
       {sidePanelButton}
       {briefingOpen && <Suspense fallback={null}><DotsDailyBriefingDrawer onClose={() => setBriefingOpen(false)} /></Suspense>}
+      {failedOpen && <Suspense fallback={null}><FailedToolsPanel entries={failedTools} onJump={(messageId) => {
+        useAppStore.setState({ notificationMessageTarget: { taskId: task?.id ?? "", messageId } });
+      }} onClose={() => setFailedOpen(false)} /></Suspense>}
     </div>
   );
   if (!task || (!isDots && task.welcomeMode !== "general" && !hasMessages && !task.sessionFile && !task.durable && !task.botInputError)) {
