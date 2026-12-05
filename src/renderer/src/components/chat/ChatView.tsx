@@ -856,7 +856,6 @@ export default function ChatView(): React.JSX.Element {
             <div className="chat-header-sub" />
             {task && <ConversationGoalChip key={task.id} taskId={task.id} goal={task.activeGoal} />}
             {task && sidePanelButton}
-            {task && sidePanelButton}
             {task && failedToolsEntry}
           </div>
         )}

@@ -1615,7 +1615,6 @@ const api = {
     create: (input: Parameters<DotsRenewalApi["create"]>[0]) => ipcRenderer.invoke(DotsRenewalIpc.create, input),
     remove: (id: string) => ipcRenderer.invoke(DotsRenewalIpc.remove, id),
   } satisfies DotsRenewalApi,
-  /** #17 消息星标：toggle 返回切换后的状态。 */
   /** 稍后阅读入队（抓取与摘要在主进程完成）。 */
   dotsReadLater: {
     enqueue: (url: string) => ipcRenderer.invoke("dots-read-later:enqueue", url),

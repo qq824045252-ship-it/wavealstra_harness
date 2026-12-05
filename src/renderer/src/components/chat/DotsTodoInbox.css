@@ -150,37 +150,3 @@
 .dots-todo-inbox li:hover .dots-todo-inbox-open-arrow,
 .dots-todo-inbox-open:focus-visible .dots-todo-inbox-open-arrow { opacity: .55; }
 .dots-todo-inbox-note { color: var(--fg-secondary); font-size: 12px; }
-
-/* #3 倒计时：并入元数据行，逾期用弱化的警示色，不加背景块。 */
-.dots-todo-inbox-countdown { color: var(--fg-secondary); }
-.dots-todo-inbox-countdown.is-overdue { color: var(--danger); }
-
-/* #3 延后气泡：三个落点，小卡片浮在按钮旁，不把按钮平铺在卡片上。 */
-.dots-todo-inbox-snooze-anchor { position: relative; display: inline-flex; }
-.dots-todo-inbox-snooze {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  z-index: 5;
-  display: flex;
-  flex-direction: column;
-  min-width: 128px;
-  padding: 3px;
-  border-radius: 8px;
-  border: 1px solid var(--border-default, #d0ccc2);
-  background: var(--chat-card-surface, #faf5ec);
-  box-shadow: 0 8px 20px -16px rgba(31, 27, 22, .55);
-}
-.dots-todo-inbox-snooze-item {
-  padding: 5px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: inherit;
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.dots-todo-inbox-snooze-item:hover { background: var(--chat-composer-surface, #f4eadc); }
