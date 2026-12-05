@@ -83,6 +83,7 @@ import {
   type ComposerAttachedSkill,
   type TaskComposerDraft,
 } from "@/lib/taskComposerDraft";
+import { dropDraft, persistDraft, recallStep, restoreDraft, RECALL_LIMIT } from "@/lib/composerRecall";
 
 const STREAMING_SEND_MODE_LABELS: Record<StreamingSendMode, string> = {
   continue: "继续",
@@ -201,6 +202,9 @@ export default function ChatInput({
   const composerProjectId = useAppStore(s => variant === "project" ? s.activeProjectId : null);
   const draftScope = composerDraftScope(variant, activeTaskId, composerId, composerProjectId);
   const [text, setText] = useState("");
+  /** ↑/↓ 回溯已发送输入：-1 表示正编辑草稿，>=0 是停在第几条历史（0 = 最近一条）。 */
+  const [recallIndex, setRecallIndex] = useState(-1);
+  const recallDraftRef = useRef("");
   /** BTW 激活时的独立输入草稿：与主 composer text 完全隔离，退出 BTW 即丢弃 */
   const [btwText, setBtwText] = useState("");
   /** text 的同步镜像：异步回调里判断“用户是否已在途中编辑”（Prompt Enhance stale 防护用） */
@@ -461,6 +465,17 @@ export default function ChatInput({
   /** 当前激活任务（home 空草稿也可能带 expertId，如从专家中心召唤） */
   const activeTask = useAppStore((s) =>
     s.tasks.find((candidate) => candidate.id === s.activeTaskId) ?? null,
+  );
+  /** ↑ 回溯：当前任务最近 20 条已发送的用户输入（最新在前）。 */
+  const sentInputs = useMemo(
+    () => (activeTask?.messages ?? [])
+      .filter((message) => message.role === "user")
+      .map((message) => message.blocks.filter((block) => block.type === "text").map((block) => block.text).join("").trim())
+      .filter((value) => value.length > 0)
+      .slice(-RECALL_LIMIT)
+      .reverse()
+      .map((value) => value),
+    [activeTask?.messages],
   );
   /** 有主对话上下文（消息或会话文件）时才能基于当前对话发起 BTW */
   const canBtw =
@@ -750,6 +765,20 @@ export default function ChatInput({
     }
 
     const next = loadTaskComposerDraft(draftScope);
+    // 内存里没有内容时回落到落盘草稿（关窗/重启后仍在）。
+    if (!next.text && next.attachments.length === 0 && next.attachedSkills.length === 0
+      && next.attachedMcps.length === 0 && next.refFiles.length === 0 && next.refTasks.length === 0) {
+      const stored = restoreDraft(draftScope);
+      if (stored) {
+        try {
+          const parsed = JSON.parse(stored) as Partial<TaskComposerDraft>;
+          if (typeof parsed.text === "string") next.text = parsed.text;
+          if (Array.isArray(parsed.attachments)) next.attachments = parsed.attachments;
+          if (Array.isArray(parsed.refFiles)) next.refFiles = parsed.refFiles;
+          if (Array.isArray(parsed.refTasks)) next.refTasks = parsed.refTasks;
+        } catch { /* 坏数据就当没有草稿 */ }
+      }
+    }
     setText(next.text);
     setAttachments(next.attachments);
     setAttachedSkills(next.attachedSkills);
@@ -770,6 +799,20 @@ export default function ChatInput({
       if (scope) saveTaskComposerDraft(scope, composerSnapshotRef.current);
     };
   }, []);
+
+  // 草稿落盘：节流 800ms，按作用域（任务）各存一份，50 条 LRU 上限在 lib 里。
+  useEffect(() => {
+    const scope = mountedDraftScopeRef.current;
+    if (!scope) return;
+    const timer = window.setTimeout(() => {
+      const snapshot = composerSnapshotRef.current;
+      const hasContent = Boolean(snapshot.text.trim()) || snapshot.attachments.length > 0
+        || snapshot.refFiles.length > 0 || snapshot.refTasks.length > 0;
+      if (hasContent) persistDraft(scope, JSON.stringify(snapshot));
+      else dropDraft(scope);
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [text]);
 
   // 退出 BTW 时丢弃 BTW 输入草稿（不写回主 composer text）
   useEffect(() => {
@@ -812,6 +855,10 @@ export default function ChatInput({
   }, [pendingExternalAgentContinuation, activeTaskId, clearPendingExternalAgentContinuation]);
 
   const resetSentComposer = (): void => {
+    const sentScope = mountedDraftScopeRef.current;
+    if (sentScope) dropDraft(sentScope);
+    setRecallIndex(-1);
+    recallDraftRef.current = "";
     setText("");
     setAttachments([]);
     setAttachedSkills([]);
@@ -1185,6 +1232,24 @@ export default function ChatInput({
       }
       e.preventDefault();
       void send();
+    }
+    // 空输入 + 光标在首行时 ↑ 回溯历史、↓ 回到草稿；有内容时不抢方向键。
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.ctrlKey && !e.metaKey
+      && !e.altKey && !e.nativeEvent.isComposing && slashMatches.length === 0 && sentInputs.length > 0) {
+      const target = e.currentTarget as HTMLTextAreaElement;
+      const value = target.value;
+      const atEdge = e.key === "ArrowUp"
+        ? value === "" || (target.selectionStart === 0 && target.selectionEnd === 0)
+        : recallIndex >= 0;
+      if (atEdge) {
+        const next = recallStep(sentInputs, recallIndex, e.key === "ArrowUp" ? "up" : "down");
+        if (next !== recallIndex) {
+          e.preventDefault();
+          if (recallIndex === -1) recallDraftRef.current = value;
+          setRecallIndex(next);
+          setText(next === -1 ? recallDraftRef.current : sentInputs[next] ?? "");
+        }
+      }
     }
     if (e.key === "Tab" && slashMatches.length > 0) {
       e.preventDefault();

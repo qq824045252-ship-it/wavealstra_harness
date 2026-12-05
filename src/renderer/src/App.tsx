@@ -10,6 +10,7 @@ import PanelResizeHandle from "@/components/artifact/PanelResizeHandle";
 import SubagentDrawer from "@/components/chat/SubagentDrawer";
 import PlaceholderPage from "@/components/pages/PlaceholderPage";
 const SettingsModal = lazy(() => import("@/components/settings/SettingsModal"));
+const QuickSwitcherModal = lazy(() => import("@/components/quick-switcher/QuickSwitcherModal"));
 const UsageStatsPage = lazy(() => import("@/components/account/UsageStatsPage"));
 const AssistantPage = lazy(() => import("@/components/pages/AssistantPage"));
 const HubPage = lazy(() => import("@/components/pages/HubPage"));
@@ -77,6 +78,7 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
   const navigate = useDesktopNavigate();
   const mainRef = useRef<HTMLDivElement>(null);
   const [compactPreview, setCompactPreview] = useState(false);
+  const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
   const lastChat = useRef<ReturnType<typeof chatLocation> | null>(null);
   const lastWorkspace = useRef<string | null>(null);
   const lastExtension = useRef<"experts" | "skills" | "mcp" | "connectors">("experts");
@@ -89,6 +91,18 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
     if (current.page === "workspace") lastWorkspace.current = current.activeWorkspaceId;
     else if (current.page === "chat") lastWorkspace.current = null;
   }), []);
+
+  // Ctrl/Cmd+K：随时呼出快捷切换，Esc 关闭；输入法组合态不抢键。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      if (event.key.toLowerCase() !== "k" || event.isComposing) return;
+      event.preventDefault();
+      setQuickSwitcherOpen((open) => !open);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const selectModule = (destination: Page): void => {
     const state = useAppStore.getState();
@@ -290,6 +304,7 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
         </div>
         </DesktopSectionVisibility>
         {settingsOpen && <Suspense fallback={null}><SettingsModal desktop /></Suspense>}
+        {quickSwitcherOpen && <Suspense fallback={null}><QuickSwitcherModal onClose={() => setQuickSwitcherOpen(false)} /></Suspense>}
       </div>
       <SubagentDrawer />
     </div>

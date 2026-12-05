@@ -1,0 +1,55 @@
+/* Ctrl+K 快捷切换：同色系一张轻卡片，无重阴影、无新配色。 */
+.quick-switcher-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 12vh;
+  background: color-mix(in srgb, var(--chat-canvas) 62%, transparent);
+}
+
+.quick-switcher {
+  width: min(540px, 92vw);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--border-default, #d0ccc2);
+  background: var(--chat-card-surface, #faf5ec);
+  box-shadow: 0 10px 28px -18px rgba(31, 27, 22, .45);
+}
+
+.quick-switcher-input {
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--border-default, #d0ccc2);
+  background: var(--chat-composer-surface, #f4eadc);
+  color: var(--fg, #1f1b16);
+  font: inherit;
+  font-size: 14px;
+}
+.quick-switcher-input:focus { outline: none; }
+
+.quick-switcher-list { margin: 0; padding: 4px; list-style: none; max-height: 320px; overflow: auto; }
+
+.quick-switcher-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.quick-switcher-row.is-active { background: var(--chat-composer-surface, #f4eadc); }
+.quick-switcher-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quick-switcher-hint { flex: none; color: var(--fg-secondary); font-size: 12px; }
+.quick-switcher-empty { padding: 10px 12px; color: var(--fg-secondary); font-size: 13px; }
