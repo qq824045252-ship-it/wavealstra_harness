@@ -243,6 +243,10 @@ import { LogWatchResident } from "./dots/residents/LogWatchResident";
 import { ImapCaldavResident, clearImapCredential, imapCredentialState, readImapSecrets, saveImapCredential } from "./dots/residents/ImapCaldavResident";
 import { MeetingPrepResident } from "./dots/residents/MeetingPrepResident";
 import { WaitingForResident } from "./dots/residents/WaitingForResident";
+import { RenewalExpiryResident, SqliteRenewalStore } from "./dots/residents/RenewalExpiryResident";
+import { ParcelResident } from "./dots/residents/ParcelResident";
+import { ImDigestResident, ImMessageBuffer } from "./dots/residents/ImDigestResident";
+import { DotsRenewalIpc } from "../shared/dots-renewals";
 import { DotsImapAuthIpc } from "../shared/dots-imap-auth";
 import { DotsGitHubAuthIpc } from "../shared/dots-github-auth";
 import { DotsProactiveDelivery } from "./dots/DotsProactiveDelivery";
@@ -1188,12 +1192,40 @@ function registerIpc(): void {
     if (typeof accountId === "string") await clearImapCredential(getMyBuddyDir(), accountId);
     return imapCredentialState(getMyBuddyDir(), normalizeDotsSettings(dotsSettings()).imap.accounts);
   });
+  // #20 到期台账：#21 快递单号来自 settings，#6 IM 消息进内存缓冲。
+  const dotsRenewalStore = new SqliteRenewalStore(db.connection);
+  const dotsRenewals = new RenewalExpiryResident({ settings: () => normalizeDotsSettings(dotsSettings()).renewals,
+    store: dotsRenewalStore });
+  const dotsParcel = new ParcelResident({ settings: () => normalizeDotsSettings(dotsSettings()).parcel,
+    parcels: () => normalizeDotsSettings(dotsSettings()).parcel.items ?? [],
+    // 物流轨迹需要承运商开放接口；未接入前如实失败，不自造轨迹。
+    lookup: async () => { throw new Error("物流查询尚未接入（需要承运商 API 或第三方聚合服务）。"); } });
+  const dotsImBuffer = new ImMessageBuffer();
+  const dotsImDigest = new ImDigestResident({ settings: () => normalizeDotsSettings(dotsSettings()).imDigest,
+    buffer: dotsImBuffer, channels: () => [] });
   agentService.setDotsResident({ discovery: dotsDiscovery, google: dotsResidentReads,
     weather: dotsWeatherResident, usage: dotsUsageResident, clipboard: dotsClipboardResident,
     workspaceHygiene: dotsWorkspaceHygiene, multiRepoPulse: dotsMultiRepoPulse, memoryGardener: dotsMemoryGardener,
     github: dotsGitHubResident, webWatch: dotsWebWatchResident, uptime: dotsUptimeResident,
     folderWatcher: dotsFolderWatcher, processWatch: dotsProcessWatch, logWatch: dotsLogWatch,
-    imap: dotsImap, meetingPrep: dotsMeetingPrep, waitingFor: dotsWaitingFor });
+    imap: dotsImap, meetingPrep: dotsMeetingPrep, waitingFor: dotsWaitingFor,
+    renewals: dotsRenewals, parcel: dotsParcel, imDigest: dotsImDigest });
+  ipcMain.handle(DotsRenewalIpc.list, async event => { assertGoogleSettingsSender(event); return dotsRenewalStore.list(); });
+  ipcMain.handle(DotsRenewalIpc.create, async (event, input: { title?: string; category?: string; dueAt?: number; cycle?: string; amount?: number }) => {
+    assertGoogleSettingsSender(event);
+    if (!input || typeof input.title !== "string" || !input.title.trim()) throw new Error("请填写台账名称。");
+    if (typeof input.dueAt !== "number" || !Number.isFinite(input.dueAt)) throw new Error("请选择到期日。");
+    const category = ["subscription", "domain", "document", "contract"].includes(String(input.category))
+      ? input.category as "subscription" | "domain" | "document" | "contract" : "subscription";
+    const cycle = ["none", "monthly", "yearly"].includes(String(input.cycle))
+      ? input.cycle as "none" | "monthly" | "yearly" : "none";
+    return dotsRenewalStore.create({ id: `renewal-${Date.now().toString(36)}`, title: input.title.trim().slice(0, 120),
+      category, dueAt: input.dueAt, cycle, amount: typeof input.amount === "number" && Number.isFinite(input.amount) ? input.amount : 0 });
+  });
+  ipcMain.handle(DotsRenewalIpc.remove, async (event, id: unknown) => {
+    assertGoogleSettingsSender(event);
+    if (typeof id === "string") dotsRenewalStore.remove(id);
+  });
   // 常驻能力「单独测试」的唯一入口：每个能力在这里注册只读自检，回执统一由注册表收敛。
   const dotsResidentRegistry = new DotsResidentRegistry({ settings: dotsSettings, google: dotsResidentReads, discovery: dotsDiscovery,
     residents: { weather: dotsWeatherResident, usage: dotsUsageResident, clipboard: dotsClipboardResident,

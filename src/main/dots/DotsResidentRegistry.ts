@@ -22,6 +22,9 @@ import type { LogWatchResident } from "./residents/LogWatchResident";
 import type { ImapCaldavResident } from "./residents/ImapCaldavResident";
 import type { MeetingPrepResident } from "./residents/MeetingPrepResident";
 import type { WaitingForResident } from "./residents/WaitingForResident";
+import type { RenewalExpiryResident } from "./residents/RenewalExpiryResident";
+import type { ParcelResident } from "./residents/ParcelResident";
+import type { ImDigestResident } from "./residents/ImDigestResident";
 
 /** 一次自检的只读输入：调用方（注册表）已接好超时与取消。 */
 export interface DotsResidentSelfTestContext {
@@ -65,6 +68,9 @@ export interface DotsResidentRegistryDependencies {
     imap?: ImapCaldavResident;
     meetingPrep?: MeetingPrepResident;
     waitingFor?: WaitingForResident;
+    renewals?: RenewalExpiryResident;
+    parcel?: ParcelResident;
+    imDigest?: ImDigestResident;
   };
   /** 测试辅助：默认 15 秒。 */
   timeoutMs?: number;
@@ -201,6 +207,10 @@ export class DotsResidentRegistry {
       selfTest: ({ request }) => residents.imap!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
     if (residents?.meetingPrep) capabilities.push({ id: "meeting-prep", selfTest: ({ signal }) => residents.meetingPrep!.selfTest(signal) });
     if (residents?.waitingFor) capabilities.push({ id: "waiting-for", selfTest: ({ signal }) => residents.waitingFor!.selfTest(signal) });
+    if (residents?.renewals) capabilities.push({ id: "renewals", selfTest: () => residents.renewals!.selfTest() });
+    if (residents?.parcel) capabilities.push({ id: "parcel",
+      selfTest: ({ request }) => residents.parcel!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
+    if (residents?.imDigest) capabilities.push({ id: "im-digest", selfTest: () => residents.imDigest!.selfTest() });
     return capabilities;
   }
 

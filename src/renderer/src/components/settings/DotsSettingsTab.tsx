@@ -26,6 +26,9 @@ const DotsLogWatchSettings = lazy(() => import("./DotsLogWatchSettings"));
 const DotsImapSettings = lazy(() => import("./DotsImapSettings"));
 const DotsMeetingPrepSettings = lazy(() => import("./DotsMeetingPrepSettings"));
 const DotsWaitingForSettings = lazy(() => import("./DotsWaitingForSettings"));
+const DotsRenewalSettings = lazy(() => import("./DotsRenewalSettings"));
+const DotsParcelSettings = lazy(() => import("./DotsParcelSettings"));
+const DotsImDigestSettings = lazy(() => import("./DotsImDigestSettings"));
 import MemoryKernelExplorer from "./MemoryKernelExplorer";
 import { SettingsInput, SettingsSection, SettingsSelect } from "./SettingsPrimitives";
 import "./DotsSettingsTab.css";
@@ -33,7 +36,8 @@ import "./Memory.css";
 
 const sections = ["调度", "提示词", "模型与记忆", "专属记忆", "读取额度", "跟进与空间", "工作目录", "工具与操作", "常驻能力"] as const;
 const residentCapabilities = ["Google", "RSS", "Dream", "天气", "用量", "剪贴板", "工作区卫生", "多仓库日报", "记忆园丁",
-  "GitHub", "网页变更", "站点与证书", "文件夹哨兵", "进程看门狗", "日志哨兵", "邮箱与日历", "会前备忘", "未回音跟进"] as const;
+  "GitHub", "网页变更", "站点与证书", "文件夹哨兵", "进程看门狗", "日志哨兵", "邮箱与日历", "会前备忘", "未回音跟进",
+  "到期台账", "快递追踪", "IM 摘要"] as const;
 const dotsMemoryScope = { scopeType: "task", scopeId: DOTS_TASK_ID } as const;
 const allOperations = Object.keys(dotsOperations) as DotsOperation[];
 const memoryWrites = new Set<DotsOperation>(["memory_create", "memory_update", "memory_promote", "memory_forget"]);
@@ -208,6 +212,12 @@ export default function DotsSettingsTab() {
             <DotsMeetingPrepSettings value={prefs.meetingPrep} onSave={next => save("会前备忘设置", { meetingPrep: next })} /></Suspense>
           : resident === "未回音跟进" ? <Suspense fallback={<p role="status">正在加载未回音跟进设置…</p>}>
             <DotsWaitingForSettings value={prefs.waitingFor} onSave={next => save("未回音跟进设置", { waitingFor: next })} /></Suspense>
+          : resident === "到期台账" ? <Suspense fallback={<p role="status">正在加载到期台账设置…</p>}>
+            <DotsRenewalSettings value={prefs.renewals} onSave={next => save("到期台账设置", { renewals: next })} /></Suspense>
+          : resident === "快递追踪" ? <Suspense fallback={<p role="status">正在加载快递追踪设置…</p>}>
+            <DotsParcelSettings value={prefs.parcel} onSave={next => save("快递追踪设置", { parcel: next })} /></Suspense>
+          : resident === "IM 摘要" ? <Suspense fallback={<p role="status">正在加载 IM 摘要设置…</p>}>
+            <DotsImDigestSettings value={prefs.imDigest} onSave={next => save("IM 摘要设置", { imDigest: next })} /></Suspense>
           : <DotsDiscoverySettings key={resident} kind={resident === "RSS" ? "rss" : "dream"}
             rss={prefs.rss} dream={prefs.dream}
             saveRss={rss => save("RSS 订阅", { rss })} saveDream={dream => save("Dream 设置", { dream })} />}

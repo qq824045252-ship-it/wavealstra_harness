@@ -10,6 +10,7 @@ import { DotsDiscoveryIpc, type DotsDiscoveryApi } from "../shared/dots-discover
 import { DotsResidentIpc, type DotsResidentApi, type DotsResidentTestRequest, type DotsResidentTestResult } from "../shared/dots-resident-test";
 import { DotsGitHubAuthIpc, type DotsGitHubAuthApi } from "../shared/dots-github-auth";
 import { DotsImapAuthIpc, type DotsImapAuthApi } from "../shared/dots-imap-auth";
+import { DotsRenewalIpc, type DotsRenewalApi } from "../shared/dots-renewals";
 import { DotsTodoIpc } from "../shared/agent-ipc";
 import type {
   DotsTodoCounts, DotsTodoDto, DotsTodoListRequest, DotsTodoSettings, DotsTodoStatus,
@@ -1608,6 +1609,12 @@ const api = {
       ipcRenderer.invoke(DotsImapAuthIpc.save, request),
     clear: (accountId: string) => ipcRenderer.invoke(DotsImapAuthIpc.clear, accountId),
   } satisfies DotsImapAuthApi,
+  /** 到期台账：增删查（到期判定与提醒在主进程）。 */
+  dotsRenewal: {
+    list: () => ipcRenderer.invoke(DotsRenewalIpc.list),
+    create: (input: Parameters<DotsRenewalApi["create"]>[0]) => ipcRenderer.invoke(DotsRenewalIpc.create, input),
+    remove: (id: string) => ipcRenderer.invoke(DotsRenewalIpc.remove, id),
+  } satisfies DotsRenewalApi,
 
   /** Dots 待办（收件箱）：捕获在主进程通知事务内完成，这里只读与动作。 */
   dotsTodo: {

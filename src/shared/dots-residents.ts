@@ -218,6 +218,33 @@ export interface DotsWaitingForSettings {
   checkMinutes: number;
 }
 
+export interface DotsRenewalSettings {
+  enabled: boolean;
+  /** 提前提醒梯度（天）。 */
+  stages: number[];
+  checkMinutes: number;
+}
+
+export interface DotsParcelSettings {
+  enabled: boolean;
+  /** 追踪中的单号；签收后由常驻能力在内存里标记归档，仍保留在这里方便复核。 */
+  items: Array<{ id: string; number: string; label?: string }>;
+  /** 滞留多少小时算异常。 */
+  stuckHours: number;
+  checkMinutes: number;
+}
+
+export interface DotsImDigestSettings {
+  enabled: boolean;
+  /** 关键词，命中任一即收进摘要。 */
+  keywords: string[];
+  /** 高优先级联系人（名字或 id）。 */
+  contacts: string[];
+  /** 汇总间隔（分钟）。 */
+  digestMinutes: number;
+  checkMinutes: number;
+}
+
 export const dotsWeatherDefaults: DotsWeatherSettings = {
   enabled: false,
   cities: [],
@@ -279,6 +306,11 @@ export const dotsMeetingPrepDefaults: DotsMeetingPrepSettings = {
 export const dotsWaitingForDefaults: DotsWaitingForSettings = {
   // 目前只有「已发邮件无回复」有真实数据源；PR/委派来源待接入，默认不勾选，避免假装在追踪。
   enabled: false, hours: 48, trackMails: true, trackReviews: false, trackDelegations: false, checkMinutes: 60,
+};
+export const dotsRenewalDefaults: DotsRenewalSettings = { enabled: false, stages: [30, 7, 1], checkMinutes: 60 };
+export const dotsParcelDefaults: DotsParcelSettings = { enabled: false, items: [], stuckHours: 48, checkMinutes: 60 };
+export const dotsImDigestDefaults: DotsImDigestSettings = {
+  enabled: false, keywords: [], contacts: [], digestMinutes: 120, checkMinutes: 30,
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -584,5 +616,53 @@ export function normalizeDotsWaitingFor(input: unknown, fallback?: DotsWaitingFo
     trackReviews: typeof source.trackReviews === "boolean" ? source.trackReviews : base.trackReviews,
     trackDelegations: typeof source.trackDelegations === "boolean" ? source.trackDelegations : base.trackDelegations,
     checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 10, 720)),
+  };
+}
+
+export function normalizeDotsRenewal(input: unknown, fallback?: DotsRenewalSettings): DotsRenewalSettings {
+  const source = isObject(input) ? input : {};
+  const base = fallback ?? dotsRenewalDefaults;
+  const stages = (Array.isArray(source.stages) ? source.stages : base.stages)
+    .map((value: unknown) => Math.round(finite(value, 0, 1, 365))).filter((value: number) => value > 0)
+    .sort((left: number, right: number) => right - left).slice(0, 4);
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
+    stages: stages.length ? [...new Set(stages)] : [...base.stages],
+    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 15, 720)),
+  };
+}
+
+export function normalizeDotsParcel(input: unknown, fallback?: DotsParcelSettings): DotsParcelSettings {
+  const source = isObject(input) ? input : {};
+  const base = fallback ?? dotsParcelDefaults;
+  let index = 0;
+  const items: DotsParcelSettings["items"] = (Array.isArray(source.items) ? source.items.slice(0, 40) : base.items)
+    .flatMap(raw => {
+      if (!isObject(raw)) return [];
+      const number = clean(raw.number, 40);
+      if (!number) return [];
+      index += 1;
+      const label = clean(raw.label, 80);
+      return [{ id: clean(raw.id, 64) || `parcel-${index}`, number, ...(label ? { label } : {}) }];
+    });
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
+    items,
+    stuckHours: Math.round(finite(source.stuckHours, base.stuckHours, 6, 480)),
+    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 15, 720)),
+  };
+}
+
+export function normalizeDotsImDigest(input: unknown, fallback?: DotsImDigestSettings): DotsImDigestSettings {
+  const source = isObject(input) ? input : {};
+  const base = fallback ?? dotsImDigestDefaults;
+  const list = (input: unknown, fallbackList: string[]): string[] =>
+    (Array.isArray(input) ? input : fallbackList).map((value: unknown) => clean(value, 80)).filter(Boolean).slice(0, 30);
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
+    keywords: list(source.keywords, base.keywords),
+    contacts: list(source.contacts, base.contacts),
+    digestMinutes: Math.round(finite(source.digestMinutes, base.digestMinutes, 15, 1_440)),
+    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 5, 240)),
   };
 }

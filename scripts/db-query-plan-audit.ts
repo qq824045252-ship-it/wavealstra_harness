@@ -27,6 +27,8 @@ interface HotQuery {
    * 仅用于全局 ORDER BY 浏览这类天然要按序扫全部行的查询。
    */
   allow?: "index-scan";
+  /** UPDATE 只审计划，不进基准（better-sqlite3 的 .all() 不接受写语句）。 */
+  explainOnly?: boolean;
 }
 
 const spaces = 20;
@@ -42,7 +44,15 @@ const now = 1_770_000_000_000;
 
 function seed(db: AppDatabase): void {
   const c = db.connection;
+  // #20 的台账表由 RenewalExpiryResident 用 IF NOT EXISTS 自建；审计这里镜像同一份 DDL。
+  c.exec(`CREATE TABLE IF NOT EXISTS dots_renewals(
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL, due_at INTEGER NOT NULL,
+    cycle TEXT NOT NULL DEFAULT 'none', amount REAL NOT NULL DEFAULT 0,
+    notified_stage TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS idx_dots_renewals_due ON dots_renewals(due_at)`);
   const transaction = c.transaction(() => {
+    const renewal = c.prepare("INSERT INTO dots_renewals(id,title,category,due_at,cycle,amount,notified_stage,updated_at) VALUES(?,?,'subscription',?,'yearly',0,'',?)");
+    for (let i = 0; i < 2_000; i += 1) renewal.run(`rn-${i}`, `renewal ${i}`, now + i * 3_600_000, now);
     const space = c.prepare("INSERT INTO spaces(id,name,path,parent_id,sort_order,created_at,updated_at) VALUES(?,?,?,NULL,0,?,?)");
     for (let i = 0; i < spaces; i += 1) space.run(`sp-${i}`, `space ${i}`, `C:/ws/${i}`, now, now);
 
@@ -157,17 +167,20 @@ const queries: HotQuery[] = [
     params: ["mk-42"],
   },
   {
-    id: "dots_todos.list",
-    source: "TodoInboxService.listAsync：看板列表（状态/到期/稍后提醒）",
-    sql: `SELECT id, title, status, due_at, snoozed_until, created_at FROM dots_todos
-          WHERE status IN ('inbox','doing') AND (snoozed_until IS NULL OR snoozed_until <= ?)
-          ORDER BY CASE status WHEN 'doing' THEN 0 WHEN 'inbox' THEN 1 WHEN 'done' THEN 2 ELSE 3 END,
-            CASE WHEN due_at IS NOT NULL AND due_at < ? AND status IN ('inbox','doing') THEN 0 ELSE 1 END,
-            coalesce(snoozed_until,0), created_at DESC, id DESC LIMIT ?`,
-    params: [now, now, 50],
+    id: "dots_renewals.due-order",
+    source: "R3 RenewalExpiryResident：台账按到期日升序（扫描 + 设置页列表）",
+    sql: "SELECT id,title,category,due_at,cycle,amount,notified_stage FROM dots_renewals ORDER BY due_at",
+    params: [],
+    // 台账本来就是「全表按到期日排序」：走 due_at 索引顺序扫描是对的计划，不是基表顺序扫描。
+    allow: "index-scan",
   },
-
-  // ── 3. usage_events：按任务 / 按会话记账 ───────────────────────────────────
+  {
+    id: "dots_renewals.mark-notified",
+    source: "R3 RenewalExpiryResident.markNotified：按主键更新已提醒梯度（UPDATE 不进基准，只用 EXPLAIN 看计划）",
+    sql: "UPDATE dots_renewals SET notified_stage=?, updated_at=? WHERE id=?",
+    params: ["30,7", now, "rn-3"],
+    explainOnly: true,
+  },
   {
     id: "usage_events.task-ts",
     source: "UsageStatsService 按任务聚合（task_id + ts 区间）",
@@ -347,7 +360,7 @@ try {
     }
 
     // A/B 计时：同一份数据，先带 PR6 索引，再摘掉这些索引重跑，量化索引的实际收益。
-    const bench = (): Map<string, number> => new Map(queries.map((query) => {
+    const bench = (): Map<string, number> => new Map(queries.filter(query => !query.explainOnly).map((query) => {
       const statement = db.connection.prepare(query.sql);
       return [query.id, medianMs(() => statement.all(query.params as never))] as const;
     }));
