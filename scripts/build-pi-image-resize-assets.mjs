@@ -17,6 +17,8 @@ import { join, dirname } from 'node:path';
 
 export const IMAGE_RESIZE_WORKER_FILE = 'image-resize-worker.js';
 export const PHOTON_WASM_FILE = 'photon_rs_bg.wasm';
+/** Pi 1.8 的流式图像处理器（pi-images）；包内 wasm 没有可用的单文件解析路径，必须随主包落盘。 */
+export const PI_IMAGES_WASM_FILE = 'pi-images.wasm';
 
 export async function buildPiImageResizeAssets(root) {
   const piRoot = realpathSync(join(root, 'node_modules/@earendil-works/pi-coding-agent'));
@@ -32,8 +34,13 @@ export async function buildPiImageResizeAssets(root) {
     banner: { js: 'var __pi_import_meta_url__ = require("url").pathToFileURL(__filename).href;' },
   });
   const wasmPath = join(dirname(requirePi.resolve('@silvia-odwyer/photon-node/package.json')), PHOTON_WASM_FILE);
+  // pi-images 是 pi-durable 的依赖，从它自己的 package.json 解析，拿到的正是 pi-durable 运行时看到的同一个副本。
+  const durableRoot = realpathSync(join(root, 'node_modules/@earendil-works/pi-durable'));
+  const requireDurable = createRequire(join(durableRoot, 'package.json'));
+  const piImagesWasm = requireDurable.resolve('@earendil-works/pi-images/pi-images.wasm');
   return [
     { type: 'asset', fileName: IMAGE_RESIZE_WORKER_FILE, source: result.outputFiles[0].text },
     { type: 'asset', fileName: PHOTON_WASM_FILE, source: readFileSync(wasmPath) },
+    { type: 'asset', fileName: PI_IMAGES_WASM_FILE, source: readFileSync(piImagesWasm) },
   ];
 }

@@ -128,17 +128,31 @@ async function main(): Promise<void> {
 
   // Main and native Durable child tasks share this host's image worker; there is no CLI image runtime.
 
+  // 3b. Pi 1.8 pi-images.wasm（流式图像处理器）同样必须落盘、字节一致、位于 asar 外，且主包引用该文件名。
+  const piImagesPath = join(outMain, "pi-images.wasm");
+  const piImagesOut = readFileSync(piImagesPath);
+  assert(piImagesOut.length > 0, "pi-images.wasm 非空");
+  assert(piImagesOut.subarray(0, 4).toString("hex") === "0061736d", "pi-images.wasm 文件头 \\0asm");
+  const piDurableRoot = realpathSync(join(root, "node_modules", "@earendil-works", "pi-durable"));
+  const piImagesSource = readFileSync(createRequire(join(piDurableRoot, "package.json"))
+    .resolve("@earendil-works/pi-images/pi-images.wasm"));
+  assert(piImagesOut.length === piImagesSource.length, `pi-images.wasm 字节数一致 (${piImagesOut.length} vs ${piImagesSource.length})`);
+  assert(sha256(piImagesOut) === sha256(piImagesSource), "pi-images.wasm SHA-256 与包源一致");
+  console.log("[pi-images]", piImagesSource.length, "B");
+
   // 4. asarUnpack 覆盖两个产物
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { build?: { asarUnpack?: string[] } };
   const unpack = pkg.build?.asarUnpack ?? [];
   assert(unpack.includes("out/main/image-resize-worker.js"), "asarUnpack 含 out/main/image-resize-worker.js");
   assert(unpack.includes("out/main/photon_rs_bg.wasm"), "asarUnpack 含 out/main/photon_rs_bg.wasm");
+  assert(unpack.includes("out/main/pi-images.wasm"), "asarUnpack 含 out/main/pi-images.wasm");
   console.log("[asarUnpack]", unpack.filter((p) => p.startsWith("out/main/image-resize") || p.includes("photon")).join(", "));
 
   // 5. 主包运行时查找文件名未漂移
   const mainIndex = archivePath ? extractFile(archivePath, "out/main/index.js").toString("utf8") : readFileSync(join(outMain, "index.js"), "utf8");
   assert(mainIndex.includes('"./image-resize-worker.js"'), "主包以 ./image-resize-worker.js 相对 __filename 查找 worker");
   assert(mainIndex.includes('"photon_rs_bg.wasm"'), "主包引用 photon_rs_bg.wasm 文件名");
+  assert(mainIndex.includes('"pi-images.wasm"'), "主包引用 pi-images.wasm 文件名");
   const loaderChunks = archivePath
     ? listPackage(archivePath, { isPack: false }).map((entry) => entry.replaceAll("\\", "/")).filter((entry) => /^\/out\/main\/photon_rs-[^/]+$/.test(entry)).map((entry) => entry.slice("/out/main/".length))
     : readdirSync(outMain).filter((name) => name.startsWith("photon_rs-"));
