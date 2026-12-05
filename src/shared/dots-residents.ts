@@ -245,6 +245,39 @@ export interface DotsImDigestSettings {
   checkMinutes: number;
 }
 
+export interface DotsMediaFeedChannel {
+  id: string;
+  name: string;
+  /** 频道 Atom / 播客 RSS 地址。 */
+  url: string;
+  /** 是否尝试提炼要点（需要字幕或 Show Notes）。 */
+  summarize: boolean;
+}
+
+export interface DotsMediaFeedSettings {
+  enabled: boolean;
+  channels: DotsMediaFeedChannel[];
+  checkMinutes: number;
+}
+
+export interface DotsReadLaterSettings {
+  enabled: boolean;
+  /** 每天汇总时间（HH:mm）。 */
+  digestAt: string;
+  /** 自动写入资料库/记忆（当前只落队列，这一项保留给后续接线）。 */
+  autoArchive: boolean;
+  checkMinutes: number;
+}
+
+export interface DotsQuickDropSettings {
+  enabled: boolean;
+  /** 收到随手记时默认归类。 */
+  defaultKind: "todo" | "note";
+  /** 图片 OCR / 语音转写是否启用（未接入时如实跳过）。 */
+  enableImage: boolean;
+  enableVoice: boolean;
+}
+
 export const dotsWeatherDefaults: DotsWeatherSettings = {
   enabled: false,
   cities: [],
@@ -311,6 +344,11 @@ export const dotsRenewalDefaults: DotsRenewalSettings = { enabled: false, stages
 export const dotsParcelDefaults: DotsParcelSettings = { enabled: false, items: [], stuckHours: 48, checkMinutes: 60 };
 export const dotsImDigestDefaults: DotsImDigestSettings = {
   enabled: false, keywords: [], contacts: [], digestMinutes: 120, checkMinutes: 30,
+};
+export const dotsMediaFeedDefaults: DotsMediaFeedSettings = { enabled: false, channels: [], checkMinutes: 180 };
+export const dotsReadLaterDefaults: DotsReadLaterSettings = { enabled: false, digestAt: "21:00", autoArchive: false, checkMinutes: 60 };
+export const dotsQuickDropDefaults: DotsQuickDropSettings = {
+  enabled: false, defaultKind: "todo", enableImage: false, enableVoice: false,
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -664,5 +702,49 @@ export function normalizeDotsImDigest(input: unknown, fallback?: DotsImDigestSet
     contacts: list(source.contacts, base.contacts),
     digestMinutes: Math.round(finite(source.digestMinutes, base.digestMinutes, 15, 1_440)),
     checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 5, 240)),
+  };
+}
+
+export function normalizeDotsMediaFeed(input: unknown, fallback?: DotsMediaFeedSettings): DotsMediaFeedSettings {
+  const source = isObject(input) ? input : {};
+  const base = fallback ?? dotsMediaFeedDefaults;
+  let index = 0;
+  const channels: DotsMediaFeedChannel[] = (Array.isArray(source.channels) ? source.channels.slice(0, 20) : base.channels)
+    .flatMap(raw => {
+      if (!isObject(raw)) return [];
+      const url = clean(raw.url, 500);
+      let valid = false;
+      try { valid = ["http:", "https:"].includes(new URL(url).protocol); } catch { valid = false; }
+      if (!valid) return [];
+      index += 1;
+      return [{ id: clean(raw.id, 64) || `media-${index}`, name: clean(raw.name, 80) || url, url,
+        summarize: typeof raw.summarize === "boolean" ? raw.summarize : true }];
+    });
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
+    channels,
+    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 30, 720)),
+  };
+}
+
+export function normalizeDotsReadLater(input: unknown, fallback?: DotsReadLaterSettings): DotsReadLaterSettings {
+  const source = isObject(input) ? input : {};
+  const base = fallback ?? dotsReadLaterDefaults;
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
+    digestAt: clock(source.digestAt, base.digestAt),
+    autoArchive: typeof source.autoArchive === "boolean" ? source.autoArchive : base.autoArchive,
+    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 15, 720)),
+  };
+}
+
+export function normalizeDotsQuickDrop(input: unknown, fallback?: DotsQuickDropSettings): DotsQuickDropSettings {
+  const source = isObject(input) ? input : {};
+  const base = fallback ?? dotsQuickDropDefaults;
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
+    defaultKind: source.defaultKind === "note" ? "note" : source.defaultKind === "todo" ? "todo" : base.defaultKind,
+    enableImage: typeof source.enableImage === "boolean" ? source.enableImage : base.enableImage,
+    enableVoice: typeof source.enableVoice === "boolean" ? source.enableVoice : base.enableVoice,
   };
 }

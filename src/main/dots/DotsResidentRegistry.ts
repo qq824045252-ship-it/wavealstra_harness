@@ -25,6 +25,7 @@ import type { WaitingForResident } from "./residents/WaitingForResident";
 import type { RenewalExpiryResident } from "./residents/RenewalExpiryResident";
 import type { ParcelResident } from "./residents/ParcelResident";
 import type { ImDigestResident } from "./residents/ImDigestResident";
+import type { MediaFeedResident } from "./residents/MediaFeedResident";import type { ReadLaterResident } from "./residents/ReadLaterResident";import type { QuickDropResident } from "./residents/QuickDropResident";
 
 /** 一次自检的只读输入：调用方（注册表）已接好超时与取消。 */
 export interface DotsResidentSelfTestContext {
@@ -71,6 +72,9 @@ export interface DotsResidentRegistryDependencies {
     renewals?: RenewalExpiryResident;
     parcel?: ParcelResident;
     imDigest?: ImDigestResident;
+    mediaFeed?: MediaFeedResident;
+    readLater?: ReadLaterResident;
+    quickDrop?: QuickDropResident;
   };
   /** 测试辅助：默认 15 秒。 */
   timeoutMs?: number;
@@ -211,6 +215,11 @@ export class DotsResidentRegistry {
     if (residents?.parcel) capabilities.push({ id: "parcel",
       selfTest: ({ request }) => residents.parcel!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
     if (residents?.imDigest) capabilities.push({ id: "im-digest", selfTest: () => residents.imDigest!.selfTest() });
+    if (residents?.mediaFeed) capabilities.push({ id: "media-feed",
+      selfTest: ({ request }) => residents.mediaFeed!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
+    if (residents?.readLater) capabilities.push({ id: "read-later",
+      selfTest: ({ request }) => residents.readLater!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
+    if (residents?.quickDrop) capabilities.push({ id: "quick-drop", selfTest: () => residents.quickDrop!.selfTest() });
     return capabilities;
   }
 

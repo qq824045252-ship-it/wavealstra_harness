@@ -50,9 +50,15 @@ function seed(db: AppDatabase): void {
     cycle TEXT NOT NULL DEFAULT 'none', amount REAL NOT NULL DEFAULT 0,
     notified_stage TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_dots_renewals_due ON dots_renewals(due_at)`);
+  c.exec(`CREATE TABLE IF NOT EXISTS dots_read_later(
+    id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'queued',
+    summary TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS idx_dots_read_later_status ON dots_read_later(status, created_at DESC)`);
   const transaction = c.transaction(() => {
     const renewal = c.prepare("INSERT INTO dots_renewals(id,title,category,due_at,cycle,amount,notified_stage,updated_at) VALUES(?,?,'subscription',?,'yearly',0,'',?)");
     for (let i = 0; i < 2_000; i += 1) renewal.run(`rn-${i}`, `renewal ${i}`, now + i * 3_600_000, now);
+    const readLater = c.prepare("INSERT INTO dots_read_later(id,url,title,status,summary,created_at) VALUES(?,?,'','ready','',?)");
+    for (let i = 0; i < 2_000; i += 1) readLater.run(`rl-${i}`, `https://example.com/${i}`, now - i * 60_000);
     const space = c.prepare("INSERT INTO spaces(id,name,path,parent_id,sort_order,created_at,updated_at) VALUES(?,?,?,NULL,0,?,?)");
     for (let i = 0; i < spaces; i += 1) space.run(`sp-${i}`, `space ${i}`, `C:/ws/${i}`, now, now);
 
@@ -180,6 +186,13 @@ const queries: HotQuery[] = [
     sql: "UPDATE dots_renewals SET notified_stage=?, updated_at=? WHERE id=?",
     params: ["30,7", now, "rn-3"],
     explainOnly: true,
+  },
+  {
+    id: "dots_read_later.queue",
+    source: "R4 ReadLaterResident：按状态取最近待消化（status, created_at 索引）",
+    sql: "SELECT id,url,title,status,summary,created_at FROM dots_read_later WHERE status IN ('queued') ORDER BY created_at DESC LIMIT ?",
+    params: [5],
+    allow: "index-scan",
   },
   {
     id: "usage_events.task-ts",

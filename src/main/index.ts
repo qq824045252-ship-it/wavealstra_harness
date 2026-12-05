@@ -245,7 +245,7 @@ import { MeetingPrepResident } from "./dots/residents/MeetingPrepResident";
 import { WaitingForResident } from "./dots/residents/WaitingForResident";
 import { RenewalExpiryResident, SqliteRenewalStore } from "./dots/residents/RenewalExpiryResident";
 import { ParcelResident } from "./dots/residents/ParcelResident";
-import { ImDigestResident, ImMessageBuffer } from "./dots/residents/ImDigestResident";
+import { ImDigestResident, ImMessageBuffer } from "./dots/residents/ImDigestResident";import { MediaFeedResident } from "./dots/residents/MediaFeedResident";import { ReadLaterResident, SqliteReadLaterStore } from "./dots/residents/ReadLaterResident";import { QuickDropResident } from "./dots/residents/QuickDropResident";
 import { DotsRenewalIpc } from "../shared/dots-renewals";
 import { DotsImapAuthIpc } from "../shared/dots-imap-auth";
 import { DotsGitHubAuthIpc } from "../shared/dots-github-auth";
@@ -1200,7 +1200,20 @@ function registerIpc(): void {
     parcels: () => normalizeDotsSettings(dotsSettings()).parcel.items ?? [],
     // 物流轨迹需要承运商开放接口；未接入前如实失败，不自造轨迹。
     lookup: async () => { throw new Error("物流查询尚未接入（需要承运商 API 或第三方聚合服务）。"); } });
-  const dotsImBuffer = new ImMessageBuffer();
+  const dotsMediaFeed = new MediaFeedResident({ settings: () => normalizeDotsSettings(dotsSettings()).mediaFeed });
+  const dotsReadLaterStore = new SqliteReadLaterStore(db.connection);
+  const dotsReadLater = new ReadLaterResident({ settings: () => normalizeDotsSettings(dotsSettings()).readLater, store: dotsReadLaterStore });
+  const dotsQuickDrop = new QuickDropResident({ settings: () => normalizeDotsSettings(dotsSettings()).quickDrop });
+  ipcMain.handle("dots-read-later:enqueue", async (event, url: unknown) => {
+    assertGoogleSettingsSender(event);
+    if (typeof url !== "string" || !/^https?:\/\//iu.test(url.trim())) throw new Error("请提供 http(s) 链接。");
+    const result = dotsReadLaterStore.enqueue(url.trim());
+    if ("duplicate" in result) return { duplicate: true, item: result.duplicate };
+    notificationService.publish({ type: "automation.completed", level: "info", title: "Dots · 已加入稍后阅读",
+      body: `今晚 ${normalizeDotsSettings(dotsSettings()).readLater.digestAt} 汇总。`, sourceType: "automation",
+      sourceId: "dots-read-later", taskId: DOTS_TASK_ID, dedupeKey: `read-later:${result.id}` });
+    return { duplicate: false, item: result };
+  });  const dotsImBuffer = new ImMessageBuffer();
   const dotsImDigest = new ImDigestResident({ settings: () => normalizeDotsSettings(dotsSettings()).imDigest,
     buffer: dotsImBuffer, channels: () => [] });
   agentService.setDotsResident({ discovery: dotsDiscovery, google: dotsResidentReads,
@@ -1209,6 +1222,7 @@ function registerIpc(): void {
     github: dotsGitHubResident, webWatch: dotsWebWatchResident, uptime: dotsUptimeResident,
     folderWatcher: dotsFolderWatcher, processWatch: dotsProcessWatch, logWatch: dotsLogWatch,
     imap: dotsImap, meetingPrep: dotsMeetingPrep, waitingFor: dotsWaitingFor,
+    mediaFeed: dotsMediaFeed, readLater: dotsReadLater, quickDrop: dotsQuickDrop,
     renewals: dotsRenewals, parcel: dotsParcel, imDigest: dotsImDigest });
   ipcMain.handle(DotsRenewalIpc.list, async event => { assertGoogleSettingsSender(event); return dotsRenewalStore.list(); });
   ipcMain.handle(DotsRenewalIpc.create, async (event, input: { title?: string; category?: string; dueAt?: number; cycle?: string; amount?: number }) => {

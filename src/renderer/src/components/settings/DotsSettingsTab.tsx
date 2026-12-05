@@ -28,7 +28,7 @@ const DotsMeetingPrepSettings = lazy(() => import("./DotsMeetingPrepSettings"));
 const DotsWaitingForSettings = lazy(() => import("./DotsWaitingForSettings"));
 const DotsRenewalSettings = lazy(() => import("./DotsRenewalSettings"));
 const DotsParcelSettings = lazy(() => import("./DotsParcelSettings"));
-const DotsImDigestSettings = lazy(() => import("./DotsImDigestSettings"));
+const DotsImDigestSettings = lazy(() => import("./DotsImDigestSettings"));const DotsMediaFeedSettings = lazy(() => import("./DotsMediaFeedSettings"));const DotsReadLaterSettings = lazy(() => import("./DotsReadLaterSettings"));const DotsQuickDropSettings = lazy(() => import("./DotsQuickDropSettings"));
 import MemoryKernelExplorer from "./MemoryKernelExplorer";
 import { SettingsInput, SettingsSection, SettingsSelect } from "./SettingsPrimitives";
 import "./DotsSettingsTab.css";
@@ -37,7 +37,7 @@ import "./Memory.css";
 const sections = ["调度", "提示词", "模型与记忆", "专属记忆", "读取额度", "跟进与空间", "工作目录", "工具与操作", "常驻能力"] as const;
 const residentCapabilities = ["Google", "RSS", "Dream", "天气", "用量", "剪贴板", "工作区卫生", "多仓库日报", "记忆园丁",
   "GitHub", "网页变更", "站点与证书", "文件夹哨兵", "进程看门狗", "日志哨兵", "邮箱与日历", "会前备忘", "未回音跟进",
-  "到期台账", "快递追踪", "IM 摘要"] as const;
+  "到期台账", "快递追踪", "IM 摘要", "视频与播客", "稍后阅读", "随手记"] as const;
 const dotsMemoryScope = { scopeType: "task", scopeId: DOTS_TASK_ID } as const;
 const allOperations = Object.keys(dotsOperations) as DotsOperation[];
 const memoryWrites = new Set<DotsOperation>(["memory_create", "memory_update", "memory_promote", "memory_forget"]);
@@ -218,6 +218,12 @@ export default function DotsSettingsTab() {
             <DotsParcelSettings value={prefs.parcel} onSave={next => save("快递追踪设置", { parcel: next })} /></Suspense>
           : resident === "IM 摘要" ? <Suspense fallback={<p role="status">正在加载 IM 摘要设置…</p>}>
             <DotsImDigestSettings value={prefs.imDigest} onSave={next => save("IM 摘要设置", { imDigest: next })} /></Suspense>
+          : resident === "视频与播客" ? <Suspense fallback={<p role="status">正在加载追更设置…</p>}>
+            <DotsMediaFeedSettings value={prefs.mediaFeed} onSave={next => save("追更设置", { mediaFeed: next })} /></Suspense>
+          : resident === "稍后阅读" ? <Suspense fallback={<p role="status">正在加载稍后阅读设置…</p>}>
+            <DotsReadLaterSettings value={prefs.readLater} onSave={next => save("稍后阅读设置", { readLater: next })} /></Suspense>
+          : resident === "随手记" ? <Suspense fallback={<p role="status">正在加载随手记设置…</p>}>
+            <DotsQuickDropSettings value={prefs.quickDrop} onSave={next => save("随手记设置", { quickDrop: next })} /></Suspense>
           : <DotsDiscoverySettings key={resident} kind={resident === "RSS" ? "rss" : "dream"}
             rss={prefs.rss} dream={prefs.dream}
             saveRss={rss => save("RSS 订阅", { rss })} saveDream={dream => save("Dream 设置", { dream })} />}

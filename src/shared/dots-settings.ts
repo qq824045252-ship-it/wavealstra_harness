@@ -8,12 +8,14 @@ import {
   normalizeDotsProcessWatch, normalizeDotsLogWatch,
   normalizeDotsImap, normalizeDotsMeetingPrep, normalizeDotsWaitingFor,
   normalizeDotsRenewal, normalizeDotsParcel, normalizeDotsImDigest,
+  normalizeDotsMediaFeed, normalizeDotsReadLater, normalizeDotsQuickDrop,
   type DotsClipboardSettings, type DotsMemoryGardenerSettings, type DotsMultiRepoPulseSettings,
   type DotsGitHubSettings, type DotsUptimeSettings, type DotsUsageBudgetSettings, type DotsWeatherSettings,
   type DotsWebWatchSettings, type DotsWorkspaceHygieneSettings, type DotsFolderWatcherSettings,
   type DotsProcessWatchSettings, type DotsLogWatchSettings,
   type DotsImapSettings, type DotsMeetingPrepSettings, type DotsWaitingForSettings,
   type DotsRenewalSettings, type DotsParcelSettings, type DotsImDigestSettings,
+  type DotsMediaFeedSettings, type DotsReadLaterSettings, type DotsQuickDropSettings,
 } from "./dots-residents";
 
 /** Dots 提示词编辑器每个输入框的字符上限。 */
@@ -23,7 +25,7 @@ export const DOTS_RESIDENT_READ = "dots_resident_read";
 export const dotsResidentSources = ["gmail", "calendar", "rss", "dream", "weather", "usage", "clipboard",
   "workspace-hygiene", "repo-pulse", "memory-gardener", "github", "web-watch", "uptime",
   "folder-watch", "process-watch", "log-watch", "imap", "meeting-prep", "waiting-for",
-  "renewals", "parcel", "im-digest"] as const;
+  "renewals", "parcel", "im-digest", "media-feed", "read-later", "quick-drop"] as const;
 export type DotsResidentSourceId = typeof dotsResidentSources[number];
 export const dotsSummaryInterval = { defaultSeconds: 15, minSeconds: 1, maxSeconds: 86_400 } as const;
 
@@ -78,6 +80,8 @@ export const dotsOperations = {
   "resident.waiting-for": ["residentReads", "查看未回音事项"],
   "resident.renewals": ["residentReads", "查看到期台账"], "resident.parcel": ["residentReads", "查看快递轨迹"],
   "resident.im-digest": ["residentReads", "查看 IM 重要消息"],
+  "resident.media-feed": ["residentReads", "查看视频与播客追更"], "resident.read-later": ["residentReads", "查看稍后阅读队列"],
+  "resident.quick-drop": ["residentReads", "查看随手记归类"],
   watch_file: ["scheduling", "订阅文件变化"], resume_proactive: ["scheduling", "恢复主动跟进"],
   "schedule.create": ["scheduling", "创建定时计划"], "schedule.update": ["scheduling", "修改定时计划"],
   "schedule.resume": ["scheduling", "恢复定时计划"],
@@ -122,6 +126,9 @@ export interface DotsSettings extends Record<DotsCapability, boolean> {
   renewals?: DotsRenewalSettings;
   parcel?: DotsParcelSettings;
   imDigest?: DotsImDigestSettings;
+  mediaFeed?: DotsMediaFeedSettings;
+  readLater?: DotsReadLaterSettings;
+  quickDrop?: DotsQuickDropSettings;
 }
 
 // The former task and space toggles only gated changes. Preserve read access for existing configurations.
@@ -149,6 +156,7 @@ export function normalizeDotsSettings(value: unknown, fallback?: DotsSettings): 
   folderWatcher: DotsFolderWatcherSettings; processWatch: DotsProcessWatchSettings; logWatch: DotsLogWatchSettings;
   imap: DotsImapSettings; meetingPrep: DotsMeetingPrepSettings; waitingFor: DotsWaitingForSettings;
   renewals: DotsRenewalSettings; parcel: DotsParcelSettings; imDigest: DotsImDigestSettings;
+  mediaFeed: DotsMediaFeedSettings; readLater: DotsReadLaterSettings; quickDrop: DotsQuickDropSettings;
 } {
   const input = value && typeof value === "object" ? value as Partial<DotsSettings> : {};
   const groups = Object.fromEntries(dotsCapabilityOptions.map(({ id }) =>
@@ -185,6 +193,9 @@ export function normalizeDotsSettings(value: unknown, fallback?: DotsSettings): 
     renewals: normalizeDotsRenewal(input.renewals ?? fallback?.renewals, fallback?.renewals),
     parcel: normalizeDotsParcel(input.parcel ?? fallback?.parcel, fallback?.parcel),
     imDigest: normalizeDotsImDigest(input.imDigest ?? fallback?.imDigest, fallback?.imDigest),
+    mediaFeed: normalizeDotsMediaFeed(input.mediaFeed ?? fallback?.mediaFeed, fallback?.mediaFeed),
+    readLater: normalizeDotsReadLater(input.readLater ?? fallback?.readLater, fallback?.readLater),
+    quickDrop: normalizeDotsQuickDrop(input.quickDrop ?? fallback?.quickDrop, fallback?.quickDrop),
     modelId: input.modelId === null ? null : typeof input.modelId === "string" ? input.modelId.trim() || null : fallback?.modelId ?? null,
     workspaceRoot: input.workspaceRoot === null ? null : typeof input.workspaceRoot === "string" ? input.workspaceRoot.trim() || null : fallback?.workspaceRoot ?? null,
     memoryMode: ["readWrite", "readOnly", "off"].includes(memoryMode) ? memoryMode : "readWrite",
