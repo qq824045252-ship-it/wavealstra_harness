@@ -1,7 +1,6 @@
 import { DOTS_TASK_ID, isDotsAutomaticInput, type DotsCapabilityRequirement } from "../../shared/dots";
 import { createDotsWorkspace, validateDotsWorkspaceRoot } from "../dots/DotsWorkspace";
 import { DotsCapabilityUnavailable, type DotsExecutionCatalog, type DotsExecutionConfiguration } from "../dots/DotsCapabilityRequirements";
-import { assertDotsWorkCompletion, dotsProjectTestCheck } from "../dots/DotsCompletion";
 import { DOTS_DESKTOP_PREVIEW, DOTS_RESIDENT_READ, dotsOperationEnabled, dotsResidentSources, resolveDotsPreferences } from "../../shared/dots-settings";
 import { CHAT_REPLY_INSTRUCTIONS } from "../../shared/chat-reply-content";
 import { createAnswerRuleExtension } from "./answer-rule-extension";
@@ -36,11 +35,10 @@ import { resolveParallelLimits } from "../capabilities/subagent/shared";
 import { resolvedPathKey } from "../platform/paths";
 import { currentNodePlatform } from "../platform/runtime";
 import { DurableBotService } from "./durable/DurableBotService";
-import { createDurableDotsCommitRecovery, createDurableDotsWorker, DOTS_TASK_END } from "./durable/DurableDotsWorker";
-import { DOTS_RECOVER_COMMIT } from "../dots/DotsRecovery";
+import { createDurableDotsWorker, DOTS_TASK_END } from "./durable/DurableDotsWorker";
 import { LOCAL_TASK_MAX_TOOL_ROUNDS } from "./durable/DurableRunLimits";
 import { createDurableProjectVerification, PROJECT_VERIFY_TOOL, readCurrentProjectVerification } from "./durable/DurableProjectVerification";
-import { projectCommitAdvances, projectCommitStart } from "./pstack/PstackWorkspace";
+import { projectCommitStart } from "./pstack/PstackWorkspace";
 import type { GatewayBotTurnRequest } from "../gateway/GatewayAgentTurn";
 import { botWorkHasSharedOrigin } from "../memory/BotMemorySource";
 import { BotReportImageService } from "./work/BotReportImageService";
@@ -1763,7 +1761,6 @@ export class AgentService {
       },
       instructions: task => this.botInstructions(task),
       maxTurns: task => this.boundedLocalTask(task.id) ? LOCAL_TASK_MAX_TOOL_ROUNDS : null,
-      dotsRecoveryScope: (taskId, operationId) => this.dotsActions?.recoveryToolScope(taskId, operationId),
       waitingForInput: taskId => this.conversationInteractions.listByTask(taskId).some(interaction => interaction.status === "pending"),
       onRelease: taskId => { this.durableSkills.release(taskId); computerUseRunCoordinator.endTask(taskId, "failed"); },
       onSettled: (taskId, snapshot) => {
@@ -2236,29 +2233,15 @@ export class AgentService {
     const workerTools = dots && this.dotsWorkerActive(task.id) ? [createDurableDotsWorker(task.id,
       (id, operation) => dots.isActiveWorkerOperation(id, operation),
       (id, operation, dependency) => dots.validateWorkerDependency(id, operation, dependency),
-      async ({ checks, commitSha, completedItems }, api, context, operationId) => {
-        const contract = dots.completionRequirements(task.id, operationId);
-        const required = [...new Set([...(contract?.checks ?? []), ...(checks ?? [])])];
-        if (contract) assertDotsWorkCompletion(contract, completedItems);
-        if (contract?.requireTests && !required.some(dotsProjectTestCheck))
-          throw new Error("原交办要求运行相关测试，请用 project_verify，并在 checks 中提供通过的检查名称。");
-        if (contract?.requireCommit && !commitSha) throw new Error("原交办要求提交，请提供已完成的本地提交 SHA。");
-        if (!required.length && !commitSha) return {};
-        const evidence = await readCurrentProjectVerification(api, context, cwd, required, contract.checkManagers);
-        const missing = required.filter(script => !evidence.verified.includes(script));
-        if (missing.length) throw new Error("当前版本缺少通过的验收回执：" + missing.join("、"));
-        if (commitSha && (!evidence.clean || !evidence.head.startsWith(commitSha.toLowerCase())))
-          throw new Error("交付提交必须是当前工作树的 HEAD，且工作树没有未提交的改动。");
-        if (contract?.requireCommit && (contract.commitBase === undefined ||
-          !await projectCommitAdvances(cwd, contract.commitBase, evidence.head, context.abortSignal)))
-          throw new Error("原交办要求新的本地提交。当前提交无法证明任务开始后新增了提交。");
-        return { verifiedChecks: evidence.verified, ...(commitSha ? { verifiedCommit: evidence.head } : {}) };
+      async ({ checks, commitSha }, api, context) => {
+        const requested = [...new Set(checks ?? [])];
+        if (!requested.length && !commitSha) return {};
+        const evidence = await readCurrentProjectVerification(api, context, cwd, requested);
+        return {
+          ...(evidence.verified.length ? { verifiedChecks: evidence.verified } : {}),
+          ...(commitSha && evidence.head.startsWith(commitSha.toLowerCase()) ? { verifiedCommit: evidence.head } : {}),
+        };
       })] : [];
-    if (dots && this.durableToolAllowed(task, DOTS_RECOVER_COMMIT))
-      workerTools.push(createDurableDotsCommitRecovery(cwd, operationId => ({
-        scope: dots.recoveryToolScope(task.id, operationId),
-        start: dots.recoveryCommitStart(task.id, operationId),
-      })));
     const projectVerification = this.durableToolAllowed(task, PROJECT_VERIFY_TOOL)
       ? [createDurableProjectVerification({ taskId: task.id, cwd })] : [];
     return { ...domain, foregroundHooks: workflow, toolHooks, tools: [...domain.tools, ...workflow?.tools ?? [], ...workerTools, ...projectVerification,
@@ -2314,8 +2297,6 @@ export class AgentService {
     }
     if (name === DOTS_ACTION || name === DOTS_RESIDENT_READ) return false;
     if (name === DOTS_TASK_END) return this.dotsWorkerActive(task.id);
-    if (name === DOTS_RECOVER_COMMIT) return this.dotsWorkerActive(task.id) && task.permissionMode !== "readonly"
-      && this.durableToolAllowed(task, "bash");
     if (name === PROJECT_VERIFY_TOOL) return this.boundedLocalTask(task.id) && this.durableToolAllowed(task, "bash");
     if (task.welcomeMode === "coding" && readOnlyCodingTag(task.modePresetId) &&
         ![...codingReadTools, "pstack_workflow", "pstack_delegate", "subagent", "subagent_list", "request_user_input"].includes(name)) return false;

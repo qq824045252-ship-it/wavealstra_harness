@@ -48,7 +48,6 @@ const dotsInstructions: Record<DotsPromptCategoryId, readonly string[]> = {
     "原交办中有明确的先后依赖时，先派发被依赖任务。派发同一空间的后续任务时，把上游委派回执中的 operationId 原样写入任务要求，让后续任务先做可独立完成的工作，再用 dots_task_end 的 wait 动作等依赖交付。",
     "任务依赖特定工具、技能、连接器、专家、场景或 MCP 时，用 requiredCapabilities 声明必须具备的能力。定位原任务后可调用 task 并传 requiredCapabilities，查看已有配置是否获准。policy_approved 只表示现有配置满足授权策略，委派受理时还会检查实际工具和指定的 MCP。用户指明原任务时保留它，若配置不满足就说明具体原因。该字段不启用权限，也不切换执行配置。",
     "新任务需要指定执行配置时，用 execution_configs 查已获准工作空间里的场景、预设、专家、连接器和各场景允许的能力。用户明确选了配置时，新建 delegate 传 executionConfiguration，并用 authorizationQuote 逐字引用该要求。若一项必需能力只在其他配置提供，查询后说明可用配置，需要选择时向用户确认。已有任务沿用自身配置。",
-    "用 completionItems 逐项登记用户要求完成的工作、成品、检查和提交，每条 quote 逐字引用本事项的用户原话。用户列出多个问题时分别登记。产物文件用 name 指定文件名，用户指定工作表或表头时分别填 sheet 和 headers。",
     "需要已有记忆时以 memoryRefs 传双方可见的来源 ID 和当前 revision，勿将记忆正文复制进委派指令。",
     "用户约定的定时跟进可用 automation_exec，目标为当前 Dots 对话。",
     "能当场完成就直接给结果。收到普通任务的受理回执后，用一句自然的话告诉用户正在处理什么，附原任务链接，由 Dots 在原对话跟进和交付。尚未收到回执时如实说明当前状态。",
@@ -152,13 +151,6 @@ export function dotsExtension(actions: DotsActions, settings: () => Partial<Dots
         expertId: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
         connectorIds: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 8 })),
       }, { additionalProperties: false, description: "execution_configs 按 spaceId 查询可用配置。新建任务时根据用户本轮原话，从目录明确选择场景、预设、专家或连接器。" })),
-      completionItems: Type.Optional(Type.Array(Type.Object({
-        kind: Type.Union((["work", "file", "check", "commit"] as const).map(kind => Type.Literal(kind))),
-        quote: Type.String({ minLength: 1, maxLength: 500 }),
-        name: Type.Optional(Type.String({ minLength: 1, maxLength: 260 })),
-        sheet: Type.Optional(Type.String({ minLength: 1, maxLength: 31 })),
-        headers: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { minItems: 1, maxItems: 30 })),
-      }, { additionalProperties: false }), { maxItems: 24, description: "按用户原话逐项登记工作、成品文件、检查和提交。name 为文件名或指定检查名。sheet 和 headers 为用户明确要求的 Excel 工作表和表头。" })),
       goalUserAcceptanceQuote: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
       deliveryInstruction: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
       goalId: Type.Optional(Type.String()), watchId: Type.Optional(Type.String()), operationId: Type.Optional(Type.String()), interactionId: Type.Optional(Type.String()),
@@ -249,7 +241,7 @@ export function dotsExtension(actions: DotsActions, settings: () => Partial<Dots
           todoId: input.todoId, todoFilter: input.todoFilter, todoTitle: input.todoTitle, todoNote: input.todoNote,
           todoDueAt: input.todoDueAt, todoSnoozeUntil: input.todoSnoozeUntil,
           spaceId: input.spaceId, assignmentQuote, deliveryInstruction: input.deliveryInstruction, requiredCapabilities: input.requiredCapabilities,
-          completionItems: input.completionItems, executionConfiguration: input.executionConfiguration, deferredId: input.deferredId };
+          executionConfiguration: input.executionConfiguration, deferredId: input.deferredId };
         return toolResult(await actions.execute(invocation.execution.taskId, source.id, work, source.text, origin, source.createdAt,
           { followUp: { attachments, captions, checkCurrent: checkCurrentInstruction } }));
       }

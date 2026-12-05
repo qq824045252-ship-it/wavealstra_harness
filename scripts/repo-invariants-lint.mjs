@@ -190,6 +190,24 @@ export function runInvariantChecks(rootDir = DEFAULT_ROOT) {
     }
   }
 
+  // 11. no-dots-regex-completion-gate: prevent reintroducing regex completion gates / recovery tool-scope loops
+  for (const forbidden of ["src/main/dots/DotsRecovery.ts", "src/main/dots/DotsArtifactUsability.ts"]) {
+    if (existsSync(join(rootDir, forbidden))) {
+      add("no-dots-regex-completion-gate", forbidden, "Retired Dots completion-gate / recovery-scope module must not be reintroduced");
+    }
+  }
+  const dotsGateRe = /\b(DOTS_RECOVER_COMMIT|DotsRecoveryToolScope|dotsCompletionGaps|incompleteAdmission|assertDotsWorkCompletion|missingDotsPartitionRequirements)\b/;
+  for (const f of mainFiles) {
+    const r = rel(rootDir, f);
+    if (/\/(test|tests)\//.test(r)) continue;
+    const cleaned = stripComments(readFileSync(f, "utf8"));
+    const lines = cleaned.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      const m = dotsGateRe.exec(lines[i]);
+      if (m) add("no-dots-regex-completion-gate", r, `Forbidden Dots regex completion gate / recovery symbol "${m[1]}"`, i + 1);
+    }
+  }
+
   return { passed: violations.length === 0, violations, stats };
 }
 

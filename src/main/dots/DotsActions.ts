@@ -4,7 +4,6 @@ import { DotsDeferredRequirements } from "./DotsDeferredRequirements";
 import { DotsCapabilityUnavailable, dotsCapabilityRequirements, dotsExecutionConfiguration, type DotsExecutionConfiguration, type DotsExecutionSelection } from "./DotsCapabilityRequirements";
 import type { ToolDiagnosticEvent } from "../../shared/task-diagnostics";
 import { DotsFollowup, dotsDeliveryInstruction, followupInstructions } from "./DotsFollowup";
-import { dotsCompletionInstruction, dotsCompletionRequirements, missingDotsPartitionRequirements, type DotsCompletionDeclaration } from "./DotsCompletion";
 import { dotsDeliveryText, readDotsWorkerOutcome } from "./DotsWorkerOutcome";
 import { dotsGoalConclusion } from "./DotsGoalConclusion";
 import { dotsCalendarContext } from "./DotsCalendar";
@@ -71,7 +70,6 @@ export interface DotsActionInput {
   memoryRefs?: AgentPromptRequest["dotsMemoryRefs"];
   requiredCapabilities?: AgentPromptRequest["dotsRequiredCapabilities"];
   executionConfiguration?: DotsExecutionSelection;
-  completionItems?: DotsCompletionDeclaration[];
   goalId?: string;
   goalUserAcceptanceQuote?: string;
   deliveryInstruction?: string;
@@ -751,20 +749,8 @@ export class DotsActions {
     return this.followups.requestedFilename(taskId, operationId);
   }
 
-  recoveryToolScope(taskId: string, operationId: string) {
-    return this.followups.recoveryToolScope(taskId, operationId);
-  }
-
-  completionRequirements(taskId: string, operationId: string) {
-    return this.followups.completionRequirements(taskId, operationId);
-  }
-
   captureCommitBase(taskId: string, operationId: string, readStart: Parameters<DotsFollowup["captureCommitBase"]>[2]) {
     return this.followups.captureCommitBase(taskId, operationId, readStart);
-  }
-
-  recoveryCommitStart(taskId: string, operationId: string) {
-    return this.followups.recoveryCommitStart(taskId, operationId);
   }
 
   async followup(row: DotsDelegation, original?: AgentPromptRequest) {
@@ -1074,8 +1060,6 @@ ${input.text}`),
       throw new Error("必要能力只能随候选任务查询、委派、改向、恢复或追问指定。");
     if (input.executionConfiguration && (input.action !== "delegate" || input.targetTaskId || !source || isDotsAutomaticInput(source)))
       throw new Error("执行配置仅可按本轮用户明确授权用于新任务。");
-    if (input.completionItems?.length && (!workActions.includes(input.action) || !source || isDotsAutomaticInput(source) || !originalText))
-      throw new Error("完成事项需逐字引用本轮用户交办。");
     if (followUp && (!foreground?.followUp || !input.targetTaskId || !source || isDotsAutomaticInput(source)))
       throw new Error("追问需要本轮用户指令和原任务");
     this.assertScheduleSource(source);
@@ -1513,8 +1497,6 @@ ${input.text}`),
     let task: TaskDto;
     let newTask = false;
     const splitAnchors: Array<{ operationId: string; quote: string }> = [];
-    let completionSource = originalText;
-    let completionRequirements = dotsCompletionRequirements(originalText ?? text ?? "", deliveryInstruction, input.completionItems);
     let executionConfiguration: DotsExecutionConfiguration | undefined;
     if (input.goalId && !input.targetTaskId) throw new Error("请指定该 Goal 的原任务");
     if (input.action === "delegate" && !input.targetTaskId) {
@@ -1551,12 +1533,6 @@ ${input.text}`),
         const exact = prior.filter(row => row.assignment === text);
         if (prior.length > 1 && exact.length !== 1) throw new Error("这条交办已有多个普通任务，请引用对应事项的原话");
         priorOperation = (exact[0] ?? prior[0])?.operation_id;
-      }
-      if (splitAnchors.length && originalText && assignment) {
-        const missing = missingDotsPartitionRequirements(originalText, [...splitAnchors.map(anchor => anchor.quote), assignment]);
-        if (missing.length) throw new Error("拆分后的事项遗漏了原交办要求：" + missing.join("、") + "。请保留完整交办，或提供覆盖这些要求的事项原文。");
-        completionSource = assignment;
-        completionRequirements = dotsCompletionRequirements(assignment, deliveryInstruction, input.completionItems);
       }
       if (priorOperation) identity = priorOperation.slice("dots-input-".length);
       const title = limitTaskTitle(input.name?.trim() || required(text, "任务要求"));
@@ -1639,14 +1615,6 @@ ${input.text}`),
     if (calendar) instructions.push(calendar);
     if (currentDeliveryInstruction) instructions.push(dotsDeliveryInstruction(currentDeliveryInstruction));
     if (steps.length) instructions.push("本次依次完成："+JSON.stringify(steps)+"。本轮只做第一步："+steps[0]);
-    if (!goal && steps.length === 0 && !(resumed && !followUp && resumed.steps[resumed.step + 1])) {
-      const requirements = resumed && !followUp
-        ? this.followups.resumeCompletionRequirements(resumed, completionSource, currentDeliveryInstruction, input.completionItems)
-        : currentDeliveryInstruction === deliveryInstruction ? completionRequirements
-          : dotsCompletionRequirements(completionSource ?? message, currentDeliveryInstruction, input.completionItems);
-      const completion = dotsCompletionInstruction(requirements);
-      if (completion) instructions.push(completion);
-    }
     if (input.memoryRefs?.length) instructions.push("以下是本轮引用的记忆版本，仅使用宿主本轮提供的可见证据："+JSON.stringify(input.memoryRefs));
     const goalWork = goal ? goals.workService.getWork(goal.id) : undefined;
     instructions.push(followupInstructions);
@@ -1701,9 +1669,9 @@ ${input.text}`),
         }
         if (deferred) this.deferred.reserve(deferred.id, operationId);
         if (resumed && !followUp) this.followups.rememberResume(request, deliverySource, resumed,
-          [input.text?.trim(), calendar].filter(Boolean).join("\n"), currentDeliveryInstruction, Boolean(unblocked), input.completionItems, completionSource);
+          [input.text?.trim(), calendar].filter(Boolean).join("\n"), currentDeliveryInstruction, Boolean(unblocked));
         else this.followups.remember(request, sourceId, [message, calendar].filter(Boolean).join("\n"), steps,
-          currentDeliveryInstruction, completionSource, input.completionItems);
+          currentDeliveryInstruction);
         for (const anchor of splitAnchors) this.followups.anchorAssignment(anchor.operationId, anchor.quote, true);
         if (creating && assignment) this.followups.anchorAssignment(operationId, assignment, splitAnchors.length > 0);
         this.link(request, deliverySource, input.action === "steer" || continuePlan || Boolean(foreground?.priorOperationId));

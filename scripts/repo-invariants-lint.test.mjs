@@ -98,3 +98,16 @@ test("no-non-null-assertion-in-platform-probes catches ! assertions", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("no-dots-regex-completion-gate blocks reintroducing regex completion gates", () => {
+  const dir = makeTempRepo({
+    "src/main/dots/DotsCompletion.ts": `export function incompleteAdmission() { return "blocked"; }\n`,
+  });
+  try {
+    const res = runInvariantChecks(dir);
+    assert.equal(res.passed, false);
+    assert.ok(res.violations.some(v => v.rule === "no-dots-regex-completion-gate"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

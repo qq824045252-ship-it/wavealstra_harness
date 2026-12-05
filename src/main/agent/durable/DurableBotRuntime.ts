@@ -2,17 +2,15 @@ import { DURABLE_ARTIFACT_ENTRY_KIND as DOTS_ARTIFACT_KIND, durableArtifactRegis
 import { durableGoalAdmission, nativeGoalParentGeneration } from "./DurableGoalLineage";
 import { durableGoalToolEvidence } from "./DurableGoalToolEvidence";
 import { dotsInputVersion, DotsIntentChanged } from "../../dots/DotsNativeIntent";
-import { DOTS_RECOVER_COMMIT, dotsRecoveryAllowsTool, dotsRecoveryAllowsVerify, validDotsRecoveryFilename, type DotsRecoveryToolScope } from "../../dots/DotsRecovery";
 import { appendDurableDotsReply } from "./DurableDotsReply";
 import { appendDurableDotsProactive } from "./DurableDotsProactive";
 import { DurableToolLoopGuard } from "./DurableLoopGuard";
 import { DOTS_TASK_END, readDurableDotsTerminal } from "./DurableDotsWorker";
-import { PROJECT_VERIFY_CHILD_KEY, PROJECT_VERIFY_TOOL, projectVerificationShellCommand } from "./DurableProjectVerification";
+import { PROJECT_VERIFY_TOOL } from "./DurableProjectVerification";
 import { DURABLE_TURN_LIMIT_MESSAGE } from "./DurableRunLimits";
 import { readDotsWorkerOutcome, recoverDotsNarrativeReply } from "../../dots/DotsWorkerOutcome";
 import { DOTS_TASK_ID, isDotsAutomaticInput, type DotsAssistantReply } from "../../../shared/dots";
 import { OFFICE_USE_TOOLS } from "../../../shared/office-use";
-import { OFFICE_RECOVERY_CREATE_MEMO } from "../../office-use/OfficeDocumentCreation";
 import { FILE_MUTATION_TARGET_MEMO, resolveFileMutationTarget, withAdmittedFileMutationPath, withWindowsBashWorkspacePath,
   type FileMutationTarget } from "../../platform/bash-workspace-path";
 import { withShellTerminalGuidance } from "./DurableShellTerminal";
@@ -29,7 +27,7 @@ import { nativeExecutionSucceeded, nativeFileReadAttemptSchema, readNativeExecut
 import { bindDotsConversationWorkspace, canRebindDurableWorkspace, migrateDurableWorkspace, WorkspaceMigrationBusyError } from "./DurableWorkspaceMigration";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
-import { realpath, writeFile } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { resolvedPathKey } from "../../platform/paths";
 import { isPathInsideOrEqual } from "../../task/TaskExecutionWorkspace";
@@ -167,7 +165,6 @@ export interface DurableBotOptions {
   waitingForInput?: () => boolean;
   isDelegatedMemoryInput?: (requestId: string) => boolean;
   isDotsWorkerInput?: (requestId: string) => boolean;
-  dotsRecoveryScope?: (operationId: string) => DotsRecoveryToolScope | undefined;
   hasDotsDelegation?: () => boolean;
   deliveredDotsInput?: () => string | undefined;
   onTurns?: (turns: ReturnType<typeof durableCompletedTurns>) => void;
@@ -490,7 +487,7 @@ export class DurableBotRuntime {
         const state = await tx.doc(AgentDoc, conversation.id);
         if (!options.readOnly && Array.isArray(state.tools) && !state.tools.includes("codemode")) {
           for (const tool of native) {
-            if ([DOTS_TASK_END, DOTS_RECOVER_COMMIT, PROJECT_VERIFY_TOOL].includes(tool.name) && options.toolAllowed?.(tool.name) !== false
+            if ([DOTS_TASK_END, PROJECT_VERIFY_TOOL].includes(tool.name) && options.toolAllowed?.(tool.name) !== false
                 && !state.tools.includes(tool.name)) state.tools.push(tool.name);
           }
         }
@@ -1804,7 +1801,6 @@ async function durableExecutionEnv(target: EnvTarget, context: Context, rootCwd:
 const modelUsageEvidence = new WeakMap<Models, WeakMap<AbortSignal, ProviderUsageEvidence>>();
 type RequestGuard = (providerMessages?: readonly Message[]) => void;
 const modelRequestGuards = new WeakMap<Models, WeakMap<AbortSignal, RequestGuard>>();
-const recoveryToolRequests = new WeakMap<Models, WeakMap<AbortSignal, DotsRecoveryToolScope>>();
 const modelRequestSnapshots = new WeakMap<Models, WeakMap<AbortSignal, Omit<LivePredictionForkContext, "assistantMessage" | "capturedAt">>>();
 
 /**
@@ -1821,7 +1817,6 @@ function taskScopedModels(models: Models, cwd: string,
   nextCompactionRequest?: () => Promise<number>, providerAuthorityGuarded?: () => boolean): Models {
   const settings = createAgentSettingsManager(cwd, getMyBuddyDir());
   const guards = new WeakMap<AbortSignal, RequestGuard>();
-  const recoveryTools = new WeakMap<AbortSignal, DotsRecoveryToolScope>();
   const evidence = new WeakMap<AbortSignal, ProviderUsageEvidence>();
   const requestSnapshots = new WeakMap<AbortSignal, Omit<LivePredictionForkContext, "assistantMessage" | "capturedAt">>();
   const scoped = new Proxy(models, { get(target, key) {
@@ -1835,20 +1830,7 @@ function taskScopedModels(models: Models, cwd: string,
       // chain, in the provider's awaited payload transform, before any HTTP send.
       const options = args[2];
       const observed=emptyUsageEvidence();if(signal)evidence.set(signal,observed);
-      const scope = signal && recoveryTools.get(signal);
-      const input = scope
-        ? {
-          ...args[1],
-          tools: args[1].tools?.filter(tool => dotsRecoveryAllowsTool(scope, tool.name)),
-          messages: args[1].messages.map(message => message.role === "system" && (message.toolsAdded || message.toolsRemoved)
-            ? {
-              ...message,
-              toolsAdded: message.toolsAdded?.filter(tool => dotsRecoveryAllowsTool(scope, tool.name)),
-              toolsRemoved: message.toolsRemoved?.filter(tool => dotsRecoveryAllowsTool(scope, tool.name)),
-            }
-            : message),
-        }
-        : args[1];
+      const input = args[1];
       if (signal) requestSnapshots.set(signal, { model: args[0], context: input, reasoning: options?.reasoning });
       return withModelInvocationSettings(settings, () => target.streamSimple(args[0], input, {
         ...options,
@@ -1897,7 +1879,6 @@ function taskScopedModels(models: Models, cwd: string,
     return typeof value === "function" ? (...args: unknown[]) => withModelInvocationSettings(settings, () => value.apply(target, args)) : value;
   } });
   modelRequestGuards.set(scoped, guards);
-  recoveryToolRequests.set(scoped, recoveryTools);
   modelUsageEvidence.set(scoped,evidence);
   modelRequestSnapshots.set(scoped, requestSnapshots);
   return scoped;
@@ -1979,81 +1960,8 @@ function botExtension(
       return input.requestId;
     }
   };
-  const recoveryScope = async (api: Pick<HookApi, "conversationId" | "snapshot">,
-    context: Parameters<ToolRegistration["execute"]>[2]): Promise<DotsRecoveryToolScope | undefined> => {
-    if (!options.dotsRecoveryScope || options.hasDotsDelegation?.() === false) return;
-    let id = api.conversationId;
-    for (;;) {
-      const live = await api.snapshot(LiveDoc, id, context);
-      for (const submissionId of live?.run?.inputs ?? []) {
-        const input = await storage.submission(submissionId, context);
-        const scope = input?.type === "input" && input.requestId ? options.dotsRecoveryScope(input.requestId) : undefined;
-        if (scope) return live!.run!.inputs.length === 1 && id === api.conversationId ? scope : { kind: "report-only" };
-      }
-      const owner = (await storage.conversation(id, context))?.owner;
-      if (!owner) return;
-      id = owner.conversationId;
-    }
-  };
-  const toolRecoveryScope = async (api: Pick<HookApi, "conversationId" | "snapshot" | "memo">,
-    context: Parameters<ToolRegistration["execute"]>[2]) => {
-    if (!options.dotsRecoveryScope) return;
-    const key = "mybuddy.dots.recovery-tool-scope";
-    const retained = await api.memo<DotsRecoveryToolScope>(key, context);
-    const active = await recoveryScope(api, context);
-    if (!retained && active) return api.memo(key, active, context);
-    return active?.kind === "report-only" ? active : retained ?? active;
-  };
-  const recoveryTarget = (scope: DotsRecoveryToolScope, tool: string, args: unknown, cwd: string | undefined) => {
-    if (scope.kind === "report-only" || !cwd || resolvedPathKey(cwd) !== resolvedPathKey(options.cwd) ||
-      !args || typeof args !== "object" || !("path" in args) || typeof args.path !== "string") return;
-    const path = resolve(cwd, args.path);
-    const target = resolvedPathKey(path);
-    if (tool === "edit") {
-      if (scope.kind === "local-repair" && isPathInsideOrEqual(cwd, path) && scope.edits.some(file => resolvedPathKey(file) === target)) return path;
-      return;
-    }
-    const file = scope.files.find(name => validDotsRecoveryFilename(name) && resolvedPathKey(resolve(cwd, name)) === target);
-    if (tool === "write" && file && /\.(?:xlsx|docx|pptx)$/iu.test(file)) return;
-    if (file) return resolve(cwd, file);
-  };
-  const verificationChild = async (scope: DotsRecoveryToolScope, args: unknown, api: Pick<HookApi, "conversationId" | "taskId">,
-    context: Parameters<ToolRegistration["execute"]>[2]) => {
-    if (scope.kind !== "local-repair" || !readNativeTask || !args || typeof args !== "object" || !("command" in args)) return false;
-    const task = await readNativeTask(api.taskId, context);
-    const nested = task?.input as ToolTaskInput | undefined;
-    if (task?.kind !== ToolTask.definition.name || task.conversationId !== api.conversationId || nested?.kind !== "nested" ||
-      nested.key !== PROJECT_VERIFY_CHILD_KEY || nested.call.name !== "bash" || task.owner !== nested.parent) return false;
-    const owner = await readNativeTask(nested.parent, context);
-    const parent = owner?.input as ToolTaskInput | undefined;
-    if (owner?.kind !== ToolTask.definition.name || owner.conversationId !== api.conversationId || owner.state.status === "terminal" || !parent) return false;
-    const call = parent.kind === "nested" ? parent.call :
-      (await storage.entry(api.conversationId, parent.assistant, context))?.entry.model
-        ?.find(message => message.role === "assistant")?.content.find(part => part.type === "toolCall" && part.id === parent.callId);
-    if (!call || call.type !== "toolCall" || call.name !== PROJECT_VERIFY_TOOL || call.id !== nested.parentCallId ||
-      !dotsRecoveryAllowsVerify(scope, call.arguments)) return false;
-    const manager = call.arguments.manager === "npm" ? "npm" : "pnpm";
-    return args.command === projectVerificationShellCommand(String(call.arguments.script), [], manager);
-  };
-  const recoveryToolBlock = async (tool: string, args: unknown, api: Pick<HookApi, "conversationId" | "taskId" | "snapshot" | "memo">,
-    context: Parameters<ToolRegistration["execute"]>[2]) => {
-    if (tool === DOTS_TASK_END && args && typeof args === "object" && "action" in args && args.action === "complete") return;
-    const scope = await toolRecoveryScope(api, context);
-    if (!scope) return tool === DOTS_RECOVER_COMMIT ? "当前补救轮没有本地提交授权。" : undefined;
-    if (scope.kind === "report-only") return "本轮只根据已有结果补报，业务工具未启动。";
-    if (tool === "bash" && await verificationChild(scope, args, api, context)) return;
-    const denied = "此工具不在本轮补救范围内。";
-    if (!dotsRecoveryAllowsTool(scope, tool) || tool === DOTS_TASK_END ||
-      tool === PROJECT_VERIFY_TOOL && !dotsRecoveryAllowsVerify(scope, args)) return denied;
-    if (tool === "write" || tool === "edit" || tool === OFFICE_USE_TOOLS.documentCreate) {
-      const path = recoveryTarget(scope, tool, args, (await api.snapshot(AgentDoc, api.conversationId, context))?.cwd);
-      if (!path || tool === "edit" && await realpath(path).then(resolvedPathKey, () => undefined) !== resolvedPathKey(path)) return denied;
-    }
-  };
   const toolHooks: Partial<ToolHooks> = {
     beforeTool: async (call, api, context) => {
-      const recoveryBlock = await recoveryToolBlock(call.name, call.arguments, api, context);
-      if (recoveryBlock) return { block: recoveryBlock };
       const runScope = await readRunScope(api, context);
       const loopBlock = loopGuard.beforeTool(runScope.conversationId, runScope.runKey, call);
       if (loopBlock) return loopBlock;
@@ -2140,46 +2048,21 @@ function botExtension(
   };
   const tools = [...native, codemode].map(tool => {
     let guarded: ToolRegistration = tool;
-    if (tool.name === "write" && options.dotsRecoveryScope) guarded = { ...tool, execute: async (args, api, context) => {
-      const scope = await toolRecoveryScope(api, context);
-      if (!scope) return tool.execute(args, api, context);
-      const cwd = api.env?.cwd;
-      const path = recoveryTarget(scope, "write", args, cwd);
-      if (!path || !cwd || resolvedPathKey(await realpath(cwd)) !== resolvedPathKey(cwd) ||
-        !args || typeof args !== "object" || !("content" in args) || typeof args.content !== "string")
-        throw new Error("缺失文件的工作区或路径无法确认。");
-      context.abortSignal?.throwIfAborted();
-      await writeFile(path, args.content, { flag: "wx", signal: context.abortSignal });
-      return { output: [{ type: "text", text: `Successfully created ${path}` }] };
-    } };
     if (tool.name === OFFICE_USE_TOOLS.documentCreate && options.isDotsWorkerInput) guarded = { ...tool, execute: async (args, api, context) => {
-      const scope = await toolRecoveryScope(api, context);
-      if (scope && scope.kind !== "report-only") await api.memo(OFFICE_RECOVERY_CREATE_MEMO, true, context);
       const result = await tool.execute(args, api, context);
-      // A park (kind sleep/wait) has no details to register; it must reach the harness untouched.
       if ("kind" in result) return result;
       const detail = result.details;
-      if (!result.isError && (scope || dotsToolOwners.has(api.taskId)) && detail && typeof detail === "object" && !Array.isArray(detail) &&
+      if (!result.isError && dotsToolOwners.has(api.taskId) && detail && typeof detail === "object" && !Array.isArray(detail) &&
         detail.status === "created" && typeof detail.path === "string") {
         const proof = await registerNativeMutation(detail.path, api, context, options.directory, undefined, true);
         if (proof) await api.memo(NATIVE_FILE_EVIDENCE_MEMO, proof, context);
       }
       return result;
     } };
-    const coordinated = withDurableToolCoordination(guarded, options.cwd, (name, args, cwd) => {
+    return withDurableToolCoordination(guarded, options.cwd, (name, args, cwd) => {
       if (options.toolAllowed?.(name) === false) throw new Error(`当前任务工具已不可用：${name}`);
       options.beforeToolExecution?.(name, args, cwd);
-    }, options.admittingUserInputs, options.codeReview, options.directory,
-      tool.name === "write" && options.dotsRecoveryScope ? async (api, context) => {
-        const scope = await toolRecoveryScope(api, context);
-        return Boolean(scope && scope.kind !== "report-only");
-      } : undefined);
-    return { ...coordinated, execute: async (args, api, context) => {
-      // Pi can recover a started or nested ToolTask without re-entering beforeTool.
-      const recoveryBlock = await recoveryToolBlock(tool.name, args, api, context);
-      if (recoveryBlock) return { isError: true, output: [{ type: "text" as const, text: recoveryBlock }] };
-      return coordinated.execute(args, api, context);
-    } } satisfies ToolRegistration;
+    }, options.admittingUserInputs, options.codeReview, options.directory) satisfies ToolRegistration;
   });
   return defineExtension({ name: "mybuddy.bot", tasks: [], tools: managed ? tools.map(tool => managed.wrap(tool)) : tools,
     sections: [section("mybuddy", async (input, context) => {
@@ -2222,8 +2105,6 @@ function botExtension(
       const guards = modelRequestGuards.get(options.models);
       if (context.abortSignal) guards?.set(context.abortSignal, messages => validate(messages));
       try {
-        const scope = context.abortSignal && await recoveryScope(api, context);
-        if (scope && context.abortSignal) recoveryToolRequests.get(options.models)?.set(context.abortSignal, scope);
         const child = await childConversation(api, context);
         const runScope = await readRunScope(api, context);
         const agent = await api.snapshot(AgentDoc, api.conversationId, context);
@@ -2318,7 +2199,6 @@ function botExtension(
         const captured = modelRequestSnapshots.get(options.models)?.get(context.abortSignal);
         if (captured) onMainFork({ ...captured, assistantMessage: message, capturedAt: Date.now() });
       }
-      if (context.abortSignal && recoveryToolRequests.get(options.models)?.has(context.abortSignal)) return;
       const codes = message.content.flatMap(content => content.type === "toolCall" && content.name === "codemode"
         ? [(content.arguments as { code?: unknown }).code].filter((code): code is string => typeof code === "string")
         : []);

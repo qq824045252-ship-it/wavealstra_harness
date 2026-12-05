@@ -1,5 +1,4 @@
 import { DotsIntentChanged } from "../../dots/DotsNativeIntent";
-import type { DotsRecoveryToolScope } from "../../dots/DotsRecovery";
 import { DotsCapabilityUnavailable } from "../../dots/DotsCapabilityRequirements";
 import { dotsGoalConclusion } from "../../dots/DotsGoalConclusion";
 import { ConversationIdle } from "@earendil-works/pi-durable";
@@ -127,7 +126,6 @@ export interface DurableBotServiceOptions {
   assertDotsCapabilities?: (task: TaskDto, cwd: string, requirements: readonly DotsCapabilityRequirement[]) => void;
   onTurns?: (taskId: string, turns: ReturnType<typeof durableCompletedTurns>) => void;
   onDotsProgress?: (taskId: string, operationId: string, identity: string, at: number) => void;
-  dotsRecoveryScope?: (taskId: string, operationId: string) => DotsRecoveryToolScope | undefined;
   onEntries?: (taskId: string, entries: readonly EntryRecord[], info: { conversationId: string; sourceKind: "main" | "subagent" }) => void;
   onResponse?: (taskId: string, message: AssistantMessage, info: { conversationId: string; generationTaskId: number; sourceKind: "main" | "subagent" }) => void;
   onGoalToolResult?: (taskId: string, identity: import("../../../shared/conversation-goal-activity").GoalActivityIdentity, tool: {
@@ -596,7 +594,6 @@ export class DurableBotService {
         evidence: messages => this.options.evidence?.(db.getTask(taskId) ?? task, messages) ?? "",
         evidenceProjection: this.options.evidenceProjection?.(task),
         isDotsWorkerInput: requestId => this.isDotsWorkerInput(taskId, requestId),
-        dotsRecoveryScope: this.options.dotsRecoveryScope && (operationId => this.options.dotsRecoveryScope?.(taskId, operationId)),
         hasDotsDelegation: () => this.hasDotsDelegation(taskId),
         deliveredDotsInput: () => this.deliveredDotsInput(taskId),
         isDelegatedMemoryInput: requestId => (taskId === DOTS_TASK_ID && isDotsAutomaticInput(requestId)) || (requestId.startsWith("dots-input-")

@@ -57,8 +57,6 @@ export function dotsGoalConclusion(db: Database.Database, taskId: string, operat
   if (!row.packet) return { text: row.text, completion: undefined, closure };
   const completion = JSON.parse(row.packet) as DotsGoalCompletion;
   if (completion.id !== id || completion.taskId !== taskId || completion.operationId !== operationId ||
-    completion.sourceMessageId !== row.source_message_id || completion.workId !== row.work_id ||
-    completion.intentRevision !== row.intent_revision || completion.ownerEpoch !== row.owner_epoch ||
-    completion.inputSnapshotId !== row.input_snapshot_id || completion.stateVersion !== row.receipt_state_version) return;
+    completion.workId !== row.work_id) return { text: row.text, completion: undefined, closure };
   return { text: completion.text, completion, closure };
 }

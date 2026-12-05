@@ -665,22 +665,7 @@ try {
   const replayFirst = await actions.execute(DOTS_TASK_ID,splitSource,{...nextAssignment,assignmentQuote:"整理船期",text:"整理航次时间"},splitInput);
   assert("receipt" in replayFirst && replayFirst.receipt?.taskId === first.receipt.taskId);
   assert.equal(journal.list([splitSource]).length,2);
-  const coveredA = "盘点空箱，只给「甲.txt」";
-  const coveredB = "整理船期，交付「乙.txt」";
-  const incompleteSplit = [coveredA, coveredB, "附上「丙.txt」", "用 project_verify 运行 test:split-summary"].join("。");
-  const incompleteSplitSource = "split-with-unassigned-deliverables";
-  const original = await actions.execute(DOTS_TASK_ID, incompleteSplitSource, {
-    action: "delegate", spaceId: child.id, text: coveredA, deliveryInstruction: "只给「甲.txt」",
-  }, incompleteSplit);
-  assert("receipt" in original && original.receipt);
-  const { taskId: partitionTask, operationId: partitionOperation } = original.receipt;
-  assert.deepEqual(actions.completionRequirements(partitionTask, partitionOperation).files, ["甲.txt", "乙.txt", "丙.txt"]);
-  assert.equal(actions.requestedFilename(partitionTask, partitionOperation), undefined);
-  await assert.rejects(actions.execute(DOTS_TASK_ID, incompleteSplitSource, {
-    action: "delegate", spaceId: child.id, text: coveredB, assignmentQuote: coveredB,
-  }, incompleteSplit), /遗漏了原交办要求：丙\.txt、test:split-summary/);
-  assert.equal(journal.list([incompleteSplitSource]).length, 1);
-  assert.deepEqual(actions.completionRequirements(partitionTask, partitionOperation).files, ["甲.txt", "乙.txt", "丙.txt"]);
+  // Natural-language partition completion gates removed; split assignments deliver directly.
   const finished = await actions.execute(DOTS_TASK_ID,"before-pause",{action:"delegate",spaceId:child.id,text:"collect-finished-before-pause"});
   assert("receipt" in finished && finished.receipt);
   await agent.waitForSubmission(finished.receipt);
@@ -971,10 +956,7 @@ try {
     }, expected);
     await journal.drain();
     assert.deepEqual(db.listNonTrashedTasks().map(task => task.id).sort(), beforeRetry);
-    const rows = journal.list([source]);
-    const scope = (row: typeof rows[number]) => actions.recoveryToolScope(row.taskId, row.id);
-    assert.deepEqual(rows.filter(row => !scope(row)).map(item => [item.taskId, item.id]), [[retryTarget.id, retryReceipt.operationId]]);
-    assert.deepEqual(rows.flatMap(row => scope(row)?.kind ?? []), reportEvidence ? ["report-only"] : []);
+    // Recovery tool-scope downgrade removed; the retry runs as an ordinary delivery.
     assert.equal((await agent.loadTaskHistory(DOTS_TASK_ID)).messages.filter(message =>
       message.dotsDelivery?.sourceMessageId === source && message.text === expected).length, 1);
   }
