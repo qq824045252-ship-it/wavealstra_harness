@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
-import type { LibraryItemDto, LibraryListRowDto, LibraryOwnerScope, LibrarySnapshotDto } from "@shared/library-ipc";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import type { LibraryItemDto, LibraryListRowDto, LibrarySnapshotDto } from "@shared/library-ipc";
 import { LIBRARY_INLINE_FILE_MAX_BYTES } from "@shared/library-ipc";
 import ConfirmDialog from "@/components/common/ConfirmDialog";
 import { IconChevronRight, IconSearch } from "@/components/common/icons";
@@ -8,7 +8,7 @@ import { isOfficeUseFile } from "@/lib/officeUseFile";
 import {
   defaultLibraryLocation, isLibraryTaskOwnedBy, libraryFolderRow, libraryItemRow, libraryOwnerKey,
   requireLibraryDestination,
-  type LibraryLocation, type LibraryReferenceScope, type LibraryUnsavedGuard,
+  type LibraryLocation, type LibraryUnsavedGuard,
 } from "@/lib/scopedLibrary";
 import { ScopedLibraryOperations } from "@/lib/scopedLibraryOperations";
 import UnsavedChangesDialog from "../project/UnsavedChangesDialog";
@@ -16,29 +16,11 @@ import LibraryDocumentView from "./LibraryDocumentView";
 import LargeLibraryFileView from "./LargeLibraryFileView";
 import ScopedLibraryDialog, { type ScopedLibraryCompose } from "./ScopedLibraryDialog";
 import ScopedLibraryRows from "./ScopedLibraryRows";
+import { ScopedLibraryWorkbench, type ScopedLibraryManagerProps } from "./ScopedLibraryWorkbenchContext";
 import "@/styles/library.css";
 import { MaterialDeepSearch, MaterialRetrievalRow } from "./MaterialRetrievalControls";
 
-export interface ScopedLibraryManagerProps {
-  scope: LibraryOwnerScope;
-  name?: string;
-  readOnly?: boolean;
-  initialSpaceId?: string;
-  initialCollectionId?: string | null;
-  initialItemId?: string;
-  reference?: LibraryReferenceScope;
-  onChanged?: () => void;
-  searchQuery?: string;
-  onSnapshot?: (snapshot: LibrarySnapshotDto) => void;
-  renderItemActions?: (item: LibraryItemDto) => ReactNode;
-  onRegisterUnsaved?: (guard: LibraryUnsavedGuard | null) => void;
-  /** Present only in the top-level desktop Notes module. */
-  desktop?: { scopePicker: ReactNode };
-  /** An explicit request from a project pin, with a new token for repeated openings. */
-  itemRequest?: { itemId: string; token: number };
-}
-
-export const ScopedLibraryWorkbench = createContext<ComponentType<ScopedLibraryManagerProps> | null>(null);
+export { ScopedLibraryWorkbench, type ScopedLibraryManagerProps };
 
 export function ScopedLibraryManager(props: ScopedLibraryManagerProps): React.JSX.Element {
   const identity = `${libraryOwnerKey(props.scope)}:${props.reference?.spaceId ?? ""}:${props.reference?.collectionId ?? ""}:${props.reference?.itemId ?? ""}`;

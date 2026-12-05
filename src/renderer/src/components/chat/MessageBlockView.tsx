@@ -1,8 +1,30 @@
-import { lazy, memo, Suspense } from "react";
+import { lazy, memo, Suspense, useEffect, useState } from "react";
 import type { ChatMarkdownProps } from "./ChatMarkdown";
 import type { MessageBlock } from "@/types";
-import { splitCanvasDocuments } from "@/lib/canvasDocuments";
+import type { CanvasDocumentSegment } from "@/lib/canvasDocuments";
 const ChatMarkdown = lazy(() => import("./ChatMarkdown"));
+
+const CANVAS_TAG_RE = /<(?:!DOCTYPE\s+html|html|svg|canvas|style)\b/i;
+type SplitCanvasFn = (
+  text: string,
+  canPreview: (language: string | undefined, code: string) => boolean,
+) => CanvasDocumentSegment[];
+let cachedSplitCanvas: SplitCanvasFn | null = null;
+let loadingSplitCanvas: Promise<SplitCanvasFn> | null = null;
+
+function loadSplitCanvas(): Promise<SplitCanvasFn> {
+  if (cachedSplitCanvas) return Promise.resolve(cachedSplitCanvas);
+  if (!loadingSplitCanvas) {
+    loadingSplitCanvas = import("@/lib/canvasDocuments").then((mod) => {
+      cachedSplitCanvas = mod.splitCanvasDocuments;
+      return cachedSplitCanvas;
+    }).catch((error) => {
+      loadingSplitCanvas = null;
+      throw error;
+    });
+  }
+  return loadingSplitCanvas;
+}
 import ToolCallCard from "./ToolCallCard";
 import FileRecordsTable from "./FileRecordsTable";
 import DetailCard, {
@@ -30,6 +52,17 @@ function MessageBlockView({
   replySources,
   className = "assistant-block",
 }: Props): React.JSX.Element | null {
+  const mayContainCanvas = block.type === "text" && CANVAS_TAG_RE.test(block.text);
+  const [splitCanvasReady, setSplitCanvasReady] = useState(() => Boolean(cachedSplitCanvas));
+  useEffect(() => {
+    if (!mayContainCanvas || cachedSplitCanvas) return;
+    let active = true;
+    void loadSplitCanvas().then(() => {
+      if (active) setSplitCanvasReady(true);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [mayContainCanvas]);
+
   // Older renderer messages may contain a retired plan block. Keep its content
   // readable as text without restoring the plan card or its state/actions.
   const legacyBlock = block as unknown as { type?: unknown; title?: unknown; items?: unknown };
@@ -59,33 +92,35 @@ function MessageBlockView({
       // HTML/SVG/Canvas 一旦形成完整文档就渲染为详情卡；不要等 assistant_end
       // 再替换整棵正文树，避免定稿瞬间产生 480px 级别的行高突变。
       if (block.type === "text") {
-        const segments = splitCanvasDocuments(block.text, isRenderableCanvasCode);
-        const hasCanvas = segments.some((s) => s.kind === "canvas");
-        if (hasCanvas) {
-          return (
-            <div key={index} className={className}>
-              {segments.map((seg, i) => {
-                if (seg.kind === "canvas") {
+        if (mayContainCanvas && splitCanvasReady && cachedSplitCanvas) {
+          const segments = cachedSplitCanvas(block.text, isRenderableCanvasCode);
+          const hasCanvas = segments.some((s) => s.kind === "canvas");
+          if (hasCanvas) {
+            return (
+              <div key={index} className={className}>
+                {segments.map((seg, i) => {
+                  if (seg.kind === "canvas") {
+                    return (
+                      <DetailCard
+                        key={`canvas-${i}`}
+                        title="展示详情"
+                        content={seg.code}
+                        contentKind={canvasKindFromCode(undefined, seg.code)}
+                        messageId={messageId}
+                      />
+                    );
+                  }
+                  const t = seg.text.trim();
+                  if (!t) return null;
                   return (
-                    <DetailCard
-                      key={`canvas-${i}`}
-                      title="展示详情"
-                      content={seg.code}
-                      contentKind={canvasKindFromCode(undefined, seg.code)}
-                      messageId={messageId}
-                    />
+                    <Suspense key={`text-${i}`} fallback={<span className="md-chat-fallback">{seg.text}</span>}>
+                      <ChatMarkdown text={seg.text} streaming={Boolean(streaming)} replySources={replySources} />
+                    </Suspense>
                   );
-                }
-                const t = seg.text.trim();
-                if (!t) return null;
-                return (
-                  <Suspense key={`text-${i}`} fallback={<span className="md-chat-fallback">{seg.text}</span>}>
-                    <ChatMarkdown text={seg.text} streaming={Boolean(streaming)} replySources={replySources} />
-                  </Suspense>
-                );
-              })}
-            </div>
-          );
+                })}
+              </div>
+            );
+          }
         }
       }
 

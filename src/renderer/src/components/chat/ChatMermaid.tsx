@@ -14,7 +14,8 @@ export default function ChatMermaid({ code, loading }: { code: string; loading?:
     return () => { current = false; };
   }, [supported, code]);
   const url = supported && rendered?.code === code ? rendered.url : undefined;
-  if (!url || undecodable) return <div className="md-pre"><span className="md-pre-lang">mermaid</span>
+  const pending = supported && rendered?.code !== code;
+  if (!url || undecodable) return <div className="md-pre"><span className="md-pre-lang">{pending ? "mermaid · 渲染中…" : "mermaid"}</span>
     <pre><code>{code}</code></pre>
   </div>;
   return <figure className="chat-mermaid">

@@ -109,6 +109,25 @@ export default defineConfig({
           index: resolve(__dirname, "src/renderer/index.html"),
           "file-dialog": resolve(__dirname, "src/renderer/file-dialog.html"),
         },
+        output: {
+          manualChunks(id) {
+            const norm = id.replace(/\\/g, "/");
+            if (!norm.includes("/node_modules/")) return undefined;
+            if (norm.includes("/katex/") || norm.includes("/rehype-katex/") || norm.includes("/remark-math/") || norm.includes("/micromark-extension-math/") || norm.includes("/mdast-util-math/")) {
+              return "vendor-katex";
+            }
+            if (norm.includes("/highlight.js/") || norm.includes("/rehype-highlight/") || norm.includes("/lowlight/")) {
+              return "vendor-highlight";
+            }
+            if (norm.includes("/shiki/") || norm.includes("/@shikijs/")) {
+              return "vendor-shiki";
+            }
+            if (norm.includes("/stream-markdown-parser/") || norm.includes("/markstream-react/")) {
+              return "vendor-markstream";
+            }
+            return undefined;
+          },
+        },
         onwarn(warning, warn) {
           // markstream-react 2.0.13 still ships a few misplaced @__PURE__ comments.
           // Rollup discards only those invalid annotations; keep every other warning visible.

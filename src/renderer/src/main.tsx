@@ -3,7 +3,7 @@ import ReactDOM from "react-dom/client";
 import { applyTheme, resolveTheme, syncNativeTheme, SYSTEM_DARK_MEDIA } from "@/lib/theme";
 import { useAppStore } from "@/store/appStore";
 import ErrorBoundary from "@/components/ErrorBoundary";
-import { ScopedLibraryWorkbench, type ScopedLibraryManagerProps } from "@/components/pages/library/ScopedLibraryManager";
+import { ScopedLibraryWorkbench, type ScopedLibraryManagerProps } from "@/components/pages/library/ScopedLibraryWorkbenchContext";
 import App from "./App";
 import "./styles/global.css";
 import "./styles/systemTypography.css";

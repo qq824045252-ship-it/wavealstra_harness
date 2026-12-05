@@ -1,5 +1,7 @@
-import ChatMarkdown from "./ChatMarkdown";
+import { lazy, Suspense } from "react";
 import ChatCalloutFrame from "./ChatCalloutFrame";
+
+const ChatMarkdown = lazy(() => import("./ChatMarkdown"));
 
 interface Props {
   variant: "warning" | "info";
@@ -8,5 +10,11 @@ interface Props {
 }
 
 export default function CalloutBlock({ variant, title, text }: Props): React.JSX.Element {
-  return <ChatCalloutFrame variant={variant} title={title}><ChatMarkdown text={text} streaming={false} /></ChatCalloutFrame>;
+  return (
+    <ChatCalloutFrame variant={variant} title={title}>
+      <Suspense fallback={<div className="md md-chat">{text}</div>}>
+        <ChatMarkdown text={text} streaming={false} />
+      </Suspense>
+    </ChatCalloutFrame>
+  );
 }

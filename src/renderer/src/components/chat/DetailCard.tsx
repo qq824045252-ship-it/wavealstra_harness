@@ -1,8 +1,7 @@
 import { observeResizeOnFrame } from "@/lib/observeResizeOnFrame";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDismissOnClickOutside } from "@/hooks/useDismissOnClickOutside";
 import { useAppStore } from "@/store/appStore";
-import ChatMarkdown from "./ChatMarkdown";
 import {
   IconChevronDown,
   IconCopy,
@@ -10,6 +9,8 @@ import {
   IconFile,
   IconMore,
 } from "@/components/common/icons";
+
+const ChatMarkdown = lazy(() => import("./ChatMarkdown"));
 
 export type DetailContentKind = "markdown" | "html" | "svg";
 
@@ -760,7 +761,9 @@ export default function DetailCard({
             />
           ) : isMarkdownPreview && viewMode === "preview" ? (
             <div className="msg-detail-md">
-              <ChatMarkdown text={content} streaming={false} variant="document" />
+              <Suspense fallback={<pre className="msg-detail-code">{content}</pre>}>
+                <ChatMarkdown text={content} streaming={false} variant="document" />
+              </Suspense>
             </div>
           ) : (
             <pre className="msg-detail-code">{content}</pre>

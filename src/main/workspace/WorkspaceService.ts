@@ -1,6 +1,5 @@
 import { cp, open, lstat, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import JSZip from "jszip";
 import { cadCraftExtension } from "../../shared/cadcraft";
 import { MANIFEST_FILENAME, MANIFEST_TMP_SUFFIX } from "../task/TaskExecutionWorkspace";
 import type {
@@ -115,6 +114,7 @@ function previewShell(title: string, body: string): string {
 }
 
 async function docxPreview(buffer: Buffer, name: string): Promise<string> {
+  const { default: JSZip } = await import("jszip");
   const zip = await JSZip.loadAsync(buffer);
   const xml = await zip.file("word/document.xml")?.async("string");
   if (!xml) return previewShell(name, '<p class="empty">无法读取文档正文</p>');
@@ -132,6 +132,7 @@ function columnIndex(cellRef: string): number {
 }
 
 async function xlsxPreview(buffer: Buffer, name: string): Promise<string> {
+  const { default: JSZip } = await import("jszip");
   const zip = await JSZip.loadAsync(buffer);
   const sharedXml = await zip.file("xl/sharedStrings.xml")?.async("string");
   const shared = sharedXml
@@ -166,6 +167,7 @@ async function xlsxPreview(buffer: Buffer, name: string): Promise<string> {
 }
 
 async function pptxPreview(buffer: Buffer, name: string): Promise<string> {
+  const { default: JSZip } = await import("jszip");
   const zip = await JSZip.loadAsync(buffer);
   const slides = Object.keys(zip.files)
     .filter((path) => /^ppt\/slides\/slide\d+\.xml$/i.test(path))

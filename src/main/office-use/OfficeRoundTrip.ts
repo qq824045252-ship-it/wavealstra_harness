@@ -1,5 +1,4 @@
 import { DOMParser, XMLSerializer, type Document, type Element } from "@xmldom/xmldom";
-import JSZip from "jszip";
 import { posix } from "node:path";
 import type { OfficeKind } from "./OfficeFile";
 import { Package, children, linkedRelation, office, one, relationPath, rels, requirePart, root, targetOf, type NamedElement } from "./OfficePackage";
@@ -216,6 +215,7 @@ async function repairDeck(original: Package, exported: Package, bytes: Buffer): 
   const expandedSize = [...exported.entries.values()].reduce((total, entry) => total + entry.uncompressedSize, 0);
   requirePart(bytes.length <= 256 * 1024 * 1024 && expandedSize <= 512 * 1024 * 1024,
     "演示稿过大，无法安全重写嵌入图表数据");
+  const { default: JSZip } = await import("jszip");
   const archive = await JSZip.loadAsync(bytes);
   for (const [path, data] of changes) archive.file(path, data);
   return archive.generateAsync({ type: "nodebuffer", compression: "DEFLATE", streamFiles: true });

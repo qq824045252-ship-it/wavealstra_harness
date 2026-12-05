@@ -9,7 +9,7 @@ import Image from "@tiptap/extension-image";
 import type { ScopedLibraryOperations } from "@/lib/scopedLibraryOperations";
 import { libraryLinkedVersion } from "@/lib/scopedLibrary";
 import ScopedLibraryMarkdown, { ScopedImage } from "./ScopedLibraryMarkdown";
-import "katex/dist/katex.min.css";
+import { hasMathDelimiter, loadKatexCss } from "@/lib/markdownPluginsLazy";
 
 interface Props {
   itemId: string;
@@ -60,6 +60,11 @@ export default function NoteEditor(props: Props): React.JSX.Element {
   const modeRef = useRef(actualMode);
   modeRef.current = actualMode;
   const [tool, setTool] = useState<"link" | "inlineMath" | "blockMath" | null>(null);
+  useEffect(() => {
+    if (hasMathDelimiter(content) || tool === "inlineMath" || tool === "blockMath") {
+      void loadKatexCss().catch(() => undefined);
+    }
+  }, [content, tool]);
   const [toolValue, setToolValue] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState("");

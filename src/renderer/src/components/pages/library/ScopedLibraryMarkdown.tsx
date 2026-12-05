@@ -1,9 +1,6 @@
 import { useEffect, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
-import rehypeHighlight from "rehype-highlight";
+import { useLazyMarkdownPlugins } from "@/lib/markdownPluginsLazy";
 import type { ScopedLibraryOperations } from "@/lib/scopedLibraryOperations";
 import { useAppStore } from "@/store/appStore";
 import { libraryLinkedVersion } from "@/lib/scopedLibrary";
@@ -55,7 +52,8 @@ function NoteMermaid({ source }: { source: string }): React.JSX.Element {
 
 /** Library links never inherit the chat renderer's task-artifact navigation. */
 export default function ScopedLibraryMarkdown({ content, itemId, access, onOpenItem, onError, notes, revision }: Props): React.JSX.Element {
-  return <div className="md md-doc"><ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex, rehypeHighlight]}
+  const { remarkPlugins, rehypePlugins } = useLazyMarkdownPlugins(content || "");
+  return <div className="md md-doc"><ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins}
     urlTransform={(url, key) => key === "href" && /^mybuddy-library:\/\/local\//i.test(url) ? url
       : key === "src" && /^(mybuddy-library:\/\/local\/|data:image\/|blob:)/i.test(url) ? url : defaultUrlTransform(url)}
     components={{

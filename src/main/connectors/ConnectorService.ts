@@ -9,7 +9,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import JSZip from "jszip";
 import { getConnectorsDir, getConnectorMarketDir, getPluginsDir, getSkillsDir } from "../paths";
 import { connectorPlatformKey } from "../platform/apps";
 
@@ -352,6 +351,7 @@ export class ConnectorService {
   /** 从 ZIP 导入连接器包到用户市场，并立即安装；支持 ZIP 根目录或单层包目录。 */
   async importZip(zipPath: string): Promise<LocalConnectorDto> {
     if (!existsSync(zipPath)) throw new Error("连接器 ZIP 文件不存在");
+    const { default: JSZip } = await import("jszip");
     const zip = await JSZip.loadAsync(readFileSync(zipPath));
     const fileNames = Object.keys(zip.files).filter((name) => !zip.files[name].dir);
     if (!fileNames.length) throw new Error("连接器 ZIP 为空");

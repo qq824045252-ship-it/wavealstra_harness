@@ -4,13 +4,8 @@ import { SpeechIpc } from "../shared/speech-stream";
 import { CodeReviewIpc, type CodeReviewDecisionRequest, type CodeReviewGitComparison,
   type CodeReviewGitFile } from "../shared/code-review";
 import { SavedArtifactActions } from "./artifact/SavedArtifactActions";
-import { resolveCadCraftFile } from "./artifact/CadCraftFile";
-import { locateCadCraftCli } from "./platform/cadcraft";
-import { checkCadUse } from "./capabilities/CadUseTools";
 import { CadCraftIpc, type CadCraftSource } from "../shared/cadcraft";
-import { OfficeUseHost } from "./office-use/OfficeUseHost";
-import { closeOfficeNativeSessions, closeOfficeNativeTask } from "./office-use/OfficeNativeTools";
-import { resolveOfficeTarget, saveOfficeAs } from "./office-use/OfficeSources";
+import type { OfficeUseHost } from "./office-use/OfficeUseHost";
 import { OfficeUseIpc } from "../shared/office-use";
 import { BotMessageHtmlService } from "./artifact/BotMessageHtmlService";
 import { WindowsNotificationActivation } from "./platform/notification-activation";
@@ -34,7 +29,7 @@ import { ProjectNotesService } from "./project/ProjectNotesService";
 import { WorkspaceNotesIpc } from "../shared/workspace-notes";
 import { WorkspaceNotesService } from "./workspace/WorkspaceNotesService";
 import { ExecutionFailureRepository } from "./agent/ExecutionFailureRepository";
-import { HtmlEditService } from "./html-edit/HtmlEditService";
+import type { HtmlEditService } from "./html-edit/HtmlEditService";
 import { HtmlEditIpc, type HtmlEditStart } from "../shared/html-edit";
 import "./pi-bundled-runtime";
 import { randomUUID } from "node:crypto";
@@ -125,7 +120,6 @@ import { LibraryProtocol } from "./library/LibraryProtocol";
 import { LibraryService } from "./library/LibraryService";
 import { getSemanticRuntime } from "./retrieval/SemanticRuntime";
 import { closeAllSemanticWorkers } from "./retrieval/SemanticWorkerHost";
-import { runLibraryNoteOperation } from "./library/LibraryNoteOperations";
 import { registerFileDialogIpc, showOpenFileDialog, showSaveFileDialog } from "./FileDialogService";
 import { WorkspaceLibraryBindingService } from "./workspace/WorkspaceLibraryBindingService";
 import { workspaceLibraryBindingView } from "./workspace/WorkspaceLibraryBindingView";
@@ -282,7 +276,7 @@ import type {
   ProjectTodoUpdateRequest,
   ProjectUpdateRequest,
 } from "../shared/project-domain";
-import { GatewayService } from "./gateway/GatewayService";
+import type { GatewayService } from "./gateway/GatewayService";
 import {
   getBlueprintWorkspaceInstancesDir,
   getGadgetsDir,
@@ -301,7 +295,7 @@ import { McpConfigService } from "./mcp/McpConfigService";
 import { PluginStorageIpc } from "../shared/plugin-storage";
 import { getPluginStorage } from "./plugins/PluginStorage";
 import type { McpSaveServerRequest } from "../shared/agent-ipc";
-import { ProfessionalToolRuntimeService } from "./professional-tools/ProfessionalToolRuntime";
+import type { ProfessionalToolRuntimeService } from "./professional-tools/ProfessionalToolRuntime";
 import { TrayService } from "./TrayService";
 import { applyPlatformAppIdentity, applyPlatformCommandLineSwitches, nodePlatformName } from "./platform/app";
 import { applyPlatformTitleBarOverlay, applyPlatformWindowIdentity, platformWindowIconPath, platformWindowOptions } from "./platform/window-shell";
@@ -316,7 +310,6 @@ import {
   type RemoteConfigureRequest,
 } from "../shared/remote-access";
 import { RemoteAccessController } from "./remote/RemoteAccessController";
-import { detectCloudflared } from "./remote/CloudflaredCli";
 import { cleanupRemoteUploads } from "./remote/RemoteTaskCommandService";
 import {
   copyExternalIntoWorkspace,
@@ -402,6 +395,10 @@ function scheduleDeferredLibraryIndexing(): void {
     }).catch((err) => {
       console.warn("[Library] chunk backfill 失败：", err);
     });
+    // 受管专业工具运行时延迟至首屏渲染后按需预热装配
+    void getProfessionalToolService().catch((err) => {
+      console.warn("[ProfessionalTools] 延迟装配失败：", err);
+    });
   }, 2000);
   deferredLibraryIndexTimer.unref?.();
 }
@@ -433,7 +430,9 @@ let conversationBranchService: ConversationBranchService;
 /** 扩展栏终端宿主（按 taskId 保活 PTY；App 退出时 dispose） */
 let terminalHost: TerminalHost | null = null;
 let cronService: CronService;
-let gatewayService: GatewayService;
+let gatewayService: GatewayService | undefined;
+let gatewayServiceLoading: Promise<GatewayService> | null = null;
+let gatewayRestoreScheduled = false;
 let memoryGatewayController: MemoryGatewayController | null = null;
 let externalCliMemoryBridge: ExternalCliMemoryBridge | null = null;
 let remoteAccessController: RemoteAccessController | null = null;
@@ -463,7 +462,9 @@ let quitCleanupPromise: Promise<void> | null = null;
 let quitCleanupComplete = false;
 let selectionPopover: SelectionPopover | null = null;
 let htmlEditService: HtmlEditService | null = null;
+let htmlEditServiceLoading: Promise<HtmlEditService> | null = null;
 let officeUseHost: OfficeUseHost | undefined;
+let officeUseHostLoading: Promise<OfficeUseHost> | null = null;
 let reopenSelectionComment: (() => void) | null = null;
 let perfStartupReported = false;
 let botManagementWindow: BrowserWindow | null = null;
@@ -532,7 +533,71 @@ let workspaceSharedContextService: WorkspaceSharedContextService | null = null;
 let artifactLegacySource: LegacyArtifactSource | null = null;
 installSubagentInvocationEnv();
 const mcpService = new McpConfigService();
-let professionalToolService: ProfessionalToolRuntimeService;
+let professionalToolService: ProfessionalToolRuntimeService | undefined;
+let professionalToolServiceLoading: Promise<ProfessionalToolRuntimeService> | null = null;
+
+function getProfessionalToolService(): Promise<ProfessionalToolRuntimeService> {
+  if (professionalToolService) return Promise.resolve(professionalToolService);
+  if (!professionalToolServiceLoading) {
+    professionalToolServiceLoading = import("./professional-tools/ProfessionalToolRuntime").then(({ ProfessionalToolRuntimeService }) => {
+      professionalToolService = new ProfessionalToolRuntimeService({
+        providerEnabled: (providerId) =>
+          mcpService
+            .listServers()
+            .some((server) => server.name === providerId && server.installed && !server.disabled),
+        ops: {
+          openInApp: async (url) => {
+            // Let the renderer select the right task tab and own the single navigation.
+            const win = botManagementWindow;
+            if (!win || win.isDestroyed() || win.webContents.isDestroyed()) throw new Error("内置浏览器尚未就绪");
+            win.webContents.send(BrowserIpc.openRequest, { url });
+          },
+        },
+      });
+      agentService?.setProfessionalToolRuntime(professionalToolService);
+      return professionalToolService;
+    }).catch((error) => {
+      professionalToolServiceLoading = null;
+      throw error;
+    });
+  }
+  return professionalToolServiceLoading;
+}
+
+function getGatewayService(): Promise<GatewayService> {
+  if (gatewayService) return Promise.resolve(gatewayService);
+  if (!gatewayServiceLoading) {
+    gatewayServiceLoading = import("./gateway/GatewayService").then(({ GatewayService }) => {
+      const instance = new GatewayService(db, agentService, (msg) => {
+        const directive = parseProjectMessageDirective(msg.text);
+        if (!directive) return;
+        const project = projectService.resolveProjectByName(directive.projectName);
+        if (!project) return;
+        try {
+          projectEventIngestor.ingest(project.id, {
+            source: "gateway",
+            kind: "message",
+            title: `外部消息（${msg.senderName ?? msg.channelId}）`,
+            body: directive.content || undefined,
+            ref: msg.messageId,
+          });
+        } catch (err) {
+          console.warn(`[index] 项目事件投递失败 ${project.id}：`, err);
+        }
+      });
+      instance.setTrashedWorkspaceRestorer((taskId) => {
+        taskLifecycle.restore(taskId);
+        broadcastToWindows(AgentIpc.event, { type: "gateway_conversation_restored", taskId });
+      });
+      gatewayService = instance;
+      return instance;
+    }).catch((error) => {
+      gatewayServiceLoading = null;
+      throw error;
+    });
+  }
+  return gatewayServiceLoading;
+}
 
 /** 向全部窗口广播（Cockpit 任务变更即时刷新；不轮询） */
 function broadcastToWindows(channel: string, payload: unknown): void {
@@ -1065,7 +1130,10 @@ function registerIpc(): void {
   ipcMain.handle(RemoteAccessIpc.closePairWindow, () => remoteAccessController?.closePairWindow());
   ipcMain.handle(RemoteAccessIpc.pairWindowState, () => remoteAccessController?.pairWindowState() ?? null);
   // 只读探测本机 cloudflared CLI（不启动隧道、不改配置）；结果用于设置页提示
-  ipcMain.handle(RemoteAccessIpc.detectCloudflared, () => detectCloudflared());
+  ipcMain.handle(RemoteAccessIpc.detectCloudflared, async () => {
+    const { detectCloudflared } = await import("./remote/CloudflaredCli");
+    return detectCloudflared();
+  });
 
   // 窗口创建前先挂上 subagent 通道，避免概览一启动 invoke 打出 No handler registered
   registerSubagentIpcHost(ipcMain);
@@ -1312,23 +1380,43 @@ function registerIpc(): void {
     const result = await showSaveFileDialog(owner, { title, defaultPath: name });
     return result.canceled ? undefined : result.filePath;
   };
-  const officeUse = officeUseHost = new OfficeUseHost({
-    drafts: join(getMyBuddyDir(), "office-drafts"),
-    target: (request, owner) => resolveOfficeTarget(request, {
-      artifacts: artifactDomainService, library: libraryService, saved: savedArtifactActions, storageRoot: getMyBuddyDir(),
-      choose: chooseOfficeCopy(owner),
-    }),
-    saveAs: (bytes,target,owner) => saveOfficeAs(bytes,target,{ storageRoot:getMyBuddyDir(),choose:chooseOfficeCopy(owner) }, target.check),
-    propose: (modelId, selection, instruction, signal) => agentService.proposeOfficeEdit(modelId, selection, instruction, signal),
-  });
-  agentService.builtinCapabilities.registerLocalCheck("office-use", () => officeUse.checkAssets());
-  agentService.builtinCapabilities.registerLocalCheck("cad-use", checkCadUse);
-  agentService.builtinCapabilities.registerLocalCheck("drawio-use", () => officeUse.drawio.check());
+  const getOfficeUseHost = (): Promise<OfficeUseHost> => {
+    if (officeUseHost) return Promise.resolve(officeUseHost);
+    if (!officeUseHostLoading) {
+      officeUseHostLoading = Promise.all([
+        import("./office-use/OfficeUseHost"),
+        import("./office-use/OfficeSources"),
+      ]).then(([{ OfficeUseHost }, { resolveOfficeTarget, saveOfficeAs }]) => {
+        officeUseHost = new OfficeUseHost({
+          drafts: join(getMyBuddyDir(), "office-drafts"),
+          target: (request, owner) => resolveOfficeTarget(request, {
+            artifacts: artifactDomainService, library: libraryService, saved: savedArtifactActions, storageRoot: getMyBuddyDir(),
+            choose: chooseOfficeCopy(owner),
+          }),
+          saveAs: (bytes, target, owner) => saveOfficeAs(bytes, target, { storageRoot: getMyBuddyDir(), choose: chooseOfficeCopy(owner) }, target.check),
+          propose: (modelId, selection, instruction, signal) => agentService.proposeOfficeEdit(modelId, selection, instruction, signal),
+        });
+        return officeUseHost;
+      }).catch((error) => {
+        officeUseHostLoading = null;
+        throw error;
+      });
+    }
+    return officeUseHostLoading;
+  };
+  agentService.builtinCapabilities.registerLocalCheck("office-use", async () => (await getOfficeUseHost()).checkAssets());
+  agentService.builtinCapabilities.registerLocalCheck("cad-use", async () => (await import("./capabilities/CadUseTools")).checkCadUse());
+  agentService.builtinCapabilities.registerLocalCheck("drawio-use", async () => (await getOfficeUseHost()).drawio.check());
   const officeSender = (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) =>
     isMainAppWindowRequest(event, botManagementWindow, process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href);
   ipcMain.handle(CadCraftIpc.open, async (event, source: CadCraftSource) => {
     const owner = botManagementWindow;
     if (!officeSender(event) || !owner) throw new Error("请从 MyBuddy 主窗口打开 CAD 图纸");
+    const [{ resolveCadCraftFile }, { locateCadCraftCli }, officeUse] = await Promise.all([
+      import("./artifact/CadCraftFile"),
+      import("./platform/cadcraft"),
+      getOfficeUseHost(),
+    ]);
     const file = await resolveCadCraftFile(source, {
       artifacts: artifactDomainService,
       saved: savedArtifactActions,
@@ -1345,13 +1433,13 @@ function registerIpc(): void {
     });
     return officeUse.openCadCraft(file, owner);
   });
-  ipcMain.handle(OfficeUseIpc.open, (event, request) => {
+  ipcMain.handle(OfficeUseIpc.open, async (event, request) => {
     if (!officeSender(event) || !botManagementWindow) throw new Error("请从 MyBuddy 主窗口打开 Office 文档");
-    return officeUse.open(request, botManagementWindow);
+    return (await getOfficeUseHost()).open(request, botManagementWindow);
   });
-  ipcMain.on(OfficeUseIpc.bounds, (event, id, rect) => { if (officeSender(event)) officeUse.bounds(event.sender.id, id, rect); });
-  ipcMain.handle(OfficeUseIpc.close, (event, id) => { if (officeSender(event)) return officeUse.close(event.sender.id, id); });
-  app.once("will-quit", () => officeUse.dispose());
+  ipcMain.on(OfficeUseIpc.bounds, (event, id, rect) => { if (officeSender(event)) officeUseHost?.bounds(event.sender.id, id, rect); });
+  ipcMain.handle(OfficeUseIpc.close, async (event, id) => { if (officeSender(event)) return officeUseHost?.close(event.sender.id, id); });
+  app.once("will-quit", () => officeUseHost?.dispose());
   ipcMain.handle(SavedArtifactIpc.saveAs, (event, request) => {
     if (!isMainAppWindowRequest(event, botManagementWindow, process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href)) throw new Error("仅应用主界面可以保存成果副本");
     return savedArtifactActions.saveAs(request);
@@ -1991,6 +2079,7 @@ function registerIpc(): void {
     const url = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href;
     if (!isMainAppWindowRequest(event, botManagementWindow, url)) return { ok: false, error: "仅 MyBuddy 主界面可用" };
     try {
+      const { runLibraryNoteOperation } = await import("./library/LibraryNoteOperations");
       return { ok: true, value: await runLibraryNoteOperation(libraryService, browserHost, BrowserWindow.fromWebContents(event.sender), request) };
     } catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
   });
@@ -2383,6 +2472,7 @@ function registerIpc(): void {
   ipcMain.handle(DbIpc.deleteTask, async (_e, id: string) => {
     if (!taskLifecycle) throw new Error("TaskExecutionWorkspaceLifecycle 尚未初始化");
     const prevProjectId = db.getTask(id)?.projectId;
+    const { closeOfficeNativeTask } = await import("./office-use/OfficeNativeTools");
     await closeOfficeNativeTask(id);
     await taskLifecycle.trash(id);
     dots.refresh();
@@ -2721,36 +2811,36 @@ function registerIpc(): void {
     await cronService.runNow(id);
   });
 
-  // Gateway
-  ipcMain.handle(GatewayIpc.weixinQrStart, (_e, approved: boolean, dotsConsent?: boolean) => gatewayService.startWeixinQrLogin(approved, dotsConsent));
-  ipcMain.handle(GatewayIpc.qqQrStart, (_e, approved: boolean, dotsConsent?: boolean) => gatewayService.startQQQrLogin(approved, dotsConsent));
-  ipcMain.handle(GatewayIpc.weixinQrState, () => gatewayService.getWeixinQrLoginState());
-  ipcMain.handle(GatewayIpc.qqQrState, () => gatewayService.getQQQrLoginState());
-  ipcMain.handle(GatewayIpc.weixinQrCancel, (_e, sessionId?: string) => gatewayService.cancelWeixinQrLogin(sessionId));
-  ipcMain.handle(GatewayIpc.qqQrCancel, (_e, sessionId?: string) => gatewayService.cancelQQQrLogin(sessionId));
-  ipcMain.handle(GatewayIpc.status, () => gatewayService.status());
+  // Gateway（按需加载：未启用任何 IM 通道时不加载各平台适配器，首次 IPC 或恢复启用通道时加载）
+  ipcMain.handle(GatewayIpc.weixinQrStart, async (_e, approved: boolean, dotsConsent?: boolean) => (await getGatewayService()).startWeixinQrLogin(approved, dotsConsent));
+  ipcMain.handle(GatewayIpc.qqQrStart, async (_e, approved: boolean, dotsConsent?: boolean) => (await getGatewayService()).startQQQrLogin(approved, dotsConsent));
+  ipcMain.handle(GatewayIpc.weixinQrState, async () => (await getGatewayService()).getWeixinQrLoginState());
+  ipcMain.handle(GatewayIpc.qqQrState, async () => (await getGatewayService()).getQQQrLoginState());
+  ipcMain.handle(GatewayIpc.weixinQrCancel, async (_e, sessionId?: string) => (await getGatewayService()).cancelWeixinQrLogin(sessionId));
+  ipcMain.handle(GatewayIpc.qqQrCancel, async (_e, sessionId?: string) => (await getGatewayService()).cancelQQQrLogin(sessionId));
+  ipcMain.handle(GatewayIpc.status, async () => (await getGatewayService()).status());
   const guardRegistration = (event: Electron.IpcMainInvokeEvent) => {
     if (!isMainAppWindowRequest(event, botManagementWindow,
       process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href)) throw new Error("只能从应用主窗口配置扫码接入");
   };
-  ipcMain.handle(GatewayIpc.registrationStart, (event, provider, approved, dotsConsent) => { guardRegistration(event); return gatewayService.startBusinessRegistration(provider, approved, dotsConsent); });
-  ipcMain.handle(GatewayIpc.registrationState, (event, provider) => { guardRegistration(event); return gatewayService.getBusinessRegistration(provider); });
-  ipcMain.handle(GatewayIpc.registrationFinish, (event, provider, sessionId, details) => { guardRegistration(event); return gatewayService.finishBusinessRegistration(provider, sessionId, details); });
-  ipcMain.handle(GatewayIpc.registrationCancel, (event, provider, sessionId) => { guardRegistration(event); return gatewayService.cancelBusinessRegistration(provider, sessionId); });
-  ipcMain.handle(GatewayIpc.listChannels, () => gatewayService.listChannels());
+  ipcMain.handle(GatewayIpc.registrationStart, async (event, provider, approved, dotsConsent) => { guardRegistration(event); return (await getGatewayService()).startBusinessRegistration(provider, approved, dotsConsent); });
+  ipcMain.handle(GatewayIpc.registrationState, async (event, provider) => { guardRegistration(event); return (await getGatewayService()).getBusinessRegistration(provider); });
+  ipcMain.handle(GatewayIpc.registrationFinish, async (event, provider, sessionId, details) => { guardRegistration(event); return (await getGatewayService()).finishBusinessRegistration(provider, sessionId, details); });
+  ipcMain.handle(GatewayIpc.registrationCancel, async (event, provider, sessionId) => { guardRegistration(event); return (await getGatewayService()).cancelBusinessRegistration(provider, sessionId); });
+  ipcMain.handle(GatewayIpc.listChannels, async () => (await getGatewayService()).listChannels());
   ipcMain.handle(
     GatewayIpc.connect,
     async (_e, channelId: string, config: Record<string, unknown>) =>
-      gatewayService.connect(channelId, config),
+      (await getGatewayService()).connect(channelId, config),
   );
   ipcMain.handle(GatewayIpc.disconnect, async (_e, channelId: string) =>
-    gatewayService.disconnect(channelId),
+    (await getGatewayService()).disconnect(channelId),
   );
-  ipcMain.handle(GatewayIpc.getChannelConfig, (_e, channelId: string) =>
-    gatewayService.getChannelConfig(channelId),
+  ipcMain.handle(GatewayIpc.getChannelConfig, async (_e, channelId: string) =>
+    (await getGatewayService()).getChannelConfig(channelId),
   );
-  ipcMain.handle(GatewayIpc.listMessages, (_e, req: GatewayListMessagesRequest) =>
-    gatewayService.listMessages(req ?? {}),
+  ipcMain.handle(GatewayIpc.listMessages, async (_e, req: GatewayListMessagesRequest) =>
+    (await getGatewayService()).listMessages(req ?? {}),
   );
 
   // Artifact Domain（V3.5 Wave 2 双系统施工态：通道已通，renderer 暂未消费）
@@ -2826,14 +2916,14 @@ function registerIpc(): void {
   ipcMain.on(
     ArtifactSurfaceIpc.addBlocker,
     (event, req: ArtifactSurfaceBlockerRequest) => {
-      if ((req.surfaceId ?? SURFACE_MAIN) === SURFACE_MAIN) officeUse.block(event.sender.id,req.token,true);
+      if ((req.surfaceId ?? SURFACE_MAIN) === SURFACE_MAIN) officeUseHost?.block(event.sender.id, req.token, true);
       surfaceCoordinator.addBlocker(req.surfaceId ?? SURFACE_MAIN, req.token);
     },
   );
   ipcMain.on(
     ArtifactSurfaceIpc.removeBlocker,
     (event, req: ArtifactSurfaceBlockerRequest) => {
-      if ((req.surfaceId ?? SURFACE_MAIN) === SURFACE_MAIN) officeUse.block(event.sender.id,req.token,false);
+      if ((req.surfaceId ?? SURFACE_MAIN) === SURFACE_MAIN) officeUseHost?.block(event.sender.id, req.token, false);
       surfaceCoordinator.removeBlocker(req.surfaceId ?? SURFACE_MAIN, req.token);
     },
   );
@@ -2921,17 +3011,17 @@ function registerIpc(): void {
     if (!isManagedToolProvider(value)) throw new Error(`不支持的受管工具 provider: ${value}`);
     return value;
   };
-  ipcMain.handle(ProfessionalToolIpc.status, (_e, providerId: string) =>
-    professionalToolService.status(requireProfessionalProvider(providerId)),
+  ipcMain.handle(ProfessionalToolIpc.status, async (_e, providerId: string) =>
+    (await getProfessionalToolService()).status(requireProfessionalProvider(providerId)),
   );
-  ipcMain.handle(ProfessionalToolIpc.prepare, (_e, providerId: string) =>
-    professionalToolService.prepareForProvider(requireProfessionalProvider(providerId)),
+  ipcMain.handle(ProfessionalToolIpc.prepare, async (_e, providerId: string) =>
+    (await getProfessionalToolService()).prepareForProvider(requireProfessionalProvider(providerId)),
   );
-  ipcMain.handle(ProfessionalToolIpc.open, (_e, providerId: string) =>
-    professionalToolService.open(requireProfessionalProvider(providerId)),
+  ipcMain.handle(ProfessionalToolIpc.open, async (_e, providerId: string) =>
+    (await getProfessionalToolService()).open(requireProfessionalProvider(providerId)),
   );
-  ipcMain.handle(ProfessionalToolIpc.stop, (_e, providerId: string) =>
-    professionalToolService.stop(requireProfessionalProvider(providerId)),
+  ipcMain.handle(ProfessionalToolIpc.stop, async (_e, providerId: string) =>
+    (await getProfessionalToolService()).stop(requireProfessionalProvider(providerId)),
   );
 
   // MCP 配置（MyBuddy 应用全局 ~/.mybuddy/plugins/mcp/mcp.json）
@@ -3544,21 +3634,7 @@ app.whenReady().then(async () => {
   };
   setInterval(() => void purgeExpiredTrash("interval"), 6 * 60 * 60 * 1000).unref();
   setTimeout(() => void purgeExpiredTrash("startup"), 5_000).unref();
-  professionalToolService = new ProfessionalToolRuntimeService({
-    providerEnabled: (providerId) =>
-      mcpService
-        .listServers()
-        .some((server) => server.name === providerId && server.installed && !server.disabled),
-    ops: {
-      openInApp: async (url) => {
-        // Let the renderer select the right task tab and own the single navigation.
-        const win = botManagementWindow;
-        if (!win || win.isDestroyed() || win.webContents.isDestroyed()) throw new Error("内置浏览器尚未就绪");
-        win.webContents.send(BrowserIpc.openRequest, { url });
-      },
-    },
-  });
-  agentService.setProfessionalToolRuntime(professionalToolService);
+  // ProfessionalToolRuntimeService 按需加载（首次 IPC 或 did-finish-load 后装配）
   // runtime requirement 状态 push：主进程广播到所有窗口（renderer 事件驱动展示）
   agentService.setRuntimeStateListener((state) => {
     for (const win of BrowserWindow.getAllWindows()) {
@@ -3581,26 +3657,38 @@ app.whenReady().then(async () => {
   // 4D：SelectionStore 装配（唯一 Selection truth；纯数据，无 CDP 引用）
   selectionStore = new SelectionStore();
   selectionPopover = new SelectionPopover(() => selectionStore!.getState());
-  htmlEditService = new HtmlEditService({
-    draftDir: join(getMyBuddyDir(), "html-edit-drafts"),
-    resolve: (request) => {
-      const surface = request.target === "browser" ? browserHost.captureSurface : artifactPreviewHost.captureSurface;
-      if (!surface || (request.target === "browser" ? !browserHost.visible : !surface.view.getVisible())) throw new Error("请先打开要编辑的 HTML 页面");
-      if (request.target === "browser") return surface;
-      const active = surfaceCoordinator.getState(SURFACE_MAIN);
-      if (!request.artifactId || active?.artifactId !== request.artifactId) throw new Error("产物已切换，请重新进入编辑");
-      const previewUrl = new URL(surface.view.webContents.getURL());
-      if (previewUrl.protocol !== "mybuddy-artifact:" || previewUrl.pathname !== `/${encodeURIComponent(request.artifactId)}/`) throw new Error("请返回产物入口页后编辑；内部子页面暂不支持写回");
-      const artifact = artifactDomainService?.get(request.artifactId);
-      const path = artifactDomainService?.entryPathOf(request.artifactId);
-      if (!artifact || artifact.kind !== "html" || !path) throw new Error("HTML 产物源文件不可用");
-      return { ...surface, artifactId: artifact.id, path, version: artifact.version };
-    },
-    exitCapture: () => { captureModeController?.exit(); browserHost.exitCapture(); selectionPopover?.close(false); },
-    contentSaved: (path) => artifactDomainService?.notifyHtmlSaved(path),
-    ai: (modelId, html, instruction, signal) => agentService.proposeHtmlEdit(modelId, html, instruction, signal),
-  });
-  ipcMain.handle(HtmlEditIpc.start, (event, request: HtmlEditStart) => htmlEditService!.start(request, event.sender));
+  const getHtmlEditService = (): Promise<HtmlEditService> => {
+    if (htmlEditService) return Promise.resolve(htmlEditService);
+    if (!htmlEditServiceLoading) {
+      htmlEditServiceLoading = import("./html-edit/HtmlEditService").then(({ HtmlEditService }) => {
+        htmlEditService = new HtmlEditService({
+          draftDir: join(getMyBuddyDir(), "html-edit-drafts"),
+          resolve: (request) => {
+            const surface = request.target === "browser" ? browserHost.captureSurface : artifactPreviewHost.captureSurface;
+            if (!surface || (request.target === "browser" ? !browserHost.visible : !surface.view.getVisible())) throw new Error("请先打开要编辑的 HTML 页面");
+            if (request.target === "browser") return surface;
+            const active = surfaceCoordinator.getState(SURFACE_MAIN);
+            if (!request.artifactId || active?.artifactId !== request.artifactId) throw new Error("产物已切换，请重新进入编辑");
+            const previewUrl = new URL(surface.view.webContents.getURL());
+            if (previewUrl.protocol !== "mybuddy-artifact:" || previewUrl.pathname !== `/${encodeURIComponent(request.artifactId)}/`) throw new Error("请返回产物入口页后编辑；内部子页面暂不支持写回");
+            const artifact = artifactDomainService?.get(request.artifactId);
+            const path = artifactDomainService?.entryPathOf(request.artifactId);
+            if (!artifact || artifact.kind !== "html" || !path) throw new Error("HTML 产物源文件不可用");
+            return { ...surface, artifactId: artifact.id, path, version: artifact.version };
+          },
+          exitCapture: () => { captureModeController?.exit(); browserHost.exitCapture(); selectionPopover?.close(false); },
+          contentSaved: (path) => artifactDomainService?.notifyHtmlSaved(path),
+          ai: (modelId, html, instruction, signal) => agentService.proposeHtmlEdit(modelId, html, instruction, signal),
+        });
+        return htmlEditService;
+      }).catch((error) => {
+        htmlEditServiceLoading = null;
+        throw error;
+      });
+    }
+    return htmlEditServiceLoading;
+  };
+  ipcMain.handle(HtmlEditIpc.start, async (event, request: HtmlEditStart) => (await getHtmlEditService()).start(request, event.sender));
   ipcMain.handle(HtmlEditIpc.stop, async (event) => {
     const surface = browserHost.captureSurface ?? artifactPreviewHost.captureSurface;
     if (surface?.window.webContents === event.sender) await htmlEditService?.stop();
@@ -3874,28 +3962,7 @@ app.whenReady().then(async () => {
       dedupeKey:`dots-timer:${event.jobId}:${event.occurrence}`,
     }),
   );
-  // 外部输入适配器（首个：IM/Gateway 投递指令 `@项目 <名>：内容` → 项目事件；fail-open）
-  gatewayService = new GatewayService(db, agentService, (msg) => {
-    const directive = parseProjectMessageDirective(msg.text);
-    if (!directive) return;
-    const project = projectService.resolveProjectByName(directive.projectName);
-    if (!project) return;
-    try {
-      projectEventIngestor.ingest(project.id, {
-        source: "gateway",
-        kind: "message",
-        title: `外部消息（${msg.senderName ?? msg.channelId}）`,
-        body: directive.content || undefined,
-        ref: msg.messageId,
-      });
-    } catch (err) {
-      console.warn(`[index] 项目事件投递失败 ${project.id}：`, err);
-    }
-  });
-  gatewayService.setTrashedWorkspaceRestorer((taskId) => {
-    taskLifecycle.restore(taskId);
-    broadcastToWindows(AgentIpc.event, { type: "gateway_conversation_restored", taskId });
-  });
+  // Gateway 按需加载（仅当数据库存在已启用通道或用户首次触发 Gateway IPC 时加载各 IM 适配器）
   agentService.setLocalWorkflowServices({ cron: cronService, terminal: new TaskTerminalService(terminalHost) });
   await agentService.init();
   probeStartupPhase("agentInit");
@@ -3979,8 +4046,20 @@ app.whenReady().then(async () => {
   }
   dotsDiscovery?.start();
   startupMark("cronReady");
-  // 启动时恢复上次已连接的 IM 通道（Telegram 长轮询 / 飞书 / 企微 / 微信）
-  void gatewayService.restoreChannels().finally(() => startupMark("gatewayRestored"));
+  // 启动时仅在存在已连接的 IM 通道时按需加载 GatewayService 并恢复连接
+  const hasEnabledGateway = (() => {
+    try { return db.listGatewayChannels().some((channel) => channel.connected); }
+    catch { return false; }
+  })();
+  if (hasEnabledGateway) {
+    gatewayRestoreScheduled = true;
+    void getGatewayService()
+      .then((gw) => gw.restoreChannels())
+      .catch((error) => console.warn("[Gateway] 恢复已启用通道失败", error))
+      .finally(() => startupMark("gatewayRestored"));
+  } else {
+    startupMark("gatewayRestored");
+  }
   if (memoryGatewayController) {
     try {
       const status = await memoryGatewayController.start();
@@ -4061,7 +4140,12 @@ app.on("before-quit", (event) => {
     try { externalAgentRuntime?.dispose(); } catch { /* best effort */ }
     try { computerUseOverlayService.dispose(); } catch { /* best effort */ }
     try { await gatewayService?.suspend(); } catch { /* best effort */ }
-    try { await Promise.all([agentService?.closeDurableBots(), closeOfficeNativeSessions()]); } catch { /* best effort */ }
+    try {
+      await Promise.all([
+        agentService?.closeDurableBots(),
+        import("./office-use/OfficeNativeTools").then(({ closeOfficeNativeSessions }) => closeOfficeNativeSessions()),
+      ]);
+    } catch { /* best effort */ }
     try { agentService?.dispose(); } catch { /* best effort */ }
     // Gadget 进程必须真正退出后才关闭 DB / 允许 Electron 结束。
     // 退出路径不得因参数列表求值失败产生未处理 rejection（同函数其余 cleanup 均已包 try/catch）。

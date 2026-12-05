@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import JSZip from "jszip";
+import type JSZip from "jszip";
 import type {
   ExpertDto,
   MarketExpertDto,
@@ -1217,6 +1217,7 @@ export class ExpertService {
   async importZip(zipPath: string): Promise<ExpertDto> {
     if (!existsSync(zipPath)) throw new Error("zip 文件不存在");
     const data = readFileSync(zipPath);
+    const { default: JSZip } = await import("jszip");
     const zip = await JSZip.loadAsync(data);
     const entries = Object.keys(zip.files).filter((k) => !zip.files[k].dir);
 
@@ -1337,6 +1338,7 @@ export class ExpertService {
     if (!stored) throw new Error(`专家元信息缺失: ${id}`);
 
     const md = readFileSync(join(dir, "prompt.md"), "utf-8");
+    const { default: JSZip } = await import("jszip");
     const zip = new JSZip();
     zip.file(
       ".codebuddy-plugin/plugin.json",

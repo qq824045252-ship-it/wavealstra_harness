@@ -1,8 +1,6 @@
 import { mkdtemp, realpath, rmdir, stat, unlink } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
-import { Document, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } from "docx";
-import PptxGenJS from "pptxgenjs";
-import * as XLSX from "xlsx";
+import type { Paragraph as DocxParagraph, Table as DocxTable } from "docx";
 import { Type, type Static } from "typebox";
 import type { ArtifactService } from "../artifact/ArtifactService";
 import { assertOfficePackage, atomicBytes, kindFor, type OfficeKind } from "./OfficeFile";
@@ -57,8 +55,9 @@ const mime: Record<OfficeKind, string> = {
 
 async function createBytes(kind: OfficeKind, content: OfficeCreateRequest["content"]): Promise<Buffer> {
   if (kind === "word") {
+    const { Document, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } = await import("docx");
     const word = content?.kind === kind ? content : undefined;
-    const children: Array<Paragraph | Table> = [];
+    const children: Array<DocxParagraph | DocxTable> = [];
     if (word?.title) children.push(new Paragraph({ text: word.title, heading: HeadingLevel.TITLE }));
     for (const section of word?.sections ?? []) {
       if (section.heading) children.push(new Paragraph({ text: section.heading, heading: HeadingLevel.HEADING_1 }));
@@ -81,6 +80,7 @@ async function createBytes(kind: OfficeKind, content: OfficeCreateRequest["conte
     return Packer.toBuffer(new Document({ sections: [{ children: children.length ? children : [new Paragraph("")] }] }));
   }
   if (kind === "excel") {
+    const XLSX = await import("xlsx");
     const sheets = content?.kind === kind ? content.sheets : [{ name: "Sheet1", rows: [] }];
     const book = XLSX.utils.book_new();
     const names = new Set<string>();
@@ -97,6 +97,7 @@ async function createBytes(kind: OfficeKind, content: OfficeCreateRequest["conte
     return XLSX.write(book, { type: "buffer", bookType: "xlsx" }) as Buffer;
   }
 
+  const { default: PptxGenJS } = await import("pptxgenjs");
   const deck = new PptxGenJS();
   deck.layout = "LAYOUT_WIDE";
   const slides = content?.kind === kind ? content.slides : [{}];

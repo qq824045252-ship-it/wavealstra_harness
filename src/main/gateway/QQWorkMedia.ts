@@ -1,4 +1,3 @@
-import JSZip from "jszip";
 import { createHash } from "node:crypto";
 import { deliveryFileBytes, type FrozenDeliveryFile } from "../agent/work/WorkDeliveryArtifacts";
 import { GatewayWorkNotSentError } from "./work-outbound";
@@ -21,6 +20,7 @@ export async function qqWorkMedia(originals: FrozenDeliveryFile[], summary: stri
     catch { throw new GatewayWorkNotSentError("冻结附件哈希不一致，未发送"); }
   });
   if (files.length === 1) return { file: { ...files[0], base64: Buffer.from(bytes[0]).toString("base64") }, originals: files, content: summary, bundled: false };
+  const { default: JSZip } = await import("jszip");
   const zip = new JSZip();
   const entries = files.map((file, index) => ({ path: `files/${String(index + 1).padStart(3, "0")}-${file.name}`,
     originalName: file.name, sha256: file.sha256, bytes: file.bytes }));

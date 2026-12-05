@@ -1,13 +1,14 @@
 import "./DotsResult.css";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { DOTS_TASK_ID, type DotsDelegation, type DotsTaskDelivery } from "@shared/dots";
 import { useAppStore } from "@/store/appStore";
-import ChatMarkdown from "./ChatMarkdown";
 import { openDotsActivityTarget, openDotsTask } from "@/lib/taskBoardVisits";
 import { toRendererArtifact } from "@/lib/artifactIngest";
 import { inferArtifactKind } from "@/lib/workspace";
 import { ArtifactChip } from "../common/FileBadge";
 import { IconDots } from "../common/icons";
+
+const ChatMarkdown = lazy(() => import("./ChatMarkdown"));
 
 const labels = { pending: "已排队", running: "执行中", blocked: "需要你回复", completed: "已完成", failed: "失败", superseded: "已改向" };
 
@@ -85,7 +86,11 @@ export function DotsResult({ row }: { row: DotsDelegation }): React.JSX.Element 
   const files = row.status === "completed" && row.artifacts.length > 0;
   return <div className="dots-result" data-delegation-id={row.id} data-status={row.status}>
     {!files && <><TaskLink row={row} onError={setError} /><span className="dots-result-status">{row.dependencyWait ? "等待依赖" : labels[row.status]}</span></>}
-    {!files && row.text && row.status !== "running" && row.status !== "superseded" && <ChatMarkdown text={row.text} streaming={false} resolveTaskFiles={false} />}
+    {!files && row.text && row.status !== "running" && row.status !== "superseded" && (
+      <Suspense fallback={<div className="md md-chat">{row.text}</div>}>
+        <ChatMarkdown text={row.text} streaming={false} resolveTaskFiles={false} />
+      </Suspense>
+    )}
     {files && <DotsDeliveryFiles row={row} />}
     {error && <div role="alert">{error}</div>}
   </div>;

@@ -9,10 +9,7 @@
  * 本模块为纯逻辑（无 DOM 依赖），可在 node 中直接单测（esbuild bundle）。
  * 主题切换成本：tokens 双主题变体一次 tokenize 完成；换主题只重建可见行 HTML。
  */
-import { createHighlighterCore, type HighlighterCore } from "shiki/core";
-import { createJavaScriptRegexEngine } from "@shikijs/engine-javascript";
-import { bundledLanguages } from "shiki/langs";
-import { bundledThemes } from "shiki/themes";
+import type { HighlighterCore } from "shiki/core";
 
 export type CodeTheme = "light" | "dark";
 
@@ -62,13 +59,26 @@ const DUAL_THEMES = { light: "github-light", dark: "github-dark" } as const;
 
 let highlighterPromise: Promise<HighlighterCore> | null = null;
 
-/** 惰性单例：首次 tokenize 才初始化（init ≈ 19ms，含 grammar 编译预热） */
+/** 惰性单例：首次 tokenize 才动态加载 shiki 并初始化（不进首屏主包） */
 export function getHighlighter(): Promise<HighlighterCore> {
   if (!highlighterPromise) {
-    highlighterPromise = createHighlighterCore({
+    highlighterPromise = Promise.all([
+      import("shiki/core"),
+      import("@shikijs/engine-javascript"),
+      import("shiki/langs"),
+      import("shiki/themes"),
+    ]).then(([
+      { createHighlighterCore },
+      { createJavaScriptRegexEngine },
+      { bundledLanguages },
+      { bundledThemes },
+    ]) => createHighlighterCore({
       themes: [bundledThemes["github-light"], bundledThemes["github-dark"]],
       langs: SUPPORTED_LANGS.map((l) => bundledLanguages[l]),
       engine: createJavaScriptRegexEngine(),
+    })).catch((error) => {
+      highlighterPromise = null;
+      throw error;
     });
   }
   return highlighterPromise;

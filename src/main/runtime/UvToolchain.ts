@@ -30,7 +30,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
-import JSZip from "jszip";
 import { SharedPreparation } from "./SharedPreparation";
 import {
   getPythonCacheDir,
@@ -167,6 +166,7 @@ function killTree(child: ChildProcess, platform: NodeJS.Platform): void {
 
 async function extractArchive(archivePath: string, destDir: string): Promise<void> {
   if (archivePath.toLowerCase().endsWith(".zip")) {
+    const { default: JSZip } = await import("jszip");
     const zip = await JSZip.loadAsync(readFileSync(archivePath));
     const resolvedDest = resolvePath(destDir);
     for (const name of Object.keys(zip.files)) {

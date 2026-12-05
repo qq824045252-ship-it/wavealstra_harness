@@ -7,7 +7,6 @@ import { providedReplySources, replyToolSources } from "@shared/chat-reply-sourc
 import type { Attachment, ChatMessage } from "@/types";
 import type { Artifact } from "@/types";
 import { clockTime, nonEmptyFinalTextBlocks, useAppStore } from "@/store/appStore";
-import { readableChatReply } from "@/lib/chatReplyMarkdown";
 import { allowsDotsProseLayout, layoutDotsProse } from "@/lib/dotsReplyLayout";
 import { ChatReplyOutline } from "./ChatReplyOutline";
 import { DotsDeliveryLink } from "./DotsResult";
@@ -568,7 +567,12 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
 
   const copyFinalText = useCallback(async (): Promise<void> => {
     if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    const text = exactDotsJson ?? readableChatReply(assistantCopyText(message), replySources);
+    const rawCopy = assistantCopyText(message);
+    const text = exactDotsJson ?? (
+      rawCopy.includes("mybuddy-") || rawCopy.includes("](")
+        ? (await import("@/lib/chatReplyMarkdown")).readableChatReply(rawCopy, replySources)
+        : rawCopy
+    );
     if (!text) {
       setCopyState("empty");
       copyTimerRef.current = window.setTimeout(() => setCopyState("idle"), COPY_FEEDBACK_MS);

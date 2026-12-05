@@ -2,7 +2,6 @@ import { Readability } from "@mozilla/readability";
 import { resizeImage } from "@earendil-works/pi-coding-agent";
 // Text extraction needs a DOM, not native canvas. The official worker entry
 // bundles the same parser with a canvas shim and no optional native imports.
-import { parseHTML } from "linkedom/worker";
 import TurndownService from "turndown";
 import pLimit from "p-limit";
 import { activityMonitor } from "./activity.ts";
@@ -950,6 +949,7 @@ async function extractViaHttp(
 			return { url, title, content: text, error: null, mimeType, status: response.status };
 		}
 
+		const { parseHTML } = await import("linkedom/worker");
 		const { document } = parseHTML(text);
 		const documentTitle = document.title?.trim() ?? "";
 		const declaredLinks = discoverDeclaredWebLinks(

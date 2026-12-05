@@ -188,7 +188,7 @@ import type { ArtifactKind } from "../../shared/artifact-types";
 import type { GadgetService } from "../gadget/GadgetService";
 import { MemoryService } from "../memory/MemoryService";
 import { WorkMemoryCapture } from "../memory/WorkMemoryCapture";
-import { MemoryOrganizationService } from "../memory/MemoryOrganizationService";
+import type { MemoryOrganizationService } from "../memory/MemoryOrganizationService";
 import { MemorySkillDistillation } from "../memory/MemorySkillDistillation";
 import { MemoryPipelineManager } from "../memory/MemoryPipelineManager";
 import { MemorySkillEffectivenessService } from "../memory/MemorySkillEffectivenessService";
@@ -666,7 +666,8 @@ export class AgentService {
     () => durableSandboxAssets(typeof __dirname === "string" ? __dirname : undefined));
   readonly nativeImprovement: NativeImprovementService;
   private readonly workMemoryCapture: WorkMemoryCapture;
-  private readonly memoryOrganization: MemoryOrganizationService;
+  private memoryOrganization: MemoryOrganizationService | null = null;
+  private memoryOrganizationLoading: Promise<MemoryOrganizationService> | null = null;
   private readonly skillDistillation: MemorySkillDistillation;
   private readonly memoryPipeline: MemoryPipelineManager;
   private readonly skillEffectiveness: MemorySkillEffectivenessService;
@@ -866,9 +867,6 @@ export class AgentService {
     const projectRepository = new ProjectRepository(db.connection);
     this.memoryService = new MemoryService(db);
     this.workMemoryCapture = new WorkMemoryCapture(db, this.memoryService, () => this.notifyMemoryChanged({ scope: "settings" }));
-    this.memoryOrganization = new MemoryOrganizationService(db, this.memoryService, () => {
-      if (!this.memoryDisposed) this.notifyMemoryChanged({ scope: "settings" });
-    });
     this.memoryPipeline = new MemoryPipelineManager(db);
     this.skillDistillation = new MemorySkillDistillation(db, () => {
       if (!this.memoryDisposed) this.notifyMemoryChanged({ scope: "settings" });
@@ -4273,7 +4271,7 @@ export class AgentService {
       this.durableBots?.refreshCompactionPolicy();
     }
     if (previous.memoryEnabled !== nextApp.memoryEnabled) {
-      if (!nextApp.memoryEnabled) this.memoryOrganization.pauseActive();
+      if (!nextApp.memoryEnabled) this.memoryOrganization?.pauseActive();
       this.sessionLifecycle.invalidateAll();
       this.notifyMemoryChanged({ scope: "settings" });
     }
@@ -6009,7 +6007,7 @@ export class AgentService {
     this.stopDiagnosticObservation();
     this.memoryDisposed = true;
     this.skillDistillation.pause();
-    this.memoryOrganization.pauseActive();
+    this.memoryOrganization?.pauseActive();
     this.pendingMemoryTurns.clear();
     this.flushDeltaPatches();
     this.sessionLifecycle.disposeAll();
@@ -6117,20 +6115,37 @@ export class AgentService {
     return model;
   }
 
-  kernelMemoryOrganization() { return this.memoryOrganization.latest(); }
+  private getMemoryOrganization(): Promise<MemoryOrganizationService> {
+    if (this.memoryOrganization) return Promise.resolve(this.memoryOrganization);
+    if (!this.memoryOrganizationLoading) {
+      this.memoryOrganizationLoading = import("../memory/MemoryOrganizationService").then(({ MemoryOrganizationService }) => {
+        this.memoryOrganization = new MemoryOrganizationService(this.db, this.memoryService, () => {
+          if (!this.memoryDisposed) this.notifyMemoryChanged({ scope: "settings" });
+        });
+        return this.memoryOrganization;
+      }).catch((error) => {
+        this.memoryOrganizationLoading = null;
+        throw error;
+      });
+    }
+    return this.memoryOrganizationLoading;
+  }
+
+  async kernelMemoryOrganization() { return (await this.getMemoryOrganization()).latest(); }
   async startKernelMemoryOrganization(resumeId?: string) {
     const model = await this.resolveCognitionModel();
     const runtime = this.modelRuntime!;
     const settings = createAgentSettingsManager(process.cwd(), getMyBuddyDir());
-    return withModelInvocationSettings(settings, () => this.memoryOrganization.start({
+    const org = await this.getMemoryOrganization();
+    return withModelInvocationSettings(settings, () => org.start({
       model, modelRuntime: runtime,
       isEnabled: () => !this.memoryDisposed && this.settingsStore.read().memoryEnabled,
     }, resumeId));
   }
-  pauseKernelMemoryOrganization(id: string) { return this.memoryOrganization.pause(id); }
-  applyKernelMemoryOrganization(id: string) { return this.memoryOrganization.apply(id); }
-  undoKernelMemoryOrganization(id: string) { return this.memoryOrganization.undo(id); }
-  dismissKernelMemoryOrganization(id: string) { return this.memoryOrganization.dismiss(id); }
+  async pauseKernelMemoryOrganization(id: string) { return (await this.getMemoryOrganization()).pause(id); }
+  async applyKernelMemoryOrganization(id: string) { return (await this.getMemoryOrganization()).apply(id); }
+  async undoKernelMemoryOrganization(id: string) { return (await this.getMemoryOrganization()).undo(id); }
+  async dismissKernelMemoryOrganization(id: string) { return (await this.getMemoryOrganization()).dismiss(id); }
 
   async generateKernelL2Proposals() {
     const generation = this.memoryService.cognition.generationVersion("scenario");

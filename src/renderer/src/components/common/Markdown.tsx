@@ -1,10 +1,7 @@
 import { UiIcon } from "@mybuddy/shared/icons";
 import { Children, isValidElement, memo, useMemo, useRef, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
-import rehypeHighlight from "rehype-highlight";
+import { useLazyMarkdownPlugins } from "@/lib/markdownPluginsLazy";
 import { IconCheck, IconCopy } from "./icons";
 import SvgFencePreview, { isSvgFenceLanguage, normalizeStandaloneSvgBlocks } from "./SvgFencePreview";
 import DetailCard, {
@@ -113,16 +110,7 @@ function MarkdownInner({
   variant: MarkdownVariant;
 }): React.JSX.Element {
   const normalizedSource = useMemo(() => normalizeStandaloneSvgBlocks(source), [source]);
-  const remarkPlugins = useMemo(
-    () => (/(^|[^\\])\$|\\\(|\\\[/.test(normalizedSource) ? [remarkGfm, remarkMath] : [remarkGfm]),
-    [normalizedSource],
-  );
-  const rehypePlugins = useMemo(() => {
-    const plugins: NonNullable<React.ComponentProps<typeof ReactMarkdown>["rehypePlugins"]> = [];
-    if (/(^|[^\\])\$|\\\(|\\\[/.test(normalizedSource)) plugins.push(rehypeKatex);
-    if (/```|~~~/.test(normalizedSource)) plugins.push(rehypeHighlight);
-    return plugins;
-  }, [normalizedSource]);
+  const { remarkPlugins, rehypePlugins } = useLazyMarkdownPlugins(normalizedSource);
 
   return (
     <div className={`md ${variant === "document" ? "md-doc" : "md-chat"}`}>
@@ -270,16 +258,7 @@ function Markdown({
   imagePolicy = false,
 }: Props): React.JSX.Element {
   const normalizedChildren = useMemo(() => normalizeStandaloneSvgBlocks(children), [children]);
-  const remarkPlugins = useMemo(
-    () => (/(^|[^\\])\$|\\\(|\\\[/.test(normalizedChildren) ? [remarkGfm, remarkMath] : [remarkGfm]),
-    [normalizedChildren],
-  );
-  const rehypePlugins = useMemo(() => {
-    const plugins: NonNullable<React.ComponentProps<typeof ReactMarkdown>["rehypePlugins"]> = [];
-    if (/(^|[^\\])\$|\\\(|\\\[/.test(normalizedChildren)) plugins.push(rehypeKatex);
-    if (/```|~~~/.test(normalizedChildren)) plugins.push(rehypeHighlight);
-    return plugins;
-  }, [normalizedChildren]);
+  const { remarkPlugins, rehypePlugins } = useLazyMarkdownPlugins(normalizedChildren);
 
   const anchorComponents = useMemo(
     () => (anchors ? buildHeadingComponents() : {}),

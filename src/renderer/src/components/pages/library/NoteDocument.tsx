@@ -1,19 +1,15 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
 import { LIBRARY_TITLE_MAX_CHARS, type LibraryItemDto, type LibraryVersionDto } from "@shared/library-ipc";
 import type { LibraryUnsavedGuard } from "@/lib/scopedLibrary";
 import type { ScopedLibraryOperations } from "@/lib/scopedLibraryOperations";
+import { hasMathDelimiter } from "@/lib/markdownPluginsLazy";
 import { useLibraryDocumentEditor } from "./useLibraryDocumentEditor";
-import NoteEditor from "./NoteEditor";
 import NotesMenu from "./NotesMenu";
 import ScopedLibraryMarkdown from "./ScopedLibraryMarkdown";
 import OfficeDocumentView from "@/components/artifact/OfficeDocumentView";
 import { isOfficeUseFile } from "@/lib/officeUseFile";
 
+const NoteEditor = lazy(() => import("./NoteEditor"));
 const PdfPreview = lazy(() => import("@/components/artifact/PdfViewer"));
 
 interface Props {
@@ -64,13 +60,29 @@ export default function NoteDocument(props: Props): React.JSX.Element {
     setExporting(true);
     try {
       if (editor.dirty) await editor.save();
-      const html = format === "markdown" ? undefined : renderToStaticMarkup(<>
-        <h1>{editor.title}</h1>
-        <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[[rehypeKatex, { output: "mathml" }]]}
-          urlTransform={(url) => url.startsWith("mybuddy-library://local/") ? url : defaultUrlTransform(url)}>
-          {editor.draft}
-        </ReactMarkdown>
-      </>);
+      let html: string | undefined;
+      if (format !== "markdown") {
+        const [{ renderToStaticMarkup }, mdMod, remarkGfmMod] = await Promise.all([
+          import("react-dom/server"),
+          import("react-markdown"),
+          import("remark-gfm"),
+        ]);
+        const ReactMarkdown = mdMod.default;
+        const remarkPlugins: NonNullable<React.ComponentProps<typeof ReactMarkdown>["remarkPlugins"]> = [remarkGfmMod.default];
+        const rehypePlugins: NonNullable<React.ComponentProps<typeof ReactMarkdown>["rehypePlugins"]> = [];
+        if (hasMathDelimiter(editor.draft)) {
+          const [remarkMathMod, rehypeKatexMod] = await Promise.all([import("remark-math"), import("rehype-katex")]);
+          remarkPlugins.push(remarkMathMod.default);
+          rehypePlugins.push([rehypeKatexMod.default, { output: "mathml" }]);
+        }
+        html = renderToStaticMarkup(<>
+          <h1>{editor.title}</h1>
+          <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins}
+            urlTransform={(url) => url.startsWith("mybuddy-library://local/") ? url : mdMod.defaultUrlTransform(url)}>
+            {editor.draft}
+          </ReactMarkdown>
+        </>);
+      }
       await access.note({ type: "export", ids: [item.id], format, html });
     } catch (error) { onError(error); }
     finally { setExporting(false); }
@@ -137,8 +149,8 @@ export default function NoteDocument(props: Props): React.JSX.Element {
           : <ScopedLibraryMarkdown content={historyText.content} itemId={item.id} access={access}
             onOpenItem={onOpenItem} onError={onError} notes revision={selectedVersion} />
           : <div className="note-status">{versions?.length === 0 ? "已有修改在保存后会显示为版本。" : "正在读取历史版本…"}</div>}
-    </div> : <NoteEditor itemId={item.id} access={access} content={editor.draft} onChange={editor.setDraft}
-      onOpenItem={onOpenItem} onError={onError} />}
+    </div> : <Suspense fallback={<div className="note-status" role="status">正在打开编辑器…</div>}><NoteEditor itemId={item.id} access={access} content={editor.draft} onChange={editor.setDraft}
+      onOpenItem={onOpenItem} onError={onError} /></Suspense>}
   </article>;
 }
 

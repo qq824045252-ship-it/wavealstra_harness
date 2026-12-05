@@ -6,10 +6,8 @@ import { basename, dirname, extname, join } from "node:path";
 import { promisify } from "node:util";
 import { gzip, gunzip } from "node:zlib";
 import { Readability } from "@mozilla/readability";
-import { parseHTML } from "linkedom/worker";
 import TurndownService from "turndown";
 import { gfm } from "turndown-plugin-gfm";
-import JSZip from "jszip";
 import { LIBRARY_INLINE_FILE_MAX_BYTES, type LibraryItemDto, type LibraryNoteOperation, type LibraryNoteOperationResults } from "../../shared/library-ipc";
 import type { BrowserHost } from "../browser/BrowserHost";
 import type { LibraryService } from "./LibraryService";
@@ -200,6 +198,7 @@ async function clipPage(library: LibraryService, browser: BrowserHost, request: 
     throw new Error("剪藏期间网页已切换，请重试");
   }
   const capturedAt = Date.now();
+  const { parseHTML } = await import("linkedom/worker");
   const pageDocument = parseHTML(request.selection ? "<html><body>" + page.html + "</body></html>" : page.html).document;
   for (const node of pageDocument.querySelectorAll("script,style,noscript,iframe,object,embed,form")) node.remove();
   for (const anchor of pageDocument.querySelectorAll("a[href]")) {
@@ -325,6 +324,7 @@ async function exportNotes(library: LibraryService, parent: BrowserWindow | null
   const result = await showSaveFileDialog(parent, options);
   if (result.canceled || !result.filePath) return false;
   if (archive) {
+    const { default: JSZip } = await import("jszip");
     const zip = new JSZip();
     for (const doc of content) zip.file(doc.item.title.replace(/[<>:"/\\|?*]/g, "_").slice(0, 120) + "-" + doc.item.id + ".md", portable(doc, "assets"));
     for (const asset of assets.values()) zip.file("assets/" + asset.name, readFileSync(asset.path));
@@ -340,6 +340,7 @@ async function exportNotes(library: LibraryService, parent: BrowserWindow | null
     await writeFile(result.filePath, markdown, "utf8");
   } else {
     if (content.length !== 1 || typeof request.html !== "string") throw new Error("每次导出一篇 HTML 或 PDF 笔记");
+    const { parseHTML } = await import("linkedom/worker");
     const parsed = parseHTML("<html><body>" + request.html + "</body></html>").document;
     for (const node of parsed.querySelectorAll("script, iframe, object, embed, link, meta, base, form, video, audio, source, style")) node.remove();
     for (const node of parsed.body.querySelectorAll("*")) {

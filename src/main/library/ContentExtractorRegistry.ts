@@ -20,8 +20,6 @@
 import { createReadStream } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { createExtractionFailureSignal, readOfficeParts } from "./office-archive";
-import JSZip from "jszip";
-import * as XLSX from "xlsx";
 import type { LibraryItemKind } from "../../shared/library-ipc";
 
 export const EXTRACT_INDEX_MAX_OUTPUT_CHARS = 1024 * 1024;
@@ -206,6 +204,7 @@ class XlsxExtractor implements ContentExtractor {
         || /^xl\/worksheets\/[^/]+\.xml$/.test(name),
         budget, () => checkBudget(budget));
       checkBudget(budget);
+      const [{ default: JSZip }, XLSX] = await Promise.all([import("jszip"), import("xlsx")]);
       const workbookParts = new JSZip();
       for (const [name, content] of partsToRead) workbookParts.file(name, content);
       const buffer = await workbookParts.generateAsync({ type: "nodebuffer", compression: "STORE" });
