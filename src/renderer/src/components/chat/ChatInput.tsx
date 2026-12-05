@@ -755,6 +755,14 @@ export default function ChatInput({
     refTasks,
   };
   const mountedDraftScopeRef = useRef<string | null>(null);
+  /** 同步把当前快照写进 localStorage：切任务与卸载前用，不等 800ms 防抖。 */
+  const flushDraftToStorage = (scope: string | null, snapshot: TaskComposerDraft): void => {
+    if (!scope) return;
+    const hasContent = Boolean(snapshot.text.trim()) || snapshot.attachments.length > 0
+      || snapshot.refFiles.length > 0 || snapshot.refTasks.length > 0;
+    if (hasContent) persistDraft(scope, JSON.stringify(snapshot));
+    else dropDraft(scope);
+  };
 
   // 每个 Task 保留自己的未发送正文、文件与引用。切换只换作用域，不再销毁草稿。
   // Prompt Enhance 仍由 hook 按 context.taskId 清理在途结果，避免 A 的异步结果落入 B。
@@ -762,6 +770,8 @@ export default function ChatInput({
     const previousScope = mountedDraftScopeRef.current;
     if (previousScope && previousScope !== draftScope) {
       saveTaskComposerDraft(previousScope, composerSnapshotRef.current);
+      // 切任务前先同步落盘：防抖定时器会被随后的卸载清掉，不等它。
+      flushDraftToStorage(previousScope, composerSnapshotRef.current);
     }
 
     const next = loadTaskComposerDraft(draftScope);
@@ -797,22 +807,18 @@ export default function ChatInput({
     return () => {
       const scope = mountedDraftScopeRef.current;
       if (scope) saveTaskComposerDraft(scope, composerSnapshotRef.current);
+      flushDraftToStorage(scope, composerSnapshotRef.current);
     };
   }, []);
 
-  // 草稿落盘：节流 800ms，按作用域（任务）各存一份，50 条 LRU 上限在 lib 里。
+  // 草稿落盘：节流 800ms；附件与引用的变化同样触发（只盯 text 会漏掉纯附件草稿）。
+  // 依赖里带上 draftScope：切任务时新作用域也会重新起一个定时器。
   useEffect(() => {
-    const scope = mountedDraftScopeRef.current;
+    const scope = draftScope;
     if (!scope) return;
-    const timer = window.setTimeout(() => {
-      const snapshot = composerSnapshotRef.current;
-      const hasContent = Boolean(snapshot.text.trim()) || snapshot.attachments.length > 0
-        || snapshot.refFiles.length > 0 || snapshot.refTasks.length > 0;
-      if (hasContent) persistDraft(scope, JSON.stringify(snapshot));
-      else dropDraft(scope);
-    }, 800);
+    const timer = window.setTimeout(() => flushDraftToStorage(scope, composerSnapshotRef.current), 800);
     return () => window.clearTimeout(timer);
-  }, [text]);
+  }, [text, attachments, refFiles, refTasks, draftScope]);
 
   // 退出 BTW 时丢弃 BTW 输入草稿（不写回主 composer text）
   useEffect(() => {

@@ -61,11 +61,6 @@ function seed(db: AppDatabase): void {
   c.exec(`CREATE TABLE IF NOT EXISTS dots_proactive_delivery(
     delivery_key TEXT PRIMARY KEY, source TEXT NOT NULL, text TEXT NOT NULL, queued_at INTEGER NOT NULL,
     todo_json TEXT, message_id TEXT, workspace TEXT, archived_at INTEGER, archive_retry_at INTEGER)`);
-  // #17 消息星标：复合主键去重 + 收藏时间索引供列表倒序。
-  c.exec(`CREATE TABLE IF NOT EXISTS starred_messages(
-    task_id TEXT NOT NULL, message_id TEXT NOT NULL, excerpt TEXT NOT NULL DEFAULT '',
-    created_at INTEGER NOT NULL, PRIMARY KEY(task_id, message_id));
-    CREATE INDEX IF NOT EXISTS idx_starred_messages_created ON starred_messages(created_at DESC)`);
   const transaction = c.transaction(() => {
     const renewal = c.prepare("INSERT INTO dots_renewals(id,title,category,due_at,cycle,amount,notified_stage,updated_at) VALUES(?,?,'subscription',?,'yearly',0,'',?)");
     for (let i = 0; i < 2_000; i += 1) renewal.run(`rn-${i}`, `renewal ${i}`, now + i * 3_600_000, now);
@@ -74,8 +69,6 @@ function seed(db: AppDatabase): void {
     const focus = c.prepare("INSERT INTO dots_focus_buckets(day,app,category,seconds) VALUES(?,?,'coding',30)");
     const delivery = c.prepare("INSERT INTO dots_proactive_delivery(delivery_key,source,text,queued_at,message_id) VALUES(?,?,?,?,?)");
     for (let i = 0; i < 500; i += 1) delivery.run(`dl-${i}`, "RSS", "notice", now - i, `msg-${i}`);
-    const starred = c.prepare("INSERT INTO starred_messages(task_id,message_id,excerpt,created_at) VALUES(?,?,?,?)");
-    for (let i = 0; i < 300; i += 1) starred.run(`td-${i % 100}`, `msg-${i}`, `摘录 ${i}`, now - i * 60_000);
     // 跨 60 天铺开：只查某一天时 day 前缀才有选择性（否则全表扫描才是对的计划）。
     for (let i = 0; i < 2_000; i += 1) {
       const day = new Date(now - Math.floor(i / 34) * 86_400_000).toISOString().slice(0, 10);
@@ -229,19 +222,6 @@ const queries: HotQuery[] = [
     sql: "SELECT t.id,t.title,t.status,d.message_id AS delivery_message_id FROM dots_todos t LEFT JOIN dots_proactive_delivery d ON d.delivery_key = t.source_id WHERE t.status IN ('inbox','doing') ORDER BY t.created_at DESC LIMIT ?",
     params: [100],
     allow: "index-scan",
-  },
-  {
-    id: "starred_messages.recent",
-    source: "W2-A 星标列表：按收藏时间倒序（idx_starred_messages_created）",
-    sql: "SELECT task_id,message_id,excerpt,created_at FROM starred_messages ORDER BY created_at DESC, rowid DESC LIMIT ?",
-    params: [200],
-    allow: "index-scan",
-  },
-  {
-    id: "starred_messages.toggle-check",
-    source: "W2-A 星标切换：复合主键等值查找（已收藏则取消）",
-    sql: "SELECT 1 FROM starred_messages WHERE task_id=? AND message_id=?",
-    params: ["td-1", "msg-1"],
   },
   {
     id: "usage_events.task-ts",

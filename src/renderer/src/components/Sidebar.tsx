@@ -1,7 +1,7 @@
 import { DOTS_TASK_ID } from "@shared/dots";
 import { isGatewayConversation } from "../../../shared/gateway-task";
 import "./sidebar/SidebarNavigation.css";
-import { attentionTasks as selectAttentionTasks, oldTasks as selectOldTasks } from "@/lib/wave1Navigation";import { DesktopSectionRow, DesktopSectionSidebar, useDesktopSectionScroll, useDesktopSectionState, useDesktopShell } from "./desktop/DesktopSection";
+import { DesktopSectionRow, DesktopSectionSidebar, useDesktopSectionScroll, useDesktopSectionState, useDesktopShell } from "./desktop/DesktopSection";
 import "./workspace/WorkspaceForeground.css";
 import { useBotWorkspaceNavigation, openWorkspaceRequest, foregroundStatus } from "@/hooks/useBotWorkspaceNavigation";
 import type { BotWorkspaceRequestDto, BotWorkspaceConversationDto } from "@shared/bot-workspace-navigation";
@@ -171,31 +171,6 @@ export default function Sidebar({ onClose }: { onClose?: () => void } = {}): Rea
   const spaceIndent = (depth: number): number => Math.min(depth, 4) * 8;
   // Task icons start after the same 19px gutter that holds the workspace toggle.
   const taskIndent = (depth: number): number => spaceIndent(depth) + 19;
-
-  // #7 动态置顶：只有「正在跑 / 等你确认」的任务才浮到最上面；空集合时整块不渲染（0px）。
-  const attentionTasks = useMemo(
-    () => tasks.filter((task) => task.id !== activeTaskId && !task.archived
-      && (taskHasActiveExecution(task) || taskPendingAction(task) !== undefined)),
-    [tasks, activeTaskId],
-  );
-
-  // #15 超过 7 天的任务收进列表底部一行，侧边栏默认比原来更短。
-  const OLD_TASKS_KEY = "sidebar:oldTasksOpen";
-  const oldCutoff = useMemo(() => Date.now() - 7 * 86_400_000, []);
-  const [oldOpen, setOldOpen] = useState(() => {
-    try { return localStorage.getItem(OLD_TASKS_KEY) === "1"; } catch { return false; }
-  });
-  const oldTasks = useMemo(
-    () => tasks.filter((task) => !task.archived && task.id !== activeTaskId && task.updatedAt < oldCutoff),
-    [tasks, activeTaskId, oldCutoff],
-  );
-  const oldTaskIds = useMemo(() => new Set(oldTasks.map((task) => task.id)), [oldTasks]);
-  const toggleOldTasks = (): void => {
-    setOldOpen((value) => {
-      try { localStorage.setItem(OLD_TASKS_KEY, value ? "0" : "1"); } catch { /* 无存储时只影响本次会话 */ }
-      return !value;
-    });
-  };
 
   // 构建 DTO（过滤仅做 task 归档+筛选，effectiveArchived 由 shared/workspace-tree 统一过滤）
   const spacesDto = useMemo(() => {
@@ -890,19 +865,6 @@ export default function Sidebar({ onClose }: { onClose?: () => void } = {}): Rea
       </div>
       {dotsError && <div className="sidebar-empty" role="alert">{dotsError}</div>}
 
-      {attentionTasks.length > 0 && (
-        <div className="sidebar-attention">
-          <div className="sidebar-tree-header">
-            <span className="section-title">需要你看一眼</span>
-          </div>
-          <div className="sidebar-section-list">
-            {attentionTasks.slice(0, 4).map((task) => (
-              <div key={task.id}><TaskItem task={task} indent={taskIndent(0)} /></div>
-            ))}
-          </div>
-        </div>
-      )}
-
       {(() => {
         const independentRows = visibleRows.filter((r): r is Extract<VisibleRow, { kind: "task" }> =>
           r.kind === "task" && r.task.spaceId == null && !isGatewayConversation(r.task.id) && !pinnedTaskIdSet.has(r.task.id));
@@ -961,18 +923,7 @@ export default function Sidebar({ onClose }: { onClose?: () => void } = {}): Rea
                       <DesktopSectionRow icon={<IconFolder size={14} />} onClick={createRootWorkspace}>新建工作空间</DesktopSectionRow>
                       <DesktopSectionRow icon={<IconLink size={14} />} onClick={() => void openLocalFolder()}>绑定本地文件夹</DesktopSectionRow>
                     </div>
-                  ) : workspaceRows
-                    .filter((row) => !(row.kind === "task" && oldTaskIds.has(row.task.id)))
-                    .map((row) => <div key={row.key}>{renderRow(row)}</div>)}
-                  {oldTasks.length > 0 && (
-                    <button type="button" className="sidebar-old-tasks" aria-expanded={oldOpen}
-                      onClick={toggleOldTasks}>
-                      <span>{oldOpen ? "▾" : "▸"}</span> 7 天前 · {oldTasks.length} 条
-                    </button>
-                  )}
-                  {oldOpen && oldTasks.map((task) => (
-                    <div key={task.id}><TaskItem task={task} indent={taskIndent(0)} /></div>
-                  ))}
+                  ) : workspaceRows.map((row) => <div key={row.key}>{renderRow(row)}</div>)}
                 </div>
               </>
             )}

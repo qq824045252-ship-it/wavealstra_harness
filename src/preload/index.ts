@@ -11,7 +11,6 @@ import { DotsResidentIpc, type DotsResidentApi, type DotsResidentTestRequest, ty
 import { DotsGitHubAuthIpc, type DotsGitHubAuthApi } from "../shared/dots-github-auth";
 import { DotsImapAuthIpc, type DotsImapAuthApi } from "../shared/dots-imap-auth";
 import { DotsRenewalIpc, type DotsRenewalApi } from "../shared/dots-renewals";
-import { StarredMessageIpc, type StarredMessageApi } from "../shared/starred-message";
 import { DotsTodoIpc } from "../shared/agent-ipc";
 import type {
   DotsTodoCounts, DotsTodoDto, DotsTodoListRequest, DotsTodoSettings, DotsTodoStatus,
@@ -375,13 +374,6 @@ const api = {
   onThemeRequest: (callback: () => void): void => {
     ipcRenderer.on("theme:request", () => callback());
   },
-  /** #6 Alt+Space 全局热键：主进程注册成功后才回推，渲染层据此打开快捷面板。 */
-  onSpotlightRequest: (callback: () => void): (() => void) => {
-    const handler = (): void => callback();
-    ipcRenderer.on("spotlight:request", handler);
-    return () => ipcRenderer.removeListener("spotlight:request", handler);
-  },
-  spotlightRegistered: (): Promise<boolean> => ipcRenderer.invoke("spotlight:registered"),
   pickLocalFile: (editorPreview?: boolean): Promise<LocalFilePayload | null> =>
     ipcRenderer.invoke("workspace:pickLocalFile", editorPreview),
   pickLocalFolder: (): Promise<{ path: string; name: string } | null> =>
@@ -1624,16 +1616,6 @@ const api = {
     remove: (id: string) => ipcRenderer.invoke(DotsRenewalIpc.remove, id),
   } satisfies DotsRenewalApi,
   /** #17 消息星标：toggle 返回切换后的状态。 */
-  starredMessage: {
-    list: () => ipcRenderer.invoke(StarredMessageIpc.list),
-    toggle: (input: { taskId: string; messageId: string; excerpt: string }) =>
-      ipcRenderer.invoke(StarredMessageIpc.toggle, input),
-    remove: (input: { taskId: string; messageId: string }) => ipcRenderer.invoke(StarredMessageIpc.remove, input),
-  } satisfies StarredMessageApi,
-  /** #10 今日简报：只读预览，不写入任何数据。 */
-  dailyBriefing: {
-    preview: () => ipcRenderer.invoke("dots-resident:briefing-preview"),
-  },
   /** 稍后阅读入队（抓取与摘要在主进程完成）。 */
   dotsReadLater: {
     enqueue: (url: string) => ipcRenderer.invoke("dots-read-later:enqueue", url),

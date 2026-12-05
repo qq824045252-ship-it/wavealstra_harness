@@ -37,7 +37,7 @@ import { closeSync, copyFileSync, existsSync, openSync, statSync, writeFileSync 
 import { tmpdir, homedir } from "node:os";
 import { basename, extname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { app, BrowserWindow, crashReporter, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, protocol, shell } from "electron";
+import { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, protocol, shell } from "electron";
 import appIconPath from "./assets/app.ico?asset";
 import appPngPath from "../shared/assets/app.png?asset";
 import trayPngPath from "./assets/tray.png?asset";
@@ -247,8 +247,6 @@ import { RenewalExpiryResident, SqliteRenewalStore } from "./dots/residents/Rene
 import { ParcelResident } from "./dots/residents/ParcelResident";
 import { ImDigestResident, ImMessageBuffer } from "./dots/residents/ImDigestResident";import { MediaFeedResident } from "./dots/residents/MediaFeedResident";import { ReadLaterResident, SqliteReadLaterStore } from "./dots/residents/ReadLaterResident";import { QuickDropResident } from "./dots/residents/QuickDropResident";import { FocusPulseResident, SqliteFocusStore } from "./dots/residents/FocusPulseResident";import { readActiveWindow } from "./platform/foreground-window";import { DailyBriefingResident, type BriefingSource } from "./dots/residents/DailyBriefingResident";
 import { DotsRenewalIpc } from "../shared/dots-renewals";
-import { StarredMessageIpc, starredExcerpt } from "../shared/starred-message";
-import { StarredMessageStore } from "./starred/StarredMessageStore";
 import { DotsImapAuthIpc } from "../shared/dots-imap-auth";
 import { DotsGitHubAuthIpc } from "../shared/dots-github-auth";
 import { DotsProactiveDelivery } from "./dots/DotsProactiveDelivery";
@@ -1253,55 +1251,6 @@ function registerIpc(): void {
     focusPulse: dotsFocusPulse, dailyBriefing: dotsDailyBriefing,
     renewals: dotsRenewals, parcel: dotsParcel, imDigest: dotsImDigest });
   ipcMain.handle(DotsRenewalIpc.list, async event => { assertGoogleSettingsSender(event); return dotsRenewalStore.list(); });
-  // #17 消息星标：写入口唯一，列表按收藏时间倒序。
-  let spotlightRegistered = false;
-  // #6 Alt+Space：全局呼出快捷面板。注册失败（被别的应用占用）就保持未注册，UI 不假装可用。
-  ipcMain.handle("spotlight:registered", () => spotlightRegistered);
-  app.whenReady().then(() => {
-    try {
-      spotlightRegistered = globalShortcut.register("Alt+Space", () => {
-        for (const window of BrowserWindow.getAllWindows()) {
-          if (window.isDestroyed()) continue;
-          if (window.isMinimized()) window.restore();
-          window.show();
-          window.focus();
-          window.webContents.send("spotlight:request");
-        }
-      }) && globalShortcut.isRegistered("Alt+Space");
-    } catch { spotlightRegistered = false; }
-  });
-  app.once("will-quit", () => globalShortcut.unregister("Alt+Space"));
-  const starredMessages = new StarredMessageStore(db.connection);
-  ipcMain.handle(StarredMessageIpc.list, () => starredMessages.list());
-  ipcMain.handle(StarredMessageIpc.toggle, (_event, input: { taskId?: string; messageId?: string; excerpt?: string }) => {
-    if (!input?.taskId || !input.messageId) throw new Error("缺少 taskId 或 messageId。");
-    return starredMessages.toggle({ taskId: input.taskId, messageId: input.messageId,
-      excerpt: starredExcerpt(String(input.excerpt ?? "")) });
-  });
-  ipcMain.handle(StarredMessageIpc.remove, (_event, input: { taskId?: string; messageId?: string }) => {
-    if (input?.taskId && input.messageId) starredMessages.remove({ taskId: input.taskId, messageId: input.messageId });
-    return { starred: false as const };
-  });
-  // #10 今日简报（只读）：复用 DailyBriefingResident 的并发聚合 + 待办收件箱计数。
-  ipcMain.handle("dots-resident:briefing-preview", async () => {
-    const result = await dotsDailyBriefing.collect();
-    const counts = await todoInboxService.countAsync();
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
-    const doneToday = (await todoInboxService.listAsync({ statuses: ["done"], limit: 200 }))
-      .filter(todo => (todo.doneAt ?? 0) >= startOfToday.getTime()).length;
-    const section = (id: string) => result.lines.filter(line => line.section === id).map(line => line.text);
-    return {
-      sections: {
-        schedule: section("schedule"), todos: section("todos"), engineering: section("engineering"),
-        feeds: section("feeds"), focus: section("focus"),
-      },
-      failed: result.status.filter(item => !item.ok).map(item => item.label),
-      totalMs: result.totalMs,
-      todo: { unread: counts.unread, overdue: counts.overdue, open: counts.open },
-      doneToday,
-    };
-  });
   ipcMain.handle(DotsRenewalIpc.create, async (event, input: { title?: string; category?: string; dueAt?: number; cycle?: string; amount?: number }) => {
     assertGoogleSettingsSender(event);
     if (!input || typeof input.title !== "string" || !input.title.trim()) throw new Error("请填写台账名称。");

@@ -6,25 +6,3 @@
 .sidebar-mode-nav { display:flex; gap:4px; margin:2px 12px 18px; padding:4px; border:1px solid var(--border-default); border-radius:10px; }
 .sidebar-mode-nav button { display:flex; flex:1; justify-content:center; align-items:center; gap:6px; padding:8px 4px; color:var(--fg-secondary); border:0; border-radius:7px; background:transparent; font-size:12px; cursor:pointer; }
 .sidebar-mode-nav button[aria-current="page"] { background:var(--bg-elevated); color:var(--fg); box-shadow:var(--shadow-sm); font-weight:600; }
-
-/* #7 动态置顶：只在有「正在跑 / 等你确认」的任务时出现，空集合不占位。 */
-.sidebar-attention { margin-bottom: 6px; }
-
-/* #15 7 天前折叠行：低对比一行，默认收起让侧边栏更短。 */
-.sidebar-old-tasks {
-  display: block;
-  width: 100%;
-  margin: 4px 0 2px;
-  padding: 3px 8px;
-  border: 0;
-  background: none;
-  color: var(--fg-secondary);
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-  border-radius: 6px;
-  opacity: .72;
-}
-.sidebar-old-tasks:hover { opacity: 1; background: var(--chat-composer-surface); }
-.sidebar-old-tasks:focus-visible { outline: 2px solid var(--fg-secondary); outline-offset: 2px; }

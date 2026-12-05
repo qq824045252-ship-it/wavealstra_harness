@@ -1,14 +1,11 @@
 /** Ctrl+K 快捷切换的匹配与排序（纯函数，便于单测）。 */
-export type QuickEntryKind = "task" | "space" | "dots" | "star";
+export type QuickEntryKind = "task" | "space" | "dots";
 
 export interface QuickEntry {
   id: string;
   label: string;
   kind: QuickEntryKind;
   hint?: string;
-  /** kind=star 时用于直达：任务 id + 消息 id。 */
-  taskId?: string;
-  messageId?: string;
 }
 
 /**
