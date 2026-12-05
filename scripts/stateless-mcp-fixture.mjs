@@ -10,8 +10,11 @@ import { appendFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 
 const audit = process.argv[2];
-/** `stateless` (default): only server/discover. `legacy`: only initialize, like a pre-2026 SDK server. */
-const mode = process.argv[3] === "legacy" ? "legacy" : "stateless";
+/**
+ * `stateless` (default): only server/discover. `legacy`: only initialize, like a pre-2026 SDK server.
+ * `reject-all`: rejects initialize and every server/discover, so both connect attempts fail.
+ */
+const mode = process.argv[3] === "legacy" || process.argv[3] === "reject-all" ? process.argv[3] : "stateless";
 const events = [];
 const flush = () => (audit ? appendFile(audit, events.splice(0).map((event) => JSON.stringify(event) + "\n").join("")) : Promise.resolve());
 const record = async (event) => { events.push(event); await flush(); };
@@ -44,7 +47,7 @@ reader.on("line", (line) => {
       return;
     }
     if (method === "server/discover") {
-      if (sawInitialize || mode === "legacy") {
+      if (sawInitialize || mode === "legacy" || mode === "reject-all") {
         send({ jsonrpc: "2.0", id, error: { code: -32601, message: "this process already saw initialize" } });
         return;
       }

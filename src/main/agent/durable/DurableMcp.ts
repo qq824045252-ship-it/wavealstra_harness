@@ -190,7 +190,14 @@ export class DurableMcp implements ExternalEffectRecovery {
     } catch (error) {
       // Only an unpinned stdio server is retried, and only once: the retry speaks the stateless revision.
       if (state.config.protocol || !("command" in state.config) || !statelessRetry(error)) throw error;
-      return await this.open(name, state, STATELESS_PROTOCOL_VERSION, 5_000);
+      try {
+        return await this.open(name, state, STATELESS_PROTOCOL_VERSION, 5_000);
+      } catch {
+        // Pi reports the initialize rejection, not the retry's failure: that one is what the server
+        // actually said, and the retry's error would overwrite the diagnosis with a secondary symptom.
+        this.failure(name, state, error);
+        throw error;
+      }
     }
   }
 

@@ -19,16 +19,19 @@ const WASM_FILE = "pi-images.wasm";
 const IDLE_MS = 2_000;
 
 function resolveWasm(): string {
-  const override = process.env.MYBBUDDY_PI_IMAGES_WASM;
+  const override = process.env.MYBUDDY_PI_IMAGES_WASM;
   if (override && existsSync(override)) return override;
   // Electron 主进程：`__dirname` 是 out/main（打包后在 app.asar 内同样成立）。
   if (typeof __dirname === "string") {
     const bundled = join(__dirname, WASM_FILE);
     if (existsSync(bundled)) return bundled;
   }
-  // 开发工具以真 ESM 运行时才走得到这条；CJS bundle 里 import.meta.url 为空，抛错即落到下面。
-  const pkg = createRequire(import.meta.url).resolve("@earendil-works/pi-images/pi-images.wasm");
-  return pkg;
+  // 只有未打包形态（开发工具、单测）才走这条。pi-images 是 pi-durable 的传递依赖，pnpm 严格模式下
+  // 从本包直接解析它可能失败；按 build-pi-image-resize-assets.mjs 同样的方式，从 pi-durable 自己的
+  // package.json 解析，拿到的就是它运行时看到的同一个副本。
+  const anchor = typeof __filename === "string" ? __filename : import.meta.url;
+  const durable = createRequire(anchor).resolve("@earendil-works/pi-durable/package.json");
+  return createRequire(durable).resolve("@earendil-works/pi-images/pi-images.wasm");
 }
 
 let processor: Promise<ImageProcessor> | null = null;

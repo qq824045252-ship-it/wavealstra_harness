@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import type { LoadedMcpConfig, McpOAuthCredentialStore, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { McpInitializeRejectedError } from "@earendil-works/pi-mcp";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { DurableMcp } from "../src/main/agent/durable/DurableMcp";
 
@@ -24,7 +25,7 @@ function events(path: string): AuditEvent[] {
   } catch { return []; }
 }
 
-function config(server: { name: string; protocol?: "auto" | "2026-07-28"; mode?: "legacy" }, audit: string): LoadedMcpConfig {
+function config(server: { name: string; protocol?: "auto" | "2026-07-28"; mode?: "legacy" | "reject-all" }, audit: string): LoadedMcpConfig {
   return {
     servers: [{
       name: server.name,
@@ -107,6 +108,24 @@ function textOf(result: { output?: readonly { type: string; text?: string }[] })
     assert.notEqual(statelessIdentity, legacyIdentity, "协议参与身份摘要，切换协议使旧回执失效");
   } finally { await stateless.close(); await legacy.close(); }
   console.log("  ✓ 协议进入 connectionIdentity");
+}
+
+// ── 4) 两次都失败：只重启一次，并抛出首次 initialize 拒绝（Pi 1.8 的 reported = rejected ?? error） ──
+{
+  const audit = join(root, "both-fail.jsonl");
+  const host = await DurableMcp.open(config({ name: "broken", mode: "reject-all" }, audit), {} as McpOAuthCredentialStore, {} as ModelRuntime, process.cwd());
+  try {
+    await assert.rejects(
+      host.hasRequiredCapability("broken", undefined, ctx as never),
+      (error: unknown) => {
+        assert.ok(error instanceof McpInitializeRejectedError, `两次都失败时抛首次 initialize 拒绝（实得 ${(error as Error)?.name}）`);
+        return true;
+      },
+    );
+    assert.equal(events(audit).filter((entry) => entry.event === "start").length, 2, "仍然只重启一次，不无限重试");
+    assert.ok(host.errors.some((message) => message.startsWith("broken: ")), "错误被记录到服务器状态");
+  } finally { await host.close(); }
+  console.log("  ✓ 两次都失败：抛出首次拒绝错误，只重启一次");
 }
 
 rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 120 });
