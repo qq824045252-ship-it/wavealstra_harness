@@ -10,7 +10,8 @@ export function pstackSettingsPath(myBuddyDir: string): string {
 }
 
 /**
- * 每个任务装配 pstack 时读取一次：改完 pstack.json 后从下一条消息生效。
+ * 装配 potato 任务时读取一次（用于子代理默认项），并且每次 pstack 工具调用都会重读：
+ * 改完 pstack.json 后，下一次 status/start 就使用新配置；已启动的运行仍沿用 start 时的快照。
  * 文件缺失用出厂默认；文件损坏直接抛出，避免静默用默认值覆盖用户配置。
  */
 export function loadPstackSettings(myBuddyDir: string): PstackSettings {

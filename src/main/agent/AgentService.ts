@@ -2143,7 +2143,9 @@ export class AgentService {
     const pstackTag = task.welcomeMode === "coding" && task.modePresetId === POTATO_TAG_ID;
     const workflowSettings = pstackTag ? loadPstackSettings(getMyBuddyDir()) : undefined;
     const workflow = workflowSettings && (await import("./pstack/PstackWorkflow")).createPstackWorkflow({
-      taskId: task.id, cwd, settings: () => workflowSettings,
+      // 每次工具调用都重读外置配置：改完 pstack.json，下一次 status/start 就用新配置；
+      // 已启动的运行沿用 start 时写进 run.config 的快照。
+      taskId: task.id, cwd, settings: () => loadPstackSettings(getMyBuddyDir()),
       tag: resolveModePreset(this.modeProfiles.getProfile("coding").policy, task.modePresetId),
       active: () => this.pstackActive(this.db.getTask(task.id)),
       githubAvailable: () => this.durableAssembly(this.db.getTask(task.id) ?? task).mcpFilter.enabled.includes("github"),

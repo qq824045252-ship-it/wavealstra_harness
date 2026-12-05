@@ -51,18 +51,22 @@ export function createPstackDelegate(options: WorkflowOptions): ToolRegistration
     name: "pstack_delegate", executionMode: "sequential", replay: "safe",
     description: "Dispatch the configured role for this stage. Supply one shared task or one task per worker. For investigation, include the complete proposed answer in answerDraft. For a decision trail use purpose=decisions and role=judgment. The host records child IDs, actual models and findings.",
     parameters: Type.Object({ role: Type.String(), tasks: Type.Array(Type.String({ minLength: 1 }), { minItems: 1, maxItems: 200 }),
-      purpose: Type.Optional(Type.Union([Type.Literal("stage"), Type.Literal("thermos"), Type.Literal("decisions")])),
+      purpose: Type.Optional(Type.Union([Type.Literal("stage"), Type.Literal("decisions")])),
       answerDraft: Type.Optional(Type.String({ minLength: 1, maxLength: 24000, description: "Exact user-facing investigation result to review. Revise this text after a substantive finding. The accepted text is delivered to the user." })) }),
     async execute({ role, tasks, purpose, answerDraft }, api, ctx) {
       let details: { participants: z.infer<typeof dispatchParticipants>["results"] } | undefined;
       try {
         checked(options, ctx); await owner(api, ctx);
+        // Thermos 已从 schema 下线：旧会话或回放里残留的 purpose=thermos 仍明确拒绝，
+        // 而不是静默降级成一次阶段派发。底层评审实现保留，但不经这个入口可达。
+        const requestedPurpose: string | undefined = purpose;
+        if (requestedPurpose === "thermos")
+          throw new Error("Thermos 深度质量评审已停用：用 pstack_delegate(purpose=stage) 派发当前阶段角色。");
         const run = await state(api, ctx);
         if (!run || run.task !== options.taskId || run.phase !== "running") throw new Error("Start or resume the workflow first.");
         if (run.operations.includes(api.taskId)) return success("Dispatch already recorded. Read workflow status.");
         const settings = runSettings(run), stage = playbookFor(run).stages[run.stage];
-        const thermos = purpose === "thermos";
-        if (thermos) throw new Error("Thermos 深度质量评审已停用：用 pstack_delegate(purpose=stage) 派发当前阶段角色。");
+        const thermos = requestedPurpose === "thermos";
         const decisions = purpose === "decisions";
         if (decisions && (role !== "judgment" || !settings.skills["show-me-your-work"]?.enabled)) throw new Error("Decision audit requires the enabled decision trail and the judgment role.");
         if (!thermos && !decisions && (!stage || !Object.hasOwn(settings.roles, role))) throw new Error("No active stage or configured role.");
