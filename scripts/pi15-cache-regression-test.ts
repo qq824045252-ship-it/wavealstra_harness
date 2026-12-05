@@ -162,10 +162,11 @@ try {
       const row = await capture(item.label, magpieResponsesModel({ ...baseModel, compat: item.compat }), initial, { cacheRetention: item.retention });
       assert.equal(row.body.prompt_cache_retention, item.expectedRetention); assert.deepEqual(row.body.prompt_cache_options, item.expectedOptions);
       assert.equal(row.body.prompt_cache_key, item.retention === "none" ? undefined : "pi15-fixed-session");
-      assert.equal(row.headers.session_id, item.retention === "none" ? undefined : sha("pi15-fixed-session")); assert.equal(row.headers["x-client-request-id"], item.retention === "none" ? undefined : sha("pi15-fixed-session"));
+      // Pi 1.8 的 openai-responses 默认亲和头是 `session-id`（1.5 时叫 `session_id`）；completions 仍用 `session_id`。
+      assert.equal(row.headers["session-id"], item.retention === "none" ? undefined : sha("pi15-fixed-session")); assert.equal(row.headers["x-client-request-id"], item.retention === "none" ? undefined : sha("pi15-fixed-session"));
     }
     const noSession = await capture("openai-nosession", magpieResponsesModel({ ...baseModel, compat: { sessionAffinityFormat: "openai-nosession" } }), initial);
-    assert.equal(noSession.headers.session_id, undefined); assert.equal(noSession.headers["x-client-request-id"], sha("pi15-fixed-session")); assert.equal(noSession.body.prompt_cache_key, "pi15-fixed-session");
+    assert.equal(noSession.headers["session-id"], undefined); assert.equal(noSession.headers["x-client-request-id"], sha("pi15-fixed-session")); assert.equal(noSession.body.prompt_cache_key, "pi15-fixed-session");
     const override = await capture("header-override", magpieResponsesModel(baseModel), initial, { headers: { session_id: "explicit-affinity" } });
     assert.equal(override.headers.session_id, sha("explicit-affinity")); assert.equal(override.body.prompt_cache_key, "pi15-fixed-session");
   });

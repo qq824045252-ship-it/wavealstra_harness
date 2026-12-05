@@ -22,7 +22,9 @@ const KINDS = new Set(['message', 'reasoning', 'function_call', 'function_call_o
 export const CACHE_TRACE_OPERATIONS = ['prompt', 'stream', 'compact', 'navigate', 'capability'] as const;
 export type CacheTraceOperation = (typeof CACHE_TRACE_OPERATIONS)[number];
 const ROLES = new Set(['system', 'developer', 'user', 'assistant', 'tool']);
-const AFFINITY_HEADERS = ['session_id', 'conversation_id', 'x-session-id', 'x-client-session-id', 'user-agent', 'openai-beta',
+// Pi 1.8 在 openai-responses 里把会话亲和头从 `session_id` 改名为 `session-id`（openai-completions 仍是
+// `session_id`）；两个名字都要认，否则缓存诊断会漏掉亲和头、把命中错记成「无亲和」。
+const AFFINITY_HEADERS = ['session-id', 'session_id', 'conversation_id', 'x-session-id', 'x-client-session-id', 'user-agent', 'openai-beta',
   'authorization', 'api-key', 'x-api-key', 'openai-organization', 'openai-project', 'chatgpt-account-id'];
 const RESPONSE_TERMINALS = new Set(['response.completed', 'response.incomplete', 'response.failed']);
 const RESPONSE_STATUSES = new Set(['completed', 'incomplete', 'failed', 'cancelled', 'in_progress', 'queued']);
