@@ -9,11 +9,22 @@ export type RssResponse = RssValidators & { entries?: RssEntry[] };
 
 const feedLimit = 1024 * 1024;
 const summaryLimit = 500;
+const titleLimit = 180;
+/** Fallback headline taken from the summary when a feed ships no <title> of its own. */
+const fallbackTitleLimit = 120;
 const elementName = (node: Element) => (node.localName ?? node.tagName).toLowerCase();
 const children = (node: Element) => Array.from(node.childNodes)
   .filter((child): child is Element => child.nodeType === 1);
 const child = (node: Element, name: string) => children(node).find(item => elementName(item) === name);
-const text = (node: Element, name: string) => child(node, name)?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+/**
+ * Text of a child element with whitespace folded. CDATA sections come back through `textContent`,
+ * but some feeds double-encode them, so a residual wrapper is stripped instead of leaking markup
+ * into a title.
+ */
+const text = (node: Element, name: string) => child(node, name)?.textContent
+  ?.replace(/<!\[CDATA\[|\]\]>/g, "")
+  .replace(/\s+/g, " ")
+  .trim() ?? "";
 
 const namedEntities: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " " };
 function decodeEntity(_match: string, token: string) {
@@ -61,13 +72,16 @@ export function parseDotsRss(xml: string, base: string): RssEntry[] {
   if (!container || !["rss", "feed", "rdf"].includes(format)) throw new Error("网址没有返回 RSS 或 Atom 订阅。");
   const unique = new Map<string, RssEntry>();
   for (const entry of children(container).filter(node => elementName(node) === (format === "feed" ? "entry" : "item")).slice(0, 300)) {
-    const title = text(entry, "title").slice(0, 180);
+    const summary = entrySummary(entry, format === "feed" ? ["summary", "content"] : ["description", "encoded", "summary", "content"]);
+    // 公众号、早报类 RSSHub 源经常不写 <title>：整条丢掉会让推送只剩「发现 N 条新内容」。
+    // 标题缺失时用摘要首行兜底（上限 120 字），保证每条都有可读标题。
+    // 标题偶尔是 CDATA 里的 HTML（`<b>…</b>`）：和正文一样剥标记，别把标签原样喂给模型。
+    const title = (plainText(text(entry, "title")).slice(0, titleLimit) || (summary ?? "").slice(0, fallbackTitleLimit).trim());
     const atomLink = children(entry).find(node => node.localName === "link" && (!node.getAttribute("rel") || node.getAttribute("rel") === "alternate"));
     const link = atomLink?.getAttribute("href") || text(entry, "link");
     const url = link && discoveryUrl(link, base);
     if (!title || !url) continue;
     const id = createHash("sha256").update(text(entry, format === "feed" ? "id" : "guid") || url).digest("hex");
-    const summary = entrySummary(entry, format === "feed" ? ["summary", "content"] : ["description", "encoded", "summary", "content"]);
     unique.set(id, { id, title, url, ...(summary ? { summary } : {}) });
   }
   return [...unique.values()];

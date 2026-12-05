@@ -191,7 +191,7 @@ export function dotsExtension(actions: DotsActions, settings: () => Partial<Dots
         if (resident && !isDotsAutomaticInput(latest?.id ?? invocation.sourceUserMessageId ?? "")) {
           const enabled = dotsOperationEnabled(settings(), `resident.${resident}`);
           const details = { status: "direct_read_required", source: resident, message: enabled
-            ? "请调用 dots_resident_read 获取结果并在本对话回复。" : "这项常驻工具调用已关闭，请告知用户可在 Dots 设置 → 工具与操作中启用。" };
+            ? "用 dots_resident_read 直接读出来回答即可，不用派工。" : "这项常驻能力当前未开启，可以告诉用户去 Dots 设置里打开。" };
           return { content: [{ type: "text", text: JSON.stringify(details) }], details };
         }
       }

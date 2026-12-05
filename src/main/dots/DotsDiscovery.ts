@@ -272,7 +272,10 @@ export class DotsDiscovery {
     const items = state.queue.slice(0, 8).map(({ title, url, summary }) => ({ title, url, summary }));
     this.deliver({ key: `${key}:${digest([feed.url, ...state.queue.map(item => item.id)])}`, source: "RSS", title: `Dots · RSS · ${feed.name}`,
       intro: `发现 ${state.queue.length} 条新内容。`, items,
-      body: `发现 ${state.queue.length} 条新内容。\n` + items.slice(0, 4).map(item => item.title).join("\n") });
+      // 与 Dream 同口径：正文带上标题和简短摘要，落进 dots_todos 与通知时能直接看出讲了什么，
+      // 不再只有「发现 N 条新内容」这一行。
+      body: `发现 ${state.queue.length} 条新内容。\n`
+        + items.slice(0, 4).map(item => item.title + (item.summary ? " · " + item.summary.slice(0, 120) : "")).join("\n") });
     this.save(key, { ...state, queue: [] });
   }
 
