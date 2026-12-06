@@ -840,7 +840,7 @@ export class AgentService {
         const settings = createAgentSettingsManager(process.cwd(), getMyBuddyDir());
         const response = await withModelInvocationSettings(settings, () => this.modelRuntime!.completeSimple(model, {
           systemPrompt: reflectionPrompt, messages: [{ role: "user", content: JSON.stringify(input), timestamp: Date.now() }],
-        }, { maxTokens: Math.min(model.maxTokens || 1800,1800), reasoning: "low", cacheRetention: "none", signal }));
+        }, { maxTokens: Math.min(model.maxTokens || 4096, 4096), reasoning: "low", cacheRetention: "none", signal }));
         if (response.stopReason !== "stop") throw new Error(response.errorMessage || "归因未完整返回");
         return response.content.flatMap(p => p.type === "text" ? [p.text] : []).join("\n");
       },
@@ -850,21 +850,31 @@ export class AgentService {
     }, {
       apply: ({ key, title, content, scope }) => {
         if (!this.settingsStore.read().memoryEnabled) throw new Error("记忆功能未开启，无法采纳为长期规则");
-        // Adoption keeps the finding's own scope; widening a task observation to
-        // a global rule would apply it to every task that never showed the problem.
-        const scopeType = (scope.kind === "project" ? "project"
+        // Adoption binds to the finding's own project/workspace when the source task belongs to one,
+        // keeping Dots isolated on task:mybuddy-dots and standalone tasks on their own task scope.
+        let scopeType: "project" | "workspace" | "task" = scope.kind === "project" ? "project"
           : scope.kind === "workspace" ? "workspace"
-          : "task") as "project" | "workspace" | "task";
-        const scopeId = scope.id;
+          : "task";
+        let scopeId = scope.id;
+        if (scopeType === "task" && scope.id !== DOTS_TASK_ID) {
+          const sourceTask = this.db.getTask(scope.id);
+          if (sourceTask?.projectId) {
+            scopeType = "project";
+            scopeId = sourceTask.projectId;
+          } else if (sourceTask?.spaceId) {
+            scopeType = "workspace";
+            scopeId = sourceTask.spaceId;
+          }
+        }
         const created = this.memoryService.create({
           kind: "constraint",
           title,
           content,
-          importance: 2,
+          importance: 3,
           confidence: 0.95,
           explicit: true,
           sourceType: "user",
-          sourceTaskId: scopeType === "task" ? scope.id : undefined,
+          sourceTaskId: scope.kind === "task" ? scope.id : undefined,
           scopeType,
           scopeId,
           metadata: { improvementRuleKey: key },
@@ -876,6 +886,7 @@ export class AgentService {
         try { this.memoryService.forget(memoryId); } catch { /* already forgotten */ }
         this.notifyMemoryChanged({ scope: "settings" });
       },
+      isActive: (memoryId) => this.memoryService.get(memoryId)?.status === "active",
     });
     this.expertBindings = new TaskExpertBindingService(db, this.expertsService, {
       resolveSkillDirectory: (id) => {

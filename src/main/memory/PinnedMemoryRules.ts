@@ -44,7 +44,7 @@ export function resolvePinnedMemoryRules(
 ): PinnedMemoryRulesSnapshot {
   const isDots = scope.taskId === DOTS_TASK_ID;
   const track: "dots" | "task" = isDots ? "dots" : "task";
-  const scopeTypes: MemoryScopeType[] = isDots ? ["task"] : ["project", "workspace"];
+  const scopeTypes: MemoryScopeType[] = isDots ? ["task"] : ["task", "project", "workspace"];
 
   const request: MemorySearchRequest = {
     ...scope,

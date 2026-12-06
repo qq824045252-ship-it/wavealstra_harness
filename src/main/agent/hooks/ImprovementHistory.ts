@@ -11,7 +11,7 @@ import { missingFile, readMapping } from "./ReadRecoveryHints";
 import { asksHandoff, asksProgress, claimsDelivery, confirmsReadback, fingerprint, matchesReadbackTarget, messageText, nestedReadbackTools, reportsBlocker, requestFeatures, requirementTopics, sameRead, scopeCorrection, type ReadResult } from "./ImprovementDecisions";
 import { matchingNativeExecutionReceipt, nativeExecutionSucceeded, nativeFileVersion } from "../../../shared/native-execution-receipt";
 
-const analysisVersion = 3;
+const analysisVersion = 4;
 interface ToolObservation extends ReadResult { tool: string; entry: number; elapsed: number }
 
 export interface HistoryState {
@@ -81,7 +81,7 @@ function consume(state: HistoryState, entry: EntryRecord, identity: HistoryIdent
       const old = state.answer;
       const trimmedText = text.trim();
       const explicitCorrection = trimmedText.length > 0 && trimmedText.length <= 400 && (
-        /(?:你(?:漏了|漏掉|弄错|搞错|写错|改错|理解错|记错|忘了|没记住)|这不是我(?:要求|要)的|不是这样|不对[，,。！!\s]|搞错了|弄错了|重做|重新(?:做|来|写)|怎么还是|又忘了|还是不对|没按(?:我说的|要求)|根本没(?:效果|生效|用))/.test(trimmedText)
+        /(?:你(?:漏了|漏掉|弄错|搞错|写错|改错|理解错|记错|忘了|没记住)|这不是我(?:要求|要)的|不是这样|不对(?:$|[，,。！!\s啊呀吧])|搞错了|弄错了|改错了|没改对|重做|重新(?:做|来|写)|怎么还是|又忘了|还是不对|还是有问题|还有问题|没按(?:我说的|要求)|没生效|根本没(?:效果|生效|用))/.test(trimmedText)
         || /\b(?:you missed|that'?s (?:wrong|incorrect)|not what i asked|redo|still broken|you forgot)\b/i.test(trimmedText)
       );
       const progress = human && asksProgress(text) ? { entry: entry.id, at: m.timestamp } : undefined;
@@ -97,7 +97,7 @@ function consume(state: HistoryState, entry: EntryRecord, identity: HistoryIdent
           emit("deliveryContract", old.id, m.timestamp, { contract: JSON.stringify(state.delivery.contract) },
             old.generation, state.delivery.input);
         else if (explicitCorrection)
-          emit("correction", old.id, m.timestamp, { pattern: fingerprint([state.requirements ?? [], text.trim().replace(/\s+/g, " ").slice(0, 400)]) });
+          emit("correction", old.id, m.timestamp, { pattern: state.requirements?.length ? fingerprint(state.requirements) : "general" });
       } else if (human && entry.kind === STEER_ENTRY_KIND && state.input && state.lastAction && explicitCorrection)
         emit("correction",state.lastAction,m.timestamp);
       const hasPriorAnswer = Boolean(old);
@@ -173,8 +173,8 @@ function consume(state: HistoryState, entry: EntryRecord, identity: HistoryIdent
         const recent = state.tools;
         if (recent.length >= 2) {
           const prev = recent[recent.length - 2]!, curr = recent[recent.length - 1]!;
-          if (prev.tool === curr.tool && prev.error && curr.error && !state.features.explicitRetry) {
-            emit("retry", prev.entry, m.timestamp, { repeatedReadFailure: true, explicitRetry: false, tool: curr.tool });
+          if (prev.tool === curr.tool && prev.error && curr.error && (prev.args === curr.args || prev.result === curr.result) && !state.features.explicitRetry) {
+            emit("retry", prev.entry, m.timestamp, { repeatedToolFailure: true, explicitRetry: false, tool: curr.tool });
           } else if (prev.tool === curr.tool && prev.error && !curr.error && prev.args !== curr.args) {
             emit("recovery", prev.entry, m.timestamp, { tool: curr.tool });
           }

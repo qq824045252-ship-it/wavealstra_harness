@@ -50,6 +50,7 @@ export class NativeImprovementService {
     private readonly ruleActions?: {
       apply(input: { key: string; title: string; content: string; scope: { kind: string; id: string } }): { id: string };
       forget(memoryId: string): void;
+      isActive?(memoryId: string): boolean;
     }) {
     this.ledger = new Database(path);
     this.ledger.pragma("journal_mode = WAL");
@@ -194,6 +195,7 @@ export class NativeImprovementService {
     const save = this.ledger.prepare("INSERT INTO checkpoints VALUES(?,?,?) ON CONFLICT(task,conversation) DO UPDATE SET state=excluded.state");
     for (const { task_id: taskId, directory } of bindings) {
       if (this.stopping) return;
+      if (!this.app.getTask(taskId)) { this.progress.done++; continue; }
       try {
         const seen = new Set<number>();
         await scanImprovementHistory(taskId, directory, identity => {
@@ -206,7 +208,11 @@ export class NativeImprovementService {
             let added = 0;
             for (const o of observations) {
               const scope = o.kind === "readPath" ? { kind: "task", id: taskId } : scoped(o, task);
-              const key = o.kind === "readPath" ? fingerprint([o.kind,scope,o.replay]) : (o.kind === "correction" || o.kind === "oscillation" || o.kind === "sequence") ? fingerprint([o.kind, scope, o.replay.pattern ?? [taskId,identity.conversationId,o.source.entry]]) : fingerprint([o.kind, scope]);
+              const key = o.kind === "readPath" ? fingerprint([o.kind,scope,o.replay])
+                : o.kind === "retry" && typeof o.replay.tool === "string" && o.replay.tool !== "read" ? fingerprint([o.kind, scope, o.replay.tool])
+                : o.kind === "correction" ? fingerprint([o.kind, scope, o.replay.pattern ?? "general"])
+                : (o.kind === "oscillation" || o.kind === "sequence") ? fingerprint([o.kind, scope, o.replay.pattern ?? [taskId,identity.conversationId,o.source.entry]])
+                : fingerprint([o.kind, scope]);
               added += insert.run(key, o.kind, JSON.stringify(scope), taskId, identity.conversationId, o.source.entry, JSON.stringify(o.source),
                 JSON.stringify(o.replay), o.priorGeneration ?? null).changes;
               if(o.kind==="deliveryContract") this.packages.correction(o.source);
@@ -293,6 +299,7 @@ export class NativeImprovementService {
         if (!actual) continue;
         // The pre-decision evidence must actually trigger the proposed action, in addition to the maintained controls.
         const replay = JSON.parse(actual.replay);
+        if (g.kind === "retry" && (replay.repeatedReadFailure !== true || (typeof replay.tool === "string" && replay.tool !== "read"))) continue;
         const reserved = this.reserve(g.key,week);
         if (!reserved) continue;
         if (await this.hooks.check(draft, replay) !== draft.cases[0].expected) throw new Error("原始决策输入未复现");
@@ -316,31 +323,34 @@ export class NativeImprovementService {
       this.packages.followup(w,now);
       await writeImprovementWeek(this.output,this.report(w),w,this.packages.replays(w));
       this.ledger.prepare("DELETE FROM improvement_dirty_weeks WHERE week=?").run(w);
-      if(w===week || !issues.length)this.ledger.prepare("UPDATE cycles SET finished=? WHERE week=?").run(Number(!issues.length),w);
+      this.ledger.prepare("UPDATE cycles SET finished=1 WHERE week=?").run(w);
     }
-    if (!issues.length) {
-      this.ledger.prepare("INSERT OR IGNORE INTO child_review_weeks VALUES(?)").run(week);
-      this.ledger.prepare("INSERT OR IGNORE INTO release_review_weeks VALUES(?)").run(week);
-    }
+    this.ledger.prepare("INSERT OR IGNORE INTO child_review_weeks VALUES(?)").run(week);
+    this.ledger.prepare("INSERT OR IGNORE INTO release_review_weeks VALUES(?)").run(week);
   }
   private async assess(week: string, reviewer: Reviewer) {
+    this.ledger.prepare("DELETE FROM assessments WHERE week=? AND error='运行中'").run(week);
     const pending = this.ledger.prepare(`
       SELECT o.key,o.source FROM observations o
       JOIN (SELECT key,MAX(rowid) latest,COUNT(*) total FROM observations
         WHERE kind IN ('correction','retry','handoff','redundant','recovery','childDelivery','childSteer','deliveryContract','oscillation','sequence','progress') GROUP BY key HAVING kind<>'sequence' OR count(DISTINCT json_array(task,conversation,json_extract(source,'$.input')))>=2) b ON b.latest=o.rowid
       WHERE NOT EXISTS (SELECT 1 FROM assessments a WHERE a.key=o.key
-        AND ((a.week=? AND COALESCE(a.error,'')<>'运行中') OR (a.source=o.source AND a.assessment IS NOT NULL)))
-      ORDER BY b.total DESC,o.rowid DESC`).all(week) as { key: string; source: string }[];
+        AND a.assessment IS NOT NULL AND (a.week=? OR a.source=o.source))
+      ORDER BY CASE o.kind
+        WHEN 'correction' THEN 0 WHEN 'deliveryContract' THEN 1 WHEN 'childDelivery' THEN 2
+        WHEN 'childSteer' THEN 3 WHEN 'scope' THEN 4 WHEN 'readback' THEN 5 ELSE 6 END,
+        b.total DESC,o.rowid DESC`).all(week) as { key: string; source: string }[];
     for (const candidate of pending) {
       if (this.stopping) return;
       const s = JSON.parse(candidate.source) as ObservationSource;
       const stamp = reviewer.scope(s.taskId);
       const binding = this.app.connection.prepare("SELECT directory FROM durable_bot_bindings WHERE task_id=?").pluck().get(s.taskId);
       if (!stamp || typeof binding !== "string") continue;
-      const reserved = this.ledger.prepare(`INSERT OR IGNORE INTO assessments
-        SELECT @key,@week,@source,NULL,'运行中' WHERE (SELECT COUNT(*) FROM assessments WHERE week=@week)<15`)
+      const activeCount = Number(this.ledger.prepare("SELECT COUNT(*) FROM assessments WHERE week=? AND (assessment IS NOT NULL OR error='运行中')").pluck().get(week));
+      if (activeCount >= 15) break;
+      this.ledger.prepare(`INSERT INTO assessments(key,week,source,assessment,error) VALUES(@key,@week,@source,NULL,'运行中')
+        ON CONFLICT(key,week) DO UPDATE SET source=excluded.source,assessment=NULL,error='运行中' WHERE assessments.assessment IS NULL`)
         .run({ key: candidate.key, week, source: candidate.source });
-      if (!reserved.changes && !this.ledger.prepare("SELECT 1 FROM assessments WHERE key=? AND week=? AND error='运行中'").get(candidate.key,week)) continue;
       try {
         const input = await this.evidence(binding,s);
         if (this.stopping || reviewer.scope(s.taskId) !== stamp) continue;
@@ -362,12 +372,19 @@ export class NativeImprovementService {
     const items = this.groups().map((g): ImprovementItem => {
       const m = managed.get(g.key), h = m && this.hooks.find(m.hook);
       const hint = g.kind === "readPath" && this.readHints.state(g.key);
-      const [title,cause,change,proof] = cards[g.kind];
+      const [baseTitle,cause,change,proof] = cards[g.kind];
+      const latestReplay = g.kind === "retry" ? this.ledger.prepare("SELECT replay FROM observations WHERE key=? ORDER BY rowid DESC LIMIT 1").pluck().get(g.key) as string | undefined : undefined;
+      const retryTool = latestReplay ? (JSON.parse(latestReplay) as { tool?: unknown }).tool : undefined;
+      const title = g.kind === "retry" && typeof retryTool === "string" && retryTool !== "read" ? `工具 ${retryTool} 连续失败` : baseTitle;
       const sourceRows = this.ledger.prepare("SELECT source FROM observations WHERE key=? ORDER BY rowid DESC LIMIT 8").pluck().all(g.key) as string[];
       const scope = JSON.parse(g.scope) as { kind: string; id: string };
       const sources = sourceRows.map(s => JSON.parse(s) as ObservationSource);
       const bundle=active.get(g.key);
-      const applied = this.ledger.prepare("SELECT memory_id,rule_text,enabled FROM applied_rules WHERE key=?").get(g.key) as { memory_id: string; rule_text: string; enabled: number } | undefined;
+      let applied = this.ledger.prepare("SELECT memory_id,rule_text,enabled FROM applied_rules WHERE key=?").get(g.key) as { memory_id: string; rule_text: string; enabled: number } | undefined;
+      if (applied?.enabled && this.ruleActions?.isActive && !this.ruleActions.isActive(applied.memory_id)) {
+        this.ledger.prepare("UPDATE applied_rules SET enabled=0 WHERE key=?").run(g.key);
+        applied = { ...applied, enabled: 0 };
+      }
       const pendingReason=!bundle && g.kind==="deliveryContract" ? this.ledger.prepare("SELECT reason FROM improvement_unverified WHERE key=?").pluck().get(g.key) as string|undefined : undefined;
       const assessment = this.ledger.prepare("SELECT assessment,source FROM assessments WHERE key=? AND assessment IS NOT NULL ORDER BY week DESC LIMIT 1").get(g.key) as {assessment:string; source:string} | undefined;
       const recurrences = m ? (this.ledger.prepare("SELECT task,conversation,generation FROM observations WHERE key=? AND generation IS NOT NULL AND json_extract(source,'$.at')>=?").all(g.key,m.installed) as {task:string; conversation:string; generation:number}[])
@@ -389,13 +406,17 @@ export class NativeImprovementService {
       const m=this.packages.metrics(r.week);
       const costs=this.ledger.prepare("SELECT duration,requests FROM weekly_cost WHERE week=?").get(r.week) as {duration:number;requests:number}|undefined;
       const inputs=this.ledger.prepare("SELECT count(*) inputs,count(CASE WHEN eligible=1 THEN 1 END) eligible FROM improvement_inputs WHERE at>=? AND at<?").get(start,end) as {inputs:number;eligible:number};
-      const corrections=Number(this.ledger.prepare("SELECT count(*) FROM observations WHERE kind='deliveryContract' AND json_extract(source,'$.at')>=? AND json_extract(source,'$.at')<?").pluck().get(start,end));
+      const corrections=Number(this.ledger.prepare("SELECT count(*) FROM observations WHERE kind IN ('deliveryContract','correction','scope') AND json_extract(source,'$.at')>=? AND json_extract(source,'$.at')<?").pluck().get(start,end));
       const executions=Number(this.ledger.prepare("SELECT count(*) FROM improvement_uses WHERE kind='tool' AND event='executed' AND at>=? AND at<?").pluck().get(start,end));
       return {...m,durationMs:costs?.duration??0,modelRequests:costs?.requests??0,toolCalls:executions,userInputs:inputs.inputs,opportunities:inputs.eligible,corrections};
     });
-    return { items, children,packages,outcomes:this.packages.outcomes(),versionEvidence:this.packages.versionEvidence(),weeklyMetrics,progress:{...this.progress}, runs: runs.map(r => ({ ...r, issues: [...JSON.parse(r.issues),
-      ...this.ledger.prepare("SELECT error FROM assessments WHERE week=? AND error IS NOT NULL").pluck().all(r.week).map(e => "AI 归因 · " + String(e))],
-      followup: (this.ledger.prepare("SELECT metrics FROM followup WHERE week=? ORDER BY key").pluck().all(r.week) as string[]).map(s => JSON.parse(s)) })) };
+    return { items, children,packages,outcomes:this.packages.outcomes(),versionEvidence:this.packages.versionEvidence(),weeklyMetrics,progress:{...this.progress}, runs: runs.map(r => {
+      const start = Date.parse(r.week + "T00:00:00Z"), end = start + 7 * day;
+      const adopted = Number(this.ledger.prepare("SELECT COUNT(*) FROM applied_rules WHERE enabled=1 AND applied_at>=? AND applied_at<?").pluck().get(start, end));
+      return { ...r, published: r.published + adopted, issues: [...JSON.parse(r.issues),
+        ...this.ledger.prepare("SELECT error FROM assessments WHERE week=? AND error IS NOT NULL AND error<>'运行中'").pluck().all(r.week).map(e => "AI 归因 · " + String(e))],
+        followup: (this.ledger.prepare("SELECT metrics FROM followup WHERE week=? ORDER BY key").pluck().all(r.week) as string[]).map(s => JSON.parse(s)) };
+    }) };
   }
   apply(key: string): ImprovementReport {
     if (!this.ruleActions) throw new Error("当前环境未启用规则采纳");
