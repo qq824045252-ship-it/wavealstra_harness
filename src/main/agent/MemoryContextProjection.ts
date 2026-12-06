@@ -1,4 +1,6 @@
 import { dotsRecordApplicability } from "../memory/DotsRevisionSource";
+import { buildDynamicWorkingProfile } from "../memory/DynamicWorkingProfile";
+import { formatMemoryTemporalBadge, isMemoryTemporallyActive } from "../memory/MemoryTemporal";
 import { dotsEvidenceRange, dotsPreferenceQuote, dotsQueryTerms, type DotsUserQuote, type EvidenceRange } from "./DotsMemoryEvidence";
 import { isGatewayConversation } from "../../shared/gateway-task";
 import { DOTS_TASK_ID } from "../../shared/dots";
@@ -132,9 +134,9 @@ export function projectMemoryContext(
     const previous = visibility.get(id);
     if (previous !== undefined) return previous;
     const atom = memory.get(id);
+    const asOf = input.asOf ?? now;
     const current = atom?.status === "active" && memory.canAccess(id, input)
-      && (atom.validFrom === undefined || atom.validFrom <= now)
-      && (atom.validUntil === undefined || atom.validUntil > now);
+      && isMemoryTemporallyActive(atom, asOf);
     visibility.set(id, current);
     return current;
   };
@@ -163,6 +165,7 @@ export function projectMemoryContext(
     && scenario.sourceMemoryIds.length > 0 && scenario.sourceMemoryIds.every(visible));
   const byScenario = new Map(scenarios.map((scenario) => [scenario.id, scenario]));
   const coveredAtoms = new Set<string>();
+  const dynamicProfileSourceIds = new Set<string>();
   const coveredScenarios = new Set<string>();
   const versionById = new Map<string, number>();
   const latestRevision = (id: string) => {
@@ -202,6 +205,35 @@ export function projectMemoryContext(
       result.profileIds!.push(profile.id);
       profile.sourceScenarioIds.forEach((id) => coveredScenarios.add(id));
       atomIds.forEach((id) => coveredAtoms.add(id));
+    }
+  }
+  const dynamicProfile = dotsLimits?.profileChars === 0 ? undefined : buildDynamicWorkingProfile({
+    memory,
+    request: input,
+    chain,
+    visible,
+    now: input.asOf ?? now,
+    maxBytes: dotsLimits ? Math.min(480, Math.max(120, Math.floor(budget * 0.25))) : 480,
+  });
+  if (dynamicProfile) {
+    const dynSources = sourceVersions(dynamicProfile.sourceIds);
+    const dynBlock: MemoryEvidenceBlock = {
+      id: "profile:dynamic-working",
+      revision: revisions(dynSources),
+      text: dynamicProfile.text,
+      sources: dynSources,
+      scenarioIds: [],
+      profileIds: [],
+    };
+    if (isDots) {
+      optionalDotsViews.push(dynBlock);
+      result.dynamicProfile = dynamicProfile;
+    } else if (push(dynamicProfile.text)) {
+      result.blocks.push(dynBlock);
+      result.dynamicProfile = dynamicProfile;
+      // The rolling profile is a compact summary, not a derived view with grounding:
+      // never let it suppress the authoritative L1 item for the same memory.
+      dynamicProfile.sourceIds.forEach((id) => dynamicProfileSourceIds.add(id));
     }
   }
   // An unresolved scope stays a note pending confirmation, but a resolved
@@ -297,8 +329,18 @@ export function projectMemoryContext(
       range=dotsEvidenceRange(atom.content,terms,cap);
     }
     const quote = dotsLimits ? dotsPreferenceQuote(memory, atom, revision, dotsLimits.quoteBytes) : undefined;
-    const plain=renderMemoryEvidence(snapshot,scope.scopeType,range);
-    const quoted=quote ? renderMemoryEvidence(snapshot,scope.scopeType,range,quote.text) : undefined;
+    const temporalBadge = formatMemoryTemporalBadge(atom);
+    const relationBadge = hit.relationContext?.via === "CONTRADICTS"
+      ? `[conflict with L1 ${hit.relationContext.seedId}]`
+      : hit.relationContext?.via === "SUPPORTS"
+        ? `[extends L1 ${hit.relationContext.seedId}]`
+        : hit.relationContext?.via === "DERIVED_FROM"
+          ? `[derived from L1 ${hit.relationContext.seedId}]`
+          : "";
+    const extraBadges = `${temporalBadge}${relationBadge}`;
+    const decoratedSnapshot = extraBadges ? { ...snapshot, title: `${snapshot.title} ${extraBadges}` } : snapshot;
+    const plain=renderMemoryEvidence(decoratedSnapshot,scope.scopeType,range);
+    const quoted=quote ? renderMemoryEvidence(decoratedSnapshot,scope.scopeType,range,quote.text) : undefined;
     const useQuote=quoted!==undefined && bytes+Buffer.byteLength(quoted+"\n")<=budget;
     const text=useQuote ? quoted! : plain;
     if (!push(text)) continue;
@@ -308,7 +350,7 @@ export function projectMemoryContext(
       reference: { renderer: range ? DOTS_EVIDENCE_RENDERER : MEMORY_EVIDENCE_RENDERER, ...(range ? {range} : {}), ...(useQuote ? {userQuote:quote!.ref} : {}), id: atom.id, revision, scopeType: scope.scopeType } });
     result.items.push({ id: atom.id, kind: atom.kind, title: atom.title, content: atom.content,
       scopeType: scope.scopeType, scopeId: scope.scopeId, importance: atom.importance, confidence: atom.confidence,
-      score: hit.score, reasons: hit.reasons });
+      score: hit.score, reasons: hit.reasons, ...(hit.relationContext ? { relationContext: hit.relationContext } : {}) });
   }
   for (const block of optionalDotsViews) {
     if (!push(block.text)) continue;
@@ -320,7 +362,7 @@ export function projectMemoryContext(
   }
   if (lines.length) result.text = [header, ...lines].join("\n");
   result.includedChars = result.text.length;
-  const sourceIds = [...new Set([...coveredAtoms, ...result.items.map((item) => item.id)])];
+  const sourceIds = [...new Set([...coveredAtoms, ...dynamicProfileSourceIds, ...result.items.map((item) => item.id)])];
   result.sourceRevisions = sourceVersions(sourceIds);
   result.groundingScenarioIds = [...coveredScenarios];
   if (workPreferences) {

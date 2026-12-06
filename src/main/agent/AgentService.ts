@@ -668,6 +668,7 @@ export class AgentService {
   private memoryOrganizationLoading: Promise<MemoryOrganizationService> | null = null;
   private readonly skillDistillation: MemorySkillDistillation;
   private readonly memoryPipeline: MemoryPipelineManager;
+  private readonly memoryBatchTimers = new Map<string, NodeJS.Timeout>();
   private readonly skillEffectiveness: MemorySkillEffectivenessService;
   private readonly durableSkills: DurableSkillProjection;
   private readonly skillRevision: MemorySkillRevisionService;
@@ -898,7 +899,13 @@ export class AgentService {
     const projectRepository = new ProjectRepository(db.connection);
     this.memoryService = new MemoryService(db);
     this.workMemoryCapture = new WorkMemoryCapture(db, this.memoryService, () => this.notifyMemoryChanged({ scope: "settings" }));
-    this.memoryPipeline = new MemoryPipelineManager(db);
+    this.memoryPipeline = new MemoryPipelineManager(db, {
+      mode: "dynamic",
+      batchSize: 3,
+      maxWaitMs: 90_000,
+      instantOnExplicit: true,
+      instantOnProcedure: true,
+    });
     this.skillDistillation = new MemorySkillDistillation(db, () => {
       if (!this.memoryDisposed) this.notifyMemoryChanged({ scope: "settings" });
     });
@@ -6020,6 +6027,8 @@ export class AgentService {
     this.workHostAuthority.stop();
     this.stopDiagnosticObservation();
     this.memoryDisposed = true;
+    for (const timer of this.memoryBatchTimers.values()) clearTimeout(timer);
+    this.memoryBatchTimers.clear();
     this.skillDistillation.pause();
     this.memoryOrganization?.pauseActive();
     this.pendingMemoryTurns.clear();
@@ -6109,9 +6118,57 @@ export class AgentService {
     }
     this.notifyMemoryChanged({ scope: "settings" });
     if (decision.shouldExtractL1) {
+      const existingTimer = this.memoryBatchTimers.get(input.taskId);
+      if (existingTimer) {
+        clearTimeout(existingTimer);
+        this.memoryBatchTimers.delete(input.taskId);
+      }
       void this.queuePendingMemoryExtraction([input.taskId], input.model)
         .catch((error) => console.warn("[AgentService] memory extraction queue failed", error));
+    } else if (decision.lane === "dynamic" && decision.flushAfterMs) {
+      this.scheduleDynamicMemoryFlush(input.taskId, decision.flushAfterMs, input.model);
     }
+  }
+
+  private scheduleDynamicMemoryFlush(taskId: string, delayMs: number, model: NonNullable<AgentSession["model"]>): void {
+    const existing = this.memoryBatchTimers.get(taskId);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      this.memoryBatchTimers.delete(taskId);
+      if (this.memoryDisposed) return;
+      if (!this.memoryPipeline.flushPending(taskId).length) return;
+      void this.queuePendingMemoryExtraction([taskId], model)
+        .catch((error) => console.warn("[AgentService] dynamic memory batch flush failed", error));
+    }, Math.max(1_000, delayMs));
+    timer.unref?.();
+    this.memoryBatchTimers.set(taskId, timer);
+  }
+
+  async searchUnifiedContext(input: {
+    taskId?: string;
+    projectId?: string;
+    workspaceId?: string;
+    query: string;
+    mode?: import("../../shared/memory-kernel").UnifiedSearchMode;
+    limit?: number;
+    asOf?: number;
+  }) {
+    return this.memoryService.searchUnified({
+      ...input,
+      searchLibrary: input.taskId
+        ? async (q, limit) => {
+            const hits = await this.libraryWorkspaceContext.library().retrieveForTaskAsync(q, input.taskId!, limit);
+            return hits.map((hit) => ({
+              itemId: hit.itemId,
+              title: hit.title,
+              kind: hit.kind,
+              snippet: hit.snippet,
+              rank: hit.rank,
+              spaceId: hit.spaceId,
+            }));
+          }
+        : undefined,
+    });
   }
 
   /** Serialize manual cognition runs on the same queue used by memory writes. */

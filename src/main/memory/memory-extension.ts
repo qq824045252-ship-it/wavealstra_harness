@@ -98,9 +98,11 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
         query: Type.Optional(Type.String({ maxLength: 240 })),
         kind: Type.Optional(kindSchema),
         status: Type.Optional(statusSchema),
+        asOf: Type.Optional(Type.Integer({ minimum: 1, description: "可选：按 epoch 毫秒时间点查询当时有效的记忆" })),
+        includeRelations: Type.Optional(Type.Boolean({ description: "可选：是否展开 1-hop 关联记忆（SUPPORTS/DERIVED_FROM/CONTRADICTS），默认 true" })),
         limit: Type.Optional(Type.Integer({ minimum: 1, maximum: bridge.taskId === DOTS_TASK_ID ? dotsMemoryLimitFields.searchMaxResults.max : 30 })),
       }, { additionalProperties: false }),
-      execute: async (_id: string, params: { query?: string; kind?: MemoryKind; status?: MemoryStatus; limit?: number }) => {
+      execute: async (_id: string, params: { query?: string; kind?: MemoryKind; status?: MemoryStatus; asOf?: number; includeRelations?: boolean; limit?: number }) => {
         try {
           readable("memory_search");
           const limits = dotsLimits();
@@ -110,6 +112,8 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
             kinds: params.kind ? [params.kind] : undefined,
             statuses: params.status ? [params.status] : ["active"],
             includeInherited: true,
+            asOf: params.asOf,
+            includeRelations: params.includeRelations,
             limit: limits ? Math.min(params.limit ?? limits.searchDefaultResults, limits.searchMaxResults) : params.limit ?? 10,
           });
           readable("memory_search");

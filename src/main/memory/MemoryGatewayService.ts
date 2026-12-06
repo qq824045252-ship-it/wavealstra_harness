@@ -9,7 +9,10 @@ import {
   type MemoryScopeType,
   type MemorySearchHit,
   type MemoryStatus,
+  type UnifiedSearchMode,
+  type UnifiedSearchResult,
 } from "../../shared/memory-kernel";
+import type { UnifiedLibraryChunkHit } from "./UnifiedContextSearch";
 import type { MemoryService } from "./MemoryService";
 import type { MemoryGatewayAccessPrincipal } from "./MemoryGatewayAccessControl";
 
@@ -25,7 +28,14 @@ export interface MemoryGatewaySearchInput extends MemoryGatewayContextInput {
   kinds?: MemoryKind[];
   statuses?: MemoryStatus[];
   scopeTypes?: MemoryScopeType[];
+  asOf?: number;
+  includeRelations?: boolean;
   limit?: number;
+}
+
+export interface MemoryGatewayHybridSearchInput extends MemoryGatewaySearchInput {
+  query: string;
+  mode?: UnifiedSearchMode;
 }
 
 export interface MemoryGatewayContextRequest extends MemoryGatewaySearchInput {
@@ -121,7 +131,7 @@ export class MemoryGatewayService {
   constructor(
     private readonly db: AppDatabase,
     private readonly memory: MemoryService,
-    private readonly options: { writeEnabled?: boolean; isWriteEnabled?: () => boolean; isMemoryEnabled?: () => boolean; accessPrincipal?: MemoryGatewayAccessPrincipal } = {},
+    private readonly options: { writeEnabled?: boolean; isWriteEnabled?: () => boolean; isMemoryEnabled?: () => boolean; accessPrincipal?: MemoryGatewayAccessPrincipal; searchLibrary?: (context: MemoryGatewayResolvedContext, query: string, limit: number) => Promise<UnifiedLibraryChunkHit[]> } = {},
   ) {}
 
   get writeEnabled(): boolean {
@@ -200,12 +210,46 @@ export class MemoryGatewayService {
       kinds: input.kinds,
       statuses: input.statuses?.length ? input.statuses : ["active"],
       scopeTypes,
+      asOf: input.asOf,
+      includeRelations: input.includeRelations,
       limit: this.hasFullDataAccess ? requestedLimit : 100,
     });
     return hits
       .filter((hit) => this.memoryReadableByPrincipal(hit.memory))
       .slice(0, requestedLimit)
       .map((hit) => ({ ...hit, memory: this.externalizeMemory(hit.memory) }));
+  }
+
+  async hybridSearch(input: MemoryGatewayHybridSearchInput): Promise<UnifiedSearchResult> {
+    const context = this.resolveContext(input);
+    for (const kind of input.kinds ?? []) assertKnownKind(kind);
+    for (const status of input.statuses ?? []) assertKnownStatus(status);
+    for (const scope of input.scopeTypes ?? []) assertKnownScope(scope);
+    const scopeTypes = this.restrictReadScopeTypes(input.scopeTypes);
+    const limit = Math.max(1, Math.min(50, input.limit ?? 12));
+    const result = await this.memory.searchUnified({
+      ...context,
+      query: input.query,
+      mode: input.mode ?? "hybrid",
+      kinds: input.kinds,
+      statuses: input.statuses?.length ? input.statuses : ["active"],
+      scopeTypes,
+      asOf: input.asOf,
+      includeRelations: input.includeRelations,
+      limit,
+      searchLibrary: this.hasFullDataAccess && this.options.searchLibrary
+        ? (q, lim) => this.options.searchLibrary!(context, q, lim)
+        : undefined,
+    });
+    const hits = result.hits
+      .filter((hit) => hit.source !== "memory" || !hit.memory || this.memoryReadableByPrincipal(hit.memory))
+      .map((hit) => hit.memory ? { ...hit, memory: this.externalizeMemory(hit.memory) } : hit);
+    return {
+      ...result,
+      hits,
+      memoryCount: hits.filter((hit) => hit.source === "memory").length,
+      libraryCount: hits.filter((hit) => hit.source === "library").length,
+    };
   }
 
   resolveMemoryContext(input: MemoryGatewayContextRequest) {

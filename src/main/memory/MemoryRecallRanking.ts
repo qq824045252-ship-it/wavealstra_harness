@@ -3,6 +3,7 @@ import type { MemoryRecordDto, MemorySearchHit, MemorySearchRequest } from "../.
 import type { MemoryRepository } from "./MemoryRepository";
 import type { MemorySearchScope } from "./MemorySearchScope";
 import { normalizeSearchText } from "./MemorySearchText";
+import { extractMemoryEventTime, isMemoryTemporallyActive } from "./MemoryTemporal";
 
 export function tokenSimilarity(a: string, b: string): number {
   const aa = normalizeSearchText(a);
@@ -30,8 +31,8 @@ function scoreMemoryItem(item: RankingInput["scoped"][number], { ftsRank, query,
   const distance = scopes.find((scope) => scope.scopeType === item.scopeType && (scope.scopeId ?? "") === (item.scopeId ?? ""))?.distance ?? 10;
   const memory = item.memory;
   if (!visible(memory)) return;
-  if (memory.status === "active" && ((memory.validFrom !== undefined && memory.validFrom > now)
-    || (memory.validUntil !== undefined && memory.validUntil <= now))) return;
+  const asOf = request.asOf ?? now;
+  if (!isMemoryTemporallyActive(memory, asOf)) return;
   const reasons: string[] = [];
   let score = 0;
   if (query) {
@@ -65,7 +66,8 @@ function scoreMemoryItem(item: RankingInput["scoped"][number], { ftsRank, query,
   score += memory.confidence * 8;
   if (memory.explicit) { score += 10; reasons.push("explicit"); }
   if (memory.kind === "identity" || memory.kind === "preference") score += item.scopeType === "global" ? 8 : 2;
-  const ageDays = Math.max(0, (now - memory.updatedAt) / 86_400_000);
+  const eventTime = extractMemoryEventTime(memory);
+  const ageDays = Math.max(0, (asOf - eventTime) / 86_400_000);
   score += Math.max(0, 5 - Math.log2(ageDays + 1));
   if (item.binding === "promoted") reasons.push("promoted");
   return { memory, score, reasons, scopeDistance: distance };
@@ -100,13 +102,12 @@ export async function rankMemorySearchAsync(input: RankingInput & { current: (id
   }
   const result: MemorySearchHit[] = [];
   const statuses = input.request.statuses?.length ? input.request.statuses : ["active"];
-  const now = Date.now();
+  const asOf = input.request.asOf ?? Date.now();
   for (const hit of collect(scored)) {
     const memory = input.current(hit.memory.id);
     if (!memory || memory.contentHash !== hit.memory.contentHash || !statuses.includes(memory.status)
       || (input.request.kinds?.length && !input.request.kinds.includes(memory.kind))
-      || (memory.status === "active" && ((memory.validFrom !== undefined && memory.validFrom > now)
-        || (memory.validUntil !== undefined && memory.validUntil <= now))) || !input.visible(memory)) continue;
+      || !isMemoryTemporallyActive(memory, asOf) || !input.visible(memory)) continue;
     result.push({ ...hit, memory });
     if (result.length >= Math.max(1, Math.min(100, input.request.limit ?? 20))) break;
   }

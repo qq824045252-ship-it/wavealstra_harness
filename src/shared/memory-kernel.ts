@@ -202,6 +202,10 @@ export interface MemorySearchRequest {
   kinds?: MemoryKind[];
   statuses?: MemoryStatus[];
   includeInherited?: boolean;
+  /** Point-in-time validity timestamp (epoch ms). Defaults to current time. */
+  asOf?: number;
+  /** When true (default), expands 1-hop SUPPORTS/DERIVED_FROM/CONTRADICTS relations. */
+  includeRelations?: boolean;
   limit?: number;
 }
 
@@ -217,11 +221,18 @@ export interface MemoryListRequest {
   offset?: number;
 }
 
+export interface MemoryRelationHitContext {
+  via: MemoryRelationType;
+  seedId: string;
+  direction: "outbound" | "inbound";
+}
+
 export interface MemorySearchHit {
   memory: MemoryRecordDto;
   score: number;
   reasons: string[];
   scopeDistance: number;
+  relationContext?: MemoryRelationHitContext;
 }
 
 export interface MemoryContextItem {
@@ -235,6 +246,51 @@ export interface MemoryContextItem {
   confidence: number;
   score: number;
   reasons: string[];
+  relationContext?: MemoryRelationHitContext;
+}
+
+export interface DynamicWorkingProfileItem {
+  id: string;
+  kind: MemoryKind;
+  title: string;
+  scopeType: MemoryScopeType;
+  eventTime: number;
+}
+
+export interface DynamicWorkingProfileDto {
+  windowDays: number;
+  generatedAt: number;
+  items: DynamicWorkingProfileItem[];
+  sourceIds: string[];
+  text: string;
+}
+
+export type UnifiedSearchMode = "memories" | "chunks" | "hybrid";
+
+export interface UnifiedSearchHit {
+  source: "memory" | "library";
+  id: string;
+  title: string;
+  snippet: string;
+  score: number;
+  reasons: string[];
+  memory?: MemoryRecordDto;
+  relationContext?: MemoryRelationHitContext;
+  library?: {
+    itemId: string;
+    kind?: string;
+    spaceId?: string;
+    spaceName?: string;
+    sourcePath?: string;
+  };
+}
+
+export interface UnifiedSearchResult {
+  mode: UnifiedSearchMode;
+  query: string;
+  hits: UnifiedSearchHit[];
+  memoryCount: number;
+  libraryCount: number;
 }
 
 export interface ResolvedMemoryContext {
@@ -246,6 +302,7 @@ export interface ResolvedMemoryContext {
   trimmed: boolean;
   scenarioIds?: string[];
   profileIds?: string[];
+  dynamicProfile?: DynamicWorkingProfileDto;
 }
 
 export interface MemoryCandidateDto {
@@ -259,7 +316,7 @@ export interface MemoryCandidateDto {
   confidence: number;
   importance: number;
   explicit: boolean;
-  operationHint: "create" | "update" | "supersede" | "resolve" | "forget";
+  operationHint: "create" | "update" | "supersede" | "extends" | "resolve" | "forget";
   replaces?: string;
   status: MemoryCandidateStatus;
   rawJson?: string;

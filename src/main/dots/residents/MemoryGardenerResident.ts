@@ -13,6 +13,7 @@ interface MemoryRow {
   kind: string;
   status: string;
   updated_at: number;
+  valid_until?: number | null;
 }
 
 export interface DuplicateGroup {
@@ -50,14 +51,17 @@ export class MemoryGardenerResident {
 
   private rows(): MemoryRow[] {
     return this.dependencies.db.query<MemoryRow>(
-      "SELECT id, title, content, kind, status, updated_at FROM memory_records WHERE status = 'active' "
+      "SELECT id, title, content, kind, status, updated_at, valid_until FROM memory_records WHERE status = 'active' "
       + "ORDER BY updated_at DESC LIMIT ?", [SCAN_LIMIT]);
   }
 
   stale(): MemoryRow[] {
     const settings = this.dependencies.settings();
-    const cutoff = this.now() - (settings?.staleDays ?? 90) * day;
-    return this.rows().filter(row => row.updated_at < cutoff && TEMPORARY_KINDS.has(row.kind));
+    const now = this.now();
+    const cutoff = now - (settings?.staleDays ?? 90) * day;
+    return this.rows().filter(row =>
+      (typeof row.valid_until === "number" && row.valid_until <= now)
+      || (row.updated_at < cutoff && TEMPORARY_KINDS.has(row.kind)));
   }
 
   duplicates(): DuplicateGroup[] {

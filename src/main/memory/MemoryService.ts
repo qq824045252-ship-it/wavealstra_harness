@@ -4,6 +4,9 @@ import { dotsRecordApplicability, dotsScopeCondition, dotsSourcePointer, dotsSub
 import { dotsQuestionTerms, rankDotsEvidence } from "./DotsRecallRanking";
 import { memorySearchWhere } from "./MemorySearchScope";
 import { rankMemorySearch, rankMemorySearchAsync, tokenSimilarity } from "./MemoryRecallRanking";
+import { expandMemoryRelations } from "./MemoryGraphExpansion";
+import { isMemoryTemporallyActive, parseMemoryExpiry, parseMemoryTimestamp } from "./MemoryTemporal";
+import { searchUnifiedContext, type UnifiedContextSearchInput } from "./UnifiedContextSearch";
 import { botExtractionPolicy } from "./BotMemoryExtractionPolicy";
 import { MemoryForgetWatermarks } from "./MemoryForgetWatermarks";
 import type { MemoryForgetSource, MemoryRemovalIntent } from "./MemoryIntent";
@@ -53,6 +56,7 @@ import {
   type MemoryScopeType,
   type MemorySearchHit,
   type MemorySearchRequest,
+  type MemoryStatus,
   type MemoryTurnDto,
   type MemoryTurnListRequest,
   type MemoryUpdateRequest,
@@ -815,7 +819,37 @@ export class MemoryService {
     const hits = rankMemorySearch({ scoped, ftsRank, query, request: dots ? { ...request, limit: 100 } : request, scopes,
       visible })
       .map(hit => ({ ...hit, memory: this.forgetWatermarks.projectEvidence(hit.memory, scopes) }));
-    return dots ? this.rankDotsQuery(request, hits) : hits;
+    const expanded = this.applyRelationExpansion(request, scopes, hits, dots ? 100 : Math.max(1, Math.min(100, request.limit ?? 20)));
+    return dots ? this.rankDotsQuery(request, expanded) : expanded;
+  }
+
+  private applyRelationExpansion(
+    request: MemorySearchRequest,
+    scopes: ReturnType<MemoryService["resolveScopeChain"]>,
+    hits: MemorySearchHit[],
+    limit: number,
+  ): MemorySearchHit[] {
+    if (request.includeRelations === false || !request.query?.trim() || !hits.length) return hits.slice(0, limit);
+    const statuses = new Set<MemoryStatus>(request.statuses?.length ? request.statuses : ["active"]);
+    const canRead = this.recallVisibility(request, scopes);
+    const asOf = request.asOf ?? Date.now();
+    const expanded = expandMemoryRelations({
+      seedHits: hits,
+      getRecord: (id) => {
+        const record = this.repository.get(id);
+        return record ? this.forgetWatermarks.projectEvidence(record, scopes) : undefined;
+      },
+      visible: canRead,
+      resolveScope: (record) => {
+        const scope = this.bestMatchedScope(record, scopes);
+        const distance = scopes.find((item) => item.scopeType === scope.scopeType && item.scopeId === scope.scopeId)?.distance ?? 10;
+        return { scopeType: scope.scopeType, scopeId: scope.scopeId, distance };
+      },
+      statuses,
+      kinds: request.kinds,
+      asOf,
+    });
+    return expanded.slice(0, limit);
   }
 
   private async searchLexicalAsync(request: MemorySearchRequest): Promise<MemorySearchHit[]> {
@@ -834,7 +868,8 @@ export class MemoryService {
       visible: canRead, current: id => this.repository.get(id) });
     if (!this.db.connection.open || this.recallScopeStamp(request) !== stamp) return [];
     const visible = hits.map(hit => ({ ...hit, memory: this.forgetWatermarks.projectEvidence(hit.memory, scopes) }));
-    return dots ? this.rankDotsQuery(request, visible) : visible;
+    const expanded = this.applyRelationExpansion(request, scopes, visible, dots ? 100 : Math.max(1, Math.min(100, request.limit ?? 20)));
+    return dots ? this.rankDotsQuery(request, expanded) : expanded;
   }
 
   private rankDotsQuery(request: MemorySearchRequest, hits: MemorySearchHit[]): MemorySearchHit[] {
@@ -917,15 +952,14 @@ export class MemoryService {
       const currentScopes = this.resolveScopeChain(request);
       const canRead = this.recallVisibility(request, currentScopes);
       const statuses = new Set(request.statuses?.length ? request.statuses : ["active"]);
-      const now = Date.now();
+      const asOf = request.asOf ?? Date.now();
       const fused = new Map<string, { lexicalRank?: number; lexicalReasons?: string[]; semanticRank?: number; memory: MemoryRecordDto }>();
       lexical.forEach((hit, index) => fused.set(hit.memory.id, { lexicalRank: index + 1, lexicalReasons: hit.reasons, memory: hit.memory }));
       semantic.forEach((hit, index) => {
         const memory = this.repository.get(hit.memoryId);
         if (!memory || hit.contentHash !== memory.contentHash || !statuses.has(memory.status)
           || (request.kinds?.length && !request.kinds.includes(memory.kind))
-          || (memory.status === "active" && ((memory.validFrom !== undefined && memory.validFrom > now)
-            || (memory.validUntil !== undefined && memory.validUntil <= now)))
+          || !isMemoryTemporallyActive(memory, asOf)
           || !canRead(memory)) return;
         fused.set(hit.memoryId, { ...fused.get(hit.memoryId), semanticRank: index + 1, memory });
       });
@@ -942,9 +976,10 @@ export class MemoryService {
         return { memory: this.forgetWatermarks.projectEvidence(entry.memory, currentScopes), score: rrf * 1000 + metadataBoost,
           reasons: [...reasons, `scope:${scope.scopeType}${distance ? `/${distance}` : ""}`], scopeDistance: distance };
       }).sort((a, b) => b.score - a.score || b.memory.updatedAt - a.memory.updatedAt);
+      const expanded = this.applyRelationExpansion(request, currentScopes, ranked, requestedLimit);
       return request.taskId === DOTS_TASK_ID
-        ? rankDotsEvidence(query, ranked, requestedLimit, new Map(semantic.map(hit => [hit.memoryId, hit.score])))
-        : ranked.slice(0, requestedLimit);
+        ? rankDotsEvidence(query, expanded, requestedLimit, new Map(semantic.map(hit => [hit.memoryId, hit.score])))
+        : expanded.slice(0, requestedLimit);
     } catch (error) {
       onLexicalFallback?.("unavailable");
       if (!(error instanceof SemanticUnavailableError)) console.warn("[MemoryKernel] semantic recall failed", error);
@@ -959,6 +994,10 @@ export class MemoryService {
   }
 
   /** Compatibility facade for Gateway callers; selection is owned by Context Projection. */
+  async searchUnified(input: UnifiedContextSearchInput) {
+    return searchUnifiedContext(this, input);
+  }
+
   resolveContext(input: MemorySearchRequest & { budgetChars?: number; trackRecall?: boolean }): ResolvedMemoryContext {
     return projectMemoryContext(this, input);
   }
@@ -1037,6 +1076,7 @@ export class MemoryService {
       return [{ id: turn.id, tools }];
     }).reverse();
     const payload = {
+      referenceTime: new Date().toISOString(),
       task: { id: input.taskId, projectId: projectId ?? null, workspaceId: workspaceId ?? null },
       existingMemories: existing.map((x) => ({ id: x.memory.id, kind: x.memory.kind, title: x.memory.title, content: x.memory.content, status: x.memory.status, scopes: x.memory.scopes })),
       conversationTurns: sourceTurns.map((turn) => ({
@@ -1368,6 +1408,22 @@ export class MemoryService {
       this.repository.resolveCandidate(candidate.id, "needs_review");
       return { status: "needs_review" };
     }
+    let parsedRaw: Partial<ExtractedCandidate> = {};
+    try { parsedRaw = JSON.parse(candidate.rawJson ?? "{}") as Partial<ExtractedCandidate>; } catch { /* legacy candidate */ }
+    const anchorMs = sourceTurns.at(-1)?.capturedAt ?? candidate.createdAt ?? Date.now();
+    const parsedEventTime = parseMemoryTimestamp(parsedRaw.eventTime, anchorMs);
+    const parsedExpiry = parseMemoryExpiry(parsedRaw.expiresAt, anchorMs);
+    const validUntil = parsedExpiry !== undefined && parsedExpiry > anchorMs ? parsedExpiry : undefined;
+    const baseMetadata: Record<string, unknown> | undefined = incomingCondition
+      ? { ...(privateDotsSource ? { dotsPrivateGateway: true } : {}),
+          dotsApplicability: incomingCondition, ...(overrideId ? { dotsOverrides: overrideId } : {}) }
+      : botSource
+        ? { ...(publicShared ? { publicShared: true } : {}), botAutomaticScopePolicy: "source-work-v1",
+            sourceUserMessageIds: [...new Set(sourceTurns.flatMap(turn => turn.userMessageId ? [turn.userMessageId] : []))] }
+        : privateDotsSource ? { dotsPrivateGateway: true } : publicShared ? { publicShared: true } : undefined;
+    const mergedMetadata = parsedEventTime !== undefined
+      ? { ...(baseMetadata ?? {}), eventTime: parsedEventTime }
+      : baseMetadata;
     const createReq: MemoryCreateRequest = {
       kind: candidate.kind,
       title: candidate.title,
@@ -1375,16 +1431,13 @@ export class MemoryService {
       importance: candidate.importance,
       confidence: candidate.confidence,
       explicit: candidate.explicit,
+      validUntil,
       sourceType: candidate.explicit || privateDotsSource ? "user" : "agent",
       sourceTaskId: botMemorySource(this.db, candidate.taskId) ? undefined : candidate.taskId,
       sourceId: botMemorySource(this.db, candidate.taskId) ? candidate.taskId : undefined,
       scopeType: candidate.scopeType,
       scopeId: candidate.scopeId,
-      metadata: incomingCondition ? { ...(privateDotsSource ? { dotsPrivateGateway: true } : {}),
-        dotsApplicability: incomingCondition, ...(overrideId ? { dotsOverrides: overrideId } : {}) }
-        : botSource ? { ...(publicShared ? { publicShared: true } : {}), botAutomaticScopePolicy: "source-work-v1",
-        sourceUserMessageIds: [...new Set(sourceTurns.flatMap(turn => turn.userMessageId ? [turn.userMessageId] : []))] }
-        : privateDotsSource ? { dotsPrivateGateway: true } : publicShared ? { publicShared: true } : undefined,
+      metadata: mergedMetadata,
       evidence: [
         { evidenceKind: botMemorySource(this.db, candidate.taskId) ? "conversation" : "task", refId: candidate.taskId },
         ...sourceTurns.map((turn) => ({ evidenceKind: "conversation" as const, refId: turn.id, refTitle: "L0 conversation turn", excerpt: this.l0EvidenceExcerpt(turn) })),
@@ -1427,7 +1480,8 @@ export class MemoryService {
         importance: Math.max(best.m.importance, candidate.importance),
         confidence: grounded ? candidate.confidence : Math.max(best.m.confidence, candidate.confidence),
         explicit: grounded ? candidate.explicit : best.m.explicit || candidate.explicit,
-        ...(incomingCondition ? { metadata: { ...best.m.metadata, ...createReq.metadata } } : {}),
+        ...(validUntil !== undefined ? { validUntil } : {}),
+        ...((incomingCondition || parsedEventTime !== undefined) ? { metadata: { ...best.m.metadata, ...createReq.metadata } } : {}),
         changedBy: candidate.explicit ? "user" : "agent",
         changeReason: grounded?.reason ?? `candidate:${candidate.id}`,
       });
@@ -1438,6 +1492,18 @@ export class MemoryService {
     if (candidate.operationHint === "supersede" && best && best.score >= 0.45) {
       if (deferSharedMutation(best.m)) return { status: "needs_review" };
       const created = this.supersede(best.m.id, createReq, grounded?.reason);
+      this.repository.resolveCandidate(candidate.id, "committed", created.id);
+      return { status: "committed", memoryId: created.id };
+    }
+    if (candidate.operationHint === "extends" && best && best.score >= 0.45) {
+      const created = this.create(createReq, grounded?.reason ?? `extends:${best.m.id}`);
+      this.repository.addRelation({
+        id: `mrel_${randomUUID()}`,
+        fromMemoryId: created.id,
+        relation: "SUPPORTS",
+        toMemoryId: best.m.id,
+        createdAt: Date.now(),
+      });
       this.repository.resolveCandidate(candidate.id, "committed", created.id);
       return { status: "committed", memoryId: created.id };
     }

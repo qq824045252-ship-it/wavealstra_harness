@@ -23,11 +23,16 @@ scopeType 只能是：global, workspace, project, task, bot, team, conversation,
 - workspace：没有项目绑定时，当前工作空间长期上下文。
 - task：仅当前任务仍需持续但不应扩散的工作假设/checkpoint；慎用。
 
-operationHint：create/update/supersede/resolve/forget。
+operationHint：create/update/supersede/extends/resolve/forget。
 - 新信息明确取代旧信息：supersede，并在 replaces 中写旧记忆的 title 或核心内容。
-- 对旧信息补充但语义仍相同：update。
+- 新信息补充独立细节且不推翻旧记忆（需要建立互补关联而非覆盖）：extends，并在 replaces 中写被补充旧记忆的 title 或核心内容。
+- 对旧信息微调但语义仍相同：update。
 - 明确解决待确认问题：resolve。
 - 只有用户明确要求“忘记/删除这条记忆”时才 forget。
+
+时间与有效期字段（可选）：
+- eventTime：事实发生或生效的 ISO-8601 日期/时间（结合 referenceTime 与 conversationTurns[].capturedAt 解析相对时间，如“昨天/上周/3月1日”）；未提及时省略。
+- expiresAt：仅对带明确时效的临时事实（如 progress、open_question、短期日程/截止期、临时出差）填写 ISO-8601 到期时间（例如“明天考试”填明天日期）；长期稳定事实必须省略 expiresAt。
 
 confidence 0~1：用户明确确认=0.98~1；真实工具/文件明确事实≈0.9；Agent 推断不得高于0.7。
 importance 0~3：普通0，长期重要1，高2，关键3。
@@ -67,6 +72,8 @@ export interface ExtractedCandidate {
   userEvidence?: string;
   applicability?: DotsApplicabilityInput;
   sourceTurnId?: string;
+  eventTime?: string;
+  expiresAt?: string;
   retention?: string;
   sensitivity?: string;
   executionEvidence?: { turnId: string; toolCallId: string; quote: string };
@@ -134,7 +141,7 @@ function isScope(value: unknown): value is MemoryScopeType {
   return ["global", "workspace", "project", "task", "bot", "team", "conversation", "work"].includes(String(value));
 }
 function isOperation(value: unknown): value is MemoryCandidateDto["operationHint"] {
-  return ["create", "update", "supersede", "resolve", "forget"].includes(String(value));
+  return ["create", "update", "supersede", "extends", "resolve", "forget"].includes(String(value));
 }
 
 export function extractCandidates(raw: string): ExtractedCandidate[] {
@@ -163,6 +170,8 @@ export function extractCandidates(raw: string): ExtractedCandidate[] {
       explicit: row.explicit === true,
       operationHint: row.operationHint,
       replaces: cleanText(row.replaces, MEMORY_TITLE_MAX_CHARS) || undefined,
+      eventTime: typeof row.eventTime === "string" ? row.eventTime.trim().slice(0, 64) || undefined : undefined,
+      expiresAt: typeof row.expiresAt === "string" ? row.expiresAt.trim().slice(0, 64) || undefined : undefined,
       retention: typeof row.retention === "string" ? row.retention : undefined,
       sensitivity: typeof row.sensitivity === "string" ? row.sensitivity : undefined,
       userEvidence: typeof row.userEvidence === "string" ? row.userEvidence.trim().slice(0, 600) : undefined,

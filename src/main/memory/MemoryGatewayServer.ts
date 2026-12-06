@@ -56,7 +56,13 @@ const searchSchema = z.object({
   kinds: z.array(kindSchema).max(MEMORY_KINDS.length).optional(),
   statuses: z.array(statusSchema).max(MEMORY_STATUSES.length).optional(),
   scopeTypes: z.array(scopeSchema).max(MEMORY_SCOPE_TYPES.length).optional(),
+  asOf: z.number().int().positive().optional(),
+  includeRelations: z.boolean().optional(),
   limit: z.number().int().min(1).max(100).optional(),
+}).strict();
+const hybridSearchSchema = searchSchema.extend({
+  query: z.string().trim().min(1).max(1000),
+  mode: z.enum(["memories", "chunks", "hybrid"]).optional(),
 }).strict();
 const memoryContextSchema = searchSchema.extend({ budgetChars: z.number().int().min(800).max(9000).optional() });
 const idRequestSchema = z.object({ ...contextShape, id: z.string().trim().min(1).max(120) }).strict();
@@ -210,11 +216,19 @@ export function createMemoryGatewayMcpServer(gateway: MemoryGatewayService): Mcp
   if (!gateway.memoryEnabled) return server;
 
   server.registerTool("memory_search", {
-    description: "Search MyBuddy Memory Kernel within an authoritative Task/Project/Workspace context. Scope isolation is enforced server-side.",
+    description: "Search MyBuddy Memory Kernel within an authoritative Task/Project/Workspace context (supports asOf temporal filtering and 1-hop relation expansion). Scope isolation is enforced server-side.",
     inputSchema: searchSchema,
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, async (input) => {
     try { return toolResult(await gateway.search(input)); } catch (error) { return toolError(error); }
+  });
+
+  server.registerTool("memory_hybrid_search", {
+    description: "Read-only unified search across Memory Kernel facts and Library document chunks (mode: memories | chunks | hybrid).",
+    inputSchema: hybridSearchSchema,
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  }, async (input) => {
+    try { return toolResult(await gateway.hybridSearch(input)); } catch (error) { return toolError(error); }
   });
 
   server.registerTool("memory_get", {
@@ -442,6 +456,7 @@ export class MemoryGatewayServer {
     let data: unknown;
     switch (path) {
       case "/v1/memory/search": data = await gateway.search(searchSchema.parse(body)); break;
+      case "/v1/memory/hybrid-search": data = await gateway.hybridSearch(hybridSearchSchema.parse(body)); break;
       case "/v1/memory/get": data = gateway.get(idRequestSchema.parse(body)); break;
       case "/v1/memory/history": data = gateway.history(idRequestSchema.parse(body)); break;
       case "/v1/memory/context": data = gateway.resolveMemoryContext(memoryContextSchema.parse(body)); break;
