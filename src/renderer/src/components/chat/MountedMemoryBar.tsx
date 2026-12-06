@@ -30,6 +30,9 @@ export default function MountedMemoryBar({ taskId, isDots = false, refreshKey }:
   const [data, setData] = useState<MountedMemoryContextDto | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editContent, setEditContent] = useState("");
 
   const load = useCallback(async () => {
     if (!taskId) return;
@@ -77,6 +80,39 @@ export default function MountedMemoryBar({ taskId, isDots = false, refreshKey }:
     setBusyId(item.id);
     try {
       await window.api?.memory?.forget?.(item.id);
+      if (editingId === item.id) setEditingId(null);
+      await load();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const beginEdit = async (item: MountedMemoryItemDto): Promise<void> => {
+    setBusyId(item.id);
+    try {
+      const full = await window.api?.memory?.get?.(item.id);
+      setEditingId(item.id);
+      setEditTitle(full?.title ?? item.title);
+      setEditContent(full?.content ?? item.snippet ?? "");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const saveEdit = async (item: MountedMemoryItemDto): Promise<void> => {
+    const nextTitle = editTitle.trim();
+    const nextContent = editContent.trim();
+    if (!nextTitle && !nextContent) return;
+    setBusyId(item.id);
+    try {
+      await window.api?.memory?.update?.({
+        id: item.id,
+        ...(nextTitle ? { title: nextTitle } : {}),
+        ...(nextContent ? { content: nextContent } : {}),
+        changedBy: "user",
+        changeReason: "inline-mounted-memory-edit",
+      });
+      setEditingId(null);
       await load();
     } finally {
       setBusyId(null);
@@ -132,39 +168,80 @@ export default function MountedMemoryBar({ taskId, isDots = false, refreshKey }:
               key={`${item.layer}:${item.id}`}
               style={{
                 display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: "8px",
+                flexDirection: "column",
+                gap: "6px",
                 padding: "4px 8px",
                 borderRadius: "6px",
                 background: "var(--surface-subtle, rgba(0,0,0,0.03))",
               }}
             >
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                <strong>[{item.layer === "pinned" ? pinnedLabel : "召回"} · {SCOPE_LABEL[item.scopeType] ?? item.scopeType}]</strong>{" "}
-                {item.title}
-                {item.snippet ? ` — ${item.snippet}` : ""}
-              </span>
-              <span style={{ display: "inline-flex", gap: "6px", flexShrink: 0 }}>
-                <button
-                  type="button"
-                  disabled={busyId === item.id}
-                  onClick={() => void handleDetach(item)}
-                  style={{ fontSize: "11px", cursor: "pointer" }}
-                  title="从当前作用域移出，不删除其他范围"
-                >
-                  忽略
-                </button>
-                <button
-                  type="button"
-                  disabled={busyId === item.id}
-                  onClick={() => void handleForget(item)}
-                  style={{ fontSize: "11px", cursor: "pointer" }}
-                  title="彻底删除此条记忆"
-                >
-                  删除
-                </button>
-              </span>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  <strong>[{item.layer === "pinned" ? pinnedLabel : "召回"} · {SCOPE_LABEL[item.scopeType] ?? item.scopeType}]</strong>{" "}
+                  {item.title}
+                  {item.snippet ? ` — ${item.snippet}` : ""}
+                </span>
+                <span style={{ display: "inline-flex", gap: "6px", flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    disabled={busyId === item.id}
+                    onClick={() => editingId === item.id ? setEditingId(null) : void beginEdit(item)}
+                    style={{ fontSize: "11px", cursor: "pointer" }}
+                    title="就地修正此条记忆内容"
+                  >
+                    {editingId === item.id ? "取消" : "编辑"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === item.id}
+                    onClick={() => void handleDetach(item)}
+                    style={{ fontSize: "11px", cursor: "pointer" }}
+                    title="从当前作用域移出，不删除其他范围"
+                  >
+                    忽略
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === item.id}
+                    onClick={() => void handleForget(item)}
+                    style={{ fontSize: "11px", cursor: "pointer" }}
+                    title="彻底删除此条记忆"
+                  >
+                    删除
+                  </button>
+                </span>
+              </div>
+              {editingId === item.id && (
+                <div style={{ display: "flex", flexDirection: "column", gap: "4px", paddingTop: "2px" }}>
+                  <input
+                    type="text"
+                    value={editTitle}
+                    aria-label="记忆标题"
+                    placeholder="标题"
+                    disabled={busyId === item.id}
+                    onChange={(e) => setEditTitle(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Escape") setEditingId(null); }}
+                    style={{ fontSize: "12px", padding: "3px 6px", borderRadius: "4px", border: "1px solid var(--border-subtle, rgba(0,0,0,0.16))" }}
+                  />
+                  <textarea
+                    rows={2}
+                    value={editContent}
+                    aria-label="记忆正文"
+                    placeholder="记忆正文"
+                    disabled={busyId === item.id}
+                    onChange={(e) => setEditContent(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") setEditingId(null);
+                      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); void saveEdit(item); }
+                    }}
+                    style={{ fontSize: "12px", padding: "4px 6px", borderRadius: "4px", resize: "vertical", border: "1px solid var(--border-subtle, rgba(0,0,0,0.16))" }}
+                  />
+                  <div style={{ display: "flex", justifyContent: "flex-end", gap: "6px" }}>
+                    <button type="button" disabled={busyId === item.id} onClick={() => setEditingId(null)} style={{ fontSize: "11px", cursor: "pointer" }}>取消</button>
+                    <button type="button" disabled={busyId === item.id || (!editTitle.trim() && !editContent.trim())} onClick={() => void saveEdit(item)} style={{ fontSize: "11px", cursor: "pointer", fontWeight: 600 }}>保存</button>
+                  </div>
+                </div>
+              )}
             </li>
           ))}
         </ul>

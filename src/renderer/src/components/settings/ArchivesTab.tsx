@@ -7,7 +7,21 @@ import { IconArchive, IconFile, IconFolder, IconRotate, IconTrash } from "@/comp
 import "./RecordManagement.css";
 
 const PAGE_SIZE = 8;
-type Category = "spaces" | "tasks" | "trash";
+import type { StorageHealthReportDto } from "@shared/agent-ipc";
+
+type Category = "spaces" | "tasks" | "trash" | "storage";
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value >= 10 || unit === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[unit]}`;
+}
 type DeleteTarget = { spaceIds: string[]; taskIds: string[] };
 type Status = { tone: "pending" | "success" | "error"; text: string };
 
@@ -46,6 +60,50 @@ export function ArchivesTab(): React.JSX.Element {
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const [status, setStatus] = useState<Status | null>(null);
+  const [storageReport, setStorageReport] = useState<StorageHealthReportDto | null>(null);
+  const [confirmCleanLegacy, setConfirmCleanLegacy] = useState(false);
+  const loadStorageReport = async (): Promise<void> => {
+    if (!window.api?.db?.inspectStorage) return;
+    try {
+      const report = await window.api.db.inspectStorage();
+      setStorageReport(report);
+    } catch (error) {
+      setStatus({ tone: "error", text: `读取存储占用失败：${errorMessage(error)}` });
+    }
+  };
+  const handleCleanLegacyBackups = async (): Promise<void> => {
+    if (pendingRef.current || !window.api?.db?.cleanLegacyBackups) return;
+    setConfirmCleanLegacy(false);
+    pendingRef.current = true;
+    setPending(true);
+    setStatus({ tone: "pending", text: "正在清理旧版历史备份…" });
+    try {
+      const res = await window.api.db.cleanLegacyBackups();
+      setStatus({ tone: "success", text: `已清理 ${res.removedFiles} 个旧备份文件，释放 ${formatBytes(res.freedBytes)}。` });
+      await loadStorageReport();
+    } catch (error) {
+      setStatus({ tone: "error", text: `清理失败：${errorMessage(error)}` });
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
+  };
+  const handleCompactDatabase = async (): Promise<void> => {
+    if (pendingRef.current || !window.api?.db?.compactDatabase) return;
+    pendingRef.current = true;
+    setPending(true);
+    setStatus({ tone: "pending", text: "正在压缩数据库（VACUUM），请稍候…" });
+    try {
+      const res = await window.api.db.compactDatabase();
+      setStatus({ tone: "success", text: `数据库压缩完成：${formatBytes(res.beforeBytes)} → ${formatBytes(res.afterBytes)}（释放 ${formatBytes(res.freedBytes)}）。` });
+      await loadStorageReport();
+    } catch (error) {
+      setStatus({ tone: "error", text: `压缩失败：${errorMessage(error)}` });
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
+  };
   const listRef = useRef<HTMLDivElement>(null);
   const pageSelectionRef = useRef<HTMLInputElement>(null);
   const needle = query.trim().toLocaleLowerCase();
@@ -207,10 +265,11 @@ export function ArchivesTab(): React.JSX.Element {
           <button type="button" disabled={pending} aria-pressed={category === "spaces"} onClick={() => changeCategory("spaces")}>空间 <span>{archivedSpaces.length}</span></button>
           <button type="button" disabled={pending} aria-pressed={category === "tasks"} onClick={() => changeCategory("tasks")}>任务 <span>{archivedTasks.length}</span></button>
           <button type="button" disabled={pending} aria-pressed={category === "trash"} onClick={() => { changeCategory("trash"); void refreshTrashedTasks(); }}>回收站 <span>{trashedTasks.length}</span></button>
+          <button type="button" disabled={pending} aria-pressed={category === "storage"} onClick={() => { changeCategory("storage"); void loadStorageReport(); }}>存储空间</button>
         </div>
-        <input className="record-search" type="search" disabled={pending} aria-label="搜索归档" placeholder={category === "spaces" ? "搜索空间名称或路径" : category === "tasks" ? "搜索任务或所属空间" : "搜索回收站任务或所属空间"} value={query} onChange={(event) => changeQuery(event.target.value)} />
+        {category !== "storage" && <input className="record-search" type="search" disabled={pending} aria-label="搜索归档" placeholder={category === "spaces" ? "搜索空间名称或路径" : category === "tasks" ? "搜索任务或所属空间" : "搜索回收站任务或所属空间"} value={query} onChange={(event) => changeQuery(event.target.value)} />}
       </div>
-      <div className="archive-selection-toolbar" role="group" aria-label="归档批量操作">
+      {category !== "storage" && <div className="archive-selection-toolbar" role="group" aria-label="归档批量操作">
         <label className="archive-page-selection">
           <input ref={pageSelectionRef} type="checkbox" checked={allPageSelected} disabled={pending || pageIds.length === 0} onChange={togglePageSelection} />
           选择本页
@@ -221,10 +280,44 @@ export function ArchivesTab(): React.JSX.Element {
         <button type="button" className="btn danger" disabled={pending || selectedIds.size === 0} onClick={() => beginDelete({ spaceIds: category === "spaces" ? [...selectedIds] : [], taskIds: category === "spaces" ? [] : [...selectedIds] })}>
           <IconTrash size={13} /> {pending ? "处理中…" : "批量彻底删除"}
         </button>
-      </div>
+      </div>}
       {status && <div className={`record-status archive-operation-status ${status.tone}`} role={status.tone === "error" ? "alert" : "status"}>{status.text}</div>}
       <div className="record-list" ref={listRef}>
-        {total === 0 && <div className="record-empty"><IconArchive size={28} /><b>{needle ? "没有匹配的归档" : category === "spaces" ? "暂无归档空间" : category === "tasks" ? "暂无归档任务" : "回收站是空的"}</b><span>{needle ? "试试其他关键词，或清空搜索。" : category === "trash" ? `在侧栏删除的任务会在这里保留 ${TRASH_RETENTION_DAYS} 天，可随时恢复。` : "在侧栏归档的内容会显示在这里。"}</span></div>}
+        {category === "storage" && (
+          <div className="storage-health-panel" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            <div className="archive-card">
+              <div className="archive-card-head">
+                <div className="archive-card-title">
+                  <span className="archive-card-name">本地数据目录总占用：{storageReport ? formatBytes(storageReport.totalBytes) : "统计中…"}</span>
+                </div>
+                <div className="archive-card-actions">
+                  <button type="button" className="btn" disabled={pending} onClick={() => void loadStorageReport()}>刷新</button>
+                  <button type="button" className="btn" disabled={pending} onClick={() => void handleCompactDatabase()}>压缩数据库 (VACUUM)</button>
+                </div>
+              </div>
+              {storageReport && <div className="archive-card-meta">{storageReport.rootDir}</div>}
+            </div>
+            {storageReport?.buckets.map((bucket) => (
+              <div key={bucket.key} className="archive-card">
+                <div className="archive-card-head">
+                  <div className="archive-card-title">
+                    <span className="archive-card-name">{bucket.label}</span>
+                    <span className="archive-card-badge">{formatBytes(bucket.bytes)}</span>
+                  </div>
+                  <div className="archive-card-actions">
+                    {bucket.key === "legacyBackups" && bucket.cleanable && (
+                      <button type="button" className="btn danger" disabled={pending} onClick={() => { if (!pendingRef.current) setConfirmCleanLegacy(true); }}>
+                        <IconTrash size={13} /> 清理旧备份
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="archive-card-meta">{bucket.fileCount} 个文件 · {bucket.note}</div>
+              </div>
+            ))}
+          </div>
+        )}
+        {category !== "storage" && total === 0 && <div className="record-empty"><IconArchive size={28} /><b>{needle ? "没有匹配的归档" : category === "spaces" ? "暂无归档空间" : category === "tasks" ? "暂无归档任务" : "回收站是空的"}</b><span>{needle ? "试试其他关键词，或清空搜索。" : category === "trash" ? `在侧栏删除的任务会在这里保留 ${TRASH_RETENTION_DAYS} 天，可随时恢复。` : "在侧栏归档的内容会显示在这里。"}</span></div>}
         {category === "spaces" && filteredSpaces.slice(offset, offset + PAGE_SIZE).map((space) => {
           const subtreeIds = new Set(spaces.filter((candidate) => isSpaceDescendant(spaces, space.id, candidate.id)).map((candidate) => candidate.id));
           const taskCount = tasks.filter((task) => task.spaceId && subtreeIds.has(task.spaceId)).length;
@@ -287,14 +380,14 @@ export function ArchivesTab(): React.JSX.Element {
           );
         })}
       </div>
-      <nav className="record-pager" aria-label="归档分页">
+      {category !== "storage" && <nav className="record-pager" aria-label="归档分页">
         <span>{total ? `共 ${total} 条 · ${offset + 1}–${Math.min(offset + PAGE_SIZE, total)} 条` : "共 0 条"}</span>
         <div>
           <button type="button" className="btn" disabled={pending || currentPage <= 1} onClick={() => setPage(currentPage - 1)}>上一页</button>
           <span aria-live="polite">{currentPage} / {pages}</span>
           <button type="button" className="btn" disabled={pending || currentPage >= pages} onClick={() => setPage(currentPage + 1)}>下一页</button>
         </div>
-      </nav>
+      </nav>}
       <ConfirmDialog
         open={confirmDelete !== null}
         title={deleteSummary?.singleName ? "彻底删除归档内容？" : "批量彻底删除归档？"}
@@ -308,6 +401,20 @@ export function ArchivesTab(): React.JSX.Element {
         danger
         onCancel={() => { if (!pendingRef.current) setConfirmDelete(null); }}
         onConfirm={() => void deleteConfirmed()}
+      />
+      <ConfirmDialog
+        open={confirmCleanLegacy}
+        title="清理旧版历史备份？"
+        body={(() => {
+          const legacy = storageReport?.buckets.find((b) => b.key === "legacyBackups");
+          return legacy
+            ? `确定要删除旧版 backups/ 目录下的 ${legacy.fileCount} 个备份文件（共 ${formatBytes(legacy.bytes)}）吗？此操作不可恢复，不会影响当前数据库与升级保底备份。`
+            : "确定要清理旧版 backups/ 目录下的全部历史备份吗？此操作不可恢复。";
+        })()}
+        confirmLabel="确认清理"
+        danger
+        onCancel={() => { if (!pendingRef.current) setConfirmCleanLegacy(false); }}
+        onConfirm={() => void handleCleanLegacyBackups()}
       />
     </div>
   );

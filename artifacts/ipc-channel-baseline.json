@@ -1,8 +1,8 @@
 {
   "scope": "src/main/**",
-  "mainRegistrations": 603,
-  "allRegistrations": 625,
-  "uniqueChannels": 603,
+  "mainRegistrations": 607,
+  "allRegistrations": 629,
+  "uniqueChannels": 607,
   "channels": [
     "agent:abort",
     "agent:abortCompaction",
@@ -218,7 +218,9 @@
     "db:archiveProject",
     "db:archiveSpace",
     "db:archiveTask",
+    "db:cleanLegacyBackups",
     "db:commitProjectFolder",
+    "db:compactDatabase",
     "db:createProject",
     "db:createProjectMemory",
     "db:createProjectPost",
@@ -245,6 +247,7 @@
     "db:importProjectFile",
     "db:ingestProjectDocument",
     "db:inspectProjectResources",
+    "db:inspectStorage",
     "db:listExecutionFailures",
     "db:listProjectEvents",
     "db:listProjectMemory",
@@ -267,6 +270,7 @@
     "db:renameSpace",
     "db:reopenProjectEvent",
     "db:restoreTrashedTask",
+    "db:searchConversationTurns",
     "db:setTaskDueDate",
     "db:setWorkspaceIcon",
     "db:taskBoardAction",
@@ -625,7 +629,7 @@
       {
         "channel": "artifact-domain:get",
         "entries": [
-          "src/main/index.ts:3146",
+          "src/main/index.ts:3152",
           "scripts/wave5-real-open-e2e.ts:273"
         ],
         "foreign": [
@@ -635,7 +639,7 @@
       {
         "channel": "artifact-domain:list",
         "entries": [
-          "src/main/index.ts:3150",
+          "src/main/index.ts:3156",
           "scripts/wave5-real-open-e2e.ts:269"
         ],
         "foreign": [
@@ -645,7 +649,7 @@
       {
         "channel": "artifact-domain:snapshot",
         "entries": [
-          "src/main/index.ts:3154",
+          "src/main/index.ts:3160",
           "scripts/wave5-real-open-e2e.ts:266"
         ],
         "foreign": [
@@ -655,7 +659,7 @@
       {
         "channel": "artifact-domain:register",
         "entries": [
-          "src/main/index.ts:3165",
+          "src/main/index.ts:3171",
           "scripts/wave5-real-open-e2e.ts:265"
         ],
         "foreign": [
@@ -665,7 +669,7 @@
       {
         "channel": "artifact-domain:readContent",
         "entries": [
-          "src/main/index.ts:3169",
+          "src/main/index.ts:3175",
           "scripts/wave5-real-open-e2e.ts:261"
         ],
         "foreign": [
@@ -675,7 +679,7 @@
       {
         "channel": "artifact-domain:removeTask",
         "entries": [
-          "src/main/index.ts:3174",
+          "src/main/index.ts:3180",
           "scripts/wave5-real-open-e2e.ts:276"
         ],
         "foreign": [
@@ -685,7 +689,7 @@
       {
         "channel": "artifact-domain:remove",
         "entries": [
-          "src/main/index.ts:3178",
+          "src/main/index.ts:3184",
           "scripts/wave5-real-open-e2e.ts:279"
         ],
         "foreign": [
@@ -707,7 +711,7 @@
       {
         "channel": "agent:abort",
         "entries": [
-          "src/main/index.ts:1928",
+          "src/main/index.ts:1929",
           "scripts/browser-stop-ui-electron-test.ts:42"
         ],
         "foreign": [
@@ -717,7 +721,7 @@
       {
         "channel": "agent:getAppSettings",
         "entries": [
-          "src/main/index.ts:2085",
+          "src/main/index.ts:2086",
           "scripts/browser-stop-ui-electron-test.ts:41"
         ],
         "foreign": [
@@ -727,7 +731,7 @@
       {
         "channel": "agent:loadTaskHistory",
         "entries": [
-          "src/main/index.ts:2222",
+          "src/main/index.ts:2223",
           "scripts/browser-stop-ui-electron-test.ts:43"
         ],
         "foreign": [
@@ -737,7 +741,7 @@
       {
         "channel": "agent:getModeProfile",
         "entries": [
-          "src/main/index.ts:2275",
+          "src/main/index.ts:2276",
           "scripts/browser-stop-ui-electron-test.ts:40"
         ],
         "foreign": [

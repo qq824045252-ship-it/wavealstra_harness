@@ -893,17 +893,53 @@ export class BrowserHost {
     return true;
   }
 
+  /**
+   * Detach CDP debugger & runtime probe while the user interacts manually with a
+   * task tab (e.g. anti-debugging login portals), and restore probe on release.
+   */
+  private suspendDebuggerForHandoff(id: string, tab: ManagedBrowserTab): () => void {
+    const wc = tab.surface.inspectionWebContents;
+    if (!wc || wc.isDestroyed()) return () => {};
+    if (this.activeId === id) this.active?.exitCapture();
+    runtimeProbeService.detach("browser", wc);
+    try {
+      if (wc.debugger.isAttached()) wc.debugger.detach();
+    } catch {
+      /* already detached or webContents closing */
+    }
+    let restored = false;
+    return () => {
+      if (restored) return;
+      restored = true;
+      const currentTab = this.tabs.get(id);
+      const currentWc = currentTab?.surface.inspectionWebContents;
+      if (this.activeId === id && currentWc && !currentWc.isDestroyed()) {
+        runtimeProbeService.attach("browser", currentWc);
+      }
+    };
+  }
+
   /** Reveal an existing task page for login without creating a navigation intent. */
   showLoginChallenge(id: string, challenge: NonNullable<BrowserTabInfo["loginChallenge"]>): () => void {
     const tab = this.tabs.get(id);
     if (tab?.space !== "task" || !tab.taskId) throw new Error("登录标签已关闭");
-    return this.controls.offer(tab.taskId, id, "login", challenge);
+    const restoreProbe = this.suspendDebuggerForHandoff(id, tab);
+    const releaseControl = this.controls.offer(tab.taskId, id, "login", challenge);
+    return () => {
+      try { releaseControl(); }
+      finally { restoreProbe(); }
+    };
   }
 
   beginHandoff(id: string): () => void {
     const tab = this.tabs.get(id);
     if (tab?.space !== "task" || !tab.taskId) throw new Error("人工交接标签已关闭");
-    return this.controls.offer(tab.taskId, id, "handoff");
+    const restoreProbe = this.suspendDebuggerForHandoff(id, tab);
+    const releaseControl = this.controls.offer(tab.taskId, id, "handoff");
+    return () => {
+      try { releaseControl(); }
+      finally { restoreProbe(); }
+    };
   }
 
   /** Explicit tab close honors beforeunload; a denied close keeps its tab. */

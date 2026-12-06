@@ -22,7 +22,7 @@ import { isGatewayBotTaskId } from "../../shared/gateway-task";
 import { WorkspacePathError } from "../workspace/WorkspacePathError";
 import { EXECUTION_ATTEMPT_SCHEMA } from "../agent/ExecutionAttemptRepository";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { getDbPath, getLibraryDir, mapLegacyRootPath } from "../paths";
 import {
@@ -247,10 +247,60 @@ function sameLegacyTaskExecutionWorkspaceStateRow(
     sameNullable(a.trash_path, b.trash_path)
   );
 }
+const MAX_DB_UPGRADE_BACKUPS = 5;
+
+function formatBackupStamp(at = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${at.getFullYear()}${pad(at.getMonth() + 1)}${pad(at.getDate())}-${pad(at.getHours())}${pad(at.getMinutes())}${pad(at.getSeconds())}-${String(at.getMilliseconds()).padStart(3, "0")}`;
+}
+
+/**
+ * Copy an incompatible SQLite database (plus WAL/SHM/journal sidecars) into
+ * `<dir>/db-backups/<name>.v<old>.<timestamp>/` before resetting the live file.
+ * Keeps at most MAX_DB_UPGRADE_BACKUPS snapshots so disk usage stays bounded.
+ */
+export function backupIncompatibleDatabaseFiles(dbPath: string, version: number | undefined): string | null {
+  if (dbPath === ":memory:" || !existsSync(dbPath)) return null;
+  const suffixes = ["", "-wal", "-shm", "-journal"];
+  const existing = suffixes
+    .map(suffix => ({ suffix, source: `${dbPath}${suffix}` }))
+    .filter(({ source }) => {
+      try { return existsSync(source) && statSync(source).isFile(); } catch { return false; }
+    });
+  if (existing.length === 0) return null;
+
+  const backupsRoot = join(dirname(dbPath), "db-backups");
+  mkdirSync(backupsRoot, { recursive: true });
+  const versionTag = version !== undefined && Number.isFinite(version) ? `v${version}` : "vunknown";
+  const folderName = `${basename(dbPath)}.${versionTag}.${formatBackupStamp()}`;
+  const backupDir = join(backupsRoot, folderName);
+  mkdirSync(backupDir, { recursive: true });
+
+  for (const { suffix, source } of existing) {
+    copyFileSync(source, join(backupDir, `${basename(dbPath)}${suffix}`));
+  }
+
+  // Retain only the newest MAX_DB_UPGRADE_BACKUPS backup folders.
+  try {
+    const prefix = `${basename(dbPath)}.`;
+    const dirs = readdirSync(backupsRoot)
+      .filter(name => name.startsWith(prefix))
+      .sort();
+    const excess = dirs.length - MAX_DB_UPGRADE_BACKUPS;
+    for (let i = 0; i < excess; i += 1) {
+      rmSync(join(backupsRoot, dirs[i]), { recursive: true, force: true });
+    }
+  } catch {
+    /* pruning is best-effort; never fail backup creation */
+  }
+  return backupDir;
+}
+
 /**
  * Only the current schema is retained. A positively read version mismatch is
- * deleted with its SQLite sidecars before materializing an empty current database.
- * Probe/deletion failures abort startup; they are never treated as an old schema.
+ * safely backed up under `<dir>/db-backups/` before deleting the live SQLite
+ * files and materializing an empty current database.
+ * Probe/backup/deletion failures abort startup; they are never treated as an old schema.
  */
 function resetIncompatibleDatabaseFile(dbPath: string, knownVersion?: number): void {
   if (dbPath === ":memory:") return;
@@ -264,6 +314,17 @@ function resetIncompatibleDatabaseFile(dbPath: string, knownVersion?: number): v
     finally { probe.close(); }
   }
   if (version === CURRENT_DATABASE_SCHEMA_VERSION) return;
+
+  let backupDir: string | null = null;
+  if (dbExisted) {
+    try {
+      backupDir = backupIncompatibleDatabaseFiles(dbPath, version);
+    } catch (error) {
+      throw new Error(
+        `无法备份不兼容数据库 ${dbPath}，已中止重建以防丢失数据: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
 
   const deleted: string[] = [];
   try {
@@ -289,14 +350,16 @@ function resetIncompatibleDatabaseFile(dbPath: string, knownVersion?: number): v
   if (files.some(file => existsSync(file)))
     throw new Error(`无法重建不兼容数据库：旧数据库文件仍存在 ${dbPath}`);
   const versionLabel = dbExisted ? `v${version}` : "缺失主库文件";
+  const backupNote = backupDir ? ` (backup: ${backupDir})` : "";
   console.warn(
     `[AppDatabase] incompatible database ${versionLabel} (current v${CURRENT_DATABASE_SCHEMA_VERSION}) reset: deleted ` +
-      `${deleted.join(", ") || "nothing"}; rebuilding empty database`,
+      `${deleted.join(", ") || "nothing"}${backupNote}; rebuilding empty database`,
   );
 }
 
 export class AppDatabase {
   private db: Database.Database;
+  readonly dbPath: string;
   private readonly statementCache = new Map<string, Database.Statement>();
   private expertBindingReader?: (taskId: string) => import("../../shared/expert-binding").TaskExpertBindingDto | null;
   /** List projection reads every task's binding in one query instead of one per row. */
@@ -311,6 +374,7 @@ export class AppDatabase {
   }
 
   constructor(dbPath = getDbPath()) {
+    this.dbPath = dbPath;
     const existed = existsSync(dbPath);
     const orphanSidecars = !existed && ["-wal", "-shm", "-journal"].some(suffix => existsSync(`${dbPath}${suffix}`));
     const malformedSidecar = existed && ["-wal", "-shm", "-journal"].some(suffix => {
@@ -938,6 +1002,7 @@ export class AppDatabase {
     }
     this.ensureMemoryProjectionTables();
     this.ensureMemoryFts();
+    this.ensureMemoryTurnsFts();
     ensureMemorySearchEpoch(this.db);
   }
 
@@ -1019,6 +1084,116 @@ export class AppDatabase {
     } catch (err) {
       console.warn("[AppDatabase] Memory FTS5 不可用，检索降级为 token/BGE-M3：", err);
     }
+  }
+
+  /** Conversation turn lexical index (idempotent, no schema version bump) for Ctrl+K full-text search. */
+  private ensureMemoryTurnsFts(): void {
+    try {
+      this.db.exec(`
+        CREATE VIRTUAL TABLE IF NOT EXISTS memory_turns_fts USING fts5(
+          turn_id UNINDEXED,
+          task_id UNINDEXED,
+          user_text,
+          assistant_text,
+          tokenize = 'trigram'
+        );
+        CREATE TRIGGER IF NOT EXISTS memory_turns_fts_ai AFTER INSERT ON memory_turns BEGIN
+          INSERT INTO memory_turns_fts(turn_id, task_id, user_text, assistant_text)
+          VALUES (new.id, new.task_id, new.user_text, new.assistant_text);
+        END;
+        CREATE TRIGGER IF NOT EXISTS memory_turns_fts_au AFTER UPDATE OF user_text, assistant_text ON memory_turns BEGIN
+          DELETE FROM memory_turns_fts WHERE turn_id = old.id;
+          INSERT INTO memory_turns_fts(turn_id, task_id, user_text, assistant_text)
+          VALUES (new.id, new.task_id, new.user_text, new.assistant_text);
+        END;
+        CREATE TRIGGER IF NOT EXISTS memory_turns_fts_ad AFTER DELETE ON memory_turns BEGIN
+          DELETE FROM memory_turns_fts WHERE turn_id = old.id;
+        END;
+      `);
+      const turns = Number((this.db.prepare("SELECT COUNT(1) n FROM memory_turns").get() as { n: number }).n);
+      const indexed = Number((this.db.prepare("SELECT COUNT(DISTINCT turn_id) n FROM memory_turns_fts").get() as { n: number }).n);
+      if (turns !== indexed) {
+        this.db.exec("DELETE FROM memory_turns_fts");
+        this.db.exec("INSERT INTO memory_turns_fts(turn_id, task_id, user_text, assistant_text) SELECT id, task_id, user_text, assistant_text FROM memory_turns");
+      }
+    } catch (err) {
+      console.warn("[AppDatabase] Conversation FTS5 不可用，跨任务正文检索将降级为 LIKE：", err);
+    }
+  }
+
+  /** Search past conversation turns across tasks using FTS5 trigram (with LIKE fallback for short queries). */
+  searchConversationTurns(query: string, limit = 10): import("../../shared/agent-ipc").ConversationSearchHitDto[] {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const cap = Math.max(1, Math.min(30, Math.floor(limit) || 10));
+    const lower = trimmed.toLocaleLowerCase();
+
+    const buildHit = (row: {
+      id: string;
+      task_id: string;
+      task_title: string | null;
+      space_id: string | null;
+      user_message_id: string | null;
+      assistant_message_id: string | null;
+      user_text: string;
+      assistant_text: string;
+      captured_at: number;
+    }): import("../../shared/agent-ipc").ConversationSearchHitDto => {
+      const userIdx = row.user_text.toLocaleLowerCase().indexOf(lower);
+      const asstIdx = row.assistant_text.toLocaleLowerCase().indexOf(lower);
+      const preferUser = userIdx !== -1 && (asstIdx === -1 || userIdx <= asstIdx);
+      const sourceText = preferUser ? row.user_text : row.assistant_text;
+      const matchIdx = Math.max(0, preferUser ? userIdx : asstIdx);
+      const start = Math.max(0, matchIdx - 28);
+      const end = Math.min(sourceText.length, matchIdx + trimmed.length + 52);
+      const snippet = `${start > 0 ? "…" : ""}${sourceText.slice(start, end).replace(/\s+/g, " ").trim()}${end < sourceText.length ? "…" : ""}`;
+      return {
+        turnId: row.id,
+        taskId: row.task_id,
+        taskTitle: row.task_title?.trim() || (row.task_id === DOTS_TASK_ID ? "MyBuddy Dots" : "未命名任务"),
+        spaceId: row.space_id ?? undefined,
+        messageId: (preferUser ? row.user_message_id : row.assistant_message_id) ?? row.assistant_message_id ?? row.user_message_id ?? undefined,
+        role: preferUser ? "user" : "assistant",
+        snippet,
+        capturedAt: Number(row.captured_at),
+      };
+    };
+
+    type TurnRow = Parameters<typeof buildHit>[0];
+    // FTS5 trigram requires >= 3 characters; use LIKE fallback for 1-2 char queries.
+    if (trimmed.length >= 3) {
+      try {
+        const ftsLiteral = `"${trimmed.replace(/"/g, '""')}"`;
+        const rows = this.db.prepare(`
+          SELECT mt.id, mt.task_id, t.title AS task_title, t.space_id,
+                 mt.user_message_id, mt.assistant_message_id,
+                 mt.user_text, mt.assistant_text, mt.captured_at
+          FROM memory_turns_fts f
+          JOIN memory_turns mt ON mt.id = f.turn_id
+          LEFT JOIN tasks t ON t.id = mt.task_id
+          WHERE memory_turns_fts MATCH ?
+            AND (t.id IS NULL OR t.archived = 0)
+          ORDER BY bm25(memory_turns_fts), mt.captured_at DESC
+          LIMIT ?
+        `).all(ftsLiteral, cap) as TurnRow[];
+        return rows.map(buildHit);
+      } catch {
+        /* fall through to LIKE fallback if FTS5 table is unavailable */
+      }
+    }
+    const likePattern = `%${trimmed.replace(/[%_\\]/g, "\\$&")}%`;
+    const rows = this.db.prepare(`
+      SELECT mt.id, mt.task_id, t.title AS task_title, t.space_id,
+             mt.user_message_id, mt.assistant_message_id,
+             mt.user_text, mt.assistant_text, mt.captured_at
+      FROM memory_turns mt
+      LEFT JOIN tasks t ON t.id = mt.task_id
+      WHERE (mt.user_text LIKE ? ESCAPE '\\' OR mt.assistant_text LIKE ? ESCAPE '\\')
+        AND (t.id IS NULL OR t.archived = 0)
+      ORDER BY mt.captured_at DESC
+      LIMIT ?
+    `).all(likePattern, likePattern, cap) as TurnRow[];
+    return rows.map(buildHit);
   }
 
   /** usage_events / usage_backfill_state（v11；幂等）。 */

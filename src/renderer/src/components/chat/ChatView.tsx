@@ -3,7 +3,9 @@ import { useDotsDelegations, useTaskDotsDelivery } from "./DotsResult";
 import { DotsAllTasks } from "./DotsActivity";
 import { DotsTodoInbox } from "./DotsTodoInbox";
 const FailedToolsPanel = lazy(() => import("./FailedToolsPanel"));
+const ChatFindBar = lazy(() => import("./ChatFindBar"));
 import { collectFailedTools, failedToolsLabel } from "@/lib/failedTools";
+import { buildCleanExportFilename, exportTaskToCleanMarkdown } from "@/lib/exportTaskMarkdown";
 import { DOTS_TASK_ID } from "@shared/dots";
 import { openVisitedTask } from "@/lib/taskBoardVisits";
 import { DEFAULT_WELCOME_MODE } from "@shared/mode-profile";
@@ -823,6 +825,54 @@ export default function ChatView(): React.JSX.Element {
   // #4 失败工具：整段对话里 status=error/denied 的调用；没有就完全不出现。
   const failedTools = useMemo(() => collectFailedTools(displayMessages), [displayMessages]);
   const [failedOpen, setFailedOpen] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [exportedFlash, setExportedFlash] = useState(false);
+  useEffect(() => {
+    setFindOpen(false);
+  }, [task?.id]);
+  useEffect(() => {
+    if (!hasMessages) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      if (event.key.toLowerCase() !== "f" || event.isComposing) return;
+      event.preventDefault();
+      setFindOpen(true);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hasMessages]);
+  const handleExportCleanMarkdown = useCallback(() => {
+    if (!task || displayMessages.length === 0) return;
+    const markdown = exportTaskToCleanMarkdown({
+      title: isDots ? "MyBuddy Dots" : (task.title || "任务"),
+      messages: displayMessages,
+    });
+    const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = buildCleanExportFilename(isDots ? "MyBuddy Dots" : (task.title || "任务"));
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    setExportedFlash(true);
+    window.setTimeout(() => setExportedFlash(false), 1800);
+  }, [task, displayMessages, isDots]);
+  const exportMarkdownButton = hasMessages ? (
+    <button
+      type="button"
+      className="failed-tools-entry"
+      title="导出纯净 Markdown（自动去除工具调用过程噪音）"
+      onClick={handleExportCleanMarkdown}
+    >
+      {exportedFlash ? "已导出" : "导出 MD"}
+    </button>
+  ) : null;
+  const jumpToFoundMessage = useCallback((messageId: string) => {
+    if (!task?.id) return;
+    useAppStore.setState({ notificationMessageTarget: { taskId: task.id, messageId } });
+  }, [task?.id]);
   // 失败工具入口是通用能力：普通任务与 Dots 共用同一份按钮与面板。
   const failedToolsEntry = <>
     {failedTools.length > 0 && (
@@ -997,6 +1047,7 @@ export default function ChatView(): React.JSX.Element {
           )}
         </div>
         <TaskDiagnosticsButton open={diagnosticsOpen} onClick={() => setDiagnosticsOpen(true)} />
+        {exportMarkdownButton}
         {sidePanelButton}
         {failedToolsEntry}
       </div>}
@@ -1006,6 +1057,18 @@ export default function ChatView(): React.JSX.Element {
 
 
       <MountedMemoryBar taskId={task.id} isDots={isDots} refreshKey={displayMessages.length} />
+      {findOpen && (
+        <Suspense fallback={null}>
+          <ChatFindBar
+            messages={displayMessages}
+            canLoadEarlier={canReadEarlier}
+            loadingEarlier={history.loading}
+            onLoadEarlier={() => { void history.loadEarlier(); }}
+            onJump={jumpToFoundMessage}
+            onClose={() => setFindOpen(false)}
+          />
+        </Suspense>
+      )}
       <div className="chat-viewport">
         <div className="message-scroll" ref={scrollRef}>
           {(messageTarget && !history.loading && !turnMessage && (searchedTarget === messageTarget || history.before === undefined)

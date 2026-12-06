@@ -1,0 +1,58 @@
+.chat-find-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  margin: 6px 16px 0 auto;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.12));
+  background: var(--surface-elevated, #ffffff);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+  font-size: 12px;
+  max-width: min(460px, calc(100% - 32px));
+}
+
+.chat-find-input {
+  width: 210px;
+  min-width: 120px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+}
+
+.chat-find-count {
+  min-width: 42px;
+  text-align: right;
+  color: var(--text-muted, #6b7280);
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-find-btn,
+.chat-find-earlier {
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 2px 6px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.chat-find-btn:hover:not(:disabled),
+.chat-find-earlier:hover:not(:disabled) {
+  background: var(--surface-subtle, rgba(0, 0, 0, 0.06));
+}
+
+.chat-find-btn:disabled,
+.chat-find-earlier:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.chat-find-earlier {
+  border-color: var(--border-subtle, rgba(0, 0, 0, 0.12));
+  white-space: nowrap;
+}

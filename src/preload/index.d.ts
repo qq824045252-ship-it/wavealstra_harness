@@ -594,6 +594,10 @@ export interface PreloadApi {
   db: {
     getSemanticModelStatus: () => Promise<{ status: string; error: string | null; modelsRoot: string }>;
     getSemanticIndexStats: () => Promise<{ running: boolean; total: number; completed: number; pending: number; failed: number }>;
+    searchConversationTurns: (query: string, limit?: number) => Promise<import("../shared/agent-ipc").ConversationSearchHitDto[]>;
+    inspectStorage: () => Promise<import("../shared/agent-ipc").StorageHealthReportDto>;
+    cleanLegacyBackups: () => Promise<import("../shared/agent-ipc").StorageCleanupResultDto>;
+    compactDatabase: () => Promise<import("../shared/agent-ipc").StorageCompactResultDto>;
     listSpaces: () => Promise<SpaceDto[]>;
     listTasks: () => Promise<TaskDto[]>;
     taskBoardPage: (query: import("../shared/task-board").BoardQuery) => Promise<import("../shared/task-board").BoardPage>;

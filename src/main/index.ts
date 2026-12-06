@@ -219,6 +219,7 @@ import { WebArtifactRuntime } from "./artifact/WebArtifactRuntime";
 import { CronService } from "./cron/CronService";
 import { TaskTerminalService } from "./terminal/TaskTerminalService";
 import { AppDatabase } from "./db/AppDatabase";
+import { cleanLegacyBackups, compactDatabase, inspectMyBuddyStorage } from "./db/StorageHealthService";
 import { TaskBoardRepository } from "./task/TaskBoardRepository";
 import { DotsIpc, DOTS_TASK_ID } from "../shared/dots";
 import { DotsGoogleIpc, normalizeDotsGoogleRules, type DotsGoogleAccount, type DotsGoogleStatus } from "../shared/dots-google";
@@ -2869,6 +2870,11 @@ function registerIpc(): void {
       return getSemanticRuntime().getModelStatus();
     } catch (e) { return { status: "failed", error: String(e), modelsRoot: "" }; }
   });
+  ipcMain.handle(DbIpc.searchConversationTurns, (_e, query: string, limit?: number) =>
+    db.searchConversationTurns(typeof query === "string" ? query : "", limit));
+  ipcMain.handle(DbIpc.inspectStorage, () => inspectMyBuddyStorage(getMyBuddyDir(), db.dbPath));
+  ipcMain.handle(DbIpc.cleanLegacyBackups, () => cleanLegacyBackups(getMyBuddyDir()));
+  ipcMain.handle(DbIpc.compactDatabase, () => compactDatabase(db, db.dbPath));
   ipcMain.handle(DbIpc.getSoul, () => agentService.getSoul());
   ipcMain.handle(DbIpc.updateSoul, (_e, partial) => agentService.updateSoul(partial));
 

@@ -579,7 +579,50 @@ export const DbIpc = {
   deleteTaskWriteGrant: "db:deleteTaskWriteGrant",
   getSemanticIndexStats: "db:getSemanticIndexStats",
   getSemanticModelStatus: "db:getSemanticModelStatus",
+  searchConversationTurns: "db:searchConversationTurns",
+  inspectStorage: "db:inspectStorage",
+  cleanLegacyBackups: "db:cleanLegacyBackups",
+  compactDatabase: "db:compactDatabase",
 } as const;
+
+export interface ConversationSearchHitDto {
+  turnId: string;
+  taskId: string;
+  taskTitle: string;
+  spaceId?: string;
+  messageId?: string;
+  role: "user" | "assistant";
+  snippet: string;
+  capturedAt: number;
+}
+
+export interface StorageHealthBucketDto {
+  key: "database" | "legacyBackups" | "dbBackups" | "durable" | "logs" | "plugins";
+  label: string;
+  path: string;
+  bytes: number;
+  fileCount: number;
+  cleanable: boolean;
+  note: string;
+}
+
+export interface StorageHealthReportDto {
+  rootDir: string;
+  totalBytes: number;
+  buckets: StorageHealthBucketDto[];
+  checkedAt: number;
+}
+
+export interface StorageCleanupResultDto {
+  removedFiles: number;
+  freedBytes: number;
+}
+
+export interface StorageCompactResultDto {
+  beforeBytes: number;
+  afterBytes: number;
+  freedBytes: number;
+}
 
 /** Dots 待办（收件箱）IPC 通道。 */
 export const DotsTodoIpc = {

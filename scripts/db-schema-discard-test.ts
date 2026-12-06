@@ -10,6 +10,11 @@ function check(name: string, fn: () => void): void { fn(); results.push(`PASS ${
 function discardedBackups(dbPath: string): string[] {
   return readdirSync(dirname(dbPath)).filter(name => name.startsWith(`${basename(dbPath)}.discarded-`)).sort();
 }
+function upgradeBackupDirs(dbPath: string): string[] {
+  const rootDir = join(dirname(dbPath), "db-backups");
+  if (!existsSync(rootDir)) return [];
+  return readdirSync(rootDir).filter(name => name.startsWith(`${basename(dbPath)}.`)).sort();
+}
 function readUserVersion(dbPath: string): number {
   const db = new Database(dbPath, { readonly: true, fileMustExist: true });
   try { return Number(db.pragma("user_version", { simple: true })); }
@@ -42,14 +47,19 @@ function assertEmptyCurrent(dbPath: string): void {
 const tempBase = resolve(tmpdir());
 const root = mkdtempSync(join(tempBase, "mybuddy-db-discard-"));
 try {
-  check("Confirmed incompatible schema is deleted and rebuilt without a backup", () => {
+  check("Confirmed incompatible schema is backed up under db-backups before reset and rebuild", () => {
     const dbPath = join(root, "incompatible.db");
     createIncompatibleDatabase(dbPath);
     const warnings = captureWarnings(() => assertEmptyCurrent(dbPath));
     assert.deepEqual(discardedBackups(dbPath), []);
+    const backups = upgradeBackupDirs(dbPath);
+    assert.equal(backups.length, 1);
+    const backedUpDb = join(dirname(dbPath), "db-backups", backups[0], basename(dbPath));
+    assert(existsSync(backedUpDb), "incompatible database is preserved in db-backups");
+    assert.equal(readUserVersion(backedUpDb), CURRENT_DATABASE_SCHEMA_VERSION - 1);
     assert(!existsSync(`${dbPath}-wal`) && !existsSync(`${dbPath}-shm`));
     assert.equal(readUserVersion(dbPath), CURRENT_DATABASE_SCHEMA_VERSION);
-    assert(warnings.some(message => message.includes("reset: deleted") && message.includes(dbPath)
+    assert(warnings.some(message => message.includes("reset: deleted") && message.includes("backup:") && message.includes(dbPath)
       && message.includes(`v${CURRENT_DATABASE_SCHEMA_VERSION - 1}`)));
   });
 

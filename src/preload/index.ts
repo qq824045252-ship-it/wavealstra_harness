@@ -1102,6 +1102,14 @@ const api = {
       ipcRenderer.invoke(DbIpc.getSemanticIndexStats),
     getSemanticModelStatus: (): Promise<{ status: string; error: string | null; modelsRoot: string }> =>
       ipcRenderer.invoke(DbIpc.getSemanticModelStatus),
+    searchConversationTurns: (query: string, limit?: number): Promise<import("../shared/agent-ipc").ConversationSearchHitDto[]> =>
+      ipcRenderer.invoke(DbIpc.searchConversationTurns, query, limit),
+    inspectStorage: (): Promise<import("../shared/agent-ipc").StorageHealthReportDto> =>
+      ipcRenderer.invoke(DbIpc.inspectStorage),
+    cleanLegacyBackups: (): Promise<import("../shared/agent-ipc").StorageCleanupResultDto> =>
+      ipcRenderer.invoke(DbIpc.cleanLegacyBackups),
+    compactDatabase: (): Promise<import("../shared/agent-ipc").StorageCompactResultDto> =>
+      ipcRenderer.invoke(DbIpc.compactDatabase),
   },
 
   cron: {
