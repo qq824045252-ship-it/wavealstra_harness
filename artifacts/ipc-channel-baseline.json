@@ -1,8 +1,8 @@
 {
   "scope": "src/main/**",
-  "mainRegistrations": 567,
-  "allRegistrations": 589,
-  "uniqueChannels": 567,
+  "mainRegistrations": 603,
+  "allRegistrations": 625,
+  "uniqueChannels": 603,
   "channels": [
     "agent:abort",
     "agent:abortCompaction",
@@ -77,6 +77,7 @@
     "agent:openFontsDir",
     "agent:openModeFile",
     "agent:openModesDir",
+    "agent:predictInput",
     "agent:prepareTaskWorktree",
     "agent:prompt",
     "agent:readUserFont",
@@ -166,12 +167,15 @@
     "browser:navigate",
     "browser:open",
     "browser:openExternal",
+    "browser:previewTaskTab",
     "browser:reload",
     "browser:removeBlocker",
+    "browser:returnControl",
     "browser:selectTab",
     "browser:setRect",
     "browser:show",
     "browser:tabs",
+    "browser:takeControl",
     "btw:abort",
     "btw:close",
     "btw:keepalive",
@@ -275,11 +279,40 @@
     "db:updateSoul",
     "db:upsertSpace",
     "db:upsertTask",
+    "dots-discovery:run",
+    "dots-discovery:status",
+    "dots-discovery:suggest-tags",
+    "dots-github-auth:clear",
+    "dots-github-auth:save",
+    "dots-github-auth:state",
+    "dots-google:cancel-login",
+    "dots-google:check",
+    "dots-google:login",
+    "dots-google:status",
+    "dots-imap-auth:clear",
+    "dots-imap-auth:save",
+    "dots-imap-auth:state",
+    "dots-read-later:enqueue",
+    "dots-renewals:create",
+    "dots-renewals:list",
+    "dots-renewals:remove",
+    "dots-resident:test",
     "dots:activity",
     "dots:getPromptSegments",
     "dots:list",
+    "dots:newConversation",
     "dots:open",
+    "dots:report",
     "dots:taskDelivery",
+    "dotsTodo:count",
+    "dotsTodo:create",
+    "dotsTodo:list",
+    "dotsTodo:markRead",
+    "dotsTodo:readSettings",
+    "dotsTodo:setStatus",
+    "dotsTodo:snooze",
+    "dotsTodo:update",
+    "dotsTodo:writeSettings",
     "enhance:prompt",
     "external-agent:active",
     "external-agent:cancel",
@@ -422,6 +455,7 @@
     "memory:history",
     "memory:list",
     "memory:memoriesForTurn",
+    "memory:mountedContext",
     "memory:organization:apply",
     "memory:organization:dismiss",
     "memory:organization:latest",
@@ -456,6 +490,7 @@
     "native-hooks:list",
     "native-hooks:publish",
     "native-hooks:receipts",
+    "native-improvement:apply",
     "native-improvement:child",
     "native-improvement:disable",
     "native-improvement:report",
@@ -510,6 +545,7 @@
     "runtimeConsole:snapshot",
     "saved-artifact:open-system",
     "saved-artifact:prepare",
+    "saved-artifact:prepare-binary",
     "saved-artifact:release",
     "saved-artifact:save-as",
     "saved-artifact:save-message-html",
@@ -589,7 +625,7 @@
       {
         "channel": "artifact-domain:get",
         "entries": [
-          "src/main/index.ts:2489",
+          "src/main/index.ts:3146",
           "scripts/wave5-real-open-e2e.ts:273"
         ],
         "foreign": [
@@ -599,7 +635,7 @@
       {
         "channel": "artifact-domain:list",
         "entries": [
-          "src/main/index.ts:2493",
+          "src/main/index.ts:3150",
           "scripts/wave5-real-open-e2e.ts:269"
         ],
         "foreign": [
@@ -609,7 +645,7 @@
       {
         "channel": "artifact-domain:snapshot",
         "entries": [
-          "src/main/index.ts:2497",
+          "src/main/index.ts:3154",
           "scripts/wave5-real-open-e2e.ts:266"
         ],
         "foreign": [
@@ -619,7 +655,7 @@
       {
         "channel": "artifact-domain:register",
         "entries": [
-          "src/main/index.ts:2508",
+          "src/main/index.ts:3165",
           "scripts/wave5-real-open-e2e.ts:265"
         ],
         "foreign": [
@@ -629,7 +665,7 @@
       {
         "channel": "artifact-domain:readContent",
         "entries": [
-          "src/main/index.ts:2512",
+          "src/main/index.ts:3169",
           "scripts/wave5-real-open-e2e.ts:261"
         ],
         "foreign": [
@@ -639,7 +675,7 @@
       {
         "channel": "artifact-domain:removeTask",
         "entries": [
-          "src/main/index.ts:2517",
+          "src/main/index.ts:3174",
           "scripts/wave5-real-open-e2e.ts:276"
         ],
         "foreign": [
@@ -649,7 +685,7 @@
       {
         "channel": "artifact-domain:remove",
         "entries": [
-          "src/main/index.ts:2521",
+          "src/main/index.ts:3178",
           "scripts/wave5-real-open-e2e.ts:279"
         ],
         "foreign": [
@@ -671,7 +707,7 @@
       {
         "channel": "agent:abort",
         "entries": [
-          "src/main/index.ts:1308",
+          "src/main/index.ts:1928",
           "scripts/browser-stop-ui-electron-test.ts:42"
         ],
         "foreign": [
@@ -681,7 +717,7 @@
       {
         "channel": "agent:getAppSettings",
         "entries": [
-          "src/main/index.ts:1465",
+          "src/main/index.ts:2085",
           "scripts/browser-stop-ui-electron-test.ts:41"
         ],
         "foreign": [
@@ -691,7 +727,7 @@
       {
         "channel": "agent:loadTaskHistory",
         "entries": [
-          "src/main/index.ts:1597",
+          "src/main/index.ts:2222",
           "scripts/browser-stop-ui-electron-test.ts:43"
         ],
         "foreign": [
@@ -701,7 +737,7 @@
       {
         "channel": "agent:getModeProfile",
         "entries": [
-          "src/main/index.ts:1630",
+          "src/main/index.ts:2275",
           "scripts/browser-stop-ui-electron-test.ts:40"
         ],
         "foreign": [
