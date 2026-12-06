@@ -25,6 +25,8 @@ let response: (payload: any) => Promise<any> = async () => ({ candidates: [] });
 Object.assign(agent, {
   db, memoryService: memory, memoryPipeline: pipeline, memoryDisposed: false,
   memoryWriteQueue: Promise.resolve(), memoryCognitionQueue: Promise.resolve(), memorySourceEpoch: 0,
+  memoryBatchTimers: new Map(),
+  readSettingsDefaultModelId: () => "test/model",
   settingsStore: { read: () => ({ memoryEnabled: enabled, defaultModelId: "test/model" }) },
   resolveTaskExecutionWorkspaceCwd: () => sandbox,
   resolveEnabledModel: async () => ({ id: "model", provider: "test" }),

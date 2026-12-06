@@ -37,6 +37,7 @@ operationHint：create/update/supersede/extends/resolve/forget。
 confidence 0~1：用户明确确认=0.98~1；真实工具/文件明确事实≈0.9；Agent 推断不得高于0.7。
 importance 0~3：普通0，长期重要1，高2，关键3。
 explicit=true 仅当用户明确说“记住/以后都这样/必须/不要再/忘记”等长期指令或明确确认长期事实。
+纠偏记忆（Anti-Pattern）最高优先级规则：当用户打断、否定、纠正或要求返工时，优先提炼为 kind="constraint"、importance=3、explicit=true，content 写成“[触发场景] → [禁止行为] → [正确做法]”；若推翻了 existingMemories 中的旧偏好/约束，必须使用 operationHint="supersede" 并在 replaces 中写旧记忆标题。
 
 日常用户记忆必须忽略：问候、一次性请求、临时工具输出、纯执行步骤、未经证据支持的助手猜测、密码/token/cookie/API key/秘密、长文件原文。
 身份、偏好、事实等用户记忆候选必须提供 userEvidence：从 conversationTurns.user 原样摘录的支持片段。existingMemories 只用于对账，不是本轮新增证据；没有用户证据时不要创建这类候选。流程学习遵循下面的独立规则。

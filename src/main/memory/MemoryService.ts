@@ -774,6 +774,38 @@ export class MemoryService {
     return false;
   }
 
+  /**
+   * Lightweight task-archive promotion: lifts high-value task-scoped lessons
+   * (constraints, decisions, procedures) into the task's parent project or workspace
+   * via `promote()` without duplicating bodies and without ever touching Dots.
+   */
+  promoteTaskLessonsToParentScope(taskId: string): { promotedIds: string[]; targetScopeType?: MemoryScopeType; targetScopeId?: string } {
+    if (!taskId || taskId === DOTS_TASK_ID || isGatewayConversation(taskId)) return { promotedIds: [] };
+    const task = this.db.getTask(taskId);
+    if (!task) return { promotedIds: [] };
+    const target = task.projectId
+      ? { scopeType: "project" as const, scopeId: task.projectId }
+      : task.spaceId
+        ? { scopeType: "workspace" as const, scopeId: task.spaceId }
+        : undefined;
+    if (!target || !this.canPromoteFromTask(taskId, target.scopeType, target.scopeId)) return { promotedIds: [] };
+    const records = this.listExactScope("task", taskId, ["active"], 200);
+    const promotableKinds = new Set<MemoryKind>(["constraint", "decision", "procedure"]);
+    const promotedIds: string[] = [];
+    for (const record of records) {
+      if (!promotableKinds.has(record.kind)) continue;
+      if (!record.explicit && record.importance < 1) continue;
+      if (record.scopes.some((s) => s.scopeType === target.scopeType && s.scopeId === target.scopeId)) continue;
+      try {
+        this.promote(record.id, target.scopeType, target.scopeId);
+        promotedIds.push(record.id);
+      } catch {
+        /* ignore archived or unwritable targets */
+      }
+    }
+    return { promotedIds, targetScopeType: target.scopeType, targetScopeId: target.scopeId };
+  }
+
   promoteFromTask(taskId: string, id: string, scopeType: MemoryScopeType, scopeId?: string): MemoryRecordDto {
     return this.db.connection.transaction(() => {
       this.assertTaskMemoryWritable(taskId, id);
@@ -1043,7 +1075,17 @@ export class MemoryService {
     const projectId = task?.projectId ?? undefined;
     const workspaceId = input.spaceId ?? task?.spaceId ?? undefined;
     const existingQuery = (rawTurns?.map(turn => turn.userText).join("\n") || userText).slice(-2000);
-    const existing = await this.searchHybrid({ taskId: input.taskId, projectId, workspaceId, query: existingQuery, limit: 40 });
+    const recalledExisting = await this.searchHybrid({ taskId: input.taskId, projectId, workspaceId, query: existingQuery, limit: 40 });
+    // Always include active Layer 1 rules in reconciliation so paraphrased corrections can supersede old rules.
+    const baselineRules = this.search({
+      taskId: input.taskId, projectId, workspaceId, query: undefined,
+      kinds: ["constraint", "preference", "identity"], statuses: ["active"], limit: 24,
+    });
+    const existingMap = new Map<string, MemorySearchHit>();
+    for (const hit of [...baselineRules, ...recalledExisting]) {
+      if (!existingMap.has(hit.memory.id)) existingMap.set(hit.memory.id, hit);
+    }
+    const existing = [...existingMap.values()];
     assertExtractionScope();
     const sourceFilter = this.forgetWatermarks.sourceFilter(this.resolveScopeChain({ taskId: input.taskId }));
     const sourceTurns = (rawTurns?.length ? rawTurns : [{
@@ -1272,7 +1314,11 @@ export class MemoryService {
       } else {
         let quote = "";
         try { quote = String(JSON.parse(candidate.rawJson ?? "{}").userEvidence ?? "").trim(); } catch { /* require review */ }
-        if (quote.length < 2 || !sourceTurns.some((turn) => turn.userText.includes(quote))) {
+        const loose = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
+        const looseQuote = loose(quote);
+        const matchedQuote = quote.length >= 2 && sourceTurns.some((turn) =>
+          turn.userText.includes(quote) || (looseQuote.length >= 4 && loose(turn.userText).includes(looseQuote)));
+        if (!matchedQuote) {
           this.repository.resolveCandidate(candidate.id, "needs_review");
           return { status: "needs_review" };
         }

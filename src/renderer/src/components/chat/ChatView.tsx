@@ -26,6 +26,7 @@ import WorkspaceCrumb from "./WorkspaceCrumb";
 import SubagentRunsChip from "./SubagentRunsChip";
 import SubagentChatView from "./SubagentChatView";
 import RuntimeStatusChips from "./RuntimeStatusChips";
+import MountedMemoryBar from "./MountedMemoryBar";
 import TaskDiagnosticsButton from "./TaskDiagnosticsButton";
 import TaskDiagnosticsDialog from "./TaskDiagnosticsDialog";
 import WelcomeModeIcon from "@/components/common/WelcomeModeIcon";
@@ -894,6 +895,7 @@ export default function ChatView(): React.JSX.Element {
           {sidePanelButton}
           {failedToolsEntry}
         </div>}
+        <MountedMemoryBar taskId={task.id} isDots={isDots} refreshKey={displayMessages.length} />
         <div className="chat-scroll">
           {isDots && dotsDelegations.error && <div role="alert">{dotsDelegations.error}</div>}
           {!isDots && !task.historyError && !history.error &&
@@ -1003,6 +1005,7 @@ export default function ChatView(): React.JSX.Element {
       )}
 
 
+      <MountedMemoryBar taskId={task.id} isDots={isDots} refreshKey={displayMessages.length} />
       <div className="chat-viewport">
         <div className="message-scroll" ref={scrollRef}>
           {(messageTarget && !history.loading && !turnMessage && (searchedTarget === messageTarget || history.before === undefined)

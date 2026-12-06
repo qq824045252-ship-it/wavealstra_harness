@@ -88,7 +88,7 @@ export function memoryProjectionQuery(input: MemorySearchRequest): MemorySearchR
 /** Stateless selection/serialization. Memory repositories own facts and grounding. */
 export function projectMemoryContext(
   memory: MemoryService,
-  input: MemorySearchRequest & { budgetChars?: number; trackRecall?: boolean; dotsLimits?: DotsMemoryLimits },
+  input: MemorySearchRequest & { budgetChars?: number; trackRecall?: boolean; dotsLimits?: DotsMemoryLimits; excludeIds?: ReadonlySet<string> },
   recalled?: MemorySearchHit[],
   delegatedSources: Array<{ id: string; revision: number }> = [],
 ): ProjectedMemoryContext {
@@ -261,8 +261,11 @@ export function projectMemoryContext(
     : [];
   // Stable shared preferences and the current episode survive unrelated follow-up wording.
   // Scope-chain filtering still owns visibility; this does not expand ownership.
+  const sharedBaselineScopeTypes: MemoryScopeType[] = input.taskId === DOTS_TASK_ID || (input.taskId && isGatewayConversation(input.taskId))
+    ? ["task", "team", "global"]
+    : (!input.projectId && input.workspaceId ? ["workspace", "team", "global"] : ["team", "global"]);
   const sharedBaseline = input.query?.trim() && allowedBaselineKinds.length
-    ? memory.search({ ...input, query: undefined, scopeTypes: input.taskId === DOTS_TASK_ID || input.taskId && isGatewayConversation(input.taskId) ? ["task", "team", "global"] : ["team", "global"], kinds: allowedBaselineKinds,
+    ? memory.search({ ...input, query: undefined, scopeTypes: sharedBaselineScopeTypes, kinds: allowedBaselineKinds,
       statuses: ["active"], limit: BOT_PREFERENCE_BASELINE_LIMIT }).filter(hit => visible(hit.memory.id)
         && (!isDots || !dotsRecordApplicability(hit.memory))) : [];
   const episodeBaseline = input.query?.trim()
@@ -301,6 +304,7 @@ export function projectMemoryContext(
   const picked = new Set<string>();
   const ordered: typeof decorated = [];
   const add = (entry: typeof decorated[number]) => {
+    if (input.excludeIds?.has(entry.hit.memory.id)) return;
     if (picked.has(entry.hit.memory.id) || (coveredAtoms.has(entry.hit.memory.id) && !preferenceIds.has(entry.hit.memory.id))) return;
     picked.add(entry.hit.memory.id);
     ordered.push(entry);

@@ -65,6 +65,8 @@ export interface PromptAssemblyInput {
   libraryCatalog?: string | null;
   /** Workspace Shared Context 分层 digest（Task > Current > Parent > Root；同级隔离；archived 默认排除） */
   workspaceSharedContext?: string | null;
+  /** Layer 1 Always-On 常驻准则层（Dots 个人准则 / 空间与项目硬约束），仅在 revision 变化时刷新前缀 */
+  pinnedMemoryRules?: string | null;
   /** Model-aware budget for the MyBuddy system assembly capsule. */
   contextBudgetChars?: number;
   /** Main sessions supply these facts through the request-only shared evidence budget. */
@@ -445,6 +447,18 @@ export function assemblePrompt(input: PromptAssemblyInput): AssemblyTraceDto {
         "长期记忆已关闭",
         "runtime",
         "## 长期记忆已关闭\n本任务不得加载、恢复或搜索长期记忆。用户询问你是否记得某项信息时，只依据当前任务的可见对话作答；不要为了恢复记忆而搜索数据库、会话日志、AGENTS.md、MEMORY.md、SOUL.md 或其他本地文件。用户明确要求读取某个文件时不受此限制。",
+      ),
+    );
+  }
+
+  const pinnedRulesText = input.pinnedMemoryRules?.trim() || input.workspaceSharedContext?.trim();
+  if (input.memoryEnabled && pinnedRulesText) {
+    segments.push(
+      seg(
+        "pinnedMemoryRules",
+        "常驻行为准则",
+        "runtime",
+        pinnedRulesText,
       ),
     );
   }

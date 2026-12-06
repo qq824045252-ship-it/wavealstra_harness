@@ -575,6 +575,27 @@ export interface AutomaticRecallReceipt {
   semanticSources: Array<{ id: string; revision: number }>;
 }
 
+export interface MountedMemoryItemDto {
+  id: string;
+  revision: number;
+  kind: MemoryKind;
+  title: string;
+  snippet: string;
+  scopeType: MemoryScopeType;
+  scopeId?: string;
+  importance: number;
+  explicit: boolean;
+  layer: "pinned" | "recalled";
+}
+
+export interface MountedMemoryContextDto {
+  taskId: string;
+  track: "dots" | "task";
+  fingerprint: string;
+  pinned: MountedMemoryItemDto[];
+  recalled: MountedMemoryItemDto[];
+}
+
 export interface MemoryKernelStats {
   latestAutomaticRecall?: AutomaticRecallReceipt;
   total: number;
@@ -650,4 +671,5 @@ export const MemoryIpc = {
   approveSkillRevisionCandidate: "memory:approveSkillRevisionCandidate",
   rejectSkillRevisionCandidate: "memory:rejectSkillRevisionCandidate",
   reindexSemantic: "memory:reindexSemantic",
+  mountedContext: "memory:mountedContext",
 } as const;

@@ -46,6 +46,7 @@ import { resolveWorkContinuationCwd } from "./work/WorkContinuationWorkspace";
 import { resolveBotModel } from "./durable/BotModelCatalog";
 import { createAgentSettingsManager } from "../agent-shell-settings";
 import { resolveTaskMemoryScope } from "./MemoryContextProjection";
+import { resolvePinnedMemoryRules } from "../memory/PinnedMemoryRules";
 import { durableDomainTools } from "./durable/DurableDomainTools";
 import { createDurableReadOnlyTools, createDurableSubagentTools, createDurableSubagentIpcBackend, stopDurableSubagentsForModelScopeChange } from "./durable/DurableSubagents";
 import { guardSubagentWriteCall } from "../capabilities/subagent/write-conflict";
@@ -1849,6 +1850,8 @@ export class AgentService {
       evidenceProjection: task => ({
         memory: this.memoryService,
         dotsMemoryLimits: () => resolveDotsPreferences(this.settingsStore.read().dotsSettings).memoryLimits,
+        pinnedRuleIds: () => new Set(resolvePinnedMemoryRules(this.memoryService, resolveTaskMemoryScope(task.id, this.db.getTask(task.id))).items.map(item => item.id)),
+        awaitPendingExtraction: (targetTaskId, timeoutMs) => this.awaitPendingMemoryExtraction(targetTaskId, timeoutMs),
         automaticSemanticRecall: () => this.settingsStore.read().automaticSemanticRecall,
         onAutomaticRecall: receipt => {
           this.latestAutomaticRecall = { ...receipt, at: Date.now(), taskId: task.id };
@@ -2269,7 +2272,10 @@ export class AgentService {
     const memoized = this.durableAssemblyMemo.get(task);
     if (memoized) return memoized;
     const connectorIds = this.settingsStore.getTaskConnectorIds(task.id);
-    const key = JSON.stringify([task.welcomeMode, task.projectId, task.spaceId, task.cwd, task.modePresetId, task.expertId, task.permissionMode, connectorIds, this.expertBindings.active(task.id)?.revision]);
+    const pinnedFingerprint = (task.id === DOTS_TASK_ID ? this.dotsMemoryMode() !== "off" : this.settingsStore.read().memoryEnabled)
+      ? resolvePinnedMemoryRules(this.memoryService, { taskId: task.id, projectId: task.projectId ?? undefined, workspaceId: task.spaceId ?? undefined }).fingerprint
+      : "off";
+    const key = JSON.stringify([task.welcomeMode, task.projectId, task.spaceId, task.cwd, task.modePresetId, task.expertId, task.permissionMode, connectorIds, this.expertBindings.active(task.id)?.revision, pinnedFingerprint]);
     const cached = this.durableAssemblies.get(task.id);
     if (cached?.key === key) {
       this.durableAssemblyMemo.set(task, cached.assembly);
@@ -3879,6 +3885,9 @@ export class AgentService {
       // 预览与真实会话一致：有 workspace 上下文时注入「当前任务工作目录 + 写边界」段
       // （与 createSession 的 workspace: opts.cwd 同源；无 cwd 则不注入，与现状一致）
       workspace: req.cwd?.trim() || undefined,
+      pinnedMemoryRules: memoryEnabled
+        ? resolvePinnedMemoryRules(this.memoryService, { taskId: req.taskId ?? undefined, projectId: req.projectId ?? undefined, workspaceId: req.spaceId ?? undefined }).text || undefined
+        : undefined,
       libraryCatalog: this.libraryWorkspaceContext.catalog(req.projectId ?? null, req.libraryToolsAvailable ?? true, req.taskId, req.spaceId),
       libraryReadable: req.libraryToolsAvailable ?? true,
       contextBudgetChars,
@@ -4888,6 +4897,60 @@ export class AgentService {
   kernelMemoryHistory(id: string) { return this.memoryService.history(id); }
   kernelMemoryCandidates(status?: import("../../shared/memory-kernel").MemoryCandidateDto["status"], limit?: number) { return this.memoryService.listCandidates(status, limit); }
   kernelMemoryStats() { return { ...this.memoryService.stats(), latestAutomaticRecall: this.latestAutomaticRecall }; }
+
+  async awaitPendingMemoryExtraction(taskId: string, timeoutMs = 1500): Promise<void> {
+    if (!this.memoryPipeline.turns.listPending(taskId, 1).length) return;
+    await Promise.race([
+      this.memoryWriteQueue.catch(() => undefined),
+      new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, timeoutMs))),
+    ]);
+  }
+
+  getMountedMemories(taskId: string): import("../../shared/memory-kernel").MountedMemoryContextDto {
+    const task = this.db.getTask(taskId);
+    const scope = resolveTaskMemoryScope(taskId, task);
+    const enabled = taskId === DOTS_TASK_ID ? this.dotsMemoryMode() !== "off" : this.settingsStore.read().memoryEnabled;
+    const pinnedSnapshot = enabled
+      ? resolvePinnedMemoryRules(this.memoryService, scope)
+      : { track: (taskId === DOTS_TASK_ID ? "dots" : "task") as "dots" | "task", fingerprint: "off", items: [] };
+    const pinnedIds = new Set(pinnedSnapshot.items.map((item) => item.id));
+    const recalled: import("../../shared/memory-kernel").MountedMemoryItemDto[] = [];
+    if (enabled && this.latestAutomaticRecall?.taskId === taskId) {
+      const chain = this.memoryService.resolveScopeChain(scope);
+      for (const source of this.latestAutomaticRecall.semanticSources) {
+        if (pinnedIds.has(source.id)) continue;
+        const record = this.memoryService.getForRecall(source.id, scope);
+        if (!record || record.status !== "active") continue;
+        const matched = this.memoryService.bestMatchedScope(record, chain);
+        recalled.push({
+          id: record.id,
+          revision: source.revision,
+          kind: record.kind,
+          title: record.title,
+          snippet: record.content.replace(/\s+/g, " ").trim().slice(0, 120),
+          scopeType: matched.scopeType,
+          scopeId: matched.scopeId,
+          importance: record.importance,
+          explicit: record.explicit,
+          layer: "recalled",
+        });
+      }
+    }
+    return {
+      taskId,
+      track: pinnedSnapshot.track,
+      fingerprint: pinnedSnapshot.fingerprint,
+      pinned: pinnedSnapshot.items,
+      recalled,
+    };
+  }
+
+  promoteTaskLessonsOnArchive(taskId: string) {
+    if (!this.settingsStore.read().memoryEnabled) return { promotedIds: [] };
+    const res = this.memoryService.promoteTaskLessonsToParentScope(taskId);
+    if (res.promotedIds.length) this.notifyMemoryChanged({ scope: "settings" });
+    return res;
+  }
   kernelMemoryScenarios(limit?: number) { return this.memoryService.listScenarios(limit); }
   kernelMemoryCoreProfiles(limit?: number) { return this.memoryService.listCoreProfiles(limit); }
   kernelMemorySkillCandidates(status?: import("../../shared/memory-kernel").MemorySkillCandidateStatus, limit?: number) {

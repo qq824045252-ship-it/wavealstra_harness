@@ -58,7 +58,7 @@ export class EvidenceBudget {
     this.limit = Math.max(0, Math.floor(Math.min(24_000, model.contextWindow * 0.2, available)));
     // Conservative byte caps for supplements, separate from Pi's token accounting.
     this.initialRemaining = Math.floor(this.limit * 0.45);
-    this.memoryCap = Math.max(0, Math.floor(Math.min(dots ? MEMORY_CONTEXT_HARD_BUDGET : 4000, model.contextWindow * (dots ? 0.08 : 0.04), this.initialRemaining * (dots ? 0.78 : 0.5))));
+    this.memoryCap = Math.max(0, Math.floor(Math.min(dots ? MEMORY_CONTEXT_HARD_BUDGET : 6000, model.contextWindow * (dots ? 0.08 : 0.04), this.initialRemaining * (dots ? 0.78 : 0.5))));
   }
 
   takeInitial(source: string, text: string, cap = this.initialRemaining, keepLatest = false): string {
@@ -67,6 +67,19 @@ export class EvidenceBudget {
     this.initialRemaining -= used;
     this.allocations.push({ source, used, excluded: !selected });
     return selected;
+  }
+
+  /** Atomic full-block allocation: never clips and never leaks remaining bytes when a block does not fit. */
+  tryTakeFull(source: string, text: string, cap = this.initialRemaining): string | undefined {
+    const allowed = Math.max(0, Math.min(cap, this.initialRemaining));
+    const bytes = Buffer.byteLength(text, "utf8");
+    if (!bytes || bytes > allowed) {
+      this.allocations.push({ source, used: 0, excluded: true });
+      return undefined;
+    }
+    this.initialRemaining -= bytes;
+    this.allocations.push({ source, used: bytes, excluded: false });
+    return text;
   }
 
 }

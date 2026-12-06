@@ -94,6 +94,8 @@ export class EphemeralContextProjection {
     delegatedSources?: (userId: string) => Array<{ id: string; revision: number }>;
     automaticSemanticRecall?: () => boolean;
     dotsMemoryLimits?: () => DotsMemoryLimits;
+    pinnedRuleIds?: () => ReadonlySet<string>;
+    awaitPendingExtraction?: (taskId: string, timeoutMs: number) => Promise<void>;
     scope: () => ProjectionScope;
     execution?: () => { executionId?: string; userTurnId?: string; query?: string };
     supplementalEvidence: () => SupplementalEvidence[];
@@ -256,15 +258,20 @@ export class EphemeralContextProjection {
     const model = session.model;
     if (!model) throw new Error("上下文投影缺少最终模型");
     const scope = this.options.scope();
+    if (scope.taskId && this.options.awaitPendingExtraction) {
+      await this.options.awaitPendingExtraction(scope.taskId, 1500).catch(() => undefined);
+    }
     const isDots = scope.taskId === DOTS_TASK_ID;
     const dotsLimits = isDots ? this.options.dotsMemoryLimits?.() ?? defaultDotsMemoryLimits : undefined;
     const budget = new EvidenceBudget(model, session.getContextUsage()?.tokens ?? 0, isDots);
     // Reserve a bounded short manifest; never trim previously sent bodies to make room.
     budget.takeInitial("manifest-reserve", " ".repeat(1536), 1536);
-    const input: MemorySearchRequest & { budgetChars: number; dotsLimits?: DotsMemoryLimits } = {
+    const excludeIds = this.options.pinnedRuleIds?.();
+    const input: MemorySearchRequest & { budgetChars: number; dotsLimits?: DotsMemoryLimits; excludeIds?: ReadonlySet<string> } = {
       ...scope, query, includeInherited: true, statuses: ["active"],
       budgetChars: dotsLimits ? Math.min(dotsLimits.contextBytes, budget.memoryCap - 512) : budget.memoryCap - 512,
       ...(dotsLimits && { limit: dotsLimits.entries, dotsLimits }),
+      ...(excludeIds?.size ? { excludeIds } : {}),
     };
     const memory = this.options.memory;
     const epoch = this.turnEpoch;
@@ -296,9 +303,9 @@ export class EphemeralContextProjection {
     if (currentPreferences) budget.takeInitial("work-preference-state", renderWorkPreferenceState(currentPreferences), WORK_PREFERENCE_POLICY_BUDGET);
     const selected: SelectedEvidence[] = [];
     for (const block of resolved?.blocks ?? []) {
-      // L1 rendering is immutable. Omit an entire block rather than clipping a recoverable reference.
-      const text = budget.takeInitial(block.id, block.text, budget.memoryCap);
-      if (text !== block.text) continue;
+      // L1 rendering is immutable. Atomically skip blocks that do not fit without leaking remaining budget.
+      const text = budget.tryTakeFull(block.id, block.text, budget.memoryCap);
+      if (!text) continue;
       selected.push({ text, fullInstruction: block.fullInstruction, ref: { id: block.id, revision: block.revision, hash: digest(text), contentHash: digest(block.text), sources: block.sources,
         scenarioIds: block.scenarioIds, profileIds: block.profileIds, reference: block.reference,
         ...(block.derivedContentChars !== undefined && { derivedContentChars: block.derivedContentChars }) } });
@@ -439,7 +446,20 @@ export class EphemeralContextProjection {
         // The persisted display text is the user's wording. Transport-only
         // instructions and attached material still reach the model separately.
         const userQuery = this.options.scope().taskId === DOTS_TASK_ID ? user.recallText : undefined;
-        const selected = await this.select(user.id, execution?.query ?? userQuery ?? query);
+        const rawQuery = (execution?.query ?? userQuery ?? query).trim();
+        let recallQuery = rawQuery;
+        if (rawQuery.length > 0 && rawQuery.length < 4) {
+          const prevUser = [...branch].reverse().find(e => e.type === "message" && e.message.role === "user" && e.id !== user.id);
+          if (prevUser && prevUser.type === "message" && prevUser.message.role === "user") {
+            const prevContent = prevUser.message.content;
+            const prevText = (typeof prevContent === "string"
+              ? prevContent
+              : prevContent.filter(p => p.type === "text").map(p => p.text).join(" ")).trim();
+            if (prevText) recallQuery = `${prevText.slice(-120)}
+${rawQuery}`;
+          }
+        }
+        const selected = await this.select(user.id, recallQuery);
         if (this.disposed || this.session !== session || epoch !== this.turnEpoch) throw new Error("本轮记忆选择已结束");
         this.turn = selected;
       }

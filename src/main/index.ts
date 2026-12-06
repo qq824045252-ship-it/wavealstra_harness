@@ -2778,6 +2778,9 @@ function registerIpc(): void {
     }
   });
   ipcMain.handle(DbIpc.archiveTask, (_e, id: string, archived: boolean) => {
+    if (archived) {
+      try { agentService.promoteTaskLessonsOnArchive(id); } catch (error) { console.warn("[MemoryKernel] archive lesson promotion failed", error); }
+    }
     if (!taskLifecycle) {
       db.archiveTask(id, archived);
     } else if (archived) taskLifecycle.archive(id);
@@ -3093,6 +3096,7 @@ function registerIpc(): void {
   ipcMain.handle(MemoryIpc.approveSkillRevisionCandidate, (_e, id: string) => agentService.approveKernelSkillRevisionCandidate(id));
   ipcMain.handle(MemoryIpc.rejectSkillRevisionCandidate, (_e, id: string) => agentService.rejectKernelSkillRevisionCandidate(id));
   ipcMain.handle(MemoryIpc.reindexSemantic, (_e, limit?: number) => agentService.reindexKernelMemory(limit));
+  ipcMain.handle(MemoryIpc.mountedContext, (_e, taskId: string) => agentService.getMountedMemories(taskId));
 
   // Cron
   ipcMain.handle(CronIpc.list, () => cronService.list());

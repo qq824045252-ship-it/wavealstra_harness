@@ -40,6 +40,7 @@ const SEGMENT_POLICY: Record<string, SegmentBudgetPolicy> = {
   mode: { trimOrder: 11, minChars: 1_200 },
   soul: { trimOrder: 12, minChars: 700 },
   memoryRules: { trimOrder: 13, minChars: 520 },
+  pinnedMemoryRules: { trimOrder: 13, minChars: 900 },
   permission: { trimOrder: 14, minChars: 260 },
   workspace: { trimOrder: 15, minChars: 420 },
 };

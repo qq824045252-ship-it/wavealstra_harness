@@ -572,6 +572,7 @@ export interface PreloadApi {
     candidates: (status?: MemoryCandidateDto["status"], limit?: number) => Promise<MemoryCandidateDto[]>;
     resolveCandidate: (id: string, decision: "approve" | "reject") => Promise<{ status: "committed" | "rejected" | "needs_review"; memoryId?: string }>;
     stats: () => Promise<MemoryKernelStats>;
+    mountedContext: (taskId: string) => Promise<import("../shared/memory-kernel").MountedMemoryContextDto>;
     scenarios: (limit?: number) => Promise<MemoryScenarioDto[]>;
     coreProfiles: (limit?: number) => Promise<MemoryCoreProfileDto[]>;
     skillCandidates: (status?: MemorySkillCandidateStatus, limit?: number) => Promise<MemorySkillCandidateDto[]>;

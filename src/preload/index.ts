@@ -958,6 +958,7 @@ const api = {
     approveSkillRevisionCandidate: (id: string): Promise<{ candidate: MemorySkillRevisionCandidateDto; skill: import("../shared/agent-ipc").SkillDto }> => ipcRenderer.invoke(MemoryIpc.approveSkillRevisionCandidate, id),
     rejectSkillRevisionCandidate: (id: string): Promise<MemorySkillRevisionCandidateDto> => ipcRenderer.invoke(MemoryIpc.rejectSkillRevisionCandidate, id),
     reindexSemantic: (limit?: number): Promise<import("../shared/memory-kernel").MemoryIndexResult> => ipcRenderer.invoke(MemoryIpc.reindexSemantic, limit),
+    mountedContext: (taskId: string): Promise<import("../shared/memory-kernel").MountedMemoryContextDto> => ipcRenderer.invoke(MemoryIpc.mountedContext, taskId),
   },
 
   db: {
