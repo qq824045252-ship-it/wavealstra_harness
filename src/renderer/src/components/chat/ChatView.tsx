@@ -2,8 +2,6 @@ import { UiIcon } from "@mybuddy/shared/icons";
 import { useDotsDelegations, useTaskDotsDelivery } from "./DotsResult";
 import { DotsAllTasks } from "./DotsActivity";
 import { DotsTodoInbox } from "./DotsTodoInbox";
-const FailedToolsPanel = lazy(() => import("./FailedToolsPanel"));
-const ChatFindBar = lazy(() => import("./ChatFindBar"));
 import { collectFailedTools, failedToolsLabel } from "@/lib/failedTools";
 import { buildCleanExportFilename, exportTaskToCleanMarkdown } from "@/lib/exportTaskMarkdown";
 import { DOTS_TASK_ID } from "@shared/dots";
@@ -13,6 +11,10 @@ import TaskRecoveryNotice from "./TaskRecoveryNotice";
 import SessionHistoryRecoveryNotice from "./SessionHistoryRecoveryNotice";
 import TaskModelRecoveryNotice from "./TaskModelRecoveryNotice";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+// 懒加载组件必须在 react 的 `lazy` 绑定之后声明：Vite dev 会把命名导入内联成
+// `const lazy = …`（CJS 互操作），声明在 import 之前会在求值时命中 TDZ 并导致整页白屏。
+const FailedToolsPanel = lazy(() => import("./FailedToolsPanel"));
+const ChatFindBar = lazy(() => import("./ChatFindBar"));
 import { useDismissOnClickOutside } from "@/hooks/useDismissOnClickOutside";
 import { useActiveTask, useActiveTaskArtifacts, useVisibleTaskArtifacts, useAppStore } from "@/store/appStore";
 import type { Artifact, ChatMessage, Space } from "@/types";
