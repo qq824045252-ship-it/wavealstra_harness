@@ -454,7 +454,7 @@ export class MemoryService {
         ? "未写入全局记忆：本轮原话未能确认这条规则的全局适用范围"
         : "未写入全局记忆：本轮原话将这条规则限定在指定项目或工作空间");
     }
-    if (globalCreate && (bound.kind !== request.kind || bound.stance !== "statement" && !bound.explicit)) {
+    if (globalCreate && bound.stance !== "statement" && !bound.explicit) {
       throw new Error("未写入全局记忆：请用本轮用户明确制定的原文作为 content");
     }
     const groundedRequest: MemoryCreateRequest = { ...request, kind: bound.kind, title: bound.title, content: bound.content,

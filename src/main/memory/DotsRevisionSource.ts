@@ -34,7 +34,11 @@ const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 // A guess or attribution can downgrade authority. No keyword promotes an
 // inferred proposition: the saved claim must preserve the speaker's words.
 const uncertainty = /(?:也许|可能|猜测?|估计|推测|尚未|待定|不确定|未确认|没决定|还没|或许)|\b(?:guess|might|maybe|perhaps|uncertain|suspect|unconfirmed|not sure|undecided)\b/iu;
-const reported = /(?:提议|转述|据说|建议称|[他她]说|认为|听说|引述)|\b(?:said|says|suggested|proposed|according to|reportedly|told me)\b/iu;
+const reported = /(?:提议|转述|据说|建议称|[他她]说|听说|引述)|\b(?:said|says|suggested|proposed|according to|reportedly|told me)\b/iu;
+const thirdPartyOpinion = /(?:(?<!我)(?<!我们)认为)/u;
+function isReportedStance(quote: string): boolean {
+  return reported.test(quote) || thirdPartyOpinion.test(quote);
+}
 const singleUse = /(?:仅此一次|这次例外|此次例外|本次例外|只此一次|只限这次|只限此次|只限本次|(?:仅|只)(?:在|用于)?(?:这次|此次|本次|这一回)(?:有效|适用|使用))|\b(?:this time only|just this once|one[- ]time exception|for this (?:request|turn) only)\b/iu;
 
 export function isDotsSingleUse(quote: string, input = quote): boolean {
@@ -95,6 +99,7 @@ const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
 const words = new Intl.Segmenter(undefined, { granularity: "word" });
 const wording = (value: string) => value.trim().replace(/[.!?。！？;；]+$/u, "").trim();
 const scopeNoun = /项目|工作区|工作空间|空间|任务|客户|甲方|乙方|\b(?:project|workspace|workstream|client|customer|task)\b/iu;
+const localScopeRef = /(?:(?:这(?:个|项|边|里|单|次)?|那(?:个|项|边|里|单)?|该|此|当前|本)\s*(?:项目|工作区|工作空间|空间|任务|客户|甲方|乙方)|(?:这里|这单|那边|那单)|(?:甲方|乙方)|\b(?:this|that|the\s+current)\s+(?:project|workspace|workstream|client|customer|task)\b)/iu;
 const generalCue = /默认|通用|全局|所有|一律|一直|以后|今后|从今|长期|平时|通常|\b(?:default|general(?:ly)?|global(?:ly)?|always|every|normally|from now on|going forward)\b/iu;
 const globalMemoryHeader = /^(?:(?:请你?|帮我|麻烦你?)\s*)?(?:(?:新增|增加|添加|写入|保存)(?:一条|一个)?\s*(?:全局|通用)(?:长期)?(?:记忆|偏好|规则)|(?:把(?:这条|下面这条|以下内容))?(?:记为|存为|保存为)\s*(?:全局|通用)(?:长期)?(?:记忆|偏好|规则)|(?:please\s+)?(?:add|save|store)\s+(?:a\s+|this\s+as\s+a\s+)?global\s+(?:memory|preference|rule))(?:\s*[，,:：]\s*[^，,:：]+)?$/iu;
 const universalScope = /所有|全部|每个|各个|一律|\b(?:all|every|any)\b/iu;
@@ -149,16 +154,20 @@ function bindApplicability(source: string, quote: string, changeDefault: boolean
     const resolved = resolveName?.(legacy.kind, legacy.name);
     return { applicability: resolved ? { kind: legacy.kind, ...resolved } : unresolved, quote };
   }
-  const hasLocalReference = scopeNoun.test(quote) && !(uniqueRef && refAt >= quoteAt && refEnd <= tailAt
-    && universalScope.test(ref) && !scopeNoun.test(quote.replace(ref, "")));
+  const hasLocalReference = localScopeRef.test(quote) && !(uniqueRef && refAt >= quoteAt && refEnd <= tailAt
+    && universalScope.test(ref) && !localScopeRef.test(quote.replace(ref, "")));
+  const priorHasLocalScope = Boolean(dotsScopeCondition(prior) || localScopeRef.test(prior));
   if (declared?.kind === "unresolved" || hasLocalReference
-    || !generalCue.test(quote) && scopeNoun.test(prior) && !generalCue.test(prior)) {
+    || !generalCue.test(quote) && priorHasLocalScope && !generalCue.test(prior)) {
     return { applicability: unresolved, quote };
   }
   const continuation = !declared || declared.kind === "general" ? continuingPolicy(source, tailAt) : undefined;
-  const general = explicitGlobalSave || (declared?.kind === "general" && uniqueRef && refAt >= quoteAt && refEnd <= tailAt
-    && (generalCue.test(ref) || universalScope.test(ref)))
-    || continuation && (!declared || uniqueRef && continuation.includes(ref) && refAt >= tailAt);
+  const selfGeneral = generalCue.test(quote) || universalScope.test(quote) || memoryRememberClause(quote);
+  const declaredGeneral = declared?.kind === "general" && (!ref || (uniqueRef && refAt >= quoteAt && refEnd <= tailAt));
+  const general = explicitGlobalSave
+    || selfGeneral
+    || (declaredGeneral && (generalCue.test(ref) || universalScope.test(ref) || !localScopeRef.test(quote)))
+    || Boolean(continuation && (!declared || uniqueRef && continuation.includes(ref) && refAt >= tailAt));
   return { applicability: changeDefault && !general ? unresolved : undefined, quote };
 }
 
@@ -175,11 +184,18 @@ export function dotsSubject(title: string, source: string): string | undefined {
   }
 }
 
+const loose = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
+
 function sourcePassage(passages: readonly string[], anchors: readonly (string | undefined)[]) {
   for (const hint of anchors) {
     if (!hint?.trim()) continue;
-    const found = passages.filter(s => s.includes(wording(hint)));
-    if (found.length === 1) return found[0];
+    const exact = passages.filter(s => s.includes(wording(hint)));
+    if (exact.length === 1) return exact[0];
+    const normHint = loose(hint);
+    if (normHint.length >= 4) {
+      const fuzzy = passages.filter(s => loose(s).includes(normHint));
+      if (fuzzy.length === 1) return fuzzy[0];
+    }
   }
   if (passages.length === 1) return passages[0];
 }
@@ -202,16 +218,17 @@ export function groundDotsClaim(claim: Claim, input: DotsSourceInput, anchor?: s
     : sourcePassage(passages, [matchedAnchor, claim.content, claim.title])
     ?? (matchedAnchor && matchedAnchor.length <= 1200 ? matchedAnchor : text.slice(0, 1200));
   if (!passage || hasGlobalHeader && passage === header) return;
-  const { quote, applicability } = bindApplicability(text, passage, scope?.changeDefault ?? false, explicitGlobalSave,
+  const { quote: rawQuote, applicability } = bindApplicability(text, passage, scope?.changeDefault ?? false, explicitGlobalSave,
     scope?.declaration, scope?.resolveName);
-  if (!quote || quote.length > 1200 || isSensitive(quote)) return;
+  const quote = rawQuote.length > 1200 ? rawQuote.slice(0, 1200).trim() : rawQuote;
+  if (!quote || isSensitive(quote)) return;
   const start = Math.max(0, text.indexOf(quote));
   const original = input.originalText ?? input.text;
   const offset = Math.max(0, original.indexOf(quote));
   const clauses = document.clauses.filter(c => c.start < start + quote.length && c.end > start);
   // A plain user clause counts as the user's own statement: the stored text is
   // that clause, so a model paraphrase can no longer rewrite what was said.
-  const stance: DotsRevisionSource["stance"] = reported.test(quote) || clauses.some(c => c.kind === "reference") ? "reported"
+  const stance: DotsRevisionSource["stance"] = isReportedStance(quote) || clauses.some(c => c.kind === "reference") ? "reported"
     : uncertainty.test(quote) ? "uncertain"
     : clauses.some(c => c.kind !== "user") ? "source_note"
     : "statement";
