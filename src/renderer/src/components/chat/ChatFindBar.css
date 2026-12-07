@@ -56,3 +56,18 @@
   border-color: var(--border-subtle, rgba(0, 0, 0, 0.12));
   white-space: nowrap;
 }
+
+.chat-export-md-btn {
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.chat-export-md-btn:hover {
+  background: var(--chat-composer-surface, #f4eadc);
+  color: var(--fg, #1f1b16);
+}

@@ -2,7 +2,9 @@ import { UiIcon } from "@mybuddy/shared/icons";
 import { useDotsDelegations, useTaskDotsDelivery } from "./DotsResult";
 import { DotsAllTasks } from "./DotsActivity";
 import { DotsTodoInbox } from "./DotsTodoInbox";
-import { collectFailedTools, failedToolsLabel } from "@/lib/failedTools";
+// 「导出 MD」按钮的样式（.chat-export-md-btn）放在这个样式表里，必须随 ChatView 静态加载：
+// ChatFindBar 是懒加载组件，只靠它 import 的话，用户没按过 Ctrl+F 之前按钮会完全无样式。
+import "./ChatFindBar.css";
 import { buildCleanExportFilename, exportTaskToCleanMarkdown } from "@/lib/exportTaskMarkdown";
 import { DOTS_TASK_ID } from "@shared/dots";
 import { openVisitedTask } from "@/lib/taskBoardVisits";
@@ -13,7 +15,6 @@ import TaskModelRecoveryNotice from "./TaskModelRecoveryNotice";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 // 懒加载组件必须在 react 的 `lazy` 绑定之后声明：Vite dev 会把命名导入内联成
 // `const lazy = …`（CJS 互操作），声明在 import 之前会在求值时命中 TDZ 并导致整页白屏。
-const FailedToolsPanel = lazy(() => import("./FailedToolsPanel"));
 const ChatFindBar = lazy(() => import("./ChatFindBar"));
 import { useDismissOnClickOutside } from "@/hooks/useDismissOnClickOutside";
 import { useActiveTask, useActiveTaskArtifacts, useVisibleTaskArtifacts, useAppStore } from "@/store/appStore";
@@ -824,9 +825,6 @@ export default function ChatView(): React.JSX.Element {
 
   // Admission and errors remain visible before the first native message arrives.
   const isDots = task?.id === DOTS_TASK_ID;
-  // #4 失败工具：整段对话里 status=error/denied 的调用；没有就完全不出现。
-  const failedTools = useMemo(() => collectFailedTools(displayMessages), [displayMessages]);
-  const [failedOpen, setFailedOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [exportedFlash, setExportedFlash] = useState(false);
   useEffect(() => {
@@ -864,7 +862,7 @@ export default function ChatView(): React.JSX.Element {
   const exportMarkdownButton = hasMessages ? (
     <button
       type="button"
-      className="failed-tools-entry"
+      className="chat-export-md-btn"
       title="导出纯净 Markdown（自动去除工具调用过程噪音）"
       onClick={handleExportCleanMarkdown}
     >
@@ -875,17 +873,6 @@ export default function ChatView(): React.JSX.Element {
     if (!task?.id) return;
     useAppStore.setState({ notificationMessageTarget: { taskId: task.id, messageId } });
   }, [task?.id]);
-  // 失败工具入口是通用能力：普通任务与 Dots 共用同一份按钮与面板。
-  const failedToolsEntry = <>
-    {failedTools.length > 0 && (
-      <button type="button" className="failed-tools-entry" onClick={() => setFailedOpen(true)}>
-        {failedToolsLabel(failedTools.length)}
-      </button>
-    )}
-    {failedOpen && <Suspense fallback={null}><FailedToolsPanel entries={failedTools} onJump={(messageId) => {
-      useAppStore.setState({ notificationMessageTarget: { taskId: task?.id ?? "", messageId } });
-    }} onClose={() => setFailedOpen(false)} /></Suspense>}
-  </>;
   const dotsHeader = (
     <div className="chat-header task-chat-header">
       <CollapsedSidebarActions />
@@ -893,7 +880,6 @@ export default function ChatView(): React.JSX.Element {
       <div className="chat-header-title">MyBuddy Dots</div>
       <DotsAllTasks />
       <DotsTodoInbox />
-      {failedToolsEntry}
       {sidePanelButton}
     </div>
   );
@@ -909,7 +895,6 @@ export default function ChatView(): React.JSX.Element {
             <div className="chat-header-sub" />
             {task && <ConversationGoalChip key={task.id} taskId={task.id} goal={task.activeGoal} />}
             {task && sidePanelButton}
-            {task && failedToolsEntry}
           </div>
         )}
         <HomeHero />
@@ -945,7 +930,6 @@ export default function ChatView(): React.JSX.Element {
           <RuntimeStatusChips modePresetId={task.modePresetId} />
           <div className="input-spacer" />
           {sidePanelButton}
-          {failedToolsEntry}
         </div>}
         <MountedMemoryBar taskId={task.id} isDots={isDots} refreshKey={displayMessages.length} />
         <div className="chat-scroll">
@@ -1051,7 +1035,6 @@ export default function ChatView(): React.JSX.Element {
         <TaskDiagnosticsButton open={diagnosticsOpen} onClick={() => setDiagnosticsOpen(true)} />
         {exportMarkdownButton}
         {sidePanelButton}
-        {failedToolsEntry}
       </div>}
       {diagnosticsOpen && (
         <TaskDiagnosticsDialog taskId={task.id} onClose={() => setDiagnosticsOpen(false)} />
