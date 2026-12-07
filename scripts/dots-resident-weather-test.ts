@@ -55,6 +55,8 @@ check("推送带城市与数据", delivered[0]!.title.includes("杭州") && deli
 
 const read = await resident().read("hz", new AbortController().signal) as { cities: Array<{ current?: number; alerts?: string[] }> };
 check("对话读取返回城市快照与预警", read.cities[0]?.current === 22 && (read.cities[0]?.alerts?.length ?? 0) === 4);
+const readByName = await resident().read(" 杭州 ", new AbortController().signal) as { cities: Array<{ city?: string; current?: number }> };
+check("对话读取支持按城市名称匹配", readByName.cities.length === 1 && readByName.cities[0]?.city === "杭州" && readByName.cities[0]?.current === 22);
 
 const offline = new WeatherResident({ settings: () => settings,
   fetchJson: async () => { throw new Error("天气服务返回 HTTP 503。"); } });

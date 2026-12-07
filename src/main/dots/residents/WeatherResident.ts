@@ -144,7 +144,10 @@ export class WeatherResident {
   async read(cityId: string | undefined, signal?: AbortSignal) {
     const settings = this.dependencies.settings();
     if (!settings?.enabled) return { cities: [], message: "天气常驻能力当前未开启。" };
-    const targets = cityId ? this.configuredCities().filter(city => city.id === cityId) : this.configuredCities();
+    const needle = cityId?.trim().toLowerCase();
+    const targets = needle
+      ? this.configuredCities().filter(city => city.id.toLowerCase() === needle || city.name.trim().toLowerCase() === needle)
+      : this.configuredCities();
     if (!targets.length) return { cities: [], message: cityId ? "找不到这座城市。" : "还没有配置城市。" };
     const results = await Promise.all(targets.map(async city => {
       try {

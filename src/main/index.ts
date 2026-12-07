@@ -456,6 +456,7 @@ let terminalHost: TerminalHost | null = null;
 let cronService: CronService;
 let gatewayService: GatewayService | undefined;
 let gatewayServiceLoading: Promise<GatewayService> | null = null;
+const dotsImBuffer = new ImMessageBuffer();
 let gatewayRestoreScheduled = false;
 let memoryGatewayController: MemoryGatewayController | null = null;
 let externalCliMemoryBridge: ExternalCliMemoryBridge | null = null;
@@ -593,6 +594,13 @@ function getGatewayService(): Promise<GatewayService> {
   if (!gatewayServiceLoading) {
     gatewayServiceLoading = import("./gateway/GatewayService").then(({ GatewayService }) => {
       const instance = new GatewayService(db, agentService, (msg) => {
+        dotsImBuffer.record({
+          id: msg.messageId ?? `${msg.channelId}:${Date.now()}`,
+          channel: msg.channelId,
+          author: msg.senderName ?? "未知发送者",
+          text: msg.text,
+          at: Date.now(),
+        });
         const directive = parseProjectMessageDirective(msg.text);
         if (!directive) return;
         const project = projectService.resolveProjectByName(directive.projectName);
@@ -1239,9 +1247,10 @@ function registerIpc(): void {
       body: `今晚 ${normalizeDotsSettings(dotsSettings()).readLater.digestAt} 汇总。`, sourceType: "automation",
       sourceId: "dots-read-later", taskId: DOTS_TASK_ID, dedupeKey: `read-later:${result.id}` });
     return { duplicate: false, item: result };
-  });  const dotsImBuffer = new ImMessageBuffer();
+  });
   const dotsImDigest = new ImDigestResident({ settings: () => normalizeDotsSettings(dotsSettings()).imDigest,
-    buffer: dotsImBuffer, channels: () => [] });
+    buffer: dotsImBuffer,
+    channels: () => db.listGatewayChannels().map(ch => ({ id: ch.id, label: ch.name || ch.type, online: Boolean(ch.connected) })) });
   agentService.setDotsResident({ discovery: dotsDiscovery, google: dotsResidentReads,
     weather: dotsWeatherResident, usage: dotsUsageResident, clipboard: dotsClipboardResident,
     workspaceHygiene: dotsWorkspaceHygiene, multiRepoPulse: dotsMultiRepoPulse, memoryGardener: dotsMemoryGardener,
@@ -1272,7 +1281,11 @@ function registerIpc(): void {
     residents: { weather: dotsWeatherResident, usage: dotsUsageResident, clipboard: dotsClipboardResident,
     workspaceHygiene: dotsWorkspaceHygiene, multiRepoPulse: dotsMultiRepoPulse, memoryGardener: dotsMemoryGardener,
     github: dotsGitHubResident, webWatch: dotsWebWatchResident, uptime: dotsUptimeResident,
-    folderWatcher: dotsFolderWatcher, processWatch: dotsProcessWatch, logWatch: dotsLogWatch } });
+    folderWatcher: dotsFolderWatcher, processWatch: dotsProcessWatch, logWatch: dotsLogWatch,
+    imap: dotsImap, meetingPrep: dotsMeetingPrep, waitingFor: dotsWaitingFor,
+    renewals: dotsRenewals, parcel: dotsParcel, imDigest: dotsImDigest,
+    mediaFeed: dotsMediaFeed, readLater: dotsReadLater, quickDrop: dotsQuickDrop,
+    focusPulse: dotsFocusPulse, dailyBriefing: dotsDailyBriefing } });
   ipcMain.handle(DotsResidentIpc.test, (event, request: DotsResidentTestRequest) => {
     assertGoogleSettingsSender(event);
     if (!request || typeof request !== "object" || typeof request.capabilityId !== "string" || !request.capabilityId.trim())
@@ -1283,9 +1296,12 @@ function registerIpc(): void {
   // 常驻能力后台巡检：一个 unref 的分钟级定时器，按各能力的 checkMinutes 决定本轮该跑谁；
   // 跟进暂停（followupMode === "paused"）时整体静默，只保留设置页的「立即测试」。
   const lastResidentRun = new Map<string, number>();
+  const seenImapUids = new Set<string>();
   const residentDeliver = (notice: { key: string; title: string; body: string;
     source: "Weather" | "Usage" | "Clipboard" | "WorkspaceHygiene" | "RepoPulse" | "MemoryGardener"
-      | "GitHub" | "WebWatch" | "Uptime" | "FolderWatch" | "ProcessWatch" | "LogWatch" }) => {
+      | "GitHub" | "WebWatch" | "Uptime" | "FolderWatch" | "ProcessWatch" | "LogWatch"
+      | "Imap" | "MeetingPrep" | "WaitingFor" | "Renewal" | "Parcel" | "ImDigest"
+      | "MediaFeed" | "ReadLater" | "Briefing" }) => {
     dotsProactiveDelivery?.post({ key: notice.key, source: notice.source, title: notice.title, body: notice.body });
     notificationService.publish({ type: "automation.completed", level: "info", title: notice.title, body: notice.body,
       sourceType: "automation", sourceId: "dots-resident", taskId: DOTS_TASK_ID, dedupeKey: notice.key });
@@ -1322,6 +1338,24 @@ function registerIpc(): void {
     else dotsFolderWatcher.dispose();
     if (settings.logWatch.enabled && due("log-watch", settings.logWatch.checkMinutes))
       await dotsLogWatch.runCycle(token.signal, residentDeliver).catch(() => undefined);
+    if (settings.imap.enabled && due("imap", settings.imap.checkMinutes))
+      await dotsImap.runCycle(token.signal, residentDeliver, seenImapUids).catch(() => undefined);
+    if (settings.meetingPrep.enabled && due("meeting-prep", settings.meetingPrep.checkMinutes))
+      await dotsMeetingPrep.runCycle(token.signal, residentDeliver).catch(() => undefined);
+    if (settings.waitingFor.enabled && due("waiting-for", settings.waitingFor.checkMinutes))
+      await dotsWaitingFor.runCycle(token.signal, residentDeliver).catch(() => undefined);
+    if (settings.renewals.enabled && due("renewals", settings.renewals.checkMinutes))
+      await dotsRenewals.runCycle(token.signal, residentDeliver).catch(() => undefined);
+    if (settings.parcel.enabled && due("parcel", settings.parcel.checkMinutes))
+      await dotsParcel.runCycle(token.signal, residentDeliver).catch(() => undefined);
+    if (settings.imDigest.enabled && due("im-digest", settings.imDigest.checkMinutes))
+      await dotsImDigest.runCycle(token.signal, residentDeliver).catch(() => undefined);
+    if (settings.mediaFeed.enabled && due("media-feed", settings.mediaFeed.checkMinutes))
+      await dotsMediaFeed.runCycle(token.signal, residentDeliver).catch(() => undefined);
+    if (settings.readLater.enabled && due("read-later", settings.readLater.checkMinutes))
+      await dotsReadLater.runCycle(token.signal, residentDeliver).catch(() => undefined);
+    if (settings.dailyBriefing.enabled && due("daily-briefing", settings.dailyBriefing.checkMinutes))
+      await dotsDailyBriefing.runCycle(token.signal, residentDeliver).catch(() => undefined);
   };
   const residentTimer = setInterval(() => void runResidentCycles(), 60_000);
   residentTimer.unref?.();
@@ -1339,6 +1373,7 @@ function registerIpc(): void {
   focusTimer.unref?.();  app.once("will-quit", () => {
     clearInterval(residentTimer);
     clearInterval(processTimer);
+    clearInterval(focusTimer);
     token.abort();
     // 退出前释放所有本地句柄：目录监听、日志游标。
     dotsFolderWatcher.dispose();

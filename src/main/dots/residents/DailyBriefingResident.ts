@@ -151,7 +151,7 @@ export class DailyBriefingResident {
     signal.throwIfAborted();
     const time = new Date(this.now());
     const clock = `${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`;
-    const day = new Date(this.now()).toISOString().slice(0, 10);
+    const day = `${time.getFullYear()}-${String(time.getMonth() + 1).padStart(2, "0")}-${String(time.getDate()).padStart(2, "0")}`;
     const kind = clock >= settings.eveningAt ? "evening" : clock >= settings.morningAt ? "morning" : undefined;
     if (!kind) return;
     const key = `briefing:${day}:${kind}`;

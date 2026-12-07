@@ -84,8 +84,9 @@ export type ArticleFetch = (url: string, signal: AbortSignal) => Promise<Article
 export const ssrfGuardedArticleFetch: ArticleFetch = async (url, signal) => {
   const response = await fetchRemoteUrl(url, { signal, headers: { "user-agent": "MyBuddy-Dots-ReadLater/1.0" } });
   if (!response.ok) throw new Error(`页面返回 HTTP ${response.status}。`);
-  const text = readableText(await response.text());
-  const title = /<title[^>]*>([\s\S]*?)<\/title>/iu.exec(await Promise.resolve(""))?.[1];
+  const html = await response.text();
+  const text = readableText(html);
+  const title = /<title[^>]*>([\s\S]*?)<\/title>/iu.exec(html)?.[1]?.trim();
   const sentences = text.split(/(?<=[。！？.!?])\s*/u).map(value => value.trim()).filter(Boolean);
   return { title: (title ?? text.slice(0, 60)).slice(0, 120), summary: sentences.slice(0, 3).join(" ").slice(0, 400), chars: text.length };
 };
