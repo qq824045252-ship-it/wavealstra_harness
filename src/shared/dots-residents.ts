@@ -794,3 +794,66 @@ export function normalizeDotsDailyBriefing(input: unknown, fallback?: DotsDailyB
     checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 5, 120)),
   };
 }
+
+
+export interface ImapProviderPreset {
+  provider: string;
+  host: string;
+  port: number;
+  secure: boolean;
+  caldavUrl?: string;
+  authGuide: string;
+}
+
+const IMAP_PROVIDER_PRESETS: Record<string, ImapProviderPreset> = {
+  "qq.com": { provider: "QQ 邮箱", host: "imap.qq.com", port: 993, secure: true, authGuide: "登录 QQ 邮箱网页版 → 设置 → 账号 → 开启 IMAP/SMTP 服务，生成 16 位授权码。" },
+  "vip.qq.com": { provider: "QQ 邮箱", host: "imap.qq.com", port: 993, secure: true, authGuide: "登录 QQ 邮箱网页版 → 设置 → 账号 → 开启 IMAP/SMTP 服务，生成 16 位授权码。" },
+  "foxmail.com": { provider: "Foxmail / QQ 邮箱", host: "imap.qq.com", port: 993, secure: true, authGuide: "登录 QQ 邮箱网页版 → 设置 → 账号 → 开启 IMAP/SMTP 服务，生成 16 位授权码。" },
+  "exmail.qq.com": { provider: "腾讯企业邮箱", host: "imap.exmail.qq.com", port: 993, secure: true, authGuide: "登录腾讯企业邮 → 设置 → 客户端设置 → 生成客户端专用密码。" },
+  "163.com": { provider: "网易 163 邮箱", host: "imap.163.com", port: 993, secure: true, authGuide: "登录 163 邮箱网页版 → 设置 → POP3/SMTP/IMAP → 开启 IMAP 服务，新增授权密码。" },
+  "126.com": { provider: "网易 126 邮箱", host: "imap.126.com", port: 993, secure: true, authGuide: "登录 126 邮箱网页版 → 设置 → POP3/SMTP/IMAP → 开启 IMAP 服务，新增授权密码。" },
+  "yeah.net": { provider: "网易 yeah.net 邮箱", host: "imap.yeah.net", port: 993, secure: true, authGuide: "登录 yeah.net 邮箱网页版 → 设置 → POP3/SMTP/IMAP → 开启 IMAP 服务，新增授权密码。" },
+  "qiye.163.com": { provider: "网易企业邮箱", host: "imap.qiye.163.com", port: 993, secure: true, authGuide: "登录网易企业邮 → 设置 → 客户端授权密码 → 生成专用密码。" },
+  "gmail.com": { provider: "Gmail", host: "imap.gmail.com", port: 993, secure: true, authGuide: "在 Google 账号开启两步验证后，前往「应用专用密码」生成 16 位密码（也可直接用 Dots 的 Google OAuth 连接）。" },
+  "googlemail.com": { provider: "Gmail", host: "imap.gmail.com", port: 993, secure: true, authGuide: "在 Google 账号开启两步验证后，前往「应用专用密码」生成 16 位密码。" },
+  "outlook.com": { provider: "Outlook", host: "outlook.office365.com", port: 993, secure: true, authGuide: "Microsoft 个人/企业邮箱需使用应用密码或 OAuth；若个人版已停用基本认证，请确认账号允许应用密码。" },
+  "hotmail.com": { provider: "Outlook / Hotmail", host: "outlook.office365.com", port: 993, secure: true, authGuide: "前往 Microsoft 账号安全设置生成应用密码。" },
+  "live.com": { provider: "Outlook / Live", host: "outlook.office365.com", port: 993, secure: true, authGuide: "前往 Microsoft 账号安全设置生成应用密码。" },
+  "icloud.com": { provider: "iCloud 邮件", host: "imap.mail.me.com", port: 993, secure: true, caldavUrl: "https://caldav.icloud.com/", authGuide: "登录 account.apple.com → 登录与安全性 → App 专用密码，生成一个专用密码。" },
+  "me.com": { provider: "iCloud 邮件", host: "imap.mail.me.com", port: 993, secure: true, caldavUrl: "https://caldav.icloud.com/", authGuide: "登录 account.apple.com → 登录与安全性 → App 专用密码，生成一个专用密码。" },
+  "feishu.cn": { provider: "飞书邮箱", host: "imap.feishu.cn", port: 993, secure: true, authGuide: "在飞书邮箱设置 → 第三方客户端 → 生成专用密码。" },
+  "dingtalk.com": { provider: "钉钉邮箱", host: "imap.dingtalk.com", port: 993, secure: true, authGuide: "在钉钉邮箱设置 → 客户端授权密码中生成。" },
+  "aliyun.com": { provider: "阿里云邮箱", host: "imap.aliyun.com", port: 993, secure: true, authGuide: "在阿里云邮箱设置 → 安全设置中开启 IMAP 并生成客户端密码。" },
+  "sina.com": { provider: "新浪邮箱", host: "imap.sina.com", port: 993, secure: true, authGuide: "在新浪邮箱设置 → 客户端 POP/IMAP/SMTP 中开启 IMAP 并生成授权码。" },
+  "sohu.com": { provider: "搜狐邮箱", host: "imap.sohu.com", port: 993, secure: true, authGuide: "在搜狐邮箱设置中开启 IMAP 并获取独立授权密码。" },
+  "yahoo.com": { provider: "Yahoo Mail", host: "imap.mail.yahoo.com", port: 993, secure: true, caldavUrl: "https://caldav.calendar.yahoo.com/", authGuide: "在 Yahoo Account Security 中生成 App Password。" },
+  "fastmail.com": { provider: "Fastmail", host: "imap.fastmail.com", port: 993, secure: true, caldavUrl: "https://caldav.fastmail.com/", authGuide: "在 Fastmail Settings → Privacy & Security → App Passwords 生成专用密码。" },
+};
+
+/** Infer IMAP/CalDAV server settings from an email address or domain. */
+export function inferImapPreset(emailOrDomain: string): ImapProviderPreset | undefined {
+  const cleaned = emailOrDomain.trim().toLowerCase();
+  if (!cleaned) return undefined;
+  const at = cleaned.lastIndexOf("@");
+  const domain = at >= 0 ? cleaned.slice(at + 1) : cleaned;
+  return IMAP_PROVIDER_PRESETS[domain];
+}
+
+/** Map a domain's MX hostname to a known enterprise mail host preset. */
+export function matchMxToImapPreset(mxHost: string): ImapProviderPreset | undefined {
+  const mx = mxHost.trim().toLowerCase().replace(/\.$/u, "");
+  if (!mx) return undefined;
+  if (mx.endsWith(".qq.com")) return IMAP_PROVIDER_PRESETS["exmail.qq.com"];
+  if (mx.endsWith(".netease.com") || mx.endsWith(".163.com")) return IMAP_PROVIDER_PRESETS["qiye.163.com"];
+  if (mx.endsWith(".mxhichina.com") || mx.endsWith(".aliyun.com")) {
+    return { provider: "阿里企业邮箱", host: "imap.qiye.aliyun.com", port: 993, secure: true, authGuide: "在阿里企业邮箱设置 → 账号安全 → 客户端密码中生成专用密码。" };
+  }
+  if (mx.endsWith(".feishu.cn") || mx.endsWith(".larksuite.com")) return IMAP_PROVIDER_PRESETS["feishu.cn"];
+  if (mx.endsWith(".dingtalk.com")) return IMAP_PROVIDER_PRESETS["dingtalk.com"];
+  if (mx.endsWith(".google.com") || mx.endsWith(".googlemail.com")) return IMAP_PROVIDER_PRESETS["gmail.com"];
+  if (mx.endsWith(".protection.outlook.com") || mx.endsWith(".outlook.com")) return IMAP_PROVIDER_PRESETS["outlook.com"];
+  if (mx.endsWith(".zoho.com") || mx.endsWith(".zoho.com.cn")) {
+    return { provider: "Zoho Mail", host: mx.endsWith(".zoho.com.cn") ? "imap.zoho.com.cn" : "imap.zoho.com", port: 993, secure: true, authGuide: "在 Zoho Accounts → Security → App Passwords 生成专用密码。" };
+  }
+  return undefined;
+}

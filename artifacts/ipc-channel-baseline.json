@@ -1,8 +1,8 @@
 {
   "scope": "src/main/**",
-  "mainRegistrations": 608,
-  "allRegistrations": 630,
-  "uniqueChannels": 608,
+  "mainRegistrations": 609,
+  "allRegistrations": 631,
+  "uniqueChannels": 609,
   "channels": [
     "agent:abort",
     "agent:abortCompaction",
@@ -295,6 +295,7 @@
     "dots-google:login",
     "dots-google:status",
     "dots-imap-auth:clear",
+    "dots-imap-auth:discover",
     "dots-imap-auth:save",
     "dots-imap-auth:state",
     "dots-read-later:enqueue",
@@ -630,7 +631,7 @@
       {
         "channel": "artifact-domain:get",
         "entries": [
-          "src/main/index.ts:3224",
+          "src/main/index.ts:3229",
           "scripts/wave5-real-open-e2e.ts:273"
         ],
         "foreign": [
@@ -640,7 +641,7 @@
       {
         "channel": "artifact-domain:list",
         "entries": [
-          "src/main/index.ts:3228",
+          "src/main/index.ts:3233",
           "scripts/wave5-real-open-e2e.ts:269"
         ],
         "foreign": [
@@ -650,7 +651,7 @@
       {
         "channel": "artifact-domain:snapshot",
         "entries": [
-          "src/main/index.ts:3232",
+          "src/main/index.ts:3237",
           "scripts/wave5-real-open-e2e.ts:266"
         ],
         "foreign": [
@@ -660,7 +661,7 @@
       {
         "channel": "artifact-domain:register",
         "entries": [
-          "src/main/index.ts:3243",
+          "src/main/index.ts:3248",
           "scripts/wave5-real-open-e2e.ts:265"
         ],
         "foreign": [
@@ -670,7 +671,7 @@
       {
         "channel": "artifact-domain:readContent",
         "entries": [
-          "src/main/index.ts:3247",
+          "src/main/index.ts:3252",
           "scripts/wave5-real-open-e2e.ts:261"
         ],
         "foreign": [
@@ -680,7 +681,7 @@
       {
         "channel": "artifact-domain:removeTask",
         "entries": [
-          "src/main/index.ts:3252",
+          "src/main/index.ts:3257",
           "scripts/wave5-real-open-e2e.ts:276"
         ],
         "foreign": [
@@ -690,7 +691,7 @@
       {
         "channel": "artifact-domain:remove",
         "entries": [
-          "src/main/index.ts:3256",
+          "src/main/index.ts:3261",
           "scripts/wave5-real-open-e2e.ts:279"
         ],
         "foreign": [
@@ -712,7 +713,7 @@
       {
         "channel": "agent:abort",
         "entries": [
-          "src/main/index.ts:2006",
+          "src/main/index.ts:2011",
           "scripts/browser-stop-ui-electron-test.ts:42"
         ],
         "foreign": [
@@ -722,7 +723,7 @@
       {
         "channel": "agent:getAppSettings",
         "entries": [
-          "src/main/index.ts:2163",
+          "src/main/index.ts:2168",
           "scripts/browser-stop-ui-electron-test.ts:41"
         ],
         "foreign": [
@@ -732,7 +733,7 @@
       {
         "channel": "agent:loadTaskHistory",
         "entries": [
-          "src/main/index.ts:2295",
+          "src/main/index.ts:2300",
           "scripts/browser-stop-ui-electron-test.ts:43"
         ],
         "foreign": [
@@ -742,7 +743,7 @@
       {
         "channel": "agent:getModeProfile",
         "entries": [
-          "src/main/index.ts:2348",
+          "src/main/index.ts:2353",
           "scripts/browser-stop-ui-electron-test.ts:40"
         ],
         "foreign": [

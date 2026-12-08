@@ -5,6 +5,8 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DOTS_RESIDENT_MANAGE, DOTS_RESIDENT_READ, dotsOperationEnabled, dotsResidentSources, normalizeDotsSettings, type DotsResidentSourceId, type DotsSettings } from "../../shared/dots-settings";
 import { normalizeRssSubscriptions } from "../../shared/dots-discovery";
+import { inferImapPreset } from "../../shared/dots-residents";
+import type { DotsImapDiscoveredServer } from "../../shared/dots-imap-auth";
 import { type DotsGoogleAccount } from "../../shared/dots-google";
 import { currentDurableInvocation } from "../agent/durable/DurableExecutionContext";
 import { checkCurrentToolInput } from "../agent/durable/DurableToolInputScope";
@@ -62,6 +64,7 @@ export interface DotsResidentManagePorts {
   listRenewals?(): Array<{ id: string; title: string }>;
   removeRenewal?(id: string): void;
   listMyGitHubRepos?(): Promise<Array<{ fullName: string; private: boolean; description?: string }>>;
+  discoverImapServer?(emailOrDomain: string): Promise<DotsImapDiscoveredServer | null>;
   saveQuickDropTodo?(input: { title: string; body: string }): Promise<{ id: string; title: string }>;
   workspaceDirs?(): Array<{ name: string; path: string }>;
 }
@@ -223,7 +226,7 @@ export function dotsResidentExtension(services: DotsResidentServices, settings: 
       pi.registerTool({
         name: DOTS_RESIDENT_MANAGE,
         label: "Dots · 常驻配置",
-        description: "在对话里直接为用户添加/移除常驻清单（天气城市、GitHub 仓库、网页监控、RSS/视频追更、快递单号、IM 关键词、到期台账、稍后阅读、随手记）或自动从工作空间导入 Git 仓库；绝不触碰密码与令牌。",
+        description: "在对话里直接为用户添加/移除常驻清单（天气城市、GitHub 仓库、邮箱 IMAP 账号（支持常见个人邮箱及企业域名 MX/SRV 自动识别）、网页监控、RSS/视频追更、快递单号、IM 关键词、到期台账、稍后阅读、随手记）或自动从工作空间导入 Git 仓库；绝不触碰密码与令牌。",
         parameters: Type.Object({
           action: Type.Union([
             Type.Literal("weather_add_city"),
@@ -242,6 +245,8 @@ export function dotsResidentExtension(services: DotsResidentServices, settings: 
             Type.Literal("read_later_enqueue"),
             Type.Literal("renewal_add"),
             Type.Literal("renewal_remove"),
+            Type.Literal("imap_add_account"),
+            Type.Literal("imap_remove_account"),
             Type.Literal("im_digest_set_rules"),
             Type.Literal("quick_drop"),
             Type.Literal("discover_git_repos"),
@@ -254,7 +259,10 @@ export function dotsResidentExtension(services: DotsResidentServices, settings: 
           amount: Type.Optional(Type.Number({ minimum: 0 })),
           keywords: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 60 }))),
           contacts: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 60 }), { description: "IM 摘要关注的联系人（名字或 id）。" })),
-          apply: Type.Optional(Type.Boolean({ description: "discover_git_repos 为 true 时自动写入工作区卫生/多仓库日报/GitHub 监控清单。" })),
+          host: Type.Optional(Type.String({ minLength: 1, maxLength: 160, description: "可选：自定义 IMAP 主机（imap_add_account 时支持自动识别，可省略）。" })),
+          port: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535, description: "可选：IMAP 端口，默认 993。" })),
+          caldavUrl: Type.Optional(Type.String({ minLength: 1, maxLength: 300, description: "可选：CalDAV 日历地址。" })),
+          apply: Type.Optional(Type.Boolean({ description: "discover_git_repos 或 github_list_my_repos 为 true 时自动写入清单。" })),
         }, { additionalProperties: false }),
         execute: async (_id, input, signal) => {
           const invocation = currentDurableInvocation();
@@ -457,6 +465,57 @@ export function dotsResidentExtension(services: DotsResidentServices, settings: 
               const targetId = matched?.id ?? needle;
               manage.removeRenewal(targetId);
               outcome = { ok: true, removed: targetId, ...(matched ? { title: matched.title } : {}) };
+              break;
+            }
+            case "imap_add_account": {
+              const user = (input.target ?? "").trim();
+              if (!user || !user.includes("@")) throw new Error("请提供有效的邮箱地址（例如 name@qq.com）。");
+              if (input.host && input.host.includes("@")) throw new Error("IMAP 主机应填写服务器域名（如 imap.exmail.qq.com），不能填邮箱地址。");
+              const discovered = !input.host
+                ? (await manage.discoverImapServer?.(user) ?? (() => {
+                    const p = inferImapPreset(user);
+                    return p ? { ...p, source: "preset" as const } : null;
+                  })())
+                : null;
+              const host = (input.host ?? discovered?.host ?? "").trim();
+              if (!host) throw new Error(`未识别邮箱域名「${user.split("@")[1]}」的服务器，请补充 IMAP 主机（host）。`);
+              const port = input.port ?? discovered?.port ?? 993;
+              const caldavUrl = (input.caldavUrl ?? discovered?.caldavUrl)?.trim();
+              const label = (input.name ?? discovered?.provider ?? user).trim();
+              const exists = prefs.imap.accounts.find(a => a.imap.user.toLowerCase() === user.toLowerCase() && a.imap.host.toLowerCase() === host.toLowerCase());
+              if (exists) {
+                if (!prefs.imap.enabled) await manage.updateSettings({ imap: { ...prefs.imap, enabled: true } });
+                outcome = {
+                  ok: true,
+                  alreadyExists: true,
+                  account: { id: exists.id, label: exists.label, host: exists.imap.host, port: exists.imap.port, user: exists.imap.user },
+                  ...(discovered ? { authGuide: discovered.authGuide, detectedBy: discovered.source } : {}),
+                  nextStep: "若尚未保存密码，请前往「Dots 设置 → 常驻能力 → 邮件与事务 → 邮箱与日历」填写应用专用密码（授权码）并保存，切勿在对话中发送密码。",
+                };
+                break;
+              }
+              const nextAccount = {
+                id: stampId("imap"),
+                label,
+                imap: { host, port, secure: true, user },
+                ...(caldavUrl ? { caldav: { url: caldavUrl } } : {}),
+              };
+              await manage.updateSettings({ imap: { ...prefs.imap, enabled: true, accounts: [...prefs.imap.accounts, nextAccount] } });
+              outcome = {
+                ok: true,
+                added: { id: nextAccount.id, label: nextAccount.label, host, port, user, ...(caldavUrl ? { caldavUrl } : {}) },
+                ...(discovered ? { detectedBy: discovered.source, authGuide: discovered.authGuide } : {}),
+                nextStep: "账号服务器已自动识别并配置好；请前往「Dots 设置 → 常驻能力 → 邮件与事务 → 邮箱与日历」填写应用专用密码（授权码）并点保存（密码用系统密钥链加密，切勿在对话中发送密码）。",
+              };
+              break;
+            }
+            case "imap_remove_account": {
+              const needle = (input.target ?? input.name ?? "").trim().toLowerCase();
+              if (!needle) throw new Error("请提供要移除的邮箱账号、名称或 id。");
+              const nextAccounts = prefs.imap.accounts.filter(a =>
+                a.id.toLowerCase() !== needle && a.imap.user.toLowerCase() !== needle && a.label.toLowerCase() !== needle);
+              await manage.updateSettings({ imap: { ...prefs.imap, accounts: nextAccounts } });
+              outcome = { ok: true, removedCount: prefs.imap.accounts.length - nextAccounts.length };
               break;
             }
             case "im_digest_set_rules": {

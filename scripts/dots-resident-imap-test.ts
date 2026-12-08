@@ -16,6 +16,7 @@ const check = (label: string, condition: boolean): void => {
 
 const seen: string[] = [];
 let rejectLogin = false;
+let mode: "normal" | "uid-last" | "no-search" | "empty" = "normal";
 const server: Server = createServer(socket => {
   socket.setEncoding("utf8");
   socket.write("* OK fake imap ready\r\n");
@@ -31,14 +32,28 @@ const server: Server = createServer(socket => {
       if (/^\d* ?LOGIN/iu.test(line.replace(/^\S+ /u, "")) || /\bLOGIN\b/iu.test(line)) {
         socket.write(rejectLogin ? `${tag} NO [AUTHENTICATIONFAILED] invalid credentials\r\n` : `${tag} OK logged in\r\n`);
       } else if (/\bEXAMINE\b/iu.test(line)) {
-        socket.write("* 12 EXISTS\r\n* OK [READ-ONLY] EXAMINE completed\r\n");
+        const exists = mode === "no-search" ? 3 : mode === "empty" ? 0 : 12;
+        socket.write(`* ${exists} EXISTS\r\n* OK [READ-ONLY] EXAMINE completed\r\n`);
         socket.write(`${tag} OK EXAMINE done\r\n`);
       } else if (/\bUID SEARCH\b/iu.test(line)) {
-        socket.write("* SEARCH 7 8 9\r\n");
+        socket.write(mode === "no-search" || mode === "empty" ? "* SEARCH\r\n" : "* SEARCH 7 8 9\r\n");
         socket.write(`${tag} OK SEARCH done\r\n`);
       } else if (/\bUID FETCH\b/iu.test(line)) {
-        socket.write("* 1 FETCH (UID 8 BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {72}\r\n");
-        socket.write("Subject: 周报确认\r\nFrom: boss@example.com\r\nDate: Tue, 02 Dec 2026 10:00:00 +0800\r\n)\r\n");
+        if (mode === "uid-last") {
+          socket.write("* 1 FETCH (BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {72}\r\n");
+          socket.write("Subject: 周报确认\r\nFrom: boss@example.com\r\nDate: Tue, 02 Dec 2026 10:00:00 +0800\r\n UID 8)\r\n");
+        } else {
+          socket.write("* 1 FETCH (UID 8 BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {72}\r\n");
+          socket.write("Subject: 周报确认\r\nFrom: boss@example.com\r\nDate: Tue, 02 Dec 2026 10:00:00 +0800\r\n)\r\n");
+          socket.write("* 2 FETCH (BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {88}\r\n");
+          socket.write("Subject: =?UTF-8?B?6Zi/6YeM5LqR5LyB5Lia6YKu566x?=\r\nFrom: hr@company.com\r\nDate: Wed, 03 Dec 2026 09:00:00 +0800\r\n UID 9)\r\n");
+        }
+        socket.write(`${tag} OK FETCH done\r\n`);
+      } else if (/\bFETCH\b/iu.test(line)) {
+        socket.write("* 2 FETCH (UID 7 BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {60}\r\n");
+        socket.write("Subject: 第一封\r\nFrom: a@example.com\r\nDate: Mon, 01 Dec 2026 09:00:00 +0800\r\n)\r\n");
+        socket.write("* 3 FETCH (UID 8 BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {60}\r\n");
+        socket.write("Subject: 第二封\r\nFrom: b@example.com\r\nDate: Tue, 02 Dec 2026 09:00:00 +0800\r\n)\r\n");
         socket.write(`${tag} OK FETCH done\r\n`);
       } else if (/\bLOGOUT\b/iu.test(line)) {
         socket.write(`* BYE bye\r\n${tag} OK LOGOUT done\r\n`);
@@ -56,15 +71,36 @@ const port = (server.address() as { port: number }).port;
 try {
   const client = await ImapClient.open({ host: "127.0.0.1", port, secure: false, user: "me@example.com", password: "app-password" });
   await client.login({ host: "127.0.0.1", port, secure: false, user: "me@example.com", password: "app-password" });
-  await client.examine("INBOX");
+  const box = await client.examine("INBOX");
   const uids = await client.searchRecent(2);
   const headers = await client.headers(uids);
   await client.logout();
-  check("真实 IMAP 握手与登录", headers.length === 1 && headers[0]!.subject === "周报确认");
+  check("真实 IMAP 握手与登录", headers.length === 2 && headers[0]!.subject === "周报确认");
+  check("RFC 2047 中文主题解码且尾部 UID 可用", headers[1]!.subject === "阿里云企业邮箱" && headers[1]!.uid === "9");
+  check("EXAMINE 带回 INBOX 邮件数", box.exists === 12);
   check("只拉最近 N 封 UID", uids.join(",") === "8,9");
   check("只读：只用 EXAMINE 打开邮箱", seen.some(line => /\bEXAMINE\b/iu.test(line)));
   check("只读：取头部用 BODY.PEEK", seen.some(line => /BODY\.PEEK/iu.test(line)));
   check("没有 SELECT（会改已读状态）", !seen.some(line => /\bSELECT INBOX\b/iu.test(line)));
+
+  mode = "uid-last";
+  const lateClient = await ImapClient.open({ host: "127.0.0.1", port, secure: false, user: "me@example.com", password: "app-password" });
+  await lateClient.login({ host: "127.0.0.1", port, secure: false, user: "me@example.com", password: "app-password" });
+  await lateClient.examine("INBOX");
+  const lateHeaders = await lateClient.headers(await lateClient.searchRecent(2));
+  await lateClient.logout();
+  check("UID 出现在字面量之后也能解析", lateHeaders.length === 1 && lateHeaders[0]!.uid === "8" && lateHeaders[0]!.subject === "周报确认");
+
+  mode = "no-search";
+  const noSearchClient = await ImapClient.open({ host: "127.0.0.1", port, secure: false, user: "me@example.com", password: "app-password" });
+  await noSearchClient.login({ host: "127.0.0.1", port, secure: false, user: "me@example.com", password: "app-password" });
+  const noSearchBox = await noSearchClient.examine("INBOX");
+  const noSearchUids = await noSearchClient.searchRecent(2);
+  const seqHeaders = await noSearchClient.headersBySequence(Math.max(1, noSearchBox.exists - 2 + 1), noSearchBox.exists);
+  await noSearchClient.logout();
+  check("SEARCH 为空时用 FETCH (UID) 兜底拿到 UID", noSearchUids.join(",") === "7,8" && noSearchBox.exists === 3);
+  check("按序号直接取头部兜底", seqHeaders.length === 2 && seqHeaders[0]!.subject === "第一封");
+  mode = "normal";
 
   rejectLogin = true;
   const bad = await ImapClient.open({ host: "127.0.0.1", port, secure: false, user: "me@example.com", password: "wrong" });
@@ -92,6 +128,28 @@ const resident = new ImapCaldavResident({
 const selfTest = await resident.selfTest({ targetId: "a1" });
 check("自检通过并说明只读", selfTest.status === "pass" && selfTest.checks.some(item => item.detail.includes("不会标记已读")));
 check("自检带邮件与日程样例", (selfTest.samples?.length ?? 0) >= 2);
+check("自检说明 INBOX 总封数", selfTest.checks.some(item => item.detail.includes("INBOX 共 12 封")));
+
+mode = "no-search";
+const fallbackResident = new ImapCaldavResident({
+  settings: () => normalizeDotsImap({ enabled: true, accounts: [{ id: "a3", label: "只禁 SEARCH",
+    imap: { host: "127.0.0.1", port, secure: false, user: "me@example.com" } }] }),
+  secrets: async () => ({ a3: { password: "app-password" } }),
+});
+const fallbackTest = await fallbackResident.selfTest({ targetId: "a3" });
+check("SEARCH 不可用时按序号兜底拉到邮件", fallbackTest.status === "pass" && fallbackTest.summary.includes("2 封邮件")
+  && fallbackTest.checks.some(item => item.detail.includes("INBOX 共 3 封")));
+
+mode = "empty";
+const emptyResident = new ImapCaldavResident({
+  settings: () => normalizeDotsImap({ enabled: true, accounts: [{ id: "a4", label: "空邮箱",
+    imap: { host: "127.0.0.1", port, secure: false, user: "me@example.com" } }] }),
+  secrets: async () => ({ a4: { password: "app-password" } }),
+});
+const emptyTest = await emptyResident.selfTest({ targetId: "a4" });
+check("INBOX 为空时不再谎报 0 封可用，如实说明", emptyTest.status === "pass"
+  && emptyTest.checks.some(item => item.detail.includes("INBOX 为空")));
+mode = "normal";
 
 const noPassword = new ImapCaldavResident({
   settings: () => normalizeDotsImap({ enabled: true, accounts: [{ id: "a2", label: "没密码",

@@ -241,7 +241,7 @@ import { UptimeCertResident } from "./dots/residents/UptimeCertResident";
 import { FolderWatcherResident } from "./dots/residents/FolderWatcherResident";
 import { ProcessWatchResident } from "./dots/residents/ProcessWatchResident";
 import { LogWatchResident } from "./dots/residents/LogWatchResident";
-import { ImapCaldavResident, clearImapCredential, imapCredentialState, readImapSecrets, saveImapCredential } from "./dots/residents/ImapCaldavResident";
+import { ImapCaldavResident, clearImapCredential, discoverImapServer, imapCredentialState, readImapSecrets, saveImapCredential } from "./dots/residents/ImapCaldavResident";
 import { MeetingPrepResident } from "./dots/residents/MeetingPrepResident";
 import { WaitingForResident } from "./dots/residents/WaitingForResident";
 import { RenewalExpiryResident, SqliteRenewalStore } from "./dots/residents/RenewalExpiryResident";
@@ -1205,6 +1205,10 @@ function registerIpc(): void {
     if (typeof accountId === "string") await clearImapCredential(getMyBuddyDir(), accountId);
     return imapCredentialState(getMyBuddyDir(), normalizeDotsSettings(dotsSettings()).imap.accounts);
   });
+  ipcMain.handle(DotsImapAuthIpc.discover, async (event, emailOrDomain: unknown) => {
+    assertGoogleSettingsSender(event);
+    return typeof emailOrDomain === "string" ? discoverImapServer(emailOrDomain) : null;
+  });
   // #20 到期台账：#21 快递单号来自 settings，#6 IM 消息进内存缓冲。
   const dotsRenewalStore = new SqliteRenewalStore(db.connection);
   const dotsRenewals = new RenewalExpiryResident({ settings: () => normalizeDotsSettings(dotsSettings()).renewals,
@@ -1296,6 +1300,7 @@ function registerIpc(): void {
       listRenewals: () => dotsRenewalStore.list().map(r => ({ id: r.id, title: r.title })),
       removeRenewal: id => dotsRenewalStore.remove(id),
       listMyGitHubRepos: () => listUserGitHubRepos(getMyBuddyDir()),
+      discoverImapServer: email => discoverImapServer(email),
       saveQuickDropTodo: async input => {
         const created = await todoInboxService.createAsync({ title: input.title, body: input.body });
         return { id: created.id, title: created.title };

@@ -1618,6 +1618,7 @@ const api = {
     save: (request: { accountId: string; password?: string; caldavPassword?: string }) =>
       ipcRenderer.invoke(DotsImapAuthIpc.save, request),
     clear: (accountId: string) => ipcRenderer.invoke(DotsImapAuthIpc.clear, accountId),
+    discover: (emailOrDomain: string) => ipcRenderer.invoke(DotsImapAuthIpc.discover, emailOrDomain),
   } satisfies DotsImapAuthApi,
   /** 到期台账：增删查（到期判定与提醒在主进程）。 */
   dotsRenewal: {

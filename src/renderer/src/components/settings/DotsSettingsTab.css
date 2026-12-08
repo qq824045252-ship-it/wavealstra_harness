@@ -36,12 +36,108 @@
 .dots-google-account { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; padding: 8px 0; }
 .dots-google-account + .dots-google-account { border-top: 1px solid var(--border); }
 .dots-google-account .settings-field-hint { overflow-wrap: anywhere; }
-.dots-google-account-actions, .dots-google-times { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.dots-google-account-actions, .dots-google-times { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
+.dots-google-account-actions > .btn, .dots-google-times > .btn { align-self: flex-end; height: 34px; }
+.dots-google-account-actions > .resident-test { flex: 1 0 100%; margin-top: 4px; }
 .dots-google-rule { display: grid; justify-items: start; gap: 12px; }
 .dots-google-rule fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .dots-google-times > label { min-width: min(170px, 100%); }
-.dots-resident-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
-.dots-resident-nav button[aria-pressed=true] { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+.dots-resident-shell {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.dots-resident-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 12px;
+  border-right: 1px solid var(--border);
+  max-height: calc(100vh - 210px);
+  overflow-y: auto;
+}
+.dots-resident-group { display: flex; flex-direction: column; gap: 2px; }
+.dots-resident-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  padding: 2px 8px 4px;
+  letter-spacing: 0.02em;
+}
+.dots-resident-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.dots-resident-item:hover { background: var(--bg); color: var(--fg); }
+.dots-resident-item[aria-pressed=true] {
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--accent);
+  font-weight: 600;
+}
+.dots-resident-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border);
+  flex: none;
+}
+.dots-resident-dot.is-on { background: #22c55e; }
+.dots-resident-detail { min-width: 0; }
+.dots-resident-detail .settings-section { margin-bottom: 0; }
+
+.resident-test { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.resident-test-row { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
+.resident-test-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.resident-test-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.resident-test-badge.is-pass { color: #15803d; border-color: rgba(21, 128, 61, 0.25); }
+.resident-test-badge.is-warn { color: #b45309; border-color: rgba(180, 83, 9, 0.25); }
+.resident-test-badge.is-fail { color: var(--danger); border-color: rgba(220, 38, 38, 0.25); }
+.resident-test-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.resident-test-checks, .resident-test-samples {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.resident-test-checks li { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.resident-test-remediation { margin: 2px 0 0; color: var(--fg); font-size: 12px; }
+@media (max-width: 790px) {
+  .dots-resident-shell { grid-template-columns: minmax(0, 1fr); }
+  .dots-resident-sidebar { border-right: none; border-bottom: 1px solid var(--border); padding: 0 0 10px; max-height: 200px; }
+}
 .dots-discovery-editor { display: grid; gap: 10px; margin: 10px 0; }
 .dots-discovery-editor > .btn { justify-self: start; }
 .dots-discovery-row { padding: 6px 0 10px; border-bottom: 1px solid var(--border); margin-bottom: 10px; }

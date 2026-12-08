@@ -89,8 +89,7 @@ function Switch({ label, subject, on, change }: {
 
 export default function DotsSettingsTab() {
   const [section, setSection] = useState<typeof sections[number]>(sections[0]);
-  const [resident, setResident] = useState<string>("Google");
-  const activeGroup = residentGroups.find(group => (group.items as readonly string[]).includes(resident)) ?? residentGroups[0];
+  const [resident, setResident] = useState<string>("天气");
   const showScheduling = section === "调度";
   const [settings, setSettings] = useState<AppSettingsDto>();
   const [models, setModels] = useState<ModelInfoDto[]>([]);
@@ -182,13 +181,62 @@ export default function DotsSettingsTab() {
         </p>}
         <p className="settings-row-desc">Google、RSS 和 Dream 简报保存在当前对话的「常驻能力」目录中，各有一个子目录。</p>
       </SettingsSection>}
-      {section === "常驻能力" && <>
-        <nav className="dots-resident-nav" aria-label="常驻能力分组">{residentGroups.map(group =>
-          <button type="button" className="btn" key={group.id} aria-pressed={activeGroup.id === group.id}
-            onClick={() => { setResident(group.items[0]); setSaved(""); }}>{group.label}</button>)}</nav>
-        <nav className="dots-resident-nav" aria-label="常驻能力条目">{activeGroup.items.map(name =>
-          <button type="button" className="btn" key={name} aria-pressed={resident === name}
-            onClick={() => { setResident(name); setSaved(""); }}>{name}</button>)}</nav>
+      {section === "常驻能力" && (() => {
+        const isResidentOn = (name: string): boolean => {
+          switch (name) {
+            case "天气": return prefs.weather.enabled;
+            case "用量": return prefs.usage.enabled;
+            case "网页变更": return prefs.webWatch.enabled;
+            case "视频与播客": return prefs.mediaFeed.enabled;
+            case "IM 摘要": return prefs.imDigest.enabled;
+            case "快递追踪": return prefs.parcel.enabled;
+            case "GitHub": return prefs.github.enabled;
+            case "站点与证书": return prefs.uptime.enabled;
+            case "工作区卫生": return prefs.workspaceHygiene.enabled;
+            case "多仓库日报": return prefs.multiRepoPulse.enabled;
+            case "进程看门狗": return prefs.processWatch.enabled;
+            case "日志哨兵": return prefs.logWatch.enabled;
+            case "文件夹哨兵": return prefs.folderWatcher.enabled;
+            case "Google": return prefs.google.gmail.accounts.length > 0 || prefs.google.calendar.accounts.length > 0;
+            case "RSS": return prefs.rss.some(item => item.enabled);
+            case "Dream": return prefs.dream.enabled;
+            case "邮箱与日历": return prefs.imap.enabled;
+            case "会前备忘": return prefs.meetingPrep.enabled;
+            case "未回音跟进": return prefs.waitingFor.enabled;
+            case "到期台账": return prefs.renewals.enabled;
+            case "记忆园丁": return prefs.memoryGardener.enabled;
+            case "剪贴板": return prefs.clipboard.enabled;
+            case "稍后阅读": return prefs.readLater.enabled;
+            case "随手记": return prefs.quickDrop.enabled;
+            case "专注统计": return prefs.focusPulse.enabled;
+            case "晨报与复盘": return prefs.dailyBriefing.enabled;
+            default: return false;
+          }
+        };
+        return <div className="dots-resident-shell">
+        <aside className="dots-resident-sidebar" aria-label="常驻能力列表">
+          {residentGroups.map(group => (
+            <div className="dots-resident-group" key={group.id}>
+              <div className="dots-resident-group-title">{group.label}</div>
+              {group.items.map(name => {
+                const enabled = isResidentOn(name);
+                return (
+                  <button
+                    type="button"
+                    key={name}
+                    className="dots-resident-item"
+                    aria-pressed={resident === name}
+                    onClick={() => { setResident(name); setSaved(""); }}
+                  >
+                    <span className={`dots-resident-dot${enabled ? " is-on" : ""}`} aria-hidden="true" />
+                    <span>{name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </aside>
+        <div className="dots-resident-detail">
         {resident === "Google" ? <DotsGoogleSettings rules={prefs.google}
           onSave={(source, rule) => void save(source === "gmail" ? "邮箱设置" : "日历设置", { google: { ...prefs.google, [source]: rule } })} />
           : resident === "天气" ? <Suspense fallback={<p role="status">正在加载天气设置…</p>}>
@@ -240,7 +288,9 @@ export default function DotsSettingsTab() {
           : <DotsDiscoverySettings key={resident} kind={resident === "RSS" ? "rss" : "dream"}
             rss={prefs.rss} dream={prefs.dream}
             saveRss={rss => save("RSS 订阅", { rss })} saveDream={dream => save("Dream 设置", { dream })} />}
-      </>}
+        </div>
+      </div>;
+      })()}
       {section === "模型与记忆" && <>
         <SettingsSection title="对话模型">
           <SettingsSelect label="Dots 使用的模型" value={prefs.modelId ?? ""} onChange={e => void save("对话模型", { modelId: e.target.value || null })}>

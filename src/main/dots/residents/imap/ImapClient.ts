@@ -31,6 +31,7 @@ export class ImapClient {
   private inflight: Array<{ done(data: string[], error?: Error): void }> = [];
   private waiters: Array<{ resolve(): void; reject(error: Error): void }> = [];
   private failure?: Error;
+  private mailboxExists = 0;
 
   async connect(timeoutMs = 15_000): Promise<void> {
     const socket = this.socket;
@@ -118,43 +119,101 @@ export class ImapClient {
     }
   }
 
-  /** 只读打开：EXAMINE 不会改变任何邮件的已读标记。 */
-  async examine(mailbox = "INBOX"): Promise<void> {
-    await this.command(`EXAMINE ${ImapClient.quote(mailbox)}`);
+  /** 只读打开：EXAMINE 不会改变任何邮件的已读标记。返回邮箱里的邮件总数。 */
+  async examine(mailbox = "INBOX"): Promise<{ exists: number }> {
+    const responses = await this.command(`EXAMINE ${ImapClient.quote(mailbox)}`);
+    const line = responses.find(item => /^\* \d+ EXISTS\b/iu.test(item)) ?? "";
+    this.mailboxExists = Number(/^\* (\d+) EXISTS\b/iu.exec(line)?.[1] ?? 0);
+    return { exists: this.mailboxExists };
   }
 
   async searchRecent(limit: number): Promise<string[]> {
     const responses = await this.command("UID SEARCH ALL");
-    const line = responses.find(item => /^\* SEARCH/iu.test(item)) ?? "";
-    const uids = line.replace(/^\* SEARCH\s*/iu, "").trim().split(/\s+/u).filter(Boolean);
-    return uids.slice(-limit);
+    const uids = responses
+      .filter(item => /^\* SEARCH\b/iu.test(item))
+      .flatMap(line => line.replace(/^\* SEARCH\s*/iu, "").trim().split(/\s+/u))
+      .filter(token => /^\d+$/u.test(token));
+    if (uids.length > 0) return uids.slice(-limit);
+    // 有的服务端会省略/截断 SEARCH 结果：用 EXAMINE 报告的 EXISTS 按序号取最近 N 封的 UID。
+    if (this.mailboxExists > 0) {
+      const start = Math.max(1, this.mailboxExists - Math.max(1, limit) + 1);
+      const seqResponses = await this.command(`FETCH ${start}:${this.mailboxExists} (UID)`);
+      const fetched = seqResponses
+        .map(line => /\bUID (\d+)\b/u.exec(line)?.[1])
+        .filter((uid): uid is string => Boolean(uid));
+      if (fetched.length > 0) return fetched.slice(-limit);
+    }
+    return [];
   }
 
   /** BODY.PEEK：读头部但不把邮件标成已读。 */
   async headers(uids: string[]): Promise<ImapMessageHeader[]> {
     if (!uids.length) return [];
     const responses = await this.command(`UID FETCH ${uids.join(",")} (UID BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE)])`);
+    return this.parseHeaders(responses).slice(0, uids.length);
+  }
+
+  /**
+   * 按邮件序号读取头部。用于服务端不支持（或限制）SEARCH 时的兜底：
+   * 只要 EXAMINE 报告了 EXISTS，就能直接取最后 N 封。
+   */
+  async headersBySequence(from: number, to: number): Promise<ImapMessageHeader[]> {
+    if (to < from || from < 1) return [];
+    const responses = await this.command(`FETCH ${from}:${to} (UID BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE)])`);
+    return this.parseHeaders(responses);
+  }
+
+  /**
+   * 解析 FETCH 响应。不假设服务端返回顺序：UID 可能在 `* n FETCH (` 之后，
+   * 也可能出现在字面量结束后的 ` UID 8)` 里（部分国内服务端就是这样）。
+   * 同时拼接 RFC 5322 折叠头，并在输出前解码 RFC 2047 编码字。
+   */
+  private parseHeaders(responses: string[]): ImapMessageHeader[] {
     const headers: ImapMessageHeader[] = [];
-    let current: Partial<ImapMessageHeader> | undefined;
+    type Field = "subject" | "from" | "date";
+    let current: { seq: string; uid?: string; subject: string; from: string; date: string; lastField?: Field } | undefined;
     const flush = (): void => {
-      if (current?.uid) headers.push({ uid: current.uid, subject: current.subject ?? "", from: current.from ?? "", date: current.date ?? "" });
+      if (!current) return;
+      const uid = current.uid ?? current.seq;
+      const hasData = Boolean(current.uid) || current.subject !== "" || current.from !== "" || current.date !== "";
+      if (uid && hasData) headers.push({
+        uid,
+        subject: decodeMimeWords(current.subject).slice(0, 200),
+        from: decodeMimeWords(current.from).slice(0, 200),
+        date: current.date.trim().slice(0, 120),
+      });
       current = undefined;
     };
     for (const line of responses) {
-      const start = /^\* \d+ FETCH \(UID (\d+)/u.exec(line);
-      if (start) { flush(); current = { uid: start[1] }; continue; }
+      const start = /^\* (\d+) FETCH \(/iu.exec(line);
+      if (start) {
+        flush();
+        current = { seq: start[1]!, subject: "", from: "", date: "" };
+        const uid = /\bUID (\d+)\b/u.exec(line)?.[1];
+        if (uid) current.uid = uid;
+        continue;
+      }
       if (!current) continue;
+      if (!current.uid) {
+        const lateUid = /(?:^|\s)UID (\d+)\)?\s*$/u.exec(line);
+        if (lateUid) { current.uid = lateUid[1]; current.lastField = undefined; continue; }
+      }
+      if (!line.trim() || line.trim() === ")") { current.lastField = undefined; continue; }
+      if (/^[ \t]/u.test(line) && current.lastField) {
+        current[current.lastField] += ` ${line.trim()}`;
+        continue;
+      }
       const field = /^(subject|from|date):\s*(.*)$/iu.exec(line);
       if (field) {
-        const key = field[1]!.toLowerCase();
-        const value = field[2]!.trim().slice(0, 200);
-        if (key === "subject") current.subject = value;
-        if (key === "from") current.from = value;
-        if (key === "date") current.date = value;
+        const key = field[1]!.toLowerCase() as Field;
+        current[key] = field[2]!.trim();
+        current.lastField = key;
+      } else {
+        current.lastField = undefined;
       }
     }
     flush();
-    return headers.slice(0, uids.length);
+    return headers;
   }
 
   async logout(): Promise<void> {
@@ -162,4 +221,35 @@ export class ImapClient {
     this.socket?.destroy();
     this.socket = undefined;
   }
+}
+
+/** 解码 RFC 2047 编码字（=?charset?B|Q?...?=），覆盖 UTF-8 / GBK 中文主题。 */
+function decodeMimeWords(raw: string): string {
+  if (!raw.includes("=?")) return raw;
+  const collapsed = raw.replace(/\?=\s+=\?/gu, "?==?");
+  return collapsed.replace(/=\?([^?]+)\?([bqBQ])\?([^?]*)\?=/gu, (match, charsetRaw: string, enc: string, payload: string) => {
+    try {
+      const encoding = enc.toUpperCase();
+      let bytes: Buffer;
+      if (encoding === "B") {
+        bytes = Buffer.from(payload, "base64");
+      } else {
+        const q = payload.replace(/_/gu, " ");
+        const out: number[] = [];
+        for (let i = 0; i < q.length; i += 1) {
+          if (q[i] === "=" && i + 2 < q.length && /^[0-9a-fA-F]{2}$/u.test(q.slice(i + 1, i + 3))) {
+            out.push(parseInt(q.slice(i + 1, i + 3), 16));
+            i += 2;
+          } else {
+            out.push(q.charCodeAt(i));
+          }
+        }
+        bytes = Buffer.from(out);
+      }
+      const charset = charsetRaw.trim().toLowerCase().replace(/^gb2312$/u, "gbk");
+      return new TextDecoder(charset, { fatal: false }).decode(bytes);
+    } catch {
+      return match;
+    }
+  }).trim();
 }

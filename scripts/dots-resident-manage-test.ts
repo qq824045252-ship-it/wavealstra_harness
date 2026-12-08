@@ -7,6 +7,7 @@ import { DOTS_RESIDENT_MANAGE, normalizeDotsSettings, type DotsSettings } from "
 import { withDurableExecution } from "../src/main/agent/durable/DurableExecutionContext";
 import { dotsResidentExtension } from "../src/main/dots/DotsResidentExtension";
 import { QuickDropResident } from "../src/main/dots/residents/QuickDropResident";
+import { discoverImapServer } from "../src/main/dots/residents/ImapCaldavResident";
 
 let settings = normalizeDotsSettings({});
 const readLaterItems: Array<{ id: string; url: string; status: string }> = [];
@@ -39,6 +40,11 @@ function getManageTool() {
         return settings as Partial<DotsSettings>;
       },
       listRenewals: () => renewals,
+      discoverImapServer: email => discoverImapServer(email, {
+        resolveSrv: async () => [],
+        resolveMx: async (domain) => domain === "clairvoyancesys.com" ? [{ exchange: "mxbiz1.qq.com", priority: 5 }] : [],
+        lookup: async () => { throw new Error("nx"); },
+      }),
       listMyGitHubRepos: async () => myGitHubRepos,
       enqueueReadLater: (url) => {
         const existing = readLaterItems.find((i) => i.url === url);
@@ -128,6 +134,20 @@ try {
   assert(settings.workspaceHygiene.repos.some((r) => r.path === repoRoot));
   assert(settings.multiRepoPulse.repos.some((r) => r.path === repoRoot));
   assert(settings.github.repos.some((r) => r.repo === "wavealstra/mybuddy-demo"));
+
+  // 4b. IMAP account auto-inference (consumer preset + enterprise MX) & removal
+  const im1 = await runManage("帮我加一下 QQ 邮箱", { action: "imap_add_account", target: "alice@qq.com" });
+  assert.equal(im1.details.ok, true);
+  assert.equal(im1.details.detectedBy, "preset");
+  assert.equal(settings.imap.enabled, true);
+  assert.equal(settings.imap.accounts[0]?.imap.host, "imap.qq.com");
+  const im2 = await runManage("加公司邮箱", { action: "imap_add_account", target: "luohongbin@clairvoyancesys.com" });
+  assert.equal(im2.details.ok, true);
+  assert.equal(im2.details.detectedBy, "mx");
+  assert.equal(settings.imap.accounts[1]?.imap.host, "imap.exmail.qq.com");
+  await runManage("删掉 QQ 邮箱", { action: "imap_remove_account", target: "alice@qq.com" });
+  await runManage("删掉公司邮箱", { action: "imap_remove_account", target: "luohongbin@clairvoyancesys.com" });
+  assert.equal(settings.imap.accounts.length, 0);
 
   // 5. github_list_my_repos: list-only, apply & the 20-repo cap
   const listed = await runManage("看看我 GitHub 上有哪些仓库", { action: "github_list_my_repos" });

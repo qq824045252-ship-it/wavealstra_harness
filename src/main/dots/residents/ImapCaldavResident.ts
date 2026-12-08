@@ -1,8 +1,9 @@
+import { lookup, resolveMx, resolveSrv } from "node:dns/promises";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { safeStorage } from "electron";
-import type { DotsImapAccount, DotsImapSettings } from "../../../shared/dots-residents";
-import type { DotsImapAccountState, DotsImapCredentialState } from "../../../shared/dots-imap-auth";
+import { inferImapPreset, matchMxToImapPreset, type DotsImapAccount, type DotsImapSettings } from "../../../shared/dots-residents";
+import type { DotsImapAccountState, DotsImapCredentialState, DotsImapDiscoveredServer } from "../../../shared/dots-imap-auth";
 import type { DotsResidentSelfTestOutcome } from "../DotsResidentRegistry";
 import { ImapClient, type ImapLogin, type ImapMessageHeader } from "./imap/ImapClient";
 import { fetchCalDavEvents, type CalDavEvent, type CalDavHttp } from "./imap/CalDavClient";
@@ -54,6 +55,77 @@ export async function imapCredentialState(dir: string, accounts: DotsImapAccount
   return { encryptionAvailable: safeStorage.isEncryptionAvailable(), accounts: stored };
 }
 
+export interface ImapDnsPorts {
+  resolveSrv?: (hostname: string) => Promise<Array<{ name: string; port: number; priority: number }>>;
+  resolveMx?: (domain: string) => Promise<Array<{ exchange: string; priority: number }>>;
+  lookup?: (hostname: string) => Promise<unknown>;
+}
+
+/**
+ * Discover IMAP server settings from an email address or domain:
+ * 1) Known consumer/enterprise preset table
+ * 2) RFC 6186 `_imaps._tcp.<domain>` SRV record
+ * 3) Domain MX record mapped to major enterprise mail providers (Tencent/NetEase/Aliyun/Feishu/Google/M365)
+ * 4) Resolvable `imap.<domain>` / `mail.<domain>` fallback
+ */
+export async function discoverImapServer(
+  emailOrDomain: string,
+  dnsPorts: ImapDnsPorts = {},
+): Promise<DotsImapDiscoveredServer | null> {
+  const cleaned = emailOrDomain.trim().toLowerCase();
+  if (!cleaned) return null;
+  const preset = inferImapPreset(cleaned);
+  if (preset) return { ...preset, source: "preset" };
+
+  const at = cleaned.lastIndexOf("@");
+  const domain = at >= 0 ? cleaned.slice(at + 1) : cleaned;
+  if (!domain || !domain.includes(".") || domain.includes("@")) return null;
+
+  const srvFn = dnsPorts.resolveSrv ?? (h => resolveSrv(h));
+  const mxFn = dnsPorts.resolveMx ?? (d => resolveMx(d));
+  const lookupFn = dnsPorts.lookup ?? (h => lookup(h));
+
+  try {
+    const srvRecords = await srvFn(`_imaps._tcp.${domain}`);
+    const best = [...srvRecords].sort((a, b) => a.priority - b.priority).find(r => r.name && r.name !== ".");
+    if (best) {
+      return {
+        provider: domain,
+        host: best.name.replace(/\.$/u, ""),
+        port: best.port || 993,
+        secure: true,
+        authGuide: "请使用该邮箱的客户端专用密码或授权码（若无单独设置，可尝试邮箱登录密码）。",
+        source: "srv",
+      };
+    }
+  } catch { /* no SRV record */ }
+
+  try {
+    const mxRecords = await mxFn(domain);
+    const sorted = [...mxRecords].sort((a, b) => a.priority - b.priority);
+    for (const mx of sorted) {
+      const matched = matchMxToImapPreset(mx.exchange);
+      if (matched) return { ...matched, source: "mx" };
+    }
+  } catch { /* no MX record */ }
+
+  for (const candidate of [`imap.${domain}`, `mail.${domain}`]) {
+    try {
+      await lookupFn(candidate);
+      return {
+        provider: domain,
+        host: candidate,
+        port: 993,
+        secure: true,
+        authGuide: "已按域名推导出可能的主机名，请填入邮箱密码或专用授权码并点「立即测试」确认。",
+        source: "dns-guess",
+      };
+    } catch { /* try next candidate */ }
+  }
+
+  return null;
+}
+
 export interface MailSummary extends ImapMessageHeader {}
 
 /**
@@ -84,18 +156,33 @@ export class ImapCaldavResident {
       user: account.imap.user, password };
   }
 
-  async mails(account: DotsImapAccount, limit = 5, signal?: AbortSignal, mailbox = "INBOX"): Promise<MailSummary[]> {
+  /**
+   * 读最近 N 封头部，同时带回 INBOX 总封数，便于区分「邮箱真的空」和「读不出来」。
+   * 服务端禁用 SEARCH 或 SEARCH 返回空时，按 EXISTS 用序号兜底取最后 N 封。
+   */
+  async snapshot(account: DotsImapAccount, limit = 5, signal?: AbortSignal, mailbox = "INBOX"): Promise<{ mails: MailSummary[]; exists: number }> {
     const open = this.dependencies.openImap ?? (login => ImapClient.open(login));
-    const client = await open(await this.login(account));
+    const credentials = await this.login(account);
+    const client = await open(credentials);
     try {
       signal?.throwIfAborted();
-      await client.login(await this.login(account));
-      await client.examine(mailbox);
-      const uids = await client.searchRecent(limit);
-      return await client.headers(uids);
+      await client.login(credentials);
+      const { exists } = await client.examine(mailbox);
+      let mails: MailSummary[] = [];
+      try { mails = await client.headers(await client.searchRecent(limit)); }
+      catch { mails = []; }
+      if (!mails.length && exists > 0) {
+        signal?.throwIfAborted();
+        mails = await client.headersBySequence(Math.max(1, exists - limit + 1), exists);
+      }
+      return { mails, exists };
     } finally {
       await client.logout().catch(() => undefined);
     }
+  }
+
+  async mails(account: DotsImapAccount, limit = 5, signal?: AbortSignal, mailbox = "INBOX"): Promise<MailSummary[]> {
+    return (await this.snapshot(account, limit, signal, mailbox)).mails;
   }
 
   async events(account: DotsImapAccount, signal?: AbortSignal): Promise<CalDavEvent[]> {
@@ -139,10 +226,13 @@ export class ImapCaldavResident {
       checks, remediation: enabled ? "在 Dots 设置 → 常驻能力 → 邮箱与日历里添加账号并保存应用专用密码后重试。" : "在 Dots 设置 → 常驻能力里打开这一项后重试。" };
     const account = accounts[0]!;
     try {
-      const mails = await this.mails(account, 2);
+      const snapshot = await this.snapshot(account, 2);
+      const mails = snapshot.mails;
+      const empty = snapshot.exists === 0;
       checks.push({ name: "IMAP 登录", ok: true, detail: `${account.imap.host}:${account.imap.port}（${account.imap.secure ? "TLS" : "明文"}）` });
       checks.push({ name: "只读打开", ok: true, detail: "EXAMINE INBOX + BODY.PEEK（不会标记已读）" });
-      checks.push({ name: "邮件读取", ok: true, detail: `拉到 ${mails.length} 封主题` });
+      checks.push({ name: "邮件读取", ok: mails.length > 0 || empty,
+        detail: empty ? "INBOX 为空（0 封）" : `拉到 ${mails.length} 封主题（INBOX 共 ${snapshot.exists} 封）` });
       let events: CalDavEvent[] = [];
       if (account.caldav) {
         events = await this.events(account).catch(() => []);
@@ -152,7 +242,11 @@ export class ImapCaldavResident {
         ...mails.slice(0, 2).map(mail => ({ title: mail.subject || "无主题", subtitle: mail.from })),
         ...events.slice(0, 1).map(event => ({ title: `日程 · ${event.title}`, subtitle: event.start })),
       ].slice(0, 3);
-      return { status: "pass", summary: `账号可用：${mails.length} 封邮件${account.caldav ? `、${events.length} 场日程` : ""}。`, checks, samples };
+      const calendar = account.caldav ? `、${events.length} 场日程` : "";
+      if (mails.length || empty)
+        return { status: "pass", summary: empty ? `账号可用：INBOX 当前没有邮件${calendar}。` : `账号可用：${mails.length} 封邮件${calendar}。`, checks, samples };
+      return { status: "warn", summary: `能登录，但没读到邮件头（INBOX 共 ${snapshot.exists} 封）。`, checks, samples,
+        remediation: "账号与只读打开都成功，但 INBOX 的邮件头没有解析出来。请确认邮箱里确实有邮件，并在服务商后台确认已允许 IMAP 读取；若仍然失败，把邮箱服务商告诉支持以便适配返回格式。" };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const auth = /LOGIN|登录失败|认证|401|认证失败|密码|password/iu.test(message);
