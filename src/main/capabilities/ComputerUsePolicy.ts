@@ -58,8 +58,8 @@ export function formatComputerUseFailureEvidence(error: unknown): string {
     "semanticOutcome", "checks", "kind", "status", "cleanup", "cleanupError", "cleanupFailed", "keys", "buttons", "errors",
     "window", "handle", "processId", "className", "title", "identityToken", "layoutId", "observationId",
     "message", "detail", "evidence", "reason", "diagnosticCode",
-    "computerUseRecovery", "guidance", "retry", "attempt", "truncated", "maxDepth", "maxNodes",
-    "selector", "controlName", "controlClassName", "exactName", "controlType", "name", "automationId", "runtimeId", "controlRuntimeId", "candidates", "matchCount", "observedControlCount", "uiaAvailable",
+    "computerUseRecovery", "guidance", "retry", "attempt", "truncated", "partial", "unreadableCount", "scrolledIntoView", "maxDepth", "maxNodes",
+    "selector", "ref", "controlRef", "controlName", "controlClassName", "exactName", "controlType", "name", "automationId", "runtimeId", "controlRuntimeId", "candidates", "matchCount", "observedControlCount", "uiaAvailable",
   ];
   let budget = 6_000;
   let truncated = false;

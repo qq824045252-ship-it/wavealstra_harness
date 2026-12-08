@@ -16,8 +16,15 @@ export interface WindowsOwnedInputState { hostInstance: string; owner: string; c
 export interface HostRequestMap {
   active_window: Record<string, never>;
   list_windows: Record<string, never>;
+  get_cursor: Record<string, never>;
+  set_cursor: { x: number; y: number };
+  get_idle_ms: Record<string, never>;
+  wait_for_idle: { minIdleMs?: number; maxWaitMs?: number };
   inspect_window: { target: TargetIdentity };
   focus_window: { target: TargetIdentity };
+  move_window: { target: TargetIdentity; x: number; y: number };
+  resize_window: { target: TargetIdentity; width: number; height: number };
+  ocr_image: { path: string };
   dismiss_shell_overlay: { target: TargetIdentity; overlay: WindowsShellOverlay; inputOwner: string; expectedInputHost: string };
   release_owned_input: { inputOwner: string; expectedInputHost: string; controls: string[] };
   wait_for_window: {
@@ -27,8 +34,8 @@ export interface HostRequestMap {
   };
   inspect_controls: { target: TargetIdentity; maxDepth?: number; maxNodes?: number };
   find_control: { target: TargetIdentity; selector: ControlSelector; maxDepth?: number; maxNodes?: number; observeOnly?: boolean; timeoutMs?: number };
-  invoke_control: { target: TargetIdentity; selector: ControlSelector; maxDepth?: number; maxNodes?: number };
-  set_control_value: { target: TargetIdentity; selector: ControlSelector; value: string; maxDepth?: number; maxNodes?: number };
+  invoke_control: { target: TargetIdentity; selector: ControlSelector; maxDepth?: number; maxNodes?: number; background?: boolean };
+  set_control_value: { target: TargetIdentity; selector: ControlSelector; value: string; maxDepth?: number; maxNodes?: number; background?: boolean };
   move_client: { target: TargetIdentity; x: number; y: number };
   click_client: {
     target: TargetIdentity; x: number; y: number; button?: "left" | "right" | "middle";

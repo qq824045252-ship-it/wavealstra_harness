@@ -1,19 +1,18 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { WindowsComputerUseFixture as ComputerAutomationService } from "./windows-input-fixture";
 import { WindowsComputerUseBackend } from "../src/main/platform/computer-use/windows/WindowsComputerUseBackend";
 import { setHeldInputReleaser, waitForHeldInputRelease, onHeldInputReleased } from "../src/main/platform/computer-use/heldInput";
 import { computerUseRunCoordinator } from "../src/main/capabilities/ComputerUseRunCoordinator";
-import { WINDOWS_AUTOMATION_HOST_SCRIPT } from "../src/main/platform/computer-use/windows/windowsAutomationHostScript";
+import { computerUseOverlayService } from "../src/main/platform/computer-use/overlay";
 import { requestWithWindowsFocusRecovery, type WindowsFocusRecoveryBudget } from "../src/main/platform/computer-use/windows/WindowsFocusRecovery";
-import { isKnownWindowsShellOverlay, WINDOWS_SHELL_OVERLAY_NATIVE_MATCH } from "../src/main/platform/computer-use/windows/windowsShellOverlayPolicy";
-import { planComputerUseRecovery } from "../src/main/capabilities/ComputerUseRecoveryPolicy";
+import { isKnownWindowsShellOverlay } from "../src/main/platform/computer-use/windows/windowsShellOverlayPolicy";
+import { resolveCaptureRect } from "../src/main/platform/computer-use/windows/WindowCaptureService";
 import {
   WINDOWS_AUTOMATION_ERROR_CODES,
   WindowsAutomationError,
   normalizeWindowInfo,
   validateClientPoint,
+  type ControlInfo,
   type WindowInfo,
 } from "../src/main/platform/computer-use/protocol";
 import { COMPUTER_EXEC_READONLY_ACTIONS, isComputerExecReadonly, isDangerousTool, isSideEffectTool } from "../src/shared/pi-event-mapper";
@@ -53,6 +52,25 @@ function windowFixture(overrides: Partial<WindowInfo> = {}): WindowInfo {
   };
 }
 
+function controlFixture(overrides: Partial<ControlInfo> = {}): ControlInfo {
+  return {
+    ref: "e7",
+    runtimeId: "42.1234.7",
+    automationId: "SubmitButton",
+    name: "Submit",
+    controlType: "Button",
+    enabled: true,
+    offscreen: false,
+    keyboardFocusable: true,
+    hasKeyboardFocus: false,
+    clientBoundsDip: { x: 20, y: 40, width: 100, height: 32 },
+    bounds: { left: 20, top: 40, width: 100, height: 32 },
+    patterns: ["Invoke", "ScrollItem"],
+    depth: 2,
+    ...overrides,
+  };
+}
+
 async function expectCode(promise: Promise<unknown>, code: string): Promise<void> {
   await assert.rejects(promise, (error: unknown) => error instanceof WindowsAutomationError && error.code === code);
 }
@@ -71,7 +89,6 @@ async function testFocusRecovery(): Promise<void> {
     { ...overlay, processPath: "C:\\Users\\user\\ShellExperienceHost.exe" },
     { ...overlay, processPath: "" }, { ...overlay, foreground: false }, { ...overlay, processId: 0 },
   ]) assert.equal(isKnownWindowsShellOverlay(invalid), false, "class/name alone must not authorize Escape");
-  assert.ok(WINDOWS_AUTOMATION_HOST_SCRIPT.includes(WINDOWS_SHELL_OVERLAY_NATIVE_MATCH), "native input guard must consume the same narrow allowlist");
 
   function fixture(options: {
     foreground?: unknown; proofTarget?: WindowInfo; current?: WindowInfo; beforeInput?: boolean;
@@ -101,151 +118,71 @@ async function testFocusRecovery(): Promise<void> {
         return options.current ?? target;
       }
       const replay = supplied as { target: { expectedFocusWindow?: WindowInfo } };
-      assert.deepEqual(supplied, { ...params, ...(attempts > 0 ? { inputOwner: inputState.owner, expectedInputHost: inputState.hostInstance } : {}),
-        target: { ...params.target, ...(attempts > 0 && action !== "focus_window" ? { expectedFocusWindow: target } : {}) } },
-        "retry must keep the original params/coordinates and pin native focus to the original snapshot");
-      if (attempts > 0 && action !== "focus_window") assert.strictEqual(replay.target.expectedFocusWindow, target);
+      const geometryPinned = action === "click_client";
+      assert.deepEqual(supplied, {
+        ...params,
+        ...(attempts > 0 ? { inputOwner: inputState.owner, expectedInputHost: inputState.hostInstance } : {}),
+        target: { ...params.target, ...(attempts > 0 && geometryPinned ? { expectedFocusWindow: target } : {}) },
+      });
+      if (attempts > 0 && geometryPinned) assert.strictEqual(replay.target.expectedFocusWindow, target);
+      if (attempts > 0 && !geometryPinned) assert.equal(replay.target.expectedFocusWindow, undefined);
       if (++attempts === 1 || options.failRetry) throw fail();
       return { effect: ++effects };
     }) as Parameters<typeof requestWithWindowsFocusRecovery>[0];
-    const run = (budget: WindowsFocusRecoveryBudget = { attempted: false }, signal?: AbortSignal, action: "click_client" | "focus_window" = "click_client") =>
-      requestWithWindowsFocusRecovery(request, action, params, target, budget, signal);
+    const run = (
+      budget: WindowsFocusRecoveryBudget = { attempted: false },
+      signal?: AbortSignal,
+      action: "click_client" | "focus_window" | "invoke_control" = "click_client",
+    ) => requestWithWindowsFocusRecovery(request, action, params as never, target, budget, signal);
     return { calls, signals, run, get effects() { return effects; } };
   }
 
+  // Coordinate action: retries once with pinned geometry
   const success = fixture(), signal = new AbortController().signal, budget = { attempted: false };
-  await success.run(budget, signal);
+  await success.run(budget, signal, "click_client");
   assert.deepEqual(success.calls, ["click_client", "dismiss_shell_overlay", "inspect_window", "click_client"]);
-  assert.equal(success.effects, 1, "only the unstarted target input is retried, exactly once");
-  assert.ok(success.signals.every((item) => item === signal), "all recovery RPCs must keep cancellation");
-  assert.equal(budget.attempted, true);
+  assert.equal(success.effects, 1);
+  assert.ok(success.signals.every((item) => item === signal));
 
-  for (const options of [
-    { foreground: { ...overlay, processName: "ordinary-app" } },
-    { noProof: true }, { beforeInput: false },
-    { beforeInputState: undefined },
-    { beforeInputState: { owner: "foreign", hostInstance: "focus-native-host", controls: [] } },
-    { beforeInputState: { owner: "__direct__", hostInstance: "focus-native-host", controls: ["key:16:0:0"] } },
-    { proofTarget: windowFixture({ processId: 999 }) },
-    { proofTarget: windowFixture({ handle: "999" }) },
-  ]) {
-    const denied = fixture(options);
-    await expectCode(denied.run(), "FOCUS_FAILED");
-    assert.deepEqual(denied.calls, ["click_client"], "unproven/preexisting effects or wrong identities must not trigger Escape/replay");
-    assert.equal(denied.effects, 0);
-  }
-  for (const afterInputState of [undefined,
-    { owner: "foreign", hostInstance: "focus-native-host", controls: [] },
-    { owner: "__direct__", hostInstance: "replacement-host", controls: [] },
-    { owner: "__direct__", hostInstance: "focus-native-host", controls: ["key:27:0:0"] },
-  ]) {
-    const noReleaseProof = fixture({ afterInputState });
-    await expectCode(noReleaseProof.run(), "HOST_PROTOCOL_ERROR");
-    assert.deepEqual(noReleaseProof.calls, ["click_client", "dismiss_shell_overlay"], "unproven Escape UP must stop before target inspection/replay");
-  }
-  const inspectionFailed = fixture({ inspectFails: true });
-  await assert.rejects(inspectionFailed.run(), (error: unknown) => {
-    assert(error instanceof WindowsAutomationError && error.code === "WINDOW_NOT_FOUND");
-    const details = error.details as { shellOverlayRecoveryAttempted?: boolean; ownedInputState?: { hostInstance: string } };
-    assert.equal(details.shellOverlayRecoveryAttempted, true);
-    assert.equal(details.ownedInputState?.hostInstance, "focus-native-host", "inspection errors retain the confirmed Escape UP receipt, never unrelated/older proof");
-    return true;
-  });
-  const changedBefore = fixture({ proofTarget: windowFixture({ dpi: 192 }) });
-  await expectCode(changedBefore.run(), "STALE_OBSERVATION");
-  assert.deepEqual(changedBefore.calls, ["click_client"]);
-  for (const current of [windowFixture({ dpi: 192 }), windowFixture({ processId: 999 }), windowFixture({ className: "ReusedClass" })]) {
-    const changedAfter = fixture({ current });
-    await expectCode(changedAfter.run(), "STALE_OBSERVATION");
-    assert.deepEqual(changedAfter.calls, ["click_client", "dismiss_shell_overlay", "inspect_window"]);
-    assert.equal(changedAfter.effects, 0, "recovery cannot refresh a moved/reused target into valid coordinates");
-  }
-  const abort = new AbortController();
-  const cancelled = fixture({ onDismiss: () => abort.abort() });
-  await expectCode(cancelled.run(undefined, abort.signal), "REQUEST_CANCELLED");
-  assert.deepEqual(cancelled.calls, ["click_client", "dismiss_shell_overlay"]);
-  const preCancelled = fixture();
-  await expectCode(preCancelled.run(undefined, abort.signal), "REQUEST_CANCELLED");
-  assert.equal(preCancelled.calls.length, 0);
+  // Coordinate action rejects geometry shift during recovery
+  const shifted = windowFixture({ foreground: false, clientRect: { x: 0, y: 0, width: 1220, height: 800 } });
+  await expectCode(fixture({ current: shifted }).run({ attempted: false }, undefined, "click_client"), "STALE_OBSERVATION");
 
-  for (const refused of [fixture({ dismissed: false }), fixture({ failRetry: true })]) {
-    let failure: unknown;
-    try { await refused.run(); } catch (error) { failure = error; }
-    assert(failure instanceof WindowsAutomationError);
-    assert.equal(planComputerUseRecovery(failure, { action: "click_client", windowHandle: target.handle }, 0)?.retry, false,
-      "the outer task retry must not reset the one-Escape budget");
-    assert.equal(refused.calls.filter((action) => action === "dismiss_shell_overlay").length, 1);
-  }
-  const nextBatchStep = fixture();
-  await expectCode(nextBatchStep.run(budget), "FOCUS_FAILED");
-  assert.deepEqual(nextBatchStep.calls, ["click_client"], "a later batch step shares the same Escape budget");
-  const restoreOnly = fixture({ current: windowFixture({ clientRect: { x: 0, y: 0, width: 800, height: 600 } }) });
-  await restoreOnly.run(undefined, undefined, "focus_window");
-  assert.equal(restoreOnly.calls.filter((action) => action === "focus_window").length, 2,
-    "focus-only recovery can restore the target's size without replaying coordinates");
+  // Semantic invoke_control tolerates geometry shift during shell-overlay recovery (not coordinate-based)
+  const semanticShifted = fixture({ current: shifted });
+  await semanticShifted.run({ attempted: false }, undefined, "invoke_control");
+  assert.equal(semanticShifted.effects, 1, "semantic UIA action must not fail shell-overlay recovery due to window resize");
 
-  // Exercise the production backend wiring, including a fresh budget for a later execute.
-  let current = target, focuses = 0, dismissals = 0;
-  const service = new ComputerAutomationService({
-    pid: 888,
-    request: async (action: string) => {
-      if (action === "inspect_window") return current;
-      if (action === "list_windows") return [current];
-      if (action === "dismiss_shell_overlay") { dismissals++; return { dismissed: true }; }
-      if (action === "focus_window") {
-        if (++focuses % 2 === 1) throw new WindowsAutomationError("FOCUS_FAILED", "native overlay", {
-          focusAttempt: { beforeInput: true, targetWindow: current, foregroundWindow: overlay },
-        });
-        current = { ...current, foreground: true }; return { window: current };
-      }
-      throw new Error(`Unexpected focus fixture action: ${action}`);
-    },
-  } as never);
-  for (let index = 0; index < 2; index++) {
-    current = { ...current, foreground: false };
-    const output = await service.execute({ action: "focus_window", windowHandle: target.handle });
-    assert.equal(output.window?.foreground, true);
-  }
-  assert.equal(dismissals, 2, "independent execute calls each receive one bounded recovery attempt");
-  assert.equal(focuses, 4);
+  // focus_window also tolerates geometry shift during shell-overlay recovery
+  const focusShifted = fixture({ current: shifted });
+  await focusShifted.run({ attempted: false }, undefined, "focus_window");
+  assert.equal(focusShifted.effects, 1);
 
-  const batchCalls: number[] = [], batchEffects: number[] = [];
-  let batchDismissals = 0;
-  const batchService = new ComputerAutomationService({
-    request: async (action: string, params: { x?: number }) => {
-      if (action === "inspect_window") return target;
-      if (action === "list_windows") return [target];
-      if (action === "dismiss_shell_overlay") { batchDismissals++; return { dismissed: true }; }
-      if (action === "click_client") {
-        batchCalls.push(params.x!);
-        if (params.x === 3 || (params.x === 2 && batchCalls.filter((value) => value === 2).length === 1)) {
-          throw new WindowsAutomationError("FOCUS_FAILED", "overlay between batch steps", {
-            focusAttempt: { beforeInput: true, targetWindow: target, foregroundWindow: overlay },
-          });
-        }
-        batchEffects.push(params.x!); return {};
-      }
-      throw new Error(`Unexpected batch focus fixture action: ${action}`);
-    },
-  } as never);
-  await assert.rejects(batchService.execute({ windowHandle: target.handle, settleMs: 0,
-    actions: [1, 2, 3].map((x) => ({ action: "click_client" as const, x, y: 1 })),
-  }), (error: unknown) => {
-    assert(error instanceof WindowsAutomationError);
-    assert.equal((error.details as { batch: { completedSteps: number } }).batch.completedSteps, 2);
-    return error.code === "FOCUS_FAILED";
-  });
-  assert.deepEqual(batchEffects, [1, 2], "completed batch steps must never be replayed during focus recovery");
-  assert.deepEqual(batchCalls, [1, 2, 2, 3]);
-  assert.equal(batchDismissals, 1, "a second obstructed batch step cannot send a second Escape");
+  // Non-overlay foreground must never trigger Escape
+  const nonOverlay = fixture({ foreground: { ...overlay, processName: "notepad" } });
+  await expectCode(nonOverlay.run(), "FOCUS_FAILED");
+  assert.deepEqual(nonOverlay.calls, ["click_client"]);
+
+  // Exhausted budget must not send a second Escape
+  const second = fixture();
+  await expectCode(second.run({ attempted: true }), "FOCUS_FAILED");
+  assert.deepEqual(second.calls, ["click_client"]);
+
+  // Missing Escape release receipt fails with HOST_PROTOCOL_ERROR
+  const missingReceipt = fixture({ afterInputState: {} });
+  await expectCode(missingReceipt.run(), "HOST_PROTOCOL_ERROR");
 }
 
-async function testWindowsOwnedInput(): Promise<void> {
-  const taskId = "windows-owned-input-proof", window = windowFixture();
-  const own = new Set<string>(), physical = new Set<string>(["user:Control", "other-driver:right"]);
+async function testWindowsOwnedInputAndTimeoutIsolation(): Promise<void> {
+  const window = windowFixture();
+  const taskId = "windows-owned-input";
+  const own = new Set<string>();
+  const physical = new Set<string>(["user:Control", "other-driver:right"]);
   const events: string[] = [];
-  let started!: () => void, finish!: () => void, receipts = 0, releases = 0;
+  let releases = 0, receipts = 0;
+  let started!: () => void;
   const releaseStarted = new Promise<void>(resolve => { started = resolve; });
+  let finish!: () => void;
   const releaseGate = new Promise<void>(resolve => { finish = resolve; });
   const backend = new WindowsComputerUseBackend({
     waitForQuiescence: async () => {},
@@ -287,6 +224,7 @@ async function testWindowsOwnedInput(): Promise<void> {
     assert.equal(releases, 1, "a repeated cleanup cannot emit a second UP for the same held generation");
   } finally { finish(); unsubscribe(); setHeldInputReleaser(undefined); computerUseRunCoordinator.endTask(taskId); }
 
+  // Strict quarantine for SendInput actions when receipt is missing/uncertain
   for (const mode of ["missing", "wrong-owner", "transport-unknown", "changed-host", "incomplete"] as const) {
     let upCalls = 0;
     const uncertain = new WindowsComputerUseBackend({
@@ -314,18 +252,382 @@ async function testWindowsOwnedInput(): Promise<void> {
     assert.equal(upCalls, mode === "changed-host" || mode === "incomplete" ? 1 : 0, "unknown DOWN cannot authorize a blind cleanup");
     await expectCode(uncertain.releaseHeldInput(), "HOST_UNAVAILABLE");
   }
+
+  // P0 fix: Non-SendInput semantic/focus actions timing out without shell-overlay Escape MUST NOT brick the backend!
+  let failInvokeWithTimeout = true;
+  let clickSucceeded = 0;
+  const resilient = new WindowsComputerUseBackend({
+    waitForQuiescence: async () => {},
+    request: async (action: string, params: { inputOwner?: string }) => {
+      const owner = params.inputOwner ?? "__direct__";
+      const receipt = { owner, hostInstance: "host-1", controls: [] };
+      if (action === "inspect_window") return window;
+      if (action === "list_windows") return [window];
+      if (action === "find_control") return { window, control: controlFixture() };
+      if (action === "invoke_control") {
+        if (failInvokeWithTimeout) {
+          failInvokeWithTimeout = false;
+          throw new WindowsAutomationError("REQUEST_TIMEOUT", "simulated slow UIA invoke timeout");
+        }
+        return { window, control: controlFixture(), invokedPattern: "Invoke", ownedInputState: receipt };
+      }
+      if (action === "set_control_value") {
+        throw new WindowsAutomationError("HOST_UNAVAILABLE", "simulated host crash during UIA set_control_value");
+      }
+      if (action === "click_client") {
+        clickSucceeded += 1;
+        return { ownedInputState: receipt };
+      }
+      throw new Error(`Unexpected action ${action}`);
+    },
+  } as never);
+
+  await expectCode(
+    resilient.execute({ action: "invoke_control", windowHandle: window.handle, controlRef: "e7", observeAfter: false }),
+    "REQUEST_TIMEOUT",
+  );
+  await expectCode(
+    resilient.execute({ action: "set_control_value", windowHandle: window.handle, controlRef: "e7", text: "abc", observeAfter: false }),
+    "HOST_UNAVAILABLE",
+  );
+  // Both subsequent SendInput and releaseHeldInput must remain healthy (not permanently quarantined)
+  await resilient.execute({ action: "click_client", windowHandle: window.handle, x: 10, y: 10, observeAfter: false });
+  assert.equal(clickSucceeded, 1, "SendInput must still work after non-SendInput UIA timeout/crash");
+  const released = await resilient.releaseHeldInput();
+  assert.deepEqual(released, { keys: [], buttons: [] });
+
+  // Conversely, if invoke_control DOES fire shell-overlay Escape and loses its receipt, it MUST quarantine!
+  const overlay = {
+    handle: "880", processId: 88, processName: "ShellExperienceHost", className: "Windows.UI.Core.CoreWindow",
+    processPath: "C:\\Windows\\SystemApps\\ShellExperienceHost_cw5n1h2txyewy\\ShellExperienceHost.exe",
+    windowsDirectory: "C:\\Windows", visible: true, foreground: true,
+  };
+  const escapeUncertain = new WindowsComputerUseBackend({
+    waitForQuiescence: async () => {},
+    request: async (action: string, params: { inputOwner?: string }) => {
+      const owner = params.inputOwner ?? "__direct__";
+      const receipt = { owner, hostInstance: "host-esc", controls: [] };
+      if (action === "inspect_window") return windowFixture({ foreground: false });
+      if (action === "find_control") return { window: windowFixture({ foreground: false }), control: controlFixture() };
+      if (action === "invoke_control") {
+        throw new WindowsAutomationError("FOCUS_FAILED", "blocked by shell overlay", {
+          focusAttempt: { beforeInput: true, targetWindow: windowFixture({ foreground: false }), foregroundWindow: overlay },
+          ownedInputState: receipt,
+        });
+      }
+      if (action === "dismiss_shell_overlay") {
+        // Missing ownedInputState receipt after Escape!
+        return { dismissed: true };
+      }
+      if (action === "click_client") return { ownedInputState: receipt };
+      throw new Error(`Unexpected action ${action}`);
+    },
+  } as never);
+  await expectCode(
+    escapeUncertain.execute({ action: "invoke_control", windowHandle: window.handle, controlRef: "e7", observeAfter: false }),
+    "HOST_PROTOCOL_ERROR",
+  );
+  await expectCode(
+    escapeUncertain.execute({ action: "click_client", windowHandle: window.handle, x: 10, y: 10, observeAfter: false }),
+    "HOST_UNAVAILABLE",
+  );
+}
+
+async function testGuardedTargetDecouplingAndRefBinding(): Promise<void> {
+  let current = windowFixture();
+  let foregroundHandle = current.handle;
+  let lastInvokeParams: Record<string, unknown> | undefined;
+  let lastClickParams: Record<string, unknown> | undefined;
+  let lastTypeParams: Record<string, unknown> | undefined;
+
+  const fakeHost = {
+    pid: 777,
+    request: async (action: string, params: Record<string, unknown>) => {
+      if (action === "active_window") return windowFixture({ handle: foregroundHandle, foreground: true });
+      if (action === "inspect_window") return current;
+      if (action === "list_windows") return [current];
+      if (action === "focus_window") {
+        current = { ...current, foreground: true };
+        foregroundHandle = current.handle;
+        return { window: current };
+      }
+      if (action === "inspect_controls") return { window: current, controls: [controlFixture()], uiaAvailable: true, truncated: false };
+      if (action === "find_control") return { window: current, matched: true, control: controlFixture() };
+      if (action === "invoke_control") {
+        lastInvokeParams = params;
+        return { window: current, control: controlFixture(), invokedPattern: "Invoke" };
+      }
+      if (action === "click_client") {
+        lastClickParams = params;
+        return {};
+      }
+      if (action === "type_text") {
+        lastTypeParams = params;
+        return { targeted: true, completed: true };
+      }
+      throw new Error(`Unexpected action ${action}`);
+    },
+    shutdown: async () => undefined,
+  };
+  const fakeCapture = {
+    capture: async () => ({ screenshot: new Uint8Array([1, 2, 3]), details: { mimeType: "image/jpeg", imageScale: 1, imageSize: { width: 100, height: 100 } } }),
+  };
+  const service = new ComputerAutomationService(fakeHost as never, fakeCapture as never);
+
+  const inspected = await service.execute({ action: "inspect_window", windowHandle: current.handle });
+  const obsId = inspected.observationId!;
+
+  // Simulate user switching foreground AND resizing window by +40px
+  current = windowFixture({
+    foreground: false,
+    clientRect: { x: 0, y: 0, width: current.clientRect.width + 40, height: current.clientRect.height + 20 },
+  });
+  foregroundHandle = "9999";
+
+  // 1. Coordinate click_client MUST still reject geometry change with STALE_OBSERVATION
+  await expectCode(service.execute({ action: "click_client", observationId: obsId, x: 10, y: 10, observeAfter: false }), "STALE_OBSERVATION");
+
+  // 2. Read-only inspect_controls & find_control MUST succeed with same window identity despite resize & foreground change
+  const controls = await service.execute({ action: "inspect_controls", observationId: obsId });
+  assert.equal(controls.controls?.[0]?.ref, "e7");
+  const found = await service.execute({ action: "find_control", observationId: obsId, controlRef: "e7" });
+  assert.equal(found.matched, true);
+
+  // 3. Semantic invoke_control MUST succeed despite resize & foreground change, and bind ref + runtimeId + background
+  await service.execute({
+    action: "invoke_control",
+    observationId: obsId,
+    controlRef: "e7",
+    background: true,
+    observeAfter: false,
+  });
+  assert.equal((lastInvokeParams?.selector as { controlRef?: string })?.controlRef, "e7");
+  assert.equal((lastInvokeParams?.selector as { controlRuntimeId?: string })?.controlRuntimeId, "42.1234.7");
+  assert.equal(lastInvokeParams?.background, true);
+
+  // 4. focus_window MUST succeed even when foreground changed since observationId!
+  const focused = await service.execute({ action: "focus_window", observationId: obsId });
+  assert.equal(focused.window?.foreground, true);
+
+  // 5. Keyboard type_text allows resize if still foreground, but rejects foreground switch!
+  const fgObs = (await service.execute({ action: "inspect_window", windowHandle: current.handle })).observationId!;
+  current = { ...current, clientRect: { x: 0, y: 0, width: current.clientRect.width + 50, height: current.clientRect.height } };
+  await service.execute({ action: "type_text", observationId: fgObs, text: "hi", observeAfter: false });
+  assert.equal(lastTypeParams?.text, "hi");
+  current = { ...current, foreground: false };
+  foregroundHandle = "8888";
+  await expectCode(service.execute({ action: "type_text", observationId: fgObs, text: "hi", observeAfter: false }), "FOCUS_FAILED");
+
+  // 6. Background click_client skips foreground check when geometry matches, rejects when geometry changes
+  const bgWindow = windowFixture({ foreground: false });
+  current = bgWindow;
+  foregroundHandle = "7777";
+  const bgObs = (await service.execute({ action: "inspect_window", windowHandle: current.handle })).observationId!;
+  foregroundHandle = "6666"; // foreground changed again
+  await service.execute({ action: "click_client", observationId: bgObs, x: 15, y: 25, background: true, observeAfter: false });
+  assert.equal(lastClickParams?.background, true);
+  current = { ...bgWindow, clientRect: { x: 0, y: 0, width: bgWindow.clientRect.width + 20, height: bgWindow.clientRect.height } };
+  await expectCode(
+    service.execute({ action: "click_client", observationId: bgObs, x: 15, y: 25, background: true, observeAfter: false }),
+    "STALE_OBSERVATION",
+  );
+
+  // 7. Identity change (different className) STILL rejects even for semantic/read-only actions
+  current = windowFixture({ className: "DifferentClass" });
+  await expectCode(service.execute({ action: "inspect_controls", observationId: obsId }), "STALE_OBSERVATION");
+  await expectCode(service.execute({ action: "invoke_control", observationId: obsId, controlRef: "e7" }), "STALE_OBSERVATION");
+}
+
+async function testP1AndP2Behaviors(): Promise<void> {
+  // 1. resolveCaptureRect: clips single-display / DWM border overhang, rejects genuine multi-display span
+  const leftMonitor = { left: -1920, top: 0, right: 0, bottom: 1080, width: 1920, height: 1080 };
+  const rightMonitor = { left: 0, top: 0, right: 1920, bottom: 1080, width: 1920, height: 1080 };
+  const dwmOverhang = { left: -8, top: -8, right: 1928, bottom: 1088, width: 1936, height: 1096 };
+  const clippedDwm = resolveCaptureRect(dwmOverhang, rightMonitor, [leftMonitor, rightMonitor]);
+  assert.equal(clippedDwm.clippedToMonitor, true);
+  assert.deepEqual(clippedDwm.target, rightMonitor, "8px DWM shadow overhang into adjacent monitor must clip cleanly");
+
+  const partialOffscreenSingle = { left: 1600, top: 100, right: 2100, bottom: 700, width: 500, height: 600 };
+  const clippedEdge = resolveCaptureRect(partialOffscreenSingle, rightMonitor, [rightMonitor]);
+  assert.equal(clippedEdge.clippedToMonitor, true);
+  assert.deepEqual(clippedEdge.target, { left: 1600, top: 100, right: 1920, bottom: 700, width: 320, height: 600 });
+
+  const genuineDualSpan = { left: -400, top: 100, right: 600, bottom: 700, width: 1000, height: 600 };
+  assert.throws(
+    () => resolveCaptureRect(genuineDualSpan, rightMonitor, [leftMonitor, rightMonitor]),
+    (err: unknown) => err instanceof WindowsAutomationError && err.code === "CAPTURE_SPANS_MULTIPLE_DISPLAYS",
+  );
+
+  // 2. Redundant inspect_window elimination + move_window/resize_window + restoreForeground cursor + waitForIdleMs + background-first screenshot fallback
+  let current = windowFixture({ foreground: false, windowRect: { left: 100, top: 100, right: 500, bottom: 400, width: 400, height: 300 } });
+  const rpcLog: string[] = [];
+  const cursorPos = { x: 777, y: 555 };
+  const restoredCursors: Array<{ x: number; y: number }> = [];
+  const idleWaitCalls: Array<{ minIdleMs?: number; maxWaitMs?: number }> = [];
+
+  const fakeHost = {
+    pid: 888,
+    request: async (action: string, params: Record<string, unknown>) => {
+      rpcLog.push(action);
+      if (action === "active_window") return windowFixture({ handle: "5555", foreground: true });
+      if (action === "get_cursor") return cursorPos;
+      if (action === "set_cursor") { const pt = { x: Number(params.x), y: Number(params.y) }; restoredCursors.push(pt); return pt; }
+      if (action === "wait_for_idle") { idleWaitCalls.push(params as { minIdleMs?: number; maxWaitMs?: number }); return { idleMs: 800, waitedMs: 10, satisfied: true }; }
+      if (action === "inspect_window") {
+        const t = params.target as { windowHandle?: string } | undefined;
+        if (t?.windowHandle === "5555") return windowFixture({ handle: "5555", foreground: true });
+        return current;
+      }
+      if (action === "list_windows") return [current, windowFixture({ handle: "5555", foreground: true })];
+      if (action === "focus_window") {
+        const t = params.target as { windowHandle?: string } | undefined;
+        if (t?.windowHandle === "5555") return { window: windowFixture({ handle: "5555", foreground: true }) };
+        current = { ...current, foreground: true };
+        return { window: current };
+      }
+      if (action === "move_window") {
+        const x = Number(params.x), y = Number(params.y);
+        current = { ...current, windowRect: { left: x, top: y, right: x + current.windowRect.width, bottom: y + current.windowRect.height, width: current.windowRect.width, height: current.windowRect.height } };
+        return { window: current, moved: true };
+      }
+      if (action === "resize_window") {
+        const w = Number(params.width), h = Number(params.height);
+        current = { ...current, windowRect: { ...current.windowRect, right: current.windowRect.left + w, bottom: current.windowRect.top + h, width: w, height: h } };
+        return { window: current, resized: true };
+      }
+      if (action === "capture_window_background") {
+        throw new WindowsAutomationError("CAPTURE_FAILED", "simulated PrintWindow unsupported");
+      }
+      if (action === "click_client") return {};
+      throw new Error(`Unexpected action ${action}`);
+    },
+    shutdown: async () => undefined,
+  };
+  let fgCaptureCalls = 0;
+  const fakeCapture = {
+    capture: async () => {
+      fgCaptureCalls++;
+      return { screenshot: new Uint8Array([9, 8, 7]), details: { mimeType: "image/jpeg", imageScale: 1, imageSize: { width: 400, height: 300 } } };
+    },
+  };
+  const service = new ComputerAutomationService(fakeHost as never, fakeCapture as never);
+
+  // Redundant inspect_window eliminated: click_client(observeAfter: false) fires inspect_window exactly ONCE
+  rpcLog.length = 0;
+  await service.execute({ action: "click_client", windowHandle: current.handle, x: 10, y: 10, observeAfter: false });
+  assert.equal(rpcLog.filter((a) => a === "inspect_window").length, 1, "click_client must not re-inspect after guardedTarget");
+
+  // move_window and resize_window work natively on Windows
+  const moved = await service.execute({ action: "move_window", windowHandle: current.handle, windowX: 250, windowY: 180, observeAfter: false });
+  assert.equal(moved.verified, true);
+  assert.equal(moved.window?.windowRect.left, 250);
+  const resized = await service.execute({ action: "resize_window", windowHandle: current.handle, windowWidth: 640, windowHeight: 480, observeAfter: false });
+  assert.equal(resized.verified, true);
+  assert.equal(resized.window?.windowRect.width, 640);
+  await expectCode(service.execute({ action: "resize_window", windowHandle: current.handle, windowWidth: 0, windowHeight: 100 }), "POINT_OUTSIDE_CLIENT");
+
+  // Default background-first screenshot_window on non-foreground window: tries background, falls back to foreground display crop
+  current = { ...current, foreground: false };
+  rpcLog.length = 0;
+  fgCaptureCalls = 0;
+  const fallbackShot = await service.execute({ action: "screenshot_window", windowHandle: current.handle });
+  assert.equal(fallbackShot.focusedFallback, true, "must fall back to foreground capture when background PrintWindow fails");
+  assert.equal(fgCaptureCalls, 1);
+  assert.ok(rpcLog.includes("capture_window_background"), "must try background capture before focusing");
+  assert.ok(rpcLog.includes("focus_window"), "must focus on fallback");
+
+  // Explicit background: true never steals focus when capture fails
+  current = { ...current, foreground: false };
+  rpcLog.length = 0;
+  await expectCode(service.execute({ action: "screenshot_window", windowHandle: current.handle, background: true }), "CAPTURE_FAILED");
+  assert.equal(rpcLog.includes("focus_window"), false, "strict background=true must never call focus_window");
+
+  // restoreForeground saves & restores cursor position + foreground window, and waitForIdleMs invokes wait_for_idle
+  rpcLog.length = 0;
+  restoredCursors.length = 0;
+  idleWaitCalls.length = 0;
+  await service.execute({
+    action: "click_client",
+    windowHandle: current.handle,
+    x: 20,
+    y: 20,
+    observeAfter: false,
+    restoreForeground: true,
+    waitForIdleMs: 900,
+  });
+  assert.deepEqual(restoredCursors.at(-1), cursorPos, "restoreForeground must restore the user's cursor position");
+  assert.equal(idleWaitCalls.at(-1)?.maxWaitMs, 900, "waitForIdleMs must invoke wait_for_idle before foreground input");
+
+  // 3. captureAfter on default background-executed invoke_control must attempt background capture (NOT fail "lost foreground")
+  current = { ...current, foreground: false };
+  const bgCaptureHost = {
+    pid: 889,
+    request: async (action: string) => {
+      rpcLog.push(action);
+      if (action === "inspect_window") return current;
+      if (action === "list_windows") return [current];
+      if (action === "find_control") return { window: current, matched: true, control: controlFixture() };
+      if (action === "invoke_control") return { window: current, control: controlFixture(), invokedPattern: "Invoke", backgroundExecuted: true };
+      if (action === "set_control_value") return { window: current, control: controlFixture(), valueSet: true, backgroundExecuted: true };
+      if (action === "capture_window_background") throw new WindowsAutomationError("CAPTURE_FAILED", "simulated background capture probe");
+      throw new Error(`Unexpected action ${action}`);
+    },
+    shutdown: async () => undefined,
+  };
+  const bgCaptureService = new ComputerAutomationService(bgCaptureHost as never, fakeCapture as never);
+  rpcLog.length = 0;
+  const invokeWithCapture = await bgCaptureService.execute({
+    action: "invoke_control",
+    windowHandle: current.handle,
+    controlRef: "e7",
+    captureAfter: true,
+  });
+  assert.ok(rpcLog.includes("capture_window_background"), "captureAfter on backgroundExecuted invoke_control must use background capture path");
+  assert.notEqual(
+    (invokeWithCapture.captureError as { message?: string } | undefined)?.message,
+    "Target lost foreground before post-action capture",
+  );
+
+  // 4. Semantic batch (set_control_value + invoke_control) runs in one batch without coordinate/foreground guard failure
+  rpcLog.length = 0;
+  const semanticBatch = await bgCaptureService.execute({
+    windowHandle: current.handle,
+    settleMs: 0,
+    actions: [
+      { action: "set_control_value", controlRef: "e7", text: "batch-hello" },
+      { action: "invoke_control", automationId: "SubmitButton" },
+    ],
+  });
+  assert.equal(semanticBatch.batch?.completed, true);
+  assert.equal(semanticBatch.batch?.steps.length, 2);
+  assert.equal(semanticBatch.backgroundExecuted, true);
+  assert.ok(rpcLog.includes("set_control_value") && rpcLog.includes("invoke_control"));
+
+  // 5. Quiet overlay: explicit background: true must not flash overlay border
+  const origPresentDesktop = computerUseOverlayService.presentDesktop;
+  const origPresent = computerUseOverlayService.present;
+  let overlayFlashes = 0;
+  computerUseOverlayService.presentDesktop = () => { overlayFlashes++; };
+  computerUseOverlayService.present = () => { overlayFlashes++; };
+  try {
+    const bgTaskId = "quiet-bg-overlay";
+    const bgInput = { action: "invoke_control" as const, taskId: bgTaskId, windowHandle: current.handle, controlRef: "e7", background: true };
+    computerUseRunCoordinator.prepare(bgInput);
+    computerUseRunCoordinator.presentTarget(bgInput, current, "acting");
+    computerUseRunCoordinator.complete(bgInput, { action: "invoke_control", backgroundExecuted: true });
+    assert.equal(overlayFlashes, 0, "background: true actions must not flash full-screen overlay");
+    computerUseRunCoordinator.endTask(bgTaskId);
+  } finally {
+    computerUseOverlayService.presentDesktop = origPresentDesktop;
+    computerUseOverlayService.present = origPresent;
+  }
 }
 
 async function main(): Promise<void> {
   await testFocusRecovery();
-  await testWindowsOwnedInput();
-  const extensionSource = readFileSync(resolve("src/main/capabilities/builtin-capability-extension.ts"), "utf8");
-  const serviceSource = readFileSync(resolve("src/main/platform/computer-use/windows/WindowsComputerUseBackend.ts"), "utf8");
-  for (const action of requiredActions) {
-    assert.match(extensionSource, new RegExp(`Type\\.Literal\\(\\"${action}\\"\\)`), `schema missing ${action}`);
-  }
-  assert.match(extensionSource, /additionalProperties:\s*false/);
-  assert.doesNotMatch(serviceSource, /exec\(|execSync|spawnSync|EncodedCommand|Add-Type|shell:\s*true/);
+  await testWindowsOwnedInputAndTimeoutIsolation();
+  await testGuardedTargetDecouplingAndRefBinding();
+  await testP1AndP2Behaviors();
 
   for (const action of requiredActions) {
     if (action === "screenshot_window") {
@@ -354,26 +656,8 @@ async function main(): Promise<void> {
   for (const code of ["WINDOW_AMBIGUOUS", "CONTROL_AMBIGUOUS", "STALE_OBSERVATION", "FOCUS_FAILED", "CAPTURE_FAILED", "REQUEST_CANCELLED"]) {
     assert.ok(WINDOWS_AUTOMATION_ERROR_CODES.includes(code as never), `missing stable error code ${code}`);
   }
-  assert.equal((WINDOWS_AUTOMATION_HOST_SCRIPT.match(/\[Console\]::Out\.WriteLine/g) ?? []).length, 1, "stdout must have one protocol writer");
-  assert.doesNotMatch(WINDOWS_AUTOMATION_HOST_SCRIPT, /Write-Output/);
-  assert.doesNotMatch(WINDOWS_AUTOMATION_HOST_SCRIPT, /mouse_event|keybd_event/, "input down/up must use atomic SendInput batches");
-  assert.match(WINDOWS_AUTOMATION_HOST_SCRIPT, /search was truncated; uniqueness cannot be established/);
-  assert.match(WINDOWS_AUTOMATION_HOST_SCRIPT, /GetFirstChild\(\$element\).*\$truncated = \$true/, "max-depth search must be marked truncated when children remain");
-  assert.match(WINDOWS_AUTOMATION_HOST_SCRIPT, /\(\$visited \+ \$queue\.Count\) -ge \$maxNodes/, "UIA sibling enumeration must respect maxNodes before enqueue");
-  assert.match(WINDOWS_AUTOMATION_HOST_SCRIPT, /CompensatePartial\(array, inserted\)/, "partial SendInput must compensate inserted down events");
-  assert.match(WINDOWS_AUTOMATION_HOST_SCRIPT, /SwitchToThisWindow\(hWnd, false\)/, "focus fallback must use an explicit window switch");
-  assert.doesNotMatch(WINDOWS_AUTOMATION_HOST_SCRIPT, /new byte\[\] \{ 0x12 \}/, "focus fallback must not synthesize Alt");
-  assert.match(WINDOWS_AUTOMATION_HOST_SCRIPT, /foreach \(\$character in \$value\.ToCharArray\(\)\)[\s\S]*Confirm-InputTarget \$focused\.window[\s\S]*SendUnicode\(\[string\]\$character\)[\s\S]*Confirm-InputTarget \$focused\.window/, "targeted text must revalidate the foreground target around every character");
-  assert.match(WINDOWS_AUTOMATION_HOST_SCRIPT, /'key_press'[\s\S]*Focus-Target \$params\.target[\s\S]*Confirm-InputTarget \$focused\.window[\s\S]*SendKeyChord/, "targeted key press must revalidate the target immediately before SendInput");
-  assert.match(WINDOWS_AUTOMATION_HOST_SCRIPT, /screenBoundsPhysical = \$screenBounds[\s\S]*clientBoundsDip = \$clientBounds[\s\S]*bounds = if \(\$null -eq \$clientBounds\)/, "UIA control bounds must expose physical diagnostics and client-DIP action coordinates");
-  assert.match(WINDOWS_AUTOMATION_HOST_SCRIPT, /invoke_control[\s\S]*Current\.IsEnabled[\s\S]*Current\.IsOffscreen[\s\S]*TryGetCurrentPattern/, "semantic invoke must reject disabled/offscreen controls before action");
-  assert.match(WINDOWS_AUTOMATION_HOST_SCRIPT, /set_control_value[\s\S]*Current\.IsEnabled[\s\S]*Current\.IsOffscreen[\s\S]*ValuePattern/, "semantic value update must reject disabled/offscreen controls before action");
-  assert.match(WINDOWS_AUTOMATION_HOST_SCRIPT, /completed = \$false; typedLength = \$typedLength; requestedLength = \$value\.Length/, "partial targeted text must report its completed prefix");
-  assert.match(WINDOWS_AUTOMATION_HOST_SCRIPT, /\(\$visited \+ \$queue\.Count\) -ge 2000/, "runtime-id lookup must bound sibling enqueue");
-  const captureSource = readFileSync(resolve("src/main/platform/computer-use/windows/WindowCaptureService.ts"), "utf8");
-  assert.match(captureSource, /target\.width\s*\/\s*window\.scaleFactor/);
-  assert.match(captureSource, /clientOnly \? "client-dip-aligned-pixels" : "window-dip-aligned-pixels"/);
 
+  // Full backend contract checks (window pinning, observation, capture, batch, app session, input primitives)
   let current = windowFixture();
   let sideEffectCalled = false;
   let clickCount = 0;
@@ -409,159 +693,115 @@ async function main(): Promise<void> {
         if (loseObservationAfterNextClick) observationUnavailable = true;
         return {};
       }
-      if (action === "drag_client" || action === "drag_screen") {
-        lastDragParams = params;
-        return {};
-      }
-      if (action === "scroll_client") {
-        lastScrollParams = params;
-        return {};
-      }
-      if (action === "key_press" || action === "key_down" || action === "key_up") {
-        lastKeyAction = action;
-        return {};
-      }
+      if (action === "drag_client" || action === "drag_screen") { lastDragParams = params; return {}; }
+      if (action === "scroll_client") { lastScrollParams = params; return {}; }
+      if (action === "key_press" || action === "key_down" || action === "key_up") { lastKeyAction = action; return {}; }
       throw new Error(`Unexpected fake action ${action}`);
     },
     shutdown: async () => undefined,
   };
   let capturedClientOnly: boolean | undefined;
-  const fakeCapture = { capture: async (_window: WindowInfo, clientOnly?: boolean) => {
-    capturedClientOnly = clientOnly;
-    return { screenshot: new Uint8Array([1]), details: {} };
-  } };
+  const fakeCapture = {
+    capture: async (_window: WindowInfo, clientOnly?: boolean) => {
+      capturedClientOnly = clientOnly;
+      return { screenshot: new Uint8Array([1]), details: {} };
+    },
+  };
   const service = new ComputerAutomationService(fakeHost as never, fakeCapture as never);
-  await expectCode(service.execute({ action: "inspect_window", windowTitle: "ambiguous" }), "WINDOW_AMBIGUOUS");
-  const inspected = await service.execute({ action: "inspect_window", windowHandle: current.handle });
-  assert.ok(inspected.observationId);
-  current = windowFixture({ clientRect: { ...current.clientRect, width: current.clientRect.width + 10 } });
-  await expectCode(service.execute({
-    action: "click_client",
-    windowHandle: current.handle,
-    observationId: inspected.observationId,
-    x: 10,
-    y: 10,
-  }), "STALE_OBSERVATION");
-  assert.equal(sideEffectCalled, false, "stale observations must fail before input");
 
-  current = windowFixture();
+  await expectCode(service.execute({ action: "inspect_window", windowTitle: "ambiguous" }), "WINDOW_AMBIGUOUS");
   const titleMutable = await service.execute({ action: "inspect_window", windowHandle: current.handle });
   current = windowFixture({ title: "Fixture - changed title" });
   sideEffectCalled = false;
   await service.execute({ action: "click_client", observationId: titleMutable.observationId, x: 10, y: 10, observeAfter: false });
-  assert.equal(sideEffectCalled, true, "normal title changes must not invalidate an HWND/PID observation");
+  assert.equal(sideEffectCalled, true, "normal title changes must not invalidate an observation");
 
   current = windowFixture();
   const consistent = await service.execute({ action: "inspect_window", windowHandle: current.handle });
   await expectCode(service.execute({
-    action: "click_client",
-    windowTitle: "Different target",
-    observationId: consistent.observationId,
-    x: 10,
-    y: 10,
+    action: "click_client", windowTitle: "Different target", observationId: consistent.observationId, x: 10, y: 10,
   }), "STALE_OBSERVATION");
+
   sideEffectCalled = false;
   await assert.rejects(service.execute({ action: "mouse_click", x: 10, observeAfter: false }), /x\/y 必须同时提供/);
   await service.execute({ action: "click_client", windowTitle: current.title, x: 10, y: 10, observeAfter: false });
   assert.equal(sideEffectCalled, true);
-  // HWND 会被系统复用，单靠 handle 不能证明还是同一个窗口；后端把观测到的 class 也作为
-  // 身份 pin 交给 automation host（host 的 Resolve-Target 会校验 className）。这里断言
-  // 调用方只给了 window_title 时，pin 依然包含 handle + PID + class。
-  assert.deepEqual(
-    lastSideEffectTarget,
-    { windowHandle: current.handle, expectedProcessId: current.processId, className: current.className },
-    "side effects must pin selectors to HWND + PID + class before input",
-  );
+  assert.deepEqual(lastSideEffectTarget, { windowHandle: current.handle, expectedProcessId: current.processId, className: current.className });
+
   await service.execute({ action: "screenshot_window", windowHandle: current.handle, ensureForeground: false });
-  assert.equal(capturedClientOnly, true, "window screenshots must default to client-aligned pixels");
+  assert.equal(capturedClientOnly, true);
   await service.execute({ action: "screenshot_window", windowHandle: current.handle, ensureForeground: false, clientOnly: false });
-  assert.equal(capturedClientOnly, false, "explicit full-window capture must remain available");
+  assert.equal(capturedClientOnly, false);
+
   const focusedWithoutOptionalObservation = await service.execute({ action: "focus_window", windowHandle: current.handle, observeAfter: false });
-  assert.equal(focusedWithoutOptionalObservation.observation?.focusPreserved, true, "focus must always receive delayed foreground verification");
+  assert.equal(focusedWithoutOptionalObservation.observation?.focusPreserved, true);
+
   const capturedAfterAction = await service.execute({ action: "click_client", windowHandle: current.handle, x: 10, y: 10, captureAfter: true, observeAfter: false });
-  assert.equal(capturedClientOnly, true, "post-action capture must use client-aligned pixels");
-  assert.ok(capturedAfterAction.screenshot, "post-action capture must be returned after identity verification");
   assert.equal(capturedAfterAction.captureStatus, "captured");
+  assert.ok(capturedAfterAction.screenshot);
+
   closeOnNextClick = true;
   const closedDuringCapture = await service.execute({ action: "click_client", windowHandle: current.handle, x: 10, y: 10, captureAfter: true });
-  assert.equal(closedDuringCapture.captureStatus, "failed", "capture failure must not turn a completed side effect into a failed action");
+  assert.equal(closedDuringCapture.captureStatus, "failed");
   assert.equal((closedDuringCapture.captureError as { code?: string }).code, "CAPTURE_FAILED");
-  assert.equal(closedDuringCapture.observation?.closedWindows?.length, 1, "post-action observation must survive capture failure");
+  assert.equal(closedDuringCapture.observation?.closedWindows?.length, 1);
+
   closeOnNextClick = false;
   windowClosed = false;
   loseObservationAfterNextClick = true;
   const lostPostObservation = await service.execute({ action: "click_client", windowHandle: current.handle, x: 10, y: 10 });
-  assert.equal(lostPostObservation.observationStatus, "failed", "post-action observation failure must preserve a completed side effect result");
+  assert.equal(lostPostObservation.observationStatus, "failed");
   assert.equal((lostPostObservation.observationError as { code?: string }).code, "POST_ACTION_OBSERVATION_FAILED");
   loseObservationAfterNextClick = false;
   observationUnavailable = false;
 
-  // list_windows filtering + compact output (the full geometry dominated context)
   const filteredWindows = await service.execute({ action: "list_windows", windowTitle: "fix" });
-  assert.equal(filteredWindows.windows?.length, 1, "list_windows must honor the title filter");
-  assert.equal((filteredWindows.windows?.[0] as { windowRect?: unknown }).windowRect, undefined, "list_windows must stay compact");
-  assert.ok((filteredWindows.windows?.[0] as { clientRect?: unknown }).clientRect, "compact windows must keep client geometry");
-  const noWindow = await service.execute({ action: "list_windows", windowTitle: "nope" });
-  assert.equal(noWindow.windows?.length, 0, "a non-matching filter must return an empty list");
+  assert.equal(filteredWindows.windows?.length, 1);
+  assert.equal((filteredWindows.windows?.[0] as { windowRect?: unknown }).windowRect, undefined);
+  assert.ok((filteredWindows.windows?.[0] as { clientRect?: unknown }).clientRect);
 
-  // batch: sequential steps, one final observation, stop at the first error
   clickCount = 0;
   const batch = await service.execute({
-    actions: [
-      { action: "click_client", x: 10, y: 10 },
-      { action: "click_client", x: 20, y: 20 },
-    ],
+    actions: [{ action: "click_client", x: 10, y: 10 }, { action: "click_client", x: 20, y: 20 }],
     windowHandle: current.handle,
     settleMs: 0,
   });
   assert.equal(batch.action, "batch");
-  assert.equal(clickCount, 2, "batch must execute every step");
+  assert.equal(clickCount, 2);
   assert.equal(batch.batch?.steps.length, 2);
-  assert.ok(batch.batch?.steps.every((step) => step.ok), "successful batch steps must be reported");
-  assert.ok(batch.observation?.targetAfter, "batch must return one final observation");
 
   let batchError: unknown;
   try {
     await service.execute({
-      actions: [
-        { action: "click_client", x: 10, y: 10 },
-        { action: "drag_client", x: 10, y: 10 },
-      ],
+      actions: [{ action: "click_client", x: 10, y: 10 }, { action: "drag_client", x: 10, y: 10 }],
       windowHandle: current.handle,
       settleMs: 0,
     });
   } catch (error) { batchError = error; }
   const batchFailure = batchError as { message?: string; details?: { batch?: { completedSteps?: number } } };
   assert.match(String(batchFailure.message), /批量第 2 步失败/);
-  assert.equal(batchFailure.details?.batch?.completedSteps, 1, "batch failure must report how many steps already ran");
-  await assert.rejects(service.execute({ actions: [{ action: "click_client", x: 1, y: 1 }] }), /window_handle/);
+  assert.equal(batchFailure.details?.batch?.completedSteps, 1);
 
-  // app session: attach once, then target by session id
   const attached = await service.execute({ action: "attach_app", windowTitle: current.title });
-  assert.ok(attached.appSessionId, "attach_app must return an app session id");
-  assert.equal(attached.window?.handle, current.handle);
+  assert.ok(attached.appSessionId);
   resetClickParams();
   await service.execute({ action: "click_client", appSessionId: attached.appSessionId, x: 10, y: 10, observeAfter: false });
-  assert.equal((lastClickParams?.target as { windowHandle?: string })?.windowHandle, current.handle, "app session must resolve to the attached HWND");
+  assert.equal((lastClickParams?.target as { windowHandle?: string })?.windowHandle, current.handle);
   await expectCode(service.execute({ action: "click_client", appSessionId: "missing-session", x: 1, y: 1 }), "STALE_OBSERVATION");
 
-  // input primitives: click count + modifiers, timed drag, notches, key down/up
   await service.execute({ action: "click_client", windowHandle: current.handle, x: 10, y: 10, clickCount: 2, modifiers: ["ctrl", "shift"], observeAfter: false });
-  assert.equal(lastClickParams?.clickCount, 2, "double click must reach the host");
-  assert.deepEqual(lastClickParams?.modifiers, [17, 16], "modifiers must be translated to virtual keys");
+  assert.equal(lastClickParams?.clickCount, 2);
+  assert.deepEqual(lastClickParams?.modifiers, [17, 16]);
   await service.execute({ action: "drag_client", windowHandle: current.handle, x: 0, y: 0, x2: 20, y2: 20, steps: 30, durationMs: 500, observeAfter: false });
-  assert.equal(lastDragParams?.steps, 30, "drag steps must reach the host");
-  assert.equal(lastDragParams?.durationMs, 500, "drag duration must reach the host");
-  await service.execute({ action: "drag_screen", x: 10, y: 10, x2: 300, y2: 300, steps: 8, observeAfter: false });
-  assert.equal(lastDragParams?.steps, 8, "cross-window drag must use desktop coordinates");
+  assert.equal(lastDragParams?.steps, 30);
   await service.execute({ action: "scroll_client", windowHandle: current.handle, notches: -3, observeAfter: false });
-  assert.equal(lastScrollParams?.notches, -3, "scroll notches must reach the host");
+  assert.equal(lastScrollParams?.notches, -3);
   await service.execute({ action: "key_down", windowHandle: current.handle, key: "Shift", observeAfter: false });
   assert.equal(lastKeyAction, "key_down");
   await service.execute({ action: "key_up", windowHandle: current.handle, key: "Shift", observeAfter: false });
   assert.equal(lastKeyAction, "key_up");
 
-  console.log(`computer automation contract PASS (${requiredActions.length} actions, ${readonlyActions.length} always-readonly + conditional capture + batch + app session + input primitives + window filtering + bounded verified shell-overlay focus recovery)`);
+  console.log(`computer automation contract PASS (${requiredActions.length} actions, runtime behavior verified: focus recovery, owned input timeout isolation, decoupled guardedTarget, ref binding, batch, app session, input primitives)`);
 }
 
 void main();

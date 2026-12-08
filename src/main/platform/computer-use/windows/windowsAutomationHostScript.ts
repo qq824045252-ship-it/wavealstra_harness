@@ -1,5 +1,6 @@
 import { WINDOWS_SHELL_OVERLAY_NATIVE_MATCH } from "./windowsShellOverlayPolicy";
 import { WINDOWS_OWNED_INPUT_SCRIPT } from "./windowsOwnedInputScript";
+import { WINDOWS_UIA_SCRIPT } from "./windowsUiaScript";
 
 /**
  * Persistent Windows automation host. Stdout is reserved for one NDJSON
@@ -11,6 +12,7 @@ $ErrorActionPreference = 'Stop'
 
 $null = Add-Type -AssemblyName UIAutomationClient
 $null = Add-Type -AssemblyName UIAutomationTypes
+$null = Add-Type -AssemblyName WindowsBase
 $null = Add-Type -AssemblyName System.Windows.Forms
 $null = Add-Type -AssemblyName System.Drawing
 
@@ -19,11 +21,13 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Windows.Automation;
 
 public static class MyBuddyWindowsAutomation {
   public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
   [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
+  [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
   [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Auto)] public struct MONITORINFO {
     public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags;
   }
@@ -61,9 +65,16 @@ public static class MyBuddyWindowsAutomation {
   [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint flags);
   [DllImport("user32.dll", CharSet=CharSet.Auto)] public static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
+  [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
+  [DllImport("kernel32.dll")] public static extern ulong GetTickCount64();
+  [DllImport("user32.dll", SetLastError=true)] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
   [DllImport("user32.dll", SetLastError=true)] public static extern uint SendInput(uint count, INPUT[] inputs, int size);
   [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+  [DllImport("user32.dll", SetLastError=true)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, UIntPtr wParam, IntPtr lParam, uint flags, uint timeout, out UIntPtr result);
+  [DllImport("user32.dll")] public static extern IntPtr ChildWindowFromPointEx(IntPtr hWndParent, POINT pt, uint flags);
+  [DllImport("user32.dll")] public static extern int MapWindowPoints(IntPtr hWndFrom, IntPtr hWndTo, ref POINT pt, uint count);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint flags);
   [DllImport("user32.dll", SetLastError=true)] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
 
@@ -90,6 +101,54 @@ public static class MyBuddyWindowsAutomation {
       var path = new StringBuilder(32768); uint size = (uint)path.Capacity;
       return QueryFullProcessImageName(process, 0, path, ref size) ? path.ToString() : "";
     } finally { CloseHandle(process); }
+  }
+  public static string ProcessNameFast(uint processId) {
+    string path = ProcessImagePath(processId);
+    if (!String.IsNullOrEmpty(path)) {
+      int slash = path.LastIndexOf('\\');
+      string file = slash >= 0 ? path.Substring(slash + 1) : path;
+      int dot = file.LastIndexOf('.');
+      return dot > 0 ? file.Substring(0, dot) : file;
+    }
+    try { return System.Diagnostics.Process.GetProcessById((int)processId).ProcessName; } catch { return ""; }
+  }
+  public static void WakeChromiumAccessibility(IntPtr hWnd) {
+    try {
+      UIntPtr ignored;
+      // WM_GETOBJECT (0x003D) with OBJID_CLIENT (-4) triggers Chromium/Electron/WebView2 lazy UIA tree creation.
+      SendMessageTimeout(hWnd, 0x003Du, UIntPtr.Zero, new IntPtr(-4), 0x0002u, 400u, out ignored);
+    } catch { }
+  }
+  public static bool MoveWindowNoActivate(IntPtr hWnd, int x, int y) {
+    return SetWindowPos(hWnd, IntPtr.Zero, x, y, 0, 0, 0x0001u | 0x0004u | 0x0010u);
+  }
+  public static bool ResizeWindowNoActivate(IntPtr hWnd, int width, int height) {
+    return SetWindowPos(hWnd, IntPtr.Zero, 0, 0, width, height, 0x0002u | 0x0004u | 0x0010u);
+  }
+  public static long GetUserIdleMs() {
+    var info = new LASTINPUTINFO();
+    info.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+    if (!GetLastInputInfo(ref info)) return -1;
+    uint now32 = unchecked((uint)GetTickCount64());
+    uint delta = unchecked(now32 - info.dwTime);
+    return (long)delta;
+  }
+  public static Dictionary<string, object> WaitForBriefIdle(int minIdleMs, int maxWaitMs) {
+    if (minIdleMs < 0) minIdleMs = 0;
+    if (maxWaitMs < 0) maxWaitMs = 0;
+    if (maxWaitMs > 5000) maxWaitMs = 5000;
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    long idle = GetUserIdleMs();
+    while (idle >= 0 && idle < minIdleMs && sw.ElapsedMilliseconds < maxWaitMs) {
+      int sleep = (int)Math.Min(50, Math.Max(10, Math.Min(minIdleMs - idle, maxWaitMs - sw.ElapsedMilliseconds)));
+      System.Threading.Thread.Sleep(sleep);
+      idle = GetUserIdleMs();
+    }
+    var res = new Dictionary<string, object>();
+    res["idleMs"] = idle;
+    res["waitedMs"] = sw.ElapsedMilliseconds;
+    res["satisfied"] = (idle < 0 || idle >= minIdleMs);
+    return res;
   }
   private static bool SameWindowIdentity(IntPtr hWnd, uint processId, string className) {
     return hWnd != IntPtr.Zero && IsWindow(hWnd) && ProcessId(hWnd) == processId && ClassName(hWnd) == className;
@@ -260,19 +319,31 @@ ${WINDOWS_OWNED_INPUT_SCRIPT}
     return SendBatch(inputs);
   }
   public static bool PostMouseClick(IntPtr hwnd, int x, int y, int button, int count) {
+    if (count < 1 || count > 3) return false;
+    // Resolve deepest visible/enabled Win32 child HWND so classic multi-HWND apps receive the click.
+    IntPtr targetHwnd = hwnd;
+    POINT pt = new POINT { X = x, Y = y };
+    for (int depth = 0; depth < 16; depth++) {
+      IntPtr child = ChildWindowFromPointEx(targetHwnd, pt, 0x0001u | 0x0002u);
+      if (child == IntPtr.Zero || child == targetHwnd) break;
+      MapWindowPoints(targetHwnd, child, ref pt, 1u);
+      targetHwnd = child;
+    }
     uint down = button == 2 ? 0x0204u : (button == 3 ? 0x0207u : 0x0201u);
     uint up = button == 2 ? 0x0205u : (button == 3 ? 0x0208u : 0x0202u);
-    uint doubleClick = button == 1 ? 0x0203u : 0u;
+    uint doubleClick = button == 2 ? 0x0206u : (button == 3 ? 0x0209u : 0x0203u);
     int wparam = button == 1 ? 1 : (button == 2 ? 2 : 16);
-    IntPtr lparam = (IntPtr)(((y & 0xFFFF) << 16) | (x & 0xFFFF));
-    if (!PostMessage(hwnd, 0x0200u, IntPtr.Zero, lparam)) return false;
-    for (int click = 0; click < count; click++) {
-      if (!PostMessage(hwnd, down, (IntPtr)wparam, lparam)) return false;
-      if (!PostMessage(hwnd, up, IntPtr.Zero, lparam)) return false;
-      if (click == 0 && doubleClick != 0) {
-        if (!PostMessage(hwnd, doubleClick, (IntPtr)wparam, lparam)) return false;
-        if (!PostMessage(hwnd, up, IntPtr.Zero, lparam)) return false;
-      }
+    IntPtr lparam = (IntPtr)(((pt.Y & 0xFFFF) << 16) | (pt.X & 0xFFFF));
+    if (!PostMessage(targetHwnd, 0x0200u, IntPtr.Zero, lparam)) return false;
+    if (!PostMessage(targetHwnd, down, (IntPtr)wparam, lparam)) return false;
+    if (!PostMessage(targetHwnd, up, IntPtr.Zero, lparam)) return false;
+    if (count >= 2) {
+      if (!PostMessage(targetHwnd, doubleClick, (IntPtr)wparam, lparam)) return false;
+      if (!PostMessage(targetHwnd, up, IntPtr.Zero, lparam)) return false;
+    }
+    if (count >= 3) {
+      if (!PostMessage(targetHwnd, down, (IntPtr)wparam, lparam)) return false;
+      if (!PostMessage(targetHwnd, up, IntPtr.Zero, lparam)) return false;
     }
     return true;
   }
@@ -305,18 +376,140 @@ ${WINDOWS_OWNED_INPUT_SCRIPT}
     for (int index = keys.Length - 1; index >= 0; index--) { var up = new INPUT(); up.type = 1; up.U.ki.wVk = keys[index]; up.U.ki.dwFlags = 0x0002; inputs.Add(up); }
     return SendBatch(inputs);
   }
+  private static bool SendCharUnit(char ch) {
+    if (ch == '\r' || ch == '\n') {
+      return SendKeyChord(new byte[] { 0x0D });
+    }
+    if (ch == '\t') {
+      return SendKeyChord(new byte[] { 0x09 });
+    }
+    INPUT down = new INPUT(); down.type = 1; down.U.ki.wScan = ch; down.U.ki.dwFlags = 0x0004;
+    INPUT up = down; up.U.ki.dwFlags = 0x0006;
+    return SendBatch(new INPUT[] { down, up });
+  }
   public static bool SendUnicode(string text) {
-    foreach (char ch in text) {
-      INPUT down = new INPUT(); down.type = 1; down.U.ki.wScan = ch; down.U.ki.dwFlags = 0x0004;
-      INPUT up = down; up.U.ki.dwFlags = 0x0006;
-      if (!SendBatch(new INPUT[] { down, up })) return false;
+    for (int i = 0; i < text.Length; i++) {
+      char ch = text[i];
+      if (!SendCharUnit(ch)) return false;
+      if (ch == '\r' && i + 1 < text.Length && text[i + 1] == '\n') i++;
     }
     return true;
   }
+  private static Dictionary<string, object> CheckTargetedInput(IntPtr hWnd, uint expectedPid) {
+    if (!IsWindow(hWnd)) {
+      var err = new Dictionary<string, object>();
+      err["code"] = "TARGET_CHANGED";
+      err["message"] = "Target closed before input injection";
+      return err;
+    }
+    uint actualPid = ProcessId(hWnd);
+    if (actualPid != expectedPid) {
+      var err = new Dictionary<string, object>();
+      err["code"] = "TARGET_CHANGED";
+      err["message"] = "Target handle changed process before input injection";
+      return err;
+    }
+    if (GetForegroundWindow() != hWnd) {
+      var err = new Dictionary<string, object>();
+      err["code"] = "FOCUS_FAILED";
+      err["message"] = "Target lost foreground before input injection";
+      return err;
+    }
+    return null;
+  }
+  public static Dictionary<string, object> SendTargetedUnicode(IntPtr hWnd, uint expectedPid, string text) {
+    int typedLength = 0;
+    int total = text.Length;
+    for (int i = 0; i < total; i++) {
+      var preErr = CheckTargetedInput(hWnd, expectedPid);
+      if (preErr != null) {
+        if (typedLength == 0) {
+          var wrap = new Dictionary<string, object>();
+          wrap["__error"] = preErr;
+          return wrap;
+        }
+        var partial = new Dictionary<string, object>();
+        partial["targeted"] = true;
+        partial["completed"] = false;
+        partial["typedLength"] = typedLength;
+        partial["requestedLength"] = total;
+        partial["stopReason"] = preErr;
+        return partial;
+      }
+      char ch = text[i];
+      bool crlf = (ch == '\r' && i + 1 < total && text[i + 1] == '\n');
+      if (!SendCharUnit(ch)) {
+        var failErr = new Dictionary<string, object>();
+        failErr["code"] = "TARGET_CHANGED";
+        failErr["message"] = "Atomic Unicode input injection failed";
+        if (typedLength == 0) {
+          var wrap = new Dictionary<string, object>();
+          wrap["__error"] = failErr;
+          return wrap;
+        }
+        var partial = new Dictionary<string, object>();
+        partial["targeted"] = true;
+        partial["completed"] = false;
+        partial["typedLength"] = typedLength;
+        partial["requestedLength"] = total;
+        partial["stopReason"] = failErr;
+        return partial;
+      }
+      if (crlf) { i++; typedLength += 2; } else { typedLength++; }
+      var postErr = CheckTargetedInput(hWnd, expectedPid);
+      if (postErr != null) {
+        var partial = new Dictionary<string, object>();
+        partial["targeted"] = true;
+        partial["completed"] = false;
+        partial["typedLength"] = typedLength;
+        partial["requestedLength"] = total;
+        partial["stopReason"] = postErr;
+        return partial;
+      }
+    }
+    var done = new Dictionary<string, object>();
+    done["targeted"] = true;
+    done["completed"] = true;
+    done["typedLength"] = typedLength;
+    done["requestedLength"] = total;
+    done["length"] = total;
+    return done;
+  }
 }
+${WINDOWS_UIA_SCRIPT}
 '@
 
-$null = Add-Type -TypeDefinition $source
+$uiaRefs = @(
+  [System.Windows.Automation.AutomationElement].Assembly.Location,
+  [System.Windows.Automation.ControlType].Assembly.Location,
+  [System.Windows.Rect].Assembly.Location
+)
+$sha = [System.Security.Cryptography.SHA256]::Create()
+$sourceHash = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($source))) -replace '-', '').Substring(0, 16).ToLowerInvariant()
+$sha.Dispose()
+$cachedDll = Join-Path ([IO.Path]::GetTempPath()) ("mybuddy-cu-host-" + $sourceHash + ".dll")
+$loadedCompiled = $false
+if (Test-Path -LiteralPath $cachedDll) {
+  try { $null = Add-Type -Path $cachedDll; $loadedCompiled = $true } catch { $loadedCompiled = $false }
+}
+if (-not $loadedCompiled) {
+  $tmpDll = Join-Path ([IO.Path]::GetTempPath()) ("mybuddy-cu-host-" + $sourceHash + "." + [Guid]::NewGuid().ToString('N') + ".tmp.dll")
+  try {
+    $null = Add-Type -TypeDefinition $source -ReferencedAssemblies $uiaRefs -OutputAssembly $tmpDll
+    if (-not (Test-Path -LiteralPath $cachedDll)) {
+      try { [IO.File]::Move($tmpDll, $cachedDll) } catch { }
+    }
+    if (Test-Path -LiteralPath $cachedDll) {
+      $null = Add-Type -Path $cachedDll
+      $loadedCompiled = $true
+    }
+  } catch { } finally {
+    if (Test-Path -LiteralPath $tmpDll) { Remove-Item -LiteralPath $tmpDll -Force -ErrorAction SilentlyContinue }
+  }
+  if (-not $loadedCompiled) {
+    $null = Add-Type -TypeDefinition $source -ReferencedAssemblies $uiaRefs
+  }
+}
 [MyBuddyWindowsAutomation]::EnablePerMonitorDpi()
 
 function New-ErrorResult([string]$code, [string]$message, $details = $null) {
@@ -340,8 +533,8 @@ function Get-WindowObject([IntPtr]$handle) {
   $origin.X = 0; $origin.Y = 0
   if (-not [MyBuddyWindowsAutomation]::ClientToScreen($handle, [ref]$origin)) { return $null }
   $windowProcessId = [MyBuddyWindowsAutomation]::ProcessId($handle)
-  $processName = $null
-  try { $processName = [Diagnostics.Process]::GetProcessById([int]$windowProcessId).ProcessName } catch { }
+  $processName = [MyBuddyWindowsAutomation]::ProcessNameFast([uint32]$windowProcessId)
+  if ([string]::IsNullOrEmpty($processName)) { $processName = $null }
   $dpi = 96
   try { $dpi = [int][MyBuddyWindowsAutomation]::GetDpiForWindow($handle); if ($dpi -le 0) { $dpi = 96 } } catch { $dpi = 96 }
   $monitor = [MyBuddyWindowsAutomation]::MonitorFromWindow($handle, 2)
@@ -495,137 +688,36 @@ function Dismiss-ShellOverlay($target, $overlay) {
   return @{ dismissed = ($after -ne $overlayHandle); escapeSent = $true; foregroundAfter = $after.ToInt64().ToString() }
 }
 
-function Get-PatternNames($element) {
-  $patterns = [Collections.Generic.List[string]]::new()
-  foreach ($entry in @(
-    @('Invoke', [System.Windows.Automation.InvokePattern]::Pattern),
-    @('Value', [System.Windows.Automation.ValuePattern]::Pattern),
-    @('SelectionItem', [System.Windows.Automation.SelectionItemPattern]::Pattern),
-    @('Toggle', [System.Windows.Automation.TogglePattern]::Pattern),
-    @('ExpandCollapse', [System.Windows.Automation.ExpandCollapsePattern]::Pattern)
-  )) {
-    $instance = $null
-    try { if ($element.TryGetCurrentPattern($entry[1], [ref]$instance)) { $patterns.Add([string]$entry[0]) } } catch { }
-  }
-  return @($patterns)
-}
-
-function Convert-Control($element, [int]$depth, $window = $null) {
-  try {
-    $current = $element.Current
-    $typeName = [string]$current.ControlType.ProgrammaticName
-    if ($typeName.StartsWith('ControlType.')) { $typeName = $typeName.Substring(12) }
-    $bounds = $current.BoundingRectangle
-    $screenBounds = if ($bounds.IsEmpty) { $null } else { [ordered]@{ left = [double]$bounds.Left; top = [double]$bounds.Top; width = [double]$bounds.Width; height = [double]$bounds.Height } }
-    $clientBounds = $null
-    if ($null -ne $screenBounds -and $null -ne $window -and [double]$window.scaleFactor -gt 0) {
-      $clientBounds = [ordered]@{
-        x = [Math]::Round(($screenBounds.left - [double]$window.clientOrigin.x) / [double]$window.scaleFactor, 3)
-        y = [Math]::Round(($screenBounds.top - [double]$window.clientOrigin.y) / [double]$window.scaleFactor, 3)
-        width = [Math]::Round($screenBounds.width / [double]$window.scaleFactor, 3)
-        height = [Math]::Round($screenBounds.height / [double]$window.scaleFactor, 3)
-      }
-    }
-    return [ordered]@{
-      runtimeId = (($element.GetRuntimeId() | ForEach-Object { [string]$_ }) -join '.')
-      automationId = [string]$current.AutomationId
-      name = [string]$current.Name
-      controlType = $typeName
-      className = [string]$current.ClassName
-      frameworkId = [string]$current.FrameworkId
-      enabled = [bool]$current.IsEnabled
-      offscreen = [bool]$current.IsOffscreen
-      keyboardFocusable = [bool]$current.IsKeyboardFocusable
-      hasKeyboardFocus = [bool]$current.HasKeyboardFocus
-      screenBoundsPhysical = $screenBounds
-      clientBoundsDip = $clientBounds
-      bounds = if ($null -eq $clientBounds) { $null } else { [ordered]@{ left = $clientBounds.x; top = $clientBounds.y; width = $clientBounds.width; height = $clientBounds.height } }
-      patterns = @(Get-PatternNames $element)
-      depth = $depth
-    }
-  } catch { [Console]::Error.WriteLine('[UIA Convert-Control] ' + $_.Exception.Message); return $null }
-}
-
 function Get-Controls($window, [int]$maxDepth = 10, [int]$maxNodes = 300) {
-  $handle = [IntPtr]::new([Int64]::Parse($window.handle))
-  try { $root = [System.Windows.Automation.AutomationElement]::FromHandle($handle) } catch { return [ordered]@{ controls = @(); uiaAvailable = $false; truncated = $false; detail = 'UI Automation root is unavailable' } }
-  if ($null -eq $root) { return [ordered]@{ controls = @(); uiaAvailable = $false; truncated = $false; detail = 'UI Automation root is unavailable' } }
-  $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-  $queue = [Collections.Generic.Queue[object]]::new()
-  $queue.Enqueue([pscustomobject]@{ Element = $root; Depth = 0 })
-  $controls = [Collections.Generic.List[object]]::new()
-  $visited = 0
-  $truncated = $false
-  $unreadable = $false
-  while ($queue.Count -gt 0) {
-    $pair = $queue.Dequeue(); $element = $pair.Element; $depth = [int]$pair.Depth
-    $visited++
-    if ($visited -gt $maxNodes) { $truncated = $true; break }
-    if ($depth -gt 0) {
-      $control = Convert-Control $element $depth $window
-      if ($null -eq $control) { $unreadable = $true }
-      else {
-        $hasName = -not [string]::IsNullOrWhiteSpace([string]$control['name'])
-        $hasAutomationId = -not [string]::IsNullOrWhiteSpace([string]$control['automationId'])
-        $meaningfulType = [string]$control['controlType'] -notin @('Pane','Custom','Window')
-        if ($hasName -or $hasAutomationId -or $meaningfulType) { $controls.Add($control) }
-      }
-    }
-    if ($depth -ge $maxDepth) {
-      try { if ($null -ne $walker.GetFirstChild($element)) { $truncated = $true } } catch { $unreadable = $true }
-      continue
-    }
-    try {
-      $child = $walker.GetFirstChild($element)
-      while ($null -ne $child) {
-        if (($visited + $queue.Count) -ge $maxNodes) { $truncated = $true; break }
-        $queue.Enqueue([pscustomobject]@{ Element = $child; Depth = ($depth + 1) })
-        $child = $walker.GetNextSibling($child)
-      }
-    } catch { $unreadable = $true }
-  }
-  return [ordered]@{ controls = @($controls); uiaAvailable = $true; truncated = ($truncated -or $unreadable); unreadable = $unreadable; detail = if ($unreadable) { 'Some UI Automation nodes could not be read' } elseif ($controls.Count -eq 0) { 'No meaningful controls exposed' } else { $null } }
+  return [MyBuddyWindowsUia]::InspectControls(
+    [Int64]::Parse([string]$window.handle),
+    [uint32]$window.processId,
+    [int]$window.clientOrigin.x,
+    [int]$window.clientOrigin.y,
+    [double]$window.scaleFactor,
+    $maxDepth,
+    $maxNodes
+  )
 }
 
-function Select-Control($window, $selector, [int]$maxDepth = 10, [int]$maxNodes = 1000) {
-  $tree = Get-Controls $window $maxDepth $maxNodes
-  if ($null -ne $tree.__error) { return $tree }
-  if (-not $tree.uiaAvailable -or $tree.unreadable) { return New-ErrorResult 'CONTROL_TREE_UNAVAILABLE' $tree.detail @{ window = $window; uiaAvailable = $tree.uiaAvailable; truncated = $tree.truncated } }
-  $matches = @($tree.controls)
-  if (-not [string]::IsNullOrWhiteSpace([string]$selector.controlRuntimeId)) { $matches = @($matches | Where-Object { $_.runtimeId -eq [string]$selector.controlRuntimeId }) }
-  if (-not [string]::IsNullOrWhiteSpace([string]$selector.automationId)) { $matches = @($matches | Where-Object { $_.automationId -eq [string]$selector.automationId }) }
-  if (-not [string]::IsNullOrWhiteSpace([string]$selector.controlType)) { $matches = @($matches | Where-Object { $_.controlType -eq [string]$selector.controlType }) }
-  if (-not [string]::IsNullOrWhiteSpace([string]$selector.controlClassName)) { $matches = @($matches | Where-Object { $_.className -eq [string]$selector.controlClassName }) }
-  if (-not [string]::IsNullOrWhiteSpace([string]$selector.controlName)) {
-    $name = [string]$selector.controlName
-    if ([bool]$selector.exactName) { $matches = @($matches | Where-Object { $_.name.Equals($name, [StringComparison]::OrdinalIgnoreCase) }) }
-    else { $matches = @($matches | Where-Object { $_.name.IndexOf($name, [StringComparison]::OrdinalIgnoreCase) -ge 0 }) }
-  }
-  if ($tree.truncated) { return New-ErrorResult 'CONTROL_AMBIGUOUS' 'UI Automation search was truncated; uniqueness cannot be established' @{ candidates = @($matches | Select-Object -First 8); truncated = $true; maxDepth = $maxDepth; maxNodes = $maxNodes } }
-  if ($matches.Count -eq 0) { return New-ErrorResult 'CONTROL_NOT_FOUND' 'No UI Automation control matched' @{ selector = $selector; observedControlCount = $tree.controls.Count; truncated = $false } }
-  if ($matches.Count -gt 1) { return New-ErrorResult 'CONTROL_AMBIGUOUS' 'Multiple UI Automation controls matched' @{ candidates = @($matches | Select-Object -First 8); matchCount = $matches.Count } }
-  return $matches[0]
-}
-
-function Find-ControlElement($window, [string]$runtimeId) {
-  $handle = [IntPtr]::new([Int64]::Parse($window.handle))
-  $root = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
-  $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-  $queue = [Collections.Generic.Queue[object]]::new(); $queue.Enqueue($root)
-  $visited = 0
-  while ($queue.Count -gt 0 -and $visited -lt 2000) {
-    $element = $queue.Dequeue(); $visited++
-    try { if ((($element.GetRuntimeId() | ForEach-Object { [string]$_ }) -join '.') -eq $runtimeId) { return $element } } catch { }
-    try {
-      $child = $walker.GetFirstChild($element)
-      while ($null -ne $child) {
-        if (($visited + $queue.Count) -ge 2000) { break }
-        $queue.Enqueue($child)
-        $child = $walker.GetNextSibling($child)
-      }
-    } catch { }
-  }
-  return $null
+function Select-Control($window, $selector, [int]$maxDepth = 10, [int]$maxNodes = 1000, [bool]$explicitBudget = $false) {
+  return [MyBuddyWindowsUia]::SelectControl(
+    [Int64]::Parse([string]$window.handle),
+    [uint32]$window.processId,
+    [int]$window.clientOrigin.x,
+    [int]$window.clientOrigin.y,
+    [double]$window.scaleFactor,
+    [string]$selector.controlRef,
+    [string]$selector.controlRuntimeId,
+    [string]$selector.automationId,
+    [string]$selector.controlType,
+    [string]$selector.controlClassName,
+    [string]$selector.controlName,
+    [bool]$selector.exactName,
+    $maxDepth,
+    $maxNodes,
+    $explicitBudget
+  )
 }
 
 function Get-ClientPoint($target, [double]$x, [double]$y) {
@@ -658,6 +750,60 @@ function Get-MouseFlags([string]$button, [bool]$down) {
   return $(if ($down) { 0x0002 } else { 0x0004 })
 }
 
+function Invoke-WindowsOcr([string]$imagePath) {
+  if ([string]::IsNullOrWhiteSpace($imagePath) -or -not (Test-Path -LiteralPath $imagePath)) {
+    return New-ErrorResult 'OCR_UNAVAILABLE' 'OCR image path is missing' @{ path = $imagePath }
+  }
+  try {
+    if ($null -eq $script:WindowsOcrEngine) {
+      $null = Add-Type -AssemblyName System.Runtime.WindowsRuntime
+      $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
+      $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+      $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Foundation, ContentType = WindowsRuntime]
+      $script:WindowsOcrAsTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq ('IAsyncOperation' + [char]96 + '1')
+      })[0]
+      $script:WindowsOcrEngine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+      if ($null -eq $script:WindowsOcrEngine) {
+        return New-ErrorResult 'OCR_UNAVAILABLE' 'No Windows OCR language pack installed for user profile'
+      }
+    }
+    $await = {
+      param($op, $type)
+      $task = $script:WindowsOcrAsTask.MakeGenericMethod($type).Invoke($null, @($op))
+      $task.Wait()
+      return $task.Result
+    }
+    $file = & $await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($imagePath)) ([Windows.Storage.StorageFile])
+    $stream = & $await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+    try {
+      $decoder = & $await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+      $bitmap = & $await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+      try {
+        $ocrResult = & $await ($script:WindowsOcrEngine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+        $lines = [Collections.Generic.List[object]]::new()
+        foreach ($line in $ocrResult.Lines) {
+          $words = @($line.Words)
+          if ($words.Count -eq 0) { continue }
+          $left = [double]::PositiveInfinity; $top = [double]::PositiveInfinity
+          $right = [double]::NegativeInfinity; $bottom = [double]::NegativeInfinity
+          foreach ($word in $words) {
+            $r = $word.BoundingRect
+            if ($r.X -lt $left) { $left = $r.X }
+            if ($r.Y -lt $top) { $top = $r.Y }
+            if (($r.X + $r.Width) -gt $right) { $right = $r.X + $r.Width }
+            if (($r.Y + $r.Height) -gt $bottom) { $bottom = $r.Y + $r.Height }
+          }
+          $lines.Add([ordered]@{ text = [string]$line.Text; score = 1.0; x = $left; y = $top; width = ($right - $left); height = ($bottom - $top) })
+        }
+        return [ordered]@{ lines = @($lines) }
+      } finally { if ($null -ne $bitmap) { $bitmap.Dispose() } }
+    } finally { if ($null -ne $stream) { $stream.Dispose() } }
+  } catch {
+    return New-ErrorResult 'OCR_UNAVAILABLE' ('Resident Windows OCR failed: ' + $_.Exception.Message)
+  }
+}
+
 function Invoke-Dispatch([string]$action, $params) {
   switch ($action) {
     'release_owned_input' {
@@ -666,9 +812,47 @@ function Invoke-Dispatch([string]$action, $params) {
       return @{ inputReleased = $true }
     }
     'active_window' { $handle = [MyBuddyWindowsAutomation]::GetForegroundWindow(); return Get-WindowObject $handle }
-    'list_windows' { return @(Get-TopWindows $true) }
+    'list_windows' { return ,@(Get-TopWindows $true) }
+    'get_cursor' {
+      $pt = New-Object MyBuddyWindowsAutomation+POINT
+      if (-not [MyBuddyWindowsAutomation]::GetCursorPos([ref]$pt)) { return New-ErrorResult 'HOST_UNAVAILABLE' 'GetCursorPos failed' }
+      return [ordered]@{ x = [int]$pt.X; y = [int]$pt.Y }
+    }
+    'set_cursor' {
+      if (-not [MyBuddyWindowsAutomation]::SetCursorPos([int]$params.x, [int]$params.y)) { return New-ErrorResult 'TARGET_CHANGED' 'SetCursorPos failed' }
+      return [ordered]@{ x = [int]$params.x; y = [int]$params.y }
+    }
+    'get_idle_ms' {
+      return [ordered]@{ idleMs = [MyBuddyWindowsAutomation]::GetUserIdleMs() }
+    }
+    'wait_for_idle' {
+      $minIdle = if ($null -ne $params.minIdleMs) { [int]$params.minIdleMs } else { 600 }
+      $maxWait = if ($null -ne $params.maxWaitMs) { [int]$params.maxWaitMs } else { 1500 }
+      return [MyBuddyWindowsAutomation]::WaitForBriefIdle($minIdle, $maxWait)
+    }
     'inspect_window' { return Resolve-Target $params.target }
     'focus_window' { return Focus-Target $params.target }
+    'move_window' {
+      $window = Resolve-Target $params.target; if ($null -ne $window.__error) { return $window }
+      if ($window.minimized) { return New-ErrorResult 'WINDOW_NOT_VISIBLE' 'Cannot move a minimized window' $window }
+      $handle = [IntPtr]::new([Int64]::Parse($window.handle))
+      if (-not [MyBuddyWindowsAutomation]::MoveWindowNoActivate($handle, [int][Math]::Round([double]$params.x), [int][Math]::Round([double]$params.y))) {
+        return New-ErrorResult 'TARGET_CHANGED' 'SetWindowPos move failed' $window
+      }
+      return [ordered]@{ window = Get-WindowObject $handle; moved = $true }
+    }
+    'resize_window' {
+      $window = Resolve-Target $params.target; if ($null -ne $window.__error) { return $window }
+      if ($window.minimized) { return New-ErrorResult 'WINDOW_NOT_VISIBLE' 'Cannot resize a minimized window' $window }
+      $handle = [IntPtr]::new([Int64]::Parse($window.handle))
+      $w = [int][Math]::Round([double]$params.width); $h = [int][Math]::Round([double]$params.height)
+      if ($w -le 0 -or $h -le 0) { return New-ErrorResult 'POINT_OUTSIDE_CLIENT' 'Window width and height must be positive' }
+      if (-not [MyBuddyWindowsAutomation]::ResizeWindowNoActivate($handle, $w, $h)) {
+        return New-ErrorResult 'TARGET_CHANGED' 'SetWindowPos resize failed' $window
+      }
+      return [ordered]@{ window = Get-WindowObject $handle; resized = $true }
+    }
+    'ocr_image' { return Invoke-WindowsOcr ([string]$params.path) }
     'dismiss_shell_overlay' { return Dismiss-ShellOverlay $params.target $params.overlay }
     'wait_for_window' {
       $timeout = if ($null -ne $params.timeoutMs) { [Math]::Min(30000, [Math]::Max(100, [int]$params.timeoutMs)) } else { 5000 }
@@ -687,17 +871,18 @@ function Invoke-Dispatch([string]$action, $params) {
       $window = Resolve-Target $params.target; if ($null -ne $window.__error) { return $window }
       $depth = if ($null -ne $params.maxDepth) { [Math]::Min(32, [Math]::Max(1, [int]$params.maxDepth)) } else { 10 }
       $nodes = if ($null -ne $params.maxNodes) { [Math]::Min(1000, [Math]::Max(1, [int]$params.maxNodes)) } else { 300 }
-      $result = Get-Controls $window $depth $nodes; $result.window = $window; return $result
+      $result = Get-Controls $window $depth $nodes; $result['window'] = $window; return $result
     }
     'find_control' {
       $window = Resolve-Target $params.target; if ($null -ne $window.__error) { return $window }
       $depth = if ($null -ne $params.maxDepth) { [Math]::Min(32, [Math]::Max(1, [int]$params.maxDepth)) } else { 10 }
       $nodes = if ($null -ne $params.maxNodes) { [Math]::Min(1000, [Math]::Max(1, [int]$params.maxNodes)) } else { 1000 }
+      $explicitBudget = ($null -ne $params.maxDepth -and [int]$params.maxDepth -lt 10) -or ($null -ne $params.maxNodes -and [int]$params.maxNodes -lt 1000)
       $timer = [Diagnostics.Stopwatch]::StartNew()
       $attempts = 0
       do {
         $attempts++
-        $control = Select-Control $window $params.selector $depth $nodes
+        $control = Select-Control $window $params.selector $depth $nodes $explicitBudget
         if (-not $params.observeOnly) {
           if ($null -ne $control.__error) { return $control }
           return [ordered]@{ window = $window; control = $control }
@@ -715,41 +900,100 @@ function Invoke-Dispatch([string]$action, $params) {
       return [ordered]@{ window = $window; matched = $false; selector = $params.selector; observedControlCount = $control.__error.details.observedControlCount; attempts = $attempts; waitedMs = $timer.ElapsedMilliseconds; truncated = $false; detail = '当前窗口已读取，控件树中没有匹配项。请核对页面是否正确、内容是否已经显示，或只读检查窗口截图。' }
     }
     'invoke_control' {
-      $focused = Focus-Target $params.target; if ($null -ne $focused.__error) { return $focused }; $window = $focused.window
       $depth = if ($null -ne $params.maxDepth) { [Math]::Min(32, [Math]::Max(1, [int]$params.maxDepth)) } else { 10 }
       $nodes = if ($null -ne $params.maxNodes) { [Math]::Min(1000, [Math]::Max(1, [int]$params.maxNodes)) } else { 1000 }
-      $control = Select-Control $window $params.selector $depth $nodes; if ($null -ne $control.__error) { return $control }
-      $element = Find-ControlElement $window $control.runtimeId; if ($null -eq $element) { return New-ErrorResult 'CONTROL_NOT_FOUND' 'Control disappeared before invocation' $control }
-      try {
-        if (-not [bool]$element.Current.IsEnabled) { return New-ErrorResult 'CONTROL_NOT_ACTIONABLE' 'Control is disabled' $control }
-        if ([bool]$element.Current.IsOffscreen) { return New-ErrorResult 'CONTROL_NOT_ACTIONABLE' 'Control is offscreen' $control }
-      } catch { return New-ErrorResult 'CONTROL_NOT_ACTIONABLE' 'Control state is unavailable before invocation' $control }
-      $pattern = $null; $kind = $null
-      try {
-        if ($element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke(); $kind = 'Invoke' }
-        elseif ($element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) { $pattern.Select(); $kind = 'SelectionItem' }
-        elseif ($element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $pattern.Toggle(); $kind = 'Toggle' }
-        elseif ($element.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern)) { $pattern.Expand(); $kind = 'ExpandCollapse' }
-        else { return New-ErrorResult 'CONTROL_NOT_ACTIONABLE' 'Control exposes no supported semantic action' $control }
-      } catch { return New-ErrorResult 'CONTROL_NOT_ACTIONABLE' $_.Exception.Message $control }
-      return [ordered]@{ window = Get-WindowObject ([IntPtr]::new([Int64]::Parse($window.handle))); control = $control; invokedPattern = $kind }
+      $explicitBudget = ($null -ne $params.maxDepth -and [int]$params.maxDepth -lt 10) -or ($null -ne $params.maxNodes -and [int]$params.maxNodes -lt 1000)
+      $explicitBg = ($null -ne $params.background)
+      $strictBg = ($explicitBg -and [bool]$params.background)
+      $explicitFg = ($explicitBg -and -not [bool]$params.background)
+      $invoked = $null
+      $window = $null
+      $usedBackground = $false
+      $usedFallback = $false
+      if (-not $explicitFg) {
+        $window = Resolve-Target $params.target; if ($null -ne $window.__error) { return $window }
+        if ($strictBg -or -not $window.minimized) {
+          $verifyBg = (-not $strictBg)
+          $attempt = [MyBuddyWindowsUia]::InvokeControl(
+            [Int64]::Parse([string]$window.handle), [uint32]$window.processId,
+            [int]$window.clientOrigin.x, [int]$window.clientOrigin.y, [double]$window.scaleFactor,
+            [string]$params.selector.controlRef, [string]$params.selector.controlRuntimeId,
+            [string]$params.selector.automationId, [string]$params.selector.controlType,
+            [string]$params.selector.controlClassName, [string]$params.selector.controlName,
+            [bool]$params.selector.exactName, $depth, $nodes, $explicitBudget, $verifyBg
+          )
+          if ($null -eq $attempt['needsFocusFallback']) {
+            if ($null -ne $attempt.__error) { return $attempt }
+            $invoked = $attempt
+            $usedBackground = $true
+          }
+        }
+      }
+      if ($null -eq $invoked) {
+        $focused = Focus-Target $params.target; if ($null -ne $focused.__error) { return $focused }; $window = $focused.window
+        $invoked = [MyBuddyWindowsUia]::InvokeControl(
+          [Int64]::Parse([string]$window.handle), [uint32]$window.processId,
+          [int]$window.clientOrigin.x, [int]$window.clientOrigin.y, [double]$window.scaleFactor,
+          [string]$params.selector.controlRef, [string]$params.selector.controlRuntimeId,
+          [string]$params.selector.automationId, [string]$params.selector.controlType,
+          [string]$params.selector.controlClassName, [string]$params.selector.controlName,
+          [bool]$params.selector.exactName, $depth, $nodes, $explicitBudget, $false
+        )
+        if ($null -ne $invoked.__error) { return $invoked }
+        if (-not $explicitFg) { $usedFallback = $true }
+      }
+      $invoked['window'] = Get-WindowObject ([IntPtr]::new([Int64]::Parse($window.handle)))
+      if ($usedBackground) { $invoked['backgroundExecuted'] = $true }
+      if ($usedFallback) { $invoked['focusedFallback'] = $true }
+      return $invoked
     }
     'set_control_value' {
-      $focused = Focus-Target $params.target; if ($null -ne $focused.__error) { return $focused }; $window = $focused.window
       $depth = if ($null -ne $params.maxDepth) { [Math]::Min(32, [Math]::Max(1, [int]$params.maxDepth)) } else { 10 }
       $nodes = if ($null -ne $params.maxNodes) { [Math]::Min(1000, [Math]::Max(1, [int]$params.maxNodes)) } else { 1000 }
-      $control = Select-Control $window $params.selector $depth $nodes; if ($null -ne $control.__error) { return $control }
-      $element = Find-ControlElement $window $control.runtimeId; if ($null -eq $element) { return New-ErrorResult 'CONTROL_NOT_FOUND' 'Control disappeared before value update' $control }
-      try {
-        if (-not [bool]$element.Current.IsEnabled) { return New-ErrorResult 'CONTROL_NOT_ACTIONABLE' 'Control is disabled' $control }
-        if ([bool]$element.Current.IsOffscreen) { return New-ErrorResult 'CONTROL_NOT_ACTIONABLE' 'Control is offscreen' $control }
-      } catch { return New-ErrorResult 'CONTROL_NOT_ACTIONABLE' 'Control state is unavailable before value update' $control }
-      $pattern = $null
-      try {
-        if (-not $element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) -or $pattern.Current.IsReadOnly) { return New-ErrorResult 'CONTROL_NOT_ACTIONABLE' 'Control does not expose a writable ValuePattern' $control }
-        $pattern.SetValue([string]$params.value)
-      } catch { return New-ErrorResult 'CONTROL_NOT_ACTIONABLE' $_.Exception.Message $control }
-      return [ordered]@{ window = Get-WindowObject ([IntPtr]::new([Int64]::Parse($window.handle))); control = $control; valueSet = $true }
+      $explicitBudget = ($null -ne $params.maxDepth -and [int]$params.maxDepth -lt 10) -or ($null -ne $params.maxNodes -and [int]$params.maxNodes -lt 1000)
+      $explicitBg = ($null -ne $params.background)
+      $strictBg = ($explicitBg -and [bool]$params.background)
+      $explicitFg = ($explicitBg -and -not [bool]$params.background)
+      $updated = $null
+      $window = $null
+      $usedBackground = $false
+      $usedFallback = $false
+      if (-not $explicitFg) {
+        $window = Resolve-Target $params.target; if ($null -ne $window.__error) { return $window }
+        if ($strictBg -or -not $window.minimized) {
+          $verifyBg = (-not $strictBg)
+          $attempt = [MyBuddyWindowsUia]::SetControlValue(
+            [Int64]::Parse([string]$window.handle), [uint32]$window.processId,
+            [int]$window.clientOrigin.x, [int]$window.clientOrigin.y, [double]$window.scaleFactor,
+            [string]$params.selector.controlRef, [string]$params.selector.controlRuntimeId,
+            [string]$params.selector.automationId, [string]$params.selector.controlType,
+            [string]$params.selector.controlClassName, [string]$params.selector.controlName,
+            [bool]$params.selector.exactName, [string]$params.value, $depth, $nodes, $explicitBudget, $verifyBg
+          )
+          if ($null -eq $attempt['needsFocusFallback']) {
+            if ($null -ne $attempt.__error) { return $attempt }
+            $updated = $attempt
+            $usedBackground = $true
+          }
+        }
+      }
+      if ($null -eq $updated) {
+        $focused = Focus-Target $params.target; if ($null -ne $focused.__error) { return $focused }; $window = $focused.window
+        $updated = [MyBuddyWindowsUia]::SetControlValue(
+          [Int64]::Parse([string]$window.handle), [uint32]$window.processId,
+          [int]$window.clientOrigin.x, [int]$window.clientOrigin.y, [double]$window.scaleFactor,
+          [string]$params.selector.controlRef, [string]$params.selector.controlRuntimeId,
+          [string]$params.selector.automationId, [string]$params.selector.controlType,
+          [string]$params.selector.controlClassName, [string]$params.selector.controlName,
+          [bool]$params.selector.exactName, [string]$params.value, $depth, $nodes, $explicitBudget, $false
+        )
+        if ($null -ne $updated.__error) { return $updated }
+        if (-not $explicitFg) { $usedFallback = $true }
+      }
+      $updated['window'] = Get-WindowObject ([IntPtr]::new([Int64]::Parse($window.handle)))
+      if ($usedBackground) { $updated['backgroundExecuted'] = $true }
+      if ($usedFallback) { $updated['focusedFallback'] = $true }
+      return $updated
     }
     'move_client' {
       $point = Get-ClientPoint $params.target $params.x $params.y; if ($null -ne $point.__error) { return $point }
@@ -869,22 +1113,8 @@ function Invoke-Dispatch([string]$action, $params) {
       }
       $focused = Focus-Target $params.target
       if ($null -ne $focused.__error) { return $focused }
-      $typedLength = 0
-      foreach ($character in $value.ToCharArray()) {
-        $changed = Confirm-InputTarget $focused.window
-        if ($null -ne $changed) {
-          if ($typedLength -eq 0) { return $changed }
-          return @{ targeted = $true; completed = $false; typedLength = $typedLength; requestedLength = $value.Length; stopReason = $changed.__error }
-        }
-        if (-not [MyBuddyWindowsAutomation]::SendUnicode([string]$character)) {
-          if ($typedLength -eq 0) { return New-ErrorResult 'TARGET_CHANGED' 'Atomic Unicode input injection failed' }
-          return @{ targeted = $true; completed = $false; typedLength = $typedLength; requestedLength = $value.Length; stopReason = @{ code = 'TARGET_CHANGED'; message = 'Atomic Unicode input injection failed' } }
-        }
-        $typedLength++
-        $changed = Confirm-InputTarget $focused.window
-        if ($null -ne $changed) { return @{ targeted = $true; completed = $false; typedLength = $typedLength; requestedLength = $value.Length; stopReason = $changed.__error } }
-      }
-      return @{ targeted = $true; completed = $true; typedLength = $typedLength; requestedLength = $value.Length; length = $value.Length }
+      $handle = [IntPtr]::new([Int64]::Parse([string]$focused.window.handle))
+      return [MyBuddyWindowsAutomation]::SendTargetedUnicode($handle, [uint32]$focused.window.processId, $value)
     }
     'key_down' {
       if ($null -ne $params.target) {

@@ -32,6 +32,7 @@ function titleMatches(window: WindowInfo | undefined, expected?: string): boolea
 
 function selectorFor(expectation: ComputerOutcomeExpectation): ControlSelector | undefined {
   const selector: ControlSelector = {
+    controlRef: expectation.controlRef?.trim() || undefined,
     controlName: expectation.controlName?.trim() || undefined,
     automationId: expectation.automationId?.trim() || undefined,
     controlType: expectation.controlType?.trim() || undefined,
@@ -39,7 +40,7 @@ function selectorFor(expectation: ComputerOutcomeExpectation): ControlSelector |
     controlClassName: expectation.controlClassName?.trim() || undefined,
     exactName: expectation.exactName,
   };
-  if (!selector.controlName && !selector.automationId && !selector.controlType && !selector.controlRuntimeId && !selector.controlClassName) {
+  if (!selector.controlRef && !selector.controlName && !selector.automationId && !selector.controlType && !selector.controlClassName && !selector.controlRuntimeId) {
     return undefined;
   }
   return selector;

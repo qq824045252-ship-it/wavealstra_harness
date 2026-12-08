@@ -20,6 +20,9 @@ const FOCUS_ACTIONS = new Set<HostAction>([
   "key_press", "key_down", "key_up", "type_text",
 ]);
 
+const GEOMETRY_SENSITIVE_ACTIONS = new Set<HostAction>([
+  "move_client", "click_client", "mouse_down_client", "mouse_up_client", "drag_client", "scroll_client",
+]);
 function assertActive(signal?: AbortSignal): void {
   if (signal?.aborted) throw new WindowsAutomationError("REQUEST_CANCELLED", "Windows focus recovery was cancelled");
 }
@@ -86,7 +89,8 @@ export async function requestWithWindowsFocusRecovery<TAction extends HostAction
       || proof?.beforeInput !== true || !proof.targetWindow || !sameTarget(proof.targetWindow, expectedWindow)
       || !isKnownWindowsShellOverlay(proof.foregroundWindow)
       || proof.foregroundWindow.handle === expectedWindow.handle || !beforeEscape) throw error;
-    if (action !== "focus_window" && !sameGeometry(proof.targetWindow, expectedWindow)) {
+    const checksGeometry = GEOMETRY_SENSITIVE_ACTIONS.has(action);
+    if (checksGeometry && !sameGeometry(proof.targetWindow, expectedWindow)) {
       throw new WindowsAutomationError("STALE_OBSERVATION", "Target geometry changed before focus recovery; observe again", { expectedWindow, current: proof.targetWindow });
     }
 
@@ -116,14 +120,14 @@ export async function requestWithWindowsFocusRecovery<TAction extends HostAction
       }, timeoutMs, signal);
       assertActive(signal);
       if (!current || !sameTarget(current, expectedWindow)
-        || (action !== "focus_window" && !sameGeometry(current, expectedWindow))) {
+        || (checksGeometry && !sameGeometry(current, expectedWindow))) {
         throw new WindowsAutomationError("STALE_OBSERVATION", "Target changed during focus recovery; observe again", { expectedWindow, current });
       }
       const retryTarget: WindowsFocusTarget = {
         ...target,
         // Native focus acquisition can wait: keep checking the original geometry
-        // inside that wait boundary, not just in the preceding TS inspection.
-        ...(action !== "focus_window" ? { expectedFocusWindow: expectedWindow } : {}),
+        // inside that wait boundary for coordinate actions only.
+        ...(checksGeometry ? { expectedFocusWindow: expectedWindow } : {}),
       };
       retryStarted = true;
       const result = await request<TAction, TResult>(action, {

@@ -89,10 +89,10 @@ export class ComputerUseRunCoordinator {
     this.requireActive(state);
     state.step += 1;
     state.touchedAt = Date.now();
-    // Computer Use is visibly active from the beginning of the tool call, even
-    // before a concrete HWND is resolved. Targeted actions will move the stable
-    // screen border to the target monitor once inspection completes.
-    computerUseOverlayService.presentDesktop({ taskId, phase: "observing", action: prepared.action ?? "batch" });
+    // Silent background calls avoid flashing the full-screen border overlay over the user's workspace.
+    if (prepared.background !== true) {
+      computerUseOverlayService.presentDesktop({ taskId, phase: "observing", action: prepared.action ?? "batch" });
+    }
     return prepared;
   }
 
@@ -103,6 +103,7 @@ export class ComputerUseRunCoordinator {
     this.requireActive(state);
     state.lastTarget = target;
     state.touchedAt = Date.now();
+    if (input.background === true) return;
     computerUseOverlayService.present({ taskId, target, phase, action: input.action ?? "batch", cursor });
   }
 
@@ -139,16 +140,19 @@ export class ComputerUseRunCoordinator {
     this.requireActive(state);
     state.touchedAt = Date.now();
     const target = output.observation?.targetAfter ?? output.window ?? state.lastTarget;
-    if (target) {
+    const quietBackground = input.background === true || output.backgroundExecuted === true;
+    if (!quietBackground) {
+      if (target) {
+        state.lastTarget = target;
+        computerUseOverlayService.present({ taskId, target, phase: "verifying", action: input.action ?? "batch" });
+      } else {
+        computerUseOverlayService.presentDesktop({ taskId, phase: "verifying", action: input.action ?? "batch" });
+      }
+      computerUseOverlayService.hideAfterStep(taskId);
+    } else if (target) {
       state.lastTarget = target;
-      computerUseOverlayService.present({ taskId, target, phase: "verifying", action: input.action ?? "batch" });
-    } else {
-      computerUseOverlayService.presentDesktop({ taskId, phase: "verifying", action: input.action ?? "batch" });
+      computerUseOverlayService.hideAfterStep(taskId);
     }
-    // The desktop operation is done even when the Agent continues thinking,
-    // reading code or awaiting another tool. Retract its UI, but keep the scope
-    // active so a later CU call can present it again without undoing manual Stop.
-    computerUseOverlayService.hideAfterStep(taskId);
     return {
       ...output,
       computerUseRun: {

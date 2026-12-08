@@ -82,6 +82,8 @@ export interface WindowInfo {
 }
 
 export interface ControlInfo {
+  /** Short host-cached handle (e.g. "e1") valid while the control remains live in the same window. */
+  ref?: string;
   runtimeId: string;
   automationId?: string;
   name?: string;
@@ -104,8 +106,18 @@ export interface ControlInfo {
   bounds?: { left: number; top: number; width: number; height: number };
   patterns: string[];
   depth?: number;
-  /** 控件当前文本/值（AT-SPI `text`/`value`，Linux）；`set_control_value` 用它回读校验。 */
+  /** 控件当前文本/值（Windows Value/TextPattern 或 Linux AT-SPI text/value）。 */
   text?: string;
+  /** ValuePattern 是否只读（仅在只读时出现）。 */
+  readOnly?: boolean;
+  /** TogglePattern 状态（CheckBox / ToggleButton）。 */
+  toggleState?: "On" | "Off" | "Indeterminate";
+  /** ExpandCollapsePattern 状态（ComboBox / TreeItem / Expander）。 */
+  expandState?: "Collapsed" | "Expanded" | "PartiallyExpanded" | "LeafNode";
+  /** SelectionItemPattern 是否选中（ListItem / TabItem / RadioButton）。 */
+  selected?: boolean;
+  /** RangeValuePattern 数值（Slider / ProgressBar / Spinner）。 */
+  rangeValue?: number;
   /** Legacy adapter metadata only; never use this index to resolve an AT-SPI target. */
   elementIndex?: number;
 }
@@ -119,6 +131,7 @@ export interface TargetIdentity {
 }
 
 export interface ControlSelector {
+  controlRef?: string;
   controlRuntimeId?: string;
   controlName?: string;
   automationId?: string;
@@ -213,6 +226,7 @@ export type ComputerExecAction =
   | "mouse_move" | "mouse_click" | "mouse_drag" | "scroll" | "key_press" | "type_text";
 
 export const COMPUTER_BATCH_ACTIONS = [
+  "invoke_control", "set_control_value",
   "move_client", "click_client", "drag_client", "scroll_client",
   "mouse_down_client", "mouse_up_client", "key_down", "key_up", "key_press", "type_text", "paste_text",
 ] as const;
@@ -228,6 +242,8 @@ export interface ComputerBatchStep {
   deltaX?: number; deltaY?: number; key?: string; text?: string;
   clickCount?: number; holdMs?: number; steps?: number; durationMs?: number; notches?: number;
   modifiers?: ComputerModifier[]; background?: boolean;
+  controlRef?: string; controlName?: string; automationId?: string; controlType?: string;
+  controlRuntimeId?: string; controlClassName?: string; exactName?: boolean;
 }
 
 export interface AppSessionInfo {
@@ -261,7 +277,7 @@ export interface CapturedImage {
     captureRectPhysical: { left: number; top: number; right: number; bottom: number; width: number; height: number };
     captureMode: "foreground-display-crop" | "background-printwindow" | "window-source";
     coordinateSpace: "client-dip-aligned-pixels" | "window-dip-aligned-pixels";
-    mimeType: "image/jpeg";
+    mimeType: "image/jpeg" | "image/png";
     imageScale: number;
     imageSize: { width: number; height: number };
     windowRect: WindowInfo["windowRect"];
@@ -292,6 +308,7 @@ export type ComputerOutcomeKind =
 export interface ComputerOutcomeExpectation {
   kind: ComputerOutcomeKind;
   windowTitleContains?: string;
+  controlRef?: string;
   controlName?: string;
   automationId?: string;
   controlType?: string;
@@ -340,12 +357,14 @@ export interface ComputerExecInput {
   appSessionId?: string;
   /** ocr_window: maximum returned text lines (1-200, default 80). */
   maxLines?: number;
-  /** Put the previously focused window back after the action (courtesy restore). */
+  /** Put the previously focused window (and cursor position) back after the action. */
   restoreForeground?: boolean;
+  /** Wait up to this many ms for user mouse/keyboard idle before foreground input (0-5000). */
+  waitForIdleMs?: number;
   /** ocr_window: minimum OCR confidence (0-1, default 0.5). */
   minScore?: number;
   windowTitle?: string; windowHandle?: string; processId?: number; processName?: string; className?: string; screenId?: string;
-  controlName?: string; automationId?: string; controlType?: string; controlRuntimeId?: string; controlClassName?: string; exactName?: boolean;
+  controlRef?: string; controlName?: string; automationId?: string; controlType?: string; controlRuntimeId?: string; controlClassName?: string; exactName?: boolean;
   clientOnly?: boolean; ensureForeground?: boolean; observationId?: string;
   maxDepth?: number; maxNodes?: number; timeoutMs?: number; waitState?: "visible" | "foreground" | "closed";
   observeAfter?: boolean; captureAfter?: boolean;
@@ -369,6 +388,12 @@ export interface ComputerExecOutput {
   controls?: ControlInfo[];
   uiaAvailable?: boolean;
   truncated?: boolean;
+  partial?: boolean;
+  unreadableCount?: number;
+  scrolledIntoView?: boolean;
+  backgroundExecuted?: boolean;
+  focusedFallback?: boolean;
+  clipboardRestored?: boolean;
   /**
    * AT-SPI 控件坐标是否可用于坐标点击。
    *

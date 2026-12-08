@@ -46,7 +46,8 @@ import {
 import { ocrSearchCandidates, resolveOcrProvider } from "../ocr";
 
 interface CachedObservation { id: string; window: WindowInfo; capturedAt: number; taskId?: string; foregroundHandle?: string }
-const OBSERVATION_TTL_MS = 30_000;
+type ObservationGuardMode = "identity" | "foreground" | "coordinates";
+const OBSERVATION_TTL_MS = 120_000;
 const MAX_OBSERVATIONS = 64;
 /** Pi re-encodes tool images above 2000px; stay below it and report the scale. */
 const MAX_SCREENSHOT_EDGE = 2000;
@@ -57,10 +58,16 @@ const APP_SESSION_TTL_MS = 10 * 60_000;
 const MAX_APP_SESSIONS = 8;
 const MODIFIER_VK: Record<ComputerModifier, number> = { ctrl: 0x11, shift: 0x10, alt: 0x12, win: 0x5b };
 const OCR_TIMEOUT_MS = 30_000;
-const INPUT_EDGE_ACTIONS = new Set<HostAction>(["focus_window", "key_down", "key_up", "key_press", "type_text",
-  "mouse_down_client", "mouse_up_client", "click_client", "drag_client", "drag_screen", "mouse_click", "mouse_drag",
-  // These actions may enter the same bounded Escape recovery before acting.
-  "invoke_control", "set_control_value", "move_client", "scroll_client"]);
+/** Actions that emit SendInput edges and must hold the strict owned-input quarantine contract. */
+const SEND_INPUT_ACTIONS = new Set<HostAction>([
+  "key_down", "key_up", "key_press", "type_text",
+  "mouse_down_client", "mouse_up_client", "click_client", "drag_client", "drag_screen",
+  "mouse_click", "mouse_drag", "scroll_client", "scroll",
+]);
+/** Non-SendInput actions that only touch SendInput if bounded shell-overlay Escape recovery fires. */
+const OVERLAY_RECOVERY_ONLY_ACTIONS = new Set<HostAction>([
+  "focus_window", "invoke_control", "set_control_value", "move_client",
+]);
 const execFileAsync = promisify(execFile);
 
 function parseWindowsOcrOutput(stdout: string): OcrRawText[] {
@@ -392,23 +399,38 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
 
   private async executeUnlocked(input: ComputerExecInput, signal?: AbortSignal): Promise<ComputerExecOutput> {
     // Optional courtesy restore: actions must focus their target, but the user's
-    // previous foreground window is put back afterwards so the desktop is not
-    // left on the automation target.
+    // previous foreground window and cursor position are put back afterwards.
     const restoreHandle = input.restoreForeground === true ? await this.foregroundHandle(signal) : undefined;
+    const restoreCursor = input.restoreForeground === true ? await this.cursorPosition(signal) : undefined;
+    if (Number.isFinite(input.waitForIdleMs) && (input.waitForIdleMs ?? 0) > 0 && input.background !== true) {
+      const maxWaitMs = Math.min(5_000, Math.max(0, Math.round(input.waitForIdleMs!)));
+      if (maxWaitMs > 0) {
+        try {
+          await this.request("wait_for_idle", { minIdleMs: Math.min(600, maxWaitMs), maxWaitMs }, signal, maxWaitMs + 2_000);
+        } catch (error) {
+          assertNotCancelled(signal);
+          // Best-effort courtesy wait: never block execution if idle probe is unsupported by a minimal host.
+        }
+      }
+    }
     let outcome: ComputerExecOutput | undefined;
     try {
       outcome = await this.executeCore(input, signal);
       return outcome;
     } finally {
-      if (restoreHandle && !signal?.aborted) {
-        // Let the action's overlay/focus settle, then put the user's window back
-        // through the normal verified focus path.
+      if ((restoreHandle || restoreCursor) && !signal?.aborted) {
+        // Let the action's overlay/focus settle, then put the user's window and cursor back.
         await new Promise((resolve) => setTimeout(resolve, 150));
         assertNotCancelled(signal);
-        try {
-          await this.executeOnce({ action: "focus_window", windowHandle: restoreHandle } as ComputerExecInput & { action: ComputerExecAction }, signal);
-        } catch (error) {
-          if (outcome) (outcome as { restoreError?: string }).restoreError = error instanceof Error ? error.message : String(error);
+        if (restoreCursor) {
+          await this.request("set_cursor", restoreCursor, signal, 3_000).catch(() => undefined);
+        }
+        if (restoreHandle) {
+          try {
+            await this.executeOnce({ action: "focus_window", windowHandle: restoreHandle } as ComputerExecInput & { action: ComputerExecAction }, signal);
+          } catch (error) {
+            if (outcome) (outcome as { restoreError?: string }).restoreError = error instanceof Error ? error.message : String(error);
+          }
         }
       }
     }
@@ -466,13 +488,26 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
     }
   }
 
+  private async cursorPosition(signal?: AbortSignal): Promise<{ x: number; y: number } | undefined> {
+    try {
+      const point = await this.request<"get_cursor", { x?: number; y?: number }>("get_cursor", {}, signal, 3_000);
+      if (Number.isFinite(point?.x) && Number.isFinite(point?.y)) return { x: Number(point.x), y: Number(point.y) };
+      return undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   private request<TAction extends HostAction, TResult = unknown>(action: TAction, params: HostRequestMap[TAction], signal?: AbortSignal, timeoutMs?: number): Promise<TResult> {
     const target = (params as { target?: TargetIdentity }).target;
     return checked(async () => {
       const owner = this.inputOwner;
-      const tracksInput = INPUT_EDGE_ACTIONS.has(action) && !(action === "click_client" && (params as { background?: boolean }).background);
+      const isBackground = Boolean((params as { background?: boolean }).background);
+      const tracksSendInput = SEND_INPUT_ACTIONS.has(action) && !(action === "click_client" && isBackground);
+      const tracksOverlayOnly = OVERLAY_RECOVERY_ONLY_ACTIONS.has(action)
+        && !((action === "invoke_control" || action === "set_control_value") && isBackground);
       const previous = this.ownedInput.get(owner);
-      if (tracksInput) {
+      if (tracksSendInput) {
         if (this.uncertainInput.size || [...this.ownedInput].some(([other, state]) => other !== owner && state.controls.length)) {
           throw new WindowsAutomationError("HOST_UNAVAILABLE", "尚有未结算或其他任务持有的 Windows 输入，拒绝新输入");
         }
@@ -485,11 +520,11 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
           this.host.request.bind(this.host), action, nativeParams, target ? this.focusGuards.get(target) : undefined,
           this.focusRecoveryBudget, signal, timeoutMs,
         );
-        if (tracksInput) {
+        if (tracksSendInput || tracksOverlayOnly) {
           const value = output as { ownedInputState?: unknown; completed?: boolean } | undefined;
           const proof = this.readInputState(owner, value?.ownedInputState);
           if (proof) { this.ownedInput.set(owner, proof); this.uncertainInput.delete(owner); }
-          else throw new WindowsAutomationError("HOST_PROTOCOL_ERROR", "Windows 输入缺少原宿主所有权回执", { executed: "unknown" });
+          else if (tracksSendInput) throw new WindowsAutomationError("HOST_PROTOCOL_ERROR", "Windows 输入缺少原宿主所有权回执", { executed: "unknown" });
         }
         if (output && typeof output === "object" && !Array.isArray(output)) {
           const { ownedInputState: _internal, ...visible } = output as Record<string, unknown>;
@@ -497,12 +532,17 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
         }
         return output;
       } catch (error) {
-        if (tracksInput) {
+        if (tracksSendInput || tracksOverlayOnly) {
           const details = error instanceof WindowsAutomationError && error.details && typeof error.details === "object"
             ? error.details as { ownedInputState?: unknown; shellOverlayRecoveryAttempted?: boolean; inputNotStarted?: boolean } : undefined;
           const proof = this.readInputState(owner, details?.ownedInputState);
-          if (proof) { this.ownedInput.set(owner, proof); this.uncertainInput.delete(owner); }
-          else if (error instanceof WindowsAutomationError && !details?.shellOverlayRecoveryAttempted
+          if (proof) {
+            this.ownedInput.set(owner, proof);
+            this.uncertainInput.delete(owner);
+          } else if (tracksOverlayOnly) {
+            // Non-SendInput actions only risk held input if bounded shell-overlay Escape ran without a release receipt.
+            if (details?.shellOverlayRecoveryAttempted) this.uncertainInput.add(owner);
+          } else if (error instanceof WindowsAutomationError && !details?.shellOverlayRecoveryAttempted
             && (details?.inputNotStarted || ["FOCUS_FAILED", "STALE_OBSERVATION", "WINDOW_NOT_FOUND", "WINDOW_AMBIGUOUS", "WINDOW_NOT_VISIBLE", "POINT_OUTSIDE_CLIENT"].includes(error.code))) {
             this.uncertainInput.delete(owner);
           }
@@ -553,7 +593,7 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
     }
     if (input.action === "list_windows") {
       const raw = await this.request<"list_windows", unknown[]>("list_windows", {}, signal);
-      const all = raw.map(normalizeWindowInfo);
+      const all = (Array.isArray(raw) ? raw : []).map(normalizeWindowInfo);
       const filtered = filterWindows(all, input);
       // Keep the response compact: the full geometry of every window is never
       // needed for window-scoped actions and dominated the tool-result context.
@@ -571,8 +611,8 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
       return { action: input.action, window, observationId: await this.remember(window, input.taskId, signal), hostPid: this.host.pid };
     }
     if (input.action === "focus_window") {
-      const target = await this.guardedTarget(input, signal);
-      computerUseRunCoordinator.presentTarget(input, await this.inspect(target, signal), "acting");
+      const target = await this.guardedTarget(input, signal, "identity");
+      computerUseRunCoordinator.presentTarget(input, await this.inspectedWindow(target, signal), "acting");
       // Focus correctness is never optional: even when callers disable normal
       // post-action observation, verify the foreground state before returning.
       const observed = await this.withObservation(target, { ...input, observeAfter: true }, () => this.request<"focus_window", Record<string, unknown>>("focus_window", { target }, signal), signal);
@@ -593,15 +633,15 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
     }
     if (input.action === "screenshot_window") return this.captureWindow(input, signal);
     if (input.action === "inspect_controls") {
-      const target = await this.guardedTarget(input, signal);
-      const result = await this.request<"inspect_controls", { window: unknown; controls: ControlInfo[]; uiaAvailable: boolean; truncated: boolean; detail?: string }>(
+      const target = await this.guardedTarget(input, signal, "identity");
+      const result = await this.request<"inspect_controls", { window: unknown; controls: ControlInfo[]; uiaAvailable: boolean; truncated: boolean; partial?: boolean; unreadableCount?: number; detail?: string }>(
         "inspect_controls", { target, maxDepth: input.maxDepth, maxNodes: input.maxNodes }, signal,
       );
       const window = normalizeWindowInfo(result.window);
       return { action: input.action, ...result, window, observationId: await this.remember(window, input.taskId, signal) };
     }
     if (input.action === "find_control") {
-      const target = await this.guardedTarget(input, signal);
+      const target = await this.guardedTarget(input, signal, "identity");
       const timeoutMs = Math.min(30_000, Math.max(0, input.timeoutMs ?? 0));
       const result = await this.request<"find_control", { window: unknown; matched: boolean; control?: ControlInfo }>(
         "find_control", { target, selector: this.selectorFromInput(input), maxDepth: input.maxDepth, maxNodes: input.maxNodes, observeOnly: true, timeoutMs }, signal,
@@ -610,7 +650,7 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
       return { action: input.action, ...result, window: normalizeWindowInfo(result.window) };
     }
     if (input.action === "invoke_control" || input.action === "set_control_value") {
-      const target = await this.guardedTarget(input, signal);
+      const target = await this.guardedTarget(input, signal, "identity");
       const selector = this.selectorFromInput(input);
       const preview = await this.request<"find_control", { window: unknown; control: ControlInfo }>(
         "find_control", { target, selector, maxDepth: input.maxDepth, maxNodes: input.maxNodes }, signal,
@@ -621,9 +661,18 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
         ? { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2, clicking: input.action === "invoke_control" }
         : undefined;
       computerUseRunCoordinator.presentTarget(input, previewWindow, "acting", cursor);
-      // Bind the exact previewed control, even if another matching name appears
-      // before the Host receives the action. Keep the traversal budget identical.
-      const actionParams = { target, selector: { ...selector, controlRuntimeId: preview.control.runtimeId }, maxDepth: input.maxDepth, maxNodes: input.maxNodes };
+      // Bind the exact previewed control (including host ref for O(1) cache lookup).
+      const actionParams = {
+        target,
+        selector: {
+          ...selector,
+          controlRef: preview.control.ref ?? selector.controlRef,
+          controlRuntimeId: preview.control.runtimeId,
+        },
+        maxDepth: input.maxDepth,
+        maxNodes: input.maxNodes,
+        background: input.background,
+      };
       const observed = await this.withObservation(target, input, () => input.action === "invoke_control"
         ? this.request("invoke_control", actionParams, signal)
         : this.request("set_control_value", { ...actionParams, value: input.text ?? "" }, signal), signal);
@@ -639,10 +688,26 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
       return this.executeLegacyInput(input, signal);
     }
     if (input.action === "key_press" || input.action === "type_text" || input.action === "key_down" || input.action === "key_up") return this.executeKeyboard(input, signal);
-    if (input.action === "move_window" || input.action === "resize_window") {
-      // 协议里这两个 action 是给 Hyprland 走 hyprctl Lua 实现的（见 platform/computer-use/linux/hyprlandWindows.ts）。
-      // Windows 侧 automation host 目前没有 SetWindowPos/MoveWindow，明确拒绝好过让模型以为是参数问题。
-      throw new Error(`${input.action} 在 Windows 后端尚未实现（automation host 没有 SetWindowPos 通道）；可用 click_client 坐标操作代替`);
+    if (input.action === "move_window") {
+      const x = requireFinite(input.windowX, "window_x");
+      const y = requireFinite(input.windowY, "window_y");
+      const target = await this.guardedTarget(input, signal, "identity");
+      computerUseRunCoordinator.presentTarget(input, await this.inspectedWindow(target, signal), "acting");
+      const observed = await this.withObservation(target, input, () => this.request<"move_window", { window?: unknown; moved?: boolean }>("move_window", { target, x, y }, signal), signal);
+      const movedWindow = observed.result.window ? normalizeWindowInfo(observed.result.window) : observed.observation?.targetAfter;
+      const verified = Boolean(movedWindow && Math.abs(movedWindow.windowRect.left - Math.round(x)) <= 2 && Math.abs(movedWindow.windowRect.top - Math.round(y)) <= 2);
+      return { action: input.action, window: movedWindow, observation: observed.observation, verified, detail: "window moved via SetWindowPos (no focus steal)" };
+    }
+    if (input.action === "resize_window") {
+      const width = requireFinite(input.windowWidth, "window_width");
+      const height = requireFinite(input.windowHeight, "window_height");
+      if (width <= 0 || height <= 0) throw new WindowsAutomationError("POINT_OUTSIDE_CLIENT", "window_width 和 window_height 必须大于 0");
+      const target = await this.guardedTarget(input, signal, "identity");
+      computerUseRunCoordinator.presentTarget(input, await this.inspectedWindow(target, signal), "acting");
+      const observed = await this.withObservation(target, input, () => this.request<"resize_window", { window?: unknown; resized?: boolean }>("resize_window", { target, width, height }, signal), signal);
+      const resizedWindow = observed.result.window ? normalizeWindowInfo(observed.result.window) : observed.observation?.targetAfter;
+      const verified = Boolean(resizedWindow && Math.abs(resizedWindow.windowRect.width - Math.round(width)) <= 2 && Math.abs(resizedWindow.windowRect.height - Math.round(height)) <= 2);
+      return { action: input.action, window: resizedWindow, observation: observed.observation, verified, detail: "window resized via SetWindowPos (no focus steal)" };
     }
     throw new Error(`不支持的 computer_exec action：${input.action}`);
   }
@@ -699,6 +764,7 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
 
   private selectorFromInput(input: ComputerExecInput): ControlSelector {
     const selector: ControlSelector = {
+      controlRef: input.controlRef?.trim() || undefined,
       controlRuntimeId: input.controlRuntimeId?.trim() || undefined,
       controlName: input.controlName?.trim() || undefined,
       automationId: input.automationId?.trim() || undefined,
@@ -706,14 +772,19 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
       controlClassName: input.controlClassName?.trim() || undefined,
       exactName: input.exactName,
     };
-    if (!selector.controlRuntimeId && !selector.controlName && !selector.automationId && !selector.controlType && !selector.controlClassName) {
-      throw new Error(`${input.action} 需要 control_runtime_id、control_name、automation_id、control_type 或 control_class_name`);
+    if (!selector.controlRef && !selector.controlRuntimeId && !selector.controlName && !selector.automationId && !selector.controlType && !selector.controlClassName) {
+      throw new Error(`${input.action} 需要 control_ref、control_runtime_id、control_name、automation_id、control_type 或 control_class_name`);
     }
     return selector;
   }
 
   private async inspect(target: TargetIdentity, signal?: AbortSignal): Promise<WindowInfo> {
     return normalizeWindowInfo(await this.request("inspect_window", { target }, signal));
+  }
+
+  /** Reuse the WindowInfo just verified by guardedTarget instead of firing duplicate inspect_window RPCs. */
+  private async inspectedWindow(target: TargetIdentity, signal?: AbortSignal): Promise<WindowInfo> {
+    return this.focusGuards.get(target) ?? this.inspect(target, signal);
   }
 
   private async remember(window: WindowInfo, taskId?: string, signal?: AbortSignal): Promise<string> {
@@ -733,7 +804,7 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
     for (const [id, observation] of this.observations) if (observation.capturedAt < cutoff) this.observations.delete(id);
   }
 
-  private async guardedTarget(input: ComputerExecInput, signal?: AbortSignal): Promise<TargetIdentity> {
+  private async guardedTarget(input: ComputerExecInput, signal?: AbortSignal, mode: ObservationGuardMode = "coordinates"): Promise<TargetIdentity> {
     assertNotCancelled(signal);
     this.pruneObservations();
     const requested = this.targetFromInput(input, !input.observationId);
@@ -751,20 +822,28 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
       assertNotCancelled(signal);
       throw new WindowsAutomationError("STALE_OBSERVATION", "Observed window no longer has the same identity", { observation: observation.window, cause: error instanceof Error ? error.message : String(error) });
     }
-    const geometryChanged = Math.abs(current.clientRect.width - observation.window.clientRect.width) > 1
-      || Math.abs(current.clientRect.height - observation.window.clientRect.height) > 1
-      || current.clientOrigin.x !== observation.window.clientOrigin.x || current.clientOrigin.y !== observation.window.clientOrigin.y;
     // A window title is mutable application state, not stable identity.
     // Keep observations valid across normal title changes (document name, progress, dirty marker).
     const identityChanged = current.handle !== observation.window.handle
       || current.processId !== observation.window.processId
       || current.className !== observation.window.className
-      || current.dpi !== observation.window.dpi;
+      || (mode === "coordinates" && current.dpi !== observation.window.dpi);
+    const geometryChanged = mode === "coordinates" && (
+      Math.abs(current.clientRect.width - observation.window.clientRect.width) > 1
+      || Math.abs(current.clientRect.height - observation.window.clientRect.height) > 1
+      || current.clientOrigin.x !== observation.window.clientOrigin.x
+      || current.clientOrigin.y !== observation.window.clientOrigin.y
+    );
     if (identityChanged || geometryChanged) {
       throw new WindowsAutomationError("STALE_OBSERVATION", "Window identity or client size changed since observation", { observation: observation.window, current });
     }
-    const currentForeground = current.foreground ? current.handle : await this.foregroundHandle(signal);
-    if (!observation.foregroundHandle || currentForeground !== observation.foregroundHandle) throw new WindowsAutomationError("FOCUS_FAILED", "观测后前台窗口已切换或无法确认，请重新观测目标，拒绝基于旧焦点发送输入");
+    const checkForeground = mode === "foreground" || (mode === "coordinates" && input.background !== true);
+    if (checkForeground) {
+      const currentForeground = current.foreground ? current.handle : await this.foregroundHandle(signal);
+      if (!observation.foregroundHandle || currentForeground !== observation.foregroundHandle) {
+        throw new WindowsAutomationError("FOCUS_FAILED", "观测后前台窗口已切换或无法确认，请重新观测目标，拒绝基于旧焦点发送输入");
+      }
+    }
     const selectorMismatch = (requested.windowHandle && requested.windowHandle !== current.handle)
       || (requested.processId && requested.processId !== current.processId)
       || (requested.className && requested.className !== current.className)
@@ -819,34 +898,51 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
   }
 
   private async captureWindow(input: ComputerExecInput & { action: ComputerExecAction }, signal?: AbortSignal): Promise<ComputerExecOutput> {
-    const target = await this.guardedTarget(input, signal);
-    if (input.background) {
-      const window = await this.inspect(target, signal);
-      if (!window.visible || window.minimized) {
-        throw new WindowsAutomationError("WINDOW_NOT_VISIBLE", "Background capture requires a visible, non-minimized window", { window });
+    const target = await this.guardedTarget(input, signal, "identity");
+    const preWindow = await this.inspectedWindow(target, signal);
+    const clientOnly = input.clientOnly ?? true;
+    const tryBackgroundFirst = input.background === true
+      || (input.background === undefined && input.ensureForeground === undefined && !preWindow.foreground && preWindow.visible && !preWindow.minimized);
+    let focusedFallback = false;
+
+    if (tryBackgroundFirst) {
+      if (!preWindow.visible || preWindow.minimized) {
+        if (input.background === true) {
+          throw new WindowsAutomationError("WINDOW_NOT_VISIBLE", "Background capture requires a visible, non-minimized window", { window: preWindow });
+        }
+      } else {
+        try {
+          const capture = await this.captureBackground(preWindow, clientOnly, signal);
+          const verifiedAfter = await this.inspect({ windowHandle: preWindow.handle, expectedProcessId: preWindow.processId }, signal);
+          if (!sameCaptureGeometry(preWindow, verifiedAfter)) {
+            throw new WindowsAutomationError("CAPTURE_FAILED", "Target geometry changed while capturing in background", { before: preWindow, after: verifiedAfter });
+          }
+          return {
+            action: input.action, window: verifiedAfter, screenshot: capture.screenshot,
+            screenshotMimeType: capture.details.mimeType, imageScale: capture.details.imageScale, imageSize: capture.details.imageSize,
+            artifactFileName: safeArtifactName(verifiedAfter, "jpg"),
+            capture: capture.details, observationId: await this.remember(verifiedAfter, input.taskId, signal),
+            backgroundExecuted: true,
+            detail: "background capture (no focus change)",
+          };
+        } catch (error) {
+          assertNotCancelled(signal);
+          if (input.background === true) throw error;
+          // Automatic fallback to foreground display crop when a background surface cannot be captured cleanly.
+          focusedFallback = true;
+        }
       }
-      const capture = await this.captureBackground(window, input.clientOnly ?? true, signal);
-      const verifiedAfter = await this.inspect({ windowHandle: window.handle, expectedProcessId: window.processId }, signal);
-      if (!sameCaptureGeometry(window, verifiedAfter)) {
-        throw new WindowsAutomationError("CAPTURE_FAILED", "Target geometry changed while capturing in background", { before: window, after: verifiedAfter });
-      }
-      return {
-        action: input.action, window: verifiedAfter, screenshot: capture.screenshot,
-        screenshotMimeType: capture.details.mimeType, imageScale: capture.details.imageScale, imageSize: capture.details.imageSize,
-        artifactFileName: safeArtifactName(verifiedAfter, "jpg"),
-        capture: capture.details, observationId: await this.remember(verifiedAfter, input.taskId, signal),
-        detail: "background PrintWindow capture (no focus change)",
-      };
     }
+
     let window: WindowInfo;
     if (input.ensureForeground !== false) {
       const focused = await this.request<"focus_window", { window: unknown }>("focus_window", { target }, signal);
       window = normalizeWindowInfo(focused.window);
     } else {
-      window = await this.inspect(target, signal);
+      window = preWindow;
       if (!window.foreground) throw new WindowsAutomationError("FOCUS_FAILED", "screenshot_window without ensure_foreground requires the target to already be foreground", { window });
     }
-    const capture = await checked(() => this.capture.capture(window, input.clientOnly ?? true), signal);
+    const capture = await checked(() => this.capture.capture(window, clientOnly), signal);
     let verifiedAfter: WindowInfo;
     try {
       verifiedAfter = await this.inspect({ windowHandle: window.handle, expectedProcessId: window.processId }, signal);
@@ -867,11 +963,19 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
       action: input.action, window: verifiedAfter, screenshot: capture.screenshot,
       screenshotMimeType: capture.details.mimeType, imageScale: capture.details.imageScale, imageSize: capture.details.imageSize,
       artifactFileName: safeArtifactName(verifiedAfter, "jpg"),
-      capture: capture.details, observationId: await this.remember(verifiedAfter, input.taskId, signal), detail: "foreground identity and geometry verified before and after display crop",
+      capture: capture.details, observationId: await this.remember(verifiedAfter, input.taskId, signal),
+      ...(focusedFallback ? { focusedFallback: true } : {}),
+      detail: focusedFallback ? "foreground display crop fallback after background capture unavailable" : "foreground identity and geometry verified before and after display crop",
     };
   }
 
-  private finalizeCapturedImage(image: NativeImage, window: WindowInfo, clientOnly: boolean, captureMode: "background-printwindow" | "window-source"): CapturedImage {
+  private finalizeCapturedImage(
+    image: NativeImage,
+    window: WindowInfo,
+    clientOnly: boolean,
+    captureMode: "background-printwindow" | "window-source",
+    format: "jpeg" | "png" = "jpeg",
+  ): CapturedImage {
     const targetWidth = clientOnly ? window.clientRect.width : window.windowRect.width;
     const targetHeight = clientOnly ? window.clientRect.height : window.windowRect.height;
     const dipWidth = Math.max(1, Math.round(targetWidth / window.scaleFactor));
@@ -903,14 +1007,14 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
         }
       : window.windowRect;
     return {
-      screenshot: image.toJPEG(SCREENSHOT_JPEG_QUALITY),
+      screenshot: format === "png" ? image.toPNG() : image.toJPEG(SCREENSHOT_JPEG_QUALITY),
       details: {
         displayId: window.monitorHandle ?? "0",
         scaleFactor: window.scaleFactor,
         captureRectPhysical,
         captureMode,
         coordinateSpace: clientOnly ? "client-dip-aligned-pixels" : "window-dip-aligned-pixels",
-        mimeType: "image/jpeg",
+        mimeType: format === "png" ? "image/png" : "image/jpeg",
         imageScale: Math.round(imageScale * 10_000) / 10_000,
         imageSize,
         windowRect: window.windowRect,
@@ -923,14 +1027,26 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
    * PrintWindow it reads Chromium/Qt/Tauri composited surfaces, so it is the
    * fallback for those windows and for any PrintWindow frame without content.
    */
-  private async captureWindowSource(window: WindowInfo, clientOnly: boolean, signal?: AbortSignal): Promise<CapturedImage> {
+  private async captureWindowSource(
+    window: WindowInfo,
+    clientOnly: boolean,
+    signal?: AbortSignal,
+    format: "jpeg" | "png" = "jpeg",
+  ): Promise<CapturedImage> {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { desktopCapturer } = require("electron") as typeof import("electron");
+    if (!desktopCapturer || typeof desktopCapturer.getSources !== "function") {
+      throw new WindowsAutomationError("CAPTURE_FAILED", "Electron desktopCapturer is unavailable for window-source capture");
+    }
     const physicalWidth = Math.max(1, window.windowRect.width);
     const physicalHeight = Math.max(1, window.windowRect.height);
+    // Cap thumbnailSize so Electron does not allocate 4K bitmaps for every open desktop window.
+    const thumbScale = Math.min(1, 1920 / physicalWidth, 1080 / physicalHeight);
+    const thumbWidth = Math.max(1, Math.round(physicalWidth * thumbScale));
+    const thumbHeight = Math.max(1, Math.round(physicalHeight * thumbScale));
     const sources = await checked(() => withCaptureTimeout(desktopCapturer.getSources({
       types: ["window"],
-      thumbnailSize: { width: physicalWidth, height: physicalHeight },
+      thumbnailSize: { width: thumbWidth, height: thumbHeight },
       fetchWindowIcons: false,
     }), 8_000, "Window-source enumeration timed out"), signal);
     const prefix = `window:${window.handle}:`;
@@ -958,7 +1074,7 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
         height: Math.min(window.clientRect.height, physicalHeight - offsetY),
       });
     }
-    return this.finalizeCapturedImage(image, window, clientOnly, "window-source");
+    return this.finalizeCapturedImage(image, window, clientOnly, "window-source", format);
   }
 
   /**
@@ -966,10 +1082,15 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
    * use PrintWindow; Chromium/Qt/Tauri surfaces (and contentless PrintWindow
    * frames) fall back to the window-source capture.
    */
-  private async captureBackground(window: WindowInfo, clientOnly: boolean, signal?: AbortSignal): Promise<CapturedImage> {
+  private async captureBackground(
+    window: WindowInfo,
+    clientOnly: boolean,
+    signal?: AbortSignal,
+    format: "jpeg" | "png" = "jpeg",
+  ): Promise<CapturedImage> {
     const path = join(tmpdir(), `mybuddy-cu-${randomUUID()}.png`);
     const chromiumLike = /chrome_widgetwin|tauri window|qt\d*qwindow/i.test(window.className ?? "");
-    if (chromiumLike) return this.captureWindowSource(window, clientOnly, signal);
+    if (chromiumLike) return this.captureWindowSource(window, clientOnly, signal, format);
     try {
       await this.request("capture_window_background", {
         target: { windowHandle: window.handle, expectedProcessId: window.processId },
@@ -998,10 +1119,10 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
           height: Math.min(window.clientRect.height, window.windowRect.height - offsetY),
         });
       }
-      return this.finalizeCapturedImage(image, window, clientOnly, "background-printwindow");
+      return this.finalizeCapturedImage(image, window, clientOnly, "background-printwindow", format);
     } catch (error) {
       if (error instanceof WindowsAutomationError && error.code === "CAPTURE_FAILED") {
-        return this.captureWindowSource(window, clientOnly, signal);
+        return await this.captureWindowSource(window, clientOnly, signal, format);
       }
       throw error;
     } finally {
@@ -1019,21 +1140,21 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
     if (!provider) {
       throw new WindowsAutomationError("OCR_UNAVAILABLE", "未找到可用 OCR：设置 MYBUDDY_OCR_CLI（OCR_NPU_CLI）或安装 Windows OCR 语言包", { searched: ocrSearchCandidates() });
     }
-    const target = await this.guardedTarget(input, signal);
-    const window = await this.inspect(target, signal);
+    const target = await this.guardedTarget(input, signal, "identity");
+    const window = await this.inspectedWindow(target, signal);
     if (!window.visible || window.minimized) {
       throw new WindowsAutomationError("WINDOW_NOT_VISIBLE", "OCR 需要可见、未最小化的窗口", { window });
     }
     let capture: { screenshot: Uint8Array; details: { imageScale: number; imageSize: { width: number; height: number } } };
-    // Foreground windows: the display crop is content-complete and fast.
-    // Background windows: PrintWindow for native surfaces, WGC for Chromium/Qt/Tauri.
+    // Foreground windows: lossless PNG display crop preserves small UI text for OCR.
+    // Background windows: lossless PNG PrintWindow / WGC window-source.
     if (window.foreground) {
-      capture = await checked(() => this.capture.capture(window, true), signal);
+      capture = await checked(() => this.capture.capture(window, true, "png"), signal);
     } else {
-      capture = await this.captureBackground(window, true, signal);
+      capture = await this.captureBackground(window, true, signal, "png");
     }
     const workDir = join(tmpdir(), `mybuddy-cu-ocr-${randomUUID()}`);
-    const imagePath = join(workDir, "capture.jpg");
+    const imagePath = join(workDir, "capture.png");
     const outputDir = join(workDir, "out");
     await mkdir(outputDir, { recursive: true });
     await writeFile(imagePath, Buffer.from(capture.screenshot));
@@ -1050,16 +1171,38 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
         raw = parseOcrOutput(String(stdout), outputDir, imagePath);
         providerName = "OCR_NPU_CLI";
       } else {
-        const { stdout } = await execFileAsync("powershell.exe", [
-          "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", provider.script,
-        ], {
-          timeout: OCR_TIMEOUT_MS,
-          windowsHide: true,
-          maxBuffer: 16 * 1024 * 1024,
-          env: { ...process.env, MYBUDDY_OCR_IMAGE: imagePath },
-        });
-        raw = parseWindowsOcrOutput(String(stdout));
-        providerName = "Windows.Media.Ocr";
+        try {
+          const resident = await this.request<"ocr_image", { lines?: Array<{ text?: unknown; score?: unknown; x?: unknown; y?: unknown; width?: unknown; height?: unknown }> }>(
+            "ocr_image", { path: imagePath }, signal, OCR_TIMEOUT_MS,
+          );
+          raw = (Array.isArray(resident?.lines) ? resident.lines : [])
+            .filter((item) => typeof item.text === "string" && item.text.trim())
+            .map((item) => {
+              const x = Number(item.x) || 0, y = Number(item.y) || 0;
+              const width = Number(item.width) || 0, height = Number(item.height) || 0;
+              return {
+                text: String(item.text),
+                score: Number.isFinite(Number(item.score)) ? Number(item.score) : 1,
+                box: [[x, y], [x + width, y], [x + width, y + height], [x, y + height]] as Array<[number, number]>,
+              };
+            });
+          providerName = "Windows.Media.Ocr (resident)";
+        } catch (residentError) {
+          assertNotCancelled(signal);
+          if (residentError instanceof WindowsAutomationError && residentError.code !== "HOST_PROTOCOL_ERROR") {
+            throw residentError;
+          }
+          const { stdout } = await execFileAsync("powershell.exe", [
+            "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", provider.script,
+          ], {
+            timeout: OCR_TIMEOUT_MS,
+            windowsHide: true,
+            maxBuffer: 16 * 1024 * 1024,
+            env: { ...process.env, MYBUDDY_OCR_IMAGE: imagePath },
+          });
+          raw = parseWindowsOcrOutput(String(stdout));
+          providerName = "Windows.Media.Ocr";
+        }
       }
       const scale = capture.details.imageScale || 1;
       const minScore = Math.min(1, Math.max(0, Number(input.minScore ?? 0.5)));
@@ -1101,7 +1244,7 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
 
   private async executeClientInput(input: ComputerExecInput & { action: ComputerExecAction }, signal?: AbortSignal): Promise<ComputerExecOutput> {
     const target = await this.guardedTarget(input, signal);
-    const targetWindow = await this.inspect(target, signal);
+    const targetWindow = await this.inspectedWindow(target, signal);
     const cursor = Number.isFinite(input.x) && Number.isFinite(input.y)
       ? { x: Number(input.x), y: Number(input.y), clicking: input.action === "click_client" || input.action === "drag_client" || input.action === "mouse_down_client" }
       : undefined;
@@ -1169,19 +1312,60 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
     const text = input.text ?? "";
     if (!text) throw new Error("paste_text 需要 text");
     if (text.length > 200_000) throw new Error("text 过长（粘贴上限 200000 字符）");
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { clipboard } = require("electron") as typeof import("electron");
-    clipboard.writeText(text);
     const hasTarget = input.windowHandle || input.windowTitle || input.processId || input.className || input.appSessionId || input.observationId;
-    const target = hasTarget ? await this.guardedTarget(input, signal) : undefined;
-    if (target) computerUseRunCoordinator.presentTarget(input, await this.inspect(target, signal), "acting");
-    const observed = await this.withObservation(target, input, () => this.request("key_press", { key: "ControlKey+V", target }, signal), signal);
-    return { action: input.action, ...(observed.result as object), observation: observed.observation, detail: "clipboard paste via Ctrl+V" };
+    const target = hasTarget ? await this.guardedTarget(input, signal, "foreground") : undefined;
+    if (target) computerUseRunCoordinator.presentTarget(input, await this.inspectedWindow(target, signal), "acting");
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { clipboard } = require("electron") as {
+      clipboard: {
+        availableFormats?: () => string[];
+        readText: () => string;
+        readHTML?: () => string;
+        writeText: (value: string) => void;
+        write?: (data: { text?: string; html?: string }) => void;
+      };
+    };
+    const previousFormats: string[] = typeof clipboard.availableFormats === "function" ? clipboard.availableFormats() : [];
+    const hadPreviousText = previousFormats.some((fmt: string) => fmt.includes("text/plain")) || (!previousFormats.length && Boolean(clipboard.readText?.()));
+    const previousText = hadPreviousText ? clipboard.readText() : undefined;
+    const previousHtml = previousFormats.some((fmt: string) => fmt.includes("text/html")) && typeof clipboard.readHTML === "function" ? clipboard.readHTML() : undefined;
+    clipboard.writeText(text);
+    let clipboardRestored = false;
+    try {
+      const observed = await this.withObservation(target, input, () => this.request("key_press", { key: "ControlKey+V", target }, signal), signal);
+      if (previousText !== undefined || previousHtml !== undefined) {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        if (typeof clipboard.write === "function" && previousHtml !== undefined) {
+          clipboard.write({ text: previousText ?? "", html: previousHtml });
+        } else if (previousText !== undefined) {
+          clipboard.writeText(previousText);
+        }
+        clipboardRestored = true;
+      }
+      return {
+        action: input.action,
+        ...(observed.result as object),
+        observation: observed.observation,
+        ...(clipboardRestored ? { clipboardRestored: true } : {}),
+        detail: clipboardRestored ? "clipboard paste via Ctrl+V (clipboard restored)" : "clipboard paste via Ctrl+V",
+      };
+    } catch (error) {
+      if (!clipboardRestored && (previousText !== undefined || previousHtml !== undefined)) {
+        try {
+          if (typeof clipboard.write === "function" && previousHtml !== undefined) {
+            clipboard.write({ text: previousText ?? "", html: previousHtml });
+          } else if (previousText !== undefined) {
+            clipboard.writeText(previousText);
+          }
+        } catch { /* best-effort restore */ }
+      }
+      throw error;
+    }
   }
 
   private async executeKeyboard(input: ComputerExecInput & { action: ComputerExecAction }, signal?: AbortSignal): Promise<ComputerExecOutput> {
-    const target = input.windowHandle || input.windowTitle || input.processId || input.className || input.appSessionId || input.observationId ? await this.guardedTarget(input, signal) : undefined;
-    if (target) computerUseRunCoordinator.presentTarget(input, await this.inspect(target, signal), "acting");
+    const target = input.windowHandle || input.windowTitle || input.processId || input.className || input.appSessionId || input.observationId ? await this.guardedTarget(input, signal, "foreground") : undefined;
+    if (target) computerUseRunCoordinator.presentTarget(input, await this.inspectedWindow(target, signal), "acting");
     const observed = await this.withObservation(target, input, async () => {
       if (input.action === "key_press" || input.action === "key_down" || input.action === "key_up") {
         const key = requireShort(input.key, "key", 120).split("+").map(normalizeKeyToken).join("+");
@@ -1196,7 +1380,8 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
   }
 
   private async listWindows(signal?: AbortSignal): Promise<WindowInfo[]> {
-    return (await this.request<"list_windows", unknown[]>("list_windows", {}, signal)).map(normalizeWindowInfo);
+    const raw = await this.request<"list_windows", unknown[]>("list_windows", {}, signal);
+    return (Array.isArray(raw) ? raw : []).map(normalizeWindowInfo);
   }
 
   private buildObservation(before: WindowInfo[], targetBefore: WindowInfo | undefined, after: WindowInfo[]): ActionObservation {
@@ -1289,11 +1474,13 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
 
   private async runBatch(input: ComputerExecInput, steps: ComputerBatchStep[], signal?: AbortSignal): Promise<ComputerExecOutput> {
     const before = await this.listWindows(signal);
-    const guarded = await this.guardedTarget(input, signal);
-    const beforeTarget = await this.inspect(guarded, signal);
+    const allSemantic = steps.every((step) => step.action === "invoke_control" || step.action === "set_control_value");
+    const guarded = await this.guardedTarget(input, signal, allSemantic ? "identity" : "coordinates");
+    const beforeTarget = await this.inspectedWindow(guarded, signal);
     computerUseRunCoordinator.presentTarget(input, beforeTarget, "acting");
     const settleMs = Math.min(2_000, Math.max(0, Math.round(input.settleMs ?? BATCH_SETTLE_DEFAULT_MS)));
     const completed: ComputerBatchStepResult[] = [];
+    let allRanInBackground = steps.length > 0;
     for (const [index, step] of steps.entries()) {
       assertNotCancelled(signal);
       if (index > 0 && settleMs > 0) await checked(() => new Promise((resolve) => setTimeout(resolve, settleMs)), signal);
@@ -1302,8 +1489,11 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
         x: step.x, y: step.y, x2: step.x2, y2: step.y2,
         button: step.button, deltaX: step.deltaX, deltaY: step.deltaY, key: step.key, text: step.text,
         clickCount: step.clickCount, modifiers: step.modifiers, holdMs: step.holdMs,
-        background: step.background, observationId: input.observationId,
+        background: step.background ?? input.background, observationId: input.observationId,
         steps: step.steps, durationMs: step.durationMs, notches: step.notches,
+        controlRef: step.controlRef, controlName: step.controlName, automationId: step.automationId,
+        controlType: step.controlType, controlRuntimeId: step.controlRuntimeId,
+        controlClassName: step.controlClassName, exactName: step.exactName,
         windowHandle: beforeTarget.handle,
         processId: beforeTarget.processId,
         clientOnly: true,
@@ -1313,6 +1503,7 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
       };
       try {
         const result = await checked(() => this.executeOnce(stepInput, signal), signal);
+        if (step.background !== true && result.backgroundExecuted !== true) allRanInBackground = false;
         completed.push({ index, action: step.action, ok: true, detail: typeof result.detail === "string" ? result.detail : undefined });
       } catch (error) {
         completed.push({ index, action: step.action, ok: false });
@@ -1326,8 +1517,9 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
       action: "batch",
       batch: { steps: completed, settleMs, completed: true },
       observation,
+      ...(allRanInBackground ? { backgroundExecuted: true } : {}),
     };
-    if (input.captureAfter) await this.applyCapture(beforeTarget, after, output as unknown as Record<string, unknown>, signal, steps.every((step) => step.background === true));
+    if (input.captureAfter) await this.applyCapture(beforeTarget, after, output as unknown as Record<string, unknown>, signal, allRanInBackground || steps.every((step) => step.background === true));
     return output;
   }
 
@@ -1362,7 +1554,7 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
     }
     if (input.observeAfter === false && !input.captureAfter) return { result: await checked(action, signal) };
     const before = await this.listWindows(signal);
-    const targetBefore = target ? await this.inspect(target, signal) : undefined;
+    const targetBefore = target ? await this.inspectedWindow(target, signal) : undefined;
     const result = await checked(action, signal);
     let after: WindowInfo[];
     try {
@@ -1394,7 +1586,11 @@ export class WindowsComputerUseBackend implements ComputerUseBackend {
     }
     const observation = this.buildObservation(before, targetBefore, after);
     if (input.captureAfter && targetBefore && result && typeof result === "object") {
-      await this.applyCapture(targetBefore, after, result as Record<string, unknown>, signal, input.background === true);
+      const ranInBackground = input.background === true
+        || (result as { backgroundExecuted?: boolean }).backgroundExecuted === true
+        || input.action === "move_window"
+        || input.action === "resize_window";
+      await this.applyCapture(targetBefore, after, result as Record<string, unknown>, signal, ranInBackground);
     }
     return { result, observation };
   }

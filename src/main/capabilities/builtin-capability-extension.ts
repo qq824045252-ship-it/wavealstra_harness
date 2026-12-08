@@ -300,6 +300,7 @@ const computerOutcomeExpectationSchema = Type.Object({
     Type.Literal("new_window"), Type.Literal("control_present"), Type.Literal("control_absent"),
   ]),
   window_title_contains: Type.Optional(Type.String({ maxLength: 500 })),
+  control_ref: Type.Optional(Type.String({ maxLength: 100 })),
   control_name: Type.Optional(Type.String({ maxLength: 1_000 })),
   automation_id: Type.Optional(Type.String({ maxLength: 1_000 })),
   control_type: Type.Optional(Type.String({ maxLength: 200 })),
@@ -310,6 +311,7 @@ const computerOutcomeExpectationSchema = Type.Object({
 
 const computerBatchStepSchema = Type.Object({
   action: Type.Union([
+    Type.Literal("invoke_control"), Type.Literal("set_control_value"),
     Type.Literal("move_client"), Type.Literal("click_client"), Type.Literal("drag_client"),
     Type.Literal("scroll_client"), Type.Literal("mouse_down_client"), Type.Literal("mouse_up_client"),
     Type.Literal("key_down"), Type.Literal("key_up"), Type.Literal("key_press"), Type.Literal("type_text"), Type.Literal("paste_text"),
@@ -330,6 +332,13 @@ const computerBatchStepSchema = Type.Object({
   notches: Type.Optional(Type.Integer({ minimum: -50, maximum: 50 })),
   modifiers: Type.Optional(Type.Array(Type.Union([Type.Literal("ctrl"), Type.Literal("shift"), Type.Literal("alt"), Type.Literal("win")]), { maxItems: 4 })),
   background: Type.Optional(Type.Boolean()),
+  control_ref: Type.Optional(Type.String({ maxLength: 100 })),
+  control_name: Type.Optional(Type.String({ maxLength: 1_000 })),
+  automation_id: Type.Optional(Type.String({ maxLength: 1_000 })),
+  control_type: Type.Optional(Type.String({ maxLength: 200 })),
+  control_runtime_id: Type.Optional(Type.String({ maxLength: 4_096 })),
+  control_class_name: Type.Optional(Type.String({ maxLength: 1_000 })),
+  exact_name: Type.Optional(Type.Boolean()),
 }, { additionalProperties: false });
 
 const computerExecSchema = Type.Object({
@@ -380,6 +389,7 @@ const computerExecSchema = Type.Object({
   process_name: Type.Optional(Type.String({ maxLength: 200 })),
   class_name: Type.Optional(Type.String({ maxLength: 1_000 })),
   screen_id: Type.Optional(Type.String({ maxLength: 100 })),
+  control_ref: Type.Optional(Type.String({ maxLength: 100 })),
   control_name: Type.Optional(Type.String({ maxLength: 1_000 })),
   automation_id: Type.Optional(Type.String({ maxLength: 1_000 })),
   control_type: Type.Optional(Type.String({ maxLength: 200 })),
@@ -393,7 +403,8 @@ const computerExecSchema = Type.Object({
   max_nodes: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000 })),
   max_lines: Type.Optional(Type.Integer({ minimum: 1, maximum: 200, description: "ocr_window 最多返回的文本行数，默认 80。" })),
   min_score: Type.Optional(Type.Number({ minimum: 0, maximum: 1, description: "ocr_window 最低置信度，默认 0.5。" })),
-  restore_foreground: Type.Optional(Type.Boolean({ description: "动作结束后把原来的前台窗口切回去（不把自动化目标留在前台）。" })),
+  restore_foreground: Type.Optional(Type.Boolean({ description: "动作结束后把原来的前台窗口与光标位置切回去（不把自动化目标留在前台）。" })),
+  wait_for_idle_ms: Type.Optional(Type.Integer({ minimum: 0, maximum: 5_000, description: "前台输入前最多等待用户停手的毫秒数（0–5000，仅 Windows）。" })),
   timeout_ms: Type.Optional(Type.Integer({ minimum: 100, maximum: 30_000 })),
   wait_state: Type.Optional(Type.Union([Type.Literal("visible"), Type.Literal("foreground"), Type.Literal("closed")])),
   expected_outcomes: Type.Optional(Type.Array(computerOutcomeExpectationSchema, { maxItems: 4, description: "Semantic postconditions for verifying that the intended window/control state was actually reached, not merely captured." })),
@@ -877,6 +888,13 @@ export function createBuiltinCapabilityExtension(bridge: BuiltinCapabilityExtens
                 durationMs: step.duration_ms as number | undefined,
                 notches: step.notches as number | undefined,
                 background: step.background as boolean | undefined,
+                controlRef: step.control_ref as string | undefined,
+                controlName: step.control_name as string | undefined,
+                automationId: step.automation_id as string | undefined,
+                controlType: step.control_type as string | undefined,
+                controlRuntimeId: step.control_runtime_id as string | undefined,
+                controlClassName: step.control_class_name as string | undefined,
+                exactName: step.exact_name as boolean | undefined,
               }))
               : undefined;
             if (p.action != null && p.actions != null) throw new Error("computer_exec 的 action 与 actions 只能二选一；列出窗口请只传 action=list_windows");
@@ -914,6 +932,7 @@ export function createBuiltinCapabilityExtension(bridge: BuiltinCapabilityExtens
               processName: p.process_name as string | undefined,
               className: p.class_name as string | undefined,
               screenId: p.screen_id as string | undefined,
+              controlRef: p.control_ref as string | undefined,
               controlName: p.control_name as string | undefined,
               automationId: p.automation_id as string | undefined,
               controlType: p.control_type as string | undefined,
@@ -928,14 +947,15 @@ export function createBuiltinCapabilityExtension(bridge: BuiltinCapabilityExtens
               maxLines: p.max_lines as number | undefined,
               minScore: p.min_score as number | undefined,
               restoreForeground: p.restore_foreground as boolean | undefined,
+              waitForIdleMs: p.wait_for_idle_ms as number | undefined,
               timeoutMs: p.timeout_ms as number | undefined,
               waitState: p.wait_state as ComputerExecInput["waitState"],
               expectedOutcomes: p.expected_outcomes?.map(check => {
                 if ((check.kind === "control_present" || check.kind === "control_absent") &&
-                    ![check.control_name, check.automation_id, check.control_type, check.control_runtime_id, check.control_class_name].some(value => value?.trim())) {
+                    ![check.control_ref, check.control_name, check.automation_id, check.control_type, check.control_runtime_id, check.control_class_name].some(value => value?.trim())) {
                   throw new Error("验证控件需要指定名称、类型、ID 或类名。桌面输入尚未执行。");
                 }
-                return { kind: check.kind, windowTitleContains: check.window_title_contains, controlName: check.control_name,
+                return { kind: check.kind, windowTitleContains: check.window_title_contains, controlRef: check.control_ref, controlName: check.control_name,
                   automationId: check.automation_id, controlType: check.control_type, controlRuntimeId: check.control_runtime_id,
                   controlClassName: check.control_class_name, exactName: check.exact_name };
               }),

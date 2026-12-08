@@ -174,7 +174,7 @@ export interface ComputerUseToolCopy {
   visionPrompt: string;
 }
 
-const WINDOWS_BACKGROUND_NOTE = "background=true 用 PrintWindow（Chromium/Qt/Tauri 自动 WGC 窗口源）后台截图或 PostMessage 后台点击（不抢焦点，部分应用不接受）；";
+const WINDOWS_BACKGROUND_NOTE = "invoke_control/set_control_value 与非前台窗口的 screenshot_window 默认优先零焦点后台执行并在不支持时自动回退前台；显式 background=true 强制仅后台（click_client 走 PostMessage），background=false 强制前台；";
 
 const LINUX_DESCRIPTION = [
   "Linux Computer Use（TypeScript + AT-SPI 无障碍总线 + Hyprland IPC；仅支持 Omarchy/Hyprland/Wayland）。",
@@ -220,7 +220,7 @@ export function computerUseToolCopy(platform: PlatformId, options: { nativeExecu
   return {
     label: "Windows Computer Use",
     desktopLabel: "Windows 桌面",
-    description: `${browserAgentPolicy}${base}find_control 可用 timeout_ms 等待控件出现。matched=false 表示本次读取未找到，请核对当前页面或应用输出；仅当 matched=true 时使用返回的 control。控件树是结构化 JSON（非 XML）；优先 inspect_controls/find_control → invoke_control/set_control_value，UIA 不可用再 OCR/视觉坐标。坐标动作应携带本次截图的 observation_id；过期必须重新观察。action 与 actions 严格互斥。phase=executed 只证明动作执行，目标达成需要 expected_outcomes 或重新读取界面；窗口仍在前台不等于保存/提交成功。${WINDOWS_BACKGROUND_NOTE}click_count/modifiers/hold_ms 支持双击/组合键/长按，drag 支持 steps/duration_ms，scroll_client 用 notches，paste_text 走剪贴板；批量 actions 也支持这些步骤。UIA 为空的 Electron/Qt/Tauri 应用用 ocr_window：后台截图（原生 PrintWindow / Chromium WGC）+ 本地 OCR（优先 OCR_NPU_CLI，缺省回退 Windows OCR），返回 client DIP 的文本行（x/y/width/height）供 click_client 使用。前台动作可加 restore_foreground=true，结束后把原来的前台窗口切回去。`,
+    description: `${browserAgentPolicy}${base}find_control 可用 timeout_ms 等待控件出现。matched=false 表示本次读取未找到，请核对当前页面或应用输出；仅当 matched=true 时使用返回的 control。控件树是结构化 JSON（非 XML），返回的短 ref（如 e1）可直接传 control_ref 给 invoke_control/set_control_value 复用宿主缓存；优先 inspect_controls/find_control → invoke_control/set_control_value，UIA 不可用再 OCR/视觉坐标。坐标动作应携带本次截图的 observation_id；过期必须重新观察。action 与 actions 严格互斥。phase=executed 只证明动作执行，目标达成需要 expected_outcomes 或重新读取界面；窗口仍在前台不等于保存/提交成功。${WINDOWS_BACKGROUND_NOTE}click_count/modifiers/hold_ms 支持双击/组合键/长按，drag 支持 steps/duration_ms，scroll_client 用 notches，paste_text 走剪贴板；批量 actions 也支持这些步骤。UIA 为空的 Electron/Qt/Tauri 应用用 ocr_window：后台截图（原生 PrintWindow / Chromium WGC）+ 本地 OCR（优先 OCR_NPU_CLI，缺省回退 Windows OCR），返回 client DIP 的文本行（x/y/width/height）供 click_client 使用。前台动作可加 restore_foreground=true，结束后把原来的前台窗口切回去。`,
     screenshotSummary: "Windows 画面已保存",
     visionPrompt: "请分析这张 Windows 界面截图，准确描述可见窗口、主要控件、文本、状态、错误提示和与当前任务相关的可交互目标及其相对位置。不要猜测不可见内容。",
   };
