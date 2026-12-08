@@ -1610,6 +1610,7 @@ const api = {
     state: () => ipcRenderer.invoke(DotsGitHubAuthIpc.state),
     saveToken: (token: string) => ipcRenderer.invoke(DotsGitHubAuthIpc.saveToken, token),
     clearToken: () => ipcRenderer.invoke(DotsGitHubAuthIpc.clearToken),
+    listRepos: () => ipcRenderer.invoke(DotsGitHubAuthIpc.listRepos),
   } satisfies DotsGitHubAuthApi,
   /** IMAP/CalDAV 凭据：只回「有没有存」，明文只在主进程 safeStorage 里进出。 */
   dotsImapAuth: {

@@ -24,6 +24,7 @@ import {
 export const maxDotsPromptChars = 8000;
 export const DOTS_DESKTOP_PREVIEW = "dots_desktop_preview";
 export const DOTS_RESIDENT_READ = "dots_resident_read";
+export const DOTS_RESIDENT_MANAGE = "dots_resident_manage";
 export const dotsResidentSources = ["gmail", "calendar", "rss", "dream", "weather", "usage", "clipboard",
   "workspace-hygiene", "repo-pulse", "memory-gardener", "github", "web-watch", "uptime",
   "folder-watch", "process-watch", "log-watch", "imap", "meeting-prep", "waiting-for",
@@ -68,6 +69,7 @@ export const dotsOperations = {
   files: ["workspaceReading", "浏览目录"], read_file: ["workspaceReading", "读取文件内容"],
   materials: ["workspaceReading", "搜索资料库"], read_material: ["workspaceReading", "读取资料及历史版本"],
   [DOTS_DESKTOP_PREVIEW]: ["desktopPreview", "打开并核对桌面预览"],
+  [DOTS_RESIDENT_MANAGE]: ["residentReads", "在对话里配置常驻清单与随手记"],
   "resident.gmail": ["residentReads", "查询 Gmail 邮箱"], "resident.calendar": ["residentReads", "查询 Google 日历"],
   "resident.rss": ["residentReads", "读取 RSS 订阅"], "resident.dream": ["residentReads", "查看和运行 Dream 探索"],
   "resident.weather": ["residentReads", "查询天气与预警"], "resident.usage": ["residentReads", "查看模型用量与预算"],

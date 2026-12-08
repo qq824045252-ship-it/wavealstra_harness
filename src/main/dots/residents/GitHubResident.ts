@@ -3,7 +3,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { safeStorage } from "electron";
 import type { DotsGitHubRepo, DotsGitHubSettings, DotsGitHubWatch } from "../../../shared/dots-residents";
-import type { DotsGitHubTokenSource, DotsGitHubTokenState } from "../../../shared/dots-github-auth";
+import type { DotsGitHubRepoSummary, DotsGitHubTokenSource, DotsGitHubTokenState } from "../../../shared/dots-github-auth";
 import type { DotsResidentSelfTestOutcome } from "../DotsResidentRegistry";
 
 export interface GitHubHttpResponse {
@@ -86,6 +86,35 @@ export async function gitHubTokenState(dir: string): Promise<DotsGitHubTokenStat
   const stored = resolved.source === "stored";
   return { source: resolved.source, ghCliAvailable: resolved.ghCliAvailable,
     ...(stored && resolved.token ? { hint: `…${resolved.token.slice(-4)}` } : {}) };
+}
+
+/** List recent repos belonging to the authenticated user (gh CLI or stored PAT). */
+export async function listUserGitHubRepos(dir: string, signal?: AbortSignal): Promise<DotsGitHubRepoSummary[]> {
+  const resolved = await resolveGitHubToken(dir);
+  if (!resolved.token) throw new Error("未检测到 GitHub 登录态（请先在本机运行 gh auth login，或保存个人访问令牌）。");
+  const controller = signal ? undefined : new AbortController();
+  const timer = controller ? setTimeout(() => controller.abort(), 12_000) : undefined;
+  try {
+    const res = await githubFetch(
+      "https://api.github.com/user/repos?sort=updated&per_page=30&affiliation=owner,collaborator,organization_member",
+      { authorization: `Bearer ${resolved.token}` },
+      signal ?? controller!.signal,
+    );
+    const rows = Array.isArray(res.body) ? res.body : [];
+    return rows.flatMap((row): DotsGitHubRepoSummary[] => {
+      if (!row || typeof row !== "object") return [];
+      const r = row as Record<string, unknown>;
+      if (typeof r.full_name !== "string" || !r.full_name) return [];
+      return [{
+        fullName: r.full_name,
+        private: Boolean(r.private),
+        ...(typeof r.description === "string" && r.description.trim() ? { description: r.description.trim().slice(0, 120) } : {}),
+        ...(typeof r.updated_at === "string" ? { updatedAt: r.updated_at } : {}),
+      }];
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 /**

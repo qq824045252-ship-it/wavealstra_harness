@@ -14,14 +14,23 @@ export interface DotsGitHubTokenState {
   hint?: string;
 }
 
+export interface DotsGitHubRepoSummary {
+  fullName: string;
+  private: boolean;
+  description?: string;
+  updatedAt?: string;
+}
+
 export const DotsGitHubAuthIpc = {
   state: "dots-github-auth:state",
   saveToken: "dots-github-auth:save",
   clearToken: "dots-github-auth:clear",
+  listRepos: "dots-github-auth:listRepos",
 } as const;
 
 export interface DotsGitHubAuthApi {
   state(): Promise<DotsGitHubTokenState>;
   saveToken(token: string): Promise<DotsGitHubTokenState>;
   clearToken(): Promise<DotsGitHubTokenState>;
+  listRepos(): Promise<DotsGitHubRepoSummary[]>;
 }

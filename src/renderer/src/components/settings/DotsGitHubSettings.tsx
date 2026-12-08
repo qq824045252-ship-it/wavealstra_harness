@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { DotsGitHubSettings, DotsGitHubWatch } from "@shared/dots-residents";
-import type { DotsGitHubTokenState } from "@shared/dots-github-auth";
+import type { DotsGitHubRepoSummary, DotsGitHubTokenState } from "@shared/dots-github-auth";
 import { SettingsInput, SettingsSection } from "./SettingsPrimitives";
 import ResidentCapabilityTestBar from "./ResidentCapabilityTestBar";
 
@@ -18,6 +18,14 @@ export default function DotsGitHubSettings({ value, onSave }: {
   const [tokenState, setTokenState] = useState<DotsGitHubTokenState>();
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
+  const [myRepos, setMyRepos] = useState<DotsGitHubRepoSummary[]>([]);
+  const [loadingRepos, setLoadingRepos] = useState(false);
+  const loadMyRepos = async (): Promise<void> => {
+    setLoadingRepos(true); setError("");
+    try { setMyRepos(await window.api!.dotsGitHubAuth.listRepos()); }
+    catch (e) { setError(e instanceof Error ? e.message : "载入 GitHub 仓库失败。"); }
+    finally { setLoadingRepos(false); }
+  };
 
   useEffect(() => { void window.api?.dotsGitHubAuth.state().then(setTokenState).catch(() => setTokenState(undefined)); }, []);
   const save = async (next: DotsGitHubSettings): Promise<void> => {
@@ -39,9 +47,31 @@ export default function DotsGitHubSettings({ value, onSave }: {
       <p className="settings-field-hint">当前令牌：{tokenState
         ? tokenState.source === "gh-cli" ? "本机 gh CLI 登录态"
           : tokenState.source === "stored" ? `本地加密保存（${tokenState.hint ?? "已保存"}）`
-            : "没有可用令牌（公开仓库仍可读取，配额较低）"
+            : "没有可用令牌（可在终端运行 gh auth login 或保存只读 PAT）"
         : "读取中…"}</p>
+      <button type="button" className="btn" disabled={busy}
+        onClick={() => void tokenCall(() => window.api!.dotsGitHubAuth.state())}>刷新状态</button>
+      {tokenState && tokenState.source !== "none" && (
+        <button type="button" className="btn" disabled={loadingRepos}
+          onClick={() => void loadMyRepos()}>{loadingRepos ? "载入中…" : "从我的 GitHub 载入仓库"}</button>
+      )}
     </div>
+    {myRepos.length > 0 && (
+      <div className="dots-google-times" style={{ flexDirection: "column", alignItems: "stretch", gap: "6px" }}>
+        {myRepos.map(item => {
+          const added = value.repos.some(r => r.repo.toLowerCase() === item.fullName.toLowerCase());
+          return <div className="dots-google-account" key={item.fullName}>
+            <div><strong>{item.fullName}</strong> <span className="settings-field-hint">{item.private ? "私有" : "公开"}{item.description ? ` · ${item.description}` : ""}</span></div>
+            <div className="dots-google-account-actions">
+              <button type="button" className="btn" disabled={added || value.repos.length >= 20}
+                onClick={() => void save({ ...value, enabled: true, repos: [...value.repos, { id: `gh-${item.fullName}`, repo: item.fullName, watch: ["prs", "issues", "releases"] }] })}>
+                {added ? "已添加" : "添加"}
+              </button>
+            </div>
+          </div>;
+        })}
+      </div>
+    )}
     <form className="dots-google-times" onSubmit={event => { event.preventDefault(); void tokenCall(() => window.api!.dotsGitHubAuth.saveToken(token)); }}>
       <SettingsInput label="个人访问令牌" type="password" value={token} onChange={event => setToken(event.target.value)}
         hint="只读权限即可；用 safeStorage 加密后单独存盘，不写入设置文件" placeholder="ghp_… / github_pat_…" />

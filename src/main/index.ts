@@ -235,7 +235,7 @@ import { ClipboardDigestResident } from "./dots/residents/ClipboardDigestResiden
 import { WorkspaceHygieneResident } from "./dots/residents/WorkspaceHygieneResident";
 import { MultiRepoPulseResident } from "./dots/residents/MultiRepoPulseResident";
 import { MemoryGardenerResident } from "./dots/residents/MemoryGardenerResident";
-import { GitHubResident, clearStoredGitHubToken, gitHubTokenState, resolveGitHubToken, writeStoredGitHubToken } from "./dots/residents/GitHubResident";
+import { GitHubResident, clearStoredGitHubToken, gitHubTokenState, listUserGitHubRepos, resolveGitHubToken, writeStoredGitHubToken } from "./dots/residents/GitHubResident";
 import { WebWatchResident } from "./dots/residents/WebWatchResident";
 import { UptimeCertResident } from "./dots/residents/UptimeCertResident";
 import { FolderWatcherResident } from "./dots/residents/FolderWatcherResident";
@@ -260,7 +260,7 @@ import { TodoFollowUp } from "./todo/TodoFollowUp";
 import { AppSettingsStore } from "./AppSettingsStore";
 import { DotsReporting } from "./dots/DotsReporting";
 import { DotsActivity } from "./dots/DotsActivity";
-import { normalizeDotsSettings, resolveDotsPreferences } from "../shared/dots-settings";
+import { normalizeDotsSettings, resolveDotsPreferences, type DotsSettings } from "../shared/dots-settings";
 import { DotsDelegations } from "./dots/DotsDelegations";
 import { DotsActions } from "./dots/DotsActions";
 import { DotsDesktopPreview } from "./dots/DotsDesktopPreview";
@@ -1184,6 +1184,10 @@ function registerIpc(): void {
     await clearStoredGitHubToken(getMyBuddyDir());
     return gitHubTokenState(getMyBuddyDir());
   });
+  ipcMain.handle(DotsGitHubAuthIpc.listRepos, async event => {
+    assertGoogleSettingsSender(event);
+    return listUserGitHubRepos(getMyBuddyDir());
+  });
   // IMAP/CalDAV 密码：safeStorage 加密后存 dots/imap-accounts.json，settings.json 里只有主机与账号名。
   ipcMain.handle(DotsImapAuthIpc.state, async event => { assertGoogleSettingsSender(event);
     return imapCredentialState(getMyBuddyDir(), normalizeDotsSettings(dotsSettings()).imap.accounts); });
@@ -1251,6 +1255,13 @@ function registerIpc(): void {
   const dotsImDigest = new ImDigestResident({ settings: () => normalizeDotsSettings(dotsSettings()).imDigest,
     buffer: dotsImBuffer,
     channels: () => db.listGatewayChannels().map(ch => ({ id: ch.id, label: ch.name || ch.type, online: Boolean(ch.connected) })) });
+  // 常驻清单与设置页共用同一条保存路径：写盘后刷新依赖它的监控与渲染进程。
+  const applyDotsSettingsSideEffects = () => {
+    dotsGoogleMonitor?.refresh();
+    dotsDiscovery?.refresh();
+    void dotsProactiveDelivery?.refresh();
+    broadcastToWindows(DotsIpc.changed, null);
+  };
   agentService.setDotsResident({ discovery: dotsDiscovery, google: dotsResidentReads,
     weather: dotsWeatherResident, usage: dotsUsageResident, clipboard: dotsClipboardResident,
     workspaceHygiene: dotsWorkspaceHygiene, multiRepoPulse: dotsMultiRepoPulse, memoryGardener: dotsMemoryGardener,
@@ -1259,7 +1270,38 @@ function registerIpc(): void {
     imap: dotsImap, meetingPrep: dotsMeetingPrep, waitingFor: dotsWaitingFor,
     mediaFeed: dotsMediaFeed, readLater: dotsReadLater, quickDrop: dotsQuickDrop,
     focusPulse: dotsFocusPulse, dailyBriefing: dotsDailyBriefing,
-    renewals: dotsRenewals, parcel: dotsParcel, imDigest: dotsImDigest });
+    renewals: dotsRenewals, parcel: dotsParcel, imDigest: dotsImDigest,
+    manage: {
+      updateSettings: async patch => {
+        const saved = await agentService.updateAppSettings({
+          dotsSettings: { ...normalizeDotsSettings(dotsSettings()), ...patch },
+        });
+        applyDotsSettingsSideEffects();
+        return saved.dotsSettings;
+      },
+      enqueueReadLater: url => {
+        const result = dotsReadLaterStore.enqueue(url);
+        return "duplicate" in result
+          ? { duplicate: true, item: result.duplicate }
+          : { duplicate: false, item: result };
+      },
+      createRenewal: input => dotsRenewalStore.create({
+        id: `renewal-${Date.now().toString(36)}`,
+        title: input.title.slice(0, 120),
+        category: input.category,
+        dueAt: input.dueAt,
+        cycle: input.cycle,
+        amount: input.amount,
+      }),
+      listRenewals: () => dotsRenewalStore.list().map(r => ({ id: r.id, title: r.title })),
+      removeRenewal: id => dotsRenewalStore.remove(id),
+      listMyGitHubRepos: () => listUserGitHubRepos(getMyBuddyDir()),
+      saveQuickDropTodo: async input => {
+        const created = await todoInboxService.createAsync({ title: input.title, body: input.body });
+        return { id: created.id, title: created.title };
+      },
+      workspaceDirs: () => db.listSpaces().filter(s => !s.archived && Boolean(s.path)).map(s => ({ name: s.name, path: s.path! })),
+    } });
   ipcMain.handle(DotsRenewalIpc.list, async event => { assertGoogleSettingsSender(event); return dotsRenewalStore.list(); });
   ipcMain.handle(DotsRenewalIpc.create, async (event, input: { title?: string; category?: string; dueAt?: number; cycle?: string; amount?: number }) => {
     assertGoogleSettingsSender(event);
@@ -2141,12 +2183,7 @@ function registerIpc(): void {
       await remoteAccessController.configure({ enabled: remoteAccessEnabled, port: remoteAccessPort, baseUrl: remoteAccessBaseUrl });
     }
     const next = await agentService.updateAppSettings(ordinary);
-    if (ordinary.dotsSettings !== undefined) {
-      dotsGoogleMonitor?.refresh();
-      dotsDiscovery?.refresh();
-      void dotsProactiveDelivery?.refresh();
-      broadcastToWindows(DotsIpc.changed, null);
-    }
+    if (ordinary.dotsSettings !== undefined) applyDotsSettingsSideEffects();
     // 关闭到托盘开关实时生效
     trayService?.setCloseToTray(next.closeToTray !== false);
     trayService?.refreshMenu();
