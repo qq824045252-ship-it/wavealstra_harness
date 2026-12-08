@@ -12,6 +12,12 @@ let settings = normalizeDotsSettings({});
 const readLaterItems: Array<{ id: string; url: string; status: string }> = [];
 const renewals: Array<{ id: string; title: string }> = [];
 const todos: Array<{ id: string; title: string; body: string }> = [];
+const myGitHubRepos = [
+  { fullName: "wavealstra/harness", private: false, description: "主仓库" },
+  { fullName: "WaveAlstra/MyBuddy-Demo", private: true },
+  { fullName: "wavealstra/remote", private: false },
+  { fullName: "wavealstra/website", private: true, description: "官网" },
+];
 
 const repoRoot = mkdtempSync(join(tmpdir(), "mybuddy-dots-manage-"));
 mkdirSync(join(repoRoot, ".git"), { recursive: true });
@@ -33,6 +39,7 @@ function getManageTool() {
         return settings as Partial<DotsSettings>;
       },
       listRenewals: () => renewals,
+      listMyGitHubRepos: async () => myGitHubRepos,
       enqueueReadLater: (url) => {
         const existing = readLaterItems.find((i) => i.url === url);
         if (existing) return { duplicate: true, item: existing };
@@ -122,7 +129,26 @@ try {
   assert(settings.multiRepoPulse.repos.some((r) => r.path === repoRoot));
   assert(settings.github.repos.some((r) => r.repo === "wavealstra/mybuddy-demo"));
 
-  // 5. Reject automatic background input & explicit user denial
+  // 5. github_list_my_repos: list-only, apply & the 20-repo cap
+  const listed = await runManage("看看我 GitHub 上有哪些仓库", { action: "github_list_my_repos" });
+  assert.equal(listed.details.applied, false);
+  assert.equal((listed.details.repos as unknown[]).length, myGitHubRepos.length);
+  assert.equal(settings.github.repos.length, 3);
+
+  settings = normalizeDotsSettings({ ...settings, github: { ...settings.github, enabled: false } }, settings);
+  const applied = await runManage("把我 GitHub 自己的仓库加进来", { action: "github_list_my_repos", apply: true });
+  assert.equal(applied.details.addedCount, 3);
+  assert.equal(settings.github.enabled, true);
+  assert.equal(settings.github.repos.length, 6);
+  assert.equal(settings.github.repos.filter((r) => r.repo.toLowerCase() === "wavealstra/mybuddy-demo").length, 1);
+
+  settings = normalizeDotsSettings({ ...settings, github: { ...settings.github,
+    repos: Array.from({ length: 19 }, (_, i) => ({ id: `pre-${i}`, repo: `preset/repo-${i}` })) } }, settings);
+  const capped = await runManage("把剩下的也加进来", { action: "github_list_my_repos", apply: true });
+  assert.equal(capped.details.addedCount, 1);
+  assert.equal(settings.github.repos.length, 20);
+
+  // 6. Reject automatic background input & explicit user denial
   await assert.rejects(
     () => runManage("加个城市", { action: "weather_add_city", name: "北京" }, "cron-00000000-0000-0000-0000-000000000000-input"),
     /只响应用户在本对话里的明确要求/,
@@ -132,7 +158,7 @@ try {
     /先不要操作/,
   );
 
-  console.log("PASS dots-resident-manage-test (5/5 groups)");
+  console.log("PASS dots-resident-manage-test (6/6 groups)");
 } finally {
   rmSync(repoRoot, { recursive: true, force: true });
 }
