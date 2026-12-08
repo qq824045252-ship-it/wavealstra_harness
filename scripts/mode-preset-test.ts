@@ -169,43 +169,11 @@ async function main(): Promise<void> {
     const workingPresets = MODE_SEEDS.working.policy.presets ?? [];
     const codingPresets = MODE_SEEDS.coding.policy.presets ?? [];
     const designPresets = MODE_SEEDS.general.policy.presets ?? [];
-    assert(workingPresets.length === 8, "working 出厂 8 presets（对人交付闭环 + 流程图）");
+    assert(workingPresets.length === 3, "working 出厂 3 presets（通用办公 / 流程图 / 财务分析）");
     assert(
       workingPresets.map((p) => p.id).join(",") ===
-        "general-office,summary,weekly-report,meeting-notes,project-management,data-analysis,drawio-ai,web-prototype",
-      "working preset ids（通用办公 / 总结 / 周报 / 会议纪要 / 项目管理 / 数据分析 / 流程图）",
-    );
-    const officeSummary = workingPresets.find((p) => p.id === "summary")!;
-    assert(
-      officeSummary.label === "总结" &&
-        officeSummary.promptAddon?.includes("不是缩写版原文") === true &&
-        officeSummary.mcpPolicy?.deny.includes("drawio-ai") === true &&
-        (officeSummary.recommendedExpertIds ?? []).includes("doc-polish"),
-      "summary 压长材料、禁复述、推荐润色专家",
-    );
-    const weekly = workingPresets.find((p) => p.id === "weekly-report")!;
-    assert(
-      weekly.label === "周报" && weekly.promptAddon!.includes("本周完成"),
-      "weekly-report 标签为「周报」且保留本周完成结构",
-    );
-    const meeting = workingPresets.find((p) => p.id === "meeting-notes")!;
-    assert(
-      meeting.promptAddon?.includes("行动项") === true && meeting.mcpPolicy?.deny.includes("drawio-ai") === true,
-      "meeting-notes 为完整场景配置（行动项 + 禁 drawio）",
-    );
-    const projectMgmt = workingPresets.find((p) => p.id === "project-management")!;
-    assert(
-      projectMgmt.label === "项目管理" &&
-        projectMgmt.promptAddon?.includes("责任人") === true &&
-        projectMgmt.mcpPolicy?.deny.includes("drawio-ai") === true,
-      "project-management 强调责任人对齐",
-    );
-    const dataAnalysis = workingPresets.find((p) => p.id === "data-analysis")!;
-    assert(
-      dataAnalysis.label === "数据分析" &&
-        dataAnalysis.promptAddon?.includes("口径") === true &&
-        (dataAnalysis.recommendedExpertIds ?? []).includes("data-analysis"),
-      "data-analysis 强调口径并推荐数据分析专家",
+        "general-office,drawio-ai,finance-analysis",
+      "working preset ids（通用办公 / 流程图 / 财务分析）",
     );
     const drawio = workingPresets.find((p) => p.id === "drawio-ai")!;
     assert(
@@ -228,11 +196,20 @@ async function main(): Promise<void> {
       JSON.stringify(generalOffice.mcpPolicy?.deny) === JSON.stringify(["drawio-ai"]),
       "general-office deny OFFICE_PROVIDER_MCP_IDS（防 drawio 泄漏）",
     );
-    assert(codingPresets.length === 9, "coding 出厂 9 presets（最小模式 + potato + 原 7 个场景）");
+    const finance = workingPresets.find((p) => p.id === "finance-analysis")!;
+    assert(
+      finance.label === "财务分析" &&
+        finance.promptAddon?.includes("支付宝") === true &&
+        finance.promptAddon?.includes("脱敏") === true &&
+        finance.mcpPolicy?.deny.includes("drawio-ai") === true &&
+        finance.skillPolicy?.allow.includes("ego-browser") === true,
+      "财务分析只读真账单、强制脱敏并禁用 drawio",
+    );
+    assert(codingPresets.length === 3, "coding 出厂 3 presets（最小模式 + Potato + HTML 开发）");
     assert(
       codingPresets.map((p) => p.id).join(",") ===
-        "minimal,potato,bugfix-test,feature-dev,refactor,add-tests,code-review,plan-design,readonly-explain",
-      "coding preset ids（最小模式排第一 + potato + 原 7 个场景）",
+        "minimal,potato,web-html",
+      "coding preset ids（最小模式排第一 + Potato + HTML 开发）",
     );
     const minimalCoding = codingPresets[0]!;
     assert(
@@ -243,49 +220,23 @@ async function main(): Promise<void> {
       codingPresets.slice(1).every((p) => p.promptAddon),
       "minimal 之外的 coding presets 保留 promptAddon",
     );
-    const codingReview = codingPresets.find((p) => p.id === "code-review")!;
+    const potato = codingPresets.find((p) => p.id === "potato")!;
     assert(
-      codingReview.skillPolicy?.prefer?.includes("review") === true &&
-        codingReview.suggestedPermissionMode === "readonly" &&
-        (codingReview.recommendedExpertIds ?? []).includes("code-review-expert"),
-      "code-review preset 为完整场景配置（skill/权限/推荐专家）",
+      potato.label === "Potato" &&
+        potato.promptAddon?.includes("pstack_workflow(action=status)") === true &&
+        potato.promptAddon?.includes("verify") === true &&
+        potato.promptAddon?.includes("pstack_delegate") === true &&
+        !potato.promptAddon?.includes("Thermos"),
+      "Potato 固定走最新 pstack 流程并逐步取证",
     );
+    const webHtml = codingPresets.find((p) => p.id === "web-html")!;
     assert(
-      codingPresets.find((p) => p.id === "bugfix-test")?.skillPolicy?.prefer?.includes("debug") ===
-        true,
-      "bugfix-test preset 携带 skillPolicy",
-    );
-    const featureDev = codingPresets.find((p) => p.id === "feature-dev")!;
-    assert(
-      featureDev.label === "新功能" &&
-        !!featureDev.promptAddon &&
-        featureDev.promptAddon.includes("现有仓库") &&
-        featureDev.skillPolicy?.prefer?.includes("test") === true,
-      "feature-dev 为完整开发场景（贴仓库实现 + 测试）",
-    );
-    const refactor = codingPresets.find((p) => p.id === "refactor")!;
-    assert(
-      refactor.promptAddon?.includes("行为必须保持不变") === true &&
-        refactor.skillPolicy?.prefer?.includes("refactor") === true,
-      "refactor 强调行为不变并偏好 refactor 技能",
-    );
-    const addTests = codingPresets.find((p) => p.id === "add-tests")!;
-    assert(
-      addTests.promptAddon?.includes("默认不改生产代码") === true &&
-        addTests.skillPolicy?.prefer?.includes("test") === true,
-      "add-tests 默认不改生产代码",
-    );
-    const planDesign = codingPresets.find((p) => p.id === "plan-design")!;
-    assert(
-      planDesign.suggestedPermissionMode === "readonly" &&
-        planDesign.promptAddon?.includes("2–3 个可落地的备选") === true,
-      "plan-design 只读方案对比",
-    );
-    const readonlyExplain = codingPresets.find((p) => p.id === "readonly-explain")!;
-    assert(
-      readonlyExplain.suggestedPermissionMode === "readonly" &&
-        readonlyExplain.promptAddon?.includes("先读真实代码再解释") === true,
-      "readonly-explain 禁止臆测、强制读代码",
+      webHtml.label === "HTML 开发" &&
+        webHtml.promptAddon?.includes("Modern Web Guidance") === true &&
+        webHtml.promptAddon?.includes("### Modern Web Guidance") === true &&
+        !webHtml.promptAddon?.includes("Thermos") &&
+        webHtml.skillPolicy?.allow.includes("modern-web-guidance") === true,
+      "HTML 开发先查 Modern Web Guidance 再落代码",
     );
     assert(designPresets.length === 2, "Bot 出厂 2 个 Tags");
     assert(
@@ -297,21 +248,26 @@ async function main(): Promise<void> {
       "opendesign Tag 已退役，不再出厂",
     );
     assert(!designPresets.some((p) => ["general", "web-prototype"].includes(p.id)), "Bot 移除通用设计与 Penpot");
-    assert(isKnownModePresetId("working", "web-prototype"), "Penpot 属于日常办公");
+    assert(!isKnownModePresetId("working", "web-prototype"), "Penpot 已退出办公出厂");
     assert(resolveModePresetId("general", "general") === "native", "旧通用设计回落原生 Tag");
     assert(resolveModePresetId("general", "web-prototype") === "native", "旧 Bot Penpot 回落原生 Tag");
     // 默认/校验 helper
     assert(defaultModePresetId("working") === "general-office", "working 默认 = general-office（通用办公）");
     assert(defaultModePresetId("coding") === "minimal", "coding 默认 = minimal");
     assert(defaultModePresetId("general") === "native", "Bot 默认 = native");
-    assert(isKnownModePresetId("working", "meeting-notes"), "working 已知 id 校验（会议纪要）");
-    assert(isKnownModePresetId("working", "project-management"), "working 已知 id 校验（项目管理）");
+    assert(isKnownModePresetId("working", "finance-analysis"), "working 已知 id 校验（财务分析）");
+    assert(!isKnownModePresetId("working", "meeting-notes"), "会议纪要已退出 working seed");
+    assert(resolveModePresetId("working", "meeting-notes") === "general-office", "旧会议纪要 → 通用办公");
+    assert(!isKnownModePresetId("working", "project-management"), "项目管理已退出 working seed");
     assert(isKnownModePresetId("working", "drawio-ai"), "working 已知 id 校验（drawio-ai）");
     assert(!isKnownModePresetId("working", "inventory-summary"), "库存摘要已退出 working seed");
     assert(resolveModePresetId("working", "inventory-summary") === "general-office", "旧库存摘要 → 通用办公");
     assert(resolveModePresetId("working", "documents") === "general-office", "旧文档 tag → 通用办公");
     assert(!isKnownModePresetId("coding", "ai-ui"), "跨模式 preset id 非法（ai-ui 不属于 coding）");
     assert(!isKnownModePresetId("general", "code-review"), "跨模式 preset id 非法（code-review 不属于 design）");
+    assert(isKnownModePresetId("coding", "web-html"), "coding 已知 id 校验（web-html）");
+    assert(resolveModePresetId("coding", "bugfix-test") === "minimal", "旧修 Bug tag → 最小模式");
+    assert(resolveModePresetId("coding", "code-review") === "minimal", "旧代码审查 tag → 最小模式");
     assert(resolveModePresetId("coding", null) === "minimal", "null → 目标模式默认");
     assert(!isKnownModePresetId("general", "poster"), "旧 poster id 已退出 design seed");
     assert(resolveModePresetId("general", "poster") === "native", "旧 poster id → design 默认 general");
@@ -326,17 +282,12 @@ async function main(): Promise<void> {
     );
     assert(
       JSON.stringify(MODE_SEED_PRESET_IDS.working) ===
-        JSON.stringify([
-          "general-office",
-          "summary",
-          "weekly-report",
-          "meeting-notes",
-          "project-management",
-          "data-analysis",
-          "drawio-ai",
-          "web-prototype",
-        ]),
-      "MODE_SEED_PRESET_IDS.working 与出厂一致（8 个）",
+        JSON.stringify(["general-office", "drawio-ai", "finance-analysis"]),
+      "MODE_SEED_PRESET_IDS.working 与出厂一致（3 个）",
+    );
+    assert(
+      JSON.stringify(MODE_SEED_PRESET_IDS.coding) === JSON.stringify(["minimal", "potato", "web-html"]),
+      "MODE_SEED_PRESET_IDS.coding 与出厂一致（3 个）",
     );
   }
 
@@ -375,14 +326,7 @@ async function main(): Promise<void> {
     const rDesign = filterMcpConfigForMode(workingMcp, "general", workingBase.mcpPolicy);
     assert(!rDesign.enabled.includes("drawio-ai"), "drawio-ai 不泄漏到 design（modes: working）");
     // 非流程图办公 tag => deny drawio-ai
-    for (const id of [
-      "general-office",
-      "summary",
-      "weekly-report",
-      "meeting-notes",
-      "project-management",
-      "data-analysis",
-    ]) {
+    for (const id of ["general-office", "finance-analysis"]) {
       const eff = resolveEffectiveModePolicy(workingBase, resolveModePreset(workingBase, id))!;
       const r = filterMcpConfigForMode(workingMcp, "working", eff.mcpPolicy);
       assert(
@@ -390,12 +334,12 @@ async function main(): Promise<void> {
         `${id} 合成：drawio-ai 被 deny（原因=${r.reasons["drawio-ai"] ?? "无"}）`,
       );
     }
-    // 技能：weekly-report 偏好周报技能（不额外白名单收窄）
-    const weeklyEff = resolveEffectiveModePolicy(workingBase, resolveModePreset(workingBase, "weekly-report"))!;
+    // 技能：财务分析偏好账单与 ego-browser 技能
+    const financeEff = resolveEffectiveModePolicy(workingBase, resolveModePreset(workingBase, "finance-analysis"))!;
     assert(
-      weeklyEff.skillPolicy.prefer.includes("weekly-report-fill") &&
-        weeklyEff.skillPolicy.prefer.includes("周报"),
-      "weekly-report 技能偏好 weekly-report-fill / 周报",
+      financeEff.skillPolicy.prefer.includes("ego-browser") &&
+        financeEff.skillPolicy.allow.includes("npu-ocr"),
+      "财务分析技能偏好 ego-browser 并允许 OCR",
     );
     const drawioEff2 = resolveEffectiveModePolicy(workingBase, resolveModePreset(workingBase, "drawio-ai"))!;
     assert(
@@ -686,10 +630,10 @@ async function main(): Promise<void> {
       "trace.mcpPolicy 为 effective（web-prototype + 专业工具 base => 仅 penpot）",
     );
 
-    // coding code-review：promptAddon 进入 system 装配（与 createSession 同一路径）
+    // coding potato：promptAddon 进入 system 装配（与 createSession 同一路径）
     const codingSeed = MODE_SEEDS.coding.policy;
-    const codeReview = resolveModePreset(codingSeed, "code-review")!;
-    const effCoding = resolveEffectiveModePolicy(codingSeed, codeReview);
+    const potato = resolveModePreset(codingSeed, "potato")!;
+    const effCoding = resolveEffectiveModePolicy(codingSeed, potato);
     const effCodingProfile = withEffectiveModePolicy(
       {
         id: "coding",
@@ -712,23 +656,23 @@ async function main(): Promise<void> {
       platform: "win32",
       memoryEnabled: false,
       skills: [],
-      modePreset: { id: codeReview.id, label: codeReview.label, content: codeReview.promptAddon ?? "" },
+      modePreset: { id: potato.id, label: potato.label, content: potato.promptAddon ?? "" },
     });
     assert(
       cAssembly.appendParts.some(
-        (p) => p.includes("场景预设：代码审查") && p.includes("独立审查"),
+        (p) => p.includes("场景预设：Potato") && p.includes("pstack_workflow"),
       ),
-      "coding code-review promptAddon 进入 system 装配",
+      "coding potato promptAddon 进入 system 装配",
     );
     assert(
       JSON.stringify(cAssembly.mcpPolicy) === JSON.stringify(codingSeed.mcpPolicy),
-      "code-review 未配置 mcpPolicy => effective 保持 base（无收窄）",
+      "potato 未配置 mcpPolicy => effective 保持 base（无收窄）",
     );
 
-    // working weekly-report：promptAddon 进入 system 装配
+    // working general-office：promptAddon 进入 system 装配
     const workingSeed = MODE_SEEDS.working.policy;
-    const weekly = resolveModePreset(workingSeed, "weekly-report")!;
-    const effWorking = resolveEffectiveModePolicy(workingSeed, weekly);
+    const generalOffice = resolveModePreset(workingSeed, "general-office")!;
+    const effWorking = resolveEffectiveModePolicy(workingSeed, generalOffice);
     const effWorkingProfile = withEffectiveModePolicy(
       {
         id: "working",
@@ -751,13 +695,13 @@ async function main(): Promise<void> {
       platform: "win32",
       memoryEnabled: false,
       skills: [],
-      modePreset: { id: weekly.id, label: weekly.label, content: weekly.promptAddon ?? "" },
+      modePreset: { id: generalOffice.id, label: generalOffice.label, content: generalOffice.promptAddon ?? "" },
     });
     assert(
       wAssembly.appendParts.some(
-        (p) => p.includes("场景预设：周报") && p.includes("本周完成"),
+        (p) => p.includes("场景预设：通用办公") && p.includes("帮人把事说清楚"),
       ),
-      "working weekly-report promptAddon 进入 system 装配",
+      "working general-office promptAddon 进入 system 装配",
     );
 
     // 无 preset：working 无 preset 段（旧行为不变）
@@ -817,7 +761,7 @@ async function main(): Promise<void> {
     );
     assert(!resolveModePreset(p.policy, "web-prototype"), "Bot 不再补入 Penpot");
     const officePenpot = resolveModePreset(store.getProfile("working").policy, "web-prototype");
-    assert(officePenpot?.label === "Penpot", "办公补入 Penpot");
+    assert(officePenpot === undefined, "办公不再补入 Penpot");
     // 保存 round-trip：presets 随保存落盘
     store.savePolicy("general", p.policy);
     const after = store.getProfile("general");
@@ -848,8 +792,8 @@ async function main(): Promise<void> {
     const working = store.getProfile("working");
     assert(
       (working.policy.presets ?? []).map((p) => p.id).join(",") ===
-        "general-office,summary,weekly-report,meeting-notes,project-management,data-analysis,drawio-ai,web-prototype",
-      "working 旧 policy（无 presets，scenes=出厂）=> 回退出厂 presets（8 个）",
+        "general-office,drawio-ai,finance-analysis",
+      "working 旧 policy（无 presets，scenes=出厂）=> 回退出厂 presets（3 个）",
     );
     assert(working.policy.scenes.length === 3, "scenes 字段仍保留（兼容）");
     const wDisk = JSON.parse(readFileSync(wFile, "utf-8"));
@@ -872,7 +816,11 @@ async function main(): Promise<void> {
     writeFileSync(wFile, JSON.stringify(prior));
     const upgraded = store.getProfile("working");
     assert(resolveModePreset(upgraded.policy, "general-office")?.promptAddon?.includes("Office Use 新建"), "旧通用办公默认提示词读时更新");
-    assert(upgraded.policy.skillPolicy.allow.join(",") === "my-custom", "旧 base 白名单保留自定义技能");
+    assert(
+      upgraded.policy.skillPolicy.allow.includes("my-custom") &&
+        upgraded.policy.skillPolicy.allow.includes("ego-browser"),
+      "旧 base 白名单保留自定义技能并补入出厂技能",
+    );
     assert(JSON.parse(readFileSync(wFile, "utf8")).presets.find((p: ModePresetDto) => p.id === "general-office").promptAddon === general.promptAddon, "默认升级不改写磁盘");
     general.skillPolicy!.allow = ["my-custom"];
     writeFileSync(wFile, JSON.stringify(prior));
@@ -892,19 +840,22 @@ async function main(): Promise<void> {
         suggestedPermissionMode: null,
         recommendedExpertIds: [],
         scenes: [],
-        presets: MODE_SEEDS.working.policy.presets!.slice(0, 3), // 仅前 3 个出厂
+        presets: MODE_SEEDS.working.policy.presets!.slice(0, 2), // 仅前 2 个出厂
       }),
       "utf-8",
     );
     const merged = store.getProfile("working");
     const ids = (merged.policy.presets ?? []).map((p) => p.id);
-    assert(ids.length === 8, `seed 并入：磁盘 3 个 + 新增 5 个 = 8（实际=${ids.length}）`);
+    assert(ids.length === 3, `seed 并入：磁盘 2 个 + 新增 1 个 = 3（实际=${ids.length}）`);
     assert(
-      JSON.stringify(merged.policy.skillPolicy.allow) === JSON.stringify(["fastcopy-copy", "weekly-report-fill"]),
-      "seed 并入不覆盖用户 base 个性化（skillPolicy.allow 保留）",
+      merged.policy.skillPolicy.allow.includes("fastcopy-copy") &&
+        merged.policy.skillPolicy.allow.includes("weekly-report-fill") &&
+        merged.policy.skillPolicy.allow.includes("ego-browser") &&
+        new Set(merged.policy.skillPolicy.allow).size === merged.policy.skillPolicy.allow.length,
+      "seed 并入保留用户 base 白名单并补入出厂技能（无重复）",
     );
-    const userWeekly = merged.policy.presets?.find((p) => p.id === "weekly-report");
-    assert(userWeekly?.promptAddon?.includes("本周完成"), "用户同名 preset 不被 seed 覆盖");
+    const mergedFinance = merged.policy.presets?.find((p) => p.id === "finance-analysis");
+    assert(mergedFinance?.label === "财务分析", "缺失的出厂 finance-analysis 自动并入");
     const mergedDrawio = merged.policy.presets?.find((p) => p.id === "drawio-ai");
     assert(mergedDrawio?.skillPolicy?.prefer.includes("drawio-use") && !mergedDrawio.providerMcpIds?.length,
       "自动并入的流程图标签可直接使用本机 Draw.io");
@@ -936,13 +887,11 @@ async function main(): Promise<void> {
       !prunedIds.includes("inventory-summary") && !prunedIds.includes("documents"),
       "退役 working tag 读时从列表剔除",
     );
-    assert(prunedIds.includes("weekly-report"), "未退役的用户 weekly-report 保留");
+    assert(!prunedIds.includes("weekly-report"), "退役 working tag weekly-report 读时剔除");
     assert(
-      prunedIds.includes("project-management") && prunedIds.includes("data-analysis"),
-      "退役后补入项目管理 / 数据分析",
+      prunedIds.includes("general-office") && prunedIds.includes("drawio-ai") && prunedIds.includes("finance-analysis"),
+      "退役后补入通用办公 / 流程图 / 财务分析",
     );
-    const keptWeekly = pruned.policy.presets?.find((p) => p.id === "weekly-report");
-    assert(keptWeekly?.promptAddon?.includes("旧版"), "用户同名 weekly-report 不被 seed 覆盖");
   }
   {
     // 用户自定义 scenes => 运行时转 promptAddon-only legacy presets（tag 不消失）
@@ -973,7 +922,7 @@ async function main(): Promise<void> {
       "用户自定义 scenes => 运行时转 legacy preset（保留标签与提示词）",
     );
     assert(
-      legacy.some((p) => p.id === "bugfix-test") && legacy.some((p) => p.id === "code-review"),
+      legacy.some((p) => p.id === "potato") && legacy.some((p) => p.id === "web-html"),
       "legacy 场景与出厂 seed preset 并存（tag 不消失、能力不缩水）",
     );
     assert(
@@ -997,13 +946,36 @@ async function main(): Promise<void> {
     );
     const coding2 = store.getProfile("coding");
     assert(
-      coding2.policy.presets?.length === 10 && coding2.policy.presets[0]?.id === "minimal" && coding2.policy.presets.at(-1)?.id === "my-preset",
+      coding2.policy.presets?.length === 4 && coding2.policy.presets[0]?.id === "minimal" && coding2.policy.presets.at(-1)?.id === "my-preset",
       "用户自带 presets => minimal 固定第一 + 用户 preset 保留 + 缺失 seed 并入",
     );
     assert(
       coding2.policy.presets?.map((p) => p.id).join(",") ===
-        "minimal,potato,bugfix-test,feature-dev,refactor,add-tests,code-review,plan-design,readonly-explain,my-preset",
+        "minimal,potato,web-html,my-preset",
       "并入顺序：minimal 和其余 seed 在前，用户自定义项保留在 seed 区块之后",
+    );
+  }
+  {
+    // 旧 HTML Tag 仍带已下线的 Thermos 评审指令 → 读时换成出厂提示词，保留用户策略。
+    const cFile = join(sandbox, ".mybuddy", "modes", "coding", "policy.json");
+    const seed = MODE_SEEDS.coding.policy.presets!.find((p) => p.id === "web-html")!;
+    writeFileSync(
+      cFile,
+      JSON.stringify({
+        ...MODE_SEEDS.coding.policy,
+        presets: [{
+          ...seed,
+          promptAddon: `${seed.promptAddon}\n交付前调用 pstack_workflow review；按设置返回的触发原因取得独立 Thermos 审查回执。`,
+          skillPolicy: { prefer: [], demote: [], hide: [], allow: ["modern-web-guidance"] },
+        }],
+      }),
+      "utf-8",
+    );
+    const refreshed = store.getProfile("coding").policy.presets?.find((p) => p.id === "web-html");
+    assert(refreshed?.promptAddon === seed.promptAddon, "旧 HTML Tag 的 Thermos 指令读时刷新为出厂提示词");
+    assert(
+      refreshed?.skillPolicy?.allow.join(",") === "modern-web-guidance",
+      "HTML Tag 提示词刷新保留用户技能策略",
     );
   }
 
@@ -1194,15 +1166,15 @@ async function main(): Promise<void> {
     // 仅 Penpot 标签需要服务配置。
     const workingChips = buildPresetBarChips({
       presets: MODE_SEEDS.working.policy.presets ?? [],
-      selectedPresetId: "weekly-report",
+      selectedPresetId: "finance-analysis",
       availableMcpServerNames: new Set(),
       locked: false,
     });
     assert(
-      workingChips.length === 8 &&
-        workingChips.filter((c) => !c.disabled).length === 7 &&
-        workingChips.find((c) => c.id === "weekly-report")?.selected === true,
-      "办公标签中七个可直接选择，并保留选中态",
+      workingChips.length === 3 &&
+        workingChips.every((c) => !c.disabled) &&
+        workingChips.find((c) => c.id === "finance-analysis")?.selected === true,
+      "办公标签三个可直接选择，并保留选中态",
     );
     const drawioChip = workingChips.find((c) => c.id === "drawio-ai");
     assert(
@@ -1218,12 +1190,12 @@ async function main(): Promise<void> {
     assert(drawioEnabled?.disabled === false, "已有旧服务配置时流程图标签仍可选择");
     const codingChips = buildPresetBarChips({
       presets: MODE_SEEDS.coding.policy.presets ?? [],
-      selectedPresetId: "code-review",
+      selectedPresetId: "potato",
       availableMcpServerNames: new Set(),
       locked: true,
     });
     assert(
-      codingChips.length === 9 && codingChips.every((c) => c.disabled),
+      codingChips.length === 3 && codingChips.every((c) => c.disabled),
       "coding locked => 全部 disabled（与 design 同语义）",
     );
   }

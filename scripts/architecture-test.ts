@@ -217,7 +217,11 @@ async function main(): Promise<void> {
     };
     write(join(sandbox, ".mybuddy", "modes", "working", "policy.json"), JSON.stringify(legacy));
     const pw = store.getProfile("working");
-    assert(Array.isArray(pw.policy.presets) && pw.policy.presets.length >= 6, "旧 working policy 回退出厂 presets");
+    assert(
+      Array.isArray(pw.policy.presets) &&
+        pw.policy.presets.map((preset) => preset.id).join(",") === "general-office,drawio-ai,finance-analysis",
+      "旧 working policy 回退出厂 presets",
+    );
     assert(
       pw.policy.artifactPolicy?.deny?.includes("py"),
       "旧 working policy 无 artifactPolicy 时回退出厂产物黑名单（含 py）",
@@ -458,46 +462,50 @@ async function main(): Promise<void> {
     assert(!c.enabled.includes("drawio-ai") && !c.enabled.includes("penpot"), "coding 隐藏 working/design 服务器");
   }
 
-  /* ================= H. code-review 通用样例 ================= */
-  console.log("\nH. coding code-review 走通用机制（无特判）");
+  /* ================= H. coding 出厂 Tag 走通用机制 ================= */
+  console.log("\nH. coding 出厂 Tag 走通用机制（无特判）");
   {
     const codingPolicy = MODE_SEEDS.coding.policy;
-    const preset = resolveModePreset(codingPolicy, "code-review");
-    assert(!!preset, "code-review preset 存在");
-    const eff = resolveEffectiveModePolicy(codingPolicy, preset);
-    assert(eff.suggestedPermissionMode === "readonly", "code-review → effective readonly（通用合成）");
+    const potato = resolveModePreset(codingPolicy, "potato");
+    assert(!!potato, "potato preset 存在");
+    const potatoEff = resolveEffectiveModePolicy(codingPolicy, potato);
+    assert(potatoEff.suggestedPermissionMode === null, "potato 不强制权限");
     assert(
-      JSON.stringify(eff.recommendedExpertIds) === JSON.stringify(["code-review-expert"]),
-      "code-review → 推荐 code-review-expert（通用合成）",
+      !!potatoEff.promptAddon &&
+        potatoEff.promptAddon.includes("pstack_workflow") &&
+        potatoEff.promptAddon.includes("pstack_delegate"),
+      "potato promptAddon 覆盖 pstack 原生工作流",
     );
-    assert((preset!.skillPolicy?.prefer ?? []).includes("review"), "code-review skillPolicy 偏好 review");
-    assert((preset!.skillPolicy?.prefer ?? []).includes("github"), "code-review skillPolicy 偏好 github（私有技能）");
-    assert(!!preset!.promptAddon && preset!.promptAddon!.length > 100, "code-review promptAddon 完整");
-    // 其余 coding preset 也按同一机制解析
-    for (const id of ["potato", "bugfix-test", "feature-dev", "refactor", "add-tests", "plan-design", "readonly-explain"]) {
+    const webHtml = resolveModePreset(codingPolicy, "web-html");
+    assert(!!webHtml, "web-html preset 存在");
+    assert(
+      (webHtml!.skillPolicy?.prefer ?? []).includes("modern-web-guidance") &&
+        (webHtml!.promptAddon ?? "").includes("Modern Web Guidance"),
+      "web-html 走 Modern Web Guidance",
+    );
+    for (const id of ["minimal", "potato", "web-html"]) {
       const p = resolveModePreset(codingPolicy, id);
       assert(!!p, `${id} preset 可解析`);
       resolveEffectiveModePolicy(codingPolicy, p); // 不抛错即通用
     }
-    const bugfix = resolveEffectiveModePolicy(codingPolicy, resolveModePreset(codingPolicy, "bugfix-test"));
-    assert(bugfix.suggestedPermissionMode === null, "bugfix-test 不强制权限（常规开发）");
-    const feature = resolveEffectiveModePolicy(codingPolicy, resolveModePreset(codingPolicy, "feature-dev"));
-    assert(feature.suggestedPermissionMode === null, "feature-dev 不强制权限（常规开发）");
-    const plan = resolveEffectiveModePolicy(codingPolicy, resolveModePreset(codingPolicy, "plan-design"));
-    assert(plan.suggestedPermissionMode === "readonly", "plan-design 建议只读");
-    const explain = resolveEffectiveModePolicy(codingPolicy, resolveModePreset(codingPolicy, "readonly-explain"));
-    assert(explain.suggestedPermissionMode === "readonly", "readonly-explain 建议只读");
+    assert(resolveModePreset(codingPolicy, "code-review") === undefined, "退役 Tag 不再解析");
   }
 
   /* ================= I. Related Task ================= */
   console.log("\nI. 通用关联任务（同 Space、独立 session、无新 schema）");
   {
-    const codingPolicy = MODE_SEEDS.coding.policy;
+    const codingPolicy = {
+      ...MODE_SEEDS.coding.policy,
+      presets: [
+        ...(MODE_SEEDS.coding.policy.presets ?? []),
+        { id: "review-probe", label: "评审探针", suggestedPermissionMode: "readonly" as const },
+      ],
+    };
     const profile = { policy: codingPolicy } as Parameters<typeof resolveRelatedTaskSpec>[0]["profile"];
     const spec = resolveRelatedTaskSpec({
       sourceTitle: "任务A",
       welcomeMode: "coding",
-      modePresetId: "code-review",
+      modePresetId: "review-probe",
       expertId: "code-review-expert",
       fallbackPermission: "default",
       fallbackModelId: "m1",
@@ -506,7 +514,7 @@ async function main(): Promise<void> {
       profile,
     });
     assert(spec.permissionMode === "readonly", "关联任务权限 = preset 建议 readonly");
-    assert(spec.modePresetId === "code-review" && spec.expertId === "code-review-expert", "关联任务 tag/专家透传");
+    assert(spec.modePresetId === "review-probe" && spec.expertId === "code-review-expert", "关联任务 tag/专家透传");
     assert(spec.modelId === "m1", "无有效建议模型 → 回退源模型");
     assert(spec.title.includes("任务A"), "标题关联源任务");
 
@@ -514,7 +522,7 @@ async function main(): Promise<void> {
     const spec2 = resolveRelatedTaskSpec({
       sourceTitle: "任务A",
       welcomeMode: "coding",
-      modePresetId: "code-review",
+      modePresetId: "review-probe",
       permissionMode: "auto",
       modelId: "explicit-model",
       fallbackPermission: "default",
@@ -529,7 +537,7 @@ async function main(): Promise<void> {
     const spec3 = resolveRelatedTaskSpec({
       sourceTitle: "任务A",
       welcomeMode: "coding",
-      modePresetId: "code-review",
+      modePresetId: "review-probe",
       fallbackPermission: "default",
       fallbackModelId: "m1",
       isModelAvailable: (id) => id === "review-model",
@@ -1780,11 +1788,10 @@ async function main(): Promise<void> {
       "N6：流程图预设不自动启动旧 Draw.io MCP，且明确禁止它",
     );
     const penpotPreset = resolveModePreset(working.policy, "web-prototype");
-    assert(penpotPreset?.label === "Penpot", "N6：working/Penpot 预设存在");
-    assert(penpotPreset?.providerMcpIds?.includes("penpot"), "N6：办公 Penpot 保留 provider 声明");
-    assert(penpotPreset?.mcpPolicy?.allow.includes("penpot"), "N6：办公 Penpot MCP allow");
+    assert(penpotPreset === undefined, "N6：working/Penpot 已退役");
+    assert(resolveModePreset(working.policy, "finance-analysis") != null, "N6：working/财务分析 预设存在");
     assert(!resolveModePreset(design.policy, "web-prototype") && !resolveModePreset(design.policy, "general"), "N6：Bot 不再保留通用设计和 Penpot");
-    assert(resolveModePreset(coding.policy, "code-review") != null, "N6：coding/code-review 预设存在");
+    assert(resolveModePreset(coding.policy, "web-html") != null, "N6：coding/web-html 预设存在");
     for (const id of ["drawio-ai", "penpot"]) {
       assert(
         (MANAGED_TOOL_PROVIDER_IDS as readonly string[]).includes(id),

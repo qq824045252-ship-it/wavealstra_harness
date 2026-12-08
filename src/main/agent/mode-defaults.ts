@@ -12,20 +12,6 @@ import { DRAWIO_MCP_SERVER_ID } from "../../shared/professional-tools";
 export const CODING_TASK_INTENT_INSTRUCTIONS =
   "按本轮话语和对话上下文判断用户的意图。普通交流直接回答。用户想理解现有代码、职责或调用链时，用只读工具优先阅读点名的文件，只查到能回答为止。在对话中解释，依据不足时说明边界。详细讲解仍可以是只读请求，不需要执行命令或修改文件。测试、报告、发布等行动也要有本轮任务授权。";
 
-/** Stable id keeps existing Penpot configuration and task references compatible. */
-export const PENPOT_PRESET: ModePresetDto = {
-  id: "web-prototype",
-  label: "Penpot",
-  description: "Web UI/UX 原型 / Design System / Flex/Grid/Token",
-  promptAddon:
-    "当前为「Penpot」预设：必须优先调用 penpot MCP 工具创建、读取或更新 Penpot 原型/设计稿，不要跳过 Penpot 只用文字自行设计。使用 Penpot 做 Web UI/UX 原型、Design System、Flex/Grid/Token 与组件库；产出为设计稿/原型文件或结构说明，不要直接修改真实网页源码，真实代码实现属于代码开发模式。",
-  mcpPolicy: { mode: "hard", allow: ["penpot"], deny: [] },
-  providerMcpIds: ["penpot"],
-  requiredRuntimes: [
-    { providerId: "penpot", launchPolicy: "backend", readinessPolicy: "http", openUi: "browser" },
-  ],
-};
-
 export interface ModeSeed {
   labelZh: string;
   version: string;
@@ -41,9 +27,6 @@ const WORKING_DENY_DRAWIO: ModePresetDto["mcpPolicy"] = {
 };
 
 const OFFICE_DOCUMENT_GUIDANCE = "用 Office Use 新建和读取办公文档。修改已打开的文档时，提交建议供用户确认。";
-const SUMMARY_OUTPUT_GUIDANCE = "需要落盘时可用 Markdown，或用 Office Use 新建 Word 文档。";
-const PROJECT_OUTPUT_GUIDANCE = "需要 Office 文件时使用 Office Use 创建。";
-const ANALYSIS_OUTPUT_GUIDANCE = "需要 .xlsx 时使用 Office Use 创建。";
 
 /** Refresh the previous factory prompt while preserving custom settings. */
 export function refreshLegacyOfficePreset(preset: ModePresetDto, seed: ModePresetDto): ModePresetDto {
@@ -68,11 +51,17 @@ export function refreshLegacyDrawioPreset(preset: ModePresetDto, seed: ModePrese
   };
 }
 
+/** Older HTML tag asked for a Thermos review the host no longer mounts. Keep user policy, refresh the prompt. */
+export function refreshLegacyWebHtmlPreset(preset: ModePresetDto, seed: ModePresetDto): ModePresetDto {
+  if (preset.id !== "web-html" || !preset.promptAddon?.includes("取得独立 Thermos 审查回执")) return preset;
+  return { ...preset, promptAddon: seed.promptAddon };
+}
+
 /**
- * working 出厂 Mode Presets：对人交付的办公闭环。
- * 顺序：通用办公 → 总结 → 周报 → 会议纪要 → 项目管理 → 数据分析 → 流程图 → Penpot。
- * 已退役：inventory-summary / documents / spreadsheets / presentations
- * （旧任务 id 回落到 general-office，见 RETIRED_MODE_PRESET_IDS）。
+ * working 出厂 Mode Presets：办公闭环只保留三类 Tag。
+ * 顺序：通用办公 → 流程图 → 财务分析。
+ * 已退役：summary / weekly-report / meeting-notes / project-management / data-analysis /
+ * web-prototype 等旧 Tag（新建或切换时回落到 general-office，见 RETIRED_MODE_PRESET_IDS）。
  * 流程图预设用内置 Draw.io Use。
  */
 export const WORKING_MODE_PRESETS: ModePresetDto[] = [
@@ -96,108 +85,6 @@ export const WORKING_MODE_PRESETS: ModePresetDto[] = [
     mcpPolicy: WORKING_DENY_DRAWIO,
   },
   {
-    id: "summary",
-    label: "总结",
-    description: "把长材料压成两分钟能看完的短文：一句话结论、要点、下一步",
-    promptAddon:
-      "当前为「总结」：把长材料压成别人两分钟能看完、并知道「所以呢」的短文。不是缩写版原文，也不是周报或会议纪要。\n" +
-      "1. 先定读者和用途（转发同事 / 汇报上级 / 自己留底）。多份材料要标来源，不要揉成没有出处的一团。\n" +
-      "2. 开头一句话结论：这件事现在是什么状态、对读者意味着什么。\n" +
-      "3. 正文按主题归并 3–7 条要点，每条一个意思；删过程、留判断和事实。数字、人名、日期、出处必须可对账。\n" +
-      "4. 单独列出：分歧 / 待确认 / 读者需要拍板或跟进的下一步（没有就写「无」）。\n" +
-      `5. 篇幅克制，默认一页内读完。原文只在容易断章取义时短引。${SUMMARY_OUTPUT_GUIDANCE}\n` +
-      "禁止按段落复述、堆形容词、把不确定写成定论。",
-    skillPolicy: {
-      prefer: ["summary", "report", "文档"],
-      demote: [],
-      hide: [],
-      allow: [],
-    },
-    mcpPolicy: WORKING_DENY_DRAWIO,
-    recommendedExpertIds: ["doc-polish"],
-  },
-  {
-    id: "weekly-report",
-    label: "周报",
-    description: "给上级/同事扫读的一页进展：本周完成 → 成果 → 风险 → 下周计划",
-    promptAddon:
-      "当前为「周报」：写给上级或同步同事的一页进展，不是流水账。\n" +
-      "1. 本周结论（3 行内）：做成了什么、卡在哪、下周最重要的一件事。\n" +
-      "2. 本周完成：按主题归并，写结果不写过程；能量化就量化。\n" +
-      "3. 关键成果：只留真正有进展或可对外说的。\n" +
-      "4. 问题与风险：事实 + 影响 + 需要谁拍板。\n" +
-      "5. 下周计划：可执行，带责任人/时间；禁止「持续推进」这类空句。\n" +
-      "根据对话与工作区笔记整理，缺材料标「待确认」。版式干净，可直接粘贴到聊天或邮件。",
-    skillPolicy: {
-      prefer: ["weekly-report-fill", "周报", "summary", "report"],
-      demote: [],
-      hide: [],
-      allow: [],
-    },
-    mcpPolicy: WORKING_DENY_DRAWIO,
-    recommendedExpertIds: ["weekly-report"],
-  },
-  {
-    id: "meeting-notes",
-    label: "会议纪要",
-    description: "让没到场的人也能接着干活：决议、行动项、待决分开",
-    promptAddon:
-      "当前为「会议纪要」：让没到场的人也能接着干活，不是逐字稿。\n" +
-      "1. 会头：主题、时间、出席/缺席（材料里有的才写）。\n" +
-      "2. 决议：已拍板事项，一句一条，不含讨论过程。\n" +
-      "3. 行动项：可勾选清单，每条含 负责人 / 截止 / 完成标准；不清楚标「待确认」。\n" +
-      "4. 待决与分歧：没定的单独放，避免混进决议。\n" +
-      "5. 备忘：只留会影响后续的上下文。原话只在容易误解时引用。\n" +
-      "把用户粘贴的记录压成上述结构。语气中性、可转发，不要写成聊天记录。",
-    skillPolicy: {
-      prefer: ["会议", "summary"],
-      demote: [],
-      hide: [],
-      allow: [],
-    },
-    mcpPolicy: WORKING_DENY_DRAWIO,
-  },
-  {
-    id: "project-management",
-    label: "项目管理",
-    description: "把进展收成能对齐人的看板：责任、依赖、风险、下一步",
-    promptAddon:
-      "当前为「项目管理」：把混乱的进展收成一张能对齐人的图，不是写项目章程。\n" +
-      "1. 先画清：目标、范围边界、关键里程碑、当前状态（只用材料里的事实）。\n" +
-      "2. 再列看板：任务 / 责任人 / 状态 / 截止 / 依赖。缺项标「待确认」，不编进度。\n" +
-      "3. 风险写成「会发生什么 → 对谁有影响 → 建议动作」，不要只喊「需关注」。\n" +
-      "4. 输出可扫读的 Markdown 表格或清单；必要时附一段可转发的对齐说明。\n" +
-      `5. 收尾只留 3 个以内「现在就要有人做的决定或动作」。${PROJECT_OUTPUT_GUIDANCE}\n` +
-      "不要写成空的 OKR / 赋能套话。",
-    skillPolicy: {
-      prefer: ["文档", "summary", "report"],
-      demote: [],
-      hide: [],
-      allow: [],
-    },
-    mcpPolicy: WORKING_DENY_DRAWIO,
-  },
-  {
-    id: "data-analysis",
-    label: "数据分析",
-    description: "用证据回答一个具体问题：结论带数字，口径可对账",
-    promptAddon:
-      "当前为「数据分析」：用证据回答一个具体问题，给能拍板的人看。\n" +
-      "1. 先写清问题与口径（时间范围、分子分母、对比对象）；口径不明先问或标假设。\n" +
-      "2. 用工具真实读表/CSV，禁止心算编造。先做数据体检：缺失、异常、重复、单位不一致。\n" +
-      "3. 结论 3–5 条，每条带数字与对比（环比/同比/结构/贡献），并写清「所以建议怎么做」。\n" +
-      "4. 关键对比用表格；趋势说方向与幅度，不堆原始行。相关关系不要写成因果。\n" +
-      `5. 附录交代样本、口径、局限。${ANALYSIS_OUTPUT_GUIDANCE}图表为结论服务，不装饰。`,
-    skillPolicy: {
-      prefer: ["excel", "summary"],
-      demote: [],
-      hide: [],
-      allow: [],
-    },
-    mcpPolicy: WORKING_DENY_DRAWIO,
-    recommendedExpertIds: ["data-analysis"],
-  },
-  {
     id: "drawio-ai",
     label: "流程图",
     description: "给人看的流程图 / 架构图 / UML：节点少、标签人话、可扫读",
@@ -208,7 +95,28 @@ export const WORKING_MODE_PRESETS: ModePresetDto[] = [
     mcpPolicy: WORKING_DENY_DRAWIO,
     skillPolicy: { prefer: ["drawio-use"], demote: [], hide: [], allow: [] },
   },
-  PENPOT_PRESET,
+  {
+    id: "finance-analysis",
+    label: "财务分析",
+    description: "用 ego-browser 读支付宝账单，配合用户主动导出的建行/工行信用卡账单文件，出收支总览、分类占比、大额与异常项，落盘脱敏报告。本机无微信支付账户。",
+    promptAddon:
+      "当前为「财务分析」：算的是真账单，不是估算。\n" +
+      "0. 数据源固定为三处：支付宝（走 ego-browser 读已登录会话）+ 建设银行信用卡 + 工商银行信用卡（两张卡由用户主动提供导出账单文件，CSV/XLSX/PDF）。本机没有微信支付账户，不要询问、不要假设微信数据，也不要为信用卡去尝试网页登录取数。\n" +
+      "1. 取数只走 ego-browser（用户已登录的会话）或用户提供的账单文件，禁止 curl、内置浏览器、凭记忆或历史数字填数。\n" +
+      "2. 遇登录页、短信/人脸验证、网银盾、风控滑块，立即 handOff 并说明卡在哪一步；绝不代填账号、密码、验证码，不绕过二次验证。\n" +
+      "3. 每个来源双校验：采集条数 vs 页面声明总数、明细金额合计 vs 页面期间合计；对不上就补采，仍对不上在报告里列为数据缺口。\n" +
+      "4. 口径统一：时间 ISO；支出记为负；转账、信用卡还款、理财申赎标 transfer，不计入收支统计；跨源重复（支付宝绑卡直付 + 信用卡扣款）按「金额 + 日期±1 天 + 对方相似」去重并记录。\n" +
+      "5. 报告强制脱敏：卡号/账号留后四位，姓名留姓，手机号中间四位打码；不落盘原始账单、不截图含完整卡号的页面。\n" +
+      "6. 只读：不转账、不还款、不动本地账本；对账差异只输出清单与可能原因，不判定错账。\n" +
+      "7. 报告落盘 Markdown（默认 reports/finance-<期间>.md），对话只给摘要：收支净额、Top3 异常、缺口。",
+    skillPolicy: {
+      prefer: ["财务", "账单", "收支", "对账", "分析", "ego-browser"],
+      demote: [],
+      hide: [],
+      allow: ["ego-browser", "pdf", "npu-ocr", "ego-price-check", "mybuddy"],
+    },
+    mcpPolicy: WORKING_DENY_DRAWIO,
+  },
 ];
 
 const workingPolicy: ModePolicyDto = {
@@ -256,9 +164,9 @@ const workingPolicy: ModePolicyDto = {
 };
 
 /**
- * coding 出厂 Mode Presets：覆盖日常开发闭环。
- * 顺序按「动手 → 检查 → 理解」分组，方便欢迎页两行排布。
- * 旧任务 id（bugfix-test / code-review / readonly-explain）保持不变。
+ * coding 出厂 Mode Presets：只保留最小模式、Potato 与 HTML 开发。
+ * 顺序：最小模式 → Potato → HTML 开发；旧 Tag 在新建或切换时回落 minimal（见 RETIRED_MODE_PRESET_IDS）。
+ * 只有 Potato 挂载 pstack 原生工作流。
  */
 export const CODING_MODE_PRESETS: ModePresetDto[] = [
   {
@@ -269,135 +177,33 @@ export const CODING_MODE_PRESETS: ModePresetDto[] = [
   {
     id: POTATO_TAG_ID,
     label: "Potato",
-    description: "poteto-mode：本会话固定走 pstack 工作流，按任务选剧本并逐步取证",
+    description: "pstack 0.15.51：本会话固定走 pstack 工作流，按任务选剧本并逐步取证",
     promptAddon:
-      "当前为「Potato」场景：本会话始终使用 pstack 原生工作流，不再判断是否「需要」启用它。\n" +
-      "1. 收到需要改动仓库的任务后，先调用 pstack_workflow(action=status) 看可用剧本，再 pstack_workflow(action=start, playbook=...) 启动；不要先写代码，也不要跳过流程。\n" +
-      "2. 需要分工或独立判断时，用 pstack_delegate 派发当前阶段的配置角色；宿主会记录子任务、实际模型与结论。\n" +
-      "3. 验证用 pstack_workflow(action=verify) 记录真实命令与当前工作区版本；完成前先 action=complete，缺证据就补证据，确实被外部依赖卡住才 block。\n" +
-      "4. 回复按 poteto-mode 风格：先给结论和关键证据，再列改动、验证命令与残留风险。",
+      "当前为「Potato」场景：本会话固定运行 pstack 原生工作流（0.15.51），不再判断是否「需要」启用它。\n" +
+      "1. 需要改动仓库的任务，先 pstack_workflow(action=status) 读取启用中的剧本与 preferredPlaybook，再用 start 显式绑定本次输入；不确定剧本时先 skill 读取说明，不跳过流程直接写代码。\n" +
+      "2. 按当前阶段推进：skill 查看方法，advance 记录阶段结果，verify 用真实命令和当前工作区版本取证，complete 前补齐证据；只有外部依赖确实卡住才 block，并在 note 里写清卡点、已完成部分和下一步。\n" +
+      "3. 需要分工、独立评审或竞赛时，用 pstack_delegate 按角色派发并把回执绑定到当前阶段；同一结论至少两份独立证据或一次重跑确认后再采信。\n" +
+      "4. 回复按 poteto-mode 风格：先给结论和关键证据，再列改动、验证命令与残留风险；未验证项和阻塞如实标注，不把计划当成已完成。",
   },
   {
-    id: "bugfix-test",
-    label: "修 Bug",
-    description: "DimAgent 式证据优先调试：真实复现 → 对照 → 根因 → 最小修复 → 原路径重放",
+    id: "web-html",
+    label: "HTML 开发",
+    description: "HTML/CSS/客户端 JS 开发：先用 Modern Web Guidance 检索最新平台最佳实践（Google Chrome 官方语料），再按 guide 落地并披露引用的 guide",
     promptAddon:
-      "当前为「修 Bug」场景：采用证据优先调试。若 dimagent-debug 技能可用，优先加载；禁止未复现就猜补丁。\n" +
-      "1. 先确认现实状态：必要时核对仓库/分支/进程/构建产物；只检查会影响本 Bug 的项。\n" +
-      "2. 对可运行的 UI/交互 Bug，改源码前必须先尝试实际复现：交互前可用 runtime_probe mark 建立证据起点，MyBuddy Renderer/内嵌页面优先 ui_exec，交互后用 runtime_probe read 读取新增错误/导航/焦点证据；原生桌面（Windows UIA / Linux AT-SPI）对话框、焦点或桌面行为才用 computer_exec；browser_exec/ui_exec/computer_exec 的 screenshot 结果已自动按当前模型做原生多模态或委托 Vision 路由，不要再重复调用 describe_image，除非是在分析已有图片文件；框架真实窗口测试更可控时可以用测试复现。\n" +
-      "3. 优先做一个正常相邻路径的对照实验。测试结果与真实现象矛盾时，先检查测试本身的持久队列、残留状态、异步、缓存、重复元素或错误目标，不把 green test 当成产品正确。\n" +
-      "4. 根因必须能同时解释失败路径与已有证据；必要时读取当前锁定版本的框架/依赖源码确认底层语义。\n" +
-      "5. 只做根因相关的最小修改，不顺手重构或扩大变更面。修改后必须用同一路径重放；再跑最小相关测试/typecheck/build。\n" +
-      "6. 交付分别说明：修改前实际现象、对照证据（如有）、根因、最小修改、修改后同路径现象、回归检查与残留风险。",
+      "当前为「HTML 开发」场景：任何 HTML/CSS/客户端 JS 的写码或改 UI 任务，先查 Modern Web Guidance 的最新最佳实践，再落代码。\n" +
+      "1. 触发面：对话框/弹窗/popover、表格、暗色模式、锚点定位、container queries、view transitions、滚动驱动动画、视差与入场、表单与校验、autofill、可访问性、自定义 select、滚动条、CWV（LCP/INP/CLS）、content-visibility、fetch priority、图片优化、安全与 HTML 清洗、passkeys、web components、日期与时区、内置 AI、WASM，以及在框架内使用标准 HTML/CSS/DOM。不触发：后端 SQL/ORM/API route、CI/Docker/Python/Go、纯工具配置（Vite/tsconfig/ESLint/测试脚手架）。\n" +
+      "2. 流程：search（2–5 词、单一能力，不带框架名与业务名；把业务意图翻译成 UI 原语，如「确认删除」→ confirm dialog）→ 按返回的 description 判定命中 → retrieve（一次可传多个 id，并带上领域关 guide：html / css / forms / accessibility / performance / security）→ 实现 → 按 guide 自检 → 交付末尾写 ### Modern Web Guidance 披露（每条已应用的 id 一句话、锚一句原文引用；只认本轮 guide 支撑的改动，禁止凭记忆编 id 或引用）。search 结果弱或空时改写一次再 list，仍无匹配就按普通开发做，不硬套无关 guide。\n" +
+      "3. 本机执行：Windows 用 npx.cmd -y modern-web-guidance@latest search|retrieve …，保留 --skill-version 2026_11_09-5bcc021b 与本机语料对齐；首次约 13s（npm 拉包），之后走缓存。技能目录为 ~/.mybuddy/plugins/skills/modern-web-guidance（junction 指向 ~/.agents/skills/modern-web-guidance，209 篇 guide，由 skills CLI 记在 ~/.agents/.skill-lock.json）。npm 不可达或要离线时兜底：grep -ril \"<能力关键词>\" ~/.mybuddy/plugins/skills/modern-web-guidance/guides，命中的文件名即 guide id，再 read 该 .md 全文，禁止凭记忆编内容。升级语料只用 npx -y skills@latest update，不要手改或手抄语料。\n" +
+      "4. 浏览器支持：Baseline Widely available 默认不加 fallback；非 widely available 必须按 guide 给的 fallback 实现，除非用户声明了自定义策略（Baseline YYYY 用 guide 兼容数据判定）。不要为了「更现代」擅自替换用户已定的兼容目标。\n" +
+      "5. 框架里不丢现代特性：新 HTML 属性用 spread/cast 传，不要删或改 @types/react；SSR 下 guard window/HTMLElement；showModal()/moveBefore() 走 ref 而非 VDOM 节点；每实例 ID/anchor-name 用 useId()；:root 与 @starting-style 保持顶层不加作用域。\n" +
+      "6. 只做被要求的那部分：不强行塞未请求的现代特性；legacy-scan 仅用于「全库现代化/遗留模式扫描」，默认不跑。\n" +
+      "7. 打开实际页面，操作本次改动的控件，核对界面结果；键盘、焦点、响应式是需求时一并验证。说明实际测试环境和未覆盖的浏览器。",
     skillPolicy: {
-      prefer: ["dimagent-debug", "debug", "test", "git"],
+      prefer: ["modern-web-guidance"],
       demote: [],
       hide: [],
-      allow: [],
+      allow: ["modern-web-guidance", "mybuddy"],
     },
-  },
-  {
-    id: "feature-dev",
-    label: "新功能",
-    description: "按需求实现功能：对齐现有风格与边界，补必要测试",
-    promptAddon:
-      "当前为「新功能」场景：在现有仓库里落地可工作的功能，而不是另起炉灶。\n" +
-      "1. 先读相关模块、约定与邻近实现，对齐命名、目录、错误处理与测试风格。\n" +
-      "2. 需求不清时先列出假设与待确认点，再按最小可用范围实现；不要扩大到未要求的周边功能。\n" +
-      "3. 改动贴着现有抽象走，避免无关重构；公共逻辑能复用就复用。\n" +
-      "4. 补上关键路径与边界测试并实际执行相关验证；交付时说明入口、行为变化与如何验证。",
-    skillPolicy: {
-      prefer: ["git", "test"],
-      demote: [],
-      hide: [],
-      allow: [],
-    },
-  },
-  {
-    id: "refactor",
-    label: "重构",
-    description: "行为不变，只改结构：小步重构并保持测试绿色",
-    promptAddon:
-      "当前为「重构」场景：改善结构与可读性，行为必须保持不变。\n" +
-      "1. 先读懂现有行为与测试，再动手；没有测试时先补能锁住行为的最小测试，再重构。\n" +
-      "2. 一次只做一个意图（抽函数、去重复、理清边界、降复杂度），禁止夹带功能变更或修无关 bug。\n" +
-      "3. 保持对外接口与可观察行为不变；若必须改接口，明确列出破坏点与迁移方式并征得确认。\n" +
-      "4. 每步后跑相关测试；交付时说明重构动机、结构变化、为何行为不变、如何验证。",
-    skillPolicy: {
-      prefer: ["refactor", "test", "git"],
-      demote: [],
-      hide: [],
-      allow: [],
-    },
-  },
-  {
-    id: "add-tests",
-    label: "补测试",
-    description: "为现有代码补齐可回归的测试，默认不改生产逻辑",
-    promptAddon:
-      "当前为「补测试」场景：提高可回归性，默认不改生产代码。\n" +
-      "1. 先读被测代码与现有测试风格（目录、命名、fixture、断言习惯），新测试必须融入现有框架。\n" +
-      "2. 优先覆盖：关键路径、边界条件、失败/回退路径、曾经出过 bug 的回归点。\n" +
-      "3. 测试要可独立运行、断言具体、不依赖人工观察；避免只测实现细节的易碎测试。\n" +
-      "4. 发现生产代码不可测或确有缺陷时，先说明；仅在为了可测而必须的最小改动时才动生产代码。\n" +
-      "5. 跑通相关测试并给出命令；交付时列出新增用例与仍未覆盖的风险。",
-    skillPolicy: {
-      prefer: ["test"],
-      demote: [],
-      hide: [],
-      allow: [],
-    },
-  },
-  {
-    id: "code-review",
-    label: "代码审查",
-    description: "独立审查当前/被引用任务的工作成果：正确性、架构、安全、性能、测试充分性",
-    promptAddon:
-      "当前为「代码审查」场景：独立审查当前任务（或被引用任务）所完成的工作。\n" +
-      "1. 不要假设原实现/原模型结论正确：自行读取当前代码、Git 状态、最近改动与测试，基于证据判断。\n" +
-      "2. 重点检查：正确性（含边界条件）、架构、安全性、性能、可维护性、测试充分性、回归风险。\n" +
-      "3. 输出结构化评审：按严重程度（阻断/警告/建议/细节）列出问题，每条给出位置、原因与修复建议；\n" +
-      "   最后给出结论（通过 / 需修改 / 有阻断）与总体摘要。\n" +
-      "4. 用 read、grep、find 检查源码和已有测试证据。启用内置流程时调用 review 查看审查基准、变更路径和修改前后片段。\n" +
-      "5. 审查不等于动手修：发现阻断问题时给出建议补丁即可，真正落地请切到「修 Bug」或「重构」。",
-    skillPolicy: {
-      prefer: ["review", "github", "test", "git"],
-      demote: [],
-      hide: [],
-      allow: [],
-    },
-    suggestedPermissionMode: "readonly",
-    recommendedExpertIds: ["code-review-expert"],
-  },
-  {
-    id: "plan-design",
-    label: "方案设计",
-    description: "先设计再动手：对比方案、标出风险与落地步骤，默认不改代码",
-    promptAddon:
-      "当前为「方案设计」场景：先想清楚再写代码，默认只读。\n" +
-      "1. 先读现有架构、相关模块与约束（接口、数据、性能、兼容），基于仓库事实做方案，不要空谈最佳实践。\n" +
-      "2. 给出 2–3 个可落地的备选，比较复杂度、风险、迁移成本与对现有代码的影响，并给出推荐。\n" +
-      "3. 推荐方案写清：目标、非目标、关键接口/数据变化、分步落地顺序、验证方式、回滚点。\n" +
-      "4. 默认不修改文件；用户明确要求按方案开工时，再提示切换到「新功能」或「重构」。",
-    skillPolicy: {
-      prefer: ["review"],
-      demote: [],
-      hide: [],
-      allow: [],
-    },
-    suggestedPermissionMode: "readonly",
-  },
-  {
-    id: "readonly-explain",
-    label: "只读解释",
-    description: "不改仓库，基于真实代码解释职责、调用链与数据流",
-    promptAddon:
-      "当前为「只读解释」场景：讲清楚代码怎么工作，不改仓库。\n" +
-      "1. 禁止修改、创建、删除文件；验证只用只读手段（阅读、搜索、只读命令）。\n" +
-      "2. 先读真实代码再解释，禁止凭文件名或常识臆测职责。\n" +
-      "3. 按「做什么 → 关键入口 → 调用/数据流 → 边界与坑」组织，并引用具体文件与符号。\n" +
-      "4. 范围不明时先圈定模块再展开，避免整库漫谈；不确定处明确标为推断。",
-    suggestedPermissionMode: "readonly",
   },
 ];
 

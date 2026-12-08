@@ -1,13 +1,23 @@
 import assert from "node:assert/strict";
 import { MODE_SEEDS } from "../src/main/agent/mode-defaults";
 import { RuntimeRequirementOrchestrator } from "../src/main/professional-tools/RuntimeRequirementOrchestrator";
+import type { ModePresetDto } from "../src/shared/mode-profile";
 import type { ManagedToolProviderId, ProfessionalToolStatusDto } from "../src/shared/professional-tools";
 
-// Exercise readiness with the real Penpot preset after its move to office.
-const officePreset = MODE_SEEDS.working.policy.presets!.find(preset => preset.id === "web-prototype")!;
+// Factory office tags declare no managed runtime now; keep the orchestrator gate covered with a synthetic preset.
+const officePreset: ModePresetDto = {
+  id: "penpot-probe",
+  label: "Penpot 探针",
+  mcpPolicy: { mode: "hard", allow: ["penpot"], deny: [] },
+  providerMcpIds: ["penpot"],
+  requiredRuntimes: [{ providerId: "penpot", launchPolicy: "backend", readinessPolicy: "http", openUi: "browser" }],
+};
 const profileStore = {
   getProfile(mode: "working" | "coding" | "general") {
-    return { ...MODE_SEEDS[mode], id: mode, version: "fixture", blocks: [], totalChars: 0, userDir: "", policyPath: "", hasUserOverride: false };
+    const policy = mode === "working"
+      ? { ...MODE_SEEDS.working.policy, presets: [officePreset] }
+      : { ...MODE_SEEDS[mode].policy, presets: [] };
+    return { ...MODE_SEEDS[mode], id: mode, policy, version: "fixture", blocks: [], totalChars: 0, userDir: "", policyPath: "", hasUserOverride: false };
   },
 };
 
@@ -54,13 +64,13 @@ async function main(): Promise<void> {
   const states = orchestrator.listStates();
   const penpot = states.find((item) => item.providerId === "penpot");
   assert(penpot, "declared runtime should be projected into state list");
-  assert(penpot.requiredBy?.includes("web-prototype"), "requiredBy should point to declaring preset");
+  assert(penpot.requiredBy?.includes("penpot-probe"), "requiredBy should point to declaring preset");
   assert.equal(penpot.launch, "backend", "idle state should expose requirement default launch policy");
 
-  orchestrator.onModePresetSelected("general", "web-prototype");
-  await orchestrator.ensurePresetReady(MODE_SEEDS.general.policy.presets?.find(item => item.id === "web-prototype"));
+  orchestrator.onModePresetSelected("general", "penpot-probe");
+  await orchestrator.ensurePresetReady(undefined);
   assert.equal(calls.starts, 0, "Bot Tags never prewarm or wait for MyBuddy managed runtimes");
-  orchestrator.onModePresetSelected("working", "web-prototype");
+  orchestrator.onModePresetSelected("working", "penpot-probe");
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(calls.starts, 1, "preset selection should prewarm declared backend runtime");
 
@@ -69,7 +79,7 @@ async function main(): Promise<void> {
 
   const warnings = orchestrator.previewManagedProviderWarnings(
     officePreset,
-    "web-prototype",
+    "penpot-probe",
     [],
   );
   assert.equal(warnings.length, 1, "preview should warn when provider is not allowed by effective MCP policy");
@@ -77,7 +87,7 @@ async function main(): Promise<void> {
   await assert.rejects(
     orchestrator.prepareManagedProviders(
       officePreset,
-      "web-prototype",
+      "penpot-probe",
       [],
     ),
     /没有放行|not allow/i,
@@ -86,7 +96,7 @@ async function main(): Promise<void> {
 
   await orchestrator.prepareManagedProviders(
     officePreset,
-    "web-prototype",
+    "penpot-probe",
     ["penpot"],
   );
   assert.equal(calls.prepares, 1, "allowed managed provider should be prepared exactly once");
@@ -100,7 +110,7 @@ async function main(): Promise<void> {
   const noRuntime = new RuntimeRequirementOrchestrator(profileStore);
   const missingWarnings = noRuntime.previewManagedProviderWarnings(
     officePreset,
-    "web-prototype",
+    "penpot-probe",
     ["penpot"],
   );
   assert.equal(missingWarnings.length, 1, "preview should warn when professional runtime is not attached");

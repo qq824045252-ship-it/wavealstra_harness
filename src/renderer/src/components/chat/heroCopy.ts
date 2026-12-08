@@ -8,6 +8,7 @@ export const HERO_SUBTITLE: Record<WelcomeMode, string> = {
 
 const HERO_HEADLINE: Record<string, string> = {
   "general-office": "先写成能发出去的东西",
+  "finance-analysis": "先把账单算对",
   summary: "先收成一页能看完的",
   "weekly-report": "先把这周说清楚",
   "meeting-notes": "先让没到场的人也能接着干",
@@ -16,6 +17,7 @@ const HERO_HEADLINE: Record<string, string> = {
   "drawio-ai": "先画成一张能扫读的图",
   "bugfix-test": "先把这个 bug 钉住",
   potato: "先让流程带着做完",
+  "web-html": "先把页面写成真的",
   "feature-dev": "先按现有风格把功能落地",
   refactor: "先改结构，行为保持不变",
   "add-tests": "先把该补的测试补上",
@@ -32,6 +34,7 @@ export function heroHeadline(mode: WelcomeMode, presetId: string | null | undefi
 
 const HERO_SUBLINE: Record<string, string> = {
   "general-office": "结论先行，做成能直接转发的成品",
+  "finance-analysis": "真账单取数，脱敏落盘",
   summary: "一句话结论、要点、下一步",
   "weekly-report": "完成、成果、风险、下周计划",
   "meeting-notes": "决议、行动项、待决分开写",
@@ -40,6 +43,7 @@ const HERO_SUBLINE: Record<string, string> = {
   "drawio-ai": "节点少、标签人话、能扫读",
   "bugfix-test": "复现、最小改动、用测试验证",
   potato: "固定走 pstack 流程，逐步取证",
+  "web-html": "先查 Modern Web Guidance 再落代码",
   "feature-dev": "对齐现有风格和边界再动手",
   refactor: "小步重构，对外行为不变",
   "add-tests": "补回归测试，默认不改生产代码",
@@ -131,6 +135,18 @@ const HERO_SUGGESTIONS_BY_PRESET: Record<string, string[]> = {
     "按阶段推进并逐步验证",
     "完成前补齐验证证据",
   ],
+  "web-html": [
+    "做一个带动画的下拉菜单",
+    "帮我检查这个页面的无障碍",
+    "用 container queries 重排卡片",
+    "优化首屏 LCP 与图片加载",
+  ],
+  "finance-analysis": [
+    "把支付宝和两张信用卡账单合并对账",
+    "算这个月的收支净额和分类占比",
+    "找出大额与异常支出",
+    "出一份脱敏的月度财务报告",
+  ],
   "feature-dev": [
     "按现有风格实现这个需求",
     "先对齐边界，再动手改",
@@ -184,6 +200,7 @@ export function heroSuggestions(mode: WelcomeMode, presetId: string | null | und
 
 const HERO_PLACEHOLDER_BY_PRESET: Record<string, string> = {
   "general-office": "拖入文件，或说你想写成什么",
+  "finance-analysis": "拖入账单文件，或说清统计期间",
   summary: "把材料拖进来，或说你想总结什么",
   "weekly-report": "说说本周做了什么，或拖入材料",
   "meeting-notes": "拖入会议记录，或说要点",
@@ -192,6 +209,7 @@ const HERO_PLACEHOLDER_BY_PRESET: Record<string, string> = {
   "drawio-ai": "描述你想画的流程或结构",
   "bugfix-test": "贴上报错，或说哪里坏了",
   potato: "说说要改什么，流程会接管",
+  "web-html": "说说要做的页面或交互",
   "feature-dev": "说说要做的功能和边界",
   refactor: "指出要整理的代码范围",
   "add-tests": "指出要补测试的代码",

@@ -6,6 +6,10 @@ import type { ModePresetDto } from "../mode-profile";
  */
 export type CodingTag = Pick<ModePresetDto, "id">;
 
+/**
+ * 这些只读 Tag 已退出出厂（见 RETIRED_MODE_PRESET_IDS），但历史任务仍可能带着旧 id；
+ * 保留判定，避免恢复旧任务时误开到可写流程。
+ */
 export function readOnlyCodingTag(id?: string | null): boolean {
   return id === "code-review" || id === "plan-design" || id === "readonly-explain";
 }

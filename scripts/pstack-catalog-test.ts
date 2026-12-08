@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import {
   normalizePstackSettings, pstackDecisionLogPath, pstackExcludedModels, PSTACK_PLAYBOOKS, PSTACK_ROLES, PSTACK_ROLE_COUNT_MAX,
-  PSTACK_SKILLS, resolvePstackRole, THERMOS_CRITERIA, validatePstackPlan, validatePstackSettings,
+  PSTACK_SKILLS, PSTACK_VERSION, resolvePstackRole, THERMOS_CRITERIA, validatePstackPlan, validatePstackSettings,
 } from "../src/shared/pstack";
 import { MAX_PARALLEL_TASKS } from "../src/shared/subagent-execution-policy";
 
-const expectedSkills = `architect arena automate-me benchmark-checklist blast-radius bro correct create-verification-skill figure-it-out how interrogate maintain-verification-skill make-bot-ui no-comments poteto-help poteto-mode
+const expectedSkills = `architect arena automate-me benchmark-checklist blast-radius bro correct create-verification-skill figure-it-out how interrogate maintain-verification-skill make-bot-ui no-comments no-prose poteto-help poteto-mode
 principle-attack-the-premise principle-boundary-discipline principle-build-the-lever principle-encode-lessons-in-structure principle-exhaust-the-design-space principle-experience-first principle-explain-the-number principle-fix-root-causes principle-foundational-thinking principle-guard-the-context-window principle-laziness-protocol principle-make-operations-idempotent principle-migrate-callers-then-delete-legacy-apis principle-minimize-reader-load principle-model-the-domain principle-never-block-on-the-human principle-outcome-oriented-execution principle-prove-it-works principle-redesign-from-first-principles principle-separate-before-serializing-shared-state principle-sequence-verifiable-units principle-subtract-before-you-add principle-test-behavior-not-implementation principle-type-system-discipline
 recall reflect setup-pstack show-me-your-work swarm tdd teach technical-writing typescript-best-practices unslop why thermo-nuclear-code-quality-review`.split(/\s+/);
 const expectedBooks = "authoring-a-skill autonomous-run autopilot-full autopilot-stack babysit bug-fix eval feature hillclimb investigation multi-phase-plan opening-a-pr orchestrate pause-safely perf-issue prototype refactoring runtime-forensics session-pickup shipping trace-forensics visual-parity worktree-cleanup".split(" ");
 const expectedRoles = "feature bug-fix perf-issue hillclimb judgment hardest how-explorer how-explainer why-investigators why-synthesizer reflect-tooling reflect-judgment arena-runners arena-cross-judge swarm-workers architect-runners interrogate-reviewers".split(" ");
 const defaults = normalizePstackSettings();
+assert.equal(PSTACK_VERSION, "0.15.51");
 assert.deepEqual(Object.keys(defaults.skills).sort(), expectedSkills.sort());
 assert.deepEqual(Object.keys(defaults.playbooks).sort(), expectedBooks.sort());
 assert.deepEqual(Object.keys(defaults.roles).sort(), expectedRoles.sort());
@@ -91,4 +92,4 @@ assert.ok(validatePstackPlan(plan.replace("保存 `valid.png`。", ""), planSett
 assert.ok(validatePstackPlan(plan.replace("**Files.**", "**Wrong.**"), planSettings).length);
 assert.ok(validatePstackPlan(plan.replace("**Review gate.** None.", "**Review gate.** 用户确认"), planSettings).some(reason => reason.includes("视频")));
 assert.ok(validatePstackPlan("~~~md\n" + plan + "\n~~~", planSettings).length);
-console.log("PASS native pstack catalog: 52 skills, 23 playbooks, 17 native roles, 8 Thermos criteria, configuration and validation");
+console.log("PASS native pstack catalog: 53 skills, 23 playbooks, 17 native roles, 8 Thermos criteria, configuration and validation");

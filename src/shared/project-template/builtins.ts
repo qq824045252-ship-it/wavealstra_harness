@@ -48,7 +48,7 @@ export const PROJECT_TEMPLATES: readonly ProjectTemplateDefinition[] = [
     name: "软件开发",
     description: "开发、Review、测试与持续维护",
     icon: "💻",
-    taskSuggestions: { recommendedModeId: "coding", recommendedPresetId: "bugfix-test" },
+    taskSuggestions: { recommendedModeId: "coding", recommendedPresetId: "potato" },
     instructions: `# 软件开发模式
 
 ## 角色
@@ -119,7 +119,7 @@ export const PROJECT_TEMPLATES: readonly ProjectTemplateDefinition[] = [
     name: "设计创意",
     description: "UI、网页、流程图与视觉设计",
     icon: "🎨",
-    taskSuggestions: { recommendedModeId: "working", recommendedPresetId: "web-prototype" },
+    taskSuggestions: { recommendedModeId: "coding", recommendedPresetId: "web-html" },
     instructions: `# 设计创意模式
 
 ## 角色

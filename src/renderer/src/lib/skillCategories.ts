@@ -20,7 +20,7 @@ const CATALOG = {
     "projectlibre-gen", "weekly-report-fill", "weekly-summary",
   ],
   "知识与写作": [
-    "academic-translation", "bro", "json-canvas", "knap", "npu-ocr", "obsidian-bases",
+    "academic-translation", "bro", "json-canvas", "knap", "no-prose", "npu-ocr", "obsidian-bases",
     "obsidian-cli", "obsidian-markdown", "teach", "technical-writing", "unslop", "why",
   ],
   "媒体创作": [

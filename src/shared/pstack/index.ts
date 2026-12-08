@@ -1,4 +1,6 @@
 export * from "./types";
+/** Upstream pstack release this bundled catalog tracks. */
+export const PSTACK_VERSION = "0.15.51";
 export { PSTACK_SKILLS } from "./skills";
 export { PSTACK_PLAYBOOKS } from "./playbooks";
 export { PSTACK_PLAN_GUIDE, validatePstackPlan } from "./plan";

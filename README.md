@@ -37,10 +37,11 @@ MyBuddy (`wavealstra_harness`) 是一个基于 Electron + React + TypeScript 构
 | 情景模式 | 标识 (`mode`) | 适用场景 | 策略重点 |
 | --- | --- | --- | --- |
 | 日常办公 | `working` | 默认模式，适用于文档处理、日常问答与综合检索 | 启用通用办公技能与基础知识库检索 |
-| 代码开发 | `coding` | 软件工程、代码重构、终端调试与仓库分析 | 使用内置 PStack / thermos 流程及开发能力，行为取决于已保存的标签和配置 |
+| 代码开发 | `coding` | 软件工程、代码重构、终端调试与仓库分析 | 标签只保留最小模式、Potato（内置 pstack 0.15.51）与 HTML 开发 |
 | 通用模式 | `general` | 通用 Agent 任务 | 标签选择工具呈现方式，仍使用 Pi Durable 执行 |
 
 - **前置硬隔离**：每个情景模式（及自定义标签预设）均可绑定独立的 `skillPolicy` 与 `mcpPolicy`，支持白名单（`allow`）、黑名单（`hide` / `deny`），其中 MCP 策略支持 `hard` 级别——在会话创建时直接跳过 Adapter 注入，而非仅仅依赖 System Prompt 事后提醒。
+- **出厂标签**：办公模式 = 通用办公 / 流程图 / 财务分析；代码开发 = 最小模式 / Potato（pstack 0.15.51）/ HTML 开发。旧标签 id 在读取时回落到该模式默认标签。
 
 ### 3. 多层记忆内核与跨端协同（Multi-Tiered Memory Kernel）
 

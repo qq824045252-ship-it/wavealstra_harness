@@ -102,8 +102,8 @@ try {
   });
 
   test("non-minimal coding tags still inject their preset prompt", () => {
-    const bugfix = resolveModePreset(migrated.policy, "bugfix-test");
-    assert(bugfix?.promptAddon);
+    const potato = resolveModePreset(migrated.policy, "potato");
+    assert(potato?.promptAddon);
     const trace = assemblePrompt({
       welcomeMode: "coding",
       profile: migrated,
@@ -111,10 +111,10 @@ try {
       permissionMode: "default",
       platform: process.platform,
       memoryEnabled: false,
-      modePreset: { id: bugfix.id, label: bugfix.label, content: bugfix.promptAddon },
+      modePreset: { id: potato.id, label: potato.label, content: potato.promptAddon },
     } as any);
     assert(trace.segments.some((segment) => segment.id === "modePreset"));
-    assert(trace.appendParts.some((text) => text.includes("场景预设：修 Bug")));
+    assert(trace.appendParts.some((text) => text.includes("场景预设：Potato")));
   });
 } finally {
   mkdirSync("artifacts/pi-minimal-mode", { recursive: true });

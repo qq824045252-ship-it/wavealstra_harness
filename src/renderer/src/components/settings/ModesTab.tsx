@@ -672,7 +672,7 @@ function PresetEditor({
               onChange={(e) =>
                 patch({ id: e.target.value.trim().toLowerCase().replace(/[^\w\u4e00-\u9fa5-]+/g, "-") })
               }
-              placeholder="如：web-prototype"
+              placeholder="如：finance-analysis"
             />
           </label>
         </div>

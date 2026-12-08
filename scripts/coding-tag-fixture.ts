@@ -10,7 +10,7 @@ const value = "module.exports = n => n + n;\n";
  * coding Tag 矩阵：只有 potato 挂载 pstack；其余 Tag 不应出现任何 pstack 工具或指令。
  * 剧本不再按 Tag 映射，potato 由 poteto-mode 的 preferredPlaybook 提示、start 时显式点名。
  */
-export const tagCases = ["potato", "minimal", "bugfix-test", "readonly-explain"] as const;
+export const tagCases = ["potato", "minimal", "web-html"] as const;
 
 export function seedTagCase(cwd: string) {
   writeFileSync(join(cwd, "value.cjs"), value);
@@ -52,6 +52,7 @@ export function assertTagCase(id: string, cwd: string, raw: string[]) {
   assert(raw[0].includes("The pstack native workflow for this session."), "potato advertises the native workflow");
   const outputs = parent.flatMap(entries);
   assert(outputs.some(value => value?.phase === "idle" && value.preferredPlaybook === "auto"), "status exposes the configured preferredPlaybook");
+  assert(outputs.some(value => value?.pstackVersion === "0.15.51"), "status exposes the bundled pstack version");
   const finished = outputs.find(value => value?.phase === "complete");
   assert.equal(finished?.playbook, "skill:principle-prove-it-works", JSON.stringify(outputs.at(-1)).slice(0, 350));
   assert.equal(parent.length, 6, "potato finishes the scripted route in exactly six model calls");

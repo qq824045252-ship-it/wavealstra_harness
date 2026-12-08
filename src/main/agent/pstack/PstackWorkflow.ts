@@ -3,7 +3,7 @@ import { createPstackWorkflowHooks, textMessage } from "./PstackWorkflowHooks";
 import { authoredFiles } from "./PstackAuthoredSkills";
 import { Type } from "typebox";
 import { dirname, relative, resolve, sep } from "node:path";
-import { PSTACK_PLAYBOOKS, PSTACK_SKILLS, normalizePstackSettings, validatePstackPlan } from "../../../shared/pstack";
+import { PSTACK_PLAYBOOKS, PSTACK_SKILLS, PSTACK_VERSION, normalizePstackSettings, validatePstackPlan } from "../../../shared/pstack";
 import { createPstackDelegate } from "./PstackDelegate";
 import { codingTagSupportsRoute, readOnlyCodingTag } from "../../../shared/pstack/coding-tags";
 import { isPstackObservation } from "./PstackObservationCommand";
@@ -81,8 +81,8 @@ export function createPstackWorkflow(options: WorkflowOptions) {
             !["status", "skill", "block"].includes(action) && !(action === "start" && args.replace))
           throw new Error("原有流程超出当前只读标签的范围。用 start(replace=true,note) 记录新目标并启动当前标签的流程。");
         if (action === "skill") return success(skillView(settings, args.skill ?? ""));
-        if (action === "status") return success(run ? { ...view(run), preferredPlaybook: defaultRoute, ...(isAutopilot(run.playbook) && { ownerAuditHistory: await recordedOwnerAudits(api, ctx, run.run) }) } : {
-          phase: "idle", preferredPlaybook: defaultRoute,
+        if (action === "status") return success(run ? { ...view(run), pstackVersion: PSTACK_VERSION, preferredPlaybook: defaultRoute, ...(isAutopilot(run.playbook) && { ownerAuditHistory: await recordedOwnerAudits(api, ctx, run.run) }) } : {
+          phase: "idle", pstackVersion: PSTACK_VERSION, preferredPlaybook: defaultRoute,
           playbooks: PSTACK_PLAYBOOKS.filter(s => allowedRoute(s.id)).map(({ id, description }) => ({ id, description })),
           skills: PSTACK_SKILLS.filter(s => allowedRoute("skill:" + s.id)).map(({ id }) => id),
         });

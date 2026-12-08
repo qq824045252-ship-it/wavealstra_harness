@@ -225,7 +225,7 @@ try {
   for (const tag of [undefined, ...agent.getModeProfile("coding").policy.presets!.filter(p => p.id !== POTATO_TAG_ID).map(p => p.id)]) {
     assert(!modePrompt("coding", tag).includes("pstack_workflow"), "Only potato prescribes pstack: " + tag);
   }
-  assert.match(modePrompt("coding", POTATO_TAG_ID), /本会话始终使用 pstack 原生工作流/);
+  assert.match(modePrompt("coding", POTATO_TAG_ID), /本会话固定运行 pstack 原生工作流/);
   assert(modePrompt("coding", legacy.id).includes(legacy.promptAddon));
   assert(!modePrompt("working", POTATO_TAG_ID).includes("pstack_workflow"));
   assert(!modePrompt("general", "native").includes("pstack_workflow"));
@@ -241,7 +241,7 @@ try {
   const firstBody = JSON.parse(requests[firstCodingRequest]);
   assert(firstBody.tools.some((tool: { name: string }) => tool.name === "pstack_workflow"), "potato must mount the pstack tools");
   assert(requests[firstCodingRequest].includes("The pstack native workflow for this session."), "potato must advertise the native workflow");
-  assert(requests[firstCodingRequest].includes("本会话始终使用 pstack 原生工作流"), "potato mode prompt must prescribe the native workflow");
+  assert(requests[firstCodingRequest].includes("本会话固定运行 pstack 原生工作流"), "potato mode prompt must prescribe the native workflow");
   assert(!requests[firstCodingRequest].includes("Optional pstack workflow"));
   assert.equal(parentRounds, workflowCalls.length + 2, "premature answer must trigger a continuation, then complete once");
   const codingResults = requests.slice(firstCodingRequest).flatMap(raw => JSON.parse(raw).input ?? [])
