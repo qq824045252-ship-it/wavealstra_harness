@@ -52,6 +52,8 @@ await cycleResident.runCycle(new AbortController().signal, notice => delivered.p
 await cycleResident.runCycle(new AbortController().signal, notice => delivered.push(notice));
 check("同一天同一类预警只推一次", delivered.length === 4 && new Set(delivered.map(item => item.key)).size === 4);
 check("推送带城市与数据", delivered[0]!.title.includes("杭州") && delivered[0]!.body.includes("°C"));
+const rainNotice = delivered.find(item => item.key.includes(":rain:"));
+check("降雨预警附带峰值时段与实况概览", Boolean(rainNotice && /\d{2}:\d{2}/.test(rainNotice.body) && rainNotice.body.includes("当前") && rainNotice.body.includes("今日")));
 
 const read = await resident().read("hz", new AbortController().signal) as { cities: Array<{ current?: number; alerts?: string[] }> };
 check("对话读取返回城市快照与预警", read.cities[0]?.current === 22 && (read.cities[0]?.alerts?.length ?? 0) === 4);

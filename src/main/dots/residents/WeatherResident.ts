@@ -127,8 +127,17 @@ export class WeatherResident {
     if (snapshot.currentC - lowest >= thresholds.dropC)
       alerts.push({ kind: "drop", city: snapshot.city.name,
         headline: `未来 24 小时降温约 ${Math.round(snapshot.currentC - lowest)}°C（当前 ${Math.round(snapshot.currentC)}°C，最低 ${Math.round(lowest)}°C）` });
-    if (rainiest >= thresholds.rainChance)
-      alerts.push({ kind: "rain", city: snapshot.city.name, headline: `未来 24 小时降雨概率最高 ${Math.round(rainiest)}%` });
+    if (rainiest >= thresholds.rainChance) {
+      const peak = next.find(item => item.precipitationChance === rainiest);
+      const start = next.find(item => item.precipitationChance >= thresholds.rainChance);
+      const clock = (at?: string) => (at && at.length >= 16 ? at.slice(11, 16) : "");
+      const peakClock = clock(peak?.at);
+      const startClock = clock(start?.at);
+      const timing = peakClock
+        ? (startClock && startClock !== peakClock ? `（预计 ${startClock} 起降水，峰值 ${peakClock}）` : `（预计 ${peakClock} 前后）`)
+        : "";
+      alerts.push({ kind: "rain", city: snapshot.city.name, headline: `未来 24 小时降雨概率最高 ${Math.round(rainiest)}%${timing}` });
+    }
     if (windiest >= thresholds.windKmh)
       alerts.push({ kind: "wind", city: snapshot.city.name, headline: `阵风最高约 ${Math.round(windiest)} km/h` });
     if (snapshot.highC >= thresholds.highC)
@@ -194,17 +203,20 @@ export class WeatherResident {
   async runCycle(signal: AbortSignal, deliver: (notice: { key: string; title: string; body: string; source: "Weather" }) => void): Promise<void> {
     const settings = this.dependencies.settings();
     if (!settings?.enabled || !settings.cities.length) return;
-    const day = new Date(this.now()).toISOString().slice(0, 10);
+    const nowDate = new Date(this.now());
+    const day = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, "0")}-${String(nowDate.getDate()).padStart(2, "0")}`;
     for (const city of settings.cities) {
       signal.throwIfAborted();
-      let alerts: WeatherAlert[];
-      try { alerts = this.alertsFor(await this.snapshot(city, signal)); }
+      let snapshot: WeatherSnapshot;
+      try { snapshot = await this.snapshot(city, signal); }
       catch { continue; }
+      const alerts = this.alertsFor(snapshot);
+      const summary = `当前 ${Math.round(snapshot.currentC)}°C（体感 ${Math.round(snapshot.apparentC)}°C）${snapshot.condition} · 今日 ${Math.round(snapshot.lowC)}–${Math.round(snapshot.highC)}°C · 风 ${Math.round(snapshot.windKmh)} km/h`;
       for (const alert of alerts) {
         const key = `weather:${city.id}:${alert.kind}:${day}`;
         if (this.alerted.has(key)) continue;
         this.alerted.add(key);
-        deliver({ key, source: "Weather", title: `Dots · 天气 · ${city.name}`, body: `${alert.headline}。` });
+        deliver({ key, source: "Weather", title: `Dots · 天气 · ${city.name}`, body: `${alert.headline}。\n${summary}` });
       }
     }
   }
