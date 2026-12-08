@@ -35,17 +35,29 @@ export default function BtwPanel({
   const bodyRef = useRef<HTMLDivElement>(null);
   /** 滚动跟随状态机：接近底部才自动跟随；用户上滚后暂停；滚回底部恢复 */
   const [followBottom, setFollowBottom] = useState(true);
+  const programmaticTargetRef = useRef<number | null>(null);
+  const lastScrollTopRef = useRef(0);
+  const wheelUpPendingRef = useRef(false);
 
   // 展开面板时恢复底部跟随（预期用户想看最新内容）
   useEffect(() => {
-    if (!collapsed) setFollowBottom(true);
+    if (!collapsed) {
+      wheelUpPendingRef.current = false;
+      programmaticTargetRef.current = null;
+      setFollowBottom(true);
+    }
   }, [collapsed]);
 
   // 新回复出现 / streaming 增量时，仅在接近底部时自动滚底（不打断向上阅读）
   useEffect(() => {
     const el = bodyRef.current;
     if (!el || collapsed) return;
-    if (followBottom) el.scrollTop = el.scrollHeight;
+    if (!followBottom) return;
+    const target = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (Math.abs(el.scrollTop - target) < 1) return;
+    programmaticTargetRef.current = target;
+    el.scrollTop = target;
+    lastScrollTopRef.current = target;
   }, [
     messages.length,
     messages[messages.length - 1]?.blocks?.length,
@@ -62,11 +74,43 @@ export default function BtwPanel({
   const bringBack = (): void => useBtwStore.getState().bringBackToComposer();
   const roundCount = Math.max(1, messages.filter((m) => m.role === "user").length);
 
-  /** 用户滚动时更新跟随状态：距底部 48px 内恢复跟随，上滚则暂停 */
+  /** 用户滚动时更新跟随状态：小幅上滚立即暂停，向下滚回距底部 48px 内恢复跟随 */
   const handleBodyScroll = (): void => {
     const el = bodyRef.current;
     if (!el) return;
-    setFollowBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 48);
+    if (programmaticTargetRef.current !== null) {
+      const target = programmaticTargetRef.current;
+      const resolved =
+        Math.abs(el.scrollTop - target) <= 2 ||
+        target > Math.max(0, el.scrollHeight - el.clientHeight);
+      programmaticTargetRef.current = null;
+      if (resolved) {
+        lastScrollTopRef.current = el.scrollTop;
+        return;
+      }
+    }
+    const prevTop = lastScrollTopRef.current;
+    lastScrollTopRef.current = el.scrollTop;
+    const delta = el.scrollTop - prevTop;
+    if (delta < 0) {
+      wheelUpPendingRef.current = false;
+      setFollowBottom(false);
+      return;
+    }
+    if (delta > 0) {
+      wheelUpPendingRef.current = false;
+      setFollowBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 48);
+    }
+  };
+
+  const handleBodyWheel = (event: React.WheelEvent<HTMLDivElement>): void => {
+    if (event.deltaY === 0) return;
+    programmaticTargetRef.current = null;
+    if (event.deltaY < 0) {
+      wheelUpPendingRef.current = true;
+    } else {
+      wheelUpPendingRef.current = false;
+    }
   };
 
   const statusBar = (
@@ -153,7 +197,7 @@ export default function BtwPanel({
           <IconX size={14} />
         </button>
       </div>
-      <div className="btw-panel-body" ref={bodyRef} onScroll={handleBodyScroll}>
+      <div className="btw-panel-body" ref={bodyRef} onScroll={handleBodyScroll} onWheel={handleBodyWheel}>
         {messages.map((msg) => (
           <MessageItem key={msg.id} message={msg} btw />
         ))}

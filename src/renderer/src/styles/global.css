@@ -1577,7 +1577,7 @@ html[data-theme="dark"] .extension-top-bar {
   pointer-events: none;
 }
 
-.chat-virtual-rows > [tabindex="-1"]:focus {
+.message-list > [tabindex="-1"]:focus {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: 8px;
@@ -23927,8 +23927,5 @@ html[data-theme="dark"] .chat-column.task-ambient[data-mode="general"] {
 .browser-space-preview > span { margin:auto; }
 
 .desktop-page-loading { min-height: 100%; background: var(--bg); }
-
-/* PR3: skip layout work for settled history rows; the streaming row stays fully measured. */
-.msg-row:not(.streaming) { content-visibility: auto; contain-intrinsic-size: auto 120px; }
 
 .md-chat-fallback { white-space: pre-wrap; }

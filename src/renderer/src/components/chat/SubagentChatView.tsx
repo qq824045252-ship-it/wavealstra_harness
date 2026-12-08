@@ -15,6 +15,19 @@
 import { SubagentSteerReceipts, useSubagentSteer } from "./SubagentSteerReceipts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppStore } from "@/store/appStore";
+import {
+  initialFollowState,
+  onPointerCancel,
+  onPointerDown,
+  onPointerUp,
+  onResetForTask,
+  onScroll as onFollowScroll,
+  onUserScrollDown,
+  onUserScrollUp,
+  onWheelUpCandidate,
+  shouldInferUserScroll,
+  type FollowState,
+} from "@/lib/scrollFollow";
 import { useSubagentRuns } from "@/hooks/useSubagentRuns";
 import MessageItem from "./MessageItem";
 import ChatComposer from "./ChatComposer";
@@ -49,7 +62,9 @@ export default function SubagentChatView({
   const [notice, setNotice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const [followBottom, setFollowBottom] = useState(true);
+  const followStateRef = useRef<FollowState>(initialFollowState());
+  const programmaticTargetRef = useRef<number | null>(null);
+  const lastScrollTopRef = useRef(0);
 
   // 运行中：实时 transcript（事件推送 + 低频兜底轮询）；结束后走结构化结果
   const refreshTranscript = useCallback(async () => {
@@ -92,12 +107,92 @@ export default function SubagentChatView({
     [childMessages, subagentId, taskText, durationLabel],
   );
 
-  // 新内容到达时只在接近底部时跟随，用户上滚阅读不被打断
+  const bottomDistance = useCallback((): number => {
+    const el = bodyRef.current;
+    if (!el) return 0;
+    return el.scrollHeight - el.clientHeight - el.scrollTop;
+  }, []);
+
+  // 切换子代理时重置贴底跟随
+  useEffect(() => {
+    followStateRef.current = onResetForTask(followStateRef.current);
+    programmaticTargetRef.current = null;
+  }, [subagentId]);
+
   useEffect(() => {
     const el = bodyRef.current;
-    if (!el || !followBottom) return;
-    el.scrollTop = el.scrollHeight;
-  }, [rows.length, rows[rows.length - 1]?.blocks.length, followBottom]);
+    if (!el) return;
+    lastScrollTopRef.current = el.scrollTop;
+    const handleScroll = (): void => {
+      if (programmaticTargetRef.current !== null) {
+        const target = programmaticTargetRef.current;
+        const resolved =
+          Math.abs(el.scrollTop - target) <= 2 ||
+          target > Math.max(0, el.scrollHeight - el.clientHeight);
+        programmaticTargetRef.current = null;
+        if (resolved) {
+          lastScrollTopRef.current = el.scrollTop;
+          return;
+        }
+      }
+      const prevTop = lastScrollTopRef.current;
+      lastScrollTopRef.current = el.scrollTop;
+      const delta = el.scrollTop - prevTop;
+      const s = followStateRef.current;
+      if (
+        !s.pointerScrolling &&
+        s.direction === null &&
+        !s.wheelUpPending &&
+        delta !== 0 &&
+        shouldInferUserScroll(delta, bottomDistance())
+      ) {
+        followStateRef.current = delta < 0 ? onUserScrollUp(s) : onUserScrollDown(s);
+      }
+      const next = onFollowScroll(followStateRef.current, bottomDistance(), delta);
+      followStateRef.current = next.follow && next.direction === "down" ? { ...next, direction: null } : next;
+    };
+    const handleWheel = (event: WheelEvent): void => {
+      if (event.deltaY === 0) return;
+      programmaticTargetRef.current = null;
+      followStateRef.current = event.deltaY < 0
+        ? onWheelUpCandidate(followStateRef.current)
+        : onUserScrollDown(followStateRef.current);
+    };
+    const handlePointerDown = (event: PointerEvent): void => {
+      if (event.target !== el && event.pointerType !== "touch") return;
+      programmaticTargetRef.current = null;
+      followStateRef.current = onPointerDown(followStateRef.current, bottomDistance());
+    };
+    const handlePointerUp = (): void => {
+      followStateRef.current = onPointerUp(followStateRef.current, bottomDistance());
+    };
+    const handlePointerCancel = (): void => {
+      followStateRef.current = onPointerCancel(followStateRef.current);
+    };
+    el.addEventListener("scroll", handleScroll, { passive: true });
+    el.addEventListener("wheel", handleWheel, { passive: true });
+    el.addEventListener("pointerdown", handlePointerDown, { passive: true });
+    document.addEventListener("pointerup", handlePointerUp);
+    document.addEventListener("pointercancel", handlePointerCancel);
+    return () => {
+      el.removeEventListener("scroll", handleScroll);
+      el.removeEventListener("wheel", handleWheel);
+      el.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("pointerup", handlePointerUp);
+      document.removeEventListener("pointercancel", handlePointerCancel);
+    };
+  }, [bottomDistance, subagentId]);
+
+  // 新内容到达时只在跟随态贴底，用户上滚阅读（哪怕小幅上滚）不被打断
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el || !followStateRef.current.follow) return;
+    const target = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (Math.abs(el.scrollTop - target) < 1) return;
+    programmaticTargetRef.current = target;
+    el.scrollTop = target;
+    lastScrollTopRef.current = target;
+  }, [rows.length, rows[rows.length - 1]?.blocks.length, subagentId]);
 
   const name = entry?.row.name ?? subagentId;
   const stateLabel = entry === null || entry === undefined
@@ -165,11 +260,6 @@ export default function SubagentChatView({
         <div
           className="message-scroll subagent-chat-scroll"
           ref={bodyRef}
-          onScroll={() => {
-            const el = bodyRef.current;
-            if (!el) return;
-            setFollowBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 48);
-          }}
         >
           {rows.length === 0 ? (
             <div className="sa-empty">

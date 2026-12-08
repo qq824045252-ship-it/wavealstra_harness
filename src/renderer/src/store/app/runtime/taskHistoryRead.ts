@@ -8,6 +8,19 @@ import { taskTitleFromFirstMessage } from "../messages/promptDisplay";
 import { advanceActivity } from "../../../../../../shared/src/activity-time";
 import { hydrateTaskMetadataFromDb } from "./taskHydration";
 
+/**
+ * 正文读回是异步 IPC：期间要让 ChatView 知道「这个会话有历史、正在恢复」，
+ * 否则空正文会被当成首页草稿，整页回落 Hero 再跳回对话。
+ * 仅 UI 态（不落库），读回收尾时清除。
+ */
+export function publishTaskHistoryLoading(context: AppContext, taskId: string, loading: boolean): void {
+  const current = context.get().tasks.find(task => task.id === taskId);
+  if (!current || Boolean(current.historyLoading) === loading) return;
+  context.set(state => ({
+    tasks: state.tasks.map(task => task.id === taskId ? { ...task, historyLoading: loading } : task),
+  }));
+}
+
 /** A later read of this task, or a newer writer, owns its projection. */
 export async function readTaskHistory(
   context: AppContext, taskId: string, accept?: (history: TaskHistoryDto) => void,
@@ -15,8 +28,10 @@ export async function readTaskHistory(
   const { taskHistoryReads, deletedTaskRuntimeTombstones } = context.runtime;
   const current = () => context.get().tasks.find(task => task.id === taskId)?.durable;
   const initial = current();
+  const emptyTranscript = (context.get().tasks.find(task => task.id === taskId)?.messages.length ?? 0) === 0;
   const request = Symbol();
   taskHistoryReads.set(taskId, request);
+  if (emptyTranscript) publishTaskHistoryLoading(context, taskId, true);
   const ownsRead = () => taskHistoryReads.get(taskId) === request && !deletedTaskRuntimeTombstones.has(taskId);
   try {
     const history = await context.getApi()?.agent?.loadTaskHistory?.(taskId);
@@ -34,7 +49,10 @@ export async function readTaskHistory(
     if (!ownsRead() || current() !== initial) return "superseded";
     throw error;
   } finally {
-    if (taskHistoryReads.get(taskId) === request) taskHistoryReads.delete(taskId);
+    if (taskHistoryReads.get(taskId) === request) {
+      taskHistoryReads.delete(taskId);
+      if (emptyTranscript) publishTaskHistoryLoading(context, taskId, false);
+    }
   }
 }
 

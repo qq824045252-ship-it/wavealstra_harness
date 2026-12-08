@@ -34,9 +34,10 @@ const initial = (id: string): DurableBotSnapshot => ({
 });
 
 export async function verify() {
-  const host = new Map(["A", "B"].map(id => [id, initial(id)]));
+  const host = new Map(["A", "B", "C"].map(id => [id, initial(id)]));
   const reads: string[] = [];
   const held: Array<{ id: string; before: number; resolve(history: TaskHistoryDto): void }> = [];
+  let resolveReleasedRead: ((history: TaskHistoryDto) => void) | undefined;
   const page = (id: string, before: number): TaskHistoryDto => ({
     messages: questions(id, Math.max(1, before - 49), before),
     page: { historyId: host.get(id)!.historyId, before: before > 50 ? before - 50 : undefined },
@@ -45,6 +46,8 @@ export async function verify() {
     if (before !== undefined) {
       return new Promise<TaskHistoryDto>(resolve => held.push({ id, before, resolve }));
     }
+    // C 模拟「正文被 LRU 释放后再打开」：读回挂起，直到用例显式放行。
+    if (id === "C") return new Promise<TaskHistoryDto>(resolve => { resolveReleasedRead = resolve; });
     reads.push(id);
     const durable = host.get(id)!;
     return { durable, messages: durable.messages };
@@ -62,7 +65,9 @@ export async function verify() {
     if (deliver) state().applyAgentPatch({ type: "durable_delta", taskId: "A", delta: durableDelta(prev, next, metadata) });
   };
 
-  useAppStore.setState({ tasks: ["A", "B"].map(id => ({ id, title: id, welcomeMode: "general", messages: [], updatedAt: 1 })) });
+  useAppStore.setState({ tasks: ["A", "B", "C"].map(id => ({
+    id, title: id, welcomeMode: id === "C" ? "working" as const : "general" as const, messages: [], updatedAt: 1,
+  })) });
   activate("A");
   const root = createRoot(document.getElementById("root")!);
   const viewport = () => document.querySelector<HTMLElement>(".message-scroll")!;
@@ -99,8 +104,8 @@ export async function verify() {
   });
   const checkWindowSize = () => {
     const ids = rows().map(row => row.id);
-    check(ids.length > 0 && ids.length < 40 && new Set(ids).size === ids.length,
-      "visible transcript must remain bounded and free of duplicate messages: " + ids.length);
+    check(ids.length > 0 && new Set(ids).size === ids.length,
+      "visible transcript must remain non-empty and free of duplicate messages: " + ids.length);
   };
 
   flushSync(() => root.render(<Profiler id="chat" onRender={checkVisibleTask}><ChatView /></Profiler>));
@@ -111,11 +116,67 @@ export async function verify() {
     + "; last offset " + (shown("A", 359) && rowOffset(shown("A", 359)!)));
   await frame();
   check(shown("A", 359)?.getAttribute("aria-setsize") === "100", "opening did not expose exactly the latest 100 messages");
-  check(!shown("A", 261) && held.length === 0, "opening eagerly mounted or fetched old history");
+  check(!shown("A", 236) && held.length === 0, "opening eagerly mounted or fetched old history");
   checkWindowSize();
   const timeline = viewport();
   const composer = document.querySelector("textarea")!;
   const inputY = composer.getBoundingClientRect().y;
+
+  // Scrolling up and down within the mounted rows must never jump or override scrollTop,
+  // and asynchronous layout growth/shrink strictly above the viewport must keep the
+  // currently-read message pinned at the exact same screen offset.
+  {
+    const startTop = timeline.scrollTop;
+    for (let step = 1; step <= 6; step++) {
+      const anchor = visibleRow();
+      check(anchor, "expected a visible anchor row before scrolling up");
+      const beforeOffset = rowOffset(anchor);
+      const beforeTop = timeline.scrollTop;
+      const target = Math.max(480, startTop - step * 240);
+      const wheelDelta = target - beforeTop;
+      timeline.dispatchEvent(new WheelEvent("wheel", { deltaY: wheelDelta, bubbles: true }));
+      timeline.scrollTop = target;
+      await frame();
+      check(Math.abs(timeline.scrollTop - target) <= 1,
+        `scrolling up jumped unexpectedly: expected ${target}, got ${timeline.scrollTop}`);
+      check(Math.abs(rowOffset(anchor) - (beforeOffset - wheelDelta)) <= 2,
+        `scrolling up displaced visible row ${anchor.id}: expected ${beforeOffset - wheelDelta}, got ${rowOffset(anchor)}`);
+    }
+    // Simulate async height growth and shrink strictly above the viewport (e.g. lazy Markdown,
+    // webfonts, Mermaid, or image load): the row being read must not drift.
+    {
+      const reading = visibleRow();
+      const above = rows().find(row => row.getBoundingClientRect().bottom < timeline.getBoundingClientRect().top - 20);
+      check(reading && above, "expected both an above-viewport row and a visible reading row");
+      const beforeReadingOffset = rowOffset(reading);
+      const filler = document.createElement("div");
+      filler.style.height = "420px";
+      above.appendChild(filler);
+      await frame();
+      check(Math.abs(rowOffset(reading) - beforeReadingOffset) <= 2,
+        `above-viewport growth shifted reading row ${reading.id}: expected ${beforeReadingOffset}, got ${rowOffset(reading)}`);
+      filler.remove();
+      await frame();
+      check(Math.abs(rowOffset(reading) - beforeReadingOffset) <= 2,
+        `above-viewport shrink shifted reading row ${reading.id}: expected ${beforeReadingOffset}, got ${rowOffset(reading)}`);
+    }
+    const midTop = timeline.scrollTop;
+    for (let step = 1; step <= 4; step++) {
+      const anchor = visibleRow();
+      check(anchor, "expected a visible anchor row before scrolling down");
+      const beforeOffset = rowOffset(anchor);
+      const beforeTop = timeline.scrollTop;
+      const target = Math.min(startTop, midTop + step * 240);
+      const wheelDelta = target - beforeTop;
+      timeline.dispatchEvent(new WheelEvent("wheel", { deltaY: wheelDelta, bubbles: true }));
+      timeline.scrollTop = target;
+      await frame();
+      check(Math.abs(timeline.scrollTop - target) <= 1,
+        `scrolling down jumped unexpectedly: expected ${target}, got ${timeline.scrollTop}`);
+      check(Math.abs(rowOffset(anchor) - (beforeOffset - wheelDelta)) <= 2,
+        `scrolling down displaced visible row ${anchor.id}: expected ${beforeOffset - wheelDelta}, got ${rowOffset(anchor)}`);
+    }
+  }
 
   await askForEarlier();
   await waitFor(() => rows()[0]?.getAttribute("aria-setsize") === "125",
@@ -178,8 +239,12 @@ export async function verify() {
   }, () => "last human question was not pinned: " + scrollDetails()
     + "; last offset " + (shown("A", 359) && rowOffset(shown("A", 359)!)));
 
-  const chooseHistoryQuestion = async (n: number): Promise<void> => {
-    check(!shown("A", n), "old question should be outside the mounted message range");
+  const chooseHistoryQuestion = async (n: number, expectOffscreen = false): Promise<void> => {
+    if (expectOffscreen) {
+      const existing = shown("A", n);
+      check(!existing || rowOffset(existing) < 0 || rowOffset(existing) > viewport().clientHeight,
+        "old question should be outside the visible viewport before jumping");
+    }
     document.querySelector<HTMLButtonElement>('button[title="历史提问"]')!.click();
     const oldQuestion = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".history-popup-item"))
       .find(button => button.textContent === "A question " + n);
@@ -212,7 +277,7 @@ export async function verify() {
   jump()!.click();
   await waitFor(() => Boolean(shown("A", 368) && shown("A", 371)), "reconnect omitted the recovered middle or the new tail");
 
-  await chooseHistoryQuestion(200);
+  await chooseHistoryQuestion(200, true);
 
   // In-flight pages belong to their activation, even when returning to the same task ID.
   await askForEarlier();
@@ -245,6 +310,71 @@ export async function verify() {
   check(shown("B", 260) && rows().every(row => row.id.startsWith("msg-B-")), "late A or obsolete B history replaced current B");
   check(!mixedCommits.length, "rendered another task's row during a switch: " + mixedCommits);
   checkWindowSize();
+
+  // 正文被 LRU 释放的会话再次打开：历史读回期间必须保持会话外壳，
+  // 不能整页回落到首页 Hero（用户看到的就是“页面像刷新了一样”）。
+  activate("C");
+  const releasedRead = resolveReleasedRead;
+  check(releasedRead, "fixture never issued the released transcript read");
+  check(!document.querySelector(".hero"), "switch to a released transcript flashed the home hero");
+  check(document.querySelector(".chat-column"), "switch to a released transcript dropped the conversation shell");
+  check((document.body.textContent ?? "").includes("正在载入对话"), "released transcript read did not show its loading copy");
+  check(rows().length === 0, "previous task rows stayed mounted while the transcript was read");
+  releasedRead!({ durable: host.get("C")!, messages: host.get("C")!.messages });
+  await waitFor(() => Boolean(shown("C", 359)), "released transcript never appeared");
+  check(!document.querySelector(".hero"), "home hero returned after the released transcript loaded");
+  check(!mixedCommits.length, "rendered another task's row during a switch: " + mixedCommits);
+
+  // Mixed variable-height conversation (short user turns + tall multi-paragraph replies):
+  // scrolling up and down must never jump, snap, or mutate scrollTop from layout/intrinsic-size drift.
+  const longParagraph = Array.from({ length: 12 }, (_, idx) =>
+    `Paragraph ${idx + 1}: variable-height layout stability check across long assistant responses without virtualization.`
+  ).join("\n\n");
+  const mixedMessages: ChatMessageDto[] = [];
+  for (let turn = 1; turn <= 18; turn++) {
+    mixedMessages.push({
+      id: `D-u${turn}`, createdAt: turn * 2 - 1, entryId: String(turn * 2 - 1),
+      role: "user", text: turn % 3 === 0 ? `Long user question ${turn}\n${longParagraph}` : `Short question ${turn}`,
+    });
+    mixedMessages.push({
+      id: `D-a${turn}`, createdAt: turn * 2, entryId: String(turn * 2),
+      role: "assistant", text: turn % 2 === 0 ? longParagraph : `Concise reply ${turn}`, streaming: false,
+    });
+  }
+  const durableD: DurableBotSnapshot = {
+    epoch: "D-writer", revision: 1, historyId: "D-history", backend: "pi-durable", conversationId: "1",
+    busy: false, queued: 0, compacting: false, pendingInputs: [], toolMode: "native",
+    messages: mixedMessages,
+  };
+  host.set("D", durableD);
+  useAppStore.setState(prev => ({
+    tasks: [...prev.tasks, { id: "D", title: "D", welcomeMode: "general", messages: [], updatedAt: 2 }],
+  }));
+  activate("D");
+  await waitFor(() => {
+    const lastUser = document.getElementById("msg-D-u18");
+    return lastUser !== null && Math.abs(rowOffset(lastUser) - 8) <= 2;
+  }, () => "mixed-height task D did not pin latest user turn on opening: " + scrollDetails());
+  await frame();
+  const mixedViewport = viewport();
+  const maxTop = Math.max(0, mixedViewport.scrollHeight - mixedViewport.clientHeight);
+  check(maxTop > 2000, "mixed-height fixture must span multiple screens: " + maxTop);
+  const stepSize = Math.max(220, Math.floor(maxTop / 10));
+  for (let pos = maxTop - stepSize; pos >= 0; pos -= stepSize) {
+    mixedViewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -stepSize, bubbles: true }));
+    mixedViewport.scrollTop = pos;
+    await frame();
+    check(Math.abs(mixedViewport.scrollTop - pos) <= 1,
+      `mixed-height upward scroll jumped: expected ${pos}, got ${mixedViewport.scrollTop}`);
+  }
+  for (let pos = stepSize; pos <= maxTop; pos += stepSize) {
+    mixedViewport.dispatchEvent(new WheelEvent("wheel", { deltaY: stepSize, bubbles: true }));
+    mixedViewport.scrollTop = pos;
+    await frame();
+    check(Math.abs(mixedViewport.scrollTop - pos) <= 1,
+      `mixed-height downward scroll jumped: expected ${pos}, got ${mixedViewport.scrollTop}`);
+  }
+
   root.unmount();
   return { resyncReads, preservedAnchor: originalAnchor.id, inputY };
 }

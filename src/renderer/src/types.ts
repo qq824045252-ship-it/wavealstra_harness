@@ -243,6 +243,11 @@ export interface Task {
   sessionRecovery?: import("../../shared/agent-ipc").SessionHistoryRecoveryDto;
   /** 历史记录完全打不开时的原因（必须显式展示，不能显示成空白会话）。 */
   historyError?: string;
+  /**
+   * 正文不在内存、正在从本地历史读回（LRU 淘汰后再次打开，或重启后首次进入）。
+   * 仅 UI 态、不落库：切换期间用来保持会话外壳，避免回落首页 Hero。
+   */
+  historyLoading?: boolean;
   /** 任务模型曾被模型目录淘汰并自动替换：展示替换事实（from → to）。 */
   modelRecovery?: { from: string; to: string };
   cwd?: string;

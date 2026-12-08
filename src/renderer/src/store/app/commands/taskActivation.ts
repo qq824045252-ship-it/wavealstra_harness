@@ -1,6 +1,6 @@
 import { DOTS_TASK_ID } from "../../../../../shared/dots";
 import { mapTaskRowToTask } from "../tasks/taskMapper";
-import { readTaskHistory } from "../runtime/taskHistoryRead";
+import { publishTaskHistoryLoading, readTaskHistory } from "../runtime/taskHistoryRead";
 import { evictIdleTaskTranscripts, recordTaskTranscriptUse } from "../runtime/taskTranscriptCache";
 import { defaultModePresetId } from "../../../../../shared/mode-profile";
 import { setHistoryArtifactHints } from "../../../lib/messageArtifactReconcile";
@@ -73,6 +73,9 @@ export function createTaskActivationActions(
           ? task.modelId
           : s.activeModelId;
       const keepPanel = s.panelPinned && s.panelOpen;
+      // 正文已被 LRU 释放 / 重启后尚未 hydrate：先置「读回中」，让页面保持会话外壳，
+      // 与下面的 setActiveTask 同批渲染，避免整页先回首页再跳回对话。
+      if (!hasMessages) publishTaskHistoryLoading(storeContext, id, true);
       set({
         activeTaskId: id,
         answerRuleTurnTarget: undefined,

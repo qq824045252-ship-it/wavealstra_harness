@@ -77,17 +77,6 @@ const TURN_TOP_OFFSET = 8;
 const RECENT_CHAT_ROWS = 100;
 const OLDER_HISTORY_EDGE_PX = 360;
 
-/** An explicit jump mounts estimated rows. Release it after the adjacent rows measure. */
-function settleChatPlacement(place: () => void, finish: () => void): () => void {
-  let remaining = 3;
-  let frame = requestAnimationFrame(function settle() {
-    place();
-    if (--remaining > 0) frame = requestAnimationFrame(settle);
-    else finish();
-  });
-  return () => cancelAnimationFrame(frame);
-}
-
 function recentSpaceLabel(spaces: Space[], spaceId: string | undefined): string {
   if (!spaceId) return COPY.independentTask;
   const chain = getWorkspaceBreadcrumb(spaces, spaceId);
@@ -321,11 +310,27 @@ const readingPositions = new Map<string, ReadingPosition>();
 
 function readPosition(scroller: HTMLElement, following: boolean): ReadingPosition {
   const top = scroller.getBoundingClientRect().top;
-  for (const row of scroller.querySelectorAll<HTMLElement>(".chat-virtual-rows > [role=listitem]")) {
+  for (const row of scroller.querySelectorAll<HTMLElement>('.message-list > [role="listitem"]')) {
     const rect = row.getBoundingClientRect();
-    if (rect.bottom > top) return { messageId: row.id.slice(4), offset: rect.top - top, following };
+    if (rect.bottom > top + 1) return { messageId: row.id.slice(4), offset: rect.top - top, following };
   }
   return { offset: 0, following };
+}
+
+/** Returns true when a nested scrollable element inside `scroller` will consume this vertical wheel delta. */
+function nestedCanConsumeWheelY(target: EventTarget | null, scroller: HTMLElement, deltaY: number): boolean {
+  let node = target instanceof HTMLElement ? target : target instanceof Node ? target.parentElement : null;
+  while (node && node !== scroller) {
+    if (node.scrollHeight > node.clientHeight + 1) {
+      const overflowY = getComputedStyle(node).overflowY;
+      if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") {
+        if (deltaY < 0 && node.scrollTop > 0) return true;
+        if (deltaY > 0 && node.scrollTop + node.clientHeight < node.scrollHeight - 1) return true;
+      }
+    }
+    node = node.parentElement;
+  }
+  return false;
 }
 
 export default function ChatView(): React.JSX.Element {
@@ -399,6 +404,8 @@ export default function ChatView(): React.JSX.Element {
   const dotsDelegations = useDotsDelegations(dotsSources);
   const taskDelivery = useTaskDotsDelivery(task?.id === DOTS_TASK_ID ? undefined : task?.id);
   const hasMessages = displayMessages.length > 0;
+  /** 正文不在内存、正在读回：保持会话外壳，别回落成首页草稿。 */
+  const historyPending = history.loading || Boolean(task?.historyLoading);
   const latestUserMessageId = useMemo(() => latestHumanMessageId(displayMessages), [displayMessages]);
   const activeChatId = task?.id;
   const readingKey = activeChatId && JSON.stringify([activeChatId, task?.durable?.historyId]);
@@ -417,10 +424,19 @@ export default function ChatView(): React.JSX.Element {
   const pendingJump = historyJump?.key === readingKey ? historyJump : undefined;
   const earlierRequest = useRef<symbol | undefined>(undefined);
   const historyJumpRequest = useRef<symbol | undefined>(undefined);
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const pendingJumpRef = useRef(pendingJump);
+  pendingJumpRef.current = pendingJump;
+  const historyLoadingRef = useRef(history.loading);
+  historyLoadingRef.current = history.loading;
+  const anchorSyncRef = useRef<(() => void) | null>(null);
+  const followingLatestRef = useRef(false);
 
   useLayoutEffect(() => {
     earlierRequest.current = undefined;
     historyJumpRequest.current = undefined;
+    if (tailSpaceRef.current) tailSpaceRef.current.style.height = "0px";
   }, [readingKey]);
 
   useLayoutEffect(() => {
@@ -449,6 +465,8 @@ export default function ChatView(): React.JSX.Element {
       if (earlierRequest.current === request) earlierRequest.current = undefined;
     });
   }, [readingKey, startIndex, rows, history.before, history.loadEarlier]);
+  const requestEarlierRef = useRef(requestEarlier);
+  requestEarlierRef.current = requestEarlier;
   const [unresolvedNotificationAnchor, setUnresolvedNotificationAnchor] = useState<typeof notificationTarget>();
   const turnMessage = useMemo(() => {
     if (notificationTarget) {
@@ -472,10 +490,6 @@ export default function ChatView(): React.JSX.Element {
   const targetIndex = targetId ? rows.findIndex(row => row.message.id === targetId) : -1;
   const firstVisibleIndex = targetIndex >= 0 ? Math.min(startIndex, targetIndex) : startIndex;
   const visibleRows = useMemo(() => rows.slice(firstVisibleIndex), [rows, firstVisibleIndex]);
-  const [pinRequest, setPinRequest] = useState<{ key: string; id: string }>();
-  const pinTarget = pinRequest?.key === readingKey ? pinRequest?.id : undefined;
-  const lastMessageId = showLatest || pinTarget ? rows.at(-1)?.message.id : undefined;
-  const mountedTargets = useMemo(() => [targetId, pinTarget, lastMessageId], [targetId, pinTarget, lastMessageId]);
   const [searchedTarget, setSearchedTarget] = useState<typeof notificationTarget | typeof turnTarget>();
   const messageTarget = notificationTarget ?? (turnTarget?.taskId === activeChatId ? turnTarget : undefined);
   const canReadEarlier = history.before !== undefined;
@@ -533,6 +547,7 @@ export default function ChatView(): React.JSX.Element {
 
   const latestObserverRef = useRef<ResizeObserver | null>(null);
   const stopFollowingLatest = useCallback((): void => {
+    followingLatestRef.current = false;
     latestObserverRef.current?.disconnect();
     latestObserverRef.current = null;
   }, []);
@@ -544,14 +559,20 @@ export default function ChatView(): React.JSX.Element {
     stopFollowingLatest();
     commitFollow(onHistoryJump(followStateRef.current));
     applyProgrammaticScrollTop(el.scrollTop + node.getBoundingClientRect().top - el.getBoundingClientRect().top - TURN_TOP_OFFSET);
+    anchorSyncRef.current?.();
   }, [applyProgrammaticScrollTop, commitFollow, stopFollowingLatest]);
-  const jumpToHistoryQuestion = useCallback(async (messageId: string, offset = TURN_TOP_OFFSET): Promise<void> => {
-    if (!readingKey) return;
+  const jumpToHistoryQuestion = useCallback((messageId: string, offset = TURN_TOP_OFFSET): Promise<void> => {
+    if (!readingKey) return Promise.resolve();
     const token = Symbol();
     historyJumpRequest.current = token;
-    const found = rows.some(row => row.message.id === messageId) || await history.loadEarlier(message => message.id === messageId);
-    if (found && historyJumpRequest.current === token) setHistoryJump({ key: readingKey, messageId, offset });
-  }, [history.loadEarlier, readingKey, rows]);
+    if (rowsRef.current.some(row => row.message.id === messageId)) {
+      setHistoryJump({ key: readingKey, messageId, offset });
+      return Promise.resolve();
+    }
+    return history.loadEarlier(message => message.id === messageId).then(found => {
+      if (found && historyJumpRequest.current === token) setHistoryJump({ key: readingKey, messageId, offset });
+    });
+  }, [history.loadEarlier, readingKey]);
 
   useLayoutEffect(() => {
     if (!pendingJump || !readingKey) return;
@@ -559,46 +580,40 @@ export default function ChatView(): React.JSX.Element {
       setFloor({ key: readingKey, rowKey: rows[targetIndex].key });
       return;
     }
-    return settleChatPlacement(() => {
-      const el = scrollRef.current;
-      const node = document.getElementById(`msg-${pendingJump.messageId}`);
-      if (!el || !node || !el.contains(node)) return;
-      stopFollowingLatest();
-      commitFollow(onHistoryJump(followStateRef.current));
-      const offset = node.getBoundingClientRect().top - el.getBoundingClientRect().top;
-      applyProgrammaticScrollTop(el.scrollTop + offset - pendingJump.offset);
-      readingPositions.set(readingKey, readPosition(el, false));
-    }, () => setHistoryJump(undefined));
+    const el = scrollRef.current;
+    const node = document.getElementById(`msg-${pendingJump.messageId}`);
+    if (!el || !node || !el.contains(node)) return;
+    stopFollowingLatest();
+    commitFollow(onHistoryJump(followStateRef.current));
+    const offset = node.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    applyProgrammaticScrollTop(el.scrollTop + offset - pendingJump.offset);
+    anchorSyncRef.current?.();
+    readingPositions.set(readingKey, readPosition(el, false));
+    setHistoryJump(undefined);
   }, [pendingJump, readingKey, targetIndex, startIndex, rows, stopFollowingLatest, commitFollow, applyProgrammaticScrollTop]);
 
-  const pinUserMessageToTop = useCallback(() => {
-    if (readingKey && latestUserMessageId) setPinRequest({ key: readingKey, id: latestUserMessageId });
-  }, [readingKey, latestUserMessageId]);
-
-  useLayoutEffect(() => {
-    if (!pinTarget) return;
-    return settleChatPlacement(() => {
-      const el = scrollRef.current;
-      const spacer = tailSpaceRef.current;
-      const node = document.getElementById(`msg-${pinTarget}`);
-      if (!el || !spacer || !node || !el.contains(node)) return;
-      stopFollowingLatest();
-      const viewportTop = el.getBoundingClientRect().top + el.clientTop;
-      const position = chatPinPosition({
-        scrollTop: el.scrollTop,
-        naturalHeight: el.scrollTop + spacer.getBoundingClientRect().top - viewportTop
-          + (Number.parseFloat(getComputedStyle(el).paddingBottom) || 0),
-        viewportHeight: el.clientHeight,
-        anchorOffset: node.getBoundingClientRect().top - viewportTop,
-        topInset: TURN_TOP_OFFSET,
-      });
-      // Keep the reserve stable between explicit placements. Streaming, tool
-      // events, and assistant completion do not toggle it or write scrollTop.
-      spacer.style.height = `${position.tailSpace}px`;
-      commitFollow(onResetForTask(followStateRef.current));
-      applyProgrammaticScrollTop(position.top);
-    }, () => setPinRequest(undefined));
-  }, [applyProgrammaticScrollTop, commitFollow, pinTarget, stopFollowingLatest]);
+  const pinUserMessageToTop = useCallback((): void => {
+    const el = scrollRef.current;
+    const spacer = tailSpaceRef.current;
+    const node = latestUserMessageId ? document.getElementById(`msg-${latestUserMessageId}`) : null;
+    if (!el || !spacer || !node || !el.contains(node)) return;
+    stopFollowingLatest();
+    const viewportTop = el.getBoundingClientRect().top + el.clientTop;
+    const position = chatPinPosition({
+      scrollTop: el.scrollTop,
+      naturalHeight: el.scrollTop + spacer.getBoundingClientRect().top - viewportTop
+        + (Number.parseFloat(getComputedStyle(el).paddingBottom) || 0),
+      viewportHeight: el.clientHeight,
+      anchorOffset: node.getBoundingClientRect().top - viewportTop,
+      topInset: TURN_TOP_OFFSET,
+    });
+    // Keep the reserve stable between explicit placements. Streaming, tool
+    // events, and assistant completion do not toggle it or write scrollTop.
+    spacer.style.height = `${position.tailSpace}px`;
+    commitFollow(onResetForTask(followStateRef.current));
+    applyProgrammaticScrollTop(position.top);
+    anchorSyncRef.current?.();
+  }, [applyProgrammaticScrollTop, commitFollow, latestUserMessageId, stopFollowingLatest]);
 
   const scrollToLatest = useCallback((): void => {
     const el = scrollRef.current;
@@ -606,6 +621,7 @@ export default function ChatView(): React.JSX.Element {
     const spacer = tailSpaceRef.current;
     if (!el || !list || !spacer || !readingKey) return;
     stopFollowingLatest();
+    followingLatestRef.current = true;
     spacer.style.height = "0px";
     commitFollow(onResetForTask(followStateRef.current));
     const scrollToEnd = () => {
@@ -706,7 +722,7 @@ export default function ChatView(): React.JSX.Element {
       const prevTop = lastScrollTopRef.current;
       lastScrollTopRef.current = el.scrollTop;
       const delta = el.scrollTop - prevTop;
-      if (delta < 0 && el.scrollTop <= OLDER_HISTORY_EDGE_PX) requestEarlier();
+      if (delta < 0 && el.scrollTop <= OLDER_HISTORY_EDGE_PX) requestEarlierRef.current();
       const s = followStateRef.current;
       if (
         !s.pointerScrolling &&
@@ -721,29 +737,29 @@ export default function ChatView(): React.JSX.Element {
         commitFollow(delta < 0 ? onUserScrollUp(s) : onUserScrollDown(s));
       }
       const next = onFollowScroll(followStateRef.current, bottomDistance(), delta);
+      if (!next.follow) stopFollowingLatest();
       if (next.follow && next.direction === "down") {
         // 向下手势已解析（落到底部阈值内）：清除方向锁，恢复自动跟随
         commitFollow({ ...next, direction: null });
       } else {
         commitFollow(next);
       }
-      if (readingKey && !history.loading) {
+      if (readingKey && !historyLoadingRef.current) {
         readingPositions.set(readingKey, readPosition(el, next.follow));
       }
     };
     const markWheelIntent = (event: WheelEvent): void => {
+      if (event.deltaY === 0) return;
+      if (nestedCanConsumeWheelY(event.target, element, event.deltaY)) return;
       // 用户手势打断未决的程序滚动目标
-      if (event.deltaY !== 0) {
-        stopFollowingLatest();
-        if (pinTarget) setPinRequest(undefined);
-        if (pendingJump) setHistoryJump(undefined);
-      }
+      stopFollowingLatest();
+      if (pendingJumpRef.current) setHistoryJump(undefined);
       programmaticTargetRef.current = null;
       if (event.deltaY < 0) {
         // P2-1：wheel 上滚只登记候选（触底回弹/惯性零位移不锁存）；
         // 实际向上位移由 handleScroll → onFollowScroll(scrollDelta<0) 确认锁存。
         commitFollow(onWheelUpCandidate(followStateRef.current));
-        if (element.scrollTop <= OLDER_HISTORY_EDGE_PX) requestEarlier();
+        if (element.scrollTop <= OLDER_HISTORY_EDGE_PX) requestEarlierRef.current();
       } else if (event.deltaY > 0) {
         // 向下意图：清除 wheel 上滚候选（用户实际在向下滚）并锁存方向
         commitFollow(onUserScrollDown(followStateRef.current));
@@ -752,8 +768,7 @@ export default function ChatView(): React.JSX.Element {
     const markPointerIntent = (event: PointerEvent): void => {
       // 滚动条拖动与触摸滚动：目标为容器本身，或任何触摸指针（触摸滚动任意子元素）
       if (event.target !== element && event.pointerType !== "touch") return;
-      if (pinTarget) setPinRequest(undefined);
-      if (pendingJump) setHistoryJump(undefined);
+      if (pendingJumpRef.current) setHistoryJump(undefined);
       stopFollowingLatest();
       programmaticTargetRef.current = null;
       commitFollow(onPointerDown(followStateRef.current, bottomDistance()));
@@ -779,8 +794,7 @@ export default function ChatView(): React.JSX.Element {
         (target instanceof HTMLElement && target.getAttribute?.("role") === "button");
       const intent = keyboardIntent(event.key, event.shiftKey, editable, activatesOnSpace);
       if (intent === null) return;
-      if (pinTarget) setPinRequest(undefined);
-      if (pendingJump) setHistoryJump(undefined);
+      if (pendingJumpRef.current) setHistoryJump(undefined);
       stopFollowingLatest();
       programmaticTargetRef.current = null;
       commitFollow(
@@ -808,7 +822,7 @@ export default function ChatView(): React.JSX.Element {
       document.removeEventListener("pointercancel", cancelPointerIntent);
       document.removeEventListener("keydown", markKeyboardIntent);
     };
-  }, [readingKey, hasMessages, history.loading, commitFollow, bottomDistance, stopFollowingLatest, requestEarlier, pinTarget, pendingJump]);
+  }, [readingKey, hasMessages, commitFollow, bottomDistance, stopFollowingLatest]);
 
   // 无选中任务，或新建空任务（尚无 session）→ 首页 Hero
   // 有 sessionFile 但 messages 暂空 → 恢复中，进聊天区（避免被当成「打不开」）
@@ -883,7 +897,7 @@ export default function ChatView(): React.JSX.Element {
       {sidePanelButton}
     </div>
   );
-  if (!task || (!isDots && task.welcomeMode !== "general" && !hasMessages && !task.sessionFile && !task.durable && !task.botInputError)) {
+  if (!task || (!isDots && !task.historyLoading && task.welcomeMode !== "general" && !hasMessages && !task.sessionFile && !task.durable && !task.botInputError)) {
     const showHeroHeader = Boolean(task || sidebarCollapsed || boundProjectId || draftSpaceId);
     return (
       <>
@@ -936,8 +950,8 @@ export default function ChatView(): React.JSX.Element {
           {isDots && dotsDelegations.error && <div role="alert">{dotsDelegations.error}</div>}
           {!isDots && !task.historyError && !history.error &&
           <div className="empty-block" style={{ margin: "48px auto" }}>
-            <div className="empty-block-title">{!history.loading && (task.durable || task.welcomeMode === "general") ? "会话" : "正在加载历史对话…"}</div>
-            <div style={{ fontSize: 12.5 }}>{!history.loading && (task.durable || task.welcomeMode === "general") ? "消息接受后将显示在这里" : "正在从会话文件恢复消息"}</div>
+            <div className="empty-block-title">{!historyPending && (task.durable || task.welcomeMode === "general") ? "会话" : "正在载入对话…"}</div>
+            <div style={{ fontSize: 12.5 }}>{!historyPending && (task.durable || task.welcomeMode === "general") ? "消息接受后将显示在这里" : "正在从本地历史恢复消息"}</div>
           </div>}
           {(task.historyError || history.error) &&
           <div className="empty-block" style={{ margin: "48px auto" }} role="alert" data-testid="history-error">
@@ -1101,8 +1115,11 @@ export default function ChatView(): React.JSX.Element {
             key={readingKey}
             listRef={messageListRef}
             scrollRef={scrollRef}
+            readingKey={readingKey}
             rows={visibleRows}
-            mountedTargets={mountedTargets}
+            suppressPrependAnchor={Boolean(pendingJump || turnMessage)}
+            suppressAnchorRef={followingLatestRef}
+            anchorSyncRef={anchorSyncRef}
             writeScrollTop={applyProgrammaticScrollTop}
             onGoalCreated={setSelectedMessageGoal}
             toolFocusMessageId={notificationTarget?.toolCallId ? turnMessage?.id : undefined}

@@ -1,11 +1,9 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useState, type RefObject } from "react";
-import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import { Component, lazy, memo, Suspense, useEffect, useState, type ReactNode, type RefObject } from "react";
 import { DOTS_TASK_ID, isDotsAutomaticInput, type DotsDelegation, type DotsLiveReport, type DotsTaskDelivery } from "@shared/dots";
 import type { ConversationGoalDto } from "@shared/conversation-goal";
 import type { Artifact, ChatMessage } from "@/types";
 import { useAppStore } from "@/store/appStore";
 import { isQuietDotsReply } from "@/lib/botMessagePresentation";
-import { estimateMessageHeight } from "@/lib/messageSizeEstimate";
 const ChatMarkdown = lazy(() => import("./ChatMarkdown"));
 import { DotsDeliveryFiles, DotsResult } from "./DotsResult";
 import MessageItem from "./MessageItem";
@@ -127,78 +125,282 @@ export function buildChatMessageRows(taskId: string | undefined, messages: reado
   return rows;
 }
 
-export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRef, rows, taskId, messages,
-  mountedTargets, writeScrollTop, artifacts, visibleArtifacts, onGoalCreated, toolFocusMessageId }: {
+type PrependAnchorSnapshot = {
+  scroller: HTMLDivElement;
+  rowId: string;
+  offset: number;
+};
+
+type ReadingAnchor = {
+  rowId: string;
+  docTop: number;
+  scrollTop: number;
+};
+
+interface PrependScrollAnchorProps {
+  readingKey: string | undefined;
+  rows: readonly MessageRow[];
+  suppress: boolean;
+  suppressRef?: RefObject<boolean>;
   listRef: RefObject<HTMLDivElement | null>;
   scrollRef: RefObject<HTMLDivElement | null>;
+  anchorSyncRef?: RefObject<(() => void) | null>;
+  writeScrollTop: (top: number) => void;
+  children: ReactNode;
+}
+
+/**
+ * Preserves the exact visual reading anchor inside `.message-scroll`
+ * (`overflow-anchor: none`):
+ * 1. Across React's commit boundary (before paint) when older messages are prepended.
+ * 2. Across asynchronous layout changes strictly ABOVE the current anchor row
+ *    (lazy ChatMarkdown, webfonts, syntax highlighting, images, Mermaid, collapsible
+ *    messages, or side-panel width changes), while doing zero work during user
+ *    scrolling or streaming growth inside/below the anchor row (`aboveDelta === 0`).
+ */
+class PrependScrollAnchor extends Component<PrependScrollAnchorProps> {
+  private settleFrame: number | null = null;
+  private anchor: ReadingAnchor | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+  private observedScroller: HTMLDivElement | null = null;
+  private observedList: HTMLDivElement | null = null;
+
+  private cancelSettle(): void {
+    if (this.settleFrame !== null) {
+      cancelAnimationFrame(this.settleFrame);
+      this.settleFrame = null;
+    }
+  }
+
+  private isSuppressed(): boolean {
+    return this.props.suppress || Boolean(this.props.suppressRef?.current);
+  }
+
+  private captureAnchor = (): void => {
+    const scroller = this.props.scrollRef.current;
+    if (!scroller || this.isSuppressed() || scroller.scrollTop < 1) {
+      this.anchor = null;
+      return;
+    }
+    const scrollerTop = scroller.getBoundingClientRect().top;
+    for (const row of scroller.querySelectorAll<HTMLElement>('.message-list > [role="listitem"]')) {
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom > scrollerTop + 1 && row.id) {
+        this.anchor = {
+          rowId: row.id,
+          docTop: scroller.scrollTop + (rect.top - scrollerTop),
+          scrollTop: scroller.scrollTop,
+        };
+        return;
+      }
+    }
+    this.anchor = null;
+  };
+
+  private handleListResize = (): void => {
+    const scroller = this.props.scrollRef.current;
+    if (!scroller || this.isSuppressed()) {
+      this.anchor = null;
+      return;
+    }
+    const current = this.anchor;
+    if (!current) {
+      this.captureAnchor();
+      return;
+    }
+    const node = document.getElementById(current.rowId);
+    if (!node || !scroller.contains(node)) {
+      this.captureAnchor();
+      return;
+    }
+    const currScrollTop = scroller.scrollTop;
+    const scrollerTop = scroller.getBoundingClientRect().top;
+    const currDocTop = currScrollTop + (node.getBoundingClientRect().top - scrollerTop);
+    const aboveDelta = currDocTop - current.docTop;
+    if (Math.abs(aboveDelta) >= 0.5) {
+      const maxScrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      // When content above shrinks and the browser already clamped scrollTop to the
+      // new maxScrollTop, compensate relative to the pre-clamp scrollTop so we do not
+      // double-subtract the clamped portion.
+      const clampedShrink =
+        aboveDelta < 0 &&
+        currScrollTop >= maxScrollTop - 1 &&
+        current.scrollTop > maxScrollTop;
+      const target = clampedShrink
+        ? Math.min(currScrollTop, current.scrollTop + aboveDelta)
+        : currScrollTop + aboveDelta;
+      this.props.writeScrollTop(target);
+      this.anchor = {
+        rowId: current.rowId,
+        docTop: currDocTop,
+        scrollTop: scroller.scrollTop,
+      };
+      return;
+    }
+    this.anchor = {
+      rowId: current.rowId,
+      docTop: currDocTop,
+      scrollTop: currScrollTop,
+    };
+  };
+
+  private handleScroll = (): void => {
+    this.captureAnchor();
+  };
+
+  private attachObservers(): void {
+    const scroller = this.props.scrollRef.current;
+    const list = this.props.listRef.current;
+    if (this.observedScroller !== scroller) {
+      this.observedScroller?.removeEventListener("scroll", this.handleScroll);
+      this.observedScroller = scroller;
+      scroller?.addEventListener("scroll", this.handleScroll, { passive: true });
+    }
+    if (this.observedList !== list) {
+      this.resizeObserver?.disconnect();
+      this.resizeObserver = null;
+      this.observedList = list;
+      if (list && typeof ResizeObserver !== "undefined") {
+        this.resizeObserver = new ResizeObserver(this.handleListResize);
+        this.resizeObserver.observe(list);
+      }
+    }
+    if (this.props.anchorSyncRef) {
+      this.props.anchorSyncRef.current = this.captureAnchor;
+    }
+  }
+
+  private detachObservers(): void {
+    this.observedScroller?.removeEventListener("scroll", this.handleScroll);
+    this.observedScroller = null;
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    this.observedList = null;
+    if (this.props.anchorSyncRef?.current === this.captureAnchor) {
+      this.props.anchorSyncRef.current = null;
+    }
+  }
+
+  override componentDidMount(): void {
+    this.attachObservers();
+    this.captureAnchor();
+  }
+
+  override componentWillUnmount(): void {
+    this.cancelSettle();
+    this.detachObservers();
+  }
+
+  override getSnapshotBeforeUpdate(prevProps: PrependScrollAnchorProps): PrependAnchorSnapshot | null {
+    if (this.props.suppress) return null;
+    if (!this.props.readingKey || prevProps.readingKey !== this.props.readingKey) return null;
+    const prevFirst = prevProps.rows[0];
+    const nextFirst = this.props.rows[0];
+    if (!prevFirst || !nextFirst || prevFirst.key === nextFirst.key) return null;
+    if (!this.props.rows.some(row => row.key === prevFirst.key)) return null;
+    const scroller = this.props.scrollRef.current;
+    if (!scroller) return null;
+    const scrollerTop = scroller.getBoundingClientRect().top;
+    let anchor: HTMLElement | null = null;
+    for (const row of scroller.querySelectorAll<HTMLElement>('.message-list > [role="listitem"]')) {
+      if (row.getBoundingClientRect().bottom > scrollerTop + 1) {
+        anchor = row;
+        break;
+      }
+    }
+    if (!anchor?.id) return null;
+    return {
+      scroller,
+      rowId: anchor.id,
+      offset: anchor.getBoundingClientRect().top - scrollerTop,
+    };
+  }
+
+  override componentDidUpdate(prevProps: PrependScrollAnchorProps, _prevState: unknown, snapshot: PrependAnchorSnapshot | null): void {
+    this.attachObservers();
+    if (prevProps.readingKey !== this.props.readingKey || this.props.suppress) {
+      this.cancelSettle();
+      this.anchor = null;
+      return;
+    }
+    if (prevProps.suppress && !this.props.suppress) {
+      this.captureAnchor();
+    }
+    if (!snapshot) return;
+    this.cancelSettle();
+    const { scroller, rowId, offset } = snapshot;
+    if (this.props.scrollRef.current !== scroller || this.props.suppress) return;
+    const adjust = (): boolean => {
+      const node = document.getElementById(rowId);
+      if (!node || !scroller.contains(node)) return false;
+      const scrollerTop = scroller.getBoundingClientRect().top;
+      const nodeTop = node.getBoundingClientRect().top;
+      const drift = nodeTop - scrollerTop - offset;
+      if (Math.abs(drift) >= 0.5) {
+        this.props.writeScrollTop(scroller.scrollTop + drift);
+        this.anchor = {
+          rowId,
+          docTop: scroller.scrollTop + (node.getBoundingClientRect().top - scroller.getBoundingClientRect().top),
+          scrollTop: scroller.scrollTop,
+        };
+        return true;
+      }
+      this.anchor = {
+        rowId,
+        docTop: scroller.scrollTop + (nodeTop - scrollerTop),
+        scrollTop: scroller.scrollTop,
+      };
+      return false;
+    };
+    adjust();
+    const expectedScrollTop = scroller.scrollTop;
+    this.settleFrame = requestAnimationFrame(() => {
+      this.settleFrame = null;
+      if (this.props.scrollRef.current !== scroller || this.props.suppress) return;
+      if (Math.abs(scroller.scrollTop - expectedScrollTop) > 2) return;
+      adjust();
+    });
+  }
+
+  override render(): ReactNode {
+    return this.props.children;
+  }
+}
+
+export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRef, readingKey, rows, taskId, messages,
+  suppressPrependAnchor, suppressAnchorRef, anchorSyncRef, writeScrollTop, artifacts, visibleArtifacts, onGoalCreated, toolFocusMessageId }: {
+  listRef: RefObject<HTMLDivElement | null>;
+  scrollRef: RefObject<HTMLDivElement | null>;
+  readingKey: string | undefined;
   rows: readonly MessageRow[];
   taskId: string;
   messages: readonly ChatMessage[];
-  mountedTargets: readonly (string | undefined)[];
+  suppressPrependAnchor: boolean;
+  suppressAnchorRef?: RefObject<boolean>;
+  anchorSyncRef?: RefObject<(() => void) | null>;
   writeScrollTop: (top: number) => void;
   artifacts: Artifact[];
   visibleArtifacts: Artifact[];
   onGoalCreated: (goal: ConversationGoalDto) => void;
   toolFocusMessageId?: string;
 }) {
-  const [layout, setLayout] = useState({ margin: 0, gap: 18 });
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    const scroller = scrollRef.current;
-    if (!list || !scroller) return;
-    const measure = () => {
-      const style = getComputedStyle(list);
-      const gap = Number.parseFloat(style.rowGap) || 0;
-      const margin = list.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-        - scroller.clientTop + scroller.scrollTop + (Number.parseFloat(style.paddingTop) || 0);
-      setLayout(previous => previous.margin === margin && previous.gap === gap ? previous : { margin, gap });
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(scroller);
-    observer.observe(list);
-    return () => observer.disconnect();
-  }, [listRef, scrollRef]);
-
-  const getItemKey = useCallback((index: number) => rows[index].key, [rows]);
-  const estimateSize = useCallback((index: number) => rows[index].progress ? 44 : estimateMessageHeight(rows[index].message), [rows]);
-  const virtualizer = useVirtualizer({
-    count: rows.length,
-    getScrollElement: () => scrollRef.current,
-    getItemKey,
-    estimateSize,
-    initialRect: { width: 800, height: 640 },
-    initialOffset: () => Number.MAX_SAFE_INTEGER,
-    overscan: 3,
-    gap: layout.gap,
-    scrollMargin: layout.margin,
-    anchorTo: "end",
-    // Prepend keeps a row anchor. ChatView owns scrolling to the latest row, including its tail spacer.
-    scrollEndThreshold: -1,
-    useAnimationFrameWithResizeObserver: true,
-    scrollToFn: (offset, { adjustments = 0 }) => writeScrollTop(offset + adjustments),
-    rangeExtractor: range => {
-      const indexes = defaultRangeExtractor(range);
-      for (const id of mountedTargets) {
-        if (!id) continue;
-        const index = rows.findIndex(row => row.message.id === id);
-        if (index >= 0 && !indexes.includes(index)) indexes.push(index);
-      }
-      return indexes.sort((a, b) => a - b);
-    },
-  });
-
   return (
-    <div className="message-list" ref={listRef}>
-      <div className="chat-virtual-rows" role="list" style={{ position: "relative", height: virtualizer.getTotalSize() }}>
-        {virtualizer.getVirtualItems().map(item => {
-          const row = rows[item.index];
+    <PrependScrollAnchor
+      readingKey={readingKey}
+      rows={rows}
+      suppress={suppressPrependAnchor}
+      suppressRef={suppressAnchorRef}
+      listRef={listRef}
+      scrollRef={scrollRef}
+      anchorSyncRef={anchorSyncRef}
+      writeScrollTop={writeScrollTop}
+    >
+      <div className="message-list" ref={listRef} role="list">
+        {rows.map((row, index) => {
           const message = row.message;
           const delivery = taskId === DOTS_TASK_ID ? message.dotsDelivery : undefined;
           return (
-            <div key={item.key} id={`msg-${message.id}`} data-index={item.index} ref={virtualizer.measureElement}
-              role="listitem" aria-posinset={item.index + 1} aria-setsize={rows.length}
-              style={{ position: "absolute", top: item.start - layout.margin, width: "100%" }}>
+            <div key={row.key} id={`msg-${message.id}`} role="listitem" aria-posinset={index + 1} aria-setsize={rows.length}>
               {row.progress ? <DotsProgressHistory entries={row.progress} /> : <>
                 {!row.hideMessage && <MessageItem message={message} taskId={taskId} sourceQuestion={row.sourceQuestion}
                   dotsDeliveryKey={row.deliveryKey} deliveryQuestion={row.deliveryQuestion}
@@ -210,8 +412,8 @@ export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRe
             </div>
           );
         })}
+        {taskId === DOTS_TASK_ID && <DotsStreamingReport messages={messages} />}
       </div>
-      {taskId === DOTS_TASK_ID && <DotsStreamingReport messages={messages} />}
-    </div>
+    </PrependScrollAnchor>
   );
 });

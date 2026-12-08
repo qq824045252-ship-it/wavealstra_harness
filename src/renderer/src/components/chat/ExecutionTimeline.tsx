@@ -43,38 +43,51 @@ function useReasoningScroll(active: boolean): {
   scrollToBottom: () => void;
 } {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const autoScrollRef = useRef({ autoScroll: true, trust: false });
+  const autoScrollRef = useRef(true);
+  const programmaticTargetRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
 
   // 段重新激活时重置贴底策略（第二段思考要有自己的滚动条状态）
   useLayoutEffect(() => {
     if (!active) return;
-    autoScrollRef.current = { autoScroll: true, trust: false };
+    autoScrollRef.current = true;
+    programmaticTargetRef.current = null;
     lastScrollTopRef.current = 0;
   }, [active]);
 
   const scrollToBottom = useCallback((): void => {
     const el = containerRef.current;
-    if (!el || !autoScrollRef.current.autoScroll) return;
-    autoScrollRef.current.trust = true;
-    el.scrollTop = el.scrollHeight;
+    if (!el || !autoScrollRef.current) return;
+    const target = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (Math.abs(el.scrollTop - target) < 1) return;
+    programmaticTargetRef.current = target;
+    el.scrollTop = target;
+    lastScrollTopRef.current = target;
   }, []);
 
   const onScroll = useCallback((e: React.UIEvent<HTMLDivElement>): void => {
     const target = e.currentTarget;
+    if (programmaticTargetRef.current !== null) {
+      const expected = programmaticTargetRef.current;
+      const resolved =
+        Math.abs(target.scrollTop - expected) <= 2 ||
+        expected > Math.max(0, target.scrollHeight - target.clientHeight);
+      programmaticTargetRef.current = null;
+      if (resolved) {
+        lastScrollTopRef.current = target.scrollTop;
+        return;
+      }
+    }
     const currentScrollTop = target.scrollTop;
     const distanceFromBottom = target.scrollHeight - target.scrollTop - target.clientHeight;
-    if (!autoScrollRef.current.trust) {
-      autoScrollRef.current.trust = true;
-      return;
-    }
-    const isScrollingUp = currentScrollTop < lastScrollTopRef.current;
-    if (!isScrollingUp && Math.abs(distanceFromBottom) < 10) {
-      autoScrollRef.current.autoScroll = true;
-    } else if (isScrollingUp && distanceFromBottom > 20) {
-      autoScrollRef.current.autoScroll = false;
-    }
+    const delta = currentScrollTop - lastScrollTopRef.current;
     lastScrollTopRef.current = currentScrollTop;
+    if (delta < 0) {
+      // 用户主动上滚（哪怕小幅上滚）立即暂停贴底，避免继续往下拽
+      autoScrollRef.current = false;
+    } else if (delta > 0 && distanceFromBottom <= 10) {
+      autoScrollRef.current = true;
+    }
   }, []);
 
   useLayoutEffect(() => {
