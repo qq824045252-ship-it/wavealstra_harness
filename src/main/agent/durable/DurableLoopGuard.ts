@@ -5,6 +5,7 @@ import { canonicalJson } from "../../../shared/bot-work-phase5";
 export const NON_RETRYABLE_HOST_TAG = "[不可重试 · 宿主限制]";
 export const LOOP_GUARD_TAG = "[LOOP_GUARD]";
 export const TURN_BUDGET_TAG = "[TURN_BUDGET]";
+export const PROGRESS_TAG = "[PROGRESS]";
 
 const IDENTICAL_CALL_WARN_COUNT = 3;
 // Slow builds and page loads legitimately poll the same unchanged result more often
@@ -27,6 +28,12 @@ const WINDOW_UNCHANGED_COUNT = 5;
  * (40s each in the observed incident) is already two minutes of paying for nothing.
  */
 const CONSECUTIVE_EMPTY_ERROR_GENERATIONS_LIMIT = 3;
+/**
+ * Cost is invisible until the run hits its limit, so fragmentation (one call per fact) is free. Report the
+ * running totals on a fixed cadence instead: the model cannot follow a rule about "batch your calls" it has
+ * no way to measure, but it can see a number.
+ */
+const PROGRESS_CADENCE = 10;
 /** Text the runtime appends to the final answer; the model can neither remove nor fake it. */
 const BUDGET_LEDGER_TAG = "本轮客观账单";
 /**
@@ -141,6 +148,22 @@ function formatRunLedger(state: RunLoopState): string {
   return `${BUDGET_LEDGER_TAG}：耗时约 ${elapsedMin.toFixed(1)} 分钟 / ${state.turns} 轮｜工具：${tools}｜已改文件：${fileSummary}`;
 }
 
+/**
+ * A cheap, periodic statement of what the run has spent so far. It is a measurement, not a stop signal:
+ * the point is to make one-call-per-fact cost something the model can see while it still has budget.
+ */
+function progressNotice(state: RunLoopState, turns: number, maxTurns: number | undefined): string | undefined {
+  if (turns <= 0 || turns % PROGRESS_CADENCE !== 0) return undefined;
+  // One model request normally means one round, but a retried attempt asks again for the same turn.
+  if (state.progressReportedAtTurn === turns) return undefined;
+  state.progressReportedAtTurn = turns;
+  const calls = [...state.toolCounts.values()].reduce((total, count) => total + count, 0);
+  const top = [...state.toolCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3)
+    .map(([name, count]) => `${name}×${count}`).join("、");
+  const budget = maxTurns === undefined ? `第 ${turns} 轮（本轮无轮次上限）` : `第 ${turns}/${maxTurns} 轮`;
+  return `${PROGRESS_TAG} 进度计数：${budget}｜工具调用 ${calls} 次${top ? `（${top}）` : ""}｜已改文件 ${state.modifiedPaths.size} 个。这不是停止信号；若最近几步都在一次只取一个事实，把剩下的合成一次调用（整个文件一次读完、多个文件一条 grep）。`;
+}
+
 export function turnBudgetNotice(turns: number, maxTurns: number | undefined): string | undefined {
   if (!maxTurns || !Number.isInteger(maxTurns) || maxTurns < 4) return undefined;
   const remaining = maxTurns - turns;
@@ -188,6 +211,8 @@ interface RunLoopState {
   /** Latest run input count the guard observed, and the count when an outward action was last refused. */
   lastRunInputs?: number;
   outwardBlockedAtInputs?: number;
+  /** Last turn a periodic progress count was emitted, so one retried attempt does not report twice. */
+  progressReportedAtTurn?: number;
   /**
    * Calls the model pushed after the guard already blocked one in this run. The first block asks
    * for a text-only wrap-up; the second one ends the run instead of burning the turn budget.
@@ -507,6 +532,8 @@ export class DurableToolLoopGuard {
     if (state.consecutiveEmptyErrorGenerations >= CONSECUTIVE_EMPTY_ERROR_GENERATIONS_LIMIT) {
       notices.push(`${LOOP_GUARD_TAG} 本轮已连续 ${state.consecutiveEmptyErrorGenerations} 次模型生成失败且无任何输出，已熔断。请不要再调用工具，直接向用户说明生成异常并结束回复。`);
     }
+    const progress = progressNotice(state, turns, maxTurns);
+    if (progress) notices.push(progress);
     const budget = turnBudgetNotice(turns, maxTurns);
     if (budget) {
       if (maxTurns !== undefined && maxTurns - turns === 1) state.budgetBoundary = true;

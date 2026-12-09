@@ -10,6 +10,7 @@ import {
   DurableToolLoopGuard,
   LOOP_GUARD_TAG,
   NON_RETRYABLE_HOST_TAG,
+  PROGRESS_TAG,
   TURN_BUDGET_TAG,
   classifyNonRetryableHostError,
   normalizeToolErrorSignature,
@@ -608,6 +609,29 @@ function testOutwardPublishNeedsAFreshUserMessage(): void {
     "ordinary work stays inside the closing budget");
 }
 
+/** 调用成本必须在预算耗尽前可见，否则"一次只取一个事实"永远免费。 */
+function testProgressCounterCadence(): void {
+  const guard = new DurableToolLoopGuard();
+  const call = (name: string) => ({ name: "bash", arguments: { command: `echo ${name}` } });
+  for (let turn = 1; turn <= 9; turn += 1) {
+    assert.equal(guard.beforeRequestNotice("c-prog", "r1", turn, 36, 1), undefined, `turn ${turn} must stay quiet`);
+  }
+  for (const name of ["a", "b", "c"]) {
+    guard.beforeTool("c-prog", "r1", call(name));
+    guard.afterTool("c-prog", "r1", call(name), okResult("ok"), false);
+  }
+  const notice = guard.beforeRequestNotice("c-prog", "r1", 10, 36, 1);
+  assert.ok(notice?.includes(PROGRESS_TAG), "the 10th turn reports what the run has spent");
+  assert.ok(notice?.includes("第 10/36 轮"), "the report names the budget position");
+  assert.ok(notice?.includes("工具调用 3 次") && notice?.includes("bash×3"), "the report counts tool calls");
+  assert.ok(notice?.includes("已改文件 0 个"));
+  // 同一次请求被重试时不能让模型看到第二份计数。
+  assert.ok(!(guard.beforeRequestNotice("c-prog", "r1", 10, 36, 1)?.includes(PROGRESS_TAG) ?? false),
+    "one turn reports once");
+  // DOTS / gateway 任务没有轮次上限，也要看得到成本。
+  assert.ok(guard.beforeRequestNotice("c-prog", "r1", 20, undefined, 1)?.includes("无轮次上限"));
+}
+
 async function main(): Promise<void> {
   testDeterministicHostErrorClassificationAndFastBreak();
   console.log("PASS testDeterministicHostErrorClassificationAndFastBreak");
@@ -629,13 +653,15 @@ async function main(): Promise<void> {
   console.log("PASS testBudgetBoundaryLedgerIsRuntimeAuthored");
   testOutwardPublishNeedsAFreshUserMessage();
   console.log("PASS testOutwardPublishNeedsAFreshUserMessage");
+  testProgressCounterCadence();
+  console.log("PASS testProgressCounterCadence");
   testAlternationWindowAndHardBrake();
   console.log("PASS testAlternationWindowAndHardBrake");
   await testEndToEndRuntimeBudgetAndLoopGuard();
   console.log("PASS testEndToEndRuntimeBudgetAndLoopGuard");
   await testInstallExtensionKeepsLoopState();
   console.log("PASS testInstallExtensionKeepsLoopState");
-  console.log("[durable-loop-guard] 13 behavior groups passed");
+  console.log("[durable-loop-guard] 14 behavior groups passed");
 }
 
 void main().catch(error => {
