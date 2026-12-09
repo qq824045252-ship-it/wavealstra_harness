@@ -121,9 +121,9 @@ interface RunLoopState {
    * for a text-only wrap-up; the second one ends the run instead of burning the turn budget.
    */
   blockedAfterTripCount: number;
-  /** User messages visible in the request projection; the value at the run's first request is the baseline. */
-  userMessageBaseline?: number;
-  /** Executed tool calls since the user last spoke mid-run; `undefined` until a mid-run input arrives. */
+  /** Inputs the run carries; a steer appends to it. The first value observed is the run's baseline. */
+  runInputBaseline?: number;
+  /** Tool calls charged against the closing budget since the user spoke mid-run; `undefined` until then. */
   callsSinceMidRunInput?: number;
 }
 
@@ -150,16 +150,22 @@ function windowTrip(state: RunLoopState, callKey: string): "error" | "unchanged"
   return undefined;
 }
 
-function trackUserMessages(state: RunLoopState, turns: number, userMessages: number | undefined): string | undefined {
-  if (userMessages === undefined || !Number.isFinite(userMessages)) return undefined;
-  const count = Math.max(0, Math.trunc(userMessages));
-  // First request of the run, or compaction folded earlier turns into one message: rebaseline quietly.
-  if (state.userMessageBaseline === undefined || count < state.userMessageBaseline) {
-    state.userMessageBaseline = count;
+/**
+ * `runInputs` is how many inputs the run carries. A steer joins the live run as one more input, so growth
+ * after the baseline means the person typed into a run that was already executing: the one "stop
+ * expanding" signal the runtime can read without parsing what they wrote. Counting run inputs rather than
+ * transcript messages keeps compaction and runtime-appended notices out of it.
+ */
+function trackRunInputs(state: RunLoopState, turns: number, runInputs: number | undefined): string | undefined {
+  if (runInputs === undefined || !Number.isFinite(runInputs)) return undefined;
+  const count = Math.max(0, Math.trunc(runInputs));
+  // First request of the run: record the baseline.
+  if (state.runInputBaseline === undefined || count < state.runInputBaseline) {
+    state.runInputBaseline = count;
     return undefined;
   }
-  if (count === state.userMessageBaseline) return undefined;
-  state.userMessageBaseline = count;
+  if (count === state.runInputBaseline) return undefined;
+  state.runInputBaseline = count;
   state.callsSinceMidRunInput = 0;
   return `${LOOP_GUARD_TAG} 用户在第 ${turns} 轮工具执行期间发来了新消息。请把它当作当前任务的最终指令：先直接用已有证据回答，不要再扩展新的验证；插话后只保留 ${MID_RUN_INPUT_TOOL_ALLOWANCE} 次收尾调用额度。`;
 }
@@ -194,8 +200,13 @@ export class DurableToolLoopGuard {
   beforeTool(conversationId: string, runKey: string, call: Pick<ToolHookCall, "name" | "arguments" | "parent">): { block: string } | undefined {
     if (call.parent) return undefined;
     const state = this.stateFor(conversationId, runKey);
-    if (state.callsSinceMidRunInput !== undefined && state.callsSinceMidRunInput >= MID_RUN_INPUT_TOOL_ALLOWANCE) {
-      return this.trip(state, `${LOOP_GUARD_TAG} 用户已在本轮执行中途发来新消息，插话后仅保留 ${MID_RUN_INPUT_TOOL_ALLOWANCE} 次收尾调用额度，现已用完。工具调用已被禁止：请直接用已有证据回答用户的最新消息，并如实说明哪部分还没做完。`);
+    if (state.callsSinceMidRunInput !== undefined) {
+      if (state.callsSinceMidRunInput >= MID_RUN_INPUT_TOOL_ALLOWANCE) {
+        return this.trip(state, `${LOOP_GUARD_TAG} 用户已在本轮执行中途发来新消息，插话后仅保留 ${MID_RUN_INPUT_TOOL_ALLOWANCE} 次收尾调用额度，现已用完。工具调用已被禁止：请直接用已有证据回答用户的最新消息，并如实说明哪部分还没做完。`);
+      }
+      // Charge the slot here, not in afterTool: every beforeTool of a parallel round runs before the
+      // first afterTool, so a round of N calls would otherwise slip past the budget entirely.
+      state.callsSinceMidRunInput += 1;
     }
     if (state.consecutiveErrorRounds >= CONSECUTIVE_ERROR_ROUNDS_LIMIT) {
       return this.trip(state, `${LOOP_GUARD_TAG} 本轮已连续 ${state.consecutiveErrorRounds} 轮所有工具调用全部失败，已熔断本轮工具执行。请立即停止调用工具，直接向用户总结已完成进度与遇到的阻碍并结束回复。`);
@@ -253,7 +264,6 @@ export class DurableToolLoopGuard {
     if (!blockedCall) {
       state.recentCalls.push({ key: callKey, errored: isError, digest: outputDigest });
       if (state.recentCalls.length > CALL_WINDOW_SIZE) state.recentCalls.splice(0, state.recentCalls.length - CALL_WINDOW_SIZE);
-      if (state.callsSinceMidRunInput !== undefined) state.callsSinceMidRunInput += 1;
     }
     if (isError) {
       if (state.sameCallKey === callKey) state.sameCallCount += 1;
@@ -315,21 +325,20 @@ export class DurableToolLoopGuard {
   }
 
   /**
-   * `userMessages` is the number of real user messages in the projected request (the runtime appends its
-   * own notices as user messages with `timestamp: 0`, so those never count). A value above the run's
-   * baseline means the person typed into a run that was already executing: a steer, whose arrival is the
-   * one unambiguous "stop expanding" signal the runtime can observe without parsing the text.
+   * `runInputs` is the run's input count (`run.inputs.length`), not a transcript count: only a steer that
+   * joins this run grows it. Subagent conversations pass `undefined` — `subagent_steer` is the caller
+   * handing work over, not the person ending the turn.
    */
   beforeRequestNotice(
     conversationId: string,
     runKey: string,
     turns: number,
     maxTurns: number | undefined,
-    userMessages?: number,
+    runInputs?: number,
   ): string | undefined {
     const state = this.stateFor(conversationId, runKey);
     const notices: string[] = [];
-    const inputNotice = trackUserMessages(state, turns, userMessages);
+    const inputNotice = trackRunInputs(state, turns, runInputs);
     if (inputNotice) notices.push(inputNotice);
     if (state.consecutiveErrorRounds >= CONSECUTIVE_ERROR_ROUNDS_LIMIT) {
       notices.push(`${LOOP_GUARD_TAG} 本轮已连续 ${state.consecutiveErrorRounds} 轮所有工具调用全部失败且无进展。禁止继续调用工具，请立即向用户总结已排查情况、遇到的问题与后续建议并结束回复。`);
@@ -341,5 +350,11 @@ export class DurableToolLoopGuard {
 
   clearConversation(conversationId: string): void {
     this.states.delete(conversationId);
+  }
+
+  /** True once a mid-run user input put this run into closing mode: `onYield` must not restart it. */
+  midRunHandoffActive(conversationId: string, runKey: string): boolean {
+    const state = this.states.get(conversationId);
+    return state !== undefined && state.runKey === runKey && state.callsSinceMidRunInput !== undefined;
   }
 }

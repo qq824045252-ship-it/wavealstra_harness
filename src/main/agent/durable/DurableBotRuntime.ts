@@ -1910,10 +1910,12 @@ function botExtension(
     Boolean((await api.snapshot(DurableSubagentIdentity, api.conversationId, context))?.value || (await api.snapshot(DurableConsultIdentity, api.conversationId, context))?.key);
   const readRunScope = async (api: Pick<HookApi, "conversationId" | "snapshot">, context: Context) => {
     const live = await api.snapshot(LiveDoc, api.conversationId, context);
-    const runKey = live?.run?.inputs.length
-      ? `inputs:${live.run.inputs.join(",")}`
-      : `first:${live?.run?.first ?? "none"}`;
-    return { conversationId: String(api.conversationId), runKey, turns: live?.run?.turns ?? 0 };
+    // `run.inputs` grows when a steer joins the run, so it can never key the guard: the key would change
+    // mid-run, `stateFor` would rebuild the state, and every interrupt budget would silently reset. The
+    // run's first entry and its first input stay fixed for the run's whole life and change with the next one.
+    const run = live?.run;
+    const runKey = `first:${run?.first ?? "none"}:${run?.inputs[0] ?? "none"}`;
+    return { conversationId: String(api.conversationId), runKey, turns: run?.turns ?? 0, runInputs: run?.inputs.length ?? 0 };
   };
   const managed = options.nativeHooks && new DurableNativeHooks(options.nativeHooks, storage);
   // 工具任务是独立的 ToolTask（toolTaskId），触发它的却是一次 generation。
@@ -2108,11 +2110,10 @@ function botExtension(
         const child = await childConversation(api, context);
         const runScope = await readRunScope(api, context);
         const agent = await api.snapshot(AgentDoc, api.conversationId, context);
-        // Notices this runtime appends carry `timestamp: 0`; every other user message came from the person.
-        // A count above the run's baseline means they typed into a run that was already executing (a steer),
-        // which is the runtime's only text-independent "the human is talking" signal.
-        const userMessages = messages.filter(message => message.role === "user" && message.timestamp !== 0).length;
-        const guardNote = loopGuard.beforeRequestNotice(runScope.conversationId, runScope.runKey, runScope.turns, agent?.maxTurns, userMessages);
+        // Only a steer from the person grows the run's input count; a subagent's steer is the caller
+        // handing work over, so child conversations keep no closing budget.
+        const guardNote = loopGuard.beforeRequestNotice(runScope.conversationId, runScope.runKey, runScope.turns,
+          agent?.maxTurns, child ? undefined : runScope.runInputs);
         const hookNote = [await managed?.beforeRequest(messages, api, context), guardNote].filter(Boolean).join("\n\n") || undefined;
         const requestWithHook = (projected: readonly Message[]) => hookNote
           ? [...projected, { role: "user" as const, content: hookNote, timestamp: 0 }] : projected;
@@ -2225,6 +2226,9 @@ function botExtension(
       }
       if (commit) await prioritizeInputAfterDeferredGoal(results, api, context, commit);
     }, onYield: async (answer, api, context) => {
+      // 用户插话后这一轮已进入收尾态：任何续跑都会把「人已经要求停下」重新推回循环。
+      const scope = await readRunScope(api, context);
+      if (loopGuard.midRunHandoffActive(scope.conversationId, scope.runKey)) return undefined;
       const note = managed?.continuation(answer);
       if (note) return { kind: "continue" as const, continue: note };
       if (options.foregroundHooks && !await childConversation(api, context)) return options.foregroundHooks.onYield(answer, api, context);

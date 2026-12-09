@@ -240,7 +240,10 @@ async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
   const observedNotices: string[] = [];
   const observedToolTexts: string[] = [];
   let genCount = 0;
-  let scenario: "host_error_loop" | "turn_budget" | "alternation" = "host_error_loop";
+  let scenario: "host_error_loop" | "turn_budget" | "alternation" | "steer" = "host_error_loop";
+  let steerRequested = false;
+  let steerPlaced = false;
+  let closingExecutions = 0;
 
   const models: Models = Object.assign(createModels(), {
     getAuth: async () => undefined,
@@ -250,6 +253,9 @@ async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
       queueMicrotask(() => {
         genCount += 1;
         const lastMsg = context.messages.at(-1);
+        const sawMidRunInput = lastMsg?.role === "user" && typeof lastMsg.content === "string"
+          && lastMsg.content.includes("期间发来了新消息");
+        if (sawMidRunInput) steerPlaced = true;
         if (lastMsg?.role === "user" && typeof lastMsg.content === "string"
           && (lastMsg.content.includes(TURN_BUDGET_TAG) || lastMsg.content.includes(LOOP_GUARD_TAG))) {
           observedNotices.push(lastMsg.content);
@@ -270,13 +276,27 @@ async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
         } else if (scenario === "alternation") {
           // 同样的两次失败调用来回切换：不靠连续计数，只能靠窗口拦。
           msg = reply([{ type: "toolCall", id: `alt-${genCount}`, name: genCount % 2 === 1 ? "alt_a" : "alt_b", arguments: {} }], "toolUse");
-        } else {
+        } else if (scenario === "turn_budget") {
           // Turn budget scenario with maxTurns=5: keep calling ok_tool until final-turn TURN_BUDGET notice arrives.
           const sawFinal = lastMsg?.role === "user" && typeof lastMsg.content === "string" && lastMsg.content.includes("最后一次生成机会");
           if (sawFinal) {
             msg = reply([{ type: "text", text: "wrapped up cleanly on final turn" }], "stop");
           } else {
             msg = reply([{ type: "toolCall", id: `budget-${genCount}`, name: "ok_tool", arguments: { step: genCount } }], "toolUse");
+          }
+        } else {
+          // 插话后：一次性并发吐两条调用，只有 1 条额度；看到拦截说明就收尾。
+          const sawClosingBlock = context.messages.some(m => m.role === "toolResult"
+            && m.content.some(c => c.type === "text" && c.text.includes("收尾调用额度")));
+          if (sawClosingBlock) {
+            msg = reply([{ type: "text", text: "stopped after the interrupt" }], "stop");
+          } else if (steerPlaced) {
+            msg = reply([
+              { type: "toolCall", id: `par-a-${genCount}`, name: "ok_tool", arguments: { step: genCount } },
+              { type: "toolCall", id: `par-b-${genCount}`, name: "ok_tool", arguments: { step: -genCount } },
+            ], "toolUse");
+          } else {
+            msg = reply([{ type: "toolCall", id: `spin-${genCount}`, name: "ok_tool", arguments: { step: genCount } }], "toolUse");
           }
         }
         stream.push({ type: "done", reason: msg.stopReason === "toolUse" ? "toolUse" : "stop", message: msg });
@@ -314,7 +334,20 @@ async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
           name: "ok_tool",
           description: "succeeds",
           parameters: { type: "object", properties: { step: { type: "number" } } },
-          execute: async (args) => ({ output: [{ type: "text", text: `ok ${JSON.stringify(args)}` }] }),
+          execute: async (args) => {
+            if (scenario === "steer") {
+              if (steerPlaced) closingExecutions += 1;
+              else if (!steerRequested) {
+                steerRequested = true;
+                // 真实 steer：同一个 run 追加一条输入（runKey 不变），插话后应立刻进入收尾态。
+                void runtime?.submit("停，别测了，先给结论", "req-mid-run-steer", "steer",
+                  { text: "停，别测了，先给结论", displayText: "停，别测了，先给结论", attachments: [] });
+                // 等 admission 落库再返回，steer 才会在本轮边界被放置（不阻塞工具、也不会死锁）。
+                await new Promise(resolve => setTimeout(resolve, 25));
+              }
+            }
+            return { output: [{ type: "text", text: `ok ${JSON.stringify(args)}` }] };
+          },
         },
         {
           name: "alt_a",
@@ -361,6 +394,24 @@ async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
     assert.equal(settled3.status, "unanswered", "a terminated round settles without another model request");
     await runtime.conversation.waitForIdle(ctx);
     assert.ok(genCount <= 10, `alternation must stop within 10 generations（actual ${genCount}）`);
+
+    // Scenario 4: 真实 steer 送进正在跑的同一个 run。这一条专门防集成层回归：
+    // runKey 若随 run.inputs 漂移，守卫状态会被重建，插话额度永远不会生效（单测用固定 runKey 抓不到）。
+    scenario = "steer";
+    genCount = 0;
+    observedNotices.length = 0;
+    observedToolTexts.length = 0;
+    steerRequested = false;
+    steerPlaced = false;
+    closingExecutions = 0;
+    const sub4 = await runtime.submit("keep polling forever", "req-mid-run-steer-run");
+    const settled4 = await sub4.wait(ctx);
+    await runtime.conversation.waitForIdle(ctx);
+    assert.ok(steerPlaced, "the steer must reach the running turn as a mid-run user input");
+    assert.ok(observedNotices.some(n => n.includes("期间发来了新消息")), "the model must be told the person spoke");
+    assert.equal(closingExecutions, 1, "a parallel round after the interrupt must not slip the whole round past the budget");
+    assert.ok(observedToolTexts.some(t => t.includes("收尾调用额度")), "the block must reach the model as a tool result");
+    assert.equal(settled4.status, "done", "the run must answer instead of burning the turn budget");
   } finally {
     await runtime?.close();
     rmSync(dir, { recursive: true, force: true });
@@ -402,13 +453,15 @@ function testMidRunUserInputHandsControlBack(): void {
   const guard = new DurableToolLoopGuard();
   const call = (n: string) => ({ name: "bash", arguments: { command: `echo ${n}` } });
 
-  // 本轮第一次请求建立基线：会话里已有的历史 user 消息不算插话。
+  // 本轮第一次请求建立基线：run 自带的输入不算插话。
   assert.equal(guard.beforeRequestNotice("c1", "r1", 1, undefined, 4), undefined);
   assert.equal(guard.beforeRequestNotice("c1", "r1", 2, undefined, 4), undefined);
+  assert.equal(guard.midRunHandoffActive("c1", "r1"), false, "no closing mode before the person speaks");
 
-  // 用户在工具执行中途插话（steer 进入同一个 run）：计数增长即触发，不解析文本。
+  // 用户在工具执行中途插话（steer 往同一个 run 追加一条输入）：计数增长即触发，不解析文本。
   const notice = guard.beforeRequestNotice("c1", "r1", 3, undefined, 5);
   assert.ok(notice?.includes(LOOP_GUARD_TAG), "mid-run user input must inject a notice");
+  assert.equal(guard.midRunHandoffActive("c1", "r1"), true, "the run must report its closing mode to onYield");
 
   // 只保留一次收尾调用。
   const closing = call("finish");
