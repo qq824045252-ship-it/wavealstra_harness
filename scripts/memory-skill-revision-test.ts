@@ -201,4 +201,10 @@ async function main(): Promise<void> {
   }
 }
 
-await main().finally(() => rmSync(root, { recursive: true, force: true }));
+await main().finally(() => {
+  try {
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  } catch (error) {
+    console.warn(`[cleanup] 临时目录暂时无法删除，进程退出后由系统回收：${root}`, error);
+  }
+});

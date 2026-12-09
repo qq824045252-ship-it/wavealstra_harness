@@ -8,7 +8,7 @@ registerHooks({ resolve(specifier, context, next) {
 } });
 import { gatewayRecordStatus, mergeGatewayRecords } from "../src/renderer/src/lib/gatewayPresentation";
 const { window: w, document: d } = parseHTML("<html><body></body></html>");
-Object.assign(globalThis, { window: w, document: d, IS_REACT_ACT_ENVIRONMENT: true });
+Object.assign(globalThis, { window: w, document: d, MutationObserver: w.MutationObserver, HTMLElement: w.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true });
 Object.assign(w, { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), localStorage: { getItem: () => null, setItem() {} } });
 const { default: AssistantPage } = await import("../src/renderer/src/components/pages/AssistantPage");
 const { createRoot } = await import("react-dom/client");

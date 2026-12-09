@@ -246,7 +246,7 @@ try {
       const before = JSON.stringify(view.entries);
       const decision = await manager(runtime).beforeCompact({ reason: "threshold", firstKept: view.entries[20]!.id,
         entries, messages: entries.flatMap(entry => entry.model ?? []) }, { models: source.models } as never, ctx);
-      assert.deepEqual(decision, { decline: true });
+      assert.deepEqual(decision, { kind: "decline" });
       assert.equal(source.summaries(), 0, "protected prefix cannot be textified even for summarization");
       assert.equal(JSON.stringify((await runtime.conversation.context(ctx)).entries), before);
       assert.equal((await runtime.conversation.context(ctx)).head, undefined);

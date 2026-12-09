@@ -93,12 +93,14 @@ function ArtifactBody({
     case "audio":
       return <MediaArtifactView key={artifact.id} kind={artifact.kind} content={artifact.content} name={artifact.name} />;
     case "html":
+      // Agent-authored HTML renders in a srcdoc frame. Never allow same-origin here:
+      // it would let the page reach window.parent.api (the entire preload surface).
       return (
         <iframe
           title={artifact.name}
           className="browser-iframe document-preview-frame"
           srcDoc={ensureHtmlDocument(artifact.content)}
-          sandbox="allow-scripts allow-same-origin"
+          sandbox="allow-scripts"
         />
       );
     case "svg": {
@@ -113,7 +115,7 @@ function ArtifactBody({
           title={artifact.name}
           className="browser-iframe document-preview-frame"
           srcDoc={srcDoc}
-          sandbox="allow-scripts allow-same-origin"
+          sandbox="allow-scripts"
         />
       );
     }

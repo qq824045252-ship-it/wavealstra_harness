@@ -15,6 +15,7 @@ import { DurableBotRuntime } from "../src/main/agent/durable/DurableBotRuntime";
 for (const backend of process.argv.includes("--sqlite-only") ? ["sqlite", "sqlite-after-close"] : ["production", "jsonl", "sqlite", "sqlite-after-close"]) {
   const root = mkdtempSync(join(tmpdir(), "durable-close-retry-"));
   let runtime: DurableBotRuntime | undefined;
+  let closeStorage: (() => unknown) | undefined;
   let connection: DatabaseSync | undefined;
   let nativeConnection: NativeDatabase.Database | undefined;
   const nativeDatabaseClose = DatabaseSync.prototype.close;
@@ -29,6 +30,7 @@ for (const backend of process.argv.includes("--sqlite-only") ? ["sqlite", "sqlit
       streamSimple: () => { modelCalls++; throw Error("closing must never run a model"); } });
     const directory = join(root, "native");
     const storage = backend === "jsonl" ? await openNodeJsonlStorage(directory, ctx) : backend !== "production" ? await openNodeSqliteStorage(join(root, "native.db")) : undefined;
+    if (storage) closeStorage = () => (storage as unknown as { close: (context: typeof ctx) => unknown }).close(ctx);
     runtime = await DurableBotRuntime.open({ directory, cwd: root, storage, models,
       model: { provider: "fixture", modelId: "close" }, toolMode: "native", instructions: () => "close fixture", onSnapshot: () => {} });
     let stopped = 0, attempts = 0, released = 0;
@@ -96,6 +98,8 @@ for (const backend of process.argv.includes("--sqlite-only") ? ["sqlite", "sqlit
     // Cleanup after assertions, including the failing-before native-handle fixture.
     if (connection?.isOpen) nativeDatabaseClose.call(connection);
     if (nativeConnection?.open) closeProductionDatabase.call(nativeConnection);
-    rmSync(root, { recursive: true, force: true });
+    // The fixture owns this storage; runtime.close() does not close an injected one.
+    try { await closeStorage?.(); } catch { /* cleanup is best-effort */ }
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }

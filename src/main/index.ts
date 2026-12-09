@@ -219,6 +219,7 @@ import { WebArtifactRuntime } from "./artifact/WebArtifactRuntime";
 import { CronService } from "./cron/CronService";
 import { TaskTerminalService } from "./terminal/TaskTerminalService";
 import { AppDatabase } from "./db/AppDatabase";
+import { inspectDatabaseCompatibility } from "./db/database-compatibility";
 import { cleanLegacyBackups, compactDatabase, inspectMyBuddyStorage } from "./db/StorageHealthService";
 import { TaskBoardRepository } from "./task/TaskBoardRepository";
 import { DotsIpc, DOTS_TASK_ID } from "../shared/dots";
@@ -304,6 +305,7 @@ import type {
 import type { GatewayService } from "./gateway/GatewayService";
 import {
   getBlueprintWorkspaceInstancesDir,
+  getDbPath,
   getGadgetsDir,
   getMyBuddyBinDir,
   getMyBuddyDir,
@@ -3746,6 +3748,33 @@ app.whenReady().then(async () => {
   // TaskExecutionWorkspace 语义纠偏：目录决策先行（幂等迁移/legacy 回退）；
   // 决策结果缓存于 paths 模块，后续 getters 与本次一致。
   const workspacesMigration = migrateLegacyTaskWorkspacesDirs();
+  // A schema mismatch used to reset the database silently. Ask first: the user
+  // decides whether to keep the old data or let AppDatabase back it up and rebuild.
+  const dbCompatibility = inspectDatabaseCompatibility(getDbPath());
+  if (dbCompatibility.status === "incompatible") {
+    const dataDir = getMyBuddyDir();
+    const choice = dialog.showMessageBoxSync({
+      type: "warning",
+      noLink: true,
+      title: "MyBuddy 数据库版本不兼容",
+      message: `本机数据库 schema v${dbCompatibility.version}，当前版本需要 v${dbCompatibility.current}。`,
+      detail: [
+        "MyBuddy 不会自动迁移 schema，也不会静默替换历史数据。",
+        "",
+        "继续将先把旧库备份到：",
+        join(dataDir, "db-backups"),
+        "然后重建空库。选择退出可先自行导出数据目录：",
+        dataDir,
+      ].join("\n"),
+      buttons: ["退出并保留旧数据", "备份并重建空库"],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (choice === 0) {
+      app.quit();
+      return;
+    }
+  }
   db = new AppDatabase();
   probeStartupPhase("dbOpened");
   notificationService = new NotificationService(db);

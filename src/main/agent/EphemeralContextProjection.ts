@@ -303,6 +303,12 @@ export class EphemeralContextProjection {
     if (currentPreferences) budget.takeInitial("work-preference-state", renderWorkPreferenceState(currentPreferences), WORK_PREFERENCE_POLICY_BUDGET);
     const selected: SelectedEvidence[] = [];
     for (const block of resolved?.blocks ?? []) {
+      // The capsule is frozen into the ledger and must rebuild byte-for-byte after
+      // restart. A non-Dots block therefore has to be a versioned L1 reference;
+      // derived or rolling views (for example the dynamic working profile) have no
+      // historical body to restore and would make restore() reset the whole prefix.
+      // Dots keeps its cognition-view path, resolved by profile/scenario id.
+      if (!isDots && !block.reference) continue;
       // L1 rendering is immutable. Atomically skip blocks that do not fit without leaking remaining budget.
       const text = budget.tryTakeFull(block.id, block.text, budget.memoryCap);
       if (!text) continue;

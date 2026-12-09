@@ -124,3 +124,42 @@ test("no-dots-regex-completion-gate blocks the resident-read delegate gate", () 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("preview-iframe-origin-isolation rejects allow-same-origin on srcDoc frames", () => {
+  const dir = makeTempRepo({
+    "src/renderer/src/components/BadPreview.tsx": `export const X = () => <iframe srcDoc={html} sandbox="allow-scripts allow-same-origin" />;\n`,
+  });
+  try {
+    const res = runInvariantChecks(dir);
+    assert.equal(res.passed, false);
+    assert.ok(res.violations.some(v => v.rule === "preview-iframe-origin-isolation" && v.file === "src/renderer/src/components/BadPreview.tsx"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("preview-iframe-origin-isolation allows allow-same-origin for http(s) frames", () => {
+  const dir = makeTempRepo({
+    "src/renderer/src/components/OkPreview.tsx": `export const X = () => <iframe src={url} sandbox="allow-scripts allow-same-origin" />;\n`,
+  });
+  try {
+    const res = runInvariantChecks(dir);
+    assert.equal(res.passed, true, JSON.stringify(res.violations));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("readme-schema-sync rejects a stale schema number", () => {
+  const dir = makeTempRepo({
+    "src/shared/database-version.ts": `export const CURRENT_DATABASE_SCHEMA_VERSION = 37;\n`,
+    "README.md": `当前数据库 schema 为 36。\n`,
+  });
+  try {
+    const res = runInvariantChecks(dir);
+    assert.equal(res.passed, false);
+    assert.ok(res.violations.some(v => v.rule === "readme-schema-sync" && v.file === "README.md"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

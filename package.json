@@ -8,7 +8,7 @@
   "homepage": "https://github.com/qq824045252-ship-it/wavealstra_harness",
   "packageManager": "pnpm@12.14.0",
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=26.0.0"
   },
   "scripts": {
     "test:bot-clarification-history-schema": "node scripts/test-guard.mjs node --import ./scripts/headless-source-test-hooks.mjs scripts/bot-clarification-history-schema-test.ts",
@@ -719,6 +719,7 @@
     "test:work-execution-tools": "esbuild scripts/work-execution-tools-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/work-execution-tools-test.mjs && node scripts/test-guard.mjs out/tests/work-execution-tools-test.mjs",
     "test:bash-native-workspace-path": "esbuild scripts/bash-native-workspace-path-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/bash-native-workspace-path-test.mjs && node scripts/test-guard.mjs out/tests/bash-native-workspace-path-test.mjs",
     "test:durable-storage-current": "node scripts/durable-storage-current-test.cjs",
+    "test:database-compatibility": "esbuild scripts/database-compatibility-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/database-compatibility-test.mjs && node scripts/test-guard.mjs out/tests/database-compatibility-test.mjs",
     "test:bot-delegated-task-projection": "node scripts/test-guard.mjs node --import ./scripts/test-typescript-memory-loader.mjs scripts/bot-delegated-task-projection-test.mjs",
     "test:saved-artifact-actions": "node scripts/test-guard.mjs node scripts/saved-artifact-actions-test.mjs",
     "test:pi-tool-stream-durable-retry": "node scripts/test-guard.mjs node --import ./scripts/test-typescript-memory-loader.mjs scripts/pi-tool-stream-durable-retry-test.ts",

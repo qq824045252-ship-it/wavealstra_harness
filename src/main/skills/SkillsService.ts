@@ -511,6 +511,18 @@ export class SkillsService {
     };
   }
 
+  /**
+   * 失效 listInstalled 的 1s 快照缓存。
+   *
+   * 缓存键只带技能根目录 mtime；启停技能是在 `<root>/<skill>/SKILL.md` 里原地改 frontmatter，
+   * 根目录 mtime 不变，于是缓存会把启停前的 enabled 状态继续吐最多 1s。
+   * 下游 filterSkillsForMode / resolveSkillCapability 读到 enabled=false 就当成 global_disabled，
+   * 刚启用的技能因此进不了最终允许集。写盘后必须显式失效。
+   */
+  private static invalidateInstalledCache(): void {
+    SkillsService.installedCache = undefined;
+  }
+
   listInstalled(cwd?: string, extraSkillPaths: string[] = [], context: { botId?: string } = {}): SkillDto[] {
     const cacheKey = JSON.stringify([cwd ?? "", extraSkillPaths, context.botId ?? "", directoryMtime(getSkillsDir())]);
     const cached = SkillsService.installedCache;
@@ -1182,6 +1194,8 @@ export class SkillsService {
       }),
       "utf-8",
     );
+    // 原地改 SKILL.md 不动根目录 mtime，不失效缓存的话紧随其后的 listInstalled 仍是旧 enabled
+    SkillsService.invalidateInstalledCache();
     return { ...skill, enabled };
   }
 

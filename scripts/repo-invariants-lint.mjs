@@ -208,6 +208,30 @@ export function runInvariantChecks(rootDir = DEFAULT_ROOT) {
     }
   }
 
+  // 12. preview-iframe-origin-isolation: a srcdoc preview frame must not keep
+  // the renderer origin, or agent-authored HTML can call window.parent.api.
+  const rendererFiles = walkFiles(join(rootDir, "src", "renderer"), [".ts", ".tsx"]);
+  for (const f of rendererFiles) {
+    const r = rel(rootDir, f);
+    if (/\/(test|tests)\//.test(r)) continue;
+    const text = readFileSync(f, "utf8");
+    if (/\bsrcDoc\b/.test(text) && /allow-same-origin/.test(text)) {
+      add("preview-iframe-origin-isolation", r,
+        "A srcdoc preview frame must not use allow-same-origin: agent-authored HTML would inherit the renderer origin and could call window.parent.api");
+    }
+  }
+
+  // 13. readme-schema-sync: the published schema number must come from code.
+  const readmePath = join(rootDir, "README.md");
+  const versionPath = join(rootDir, "src", "shared", "database-version.ts");
+  if (existsSync(readmePath) && existsSync(versionPath)) {
+    const versionMatch = /CURRENT_DATABASE_SCHEMA_VERSION\s*=\s*(\d+)/.exec(readFileSync(versionPath, "utf8"));
+    const readme = readFileSync(readmePath, "utf8");
+    if (versionMatch && !readme.includes(`schema 为 ${versionMatch[1]}`)) {
+      add("readme-schema-sync", "README.md", `README must state "schema 为 ${versionMatch[1]}" to match src/shared/database-version.ts`);
+    }
+  }
+
   return { passed: violations.length === 0, violations, stats };
 }
 

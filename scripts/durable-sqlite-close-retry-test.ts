@@ -168,10 +168,16 @@ try {
       console.log(`PASS production Runtime → Session → better-sqlite3 ${failureStage} release: true lease, retry, concurrency and sealed admission`);
     } finally {
       closing.mock.restore();
-      await runtime.close();
+      // The contract above already asserted the retry; cleanup must not re-raise
+      // the fixture failure (or a Windows temp-dir lock) as a false red.
+      try { await runtime.close(); } catch { /* cleanup is best-effort */ }
     }
   }
 } finally {
   mock.restoreAll();
-  rmSync(root, { recursive: true, force: true });
+  try {
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  } catch (error) {
+    console.warn(`[cleanup] 临时目录暂时无法删除，进程退出后由系统回收：${root}`, error);
+  }
 }

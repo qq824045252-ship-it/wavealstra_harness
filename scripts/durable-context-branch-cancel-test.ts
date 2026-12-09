@@ -318,7 +318,7 @@ try {
     assert(calls.length >= 2, `分块摘要必须多次调用而不是一次吞下全部原文，实际 ${calls.length} 次`);
     assert(calls.every(tokens => tokens <= 26_000), `每次摘要请求的输入必须远小于窗口，实际 ${calls.join(",")} tokens`);
     const threshold = await manager.beforeCompact({ reason: "threshold", messages: huge }, { models: fakeModels } as never, ctx);
-    assert(threshold !== undefined && "decline" in threshold, "BC 健康时 threshold 压缩必须 decline，交给请求前投影处理");
+    assert.deepEqual(threshold, { kind: "decline" }, `BC 健康时 threshold 压缩必须 decline，交给请求前投影处理，实际 ${JSON.stringify(threshold)}`);
     manager.dispose();
     console.log(`[branch-test] PASS overflow fallback: chunks=${calls.length} tokens=${calls.join(",")}`);
   }

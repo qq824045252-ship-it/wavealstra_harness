@@ -1,6 +1,6 @@
 # MyBuddy (`wavealstra_harness`)
 
-MyBuddy (`wavealstra_harness`) 是一个基于 Electron + React + TypeScript 构建的开源桌面级 AI Agent 工作台，底层采用 Pi Durable 1.5.0，深度集成 Pi 的模型、会话与执行能力。
+MyBuddy (`wavealstra_harness`) 是一个基于 Electron + React + TypeScript 构建的开源桌面级 AI Agent 工作台，底层采用 Pi Durable 1.8.0，深度集成 Pi 的模型、会话与执行能力。
 
 不同于传统的扁平聊天窗口，MyBuddy 将工作流组织为「项目（Project）→ 树形空间（Blueprint / Workspace）→ 任务（Task）」的多层级结构，通过情景模式（Scenario Mode）在会话初始化阶段硬性收紧 Skill 与 MCP 权限边界，并通过统一的 Memory Gateway 让桌面端会话与外部 CLI Agent 共享同一套多层记忆（L1/L2/L3），同时保持对 WorkBuddy / CodeBuddy 插件目录规范的兼容。
 
@@ -85,9 +85,9 @@ MyBuddy (`wavealstra_harness`) 是一个基于 Electron + React + TypeScript 构
 
 ### 环境要求
 
-- Node.js：`>= 24.0.0`（可参考仓库根目录 `.nvmrc`）
+- Node.js：`>= 26.0.0`（可参考仓库根目录 `.nvmrc`）
 - 包管理器：`pnpm@12.14.0`（已在 `package.json` 的 `packageManager` 字段中声明，建议使用 Corepack 启用）
-- 操作系统与发行物：v0.1.109 发布 Windows x64 安装包及 Linux x64 AppImage / Debian 包，见 [Releases](https://github.com/qq824045252-ship-it/wavealstra_harness/releases)。打包目标、可启动的桌面环境与 Computer Use 支持不是同一概念。
+- 操作系统与发行物：v0.2.0 发布 Windows x64 安装包及 Linux x64 AppImage / Debian 包，见 [Releases](https://github.com/qq824045252-ship-it/wavealstra_harness/releases)。打包目标、可启动的桌面环境与 Computer Use 支持不是同一概念。
 - Computer Use：Windows 使用 UIA；Linux 原生后端支持 Hyprland / Wayland 与 AT-SPI，其他 Linux 桌面不能视为等价支持；macOS 当前没有 Computer Use 后端，也没有本版本发布包。Linux 发行验收的具体范围以 Release 说明为准。
 - Linux 额外依赖：强烈建议安装并启用系统级 `libsecret`（如 GNOME Keyring 或 KWallet），以避免 Electron `safeStorage` 降级回退到明文级别的 `basic_text` 存储模式。
 
@@ -95,7 +95,7 @@ MyBuddy (`wavealstra_harness`) 是一个基于 Electron + React + TypeScript 构
 
 **升级前先备份，源码启动也一样。** 第一次用新版打开已有数据前，彻底退出旧版 MyBuddy（包括托盘），将实际数据目录完整复制到目录之外，不能只复制 `app.db`。默认目录是 Windows `%USERPROFILE%\.mybuddy`、Linux `~/.mybuddy`；外部工作区和成果另行备份，系统凭据库不包含在普通文件备份中。备份含秘密，不要公开上传。
 
-当前数据库 schema 为 36。v0.1.108 → v0.1.109 没有提高 schema；更早版本的库若不兼容，会被删除并重建，**没有自动迁移或自动备份**；不兼容的 Durable 数据也可能被清理。备份不保证可直接恢复到新版。不要让新版打开唯一一份旧数据或唯一备份。全新安装没有旧数据时无需备份空目录。具体发布范围和限制见 [v0.1.109 升级说明](https://github.com/qq824045252-ship-it/wavealstra_harness/releases/tag/v0.1.109)。
+当前数据库 schema 为 37。MyBuddy 不做自动迁移；旧版本（例如 v0.1.109 的 schema 36）的库版本不匹配时，启动前会弹窗说明，由你选择「退出并保留旧数据」或「备份并重建空库」。选择重建时，旧库会先备份到数据目录下的 `db-backups/`，不兼容的 Durable 数据随旧库一起重建，不会静默覆盖。备份不保证可直接恢复到新版。不要让新版打开唯一一份旧数据或唯一备份。全新安装没有旧数据时无需备份空目录。具体发布范围和限制见 [v0.2.0 升级说明](https://github.com/qq824045252-ship-it/wavealstra_harness/releases/tag/v0.2.0)。
 
 使用发行版可从 Releases 下载对应系统安装包；以下是源码开发入口：
 

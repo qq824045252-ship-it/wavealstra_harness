@@ -109,6 +109,25 @@ function wrapSvgDocument(svg: string): string {
 const PREVIEW_BOOT_SCRIPT = `
 <script>
 (function(){
+  // Sandboxed srcdoc frames run on an opaque origin, where touching localStorage
+  // throws. Keep simple artifacts working with a memory-backed shim instead.
+  function memoryStorage(){
+    var data = {};
+    return {
+      getItem: function(k){ return Object.prototype.hasOwnProperty.call(data, k) ? data[k] : null; },
+      setItem: function(k, v){ data[k] = String(v); },
+      removeItem: function(k){ delete data[k]; },
+      clear: function(){ data = {}; },
+      key: function(i){ var keys = Object.keys(data); return i >= 0 && i < keys.length ? keys[i] : null; },
+      get length(){ return Object.keys(data).length; }
+    };
+  }
+  ['localStorage','sessionStorage'].forEach(function(name){
+    try { void window[name]; } catch (e) {
+      try { Object.defineProperty(window, name, { value: memoryStorage(), configurable: true }); } catch (e2) {}
+    }
+  });
+
   if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.prototype.roundRect) {
     CanvasRenderingContext2D.prototype.roundRect = function(x,y,w,h,r){
       var rad = r;
@@ -746,12 +765,14 @@ export default function DetailCard({
           }`}
         >
           {isIframePreview && viewMode === "preview" ? (
+            // Opaque origin is intentional: keeping the frame off the renderer
+            // origin stops it from reaching window.parent.api (the preload surface).
             <iframe
               ref={frameRef}
               title={previewTitle}
               className="msg-detail-frame"
               srcDoc={srcDoc}
-              sandbox="allow-scripts allow-same-origin"
+              sandbox="allow-scripts"
               onLoad={kind === "svg" ? onFrameLoad : undefined}
               style={{
                 height: kind === "html" ? HTML_PREVIEW_HEIGHT : frameHeight ?? estimatedHeight ?? 200,
