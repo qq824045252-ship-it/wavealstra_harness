@@ -185,6 +185,8 @@ function testAlternationWindowAndHardBrake(): void {
   const firstAfter = guard.afterTool("c1", "r1", callA, firstBlocked, true);
   assert.equal(firstAfter?.control?.terminate, undefined, "the first block only asks for a text wrap-up");
 
+  // 一次模型请求才是一轮：被拦后仍在同一轮里的调用不重复记账。
+  guard.beforeRequestNotice("c1", "r1", 3, undefined);
   const trippedB = guard.beforeTool("c1", "r1", callB);
   assert.ok(trippedB?.block.includes(LOOP_GUARD_TAG), "the other half of the loop is blocked too");
   const secondBlocked: ToolExecutionResult = { isError: true, diagnostics: [{ severity: "error", code: "blocked", message: trippedB!.block }] };
@@ -463,22 +465,30 @@ function testMidRunUserInputHandsControlBack(): void {
   assert.ok(notice?.includes(LOOP_GUARD_TAG), "mid-run user input must inject a notice");
   assert.equal(guard.midRunHandoffActive("c1", "r1"), true, "the run must report its closing mode to onYield");
 
-  // 只保留一次收尾调用。
-  const closing = call("finish");
-  assert.equal(guard.beforeTool("c1", "r1", closing), undefined);
-  assert.equal(guard.afterTool("c1", "r1", closing, okResult("ok"), false), undefined);
+  // 插话后的那一轮一次性并发 3 个调用：第 1 个消耗额度，第 2、3 个被拦。
+  const first = call("a");
+  assert.equal(guard.beforeTool("c1", "r1", first), undefined, "the one closing call runs");
+  assert.equal(guard.afterTool("c1", "r1", first, okResult("ok"), false), undefined);
+  const blockedB = guard.beforeTool("c1", "r1", call("b"));
+  const blockedC = guard.beforeTool("c1", "r1", call("c"));
+  assert.ok(blockedB?.block.includes(LOOP_GUARD_TAG) && blockedC?.block.includes(LOOP_GUARD_TAG),
+    "the closing budget must block the rest of the burst");
+  const blockedResult = (block: string): ToolExecutionResult =>
+    ({ isError: true, diagnostics: [{ severity: "error", code: "blocked", message: block }] });
+  assert.equal(guard.afterTool("c1", "r1", call("b"), blockedResult(blockedB!.block), true)?.control?.terminate, undefined,
+    "a burst is one block, so the model still gets its text wrap-up");
+  assert.equal(guard.afterTool("c1", "r1", call("c"), blockedResult(blockedC!.block), true)?.control?.terminate, undefined,
+    "3 parallel calls must not end the run before the model can answer");
 
-  // 额度用尽：下一次调用被拦；第二次拦截直接终止本轮。
-  const blocked = guard.beforeTool("c1", "r1", call("extra"));
-  assert.ok(blocked?.block.includes(LOOP_GUARD_TAG), "the closing budget must block the next tool call");
-  const blockedResult: ToolExecutionResult = { isError: true, diagnostics: [{ severity: "error", code: "blocked", message: blocked!.block }] };
-  assert.equal(guard.afterTool("c1", "r1", call("extra"), blockedResult, true)?.control?.terminate, undefined,
-    "the first block only asks for a text wrap-up");
-  const blockedAgain = guard.beforeTool("c1", "r1", call("again"));
-  assert.ok(blockedAgain?.block.includes(LOOP_GUARD_TAG));
-  assert.equal(guard.afterTool("c1", "r1", call("again"),
-    { isError: true, diagnostics: [{ severity: "error", code: "blocked", message: blockedAgain!.block }] }, true)?.control?.terminate,
-  true, "the second block must terminate the run instead of letting it loop on");
+  // 同一轮里用户又催第二句：额度不能被重置，否则每催一次就多送一次工具调用。
+  const second = guard.beforeRequestNotice("c1", "r1", 4, undefined, 6);
+  assert.ok(second?.includes(LOOP_GUARD_TAG), "a second message still reaches the model");
+  const refused = guard.beforeTool("c1", "r1", call("d"));
+  assert.ok(refused?.block.includes(LOOP_GUARD_TAG), "a second interrupt must not refill the closing budget");
+
+  // 下一轮仍然无视拦截，才真的结束本轮。
+  assert.equal(guard.afterTool("c1", "r1", call("d"), blockedResult(refused!.block), true)?.control?.terminate, true,
+    "ignoring the block in the next round ends the run instead of letting it loop on");
 
   // 新一轮换代基线：上一轮插话的额度不带过去。
   assert.equal(guard.beforeRequestNotice("c1", "r2", 1, undefined, 6), undefined);

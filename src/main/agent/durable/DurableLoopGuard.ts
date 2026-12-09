@@ -121,6 +121,11 @@ interface RunLoopState {
    * for a text-only wrap-up; the second one ends the run instead of burning the turn budget.
    */
   blockedAfterTripCount: number;
+  /**
+   * One model round is charged at most one block: a round that emits several calls at once is one act, not
+   * several, and it must still get its text wrap-up before `afterTool` may end the run.
+   */
+  roundBlockCharged: boolean;
   /** Inputs the run carries; a steer appends to it. The first value observed is the run's baseline. */
   runInputBaseline?: number;
   /** Tool calls charged against the closing budget since the user spoke mid-run; `undefined` until then. */
@@ -166,7 +171,9 @@ function trackRunInputs(state: RunLoopState, turns: number, runInputs: number | 
   }
   if (count === state.runInputBaseline) return undefined;
   state.runInputBaseline = count;
-  state.callsSinceMidRunInput = 0;
+  // Only the first interrupt opens the budget. A second message from the person must not refill it: by then
+  // the model already had its closing call, and the answer is overdue.
+  state.callsSinceMidRunInput ??= 0;
   return `${LOOP_GUARD_TAG} 用户在第 ${turns} 轮工具执行期间发来了新消息。请把它当作当前任务的最终指令：先直接用已有证据回答，不要再扩展新的验证；插话后只保留 ${MID_RUN_INPUT_TOOL_ALLOWANCE} 次收尾调用额度。`;
 }
 
@@ -192,6 +199,7 @@ export class DurableToolLoopGuard {
       blockedErrorCalls: new Set(),
       consecutiveErrorRounds: 0,
       blockedAfterTripCount: 0,
+      roundBlockCharged: false,
     };
     this.states.set(conversationId, fresh);
     return fresh;
@@ -233,9 +241,16 @@ export class DurableToolLoopGuard {
     return undefined;
   }
 
-  /** Every block counts: the second one ends the run (see `afterTool`). */
+  /**
+   * Charge one block per model round, not one per call: a parallel burst is a single act of defiance, and
+   * charging each call in it would end the run before the model can answer in text. The second charged
+   * round ends the run (see `afterTool`).
+   */
   private trip(state: RunLoopState, block: string): { block: string } {
-    state.blockedAfterTripCount += 1;
+    if (!state.roundBlockCharged) {
+      state.blockedAfterTripCount += 1;
+      state.roundBlockCharged = true;
+    }
     return { block };
   }
 
@@ -338,6 +353,8 @@ export class DurableToolLoopGuard {
   ): string | undefined {
     const state = this.stateFor(conversationId, runKey);
     const notices: string[] = [];
+    // A model request opens a round: blocks are charged once per round, never once per call.
+    state.roundBlockCharged = false;
     const inputNotice = trackRunInputs(state, turns, runInputs);
     if (inputNotice) notices.push(inputNotice);
     if (state.consecutiveErrorRounds >= CONSECUTIVE_ERROR_ROUNDS_LIMIT) {
