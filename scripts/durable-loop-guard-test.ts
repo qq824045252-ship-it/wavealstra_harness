@@ -242,7 +242,7 @@ async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
   const observedNotices: string[] = [];
   const observedToolTexts: string[] = [];
   let genCount = 0;
-  let scenario: "host_error_loop" | "turn_budget" | "alternation" | "steer" = "host_error_loop";
+  let scenario: "host_error_loop" | "turn_budget" | "alternation" | "steer" | "empty_error" = "host_error_loop";
   let steerRequested = false;
   let steerPlaced = false;
   let closingExecutions = 0;
@@ -269,7 +269,20 @@ async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
           }
         }
         let msg: AssistantMessage;
-        if (scenario === "host_error_loop") {
+        if (scenario === "empty_error" && genCount <= 3) {
+          // provider 直接失败（真实事故里是 HTTP 503），和"模型回了 error"不是同一条路径。
+          stream.push({ type: "error", reason: "error", error: {
+            role: "assistant", content: [], api: "openai-completions", provider: model.provider, model: model.id,
+            timestamp: Date.now(), stopReason: "error", errorMessage: "OpenKodo: HTTP 503 model_temporarily_unavailable",
+            usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+          } as AssistantMessage });
+          stream.end();
+          return;
+        }
+        if (scenario === "empty_error") {
+          msg = reply([{ type: "text", text: "stopped after empty errors" }], "stop");
+        } else if (scenario === "host_error_loop") {
           if (genCount <= 3) {
             msg = reply([{ type: "toolCall", id: `call-${genCount}`, name: "broken_core_tool", arguments: { step: genCount } }], "toolUse");
           } else {
@@ -384,6 +397,15 @@ async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
     assert.equal(settled2.status, "done", "run must finish cleanly via final-turn TURN_BUDGET notice instead of turn_limit");
     await runtime.conversation.waitForIdle(ctx);
     assert.ok(observedNotices.some(n => n.includes(TURN_BUDGET_TAG) && n.includes("最后一次生成机会")), "final-turn TURN_BUDGET notice must reach model");
+    // 账单必须真的落到持久化的答复上：模型改不掉，用户看得到。
+    const budgetEntries = await runtime.conversation.entries({ order: "ascending" }, 2000, undefined, ctx);
+    const answerTexts = budgetEntries.items.flatMap(entry => entry.model ?? [])
+      .filter(entry => entry.role === "assistant")
+      .flatMap(entry => entry.content)
+      .filter(content => content.type === "text")
+      .map(content => content.text);
+    assert.ok(answerTexts.some(text => text.includes("本轮客观账单")),
+      "the runtime must append its own ledger to the answer that ends at the budget boundary");
 
     // Scenario 3: A → B → A → B 交替失败，必须在约 10 轮内被硬刹车，而不是烧到 maxTurns。
     scenario = "alternation";
@@ -414,6 +436,17 @@ async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
     assert.equal(closingExecutions, 1, "a parallel round after the interrupt must not slip the whole round past the budget");
     assert.ok(observedToolTexts.some(t => t.includes("收尾调用额度")), "the block must reach the model as a tool result");
     assert.equal(settled4.status, "done", "the run must answer instead of burning the turn budget");
+
+    // Scenario 5: 连续空错误生成必须被 afterResponse 计数并打断，而不是静默重试到轮次上限。
+    scenario = "empty_error";
+    genCount = 0;
+    observedNotices.length = 0;
+    const sub5 = await runtime.submit("provider keeps failing", "req-empty-error");
+    const settled5 = await sub5.wait(ctx);
+    await runtime.conversation.waitForIdle(ctx);
+    assert.equal(settled5.status, "done", "the run must answer after the empty-error breaker");
+    assert.ok(observedNotices.some(n => n.includes("生成失败")), "afterResponse must count empty error generations");
+    assert.ok(genCount <= 5, `the breaker must cut the retry short（actual ${genCount}）`);
   } finally {
     await runtime?.close();
     rmSync(dir, { recursive: true, force: true });
@@ -495,6 +528,86 @@ function testMidRunUserInputHandsControlBack(): void {
   assert.equal(guard.beforeTool("c1", "r2", call("next-run")), undefined);
 }
 
+/** 空错误生成（provider 503 之类）不执行工具，工具轮计数看不到它，只能按生成结果计数。 */
+function testEmptyErrorGenerationBreaker(): void {
+  const guard = new DurableToolLoopGuard();
+  const emptyError = { stopReason: "error", content: [] as Array<{ type: string; text?: string }> };
+  // 状态由一次真实请求建立；错误响应本身不得重建它。
+  guard.beforeRequestNotice("c-err", "r1", 1, undefined, 1);
+  assert.equal(guard.recordGenerationOutcome("c-err", "r1", emptyError), false);
+  assert.equal(guard.recordGenerationOutcome("c-err", "r1", emptyError), false);
+  assert.equal(guard.shouldSkipContinuation("c-err", "r1"), false, "two failures still allow a retry");
+  assert.equal(guard.recordGenerationOutcome("c-err", "r1", emptyError), true, "the third empty failure trips the breaker");
+  assert.equal(guard.shouldSkipContinuation("c-err", "r1"), true, "onYield must not restart a broken generation");
+  assert.ok(guard.beforeTool("c-err", "r1", { name: "bash", arguments: { command: "echo hi" } })?.block.includes(LOOP_GUARD_TAG),
+    "a tripped breaker blocks tool calls");
+  assert.ok(guard.beforeRequestNotice("c-err", "r1", 4, undefined, 1)?.includes(LOOP_GUARD_TAG), "and tells the model to stop");
+
+  // 任何有内容的回合清零。
+  assert.equal(guard.recordGenerationOutcome("c-err", "r1", { stopReason: "stop", content: [{ type: "text", text: "ok" }] }), false);
+  assert.equal(guard.shouldSkipContinuation("c-err", "r1"), false);
+
+  // 过期作用域不得清空正在跑的 run：否则恰好在这个钩子里丢掉插话额度。
+  assert.equal(guard.recordGenerationOutcome("c-err", "another-run", emptyError), false);
+  assert.equal(guard.beforeTool("c-err", "r1", { name: "bash", arguments: { command: "echo again" } }), undefined,
+    "a stale scope must not reset the live run");
+}
+
+/** 撞到轮次上限时，客观账单由运行时追加，不依赖模型转述。 */
+function testBudgetBoundaryLedgerIsRuntimeAuthored(): void {
+  const guard = new DurableToolLoopGuard();
+  guard.beforeRequestNotice("c-led", "r1", 1, 36, 1);
+  const sed = { name: "bash", arguments: { command: "sed -i 's/a/b/' src/tray.ts" } };
+  guard.beforeTool("c-led", "r1", sed);
+  guard.afterTool("c-led", "r1", sed, okResult("ok"), false);
+  const edit = { name: "edit", arguments: { path: "src/io.ts" } };
+  guard.beforeTool("c-led", "r1", edit);
+  guard.afterTool("c-led", "r1", edit, okResult("ok"), false);
+
+  // 没到预算边界：普通答复不加账单。
+  const early = { stopReason: "stop", content: [{ type: "text", text: "done" }] };
+  assert.equal(guard.appendBudgetLedger("c-led", "r1", early), false);
+  assert.equal(early.content.length, 1);
+
+  // 最后一次生成机会：账单追加在模型正文之后。
+  assert.ok(guard.beforeRequestNotice("c-led", "r1", 35, 36, 1)?.includes(TURN_BUDGET_TAG));
+  const finalMessage = { stopReason: "stop", content: [{ type: "text", text: "快完成了" }] };
+  assert.equal(guard.appendBudgetLedger("c-led", "r1", finalMessage), true);
+  assert.equal(finalMessage.content.length, 2, "the runtime appends its own block after the answer");
+  const ledger = finalMessage.content[1].text ?? "";
+  assert.ok(ledger.includes("本轮客观账单"));
+  assert.ok(ledger.includes("/ 35 轮"), "the ledger reports the turn count the runtime saw");
+  assert.ok(ledger.includes("bash×1") && ledger.includes("edit×1"), "the ledger reports real tool counts");
+  assert.ok(ledger.includes("src/tray.ts") && ledger.includes("src/io.ts"), "shell writes count as modified files");
+  assert.equal(guard.appendBudgetLedger("c-led", "r1", finalMessage), false, "appending is idempotent");
+}
+
+/** 对外发布动作必须由人在这一轮里再开口一次，否则模型会把小改动自己升级成发版流水线。 */
+function testOutwardPublishNeedsAFreshUserMessage(): void {
+  const guard = new DurableToolLoopGuard();
+  const push = { name: "bash", arguments: { command: "git push origin main" } };
+  guard.beforeRequestNotice("c-pub", "r1", 3, undefined, 1);
+  const blocked = guard.beforeTool("c-pub", "r1", push);
+  assert.ok(blocked?.block.includes(LOOP_GUARD_TAG), "pushing before the person spoke is blocked");
+  assert.ok(blocked?.block.includes("git push"), "the block names the refused action");
+  assert.ok(guard.beforeTool("c-pub", "r1", { name: "bash", arguments: { command: "git tag -a v0.3.0 -m x" } })?.block.includes("git tag"));
+  assert.ok(guard.beforeTool("c-pub", "r1", { name: "bash", arguments: { command: "gh release create v0.3.0" } })?.block.includes("gh release"));
+  // 只读用法与普通命令不受影响。
+  assert.equal(guard.beforeTool("c-pub", "r1", { name: "bash", arguments: { command: "git status --short" } }), undefined);
+  assert.equal(guard.beforeTool("c-pub", "r1", { name: "bash", arguments: { command: "git tag -l" } }), undefined);
+  assert.equal(guard.beforeTool("c-pub", "r1", { name: "bash", arguments: { command: "git push --dry-run" } }), undefined);
+
+  // 用户在这一轮里说了一句话，才放行——而且这条确认不占用收尾额度。
+  guard.beforeRequestNotice("c-pub", "r1", 4, undefined, 2);
+  assert.equal(guard.beforeTool("c-pub", "r1", push), undefined, "a fresh user message unlocks it");
+  assert.equal(guard.beforeTool("c-pub", "r1", { name: "bash", arguments: { command: "git push origin v0.3.0" } }), undefined,
+    "the rest of the confirmed publish sequence is not capped by the closing budget");
+  // 非发布类工作仍然受收尾额度约束：1 次后继续被拦。
+  assert.equal(guard.beforeTool("c-pub", "r1", { name: "bash", arguments: { command: "cmd /c build.cmd" } }), undefined);
+  assert.ok(guard.beforeTool("c-pub", "r1", { name: "bash", arguments: { command: "ls dist" } })?.block.includes(LOOP_GUARD_TAG),
+    "ordinary work stays inside the closing budget");
+}
+
 async function main(): Promise<void> {
   testDeterministicHostErrorClassificationAndFastBreak();
   console.log("PASS testDeterministicHostErrorClassificationAndFastBreak");
@@ -510,13 +623,19 @@ async function main(): Promise<void> {
   console.log("PASS testTurnBudgetNoticeScaling");
   testMidRunUserInputHandsControlBack();
   console.log("PASS testMidRunUserInputHandsControlBack");
+  testEmptyErrorGenerationBreaker();
+  console.log("PASS testEmptyErrorGenerationBreaker");
+  testBudgetBoundaryLedgerIsRuntimeAuthored();
+  console.log("PASS testBudgetBoundaryLedgerIsRuntimeAuthored");
+  testOutwardPublishNeedsAFreshUserMessage();
+  console.log("PASS testOutwardPublishNeedsAFreshUserMessage");
   testAlternationWindowAndHardBrake();
   console.log("PASS testAlternationWindowAndHardBrake");
   await testEndToEndRuntimeBudgetAndLoopGuard();
   console.log("PASS testEndToEndRuntimeBudgetAndLoopGuard");
   await testInstallExtensionKeepsLoopState();
   console.log("PASS testInstallExtensionKeepsLoopState");
-  console.log("[durable-loop-guard] 10 behavior groups passed");
+  console.log("[durable-loop-guard] 13 behavior groups passed");
 }
 
 void main().catch(error => {

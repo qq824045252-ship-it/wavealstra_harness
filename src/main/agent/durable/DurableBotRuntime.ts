@@ -2189,6 +2189,13 @@ function botExtension(
         executionScope: options.executionIdentity?.executionScope, conversationId: String(api.conversationId), generationTaskId: api.taskId,
         sourceKind: options.executionIdentity?.sourceKind ?? (child ? "subagent" : "main") });
     }, afterResponse: async (message, api, context) => {
+      // 生成失败的空响应不执行任何工具，工具轮计数看不到它；账单由运行时追加，不经过模型转述。
+      const responseScope = await readRunScope(api, context);
+      try {
+        loopGuard.recordGenerationOutcome(responseScope.conversationId, responseScope.runKey, message);
+        loopGuard.appendBudgetLedger(responseScope.conversationId, responseScope.runKey,
+          message as unknown as { stopReason?: string; content?: Array<{ type: string; text?: string }> });
+      } catch (error) { console.warn("[Durable] Loop guard response accounting failed", error); }
       if (options.foregroundHooks && !await childConversation(api, context)) {
         await options.foregroundHooks.afterResponse(message, api, context);
       }
@@ -2226,9 +2233,9 @@ function botExtension(
       }
       if (commit) await prioritizeInputAfterDeferredGoal(results, api, context, commit);
     }, onYield: async (answer, api, context) => {
-      // 用户插话后这一轮已进入收尾态：任何续跑都会把「人已经要求停下」重新推回循环。
+      // 用户插话或连续空错误已让本轮进入收尾态：任何续跑都会把已该停止的轮次重新推回循环。
       const scope = await readRunScope(api, context);
-      if (loopGuard.midRunHandoffActive(scope.conversationId, scope.runKey)) return undefined;
+      if (loopGuard.shouldSkipContinuation(scope.conversationId, scope.runKey)) return undefined;
       const note = managed?.continuation(answer);
       if (note) return { kind: "continue" as const, continue: note };
       if (options.foregroundHooks && !await childConversation(api, context)) return options.foregroundHooks.onYield(answer, api, context);

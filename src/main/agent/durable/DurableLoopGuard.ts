@@ -22,6 +22,25 @@ const CALL_WINDOW_SIZE = 10;
 const WINDOW_ERROR_COUNT = 3;
 const WINDOW_UNCHANGED_COUNT = 5;
 /**
+ * A provider that keeps returning `stopReason: "error"` with no content executes zero tools, so it never
+ * reaches the tool-round counters: it would retry silently until the turn budget. Three such generations
+ * (40s each in the observed incident) is already two minutes of paying for nothing.
+ */
+const CONSECUTIVE_EMPTY_ERROR_GENERATIONS_LIMIT = 3;
+/** Text the runtime appends to the final answer; the model can neither remove nor fake it. */
+const BUDGET_LEDGER_TAG = "本轮客观账单";
+/**
+ * Outward-facing, effectively irreversible actions. They are allowed only after the person speaks again
+ * inside the same run, which is the one authorization signal the runtime can read without parsing intent.
+ */
+const OUTWARD_COMMAND_RULES: ReadonlyArray<{ pattern: RegExp; label: string }> = [
+  { pattern: /\bgit\s+push\b(?![^;&|]*--dry-run)/u, label: "git push" },
+  { pattern: /\bgit\s+tag\b(?![^;&|]*\s-(?:l|v)\b)(?![^;&|]*--list)/u, label: "git tag" },
+  { pattern: /\bgh\s+release\b/u, label: "gh release" },
+  { pattern: /\b(?:npm|pnpm|yarn)\s+publish\b/u, label: "package publish" },
+  { pattern: /\bcargo\s+publish\b/u, label: "cargo publish" },
+];
+/**
  * A person speaking while the run is executing is the one loop signal that needs no interpretation of
  * the words: whatever they said, the run has to hand control back. One closing call is allowed so a
  * half-written edit can be finished; the next call is blocked and the block after that ends the run.
@@ -81,6 +100,47 @@ function shortDigest(value: string): string {
   return createHash("sha256").update(value).digest("hex").slice(0, 16);
 }
 
+/**
+ * Shell writes the model performs without `edit`/`write` (in-place sed, redirects, tee). Not exhaustive —
+ * a script that rewrites files from inside Python cannot be read from the command line — but it keeps the
+ * common cases in the ledger instead of reporting "no files changed".
+ */
+function bashTouchedPaths(command: string): string[] {
+  const paths = new Set<string>();
+  const file = String.raw`([^\s;|&'"]+\.(?:ts|tsx|js|jsx|mjs|cjs|rs|json|md|css|html|py|toml|yml|yaml))`;
+  for (const pattern of [
+    new RegExp(String.raw`\bsed\s+-i[^\n|;&]*?\s${file}`, "g"),
+    new RegExp(String.raw`>>?\s*${file}`, "g"),
+    new RegExp(String.raw`\btee\s+(?:-a\s+)?${file}`, "g"),
+  ]) {
+    for (const match of command.matchAll(pattern)) paths.add(match[1]);
+  }
+  return [...paths];
+}
+
+/** The label of the outward action a tool call would perform, if any. */
+function detectOutwardCommand(name: string, args: unknown): string | undefined {
+  if (name !== "bash" && name !== "terminal_exec") return undefined;
+  const command = (args as { command?: unknown } | null)?.command;
+  if (typeof command !== "string") return undefined;
+  return OUTWARD_COMMAND_RULES.find(rule => rule.pattern.test(command))?.label;
+}
+
+/** Runtime-authored facts about the run, appended where the model cannot rewrite them. */
+function formatRunLedger(state: RunLoopState): string {
+  const elapsedMin = Math.max(0.1, (Date.now() - state.startedAt) / 60_000);
+  const tools = [...state.toolCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([name, count]) => `${name}×${count}`)
+    .join("、") || "无";
+  const files = [...state.modifiedPaths];
+  const fileSummary = files.length === 0
+    ? "无"
+    : files.length <= 6 ? files.join("、") : `${files.slice(0, 6).join("、")} 等 ${files.length} 个文件`;
+  return `${BUDGET_LEDGER_TAG}：耗时约 ${elapsedMin.toFixed(1)} 分钟 / ${state.turns} 轮｜工具：${tools}｜已改文件：${fileSummary}`;
+}
+
 export function turnBudgetNotice(turns: number, maxTurns: number | undefined): string | undefined {
   if (!maxTurns || !Number.isInteger(maxTurns) || maxTurns < 4) return undefined;
   const remaining = maxTurns - turns;
@@ -116,6 +176,18 @@ interface RunLoopState {
    */
   blockedErrorCalls: Set<string>;
   consecutiveErrorRounds: number;
+  /** Consecutive `stopReason === "error"` generations with no tool call and no text. */
+  consecutiveEmptyErrorGenerations: number;
+  /** Run start time and objective counters for the runtime-authored budget ledger. */
+  startedAt: number;
+  turns: number;
+  toolCounts: Map<string, number>;
+  modifiedPaths: Set<string>;
+  /** The final-turn budget notice was emitted: the next answer ends the run and carries the ledger. */
+  budgetBoundary: boolean;
+  /** Latest run input count the guard observed, and the count when an outward action was last refused. */
+  lastRunInputs?: number;
+  outwardBlockedAtInputs?: number;
   /**
    * Calls the model pushed after the guard already blocked one in this run. The first block asks
    * for a text-only wrap-up; the second one ends the run instead of burning the turn budget.
@@ -164,6 +236,7 @@ function windowTrip(state: RunLoopState, callKey: string): "error" | "unchanged"
 function trackRunInputs(state: RunLoopState, turns: number, runInputs: number | undefined): string | undefined {
   if (runInputs === undefined || !Number.isFinite(runInputs)) return undefined;
   const count = Math.max(0, Math.trunc(runInputs));
+  state.lastRunInputs = count;
   // First request of the run: record the baseline.
   if (state.runInputBaseline === undefined || count < state.runInputBaseline) {
     state.runInputBaseline = count;
@@ -198,6 +271,12 @@ export class DurableToolLoopGuard {
       blockedNonRetryableTools: new Set(),
       blockedErrorCalls: new Set(),
       consecutiveErrorRounds: 0,
+      consecutiveEmptyErrorGenerations: 0,
+      startedAt: Date.now(),
+      turns: 0,
+      toolCounts: new Map(),
+      modifiedPaths: new Set(),
+      budgetBoundary: false,
       blockedAfterTripCount: 0,
       roundBlockCharged: false,
     };
@@ -208,7 +287,20 @@ export class DurableToolLoopGuard {
   beforeTool(conversationId: string, runKey: string, call: Pick<ToolHookCall, "name" | "arguments" | "parent">): { block: string } | undefined {
     if (call.parent) return undefined;
     const state = this.stateFor(conversationId, runKey);
-    if (state.callsSinceMidRunInput !== undefined) {
+    // Outward, irreversible actions need the person to speak inside this run. The durable path runs with a
+    // stub approval that always says yes, so this is a hard block that only a fresh user input lifts.
+    const outward = detectOutwardCommand(call.name, call.arguments);
+    let outwardAuthorized = false;
+    if (outward) {
+      const inputs = state.lastRunInputs ?? 0;
+      if (state.outwardBlockedAtInputs === undefined || inputs <= state.outwardBlockedAtInputs) {
+        state.outwardBlockedAtInputs ??= inputs;
+        return { block: `${LOOP_GUARD_TAG} ${outward} 是对外且基本不可逆的发布动作，用户本轮还没有为它开口，已阻止执行。请先向用户说明要发布什么（仓库、版本号、对外可见的内容），等他明确回复后再原样重试；在此之前不要再调用。` };
+      }
+      // 这次发布正是用户刚刚确认的那件事：它不占用收尾额度，否则确认完只够再打一条命令。
+      outwardAuthorized = true;
+    }
+    if (!outwardAuthorized && state.callsSinceMidRunInput !== undefined) {
       if (state.callsSinceMidRunInput >= MID_RUN_INPUT_TOOL_ALLOWANCE) {
         return this.trip(state, `${LOOP_GUARD_TAG} 用户已在本轮执行中途发来新消息，插话后仅保留 ${MID_RUN_INPUT_TOOL_ALLOWANCE} 次收尾调用额度，现已用完。工具调用已被禁止：请直接用已有证据回答用户的最新消息，并如实说明哪部分还没做完。`);
       }
@@ -218,6 +310,9 @@ export class DurableToolLoopGuard {
     }
     if (state.consecutiveErrorRounds >= CONSECUTIVE_ERROR_ROUNDS_LIMIT) {
       return this.trip(state, `${LOOP_GUARD_TAG} 本轮已连续 ${state.consecutiveErrorRounds} 轮所有工具调用全部失败，已熔断本轮工具执行。请立即停止调用工具，直接向用户总结已完成进度与遇到的阻碍并结束回复。`);
+    }
+    if (state.consecutiveEmptyErrorGenerations >= CONSECUTIVE_EMPTY_ERROR_GENERATIONS_LIMIT) {
+      return this.trip(state, `${LOOP_GUARD_TAG} 本轮已连续 ${state.consecutiveEmptyErrorGenerations} 次模型生成失败且无任何输出，已熔断工具执行。请直接向用户报告底层错误并结束回复，不要再尝试恢复。`);
     }
     if (state.blockedNonRetryableTools.has(call.name)) {
       return this.trip(state, `${LOOP_GUARD_TAG} 工具 ${call.name} 此前已连续命中不可重试的宿主限制，已阻止继续重试。请不要再调用此工具，改用其他方式或直接向用户说明该限制。`);
@@ -279,6 +374,13 @@ export class DurableToolLoopGuard {
     if (!blockedCall) {
       state.recentCalls.push({ key: callKey, errored: isError, digest: outputDigest });
       if (state.recentCalls.length > CALL_WINDOW_SIZE) state.recentCalls.splice(0, state.recentCalls.length - CALL_WINDOW_SIZE);
+      state.toolCounts.set(call.name, (state.toolCounts.get(call.name) ?? 0) + 1);
+      const args = call.arguments as { path?: unknown; file_path?: unknown; command?: unknown };
+      const target = typeof args.path === "string" ? args.path : typeof args.file_path === "string" ? args.file_path : undefined;
+      if (target && (call.name === "write" || call.name === "edit")) state.modifiedPaths.add(target);
+      if (!isError && call.name === "bash" && typeof args.command === "string") {
+        for (const path of bashTouchedPaths(args.command)) state.modifiedPaths.add(path);
+      }
     }
     if (isError) {
       if (state.sameCallKey === callKey) state.sameCallCount += 1;
@@ -340,6 +442,47 @@ export class DurableToolLoopGuard {
   }
 
   /**
+   * Track generations that carried neither text nor a tool call (a provider error such as HTTP 503). They
+   * execute zero tools, so `recordRoundOutcome` never sees them and the run would otherwise retry in
+   * silence until the turn budget. Never rebuilds the run's state: a stale scope must not reset it.
+   */
+  recordGenerationOutcome(
+    conversationId: string,
+    runKey: string,
+    message: { stopReason?: string; content?: ReadonlyArray<{ type: string; text?: string }> },
+  ): boolean {
+    const state = this.liveState(conversationId, runKey);
+    if (!state) return false;
+    const meaningful = (message.content ?? []).some(block => block.type === "toolCall"
+      || (block.type === "text" && typeof block.text === "string" && block.text.trim().length > 0));
+    if (message.stopReason === "error" && !meaningful) state.consecutiveEmptyErrorGenerations += 1;
+    else state.consecutiveEmptyErrorGenerations = 0;
+    return state.consecutiveEmptyErrorGenerations >= CONSECUTIVE_EMPTY_ERROR_GENERATIONS_LIMIT;
+  }
+
+  /**
+   * Append the runtime-authored ledger to the answer that ends a run at its budget boundary. The model
+   * writes the summary; these numbers are appended afterwards and cannot be replaced by it.
+   */
+  appendBudgetLedger(
+    conversationId: string,
+    runKey: string,
+    message: { stopReason?: string; content?: Array<{ type: string; text?: string }> },
+  ): boolean {
+    const state = this.liveState(conversationId, runKey);
+    if (!state?.budgetBoundary || message.stopReason === "toolUse" || !Array.isArray(message.content)) return false;
+    if (message.content.some(block => block.type === "text" && block.text?.includes(BUDGET_LEDGER_TAG))) return false;
+    message.content.push({ type: "text", text: formatRunLedger(state) });
+    return true;
+  }
+
+  /** The run state only when the key matches: a stale scope must never rebuild (and reset) it. */
+  private liveState(conversationId: string, runKey: string): RunLoopState | undefined {
+    const state = this.states.get(conversationId);
+    return state && state.runKey === runKey ? state : undefined;
+  }
+
+  /**
    * `runInputs` is the run's input count (`run.inputs.length`), not a transcript count: only a steer that
    * joins this run grows it. Subagent conversations pass `undefined` — `subagent_steer` is the caller
    * handing work over, not the person ending the turn.
@@ -355,13 +498,20 @@ export class DurableToolLoopGuard {
     const notices: string[] = [];
     // A model request opens a round: blocks are charged once per round, never once per call.
     state.roundBlockCharged = false;
+    state.turns = turns;
     const inputNotice = trackRunInputs(state, turns, runInputs);
     if (inputNotice) notices.push(inputNotice);
     if (state.consecutiveErrorRounds >= CONSECUTIVE_ERROR_ROUNDS_LIMIT) {
       notices.push(`${LOOP_GUARD_TAG} 本轮已连续 ${state.consecutiveErrorRounds} 轮所有工具调用全部失败且无进展。禁止继续调用工具，请立即向用户总结已排查情况、遇到的问题与后续建议并结束回复。`);
     }
+    if (state.consecutiveEmptyErrorGenerations >= CONSECUTIVE_EMPTY_ERROR_GENERATIONS_LIMIT) {
+      notices.push(`${LOOP_GUARD_TAG} 本轮已连续 ${state.consecutiveEmptyErrorGenerations} 次模型生成失败且无任何输出，已熔断。请不要再调用工具，直接向用户说明生成异常并结束回复。`);
+    }
     const budget = turnBudgetNotice(turns, maxTurns);
-    if (budget) notices.push(budget);
+    if (budget) {
+      if (maxTurns !== undefined && maxTurns - turns === 1) state.budgetBoundary = true;
+      notices.push(budget);
+    }
     return notices.length ? notices.join("\n") : undefined;
   }
 
@@ -373,5 +523,13 @@ export class DurableToolLoopGuard {
   midRunHandoffActive(conversationId: string, runKey: string): boolean {
     const state = this.states.get(conversationId);
     return state !== undefined && state.runKey === runKey && state.callsSinceMidRunInput !== undefined;
+  }
+
+  /** True when `onYield` must hand control back instead of letting a hook restart the run. */
+  shouldSkipContinuation(conversationId: string, runKey: string): boolean {
+    const state = this.liveState(conversationId, runKey);
+    if (!state) return false;
+    return state.callsSinceMidRunInput !== undefined
+      || state.consecutiveEmptyErrorGenerations >= CONSECUTIVE_EMPTY_ERROR_GENERATIONS_LIMIT;
   }
 }
