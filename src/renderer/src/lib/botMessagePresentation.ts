@@ -92,7 +92,13 @@ export function botMessagePresentation(
         blocks: [], streaming: true, pendingBehavior: input.mode },
     );
   }
-  for (const input of localInputs) result.push({ ...input, presentationKey: `durable-input-${input.id}` });
+  // A rejected submission was never admitted to native history: rendering it in the thread
+  // would make the oldest failure look like the newest queued message. The composer owns it
+  // (with its reason and retry) until the user restores or discards it.
+  for (const input of localInputs) {
+    if (input.submissionFailed) continue;
+    result.push({ ...input, presentationKey: `durable-input-${input.id}` });
+  }
   const tail = result.at(-1);
   if (dotsBusy && tail?.role === "user" && !tail.submissionFailed && !tail.goalContinuation && !isDotsAutomaticInput(tail.inputRequestId ?? tail.id)) {
     result.push({ id: `dots-activity-${tail.id}`, presentationKey: `durable-turn-${tail.inputRequestId ?? tail.id}`,

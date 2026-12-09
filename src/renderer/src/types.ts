@@ -130,6 +130,8 @@ export interface ChatMessage {
   /** Renderer only: this bubble has not yet been accepted into durable history. */
   submitting?: boolean;
   submissionFailed?: boolean;
+  /** Renderer only: why the submission was rejected; survives later sends so the failed card can explain itself. */
+  submissionError?: string;
   /** Native message provenance retained by a merged display row; never changes persisted history. */
   sourceMessageIds?: string[];
   finalAssistantReply?: boolean;

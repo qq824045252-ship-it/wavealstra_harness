@@ -24,6 +24,7 @@ import ChatAnswerRuleDialog from "@/components/answer-routing/ChatAnswerRuleDial
 import { botMessagePresentation } from "@/lib/botMessagePresentation";
 import ChatInput from "./ChatInput";
 import BrowserLoginNotice from "./BrowserLoginNotice";
+import FailedSubmissions from "./FailedSubmissions";
 import ConversationGoalChip from "./ConversationGoalChip";
 import ConversationBranchChip from "./ConversationBranchChip";
 import ChatProjectCrumb from "./ChatProjectCrumb";
@@ -897,7 +898,12 @@ export default function ChatView(): React.JSX.Element {
       {sidePanelButton}
     </div>
   );
-  if (!task || (!isDots && !task.historyLoading && task.welcomeMode !== "general" && !hasMessages && !task.sessionFile && !task.durable && !task.botInputError)) {
+  // 投递失败的消息不进消息流（见 botMessagePresentation）：它们由输入框上方的卡片承载。
+  const failedSubmissions = (task?.botPendingSubmissions ?? []).filter((input) => input.submissionFailed);
+  const failedSubmissionReasons = new Set(
+    failedSubmissions.flatMap((input) => (input.submissionError ? [input.submissionError] : [])),
+  );
+  if (!task || (!isDots && !task.historyLoading && task.welcomeMode !== "general" && !hasMessages && !task.sessionFile && !task.durable && !task.botInputError && failedSubmissions.length === 0)) {
     const showHeroHeader = Boolean(task || sidebarCollapsed || boundProjectId || draftSpaceId);
     return (
       <>
@@ -960,7 +966,8 @@ export default function ChatView(): React.JSX.Element {
             {history.error && <button type="button" onClick={history.retry}>重试</button>}
           </div>}
         </div>
-        {task.botInputError && <div className="durable-bot-state" role="alert">{task.botInputError}</div>}
+        {failedSubmissions.length > 0 && <FailedSubmissions taskId={task.id} />}
+        {task.botInputError && !failedSubmissionReasons.has(task.botInputError) && <div className="durable-bot-state" role="alert">{task.botInputError}</div>}
         <SessionHistoryRecoveryNotice recovery={task.sessionRecovery} />
         <TaskModelRecoveryNotice recovery={task.modelRecovery} />
         <BrowserLoginNotice taskId={task.id} />
@@ -1152,7 +1159,8 @@ export default function ChatView(): React.JSX.Element {
       <TaskModelRecoveryNotice recovery={task.modelRecovery} />
       <BrowserLoginNotice taskId={task.id} />
       {task.welcomeMode !== "general" && <TaskRecoveryNotice key={task.id} taskId={task.id} projectId={task.projectId} refreshKey={`${task.messages.length}:${task.messages.some((message) => message.streaming)}:${task.messages.filter((message) => message.generateError).length}`} />}
-      {task.botInputError && <div className="durable-bot-state" role="alert">{task.botInputError}</div>}
+      {failedSubmissions.length > 0 && <FailedSubmissions taskId={task.id} />}
+      {task.botInputError && !failedSubmissionReasons.has(task.botInputError) && <div className="durable-bot-state" role="alert">{task.botInputError}</div>}
       {task.durable && <div className="durable-bot-state" role="status">
         {task.durable.compacting && <div>Pi Durable 正在压缩上下文</div>}
         {task.durable.retry && <div>正在重试：{task.durable.retry.error}</div>}

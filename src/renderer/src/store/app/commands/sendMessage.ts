@@ -17,9 +17,55 @@ import { uid } from "../runtime/ids";
 
 export function createSendMessageActions(
   storeContext: AppContext,
-): Pick<AppActions, "sendMessage"> {
+): Pick<
+  AppActions,
+  "sendMessage" | "restoreFailedSubmission" | "discardFailedSubmission"
+> {
   const { get, set } = storeContext;
   return {
+    /**
+     * 投递失败的用户消息留在 botPendingSubmissions 里等用户处置（内容不能丢），
+     * 但不再冒充「最新的排队消息」：正文不进入消息流，原因随条目一起保存。
+     */
+    discardFailedSubmission: (taskId, inputId) => {
+      set((state) => ({
+        tasks: state.tasks.map((task) => {
+          if (task.id !== taskId) return task;
+          const removed = task.botPendingSubmissions?.find(
+            (input) => input.id === inputId && input.submissionFailed,
+          );
+          if (!removed) return task;
+          const remaining = task.botPendingSubmissions!.filter(
+            (input) => input !== removed,
+          );
+          return {
+            ...task,
+            botPendingSubmissions: remaining.length ? remaining : undefined,
+            // 任务级错误横幅只代表这条投递失败；处置掉就不再复述。
+            ...(task.botInputError && task.botInputError === removed.submissionError
+              ? { botInputError: undefined }
+              : {}),
+          };
+        }),
+      }));
+    },
+
+    restoreFailedSubmission: (taskId, inputId) => {
+      const task = get().tasks.find((item) => item.id === taskId);
+      const failed = task?.botPendingSubmissions?.find(
+        (input) => input.id === inputId && input.submissionFailed,
+      );
+      if (!failed) return;
+      const text = failed.blocks
+        .flatMap((block) => (block.type === "text" ? [block.text] : []))
+        .join("\n")
+        .trim();
+      if (!text) return;
+      // 追加语义：输入框里可能已有正在写的内容，绝不覆盖。
+      get().appendComposer(text, taskId);
+      get().discardFailedSubmission(taskId, inputId);
+    },
+
     sendMessage: (
       text,
       attachments,
@@ -165,7 +211,9 @@ export function createSendMessageActions(
           ...item,
           botInputError: message,
           botPendingSubmissions: item.botPendingSubmissions?.map((input) =>
-            input.id === userMsgId ? { ...input, submitting: false, submissionFailed: true } : input),
+            input.id === userMsgId
+              ? { ...input, submitting: false, submissionFailed: true, submissionError: message }
+              : input),
         } : item),
       }));
       const assistantMsgId = uid(storeContext);

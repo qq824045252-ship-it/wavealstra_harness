@@ -253,6 +253,10 @@ export interface AppActions {
     /** A review submits only its own text and requires the original task to be active. */
     reviewTaskId?: string,
   ) => void | Promise<void>;
+  /** 把一条发送失败的消息整条放回输入框（追加），并从待发送列表移除。 */
+  restoreFailedSubmission: (taskId: string, inputId: string) => void;
+  /** 丢弃一条发送失败的消息；同一条失败原因的任务级横幅一并收起。 */
+  discardFailedSubmission: (taskId: string, inputId: string) => void;
   deleteUserMessage: (messageId: string) => Promise<void>;
   regenerateMessage: (messageId: string) => void;
   abortActiveTask: () => Promise<import("../../../../shared/agent-ipc").AgentAbortResult>;

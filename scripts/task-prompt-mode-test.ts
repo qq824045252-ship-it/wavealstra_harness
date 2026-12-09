@@ -51,6 +51,23 @@ async function main(): Promise<void> {
   assert.match(useAppStore.getState().tasks[0].botInputError ?? "",/SAVE_REJECTED/);
   assert.equal(useAppStore.getState().tasks[0].botPendingSubmissions?.[0].submitting,false);
   assert.equal(useAppStore.getState().tasks[0].botPendingSubmissions?.[0].submissionFailed,true);
+  // 失败投递留在输入框侧，不进消息流：否则最早的那条失败会永远排在时间线末尾。
+  const failedInput = useAppStore.getState().tasks[0].botPendingSubmissions![0];
+  assert.match(failedInput.submissionError ?? "",/SAVE_REJECTED/,"失败原因随条目保存，不会被下一条消息清掉");
+  assert.equal(botMessagePresentation(useAppStore.getState().tasks[0].messages,undefined,
+    useAppStore.getState().tasks[0].botPendingSubmissions).length,0,
+    "a rejected submission must not masquerade as the newest message");
+  useAppStore.getState().restoreFailedSubmission("bound-task",failedInput.id);
+  assert.equal(useAppStore.getState().tasks[0].botPendingSubmissions,undefined);
+  assert.equal(useAppStore.getState().tasks[0].botInputError,undefined,"处置失败投递后不再保留任务级错误横幅");
+  assert.equal(useAppStore.getState().composerInsertionsByTask["bound-task"],"must not execute after failed save",
+    "重新编辑把正文整条放回输入框");
+  api.db.upsertTask = async () => { throw new Error("SAVE_REJECTED_AGAIN"); };
+  await useAppStore.getState().sendMessage("discard me");
+  const discarded = useAppStore.getState().tasks[0].botPendingSubmissions![0];
+  useAppStore.getState().discardFailedSubmission("bound-task",discarded.id);
+  assert.equal(useAppStore.getState().tasks[0].botPendingSubmissions,undefined);
+  assert.equal(useAppStore.getState().tasks[0].botInputError,undefined);
 
   seed("coding","coding");
   api.db.upsertTask = async () => {};

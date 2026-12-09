@@ -49,6 +49,12 @@ assert.equal(JSON.stringify(records),before,"Pending rows cannot be persisted in
 const consumed = botMessagePresentation([...records,user("native-delivered"),reply("native-answer")],[]);
 assert(!consumed.some(message=>message.pendingBehavior),"A consumed native inbox leaves no pending reply rows");
 assert.equal(consumed.length,projected.length+2);
+const rejected = { ...user("rejected-1"), createdAt:1, submissionFailed:true, submissionError:"模型已删除" };
+const withRejected = botMessagePresentation(records, [], [rejected], true);
+assert.deepEqual(withRejected.map(message=>message.id), projected.map(message=>message.id),
+  "A rejected local submission belongs to the composer card, never to the newest thread position");
+const acceptedLocal = botMessagePresentation(records, [], [{ ...user("accepted-1"), createdAt:1 }]);
+assert.equal(acceptedLocal.at(-1)?.id, "accepted-1", "An in-flight local submission still shows as the newest row");
 const interaction = { id: "question", taskId: "task", executionId: "tool-execution", assistantMessageId: "step-1", kind: "confirm" as const, title: "Continue?", options: [], status: "resolved" as const, answer: true, version: 2, createdAt: 2 };
 const answered = botMessagePresentation([records[0], { ...records[1], interactions: [interaction] }, records[3]]);
 assert.deepEqual(answered[1].interactions, [interaction], "A completed turn retains questions asked by earlier tool steps");
