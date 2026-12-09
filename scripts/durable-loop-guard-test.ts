@@ -394,6 +394,44 @@ async function testInstallExtensionKeepsLoopState(): Promise<void> {
   }
 }
 
+/**
+ * 人插话是唯一不需要"理解文本"的打转信号：只要同一 run 里的 user 消息数涨了，就说明模型已经不是
+ * 唯一在推进这件事的人。额度用尽必须交还控制权，而不是继续跑到轮次上限。
+ */
+function testMidRunUserInputHandsControlBack(): void {
+  const guard = new DurableToolLoopGuard();
+  const call = (n: string) => ({ name: "bash", arguments: { command: `echo ${n}` } });
+
+  // 本轮第一次请求建立基线：会话里已有的历史 user 消息不算插话。
+  assert.equal(guard.beforeRequestNotice("c1", "r1", 1, undefined, 4), undefined);
+  assert.equal(guard.beforeRequestNotice("c1", "r1", 2, undefined, 4), undefined);
+
+  // 用户在工具执行中途插话（steer 进入同一个 run）：计数增长即触发，不解析文本。
+  const notice = guard.beforeRequestNotice("c1", "r1", 3, undefined, 5);
+  assert.ok(notice?.includes(LOOP_GUARD_TAG), "mid-run user input must inject a notice");
+
+  // 只保留一次收尾调用。
+  const closing = call("finish");
+  assert.equal(guard.beforeTool("c1", "r1", closing), undefined);
+  assert.equal(guard.afterTool("c1", "r1", closing, okResult("ok"), false), undefined);
+
+  // 额度用尽：下一次调用被拦；第二次拦截直接终止本轮。
+  const blocked = guard.beforeTool("c1", "r1", call("extra"));
+  assert.ok(blocked?.block.includes(LOOP_GUARD_TAG), "the closing budget must block the next tool call");
+  const blockedResult: ToolExecutionResult = { isError: true, diagnostics: [{ severity: "error", code: "blocked", message: blocked!.block }] };
+  assert.equal(guard.afterTool("c1", "r1", call("extra"), blockedResult, true)?.control?.terminate, undefined,
+    "the first block only asks for a text wrap-up");
+  const blockedAgain = guard.beforeTool("c1", "r1", call("again"));
+  assert.ok(blockedAgain?.block.includes(LOOP_GUARD_TAG));
+  assert.equal(guard.afterTool("c1", "r1", call("again"),
+    { isError: true, diagnostics: [{ severity: "error", code: "blocked", message: blockedAgain!.block }] }, true)?.control?.terminate,
+  true, "the second block must terminate the run instead of letting it loop on");
+
+  // 新一轮换代基线：上一轮插话的额度不带过去。
+  assert.equal(guard.beforeRequestNotice("c1", "r2", 1, undefined, 6), undefined);
+  assert.equal(guard.beforeTool("c1", "r2", call("next-run")), undefined);
+}
+
 async function main(): Promise<void> {
   testDeterministicHostErrorClassificationAndFastBreak();
   console.log("PASS testDeterministicHostErrorClassificationAndFastBreak");
@@ -407,13 +445,15 @@ async function main(): Promise<void> {
   console.log("PASS testConsecutiveAllErrorRoundsCircuitBreaker");
   testTurnBudgetNoticeScaling();
   console.log("PASS testTurnBudgetNoticeScaling");
+  testMidRunUserInputHandsControlBack();
+  console.log("PASS testMidRunUserInputHandsControlBack");
   testAlternationWindowAndHardBrake();
   console.log("PASS testAlternationWindowAndHardBrake");
   await testEndToEndRuntimeBudgetAndLoopGuard();
   console.log("PASS testEndToEndRuntimeBudgetAndLoopGuard");
   await testInstallExtensionKeepsLoopState();
   console.log("PASS testInstallExtensionKeepsLoopState");
-  console.log("[durable-loop-guard] 9 behavior groups passed");
+  console.log("[durable-loop-guard] 10 behavior groups passed");
 }
 
 void main().catch(error => {

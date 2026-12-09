@@ -21,6 +21,13 @@ const CONSECUTIVE_ERROR_ROUNDS_LIMIT = 6;
 const CALL_WINDOW_SIZE = 10;
 const WINDOW_ERROR_COUNT = 3;
 const WINDOW_UNCHANGED_COUNT = 5;
+/**
+ * A person speaking while the run is executing is the one loop signal that needs no interpretation of
+ * the words: whatever they said, the run has to hand control back. One closing call is allowed so a
+ * half-written edit can be finished; the next call is blocked and the block after that ends the run.
+ * Deterministic counter, never a keyword match on the message text.
+ */
+const MID_RUN_INPUT_TOOL_ALLOWANCE = 1;
 
 interface NonRetryableRule {
   readonly pattern: RegExp;
@@ -114,6 +121,10 @@ interface RunLoopState {
    * for a text-only wrap-up; the second one ends the run instead of burning the turn budget.
    */
   blockedAfterTripCount: number;
+  /** User messages visible in the request projection; the value at the run's first request is the baseline. */
+  userMessageBaseline?: number;
+  /** Executed tool calls since the user last spoke mid-run; `undefined` until a mid-run input arrives. */
+  callsSinceMidRunInput?: number;
 }
 
 function appendResultNote(result: ToolExecutionResult, note: string): ToolExecutionResult {
@@ -137,6 +148,20 @@ function windowTrip(state: RunLoopState, callKey: string): "error" | "unchanged"
   const successes = matches.filter(entry => !entry.errored);
   if (successes.length >= WINDOW_UNCHANGED_COUNT && new Set(successes.map(entry => entry.digest)).size === 1) return "unchanged";
   return undefined;
+}
+
+function trackUserMessages(state: RunLoopState, turns: number, userMessages: number | undefined): string | undefined {
+  if (userMessages === undefined || !Number.isFinite(userMessages)) return undefined;
+  const count = Math.max(0, Math.trunc(userMessages));
+  // First request of the run, or compaction folded earlier turns into one message: rebaseline quietly.
+  if (state.userMessageBaseline === undefined || count < state.userMessageBaseline) {
+    state.userMessageBaseline = count;
+    return undefined;
+  }
+  if (count === state.userMessageBaseline) return undefined;
+  state.userMessageBaseline = count;
+  state.callsSinceMidRunInput = 0;
+  return `${LOOP_GUARD_TAG} 用户在第 ${turns} 轮工具执行期间发来了新消息。请把它当作当前任务的最终指令：先直接用已有证据回答，不要再扩展新的验证；插话后只保留 ${MID_RUN_INPUT_TOOL_ALLOWANCE} 次收尾调用额度。`;
 }
 
 /**
@@ -169,6 +194,9 @@ export class DurableToolLoopGuard {
   beforeTool(conversationId: string, runKey: string, call: Pick<ToolHookCall, "name" | "arguments" | "parent">): { block: string } | undefined {
     if (call.parent) return undefined;
     const state = this.stateFor(conversationId, runKey);
+    if (state.callsSinceMidRunInput !== undefined && state.callsSinceMidRunInput >= MID_RUN_INPUT_TOOL_ALLOWANCE) {
+      return this.trip(state, `${LOOP_GUARD_TAG} 用户已在本轮执行中途发来新消息，插话后仅保留 ${MID_RUN_INPUT_TOOL_ALLOWANCE} 次收尾调用额度，现已用完。工具调用已被禁止：请直接用已有证据回答用户的最新消息，并如实说明哪部分还没做完。`);
+    }
     if (state.consecutiveErrorRounds >= CONSECUTIVE_ERROR_ROUNDS_LIMIT) {
       return this.trip(state, `${LOOP_GUARD_TAG} 本轮已连续 ${state.consecutiveErrorRounds} 轮所有工具调用全部失败，已熔断本轮工具执行。请立即停止调用工具，直接向用户总结已完成进度与遇到的阻碍并结束回复。`);
     }
@@ -225,6 +253,7 @@ export class DurableToolLoopGuard {
     if (!blockedCall) {
       state.recentCalls.push({ key: callKey, errored: isError, digest: outputDigest });
       if (state.recentCalls.length > CALL_WINDOW_SIZE) state.recentCalls.splice(0, state.recentCalls.length - CALL_WINDOW_SIZE);
+      if (state.callsSinceMidRunInput !== undefined) state.callsSinceMidRunInput += 1;
     }
     if (isError) {
       if (state.sameCallKey === callKey) state.sameCallCount += 1;
@@ -285,9 +314,23 @@ export class DurableToolLoopGuard {
     else state.consecutiveErrorRounds = 0;
   }
 
-  beforeRequestNotice(conversationId: string, runKey: string, turns: number, maxTurns: number | undefined): string | undefined {
+  /**
+   * `userMessages` is the number of real user messages in the projected request (the runtime appends its
+   * own notices as user messages with `timestamp: 0`, so those never count). A value above the run's
+   * baseline means the person typed into a run that was already executing: a steer, whose arrival is the
+   * one unambiguous "stop expanding" signal the runtime can observe without parsing the text.
+   */
+  beforeRequestNotice(
+    conversationId: string,
+    runKey: string,
+    turns: number,
+    maxTurns: number | undefined,
+    userMessages?: number,
+  ): string | undefined {
     const state = this.stateFor(conversationId, runKey);
     const notices: string[] = [];
+    const inputNotice = trackUserMessages(state, turns, userMessages);
+    if (inputNotice) notices.push(inputNotice);
     if (state.consecutiveErrorRounds >= CONSECUTIVE_ERROR_ROUNDS_LIMIT) {
       notices.push(`${LOOP_GUARD_TAG} 本轮已连续 ${state.consecutiveErrorRounds} 轮所有工具调用全部失败且无进展。禁止继续调用工具，请立即向用户总结已排查情况、遇到的问题与后续建议并结束回复。`);
     }

@@ -2108,7 +2108,11 @@ function botExtension(
         const child = await childConversation(api, context);
         const runScope = await readRunScope(api, context);
         const agent = await api.snapshot(AgentDoc, api.conversationId, context);
-        const guardNote = loopGuard.beforeRequestNotice(runScope.conversationId, runScope.runKey, runScope.turns, agent?.maxTurns);
+        // Notices this runtime appends carry `timestamp: 0`; every other user message came from the person.
+        // A count above the run's baseline means they typed into a run that was already executing (a steer),
+        // which is the runtime's only text-independent "the human is talking" signal.
+        const userMessages = messages.filter(message => message.role === "user" && message.timestamp !== 0).length;
+        const guardNote = loopGuard.beforeRequestNotice(runScope.conversationId, runScope.runKey, runScope.turns, agent?.maxTurns, userMessages);
         const hookNote = [await managed?.beforeRequest(messages, api, context), guardNote].filter(Boolean).join("\n\n") || undefined;
         const requestWithHook = (projected: readonly Message[]) => hookNote
           ? [...projected, { role: "user" as const, content: hookNote, timestamp: 0 }] : projected;
