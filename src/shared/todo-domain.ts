@@ -138,12 +138,30 @@ export function dotsTodoClaimable(todo: DotsTodoDto, settings: DotsTodoSettings,
 }
 
 /**
+ * 任务来源的待办标题是固定文案（「任务需要你处理」），能区分它们的信息只在正文：
+ * 「<任务名> · <要你回答什么>」。拆成两段——标题用后半句，来源行用前半句。
+ */
+export function taskTodoParts(
+  todo: Pick<DotsTodoDto, "sourceKind"> & { body?: string },
+): { task: string; ask: string } | undefined {
+  if (todo.sourceKind !== "task") return undefined;
+  const body = todo.body?.trim();
+  if (!body) return undefined;
+  const cut = body.indexOf(" · ");
+  if (cut <= 0) return { task: "", ask: body };
+  return { task: body.slice(0, cut).trim(), ask: body.slice(cut + 3).trim() };
+}
+
+/**
  * 动作化标题：DB 里存的是事件原文，列表上换成「要我做什么」。
  * 改文案只改这里，不动 Rust、不回填历史数据。
  */
 export function formatDotsTodoTitle(
-  todo: Pick<DotsTodoDto, "title" | "sourceKind" | "mergedCount"> & { mergeKey?: string },
+  todo: Pick<DotsTodoDto, "title" | "sourceKind" | "mergedCount"> & { mergeKey?: string; body?: string },
 ): string {
+  // 任务来源的固定标题对用户没有信息量：换成「要你回答什么」，任务名进来源行。
+  const taskTodo = taskTodoParts(todo);
+  if (taskTodo?.ask) return taskTodo.ask;
   const n = todo.mergedCount > 1 ? todo.mergedCount : 0;
   if (!n) return todo.title;
   if (todo.mergeKey?.startsWith("gmail:")) return `处理 ${n} 封新邮件`;

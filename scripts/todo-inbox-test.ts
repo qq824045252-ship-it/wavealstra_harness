@@ -8,7 +8,9 @@ import Database from "better-sqlite3";
 import { TodoInboxService } from "../src/main/todo/TodoInboxService";
 import { TodoFollowUp } from "../src/main/todo/TodoFollowUp";
 import { defaultSnoozeUntil } from "../src/renderer/src/lib/dotsTodoPresentation";
-import { buildDotsTodoBrief, dotsTodoClaimable, formatDotsTodoTitle, DEFAULT_DOTS_TODO_SETTINGS } from "../src/shared/todo-domain";
+import {
+  buildDotsTodoBrief, dotsTodoClaimable, formatDotsTodoTitle, taskTodoParts, DEFAULT_DOTS_TODO_SETTINGS,
+} from "../src/shared/todo-domain";
 
 const SCHEMA = `
 CREATE TABLE dots_todos (
@@ -212,6 +214,19 @@ console.log("presentation");
   check("feed merge reads as subscription",
     formatDotsTodoTitle({ ...todo, sourceKind: "digest", mergeKey: "rss:deep-read" }) === "读 4 条订阅更新");
   check("single item keeps the original title", formatDotsTodoTitle({ ...todo, mergedCount: 1 }) === "收件箱有 1 封新邮件");
+  // 任务来源的标题是固定文案，三张未读卡长得一模一样；标题必须换成正文里的「要你回答什么」。
+  const taskTodo = {
+    ...todo, sourceKind: "task" as const, mergedCount: 1, title: "任务需要你处理", mergeKey: undefined,
+    body: "右下角鼠标右键增加剪切板功能 · 这个剪贴板功能是要加在哪个程序上？",
+  };
+  check("task todo heading is what the user must answer",
+    formatDotsTodoTitle(taskTodo) === "这个剪贴板功能是要加在哪个程序上？", formatDotsTodoTitle(taskTodo));
+  check("task todo keeps the task name for the origin line",
+    taskTodoParts(taskTodo)?.task === "右下角鼠标右键增加剪切板功能", JSON.stringify(taskTodoParts(taskTodo)));
+  check("task todo without a separator still shows its body",
+    formatDotsTodoTitle({ ...taskTodo, body: "只有一句话" }) === "只有一句话");
+  check("task todo without a body falls back to the notice title",
+    formatDotsTodoTitle({ ...taskTodo, body: undefined }) === "任务需要你处理");
   const brief = buildDotsTodoBrief(todo);
   check("brief carries the body and the back-reference", brief.includes("其中 1 封来自财务") && brief.includes("notification-9"), brief);
   check("brief stays within budget", brief.length <= 1500, brief.length);

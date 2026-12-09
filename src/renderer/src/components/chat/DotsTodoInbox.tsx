@@ -8,7 +8,7 @@ import {
   type DotsTodoSettings,
 } from "../../../../shared/todo-domain";
 import { IconCheck, IconClock, IconMail, IconX } from "@/components/common/icons";
-import { defaultSnoozeUntil, formatTodoTime, isOpen, isOverdue, TODO_SOURCE_LABELS } from "@/lib/dotsTodoPresentation";
+import { defaultSnoozeUntil, formatTodoTime, isOpen, isOverdue, todoOriginLabel } from "@/lib/dotsTodoPresentation";
 import { useBlockNativeSurfaces } from "@/hooks/useBlockNativeSurfaces";
 import { DOTS_TASK_ID } from "../../../../shared/dots";
 import { useAppStore } from "@/store/appStore";
@@ -220,7 +220,7 @@ export function DotsTodoInbox() {
                   {overdue && <span className="dots-todo-inbox-flag">逾期</span>}
                 </button>
                 <small>
-                  {TODO_SOURCE_LABELS[todo.sourceKind]}
+                  {todoOriginLabel(todo)}
                   {todo.mergedCount > 1 ? ` · 合 ${todo.mergedCount} 条` : ""}
                   <time dateTime={new Date(todo.createdAt).toISOString()}>{formatTodoTime(todo.createdAt)}</time>
                 </small>

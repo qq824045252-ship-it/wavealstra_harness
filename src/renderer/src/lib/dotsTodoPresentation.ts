@@ -1,4 +1,4 @@
-import type { DotsTodoDto, DotsTodoSourceKind } from "../../../shared/todo-domain";
+import { taskTodoParts, type DotsTodoDto, type DotsTodoSourceKind } from "../../../shared/todo-domain";
 
 export type TodoFilter = "inbox" | "today" | "archive" | `src:${DotsTodoSourceKind}`;
 
@@ -87,9 +87,18 @@ export function defaultSnoozeUntil(now = Date.now()): number {
   return date.getTime();
 }
 
+/**
+ * 列表第二行的来源：任务来源写清是哪个任务（标题已经被让给「要你回答什么」），
+ * 其余来源仍按类别显示。
+ */
+export function todoOriginLabel(todo: Pick<DotsTodoDto, "sourceKind"> & { body?: string }): string {
+  const parts = taskTodoParts(todo);
+  return parts?.task ? `来自「${parts.task}」` : TODO_SOURCE_LABELS[todo.sourceKind];
+}
+
 /** 列表里一条待办的副标题：来源 · 时间（逾期优先）。 */
 export function todoMetaLine(todo: DotsTodoDto, now = Date.now()): string {
-  const parts: string[] = [TODO_SOURCE_LABELS[todo.sourceKind]];
+  const parts: string[] = [todoOriginLabel(todo)];
   if (todo.mergedCount > 1) parts.push(`合 ${todo.mergedCount} 条`);
   const due = formatDue(todo.dueAt, now);
   parts.push(due ?? formatTodoTime(todo.createdAt, now));
