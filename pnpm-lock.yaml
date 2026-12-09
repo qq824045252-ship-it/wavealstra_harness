@@ -167,9 +167,10 @@ overrides:
   vite>esbuild: 0.28.2
 
 patchedDependencies:
+  '@earendil-works/chord@1.8.0': 8450c267f7a870dd4e76f37f4bce766cd11b5904365c476e434d0cd701707add
   '@earendil-works/pi-ai@1.8.0': b312b4123648c91517e9832c76978597760bbd4634fa2fd6713735882d09101f
   '@earendil-works/pi-coding-agent@1.8.0': 33347facf56b4120ed17998e1ebf12b5b43d1038bb7a7bb81595b4e06f0ca1e8
-  '@earendil-works/pi-durable@1.8.0': adc50678ca384a2b3c2f615006f257931028de2f2d2c525fa05f7528383b151a
+  '@earendil-works/pi-durable@1.8.0': effcdf514dd6087e51ae025e0a8267f4e639183547eebab517f4d5f072959add
   '@ovftank/agy-acp@0.1.0': 3052c2d6f67ed7184d09eea9b85904d6b5f48656421047916bd31666cf478d00
   '@xterm/headless': 7f4162b3de0e5ef51894e27ebd8e15e6f6975defb6adec4d8de16abe838a0ca5
   command-code-acp@0.1.1: 38b2226a6943e40e3593daeac14c583276b180372e01af1f8217d3ce82ced677
@@ -285,7 +286,7 @@ importers:
         version: 7.29.9
       '@earendil-works/chord':
         specifier: 1.8.0
-        version: 1.8.0(esbuild@0.28.2(patch_hash=a7780f69400ea4074d9afb728de3cfbc30e6726b61e38d87b0707eeb40e7c55e))(react@19.3.0)(ws@8.21.2)
+        version: 1.8.0(patch_hash=8450c267f7a870dd4e76f37f4bce766cd11b5904365c476e434d0cd701707add)(esbuild@0.28.2(patch_hash=a7780f69400ea4074d9afb728de3cfbc30e6726b61e38d87b0707eeb40e7c55e))(react@19.3.0)(ws@8.21.2)
       '@earendil-works/pi-codemode':
         specifier: 1.8.0
         version: 1.8.0
@@ -294,7 +295,7 @@ importers:
         version: 1.8.0(patch_hash=33347facf56b4120ed17998e1ebf12b5b43d1038bb7a7bb81595b4e06f0ca1e8)(@modelcontextprotocol/sdk@1.31.0(supports-color@7.1.0)(zod@4.6.5))(@smithy/signature-v4@5.6.12)(google-auth-library@10.9.1(supports-color@7.1.0))(supports-color@7.1.0)(ws@8.21.2)(zod@4.6.5)
       '@earendil-works/pi-durable':
         specifier: 1.8.0
-        version: 1.8.0(patch_hash=adc50678ca384a2b3c2f615006f257931028de2f2d2c525fa05f7528383b151a)(@modelcontextprotocol/sdk@1.31.0(supports-color@7.1.0)(zod@4.6.5))(@smithy/signature-v4@5.6.12)(esbuild@0.28.2(patch_hash=a7780f69400ea4074d9afb728de3cfbc30e6726b61e38d87b0707eeb40e7c55e))(google-auth-library@10.9.1(supports-color@7.1.0))(react@19.3.0)(supports-color@7.1.0)(undici@8.12.3)(ws@8.21.2)(zod@4.6.5)
+        version: 1.8.0(patch_hash=effcdf514dd6087e51ae025e0a8267f4e639183547eebab517f4d5f072959add)(@modelcontextprotocol/sdk@1.31.0(supports-color@7.1.0)(zod@4.6.5))(@smithy/signature-v4@5.6.12)(esbuild@0.28.2(patch_hash=a7780f69400ea4074d9afb728de3cfbc30e6726b61e38d87b0707eeb40e7c55e))(google-auth-library@10.9.1(supports-color@7.1.0))(react@19.3.0)(supports-color@7.1.0)(undici@8.12.3)(ws@8.21.2)(zod@4.6.5)
       '@earendil-works/pi-mcp':
         specifier: 1.8.0
         version: 1.8.0
@@ -6243,7 +6244,7 @@ snapshots:
 
   '@chevrotain/types@11.1.2': {}
 
-  '@earendil-works/chord@1.8.0(esbuild@0.28.2(patch_hash=a7780f69400ea4074d9afb728de3cfbc30e6726b61e38d87b0707eeb40e7c55e))(react@19.3.0)(ws@8.21.2)':
+  '@earendil-works/chord@1.8.0(patch_hash=8450c267f7a870dd4e76f37f4bce766cd11b5904365c476e434d0cd701707add)(esbuild@0.28.2(patch_hash=a7780f69400ea4074d9afb728de3cfbc30e6726b61e38d87b0707eeb40e7c55e))(react@19.3.0)(ws@8.21.2)':
     dependencies:
       '@earendil-works/pi-schema': 1.8.0
       '@earendil-works/pi-telemetry': 1.8.0
@@ -6362,9 +6363,9 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-durable@1.8.0(patch_hash=adc50678ca384a2b3c2f615006f257931028de2f2d2c525fa05f7528383b151a)(@modelcontextprotocol/sdk@1.31.0(supports-color@7.1.0)(zod@4.6.5))(@smithy/signature-v4@5.6.12)(esbuild@0.28.2(patch_hash=a7780f69400ea4074d9afb728de3cfbc30e6726b61e38d87b0707eeb40e7c55e))(google-auth-library@10.9.1(supports-color@7.1.0))(react@19.3.0)(supports-color@7.1.0)(undici@8.12.3)(ws@8.21.2)(zod@4.6.5)':
+  '@earendil-works/pi-durable@1.8.0(patch_hash=effcdf514dd6087e51ae025e0a8267f4e639183547eebab517f4d5f072959add)(@modelcontextprotocol/sdk@1.31.0(supports-color@7.1.0)(zod@4.6.5))(@smithy/signature-v4@5.6.12)(esbuild@0.28.2(patch_hash=a7780f69400ea4074d9afb728de3cfbc30e6726b61e38d87b0707eeb40e7c55e))(google-auth-library@10.9.1(supports-color@7.1.0))(react@19.3.0)(supports-color@7.1.0)(undici@8.12.3)(ws@8.21.2)(zod@4.6.5)':
     dependencies:
-      '@earendil-works/chord': 1.8.0(esbuild@0.28.2(patch_hash=a7780f69400ea4074d9afb728de3cfbc30e6726b61e38d87b0707eeb40e7c55e))(react@19.3.0)(ws@8.21.2)
+      '@earendil-works/chord': 1.8.0(patch_hash=8450c267f7a870dd4e76f37f4bce766cd11b5904365c476e434d0cd701707add)(esbuild@0.28.2(patch_hash=a7780f69400ea4074d9afb728de3cfbc30e6726b61e38d87b0707eeb40e7c55e))(react@19.3.0)(ws@8.21.2)
       '@earendil-works/pi-ai': 1.8.0(patch_hash=b312b4123648c91517e9832c76978597760bbd4634fa2fd6713735882d09101f)(@modelcontextprotocol/sdk@1.31.0(supports-color@7.1.0)(zod@4.6.5))(@smithy/signature-v4@5.6.12)(google-auth-library@10.9.1(supports-color@7.1.0))(supports-color@7.1.0)(undici@8.12.3)(ws@8.21.2)(zod@4.6.5)
       '@earendil-works/pi-codemode': 1.8.0
       '@earendil-works/pi-images': 0.1.1

@@ -30,6 +30,7 @@ patchedDependencies:
   esbuild@0.28.2: patches/esbuild@0.28.2.patch
   '@xterm/headless': patches/@xterm__headless.patch
   '@earendil-works/pi-durable@1.8.0': patches/@earendil-works__pi-durable@1.8.0.patch
+  '@earendil-works/chord@1.8.0': patches/@earendil-works__chord@1.8.0.patch
 
 minimumReleaseAgeExclude:
   - '@earendil-works/pi-ai@1.8.0'

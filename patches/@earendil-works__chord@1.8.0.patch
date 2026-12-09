@@ -1,0 +1,25 @@
+diff --git a/dist/sqlite/node.js b/dist/sqlite/node.js
+index e7b293b..0cd57f6 100644
+--- a/dist/sqlite/node.js
++++ b/dist/sqlite/node.js
+@@ -153,14 +153,18 @@ export class NodeSqliteDatabase extends NodeSqliteExecutor {
+         return this.access.run(() => {
+             if (this.closed)
+                 return;
+-            this.closed = true;
+             this.statements.clear();
+             try {
+                 if (this.mode === "read-write")
+                     this.database.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+             }
+             finally {
+-                this.database.close();
++                try {
++                    this.database.close();
++                }
++                finally {
++                    this.closed = !this.database.isOpen;
++                }
+             }
+         });
+     }

@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { win32 } from "node:path";
+import { relative, resolve, win32 } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { getOrThrow, type ExecutionEnv } from "@earendil-works/pi-durable/env";
@@ -76,6 +76,23 @@ export async function resolveFileMutationTarget(raw: string, env: ExecutionEnv, 
   return { cwd: env.cwd, path: await resolveToolPath(env, raw, context) };
 }
 
+/**
+ * The pinned write/edit tools rewrite Unicode spaces to U+0020 in the whole path they are handed
+ * (pi-durable `normalizeToolPath`). An admitted target keeps the workspace root verbatim, so a root
+ * that contains such a space would be rewritten into a different directory. The argument part is
+ * already normalized, so hand those tools the cwd-relative form: its normalization is a no-op and
+ * the tool re-joins it with the real cwd. Fail closed when no stable form exists.
+ */
+function admittedToolPath({ cwd, path }: FileMutationTarget): string {
+  if (path.replace(UNICODE_SPACES, " ") === path) return path;
+  const relativePath = relative(cwd, path);
+  if (relativePath === "" || relativePath.replace(UNICODE_SPACES, " ") !== relativePath
+    || resolve(cwd, relativePath) !== resolve(path)) {
+    throw new Error("Admitted file target cannot be executed without changing its path");
+  }
+  return relativePath;
+}
+
 /** Enforce the admission-checked mutation target without patching pi-durable write/edit tools. */
 export function withAdmittedFileMutationPath(tool: ToolRegistration): ToolRegistration {
   return {
@@ -88,7 +105,7 @@ export function withAdmittedFileMutationPath(tool: ToolRegistration): ToolRegist
       }
       // A Bash alias is limited to the workspace even if a junction changes after admission.
       if (target.bashAlias) await assertBashWorkspaceTarget(target);
-      return tool.execute({ ...(args as Record<string, unknown>), path: target.path }, api, context);
+      return tool.execute({ ...(args as Record<string, unknown>), path: admittedToolPath(target) }, api, context);
     },
   };
 }
