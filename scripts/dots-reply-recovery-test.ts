@@ -81,6 +81,8 @@ async function open(fault?: "before" | "after" | "waitForStop" | "unchanged" | "
   let dependencyDispatches = 0;
   let downstreamContinuations = 0;
   let blockedRecoveryWrite = false;
+  /** 本次瞬时故障注入已经发出的失败次数（每个 fault 一个 host，计数器独立）。 */
+  let transientAttempts = 0;
   let releaseTimer!: () => void;
   const timerGate = new Promise<void>(resolve => { releaseTimer = resolve; });
   if (fault === "activityOnly") writeFileSync(join(root, "signal.txt"), "fixture signal 42");
@@ -233,7 +235,8 @@ async function open(fault?: "before" | "after" | "waitForStop" | "unchanged" | "
           path: recoveryProof, content: "这条被拒绝的工具调用不得改写原成果。",
         } }];
       }
-      if (userText.includes("从短暂故障处继续")) {
+      // DotsFollowup 的瞬时故障续跑提示（原「从短暂故障处继续」在 b131df13 改成了这段正文）。
+      if (userText.includes("上次执行因短暂网络或服务故障中断")) {
         assert(fault === "readThen503" || fault === "webThen503" || fault === "webFailureThen503");
         assert(names.includes("read"), "the resumed read-only task can still complete business steps");
         if (fault === "webFailureThen503" && previous?.toolCallId !== "retry-web-read") return search("retry-web-read");
@@ -252,7 +255,13 @@ async function open(fault?: "before" | "after" | "waitForStop" | "unchanged" | "
         if (fault === "effectProgress") return [{ type: "text", text: JSON.stringify({
           dotsState: "progress", result: "登记命令已经返回。", remainingQuote: "确认结果",
         }) }];
-        return { content: [], errorMessage: "503: temporarily unavailable" };
+        // Pi 1.8 会把可重试错误在这一次生成内重试 3 次（2s / 4s / 8s 退避）。夹具先给 3 次 503
+        // 让重试真的发生，第 4 次换成 Pi 不再重试、但宿主仍判为瞬时故障的 408，这样这次 run
+        // 才走到失败，Dots 才按「短暂网络或服务故障」续跑原任务。
+        transientAttempts += 1;
+        return { content: [], errorMessage: transientAttempts <= 3
+          ? "503: temporarily unavailable"
+          : "HTTP 408: request expired" };
       }
       if (fault === "readThen503") return [{ type: "toolCall", id: "recovery-read", name: "read", arguments: { path: "recovery-input.txt" } }];
       if (fault === "webThen503" || fault === "webFailureThen503") return search("recovery-read");

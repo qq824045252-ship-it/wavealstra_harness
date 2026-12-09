@@ -148,7 +148,8 @@ try {
     const literal = source.match(/export const defaultModelPerProvider = (\{[\s\S]*?\n\});/)?.[1]; assert(literal);
     const native = Function('"use strict"; return (' + literal + ');')();
     assert.deepEqual(DEFAULT_MODEL_PER_PROVIDER, native);
-    assert.equal(pickDefaultModelAfterLogin("azure", [{ id: "azure/deepseek-v4-pro", vendor: "azure" }, { id: "azure/gpt-5.4", vendor: "azure" }]), "azure/gpt-5.4");
+    const azureDefault = DEFAULT_MODEL_PER_PROVIDER.azure;
+    assert.equal(pickDefaultModelAfterLogin("azure", [{ id: "azure/deepseek-v4-pro", vendor: "azure" }, { id: `azure/${azureDefault}`, vendor: "azure" }]), `azure/${azureDefault}`);
   });
 } finally {
   mkdirSync("artifacts/pi104-upgrade", { recursive: true });

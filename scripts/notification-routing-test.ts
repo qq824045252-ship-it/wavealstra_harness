@@ -19,6 +19,23 @@ CREATE TABLE bots(bot_id TEXT PRIMARY KEY);
 CREATE TABLE bot_conversations(conversation_id TEXT PRIMARY KEY,bot_id TEXT,team_id TEXT);
 CREATE TABLE works(work_id TEXT,owner_bot_id TEXT);
 CREATE TABLE tasks(id TEXT); CREATE TABLE projects(id TEXT);
+-- In-app publish captures Dots todos inside the notification transaction, so the
+-- fixture mirrors the capture contract (dots_todos DDL + cron_jobs lookup) instead
+-- of failing on a missing table. Same DDL as scripts/todo-inbox-test.ts.
+CREATE TABLE dots_todos (
+  id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT,
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('reminder','digest','task','manual')),
+  source_id TEXT, merge_key TEXT, source_ref TEXT,
+  status TEXT NOT NULL DEFAULT 'inbox' CHECK (status IN ('inbox','doing','done','archived')),
+  priority TEXT, due_at INTEGER, snoozed_until INTEGER, read_at INTEGER,
+  claimed_at INTEGER, last_reminded_at INTEGER,
+  follow_up_count INTEGER NOT NULL DEFAULT 0, merged_count INTEGER NOT NULL DEFAULT 1,
+  task_id TEXT, project_todo_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, done_at INTEGER
+);
+CREATE UNIQUE INDEX dots_todos_source ON dots_todos(source_id) WHERE source_id IS NOT NULL;
+CREATE UNIQUE INDEX dots_todos_active_merge ON dots_todos(merge_key)
+  WHERE merge_key IS NOT NULL AND status IN ('inbox','doing');
+CREATE TABLE cron_jobs(id TEXT PRIMARY KEY, schedule_type TEXT, execution_json TEXT);
 INSERT INTO bots VALUES ('b'); INSERT INTO bot_conversations VALUES ('old','b',NULL); INSERT INTO works VALUES('work','b');`);
 const settings = { read: () => ({ notificationPreferences: { inAppEnabled: false, desktopEnabled: true, desktopBackgroundOnly: false } }) };
 const service = () => new NotificationService({ connection: db } as any, settings as any);

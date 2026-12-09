@@ -1,9 +1,10 @@
-import { UiIcon, type UiIconName } from "@mybuddy/shared/icons";
+import { UiIcon } from "@mybuddy/shared/icons";
 import { DesktopSectionRow, DesktopSectionSidebar } from "@/components/desktop/DesktopSection";
 import { APP_VERSION } from "@shared/app-version";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBlockNativeSurfaces } from "@/hooks/useBlockNativeSurfaces";
 import { useAppStore, type SettingsTab } from "@/store/appStore";
+import { SETTINGS_TABS } from "./settingsTabs";
 import type {
   FileBackupInfoDto,
   ModelInfoDto,
@@ -71,30 +72,6 @@ import {
   type NavigationFontRole,
   type ReplyLayout,
 } from "@shared/typography";
-
-const TABS: Array<{ id: SettingsTab; glyph: UiIconName; label: string }> = [
-  { id: "system", glyph: "settings", label: "系统设置" },
-  { id: "extensions", glyph: "tools", label: "工具能力" },
-  { id: "modes", glyph: "modes", label: "模式与提示词" },
-  { id: "personalize", glyph: "personalize", label: "个性化" },
-  { id: "memory", glyph: "memory", label: "记忆" },
-  { id: "materialRetrieval", glyph: "retrieval", label: "资料检索" },
-  { id: "dots", glyph: "pi", label: "Dots 设置" },
-  { id: "nativeHooks", glyph: "hooks", label: "执行钩子" },
-  { id: "nativeImprovement", glyph: "improvement", label: "自我改进" },
-  { id: "archive", glyph: "archive", label: "归档管理" },
-  { id: "models", glyph: "models", label: "模型" },
-  { id: "subagent", glyph: "subagents", label: "子代理设置" },
-  { id: "assistant", glyph: "settings-assistant", label: "助理设置" },
-  { id: "acp", glyph: "acp", label: "ACP 管理" },
-  { id: "data", glyph: "data", label: "数据管理" },
-  { id: "python", glyph: "python", label: "Python 运行时" },
-  { id: "shortcuts", glyph: "shortcuts", label: "快捷键" },
-  { id: "notifications", glyph: "notifications", label: "通知" },
-  { id: "remote", glyph: "remote", label: "远程连接" },
-  { id: "security", glyph: "settings-security", label: "安全中心" },
-  { id: "help", glyph: "help", label: "帮助与反馈" },
-];
 
 /** 内容区分区卡片：标题 + 描述 + 行条目容器（透明底 + 细边框，清新风格） */
 function SettingsSection({
@@ -1549,9 +1526,9 @@ export default function SettingsModal({ desktop = false }: { desktop?: boolean }
   const content = (
       <div className={desktop ? "settings-modal desktop-settings" : "settings-modal"} onClick={(e) => e.stopPropagation()}>
         {desktop ? <DesktopSectionSidebar title="设置" scrollKey="settings">
-          {TABS.map(t => <DesktopSectionRow key={t.id} className={`settings-nav-btn${tab === t.id ? " active" : ""}`} active={tab === t.id} icon={<UiIcon name={t.glyph} size={15} accent={tab !== t.id} />} onClick={() => changeTab(t.id)}>{t.label}</DesktopSectionRow>)}
+          {SETTINGS_TABS.map(t => <DesktopSectionRow key={t.id} className={`settings-nav-btn${tab === t.id ? " active" : ""}`} active={tab === t.id} icon={<UiIcon name={t.glyph} size={15} accent={tab !== t.id} />} onClick={() => changeTab(t.id)}>{t.label}</DesktopSectionRow>)}
         </DesktopSectionSidebar> : <div className="settings-nav">
-          {TABS.map((t) => (
+          {SETTINGS_TABS.map((t) => (
             <button
               key={t.id}
               className={`settings-nav-btn ${tab === t.id ? "active" : ""}`}

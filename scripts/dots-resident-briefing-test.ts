@@ -10,7 +10,9 @@ const check = (label: string, condition: boolean): void => {
   passed += 1; console.log(`  ✓ ${label}`);
 };
 
-const now = Date.parse("2026-12-05T21:30:00+08:00");
+// Local-clock construction: the resident window check uses getHours()/getMinutes(),
+// so a fixed +08:00 instant becomes 13:30 on a UTC CI runner and never matches.
+const now = new Date(2026, 11, 5, 21, 30, 0, 0).getTime();
 const settings = normalizeDotsDailyBriefing({ enabled: true, morningAt: "08:30", eveningAt: "21:00" });
 const sources: BriefingSource[] = [
   { id: "renewals", label: "到期台账", section: "schedule", read: async () => "域名 26 天后到期" },

@@ -9,6 +9,10 @@ verifyDepsBeforeRun: false
 overrides:
   'app-builder-lib@26.15.3>@electron/get': '3.1.0'
   'vite>esbuild': '0.28.2'
+  # pi-ai is a module-level OAuth registry. Two peer snapshots (undici 8.12.3 vs
+  # 8.12.4) bundled two pi-ai instances, so flows registered in one were invisible
+  # to the provider table built from the other. One undici keeps one instance.
+  'undici': '8.12.4'
 
 allowBuilds:
   electron: true

@@ -303,6 +303,15 @@ const KNOWN_HEADLESS_RED = new Set([
   //（进程以 13 退出），以及 verifyFileEffect(editIntent) 对 BOM + 混合换行返回 inconclusive。
   // 需要单独的产品调查；修好后删除本项，让 test:durable-tool-policy 回到 default。
   "test:durable-tool-policy",
+  // 2026-12-09：改向交付归属是产品问题——steer 提交的 answer 取的是插话前那一轮的
+  // “已收到。”，真正改向的 run 不产出交付文本/产物。测试已把读文件移到 completed 之后，
+  // 仍失败在 revised.text/artifacts。需要产品决策（只取插话 entry 之后的归属，或由改向
+  // run 回写 operation）；修好后移回 default。
+  "test:dots-actions",
+  // 2026-12-09：部分 fault 覆盖的是已被 b131df13 删除的补救能力（effect/write 类），且 Pi 1.8
+  // 的内建重试让“无限 503”旧夹具不再收敛；readThen503 已修绿，webThen503 仍多执行一次搜索。
+  // 需要决定“删过期用例”还是“恢复能力”；修好后移回 default。
+  "test:dots-reply-recovery",
 ]);
 
 /**

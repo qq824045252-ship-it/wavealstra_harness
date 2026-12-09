@@ -553,7 +553,10 @@ export class ProjectService {
       next.startAt === current.startAt &&
       next.dueAt === current.dueAt;
     if (unchanged) return current;
-    return this.repository.updateTodo({ ...next, updatedAt: Date.now() });
+    // A real change must be observable as a change even when two edits land in the
+    // same millisecond (updatedAt is the todo-level change marker); keep it monotonic
+    // like every other project mutation.
+    return this.repository.updateTodo({ ...next, updatedAt: Math.max(Date.now(), current.updatedAt + 1) });
   }
 
   deleteTodo(id: string): void {

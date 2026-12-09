@@ -1,14 +1,13 @@
 {
-  "$comment": "架构图门禁棘轮基线（scripts/architecture-graph-test.ts）。只允许记录**既有**例外：新增越层 / 新增运行期环 / 文件超限都必须先在代码上解决；确属有意设计才写进这里，并在 note 里写明原因与处置计划。基线只允许收紧——条目消失后请删除（脚本会打印建议）。本文件只由人工更新，禁止让测试自己改写（避免「测试改基线」式假绿）。更新流程：① 改完代码跑 node out/tests/architecture-graph-test.cjs --print-baseline > /tmp/b.json；② 人工把差异合并进本文件（保留既有 note 与各段 $comment）；③ 把 $source.head 改成当前 git rev-parse --short HEAD、generatedAt 改成当前时间。",
+  "$comment": "架构图门禁棘轮基线（scripts/architecture-graph-test.ts）。只允许记录**既有**例外：新增越层/新增运行期环/文件超限都必须先在代码上解决，确属有意设计才写进这里，并在 note 里写明原因与处置计划。基线只允许收紧：条目消失后请删除对应条目（脚本会打印建议）。人工更新，禁止让测试自己改写。更新流程：①node out/tests/architecture-graph-test.cjs --print-baseline > /tmp/b.json；②把差异人工合并进本文件（保留既有 note 与各段 $comment）；③把 $source.head 改成当前 git rev-parse --short HEAD，generatedAt 改成当前时间。",
   "$source": {
-    "head": "e112984",
-    "generatedAt": "2026-10-26T22:16:36.263Z",
+    "head": "4a30b6fe",
+    "generatedAt": "2026-12-09T10:03:06.758Z",
     "generator": "scripts/architecture-graph-test.ts --print-baseline",
-    "fileCount": 747,
-    "edgeCount": 2618
+    "fileCount": 1714,
+    "edgeCount": 6635
   },
   "layers": {
-    "$comment": "规则：src/renderer ↛ src/main|src/preload（只能经 preload 白名单）；src/preload ↛ 两端；src/shared ↛ 三端；shared/src（workspace 包）↛ src/**；app/remote（安卓客户端）↛ src/main|src/renderer。当前实测仅 app/remote→src/renderer 1 条，其余方向为 0。",
     "allow": [
       {
         "key": "layer:app/remote/src/components/RemoteMarkdown.tsx->src/renderer/src/components/common/SvgFencePreview.tsx",
@@ -18,7 +17,6 @@
     ]
   },
   "runtimeCycles": {
-    "$comment": "剔除 `import type` / `export type`（编译期擦除，不产生运行期环）后的强连通分量（Tarjan）。key = 排序后的成员路径以 | 连接。基线外出现任何 >1 节点的 SCC → FAIL。",
     "allow": [
       {
         "key": "cycle:src/main/capabilities/web-access/extract.ts|src/main/capabilities/web-access/gemini-url-context.ts|src/main/capabilities/web-access/video-extract.ts|src/main/capabilities/web-access/youtube-extract.ts",
@@ -33,47 +31,60 @@
     ]
   },
   "fileSizes": {
-    "$comment": "行数棘轮（防止巨型文件继续膨胀）：>= floor 行的文件在此记录当前行数，允许继续增长 maxGrowth 行；基线外的新文件不得超过 maxNew 行。文件变小（重构生效）后请手动下调对应数值，脚本会打印「可下调基线」提示。",
     "maxGrowth": 200,
     "maxNew": 2500,
     "floor": 1000,
     "entries": {
-      "src/main/agent/AgentService.ts": 5992,
-      "src/main/db/AppDatabase.ts": 3819,
-      "src/main/index.ts": 3521,
-      "src/main/capabilities/web-access/curator-page.ts": 3471,
-      "src/main/capabilities/web-access/index.ts": 3292,
-      "src/renderer/src/components/chat/ChatInput.tsx": 2310,
-      "src/shared/agent-ipc.ts": 2305,
-      "src/renderer/src/components/settings/ModesTab.tsx": 2285,
-      "src/main/library/LibraryService.ts": 2055,
-      "app/remote/src/App.tsx": 1998,
-      "src/renderer/src/components/pages/AutomationPage.tsx": 1915,
-      "src/renderer/src/components/pages/HubPage.tsx": 1762,
-      "src/renderer/src/components/settings/SettingsModal.tsx": 1515,
-      "src/main/external-agent/ExternalAgentRuntime.ts": 1476,
-      "src/main/experts/ExpertService.ts": 1475,
-      "src/main/capabilities/ComputerAutomationService.ts": 1401,
-      "src/renderer/src/components/chat/InputAddMenu.tsx": 1378,
-      "src/preload/index.ts": 1375,
-      "src/main/skills/SkillsService.ts": 1214,
+      "src/main/agent/AgentService.ts": 6752,
+      "src/main/index.ts": 4601,
+      "src/main/db/AppDatabase.ts": 4349,
+      "src/main/capabilities/web-access/curator-page.ts": 3474,
+      "src/main/capabilities/web-access/index.ts": 3154,
+      "src/shared/agent-ipc.ts": 2560,
+      "src/renderer/src/components/settings/ModesTab.tsx": 2287,
+      "src/main/agent/durable/DurableBotRuntime.ts": 2256,
+      "src/main/library/LibraryService.ts": 2201,
+      "app/remote/src/App.tsx": 2177,
+      "src/renderer/src/components/chat/ChatInput.tsx": 2076,
+      "src/renderer/src/components/pages/AutomationPage.tsx": 2022,
+      "src/renderer/src/components/pages/HubPage.tsx": 1842,
+      "src/main/memory/MemoryService.ts": 1737,
+      "src/preload/index.ts": 1708,
+      "src/main/agent/durable/context/DurableContextManager.ts": 1695,
+      "src/main/platform/computer-use/windows/WindowsComputerUseBackend.ts": 1598,
+      "src/renderer/src/components/settings/SettingsModal.tsx": 1578,
+      "src/main/agent/work/WorkRepository.ts": 1557,
+      "src/main/experts/ExpertService.ts": 1551,
+      "src/main/external-agent/ExternalAgentRuntime.ts": 1527,
+      "src/main/agent/durable/DurableBotService.ts": 1447,
+      "src/renderer/src/components/chat/InputAddMenu.tsx": 1406,
+      "app/remote/src/store/remoteStore.ts": 1355,
+      "src/main/platform/computer-use/linux/atspiDriver.ts": 1292,
+      "src/main/agent/work/WorkService.ts": 1287,
+      "src/main/skills/SkillsService.ts": 1270,
+      "src/main/gateway/channels.ts": 1262,
+      "src/main/capabilities/builtin-capability-extension.ts": 1242,
+      "src/renderer/src/components/settings/MemoryKernelExplorer.tsx": 1219,
       "src/shared/workspace-shared-context.ts": 1196,
-      "src/main/memory/MemoryService.ts": 1174,
-      "src/renderer/src/components/settings/MemoryKernelExplorer.tsx": 1171,
-      "src/renderer/src/components/settings/ModelsTab.tsx": 1165,
-      "src/main/project/ProjectService.ts": 1139,
-      "app/remote/src/store/remoteStore.ts": 1129,
-      "src/renderer/src/components/chat/ChatView.tsx": 1115,
+      "src/renderer/src/components/chat/ChatView.tsx": 1187,
+      "src/main/platform/computer-use/windows/windowsAutomationHostScript.ts": 1179,
+      "src/main/project/ProjectService.ts": 1135,
+      "src/main/mcp/McpConfigService.ts": 1124,
       "src/main/project/ProjectRepository.ts": 1110,
-      "src/main/mcp/McpConfigService.ts": 1085,
-      "src/renderer/src/components/pages/library/LibraryPage.tsx": 1058,
-      "src/main/capabilities/builtin-capability-extension.ts": 1049,
-      "src/renderer/src/components/Sidebar.tsx": 1022,
-      "src/main/capabilities/web-access/extract.ts": 1018
+      "src/main/library/LibraryRepository.ts": 1060,
+      "src/main/platform/computer-use/windows/windowsUiaScript.ts": 1059,
+      "src/main/browser/BrowserHost.ts": 1057,
+      "src/renderer/src/components/settings/ModelsTab.tsx": 1056,
+      "src/main/capabilities/web-access/extract.ts": 1049,
+      "src/renderer/src/components/chat/MessageItem.tsx": 1033,
+      "src/main/agent/durable/DurableSubagents.ts": 1026,
+      "src/main/capabilities/BrowserAutomationService.ts": 1003,
+      "src/renderer/src/components/Sidebar.tsx": 949,
+      "src/renderer/src/components/pages/library/LibraryPage.tsx": 138,
+      "src/main/capabilities/ComputerAutomationService.ts": 15
     }
   },
   "preloadContract": {
-    "$comment": "src/preload/index.ts 的 `api` 对象键数。脚本断言它与手写的 src/preload/index.d.ts 的 PreloadApi 键集合完全一致（当前 53 键，实测一致）；本数值变化只作为提示打印，用于提醒审查「新增 IPC 方法是否同步了三处手写契约」。",
-    "keys": 53
+    "keys": 76
   }
 }

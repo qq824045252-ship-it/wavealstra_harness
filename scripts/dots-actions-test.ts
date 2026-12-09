@@ -272,11 +272,12 @@ try {
   await agent.waitForSubmission(steer.receipt);
   assert.equal(journal.list().length, 2);
   assert.match(ordinaryReadResult, /A456/);
-  assert.equal(readFileSync(join(folder,"修订方案.txt"),"utf8"), "客户 A456：采用修订方案");
   journal.refresh(task.id);
   const revisionSource = "dots-user-" + serial;
   await until(() => journal.list([revisionSource]).some(item => item.taskId === task.id && item.status === "completed"),
     "redirected assignment commits its own native delivery receipt");
+  // 改向后的文件写入发生在改向那一轮真正结束时；steer 回执本身只确认插话已并入本轮。
+  assert.equal(readFileSync(join(folder,"修订方案.txt"),"utf8"), "客户 A456：采用修订方案");
   const [priorDraft, revised] = journal.list();
   assert.equal(priorDraft.status, "superseded");
   assert.equal(priorDraft.artifacts.length, 0);

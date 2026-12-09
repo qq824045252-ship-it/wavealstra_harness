@@ -26,7 +26,10 @@ contains("src/renderer/src/components/Sidebar.tsx", "独立任务", "sidebar mus
 contains("src/renderer/src/components/Sidebar.tsx", "工作空间", "sidebar must expose the workspace section");
 contains("src/renderer/src/components/Sidebar.tsx", "buildWorkspaceTree", "sidebar must render the workspace tree hierarchy");
 contains("src/renderer/src/components/Sidebar.tsx", "CreateWorkspaceDialog", "new workspace must use the creation flow");
-contains("src/renderer/src/components/workspace/CreateWorkspaceDialog.tsx", "从 Blueprint 创建", "creation flow must offer Blueprint");
+// Blueprint 入口已从对话框里的一行文案升级为独立选择器组件：顶层创建流程
+// 挂载 WorkspaceBlueprintPicker，由它渲染「从 Blueprint 创建」入口与结构预览。
+contains("src/renderer/src/components/workspace/CreateWorkspaceDialog.tsx", "<WorkspaceBlueprintPicker", "creation flow must mount the Blueprint picker");
+contains("src/renderer/src/components/blueprint/WorkspaceBlueprintPicker.tsx", "从 Blueprint 创建", "creation flow must offer Blueprint");
 contains("src/renderer/src/components/workspace/WorkspaceDetail.tsx", "保存为 Blueprint", "workspace menu must expose Blueprint capture");
 // WorkspaceDetail 的分区标签现由 TAB_LABELS 提供（中文 + Gadgets）；旧断言的
 // Overview/Context/Library/Files/Active Work/Recent Artifacts 只在 CSS 类名里出现，

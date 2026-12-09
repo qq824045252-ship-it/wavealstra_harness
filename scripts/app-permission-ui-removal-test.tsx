@@ -1,3 +1,6 @@
+// Must stay first: compiles the source-first @mybuddy/shared TSX package that
+// the test bundle keeps external, so the real components below can be rendered.
+import './node-workspace-tsx-hook';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';

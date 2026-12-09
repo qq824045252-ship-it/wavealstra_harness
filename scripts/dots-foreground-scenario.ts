@@ -35,6 +35,9 @@ export async function verifyForegroundScheduling(root: string) {
   const originalRunning = new Promise<void>(done => { originalStarted = done; });
   const originalGate = new Promise<void>(done => { releaseOriginal = done; });
   const controlRevision = "改向后只核对最后一项。";
+  // 改向必须由本轮用户原话授权（DotsActionDelegate 的 dotsSteerAuthorized 检查）；这里就是
+  // 「缺档核验」这一轮用户的实际消息，原样传给 actions.execute 的 originalText。
+  const missingInstruction = "缺档核验，授权移交。现在改向正在运行的任务，只核对最后一项。";
   const waitForControl = async (entered: Promise<void>, message: string) => {
     let deadline: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -239,7 +242,7 @@ export async function verifyForegroundScheduling(root: string) {
       evidenceFile: "missing-note.txt", enabled: true, projectId: null, sourceMemoryId: null });
     phase = "missing";
     foregroundCalls = 0;
-    await ask("missing-evidence", "缺档核验，授权移交。");
+    await ask("missing-evidence", missingInstruction);
     assert.equal(agent.answerRouting.history({ taskId: DOTS_TASK_ID, inputId: "missing-evidence" })[0].evidence?.status, "not-found");
     assert.equal(reads.state("missing-evidence").calls, 1);
     assert.equal(reads.state("missing-evidence").exhausted, true);
@@ -254,7 +257,7 @@ export async function verifyForegroundScheduling(root: string) {
     assert("id" in status && status.id === controlJob.taskId);
     assert.equal(fixture.requests.length, providerCalls);
     const directive = { action: "steer", targetTaskId: controlJob.taskId, text: controlRevision } as const;
-    const revisedControl = await actions.execute(DOTS_TASK_ID, "missing-evidence", directive);
+    const revisedControl = await actions.execute(DOTS_TASK_ID, "missing-evidence", directive, missingInstruction);
     assert("receipt" in revisedControl && revisedControl.receipt);
     assert.equal(revisedControl.receipt.taskId, controlJob.taskId);
     assert.notEqual(revisedControl.receipt.operationId, controlJob.id);
@@ -262,14 +265,14 @@ export async function verifyForegroundScheduling(root: string) {
     assert.equal(beforeStop?.receipt?.submissionId, revisedControl.receipt.submissionId);
     assert(delegations.list(["missing-evidence"]).some(row => row.id === controlJob.id && row.status === "superseded"));
     const stop = { action: "stop", targetTaskId: controlJob.taskId } as const;
-    const stopped = await actions.execute(DOTS_TASK_ID, "missing-evidence", stop);
+    const stopped = await actions.execute(DOTS_TASK_ID, "missing-evidence", stop, missingInstruction);
     assert("control" in stopped && ["idle", "stop_requested"].includes(stopped.control));
     releaseOriginal();
     const finalControl = await agent.waitForSubmission(revisedControl.receipt);
     assert.equal(finalControl.receipt?.status, "unanswered");
     const originalControl = await agent.findSubmission(controlJob.taskId, controlJob.id);
     assert.equal(originalControl?.receipt?.status, "unanswered");
-    const stopAgain = await actions.execute(DOTS_TASK_ID, "missing-evidence", stop);
+    const stopAgain = await actions.execute(DOTS_TASK_ID, "missing-evidence", stop, missingInstruction);
     assert("control" in stopAgain && stopAgain.control === stopped.control);
     assert.equal(db.listTasks().length, taskCount);
     assert.deepEqual(reads.state("missing-evidence"), budget);

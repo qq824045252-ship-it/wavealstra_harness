@@ -11,7 +11,19 @@ import { WorkspaceLibraryBindingService } from "../src/main/workspace/WorkspaceL
 import type { LibraryItemDto } from "../src/shared/library-ipc";
 
 const root = mkdtempSync(join(tmpdir(), "mybuddy-library-owner-scope-"));
-const db = new AppDatabase(join(root, "scope.db"));
+/**
+ * Every AppDatabase opened by the fixture is tracked so cleanup always releases
+ * handles, even when an assertion aborts the body half-way. On Windows an open
+ * SQLite file makes rmSync fail with EPERM, and a throwing `finally` would mask
+ * the real assertion failure instead of reporting it.
+ */
+const openedDatabases = new Set<AppDatabase>();
+function openDatabase(path: string): AppDatabase {
+  const instance = new AppDatabase(path);
+  openedDatabases.add(instance);
+  return instance;
+}
+const db = openDatabase(join(root, "scope.db"));
 const library = new LibraryService(db, { libraryRoot: join(root, "library") });
 const bindings = new WorkspaceLibraryBindingService(db);
 const repo = new LibraryRepository(db.connection);
@@ -246,7 +258,7 @@ try {
   // Same-schema additive migration preserves files, item IDs, references, pins and collection structure.
   const migrationPath = join(root, "migration.db");
   const migrationLibraryRoot = join(root, "migration-library");
-  let migrating = new AppDatabase(migrationPath);
+  let migrating = openDatabase(migrationPath);
   migrating.connection.exec("INSERT INTO projects(id,name,created_at,updated_at) VALUES ('mp','Migration Project',1,1); INSERT INTO spaces(id,name,created_at,updated_at) VALUES ('mw','Migration Workspace',1,1); INSERT INTO tasks(id,title,status,updated_at,project_id,space_id) VALUES ('mt','Migration Task','pending',1,'mp','mw')");
   let migrationLibrary = new LibraryService(migrating, { libraryRoot: migrationLibraryRoot });
   const oldOwner = migrationLibrary.createSpace({ name: "Existing library", projectId: "mp" });
@@ -272,6 +284,7 @@ try {
   const raw = new Database(migrationPath);
   raw.exec(`
     DROP INDEX uq_library_spaces_workspace;
+    DROP INDEX idx_library_items_space_active;
     ALTER TABLE library_spaces DROP COLUMN workspace_id;
     ALTER TABLE library_items DROP COLUMN trashed_at;
     ALTER TABLE library_items DROP COLUMN note_metadata;
@@ -279,9 +292,14 @@ try {
   `);
   assert.equal(raw.pragma("user_version", { simple: true }), CURRENT_DATABASE_SCHEMA_VERSION);
   raw.close();
-  migrating = new AppDatabase(migrationPath);
+  migrating = openDatabase(migrationPath);
   migrationLibrary = new LibraryService(migrating, { libraryRoot: migrationLibraryRoot });
   assert.equal(migrating.schemaVersion, CURRENT_DATABASE_SCHEMA_VERSION);
+  assert.equal(
+    Number((migrating.connection.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='index' AND name='idx_library_items_space_active'").get() as { n: number }).n),
+    1,
+    "schema migration recreates the active-items index it dropped with trashed_at",
+  );
   assert.equal(migrationLibrary.getItem(oldItem.id)?.collectionId, oldFolder.id);
   assert.equal(readFileSync(oldPath, "utf8"), "unchanged migration payload");
   assert.equal(migrationLibrary.getItem(oldPersonal.id)?.spaceId, oldPersonalOwner.id);
@@ -300,7 +318,7 @@ try {
   assert.equal((migrating.connection.prepare("SELECT item_id FROM project_context_pins WHERE id = 'migration-pin'").get() as { item_id: string }).item_id, oldItem.id);
   const newOwnerId = migrationLibrary.ensureOwnedSpace({ type: "workspace", workspaceId: "mw" }).id;
   migrating.close();
-  migrating = new AppDatabase(migrationPath);
+  migrating = openDatabase(migrationPath);
   migrationLibrary = new LibraryService(migrating, { libraryRoot: migrationLibraryRoot });
   assert.equal(migrationLibrary.ensureOwnedSpace({ type: "workspace", workspaceId: "mw" }).id, newOwnerId, "additive migration and lazy ownership stay idempotent after restart");
   assert.equal(migrationLibrary.ensureOwnedSpace({ type: "project", projectId: "mp" }).id, oldOwner.id);
@@ -309,6 +327,21 @@ try {
 
   console.log("library owner scope: PASS (ownership, exact read/write grants, scoped FTS, archive/deletion safety, additive migration)");
 } finally {
-  db.close();
-  rmSync(root, { recursive: true, force: true });
+  for (const instance of openedDatabases) {
+    try {
+      instance.close();
+    } catch {
+      /* already closed (or closed by the body); nothing left to release */
+    }
+  }
+  openedDatabases.clear();
+  try {
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  } catch (error) {
+    // Windows may still hold a transient scan/handle on the temp tree. Cleanup is
+    // best-effort: never let it replace the assertion failure that aborted the body.
+    console.warn(
+      `[library-owner-scope] 临时目录清理失败（best-effort，不影响断言）: ${(error as Error).message}`,
+    );
+  }
 }

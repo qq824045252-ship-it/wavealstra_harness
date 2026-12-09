@@ -1840,7 +1840,10 @@ async function main(): Promise<void> {
     const runtimeSource = readFileSync("src/main/agent/durable/DurableBotRuntime.ts", "utf8");
     assert(!agentSource.includes("createAgentSession(") && !agentSource.includes("new DefaultResourceLoader("),
       "主执行入口不创建第二套 SDK 会话或磁盘扩展加载器");
-    assert(agentSource.includes("return this.durableBots.prompt(req,") && agentSource.includes("return this.durableBots.regenerate(req)"),
+    // Delegation to Durable is the invariant; the surrounding expression is not.
+    // prompt() legitimately awaits the submission to record the Dots receipt and to
+    // release the foreground-resume hook, so match the call, not the `return` shape.
+    assert(/this\.durableBots\.prompt\(req\b/.test(agentSource) && agentSource.includes("return this.durableBots.regenerate(req)"),
       "主入口和重新生成统一提交到 Durable");
     assert(agentSource.includes("this.sessionExtensions.durableExtensions({") && agentSource.includes("createDurableToolPolicy({"),
       "产品领域工具与实际权限接到同一 Durable 执行边界");

@@ -314,11 +314,22 @@ interface SettingsSnapshot {
 let settingsSnapshot: SettingsSnapshot | null = null;
 
 function settingsFileStamp(path: string): string | null {
+  // Crash residue (`settings.json.tmp`) is part of the observable state: with the
+  // main file missing it is the only recoverable copy, and an invalid tmp must be
+  // deleted even when canonical settings are unchanged. It therefore belongs in
+  // the cache key; otherwise a warm snapshot hides recovery/cleanup entirely.
+  let tmpStamp = "-";
+  try {
+    const tmp = statSync(`${path}.tmp`);
+    tmpStamp = `${tmp.mtimeMs}:${tmp.size}`;
+  } catch {
+    /* no stale tmp */
+  }
   try {
     const stat = statSync(path);
-    return `${stat.mtimeMs}:${stat.size}`;
+    return `${stat.mtimeMs}:${stat.size}|${tmpStamp}`;
   } catch {
-    return null;
+    return `missing|${tmpStamp}`;
   }
 }
 

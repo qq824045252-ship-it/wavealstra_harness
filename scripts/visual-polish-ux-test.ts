@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ConversationGoalChip from "../src/renderer/src/components/chat/ConversationGoalChip";
+import { SETTINGS_TABS } from "../src/renderer/src/components/settings/settingsTabs";
 
 const source = (path: string): string => readFileSync(resolve(process.cwd(), path), "utf8");
 const contains = (path: string, value: string, message: string): void => assert.ok(source(path).includes(value), message);
@@ -125,11 +126,12 @@ for (const marker of [
 contains(globalCssPath, "grid-template-rows: minmax(0, 1fr)", "models provider layout must bound its grid row");
 contains("src/renderer/src/components/settings/SettingsModal.tsx", "useBlockNativeSurfaces(true)", "settings modal must hide native WebContentsViews");
 
-contains(
-  "src/renderer/src/components/settings/SettingsModal.tsx",
-  '{ id: "remote", icon: IconShare, label: "远程连接" }',
-  "remote access must be a first-class settings tab",
-);
+// Remote Access is a first-class settings surface, so it must be registered in
+// the tab list itself (not nested inside the Security tab). The registry is
+// plain data, so this asserts the product structure instead of file text.
+const remoteTabs = SETTINGS_TABS.filter((entry) => entry.id === "remote");
+assert.equal(remoteTabs.length, 1, "remote access must be a first-class settings tab");
+assert.equal(remoteTabs[0]?.label, "远程连接", "remote settings tab must keep its product label");
 contains(
   "src/renderer/src/components/settings/SettingsModal.tsx",
   '{tab === "remote" && <RemoteAccessTab />}',

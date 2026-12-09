@@ -262,8 +262,10 @@ async function main(): Promise<void> {
     const agent = readFileSync("src/main/agent/AgentService.ts", "utf-8");
     const orchestrator = readFileSync("src/main/professional-tools/RuntimeRequirementOrchestrator.ts", "utf-8");
     const durable = readFileSync("src/main/agent/durable/DurableBotService.ts", "utf-8");
-    const preparePos = durable.search(/request = await this\.prepareRequest\(request(?:,\s*mark)?\)/);
-    const assemblePos = durable.search(/await this\.configureRequest\(open,\s*request(?:,\s*mark)?\)/);
+    // Argument order may grow (abort signal, admission mark); only the call order matters:
+    // the managed runtime/preset gate must run before tool+MCP assembly.
+    const preparePos = durable.search(/request = await this\.prepareRequest\(request\b/);
+    const assemblePos = durable.search(/await this\.configureRequest\(open,\s*request\b/);
     assert(
       preparePos >= 0 && assemblePos > preparePos && agent.includes("ensureReady: () => this.runtimeRequirements.ensurePresetReady(preset)"),
       "Durable 在工具/MCP 装配前强制 managed runtime gate",
