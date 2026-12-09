@@ -15,14 +15,34 @@ type ActivityRow = {
   dependency_id: string | null; dependency_title: string | null; dependency_deadline: number | null;
 };
 
+type TaskRow = {
+  id: string; title: string; space: string | null; status: string | null; updated_at: number;
+  interaction_id: string | null; question_message_id: string | null;
+  question_title: string | null; question_description: string | null;
+};
+
+/** 「所有任务」的收录条件：用户交给 Dots 追踪、Dots 读得到、以及此刻是否在跑。 */
+export type DotsActivityPeers = {
+  /** 用户是否把这个任务明确交给 Dots 追踪。 */
+  tracked(taskId: string): boolean;
+  tracks(taskId: string): boolean;
+  busy(taskId: string): boolean;
+};
+
 export class DotsActivity {
   constructor(private readonly db: Database.Database, private readonly visible: (taskId: string) => boolean,
-    private readonly liveOutput: (operationId: string) => DotsTaskOutput | undefined = () => undefined) {
+    private readonly liveOutput: (operationId: string) => DotsTaskOutput | undefined = () => undefined,
+    private readonly peers?: DotsActivityPeers) {
     db.exec("CREATE INDEX IF NOT EXISTS dots_delegations_task_seq ON dots_delegations(task_id,seq DESC)");
   }
 
   list(): DotsActivityItem[] {
     if (!this.db.open) return [];
+    const items = [...this.delegations(), ...this.assigned()];
+    return items.sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  private delegations(): DotsActivityItem[] {
     const rows = this.db.prepare(`SELECT d.operation_id,d.task_id,t.title,s.name AS space,d.status,d.text,d.updated_at,
       json_array_length(d.files) AS file_count,d.interaction_id,i.assistant_message_id AS question_message_id,
       i.title AS question_title,i.description AS question_description,a.at AS last_activity_at,
@@ -96,6 +116,42 @@ export class DotsActivity {
           ? { phase: "streaming" as const, text: live.text, active: live.active }
           : { phase: "details" as const, text: row.assignment ?? row.title } }),
         lastActivityAt: row.last_activity_at ?? undefined }];
+    });
+  }
+
+  /**
+   * 用户明确交给 Dots 追踪、但没有 Dots 委派的普通任务。
+   * 状态只取任务自身的事实（待回复、正在跑、停止、失败、完成、待开始），不编造交付回执。
+   */
+  private assigned(): DotsActivityItem[] {
+    const peers = this.peers;
+    if (!peers) return [];
+    const rows = this.db.prepare(`SELECT t.id,t.title,s.name AS space,t.status,t.updated_at,
+      i.id AS interaction_id,i.assistant_message_id AS question_message_id,
+      i.title AS question_title,i.description AS question_description
+      FROM tasks t LEFT JOIN spaces s ON s.id=t.space_id
+      LEFT JOIN conversation_interactions i ON i.id=(SELECT i2.id FROM conversation_interactions i2
+        WHERE i2.task_id=t.id AND i2.status='pending' ORDER BY i2.created_at,i2.id LIMIT 1)
+      WHERE t.archived=0 AND t.id<>?
+        AND EXISTS(SELECT 1 FROM dots_tracked_tasks k WHERE k.task_id=t.id)
+        AND NOT EXISTS(SELECT 1 FROM dots_delegations d WHERE d.task_id=t.id)
+      ORDER BY t.updated_at DESC`).all(DOTS_TASK_ID) as TaskRow[];
+
+    return rows.flatMap<DotsActivityItem>(row => {
+      if (!peers.tracked(row.id) || !this.visible(row.id) || !peers.tracks(row.id)) return [];
+      const task = { id: row.id, taskId: row.id, title: row.title, space: row.space ?? "独立任务",
+        summary: "", updatedAt: row.updated_at };
+      if (row.interaction_id && row.question_message_id) {
+        const question = [row.question_title, row.question_description].filter(Boolean).join("\n");
+        return [{ ...task, state: "waiting", summary: activitySummary(question),
+          target: { taskId: row.id, messageId: row.question_message_id, interactionId: row.interaction_id } }];
+      }
+      if (peers.busy(row.id) || row.status === "in_progress")
+        return [{ ...task, state: "running", phase: "working" }];
+      if (row.status === "failed") return [{ ...task, state: "failed" }];
+      if (row.status === "stopped") return [{ ...task, state: "stopped" }];
+      if (row.status === "completed") return [{ ...task, state: "completed" }];
+      return [{ ...task, state: "planned" }];
     });
   }
 

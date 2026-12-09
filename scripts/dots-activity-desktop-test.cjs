@@ -38,11 +38,13 @@ run(async env => {
   const waitFor = (title, state) => until(async () => (await api("dots.activity")).some(item => item.title === title && item.state === state), `${title} ${state}`);
   const latestIsVisible = () => evaluate(`(() => {
     const scroll = document.querySelector('.message-scroll');
-    const end = [...document.querySelectorAll('.message-list p')].find(node => node.textContent === ${JSON.stringify(inventoryEnd)});
-    if (!scroll || !end) return false;
+    const list = document.querySelector('.message-list');
+    // 最新一条可能是长回复本身，也可能是它之后才到的总结卡：两种都要求滚到底且最新一块的结尾在视口内。
+    const last = list?.lastElementChild;
+    if (!scroll || !last || !list.innerText.includes(${JSON.stringify(inventoryEnd)})) return false;
     const viewport = scroll.getBoundingClientRect();
-    const last = end.getBoundingClientRect();
-    return last.top >= viewport.top && last.bottom <= viewport.bottom
+    const rect = last.getBoundingClientRect();
+    return rect.bottom <= viewport.bottom + 2 && rect.top < viewport.bottom
       && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2;
   })()`);
 
@@ -82,7 +84,7 @@ run(async env => {
   } }, fallback);
   await openDots();
   await toggleTasks();
-  await until(() => evaluate("document.querySelector('.dots-all-tasks:popover-open p')?.textContent === '暂无委派任务'"), "empty all-tasks list");
+  await until(() => evaluate("document.querySelector('.dots-all-tasks:popover-open p')?.textContent === '还没有交给 Dots 的任务'"), "empty all-tasks list");
   assert.deepEqual(await evaluate(`(() => {
     const buttons = document.querySelectorAll('.sidebar-dots-entry button');
     const name = buttons[0].querySelector('.desktop-section-label');
@@ -113,11 +115,42 @@ run(async env => {
       Math.abs(origin.right - panel.right) < 30 && document.querySelector('.message-list').checkVisibility();
   })()`);
   assert.equal(placement, true, "all tasks opens under the header button and preserves the visible conversation");
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('.dots-all-tasks:popover-open .dots-all-tasks-state')].map(el => el.textContent)"), ["等待你回复", "执行中", "已交付"]);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.dots-all-tasks:popover-open li')].map(li => li.dataset.state)"), ["waiting", "running", "delivered"]);
+  assert.ok(["执行中", "任务详情", "流式"].includes(await evaluate(`${row("running", cases[2].task)}.querySelector('.dots-all-tasks-state').textContent`)),
+    "a running task reports its live phase");
   assert.match(await evaluate(`${row("waiting", cases[1].task)}.innerText`), new RegExp(questionText.replace("？", "[？]")));
   assert.match(await evaluate(`${row("delivered", cases[0].task)}.innerText`), /客户交付[\s\S]*137 元/);
   assert.match(await evaluate(`${row("running", cases[2].task)}.innerText`), /运营工作/);
   await screenshot("dots-all-tasks-live");
+
+  // 我自己发布的活也在「所有任务」里：只列 Dots 的委派，大部分任务都会被藏起来。
+  const refreshAllTasks = () => evaluate("import('/src/lib/dotsActivityFeed.ts').then(m => m.refreshDotsActivity())");
+  const ensureTasksOpen = async () => {
+    if (!await evaluate("Boolean(document.querySelector('.dots-all-tasks:popover-open'))")) await toggleTasks();
+    await refreshAllTasks();
+  };
+  await ensureTasksOpen();
+  await api("db.upsertTask", { id: "own-completed-task", title: "我自己安排的任务", spaceId: spaceId("运营工作"),
+    status: "completed", updatedAt: Date.now() });
+  await api("db.upsertTask", { id: "own-stopped-task", title: "我自己停下的任务", spaceId: spaceId("客户交付"),
+    status: "stopped", updatedAt: Date.now() - 1_000 });
+  await refreshAllTasks();
+  // 没交给 Dots 的任务不进来；用户明确交给 Dots 之后才和委派任务并列。
+  await until(async () => await listCount() === 3, "my own tasks stay out until handed to Dots");
+  await api("dots.setTaskTracked", "own-completed-task", true);
+  await api("dots.setTaskTracked", "own-stopped-task", true);
+  await refreshAllTasks();
+  await until(async () => await listCount() === 5, "my own tasks appear beside Dots tasks");
+  assert.equal(await evaluate("document.querySelector('.dots-all-tasks:popover-open header span')?.textContent"), "5 项");
+  assert.match(await evaluate(`${row("completed", "我自己安排的任务")}.innerText`), /我自己安排的任务[\s\S]*已完成[\s\S]*运营工作/);
+  assert.match(await evaluate(`${row("stopped", "我自己停下的任务")}.innerText`), /已停止/);
+  report.actualControlChecks.push("My own completed and stopped tasks appeared beside Dots deliveries in all tasks, and both Dots delegations and my own work opened from the same list.");
+  await press(`${row("completed", "我自己安排的任务")}?.querySelector('button')`, "open my own task from all tasks");
+  await until(() => evaluate("import('/src/store/appStore.ts').then(m => m.useAppStore.getState().activeTaskId === 'own-completed-task')"),
+    "my own task opened from the shared list");
+  await openDots();
+  await ensureTasksOpen();
+  await until(() => evaluate(`Boolean(${row("delivered", cases[0].task)})`), "all tasks reopened on Dots");
 
   await press(`${row("delivered", cases[0].task)}?.querySelector('button')`, "open the original delivery");
   await until(() => evaluate(`document.activeElement?.closest('.message-list') && document.activeElement.innerText.includes(${JSON.stringify(deliveryText)})`), "focus exact delivered reply");
@@ -180,15 +213,15 @@ run(async env => {
   await until(latestIsVisible, "opening Dots after restart waits for history and shows the latest reply");
   await toggleTasks();
   await until(async () => await listCount() === 8, "default eight tasks");
-  assert.equal(await evaluate("document.querySelector('.dots-all-tasks:popover-open header span')?.textContent"), "21 项");
+  assert.equal(await evaluate("document.querySelector('.dots-all-tasks:popover-open header span')?.textContent"), "23 项");
   assert.match(await evaluate(`${row("paused", extra[0].title)}.innerText`), /已暂停/);
   assert.match(await evaluate(`${row("stopped", extra[1].title)}.innerText`), /已停止/);
   assert.match(await evaluate(`${row("failed", extra[2].title)}.innerText`), /执行失败/);
   assert.match(await evaluate(`${row("delivered", cases[0].task)}.innerText`), /已交付/);
   await click("查看更多（20 项）", ".dots-all-tasks");
   await until(async () => await listCount() === 20, "twenty tasks after show more");
-  await click("展开全部（21 项）", ".dots-all-tasks");
-  await until(async () => await listCount() === 21, "all twenty-one tasks without duplicate work");
+  await click("展开全部（23 项）", ".dots-all-tasks");
+  await until(async () => await listCount() === 23, "all twenty-three tasks without duplicate work");
   assert.equal(await evaluate(`(() => {
     const list = document.querySelector('.dots-all-tasks:popover-open ul');
     list.scrollTop = list.scrollHeight;

@@ -18,6 +18,7 @@ export { DOTS_TASK_ID, DOTS_NO_CHANGE, isDotsAutomaticInput } from "../../shared
 export const DotsIpc = { open: "dots:open", list: "dots:list", activity: "dots:activity",
   newConversation: "dots:newConversation",
   taskDelivery: "dots:taskDelivery", getPromptSegments: "dots:getPromptSegments", changed: "dots:changed",
+  trackedTasks: "dots:trackedTasks", setTaskTracked: "dots:setTaskTracked",
   report: "dots:report", reportChanged: "dots:reportChanged" } as const;
 
 export interface DotsDependencyWait {
@@ -102,6 +103,8 @@ export type DotsActivityItem = DotsActivityTask & (
   | { state: "delivered"; deliveryKey: string; fileCount: number }
   | { state: "running"; phase: "queued" | "working" | "following"; lastActivityAt?: number }
   | { state: "paused" | "stopped" | "failed" | "blocked" | "undelivered" | "superseded" }
+  /** 我自己发布、并交给 Dots 追踪的任务：它们没有委派回执，只反映任务本身的进度。 */
+  | { state: "completed" | "planned" }
 );
 
 export interface DotsApi {
@@ -109,6 +112,9 @@ export interface DotsApi {
   newConversation(): Promise<void>;
   list(sourceIds?: string[]): Promise<DotsDelegation[]>;
   activity(): Promise<DotsActivityItem[]>;
+  /** 用户明确交给 Dots 追踪的普通任务。 */
+  trackedTasks(): Promise<string[]>;
+  setTaskTracked(taskId: string, tracked: boolean): Promise<boolean>;
   taskDelivery(taskId: string): Promise<DotsTaskDelivery | undefined>;
   getPromptSegments(): Promise<AssemblySegmentDto[]>;
   onChanged(listener: () => void): () => void;

@@ -59,6 +59,7 @@
 .dots-all-tasks ul { min-height: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; margin: 0; padding: 4px 6px; }
 .dots-all-tasks li + li { border-top: 1px solid var(--border-default); }
 .dots-all-tasks p { margin: 9px 13px; color: var(--fg-secondary); font-size: 12px; }
+.dots-all-tasks p.dots-all-tasks-hint { margin-top: -5px; color: var(--fg-muted); }
 
 .dots-all-tasks .dots-all-tasks-row { width: 100%; min-height: 49px; padding: 7px; gap: 9px; text-align: start; }
 .dots-all-tasks-detail { display: grid; min-width: 0; flex: 1; gap: 3px; }
@@ -69,6 +70,7 @@
 .dots-all-tasks [data-state="blocked"] .dots-all-tasks-state { color: var(--warning); }
 .dots-all-tasks [data-state="failed"] .dots-all-tasks-state { color: var(--danger); }
 .dots-all-tasks [data-state="delivered"] .dots-all-tasks-state { color: var(--success); }
+.dots-all-tasks [data-state="completed"] .dots-all-tasks-state { color: var(--success); }
 .dots-all-tasks [data-state="running"] .dots-all-tasks-state { color: var(--accent); }
 .dots-all-tasks-detail small { display: flex; flex-wrap: wrap; gap: 4px 9px; color: var(--fg-muted); font-size: 11.5px; }
 .dots-all-tasks-summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; font-size: 12px; line-height: 1.4; white-space: pre-line; }

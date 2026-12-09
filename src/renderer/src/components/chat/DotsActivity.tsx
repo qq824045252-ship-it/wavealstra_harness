@@ -3,7 +3,9 @@ import { DOTS_TASK_ID, type DotsActivityItem } from "@shared/dots";
 import {
   IconAlert,
   IconArrowUpRight,
+  IconCheck,
   IconChevronRight,
+  IconCircle,
   IconCircleCheck,
   IconCirclePause,
   IconClock,
@@ -24,6 +26,7 @@ const MORE_LIMIT = 20;
 const states = {
   waiting: "等待你回复", running: "运行中", dependency: "等待依赖", blocked: "遇到阻碍", failed: "执行失败",
   paused: "已暂停", stopped: "已停止", delivered: "已交付", undelivered: "尚未交付", superseded: "已改向",
+  completed: "已完成", planned: "待开始",
 };
 const stateIcons = {
   waiting: IconConversation,
@@ -36,8 +39,13 @@ const stateIcons = {
   delivered: IconCircleCheck,
   undelivered: IconClock,
   superseded: IconArrowUpRight,
+  completed: IconCheck,
+  planned: IconCircle,
 };
 const priority = Object.keys(states) as DotsActivityItem["state"][];
+/** 已交付与已完成都是终态：同级，按最近活动时间区分前后。 */
+const rank = new Map(priority.map((state, index) =>
+  [state, state === "completed" ? priority.indexOf("delivered") : index]));
 const phases = { queued: "排队中", working: "执行中", following: "等待 Dots 跟进" };
 const presentationLabels = { details: "任务详情", streaming: "流式", summary: "总结" };
 const date = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
@@ -64,7 +72,7 @@ export function DotsAllTasks() {
   useEffect(() => () => navigation.current?.abort(), []);
   const waiting = items.filter(item => item.state === "waiting").length;
   const label = waiting ? `所有任务，${waiting} 项等待回复` : "所有任务";
-  const shown = open ? items.toSorted((a, b) => priority.indexOf(a.state) - priority.indexOf(b.state)).slice(0, limit) : [];
+  const shown = open ? items.toSorted((a, b) => (rank.get(a.state) ?? 0) - (rank.get(b.state) ?? 0)).slice(0, limit) : [];
 
   const visit = async (item: DotsActivityItem) => {
     navigation.current?.abort();
@@ -95,8 +103,9 @@ export function DotsAllTasks() {
       <header><h2 id={`${id}-title`}>所有任务</h2><span>{items.length} 项</span></header>
       {error && <p role="alert">任务加载失败。<button type="button" onClick={refreshDotsActivity}>重试</button></p>}
       {actionError && <p role="alert">{actionError}</p>}
-      {!error && items.length === 0 && <p role="status">{loading ? "正在读取任务…" : "暂无委派任务"}</p>}
-      {shown.length > 0 && <ul ref={list} aria-label="Dots 委派任务">
+      {!error && items.length === 0 && <p role="status">{loading ? "正在读取任务…" : "还没有交给 Dots 的任务"}</p>}
+      {!error && !loading && items.length === 0 && <p className="dots-all-tasks-hint">在任务顶部点 Dots 图标，就能把它交给 Dots 追踪。</p>}
+      {shown.length > 0 && <ul ref={list} aria-label="所有任务">
         {shown.map(item => {
           const state = item.state === "running" ? phases[item.phase] : states[item.state];
           const lastActivity = item.state === "running" ? item.lastActivityAt ?? item.updatedAt : item.updatedAt;
@@ -104,7 +113,7 @@ export function DotsAllTasks() {
           const StateIcon = stateIcons[item.state];
           const presentation = item.presentation;
           const displayState = item.state === "running" && presentation ? presentationLabels[presentation.phase] : state;
-          return <li key={item.id} data-state={item.state} data-operation-id={item.id} data-phase={presentation?.phase}>
+          return <li key={item.id} data-state={item.state} data-operation-id={item.id} data-task-id={item.taskId} data-phase={presentation?.phase}>
             <button type="button" className="dots-all-tasks-row" aria-label={`${item.title}，${displayState}，${action}`} onClick={() => void visit(item)}>
               <span className="dots-task-state-icon" aria-hidden="true"><StateIcon size={15} /></span>
               <span className="dots-all-tasks-detail">

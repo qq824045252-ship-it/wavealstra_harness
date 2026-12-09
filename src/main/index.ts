@@ -260,6 +260,7 @@ import { TodoFollowUp } from "./todo/TodoFollowUp";
 import { AppSettingsStore } from "./AppSettingsStore";
 import { DotsReporting } from "./dots/DotsReporting";
 import { DotsActivity } from "./dots/DotsActivity";
+import { DotsTrackedTasks } from "./dots/DotsTrackedTasks";
 import { normalizeDotsSettings, resolveDotsPreferences, type DotsSettings } from "../shared/dots-settings";
 import { DotsDelegations } from "./dots/DotsDelegations";
 import { DotsActions } from "./dots/DotsActions";
@@ -929,8 +930,10 @@ function registerIpc(): void {
     }),
   }, taskBoard, todoInboxService);
   const actions = dotsActions;
+  const trackedTasks = new DotsTrackedTasks(db.connection);
   const activity = new DotsActivity(db.connection, id => actions.allowsResult(id) && !db.isTaskEffectiveArchived(id)
-    && db.getTaskExecutionWorkspaceState(id)?.state !== "trashed", id => dots.taskLiveOutput(id));
+    && db.getTaskExecutionWorkspaceState(id)?.state !== "trashed", id => dots.taskLiveOutput(id),
+    { tracked: id => trackedTasks.has(id), tracks: id => actions.tracksTask(id), busy: id => agentService.isTaskBusy(id) });
   const reporting = new DotsReporting(db.connection, () => agentService.isTaskBusy(DOTS_TASK_ID),
     (prompt, signal, onText) => agentService.generateDotsReport(prompt, signal, onText),
     (reply, current) => agentService.appendDotsReply(reply, current),
@@ -1444,6 +1447,15 @@ function registerIpc(): void {
   ipcMain.handle(DotsIpc.newConversation, () => agentService.newDotsConversation());
   ipcMain.handle(DotsIpc.list, (_event, sourceIds?: string[]) => dots.list(sourceIds).filter(row => actions.allowsResult(row.taskId)));
   ipcMain.handle(DotsIpc.activity, () => activity.list());
+  ipcMain.handle(DotsIpc.trackedTasks, () => trackedTasks.ids());
+  // 只有 Dots 读得到的普通任务才能交给它追踪；不接受把网关会话或工作流绑定写进清单。
+  ipcMain.handle(DotsIpc.setTaskTracked, (_event, taskId: string, tracked: boolean) => {
+    if (!actions.tracksTask(taskId)) return false;
+    if (tracked) trackedTasks.track(taskId);
+    else trackedTasks.untrack(taskId);
+    broadcastToWindows(DotsIpc.changed, null);
+    return trackedTasks.has(taskId);
+  });
   ipcMain.handle(DotsIpc.report, () => reporting.snapshot());
   ipcMain.handle(DotsIpc.taskDelivery, async (_event, taskId: string) => {
     const visible = () => taskId !== DOTS_TASK_ID && actions.allowsResult(taskId) && !db.isTaskEffectiveArchived(taskId)

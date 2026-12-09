@@ -1,12 +1,14 @@
 import { UiIcon } from "@mybuddy/shared/icons";
 import { useDotsDelegations, useTaskDotsDelivery } from "./DotsResult";
 import { DotsAllTasks } from "./DotsActivity";
+import { DotsTrackButton } from "./DotsTrackButton";
 import { DotsTodoInbox } from "./DotsTodoInbox";
 // 「导出 MD」按钮的样式（.chat-export-md-btn）放在这个样式表里，必须随 ChatView 静态加载：
 // ChatFindBar 是懒加载组件，只靠它 import 的话，用户没按过 Ctrl+F 之前按钮会完全无样式。
 import "./ChatFindBar.css";
 import { buildCleanExportFilename, exportTaskToCleanMarkdown } from "@/lib/exportTaskMarkdown";
 import { DOTS_TASK_ID } from "@shared/dots";
+import { isGatewayConversation } from "@shared/gateway-task";
 import { openVisitedTask } from "@/lib/taskBoardVisits";
 import { DEFAULT_WELCOME_MODE } from "@shared/mode-profile";
 import TaskRecoveryNotice from "./TaskRecoveryNotice";
@@ -840,6 +842,9 @@ export default function ChatView(): React.JSX.Element {
 
   // Admission and errors remain visible before the first native message arrives.
   const isDots = task?.id === DOTS_TASK_ID;
+  // 网关会话、外部执行器和工作流绑定的任务不能交给 Dots 追踪，主进程也会拒绝。
+  const dotsTrackable = Boolean(task && !isDots && !isGatewayConversation(task.id) && !task.id.startsWith("gw-")
+    && !task.externalAgentPin && !task.gatewaySidebarChannelId);
   const [findOpen, setFindOpen] = useState(false);
   const [exportedFlash, setExportedFlash] = useState(false);
   useEffect(() => {
@@ -914,6 +919,7 @@ export default function ChatView(): React.JSX.Element {
             {draftSpaceId ? <WorkspaceCrumb spaceId={draftSpaceId} /> : null}
             <div className="chat-header-sub" />
             {task && <ConversationGoalChip key={task.id} taskId={task.id} goal={task.activeGoal} />}
+            {task && dotsTrackable && <DotsTrackButton taskId={task.id} />}
             {task && sidePanelButton}
           </div>
         )}
@@ -939,6 +945,7 @@ export default function ChatView(): React.JSX.Element {
           <ConversationBranchChip />
           {/* 子代理查看（数据源与侧栏概览同一个 hook）：取代原来的场景 chip */}
           <SubagentRunsChip taskId={task.id} />
+          {dotsTrackable && <DotsTrackButton taskId={task.id} />}
           {taskExpert && (
             <span className="chat-expert-chip" title={`专家：${taskExpert.name}`}>
               <span className="chat-expert-chip-symbol" aria-hidden="true">
@@ -1026,6 +1033,7 @@ export default function ChatView(): React.JSX.Element {
         <ConversationBranchChip />
         {/* 子代理查看（数据源与侧栏概览同一个 hook）：取代原来的场景 chip */}
         <SubagentRunsChip taskId={task.id} />
+        {dotsTrackable && <DotsTrackButton taskId={task.id} />}
         {taskExpert && (
           <span className="chat-expert-chip" title={`专家：${taskExpert.name}`}>
             <span className="chat-expert-chip-symbol" aria-hidden="true">

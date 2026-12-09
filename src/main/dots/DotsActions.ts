@@ -186,6 +186,12 @@ export class DotsActions extends DotsActionHost {
     return this.delegate.assertAdmission(request);
   }
 
+  /** 「所有任务」列出的普通任务：Dots 读得到，也就能追踪用户自己发布的活。 */
+  tracksTask(taskId: string): boolean {
+    const task = this.db.getTask(taskId);
+    return Boolean(task && this.visibleOrdinaryTask(task));
+  }
+
   async accepted(request: Pick<AgentPromptRequest, "taskId" | "userMessageId">, submissionId: number) {
     return this.delegate.accepted(request, submissionId);
   }

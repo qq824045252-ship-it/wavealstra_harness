@@ -1,0 +1,11 @@
+.dots-track-btn[data-dots-tracked="true"] {
+  color: var(--accent);
+  opacity: 1;
+}
+
+.dots-track-note {
+  flex: none;
+  color: var(--danger);
+  font-size: 11px;
+  white-space: nowrap;
+}

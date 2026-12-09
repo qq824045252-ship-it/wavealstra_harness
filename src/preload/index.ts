@@ -878,6 +878,8 @@ const api = {
     newConversation: () => ipcRenderer.invoke(DotsIpc.newConversation),
     list: sourceIds => ipcRenderer.invoke(DotsIpc.list, sourceIds),
     activity: () => ipcRenderer.invoke(DotsIpc.activity),
+    trackedTasks: () => ipcRenderer.invoke(DotsIpc.trackedTasks),
+    setTaskTracked: (taskId: string, tracked: boolean) => ipcRenderer.invoke(DotsIpc.setTaskTracked, taskId, tracked),
     report: () => ipcRenderer.invoke(DotsIpc.report),
     onReport: listener => {
       const notify = (_: Electron.IpcRendererEvent, report: Parameters<typeof listener>[0]) => listener(report);
