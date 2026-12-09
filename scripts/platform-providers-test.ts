@@ -314,7 +314,7 @@ async function main(): Promise<void> {
       return "Arial\nDejaVu Sans,Arial\n";
     });
     assertEqual(
-      listSystemFonts("linux", { runner: linuxRunner }),
+      await listSystemFonts("linux", { runner: linuxRunner }),
       ["Arial", "DejaVu Sans"],
       "Linux provider：fc-list → 解析（含别名拆分与去重）",
     );
@@ -323,7 +323,7 @@ async function main(): Promise<void> {
     const missingFcList = fakeFontRunner(() => {
       throw new Error("spawn fc-list ENOENT");
     });
-    assertEqual(listSystemFonts("linux", { runner: missingFcList }), [], "Linux：fc-list 缺失 → []（不抛错）");
+    assertEqual(await listSystemFonts("linux", { runner: missingFcList }), [], "Linux：fc-list 缺失 → []（不抛错）");
 
     // Windows：PowerShell JSON（单值 / 数组）→ 归一化
     const psRunner = fakeFontRunner((command, args) => {
@@ -332,13 +332,13 @@ async function main(): Promise<void> {
       return JSON.stringify(["Zeta Font", "Alpha Font", "Alpha Font"]);
     });
     assertEqual(
-      listSystemFonts("windows", { runner: psRunner }),
+      await listSystemFonts("windows", { runner: psRunner }),
       ["Alpha Font", "Zeta Font"],
       "Windows provider：InstalledFontCollection JSON → 去重排序",
     );
 
     const singleValueRunner = fakeFontRunner(() => JSON.stringify("Calibri"));
-    assertEqual(listSystemFonts("windows", { runner: singleValueRunner }), ["Calibri"], "Windows：ConvertTo-Json 单值时是裸字符串");
+    assertEqual(await listSystemFonts("windows", { runner: singleValueRunner }), ["Calibri"], "Windows：ConvertTo-Json 单值时是裸字符串");
 
     // Windows：PowerShell 失败 → 注册表兜底（HKLM + HKCU，去掉 (TrueType)/(Regular) 后缀）
     const regCalls: string[][] = [];
@@ -364,7 +364,7 @@ async function main(): Promise<void> {
       throw new Error(`unexpected ${command}`);
     });
     assertEqual(
-      listSystemFonts("windows", { runner: regRunner }),
+      await listSystemFonts("windows", { runner: regRunner }),
       ["Arial", "Cambria", "Segoe UI Light", "Zeta"],
       "Windows provider：注册表兜底解析（HKLM + HKCU；只剥 (TrueType)/(OpenType) 与 Regular/Roman 后缀，Light 等字重保留）",
     );
@@ -373,9 +373,9 @@ async function main(): Promise<void> {
     const bothFail = fakeFontRunner(() => {
       throw new Error("no fonts");
     });
-    assertEqual(listSystemFonts("windows", { runner: bothFail }), [], "Windows：PowerShell + 注册表都失败 → []");
+    assertEqual(await listSystemFonts("windows", { runner: bothFail }), [], "Windows：PowerShell + 注册表都失败 → []");
 
-    assertEqual(listSystemFonts("macos"), [], "macOS：暂未接入 → []");
+    assertEqual(await listSystemFonts("macos"), [], "macOS：暂未接入 → []");
   }
 
   // ------------------------------------------------------------ 4) shell 工具矩阵

@@ -6,13 +6,16 @@
  * 平台边界（见 `./index.ts`）要求把「这个平台用什么实现」收敛到这里。
  *
  * 约定：
- * - 同步 API（`UserFontsStore.listSystemFonts(): string[]` 的既有签名不变）；
- * - 缓存语义留在 `UserFontsStore`（只缓存非空结果，避免一次临时失败把「0 个字体」缓存到进程结束）；
+ * - 一律异步：字体枚举要起 PowerShell / fc-list / reg 子进程，同步 spawn 会把 Electron
+ *   主线程按住 600ms 左右（打开终端面板或字体设置页时整窗冻结）。这里只暴露 Promise，
+ *   生产代码没有任何同步入口；
+ * - 缓存语义留在 `UserFontsStore`（成功结果缓存到进程结束；空结果按 TTL 负缓存，避免一次
+ *   临时失败反复 spawn 子进程）；
  * - Windows 实现与原 `UserFontsStore` 逐字一致（PowerShell → 注册表兜底、归一化/去重/zh-CN 排序）；
  * - Linux 走 fontconfig 的 `fc-list --format=%{family}\n`；
  * - macOS 暂返回 []（系统字体 API 走 NSFontManager，需要原生桥，尚未接入）。
  */
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { currentPlatformId, type PlatformId } from "./index";
 
@@ -22,9 +25,9 @@ export interface FontExecOptions {
   windowsHide: boolean;
 }
 
-/** 可注入的同步执行器：默认 `execFileSync`，测试传假实现即可覆盖 Windows/Linux 解析路径。 */
+/** 可注入的执行器：默认异步 `execFile`，测试传同步假实现（返回字符串）也能覆盖解析路径。 */
 export interface FontExecRunner {
-  run(command: string, args: string[], options: FontExecOptions): string;
+  run(command: string, args: string[], options: FontExecOptions): string | Promise<string>;
 }
 
 export interface ListSystemFontsOptions {
@@ -34,7 +37,17 @@ export interface ListSystemFontsOptions {
 }
 
 const defaultRunner: FontExecRunner = {
-  run: (command, args, options) => String(execFileSync(command, args, options)),
+  // 手写 Promise 而不是 promisify(execFile)：promisify 的返回形状依赖
+  // `execFile[util.promisify.custom]`，在打包/跨模块边界下会被丢掉，届时拿到的是裸 stdout
+  // 而不是 `{ stdout, stderr }`，解构后得到 undefined（曾导致 JSON.parse("undefined")）。
+  run: (command, args, options) =>
+    new Promise<string>((resolve, reject) => {
+      // maxBuffer 要够大：装了几百个字体的机器 JSON 输出可达数百 KB。
+      execFile(command, args, { ...options, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
+        if (error) reject(error);
+        else resolve(String(stdout ?? ""));
+      });
+    }),
 };
 
 /**
@@ -69,7 +82,7 @@ export function parseFcListFamilies(text: string): string[] {
 }
 
 /** PowerShell 的 InstalledFontCollection（Windows）。失败/为空 => null（交给注册表兜底）。 */
-function windowsInstalledFontCollection(runner: FontExecRunner, env: NodeJS.ProcessEnv): string[] | null {
+async function windowsInstalledFontCollection(runner: FontExecRunner, env: NodeJS.ProcessEnv): Promise<string[] | null> {
   try {
     const command = [
       "$ErrorActionPreference='Stop'",
@@ -81,12 +94,13 @@ function windowsInstalledFontCollection(runner: FontExecRunner, env: NodeJS.Proc
     const encoded = Buffer.from(command, "utf16le").toString("base64");
     const systemRoot = env.SystemRoot || env.WINDIR || "C:\\Windows";
     const powershell = join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-    const output = runner
-      .run(
+    const output = String(
+      await runner.run(
         powershell,
         ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
         { encoding: "utf-8", timeout: 10000, windowsHide: true },
-      )
+      ),
+    )
       .replace(/^\uFEFF/, "")
       .trim();
     if (!output) return null;
@@ -100,7 +114,7 @@ function windowsInstalledFontCollection(runner: FontExecRunner, env: NodeJS.Proc
 }
 
 /** 注册表字体项兜底（Windows）。与搬迁前实现一致：HKLM + HKCU，去掉 (TrueType)/(Regular) 后缀。 */
-function windowsRegistryFamilies(runner: FontExecRunner, env: NodeJS.ProcessEnv): string[] {
+async function windowsRegistryFamilies(runner: FontExecRunner, env: NodeJS.ProcessEnv): Promise<string[]> {
   try {
     const systemRoot = env.SystemRoot || env.WINDIR || "C:\\Windows";
     const reg = join(systemRoot, "System32", "reg.exe");
@@ -112,7 +126,7 @@ function windowsRegistryFamilies(runner: FontExecRunner, env: NodeJS.ProcessEnv)
     for (const key of roots) {
       let output = "";
       try {
-        output = runner.run(reg, ["query", key], { encoding: "utf-8", timeout: 5000, windowsHide: true });
+        output = String(await runner.run(reg, ["query", key], { encoding: "utf-8", timeout: 5000, windowsHide: true }));
       } catch {
         continue;
       }
@@ -134,13 +148,15 @@ function windowsRegistryFamilies(runner: FontExecRunner, env: NodeJS.ProcessEnv)
 }
 
 /** Linux：fontconfig 的 fc-list（无 fontconfig / 命令缺失 => []）。 */
-function linuxFontFamilies(runner: FontExecRunner): string[] {
+async function linuxFontFamilies(runner: FontExecRunner): Promise<string[]> {
   try {
-    const output = runner.run("fc-list", ["--format=%{family}\n"], {
-      encoding: "utf-8",
-      timeout: 10000,
-      windowsHide: true,
-    });
+    const output = String(
+      await runner.run("fc-list", ["--format=%{family}\n"], {
+        encoding: "utf-8",
+        timeout: 10000,
+        windowsHide: true,
+      }),
+    );
     return parseFcListFamilies(output);
   } catch {
     // 精简发行版/容器里可能没有 fc-list；字体选择器回落到「仅用户导入字体」。
@@ -154,15 +170,15 @@ function linuxFontFamilies(runner: FontExecRunner): string[] {
  * @param platform 目标平台，默认当前进程（测试可覆盖）
  * @param options  runner/env 注入（仅测试使用）
  */
-export function listSystemFonts(
+export async function listSystemFonts(
   platform: PlatformId = currentPlatformId,
   options: ListSystemFontsOptions = {},
-): string[] {
+): Promise<string[]> {
   const runner = options.runner ?? defaultRunner;
   const env = options.env ?? process.env;
   switch (platform) {
     case "windows": {
-      const installed = windowsInstalledFontCollection(runner, env);
+      const installed = await windowsInstalledFontCollection(runner, env);
       if (installed) return installed;
       return windowsRegistryFamilies(runner, env);
     }

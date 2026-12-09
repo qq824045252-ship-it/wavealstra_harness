@@ -4348,7 +4348,8 @@ export class AgentService {
     return this.userFonts.list();
   }
 
-  listSystemFonts(): string[] {
+  /** 系统字体枚举要起子进程，保持异步：同步会冻结主线程（见 UserFontsStore）。 */
+  listSystemFonts(): Promise<string[]> {
     return this.userFonts.listSystemFonts();
   }
 

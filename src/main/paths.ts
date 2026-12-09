@@ -10,10 +10,22 @@ export function getMcpDir(): string { return getPluginDirectory("mcp"); }
 export function getExpertMarketDir(): string { return getPluginDirectory("expert-market"); }
 export function getConnectorMarketDir(): string { return getPluginDirectory("connector-market"); }
 
+/**
+ * 已确认存在的 ~/.mybuddy（按绝对路径记忆）。
+ *
+ * `mkdirSync` 在 Windows 上一次约 90µs，而本函数位于设置读取热路径上，主进程每秒
+ * 会调用上百次；目录是常量路径，只需建一次。切换 home（测试用临时目录）时路径变了，
+ * 记忆自动失效并重建。
+ */
+let ensuredMyBuddyDir: string | null = null;
+
 /** 本产品 agentDir：~/.mybuddy（对齐 plan，非默认 ~/.pi/agent） */
 export function getMyBuddyDir(): string {
   const dir = join(homedir(), ".mybuddy");
-  mkdirSync(dir, { recursive: true });
+  if (ensuredMyBuddyDir !== dir) {
+    mkdirSync(dir, { recursive: true });
+    ensuredMyBuddyDir = dir;
+  }
   return dir;
 }
 

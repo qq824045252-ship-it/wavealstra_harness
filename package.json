@@ -306,6 +306,8 @@
     "extract:fixtures": "node scripts/extract-real-artifacts.mjs",
     "sanitize:fixtures": "node scripts/sanitize-real-artifacts.mjs",
     "test:shell-preferences": "esbuild scripts/shell-preferences-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/shell-preferences-test.mjs && node scripts/test-guard.mjs out/tests/shell-preferences-test.mjs",
+    "test:app-settings-cache": "esbuild scripts/app-settings-cache-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/app-settings-cache-test.mjs && node scripts/test-guard.mjs out/tests/app-settings-cache-test.mjs",
+    "test:user-fonts-store": "esbuild scripts/user-fonts-store-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/user-fonts-store-test.mjs && node scripts/test-guard.mjs out/tests/user-fonts-store-test.mjs",
     "test:local-workflow": "esbuild scripts/local-workflow-integration-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/local-workflow-integration-test.mjs --alias:electron=./scripts/arch-electron-stub.ts && node scripts/test-guard.mjs out/tests/local-workflow-integration-test.mjs",
     "test:pstack-watch": "node scripts/test-guard.mjs node --import ./scripts/headless-source-test-hooks.mjs scripts/pstack-watch-test.ts",
     "test:pstack-orchestration": "node scripts/test-guard.mjs node --import ./scripts/headless-source-test-hooks.mjs scripts/pstack-orchestration-test.ts",

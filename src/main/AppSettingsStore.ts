@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import {
   closeSync,
   copyFileSync,
@@ -294,6 +294,40 @@ export function getSettingsPath(): string {
 }
 
 /**
+ * settings.json 快照缓存（进程级）。
+ *
+ * 主进程每秒会读几十上百次设置：压缩策略（`compactionEngine`/`productCompaction`）、
+ * 常驻开关、记忆门控、Dots 偏好等全是同步 getter。旧实现每次 `read()` 都要
+ * mkdir + readFileSync + JSON.parse + `SettingsManager.create()`（自带文件锁读），
+ * 单次约 1ms，密度高到把主线程长期压在同步磁盘 I/O 上，事件循环 p99 延迟 50ms+，
+ * 表现为界面整体发卡、鼠标移动掉帧。
+ *
+ * 这里按 (mtimeMs,size) 做快照：文件没变就只付一次 statSync，变了才重新解析，
+ * 所以「运行中改设置立即生效」的既有语义不变（外部改写同样会被读到）。
+ */
+interface SettingsSnapshot {
+  path: string;
+  stamp: string | null;
+  settings: AppSettings;
+}
+
+let settingsSnapshot: SettingsSnapshot | null = null;
+
+function settingsFileStamp(path: string): string | null {
+  try {
+    const stat = statSync(path);
+    return `${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return null;
+  }
+}
+
+/** 测试/诊断用：外部直接改写 settings.json 后强制下一次 read 重新解析。 */
+export function invalidateAppSettingsCache(): void {
+  settingsSnapshot = null;
+}
+
+/**
  * 安全原子写（收口）：同目录临时文件 + flush/close + rename 替换（Windows 兼容，rename 可替换
  * 已存在目标）。失败时清理临时文件并抛错，原文件绝不被截断（旧 writeFileSync 直接截断目标，
  * 崩溃窗口会把 settings.json 写成空/半文件）。
@@ -328,6 +362,16 @@ function writeSettingsAtomic(path: string, data: string): void {
 export class AppSettingsStore {
   read(): AppSettings {
     const path = getSettingsPath();
+    const stamp = settingsFileStamp(path);
+    const cached = settingsSnapshot;
+    if (cached && cached.path === path && cached.stamp === stamp) return { ...cached.settings };
+    const settings = this.loadFromDisk(path);
+    settingsSnapshot = { path, stamp, settings };
+    return { ...settings };
+  }
+
+  /** 冷路径：仅在 settings.json 的 (mtime,size) 变化后才执行。 */
+  private loadFromDisk(path: string): AppSettings {
     this.recoverStaleTmp(path);
     if (!existsSync(path)) return { ...DEFAULTS };
     try {
@@ -527,6 +571,8 @@ export class AppSettingsStore {
     const legacy = this.readLegacyModelPreferences();
     if (Object.keys(legacy).length) persisted.modelPreferences = legacy;
     writeSettingsAtomic(getSettingsPath(), `${JSON.stringify(persisted, null, 2)}\n`);
+    // 写入后立即失效快照：同一毫秒内 (mtime,size) 可能看不出变化，不能靠 stat 兜底。
+    invalidateAppSettingsCache();
     return next;
   }
 
@@ -545,7 +591,10 @@ export class AppSettingsStore {
     try { raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>; }
     catch { return; } // The existing read/recovery path handles corrupt settings without losing the source.
     const migration = migrateLegacyShellPreferences(raw);
-    if (migration.changed) writeSettingsAtomic(path, `${JSON.stringify(migration.settings, null, 2)}\n`);
+    if (migration.changed) {
+      writeSettingsAtomic(path, `${JSON.stringify(migration.settings, null, 2)}\n`);
+      invalidateAppSettingsCache();
+    }
   }
 
   archiveLegacyModelPreferences(): void {
@@ -557,6 +606,7 @@ export class AppSettingsStore {
     raw.legacyModelPreferences = raw.modelPreferences;
     delete raw.modelPreferences;
     writeSettingsAtomic(path, `${JSON.stringify(raw, null, 2)}\n`);
+    invalidateAppSettingsCache();
   }
 
   /**

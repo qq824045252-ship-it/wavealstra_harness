@@ -15,6 +15,16 @@ import { listSystemFonts as listSystemFontsFromPlatform } from "./platform/fonts
 
 const FONT_EXTS = new Set([".ttf", ".otf", ".woff", ".woff2"]);
 
+/** 空结果的负缓存时长：一次临时失败（PowerShell 超时等）不能反复 spawn 子进程。 */
+const SYSTEM_FONTS_MISS_TTL_MS = 60_000;
+
+export interface UserFontsStoreOptions {
+  /** 测试注入：系统字体枚举实现（默认走 platform/fonts 的子进程枚举）。 */
+  enumerateSystemFonts?: () => Promise<string[]>;
+  /** 空结果负缓存时长；测试可传极小值验证过期后重试。 */
+  missTtlMs?: number;
+}
+
 function ensureDir(dir: string): void {
   mkdirSync(dir, { recursive: true });
 }
@@ -64,7 +74,19 @@ function toDto(fileName: string): UserFontDto {
  * 用户字体：落盘 ~/.mybuddy/fonts/，供 UI 用 FontFace 加载。
  */
 export class UserFontsStore {
+  /** 成功枚举结果（驻留到进程结束）。 */
   private systemFontsCache: string[] | null = null;
+  /** 最近一次空结果的时刻（负缓存起点）。 */
+  private systemFontsMissedAt = 0;
+  /** 进行中的枚举（并发调用共享同一轮，不重复 spawn 子进程）。 */
+  private systemFontsPending: Promise<string[]> | null = null;
+  private readonly enumerateSystemFonts: () => Promise<string[]>;
+  private readonly missTtlMs: number;
+
+  constructor(options: UserFontsStoreOptions = {}) {
+    this.enumerateSystemFonts = options.enumerateSystemFonts ?? listSystemFontsFromPlatform;
+    this.missTtlMs = options.missTtlMs ?? SYSTEM_FONTS_MISS_TTL_MS;
+  }
 
   private dir(): string {
     const d = getFontsDir();
@@ -98,13 +120,37 @@ export class UserFontsStore {
    *   Windows = PowerShell InstalledFontCollection → 注册表兜底（逻辑逐字搬迁）；
    *   Linux   = fontconfig 的 `fc-list --format=%{family}\n`；
    *   macOS   = []（尚未接入原生字体 API）。
-   * 仅缓存非空结果，避免一次临时失败把“0 个字体”缓存到整个进程生命周期。
+   *
+   * 全异步：枚举要起子进程（Windows 上约 600ms），同步调用会把 Electron 主线程按住，
+   * 表现为打开终端面板/字体设置页时整窗冻结一下。
+   * 成功结果缓存到进程结束；空结果负缓存 `SYSTEM_FONTS_MISS_TTL_MS`，既不会把一次临时
+   * 失败当成永久事实，也不会每次开面板都重新 spawn。
    */
-  listSystemFonts(): string[] {
+  async listSystemFonts(): Promise<string[]> {
     if (this.systemFontsCache?.length) return [...this.systemFontsCache];
-    const list = listSystemFontsFromPlatform();
-    if (list.length) this.systemFontsCache = list;
-    return [...list];
+    if (this.systemFontsMissedAt && Date.now() - this.systemFontsMissedAt < this.missTtlMs) return [];
+    if (this.systemFontsPending) return [...(await this.systemFontsPending)];
+    const pending = this.enumerateSystemFonts()
+      .then((list) => {
+        if (list.length) {
+          this.systemFontsCache = list;
+          this.systemFontsMissedAt = 0;
+        } else {
+          this.systemFontsMissedAt = Date.now();
+        }
+        return [...list];
+      })
+      .catch((error: unknown) => {
+        this.systemFontsMissedAt = Date.now();
+        console.warn("[fonts] 系统字体枚举失败，稍后重试", error instanceof Error ? error.message : error);
+        return [] as string[];
+      });
+    this.systemFontsPending = pending;
+    try {
+      return [...(await pending)];
+    } finally {
+      if (this.systemFontsPending === pending) this.systemFontsPending = null;
+    }
   }
 
   /** 从本地路径复制到 fonts 目录；同名覆盖 */
