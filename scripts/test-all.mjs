@@ -284,6 +284,8 @@ const PLATFORM_ONLY_TESTS = new Map([
   ["test:computer-use-linux:packaged", ["linux"]],
   ["test:atspi-transport", ["linux"]],
   ["test:input-guardian-process", ["linux"]],
+  // 首个 fixture 直接断言 Windows MAX_PATH 长路径行为，非 Windows 必然红。
+  ["test:durable-sqlite-close-retry", ["windows"]],
 ]);
 
 /** 当前 host 的平台 id（与 src/shared/desktop-platform 的 PlatformId 对齐）。 */

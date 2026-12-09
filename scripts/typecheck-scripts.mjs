@@ -20,10 +20,17 @@ if (!existsSync(CONFIG)) {
   process.exit(2);
 }
 
-const result = spawnSync("npx", ["tsc", "--noEmit", "-p", CONFIG], {
+// Run the local compiler directly. `npx` parses the CI short path (`C:\r`) as
+// an escape sequence and resolves tsc to `C:\typescript\bin\tsc` on Node 26.
+const TSC = join(ROOT, "node_modules", "typescript", "bin", "tsc");
+if (!existsSync(TSC)) {
+  console.error(`[typecheck-scripts] 缺少本地 typescript：${relative(ROOT, TSC)}`);
+  process.exit(2);
+}
+
+const result = spawnSync(process.execPath, [TSC, "--noEmit", "-p", CONFIG], {
   cwd: ROOT,
   stdio: "inherit",
-  shell: true,
 });
 
 if (result.error) {
