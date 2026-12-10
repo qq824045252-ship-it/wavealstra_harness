@@ -795,11 +795,14 @@ async function main(): Promise<void> {
     assert.equal(body.attachments.length, 1);
     assert.equal(body.attachments[0].filename, "账单.pdf");
     assert.equal(body.attachments[0].contentId, "att-1");
-    assert.ok(
-      body.attachments[0].content?.equals(Buffer.from("pdf-bytes")),
-      "附件正文要按 attachmentId 下载并解码",
-    );
-    ok("GoogleMailAdapter", "sync 元数据映射 + historyId 游标 + modify 归档 + 正文/附件下载");
+    assert.equal(body.attachments[0].content, null, "打开正文只带附件元数据，不串行下载附件");
+    const bytes = await adapter.fetchAttachment!(account, credentials, {
+      folderPath: "INBOX",
+      remoteId: "m1",
+      partId: "att-1",
+    });
+    assert.ok(bytes.equals(Buffer.from("pdf-bytes")), "另存时按 attachmentId 单独下载并解码");
+    ok("GoogleMailAdapter", "sync 元数据映射 + historyId 游标 + modify 归档 + 正文即时返回 / 附件按需");
   }
 
   /* ---------------- 附加：Graph 适配器端到端（假 fetch，不出网） ---------------- */
@@ -927,11 +930,14 @@ async function main(): Promise<void> {
     assert.equal(body.html, "<p>周五 10 点开会</p>");
     assert.equal(body.text, "周五 10 点开会", "HTML 正文要能压成纯文本");
     assert.equal(body.attachments.length, 1);
-    assert.ok(
-      body.attachments[0].content?.equals(Buffer.from("hello")),
-      "附件内容要按单个附件接口取 contentBytes",
-    );
-    ok("MicrosoftMailAdapter", "delta 全量/续拉 + PATCH 星标 + move 归档 + 正文/附件");
+    assert.equal(body.attachments[0].content, null, "打开正文只带附件元数据，不串行下载 contentBytes");
+    const bytes = await adapter.fetchAttachment!(account, credentials, {
+      folderPath: "inbox",
+      remoteId: "gm1",
+      partId: "att-1",
+    });
+    assert.ok(bytes.equals(Buffer.from("hello")), "另存时按附件 id 单独取 contentBytes");
+    ok("MicrosoftMailAdapter", "delta 全量/续拉 + PATCH 星标 + move 归档 + 正文即时返回 / 附件按需");
   }
 
   console.log("");

@@ -458,56 +458,38 @@ export class GoogleMailAdapter implements MailAdapter {
     const html = collected.html.join("\n").trim() || null;
     const text = rawText.trim() || (html ? htmlToPlainText(html) : "");
     const body = truncateBody(text, html);
-    const attachments = await this.downloadAttachments(
-      account,
-      credentials,
-      ref.remoteId,
-      collected.attachments,
-    );
     return {
       snippet: snippetOf(body.text),
       text: body.text,
       html: body.html,
       truncated: body.truncated,
-      attachments,
+      // 打开邮件只带附件元数据；内容等用户点「另存为」再按 attachmentId 拉。
+      attachments: collected.attachments.map((part, index) => ({
+        filename: part.filename || `attachment-${index + 1}`,
+        mimeType: part.mimeType || "application/octet-stream",
+        sizeBytes: part.sizeBytes || 0,
+        contentId: part.contentId,
+        partId: part.attachmentId,
+        content: null,
+      })),
     };
   }
 
-  private async downloadAttachments(
+  /** 按需下载单个附件：只在用户保存/预览时调用，不参与打开正文的主链路。 */
+  async fetchAttachment(
     account: MailAccount,
     credentials: MailAdapterCredentials,
-    messageId: string,
-    parts: GoogleAttachmentPart[],
-  ): Promise<MailBodyPayload["attachments"]> {
-    const attachments: MailBodyPayload["attachments"] = [];
-    for (const [index, part] of parts.entries()) {
-      // 附件内容一律缓存到磁盘（正文进磁盘不进 SQLite），不再按体积跳过。
-      let content: Buffer | null = null;
-      if (part.data) content = Buffer.from(part.data, "base64url");
-      else if (part.attachmentId) {
-        try {
-          const result = await this.request(account, credentials, {
-            path: `/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(part.attachmentId)}`,
-            label: "Gmail 附件",
-          });
-          requireOk(result, "Gmail", `下载附件（${part.filename}）`);
-          const data = asString(asRecord(result.json)?.data);
-          content = data ? Buffer.from(data, "base64url") : null;
-        } catch (error) {
-          if (isAuthorizationError(error)) throw error;
-          content = null;
-        }
-      }
-      attachments.push({
-        filename: part.filename || `attachment-${index + 1}`,
-        mimeType: part.mimeType || "application/octet-stream",
-        sizeBytes: part.sizeBytes || content?.length || 0,
-        contentId: part.contentId,
-        partId: part.attachmentId,
-        content,
-      });
-    }
-    return attachments;
+    ref: { folderPath: string; remoteId: string; partId: string },
+  ): Promise<Buffer> {
+    if (!ref.partId) throw new Error("这封 Gmail 邮件的附件缺少 attachmentId，无法按需下载。");
+    const result = await this.request(account, credentials, {
+      path: `/messages/${encodeURIComponent(ref.remoteId)}/attachments/${encodeURIComponent(ref.partId)}`,
+      label: "Gmail 附件",
+    });
+    requireOk(result, "Gmail", "下载附件");
+    const data = asString(asRecord(result.json)?.data);
+    if (!data) throw new Error("Gmail 没有返回附件内容。");
+    return Buffer.from(data, "base64url");
   }
 
   async setFlags(

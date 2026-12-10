@@ -98,6 +98,7 @@ export function createMailRuntime(deps: MailRuntimeDeps): MailRuntime {
     readCredentials: accountId => credentials.read(accountId),
     writeCredentials: (accountId, secrets) => credentials.save(accountId, secrets),
     takeRefreshed: accountId => takeRefreshedCredentials(accountId),
+    prefetch: true,
     generate: context => deps.agent.generateMailDraft({
       systemPrompt: MAIL_DRAFT_SYSTEM_PROMPT,
       userText: renderMailDraftContext(context),

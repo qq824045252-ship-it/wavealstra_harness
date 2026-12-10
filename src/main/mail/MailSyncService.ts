@@ -37,6 +37,8 @@ export interface MailSyncDeps {
   now?: () => number;
   /** 同时同步几个账号，默认 2；IMAP 连接较重，别一次开太多。 */
   maxConcurrent?: number;
+  /** 同步完成 / 列表加载后后台预取首屏正文；默认关闭，运行时显式打开。 */
+  prefetch?: boolean;
 }
 
 interface BackoffState {
@@ -73,6 +75,7 @@ export class MailSyncService {
    * 用户点开时直接命中缓存。失败静默——预取不该影响任何可见状态。
    */
   prefetchRecent(limit = 12): void {
+    if (!this.deps.prefetch) return;
     const now = this.now();
     if (now - this.lastPrefetchAt < 60_000) return;
     this.lastPrefetchAt = now;
@@ -127,6 +130,8 @@ export class MailSyncService {
     result.ok = result.errors.length === 0;
     // 顺手把上次没推成功的标记试探一次（退避没到期的不会出队）。
     await this.drainFlagRetries().catch(() => undefined);
+    // 同步完成后低优先级预取首屏正文：用户点开时直接命中缓存，不现场冷拉。
+    this.prefetchRecent(12);
     return result;
   }
 

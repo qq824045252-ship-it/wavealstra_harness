@@ -389,28 +389,34 @@ export class MicrosoftMailAdapter implements MailAdapter {
       const filename = asString(attachment?.name)?.trim() || `attachment-${index + 1}`;
       const sizeBytes = asNumber(attachment?.size) ?? 0;
       const attachmentId = asString(attachment?.id);
-      // 附件内容一律缓存到磁盘，不再按体积跳过。
-      let content: Buffer | null = null;
-      if (attachmentId) {
-        // 列表接口不带 contentBytes，只有单个附件接口才回内容（Graph 的固定行为）。
-        const detail = await this.request(account, credentials, {
-          url: `/me/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`,
-          label: "Microsoft Graph 附件",
-        });
-        requireOk(detail, "Microsoft Graph", `下载附件（${filename}）`);
-        const contentBytes = asString(asRecord(detail.json)?.contentBytes);
-        if (contentBytes) content = Buffer.from(contentBytes, "base64");
-      }
       attachments.push({
         filename,
         mimeType: asString(attachment?.contentType)?.trim() || "application/octet-stream",
-        sizeBytes: sizeBytes || content?.length || 0,
+        sizeBytes,
         contentId: stripAngleBrackets(asString(attachment?.contentId)),
         partId: attachmentId,
-        content,
+        // 列表接口只回元数据；contentBytes 等用户点保存时再按 id 拉。
+        content: null,
       });
     }
     return attachments;
+  }
+
+  /** 按需下载单个附件；不参与打开正文的主链路。 */
+  async fetchAttachment(
+    account: MailAccount,
+    credentials: MailAdapterCredentials,
+    ref: { folderPath: string; remoteId: string; partId: string },
+  ): Promise<Buffer> {
+    if (!ref.partId) throw new Error("这封邮件的附件缺少 id，无法按需下载。");
+    const result = await this.request(account, credentials, {
+      url: `/me/messages/${encodeURIComponent(ref.remoteId)}/attachments/${encodeURIComponent(ref.partId)}`,
+      label: "Microsoft Graph 附件",
+    });
+    requireOk(result, "Microsoft Graph", "下载附件");
+    const contentBytes = asString(asRecord(result.json)?.contentBytes);
+    if (!contentBytes) throw new Error("Microsoft Graph 没有返回附件内容。");
+    return Buffer.from(contentBytes, "base64");
   }
 
   async setFlags(
