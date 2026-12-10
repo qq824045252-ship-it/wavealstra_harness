@@ -2378,6 +2378,48 @@ export class AgentService {
     return modelId;
   }
 
+  /** 邮箱里能不能用「AI 起草回复」：需要模型运行时 + 已设置的默认模型。 */
+  hasDefaultModelForDrafts(): boolean {
+    return Boolean(this.modelRuntime) && Boolean(this.readSettingsDefaultModelId());
+  }
+
+  /**
+   * 一次性的短文本生成（目前只有邮箱 AI 起草用）。
+   *
+   * 刻意不进对话历史、不装配工具、不写 usage 任务：这是「帮我写封回复」的
+   * 单轮调用，失败就抛中文错误，让调用方退回本地模板，而不是留下半截状态。
+   */
+  async generateMailDraft(request: {
+    systemPrompt: string;
+    userText: string;
+    maxTokens?: number;
+    signal?: AbortSignal;
+  }): Promise<string> {
+    if (!this.modelRuntime) throw new Error("模型运行时尚未初始化。");
+    const cwd = process.cwd();
+    const modelId = await this.assertDefaultModelEnabled(cwd);
+    const workspaceSettings = createAgentSettingsManager(cwd, getMyBuddyDir());
+    const model = await this.resolveEnabledModel(modelId, workspaceSettings);
+    if (!model) throw new Error(`默认模型 ${modelId} 当前不可用。`);
+    const response = await withModelInvocationSettings(workspaceSettings, () => this.modelRuntime!.completeSimple(model, {
+      systemPrompt: request.systemPrompt,
+      messages: [{ role: "user", content: request.userText, timestamp: Date.now() }],
+    }, {
+      maxTokens: Math.min(request.maxTokens ?? 700, model.maxTokens || 700),
+      reasoning: "low",
+      cacheRetention: "none",
+      ...(request.signal ? { signal: request.signal } : {}),
+    }));
+    if (response.stopReason !== "stop") throw new Error(response.errorMessage || "模型没有完整返回草稿。");
+    const text = response.content
+      .filter((part): part is Extract<(typeof response.content)[number], { type: "text" }> => part.type === "text")
+      .map((part) => part.text)
+      .join("\n")
+      .trim();
+    if (!text) throw new Error("模型返回了空草稿。");
+    return text;
+  }
+
   listDotsExecutionConfigurations(spaceId: string): DotsExecutionCatalog {
     const cwd = this.db.resolveWorkspaceExecutionPath(spaceId, { requireExisting: true });
     if (!cwd) throw new Error("需要已绑定的工作空间目录。");

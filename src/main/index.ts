@@ -250,6 +250,8 @@ import { ParcelResident } from "./dots/residents/ParcelResident";
 import { ImDigestResident, ImMessageBuffer } from "./dots/residents/ImDigestResident";import { MediaFeedResident } from "./dots/residents/MediaFeedResident";import { ReadLaterResident, SqliteReadLaterStore } from "./dots/residents/ReadLaterResident";import { QuickDropResident } from "./dots/residents/QuickDropResident";import { FocusPulseResident, SqliteFocusStore } from "./dots/residents/FocusPulseResident";import { readActiveWindow } from "./platform/foreground-window";import { DailyBriefingResident, type BriefingSource } from "./dots/residents/DailyBriefingResident";
 import { DotsRenewalIpc } from "../shared/dots-renewals";
 import { DotsImapAuthIpc } from "../shared/dots-imap-auth";
+import { createMailRuntime, type MailPool } from "./mail/MailRuntime";
+import { registerMailIpc } from "./mail/registerMailIpc";
 import { DotsGitHubAuthIpc } from "../shared/dots-github-auth";
 import { DotsProactiveDelivery } from "./dots/DotsProactiveDelivery";
 import { DotsDiscoveryIpc, normalizeDreamSettings, normalizeRssSubscriptions } from "../shared/dots-discovery";
@@ -1147,8 +1149,20 @@ function registerIpc(): void {
   const dotsFolderWatcher = new FolderWatcherResident({ settings: () => normalizeDotsSettings(dotsSettings()).folderWatcher });
   const dotsProcessWatch = new ProcessWatchResident({ settings: () => normalizeDotsSettings(dotsSettings()).processWatch });
   const dotsLogWatch = new LogWatchResident({ settings: () => normalizeDotsSettings(dotsSettings()).logWatch });
-  const dotsImap = new ImapCaldavResident({ settings: () => normalizeDotsSettings(dotsSettings()).imap,
-    secrets: () => readImapSecrets(getMyBuddyDir()) });
+  // Dots 常驻与统一邮箱账号池共用一份账号表：邮箱模块里勾了 `allowDotsRead` 的账号
+  // 才会进 `mailPool`，隐私邮箱不参与常驻读取。mail 服务在下方初始化，闭包按需取值。
+  let mailPool: MailPool | null = null;
+  const dotsImapSettings = () => {
+    const base = normalizeDotsSettings(dotsSettings()).imap;
+    const extra = mailPool?.accounts() ?? [];
+    if (!extra.length) return base;
+    return { ...base, accounts: [...base.accounts, ...extra] };
+  };
+  const dotsImapSecrets = async () => ({
+    ...(await readImapSecrets(getMyBuddyDir())),
+    ...(mailPool ? await mailPool.secrets() : {}),
+  });
+  const dotsImap = new ImapCaldavResident({ settings: dotsImapSettings, secrets: dotsImapSecrets });
   // 会前备忘的数据源：Google 日历/邮箱 + IMAP 邮件 + 待办收件箱。
   const preparedEvents = async (signal: AbortSignal) => {
     const calendar = await dotsResidentReads.read({ source: "calendar", days: 1 }, [], Date.now(), signal).catch(() => ({ accounts: [] as Array<Record<string, unknown>> }));
@@ -1258,6 +1272,18 @@ function registerIpc(): void {
     assertGoogleSettingsSender(event);
     return typeof emailOrDomain === "string" ? discoverImapServer(emailOrDomain) : null;
   });
+  // ---------------------------------------------------------------- 邮箱（mail:*）
+  const mail = createMailRuntime({
+    db: db.connection,
+    settings: dotsSettings,
+    agent: agentService,
+    createTask: async input => (await todoInboxService.createAsync({ title: input.title, body: input.note })).id,
+    broadcast: broadcastToWindows,
+    onQuit: fn => app.once("before-quit", fn),
+  });
+  // 把统一账号池交给上面的 Dots 常驻闭包；只有 allowDotsRead 的账号会出现。
+  mailPool = mail.pool;
+  registerMailIpc({ ipcMain, service: mail.service, assertSender: assertGoogleSettingsSender });
   // #20 到期台账：#21 快递单号来自 settings，#6 IM 消息进内存缓冲。
   const dotsRenewalStore = new SqliteRenewalStore(db.connection);
   const dotsRenewals = new RenewalExpiryResident({ settings: () => normalizeDotsSettings(dotsSettings()).renewals,

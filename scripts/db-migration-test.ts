@@ -42,6 +42,8 @@ function assertCurrentSchema(db: AppDatabase, label: string): void {
     "work_deliverables", "work_evidence", "work_blockers", "work_operation_receipts",
     "work_telemetry_state", "work_source_events", "work_events_inbox", "work_events_outbox",
     "work_subscriptions", "work_notifications", "work_host_lease",
+    "mail_groups", "mail_accounts", "mail_folders", "mail_messages", "mail_attachments",
+    "mail_sync_state", "mail_flag_queue",
   ]) assert(tableExists(db, table), `${label}: ${table} exists`);
   assert(!tableExists(db, "work_budget_reservations"), `${label}: retired work_budget_reservations is not created`);
   assert(!columnExists(db, "works", "budget_json"), `${label}: retired works.budget_json is not created`);

@@ -10,6 +10,7 @@ import { DotsDiscoveryIpc, type DotsDiscoveryApi } from "../shared/dots-discover
 import { DotsResidentIpc, type DotsResidentApi, type DotsResidentTestRequest, type DotsResidentTestResult } from "../shared/dots-resident-test";
 import { DotsGitHubAuthIpc, type DotsGitHubAuthApi } from "../shared/dots-github-auth";
 import { DotsImapAuthIpc, type DotsImapAuthApi } from "../shared/dots-imap-auth";
+import { MailIpc, type MailApi, type MailChangedEvent } from "../shared/mail-ipc";
 import { DotsRenewalIpc, type DotsRenewalApi } from "../shared/dots-renewals";
 import { DotsTodoIpc } from "../shared/agent-ipc";
 import { TrayIpc } from "../shared/tray";
@@ -1648,6 +1649,44 @@ const api = {
     clear: (accountId: string) => ipcRenderer.invoke(DotsImapAuthIpc.clear, accountId),
     discover: (emailOrDomain: string) => ipcRenderer.invoke(DotsImapAuthIpc.discover, emailOrDomain),
   } satisfies DotsImapAuthApi,
+  /** 邮箱：聚合视图、正文、发信、AI 起草与 Dots 追踪。凭据只回状态，不回明文。 */
+  mail: {
+    snapshot: () => ipcRenderer.invoke(MailIpc.snapshot),
+    list: (query: Parameters<MailApi["list"]>[0]) => ipcRenderer.invoke(MailIpc.list, query),
+    detail: (request: { messageId: string; markRead?: boolean }) => ipcRenderer.invoke(MailIpc.detail, request),
+    setFlags: (request: Parameters<MailApi["setFlags"]>[0]) => ipcRenderer.invoke(MailIpc.setFlags, request),
+    createGroup: (input: Parameters<MailApi["createGroup"]>[0]) => ipcRenderer.invoke(MailIpc.createGroup, input),
+    updateGroup: (request: Parameters<MailApi["updateGroup"]>[0]) => ipcRenderer.invoke(MailIpc.updateGroup, request),
+    deleteGroup: (id: string) => ipcRenderer.invoke(MailIpc.deleteGroup, id),
+    addAccount: (input: Parameters<MailApi["addAccount"]>[0]) => ipcRenderer.invoke(MailIpc.addAccount, input),
+    discover: (emailOrDomain: string) => ipcRenderer.invoke(MailIpc.discover, emailOrDomain),
+    updateAccount: (request: Parameters<MailApi["updateAccount"]>[0]) => ipcRenderer.invoke(MailIpc.updateAccount, request),
+    removeAccount: (id: string) => ipcRenderer.invoke(MailIpc.removeAccount, id),
+    testAccount: (request: Parameters<MailApi["testAccount"]>[0]) => ipcRenderer.invoke(MailIpc.testAccount, request),
+    startOAuth: (request: Parameters<MailApi["startOAuth"]>[0]) => ipcRenderer.invoke(MailIpc.startOAuth, request),
+    cancelOAuth: () => ipcRenderer.invoke(MailIpc.cancelOAuth),
+    connectGws: (request: Parameters<MailApi["connectGws"]>[0]) => ipcRenderer.invoke(MailIpc.connectGws, request),
+    openSetupPage: (url: string) => ipcRenderer.invoke(MailIpc.openSetupPage, url),
+    oauthConfig: () => ipcRenderer.invoke(MailIpc.oauthConfig),
+    saveOAuthConfig: (patch: Parameters<MailApi["saveOAuthConfig"]>[0]) => ipcRenderer.invoke(MailIpc.saveOAuthConfig, patch),
+    sync: (request?: Parameters<MailApi["sync"]>[0]) => ipcRenderer.invoke(MailIpc.sync, request),
+    send: (input: Parameters<MailApi["send"]>[0]) => ipcRenderer.invoke(MailIpc.send, input),
+    saveAttachment: (request: Parameters<MailApi["saveAttachment"]>[0]) => ipcRenderer.invoke(MailIpc.saveAttachment, request),
+    draftReply: (request: Parameters<MailApi["draftReply"]>[0]) => ipcRenderer.invoke(MailIpc.draftReply, request),
+    translate: (request: Parameters<MailApi["translate"]>[0]) => ipcRenderer.invoke(MailIpc.translate, request),
+    trackMessage: (request: { messageId: string }) => ipcRenderer.invoke(MailIpc.trackMessage, request),
+    createTask: (request: { messageId: string }) => ipcRenderer.invoke(MailIpc.createTask, request),
+    onChanged: (listener: (event: MailChangedEvent) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, event: MailChangedEvent) => listener(event);
+      ipcRenderer.on(MailIpc.changed, handler);
+      return () => ipcRenderer.removeListener(MailIpc.changed, handler);
+    },
+    onOAuthProgress: (listener: (event: Parameters<MailApi["onOAuthProgress"]>[0] extends (event: infer E) => void ? E : never) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, event: Parameters<typeof listener>[0]) => listener(event);
+      ipcRenderer.on(MailIpc.oauthProgress, handler);
+      return () => ipcRenderer.removeListener(MailIpc.oauthProgress, handler);
+    },
+  } satisfies MailApi,
   /** 到期台账：增删查（到期判定与提醒在主进程）。 */
   dotsRenewal: {
     list: () => ipcRenderer.invoke(DotsRenewalIpc.list),

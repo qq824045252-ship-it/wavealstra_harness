@@ -96,6 +96,22 @@
 .desktop-rail [aria-current="page"] > svg {
   stroke-width: 2.2;
 }
+/* 模块角标（邮箱未读数）：用主题色 token，暗色主题下文字色跟着 accent-ink 走。 */
+.desktop-rail-module { position: relative; }
+.desktop-rail-badge {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--palette-accent);
+  color: var(--palette-accent-ink, var(--surface-main));
+  font-size: 10px;
+  line-height: 15px;
+  text-align: center;
+}
 .desktop-section-heading {
   flex: none;
   min-height: var(--desktop-heading-height);

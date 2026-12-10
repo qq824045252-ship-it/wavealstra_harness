@@ -1,8 +1,8 @@
 {
   "scope": "src/main/**",
-  "mainRegistrations": 611,
-  "allRegistrations": 633,
-  "uniqueChannels": 611,
+  "mainRegistrations": 639,
+  "allRegistrations": 661,
+  "uniqueChannels": 639,
   "channels": [
     "agent:abort",
     "agent:abortCompaction",
@@ -304,6 +304,8 @@
     "dots-renewals:remove",
     "dots-resident:test",
     "dots:activity",
+    "dots:clearCompleted",
+    "dots:dismissActivity",
     "dots:getPromptSegments",
     "dots:list",
     "dots:newConversation",
@@ -334,6 +336,7 @@
     "file-dialog:cancel",
     "file-dialog:create-folder",
     "file-dialog:list",
+    "file-dialog:set-pinned",
     "file-dialog:start",
     "file-dialog:submit",
     "gadget:convertFromArtifact",
@@ -410,6 +413,31 @@
     "library:snapshot",
     "library:updateItem",
     "library:writeContent",
+    "mail:account:add",
+    "mail:account:discover",
+    "mail:account:gws",
+    "mail:account:oauth",
+    "mail:account:oauth:cancel",
+    "mail:account:remove",
+    "mail:account:test",
+    "mail:account:update",
+    "mail:ai:draft-reply",
+    "mail:ai:translate",
+    "mail:attachment:save",
+    "mail:detail",
+    "mail:dots:create-task",
+    "mail:dots:track",
+    "mail:flags",
+    "mail:group:create",
+    "mail:group:delete",
+    "mail:group:update",
+    "mail:list",
+    "mail:oauth:config",
+    "mail:oauth:save",
+    "mail:send",
+    "mail:setup:open",
+    "mail:snapshot",
+    "mail:sync",
     "material-retrieval:get-scope",
     "material-retrieval:get-settings",
     "material-retrieval:set-scope",
@@ -633,7 +661,7 @@
       {
         "channel": "artifact-domain:get",
         "entries": [
-          "src/main/index.ts:3243",
+          "src/main/index.ts:3446",
           "scripts/wave5-real-open-e2e.ts:273"
         ],
         "foreign": [
@@ -643,7 +671,7 @@
       {
         "channel": "artifact-domain:list",
         "entries": [
-          "src/main/index.ts:3247",
+          "src/main/index.ts:3450",
           "scripts/wave5-real-open-e2e.ts:269"
         ],
         "foreign": [
@@ -653,7 +681,7 @@
       {
         "channel": "artifact-domain:snapshot",
         "entries": [
-          "src/main/index.ts:3251",
+          "src/main/index.ts:3454",
           "scripts/wave5-real-open-e2e.ts:266"
         ],
         "foreign": [
@@ -663,7 +691,7 @@
       {
         "channel": "artifact-domain:register",
         "entries": [
-          "src/main/index.ts:3262",
+          "src/main/index.ts:3465",
           "scripts/wave5-real-open-e2e.ts:265"
         ],
         "foreign": [
@@ -673,7 +701,7 @@
       {
         "channel": "artifact-domain:readContent",
         "entries": [
-          "src/main/index.ts:3266",
+          "src/main/index.ts:3469",
           "scripts/wave5-real-open-e2e.ts:261"
         ],
         "foreign": [
@@ -683,7 +711,7 @@
       {
         "channel": "artifact-domain:removeTask",
         "entries": [
-          "src/main/index.ts:3271",
+          "src/main/index.ts:3474",
           "scripts/wave5-real-open-e2e.ts:276"
         ],
         "foreign": [
@@ -693,7 +721,7 @@
       {
         "channel": "artifact-domain:remove",
         "entries": [
-          "src/main/index.ts:3275",
+          "src/main/index.ts:3478",
           "scripts/wave5-real-open-e2e.ts:279"
         ],
         "foreign": [
@@ -715,7 +743,7 @@
       {
         "channel": "agent:abort",
         "entries": [
-          "src/main/index.ts:2025",
+          "src/main/index.ts:2228",
           "scripts/browser-stop-ui-electron-test.ts:42"
         ],
         "foreign": [
@@ -725,7 +753,7 @@
       {
         "channel": "agent:getAppSettings",
         "entries": [
-          "src/main/index.ts:2182",
+          "src/main/index.ts:2385",
           "scripts/browser-stop-ui-electron-test.ts:41"
         ],
         "foreign": [
@@ -735,7 +763,7 @@
       {
         "channel": "agent:loadTaskHistory",
         "entries": [
-          "src/main/index.ts:2314",
+          "src/main/index.ts:2517",
           "scripts/browser-stop-ui-electron-test.ts:43"
         ],
         "foreign": [
@@ -745,7 +773,7 @@
       {
         "channel": "agent:getModeProfile",
         "entries": [
-          "src/main/index.ts:2367",
+          "src/main/index.ts:2570",
           "scripts/browser-stop-ui-electron-test.ts:40"
         ],
         "foreign": [

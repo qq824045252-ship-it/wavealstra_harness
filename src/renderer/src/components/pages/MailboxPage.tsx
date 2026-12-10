@@ -1,228 +1,709 @@
-import { useEffect, useRef, useState } from "react";
-import type { GoogleWorkspaceResult, GoogleWorkspaceStatus, GoogleMailSummary, GoogleCalendarEvent } from "@shared/google-workspace";
-import type { GoogleWorkspaceWriteResult, GoogleWrittenEvent, GoogleCreateEventRequest, GoogleUpdateEventRequest } from "@shared/google-workspace-write";
-import "./MailboxPage.css";
+/**
+ * 邮箱模块编排层：读 `window.api.mail`（未接线时走空态），集中所有 IPC 调用，
+ * 三个栏位（侧栏 / 列表 / 阅读区）只接收数据与回调。
+ *
+ * 所有异步请求都带「代际守卫」：切视图、切搜索、切选中邮件或组件卸载都会推进代际，
+ * 过期回包不允许写入状态（与旧版 `useReceipt` 的 generation ref 同一套写法）。
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { UiIcon } from "@mybuddy/shared/icons";
+import type {
+  MailAccount,
+  MailFlagAction,
+  MailGroup,
+  MailListResult,
+  MailMessageDetail,
+  MailMessageSummary,
+  MailSendInput,
+  MailSnapshot,
+  MailViewKind,
+} from "@shared/mail-domain";
+import { mailGroupViewId, parseMailView } from "@shared/mail-domain";
+import { DesktopSectionSidebar } from "@/components/desktop/DesktopSection";
+import AddAccountModal from "@/components/mailbox/AddAccountModal";
+import AddGroupModal from "@/components/mailbox/AddGroupModal";
+import ComposeModal from "@/components/mailbox/ComposeModal";
+import EditAccountModal from "@/components/mailbox/EditAccountModal";
+import EditGroupModal from "@/components/mailbox/EditGroupModal";
+import MailboxSidebar from "@/components/mailbox/MailboxSidebar";
+import MailDetailView, { type MailAiDraftState } from "@/components/mailbox/MailDetailView";
+import MailStreamList, { LIST_WIDTH_DEFAULT, LIST_WIDTH_MAX, LIST_WIDTH_MIN } from "@/components/mailbox/MailStreamList";
+import { mailClient, mailErrorMessage } from "@/components/mailbox/mailClient";
+import { resolveMailShortcut } from "@/components/mailbox/mailShortcuts";
+import "../mailbox/mailbox.css";
 
-function workspaceApi() {
-  if (!window.api?.googleWorkspace) throw new Error("Google Workspace IPC unavailable");
-  return window.api.googleWorkspace;
-}
+const LIST_STORAGE_KEY = "mybuddy.mailbox.listWidth";
+const LIST_LIMIT = 100;
 
-type Receipt<T> = { loading: boolean; result?: GoogleWorkspaceResult<T> };
-/** Every request belongs to a view generation. Editing, switching and leaving invalidate it. */
-function useReceipt<T>() {
-  const generation = useRef(0);
-  const [receipt, setReceipt] = useState<Receipt<T>>({ loading: false });
-  useEffect(() => () => { generation.current++; }, []);
-  const clear = () => { generation.current++; setReceipt({ loading: false }); };
-  const run = async (request: () => Promise<GoogleWorkspaceResult<T>>) => {
-    const current = ++generation.current;
-    setReceipt({ loading: true });
-    let result: GoogleWorkspaceResult<T>;
-    try { result = await request(); }
-    catch { result = { ok: false, error: { code: "service_error", message: "请求未完成，请检查本地服务后重试。" }, checkedAt: Date.now() }; }
-    if (current === generation.current) setReceipt({ loading: false, result });
-  };
-  return { ...receipt, run, clear };
-}
-function ReceiptState<T>({ receipt, retry }: { receipt: Receipt<T>; retry: () => void }) {
-  if (receipt.loading) return <p role="status">正在等待 gws 查询结果…</p>;
-  const result = receipt.result;
-  if (!result) return null;
-  if (!result.ok) return <div className="workspace-error" role="alert"><p>{result.error.message}</p>{result.error.nextStep && <p>{result.error.nextStep}</p>}<button className="btn" onClick={retry}>重试</button></div>;
-  return <p className="workspace-note" role="status">查询已返回 · {new Date(result.checkedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}（上海时间）</p>;
-}
-function todayShanghai() {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-}
-export function eventTime(event: GoogleCalendarEvent, timeZone: string): string {
-  if (event.allDay) {
-    // Google uses an exclusive end date for all-day events. Never shift via local time.
-    const last = new Date(`${event.end.slice(0, 10)}T00:00:00Z`);
-    last.setUTCDate(last.getUTCDate() - 1);
-    const end = Number.isNaN(last.getTime()) ? "" : last.toISOString().slice(0, 10);
-    return `全天 · ${event.start.slice(0, 10)}${end && end !== event.start.slice(0, 10) ? ` 至 ${end}` : ""}`;
+const VIEW_TITLES: Record<MailViewKind, string> = {
+  all: "全部收件箱",
+  unread: "全部未读",
+  starred: "星标重要",
+  sent: "已发送",
+};
+
+type ModalKind = "compose" | "account" | "group";
+
+function readStoredWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(LIST_STORAGE_KEY);
+    const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
+    if (!Number.isFinite(parsed)) return LIST_WIDTH_DEFAULT;
+    return Math.min(LIST_WIDTH_MAX, Math.max(LIST_WIDTH_MIN, parsed));
+  } catch {
+    // 无 localStorage（隐私模式 / 受限环境）时退回默认宽度。
+    return LIST_WIDTH_DEFAULT;
   }
-  const format = (value: string) => {
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? value : date.toLocaleString("zh-CN", { timeZone, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
-  };
-  return `${format(event.start)} – ${format(event.end)}`;
 }
+
 export default function MailboxPage(): React.JSX.Element {
-  const writer = useWorkspaceWriter();
-  const [tab, setTab] = useState<"mail" | "calendar">("mail");
-  const [query, setQuery] = useState("in:inbox");
-  const [from, setFrom] = useState(todayShanghai);
-  const [days, setDays] = useState(7);
-  const [selected, setSelected] = useState<GoogleMailSummary | null>(null);
-  const status = useReceipt<GoogleWorkspaceStatus>();
-  const mail = useReceipt<{ messages: GoogleMailSummary[]; limited: boolean }>();
-  const body = useReceipt<{ id: string; text: string; truncated: boolean }>();
-  const calendar = useReceipt<{ events: GoogleCalendarEvent[]; limited: boolean; timeZone: string }>();
-  const check = () => { void status.run(() => workspaceApi().status()); };
-  const search = () => { body.clear(); setSelected(null); void mail.run(() => workspaceApi().searchMail({ query, limit: 20 })); };
-  const read = (message: GoogleMailSummary) => { setSelected(message); void body.run(() => workspaceApi().readMail({ id: message.id })); };
-  const list = () => { void calendar.run(() => workspaceApi().listEvents({ from, days })); };
-  const switchTab = (next: typeof tab) => { status.clear(); mail.clear(); body.clear(); calendar.clear(); setSelected(null); setTab(next); };
-  const messages = mail.result?.ok ? mail.result.data.messages : [];
-  const events = calendar.result?.ok ? calendar.result.data.events : [];
-  return <div className="page-scroll"><div className="page-container workspace-page mailbox-page">
-    <header className="mailbox-header">
-      <h1 className="page-title">邮箱和日历</h1>
-      <p className="page-sub">通过本机 Google 授权连接 Gmail 和 Google Calendar</p>
-    </header>
-    <section className="workspace-panel" aria-label="连接检查">
-      <div className="workspace-heading"><strong>Google Workspace</strong><button className="btn" disabled={status.loading} onClick={check}>检查连接</button></div>
-      <p className="workspace-note">安装 gws 不代表已连接。此页不会自动登录或读取账户；点击检查或查询后，以实际返回结果为准。</p>
-      <ReceiptState receipt={status} retry={check} />
-      {status.result?.ok && <><p>gws：{status.result.data.cliAvailable ? "已找到" : "未找到"}</p><p>Gmail：{status.result.data.gmail.message}</p><p>日历：{status.result.data.calendar.message}</p></>}
-    </section>
-    <div className="workspace-tabs" role="tablist" aria-label="邮箱与日历">
-      <button id="workspace-mail-tab" role="tab" aria-selected={tab === "mail"} aria-controls="workspace-mail" className={`btn ${tab === "mail" ? "primary" : ""}`} onClick={() => switchTab("mail")}>Gmail 邮箱</button>
-      <button id="workspace-calendar-tab" role="tab" aria-selected={tab === "calendar"} aria-controls="workspace-calendar" className={`btn ${tab === "calendar" ? "primary" : ""}`} onClick={() => switchTab("calendar")}>Google 日历</button>
-    </div>
-    <div className="workspace-heading"><button className="btn" disabled={!!writer.draft} onClick={() => writer.open("mail")}>撰写邮件</button><button className="btn" disabled={!!writer.draft} onClick={() => writer.open("event")}>新建日程</button></div>
-    <WorkspaceWriter writer={writer} />
-    {tab === "mail" ? <section id="workspace-mail" role="tabpanel" aria-labelledby="workspace-mail-tab">
-      <form className="workspace-query" onSubmit={e => { e.preventDefault(); search(); }}><label>搜索邮件<input type="search" value={query} placeholder="in:inbox 或 from:person@example.com" onChange={e => { setQuery(e.target.value); mail.clear(); body.clear(); setSelected(null); }} /></label><button className="btn primary" disabled={mail.loading || !query.trim()}>查询邮件</button></form>
-      <ReceiptState receipt={mail} retry={search} />
-      {!mail.result && !mail.loading && <p className="workspace-note">输入 Gmail 搜索条件并查询。只读取邮件，不会修改已读状态。</p>}
-      {mail.result?.ok && messages.length === 0 && <p>没有符合条件的邮件。</p>}
-      {mail.result?.ok && mail.result.data.limited && <p className="workspace-note">仅显示部分结果，请缩小搜索范围。</p>}
-      <div className="workspace-mail-grid"><div className="workspace-mail-list">{messages.map(message => <button key={message.id} className={`workspace-message ${selected?.id === message.id ? "selected" : ""}`} aria-pressed={selected?.id === message.id} onClick={() => read(message)}><strong>{message.unread ? "未读 · " : ""}{message.subject || "（无主题）"}</strong><span>{message.from}</span><span>{message.date}</span></button>)}</div>
-        {selected && <article className="workspace-panel workspace-mail-body" aria-label="邮件正文"><h3>{selected.subject || "（无主题）"}</h3><p className="workspace-note">{selected.from} · {selected.date}</p><ReceiptState receipt={body} retry={() => read(selected)} />{body.result?.ok && <><pre>{body.result.data.text || "（无可显示正文）"}</pre>{body.result.data.truncated && <p className="workspace-note">正文已截断。</p>}</>}</article>}
+  const client = mailClient();
+  const [snapshot, setSnapshot] = useState<MailSnapshot | null>(null);
+  const [snapshotError, setSnapshotError] = useState<string | null>(null);
+  const [view, setView] = useState<string>("all");
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
+  const [accountFilter, setAccountFilter] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [editingAccount, setEditingAccount] = useState<MailAccount | null>(null);
+  const [editingGroup, setEditingGroup] = useState<MailGroup | null>(null);
+  const [list, setList] = useState<MailListResult | null>(null);
+  const [listLoading, setListLoading] = useState(false);
+  const [listError, setListError] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<MailMessageDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailToken, setDetailToken] = useState(0);
+  const [syncing, setSyncing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [listWidth, setListWidth] = useState(readStoredWidth);
+  const [modal, setModal] = useState<ModalKind | null>(null);
+  const [aiDraft, setAiDraft] = useState<MailAiDraftState | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [translating, setTranslating] = useState(false);
+  const [translation, setTranslation] = useState<{ id: string; text: string } | null>(null);
+  const [dotsBusy, setDotsBusy] = useState(false);
+  const [taskBusy, setTaskBusy] = useState(false);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const generation = useRef({ snapshot: 0, list: 0, detail: 0 });
+  const reloadSnapshotRef = useRef<() => Promise<void>>(async () => undefined);
+  const loadListRef = useRef<() => Promise<void>>(async () => undefined);
+
+  // 卸载后所有在途回包作废。
+  useEffect(
+    () => () => {
+      generation.current.snapshot += 1;
+      generation.current.list += 1;
+      generation.current.detail += 1;
+    },
+    [],
+  );
+
+  // 搜索防抖 250ms：输入停下后才真正查一次。
+  useEffect(() => {
+    const trimmed = searchInput.trim();
+    const timer = window.setTimeout(() => setSearch(trimmed), 250);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  const reloadSnapshot = useCallback(async (): Promise<void> => {
+    const api = mailClient();
+    if (!api) return;
+    const current = ++generation.current.snapshot;
+    try {
+      const next = await api.snapshot();
+      if (current !== generation.current.snapshot) return;
+      setSnapshot(next);
+      setSnapshotError(null);
+    } catch (cause) {
+      if (current !== generation.current.snapshot) return;
+      setSnapshotError(mailErrorMessage(cause, "读取邮箱状态失败。"));
+    }
+  }, []);
+
+  const loadList = useCallback(async (): Promise<void> => {
+    const api = mailClient();
+    if (!api) return;
+    const current = ++generation.current.list;
+    setListLoading(true);
+    try {
+      const result = await api.list({
+        view,
+        ...(accountFilter ? { accountIds: [accountFilter] } : {}),
+        ...(search ? { search } : {}),
+        limit: LIST_LIMIT,
+      });
+      if (current !== generation.current.list) return;
+      setList(result);
+      setListError(null);
+    } catch (cause) {
+      if (current !== generation.current.list) return;
+      setListError(mailErrorMessage(cause, "加载邮件列表失败。"));
+    } finally {
+      if (current === generation.current.list) setListLoading(false);
+    }
+  }, [view, accountFilter, search]);
+
+  reloadSnapshotRef.current = reloadSnapshot;
+  loadListRef.current = loadList;
+
+  useEffect(() => {
+    if (!client) return;
+    void reloadSnapshotRef.current();
+  }, [client, reloadSnapshot]);
+
+  useEffect(() => {
+    if (!client) return;
+    void loadListRef.current();
+  }, [client, loadList]);
+
+  // 主进程推送：同步完成 / 账号状态 / 未读数变化时整体刷新。
+  useEffect(() => {
+    const api = mailClient();
+    if (!api) return;
+    // 去抖：打开一封邮件会连发「标记已读」等多个事件，逐个全量刷新会让界面发卡。
+    let timer: number | undefined;
+    const unsubscribe = api.onChanged(() => {
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        void reloadSnapshotRef.current();
+        void loadListRef.current();
+      }, 180);
+    });
+    return () => {
+      if (timer) window.clearTimeout(timer);
+      if (typeof unsubscribe === "function") unsubscribe();
+    };
+  }, [client]);
+
+  // 选中即读取详情（同时标为已读）。代际只跟选中项和手动刷新令牌走。
+  useEffect(() => {
+    const api = mailClient();
+    if (!selectedId) {
+      setDetail(null);
+      setDetailError(null);
+      setDetailLoading(false);
+      return;
+    }
+    if (!api) return;
+    const current = ++generation.current.detail;
+    setDetail((previous) => (previous && previous.id === selectedId ? previous : null));
+    setDetailLoading(true);
+    setDetailError(null);
+    void (async () => {
+      try {
+        const result = await api.detail({ messageId: selectedId, markRead: true });
+        if (current !== generation.current.detail) return;
+        if (!result) {
+          setDetail(null);
+          setDetailError("没有找到这封邮件，可能已被新一轮同步更新。");
+          return;
+        }
+        setDetail(result);
+        // 打开即已读：主进程已落库，这里只改本行与计数，不再为一次点击重跑列表查询。
+        if (!result.unread) {
+          setList((previous) => previous && {
+            ...previous,
+            messages: previous.messages.map((message) =>
+              message.id === result.id ? { ...message, unread: false } : message),
+          });
+          setSnapshot((previous) => previous && {
+            ...previous,
+            counts: {
+              ...previous.counts,
+              unread: Math.max(0, previous.counts.unread - 1),
+              byAccount: {
+                ...previous.counts.byAccount,
+                [result.accountId]: Math.max(0, (previous.counts.byAccount[result.accountId] ?? 1) - 1),
+              },
+            },
+          });
+        }
+      } catch (cause) {
+        if (current !== generation.current.detail) return;
+        setDetail(null);
+        setDetailError(mailErrorMessage(cause, "读取邮件正文失败。"));
+      } finally {
+        if (current === generation.current.detail) setDetailLoading(false);
+      }
+    })();
+  }, [selectedId, detailToken, client]);
+
+  // 中栏宽度：localStorage 持久化（拖拽时立即生效，写盘防抖）。
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(LIST_STORAGE_KEY, String(listWidth));
+      } catch {
+        // 写不进去不影响本次会话的宽度。
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [listWidth]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  // 快照读取失败没有专属面板（它是全局状态），用 toast 明确告知，不静默。
+  useEffect(() => {
+    if (snapshotError) setNotice(snapshotError);
+  }, [snapshotError]);
+
+  const accounts = snapshot?.accounts ?? [];
+  const groups = snapshot?.groups ?? [];
+  const messages = useMemo(() => list?.messages ?? [], [list]);
+  const parsed = parseMailView(view);
+  const activeGroup = parsed.kind === "group" ? groups.find((group) => group.id === parsed.groupId) ?? null : null;
+  const viewTitle = parsed.kind === "group" ? activeGroup?.name ?? "分组" : VIEW_TITLES[parsed.kind];
+  const accountFilterLabel = accountFilter
+    ? accounts.find((account) => account.id === accountFilter)?.label ?? accountFilter
+    : null;
+  const selectedIndex = selectedId ? messages.findIndex((message) => message.id === selectedId) : -1;
+  const ready = Boolean(client);
+
+  const openMessage = useCallback((messageId: string): void => {
+    // 换邮件时丢掉上一封的译文，避免串到新邮件上。
+    setTranslation(null);
+    setSelectedId(messageId);
+  }, []);
+
+  const selectAdjacent = useCallback(
+    (direction: -1 | 1): void => {
+      if (selectedIndex < 0) return;
+      const next = messages[selectedIndex + direction];
+      if (!next) return;
+      openMessage(next.id);
+    },
+    [messages, openMessage, selectedIndex],
+  );
+
+  const changeView = (next: string): void => {
+    setView(next);
+    setAccountFilter(null);
+    setSelectedId(null);
+    setSelectedIds([]);
+  };
+
+  const selectAccount = (group: MailGroup | null, account: MailAccount): void => {
+    // 再点一次同一个账号 = 取消筛选（账号切换全在左侧完成，顶部不再有胶囊）。
+    if (accountFilter === account.id) {
+      setAccountFilter(null);
+      setView(group ? mailGroupViewId(group.id) : "all");
+      setSelectedId(null);
+      setSelectedIds([]);
+      return;
+    }
+    setView(group ? mailGroupViewId(group.id) : "all");
+    setAccountFilter(account.id);
+    setSelectedId(null);
+    setSelectedIds([]);
+  };
+
+  const toggleSelect = useCallback((messageId: string): void => {
+    setSelectedIds((previous) =>
+      previous.includes(messageId) ? previous.filter((id) => id !== messageId) : [...previous, messageId]);
+  }, []);
+
+  /** 拖拽归类：账号换分组，刷新侧栏与列表；失败只提示，不改本地状态。 */
+  const moveAccount = async (accountId: string, groupId: string | null): Promise<void> => {
+    const api = mailClient();
+    const account = accounts.find((item) => item.id === accountId);
+    if (!api || !account) return;
+    if ((account.groupId ?? null) === groupId) return;
+    try {
+      await api.updateAccount({
+        id: account.id,
+        input: {
+          groupId,
+          email: account.email,
+          label: account.label,
+          protocol: account.protocol,
+          providerKey: account.providerKey,
+          providerLabel: account.providerLabel,
+          imap: account.imap,
+          smtp: account.smtp,
+          oauth: account.oauth,
+          username: account.username ?? account.email,
+          allowDotsRead: account.allowDotsRead,
+          syncEnabled: account.syncEnabled,
+          color: account.color,
+        },
+      });
+      const groupName = groupId ? groups.find((group) => group.id === groupId)?.name : null;
+      setNotice(groupName ? `${account.label || account.email} 已移到「${groupName}」` : `${account.label || account.email} 已移出分组`);
+      void reloadSnapshotRef.current();
+      void loadListRef.current();
+    } catch (cause) {
+      setNotice(mailErrorMessage(cause, "移动邮箱失败。"));
+    }
+  };
+
+  // 列表快捷键：j/k 移动、Enter 打开、Esc 清空、r 回搜索框、←/→ 上一封/下一封。
+  useEffect(() => {
+    const handler = (event: KeyboardEvent): void => {
+      // 规则集中在 mailShortcuts：弹窗让位、输入法组字、输入框焦点、空列表边界。
+      const shortcut = resolveMailShortcut(event, {
+        modalOpen: modal !== null,
+        messageCount: messages.length,
+        selectedIndex,
+        hasSelection: Boolean(selectedId),
+      });
+      if (!shortcut) return;
+      switch (shortcut) {
+        case "next":
+          event.preventDefault();
+          openMessage(messages[selectedIndex < 0 ? 0 : selectedIndex + 1].id);
+          return;
+        case "prev":
+          event.preventDefault();
+          openMessage(messages[selectedIndex - 1].id);
+          return;
+        case "open":
+          event.preventDefault();
+          openMessage(messages[0].id);
+          return;
+        case "clear":
+          event.preventDefault();
+          setSelectedId(null);
+          return;
+        case "search":
+          event.preventDefault();
+          searchRef.current?.focus();
+          searchRef.current?.select();
+          return;
+        case "prevMessage":
+          event.preventDefault();
+          selectAdjacent(-1);
+          return;
+        case "nextMessage":
+          event.preventDefault();
+          selectAdjacent(1);
+      }
+    };
+    document.addEventListener("keydown", handler);
+    return () => document.removeEventListener("keydown", handler);
+  }, [messages, modal, openMessage, selectAdjacent, selectedId, selectedIndex]);
+
+  const applyFlags = async (targets: Array<{ id: string }>, action: MailFlagAction): Promise<void> => {
+    const api = mailClient();
+    const ids = targets.map((target) => target.id);
+    if (!api || ids.length === 0) return;
+    // 归档/移出当前视图后，右栏不该继续展示这封邮件。
+    if (selectedId && ids.includes(selectedId) && (action === "archive" || action === "unarchive")) {
+      setSelectedId(null);
+    }
+    try {
+      const next = await api.setFlags({ messageIds: ids, action });
+      setSnapshot(next);
+    } catch (cause) {
+      setNotice(mailErrorMessage(cause, "更新邮件状态失败。"));
+      return;
+    }
+    setDetail((previous) => {
+      if (!previous || !ids.includes(previous.id)) return previous;
+      if (action === "read") return { ...previous, unread: false };
+      if (action === "unread") return { ...previous, unread: true };
+      if (action === "star") return { ...previous, starred: true };
+      if (action === "unstar") return { ...previous, starred: false };
+      return previous;
+    });
+    if (action === "archive") {
+      setSelectedId((current) => (current && ids.includes(current) ? null : current));
+    }
+    void loadListRef.current();
+  };
+
+  /** 顶部批量操作：作用于当前多选集合，做完清空选择。 */
+  const bulkFlag = async (action: MailFlagAction): Promise<void> => {
+    const targets = messages.filter((message) => selectedIds.includes(message.id));
+    if (!targets.length) return;
+    await applyFlags(targets, action);
+    setSelectedIds([]);
+  };
+
+  const toggleGroupMuted = async (group: MailGroup): Promise<void> => {
+    const api = mailClient();
+    if (!api) return;
+    try {
+      const next = await api.updateGroup({
+        id: group.id,
+        input: { name: group.name, color: group.color, muted: !group.muted, position: group.position },
+      });
+      setSnapshot(next);
+    } catch (cause) {
+      setNotice(mailErrorMessage(cause, "更新分组失败。"));
+    }
+  };
+
+  const syncNow = async (): Promise<void> => {
+    const api = mailClient();
+    if (!api || syncing) return;
+    setSyncing(true);
+    try {
+      const result = await api.sync();
+      const failure = result.errors[0]?.message;
+      if (!result.ok) setNotice(failure ? `同步未完成：${failure}` : "同步未完成。");
+      else if (failure) setNotice(`同步完成，${result.errors.length} 个账号出错：${failure}`);
+      else setNotice(`同步完成：${result.syncedAccounts} 个账号，新增 ${result.newMessages} 封邮件`);
+      await reloadSnapshotRef.current();
+      await loadListRef.current();
+    } catch (cause) {
+      setNotice(mailErrorMessage(cause, "同步失败。"));
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const draftReply = async (): Promise<void> => {
+    const api = mailClient();
+    if (!api || !detail?.id || aiBusy) return;
+    const targetId = detail.id;
+    setAiBusy(true);
+    try {
+      const result = await api.draftReply({ messageId: detail.id });
+      if (!result.ok) {
+        setNotice(result.error ?? "AI 起草未能完成。");
+        return;
+      }
+      setAiDraft({ id: targetId, text: result.text, fallback: result.fallback });
+      setNotice(result.fallback ? "模型不可用，已填入本地模板草稿" : "AI 草稿已填入回复框");
+    } catch (cause) {
+      setNotice(mailErrorMessage(cause, "AI 起草未能完成。"));
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const trackDots = async (): Promise<void> => {
+    const api = mailClient();
+    if (!api || !detail?.id || dotsBusy) return;
+    setDotsBusy(true);
+    try {
+      const next = await api.trackMessage({ messageId: detail.id });
+      setSnapshot(next);
+      setNotice("已交给 Dots 追踪");
+      setDetailToken((token) => token + 1);
+      void loadListRef.current();
+    } catch (cause) {
+      setNotice(mailErrorMessage(cause, "交给 Dots 失败。"));
+    } finally {
+      setDotsBusy(false);
+    }
+  };
+
+  /** 一键翻译：结果只放右栏展示，不改邮件；切换邮件时自动清掉。 */
+  const translateMessage = async (): Promise<void> => {
+    const api = mailClient();
+    if (!api || !detail?.id || translating) return;
+    const targetId = detail.id;
+    setTranslating(true);
+    setNotice(null);
+    try {
+      const result = await api.translate({ messageId: targetId });
+      if (!result.ok) {
+        setNotice(result.error ?? "翻译未能完成。");
+        return;
+      }
+      setTranslation({ id: targetId, text: result.text });
+    } catch (cause) {
+      setNotice(mailErrorMessage(cause, "翻译未能完成。"));
+    } finally {
+      setTranslating(false);
+    }
+  };
+
+  const createTask = async (): Promise<void> => {
+    const api = mailClient();
+    if (!api || !detail?.id || taskBusy) return;
+    setTaskBusy(true);
+    try {
+      const result = await api.createTask({ messageId: detail.id });
+      if (!result.ok) {
+        setNotice(result.error ?? "创建任务失败。");
+        return;
+      }
+      setNotice(result.taskId ? `已创建任务：${result.taskId}` : "已创建任务");
+      setDetailToken((token) => token + 1);
+    } catch (cause) {
+      setNotice(mailErrorMessage(cause, "创建任务失败。"));
+    } finally {
+      setTaskBusy(false);
+    }
+  };
+
+  const sendReply = async (input: MailSendInput): Promise<boolean> => {
+    const api = mailClient();
+    if (!api) {
+      setNotice("邮箱服务尚未就绪。");
+      return false;
+    }
+    try {
+      const result = await api.send(input);
+      if (!result.ok) {
+        setNotice(result.error ?? "发送失败。");
+        return false;
+      }
+      setNotice("回复已发送");
+      void reloadSnapshotRef.current();
+      void loadListRef.current();
+      return true;
+    } catch (cause) {
+      setNotice(mailErrorMessage(cause, "发送失败。"));
+      return false;
+    }
+  };
+
+  const afterMutation = (message: string): void => {
+    setNotice(message);
+    void reloadSnapshotRef.current();
+    void loadListRef.current();
+  };
+
+  /** 附件另存：主进程弹保存对话框，这里只负责把结果说清楚。 */
+  const saveAttachment = async (attachment: { id: string; filename: string }): Promise<void> => {
+    const api = mailClient();
+    if (!api || !detail) { setNotice("邮箱服务尚未就绪。"); return; }
+    try {
+      const result = await api.saveAttachment({ messageId: detail.id, attachmentId: attachment.id });
+      if (result.ok && result.path) setNotice(`已保存到 ${result.path}`);
+      else if (result.error) setNotice(result.error);
+      // 用户自己取消保存时不打扰。
+    } catch (cause) {
+      setNotice(mailErrorMessage(cause, "保存附件失败。"));
+    }
+  };
+
+  const hasUnread = messages.some((message) => message.unread);
+  const detailAiDraft = aiDraft && detail && aiDraft.id === detail.id ? aiDraft : null;
+
+  return (
+    <>
+      <DesktopSectionSidebar title="邮箱" ownScroll>
+        <MailboxSidebar
+          snapshot={snapshot}
+          view={view}
+          activeAccountId={accountFilter}
+          ready={ready}
+          syncing={syncing}
+          onView={changeView}
+          onCompose={() => setModal("compose")}
+          onSync={() => void syncNow()}
+          onAddAccount={() => setModal("account")}
+          onAddGroup={() => setModal("group")}
+          onToggleGroupMuted={(group) => void toggleGroupMuted(group)}
+          onSelectAccount={selectAccount}
+          onEditAccount={setEditingAccount}
+          onEditGroup={setEditingGroup}
+          onMoveAccount={(accountId, groupId) => void moveAccount(accountId, groupId)}
+        />
+      </DesktopSectionSidebar>
+
+      <div className="mailbox-workspace">
+        {!client ? (
+          <div className="mb-unavailable" role="status">
+            <UiIcon name="mail" size={30} />
+            <h2>邮箱服务尚未就绪</h2>
+            <p>当前构建没有加载邮箱 IPC。重启 MyBuddy 后再回到这里即可使用；页面不会因此报错或崩溃。</p>
+          </div>
+        ) : (
+          <>
+            <MailStreamList
+              viewTitle={viewTitle}
+              result={list}
+              loading={listLoading}
+              error={listError}
+              ready={ready}
+              accounts={accounts}
+              filterLabel={accountFilterLabel}
+              searchValue={searchInput}
+              onSearchValue={setSearchInput}
+              searchInputRef={searchRef}
+              selectedId={selectedId}
+              onSelect={openMessage}
+              onFlag={(message: MailMessageSummary, action) => void applyFlags([message], action)}
+              selectedIds={selectedIds}
+              onToggleSelect={toggleSelect}
+              onBulkFlag={(action) => void bulkFlag(action)}
+              onClearSelection={() => setSelectedIds([])}
+              onMarkAllRead={() => {
+                if (!hasUnread) return;
+                void applyFlags(messages.filter((message) => message.unread), "read");
+              }}
+              width={listWidth}
+              onResize={setListWidth}
+            />
+            <MailDetailView
+                detail={detail}
+                loading={detailLoading}
+                error={detailError}
+                aiDraft={detailAiDraft}
+                aiBusy={aiBusy}
+                translating={translating}
+                translation={translation}
+                onTranslate={() => void translateMessage()}
+                onClearTranslation={() => setTranslation(null)}
+                dotsBusy={dotsBusy}
+                taskBusy={taskBusy}
+                prevDisabled={selectedIndex <= 0}
+                nextDisabled={selectedIndex < 0 || selectedIndex >= messages.length - 1}
+                onDraftReply={() => void draftReply()}
+                onTrackDots={() => void trackDots()}
+                onCreateTask={() => void createTask()}
+                onArchive={() => {
+                  if (!detail) return;
+                  void applyFlags([detail], detail.folderKind === "archive" ? "unarchive" : "archive");
+                }}
+                onSelectAdjacent={selectAdjacent}
+                onSendReply={sendReply}
+                onSaveAttachment={(attachment) => void saveAttachment(attachment)}
+            />
+          </>
+        )}
+        {notice && <div className="mb-toast" role="status">{notice}</div>}
       </div>
-    </section> : <section id="workspace-calendar" role="tabpanel" aria-labelledby="workspace-calendar-tab">
-      <form className="workspace-query" onSubmit={e => { e.preventDefault(); list(); }}><label>开始日期<input type="date" required value={from} onChange={e => { setFrom(e.target.value); calendar.clear(); }} /></label><label>范围<select value={days} onChange={e => { setDays(Number(e.target.value)); calendar.clear(); }}><option value={1}>1 天</option><option value={7}>7 天</option><option value={30}>30 天</option></select></label><button className="btn primary" disabled={calendar.loading || !from}>查询日程</button></form>
-      <p className="workspace-note">日期按 Asia/Shanghai（上海时间）查询；默认主日历。</p>
-      <ReceiptState receipt={calendar} retry={list} />
-      {!calendar.result && !calendar.loading && <p className="workspace-note">选择日期范围后查询日程。</p>}
-      {calendar.result?.ok && <><p className="workspace-note">显示时区：{calendar.result.data.timeZone}</p>{events.length === 0 && <p>此范围内没有日程。</p>}{calendar.result.data.limited && <p className="workspace-note">仅显示部分日程，请缩小日期范围。</p>}{events.map(event => <article className="workspace-panel" key={event.id}><h3>{event.title || "（无标题）"}</h3><button className="btn" disabled={!!writer.draft} onClick={() => writer.edit(event.id)}>编辑日程</button><p>{eventTime(event, calendar.result?.ok ? calendar.result.data.timeZone : "Asia/Shanghai")}</p>{event.location && <p>地点：{event.location}</p>}{event.description && <p className="workspace-event-description">{event.description}</p>}</article>)}</>}
-    </section>}
-    <p className="workspace-note workspace-footer">发送邮件或保存日程会实际修改 Google 账户。填写草稿、查询和取消不会发送；请以实际回执为准。</p>
-  </div></div>;
-}
 
-function workspaceWriteApi() {
-  if (!window.api?.googleWorkspaceWrite) throw new Error("Google Workspace write IPC unavailable");
-  return window.api.googleWorkspaceWrite;
-}
-
-type DraftFields = { to: string; cc: string; subject: string; body: string; title: string; start: string; end: string; allDay: boolean; timeZone: string; description: string; location: string; attendees: string; notifyAttendees: boolean };
-type WriteDraft = { kind: "mail" | "event"; fields: DraftFields; operationId: string; base?: GoogleWrittenEvent; editId?: string; busy?: boolean; loading?: boolean; error?: string; result?: GoogleWorkspaceWriteResult<{ id: string }>; conflict?: boolean };
-// Keep an unresolved intent across page navigation. Never persist message content to disk.
-let retainedDraft: WriteDraft | null = null;
-let writeGeneration = 0;
-const writeListeners = new Set<(draft: WriteDraft | null) => void>();
-const blankFields = (): DraftFields => ({ to: "", cc: "", subject: "", body: "", title: "", start: "", end: "", allDay: false, timeZone: "Asia/Shanghai", description: "", location: "", attendees: "", notifyAttendees: false });
-const operationId = () => crypto.randomUUID();
-function addresses(value: string): string[] {
-  if (!value.trim()) return [];
-  const values = value.split(/[,;\n]/).map(item => item.trim());
-  if (values.some(item => !/^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(item))) throw new Error("请输入有效邮箱地址，多个地址用逗号分隔。");
-  return [...new Set(values)];
-}
-function fieldsFor(event: GoogleWrittenEvent): DraftFields {
-  return { ...blankFields(), title: event.title, start: event.start, end: event.end, allDay: event.allDay, timeZone: event.timeZone || "Asia/Shanghai", description: event.description || "", location: event.location || "", attendees: event.attendees.join(", ") };
-}
-const eventKeys = ["title", "start", "end", "allDay", "timeZone", "description", "location", "attendees"] as const;
-function useWorkspaceWriter() {
-  const [draft, render] = useState<WriteDraft | null>(retainedDraft);
-  useEffect(() => { writeListeners.add(render); render(retainedDraft); return () => { writeListeners.delete(render); }; }, []);
-  const set = (value: WriteDraft | null) => { retainedDraft = value; for (const listener of writeListeners) listener(value); };
-  const open = (kind: WriteDraft["kind"]) => { if (retainedDraft) return; writeGeneration++; set({ kind, fields: blankFields(), operationId: operationId() }); };
-  const dismiss = () => { if (retainedDraft?.busy) return; writeGeneration++; set(null); };
-  const change = <K extends keyof DraftFields>(key: K, value: DraftFields[K]) => {
-    const current = retainedDraft;
-    if (!current || current.busy || current.loading || current.result?.ok || (current.result && !current.result.ok && current.result.error.outcome === "unknown")) return;
-    set({ ...current, fields: { ...current.fields, [key]: value }, operationId: current.result ? operationId() : current.operationId, result: undefined, error: undefined });
-  };
-  const load = async (id: string, preserve: boolean) => {
-    const previous = retainedDraft;
-    if (previous?.busy || previous?.loading) return;
-    const generation = ++writeGeneration;
-    set({ ...(previous || { kind: "event", fields: blankFields(), operationId: operationId() }), editId: id, loading: true, error: undefined });
-    try {
-      const result = await workspaceWriteApi().getEvent({ id, calendar: previous?.base?.calendar });
-      if (generation !== writeGeneration) return;
-      if (!result.ok) { set({ ...retainedDraft!, loading: false, error: `${result.error.message} ${result.error.nextStep || ""}` }); return; }
-      const fields = fieldsFor(result.data);
-      if (preserve && previous?.base) {
-        const old = fieldsFor(previous.base);
-        for (const key of eventKeys) if (previous.fields[key] !== old[key]) Object.assign(fields, { [key]: previous.fields[key] });
-        fields.notifyAttendees = previous.fields.notifyAttendees;
-      }
-      set({ kind: "event", fields, editId: id, base: result.data, operationId: operationId(), loading: false });
-    } catch { if (generation === writeGeneration) set({ ...retainedDraft!, loading: false, error: "无法读取最新日程，请重新查询。" }); }
-  };
-  const submit = async () => {
-    const current = retainedDraft;
-    if (!current || current.busy || current.loading || current.conflict || current.result?.ok || (current.result && !current.result.ok && current.result.error.outcome === "unknown")) return;
-    let request: () => Promise<GoogleWorkspaceWriteResult<{ id: string }>>;
-    try {
-      const f = current.fields;
-      if (current.kind === "mail") {
-        const to = addresses(f.to), cc = addresses(f.cc);
-        if (!to.length || !f.subject.trim() || !f.body.trim()) throw new Error("请填写收件人、主题和正文。");
-        if (/[\r\n]/.test(f.subject)) throw new Error("主题不能包含换行。");
-        const args = { operationId: current.operationId, to, cc, subject: f.subject, body: f.body };
-        request = () => workspaceWriteApi().sendMail(args);
-      } else {
-        if (current.editId && !current.base) throw new Error("请先读取最新日程。");
-        const attendees = addresses(f.attendees);
-        if (!f.title.trim() || !f.start || !f.end) throw new Error("请填写标题、开始和结束时间。");
-        if (f.allDay) {
-          const valid = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v;
-          if (!valid(f.start) || !valid(f.end) || f.end <= f.start) throw new Error("全天日程使用 YYYY-MM-DD，结束日期不包含当天且必须晚于开始日期。");
-        } else if (![f.start, f.end].every(v => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(v) && Number.isFinite(Date.parse(v))) || Date.parse(f.end) <= Date.parse(f.start)) throw new Error("请输入带时区偏移的时间，结束时间必须晚于开始时间。");
-        try { new Intl.DateTimeFormat("en", { timeZone: f.timeZone }); } catch { throw new Error("请输入有效 IANA 时区，例如 Asia/Shanghai。"); }
-        if ((attendees.length || current.base?.attendees.length) && !f.notifyAttendees) throw new Error("此日程有参与者，请选择通知参与者后保存。");
-        // RFC3339 requires seconds; accept minute-precision typing without sending an invalid API value.
-        const timestamp = (value: string) => f.allDay ? value : value.replace(/(T\d{2}:\d{2})(Z|[+-]\d{2}:\d{2})$/, "$1:00$2");
-        const args: GoogleCreateEventRequest = { operationId: current.operationId, title: f.title, start: timestamp(f.start), end: timestamp(f.end), allDay: f.allDay, timeZone: f.timeZone, description: f.description, location: f.location, attendees, notifyAttendees: f.notifyAttendees };
-        if (current.base) {
-          const update: GoogleUpdateEventRequest = { operationId: current.operationId, id: current.base.id, calendar: current.base.calendar, etag: current.base.etag, notifyAttendees: f.notifyAttendees };
-          const old = fieldsFor(current.base);
-          let changed = false;
-          for (const key of eventKeys) if (f[key] !== old[key]) { Object.assign(update, { [key]: args[key] }); changed = true; }
-          if (!changed) throw new Error("尚未修改日程。");
-          request = () => workspaceWriteApi().updateEvent(update);
-        } else request = () => workspaceWriteApi().createEvent(args);
-      }
-    } catch (error) { set({ ...current, error: (error as Error).message }); return; }
-    const generation = writeGeneration;
-    set({ ...current, busy: true, error: undefined, result: undefined });
-    let result: GoogleWorkspaceWriteResult<{ id: string }>;
-    try { result = await request(); }
-    catch { result = { ok: false, error: { code: "unknown_outcome", message: "结果尚未确认，请先查询邮箱/日历核实", outcome: "unknown" }, checkedAt: Date.now() }; }
-    if (generation === writeGeneration) set({ ...current, busy: false, result, conflict: !result.ok && result.error.code === "conflict" });
-  };
-  return { draft, open, dismiss, change, submit, edit: (id: string) => { if (!retainedDraft) void load(id, false); }, reload: () => { if (retainedDraft?.editId) void load(retainedDraft.editId, true); } };
-}
-function WorkspaceWriter({ writer }: { writer: ReturnType<typeof useWorkspaceWriter> }) {
-  const d = writer.draft;
-  if (!d) return null;
-  const unknown = d.result && !d.result.ok && d.result.error.outcome === "unknown";
-  const locked = !!(d.busy || d.loading || d.result?.ok || unknown);
-  const input = (key: keyof DraftFields, label: string, placeholder?: string, multiline = false) => <label>{label}{multiline ? <textarea name={key} value={String(d.fields[key])} onChange={e => writer.change(key, e.target.value)} /> : <input type="text" name={key} value={String(d.fields[key])} placeholder={placeholder} onChange={e => writer.change(key, e.target.value)} />}</label>;
-  return <form className="workspace-panel workspace-compose" aria-label={d.kind === "mail" ? "撰写邮件" : "编辑日程表单"} onSubmit={e => { e.preventDefault(); void writer.submit(); }}>
-    <h3>{d.kind === "mail" ? "撰写邮件" : d.editId ? "编辑日程" : "新建日程"}</h3>
-    <fieldset disabled={locked}>
-      {d.kind === "mail" ? <>{input("to", "收件人 To（逗号分隔）")}{input("cc", "抄送 Cc（可选）")}{input("subject", "主题")}{input("body", "正文（纯文本）", undefined, true)}</> : <>
-        {input("title", "日程标题")}
-        <label className="workspace-checkbox"><input name="allDay" type="checkbox" checked={d.fields.allDay} onChange={e => writer.change("allDay", e.target.checked)} />全天</label>
-        {input("start", "开始", d.fields.allDay ? "2026-11-11" : "2026-11-11T09:00:00+08:00")}{input("end", d.fields.allDay ? "结束日期（不包含当天）" : "结束", d.fields.allDay ? "2026-11-12" : "2026-11-11T10:00:00+08:00")}{input("timeZone", "时区")}{input("location", "地点（可选）")}{input("description", "描述（纯文本，可选）", undefined, true)}{input("attendees", "邀请参与者邮箱（逗号分隔；编辑时保留现有名单）")}
-        <label className="workspace-checkbox"><input name="notifyAttendees" type="checkbox" checked={d.fields.notifyAttendees} onChange={e => writer.change("notifyAttendees", e.target.checked)} />通知参与者：发送邀请或日程变更通知（包括被移除的参与者）</label>
-      </>}
-    </fieldset>
-    {d.loading && <p role="status">正在读取最新日程…</p>}
-    {d.busy && <p role="status">正在提交，请勿重复操作。离开页面不会撤销提交。</p>}
-    {d.error && <p role="alert">{d.error}</p>}
-    {d.result?.ok && <p role="status">{d.kind === "mail" ? "邮件已发送" : "日程已保存"} · ID：{d.result.data.id}</p>}
-    {d.result && !d.result.ok && <div role="alert"><p>{unknown ? "结果尚未确认，请先查询邮箱/日历核实" : d.result.error.message}</p>{d.result.error.nextStep && <p>{d.result.error.nextStep}</p>}</div>}
-    {d.conflict && <button className="btn" type="button" disabled={d.loading} onClick={writer.reload}>重新读取最新日程（保留修改）</button>}
-    {!!d.editId && !d.base && !d.loading && <button className="btn" type="button" onClick={writer.reload}>重新读取日程</button>}
-    <div className="workspace-heading"><button className="btn primary" disabled={locked || d.conflict || (!!d.editId && !d.base)}>{d.kind === "mail" ? "发送邮件" : d.editId ? "保存日程修改" : "创建日程"}</button><button type="button" className="btn" disabled={d.busy} onClick={writer.dismiss}>{unknown ? "关闭待核实草稿" : d.result?.ok ? "完成" : "取消"}</button></div>
-  </form>;
+      {modal === "account" && client && (
+        <AddAccountModal
+          client={client}
+          groups={groups}
+          onClose={() => setModal(null)}
+          onCompleted={afterMutation}
+        />
+      )}
+      {modal === "compose" && client && (
+        <ComposeModal
+          client={client}
+          accounts={accounts}
+          initialAccountId={accountFilter}
+          onClose={() => setModal(null)}
+          onCompleted={afterMutation}
+        />
+      )}
+      {modal === "group" && client && (
+        <AddGroupModal client={client} onClose={() => setModal(null)} onCompleted={afterMutation} />
+      )}
+      {editingAccount && client && (
+        <EditAccountModal
+          client={client}
+          account={editingAccount}
+          groups={groups}
+          onClose={() => setEditingAccount(null)}
+          onCompleted={afterMutation}
+        />
+      )}
+      {editingGroup && client && (
+        <EditGroupModal
+          client={client}
+          group={editingGroup}
+          accountCount={accounts.filter((account) => account.groupId === editingGroup.id).length}
+          onClose={() => setEditingGroup(null)}
+          onCompleted={afterMutation}
+        />
+      )}
+    </>
+  );
 }

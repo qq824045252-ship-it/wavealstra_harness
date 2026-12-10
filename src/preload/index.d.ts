@@ -211,6 +211,8 @@ export interface PreloadApi {
   dotsGitHubAuth: DotsGitHubAuthApi;
   /** IMAP/CalDAV 凭据状态与保存。 */
   dotsImapAuth: DotsImapAuthApi;
+  /** 邮箱：聚合视图/正文/发信/AI 起草；凭据只回状态，不回明文。 */
+  mail: import("../shared/mail-ipc").MailApi;
   /** 到期台账（dots_renewals）。 */
   dotsRenewal: DotsRenewalApi;
   /** 稍后阅读入队。 */

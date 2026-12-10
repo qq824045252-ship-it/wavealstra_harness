@@ -1,0 +1,1780 @@
+/*
+ * 邮箱模块（经典三栏）：左侧二级侧栏 + 中栏紧凑列表 + 右栏常驻阅读区。
+ * 颜色全部取自主题 token（--surface-* / --fg* / --border* / --palette-accent*），
+ * 因此 light / dark / 各 palette 自动跟随，不引入 Tailwind 或 CSS-in-JS。
+ */
+
+.mailbox-workspace {
+  position: relative;
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface-main);
+  color: var(--fg);
+}
+
+.mailbox-workspace > .page-scroll {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ---------- 左栏：邮箱侧栏 ---------- */
+
+.mb-sidebar {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.mb-sidebar-top {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 8px 8px 6px;
+}
+
+.mb-compose-btn {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--palette-accent);
+  color: var(--palette-accent-ink, var(--surface-main));
+  font: inherit;
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mb-compose-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--palette-accent) 88%, var(--fg));
+}
+
+.mb-compose-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.mb-icon-btn {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-elevated);
+  color: var(--fg-secondary);
+  cursor: pointer;
+}
+
+.mb-icon-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
+.mb-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.mb-spin {
+  animation: mb-spin 900ms linear infinite;
+}
+
+@keyframes mb-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.mb-sidebar-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px 8px;
+}
+
+.mb-sidebar-scroll > .desktop-section-row,
+.mb-sidebar-footer > .desktop-section-row {
+  min-height: 28px;
+}
+
+.mb-sidebar-scroll > .mb-note {
+  margin: 2px 7px 6px;
+}
+
+.mb-sidebar-footer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 8px 8px;
+  border-top: 1px solid var(--border);
+}
+
+.mb-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.mb-count--empty {
+  opacity: 0.5;
+}
+
+.mb-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--palette-accent);
+}
+
+.mb-dot--account {
+  width: 7px;
+  height: 7px;
+}
+
+.mb-group-row {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  border-radius: 6px;
+}
+
+/* ---- 侧栏选中/悬停手感 -------------------------------------------------
+ * 全局 `.desktop-section-row[aria-current]` 用的是 `--desktop-selected`（偏暖的重底色），
+ * 在邮箱这种「一列多行」的树里会糊成一片。这里改成：左侧 2px 强调条 + 极淡底，
+ * 并且让 hover 明显比选中更轻，点一下能立刻看出「选中的是哪一个」。
+ */
+.mb-sidebar .desktop-section-row {
+  border-radius: 6px;
+  transition: background-color 90ms ease, box-shadow 90ms ease, color 90ms ease;
+}
+
+.mb-sidebar .desktop-section-row:hover:not([aria-current]) {
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+}
+
+.mb-sidebar .desktop-section-row:active:not([aria-current]) {
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+}
+
+.mb-sidebar .desktop-section-row[aria-current] {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--palette-accent) 13%, transparent);
+}
+
+.mb-sidebar .desktop-section-row[aria-current] .desktop-section-label {
+  font-weight: var(--font-ui-strong, 600);
+}
+
+/* 账号行：比分组低一档，靠缩进 + 竖线表达层级，选中时不抢视觉。 */
+.mb-sidebar .mb-account-row[aria-current] {
+  background: color-mix(in srgb, var(--palette-accent) 8%, transparent);
+  color: var(--fg);
+}
+
+/* 同步失败的账号：红点，和正常账号一眼区分。 */
+.mb-dot.is-error {
+  background: var(--danger, #dc2626);
+}
+
+/* 分组行整条可悬停，箭头单独点击仍然只负责展开。 */
+.mb-group-row:hover {
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+}
+
+.mb-group-block {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.mb-group-toggle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.mb-group-toggle:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
+.mb-group-name {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+.mb-mute {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  opacity: 0.75;
+}
+
+.mb-mute:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
+  opacity: 1;
+}
+
+.mb-mute.is-muted {
+  opacity: 1;
+  color: var(--fg);
+}
+
+/* 静音状态 = 铃铛上一道斜杠，不额外引入图标。 */
+.mb-mute.is-muted::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: 50%;
+  height: 1px;
+  background: currentColor;
+  transform: rotate(-42deg);
+}
+
+.mb-account-row {
+  /* 比分组轻一档：矮一点、字小一点，选中时只在左侧亮一条。 */
+  min-height: 23px;
+  padding-left: 4px;
+  color: var(--fg-secondary);
+}
+
+/* 拖到一半：被拖的行淡化，落点分组描边高亮。 */
+.mb-account-row.is-dragging {
+  opacity: 0.45;
+}
+
+.mb-account-row[draggable="true"] {
+  cursor: grab;
+}
+
+/* 账号行右侧的「⋯ 设置」：平时淡出，hover 该行才出现。 */
+.mb-account-line {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mb-account-line > .desktop-section-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.mb-account-more {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.mb-account-line:hover .mb-account-more,
+.mb-account-more:focus-visible {
+  opacity: 1;
+}
+
+.mb-account-more:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
+.mb-danger {
+  margin-right: auto;
+  color: var(--danger, #dc2626);
+}
+
+/* 分组行的「⋯ 设置」：与账号行同款，hover 才出现。 */
+.mb-group-more {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.mb-group-row:hover .mb-group-more,
+.mb-group-more:focus-visible {
+  opacity: 1;
+}
+
+.mb-group-more:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
+.mb-group-block.is-drop-target {
+  border-radius: 8px;
+  outline: 1.5px dashed var(--palette-accent);
+  outline-offset: 1px;
+  background: var(--surface-hover);
+}
+
+.mb-drag-hint {
+  margin: 6px 0 0;
+  font-size: 10.5px;
+  color: var(--fg-muted);
+}
+
+.mb-account-row .desktop-section-label {
+  font-size: 11px;
+}
+
+.mb-account-empty {
+  margin: 2px 0 4px 22px;
+  font-size: 11px;
+}
+
+.mb-group-accounts {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  /* 缩进 + 竖线：一眼看出账号是「挂在哪个分组下」的。 */
+  margin-left: 13px;
+  padding-left: 3px;
+  border-left: 1px solid var(--border);
+}
+
+/* ---------- 中栏：紧凑邮件列表 ---------- */
+
+.mb-stream {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--surface-sidebar);
+}
+
+.mb-resize {
+  position: absolute;
+  top: 0;
+  right: -2px;
+  bottom: 0;
+  width: 4px;
+  z-index: 3;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.mb-resize::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 1px;
+  width: 1px;
+  background: transparent;
+}
+
+.mb-resize:hover::after,
+.mb-resize:focus-visible::after {
+  background: var(--border-strong);
+}
+
+.mb-stream-head {
+  flex: none;
+  padding: 8px 0 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.mb-stream-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0 10px 6px;
+}
+
+.mb-stream-title {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-ui-title);
+  font-weight: var(--font-ui-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 账号筛选生效时，标题后面直接点名，避免「看起来像空邮箱」。 */
+.mb-stream-filter {
+  margin-left: 6px;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--fg-muted);
+}
+
+/* OAuth 卡片上的「还没配 Client ID」标记与说明。 */
+.mb-oauth-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-subtle, var(--surface-hover));
+}
+
+.mb-oauth-setup-title {
+  margin: 0 0 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fg-secondary);
+}
+
+.mb-oauth-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+}
+
+.mb-oauth-primary {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+.mb-oauth-steps {
+  border-top: 1px dashed var(--border);
+  padding-top: 6px;
+}
+
+.mb-oauth-steps > summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  color: var(--fg-secondary);
+}
+
+.mb-oauth-steps-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 0 0;
+}
+
+.mb-oauth-steps-body h4 {
+  margin: 0 0 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.mb-oauth-steps-body ol {
+  margin: 0 0 6px;
+  padding-left: 18px;
+  font-size: 11.5px;
+  line-height: 1.75;
+  color: var(--fg-secondary);
+}
+
+.mb-oauth-steps-body code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--surface-main);
+  font-size: 11px;
+}
+
+/* 授权进行中：让人看到「在等哪个回调」，失败时也好排查。 */
+.mb-oauth-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--palette-accent) 8%, var(--surface-elevated));
+  font-size: 11.5px;
+  color: var(--fg-secondary);
+}
+
+.mb-oauth-progress p {
+  margin: 0;
+}
+
+.mb-oauth-mono {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.mb-oauth-progress-actions {
+  display: flex;
+  gap: 4px;
+}
+
+/* 分步引导入口：一排小链接，不抢主按钮的视觉。 */
+.mb-guide-entry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+
+.mb-guide {
+  width: min(520px, 100%);
+}
+
+.mb-guide-progress {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 2px;
+  padding: 0;
+  list-style: none;
+}
+
+.mb-guide-progress li {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+
+.mb-guide-progress li.is-current {
+  border-color: var(--palette-accent);
+  background: color-mix(in srgb, var(--palette-accent) 16%, transparent);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.mb-guide-progress li.is-done {
+  border-color: color-mix(in srgb, var(--palette-accent) 55%, transparent);
+  color: var(--fg-secondary);
+}
+
+.mb-guide-title {
+  margin: 4px 0 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.mb-guide-body {
+  font-size: 12px;
+  line-height: 1.75;
+  color: var(--fg-secondary);
+}
+
+.mb-guide-body p {
+  margin: 0 0 8px;
+}
+
+.mb-guide-list {
+  margin: 0 0 6px;
+  padding-left: 18px;
+}
+
+.mb-guide-list li {
+  margin-bottom: 4px;
+}
+
+.mb-oauth-flag {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-hover);
+  color: var(--fg-muted);
+  font-size: 10px;
+}
+
+.mb-oauth-hint {
+  margin: 6px 0 10px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--fg-muted);
+}
+
+/* 本机 gws 通道：排在 OAuth 之前，因为它不需要任何配置。 */
+.mb-test-report {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-subtle, var(--surface-hover));
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+
+.mb-test-report li {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.mb-test-report li.is-ok { color: var(--fg-secondary); }
+.mb-test-report li.is-bad { color: var(--danger, #dc2626); }
+.mb-test-detail { color: var(--fg-muted); text-align: right; }
+
+.mb-stream-total {
+  flex: none;
+  font-size: 11px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mb-link-btn {
+  margin-left: auto;
+  flex: none;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.mb-link-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
+.mb-link-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.mb-stream-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  width: 132px;
+  padding: 0 8px;
+  min-height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-elevated);
+  color: var(--fg-muted);
+}
+
+.mb-stream-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 10px 6px;
+}
+
+.mb-stream-filters .mb-account-chips {
+  flex: 1;
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding-bottom: 1px;
+  /* 横向滚动但不出滚动条：它比胶囊本身还抢眼。 */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.mb-stream-filters .mb-account-chips::-webkit-scrollbar {
+  display: none;
+}
+
+/* 账号胶囊不给压缩：宁可横向滚，也不能被挤成「全」「网I」这样只剩半个字。 */
+.mb-stream-filters .mb-chip {
+  flex: none;
+  white-space: nowrap;
+}
+
+.mb-stream-filters .mb-stream-search {
+  flex: 0 1 120px;
+  min-width: 84px;
+  width: auto;
+}
+
+/* 添加邮箱的两种方式：分页签，避免一个弹窗堆到超过屏幕高度。 */
+.mb-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-subtle, var(--surface-hover));
+}
+
+.mb-tab {
+  flex: 1 1 140px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.mb-tab:hover {
+  color: var(--fg);
+}
+
+.mb-tab.is-active {
+  background: var(--surface-elevated);
+  color: var(--fg);
+  box-shadow: var(--shadow-sm, 0 1px 2px rgb(0 0 0 / 8%));
+  font-weight: 600;
+}
+
+.mb-stream-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 4px 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.mb-stream-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.mb-clear-search {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.mb-clear-search:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
+.mb-account-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0;
+}
+
+.mb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg-secondary);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.mb-chip:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
+.mb-chip[aria-pressed="true"] {
+  border-color: var(--border-strong);
+  background: var(--surface-active);
+  color: var(--fg);
+}
+
+.mb-rows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.mb-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 9px 7px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--fg-secondary);
+  cursor: pointer;
+}
+
+.mb-row:hover {
+  background: var(--surface-hover);
+}
+
+.mb-row[aria-selected="true"] {
+  border-color: var(--border-strong);
+  background: var(--surface-active);
+}
+
+.mb-row:focus-visible {
+  outline: 2px solid var(--palette-accent);
+  outline-offset: -2px;
+}
+
+.mb-row-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mb-unread-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.mb-unread-dot.is-on {
+  background: var(--palette-accent);
+}
+
+.mb-star {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--border-strong);
+  cursor: pointer;
+}
+
+.mb-star:hover {
+  background: var(--surface-active);
+  color: var(--fg-secondary);
+}
+
+.mb-star.is-on {
+  color: var(--palette-accent);
+}
+
+/* 多选复选框：默认淡淡的，勾选后实心；不给行首造成太重的前景色。 */
+.mb-select-box {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--surface-main);
+  font: inherit;
+  font-size: 9px;
+  line-height: 1;
+  opacity: 0.55;
+  cursor: pointer;
+}
+
+.mb-select-box:hover {
+  border-color: var(--palette-accent);
+  opacity: 1;
+}
+
+.mb-select-box.is-on {
+  border-color: var(--palette-accent);
+  background: var(--palette-accent);
+  opacity: 1;
+}
+
+.mb-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px 6px;
+}
+
+.mb-bulk-count {
+  flex: none;
+  margin-right: 2px;
+  font-size: 11.5px;
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.mb-bulk-bar .mb-link-btn {
+  margin-left: 0;
+}
+
+.mb-row-from {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  font-size: var(--font-ui-small);
+  color: var(--fg-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mb-row-subject {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-ui-small);
+  color: var(--fg-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mb-row-time {
+  flex: none;
+  font-size: 10px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mb-row-snippet {
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--fg-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mb-row.is-unread .mb-row-from,
+.mb-row.is-unread .mb-row-subject {
+  color: var(--fg);
+  font-weight: 700;
+}
+
+.mb-row.is-unread .mb-row-snippet {
+  color: var(--fg-secondary);
+}
+
+.mb-row-subline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mb-row-tags {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.mb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-elevated);
+  color: var(--fg-secondary);
+  font-size: 10px;
+  line-height: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mb-pill--dots {
+  border-color: var(--border-strong);
+  color: var(--fg);
+}
+
+.mb-pill--quiet {
+  background: transparent;
+}
+
+.mb-empty {
+  margin: 18px 12px;
+  padding: 18px 14px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.8;
+  text-align: center;
+}
+
+.mb-pane-error {
+  margin: 8px 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-elevated);
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.mb-pane-status {
+  margin: 10px 12px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* ---------- 右栏：常驻阅读区 ---------- */
+
+.mb-detail {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface-main);
+}
+
+.mb-detail-actions {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-main);
+}
+
+.mb-detail-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-elevated);
+  color: var(--fg);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mb-detail-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.mb-detail-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.mb-detail-nav {
+  margin-left: auto;
+  display: flex;
+  gap: 4px;
+}
+
+.mb-detail-nav .mb-detail-btn {
+  min-width: 28px;
+  justify-content: center;
+  font-size: 13px;
+}
+
+.mb-detail-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 18px 22px;
+}
+
+.mb-detail-subject {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.mb-ai-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-elevated);
+}
+
+.mb-ai-tag {
+  align-self: flex-start;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--surface-active);
+  color: var(--fg);
+  font-size: 10px;
+  line-height: 17px;
+}
+
+.mb-ai-card p {
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--fg-secondary);
+  overflow-wrap: anywhere;
+}
+
+.mb-sender {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-main);
+}
+
+.mb-sender > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.mb-sender > summary::-webkit-details-marker {
+  display: none;
+}
+
+.mb-sender > summary:hover {
+  background: var(--surface-hover);
+}
+
+.mb-sender-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.mb-sender-line {
+  color: var(--fg-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.mb-sender-time {
+  margin-left: auto;
+  flex: none;
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mb-sender-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 12px 10px;
+}
+
+.mb-sender-row {
+  display: flex;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--fg-secondary);
+  overflow-wrap: anywhere;
+}
+
+.mb-sender-row > dt {
+  flex: none;
+  width: 44px;
+  color: var(--fg-muted);
+}
+
+.mb-sender-row > dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.mb-body {
+  min-width: 0;
+}
+
+.mb-body-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px 6px;
+}
+
+.mb-body-tools-label {
+  font-size: 10.5px;
+  color: var(--fg-muted);
+}
+
+/* AI 译文：放在正文上方，明显是「附加结果」而不是原文的一部分。 */
+.mb-translation {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--palette-accent) 7%, var(--surface-elevated));
+}
+
+.mb-translation header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mb-translation-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.mb-translation p {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--fg);
+  white-space: pre-wrap;
+}
+
+.mb-body-frame {
+  width: 100%;
+  height: min(70vh, 720px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-elevated);
+}
+
+.mb-body-text {
+  margin: 0;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mb-note {
+  font-size: 11px;
+  color: var(--fg-muted);
+  line-height: 1.6;
+}
+
+.mb-attachments {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mb-attachment {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-main);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mb-attachment:hover {
+  background: var(--surface-hover);
+}
+
+.mb-attachment-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mb-attachment-size {
+  flex: none;
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mb-reply {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-elevated);
+}
+
+.mb-reply-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+/* 模型不可用时的兜底提示：让「这是模板，不是 AI 写的」一眼可见。 */
+.mb-reply-hint {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm, 8px);
+  background: var(--surface-subtle, var(--surface-hover));
+  color: var(--fg-secondary);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.mb-reply-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ---------- 共用表单控件 ---------- */
+
+.mb-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--fg-secondary);
+}
+
+.mb-field > input,
+.mb-field > select,
+.mb-field > textarea {
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-main);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+}
+
+.mb-field > input:focus-visible,
+.mb-field > select:focus-visible,
+.mb-field > textarea:focus-visible {
+  outline: 2px solid var(--palette-accent);
+  outline-offset: -1px;
+}
+
+.mb-field > textarea {
+  min-height: 112px;
+  resize: vertical;
+}
+
+.mb-field-hint {
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.mb-field-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 8px;
+}
+
+.mb-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--fg-secondary);
+}
+
+/* 复选框本身不参与伸缩：否则长文案会被挤成一字一行。 */
+.mb-check > input[type="checkbox"] {
+  flex: none;
+  margin: 0;
+}
+
+/* ---------- 弹窗 ---------- */
+
+.mb-overlay {
+  position: fixed;
+  inset: 0;
+  /* 挂到 body 之后这里才是真正的「盖住整个窗口」；层级别低于全局 toast 即可。 */
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow: auto;
+  background: var(--overlay);
+}
+
+.mb-dialog {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: min(600px, 100%);
+  max-height: 100%;
+  margin: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--surface-elevated);
+  color: var(--fg);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.mb-dialog-head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.mb-dialog-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.mb-dialog-head p {
+  margin: 4px 0 0;
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.mb-dialog-close {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-secondary);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.mb-dialog-close:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
+.mb-dialog-close:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.mb-dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* 只纵向滚：横向溢出会把按钮切掉，看起来像「被遮挡」。 */
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+}
+
+.mb-dialog-foot {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.mb-provider-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 6px;
+  max-height: 186px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.mb-provider-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-main);
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mb-provider-card:hover {
+  background: var(--surface-hover);
+}
+
+.mb-provider-card[aria-pressed="true"] {
+  border-color: var(--border-strong);
+  background: var(--surface-active);
+}
+
+.mb-provider-name {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mb-provider-host {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--fg-muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mb-oauth-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mb-oauth-row > button {
+  /* 这一行现在最多一个按钮，按内容宽度显示即可，别拉满整行。 */
+  flex: 0 1 auto;
+  min-width: 0;
+  /* 按钮里带「需 Client ID」小标：允许折行，避免窄窗口下被对话框右边缘切掉。 */
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 8px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.35;
+}
+
+.mb-oauth-row .mb-oauth-flag {
+  margin-left: 0;
+}
+
+.mb-advanced {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px 10px;
+  background: var(--surface-main);
+}
+
+.mb-advanced > summary {
+  color: var(--fg-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.mb-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.mb-advanced[open] > summary {
+  margin-bottom: 8px;
+  color: var(--fg);
+}
+
+.mb-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mb-swatches {
+  display: flex;
+  gap: 6px;
+}
+
+.mb-swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.mb-swatch[aria-pressed="true"] {
+  border-color: var(--fg);
+}
+
+.mb-dialog-error {
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-main);
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  /* 错误里带「原因 + 下一步」两行，按换行显示而不是挤成一行。 */
+  white-space: pre-line;
+}
+
+/* ---------- 空态与提示 ---------- */
+
+.mb-unavailable {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 32px;
+  color: var(--fg-muted);
+  text-align: center;
+}
+
+.mb-unavailable h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--fg);
+}
+
+.mb-unavailable p {
+  max-width: 360px;
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.mb-empty-detail {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.mb-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  z-index: 20;
+  transform: translateX(-50%);
+  max-width: min(520px, calc(100% - 40px));
+  padding: 8px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-elevated);
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow: var(--shadow-md);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1120px) {
+  .mb-row-from {
+    max-width: 32%;
+  }
+}

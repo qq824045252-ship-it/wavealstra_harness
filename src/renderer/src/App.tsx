@@ -270,7 +270,7 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
         ) : page === "files" ? (
           <FilesPage />
         ) : page === "mailbox" ? (
-          <><DesktopSectionSidebar title="收件箱" /><MailboxPage /></>
+          <MailboxPage />
         ) : page === "library" ? (
           <LibraryPage />
         ) : page === "usage" ? (

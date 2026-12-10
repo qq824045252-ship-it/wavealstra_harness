@@ -1,11 +1,14 @@
+import { useEffect, useState } from "react";
 import { UiIcon } from "@mybuddy/shared/icons";
 import { useAppStore } from "@/store/appStore";
 import type { Page } from "@/types";
+import { mailClient } from "@/components/mailbox/mailClient";
 import DesktopNotifications from "./DesktopNotifications";
 
 const MODULES = [
   { page: "chat", label: "MyBuddy", glyph: "conversation" },
   { page: "task-board", label: "任务看板", glyph: "task-board-compact" },
+  { page: "mailbox", label: "邮箱", glyph: "mail" },
   { page: "library", label: "笔记", glyph: "notes" },
   { page: "projects", label: "项目", glyph: "projects" },
   { page: "automation", label: "自动化", glyph: "automation" },
@@ -37,6 +40,29 @@ export default function DesktopRail({ onNavigate, onSettings }: {
   const sidebarCollapsed = useAppStore(s => s.sidebarCollapsed);
   const toggleSidebar = useAppStore(s => s.toggleSidebar);
   const selected = settingsOpen ? null : primaryModule(page);
+  // 邮箱未读数角标：`window.api.mail` 未接线时保持 0，不渲染角标。
+  const [mailUnread, setMailUnread] = useState(0);
+  useEffect(() => {
+    const client = mailClient();
+    if (!client) return;
+    let alive = true;
+    const refresh = async (): Promise<void> => {
+      try {
+        const snapshot = await client.snapshot();
+        if (alive) setMailUnread(snapshot.counts.unread);
+      } catch {
+        if (alive) setMailUnread(0);
+      }
+    };
+    void refresh();
+    const unsubscribe = client.onChanged(() => {
+      void refresh();
+    });
+    return () => {
+      alive = false;
+      if (typeof unsubscribe === "function") unsubscribe();
+    };
+  }, []);
   return <nav className="desktop-rail" aria-label="主导航">
       {sidebarCollapsed && (page !== "notifications" || settingsOpen) && (
       <button type="button" className="desktop-rail-icon" title="展开模块列表" aria-label="展开模块列表"
@@ -45,12 +71,18 @@ export default function DesktopRail({ onNavigate, onSettings }: {
       </button>
     )}
     <div className="desktop-rail-modules">
-      {MODULES.map(({ page: destination, label, glyph }) => (
-        <button key={destination} type="button" className="desktop-rail-module" title={label} aria-label={label}
-          aria-current={selected === destination ? "page" : undefined} onClick={() => onNavigate(destination)}>
-          <UiIcon name={glyph} size={19} accent={selected !== destination} />
-        </button>
-      ))}
+      {MODULES.map(({ page: destination, label, glyph }) => {
+        const badge = destination === "mailbox" && mailUnread > 0 ? (mailUnread > 99 ? "99+" : mailUnread) : null;
+        return (
+          <button key={destination} type="button" className="desktop-rail-module"
+            title={badge ? `${label}（${mailUnread} 封未读）` : label}
+            aria-label={badge ? `${label}，${mailUnread} 封未读` : label}
+            aria-current={selected === destination ? "page" : undefined} onClick={() => onNavigate(destination)}>
+            <UiIcon name={glyph} size={19} accent={selected !== destination} />
+            {badge && <span className="desktop-rail-badge" aria-hidden="true">{badge}</span>}
+          </button>
+        );
+      })}
     </div>
     <div className="desktop-rail-footer">
       <DesktopNotifications onOpen={() => onNavigate("notifications")} />
