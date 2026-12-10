@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import { UiIcon } from "@mybuddy/shared/icons";
 import type { MailAccount, MailFlagAction, MailListResult, MailMessageSummary } from "@shared/mail-domain";
 import { formatMailTime, formatSourcePill } from "./mailFormat";
@@ -28,6 +28,9 @@ export interface MailStreamListProps {
   onBulkFlag: (action: MailFlagAction) => void;
   onClearSelection: () => void;
   onMarkAllRead: () => void;
+  /** 追加下一页（offset 分页）。 */
+  onLoadMore: () => void;
+  loadingMore: boolean;
   width: number;
   onResize: (width: number) => void;
 }
@@ -37,7 +40,7 @@ function clampWidth(width: number): number {
   return Math.min(LIST_WIDTH_MAX, Math.max(LIST_WIDTH_MIN, Math.round(width)));
 }
 
-function MailRow({ message, selected, hideSource, checked, onSelect, onToggleSelect, onFlag }: {
+const MailRow = memo(function MailRow({ message, selected, hideSource, checked, onSelect, onToggleSelect, onFlag }: {
   message: MailMessageSummary;
   selected: boolean;
   /** 已按单个账号筛选时，每行再挂「公司·账号」只是噪音。 */
@@ -60,7 +63,8 @@ function MailRow({ message, selected, hideSource, checked, onSelect, onToggleSel
       className={`mb-row${selected ? " is-selected" : ""}${message.unread ? " is-unread" : ""}`}
       onClick={() => onSelect(message.id)}
     >
-      <div className="mb-row-line">
+      {/* 第一行：未读点 + 发件人 + 时间；附件/星标/来源用低对比小标。 */}
+      <div className="mb-row-head">
         <button
           type="button"
           className={checked ? "mb-select-box is-on" : "mb-select-box"}
@@ -75,45 +79,59 @@ function MailRow({ message, selected, hideSource, checked, onSelect, onToggleSel
           {checked ? "✓" : ""}
         </button>
         <span className={message.unread ? "mb-unread-dot is-on" : "mb-unread-dot"} aria-hidden="true" />
+        <span className="mb-row-from" title={`${message.fromName} <${message.fromAddress}>`}>{sender}</span>
+        {message.starred && <UiIcon name="star" size={10} className="mb-row-star-mark" />}
+        {message.hasAttachments && <span className="mb-row-attach" title="含附件">附件</span>}
+        {!hideSource && (
+          <span className="mb-pill mb-pill--quiet" title={`来源：${formatSourcePill(message.groupName, message.accountLabel)}`}>
+            {formatSourcePill(message.groupName, message.accountLabel)}
+          </span>
+        )}
+        {message.dotsTaskId && <span className="mb-pill mb-pill--dots">Dots 追踪中</span>}
+        <span className="mb-row-time">{formatMailTime(message.receivedAt)}</span>
+      </div>
+      {/* 第二行：主题；第三行：摘要（最多两行）。星标/已读/归档悬停才浮出。 */}
+      <div className="mb-row-subject" title={subject}>{subject}</div>
+      <div className="mb-row-snippet">{summary || "（无摘要）"}</div>
+      <div className="mb-row-actions" role="toolbar" aria-label="快捷操作" onClick={stop}>
         <button
           type="button"
-          className={message.starred ? "mb-star is-on" : "mb-star"}
+          className="mb-row-action"
+          aria-label={message.unread ? `标为已读：${subject}` : `标为未读：${subject}`}
+          title={message.unread ? "标为已读" : "标为未读"}
+          onClick={() => onFlag(message, message.unread ? "read" : "unread")}
+        >
+          <UiIcon name="mail" size={12} />
+        </button>
+        <button
+          type="button"
+          className={message.starred ? "mb-row-action is-on" : "mb-row-action"}
           aria-pressed={message.starred}
           aria-label={message.starred ? `取消星标：${subject}` : `星标：${subject}`}
           title={message.starred ? "取消星标" : "星标"}
-          onClick={(event) => {
-            stop(event);
-            onFlag(message, message.starred ? "unstar" : "star");
-          }}
+          onClick={() => onFlag(message, message.starred ? "unstar" : "star")}
         >
           <UiIcon name="star" size={12} />
         </button>
-        <span className="mb-row-from" title={`${message.fromName} <${message.fromAddress}>`}>{sender}</span>
-        <span className="mb-row-subject" title={subject}>{subject}</span>
-        <span className="mb-row-time">{formatMailTime(message.receivedAt)}</span>
-      </div>
-      {/* 两行到底：摘要与标记同排，不再单独占一行脚注。 */}
-      <div className="mb-row-subline">
-        <span className="mb-row-snippet">{summary || "（无摘要）"}</span>
-        <span className="mb-row-tags" onClick={stop}>
-          {!hideSource && (
-            <span className="mb-pill" title={`来源：${formatSourcePill(message.groupName, message.accountLabel)}`}>
-              {formatSourcePill(message.groupName, message.accountLabel)}
-            </span>
-          )}
-          {message.dotsTaskId && <span className="mb-pill mb-pill--dots">Dots 追踪中</span>}
-          {message.hasAttachments && <span className="mb-pill mb-pill--quiet">附件</span>}
-        </span>
+        <button
+          type="button"
+          className="mb-row-action"
+          aria-label={`归档：${subject}`}
+          title="归档"
+          onClick={() => onFlag(message, "archive")}
+        >
+          <UiIcon name="archive" size={12} />
+        </button>
       </div>
     </div>
   );
-}
+});
 
 /**
  * 邮箱中栏：视图标题 + 搜索 + 账号二次筛选 + 紧凑邮件列表 + 右侧拖拽调宽。
  * 选中态即右栏阅读内容，不跳转页面。
  */
-export default function MailStreamList({
+function MailStreamList({
   viewTitle,
   result,
   loading,
@@ -132,11 +150,14 @@ export default function MailStreamList({
   onBulkFlag,
   onClearSelection,
   onMarkAllRead,
+  onLoadMore,
+  loadingMore,
   width,
   onResize,
 }: MailStreamListProps): React.JSX.Element {
+  const sectionRef = useRef<HTMLElement | null>(null);
   const rowsRef = useRef<HTMLDivElement | null>(null);
-  const drag = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
+  const drag = useRef<{ pointerId: number; startX: number; startWidth: number; width: number } | null>(null);
   const messages = result?.messages ?? [];
   const hasUnread = messages.some((message) => message.unread);
 
@@ -158,7 +179,13 @@ export default function MailStreamList({
           : "这个视图还没有邮件。";
 
   return (
-    <section className="mb-stream" style={{ width }} aria-label="邮件列表">
+    <section
+      ref={sectionRef}
+      className="mb-stream"
+      // 拖动时只改这个 CSS 变量，React 不参与每一帧重渲染；松手才回写 state。
+      style={{ width: `var(--mb-list-width, ${width}px)` }}
+      aria-label="邮件列表"
+    >
       <header className="mb-stream-head">
         {selectedIds.length > 0 ? (
           // 选中后标题行原地变成批量操作栏：不额外占高度，也不会和列表争空间。
@@ -211,7 +238,12 @@ export default function MailStreamList({
       {loading && !result && <p className="mb-pane-status" role="status">正在加载邮件…</p>}
       {!loading && !error && messages.length === 0 && <p className="mb-empty">{emptyText}</p>}
       {messages.length > 0 && (
-        <div className="mb-rows" role="listbox" aria-label={`${viewTitle}邮件`} ref={rowsRef}>
+        <div
+          className={selectedIds.length > 0 ? "mb-rows has-selection" : "mb-rows"}
+          role="listbox"
+          aria-label={`${viewTitle}邮件`}
+          ref={rowsRef}
+        >
           {messages.map((message) => (
             <MailRow
               key={message.id}
@@ -227,7 +259,11 @@ export default function MailStreamList({
         </div>
       )}
       {result?.hasMore && (
-        <p className="mb-pane-status">只显示最近 {messages.length} 封；缩小搜索范围可以找到更早的邮件。</p>
+        <div className="mb-load-more">
+          <button type="button" className="mb-link-btn" disabled={loadingMore} onClick={onLoadMore}>
+            {loadingMore ? "加载中…" : `加载更多（已显示 ${messages.length} / ${result.total}）`}
+          </button>
+        </div>
       )}
 
       <div
@@ -240,23 +276,30 @@ export default function MailStreamList({
         aria-valuenow={width}
         tabIndex={0}
         onPointerDown={(event) => {
-          drag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: width };
+          drag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: width, width };
           event.currentTarget.setPointerCapture?.(event.pointerId);
+          sectionRef.current?.style.setProperty("--mb-list-width", `${width}px`);
           event.preventDefault();
         }}
         onPointerMove={(event) => {
           const state = drag.current;
           if (!state || state.pointerId !== event.pointerId) return;
-          onResize(clampWidth(state.startWidth + (event.clientX - state.startX)));
+          state.width = clampWidth(state.startWidth + (event.clientX - state.startX));
+          sectionRef.current?.style.setProperty("--mb-list-width", `${state.width}px`);
         }}
         onPointerUp={(event) => {
-          if (drag.current) {
-            drag.current = null;
-            event.currentTarget.releasePointerCapture?.(event.pointerId);
-          }
+          const state = drag.current;
+          if (!state) return;
+          drag.current = null;
+          event.currentTarget.releasePointerCapture?.(event.pointerId);
+          sectionRef.current?.style.removeProperty("--mb-list-width");
+          onResize(state.width);
         }}
         onPointerCancel={() => {
+          const state = drag.current;
           drag.current = null;
+          sectionRef.current?.style.removeProperty("--mb-list-width");
+          if (state) onResize(state.width);
         }}
         onKeyDown={(event) => {
           if (event.key === "ArrowLeft") {
@@ -271,3 +314,5 @@ export default function MailStreamList({
     </section>
   );
 }
+
+export default memo(MailStreamList);

@@ -55,11 +55,15 @@ export default function DesktopRail({ onNavigate, onSettings }: {
       }
     };
     void refresh();
+    // 主进程一次操作可能连发多个 changed：合并成一次 snapshot，别和邮箱页重复打两轮。
+    let timer: number | undefined;
     const unsubscribe = client.onChanged(() => {
-      void refresh();
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => { void refresh(); }, 300);
     });
     return () => {
       alive = false;
+      if (timer) window.clearTimeout(timer);
       if (typeof unsubscribe === "function") unsubscribe();
     };
   }, []);

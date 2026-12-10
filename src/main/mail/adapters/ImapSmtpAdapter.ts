@@ -146,6 +146,77 @@ export function nextFetchStart(options: { exists: number; lastUid: number; limit
   return Math.max(1, exists - Math.max(1, options.limit) + 1);
 }
 
+/** imapflow 的 BODYSTRUCTURE 节点（只声明我们用到的字段）。 */
+export interface ImapBodyNode {
+  part?: string;
+  type?: string;
+  parameters?: Record<string, string>;
+  disposition?: string;
+  dispositionParameters?: Record<string, string>;
+  size?: number;
+  id?: string;
+  childNodes?: ImapBodyNode[];
+}
+
+/** 结构里出现附件 disposition / filename 就算有附件，列表不用下载正文。 */
+export function structureHasAttachments(node: ImapBodyNode | undefined): boolean {
+  if (!node) return false;
+  if ((node.disposition ?? "").toLowerCase() === "attachment") return true;
+  if (node.dispositionParameters?.filename || node.parameters?.name) return true;
+  return (node.childNodes ?? []).some((child) => structureHasAttachments(child));
+}
+
+export interface ImapAttachmentMeta {
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  contentId: string | null;
+  partId: string;
+}
+
+/** 从结构里收集附件元数据：只带 part 编号，正文内容等用户点保存再拉。 */
+export function collectAttachmentMeta(node: ImapBodyNode | undefined, out: ImapAttachmentMeta[] = []): ImapAttachmentMeta[] {
+  if (!node) return out;
+  const disposition = (node.disposition ?? "").toLowerCase();
+  const filename = node.dispositionParameters?.filename ?? node.parameters?.name;
+  const partId = node.part ?? "";
+  if (partId && (disposition === "attachment" || (filename && disposition !== "inline"))) {
+    out.push({
+      filename: filename || `attachment-${partId}`,
+      mimeType: node.type || "application/octet-stream",
+      sizeBytes: node.size ?? 0,
+      contentId: node.id ? node.id.replace(/^<|>$/g, "") : null,
+      partId,
+    });
+  }
+  for (const child of node.childNodes ?? []) collectAttachmentMeta(child, out);
+  return out;
+}
+
+/** 找纯文本与 HTML 正文的 part 编号；摘要只拉纯文本，预览只拉 HTML。 */
+export function findBodyPartIds(node: ImapBodyNode | undefined): { text: string | null; html: string | null } {
+  const result: { text: string | null; html: string | null } = { text: null, html: null };
+  const walk = (current: ImapBodyNode | undefined): void => {
+    if (!current) return;
+    const type = (current.type ?? "").toLowerCase();
+    const isAttachment = (current.disposition ?? "").toLowerCase() === "attachment"
+      || Boolean(current.dispositionParameters?.filename);
+    if (current.part && !isAttachment) {
+      if (type === "text/plain" && !result.text) result.text = current.part;
+      if (type === "text/html" && !result.html) result.html = current.part;
+    }
+    for (const child of current.childNodes ?? []) walk(child);
+  };
+  walk(node);
+  return result;
+}
+
+/** 摘要是「前 240 字节正文压成一行」，不是空字符串占位。 */
+export function snippetFromBytes(buffer: Buffer | undefined, limit = 240): string {
+  if (!buffer?.length) return "";
+  return buffer.toString("utf8").replace(/\r/g, "").replace(/\s+/g, " ").trim().slice(0, limit);
+}
+
 export interface ImapAdapterHooks {
   createClient?: (options: ImapConnectionOptions) => ImapFlow;
   createTransport?: (options: SmtpTransportOptions) => Transporter;
@@ -174,6 +245,42 @@ export class ImapSmtpAdapter implements MailAdapter {
       await client.connect();
     } catch (error) {
       throw new Error(friendlyImapError((error as Error).message));
+    }
+  }
+
+  /**
+   * 摘要补拉：列表只拉 envelope + BODYSTRUCTURE，这里按纯文本 part 取前 240 字节。
+   * 失败不阻断入库——摘要留空总比整次同步失败好。
+   */
+  private async fillSnippets(
+    client: ImapFlow,
+    targets: Array<{ uid: string; partId: string; message: MailMessageWrite }>,
+  ): Promise<void> {
+    const byPart = new Map<string, Array<{ uid: string; partId: string; message: MailMessageWrite }>>();
+    for (const target of targets) {
+      const list = byPart.get(target.partId) ?? [];
+      list.push(target);
+      byPart.set(target.partId, list);
+    }
+    for (const [partId, items] of byPart) {
+      try {
+        const uids = items.map((item) => Number(item.uid)).filter((uid) => Number.isFinite(uid));
+        if (!uids.length) continue;
+        for await (const data of client.fetch(
+          uids,
+          { uid: true, bodyParts: [{ key: partId, start: 0, maxLength: 240 }] },
+          { uid: true },
+        )) {
+          const uid = String((data as { uid?: number }).uid ?? "");
+          const part = (data as { bodyParts?: Map<string, Buffer> }).bodyParts?.get(partId);
+          const snippet = snippetFromBytes(part);
+          if (!snippet) continue;
+          const item = items.find((entry) => entry.uid === uid);
+          if (item) item.message.snippet = snippet;
+        }
+      } catch {
+        // 某些服务器拒绝 bodyParts 拉取：保留空摘要，不影响邮件入库。
+      }
     }
   }
 
@@ -221,14 +328,24 @@ export class ImapSmtpAdapter implements MailAdapter {
           const unread = Number((status as unknown as { unseen?: number }).unseen ?? 0);
           folders.push({ path: mailbox.path, name: mailbox.name || mailbox.path, kind, unread, total: exists, uidValidity });
           let lastUid = start - 1;
+          const snippetQueue: Array<{ uid: string; partId: string; message: MailMessageWrite }> = [];
           if (exists >= start) {
-            for await (const data of client.fetch(`${start}:*`, { uid: true, envelope: true, flags: true, size: true }, { uid: true })) {
+            for await (const data of client.fetch(
+              `${start}:*`,
+              { uid: true, envelope: true, flags: true, size: true, bodyStructure: true },
+              { uid: true },
+            )) {
               const parsed = envelopeToMessageWrite(mailbox.path, kind, data);
               if (!parsed) continue;
+              const structure = (data as { bodyStructure?: ImapBodyNode }).bodyStructure;
+              if (structure) parsed.hasAttachments = structureHasAttachments(structure);
+              const partIds = findBodyPartIds(structure);
+              if (partIds.text) snippetQueue.push({ uid: parsed.uid, partId: partIds.text, message: parsed });
               messages.push(parsed);
               lastUid = Math.max(lastUid, Number(parsed.uid));
             }
           }
+          if (snippetQueue.length) await this.fillSnippets(client, snippetQueue);
           cursors.push({ kind: "imap-uid", value: String(lastUid), folderPath: mailbox.path, uidValidity });
         } catch (error) {
           warnings.push(`${mailbox.path}: ${(error as Error).message}`);
@@ -257,14 +374,48 @@ export class ImapSmtpAdapter implements MailAdapter {
     try {
       const lock = await client.getMailboxLock(ref.folderPath);
       try {
+        // 快路径：先看结构，只下正文段。大附件不再随「打开邮件」一起拉下来。
+        const meta = await client.fetchOne(ref.remoteId, { uid: true, bodyStructure: true }, { uid: true });
+        const structure = meta && "bodyStructure" in meta
+          ? (meta as { bodyStructure?: ImapBodyNode }).bodyStructure
+          : undefined;
+        if (structure) {
+          const partIds = findBodyPartIds(structure);
+          const wanted = [partIds.text, partIds.html].filter((part): part is string => Boolean(part));
+          if (wanted.length) {
+            const partsData = await client.fetchOne(
+              ref.remoteId,
+              { uid: true, bodyParts: wanted.map((part) => ({ key: part })) },
+              { uid: true },
+            );
+            const partMap = partsData && "bodyParts" in partsData
+              ? (partsData as { bodyParts?: Map<string, Buffer> }).bodyParts
+              : undefined;
+            const text = partIds.text ? partMap?.get(partIds.text)?.toString("utf8") ?? "" : "";
+            const html = partIds.html ? partMap?.get(partIds.html)?.toString("utf8") ?? null : null;
+            if (text.trim() || html?.trim()) {
+              const body = truncateBody(text, html);
+              return {
+                snippet: snippetFromBytes(Buffer.from(text.slice(0, 240))),
+                text: body.text,
+                html: body.html,
+                truncated: body.truncated,
+                // 附件元数据来自结构；内容留空，等用户点保存时按 part 单独拉。
+                attachments: collectAttachmentMeta(structure).map((attachment) => ({ ...attachment, content: null })),
+              };
+            }
+          }
+        }
+
+        // 回退：服务器不给 BODYSTRUCTURE / 正文段读不出来时，仍按整封解析，保证能读信。
         const fetched = await client.fetchOne(ref.remoteId, { source: true }, { uid: true });
         const source = fetched && "source" in fetched ? fetched.source : undefined;
         if (!source) throw new Error("没有取到邮件正文，可能已被移动或删除。");
         const parse = this.hooks.parse ?? ((buffer: Buffer) => simpleParser(buffer));
         const parsed = await parse(Buffer.from(source));
-        const text = typeof parsed.text === "string" ? parsed.text : "";
-        const html = typeof parsed.html === "string" ? parsed.html : null;
-        const body = truncateBody(text, html);
+        const parsedText = typeof parsed.text === "string" ? parsed.text : "";
+        const parsedHtml = typeof parsed.html === "string" ? parsed.html : null;
+        const body = truncateBody(parsedText, parsedHtml);
         return {
           snippet: snippetOf(body.text),
           text: body.text,
@@ -283,6 +434,32 @@ export class ImapSmtpAdapter implements MailAdapter {
             };
           }),
         };
+      } finally {
+        lock.release();
+      }
+    } finally {
+      await client.logout().catch(() => undefined);
+    }
+  }
+
+  /** 按需下载单个附件；只有用户点保存/预览时才调用。 */
+  async fetchAttachment(
+    account: MailAccount,
+    credentials: MailAdapterCredentials,
+    ref: { folderPath: string; remoteId: string; partId: string },
+  ): Promise<Buffer> {
+    const client = this.client(account, credentials);
+    await this.connect(client);
+    try {
+      const lock = await client.getMailboxLock(ref.folderPath);
+      try {
+        const download = await client.download(ref.remoteId, ref.partId, { uid: true });
+        if (!download || !("content" in download) || !download.content) {
+          throw new Error("没有取到附件内容，可能已被移动或删除。");
+        }
+        const chunks: Buffer[] = [];
+        for await (const chunk of download.content) chunks.push(Buffer.from(chunk));
+        return Buffer.concat(chunks);
       } finally {
         lock.release();
       }

@@ -572,28 +572,40 @@ export class MailRepository {
 
   /** 左栏聚合计数：全部 / 未读 / 星标 / 已发送，外加按分组、按账号的未读。 */
   counts(): MailCounts {
-    const buckets = this.db.prepare(`SELECT
+    // 一条 SQL 同时拿到全局桶、按账号和按分组的未读，不再为三个维度各扫一遍表。
+    const rows = this.db.prepare(`SELECT m.account_id AS account_id,
+        COALESCE(a.group_id, 'unassigned') AS group_key,
         SUM(CASE WHEN ${ALL_SCOPE} THEN 1 ELSE 0 END) AS all_count,
         SUM(CASE WHEN ${ALL_SCOPE} AND m.is_read = 0 THEN 1 ELSE 0 END) AS unread_count,
         SUM(CASE WHEN m.is_starred = 1 AND m.folder_kind NOT IN ('trash','junk') THEN 1 ELSE 0 END) AS starred_count,
         SUM(CASE WHEN m.folder_kind = 'sent' THEN 1 ELSE 0 END) AS sent_count
-      FROM mail_messages m`).get() as {
+      FROM mail_messages m LEFT JOIN mail_accounts a ON a.id = m.account_id
+      GROUP BY m.account_id, a.group_id`).all() as Array<{
+      account_id: string; group_key: string;
       all_count: number | null; unread_count: number | null; starred_count: number | null; sent_count: number | null;
-    };
+    }>;
+    let all = 0;
+    let unread = 0;
+    let starred = 0;
+    let sent = 0;
     const byAccount: Record<string, number> = {};
-    const accountRows = this.db.prepare(`SELECT m.account_id AS key, COUNT(1) AS n FROM mail_messages m
-      WHERE ${ALL_SCOPE} AND m.is_read = 0 GROUP BY m.account_id`).all() as Array<{ key: string; n: number }>;
-    for (const row of accountRows) byAccount[row.key] = row.n;
     const byGroup: Record<string, number> = {};
-    const groupRows = this.db.prepare(`SELECT COALESCE(a.group_id, 'unassigned') AS key, COUNT(1) AS n
-      FROM mail_messages m JOIN mail_accounts a ON a.id = m.account_id
-      WHERE ${ALL_SCOPE} AND m.is_read = 0 GROUP BY COALESCE(a.group_id, 'unassigned')`).all() as Array<{ key: string; n: number }>;
-    for (const row of groupRows) byGroup[row.key] = row.n;
+    for (const row of rows) {
+      const rowUnread = row.unread_count ?? 0;
+      all += row.all_count ?? 0;
+      unread += rowUnread;
+      starred += row.starred_count ?? 0;
+      sent += row.sent_count ?? 0;
+      if (rowUnread > 0) {
+        byAccount[row.account_id] = rowUnread;
+        byGroup[row.group_key] = (byGroup[row.group_key] ?? 0) + rowUnread;
+      }
+    }
     return {
-      all: buckets.all_count ?? 0,
-      unread: buckets.unread_count ?? 0,
-      starred: buckets.starred_count ?? 0,
-      sent: buckets.sent_count ?? 0,
+      all,
+      unread,
+      starred,
+      sent,
       byGroup,
       byAccount,
     };
@@ -712,10 +724,12 @@ export class MailRepository {
   }
 
   listAttachments(messageId: string): Array<{
-    id: string; filename: string; mimeType: string; sizeBytes: number; contentId: string | null; cachedPath: string | null;
+    id: string; filename: string; mimeType: string; sizeBytes: number; contentId: string | null;
+    partId: string | null; cachedPath: string | null;
   }> {
     const rows = this.db.prepare("SELECT * FROM mail_attachments WHERE message_id = ? ORDER BY filename").all(messageId) as Array<{
-      id: string; filename: string; mime_type: string; size_bytes: number; content_id: string | null; cached_path: string | null;
+      id: string; filename: string; mime_type: string; size_bytes: number; content_id: string | null;
+      part_id: string | null; cached_path: string | null;
     }>;
     return rows.map((row) => ({
       id: row.id,
@@ -723,8 +737,14 @@ export class MailRepository {
       mimeType: row.mime_type,
       sizeBytes: row.size_bytes,
       contentId: row.content_id,
+      partId: row.part_id,
       cachedPath: row.cached_path,
     }));
+  }
+
+  /** 附件按需下载后回写本地路径；只更新这一条，不动其它附件。 */
+  setAttachmentCached(attachmentId: string, cachedPath: string): void {
+    this.db.prepare("UPDATE mail_attachments SET cached_path = ? WHERE id = ?").run(cachedPath, attachmentId);
   }
 }
 

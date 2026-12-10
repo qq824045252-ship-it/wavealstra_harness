@@ -59,7 +59,7 @@ const detail = {
   to: [{ name: "我", address: "me@company.com" }],
   cc: [],
   sizeBytes: 2048,
-  bodyHtml: "<p>正文 HTML</p>",
+  bodyHtml: "<p>正文 HTML</p><img src=\"https://tracker.example.com/pixel.gif\">",
   bodyText: "正文纯文本",
   bodyTruncated: false,
   attachments: [{ id: "att-1", filename: "invoice.pdf", mimeType: "application/pdf", sizeBytes: 1024, contentId: null, cachedPath: "/tmp/invoice.pdf" }],
@@ -130,8 +130,9 @@ async function main(): Promise<void> {
   assert.match(text(), /Dots 追踪中/, "已追踪的邮件带 Dots 标记");
   assert.match(text(), /共 2 封/);
 
-  // 1b. 行内不再挂「标为未读/星标/归档」：改成勾选 + 顶部批量
-  assert.equal(document.querySelectorAll(".mb-row-action").length, 0, "行内悬浮按钮已移除");
+  // 1b. 行内默认只露未读点/发件人/主题/摘要；勾选与快捷操作在 hover 才浮出
+  assert.equal(document.querySelectorAll(".mb-row .mb-row-actions").length, 2, "每行都有悬停快捷操作容器");
+  assert.equal(document.querySelectorAll(".mb-row .mb-row-actions button").length, 6, "每行三个快捷操作（已读/星标/归档）");
   const firstCheck = document.querySelector(".mb-select-box");
   assert.ok(firstCheck, "每行有多选框");
   await act(async () => { (firstCheck as unknown as { click: () => void }).click(); await Promise.resolve(); });
@@ -153,10 +154,19 @@ async function main(): Promise<void> {
   assert.match(text(), /请确认本月发票/, "AI 一句话要点可见");
   const frame = document.querySelector("iframe");
   assert.ok(frame, "HTML 正文用 iframe 隔离渲染");
-  assert.equal(frame.getAttribute("sandbox"), "", "iframe 是 sandbox 且不带 allow-same-origin");
+  const sandbox = frame.getAttribute("sandbox") ?? "";
+  assert.equal(sandbox.includes("allow-same-origin"), false, "iframe 不带 allow-same-origin");
+  assert.equal(sandbox, "allow-scripts", "只放行 allow-scripts，用于正文高度上报");
   assert.match(frame.outerHTML, /正文 HTML/, "iframe 的 srcdoc 里是邮件 HTML");
   assert.match(frame.outerHTML, /Content-Security-Policy/, "正文 iframe 注入 CSP");
   assert.match(frame.outerHTML, /img-src data: cid:/, "默认只允许内嵌图片（拦外链追踪图）");
+  {
+    const { frameDocument } = await import("../src/renderer/src/components/mailbox/MailDetailView");
+    assert.match(frameDocument("<p>x</p>", false, "dark"), /mb-frame-height/, "正文脚本回传高度，外层才是唯一滚动条");
+    assert.match(frameDocument("<p>x</p>", false, "dark"), /script-src 'unsafe-inline'/, "高度脚本需要内联脚本放行");
+    assert.match(frameDocument("<p>x</p>", false, "dark"), /#16181c/, "深色纸面用深色底，不再是硬编码浅色");
+    assert.match(frameDocument("<p>x</p>", true, "light"), /img-src data: cid: https: http:/, "显式放行后才允许外链图片");
+  }
   const attachmentButton = [...document.querySelectorAll("button")]
     .find((button) => (button.textContent ?? "").includes("invoice.pdf"));
   assert.ok(attachmentButton, "附件按钮可见");
@@ -282,12 +292,15 @@ async function main(): Promise<void> {
         target.dispatchEvent(event);
       });
     };
-    const accountRow = dragHost.querySelector(".mb-account-row");
-    assert.ok(accountRow, "账号行可见（未分组下）");
-    assert.equal(accountRow.getAttribute("draggable"), "true", "账号行可拖拽");
-    const groupBlock = dragHost.querySelector(".mb-group-block");
-    assert.ok(groupBlock, "分组行存在");
-    await dispatch(accountRow, "dragstart");
+  const accountRow = dragHost.querySelector(".mb-account-row");
+  assert.ok(accountRow, "账号行可见（未分组下）");
+  const dragHandle = dragHost.querySelector(".mb-account-drag");
+  assert.ok(dragHandle, "账号行有独立拖拽把手");
+  assert.equal(accountRow.getAttribute("draggable"), null, "整行不再 draggable，点选不会被拖拽吞掉");
+  assert.equal(dragHandle.getAttribute("draggable"), "true", "拖拽把手可拖拽");
+  const groupBlock = dragHost.querySelector(".mb-group-block");
+  assert.ok(groupBlock, "分组行存在");
+  await dispatch(dragHandle!, "dragstart");
     await dispatch(groupBlock!, "dragover");
     assert.ok(groupBlock!.className.includes("is-drop-target"), "拖到分组上会高亮落点");
     await dispatch(groupBlock!, "drop");

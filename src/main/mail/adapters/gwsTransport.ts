@@ -21,10 +21,28 @@ export type GwsRunner = (args: string[]) => Promise<GwsCommandResult>;
 export const GWS_TIMEOUT_MS = 60_000;
 /** 单封邮件正文 + 附件可能很大，给足缓冲区；超限会明确报错而不是截断。 */
 export const GWS_MAX_BUFFER = 128 * 1024 * 1024;
+/** gws 每次调用都会拉起一个进程；并发太高会把同步拖成排队等进程。 */
+export const GWS_MAX_CONCURRENT = 2;
+
+function createLimiter(max: number): <T>(task: () => Promise<T>) => Promise<T> {
+  let active = 0;
+  const waiters: Array<() => void> = [];
+  return async function limit<T>(task: () => Promise<T>): Promise<T> {
+    if (active >= max) await new Promise<void>((resolve) => waiters.push(resolve));
+    active += 1;
+    try {
+      return await task();
+    } finally {
+      active -= 1;
+      waiters.shift()?.();
+    }
+  };
+}
 
 export function createGwsRunner(executable = "gws"): GwsRunner {
   const resolved = resolveExecutable(executable);
-  return (args) => new Promise((resolve) => {
+  const limit = createLimiter(GWS_MAX_CONCURRENT);
+  return (args) => limit(() => new Promise<GwsCommandResult>((resolve) => {
     execFile(
       resolved,
       args,
@@ -34,7 +52,7 @@ export function createGwsRunner(executable = "gws"): GwsRunner {
         resolve({ stdout: stdout ?? "", stderr: stderr ?? "", code });
       },
     );
-  });
+  }));
 }
 
 /**

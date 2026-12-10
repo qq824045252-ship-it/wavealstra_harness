@@ -1,19 +1,41 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { UiIcon } from "@mybuddy/shared/icons";
-import type { MailMessageDetail, MailSendInput } from "@shared/mail-domain";
+import type { MailMessageDetail, MailMessageSummary, MailSendInput } from "@shared/mail-domain";
 import { MAIL_AI_CATEGORY_LABELS } from "@shared/mail-domain";
 import { formatAddress, formatFileSize, formatMailDateTime, parseAddressList } from "./mailFormat";
 
 /**
  * 正文 iframe 的外壳：注入 CSP，默认只允许内联样式与内嵌图片。
  * 外链图片（追踪像素）必须由用户点「显示外部图片」才放行。
+ *
+ * `script-src 'unsafe-inline'` 只服务于末尾那段「把 scrollHeight 报给父页面」的脚本；
+ * 沙箱不给同源权限，邮件里的脚本拿不到宿主 DOM，也不能读登录态。
  */
-export function frameDocument(html: string, allowRemoteImages: boolean): string {
+export function frameDocument(
+  html: string,
+  allowRemoteImages: boolean,
+  paper: "light" | "dark" = "light",
+): string {
   const imgSources = allowRemoteImages ? "data: cid: https: http:" : "data: cid:";
+  const palette = paper === "light"
+    ? "background:#ffffff;color:#1f242d"
+    : "background:#16181c;color:#e8e4dc";
+  const linkColor = paper === "light" ? "#0b5fff" : "#8ab4ff";
+  // 正文高度由脚本回传；父页面据此撑开 iframe，右侧只留外层一条滚动条。
+  const resizeScript = `<script>(function(){`
+    + `function post(){try{parent.postMessage({type:"mb-frame-height",height:Math.ceil(document.documentElement.scrollHeight)},"*");}catch(e){}}`
+    + `addEventListener("load",post);`
+    + `if(typeof ResizeObserver!=="undefined"){new ResizeObserver(post).observe(document.documentElement);}`
+    + `setTimeout(post,60);setTimeout(post,400);`
+    + `})();</script>`;
   const head = [
-    `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${imgSources}; style-src 'unsafe-inline'; font-src data:; media-src data:">`,
+    `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${imgSources}; style-src 'unsafe-inline'; font-src data:; media-src data:; script-src 'unsafe-inline'">`,
     `<meta name="referrer" content="no-referrer">`,
     `<base target="_blank">`,
+    `<style>html,body{margin:0;${palette}}html{overflow:hidden}`
+      + `body{padding:12px;font:14px/1.65 system-ui,sans-serif;word-break:break-word;overflow:hidden}`
+      + `img{max-width:100%;height:auto}a{color:${linkColor}}</style>`,
+    resizeScript,
   ].join("");
   const trimmed = html.trim();
   if (/^<!DOCTYPE|^<html[\s>]/i.test(trimmed)) {
@@ -22,7 +44,7 @@ export function frameDocument(html: string, allowRemoteImages: boolean): string 
       : trimmed.replace(/<html[^>]*>/i, (match) => `${match}<head>${head}</head>`);
   }
   return `<!doctype html><html><head>${head}<meta name="viewport" content="width=device-width, initial-scale=1"></head>`
-    + `<body style="margin:0;padding:12px;font:14px/1.65 system-ui,sans-serif;color:#1f242d;word-break:break-word">${html}</body></html>`;
+    + `<body style="padding:12px">${html}</body></html>`;
 }
 
 /** AI 起草结果：只对 id 匹配的邮件生效，切邮件不会把草稿串到别处。 */
@@ -34,6 +56,8 @@ export interface MailAiDraftState {
 
 export interface MailDetailViewProps {
   detail: MailMessageDetail | null;
+  /** 列表行：详情回来之前先用它渲染头部与操作栏，点开不闪白。 */
+  summary: MailMessageSummary | null;
   loading: boolean;
   error: string | null;
   aiDraft: MailAiDraftState | null;
@@ -60,8 +84,9 @@ export interface MailDetailViewProps {
  * 邮箱右栏：常驻阅读区。正文 HTML 一律走沙箱 iframe（不给同源权限），
  * 没有 HTML 时退回纯文本；附件点一下走主进程的「另存为」。
  */
-export default function MailDetailView({
+function MailDetailView({
   detail,
+  summary,
   loading,
   error,
   aiDraft,
@@ -89,17 +114,70 @@ export default function MailDetailView({
   const [replyBody, setReplyBody] = useState("");
   const [replyBusy, setReplyBusy] = useState(false);
   const [replyError, setReplyError] = useState<string | null>(null);
+  /** 正文纸面：深色界面默认给浅色纸面，可一键切到深色预览。 */
+  const [paper, setPaper] = useState<"light" | "dark">("light");
+  const [frameHeight, setFrameHeight] = useState<number | null>(null);
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const replyFormRef = useRef<HTMLFormElement | null>(null);
+  const replyBodyRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const detailId = detail?.id ?? null;
+  // 头部优先用完整详情，没有就退回列表行；正文区单独等详情。
+  const head = detail ?? summary;
+  const headId = head?.id ?? null;
+  const headSubject = head?.subject ?? "";
+  const headFromName = head?.fromName ?? "";
+  const headFromAddress = head?.fromAddress ?? "";
+  const headReceivedAt = head?.receivedAt ?? 0;
+  const headFolderKind = head?.folderKind ?? "inbox";
+  const headAccountId = head?.accountId ?? "";
+  const detailId = headId;
+  // 正文很大时每帧重新拼 HTML 会卡；只有正文或外图开关变化才重建。
+  const frame = useMemo(
+    () => (detail?.bodyHtml ? frameDocument(detail.bodyHtml, showImages, paper) : ""),
+    [detail?.bodyHtml, showImages, paper],
+  );
+  // 只有正文里真的有外链图片时才占一条拦截提示，纯文字邮件不浪费一行。
+  const hasRemoteImages = useMemo(
+    () => /<img[^>]+src\s*=\s*["']https?:/i.test(detail?.bodyHtml ?? ""),
+    [detail?.bodyHtml],
+  );
+
+  // 点「回复」后把输入框滚进视野并聚焦，不等用户自己往下翻。
+  useEffect(() => {
+    if (!replyOpen) return;
+    replyFormRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    const timer = window.setTimeout(() => replyBodyRef.current?.focus(), 120);
+    return () => window.clearTimeout(timer);
+  }, [replyOpen]);
+
+  // 换邮件时清掉上一封测出的高度，避免新正文套着旧高度闪一下。
+  useEffect(() => {
+    setFrameHeight(null);
+  }, [detailId, paper]);
+
+  // 正文 iframe 只认自己的 contentWindow 发来的高度，别的窗口发什么都不理。
+  useEffect(() => {
+    const onMessage = (event: MessageEvent): void => {
+      if (event.source !== frameRef.current?.contentWindow) return;
+      const data = event.data as { type?: string; height?: unknown } | null;
+      if (!data || data.type !== "mb-frame-height" || typeof data.height !== "number") return;
+      const next = Math.max(80, Math.min(20_000, Math.round(data.height)));
+      setFrameHeight((current) => (current === next ? current : next));
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
 
   // 切邮件 = 结束上一封的回复草稿，避免把内容发给下一位发件人。
   useEffect(() => {
     setReplyOpen(false);
     setReplyBusy(false);
     setReplyError(null);
-    setReplyTo(detail?.fromAddress ?? "");
-    setReplySubject(detail?.subject ? `Re: ${detail.subject}` : "");
+    setReplyTo(headFromAddress);
+    setReplySubject(headSubject ? `Re: ${headSubject}` : "");
     setReplyBody("");
+    // 只在换邮件时重置；详情从 summary 换成完整正文不该清掉用户刚输入的回复。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detailId]);
 
   // AI 起草完成：打开回复框并填进正文。只在草稿对象变化时执行，
@@ -115,15 +193,15 @@ export default function MailDetailView({
   }, [aiDraft]);
 
   const openReply = (): void => {
-    if (detail) {
-      if (!replyTo) setReplyTo(detail.fromAddress);
-      if (!replySubject) setReplySubject(detail.subject ? `Re: ${detail.subject}` : "");
+    if (head) {
+      if (!replyTo) setReplyTo(headFromAddress);
+      if (!replySubject) setReplySubject(headSubject ? `Re: ${headSubject}` : "");
     }
     setReplyOpen(true);
   };
 
   const send = async (): Promise<void> => {
-    if (!detail || replyBusy) return;
+    if (!head || replyBusy) return;
     const recipients = parseAddressList(replyTo, "请填写回复收件人。");
     if (!recipients.ok) {
       setReplyError(recipients.error);
@@ -136,12 +214,12 @@ export default function MailDetailView({
     setReplyBusy(true);
     setReplyError(null);
     const sent = await onSendReply({
-      accountId: detail.accountId,
+      accountId: headAccountId,
       to: recipients.addresses,
-      subject: replySubject.trim() || (detail.subject ? `Re: ${detail.subject}` : "Re:"),
+      subject: replySubject.trim() || (headSubject ? `Re: ${headSubject}` : "Re:"),
       bodyText: replyBody,
       // 串线程要用本地行的 id：主进程据此回查 RFC Message-ID 再写 In-Reply-To。
-      replyToMessageId: detail.id,
+      replyToMessageId: headId ?? "",
     });
     setReplyBusy(false);
     if (sent) {
@@ -150,13 +228,13 @@ export default function MailDetailView({
     }
   };
 
-  /** 三个动作都要能定位到本地这封邮件；详情回来之前按钮保持禁用。 */
+  /** 需要完整详情（正文/附件/分类）的动作等详情回来再启用；回复与归档用列表行就够。 */
   const noMessageId = !detail?.id;
 
   return (
     <article className="mb-detail" aria-label="邮件阅读区">
       <header className="mb-detail-actions">
-        <button type="button" className="mb-detail-btn" disabled={!detail} onClick={openReply}>回复</button>
+        <button type="button" className="mb-detail-btn" disabled={!head} onClick={openReply}>回复</button>
         <button
           type="button"
           className="mb-detail-btn"
@@ -177,27 +255,33 @@ export default function MailDetailView({
           <UiIcon name="sparkles" size={11} />
           {translating ? "翻译中…" : "AI 翻译"}
         </button>
-        <button
-          type="button"
-          className="mb-detail-btn"
-          disabled={!detail || noMessageId || dotsBusy}
-          title={noMessageId ? "还没有选中邮件" : "把回复/后续动作交给 Dots 追踪"}
-          onClick={onTrackDots}
-        >
-          {dotsBusy ? "提交中…" : "交给 Dots 追踪"}
+        <button type="button" className="mb-detail-btn" disabled={!head} onClick={onArchive}>
+          {headFolderKind === "archive" ? "取消归档" : "归档"}
         </button>
-        <button
-          type="button"
-          className="mb-detail-btn"
-          disabled={!detail || noMessageId || taskBusy}
-          title={noMessageId ? "还没有选中邮件" : "用这封邮件建一个任务"}
-          onClick={onCreateTask}
-        >
-          {taskBusy ? "创建中…" : "转成任务"}
-        </button>
-        <button type="button" className="mb-detail-btn" disabled={!detail} onClick={onArchive}>
-          {detail?.folderKind === "archive" ? "取消归档" : "归档"}
-        </button>
+        {/* 低频动作收进「更多」：顶栏只留阅读时最常用的四个按钮。 */}
+        <details className="mb-more">
+          <summary className="mb-detail-btn" aria-disabled={!detail}>更多</summary>
+          <div className="mb-more-menu" role="menu">
+            <button
+              type="button"
+              role="menuitem"
+              className="mb-link-btn"
+              disabled={!detail || noMessageId || dotsBusy}
+              onClick={onTrackDots}
+            >
+              {dotsBusy ? "提交中…" : "交给 Dots 追踪"}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="mb-link-btn"
+              disabled={!detail || noMessageId || taskBusy}
+              onClick={onCreateTask}
+            >
+              {taskBusy ? "创建中…" : "转成任务"}
+            </button>
+          </div>
+        </details>
         <span className="mb-detail-nav">
           <button
             type="button"
@@ -223,48 +307,51 @@ export default function MailDetailView({
       </header>
 
       {error && <div className="mb-pane-error" role="alert">{error}</div>}
-      {!detail && !error && (
+      {!head && !error && (
         <div className="mb-empty-detail">
           {loading ? "正在读取邮件…" : "选择一封邮件开始阅读"}
         </div>
       )}
 
-      {detail && (
+      {head && (
         <div className="mb-detail-scroll">
-          <h2 className="mb-detail-subject">{detail.subject || "（无主题）"}</h2>
+          <h2 className="mb-detail-subject">{headSubject || "（无主题）"}</h2>
 
-          {(detail.aiCategory || detail.aiSummary) && (
+          {detail && (detail.aiCategory || detail.aiSummary) && (
             <div className="mb-ai-card">
               {detail.aiCategory && <span className="mb-ai-tag">{MAIL_AI_CATEGORY_LABELS[detail.aiCategory]}</span>}
               {detail.aiSummary && <p>{detail.aiSummary}</p>}
             </div>
           )}
 
-          <details className="mb-sender" open>
+          {/* 默认折叠成一行：发件人 + 时间，点开才看完整 From/To/Cc。 */}
+          <details className="mb-sender">
             <summary>
-              <span className="mb-sender-name">{detail.fromName || detail.fromAddress}</span>
-              <span className="mb-sender-line">{detail.fromAddress}</span>
-              <span className="mb-sender-time">{formatMailDateTime(detail.receivedAt)}</span>
+              <span className="mb-sender-name">{headFromName || headFromAddress}</span>
+              <span className="mb-sender-line">{headFromAddress}</span>
+              <span className="mb-sender-time">{formatMailDateTime(headReceivedAt)}</span>
             </summary>
-            <dl className="mb-sender-body">
-              <div className="mb-sender-row">
-                <dt>发件人</dt>
-                <dd>{formatAddress(detail.fromName, detail.fromAddress)}</dd>
-              </div>
-              <div className="mb-sender-row">
-                <dt>收件人</dt>
-                <dd>{detail.to.length > 0 ? detail.to.map((item) => formatAddress(item.name, item.address)).join("，") : "（无）"}</dd>
-              </div>
-              {detail.cc.length > 0 && (
+            {detail && (
+              <dl className="mb-sender-body">
                 <div className="mb-sender-row">
-                  <dt>抄送</dt>
-                  <dd>{detail.cc.map((item) => formatAddress(item.name, item.address)).join("，")}</dd>
+                  <dt>发件人</dt>
+                  <dd>{formatAddress(detail.fromName, detail.fromAddress)}</dd>
                 </div>
-              )}
-            </dl>
+                <div className="mb-sender-row">
+                  <dt>收件人</dt>
+                  <dd>{detail.to.length > 0 ? detail.to.map((item) => formatAddress(item.name, item.address)).join("，") : "（无）"}</dd>
+                </div>
+                {detail.cc.length > 0 && (
+                  <div className="mb-sender-row">
+                    <dt>抄送</dt>
+                    <dd>{detail.cc.map((item) => formatAddress(item.name, item.address)).join("，")}</dd>
+                  </div>
+                )}
+              </dl>
+            )}
           </details>
 
-          {translation && translation.id === detail.id && (
+          {detail && translation && translation.id === detail.id && (
             <section className="mb-translation" aria-label="AI 译文">
               <header>
                 <span className="mb-translation-title">AI 译文</span>
@@ -274,34 +361,60 @@ export default function MailDetailView({
             </section>
           )}
 
-          <div className="mb-body">
-            <div className="mb-body-tools">
-              <span className="mb-body-tools-label">
-                外部图片默认已拦截（防追踪像素）
-              </span>
-              <button
-                type="button"
-                className="mb-link-btn"
-                onClick={() => setShowImages((current) => !current)}
-              >
-                {showImages ? "拦截外部图片" : "显示外部图片"}
-              </button>
+          {detail ? (
+            <div className="mb-body">
+              <div className="mb-body-tools">
+                {hasRemoteImages && (
+                  <span className="mb-body-tools-label">
+                    外部图片默认已拦截（防追踪像素）
+                  </span>
+                )}
+                <span className="mb-body-tools-actions">
+                  {hasRemoteImages && (
+                    <button
+                      type="button"
+                      className="mb-link-btn"
+                      onClick={() => setShowImages((current) => !current)}
+                    >
+                      {showImages ? "拦截外部图片" : "显示外部图片"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="mb-link-btn"
+                    onClick={() => setPaper((current) => (current === "light" ? "dark" : "light"))}
+                  >
+                    {paper === "light" ? "深色正文" : "浅色正文"}
+                  </button>
+                </span>
+              </div>
+              {detail.bodyHtml ? (
+                <iframe
+                  ref={frameRef}
+                  className="mb-body-frame"
+                  title={`邮件正文：${detail.subject || "无主题"}`}
+                  srcDoc={frame}
+                  // 只放行脚本用于高度上报；沙箱不给同源权限，脚本读不到宿主。
+                  sandbox="allow-scripts"
+                  referrerPolicy="no-referrer"
+                  scrolling="no"
+                  style={frameHeight ? { height: `${frameHeight}px` } : undefined}
+                />
+              ) : (
+                <pre className="mb-body-text">{detail.bodyText?.trim() || "（没有可显示的正文）"}</pre>
+              )}
             </div>
-            {detail.bodyHtml ? (
-              <iframe
-                className="mb-body-frame"
-                title={`邮件正文：${detail.subject || "无主题"}`}
-                srcDoc={frameDocument(detail.bodyHtml, showImages)}
-                sandbox=""
-                referrerPolicy="no-referrer"
-              />
-            ) : (
-              <pre className="mb-body-text">{detail.bodyText?.trim() || "（没有可显示的正文）"}</pre>
-            )}
-          </div>
-          {detail.bodyTruncated && <p className="mb-note">正文已截断，只显示前一部分内容。</p>}
+          ) : (
+            // 头部与操作栏已经用列表行渲染出来了，正文区只放骨架：不闪白、也不挤动布局。
+            <div className="mb-body mb-body-skeleton" role="status" aria-live="polite" aria-label="正在加载邮件正文">
+              <span className="mb-skeleton-line" />
+              <span className="mb-skeleton-line" />
+              <span className="mb-skeleton-line mb-skeleton-line--short" />
+            </div>
+          )}
+          {detail?.bodyTruncated && <p className="mb-note">正文已截断，只显示前一部分内容。</p>}
 
-          {detail.attachments.length > 0 && (
+          {detail && detail.attachments.length > 0 && (
             <div className="mb-attachments" aria-label="附件">
               {detail.attachments.map((attachment) => (
                 <button
@@ -319,17 +432,18 @@ export default function MailDetailView({
             </div>
           )}
 
-          {replyOpen && (
+          {replyOpen && head && (
             <form
               className="mb-reply"
+              ref={replyFormRef}
               aria-label="行内回复"
               onSubmit={(event) => {
                 event.preventDefault();
                 void send();
               }}
             >
-              <span className="mb-reply-title">回复 {detail.fromName || detail.fromAddress}</span>
-              {aiDraft?.fallback && aiDraft.id === detail.id && (
+              <span className="mb-reply-title">回复 {headFromName || headFromAddress}</span>
+              {aiDraft?.fallback && aiDraft.id === headId && (
                 <p className="mb-reply-hint" role="note">
                   模型暂不可用，已填入本地模板草稿；请按实际情况修改后再发送。
                 </p>
@@ -344,7 +458,12 @@ export default function MailDetailView({
               </label>
               <label className="mb-field">
                 <span>正文</span>
-                <textarea value={replyBody} onChange={(event) => setReplyBody(event.target.value)} placeholder="写回复内容…" />
+                <textarea
+                  ref={replyBodyRef}
+                  value={replyBody}
+                  onChange={(event) => setReplyBody(event.target.value)}
+                  placeholder="写回复内容…"
+                />
               </label>
               {replyError && <div className="mb-dialog-error" role="alert">{replyError}</div>}
               <div className="mb-reply-actions">
@@ -370,3 +489,5 @@ export default function MailDetailView({
     </article>
   );
 }
+
+export default memo(MailDetailView);

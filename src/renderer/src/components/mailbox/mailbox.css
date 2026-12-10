@@ -278,8 +278,27 @@
   opacity: 0.45;
 }
 
-.mb-account-row[draggable="true"] {
+/* 拖拽把手：只在 hover 时出现，点选账号不会被拖拽手势吞掉。 */
+.mb-account-drag {
+  flex: none;
+  width: 12px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0;
   cursor: grab;
+  user-select: none;
+}
+
+.mb-account-line:hover .mb-account-drag {
+  opacity: 0.8;
+}
+
+.mb-account-drag:active {
+  cursor: grabbing;
 }
 
 /* 账号行右侧的「⋯ 设置」：平时淡出，hover 该行才出现。 */
@@ -698,8 +717,9 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: none;
-  width: 132px;
+  /* 搜索框吃满整行：账号筛选已经挪到左侧，标题行不再和它抢宽度。 */
+  flex: 1;
+  min-width: 0;
   padding: 0 8px;
   min-height: 26px;
   border: 1px solid var(--border);
@@ -811,6 +831,13 @@
   cursor: pointer;
 }
 
+/* 分页：给「加载更多」一个居中的落点，不再用一行说明文字封顶。 */
+.mb-load-more {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0 10px;
+}
+
 .mb-clear-search:hover {
   background: var(--surface-hover);
   color: var(--fg);
@@ -865,10 +892,14 @@
 
 .mb-row {
   position: relative;
+  /* 长列表用浏览器原生渲染跳过：滚出视口后不再重排，不需要额外虚拟列表依赖。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 92px;
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 8px 9px 7px;
+  /* 右侧给悬停快捷操作留位，正文不会被按钮压住。 */
+  padding: 8px 74px 7px 9px;
   border: 1px solid transparent;
   border-radius: 8px;
   color: var(--fg-secondary);
@@ -894,6 +925,84 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+
+/* 三层列表：第一行发件人/时间，第二行主题，第三行摘要（两行截断）。 */
+.mb-row-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mb-row-star-mark {
+  flex: none;
+  color: var(--palette-accent);
+}
+
+.mb-row-attach {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--fg-muted);
+  font-size: 9.5px;
+  line-height: 15px;
+}
+
+/* 快捷操作：默认不占视觉，hover/键盘聚焦才浮出。 */
+.mb-row-actions {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: flex;
+  gap: 2px;
+  padding-left: 14px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 90ms ease;
+  background: linear-gradient(90deg, transparent, var(--surface-elevated) 28%);
+}
+
+.mb-row:hover .mb-row-actions,
+.mb-row:focus-within .mb-row-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.mb-row-action {
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: var(--surface-elevated);
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.mb-row-action:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
+.mb-row-action.is-on {
+  color: var(--palette-accent);
+}
+
+/* 复选框默认隐藏：hover、多选态或已勾选时才出现，行首保持干净。 */
+.mb-row .mb-select-box {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mb-row:hover .mb-select-box,
+.mb-row .mb-select-box.is-on,
+.mb-rows.has-selection .mb-select-box {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .mb-unread-dot {
@@ -1009,12 +1118,15 @@
 }
 
 .mb-row-snippet {
+  display: -webkit-box;
   overflow: hidden;
   font-size: 11px;
   line-height: 1.5;
   color: var(--fg-muted);
   text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
 }
 
 .mb-row.is-unread .mb-row-from,
@@ -1158,6 +1270,47 @@
   font-size: 13px;
 }
 
+/* 低频动作的「更多」菜单：顶栏保持四个高频按钮。 */
+.mb-more {
+  position: relative;
+}
+
+.mb-more > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.mb-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.mb-more[open] > summary {
+  background: var(--surface-hover);
+}
+
+.mb-more-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 132px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-elevated);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+}
+
+.mb-more-menu .mb-link-btn {
+  justify-content: flex-start;
+  padding: 4px 6px;
+  border-radius: 6px;
+  text-align: left;
+}
+
 .mb-detail-scroll {
   flex: 1;
   min-height: 0;
@@ -1279,6 +1432,32 @@
   min-width: 0;
 }
 
+/* 正文回包前的骨架：头部与操作栏已经可用，只让正文区等。 */
+.mb-body-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 180px;
+  padding-top: 14px;
+}
+
+.mb-skeleton-line {
+  display: block;
+  height: 12px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+  animation: mb-skeleton-pulse 1.4s ease-in-out infinite;
+}
+
+.mb-skeleton-line--short {
+  width: 58%;
+}
+
+@keyframes mb-skeleton-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
 .mb-body-tools {
   display: flex;
   align-items: center;
@@ -1324,10 +1503,18 @@
 
 .mb-body-frame {
   width: 100%;
-  height: min(70vh, 720px);
+  /* 高度由正文脚本回传后内联写入；未测出前给个最小高度，外层是唯一滚动条。 */
+  min-height: 96px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface-elevated);
+}
+
+.mb-body-tools-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .mb-body-text {

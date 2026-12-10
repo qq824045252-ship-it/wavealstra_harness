@@ -75,6 +75,8 @@ export interface MailServiceDeps {
   discover?: (emailOrDomain: string) => Promise<MailDiscoveredServer | null>;
   /** 模型是否已配置；决定「AI 起草回复」是按模型还是按模板走。 */
   aiAvailable?: () => boolean;
+  /** 首屏正文后台预热；测试环境默认关闭，避免和断言抢请求。 */
+  prefetch?: boolean;
 }
 
 export type MailChangeReason = "sync" | "account" | "group" | "flags" | "ai" | "dots";
@@ -112,14 +114,19 @@ export class MailService {
   }
 
   list(query: MailListQuery): MailListResult {
-    return this.deps.repository.listMessages(query);
+    const result = this.deps.repository.listMessages(query);
+    // 首屏正文后台预热：用户点开时直接命中缓存。失败静默，不改任何可见状态。
+    if (this.deps.prefetch) this.deps.sync.prefetchRecent(12);
+    return result;
   }
 
   async detail(messageId: string, options: { markRead?: boolean } = {}): Promise<MailMessageDetail | null> {
     const resolved = this.deps.repository.resolveMessageId(messageId);
     if (!resolved) return null;
+    // 只有「原本未读、这次真的变成已读」才广播；已读邮件点开不该再触发一轮全局刷新。
+    const wasUnread = !(this.deps.repository.getMessageRow(resolved)?.isRead ?? true);
     const detail = await this.deps.sync.detail(resolved, options);
-    if (detail && options.markRead) this.touch(detail.accountId, "flags");
+    if (detail && options.markRead && wasUnread) this.touch(detail.accountId, "flags");
     return detail;
   }
 
@@ -416,26 +423,35 @@ export class MailService {
     return result;
   }
 
+  /**
+   * 定时后台同步：只在真有新邮件或出错时广播，平时安静轮询不刷界面。
+   * 与手动 `sync()` 分开，避免每 10 分钟把列表重查一遍。
+   */
+  async backgroundSync(): Promise<{ ok: boolean; newMessages: number }> {
+    const result = await this.deps.sync.syncAll({});
+    if (result.newMessages > 0 || !result.ok) this.touch(null, "sync");
+    return { ok: result.ok, newMessages: result.newMessages };
+  }
+
   async send(input: MailSendInput): Promise<MailSendResult> {
     const result = await this.deps.sync.send(input);
     if (result.ok) this.touch(input.accountId, "sync");
     return result;
   }
 
-  /**
-   * 附件另存的源文件：只有跟着正文一起缓存过才有路径。
-   * 超过 8MB 的附件只留元数据，这里如实报「未缓存」而不是给空文件。
-   */
+  /** 附件保存对话框需要的文件名与（可能尚未缓存的）源路径。 */
   attachmentSource(messageId: string, attachmentId: string): { filename: string; sourcePath: string } {
     const attachment = this.deps.repository.listAttachments(messageId).find((item) => item.id === attachmentId);
     if (!attachment) throw new Error("附件不存在或已被删除。");
-    if (!attachment.cachedPath) throw new Error("这个附件还没有缓存到本机：请先打开邮件让它随正文缓存，再重试。");
-    return { filename: attachment.filename, sourcePath: attachment.cachedPath };
+    return { filename: attachment.filename, sourcePath: attachment.cachedPath ?? "" };
   }
 
   /** 复制到用户选的路径；同名覆盖由调用方的保存对话框决定。 */
   async saveAttachmentTo(messageId: string, attachmentId: string, targetPath: string): Promise<void> {
-    const { sourcePath } = this.attachmentSource(messageId, attachmentId);
+    const attachment = this.deps.repository.listAttachments(messageId).find((item) => item.id === attachmentId);
+    if (!attachment) throw new Error("附件不存在或已被删除。");
+    // 附件不再随正文一起下载：用户点了保存才按 part 拉一次，之后走本地缓存。
+    const sourcePath = attachment.cachedPath ?? await this.deps.sync.ensureAttachmentCached(messageId, attachmentId);
     await copyFile(sourcePath, targetPath);
   }
 

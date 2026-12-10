@@ -124,6 +124,7 @@ export function createMailRuntime(deps: MailRuntimeDeps): MailRuntime {
     },
     gwsGoogle: { profile: () => readGwsGoogleProfile() },
     aiAvailable: () => deps.agent.hasDefaultModelForDrafts(),
+    prefetch: true,
     createTask: deps.createTask,
   });
   service.setChangeListener((accountId, reason) => {
@@ -133,7 +134,13 @@ export function createMailRuntime(deps: MailRuntimeDeps): MailRuntime {
   // 标记补偿队列：本地先改、远端失败后按指数退避每分钟重试；队列在 SQLite 里，重启不丢。
   const flagTimer = setInterval(() => { void sync.drainFlagRetries().catch(() => undefined); }, 60_000);
   flagTimer.unref?.();
-  deps.onQuit(() => clearInterval(flagTimer));
+  // 后台增量同步：安静轮询，只有新邮件/出错才广播（手动同步仍走 sync()）。
+  const syncTimer = setInterval(() => { void service.backgroundSync().catch(() => undefined); }, 10 * 60_000);
+  syncTimer.unref?.();
+  deps.onQuit(() => {
+    clearInterval(flagTimer);
+    clearInterval(syncTimer);
+  });
   // 旧 dots/imap-accounts.json 的密码按邮箱地址搬到 mail/credentials.json；原文件不动。
   void migrateLegacyForAccounts(dir, repository.listAccounts(), normalizeDotsSettings(deps.settings()).imap.accounts)
     .then(migrated => { if (migrated.length) console.info(`[mail] 已迁移 Dots IMAP 凭据：${migrated.join(", ")}`); })

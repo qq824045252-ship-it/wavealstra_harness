@@ -39,6 +39,21 @@ interface SealedFile {
 const credentialsFile = (dir: string): string => join(dir, "mail", "credentials.json");
 const legacyDotsFile = (dir: string): string => join(dir, "dots", "imap-accounts.json");
 
+/**
+ * 进程内明文缓存：凭据文件只在一处写，热路径（每次同步/打开邮件）不必反复读盘 +
+ * `safeStorage.decryptString()`。按 cipher 分表，测试注入的临时 cipher 不会串味。
+ */
+const cacheByCipher = new WeakMap<MailCredentialCipher, Map<string, Record<string, MailSecrets>>>();
+
+function cacheFor(cipher: MailCredentialCipher): Map<string, Record<string, MailSecrets>> {
+  let cache = cacheByCipher.get(cipher);
+  if (!cache) {
+    cache = new Map();
+    cacheByCipher.set(cipher, cache);
+  }
+  return cache;
+}
+
 async function readSealed<T>(path: string, cipher: MailCredentialCipher, fallback: T): Promise<T> {
   if (!cipher.available()) return fallback;
   try {
@@ -62,7 +77,12 @@ export async function readMailSecrets(
   dir: string,
   cipher: MailCredentialCipher = defaultCipher,
 ): Promise<Record<string, MailSecrets>> {
-  return readSealed<Record<string, MailSecrets>>(credentialsFile(dir), cipher, {});
+  const cache = cacheFor(cipher);
+  const cached = cache.get(dir);
+  if (cached) return cached;
+  const loaded = await readSealed<Record<string, MailSecrets>>(credentialsFile(dir), cipher, {});
+  cache.set(dir, loaded);
+  return loaded;
 }
 
 export async function getMailSecret(
@@ -81,8 +101,9 @@ export async function saveMailCredential(
   cipher: MailCredentialCipher = defaultCipher,
 ): Promise<void> {
   const all = await readMailSecrets(dir, cipher);
-  all[accountId] = { ...all[accountId], ...secrets };
-  await writeSealed(credentialsFile(dir), all, cipher);
+  const next = { ...all, [accountId]: { ...all[accountId], ...secrets } };
+  await writeSealed(credentialsFile(dir), next, cipher);
+  cacheFor(cipher).set(dir, next);
 }
 
 export async function clearMailCredential(
@@ -92,9 +113,11 @@ export async function clearMailCredential(
 ): Promise<void> {
   const all = await readMailSecrets(dir, cipher);
   if (!(accountId in all)) return;
-  delete all[accountId];
-  if (Object.keys(all).length) await writeSealed(credentialsFile(dir), all, cipher);
+  const next = { ...all };
+  delete next[accountId];
+  if (Object.keys(next).length) await writeSealed(credentialsFile(dir), next, cipher);
   else await rm(credentialsFile(dir), { force: true });
+  cacheFor(cipher).set(dir, next);
 }
 
 export async function mailCredentialState(

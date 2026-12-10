@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { UiIcon } from "@mybuddy/shared/icons";
 import type { MailAccount, MailGroup, MailSnapshot } from "@shared/mail-domain";
 import { mailGroupViewId, parseMailView } from "@shared/mail-domain";
@@ -41,7 +41,7 @@ export interface MailboxSidebarProps {
  * 邮箱左栏：聚合视图、分组/账号树、写邮件与同步入口。
  * 账号行可拖拽到分组上完成归类；点击账号则是「按账号筛选」。
  */
-export default function MailboxSidebar({
+function MailboxSidebar({
   snapshot,
   view,
   activeAccountId = null,
@@ -85,19 +85,6 @@ export default function MailboxSidebar({
 
   const groupIsOpen = (group: MailGroup): boolean => expandedGroups[group.id] ?? currentGroupId === group.id;
 
-  const dragProps = (account: MailAccount): Record<string, unknown> => ({
-    draggable: ready,
-    onDragStart: (event: React.DragEvent<HTMLButtonElement>) => {
-      event.dataTransfer.setData(DRAG_TYPE, account.id);
-      event.dataTransfer.effectAllowed = "move";
-      setDraggingAccount(account.id);
-    },
-    onDragEnd: () => {
-      setDraggingAccount(null);
-      setDropTarget(null);
-    },
-  });
-
   /** 分组行与「未分组」标题都接受拖放；返回可直接摊开的 handler 集合。 */
   const dropProps = (group: MailGroup | null): Record<string, unknown> => {
     const key = group?.id ?? UNASSIGNED_KEY;
@@ -125,6 +112,30 @@ export default function MailboxSidebar({
       const label = account.label || account.email;
       return (
         <div key={account.id} className="mb-account-line">
+          {/*
+            拖拽只挂在左侧把手上：整行 draggable 会把「轻点切换账号」吞成拖拽，
+            在触控板和鼠标上都是一次点击没反应的手感。
+          */}
+          <span
+            className="mb-account-drag"
+            role="button"
+            tabIndex={-1}
+            draggable={ready}
+            title={`拖动 ${label} 到分组`}
+            aria-label={`拖动 ${label} 到分组`}
+            onDragStart={(event) => {
+              event.dataTransfer.setData(DRAG_TYPE, account.id);
+              event.dataTransfer.effectAllowed = "move";
+              setDraggingAccount(account.id);
+            }}
+            onDragEnd={() => {
+              setDraggingAccount(null);
+              setDropTarget(null);
+            }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            ⠿
+          </span>
           <DesktopSectionRow
             className={draggingAccount === account.id ? "mb-account-row is-dragging" : "mb-account-row"}
             active={activeAccountId === account.id}
@@ -138,7 +149,6 @@ export default function MailboxSidebar({
                 : { background: account.color ?? "var(--palette-accent)" }}
             />}
             meta={unread > 0 ? <span className="mb-count">{unread}</span> : undefined}
-            {...dragProps(account)}
           >
             {/* 显示名优先：重命名后立刻能在侧栏看到，email 只在没有名字时顶上。 */}
             <span className={account.label && account.label !== account.email ? "mb-account-label" : undefined}>
@@ -286,3 +296,5 @@ export default function MailboxSidebar({
     </div>
   );
 }
+
+export default memo(MailboxSidebar);

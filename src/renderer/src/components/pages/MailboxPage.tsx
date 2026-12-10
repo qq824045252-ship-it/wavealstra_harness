@@ -5,7 +5,7 @@
  * 所有异步请求都带「代际守卫」：切视图、切搜索、切选中邮件或组件卸载都会推进代际，
  * 过期回包不允许写入状态（与旧版 `useReceipt` 的 generation ref 同一套写法）。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { UiIcon } from "@mybuddy/shared/icons";
 import type {
   MailAccount,
@@ -33,7 +33,8 @@ import { resolveMailShortcut } from "@/components/mailbox/mailShortcuts";
 import "../mailbox/mailbox.css";
 
 const LIST_STORAGE_KEY = "mybuddy.mailbox.listWidth";
-const LIST_LIMIT = 100;
+/** 每页条数；「加载更多」按 offset 追加，不再用 100 封静默封顶。 */
+const PAGE_SIZE = 50;
 
 const VIEW_TITLES: Record<MailViewKind, string> = {
   all: "全部收件箱",
@@ -56,7 +57,7 @@ function readStoredWidth(): number {
   }
 }
 
-export default function MailboxPage(): React.JSX.Element {
+function MailboxPage(): React.JSX.Element {
   const client = mailClient();
   const [snapshot, setSnapshot] = useState<MailSnapshot | null>(null);
   const [snapshotError, setSnapshotError] = useState<string | null>(null);
@@ -69,6 +70,7 @@ export default function MailboxPage(): React.JSX.Element {
   const [editingGroup, setEditingGroup] = useState<MailGroup | null>(null);
   const [list, setList] = useState<MailListResult | null>(null);
   const [listLoading, setListLoading] = useState(false);
+  const [listMoreLoading, setListMoreLoading] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<MailMessageDetail | null>(null);
@@ -88,7 +90,15 @@ export default function MailboxPage(): React.JSX.Element {
   const searchRef = useRef<HTMLInputElement | null>(null);
   const generation = useRef({ snapshot: 0, list: 0, detail: 0 });
   const reloadSnapshotRef = useRef<() => Promise<void>>(async () => undefined);
-  const loadListRef = useRef<() => Promise<void>>(async () => undefined);
+  const loadListRef = useRef<(options?: { silent?: boolean }) => Promise<void>>(async () => undefined);
+  /** 列表的最新值：异步回调里要拿「点击前」的未读状态，不能依赖闭包里的旧 state。 */
+  const listRef = useRef<MailListResult | null>(null);
+  /** 快照的最新值：乐观更新失败时用它回滚。 */
+  const snapshotRef = useRef<MailSnapshot | null>(null);
+  /** 切视图/切账号后，等新列表回来再决定选中项（保留原选中或选首封）。 */
+  const autoSelectPending = useRef(false);
+  /** 自动选中首封时不要顺手标已读，避免切个视图就吃掉未读数。 */
+  const markReadOnOpen = useRef(true);
 
   // 卸载后所有在途回包作废。
   useEffect(
@@ -122,31 +132,49 @@ export default function MailboxPage(): React.JSX.Element {
     }
   }, []);
 
-  const loadList = useCallback(async (): Promise<void> => {
+  const loadList = useCallback(async (options: { silent?: boolean; append?: boolean } = {}): Promise<void> => {
     const api = mailClient();
     if (!api) return;
     const current = ++generation.current.list;
-    setListLoading(true);
+    const offset = options.append ? (listRef.current?.messages.length ?? 0) : 0;
+    if (options.append) setListMoreLoading(true);
+    else if (!options.silent) setListLoading(true);
     try {
       const result = await api.list({
         view,
         ...(accountFilter ? { accountIds: [accountFilter] } : {}),
         ...(search ? { search } : {}),
-        limit: LIST_LIMIT,
+        limit: PAGE_SIZE,
+        ...(offset > 0 ? { offset } : {}),
       });
       if (current !== generation.current.list) return;
-      setList(result);
+      if (options.append) {
+        setList((previous) => {
+          if (!previous) return result;
+          const seen = new Set(previous.messages.map((message) => message.id));
+          return {
+            ...result,
+            messages: [...previous.messages, ...result.messages.filter((message) => !seen.has(message.id))],
+          };
+        });
+      } else {
+        setList(result);
+      }
       setListError(null);
     } catch (cause) {
       if (current !== generation.current.list) return;
       setListError(mailErrorMessage(cause, "加载邮件列表失败。"));
     } finally {
-      if (current === generation.current.list) setListLoading(false);
+      if (current !== generation.current.list) return;
+      if (options.append) setListMoreLoading(false);
+      else if (!options.silent) setListLoading(false);
     }
   }, [view, accountFilter, search]);
 
   reloadSnapshotRef.current = reloadSnapshot;
   loadListRef.current = loadList;
+  listRef.current = list;
+  snapshotRef.current = snapshot;
 
   useEffect(() => {
     if (!client) return;
@@ -158,13 +186,15 @@ export default function MailboxPage(): React.JSX.Element {
     void loadListRef.current();
   }, [client, loadList]);
 
-  // 主进程推送：同步完成 / 账号状态 / 未读数变化时整体刷新。
+  // 主进程推送：同步完成 / 账号或分组变化时才整体刷新。
+  // flags 是本地操作的回声，列表已经乐观更新过，再查一遍只会让界面抖动。
   useEffect(() => {
     const api = mailClient();
     if (!api) return;
     // 去抖：打开一封邮件会连发「标记已读」等多个事件，逐个全量刷新会让界面发卡。
     let timer: number | undefined;
-    const unsubscribe = api.onChanged(() => {
+    const unsubscribe = api.onChanged((event) => {
+      if (event.reason === "flags") return;
       if (timer) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         void reloadSnapshotRef.current();
@@ -191,9 +221,12 @@ export default function MailboxPage(): React.JSX.Element {
     setDetail((previous) => (previous && previous.id === selectedId ? previous : null));
     setDetailLoading(true);
     setDetailError(null);
+    // 自动选中（切视图/切账号）只展示，不标已读；用户自己点开才标记。
+    const shouldMarkRead = markReadOnOpen.current;
+    markReadOnOpen.current = true;
     void (async () => {
       try {
-        const result = await api.detail({ messageId: selectedId, markRead: true });
+        const result = await api.detail({ messageId: selectedId, markRead: shouldMarkRead });
         if (current !== generation.current.detail) return;
         if (!result) {
           setDetail(null);
@@ -202,7 +235,9 @@ export default function MailboxPage(): React.JSX.Element {
         }
         setDetail(result);
         // 打开即已读：主进程已落库，这里只改本行与计数，不再为一次点击重跑列表查询。
-        if (!result.unread) {
+        // 只有本行原本是未读才扣未读数，否则重复点击会把角标越扣越少。
+        const wasUnread = listRef.current?.messages.find((message) => message.id === result.id)?.unread ?? false;
+        if (!result.unread && wasUnread) {
           setList((previous) => previous && {
             ...previous,
             messages: previous.messages.map((message) =>
@@ -263,11 +298,32 @@ export default function MailboxPage(): React.JSX.Element {
     ? accounts.find((account) => account.id === accountFilter)?.label ?? accountFilter
     : null;
   const selectedIndex = selectedId ? messages.findIndex((message) => message.id === selectedId) : -1;
+  /** 点开邮件的瞬间先用列表行渲染右栏头部，等正文回来再替换，避免整栏闪白。 */
+  const selectedSummary = useMemo(
+    () => (selectedId ? messages.find((message) => message.id === selectedId) ?? null : null),
+    [messages, selectedId],
+  );
   const ready = Boolean(client);
+
+  // 切视图/切账号后：原选中还在新列表里就保留，否则选首封；空列表才清空。
+  useEffect(() => {
+    if (!autoSelectPending.current || !list) return;
+    autoSelectPending.current = false;
+    if (selectedId && messages.some((message) => message.id === selectedId)) return;
+    const first = messages[0];
+    if (!first) {
+      setSelectedId(null);
+      return;
+    }
+    // 自动选中只为展示，不把首封标记成已读。
+    markReadOnOpen.current = false;
+    setSelectedId(first.id);
+  }, [list, messages, selectedId]);
 
   const openMessage = useCallback((messageId: string): void => {
     // 换邮件时丢掉上一封的译文，避免串到新邮件上。
     setTranslation(null);
+    markReadOnOpen.current = true;
     setSelectedId(messageId);
   }, []);
 
@@ -284,8 +340,8 @@ export default function MailboxPage(): React.JSX.Element {
   const changeView = (next: string): void => {
     setView(next);
     setAccountFilter(null);
-    setSelectedId(null);
     setSelectedIds([]);
+    autoSelectPending.current = true;
   };
 
   const selectAccount = (group: MailGroup | null, account: MailAccount): void => {
@@ -293,14 +349,14 @@ export default function MailboxPage(): React.JSX.Element {
     if (accountFilter === account.id) {
       setAccountFilter(null);
       setView(group ? mailGroupViewId(group.id) : "all");
-      setSelectedId(null);
       setSelectedIds([]);
+      autoSelectPending.current = true;
       return;
     }
     setView(group ? mailGroupViewId(group.id) : "all");
     setAccountFilter(account.id);
-    setSelectedId(null);
     setSelectedIds([]);
+    autoSelectPending.current = true;
   };
 
   const toggleSelect = useCallback((messageId: string): void => {
@@ -314,6 +370,14 @@ export default function MailboxPage(): React.JSX.Element {
     const account = accounts.find((item) => item.id === accountId);
     if (!api || !account) return;
     if ((account.groupId ?? null) === groupId) return;
+    // 先把账号挂到新分组，侧栏立刻跟手；失败再回滚。
+    const before = snapshotRef.current;
+    if (before) {
+      setSnapshot({
+        ...before,
+        accounts: before.accounts.map((item) => (item.id === accountId ? { ...item, groupId } : item)),
+      });
+    }
     try {
       await api.updateAccount({
         id: account.id,
@@ -336,8 +400,9 @@ export default function MailboxPage(): React.JSX.Element {
       const groupName = groupId ? groups.find((group) => group.id === groupId)?.name : null;
       setNotice(groupName ? `${account.label || account.email} 已移到「${groupName}」` : `${account.label || account.email} 已移出分组`);
       void reloadSnapshotRef.current();
-      void loadListRef.current();
+      void loadListRef.current({ silent: true });
     } catch (cause) {
+      if (before) setSnapshot(before);
       setNotice(mailErrorMessage(cause, "移动邮箱失败。"));
     }
   };
@@ -392,29 +457,52 @@ export default function MailboxPage(): React.JSX.Element {
     const api = mailClient();
     const ids = targets.map((target) => target.id);
     if (!api || ids.length === 0) return;
-    // 归档/移出当前视图后，右栏不该继续展示这封邮件。
-    if (selectedId && ids.includes(selectedId) && (action === "archive" || action === "unarchive")) {
-      setSelectedId(null);
+    const idSet = new Set(ids);
+    const archived = action === "archive" || action === "unarchive";
+    const beforeList = listRef.current;
+    const beforeSnapshot = snapshotRef.current;
+    const beforeDetail = detail;
+    // 归档/移出当前视图后自动选下一封（末尾则上一封），不要让右栏突然空掉。
+    let nextSelectedId: string | null | undefined;
+    if (archived && selectedId && idSet.has(selectedId) && beforeList) {
+      const rows = beforeList.messages;
+      const index = rows.findIndex((message) => message.id === selectedId);
+      nextSelectedId = (rows[index + 1] ?? rows[index - 1])?.id ?? null;
     }
-    try {
-      const next = await api.setFlags({ messageIds: ids, action });
-      setSnapshot(next);
-    } catch (cause) {
-      setNotice(mailErrorMessage(cause, "更新邮件状态失败。"));
-      return;
-    }
+    // 本地先改：行状态/移除立刻生效，不等待 IPC 往返。
+    setList((previous) => previous && {
+      ...previous,
+      messages: previous.messages.flatMap((message) => {
+        if (!idSet.has(message.id)) return [message];
+        if (archived) return [];
+        return [{
+          ...message,
+          unread: action === "read" ? false : action === "unread" ? true : message.unread,
+          starred: action === "star" ? true : action === "unstar" ? false : message.starred,
+        }];
+      }),
+    });
     setDetail((previous) => {
-      if (!previous || !ids.includes(previous.id)) return previous;
+      if (!previous || !idSet.has(previous.id)) return previous;
       if (action === "read") return { ...previous, unread: false };
       if (action === "unread") return { ...previous, unread: true };
       if (action === "star") return { ...previous, starred: true };
       if (action === "unstar") return { ...previous, starred: false };
       return previous;
     });
-    if (action === "archive") {
-      setSelectedId((current) => (current && ids.includes(current) ? null : current));
+    if (nextSelectedId !== undefined) setSelectedId(nextSelectedId);
+    try {
+      const next = await api.setFlags({ messageIds: ids, action });
+      setSnapshot(next);
+    } catch (cause) {
+      if (beforeList) setList(beforeList);
+      if (beforeSnapshot) setSnapshot(beforeSnapshot);
+      setDetail(beforeDetail);
+      setNotice(mailErrorMessage(cause, "更新邮件状态失败。"));
+      return;
     }
-    void loadListRef.current();
+    // 归档会改变「全部收件箱 / 归档」两个视图的归属，静默对一次账；其余动作本地就是准的。
+    if (archived) void loadListRef.current({ silent: true });
   };
 
   /** 顶部批量操作：作用于当前多选集合，做完清空选择。 */
@@ -428,6 +516,13 @@ export default function MailboxPage(): React.JSX.Element {
   const toggleGroupMuted = async (group: MailGroup): Promise<void> => {
     const api = mailClient();
     if (!api) return;
+    const before = snapshotRef.current;
+    if (before) {
+      setSnapshot({
+        ...before,
+        groups: before.groups.map((item) => (item.id === group.id ? { ...item, muted: !item.muted } : item)),
+      });
+    }
     try {
       const next = await api.updateGroup({
         id: group.id,
@@ -435,6 +530,7 @@ export default function MailboxPage(): React.JSX.Element {
       });
       setSnapshot(next);
     } catch (cause) {
+      if (before) setSnapshot(before);
       setNotice(mailErrorMessage(cause, "更新分组失败。"));
     }
   };
@@ -633,11 +729,14 @@ export default function MailboxPage(): React.JSX.Element {
                 if (!hasUnread) return;
                 void applyFlags(messages.filter((message) => message.unread), "read");
               }}
+              onLoadMore={() => void loadList({ append: true, silent: true })}
+              loadingMore={listMoreLoading}
               width={listWidth}
               onResize={setListWidth}
             />
             <MailDetailView
                 detail={detail}
+                summary={selectedSummary}
                 loading={detailLoading}
                 error={detailError}
                 aiDraft={detailAiDraft}
@@ -654,8 +753,9 @@ export default function MailboxPage(): React.JSX.Element {
                 onTrackDots={() => void trackDots()}
                 onCreateTask={() => void createTask()}
                 onArchive={() => {
-                  if (!detail) return;
-                  void applyFlags([detail], detail.folderKind === "archive" ? "unarchive" : "archive");
+                  const target = detail ?? selectedSummary;
+                  if (!target) return;
+                  void applyFlags([target], target.folderKind === "archive" ? "unarchive" : "archive");
                 }}
                 onSelectAdjacent={selectAdjacent}
                 onSendReply={sendReply}
@@ -707,3 +807,6 @@ export default function MailboxPage(): React.JSX.Element {
     </>
   );
 }
+
+// 后台任务/流式输出会让外壳重渲染；邮箱页没有 props，memo 之后不会被带着一起重绘。
+export default memo(MailboxPage);

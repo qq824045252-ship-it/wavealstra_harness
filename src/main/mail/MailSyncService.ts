@@ -56,6 +56,9 @@ const BODY_CACHE_DIR = "mail/bodies";
 export class MailSyncService {
   private readonly failures = new Map<string, BackoffState>();
   private readonly bodiesDir: string;
+  /** 首屏正文预热：同一封不重复排、整轮最多每 60 秒触发一次。 */
+  private readonly prefetching = new Set<string>();
+  private lastPrefetchAt = 0;
 
   constructor(private readonly deps: MailSyncDeps) {
     this.bodiesDir = join(deps.dir, BODY_CACHE_DIR);
@@ -63,6 +66,35 @@ export class MailSyncService {
 
   private now(): number {
     return this.deps.now?.() ?? Date.now();
+  }
+
+  /**
+   * 低优先级正文预取：列表加载后在后台把首屏未缓存的正文悄悄取回来，
+   * 用户点开时直接命中缓存。失败静默——预取不该影响任何可见状态。
+   */
+  prefetchRecent(limit = 12): void {
+    const now = this.now();
+    if (now - this.lastPrefetchAt < 60_000) return;
+    this.lastPrefetchAt = now;
+    const accountIds = this.deps.repository.listAccounts()
+      .filter((account) => account.syncEnabled)
+      .map((account) => account.id);
+    if (!accountIds.length) return;
+    const recent = this.deps.repository.recentMessages(accountIds, Math.max(1, limit));
+    const queue = recent.filter((summary) => {
+      if (this.prefetching.has(summary.id)) return false;
+      const row = this.deps.repository.getMessageRow(summary.id);
+      return Boolean(row) && !row?.bodyCached;
+    });
+    // 同时最多两个连接，避免和正在跑的同步抢 IMAP 配额。
+    const lanes = [queue.filter((_, index) => index % 2 === 0), queue.filter((_, index) => index % 2 === 1)];
+    void Promise.all(lanes.map(async (lane) => {
+      for (const item of lane) {
+        if (this.prefetching.has(item.id)) continue;
+        this.prefetching.add(item.id);
+        await this.loadBody(item.id).catch(() => undefined).finally(() => this.prefetching.delete(item.id));
+      }
+    })).catch(() => undefined);
   }
 
   /** 距离下次可重试还有多久；0 表示现在就能同步。 */
@@ -243,6 +275,37 @@ export class MailSyncService {
     this.deps.repository.replaceAttachments(messageId, attachments);
     this.deps.onChanged?.(account.id, "ai");
     return { text: payload.text, html: payload.html, truncated: payload.truncated };
+  }
+
+  /**
+   * 附件按需缓存：列表与正文不再整封下载，用户点「另存」时才按 part 取一次。
+   * 取到后落盘并回写 `cached_path`，下次保存直接用本地文件。
+   */
+  async ensureAttachmentCached(messageId: string, attachmentId: string): Promise<string> {
+    const row = this.deps.repository.getMessageRow(messageId);
+    if (!row) throw new Error("邮件不存在或已被删除。");
+    const attachment = this.deps.repository.listAttachments(messageId).find((item) => item.id === attachmentId);
+    if (!attachment) throw new Error("附件不存在或已被删除。");
+    if (attachment.cachedPath) return attachment.cachedPath;
+    if (!attachment.partId) throw new Error("这封邮件的附件缺少 part 标识，无法按需下载。");
+    const account = this.deps.repository.getAccount(row.accountId);
+    if (!account) throw new Error("邮件所属账号已被删除。");
+    const adapter = this.deps.adapters[account.protocol];
+    if (!adapter?.fetchAttachment) throw new Error("这个账号不支持按需下载附件，请重新打开邮件后再试。");
+    const credentials = await this.deps.readCredentials(account.id);
+    if (!credentials && (adapter.requiresCredentials?.(account) ?? true)) throw new Error("账号凭据缺失，请重新填写授权码。");
+    const content = await adapter.fetchAttachment(account, credentials ?? {}, {
+      folderPath: row.folderPath,
+      remoteId: row.uid,
+      partId: attachment.partId,
+    });
+    const dir = join(this.deps.dir, "mail", "attachments", messageId);
+    await mkdir(dir, { recursive: true });
+    const safeName = attachment.filename.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim().slice(0, 80) || "attachment";
+    const filePath = join(dir, `${safeName}`);
+    await writeFile(filePath, content);
+    this.deps.repository.setAttachmentCached(attachment.id, filePath);
+    return filePath;
   }
 
   /** 阅读区 DTO：正文 + 附件 + 账号/分组上下文一次给全。 */

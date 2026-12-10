@@ -1,8 +1,8 @@
 {
   "scope": "src/main/**",
-  "mainRegistrations": 639,
-  "allRegistrations": 661,
-  "uniqueChannels": 639,
+  "mainRegistrations": 642,
+  "allRegistrations": 664,
+  "uniqueChannels": 642,
   "channels": [
     "agent:abort",
     "agent:abortCompaction",
@@ -181,6 +181,7 @@
     "btw:keepalive",
     "btw:prompt",
     "btw:start",
+    "cadcraft:copy",
     "cadcraft:open",
     "captureMode:enter",
     "captureMode:exit",
@@ -541,8 +542,10 @@
     "notification:markAllRead",
     "notification:markRead",
     "notification:unreadCount",
+    "office-use:action",
     "office-use:bounds",
     "office-use:close",
+    "office-use:copy",
     "office-use:open",
     "perf:mark",
     "plugins:openDirectory",
@@ -661,7 +664,7 @@
       {
         "channel": "artifact-domain:get",
         "entries": [
-          "src/main/index.ts:3446",
+          "src/main/index.ts:3396",
           "scripts/wave5-real-open-e2e.ts:273"
         ],
         "foreign": [
@@ -671,7 +674,7 @@
       {
         "channel": "artifact-domain:list",
         "entries": [
-          "src/main/index.ts:3450",
+          "src/main/index.ts:3400",
           "scripts/wave5-real-open-e2e.ts:269"
         ],
         "foreign": [
@@ -681,7 +684,7 @@
       {
         "channel": "artifact-domain:snapshot",
         "entries": [
-          "src/main/index.ts:3454",
+          "src/main/index.ts:3404",
           "scripts/wave5-real-open-e2e.ts:266"
         ],
         "foreign": [
@@ -691,7 +694,7 @@
       {
         "channel": "artifact-domain:register",
         "entries": [
-          "src/main/index.ts:3465",
+          "src/main/index.ts:3415",
           "scripts/wave5-real-open-e2e.ts:265"
         ],
         "foreign": [
@@ -701,7 +704,7 @@
       {
         "channel": "artifact-domain:readContent",
         "entries": [
-          "src/main/index.ts:3469",
+          "src/main/index.ts:3419",
           "scripts/wave5-real-open-e2e.ts:261"
         ],
         "foreign": [
@@ -711,7 +714,7 @@
       {
         "channel": "artifact-domain:removeTask",
         "entries": [
-          "src/main/index.ts:3474",
+          "src/main/index.ts:3424",
           "scripts/wave5-real-open-e2e.ts:276"
         ],
         "foreign": [
@@ -721,7 +724,7 @@
       {
         "channel": "artifact-domain:remove",
         "entries": [
-          "src/main/index.ts:3478",
+          "src/main/index.ts:3428",
           "scripts/wave5-real-open-e2e.ts:279"
         ],
         "foreign": [
@@ -743,7 +746,7 @@
       {
         "channel": "agent:abort",
         "entries": [
-          "src/main/index.ts:2228",
+          "src/main/index.ts:2178",
           "scripts/browser-stop-ui-electron-test.ts:42"
         ],
         "foreign": [
@@ -753,7 +756,7 @@
       {
         "channel": "agent:getAppSettings",
         "entries": [
-          "src/main/index.ts:2385",
+          "src/main/index.ts:2335",
           "scripts/browser-stop-ui-electron-test.ts:41"
         ],
         "foreign": [
@@ -763,7 +766,7 @@
       {
         "channel": "agent:loadTaskHistory",
         "entries": [
-          "src/main/index.ts:2517",
+          "src/main/index.ts:2467",
           "scripts/browser-stop-ui-electron-test.ts:43"
         ],
         "foreign": [
@@ -773,7 +776,7 @@
       {
         "channel": "agent:getModeProfile",
         "entries": [
-          "src/main/index.ts:2570",
+          "src/main/index.ts:2520",
           "scripts/browser-stop-ui-electron-test.ts:40"
         ],
         "foreign": [

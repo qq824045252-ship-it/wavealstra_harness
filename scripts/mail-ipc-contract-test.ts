@@ -192,6 +192,14 @@ try {
   assert.equal(adapter.bodyCalls, 1, "正文缓存命中后不再打服务器");
   assert.equal(repository.getMessageRow(target.id)?.snippet, "附件是发票，请确认后回复。", "正文首行回填了摘要");
 
+  // 5b. 已读邮件再点开不广播：否则每次点开都触发一轮全局刷新，角标会闪。
+  const flagEvents: string[] = [];
+  service.setChangeListener((_accountId, reason) => flagEvents.push(reason));
+  assert.ok(await service.detail(target.id, { markRead: true }));
+  assert.deepEqual(flagEvents, [], "点已读邮件不产生 changed 事件");
+  assert.ok(await service.detail(list.messages[1].id, { markRead: true }));
+  assert.deepEqual(flagEvents, ["flags"], "未读转已读只广播一次");
+
   // 6. 标记：本地即时生效 + 推回服务器
   const flagsBefore = adapter.flagCalls;
   await service.setFlags([target.id], "star");

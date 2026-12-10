@@ -2,11 +2,15 @@ import assert from "node:assert/strict";
 import {
   buildImapOptions,
   buildSmtpOptions,
+  collectAttachmentMeta,
   envelopeToMessageWrite,
+  findBodyPartIds,
   folderKindOf,
   friendlyImapError,
   nextFetchStart,
   pickSyncFolders,
+  snippetFromBytes,
+  structureHasAttachments,
 } from "../src/main/mail/adapters/ImapSmtpAdapter";
 import { MAIL_BODY_CHAR_LIMIT, nextBackoffMs, snippetOf, truncateBody } from "../src/main/mail/adapters/MailAdapter";
 import { MAIL_DRAFT_SYSTEM_PROMPT, renderMailDraftContext } from "../src/main/mail/MailDraftPrompt";
@@ -113,9 +117,40 @@ assert.deepEqual(picked.map(mailbox => mailbox.path), ["INBOX", "Sent"], "只同
 assert.equal(nextFetchStart({ exists: 1000, lastUid: 0, limit: 50 }), 951, "首次只取最近 50 封");
 assert.equal(nextFetchStart({ exists: 1000, lastUid: 900, limit: 50 }), 901, "有游标从 lastUid + 1 开始");
 assert.equal(nextFetchStart({ exists: 1000, lastUid: 900, limit: 50, full: true }), 951, "全量重扫忽略游标");
-assert.equal(nextFetchStart({ exists: 0, lastUid: 0, limit: 50 }), 1, "空邮箱不越界");
+  assert.equal(nextFetchStart({ exists: 0, lastUid: 0, limit: 50 }), 1, "空邮箱不越界");
 
-// 5. 信封 → 入库行
+  // 4b. BODYSTRUCTURE：附件标记、正文 part 与摘要都从结构里拿，列表不下载正文
+  const structure = {
+    type: "multipart/mixed",
+    childNodes: [
+      {
+        type: "multipart/alternative",
+        childNodes: [
+          { part: "1.1", type: "text/plain", size: 800 },
+          { part: "1.2", type: "text/html", size: 1600 },
+        ],
+      },
+      {
+        part: "2",
+        type: "application/pdf",
+        disposition: "attachment",
+        dispositionParameters: { filename: "发票.pdf" },
+        size: 20480,
+      },
+    ],
+  };
+  assert.equal(structureHasAttachments(structure), true, "结构里有附件 disposition 就标附件");
+  assert.deepEqual(findBodyPartIds(structure), { text: "1.1", html: "1.2" }, "纯文本与 HTML part 各取第一个");
+  assert.deepEqual(collectAttachmentMeta(structure), [{
+    filename: "发票.pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 20480,
+    contentId: null,
+    partId: "2",
+  }], "附件只留元数据与 part 号，内容等按需拉");
+  assert.equal(snippetFromBytes(Buffer.from("  第一行\n\n第二行\t结尾"), 240), "第一行 第二行 结尾", "摘要压成一行并去空白");
+
+  // 5. 信封 → 入库行
 const mapped = envelopeToMessageWrite("INBOX", "inbox", {
   uid: 42,
   size: 2048,

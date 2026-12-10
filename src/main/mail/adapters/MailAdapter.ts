@@ -101,6 +101,12 @@ export interface MailAdapter {
     request: MailAdapterSyncRequest,
   ): Promise<MailAdapterSyncResult>;
   fetchBody(account: MailAccount, credentials: MailAdapterCredentials, ref: MailBodyRef): Promise<MailBodyPayload>;
+  /** 按需下载单个附件（IMAP part 级）；不支持按需的实现可以省略。 */
+  fetchAttachment?(
+    account: MailAccount,
+    credentials: MailAdapterCredentials,
+    ref: { folderPath: string; remoteId: string; partId: string },
+  ): Promise<Buffer>;
   send(account: MailAccount, credentials: MailAdapterCredentials, message: MailOutgoingMessage): Promise<{ messageId: string | null }>;
   setFlags(
     account: MailAccount,
