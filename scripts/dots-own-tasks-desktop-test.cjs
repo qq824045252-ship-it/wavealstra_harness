@@ -17,7 +17,7 @@ const ownTasks = [
 const delegated = { id: "delegated-task", title: "Dots 委派的任务", operation: "delegated-operation", at: -4_000 };
 
 run(async env => {
-  const { evaluate, until, home, report } = env;
+  const { evaluate, until, home, report, rpc } = env;
   const { press, screenshot } = routingControls(env);
   const api = (name, ...args) => evaluate(`window.api.${name}(${args.map(arg => JSON.stringify(arg)).join(",")})`);
   const listCount = () => evaluate("document.querySelectorAll('.dots-all-tasks:popover-open li').length");
@@ -32,6 +32,11 @@ run(async env => {
     "active task is " + id);
   const trackButton = "document.querySelector('.dots-track-btn')";
   const trackedState = () => evaluate(`${trackButton}?.getAttribute('aria-pressed')`);
+  const send = async text => {
+    await press("document.querySelector('textarea.input-textarea')", "Dots composer");
+    await rpc("Input.insertText", { text });
+    await press("document.querySelector('button[title=\"发送 (Enter)\"]')", text);
+  };
   const openDots = async () => {
     await press("document.querySelector('.sidebar-dots-entry button')", "open Dots");
     await until(async () => await activeTitle() === "MyBuddy Dots", "Dots conversation");
@@ -83,6 +88,15 @@ run(async env => {
   assert.match(await evaluate(`document.querySelector('.dots-all-tasks:popover-open li[data-state="running"]').innerText`), /Dots 委派的任务/);
   await screenshot("dots-tracked-tasks");
 
+  // 用户在对话里直接让 Dots 追踪：不能只记待办，任务要真的进「所有任务」。
+  await toggleTasks();
+  await send("把「我自己停下的任务」加入所有任务追踪");
+  await until(() => evaluate("document.querySelector('.message-list')?.innerText.includes('已加入。')"), "Dots tracked the task from chat");
+  await openPanel();
+  await until(async () => await listCount() === 3, "task tracked from chat joins all tasks");
+  assert.match(await evaluate("document.querySelector('.dots-all-tasks:popover-open li[data-state=\"stopped\"]').innerText"),
+    /我自己停下的任务[\s\S]*已停止/);
+
   await press(`${row}?.querySelector('button')`, "open my tracked task from all tasks");
   await activeTask("own-completed");
   await until(async () => await trackedState() === "true", "still tracked on my own task");
@@ -90,10 +104,24 @@ run(async env => {
   await until(async () => await trackedState() === "false", "task no longer tracked");
   await openDots();
   await openPanel();
-  await until(async () => await listCount() === 1, "untracked task leaves all tasks again");
+  await until(async () => await listCount() === 2, "untracked task leaves all tasks again");
   assert.equal(await evaluate("document.querySelectorAll('.dots-all-tasks:popover-open li[data-state=\"completed\"]').length"), 0);
-  report.actualControlChecks.push("All tasks listed only the Dots delegation until I handed my own task over with the header button; it then appeared with 已完成, opened from the list, and disappeared after I stopped tracking it.");
+
+  await toggleTasks();
+  await send("把「我自己停下的任务」移出所有任务追踪");
+  await until(() => evaluate("document.querySelector('.message-list')?.innerText.includes('已移出。')"), "Dots stopped tracking from chat");
+  await openPanel();
+  await until(async () => await listCount() === 1, "task untracked from chat leaves all tasks");
+  assert.equal(await evaluate("document.querySelectorAll('.dots-all-tasks:popover-open li[data-state=\"stopped\"]').length"), 0);
+  report.actualControlChecks.push("All tasks listed only the Dots delegation until I handed my own task over with the header button; it then appeared with 已完成, opened from the list, and disappeared after I stopped tracking it. Asking Dots in chat to track another task added it as 已停止, and asking it to stop removed it again.");
 }, {
   name: "dots-own-tasks-desktop", watchRenderer: false, isolatedDependencyCache: true, settings: { permissionMode: "auto" },
-  fixtureModel: () => "[]",
+  fixtureModel(request) {
+    const last = request.messages.at(-1);
+    const user = JSON.stringify(request.messages.findLast(message => message.role === "user")?.content ?? "");
+    const action = user.includes("加入所有任务追踪") ? "track" : user.includes("移出所有任务追踪") ? "untrack" : undefined;
+    if (!action) return "[]";
+    if (last?.role === "tool") return action === "track" ? "已加入。" : "已移出。";
+    return { tool: { name: "dots_action", arguments: { action, targetTaskId: "own-stopped" } } };
+  },
 });

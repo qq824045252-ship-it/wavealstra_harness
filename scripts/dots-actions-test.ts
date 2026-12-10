@@ -149,8 +149,10 @@ const cron = new CronService(db, agent);
 const terminal = new TerminalHost({ resolveCwd: () => folder });
 agent.setLocalWorkflowServices({ cron, terminal: new TaskTerminalService(terminal) });
 const journal = new DotsDelegations(db.connection, (...args) => agent.dotsSubmission(...args), () => {});
+const trackedTaskIds = new Set<string>();
 const makeActions = () => new DotsActions(db, agent, { link: (...args) => journal.link(...args), list: () => journal.list(), changed: () => journal.refresh(),
-  failed: (...args) => journal.failed(...args) });
+  failed: (...args) => journal.failed(...args),
+  trackTask: (taskId, tracked) => { if (tracked) trackedTaskIds.add(taskId); else trackedTaskIds.delete(taskId); return trackedTaskIds.has(taskId); } });
 let actions = makeActions();
 agent.setDotsActions(actions);
 actions.startFileWatches();
@@ -248,6 +250,26 @@ try {
   assert.equal(db.listNonTrashedTasks().length, 1);
   assert.equal(journal.list().length, 1);
   assert.equal(journal.list()[0]?.sourceMessageId, "dots-user-" + serial);
+  const trackedTarget = "user-tracked-a08";
+  db.upsertTask({id:trackedTarget, title:"交给 Dots 追踪的任务", spaceId:space.id, updatedAt:Date.now()});
+  const pinnedTarget = "track-pinned-a08";
+  db.upsertTask({id:pinnedTarget, title:"外部执行器任务", spaceId:space.id,
+    externalAgentPin:{id:"devin",name:"external",pinnedAt:1}, updatedAt:Date.now()});
+  const tracked = await actions.execute(DOTS_TASK_ID, "track-source-a08",
+    {action:"track", targetTaskId:trackedTarget}, "把「交给 Dots 追踪的任务」加入所有任务追踪") as { tracked: boolean };
+  assert.equal(tracked.tracked, true);
+  assert(trackedTaskIds.has(trackedTarget), "track 把普通任务写进追踪清单");
+  const untracked = await actions.execute(DOTS_TASK_ID, "untrack-source-a08",
+    {action:"untrack", targetTaskId:trackedTarget}, "别追踪它了") as { tracked: boolean };
+  assert.equal(untracked.tracked, false);
+  assert.equal(trackedTaskIds.has(trackedTarget), false, "untrack 把任务移出追踪清单");
+  await assert.rejects(actions.execute(DOTS_TASK_ID, "track-missing-a08", {action:"track"}, "追踪它"), /缺少原任务 ID/);
+  await assert.rejects(actions.execute(DOTS_TASK_ID, "track-pinned-a08",
+    {action:"track", targetTaskId:pinnedTarget}, "追踪它"), /普通任务不存在或未授权/);
+  await assert.rejects(actions.execute(DOTS_TASK_ID, "goal-continuation:test-a08",
+    {action:"track", targetTaskId:trackedTarget}, "自动追踪"), /只按用户本轮明确要求/);
+  db.deleteTask(trackedTarget);
+  db.deleteTask(pinnedTarget);
   const task = db.getTask(job.id)!;
   const rephrased = await actions.execute(DOTS_TASK_ID, "dots-user-" + serial,
     {action:"delegate", spaceId:space.id, name:"报价资料核对", text:"换种说法，再核对一遍客户资料"}, "用户交代 " + serial);

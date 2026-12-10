@@ -904,11 +904,18 @@ function registerIpc(): void {
     () => broadcastToWindows(DotsIpc.changed, null),
     () => resolveDotsPreferences(agentService.getAppSettings().dotsSettings).summaryIntervalSeconds * 1_000);
   dotsDelegations = dots;
+  const trackedTasks = new DotsTrackedTasks(db.connection);
   dotsActions = new DotsActions(db, agentService, {
     link: (...args) => dots.link(...args), list: () => dots.list(),
     observeTool: event => dots.observeTool(event),
     observeProgress: (...args) => dots.observeProgress(...args),
     rememberOrigin: (source, origin) => dots.rememberOrigin(source, origin),
+    // Dots 在对话里按用户原话把普通任务交给「所有任务」追踪；面板靠 changed 广播刷新。
+    trackTask: (taskId, tracked) => {
+      if (tracked) trackedTasks.track(taskId);
+      else trackedTasks.untrack(taskId);
+      return trackedTasks.has(taskId);
+    },
     changed: () => { dots.refresh(); broadcastToWindows(DotsIpc.changed, null); },
     failed: (...args) => dots.failed(...args),
     preferences: () => resolveDotsPreferences(agentService.getAppSettings().dotsSettings),
@@ -932,7 +939,6 @@ function registerIpc(): void {
     }),
   }, taskBoard, todoInboxService);
   const actions = dotsActions;
-  const trackedTasks = new DotsTrackedTasks(db.connection);
   const activity = new DotsActivity(db.connection, id => actions.allowsResult(id) && !db.isTaskEffectiveArchived(id)
     && db.getTaskExecutionWorkspaceState(id)?.state !== "trashed", id => dots.taskLiveOutput(id),
     { tracked: id => trackedTasks.has(id), tracks: id => actions.tracksTask(id), busy: id => agentService.isTaskBusy(id) });

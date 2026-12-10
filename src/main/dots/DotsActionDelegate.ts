@@ -169,6 +169,14 @@ export class DotsActionDelegate extends DotsActionHost {
       case "files": case "read_file": return this.reads.filesAction(input, offset, foreground);
     }
     const sourceId = required(source, "唯一的原始 Dots 消息");
+    if (input.action === "track" || input.action === "untrack") {
+      if (isDotsAutomaticInput(sourceId)) throw new Error("交给 Dots 追踪只按用户本轮明确要求执行");
+      const task = this.task(input.targetTaskId, input.spaceId);
+      const tracked = this.hooks.trackTask?.(task.id, input.action === "track");
+      if (tracked === undefined) throw new Error("当前环境不能交给 Dots 追踪");
+      this.hooks.changed?.();
+      return { ...this.summary(task), tracked, panel: "所有任务" };
+    }
     if (input.action === "defer") {
       if (!origin || isDotsAutomaticInput(sourceId) || !dotsDeferredInstruction(originalText))
         throw new Error("请根据本轮用户原话确认下次交办时才追加的要求。");

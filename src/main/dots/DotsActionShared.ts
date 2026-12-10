@@ -31,6 +31,8 @@ export interface DotsActionHooks {
   observeProgress?(taskId: string, operationId: string, identity: string, at: number): void;
   observeTool?(event: ToolDiagnosticEvent): void;
   preferences?: () => { followupMode: "continue" | "notify" | "paused"; spaceIds: readonly string[] | null };
+  /** 用户本轮明确要求把普通任务加入或移出「所有任务」追踪。 */
+  trackTask?(taskId: string, tracked: boolean): boolean;
   fileNotice?: (event: { id: string; revision: string; taskId: string; file: string }) => void;
   progressNotice?: (event: { operationId: string; taskId: string; text: string }) => void;
   failedTask?: (event: { taskId: string; title: string; reason: string }) => void;
@@ -50,7 +52,8 @@ export interface DotsActionInput {
   itemId?: string;
   version?: number;
   action: "materials" | "read_material" | "find_tasks" | "task" | "execution_configs" | "spaces" | "files" | "read_file" | "bind" | "create_space" | "rename" | "defer" | "delegate" | "steer" | "pause" | "stop" | "resume" | "follow_up" | "answer" | "deliveries" | "watch_file" | "file_watches" | "cancel_watch" | "pause_all" | "stop_all" | "pause_proactive" | "resume_proactive"
-    | "todos" | "todo_get" | "todo_create" | "todo_update" | "todo_complete" | "todo_reopen" | "todo_snooze" | "todo_archive";
+    | "todos" | "todo_get" | "todo_create" | "todo_update" | "todo_complete" | "todo_reopen" | "todo_snooze" | "todo_archive"
+    | "track" | "untrack";
   todoId?: string;
   todoFilter?: "inbox" | "today" | "overdue" | "done" | "archive";
   todoTitle?: string;

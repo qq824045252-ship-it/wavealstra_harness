@@ -98,7 +98,7 @@ export function assembleDotsPrompt(memoryMode: DotsSettings["memoryMode"], overr
 
 const controls = ["pause", "stop", "pause_all", "stop_all", "file_watches", "cancel_watch", "pause_proactive"] as const;
 const configuredActions = ["find_tasks", "task", "execution_configs", "spaces", "deliveries", "materials", "read_material", "files", "read_file",
-  "bind", "create_space", "rename", "defer", "delegate", "steer", "resume", "follow_up", "answer", "watch_file", "resume_proactive",
+  "bind", "create_space", "rename", "defer", "delegate", "steer", "resume", "follow_up", "track", "untrack", "answer", "watch_file", "resume_proactive",
   "todos", "todo_get", "todo_create", "todo_update", "todo_complete", "todo_reopen", "todo_snooze", "todo_archive"] as const satisfies readonly (keyof typeof dotsOperations)[];
 
 function actionAllowed(action: DotsActionInput["action"], settings: Partial<DotsSettings> | undefined): boolean {
@@ -118,6 +118,7 @@ export function dotsExtension(actions: DotsActions, settings: () => Partial<Dots
       "bind 绑定绝对目录，可用 spaceId 或 name 新建空间。create_space 在已绑定的父 spaceId 下创建名为 name 的子文件夹及空间，随后可在新空间委派任务。rename 保留原空间身份。用户明确交代按顺序做多件事时，可用 steps 固定各步。只给目标时直接传完整目标和限制。",
       "delegate 在指定空间新建普通任务或接续 targetTaskId。steer 将 text 发给正在执行的原任务，pause 或 stop 停止本轮。follow_up 按本轮原话追问已完成的原任务，传 targetTaskId 和最新 operationId，由宿主转发追问及同轮截图。resume 恢复或重跑原任务。answer 传原委派 operationId、目标任务和 interactionId，由宿主原样转发本轮用户输入。选择或确认题需要用户明确给出选项。",
       "defer 记录用户要求在原交办完成且下次明确委派时追加的原话，传 targetTaskId 和 text。用 task 读取 deferred，后续用户明确授权时传 deferredId；defer 自身不派工。",
+      "track 把用户点名或本轮已核对的普通任务加入 Dots 的「所有任务」追踪，untrack 取消；传 targetTaskId，先用 find_tasks 定位。用户说「加入追踪」「盯着这个任务」「加到所有任务里」时用 track，不要用待办或委派代替。",
       "deliveries 按标题、文字或文件名找本地普通任务已有成果，包括用户自行建立的任务。结果给出原任务及登记文件链接。有 nextOffset 时保留 cursor 并传 offset，否则把 next 作为 cursor 从 offset 0 继续。",
       "任务消息或交付标有 textTruncated 时，用其 readTextCall 读取同一条完整正文。按返回的 readTextCall 逐页续读，并按偏移顺序拼接 text。",
       "watch_file 订阅原任务空间里的单个相对文件路径，传 text 指定变化后要办的事。文件新增、元数据变化或删除只触发一次。file_watches 查看，cancel_watch 传原任务与 watchId 取消。pause_all 或 stop_all 控制 Dots 已关联的活动事项，可指定 spaceId。未指定空间时也会暂停或取消 Dots 自有计划。pause_proactive 或 resume_proactive 暂停或恢复主动跟进，保留正在运行的普通任务。",

@@ -104,7 +104,7 @@ export function DotsAllTasks() {
       {error && <p role="alert">任务加载失败。<button type="button" onClick={refreshDotsActivity}>重试</button></p>}
       {actionError && <p role="alert">{actionError}</p>}
       {!error && items.length === 0 && <p role="status">{loading ? "正在读取任务…" : "还没有交给 Dots 的任务"}</p>}
-      {!error && !loading && items.length === 0 && <p className="dots-all-tasks-hint">在任务顶部点 Dots 图标，就能把它交给 Dots 追踪。</p>}
+      {!error && !loading && items.length === 0 && <p className="dots-all-tasks-hint">在任务顶部点 Dots 图标，或直接跟 Dots 说「追踪这个任务」。</p>}
       {shown.length > 0 && <ul ref={list} aria-label="所有任务">
         {shown.map(item => {
           const state = item.state === "running" ? phases[item.phase] : states[item.state];
