@@ -5,14 +5,14 @@ import type { ArtifactService } from "../artifact/ArtifactService";
 import type { SavedArtifactActions } from "../artifact/SavedArtifactActions";
 import type { LibraryService } from "../library/LibraryService";
 import { DRAWIO_FILE_LIMIT } from "../drawio-use/DrawioXml";
-import { assertEditorFile, atomicBytes, editorKindFor, inside, plainFile, type OfficeFileTarget } from "./OfficeFile";
+import { assertCopyDestination, assertEditorFile, atomicBytes, editorKindFor, inside, plainFile, type OfficeFileTarget } from "./OfficeFile";
 
 interface OfficeSourcePorts {
   artifacts: ArtifactService;
   library: LibraryService;
   saved: SavedArtifactActions;
   storageRoot: string;
-  choose(name: string): Promise<string | undefined>;
+  choose(name: string, sourcePath?: string): Promise<string | undefined>;
 }
 
 async function optionalStat(path: string) {
@@ -38,12 +38,6 @@ async function assertWithin(root: string, path: string): Promise<void> {
   await plainFile(path);
 }
 
-async function assertOutsideStorage(root: string, path: string): Promise<void> {
-  if (inside(resolve(root), resolve(path)) || inside(await realpath(root), path)) {
-    throw new Error("请选择应用存储目录以外的位置");
-  }
-}
-
 async function assertWorkspaceArea(storageRoot: string, declaredRoot: string, path: string): Promise<void> {
   const storage = await realpath(storageRoot);
   if (!inside(resolve(storageRoot), path) && !inside(storage, path)) return;
@@ -61,7 +55,7 @@ export async function saveOfficeAs(
   verifySource?: () => Promise<void>,
 ): Promise<string | null> {
   await assertEditorFile(bytes, target.kind);
-  const selection = await ports.choose(copyName(target.name));
+  const selection = await ports.choose(copyName(target.name), target.path);
   if (!selection) return null;
   const requested = resolve(selection);
   const parent = await realpath(dirname(requested));
@@ -69,7 +63,7 @@ export async function saveOfficeAs(
   if (editorKindFor(destination) !== target.kind || equalPath(destination, target.path)) {
     throw new Error(target.kind === "drawio" ? "请选择其他 .drawio 文件名" : "请选择同格式的其他 Office 文件名");
   }
-  await assertOutsideStorage(ports.storageRoot, destination);
+  await assertCopyDestination(ports.storageRoot, destination);
   const parentInfo = await lstat(parent);
   if (!parentInfo.isDirectory()) throw new Error("请选择可写的保存目录");
   const before = await optionalStat(destination);
@@ -78,7 +72,7 @@ export async function saveOfficeAs(
   }
   const unchanged = async (): Promise<void> => {
     await verifySource?.();
-    await assertOutsideStorage(ports.storageRoot, destination);
+    await assertCopyDestination(ports.storageRoot, destination);
     const actualParent = await realpath(dirname(requested));
     const parentNow = await lstat(parent);
     const after = await optionalStat(destination);

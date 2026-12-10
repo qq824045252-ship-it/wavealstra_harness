@@ -17,6 +17,18 @@ export const inside = (root: string, path: string) => {
   const rel = relative(root, path);
   return rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
 };
+const workspaceAreas = ["bot-workspaces", "task-workspaces", "task-worktrees", "bot-conversations"];
+/**
+ * 另存副本的目标位置策略：应用存储之外任意位置放行；应用存储内部只放行任务 / 机器人工作区，
+ * 其余内部目录（草稿、数据库、资料库、上传区）仍然拦截。文档本来就在工作区里时，
+ * “另存到当前工作区”不应被当成越界。
+ */
+export async function assertCopyDestination(storageRoot: string, path: string): Promise<void> {
+  const storage = await realpath(storageRoot);
+  if (!inside(resolve(storageRoot), path) && !inside(storage, path)) return;
+  if (workspaceAreas.some(directory => inside(join(storage, directory), path))) return;
+  throw new Error("请选择任务工作区或应用存储目录以外的位置");
+}
 export interface OfficeFileTarget {
   path: string; name: string; kind: EditorFileKind; base64?: boolean; readOnly?: boolean; taskId?: string;
   identity: string;
@@ -202,7 +214,8 @@ export class OfficeFile {
         const output = this.target.base64 ? this.prefix + bytes.toString("base64") : bytes;
         await atomicBytes(this.target.path, output, unchanged, {
           name: this.target.name,
-          hint: this.target.copy ? "也可按 Ctrl+Shift+S 另存副本。" : undefined,
+          // copy 目标在上面那个分支处理了，走到这里的都是原地保存。
+          hint: "也可按 Ctrl+Shift+S 另存副本。",
         });
         this.target.published?.();
       }

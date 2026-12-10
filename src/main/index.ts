@@ -6,7 +6,7 @@ import { CodeReviewIpc, type CodeReviewDecisionRequest, type CodeReviewGitCompar
 import { SavedArtifactActions } from "./artifact/SavedArtifactActions";
 import { CadCraftIpc, type CadCraftSource } from "../shared/cadcraft";
 import type { OfficeUseHost } from "./office-use/OfficeUseHost";
-import { OfficeUseIpc } from "../shared/office-use";
+import { OfficeUseIpc, type OfficeOpen } from "../shared/office-use";
 import { BotMessageHtmlService } from "./artifact/BotMessageHtmlService";
 import { WindowsNotificationActivation } from "./platform/notification-activation";
 import { SavedArtifactIpc } from "../shared/saved-artifact";
@@ -35,7 +35,7 @@ import "./pi-bundled-runtime";
 import { randomUUID } from "node:crypto";
 import { closeSync, copyFileSync, existsSync, openSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
-import { basename, extname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, protocol, shell } from "electron";
 import appIconPath from "./assets/app.ico?asset";
@@ -1840,9 +1840,14 @@ function registerIpc(): void {
     if (!isMainAppWindowRequest(event, botManagementWindow, process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href)) throw new Error("仅应用主界面可以打开保存版本");
     return savedArtifactActions.openSystem(request);
   });
-  const chooseOfficeCopy = (owner: BrowserWindow) => async (name: string) => {
-    const title = /\.drawio$/i.test(name) ? "保存 Draw.io 图纸副本" : "保存 Office 编辑副本";
-    const result = await showSaveFileDialog(owner, { title, defaultPath: name });
+  const chooseOfficeCopy = (owner: BrowserWindow) => async (name: string, sourcePath?: string) => {
+    const extension = extname(name).slice(1).toLowerCase();
+    const title = extension === "drawio" ? "保存 Draw.io 图纸副本" : "保存 Office 编辑副本";
+    // filters 有两个作用：给用户一个“只显示同格式”的选择器，同时让保存对话框在漏写扩展名时自动补上，
+    // 否则后续的同格式校验会把刚选好的路径判成非法。
+    const filters = extension ? [{ name: `${extension.toUpperCase()} 文件`, extensions: [extension] }] : [];
+    const folder = sourcePath ? dirname(sourcePath) : undefined;
+    const result = await showSaveFileDialog(owner, { title, defaultPath: folder ? join(folder, name) : name, filters });
     return result.canceled ? undefined : result.filePath;
   };
   const getOfficeUseHost = (): Promise<OfficeUseHost> => {
@@ -1904,6 +1909,53 @@ function registerIpc(): void {
   });
   ipcMain.on(OfficeUseIpc.bounds, (event, id, rect) => { if (officeSender(event)) officeUseHost?.bounds(event.sender.id, id, rect); });
   ipcMain.handle(OfficeUseIpc.close, async (event, id) => { if (officeSender(event)) return officeUseHost?.close(event.sender.id, id); });
+  ipcMain.handle(OfficeUseIpc.action, async (event, id: string, action: "save" | "export") => {
+    if (!officeSender(event)) throw new Error("仅应用主界面可以保存 Office 文档");
+    if (action !== "save" && action !== "export") throw new Error("未知的 Office 文件操作");
+    return (await getOfficeUseHost()).action(event.sender.id, id, action);
+  });
+  // 没有打开的编辑会话时（例如顶栏直接点“下载”），按磁盘内容另存副本。
+  ipcMain.handle(OfficeUseIpc.copy, async (event, request: OfficeOpen) => {
+    if (!officeSender(event) || !botManagementWindow) throw new Error("请从 MyBuddy 主窗口另存 Office 副本");
+    const owner = botManagementWindow;
+    const [{ resolveOfficeTarget, saveOfficeAs }, { OfficeFile }] = await Promise.all([
+      import("./office-use/OfficeSources"),
+      import("./office-use/OfficeFile"),
+    ]);
+    const choose = chooseOfficeCopy(owner);
+    const target = await resolveOfficeTarget(request, {
+      artifacts: artifactDomainService, library: libraryService, saved: savedArtifactActions,
+      storageRoot: getMyBuddyDir(), choose,
+    });
+    const file = new OfficeFile(target, join(getMyBuddyDir(), "office-drafts"));
+    const bytes = await file.open();
+    return saveOfficeAs(bytes, target, { storageRoot: getMyBuddyDir(), choose }, target.check);
+  });
+  ipcMain.handle(CadCraftIpc.copy, async (event, source: CadCraftSource) => {
+    if (!officeSender(event) || !botManagementWindow) throw new Error("请从 MyBuddy 主窗口另存 CAD 图纸");
+    const owner = botManagementWindow;
+    const [{ resolveCadCraftFile }, { locateCadCraftCli }] = await Promise.all([
+      import("./artifact/CadCraftFile"),
+      import("./platform/cadcraft"),
+    ]);
+    const file = await resolveCadCraftFile(source, {
+      artifacts: artifactDomainService,
+      saved: savedArtifactActions,
+      storageRoot: getMyBuddyDir(),
+      locateCli: () => locateCadCraftCli(app.getAppPath(), app.isPackaged ? process.resourcesPath : undefined),
+      choose: async (defaultPath, extension) => {
+        const result = await showSaveFileDialog(owner, {
+          title: "保存 CAD 编辑副本",
+          defaultPath,
+          filters: [{ name: `${extension.toUpperCase()} 图纸`, extensions: [extension] }],
+        });
+        return result.canceled ? undefined : result.filePath;
+      },
+    });
+    const bytes = await file.open();
+    const saved = await file.saveCopy(bytes);
+    return saved.path ?? null;
+  });
   app.once("will-quit", () => officeUseHost?.dispose());
   ipcMain.handle(SavedArtifactIpc.saveAs, (event, request) => {
     if (!isMainAppWindowRequest(event, botManagementWindow, process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href)) throw new Error("仅应用主界面可以保存成果副本");

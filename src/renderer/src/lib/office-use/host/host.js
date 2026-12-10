@@ -5,7 +5,6 @@ const channel = new MessageChannel()
 const port = channel.port1
 let sequence = 0
 let captured, editId, proposalId, config, timer, busy = false, opened = false, revision = 0, stored = 0
-let committed = 0
 let writeQueue = Promise.resolve()
 const pending = new Map()
 const reviews = new Map()
@@ -34,22 +33,23 @@ function persist(draft, serialized) {
   const serializedRevision = revision
   const run = async () => {
     if (!opened || config.readOnly || (draft && stored >= revision)) return
-    if (!draft && !serialized && !config.copy && !config.recovered && committed === revision) {
-      status('没有未保存的修改', true, 2500)
-      return
-    }
     const before = serialized ? serializedRevision : revision
     const bytes = serialized ?? await request('save')
+    // 不做“有没有改动”的推断：上游只在状态跳变时报 dirty，边沿计数会漏掉“保存后又改了一次”，
+    // 而序列化本身带时间戳、每次字节都不同，哈希也不可靠。显式保存就老老实实写一次。
     const review = !draft && [...reviews.values()].find(item => item.status === 'applied' && item.revision === before)
     const verified = review && before === revision &&
       await request('review-current', { proposalId: review.proposalId }).catch(() => false)
     const response = await api(draft ? 'draft' : 'save', { method: 'POST', body: bytes })
     stored = before
-    if (!draft && response.headers.get('X-Office-Saved') === '1') {
-      if (!config.copy) { committed = before; config.recovered = false }
+    const landed = response.headers.get('X-Office-Saved') === '1'
+    if (!draft && landed) {
+      if (!config.copy) config.recovered = false
       if (review && verified && before === revision) review.status = 'saved'
     }
-    status(draft ? '草稿已保留' : await response.text(), !draft, draft ? 0 : 3000)
+    const message = draft ? '草稿已保留' : await response.text()
+    status(message, !draft, draft ? 0 : 3000)
+    return message
   }
   writeQueue = writeQueue.catch(() => {}).then(run)
   return writeQueue
@@ -101,7 +101,7 @@ async function action(fn) {
   busy = true
   try { await fn() } catch(e) { status(e.message) } finally { busy = false }
 }
-const exportDocument = serialized => action(async () => {
+async function exportDocument(serialized) {
   const bytes = serialized ?? await request('save')
   let result = await fetch('./export', {method:'POST',body:bytes})
   if (result.status === 409) {
@@ -111,8 +111,10 @@ const exportDocument = serialized => action(async () => {
     result = await api('export-engine-copy', {method:'POST',body:bytes})
   }
   if (!result.ok) throw new Error(await result.text())
-  status(await result.text(), true, 3000)
-})
+  const message = await result.text()
+  status(message, true, 3000)
+  return message
+}
 $('cancel').onclick = () => {
   if (reviews.get(proposalId)?.status === 'applying') return
   dismissReview()
@@ -152,10 +154,10 @@ $('apply').onclick = () => action(async () => {
 window.addEventListener('keydown', (event) => {
   if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 's') return
   event.preventDefault()
-  if (opened && !config.readOnly && !event.repeat) {
-    if (event.shiftKey) void exportDocument()
-    else void persist(false).catch(error => status(error.message))
-  }
+  if (!opened || event.repeat) return
+  // 只读文档也允许另存副本；保存仍然只对可写文档开放。
+  if (event.shiftKey) { void exportDocument().catch(error => status(error.message)); return }
+  if (!config.readOnly) void persist(false).catch(error => status(error.message))
 }, true)
 window.officeSelection = select
 window.officeDocument = (query) => {
@@ -205,6 +207,16 @@ window.officeEditProposal = async (operation, reviewId) => {
   } finally { busy = false }
 }
 window.flushOfficeDraft = () => persist(true)
+// 顶栏“保存 / 下载”的入口：直接返回状态文本，异常向上抛给调用方。
+window.officeSave = async () => {
+  if (!opened) throw new Error('编辑器仍在加载，请稍后再试')
+  if (config?.readOnly) throw new Error('只读文档不能保存，请改用另存副本')
+  return await persist(false)
+}
+window.officeExport = async () => {
+  if (!opened) throw new Error('编辑器仍在加载，请稍后再试')
+  return await exportDocument()
+}
 port.onmessage = async ({data}) => {
   if (data.type === 'error') {
     for (const {reject} of pending.values()) reject(new Error(data.error))
@@ -225,10 +237,9 @@ port.onmessage = async ({data}) => {
   } else if (data.type === 'modified') {
     if (opened && !config.readOnly) changed()
   } else if (data.type === 'save-requested' || data.type === 'export-requested') {
-    if (opened && !config.readOnly) {
-      if (data.type === 'export-requested') void exportDocument(data.bytes)
-      else void persist(false, data.bytes).catch(error => status(error.message))
-    }
+    if (!opened) return
+    if (data.type === 'export-requested') void exportDocument(data.bytes).catch(error => status(error.message))
+    else if (!config.readOnly) void persist(false, data.bytes).catch(error => status(error.message))
   } else if (pending.has(data.id)) {
     const {resolve,reject} = pending.get(data.id)
     pending.delete(data.id)

@@ -1,7 +1,7 @@
 'use strict'
 const frame = document.querySelector('iframe')
 const engines = { word: 'wordcraft', excel: 'gridcraft', ppt: 'deckcraft' }
-let port, kind, engine, name, api, adapter, capture, edit, opened, readOnly
+let port, kind, engine, name, engineName, api, adapter, capture, edit, opened, readOnly
 let startup, saving, verifiedEdit, initializing = false
 let composing = false
 function deadline(label, ms = 45000) {
@@ -64,16 +64,20 @@ window.addEventListener('message', ({ origin, source, data, ports }) => {
     const payload = data.bytes
     if (!ArrayBuffer.isView(payload) && !(payload instanceof ArrayBuffer)) return
     const bytes = payload instanceof ArrayBuffer ? payload : new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength).slice().buffer
-    if (saving && data.name === name) saving.resolve(bytes)
-    else if (opened && !readOnly) {
-      const suffix = { word:'.docx', excel:'.xlsx', ppt:'.pptx' }[kind]
-      if (!data.name?.toLowerCase().endsWith(suffix)) {
-        port.postMessage({ type:'notice', text:'请在编辑器中使用“另存为”，选择当前 Office 格式。' })
-      } else {
-        const type = !data.saveAs && data.name === name ? 'save-requested' : 'export-requested'
-        port.postMessage({type, bytes}, [bytes])
-      }
+    const reported = typeof data.name === 'string' && data.name ? data.name : engineName
+    // 显式保存请求在飞的时候，字节就是要等的那份；不再用文件名当“这是同一次保存”的凭据，
+    // 否则引擎在 Save As 里改了名会让等待方一直挂到超时。
+    if (saving) { engineName = reported; saving.resolve(bytes); return }
+    if (!opened || readOnly) return
+    const suffix = { word:'.docx', excel:'.xlsx', ppt:'.pptx' }[kind]
+    if (!reported?.toLowerCase().endsWith(suffix)) {
+      port.postMessage({ type:'notice', text:'请在编辑器中使用“另存为”，选择当前 Office 格式。' })
+      return
     }
+    // 引擎自己的 Save As（含改名）按另存副本处理；名字没变也没标 saveAs 才是原地保存。
+    const asCopy = Boolean(data.saveAs) || reported !== engineName
+    engineName = reported
+    port.postMessage({ type: asCopy ? 'export-requested' : 'save-requested', bytes }, [bytes])
   }
 })
 async function open(request) {
@@ -81,6 +85,7 @@ async function open(request) {
   initializing = true
   kind = request.kind
   name = request.name
+  engineName = request.name
   readOnly = Boolean(request.readOnly)
   engine = engines[kind]
   adapter = globalThis.MyBuddyCraftAdapters[kind]
@@ -131,7 +136,11 @@ async function open(request) {
 }
 async function dispatch(request) {
   if (request.type === 'open') return open(request)
-  if (!opened || await filename() !== name) throw new Error('当前文件已切换，请从 MyBuddy 重新打开文档')
+  // 引擎里的 Save As 会改掉当前文档名；只要和记录一致就继续，真的被换成别的文档才报错。
+  const current = opened ? await filename().catch(() => engineName) : undefined
+  if (!opened || (current && current !== engineName)) {
+    throw new Error('当前文件已切换，请从 MyBuddy 重新打开文档')
+  }
   if (request.type === 'document') {
     const query = request.query
     if (query.action === 'read' && query.target?.kind !== kind) throw new Error('请提供与当前文档格式匹配的读取位置。')
@@ -169,7 +178,8 @@ async function dispatch(request) {
     if (readOnly) Object.assign(capture, { editable: false, reason: '文档只读' })
     return capture
   }
-  if (readOnly) throw new Error('文档只读')
+  // 只读文档也允许引擎把当前内容序列化成字节：导出副本要用它，而它不写回任何文件。
+  if (readOnly && request.type !== 'save') throw new Error('文档只读')
   if (request.type === 'edit-stage') {
     if (request.operation?.kind !== kind) throw new Error('编辑操作与当前文档格式不符。')
     if (composing || (await api.uiInspect()).dialog) throw new Error('请先完成编辑器里正在进行的输入或对话框操作。')

@@ -7,7 +7,15 @@ export type OfficeSource =
   | { type: "library"; id: string; readOnly?: boolean; owner?: LibraryOwnerScope; reference?: LibrarySearchRequest["reference"] };
 export interface OfficeOpen { source: OfficeSource; name: string; modelId?: string }
 export interface OfficeRect { x: number; y: number; width: number; height: number }
-export const OfficeUseIpc = { open: "office-use:open", bounds: "office-use:bounds", close: "office-use:close" } as const;
+/** 顶栏保存 / 另存副本：直接驱动已打开会话里的引擎。 */
+export type OfficeAction = "save" | "export";
+export const OfficeUseIpc = {
+  open: "office-use:open",
+  bounds: "office-use:bounds",
+  close: "office-use:close",
+  action: "office-use:action",
+  copy: "office-use:copy",
+} as const;
 export const OFFICE_USE_TOOLS = {
   documentCreate: "office_document_create",
   documentRead: "office_document_read",
@@ -24,4 +32,8 @@ export interface OfficeUseApi {
   open(request: OfficeOpen): Promise<{ id: string }>;
   bounds(id: string, rect: OfficeRect): void;
   close(id: string): Promise<void>;
+  /** 已打开会话：save 写回原文件，export 走另存副本。返回状态文本。 */
+  action(id: string, action: OfficeAction): Promise<string>;
+  /** 没有打开的会话时，按磁盘内容直接另存副本；取消返回 null。 */
+  copy(request: OfficeOpen): Promise<string | null>;
 }

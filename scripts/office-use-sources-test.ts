@@ -92,6 +92,12 @@ async function run(): Promise<void> {
     assert.deepEqual(await readFile(filePath), original);
     destination = join(storage, "blocked.xlsx");
     await assert.rejects(saveOfficeAs(edited, workspaceTarget, ports), /存储目录/);
+    // 文档本来就在应用存储里的任务工作区时，“另存到当前工作区”是正常操作，不能当成越界。
+    const taskArea = join(storage, "task-workspaces", "task-b");
+    await mkdir(taskArea, { recursive: true });
+    destination = join(taskArea, "copy.xlsx");
+    assert.equal(await saveOfficeAs(edited, workspaceTarget, ports), destination);
+    assert.deepEqual(await readFile(destination), edited);
     destination = filePath;
     await assert.rejects(saveOfficeAs(edited, workspaceTarget, ports), /其他 Office 文件名/);
     destination = draftSave;
@@ -178,6 +184,22 @@ async function run(): Promise<void> {
     const scopedReference = await resolveOfficeTarget({ ...libraryRequest,
       source: { type: "library", id: "item", owner, reference } }, ports);
     assert.equal(scopedReference.readOnly, true);
+    // 只读文档仍然可以另存副本（顶栏“下载”走的正是导出，而不是写回原文件）。
+    const readOnlyTarget = { ...libraryTarget, readOnly: true };
+    destination = join(taskArea, "readonly-copy.xlsx");
+    assert.equal(await saveOfficeAs(original, readOnlyTarget, ports), destination);
+    assert.deepEqual(await readFile(destination), original);
+    await assert.rejects(new OfficeFile(readOnlyTarget, drafts).write(original, false), /只读/);
+    // CAD：确认覆盖后必须真的覆盖；受保护内部目录仍然拦。
+    await writeFile(drawingPath, drawing);
+    destination = join(taskArea, "plan-copy.dxf");
+    await writeFile(destination, dxf("OLD"));
+    const cadCopy = await cad.saveCopy(await cad.open());
+    assert.equal(cadCopy.path, destination);
+    assert.match((await readFile(destination)).toString(), /ORIGINAL/);
+    destination = join(storage, "cadcraft-drafts", "blocked.dxf");
+    await mkdir(join(storage, "cadcraft-drafts"), { recursive: true });
+    await assert.rejects(cad.saveCopy(await cad.open()), /工作区/);
   } finally {
     const checked = resolve(root);
     assert.equal(checked.startsWith(resolve(tmpdir(), "mybuddy-office-sources-")), true);

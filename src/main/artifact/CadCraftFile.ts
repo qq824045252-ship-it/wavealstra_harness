@@ -1,9 +1,7 @@
-import { constants } from "node:fs";
-import { copyFile, lstat, mkdir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
-import { randomUUID } from "node:crypto";
 import { cadCraftExtension, type CadCraftSource } from "../../shared/cadcraft";
-import { atomicBytes, digest, inside, plainFile } from "../office-use/OfficeFile";
+import { assertCopyDestination, atomicBytes, digest, inside, plainFile } from "../office-use/OfficeFile";
 import { convertCadCraftDrawing } from "../platform/cadcraft";
 import type { ArtifactService } from "./ArtifactService";
 import type { SavedArtifactActions } from "./SavedArtifactActions";
@@ -96,9 +94,8 @@ export class CadCraftFile {
   }
 
   async saveCopy(bytes: Buffer): Promise<{ path?: string; warning?: string }> {
-    const storage = await realpath(this.ports.storageRoot);
     const name = `${basename(this.target.name, extname(this.target.name))} - 编辑副本.${this.extension}`;
-    const suggested = inside(storage, this.target.path) ? name : join(dirname(this.target.path), name);
+    const suggested = join(dirname(this.target.path), name);
     const converted = this.extension === "dwg"
       ? await convertCadCraftDrawing(await this.ports.locateCli(), bytes, "dxf", "dwg", this.version)
       : { bytes, warning: "" };
@@ -107,19 +104,12 @@ export class CadCraftFile {
     const requested = resolve(selected);
     const parent = await realpath(dirname(requested));
     const target = join(parent, basename(requested));
-    if (inside(storage, target) || relative(this.target.path, target) === "" || cadCraftExtension(target) !== this.extension) {
-      throw new Error("请选择应用存储目录之外的同格式新文件名");
+    if (relative(this.target.path, target) === "" || cadCraftExtension(target) !== this.extension) {
+      throw new Error("请为编辑副本选择同格式的新文件名");
     }
-    const staging = join(parent, ".mybuddy-cad-" + randomUUID());
-    try {
-      await writeFile(staging, converted.bytes, { flag: "wx", mode: 0o600, flush: true });
-      await copyFile(staging, target, constants.COPYFILE_EXCL);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("该文件名已存在，请为编辑副本选择新名称");
-      throw error;
-    } finally {
-      await unlink(staging).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
-    }
+    await assertCopyDestination(this.ports.storageRoot, target);
+    // 文件对话框已经问过“是否覆盖”，这里按确认结果原子覆盖即可，不要再拿独占标志拒一次。
+    await atomicBytes(target, converted.bytes);
     return { path: target, warning: [this.warning, converted.warning].filter(Boolean).join(" ") };
   }
 }

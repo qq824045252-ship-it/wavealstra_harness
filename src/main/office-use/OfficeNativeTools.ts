@@ -33,13 +33,23 @@ const sessions = new OfficeNativeSessions(locate);
 export const closeOfficeNativeTask = (taskId: string) => sessions.closeTask(taskId);
 export const closeOfficeNativeSessions = () => sessions.close();
 
+// 上游引擎自身的完整性级别取自进程映像文件：工作区目录被 DSH Windows 沙箱的写授权打上
+// Low 标签后，树内的 .exe 只能写同样带 Low 标签的位置，打开/保存文件一律得到
+// “拒绝访问 (os error 5)”。这与引擎无关，因此把排查方向直接写进错误文本。
+const workspaceIntegrityHint = "如果这是打开或保存文件时的“拒绝访问 (os error 5)”：工作区目录带 Low 完整性标签时，"
+  + "树内的原生引擎会以 Low 运行，写 %TEMP%、用户目录和任务工作目录都会被拒绝。"
+  + "在仓库根目录运行 pnpm repair:workspace-integrity:fast 修复，然后重新打开文档再试"
+  + "（已经启动的引擎进程不会更换令牌）。";
+const permissionDenied = /os error 5\b|拒绝访问|Access is denied|EPERM/i;
+
 async function acquire(tool: () => Promise<{ content: ReturnType<typeof toLlmContent>; details?: unknown; isError?: boolean }>) {
   try {
     const result = await tool();
     return { ...result, details: result.details ?? {} };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return { content: [{ type: "text" as const, text: message }], details: { error: message }, isError: true };
+    const detail = permissionDenied.test(message) ? `${message}\n\n${workspaceIntegrityHint}` : message;
+    return { content: [{ type: "text" as const, text: detail }], details: { error: message }, isError: true };
   }
 }
 const text = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }] });

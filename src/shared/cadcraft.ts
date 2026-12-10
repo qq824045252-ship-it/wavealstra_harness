@@ -1,6 +1,6 @@
 import type { SavedArtifactRequest } from "./saved-artifact";
 
-export const CadCraftIpc = { open: "cadcraft:open" } as const;
+export const CadCraftIpc = { open: "cadcraft:open", copy: "cadcraft:copy" } as const;
 export const CAD_USE_TOOLS = {
   create: "cad_create",
   inspect: "cad_inspect",
@@ -14,6 +14,8 @@ export type CadCraftSource =
 
 export interface CadCraftApi {
   open(source: CadCraftSource): Promise<{ id: string }>;
+  /** 按磁盘图纸另存编辑副本；取消返回 null。 */
+  copy(source: CadCraftSource): Promise<string | null>;
 }
 
 export function cadCraftExtension(name: string): "dwg" | "dxf" | undefined {

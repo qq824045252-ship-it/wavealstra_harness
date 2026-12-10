@@ -60,20 +60,30 @@ function flushDraft() {
 }
 
 function save(bytes) {
-  if (!attached || saving) return;
+  if (!attached || saving) return Promise.resolve('');
   report('正在准备副本…');
   const previousDraft = drafting;
   saving = (async () => {
     await previousDraft?.catch(() => {});
     await post('draft', bytes);
     const result = await (await post('save', bytes)).json();
-    report(result.path ? [`已保存 ${result.path}`, result.warning].filter(Boolean).join(' · ') : '已取消保存', false, result.warning ? 9000 : 3000);
-  })().catch(error => report(error.message, true)).finally(() => {
+    const message = result.path ? [`已保存 ${result.path}`, result.warning].filter(Boolean).join(' · ') : '已取消保存';
+    report(message, false, result.warning ? 9000 : 3000);
+    return message;
+  })().catch(error => { report(error.message, true); return error.message; }).finally(() => {
     saving = undefined;
   });
+  return saving;
 }
 
 window.flushCadDraft = flushDraft;
+// 顶栏“保存 / 下载”与 Ctrl+S：CADCraft 的保存语义一直是“另存编辑副本”，两者走同一条路。
+const saveFromEngine = async () => {
+  if (!attached) throw new Error('CADCraft 尚未打开图纸');
+  return await save(await snapshot());
+};
+window.cadSave = saveFromEngine;
+window.cadExport = saveFromEngine;
 
 try {
   config = await (await call('config')).json();
@@ -82,11 +92,29 @@ try {
     if (event.source !== frame.contentWindow || event.origin !== location.origin) return;
     const message = event.data;
     if (message?.type === 'cadcraft:ready') {
+      // 键盘事件不会跨 iframe 冒泡，快捷键必须挂在引擎窗口里。
+      frame.contentWindow.addEventListener('keydown', event => {
+        if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 's') return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.repeat) return;
+        void saveFromEngine().catch(error => report(error.message, true));
+      }, true);
       void openDrawing().catch(error => report(error.message, true)).finally(() => clearTimeout(startup));
     } else if (message?.type === 'cadcraft:dirty') {
       dirty = message.dirty === true;
-    } else if (message?.type === 'cadcraft:save' && /\.dxf$/i.test(message.name) && message.bytes instanceof ArrayBuffer) {
-      save(message.bytes);
+    } else if (message?.type === 'cadcraft:save') {
+      const payload = message.bytes;
+      const bytes = payload instanceof ArrayBuffer ? payload
+        : ArrayBuffer.isView(payload) ? payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength)
+        : undefined;
+      if (!bytes) {
+        report('CADCraft 没有返回可保存的图纸数据', true, 6000);
+      } else if (!/\.dxf$/i.test(message.name || '')) {
+        report('CADCraft 只能另存 DXF，请在另存为里选择 .dxf 文件名', true, 8000);
+      } else {
+        void save(bytes);
+      }
     } else if (message?.type === 'cadcraft:failed') {
       clearTimeout(startup);
       report(message.error || 'CADCraft 初始化失败', true);

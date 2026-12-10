@@ -142,7 +142,9 @@ export class OfficeUseHost {
         res.end(bytes); s.initial = undefined; return;
       }
     }
-    if (req.method === "POST" && req.headers.origin === origin && !s.file.target.readOnly) {
+    // 只读文档仍然要能“另存副本”：导出走的是读字节 + 文件对话框，不写回原文件。
+    const exportable = action === "export" || action === "export-engine-copy";
+    if (req.method === "POST" && req.headers.origin === origin && (!s.file.target.readOnly || exportable)) {
       if (s.file instanceof CadCraftFile) {
         if (action === "draft" || action === "save") {
           const bytes = await body(req, 128 * 1024 * 1024);
@@ -309,6 +311,20 @@ export class OfficeUseHost {
     s.visible = width > 0 && height > 0;
     if (s.visible) s.view.setBounds({x,y,width,height});
     this.show(s);
+  }
+  /** 顶栏“保存 / 另存副本”：驱动会话里已经打开的引擎，返回状态文本。 */
+  async action(ownerId: number, id: string, action: "save" | "export"): Promise<string> {
+    const s = this.sessions.get(id);
+    if (!s || s.owner.isDestroyed() || s.owner.webContents.id !== ownerId) throw new Error("Office 会话已关闭，请重新打开文档。");
+    if (s.view.webContents.isDestroyed()) throw new Error("Office 编辑器已停止，请重新打开文档。");
+    if (action === "save" && s.file.target.readOnly) throw new Error("只读文档不能保存，请改用另存副本。");
+    const cad = s.file instanceof CadCraftFile;
+    const call = cad
+      ? (action === "save" ? "window.cadSave?.()" : "window.cadExport?.()")
+      : (action === "save" ? "window.officeSave?.()" : "window.officeExport?.()");
+    const result = await s.view.webContents.executeJavaScript(call);
+    if (typeof result === "string" && result.trim()) return result;
+    return action === "save" ? "已保存" : "已另存副本";
   }
   block(ownerId: number, token: string, active: boolean) {
     if (!token) return;

@@ -49,7 +49,7 @@
     "test:cloudflared-cli-detect": "esbuild scripts/cloudflared-cli-detect-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/cloudflared-cli-detect-test.mjs && node scripts/test-guard.mjs out/tests/cloudflared-cli-detect-test.mjs",
     "test:remote-renderer-stdio": "node scripts/test-guard.mjs scripts/remote-renderer-stdio-test.cjs",
     "test:remote-connection": "esbuild scripts/remote-connection-setup-test.ts --bundle --platform=node --format=esm --outfile=out/tests/remote-connection-setup.mjs && node scripts/test-guard.mjs out/tests/remote-connection-setup.mjs && node scripts/test-guard.mjs scripts/remote-connection-ui-test.cjs",
-    "dev": "node scripts/prepare-drawio.cjs && electron-vite dev",
+    "dev": "node scripts/prepare-drawio.cjs && node scripts/prepare-workspace-integrity.mjs && electron-vite dev",
     "prepare:drawio": "node scripts/prepare-drawio.cjs",
     "prepare:office-runtime": "node scripts/prepare-craft-office.cjs",
     "prepare:cadcraft": "node scripts/prepare-cadcraft.cjs",
@@ -783,12 +783,16 @@
     "test:calendar-sync": "node scripts/test-guard.mjs scripts/calendar-sync-test.mjs",
     "repair:calendar": "esbuild scripts/prepare-calendar-repair.ts --bundle --platform=node --format=cjs --packages=external --outfile=out/tests/prepare-calendar-repair.cjs && node out/tests/prepare-calendar-repair.cjs",
     "repair:calendar:verify": "esbuild scripts/verify-calendar-repair.ts --bundle --platform=node --format=cjs --external:better-sqlite3 --external:electron --outfile=out/tests/verify-calendar-repair.cjs && node scripts/test-guard.mjs out/tests/verify-calendar-repair.cjs",
+    "repair:workspace-integrity": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/repair-workspace-integrity.ps1",
+    "repair:workspace-integrity:check": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/repair-workspace-integrity.ps1 -CheckOnly",
+    "repair:workspace-integrity:fast": "node scripts/prepare-workspace-integrity.mjs",
     "test:conversation-goal-prompt": "esbuild --log-override:impossible-typeof=silent scripts/conversation-goal-prompt-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/conversation-goal-prompt-test.mjs --alias:electron=./scripts/arch-electron-stub.ts && node scripts/test-guard.mjs out/tests/conversation-goal-prompt-test.mjs",
     "test:conversation-goal-continuation": "esbuild --log-override:impossible-typeof=silent scripts/conversation-goal-continuation-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/conversation-goal-continuation-test.mjs --alias:electron=./scripts/arch-electron-stub.ts && node scripts/test-guard.mjs out/tests/conversation-goal-continuation-test.mjs",
     "test:mermaid-svg-xml": "esbuild scripts/mermaid-image-fixture.ts --bundle --platform=browser --format=iife --outfile=out/tests/mermaid-image.js && electron scripts/mermaid-svg-xml-test.cjs",
     "test:pi-images-1-8": "esbuild scripts/pi18-images-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/pi18-images-test.mjs && node scripts/test-guard.mjs out/tests/pi18-images-test.mjs",
     "lint:invariants": "node scripts/repo-invariants-lint.mjs",
-    "test:repo-invariants": "node --test scripts/repo-invariants-lint.test.mjs"
+    "test:repo-invariants": "node --test scripts/repo-invariants-lint.test.mjs",
+    "test:file-action-bar-dom": "node scripts/run-tsgo-ui-test.mjs scripts/file-action-bar-dom-test.tsx"
   },
   "dependencies": {
     "@xmldom/xmldom": "0.9.10",

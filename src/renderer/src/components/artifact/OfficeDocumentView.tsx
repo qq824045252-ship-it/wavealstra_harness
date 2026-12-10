@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAppStore } from "@/store/appStore";
+import { registerOfficeSession } from "@/lib/officeUseSessions";
 import type { CadCraftSource } from "@shared/cadcraft";
 import "./OfficeDocumentView.css";
 
@@ -10,6 +11,8 @@ const releases = new Map<string, Promise<void>>();
 type Props = ({ kind?: "office"; source: OfficeDocumentSource } | { kind: "cad"; source: CadCraftSource }) & {
   name: string;
   blocked?: boolean;
+  /** 顶栏按产物 id 找到这个会话；不传则不登记（资料库 / 工作文件预览等场景）。 */
+  sessionKey?: string;
 }
 
 function dimensions(host: HTMLDivElement, blocked: boolean) {
@@ -43,7 +46,7 @@ function dimensions(host: HTMLDivElement, blocked: boolean) {
   return { x, y, width, height };
 }
 
-export default function OfficeDocumentView({ kind = "office", source, name, blocked = false }: Props): React.JSX.Element {
+export default function OfficeDocumentView({ kind = "office", source, name, blocked = false, sessionKey }: Props): React.JSX.Element {
   const host = useRef<HTMLDivElement>(null);
   const [session, setSession] = useState<string>();
   const [error, setError] = useState("");
@@ -90,6 +93,11 @@ export default function OfficeDocumentView({ kind = "office", source, name, bloc
       setSession(undefined);
     });
   }, [session]);
+
+  useEffect(() => {
+    if (!sessionKey || !session) return;
+    return registerOfficeSession(sessionKey, session);
+  }, [sessionKey, session]);
 
   useLayoutEffect(() => {
     const api = window.api?.officeUse;

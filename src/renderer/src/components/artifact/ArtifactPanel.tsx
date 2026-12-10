@@ -260,7 +260,7 @@ export default function ArtifactPanel(): React.JSX.Element | null {
         wsSearch={wsSearch}
       />
 
-      {showFilePreview && !isHtmlPreview && <FileActionBar artifact={current} />}
+      {showFilePreview && !isHtmlPreview && <FileActionBar artifact={current} taskId={previewTaskId ?? undefined} />}
 
       {saved ? (
         <Suspense fallback={<div className="artifact-render-load" role="status">正在打开文件…</div>}>
@@ -276,7 +276,7 @@ export default function ArtifactPanel(): React.JSX.Element | null {
             <ArtifactOfficeView artifact={current} taskId={previewTaskId ?? undefined}
               blocked={extensionFlyoutOpen && !extensionFlyoutPinned} />
           ) : previewTaskId && isCadPreview ? (
-            <OfficeDocumentView kind="cad" name={current.name} blocked={extensionFlyoutOpen && !extensionFlyoutPinned}
+            <OfficeDocumentView kind="cad" name={current.name} sessionKey={current.id} blocked={extensionFlyoutOpen && !extensionFlyoutPinned}
               source={{ type: "artifact", id: current.id, taskId: previewTaskId }} />
           ) : (
             <ArtifactBody
@@ -333,5 +333,5 @@ function SavedFilePanel({ entry, blocked }: { entry: SavedArtifactTab; blocked: 
 
 function ArtifactOfficeView({ artifact, taskId, blocked }: { artifact: Artifact; taskId?: string; blocked: boolean }): React.JSX.Element {
   const source = useMemo(() => ({ type: "artifact" as const, id: artifact.id, taskId }), [artifact.id, taskId]);
-  return <OfficeDocumentView source={source} name={artifact.name} blocked={blocked} />;
+  return <OfficeDocumentView source={source} name={artifact.name} sessionKey={artifact.id} blocked={blocked} />;
 }
