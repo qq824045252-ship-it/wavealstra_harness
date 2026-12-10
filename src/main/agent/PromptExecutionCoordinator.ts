@@ -33,6 +33,14 @@ export class PromptExecutionCoordinator {
     return this.runs.isBusy(taskId);
   }
 
+  /**
+   * 正在运行的会话 id。只反映进程内真实在途的提示词回合，
+   * 不读 tasks.status（崩溃重启后那一列可能停在 in_progress）。
+   */
+  runningTaskIds(): string[] {
+    return this.runs.taskIds();
+  }
+
   cancel(taskId: string, preservedRun?: PromptRunState): void {
     this.runs.cancel(taskId, preservedRun);
   }

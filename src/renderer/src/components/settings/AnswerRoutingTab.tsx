@@ -123,10 +123,10 @@ function DefaultPolicyFields({ policy, busy }: { policy: DotsSchedulingPolicy; b
       <option value="auto">自动</option><option value="direct">优先直答</option><option value="delegate">优先委派</option>
     </select></label>
     <p className="settings-section-desc">流程分支可指定本轮处理方式。其余轮次沿用这里的偏好，交给模型结合本轮要求决定。</p>
-    <details className="answer-routing-policy-advanced">
-      <summary>进阶 · 读取上限与后台回报</summary>
+    <details className="answer-routing-policy-advanced" open>
+      <summary>前台读取上限 · 后台回报（进阶）</summary>
       <div className="answer-routing-panel">
-        <p className="settings-section-desc">以下设置也适用于命中流程分支的轮次。读取上限只计 Dots 前台取得的资料。</p>
+        <p className="settings-section-desc">以下设置也适用于命中流程分支的轮次。读取上限只计 Dots 前台取得的资料；达到上限后，事项才会交给空间内的普通任务继续。</p>
         <label>前台正文字符数<input name="characters" type="number" required min={1} max={1000000} defaultValue={reads.characters} /></label>
         <label>前台资料来源数<input name="sources" type="number" required min={1} max={100} defaultValue={reads.sources} /></label>
         <label>前台读取次数<input name="calls" type="number" required min={1} max={100} defaultValue={reads.calls} /></label>

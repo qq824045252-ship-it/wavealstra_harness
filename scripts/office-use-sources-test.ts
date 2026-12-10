@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { SavedArtifactActions } from "../src/main/artifact/SavedArtifactActions";
@@ -75,6 +75,15 @@ async function run(): Promise<void> {
     assert.deepEqual(await workspaceFile.write(edited, false), { message: "已保存", saved: true });
     assert.deepEqual(await readFile(filePath), edited);
     assert.equal(published, 1);
+    // Windows 用 EPERM 表示“目标被占用或只读”：必须转成可照做的提示，并保留草稿。
+    await chmod(filePath, 0o444);
+    try {
+      await assert.rejects(workspaceFile.write(edited, false), /保存失败：.*只读/);
+    } finally { await chmod(filePath, 0o666); }
+    assert.deepEqual(await readFile(filePath), edited);
+    assert.equal((await readdir(drafts)).filter(name => name.endsWith(".draft")).length, 1);
+    assert.deepEqual(await workspaceFile.write(edited, false), { message: "已保存", saved: true });
+    assert.deepEqual((await readdir(drafts)).filter(name => name.endsWith(".draft")), []);
     await writeFile(filePath, original);
     await assert.rejects(workspaceFile.write(edited, false), /原文件已被修改/);
     destination = draftSave;

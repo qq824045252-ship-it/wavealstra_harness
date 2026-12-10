@@ -1,9 +1,9 @@
 import { UiIcon } from "@mybuddy/shared/icons";
 import { useDotsDelegations, useTaskDotsDelivery } from "./DotsResult";
 import { DotsAllTasks } from "./DotsActivity";
-import { DotsTrackButton } from "./DotsTrackButton";
 import { DotsTodoInbox } from "./DotsTodoInbox";
-// 「导出 MD」按钮的样式（.chat-export-md-btn）放在这个样式表里，必须随 ChatView 静态加载：
+import { DotsTrackButton } from "./DotsTrackButton";
+// 「导出 Markdown」图标按钮的反馈样式（.chat-export-md-btn）放在这个样式表里，必须随 ChatView 静态加载：
 // ChatFindBar 是懒加载组件，只靠它 import 的话，用户没按过 Ctrl+F 之前按钮会完全无样式。
 import "./ChatFindBar.css";
 import { buildCleanExportFilename, exportTaskToCleanMarkdown } from "@/lib/exportTaskMarkdown";
@@ -40,9 +40,11 @@ import TaskDiagnosticsDialog from "./TaskDiagnosticsDialog";
 import WelcomeModeIcon from "@/components/common/WelcomeModeIcon";
 import {
   IconChevronDown,
+  IconCheck,
   IconClock,
   IconDots,
   IconAlert,
+  IconExportMarkdown,
   IconPanel,
   IconPanelRight,
   IconX,
@@ -386,6 +388,7 @@ export default function ChatView(): React.JSX.Element {
   const tailSpaceRef = useRef<HTMLDivElement>(null);
   const historyAnchorRef = useRef<HTMLDivElement>(null);
   const openedHistoryRef = useRef<string | undefined>(undefined);
+  const openedTaskRef = useRef<{ taskId: string; historyId: string | undefined } | null>(null);
   // Only a local submit, not assistant or tool updates, can request a new-turn pin.
   const pendingLocalSendRef = useRef<{ taskId: string; previousUserId: string | null } | null>(null);
   const history = useChatHistory(task);
@@ -435,12 +438,22 @@ export default function ChatView(): React.JSX.Element {
   historyLoadingRef.current = history.loading;
   const anchorSyncRef = useRef<(() => void) | null>(null);
   const followingLatestRef = useRef(false);
+  const pointerScrollingRef = useRef(false);
+  const lastScrollHeightRef = useRef(0);
 
   useLayoutEffect(() => {
     earlierRequest.current = undefined;
     historyJumpRequest.current = undefined;
-    if (tailSpaceRef.current) tailSpaceRef.current.style.height = "0px";
-  }, [readingKey]);
+    const bootstrappingSameTask = Boolean(
+      activeChatId &&
+      openedTaskRef.current?.taskId === activeChatId &&
+      openedTaskRef.current.historyId === undefined &&
+      task?.durable?.historyId !== undefined,
+    );
+    if (!bootstrappingSameTask && tailSpaceRef.current) {
+      tailSpaceRef.current.style.height = "0px";
+    }
+  }, [readingKey, activeChatId, task?.durable?.historyId]);
 
   useLayoutEffect(() => {
     if (!readingKey || savedFloor || !rows.length || (rows.length < RECENT_CHAT_ROWS && history.before !== undefined)) return;
@@ -525,6 +538,7 @@ export default function ChatView(): React.JSX.Element {
   const commitFollow = useCallback((next: FollowState): void => {
     const prev = followStateRef.current;
     followStateRef.current = next;
+    pointerScrollingRef.current = next.pointerScrolling;
     if (prev.follow !== next.follow) setFollowVisible(next.follow);
   }, []);
 
@@ -546,6 +560,7 @@ export default function ChatView(): React.JSX.Element {
     programmaticTargetRef.current = target;
     el.scrollTop = target;
     lastScrollTopRef.current = target;
+    lastScrollHeightRef.current = el.scrollHeight;
   }, []);
 
   const latestObserverRef = useRef<ResizeObserver | null>(null);
@@ -628,6 +643,7 @@ export default function ChatView(): React.JSX.Element {
     spacer.style.height = "0px";
     commitFollow(onResetForTask(followStateRef.current));
     const scrollToEnd = () => {
+      if (!followingLatestRef.current || !followStateRef.current.follow) return;
       applyProgrammaticScrollTop(el.scrollHeight);
       readingPositions.set(readingKey, { offset: 0, following: true });
     };
@@ -642,14 +658,24 @@ export default function ChatView(): React.JSX.Element {
   useLayoutEffect(() => {
     if (pendingLocalSendRef.current?.taskId !== task?.id) pendingLocalSendRef.current = null;
     if (!readingKey || !hasMessages || history.loading) {
-      if (openedHistoryRef.current !== readingKey) openedHistoryRef.current = undefined;
+      if (openedHistoryRef.current !== readingKey) {
+        openedHistoryRef.current = undefined;
+        if (openedTaskRef.current?.taskId !== task?.id) openedTaskRef.current = null;
+      }
       return;
     }
     const pending = pendingLocalSendRef.current;
     const localQuestionArrived = pending && latestUserMessageId !== null && pending.previousUserId !== latestUserMessageId;
     if (localQuestionArrived) pendingLocalSendRef.current = null;
-    const firstOpen = openedHistoryRef.current !== readingKey;
+    const bootstrappingSameTask = Boolean(
+      task?.id &&
+      openedTaskRef.current?.taskId === task.id &&
+      openedTaskRef.current.historyId === undefined &&
+      task.durable?.historyId !== undefined,
+    );
+    const firstOpen = openedHistoryRef.current !== readingKey && !bootstrappingSameTask;
     openedHistoryRef.current = readingKey;
+    if (task?.id) openedTaskRef.current = { taskId: task.id, historyId: task.durable?.historyId };
     if (showLatest) {
       useAppStore.setState({ chatLatestTarget: undefined });
       if (!localQuestionArrived && !notificationTarget && turnTarget?.taskId !== task?.id) {
@@ -665,7 +691,7 @@ export default function ChatView(): React.JSX.Element {
       }
     }
     if (firstOpen || localQuestionArrived) pinUserMessageToTop();
-  }, [task?.id, readingKey, hasMessages, history.loading, latestUserMessageId, showLatest, notificationTarget, turnTarget?.taskId,
+  }, [task?.id, task?.durable?.historyId, readingKey, hasMessages, history.loading, latestUserMessageId, showLatest, notificationTarget, turnTarget?.taskId,
     pinUserMessageToTop, scrollToLatest, jumpToHistoryQuestion]);
 
   useLayoutEffect(() => {
@@ -701,6 +727,7 @@ export default function ChatView(): React.JSX.Element {
     const element = scrollRef.current;
     if (!element || !hasMessages) return;
     lastScrollTopRef.current = element.scrollTop;
+    lastScrollHeightRef.current = element.scrollHeight;
 
     const handleScroll = (): void => {
       const el = scrollRef.current;
@@ -716,6 +743,7 @@ export default function ChatView(): React.JSX.Element {
         programmaticTargetRef.current = null;
         if (targetResolved) {
           lastScrollTopRef.current = el.scrollTop;
+          lastScrollHeightRef.current = el.scrollHeight;
           return;
         }
         // scrollTop 直接赋值是同步的；事件到达时若位置已经偏离目标，说明用户
@@ -723,19 +751,24 @@ export default function ChatView(): React.JSX.Element {
         // 后继续按真实位移处理，不能把用户位置重新 pin 回旧目标。
       }
       const prevTop = lastScrollTopRef.current;
+      const prevHeight = lastScrollHeightRef.current;
       lastScrollTopRef.current = el.scrollTop;
+      lastScrollHeightRef.current = el.scrollHeight;
       const delta = el.scrollTop - prevTop;
+      const heightDelta = el.scrollHeight - prevHeight;
       if (delta < 0 && el.scrollTop <= OLDER_HISTORY_EDGE_PX) requestEarlierRef.current();
       const s = followStateRef.current;
+      const upwardWithoutShrink = delta < 0 && heightDelta >= 0;
       if (
         !s.pointerScrolling &&
         s.direction === null &&
         s.wheelUpPending === false &&
         delta !== 0 &&
-        shouldInferUserScroll(delta, bottomDistance())
+        (upwardWithoutShrink || shouldInferUserScroll(delta, bottomDistance()))
       ) {
         // 无手势方向的非程序滚动：按位移推断（滚动条拖动、触摸、未捕获的键盘滚动）。
-        // wheelUpPending 时跳过推断——由 onFollowScroll(scrollDelta) 统一确认候选。
+        // 内容未收缩（静止或流式增高）时的任何负位移必然是用户上滚，立即解除贴底跟随；
+        // 仅当内容真正收缩（heightDelta < 0）时才用 shouldInferUserScroll 过滤贴底 clamp。
         stopFollowingLatest();
         commitFollow(delta < 0 ? onUserScrollUp(s) : onUserScrollDown(s));
       }
@@ -882,11 +915,12 @@ export default function ChatView(): React.JSX.Element {
   const exportMarkdownButton = hasMessages ? (
     <button
       type="button"
-      className="chat-export-md-btn"
-      title="导出纯净 Markdown（自动去除工具调用过程噪音）"
+      className={`icon-btn chat-export-md-btn${exportedFlash ? " is-done" : ""}`}
+      title={exportedFlash ? "已导出 Markdown" : "导出纯净 Markdown（自动去除工具调用过程噪音）"}
+      aria-label="导出 Markdown"
       onClick={handleExportCleanMarkdown}
     >
-      {exportedFlash ? "已导出" : "导出 MD"}
+      {exportedFlash ? <IconCheck size={15} /> : <IconExportMarkdown size={15} />}
     </button>
   ) : null;
   const jumpToFoundMessage = useCallback((messageId: string) => {
@@ -1127,13 +1161,14 @@ export default function ChatView(): React.JSX.Element {
               fiber，把整条消息列表渲染两遍（看起来像「消息自己重复刷新」）。 */}
           {isDots && dotsDelegations.error && <div role="alert">{dotsDelegations.error}</div>}
           <ChatMessageList
-            key={readingKey}
+            key={task.id}
             listRef={messageListRef}
             scrollRef={scrollRef}
             readingKey={readingKey}
             rows={visibleRows}
             suppressPrependAnchor={Boolean(pendingJump || turnMessage)}
             suppressAnchorRef={followingLatestRef}
+            isUserInteractingRef={pointerScrollingRef}
             anchorSyncRef={anchorSyncRef}
             writeScrollTop={applyProgrammaticScrollTop}
             onGoalCreated={setSelectedMessageGoal}

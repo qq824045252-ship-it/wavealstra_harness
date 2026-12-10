@@ -61,6 +61,15 @@
   color: var(--fg-muted);
 }
 
+/* 到期未处理：卡片底色和文字一起转警示色，来源色条仍然保留。 */
+.dots-todo-card[data-overdue="true"] {
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface-elevated));
+  border-color: color-mix(in srgb, var(--danger) 32%, var(--border-default));
+}
+.dots-todo-card[data-overdue="true"] .dots-todo-card-kind { color: var(--danger); }
+.dots-todo-card[data-overdue="true"] .dots-todo-card-title,
+.dots-todo-card[data-overdue="true"] .dots-todo-card-meta { color: var(--danger); }
+
 .dots-todo-card-actions {
   display: flex;
   flex-wrap: wrap;

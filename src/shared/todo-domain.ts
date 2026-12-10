@@ -10,6 +10,31 @@ export const DOTS_TODO_BODY_MAX_CHARS = 4000;
 export const DOTS_TODO_BRIEF_MAX_CHARS = 1500;
 /** 列表里一屏最多回多少条，超过折叠成「还有 N 条」。 */
 export const DOTS_TODO_LIST_LIMIT = 100;
+/** 待办回链的最大长度；格式固定为 `<kind>:<id>`，只用于跳回来源，不参与权限判断。 */
+export const DOTS_TODO_SOURCE_REF_MAX_CHARS = 200;
+
+const todoSourceRefPattern = /^[a-z][a-z0-9-]{0,31}:[A-Za-z0-9._~:@/-]{1,180}$/u;
+const NOTE_TODO_REF_PREFIX = "note:";
+
+/** 笔记待办的回链：`note:<LibraryItemDto.id>`。 */
+export function noteTodoSourceRef(itemId: string): string {
+  return NOTE_TODO_REF_PREFIX + itemId.trim();
+}
+
+export function noteIdFromTodoSourceRef(ref: string | undefined): string | undefined {
+  const value = ref?.trim();
+  if (!value?.startsWith(NOTE_TODO_REF_PREFIX)) return undefined;
+  const id = value.slice(NOTE_TODO_REF_PREFIX.length);
+  return id || undefined;
+}
+
+/** 创建待办时校验回链；其他来源不能借这个字段塞任意字符串。 */
+export function normalizeTodoSourceRef(value: unknown): string | undefined {
+  const ref = typeof value === "string" ? value.trim() : "";
+  if (!ref) return undefined;
+  if (ref.length > DOTS_TODO_SOURCE_REF_MAX_CHARS || !todoSourceRefPattern.test(ref)) throw new Error("待办回链无效");
+  return ref;
+}
 
 export const dotsTodoSourceKinds = ["reminder", "digest", "task", "manual"] as const;
 export type DotsTodoSourceKind = (typeof dotsTodoSourceKinds)[number];

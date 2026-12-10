@@ -2121,6 +2121,8 @@ function botExtension(
         // handing work over, so child conversations keep no closing budget.
         const guardNote = loopGuard.beforeRequestNotice(runScope.conversationId, runScope.runKey, runScope.turns,
           agent?.maxTurns, child ? undefined : runScope.runInputs);
+        // 注入给模型的提示不落库：不写进日志，事后就没有任何证据能证明它真的到达过模型。
+        if (guardNote) console.info(`[durable-guard] conv=${runScope.conversationId} turns=${runScope.turns} :: ${guardNote.replace(/\n/g, " ⏎ ").slice(0, 200)}`);
         const hookNote = [await managed?.beforeRequest(messages, api, context), guardNote].filter(Boolean).join("\n\n") || undefined;
         const requestWithHook = (projected: readonly Message[]) => hookNote
           ? [...projected, { role: "user" as const, content: hookNote, timestamp: 0 }] : projected;

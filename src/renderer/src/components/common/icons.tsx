@@ -112,3 +112,25 @@ export const IconArrowRight = createUiIcon("arrow-right");
 export const IconFolderPlus = createUiIcon("folder-plus");
 export const IconAlertCircle = createUiIcon("alert-circle");
 export const IconPermission = createUiIcon("permission");
+
+// 导出 Markdown：图标集里只有 download / upload / share / open-external，语义都不是「导出 md」。
+// 这里按同一套 128 网格、同样约 9 单位的笔画自绘：一页带两行正文的纸，右侧留缺口让箭头穿出。
+const EXPORT_MARKDOWN_PATHS =
+  "M10 16H70V66H61V25H19V107H61V90H70V116H10Z M26 34H56V42H26Z M26 48H50V56H26Z M38 72H88V58L120 78L88 98V84H38Z";
+
+export function IconExportMarkdown({ size = 16, ...props }: IconProps): React.JSX.Element {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 128 128"
+      width={size}
+      height={size}
+      aria-hidden="true"
+      focusable="false"
+      {...props}
+      data-icon="export-markdown"
+    >
+      <path d={EXPORT_MARKDOWN_PATHS} fill="currentColor" />
+    </svg>
+  );
+}

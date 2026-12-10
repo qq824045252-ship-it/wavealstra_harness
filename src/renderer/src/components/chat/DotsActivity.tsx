@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { DOTS_TASK_ID, type DotsActivityItem } from "@shared/dots";
+import { DOTS_TASK_ID, dotsActivityCounts, dotsActivityDismissible, type DotsActivityItem } from "@shared/dots";
 import {
   IconAlert,
   IconArrowUpRight,
@@ -49,6 +49,7 @@ const rank = new Map(priority.map((state, index) =>
 const phases = { queued: "排队中", working: "执行中", following: "等待 Dots 跟进" };
 const presentationLabels = { details: "任务详情", streaming: "流式", summary: "总结" };
 const date = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+const badgeText = (value: number): string => (value > 99 ? "99+" : String(value));
 
 function openActivityItem(item: DotsActivityItem, signal: AbortSignal): Promise<void> {
   if (item.state === "waiting") {
@@ -68,9 +69,12 @@ export function DotsAllTasks() {
   const [open, setOpen] = useState(false);
   const [limit, setLimit] = useState<number | undefined>(INITIAL_LIMIT);
   const [actionError, setActionError] = useState("");
+  const [clearing, setClearing] = useState(false);
+  const [dismissing, setDismissing] = useState<string | null>(null);
   useBlockNativeSurfaces(open);
   useEffect(() => () => navigation.current?.abort(), []);
   const waiting = items.filter(item => item.state === "waiting").length;
+  const counts = dotsActivityCounts(items);
   const label = waiting ? `所有任务，${waiting} 项等待回复` : "所有任务";
   const shown = open ? items.toSorted((a, b) => (rank.get(a.state) ?? 0) - (rank.get(b.state) ?? 0)).slice(0, limit) : [];
 
@@ -87,11 +91,52 @@ export function DotsAllTasks() {
     }
   };
 
+  /** 收起已完成：只写「看过」标记，任务、交付和原对话都不动。 */
+  const clearCompleted = async (): Promise<void> => {
+    // 老版本预加载没有这个通道：说清楚要重启，而不是假装清空了。
+    if (typeof window.api?.dots?.clearCompleted !== "function") {
+      setActionError("当前运行的版本还没有清空能力，重启应用后可用。");
+      return;
+    }
+    setClearing(true);
+    setActionError("");
+    try {
+      const cleared = await window.api.dots.clearCompleted();
+      refreshDotsActivity();
+      if (!cleared) setActionError("没有可收起的已完成任务。");
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  /** 单独收起一条：只对已有最终结果的条目开放，进行中的不给藏。 */
+  const dismissItem = async (item: DotsActivityItem): Promise<void> => {
+    if (typeof window.api?.dots?.dismissActivity !== "function") {
+      setActionError("当前运行的版本还没有收起能力，重启应用后可用。");
+      return;
+    }
+    setDismissing(item.id);
+    setActionError("");
+    try {
+      if (!(await window.api.dots.dismissActivity(item.id))) setActionError("这条任务现在不能收起。");
+      refreshDotsActivity();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDismissing(null);
+    }
+  };
+
   return <>
     <button type="button" className="dots-activity-entry" aria-label={label} title={label}
       popoverTarget={id} aria-expanded={open}>
       <IconListTodo size={18} />
-      {waiting > 0 && <span className="dots-activity-badge" aria-hidden="true">{waiting > 99 ? "99+" : waiting}</span>}
+      {(counts.active > 0 || counts.completed > 0) && <span className="dots-activity-badges" aria-hidden="true">
+        {counts.active > 0 && <span className="dots-activity-badge is-active" title={`${counts.active} 项进行中`}>{badgeText(counts.active)}</span>}
+        {counts.completed > 0 && <span className="dots-activity-badge is-done" title={`${counts.completed} 项已完成`}>{badgeText(counts.completed)}</span>}
+      </span>}
     </button>
     <div id={id} ref={popover} className="dots-all-tasks" popover="auto" role="region" aria-labelledby={`${id}-title`}
       onToggle={event => {
@@ -100,7 +145,19 @@ export function DotsAllTasks() {
         if (next) { setActionError(""); refreshDotsActivity(); }
         else { navigation.current?.abort(); setLimit(INITIAL_LIMIT); }
       }}>
-      <header><h2 id={`${id}-title`}>所有任务</h2><span>{items.length} 项</span></header>
+      <header>
+        <h2 id={`${id}-title`}>所有任务</h2>
+        <span>{items.length} 项</span>
+        {items.length > 0 && <span className="dots-all-tasks-counts" role="group" aria-label="任务进度角标">
+          <span className="dots-all-tasks-count is-active" title="还在办的任务">{counts.active} 进行中</span>
+          <span className="dots-all-tasks-count is-done" title="已交付或已完成">{counts.completed} 已完成</span>
+          {counts.other > 0 && <span className="dots-all-tasks-count is-other"
+            title="失败、已停止或已改向">{counts.other} 其他</span>}
+        </span>}
+        {counts.completed > 0 && <button type="button" className="dots-all-tasks-clear" disabled={clearing}
+          title="把已交付和已完成的条目从列表收起；任务本身不会删除"
+          onClick={() => void clearCompleted()}>{clearing ? "清空中…" : "清空已完成"}</button>}
+      </header>
       {error && <p role="alert">任务加载失败。<button type="button" onClick={refreshDotsActivity}>重试</button></p>}
       {actionError && <p role="alert">{actionError}</p>}
       {!error && items.length === 0 && <p role="status">{loading ? "正在读取任务…" : "还没有交给 Dots 的任务"}</p>}
@@ -114,20 +171,26 @@ export function DotsAllTasks() {
           const presentation = item.presentation;
           const displayState = item.state === "running" && presentation ? presentationLabels[presentation.phase] : state;
           return <li key={item.id} data-state={item.state} data-operation-id={item.id} data-task-id={item.taskId} data-phase={presentation?.phase}>
-            <button type="button" className="dots-all-tasks-row" aria-label={`${item.title}，${displayState}，${action}`} onClick={() => void visit(item)}>
-              <span className="dots-task-state-icon" aria-hidden="true"><StateIcon size={15} /></span>
-              <span className="dots-all-tasks-detail">
-                <span className="dots-all-tasks-heading"><strong>{item.title}</strong><span className="dots-all-tasks-state">{displayState}</span></span>
-                <small>{item.space}{item.state === "delivered" && item.fileCount > 0 ? ` · ${item.fileCount} 个文件` : ""}
-                  <time dateTime={new Date(lastActivity).toISOString()}>{date.format(lastActivity)}</time>
-                </small>
-                {(presentation?.text ?? item.summary) && <span className="dots-all-tasks-summary">
-                  {presentation?.text ?? item.summary}
-                  {presentation?.phase === "streaming" && presentation.active && <span className="dots-output-cursor" aria-hidden="true" />}
-                </span>}
-              </span>
-              <IconChevronRight size={14} aria-hidden="true" />
-            </button>
+            {/* 行容器自己负责横向排布：待办收件箱复用 .dots-all-tasks 外壳，不能靠 li 的 display 撑开。 */}
+            <div className="dots-all-tasks-line">
+              <button type="button" className="dots-all-tasks-row" aria-label={`${item.title}，${displayState}，${action}`} onClick={() => void visit(item)}>
+                <span className="dots-task-state-icon" aria-hidden="true"><StateIcon size={15} /></span>
+                <span className="dots-all-tasks-detail">
+                  <span className="dots-all-tasks-heading"><strong>{item.title}</strong><span className="dots-all-tasks-state">{displayState}</span></span>
+                  <small>{item.space}{item.state === "delivered" && item.fileCount > 0 ? ` · ${item.fileCount} 个文件` : ""}
+                    <time dateTime={new Date(lastActivity).toISOString()}>{date.format(lastActivity)}</time>
+                  </small>
+                  {(presentation?.text ?? item.summary) && <span className="dots-all-tasks-summary">
+                    {presentation?.text ?? item.summary}
+                    {presentation?.phase === "streaming" && presentation.active && <span className="dots-output-cursor" aria-hidden="true" />}
+                  </span>}
+                </span>
+                <IconChevronRight size={14} aria-hidden="true" />
+              </button>
+              {dotsActivityDismissible(item.state) && <button type="button" className="dots-all-tasks-dismiss"
+                disabled={dismissing === item.id} aria-label={`收起：${item.title}`} title="从列表收起，不删除任务"
+                onClick={() => void dismissItem(item)}><IconX size={12} /></button>}
+            </div>
           </li>;
         })}
       </ul>}

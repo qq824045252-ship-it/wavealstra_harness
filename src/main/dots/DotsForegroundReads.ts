@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
-import { defaultAnswerRuleId, defaultDotsSchedulingPolicy, type AnswerRule, type DotsSchedulingPolicy } from "../../shared/answer-routing";
+import { defaultAnswerRuleId, defaultDotsSchedulingPolicy, resolveDotsSchedulingPolicy, resolveForegroundReadLimits,
+  type AnswerRule, type DotsSchedulingPolicy } from "../../shared/answer-routing";
 import { DOTS_TASK_ID, type DotsReplyOrigin } from "../../shared/dots";
 import type { AgentPromptRequest } from "../../shared/agent-ipc";
 
@@ -36,8 +37,9 @@ export class DotsForegroundReads {
       { policy: string; exhausted: number } | undefined;
     const fallback = this.db.prepare("SELECT config FROM answer_rules WHERE id=?").pluck().get(defaultAnswerRuleId) as string | undefined;
     const rule = snapshot?.snapshot ?? fallback;
-    const policy = saved ? JSON.parse(saved.policy) as DotsSchedulingPolicy
-      : (rule ? (JSON.parse(rule) as AnswerRule).policy : undefined) ?? defaultDotsSchedulingPolicy();
+    // 旧版本把默认读取额度写进了已保存的策略；统一按当前默认解释。
+    const policy = resolveDotsSchedulingPolicy(saved ? JSON.parse(saved.policy) as DotsSchedulingPolicy
+      : (rule ? (JSON.parse(rule) as AnswerRule).policy : undefined) ?? defaultDotsSchedulingPolicy());
     const reads = this.db.prepare("SELECT source,description,characters,excerpt FROM dots_foreground_reads WHERE input_id=? ORDER BY rowid")
       .all(inputId) as ForegroundRead[];
     const characters = reads.reduce((total, read) => total + read.characters, 0);
@@ -79,7 +81,7 @@ export class DotsForegroundReads {
       const state = this.state(inputId);
       const effective = policy ?? state.policy;
       this.db.prepare("INSERT OR IGNORE INTO dots_foreground_policies(input_id,policy) VALUES(?,?)").run(inputId, JSON.stringify(effective));
-      const limits: Limits = effective.foregroundReadLimits;
+      const limits: Limits = resolveForegroundReadLimits(effective.foregroundReadLimits);
       const existing = this.db.prepare("SELECT characters FROM dots_foreground_reads WHERE input_id=? AND call_id=?")
         .get(inputId, callId) as { characters: number } | undefined;
       if (existing) return { text: text.slice(0, existing.characters), exhausted: state.exhausted || existing.characters < text.length };

@@ -375,6 +375,61 @@ export async function verify() {
       `mixed-height downward scroll jumped: expected ${pos}, got ${mixedViewport.scrollTop}`);
   }
 
+  // Live streaming updates while reading prose inside the active assistant message:
+  // 1) Scrolling up/down between streaming deltas must never jump.
+  // 2) Collapsing ExecutionTimeline on assistant_end must keep the visible prose anchored.
+  const sendD = (fields: Partial<ChatMessageDto>) => {
+    const prev = host.get("D")!;
+    const next = { ...prev, revision: prev.revision + 1, messages: [...prev.messages.slice(0, -1), { ...prev.messages.at(-1)!, ...fields }] };
+    host.set("D", next);
+    const { epoch, messages, revision, ...metadata } = next;
+    state().applyAgentPatch({ type: "durable_delta", taskId: "D", delta: durableDelta(prev, next, metadata) });
+  };
+  sendD({
+    streaming: true,
+    thinking: "Analyzing multiple files and planning the root-cause fix. ".repeat(12),
+    tools: [{ id: "d-tool-1", tool: "read", summary: "Read ChatView.tsx", status: "running" }],
+    text: longParagraph,
+  });
+  await frame();
+  const activeRow = document.getElementById("msg-D-a18")!;
+  const activeCard = activeRow.querySelector<HTMLElement>(".assistant-card")!;
+  check(Boolean(activeCard), "active streaming message missing .assistant-card");
+  // Scroll past the top of msg-D-a18 so ExecutionTimeline is above the prose we are reading.
+  const proseReadTop = mixedViewport.scrollTop + (activeCard.getBoundingClientRect().top - mixedViewport.getBoundingClientRect().top) - 24;
+  mixedViewport.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true }));
+  mixedViewport.scrollTop = proseReadTop;
+  await frame();
+  let streamText = longParagraph;
+  for (let chunk = 1; chunk <= 3; chunk++) {
+    streamText += `\n\nStreamed paragraph ${chunk}: continuous live output must not hijack or jump scrollTop while the user scrolls.`;
+    sendD({ text: streamText });
+    await frame();
+    const target = proseReadTop - chunk * 40;
+    mixedViewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -40, bubbles: true }));
+    mixedViewport.scrollTop = target;
+    await frame();
+    check(Math.abs(mixedViewport.scrollTop - target) <= 1,
+      `scrolling during live streaming jumped: expected ${target}, got ${mixedViewport.scrollTop}`);
+  }
+  // Scroll back into the prose (past ExecutionTimeline) and finish streaming to collapse ExecutionTimeline.
+  const beforeCollapseTop = mixedViewport.scrollTop + (activeCard.getBoundingClientRect().top - mixedViewport.getBoundingClientRect().top) - 12;
+  mixedViewport.dispatchEvent(new WheelEvent("wheel", { deltaY: 80, bubbles: true }));
+  mixedViewport.scrollTop = beforeCollapseTop;
+  await frame();
+  const proseOffsetBefore = activeCard.getBoundingClientRect().top - mixedViewport.getBoundingClientRect().top;
+  sendD({
+    streaming: false,
+    tools: [{ id: "d-tool-1", tool: "read", summary: "Read ChatView.tsx", status: "success", output: "ok" }],
+    text: streamText + "\n\nFinal settled conclusion.",
+  });
+  // Wait past the 180ms timeline collapse transition.
+  await new Promise(resolve => setTimeout(resolve, 260));
+  await frame();
+  const proseOffsetAfter = activeCard.getBoundingClientRect().top - mixedViewport.getBoundingClientRect().top;
+  check(Math.abs(proseOffsetAfter - proseOffsetBefore) <= 4,
+    `ExecutionTimeline collapse jumped prose: before=${proseOffsetBefore}, after=${proseOffsetAfter}`);
+
   root.unmount();
   return { resyncReads, preservedAnchor: originalAnchor.id, inputY };
 }

@@ -1398,7 +1398,10 @@ export class DurableContextManager {
     for (let attempt = 0; attempt < 3; attempt++) {
       signal?.throwIfAborted();
       const result = await models.completeSimple(model as never, { messages }, {
-        maxTokens, cacheRetention: "none", signal,
+        maxTokens,
+        cacheRetention: "none",
+        ...(limits.reasoning ? { reasoning: "low" as const } : {}),
+        signal,
       }) as AssistantMessage;
       signal?.throwIfAborted();
       const text = result.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n").trim();
@@ -1414,14 +1417,24 @@ export class DurableContextManager {
         return fitted;
       }
       const reason = classifySummaryStop(result, maxTokens);
+      const errorDetail = formatSummaryStopDetail(result);
+      if (errorDetail) this.log(`[Context] 摘要模型返回异常（${reason}，attempt=${attempt + 1}）: ${errorDetail}`);
+      const lengthTruncated = reason === "length" || reason === "length:incomplete-at-cap";
+      const transientError = !lengthTruncated && isTransientSummaryStop(reason, result);
       // Never commit a truncated summary or feed it back as authoritative history. Retry only
       // the same read-only summary request; model accounting remains on completeSimple.
-      const next = nextSummaryOutputBudget(maxTokens, ceiling);
-      if ((reason !== "length" && reason !== "length:incomplete-at-cap") || attempt === 2 || next <= maxTokens) {
-        throw new Error(`摘要模型没有返回有效摘要（${reason}）；输出预算 ${maxTokens}/${ceiling} tokens，尝试 ${attempt + 1} 次；原文和已提交摘要保留`);
+      const next = lengthTruncated ? nextSummaryOutputBudget(maxTokens, ceiling) : maxTokens;
+      if (attempt === 2 || (lengthTruncated ? next <= maxTokens : !transientError)) {
+        const reasonDisplay = errorDetail ? `${reason}：${errorDetail}` : reason;
+        throw new Error(`摘要模型没有返回有效摘要（${reasonDisplay}）；输出预算 ${maxTokens}/${ceiling} tokens，尝试 ${attempt + 1} 次；原文和已提交摘要保留`);
       }
-      this.publish({ ...this.status, message: `摘要输出被截断，正在增加输出预算重试（${next} tokens）` });
-      maxTokens = next;
+      if (lengthTruncated) {
+        this.publish({ ...this.status, message: `摘要输出被截断，正在增加输出预算重试（${next} tokens）` });
+        maxTokens = next;
+      } else {
+        this.publish({ ...this.status, message: `摘要请求遇瞬时异常，正在重试（第 ${attempt + 2} 次）` });
+        await waitWithAbort(500 * (attempt + 1), signal);
+      }
     }
     throw new Error("摘要重试已耗尽，原文保留");
   }
@@ -1662,6 +1675,53 @@ export function splitByText(text: string, budget: number): string[] {
   return chunks;
 }
 
+const MAX_TOOL_RESULT_SUMMARY_CHARS = 8_000;
+const TOOL_RESULT_EDGE_CHARS = 3_000;
+
+function trimSummaryToolResult(text: string): string {
+  if (text.length <= MAX_TOOL_RESULT_SUMMARY_CHARS) return text;
+  let headEnd = TOOL_RESULT_EDGE_CHARS;
+  const lastHead = text.charCodeAt(headEnd - 1);
+  if (lastHead >= 0xd800 && lastHead <= 0xdbff) headEnd--;
+  let tailStart = text.length - TOOL_RESULT_EDGE_CHARS;
+  const firstTail = text.charCodeAt(tailStart);
+  if (firstTail >= 0xdc00 && firstTail <= 0xdfff) tailStart++;
+  const omitted = Math.max(0, tailStart - headEnd);
+  return `${text.slice(0, headEnd)}\n...[omitted ${omitted} chars; original remains retrievable via acp_retrieve]...\n${text.slice(tailStart)}`;
+}
+
+function formatSummaryStopDetail(result: { rawStopReason?: string; errorMessage?: string }): string {
+  const parts = [result.rawStopReason, result.errorMessage]
+    .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+    .map(item => item.trim());
+  if (!parts.length) return "";
+  const joined = parts.join(" / ").replace(/\s+/g, " ");
+  return joined.length > 240 ? `${joined.slice(0, 237)}...` : joined;
+}
+
+function isTransientSummaryStop(reason: string, result: { errorMessage?: string }): boolean {
+  if (reason !== "error" && reason !== "error:incomplete") return false;
+  const msg = result.errorMessage?.trim();
+  if (!msg) return false;
+  return /\b(429|500|502|503|504)\b|timeout|timed out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|fetch failed|network|socket|rate[_\s-]?limit|overloaded|temporarily unavailable|too many requests|网关|超时|限流/i.test(msg);
+}
+
+async function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return;
+  signal?.throwIfAborted();
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason instanceof Error ? signal.reason : Object.assign(new Error("Aborted"), { name: "AbortError" }));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 function messageTextForSummary(message: Message): string {
   if (message.role === "assistant") {
     const parts = message.content.flatMap(part => part.type === "text" ? [part.text]
@@ -1669,7 +1729,7 @@ function messageTextForSummary(message: Message): string {
     return `assistant: ${parts.join("\n")}`;
   }
   const text = flattenContent(message.content);
-  if (message.role === "toolResult") return `[tool-result ${message.toolName} (${message.toolCallId}) status=${message.isError ? "error" : "ok"}]\n${text}`;
+  if (message.role === "toolResult") return `[tool-result ${message.toolName} (${message.toolCallId}) status=${message.isError ? "error" : "ok"}]\n${trimSummaryToolResult(text)}`;
   return `${message.role}: ${text}`;
 }
 

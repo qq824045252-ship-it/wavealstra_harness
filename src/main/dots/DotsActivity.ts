@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { DOTS_TASK_ID, type DotsActivityItem, type DotsDelegation, type DotsTaskOutput } from "../../shared/dots";
+import { DOTS_TASK_ID, dotsActivityDismissible, type DotsActivityItem, type DotsDelegation, type DotsTaskOutput } from "../../shared/dots";
 import { dotsDeliveryText, readDotsWorkerOutcome } from "./DotsWorkerOutcome";
 
 type ActivityRow = {
@@ -29,20 +29,73 @@ export type DotsActivityPeers = {
   busy(taskId: string): boolean;
 };
 
+/** 列表条目的稳定身份：委派按 operationId，普通任务按 taskId，互不撞车。 */
+type ActivityEntry = DotsActivityItem & { activityKey: string };
+const delegationKey = (operationId: string): string => `delegation:${operationId}`;
+const taskKey = (taskId: string): string => `task:${taskId}`;
+
 export class DotsActivity {
   constructor(private readonly db: Database.Database, private readonly visible: (taskId: string) => boolean,
     private readonly liveOutput: (operationId: string) => DotsTaskOutput | undefined = () => undefined,
     private readonly peers?: DotsActivityPeers) {
     db.exec("CREATE INDEX IF NOT EXISTS dots_delegations_task_seq ON dots_delegations(task_id,seq DESC)");
+    // 只记住「用户看过、可以收起」的完成条目；任务与交付本身都不删。
+    db.exec(`CREATE TABLE IF NOT EXISTS dots_activity_dismissals(
+      item_key TEXT PRIMARY KEY, dismissed_at INTEGER NOT NULL)`);
   }
 
   list(): DotsActivityItem[] {
     if (!this.db.open) return [];
-    const items = [...this.delegations(), ...this.assigned()];
-    return items.sort((a, b) => b.updatedAt - a.updatedAt);
+    const dismissed = this.dismissals();
+    const hidden = (entry: ActivityEntry): boolean => {
+      const at = dismissed.get(entry.activityKey);
+      return at !== undefined && entry.updatedAt <= at;
+    };
+    return this.entries()
+      .filter(entry => !hidden(entry))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map(({ activityKey: _key, ...item }) => item as DotsActivityItem);
   }
 
-  private delegations(): DotsActivityItem[] {
+  /**
+   * 清空已完成：只收起已交付/已完成，失败与已停止仍留在列表里等处理。
+   * 用「收集时间」当分界，任务之后又有新活动（updatedAt 变大）会自动回到列表。
+   */
+  clearCompleted(now = Date.now()): number {
+    if (!this.db.open) return 0;
+    const targets = this.entries().filter(entry => entry.state === "delivered" || entry.state === "completed");
+    if (!targets.length) return 0;
+    this.db.transaction(() => {
+      for (const entry of targets) this.remember(entry, now);
+    })();
+    return targets.length;
+  }
+
+  /** 单独收起：只接受已有最终结果的条目，进行中或等你处理的不能被藏起来。 */
+  dismiss(id: string, now = Date.now()): boolean {
+    if (!this.db.open) return false;
+    const entry = this.entries().find(item => item.id === id);
+    if (!entry || !dotsActivityDismissible(entry.state)) return false;
+    this.remember(entry, now);
+    return true;
+  }
+
+  private remember(entry: ActivityEntry, at: number): void {
+    this.db.prepare(`INSERT INTO dots_activity_dismissals(item_key,dismissed_at) VALUES(?,?)
+      ON CONFLICT(item_key) DO UPDATE SET dismissed_at=excluded.dismissed_at`).run(entry.activityKey, at);
+  }
+
+  private dismissals(): Map<string, number> {
+    const rows = this.db.prepare("SELECT item_key,dismissed_at FROM dots_activity_dismissals")
+      .all() as Array<{ item_key: string; dismissed_at: number }>;
+    return new Map(rows.map(row => [row.item_key, row.dismissed_at]));
+  }
+
+  private entries(): ActivityEntry[] {
+    return [...this.delegations(), ...this.assigned()];
+  }
+
+  private delegations(): ActivityEntry[] {
     const rows = this.db.prepare(`SELECT d.operation_id,d.task_id,t.title,s.name AS space,d.status,d.text,d.updated_at,
       json_array_length(d.files) AS file_count,d.interaction_id,i.assistant_message_id AS question_message_id,
       i.title AS question_title,i.description AS question_description,a.at AS last_activity_at,
@@ -77,14 +130,14 @@ export class DotsActivity {
       WHERE t.archived=0
       ORDER BY COALESCE(delivered_at, d.updated_at) DESC,d.seq DESC`).all() as ActivityRow[];
 
-    return rows.flatMap<DotsActivityItem>(row => {
+    return rows.flatMap<ActivityEntry>(row => {
       if (!this.visible(row.task_id)) return [];
       const outcome = readDotsWorkerOutcome(row.text);
       const summary = row.summary ?? (row.status === "completed" && outcome?.dotsState !== "progress"
         ? row.following ? "正在核对交付结果。" : "本次交办尚未确认完成。"
         : activitySummary(outcome?.result ?? row.text));
       const task = { id: row.operation_id, taskId: row.task_id, title: row.title, space: row.space ?? "独立任务",
-        summary, updatedAt: row.delivered_at ?? row.updated_at };
+        summary, updatedAt: row.delivered_at ?? row.updated_at, activityKey: delegationKey(row.operation_id) };
       if (row.delivered === "conclusion" && row.delivery_key) {
         const text = row.source_conclusion ?? (outcome?.dotsState === "complete" ? dotsDeliveryText(outcome) : row.summary ?? row.text);
         return [{ ...task, state: "delivered", deliveryKey: row.delivery_key, fileCount: row.delivered_file_count ?? row.file_count,
@@ -123,7 +176,7 @@ export class DotsActivity {
    * 用户明确交给 Dots 追踪、但没有 Dots 委派的普通任务。
    * 状态只取任务自身的事实（待回复、正在跑、停止、失败、完成、待开始），不编造交付回执。
    */
-  private assigned(): DotsActivityItem[] {
+  private assigned(): ActivityEntry[] {
     const peers = this.peers;
     if (!peers) return [];
     const rows = this.db.prepare(`SELECT t.id,t.title,s.name AS space,t.status,t.updated_at,
@@ -137,10 +190,10 @@ export class DotsActivity {
         AND NOT EXISTS(SELECT 1 FROM dots_delegations d WHERE d.task_id=t.id)
       ORDER BY t.updated_at DESC`).all(DOTS_TASK_ID) as TaskRow[];
 
-    return rows.flatMap<DotsActivityItem>(row => {
+    return rows.flatMap<ActivityEntry>(row => {
       if (!peers.tracked(row.id) || !this.visible(row.id) || !peers.tracks(row.id)) return [];
       const task = { id: row.id, taskId: row.id, title: row.title, space: row.space ?? "独立任务",
-        summary: "", updatedAt: row.updated_at };
+        summary: "", updatedAt: row.updated_at, activityKey: taskKey(row.id) };
       if (row.interaction_id && row.question_message_id) {
         const question = [row.question_title, row.question_description].filter(Boolean).join("\n");
         return [{ ...task, state: "waiting", summary: activitySummary(question),

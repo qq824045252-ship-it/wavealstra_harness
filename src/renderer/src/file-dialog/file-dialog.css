@@ -48,7 +48,15 @@
   overflow: auto;
 }
 
-.file-dialog-places button, .file-dialog-entry {
+.file-dialog-places-group {
+  padding: 8px 8px 3px;
+  color: var(--fg-muted);
+  font-size: 11px;
+  letter-spacing: .04em;
+}
+.file-dialog-places-group:first-child { padding-top: 2px; }
+
+.file-dialog-place, .file-dialog-entry {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -61,19 +69,42 @@
   text-align: left;
 }
 
-.file-dialog-places button span, .file-dialog-entry span {
+.file-dialog-place span, .file-dialog-entry span {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.file-dialog-places svg, .file-dialog-entry svg { flex: 0 0 auto; color: var(--fg-secondary); }
-.file-dialog-places button:hover, .file-dialog-entry:hover { background: var(--surface-hover); }
-.file-dialog-places button[aria-current], .file-dialog-entry[aria-pressed="true"] {
+.file-dialog-place svg, .file-dialog-entry svg { flex: 0 0 auto; color: var(--fg-secondary); }
+.file-dialog-place:hover, .file-dialog-entry:hover { background: var(--surface-hover); }
+.file-dialog-place[aria-current], .file-dialog-entry[aria-pressed="true"] {
   color: var(--accent);
   background: var(--surface-active);
 }
 .file-dialog-entry[aria-pressed="true"] svg { color: var(--accent); }
+
+/* 已固定项：占满整行的位置按钮 + 右侧「取消固定」。取消按钮在悬停/聚焦时才显露，避免侧栏噪声。 */
+.file-dialog-place-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.file-dialog-place-row .file-dialog-place { flex: 1 1 auto; width: auto; }
+.file-dialog-place-remove {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+  opacity: 0;
+}
+.file-dialog-place-row:hover .file-dialog-place-remove,
+.file-dialog-place-row:focus-within .file-dialog-place-remove { opacity: 1; }
+.file-dialog-place-remove:hover { background: var(--surface-hover); color: var(--fg); }
+
+.file-dialog-pin[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--surface-active);
+}
 
 .file-dialog-browser {
   min-width: 0;
@@ -167,8 +198,10 @@
 
 @media (max-width: 540px) {
   .file-dialog-body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
-  .file-dialog-places { display: flex; overflow-x: auto; padding: 4px 8px; border-inline-end: 0; border-bottom: 1px solid var(--border-subtle); }
-  .file-dialog-places button { width: auto; min-height: 31px; flex: 0 0 auto; }
+  .file-dialog-places { display: flex; align-items: center; flex-wrap: wrap; overflow-x: auto; padding: 4px 8px; border-inline-end: 0; border-bottom: 1px solid var(--border-subtle); }
+  .file-dialog-places-group { display: none; }
+  .file-dialog-place { width: auto; min-height: 31px; flex: 0 0 auto; }
+  .file-dialog-place-row { flex: 0 0 auto; }
   .file-dialog-browser { padding: 8px; gap: 6px; }
   .file-dialog-header, .file-dialog-footer { padding: 8px; }
 }

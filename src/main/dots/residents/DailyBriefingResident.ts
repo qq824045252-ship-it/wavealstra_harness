@@ -141,7 +141,10 @@ export class DailyBriefingResident {
     const settings = this.dependencies.settings();
     if (!settings?.enabled) return { message: "简报当前未开启。" };
     const result = await this.collect();
-    return { lines: result.lines, failed: result.status.filter(item => !item.ok), totalMs: result.totalMs,
+    const time = new Date(this.now());
+    const clock = `${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`;
+    const kind = clock >= settings.eveningAt ? "evening" : "morning";
+    return { briefing: this.render(result, kind), lines: result.lines, failed: result.status.filter(item => !item.ok), totalMs: result.totalMs,
       morningAt: settings.morningAt, eveningAt: settings.eveningAt };
   }
 

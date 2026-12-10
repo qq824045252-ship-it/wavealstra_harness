@@ -323,7 +323,9 @@ import { PluginStorageIpc } from "../shared/plugin-storage";
 import { getPluginStorage } from "./plugins/PluginStorage";
 import type { McpSaveServerRequest } from "../shared/agent-ipc";
 import type { ProfessionalToolRuntimeService } from "./professional-tools/ProfessionalToolRuntime";
-import { TrayService } from "./TrayService";
+import { TrayService, type TrayServiceOptions } from "./TrayService";
+import { buildTrayTaskSections } from "./TrayTaskSections";
+import { TrayIpc } from "../shared/tray";
 import { applyPlatformAppIdentity, applyPlatformCommandLineSwitches, nodePlatformName } from "./platform/app";
 import { applyPlatformTitleBarOverlay, applyPlatformWindowIdentity, platformWindowIconPath, platformWindowOptions } from "./platform/window-shell";
 import { desktopChrome, normalizeDesktopAppearance, type AppTheme, type DesktopPalette } from "../shared/desktop-theme";
@@ -516,6 +518,41 @@ function showClientInterface(): void {
   const win = botManagementWindow;
   if (!win || win.isDestroyed()) createWindow();
   else { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+}
+
+/**
+ * 托盘菜单的界面导航（打开某条会话 / 新对话 / 任务列表）。
+ *
+ * 刚 show 出来的窗口可能还在加载首帧，此时直接 send 会被渲染进程丢掉；
+ * 加载中就等 did-finish-load 再补发一次，避免点击菜单没反应。
+ */
+function sendClientNavigation(channel: string, payload: unknown): void {
+  const win = botManagementWindow;
+  if (!win || win.isDestroyed()) return;
+  const contents = win.webContents;
+  const send = (): void => {
+    if (!contents.isDestroyed()) contents.send(channel, payload);
+  };
+  if (contents.isLoading()) contents.once("did-finish-load", send);
+  else send();
+}
+
+/**
+ * 托盘菜单的任务段与导航入口。普通窗口与常驻（无窗口）两种托盘初始化共用，
+ * 避免常驻模式先起的托盘漏掉「正在运行 / 最近任务」。
+ */
+function trayTaskOptions(): Pick<TrayServiceOptions, "tasks" | "onOpenTask" | "onNewTask" | "onOpenTaskBoard"> {
+  return {
+    // 菜单每次弹出才读数：托盘常驻期间会话会不断新增、运行状态也会变，不能缓存成启动快照。
+    tasks: () => buildTrayTaskSections({
+      tasks: db.listNonTrashedTasks(),
+      spaces: db.listSpaces(),
+      runningTaskIds: agentService.listRunningTaskIds(),
+    }),
+    onOpenTask: (taskId) => { showClientInterface(); sendClientNavigation(TrayIpc.openTask, taskId); },
+    onNewTask: () => { showClientInterface(); sendClientNavigation(TrayIpc.newTask, null); },
+    onOpenTaskBoard: () => { showClientInterface(); sendClientNavigation(TrayIpc.openTaskBoard, null); },
+  };
 }
 
 // §5-7 崩溃可观测性（必须在 app ready 前装配）：
@@ -885,7 +922,8 @@ function createWindow(): void {
   trayService = new TrayService();
   trayService.initialize(win, { onBeforeReload: hideNativeOverlays, onShow: showClientInterface,
     onExitInterface: () => residentLifecycle.exitInterface(), onStopAssistant: () => residentLifecycle.stop(),
-    residentEnabled: () => residentLifecycle.resident || agentService.getAppSettings().residentHostEnabled === true });
+    residentEnabled: () => residentLifecycle.resident || agentService.getAppSettings().residentHostEnabled === true,
+    ...trayTaskOptions() });
   trayService.setCloseToTray(agentService.getAppSettings().closeToTray !== false);
   notificationService?.setDesktopDelivery(
     presentDesktopNotification,
@@ -1236,6 +1274,20 @@ function registerIpc(): void {
   const dotsFocusPulse = new FocusPulseResident({ settings: () => normalizeDotsSettings(dotsSettings()).focusPulse, store: dotsFocusStore,
     reader: readActiveWindow });
   const briefingSources: BriefingSource[] = [
+    { id: "weather", label: "天气", section: "schedule", read: async signal => {
+      const result = await dotsWeatherResident.read(undefined, signal) as { cities?: Array<{ city?: string; current?: number; condition?: string; low?: number; high?: number }> };
+      const lines = (result.cities ?? [])
+        .filter(c => typeof c.city === "string" && typeof c.current === "number")
+        .slice(0, 3)
+        .map(c => `${c.city} ${Math.round(c.current!)}°C${c.condition ? ` ${c.condition}` : ""}`);
+      return lines.length ? lines.join("；") : undefined; } },
+    { id: "imap", label: "邮箱", section: "todos", read: async signal => {
+      const result = await dotsImap.read(signal) as { accounts?: Array<{ account?: string; mails?: Array<{ subject?: string; from?: string }> }> };
+      const mails = (result.accounts ?? []).flatMap(a => (a.mails ?? []).map(m => `${m.subject || "无主题"}`));
+      return mails.length ? `最近 ${mails.length} 封：${mails.slice(0, 3).join("；")}` : undefined; } },
+    { id: "todos", label: "待办", section: "todos", read: async () => {
+      const list = await todoInboxService.listAsync({ statuses: ["inbox", "doing"], limit: 10 });
+      return list.length ? `${list.length} 条待办：${list.slice(0, 3).map(item => item.title).join("、")}` : undefined; } },
     { id: "renewals", label: "到期台账", section: "schedule", read: async () => {
       const due = dotsRenewals.due();
       return due.length ? `30 天内 ${due.length} 条：${due.slice(0, 3).map(item => `${item.row.title}（${item.daysLeft} 天）`).join("、")}` : undefined; } },
@@ -1246,6 +1298,10 @@ function registerIpc(): void {
       const result = await dotsGitHubResident.read(signal) as { repos?: Array<Record<string, unknown>> };
       const count = (result.repos ?? []).reduce((sum, repo) => sum + ((repo.events as unknown[] | undefined)?.length ?? 0), 0);
       return count ? `${count} 个仓库有新动态` : undefined; } },
+    { id: "rss", label: "RSS", section: "feeds", read: async signal => {
+      const result = await dotsDiscovery?.readRss(undefined, signal) as { feeds?: Array<{ items?: Array<{ title?: string }> }> } | undefined;
+      const titles = (result?.feeds ?? []).flatMap(f => (f.items ?? []).map(i => i.title).filter((t): t is string => Boolean(t)));
+      return titles.length ? `${titles.length} 条订阅更新：${titles.slice(0, 2).join("；")}` : undefined; } },
     { id: "media-feed", label: "追更", section: "feeds", read: async signal => {
       const result = await dotsMediaFeed.read(signal) as { channels?: Array<{ items?: unknown[] }> };
       const count = (result.channels ?? []).reduce((sum, channel) => sum + (channel.items?.length ?? 0), 0);
@@ -1455,6 +1511,18 @@ function registerIpc(): void {
   ipcMain.handle(DotsIpc.newConversation, () => agentService.newDotsConversation());
   ipcMain.handle(DotsIpc.list, (_event, sourceIds?: string[]) => dots.list(sourceIds).filter(row => actions.allowsResult(row.taskId)));
   ipcMain.handle(DotsIpc.activity, () => activity.list());
+  // 清空已完成：只把条目从「所有任务」里收起，任务、交付和原对话都保留。
+  ipcMain.handle(DotsIpc.clearCompleted, () => {
+    const cleared = activity.clearCompleted();
+    if (cleared) broadcastToWindows(DotsIpc.changed, null);
+    return cleared;
+  });
+  // 单独收起一条已有最终结果的任务；同样只写收起标记，不删任务。
+  ipcMain.handle(DotsIpc.dismissActivity, (_event, id: string) => {
+    const dismissed = activity.dismiss(id);
+    if (dismissed) broadcastToWindows(DotsIpc.changed, null);
+    return dismissed;
+  });
   ipcMain.handle(DotsIpc.trackedTasks, () => trackedTasks.ids());
   // 只有 Dots 读得到的普通任务才能交给它追踪；不接受把网关会话或工作流绑定写进清单。
   ipcMain.handle(DotsIpc.setTaskTracked, (_event, taskId: string, tracked: boolean) => {
@@ -4448,7 +4516,7 @@ app.whenReady().then(async () => {
     trayService = new TrayService();
     trayService.initialize(null, { onShow: showClientInterface,
       onExitInterface: () => residentLifecycle.exitInterface(), onStopAssistant: () => residentLifecycle.stop(),
-      residentEnabled: () => true });
+      residentEnabled: () => true, ...trayTaskOptions() });
     notificationService?.setDesktopDelivery(presentDesktopNotification, () => false);
     console.log(`[ResidentHost] online pid=${process.pid} storage=${getMyBuddyDir()}`);
   }

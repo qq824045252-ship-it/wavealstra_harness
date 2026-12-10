@@ -8863,6 +8863,12 @@ html[data-theme="dark"] .hub-toast.err {
 .mcp-auth-error {
   font-size: 13px;
   color: #e05a5a;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow: auto;
+  user-select: text;
 }
 
 .mcp-check {

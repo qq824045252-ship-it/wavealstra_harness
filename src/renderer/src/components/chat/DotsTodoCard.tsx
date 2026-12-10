@@ -60,7 +60,8 @@ export default function DotsTodoCard({ todo }: { todo: DotsTodoRef }): React.JSX
   const overdue = todo.dueAt != null && isDuePast(todo.dueAt);
 
   return (
-    <div className={`dots-todo-card${settled ? " is-settled" : ""}`} data-source={todo.sourceKind} data-state={state}>
+    <div className={`dots-todo-card${settled ? " is-settled" : ""}`} data-source={todo.sourceKind} data-state={state}
+      data-overdue={overdue ? "true" : undefined}>
       <div className="dots-todo-card-head">
         <span className="dots-todo-card-kind">{TODO_SOURCE_LABELS[todo.sourceKind]}</span>
         <span className="dots-todo-card-title">{todo.title}</span>

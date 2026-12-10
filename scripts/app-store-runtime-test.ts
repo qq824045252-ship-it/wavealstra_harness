@@ -301,6 +301,9 @@ function createRuntimeHarness() {
     agent: new EventChannel<AgentUiPatch>(),
     externalAgent: new EventChannel<ExternalAgentUiEvent>(),
     cron: new EventChannel<unknown>(),
+    trayOpenTask: new EventChannel<string>(),
+    trayNewTask: new EventChannel<void>(),
+    trayTaskBoard: new EventChannel<void>(),
     artifactCreated: new EventChannel<ArtifactCreatedEvent>(),
     artifactUpdated: new EventChannel<ArtifactUpdatedEvent>(),
     artifactRemoved: new EventChannel<ArtifactRemovedEvent>(),
@@ -343,6 +346,11 @@ function createRuntimeHarness() {
     },
     externalAgent: { onEvent: channels.externalAgent.subscribe },
     cron: { onEvent: channels.cron.subscribe },
+    tray: {
+      onOpenTask: channels.trayOpenTask.subscribe,
+      onNewTask: channels.trayNewTask.subscribe,
+      onOpenTaskBoard: channels.trayTaskBoard.subscribe,
+    },
     artifactDomain: {
       onCreated: channels.artifactCreated.subscribe,
       onUpdated: channels.artifactUpdated.subscribe,
@@ -364,6 +372,9 @@ function createRuntimeHarness() {
         tasks: [taskFixture()],
         activeTaskId: "task-a",
         activeModelId: "existing-model",
+        defaultModelId: "existing-model",
+        models: [],
+        permissionMode: "default",
         selection: EMPTY_SELECTION,
         chatSelections: [],
         applyAgentDeltaBatch: (patches: AgentDeltaPatch[]) =>
@@ -373,6 +384,10 @@ function createRuntimeHarness() {
         applyArtifactUpdated: () => calls.push("artifact_updated"),
         applyArtifactRemoved: () => calls.push("artifact_removed"),
         attachSelectionToChat: () => calls.push("selection_attach"),
+        setActiveTask: (id: string, _focus: unknown, options?: { revealInSidebar?: boolean }) =>
+          calls.push(`open:${id}:${options?.revealInSidebar === true}`),
+        newTask: () => calls.push("new_task"),
+        setPage: (page: string) => calls.push(`page:${page}`),
       }) as unknown as AppState,
   );
   const context: AppContext = {
@@ -820,6 +835,33 @@ async function testExternalTaskDiscoveryKeepsApprovals(): Promise<void> {
   assert(!stale.store.getState().tasks.some(item => item.id === taskId), "retired runtime cannot insert a discovered task");
 }
 
+async function testTrayMenuNavigationRunsThroughStore(): Promise<void> {
+  const harness = createRuntimeHarness();
+  const dispose = startRuntime(harness);
+  harness.calls.splice(0);
+  harness.channels.trayOpenTask.emit("task-a");
+  assert.deepEqual(harness.calls, ["open:task-a:true"], "托盘点击会话任务时切到该任务并在侧栏定位");
+  // 主进程刚建的后台任务还没广播进 store：先从 DB 补行再打开，不能是空对话
+  harness.setTaskLoader(async () => [{ id: "task-bg", title: "后台任务", updatedAt: 2 }]);
+  harness.calls.splice(0);
+  harness.channels.trayOpenTask.emit("task-bg");
+  await settleAsyncReads();
+  assert.ok(harness.store.getState().tasks.some(task => task.id === "task-bg"), "缺失的会话先按 id 从 DB 补进 store");
+  assert.deepEqual(harness.calls, ["open:task-bg:true"], "补行后再切换到该会话");
+  harness.setTaskLoader(async () => []);
+  harness.calls.splice(0);
+  harness.channels.trayOpenTask.emit("task-missing");
+  await settleAsyncReads();
+  assert.deepEqual(harness.calls, [], "DB 里也不存在的会话不打开空白对话");
+  harness.channels.trayNewTask.emit();
+  harness.channels.trayTaskBoard.emit();
+  assert.deepEqual(harness.calls, ["new_task", "page:task-board"], "新对话与全部任务各走既有 store 动作");
+  dispose();
+  harness.calls.splice(0);
+  harness.channels.trayOpenTask.emit("task-a");
+  assert.deepEqual(harness.calls, [], "运行时销毁后托盘事件不再改界面");
+}
+
 async function main(): Promise<void> {
   testAdjacentDeltaBoundaries();
   testBackgroundFallbackAndFlushOrder();
@@ -831,6 +873,7 @@ async function main(): Promise<void> {
   await testCurrentCronHistoryStillRestoresMessages();
   await testExternalHistoryFollowsItsRuntimeLifetime();
   await testExternalTaskDiscoveryKeepsApprovals();
+  await testTrayMenuNavigationRunsThroughStore();
   testStoreResourcesOutliveRuntimeDisposal();
   console.log(
     "app store runtime: ok (stream ordering, lifecycle ownership, stale async reads, store resource lifetime)",

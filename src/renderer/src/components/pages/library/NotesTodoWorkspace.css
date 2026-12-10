@@ -1,0 +1,218 @@
+/* 笔记模块的「待办」视图：左列可检索清单，右侧正文与动作。 */
+
+.notes-todo-workspace { display: flex; flex: 1; min-height: 0; min-width: 0; }
+
+.notes-todo-list-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: min(var(--notes-center, 320px), 46%);
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 8px;
+  background: var(--notes-list);
+  border-inline-end: 1px solid var(--notes-edge);
+}
+
+.notes-todo-search {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  background: var(--notes-paper);
+  border: 1px solid var(--notes-edge);
+  border-radius: 7px;
+  color: var(--notes-muted);
+}
+.notes-todo-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--notes-text);
+  font: inherit;
+  font-size: 12px;
+}
+.notes-todo-search button { border: 0; background: none; color: var(--notes-muted); font-size: 13px; cursor: pointer; }
+
+.notes-todo-filters { display: flex; flex-wrap: wrap; gap: 4px; }
+.notes-todo-filters button {
+  min-height: 24px;
+  padding: 2px 9px;
+  border: 1px solid var(--notes-edge);
+  border-radius: 999px;
+  background: var(--notes-paper);
+  color: var(--notes-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.notes-todo-filters button:hover { color: var(--notes-text); }
+.notes-todo-filters button[aria-pressed="true"] {
+  color: var(--notes-text);
+  background: var(--notes-selected);
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--notes-edge));
+}
+
+.notes-todo-quick { display: grid; grid-template-columns: 1fr auto; gap: 4px; }
+.notes-todo-quick input {
+  min-width: 0;
+  min-height: 27px;
+  padding: 3px 6px;
+  border: 1px solid var(--notes-edge);
+  border-radius: 6px;
+  background: var(--notes-paper);
+  color: var(--notes-text);
+  font: inherit;
+  font-size: 12px;
+}
+.notes-todo-quick input:first-child { grid-column: 1 / -1; }
+.notes-todo-quick button {
+  min-height: 27px;
+  padding: 0 10px;
+  border: 1px solid var(--notes-edge);
+  border-radius: 6px;
+  background: var(--notes-paper);
+  color: var(--fg-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.notes-todo-quick button:hover:not(:disabled) { color: var(--notes-text); background: var(--surface-hover); }
+.notes-todo-quick button:disabled { opacity: .5; cursor: default; }
+
+.notes-todo-list-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px;
+  color: var(--notes-muted);
+  font-size: 11.5px;
+}
+.notes-todo-list-head strong { color: var(--notes-text); font-size: 12px; }
+.notes-todo-list-head select {
+  margin-inline-start: auto;
+  border: 1px solid var(--notes-edge);
+  border-radius: 5px;
+  background: var(--notes-paper);
+  color: var(--notes-muted);
+  font-size: 11.5px;
+}
+
+.notes-todo-rows { display: flex; flex: 1; flex-direction: column; gap: 2px; min-height: 0; margin: 0; padding: 0 0 8px; overflow: auto; list-style: none; }
+.notes-todo-row {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.notes-todo-row:hover { background: var(--surface-hover); }
+.notes-todo-rows li[data-selected="true"] .notes-todo-row { background: var(--notes-selected); }
+.notes-todo-dot { flex: none; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: var(--accent); }
+.notes-todo-dot.is-done { background: var(--success); }
+.notes-todo-row-text { display: grid; gap: 2px; min-width: 0; }
+.notes-todo-row-text strong {
+  overflow: hidden;
+  color: var(--notes-text);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notes-todo-row-text small {
+  overflow: hidden;
+  color: var(--notes-muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notes-todo-rows li[data-overdue="true"] .notes-todo-row-text strong,
+.notes-todo-rows li[data-overdue="true"] .notes-todo-row-text small { color: var(--danger); }
+
+.notes-todo-detail-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  padding: 16px 20px;
+  overflow: auto;
+  background: var(--notes-bg);
+  color: var(--notes-text);
+}
+.notes-todo-detail-empty { display: grid; gap: 6px; margin: auto; justify-items: center; color: var(--notes-muted); text-align: center; }
+.notes-todo-detail-empty p { margin: 0; font-size: 13px; }
+.notes-todo-detail-empty small { font-size: 11.5px; }
+
+.notes-todo-detail-head { display: flex; align-items: center; gap: 10px; }
+.notes-todo-detail-title {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  color: var(--notes-text);
+  font: inherit;
+  font-size: 19px;
+  font-weight: 650;
+}
+.notes-todo-detail-title:focus { border-bottom-color: var(--notes-edge); outline: none; }
+.notes-todo-detail-state { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--surface-hover); color: var(--fg-secondary); font-size: 11.5px; }
+.notes-todo-detail-state[data-done="true"] { color: var(--success); }
+
+.notes-todo-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; color: var(--notes-muted); font-size: 12px; }
+.notes-todo-detail-due { display: inline-flex; align-items: center; gap: 5px; }
+.notes-todo-detail-due input {
+  padding: 2px 4px;
+  border: 1px solid var(--notes-edge);
+  border-radius: 5px;
+  background: var(--notes-paper);
+  color: var(--notes-text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.notes-todo-detail-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-block: 2px 8px; border-bottom: 1px solid var(--notes-edge); }
+.notes-todo-detail-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--notes-edge);
+  border-radius: 6px;
+  background: var(--notes-paper);
+  color: var(--fg-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.notes-todo-detail-actions button:hover:not(:disabled) { color: var(--notes-text); background: var(--surface-hover); }
+.notes-todo-detail-actions button:disabled { opacity: .5; cursor: default; }
+.notes-todo-detail-actions .is-primary { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--notes-edge)); }
+
+.notes-todo-body { margin: 0; color: var(--notes-text); font-size: 13.5px; line-height: 1.65; overflow-wrap: anywhere; white-space: pre-wrap; }
+.notes-todo-hint { margin: 0; color: var(--notes-muted); font-size: 12px; }
+.notes-todo-alert { margin: 0; color: var(--danger); font-size: 12px; }
+.notes-todo-alert button { margin-inline-start: 6px; border: 0; background: none; color: var(--accent); font-size: 12px; cursor: pointer; }
+
+/* 侧栏「待办」导航行上的未完成数量。 */
+.notes-todo-nav-count {
+  margin-inline-start: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface-hover);
+  color: var(--notes-muted);
+  font-size: 11px;
+  line-height: 17px;
+  font-variant-numeric: tabular-nums;
+}

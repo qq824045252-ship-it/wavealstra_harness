@@ -105,3 +105,13 @@ export function todoMetaLine(todo: DotsTodoDto, now = Date.now()): string {
   if (todo.taskId) parts.push("已转任务");
   return parts.join(" · ");
 }
+
+/**
+ * 收件箱一行的时间列：有到期时间就显示到期，没有才退回到达时间。
+ * `overdue` 同时决定整行是否标红，所以文案和状态必须由同一次判断得出。
+ */
+export function todoTimeLine(todo: DotsTodoDto, now = Date.now()): { text: string; at: number; overdue: boolean } {
+  const overdue = isOverdue(todo, now);
+  if (todo.dueAt != null) return { text: formatDue(todo.dueAt, now) ?? "", at: todo.dueAt, overdue };
+  return { text: formatTodoTime(todo.createdAt, now), at: todo.createdAt, overdue };
+}

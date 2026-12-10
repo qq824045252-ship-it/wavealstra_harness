@@ -7,7 +7,7 @@
 import Database from "better-sqlite3";
 import { TodoInboxService } from "../src/main/todo/TodoInboxService";
 import { TodoFollowUp } from "../src/main/todo/TodoFollowUp";
-import { defaultSnoozeUntil } from "../src/renderer/src/lib/dotsTodoPresentation";
+import { defaultSnoozeUntil, todoTimeLine } from "../src/renderer/src/lib/dotsTodoPresentation";
 import {
   buildDotsTodoBrief, dotsTodoClaimable, formatDotsTodoTitle, taskTodoParts, DEFAULT_DOTS_TODO_SETTINGS,
 } from "../src/shared/todo-domain";
@@ -69,12 +69,26 @@ console.log("todo inbox");
 
   const created = await service.createAsync({ title: "给王工回电话", body: "讨论联调窗口" });
   check("create returns the row", created.title === "给王工回电话" && created.sourceKind === "manual");
+  check("manual todo without a backlink keeps sourceRef empty", created.sourceRef === undefined);
+
+  const linked = await service.createAsync({ title: "把迁移方案写进笔记", sourceRef: "note:lib-abc123" });
+  check("create keeps the note backlink", linked.sourceRef === "note:lib-abc123", linked.sourceRef);
+  check("backlink reads back from the list", (await service.getAsync(linked.id))?.sourceRef === "note:lib-abc123");
+  let invalidLink = false;
+  try { await service.createAsync({ title: "坏的", sourceRef: "not a ref" }); } catch { invalidLink = true; }
+  check("a malformed backlink is refused", invalidLink);
+  const dueInput = await service.getAsync(linked.id);
+  await service.updateAsync({ id: linked.id, dueAt: Date.now() + 86_400_000, expectedUpdatedAt: dueInput!.updatedAt });
+  check("update can set a due date", (await service.getAsync(linked.id))?.dueAt != null);
+  const beforeClear = await service.getAsync(linked.id);
+  await service.updateAsync({ id: linked.id, clearDueAt: true, expectedUpdatedAt: beforeClear!.updatedAt });
+  check("clearDueAt removes the date", (await service.getAsync(linked.id))?.dueAt === undefined);
 
   const listed = await service.listAsync({});
-  check("list includes the new todo", listed.length === 1 && listed[0]?.id === created.id);
+  check("list includes the new todos", listed.length === 2 && listed.some(todo => todo.id === created.id));
 
   const counts = await service.countAsync();
-  check("count treats it as open and unread", counts.open === 1 && counts.unread === 1, counts);
+  check("count treats them as open and unread", counts.open === 2 && counts.unread === 2, counts);
 
   const readResult = await service.markReadAsync(created.id);
   const afterRead = await service.getAsync(created.id);
@@ -230,6 +244,20 @@ console.log("presentation");
   const brief = buildDotsTodoBrief(todo);
   check("brief carries the body and the back-reference", brief.includes("其中 1 封来自财务") && brief.includes("notification-9"), brief);
   check("brief stays within budget", brief.length <= 1500, brief.length);
+
+  // 收件箱一行只有一列时间：有到期时间就用到期时间，过了就整行标红。
+  const now = todo.createdAt;
+  const future = todoTimeLine({ ...todo, dueAt: now + 3_600_000 }, now);
+  check("upcoming due replaces the arrival time", future.text.includes("截止") && !future.overdue && future.at === now + 3_600_000,
+    JSON.stringify(future));
+  const past = todoTimeLine({ ...todo, dueAt: now - 60_000 }, now);
+  check("overdue due says so and flags the row", past.text.includes("已逾期") && past.overdue && past.at === now - 60_000,
+    JSON.stringify(past));
+  const undated = todoTimeLine(todo, now);
+  check("todo without a due keeps its arrival time", !undated.overdue && undated.at === todo.createdAt && !undated.text.includes("截止"),
+    JSON.stringify(undated));
+  check("a closed todo never reads as overdue",
+    !todoTimeLine({ ...todo, status: "done", dueAt: now - 60_000 }, now).overdue, "done todo");
 }
 
 if (failures > 0) {

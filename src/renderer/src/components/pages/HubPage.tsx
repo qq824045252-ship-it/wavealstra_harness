@@ -1403,7 +1403,25 @@ function McpTab({ query }: { query: string }): React.JSX.Element {
               <div className="mcp-auth-done">✓ 授权成功，凭证已安全保存</div>
             )}
             {authState === "error" && (
-              <div className="mcp-auth-error">授权失败：{authError || "未知错误"}</div>
+              <>
+                <div className="mcp-auth-error">授权失败：{authError || "未知错误"}</div>
+                <div className="mcp-auth-actions">
+                  <button
+                    type="button"
+                    className="btn primary"
+                    onClick={() => {
+                      const target = authServer;
+                      setAuthServer(null);
+                      if (target) setEditor({ name: target });
+                    }}
+                  >
+                    打开服务器配置
+                  </button>
+                  <button type="button" className="btn" onClick={() => setAuthServer(null)}>
+                    关闭
+                  </button>
+                </div>
+              </>
             )}
           </div>
         </div>

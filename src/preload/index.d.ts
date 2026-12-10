@@ -220,9 +220,9 @@ export interface PreloadApi {
     list: (request?: import("../shared/todo-domain").DotsTodoListRequest) =>
       Promise<import("../shared/todo-domain").DotsTodoDto[]>;
     count: () => Promise<import("../shared/todo-domain").DotsTodoCounts>;
-    create: (input: { title: string; body?: string; dueAt?: number }) =>
+    create: (input: { title: string; body?: string; dueAt?: number; sourceRef?: string }) =>
       Promise<import("../shared/todo-domain").DotsTodoDto>;
-    update: (input: { id: string; title?: string; body?: string; dueAt?: number; priority?: "high"; expectedUpdatedAt?: number }) =>
+    update: (input: { id: string; title?: string; body?: string; dueAt?: number; clearDueAt?: boolean; priority?: "high"; expectedUpdatedAt?: number }) =>
       Promise<"saved" | "stale" | "missing">;
     setStatus: (id: string, status: import("../shared/todo-domain").DotsTodoStatus, expectedUpdatedAt?: number) =>
       Promise<"saved" | "stale" | "missing" | "unchanged">;
@@ -457,6 +457,12 @@ export interface PreloadApi {
     dismiss: (id: string) => Promise<void>;
     dismissAll: () => Promise<void>;
     onChanged: (callback: (event: NotificationChangedEvent) => void) => () => void;
+  };
+  /** 系统托盘菜单导航：打开指定会话 / 新对话 / 任务列表。 */
+  tray: {
+    onOpenTask: (callback: (taskId: string) => void) => () => void;
+    onNewTask: (callback: () => void) => () => void;
+    onOpenTaskBoard: (callback: () => void) => () => void;
   };
   /** 对话分支（Branch in new task）：窄 API，不暴露 SessionManager/路径（§6.1） */
   conversationBranch: {

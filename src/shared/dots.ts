@@ -19,6 +19,8 @@ export const DotsIpc = { open: "dots:open", list: "dots:list", activity: "dots:a
   newConversation: "dots:newConversation",
   taskDelivery: "dots:taskDelivery", getPromptSegments: "dots:getPromptSegments", changed: "dots:changed",
   trackedTasks: "dots:trackedTasks", setTaskTracked: "dots:setTaskTracked",
+  clearCompleted: "dots:clearCompleted",
+  dismissActivity: "dots:dismissActivity",
   report: "dots:report", reportChanged: "dots:reportChanged" } as const;
 
 export interface DotsDependencyWait {
@@ -107,11 +109,45 @@ export type DotsActivityItem = DotsActivityTask & (
   | { state: "completed" | "planned" }
 );
 
+export type DotsActivityCounts = { active: number; completed: number; other: number };
+
+/** 已交付与已完成都是用户眼里的「做完」；已暂停、等回复、等依赖仍算在办。 */
+const dotsActivityCompletedStates: ReadonlySet<DotsActivityItem["state"]> = new Set(["delivered", "completed"]);
+const dotsActivityActiveStates: ReadonlySet<DotsActivityItem["state"]> =
+  new Set(["running", "waiting", "dependency", "planned", "paused", "blocked", "undelivered"]);
+const dotsActivityDismissibleStates: ReadonlySet<DotsActivityItem["state"]> =
+  new Set(["delivered", "completed", "failed", "stopped", "superseded"]);
+
+/**
+ * 「所有任务」表头的进度角标。
+ *
+ * 失败、已停止、已改向既不是进行中也不是已完成，单独计数，
+ * 免得把「进行中」写成「还没结束的一切」，让失败的任务看起来还在跑。
+ */
+export function dotsActivityCounts(items: readonly Pick<DotsActivityItem, "state">[]): DotsActivityCounts {
+  const counts: DotsActivityCounts = { active: 0, completed: 0, other: 0 };
+  for (const item of items) {
+    if (dotsActivityCompletedStates.has(item.state)) counts.completed += 1;
+    else if (dotsActivityActiveStates.has(item.state)) counts.active += 1;
+    else counts.other += 1;
+  }
+  return counts;
+}
+
+/** 能单独收起的条目：已经有最终结果的那几种；进行中与等你处理的不能藏。 */
+export function dotsActivityDismissible(state: DotsActivityItem["state"]): boolean {
+  return dotsActivityDismissibleStates.has(state);
+}
+
 export interface DotsApi {
   open(): Promise<TaskDto>;
   newConversation(): Promise<void>;
   list(sourceIds?: string[]): Promise<DotsDelegation[]>;
   activity(): Promise<DotsActivityItem[]>;
+  /** 收起「所有任务」里已交付/已完成的条目；任务与交付本体不删除，返回清空条数。 */
+  clearCompleted(): Promise<number>;
+  /** 单独收起一个已有最终结果的条目（已交付/已完成/失败/已停止/已改向），返回是否收起。 */
+  dismissActivity(id: string): Promise<boolean>;
   /** 用户明确交给 Dots 追踪的普通任务。 */
   trackedTasks(): Promise<string[]>;
   setTaskTracked(taskId: string, tracked: boolean): Promise<boolean>;

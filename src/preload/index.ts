@@ -12,6 +12,7 @@ import { DotsGitHubAuthIpc, type DotsGitHubAuthApi } from "../shared/dots-github
 import { DotsImapAuthIpc, type DotsImapAuthApi } from "../shared/dots-imap-auth";
 import { DotsRenewalIpc, type DotsRenewalApi } from "../shared/dots-renewals";
 import { DotsTodoIpc } from "../shared/agent-ipc";
+import { TrayIpc } from "../shared/tray";
 import type {
   DotsTodoCounts, DotsTodoDto, DotsTodoListRequest, DotsTodoSettings, DotsTodoStatus,
 } from "../shared/todo-domain";
@@ -753,6 +754,25 @@ const api = {
     },
   },
 
+  /** 系统托盘菜单导航：主进程只发「打开哪个会话」，界面切换仍由 store 决定。 */
+  tray: {
+    onOpenTask: (callback: (taskId: string) => void): (() => void) => {
+      const handler = (_: Electron.IpcRendererEvent, taskId: string): void => callback(taskId);
+      ipcRenderer.on(TrayIpc.openTask, handler);
+      return () => ipcRenderer.removeListener(TrayIpc.openTask, handler);
+    },
+    onNewTask: (callback: () => void): (() => void) => {
+      const handler = (): void => callback();
+      ipcRenderer.on(TrayIpc.newTask, handler);
+      return () => ipcRenderer.removeListener(TrayIpc.newTask, handler);
+    },
+    onOpenTaskBoard: (callback: () => void): (() => void) => {
+      const handler = (): void => callback();
+      ipcRenderer.on(TrayIpc.openTaskBoard, handler);
+      return () => ipcRenderer.removeListener(TrayIpc.openTaskBoard, handler);
+    },
+  },
+
   /** 对话分支（Branch in new task）：只暴露窄 API，SessionManager/路径不可达（§6.1） */
   conversationBranch: {
     preview: (request: CreateConversationBranchRequest): Promise<ConversationBranchPreviewDto> =>
@@ -878,6 +898,8 @@ const api = {
     newConversation: () => ipcRenderer.invoke(DotsIpc.newConversation),
     list: sourceIds => ipcRenderer.invoke(DotsIpc.list, sourceIds),
     activity: () => ipcRenderer.invoke(DotsIpc.activity),
+    clearCompleted: () => ipcRenderer.invoke(DotsIpc.clearCompleted),
+    dismissActivity: (id: string) => ipcRenderer.invoke(DotsIpc.dismissActivity, id),
     trackedTasks: () => ipcRenderer.invoke(DotsIpc.trackedTasks),
     setTaskTracked: (taskId: string, tracked: boolean) => ipcRenderer.invoke(DotsIpc.setTaskTracked, taskId, tracked),
     report: () => ipcRenderer.invoke(DotsIpc.report),

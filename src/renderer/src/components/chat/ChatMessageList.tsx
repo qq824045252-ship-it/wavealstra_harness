@@ -132,16 +132,64 @@ type PrependAnchorSnapshot = {
 };
 
 type ReadingAnchor = {
-  rowId: string;
-  docTop: number;
+  node: HTMLElement;
+  layoutTop: number;
   scrollTop: number;
 };
+
+/**
+ * Scroll-independent layout offset of `el` relative to `container`.
+ * Using `offsetTop` avoids subpixel `scrollTop + getBoundingClientRect().top`
+ * jitter on Windows fractional DPI scaling during active wheel/trackpad scrolling.
+ */
+function layoutTopIn(el: HTMLElement, container: HTMLElement): number {
+  const sumTop = (target: HTMLElement): number => {
+    let top = 0;
+    let cur: HTMLElement | null = target;
+    while (cur) {
+      top += cur.offsetTop;
+      cur = cur.offsetParent as HTMLElement | null;
+    }
+    return top;
+  };
+  return sumTop(el) - sumTop(container);
+}
+
+/**
+ * Picks the visual anchor inside `.message-list`:
+ * - When the user has scrolled past the top of an assistant row into its prose
+ *   (or `.assistant-card` is visible below an active ExecutionTimeline), anchor
+ *   to `.assistant-card` so timeline expand/collapse above the prose keeps the
+ *   prose motionless.
+ * - Otherwise anchor to the topmost visible `[role="listitem"]`.
+ */
+function pickVisualAnchor(scroller: HTMLElement): HTMLElement | null {
+  const scrollerRect = scroller.getBoundingClientRect();
+  const scrollerTop = scrollerRect.top;
+  const scrollerBottom = scrollerRect.bottom;
+  for (const row of scroller.querySelectorAll<HTMLElement>('.message-list > [role="listitem"]')) {
+    const rowRect = row.getBoundingClientRect();
+    if (rowRect.bottom <= scrollerTop + 1) continue;
+    if (rowRect.top < scrollerTop - 2) {
+      const card = row.querySelector<HTMLElement>(".assistant-card");
+      if (card) {
+        const cardRect = card.getBoundingClientRect();
+        if (cardRect.height > 8 && cardRect.bottom > scrollerTop + 1 && cardRect.top < scrollerBottom) {
+          return card;
+        }
+      }
+    }
+    return row;
+  }
+  return null;
+}
 
 interface PrependScrollAnchorProps {
   readingKey: string | undefined;
   rows: readonly MessageRow[];
   suppress: boolean;
   suppressRef?: RefObject<boolean>;
+  isUserInteractingRef?: RefObject<boolean>;
   listRef: RefObject<HTMLDivElement | null>;
   scrollRef: RefObject<HTMLDivElement | null>;
   anchorSyncRef?: RefObject<(() => void) | null>;
@@ -153,10 +201,10 @@ interface PrependScrollAnchorProps {
  * Preserves the exact visual reading anchor inside `.message-scroll`
  * (`overflow-anchor: none`):
  * 1. Across React's commit boundary (before paint) when older messages are prepended.
- * 2. Across asynchronous layout changes strictly ABOVE the current anchor row
- *    (lazy ChatMarkdown, webfonts, syntax highlighting, images, Mermaid, collapsible
- *    messages, or side-panel width changes), while doing zero work during user
- *    scrolling or streaming growth inside/below the anchor row (`aboveDelta === 0`).
+ * 2. Across layout changes strictly ABOVE the current anchor node (including
+ *    ExecutionTimeline expand/collapse above `.assistant-card` prose, images,
+ *    collapsible messages, or side-panel width changes), while doing zero writes
+ *    during normal scrolling or streaming growth inside/below the anchor node.
  */
 class PrependScrollAnchor extends Component<PrependScrollAnchorProps> {
   private settleFrame: number | null = null;
@@ -178,46 +226,43 @@ class PrependScrollAnchor extends Component<PrependScrollAnchorProps> {
 
   private captureAnchor = (): void => {
     const scroller = this.props.scrollRef.current;
-    if (!scroller || this.isSuppressed() || scroller.scrollTop < 1) {
+    const list = this.props.listRef.current;
+    if (!scroller || !list || this.isSuppressed() || scroller.scrollTop < 1) {
       this.anchor = null;
       return;
     }
-    const scrollerTop = scroller.getBoundingClientRect().top;
-    for (const row of scroller.querySelectorAll<HTMLElement>('.message-list > [role="listitem"]')) {
-      const rect = row.getBoundingClientRect();
-      if (rect.bottom > scrollerTop + 1 && row.id) {
-        this.anchor = {
-          rowId: row.id,
-          docTop: scroller.scrollTop + (rect.top - scrollerTop),
-          scrollTop: scroller.scrollTop,
-        };
-        return;
-      }
+    const node = pickVisualAnchor(scroller);
+    if (!node) {
+      this.anchor = null;
+      return;
     }
-    this.anchor = null;
+    this.anchor = {
+      node,
+      layoutTop: layoutTopIn(node, list),
+      scrollTop: scroller.scrollTop,
+    };
   };
 
   private handleListResize = (): void => {
     const scroller = this.props.scrollRef.current;
-    if (!scroller || this.isSuppressed()) {
+    const list = this.props.listRef.current;
+    if (!scroller || !list || this.isSuppressed()) {
       this.anchor = null;
       return;
     }
-    const current = this.anchor;
-    if (!current) {
+    if (this.props.isUserInteractingRef?.current) {
       this.captureAnchor();
       return;
     }
-    const node = document.getElementById(current.rowId);
-    if (!node || !scroller.contains(node)) {
+    const current = this.anchor;
+    if (!current || !current.node.isConnected || !list.contains(current.node)) {
       this.captureAnchor();
       return;
     }
     const currScrollTop = scroller.scrollTop;
-    const scrollerTop = scroller.getBoundingClientRect().top;
-    const currDocTop = currScrollTop + (node.getBoundingClientRect().top - scrollerTop);
-    const aboveDelta = currDocTop - current.docTop;
-    if (Math.abs(aboveDelta) >= 0.5) {
+    const currLayoutTop = layoutTopIn(current.node, list);
+    const aboveDelta = currLayoutTop - current.layoutTop;
+    if (Math.abs(aboveDelta) >= 1) {
       const maxScrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
       // When content above shrinks and the browser already clamped scrollTop to the
       // new maxScrollTop, compensate relative to the pre-clamp scrollTop so we do not
@@ -231,20 +276,27 @@ class PrependScrollAnchor extends Component<PrependScrollAnchorProps> {
         : currScrollTop + aboveDelta;
       this.props.writeScrollTop(target);
       this.anchor = {
-        rowId: current.rowId,
-        docTop: currDocTop,
+        node: current.node,
+        layoutTop: currLayoutTop,
         scrollTop: scroller.scrollTop,
       };
       return;
     }
     this.anchor = {
-      rowId: current.rowId,
-      docTop: currDocTop,
+      node: current.node,
+      layoutTop: currLayoutTop,
       scrollTop: currScrollTop,
     };
   };
 
   private handleScroll = (): void => {
+    const scroller = this.props.scrollRef.current;
+    // Ignore scroll events emitted by our own resize compensation so multi-frame
+    // collapse transitions (e.g. ExecutionTimeline's 180ms close) do not overwrite
+    // the anchor baseline before the next ResizeObserver tick compensates them.
+    if (scroller && this.anchor && Math.abs(scroller.scrollTop - this.anchor.scrollTop) <= 1) {
+      return;
+    }
     this.captureAnchor();
   };
 
@@ -329,7 +381,8 @@ class PrependScrollAnchor extends Component<PrependScrollAnchorProps> {
     if (!snapshot) return;
     this.cancelSettle();
     const { scroller, rowId, offset } = snapshot;
-    if (this.props.scrollRef.current !== scroller || this.props.suppress) return;
+    const list = this.props.listRef.current;
+    if (this.props.scrollRef.current !== scroller || !list || this.props.suppress) return;
     const adjust = (): boolean => {
       const node = document.getElementById(rowId);
       if (!node || !scroller.contains(node)) return false;
@@ -339,15 +392,15 @@ class PrependScrollAnchor extends Component<PrependScrollAnchorProps> {
       if (Math.abs(drift) >= 0.5) {
         this.props.writeScrollTop(scroller.scrollTop + drift);
         this.anchor = {
-          rowId,
-          docTop: scroller.scrollTop + (node.getBoundingClientRect().top - scroller.getBoundingClientRect().top),
+          node,
+          layoutTop: layoutTopIn(node, list),
           scrollTop: scroller.scrollTop,
         };
         return true;
       }
       this.anchor = {
-        rowId,
-        docTop: scroller.scrollTop + (nodeTop - scrollerTop),
+        node,
+        layoutTop: layoutTopIn(node, list),
         scrollTop: scroller.scrollTop,
       };
       return false;
@@ -368,7 +421,7 @@ class PrependScrollAnchor extends Component<PrependScrollAnchorProps> {
 }
 
 export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRef, readingKey, rows, taskId, messages,
-  suppressPrependAnchor, suppressAnchorRef, anchorSyncRef, writeScrollTop, artifacts, visibleArtifacts, onGoalCreated, toolFocusMessageId }: {
+  suppressPrependAnchor, suppressAnchorRef, isUserInteractingRef, anchorSyncRef, writeScrollTop, artifacts, visibleArtifacts, onGoalCreated, toolFocusMessageId }: {
   listRef: RefObject<HTMLDivElement | null>;
   scrollRef: RefObject<HTMLDivElement | null>;
   readingKey: string | undefined;
@@ -377,6 +430,7 @@ export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRe
   messages: readonly ChatMessage[];
   suppressPrependAnchor: boolean;
   suppressAnchorRef?: RefObject<boolean>;
+  isUserInteractingRef?: RefObject<boolean>;
   anchorSyncRef?: RefObject<(() => void) | null>;
   writeScrollTop: (top: number) => void;
   artifacts: Artifact[];
@@ -390,6 +444,7 @@ export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRe
       rows={rows}
       suppress={suppressPrependAnchor}
       suppressRef={suppressAnchorRef}
+      isUserInteractingRef={isUserInteractingRef}
       listRef={listRef}
       scrollRef={scrollRef}
       anchorSyncRef={anchorSyncRef}

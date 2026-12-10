@@ -128,6 +128,49 @@ export async function discoverImapServer(
 
 export interface MailSummary extends ImapMessageHeader {}
 
+/** 追读正文的定位方式：UID 最准；没有 UID 时按主题/发件人关键词在最近 20 封里找。 */
+export interface ImapMailTarget {
+  uid?: string;
+  subject?: string;
+  /**
+   * 用户原话。没有 UID/关键词时，用它挑出话里点名的发件人或主题，
+   * 自动取回该封正文（只读、前 32 KB）。
+   */
+  ask?: string;
+}
+
+export interface ImapMailContent extends ImapMessageHeader {
+  text: string;
+  truncated: boolean;
+  bytes: number;
+}
+
+function senderDisplayName(from: string): string {
+  const match = /^\s*"?([^"<]+?)"?\s*</u.exec(from);
+  return (match?.[1] ?? from).trim();
+}
+
+/** 从用户原话里找点名的发件人或主题；都没有时取最新一封。 */
+function pickMailForAsk(mails: ImapMessageHeader[], ask: string): ImapMessageHeader | undefined {
+  if (!mails.length) return undefined;
+  const text = ask.toLowerCase();
+  const byName = mails.find(mail => {
+    const name = senderDisplayName(mail.from).toLowerCase();
+    return name.length >= 2 && text.includes(name);
+  });
+  if (byName) return byName;
+  const bySubject = mails.find(mail => {
+    const subject = mail.subject.toLowerCase();
+    for (let size = 4; size >= 3; size -= 1) {
+      for (let i = 0; i + size <= subject.length; i += 1) {
+        if (text.includes(subject.slice(i, i + size))) return true;
+      }
+    }
+    return false;
+  });
+  return bySubject ?? mails[mails.length - 1];
+}
+
 /**
  * #3 通用 IMAP 邮箱 & CalDAV 日历。
  *
@@ -185,6 +228,38 @@ export class ImapCaldavResident {
     return (await this.snapshot(account, limit, signal, mailbox)).mails;
   }
 
+  /**
+   * 按需读一封邮件的正文：UID 直接取；只给关键词时先读最近 20 封头部再匹配主题/发件人。
+   * 全程 EXAMINE + BODY.PEEK[]<0.32768>，只读、不置已读、不拉大附件。
+   */
+  async readMail(account: DotsImapAccount, target: ImapMailTarget, signal?: AbortSignal): Promise<ImapMailContent | undefined> {
+    const uid = target.uid?.trim();
+    const keyword = target.subject?.trim().toLowerCase();
+    if (!uid && !keyword) return undefined;
+    const open = this.dependencies.openImap ?? (login => ImapClient.open(login));
+    const credentials = await this.login(account);
+    const client = await open(credentials);
+    try {
+      signal?.throwIfAborted();
+      await client.login(credentials);
+      await client.examine("INBOX");
+      let header: ImapMessageHeader | undefined;
+      if (uid) {
+        header = (await client.headers([uid]).catch((): ImapMessageHeader[] => []))[0];
+      } else {
+        const recent = await client.headers(await client.searchRecent(20)).catch((): ImapMessageHeader[] => []);
+        header = recent.find(item => item.subject.toLowerCase().includes(keyword!))
+          ?? recent.find(item => item.from.toLowerCase().includes(keyword!));
+      }
+      if (!header?.uid) return undefined;
+      signal?.throwIfAborted();
+      const body = await client.body(header.uid);
+      return { ...header, text: body.text, truncated: body.truncated, bytes: body.bytes };
+    } finally {
+      await client.logout().catch(() => undefined);
+    }
+  }
+
   async events(account: DotsImapAccount, signal?: AbortSignal): Promise<CalDavEvent[]> {
     if (!account.caldav) return [];
     const secrets = await this.dependencies.secrets();
@@ -195,23 +270,57 @@ export class ImapCaldavResident {
   }
 
   /** dots_resident_read(source: "imap")：每个账号最近邮件与日程。 */
-  async read(signal: AbortSignal) {
+  async read(signal: AbortSignal, target?: ImapMailTarget) {
     const settings = this.dependencies.settings();
     if (!settings?.enabled) return { accounts: [], message: "IMAP / CalDAV 常驻能力当前未开启。" };
     if (!this.accounts().length) return { accounts: [], message: "还没有配置邮箱账号。" };
+    if (target && (target.uid?.trim() || target.subject?.trim())) {
+      const accounts: Array<Record<string, unknown>> = [];
+      for (const account of this.accounts()) {
+        try {
+          const mail = await this.readMail(account, target, signal);
+          accounts.push(mail ? { account: account.label, mail }
+            : { account: account.label, message: `没找到「${target.subject ?? target.uid}」对应的邮件。` });
+        } catch (error) {
+          accounts.push({ account: account.label, message: error instanceof Error ? error.message : "读取邮件正文失败。" });
+        }
+      }
+      return { accounts, readOnly: "BODY.PEEK 只读，取前 32 KB 正文并解码，不会把邮件标为已读。" };
+    }
+    if (target?.ask?.trim()) {
+      const ask = target.ask.trim();
+      const accounts: Array<Record<string, unknown>> = [];
+      for (const account of this.accounts()) {
+        try {
+          const mails = await this.mails(account, 8, signal);
+          const chosen = pickMailForAsk(mails, ask);
+          if (!chosen) {
+            accounts.push({ account: account.label, message: "INBOX 里没有可读的邮件。" });
+            continue;
+          }
+          const mail = await this.readMail(account, { uid: chosen.uid }, signal);
+          accounts.push({ account: account.label,
+            mails: mails.map(item => ({ uid: item.uid, subject: item.subject, from: item.from, date: item.date })),
+            mail: mail ?? { message: "这封邮件没读到正文。" } });
+        } catch (error) {
+          accounts.push({ account: account.label, message: error instanceof Error ? error.message : "读取失败。" });
+        }
+      }
+      return { accounts, hint: "已按你话里点名的发件人/主题取回正文（BODY.PEEK 只读，前 32 KB）。" };
+    }
     const accounts: Array<Record<string, unknown>> = [];
     for (const account of this.accounts()) {
       try {
         const mails = await this.mails(account, 5, signal);
         const events = await this.events(account, signal).catch(() => []);
         accounts.push({ account: account.label,
-          mails: mails.map(mail => ({ subject: mail.subject, from: mail.from, date: mail.date })),
+          mails: mails.map(mail => ({ uid: mail.uid, subject: mail.subject, from: mail.from, date: mail.date })),
           events: events.map(event => ({ title: event.title, start: event.start, end: event.end })) });
       } catch (error) {
         accounts.push({ account: account.label, message: error instanceof Error ? error.message : "读取失败。" });
       }
     }
-    return { accounts };
+    return { accounts, hint: "列表只带 UID/主题/发件人/时间。要读某封正文，再调 dots_resident_read：source=\"imap\"，mail 传 UID 或主题/发件人关键词（只读，前 32 KB）。" };
   }
 
   async selfTest(request: { targetId?: string }): Promise<DotsResidentSelfTestOutcome> {

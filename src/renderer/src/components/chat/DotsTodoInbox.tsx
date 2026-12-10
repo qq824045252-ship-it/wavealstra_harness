@@ -8,7 +8,7 @@ import {
   type DotsTodoSettings,
 } from "../../../../shared/todo-domain";
 import { IconCheck, IconClock, IconMail, IconX } from "@/components/common/icons";
-import { defaultSnoozeUntil, formatTodoTime, isOpen, isOverdue, todoOriginLabel } from "@/lib/dotsTodoPresentation";
+import { defaultSnoozeUntil, formatTodoTime, isOpen, todoOriginLabel, todoTimeLine } from "@/lib/dotsTodoPresentation";
 import { useBlockNativeSurfaces } from "@/hooks/useBlockNativeSurfaces";
 import { DOTS_TASK_ID } from "../../../../shared/dots";
 import { useAppStore } from "@/store/appStore";
@@ -18,6 +18,8 @@ import "./DotsActivity.css";
 import "./DotsTodoInbox.css";
 
 const INITIAL_LIMIT = 8;
+/** 面板可能一直开着；到期整行变红要自己走时钟，不能等下一次加载。 */
+const OVERDUE_TICK_MS = 30_000;
 const EMPTY_COUNTS: DotsTodoCounts = { open: 0, unread: 0, overdue: 0, archived: 0 };
 const FOLLOW_LABEL: Record<DotsTodoFollowUpMode, string> = { off: "不补提醒", once: "跟进一次", daily: "每天跟进" };
 /** DotsTodoCard 的「打开待办」把面板拉起来：跨组件只用事件，不共享 store。 */
@@ -46,6 +48,9 @@ export function DotsTodoInbox() {
   const [busy, setBusy] = useState<string | null>(null);
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
   const [note, setNote] = useState("");
+  const [now, setNow] = useState(() => Date.now());
+  /** 收件箱只列未完成；点掉之后要有地方回看，所以给已完成一个同层视图。 */
+  const [scope, setScope] = useState<"open" | "done">("open");
   const setActiveTask = useAppStore((state) => state.setActiveTask);
   useBlockNativeSurfaces(open);
 
@@ -55,7 +60,7 @@ export function DotsTodoInbox() {
     if (!client) return;
     try {
       const [rows, next] = await Promise.all([
-        client.list({ statuses: ["inbox", "doing"], limit: DOTS_TODO_LIST_LIMIT }),
+        client.list({ statuses: scope === "done" ? ["done", "archived"] : ["inbox", "doing"], limit: DOTS_TODO_LIST_LIMIT }),
         client.count(),
       ]);
       const arrived = rows.filter((todo) => !known.current.has(todo.id) && isOpen(todo));
@@ -71,10 +76,16 @@ export function DotsTodoInbox() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "待办加载失败");
     }
-  }, [client, deliver]);
+  }, [client, deliver, scope]);
 
   useEffect(() => { void load(false); }, [load]);
   useEffect(() => (client ? client.onChanged(() => { void load(); }) : undefined), [client, load]);
+  useEffect(() => {
+    if (!open) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), OVERDUE_TICK_MS);
+    return () => window.clearInterval(timer);
+  }, [open]);
   useEffect(() => {
     const show = (): void => {
       // 某些环境（DOM 测试）没有 popover API；面板内容仍然渲染。
@@ -90,6 +101,7 @@ export function DotsTodoInbox() {
     try {
       const result = await run();
       if (result === "missing" || result === "skipped") setError("这条已经处理过了");
+      else if (result === "stale") setError("这条刚被改过，已刷新");
       await load(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "操作失败");
@@ -165,7 +177,9 @@ export function DotsTodoInbox() {
         </div>
         <span className="dots-todo-inbox-title">
           <h2 id={`${id}-title`}>待办</h2>
-          <small>{counts.open} 条未处理{counts.overdue > 0 ? ` · ${counts.overdue} 条逾期` : ""}</small>
+          <small>{scope === "done"
+            ? `${counts.archived} 条已完成`
+            : `${counts.open} 条未处理${counts.overdue > 0 ? ` · ${counts.overdue} 条逾期` : ""}`}</small>
         </span>
         <button type="button" className="dots-todo-inbox-rhythm" aria-expanded={settingsOpen}
           title="提醒节奏" aria-label="提醒节奏"
@@ -202,12 +216,17 @@ export function DotsTodoInbox() {
       {error && <p role="alert">{error}<button type="button" onClick={() => { setError(""); void load(false); }}>重试</button></p>}
       {!error && items === null && <p role="status">正在读取待办…</p>}
       {note && <p className="dots-todo-inbox-note" role="status">{note}</p>}
-      {!error && items !== null && total === 0 && <p role="status">投递口空着。有事可以让 Dots 记一条。</p>}
+      {!error && items !== null && total === 0 && <p role="status">{scope === "done"
+        ? "还没有已完成的待办。"
+        : "投递口空着。有事可以让 Dots 记一条。"}</p>}
       {rows.length > 0 && <ul aria-label="Dots 待办">
         {rows.map((todo) => {
-          const overdue = isOverdue(todo);
+          const time = todoTimeLine(todo, now);
+          const overdue = time.overdue;
+          const done = scope === "done";
           const pending = busy === todo.id;
           return <li key={todo.id} data-source={todo.sourceKind} data-unread={todo.readAt == null}
+            data-overdue={overdue ? "true" : undefined}
             className={fresh.has(todo.id) ? "is-fresh" : undefined}>
             <div className="dots-todo-inbox-row">
               <span className={`todo-source-dot todo-source-${todo.sourceKind}`} aria-hidden="true" />
@@ -222,33 +241,46 @@ export function DotsTodoInbox() {
                 <small>
                   {todoOriginLabel(todo)}
                   {todo.mergedCount > 1 ? ` · 合 ${todo.mergedCount} 条` : ""}
-                  <time dateTime={new Date(todo.createdAt).toISOString()}>{formatTodoTime(todo.createdAt)}</time>
+                  {done
+                    ? <time dateTime={new Date(todo.doneAt ?? todo.updatedAt).toISOString()}>{formatTodoTime(todo.doneAt ?? todo.updatedAt, now)}</time>
+                    : <time className={overdue ? "is-overdue" : undefined}
+                      dateTime={new Date(time.at).toISOString()}>{time.text}</time>}
                 </small>
               </span>
               <span className="dots-todo-inbox-actions">
-                {todo.readAt == null && <button type="button" className="dots-todo-inbox-act" disabled={pending}
-                  title="已读（不再提醒）" aria-label={`标记已读：${formatDotsTodoTitle(todo)}`}
-                  onClick={() => void act(todo, () => client!.markRead(todo.id))}>
-                  <IconX size={13} />
-                </button>}
-                <button type="button" className="dots-todo-inbox-act" disabled={pending}
-                  title="明天再说" aria-label={`明天再说：${formatDotsTodoTitle(todo)}`}
-                  onClick={() => void act(todo, () => client!.snooze(todo.id, defaultSnoozeUntil()))}>
-                  <IconClock size={13} />
-                </button>
-                <button type="button" className="dots-todo-inbox-act is-done" disabled={pending}
-                  title="完成" aria-label={`完成：${formatDotsTodoTitle(todo)}`}
-                  onClick={() => void act(todo, () => client!.setStatus(todo.id, "done", todo.updatedAt))}>
-                  <IconCheck size={13} />
-                </button>
+                {done
+                  ? <button type="button" className="dots-todo-inbox-restore" disabled={pending}
+                    title="恢复为未完成" aria-label={`恢复：${formatDotsTodoTitle(todo)}`}
+                    onClick={() => void act(todo, () => client!.setStatus(todo.id, "inbox", todo.updatedAt))}>恢复</button>
+                  : <>
+                    {todo.readAt == null && <button type="button" className="dots-todo-inbox-act" disabled={pending}
+                      title="已读（不再提醒）" aria-label={`标记已读：${formatDotsTodoTitle(todo)}`}
+                      onClick={() => void act(todo, () => client!.markRead(todo.id))}>
+                      <IconX size={13} />
+                    </button>}
+                    <button type="button" className="dots-todo-inbox-act" disabled={pending}
+                      title="明天再说" aria-label={`明天再说：${formatDotsTodoTitle(todo)}`}
+                      onClick={() => void act(todo, () => client!.snooze(todo.id, defaultSnoozeUntil()))}>
+                      <IconClock size={13} />
+                    </button>
+                    <button type="button" className="dots-todo-inbox-act is-done" disabled={pending}
+                      title="完成" aria-label={`完成：${formatDotsTodoTitle(todo)}`}
+                      onClick={() => void act(todo, () => client!.setStatus(todo.id, "done", todo.updatedAt))}>
+                      <IconCheck size={13} />
+                    </button>
+                  </>}
               </span>
             </div>
           </li>;
         })}
       </ul>}
       <footer>
-        <span>未处理 {counts.open} 条</span>
-        {total > limit && <button type="button" onClick={() => setLimit(limit + INITIAL_LIMIT)}>再看 {Math.min(INITIAL_LIMIT, total - limit)} 条</button>}
+        <div className="dots-todo-inbox-modes" role="group" aria-label="待办范围">
+          <button type="button" aria-pressed={scope === "open"} onClick={() => { setScope("open"); setLimit(INITIAL_LIMIT); }}>未完成</button>
+          <button type="button" aria-pressed={scope === "done"} onClick={() => { setScope("done"); setLimit(INITIAL_LIMIT); }}>已完成</button>
+        </div>
+        <span>{scope === "done" ? `共 ${counts.archived} 条` : `未处理 ${counts.open} 条`}</span>
+        {scope === "open" && total > limit && <button type="button" onClick={() => setLimit(limit + INITIAL_LIMIT)}>再看 {Math.min(INITIAL_LIMIT, total - limit)} 条</button>}
       </footer>
     </div>
   </>;

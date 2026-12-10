@@ -14,7 +14,7 @@ import type { MemoryRecordDto } from "../../shared/memory-kernel";
 import { assertPathInsideTask, TaskPathBoundaryError } from "../task/TaskExecutionWorkspace";
 import { answerRoutingInput, answerRuleInScope, defaultAnswerRuleId, defaultDotsSchedulingPolicy, eligibleAnswerEvidenceItem, matchAnswerRule, maxAnswerEvidenceBytes, newAnswerRule, type AnswerRoutingHistoryQuery, type AnswerRule,
   type AnswerRuleDraft, type AnswerRuleEvidence, type AnswerRuleMatch, type AnswerRuleUse, type AnswerRuleDiff, type AnswerRuleDiffEntry,
-  maxAnswerRuleVersions, type AnswerRuleVersion, type AnswerRuleVersionSource } from "../../shared/answer-routing";
+  maxAnswerRuleVersions, resolveDotsSchedulingPolicy, type AnswerRuleVersion, type AnswerRuleVersionSource } from "../../shared/answer-routing";
 import { evaluateAnswerFlow, routingFlowLimits } from "../../shared/answer-routing-flow";
 
 const phrases = z.array(z.string().trim().min(1).max(100)).max(24).transform(values => [...new Set(values)]);
@@ -129,7 +129,10 @@ function ruleChanges(previous: AnswerRuleDraft | undefined, next: AnswerRuleDraf
 }
 const decode = (row: Row): AnswerRule => {
   const { policy, ...draft } = JSON.parse(row.config) as AnswerRuleDraft;
-  return { ...draft, id: row.id, revision: row.revision, ...(row.id === defaultAnswerRuleId && { policy }) };
+  // 已保存的默认策略可能还带着旧版默认读取额度；读取时按当前默认解释，
+  // 设置页与运行时因此始终显示同一个生效值。
+  return { ...draft, id: row.id, revision: row.revision,
+    ...(row.id === defaultAnswerRuleId && { policy: policy && resolveDotsSchedulingPolicy(policy) }) };
 };
 const conflict = () => new Error("规则已变化或已删除，请刷新后重试");
 
@@ -449,7 +452,9 @@ export class AnswerRoutingService {
     const row = this.db.connection.prepare("SELECT config FROM answer_rule_versions WHERE rule_id=? AND revision=?")
       .get(id, revision) as { config: string } | undefined;
     if (!row) throw new Error(`找不到第 ${revision} 版`);
-    return { config: JSON.parse(row.config) as AnswerRuleDraft };
+    const config = JSON.parse(row.config) as AnswerRuleDraft;
+    // 历史版本同样按当前默认解释旧默认额度，版本摘要与恢复结果才和生效值一致。
+    return { config: config.policy ? { ...config, policy: resolveDotsSchedulingPolicy(config.policy) } : config };
   }
 
   private ruleFields(config: AnswerRuleDraft, isDefault: boolean): Array<{ label: string; value: string }> {

@@ -317,6 +317,8 @@ export default function DotsSettingsTab() {
         <SettingsSection title="记忆读取额度">
           <MemoryLimitsForm key={JSON.stringify(prefs.memoryLimits)} limits={prefs.memoryLimits}
             onSave={memoryLimits => void save("记忆读取额度", { memoryLimits })} />
+          <p className="settings-row-desc">文件、资料和目录的前台读取上限在
+            {" "}<button type="button" className="btn" onClick={() => setSection("调度")}>调度 → 前台读取上限</button>{" "}里调整。</p>
         </SettingsSection>
       )}
       {section === "跟进与空间" && <>

@@ -14,6 +14,11 @@ export class PromptRunRegistry {
     return Boolean(this.runs.get(taskId)?.size);
   }
 
+  /** 当前在途提示词回合涉及的任务 id（托盘「正在运行」用）。 */
+  taskIds(): string[] {
+    return [...this.runs.keys()];
+  }
+
   begin(taskId: string, waitingFollowUp: boolean): { run: PromptRunState; predecessors: PromptRunState[] } {
     const taskRuns = this.runs.get(taskId) ?? new Set<PromptRunState>();
     const predecessors = [...taskRuns];

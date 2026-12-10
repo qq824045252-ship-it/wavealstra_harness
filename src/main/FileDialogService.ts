@@ -8,8 +8,9 @@ import { pathToFileURL } from "node:url";
 import { DESKTOP_CHROME } from "../shared/desktop-theme";
 import {
   FileDialogIpc, type FileDialogDirectory, type FileDialogEntry, type FileDialogPlace,
-  type FileDialogSelection, type FileDialogState, type FileDialogSubmission,
+  type FileDialogPinChange, type FileDialogSelection, type FileDialogState, type FileDialogSubmission,
 } from "../shared/file-dialog";
+import { FileDialogPinStore, placesWithPins } from "./file-dialog-pins";
 import { fileDialogDrivePlaces, isFileDialogName, isFileDialogPath } from "./platform/file-dialog";
 
 interface RequestOptions {
@@ -35,6 +36,11 @@ const sessions = new Map<number, DialogSession>();
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 let dialogQueue: Promise<void> = Promise.resolve();
 let lastDirectory: string | undefined;
+let pins: FileDialogPinStore | undefined;
+
+function pinnedFolders(): FileDialogPinStore {
+  return (pins ??= new FileDialogPinStore());
+}
 
 function absoluteDirectory(path: unknown): string {
   if (typeof path !== "string" || !isAbsolute(path) || path.includes("\0")) {
@@ -88,6 +94,16 @@ function locations(): FileDialogPlace[] {
   return places;
 }
 
+/** 固定项置顶的侧栏位置：固定文件夹 → 系统常用位置 → 盘符 → 当前目录所在根。 */
+async function placeList(directory?: string): Promise<FileDialogPlace[]> {
+  const places: FileDialogPlace[] = [...locations(), ...await fileDialogDrivePlaces()];
+  if (directory) {
+    const root = parse(directory).root;
+    places.push({ label: root, path: root });
+  }
+  return placesWithPins(places, pinnedFolders().read());
+}
+
 async function initialize(request: RequestOptions): Promise<FileDialogState> {
   const places = locations();
   const target = request.defaultPath;
@@ -114,7 +130,11 @@ async function initialize(request: RequestOptions): Promise<FileDialogState> {
   const root = parse(directory.path).root;
   const navigation = new Map<string, FileDialogPlace>();
   for (const place of [...places, ...drives, { label: root, path: root }]) navigation.set(normalize(place.path), place);
-  return { ...request, initialName, directory, places: [...navigation.values()], theme: nativeTheme.shouldUseDarkColors ? "dark" : "light" };
+  return {
+    ...request, initialName, directory,
+    places: placesWithPins([...navigation.values()], pinnedFolders().read()),
+    theme: nativeTheme.shouldUseDarkColors ? "dark" : "light",
+  };
 }
 
 function requireSession(event: IpcMainEvent | IpcMainInvokeEvent): DialogSession {
@@ -262,6 +282,20 @@ export function registerFileDialogIpc(): void {
     const folder = join(directory, localName(typeof name === "string" ? name.trim() : name));
     await mkdir(folder);
     return listDirectory(folder);
+  });
+  ipcMain.handle(FileDialogIpc.setPinned, async (event, change: FileDialogPinChange) => {
+    requireSession(event);
+    const path = absoluteDirectory(change?.path);
+    if (typeof change?.pinned !== "boolean") throw new Error("无效的固定操作。");
+    // 只校验新增固定时的目录有效性：已消失的固定项必须仍能取消，否则残留在侧栏无法清理。
+    if (change.pinned) {
+      const info = await stat(path).catch(() => undefined);
+      if (!info?.isDirectory()) throw new Error("只能固定文件夹。");
+    }
+    pinnedFolders().set(path, change.pinned);
+    const directory = typeof change.directory === "string" && isAbsolute(change.directory)
+      && isFileDialogPath(change.directory) ? normalize(change.directory) : undefined;
+    return placeList(directory);
   });
   ipcMain.on(FileDialogIpc.cancel, (event) => {
     const session = sessions.get(event.sender.id);

@@ -8,8 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppDatabase } from "../src/main/db/AppDatabase";
 import { AnswerRoutingService } from "../src/main/agent/AnswerRoutingService";
+import { DotsForegroundReads } from "../src/main/dots/DotsForegroundReads";
 import { DOTS_TASK_ID } from "../src/shared/dots";
-import { defaultAnswerRuleId, maxAnswerRuleVersions } from "../src/shared/answer-routing";
+import { defaultAnswerRuleId, defaultDotsSchedulingPolicy, defaultForegroundReadLimits, maxAnswerRuleVersions,
+  resolveDotsSchedulingPolicy } from "../src/shared/answer-routing";
 
 const dir = await mkdtemp(join(tmpdir(), "mybuddy-answer-versions-"));
 const db = new AppDatabase(join(dir, "app.db"));
@@ -17,6 +19,13 @@ const routing = new AnswerRoutingService(db, () => undefined);
 
 const baseline = routing.list().find(rule => rule.id === defaultAnswerRuleId);
 assert.ok(baseline?.policy, "默认调度策略应带策略");
+assert.deepEqual(baseline.policy.foregroundReadLimits, { ...defaultForegroundReadLimits }, "默认策略使用放宽后的前台读取额度");
+assert.deepEqual(resolveDotsSchedulingPolicy({ ...defaultDotsSchedulingPolicy(),
+  foregroundReadLimits: { characters: 24_000, sources: 4, calls: 6 } }).foregroundReadLimits,
+  { ...defaultForegroundReadLimits }, "已保存的旧默认额度按当前默认解释");
+assert.deepEqual(resolveDotsSchedulingPolicy({ ...defaultDotsSchedulingPolicy(),
+  foregroundReadLimits: { characters: 30_000, sources: 4, calls: 6 } }).foregroundReadLimits,
+  { characters: 30_000, sources: 4, calls: 6 }, "用户改过的额度保持原样");
 const seed = routing.versions(defaultAnswerRuleId);
 assert.deepEqual(seed.map(version => version.revision), [baseline.revision]);
 assert.equal(seed[0].source, "baseline");
@@ -35,13 +44,13 @@ assert.equal(unchanged.revision, changed.revision, "重复保存相同内容不�
 const history = routing.versions(defaultAnswerRuleId);
 assert.equal(history.length, 2, "无改动的保存不进入版本历史");
 assert.equal(history[0].revision, changed.revision);
-assert.match(history[0].changes.join("；"), /读取上限 24000 字\/4 来源\/6 次 → 8000 字\/2 来源\/2 次/);
+assert.match(history[0].changes.join("；"), /读取上限 120000 字\/12 来源\/24 次 → 8000 字\/2 来源\/2 次/);
 assert.match(history[0].summary, /读取上限 8000 字\/2 来源\/2 次/);
 
 // 两版对比：逐项列出差异，不重复展示相同项。
 const diff = routing.compare(defaultAnswerRuleId, baseline.revision, changed.revision);
 assert.deepEqual(diff.entries.map(entry => entry.label), ["前台读取上限"]);
-assert.equal(diff.entries[0].before, "24000 字/4 来源/6 次");
+assert.equal(diff.entries[0].before, "120000 字/12 来源/24 次");
 assert.equal(diff.entries[0].after, "8000 字/2 来源/2 次");
 assert.throws(() => routing.compare(defaultAnswerRuleId, baseline.revision, 999), /找不到第 999 版/);
 
@@ -64,7 +73,7 @@ assert.deepEqual(restored.policy?.foregroundReadLimits, baseline.policy?.foregro
 const afterRestore = routing.versions(defaultAnswerRuleId);
 assert.equal(afterRestore[0].source, "restore");
 assert.equal(afterRestore[0].note, "", "恢复不复制旧版备注");
-assert.match(afterRestore[0].changes.join("；"), /读取上限 8000 字\/2 来源\/2 次 → 24000 字\/4 来源\/6 次/);
+assert.match(afterRestore[0].changes.join("；"), /读取上限 8000 字\/2 来源\/2 次 → 120000 字\/12 来源\/24 次/);
 assert.throws(() => routing.restore(defaultAnswerRuleId, restored.revision), /这已经是当前版本/);
 
 const rule = routing.save({ title: "天气", include: ["天气"], exclude: [], instruction: "按出行时段回答",
@@ -94,6 +103,14 @@ assert.equal(churn.revision, 1 + maxAnswerRuleVersions + 10);
 const kept = routing.versions(churn.id);
 assert.equal(kept.length, maxAnswerRuleVersions, "只保留最近 " + maxAnswerRuleVersions + " 版");
 assert.equal(kept[kept.length - 1].revision, churn.revision - maxAnswerRuleVersions + 1, "删除最旧的版本");
+
+// 已保存的旧默认额度：设置页与运行时都按放宽后的默认值解释。
+const legacyConfig = { ...baseline, policy: { ...baseline.policy, foregroundReadLimits: { characters: 24_000, sources: 4, calls: 6 } } };
+db.connection.prepare("UPDATE answer_rules SET config=? WHERE id=?").run(JSON.stringify(legacyConfig), defaultAnswerRuleId);
+assert.deepEqual(routing.list().find(item => item.id === defaultAnswerRuleId)?.policy?.foregroundReadLimits,
+  { ...defaultForegroundReadLimits }, "旧默认额度在设置页显示为放宽后的默认值");
+assert.deepEqual(new DotsForegroundReads(db.connection).state("legacy-input").policy.foregroundReadLimits,
+  { ...defaultForegroundReadLimits }, "运行时按放宽后的默认值计费");
 
 console.log("answer-routing versions ok");
 db.close();

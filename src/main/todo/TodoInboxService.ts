@@ -1,10 +1,12 @@
 import type Database from "better-sqlite3";
+import { taskIdFromNotificationDedupeKey } from "./TodoCapture";
 import { randomUUID } from "node:crypto";
 import type { AppSettings } from "../AppSettingsStore";
 import {
   DOTS_TODO_TITLE_MAX_CHARS,
   DOTS_TODO_BODY_MAX_CHARS,
   normalizeDotsTodoSettings,
+  normalizeTodoSourceRef,
   type DotsTodoCounts,
   type DotsTodoDto,
   type DotsTodoListRequest,
@@ -27,6 +29,8 @@ export interface CreateTodoInput {
   title: string;
   body?: string;
   dueAt?: number;
+  /** 回链：`note:<LibraryItemDto.id>` 之类，只用于跳回来源。 */
+  sourceRef?: string;
 }
 
 export interface UpdateTodoInput {
@@ -34,6 +38,8 @@ export interface UpdateTodoInput {
   title?: string;
   body?: string;
   dueAt?: number;
+  /** 明确清掉截止日期；缺省时 dueAt 为空保持原值。 */
+  clearDueAt?: boolean;
   priority?: "high";
   expectedUpdatedAt?: number;
 }
@@ -76,7 +82,7 @@ function mapRow(row: Row): DotsTodoDto {
     lastRemindedAt: optional(row.last_reminded_at),
     followUpCount: row.follow_up_count,
     mergedCount: row.merged_count,
-    taskId: optional(row.task_id),
+    taskId: optional(row.task_id) ?? (row.source_kind === "task" ? taskIdFromNotificationDedupeKey(optional(row.source_id)) : undefined),
     messageId: optional(row.delivery_message_id),
     projectTodoId: optional(row.project_todo_id),
     createdAt: row.created_at,
@@ -192,11 +198,12 @@ export class TodoInboxService {
   async createAsync(input: CreateTodoInput): Promise<DotsTodoDto> {
     const title = validatedTitle(input.title);
     const body = validatedBody(input.body);
+    const sourceRef = normalizeTodoSourceRef(input.sourceRef);
     const now = Date.now();
     const id = `todo-${randomUUID().replaceAll("-", "")}`;
-    this.db.prepare(`INSERT INTO dots_todos(id,title,body,source_kind,source_id,status,follow_up_count,merged_count,
-      due_at,created_at,updated_at) VALUES (?,?,?,'manual',?,'inbox',0,1,?,?,?)`)
-      .run(id, title, body ?? null, `manual:${randomUUID()}`, input.dueAt ?? null, now, now);
+    this.db.prepare(`INSERT INTO dots_todos(id,title,body,source_kind,source_id,source_ref,status,follow_up_count,merged_count,
+      due_at,created_at,updated_at) VALUES (?,?,?,'manual',?,?,'inbox',0,1,?,?,?)`)
+      .run(id, title, body ?? null, `manual:${randomUUID()}`, sourceRef ?? null, input.dueAt ?? null, now, now);
     const created = await this.getAsync(id);
     if (!created) throw new Error("待办已写入但读取失败");
     this.changed();
@@ -215,8 +222,8 @@ export class TodoInboxService {
     if (!current) return "missing";
     if (input.expectedUpdatedAt != null && input.expectedUpdatedAt !== current.updated_at) return "stale";
     this.db.prepare(`UPDATE dots_todos SET title=coalesce(?,title), body=coalesce(?,body),
-      due_at=coalesce(?,due_at), priority=?, updated_at=? WHERE id=?`)
-      .run(title, body, input.dueAt ?? null, input.priority ?? null, Date.now(), input.id);
+      due_at=CASE WHEN ? THEN NULL ELSE coalesce(?,due_at) END, priority=?, updated_at=? WHERE id=?`)
+      .run(title, body, input.clearDueAt ? 1 : 0, input.dueAt ?? null, input.priority ?? null, Date.now(), input.id);
     this.changed();
     return "saved";
   }

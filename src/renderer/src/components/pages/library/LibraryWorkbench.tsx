@@ -10,9 +10,10 @@ import ConfirmDialog from "@/components/common/ConfirmDialog";
 import { DesktopSectionRow, DesktopSectionSidebar, useDesktopLeaveGuard, useDesktopSectionState } from "@/components/desktop/DesktopSection";
 import { useBlockNativeSurfaces } from "@/hooks/useBlockNativeSurfaces";
 import { useDismissOnClickOutside } from "@/hooks/useDismissOnClickOutside";
-import { IconChevronLeft, IconChevronRight, IconFile, IconFolder, IconPlus, IconSearch, IconTrash } from "@/components/common/icons";
+import { IconChevronLeft, IconChevronRight, IconFile, IconFolder, IconListTodo, IconPlus, IconSearch, IconTrash } from "@/components/common/icons";
 import NoteDocument, { NoteAttachmentPreview } from "./NoteDocument";
 import NotesMenu, { closeNotesMenu } from "./NotesMenu";
+import NotesTodoWorkspace from "./NotesTodoWorkspace";
 import LibraryDocumentView from "./LibraryDocumentView";
 import LargeLibraryFileView from "./LargeLibraryFileView";
 import { LIBRARY_INLINE_FILE_MAX_BYTES } from "@shared/library-ipc";
@@ -21,8 +22,9 @@ import ScopedLibraryDialog, { type ScopedLibraryCompose } from "./ScopedLibraryD
 import type { ScopedLibraryManagerProps } from "./ScopedLibraryManager";
 import "./notes-workbench.css";
 import { MaterialDeepSearch, MaterialRetrievalRow } from "./MaterialRetrievalControls";
+import { noteTodoSourceRef } from "@shared/todo-domain";
 
-type View = "all" | "folder" | "favorites" | "trash" | "tag";
+type View = "all" | "folder" | "favorites" | "trash" | "tag" | "todo";
 type Sort = "updated" | "created" | "title";
 type NotesLayout = "two-column" | "three-column";
 type Selection = { id: string; version?: number };
@@ -106,6 +108,18 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
   const activeTaskId = useAppStore((state) => state.activeTaskId);
   const theme = useAppStore((state) => state.theme);
   const isReadOnly = access.readOnly;
+  const [todoCount, setTodoCount] = useState<number | null>(null);
+  useEffect(() => {
+    const client = window.api?.dotsTodo;
+    if (!client) return;
+    let alive = true;
+    const load = (): void => {
+      void client.count().then(next => { if (alive) setTodoCount(next.open); }).catch(() => undefined);
+    };
+    load();
+    const off = client.onChanged(load);
+    return () => { alive = false; off(); };
+  }, []);
   const hiddenFolders = useMemo(() => hiddenLibraryCollectionIds(snapshot?.collections ?? []), [snapshot?.collections]);
   const shownSnapshot = useMemo(() => snapshot && ({ ...snapshot,
     collections: snapshot.collections.filter((folder) => !hiddenFolders.has(folder.id)),
@@ -249,6 +263,16 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
       setSnapshot(fresh);
       setSelected({ id });
     }, false);
+  };
+  /** 待办回链：优先在当前视图里直接打开，跨范围时交给 library 导航重新解析。 */
+  const openLinkedNote = (id: string): void => {
+    if (!shownSnapshot?.items.some((item) => item.id === id)) {
+      useAppStore.getState().requestLibraryNav({ view: "item", itemId: id });
+      return;
+    }
+    // 从「待办」视图跳回笔记时，先把视图切回笔记列表，否则右侧仍是待办面板。
+    setView("all");
+    openItem(id);
   };
   const handledRequest = useRef("");
   useEffect(() => {
@@ -464,6 +488,7 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
       <button type="button" onClick={() => void run(async () => { await access.note({ type: "metadata", owner: scope, id: current.id, pinned: !current.pinned }); })}>
         {current.pinned ? "取消置顶" : "置顶"}</button>
       <button type="button" onClick={() => void run(async () => { await access.favorite(current.id, !current.favorite); })}>{current.favorite ? "取消收藏" : "收藏"}</button>
+      <button type="button" onClick={rememberAsTodo}>记成待办</button>
       <button type="button" onClick={() => setMoveIds([current.id])}>移动到文件夹</button>
       {activeTaskId && <button type="button" onClick={() => void run(async () => { await access.attach(current.id, activeTaskId, false); setNotice("已附加到当前任务"); })}>附加到任务</button>}
       <button type="button" onClick={() => setConfirmTrash([current.id])}>移入回收站</button>
@@ -472,6 +497,19 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
   function editingTagsFor(ids: string[]): void {
     const existing = ids.length === 1 ? snapshot?.items.find((item) => item.id === ids[0])?.tags ?? [] : [];
     setEditingTags({ ids, value: existing.join(", ") });
+  }
+  /** 把当前笔记记成待办：标题取笔记名，回链指回这篇。 */
+  function rememberAsTodo(): void {
+    if (!current) return;
+    void run(async () => {
+      await flush();
+      if (!window.api?.dotsTodo) throw new Error("待办服务不可用");
+      const created = await window.api.dotsTodo.create({
+        title: current.title.trim().slice(0, 200) || "未命名笔记",
+        sourceRef: noteTodoSourceRef(current.id),
+      });
+      setNotice(`已记成待办：${created.title}`);
+    }, false);
   }
 
   const fileMenu = <NotesMenu label="文件">
@@ -506,10 +544,16 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
     {desktop ? <>
       <DesktopSectionRow active={view === "all"} icon={<IconFile size={15} />} onClick={allNotes}
         onDragOver={dragOver} onDrop={allNotesDrop}>全部笔记</DesktopSectionRow>
+      <DesktopSectionRow active={view === "todo"} icon={<IconListTodo size={15} />} onClick={() => go("todo")}>
+        待办{todoCount ? <span className="notes-todo-nav-count">{todoCount}</span> : null}
+      </DesktopSectionRow>
       <DesktopSectionRow active={view === "favorites"} onClick={() => go("favorites")}>收藏</DesktopSectionRow>
     </> : <>
       <button type="button" data-selected={view === "all"} onClick={allNotes} onDragOver={dragOver} onDrop={allNotesDrop}>
         <IconFile size={15} />全部笔记
+      </button>
+      <button type="button" data-selected={view === "todo"} onClick={() => go("todo")}>
+        <IconListTodo size={15} />待办{todoCount ? <span className="notes-todo-nav-count">{todoCount}</span> : null}
       </button>
       <button type="button" data-selected={view === "favorites"} onClick={() => go("favorites")}>☆ 收藏</button>
       {!isReadOnly && <button type="button" data-selected={view === "trash"} onClick={() => go("trash")}><IconTrash size={15} />回收站</button>}
@@ -563,7 +607,7 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
           {narrowView === "folders" ? "返回笔记列表" : "查看文件夹"}
         </button>}
         {!desktop && !isReadOnly && <button type="button" className="notes-primary" disabled={busy} onClick={createNote} title="Ctrl+N"><IconPlus size={14} />新建笔记</button>}
-        {fileMenu}
+        {view !== "todo" && fileMenu}
         <NotesMenu label="视图">
           {desktop && <>
             <button type="button" aria-pressed={threeColumns} onClick={() => changeDesktopLayout("three-column")}>三列视图</button>
@@ -585,7 +629,9 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
     {(error || notice) && <div className="note-status" role={error ? "alert" : "status"}>{error || notice}
       <button type="button" onClick={() => { setError(""); setNotice(""); }} aria-label="关闭提示">×</button></div>}
     {showList && policyScope && <MaterialRetrievalRow key={policyScope.id} scope={policyScope} readOnly={isReadOnly} />}
-    <div className="notes-panes">
+    {view === "todo" ? <div className="notes-panes">
+      <NotesTodoWorkspace onOpenNote={openLinkedNote} onNotice={setNotice} />
+    </div> : <div className="notes-panes">
       {!desktop && !collapsed && !focus && <>
         <aside className="notes-folders" aria-label="文件夹和标签">
           {foldersAndTags}
@@ -652,7 +698,7 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
             actions={activeActions} />
           : <div className="notes-empty notes-empty-canvas">{showDocument ? "正在打开笔记…" : <>选择一篇笔记{!isReadOnly && "，或新建笔记"}</>}</div>}
       </main>}
-    </div>
+    </div>}
     {compose && shownSnapshot && <ScopedLibraryDialog value={compose} snapshot={shownSnapshot} busy={busy} unlimitedItemTitle={scope.type === "project"}
       onChange={setCompose} onCancel={() => setCompose(null)} onSubmit={submit} />}
     {editingTags && <div className="notes-modal-backdrop"><form className="notes-modal" onSubmit={(event) => {

@@ -71,7 +71,35 @@ await assert.rejects(tiny.run(), /length.*尝试 1 次/);
 assert.equal(tiny.calls.length, 1);
 const error = fixture(["error"]);
 await assert.rejects(error.run(), /error/);
-assert.equal(error.calls.length, 1, "only length is budget-retriable");
+assert.equal(error.calls.length, 1, "bare error without transient detail is not retried");
+
+// —— 384000 这类超大 maxTokens 元数据应封顶；reasoning 模型摘要降级为 low；透传真实 errorMessage 并仅对瞬时故障重试 ——
+assert.equal(summaryModelLimits({ contextWindow: 1_000_000, maxTokens: 384_000, reasoning: true }, 1_000_000).output, 65_536);
+const reasoningCalls: Array<{ reasoning?: unknown; maxTokens: number }> = [];
+const transientManager = new DurableContextManager({ conversation: { id: 1 } as never, models: {} as never,
+  contextWindow: () => 1_000_000, policy: () => ({ ratio: 0.8, absoluteTokens: 500_000 }) });
+let transientAttempt = 0;
+const transientModel = { id: "deepseek-v4-flash", provider: "fixture", contextWindow: 1_000_000, maxTokens: 384_000, reasoning: true };
+const transientModels = { completeSimple: async (_: unknown, __: unknown, options: { maxTokens: number; reasoning?: unknown }) => {
+  reasoningCalls.push({ reasoning: options.reasoning, maxTokens: options.maxTokens });
+  if (transientAttempt++ === 0) return { stopReason: "error", rawStopReason: "http_502", errorMessage: "502 Bad Gateway", content: [] };
+  return { stopReason: "stop", content: [{ type: "text", text: "Recovered summary." }] };
+} };
+const recoveredTransient = await (transientManager as unknown as { callSummarizer: (...args: unknown[]) => Promise<string> })
+  .callSummarizer("history ".repeat(100), transientModel, transientModels, ctx);
+assert.equal(recoveredTransient, "Recovered summary.");
+assert.equal(reasoningCalls.length, 2);
+assert.equal(reasoningCalls[0]!.reasoning, "low");
+assert.equal(reasoningCalls[0]!.maxTokens, reasoningCalls[1]!.maxTokens, "transient retry must not inflate maxTokens");
+
+const persistentManager = new DurableContextManager({ conversation: { id: 1 } as never, models: {} as never,
+  contextWindow: () => 1_000_000, policy: () => ({ ratio: 0.8, absoluteTokens: 500_000 }) });
+const persistentModels = { completeSimple: async () => ({ stopReason: "error", rawStopReason: "http_400", errorMessage: "invalid max_tokens", content: [] }) };
+await assert.rejects(
+  (persistentManager as unknown as { callSummarizer: (...args: unknown[]) => Promise<string> })
+    .callSummarizer("history ".repeat(100), transientModel, persistentModels, ctx),
+  /error：http_400 \/ invalid max_tokens.*\d+\/65536.*尝试 1 次/,
+);
 
 // —— 超长摘要先在宿主侧 condense，绝不带着超限文本进入内核 ——
 const oversized: string[] = [];

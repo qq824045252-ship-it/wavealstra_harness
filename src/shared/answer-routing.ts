@@ -34,12 +34,31 @@ export const defaultAnswerRuleId = "dots-default-policy";
 /** 每个规则最多保留的版本数；超出时删最旧的，避免历史无限增长。 */
 export const maxAnswerRuleVersions = 50;
 
+/** 前台读取额度默认值：本轮可累积读取的正文字符数、来源数与读取次数。 */
+export const defaultForegroundReadLimits = { characters: 120_000, sources: 12, calls: 24 } as const;
+/** 旧版本的默认额度；已保存的默认策略里仍是这组数字，读取时按当前默认解释。 */
+const legacyDefaultForegroundReadLimits = { characters: 24_000, sources: 4, calls: 6 } as const;
+
 export const defaultDotsSchedulingPolicy = (): DotsSchedulingPolicy => ({
   version: 1,
   routeMode: "auto",
-  foregroundReadLimits: { characters: 24_000, sources: 4, calls: 6 },
+  foregroundReadLimits: { ...defaultForegroundReadLimits },
   trackingPolicy: { milestones: true, heartbeatMs: null, silenceMs: 120_000 },
 });
+
+/** 保存过的额度如果还是旧默认值，按当前默认解释；用户改过的值原样保留。 */
+export function resolveForegroundReadLimits(limits: DotsSchedulingPolicy["foregroundReadLimits"]): DotsSchedulingPolicy["foregroundReadLimits"] {
+  return limits.characters === legacyDefaultForegroundReadLimits.characters
+    && limits.sources === legacyDefaultForegroundReadLimits.sources
+    && limits.calls === legacyDefaultForegroundReadLimits.calls
+    ? { ...defaultForegroundReadLimits } : limits;
+}
+
+/** 读取已保存策略时统一升级旧默认额度；运行处和设置页看到的是同一个值。 */
+export function resolveDotsSchedulingPolicy(policy: DotsSchedulingPolicy): DotsSchedulingPolicy {
+  const foregroundReadLimits = resolveForegroundReadLimits(policy.foregroundReadLimits);
+  return foregroundReadLimits === policy.foregroundReadLimits ? policy : { ...policy, foregroundReadLimits };
+}
 
 export interface AnswerRuleDraft {
   policy?: DotsSchedulingPolicy;

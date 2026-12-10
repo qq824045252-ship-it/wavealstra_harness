@@ -65,6 +65,7 @@ export default function SubagentChatView({
   const followStateRef = useRef<FollowState>(initialFollowState());
   const programmaticTargetRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
+  const lastScrollHeightRef = useRef(0);
 
   // 运行中：实时 transcript（事件推送 + 低频兜底轮询）；结束后走结构化结果
   const refreshTranscript = useCallback(async () => {
@@ -123,6 +124,7 @@ export default function SubagentChatView({
     const el = bodyRef.current;
     if (!el) return;
     lastScrollTopRef.current = el.scrollTop;
+    lastScrollHeightRef.current = el.scrollHeight;
     const handleScroll = (): void => {
       if (programmaticTargetRef.current !== null) {
         const target = programmaticTargetRef.current;
@@ -132,19 +134,24 @@ export default function SubagentChatView({
         programmaticTargetRef.current = null;
         if (resolved) {
           lastScrollTopRef.current = el.scrollTop;
+          lastScrollHeightRef.current = el.scrollHeight;
           return;
         }
       }
       const prevTop = lastScrollTopRef.current;
+      const prevHeight = lastScrollHeightRef.current;
       lastScrollTopRef.current = el.scrollTop;
+      lastScrollHeightRef.current = el.scrollHeight;
       const delta = el.scrollTop - prevTop;
+      const heightDelta = el.scrollHeight - prevHeight;
       const s = followStateRef.current;
+      const upwardWithoutShrink = delta < 0 && heightDelta >= 0;
       if (
         !s.pointerScrolling &&
         s.direction === null &&
         !s.wheelUpPending &&
         delta !== 0 &&
-        shouldInferUserScroll(delta, bottomDistance())
+        (upwardWithoutShrink || shouldInferUserScroll(delta, bottomDistance()))
       ) {
         followStateRef.current = delta < 0 ? onUserScrollUp(s) : onUserScrollDown(s);
       }
@@ -192,6 +199,7 @@ export default function SubagentChatView({
     programmaticTargetRef.current = target;
     el.scrollTop = target;
     lastScrollTopRef.current = target;
+    lastScrollHeightRef.current = el.scrollHeight;
   }, [rows.length, rows[rows.length - 1]?.blocks.length, subagentId]);
 
   const name = entry?.row.name ?? subagentId;

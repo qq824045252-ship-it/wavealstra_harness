@@ -546,9 +546,15 @@ function ChatMarkdown({
   const everStreamedRef = useRef(streaming);
   if (streaming) everStreamedRef.current = true;
   const markstreamFinal = !streaming && !everStreamedRef.current;
+  // Once a live stream crosses the split threshold, keep the split block structure for the
+  // rest of this mounted lifetime so assistant_end does not collapse N MarkdownSurface
+  // wrappers back into 1 and jump the scroll height.
+  const everSplitRef = useRef(false);
+  if (streaming && content.length > 2_000) everSplitRef.current = true;
+  const useSplitBlocks = (streaming || everSplitRef.current) && content.length > 2_000;
   const parts = useMemo(
-    () => streaming && content.length > 2_000 ? splitMarkdownStreamBlocks(content) : [content],
-    [content, streaming],
+    () => useSplitBlocks ? splitMarkdownStreamBlocks(content) : [content],
+    [content, useSplitBlocks],
   );
   const replyContext = useMemo(() => replySources && { sources: replySources, streaming }, [replySources, streaming]);
 

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { link, lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep, extname } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep, extname } from "node:path";
 import type { EventEmitter } from "node:events";
 import yauzlPackage from "yauzl";
 import { prepareOfficeRoundTrip } from "./OfficeRoundTrip";
@@ -33,13 +33,58 @@ export async function plainFile(path: string): Promise<void> {
   }
 }
 
-export async function atomicBytes(path: string, bytes: Buffer | string, check?: () => Promise<void>, options?: { create: boolean }): Promise<void> {
+/** 目标被占用、只读或目录不可写时，Windows 只给出这几个系统码，不说明原因。 */
+const blockedCodes = new Set(["EPERM", "EACCES", "EBUSY", "EROFS"]);
+const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+export interface AtomicWriteOptions {
+  /** 新建文件（目标已存在即失败），用于应用自己生成的文件。 */
+  create?: boolean;
+  /** 展示给用户的文档名；缺省取目标文件名。 */
+  name?: string;
+  /** 追加在原因之后的操作提示，例如另存副本。 */
+  hint?: string;
+}
+
+/** 把系统码翻译成能直接照做的中文提示；技术码留在末尾便于排查。 */
+async function blockedSave(path: string, code: string, cause: unknown, options?: AtomicWriteOptions): Promise<Error> {
+  const name = options?.name ?? basename(path);
+  const info = await lstat(path).catch(() => undefined);
+  const readOnly = info ? (info.mode & 0o200) === 0 : false;
+  const reason = readOnly ? `“${name}”是只读文件，先在文件属性里取消“只读”再保存。`
+    : code === "EROFS" ? `“${name}”所在位置是只读的，请选择可写的位置。`
+    : `“${name}”当前无法写入，通常是被 Word、Excel、WPS 或同步盘占用，也可能所在文件夹不可写。关闭占用它的程序后重试。`;
+  return new Error(`保存失败：${reason}修改已保留为草稿，处理好后直接重试保存即可。${options?.hint ?? ""}（${code}）`, { cause });
+}
+
+/** 占用常是杀毒扫描、同步盘或正在退出的进程造成的短暂状态，先重试再判定失败。 */
+async function replaceFile(tmp: string, path: string, options?: AtomicWriteOptions): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      if (options?.create) await link(tmp, path);
+      else await rename(tmp, path);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (!blockedCodes.has(code)) throw error;
+      if (attempt === 4) throw await blockedSave(path, code, error, options);
+      await pause(40 * attempt);
+    }
+  }
+}
+
+export async function atomicBytes(path: string, bytes: Buffer | string, check?: () => Promise<void>, options?: AtomicWriteOptions): Promise<void> {
   const tmp = join(dirname(path), ".mybuddy-office-" + randomUUID());
   try {
-    await writeFile(tmp, bytes, { flag: "wx", mode: 0o600, flush: true });
+    try {
+      await writeFile(tmp, bytes, { flag: "wx", mode: 0o600, flush: true });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (code !== "ENOENT" && blockedCodes.has(code)) throw await blockedSave(path, code, error, options);
+      throw error;
+    }
     await check?.();
-    if (options?.create) await link(tmp, path);
-    else await rename(tmp, path);
+    await replaceFile(tmp, path, options);
   } finally { await unlink(tmp).catch(e => { if (e.code !== "ENOENT") throw e; }); }
 }
 
@@ -155,7 +200,10 @@ export class OfficeFile {
         message = result;
       } else {
         const output = this.target.base64 ? this.prefix + bytes.toString("base64") : bytes;
-        await atomicBytes(this.target.path, output, unchanged);
+        await atomicBytes(this.target.path, output, unchanged, {
+          name: this.target.name,
+          hint: this.target.copy ? "也可按 Ctrl+Shift+S 另存副本。" : undefined,
+        });
         this.target.published?.();
       }
       await unlink(this.draftPath);

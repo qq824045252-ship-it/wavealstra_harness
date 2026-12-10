@@ -11,10 +11,17 @@ export interface CapturedNotification {
   id: string;
   type: string;
   sourceId?: string;
+  taskId?: string;
   dedupeKey?: string;
   title: string;
   body?: string;
   createdAt?: number;
+}
+
+export function taskIdFromNotificationDedupeKey(dedupeKey: string | undefined): string | undefined {
+  if (!dedupeKey) return undefined;
+  const match = /^task:(.+?):(?:tool|interaction):/u.exec(dedupeKey);
+  return match?.[1]?.trim() || undefined;
 }
 
 const OPEN = "'inbox','doing'";
@@ -122,10 +129,11 @@ export function captureDotsTodo(
   // 3. 新建。
   const now = Date.now();
   const createdAt = record.createdAt && record.createdAt > 0 ? record.createdAt : now;
-  db.prepare(`INSERT INTO dots_todos(id,title,body,source_kind,source_id,merge_key,source_ref,status,
+  const taskId = record.taskId?.trim() || taskIdFromNotificationDedupeKey(sourceKey) || null;
+  db.prepare(`INSERT INTO dots_todos(id,title,body,source_kind,source_id,merge_key,source_ref,task_id,status,
     follow_up_count,merged_count,created_at,updated_at)
-    VALUES (?,?,?,?,?,?,?,'inbox',0,1,?,?)
+    VALUES (?,?,?,?,?,?,?,?,'inbox',0,1,?,?)
     ON CONFLICT DO NOTHING`)
     .run(`todo-${randomUUID().replaceAll("-", "").toLowerCase()}`, normalizedTitle, normalizedBody ?? null,
-      classified.sourceKind, sourceKey ?? null, classified.mergeKey ?? null, record.id, createdAt, now);
+      classified.sourceKind, sourceKey ?? null, classified.mergeKey ?? null, record.id, taskId, createdAt, now);
 }

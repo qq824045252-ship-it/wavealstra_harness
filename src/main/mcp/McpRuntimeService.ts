@@ -18,6 +18,7 @@ import { McpConfigService } from './McpConfigService';
 import { toNativeMcpConfig } from './NativeMcpConfig';
 import { McpCredentialBackend } from './McpCredentialBackend';
 import { createPolicyAwareNativeMcpExtension } from './native-mcp-extension';
+import { describeMcpAuthFailure } from './mcpAuthDiagnostics';
 export { toNativeMcpConfig } from './NativeMcpConfig';
 export type { McpProxyResultDto } from '../../shared/agent-ipc';
 
@@ -240,6 +241,19 @@ export class McpRuntimeService {
       ? 'Slack MCP 需要真实 Slack App Client ID；当前仍未配置。请先填写 Slack Internal App 的 Client ID，再开始 OAuth 授权。'
       : null;
   }
+  /** 授权失败的诊断文本：注册被拒等服务器侧原因要翻译成可操作说明，而不是原始协议错误。 */
+  private authFailure(name: string, error: unknown): string {
+    const entry = this.configService.loadRuntimeConfig().mcpServers[name];
+    const serverUrl = entry && typeof entry.url === 'string' ? entry.url : undefined;
+    return describeMcpAuthFailure({ serverName: name, serverUrl, error });
+  }
+  /** 通知条只放首句，完整诊断留给授权弹窗，避免长文本盖住整个页面。 */
+  private authSummary(error?: string): string {
+    if (!error) return '授权失败';
+    const [first, ...rest] = error.split('。');
+    if (rest.length === 0) return error;
+    return `${first.trim()}。`;
+  }
   async authStart(name: string, taskId?: string): Promise<McpProxyResultDto> {
     const configurationError=this.authConfigurationError(name);
     if(configurationError)return {ok:false,error:configurationError};
@@ -270,11 +284,11 @@ export class McpRuntimeService {
           if(signal.aborted || flow.cancelled) aborted(); else signal.addEventListener('abort',aborted,{once:true});
         }),
       }).then(()=>({ok:true,details:{server:name,authenticated:true,runtime:'pi-native'}} as McpProxyResultDto))
-        .catch(error=>({ok:false,error:message(error)} as McpProxyResultDto))
-        .then(result=>{report(result);broadcast(McpIpc.notify,{message:result.ok?'MCP 授权成功：'+name:result.error,type:result.ok?'info':'error',at:Date.now()});return result;})
+        .catch(error=>({ok:false,error:this.authFailure(name,error)} as McpProxyResultDto))
+        .then(result=>{report(result);broadcast(McpIpc.notify,{message:result.ok?'MCP 授权成功：'+name:this.authSummary(result.error),type:result.ok?'info':'error',at:Date.now()});return result;})
         .finally(()=>{this.authFlows.delete(key);});
       return ready;
-    } catch(error){this.authFlows.delete(key);return {ok:false,error:message(error)};}
+    } catch(error){this.authFlows.delete(key);return {ok:false,error:this.authFailure(name,error)};}
     finally { this.authStarting.delete(key); }
   }
   async authComplete(name:string,input:string,taskId?:string):Promise<McpProxyResultDto>{

@@ -3,12 +3,25 @@ export const FileDialogIpc = {
   list: "file-dialog:list",
   submit: "file-dialog:submit",
   createFolder: "file-dialog:create-folder",
+  setPinned: "file-dialog:set-pinned",
   cancel: "file-dialog:cancel",
 } as const;
 
 export interface FileDialogPlace {
   label: string;
   path: string;
+  /** 用户固定到侧栏的自定义文件夹；由主进程持久化，常用位置不带此标记。 */
+  pinned?: boolean;
+}
+
+/**
+ * 固定 / 取消固定侧栏文件夹。
+ * `directory` 是对话框当前浏览的文件夹，仅用于让返回的常用位置（含盘符根）与界面一致。
+ */
+export interface FileDialogPinChange {
+  path: string;
+  pinned: boolean;
+  directory?: string;
 }
 
 export interface FileDialogEntry {
@@ -48,5 +61,6 @@ export interface FileDialogApi {
   list(directory: string): Promise<FileDialogDirectory>;
   submit(selection: FileDialogSelection): Promise<FileDialogSubmission>;
   createFolder(directory: string, name: string): Promise<FileDialogDirectory>;
+  setPinned(change: FileDialogPinChange): Promise<FileDialogPlace[]>;
   cancel(): void;
 }

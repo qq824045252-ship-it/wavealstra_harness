@@ -107,7 +107,8 @@ run(async env => {
   await until(showsWaitingAnimation, "Dots animates while its delegated worker is still running");
   await toggleTasks();
   await until(async () => await listCount() === 3, "all three live tasks in the popup");
-  assert.equal(await evaluate("document.querySelector('.chat-header .dots-activity-badge')?.textContent"), "1", "only the unanswered question counts");
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.chat-header .dots-activity-badge')].map(badge => badge.textContent)"),
+    ["2", "1"], "the icon counts what is still in progress and what is already completed");
   const placement = await evaluate(`(() => {
     const origin = document.querySelector('.chat-header .dots-activity-entry').getBoundingClientRect();
     const panel = document.querySelector('.dots-all-tasks:popover-open').getBoundingClientRect();

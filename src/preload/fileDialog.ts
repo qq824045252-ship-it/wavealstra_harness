@@ -6,5 +6,6 @@ contextBridge.exposeInMainWorld("fileDialog", {
   list: (directory) => ipcRenderer.invoke(FileDialogIpc.list, directory),
   submit: (selection) => ipcRenderer.invoke(FileDialogIpc.submit, selection),
   createFolder: (directory, name) => ipcRenderer.invoke(FileDialogIpc.createFolder, directory, name),
+  setPinned: (change) => ipcRenderer.invoke(FileDialogIpc.setPinned, change),
   cancel: () => ipcRenderer.send(FileDialogIpc.cancel),
 } satisfies FileDialogApi);

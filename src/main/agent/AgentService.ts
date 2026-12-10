@@ -1,12 +1,14 @@
 import { DOTS_TASK_ID, isDotsAutomaticInput, type DotsCapabilityRequirement } from "../../shared/dots";
 import { createDotsWorkspace, validateDotsWorkspaceRoot } from "../dots/DotsWorkspace";
+import { isDotsArtifactExcluded } from "../dots/DotsArtifactPolicy";
 import { DotsCapabilityUnavailable, type DotsExecutionCatalog, type DotsExecutionConfiguration } from "../dots/DotsCapabilityRequirements";
-import { DOTS_DESKTOP_PREVIEW, DOTS_RESIDENT_MANAGE, DOTS_RESIDENT_READ, dotsOperationEnabled, dotsResidentSources, resolveDotsPreferences } from "../../shared/dots-settings";
+import { DOTS_DESKTOP_PREVIEW, DOTS_GITHUB_SEARCH, DOTS_RESIDENT_MANAGE, DOTS_RESIDENT_READ, DOTS_WEB_FETCH, DOTS_WEB_SEARCH, dotsOperationEnabled, dotsResidentSources, resolveDotsPreferences } from "../../shared/dots-settings";
 import { CHAT_REPLY_INSTRUCTIONS } from "../../shared/chat-reply-content";
 import { createAnswerRuleExtension } from "./answer-rule-extension";
 import { registerLocalWorkflowTools } from "../capabilities/local-workflow-extension";
 import type { DotsActions } from "../dots/DotsActions";
 import { DOTS_ACTION, DOTS_MEMORY_READ_TOOLS, DOTS_MEMORY_TOOLS, assembleDotsPrompt, dotsExtension } from "../dots/DotsExtension";
+import { dotsWebExtension } from "../dots/DotsWebExtension";
 import { dotsResidentEnabled, dotsResidentExtension, type DotsResidentServices } from "../dots/DotsResidentExtension";
 import type { DotsDesktopPreview } from "../dots/DotsDesktopPreview";
 import { dotsDesktopPreviewExtension } from "../dots/DotsDesktopPreviewExtension";
@@ -2134,6 +2136,7 @@ export class AgentService {
       const workflow = this.localWorkflow;
       const preview = this.dotsDesktopPreview;
       return durableDomainTools([dotsExtension(actions, () => this.settingsStore.read().dotsSettings), createAnswerRuleExtension(task.id, this.answerRouting),
+        dotsWebExtension(() => this.settingsStore.read().dotsSettings),
         ...(this.dotsResident ? [dotsResidentExtension(this.dotsResident, () => this.settingsStore.read().dotsSettings)] : []),
         ...(preview ? [dotsDesktopPreviewExtension({
           preview,
@@ -2313,10 +2316,15 @@ export class AgentService {
     if (task.id === DOTS_TASK_ID) {
       if (name === DOTS_ACTION || name === "automation_exec") return true;
       const settings = this.settingsStore.read();
-      if (name === DOTS_RESIDENT_READ || name === DOTS_RESIDENT_MANAGE)
-        return Boolean(this.dotsResident) && dotsOperationEnabled(settings.dotsSettings, name)
+      if (name === DOTS_RESIDENT_READ)
+        return Boolean(this.dotsResident)
+          && dotsResidentSources.some(source => dotsResidentEnabled(settings.dotsSettings, source));
+      if (name === DOTS_RESIDENT_MANAGE)
+        return Boolean(this.dotsResident) && dotsOperationEnabled(settings.dotsSettings, DOTS_RESIDENT_MANAGE)
           && dotsResidentSources.some(source => dotsResidentEnabled(settings.dotsSettings, source));
       if (!dotsOperationEnabled(settings.dotsSettings, name)) return false;
+      if (name === DOTS_WEB_SEARCH || name === DOTS_WEB_FETCH || name === DOTS_GITHUB_SEARCH)
+        return this.builtinCapabilities.config().web.enabled;
       if (name === DOTS_DESKTOP_PREVIEW) return Boolean(this.dotsDesktopPreview);
       if (["answer_rule_list", "answer_rule_save", "answer_rule_test"].includes(name)) {
         return true;
@@ -5332,6 +5340,11 @@ export class AgentService {
     );
   }
 
+  /** 托盘「正在运行」用：当前有提示词回合在途的会话 id。 */
+  listRunningTaskIds(): string[] {
+    return this.promptExecution.runningTaskIds();
+  }
+
   async loadTaskHistory(taskId: string, beforeEntryId?: TaskHistoryTarget, source: "stored" | "current" = "stored"): Promise<TaskHistoryDto> {
     if (this.durableBots?.owns(taskId)) return this.durableBots.history(taskId, beforeEntryId, source);
     const row = this.db.listTasks().find((t) => t.id === taskId);
@@ -6640,6 +6653,7 @@ export class AgentService {
     const changed = diff.changed.filter((filePath) =>
       !emitted?.has(filePath.toLowerCase()) &&
       !isInternalTaskPath(filePath) &&
+      !isDotsArtifactExcluded(taskId, taskRoot, filePath) &&
       !isGeneratedWorkspacePath(filePath, taskRoot),
     );
     // 3C：已注册 artifact 的版本刷新（RefreshCoordinator → markFilesChanged → version++ → artifact:updated）

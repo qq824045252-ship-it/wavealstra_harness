@@ -1,6 +1,10 @@
 import { MEMORY_CONTEXT_HARD_BUDGET } from "../../shared/memory-kernel";
 import type { Api, Model } from "@earendil-works/pi-ai";
 
+/** Work 任务保留紧凑的补充证据额度；Dots 按用户配置的读取额度放大。 */
+const WORK_EVIDENCE_LIMIT = 24_000;
+const WORK_MEMORY_CAP = 6_000;
+
 const EVIDENCE_SEGMENTS = new Set([
   "projectSharedContext", "projectPinnedRefs", "projectResources", "projectPlan", "library", "libraryAttachments",
 ]);
@@ -54,11 +58,19 @@ export class EvidenceBudget {
   readonly allocations: Array<{ source: string; used: number; excluded: boolean }> = [];
 
   constructor(model: Model<Api>, contextTokens: number, dots = false) {
-    const available = model.contextWindow - contextTokens - model.maxTokens - Math.ceil(model.contextWindow * 0.15) - 2048;
-    this.limit = Math.max(0, Math.floor(Math.min(24_000, model.contextWindow * 0.2, available)));
+    const window = model.contextWindow;
+    const available = window - contextTokens - model.maxTokens - Math.ceil(window * 0.15) - 2048;
     // Conservative byte caps for supplements, separate from Pi's token accounting.
-    this.initialRemaining = Math.floor(this.limit * 0.45);
-    this.memoryCap = Math.max(0, Math.floor(Math.min(dots ? MEMORY_CONTEXT_HARD_BUDGET : 6000, model.contextWindow * (dots ? 0.08 : 0.04), this.initialRemaining * (dots ? 0.78 : 0.5))));
+    // Dots may use a larger share of the window because its read quota is explicit
+    // user configuration; Work keeps the compact default. Both stay bounded by the
+    // model's own window, so a large quota can never crowd out the conversation.
+    this.limit = Math.max(0, Math.floor(dots
+      ? Math.min(MEMORY_CONTEXT_HARD_BUDGET, window * 0.3, available)
+      : Math.min(WORK_EVIDENCE_LIMIT, window * 0.2, available)));
+    this.initialRemaining = Math.floor(this.limit * (dots ? 0.9 : 0.45));
+    this.memoryCap = Math.max(0, Math.floor(dots
+      ? Math.min(MEMORY_CONTEXT_HARD_BUDGET, window * 0.25, this.initialRemaining)
+      : Math.min(WORK_MEMORY_CAP, window * 0.04, this.initialRemaining * 0.5)));
   }
 
   takeInitial(source: string, text: string, cap = this.initialRemaining, keepLatest = false): string {

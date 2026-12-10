@@ -619,9 +619,11 @@ export interface MemoryKernelStats {
 }
 
 export const MEMORY_TITLE_MAX_CHARS = 240;
-export const MEMORY_CONTENT_MAX_CHARS = 6000;
+/** 单条记忆正文上限。调大后新写入与派生的记忆可以更长，每轮带入量仍由预算裁剪。 */
+export const MEMORY_CONTENT_MAX_CHARS = 20000;
 export const MEMORY_CONTEXT_DEFAULT_BUDGET = 5000;
-export const MEMORY_CONTEXT_HARD_BUDGET = 9000;
+/** 每轮自动带入记忆的绝对上限；实际生效值还要被模型上下文窗口收紧。 */
+export const MEMORY_CONTEXT_HARD_BUDGET = 200000;
 
 export const MemoryIpc = {
   list: "memory:list",

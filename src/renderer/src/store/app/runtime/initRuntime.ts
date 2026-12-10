@@ -15,6 +15,7 @@ import {
 import { bindProjectionEvents } from "./projectionEvents";
 import { applySelectionMirror } from "./selectionMirror";
 import { hydrateExternalAgentHistory } from "./taskHydration";
+import { bindTrayEvents } from "./trayEvents";
 
 export interface InitRuntimeOptions {
   scheduler?: AgentDeltaScheduler;
@@ -91,6 +92,7 @@ export function createInitRuntimeActions(
           hydrateExternalAgentHistory(storeContext, taskId, binding.isActive),
         );
         bindCronEvents(binding, formatDuration);
+        bindTrayEvents(binding);
         bindProjectionEvents(binding, (state) =>
           applySelectionMirror(storeContext, state),
         );

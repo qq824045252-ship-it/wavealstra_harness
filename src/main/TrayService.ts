@@ -11,6 +11,7 @@ import {
 import { getMyBuddyDir } from "./paths";
 import { shouldRemainResidentAfterClose } from "./platform/tray/residency";
 import { resolveTrayPlatformBehavior, trayIconAsset, type PlatformTrayBehavior } from "./platform/tray";
+import type { TrayTaskMenuItem, TrayTaskSections } from "./TrayTaskSections";
 
 // 托盘测试（scripts/tray-service-test.cjs）从这里取图标路径与平台行为矩阵；实现已移到 platform/tray。
 export { resolveTrayPlatformBehavior, trayIconAsset };
@@ -26,6 +27,14 @@ export interface TrayServiceOptions {
   onExitInterface?: () => void;
   onStopAssistant?: () => void;
   residentEnabled?: () => boolean;
+  /** 「正在运行 / 最近任务」两段数据；每次弹菜单时重新读取，失败时降级为空段。 */
+  tasks?: () => TrayTaskSections;
+  /** 点击某条会话：由宿主切换到该会话。 */
+  onOpenTask?: (taskId: string) => void;
+  /** 「新对话」：登记一个空白会话。 */
+  onNewTask?: () => void;
+  /** 「更多 → 全部任务」：打开任务列表。 */
+  onOpenTaskBoard?: () => void;
   /** 剪贴板读写端口（测试注入；生产走 Electron clipboard）。 */
   clipboard?: ClipboardPort;
   /** 剪贴板历史容量与轮询间隔（默认 5 条 / 1s）。 */
@@ -37,7 +46,7 @@ export interface TrayServiceOptions {
 /**
  * 系统托盘：点击关闭窗口时最小化到后台（默认开启）。
  * - 托盘左键/双击 → 恢复主窗口
- * - 托盘右键 → 菜单（显示 MyBuddy / 刷新 / 剪贴板 / 退出）
+ * - 托盘右键 → 菜单（正在运行 / 最近任务 / 新对话 / 显示 MyBuddy / 剪贴板 / 退出）
  * - 「剪贴板」子菜单：最近的复制内容，点一条写回系统剪贴板
  * - 首次隐藏到托盘时按平台策略提示一次（Windows 气泡 / Linux 通知 / macOS 不提示）
  * - Linux 托盘创建失败时仍驻留进程，避免关窗误停提醒 / cron / Gateway
@@ -251,9 +260,32 @@ export class TrayService {
   /** 原生右键菜单模板（Windows/macOS 由 popUpContextMenu 弹出，Linux 由宿主渲染）。 */
   private buildMenuTemplate(): MenuItemConstructorOptions[] {
     const options = this.menuOptions;
+    const sections = this.readTaskSections();
+    const openTask = options?.onOpenTask;
+    const taskItem = (item: TrayTaskMenuItem): MenuItemConstructorOptions => ({
+      label: this.menuLabel(item.label),
+      enabled: Boolean(openTask),
+      click: () => { if (openTask) openTask(item.taskId); },
+    });
+    const moreItems: MenuItemConstructorOptions[] = [
+      ...(options?.onOpenTaskBoard
+        ? [{ label: "全部任务", click: () => options.onOpenTaskBoard?.() }]
+        : []),
+      { label: "刷新界面", click: () => this.reloadMainWindow() },
+    ];
     return [
+      { label: "正在运行", enabled: false },
+      ...(sections.running.length > 0
+        ? sections.running.map(taskItem)
+        : [{ label: "暂无正在运行的任务", enabled: false }]),
+      { label: "最近任务", enabled: false },
+      ...(sections.recent.length > 0
+        ? sections.recent.map(taskItem)
+        : [{ label: "暂无最近任务", enabled: false }]),
+      { label: "更多", submenu: moreItems },
+      { type: "separator" },
+      ...(options?.onNewTask ? [{ label: "新对话", click: () => options.onNewTask?.() }] : []),
       { label: "显示 MyBuddy", click: () => this.showMainWindow() },
-      { label: "刷新", click: () => this.reloadMainWindow() },
       ...this.buildClipboardMenuItems(),
       { type: "separator" },
       ...(options?.onExitInterface ? [{ label: "退出界面，助理保持在线", enabled: options.residentEnabled?.() ?? false,
@@ -267,6 +299,16 @@ export class TrayService {
         },
       },
     ];
+  }
+
+  /** 菜单数据必须随每次弹出刷新；读失败只降级空段，绝不让托盘菜单整体消失。 */
+  private readTaskSections(): TrayTaskSections {
+    try {
+      return this.menuOptions?.tasks?.() ?? { running: [], recent: [] };
+    } catch (error) {
+      console.warn("[Tray] 读取任务列表失败", error);
+      return { running: [], recent: [] };
+    }
   }
 
   /**

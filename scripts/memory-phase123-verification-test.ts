@@ -12,6 +12,7 @@ import {
   resolvePinnedMemoryRules,
 } from "../src/main/memory/PinnedMemoryRules";
 import { EvidenceBudget } from "../src/main/agent/EvidenceBudget";
+import { resolveDotsMemoryLimits } from "../src/shared/dots-limits";
 import { projectMemoryContext } from "../src/main/agent/MemoryContextProjection";
 import { assemblePrompt } from "../src/main/agent/PromptAssembly";
 import { MODE_SEEDS } from "../src/main/agent/mode-defaults";
@@ -198,6 +199,19 @@ try {
   const small = "短小但关键的事实记忆。";
   assert.equal(budget.tryTakeFull("oversized", oversized), undefined, "Oversized block must be skipped atomically");
   assert.equal(budget.tryTakeFull("small", small), small, "Skipping oversized block must NOT leak budget for smaller blocks");
+
+  // 记忆读取额度可以填到远超旧版 9000 字节的值，不被校验静默退回默认。
+  assert.deepEqual(resolveDotsMemoryLimits({ contextBytes: 100000, entries: 120, extendedEntries: 60,
+    extendedBytes: 120000, excerptBytes: 8000, scenarioChars: 7000, profileChars: 10000, quoteBytes: 14000,
+    searchPreviewChars: 3600, historyPreviewChars: 3000, searchDefaultResults: 100, searchMaxResults: 300 }),
+    { contextBytes: 100000, entries: 120, extendedEntries: 60, extendedBytes: 120000, excerptBytes: 8000,
+      scenarioChars: 7000, profileChars: 10000, quoteBytes: 14000, searchPreviewChars: 3600,
+      historyPreviewChars: 3000, searchDefaultResults: 100, searchMaxResults: 300 });
+  const largeWindow: Model<any> = { ...fakeModel, contextWindow: 200000, maxTokens: 8192 };
+  const dotsShare = new EvidenceBudget(largeWindow, 0, true).memoryCap;
+  const workShare = new EvidenceBudget(largeWindow, 0, false).memoryCap;
+  assert.ok(dotsShare >= 40000, `Dots memory share must grow with the window, got ${dotsShare}`);
+  assert.equal(workShare, 5400, "Work memory share keeps the compact default");
 
   // ---------------------------------------------------------------------------
   // 5. Layer 2 Deduplication & Workspace Baseline for Short Queries

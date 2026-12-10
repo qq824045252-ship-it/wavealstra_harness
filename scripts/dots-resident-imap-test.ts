@@ -3,7 +3,7 @@
  * 认证失败给应用专用密码提示。
  */
 import { createServer, type Server } from "node:net";
-import { ImapClient } from "../src/main/dots/residents/imap/ImapClient";
+import { ImapClient, decodeMailBody } from "../src/main/dots/residents/imap/ImapClient";
 import { parseVevents, fetchCalDavEvents } from "../src/main/dots/residents/imap/CalDavClient";
 import { ImapCaldavResident } from "../src/main/dots/residents/ImapCaldavResident";
 import { normalizeDotsImap } from "../src/shared/dots-residents";
@@ -20,6 +20,14 @@ let mode: "normal" | "uid-last" | "no-search" | "empty" = "normal";
 const server: Server = createServer(socket => {
   socket.setEncoding("utf8");
   socket.write("* OK fake imap ready\r\n");
+  // 字面量长度必须与真实字节数一致：客户端按 `{N}` 精确读取字节。
+  const literal = (head: string, block: string, tail = ""): void => {
+    socket.write(`${head} {${Buffer.byteLength(block, "utf8")}}\r\n`);
+    socket.write(block);
+    if (tail) socket.write(tail);
+  };
+  const headerBlock = (subject: string, from: string, date: string): string =>
+    `Subject: ${subject}\r\nFrom: ${from}\r\nDate: ${date}\r\n`;
   let buffer = "";
   socket.on("data", chunk => {
     buffer += String(chunk);
@@ -38,22 +46,44 @@ const server: Server = createServer(socket => {
       } else if (/\bUID SEARCH\b/iu.test(line)) {
         socket.write(mode === "no-search" || mode === "empty" ? "* SEARCH\r\n" : "* SEARCH 7 8 9\r\n");
         socket.write(`${tag} OK SEARCH done\r\n`);
+      } else if (/BODY\.PEEK\[\]<0\.\d+>/iu.test(line)) {
+        // 按需正文：uid 9 是 multipart + base64 的 UTF-8；uid 8 是 GBK + quoted-printable 的 HTML。
+        const uid = /\bUID FETCH (\d+)\b/u.exec(line)?.[1] ?? "9";
+        if (uid === "8") {
+          literal("* 1 FETCH (UID 8 BODY[]<0>",
+            "Content-Type: text/html; charset=\"gbk\"\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n<p>=B5=DA=D2=BB=B7=E2=D3=CA=BC=FE=D5=FD=CE=C4</p>\r\n", ")\r\n");
+        } else {
+          const text = "这封是汤洁萍转来的项目跟进邮件，正文包含项目编号 ZP260923CG214。";
+          const base64 = Buffer.from(text, "utf8").toString("base64").replace(/(.{76})/gu, "$1\r\n");
+          literal(`* 1 FETCH (UID 9 BODY[]<0>`,
+            `Content-Type: multipart/alternative; boundary="B1"\r\n\r\n--B1\r\nContent-Type: text/plain; charset="utf-8"\r\nContent-Transfer-Encoding: base64\r\n\r\n${base64}\r\n--B1--\r\n`, ")\r\n");
+        }
+        socket.write(`${tag} OK FETCH done\r\n`);
       } else if (/\bUID FETCH\b/iu.test(line)) {
         if (mode === "uid-last") {
-          socket.write("* 1 FETCH (BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {72}\r\n");
-          socket.write("Subject: 周报确认\r\nFrom: boss@example.com\r\nDate: Tue, 02 Dec 2026 10:00:00 +0800\r\n UID 8)\r\n");
+          literal("* 1 FETCH (BODY[HEADER.FIELDS (SUBJECT FROM DATE)]",
+            headerBlock("周报确认", "boss@example.com", "Tue, 02 Dec 2026 10:00:00 +0800"), " UID 8)\r\n");
         } else {
-          socket.write("* 1 FETCH (UID 8 BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {72}\r\n");
-          socket.write("Subject: 周报确认\r\nFrom: boss@example.com\r\nDate: Tue, 02 Dec 2026 10:00:00 +0800\r\n)\r\n");
-          socket.write("* 2 FETCH (BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {88}\r\n");
-          socket.write("Subject: =?UTF-8?B?6Zi/6YeM5LqR5LyB5Lia6YKu566x?=\r\nFrom: hr@company.com\r\nDate: Wed, 03 Dec 2026 09:00:00 +0800\r\n UID 9)\r\n");
+          // 真实服务端只回请求到的 UID；测试按请求逐个回，UID 9 模拟「UID 在字面量之后」。
+          const requested = (/(?:^|\s)UID FETCH ([\d,]+)/u.exec(line)?.[1] ?? "8,9").split(",").filter(Boolean);
+          let seq = 0;
+          for (const uid of requested) {
+            seq += 1;
+            if (uid === "9") {
+              literal(`* ${seq} FETCH (BODY[HEADER.FIELDS (SUBJECT FROM DATE)]`,
+                headerBlock("=?UTF-8?B?6Zi/6YeM5LqR5LyB5Lia6YKu566x?=", "hr@company.com", "Wed, 03 Dec 2026 09:00:00 +0800"), " UID 9)\r\n");
+            } else {
+              literal(`* ${seq} FETCH (UID ${uid} BODY[HEADER.FIELDS (SUBJECT FROM DATE)]`,
+                headerBlock("周报确认", "boss@example.com", "Tue, 02 Dec 2026 10:00:00 +0800"), ")\r\n");
+            }
+          }
         }
         socket.write(`${tag} OK FETCH done\r\n`);
       } else if (/\bFETCH\b/iu.test(line)) {
-        socket.write("* 2 FETCH (UID 7 BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {60}\r\n");
-        socket.write("Subject: 第一封\r\nFrom: a@example.com\r\nDate: Mon, 01 Dec 2026 09:00:00 +0800\r\n)\r\n");
-        socket.write("* 3 FETCH (UID 8 BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {60}\r\n");
-        socket.write("Subject: 第二封\r\nFrom: b@example.com\r\nDate: Tue, 02 Dec 2026 09:00:00 +0800\r\n)\r\n");
+        literal("* 2 FETCH (UID 7 BODY[HEADER.FIELDS (SUBJECT FROM DATE)]",
+          headerBlock("第一封", "a@example.com", "Mon, 01 Dec 2026 09:00:00 +0800"), ")\r\n");
+        literal("* 3 FETCH (UID 8 BODY[HEADER.FIELDS (SUBJECT FROM DATE)]",
+          headerBlock("第二封", "b@example.com", "Tue, 02 Dec 2026 09:00:00 +0800"), ")\r\n");
         socket.write(`${tag} OK FETCH done\r\n`);
       } else if (/\bLOGOUT\b/iu.test(line)) {
         socket.write(`* BYE bye\r\n${tag} OK LOGOUT done\r\n`);
@@ -165,6 +195,32 @@ const caldav = await fetchCalDavEvents({ url: "https://cal.example.com/", user: 
     return { status: 200, text: `<calendar-data>${ical.replace(/</gu, "&lt;")}</calendar-data>` };
   } });
 check("CalDAV 拉回日程", caldav.length === 2 && caldav[1]!.title === "客户沟通");
+
+// 按需读正文：主题关键词 → multipart + base64 的 UTF-8 正文。
+const listing = await resident.read(new AbortController().signal) as {
+  hint?: string; accounts: Array<{ mails?: Array<{ uid?: string }> }> };
+check("列表回执带 UID 与正文读取提示", Boolean(listing.hint?.includes("mail")) && Boolean(listing.accounts[0]?.mails?.[0]?.uid));
+const bodyBySubject = await resident.read(new AbortController().signal, { subject: "阿里云" }) as {
+  accounts: Array<{ mail?: { uid: string; text: string } }> };
+check("按主题关键词追读正文（multipart + base64）",
+  bodyBySubject.accounts[0]?.mail?.uid === "9" && bodyBySubject.accounts[0]?.mail?.text.includes("ZP260923CG214") === true);
+
+// 按 UID 追读正文：GBK + quoted-printable + HTML 去标签。
+const bodyByUid = await resident.read(new AbortController().signal, { uid: "8" }) as {
+  accounts: Array<{ mail?: { text: string } }> };
+check("按 UID 追读正文（GBK + quoted-printable + HTML）", bodyByUid.accounts[0]?.mail?.text === "第一封邮件正文");
+
+check("正文只读：用 BODY.PEEK[] 拉取", seen.some(line => /BODY\.PEEK\[\]<0\.\d+>/iu.test(line)));
+check("正文读取不会标已读（没有 STORE）", !seen.some(line => /\bSTORE\b/iu.test(line)));
+
+// 用户只说要正文、没给 UID 时，按话里点名的主题自动挑一封并取正文。
+const autoBody = await resident.read(new AbortController().signal, { ask: "读一下阿里云那封邮件的正文，贴前两段" }) as {
+  accounts: Array<{ mail?: { text: string } }> };
+check("按用户原话自动挑邮件并取正文", autoBody.accounts[0]?.mail?.text.includes("ZP260923CG214") === true);
+
+const longText = decodeMailBody(Buffer.from(`Content-Type: text/plain; charset=utf-8\r\n\r\n${"字".repeat(5000)}`, "utf8"), 100);
+check("超长正文会截断并标记 truncated", longText.truncated && longText.text.length === 100);
+
 
 await new Promise<void>(resolve => server.close(() => resolve()));
 

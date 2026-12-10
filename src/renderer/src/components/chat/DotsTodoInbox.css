@@ -92,6 +92,20 @@
   vertical-align: middle;
 }
 
+/* 到期未处理：整行换成警示色，标题、时间、来源点和动作图标一起变红。 */
+.dots-todo-inbox li[data-overdue="true"] {
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
+  box-shadow: inset 3px 0 var(--danger);
+}
+.dots-todo-inbox li[data-overdue="true"] .dots-todo-inbox-heading strong,
+.dots-todo-inbox li[data-overdue="true"] .dots-todo-inbox-detail small time { color: var(--danger); }
+.dots-todo-inbox li[data-overdue="true"] .dots-todo-inbox-detail small { color: color-mix(in srgb, var(--danger) 62%, var(--fg-muted)); }
+.dots-todo-inbox li[data-overdue="true"] .todo-source-dot { background: var(--danger); }
+.dots-todo-inbox li[data-overdue="true"] .dots-todo-inbox-act,
+.dots-todo-inbox li[data-overdue="true"] .dots-todo-inbox-open-arrow { color: color-mix(in srgb, var(--danger) 55%, var(--fg-muted)); }
+.dots-todo-inbox li[data-overdue="true"] .dots-todo-inbox-act:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
+.dots-todo-inbox li[data-overdue="true"] .dots-todo-inbox-act.is-done:hover:not(:disabled) { color: var(--success); }
+
 .dots-todo-inbox-detail small {
   display: flex;
   flex-wrap: wrap;
@@ -99,6 +113,7 @@
   color: var(--fg-muted);
   font-size: 11.5px;
 }
+.dots-todo-inbox-detail small time { font-variant-numeric: tabular-nums; }
 
 .dots-todo-inbox-actions { display: flex; gap: 1px; flex: none; }
 
@@ -115,6 +130,35 @@
 .dots-todo-inbox-act:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
 .dots-todo-inbox-act.is-done:hover:not(:disabled) { color: var(--success); }
 .dots-todo-inbox-act:disabled { opacity: .45; }
+
+/* 已完成视图的恢复动作：文字按钮，占位和三个图标差不多宽。 */
+.dots-todo-inbox-restore {
+  min-height: 25px;
+  padding: 0 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--fg-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.dots-todo-inbox-restore:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
+.dots-todo-inbox-restore:disabled { opacity: .45; cursor: default; }
+
+/* 底部「未完成 / 已完成」切换。 */
+.dots-todo-inbox-modes { display: inline-flex; gap: 2px; margin-inline-end: 6px; }
+.dots-todo-inbox-modes button {
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.dots-todo-inbox-modes button:hover { color: var(--fg); }
+.dots-todo-inbox-modes button[aria-pressed="true"] { background: var(--bg-hover); color: var(--fg); font-weight: 600; }
 
 @keyframes todo-letter-in {
   from { opacity: 0; transform: translateY(-6px); }

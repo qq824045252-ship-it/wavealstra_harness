@@ -125,12 +125,16 @@ function createBudget(charMax: number, charMin: number, maxRangeChars: number, i
 }
 
 /** 输出上限来自解析后的模型，不使用前台软触发线。 */
+/** 摘要单次输出上限封顶，防止部分模型把上下文级别的数字填进 maxTokens 后放大预算上限。 */
+const MAX_SUMMARY_OUTPUT_TOKENS = 65_536;
+
 export function summaryModelLimits(model: unknown, fallbackWindow: number) {
   const metadata = model as { contextWindow?: number; maxTokens?: number; reasoning?: boolean } | undefined;
   const positive = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
   const window = Math.floor(positive(metadata?.contextWindow) ? Math.min(metadata.contextWindow, fallbackWindow) : fallbackWindow);
   // Missing output metadata is explicit conservative fallback, not unlimited capacity.
-  const output = Math.floor(positive(metadata?.maxTokens) ? metadata.maxTokens : Math.min(4096, window / 4));
+  const rawOutput = Math.floor(positive(metadata?.maxTokens) ? metadata.maxTokens : Math.min(4096, window / 4));
+  const output = Math.max(1, Math.min(rawOutput, MAX_SUMMARY_OUTPUT_TOKENS));
   const safety = Math.max(256, Math.min(1024, Math.ceil(window * 0.01)));
   return { window, output, safety, reasoning: metadata?.reasoning === true };
 }
