@@ -226,8 +226,61 @@ export interface ImapAdapterHooks {
 /** 国内（QQ / 腾讯企业 / 163 / 阿里 / 浙大 / 校友 / 自定义）统一走 IMAP + SMTP。 */
 export class ImapSmtpAdapter implements MailAdapter {
   readonly protocol = "imap" as const;
+  /**
+   * 短期连接复用：点开正文/附件时不再每次冷建 TLS + 登录。
+   * 空闲 20 秒自动登出；凭据变化（密码/token）会让 key 不匹配，旧连接直接丢弃。
+   */
+  private readonly pool = new Map<string, { client: ImapFlow; key: string; active: number; timer?: NodeJS.Timeout }>();
 
   constructor(private readonly hooks: ImapAdapterHooks = {}) {}
+
+  private poolKey(account: MailAccount, credentials: MailAdapterCredentials): string {
+    return [
+      account.imap?.host ?? "",
+      account.imap?.port ?? "",
+      account.username ?? account.email,
+      credentials.password ?? "",
+      credentials.accessToken ?? "",
+      credentials.tokenExpiresAt ?? "",
+    ].join("|");
+  }
+
+  private async acquireClient(
+    account: MailAccount,
+    credentials: MailAdapterCredentials,
+  ): Promise<{ client: ImapFlow; release: () => void }> {
+    const key = this.poolKey(account, credentials);
+    const existing = this.pool.get(account.id);
+    if (existing && existing.key === key && existing.client.usable) {
+      if (existing.timer) {
+        clearTimeout(existing.timer);
+        existing.timer = undefined;
+      }
+      existing.active += 1;
+      return { client: existing.client, release: () => this.releaseClient(account.id, existing) };
+    }
+    if (existing) await this.disposeClient(account.id);
+    const client = this.client(account, credentials);
+    await this.connect(client);
+    const entry = { client, key, active: 1 } as { client: ImapFlow; key: string; active: number; timer?: NodeJS.Timeout };
+    this.pool.set(account.id, entry);
+    return { client, release: () => this.releaseClient(account.id, entry) };
+  }
+
+  private releaseClient(accountId: string, entry: { client: ImapFlow; key: string; active: number; timer?: NodeJS.Timeout }): void {
+    entry.active = Math.max(0, entry.active - 1);
+    if (entry.active > 0 || this.pool.get(accountId) !== entry) return;
+    entry.timer = setTimeout(() => { void this.disposeClient(accountId); }, 20_000);
+    entry.timer.unref?.();
+  }
+
+  private async disposeClient(accountId: string): Promise<void> {
+    const entry = this.pool.get(accountId);
+    if (!entry) return;
+    this.pool.delete(accountId);
+    if (entry.timer) clearTimeout(entry.timer);
+    await entry.client.logout().catch(() => undefined);
+  }
 
   private client(account: MailAccount, credentials: MailAdapterCredentials): ImapFlow {
     const options = buildImapOptions(account, credentials);
@@ -369,8 +422,7 @@ export class ImapSmtpAdapter implements MailAdapter {
     credentials: MailAdapterCredentials,
     ref: MailBodyRef,
   ): Promise<MailBodyPayload> {
-    const client = this.client(account, credentials);
-    await this.connect(client);
+    const { client, release } = await this.acquireClient(account, credentials);
     try {
       const lock = await client.getMailboxLock(ref.folderPath);
       try {
@@ -438,7 +490,7 @@ export class ImapSmtpAdapter implements MailAdapter {
         lock.release();
       }
     } finally {
-      await client.logout().catch(() => undefined);
+      release();
     }
   }
 
@@ -448,8 +500,7 @@ export class ImapSmtpAdapter implements MailAdapter {
     credentials: MailAdapterCredentials,
     ref: { folderPath: string; remoteId: string; partId: string },
   ): Promise<Buffer> {
-    const client = this.client(account, credentials);
-    await this.connect(client);
+    const { client, release } = await this.acquireClient(account, credentials);
     try {
       const lock = await client.getMailboxLock(ref.folderPath);
       try {
@@ -464,7 +515,7 @@ export class ImapSmtpAdapter implements MailAdapter {
         lock.release();
       }
     } finally {
-      await client.logout().catch(() => undefined);
+      release();
     }
   }
 

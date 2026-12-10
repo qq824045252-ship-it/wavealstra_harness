@@ -218,7 +218,7 @@ function MailboxPage(): React.JSX.Element {
     }
     if (!api) return;
     const current = ++generation.current.detail;
-    setDetail((previous) => (previous && previous.id === selectedId ? previous : null));
+    // 不清空 detail：旧正文用 activeDetail 按 id 屏蔽，头部继续由列表行渲染，避免闪白。
     setDetailLoading(true);
     setDetailError(null);
     // 自动选中（切视图/切账号）只展示，不标已读；用户自己点开才标记。
@@ -303,6 +303,8 @@ function MailboxPage(): React.JSX.Element {
     () => (selectedId ? messages.find((message) => message.id === selectedId) ?? null : null),
     [messages, selectedId],
   );
+  /** 只有「属于当前选中项」的详情才可用；切换瞬间旧详情被屏蔽但不从 state 里清掉。 */
+  const activeDetail = detail && detail.id === selectedId ? detail : null;
   const ready = Boolean(client);
 
   // 切视图/切账号后：原选中还在新列表里就保留，否则选首封；空列表才清空。
@@ -461,7 +463,7 @@ function MailboxPage(): React.JSX.Element {
     const archived = action === "archive" || action === "unarchive";
     const beforeList = listRef.current;
     const beforeSnapshot = snapshotRef.current;
-    const beforeDetail = detail;
+    const beforeDetail = activeDetail;
     // 归档/移出当前视图后自动选下一封（末尾则上一封），不要让右栏突然空掉。
     let nextSelectedId: string | null | undefined;
     if (archived && selectedId && idSet.has(selectedId) && beforeList) {
@@ -556,11 +558,11 @@ function MailboxPage(): React.JSX.Element {
 
   const draftReply = async (): Promise<void> => {
     const api = mailClient();
-    if (!api || !detail?.id || aiBusy) return;
-    const targetId = detail.id;
+    if (!api || !activeDetail?.id || aiBusy) return;
+    const targetId = activeDetail.id;
     setAiBusy(true);
     try {
-      const result = await api.draftReply({ messageId: detail.id });
+      const result = await api.draftReply({ messageId: targetId });
       if (!result.ok) {
         setNotice(result.error ?? "AI 起草未能完成。");
         return;
@@ -576,10 +578,10 @@ function MailboxPage(): React.JSX.Element {
 
   const trackDots = async (): Promise<void> => {
     const api = mailClient();
-    if (!api || !detail?.id || dotsBusy) return;
+    if (!api || !activeDetail?.id || dotsBusy) return;
     setDotsBusy(true);
     try {
-      const next = await api.trackMessage({ messageId: detail.id });
+      const next = await api.trackMessage({ messageId: activeDetail.id });
       setSnapshot(next);
       setNotice("已交给 Dots 追踪");
       setDetailToken((token) => token + 1);
@@ -594,8 +596,8 @@ function MailboxPage(): React.JSX.Element {
   /** 一键翻译：结果只放右栏展示，不改邮件；切换邮件时自动清掉。 */
   const translateMessage = async (): Promise<void> => {
     const api = mailClient();
-    if (!api || !detail?.id || translating) return;
-    const targetId = detail.id;
+    if (!api || !activeDetail?.id || translating) return;
+    const targetId = activeDetail.id;
     setTranslating(true);
     setNotice(null);
     try {
@@ -614,10 +616,10 @@ function MailboxPage(): React.JSX.Element {
 
   const createTask = async (): Promise<void> => {
     const api = mailClient();
-    if (!api || !detail?.id || taskBusy) return;
+    if (!api || !activeDetail?.id || taskBusy) return;
     setTaskBusy(true);
     try {
-      const result = await api.createTask({ messageId: detail.id });
+      const result = await api.createTask({ messageId: activeDetail.id });
       if (!result.ok) {
         setNotice(result.error ?? "创建任务失败。");
         return;
@@ -662,9 +664,9 @@ function MailboxPage(): React.JSX.Element {
   /** 附件另存：主进程弹保存对话框，这里只负责把结果说清楚。 */
   const saveAttachment = async (attachment: { id: string; filename: string }): Promise<void> => {
     const api = mailClient();
-    if (!api || !detail) { setNotice("邮箱服务尚未就绪。"); return; }
+    if (!api || !activeDetail) { setNotice("邮箱服务尚未就绪。"); return; }
     try {
-      const result = await api.saveAttachment({ messageId: detail.id, attachmentId: attachment.id });
+      const result = await api.saveAttachment({ messageId: activeDetail.id, attachmentId: attachment.id });
       if (result.ok && result.path) setNotice(`已保存到 ${result.path}`);
       else if (result.error) setNotice(result.error);
       // 用户自己取消保存时不打扰。
@@ -674,7 +676,7 @@ function MailboxPage(): React.JSX.Element {
   };
 
   const hasUnread = messages.some((message) => message.unread);
-  const detailAiDraft = aiDraft && detail && aiDraft.id === detail.id ? aiDraft : null;
+  const detailAiDraft = aiDraft && activeDetail && aiDraft.id === activeDetail.id ? aiDraft : null;
 
   return (
     <>
@@ -735,7 +737,7 @@ function MailboxPage(): React.JSX.Element {
               onResize={setListWidth}
             />
             <MailDetailView
-                detail={detail}
+                detail={activeDetail}
                 summary={selectedSummary}
                 loading={detailLoading}
                 error={detailError}
@@ -753,7 +755,7 @@ function MailboxPage(): React.JSX.Element {
                 onTrackDots={() => void trackDots()}
                 onCreateTask={() => void createTask()}
                 onArchive={() => {
-                  const target = detail ?? selectedSummary;
+                  const target = activeDetail ?? selectedSummary;
                   if (!target) return;
                   void applyFlags([target], target.folderKind === "archive" ? "unarchive" : "archive");
                 }}
