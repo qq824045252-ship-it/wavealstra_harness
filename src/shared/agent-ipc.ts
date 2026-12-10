@@ -1664,6 +1664,11 @@ export interface AppSettingsDto {
    * 默认 guarded；os-sandbox 为实验性、默认关闭，需用户显式选择。
    */
   shellIsolationLevel?: "cwd-only" | "guarded" | "os-sandbox";
+  /**
+   * 命令静默超时（毫秒，默认 120000）：连续这么久没有任何输出就判定命令卡死并中止。
+   * 不是总运行时长上限（有输出就续期）；`0` = 不限制。
+   */
+  shellInactivityMs?: number;
   /** Interactive terminal preference, independent of Pi's Bash shellPath. */
   terminalShellPath?: string;
   /**

@@ -59,6 +59,10 @@ import {
   type ContextManagementEngine,
 } from "../shared/context-management";
 import {
+  DEFAULT_SHELL_INACTIVITY_MS,
+  normalizeShellInactivityMs,
+} from "../shared/shell-inactivity";
+import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   normalizeNotificationPreferences,
   type NotificationPreferencesDto,
@@ -141,6 +145,11 @@ export interface AppSettings {
    * 默认 guarded；os-sandbox 为实验性加固，须显式开启，不得默认打开。
    */
   shellIsolationLevel: IsolationLevel;
+  /**
+   * 命令静默超时（毫秒，默认 120000）：连续这么久没有任何 stdout/stderr 就判定命令卡死并中止。
+   * 不是总运行时长上限（有输出就续期）；`0` = 不限制，命令可能一直挂住。
+   */
+  shellInactivityMs: number;
   /** Interactive terminal only; empty uses the platform default. Pi shellPath is reserved for Bash. */
   terminalShellPath: string;
   /**
@@ -279,6 +288,7 @@ const DEFAULTS: AppSettings = {
   replyLayout: DEFAULT_REPLY_LAYOUT,
   codeTheme: DEFAULT_CODE_THEME,
   shellIsolationLevel: DEFAULT_ISOLATION_LEVEL,
+  shellInactivityMs: DEFAULT_SHELL_INACTIVITY_MS,
   terminalShellPath: "",
   compactionTriggerRatio: DEFAULT_COMPACTION_TRIGGER_RATIO,
   compactionTriggerTokens: DEFAULT_COMPACTION_TRIGGER_TOKENS,
@@ -446,6 +456,7 @@ export class AppSettingsStore {
       // Legacy global thinkingLevel is intentionally dropped: it cannot be safely mapped without model-native reasoning metadata.
       delete (merged as AppSettings & Record<string, unknown>).thinkingLevel;
       merged.shellIsolationLevel = normalizeIsolationLevel(merged.shellIsolationLevel);
+      merged.shellInactivityMs = normalizeShellInactivityMs(merged.shellInactivityMs);
       merged.terminalShellPath = normalizeTerminalShellPath(merged.terminalShellPath);
       merged.compactionTriggerRatio = normalizeCompactionTriggerRatio(merged.compactionTriggerRatio);
       merged.compactionTriggerTokens = normalizeCompactionTriggerTokens(merged.compactionTriggerTokens);
@@ -552,6 +563,9 @@ export class AppSettingsStore {
     delete (next as AppSettings & Record<string, unknown>).thinkingLevel;
     if (partial.shellIsolationLevel !== undefined) {
       next.shellIsolationLevel = normalizeIsolationLevel(partial.shellIsolationLevel);
+    }
+    if (partial.shellInactivityMs !== undefined) {
+      next.shellInactivityMs = normalizeShellInactivityMs(partial.shellInactivityMs);
     }
     if (partial.terminalShellPath !== undefined) {
       next.terminalShellPath = normalizeTerminalShellPath(partial.terminalShellPath);

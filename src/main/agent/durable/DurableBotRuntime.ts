@@ -162,6 +162,11 @@ export interface DurableBotOptions {
   foregroundHooks?: DurableDomainTools["foregroundHooks"];
   toolAllowed?: (name: string) => boolean;
   readonlyShell?: () => boolean;
+  /**
+   * 命令静默超时的同步 getter（毫秒，`0` = 不限制）。
+   * Durable 每次 exec 重新读取，运行中改设置即时生效；缺省用共享默认 120 秒。
+   */
+  shellInactivityMs?: () => number;
   waitingForInput?: () => boolean;
   isDelegatedMemoryInput?: (requestId: string) => boolean;
   isDotsWorkerInput?: (requestId: string) => boolean;
@@ -417,7 +422,7 @@ export class DurableBotRuntime {
         readOnly: options.readOnly,
         models: options.models, registry,
         ...(harnessSettings ? { settings: harnessSettings } : {}),
-        env: (target, context) => durableExecutionEnv(target, context, options.cwd),
+        env: (target, context) => durableExecutionEnv(target, context, options.cwd, options.shellInactivityMs),
       }, ctx);
       resolveRequestHarness(harness);
       const root = await harness.root(ctx, { agent: { cwd: options.cwd, model: options.model },
@@ -1791,10 +1796,12 @@ function codingTools(directory: string, readonlyShell?: () => boolean): ToolRegi
   ].map(withShellTerminalGuidance);
 }
 
-async function durableExecutionEnv(target: EnvTarget, context: Context, rootCwd: string): Promise<DurableExecutionEnv> {
+async function durableExecutionEnv(target: EnvTarget, context: Context, rootCwd: string,
+  shellInactivityMs?: () => number): Promise<DurableExecutionEnv> {
   const cwd = await resolveDurableExecutionCwd(target, context, rootCwd);
   if (!statSync(cwd).isDirectory()) throw new Error("任务工作目录失效，请修复项目目录后继续");
-  return new DurableExecutionEnv({ cwd, shellPath: getAgentBashShellPath(cwd, getMyBuddyDir()) });
+  return new DurableExecutionEnv({ cwd, shellPath: getAgentBashShellPath(cwd, getMyBuddyDir()),
+    ...(shellInactivityMs ? { shellInactivityMs } : {}) });
 }
 
 /** Every native generation, including retries and compaction, uses the owning task's settings. */
@@ -1973,7 +1980,7 @@ function botExtension(
         if (!target) {
           const { conversationId } = api;
           const agent = await api.snapshot(AgentDoc, conversationId, context);
-          const env = await durableExecutionEnv({ conversationId, cwd: agent?.cwd, read: api }, context, options.cwd);
+          const env = await durableExecutionEnv({ conversationId, cwd: agent?.cwd, read: api }, context, options.cwd, options.shellInactivityMs);
           try {
             target = await api.memo(FILE_MUTATION_TARGET_MEMO, await resolveFileMutationTarget(call.arguments.path, env, context), context);
           } finally {

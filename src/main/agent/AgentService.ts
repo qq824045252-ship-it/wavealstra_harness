@@ -107,6 +107,7 @@ import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/compat";
 import { formatTerminalContextForPrompt } from "../../shared/terminal-ipc";
 import { AppSettingsStore } from "../AppSettingsStore";
 import { resolveCompactionPolicy, normalizeCompactionTriggerRatio, normalizeCompactionTriggerTokens } from "../../shared/compaction-policy";
+import { normalizeShellInactivityMs } from "../../shared/shell-inactivity";
 import type { TaskCompactionStatusDto, TaskCompactionResultDto } from "../../shared/compaction";
 import { resolveContextTokenEstimate } from "../../shared/compaction";
 import { normalizeCompactionEngine, type ContextManagementEngine, type ContextManagementStatusDto } from "../../shared/context-management";
@@ -1744,6 +1745,8 @@ export class AgentService {
       // 产品阈值是同步 getter：Durable 每次使用重新读取，运行中改设置即时生效。
       // 只读设置文件、不缓存副本，避免与设置页显示的阈值口径漂移。
       productCompaction: () => this.productCompactionSettings(),
+      // 命令静默超时同样只读设置文件：运行中改设置，下一条命令就按新值判定。
+      shellInactivityMs: () => this.shellInactivityTimeoutMs(),
       compactionEngine: () => this.compactionEngineSetting(),
       // 自动/手动整理的状态都从运行时回调进来；这里只做 DTO 投影并 emit，不同步等待。
       onContextStatus: (taskId, status) =>
@@ -2200,6 +2203,7 @@ export class AgentService {
           return candidate && /^durable-\d+$/.test(candidate) ? candidate : undefined;
         },
         getIsolationLevel: () => this.getShellIsolationLevel(), pythonRuntime: this.pythonRuntime,
+        shellInactivityMs: () => this.shellInactivityTimeoutMs(),
         resolveSkillScript: path => this.skillsService.resolveSkillScriptOwner(path, cwd, skillPaths),
         skillAuthoring: { assess: (intent, modelId) => this.assessSkillAuthoring({ intent, modelId }),
           create: (intent, forceCreate, modelId) => this.createSkillFromMeta({ intent, forceCreate, modelId }) },
@@ -4333,6 +4337,16 @@ export class AgentService {
    */
   getShellIsolationLevel(): IsolationLevel {
     return normalizeIsolationLevel(this.settingsStore.read().shellIsolationLevel);
+  }
+
+  /**
+   * 命令静默超时（毫秒，`0` = 不限制）。
+   *
+   * Pi 的 `bash` / `powershell` 工具自身没有默认超时，因此宿主在 Pi 执行环境外面加了一层
+   * 「连续多久没有输出就判定卡死」的看门狗；它只管调用方的等待，进程树仍归 runner 所有。
+   */
+  shellInactivityTimeoutMs(): number {
+    return normalizeShellInactivityMs(this.settingsStore.read().shellInactivityMs);
   }
 
   /** 按设置创建执行后端（os-sandbox 为实验性，不默认） */

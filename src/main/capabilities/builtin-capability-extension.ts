@@ -18,6 +18,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { UI_EXEC_ACTIONS } from "../../shared/native-tools";
+import { DEFAULT_SHELL_INACTIVITY_MS } from "../../shared/shell-inactivity";
 import type { ArtifactKind } from "../../shared/artifact-types";
 import type { ArtifactService } from "../artifact/ArtifactService";
 import { isPathInsideOrEqual } from "../task/TaskExecutionWorkspace";
@@ -77,6 +78,8 @@ export interface BuiltinCapabilityExtensionBridge {
   inputFilePaths?: readonly string[];
   getIsolationLevel: () => IsolationLevel | unknown;
   getExecutionRunId?: () => string | undefined;
+  /** 命令静默超时（毫秒，`0` = 不限制）；execute_code 的 bash 分支使用，缺省共享默认 120 秒。 */
+  shellInactivityMs?: () => number;
   /** Evidence for the optional execute_code capability; Pi core tools do not use this bridge. */
   shellVerification?: VerifiedProcessBridge;
   /** Task-scoped Computer Use recovery evidence; execution policy remains in ComputerAutomationService. */
@@ -1225,7 +1228,7 @@ export function createBuiltinCapabilityExtension(bridge: BuiltinCapabilityExtens
                       if (bashSignal.aborted) return;
                       onOutput();
                       onUpdate?.(update);
-                    }))
+                    }), bridge.shellInactivityMs?.() ?? DEFAULT_SHELL_INACTIVITY_MS)
                   : await tool.execute(id, shellInput, signal, onUpdate), pythonContext),
                 exitCode: 0,
               }),

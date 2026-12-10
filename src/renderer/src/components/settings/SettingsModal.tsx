@@ -1,6 +1,12 @@
 import { UiIcon } from "@mybuddy/shared/icons";
 import { DesktopSectionRow, DesktopSectionSidebar } from "@/components/desktop/DesktopSection";
 import { APP_VERSION } from "@shared/app-version";
+import {
+  DEFAULT_SHELL_INACTIVITY_MS,
+  MAX_SHELL_INACTIVITY_MS,
+  shellInactivityMsToSeconds,
+  shellInactivitySecondsToMs,
+} from "@shared/shell-inactivity";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBlockNativeSurfaces } from "@/hooks/useBlockNativeSurfaces";
 import { useAppStore, type SettingsTab } from "@/store/appStore";
@@ -1217,6 +1223,9 @@ function SecurityTab(): React.JSX.Element {
   const tasks = useAppStore((s) => s.tasks);
   const spaces = useAppStore((s) => s.spaces);
   const [shellIsolation, setShellIsolation] = useState<ShellIsolationLevelUi>("guarded");
+  const [shellInactivitySeconds, setShellInactivitySeconds] = useState(() => shellInactivityMsToSeconds(DEFAULT_SHELL_INACTIVITY_MS));
+  /** 输入框草稿：允许空串/半输入，失焦时才落盘，避免每敲一个数字就写一次 settings.json。 */
+  const [shellInactivityDraft, setShellInactivityDraft] = useState(() => String(shellInactivityMsToSeconds(DEFAULT_SHELL_INACTIVITY_MS)));
   const [backups, setBackups] = useState<FileBackupInfoDto[]>([]);
   const [view, setView] = useState<"all" | "spaces" | "tasks">("all");
   const [section, setSection] = useState<"settings" | "backups">("settings");
@@ -1236,6 +1245,11 @@ function SecurityTab(): React.JSX.Element {
       const level = s?.shellIsolationLevel;
       if (level === "cwd-only" || level === "guarded" || level === "os-sandbox") {
         setShellIsolation(level);
+      }
+      if (typeof s?.shellInactivityMs === "number") {
+        const seconds = shellInactivityMsToSeconds(s.shellInactivityMs);
+        setShellInactivitySeconds(seconds);
+        setShellInactivityDraft(String(seconds));
       }
     });
     loadBackups();
@@ -1257,6 +1271,30 @@ function SecurityTab(): React.JSX.Element {
       }
     } catch (err) {
       setShellIsolation(prev);
+      setStatus(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  /** 失焦落盘：空串/非法输入恢复成已保存的值，其余按 10s–30min 钳制（0 = 不限制）。 */
+  const commitShellInactivity = async (draft: string): Promise<void> => {
+    const parsed = Number(draft);
+    if (draft.trim() === "" || !Number.isFinite(parsed)) {
+      setShellInactivityDraft(String(shellInactivitySeconds));
+      return;
+    }
+    const prev = shellInactivitySeconds;
+    const nextMs = shellInactivitySecondsToMs(parsed);
+    const nextSeconds = shellInactivityMsToSeconds(nextMs);
+    setShellInactivitySeconds(nextSeconds);
+    setShellInactivityDraft(String(nextSeconds));
+    try {
+      await window.api?.agent?.updateAppSettings?.({ shellInactivityMs: nextMs });
+      setStatus(nextMs === 0
+        ? "已关闭命令静默超时：长时间没有输出的命令不再被自动中止"
+        : `命令静默超时已设为 ${nextSeconds} 秒`);
+    } catch (err) {
+      setShellInactivitySeconds(prev);
+      setShellInactivityDraft(String(prev));
       setStatus(err instanceof Error ? err.message : String(err));
     }
   };
@@ -1422,6 +1460,27 @@ function SecurityTab(): React.JSX.Element {
             <b>cwd-only</b> —— 仅设置工作目录，用于兼容对比
           </span>
         </label>
+      </div>
+
+      <div className="radio-row security-setting-card">
+        <div className="settings-row-label">命令静默超时（秒）</div>
+        <div className="settings-row-desc" style={{ marginBottom: 6 }}>
+          命令连续这么久没有任何输出就判定为卡死并中止（默认 120 秒，可设 10–1800）。它只看「有没有输出」：
+          命令一旦产生输出就重新计时，不是总运行时长上限。对 Pi 原生的 bash / powershell 工具和代码执行都生效。
+          填 0 表示不限制（长时间静默的命令可能一直挂住）。
+        </div>
+        <input
+          aria-label="命令静默超时（秒）"
+          className="capability-field"
+          type="number"
+          min={0}
+          max={MAX_SHELL_INACTIVITY_MS / 1000}
+          step={10}
+          style={{ width: 120 }}
+          value={shellInactivityDraft}
+          onChange={(event) => setShellInactivityDraft(event.target.value)}
+          onBlur={() => void commitShellInactivity(shellInactivityDraft)}
+        />
       </div>
 
       </div>}

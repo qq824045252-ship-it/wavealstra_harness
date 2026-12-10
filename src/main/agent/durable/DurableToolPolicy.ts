@@ -25,7 +25,7 @@ import { durableExecutionContext } from "./DurableExecutionContext";
 import { DurableSubagentIdentity } from "./DurableSubagents";
 import { durableMcpToolName } from "./DurableMcp";
 import { isNativeShell } from "./DurableShellTerminal";
-import { BASH_INACTIVITY_MESSAGE } from "../../platform/bash-inactivity";
+import { isBashInactivityMessage } from "../../platform/bash-inactivity";
 import { effectIntentSchema, effectOperationId, isNativeFileMutation, NATIVE_FILE_EVIDENCE_MEMO, NATIVE_FILE_INTENT_MEMO,
   prepareFileEffect, readEffectIntent, verifyFileEffect, type EffectEvidence, type EffectIntent, type ExternalEffectRecovery } from "./DurableEffectRecovery";
 
@@ -165,7 +165,7 @@ export function createDurableToolPolicy(options: DurableToolPolicyOptions): {
         const interrupted = result.diagnostics?.find(item =>
           ["interrupted", "aborted", "abandoned", "restart_limit"].includes(item.code ?? "")
           || isNativeShell(originalCall.name) && item.code === "tool_error"
-            && (item.message === BASH_INACTIVITY_MESSAGE || /^Command timed out after [\d.e+-]+ seconds$/iu.test(item.message)));
+            && (isBashInactivityMessage(item.message) || /^Command timed out after [\d.e+-]+ seconds$/iu.test(item.message)));
         const execution = await identity(api, context, call);
         const attempt = options.attempts.findDurable(execution, call.id);
         const boundary = { ...execution, conversationId: api.conversationId, toolTaskId: api.taskId,

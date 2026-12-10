@@ -146,6 +146,8 @@ export interface DurableBotServiceOptions {
   dotsModel?: () => Promise<BotModelResolution["target"]>;
   /** 产品压缩阈值（同步 getter：每次使用重新读取，运行中改设置即时生效）。缺省用产品默认值。 */
   productCompaction?: () => ProductCompactionSettings;
+  /** 命令静默超时（同步 getter，毫秒，`0` = 不限制）：透传给 Pi 执行环境的看门狗。 */
+  shellInactivityMs?: () => number;
   /** 上下文管理引擎选择（billion-context / native）；同步 getter，切换后下一轮生效。 */
   compactionEngine?: () => ContextManagementEngine;
   /** 上下文管理状态投影回调：只做 UI 投影，绝不在这里等待或阻塞运行时线程。 */
@@ -569,6 +571,8 @@ export class DurableBotService {
             } : {}),
           },
         } : {}),
+        // 命令静默超时同样是同步 getter：运行中改设置，下一条命令就按新值判定。
+        ...(this.options.shellInactivityMs ? { shellInactivityMs: this.options.shellInactivityMs } : {}),
         taskId, model: selected, toolMode: this.toolMode(task), maxTurns: this.options.maxTurns?.(task),
         tools: [...mcp.tools, ...domain?.tools ?? []],
         contextHooks: domain?.contextHooks ?? [],
