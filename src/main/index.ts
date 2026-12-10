@@ -1929,7 +1929,8 @@ function registerIpc(): void {
     });
     const file = new OfficeFile(target, join(getMyBuddyDir(), "office-drafts"));
     const bytes = await file.open();
-    return saveOfficeAs(bytes, target, { storageRoot: getMyBuddyDir(), choose }, target.check);
+    // 与会话内导出一致：.pptx 的嵌入式图表工作簿要先回环，否则离线副本会缺数据。
+    return saveOfficeAs(await file.prepareExport(bytes), target, { storageRoot: getMyBuddyDir(), choose }, target.check);
   });
   ipcMain.handle(CadCraftIpc.copy, async (event, source: CadCraftSource) => {
     if (!officeSender(event) || !botManagementWindow) throw new Error("请从 MyBuddy 主窗口另存 CAD 图纸");

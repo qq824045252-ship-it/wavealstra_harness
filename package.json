@@ -792,7 +792,8 @@
     "test:pi-images-1-8": "esbuild scripts/pi18-images-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/pi18-images-test.mjs && node scripts/test-guard.mjs out/tests/pi18-images-test.mjs",
     "lint:invariants": "node scripts/repo-invariants-lint.mjs",
     "test:repo-invariants": "node --test scripts/repo-invariants-lint.test.mjs",
-    "test:file-action-bar-dom": "node scripts/run-tsgo-ui-test.mjs scripts/file-action-bar-dom-test.tsx"
+    "test:file-action-bar-dom": "node scripts/run-tsgo-ui-test.mjs scripts/file-action-bar-dom-test.tsx",
+    "test:drawio-editor-save": "node scripts/drawio-editor-save-test.mjs"
   },
   "dependencies": {
     "@xmldom/xmldom": "0.9.10",

@@ -4,7 +4,7 @@ const frame = $('editor')
 const channel = new MessageChannel()
 const port = channel.port1
 let sequence = 0
-let captured, editId, proposalId, config, timer, busy = false, opened = false, revision = 0, stored = 0
+let captured, editId, proposalId, config, timer, busy = false, opened = false, revision = 0, stored = 0, exporting
 let writeQueue = Promise.resolve()
 const pending = new Map()
 const reviews = new Map()
@@ -101,19 +101,24 @@ async function action(fn) {
   busy = true
   try { await fn() } catch(e) { status(e.message) } finally { busy = false }
 }
-async function exportDocument(serialized) {
-  const bytes = serialized ?? await request('save')
-  let result = await fetch('./export', {method:'POST',body:bytes})
-  if (result.status === 409) {
+// 另存副本会弹系统对话框：连点顶栏下载或连按 Ctrl+Shift+S 时复用同一次导出，别排队弹多个框。
+function exportDocument(serialized) {
+  if (exporting) return exporting
+  exporting = (async () => {
+    const bytes = serialized ?? await request('save')
+    let result = await fetch('./export', {method:'POST',body:bytes})
+    if (result.status === 409) {
+      const message = await result.text()
+      status(message)
+      if (!window.confirm(message + '\n是否单独导出引擎生成的副本？此副本可能缺少可编辑的图表工作簿。')) return '已取消另存'
+      result = await api('export-engine-copy', {method:'POST',body:bytes})
+    }
+    if (!result.ok) throw new Error(await result.text())
     const message = await result.text()
-    status(message)
-    if (!window.confirm(message + '\n是否单独导出引擎生成的副本？此副本可能缺少可编辑的图表工作簿。')) return
-    result = await api('export-engine-copy', {method:'POST',body:bytes})
-  }
-  if (!result.ok) throw new Error(await result.text())
-  const message = await result.text()
-  status(message, true, 3000)
-  return message
+    status(message, true, 3000)
+    return message
+  })().finally(() => { exporting = undefined })
+  return exporting
 }
 $('cancel').onclick = () => {
   if (reviews.get(proposalId)?.status === 'applying') return

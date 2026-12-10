@@ -28,10 +28,24 @@ function write(action, xml) {
       post({ action: "status", message, modified: current !== xml });
     }
     show(message, action === "save" && current !== persisted);
+    return message;
   });
   pending = next;
   return next;
 }
+
+// 顶栏“保存 / 下载”入口：与 Office 引擎同名，由主进程 OfficeUseHost.action 调用。
+window.officeSave = async () => {
+  if (!config) throw new Error("图纸仍在加载，请稍后再试");
+  if (config.readOnly) throw new Error("只读图纸不能保存，请改用另存副本");
+  if (!current) throw new Error("图纸内容尚未就绪，请稍后再试");
+  return await write("save", current);
+};
+window.officeExport = async () => {
+  if (!config) throw new Error("图纸仍在加载，请稍后再试");
+  if (!current) throw new Error("图纸内容尚未就绪，请稍后再试");
+  return await write("export", current);
+};
 
 window.flushDrawioDraft = async () => {
   if (!config || config.readOnly) return;

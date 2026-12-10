@@ -105,6 +105,22 @@ async function saveThroughHost(wc, source, readOnly) {
     // 只读仍然要能导出副本：路由不能再 404（字节非法时由下游报错，那是 4xx 而不是未找到）。
     const exported = await wc.executeJavaScript("fetch('./export',{method:'POST',body:'aborted'}).then(r=>r.status)")
     assert.notEqual(exported, 404, 'The session route must accept a read-only export')
+    if (process.env.MYBUDDY_OFFICE_EXPORT_DIR) {
+      // 只读文档里焦点在引擎画布内按 Ctrl+Shift+S，必须能发出另存请求（键盘监听在引擎 iframe 上）。
+      const destination = path.join(process.env.MYBUDDY_OFFICE_EXPORT_DIR, path.basename(source))
+      await fs.rm(destination, { force: true })
+      await wc.executeJavaScript(
+        "window.frames[0].frames[0].dispatchEvent(new KeyboardEvent('keydown'," +
+        "{key:'s',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true}))",
+      )
+      let landed = false
+      for (let attempt = 0; attempt < 100; attempt++) {
+        if (await fs.stat(destination).then(() => true, () => false)) { landed = true; break }
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+      assert.ok(landed, 'A read-only Ctrl+Shift+S must still export a copy')
+      assert.equal((await fs.readFile(destination)).subarray(0, 2).toString(), 'PK')
+    }
     throw new Error('文档只读')
   }
   const previous = await fs.readFile(source)
@@ -241,10 +257,9 @@ async function run() {
   const targets = await startHost()
   await app.whenReady()
   const open = openFixture(targets)
-  // PPT 的验收脚本已移除（其输入法用例在 pristine HEAD 上就失败，不能当验收用）。
-  for (const kind of process.argv.length > 2 ? process.argv.slice(2) : ['word', 'excel']) {
+  // PPT 验收保留了打开/读取/渲染/选区改写/样式与图表回环/重新打开，去掉了在本机必然失败的输入法用例。
+  for (const kind of process.argv.length > 2 ? process.argv.slice(2) : ['word', 'excel', 'ppt']) {
     assert.ok(['word', 'excel', 'ppt'].includes(kind), 'Unknown engine ' + kind)
-    if (kind === 'ppt') throw new Error('PPT 验收脚本已移除')
     await require('./office-craft-' + kind + '-test.cjs')({ open, assert })
     console.log('PASS', kind, 'Chinese Office acceptance through production host and disk')
   }

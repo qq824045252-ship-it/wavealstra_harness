@@ -324,7 +324,8 @@ export class OfficeUseHost {
       : (action === "save" ? "window.officeSave?.()" : "window.officeExport?.()");
     const result = await s.view.webContents.executeJavaScript(call);
     if (typeof result === "string" && result.trim()) return result;
-    return action === "save" ? "已保存" : "已另存副本";
+    // 编辑器没有提供保存入口时必须报错：静默兜底成功会让“没弹对话框、没写文件”看起来像成功。
+    throw new Error(action === "save" ? "当前编辑器没有返回保存结果，请重试。" : "当前编辑器没有返回另存结果，请重试。");
   }
   block(ownerId: number, token: string, active: boolean) {
     if (!token) return;

@@ -60,7 +60,8 @@ function flushDraft() {
 }
 
 function save(bytes) {
-  if (!attached || saving) return Promise.resolve('');
+  if (!attached) return Promise.resolve('');
+  if (saving) return saving;
   report('正在准备副本…');
   const previousDraft = drafting;
   saving = (async () => {

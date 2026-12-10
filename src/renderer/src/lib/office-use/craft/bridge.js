@@ -68,14 +68,17 @@ window.addEventListener('message', ({ origin, source, data, ports }) => {
     // 显式保存请求在飞的时候，字节就是要等的那份；不再用文件名当“这是同一次保存”的凭据，
     // 否则引擎在 Save As 里改了名会让等待方一直挂到超时。
     if (saving) { engineName = reported; saving.resolve(bytes); return }
-    if (!opened || readOnly) return
     const suffix = { word:'.docx', excel:'.xlsx', ppt:'.pptx' }[kind]
     if (!reported?.toLowerCase().endsWith(suffix)) {
       port.postMessage({ type:'notice', text:'请在编辑器中使用“另存为”，选择当前 Office 格式。' })
       return
     }
     // 引擎自己的 Save As（含改名）按另存副本处理；名字没变也没标 saveAs 才是原地保存。
+    // 已知限制：gridcraft-web 把 saveAs 硬编码为 false，Backstage 里“另存为”若保留同名，
+    // 这里无法与原地保存区分，会按 save-requested 覆盖原文件（改名另存与顶栏另存不受影响）。
     const asCopy = Boolean(data.saveAs) || reported !== engineName
+    // 只读文档仍然允许另存副本；写回原文件才需要可写。
+    if (!opened || (readOnly && !asCopy)) return
     engineName = reported
     port.postMessage({ type: asCopy ? 'export-requested' : 'save-requested', bytes }, [bytes])
   }
@@ -122,7 +125,10 @@ async function open(request) {
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's') {
       event.preventDefault()
       event.stopImmediatePropagation()
-      if (!readOnly && !event.repeat) port.postMessage({ type: event.shiftKey ? 'export-requested' : 'save-requested' })
+      // 只读文档也要放行 Ctrl+Shift+S（另存副本）；普通 Ctrl+S 仍然只对可写文档生效。
+      if (!event.repeat && (event.shiftKey || !readOnly)) {
+        port.postMessage({ type: event.shiftKey ? 'export-requested' : 'save-requested' })
+      }
     } else if (readOnly && !nativeReadOnly && !['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','PageUp','PageDown','Home','End','Tab'].includes(event.key)) {
       event.preventDefault()
       event.stopImmediatePropagation()
