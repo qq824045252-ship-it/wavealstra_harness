@@ -49,3 +49,19 @@ export const safeStorage = {
   encryptString: (_value: string): Buffer => { throw new Error("Encryption unavailable in architecture fixture"); },
   decryptString: (_value: Buffer): string => { throw new Error("Encryption unavailable in architecture fixture"); },
 };
+
+/** 资料操作分发测试只要模块能加载：IPC 注册、主题、屏幕均为空实现。 */
+export const ipcMain = {
+  handle: (): void => undefined,
+  removeHandler: (): void => undefined,
+  on: (): void => undefined,
+};
+export const nativeTheme = {
+  shouldUseDarkColors: false,
+  on: (): void => undefined,
+};
+export const screen = {
+  getPrimaryDisplay: () => ({ workAreaSize: { width: 1920, height: 1080 }, scaleFactor: 1 }),
+  getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 }],
+  on: (): void => undefined,
+};

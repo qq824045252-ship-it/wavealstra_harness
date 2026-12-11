@@ -127,3 +127,6 @@ electron.vite.config.*.mjs
 # Vivion-generated local reports and the PowerShell cache
 /.tmp/answers/
 /Microsoft/Windows/PowerShell/ModuleAnalysisCache
+
+# Excalidraw 白板字体（由 scripts/sync-excalidraw-assets.mjs 从依赖同步，12.5 MB，不入库）
+/src/renderer/public/excalidraw-assets/

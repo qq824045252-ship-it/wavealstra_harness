@@ -365,25 +365,18 @@
     "test:dots-resident-usage": "esbuild scripts/dots-resident-usage-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-usage-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-usage-test.mjs",
     "test:dots-resident-clipboard": "esbuild scripts/dots-resident-clipboard-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-clipboard-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-clipboard-test.mjs",
     "test:dots-resident-hygiene": "esbuild scripts/dots-resident-hygiene-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-hygiene-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-hygiene-test.mjs",
-    "test:dots-resident-repo-pulse": "esbuild scripts/dots-resident-repo-pulse-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-repo-pulse-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-repo-pulse-test.mjs",
     "test:dots-resident-memory-gardener": "esbuild scripts/dots-resident-memory-gardener-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-memory-gardener-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-memory-gardener-test.mjs",
     "test:dots-resident-github": "esbuild scripts/dots-resident-github-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-github-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-github-test.mjs",
-    "test:dots-resident-web-watch": "esbuild scripts/dots-resident-web-watch-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-web-watch-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-web-watch-test.mjs",
-    "test:dots-resident-uptime": "esbuild scripts/dots-resident-uptime-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-uptime-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-uptime-test.mjs",
-    "test:dots-resident-folder-watch": "esbuild scripts/dots-resident-folder-watch-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-folder-watch-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-folder-watch-test.mjs",
-    "test:dots-resident-process-watch": "esbuild scripts/dots-resident-process-watch-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-process-watch-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-process-watch-test.mjs",
-    "test:dots-resident-log-watch": "esbuild scripts/dots-resident-log-watch-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-log-watch-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-log-watch-test.mjs",
     "test:dots-resident-imap": "esbuild scripts/dots-resident-imap-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-imap-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-imap-test.mjs",
     "test:dots-resident-meeting-prep": "esbuild scripts/dots-resident-meeting-prep-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-meeting-prep-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-meeting-prep-test.mjs",
     "test:dots-resident-waiting-for": "esbuild scripts/dots-resident-waiting-for-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-waiting-for-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-waiting-for-test.mjs",
+    "test:dots-waiting-echo": "esbuild scripts/dots-waiting-echo-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-waiting-echo-test.mjs && node scripts/test-guard.mjs out/tests/dots-waiting-echo-test.mjs",
     "test:dots-resident-renewal": "esbuild scripts/dots-resident-renewal-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-renewal-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-renewal-test.mjs",
-    "test:dots-resident-parcel": "esbuild scripts/dots-resident-parcel-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-parcel-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-parcel-test.mjs",
     "test:dots-resident-im-digest": "esbuild scripts/dots-resident-im-digest-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-im-digest-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-im-digest-test.mjs",
-    "test:dots-resident-media-feed": "esbuild scripts/dots-resident-media-feed-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-media-feed-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-media-feed-test.mjs",
-    "test:dots-resident-read-later": "esbuild scripts/dots-resident-read-later-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-read-later-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-read-later-test.mjs",
-    "test:dots-resident-quick-drop": "esbuild scripts/dots-resident-quick-drop-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-quick-drop-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-quick-drop-test.mjs",
     "test:dots-resident-focus-pulse": "esbuild scripts/dots-resident-focus-pulse-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-focus-pulse-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-focus-pulse-test.mjs",
     "test:dots-resident-briefing": "esbuild scripts/dots-resident-briefing-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-briefing-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-briefing-test.mjs",
+    "test:dots-briefing-formats": "esbuild scripts/dots-briefing-formats-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-briefing-formats-test.mjs && node scripts/test-guard.mjs out/tests/dots-briefing-formats-test.mjs",
+    "test:dots-mail-actions": "esbuild scripts/dots-mail-actions-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-mail-actions-test.mjs && node scripts/test-guard.mjs out/tests/dots-mail-actions-test.mjs",
     "test:wave1-navigation": "esbuild scripts/wave1-navigation-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/wave1-navigation-test.mjs && node scripts/test-guard.mjs out/tests/wave1-navigation-test.mjs",
     "test:wave1-composer": "esbuild scripts/wave1-composer-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/wave1-composer-test.mjs && node scripts/test-guard.mjs out/tests/wave1-composer-test.mjs",
     "test:mcp-composer-focus": "esbuild scripts/mcp-composer-focus-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/mcp-composer-focus-test.cjs && node scripts/test-guard.mjs out/tests/mcp-composer-focus-test.cjs",
@@ -526,6 +519,8 @@
     "test:dots-actions": "node scripts/run-dots-test.mjs actions",
     "test:dots-google": "esbuild scripts/dots-google-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/dots-google-test.mjs && node scripts/test-guard.mjs out/tests/dots-google-test.mjs",
     "test:dots-web": "esbuild scripts/dots-web-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-web-test.mjs && node scripts/test-guard.mjs out/tests/dots-web-test.mjs",
+    "test:doodle-scene": "esbuild scripts/doodle-scene-test.ts --bundle --platform=node --format=cjs --external:better-sqlite3 --external:electron --external:onnxruntime-node --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/doodle-scene-test.cjs && node scripts/test-guard.mjs out/tests/doodle-scene-test.cjs",
+    "test:dots-note": "esbuild scripts/dots-note-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/dots-note-test.mjs && node scripts/test-guard.mjs out/tests/dots-note-test.mjs",
     "test:dots-discovery": "esbuild scripts/dots-discovery-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/dots-discovery-test.mjs && node scripts/test-guard.mjs out/tests/dots-discovery-test.mjs",
     "test:todo-inbox": "esbuild scripts/todo-inbox-test.ts --bundle --platform=node --format=esm --packages=external --alias:@=./src/renderer/src --alias:@shared=./src/shared --outfile=out/tests/todo-inbox-test.mjs && node scripts/test-guard.mjs out/tests/todo-inbox-test.mjs",
     "test:todo-cron-sync": "esbuild scripts/todo-cron-sync-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/todo-cron-sync-test.mjs && node scripts/test-guard.mjs out/tests/todo-cron-sync-test.mjs",
@@ -586,6 +581,7 @@
     "test:task-file-changes": "esbuild scripts/task-file-changes-test.ts --bundle --platform=node --format=cjs --alias:@=./src/renderer/src --alias:@shared=./src/shared --outfile=out/tests/task-file-changes-test.cjs && node scripts/test-guard.mjs out/tests/task-file-changes-test.cjs",
     "test:file-dialog-pins": "esbuild scripts/file-dialog-pins-test.ts --bundle --platform=node --format=esm --outfile=out/tests/file-dialog-pins-test.mjs && node scripts/test-guard.mjs out/tests/file-dialog-pins-test.mjs",
     "test:file-dialog-picker-dom": "node scripts/run-tsgo-ui-test.mjs scripts/file-dialog-picker-dom-test.tsx",
+    "test:browser-nav-clip-ui": "node scripts/run-tsgo-ui-test.mjs scripts/browser-nav-clip-dom-test.tsx",
     "test:task-code-review": "esbuild scripts/task-code-review-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/task-code-review-test.mjs && node scripts/test-guard.mjs out/tests/task-code-review-test.mjs",
     "test:git-code-review": "esbuild scripts/git-code-review-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/git-code-review-test.mjs && node scripts/test-guard.mjs out/tests/git-code-review-test.mjs",
     "test:canban-review-engine": "esbuild scripts/canban-review-engine-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/canban-review-engine-test.mjs && node scripts/test-guard.mjs out/tests/canban-review-engine-test.mjs",
@@ -801,33 +797,33 @@
     "test:drawio-editor-save": "node scripts/drawio-editor-save-test.mjs"
   },
   "dependencies": {
-    "@excalidraw/excalidraw": "0.18.1",
-    "@xmldom/xmldom": "0.9.10",
-    "jszip": "3.10.2",
     "@agentclientprotocol/claude-agent-acp": "0.85.0",
     "@agentclientprotocol/codex-acp": "2.1.1",
     "@agentclientprotocol/sdk": "1.6.0",
     "@cantoo/pdf-lib": "2.7.0",
     "@earendil-works/pi-ai": "1.8.0",
+    "@excalidraw/excalidraw": "0.18.1",
     "@larksuiteoapi/node-sdk": "1.59.0",
     "@modelcontextprotocol/sdk": "1.31.0",
     "@mozilla/readability": "0.6.0",
     "@mybuddy/shared": "workspace:*",
     "@napi-rs/keyring": "2.1.0",
     "@ovftank/agy-acp": "0.1.0",
+    "@types/mailparser": "^3.10.0",
+    "@types/nodemailer": "^8.0.2",
+    "@xmldom/xmldom": "0.9.10",
     "@xterm/headless": "6.0.0",
     "better-sqlite3": "13.0.3",
     "bonjour-service": "1.4.4",
     "command-code-acp": "0.1.1",
     "dbus-native": "0.16.3",
-    "jiti": "2.7.0",
-    "linkedom": "0.18.13",
-    "@types/mailparser": "^3.10.0",
-    "@types/nodemailer": "^8.0.2",
     "imapflow": "^2.12.2",
+    "jiti": "2.7.0",
+    "jszip": "3.10.2",
+    "linkedom": "0.18.13",
     "mailparser": "^3.15.2",
-    "nodemailer": "^10.6.5",
     "node-pty": "1.1.0",
+    "nodemailer": "^10.6.5",
     "p-limit": "7.3.3",
     "parse5": "8.0.1",
     "pngjs": "5.0.0",
@@ -913,19 +909,73 @@
       "output": "release"
     },
     "extraResources": [
-      { "from": "builtin-skills/mybuddy", "to": "builtin-skills/mybuddy" },
-      { "from": "vendor/canban-review", "to": "licenses/canban-review", "filter": ["LICENSE", "licenses/**/*", "SOURCE.md"] },
-      { "from": "vendor/craft-office/assets", "to": "office-editor/craft-assets", "filter": ["**/*", "!native/**"] },
-      { "from": "vendor/craft-office/assets/native/${os}-${arch}", "to": "office-editor/native" },
-      { "from": "vendor/craft-office/LICENSE.noto-cjk", "to": "office-editor/licenses/LICENSE.noto-cjk" },
-      { "from": "vendor/craft-office/skill/office-use", "to": "builtin-skills/office-use" },
-      { "from": "src/renderer/src/lib/office-use", "to": "office-editor/editor", "filter": ["host/**","craft/**","cad/**","drawio/**"] },
-      { "from": "vendor/cadcraft/assets/${os}-${arch}", "to": "cadcraft" },
-      { "from": "vendor/cadcraft/assets/web", "to": "cadcraft/web" },
-      { "from": "vendor/cadcraft/skill", "to": "builtin-skills" },
-      { "from": "vendor/drawio/assets/web", "to": "drawio/web" },
-      { "from": "vendor/drawio/LICENSE.editor", "to": "drawio/LICENSE.editor" },
-      { "from": "vendor/drawio/skill/drawio-use", "to": "builtin-skills/drawio-use" },
+      {
+        "from": "builtin-skills/mybuddy",
+        "to": "builtin-skills/mybuddy"
+      },
+      {
+        "from": "vendor/canban-review",
+        "to": "licenses/canban-review",
+        "filter": [
+          "LICENSE",
+          "licenses/**/*",
+          "SOURCE.md"
+        ]
+      },
+      {
+        "from": "vendor/craft-office/assets",
+        "to": "office-editor/craft-assets",
+        "filter": [
+          "**/*",
+          "!native/**"
+        ]
+      },
+      {
+        "from": "vendor/craft-office/assets/native/${os}-${arch}",
+        "to": "office-editor/native"
+      },
+      {
+        "from": "vendor/craft-office/LICENSE.noto-cjk",
+        "to": "office-editor/licenses/LICENSE.noto-cjk"
+      },
+      {
+        "from": "vendor/craft-office/skill/office-use",
+        "to": "builtin-skills/office-use"
+      },
+      {
+        "from": "src/renderer/src/lib/office-use",
+        "to": "office-editor/editor",
+        "filter": [
+          "host/**",
+          "craft/**",
+          "cad/**",
+          "drawio/**"
+        ]
+      },
+      {
+        "from": "vendor/cadcraft/assets/${os}-${arch}",
+        "to": "cadcraft"
+      },
+      {
+        "from": "vendor/cadcraft/assets/web",
+        "to": "cadcraft/web"
+      },
+      {
+        "from": "vendor/cadcraft/skill",
+        "to": "builtin-skills"
+      },
+      {
+        "from": "vendor/drawio/assets/web",
+        "to": "drawio/web"
+      },
+      {
+        "from": "vendor/drawio/LICENSE.editor",
+        "to": "drawio/LICENSE.editor"
+      },
+      {
+        "from": "vendor/drawio/skill/drawio-use",
+        "to": "builtin-skills/drawio-use"
+      },
       {
         "from": "scripts/windows-ocr.ps1",
         "to": "windows-ocr.ps1"

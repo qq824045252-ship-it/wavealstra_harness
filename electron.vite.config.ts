@@ -7,6 +7,11 @@ import { buildSubagentRuntime } from "./scripts/build-subagent-runtime.mjs";
 import { buildPiCodemodeAssets } from "./scripts/build-pi-codemode-assets.mjs";
 import { buildPiImageResizeAssets } from "./scripts/build-pi-image-resize-assets.mjs";
 import { buildLinuxComputerUseAssets } from "./scripts/build-linux-computer-use.mjs";
+import { syncExcalidrawAssets } from "./scripts/sync-excalidraw-assets.mjs";
+
+// 白板字体：每次 dev/build 前把依赖里的 woff2 同步进渲染层 public，
+// 版本没变就跳过。失败不阻断构建，退化成 CDN（会被 CSP 挡成系统字体）。
+try { syncExcalidrawAssets(); } catch (error) { console.warn("[excalidraw-assets] 同步失败", error); }
 
 const sqliteStub = resolve(__dirname, "src/main/shims/node-sqlite.ts");
 
@@ -97,6 +102,13 @@ export default defineConfig({
     },
   },
   renderer: {
+    server: {
+      watch: {
+        // 编辑器的原子写入会在源目录里造 .tmpdir/*.tmp 并短暂锁住它；Windows 上监听这类
+        // 临时文件会让 Vite 的 watcher 抛 EBUSY，直接带崩整个 dev 进程（2026-12-10 实际发生）。
+        ignored: ["**/*.tmp", "**/*.tmpdir/**", "**/.tmp/**", "**/~$*"],
+      },
+    },
     resolve: {
       alias: {
         "@": resolve(__dirname, "src/renderer/src"),
@@ -124,6 +136,10 @@ export default defineConfig({
             }
             if (norm.includes("/stream-markdown-parser/") || norm.includes("/markstream-react/")) {
               return "vendor-markstream";
+            }
+            // 白板整包约 1.3 MB，单独成块，只在打开涂鸦时按需加载。
+            if (norm.includes("/@excalidraw/") || norm.includes("/excalidraw/")) {
+              return "vendor-excalidraw";
             }
             return undefined;
           },
