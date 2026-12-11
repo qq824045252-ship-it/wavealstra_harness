@@ -61,6 +61,9 @@ const MANIFESTS: Manifest[] = [
   // DeepSeek Harness 的 ACP 服务是 profile，不是独立 bin：`dsh --profile acp`
   // 在 stdio 上提供 ACP v1（initialize / session new|resume|list|close / prompt）。
   { id: "dsh", name: "DeepSeek Harness", nativeCommand: "dsh", nativeArgs: ["--profile", "acp"], commandLabel: "dsh --profile acp", installHint: "npm install -g @deepseek-ai/dsh" },
+  // SourceHarness 原生提供 `source_harness acp`（ACP v1，stdio）；session/new
+  // 以客户端传入的 cwd 作为工作区。二进制需在 PATH 上。
+  { id: "sourceharness", name: "SourceHarness", nativeCommand: "source_harness", nativeArgs: ["acp"], commandLabel: "source_harness acp", installHint: "cargo install --path <SourceHarness 仓库>" },
 ];
 
 const DEFAULT_DEVIN_WINDSURF_VERSION = "1.110.1";
