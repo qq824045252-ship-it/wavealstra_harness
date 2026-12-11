@@ -399,7 +399,20 @@ async function main(): Promise<void> {
     assert.equal(oauthFailureHint("google", "invalid_request: something else"), "");
   }
 
-  console.log("PASS mailbox-ui: 双栏列表/账号切换/4 页签/批量栏/点选阅读/AI 下拉/吸底回复/设置抽屉/浮窗写信/无 IPC 退化全部符合预期");
+  // 11. 外壳列数：邮箱页没有二级侧栏内容，模块列表栏必须隐藏，否则图标栏和邮件列表之间
+  //     会多出一条 200px 空白列，看起来还是三栏。
+  {
+    const { hidesModuleList } = await import("../src/renderer/src/components/desktop/DesktopSection");
+    const expanded = { settingsOpen: false, sidebarCollapsed: false };
+    assert.equal(hidesModuleList("mailbox", expanded), true, "邮箱页不显示空的模块列表栏");
+    assert.equal(hidesModuleList("mailbox", { ...expanded, settingsOpen: true }), true, "邮箱页打开设置时也不留空列");
+    assert.equal(hidesModuleList("chat", expanded), false, "任务页照旧显示模块列表栏");
+    assert.equal(hidesModuleList("chat", { ...expanded, sidebarCollapsed: true }), true, "手动收起时任何页都不显示");
+    assert.equal(hidesModuleList("notifications", expanded), true, "通知页维持原有隐藏");
+    assert.equal(hidesModuleList("notifications", { ...expanded, settingsOpen: true }), false, "通知页打开设置时维持原有显示");
+  }
+
+  console.log("PASS mailbox-ui: 双栏列表/无空白侧栏列/账号切换/4 页签/批量栏/点选阅读/AI 下拉/吸底回复/设置抽屉/浮窗写信/无 IPC 退化全部符合预期");
 }
 
 void main().catch((error) => { console.error(error); process.exitCode = 1; });

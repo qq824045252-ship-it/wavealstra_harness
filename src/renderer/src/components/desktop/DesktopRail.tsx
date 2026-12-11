@@ -4,6 +4,7 @@ import { useAppStore } from "@/store/appStore";
 import type { Page } from "@/types";
 import { mailClient } from "@/components/mailbox/mailClient";
 import DesktopNotifications from "./DesktopNotifications";
+import { hidesModuleList } from "./DesktopSection";
 
 const MODULES = [
   { page: "chat", label: "MyBuddy", glyph: "conversation" },
@@ -68,7 +69,7 @@ export default function DesktopRail({ onNavigate, onSettings }: {
     };
   }, []);
   return <nav className="desktop-rail" aria-label="主导航">
-      {sidebarCollapsed && (page !== "notifications" || settingsOpen) && (
+      {sidebarCollapsed && !hidesModuleList(page, { settingsOpen, sidebarCollapsed: false }) && (
       <button type="button" className="desktop-rail-icon" title="展开模块列表" aria-label="展开模块列表"
         aria-controls="desktop-module-list" aria-expanded={false} onClick={toggleSidebar}>
         <UiIcon name="panel-left" size={16} />

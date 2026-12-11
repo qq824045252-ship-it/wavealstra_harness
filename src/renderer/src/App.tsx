@@ -26,7 +26,7 @@ const MyGadgetsView = lazy(() => import("@/components/gadget/MyGadgetsView"));
 import { canvasPanelWidth, PANEL_CHAT_MIN, PANEL_RAIL_WIDTH } from "@/lib/panelWidth";
 import { selectCanvasPanelOpen } from "@/store/app/selectors";
 import { subscribeGadgetBrowser } from "@/lib/gadgetBrowser";
-import { DesktopSectionProvider, DesktopSectionSidebar, DesktopSectionVisibility, useDesktopNavigate } from "@/components/desktop/DesktopSection";
+import { DesktopSectionProvider, DesktopSectionSidebar, DesktopSectionVisibility, hidesModuleList, useDesktopNavigate } from "@/components/desktop/DesktopSection";
 import DesktopRail, { isExtensionsPage, isTaskPage } from "@/components/desktop/DesktopRail";
 import type { Page } from "@/types";
 import "@/components/desktop/desktop.css";
@@ -224,6 +224,8 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
     window.api?.browser?.close();
   }, [showArtifactPanel]);
 
+  const moduleListHidden = hidesModuleList(page, { settingsOpen, sidebarCollapsed });
+
   return (
     <div className="app desktop-app">
       <div className="desktop-titlebar-brand" aria-hidden="true">
@@ -234,7 +236,7 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
         if (!useAppStore.getState().settingsOpen) void navigate?.(() => useAppStore.getState().setSettingsOpen(true));
       }} />
       <aside id="desktop-module-list" className="desktop-section" aria-label="当前模块的列表"
-        hidden={sidebarCollapsed || (page === "notifications" && !settingsOpen)} ref={setSectionTarget} />
+        hidden={moduleListHidden} ref={setSectionTarget} />
       <div
         ref={mainRef}
         data-desktop-main

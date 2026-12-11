@@ -59,6 +59,19 @@ export function useDesktopShell(): boolean {
   return useContext(DesktopContext) !== null;
 }
 
+/**
+ * 是否隐藏一级的「当前模块列表」栏。邮箱自带「邮件列表 + 阅读区」两栏，没有二级
+ * 侧栏内容；不隐藏就会在图标栏和邮件列表之间留出一条空白列，视觉上变成三栏。
+ */
+export function hidesModuleList(
+  page: string,
+  state: { settingsOpen: boolean; sidebarCollapsed: boolean },
+): boolean {
+  if (state.sidebarCollapsed) return true;
+  if (page === "mailbox") return true;
+  return page === "notifications" && !state.settingsOpen;
+}
+
 export function useDesktopNavigate(): ((action: NavigationAction) => Promise<boolean>) | undefined {
   return useContext(DesktopContext)?.navigate;
 }
