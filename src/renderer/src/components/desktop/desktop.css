@@ -1,6 +1,9 @@
 .desktop-app {
   --desktop-rail-width: 48px;
-  --desktop-section-width: 200px;
+  /* 模块列表栏与邮箱列表同一宽度（235）：两边都是「左列列表 + 右侧内容」，
+     宽度对齐后切模块时左列不会跳动。改这里要同步 MailStreamList 的
+     LIST_WIDTH_DEFAULT，那是同一个数字的 TS 侧写法。 */
+  --desktop-section-width: 235px;
   --desktop-heading-height: 44px;
   --desktop-row-height: 34px;
   --desktop-selected: var(--accent-surface);
@@ -332,7 +335,3 @@
 .search-api-key-pools-head h3 { margin: 0; font-size: 13px; }
 .search-api-key-pools .ak-body { min-inline-size: 0; max-height: none; margin: 0; padding: 8px 0 0; overflow: visible; border: 0; }
 .desktop-section-actions button.icon-btn { width: 26px; height: 27px; }
-
-@media (max-width: 1040px) {
-  .desktop-app { --desktop-section-width: 190px; }
-}

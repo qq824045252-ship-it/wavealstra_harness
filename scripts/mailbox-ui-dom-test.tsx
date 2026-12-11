@@ -133,6 +133,11 @@ async function main(): Promise<void> {
   }
   assert.equal(document.querySelectorAll(".mb-row-account-dot").length, 2, "按账号范围之外显示账号色点");
 
+  // 左列宽度：列表默认宽度要和外壳的模块列表栏同一个数字（235），切换模块时左列不跳。
+  const stream = document.querySelector(".mb-stream") as HTMLElement | null;
+  assert.ok(stream, "邮件列表栏存在");
+  assert.match(stream!.getAttribute("style") ?? "", /var\(--mb-list-width, 235px\)/, "列表默认宽度 235（与 --desktop-section-width 一致）");
+
   // 1b. 行内默认只露未读点/发件人/主题/摘要；勾选与快捷操作在 hover 才浮出
   assert.equal(document.querySelectorAll(".mb-row .mb-row-actions").length, 2, "每行都有悬停快捷操作容器");
   assert.equal(document.querySelectorAll(".mb-row .mb-row-actions button").length, 6, "每行三个快捷操作（已读/星标/归档）");

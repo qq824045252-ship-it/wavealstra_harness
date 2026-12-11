@@ -4,9 +4,11 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import type { MailAccount, MailCounts, MailFlagAction, MailGroup, MailListResult, MailMessageSummary } from "@shared/mail-domain";
 import { formatMailTime } from "./mailFormat";
 
-export const LIST_WIDTH_MIN = 280;
+export const LIST_WIDTH_MIN = 220;
 export const LIST_WIDTH_MAX = 520;
-export const LIST_WIDTH_DEFAULT = 356;
+/** 默认宽度必须与 desktop.css 的 --desktop-section-width 相同：邮箱没有二级侧栏，
+ *  这条列表就是左列，宽度对齐后切模块左列不会跳；下限跟着默认值一起放开。 */
+export const LIST_WIDTH_DEFAULT = 235;
 
 /** 账号没有自定义颜色时，按顺序给一组可区分的点色（和效果图一致）。 */
 const DOT_COLORS = ["#2563eb", "#0d9488", "#d97706", "#7c3aed", "#dc2626", "#0891b2"];

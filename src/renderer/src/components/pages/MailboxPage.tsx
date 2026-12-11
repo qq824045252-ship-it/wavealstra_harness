@@ -30,8 +30,8 @@ import { mailClient, mailErrorMessage } from "@/components/mailbox/mailClient";
 import { resolveMailShortcut } from "@/components/mailbox/mailShortcuts";
 import "../mailbox/mailbox.css";
 
-// 方案 A 换了默认宽度（356）；用新 key，避免沿用旧四栏时代的 500+ 宽度。
-const LIST_STORAGE_KEY = "mybuddy.mailbox.listWidth.v2";
+// 默认宽度跟着模块列表栏走到 235（同一宽度）；用新 key，避免沿用旧的 356 / 500+ 宽度。
+const LIST_STORAGE_KEY = "mybuddy.mailbox.listWidth.v3";
 /** 每页条数；「加载更多」按 offset 追加，不再用 100 封静默封顶。 */
 const PAGE_SIZE = 50;
 

@@ -2361,9 +2361,10 @@
   padding: 22px 30px 34px;
 }
 
+/* 正文与吸底回复共用同一条文本列宽（效果图 740），避免上下两块左右错位。 */
 .mb-detail-scroll > * {
   width: 100%;
-  max-width: 780px;
+  max-width: 740px;
   margin-left: auto;
   margin-right: auto;
 }
