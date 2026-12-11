@@ -8,15 +8,18 @@ import {
 } from './icons'
 import { App as CapacitorApp } from '@capacitor/app'
 import { activityTimeOrUndefined, DOTS_TASK_ID } from '@mybuddy/shared'
-import type { RemoteAcpAgentSummary, RemoteAcpPermissionPolicy, RemoteConversationInteraction, RemoteImageArtifact, RemoteTaskSummary } from '@mybuddy/shared'
+import type { RemoteAcpAgentSummary, RemoteAcpPermissionPolicy, RemoteConversationInteraction, RemoteFileArtifact, RemoteImageArtifact, RemoteTaskSummary } from '@mybuddy/shared'
 
 /** 稳定空数组：避免每次渲染给 RemoteMarkdown 一个新 identity 导致 memo 失效 */
 const EMPTY_MESSAGE_IMAGES: RemoteImageArtifact[] = []
+const EMPTY_MESSAGE_FILES: RemoteFileArtifact[] = []
 import { useRemoteStore, localDoneAckAt } from './store/remoteStore'
 import { buildRemoteTimeline, visibleDotsMessages } from './store/remoteTimeline'
 import { RemoteMarkdown } from './components/RemoteMarkdown'
 import { ClaudeToolCard } from './components/ClaudeToolCard'
 import { RemoteImageSummary, resolveImageOwnerId } from './components/RemoteImages'
+import { RemoteFileSummary } from './components/RemoteFiles'
+import { resolveArtifactOwnerId } from './lib/imageOwner'
 import { buildSpaceTaskGroups, spaceBreadcrumb, type SpaceGroupNode } from './lib/spaceGroups'
 import { useHistoryPagination } from './lib/historyPagination'
 import { anchorPrependScrollTop } from './lib/historyWindow'
@@ -444,6 +447,22 @@ function ChatPage() {
     }
     return grouped
   }, [messages, histories, activeTaskId])
+  const filesByMessage = useMemo(() => {
+    const grouped = new Map<string, RemoteFileArtifact[]>()
+    const all = histories[activeTaskId ?? '']?.fileArtifacts ?? EMPTY_MESSAGE_FILES
+    if (!all.length) return grouped
+    const seen = new Set<string>()
+    for (const file of all) {
+      const ownerId = resolveArtifactOwnerId(file, messages)
+      if (!ownerId) continue
+      if (seen.has(file.id)) continue
+      seen.add(file.id)
+      const list = grouped.get(ownerId) ?? []
+      list.push(file)
+      grouped.set(ownerId, list)
+    }
+    return grouped
+  }, [messages, histories, activeTaskId])
   const visibleAssistantIds = useMemo(
     () => new Set(messages.filter(message => message.role === 'assistant').map(message => message.id)),
     [messages],
@@ -740,6 +759,7 @@ function ChatPage() {
 
                 <RemoteMarkdown text={message.text} images={histories[activeTaskId]?.imageArtifacts} />
                 <RemoteImageSummary taskId={activeTaskId} images={imagesByMessage.get(message.id) ?? EMPTY_MESSAGE_IMAGES} />
+                <RemoteFileSummary taskId={activeTaskId} files={filesByMessage.get(message.id) ?? EMPTY_MESSAGE_FILES} />
                 {(interactionsByMessage.get(message.id) ?? []).map(interaction => (
                   <RemoteConversationInteractionCard
                     key={interaction.id}

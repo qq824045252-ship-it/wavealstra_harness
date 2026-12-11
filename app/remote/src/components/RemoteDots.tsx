@@ -1,8 +1,9 @@
-import { Dots, ChevronRight, FileText } from '../icons'
-import type { RemoteHistoryMessage } from '@mybuddy/shared'
+import { Dots, ChevronRight } from '../icons'
+import type { RemoteFileArtifact, RemoteHistoryMessage } from '@mybuddy/shared'
 import { taskDotLabel, taskStatusDot } from '../lib/taskStatusDot'
 import { localDoneAckAt, useRemoteStore } from '../store/remoteStore'
 import { RemoteMarkdown } from './RemoteMarkdown'
+import { RemoteFileSummary } from './RemoteFiles'
 
 export function DotsEntry({ placement, onOpen }: { placement: 'home' | 'drawer'; onOpen: (id: string) => void }) {
   const dots = useRemoteStore(state => state.bootstrap?.dots)
@@ -36,9 +37,21 @@ export function DotsDelivery({ message, onOpenTask }: {
   const label = deliveryLabels[delivery.kind]
   const contents = <>
     {message.text.trim() && <RemoteMarkdown text={message.text} />}
-    {delivery.files.length > 0 && <ul className="dots-delivery-files" aria-label="交付文件">
-      {delivery.files.map(file => <li key={file.id}><FileText size={15} aria-hidden />{file.name}</li>)}
-    </ul>}
+    {delivery.files.length > 0 && (
+      <div className="dots-delivery-files" aria-label="交付文件">
+        <RemoteFileSummary
+          taskId={delivery.taskId}
+          files={delivery.files.map((file): RemoteFileArtifact => ({
+            id: file.id,
+            name: file.name,
+            kind: file.kind,
+            version: file.version ?? 0,
+            mimeType: file.mimeType,
+            sizeBytes: file.sizeBytes,
+          }))}
+        />
+      </div>
+    )}
     {task && taskAvailable && <button type="button" className="dots-delivery-link" onClick={() => onOpenTask(task.id)}>
       打开原任务 <ChevronRight size={15} aria-hidden />
     </button>}

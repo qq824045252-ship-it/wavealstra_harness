@@ -1,6 +1,8 @@
 import { RemoteImageService, type RemoteArtifactReader } from './RemoteImageService';
+import { RemoteFileService } from './RemoteFileService';
 import {
   REMOTE_API_VERSION,
+  REMOTE_FILE_MAX_BYTES,
   type RemoteAcpAgentSummary,
   type RemoteAcpPermissionPolicy,
   type RemoteAcpRunInfo,
@@ -23,6 +25,7 @@ import { mapRemoteAcpRun, mapRemoteHistory, mapRemoteHistoryMessage, mapRemoteMo
 import { RemoteValidationError } from "./RemoteTaskCommandService";
 import { WELCOME_MODES } from "../../shared/mode-profile";
 import { DOTS_TASK_ID } from "../../shared/dots";
+import { getMyBuddyDir } from "../paths";
 
 /** 模型目录缓存窗口：bootstrap 在每次 SSE/refresh 都会被调用，避免反复 await provider 目录 */
 const MODEL_CACHE_TTL_MS = 30_000;
@@ -48,6 +51,7 @@ export function liveAcpRunForTask(run: ExternalAgentRunDto[], taskId: string): E
 
 export class RemoteAccessService {
   private readonly images: RemoteImageService;
+  private readonly files: RemoteFileService;
   private modelsCache: { at: number; models: RemoteModelSummary[] } | null = null;
   private modelMutation: Promise<void> = Promise.resolve();
   private modelCacheRevision = 0;
@@ -61,9 +65,14 @@ export class RemoteAccessService {
     private readonly settings: AppSettingsStore,
     private readonly externalAgent?: ExternalAgentRuntime,
     artifactSource: () => RemoteArtifactReader | null | undefined = () => null,
-  ) { this.images = new RemoteImageService(db, artifactSource); }
+  ) {
+    this.images = new RemoteImageService(db, artifactSource);
+    // 保存版本快照（Dots 交付里的 `saved:` 产物）落在 ~/.mybuddy/durable/<taskHash>/artifacts
+    this.files = new RemoteFileService(db, artifactSource, REMOTE_FILE_MAX_BYTES, getMyBuddyDir());
+  }
 
   image(taskId: string, artifactId: string, version?: number) { return this.images.read(taskId, artifactId, version); }
+  file(taskId: string, artifactId: string, version?: number) { return this.files.openDownload(taskId, artifactId, version); }
 
   serverInfo() {
     return { apiVersion: REMOTE_API_VERSION, service: "mybuddy-remote" as const, name: "MyBuddy", now: Date.now() };
@@ -203,7 +212,7 @@ export class RemoteAccessService {
     // 更早历史块只回 durable 存储里那一页：块靠 page.before 游标前进，
     // 掺入 ACP 全量历史会让块首条与客户端记录的 blockIds 不匹配（前插补偿失效）
     // 并且每页都重发同一批 ACP 消息。ACP 轮次只属于实时窗口投影。
-    if (beforeEntryId !== undefined) return this.images.enrichHistory(taskId, nativeProjected);
+    if (beforeEntryId !== undefined) return this.files.enrichHistory(taskId, this.images.enrichHistory(taskId, nativeProjected));
     // 与桌面端 loadTaskHistory IPC 一致：ACP 外部 Agent 的轮次存在
     // external_agent_runs 而非 builtin session 文件，必须合入否则手机端看不到
     const externalHistory = this.externalAgent?.history(taskId) ?? { messages: [], runs: [] };
@@ -217,12 +226,12 @@ export class RemoteAccessService {
       return { ...projectedMessage, acp: mapRemoteAcpRun(run) };
     });
     // 先在「手机端投影」这一层合并，再交给图片富化，避免把 Remote 形状塞回 ChatMessageDto
-    if (!projected.length) return this.images.enrichHistory(taskId, nativeProjected);
-    return this.images.enrichHistory(taskId, {
+    if (!projected.length) return this.files.enrichHistory(taskId, this.images.enrichHistory(taskId, nativeProjected));
+    return this.files.enrichHistory(taskId, this.images.enrichHistory(taskId, {
       ...nativeProjected,
       messages: [...nativeProjected.messages, ...projected]
         .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)),
-    });
+    }));
   }
 
   runtime(taskId: string): RemoteRuntimeSnapshot | null {

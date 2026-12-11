@@ -12,6 +12,7 @@ class MainActivity : BridgeActivity() {
         registerPlugin(AppPlugin::class.java)
         registerPlugin(RemoteCredentialPlugin::class.java)
         registerPlugin(RemoteClipboardPlugin::class.java)
+        registerPlugin(RemoteFilePlugin::class.java)
         super.onCreate(savedInstanceState)
 
         // Edge-to-edge：WebView 内容延伸到系统栏下方，留白由 Web 端 safe-area 处理

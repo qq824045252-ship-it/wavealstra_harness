@@ -1,4 +1,5 @@
 import { RemoteImageError } from './RemoteImageService';
+import { RemoteFileError, buildContentDisposition } from './RemoteFileService';
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, resolve, sep } from "node:path";
@@ -289,6 +290,50 @@ export class RemoteAccessServer {
         response.end(request.method === 'HEAD' ? undefined : image.bytes);
         return;
       }
+      const fileMatch = /^\/v1\/tasks\/([^/]+)\/artifacts\/([^/]+)\/file$/.exec(path);
+      if ((request.method === 'GET' || request.method === 'HEAD') && fileMatch) {
+        const rawVersion = url.searchParams.get('v');
+        if ([...url.searchParams.keys()].some(key => key !== 'v') || (rawVersion !== null && (!/^[1-9]\d*$/.test(rawVersion) || !Number.isSafeInteger(Number(rawVersion))))) {
+          return replyJson(400, errorBody('invalid_request', '文件版本参数无效'));
+        }
+        const download = await this.options.service.file(
+          decodeURIComponent(fileMatch[1]!),
+          decodeURIComponent(fileMatch[2]!),
+          rawVersion === null ? undefined : Number(rawVersion),
+        );
+        response.writeHead(200, {
+          'content-type': download.mimeType,
+          'content-length': download.sizeBytes,
+          'content-disposition': buildContentDisposition(download.fileName),
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+          'content-security-policy': "default-src 'none'; frame-ancestors 'none'",
+          'x-frame-options': 'DENY',
+          'referrer-policy': 'no-referrer',
+          ...(origin ? {
+            'access-control-allow-origin': origin,
+            'access-control-expose-headers': 'Content-Disposition, Content-Length',
+            vary: 'Origin',
+          } : {}),
+        });
+        if (request.method === 'HEAD') {
+          response.end();
+          return;
+        }
+        if (download.bytes) {
+          response.end(download.bytes);
+          return;
+        }
+        const stream = download.createStream!();
+        const cleanup = () => { if (!stream.destroyed) stream.destroy(); };
+        request.once('close', cleanup);
+        stream.once('error', () => {
+          if (!response.headersSent) replyJson(500, errorBody('file_unavailable', '文件读取失败'));
+          else response.destroy();
+        });
+        stream.pipe(response);
+        return;
+      }
       const taskMatch = /^\/v1\/tasks\/([^/]+)(?:\/(history|runtime|prompt|acp|abort|ackDone))?$/.exec(path);
       if (taskMatch) {
         const taskId = decodeURIComponent(taskMatch[1]);
@@ -419,6 +464,7 @@ export class RemoteAccessServer {
       if (response.headersSent) { response.end(); return; }
       if (error instanceof RemotePromptRejectedError) return replyJson(error.cause instanceof RemoteConflictError ? 409 : error.cause instanceof RemoteNotFoundError ? 404 : 400, errorBody("prompt_not_accepted", error.message));
       if (error instanceof RemoteImageError) return replyJson(error.status, errorBody("image_unavailable", error.message));
+      if (error instanceof RemoteFileError) return replyJson(error.status, errorBody("file_unavailable", error.message));
       if (error instanceof ZodError || error instanceof RemoteValidationError || error instanceof RemotePairingError) return replyJson(400, errorBody("invalid_request", error.message));
       if (error instanceof RemoteNotFoundError) return replyJson(404, errorBody("not_found", error.message));
       if (error instanceof RemoteConflictError) return replyJson(409, errorBody("stale_or_conflict", error.message));

@@ -1,3 +1,5 @@
+import { Capacitor, registerPlugin } from '@capacitor/core'
+import { REMOTE_FILE_MAX_BYTES } from '@mybuddy/shared'
 import type {
   RemoteAcpAgentSummary,
   RemoteAcpCreateRequest,
@@ -20,6 +22,19 @@ import type {
   RemoteTaskHistory,
 } from '@mybuddy/shared'
 import { acknowledgePromptOperation, pendingPromptOperation } from '../store/remoteDb'
+
+interface NativeRemoteFilePlugin {
+  downloadFile(options: {
+    url: string
+    token: string
+    fileName: string
+    mimeType?: string
+    action: 'open' | 'save' | 'share'
+    maxBytes?: number
+  }): Promise<{ fileName?: string; savedPath?: string; bytes?: number }>
+}
+
+const NativeRemoteFile = registerPlugin<NativeRemoteFilePlugin>('RemoteFile')
 
 export class RemoteApiError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) { super(message) }
@@ -136,6 +151,61 @@ export class RemoteClient {
     const blob = await response.blob();
     if (blob.size > 16 * 1024 * 1024) throw new RemoteApiError('图片超过预览限制', 413);
     return blob;
+  }
+
+  artifactFileUrl(taskId: string, artifactId: string, version?: number): string {
+    const query = version !== undefined ? `?v=${version}` : '';
+    return `${this.baseUrl}/v1/tasks/${encodeURIComponent(taskId)}/artifacts/${encodeURIComponent(artifactId)}/file${query}`;
+  }
+
+  async downloadFile(
+    taskId: string,
+    artifactId: string,
+    options: { fileName: string; version?: number; mimeType?: string; action?: 'open' | 'save' | 'share' },
+  ): Promise<{ savedPath?: string }> {
+    const url = this.artifactFileUrl(taskId, artifactId, options.version);
+    const action = options.action ?? 'open';
+    if (Capacitor.isNativePlatform()) {
+      const result = await NativeRemoteFile.downloadFile({
+        url,
+        token: this.token,
+        fileName: options.fileName,
+        mimeType: options.mimeType,
+        action,
+        maxBytes: REMOTE_FILE_MAX_BYTES,
+      });
+      return { savedPath: result.savedPath };
+    }
+
+    const response = await fetch(url, {
+      headers: this.headers(),
+      cache: 'no-store',
+      redirect: 'error',
+      // 50 MB 上限下，手机/窄带上限文件可能远超一分钟；超时只用于挂死连接
+      signal: AbortSignal.timeout(300_000),
+    });
+    if (!response.ok) return RemoteClient.read<never>(response);
+    const contentLength = Number(response.headers.get('content-length'));
+    if (Number.isFinite(contentLength) && contentLength > REMOTE_FILE_MAX_BYTES) {
+      throw new RemoteApiError('文件超过 50 MB 下载限制', 413);
+    }
+    const blob = await response.blob();
+    if (blob.size > REMOTE_FILE_MAX_BYTES) {
+      throw new RemoteApiError('文件超过 50 MB 下载限制', 413);
+    }
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = options.fileName || 'download';
+      link.rel = 'noopener';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+    }
+    return {};
   }
 
   private get<T>(path: string): Promise<T> {

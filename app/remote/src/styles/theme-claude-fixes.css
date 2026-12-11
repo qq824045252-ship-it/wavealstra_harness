@@ -1,0 +1,25 @@
+/**
+ * 旧版（Claude 暖色）主题叠加到当前远程端后的兼容修正。
+ *
+ * 只在「旧主题把新版结构当成卡片」或「新版文件卡片塞进旧布局」时兜底，
+ * 不改主题 token，也不替代 app.css 的正式组件样式。
+ */
+
+/* 电脑设备管理：新版给 .onboard-content 加了卡片外壳，叠旧主题后变成框中框。
+   页面本身已有 .claude-onboard 的留白，这里只去掉外壳，设备行仍是独立卡片。 */
+.onboard-content {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* Dots 交付卡里的文件列表：旧主题的 grid 轨道会被长中文名撑开，导致按钮跑出卡片。
+   显式收窄轨道，并让子项可以收缩。 */
+.dots-delivery-files {
+  grid-template-columns: minmax(0, 1fr);
+}
+.dots-delivery-files > * {
+  min-width: 0;
+}

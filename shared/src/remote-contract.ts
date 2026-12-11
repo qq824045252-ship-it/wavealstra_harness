@@ -1,4 +1,5 @@
 export const REMOTE_API_VERSION = 1 as const
+export const REMOTE_FILE_MAX_BYTES = 50 * 1024 * 1024
 
 export type RemoteConnectionState =
   | 'disconnected'
@@ -175,11 +176,28 @@ export interface RemoteImageArtifact extends RemoteArtifactMetadata {
   createdByToolCallId?: string
 }
 
+/** Authenticated downloadable artifact projection (non-raster files: PDF, Office, Markdown, code, HTML, SVG, CAD, media, etc.). */
+export interface RemoteFileArtifact extends RemoteArtifactMetadata {
+  version: number
+  mimeType?: string
+  sizeBytes?: number
+  createdAt?: number
+  createdByMessageId?: string
+  createdByToolCallId?: string
+}
+
 export interface RemoteDotsDelivery {
   taskId: string
   title: string
   kind: 'conclusion' | 'question' | 'progress'
-  files: Array<{ id: string; name: string }>
+  files: Array<{
+    id: string
+    name: string
+    kind?: string
+    version?: number
+    mimeType?: string
+    sizeBytes?: number
+  }>
 }
 
 export interface RemoteHistoryMessage {
@@ -211,6 +229,7 @@ export interface RemoteTaskHistory {
    */
   page?: { historyId: string; before?: number; after?: number }
   imageArtifacts?: RemoteImageArtifact[]
+  fileArtifacts?: RemoteFileArtifact[]
   /**
    * 历史**完全打不开**时的人类可读原因。服务端必须如实回传，否则远端会把真实的存储/模型故障
    * 伪装成「空会话」，与桌面端「会话记录打不开」不一致。旧客户端忽略该字段（向后兼容）。

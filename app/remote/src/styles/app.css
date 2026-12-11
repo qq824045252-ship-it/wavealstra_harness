@@ -1516,6 +1516,12 @@ button:disabled {
   color: var(--fg-muted);
 }
 
+/* 输入框在卡片内部，聚焦提示由卡片的 focus-within 边框承担。
+   全局 focus-visible 的 outline 会被卡片 overflow 裁成一条红线。 */
+.composer-input-area:focus-visible {
+  outline: none;
+}
+
 /* Composer Bottom Toolbar (Row) */
 .composer-toolbar {
   display: flex;
@@ -3527,4 +3533,335 @@ button:focus-visible,
 @media (prefers-reduced-motion: reduce) {
   .home-hero, .home-scrollable-content, .home-brand-icon,
   .home-greeting-title, .home-greeting-sub, .claude-composer-card { transition: none; }
+}
+
+/* 文件产物卡片：与图片卡片保持同一单行定高排版，多文件折叠汇总为底部抽屉列表 */
+.remote-file-single {
+  margin: 8px 0;
+  min-width: 0;
+}
+
+/* 文件卡片：中文交付文件名很长，名称允许两行，格式/大小与操作放在第二行 */
+.remote-file-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  color: var(--fg);
+}
+
+.remote-file-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.remote-file-card-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  margin-top: 1px;
+  opacity: 0.85;
+}
+
+.remote-file-card-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-all;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.45;
+}
+
+.remote-file-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.remote-file-card-detail {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.remote-file-card-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.remote-file-action {
+  padding: 4px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  background: var(--bg-surface);
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.remote-file-action--primary {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.remote-file-action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.remote-file-chip {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--fg);
+  font-size: 13px;
+  line-height: 1;
+  overflow: hidden;
+}
+
+.remote-file-chip--summary {
+  gap: 8px;
+  padding: 0 12px;
+  margin: 8px 0;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.remote-file-chip--summary:active {
+  background: var(--bg-hover);
+}
+
+.remote-file-chip-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.remote-file-chip-main:active {
+  background: var(--bg-hover);
+}
+
+.remote-file-chip-secondary {
+  flex: 0 0 auto;
+  height: 100%;
+  padding: 0 12px;
+  border: none;
+  border-left: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.remote-file-chip-secondary:active {
+  background: var(--bg-hover);
+}
+
+.remote-file-chip-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.85;
+}
+
+.remote-file-chip-label {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+}
+
+.remote-file-chip-detail {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.remote-file-chip-action {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.remote-file-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.remote-file-feedback--error {
+  color: var(--status-danger);
+}
+
+.remote-file-feedback button {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  color: var(--fg);
+  font-size: 12px;
+}
+
+.remote-file-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 185;
+  background: rgba(0, 0, 0, 0.52);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.remote-file-sheet {
+  width: 100%;
+  max-width: 560px;
+  max-height: 75vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  color: var(--fg);
+  border-radius: 16px 16px 0 0;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.2);
+}
+
+.remote-file-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 15px;
+}
+
+.remote-file-sheet-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--fg-secondary);
+}
+
+.remote-file-sheet-list {
+  list-style: none;
+  margin: 0;
+  padding: 8px 14px 4px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.remote-file-sheet-item {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.remote-file-sheet-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.remote-file-sheet-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.remote-file-sheet-name {
+  font-size: 13px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remote-file-sheet-detail {
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.remote-file-sheet-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.remote-file-btn {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.remote-file-btn--primary {
+  border-color: var(--accent-button);
+  background: var(--accent-button);
+  color: var(--accent-button-fg);
+}
+
+.remote-file-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
 }

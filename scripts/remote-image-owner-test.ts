@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { resolveImageOwnerId } from "../app/remote/src/lib/imageOwner";
+import { resolveArtifactOwnerId, resolveImageOwnerId } from "../app/remote/src/lib/imageOwner";
 
 type Msg = Parameters<typeof resolveImageOwnerId>[1][number];
 const messages: Msg[] = [
@@ -9,7 +9,13 @@ const messages: Msg[] = [
   { id: "durable-68", role: "assistant", tools: [{ id: "call_00_7atMlC0IUZtCsR9KCYDt8868" }, { id: "call_00_7atMlC0IUZtCsR9KCYDt8868:nested:computer_exec:0" }] },
   { id: "durable-126", role: "assistant", tools: [{ id: "call_00_JgTnBGaqrgPYHwpIrbxu1316" }] },
 ];
-type Img = Parameters<typeof resolveImageOwnerId>[0];
+type Img = Parameters<typeof resolveImageOwnerId>[0] & {
+  id: string;
+  name: string;
+  kind: "image";
+  version: number;
+  sources: string[];
+};
 const img = (over: Partial<Img>): Img => ({ id: "art-x", name: "x.png", kind: "image", version: 1, sources: [], ...over });
 
 // 1) 工具调用 id（带 /序号 后缀）
@@ -57,5 +63,12 @@ assert.equal(resolveImageOwnerId(img({}), messages), null);
 const sample = img({ createdByToolCallId: "call_00_JgTnBGaqrgPYHwpIrbxu1316/2", createdByMessageId: "durable-112" });
 const runs = [resolveImageOwnerId(sample, messages), resolveImageOwnerId(sample, [...messages]), resolveImageOwnerId(sample, messages)];
 assert.deepEqual(runs, ["durable-126", "durable-126", "durable-126"]);
+
+// 文件产物复用同一套归属规则（PDF/DOCX 等非位图产物）
+assert.equal(
+  resolveArtifactOwnerId({ createdByToolCallId: "call_00_gD1/1", createdAt: 2_000 }, messages),
+  "durable-13",
+  "文件产物应按工具调用归属到对应 assistant 回复",
+);
 
 console.log("image ownership tests passed");
