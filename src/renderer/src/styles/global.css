@@ -11197,6 +11197,17 @@ html[data-theme="dark"] .extension-artifact-badge.fail {
   color: var(--fg);
 }
 
+/* 右栏工具栏的图标按钮（含剪藏到笔记）：禁用时变淡且不响应悬浮 */
+.extension-browser-nav .icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.extension-browser-nav .icon-btn:disabled:hover {
+  background: transparent;
+  color: var(--fg-muted);
+}
+
 .extension-url-bar {
   flex: 1;
   display: flex;

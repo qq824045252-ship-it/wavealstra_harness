@@ -95,6 +95,8 @@ export const IconArrowUpRight = createUiIcon("arrow-up-right");
 export const IconQr = createUiIcon("qr");
 export const IconGlobe = createUiIcon("globe");
 export const IconGitBranch = createUiIcon("git-branch");
+// 剪藏到笔记：一页纸 + 书签角标（图标集 note-bookmark），与右栏工具栏同一套 128 网格
+export const IconClipNote = createUiIcon("note-bookmark");
 export const IconTerminal = createUiIcon("terminal-compact");
 export const IconHardDrive = createUiIcon("drive");
 export const IconAppWindow = createUiIcon("app-window");

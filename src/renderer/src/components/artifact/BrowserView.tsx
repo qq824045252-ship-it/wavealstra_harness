@@ -207,6 +207,21 @@ function PersonalBrowserView(): React.JSX.Element {
   const captureBusy = captureState.state === "entering";
   const captureError = captureState.state === "error" ? captureState.error : undefined;
 
+  // 剪藏入口只留在右栏工具栏：没有可剪藏网页时按钮禁用并给出原因，不再用浮动文字条挡页面。
+  const clipNoteLoaded = typeof window.api?.library?.note === "function";
+  const clipNoteReason = !clipNoteLoaded
+    ? "剪藏功能尚未加载，请重启 MyBuddy 后重试"
+    : !selectedTab
+      ? "请先打开网页，再剪藏到笔记"
+      : selectedTab.loading
+        ? "网页加载完成后才能剪藏到笔记"
+        : !/^https?:\/\//i.test(selectedTab.url)
+          ? "只有 http(s) 网页可以剪藏到笔记"
+          : undefined;
+  const openClipNote = useCallback((): void => {
+    if (selectedTab) setClipTabId(selectedTab.id);
+  }, [selectedTab]);
+
   const toggleCapture = useCallback(() => {
     const capture = window.api?.captureMode;
     if (!capture) return;
@@ -311,9 +326,8 @@ function PersonalBrowserView(): React.JSX.Element {
           disabledReason: activeUrl ? undefined : "请先打开网页再使用抓取模式",
           onToggle: toggleCapture,
         }}
+        clipNote={{ disabledReason: clipNoteReason, onOpen: openClipNote }}
       />
-      {selectedTab && !selectedTab.loading && /^https?:\/\//i.test(selectedTab.url) && window.api?.library?.note &&
-        <div className="artifact-browser-notice"><button type="button" className="btn" onClick={() => setClipTabId(selectedTab.id)}>剪藏到笔记</button></div>}
       {clipTabId && <LibraryClipDialog tabId={clipTabId} onClose={() => setClipTabId(null)} />}
       {!tabsAvailable && (
         <div className="artifact-browser-notice" role="status">多标签功能需要重启 MyBuddy 后使用</div>

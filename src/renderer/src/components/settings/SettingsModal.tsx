@@ -146,6 +146,15 @@ function Row({
 
 type FontTarget = "uiFontFamily" | "codeFontFamily" | "replyFontFamily";
 
+/**
+ * 「Arial Italic」「Calibri Bold Italic」这类是**字面名**，不是字体族：Windows 注册表兜底枚举
+ * 会把它们混进系统字体列表。当成界面字体选中后，整站拉丁文本变斜体、中文回退成直立体，
+ * 看起来像排版整体串了，所以界面字体候选里剔掉。
+ */
+const STYLE_VARIANT_FONT_NAME = /(?:\bitalic\b|\boblique\b)\s*$/iu;
+/** 等宽字体留给代码字体；界面字体里出现会把列表和正文变成终端观感。 */
+const MONOSPACE_FONT_NAME = /mono|\bcode\b|courier|consolas|menlo|monaco|inconsolata|terminal/iu;
+
 const FONT_SIZES = Array.from({ length: 13 }, (_, index) => index + 12);
 const FONT_WEIGHT_LABELS = { 400: "常规", 500: "中等", 600: "半粗", 700: "粗体" };
 const NAVIGATION_FONT_LABELS = { menu: "菜单", workspace: "空间名称", task: "任务名称" };
@@ -411,16 +420,27 @@ function SystemTab(): React.JSX.Element {
     ];
   }, [fontOptions]);
 
+  /**
+   * 界面字体只用「正体 + 非等宽」的候选：
+   * - Windows 字体枚举的注册表兜底会把「Arial Italic」这类**字面名**当成族名返回，
+   *   选中后整站拉丁字母变斜体（中文没有该字形，回退成直立体），排查起来像样式 bug；
+   * - 等宽字体放在界面字体里，正文和列表会变成终端观感。
+   * 代码字体仍然用完整的 `fontOptions`，等宽字体在那里才是想要的。
+   */
+  const interfaceFontOptions = useMemo((): FontPickerOption[] =>
+    fontOptions.filter((option) => !STYLE_VARIANT_FONT_NAME.test(option.label) && !MONOSPACE_FONT_NAME.test(option.label)),
+  [fontOptions]);
+
   const replyFontOptions = useMemo((): FontPickerOption[] => [
     { id: "inherit", label: "跟随界面", family: "", source: "default" },
     { id: "reading", label: "衬线阅读（Claude 风格）", family: READING_FONT_FAMILY, source: "default" },
-    ...fontOptions.slice(1),
-  ], [fontOptions]);
+    ...interfaceFontOptions.slice(1),
+  ], [interfaceFontOptions]);
 
   const navigationFontOptions = useMemo((): FontPickerOption[] => [
     { id: "inherit", label: "跟随界面", family: "", source: "default" },
-    ...fontOptions.slice(1),
-  ], [fontOptions]);
+    ...interfaceFontOptions.slice(1),
+  ], [interfaceFontOptions]);
 
   const codeThemePreviewVariants = useMemo<Array<"light" | "dark">>(() => {
     const option = CODE_THEME_OPTIONS.find((item) => item.id === codeTheme);
@@ -660,7 +680,7 @@ function SystemTab(): React.JSX.Element {
               <div className="settings-row-label">界面字体</div>
               <div className="settings-row-desc">用于输入框，也是菜单和侧栏的默认字体</div>
             </div>
-            <FontPicker label="界面字体" value={uiFontFamily} options={fontOptions} placeholder="系统默认" onSelect={(option) => void selectFontOption("uiFontFamily", option)} disabled={fontBusy} />
+            <FontPicker label="界面字体" value={uiFontFamily} options={interfaceFontOptions} placeholder="系统默认" onSelect={(option) => void selectFontOption("uiFontFamily", option)} disabled={fontBusy} />
           </div>
 
           <div className="typography-flat-row">

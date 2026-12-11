@@ -54,24 +54,28 @@ assert.deepEqual(sorted.recent.map((item) => item.taskId), ["new", "old"]);
 assert.equal(trayTaskLabel("   ", undefined), "未命名任务");
 assert.equal(trayTaskLabel(undefined, "snap"), "未命名任务 - snap");
 
-// 整行宽度有上限：长标题按预算截断，不是无限变宽
+// 整行宽度有上限（约原来 2/3）：长标题按预算截断，不是无限变宽
 const longTitle = "很长的会话标题".repeat(20);
 const longLabel = trayTaskLabel(longTitle, "space");
-assert.ok(Array.from(longLabel).length <= 34, longLabel);
+assert.ok(Array.from(longLabel).length <= 23, longLabel);
 assert.ok(longLabel.includes("…"), longLabel);
 assert.ok(longLabel.endsWith(" - space"), longLabel);
 
-// 长空间名单独截断，给标题留出可读长度
+// 空间名超过 8 字时不显示后缀，避免只剩 "2026120…" 这种分不清的前缀
 const longSpaceLabel = trayTaskLabel("把技术协议内容填写到规格书中", "20261209_恒逸微量水18套");
-assert.ok(Array.from(longSpaceLabel).length <= 34, longSpaceLabel);
-assert.ok(longSpaceLabel.includes(" - "), longSpaceLabel);
-assert.ok(Array.from(longSpaceLabel.split(" - ")[1]).length <= 14, longSpaceLabel);
-assert.ok(Array.from(longSpaceLabel.split(" - ")[0]).length >= 12, longSpaceLabel);
+assert.ok(Array.from(longSpaceLabel).length <= 23, longSpaceLabel);
+assert.ok(!longSpaceLabel.includes(" - "), longSpaceLabel);
+assert.equal(longSpaceLabel, "把技术协议内容填写到规格书中");
+
+// 短空间名仍保留后缀，标题让出对应宽度
+const shortSpaceLabel = trayTaskLabel("把技术协议内容填写到规格书中", "snap");
+assert.equal(shortSpaceLabel, "把技术协议内容填写到规格书中 - snap");
+assert.ok(Array.from(shortSpaceLabel).length <= 23, shortSpaceLabel);
 
 // 代理对按码点截断，不产生半个字符
 const emojiTitle = "😀".repeat(80);
 const emojiLabel = trayTaskLabel(emojiTitle);
-assert.ok(Array.from(emojiLabel).length <= 34, emojiLabel);
+assert.ok(Array.from(emojiLabel).length <= 23, emojiLabel);
 assert.ok(emojiLabel.endsWith("…"));
 assert.equal(truncateMenuText("😀😀😀", 3), "😀😀😀");
 

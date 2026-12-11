@@ -23,6 +23,16 @@ export const DEFAULT_CODE_FONT_FAMILY = '"Cascadia Code", Consolas, "JetBrains M
 export const READING_FONT_FAMILY = '"Source Serif 4 Reading", "Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, Georgia, serif';
 export const FONT_SETTINGS_EVENT = "mybuddy-font-settings-changed";
 
+/**
+ * Windows 注册表兜底的字体枚举会把「Arial Italic」这类**字面名**当成字体族返回；一旦被存成
+ * 界面/回复字体，整站拉丁文本会变斜体（中文缺字形回退成直立体），看起来像样式全线坏了。
+ * 渲染时直接忽略这种值，回落到系统默认，避免一个坏设置把界面钉死。
+ */
+const STYLE_VARIANT_FAMILY = /(?:\bitalic\b|\boblique\b)\s*$/iu;
+function usableFamily(family: string): string {
+  return STYLE_VARIANT_FAMILY.test(family) ? "" : family;
+}
+
 const LEGACY_PCT = [85, 92, 100, 110, 125] as const;
 
 export interface AppliedFontSettings {
@@ -88,9 +98,9 @@ export function applyFontSettings(input: Partial<AppliedFontSettings>): AppliedF
   applied = resolveFontSettings({ ...applied, ...input });
 
   const root = document.documentElement;
-  const uiFamily = applied.uiFontFamily.trim();
+  const uiFamily = usableFamily(applied.uiFontFamily.trim());
   const codeFamily = applied.codeFontFamily.trim();
-  const replyFamily = applied.replyFontFamily.trim();
+  const replyFamily = usableFamily(applied.replyFontFamily.trim());
   root.style.setProperty("--font-ui", uiFamily ? `${uiFamily}, ${DEFAULT_UI_FONT_FAMILY}` : DEFAULT_UI_FONT_FAMILY);
   root.style.setProperty("--font-mono", codeFamily ? `${codeFamily}, ${DEFAULT_CODE_FONT_FAMILY}` : DEFAULT_CODE_FONT_FAMILY);
   root.style.setProperty("--font-ui-size", `${applied.uiFontSize}px`);

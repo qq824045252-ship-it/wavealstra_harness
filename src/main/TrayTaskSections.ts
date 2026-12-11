@@ -28,10 +28,10 @@ export interface TrayTaskSectionsInput {
 export const TRAY_RUNNING_LIMIT = 3;
 export const TRAY_RECENT_LIMIT = 3;
 export const TRAY_MORE_LIMIT = 5;
-/** 整行预算：菜单不能设最大宽度，只能把文字压进这个长度。 */
-const MAX_LABEL_LENGTH = 34;
-/** 空间名单独留一截，避免长空间名把标题挤成一个字。 */
-const MAX_SPACE_LENGTH = 14;
+/** 整行预算：菜单不能设最大宽度，只能把文字压进这个长度（当前约为原来 2/3）。 */
+const MAX_LABEL_LENGTH = 23;
+/** 空间名最多占 8 字；更长的空间名截断后只剩日期前缀，索性不显示后缀，把宽度让给标题。 */
+const MAX_SPACE_LENGTH = 8;
 const MIN_TITLE_LENGTH = 12;
 
 /**
@@ -76,8 +76,10 @@ export function buildTrayTaskSections(input: TrayTaskSectionsInput): TrayTaskSec
 /** 单行菜单文案：`标题 - 空间名`，按总预算给标题和空间名分配长度。 */
 export function trayTaskLabel(title: string | undefined, spaceName?: string): string {
   const safeTitle = normalizeMenuText(title) || "未命名任务";
-  const safeSpace = truncateMenuText(normalizeMenuText(spaceName), MAX_SPACE_LENGTH);
-  if (!safeSpace) return truncateMenuText(safeTitle, MAX_LABEL_LENGTH);
+  const safeSpace = normalizeMenuText(spaceName);
+  if (!safeSpace || codePointLength(safeSpace) > MAX_SPACE_LENGTH) {
+    return truncateMenuText(safeTitle, MAX_LABEL_LENGTH);
+  }
   const titleBudget = Math.max(
     MIN_TITLE_LENGTH,
     MAX_LABEL_LENGTH - 3 - codePointLength(safeSpace),

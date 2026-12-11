@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { IconArrowUpRight, IconGlobe, IconRefresh, IconTarget, IconX } from "@/components/common/icons";
+import { IconArrowUpRight, IconClipNote, IconGlobe, IconRefresh, IconTarget, IconX } from "@/components/common/icons";
 import HtmlEditButton from "./HtmlEditButton";
 
 interface Props {
@@ -29,6 +29,14 @@ interface Props {
     disabledReason?: string;
     onToggle: () => void;
   };
+  /**
+   * 网页剪藏到笔记：右栏工具栏里的图标入口（替代原先浮在网页上的文字条）。
+   * disabledReason 有值时按钮 disabled —— 没有可剪藏的网页 / 剪藏能力未加载。
+   */
+  clipNote?: {
+    disabledReason?: string;
+    onOpen: () => void;
+  };
 }
 
 /**
@@ -47,6 +55,7 @@ export default function BrowserNavBar({
   onNavigate,
   openDisabled = false,
   captureMode,
+  clipNote,
   htmlEdit,
 }: Props): React.JSX.Element {
   const [draft, setDraft] = useState(url);
@@ -190,6 +199,19 @@ export default function BrowserNavBar({
           onClick={captureMode.onToggle}
         >
           <IconTarget size={15} />
+        </button>
+      )}
+      {clipNote && (
+        <button
+          type="button"
+          className="icon-btn clip-note-btn"
+          title={clipNote.disabledReason ?? "剪藏到笔记"}
+          aria-label="剪藏到笔记"
+          aria-description={clipNote.disabledReason}
+          disabled={Boolean(clipNote.disabledReason)}
+          onClick={clipNote.onOpen}
+        >
+          <IconClipNote size={15} />
         </button>
       )}
       <button
