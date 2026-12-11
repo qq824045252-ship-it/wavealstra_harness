@@ -1048,7 +1048,7 @@
   border: 1px solid var(--border-strong);
   border-radius: 4px;
   background: transparent;
-  color: var(--surface-main);
+  color: var(--palette-accent-ink, #fff);
   font: inherit;
   font-size: 9px;
   line-height: 1;
@@ -1974,8 +1974,8 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 10px 0;
+  gap: 9px;
+  padding: 12px 12px 0;
   border-bottom: 1px solid var(--border);
 }
 
@@ -2101,6 +2101,7 @@
 
 /* 4 页签：下划线式，不再用整块分隔背景。 */
 .mb-stream .mb-tabs {
+  height: 34px;
   gap: 2px;
   padding: 0;
   border: 0;
@@ -2111,6 +2112,9 @@
 .mb-stream .mb-tab {
   position: relative;
   flex: 0 0 auto;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
   padding: 7px 8px;
   border-radius: 0;
   background: transparent;
@@ -2184,7 +2188,8 @@
 }
 
 .mb-stream .mb-row {
-  padding: 10px 74px 10px 26px;
+  /* 右侧不再预留空槽：hover 快捷操作浮在行上，平时让文字吃满宽度。 */
+  padding: 10px 11px 10px 26px;
   border-radius: 9px;
   gap: 2px;
 }
@@ -2243,6 +2248,17 @@
   max-width: none;
   font-size: 13px;
   font-weight: 500;
+}
+
+.mb-stream .mb-row.is-unread .mb-row-from,
+.mb-stream .mb-row.is-unread .mb-row-subject {
+  color: var(--fg);
+  font-weight: 650;
+}
+
+.mb-stream .mb-row-time {
+  font-size: 11.5px;
+  color: var(--fg-muted);
 }
 
 .mb-row-line-2 {
@@ -2308,6 +2324,10 @@
   opacity: 0;
 }
 
+.mb-stream .mb-row:hover .mb-row-meta {
+  opacity: 0;
+}
+
 /* ---------- 阅读区顶栏 ---------- */
 .mb-detail-toolbar {
   flex: none;
@@ -2317,6 +2337,38 @@
   gap: 6px;
   padding: 0 16px;
   border-bottom: 1px solid var(--border);
+}
+
+/* 顶栏图标：无边框、透明底，和效果图一致；hover 才给底部反馈。 */
+.mb-detail-toolbar .mb-icon-btn {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-secondary);
+}
+
+.mb-detail-toolbar .mb-icon-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
+.mb-detail-scroll {
+  padding: 22px 30px 34px;
+}
+
+.mb-detail-scroll > * {
+  width: 100%;
+  max-width: 780px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.mb-detail-subject {
+  font-size: 20px;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
 }
 
 .mb-primary-btn {
@@ -2329,6 +2381,7 @@
   font: inherit;
   font-size: 12.5px;
   font-weight: 600;
+  line-height: 1;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -2497,6 +2550,22 @@
   background: var(--surface-sidebar);
   box-shadow: 0 -6px 20px rgb(15 23 42 / 5%);
   animation: mb-dock-slide 140ms ease-out;
+}
+
+.mb-reply-dock > * {
+  width: 100%;
+  max-width: 740px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.mb-reply-dock-meta {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--fg-muted);
 }
 
 @keyframes mb-dock-slide {
@@ -2799,4 +2868,46 @@
   gap: 8px;
   padding: 8px 12px;
   border-top: 1px solid var(--border);
+}
+
+/* 列表/阅读区滚动条：平时隐形，hover 才出现，避免常驻灰条。 */
+.mb-rows,
+.mb-detail-scroll,
+.mb-drawer-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.mb-rows:hover,
+.mb-detail-scroll:hover,
+.mb-drawer-scroll:hover {
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.mb-rows::-webkit-scrollbar,
+.mb-detail-scroll::-webkit-scrollbar,
+.mb-drawer-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.mb-rows::-webkit-scrollbar-track,
+.mb-detail-scroll::-webkit-scrollbar-track,
+.mb-drawer-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.mb-rows::-webkit-scrollbar-thumb,
+.mb-detail-scroll::-webkit-scrollbar-thumb,
+.mb-drawer-scroll::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
+  background-color: transparent;
+}
+
+.mb-rows:hover::-webkit-scrollbar-thumb,
+.mb-detail-scroll:hover::-webkit-scrollbar-thumb,
+.mb-drawer-scroll:hover::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
 }

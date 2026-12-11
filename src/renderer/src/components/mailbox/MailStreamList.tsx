@@ -5,8 +5,11 @@ import type { MailAccount, MailCounts, MailFlagAction, MailGroup, MailListResult
 import { formatMailTime } from "./mailFormat";
 
 export const LIST_WIDTH_MIN = 280;
-export const LIST_WIDTH_MAX = 560;
-export const LIST_WIDTH_DEFAULT = 340;
+export const LIST_WIDTH_MAX = 520;
+export const LIST_WIDTH_DEFAULT = 356;
+
+/** 账号没有自定义颜色时，按顺序给一组可区分的点色（和效果图一致）。 */
+const DOT_COLORS = ["#2563eb", "#0d9488", "#d97706", "#7c3aed", "#dc2626", "#0891b2"];
 
 export type MailTab = "all" | "unread" | "starred" | "sent";
 export type MailScope = { type: "all" | "group" | "account"; id: string | null };
@@ -195,8 +198,11 @@ function MailStreamList({
     estimateSize: () => 88,
     overscan: 8,
   });
-  const accountColor = (accountId: string): string | null =>
-    accounts.find((account) => account.id === accountId)?.color ?? "var(--palette-accent)";
+  const accountColor = (accountId: string): string | null => {
+    const index = accounts.findIndex((account) => account.id === accountId);
+    if (index < 0) return null;
+    return accounts[index].color ?? DOT_COLORS[index % DOT_COLORS.length];
+  };
   const showAccountDot = scope.type !== "account";
 
   useEffect(() => {

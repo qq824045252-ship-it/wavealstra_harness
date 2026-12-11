@@ -259,7 +259,7 @@ function MailDetailView({
     <article className="mb-detail" aria-label="邮件阅读区">
       <header className="mb-detail-toolbar">
         <button type="button" className="mb-primary-btn" disabled={!head} onClick={openReply}>
-          <UiIcon name="mail" size={12} />
+          <UiIcon name="arrow-left" size={12} />
           回复
         </button>
         <button
@@ -495,24 +495,10 @@ function MailDetailView({
               模型暂不可用，已填入本地模板草稿；请按实际情况修改后再发送。
             </p>
           )}
-          <div className="mb-reply-dock-fields">
-            <input
-              className="mb-reply-to"
-              type="text"
-              value={replyTo}
-              aria-label="回复收件人"
-              placeholder="收件人 name@example.com"
-              onChange={(event) => setReplyTo(event.target.value)}
-            />
-            <input
-              className="mb-reply-subject"
-              type="text"
-              value={replySubject}
-              aria-label="回复主题"
-              placeholder="主题"
-              onChange={(event) => setReplySubject(event.target.value)}
-            />
-          </div>
+          {/* 和效果图一致：吸底栏只留正文输入，收件人/主题取自当前邮件。 */}
+          <p className="mb-reply-dock-meta" title={`${replyTo} · ${replySubject}`}>
+            收件人 {replyTo || "（未填）"} · {replySubject || "（无主题）"}
+          </p>
           <textarea
             ref={replyBodyRef}
             className="mb-reply-textarea"
