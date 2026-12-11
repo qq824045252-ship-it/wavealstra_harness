@@ -1572,6 +1572,16 @@ html[data-theme="dark"] .extension-top-bar {
   justify-content: flex-start;
 }
 
+/*
+ * 会话长列表的原生虚拟化：滚出视口的行跳过渲染/重排，但保留估算高度。
+ * 不用 JS 虚拟列表，是因为聊天区依赖 PrependScrollAnchor 的真实行位置做
+ * 「加载更早消息时锚点不跳」，卸载离屏行会直接破坏那套测量。
+ */
+.message-list > [role="listitem"] {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 140px;
+}
+
 .chat-pin-tail-space {
   height: 0;
   pointer-events: none;
