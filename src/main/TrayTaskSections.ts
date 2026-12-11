@@ -10,6 +10,8 @@ export interface TrayTaskMenuItem {
 export interface TrayTaskSections {
   running: TrayTaskMenuItem[];
   recent: TrayTaskMenuItem[];
+  /** 「更多」子菜单：最近任务之后继续列出的会话。 */
+  more: TrayTaskMenuItem[];
 }
 
 export interface TrayTaskSectionsInput {
@@ -20,17 +22,23 @@ export interface TrayTaskSectionsInput {
   runningTaskIds: readonly string[];
   runningLimit?: number;
   recentLimit?: number;
+  moreLimit?: number;
 }
 
 export const TRAY_RUNNING_LIMIT = 3;
-export const TRAY_RECENT_LIMIT = 5;
-const MAX_TITLE_LENGTH = 36;
-const MAX_LABEL_LENGTH = 52;
+export const TRAY_RECENT_LIMIT = 3;
+export const TRAY_MORE_LIMIT = 5;
+/** 整行预算：菜单不能设最大宽度，只能把文字压进这个长度。 */
+const MAX_LABEL_LENGTH = 34;
+/** 空间名单独留一截，避免长空间名把标题挤成一个字。 */
+const MAX_SPACE_LENGTH = 14;
+const MIN_TITLE_LENGTH = 12;
 
 /**
- * 组装托盘菜单的「正在运行 / 最近任务」两段。
+ * 组装托盘菜单的「正在运行 / 最近任务 / 更多」三段。
  *
  * - 运行中按运行集合过滤，最近任务排除运行中的行，避免同一条会话出现两次；
+ * - 最近任务只取前 3 条，其余 5 条进「更多」子菜单，菜单不会越用越长；
  * - 已归档任务、已归档空间（含祖先归档）里的任务不进菜单：它们已从侧栏隐藏；
  * - 标题压成单行并截断：Windows 菜单不会自动换行，超长标题会把菜单撑到屏幕外；
  * - 空间名从 spaces 解析，任务未绑定空间时只显示标题。
@@ -51,23 +59,30 @@ export function buildTrayTaskSections(input: TrayTaskSectionsInput): TrayTaskSec
     taskId: task.id,
     label: trayTaskLabel(task.title, task.spaceId ? spaceNames.get(task.spaceId) : undefined),
   });
+  const recent = ordered.filter((task) => !runningIds.has(task.id));
+  const recentLimit = input.recentLimit ?? TRAY_RECENT_LIMIT;
   return {
     running: ordered
       .filter((task) => runningIds.has(task.id))
       .slice(0, input.runningLimit ?? TRAY_RUNNING_LIMIT)
       .map(toItem),
-    recent: ordered
-      .filter((task) => !runningIds.has(task.id))
-      .slice(0, input.recentLimit ?? TRAY_RECENT_LIMIT)
+    recent: recent.slice(0, recentLimit).map(toItem),
+    more: recent
+      .slice(recentLimit, recentLimit + (input.moreLimit ?? TRAY_MORE_LIMIT))
       .map(toItem),
   };
 }
 
-/** 单行菜单文案：`标题 - 空间名`，各自截断后再拼总长。 */
+/** 单行菜单文案：`标题 - 空间名`，按总预算给标题和空间名分配长度。 */
 export function trayTaskLabel(title: string | undefined, spaceName?: string): string {
-  const safeTitle = truncateMenuText(normalizeMenuText(title) || "未命名任务", MAX_TITLE_LENGTH);
-  const safeSpace = normalizeMenuText(spaceName);
-  return truncateMenuText(safeSpace ? `${safeTitle} - ${safeSpace}` : safeTitle, MAX_LABEL_LENGTH);
+  const safeTitle = normalizeMenuText(title) || "未命名任务";
+  const safeSpace = truncateMenuText(normalizeMenuText(spaceName), MAX_SPACE_LENGTH);
+  if (!safeSpace) return truncateMenuText(safeTitle, MAX_LABEL_LENGTH);
+  const titleBudget = Math.max(
+    MIN_TITLE_LENGTH,
+    MAX_LABEL_LENGTH - 3 - codePointLength(safeSpace),
+  );
+  return `${truncateMenuText(safeTitle, titleBudget)} - ${safeSpace}`;
 }
 
 /** 多行/多空白的会话标题压成菜单能显示的一行。 */
@@ -80,4 +95,8 @@ export function truncateMenuText(text: string, maxLength: number): string {
   const characters = Array.from(text);
   if (characters.length <= maxLength) return text;
   return `${characters.slice(0, Math.max(1, maxLength - 1)).join("")}…`;
+}
+
+function codePointLength(text: string): number {
+  return Array.from(text).length;
 }

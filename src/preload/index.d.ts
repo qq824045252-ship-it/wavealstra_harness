@@ -460,11 +460,9 @@ export interface PreloadApi {
     dismissAll: () => Promise<void>;
     onChanged: (callback: (event: NotificationChangedEvent) => void) => () => void;
   };
-  /** 系统托盘菜单导航：打开指定会话 / 新对话 / 任务列表。 */
+  /** 系统托盘菜单导航：打开指定会话。 */
   tray: {
     onOpenTask: (callback: (taskId: string) => void) => () => void;
-    onNewTask: (callback: () => void) => () => void;
-    onOpenTaskBoard: (callback: () => void) => () => void;
   };
   /** 对话分支（Branch in new task）：窄 API，不暴露 SessionManager/路径（§6.1） */
   conversationBranch: {

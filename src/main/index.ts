@@ -523,7 +523,7 @@ function showClientInterface(): void {
 }
 
 /**
- * 托盘菜单的界面导航（打开某条会话 / 新对话 / 任务列表）。
+ * 托盘菜单的界面导航（打开某条会话）。
  *
  * 刚 show 出来的窗口可能还在加载首帧，此时直接 send 会被渲染进程丢掉；
  * 加载中就等 did-finish-load 再补发一次，避免点击菜单没反应。
@@ -543,7 +543,7 @@ function sendClientNavigation(channel: string, payload: unknown): void {
  * 托盘菜单的任务段与导航入口。普通窗口与常驻（无窗口）两种托盘初始化共用，
  * 避免常驻模式先起的托盘漏掉「正在运行 / 最近任务」。
  */
-function trayTaskOptions(): Pick<TrayServiceOptions, "tasks" | "onOpenTask" | "onNewTask" | "onOpenTaskBoard"> {
+function trayTaskOptions(): Pick<TrayServiceOptions, "tasks" | "onOpenTask"> {
   return {
     // 菜单每次弹出才读数：托盘常驻期间会话会不断新增、运行状态也会变，不能缓存成启动快照。
     tasks: () => buildTrayTaskSections({
@@ -552,8 +552,6 @@ function trayTaskOptions(): Pick<TrayServiceOptions, "tasks" | "onOpenTask" | "o
       runningTaskIds: agentService.listRunningTaskIds(),
     }),
     onOpenTask: (taskId) => { showClientInterface(); sendClientNavigation(TrayIpc.openTask, taskId); },
-    onNewTask: () => { showClientInterface(); sendClientNavigation(TrayIpc.newTask, null); },
-    onOpenTaskBoard: () => { showClientInterface(); sendClientNavigation(TrayIpc.openTaskBoard, null); },
   };
 }
 

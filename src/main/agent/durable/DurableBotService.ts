@@ -34,6 +34,7 @@ import { emptyMcpFilterResult } from "../../mcp/McpModeFilter";
 import { toNativeMcpConfig } from "../../mcp/NativeMcpConfig";
 import { McpCredentialBackend } from "../../mcp/McpCredentialBackend";
 import { DurableBotRuntime, type DurableBotOptions } from "./DurableBotRuntime";
+import { collectRunningTaskIds } from "./RunningTaskIds";
 import { DURABLE_TURN_LIMIT_MESSAGE } from "./DurableRunLimits";
 import type { AnswerRoutingService } from "../AnswerRoutingService";
 import type { DurableCompactionOutcome, ProductCompactionSettings } from "./context/types";
@@ -214,6 +215,21 @@ export class DurableBotService {
     const admissions = this.admissions.get(taskId);
     return Boolean(snapshot?.busy || snapshot?.queued || this.opening.has(taskId)
       || admissions && Array.from(admissions.values()).some(controller => !controller?.signal.aborted));
+  }
+
+  /** 托盘「正在运行」：已打开且 busy/queued、运行时正在打开、或仍有未中止准入的任务。 */
+  runningTaskIds(): string[] {
+    return collectRunningTaskIds({
+      live: Array.from(this.opened, ([taskId, bot]) => ({
+        taskId,
+        running: Boolean(bot.runtime.snapshot?.busy || bot.runtime.snapshot?.queued),
+      })),
+      opening: this.opening.keys(),
+      admissions: Array.from(this.admissions, ([taskId, pending]) => ({
+        taskId,
+        running: Array.from(pending.values()).some((controller) => !controller?.signal.aborted),
+      })),
+    });
   }
   cwd(taskId: string): string | undefined { return this.workspaceMove(taskId)?.to_cwd ?? this.binding(taskId)?.cwd; }
   liveConversationId(taskId: string): string | undefined { return this.opened.get(taskId)?.runtime.snapshot.conversationId; }

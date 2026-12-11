@@ -302,8 +302,6 @@ function createRuntimeHarness() {
     externalAgent: new EventChannel<ExternalAgentUiEvent>(),
     cron: new EventChannel<unknown>(),
     trayOpenTask: new EventChannel<string>(),
-    trayNewTask: new EventChannel<void>(),
-    trayTaskBoard: new EventChannel<void>(),
     artifactCreated: new EventChannel<ArtifactCreatedEvent>(),
     artifactUpdated: new EventChannel<ArtifactUpdatedEvent>(),
     artifactRemoved: new EventChannel<ArtifactRemovedEvent>(),
@@ -348,8 +346,6 @@ function createRuntimeHarness() {
     cron: { onEvent: channels.cron.subscribe },
     tray: {
       onOpenTask: channels.trayOpenTask.subscribe,
-      onNewTask: channels.trayNewTask.subscribe,
-      onOpenTaskBoard: channels.trayTaskBoard.subscribe,
     },
     artifactDomain: {
       onCreated: channels.artifactCreated.subscribe,
@@ -386,8 +382,6 @@ function createRuntimeHarness() {
         attachSelectionToChat: () => calls.push("selection_attach"),
         setActiveTask: (id: string, _focus: unknown, options?: { revealInSidebar?: boolean }) =>
           calls.push(`open:${id}:${options?.revealInSidebar === true}`),
-        newTask: () => calls.push("new_task"),
-        setPage: (page: string) => calls.push(`page:${page}`),
       }) as unknown as AppState,
   );
   const context: AppContext = {
@@ -853,9 +847,6 @@ async function testTrayMenuNavigationRunsThroughStore(): Promise<void> {
   harness.channels.trayOpenTask.emit("task-missing");
   await settleAsyncReads();
   assert.deepEqual(harness.calls, [], "DB 里也不存在的会话不打开空白对话");
-  harness.channels.trayNewTask.emit();
-  harness.channels.trayTaskBoard.emit();
-  assert.deepEqual(harness.calls, ["new_task", "page:task-board"], "新对话与全部任务各走既有 store 动作");
   dispose();
   harness.calls.splice(0);
   harness.channels.trayOpenTask.emit("task-a");

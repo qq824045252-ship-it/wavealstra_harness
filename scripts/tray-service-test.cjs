@@ -164,18 +164,25 @@ app.whenReady().then(() => {
   // 菜单数据每次弹出都重读：这里用可变对象模拟主进程实时数据
   const taskSections = {
     running: [{ taskId: "run-1", label: "正在跑的会话 - snap" }],
-    recent: [{ taskId: "recent-1", label: "最近的会话 - 微量水" }],
+    recent: [
+      { taskId: "recent-1", label: "最近的会话一 - 微量水" },
+      { taskId: "recent-2", label: "最近的会话二 - 微量水" },
+      { taskId: "recent-3", label: "最近的会话三 - 微量水" },
+    ],
+    more: [
+      { taskId: "more-1", label: "更多会话一 - snap" },
+      { taskId: "more-2", label: "更多会话二 - snap" },
+      { taskId: "more-3", label: "更多会话三 - snap" },
+      { taskId: "more-4", label: "更多会话四 - snap" },
+      { taskId: "more-5", label: "更多会话五 - snap" },
+    ],
   };
   const openedTaskIds = [];
-  let newTaskClicks = 0;
-  let boardClicks = 0;
   const menuSvc = new TrayService();
   menuSvc.initialize(menuWin, {
     createTray: () => spy,
     tasks: () => taskSections,
     onOpenTask: (taskId) => openedTaskIds.push(taskId),
-    onNewTask: () => { newTaskClicks += 1; },
-    onOpenTaskBoard: () => { boardClicks += 1; },
   });
   const openMenu = () => {
     if (resolveTrayPlatformBehavior().menuBinding === "setContextMenu") menuSvc.refreshMenu();
@@ -191,23 +198,28 @@ app.whenReady().then(() => {
   const menuItems = () => (spy.menu?.items ?? []).filter((item) => item.type !== "separator");
   const menuLabels = () => menuItems().map((item) => item.label).filter(Boolean);
   const labels = menuLabels();
-  assert("托盘菜单包含 正在运行/最近任务/新对话/显示/退出",
-    ["正在运行", "最近任务", "新对话", "显示 MyBuddy", "退出"].every(label => labels.includes(label)), labels.join("|"));
+  assert("托盘菜单包含 正在运行/最近任务/更多/显示/刷新/退出",
+    ["正在运行", "最近任务", "更多", "显示 MyBuddy", "刷新界面", "退出"].every(label => labels.includes(label)), labels.join("|"));
+  assert("菜单不再有 新对话/全部任务",
+    !labels.includes("新对话") && !labels.includes("全部任务"), labels.join("|"));
   // 参考图顺序：运行段在最近段之前，任务条目紧跟各自的小标题
   const indexOf = (label) => labels.indexOf(label);
   assert("正在运行段落排在最前且带运行中的会话",
     indexOf("正在运行") === 0 && indexOf("正在跑的会话 - snap") === 1, labels.join("|"));
-  assert("最近任务段落排在运行段之后且带最近会话",
+  assert("最近任务段落排在运行段之后且带 3 条最近会话",
     indexOf("最近任务") > indexOf("正在跑的会话 - snap") &&
-      indexOf("最近的会话 - 微量水") === indexOf("最近任务") + 1 &&
-      indexOf("更多") === indexOf("最近的会话 - 微量水") + 1, labels.join("|"));
-  assert("新对话 在 更多 之后、显示 MyBuddy 之前",
-    indexOf("新对话") > indexOf("更多") && indexOf("新对话") < indexOf("显示 MyBuddy"), labels.join("|"));
+      indexOf("最近的会话一 - 微量水") === indexOf("最近任务") + 1 &&
+      indexOf("最近的会话三 - 微量水") === indexOf("最近任务") + 3 &&
+      indexOf("更多") === indexOf("最近的会话三 - 微量水") + 1, labels.join("|"));
+  assert("刷新界面紧跟显示 MyBuddy",
+    indexOf("刷新界面") === indexOf("显示 MyBuddy") + 1, labels.join("|"));
   const moreItem = menuItems().find((item) => item.label === "更多");
   const moreLabels = (moreItem?.submenu?.items ?? []).map((item) => item.label).filter(Boolean);
-  assert("更多子菜单包含 全部任务/刷新界面",
-    ["全部任务", "刷新界面"].every(label => moreLabels.includes(label)), moreLabels.join("|"));
-  assert("刷新不再占用顶层菜单", !labels.includes("刷新") && !labels.includes("刷新界面"));
+  assert("更多子菜单显示其余 5 条任务",
+    moreLabels.length === 5 && moreLabels[0] === "更多会话一 - snap" && moreLabels[4] === "更多会话五 - snap",
+    moreLabels.join("|"));
+  assert("更多里不再混入 全部任务/刷新界面",
+    !moreLabels.includes("全部任务") && !moreLabels.includes("刷新界面"), moreLabels.join("|"));
 
   // 点击任务条目 → 主进程回调拿到会话 id
   const runningItem = menuItems().find((item) => item.label === "正在跑的会话 - snap");
@@ -217,13 +229,16 @@ app.whenReady().then(() => {
   }
   // 菜单数据每次弹出重新读取：运行中的会话结束后不再显示在运行段
   taskSections.running = [];
-  taskSections.recent = [{ taskId: "recent-2", label: "结束后的会话 - snap" }];
+  taskSections.recent = [{ taskId: "recent-9", label: "结束后的会话 - snap" }];
+  taskSections.more = [];
   openMenu();
   const refreshedLabels = menuLabels();
   assert("重新弹出菜单会读取最新任务数据",
     refreshedLabels.includes("暂无正在运行的任务") &&
       refreshedLabels.includes("结束后的会话 - snap") &&
       !refreshedLabels.includes("正在跑的会话 - snap"), refreshedLabels.join("|"));
+  assert("没有更多任务时不显示空的「更多」子菜单",
+    !refreshedLabels.includes("更多"), refreshedLabels.join("|"));
   menuSvc.dispose();
   menuWin.destroy();
 

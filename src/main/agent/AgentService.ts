@@ -5382,9 +5382,12 @@ export class AgentService {
     );
   }
 
-  /** 托盘「正在运行」用：当前有提示词回合在途的会话 id。 */
+  /** 托盘「正在运行」用：durable 运行时在跑/排队、正在打开或正在手动压缩的会话 id。 */
   listRunningTaskIds(): string[] {
-    return this.promptExecution.runningTaskIds();
+    const ids = new Set(this.promptExecution.runningTaskIds());
+    for (const taskId of this.durableBots?.runningTaskIds() ?? []) ids.add(taskId);
+    for (const taskId of this.manualCompactions.keys()) ids.add(taskId);
+    return [...ids];
   }
 
   async loadTaskHistory(taskId: string, beforeEntryId?: TaskHistoryTarget, source: "stored" | "current" = "stored"): Promise<TaskHistoryDto> {

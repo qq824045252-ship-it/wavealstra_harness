@@ -52,16 +52,4 @@ export function bindTrayEvents(binding: RuntimeBinding): void {
   };
 
   addCleanup(api.tray?.onOpenTask(openTask));
-  addCleanup(
-    api.tray?.onNewTask(() => {
-      if (!isActive()) return;
-      get().newTask();
-    }),
-  );
-  addCleanup(
-    api.tray?.onOpenTaskBoard(() => {
-      if (!isActive()) return;
-      get().setPage("task-board");
-    }),
-  );
 }

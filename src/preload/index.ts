@@ -762,16 +762,6 @@ const api = {
       ipcRenderer.on(TrayIpc.openTask, handler);
       return () => ipcRenderer.removeListener(TrayIpc.openTask, handler);
     },
-    onNewTask: (callback: () => void): (() => void) => {
-      const handler = (): void => callback();
-      ipcRenderer.on(TrayIpc.newTask, handler);
-      return () => ipcRenderer.removeListener(TrayIpc.newTask, handler);
-    },
-    onOpenTaskBoard: (callback: () => void): (() => void) => {
-      const handler = (): void => callback();
-      ipcRenderer.on(TrayIpc.openTaskBoard, handler);
-      return () => ipcRenderer.removeListener(TrayIpc.openTaskBoard, handler);
-    },
   },
 
   /** 对话分支（Branch in new task）：只暴露窄 API，SessionManager/路径不可达（§6.1） */

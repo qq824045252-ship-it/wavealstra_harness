@@ -30,6 +30,7 @@ assert.deepEqual(sections.recent, [
   { taskId: "t2", label: "上一条会话 带换行 - 微量水" },
   { taskId: "t3", label: "没有空间的会话" },
 ]);
+assert.deepEqual(sections.more, []);
 
 // 运行中的会话不能同时出现在最近任务里（同一个会话只占一行）
 const duplicate = buildTrayTaskSections({
@@ -39,6 +40,7 @@ const duplicate = buildTrayTaskSections({
 });
 assert.equal(duplicate.running.length, 1);
 assert.equal(duplicate.recent.length, 0);
+assert.equal(duplicate.more.length, 0);
 
 // updatedAt 重新排序：调用方传入乱序也按最近更新在前
 const sorted = buildTrayTaskSections({
@@ -52,29 +54,42 @@ assert.deepEqual(sorted.recent.map((item) => item.taskId), ["new", "old"]);
 assert.equal(trayTaskLabel("   ", undefined), "未命名任务");
 assert.equal(trayTaskLabel(undefined, "snap"), "未命名任务 - snap");
 
-// 超长标题压到单行上限，整条 label 不超过 52 个字符
+// 整行宽度有上限：长标题按预算截断，不是无限变宽
 const longTitle = "很长的会话标题".repeat(20);
 const longLabel = trayTaskLabel(longTitle, "space");
-assert.ok(Array.from(longLabel).length <= 52, longLabel);
+assert.ok(Array.from(longLabel).length <= 34, longLabel);
 assert.ok(longLabel.includes("…"), longLabel);
 assert.ok(longLabel.endsWith(" - space"), longLabel);
+
+// 长空间名单独截断，给标题留出可读长度
+const longSpaceLabel = trayTaskLabel("把技术协议内容填写到规格书中", "20261209_恒逸微量水18套");
+assert.ok(Array.from(longSpaceLabel).length <= 34, longSpaceLabel);
+assert.ok(longSpaceLabel.includes(" - "), longSpaceLabel);
+assert.ok(Array.from(longSpaceLabel.split(" - ")[1]).length <= 14, longSpaceLabel);
+assert.ok(Array.from(longSpaceLabel.split(" - ")[0]).length >= 12, longSpaceLabel);
 
 // 代理对按码点截断，不产生半个字符
 const emojiTitle = "😀".repeat(80);
 const emojiLabel = trayTaskLabel(emojiTitle);
-assert.ok(Array.from(emojiLabel).length <= 36, emojiLabel);
+assert.ok(Array.from(emojiLabel).length <= 34, emojiLabel);
 assert.ok(emojiLabel.endsWith("…"));
 assert.equal(truncateMenuText("😀😀😀", 3), "😀😀😀");
 
-// 条数上限：运行中 3 条、最近 5 条
-const manyTasks = Array.from({ length: 10 }, (_, index) =>
+// 分段：运行中 3 条、最近 3 条、更多 5 条，互不重复
+const manyTasks = Array.from({ length: 20 }, (_, index) =>
   task(`m${index}`, `会话 ${index}`, null, 1000 - index),
 );
-const limited = buildTrayTaskSections({ tasks: manyTasks, spaces: [], runningTaskIds: ["m0", "m1", "m2", "m3"] });
+const limited = buildTrayTaskSections({
+  tasks: manyTasks,
+  spaces: [],
+  runningTaskIds: ["m0", "m1", "m2", "m3"],
+});
 assert.equal(limited.running.length, 3);
-assert.equal(limited.recent.length, 5);
+assert.equal(limited.recent.length, 3);
+assert.equal(limited.more.length, 5);
 assert.deepEqual(limited.running.map((item) => item.taskId), ["m0", "m1", "m2"]);
-assert.deepEqual(limited.recent.map((item) => item.taskId), ["m4", "m5", "m6", "m7", "m8"]);
+assert.deepEqual(limited.recent.map((item) => item.taskId), ["m4", "m5", "m6"]);
+assert.deepEqual(limited.more.map((item) => item.taskId), ["m7", "m8", "m9", "m10", "m11"]);
 
 const customLimits = buildTrayTaskSections({
   tasks: manyTasks,
@@ -82,9 +97,11 @@ const customLimits = buildTrayTaskSections({
   runningTaskIds: ["m0", "m1"],
   runningLimit: 1,
   recentLimit: 2,
+  moreLimit: 2,
 });
 assert.deepEqual(customLimits.running.map((item) => item.taskId), ["m0"]);
 assert.deepEqual(customLimits.recent.map((item) => item.taskId), ["m2", "m3"]);
+assert.deepEqual(customLimits.more.map((item) => item.taskId), ["m4", "m5"]);
 
 // 未匹配到空间名时退化为纯标题
 const orphanSpace = buildTrayTaskSections({
@@ -109,5 +126,6 @@ const archived = buildTrayTaskSections({
 });
 assert.deepEqual(archived.running, []);
 assert.deepEqual(archived.recent, [{ taskId: "a3", label: "正常会话" }]);
+assert.deepEqual(archived.more, []);
 
 console.log("tray-task-sections: ok");
