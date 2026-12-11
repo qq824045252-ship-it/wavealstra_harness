@@ -222,4 +222,47 @@ console.log("== 5) 自检只读（dry-run 无副作用） ==");
   }
 }
 
+console.log("== 6) 统一邮箱：imap 来源改读侧栏邮箱 ==");
+{
+  const calls: Array<{ kind: "list" | "body"; options?: unknown }> = [];
+  let tool: CapturedTool | undefined;
+  const mailbox = {
+    list: (options?: unknown) => {
+      calls.push({ kind: "list", options });
+      return [{ id: "m1", accountLabel: "公司邮箱", subject: "Q4 发票请确认", from: "财务部",
+        receivedAt: 1_700_000_000_000, snippet: "附件是发票。", unread: true }];
+    },
+    readBody: async (query: unknown) => {
+      calls.push({ kind: "body", options: query });
+      return { id: "m1", subject: "Q4 发票请确认", text: "您好，本季度发票见附件。", truncated: false, attachments: ["invoice.pdf"] };
+    },
+  };
+  const base = { google: { read: async () => ({}) },
+    discovery: { readRss: async () => ({}), readDream: () => ({}), exploreDream: async () => ({}) } };
+  const invoke = (target: CapturedTool | undefined, signal: AbortSignal, text: string, input: Record<string, unknown>) =>
+    withDurableExecution({
+      execution: { taskId: DOTS_TASK_ID, executionId: "exec", assistantMessageId: "assistant" },
+      cwd: process.cwd(), runId: "run", native: {} as never,
+      context: { abortSignal: signal } as never,
+      foregroundInputs: [{ id: "user-message-1", text, entryId: 1 }],
+    }, () => target!.execute("call", input, signal)) as Promise<{ details?: unknown }>;
+  dotsResidentExtension({ ...base, mailbox } as never, () => ({}))({
+    registerTool: (registered: CapturedTool) => { tool = registered; },
+  } as never);
+  const signal = new AbortController().signal;
+  const listed = await invoke(tool, signal, "最近有什么邮件", { source: "imap" });
+  check("默认按 limit=10 列统一邮箱最近邮件", calls.at(-1)?.kind === "list"
+    && (calls.at(-1)?.options as { limit?: number } | undefined)?.limit === 10);
+  check("列表结果原样回给模型", Array.isArray(listed.details) && (listed.details as unknown[]).length === 1);
+  const body = await invoke(tool, signal, "把 Q4 发票那封的正文给我", { source: "imap", mail: "Q4 发票" });
+  check("要正文时按 id/关键词追读", calls.at(-1)?.kind === "body"
+    && (calls.at(-1)?.options as { id?: string } | undefined)?.id === "Q4 发票");
+  check("正文回执带可读正文", Boolean((body.details as { text?: string } | undefined)?.text?.includes("发票")));
+  // 邮箱端口没接上时给可读提示，不静默返回空
+  let bare: CapturedTool | undefined;
+  dotsResidentExtension(base as never, () => ({}))({ registerTool: (registered: CapturedTool) => { bare = registered; } } as never);
+  const missing = await invoke(bare, signal, "看看我的邮件", { source: "imap" });
+  check("统一邮箱未接入时如实说明", Boolean((missing.details as { message?: string } | undefined)?.message?.includes("尚未接入")));
+}
+
 console.log(`\ndots-resident: ${passed} checks PASS`);

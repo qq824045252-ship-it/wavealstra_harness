@@ -1,9 +1,7 @@
-import { lookup, resolveMx, resolveSrv } from "node:dns/promises";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { safeStorage } from "electron";
-import { inferImapPreset, matchMxToImapPreset, type DotsImapAccount, type DotsImapSettings } from "../../../shared/dots-residents";
-import type { DotsImapAccountState, DotsImapCredentialState, DotsImapDiscoveredServer } from "../../../shared/dots-imap-auth";
+import type { DotsImapAccount, DotsImapSettings } from "../../../shared/dots-residents";
 import type { DotsResidentSelfTestOutcome } from "../DotsResidentRegistry";
 import { ImapClient, type ImapLogin, type ImapMessageHeader } from "./imap/ImapClient";
 import { fetchCalDavEvents, type CalDavEvent, type CalDavHttp } from "./imap/CalDavClient";
@@ -23,107 +21,6 @@ export async function readImapSecrets(dir: string): Promise<Record<string, ImapS
     if (!raw.ciphertext) return {};
     return JSON.parse(safeStorage.decryptString(Buffer.from(raw.ciphertext, "base64"))) as Record<string, ImapSecrets>;
   } catch { return {}; }
-}
-
-async function writeImapSecrets(dir: string, secrets: Record<string, ImapSecrets>): Promise<void> {
-  if (!safeStorage.isEncryptionAvailable()) throw new Error("当前系统不支持安全存储，无法保存邮箱密码。");
-  await mkdir(join(dir, "dots"), { recursive: true });
-  await writeFile(secretsFile(dir), JSON.stringify({ version: 1,
-    ciphertext: safeStorage.encryptString(JSON.stringify(secrets)).toString("base64") }), "utf8");
-}
-
-export async function saveImapCredential(dir: string, accountId: string, secrets: ImapSecrets): Promise<void> {
-  const all = await readImapSecrets(dir);
-  all[accountId] = { ...all[accountId], ...secrets };
-  await writeImapSecrets(dir, all);
-}
-
-export async function clearImapCredential(dir: string, accountId: string): Promise<void> {
-  const all = await readImapSecrets(dir);
-  delete all[accountId];
-  if (Object.keys(all).length) await writeImapSecrets(dir, all);
-  else await rm(secretsFile(dir), { force: true });
-}
-
-export async function imapCredentialState(dir: string, accounts: DotsImapAccount[]): Promise<DotsImapCredentialState> {
-  const secrets = await readImapSecrets(dir);
-  const stored: DotsImapAccountState[] = accounts.map(account => ({
-    id: account.id,
-    hasPassword: Boolean(secrets[account.id]?.password),
-    hasCalDavPassword: Boolean(secrets[account.id]?.caldavPassword),
-  }));
-  return { encryptionAvailable: safeStorage.isEncryptionAvailable(), accounts: stored };
-}
-
-export interface ImapDnsPorts {
-  resolveSrv?: (hostname: string) => Promise<Array<{ name: string; port: number; priority: number }>>;
-  resolveMx?: (domain: string) => Promise<Array<{ exchange: string; priority: number }>>;
-  lookup?: (hostname: string) => Promise<unknown>;
-}
-
-/**
- * Discover IMAP server settings from an email address or domain:
- * 1) Known consumer/enterprise preset table
- * 2) RFC 6186 `_imaps._tcp.<domain>` SRV record
- * 3) Domain MX record mapped to major enterprise mail providers (Tencent/NetEase/Aliyun/Feishu/Google/M365)
- * 4) Resolvable `imap.<domain>` / `mail.<domain>` fallback
- */
-export async function discoverImapServer(
-  emailOrDomain: string,
-  dnsPorts: ImapDnsPorts = {},
-): Promise<DotsImapDiscoveredServer | null> {
-  const cleaned = emailOrDomain.trim().toLowerCase();
-  if (!cleaned) return null;
-  const preset = inferImapPreset(cleaned);
-  if (preset) return { ...preset, source: "preset" };
-
-  const at = cleaned.lastIndexOf("@");
-  const domain = at >= 0 ? cleaned.slice(at + 1) : cleaned;
-  if (!domain || !domain.includes(".") || domain.includes("@")) return null;
-
-  const srvFn = dnsPorts.resolveSrv ?? (h => resolveSrv(h));
-  const mxFn = dnsPorts.resolveMx ?? (d => resolveMx(d));
-  const lookupFn = dnsPorts.lookup ?? (h => lookup(h));
-
-  try {
-    const srvRecords = await srvFn(`_imaps._tcp.${domain}`);
-    const best = [...srvRecords].sort((a, b) => a.priority - b.priority).find(r => r.name && r.name !== ".");
-    if (best) {
-      return {
-        provider: domain,
-        host: best.name.replace(/\.$/u, ""),
-        port: best.port || 993,
-        secure: true,
-        authGuide: "请使用该邮箱的客户端专用密码或授权码（若无单独设置，可尝试邮箱登录密码）。",
-        source: "srv",
-      };
-    }
-  } catch { /* no SRV record */ }
-
-  try {
-    const mxRecords = await mxFn(domain);
-    const sorted = [...mxRecords].sort((a, b) => a.priority - b.priority);
-    for (const mx of sorted) {
-      const matched = matchMxToImapPreset(mx.exchange);
-      if (matched) return { ...matched, source: "mx" };
-    }
-  } catch { /* no MX record */ }
-
-  for (const candidate of [`imap.${domain}`, `mail.${domain}`]) {
-    try {
-      await lookupFn(candidate);
-      return {
-        provider: domain,
-        host: candidate,
-        port: 993,
-        secure: true,
-        authGuide: "已按域名推导出可能的主机名，请填入邮箱密码或专用授权码并点「立即测试」确认。",
-        source: "dns-guess",
-      };
-    } catch { /* try next candidate */ }
-  }
-
-  return null;
 }
 
 export interface MailSummary extends ImapMessageHeader {}

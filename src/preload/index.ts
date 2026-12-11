@@ -9,7 +9,6 @@ import { DotsGoogleIpc, type DotsGoogleApi } from "../shared/dots-google";
 import { DotsDiscoveryIpc, type DotsDiscoveryApi } from "../shared/dots-discovery";
 import { DotsResidentIpc, type DotsResidentApi, type DotsResidentTestRequest, type DotsResidentTestResult } from "../shared/dots-resident-test";
 import { DotsGitHubAuthIpc, type DotsGitHubAuthApi } from "../shared/dots-github-auth";
-import { DotsImapAuthIpc, type DotsImapAuthApi } from "../shared/dots-imap-auth";
 import { MailIpc, type MailApi, type MailChangedEvent } from "../shared/mail-ipc";
 import { DotsRenewalIpc, type DotsRenewalApi } from "../shared/dots-renewals";
 import { DotsTodoIpc } from "../shared/agent-ipc";
@@ -1631,14 +1630,6 @@ const api = {
     clearToken: () => ipcRenderer.invoke(DotsGitHubAuthIpc.clearToken),
     listRepos: () => ipcRenderer.invoke(DotsGitHubAuthIpc.listRepos),
   } satisfies DotsGitHubAuthApi,
-  /** IMAP/CalDAV 凭据：只回「有没有存」，明文只在主进程 safeStorage 里进出。 */
-  dotsImapAuth: {
-    state: () => ipcRenderer.invoke(DotsImapAuthIpc.state),
-    save: (request: { accountId: string; password?: string; caldavPassword?: string }) =>
-      ipcRenderer.invoke(DotsImapAuthIpc.save, request),
-    clear: (accountId: string) => ipcRenderer.invoke(DotsImapAuthIpc.clear, accountId),
-    discover: (emailOrDomain: string) => ipcRenderer.invoke(DotsImapAuthIpc.discover, emailOrDomain),
-  } satisfies DotsImapAuthApi,
   /** 邮箱：聚合视图、正文、发信、AI 起草与 Dots 追踪。凭据只回状态，不回明文。 */
   mail: {
     snapshot: () => ipcRenderer.invoke(MailIpc.snapshot),

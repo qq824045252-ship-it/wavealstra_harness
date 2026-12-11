@@ -170,8 +170,15 @@ async function main(): Promise<void> {
   assert.match(frame.outerHTML, /img-src data: cid:/, "默认只允许内嵌图片（拦外链追踪图）");
   {
     const { frameDocument } = await import("../src/renderer/src/components/mailbox/MailDetailView");
-    assert.match(frameDocument("<p>x</p>", false, "dark"), /mb-frame-height/, "正文脚本回传高度，外层才是唯一滚动条");
-    assert.match(frameDocument("<p>x</p>", false, "dark"), /script-src 'unsafe-inline'/, "高度脚本需要内联脚本放行");
+    const darkFrame = frameDocument("<p>x</p>", false, "dark");
+    assert.match(darkFrame, /mb-frame-height/, "正文脚本回传高度，外层才是唯一滚动条");
+    // 只放行带 nonce 的高度脚本：邮件正文自带的内联 <script> / onerror= 一律不执行。
+    const nonce = /script-src 'nonce-([a-f0-9]+)'/u.exec(darkFrame)?.[1];
+    assert.ok(nonce, "CSP 用 nonce 放行脚本，而不是 'unsafe-inline'");
+    assert.equal(darkFrame.includes("script-src 'unsafe-inline'"), false, "不再整段放行内联脚本");
+    assert.match(darkFrame, new RegExp(`<script nonce="${nonce}">`), "高度脚本带同一个 nonce");
+    const otherNonce = /script-src 'nonce-([a-f0-9]+)'/u.exec(frameDocument("<p>y</p>", false, "dark"))?.[1];
+    assert.notEqual(otherNonce, nonce, "每次渲染换一个 nonce");
     assert.match(frameDocument("<p>x</p>", false, "dark"), /#16181c/, "深色纸面用深色底，不再是硬编码浅色");
     assert.match(frameDocument("<p>x</p>", true, "light"), /img-src data: cid: https: http:/, "显式放行后才允许外链图片");
   }

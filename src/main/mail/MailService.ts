@@ -10,6 +10,8 @@ import type {
   MailGroupInput,
   MailListQuery,
   MailListResult,
+  MailFolderKind,
+  MailMessageSummary,
   MailMessageDetail,
   MailDiscoveredServer,
   MailOAuthConfigPatch,
@@ -80,6 +82,56 @@ export interface MailServiceDeps {
 }
 
 export type MailChangeReason = "sync" | "account" | "group" | "flags" | "ai" | "dots";
+
+/** Dots 常驻看到的只读邮件行：只有开了「允许 AI 读取」的账号会出现在这里。 */
+export interface MailDotsMail {
+  id: string;
+  accountId: string;
+  accountLabel: string;
+  folderKind: MailFolderKind;
+  subject: string;
+  from: string;
+  fromName: string;
+  fromAddress: string;
+  receivedAt: number;
+  snippet: string;
+  unread: boolean;
+}
+
+export interface MailDotsListQuery {
+  limit?: number;
+  folderKind?: "inbox" | "sent";
+  /** 关键词：主题 / 摘要 / 发件人（走本地 FTS，不联网）。 */
+  query?: string;
+}
+
+/** Dots 追读正文的结果：只读、不置已读，正文超长时截断。 */
+export interface MailDotsBody extends MailDotsMail {
+  text: string;
+  truncated: boolean;
+  attachments: string[];
+}
+
+/** 正文进模型上下文的硬上限：再长只给前 8k 字符，并标记截断。 */
+const DOTS_BODY_LIMIT = 8_000;
+
+/** 正文兜底：没有纯文本时把 HTML 压成可读文本（去脚本/样式/标签，解常见实体）。 */
+function htmlToPlainText(html: string): string {
+  return html
+    .replace(/<(script|style)[\s\S]*?<\/\1>/giu, " ")
+    .replace(/<br\s*\/?>/giu, "\n")
+    .replace(/<\/(?:p|div|li|tr|h[1-6])>/giu, "\n")
+    .replace(/<[^>]+>/gu, " ")
+    .replace(/&nbsp;/giu, " ")
+    .replace(/&lt;/giu, "<")
+    .replace(/&gt;/giu, ">")
+    .replace(/&quot;/giu, "\"")
+    .replace(/&#39;/giu, "'")
+    .replace(/&amp;/giu, "&")
+    .replace(/[ \t]+/gu, " ")
+    .replace(/\n{3,}/gu, "\n\n")
+    .trim();
+}
 
 /**
  * 邮箱领域服务：IPC 层只负责转发，业务判断（去重、预设补全、凭据落盘顺序）都在这里。
@@ -514,6 +566,88 @@ export class MailService {
       from: message.fromName || message.fromAddress,
       receivedAt: message.receivedAt,
     }));
+  }
+
+  /**
+   * Dots 常驻的统一邮箱只读口：直接查本地库，不发一个网络请求。
+   * 范围 = `listDotsAccounts()`（开了「允许 AI 读取」且未静音分组），IMAP / Gmail / Outlook 一视同仁。
+   */
+  listForDots(options: MailDotsListQuery = {}): MailDotsMail[] {
+    const accounts = this.deps.repository.listDotsAccounts();
+    if (!accounts.length) return [];
+    const limit = Math.min(Math.max(Math.trunc(options.limit ?? 10), 1), 50);
+    const accountIds = accounts.map((account) => account.id);
+    const wantsSent = options.folderKind === "sent";
+    const search = options.query?.trim();
+    if (!search) {
+      // 收件箱用 recentMessages（只取 inbox、按时间倒序）；发件箱走 sent 视图。
+      const rows = wantsSent
+        ? this.deps.repository.listMessages({ view: "sent", accountIds, limit, includeCounts: false }).messages
+        : this.deps.repository.recentMessages(accountIds, limit);
+      return rows.map((message) => this.toDotsMail(message));
+    }
+    const result = this.deps.repository.listMessages({
+      view: "all",
+      accountIds,
+      search,
+      limit,
+      includeCounts: false,
+    });
+    return result.messages
+      .filter((message) => (wantsSent ? message.folderKind === "sent" : message.folderKind !== "sent"))
+      .map((message) => this.toDotsMail(message));
+  }
+
+  /**
+   * Dots 追读正文：先按本地 id 定位，再按主题/关键词在最近邮件里匹配。
+   * 全程 `markRead: false`，正文优先命中本地缓存，读不到才由同步层拉一次。
+   */
+  async readBodyForDots(query: { id?: string; subject?: string; query?: string }): Promise<MailDotsBody | null> {
+    const readable = new Set(this.deps.repository.listDotsAccounts().map((account) => account.id));
+    if (!readable.size) return null;
+    const requestedId = query.id?.trim();
+    const resolved = requestedId ? this.deps.repository.resolveMessageId(requestedId) : undefined;
+    let row = resolved ? this.deps.repository.getMessageRow(resolved) : undefined;
+    if (row && !readable.has(row.accountId)) row = undefined;
+    if (!row) {
+      // id 解析不出来时把它当成关键词（模型常把主题当 id 传），再退到主题/整句。
+      const keyword = (query.subject ?? query.query ?? requestedId ?? "").trim().toLowerCase();
+      // 关键词为空时按「最近一封」兜底，避免模型拿不到任何正文。
+      const candidates = this.listForDots({ limit: 20, ...(keyword ? { query: keyword } : {}) });
+      const match = keyword
+        ? candidates.find((mail) => [mail.subject, mail.fromName, mail.fromAddress, mail.snippet]
+          .some((field) => field.toLowerCase().includes(keyword)))
+          ?? candidates[0]
+        : candidates[0];
+      row = match ? this.deps.repository.getMessageRow(match.id) : undefined;
+    }
+    if (!row) return null;
+    const detail = await this.detail(row.id, { markRead: false });
+    if (!detail) return null;
+    const raw = detail.bodyText?.trim() || htmlToPlainText(detail.bodyHtml ?? "");
+    const text = raw.length > DOTS_BODY_LIMIT ? raw.slice(0, DOTS_BODY_LIMIT) : raw;
+    return {
+      ...this.toDotsMail(detail),
+      text,
+      truncated: detail.bodyTruncated || raw.length > DOTS_BODY_LIMIT,
+      attachments: detail.attachments.map((attachment) => attachment.filename),
+    };
+  }
+
+  private toDotsMail(message: MailMessageSummary): MailDotsMail {
+    return {
+      id: message.id,
+      accountId: message.accountId,
+      accountLabel: message.accountLabel,
+      folderKind: message.folderKind,
+      subject: message.subject,
+      from: message.fromName || message.fromAddress,
+      fromName: message.fromName,
+      fromAddress: message.fromAddress,
+      receivedAt: message.receivedAt,
+      snippet: message.snippet,
+      unread: message.unread,
+    };
   }
 }
 

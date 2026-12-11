@@ -19,7 +19,6 @@ import type { UptimeCertResident } from "./residents/UptimeCertResident";
 import type { FolderWatcherResident } from "./residents/FolderWatcherResident";
 import type { ProcessWatchResident } from "./residents/ProcessWatchResident";
 import type { LogWatchResident } from "./residents/LogWatchResident";
-import type { ImapCaldavResident } from "./residents/ImapCaldavResident";
 import type { MeetingPrepResident } from "./residents/MeetingPrepResident";
 import type { WaitingForResident } from "./residents/WaitingForResident";
 import type { RenewalExpiryResident } from "./residents/RenewalExpiryResident";
@@ -48,6 +47,11 @@ export interface DotsResidentCapability {
   selfTest(context: DotsResidentSelfTestContext): Promise<DotsResidentSelfTestOutcome>;
 }
 
+/** 统一邮箱的只读自检：只查本地库，不发网络请求，也不改已读状态。 */
+export interface DotsMailboxProbe {
+  selfTest(signal: AbortSignal): Promise<DotsResidentSelfTestOutcome>;
+}
+
 export interface DotsResidentRegistryDependencies {
   settings: () => Partial<DotsSettings> | undefined;
   google: Pick<DotsGoogleReads, "read">;
@@ -66,7 +70,8 @@ export interface DotsResidentRegistryDependencies {
     folderWatcher?: FolderWatcherResident;
     processWatch?: ProcessWatchResident;
     logWatch?: LogWatchResident;
-    imap?: ImapCaldavResident;
+    /** 统一邮箱（侧栏「邮箱」模块）的只读自检；不再有独立的 IMAP 常驻。 */
+    mailbox?: DotsMailboxProbe;
     meetingPrep?: MeetingPrepResident;
     waitingFor?: WaitingForResident;
     renewals?: RenewalExpiryResident;
@@ -209,8 +214,7 @@ export class DotsResidentRegistry {
       selfTest: ({ request }) => residents.processWatch!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
     if (residents?.logWatch) capabilities.push({ id: "log-watch",
       selfTest: ({ request }) => residents.logWatch!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
-    if (residents?.imap) capabilities.push({ id: "imap",
-      selfTest: ({ request }) => residents.imap!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
+      if (residents?.mailbox) capabilities.push({ id: "imap", selfTest: ({ signal }) => residents.mailbox!.selfTest(signal) });
     if (residents?.meetingPrep) capabilities.push({ id: "meeting-prep", selfTest: ({ signal }) => residents.meetingPrep!.selfTest(signal) });
     if (residents?.waitingFor) capabilities.push({ id: "waiting-for", selfTest: ({ signal }) => residents.waitingFor!.selfTest(signal) });
     if (residents?.renewals) capabilities.push({ id: "renewals", selfTest: () => residents.renewals!.selfTest() });

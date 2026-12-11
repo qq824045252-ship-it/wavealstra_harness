@@ -242,15 +242,16 @@ import { UptimeCertResident } from "./dots/residents/UptimeCertResident";
 import { FolderWatcherResident } from "./dots/residents/FolderWatcherResident";
 import { ProcessWatchResident } from "./dots/residents/ProcessWatchResident";
 import { LogWatchResident } from "./dots/residents/LogWatchResident";
-import { ImapCaldavResident, clearImapCredential, discoverImapServer, imapCredentialState, readImapSecrets, saveImapCredential } from "./dots/residents/ImapCaldavResident";
+// 邮件已统一到侧栏邮箱，这里只剩 CalDAV 日历还读 Dots 自己的老账号表。
+import { ImapCaldavResident, readImapSecrets } from "./dots/residents/ImapCaldavResident";
 import { MeetingPrepResident } from "./dots/residents/MeetingPrepResident";
 import { WaitingForResident } from "./dots/residents/WaitingForResident";
 import { RenewalExpiryResident, SqliteRenewalStore } from "./dots/residents/RenewalExpiryResident";
 import { ParcelResident } from "./dots/residents/ParcelResident";
 import { ImDigestResident, ImMessageBuffer } from "./dots/residents/ImDigestResident";import { MediaFeedResident } from "./dots/residents/MediaFeedResident";import { ReadLaterResident, SqliteReadLaterStore } from "./dots/residents/ReadLaterResident";import { QuickDropResident } from "./dots/residents/QuickDropResident";import { FocusPulseResident, SqliteFocusStore } from "./dots/residents/FocusPulseResident";import { readActiveWindow } from "./platform/foreground-window";import { DailyBriefingResident, type BriefingSource } from "./dots/residents/DailyBriefingResident";
 import { DotsRenewalIpc } from "../shared/dots-renewals";
-import { DotsImapAuthIpc } from "../shared/dots-imap-auth";
-import { createMailRuntime, type MailPool } from "./mail/MailRuntime";
+import { createMailRuntime } from "./mail/MailRuntime";
+import type { MailService, MailDotsMail } from "./mail/MailService";
 import { registerMailIpc } from "./mail/registerMailIpc";
 import { DotsGitHubAuthIpc } from "../shared/dots-github-auth";
 import { DotsProactiveDelivery } from "./dots/DotsProactiveDelivery";
@@ -1147,20 +1148,26 @@ function registerIpc(): void {
   const dotsFolderWatcher = new FolderWatcherResident({ settings: () => normalizeDotsSettings(dotsSettings()).folderWatcher });
   const dotsProcessWatch = new ProcessWatchResident({ settings: () => normalizeDotsSettings(dotsSettings()).processWatch });
   const dotsLogWatch = new LogWatchResident({ settings: () => normalizeDotsSettings(dotsSettings()).logWatch });
-  // Dots 常驻与统一邮箱账号池共用一份账号表：邮箱模块里勾了 `allowDotsRead` 的账号
-  // 才会进 `mailPool`，隐私邮箱不参与常驻读取。mail 服务在下方初始化，闭包按需取值。
-  let mailPool: MailPool | null = null;
-  const dotsImapSettings = () => {
-    const base = normalizeDotsSettings(dotsSettings()).imap;
-    const extra = mailPool?.accounts() ?? [];
-    if (!extra.length) return base;
-    return { ...base, accounts: [...base.accounts, ...extra] };
-  };
-  const dotsImapSecrets = async () => ({
-    ...(await readImapSecrets(getMyBuddyDir())),
-    ...(mailPool ? await mailPool.secrets() : {}),
+  // 邮件统一走侧栏「邮箱」模块（MailService 直读本地库，覆盖 IMAP / Gmail / Outlook），
+  // Dots 不再自己连 IMAP；`dotsImap` 只剩 CalDAV 日历这一条老路径，账号表也只读 Dots 自己的配置。
+  // mail 服务在下方初始化，闭包按需取值。
+  let mailService: MailService | null = null;
+  const dotsImap = new ImapCaldavResident({
+    settings: () => normalizeDotsSettings(dotsSettings()).imap,
+    secrets: () => readImapSecrets(getMyBuddyDir()),
   });
-  const dotsImap = new ImapCaldavResident({ settings: dotsImapSettings, secrets: dotsImapSecrets });
+  /** Dots 侧的邮件只读口：只覆盖邮箱模块里开了「允许 AI 读取」的账号，零网络请求。 */
+  const dotsMailList = (options: { limit?: number; folderKind?: "inbox" | "sent"; query?: string }): MailDotsMail[] =>
+    mailService?.listForDots(options) ?? [];
+  /** 主题归一：比对「发出去的有没有回音」时，Re: / 回复: 前缀不算新信息。 */
+  const normalizeMailSubject = (subject: string): string =>
+    subject.replace(/^(?:(?:re|fw|fwd|回复|转发)[:：]\s*)+/iu, "").trim().toLowerCase();
+  /** 交给对话工具与常驻能力的统一邮箱只读口（实现见 MailService.listForDots / readBodyForDots）。 */
+  const dotsMailboxReads = {
+    list: (options?: { limit?: number; folderKind?: "inbox" | "sent"; query?: string }) => dotsMailList(options ?? {}),
+    readBody: async (query: { id?: string; subject?: string; query?: string }) =>
+      mailService?.readBodyForDots(query) ?? null,
+  };
   // 会前备忘的数据源：Google 日历/邮箱 + IMAP 邮件 + 待办收件箱。
   const preparedEvents = async (signal: AbortSignal) => {
     const calendar = await dotsResidentReads.read({ source: "calendar", days: 1 }, [], Date.now(), signal).catch(() => ({ accounts: [] as Array<Record<string, unknown>> }));
@@ -1187,15 +1194,9 @@ function registerIpc(): void {
   const dotsMeetingPrep = new MeetingPrepResident({ settings: () => normalizeDotsSettings(dotsSettings()).meetingPrep,
     ports: {
       events: signal => preparedEvents(signal),
-      mails: async (query, signal) => {
-        const settings = normalizeDotsSettings(dotsSettings());
-        const items: Array<{ subject: string; from: string }> = [];
-        for (const account of settings.imap.enabled ? settings.imap.accounts : []) {
-          const mails = await dotsImap.mails(account, 3, signal).catch(() => []);
-          items.push(...mails.map(mail => ({ subject: mail.subject, from: mail.from })));
-        }
-        return items.filter(item => !query || `${item.subject} ${item.from}`.toLowerCase().includes(query.toLowerCase())).slice(0, 3);
-      },
+      // 会前要看的相关邮件：直接从统一邮箱本地库按主题关键词取，不再现场连 IMAP。
+      mails: async query =>
+        dotsMailList({ query: query?.slice(0, 60), limit: 3 }).map(mail => ({ subject: mail.subject, from: mail.from })),
       // 记忆检索端口尚未接线：MemoryKernel 需要一个明确的只读检索口，接线前这里保持空数组。
       memories: async () => [],
       todos: async () => (await todoInboxService.listAsync({ statuses: ["inbox", "doing"], limit: 20 }))
@@ -1204,20 +1205,23 @@ function registerIpc(): void {
   // 「发出去了没回音」：发件箱最后几封 vs 收件箱是否出现回复。
   const dotsWaitingFor = new WaitingForResident({ settings: () => normalizeDotsSettings(dotsSettings()).waitingFor,
     ports: {
-      sentMails: async signal => {
-        const settings = normalizeDotsSettings(dotsSettings());
-        const items = [];
-        for (const account of settings.imap.enabled ? settings.imap.accounts : []) {
-          const inbox = await dotsImap.mails(account, 20, signal).catch(() => []);
-          const subjects = new Set(inbox.map(mail => mail.subject.replace(/^(?:re|回复)[:：]\s*/iu, "").trim().toLowerCase()));
-          const sent = await dotsImap.mails(account, 5, signal, "Sent").catch(() => []);
-          for (const mail of sent) {
-            const key = mail.subject.replace(/^(?:re|回复)[:：]\s*/iu, "").trim().toLowerCase();
-            items.push({ kind: "mail" as const, key: `imap-sent:${account.id}:${mail.uid}`, title: mail.subject || "无主题",
-              since: Date.parse(mail.date) || Date.now(), replied: subjects.has(key) });
-          }
+      // 「发出去的有没有回音」：统一邮箱本地库里的发件箱 vs 同账号收件箱主题比对，零网络。
+      sentMails: async () => {
+        const sent = dotsMailList({ folderKind: "sent", limit: 5 });
+        if (!sent.length) return [];
+        const inboxByAccount = new Map<string, Set<string>>();
+        for (const mail of dotsMailList({ folderKind: "inbox", limit: 40 })) {
+          const subjects = inboxByAccount.get(mail.accountId) ?? new Set<string>();
+          subjects.add(normalizeMailSubject(mail.subject));
+          inboxByAccount.set(mail.accountId, subjects);
         }
-        return items;
+        return sent.map(mail => ({
+          kind: "mail" as const,
+          key: `mail-sent:${mail.id}`,
+          title: mail.subject || "无主题",
+          since: mail.receivedAt || Date.now(),
+          replied: inboxByAccount.get(mail.accountId)?.has(normalizeMailSubject(mail.subject)) ?? false,
+        }));
       },
       reviewRequests: async () => [],
       delegations: async () => [],
@@ -1249,27 +1253,7 @@ function registerIpc(): void {
     assertGoogleSettingsSender(event);
     return listUserGitHubRepos(getMyBuddyDir());
   });
-  // IMAP/CalDAV 密码：safeStorage 加密后存 dots/imap-accounts.json，settings.json 里只有主机与账号名。
-  ipcMain.handle(DotsImapAuthIpc.state, async event => { assertGoogleSettingsSender(event);
-    return imapCredentialState(getMyBuddyDir(), normalizeDotsSettings(dotsSettings()).imap.accounts); });
-  ipcMain.handle(DotsImapAuthIpc.save, async (event, request: { accountId?: string; password?: string; caldavPassword?: string }) => {
-    assertGoogleSettingsSender(event);
-    if (!request || typeof request.accountId !== "string" || !request.accountId.trim()) throw new Error("请指定要保存凭据的账号。");
-    await saveImapCredential(getMyBuddyDir(), request.accountId.trim(), {
-      ...(typeof request.password === "string" && request.password ? { password: request.password } : {}),
-      ...(typeof request.caldavPassword === "string" && request.caldavPassword ? { caldavPassword: request.caldavPassword } : {}),
-    });
-    return imapCredentialState(getMyBuddyDir(), normalizeDotsSettings(dotsSettings()).imap.accounts);
-  });
-  ipcMain.handle(DotsImapAuthIpc.clear, async (event, accountId: unknown) => {
-    assertGoogleSettingsSender(event);
-    if (typeof accountId === "string") await clearImapCredential(getMyBuddyDir(), accountId);
-    return imapCredentialState(getMyBuddyDir(), normalizeDotsSettings(dotsSettings()).imap.accounts);
-  });
-  ipcMain.handle(DotsImapAuthIpc.discover, async (event, emailOrDomain: unknown) => {
-    assertGoogleSettingsSender(event);
-    return typeof emailOrDomain === "string" ? discoverImapServer(emailOrDomain) : null;
-  });
+  // Dots 不再有自己的邮箱账号/密码表单：账号在侧栏「邮箱」模块管理，密码走 MailCredentialStore。
   // ---------------------------------------------------------------- 邮箱（mail:*）
   const mail = createMailRuntime({
     db: db.connection,
@@ -1279,8 +1263,8 @@ function registerIpc(): void {
     broadcast: broadcastToWindows,
     onQuit: fn => app.once("before-quit", fn),
   });
-  // 把统一账号池交给上面的 Dots 常驻闭包；只有 allowDotsRead 的账号会出现。
-  mailPool = mail.pool;
+  // 把统一邮箱服务交给上面的 Dots 常驻闭包：只有开了「允许 AI 读取」的账号会出现。
+  mailService = mail.service;
   registerMailIpc({ ipcMain, service: mail.service, assertSender: assertGoogleSettingsSender });
   // #20 到期台账：#21 快递单号来自 settings，#6 IM 消息进内存缓冲。
   const dotsRenewalStore = new SqliteRenewalStore(db.connection);
@@ -1305,9 +1289,8 @@ function registerIpc(): void {
         .slice(0, 3)
         .map(c => `${c.city} ${Math.round(c.current!)}°C${c.condition ? ` ${c.condition}` : ""}`);
       return lines.length ? lines.join("；") : undefined; } },
-    { id: "imap", label: "邮箱", section: "todos", read: async signal => {
-      const result = await dotsImap.read(signal) as { accounts?: Array<{ account?: string; mails?: Array<{ subject?: string; from?: string }> }> };
-      const mails = (result.accounts ?? []).flatMap(a => (a.mails ?? []).map(m => `${m.subject || "无主题"}`));
+    { id: "imap", label: "邮箱", section: "todos", read: async () => {
+      const mails = dotsMailList({ limit: 10 }).map(mail => mail.subject || "无主题");
       return mails.length ? `最近 ${mails.length} 封：${mails.slice(0, 3).join("；")}` : undefined; } },
     { id: "todos", label: "待办", section: "todos", read: async () => {
       const list = await todoInboxService.listAsync({ statuses: ["inbox", "doing"], limit: 10 });
@@ -1362,7 +1345,7 @@ function registerIpc(): void {
     workspaceHygiene: dotsWorkspaceHygiene, multiRepoPulse: dotsMultiRepoPulse, memoryGardener: dotsMemoryGardener,
     github: dotsGitHubResident, webWatch: dotsWebWatchResident, uptime: dotsUptimeResident,
     folderWatcher: dotsFolderWatcher, processWatch: dotsProcessWatch, logWatch: dotsLogWatch,
-    imap: dotsImap, meetingPrep: dotsMeetingPrep, waitingFor: dotsWaitingFor,
+    mailbox: dotsMailboxReads, meetingPrep: dotsMeetingPrep, waitingFor: dotsWaitingFor,
     mediaFeed: dotsMediaFeed, readLater: dotsReadLater, quickDrop: dotsQuickDrop,
     focusPulse: dotsFocusPulse, dailyBriefing: dotsDailyBriefing,
     renewals: dotsRenewals, parcel: dotsParcel, imDigest: dotsImDigest,
@@ -1391,7 +1374,6 @@ function registerIpc(): void {
       listRenewals: () => dotsRenewalStore.list().map(r => ({ id: r.id, title: r.title })),
       removeRenewal: id => dotsRenewalStore.remove(id),
       listMyGitHubRepos: () => listUserGitHubRepos(getMyBuddyDir()),
-      discoverImapServer: email => discoverImapServer(email),
       saveQuickDropTodo: async input => {
         const created = await todoInboxService.createAsync({ title: input.title, body: input.body });
         return { id: created.id, title: created.title };
@@ -1420,7 +1402,22 @@ function registerIpc(): void {
     workspaceHygiene: dotsWorkspaceHygiene, multiRepoPulse: dotsMultiRepoPulse, memoryGardener: dotsMemoryGardener,
     github: dotsGitHubResident, webWatch: dotsWebWatchResident, uptime: dotsUptimeResident,
     folderWatcher: dotsFolderWatcher, processWatch: dotsProcessWatch, logWatch: dotsLogWatch,
-    imap: dotsImap, meetingPrep: dotsMeetingPrep, waitingFor: dotsWaitingFor,
+    mailbox: { selfTest: async () => {
+      const accounts = mailService?.dotsAccounts() ?? [];
+      const mails = dotsMailList({ limit: 3 });
+      const ready = accounts.length > 0 && mails.length > 0;
+      return { status: ready ? "pass" as const : "warn" as const,
+        summary: accounts.length
+          ? `统一邮箱可读：${accounts.length} 个账号、最近 ${mails.length} 封邮件`
+          : "侧栏邮箱里还没有开启「允许 AI 读取」的账号",
+        checks: [
+          { name: "已授权账号", ok: accounts.length > 0,
+            detail: accounts.length ? accounts.map(account => account.label).join("、") : "请到邮箱模块的账号设置里打开「允许 AI 读取」" },
+          { name: "本地邮件", ok: mails.length > 0,
+            detail: mails.length ? "直接读本地库，不发网络请求" : "先在邮箱模块同步一次邮件" },
+        ],
+        samples: mails.map(mail => ({ title: mail.subject || "无主题", subtitle: mail.from })) };
+    } }, meetingPrep: dotsMeetingPrep, waitingFor: dotsWaitingFor,
     renewals: dotsRenewals, parcel: dotsParcel, imDigest: dotsImDigest,
     mediaFeed: dotsMediaFeed, readLater: dotsReadLater, quickDrop: dotsQuickDrop,
     focusPulse: dotsFocusPulse, dailyBriefing: dotsDailyBriefing } });
@@ -1434,7 +1431,6 @@ function registerIpc(): void {
   // 常驻能力后台巡检：一个 unref 的分钟级定时器，按各能力的 checkMinutes 决定本轮该跑谁；
   // 跟进暂停（followupMode === "paused"）时整体静默，只保留设置页的「立即测试」。
   const lastResidentRun = new Map<string, number>();
-  const seenImapUids = new Set<string>();
   const residentDeliver = (notice: { key: string; title: string; body: string;
     source: "Weather" | "Usage" | "Clipboard" | "WorkspaceHygiene" | "RepoPulse" | "MemoryGardener"
       | "GitHub" | "WebWatch" | "Uptime" | "FolderWatch" | "ProcessWatch" | "LogWatch"
@@ -1476,8 +1472,6 @@ function registerIpc(): void {
     else dotsFolderWatcher.dispose();
     if (settings.logWatch.enabled && due("log-watch", settings.logWatch.checkMinutes))
       await dotsLogWatch.runCycle(token.signal, residentDeliver).catch(() => undefined);
-    if (settings.imap.enabled && due("imap", settings.imap.checkMinutes))
-      await dotsImap.runCycle(token.signal, residentDeliver, seenImapUids).catch(() => undefined);
     if (settings.meetingPrep.enabled && due("meeting-prep", settings.meetingPrep.checkMinutes))
       await dotsMeetingPrep.runCycle(token.signal, residentDeliver).catch(() => undefined);
     if (settings.waitingFor.enabled && due("waiting-for", settings.waitingFor.checkMinutes))

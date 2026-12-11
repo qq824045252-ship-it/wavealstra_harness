@@ -8,9 +8,20 @@ import { formatAddress, formatFileSize, formatMailDateTime, parseAddressList } f
  * 正文 iframe 的外壳：注入 CSP，默认只允许内联样式与内嵌图片。
  * 外链图片（追踪像素）必须由用户点「显示外部图片」才放行。
  *
- * `script-src 'unsafe-inline'` 只服务于末尾那段「把 scrollHeight 报给父页面」的脚本；
- * 沙箱不给同源权限，邮件里的脚本拿不到宿主 DOM，也不能读登录态。
+ * 脚本只放行带 nonce 的那段「把 scrollHeight 报给父页面」的内联脚本；邮件正文自带的
+ * `<script>` / `onerror=` 没有 nonce，一条都执行不了。沙箱本来就不给同源权限，这层
+ * nonce 再把「同源脚本」这条路也堵死。
  */
+function frameNonce(): string {
+  const bytes = new Uint8Array(16);
+  try {
+    globalThis.crypto.getRandomValues(bytes);
+  } catch {
+    for (let index = 0; index < bytes.length; index += 1) bytes[index] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export function frameDocument(
   html: string,
   allowRemoteImages: boolean,
@@ -21,15 +32,16 @@ export function frameDocument(
     ? "background:#ffffff;color:#1f242d"
     : "background:#16181c;color:#e8e4dc";
   const linkColor = paper === "light" ? "#0b5fff" : "#8ab4ff";
+  const nonce = frameNonce();
   // 正文高度由脚本回传；父页面据此撑开 iframe，右侧只留外层一条滚动条。
-  const resizeScript = `<script>(function(){`
+  const resizeScript = `<script nonce="${nonce}">(function(){`
     + `function post(){try{parent.postMessage({type:"mb-frame-height",height:Math.ceil(document.documentElement.scrollHeight)},"*");}catch(e){}}`
     + `addEventListener("load",post);`
     + `if(typeof ResizeObserver!=="undefined"){new ResizeObserver(post).observe(document.documentElement);}`
     + `setTimeout(post,60);setTimeout(post,400);`
     + `})();</script>`;
   const head = [
-    `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${imgSources}; style-src 'unsafe-inline'; font-src data:; media-src data:; script-src 'unsafe-inline'">`,
+    `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${imgSources}; style-src 'unsafe-inline'; font-src data:; media-src data:; script-src 'nonce-${nonce}'">`,
     `<meta name="referrer" content="no-referrer">`,
     `<base target="_blank">`,
     `<style>html,body{margin:0;${palette}}html{overflow:hidden}`
@@ -122,6 +134,8 @@ function MailDetailView({
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const replyFormRef = useRef<HTMLFormElement | null>(null);
   const replyBodyRef = useRef<HTMLTextAreaElement | null>(null);
+  /** 发送函数每次渲染都会重建；放进 ref，全局 keydown 才不会跟着每次输入重绑。 */
+  const sendRef = useRef<() => Promise<void>>(async () => undefined);
 
   // 头部优先用完整详情，没有就退回列表行；正文区单独等详情。
   const head = detail ?? summary;
@@ -167,12 +181,12 @@ function MailDetailView({
       }
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
-        void send();
+        void sendRef.current();
       }
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  });
+  }, [replyOpen, replyBusy]);
 
   // 换邮件时清掉上一封测出的高度，避免新正文套着旧高度闪一下。
   useEffect(() => {
@@ -251,6 +265,10 @@ function MailDetailView({
       setReplyBody("");
     }
   };
+  // 让全局 keydown 始终调用最新的 send（它依赖 head / 正文 / 收件人，不能塞进依赖数组）。
+  useEffect(() => {
+    sendRef.current = send;
+  });
 
   /** 需要完整详情（正文/附件/分类）的动作等详情回来再启用；回复与归档用列表行就够。 */
   const noMessageId = !detail?.id;

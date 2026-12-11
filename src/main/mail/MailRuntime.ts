@@ -22,29 +22,6 @@ import {
   migrateLegacyForAccounts,
   saveMailCredential,
 } from "./MailCredentialStore";
-import type { MailAccount } from "../../shared/mail-domain";
-import type { DotsImapAccount } from "../../shared/dots-residents";
-
-/** 交给 Dots 常驻闭包的账号池；只有开了「允许 Dots 读取」的账号会出现。 */
-export interface MailPool {
-  accounts: () => DotsImapAccount[];
-  secrets: () => Promise<Record<string, { password?: string }>>;
-}
-
-/** 统一邮箱账号 → Dots 常驻账号；id 加 `mail:` 前缀，避免和 Dots 自有账号撞号。 */
-function toDotsImapAccount(account: MailAccount): DotsImapAccount {
-  if (!account.imap) throw new Error(`邮箱 ${account.email} 还没有配置 IMAP 服务器。`);
-  return {
-    id: `mail:${account.id}`,
-    label: account.label,
-    imap: {
-      host: account.imap.host,
-      port: account.imap.port,
-      secure: account.imap.secure,
-      user: account.username ?? account.email,
-    },
-  };
-}
 
 export interface MailRuntimeDeps {
   db: Database.Database;
@@ -63,7 +40,6 @@ export interface MailRuntimeDeps {
 export interface MailRuntime {
   service: MailService;
   sync: MailSyncService;
-  pool: MailPool;
 }
 
 /**
@@ -146,19 +122,6 @@ export function createMailRuntime(deps: MailRuntimeDeps): MailRuntime {
   void migrateLegacyForAccounts(dir, repository.listAccounts(), normalizeDotsSettings(deps.settings()).imap.accounts)
     .then(migrated => { if (migrated.length) console.info(`[mail] 已迁移 Dots IMAP 凭据：${migrated.join(", ")}`); })
     .catch(error => console.warn("[mail] 旧 IMAP 凭据迁移失败（不影响新账号）：", error));
-  const readable = (): MailAccount[] => service.dotsAccounts().filter(account => account.imap);
-  return {
-    service,
-    sync,
-    pool: {
-      accounts: () => readable().map(toDotsImapAccount),
-      secrets: async () => {
-        const entries = await Promise.all(readable().map(async (account) => {
-          const stored = await credentials.read(account.id);
-          return [`mail:${account.id}`, { password: stored?.password }] as const;
-        }));
-        return Object.fromEntries(entries);
-      },
-    },
-  };
+  // Dots 侧不再走 IMAP 常驻：它直接读 service.listForDots / readBodyForDots（只读本地库）。
+  return { service, sync };
 }

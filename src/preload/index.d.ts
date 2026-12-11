@@ -5,7 +5,6 @@ import type { DotsGoogleApi } from "../shared/dots-google";
 import type { DotsDiscoveryApi } from "../shared/dots-discovery";
 import type { DotsResidentApi } from "../shared/dots-resident-test";
 import type { DotsGitHubAuthApi } from "../shared/dots-github-auth";
-import type { DotsImapAuthApi } from "../shared/dots-imap-auth";
 import type { DotsRenewalApi } from "../shared/dots-renewals";
 import type { BrowserOpenOptions, BrowserTabInfo, BrowserTabsState } from "../shared/browser-tabs";
 import type { BrowserConsoleEventDto, BrowserConsoleSnapshotDto, BrowserConsoleTarget } from "../shared/browser-console";
@@ -209,8 +208,6 @@ export interface PreloadApi {
   dotsResident: DotsResidentApi;
   /** GitHub 令牌来源与保存：明文只在主进程 safeStorage 里进出。 */
   dotsGitHubAuth: DotsGitHubAuthApi;
-  /** IMAP/CalDAV 凭据状态与保存。 */
-  dotsImapAuth: DotsImapAuthApi;
   /** 邮箱：聚合视图/正文/发信/AI 起草；凭据只回状态，不回明文。 */
   mail: import("../shared/mail-ipc").MailApi;
   /** 到期台账（dots_renewals）。 */

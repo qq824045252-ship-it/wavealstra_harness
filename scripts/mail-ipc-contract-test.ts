@@ -256,6 +256,20 @@ try {
   const recent = service.dotsRecent();
   assert.equal(recent.length, 2);
   assert.equal(recent[0].from, "财务部");
+
+  // 11b. Dots 只读口：直读本地库、发件箱单独走 sent 视图、读正文不置已读
+  const dotsInbox = service.listForDots({ limit: 5 });
+  assert.deepEqual(dotsInbox.map(item => item.subject), ["Q4 发票请确认", "周报模板更新"], "listForDots 只回开启读取的账号的收件箱");
+  assert.equal(dotsInbox[1].unread, true, "未读状态如实带出");
+  assert.equal(service.listForDots({ folderKind: "sent", limit: 5 }).length, 0, "发件箱为空时返回空数组");
+  const weekly = list.messages[1];
+  assert.equal(repository.getMessageRow(weekly.id)?.isRead, false, "前置：周报这封还是未读");
+  const dotsBody = await service.readBodyForDots({ subject: "周报模板" });
+  assert.ok(dotsBody, "关键词能定位到邮件");
+  assert.equal(dotsBody!.id, weekly.id, "按主题关键词命中正确的一封");
+  assert.match(dotsBody!.text, /发票/u, "正文取自本地缓存/适配器，直接可读");
+  assert.deepEqual(dotsBody!.attachments, ["invoice.pdf"], "附件名单独列出");
+  assert.equal(repository.getMessageRow(weekly.id)?.isRead, false, "Dots 读正文不把邮件标成已读");
   // 分组静音必须真的生效，而不是只换个图标。
   await service.updateGroup(account.groupId!, { name: defaults[0].name, muted: true });
   assert.equal(service.dotsAccounts().length, 0, "静音分组里的账号不进常驻账号池");
