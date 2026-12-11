@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -191,6 +191,16 @@ try {
   assert.ok(again?.bodyHtml, "第二次读缓存仍然有 HTML");
   assert.equal(adapter.bodyCalls, 1, "正文缓存命中后不再打服务器");
   assert.equal(repository.getMessageRow(target.id)?.snippet, "附件是发票，请确认后回复。", "正文首行回填了摘要");
+
+  // 5c. 旧版本目录里的缓存（当时存的是未解码的 QP 原文）必须当未命中重取，不能一直显示 `=E5=8F=B7`。
+  const staleDir = join(root, "mail", "bodies");
+  mkdirSync(staleDir, { recursive: true });
+  const stalePath = join(staleDir, `${target.id}.json`);
+  writeFileSync(stalePath, JSON.stringify({ text: "=E5=8F=B7=E9=82=AE=E4=BB=B6", html: null, truncated: false }));
+  repository.setBodyCache(target.id, { bodyPath: stalePath, truncated: false });
+  const refreshed = await service.detail(target.id);
+  assert.equal(refreshed?.bodyText?.includes("发票"), true, "旧目录缓存不被采信，重取到解码后的正文");
+  assert.equal(adapter.bodyCalls, 2, "旧缓存失效后会重新拉一次正文");
 
   // 5b. 已读邮件再点开不广播：否则每次点开都触发一轮全局刷新，角标会闪。
   const flagEvents: string[] = [];

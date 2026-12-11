@@ -4298,13 +4298,25 @@ export class AgentService {
       ...app,
       dotsSettingsRuntime: true,
       dotsDefaultWorkspaceRoot: this.defaultDotsWorkspaceRoot(),
-      dotsCurrentWorkspace: this.durableBots?.cwd(DOTS_TASK_ID),
+      dotsCurrentWorkspace: this.readDotsCurrentWorkspace(),
       dotsSettings: resolveDotsPreferences(app.dotsSettings),
       defaultModelId: this.readSettingsDefaultModelId(piSettings) ?? "",
       enabledModels: piSettings.getEnabledModels(),
       modelPreferences: Object.fromEntries(Object.entries(piSettings.getAllModelThinkingLevels())
         .map(([modelId, effort]) => [modelId, { reasoning: { effort } }])),
     };
+  }
+
+  /**
+   * 当前 Dots 会话的工作区：只用于设置页展示。退出流程里 DB 可能已经关闭，
+   * 读不到就当「没有工作区」，不要让一个展示字段把主进程带崩。
+   */
+  private readDotsCurrentWorkspace(): string | undefined {
+    try {
+      return this.durableBots?.cwd(DOTS_TASK_ID);
+    } catch {
+      return undefined;
+    }
   }
 
   async updateAppSettings(partial: Partial<AppSettingsDto>): Promise<AppSettingsDto> {

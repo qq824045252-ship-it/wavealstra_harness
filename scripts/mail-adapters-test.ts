@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import {
   buildImapOptions,
   buildSmtpOptions,
   collectAttachmentMeta,
+  decodeImapText,
+  decodeQuotedPrintable,
   envelopeToMessageWrite,
   findBodyPartIds,
+  findBodyParts,
   folderKindOf,
   friendlyImapError,
   nextFetchStart,
   pickSyncFolders,
   snippetFromBytes,
   structureHasAttachments,
+  attachImapErrorGuard,
 } from "../src/main/mail/adapters/ImapSmtpAdapter";
 import { MAIL_BODY_CHAR_LIMIT, nextBackoffMs, snippetOf, truncateBody } from "../src/main/mail/adapters/MailAdapter";
 import { MAIL_DRAFT_SYSTEM_PROMPT, renderMailDraftContext } from "../src/main/mail/MailDraftPrompt";
@@ -357,6 +362,40 @@ async function gwsChecks(): Promise<void> {
 
 }
 
+// ---- 正文解码 + 连接错误兜底（线上两个真实故障的回归） ----
+{
+  // 1. BODYSTRUCTURE 快路径拿到的是**未解码**段：QP 必须还原，软换行必须丢掉。
+  const utf8Qp = Buffer.from("=E5=8F=B7 =E9=82=AE=E4=BB=B6=\r\n=E9=80=9A=E7=9F=A5", "latin1");
+  assert.equal(decodeImapText(utf8Qp, "quoted-printable", "utf-8"), "号 邮件通知", "QP 还原中文并丢掉软换行");
+  assert.equal(decodeImapText(Buffer.from("=D6=D0", "latin1"), "quoted-printable", "gb2312"), "中", "gb2312 走 gb18030 解码");
+  assert.equal(decodeImapText(Buffer.from(Buffer.from("电子发票").toString("base64"), "ascii"), "base64", "utf-8"), "电子发票", "base64 段先解码再按 charset 转文本");
+  assert.equal(decodeImapText(Buffer.from("plain text", "utf8"), "7bit", ""), "plain text", "7bit 原样返回");
+  assert.equal(decodeQuotedPrintable(Buffer.from("a=3Db", "latin1")).toString("utf8"), "a=b", "=3D 还原成 =");
+  assert.equal(decodeImapText(Buffer.alloc(0), "quoted-printable", "utf-8"), "", "空段不抛错");
+  // 12306 / 银行账单常见「声明 utf-8、字节其实是 GBK」：靠替换字符比例自动纠正。
+  const gbkBytes = Buffer.from([0xcd, 0xa8, 0xd6, 0xaa, 0xd3, 0xca, 0xbc, 0xfe]);
+  assert.equal(decodeImapText(gbkBytes, "7bit", "utf-8"), "通知邮件", "声明 utf-8 实际 GBK 时自动按 gb18030 纠正");
+  assert.equal(decodeImapText(Buffer.from("通知邮件", "utf8"), "7bit", "utf-8"), "通知邮件", "真 utf-8 不会被误换");
+
+  // 2. part 引用要带编码与字符集，否则解码时无从下手。
+  const parts = findBodyParts({ childNodes: [
+    { part: "1", type: "text/plain", encoding: "quoted-printable", parameters: { charset: "gb2312" } },
+    { part: "2", type: "text/html", encoding: "base64", parameters: { charset: "utf-8" } },
+  ] });
+  assert.deepEqual(parts, {
+    text: { partId: "1", encoding: "quoted-printable", charset: "gb2312" },
+    html: { partId: "2", encoding: "base64", charset: "utf-8" },
+  }, "findBodyParts 带上传输编码与字符集");
+  assert.deepEqual(findBodyPartIds({ childNodes: [{ part: "1.1", type: "text/plain" }, { part: "1.2", type: "text/html" }] }),
+    { text: "1.1", html: "1.2" }, "旧接口仍只回 part 编号");
+
+  // 3. imapflow 的 socket 超时走 'error'：没有监听者会抛成主进程未捕获异常（线上直接崩溃）。
+  let captured: Error | null = null;
+  const fake = attachImapErrorGuard(new EventEmitter(), (error) => { captured = error; });
+  assert.doesNotThrow(() => fake.emit("error", new Error("Socket timeout")), "socket 超时不再抛到进程顶层");
+  assert.equal((captured as Error | null)?.message, "Socket timeout", "错误被兜住，交给上层丢弃连接");
+}
+
 void gwsChecks()
-  .then(() => console.log("PASS mail-adapters: IMAP ID 握手、TLS 约束、文件夹归类、增量起点、信封映射与错误话术符合预期"))
+  .then(() => console.log("PASS mail-adapters: IMAP ID 握手、TLS 约束、文件夹归类、增量起点、信封映射、正文解码与连接错误兜底符合预期"))
   .catch((error) => { console.error(error); process.exitCode = 1; });

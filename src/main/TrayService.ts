@@ -147,7 +147,9 @@ export class TrayService {
     // 关闭窗口 → 最小化到托盘；正在退出或未开启该行为时走正常关闭。
     // Linux 上托盘失败仍拦截关闭，避免 window-all-closed 把后台任务一起杀掉。
     win?.on("close", (event) => {
-      if (options?.onExitInterface && options.residentEnabled?.() && !this.quitting) {
+      // 正在退出时窗口照常关闭：退出清理已经把 DB 关了，再去读设置会崩主进程。
+      if (this.quitting) return;
+      if (options?.onExitInterface && this.residentHostEnabled()) {
         event.preventDefault();
         options.onExitInterface();
         return;
@@ -157,6 +159,15 @@ export class TrayService {
       win.hide();
       this.maybeShowHint();
     });
+  }
+
+  /** 退出/关窗阶段读设置可能碰到已经关闭的数据库：失败一律当「不驻留」。 */
+  private residentHostEnabled(): boolean {
+    try {
+      return this.menuOptions?.residentEnabled?.() === true;
+    } catch {
+      return false;
+    }
   }
 
   /** 实时切换「关闭到托盘」；关闭时若窗口处于隐藏状态则恢复显示，避免窗口“消失” */
@@ -279,7 +290,7 @@ export class TrayService {
       { label: "刷新界面", click: () => this.reloadMainWindow() },
       ...this.buildClipboardMenuItems(),
       { type: "separator" },
-      ...(options?.onExitInterface ? [{ label: "退出界面，助理保持在线", enabled: options.residentEnabled?.() ?? false,
+      ...(options?.onExitInterface ? [{ label: "退出界面，助理保持在线", enabled: this.residentHostEnabled(),
         click: () => options.onExitInterface?.() }] : []),
       {
         label: options?.onStopAssistant ? "停止助理并退出" : "退出",

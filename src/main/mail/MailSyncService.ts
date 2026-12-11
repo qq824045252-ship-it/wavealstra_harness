@@ -1,5 +1,5 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import type {
   MailAccount,
   MailDraftReplyRequest,
@@ -47,7 +47,11 @@ interface BackoffState {
   message: string;
 }
 
-const BODY_CACHE_DIR = "mail/bodies";
+/**
+ * 正文缓存目录。v2 起换了目录：v1 里存的是 **未解码** 的 IMAP 段（quoted-printable/base64
+ * 原文，界面上显示成 `=E5=8F=B7`），旧缓存不清理也没关系，换目录即整体失效、下次打开重取。
+ */
+const BODY_CACHE_DIR = "mail/bodies-v2";
 
 /**
  * 同步编排：账号级增量同步、退避重试、正文按需缓存。
@@ -218,15 +222,27 @@ export class MailSyncService {
     if (refreshed) await this.deps.writeCredentials(accountId, refreshed);
   }
 
+  /** 只有落在当前 `bodiesDir` 里的缓存才算数：换过版本目录后，旧正文自然失效重取。 */
+  private isCurrentBodyCache(filePath: string): boolean {
+    try {
+      const relativePath = relative(this.bodiesDir, filePath);
+      return Boolean(relativePath) && !relativePath.startsWith("..") && !isAbsolute(relativePath);
+    } catch {
+      return false;
+    }
+  }
+
   /**
-   * 正文按需缓存：第一次打开邮件时拉取并写 `<dir>/mail/bodies/<messageId>.json`，
+   * 正文按需缓存：第一次打开邮件时拉取并写 `<dir>/mail/bodies-v2/<messageId>.json`，
    * 之后切视图、重启都直接读盘，不再打服务器。
    */
   async loadBody(messageId: string): Promise<{ text: string; html: string | null; truncated: boolean }> {
     const row = this.deps.repository.getMessageRow(messageId);
     if (!row) throw new Error("邮件不存在或已被删除。");
     // 旧的缓存可能带着「截断」标记：忽略它重新拉一次完整正文。
-    if (row.bodyCached && row.bodyPath && !row.bodyTruncated) {
+    // 另外只认**当前缓存目录**里的文件：换过版本后旧路径存的是未解码的 QP 原文，
+    // 必须当缓存未命中重取，否则界面会一直显示 `=E5=8F=B7`。
+    if (row.bodyCached && row.bodyPath && !row.bodyTruncated && this.isCurrentBodyCache(row.bodyPath)) {
       try {
         const cached = JSON.parse(await readFile(row.bodyPath, "utf8")) as { text?: string; html?: string | null; truncated?: boolean };
         return { text: cached.text ?? "", html: cached.html ?? null, truncated: Boolean(cached.truncated) };

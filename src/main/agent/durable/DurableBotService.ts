@@ -324,7 +324,14 @@ export class DurableBotService {
   }
 
   private workspaceMove(taskId: string): { from_cwd: string; to_cwd: string } | undefined {
-    return this.options.db.connection.prepare("SELECT from_cwd, to_cwd FROM durable_bot_workspace_moves WHERE task_id = ?").get(taskId) as { from_cwd: string; to_cwd: string } | undefined;
+    const connection = this.options.db.connection;
+    /*
+     * 退出流程里 DB 已经 close，但窗口 / 托盘的 close 事件仍会走到这里（关窗 → 读设置 →
+     * dotsCurrentWorkspace → cwd → workspaceMove）。此时「有没有待迁移工作区」按「没有」处理，
+     * 否则 better-sqlite3 会抛 "The database connection is not open"，把主进程带崩。
+     */
+    if (connection.open === false) return undefined;
+    return connection.prepare("SELECT from_cwd, to_cwd FROM durable_bot_workspace_moves WHERE task_id = ?").get(taskId) as { from_cwd: string; to_cwd: string } | undefined;
   }
 
   private open(taskId: string, admissionBoundary = false): Promise<OpenBot> {

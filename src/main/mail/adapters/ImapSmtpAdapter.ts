@@ -150,6 +150,8 @@ export function nextFetchStart(options: { exists: number; lastUid: number; limit
 export interface ImapBodyNode {
   part?: string;
   type?: string;
+  /** 传输编码：7bit / 8bit / binary / base64 / quoted-printable。 */
+  encoding?: string;
   parameters?: Record<string, string>;
   disposition?: string;
   dispositionParameters?: Record<string, string>;
@@ -193,22 +195,131 @@ export function collectAttachmentMeta(node: ImapBodyNode | undefined, out: ImapA
   return out;
 }
 
-/** 找纯文本与 HTML 正文的 part 编号；摘要只拉纯文本，预览只拉 HTML。 */
-export function findBodyPartIds(node: ImapBodyNode | undefined): { text: string | null; html: string | null } {
-  const result: { text: string | null; html: string | null } = { text: null, html: null };
+/** 正文段的定位信息：part 编号 + 传输编码 + 字符集，取回原始字节后要按这三样解码。 */
+export interface ImapBodyPartRef {
+  partId: string;
+  encoding: string;
+  charset: string;
+}
+
+/** 找纯文本与 HTML 正文段（带编码信息）；摘要只拉纯文本，预览只拉 HTML。 */
+export function findBodyParts(node: ImapBodyNode | undefined): { text: ImapBodyPartRef | null; html: ImapBodyPartRef | null } {
+  const result: { text: ImapBodyPartRef | null; html: ImapBodyPartRef | null } = { text: null, html: null };
   const walk = (current: ImapBodyNode | undefined): void => {
     if (!current) return;
     const type = (current.type ?? "").toLowerCase();
     const isAttachment = (current.disposition ?? "").toLowerCase() === "attachment"
       || Boolean(current.dispositionParameters?.filename);
     if (current.part && !isAttachment) {
-      if (type === "text/plain" && !result.text) result.text = current.part;
-      if (type === "text/html" && !result.html) result.html = current.part;
+      const ref: ImapBodyPartRef = {
+        partId: current.part,
+        encoding: (current.encoding ?? "").toLowerCase(),
+        charset: current.parameters?.charset ?? "",
+      };
+      if (type === "text/plain" && !result.text) result.text = ref;
+      if (type === "text/html" && !result.html) result.html = ref;
     }
     for (const child of current.childNodes ?? []) walk(child);
   };
   walk(node);
   return result;
+}
+
+/** 兼容旧调用点：只要 part 编号。 */
+export function findBodyPartIds(node: ImapBodyNode | undefined): { text: string | null; html: string | null } {
+  const parts = findBodyParts(node);
+  return { text: parts.text?.partId ?? null, html: parts.html?.partId ?? null };
+}
+
+const CHARSET_ALIASES: Record<string, string> = {
+  gb2312: "gb18030",
+  gbk: "gb18030",
+  "x-gbk": "gb18030",
+  "gb_2312-80": "gb18030",
+  utf8: "utf-8",
+  "unicode-1-1-utf-8": "utf-8",
+  ascii: "utf-8",
+  "us-ascii": "utf-8",
+  latin1: "windows-1252",
+  "iso-8859-1": "windows-1252",
+  "unknown-8bit": "utf-8",
+  "unknown": "utf-8",
+};
+
+/**
+ * quoted-printable（RFC 2045）：`=XX` 还原成字节，行尾软换行 `=\r\n` 直接丢掉。
+ * 不处理这种编码时，163 / 阿里企业邮这类邮件会在正文里直接显示 `=E5=8F=B7…`。
+ */
+export function decodeQuotedPrintable(buffer: Buffer): Buffer {
+  const source = buffer.toString("latin1").replace(/=\r?\n/gu, "");
+  const out = Buffer.allocUnsafe(source.length);
+  let length = 0;
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index];
+    if (char === "=" && /^[0-9A-Fa-f]{2}$/u.test(source.slice(index + 1, index + 3))) {
+      out[length] = Number.parseInt(source.slice(index + 1, index + 3), 16);
+      index += 2;
+    } else {
+      out[length] = source.charCodeAt(index) & 0xff;
+    }
+    length += 1;
+  }
+  return out.subarray(0, length);
+}
+
+/**
+ * BODYSTRUCTURE 快路径拿到的是**原始段字节**：先按 `Content-Transfer-Encoding` 解码，
+ * 再按 `charset` 转成文本（gb2312/gbk 走 gb18030）。解不出来就退回 utf-8，不抛错。
+ */
+export function decodeImapText(buffer: Buffer | undefined, encoding?: string, charset?: string): string {
+  if (!buffer?.length) return "";
+  const transfer = (encoding ?? "").toLowerCase().trim();
+  let bytes = buffer;
+  if (transfer === "base64") {
+    bytes = Buffer.from(buffer.toString("ascii").replace(/[^A-Za-z0-9+/=]/gu, ""), "base64");
+  } else if (transfer === "quoted-printable") {
+    bytes = decodeQuotedPrintable(buffer);
+  }
+  const charsetName = (charset ?? "").toLowerCase().trim().replace(/^"|"$/gu, "");
+  const normalized = CHARSET_ALIASES[charsetName] ?? charsetName;
+  const primary = decodeWithCharset(bytes, normalized || "utf-8");
+  /*
+   * 国内邮件经常「声明是 utf-8、实际是 GBK」（12306、部分银行账单）。声明字符集解出乱码时，
+   * 再按 gb18030 解一遍，取替换字符更少的那个 —— 不靠猜，用结果比。
+   */
+  if (normalized !== "gb18030" && primary.includes("\uFFFD")) {
+    const fallback = decodeWithCharset(bytes, "gb18030");
+    if (replacementRatio(fallback) < replacementRatio(primary)) return fallback;
+  }
+  return primary;
+}
+
+function decodeWithCharset(bytes: Buffer, charset: string): string {
+  try {
+    return new TextDecoder(charset, { fatal: false }).decode(bytes);
+  } catch {
+    return bytes.toString("utf8");
+  }
+}
+
+function replacementRatio(text: string): number {
+  if (!text) return 0;
+  let broken = 0;
+  for (const char of text) if (char === "\uFFFD") broken += 1;
+  return broken / text.length;
+}
+
+/**
+ * imapflow 客户端的 error 兜底。imapflow 在 socket 超时/断线时 `emit("error")`，
+ * EventEmitter 没有监听者就会把异常抛到进程顶层——主进程直接崩。
+ * 任何创建 ImapFlow 的地方都走这里挂一次。
+ */
+export function attachImapErrorGuard<T extends { on(event: "error", listener: (error: Error) => void): unknown }>(
+  client: T,
+  onError: (error: Error) => void,
+): T {
+  client.on("error", (error: Error) => onError(error));
+  return client;
 }
 
 /** 摘要是「前 240 字节正文压成一行」，不是空字符串占位。 */
@@ -285,7 +396,26 @@ export class ImapSmtpAdapter implements MailAdapter {
 
   private client(account: MailAccount, credentials: MailAdapterCredentials): ImapFlow {
     const options = buildImapOptions(account, credentials);
-    return this.hooks.createClient ? this.hooks.createClient(options) : new ImapFlow(options);
+    const client = this.hooks.createClient ? this.hooks.createClient(options) : new ImapFlow(options);
+    /*
+     * imapflow 在 socket 超时 / 对端掉线时走 EventEmitter 的 'error'；没人监听时 Node 会把
+     * 「Socket timeout」直接抛成**主进程未捕获异常**，弹一个崩溃框、整个应用退出。
+     * 这里接管：记一条日志，把这条池化连接摘掉，下一次操作重新建连。
+     */
+    attachImapErrorGuard(client, (error) => {
+      console.warn("[mail] IMAP 连接中断（已自动丢弃，可以重试）：", error?.message ?? error);
+      for (const [accountId, entry] of this.pool) {
+        if (entry.client !== client) continue;
+        if (entry.timer) clearTimeout(entry.timer);
+        this.pool.delete(accountId);
+      }
+      try {
+        client.close();
+      } catch {
+        // 已经断开：不在这里再抛。
+      }
+    });
+    return client;
   }
 
   private transport(account: MailAccount, credentials: MailAdapterCredentials): Transporter {
@@ -308,13 +438,13 @@ export class ImapSmtpAdapter implements MailAdapter {
    */
   private async fillSnippets(
     client: ImapFlow,
-    targets: Array<{ uid: string; partId: string; message: MailMessageWrite }>,
+    targets: Array<{ uid: string; part: ImapBodyPartRef; message: MailMessageWrite }>,
   ): Promise<void> {
-    const byPart = new Map<string, Array<{ uid: string; partId: string; message: MailMessageWrite }>>();
+    const byPart = new Map<string, Array<{ uid: string; part: ImapBodyPartRef; message: MailMessageWrite }>>();
     for (const target of targets) {
-      const list = byPart.get(target.partId) ?? [];
+      const list = byPart.get(target.part.partId) ?? [];
       list.push(target);
-      byPart.set(target.partId, list);
+      byPart.set(target.part.partId, list);
     }
     for (const [partId, items] of byPart) {
       try {
@@ -327,9 +457,10 @@ export class ImapSmtpAdapter implements MailAdapter {
         )) {
           const uid = String((data as { uid?: number }).uid ?? "");
           const part = (data as { bodyParts?: Map<string, Buffer> }).bodyParts?.get(partId);
-          const snippet = snippetFromBytes(part);
-          if (!snippet) continue;
           const item = items.find((entry) => entry.uid === uid);
+          // 摘要也走同一套解码：不然列表里会出现 `=E5=8F=B7…` 这种原文。
+          const snippet = item ? snippetFromBytes(Buffer.from(decodeImapText(part, item.part.encoding, item.part.charset))) : "";
+          if (!snippet) continue;
           if (item) item.message.snippet = snippet;
         }
       } catch {
@@ -382,7 +513,7 @@ export class ImapSmtpAdapter implements MailAdapter {
           const unread = Number((status as unknown as { unseen?: number }).unseen ?? 0);
           folders.push({ path: mailbox.path, name: mailbox.name || mailbox.path, kind, unread, total: exists, uidValidity });
           let lastUid = start - 1;
-          const snippetQueue: Array<{ uid: string; partId: string; message: MailMessageWrite }> = [];
+          const snippetQueue: Array<{ uid: string; part: ImapBodyPartRef; message: MailMessageWrite }> = [];
           if (exists >= start) {
             for await (const data of client.fetch(
               `${start}:*`,
@@ -393,8 +524,8 @@ export class ImapSmtpAdapter implements MailAdapter {
               if (!parsed) continue;
               const structure = (data as { bodyStructure?: ImapBodyNode }).bodyStructure;
               if (structure) parsed.hasAttachments = structureHasAttachments(structure);
-              const partIds = findBodyPartIds(structure);
-              if (partIds.text) snippetQueue.push({ uid: parsed.uid, partId: partIds.text, message: parsed });
+              const parts = findBodyParts(structure);
+              if (parts.text) snippetQueue.push({ uid: parsed.uid, part: parts.text, message: parsed });
               messages.push(parsed);
               lastUid = Math.max(lastUid, Number(parsed.uid));
             }
@@ -433,8 +564,8 @@ export class ImapSmtpAdapter implements MailAdapter {
           ? (meta as { bodyStructure?: ImapBodyNode }).bodyStructure
           : undefined;
         if (structure) {
-          const partIds = findBodyPartIds(structure);
-          const wanted = [partIds.text, partIds.html].filter((part): part is string => Boolean(part));
+          const parts = findBodyParts(structure);
+          const wanted = [parts.text?.partId, parts.html?.partId].filter((part): part is string => Boolean(part));
           if (wanted.length) {
             const partsData = await client.fetchOne(
               ref.remoteId,
@@ -444,8 +575,14 @@ export class ImapSmtpAdapter implements MailAdapter {
             const partMap = partsData && "bodyParts" in partsData
               ? (partsData as { bodyParts?: Map<string, Buffer> }).bodyParts
               : undefined;
-            const text = partIds.text ? partMap?.get(partIds.text)?.toString("utf8") ?? "" : "";
-            const html = partIds.html ? partMap?.get(partIds.html)?.toString("utf8") ?? null : null;
+            // bodyParts 返回的是**未解码**的原始段：必须按 BODYSTRUCTURE 里的
+            // Content-Transfer-Encoding / charset 解一次，否则正文就是 QP 原文。
+            const text = parts.text
+              ? decodeImapText(partMap?.get(parts.text.partId), parts.text.encoding, parts.text.charset)
+              : "";
+            const html = parts.html
+              ? decodeImapText(partMap?.get(parts.html.partId), parts.html.encoding, parts.html.charset) || null
+              : null;
             if (text.trim() || html?.trim()) {
               const body = truncateBody(text, html);
               return {
@@ -526,6 +663,13 @@ export class ImapSmtpAdapter implements MailAdapter {
     message: MailOutgoingMessage,
   ): Promise<{ messageId: string | null }> {
     const transporter = this.transport(account, credentials);
+    // SMTP 连接也会在 socket 超时/断线时发 'error' 事件；没有监听者同样会把主进程带崩。
+    // 这里只记录，真正的失败仍由 sendMail 的 reject 走到界面。
+    if (typeof transporter.on === "function") {
+      transporter.on("error", (error: Error) => {
+        console.warn("[mail] SMTP 连接异常（发信会按失败重试）：", error?.message ?? error);
+      });
+    }
     try {
       const info = await transporter.sendMail({
         from: { name: account.label, address: account.email },
