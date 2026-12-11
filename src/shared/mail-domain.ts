@@ -228,8 +228,12 @@ export interface MailListQuery {
   view: string;
   accountIds?: string[];
   search?: string;
-  limit?: number;
-  offset?: number;
+  /** 在视图之上再叠一层过滤：轻量双栏的 4 个页签用它，避免为每种组合造新 view。 */
+	limit?: number;
+	offset?: number;
+  filter?: "unread" | "starred" | "sent";
+  /** 列表接口默认不再重算 counts（快照里已有）；显式 false 时省略。 */
+  includeCounts?: boolean;
 }
 
 export interface MailListResult {
@@ -237,7 +241,8 @@ export interface MailListResult {
   /** 当前视图 + 筛选条件下的总条数，用于「共 N 封」。 */
   total: number;
   hasMore: boolean;
-  counts: MailCounts;
+  /** 左栏聚合计数；列表查询可以省略，界面以 snapshot 为准。 */
+  counts?: MailCounts;
 }
 
 export interface MailCounts {

@@ -270,7 +270,8 @@ export class ImapSmtpAdapter implements MailAdapter {
   private releaseClient(accountId: string, entry: { client: ImapFlow; key: string; active: number; timer?: NodeJS.Timeout }): void {
     entry.active = Math.max(0, entry.active - 1);
     if (entry.active > 0 || this.pool.get(accountId) !== entry) return;
-    entry.timer = setTimeout(() => { void this.disposeClient(accountId); }, 20_000);
+    // 空闲 60 秒才登出：连续翻信/看附件都能复用同一条 TLS 连接。
+    entry.timer = setTimeout(() => { void this.disposeClient(accountId); }, 60_000);
     entry.timer.unref?.();
   }
 

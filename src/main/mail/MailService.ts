@@ -114,7 +114,7 @@ export class MailService {
   }
 
   list(query: MailListQuery): MailListResult {
-    const result = this.deps.repository.listMessages(query);
+    const result = this.deps.repository.listMessages({ ...query, includeCounts: false });
     // 首屏正文后台预热：用户点开时直接命中缓存。失败静默，不改任何可见状态。
     if (this.deps.prefetch) this.deps.sync.prefetchRecent(12);
     return result;

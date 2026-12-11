@@ -16,17 +16,15 @@ import type {
   MailMessageSummary,
   MailSendInput,
   MailSnapshot,
-  MailViewKind,
 } from "@shared/mail-domain";
-import { mailGroupViewId, parseMailView } from "@shared/mail-domain";
-import { DesktopSectionSidebar } from "@/components/desktop/DesktopSection";
+import { mailGroupViewId } from "@shared/mail-domain";
 import AddAccountModal from "@/components/mailbox/AddAccountModal";
 import AddGroupModal from "@/components/mailbox/AddGroupModal";
 import ComposeModal from "@/components/mailbox/ComposeModal";
 import EditAccountModal from "@/components/mailbox/EditAccountModal";
 import EditGroupModal from "@/components/mailbox/EditGroupModal";
-import MailboxSidebar from "@/components/mailbox/MailboxSidebar";
 import MailDetailView, { type MailAiDraftState } from "@/components/mailbox/MailDetailView";
+import MailSettingsDrawer from "@/components/mailbox/MailSettingsDrawer";
 import MailStreamList, { LIST_WIDTH_DEFAULT, LIST_WIDTH_MAX, LIST_WIDTH_MIN } from "@/components/mailbox/MailStreamList";
 import { mailClient, mailErrorMessage } from "@/components/mailbox/mailClient";
 import { resolveMailShortcut } from "@/components/mailbox/mailShortcuts";
@@ -36,14 +34,10 @@ const LIST_STORAGE_KEY = "mybuddy.mailbox.listWidth";
 /** 每页条数；「加载更多」按 offset 追加，不再用 100 封静默封顶。 */
 const PAGE_SIZE = 50;
 
-const VIEW_TITLES: Record<MailViewKind, string> = {
-  all: "全部收件箱",
-  unread: "全部未读",
-  starred: "星标重要",
-  sent: "已发送",
-};
-
-type ModalKind = "compose" | "account" | "group";
+type ModalKind = "account" | "group";
+type MailTab = "all" | "unread" | "starred" | "sent";
+type ScopeType = "all" | "group" | "account";
+interface MailScope { type: ScopeType; id: string | null }
 
 function readStoredWidth(): number {
   try {
@@ -64,7 +58,10 @@ function MailboxPage(): React.JSX.Element {
   const [view, setView] = useState<string>("all");
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
-  const [accountFilter, setAccountFilter] = useState<string | null>(null);
+  /** 顶部账号/分组切换：全部 / 某分组 / 某账号。 */
+  const [scope, setScope] = useState<MailScope>({ type: "all", id: null });
+  /** 第二层页签过滤：全部 / 未读 / 星标 / 已发送。 */
+  const [tab, setTab] = useState<MailTab>("all");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [editingAccount, setEditingAccount] = useState<MailAccount | null>(null);
   const [editingGroup, setEditingGroup] = useState<MailGroup | null>(null);
@@ -81,6 +78,8 @@ function MailboxPage(): React.JSX.Element {
   const [notice, setNotice] = useState<string | null>(null);
   const [listWidth, setListWidth] = useState(readStoredWidth);
   const [modal, setModal] = useState<ModalKind | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [composeOpen, setComposeOpen] = useState(false);
   const [aiDraft, setAiDraft] = useState<MailAiDraftState | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
   const [translating, setTranslating] = useState(false);
@@ -141,8 +140,10 @@ function MailboxPage(): React.JSX.Element {
     else if (!options.silent) setListLoading(true);
     try {
       const result = await api.list({
-        view,
-        ...(accountFilter ? { accountIds: [accountFilter] } : {}),
+        // 分组/账号作为 scope，页签作为 filter：两者正交，可以「某分组 + 未读」。
+        view: scope.type === "group" && scope.id ? mailGroupViewId(scope.id) : "all",
+        ...(scope.type === "account" && scope.id ? { accountIds: [scope.id] } : {}),
+        ...(tab === "all" ? {} : { filter: tab }),
         ...(search ? { search } : {}),
         limit: PAGE_SIZE,
         ...(offset > 0 ? { offset } : {}),
@@ -169,7 +170,7 @@ function MailboxPage(): React.JSX.Element {
       if (options.append) setListMoreLoading(false);
       else if (!options.silent) setListLoading(false);
     }
-  }, [view, accountFilter, search]);
+  }, [scope, tab, search]);
 
   reloadSnapshotRef.current = reloadSnapshot;
   loadListRef.current = loadList;
@@ -291,12 +292,13 @@ function MailboxPage(): React.JSX.Element {
   const accounts = snapshot?.accounts ?? [];
   const groups = snapshot?.groups ?? [];
   const messages = useMemo(() => list?.messages ?? [], [list]);
-  const parsed = parseMailView(view);
-  const activeGroup = parsed.kind === "group" ? groups.find((group) => group.id === parsed.groupId) ?? null : null;
-  const viewTitle = parsed.kind === "group" ? activeGroup?.name ?? "分组" : VIEW_TITLES[parsed.kind];
-  const accountFilterLabel = accountFilter
-    ? accounts.find((account) => account.id === accountFilter)?.label ?? accountFilter
-    : null;
+  const scopeAccount = scope.type === "account" ? accounts.find((account) => account.id === scope.id) ?? null : null;
+  const scopeGroup = scope.type === "group" ? groups.find((group) => group.id === scope.id) ?? null : null;
+  const scopeLabel = scope.type === "account"
+    ? scopeAccount?.label || scopeAccount?.email || "邮箱"
+    : scope.type === "group"
+      ? scopeGroup?.name ?? "分组"
+      : "全部邮箱";
   const selectedIndex = selectedId ? messages.findIndex((message) => message.id === selectedId) : -1;
   /** 点开邮件的瞬间先用列表行渲染右栏头部，等正文回来再替换，避免整栏闪白。 */
   const selectedSummary = useMemo(
@@ -339,24 +341,14 @@ function MailboxPage(): React.JSX.Element {
     [messages, openMessage, selectedIndex],
   );
 
-  const changeView = (next: string): void => {
-    setView(next);
-    setAccountFilter(null);
+  const changeScope = (next: MailScope): void => {
+    setScope(next);
     setSelectedIds([]);
     autoSelectPending.current = true;
   };
 
-  const selectAccount = (group: MailGroup | null, account: MailAccount): void => {
-    // 再点一次同一个账号 = 取消筛选（账号切换全在左侧完成，顶部不再有胶囊）。
-    if (accountFilter === account.id) {
-      setAccountFilter(null);
-      setView(group ? mailGroupViewId(group.id) : "all");
-      setSelectedIds([]);
-      autoSelectPending.current = true;
-      return;
-    }
-    setView(group ? mailGroupViewId(group.id) : "all");
-    setAccountFilter(account.id);
+  const changeTab = (next: MailTab): void => {
+    setTab(next);
     setSelectedIds([]);
     autoSelectPending.current = true;
   };
@@ -412,9 +404,18 @@ function MailboxPage(): React.JSX.Element {
   // 列表快捷键：j/k 移动、Enter 打开、Esc 清空、r 回搜索框、←/→ 上一封/下一封。
   useEffect(() => {
     const handler = (event: KeyboardEvent): void => {
+      // 「/」直接聚焦搜索框；其余快捷键仍走统一规则。
+      const target = event.target as HTMLElement | null;
+      const typing = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable;
+      if (event.key === "/" && !typing && !modal && !settingsOpen && !composeOpen) {
+        event.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+        return;
+      }
       // 规则集中在 mailShortcuts：弹窗让位、输入法组字、输入框焦点、空列表边界。
       const shortcut = resolveMailShortcut(event, {
-        modalOpen: modal !== null,
+        modalOpen: modal !== null || settingsOpen || composeOpen,
         messageCount: messages.length,
         selectedIndex,
         hasSelection: Boolean(selectedId),
@@ -453,7 +454,7 @@ function MailboxPage(): React.JSX.Element {
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [messages, modal, openMessage, selectAdjacent, selectedId, selectedIndex]);
+  }, [composeOpen, messages, modal, openMessage, selectAdjacent, selectedId, selectedIndex, settingsOpen]);
 
   const applyFlags = async (targets: Array<{ id: string }>, action: MailFlagAction): Promise<void> => {
     const api = mailClient();
@@ -534,6 +535,45 @@ function MailboxPage(): React.JSX.Element {
     } catch (cause) {
       if (before) setSnapshot(before);
       setNotice(mailErrorMessage(cause, "更新分组失败。"));
+    }
+  };
+
+  /** 抽屉里的一级开关：这个邮箱是否允许 AI / Dots 常驻读取。 */
+  const toggleDotsRead = async (account: MailAccount): Promise<void> => {
+    const api = mailClient();
+    if (!api) return;
+    const next = !account.allowDotsRead;
+    const before = snapshotRef.current;
+    if (before) {
+      setSnapshot({
+        ...before,
+        accounts: before.accounts.map((item) => (item.id === account.id ? { ...item, allowDotsRead: next } : item)),
+      });
+    }
+    try {
+      const result = await api.updateAccount({
+        id: account.id,
+        input: {
+          groupId: account.groupId,
+          email: account.email,
+          label: account.label,
+          protocol: account.protocol,
+          providerKey: account.providerKey,
+          providerLabel: account.providerLabel,
+          imap: account.imap,
+          smtp: account.smtp,
+          oauth: account.oauth,
+          username: account.username ?? account.email,
+          allowDotsRead: next,
+          syncEnabled: account.syncEnabled,
+          color: account.color,
+        },
+      });
+      setSnapshot(result);
+      setNotice(next ? `已允许 AI 读取 ${account.label || account.email}` : `已停止让 AI 读取 ${account.label || account.email}`);
+    } catch (cause) {
+      if (before) setSnapshot(before);
+      setNotice(mailErrorMessage(cause, "更新 AI 读取权限失败。"));
     }
   };
 
@@ -675,31 +715,10 @@ function MailboxPage(): React.JSX.Element {
     }
   };
 
-  const hasUnread = messages.some((message) => message.unread);
   const detailAiDraft = aiDraft && activeDetail && aiDraft.id === activeDetail.id ? aiDraft : null;
 
   return (
     <>
-      <DesktopSectionSidebar title="邮箱" ownScroll>
-        <MailboxSidebar
-          snapshot={snapshot}
-          view={view}
-          activeAccountId={accountFilter}
-          ready={ready}
-          syncing={syncing}
-          onView={changeView}
-          onCompose={() => setModal("compose")}
-          onSync={() => void syncNow()}
-          onAddAccount={() => setModal("account")}
-          onAddGroup={() => setModal("group")}
-          onToggleGroupMuted={(group) => void toggleGroupMuted(group)}
-          onSelectAccount={selectAccount}
-          onEditAccount={setEditingAccount}
-          onEditGroup={setEditingGroup}
-          onMoveAccount={(accountId, groupId) => void moveAccount(accountId, groupId)}
-        />
-      </DesktopSectionSidebar>
-
       <div className="mailbox-workspace">
         {!client ? (
           <div className="mb-unavailable" role="status">
@@ -710,16 +729,25 @@ function MailboxPage(): React.JSX.Element {
         ) : (
           <>
             <MailStreamList
-              viewTitle={viewTitle}
               result={list}
               loading={listLoading}
               error={listError}
               ready={ready}
               accounts={accounts}
-              filterLabel={accountFilterLabel}
+              groups={groups}
+              counts={snapshot?.counts ?? null}
+              scope={scope}
+              scopeLabel={scopeLabel}
+              onScope={(next) => changeScope(next)}
+              tab={tab}
+              onTab={(next) => changeTab(next)}
               searchValue={searchInput}
               onSearchValue={setSearchInput}
               searchInputRef={searchRef}
+              syncing={syncing}
+              onSync={() => void syncNow()}
+              onCompose={() => setComposeOpen(true)}
+              onOpenSettings={() => setSettingsOpen(true)}
               selectedId={selectedId}
               onSelect={openMessage}
               onFlag={(message: MailMessageSummary, action) => void applyFlags([message], action)}
@@ -727,10 +755,6 @@ function MailboxPage(): React.JSX.Element {
               onToggleSelect={toggleSelect}
               onBulkFlag={(action) => void bulkFlag(action)}
               onClearSelection={() => setSelectedIds([])}
-              onMarkAllRead={() => {
-                if (!hasUnread) return;
-                void applyFlags(messages.filter((message) => message.unread), "read");
-              }}
               onLoadMore={() => void loadList({ append: true, silent: true })}
               loadingMore={listMoreLoading}
               width={listWidth}
@@ -759,6 +783,11 @@ function MailboxPage(): React.JSX.Element {
                   if (!target) return;
                   void applyFlags([target], target.folderKind === "archive" ? "unarchive" : "archive");
                 }}
+                onToggleStar={() => {
+                  const target = activeDetail ?? selectedSummary;
+                  if (!target) return;
+                  void applyFlags([target], target.starred ? "unstar" : "star");
+                }}
                 onSelectAdjacent={selectAdjacent}
                 onSendReply={sendReply}
                 onSaveAttachment={(attachment) => void saveAttachment(attachment)}
@@ -776,17 +805,33 @@ function MailboxPage(): React.JSX.Element {
           onCompleted={afterMutation}
         />
       )}
-      {modal === "compose" && client && (
+      {modal === "group" && client && (
+        <AddGroupModal client={client} onClose={() => setModal(null)} onCompleted={afterMutation} />
+      )}
+      {composeOpen && client && (
         <ComposeModal
           client={client}
           accounts={accounts}
-          initialAccountId={accountFilter}
-          onClose={() => setModal(null)}
+          initialAccountId={scope.type === "account" ? scope.id : null}
+          floating
+          onClose={() => setComposeOpen(false)}
           onCompleted={afterMutation}
         />
       )}
-      {modal === "group" && client && (
-        <AddGroupModal client={client} onClose={() => setModal(null)} onCompleted={afterMutation} />
+      {settingsOpen && client && (
+        <MailSettingsDrawer
+          snapshot={snapshot}
+          accounts={accounts}
+          groups={groups}
+          onClose={() => setSettingsOpen(false)}
+          onAddAccount={() => { setSettingsOpen(false); setModal("account"); }}
+          onAddGroup={() => { setSettingsOpen(false); setModal("group"); }}
+          onEditAccount={(account) => setEditingAccount(account)}
+          onEditGroup={(group) => setEditingGroup(group)}
+          onMoveAccount={(accountId, groupId) => void moveAccount(accountId, groupId)}
+          onToggleDotsRead={(account) => void toggleDotsRead(account)}
+          onToggleGroupMuted={(group) => void toggleGroupMuted(group)}
+        />
       )}
       {editingAccount && client && (
         <EditAccountModal

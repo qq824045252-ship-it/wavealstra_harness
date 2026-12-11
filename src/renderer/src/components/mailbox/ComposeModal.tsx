@@ -8,12 +8,14 @@ interface Props {
   client: MailApi;
   accounts: MailAccount[];
   initialAccountId: string | null;
+  /** 方案 A：右下角浮窗写信，不遮罩、不打断左侧阅读。 */
+  floating?: boolean;
   onClose: () => void;
   onCompleted: (notice: string) => void;
 }
 
 /** 新邮件弹窗：发件账号 + 收件人（逗号分隔）+ 抄送 + 主题 + 正文。 */
-export default function ComposeModal({ client, accounts, initialAccountId, onClose, onCompleted }: Props): React.JSX.Element {
+export default function ComposeModal({ client, accounts, initialAccountId, floating = false, onClose, onCompleted }: Props): React.JSX.Element {
   const fallbackAccount = accounts.find((account) => account.id === initialAccountId) ?? accounts[0] ?? null;
   const [accountId, setAccountId] = useState(fallbackAccount?.id ?? "");
   const [to, setTo] = useState("");
@@ -81,17 +83,18 @@ export default function ComposeModal({ client, accounts, initialAccountId, onClo
 
   return (
     <div
-      className="mb-overlay"
-      role="presentation"
-      onMouseDown={(event) => {
+      className={floating ? "mb-compose-float" : "mb-overlay"}
+      role={floating ? "dialog" : "presentation"}
+      aria-modal={floating ? undefined : true}
+      onMouseDown={floating ? undefined : (event) => {
         if (event.target === event.currentTarget && !busy) onClose();
       }}
     >
-      <section className="mb-dialog" role="dialog" aria-modal="true" aria-labelledby="mb-compose-title">
-        <header className="mb-dialog-head">
+      <section className={floating ? "mb-compose-card" : "mb-dialog"} role="dialog" aria-labelledby="mb-compose-title">
+        <header className={floating ? "mb-compose-head" : "mb-dialog-head"}>
           <div>
             <h2 id="mb-compose-title">写邮件</h2>
-            <p>正文按纯文本发送；多个收件人用逗号分隔。</p>
+            {!floating && <p>正文按纯文本发送；多个收件人用逗号分隔。</p>}
           </div>
           <button type="button" className="mb-dialog-close" aria-label="关闭" disabled={busy} onClick={onClose}>×</button>
         </header>
@@ -102,7 +105,7 @@ export default function ComposeModal({ client, accounts, initialAccountId, onClo
             void send();
           }}
         >
-          <div className="mb-dialog-body">
+          <div className={floating ? "mb-compose-body" : "mb-dialog-body"}>
             <label className="mb-field">
               <span>发件账号</span>
               <select value={accountId} onChange={(event) => setAccountId(event.target.value)}>
@@ -134,7 +137,7 @@ export default function ComposeModal({ client, accounts, initialAccountId, onClo
             {error && <div className="mb-dialog-error" role="alert">{error}</div>}
           </div>
 
-          <footer className="mb-dialog-foot">
+          <footer className={floating ? "mb-compose-foot" : "mb-dialog-foot"}>
             <button type="button" className="mb-detail-btn" disabled={busy} onClick={onClose}>取消</button>
             <button type="submit" className="mb-detail-btn" disabled={busy}>
               {busy ? "发送中…" : "发送"}

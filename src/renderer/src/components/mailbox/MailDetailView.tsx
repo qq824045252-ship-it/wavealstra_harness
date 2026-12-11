@@ -74,6 +74,7 @@ export interface MailDetailViewProps {
   onTrackDots: () => void;
   onCreateTask: () => void;
   onArchive: () => void;
+  onToggleStar: () => void;
   onSelectAdjacent: (direction: -1 | 1) => void;
   onSendReply: (input: MailSendInput) => Promise<boolean>;
   /** 另存附件：由编排层调 `mail:attachment:save`（主进程弹保存对话框）。 */
@@ -103,6 +104,7 @@ function MailDetailView({
   onTrackDots,
   onCreateTask,
   onArchive,
+  onToggleStar,
   onSelectAdjacent,
   onSendReply,
   onSaveAttachment,
@@ -130,6 +132,9 @@ function MailDetailView({
   const headReceivedAt = head?.receivedAt ?? 0;
   const headFolderKind = head?.folderKind ?? "inbox";
   const headAccountId = head?.accountId ?? "";
+  const headAccountLabel = head?.accountLabel ?? "";
+  const headStarred = head?.starred ?? false;
+  const avatarLetter = (headFromName || headFromAddress || "?").trim().slice(0, 1).toUpperCase();
   const detailId = headId;
   // 正文很大时每帧重新拼 HTML 会卡；只有正文或外图开关变化才重建。
   const frame = useMemo(
@@ -149,6 +154,25 @@ function MailDetailView({
     const timer = window.setTimeout(() => replyBodyRef.current?.focus(), 120);
     return () => window.clearTimeout(timer);
   }, [replyOpen]);
+
+  // 吸底回复栏：Esc 收起，⌘/Ctrl + Enter 直接发送。
+  useEffect(() => {
+    if (!replyOpen) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape" && !replyBusy) {
+        event.preventDefault();
+        setReplyOpen(false);
+        setReplyError(null);
+        return;
+      }
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        void send();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  });
 
   // 换邮件时清掉上一封测出的高度，避免新正文套着旧高度闪一下。
   useEffect(() => {
@@ -233,77 +257,81 @@ function MailDetailView({
 
   return (
     <article className="mb-detail" aria-label="邮件阅读区">
-      <header className="mb-detail-actions">
-        <button type="button" className="mb-detail-btn" disabled={!head} onClick={openReply}>回复</button>
-        <button
-          type="button"
-          className="mb-detail-btn"
-          disabled={!detail || noMessageId || aiBusy}
-          title={noMessageId ? "还没有选中邮件" : "用本机模型起草一封回复"}
-          onClick={onDraftReply}
-        >
-          <UiIcon name="sparkles" size={11} />
-          {aiBusy ? "起草中…" : "AI 起草回复"}
+      <header className="mb-detail-toolbar">
+        <button type="button" className="mb-primary-btn" disabled={!head} onClick={openReply}>
+          <UiIcon name="mail" size={12} />
+          回复
         </button>
         <button
           type="button"
-          className="mb-detail-btn"
-          disabled={!detail || noMessageId || translating}
-          title={noMessageId ? "还没有选中邮件" : "把正文翻译成中文（不改动原邮件）"}
-          onClick={onTranslate}
+          className="mb-icon-btn"
+          disabled={!head}
+          title={headFolderKind === "archive" ? "取消归档" : "归档"}
+          aria-label={headFolderKind === "archive" ? "取消归档" : "归档"}
+          onClick={onArchive}
         >
-          <UiIcon name="sparkles" size={11} />
-          {translating ? "翻译中…" : "AI 翻译"}
+          <UiIcon name="archive" size={15} />
         </button>
-        <button type="button" className="mb-detail-btn" disabled={!head} onClick={onArchive}>
-          {headFolderKind === "archive" ? "取消归档" : "归档"}
+        <button
+          type="button"
+          className={headStarred ? "mb-icon-btn is-starred" : "mb-icon-btn"}
+          disabled={!head}
+          title={headStarred ? "取消星标" : "星标"}
+          aria-label={headStarred ? "取消星标" : "星标"}
+          aria-pressed={headStarred}
+          onClick={onToggleStar}
+        >
+          <UiIcon name="star" size={15} />
         </button>
-        {/* 低频动作收进「更多」：顶栏只留阅读时最常用的四个按钮。 */}
-        <details className="mb-more">
-          <summary className="mb-detail-btn" aria-disabled={!detail}>更多</summary>
-          <div className="mb-more-menu" role="menu">
-            <button
-              type="button"
-              role="menuitem"
-              className="mb-link-btn"
-              disabled={!detail || noMessageId || dotsBusy}
-              onClick={onTrackDots}
-            >
-              {dotsBusy ? "提交中…" : "交给 Dots 追踪"}
+
+        <span className="mb-toolbar-divider" aria-hidden="true" />
+
+        {/* 所有 AI / Dots 动作收进一个下拉，顶栏只留 4 个锚点。 */}
+        <details className="mb-ai-menu">
+          <summary className="mb-ai-pill" aria-disabled={!detail}>
+            <UiIcon name="sparkles" size={12} className="mb-ai-spark" />
+            AI
+            <UiIcon name="chevron-down" size={10} />
+          </summary>
+          <div className="mb-ai-pop" role="menu">
+            <button type="button" role="menuitem" disabled={!detail || noMessageId || aiBusy} onClick={onDraftReply}>
+              {aiBusy ? "起草中…" : "AI 起草回复"}
             </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="mb-link-btn"
-              disabled={!detail || noMessageId || taskBusy}
-              onClick={onCreateTask}
-            >
-              {taskBusy ? "创建中…" : "转成任务"}
+            <button type="button" role="menuitem" disabled={!detail || noMessageId || translating} onClick={onTranslate}>
+              {translating ? "翻译中…" : "AI 翻译正文"}
+            </button>
+            <span className="mb-menu-divider" />
+            <button type="button" role="menuitem" disabled={!detail || noMessageId || taskBusy} onClick={onCreateTask}>
+              {taskBusy ? "创建中…" : "转成 MyBuddy 任务"}
+            </button>
+            <button type="button" role="menuitem" disabled={!detail || noMessageId || dotsBusy} onClick={onTrackDots}>
+              {dotsBusy ? "提交中…" : "交给 Dots 持续追踪"}
             </button>
           </div>
         </details>
-        <span className="mb-detail-nav">
-          <button
-            type="button"
-            className="mb-detail-btn"
-            aria-label="上一封邮件（←）"
-            title="上一封（←）"
-            disabled={prevDisabled}
-            onClick={() => onSelectAdjacent(-1)}
-          >
-            ←
-          </button>
-          <button
-            type="button"
-            className="mb-detail-btn"
-            aria-label="下一封邮件（→）"
-            title="下一封（→）"
-            disabled={nextDisabled}
-            onClick={() => onSelectAdjacent(1)}
-          >
-            →
-          </button>
-        </span>
+
+        <span className="mb-toolbar-spacer" />
+
+        <button
+          type="button"
+          className="mb-icon-btn"
+          aria-label="上一封邮件（←）"
+          title="上一封（←）"
+          disabled={prevDisabled}
+          onClick={() => onSelectAdjacent(-1)}
+        >
+          <UiIcon name="chevron-left" size={15} />
+        </button>
+        <button
+          type="button"
+          className="mb-icon-btn"
+          aria-label="下一封邮件（→）"
+          title="下一封（→）"
+          disabled={nextDisabled}
+          onClick={() => onSelectAdjacent(1)}
+        >
+          <UiIcon name="chevron-right" size={15} />
+        </button>
       </header>
 
       {error && <div className="mb-pane-error" role="alert">{error}</div>}
@@ -324,11 +352,14 @@ function MailDetailView({
             </div>
           )}
 
-          {/* 默认折叠成一行：发件人 + 时间，点开才看完整 From/To/Cc。 */}
-          <details className="mb-sender">
+          {/* 单行发件人：头像 + 名字 → 所属账号 · 时间；点开才看完整 From/To/Cc。 */}
+          <details className="mb-sender-bar">
             <summary>
+              <span className="mb-avatar" aria-hidden="true">{avatarLetter}</span>
               <span className="mb-sender-name">{headFromName || headFromAddress}</span>
-              <span className="mb-sender-line">{headFromAddress}</span>
+              <span className="mb-sender-to">
+                → {headAccountLabel || "邮箱"}{headFromAddress ? ` · ${headFromAddress}` : ""}
+              </span>
               <span className="mb-sender-time">{formatMailDateTime(headReceivedAt)}</span>
             </summary>
             {detail && (
@@ -432,59 +463,74 @@ function MailDetailView({
             </div>
           )}
 
-          {replyOpen && head && (
-            <form
-              className="mb-reply"
-              ref={replyFormRef}
-              aria-label="行内回复"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void send();
-              }}
-            >
-              <span className="mb-reply-title">回复 {headFromName || headFromAddress}</span>
-              {aiDraft?.fallback && aiDraft.id === headId && (
-                <p className="mb-reply-hint" role="note">
-                  模型暂不可用，已填入本地模板草稿；请按实际情况修改后再发送。
-                </p>
-              )}
-              <label className="mb-field">
-                <span>收件人</span>
-                <input type="text" value={replyTo} onChange={(event) => setReplyTo(event.target.value)} placeholder="name@example.com" />
-              </label>
-              <label className="mb-field">
-                <span>主题</span>
-                <input type="text" value={replySubject} onChange={(event) => setReplySubject(event.target.value)} />
-              </label>
-              <label className="mb-field">
-                <span>正文</span>
-                <textarea
-                  ref={replyBodyRef}
-                  value={replyBody}
-                  onChange={(event) => setReplyBody(event.target.value)}
-                  placeholder="写回复内容…"
-                />
-              </label>
-              {replyError && <div className="mb-dialog-error" role="alert">{replyError}</div>}
-              <div className="mb-reply-actions">
-                <button
-                  type="button"
-                  className="mb-detail-btn"
-                  disabled={replyBusy}
-                  onClick={() => {
-                    setReplyOpen(false);
-                    setReplyError(null);
-                  }}
-                >
-                  取消
-                </button>
-                <button type="submit" className="mb-detail-btn" disabled={replyBusy}>
-                  {replyBusy ? "发送中…" : "发送回复"}
-                </button>
-              </div>
-            </form>
-          )}
         </div>
+      )}
+
+      {/* 吸底快捷回复：固定在阅读区底部，点「回复」立刻可见，不用滚到正文末尾。 */}
+      {replyOpen && head && (
+        <form
+          className="mb-reply-dock"
+          ref={replyFormRef}
+          aria-label="快捷回复"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void send();
+          }}
+        >
+          <div className="mb-reply-dock-head">
+            <span>回复 {headFromName || headFromAddress}</span>
+            <button
+              type="button"
+              className="mb-icon-btn"
+              aria-label="收起回复（Esc）"
+              title="收起（Esc）"
+              disabled={replyBusy}
+              onClick={() => { setReplyOpen(false); setReplyError(null); }}
+            >
+              ×
+            </button>
+          </div>
+          {aiDraft?.fallback && aiDraft.id === headId && (
+            <p className="mb-reply-hint" role="note">
+              模型暂不可用，已填入本地模板草稿；请按实际情况修改后再发送。
+            </p>
+          )}
+          <div className="mb-reply-dock-fields">
+            <input
+              className="mb-reply-to"
+              type="text"
+              value={replyTo}
+              aria-label="回复收件人"
+              placeholder="收件人 name@example.com"
+              onChange={(event) => setReplyTo(event.target.value)}
+            />
+            <input
+              className="mb-reply-subject"
+              type="text"
+              value={replySubject}
+              aria-label="回复主题"
+              placeholder="主题"
+              onChange={(event) => setReplySubject(event.target.value)}
+            />
+          </div>
+          <textarea
+            ref={replyBodyRef}
+            className="mb-reply-textarea"
+            value={replyBody}
+            aria-label="回复正文"
+            placeholder="写回复内容…（⌘/Ctrl + Enter 发送，Esc 收起）"
+            onChange={(event) => setReplyBody(event.target.value)}
+          />
+          {replyError && <div className="mb-dialog-error" role="alert">{replyError}</div>}
+          <div className="mb-reply-dock-foot">
+            <button type="button" className="mb-link-btn" disabled={replyBusy} onClick={() => { setReplyOpen(false); setReplyError(null); }}>
+              取消
+            </button>
+            <button type="submit" className="mb-primary-btn" disabled={replyBusy}>
+              {replyBusy ? "发送中…" : "发送"}
+            </button>
+          </div>
+        </form>
       )}
     </article>
   );

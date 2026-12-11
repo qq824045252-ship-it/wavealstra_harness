@@ -566,7 +566,8 @@ export class MailRepository {
       messages: rows,
       total,
       hasMore: offset + rows.length < total,
-      counts: this.counts(),
+      // 列表不再顺带重算三个维度的计数：快照接口已经给过，界面用 snapshot。
+      ...(query.includeCounts === false ? {} : { counts: this.counts() }),
     };
   }
 
@@ -651,10 +652,14 @@ export class MailRepository {
         clauses.push(ALL_SCOPE, "a.group_id = ?");
         params.push(view.groupId);
         break;
-      default:
-        clauses.push(ALL_SCOPE);
-        break;
+    default:
+      clauses.push(ALL_SCOPE);
+      break;
     }
+    // 轻量双栏的 4 个页签叠加在「全部/分组/单账号」之上，不改 view 语义。
+    if (query.filter === "unread") clauses.push("m.is_read = 0");
+    else if (query.filter === "starred") clauses.push("m.is_starred = 1", "m.folder_kind NOT IN ('trash','junk')");
+    else if (query.filter === "sent") clauses.push("m.folder_kind = 'sent'");
     if (query.accountIds?.length) {
       clauses.push(`m.account_id IN (${query.accountIds.map(() => "?").join(",")})`);
       params.push(...query.accountIds);
