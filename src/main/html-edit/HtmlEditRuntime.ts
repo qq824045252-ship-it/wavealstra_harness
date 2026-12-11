@@ -93,6 +93,7 @@ function installEditor(source: string, nodes: HtmlEditNode[], restored: HtmlEdit
       background: var(--mybuddy-editor-surface) !important; color: var(--mybuddy-editor-ink) !important;
       box-shadow: var(--mybuddy-editor-shadow) !important;
       font: 12px/1.3 system-ui, "Microsoft YaHei", sans-serif !important;
+      box-sizing: border-box !important;
     }
     #__mybuddy_html_toolbar {
       display: flex !important; flex-wrap: wrap !important;
@@ -218,6 +219,8 @@ function installEditor(source: string, nodes: HtmlEditNode[], restored: HtmlEdit
     if (!b?.width || !b.height) { box.style.display = "none"; return; }
     Object.assign(box.style, { display: "block", left: `${Math.round(b.left - 2)}px`, top: `${Math.round(b.top - 2)}px`, width: `${Math.round(b.width + 4)}px`, height: `${Math.round(b.height + 4)}px` });
   };
+  /** Fixed overlays live in the layout viewport, which excludes the page scrollbar; `innerWidth` counts it. */
+  const viewportWidth = (): number => Math.max(1, document.documentElement.clientWidth || window.innerWidth);
   function renderUi(): void {
     layoutRuns++;
     const hoverRect = hovered && hovered !== selected && hovered.el.isConnected ? hovered.el.getBoundingClientRect() : null;
@@ -230,11 +233,18 @@ function installEditor(source: string, nodes: HtmlEditNode[], restored: HtmlEdit
     aiBtn.disabled = !selected || !uiState.aiEnabled || uiState.busy || !!preview;
     saveBtn.disabled = !uiState.canSave || uiState.busy || !!preview || patches.size === 0;
     statusEl.textContent = error || uiState.status || (selected ? "直接输入即可修改" : "点击文字开始编辑");
-    toolbar.style.visibility = "hidden"; toolbar.style.display = "flex";
-    const toolbarRect = toolbar.getBoundingClientRect(), tw = Math.max(320, toolbarRect.width), th = toolbarRect.height || 38;
-    let left = Math.max(8, window.innerWidth - tw - 12), top = 12;
+    // A fixed box that resolves its own width from `left` gets measured again after that left
+    // applies, so every render charges the page scrollbar and the box padding once more and the
+    // toolbar crawls a few pixels narrower (or wider) until it collapses into wrapped rows.
+    // Measure the natural width once, freeze it, then place the frozen box.
+    toolbar.style.visibility = "hidden"; toolbar.style.display = "flex"; toolbar.style.width = "max-content";
+    const natural = Math.ceil(toolbar.getBoundingClientRect().width), viewport = viewportWidth();
+    const tw = Math.max(160, Math.min(natural || 160, viewport - 16));
+    toolbar.style.width = `${tw}px`;
+    const th = toolbar.getBoundingClientRect().height || 38;
+    let left = Math.max(8, viewport - tw - 12), top = 12;
     if (selectedRect) {
-      left = Math.max(8, Math.min(selectedRect.left, window.innerWidth - tw - 8));
+      left = Math.max(8, Math.min(selectedRect.left, viewport - tw - 8));
       top = selectedRect.top - th - 8 >= 8 ? selectedRect.top - th - 8 : Math.min(window.innerHeight - th - 8, selectedRect.bottom + 8);
     }
     toolbar.style.left = `${Math.round(left)}px`; toolbar.style.top = `${Math.round(Math.max(8, top))}px`; toolbar.style.visibility = "visible";
@@ -242,7 +252,7 @@ function installEditor(source: string, nodes: HtmlEditNode[], restored: HtmlEdit
     if (preview) {
       previewBar.classList.add("open"); const pb = previewBar.getBoundingClientRect();
       const py = selectedRect ? Math.min(window.innerHeight - pb.height - 8, selectedRect.bottom + 8) : top + th + 6;
-      previewBar.style.left = `${Math.round(Math.max(8, Math.min(left, window.innerWidth - pb.width - 8)))}px`; previewBar.style.top = `${Math.round(Math.max(8, py))}px`;
+      previewBar.style.left = `${Math.round(Math.max(8, Math.min(left, viewport - pb.width - 8)))}px`; previewBar.style.top = `${Math.round(Math.max(8, py))}px`;
     } else previewBar.classList.remove("open");
   }
   const updateUi = (): void => {
@@ -337,6 +347,7 @@ function installEditor(source: string, nodes: HtmlEditNode[], restored: HtmlEdit
   };
   const ui = () => ({
     active, selected: selected?.node.key ?? null, preview: !!preview, aiOpen: aiPanel.classList.contains("open"), patches: patches.size, toolbarText: toolbar.textContent, layoutRuns,
+    toolbar: uiRect(toolbar),
     controls: {
       bold: uiRect(toolbar.querySelector("[data-cmd=bold]")), ai: uiRect(aiBtn), save: uiRect(saveBtn), done: uiRect(toolbar.querySelector("#done")),
       aiInput: uiRect(aiInput), aiGo: uiRect(aiGo), acceptPreview: uiRect(previewBar.querySelector("#acceptPreview")), rejectPreview: uiRect(previewBar.querySelector("#rejectPreview")),

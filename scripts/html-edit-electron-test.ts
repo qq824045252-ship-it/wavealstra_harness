@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { BrowserHost } from "../src/main/browser/BrowserHost";
 import { ArtifactPreviewHost } from "../src/main/artifact/ArtifactPreviewHost";
 import { HtmlEditService } from "../src/main/html-edit/HtmlEditService";
-import { EDIT_WORLD, editorRequest, editorSnapshot, editorUi } from "../src/main/html-edit/HtmlEditRuntime";
+import { EDIT_WORLD, editorRequest, editorSetState, editorSnapshot, editorUi } from "../src/main/html-edit/HtmlEditRuntime";
 import { ArtifactService } from "../src/main/artifact/ArtifactService";
 import { ArtifactStorage } from "../src/main/artifact/ArtifactStorage";
 import { ArtifactRepository } from "../src/main/artifact/ArtifactRepository";
@@ -22,7 +22,8 @@ const file = join(root, "page.html"); writeFileSync(file, html);
 const wait = (ms = 300) => new Promise(r => setTimeout(r, ms));
 const timeout = setTimeout(() => { console.error("HTML editor test timed out"); app.exit(1); }, 90000);
 
-type Ui = { active: boolean; selected: string | null; preview: boolean; aiOpen: boolean; patches: number; toolbarText: string; layoutRuns: number; controls: Record<string, { x: number; y: number; width: number; height: number; disabled?: boolean } | null> };
+type Box = { x: number; y: number; width: number; height: number; disabled?: boolean };
+type Ui = { active: boolean; selected: string | null; preview: boolean; aiOpen: boolean; patches: number; toolbarText: string; layoutRuns: number; toolbar: Box | null; controls: Record<string, Box | null> };
 void (async () => {
   await app.whenReady();
   const win = new BrowserWindow({ width: 1200, height: 900, show: false });
@@ -53,7 +54,30 @@ void (async () => {
   await start();
   assert.equal(BrowserWindow.getAllWindows().filter(w => w.getTitle() === "MyBuddy HTML 编辑").length, 0, "editor must not open a second BrowserWindow");
   assert.equal((await ui()).active, true); assert.match((await ui()).toolbarText, /编辑.*AI.*保存.*完成/);
-  const idleLayouts = (await ui()).layoutRuns; await wait(650); assert.ok((await ui()).layoutRuns - idleLayouts <= 1, "idle main-process polling must not keep forcing page layout");
+  let idleLayouts = (await ui()).layoutRuns;
+  // Let the opening burst (view show/size handshake) settle before sampling; polling itself
+  // must then stop forcing page layout.
+  for (let i = 0; i < 6; i++) { await wait(260); const next = (await ui()).layoutRuns; if (next === idleLayouts) break; idleLayouts = next; }
+  await wait(650); const settledLayouts = (await ui()).layoutRuns;
+  assert.ok(settledLayouts - idleLayouts <= 1, `idle main-process polling must not keep forcing page layout (${idleLayouts} → ${settledLayouts})`);
+  {
+    // The toolbar is a fixed overlay: its width must not be re-derived from its own `left`.
+    // Every render otherwise charges the page scrollbar (and the box padding) again, so the bar
+    // kept shrinking a few pixels per render until it collapsed into two wrapped rows.
+    await wc.executeJavaScript("document.body.style.minHeight = '2600px'"); await wait(250);
+    const widths: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      await iso(editorSetState({ status: i % 2 ? "等宽状态文字一" : "等宽状态文字二", canSave: false, busy: false, aiEnabled: true }));
+      await wait(150);
+      const toolbar = (await ui()).toolbar; assert.ok(toolbar, "the toolbar rect is observable");
+      widths.push(toolbar!.width);
+    }
+    const spread = Math.max(...widths) - Math.min(...widths);
+    assert.ok(spread <= 0.5, `toolbar width must hold still across renders; saw ${widths.map(w => w.toFixed(1)).join(" → ")}`);
+    const toolbar = (await ui()).toolbar!; const clientWidth = await wc.executeJavaScript("document.documentElement.clientWidth");
+    assert.ok(toolbar.x + toolbar.width / 2 <= clientWidth + 0.5, "toolbar stays inside the layout viewport");
+    await wc.executeJavaScript("document.body.style.minHeight = ''"); await wait(120);
+  }
   await select("#dynamic"); assert.equal((await snapshot()).selected, null, "runtime-mutated node is not source-editable");
   await select("#title"); { const selected = (await snapshot()).selected; const state = await ui(); const bold = state.controls.bold; assert.ok(selected, "native click selects source text"); assert.ok(bold && Math.abs(bold.y - (selected.y + selected.height / 2)) < 140, "toolbar stays close to selected text"); }
   await selectAll(); wc.insertText("手动输入文案"); await wait(520);
