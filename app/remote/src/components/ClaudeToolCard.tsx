@@ -1,9 +1,9 @@
-import { useState, type MouseEvent } from 'react'
+import { memo, useState, type MouseEvent } from 'react'
 import { Check, ChevronDown, Copy, Terminal, Wrench } from '../icons'
 import type { RemoteToolCall } from '@mybuddy/shared'
 import { AnimatedDisclosure } from './RemoteMotion'
 
-export function ClaudeToolCard({
+export const ClaudeToolCard = memo(function ClaudeToolCard({
   tool,
 }: {
   tool: RemoteToolCall
@@ -83,5 +83,5 @@ export function ClaudeToolCard({
       </AnimatedDisclosure>
     </div>
   )
-}
+})
 

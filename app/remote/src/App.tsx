@@ -1,5 +1,5 @@
 import { MyBuddyBrandIcon as MyBuddyIcon } from "@mybuddy/shared/icons"
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown, ArrowUp, Bell, Bot, Briefcase, Camera, Check,
   ChevronDown, ChevronRight, Cloud, Copy, FileUp, Folder, Globe, Image,
@@ -348,10 +348,15 @@ function ChatPage() {
   const activeTaskId = useRemoteStore((state) => state.activeTaskId)!
   const isDots = activeTaskId === DOTS_TASK_ID
   const historyLoadError = useRemoteStore(state => isDots ? state.error : null)
-  const histories = useRemoteStore((state) => state.histories)
-  const runtimes = useRemoteStore((state) => state.runtimes)
-  const live = useRemoteStore((state) => state.live)
-  const bootstrap = useRemoteStore((state) => state.bootstrap)
+  const history = useRemoteStore((state) => state.histories[activeTaskId])
+  const runtime = useRemoteStore((state) => state.runtimes[activeTaskId])
+  const activeLive = useRemoteStore((state) => state.live[activeTaskId])
+  const task = useRemoteStore((state) =>
+    isDots ? state.bootstrap?.dots : state.bootstrap?.tasks.find((item) => item.id === activeTaskId),
+  )
+  const defaultModelId = useRemoteStore((state) => state.bootstrap?.defaultModelId ?? null)
+  const acpAgents = useRemoteStore((state) => state.bootstrap?.acpAgents)
+  const taskModes = useRemoteStore((state) => state.bootstrap?.taskModes)
   const selectedModelId = useRemoteStore((state) => state.selectedModelId)
   const send = useRemoteStore((state) => state.send)
   const sendAcp = useRemoteStore((state) => state.sendAcp)
@@ -387,30 +392,26 @@ function ChatPage() {
   // 删除：统一走 DeleteTaskDialog（抽屉/顶部共用，含「停止并删除」重试）
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
 
-  const task = isDots ? bootstrap?.dots : bootstrap?.tasks.find((item) => item.id === activeTaskId)
-  const history = histories[activeTaskId]
   const durable = history?.durable
-  const runtime = runtimes[activeTaskId]
   // 第一页更早历史的游标：契约字段 page.before 优先；实时窗口快照目前仍用 durable.historyBefore
   // 表示「窗口里最早那条」，只能当入口兜底（服务端把 page 也挂到实时窗口后这行自然失效）。
   // 之后每一页的游标严格取上一块响应的 page.before，不再回看 durable。
-  const firstPageBefore = histories[activeTaskId]?.page?.before ?? durable?.historyBefore
+  const firstPageBefore = history?.page?.before ?? durable?.historyBefore
   const { olderBlocks, handleWheel, handleTouchStart, handleTouchMove, consumePrependAnchor, clearOlderBlocks } = useHistoryPagination({
     activeTaskId, historyId: durable?.historyId, seedCursor: firstPageBefore, timelineRef,
   })
-  // 只订阅当前任务的切片：其它任务的 patch 会让 histories/live 整对象换引用，
-  // 若直接依赖整对象，看 A 时 B 的流式增量也会触发这里全量重建时间轴。
+  // 只订阅当前任务的切片：其它任务的 patch 不会触发 ChatPage 重渲染。
   // 可见历史 = 已加载的更早块（数组旧→新，flat 后即时间正序）+ 实时窗口。
   const durableHistoryId = durable?.historyId
+  const historyMessages = history?.messages
   const activeHistoryMessages = useMemo(() => {
-    const windowMessages = histories[activeTaskId]?.messages ?? []
+    const windowMessages = historyMessages ?? []
     if (!olderBlocks.length) return windowMessages
     // 世代变化（重建/切分支）后旧块立即不参与渲染：不能等清空 effect 落地，否则会闪一帧重复轮次
     const visible = durableHistoryId === undefined ? olderBlocks : olderBlocks.filter((block) => block.historyId === durableHistoryId)
     if (!visible.length) return windowMessages
     return [...visible.flatMap((block) => block.messages), ...windowMessages]
-  }, [olderBlocks, histories[activeTaskId]?.messages, durableHistoryId])
-  const activeLive = live[activeTaskId]
+  }, [olderBlocks, historyMessages, durableHistoryId])
   const messages = useMemo(() => {
     const timeline = buildRemoteTimeline(activeHistoryMessages, activeLive ?? {})
     return isDots ? visibleDotsMessages(timeline) : timeline
@@ -431,9 +432,11 @@ function ChatPage() {
    * 那个区块会在更早历史加载后整块消失/出现，除了搅动滚动位置，还让图片有两套入口。
    * 归属落在还没加载的更早历史里时，图会在那一页上屏时自动出现（不丢，只是暂时没位置）。
    */
+  const historyImageArtifacts = history?.imageArtifacts
+  const historyFileArtifacts = history?.fileArtifacts
   const imagesByMessage = useMemo(() => {
     const grouped = new Map<string, RemoteImageArtifact[]>()
-    const all = histories[activeTaskId ?? '']?.imageArtifacts ?? EMPTY_MESSAGE_IMAGES
+    const all = historyImageArtifacts ?? EMPTY_MESSAGE_IMAGES
     if (!all.length) return grouped
     const seen = new Set<string>()
     for (const image of all) {
@@ -446,10 +449,10 @@ function ChatPage() {
       grouped.set(ownerId, list)
     }
     return grouped
-  }, [messages, histories, activeTaskId])
+  }, [messages, historyImageArtifacts])
   const filesByMessage = useMemo(() => {
     const grouped = new Map<string, RemoteFileArtifact[]>()
-    const all = histories[activeTaskId ?? '']?.fileArtifacts ?? EMPTY_MESSAGE_FILES
+    const all = historyFileArtifacts ?? EMPTY_MESSAGE_FILES
     if (!all.length) return grouped
     const seen = new Set<string>()
     for (const file of all) {
@@ -462,7 +465,7 @@ function ChatPage() {
       grouped.set(ownerId, list)
     }
     return grouped
-  }, [messages, histories, activeTaskId])
+  }, [messages, historyFileArtifacts])
   const visibleAssistantIds = useMemo(
     () => new Set(messages.filter(message => message.role === 'assistant').map(message => message.id)),
     [messages],
@@ -477,19 +480,33 @@ function ChatPage() {
     () => [...messages].reverse().find((m) => m.role === 'assistant')?.id,
     [messages],
   )
+  // 抽屉关闭时不订阅/不排序全量任务列表，进入任务零额外开销
+  const allBootstrapTasks = useRemoteStore((state) => (showDrawer ? state.bootstrap?.tasks : undefined))
   const drawerTasks = useMemo(
-    () => [...(bootstrap?.tasks ?? [])].filter((t) => !t.archived).sort((a, b) => b.updatedAt - a.updatedAt),
-    [bootstrap],
+    () => (showDrawer && allBootstrapTasks
+      ? [...allBootstrapTasks].filter((t) => !t.archived).sort((a, b) => b.updatedAt - a.updatedAt)
+      : []),
+    [showDrawer, allBootstrapTasks],
   )
 
-  const handleScroll = () => {
-    const el = timelineRef.current
-    if (!el) return
-    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-    const isNear = distFromBottom < 100
-    isNearBottomRef.current = isNear
-    setShowScrollBottom(!isNear)
-  }
+  const scrollRafRef = useRef<number | null>(null)
+  useEffect(() => () => {
+    if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current)
+  }, [])
+  const handleScroll = useCallback(() => {
+    if (scrollRafRef.current !== null) return
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null
+      const el = timelineRef.current
+      if (!el) return
+      const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+      const isNear = distFromBottom < 100
+      if (isNearBottomRef.current !== isNear) {
+        isNearBottomRef.current = isNear
+        setShowScrollBottom(!isNear)
+      }
+    })
+  }, [])
 
   const turnView = useRef({ taskId: '', userCount: 0 })
   const lastDotsMessageId = useRef<string | undefined>(undefined)
@@ -661,7 +678,7 @@ function ChatPage() {
           </button>
           <div className="header-task-info">
             <span className="header-title-chat">{isDots ? 'MyBuddy Dots' : task?.title ?? '对话'}</span>
-            {!isDots && task && <span className="task-mode-label">{taskModeLabel(task, bootstrap?.taskModes)}</span>}
+            {!isDots && task && <span className="task-mode-label">{taskModeLabel(task, taskModes)}</span>}
           </div>
         </div>
 
@@ -757,7 +774,7 @@ function ChatPage() {
                   <ProcessPanel thinking={message.thinking} tools={message.tools} activity={message.activity} running={!!message.streaming || (message.id === lastAssistantId && isBusy)} />
                 )}
 
-                <RemoteMarkdown text={message.text} images={histories[activeTaskId]?.imageArtifacts} />
+                <RemoteMarkdown text={message.text} images={historyImageArtifacts} />
                 <RemoteImageSummary taskId={activeTaskId} images={imagesByMessage.get(message.id) ?? EMPTY_MESSAGE_IMAGES} />
                 <RemoteFileSummary taskId={activeTaskId} files={filesByMessage.get(message.id) ?? EMPTY_MESSAGE_FILES} />
                 {(interactionsByMessage.get(message.id) ?? []).map(interaction => (
@@ -903,10 +920,10 @@ function ChatPage() {
           onBlur={handleComposerBlur}
           placeholder={(() => {
             if (isDots) return '给 MyBuddy Dots 发消息…'
-            const agent = bootstrap?.acpAgents?.find(item => item.id === selectedAcpAgentId)
+            const agent = acpAgents?.find(item => item.id === selectedAcpAgentId)
             return agent ? `交给 ${agent.name}（ACP）执行…` : '给 MyBuddy 发送回复…'
           })()}
-          effectiveModelId={selectedModelId ?? task?.modelId ?? bootstrap?.defaultModelId ?? null}
+          effectiveModelId={selectedModelId ?? task?.modelId ?? defaultModelId}
         />
       </main>
 
@@ -1259,13 +1276,11 @@ function AddToChatSheet() {
     e.target.value = ''
   }
 
+  if (!open) return null
   return (
     <>
-      <div
-        className={`claude-sheet-backdrop ${open ? 'open' : ''}`}
-        onClick={() => setOpen(false)}
-      />
-      <div className={`claude-sheet ${open ? 'open' : ''}`} data-sheet="add-to-chat" aria-hidden={!open} inert={!open}>
+      <div className="claude-sheet-backdrop open" onClick={() => setOpen(false)} />
+      <div className="claude-sheet open" data-sheet="add-to-chat">
         <div className="claude-sheet-grabber" />
         <div className="claude-sheet-header">
           <button
@@ -1364,9 +1379,10 @@ function PermissionSheet() {
   const mode = useRemoteStore(s => s.toolAccessMode)
   const setMode = useRemoteStore(s => s.setToolAccessMode)
   const descriptions = { follow: '新对话使用电脑端默认权限，已有对话沿用任务权限。', ask: '敏感操作在执行前请求确认。', readonly: '仅允许读取与分析，不修改文件或执行命令。', auto: '允许直接执行更多操作，包括文件修改或外部执行。' }
+  if (!open) return null
   return <>
-    <div className={`claude-sheet-backdrop ${open ? 'open' : ''}`} onClick={() => setOpen(false)} />
-    <div className={`claude-sheet remote-permission-sheet ${open ? 'open' : ''}`} data-sheet="permission" aria-hidden={!open} inert={!open}>
+    <div className="claude-sheet-backdrop open" onClick={() => setOpen(false)} />
+    <div className="claude-sheet remote-permission-sheet open" data-sheet="permission">
       <div className="claude-sheet-grabber" />
       <div className="claude-sheet-header"><button className="claude-sheet-close-btn" onClick={() => setOpen(false)} aria-label="关闭权限控制"><X size={20} /></button><span className="claude-sheet-title">权限控制</span></div>
       <div className="permission-options" role="radiogroup" aria-label="权限模式">
@@ -1465,13 +1481,11 @@ function SelectModelSheet() {
     return parts.join(' · ')
   }
 
+  if (!open) return null
   return (
     <>
-      <div
-        className={`claude-sheet-backdrop ${open ? 'open' : ''}`}
-        onClick={() => setOpen(false)}
-      />
-      <div className={`claude-sheet ${open ? 'open' : ''}`} data-sheet="model" aria-hidden={!open} inert={!open}>
+      <div className="claude-sheet-backdrop open" onClick={() => setOpen(false)} />
+      <div className="claude-sheet open" data-sheet="model">
         <div className="claude-sheet-grabber" />
         <div className="claude-sheet-header">
           <button
@@ -1581,10 +1595,11 @@ function AcpAgentSheet() {
     try { await refreshAcpAgents() } finally { setRefreshing(false) }
   }
 
+  if (!open) return null
   return (
     <>
-      <div className={`claude-sheet-backdrop ${open ? 'open' : ''}`} onClick={() => setOpen(false)} />
-      <div className={`claude-sheet ${open ? 'open' : ''}`} data-sheet="acp" aria-hidden={!open} inert={!open}>
+      <div className="claude-sheet-backdrop open" onClick={() => setOpen(false)} />
+      <div className="claude-sheet open" data-sheet="acp">
         <div className="claude-sheet-grabber" />
         <div className="claude-sheet-header">
           <button type="button" className="claude-sheet-close-btn" onClick={() => setOpen(false)} aria-label="关闭">
@@ -1734,7 +1749,7 @@ function AcpAgentSheet() {
 /* ==========================================================================
    5. Process Panel — 思考过程 + 工具调用合并为一个折叠面板
    ========================================================================== */
-function ProcessPanel({ thinking, tools, activity, running = false }: {
+const ProcessPanel = memo(function ProcessPanel({ thinking, tools, activity, running = false }: {
   thinking?: string
   tools?: Array<{ id: string; tool: string; summary: string; detail?: string; output?: string; status: string }>
   running?: boolean
@@ -1818,7 +1833,7 @@ function ProcessPanel({ thinking, tools, activity, running = false }: {
       </AnimatedDisclosure>
     </div>
   )
-}
+})
 
 /* ==========================================================================
    7. Claude Sidebar Drawer (Space-grouped Task Tree & User Profile)
@@ -1845,18 +1860,16 @@ function ClaudeDrawer({
   const showNotifications = useRemoteStore((state) => state.isNotificationsOpen)
   const setShowNotifications = useRemoteStore((state) => state.setNotificationsOpen)
   const unreadCount = notifications.filter((notice) => !notice.readAt).length
-  const serverConfig = useRemoteStore((state) => state.serverConfig)
-  const activeServer = useRemoteStore((state) => state.activeServer)
-  const connection = useRemoteStore((state) => state.connection)
-  const switchServer = useRemoteStore((state) => state.switchServer)
-  const [showServerPicker, setShowServerPicker] = useState(false)
   /**
    * 展开集合：默认全部收起（与桌面侧栏一致），只记录用户显式展开过的 spaceId。
    * 不用「收起集合」：那样无法区分「用户主动收起」和「默认未展开」，默认值会随历史状态漂移。
    */
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
 
-  const groups = useMemo(() => buildSpaceTaskGroups(spaces ?? [], tasks), [spaces, tasks])
+  const groups = useMemo(
+    () => (open ? buildSpaceTaskGroups(spaces ?? [], tasks) : { roots: [], standalone: [] }),
+    [open, spaces, tasks],
+  )
 
   const toggleSpace = (id: string) => {
     setExpanded((prev) => {
@@ -1943,75 +1956,6 @@ function ClaudeDrawer({
           <button type="button" className="drawer-new-chat-btn" onClick={() => onNewChat()}>
             <Plus size={14} /> 新对话
           </button>
-        </div>
-
-        {/* 方案 A：侧边栏顶部常驻电脑切换条 */}
-        <div className="drawer-server-bar">
-          <button
-            type="button"
-            className={`drawer-server-card ${showServerPicker ? 'expanded' : ''}`}
-            onClick={() => setShowServerPicker(!showServerPicker)}
-            aria-expanded={showServerPicker}
-            title="点击切换连接的电脑"
-          >
-            <div className="drawer-server-icon">
-              {activeServer?.channel === 'tailscale' ? <Globe size={15} /> : <Cloud size={15} />}
-            </div>
-            <div className="drawer-server-main">
-              <span className="drawer-server-name">{activeServer?.name ?? '未选择电脑'}</span>
-              <span className="drawer-server-meta">
-                <span className={`drawer-server-status-dot dot-${connection}`} />
-                {connection === 'connected' ? '在线' : connection === 'connecting' ? '连接中' : '离线'} · {activeServer?.channel === 'tailscale' ? 'Tailscale' : 'Cloudflare'}
-              </span>
-            </div>
-            <ChevronDown size={14} className={`drawer-server-arrow ${showServerPicker ? 'rotated' : ''}`} />
-          </button>
-
-          <AnimatedDisclosure open={showServerPicker}>
-            <div className="drawer-server-dropdown">
-              <div className="drawer-server-list">
-                {serverConfig.servers.map((srv) => {
-                  const isCurrent = srv.id === activeServer?.id
-                  return (
-                    <button
-                      key={srv.id}
-                      type="button"
-                      className={`drawer-server-option ${isCurrent ? 'active' : ''}`}
-                      onClick={async () => {
-                        setShowServerPicker(false)
-                        if (!isCurrent) {
-                          onClose()
-                          await switchServer(srv.id)
-                        }
-                      }}
-                    >
-                      <span className="drawer-server-opt-icon">
-                        {srv.channel === 'tailscale' ? <Globe size={14} /> : <Cloud size={14} />}
-                      </span>
-                      <span className="drawer-server-opt-text">
-                        <span className="drawer-server-opt-name">{srv.name}</span>
-                        <span className="drawer-server-opt-sub">
-                          {srv.channel === 'tailscale' ? 'Tailscale' : 'Cloudflare'} · {srv.baseUrl.replace(/^https?:\/\//, '')}
-                        </span>
-                      </span>
-                      {isCurrent && <Check size={14} className="drawer-server-check" />}
-                    </button>
-                  )
-                })}
-              </div>
-              <button
-                type="button"
-                className="drawer-server-manage-btn"
-                onClick={() => {
-                  setShowServerPicker(false)
-                  onClose()
-                  setConnectionSettingsOpen(true)
-                }}
-              >
-                <Plus size={14} /> 添加或管理电脑…
-              </button>
-            </div>
-          </AnimatedDisclosure>
         </div>
 
         <DotsEntry placement="drawer" onOpen={onSelectTask} />

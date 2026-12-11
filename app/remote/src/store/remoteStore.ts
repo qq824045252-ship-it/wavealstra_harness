@@ -490,7 +490,13 @@ export const useRemoteStore = create<State>((set, get) => ({
     if (!get().client) { await get().initialize(); return }
     const taskId = get().activeTaskId
     const client = get().client!
-    await Promise.all([refresh(), taskId ? syncTaskHistory(taskId) : Promise.resolve()])
+    // 刚同步过且期间没有该任务的新事件（典型场景：进任务触发 ackDone → task.changed 回环）时跳过重复拉取
+    const skipTaskSync = !taskId || (
+      get().histories[taskId] !== undefined
+      && (historyFetchedEventRevision.get(taskId) ?? -1) === (taskEventRevisions.get(taskId) ?? 0)
+      && Date.now() - (historyFetchedAt.get(taskId) ?? 0) < 2_000
+    )
+    await Promise.all([refresh(), skipTaskSync ? Promise.resolve() : syncTaskHistory(taskId!)])
   },
   async resume() {
     if (Date.now() - lastResumeAt < 500) return
@@ -716,8 +722,16 @@ export const useRemoteStore = create<State>((set, get) => ({
       // 放在 spread 之后：即使触发 resetAcpSelection，也要恢复该任务记住的 Agent
       selectedAcpAgentId: rememberedAcpAgent,
     }))
-    // 打开任务 = 已查看结果：先清绿点（本地即时生效），再落库给所有设备共享
-    void get().markTaskDoneSeen(taskId)
+    // 仅在任务确实有未确认的完成状态时才触发 ackDone，避免每次切任务都修改 bootstrap
+    // 并引发服务端广播 task.changed → 手机端二次全量 resync
+    const currentBootstrap = get().bootstrap
+    const targetTask = taskId === DOTS_TASK_ID
+      ? currentBootstrap?.dots
+      : currentBootstrap?.tasks?.find((item) => item.id === taskId)
+    const ackWatermark = Math.max(targetTask?.doneAckedAt ?? 0, localDoneAckAt(taskId) ?? 0)
+    if (!targetTask || (!targetTask.busy && ackWatermark < targetTask.updatedAt)) {
+      void get().markTaskDoneSeen(taskId)
+    }
 
     // 本地数据库命中：内存里没有（冷启动 / 已被修剪），但本机存过这份历史——
     // 先渲染出来，再后台向电脑端校正。离线时这就是唯一的数据来源。
@@ -730,12 +744,13 @@ export const useRemoteStore = create<State>((set, get) => ({
         historyFetchedAt.set(taskId, local.at)
         historyFetchedEventRevision.set(taskId, taskEventRevisions.get(taskId) ?? 0)
         const state = get()
-        set({
-          histories: { ...state.histories, [taskId]: local.history },
-          ...(local.runtime ? { runtimes: { ...state.runtimes, [taskId]: local.runtime } } : {}),
+        const nextHistories = { ...state.histories, [taskId]: local.history }
+        const nextRuntimes = local.runtime ? { ...state.runtimes, [taskId]: local.runtime } : state.runtimes
+        const pruned = pruneHistories(nextHistories, nextRuntimes, state.live, previousTaskId, taskId)
+        set(pruned ?? {
+          histories: nextHistories,
+          ...(local.runtime ? { runtimes: nextRuntimes } : {}),
         })
-        const patch = pruneHistories(get().histories, get().runtimes, get().live, previousTaskId, taskId)
-        if (patch) set(patch)
         // 后台校正：网络失败（离线）时保持本地内容，不报错
         void syncTaskHistory(taskId).catch(() => undefined)
         return
@@ -1168,6 +1183,22 @@ export const useRemoteStore = create<State>((set, get) => ({
 }))
 
 /** Read-side synchronization must never navigate or reset composer selections. */
+/**
+ * 远端的文件/Dots 交付物元数据不参与 durable revision，但会独立变化；
+ * 跳过“同快照”更新时必须把它们也算进指纹，否则新文件会一直不出现在手机上。
+ */
+function historyLiveSignature(history: RemoteTaskHistory): string {
+  return JSON.stringify({
+    files: (history.fileArtifacts ?? []).map(f => [f.id, f.version, f.name, f.sizeBytes, f.mimeType]),
+    images: (history.imageArtifacts ?? []).map(i => [i.id, i.version, i.name]),
+    deliveries: history.messages.flatMap(message => message.dotsDelivery
+      ? message.dotsDelivery.files.map(file => [message.id, file.id, file.version, file.sizeBytes, file.mimeType])
+      : []),
+    page: history.page ?? null,
+    modelId: history.modelId ?? null,
+  })
+}
+
 async function syncTaskHistory(taskId: string, beforeEntryId?: number): Promise<void> {
   const client = useRemoteStore.getState().client
   if (!client) return
@@ -1180,18 +1211,43 @@ async function syncTaskHistory(taskId: string, beforeEntryId?: number): Promise<
   historyFetchedAt.set(taskId, Date.now())
   historyFetchedEventRevision.set(taskId, taskEventRevisions.get(taskId) ?? 0)
   touchHistoryLru(taskId)
-  // 落本地数据库：下次冷启动/切回可直接读取，离线也可看历史
-  if (activeServerKey) void saveCachedHistory(activeServerKey, taskId, history, runtime).catch(() => undefined)
+  const existingHistory = useRemoteStore.getState().histories[taskId]
+  const sameLiveSignature = Boolean(existingHistory && historyLiveSignature(existingHistory) === historyLiveSignature(history))
+  const sameDurableSnapshot = Boolean(
+    history.durable
+    && existingHistory?.durable
+    && existingHistory.durable.epoch !== undefined
+    && existingHistory.durable.epoch === history.durable.epoch
+    && existingHistory.durable.revision === history.durable.revision
+    && existingHistory.messages.length === history.messages.length
+    && (existingHistory.imageArtifacts?.length ?? 0) === (history.imageArtifacts?.length ?? 0)
+    && existingHistory.historyError === history.historyError
+    && sameLiveSignature
+  )
+  // 仅当内容确实变化时才落盘，避免进任务后台校正命中同版本快照时白跑一次 IndexedDB 写入
+  if (activeServerKey && !sameDurableSnapshot) {
+    void saveCachedHistory(activeServerKey, taskId, history, runtime).catch(() => undefined)
+  }
   useRemoteStore.setState(state => {
     const newer = (taskEventRevisions.get(taskId) ?? 0) !== eventRevision
     if (history.durable) {
       const current = state.histories[taskId]?.durable;
       if (current !== initial && (history.durable.epoch === undefined || current?.epoch !== history.durable.epoch)) return state;
       if (history.durable.epoch !== undefined && current?.epoch === history.durable.epoch && current.revision > history.durable.revision) return state;
+      const nextRuntime = { ...(newer ? state.runtimes[taskId] ?? runtime : runtime), busy: history.durable.busy }
+      if (sameDurableSnapshot && state.histories[taskId] === existingHistory) {
+        const prevRuntime = state.runtimes[taskId]
+        const runtimeUnchanged = prevRuntime
+          && prevRuntime.busy === nextRuntime.busy
+          && prevRuntime.pendingActions.length === nextRuntime.pendingActions.length
+          && prevRuntime.interactions.length === nextRuntime.interactions.length
+        if (runtimeUnchanged) return state
+        return { runtimes: { ...state.runtimes, [taskId]: nextRuntime } }
+      }
       return {
         histories: { ...state.histories, [taskId]: history },
         live: { ...state.live, [taskId]: {} },
-        runtimes: { ...state.runtimes, [taskId]: { ...(newer ? state.runtimes[taskId] ?? runtime : runtime), busy: history.durable.busy } },
+        runtimes: { ...state.runtimes, [taskId]: nextRuntime },
       };
     }
     const settled = { ...(state.live[taskId] ?? {}) }

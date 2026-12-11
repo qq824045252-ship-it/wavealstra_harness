@@ -1627,8 +1627,7 @@ button:disabled {
   position: fixed;
   inset: 0;
   background-color: var(--veil);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
+  /* 移除安卓 WebView 高开销模糊合成层 */
   z-index: 110;
   opacity: 0;
   pointer-events: none;
@@ -1930,8 +1929,6 @@ button:disabled {
   position: fixed;
   inset: 0;
   background-color: var(--veil);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
   z-index: 100;
   opacity: 0;
   pointer-events: none;
@@ -2786,8 +2783,7 @@ button:disabled {
   justify-content: center;
   padding: 24px;
   background-color: var(--veil);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
+  /* 移除安卓 WebView 高开销模糊合成层 */
 }
 
 .remote-confirm-card {
@@ -3864,4 +3860,12 @@ button:focus-visible,
 .remote-file-btn:disabled {
   opacity: 0.6;
   cursor: default;
+}
+
+/* 列表项按需布局/绘制：进入长对话时跳过视口外历史消息的首次 layout 与 paint */
+.message-bubble-user,
+.message-bubble-assistant {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+  contain: layout style;
 }

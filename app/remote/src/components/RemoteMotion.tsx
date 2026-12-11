@@ -12,11 +12,15 @@ export function useScreenMotion(key: string) {
     // Keep the fixed composer, drawers and sheets outside the transformed content.
     const node = ref.current?.querySelector<HTMLElement>('.chat-timeline, .home-scrollable-content, .claude-onboard')
     if (!node || from === key || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    // 长对话容器（.chat-timeline）不做 translate3d 位移动画：避免安卓 WebView 在首帧建整屏大纹理层掉帧
+    const isChat = node.classList.contains('chat-timeline')
     const offset = key === 'home' && from?.startsWith('chat:') ? -18 : key.startsWith('chat:') ? 22 : 0
-    const animation = node.animate([
-      { opacity: 0.55, transform: `translate3d(${offset}px, ${offset ? 0 : 8}px, 0)` },
-      { opacity: 1, transform: 'translate3d(0, 0, 0)' },
-    ], { duration: 240, easing })
+    const animation = isChat
+      ? node.animate([{ opacity: 0.72 }, { opacity: 1 }], { duration: 120, easing })
+      : node.animate([
+          { opacity: 0.55, transform: `translate3d(${offset}px, ${offset ? 0 : 8}px, 0)` },
+          { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+        ], { duration: 200, easing })
     return () => animation.cancel()
   }, [key])
   return ref

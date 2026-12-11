@@ -178,24 +178,115 @@ export interface CachedHistory {
   runtime?: RemoteRuntimeSnapshot
 }
 
+interface StoredHistoryRow extends CachedHistory {
+  realTaskId?: string
+  serverKey?: string
+  durableSharesMessages?: boolean
+}
+
+/** 轻量内存 LRU 表（key = serverKey\0taskId → lastUsedAt），避免每次读/写都整库反序列化 */
+const historyLruMap = new Map<string, number>()
+
+function lruMetaKey(serverKey: string): string {
+  return `history-lru:${serverKey}`
+}
+
+function compactHistoryForStorage(history: RemoteTaskHistory): { history: RemoteTaskHistory; durableSharesMessages: boolean } {
+  if (history.durable && history.durable.messages === history.messages) {
+    return {
+      history: { ...history, durable: { ...history.durable, messages: [] } },
+      durableSharesMessages: true,
+    }
+  }
+  return { history, durableSharesMessages: false }
+}
+
+function restoreStoredHistory(row: StoredHistoryRow): CachedHistory {
+  if (row.durableSharesMessages && row.history.durable && row.history.durable.messages.length === 0) {
+    return {
+      ...row,
+      history: {
+        ...row.history,
+        durable: { ...row.history.durable, messages: row.history.messages },
+      },
+    }
+  }
+  return row
+}
+
+function recordHistoryAccess(db: IDBDatabase, serverKey: string, key: string, now: number): void {
+  historyLruMap.set(key, now)
+  // 异步更新极小的 meta 索引（<1KB），绝不重写整条多 MB 的历史记录，也不阻塞 loadHistory 返回
+  try {
+    const tx = db.transaction(STORE_META, 'readwrite')
+    const metaStore = tx.objectStore(STORE_META)
+    const metaKey = lruMetaKey(serverKey)
+    const req = metaStore.get(metaKey)
+    req.onsuccess = () => {
+      const existing = req.result as { key: string; lru?: Record<string, number> } | undefined
+      const lru: Record<string, number> = { ...(existing?.lru ?? {}), [key]: now }
+      metaStore.put({ key: metaKey, lru })
+    }
+  } catch {
+    /* LRU 元数据更新失败不影响主流程 */
+  }
+}
+
 export async function saveHistory(
   serverKey: string, taskId: string, history: RemoteTaskHistory, runtime?: RemoteRuntimeSnapshot,
 ): Promise<void> {
   const db = await openDatabase()
   if (!db) return
   try {
-    const tx = db.transaction(STORE_HISTORIES, 'readwrite')
+    const now = Date.now()
+    const key = `${serverKey}\u0000${taskId}`
+    const prefix = `${serverKey}\u0000`
+    historyLruMap.set(key, now)
+    const compacted = compactHistoryForStorage(history)
+
+    const tx = db.transaction([STORE_HISTORIES, STORE_META], 'readwrite')
     const store = tx.objectStore(STORE_HISTORIES)
-    store.put({ taskId: `${serverKey}\u0000${taskId}`, realTaskId: taskId, serverKey, at: Date.now(), lastUsedAt: Date.now(), history, runtime })
-    // 淘汰策略：只在本服务器范围内计数，避免另一台电脑的数据冲掉本机缓存
-    const all = await requestToPromise(store.getAll()) as Array<{ taskId: string; serverKey: string; lastUsedAt: number }> | null
-    if (all) {
-      const mine = all.filter((row) => row.serverKey === serverKey)
+    const metaStore = tx.objectStore(STORE_META)
+    store.put({
+      taskId: key,
+      realTaskId: taskId,
+      serverKey,
+      at: now,
+      lastUsedAt: now,
+      history: compacted.history,
+      runtime,
+      ...(compacted.durableSharesMessages ? { durableSharesMessages: true } : {}),
+    })
+
+    // 仅取主键列表（零历史正文反序列化）+ 轻量 LRU 元数据完成淘汰，杜绝 store.getAll() 卡死主线程
+    const [allKeys, metaRow] = await Promise.all([
+      requestToPromise(store.getAllKeys()) as Promise<IDBValidKey[] | null>,
+      requestToPromise(metaStore.get(lruMetaKey(serverKey))) as Promise<{ key: string; lru?: Record<string, number> } | null>,
+    ])
+    const lru: Record<string, number> = { ...(metaRow?.lru ?? {}) }
+    for (const [k, ts] of historyLruMap) {
+      if (k.startsWith(prefix)) lru[k] = Math.max(lru[k] ?? 0, ts)
+    }
+    lru[key] = now
+
+    if (allKeys) {
+      const mine = allKeys
+        .filter((k): k is string => typeof k === 'string' && k.startsWith(prefix))
       if (mine.length > HISTORY_KEEP) {
-        mine.sort((a, b) => a.lastUsedAt - b.lastUsedAt)
-        for (const victim of mine.slice(0, mine.length - HISTORY_KEEP)) store.delete(victim.taskId)
+        mine.sort((a, b) => (lru[a] ?? 0) - (lru[b] ?? 0))
+        for (const victim of mine.slice(0, mine.length - HISTORY_KEEP)) {
+          store.delete(victim)
+          delete lru[victim]
+          historyLruMap.delete(victim)
+        }
+      }
+      // 同步清理已不存在的旧键
+      const alive = new Set(mine)
+      for (const k of Object.keys(lru)) {
+        if (!alive.has(k)) delete lru[k]
       }
     }
+    metaStore.put({ key: lruMetaKey(serverKey), lru })
     await transactionDone(tx)
   } catch {
     /* 缓存失败不得影响主流程 */
@@ -206,15 +297,14 @@ export async function loadHistory(serverKey: string, taskId: string): Promise<Ca
   const db = await openDatabase()
   if (!db) return null
   try {
-    const tx = db.transaction(STORE_HISTORIES, 'readwrite')
+    // 只读事务直出缓存，不再在进入任务关键路径上做整条历史的 readwrite 回写
+    const tx = db.transaction(STORE_HISTORIES, 'readonly')
     const store = tx.objectStore(STORE_HISTORIES)
     const key = `${serverKey}\u0000${taskId}`
-    const row = await requestToPromise(store.get(key)) as CachedHistory | null
+    const row = await requestToPromise(store.get(key)) as StoredHistoryRow | null
     if (row?.history) {
-      // 刷新 LRU 使用时刻
-      store.put({ ...row, lastUsedAt: Date.now() })
-      await transactionDone(tx)
-      return row
+      recordHistoryAccess(db, serverKey, key, Date.now())
+      return restoreStoredHistory(row)
     }
     return null
   } catch {
@@ -227,8 +317,10 @@ export async function deleteHistory(serverKey: string, taskId: string): Promise<
   const db = await openDatabase()
   if (!db) return
   try {
+    const key = `${serverKey}\u0000${taskId}`
+    historyLruMap.delete(key)
     const tx = db.transaction(STORE_HISTORIES, 'readwrite')
-    tx.objectStore(STORE_HISTORIES).delete(`${serverKey}\u0000${taskId}`)
+    tx.objectStore(STORE_HISTORIES).delete(key)
     await transactionDone(tx)
   } catch {
     /* ignore */
@@ -240,6 +332,7 @@ export async function clearAll(): Promise<void> {
   const db = await openDatabase()
   if (!db) return
   try {
+    historyLruMap.clear()
     const tx = db.transaction([STORE_TASKS, STORE_HISTORIES, STORE_META], 'readwrite')
     tx.objectStore(STORE_TASKS).clear()
     tx.objectStore(STORE_HISTORIES).clear()
