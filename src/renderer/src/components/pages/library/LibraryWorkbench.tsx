@@ -606,7 +606,7 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
           onClick={() => { setCollapsed(false); setNarrowView(narrowView === "folders" ? "list" : "folders"); }}>
           {narrowView === "folders" ? "返回笔记列表" : "查看文件夹"}
         </button>}
-        {!desktop && !isReadOnly && <button type="button" className="notes-primary" disabled={busy} onClick={createNote} title="Ctrl+N"><IconPlus size={14} />新建笔记</button>}
+        {!isReadOnly && <button type="button" className="notes-primary" disabled={busy} onClick={createNote} title="Ctrl+N"><IconPlus size={14} />新建笔记</button>}
         {view !== "todo" && fileMenu}
         <NotesMenu label="视图">
           {desktop && <>
@@ -696,7 +696,10 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
             onBack={() => backToList(desktop)} onRenamed={saved}
             onDeleted={() => { setSelected(null); saved(); }} onOpenItem={openItem} onToast={setNotice} onRegisterUnsaved={register}
             actions={activeActions} />
-          : <div className="notes-empty notes-empty-canvas">{showDocument ? "正在打开笔记…" : <>选择一篇笔记{!isReadOnly && "，或新建笔记"}</>}</div>}
+          : <div className="notes-empty notes-empty-canvas">{showDocument ? "正在打开笔记…"
+            : <><span>选择一篇笔记</span>
+              {!isReadOnly && <button type="button" className="notes-primary" disabled={busy} onClick={createNote} title="Ctrl+N"><IconPlus size={14} />新建笔记</button>}
+            </>}</div>}
       </main>}
     </div>}
     {compose && shownSnapshot && <ScopedLibraryDialog value={compose} snapshot={shownSnapshot} busy={busy} unlimitedItemTitle={scope.type === "project"}

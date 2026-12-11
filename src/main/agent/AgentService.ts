@@ -8,6 +8,7 @@ import { createAnswerRuleExtension } from "./answer-rule-extension";
 import { registerLocalWorkflowTools } from "../capabilities/local-workflow-extension";
 import type { DotsActions } from "../dots/DotsActions";
 import { DOTS_ACTION, DOTS_MEMORY_READ_TOOLS, DOTS_MEMORY_TOOLS, assembleDotsPrompt, dotsExtension } from "../dots/DotsExtension";
+import { DOTS_NOTE, dotsNoteExtension, dotsNoteToolAllowed } from "../dots/DotsNoteExtension";
 import { dotsWebExtension } from "../dots/DotsWebExtension";
 import { dotsResidentEnabled, dotsResidentExtension, type DotsResidentServices } from "../dots/DotsResidentExtension";
 import type { DotsDesktopPreview } from "../dots/DotsDesktopPreview";
@@ -1523,6 +1524,11 @@ export class AgentService {
     return this.libraryWorkspaceContext.library();
   }
 
+  /** dots_note 的唯一构造口径：助手会话与 Dots 交办任务共用，免得两处漂移。 */
+  private dotsNoteExtension() {
+    return dotsNoteExtension(() => this.settingsStore.read().dotsSettings, () => this.dotsLibrary());
+  }
+
   /** Read-only ledger projection for diagnostics and tests; the Goal chip uses the DTO. */
   getGoalContinuation(goalId: string): ConversationGoalContinuationDto | undefined {
     return this.goalContinuations?.read(goalId);
@@ -2017,7 +2023,7 @@ export class AgentService {
       ...assembly.appendParts,
       isGatewayConversation(task.id) || isGatewayBotTaskId(task.id) ? "" : CHAT_REPLY_INSTRUCTIONS,
       this.boundedLocalTask(task.id) ? "对于有限执行任务，按原要求用 project_verify 运行当前项目适用的检查。按约定顺序完成必验检查，最终以交付版本的验收回执为准，再直接结束回复。只有相关输入确有变化、已有证据未涵盖必验项或出现有依据的新失败时，才再运行检查。" : "",
-      this.dotsWorkerActive(task.id) ? "Dots 交办结束时优先单独调用 dots_task_end(action=complete)，在 checks 和 commitSha 中列出当前有效验收和已约定的本地提交。只有在独立工作已做完且只能等另一项委派时，单独调用 dots_task_end(action=wait)，填已知的依赖 operationId 和实质进展。交由 Dots 等待回执，避免用 shell 轮询。" : "",
+      this.dotsWorkerActive(task.id) ? "Dots 交办结束时优先单独调用 dots_task_end(action=complete)，在 checks 和 commitSha 中列出当前有效验收和已约定的本地提交。只有在独立工作已做完且只能等另一项委派时，单独调用 dots_task_end(action=wait)，填已知的依赖 operationId 和实质进展。交由 Dots 等待回执，避免用 shell 轮询。要在用户「我的笔记」里留下正文时用 dots_note（create 新建、append 追加，先用 list 拿 noteId）：它走资料库正式入口，不要改数据库或猜笔记的文件格式；随手记只是待办。" : "",
       // Live Goal state, re-read per model request: a foreground conversation has no
       // execution binding, so this section is the only place the open requirement and
       // its stop rules reach the model. Never cache it with the static capsule.
@@ -2137,6 +2143,7 @@ export class AgentService {
       const preview = this.dotsDesktopPreview;
       return durableDomainTools([dotsExtension(actions, () => this.settingsStore.read().dotsSettings), createAnswerRuleExtension(task.id, this.answerRouting),
         dotsWebExtension(() => this.settingsStore.read().dotsSettings),
+        this.dotsNoteExtension(),
         ...(this.dotsResident ? [dotsResidentExtension(this.dotsResident, () => this.settingsStore.read().dotsSettings)] : []),
         ...(preview ? [dotsDesktopPreviewExtension({
           preview,
@@ -2258,6 +2265,11 @@ export class AgentService {
       },
     };
     const dots = this.dotsActions;
+    // Dots 交办的后台任务也要能写「我的笔记」：以前只有助手会话挂 dots_note，任务里
+    // 用户说「记到笔记」时只能退回去手工改库。开关仍是 dots_note 自己的 note_write/note_read。
+    const workerNotes = dots && this.dotsWorkerActive(task.id)
+      ? (await durableDomainTools([this.dotsNoteExtension()], { cwd, models: this.durableModels!, taskId: task.id })).tools
+      : [];
     const workerTools = dots && this.dotsWorkerActive(task.id) ? [createDurableDotsWorker(task.id,
       (id, operation) => dots.isActiveWorkerOperation(id, operation),
       (id, operation, dependency) => dots.validateWorkerDependency(id, operation, dependency),
@@ -2272,7 +2284,7 @@ export class AgentService {
       })] : [];
     const projectVerification = this.durableToolAllowed(task, PROJECT_VERIFY_TOOL)
       ? [createDurableProjectVerification({ taskId: task.id, cwd })] : [];
-    return { ...domain, foregroundHooks: workflow, toolHooks, tools: [...domain.tools, ...workflow?.tools ?? [], ...workerTools, ...projectVerification,
+    return { ...domain, foregroundHooks: workflow, toolHooks, tools: [...domain.tools, ...workflow?.tools ?? [], ...workerNotes, ...workerTools, ...projectVerification,
       ...createDurableSubagentTools({ taskId: task.id, cwd, models: this.durableModels!, permissionMode: getPermissionMode,
         observedUsage: id => this.taskDiagnostics.usageForConversation(task.id, id),
         ...(workflowSettings && (await import("./PstackDispatch")).pstackSubagentOptions(task.id, workflowSettings)),
@@ -2316,6 +2328,7 @@ export class AgentService {
     if (task.id === DOTS_TASK_ID) {
       if (name === DOTS_ACTION || name === "automation_exec") return true;
       const settings = this.settingsStore.read();
+      if (name === DOTS_NOTE) return dotsNoteToolAllowed(settings.dotsSettings);
       if (name === DOTS_RESIDENT_READ)
         return Boolean(this.dotsResident)
           && dotsResidentSources.some(source => dotsResidentEnabled(settings.dotsSettings, source));
@@ -2334,6 +2347,8 @@ export class AgentService {
     }
     if (name === DOTS_ACTION || name === DOTS_RESIDENT_READ || name === DOTS_RESIDENT_MANAGE) return false;
     if (name === DOTS_TASK_END) return this.dotsWorkerActive(task.id);
+    // 笔记工具只给 Dots 交办的后台任务开；普通任务既不挂它，也不在门禁里放行。
+    if (name === DOTS_NOTE) return this.dotsWorkerActive(task.id) && dotsNoteToolAllowed(this.settingsStore.read().dotsSettings);
     if (name === PROJECT_VERIFY_TOOL) return this.boundedLocalTask(task.id) && this.durableToolAllowed(task, "bash");
     if (task.welcomeMode === "coding" && readOnlyCodingTag(task.modePresetId) &&
         ![...codingReadTools, "pstack_workflow", "pstack_delegate", "subagent", "subagent_list", "request_user_input"].includes(name)) return false;

@@ -50,8 +50,10 @@ export async function runLibraryNoteOperation(library: LibraryService, browser: 
     }
     case "addImage": {
       const [note] = library.requireOwnedNoteItems(request.owner, [request.id]);
-      return library.previewUrl(library.addNoteImage(request.owner, note.spaceId, note.collectionId, request.name, request.mime, request.bytes).id);
+      return library.previewUrl(library.addNoteImage(request.owner, note.spaceId, note.collectionId, request.name, request.mime, request.bytes, request.hidden).id);
     }
+    case "doodleScene": return library.readDoodleScene(request.owner, request.id);
+    case "saveDoodleScene": return library.saveDoodleScene(request.owner, request.id, request.scene);
     case "pickImages": return pickNoteImages(library, parent, request);
     case "openLink":
       if (!/^https?:$/i.test(new URL(request.url).protocol)) throw new Error("只能打开 HTTP 或 HTTPS 网页");
@@ -93,6 +95,10 @@ export async function runLibraryNoteOperation(library: LibraryService, browser: 
     }
     case "export": return exportNotes(library, parent, request);
     case "clip": return clipPage(library, browser, request);
+    default:
+      // 渲染层比主进程新（没重启就热更新了）时，这里以前静默返回 undefined，
+      // 上层会把「没执行」当成成功。未知操作必须显式失败。
+      throw new Error(`未知的资料操作：${String((request as { type?: string }).type)}`);
   }
 }
 
@@ -122,7 +128,8 @@ async function pickNoteImages(
       const bytes = await readPickedImage(path);
       if (!matchesImageMime(bytes, mime)) throw new Error("图片内容与文件格式不符");
       const note = getNote();
-      const image = library.addNoteImage(owner, note.spaceId, note.collectionId, name, mime, bytes);
+      // 从笔记里插入的图都是内联图，不进列表行。
+      const image = library.addNoteImage(owner, note.spaceId, note.collectionId, name, mime, bytes, true);
       images.push({ name, url: library.previewUrl(image.id) });
     } catch (error) {
       errors.push(`${name}：${error instanceof Error ? error.message : "无法导入图片"}`);

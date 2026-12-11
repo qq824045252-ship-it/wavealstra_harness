@@ -67,10 +67,11 @@
 .notes-top > strong { font-size: 14px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notes-top-actions, .note-document-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .notes-top-actions > button, .notes-top-actions > details, .note-document-actions { font-size: 12px; }
-.notes-top button.notes-primary {
+.notes-primary {
   color: var(--notes-accent);
   background: var(--notes-selected);
   font-weight: 650;
+  font-size: 12px;
   display: inline-flex;
   gap: 5px;
   align-items: center;
@@ -134,7 +135,7 @@
 .notes-list-item > span { font-size: 13px; font-weight: 630; }
 .notes-list-item small, .notes-muted, .note-save-status, .note-source time { color: var(--notes-muted); font-size: 12px; }
 .notes-empty { padding: 16px; color: var(--notes-muted); font-size: 13px; }
-.notes-empty-canvas { height: 100%; display: grid; place-content: center; }
+.notes-empty-canvas { height: 100%; display: grid; place-content: center; justify-items: center; gap: 10px; }
 .notes-canvas { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--notes-bg); overflow: hidden; }
 .notes-attachment, .note-document { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .notes-attachment { overflow: auto; padding: 10px 14px; }
@@ -311,4 +312,23 @@
     gap: 2px;
   }
   .notes-workbench--desktop .notes-list[data-compact="true"] .notes-list-item > small { flex: auto; text-align: start; }
+}
+
+/* 白板：复用笔记弹层的遮罩，把弹窗铺满窗口。Excalidraw 要求父容器有确定高度。 */
+.note-doodle {
+  width: min(96vw, 1560px); max-width: 96vw; height: min(90vh, 1000px); max-height: 92vh;
+  padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;
+}
+.note-doodle > header { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.note-doodle > header h3 { margin: 0; font-size: 14px; }
+.note-doodle-board {
+  /* 覆盖 .notes-modal > div 的按钮行样式：这一层要当画布的容器。 */
+  display: block; margin: 0;
+  flex: 1; min-height: 320px;
+  border: 1px solid var(--notes-edge); border-radius: 8px; overflow: hidden;
+}
+.note-doodle > footer { display: flex; align-items: center; gap: 8px; }
+.note-doodle-fail {
+  height: 100%; display: grid; place-content: center; justify-items: center; gap: 10px;
+  color: var(--notes-muted); font-size: 13px;
 }

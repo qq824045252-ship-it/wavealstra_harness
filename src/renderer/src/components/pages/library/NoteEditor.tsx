@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type ClipboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type ClipboardEvent, type ReactNode } from "react";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, useEditorState, type Editor, type NodeViewProps } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
@@ -9,6 +9,8 @@ import Image from "@tiptap/extension-image";
 import type { ScopedLibraryOperations } from "@/lib/scopedLibraryOperations";
 import { libraryLinkedVersion } from "@/lib/scopedLibrary";
 import ScopedLibraryMarkdown, { ScopedImage } from "./ScopedLibraryMarkdown";
+// 白板依赖较重，只在真正打开涂鸦时加载。
+const NoteDoodle = lazy(() => import("./NoteDoodle").then((module) => ({ default: module.NoteDoodle })));
 import { hasMathDelimiter, loadKatexCss } from "@/lib/markdownPluginsLazy";
 
 interface Props {
@@ -72,6 +74,7 @@ export default function NoteEditor(props: Props): React.JSX.Element {
   const [assetItems, setAssetItems] = useState<Array<{ id: string; title: string; kind: string }>>([]);
   const [chosenItem, setChosenItem] = useState("");
   const [pickingImages, setPickingImages] = useState(false);
+  const [doodle, setDoodle] = useState<{ scene: string | null; replace: string | null } | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const richCursor = useRef(stored?.mode === "rich" ? { from: stored.start, to: stored.end } : null);
@@ -218,12 +221,77 @@ export default function NoteEditor(props: Props): React.JSX.Element {
     const images: Array<{ url: string; name: string }> = [];
     for (const file of files) {
       try {
-        const url = await access.note({ type: "addImage", owner: access.scope, id: itemId,
+        const url = await access.note({ type: "addImage", owner: access.scope, id: itemId, hidden: true,
           mime: file.type, name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
         images.push({ url, name: file.name });
       } catch (error) { report(error); }
     }
     insertStoredImages(images);
+  }
+
+  /** 把正文里旧涂鸦的位置换成新图，避免同一次编辑留下两张图。 */
+  function replaceStoredImage(from: string, to: string): boolean {
+    if (modeRef.current === "source" || !editor || editor.isDestroyed) {
+      if (!content.includes(from)) return false;
+      props.onChange(content.split(from).join(to));
+      return true;
+    }
+    let replaced = false;
+    const tr = editor.state.tr;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === "image" && node.attrs.src === from) {
+        tr.setNodeMarkup(pos, undefined, { ...node.attrs, src: to });
+        replaced = true;
+      }
+    });
+    if (replaced && !editor.isDestroyed) editor.view.dispatch(tr);
+    return replaced;
+  }
+
+  /** 白板：先落图片，再把场景底稿挂到这张图片上，正文里就只是一张普通图片。 */
+  async function insertDoodle(file: File, scene: string, replace: string | null): Promise<void> {
+    try {
+      const url = await access.note({ type: "addImage", owner: access.scope, id: itemId, hidden: true,
+        mime: file.type, name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
+      const id = /local\/([^/]+)\/?$/.exec(url)?.[1];
+      if (!id) throw new Error("白板图片没有拿到资料 id");
+      const saved = await access.note({ type: "saveDoodleScene", owner: access.scope, id: decodeURIComponent(id), scene });
+      // 主进程还是旧代码时这里会拿到 undefined：宁可报错，也不要留下一张改不了的图。
+      if (saved !== true) throw new Error("涂鸦底稿没有保存成功，重启应用后再试");
+      if (!replace || !replaceStoredImage(replace, url)) insertStoredImages([{ url, name: file.name }]);
+      // 换下来的旧图进回收站：它已经不在正文里，留着只会在笔记列表里堆重复。
+      const stale = replace ? /local\/([^/]+)\/?$/.exec(replace)?.[1] : undefined;
+      if (stale) await access.note({ type: "trash", owner: access.scope, ids: [decodeURIComponent(stale)] }).catch(() => undefined);
+    } catch (error) { report(error); }
+  }
+
+  /** 从正文里认出已有的涂鸦：带底稿的那张图片就是，取最后一个（最近画的）。 */
+  async function openDoodle(): Promise<void> {
+    const hrefs = [...new Set([...content.matchAll(/mybuddy-library:\/\/local\/([A-Za-z0-9_-]+)\/?/g)].map((match) => match[0]))].reverse();
+    for (const href of hrefs) {
+      const id = /local\/([A-Za-z0-9_-]+)/.exec(href)?.[1];
+      if (!id) continue;
+      try {
+        const scene = await access.note({ type: "doodleScene", owner: access.scope, id });
+        if (scene) { setDoodle({ scene, replace: href }); return; }
+      } catch { /* 普通图片没有底稿，继续找 */ }
+    }
+    setDoodle({ scene: null, replace: null });
+  }
+
+  /**
+   * 点正文里的涂鸦就直接编辑那一张。只有真的带底稿才接管这次点击，
+   * 普通截图保持原样——所以一篇笔记里放好几张涂鸦也各自能改。
+   */
+  async function editDoodleAt(src: string): Promise<boolean> {
+    const id = /^mybuddy-library:\/\/local\/([A-Za-z0-9_-]+)/.exec(src)?.[1];
+    if (!id) return false;
+    try {
+      const scene = await access.note({ type: "doodleScene", owner: access.scope, id });
+      if (!scene) return false;
+      setDoodle({ scene, replace: src });
+      return true;
+    } catch { return false; }
   }
 
   const transferImages = (event: DragEvent | ClipboardEvent): void => {
@@ -312,6 +380,7 @@ export default function NoteEditor(props: Props): React.JSX.Element {
       </>}
       {toolButton("插入链接或笔记引用", "链接", addLink)}
       {toolButton("插入图片", "图片", () => void pickImages(), undefined, pickingImages)}
+      {!access.readOnly && toolButton("白板涂鸦", "涂鸦", () => void openDoodle())}
       {toolButton("行内公式", "ƒ", () => { setTool("inlineMath"); setToolValue(""); })}
       {toolButton("块公式", "∑", () => { setTool("blockMath"); setToolValue(""); })}
       {toolButton("查找和替换", "查找", () => setSearchOpen((value) => !value))}
@@ -330,7 +399,14 @@ export default function NoteEditor(props: Props): React.JSX.Element {
       <button>下一个</button><button type="button" onClick={() => moveToMatches(true)}>替换</button>
       <button type="button" onClick={() => setSearchOpen(false)}>关闭</button>
     </form>}
-    <div className="note-editor-scroll" ref={surface} onScroll={remember}>
+    <div className="note-editor-scroll" ref={surface} onScroll={remember} onClick={(event) => {
+      const element = event.target as HTMLElement;
+      if (element.tagName !== "IMG") return;
+      const src = element.getAttribute("src") ?? "";
+      if (!src.startsWith("mybuddy-library://")) return;
+      event.preventDefault();
+      void editDoodleAt(src);
+    }}>
       {actualMode === "rich" && <EditorContent editor={editor} className="note-rich" />}
       {actualMode === "source" && <textarea value={content} ref={input} spellCheck={false} aria-label="文档正文" placeholder="用 Markdown 写正文"
         onChange={(event) => props.onChange(event.target.value)} onScroll={remember}
@@ -341,6 +417,7 @@ export default function NoteEditor(props: Props): React.JSX.Element {
       {actualMode === "preview" && <ScopedLibraryMarkdown content={content} itemId={itemId} access={access}
         onOpenItem={props.onOpenItem} onError={props.onError} notes />}
     </div>
+    {doodle && <Suspense fallback={null}><NoteDoodle initialScene={doodle.scene} onCancel={() => setDoodle(null)}
+      onSubmit={(file, scene) => { const target = doodle.replace; setDoodle(null); void insertDoodle(file, scene, target); }} /></Suspense>}
   </div>;
 }
-

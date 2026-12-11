@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { copyFile, lstat, mkdtemp, rm, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import type { AppDatabase } from "../db/AppDatabase";
@@ -337,6 +337,8 @@ function guessMime(filename: string): string {
   }
 }
 
+
+const DOODLE_SCENE_LIMIT = 4 * 1024 * 1024;
 
 export class LibraryService {
   private readonly repo: LibraryRepository;
@@ -1136,6 +1138,31 @@ export class LibraryService {
     return this.previewUrl(target.id);
   }
 
+  /** 涂鸦底稿是图片旁边的 sidecar：不进正文、不进索引，图片删除时一起清理。 */
+  doodleScenePath(item: LibraryItemDto): string {
+    return this.absolutePath(item) + ".doodle.json";
+  }
+
+  saveDoodleScene(owner: LibraryOwnerScope, id: string, scene: string): boolean {
+    const [item] = this.requireOwnedNoteItems(owner, [id]);
+    if (item.kind !== "image") throw new Error("只有图片能带涂鸦底稿");
+    if (!scene.trim()) throw new Error("涂鸦底稿为空");
+    if (Buffer.byteLength(scene, "utf8") > DOODLE_SCENE_LIMIT) throw new Error("涂鸦底稿超过 4 MiB");
+    this.assertManagedFile(this.absolutePath(item));
+    writeFileSync(this.doodleScenePath(item), scene, "utf8");
+    return true;
+  }
+
+  readDoodleScene(owner: LibraryOwnerScope, id: string): string | null {
+    const item = this.repo.getItem(id);
+    if (!item || !ownedLibraryQueryScope(this.db, this.repo, owner).spaceIds.has(item.spaceId)) {
+      throw new Error("涂鸦不在当前查看范围");
+    }
+    if (item.kind !== "image") return null;
+    const path = this.doodleScenePath(item);
+    return existsSync(path) ? readFileSync(path, "utf8") : null;
+  }
+
   setNoteMetadata(owner: LibraryOwnerScope, id: string, patch: { tags?: string[]; pinned?: boolean }): LibraryItemDto {
     const [item] = this.requireOwnedNoteItems(owner, [id]);
     const tags = patch.tags === undefined ? item.tags : [...new Set(patch.tags.map((tag) => tag.trim()).filter(Boolean))];
@@ -1182,7 +1209,7 @@ export class LibraryService {
       [...new Set(items.flatMap((item) => item.tags ?? []))]);
   }
 
-  addNoteImage(owner: LibraryOwnerScope, spaceId: string, collectionId: string | null, name: string, mime: string, bytes: Uint8Array): LibraryItemDto {
+  addNoteImage(owner: LibraryOwnerScope, spaceId: string, collectionId: string | null, name: string, mime: string, bytes: Uint8Array, hidden = false): LibraryItemDto {
     this.requireOwnedNoteDestination(owner, spaceId, collectionId);
     const extension = new Map([["image/png", ".png"], ["image/jpeg", ".jpg"], ["image/webp", ".webp"],
       ["image/gif", ".gif"], ["image/avif", ".avif"], ["image/bmp", ".bmp"]]).get(mime);
@@ -1192,7 +1219,8 @@ export class LibraryService {
     const imageName = safeName(basename(name, extname(name))).slice(0, 125) || "图片";
     const now = Date.now();
     const item: LibraryItemDto = { id: randomUUID(), spaceId, collectionId, kind: "image", title: imageName,
-      filename: imageName + extension, mimeType: mime, sizeBytes: bytes.byteLength, owner: this.ownerName(),
+      // 前导点是资料库既有的隐藏约定：正文内联图（白板底图）不该在笔记列表里占一行。
+      filename: (hidden ? "." : "") + imageName + extension, mimeType: mime, sizeBytes: bytes.byteLength, owner: this.ownerName(),
       favorite: false, sourceType: "uploaded", createdAt: now, updatedAt: now, lastVisitedAt: null,
       contentHash: createHash("sha256").update(bytes).digest("hex") };
     return this.commitNewManagedItem(item, () => this.writeManagedFile(item, Buffer.from(bytes)));
@@ -1202,6 +1230,11 @@ export class LibraryService {
     const item = this.repo.getItem(id);
     if (!item) throw new Error("条目不存在");
     this.requireWritableSpace(item.spaceId);
+    // 正文必须在删行之前读出来：删完之后就取不到了。
+    let body = "";
+    if (this.repo.isTextReadable(item.kind)) {
+      try { body = this.readContent(item.id).content; } catch { body = ""; }
+    }
     this.indexMaintenance.forgetItem(id);
     // Durable metadata is the commit point. Never delete the managed file first: a DB failure
     // must not leave a live Library row pointing at a missing file.
@@ -1219,6 +1252,30 @@ export class LibraryService {
     catch (error) {
       // DB row is already gone; an orphan file is safer than a dangling durable row and can be reconciled later.
       console.warn(`[Library] 条目 ${item.id} 已删除，但受管文件清理失败（orphan）`, error);
+    }
+    if (body) this.removeInlineImages(item.spaceId, body);
+  }
+
+  /**
+   * 删笔记时连带收掉只被它引用的内联图（文件名以 "." 开头的那类）。
+   * 仍被同空间其它笔记引用的保留，避免手动复用了链接的图被误删；
+   * 文本笔记过多时不做引用扫描，宁可留下图片也不误删。
+   */
+  private removeInlineImages(spaceId: string, body: string): void {
+    const ids = new Set<string>();
+    for (const match of body.matchAll(/mybuddy-library:\/\/local\/([A-Za-z0-9_-]+)/g)) ids.add(match[1]);
+    if (!ids.size) return;
+    const others = this.repo.listItems(spaceId, null, false).filter((entry) => this.repo.isTextReadable(entry.kind));
+    if (others.length > 300) return;
+    for (const id of ids) {
+      const image = this.repo.getItem(id, true);
+      if (!image || image.kind !== "image" || !image.filename.startsWith(".")) continue;
+      const stillUsed = others.some((entry) => {
+        try { return this.readContent(entry.id).content.includes(id); } catch { return true; }
+      });
+      if (stillUsed) continue;
+      try { this.deleteItem(id); }
+      catch (error) { console.warn(`[Library] 内联图 ${id} 清理失败`, error); }
     }
   }
 
@@ -2190,6 +2247,8 @@ export class LibraryService {
     const abs = this.absolutePath(item);
     if (abs) {
       if (this.isManagedFileSafe(abs) && existsSync(abs)) rmSync(abs, { force: true });
+      const sidecar = this.doodleScenePath(item);
+      if (this.isManagedFileSafe(sidecar) && existsSync(sidecar)) rmSync(sidecar, { force: true });
       const versions = abs + ".versions";
       if (this.isManagedFileSafe(versions) && existsSync(versions)) {
         rmSync(versions, { recursive: true, force: true });
@@ -2197,5 +2256,3 @@ export class LibraryService {
     }
   }
 }
-
-

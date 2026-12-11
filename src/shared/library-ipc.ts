@@ -279,7 +279,10 @@ export type LibraryNoteOperation =
   | { type: "versions"; id: string }
   | { type: "readVersion"; id: string; version: number }
   | { type: "restoreVersion"; owner: LibraryOwnerScope; id: string; version: number; expectedContentHash?: string }
-  | { type: "addImage"; owner: LibraryOwnerScope; id: string; name: string; mime: string; bytes: Uint8Array }
+  /** hidden：正文内联用图（如白板），文件名以 "." 开头，不进列表，但按 id 照常可读。 */
+  | { type: "addImage"; owner: LibraryOwnerScope; id: string; name: string; mime: string; bytes: Uint8Array; hidden?: boolean }
+  | { type: "doodleScene"; owner: LibraryOwnerScope; id: string }
+  | { type: "saveDoodleScene"; owner: LibraryOwnerScope; id: string; scene: string }
   | { type: "pickImages"; owner: LibraryOwnerScope; id: string }
   | { type: "openLink"; url: string }
   | { type: "attachment"; id: string }
@@ -301,6 +304,8 @@ export interface LibraryNoteOperationResults {
   readVersion: string;
   restoreVersion: LibraryItemDto;
   addImage: string;
+  doodleScene: string | null;
+  saveDoodleScene: boolean;
   pickImages: { images: Array<{ url: string; name: string }>; errors: string[] };
   openLink: void;
   attachment: string;
