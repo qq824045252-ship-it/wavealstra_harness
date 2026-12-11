@@ -1922,7 +1922,8 @@ function botExtension(
     // run's first entry and its first input stay fixed for the run's whole life and change with the next one.
     const run = live?.run;
     const runKey = `first:${run?.first ?? "none"}:${run?.inputs[0] ?? "none"}`;
-    return { conversationId: String(api.conversationId), runKey, turns: run?.turns ?? 0, runInputs: run?.inputs.length ?? 0 };
+    return { conversationId: String(api.conversationId), runKey, turns: run?.turns ?? 0,
+      runInputs: run?.inputs.length ?? 0, latestInput: run?.inputs.at(-1) };
   };
   const managed = options.nativeHooks && new DurableNativeHooks(options.nativeHooks, storage);
   // 工具任务是独立的 ToolTask（toolTaskId），触发它的却是一次 generation。
@@ -2117,10 +2118,14 @@ function botExtension(
         const child = await childConversation(api, context);
         const runScope = await readRunScope(api, context);
         const agent = await api.snapshot(AgentDoc, api.conversationId, context);
+        // A Dots delegation input (initial or steer) is the caller handing work over, not the person typing
+        // into this conversation. It reaches the run as a normal input, so only its request id tells them apart.
+        const latestInput = runScope.latestInput === undefined ? undefined : await storage.submission(runScope.latestInput, context);
+        const callerInput = Boolean(latestInput?.requestId && options.isDotsWorkerInput?.(latestInput.requestId));
         // Only a steer from the person grows the run's input count; a subagent's steer is the caller
         // handing work over, so child conversations keep no closing budget.
         const guardNote = loopGuard.beforeRequestNotice(runScope.conversationId, runScope.runKey, runScope.turns,
-          agent?.maxTurns, child ? undefined : runScope.runInputs);
+          agent?.maxTurns, child ? undefined : runScope.runInputs, callerInput);
         // 注入给模型的提示不落库：不写进日志，事后就没有任何证据能证明它真的到达过模型。
         if (guardNote) console.info(`[durable-guard] conv=${runScope.conversationId} turns=${runScope.turns} :: ${guardNote.replace(/\n/g, " ⏎ ").slice(0, 200)}`);
         const hookNote = [await managed?.beforeRequest(messages, api, context), guardNote].filter(Boolean).join("\n\n") || undefined;

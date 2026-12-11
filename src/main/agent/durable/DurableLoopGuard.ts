@@ -257,8 +257,13 @@ function windowTrip(state: RunLoopState, callKey: string): "error" | "unchanged"
  * after the baseline means the person typed into a run that was already executing: the one "stop
  * expanding" signal the runtime can read without parsing what they wrote. Counting run inputs rather than
  * transcript messages keeps compaction and runtime-appended notices out of it.
+ *
+ * `callerInput` excludes orchestrated steers (a Dots delegation, a caller handing work over): those grow the
+ * run too, but the latest input is the caller's new instruction, not the person interrupting a conversation
+ * they are watching. The worker must keep working on it instead of wrapping up after one closing call.
  */
-function trackRunInputs(state: RunLoopState, turns: number, runInputs: number | undefined): string | undefined {
+function trackRunInputs(state: RunLoopState, turns: number, runInputs: number | undefined,
+  callerInput = false): string | undefined {
   if (runInputs === undefined || !Number.isFinite(runInputs)) return undefined;
   const count = Math.max(0, Math.trunc(runInputs));
   state.lastRunInputs = count;
@@ -269,6 +274,7 @@ function trackRunInputs(state: RunLoopState, turns: number, runInputs: number | 
   }
   if (count === state.runInputBaseline) return undefined;
   state.runInputBaseline = count;
+  if (callerInput) return undefined;
   // Only the first interrupt opens the budget. A second message from the person must not refill it: by then
   // the model already had its closing call, and the answer is overdue.
   state.callsSinceMidRunInput ??= 0;
@@ -511,6 +517,9 @@ export class DurableToolLoopGuard {
    * `runInputs` is the run's input count (`run.inputs.length`), not a transcript count: only a steer that
    * joins this run grows it. Subagent conversations pass `undefined` — `subagent_steer` is the caller
    * handing work over, not the person ending the turn.
+   *
+   * `callerInput` marks the growth as a caller's steer (a Dots delegation input). It still moves the
+   * baseline, but it does not open the closing budget: the worker was told what to do next, not to stop.
    */
   beforeRequestNotice(
     conversationId: string,
@@ -518,13 +527,14 @@ export class DurableToolLoopGuard {
     turns: number,
     maxTurns: number | undefined,
     runInputs?: number,
+    callerInput?: boolean,
   ): string | undefined {
     const state = this.stateFor(conversationId, runKey);
     const notices: string[] = [];
     // A model request opens a round: blocks are charged once per round, never once per call.
     state.roundBlockCharged = false;
     state.turns = turns;
-    const inputNotice = trackRunInputs(state, turns, runInputs);
+    const inputNotice = trackRunInputs(state, turns, runInputs, callerInput);
     if (inputNotice) notices.push(inputNotice);
     if (state.consecutiveErrorRounds >= CONSECUTIVE_ERROR_ROUNDS_LIMIT) {
       notices.push(`${LOOP_GUARD_TAG} 本轮已连续 ${state.consecutiveErrorRounds} 轮所有工具调用全部失败且无进展。禁止继续调用工具，请立即向用户总结已排查情况、遇到的问题与后续建议并结束回复。`);

@@ -529,6 +529,27 @@ function testMidRunUserInputHandsControlBack(): void {
   assert.equal(guard.beforeTool("c1", "r2", call("next-run")), undefined);
 }
 
+/**
+ * 交办方的 steer（Dots 委派追加的输入）同样让 run 变长，但那是交办方在下发新要求，不是人在旁边插话：
+ * 套上 1 次收尾额度，改向就只剩一句「已收到」，活没干。
+ */
+function testCallerSteerKeepsWorking(): void {
+  const guard = new DurableToolLoopGuard();
+  const call = (n: string) => ({ name: "bash", arguments: { command: `echo ${n}` } });
+  assert.equal(guard.beforeRequestNotice("c2", "r1", 1, undefined, 1), undefined);
+  assert.equal(guard.beforeRequestNotice("c2", "r1", 2, undefined, 2, true), undefined,
+    "caller steer must not open the closing budget");
+  assert.equal(guard.midRunHandoffActive("c2", "r1"), false, "the worker keeps the whole turn");
+  assert.equal(guard.beforeTool("c2", "r1", call("read")), undefined);
+  assert.equal(guard.beforeTool("c2", "r1", call("write")), undefined);
+  assert.equal(guard.beforeTool("c2", "r1", call("register")), undefined);
+
+  // 同一轮里真的由人插话，收尾额度照常生效；交办方的输入不能把额度提前花掉。
+  const notice = guard.beforeRequestNotice("c2", "r1", 3, undefined, 3);
+  assert.ok(notice?.includes(LOOP_GUARD_TAG), "a real person interrupt still hands control back");
+  assert.equal(guard.midRunHandoffActive("c2", "r1"), true);
+}
+
 /** 空错误生成（provider 503 之类）不执行工具，工具轮计数看不到它，只能按生成结果计数。 */
 function testEmptyErrorGenerationBreaker(): void {
   const guard = new DurableToolLoopGuard();
@@ -647,6 +668,8 @@ async function main(): Promise<void> {
   console.log("PASS testTurnBudgetNoticeScaling");
   testMidRunUserInputHandsControlBack();
   console.log("PASS testMidRunUserInputHandsControlBack");
+  testCallerSteerKeepsWorking();
+  console.log("PASS testCallerSteerKeepsWorking");
   testEmptyErrorGenerationBreaker();
   console.log("PASS testEmptyErrorGenerationBreaker");
   testBudgetBoundaryLedgerIsRuntimeAuthored();
@@ -661,7 +684,7 @@ async function main(): Promise<void> {
   console.log("PASS testEndToEndRuntimeBudgetAndLoopGuard");
   await testInstallExtensionKeepsLoopState();
   console.log("PASS testInstallExtensionKeepsLoopState");
-  console.log("[durable-loop-guard] 14 behavior groups passed");
+  console.log("[durable-loop-guard] 15 behavior groups passed");
 }
 
 void main().catch(error => {
