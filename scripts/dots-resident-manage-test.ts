@@ -6,12 +6,9 @@ import { DOTS_TASK_ID } from "../src/shared/dots";
 import { DOTS_RESIDENT_MANAGE, normalizeDotsSettings, type DotsSettings } from "../src/shared/dots-settings";
 import { withDurableExecution } from "../src/main/agent/durable/DurableExecutionContext";
 import { dotsResidentExtension } from "../src/main/dots/DotsResidentExtension";
-import { QuickDropResident } from "../src/main/dots/residents/QuickDropResident";
 
 let settings = normalizeDotsSettings({});
-const readLaterItems: Array<{ id: string; url: string; status: string }> = [];
 const renewals: Array<{ id: string; title: string }> = [];
-const todos: Array<{ id: string; title: string; body: string }> = [];
 const myGitHubRepos = [
   { fullName: "wavealstra/harness", private: false, description: "主仓库" },
   { fullName: "WaveAlstra/MyBuddy-Demo", private: true },
@@ -28,11 +25,9 @@ writeFileSync(
 
 function getManageTool() {
   const registered = new Map<string, { execute: (id: string, input: Record<string, unknown>, signal: AbortSignal) => Promise<{ details: Record<string, unknown> }> }>();
-  const quickDrop = new QuickDropResident({ settings: () => settings.quickDrop });
   const factory = dotsResidentExtension({
     discovery: {} as never,
     google: {} as never,
-    quickDrop,
     manage: {
       updateSettings: async (patch) => {
         settings = normalizeDotsSettings({ ...settings, ...patch }, settings);
@@ -40,13 +35,6 @@ function getManageTool() {
       },
       listRenewals: () => renewals,
       listMyGitHubRepos: async () => myGitHubRepos,
-      enqueueReadLater: (url) => {
-        const existing = readLaterItems.find((i) => i.url === url);
-        if (existing) return { duplicate: true, item: existing };
-        const item = { id: `rl-${readLaterItems.length + 1}`, url, status: "queued" };
-        readLaterItems.push(item);
-        return { duplicate: false, item };
-      },
       createRenewal: (input) => {
         const row = { id: `ren-${renewals.length + 1}`, title: input.title };
         renewals.push(row);
@@ -55,11 +43,6 @@ function getManageTool() {
       removeRenewal: (id) => {
         const idx = renewals.findIndex((r) => r.id === id);
         if (idx >= 0) renewals.splice(idx, 1);
-      },
-      saveQuickDropTodo: async (input) => {
-        const item = { id: `todo-${todos.length + 1}`, title: input.title, body: input.body };
-        todos.push(item);
-        return { id: item.id, title: item.title };
       },
       workspaceDirs: () => [{ name: "DemoRepo", path: repoRoot }],
     },
@@ -106,27 +89,18 @@ try {
   assert.equal(g2.details.added, "octocat/Hello-World");
   assert.equal(settings.github.enabled, true);
 
-  // 3. Read later + Renewal + QuickDrop -> todo
-  const rl = await runManage("晚点看这个", { action: "read_later_enqueue", target: "https://example.com/post" });
-  assert.equal(rl.details.duplicate, false);
-  assert.equal(settings.readLater.enabled, true);
-
+  // 3. Renewal
   const rn = await runManage("记一下域名续费", { action: "renewal_add", name: "wavealstra.com", category: "domain", dueDate: "2026-12-31", cycle: "yearly", amount: 88 });
   assert.equal(rn.details.ok, true);
   assert.equal(renewals.length, 1);
   await runManage("按名字删掉到期项", { action: "renewal_remove", target: "wavealstra.com" });
   assert.equal(renewals.length, 0);
 
-  const qd = await runManage("随手记", { action: "quick_drop", target: "记得周五把合同寄出去" });
-  assert.equal(qd.details.target, "todo");
-  assert.equal(todos.length, 1);
-
   // 4. Discover git repos from bound workspaces & auto-apply
   const disc = await runManage("自动扫描我工作空间里的仓库并接入", { action: "discover_git_repos", apply: true });
   assert.equal(disc.details.addedLocal, 1);
   assert.equal(disc.details.addedGitHub, 1);
   assert(settings.workspaceHygiene.repos.some((r) => r.path === repoRoot));
-  assert(settings.multiRepoPulse.repos.some((r) => r.path === repoRoot));
   assert(settings.github.repos.some((r) => r.repo === "wavealstra/mybuddy-demo"));
 
   // 4b. 邮箱账号不再由 Dots 管理：旧的 imap_* 动作已下线，统一在侧栏「邮箱」模块里加账号并打开

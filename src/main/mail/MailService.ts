@@ -105,6 +105,58 @@ export interface MailDotsListQuery {
   query?: string;
 }
 
+/** 「未回音」判定要的发件箱行：只留判据字段，不带正文。 */
+export interface MailDotsOutgoing {
+  id: string;
+  accountId: string;
+  subject: string;
+  sentAt: number;
+  messageId: string | null;
+  inReplyTo: string | null;
+  references: string[];
+  recipients: string[];
+}
+
+/** 「未回音」判定要的收件箱行。 */
+export interface MailDotsReply {
+  id: string;
+  accountId: string;
+  subject: string;
+  fromAddress: string;
+  receivedAt: number;
+  messageId: string | null;
+  inReplyTo: string | null;
+  references: string[];
+}
+
+/** 一轮「未回音」扫描的只读输入。 */
+export interface MailDotsWaitingMailbox {
+  sent: MailDotsOutgoing[];
+  inbox: MailDotsReply[];
+  /** 本人的全部邮箱地址（含未开「允许 AI 读取」的账号），用于把「发给自己」排除掉。 */
+  selfAddresses: string[];
+}
+
+/** 「这封邮件要不要我回」的候选行：带 To、线程头、未读与摘要。 */
+export interface MailDotsActionCandidate {
+  id: string;
+  accountId: string;
+  folderKind: string;
+  subject: string;
+  snippet: string;
+  fromAddress: string;
+  to: string[];
+  receivedAt: number;
+  unread: boolean;
+  messageId: string | null;
+}
+
+export interface MailDotsActionMailbox {
+  mails: MailDotsActionCandidate[];
+  sent: MailDotsOutgoing[];
+  selfAddresses: string[];
+}
+
 /** Dots 追读正文的结果：只读、不置已读，正文超长时截断。 */
 export interface MailDotsBody extends MailDotsMail {
   text: string;
@@ -596,6 +648,68 @@ export class MailService {
     return result.messages
       .filter((message) => (wantsSent ? message.folderKind === "sent" : message.folderKind !== "sent"))
       .map((message) => this.toDotsMail(message));
+  }
+
+  /**
+   * 「未回音」扫描的只读快照：发件箱候选 + 同期收件箱候选 + 本人全部地址。
+   *
+   * 只覆盖开了「允许 AI 读取」的账号；判据不在这里，调用方拿 `EchoPolicy` 自己判，
+   * 邮箱模块不反向依赖 Dots 的规则。
+   */
+  dotsWaitingMailbox(options: { now?: number; lookbackDays?: number } = {}): MailDotsWaitingMailbox {
+    const selfAddresses = this.selfAddresses();
+    const accounts = this.deps.repository.listDotsAccounts();
+    if (!accounts.length) return { sent: [], inbox: [], selfAddresses };
+    const now = options.now ?? Date.now();
+    const days = Math.min(Math.max(Math.trunc(options.lookbackDays ?? 30), 1), 365);
+    const since = now - days * 86_400_000;
+    const accountIds = accounts.map(account => account.id);
+    const sent = this.deps.repository.sentForWaiting(accountIds, since);
+    if (!sent.length) return { sent: [], inbox: [], selfAddresses };
+    // 回信不可能早于最早那封待判邮件的发出时间，窗口从那里开始即可，不必整段回看期都捞一遍。
+    const replySince = sent.reduce((oldest, row) => Math.min(oldest, row.receivedAt), now);
+    return {
+      sent: sent.map(row => ({ id: row.id, accountId: row.accountId, subject: row.subject,
+        sentAt: row.receivedAt, messageId: row.messageId, inReplyTo: row.inReplyTo,
+        references: row.references, recipients: row.to })),
+      inbox: this.deps.repository.inboxForWaiting(accountIds, replySince, 2_000).map(row => ({
+        id: row.id, accountId: row.accountId, subject: row.subject, fromAddress: row.fromAddress,
+        receivedAt: row.receivedAt, messageId: row.messageId, inReplyTo: row.inReplyTo, references: row.references,
+      })),
+      selfAddresses,
+    };
+  }
+
+  /**
+   * 「最近收到、要不要我回」的只读候选：收件箱行（含 To / 线程头 / 未读 / 摘要）
+   * + 同期发件箱（判断我是不是已经回过了）+ 本人全部地址。
+   */
+  dotsActionableMailbox(options: { now?: number; hours?: number } = {}): MailDotsActionMailbox {
+    const selfAddresses = this.selfAddresses();
+    const accounts = this.deps.repository.listDotsAccounts();
+    if (!accounts.length) return { mails: [], sent: [], selfAddresses };
+    const now = options.now ?? Date.now();
+    const hours = Math.min(Math.max(Math.trunc(options.hours ?? 24), 1), 168);
+    const since = now - hours * 3_600_000;
+    const accountIds = accounts.map(account => account.id);
+    return {
+      mails: this.deps.repository.inboxForWaiting(accountIds, since, 500).map(row => ({
+        id: row.id, accountId: row.accountId, folderKind: row.folderKind, subject: row.subject,
+        snippet: row.snippet, fromAddress: row.fromAddress, to: row.to, receivedAt: row.receivedAt,
+        unread: row.unread, messageId: row.messageId,
+      })),
+      sent: this.deps.repository.sentForWaiting(accountIds, since, 200).map(row => ({
+        id: row.id, accountId: row.accountId, subject: row.subject, sentAt: row.receivedAt,
+        messageId: row.messageId, inReplyTo: row.inReplyTo, references: row.references, recipients: row.to,
+      })),
+      selfAddresses,
+    };
+  }
+
+  /** 本人的全部邮箱地址：跨账号也算「发给自己」，所以不只取开了 Dots 读取的那几个。 */
+  private selfAddresses(): string[] {
+    return [...new Set(this.deps.repository.listAccounts()
+      .map(account => account.email.trim().toLowerCase()).filter(Boolean))];
   }
 
   /**

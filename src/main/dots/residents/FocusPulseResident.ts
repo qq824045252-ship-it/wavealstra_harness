@@ -2,7 +2,13 @@ import type Database from "better-sqlite3";
 import type { DotsFocusPulseSettings } from "../../../shared/dots-residents";
 import type { DotsResidentSelfTestOutcome } from "../DotsResidentRegistry";
 
-export type FocusCategory = "coding" | "meeting" | "communication" | "browsing" | "other";
+export type FocusCategory = "coding" | "design" | "office" | "meeting" | "communication" | "browsing" | "other";
+
+/** 分类中文名：简报与对话里都不能直接甩 `other` 这种内部枚举。 */
+export const FOCUS_CATEGORY_LABELS: Record<FocusCategory, string> = {
+  coding: "编码", design: "设计", office: "文档", meeting: "会议",
+  communication: "沟通", browsing: "浏览", other: "其他",
+};
 
 export interface ActiveWindow {
   app: string;
@@ -49,19 +55,40 @@ export class SqliteFocusStore implements FocusStore {
 }
 
 const GROUPS: Array<{ category: FocusCategory; pattern: RegExp }> = [
-  { category: "coding", pattern: /code|cursor|idea|webstorm|vim|emacs|terminal|powershell|windowsterminal|devenv/iu },
-  { category: "meeting", pattern: /teams|zoom|meet|webex|腾讯会议|飞书|钉钉/iu },
-  { category: "communication", pattern: /wechat|微信|slack|discord|telegram|mail|outlook|feishu|飞书/iu },
-  { category: "browsing", pattern: /chrome|edge|firefox|safari|brave/iu },
+  { category: "coding", pattern: /code|cursor|windsurf|devenv|visual studio|idea|pycharm|webstorm|goland|clion|rider|xcode|android studio|sublime|notepad\+\+|vim|emacs|terminal|powershell|windowsterminal|wt\.exe/iu },
+  { category: "design", pattern: /crowncad|freecad|solidworks|autocad|fusion ?360|revit|sketchup|blender|photoshop|illustrator|figma|catia|inventor|zwcad|caxa|rhino|3ds ?max/iu },
+  { category: "office", pattern: /excel|winword|\bword\b|powerpnt|powerpoint|\bwps\b|onenote|acrobat|acrord32|foxit|pdf|notion|obsidian|typora|logseq/iu },
+  { category: "meeting", pattern: /teams|zoom|webex|wemeet|voov|腾讯会议|飞书会议|\bmeet\b/iu },
+  { category: "communication", pattern: /wechat|微信|wecom|企业微信|slack|discord|telegram|\bqq\b|mail|outlook|foxmail|feishu|飞书|dingtalk|钉钉/iu },
+  { category: "browsing", pattern: /chrome|msedge|edge|firefox|safari|brave|vivaldi|opera|360se|360chrome|qqbrowser|iexplore/iu },
 ];
 
-/** 应用分组：先看进程名，再看标题里的产品特征。 */
+const CATEGORIES = new Set<string>(Object.keys(FOCUS_CATEGORY_LABELS));
+
+/**
+ * 应用分组：先看进程名，再看标题。
+ *
+ * 只看标题会把「Chrome 里开着的 Visual Studio Code 文档」算成编码；进程名认得的应用
+ * 一律以进程名为准，只有 UWP 宿主这类进程名无意义的窗口才退回标题。
+ */
 export function categorize(window: ActiveWindow): FocusCategory {
-  const probe = `${window.app} ${window.title}`;
-  return GROUPS.find(group => group.pattern.test(probe))?.category ?? "other";
+  const app = window.app.trim().toLowerCase();
+  const byApp = GROUPS.find(group => group.pattern.test(app));
+  if (byApp) return byApp.category;
+  const title = window.title.trim().toLowerCase();
+  if (!title) return "other";
+  return GROUPS.find(group => group.pattern.test(title))?.category ?? "other";
 }
 
-const dayKey = (now: number): string => new Date(now).toISOString().slice(0, 10);
+export function focusCategoryLabel(category: string): string {
+  return CATEGORIES.has(category) ? FOCUS_CATEGORY_LABELS[category as FocusCategory] : FOCUS_CATEGORY_LABELS.other;
+}
+
+/** 本地日期桶：`toISOString()` 是 UTC，凌晨 0–8 点的时长会被算到前一天。 */
+const dayKey = (now: number): string => {
+  const date = new Date(now);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+};
 
 /**
  * #26 纯本地专注与窗口时长统计。
@@ -126,21 +153,31 @@ export class FocusPulseResident {
     const minutes = Math.round(today.reduce((sum, bucket) => sum + bucket.seconds, 0) / 60);
     checks.push({ name: "今日累计", ok: true, detail: `${minutes} 分钟` });
     return { status: result.app ? "pass" : "warn",
-      summary: result.counted ? `当前在 ${result.app}（${result.category}）。今日已统计 ${minutes} 分钟。`
+      summary: result.counted ? `当前在 ${result.app}（${focusCategoryLabel(result.category ?? "other")}）。今日已统计 ${minutes} 分钟。`
         : `本轮未计入：${result.reason ?? "未知原因"}。今日已统计 ${minutes} 分钟。`,
       checks,
-      samples: today.slice(0, 3).map(bucket => ({ title: `${bucket.app} · ${Math.round(bucket.seconds / 60)} 分钟`, subtitle: bucket.category })) };
+      samples: today.slice(0, 3).map(bucket => ({ title: `${bucket.app} · ${Math.round(bucket.seconds / 60)} 分钟`,
+        subtitle: focusCategoryLabel(bucket.category) })) };
   }
 
   async read() {
     const settings = this.dependencies.settings();
     if (!settings?.enabled) return { apps: [], message: "专注统计当前未开启。" };
-    const today = this.dependencies.store.today(dayKey(this.now()), 20);
+    const today = this.dependencies.store.today(dayKey(this.now()), 200);
     const byCategory = new Map<FocusCategory, number>();
-    for (const bucket of today) byCategory.set(bucket.category, (byCategory.get(bucket.category) ?? 0) + bucket.seconds);
+    let seconds = 0;
+    for (const bucket of today) {
+      const category: FocusCategory = CATEGORIES.has(bucket.category) ? bucket.category : "other";
+      byCategory.set(category, (byCategory.get(category) ?? 0) + bucket.seconds);
+      seconds += bucket.seconds;
+    }
     return { day: dayKey(this.now()),
-      apps: today.map(bucket => ({ app: bucket.app, category: bucket.category, minutes: Math.round(bucket.seconds / 60) })),
-      categories: [...byCategory].map(([category, seconds]) => ({ category, minutes: Math.round(seconds / 60) })) };
+      totalMinutes: Math.round(seconds / 60),
+      apps: today.filter(bucket => bucket.seconds > 0).slice(0, 8).map(bucket => ({ app: bucket.app,
+        category: CATEGORIES.has(bucket.category) ? bucket.category : "other",
+        label: focusCategoryLabel(bucket.category), minutes: Math.round(bucket.seconds / 60) })),
+      categories: [...byCategory].map(([category, value]) => ({ category, label: FOCUS_CATEGORY_LABELS[category],
+        minutes: Math.round(value / 60) })).sort((left, right) => right.minutes - left.minutes) };
   }
 
   /** 释放采样相关状态（退出应用时调用）。 */

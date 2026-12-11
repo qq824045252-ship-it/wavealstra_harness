@@ -29,7 +29,11 @@ const check = (label: string, condition: boolean): void => {
 };
 
 // ── 常驻工具：用真实扩展工厂拿到注册的工具 ───────────────────────────────────
-interface CapturedTool { name: string; execute: (id: string, input: Record<string, unknown>, signal: AbortSignal) => Promise<unknown> }
+interface CapturedTool {
+  name: string;
+  description?: string;
+  execute: (id: string, input: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>;
+}
 function residentTool(reads: { rss?: number; mail?: number; explore?: number; dream?: number }) {
   let tool: CapturedTool | undefined;
   const services = {
@@ -93,6 +97,20 @@ console.log("== 1) 死正则解绑 ==");
     foregroundInputs: [{ id: "user-message-1", text: "看看订阅", entryId: 1 }],
   }, () => tool!.execute("call", { source: "rss" }, signal)), /当前未开启/);
   check("关闭时提示「这项常驻能力当前未开启」", true);
+}
+
+console.log("== 1b) 回执是素材，不是成品 ==");
+{
+  const tool = residentTool({});
+  check("工具描述要求先提炼再回答",
+    /原始素材/.test(tool.description ?? "") && /不要整段转述/.test(tool.description ?? ""));
+  const result = await run("这两条推送具体讲了什么", { source: "rss", __reads: {} }) as {
+    content: Array<{ text: string }>; details: unknown;
+  };
+  const text = result.content[0]!.text;
+  check("回执带宿主注：只作素材，附该来源的默认答题重点",
+    text.startsWith("（宿主注：RSS 订阅的原始回执，只作素材，不要整段转述。") && text.includes("默认先说哪条值得点开"));
+  check("宿主注不吞掉原始数据", text.endsWith(JSON.stringify(result.details)));
 }
 
 console.log("== 2) RSS 标题提取 ==");

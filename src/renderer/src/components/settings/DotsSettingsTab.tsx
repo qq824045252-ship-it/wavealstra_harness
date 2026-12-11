@@ -16,31 +16,26 @@ const DotsWeatherSettings = lazy(() => import("./DotsWeatherSettings"));
 const DotsUsageBudgetSettings = lazy(() => import("./DotsUsageBudgetSettings"));
 const DotsClipboardSettings = lazy(() => import("./DotsClipboardSettings"));
 const DotsWorkspaceHygieneSettings = lazy(() => import("./DotsWorkspaceHygieneSettings"));
-const DotsMultiRepoPulseSettings = lazy(() => import("./DotsMultiRepoPulseSettings"));
 const DotsMemoryGardenerSettings = lazy(() => import("./DotsMemoryGardenerSettings"));
 const DotsGitHubSettings = lazy(() => import("./DotsGitHubSettings"));
-const DotsWebWatchSettings = lazy(() => import("./DotsWebWatchSettings"));
-const DotsUptimeSettings = lazy(() => import("./DotsUptimeSettings"));
-const DotsFolderWatcherSettings = lazy(() => import("./DotsFolderWatcherSettings"));
-const DotsProcessWatchSettings = lazy(() => import("./DotsProcessWatchSettings"));
-const DotsLogWatchSettings = lazy(() => import("./DotsLogWatchSettings"));
 const DotsMeetingPrepSettings = lazy(() => import("./DotsMeetingPrepSettings"));
 const DotsWaitingForSettings = lazy(() => import("./DotsWaitingForSettings"));
 const DotsRenewalSettings = lazy(() => import("./DotsRenewalSettings"));
-const DotsParcelSettings = lazy(() => import("./DotsParcelSettings"));
-const DotsImDigestSettings = lazy(() => import("./DotsImDigestSettings"));const DotsMediaFeedSettings = lazy(() => import("./DotsMediaFeedSettings"));const DotsReadLaterSettings = lazy(() => import("./DotsReadLaterSettings"));const DotsQuickDropSettings = lazy(() => import("./DotsQuickDropSettings"));const DotsFocusPulseSettings = lazy(() => import("./DotsFocusPulseSettings"));const DotsDailyBriefingSettings = lazy(() => import("./DotsDailyBriefingSettings"));
+const DotsImDigestSettings = lazy(() => import("./DotsImDigestSettings"));
+const DotsFocusPulseSettings = lazy(() => import("./DotsFocusPulseSettings"));
+const DotsDailyBriefingSettings = lazy(() => import("./DotsDailyBriefingSettings"));
 import MemoryKernelExplorer from "./MemoryKernelExplorer";
 import { SettingsInput, SettingsSection, SettingsSelect } from "./SettingsPrimitives";
 import "./DotsSettingsTab.css";
 import "./Memory.css";
 
 const sections = ["调度", "提示词", "模型与记忆", "专属记忆", "读取额度", "跟进与空间", "工作目录", "工具与操作", "常驻能力"] as const;
-// 26 项常驻能力分四组：分组按钮 + 组内条目，避免在一条长列表里翻找。
+// 16 项常驻能力分四组：分组按钮 + 组内条目，避免在一条长列表里翻找。
 const residentGroups = [
-  { id: "info", label: "信息与天气", items: ["天气", "用量", "网页变更", "视频与播客", "IM 摘要", "快递追踪"] },
-  { id: "dev", label: "研发与运维", items: ["GitHub", "站点与证书", "工作区卫生", "多仓库日报", "进程看门狗", "日志哨兵", "文件夹哨兵"] },
+  { id: "info", label: "信息与天气", items: ["天气", "用量", "IM 摘要"] },
+  { id: "dev", label: "研发与运维", items: ["GitHub", "工作区卫生"] },
   { id: "mail", label: "邮件与事务", items: ["Google", "RSS", "Dream", "邮箱与日历", "会前备忘", "未回音跟进", "到期台账"] },
-  { id: "learn", label: "知识与节律", items: ["记忆园丁", "剪贴板", "稍后阅读", "随手记", "专注统计", "晨报与复盘"] },
+  { id: "learn", label: "知识与节律", items: ["记忆园丁", "剪贴板", "专注统计", "晨报与复盘"] },
 ] as const;
 const residentCapabilities = residentGroups.flatMap(group => group.items);
 const dotsMemoryScope = { scopeType: "task", scopeId: DOTS_TASK_ID } as const;
@@ -229,17 +224,9 @@ export default function DotsSettingsTab() {
           switch (name) {
             case "天气": return prefs.weather.enabled;
             case "用量": return prefs.usage.enabled;
-            case "网页变更": return prefs.webWatch.enabled;
-            case "视频与播客": return prefs.mediaFeed.enabled;
             case "IM 摘要": return prefs.imDigest.enabled;
-            case "快递追踪": return prefs.parcel.enabled;
             case "GitHub": return prefs.github.enabled;
-            case "站点与证书": return prefs.uptime.enabled;
             case "工作区卫生": return prefs.workspaceHygiene.enabled;
-            case "多仓库日报": return prefs.multiRepoPulse.enabled;
-            case "进程看门狗": return prefs.processWatch.enabled;
-            case "日志哨兵": return prefs.logWatch.enabled;
-            case "文件夹哨兵": return prefs.folderWatcher.enabled;
             case "Google": return prefs.google.gmail.accounts.length > 0 || prefs.google.calendar.accounts.length > 0;
             case "RSS": return prefs.rss.some(item => item.enabled);
             case "Dream": return prefs.dream.enabled;
@@ -249,8 +236,6 @@ export default function DotsSettingsTab() {
             case "到期台账": return prefs.renewals.enabled;
             case "记忆园丁": return prefs.memoryGardener.enabled;
             case "剪贴板": return prefs.clipboard.enabled;
-            case "稍后阅读": return prefs.readLater.enabled;
-            case "随手记": return prefs.quickDrop.enabled;
             case "专注统计": return prefs.focusPulse.enabled;
             case "晨报与复盘": return prefs.dailyBriefing.enabled;
             default: return false;
@@ -290,22 +275,10 @@ export default function DotsSettingsTab() {
             <DotsClipboardSettings value={prefs.clipboard} onSave={next => save("剪贴板设置", { clipboard: next })} /></Suspense>
           : resident === "工作区卫生" ? <Suspense fallback={<p role="status">正在加载工作区卫生设置…</p>}>
             <DotsWorkspaceHygieneSettings value={prefs.workspaceHygiene} onSave={next => save("工作区卫生设置", { workspaceHygiene: next })} /></Suspense>
-          : resident === "多仓库日报" ? <Suspense fallback={<p role="status">正在加载多仓库日报设置…</p>}>
-            <DotsMultiRepoPulseSettings value={prefs.multiRepoPulse} onSave={next => save("多仓库日报设置", { multiRepoPulse: next })} /></Suspense>
           : resident === "记忆园丁" ? <Suspense fallback={<p role="status">正在加载记忆园丁设置…</p>}>
             <DotsMemoryGardenerSettings value={prefs.memoryGardener} onSave={next => save("记忆园丁设置", { memoryGardener: next })} /></Suspense>
           : resident === "GitHub" ? <Suspense fallback={<p role="status">正在加载 GitHub 设置…</p>}>
             <DotsGitHubSettings value={prefs.github} onSave={next => save("GitHub 设置", { github: next })} /></Suspense>
-          : resident === "网页变更" ? <Suspense fallback={<p role="status">正在加载网页变更设置…</p>}>
-            <DotsWebWatchSettings value={prefs.webWatch} onSave={next => save("网页变更设置", { webWatch: next })} /></Suspense>
-          : resident === "站点与证书" ? <Suspense fallback={<p role="status">正在加载站点巡检设置…</p>}>
-            <DotsUptimeSettings value={prefs.uptime} onSave={next => save("站点巡检设置", { uptime: next })} /></Suspense>
-          : resident === "文件夹哨兵" ? <Suspense fallback={<p role="status">正在加载文件夹哨兵设置…</p>}>
-            <DotsFolderWatcherSettings value={prefs.folderWatcher} onSave={next => save("文件夹哨兵设置", { folderWatcher: next })} /></Suspense>
-          : resident === "进程看门狗" ? <Suspense fallback={<p role="status">正在加载进程看门狗设置…</p>}>
-            <DotsProcessWatchSettings value={prefs.processWatch} onSave={next => save("进程看门狗设置", { processWatch: next })} /></Suspense>
-          : resident === "日志哨兵" ? <Suspense fallback={<p role="status">正在加载日志哨兵设置…</p>}>
-            <DotsLogWatchSettings value={prefs.logWatch} onSave={next => save("日志哨兵设置", { logWatch: next })} /></Suspense>
           : resident === "邮箱与日历" ? <MailReadSettings accounts={mailAccounts} unavailable={mailUnavailable} />
           : resident === "会前备忘" ? <Suspense fallback={<p role="status">正在加载会前备忘设置…</p>}>
             <DotsMeetingPrepSettings value={prefs.meetingPrep} onSave={next => save("会前备忘设置", { meetingPrep: next })} /></Suspense>
@@ -313,16 +286,8 @@ export default function DotsSettingsTab() {
             <DotsWaitingForSettings value={prefs.waitingFor} onSave={next => save("未回音跟进设置", { waitingFor: next })} /></Suspense>
           : resident === "到期台账" ? <Suspense fallback={<p role="status">正在加载到期台账设置…</p>}>
             <DotsRenewalSettings value={prefs.renewals} onSave={next => save("到期台账设置", { renewals: next })} /></Suspense>
-          : resident === "快递追踪" ? <Suspense fallback={<p role="status">正在加载快递追踪设置…</p>}>
-            <DotsParcelSettings value={prefs.parcel} onSave={next => save("快递追踪设置", { parcel: next })} /></Suspense>
           : resident === "IM 摘要" ? <Suspense fallback={<p role="status">正在加载 IM 摘要设置…</p>}>
             <DotsImDigestSettings value={prefs.imDigest} onSave={next => save("IM 摘要设置", { imDigest: next })} /></Suspense>
-          : resident === "视频与播客" ? <Suspense fallback={<p role="status">正在加载追更设置…</p>}>
-            <DotsMediaFeedSettings value={prefs.mediaFeed} onSave={next => save("追更设置", { mediaFeed: next })} /></Suspense>
-          : resident === "稍后阅读" ? <Suspense fallback={<p role="status">正在加载稍后阅读设置…</p>}>
-            <DotsReadLaterSettings value={prefs.readLater} onSave={next => save("稍后阅读设置", { readLater: next })} /></Suspense>
-          : resident === "随手记" ? <Suspense fallback={<p role="status">正在加载随手记设置…</p>}>
-            <DotsQuickDropSettings value={prefs.quickDrop} onSave={next => save("随手记设置", { quickDrop: next })} /></Suspense>
           : resident === "专注统计" ? <Suspense fallback={<p role="status">正在加载专注统计设置…</p>}>
             <DotsFocusPulseSettings value={prefs.focusPulse} onSave={next => save("专注统计设置", { focusPulse: next })} /></Suspense>
           : resident === "晨报与复盘" ? <Suspense fallback={<p role="status">正在加载晨报设置…</p>}>

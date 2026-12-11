@@ -70,16 +70,6 @@ export interface DotsWorkspaceHygieneSettings {
   checkMinutes: number;
 }
 
-export interface DotsMultiRepoPulseSettings {
-  enabled: boolean;
-  repos: DotsRepoEntry[];
-  /** 只统计这个作者；空串表示不过滤。 */
-  author: string;
-  /** 日报推送时间（本地时区 HH:mm）。 */
-  dailyAt: string;
-  checkMinutes: number;
-}
-
 export interface DotsMemoryGardenerSettings {
   enabled: boolean;
   /** 超过多少天没更新算「疑似过期」。 */
@@ -101,86 +91,6 @@ export interface DotsGitHubRepo {
 export interface DotsGitHubSettings {
   enabled: boolean;
   repos: DotsGitHubRepo[];
-  checkMinutes: number;
-}
-
-export interface DotsWebWatchItem {
-  id: string;
-  name: string;
-  url: string;
-  /** 关注点描述，只用于展示与推送文案。 */
-  note?: string;
-}
-
-export interface DotsWebWatchSettings {
-  enabled: boolean;
-  items: DotsWebWatchItem[];
-  checkMinutes: number;
-}
-
-export interface DotsUptimeEndpoint {
-  id: string;
-  name: string;
-  url: string;
-  expectStatus: number;
-  timeoutMs: number;
-}
-
-export interface DotsUptimeSettings {
-  enabled: boolean;
-  endpoints: DotsUptimeEndpoint[];
-  /** 证书剩余天数低于这个值告警。 */
-  certDays: number;
-  checkMinutes: number;
-}
-
-export type DotsFolderAction = "notify" | "todo" | "library";
-
-export interface DotsFolderRule {
-  id: string;
-  name: string;
-  path: string;
-  /** 为空表示不过滤后缀。 */
-  extensions: string[];
-  action: DotsFolderAction;
-}
-
-export interface DotsFolderWatcherSettings {
-  enabled: boolean;
-  rules: DotsFolderRule[];
-  /** 文件落盘后等待多久再处理（毫秒），给复制中的文件留出稳定时间。 */
-  settleMs: number;
-}
-
-export interface DotsProcessTarget {
-  id: string;
-  name: string;
-  kind: "port" | "process";
-  /** kind=port 时使用。 */
-  host?: string;
-  port?: number;
-  /** kind=process 时使用：命令行/进程名关键字。 */
-  match?: string;
-}
-
-export interface DotsProcessWatchSettings {
-  enabled: boolean;
-  targets: DotsProcessTarget[];
-  checkSeconds: number;
-}
-
-export interface DotsLogFile {
-  id: string;
-  name: string;
-  path: string;
-  /** 匹配正则；非法正则在归一化时回退默认值。 */
-  pattern: string;
-  cooldownMinutes: number;
-}
-
-export interface DotsLogWatchSettings {
-  enabled: boolean;
-  files: DotsLogFile[];
   checkMinutes: number;
 }
 
@@ -212,6 +122,10 @@ export interface DotsWaitingForSettings {
   enabled: boolean;
   /** 超过多少小时没回音就算超期。 */
   hours: number;
+  /** 只回看最近多少天的发件；更早的事算沉没成本，不再跟进。 */
+  lookbackDays: number;
+  /** 额外排除的收件人：完整地址，或以 @ 开头的域名。 */
+  ignoreRecipients: string[];
   trackMails: boolean;
   trackReviews: boolean;
   trackDelegations: boolean;
@@ -225,15 +139,6 @@ export interface DotsRenewalSettings {
   checkMinutes: number;
 }
 
-export interface DotsParcelSettings {
-  enabled: boolean;
-  /** 追踪中的单号；签收后由常驻能力在内存里标记归档，仍保留在这里方便复核。 */
-  items: Array<{ id: string; number: string; label?: string }>;
-  /** 滞留多少小时算异常。 */
-  stuckHours: number;
-  checkMinutes: number;
-}
-
 export interface DotsImDigestSettings {
   enabled: boolean;
   /** 关键词，命中任一即收进摘要。 */
@@ -243,39 +148,6 @@ export interface DotsImDigestSettings {
   /** 汇总间隔（分钟）。 */
   digestMinutes: number;
   checkMinutes: number;
-}
-
-export interface DotsMediaFeedChannel {
-  id: string;
-  name: string;
-  /** 频道 Atom / 播客 RSS 地址。 */
-  url: string;
-  /** 是否尝试提炼要点（需要字幕或 Show Notes）。 */
-  summarize: boolean;
-}
-
-export interface DotsMediaFeedSettings {
-  enabled: boolean;
-  channels: DotsMediaFeedChannel[];
-  checkMinutes: number;
-}
-
-export interface DotsReadLaterSettings {
-  enabled: boolean;
-  /** 每天汇总时间（HH:mm）。 */
-  digestAt: string;
-  /** 自动写入资料库/记忆（当前只落队列，这一项保留给后续接线）。 */
-  autoArchive: boolean;
-  checkMinutes: number;
-}
-
-export interface DotsQuickDropSettings {
-  enabled: boolean;
-  /** 收到随手记时默认归类。 */
-  defaultKind: "todo" | "note";
-  /** 图片 OCR / 语音转写是否启用（未接入时如实跳过）。 */
-  enableImage: boolean;
-  enableVoice: boolean;
 }
 
 export interface DotsFocusPulseSettings {
@@ -293,6 +165,8 @@ export interface DotsDailyBriefingSettings {
   eveningAt: string;
   /** 参与汇总的常驻能力 id；空数组表示全部已启用能力。 */
   sources: string[];
+  /** 把「最近 24 小时未读、需要回复」的邮件也算进紧急待办。 */
+  includeMailActions: boolean;
   checkMinutes: number;
 }
 
@@ -326,14 +200,6 @@ export const dotsWorkspaceHygieneDefaults: DotsWorkspaceHygieneSettings = {
   checkMinutes: 120,
 };
 
-export const dotsMultiRepoPulseDefaults: DotsMultiRepoPulseSettings = {
-  enabled: false,
-  repos: [],
-  author: "",
-  dailyAt: "18:00",
-  checkMinutes: 60,
-};
-
 export const dotsMemoryGardenerDefaults: DotsMemoryGardenerSettings = {
   enabled: false,
   staleDays: 90,
@@ -342,35 +208,22 @@ export const dotsMemoryGardenerDefaults: DotsMemoryGardenerSettings = {
 };
 
 export const dotsGitHubDefaults: DotsGitHubSettings = { enabled: false, repos: [], checkMinutes: 30 };
-export const dotsWebWatchDefaults: DotsWebWatchSettings = { enabled: false, items: [], checkMinutes: 180 };
-export const dotsUptimeDefaults: DotsUptimeSettings = { enabled: false, endpoints: [], certDays: 14, checkMinutes: 15 };
-export const dotsFolderWatcherDefaults: DotsFolderWatcherSettings = { enabled: false, rules: [], settleMs: 1_200 };
-export const dotsProcessWatchDefaults: DotsProcessWatchSettings = { enabled: false, targets: [], checkSeconds: 15 };
-export const dotsLogWatchDefaults: DotsLogWatchSettings = {
-  enabled: false, files: [], checkMinutes: 5,
-};
-export const dotsLogWatchDefaultPattern = "ERROR|FATAL|PANIC|Unhandled";
 export const dotsImapDefaults: DotsImapSettings = { enabled: false, accounts: [], checkMinutes: 30 };
 export const dotsMeetingPrepDefaults: DotsMeetingPrepSettings = {
   enabled: false, leadMinutes: 30, includeMails: true, includeMemories: true, includeTodos: true, checkMinutes: 10,
 };
 export const dotsWaitingForDefaults: DotsWaitingForSettings = {
   // 目前只有「已发邮件无回复」有真实数据源；PR/委派来源待接入，默认不勾选，避免假装在追踪。
-  enabled: false, hours: 48, trackMails: true, trackReviews: false, trackDelegations: false, checkMinutes: 60,
+  enabled: false, hours: 48, lookbackDays: 30, ignoreRecipients: [],
+  trackMails: true, trackReviews: false, trackDelegations: false, checkMinutes: 60,
 };
 export const dotsRenewalDefaults: DotsRenewalSettings = { enabled: false, stages: [30, 7, 1], checkMinutes: 60 };
-export const dotsParcelDefaults: DotsParcelSettings = { enabled: false, items: [], stuckHours: 48, checkMinutes: 60 };
 export const dotsImDigestDefaults: DotsImDigestSettings = {
   enabled: false, keywords: [], contacts: [], digestMinutes: 120, checkMinutes: 30,
 };
-export const dotsMediaFeedDefaults: DotsMediaFeedSettings = { enabled: false, channels: [], checkMinutes: 180 };
-export const dotsReadLaterDefaults: DotsReadLaterSettings = { enabled: false, digestAt: "21:00", autoArchive: false, checkMinutes: 60 };
-export const dotsQuickDropDefaults: DotsQuickDropSettings = {
-  enabled: false, defaultKind: "todo", enableImage: false, enableVoice: false,
-};
 export const dotsFocusPulseDefaults: DotsFocusPulseSettings = { enabled: false, sampleSeconds: 30, ignore: [] };
 export const dotsDailyBriefingDefaults: DotsDailyBriefingSettings = {
-  enabled: false, morningAt: "08:30", eveningAt: "21:00", sources: [], checkMinutes: 15,
+  enabled: false, morningAt: "08:30", eveningAt: "21:00", sources: [], includeMailActions: true, checkMinutes: 15,
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -465,18 +318,6 @@ export function normalizeDotsWorkspaceHygiene(input: unknown, fallback?: DotsWor
   };
 }
 
-export function normalizeDotsMultiRepoPulse(input: unknown, fallback?: DotsMultiRepoPulseSettings): DotsMultiRepoPulseSettings {
-  const source = isObject(input) ? input : {};
-  const base = fallback ?? dotsMultiRepoPulseDefaults;
-  return {
-    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
-    repos: repos(source.repos ?? base.repos, 20),
-    author: clean(source.author, 120) || base.author,
-    dailyAt: clock(source.dailyAt, base.dailyAt),
-    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 15, 720)),
-  };
-}
-
 export function normalizeDotsMemoryGardener(input: unknown, fallback?: DotsMemoryGardenerSettings): DotsMemoryGardenerSettings {
   const source = isObject(input) ? input : {};
   const base = fallback ?? dotsMemoryGardenerDefaults;
@@ -506,124 +347,6 @@ export function normalizeDotsGitHub(input: unknown, fallback?: DotsGitHubSetting
     enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
     repos,
     checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 10, 720)),
-  };
-}
-
-export function normalizeDotsWebWatch(input: unknown, fallback?: DotsWebWatchSettings): DotsWebWatchSettings {
-  const source = isObject(input) ? input : {};
-  const base = fallback ?? dotsWebWatchDefaults;
-  let index = 0;
-  const items: DotsWebWatchItem[] = (Array.isArray(source.items) ? source.items.slice(0, 20) : base.items).flatMap(raw => {
-    if (!isObject(raw)) return [];
-    const url = clean(raw.url, 500);
-    let valid = false;
-    try { valid = ["http:", "https:"].includes(new URL(url).protocol); } catch { valid = false; }
-    if (!valid) return [];
-    const name = clean(raw.name, 80) || url;
-    const note = clean(raw.note, 120);
-    index += 1;
-    return [{ id: clean(raw.id, 64) || `web-${index}`, name, url, ...(note ? { note } : {}) }];
-  });
-  return {
-    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
-    items,
-    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 15, 720)),
-  };
-}
-
-export function normalizeDotsUptime(input: unknown, fallback?: DotsUptimeSettings): DotsUptimeSettings {
-  const source = isObject(input) ? input : {};
-  const base = fallback ?? dotsUptimeDefaults;
-  let index = 0;
-  const endpoints: DotsUptimeEndpoint[] = (Array.isArray(source.endpoints) ? source.endpoints.slice(0, 40) : base.endpoints).flatMap(raw => {
-    if (!isObject(raw)) return [];
-    const url = clean(raw.url, 500);
-    let valid = false;
-    try { valid = ["http:", "https:"].includes(new URL(url).protocol); } catch { valid = false; }
-    if (!valid) return [];
-    index += 1;
-    return [{ id: clean(raw.id, 64) || `uptime-${index}`, name: clean(raw.name, 80) || url, url,
-      expectStatus: Math.round(finite(raw.expectStatus, 200, 100, 599)),
-      timeoutMs: Math.round(finite(raw.timeoutMs, 8_000, 1_000, 30_000)) }];
-  });
-  return {
-    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
-    endpoints,
-    certDays: Math.round(finite(source.certDays, base.certDays, 1, 120)),
-    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 5, 720)),
-  };
-}
-
-const extensions = (input: unknown): string[] =>
-  (Array.isArray(input) ? input : []).map(value => String(value).trim().toLowerCase())
-    .filter(value => /^\.[\w.+-]{1,16}$/u.test(value)).slice(0, 20);
-
-export function normalizeDotsFolderWatcher(input: unknown, fallback?: DotsFolderWatcherSettings): DotsFolderWatcherSettings {
-  const source = isObject(input) ? input : {};
-  const base = fallback ?? dotsFolderWatcherDefaults;
-  let index = 0;
-  const rules = (Array.isArray(source.rules) ? source.rules.slice(0, 20) : base.rules).flatMap(raw => {
-    if (!isObject(raw)) return [];
-    const path = clean(raw.path, 500);
-    if (!path) return [];
-    const action = ["notify", "todo", "library"].includes(String(raw.action)) ? raw.action as DotsFolderAction : "notify";
-    index += 1;
-    return [{ id: clean(raw.id, 64) || `folder-${index}`, name: clean(raw.name, 80) || path, path,
-      extensions: extensions(raw.extensions), action }];
-  });
-  return {
-    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
-    rules,
-    settleMs: Math.round(finite(source.settleMs, base.settleMs, 200, 10_000)),
-  };
-}
-
-export function normalizeDotsProcessWatch(input: unknown, fallback?: DotsProcessWatchSettings): DotsProcessWatchSettings {
-  const source = isObject(input) ? input : {};
-  const base = fallback ?? dotsProcessWatchDefaults;
-  let index = 0;
-  const targets: DotsProcessTarget[] = (Array.isArray(source.targets) ? source.targets.slice(0, 20) : base.targets).flatMap((raw): DotsProcessTarget[] => {
-    if (!isObject(raw)) return [];
-    const kind = raw.kind === "process" ? "process" : raw.kind === "port" ? "port" : undefined;
-    if (!kind) return [];
-    index += 1;
-    if (kind === "port") {
-      const port = Math.round(finite(raw.port, 0, 1, 65_535));
-      if (!port) return [];
-      return [{ id: clean(raw.id, 64) || `proc-${index}`, name: clean(raw.name, 80) || `localhost:${port}`,
-        kind, host: clean(raw.host, 64) || "127.0.0.1", port }];
-    }
-    const match = clean(raw.match, 120);
-    if (!match) return [];
-    return [{ id: clean(raw.id, 64) || `proc-${index}`, name: clean(raw.name, 80) || match, kind, match }];
-  });
-  return {
-    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
-    targets,
-    checkSeconds: Math.round(finite(source.checkSeconds, base.checkSeconds, 5, 300)),
-  };
-}
-
-const validPattern = (value: string): boolean => { try { new RegExp(value); return true; } catch { return false; } };
-
-export function normalizeDotsLogWatch(input: unknown, fallback?: DotsLogWatchSettings): DotsLogWatchSettings {
-  const source = isObject(input) ? input : {};
-  const base = fallback ?? dotsLogWatchDefaults;
-  let index = 0;
-  const files = (Array.isArray(source.files) ? source.files.slice(0, 20) : base.files).flatMap(raw => {
-    if (!isObject(raw)) return [];
-    const path = clean(raw.path, 500);
-    if (!path) return [];
-    const candidate = clean(raw.pattern, 200);
-    const pattern = candidate && validPattern(candidate) ? candidate : dotsLogWatchDefaultPattern;
-    index += 1;
-    return [{ id: clean(raw.id, 64) || `log-${index}`, name: clean(raw.name, 80) || path, path, pattern,
-      cooldownMinutes: Math.round(finite(raw.cooldownMinutes, 10, 1, 1_440)) }];
-  });
-  return {
-    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
-    files,
-    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 1, 120)),
   };
 }
 
@@ -669,9 +392,19 @@ export function normalizeDotsMeetingPrep(input: unknown, fallback?: DotsMeetingP
 export function normalizeDotsWaitingFor(input: unknown, fallback?: DotsWaitingForSettings): DotsWaitingForSettings {
   const source = isObject(input) ? input : {};
   const base = fallback ?? dotsWaitingForDefaults;
+  const ignored: string[] = [];
+  for (const raw of Array.isArray(source.ignoreRecipients) ? source.ignoreRecipients : base.ignoreRecipients) {
+    const value = clean(raw, 120).toLowerCase();
+    if (!value || ignored.includes(value)) continue;
+    // 允许 `someone@x.com` 与 `@x.com`；其它写法（如带空格的昵称）直接丢掉，避免存进去却不生效。
+    if (!/^(?:[\w.+-]+@[\w.-]+|@[\w.-]+)$/u.test(value)) continue;
+    ignored.push(value);
+  }
   return {
     enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
     hours: Math.round(finite(source.hours, base.hours, 1, 720)),
+    lookbackDays: Math.round(finite(source.lookbackDays, base.lookbackDays, 1, 365)),
+    ignoreRecipients: ignored.slice(0, 20),
     trackMails: typeof source.trackMails === "boolean" ? source.trackMails : base.trackMails,
     trackReviews: typeof source.trackReviews === "boolean" ? source.trackReviews : base.trackReviews,
     trackDelegations: typeof source.trackDelegations === "boolean" ? source.trackDelegations : base.trackDelegations,
@@ -692,27 +425,6 @@ export function normalizeDotsRenewal(input: unknown, fallback?: DotsRenewalSetti
   };
 }
 
-export function normalizeDotsParcel(input: unknown, fallback?: DotsParcelSettings): DotsParcelSettings {
-  const source = isObject(input) ? input : {};
-  const base = fallback ?? dotsParcelDefaults;
-  let index = 0;
-  const items: DotsParcelSettings["items"] = (Array.isArray(source.items) ? source.items.slice(0, 40) : base.items)
-    .flatMap(raw => {
-      if (!isObject(raw)) return [];
-      const number = clean(raw.number, 40);
-      if (!number) return [];
-      index += 1;
-      const label = clean(raw.label, 80);
-      return [{ id: clean(raw.id, 64) || `parcel-${index}`, number, ...(label ? { label } : {}) }];
-    });
-  return {
-    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
-    items,
-    stuckHours: Math.round(finite(source.stuckHours, base.stuckHours, 6, 480)),
-    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 15, 720)),
-  };
-}
-
 export function normalizeDotsImDigest(input: unknown, fallback?: DotsImDigestSettings): DotsImDigestSettings {
   const source = isObject(input) ? input : {};
   const base = fallback ?? dotsImDigestDefaults;
@@ -724,50 +436,6 @@ export function normalizeDotsImDigest(input: unknown, fallback?: DotsImDigestSet
     contacts: list(source.contacts, base.contacts),
     digestMinutes: Math.round(finite(source.digestMinutes, base.digestMinutes, 15, 1_440)),
     checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 5, 240)),
-  };
-}
-
-export function normalizeDotsMediaFeed(input: unknown, fallback?: DotsMediaFeedSettings): DotsMediaFeedSettings {
-  const source = isObject(input) ? input : {};
-  const base = fallback ?? dotsMediaFeedDefaults;
-  let index = 0;
-  const channels: DotsMediaFeedChannel[] = (Array.isArray(source.channels) ? source.channels.slice(0, 20) : base.channels)
-    .flatMap(raw => {
-      if (!isObject(raw)) return [];
-      const url = clean(raw.url, 500);
-      let valid = false;
-      try { valid = ["http:", "https:"].includes(new URL(url).protocol); } catch { valid = false; }
-      if (!valid) return [];
-      index += 1;
-      return [{ id: clean(raw.id, 64) || `media-${index}`, name: clean(raw.name, 80) || url, url,
-        summarize: typeof raw.summarize === "boolean" ? raw.summarize : true }];
-    });
-  return {
-    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
-    channels,
-    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 30, 720)),
-  };
-}
-
-export function normalizeDotsReadLater(input: unknown, fallback?: DotsReadLaterSettings): DotsReadLaterSettings {
-  const source = isObject(input) ? input : {};
-  const base = fallback ?? dotsReadLaterDefaults;
-  return {
-    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
-    digestAt: clock(source.digestAt, base.digestAt),
-    autoArchive: typeof source.autoArchive === "boolean" ? source.autoArchive : base.autoArchive,
-    checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 15, 720)),
-  };
-}
-
-export function normalizeDotsQuickDrop(input: unknown, fallback?: DotsQuickDropSettings): DotsQuickDropSettings {
-  const source = isObject(input) ? input : {};
-  const base = fallback ?? dotsQuickDropDefaults;
-  return {
-    enabled: typeof source.enabled === "boolean" ? source.enabled : base.enabled,
-    defaultKind: source.defaultKind === "note" ? "note" : source.defaultKind === "todo" ? "todo" : base.defaultKind,
-    enableImage: typeof source.enableImage === "boolean" ? source.enableImage : base.enableImage,
-    enableVoice: typeof source.enableVoice === "boolean" ? source.enableVoice : base.enableVoice,
   };
 }
 
@@ -791,6 +459,7 @@ export function normalizeDotsDailyBriefing(input: unknown, fallback?: DotsDailyB
     eveningAt: clock(source.eveningAt, base.eveningAt),
     sources: (Array.isArray(source.sources) ? source.sources : base.sources)
       .map((value: unknown) => clean(value, 64)).filter(Boolean).slice(0, 30),
+    includeMailActions: typeof source.includeMailActions === "boolean" ? source.includeMailActions : base.includeMailActions,
     checkMinutes: Math.round(finite(source.checkMinutes, base.checkMinutes, 5, 120)),
   };
 }

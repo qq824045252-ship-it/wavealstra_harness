@@ -11,20 +11,14 @@ import type { WeatherResident } from "./residents/WeatherResident";
 import type { UsageBudgetResident } from "./residents/UsageBudgetResident";
 import type { ClipboardDigestResident } from "./residents/ClipboardDigestResident";
 import type { WorkspaceHygieneResident } from "./residents/WorkspaceHygieneResident";
-import type { MultiRepoPulseResident } from "./residents/MultiRepoPulseResident";
 import type { MemoryGardenerResident } from "./residents/MemoryGardenerResident";
 import type { GitHubResident } from "./residents/GitHubResident";
-import type { WebWatchResident } from "./residents/WebWatchResident";
-import type { UptimeCertResident } from "./residents/UptimeCertResident";
-import type { FolderWatcherResident } from "./residents/FolderWatcherResident";
-import type { ProcessWatchResident } from "./residents/ProcessWatchResident";
-import type { LogWatchResident } from "./residents/LogWatchResident";
 import type { MeetingPrepResident } from "./residents/MeetingPrepResident";
 import type { WaitingForResident } from "./residents/WaitingForResident";
 import type { RenewalExpiryResident } from "./residents/RenewalExpiryResident";
-import type { ParcelResident } from "./residents/ParcelResident";
 import type { ImDigestResident } from "./residents/ImDigestResident";
-import type { MediaFeedResident } from "./residents/MediaFeedResident";import type { ReadLaterResident } from "./residents/ReadLaterResident";import type { QuickDropResident } from "./residents/QuickDropResident";import type { FocusPulseResident } from "./residents/FocusPulseResident";import type { DailyBriefingResident } from "./residents/DailyBriefingResident";
+import type { FocusPulseResident } from "./residents/FocusPulseResident";
+import type { DailyBriefingResident } from "./residents/DailyBriefingResident";
 
 /** 一次自检的只读输入：调用方（注册表）已接好超时与取消。 */
 export interface DotsResidentSelfTestContext {
@@ -62,24 +56,14 @@ export interface DotsResidentRegistryDependencies {
     usage?: UsageBudgetResident;
     clipboard?: ClipboardDigestResident;
     workspaceHygiene?: WorkspaceHygieneResident;
-    multiRepoPulse?: MultiRepoPulseResident;
     memoryGardener?: MemoryGardenerResident;
     github?: GitHubResident;
-    webWatch?: WebWatchResident;
-    uptime?: UptimeCertResident;
-    folderWatcher?: FolderWatcherResident;
-    processWatch?: ProcessWatchResident;
-    logWatch?: LogWatchResident;
     /** 统一邮箱（侧栏「邮箱」模块）的只读自检；不再有独立的 IMAP 常驻。 */
     mailbox?: DotsMailboxProbe;
     meetingPrep?: MeetingPrepResident;
     waitingFor?: WaitingForResident;
     renewals?: RenewalExpiryResident;
-    parcel?: ParcelResident;
     imDigest?: ImDigestResident;
-    mediaFeed?: MediaFeedResident;
-    readLater?: ReadLaterResident;
-    quickDrop?: QuickDropResident;
     focusPulse?: FocusPulseResident;
     dailyBriefing?: DailyBriefingResident;
   };
@@ -199,33 +183,14 @@ export class DotsResidentRegistry {
     if (residents?.clipboard) capabilities.push({ id: "clipboard", selfTest: () => residents.clipboard!.selfTest() });
     if (residents?.workspaceHygiene) capabilities.push({ id: "workspace-hygiene",
       selfTest: async ({ request, signal }) => residents.workspaceHygiene!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }, signal) });
-    if (residents?.multiRepoPulse) capabilities.push({ id: "repo-pulse",
-      selfTest: async ({ request, signal }) => residents.multiRepoPulse!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }, signal) });
     if (residents?.memoryGardener) capabilities.push({ id: "memory-gardener", selfTest: () => residents.memoryGardener!.selfTest() });
     if (residents?.github) capabilities.push({ id: "github",
       selfTest: async ({ request, signal }) => residents.github!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }, signal) });
-    if (residents?.webWatch) capabilities.push({ id: "web-watch",
-      selfTest: async ({ request, signal }) => residents.webWatch!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }, signal) });
-    if (residents?.uptime) capabilities.push({ id: "uptime",
-      selfTest: async ({ request, signal }) => residents.uptime!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }, signal) });
-    if (residents?.folderWatcher) capabilities.push({ id: "folder-watch",
-      selfTest: ({ request }) => residents.folderWatcher!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
-    if (residents?.processWatch) capabilities.push({ id: "process-watch",
-      selfTest: ({ request }) => residents.processWatch!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
-    if (residents?.logWatch) capabilities.push({ id: "log-watch",
-      selfTest: ({ request }) => residents.logWatch!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
       if (residents?.mailbox) capabilities.push({ id: "imap", selfTest: ({ signal }) => residents.mailbox!.selfTest(signal) });
     if (residents?.meetingPrep) capabilities.push({ id: "meeting-prep", selfTest: ({ signal }) => residents.meetingPrep!.selfTest(signal) });
     if (residents?.waitingFor) capabilities.push({ id: "waiting-for", selfTest: ({ signal }) => residents.waitingFor!.selfTest(signal) });
     if (residents?.renewals) capabilities.push({ id: "renewals", selfTest: () => residents.renewals!.selfTest() });
-    if (residents?.parcel) capabilities.push({ id: "parcel",
-      selfTest: ({ request }) => residents.parcel!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
     if (residents?.imDigest) capabilities.push({ id: "im-digest", selfTest: () => residents.imDigest!.selfTest() });
-    if (residents?.mediaFeed) capabilities.push({ id: "media-feed",
-      selfTest: ({ request }) => residents.mediaFeed!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
-    if (residents?.readLater) capabilities.push({ id: "read-later",
-      selfTest: ({ request }) => residents.readLater!.selfTest({ ...(request.targetId ? { targetId: request.targetId } : {}) }) });
-    if (residents?.quickDrop) capabilities.push({ id: "quick-drop", selfTest: () => residents.quickDrop!.selfTest() });
     if (residents?.focusPulse) capabilities.push({ id: "focus-pulse", selfTest: () => residents.focusPulse!.selfTest() });
     if (residents?.dailyBriefing) capabilities.push({ id: "daily-briefing", selfTest: () => residents.dailyBriefing!.selfTest() });
     return capabilities;

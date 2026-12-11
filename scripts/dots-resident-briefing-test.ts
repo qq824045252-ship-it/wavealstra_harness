@@ -14,11 +14,14 @@ const check = (label: string, condition: boolean): void => {
 // so a fixed +08:00 instant becomes 13:30 on a UTC CI runner and never matches.
 const now = new Date(2026, 11, 5, 21, 30, 0, 0).getTime();
 const settings = normalizeDotsDailyBriefing({ enabled: true, morningAt: "08:30", eveningAt: "21:00" });
+check("默认把待回复邮件算进紧急待办", settings.includeMailActions === true);
+check("开关可以关掉", normalizeDotsDailyBriefing({ includeMailActions: false }).includeMailActions === false);
 const sources: BriefingSource[] = [
   { id: "renewals", label: "到期台账", section: "schedule", read: async () => "域名 26 天后到期" },
   { id: "waiting-for", label: "未回音", section: "todos", read: async () => "2 条没回音：周报确认、合同盖章" },
+  { id: "imap", label: "邮箱", section: "mail", read: async () => "最近 24 小时 3 封（未读 1）" },
   { id: "github", label: "GitHub", section: "engineering", read: async () => "1 个仓库有新动态" },
-  { id: "media-feed", label: "追更", section: "feeds", read: async () => undefined },
+  { id: "rss", label: "RSS", section: "feeds", read: async () => undefined },
   { id: "focus-pulse", label: "专注", section: "focus", read: async () => { throw new Error("专注统计当前未开启。"); } },
   { id: "slow", label: "慢源", section: "engineering", read: async signal => {
     await new Promise((resolve, reject) => {
@@ -32,15 +35,16 @@ const resident = () => new DailyBriefingResident({ settings: () => settings, sou
   now: () => now, timeoutMs: 120 });
 
 const result = await resident().collect();
-check("并发聚合拿到三个有内容的源", result.lines.length === 3);
-check("空源自动省略", !result.lines.some(line => line.sourceId === "media-feed"));
+check("并发聚合拿到四个有内容的源", result.lines.length === 4);
+check("空源自动省略", !result.lines.some(line => line.sourceId === "rss"));
 check("失败源只记录不抛出", result.status.some(item => item.id === "focus-pulse" && !item.ok));
 check("单源超时被独立掐断", result.status.some(item => item.id === "slow" && !item.ok && (item.reason ?? "").includes("超时")));
 check("失败不影响其他源", result.lines.some(line => line.sourceId === "github"));
-check("按版式顺序排列", result.lines.map(line => line.section).join(",") === "schedule,todos,engineering");
+check("按版式顺序排列", result.lines.map(line => line.section).join(",") === "schedule,todos,mail,engineering");
 
 const brief = resident().render(result, "evening");
 check("简报带分节标题", brief.includes("【今日日程】") && brief.includes("【工程与监控】"));
+check("邮箱独立成节，不再挂在紧急待办下", brief.includes("【邮箱】") && brief.includes("【紧急待办】"));
 check("失败来源在文末说明", brief.includes("个来源本次没取到"));
 
 const notices: Array<{ key: string; title: string; body: string }> = [];

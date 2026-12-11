@@ -12,6 +12,8 @@ export interface DotsProactiveNotice {
   body: string;
   items?: DiscoveryItem[];
   intro?: string;
+  /** 站内去向（如「打开收件箱」）：正文末尾补一行可点的引导，不打开外部浏览器。 */
+  link?: { label: string; href: string };
   /** 跟催待办时携带的引用；普通提醒没有。 */
   todo?: DotsTodoRef;
 }
@@ -30,7 +32,8 @@ function parseTodoRef(raw: string | null | undefined): DotsTodoRef | undefined {
   }
 }
 
-function noticeText(notice: DotsProactiveNotice) {
+/** 提醒 → 对话正文：标题加粗、链接成行、末尾补站内去向（有的话）。 */
+export function renderDotsProactiveNotice(notice: DotsProactiveNotice) {
   const title = "**" + escapeMarkdown(notice.title.replace(/\s+/g, " ")) + "**";
   const links = notice.items?.flatMap(item => {
     const url = discoveryUrl(item.url);
@@ -40,7 +43,18 @@ function noticeText(notice: DotsProactiveNotice) {
       + (item.summary ? " — " + escapeMarkdown(item.summary.replace(/\s+/g, " ")) : "")];
   }) ?? [];
   const sections = links.length ? [notice.intro && escapeMarkdown(notice.intro), links.join("\n")] : [escapeMarkdown(notice.body)];
-  return [title, ...sections].filter(Boolean).join("\n\n");
+  return [title, ...sections, internalLink(notice.link)].filter(Boolean).join("\n\n");
+}
+
+/**
+ * 站内跳转只放行已实现的 `mybuddy://` 路由：提醒正文会进聊天记录，不能把任意 scheme
+ * 变成可点链接。标签照旧转义，地址必须是我们自己的形状。
+ */
+function internalLink(link: DotsProactiveNotice["link"]) {
+  const label = link?.label.replace(/\s+/g, " ").trim();
+  if (!label || !link) return;
+  if (!/^mybuddy:\/\/(?:mailbox|task|space)\/[^\s)]+$/u.test(link.href)) return;
+  return "[" + escapeMarkdown(label) + "](<" + link.href + ">)";
 }
 
 interface TaskNoticeRow {
@@ -70,7 +84,7 @@ export class DotsProactiveDelivery {
 
   private enqueue(notice: DotsProactiveNotice, timestamp: number) {
     this.db.prepare("INSERT OR IGNORE INTO dots_proactive_delivery(delivery_key,source,text,queued_at,todo_json) VALUES (?,?,?,?,?)")
-      .run(notice.key, notice.source, noticeText(notice), timestamp, notice.todo ? JSON.stringify(notice.todo) : null);
+      .run(notice.key, notice.source, renderDotsProactiveNotice(notice), timestamp, notice.todo ? JSON.stringify(notice.todo) : null);
   }
 
   post(notice: DotsProactiveNotice) {

@@ -2,21 +2,17 @@ import { resolveDotsMemoryLimits, type DotsMemoryLimits } from "./dots-limits";
 import { normalizeDotsGoogleRules, type DotsGoogleRules } from "./dots-google";
 import { normalizeDreamSettings, normalizeRssSubscriptions, type DreamSettings, type RssSubscription } from "./dots-discovery";
 import {
-  normalizeDotsClipboard, normalizeDotsMemoryGardener, normalizeDotsMultiRepoPulse,
-  normalizeDotsGitHub, normalizeDotsUptime, normalizeDotsUsageBudget, normalizeDotsWeather,
-  normalizeDotsWebWatch, normalizeDotsWorkspaceHygiene, normalizeDotsFolderWatcher,
-  normalizeDotsProcessWatch, normalizeDotsLogWatch,
+  normalizeDotsClipboard, normalizeDotsMemoryGardener,
+  normalizeDotsGitHub, normalizeDotsUsageBudget, normalizeDotsWeather,
+  normalizeDotsWorkspaceHygiene,
   normalizeDotsImap, normalizeDotsMeetingPrep, normalizeDotsWaitingFor,
-  normalizeDotsRenewal, normalizeDotsParcel, normalizeDotsImDigest,
-  normalizeDotsMediaFeed, normalizeDotsReadLater, normalizeDotsQuickDrop,
+  normalizeDotsRenewal, normalizeDotsImDigest,
   normalizeDotsFocusPulse, normalizeDotsDailyBriefing,
-  type DotsClipboardSettings, type DotsMemoryGardenerSettings, type DotsMultiRepoPulseSettings,
-  type DotsGitHubSettings, type DotsUptimeSettings, type DotsUsageBudgetSettings, type DotsWeatherSettings,
-  type DotsWebWatchSettings, type DotsWorkspaceHygieneSettings, type DotsFolderWatcherSettings,
-  type DotsProcessWatchSettings, type DotsLogWatchSettings,
+  type DotsClipboardSettings, type DotsMemoryGardenerSettings,
+  type DotsGitHubSettings, type DotsUsageBudgetSettings, type DotsWeatherSettings,
+  type DotsWorkspaceHygieneSettings,
   type DotsImapSettings, type DotsMeetingPrepSettings, type DotsWaitingForSettings,
-  type DotsRenewalSettings, type DotsParcelSettings, type DotsImDigestSettings,
-  type DotsMediaFeedSettings, type DotsReadLaterSettings, type DotsQuickDropSettings,
+  type DotsRenewalSettings, type DotsImDigestSettings,
   type DotsFocusPulseSettings, type DotsDailyBriefingSettings,
 } from "./dots-residents";
 
@@ -29,10 +25,8 @@ export const DOTS_WEB_SEARCH = "dots_web_search";
 export const DOTS_WEB_FETCH = "dots_web_fetch";
 export const DOTS_GITHUB_SEARCH = "dots_github_search";
 export const dotsResidentSources = ["gmail", "calendar", "rss", "dream", "weather", "usage", "clipboard",
-  "workspace-hygiene", "repo-pulse", "memory-gardener", "github", "web-watch", "uptime",
-  "folder-watch", "process-watch", "log-watch", "imap", "meeting-prep", "waiting-for",
-  "renewals", "parcel", "im-digest", "media-feed", "read-later", "quick-drop",
-  "focus-pulse", "daily-briefing"] as const;
+  "workspace-hygiene", "memory-gardener", "github", "imap", "meeting-prep", "waiting-for",
+  "renewals", "im-digest", "focus-pulse", "daily-briefing"] as const;
 export type DotsResidentSourceId = typeof dotsResidentSources[number];
 export const dotsSummaryInterval = { defaultSeconds: 15, minSeconds: 1, maxSeconds: 86_400 } as const;
 
@@ -52,6 +46,7 @@ export const dotsCapabilityOptions = [
   { id: "spaceManagement", label: "管理工作空间", description: "绑定目录、创建子空间和重命名空间。" },
   { id: "workspaceReading", label: "读取文件和资料", description: "浏览工作空间目录，搜索资料并读取内容。" },
   { id: "webAccess", label: "联网检索", description: "在对话里搜索互联网、读取网页正文和搜索 GitHub，不需要先指定工作空间。" },
+  { id: "notesLibrary", label: "我的笔记", description: "在对话里新建、追加、检索和读取个人「我的笔记」，不需要委派普通任务。" },
   { id: "desktopPreview", label: "桌面预览", description: "根据本轮指令，在已授权工作空间启动已有的 MyBuddy 工作树预览，并核对版本和截图。" },
   { id: "residentReads", label: "常驻工具调用", description: "允许 Dots 在对话里直接使用已配置的常驻能力。后台推送按各自的设置运行。" },
   { id: "scheduling", label: "定时计划和文件订阅", description: "让 Dots 新建、修改或恢复定时计划与文件订阅。关闭后仍可查看、暂停或取消已有计划。" },
@@ -75,25 +70,21 @@ export const dotsOperations = {
   materials: ["workspaceReading", "搜索资料库"], read_material: ["workspaceReading", "读取资料及历史版本"],
   [DOTS_WEB_SEARCH]: ["webAccess", "联网搜索"], [DOTS_WEB_FETCH]: ["webAccess", "读取网页正文"],
   [DOTS_GITHUB_SEARCH]: ["webAccess", "搜索 GitHub"],
+  note_read: ["notesLibrary", "检索与读取笔记"], note_write: ["notesLibrary", "写入笔记"],
   [DOTS_DESKTOP_PREVIEW]: ["desktopPreview", "打开并核对桌面预览"],
-  [DOTS_RESIDENT_MANAGE]: ["residentReads", "在对话里配置常驻清单与随手记"],
+  [DOTS_RESIDENT_MANAGE]: ["residentReads", "在对话里配置常驻清单"],
   "resident.gmail": ["residentReads", "查询 Gmail 邮箱"], "resident.calendar": ["residentReads", "查询 Google 日历"],
   "resident.rss": ["residentReads", "读取 RSS 订阅"], "resident.dream": ["residentReads", "查看和运行 Dream 探索"],
   "resident.weather": ["residentReads", "查询天气与预警"], "resident.usage": ["residentReads", "查看模型用量与预算"],
   "resident.clipboard": ["residentReads", "检索剪贴板摘要"],
-  "resident.workspace-hygiene": ["residentReads", "查看工作区卫生"], "resident.repo-pulse": ["residentReads", "查看仓库进展"],
+  "resident.workspace-hygiene": ["residentReads", "查看工作区卫生"],
   "resident.memory-gardener": ["residentReads", "查看记忆整理建议"],
-  "resident.github": ["residentReads", "查看 GitHub 动态"], "resident.web-watch": ["residentReads", "查看网页变更"],
-  "resident.uptime": ["residentReads", "查看站点与证书状态"],
-  "resident.folder-watch": ["residentReads", "查看文件夹新文件"], "resident.process-watch": ["residentReads", "查看端口与进程状态"],
-  "resident.log-watch": ["residentReads", "查看日志异常"],
+  "resident.github": ["residentReads", "查看 GitHub 动态"],
   "resident.imap": ["residentReads", "查询 IMAP 邮箱与 CalDAV 日历"],
   "resident.meeting-prep": ["residentReads", "查看会前备忘"],
   "resident.waiting-for": ["residentReads", "查看未回音事项"],
-  "resident.renewals": ["residentReads", "查看到期台账"], "resident.parcel": ["residentReads", "查看快递轨迹"],
+  "resident.renewals": ["residentReads", "查看到期台账"],
   "resident.im-digest": ["residentReads", "查看 IM 重要消息"],
-  "resident.media-feed": ["residentReads", "查看视频与播客追更"], "resident.read-later": ["residentReads", "查看稍后阅读队列"],
-  "resident.quick-drop": ["residentReads", "查看随手记归类"],
   "resident.focus-pulse": ["residentReads", "查看专注统计"], "resident.daily-briefing": ["residentReads", "生成晨报与复盘"],
   watch_file: ["scheduling", "订阅文件变化"], resume_proactive: ["scheduling", "恢复主动跟进"],
   "schedule.create": ["scheduling", "创建定时计划"], "schedule.update": ["scheduling", "修改定时计划"],
@@ -125,23 +116,13 @@ export interface DotsSettings extends Record<DotsCapability, boolean> {
   usage?: DotsUsageBudgetSettings;
   clipboard?: DotsClipboardSettings;
   workspaceHygiene?: DotsWorkspaceHygieneSettings;
-  multiRepoPulse?: DotsMultiRepoPulseSettings;
   memoryGardener?: DotsMemoryGardenerSettings;
   github?: DotsGitHubSettings;
-  webWatch?: DotsWebWatchSettings;
-  uptime?: DotsUptimeSettings;
-  folderWatcher?: DotsFolderWatcherSettings;
-  processWatch?: DotsProcessWatchSettings;
-  logWatch?: DotsLogWatchSettings;
   imap?: DotsImapSettings;
   meetingPrep?: DotsMeetingPrepSettings;
   waitingFor?: DotsWaitingForSettings;
   renewals?: DotsRenewalSettings;
-  parcel?: DotsParcelSettings;
   imDigest?: DotsImDigestSettings;
-  mediaFeed?: DotsMediaFeedSettings;
-  readLater?: DotsReadLaterSettings;
-  quickDrop?: DotsQuickDropSettings;
   focusPulse?: DotsFocusPulseSettings;
   dailyBriefing?: DotsDailyBriefingSettings;
 }
@@ -165,13 +146,11 @@ export function dotsOperationEnabled(settings: Partial<DotsSettings> | undefined
 export function normalizeDotsSettings(value: unknown, fallback?: DotsSettings): DotsSettings & {
   google: DotsGoogleRules; rss: RssSubscription[]; dream: DreamSettings;
   weather: DotsWeatherSettings; usage: DotsUsageBudgetSettings; clipboard: DotsClipboardSettings;
-  workspaceHygiene: DotsWorkspaceHygieneSettings; multiRepoPulse: DotsMultiRepoPulseSettings;
+  workspaceHygiene: DotsWorkspaceHygieneSettings;
   memoryGardener: DotsMemoryGardenerSettings;
-  github: DotsGitHubSettings; webWatch: DotsWebWatchSettings; uptime: DotsUptimeSettings;
-  folderWatcher: DotsFolderWatcherSettings; processWatch: DotsProcessWatchSettings; logWatch: DotsLogWatchSettings;
+  github: DotsGitHubSettings;
   imap: DotsImapSettings; meetingPrep: DotsMeetingPrepSettings; waitingFor: DotsWaitingForSettings;
-  renewals: DotsRenewalSettings; parcel: DotsParcelSettings; imDigest: DotsImDigestSettings;
-  mediaFeed: DotsMediaFeedSettings; readLater: DotsReadLaterSettings; quickDrop: DotsQuickDropSettings;
+  renewals: DotsRenewalSettings; imDigest: DotsImDigestSettings;
   focusPulse: DotsFocusPulseSettings; dailyBriefing: DotsDailyBriefingSettings;
 } {
   const input = value && typeof value === "object" ? value as Partial<DotsSettings> : {};
@@ -195,23 +174,13 @@ export function normalizeDotsSettings(value: unknown, fallback?: DotsSettings): 
     usage: normalizeDotsUsageBudget(input.usage ?? fallback?.usage, fallback?.usage),
     clipboard: normalizeDotsClipboard(input.clipboard ?? fallback?.clipboard, fallback?.clipboard),
     workspaceHygiene: normalizeDotsWorkspaceHygiene(input.workspaceHygiene ?? fallback?.workspaceHygiene, fallback?.workspaceHygiene),
-    multiRepoPulse: normalizeDotsMultiRepoPulse(input.multiRepoPulse ?? fallback?.multiRepoPulse, fallback?.multiRepoPulse),
     memoryGardener: normalizeDotsMemoryGardener(input.memoryGardener ?? fallback?.memoryGardener, fallback?.memoryGardener),
     github: normalizeDotsGitHub(input.github ?? fallback?.github, fallback?.github),
-    webWatch: normalizeDotsWebWatch(input.webWatch ?? fallback?.webWatch, fallback?.webWatch),
-    uptime: normalizeDotsUptime(input.uptime ?? fallback?.uptime, fallback?.uptime),
-    folderWatcher: normalizeDotsFolderWatcher(input.folderWatcher ?? fallback?.folderWatcher, fallback?.folderWatcher),
-    processWatch: normalizeDotsProcessWatch(input.processWatch ?? fallback?.processWatch, fallback?.processWatch),
-    logWatch: normalizeDotsLogWatch(input.logWatch ?? fallback?.logWatch, fallback?.logWatch),
     imap: normalizeDotsImap(input.imap ?? fallback?.imap, fallback?.imap),
     meetingPrep: normalizeDotsMeetingPrep(input.meetingPrep ?? fallback?.meetingPrep, fallback?.meetingPrep),
     waitingFor: normalizeDotsWaitingFor(input.waitingFor ?? fallback?.waitingFor, fallback?.waitingFor),
     renewals: normalizeDotsRenewal(input.renewals ?? fallback?.renewals, fallback?.renewals),
-    parcel: normalizeDotsParcel(input.parcel ?? fallback?.parcel, fallback?.parcel),
     imDigest: normalizeDotsImDigest(input.imDigest ?? fallback?.imDigest, fallback?.imDigest),
-    mediaFeed: normalizeDotsMediaFeed(input.mediaFeed ?? fallback?.mediaFeed, fallback?.mediaFeed),
-    readLater: normalizeDotsReadLater(input.readLater ?? fallback?.readLater, fallback?.readLater),
-    quickDrop: normalizeDotsQuickDrop(input.quickDrop ?? fallback?.quickDrop, fallback?.quickDrop),
     focusPulse: normalizeDotsFocusPulse(input.focusPulse ?? fallback?.focusPulse, fallback?.focusPulse),
     dailyBriefing: normalizeDotsDailyBriefing(input.dailyBriefing ?? fallback?.dailyBriefing, fallback?.dailyBriefing),
     modelId: input.modelId === null ? null : typeof input.modelId === "string" ? input.modelId.trim() || null : fallback?.modelId ?? null,

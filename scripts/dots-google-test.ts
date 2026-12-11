@@ -5,6 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { DotsGoogleAccounts, dotsGoogleReceipt, type runDotsGoogle } from "../src/main/dots/DotsGoogleAccounts";
 import { DotsGoogleMonitor } from "../src/main/dots/DotsGoogleMonitor";
+import { renderDotsProactiveNotice } from "../src/main/dots/DotsProactiveDelivery";
 import { isDotsGoogleScheduleStalled } from "../src/shared/dots-google";
 import { normalizeDotsSettings } from "../src/shared/dots-settings";
 
@@ -29,6 +30,16 @@ assert.deepEqual(
 assert.equal(dotsGoogleReceipt("Using keyring backend: keyring"), undefined);
 assert.equal(dotsGoogleReceipt("[1,2,3]"), undefined);
 
+// 提醒正文里的站内去向：只放行自己的 mybuddy:// 路由，其余 scheme 一律不成链接。
+const rendered = renderDotsProactiveNotice({ key: "k", source: "Google", title: "Dots · 公司邮箱 · hi@wavealstra.com",
+  body: "收件箱有 1 封新邮件。", link: { label: "打开收件箱查看 →", href: "mybuddy://mailbox/hi%40wavealstra.com" } });
+assert.match(rendered, /\[打开收件箱查看 →\]\(<mybuddy:\/\/mailbox\/hi%40wavealstra\.com>\)/, "站内去向渲染成可点链接");
+assert.match(rendered, /收件箱有 1 封新邮件。/, "正文原样保留");
+assert.doesNotMatch(renderDotsProactiveNotice({ key: "k", source: "Google", title: "t", body: "b",
+  link: { label: "坏链接", href: "javascript:alert(1)" } }), /javascript:/, "非站内 scheme 不成链接");
+assert.doesNotMatch(renderDotsProactiveNotice({ key: "k", source: "Google", title: "t", body: "b",
+  link: { label: "坏链接", href: "mybuddy://elsewhere/x" } }), /elsewhere/, "未实现的站内路由同样不放行");
+
 const root = await mkdtemp(join(tmpdir(), "mybuddy-dots-google-"));
 const clientDirectory = join(root, "client");
 const authRoot = join(root, "accounts");
@@ -41,7 +52,7 @@ const authUrl = "https://accounts.google.com/o/oauth2/v2/auth?client_id=fixture&
 const opened: string[] = [];
 let loginFails = false;
 let duplicate = false;
-const events: string[] = [];
+const events: { title: string; body: string; link?: { label: string; href: string } }[] = [];
 let calendarApis = 0;
 let clock = new Date(2026, 10, 24, 8, 0).getTime();
 const startsAt = new Date(2026, 10, 24, 8, 40).toISOString();
@@ -63,6 +74,11 @@ const command: typeof runDotsGoogle = async (dir, args, options) => {
     historyId: params.startHistoryId, ...(params.startHistoryId === "100"
       ? { history: [{ messagesAdded: [{ message: { id: "first" } }] }], nextPageToken: "page-2" } : {}),
   };
+  // 新邮件摘要：提醒里要能点名「谁 · 什么主题」，否则用户不知道该看哪封。
+  if (args.includes("get") && args.includes("messages")) {
+    const subject = ({ first: "Q4 发票请确认", second: "周会改到周四", third: "发票复核" } as Record<string, string>)[params.id as string] ?? "";
+    return { payload: { headers: [{ name: "From", value: "\"财务部\" <finance@example.test>" }, { name: "Subject", value: subject }] } };
+  }
   if (params.fields === "kind") return { kind: "calendar#events" };
   calendarApis += 1;
   return { items: [{ id: "meeting", summary: "公司例会", start: { dateTime: startsAt }, end: { dateTime: endsAt } }] };
@@ -98,7 +114,7 @@ try {
   } }).google;
   const createMonitor = () => {
     const monitor = new DotsGoogleMonitor(restarted, () => rules, () => paused,
-      notice => events.push(notice.title + " · " + notice.body), command, () => clock);
+      notice => events.push({ ...notice }), command, () => clock);
     monitors.push(monitor);
     return monitor;
   };
@@ -107,7 +123,7 @@ try {
   await monitor.runCycle();
   assert.equal(monitor.status().gmail.personal?.checkedAt, clock);
   assert.equal(monitor.status().calendar.company?.checkedAt, clock);
-  assert.deepEqual(events, []);
+  assert.equal(events.length, 0);
   assert.equal(monitor.status().gmail.personal?.nextAt, new Date(2026, 10, 24, 8, 5).getTime());
   assert.equal(monitor.status().calendar.company?.nextAt, new Date(2026, 10, 24, 8, 45).getTime());
   assert.equal(isDotsGoogleScheduleStalled(rules.gmail, monitor.status().gmail.personal, false, new Date(2026, 10, 24, 8, 15).getTime()), false);
@@ -118,7 +134,13 @@ try {
   await monitor.runCycle();
   assert.equal(monitor.status().gmail.personal?.checkedAt, clock);
   assert.equal(monitor.status().gmail.personal?.nextAt, new Date(2026, 10, 24, 8, 10).getTime());
-  assert.deepEqual(events, ["Dots · 个人邮箱 · 收件箱有 2 封新邮件。"]);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].title, "Dots · 个人邮箱 · personal@example.test", "标题写明是哪个邮箱地址");
+  assert.match(events[0].body, /收件箱有 2 封新邮件/, "正文保留封数");
+  assert.deepEqual(events[0].body.split("\n").filter(line => line.startsWith("- ")),
+    ["- 财务部 · 周会改到周四", "- 财务部 · Q4 发票请确认"], "点名最新几封：发件人 · 主题");
+  assert.deepEqual(events[0].link, { label: "打开收件箱查看 →", href: "mybuddy://mailbox/personal%40example.test" },
+    "带一个站内落点，打开就是该账号的邮箱");
   assert.equal(calendarApis, 1);
 
   clock = new Date(2026, 10, 24, 8, 10).getTime();
@@ -129,7 +151,8 @@ try {
   await monitor.runCycle();
   assert.equal(monitor.status().gmail.personal?.checkedAt, clock);
   assert.equal(events.length, 2);
-  assert.match(events[1], /公司日历.*08:40.*公司例会/);
+  assert.match(events[1].title, /公司日历/);
+  assert.match(events[1].body, /08:40.*公司例会/);
   await monitor.close();
   await restarted.login("company");
   clock += 60_000;

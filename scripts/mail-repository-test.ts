@@ -197,6 +197,30 @@ try {
   assert.equal(repo.listMessages({ view: "all", search: "年度发票" }).total, 1, "重启后 FTS5 索引可用");
   assert.equal(repo.listGroups().length, 1, "分组删除结果持久化");
 
+  // 14.「未回音」扫描：发件箱带收件人、收件箱带线程头，草稿不算回信
+  repo.upsertMessages(workAccount.id, [
+    message("sent-wait", { folderPath: "Sent", folderKind: "sent", subject: "合同盖章", receivedAt: now,
+      messageId: "<sent-wait@company.com>", to: [{ name: "王工", address: "wang@client.com" }] }),
+    message("in-reply", { subject: "Re: 合同盖章", fromAddress: "wang@client.com", receivedAt: now + 1_000,
+      snippet: "请确认盖章返回时间", inReplyTo: "<sent-wait@company.com>", references: ["<sent-wait@company.com>"] }),
+    message("draft", { folderPath: "Drafts", folderKind: "drafts", subject: "草稿箱里的", receivedAt: now + 2_000 }),
+  ]);
+  const since = now - 86_400_000;
+  const sentRows = repo.sentForWaiting([workAccount.id], since);
+  assert.ok(sentRows.some(row => row.messageId === "<sent-wait@company.com>"), "发件箱候选带 Message-ID");
+  assert.deepEqual(sentRows.find(row => row.messageId === "<sent-wait@company.com>")?.to, ["wang@client.com"],
+    "发件箱候选带 To 地址");
+  assert.equal(sentRows.filter(row => row.folderKind !== "sent").length, 0, "只取发件箱");
+  const inboxRows = repo.inboxForWaiting([workAccount.id], since);
+  assert.equal(inboxRows.find(row => row.subject === "Re: 合同盖章")?.inReplyTo, "<sent-wait@company.com>",
+    "收件箱候选带 In-Reply-To");
+  assert.deepEqual(inboxRows.find(row => row.subject === "Re: 合同盖章")?.references, ["<sent-wait@company.com>"]);
+  assert.equal(inboxRows.find(row => row.subject === "Re: 合同盖章")?.unread, true, "收件箱候选带未读状态");
+  assert.ok((inboxRows.find(row => row.subject === "Re: 合同盖章")?.snippet ?? "").includes("请确认"),
+    "收件箱候选带摘要，供需要回复判定");
+  assert.ok(!inboxRows.some(row => row.subject === "草稿箱里的"), "草稿箱不进回信候选");
+  assert.deepEqual(repo.inboxForWaiting([], since), [], "没有可读账号时直接返回空");
+
   app.close();
   app = undefined;
   console.log("PASS mail-repository: 聚合视图、未读统计、FTS5 检索、增量去重、删分组回退与持久化全部符合预期");

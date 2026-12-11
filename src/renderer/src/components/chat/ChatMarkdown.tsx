@@ -94,6 +94,14 @@ function ChatLinkNode({ node }: NodeComponentProps<MarkstreamLinkNode>): React.J
       else useAppStore.getState().openWorkspaceDetail(id);
     } catch (reason) { setError(String(reason)); }
   }}>{node.text}</a>{error && <span role="alert">{error}</span>}</>;
+  // Dots 提醒里的「打开收件箱」：落点是邮箱页的某个账号，不打开外部浏览器。
+  const mailbox = /^mybuddy:\/\/mailbox(?:\/([^/?#]*))?$/u.exec(node.href);
+  if (mailbox) return <a href={node.href} className="md-link" onClick={event => {
+    event.preventDefault();
+    let email = mailbox[1] ?? "";
+    try { email = decodeURIComponent(email); } catch { /* 非法转义就按原样找账号。 */ }
+    useAppStore.getState().openMailbox(email ? { email } : undefined);
+  }}>{node.text}</a>;
   if (!resolveTaskFiles) {
     // Bot history has no ordinary Task scope. Never resolve a basename against
     // whichever unrelated Task happens to remain selected behind Bot mode.

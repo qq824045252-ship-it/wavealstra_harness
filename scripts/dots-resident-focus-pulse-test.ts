@@ -16,6 +16,9 @@ check("编辑器归为编码", categorize(window("Code.exe", "app.ts")) === "cod
 check("会议应用归为会议", categorize(window("ms-teams.exe")) === "meeting");
 check("聊天应用归为沟通", categorize(window("WeChat.exe")) === "communication");
 check("浏览器归为浏览", categorize(window("chrome.exe")) === "browsing");
+check("浏览器标题里有 VS Code 也不算编码", categorize(window("chrome.exe", "Visual Studio Code - GitHub")) === "browsing");
+check("CAD 归为设计", categorize(window("CrownCAD", "托辊架")) === "design");
+check("表格归为文档", categorize(window("EXCEL.EXE", "方案清单.xlsx")) === "office");
 check("无法归类落到 other", categorize(window("calc.exe", "计算器")) === "other");
 
 // Windows 解析：标题自带 | 时不能把 idleText 切歪（真实窗口标题常见 "GitHub | wavealstra_harness"）。
@@ -58,10 +61,21 @@ check("同一应用累加到同一桶", buckets[0]!.seconds === 60 && buckets.le
 
 const selfTest = await resident().selfTest();
 check("自检报告当前应用与今日分钟", selfTest.status === "pass" && selfTest.summary.includes("1 分钟"));
-check("自检样例带应用与分组", (selfTest.samples?.[0]?.subtitle === "coding"));
+check("自检样例带应用与中文分组", (selfTest.samples?.[0]?.subtitle === "编码"));
 
-const read = await resident().read() as { apps: Array<{ minutes: number }>; categories: Array<{ category: string }> };
-check("对话读取按应用与分组给出分钟", read.apps[0]!.minutes === 1 && read.categories[0]!.category === "coding");
+const read = await resident().read() as { totalMinutes: number; apps: Array<{ app: string; minutes: number; label: string }>;
+  categories: Array<{ category: string; label: string; minutes: number }> };
+check("对话读取给出总时长", read.totalMinutes === 1);
+check("对话读取按应用与中文分组给出分钟", read.apps[0]!.app === "Code.exe" && read.apps[0]!.minutes === 1
+  && read.apps[0]!.label === "编码" && read.categories[0]!.category === "coding");
+
+// 本地日期分桶：本地 00:30 属于当天，不能按 UTC 算到前一天。
+let storedDay = "";
+const midnight = new Date(2026, 11, 5, 0, 30, 0, 0).getTime();
+const dayStore: FocusStore = { add: day => { storedDay = day; }, today: () => [] };
+await new FocusPulseResident({ settings: () => settings, store: dayStore, now: () => midnight,
+  reader: async () => window("Code.exe", "focus.ts") }).sample();
+check("按本地日期分桶", storedDay === "2026-12-05");
 
 const disabled = new FocusPulseResident({ settings: () => ({ ...settings, enabled: false }), store, now: () => now, reader: async () => current });
 check("默认关闭时自检 fail 并说明原因", (await disabled.selfTest()).status === "fail");

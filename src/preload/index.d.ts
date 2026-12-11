@@ -212,8 +212,6 @@ export interface PreloadApi {
   mail: import("../shared/mail-ipc").MailApi;
   /** 到期台账（dots_renewals）。 */
   dotsRenewal: DotsRenewalApi;
-  /** 稍后阅读入队。 */
-  dotsReadLater: { enqueue: (url: string) => Promise<unknown> };
   /** Dots 待办（收件箱）。捕获在主进程通知事务内完成，这里只读与动作。 */
   dotsTodo: {
     list: (request?: import("../shared/todo-domain").DotsTodoListRequest) =>

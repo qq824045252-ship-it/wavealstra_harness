@@ -12,6 +12,12 @@ export interface NotificationMessageFocus {
   interactionId?: string;
 }
 
+/** 站内跳进邮箱时要落到哪：优先按账号 id，其次按邮箱地址（Dots 提醒只知道地址）。 */
+export interface MailboxTarget {
+  accountId?: string;
+  email?: string;
+}
+
 export interface AppUiState {
   page: Page;
   theme: Theme;
@@ -35,6 +41,8 @@ export interface AppUiState {
   subagentView?: { taskId: string; subagentId: string };
   extensionSoftwareOpen: boolean;
   hubMcpFocusName: string | null;
+  /** 待消费的邮箱落点；邮箱页读完即清空，避免每次进邮箱都被重新定位。 */
+  mailboxTarget?: MailboxTarget;
 }
 
 export function createAppUiState(): AppUiState {
@@ -55,6 +63,7 @@ export function createAppUiState(): AppUiState {
     subagentView: undefined as { taskId: string; subagentId: string } | undefined,
     extensionSoftwareOpen: false,
     hubMcpFocusName: null,
+    mailboxTarget: undefined,
   };
 }
 
@@ -74,6 +83,8 @@ export function createAppUiActions(
   | "setTheme"
   | "setDesktopAppearance"
   | "setSettingsOpen"
+  | "openMailbox"
+  | "clearMailboxTarget"
 > {
   const { get, set } = storeContext;
   return {
@@ -81,6 +92,18 @@ export function createAppUiActions(
       set({ activeWorkspaceId: spaceId, page: "workspace", notificationMessageTarget: undefined, chatLatestTarget: undefined }),
 
     closeWorkspaceDetail: () => set({ activeWorkspaceId: null }),
+
+    openMailbox: (target) =>
+      set({
+        page: "mailbox",
+        mailboxTarget: target ?? {},
+        draft: null,
+        activeWorkspaceId: null,
+        notificationMessageTarget: undefined,
+        chatLatestTarget: undefined,
+      }),
+
+    clearMailboxTarget: () => set({ mailboxTarget: undefined }),
 
     openSubagentDrawer: (instanceId) => set({ subagentDrawer: { instanceId } }),
 

@@ -7,6 +7,7 @@ import { atomicWriteJson } from "../task/TaskExecutionWorkspace";
 import { DotsGoogleAccounts, DotsGoogleError, runDotsGoogle } from "./DotsGoogleAccounts";
 
 interface Reminder { id: string; title: string; dueAt: number; endAt: number; startsAt: number; allDay: boolean }
+interface MailHead { from?: string; subject: string }
 interface ScanState {
   stamp?: string;
   nextAt?: number;
@@ -16,10 +17,13 @@ interface ScanState {
   events?: Reminder[];
   delivered?: Record<string, number>;
 }
-interface Notice { key: string; title: string; body: string }
+interface Notice { key: string; title: string; body: string; link?: { label: string; href: string } }
 const minute = 60_000;
 const day = 86_400_000;
 const accountLabel = { personal: "个人", company: "公司" } as const;
+
+/** 提醒里最多点名几封新邮件：只做「看哪封」的线索，不替代邮箱列表。 */
+const headLimit = 3;
 
 export function nextDotsGoogleCheck(rule: DotsGoogleRule, now: number): number {
   if (rule.mode === "interval") return now + rule.intervalMinutes * minute;
@@ -74,6 +78,43 @@ function reminder(value: unknown): Reminder | undefined {
     id: `${item.id}:${startsAt}`, title: typeof item.summary === "string" ? item.summary.slice(0, 160) : "无标题日程",
     startsAt, endAt, allDay, dueAt: startsAt - (allDay ? 0 : 30 * minute),
   };
+}
+
+/** `From` 可能是 `"财务部" <finance@example.test>`：提醒里只留发件人名字。 */
+function senderName(value: string): string {
+  return value.replace(/<[^>]*>/gu, "").replace(/["']/gu, "").trim().slice(0, 40);
+}
+
+function mailHead(value: Record<string, unknown>): MailHead | undefined {
+  const payload = value.payload;
+  if (!payload || typeof payload !== "object") return;
+  const headers = (payload as { headers?: unknown }).headers;
+  if (!Array.isArray(headers)) return;
+  const header = (name: string): string => {
+    for (const entry of headers) {
+      const item = entry as { name?: unknown; value?: unknown };
+      if (typeof item?.name !== "string" || item.name.toLowerCase() !== name || typeof item.value !== "string") continue;
+      return item.value.replace(/\s+/g, " ").trim();
+    }
+    return "";
+  };
+  const subject = header("subject").slice(0, 120);
+  if (!subject) return;
+  const from = senderName(header("from"));
+  return { ...(from ? { from } : {}), subject };
+}
+
+/**
+ * 提醒正文先说清「哪个邮箱、有几封」，再点名最新几封。
+ * 用户此前只看到「公司邮箱」和一个数字，既不知道地址，也不知道该去哪里看。
+ */
+function gmailBody(count: number, heads: MailHead[]): string {
+  const lines = [`收件箱有 ${count} 封新邮件。`];
+  if (heads.length) {
+    lines.push("", ...heads.map(head => `- ${[head.from, head.subject].filter(Boolean).join(" · ")}`));
+    if (count > heads.length) lines.push("", `另有 ${count - heads.length} 封未列出。`);
+  }
+  return lines.join("\n");
 }
 
 export class DotsGoogleMonitor {
@@ -181,11 +222,13 @@ export class DotsGoogleMonitor {
     if (state.stamp !== stamp || state.nextAt === undefined || state.nextAt <= now) {
       try {
         if (source === "gmail") {
-          const gmail = await this.scanGmail(query, state, now);
+          const gmail = await this.scanGmail(query, state, now, signal);
           if (!current()) return;
           if (gmail.count) gmailNotice = {
-            key: `${identity}:gmail:${state.cursor}`, title: `Dots · ${accountLabel[account]}邮箱`,
-            body: `收件箱有 ${gmail.count} 封新邮件。`,
+            key: `${identity}:gmail:${state.cursor}`,
+            title: `Dots · ${accountLabel[account]}邮箱 · ${email}`,
+            body: gmailBody(gmail.count, gmail.heads),
+            link: { label: "打开收件箱查看 →", href: `mybuddy://mailbox/${encodeURIComponent(email)}` },
           };
           state.cursor = gmail.cursor;
         } else {
@@ -208,14 +251,30 @@ export class DotsGoogleMonitor {
     if (source === "calendar" && current() && !state.message) this.deliverCalendar(file, state, account, identity, now);
   }
 
+  /** 新邮件只看「有几封」不够用：顺带取最新几封的发件人与主题，失败就不列。 */
+  private async readHeads(ids: string[], query: (args: string[], params: Record<string, unknown>) => Promise<Record<string, unknown>>,
+    signal: AbortSignal): Promise<MailHead[]> {
+    const heads: MailHead[] = [];
+    for (const id of ids) {
+      if (signal.aborted) break;
+      try {
+        const value = await query(["gmail", "users", "messages", "get"],
+          { userId: "me", id, format: "metadata", metadataHeaders: ["Subject", "From"], fields: "payload/headers" });
+        const head = mailHead(value);
+        if (head) heads.push(head);
+      } catch { /* 取不到摘要不影响「有几封新邮件」这条提醒。 */ }
+    }
+    return heads;
+  }
+
   private async scanGmail(query: (args: string[], params: Record<string, unknown>) => Promise<Record<string, unknown>>,
-    state: ScanState, now: number) {
+    state: ScanState, now: number, signal: AbortSignal) {
     const profile = async () => {
       const value = await query(["gmail", "users", "getProfile"], { userId: "me", fields: "historyId" });
       if (typeof value.historyId !== "string" || !/^\d+$/.test(value.historyId)) throw new DotsGoogleError("Gmail 同步回执无效。");
       return value.historyId;
     };
-    if (!state.cursor) return { cursor: await profile(), count: 0 };
+    if (!state.cursor) return { cursor: await profile(), count: 0, heads: [] as MailHead[] };
     let cursor: string | undefined;
     const ids = new Set<string>();
     try {
@@ -240,10 +299,10 @@ export class DotsGoogleMonitor {
             if (typeof id === "string") ids.add(id);
           }
         });
-      return { cursor: baseline, count: ids.size };
+      return { cursor: baseline, count: ids.size, heads: await this.readHeads([...ids].slice(-headLimit).reverse(), query, signal) };
     }
     if (!cursor) throw new DotsGoogleError("Gmail 同步回执缺少检查进度。");
-    return { cursor, count: ids.size };
+    return { cursor, count: ids.size, heads: await this.readHeads([...ids].slice(-headLimit).reverse(), query, signal) };
   }
 
   private async scanCalendar(query: (args: string[], params: Record<string, unknown>) => Promise<Record<string, unknown>>, now: number) {

@@ -291,6 +291,27 @@ async function main(): Promise<void> {
   assert.ok(document.querySelector(".mb-compose-float"), "写邮件以浮窗打开，不用整页遮罩");
   assert.ok(document.querySelector(".mb-compose-float .mb-compose-card"), "浮窗里有可编辑卡片");
 
+  // 5e. Dots 提醒里的「打开收件箱」：按地址落到该账号；地址不存在时给出添加账号的下一步。
+  //     先切回全部邮箱，确保下面看到的账号范围是这次跳转带来的。
+  (document.querySelector(".mb-scope-btn") as unknown as { click: () => void }).click();
+  await act(async () => { await Promise.resolve(); });
+  const allScope = [...document.querySelectorAll(".mb-scope-pop .mb-scope-item")]
+    .find((item) => (item.textContent ?? "").includes("全部邮箱"));
+  assert.ok(allScope, "下拉里有「全部邮箱」");
+  await act(async () => { (allScope as unknown as { click: () => void }).click(); await Promise.resolve(); });
+  assert.equal((lastCall("list") as { accountIds?: string[] }).accountIds, undefined, "先回到全部邮箱");
+  const { useAppStore } = await import("../src/renderer/src/store/appStore");
+  await act(async () => { useAppStore.getState().openMailbox({ email: "me@company.com" }); await Promise.resolve(); });
+  await act(async () => { await Promise.resolve(); });
+  assert.deepEqual((lastCall("list") as { accountIds?: string[] }).accountIds, ["acc-1"], "按提醒里的地址落到该账号");
+  assert.match(document.querySelector(".mb-scope-label")?.textContent ?? "", /公司邮箱/, "切换器显示该账号");
+  assert.match(text(), /已定位到 公司邮箱 的收件箱/, "给出「已定位到哪里」的回执");
+  assert.equal(useAppStore.getState().mailboxTarget, undefined, "落点消费后清空，不会反复抢定位");
+  await act(async () => { useAppStore.getState().openMailbox({ email: "nobody@unknown.test" }); await Promise.resolve(); });
+  await act(async () => { await Promise.resolve(); });
+  assert.match(text(), /邮箱里还没有 nobody@unknown\.test/, "地址没接入时告诉用户先添加账号");
+  assert.equal(useAppStore.getState().mailboxTarget, undefined, "找不到账号也要消费掉落点");
+
   // 6. 卸载不抛错
   await act(async () => { root.unmount(); });
 

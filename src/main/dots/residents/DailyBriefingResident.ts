@@ -1,7 +1,7 @@
 import type { DotsDailyBriefingSettings } from "../../../shared/dots-residents";
 import type { DotsResidentSelfTestOutcome } from "../DotsResidentRegistry";
 
-export type BriefingSection = "schedule" | "todos" | "engineering" | "feeds" | "focus";
+export type BriefingSection = "schedule" | "todos" | "mail" | "engineering" | "feeds" | "focus";
 
 export interface BriefingSource {
   id: string;
@@ -25,9 +25,9 @@ export interface BriefingResult {
   totalMs: number;
 }
 
-const sectionOrder: BriefingSection[] = ["schedule", "todos", "engineering", "feeds", "focus"];
+const sectionOrder: BriefingSection[] = ["schedule", "todos", "mail", "engineering", "feeds", "focus"];
 const sectionTitle: Record<BriefingSection, string> = {
-  schedule: "今日日程", todos: "紧急待办", engineering: "工程与监控", feeds: "信息流精华", focus: "今日专注",
+  schedule: "今日日程", todos: "紧急待办", mail: "邮箱", engineering: "工程与监控", feeds: "信息流精华", focus: "今日专注",
 };
 
 const PER_SOURCE_TIMEOUT_MS = 4_000;

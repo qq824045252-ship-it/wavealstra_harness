@@ -84,6 +84,64 @@ export interface MailMessageRow {
   dotsTaskId: string | null;
 }
 
+/** 「未回音」扫描用的邮件头部：地址解析后只留判据要用的字段。 */
+export interface MailWaitingRow {
+  id: string;
+  accountId: string;
+  folderKind: MailFolderKind;
+  subject: string;
+  snippet: string;
+  fromAddress: string;
+  /** To 里的邮箱地址（不含显示名）。 */
+  to: string[];
+  messageId: string | null;
+  inReplyTo: string | null;
+  references: string[];
+  receivedAt: number;
+  unread: boolean;
+}
+
+interface WaitingSqlRow {
+  id: string;
+  account_id: string;
+  folder_kind: string;
+  subject: string;
+  snippet: string;
+  from_address: string;
+  to_json: string;
+  message_id: string | null;
+  in_reply_to: string | null;
+  references_json: string;
+  received_at: number;
+  is_read: number;
+}
+
+function parseReferences(json: string): string[] {
+  try {
+    const parsed = JSON.parse(json) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function toWaitingRow(row: WaitingSqlRow): MailWaitingRow {
+  return {
+    id: row.id,
+    accountId: row.account_id,
+    folderKind: row.folder_kind as MailFolderKind,
+    subject: row.subject,
+    snippet: row.snippet,
+    fromAddress: row.from_address,
+    to: parseAddresses(row.to_json).map(address => address.address).filter(Boolean),
+    messageId: row.message_id,
+    inReplyTo: row.in_reply_to,
+    references: parseReferences(row.references_json),
+    receivedAt: row.received_at,
+    unread: row.is_read !== 1,
+  };
+}
+
 const ALL_SCOPE = "m.folder_kind IN ('inbox','archive') AND m.is_archived = 0";
 
 type SqlParam = string | number | null;
@@ -625,6 +683,34 @@ export class MailRepository {
       WHERE m.folder_kind = 'inbox' AND m.account_id IN (${placeholders})
       ORDER BY m.received_at DESC LIMIT ?`).all(...accountIds, limit) as SummaryRow[];
     return rows.map(toSummary);
+  }
+
+  /**
+   * Dots「未回音」扫描的发件箱候选：比列表行多带 `To` 与线程头。
+   *
+   * 判据要回答「发给了谁、对方回没回」，列表行里这两样都没有；正文不进这里，只取头部。
+   */
+  sentForWaiting(accountIds: string[], since: number, limit = 300): MailWaitingRow[] {
+    if (!accountIds.length) return [];
+    const placeholders = accountIds.map(() => "?").join(",");
+    const rows = this.db.prepare(`SELECT id, account_id, folder_kind, subject, snippet, from_address, to_json,
+        message_id, in_reply_to, references_json, received_at, is_read
+      FROM mail_messages
+      WHERE account_id IN (${placeholders}) AND folder_kind = 'sent' AND received_at >= ?
+      ORDER BY received_at DESC LIMIT ?`).all(...accountIds, since, limit) as WaitingSqlRow[];
+    return rows.map(toWaitingRow);
+  }
+
+  /** 同账号收件箱（含归档/分类文件夹）里的候选回信；草稿、已发送、垃圾箱不算。 */
+  inboxForWaiting(accountIds: string[], since: number, limit = 800): MailWaitingRow[] {
+    if (!accountIds.length) return [];
+    const placeholders = accountIds.map(() => "?").join(",");
+    const rows = this.db.prepare(`SELECT id, account_id, folder_kind, subject, snippet, from_address, to_json,
+        message_id, in_reply_to, references_json, received_at, is_read
+      FROM mail_messages
+      WHERE account_id IN (${placeholders}) AND folder_kind NOT IN ('sent','drafts','trash') AND received_at >= ?
+      ORDER BY received_at DESC LIMIT ?`).all(...accountIds, since, limit) as WaitingSqlRow[];
+    return rows.map(toWaitingRow);
   }
 
   /** IMAP 增量锚点：某账号某文件夹里已入库的最大 UID。 */

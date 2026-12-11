@@ -2358,15 +2358,18 @@
 }
 
 .mb-detail-scroll {
-  padding: 22px 30px 34px;
-}
-
-/* 正文与吸底回复共用同一条文本列宽（效果图 740），避免上下两块左右错位。 */
-.mb-detail-scroll > * {
-  width: 100%;
-  max-width: 740px;
-  margin-left: auto;
-  margin-right: auto;
+  padding-block: 22px 34px;
+  padding-inline: 30px;
+  /*
+   * 740 文本列由**容器**定列宽并居中，而不是给每个子元素写 max-width + margin:auto。
+   * 之前用子元素方案时，只要某个子元素自己写了 `margin: 0 0 14px` 这类简写，就会把
+   * 左右 auto 覆盖成 0，那一行贴着左边缘、和上下的卡片错开（寄件人行就是这么歪的）。
+   * 现在列宽只有一处定义，子元素怎么写 margin 都还在这一列里。
+   */
+  display: grid;
+  grid-template-columns: minmax(0, 740px);
+  justify-content: center;
+  align-content: start;
 }
 
 .mb-detail-subject {

@@ -12,6 +12,7 @@ export function createAppNavigationActions(
         draft: page === "chat" ? s.draft : null,
         notificationMessageTarget: page === "chat" ? s.notificationMessageTarget : undefined,
         chatLatestTarget: page === "chat" ? s.chatLatestTarget : undefined,
+        mailboxTarget: page === "mailbox" ? s.mailboxTarget : undefined,
         hubMcpFocusName: page === "mcp" ? s.hubMcpFocusName : null,
         ...(page === "library" ? { libraryNav: null } : {}),
         ...(page !== "workspace" ? { activeWorkspaceId: null } : {}),

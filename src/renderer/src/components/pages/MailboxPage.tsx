@@ -28,6 +28,7 @@ import MailSettingsDrawer from "@/components/mailbox/MailSettingsDrawer";
 import MailStreamList, { LIST_WIDTH_DEFAULT, LIST_WIDTH_MAX, LIST_WIDTH_MIN } from "@/components/mailbox/MailStreamList";
 import { mailClient, mailErrorMessage } from "@/components/mailbox/mailClient";
 import { resolveMailShortcut } from "@/components/mailbox/mailShortcuts";
+import { useAppStore } from "@/store/appStore";
 import "../mailbox/mailbox.css";
 
 // 默认宽度跟着模块列表栏走到 235（同一宽度）；用新 key，避免沿用旧的 356 / 500+ 宽度。
@@ -289,6 +290,36 @@ function MailboxPage(): React.JSX.Element {
   useEffect(() => {
     if (snapshotError) setNotice(snapshotError);
   }, [snapshotError]);
+
+  // Dots 提醒里的「打开收件箱」落点：按账号 id 或邮箱地址落到该账号；
+  // 地址还没接入时给出「先添加账号」的下一步，而不是把用户丢在全量列表里。
+  const mailboxTarget = useAppStore((state) => state.mailboxTarget);
+  useEffect(() => {
+    if (!mailboxTarget) return;
+    const clearTarget = useAppStore.getState().clearMailboxTarget;
+    if (!mailboxTarget.accountId && !mailboxTarget.email) { clearTarget(); return; }
+    // 账号列表还没读回来：等 snapshot 到了再定位，别急着判「找不到」。
+    if (!snapshot) return;
+    const wanted = mailboxTarget.email?.trim().toLowerCase();
+    const account = snapshot.accounts.find((item) => mailboxTarget.accountId
+      ? item.id === mailboxTarget.accountId
+      : Boolean(wanted) && item.email.trim().toLowerCase() === wanted);
+    if (!account) {
+      setNotice(mailboxTarget.email
+        ? `邮箱里还没有 ${mailboxTarget.email}：点「添加账号」接入后就能在这里查看它。`
+        : "邮箱里还没有这个账号：先接入后再查看。");
+      clearTarget();
+      return;
+    }
+    setScope({ type: "account", id: account.id });
+    setTab("all");
+    setSearchInput("");
+    setSearch("");
+    setSelectedIds([]);
+    autoSelectPending.current = true;
+    setNotice(`已定位到 ${account.label || account.email} 的收件箱`);
+    clearTarget();
+  }, [mailboxTarget, snapshot]);
 
   const accounts = snapshot?.accounts ?? [];
   const groups = snapshot?.groups ?? [];

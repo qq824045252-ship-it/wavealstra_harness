@@ -234,21 +234,20 @@ import { WeatherResident } from "./dots/residents/WeatherResident";
 import { UsageBudgetResident } from "./dots/residents/UsageBudgetResident";
 import { ClipboardDigestResident } from "./dots/residents/ClipboardDigestResident";
 import { WorkspaceHygieneResident } from "./dots/residents/WorkspaceHygieneResident";
-import { MultiRepoPulseResident } from "./dots/residents/MultiRepoPulseResident";
 import { MemoryGardenerResident } from "./dots/residents/MemoryGardenerResident";
 import { GitHubResident, clearStoredGitHubToken, gitHubTokenState, listUserGitHubRepos, resolveGitHubToken, writeStoredGitHubToken } from "./dots/residents/GitHubResident";
-import { WebWatchResident } from "./dots/residents/WebWatchResident";
-import { UptimeCertResident } from "./dots/residents/UptimeCertResident";
-import { FolderWatcherResident } from "./dots/residents/FolderWatcherResident";
-import { ProcessWatchResident } from "./dots/residents/ProcessWatchResident";
-import { LogWatchResident } from "./dots/residents/LogWatchResident";
 // 邮件已统一到侧栏邮箱，这里只剩 CalDAV 日历还读 Dots 自己的老账号表。
 import { ImapCaldavResident, readImapSecrets } from "./dots/residents/ImapCaldavResident";
 import { MeetingPrepResident } from "./dots/residents/MeetingPrepResident";
-import { WaitingForResident } from "./dots/residents/WaitingForResident";
+import { SqliteWaitingStore, WaitingForResident } from "./dots/residents/WaitingForResident";
+import { scanMailWaiting } from "./dots/waiting-for/MailWaiting";
+import { formatActionableMails, formatFocusBriefing, formatMailBriefing, formatUrgentTodos } from "./dots/briefing/BriefingFormats";
+import { findActionableMails } from "./dots/briefing/MailActions";
 import { RenewalExpiryResident, SqliteRenewalStore } from "./dots/residents/RenewalExpiryResident";
-import { ParcelResident } from "./dots/residents/ParcelResident";
-import { ImDigestResident, ImMessageBuffer } from "./dots/residents/ImDigestResident";import { MediaFeedResident } from "./dots/residents/MediaFeedResident";import { ReadLaterResident, SqliteReadLaterStore } from "./dots/residents/ReadLaterResident";import { QuickDropResident } from "./dots/residents/QuickDropResident";import { FocusPulseResident, SqliteFocusStore } from "./dots/residents/FocusPulseResident";import { readActiveWindow } from "./platform/foreground-window";import { DailyBriefingResident, type BriefingSource } from "./dots/residents/DailyBriefingResident";
+import { ImDigestResident, ImMessageBuffer } from "./dots/residents/ImDigestResident";
+import { FocusPulseResident, SqliteFocusStore } from "./dots/residents/FocusPulseResident";
+import { readActiveWindow } from "./platform/foreground-window";
+import { DailyBriefingResident, type BriefingSource } from "./dots/residents/DailyBriefingResident";
 import { DotsRenewalIpc } from "../shared/dots-renewals";
 import { createMailRuntime } from "./mail/MailRuntime";
 import type { MailService, MailDotsMail } from "./mail/MailService";
@@ -1138,16 +1137,10 @@ function registerIpc(): void {
     source: { list: () => trayService?.clipboardSnapshot().entries ?? [],
       running: () => trayService?.clipboardSnapshot().running ?? false } });
   const dotsWorkspaceHygiene = new WorkspaceHygieneResident({ settings: () => normalizeDotsSettings(dotsSettings()).workspaceHygiene });
-  const dotsMultiRepoPulse = new MultiRepoPulseResident({ settings: () => normalizeDotsSettings(dotsSettings()).multiRepoPulse });
   const dotsMemoryGardener = new MemoryGardenerResident({ settings: () => normalizeDotsSettings(dotsSettings()).memoryGardener,
     db: { query: <T,>(sql: string, params: readonly unknown[] = []): T[] => db.connection.prepare(sql).all(...params as never[]) as T[] } });
   const dotsGitHubResident = new GitHubResident({ settings: () => normalizeDotsSettings(dotsSettings()).github,
     token: () => resolveGitHubToken(getMyBuddyDir()) });
-  const dotsWebWatchResident = new WebWatchResident({ settings: () => normalizeDotsSettings(dotsSettings()).webWatch });
-  const dotsUptimeResident = new UptimeCertResident({ settings: () => normalizeDotsSettings(dotsSettings()).uptime });
-  const dotsFolderWatcher = new FolderWatcherResident({ settings: () => normalizeDotsSettings(dotsSettings()).folderWatcher });
-  const dotsProcessWatch = new ProcessWatchResident({ settings: () => normalizeDotsSettings(dotsSettings()).processWatch });
-  const dotsLogWatch = new LogWatchResident({ settings: () => normalizeDotsSettings(dotsSettings()).logWatch });
   // 邮件统一走侧栏「邮箱」模块（MailService 直读本地库，覆盖 IMAP / Gmail / Outlook），
   // Dots 不再自己连 IMAP；`dotsImap` 只剩 CalDAV 日历这一条老路径，账号表也只读 Dots 自己的配置。
   // mail 服务在下方初始化，闭包按需取值。
@@ -1159,9 +1152,6 @@ function registerIpc(): void {
   /** Dots 侧的邮件只读口：只覆盖邮箱模块里开了「允许 AI 读取」的账号，零网络请求。 */
   const dotsMailList = (options: { limit?: number; folderKind?: "inbox" | "sent"; query?: string }): MailDotsMail[] =>
     mailService?.listForDots(options) ?? [];
-  /** 主题归一：比对「发出去的有没有回音」时，Re: / 回复: 前缀不算新信息。 */
-  const normalizeMailSubject = (subject: string): string =>
-    subject.replace(/^(?:(?:re|fw|fwd|回复|转发)[:：]\s*)+/iu, "").trim().toLowerCase();
   /** 交给对话工具与常驻能力的统一邮箱只读口（实现见 MailService.listForDots / readBodyForDots）。 */
   const dotsMailboxReads = {
     list: (options?: { limit?: number; folderKind?: "inbox" | "sent"; query?: string }) => dotsMailList(options ?? {}),
@@ -1202,38 +1192,44 @@ function registerIpc(): void {
       todos: async () => (await todoInboxService.listAsync({ statuses: ["inbox", "doing"], limit: 20 }))
         .map(todo => ({ title: todo.title })),
     } });
-  // 「发出去了没回音」：发件箱最后几封 vs 收件箱是否出现回复。
+  // 「发出去了没回音」：判据见 docs/dots-waiting-for.md。
+  // 邮件来源走统一邮箱本地库（零网络），只认「发给真人 + 没有线程/主题回信」的事项；
+  // 发给自己的测试邮件、no-reply 通知、超出回看窗口的历史邮件都不会再变成待办。
+  const waitingTodoMarker = (key: string): string => `[[dots-waiting:${key}]]`;
+  // 先按正文里的 key 标记认领；老版本建的待办没有标记，只在「同名且没有任何 waiting 标记」时兜底，
+  // 否则两封都叫「test」的邮件会互相认领成同一条。
+  const findWaitingTodo = async (key: string, title?: string) => {
+    const open = await todoInboxService.listAsync({ statuses: ["inbox", "doing"], limit: 200 });
+    const marked = open.find(todo => (todo.body ?? "").includes(waitingTodoMarker(key)));
+    if (marked || !title) return marked;
+    return open.find(todo => todo.title === title && !(todo.body ?? "").includes("[[dots-waiting:"));
+  };
   const dotsWaitingFor = new WaitingForResident({ settings: () => normalizeDotsSettings(dotsSettings()).waitingFor,
+    store: new SqliteWaitingStore(db.connection),
     ports: {
-      // 「发出去的有没有回音」：统一邮箱本地库里的发件箱 vs 同账号收件箱主题比对，零网络。
       sentMails: async () => {
-        const sent = dotsMailList({ folderKind: "sent", limit: 5 });
-        if (!sent.length) return [];
-        const inboxByAccount = new Map<string, Set<string>>();
-        for (const mail of dotsMailList({ folderKind: "inbox", limit: 40 })) {
-          const subjects = inboxByAccount.get(mail.accountId) ?? new Set<string>();
-          subjects.add(normalizeMailSubject(mail.subject));
-          inboxByAccount.set(mail.accountId, subjects);
-        }
-        return sent.map(mail => ({
-          kind: "mail" as const,
-          key: `mail-sent:${mail.id}`,
-          title: mail.subject || "无主题",
-          since: mail.receivedAt || Date.now(),
-          replied: inboxByAccount.get(mail.accountId)?.has(normalizeMailSubject(mail.subject)) ?? false,
-        }));
+        const settings = normalizeDotsSettings(dotsSettings()).waitingFor;
+        const mailbox = mailService?.dotsWaitingMailbox({ lookbackDays: settings.lookbackDays })
+          ?? { sent: [], inbox: [], selfAddresses: [] };
+        return scanMailWaiting({ now: Date.now(),
+          lookbackMs: settings.lookbackDays * 86_400_000,
+          sent: mailbox.sent, inbox: mailbox.inbox, selfAddresses: mailbox.selfAddresses,
+          ignoreRecipients: settings.ignoreRecipients });
       },
       reviewRequests: async () => [],
       delegations: async () => [],
       upsertTodo: async input => {
-        const existing = (await todoInboxService.listAsync({ statuses: ["inbox", "doing"], limit: 200 }))
-          .find(todo => todo.title === input.title);
+        const existing = await findWaitingTodo(input.key, input.title);
         if (existing) {
           await todoInboxService.updateAsync({ id: existing.id, expectedUpdatedAt: existing.updatedAt, body: input.body });
           return "updated" as const;
         }
         await todoInboxService.createAsync({ title: input.title, body: input.body, dueAt: input.dueAt });
         return "created" as const;
+      },
+      completeTodo: async (key, title) => {
+        const existing = await findWaitingTodo(key, title);
+        if (existing) await todoInboxService.setStatusAsync(existing.id, "done", existing.updatedAt);
       },
     } });
   // GitHub 令牌：gh CLI 优先；手填 PAT 走 safeStorage 加密存盘，明文既不进 settings.json 也不回传渲染层。
@@ -1266,21 +1262,27 @@ function registerIpc(): void {
   // 把统一邮箱服务交给上面的 Dots 常驻闭包：只有开了「允许 AI 读取」的账号会出现。
   mailService = mail.service;
   registerMailIpc({ ipcMain, service: mail.service, assertSender: assertGoogleSettingsSender });
-  // #20 到期台账：#21 快递单号来自 settings，#6 IM 消息进内存缓冲。
+  // #20 到期台账：#6 IM 消息进内存缓冲。
   const dotsRenewalStore = new SqliteRenewalStore(db.connection);
   const dotsRenewals = new RenewalExpiryResident({ settings: () => normalizeDotsSettings(dotsSettings()).renewals,
     store: dotsRenewalStore });
-  const dotsParcel = new ParcelResident({ settings: () => normalizeDotsSettings(dotsSettings()).parcel,
-    parcels: () => normalizeDotsSettings(dotsSettings()).parcel.items ?? [],
-    // 物流轨迹需要承运商开放接口；未接入前如实失败，不自造轨迹。
-    lookup: async () => { throw new Error("物流查询尚未接入（需要承运商 API 或第三方聚合服务）。"); } });
-  const dotsMediaFeed = new MediaFeedResident({ settings: () => normalizeDotsSettings(dotsSettings()).mediaFeed });
-  const dotsReadLaterStore = new SqliteReadLaterStore(db.connection);
-  const dotsReadLater = new ReadLaterResident({ settings: () => normalizeDotsSettings(dotsSettings()).readLater, store: dotsReadLaterStore });
-  const dotsQuickDrop = new QuickDropResident({ settings: () => normalizeDotsSettings(dotsSettings()).quickDrop });
   const dotsFocusStore = new SqliteFocusStore(db.connection);
   const dotsFocusPulse = new FocusPulseResident({ settings: () => normalizeDotsSettings(dotsSettings()).focusPulse, store: dotsFocusStore,
     reader: readActiveWindow });
+  /**
+   * 复盘里的「等你回复」：本地判据（未读、直接发给本人、有明确请求词、我还没回）。
+   * 开关关掉时只返回空行动项，邮箱那节照常显示。
+   */
+  const briefingMailActions = (now: number) => {
+    const settings = normalizeDotsSettings(dotsSettings()).dailyBriefing;
+    const mailbox = mailService?.dotsActionableMailbox({ now, hours: 24 })
+      ?? { mails: [], sent: [], selfAddresses: [] };
+    const actionable = settings.includeMailActions
+      ? findActionableMails({ mails: mailbox.mails, sent: mailbox.sent,
+        selfAddresses: mailbox.selfAddresses, now, hours: 24 })
+      : [];
+    return { mailbox, actionable };
+  };
   const briefingSources: BriefingSource[] = [
     { id: "weather", label: "天气", section: "schedule", read: async signal => {
       const result = await dotsWeatherResident.read(undefined, signal) as { cities?: Array<{ city?: string; current?: number; condition?: string; low?: number; high?: number }> };
@@ -1289,16 +1291,28 @@ function registerIpc(): void {
         .slice(0, 3)
         .map(c => `${c.city} ${Math.round(c.current!)}°C${c.condition ? ` ${c.condition}` : ""}`);
       return lines.length ? lines.join("；") : undefined; } },
-    { id: "imap", label: "邮箱", section: "todos", read: async () => {
-      const mails = dotsMailList({ limit: 10 }).map(mail => mail.subject || "无主题");
-      return mails.length ? `最近 ${mails.length} 封：${mails.slice(0, 3).join("；")}` : undefined; } },
+    // 邮箱只报最近 24 小时、按主题线程合并；已经进了「等你回复」的不重复列，只报剩余数量。
+    { id: "imap", label: "邮箱", section: "mail", read: async () => {
+      const now = Date.now();
+      const { mailbox, actionable } = briefingMailActions(now);
+      const skip = new Set(actionable.map(item => item.id));
+      const visible = mailbox.mails.filter(mail => !skip.has(mail.id)).map(mail => ({ subject: mail.subject,
+        from: mail.fromAddress, receivedAt: mail.receivedAt, unread: mail.unread }));
+      const text = formatMailBriefing(visible, now);
+      if (!actionable.length) return text;
+      const note = `另有 ${actionable.length} 封等你回复，见紧急待办`;
+      return text ? `${text}\n${note}` : `最近 24 小时 ${mailbox.mails.length} 封，都在等你回复（见紧急待办）`; } },
+    // 「紧急待办」只放今天到期或已逾期的待办（带逾期天数）+ 等我回复的邮件；没排期的只报数量。
     { id: "todos", label: "待办", section: "todos", read: async () => {
-      const list = await todoInboxService.listAsync({ statuses: ["inbox", "doing"], limit: 10 });
-      return list.length ? `${list.length} 条待办：${list.slice(0, 3).map(item => item.title).join("、")}` : undefined; } },
+      const now = Date.now();
+      const list = await todoInboxService.listAsync({ statuses: ["inbox", "doing"], limit: 100 });
+      const todoText = formatUrgentTodos(list.map(item => ({ title: item.title, dueAt: item.dueAt })), now);
+      const { actionable } = briefingMailActions(now);
+      return [todoText, formatActionableMails(actionable, now)].filter(Boolean).join("\n"); } },
     { id: "renewals", label: "到期台账", section: "schedule", read: async () => {
       const due = dotsRenewals.due();
       return due.length ? `30 天内 ${due.length} 条：${due.slice(0, 3).map(item => `${item.row.title}（${item.daysLeft} 天）`).join("、")}` : undefined; } },
-    { id: "waiting-for", label: "未回音", section: "todos", read: async signal => {
+    { id: "waiting-for", label: "未回音", section: "mail", read: async signal => {
       const scan = await dotsWaitingFor.read(signal);
       return scan.overdue.length ? `${scan.overdue.length} 条没回音：${scan.overdue.slice(0, 3).map(item => item.title).join("、")}` : undefined; } },
     { id: "github", label: "GitHub", section: "engineering", read: async signal => {
@@ -1309,27 +1323,17 @@ function registerIpc(): void {
       const result = await dotsDiscovery?.readRss(undefined, signal) as { feeds?: Array<{ items?: Array<{ title?: string }> }> } | undefined;
       const titles = (result?.feeds ?? []).flatMap(f => (f.items ?? []).map(i => i.title).filter((t): t is string => Boolean(t)));
       return titles.length ? `${titles.length} 条订阅更新：${titles.slice(0, 2).join("；")}` : undefined; } },
-    { id: "media-feed", label: "追更", section: "feeds", read: async signal => {
-      const result = await dotsMediaFeed.read(signal) as { channels?: Array<{ items?: unknown[] }> };
-      const count = (result.channels ?? []).reduce((sum, channel) => sum + (channel.items?.length ?? 0), 0);
-      return count ? `${count} 条新内容` : undefined; } },
+    // 专注给总时长、中文分类与主要应用；只有分类没有应用名等于没说。
     { id: "focus-pulse", label: "专注", section: "focus", read: async () => {
-      const result = await dotsFocusPulse.read() as { categories?: Array<{ category: string; minutes: number }> };
-      const top = result.categories?.slice(0, 2) ?? [];
-      return top.length ? top.map(item => `${item.category} ${item.minutes} 分钟`).join("、") : undefined; } },
+      const result = await dotsFocusPulse.read() as { totalMinutes?: number; message?: string;
+        categories?: Array<{ label: string; minutes: number }>;
+        apps?: Array<{ app: string; minutes: number }> };
+      if (result.message) return undefined;
+      return formatFocusBriefing({ totalMinutes: result.totalMinutes ?? 0,
+        categories: result.categories ?? [], apps: result.apps ?? [] }, Date.now()); } },
   ];
   const dotsDailyBriefing = new DailyBriefingResident({ settings: () => normalizeDotsSettings(dotsSettings()).dailyBriefing,
     sources: () => briefingSources });
-  ipcMain.handle("dots-read-later:enqueue", async (event, url: unknown) => {
-    assertGoogleSettingsSender(event);
-    if (typeof url !== "string" || !/^https?:\/\//iu.test(url.trim())) throw new Error("请提供 http(s) 链接。");
-    const result = dotsReadLaterStore.enqueue(url.trim());
-    if ("duplicate" in result) return { duplicate: true, item: result.duplicate };
-    notificationService.publish({ type: "automation.completed", level: "info", title: "Dots · 已加入稍后阅读",
-      body: `今晚 ${normalizeDotsSettings(dotsSettings()).readLater.digestAt} 汇总。`, sourceType: "automation",
-      sourceId: "dots-read-later", taskId: DOTS_TASK_ID, dedupeKey: `read-later:${result.id}` });
-    return { duplicate: false, item: result };
-  });
   const dotsImDigest = new ImDigestResident({ settings: () => normalizeDotsSettings(dotsSettings()).imDigest,
     buffer: dotsImBuffer,
     channels: () => db.listGatewayChannels().map(ch => ({ id: ch.id, label: ch.name || ch.type, online: Boolean(ch.connected) })) });
@@ -1342,13 +1346,11 @@ function registerIpc(): void {
   };
   agentService.setDotsResident({ discovery: dotsDiscovery, google: dotsResidentReads,
     weather: dotsWeatherResident, usage: dotsUsageResident, clipboard: dotsClipboardResident,
-    workspaceHygiene: dotsWorkspaceHygiene, multiRepoPulse: dotsMultiRepoPulse, memoryGardener: dotsMemoryGardener,
-    github: dotsGitHubResident, webWatch: dotsWebWatchResident, uptime: dotsUptimeResident,
-    folderWatcher: dotsFolderWatcher, processWatch: dotsProcessWatch, logWatch: dotsLogWatch,
+    workspaceHygiene: dotsWorkspaceHygiene, memoryGardener: dotsMemoryGardener,
+    github: dotsGitHubResident,
     mailbox: dotsMailboxReads, meetingPrep: dotsMeetingPrep, waitingFor: dotsWaitingFor,
-    mediaFeed: dotsMediaFeed, readLater: dotsReadLater, quickDrop: dotsQuickDrop,
     focusPulse: dotsFocusPulse, dailyBriefing: dotsDailyBriefing,
-    renewals: dotsRenewals, parcel: dotsParcel, imDigest: dotsImDigest,
+    renewals: dotsRenewals, imDigest: dotsImDigest,
     manage: {
       updateSettings: async patch => {
         const saved = await agentService.updateAppSettings({
@@ -1356,12 +1358,6 @@ function registerIpc(): void {
         });
         applyDotsSettingsSideEffects();
         return saved.dotsSettings;
-      },
-      enqueueReadLater: url => {
-        const result = dotsReadLaterStore.enqueue(url);
-        return "duplicate" in result
-          ? { duplicate: true, item: result.duplicate }
-          : { duplicate: false, item: result };
       },
       createRenewal: input => dotsRenewalStore.create({
         id: `renewal-${Date.now().toString(36)}`,
@@ -1374,10 +1370,6 @@ function registerIpc(): void {
       listRenewals: () => dotsRenewalStore.list().map(r => ({ id: r.id, title: r.title })),
       removeRenewal: id => dotsRenewalStore.remove(id),
       listMyGitHubRepos: () => listUserGitHubRepos(getMyBuddyDir()),
-      saveQuickDropTodo: async input => {
-        const created = await todoInboxService.createAsync({ title: input.title, body: input.body });
-        return { id: created.id, title: created.title };
-      },
       workspaceDirs: () => db.listSpaces().filter(s => !s.archived && Boolean(s.path)).map(s => ({ name: s.name, path: s.path! })),
     } });
   ipcMain.handle(DotsRenewalIpc.list, async event => { assertGoogleSettingsSender(event); return dotsRenewalStore.list(); });
@@ -1399,9 +1391,8 @@ function registerIpc(): void {
   // 常驻能力「单独测试」的唯一入口：每个能力在这里注册只读自检，回执统一由注册表收敛。
   const dotsResidentRegistry = new DotsResidentRegistry({ settings: dotsSettings, google: dotsResidentReads, discovery: dotsDiscovery,
     residents: { weather: dotsWeatherResident, usage: dotsUsageResident, clipboard: dotsClipboardResident,
-    workspaceHygiene: dotsWorkspaceHygiene, multiRepoPulse: dotsMultiRepoPulse, memoryGardener: dotsMemoryGardener,
-    github: dotsGitHubResident, webWatch: dotsWebWatchResident, uptime: dotsUptimeResident,
-    folderWatcher: dotsFolderWatcher, processWatch: dotsProcessWatch, logWatch: dotsLogWatch,
+    workspaceHygiene: dotsWorkspaceHygiene, memoryGardener: dotsMemoryGardener,
+    github: dotsGitHubResident,
     mailbox: { selfTest: async () => {
       const accounts = mailService?.dotsAccounts() ?? [];
       const mails = dotsMailList({ limit: 3 });
@@ -1418,8 +1409,7 @@ function registerIpc(): void {
         ],
         samples: mails.map(mail => ({ title: mail.subject || "无主题", subtitle: mail.from })) };
     } }, meetingPrep: dotsMeetingPrep, waitingFor: dotsWaitingFor,
-    renewals: dotsRenewals, parcel: dotsParcel, imDigest: dotsImDigest,
-    mediaFeed: dotsMediaFeed, readLater: dotsReadLater, quickDrop: dotsQuickDrop,
+    renewals: dotsRenewals, imDigest: dotsImDigest,
     focusPulse: dotsFocusPulse, dailyBriefing: dotsDailyBriefing } });
   ipcMain.handle(DotsResidentIpc.test, (event, request: DotsResidentTestRequest) => {
     assertGoogleSettingsSender(event);
@@ -1432,10 +1422,9 @@ function registerIpc(): void {
   // 跟进暂停（followupMode === "paused"）时整体静默，只保留设置页的「立即测试」。
   const lastResidentRun = new Map<string, number>();
   const residentDeliver = (notice: { key: string; title: string; body: string;
-    source: "Weather" | "Usage" | "Clipboard" | "WorkspaceHygiene" | "RepoPulse" | "MemoryGardener"
-      | "GitHub" | "WebWatch" | "Uptime" | "FolderWatch" | "ProcessWatch" | "LogWatch"
-      | "Imap" | "MeetingPrep" | "WaitingFor" | "Renewal" | "Parcel" | "ImDigest"
-      | "MediaFeed" | "ReadLater" | "Briefing" }) => {
+    source: "Weather" | "Usage" | "Clipboard" | "WorkspaceHygiene" | "MemoryGardener"
+      | "GitHub" | "Imap" | "MeetingPrep" | "WaitingFor" | "Renewal" | "ImDigest"
+      | "Briefing" }) => {
     dotsProactiveDelivery?.post({ key: notice.key, source: notice.source, title: notice.title, body: notice.body });
     notificationService.publish({ type: "automation.completed", level: "info", title: notice.title, body: notice.body,
       sourceType: "automation", sourceId: "dots-resident", taskId: DOTS_TASK_ID, dedupeKey: notice.key });
@@ -1457,59 +1446,41 @@ function registerIpc(): void {
       await dotsUsageResident.runCycle(token.signal, residentDeliver).catch(() => undefined);
     if (settings.workspaceHygiene.enabled && due("workspace-hygiene", settings.workspaceHygiene.checkMinutes))
       await dotsWorkspaceHygiene.runCycle(token.signal, residentDeliver).catch(() => undefined);
-    if (settings.multiRepoPulse.enabled && due("repo-pulse", settings.multiRepoPulse.checkMinutes))
-      await dotsMultiRepoPulse.runCycle(token.signal, residentDeliver).catch(() => undefined);
     if (settings.memoryGardener.enabled && due("memory-gardener", settings.memoryGardener.checkDays * 24 * 60))
       await dotsMemoryGardener.runCycle(token.signal, residentDeliver).catch(() => undefined);
     if (settings.github.enabled && due("github", settings.github.checkMinutes))
       await dotsGitHubResident.runCycle(token.signal, residentDeliver).catch(() => undefined);
-    if (settings.webWatch.enabled && due("web-watch", settings.webWatch.checkMinutes))
-      await dotsWebWatchResident.runCycle(token.signal, residentDeliver).catch(() => undefined);
-    if (settings.uptime.enabled && due("uptime", settings.uptime.checkMinutes))
-      await dotsUptimeResident.runCycle(token.signal, residentDeliver).catch(() => undefined);
-    // 文件夹监听是句柄型资源：能力关掉就立刻释放，避免 Windows 上占住目录。
-    if (settings.folderWatcher.enabled) dotsFolderWatcher.sync(notice => residentDeliver({ ...notice, source: "FolderWatch" }));
-    else dotsFolderWatcher.dispose();
-    if (settings.logWatch.enabled && due("log-watch", settings.logWatch.checkMinutes))
-      await dotsLogWatch.runCycle(token.signal, residentDeliver).catch(() => undefined);
     if (settings.meetingPrep.enabled && due("meeting-prep", settings.meetingPrep.checkMinutes))
       await dotsMeetingPrep.runCycle(token.signal, residentDeliver).catch(() => undefined);
     if (settings.waitingFor.enabled && due("waiting-for", settings.waitingFor.checkMinutes))
       await dotsWaitingFor.runCycle(token.signal, residentDeliver).catch(() => undefined);
     if (settings.renewals.enabled && due("renewals", settings.renewals.checkMinutes))
       await dotsRenewals.runCycle(token.signal, residentDeliver).catch(() => undefined);
-    if (settings.parcel.enabled && due("parcel", settings.parcel.checkMinutes))
-      await dotsParcel.runCycle(token.signal, residentDeliver).catch(() => undefined);
     if (settings.imDigest.enabled && due("im-digest", settings.imDigest.checkMinutes))
       await dotsImDigest.runCycle(token.signal, residentDeliver).catch(() => undefined);
-    if (settings.mediaFeed.enabled && due("media-feed", settings.mediaFeed.checkMinutes))
-      await dotsMediaFeed.runCycle(token.signal, residentDeliver).catch(() => undefined);
-    if (settings.readLater.enabled && due("read-later", settings.readLater.checkMinutes))
-      await dotsReadLater.runCycle(token.signal, residentDeliver).catch(() => undefined);
     if (settings.dailyBriefing.enabled && due("daily-briefing", settings.dailyBriefing.checkMinutes))
       await dotsDailyBriefing.runCycle(token.signal, residentDeliver).catch(() => undefined);
   };
   const residentTimer = setInterval(() => void runResidentCycles(), 60_000);
   residentTimer.unref?.();
-  // 端口/进程探测按 15 秒节奏单独跑：共享定时器是分钟级，这里不能复用。
-  const processTimer = setInterval(() => {
-    if (!normalizeDotsSettings(dotsSettings()).processWatch.enabled) return;
-    void dotsProcessWatch.runCycle(token.signal, residentDeliver).catch(() => undefined);
-  }, 15_000);
-  processTimer.unref?.();
-  // #26 专注采样：独立 unref 定时器，退出时释放；能力关闭时直接跳过。
-  const focusTimer = setInterval(() => {
-    if (!normalizeDotsSettings(dotsSettings()).focusPulse.enabled) return;
-    void dotsFocusPulse.sample().catch(() => undefined);
-  }, 30_000);
-  focusTimer.unref?.();  app.once("will-quit", () => {
+  // #26 专注采样：独立 unref 定时器，退出时释放；间隔与「每轮记多少秒」必须同一个设置，
+  // 否则用户把采样间隔调成 60 秒后，仍按 30 秒记一次，时长会翻倍。
+  let focusTimer: ReturnType<typeof setTimeout> | undefined;
+  const scheduleFocusSample = (): void => {
+    const focus = normalizeDotsSettings(dotsSettings()).focusPulse;
+    focusTimer = setTimeout(() => {
+      if (normalizeDotsSettings(dotsSettings()).focusPulse.enabled) {
+        void dotsFocusPulse.sample().catch(() => undefined);
+      }
+      scheduleFocusSample();
+    }, Math.max(5_000, (focus.sampleSeconds || 30) * 1_000));
+    focusTimer.unref?.();
+  };
+  scheduleFocusSample();
+  app.once("will-quit", () => {
     clearInterval(residentTimer);
-    clearInterval(processTimer);
-    clearInterval(focusTimer);
+    if (focusTimer) clearTimeout(focusTimer);
     token.abort();
-    // 退出前释放所有本地句柄：目录监听、日志游标。
-    dotsFolderWatcher.dispose();
-    dotsLogWatch.dispose();
   });
   ipcMain.handle(DotsDiscoveryIpc.status, event => { assertGoogleSettingsSender(event); return dotsDiscovery!.status(); });
   ipcMain.handle(DotsDiscoveryIpc.run, async (event, kind, id) => {
