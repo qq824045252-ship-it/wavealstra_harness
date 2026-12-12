@@ -88,7 +88,7 @@ function render(id: string) {
 (window as any).materialTest = { calls, switchProject: render,
   showRecovery(taskId: string, resolved = false) {
     (window as any).api.db.listExecutionFailures = async () => [{ id: "failure-1", taskId, message: "工作文件夹不可用：C:/old", nextAction: "重新关联后重试", causeCode: "workspace-path-missing", recovery: "requires-user-action", sideEffects: "none", phase: "prepare", createdAt: 1, resolvedAt: resolved ? 2 : undefined }];
-    root.render(<TaskRecoveryNotice key={taskId} taskId={taskId} projectId="a" refreshKey={String(resolved)} />);
+    root.render(<TaskRecoveryNotice key={taskId} taskId={taskId} refreshKey={String(resolved)} />);
   },
   showTaskModal() { root.render(<NewProjectTaskModal key={Math.random()} open project={projects.a} onClose={() => {}} />); },
   deferNextSnapshot() { const captured = structuredClone(snap); delayed = new Promise((accept) => { release = () => accept(captured); }); },

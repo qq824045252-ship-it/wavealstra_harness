@@ -1,6 +1,5 @@
 import type { BoardDateKind } from "@shared/task-board";
 import { addLocalDays, dateInputToMs, msToDateInput, startOfWeek } from "@/lib/projectPlanSchedule";
-import { useAppStore } from "@/store/appStore";
 import type { ReactNode } from "react";
 
 type Range = "today" | "week" | "previous" | "next" | "seven" | "month" | "custom";
@@ -9,7 +8,6 @@ export interface BoardDates {
   range: Range;
   start: string;
   end: string;
-  projectId?: string;
 }
 export function boardRange(dates: BoardDates, today: number) {
   if (dates.range === "custom") {
@@ -37,7 +35,6 @@ export function TaskBoardDates({
   children?: ReactNode;
 }) {
   const update = (part: Partial<BoardDates>) => change({ ...value, ...part });
-  const projects = useAppStore((s) => s.projects);
   return (
     <div className="task-board-date-filters">
       <select
@@ -69,22 +66,6 @@ export function TaskBoardDates({
         <option value="month">近 30 天</option>
         <option value="custom">自定义</option>
       </select>
-      {projects.some((p) => !p.archived) && (
-        <select
-          aria-label="筛选项目"
-          value={value.projectId ?? ""}
-          onChange={(e) => update({ projectId: e.target.value || undefined })}
-        >
-          <option value="">全部项目</option>
-          {projects
-            .filter((p) => !p.archived)
-            .map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-        </select>
-      )}
       {value.range === "custom" && (
         <>
           <input

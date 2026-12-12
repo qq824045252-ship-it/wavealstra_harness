@@ -29,7 +29,6 @@ import BrowserLoginNotice from "./BrowserLoginNotice";
 import FailedSubmissions from "./FailedSubmissions";
 import ConversationGoalChip from "./ConversationGoalChip";
 import ConversationBranchChip from "./ConversationBranchChip";
-import ChatProjectCrumb from "./ChatProjectCrumb";
 import WorkspaceCrumb from "./WorkspaceCrumb";
 import SubagentRunsChip from "./SubagentRunsChip";
 import SubagentChatView from "./SubagentChatView";
@@ -342,7 +341,6 @@ export default function ChatView(): React.JSX.Element {
   const task = useActiveTask();
   const [selectedMessageGoal, setSelectedMessageGoal] = useState<ConversationGoalDto>();
   useEffect(() => setSelectedMessageGoal(undefined), [task?.id]);
-  const draftProjectId = useAppStore((s) => s.draft?.projectId);
   const draftSpaceId = useAppStore((s) => s.draft?.spaceId);
   const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
   // 3E：产物直读 projection 派生视图（task.artifacts 已退役）
@@ -862,7 +860,6 @@ export default function ChatView(): React.JSX.Element {
 
   // 无选中任务，或新建空任务（尚无 session）→ 首页 Hero
   // 有 sessionFile 但 messages 暂空 → 恢复中，进聊天区（避免被当成「打不开」）
-  const boundProjectId = task?.projectId ?? draftProjectId;
   const subagentView = useAppStore((s) => s.subagentView);
   const sidePanelButton = <button className={`icon-btn ${panelOpen ? "toggled" : ""}`} title={panelOpen ? "关闭侧栏" : "打开概览"}
     onClick={() => (panelOpen ? closePanel() : openSidePanel())}><IconPanelRight size={15} /></button>;
@@ -943,13 +940,12 @@ export default function ChatView(): React.JSX.Element {
     failedSubmissions.flatMap((input) => (input.submissionError ? [input.submissionError] : [])),
   );
   if (!task || (!isDots && !task.historyLoading && task.welcomeMode !== "general" && !hasMessages && !task.sessionFile && !task.durable && !task.botInputError && failedSubmissions.length === 0)) {
-    const showHeroHeader = Boolean(task || sidebarCollapsed || boundProjectId || draftSpaceId);
+    const showHeroHeader = Boolean(task || sidebarCollapsed || draftSpaceId);
     return (
       <>
         {showHeroHeader && (
           <div className="chat-header hero-header">
             <CollapsedSidebarActions />
-            {boundProjectId && <ChatProjectCrumb projectId={boundProjectId} />}
             {draftSpaceId ? <WorkspaceCrumb spaceId={draftSpaceId} /> : null}
             <div className="chat-header-sub" />
             {task && <ConversationGoalChip key={task.id} taskId={task.id} goal={task.activeGoal} />}
@@ -972,7 +968,6 @@ export default function ChatView(): React.JSX.Element {
       <div className="chat-column task-ambient" data-mode={taskMode}>
         {isDots ? dotsHeader : <div className="chat-header task-chat-header">
           <CollapsedSidebarActions />
-          {task.projectId && <ChatProjectCrumb projectId={task.projectId} trailingSlash />}
           <WorkspaceCrumb spaceId={task.spaceId ?? null} />
           <div className="chat-header-title" title={task.title || undefined}>{task.title || "任务"}</div>
           <ConversationGoalChip key={task.id} taskId={task.id} goal={task.activeGoal} />
@@ -1012,7 +1007,7 @@ export default function ChatView(): React.JSX.Element {
         <SessionHistoryRecoveryNotice recovery={task.sessionRecovery} />
         <TaskModelRecoveryNotice recovery={task.modelRecovery} />
         <BrowserLoginNotice taskId={task.id} />
-        {task.welcomeMode !== "general" && <TaskRecoveryNotice key={task.id} taskId={task.id} projectId={task.projectId} refreshKey="history" />}
+        {task.welcomeMode !== "general" && <TaskRecoveryNotice key={task.id} taskId={task.id} refreshKey="history" />}
         {/* 空会话没有消息可撑高：Dots 用首页同款窄栏摆放输入框，其余任务保持原位置 */}
         {isDots
           ? <div className="dots-hero"><ChatInput variant="chat" /></div>
@@ -1031,7 +1026,6 @@ export default function ChatView(): React.JSX.Element {
     <div className="chat-column task-ambient" data-mode={taskMode}>
       {isDots ? dotsHeader : <div className="chat-header task-chat-header">
         <CollapsedSidebarActions />
-        {task.projectId && <ChatProjectCrumb projectId={task.projectId} trailingSlash />}
         <WorkspaceCrumb spaceId={task.spaceId ?? null} />
         <div className="chat-header-title">
           {editingTitle ? (
@@ -1201,7 +1195,7 @@ export default function ChatView(): React.JSX.Element {
       {task.id === DOTS_TASK_ID && <ChatAnswerRuleDialog key={task.id} taskId={task.id} />}
       <TaskModelRecoveryNotice recovery={task.modelRecovery} />
       <BrowserLoginNotice taskId={task.id} />
-      {task.welcomeMode !== "general" && <TaskRecoveryNotice key={task.id} taskId={task.id} projectId={task.projectId} refreshKey={`${task.messages.length}:${task.messages.some((message) => message.streaming)}:${task.messages.filter((message) => message.generateError).length}`} />}
+      {task.welcomeMode !== "general" && <TaskRecoveryNotice key={task.id} taskId={task.id} refreshKey={`${task.messages.length}:${task.messages.some((message) => message.streaming)}:${task.messages.filter((message) => message.generateError).length}`} />}
       {failedSubmissions.length > 0 && <FailedSubmissions taskId={task.id} />}
       {task.botInputError && !failedSubmissionReasons.has(task.botInputError) && <div className="durable-bot-state" role="alert">{task.botInputError}</div>}
       {task.durable && <div className="durable-bot-state" role="status">

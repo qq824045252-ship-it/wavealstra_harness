@@ -32,7 +32,6 @@ export function TaskBoardSavedDates({
   scope,
   search,
   scopeName,
-  projectName,
   valid,
   restore,
 }: {
@@ -40,7 +39,6 @@ export function TaskBoardSavedDates({
   scope?: string | null;
   search: string;
   scopeName: string;
-  projectName?: string;
   valid: boolean;
   restore: (v: SavedFilter) => void;
 }) {
@@ -64,7 +62,7 @@ export function TaskBoardSavedDates({
     },
     scope,
     search: search.trim(),
-    label: [when + " · " + kind, scope !== undefined ? scopeName : "", projectName, search.trim()]
+    label: [when + " · " + kind, scope !== undefined ? scopeName : "", search.trim()]
       .filter(Boolean)
       .join(" · "),
   };
@@ -74,7 +72,6 @@ export function TaskBoardSavedDates({
       v.dates.range,
       v.dates.start,
       v.dates.end,
-      v.dates.projectId,
       v.scope === undefined ? "*" : v.scope,
       v.search,
     ]);

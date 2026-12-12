@@ -14,7 +14,6 @@ const QuickSwitcherModal = lazy(() => import("@/components/quick-switcher/QuickS
 const UsageStatsPage = lazy(() => import("@/components/account/UsageStatsPage"));
 const AssistantPage = lazy(() => import("@/components/pages/AssistantPage"));
 const HubPage = lazy(() => import("@/components/pages/HubPage"));
-const ProjectsPage = lazy(() => import("@/components/pages/ProjectsPage"));
 const TaskBoardPage = lazy(() => import("@/components/pages/TaskBoardPage"));
 const AutomationPage = lazy(() => import("@/components/pages/AutomationPage"));
 const FilesPage = lazy(() => import("@/components/pages/FilesPage"));
@@ -140,6 +139,12 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
     });
   };
 
+  // 「项目」模块已下线：历史页面状态或旧通知仍可能指向 projects，统一回落到任务看板。
+  useEffect(() => {
+    if (page !== "projects") return;
+    selectModule("task-board");
+  }, [page]);
+
   useEffect(() => {
     applyTheme(theme, desktopAppearance);
   }, [theme, desktopAppearance]);
@@ -263,8 +268,6 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
           <TaskBoardPage />
         ) : page === "assistant" ? (
           <AssistantPage />
-        ) : page === "projects" ? (
-          <ProjectsPage />
         ) : page === "experts" || page === "skills" || page === "mcp" || page === "connectors" ? (
           <HubPage tab={page} />
         ) : page === "automation" ? (

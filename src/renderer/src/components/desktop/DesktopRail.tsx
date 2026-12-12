@@ -11,7 +11,6 @@ const MODULES = [
   { page: "task-board", label: "任务看板", glyph: "task-board-compact" },
   { page: "mailbox", label: "邮箱", glyph: "mail" },
   { page: "library", label: "笔记", glyph: "notes" },
-  { page: "projects", label: "项目", glyph: "projects" },
   { page: "automation", label: "自动化", glyph: "automation" },
   { page: "experts", label: "扩展", glyph: "extensions" },
   { page: "gadgets", label: "工作台", glyph: "workbench-entry" },

@@ -32,7 +32,8 @@ async function openActivationTarget(target: NotificationActivationTarget, signal
         messageId: target.messageId, toolCallId: target.toolCallId, interactionId: target.interactionId,
       } : undefined);
     }); break;
-    case "project": open(() => state.openProjectDetails(target.projectId)); break;
+    // 「项目」模块已下线：历史通知不再跳项目详情，降级打开任务看板。
+    case "project": open(() => state.setPage("task-board")); break;
     case "automation": open(() => state.setPage("automation")); break;
     case "runtime": state.setSettingsOpen(true, "extensions"); break;
     case "botConversation":

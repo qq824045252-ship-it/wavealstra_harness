@@ -120,7 +120,6 @@ export default function RuntimeContextInspector(): React.JSX.Element | null {
   const [loadoutObservations, setLoadoutObservations] = useState<AgentLoadoutObservationDto[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const openProjectDetails = useAppStore((state) => state.openProjectDetails);
   const setSettingsOpen = useAppStore((state) => state.setSettingsOpen);
   const [kindFilter, setKindFilter] = useState<"all" | "expert" | "skill" | "connector" | "mcp">("all");
   const [stateFilter, setStateFilter] = useState<"all" | "enabled" | "disabled">("all");
@@ -434,11 +433,6 @@ export default function RuntimeContextInspector(): React.JSX.Element | null {
                 <span>Project</span>
                 <strong>{value.project?.name ?? "未绑定"}</strong>
                 {value.project?.archived && <code>archived</code>}
-                {value.project && (
-                  <button type="button" className="btn runtime-inspector-mini-btn" onClick={() => { onClose(); openProjectDetails(value.project!.id); }}>
-                    打开项目
-                  </button>
-                )}
               </div>
               <div>
                 <span>Tag</span>
@@ -700,7 +694,6 @@ export default function RuntimeContextInspector(): React.JSX.Element | null {
                     ) : (
                       <div className="runtime-capability-list">
                         {items.map((item) => {
-                          const projectDenied = !item.enabled && item.sources.some((source) => source.source === "project") && value.project;
                           const modeDenied = !item.enabled && item.sources.some((source) => source.source === "tag" || source.source === "mode");
                           return (
                             <div className={`runtime-capability-row ${item.enabled ? "enabled" : "disabled"}`} key={`${kind}:${item.id}`}>
@@ -710,14 +703,13 @@ export default function RuntimeContextInspector(): React.JSX.Element | null {
                                 <small>{item.sources.map((source) => `${SOURCE_LABELS[source.source] ?? source.source}:${source.decision}`).join(" → ") || "无策略来源"}</small>
                               </div>
                               <span className="runtime-capability-reason">{reasonLabel(item.reason)}</span>
-                              {(projectDenied || modeDenied) && (
+                              {modeDenied && (
                                 <button
                                   type="button"
                                   className="btn runtime-inspector-mini-btn"
                                   onClick={() => {
                                     onClose();
-                                    if (projectDenied && value.project) openProjectDetails(value.project.id);
-                                    else setSettingsOpen(true, "modes");
+                                    setSettingsOpen(true, "modes");
                                   }}
                                 >
                                   去配置

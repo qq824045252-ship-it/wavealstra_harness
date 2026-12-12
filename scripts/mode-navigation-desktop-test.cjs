@@ -6,10 +6,12 @@ const path = require('node:path');
 const { run } = require('./desktop-dev-harness.cjs');
 
 const routes = [
-  ['MyBuddy', 'chat'], ['任务看板', 'task-board'], ['笔记', 'library'], ['项目', 'projects'],
+  ['MyBuddy', 'chat'], ['任务看板', 'task-board'], ['笔记', 'library'],
   ['自动化', 'automation'], ['扩展', 'experts'], ['工作台', 'gadgets'],
   ['任务成果', 'files'], ['用量统计', 'usage'],
 ];
+// 侧栏图标顺序（邮箱没有可点的模块列表标题，只参与顺序断言）
+const railLabels = ['MyBuddy', '任务看板', '邮箱', '笔记', '自动化', '扩展', '工作台', '任务成果', '用量统计'];
 
 run(async ({ evaluate, rpc, until, report, out, home }) => {
   async function click(selector, label) {
@@ -87,7 +89,7 @@ run(async ({ evaluate, rpc, until, report, out, home }) => {
   assert.equal(await evaluate('document.querySelector(".hero")?.dataset.mode'), 'general');
   await metrics(1280, 800);
 
-  assert.deepEqual(await evaluate('[...document.querySelectorAll(".desktop-rail-module, .desktop-rail-footer [aria-label=用量统计]")].map(button=>button.getAttribute("aria-label"))'), routes.map(([label]) => label));
+  assert.deepEqual(await evaluate('[...document.querySelectorAll(".desktop-rail-module, .desktop-rail-footer [aria-label=用量统计]")].map(button=>button.getAttribute("aria-label"))'), railLabels);
   assert(await evaluate('[...document.querySelectorAll(".desktop-rail-module")].every(button => !button.textContent.trim() && button.title)'));
   assert(await evaluate('!document.querySelector(".desktop-rail [aria-label=全局搜索]") && !!document.querySelector(".desktop-section-heading [title=筛选]")'));
   assert(await evaluate('(() => {const overlay=navigator.windowControlsOverlay;const height=overlay?.visible ? overlay.getTitlebarAreaRect().height : 0;return Math.abs(document.querySelector(".desktop-rail").getBoundingClientRect().top-height)<1;})()'), 'only the system window controls occupy the top inset');

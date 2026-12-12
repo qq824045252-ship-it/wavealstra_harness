@@ -64,7 +64,6 @@ const empty: Partial<Record<View, string>> = {
 
 export default function TaskBoardPage(): React.JSX.Element {
   const allSpaces = useAppStore((s) => s.spaces);
-  const projects = useAppStore((s) => s.projects);
   const hidden = computeEffectiveArchived(
     allSpaces.map((s) => ({
       id: s.id,
@@ -74,7 +73,6 @@ export default function TaskBoardPage(): React.JSX.Element {
   );
   const spaces = allSpaces.filter((s) => !hidden.get(s.id));
   const names = new Map(spaces.map((s) => [s.id, s.name]));
-  const projectNames = new Map(projects.map((p) => [p.id, p.name]));
   const [scope, setScope] = useDesktopSectionState<string | null | undefined>("task-board:scope", undefined);
   const [search, setSearch] = useDesktopSectionState("task-board:search", "");
   const [view, setView] = useDesktopSectionState<View>("task-board:focus-view", "focus");
@@ -130,7 +128,7 @@ export default function TaskBoardPage(): React.JSX.Element {
     preview: actual === "focus",
     cursor: actual === "focus" ? undefined : cursors[lane ?? "list"]?.at(-1),
     jobId: view === "automation" ? job : undefined,
-    ...(view === "dates" ? { dateKind: dates.kind, projectId: dates.projectId, ...dateRange } : {}),
+    ...(view === "dates" ? { dateKind: dates.kind, ...dateRange } : {}),
   }));
   const { pages, changed, refresh, error: loadError } = useTaskBoardPages(queries, valid, revision);
   const go = (next: View, jobId?: string) => {
@@ -198,12 +196,11 @@ export default function TaskBoardPage(): React.JSX.Element {
   function recentGroups(items: TaskBoardRow[]) {
     const groups = new Map<string, { title: string; rows: TaskBoardRow[] }>();
     for (const row of items) {
-      const projectName = row.projectId ? projectNames.get(row.projectId) : undefined;
-      const key = projectName ? `project:${row.projectId}` : row.spaceId ? `space:${row.spaceId}` : "independent";
+      const key = row.spaceId ? `space:${row.spaceId}` : "independent";
       let group = groups.get(key);
       if (!group) {
         group = {
-          title: projectName ?? (row.spaceId ? names.get(row.spaceId) ?? "已移除的工作空间" : "独立任务"),
+          title: row.spaceId ? names.get(row.spaceId) ?? "已移除的工作空间" : "独立任务",
           rows: [],
         };
         groups.set(key, group);
@@ -329,7 +326,6 @@ export default function TaskBoardPage(): React.JSX.Element {
               search={search}
               scopeName={scopeName}
               valid={valid}
-              projectName={projects.find((p) => p.id === dates.projectId)?.name}
               restore={(saved) => {
                 setDates(saved.dates);
                 setScope(saved.scope);

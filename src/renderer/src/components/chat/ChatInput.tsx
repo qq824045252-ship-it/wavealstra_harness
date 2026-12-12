@@ -37,7 +37,6 @@ import { ExpertBindingModal } from "@/components/hub/ExpertBindingModal";
 import BtwPanel from "./BtwPanel";
 import { btwComposerSendInput, useBtwStore } from "@/store/btwStore";
 import WorkspacePicker from "./WorkspacePicker";
-import ProjectPicker from "./ProjectPicker";
 import ModePicker from "./ModePicker";
 import TagPicker from "./TagPicker";
 import ContextUsageControl from "./ContextUsageControl";
@@ -440,7 +439,6 @@ export default function ChatInput({
   const [addOpen, setAddOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
-  const [projectOpen, setProjectOpen] = useState(false);
   const [modeOpen, setModeOpen] = useState(false);
   const [tagOpen, setTagOpen] = useState(false);
   const [streamingModeOpen, setStreamingModeOpen] = useState(false);
@@ -587,7 +585,6 @@ export default function ChatInput({
     setModelOpen(false);
     setAddOpen(false);
     setWorkspaceOpen(false);
-    setProjectOpen(false);
     setModeOpen(false);
     setTagOpen(false);
   };
@@ -1168,7 +1165,6 @@ export default function ChatInput({
     addOpen ||
     modelOpen ||
     workspaceOpen ||
-    projectOpen ||
     modeOpen ||
     tagOpen ||
     streamingModeOpen ||
@@ -2015,17 +2011,8 @@ export default function ChatInput({
               open={workspaceOpen}
               onToggle={() => {
                 setWorkspaceOpen(!workspaceOpen);
-                setProjectOpen(false);
               }}
               onClose={() => setWorkspaceOpen(false)}
-            />
-            <ProjectPicker
-              open={projectOpen}
-              onToggle={() => {
-                setProjectOpen(!projectOpen);
-                setWorkspaceOpen(false);
-              }}
-              onClose={() => setProjectOpen(false)}
             />
           </div>
         )}
@@ -2065,7 +2052,7 @@ export default function ChatInput({
       ) : null}
 
       {/* 添加菜单已有 window capture click-outside；不要再用全屏透明层阻断输入。 */}
-      {(modelOpen || workspaceOpen || projectOpen || modeOpen || tagOpen) && (
+      {(modelOpen || workspaceOpen || modeOpen || tagOpen) && (
         <div className="input-popup-backdrop" onClick={closeAllPopups} />
       )}
 

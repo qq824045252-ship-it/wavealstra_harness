@@ -1,11 +1,9 @@
 import { useEffect, useState } from "react";
-import { useAppStore } from "@/store/appStore";
 import type { ExecutionFailureDto } from "@shared/execution-recovery";
 
 const labels = { retryable: "可重试", recoverable: "需要恢复", "requires-user-action": "需要处理", terminal: "无法继续" };
 
-export default function TaskRecoveryNotice({ taskId, projectId, refreshKey }: { taskId: string; projectId?: string; refreshKey: string }): React.JSX.Element | null {
-  const openProjectDetails = useAppStore((state) => state.openProjectDetails);
+export default function TaskRecoveryNotice({ taskId, refreshKey }: { taskId: string; refreshKey: string }): React.JSX.Element | null {
   const [failure, setFailure] = useState<ExecutionFailureDto | null>(null);
   const [error, setError] = useState("");
   const [dismissing, setDismissing] = useState(false);
@@ -38,7 +36,7 @@ export default function TaskRecoveryNotice({ taskId, projectId, refreshKey }: { 
       </div>
       <p>{failure.message}</p>
       <p>{failure.nextAction}</p>
-      {projectId && failure.causeCode.startsWith("workspace-") && <button className="btn" onClick={() => openProjectDetails(projectId, "assets")}>打开项目资料</button>}
+      {failure.causeCode.startsWith("workspace-") && <p>工作目录不可用：请在侧栏工作空间的目录设置中重新选择目录。</p>}
       <details><summary>故障详情</summary><p>阶段：{failure.phase} · 原因：{failure.causeCode}</p><p>副作用：{failure.sideEffects === "none" ? "执行尚未开始" : failure.sideEffects === "known" ? "已有变更" : "结果未知，需先核对"}</p></details>
     </>}
   </section>;
