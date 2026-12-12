@@ -19,6 +19,7 @@ import type {
   ExternalAgentHistoryDto,
   ExternalAgentId,
   ExternalAgentContinuationMode,
+  DelegatedRunUsageDto,
   ExternalAgentPermissionOptionDto,
   ExternalAgentPermissionPolicy,
   ExternalAgentPromptRequest,
@@ -223,6 +224,30 @@ function mapToolStatus(status: acp.ToolCallStatus | null | undefined): StoredToo
   return "running";
 }
 
+function normalizeUsage(usage: {
+  inputTokens?: unknown; cachedReadTokens?: unknown; outputTokens?: unknown;
+  thoughtTokens?: unknown; reasoningTokens?: unknown; totalTokens?: unknown;
+} | null | undefined): DelegatedRunUsageDto | undefined {
+  if (!usage) return undefined;
+  const n = (value: unknown): number => typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+  const inputTokens = n(usage.inputTokens);
+  const cachedReadTokens = Math.min(inputTokens, n(usage.cachedReadTokens));
+  const outputTokens = n(usage.outputTokens);
+  const reasoningTokens = n(usage.thoughtTokens ?? usage.reasoningTokens);
+  const totalTokens = n(usage.totalTokens) || inputTokens + outputTokens;
+  return { inputTokens, cachedReadTokens, outputTokens, reasoningTokens, totalTokens };
+}
+
+function usageDto(usage: acp.Usage | null | undefined): DelegatedRunUsageDto | undefined {
+  return normalizeUsage(usage);
+}
+
+function storedUsage(raw: unknown): DelegatedRunUsageDto | undefined {
+  if (typeof raw !== "string" || !raw.trim()) return undefined;
+  try { return normalizeUsage(JSON.parse(raw) as Record<string, unknown>); }
+  catch { return undefined; }
+}
+
 export class ExternalAgentRuntime {
   private readonly activeRuns = new Map<string, ActiveRun>();
   private readonly permissions = new Map<string, PendingPermission>();
@@ -294,6 +319,7 @@ export class ExternalAgentRuntime {
         error TEXT,
         continued_from_run_id TEXT,
         continuation_mode TEXT,
+        usage_json TEXT,
         FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
       );
       CREATE INDEX IF NOT EXISTS idx_external_agent_runs_task_started
@@ -332,6 +358,9 @@ export class ExternalAgentRuntime {
     }
     if (!columns.some((column) => column.name === "recovery_message")) {
       this.db.connection.exec(`ALTER TABLE external_agent_runs ADD COLUMN recovery_message TEXT`);
+    }
+    if (!columns.some((column) => column.name === "usage_json")) {
+      this.db.connection.exec(`ALTER TABLE external_agent_runs ADD COLUMN usage_json TEXT`);
     }
   }
 
@@ -776,6 +805,7 @@ export class ExternalAgentRuntime {
       verificationStatus: run.dto.verification.status,
       outputCursor: run.dto.outputCursor,
       artifactRefs: [...run.dto.artifactRefs],
+      usage: run.dto.usage,
       patch,
     });
   }
@@ -795,6 +825,14 @@ export class ExternalAgentRuntime {
     run.dto.recovery = { state, message };
     this.db.connection.prepare(`UPDATE external_agent_runs SET recovery_state=?, recovery_message=? WHERE id=?`)
       .run(state, message ?? null, run.dto.runId);
+  }
+
+  private recordUsage(run: ActiveRun, usage: acp.Usage): void {
+    const dto = usageDto(usage);
+    if (!dto) return;
+    run.dto.usage = dto;
+    this.db.connection.prepare(`UPDATE external_agent_runs SET usage_json=? WHERE id=?`)
+      .run(JSON.stringify(dto), run.dto.runId);
   }
 
   private setWorkspaceObservation(run: ActiveRun, artifactRefs: string[]): void {
@@ -1284,6 +1322,7 @@ export class ExternalAgentRuntime {
         });
 
         if (promptResponse.usage) {
+          this.recordUsage(run, promptResponse.usage);
           this.observeRun(run, { usage: run.capability?.usage === "context" || run.capability?.usage === "context-and-turn" ? "context-and-turn" : "turn" });
         }
         if (promptResponse.stopReason === "cancelled") this.recordCancellation(run, "agent-confirmed");
@@ -1405,7 +1444,8 @@ export class ExternalAgentRuntime {
              user_message_id, assistant_message_id, prompt, display_text, attachments_json,
              final_text, thinking_text, tools_json, started_at, completed_at, error,
              continued_from_run_id, continuation_mode, output_cursor, artifact_refs_json,
-             resume_supported, cancel_supported, cancellation_evidence, verification_status, recovery_state, recovery_message
+             resume_supported, cancel_supported, cancellation_evidence, verification_status, recovery_state, recovery_message,
+             usage_json
         FROM external_agent_runs WHERE task_id=? ORDER BY started_at ASC
     `).all(taskId) as Array<Record<string, unknown>>;
     const runs: ExternalAgentRunDto[] = [];
@@ -1463,6 +1503,7 @@ export class ExternalAgentRuntime {
         },
         continuedFromRunId: row.continued_from_run_id ? String(row.continued_from_run_id) : undefined,
         continuationMode: row.continuation_mode ? String(row.continuation_mode) as ExternalAgentContinuationMode : undefined,
+        usage: storedUsage(row.usage_json),
       };
       runs.push(run);
       let attachments: Array<{ name: string; path?: string }> = [];
@@ -1506,6 +1547,7 @@ export class ExternalAgentRuntime {
           recoveryState: run.recovery.state,
           verificationStatus: run.verification.status,
           outputCursor: run.outputCursor,
+          usage: run.usage,
         },
         createdAt: run.startedAt + 1,
         durationMs: run.completedAt ? Math.max(0, run.completedAt - run.startedAt) : undefined,

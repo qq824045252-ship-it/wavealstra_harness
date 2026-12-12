@@ -2168,7 +2168,7 @@ export interface ChatMessageDto {
   thinking?: string;
   modelName?: string;
   /** 外部 Agent 来源；历史恢复后仍可区分 MyBuddy/Pi 与 ACP。 */
-  externalAgent?: { id: string; name: string; protocol: "acp"; runId?: string; continuationMode?: "new" | "resume" | "load" | "fallback_new"; sessionReady?: boolean; resumeSupported?: boolean; recoveryState?: import("./external-agent").DelegatedRunRecoveryState; verificationStatus?: import("./external-agent").DelegatedRunVerificationStatus; outputCursor?: number };
+  externalAgent?: { id: string; name: string; protocol: "acp"; runId?: string; continuationMode?: "new" | "resume" | "load" | "fallback_new"; sessionReady?: boolean; resumeSupported?: boolean; recoveryState?: import("./external-agent").DelegatedRunRecoveryState; verificationStatus?: import("./external-agent").DelegatedRunVerificationStatus; outputCursor?: number; usage?: import("./external-agent").DelegatedRunUsageDto };
   createdAt: number;
   /**
    * 真实 Pi session entry id（会话分支主锚点，实施规划 §7.1）。

@@ -47,6 +47,9 @@ try {
   insertRun({ id: "restart-resume", taskId: "task-1", cwd: cwd1, sessionId: "session-resume", resume: true, cursor: 42, artifacts: ["artifact-a"], verification: "workspace_observed" });
   insertRun({ id: "restart-new", taskId: "task-1", cwd: cwd1, cursor: 7, artifacts: ["artifact-b"] });
   insertRun({ id: "task-two-run", taskId: "task-2", cwd: cwd2, sessionId: "session-two", resume: true, cursor: 11, artifacts: ["artifact-two"], verification: "workspace_observed" });
+  db.connection.prepare(`UPDATE external_agent_runs SET usage_json=? WHERE id=?`).run(JSON.stringify({
+    inputTokens: 1000, cachedReadTokens: 800, outputTokens: 50, reasoningTokens: 10, totalTokens: 1050,
+  }), "restart-resume");
 
   // Simulate app restart: constructor closes orphan active statuses without replaying them.
   const runtime = new ExternalAgentRuntime(db, resolveCwd, async (taskId) => observer(taskId));
@@ -62,6 +65,7 @@ try {
   assert.equal(resumed.outputCursor, 42);
   assert.deepEqual(resumed.artifactRefs, ["artifact-a"]);
   assert.equal(resumed.verification.status, "workspace_observed");
+  assert.deepEqual(resumed.usage, { inputTokens: 1000, cachedReadTokens: 800, outputTokens: 50, reasoningTokens: 10, totalTokens: 1050 });
   assert.equal(newRequired.recovery.state, "new-run-required");
   assert.equal(newRequired.capabilities.resumeSupported, false);
   assert.deepEqual(newRequired.artifactRefs, ["artifact-b"]);
@@ -84,6 +88,7 @@ try {
   assert.equal(restoredMessage.externalAgent?.runId, "restart-resume");
   assert.equal(restoredMessage.externalAgent?.resumeSupported, true);
   assert.equal(restoredMessage.externalAgent?.recoveryState, "resume-available");
+  assert.deepEqual(restoredMessage.externalAgent?.usage, resumed.usage);
   assert.deepEqual(restoredMessage.artifactIds, ["artifact-a"], "history exposes only trusted Artifact Domain ids");
 
   // Task isolation: task-1 history must not leak task-2 session/cwd/artifacts.

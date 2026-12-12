@@ -102,6 +102,7 @@ export function bindAgentEvents(
                           recoveryState: event.recoveryState,
                           verificationStatus: event.verificationStatus,
                           outputCursor: event.outputCursor,
+                          usage: event.usage,
                         },
                         artifactIds: event.artifactRefs.length
                           ? [

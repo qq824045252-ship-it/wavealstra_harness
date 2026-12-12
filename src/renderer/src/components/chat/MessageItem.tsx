@@ -14,6 +14,7 @@ import DotsTodoCard from "./DotsTodoCard";
 import { stripInjectedUserPromptTail, userPromptDisplayText } from "@shared/user-prompt-display";
 import { selectionLabelsFromPrompt } from "@shared/selection-display";
 import { requestUserInputDisplayText } from "@shared/request-user-input-fallback";
+import { formatTokenCount } from "@shared/token-format";
 import { useDismissOnClickOutside } from "@/hooks/useDismissOnClickOutside";
 import { layoutRect, layoutViewportSize, placeFixedMenu, type FixedMenuPlacement } from "@/lib/placeFixedMenu";
 import { taskHasActiveExecution } from "@/utils/taskFilters";
@@ -482,6 +483,8 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
   const workerFinal = workerFinals.length === 1 ? workerFinals[0] : undefined;
   const exactDotsJson = literalDotsJson(message.dotsDelivery?.kind === "conclusion" ? message.dotsDelivery.text
     : workerFinal?.type === "text" ? workerFinal.text : undefined);
+  const externalUsage = message.externalAgent?.usage;
+  const externalUncached = externalUsage ? Math.max(0, externalUsage.inputTokens - externalUsage.cachedReadTokens) : undefined;
   const openLocalAbsoluteFile = useAppStore((s) => s.openLocalAbsoluteFile);
   const openWorkspaceFile = useAppStore((s) => s.openWorkspaceFile);
   const currentTask = useAppStore((s) => s.tasks.find((t) => t.id === (taskId || s.activeTaskId)));
@@ -856,6 +859,14 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
                 {message.externalAgent.recoveryState === "resume-available" && <span className="assistant-source-badge">可恢复</span>}
                 {message.externalAgent.recoveryState === "new-run-required" && <span className="assistant-source-badge">需新执行</span>}
                 {message.externalAgent.verificationStatus === "workspace_observed" && <span className="assistant-source-badge" title="仅表示 MyBuddy 已观察工作目录并登记产物，不表示业务结果正确">工作目录已观察</span>}
+                {externalUsage && (
+                  <span
+                    className="assistant-source-badge"
+                    title={`输入 ${formatTokenCount(externalUsage.inputTokens)} · 缓存读 ${formatTokenCount(externalUsage.cachedReadTokens)} · 输出 ${formatTokenCount(externalUsage.outputTokens)}${externalUsage.reasoningTokens ? ` · 推理 ${formatTokenCount(externalUsage.reasoningTokens)}` : ""}`}
+                  >
+                    耗时 {message.durationLabel ?? "—"} · 未缓存 {formatTokenCount(externalUncached ?? 0)}
+                  </span>
+                )}
               </>
             ) : (
               message.dotsDelivery?.presentation === "report"

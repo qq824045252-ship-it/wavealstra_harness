@@ -58,6 +58,15 @@ export interface DelegatedRunCapabilitiesDto {
   resumeSupported: boolean;
 }
 
+/** ACP PromptResponse.usage: per prompt, aggregated across its model turns. */
+export interface DelegatedRunUsageDto {
+  inputTokens: number;
+  cachedReadTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+}
+
 export interface DelegatedRunVerificationDto {
   status: DelegatedRunVerificationStatus;
   /** Observation/verification evidence only; never implies business correctness. */
@@ -341,6 +350,7 @@ export interface ExternalAgentRunDto {
   diagnostics: DelegatedRunDiagnosticsDto;
   continuedFromRunId?: string;
   continuationMode?: ExternalAgentContinuationMode;
+  usage?: DelegatedRunUsageDto;
 }
 
 export interface ExternalAgentHistoryDto {
@@ -362,6 +372,7 @@ export interface ExternalAgentUiEvent {
   verificationStatus: DelegatedRunVerificationStatus;
   outputCursor: number;
   artifactRefs: string[];
+  usage?: DelegatedRunUsageDto;
   patch: AgentUiPatch;
 }
 
