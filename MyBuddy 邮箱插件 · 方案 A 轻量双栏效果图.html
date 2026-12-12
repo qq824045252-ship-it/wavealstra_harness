@@ -1,0 +1,2111 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MyBuddy 邮箱插件 · 方案 A 轻量双栏效果图</title>
+  <style>
+    :root {
+      --bg-app: #f7f7f5;
+      --bg-rail: #f0f0ec;
+      --bg-list: #fafaf8;
+      --bg-detail: #ffffff;
+      --bg-elevated: #ffffff;
+      --bg-hover: rgba(15, 23, 42, 0.045);
+      --bg-selected: rgba(37, 99, 235, 0.08);
+      --bg-input: rgba(15, 23, 42, 0.045);
+      --bg-pill: rgba(15, 23, 42, 0.06);
+      --border: rgba(15, 23, 42, 0.08);
+      --border-strong: rgba(15, 23, 42, 0.14);
+      --fg: #18181b;
+      --fg-secondary: #52525b;
+      --fg-muted: #8a8a93;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.10);
+      --accent-ink: #ffffff;
+      --star: #eab308;
+      --danger: #dc2626;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+      --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.10), 0 1px 3px rgba(15, 23, 42, 0.06);
+      --shadow-lg: 0 18px 42px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.08);
+      --list-width: 356px;
+      --font-ui: "Inter", "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    html[data-theme="dark"] {
+      --bg-app: #111215;
+      --bg-rail: #0d0e11;
+      --bg-list: #15171b;
+      --bg-detail: #181a1f;
+      --bg-elevated: #1f2228;
+      --bg-hover: rgba(255, 255, 255, 0.055);
+      --bg-selected: rgba(96, 165, 250, 0.14);
+      --bg-input: rgba(255, 255, 255, 0.06);
+      --bg-pill: rgba(255, 255, 255, 0.08);
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.15);
+      --fg: #f4f4f5;
+      --fg-secondary: #a1a1aa;
+      --fg-muted: #71717a;
+      --accent: #60a5fa;
+      --accent-soft: rgba(96, 165, 250, 0.15);
+      --accent-ink: #0b1120;
+      --star: #facc15;
+      --danger: #f87171;
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+      --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.45);
+      --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.6);
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: var(--bg-app);
+      color: var(--fg);
+      font-family: var(--font-ui);
+      font-size: 13.5px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, textarea, select {
+      font: inherit;
+      color: inherit;
+    }
+
+    /* App Shell */
+    .app-shell {
+      display: flex;
+      height: 100vh;
+      width: 100vw;
+      overflow: hidden;
+    }
+
+    /* Leftmost MyBuddy DesktopRail */
+    .rail {
+      width: 54px;
+      flex: none;
+      background: var(--bg-rail);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 12px 0;
+      gap: 6px;
+      user-select: none;
+    }
+    .rail-brand {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #2563eb, #6366f1);
+      color: #fff;
+      font-weight: 700;
+      font-size: 13px;
+      display: grid;
+      place-items: center;
+      margin-bottom: 10px;
+      letter-spacing: -0.02em;
+      box-shadow: var(--shadow-sm);
+    }
+    .rail-btn {
+      position: relative;
+      width: 36px;
+      height: 36px;
+      border: 0;
+      border-radius: 10px;
+      background: transparent;
+      color: var(--fg-secondary);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .rail-btn:hover { background: var(--bg-hover); color: var(--fg); }
+    .rail-btn.is-active {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .rail-badge {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      min-width: 15px;
+      height: 15px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-size: 10px;
+      font-weight: 600;
+      display: grid;
+      place-items: center;
+      line-height: 1;
+    }
+    .rail-spacer { flex: 1; }
+
+    /* Main 2-Pane Mailbox Workspace (Option A: No Secondary Sidebar!) */
+    .workspace {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      position: relative;
+      background: var(--bg-detail);
+    }
+
+    /* Pane 1: Lightweight Stream List */
+    .stream-pane {
+      width: var(--list-width);
+      min-width: 280px;
+      max-width: 520px;
+      flex: none;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-list);
+      border-right: 1px solid var(--border);
+      position: relative;
+      min-height: 0;
+    }
+
+    .stream-head {
+      padding: 12px 12px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      flex: none;
+    }
+
+    .stream-top-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* Account / Group Switcher Pill */
+    .account-switcher-wrap {
+      position: relative;
+      min-width: 0;
+      flex: 1;
+    }
+    .account-switcher {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      max-width: 100%;
+      height: 30px;
+      padding: 0 9px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--fg);
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 120ms ease;
+    }
+    .account-switcher:hover { background: var(--bg-hover); }
+    .account-switcher .label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex: none;
+      display: inline-block;
+    }
+
+    .stream-actions {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      flex: none;
+    }
+
+    .icon-btn {
+      width: 28px;
+      height: 28px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--fg-secondary);
+      display: inline-grid;
+      place-items: center;
+      cursor: pointer;
+      transition: background 110ms ease, color 110ms ease, transform 80ms ease;
+    }
+    .icon-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
+    .icon-btn:active:not(:disabled) { transform: scale(0.94); }
+    .icon-btn:disabled { opacity: 0.35; cursor: default; }
+    .icon-btn.is-accent { color: var(--accent); }
+    .icon-btn.is-spinning svg { animation: spin 750ms linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Full-width Minimal Search */
+    .search-box {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 8px;
+      background: var(--bg-input);
+      border: 1px solid transparent;
+      transition: border-color 120ms ease, background 120ms ease;
+    }
+    .search-box:focus-within {
+      background: var(--bg-elevated);
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent-soft);
+    }
+    .search-box svg { color: var(--fg-muted); flex: none; }
+    .search-box input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      background: transparent;
+      outline: none;
+      font-size: 13px;
+    }
+    .search-box input::placeholder { color: var(--fg-muted); }
+    .search-kbd {
+      font-size: 11px;
+      color: var(--fg-muted);
+      padding: 1px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      line-height: 1.3;
+    }
+    .search-clear {
+      border: 0;
+      background: transparent;
+      color: var(--fg-muted);
+      cursor: pointer;
+      padding: 0 2px;
+      font-size: 14px;
+      line-height: 1;
+    }
+    .search-clear:hover { color: var(--fg); }
+
+    /* Slim View Tabs OR Bulk Action Bar */
+    .tabs-bar {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      border-bottom: 1px solid var(--border);
+      padding: 0 12px;
+      height: 34px;
+      flex: none;
+    }
+    .tab-btn {
+      position: relative;
+      height: 34px;
+      padding: 0 9px;
+      border: 0;
+      background: transparent;
+      color: var(--fg-secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: color 120ms ease;
+    }
+    .tab-btn:hover { color: var(--fg); }
+    .tab-btn.is-active { color: var(--fg); font-weight: 600; }
+    .tab-btn.is-active::after {
+      content: "";
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      bottom: 0;
+      height: 2px;
+      border-radius: 2px 2px 0 0;
+      background: var(--accent);
+    }
+    .tab-count {
+      font-size: 11px;
+      color: var(--fg-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .tab-btn.is-active .tab-count { color: var(--accent); }
+
+    .bulk-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+      font-size: 12.5px;
+    }
+    .bulk-bar strong { font-weight: 600; margin-right: 4px; }
+    .bulk-pill {
+      border: 0;
+      background: var(--bg-pill);
+      color: var(--fg);
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 110ms ease;
+    }
+    .bulk-pill:hover { background: var(--border-strong); }
+    .bulk-spacer { flex: 1; }
+
+    /* Message Rows */
+    .rows-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 6px 6px 14px;
+    }
+    .mail-row {
+      position: relative;
+      padding: 10px 11px 10px 26px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: background 100ms ease;
+      margin-bottom: 2px;
+      user-select: none;
+    }
+    .mail-row:hover { background: var(--bg-hover); }
+    .mail-row.is-selected { background: var(--bg-selected); }
+
+    /* Left Indicator: Unread Dot by default, Checkbox on Hover/Checked */
+    .row-left-slot {
+      position: absolute;
+      left: 8px;
+      top: 13px;
+      width: 14px;
+      height: 14px;
+      display: grid;
+      place-items: center;
+    }
+    .unread-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      transition: opacity 100ms ease;
+    }
+    .row-check {
+      position: absolute;
+      inset: 0;
+      border: 1.5px solid var(--border-strong);
+      border-radius: 4px;
+      background: var(--bg-elevated);
+      display: grid;
+      place-items: center;
+      font-size: 10px;
+      color: var(--accent-ink);
+      opacity: 0;
+      cursor: pointer;
+      padding: 0;
+      transition: opacity 100ms ease, background 100ms ease, border-color 100ms ease;
+    }
+    .mail-row:hover .row-check,
+    .mail-row.is-checked .row-check,
+    .rows-scroll.is-selecting .row-check {
+      opacity: 1;
+    }
+    .mail-row:hover .unread-dot,
+    .mail-row.is-checked .unread-dot,
+    .rows-scroll.is-selecting .unread-dot {
+      opacity: 0;
+    }
+    .row-check.is-on {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+
+    /* 3-Line Clean Typography */
+    .row-line-1 {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .row-sender {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 13px;
+      color: var(--fg-secondary);
+      font-weight: 500;
+    }
+    .mail-row.is-unread .row-sender {
+      color: var(--fg);
+      font-weight: 650;
+    }
+    .row-time {
+      flex: none;
+      font-size: 11.5px;
+      color: var(--fg-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .row-line-2 {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      margin-top: 2px;
+      min-width: 0;
+    }
+    .row-subject {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 13px;
+      color: var(--fg);
+      font-weight: 450;
+    }
+    .mail-row.is-unread .row-subject { font-weight: 600; }
+    .row-meta-icons {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex: none;
+      color: var(--fg-muted);
+    }
+    .row-star-static { color: var(--star); }
+    .row-line-3 {
+      margin-top: 2px;
+      font-size: 12px;
+      color: var(--fg-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Hover Quick Actions (Progressive Disclosure!) */
+    .row-hover-actions {
+      position: absolute;
+      right: 8px;
+      top: 7px;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px 3px;
+      border-radius: 7px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 100ms ease;
+    }
+    .mail-row:hover .row-hover-actions {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .mail-row:hover .row-time { opacity: 0; }
+    .row-qa-btn {
+      width: 24px;
+      height: 24px;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--fg-secondary);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+    .row-qa-btn:hover { background: var(--bg-hover); color: var(--fg); }
+    .row-qa-btn.is-starred { color: var(--star); }
+
+    .load-more-btn {
+      width: 100%;
+      margin-top: 6px;
+      padding: 7px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--fg-muted);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .load-more-btn:hover { background: var(--bg-hover); color: var(--fg); }
+
+    .empty-state {
+      padding: 48px 20px;
+      text-align: center;
+      color: var(--fg-muted);
+      font-size: 13px;
+    }
+
+    /* Resize Handle (CSS var driven, zero jank) */
+    .resize-handle {
+      position: absolute;
+      top: 0;
+      right: -3px;
+      bottom: 0;
+      width: 6px;
+      cursor: col-resize;
+      z-index: 5;
+    }
+    .resize-handle:hover::after,
+    .resize-handle.is-dragging::after {
+      content: "";
+      position: absolute;
+      left: 2px;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: var(--accent);
+      opacity: 0.55;
+    }
+
+    /* Pane 2: Borderless Single-Scroll Reading Pane */
+    .detail-pane {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-detail);
+      position: relative;
+      min-height: 0;
+    }
+
+    /* Minimal Top Action Bar (4 anchors instead of 8 boxed buttons) */
+    .detail-toolbar {
+      height: 48px;
+      flex: none;
+      padding: 0 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .primary-reply-btn {
+      height: 29px;
+      padding: 0 12px;
+      border: 0;
+      border-radius: 7px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-size: 12.5px;
+      font-weight: 550;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      transition: opacity 120ms ease, transform 80ms ease;
+    }
+    .primary-reply-btn:hover { opacity: 0.92; }
+    .primary-reply-btn:active { transform: scale(0.96); }
+
+    .toolbar-divider {
+      width: 1px;
+      height: 16px;
+      background: var(--border);
+      margin: 0 4px;
+    }
+
+    /* Unified AI Pill Dropdown */
+    .ai-menu-wrap { position: relative; }
+    .ai-pill-btn {
+      height: 29px;
+      padding: 0 10px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--bg-elevated);
+      color: var(--fg);
+      font-size: 12.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      transition: background 110ms ease, border-color 110ms ease;
+    }
+    .ai-pill-btn:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+    .ai-pill-btn svg.sparkle { color: #8b5cf6; }
+
+    .toolbar-spacer { flex: 1; }
+
+    /* Single Scrollable Document Surface */
+    .detail-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 24px 32px 36px;
+    }
+    .detail-inner {
+      max-width: 740px;
+      margin: 0 auto;
+    }
+    .detail-subject {
+      margin: 0 0 12px;
+      font-size: 20px;
+      font-weight: 650;
+      letter-spacing: -0.015em;
+      line-height: 1.35;
+      color: var(--fg);
+    }
+
+    /* Collapsed 1-Line Sender Meta (Expandable) */
+    .sender-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 0 16px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+      user-select: none;
+    }
+    .avatar {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      font-size: 12px;
+      font-weight: 600;
+      color: #fff;
+      flex: none;
+    }
+    .sender-summary {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .sender-name { font-weight: 600; font-size: 13.5px; color: var(--fg); }
+    .sender-to { font-size: 12.5px; color: var(--fg-muted); }
+    .sender-time { font-size: 12px; color: var(--fg-muted); margin-left: auto; flex: none; }
+    .sender-details {
+      margin: 0 0 16px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--bg-list);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--fg-secondary);
+      display: grid;
+      grid-template-columns: 52px 1fr;
+      gap: 4px 10px;
+    }
+    .sender-details dt { color: var(--fg-muted); }
+    .sender-details dd { margin: 0; word-break: break-all; }
+
+    /* Conditional External Image Notice */
+    .remote-img-bar {
+      margin-top: 14px;
+      padding: 7px 11px;
+      border-radius: 8px;
+      background: var(--bg-list);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--fg-secondary);
+    }
+    .link-btn {
+      border: 0;
+      background: transparent;
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+    .link-btn:hover { background: var(--accent-soft); }
+
+    /* Inline AI Result Card */
+    .ai-result-card {
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: color-mix(in srgb, #8b5cf6 7%, var(--bg-detail));
+      border: 1px solid color-mix(in srgb, #8b5cf6 22%, var(--border));
+      font-size: 13px;
+    }
+    .ai-result-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #7c3aed;
+    }
+    html[data-theme="dark"] .ai-result-head { color: #c4b5fd; }
+
+    /* Borderless Email Body (No 70vh iframe trap!) */
+    .email-body {
+      margin-top: 18px;
+      font-size: 14px;
+      line-height: 1.72;
+      color: var(--fg);
+      word-break: break-word;
+    }
+    .email-body p { margin: 0 0 12px; }
+    .email-body.is-paper {
+      background: #ffffff;
+      color: #1f2937;
+      padding: 20px 22px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+    .paper-toggle-row {
+      display: flex;
+      justify-content: flex-end;
+      margin-top: 10px;
+    }
+    .mock-banner-img {
+      margin: 12px 0;
+      padding: 18px 20px;
+      border-radius: 10px;
+      background: linear-gradient(120deg, #1d4ed8, #4f46e5);
+      color: #fff;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* Attachments (On-demand chips) */
+    .attachments-row {
+      margin-top: 20px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .att-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-list);
+      font-size: 12px;
+      cursor: pointer;
+      transition: border-color 110ms ease, background 110ms ease;
+    }
+    .att-chip:hover { border-color: var(--border-strong); background: var(--bg-hover); }
+    .att-size { color: var(--fg-muted); font-size: 11px; }
+
+    /* Docked Bottom Quick-Reply Drawer (Always visible on click!) */
+    .reply-dock {
+      flex: none;
+      border-top: 1px solid var(--border);
+      background: var(--bg-list);
+      padding: 12px 24px 14px;
+      box-shadow: 0 -6px 20px rgba(15, 23, 42, 0.04);
+      animation: slideUp 140ms ease-out;
+    }
+    @keyframes slideUp {
+      from { transform: translateY(10px); opacity: 0; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+    .reply-dock-inner { max-width: 740px; margin: 0 auto; }
+    .reply-dock-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+      font-size: 12px;
+      color: var(--fg-secondary);
+    }
+    .reply-textarea {
+      width: 100%;
+      min-height: 76px;
+      max-height: 180px;
+      resize: vertical;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      background: var(--bg-elevated);
+      padding: 9px 11px;
+      font-size: 13.5px;
+      outline: none;
+    }
+    .reply-textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+    .reply-dock-foot {
+      margin-top: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* Dropdown Popovers */
+    .popover {
+      position: absolute;
+      top: calc(100% + 5px);
+      left: 0;
+      min-width: 220px;
+      padding: 5px;
+      border-radius: 10px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-md);
+      z-index: 40;
+    }
+    .popover.align-right { left: auto; right: 0; }
+    .pop-section {
+      padding: 5px 9px 3px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--fg-muted);
+    }
+    .pop-item {
+      width: 100%;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      padding: 7px 9px;
+      font-size: 12.5px;
+      color: var(--fg);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      text-align: left;
+    }
+    .pop-item:hover { background: var(--bg-hover); }
+    .pop-item.is-active { background: var(--accent-soft); color: var(--accent); font-weight: 550; }
+    .pop-item .meta { margin-left: auto; font-size: 11px; color: var(--fg-muted); }
+    .pop-divider { height: 1px; background: var(--border); margin: 4px 2px; }
+
+    /* Compact Floating Compose Card (Bottom-Right, Non-blocking) */
+    .compose-float {
+      position: fixed;
+      right: 22px;
+      bottom: 18px;
+      width: min(440px, calc(100vw - 32px));
+      border-radius: 12px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-lg);
+      z-index: 50;
+      overflow: hidden;
+      animation: slideUp 150ms ease-out;
+    }
+    .compose-head {
+      padding: 10px 14px;
+      background: var(--bg-list);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .compose-body {
+      padding: 10px 14px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .compose-field {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 6px;
+      font-size: 12.5px;
+    }
+    .compose-field label { color: var(--fg-muted); width: 42px; flex: none; }
+    .compose-field input, .compose-field select {
+      flex: 1;
+      border: 0;
+      background: transparent;
+      outline: none;
+      font-size: 13px;
+    }
+    .compose-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 4px;
+    }
+
+    /* Slide-over Settings Drawer (Replaces Permanent Heavy Sidebar Management) */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.24);
+      z-index: 60;
+      display: flex;
+      justify-content: flex-end;
+    }
+    .drawer-panel {
+      width: min(360px, 92vw);
+      height: 100%;
+      background: var(--bg-elevated);
+      border-left: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-lg);
+      display: flex;
+      flex-direction: column;
+      padding: 16px 18px;
+      gap: 14px;
+      overflow-y: auto;
+    }
+    .drawer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .drawer-head h3 { margin: 0; font-size: 15px; font-weight: 650; }
+    .drawer-card {
+      padding: 10px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--bg-list);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .drawer-card-info { flex: 1; min-width: 0; }
+    .drawer-card-info strong { display: block; font-size: 13px; }
+    .drawer-card-info small { color: var(--fg-muted); font-size: 11.5px; }
+    .drawer-select {
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      background: var(--bg-elevated);
+      padding: 3px 6px;
+      font-size: 12px;
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 20px;
+      transform: translateX(-50%);
+      padding: 8px 14px;
+      border-radius: 9px;
+      background: #18181b;
+      color: #fafafa;
+      font-size: 12.5px;
+      box-shadow: var(--shadow-md);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      z-index: 80;
+    }
+    html[data-theme="dark"] .toast {
+      background: #f4f4f5;
+      color: #18181b;
+    }
+    .toast-undo {
+      border: 0;
+      background: transparent;
+      color: #60a5fa;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 0;
+    }
+    html[data-theme="dark"] .toast-undo { color: #2563eb; }
+
+    /* Responsive fallback for narrow preview */
+    @media (max-width: 720px) {
+      .stream-pane { width: 100% !important; max-width: none; }
+      .detail-pane { display: none; }
+      .workspace.mobile-reading .stream-pane { display: none; }
+      .workspace.mobile-reading .detail-pane { display: flex; }
+      .mobile-back-btn { display: inline-grid !important; }
+    }
+    .mobile-back-btn { display: none; }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- MyBuddy Native Slim Rail -->
+    <nav class="rail" aria-label="MyBuddy 主导航">
+      <div class="rail-brand" title="MyBuddy">M</div>
+      <button type="button" class="rail-btn" title="对话（演示占位）" id="railChat">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      </button>
+      <button type="button" class="rail-btn" title="Dots 追踪（演示占位）" id="railDots">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><path d="M10.4 13.6 6.4 17.6M17.6 6.4l-4 4"/></svg>
+      </button>
+      <button type="button" class="rail-btn is-active" title="邮箱" id="railMail">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+        <span class="rail-badge" id="railUnreadBadge">3</span>
+      </button>
+      <button type="button" class="rail-btn" title="笔记（演示占位）" id="railNotes">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+      </button>
+      <div class="rail-spacer"></div>
+      <button type="button" class="rail-btn" id="themeToggle" title="切换浅色 / 深色模式">
+        <svg id="themeIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+      </button>
+    </nav>
+
+    <!-- Option A: Clean 2-Pane Workspace (No Secondary Sidebar) -->
+    <main class="workspace" id="workspace">
+      <!-- Left Pane: Stream -->
+      <section class="stream-pane" aria-label="邮件列表">
+        <header class="stream-head">
+          <div class="stream-top-row">
+            <div class="account-switcher-wrap">
+              <button type="button" class="account-switcher" id="accountSwitcherBtn" aria-expanded="false">
+                <span class="dot" id="switcherDot" style="background: var(--accent)"></span>
+                <span class="label" id="switcherLabel">全部邮箱</span>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="popover" id="accountPopover" hidden></div>
+            </div>
+            <div class="stream-actions">
+              <button type="button" class="icon-btn" id="syncBtn" title="同步邮件">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+              </button>
+              <button type="button" class="icon-btn is-accent" id="composeBtn" title="写邮件">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              </button>
+              <button type="button" class="icon-btn" id="settingsBtn" title="账号与分组管理">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="search-box">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input type="text" id="searchInput" placeholder="搜索发件人、主题或正文…" aria-label="搜索邮件" />
+            <button type="button" class="search-clear" id="searchClearBtn" hidden aria-label="清空搜索">×</button>
+            <span class="search-kbd" id="searchKbd">/</span>
+          </div>
+        </header>
+
+        <div class="tabs-bar" id="tabsBar"></div>
+
+        <div class="rows-scroll" id="rowsScroll" role="listbox" aria-label="邮件流"></div>
+
+        <div class="resize-handle" id="resizeHandle" title="拖动调整列表宽度"></div>
+      </section>
+
+      <!-- Right Pane: Borderless Reading Area -->
+      <section class="detail-pane" aria-label="邮件阅读区">
+        <header class="detail-toolbar">
+          <button type="button" class="icon-btn mobile-back-btn" id="mobileBackBtn" title="返回列表">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <button type="button" class="primary-reply-btn" id="replyBtn">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
+            回复
+          </button>
+
+          <button type="button" class="icon-btn" id="archiveBtn" title="归档（快捷键 e）">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>
+          </button>
+          <button type="button" class="icon-btn" id="starBtn" title="星标（快捷键 s）">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          </button>
+
+          <div class="toolbar-divider"></div>
+
+          <!-- Unified AI Dropdown Pill -->
+          <div class="ai-menu-wrap">
+            <button type="button" class="ai-pill-btn" id="aiMenuBtn" aria-expanded="false">
+              <svg class="sparkle" width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.1 6.4L20.5 10.5l-6.4 2.1L12 19l-2.1-6.4-6.4-2.1 6.4-2.1L12 2z"/></svg>
+              AI
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="popover" id="aiPopover" hidden>
+              <button type="button" class="pop-item" data-ai="draft">✦ AI 起草回复</button>
+              <button type="button" class="pop-item" data-ai="translate">✦ AI 翻译正文</button>
+              <div class="pop-divider"></div>
+              <button type="button" class="pop-item" data-ai="task">转成 MyBuddy 任务</button>
+              <button type="button" class="pop-item" data-ai="dots">交给 Dots 持续追踪</button>
+            </div>
+          </div>
+
+          <div class="toolbar-spacer"></div>
+
+          <button type="button" class="icon-btn" id="prevBtn" title="上一封（k）">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <button type="button" class="icon-btn" id="nextBtn" title="下一封（j）">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+          </button>
+        </header>
+
+        <div class="detail-scroll" id="detailScroll"></div>
+
+        <!-- Docked Quick Reply Drawer -->
+        <div class="reply-dock" id="replyDock" hidden>
+          <div class="reply-dock-inner">
+            <div class="reply-dock-head">
+              <span id="replyToLabel">回复：</span>
+              <button type="button" class="icon-btn" id="closeReplyBtn" title="收起（Esc）">×</button>
+            </div>
+            <textarea class="reply-textarea" id="replyTextarea" placeholder="输入回复内容…（⌘/Ctrl + Enter 发送）"></textarea>
+            <div class="reply-dock-foot">
+              <button type="button" class="link-btn" id="replyAiFillBtn">✦ 用 AI 帮写一版</button>
+              <div style="display:flex;gap:8px;align-items:center">
+                <button type="button" class="link-btn" id="cancelReplyBtn" style="color:var(--fg-secondary)">取消</button>
+                <button type="button" class="primary-reply-btn" id="sendReplyBtn">发送</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Compact Floating Compose Card (Non-blocking) -->
+  <div class="compose-float" id="composeFloat" hidden>
+    <div class="compose-head">
+      <span>新邮件</span>
+      <button type="button" class="icon-btn" id="closeComposeBtn" title="关闭">×</button>
+    </div>
+    <div class="compose-body">
+      <div class="compose-field">
+        <label for="composeFrom">发件</label>
+        <select id="composeFrom"></select>
+      </div>
+      <div class="compose-field">
+        <label for="composeTo">收件</label>
+        <input id="composeTo" type="email" placeholder="name@example.com" />
+      </div>
+      <div class="compose-field">
+        <label for="composeSubject">主题</label>
+        <input id="composeSubject" type="text" placeholder="邮件主题" />
+      </div>
+      <textarea class="reply-textarea" id="composeBody" placeholder="写点什么…" style="min-height:110px"></textarea>
+      <div class="compose-foot">
+        <span style="font-size:11.5px;color:var(--fg-muted)">轻量浮窗，不遮挡左侧阅读</span>
+        <button type="button" class="primary-reply-btn" id="sendComposeBtn">发送邮件</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Slide-over Settings Drawer (Account & Group Management tucked away) -->
+  <div class="drawer-backdrop" id="settingsDrawer" hidden>
+    <div class="drawer-panel" role="dialog" aria-label="账号与分组管理">
+      <div class="drawer-head">
+        <h3>账号与分组管理</h3>
+        <button type="button" class="icon-btn" id="closeSettingsBtn" title="关闭">×</button>
+      </div>
+      <p style="margin:0;font-size:12px;color:var(--fg-muted)">
+        低频管理功能全部收在这里，日常收发界面零干扰。你可以随时切换账号所属分组或接入新邮箱。
+      </p>
+      <div id="drawerAccountsList" style="display:flex;flex-direction:column;gap:8px"></div>
+      <div style="display:flex;gap:8px;margin-top:4px">
+        <button type="button" class="primary-reply-btn" id="mockAddAccountBtn" style="flex:1;justify-content:center">+ 添加邮箱账号</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast" id="toast" hidden>
+    <span id="toastText"></span>
+    <button type="button" class="toast-undo" id="toastUndoBtn" hidden>撤销</button>
+  </div>
+
+  <script>
+    const GROUPS = [
+      { id: "work", name: "工作", color: "#2563eb" },
+      { id: "personal", name: "个人", color: "#10b981" },
+    ];
+
+    const ACCOUNTS = [
+      { id: "acc-work", label: "公司主邮箱", email: "founder@wavealstra.com", groupId: "work", color: "#2563eb", protocol: "IMAP" },
+      { id: "acc-gmail", label: "Gmail", email: "alex.chen@gmail.com", groupId: "personal", color: "#10b981", protocol: "Gmail" },
+      { id: "acc-outlook", label: "Outlook 商务", email: "bd@wavealstra.com", groupId: "work", color: "#f59e0b", protocol: "Outlook" },
+    ];
+
+    const INITIAL_MESSAGES = [
+      {
+        id: "m1",
+        accountId: "acc-work",
+        folder: "inbox",
+        unread: true,
+        starred: true,
+        fromName: "张工 · 硬件组",
+        fromEmail: "zhang@wavealstra.com",
+        to: "founder@wavealstra.com",
+        cc: "rd-team@wavealstra.com",
+        subject: "AFE 本安板 V2.3 打样评审纪要与 BOM 确认",
+        snippet: "已经按昨天讨论把隔离光耦换成了备选料，整体单板成本下降 11%，附件是更新后的 BOM 与热成像截图…",
+        time: "14:22",
+        fullTime: "今天 14:22",
+        hasRemoteImages: false,
+        isRichHtml: false,
+        attachments: [
+          { id: "a1", name: "AFE_V2.3_BOM_Final.xlsx", size: "428 KB" },
+          { id: "a2", name: "thermal_capture_48h.png", size: "1.8 MB" },
+        ],
+        body: [
+          "Hi，",
+          "昨天评审的 AFE 本安板 V2.3 已经完成了第二轮修改，主要变更如下：",
+          "1. 隔离链路替换为国产替代料号，交期从 8 周缩短到 10 天，单板成本下降约 11%。",
+          "2. 连续 48 小时满载温升测试最高点控制在 46.2℃，余量充足。",
+          "如果没问题，我明天上午发给贴片厂排首批 20 片工程样板。附件按需点击才会下载，不会拖慢你打开邮件的速度。"
+        ],
+        translation: null,
+      },
+      {
+        id: "m2",
+        accountId: "acc-gmail",
+        folder: "inbox",
+        unread: true,
+        starred: false,
+        fromName: "Linear",
+        fromEmail: "notifications@linear.app",
+        to: "alex.chen@gmail.com",
+        cc: "",
+        subject: "Weekly Digest: 12 issues shipped in WaveAlstra Harness",
+        snippet: "Your team completed 12 issues this week. Highlights: unified mailbox IPC contract, compaction v2…",
+        time: "11:05",
+        fullTime: "今天 11:05",
+        hasRemoteImages: true,
+        isRichHtml: true,
+        attachments: [],
+        body: [
+          "This week your team shipped 12 issues across MyBuddy and SourceHarness.",
+          "Key highlights include unified mailbox IPC contracts, faster SQLite FTS indexing, and zero-flicker optimistic interactions.",
+          "Open Linear to review the remaining 4 items scheduled for next Monday's milestone."
+        ],
+        translation: "本周你的团队在 MyBuddy 和 SourceHarness 共交付了 12 个议题。重点进展包括统一邮箱 IPC 契约、更快的 SQLite 全文索引，以及零闪烁的乐观交互优化。点击打开 Linear 查看下周一里程碑剩余的 4 项任务。",
+      },
+      {
+        id: "m3",
+        accountId: "acc-outlook",
+        folder: "inbox",
+        unread: true,
+        starred: false,
+        fromName: "王经理 · 华东渠道",
+        fromEmail: "wang.sales@partner-inst.cn",
+        to: "bd@wavealstra.com",
+        cc: "founder@wavealstra.com",
+        subject: "关于下周三苏州化工厂现场试用安排",
+        snippet: "客户那边确认了周三上午 9:30 可以进厂做在线比对测试，需要我们提前提供防爆合格证扫描件…",
+        time: "昨天",
+        fullTime: "昨天 17:48",
+        hasRemoteImages: false,
+        isRichHtml: false,
+        attachments: [
+          { id: "a3", name: "入厂安全须知.pdf", size: "612 KB" },
+        ],
+        body: [
+          "您好，",
+          "苏州园区化工厂的仪表科刚刚确认，下周三（12 月 16 日）上午 9:30 可以安排样机上管线做在线比对测试。",
+          "进厂前一天需要提前把防爆合格证、测试人员身份证信息发给安环部备案。麻烦确认下我们这边谁带队过去？"
+        ],
+        translation: null,
+      },
+      {
+        id: "m4",
+        accountId: "acc-work",
+        folder: "inbox",
+        unread: false,
+        starred: true,
+        fromName: "GitHub",
+        fromEmail: "noreply@github.com",
+        to: "founder@wavealstra.com",
+        cc: "",
+        subject: "[wavealstra_harness] PR #84 merged: feat(mailbox) unified module",
+        snippet: "Merged 56 files (+15833 / -432) into main. All 5 mailbox test suites and architecture invariants passed.",
+        time: "周二",
+        fullTime: "12月8日 21:14",
+        hasRemoteImages: false,
+        isRichHtml: false,
+        attachments: [],
+        body: [
+          "Pull Request #84 has been merged into origin/main.",
+          "Checks passed: typecheck, mail-repository, mail-adapters, mail-oauth, mail-ipc-contract, mailbox-ui, lint:invariants."
+        ],
+        translation: "PR #84 已合并至 origin/main。所有检查项均已通过：typecheck、五个邮箱专项测试、以及架构不变量检查。",
+      },
+      {
+        id: "m5",
+        accountId: "acc-gmail",
+        folder: "inbox",
+        unread: false,
+        starred: false,
+        fromName: "阿里云账单",
+        fromEmail: "billing@notice.aliyun.com",
+        to: "alex.chen@gmail.com",
+        cc: "",
+        subject: "2026 年 11 月消费账单已生成",
+        snippet: "您 11 月份云资源总消费 ¥312.40，已自动从账户余额扣款，电子发票可在控制台一键开具。",
+        time: "12/05",
+        fullTime: "12月5日 09:00",
+        hasRemoteImages: false,
+        isRichHtml: false,
+        attachments: [],
+        body: [
+          "尊敬的用户，您 2026 年 11 月账单已出账，总计 ¥312.40（ECS + OSS 流量）。",
+          "如需开具增值税电子普通发票，可随时登录费用中心申请。"
+        ],
+        translation: null,
+      },
+      {
+        id: "m6",
+        accountId: "acc-work",
+        folder: "sent",
+        unread: false,
+        starred: false,
+        fromName: "我 → 实验室装修施工方",
+        fromEmail: "founder@wavealstra.com",
+        to: "li@renovation-hz.cn",
+        cc: "",
+        subject: "一楼两间侧屋强弱电点位图确认",
+        snippet: "附件是最终确认的研发室与测试室插座、网口及接地排布图，明天可以按图开槽。",
+        time: "12/03",
+        fullTime: "12月3日 16:30",
+        hasRemoteImages: false,
+        isRichHtml: false,
+        attachments: [],
+        body: [
+          "李工，",
+          "一楼两间侧屋的强弱电点位图已确认，测试室台面预留独立接地端子和 220V/16A 专线，明天可以进场按图开槽。"
+        ],
+        translation: null,
+      }
+    ];
+
+    const state = {
+      messages: INITIAL_MESSAGES.map(m => ({ ...m })),
+      filterScope: { type: "all", id: null }, // type: 'all' | 'group' | 'account'
+      tab: "all", // 'all' | 'unread' | 'starred' | 'sent'
+      search: "",
+      selectedId: "m1",
+      checkedIds: new Set(),
+      senderExpanded: false,
+      remoteImagesLoaded: new Set(),
+      paperModeIds: new Set(["m2"]),
+      aiCards: {}, // messageId -> { title, text }
+      replyOpen: false,
+      composeOpen: false,
+      settingsOpen: false,
+      extraLoaded: false,
+      lastArchived: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function getAccount(id) {
+      return ACCOUNTS.find(a => a.id === id) || ACCOUNTS[0];
+    }
+
+    function filteredMessages() {
+      return state.messages.filter(m => {
+        if (m.folder === "archive") return false;
+        if (state.tab === "sent") {
+          if (m.folder !== "sent") return false;
+        } else {
+          if (m.folder === "sent") return false;
+          if (state.tab === "unread" && !m.unread) return false;
+          if (state.tab === "starred" && !m.starred) return false;
+        }
+        if (state.filterScope.type === "account" && m.accountId !== state.filterScope.id) return false;
+        if (state.filterScope.type === "group") {
+          const acc = getAccount(m.accountId);
+          if (acc.groupId !== state.filterScope.id) return false;
+        }
+        if (state.search.trim()) {
+          const q = state.search.trim().toLowerCase();
+          const hay = `${m.fromName} ${m.subject} ${m.snippet} ${m.body.join(" ")}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function countUnread(scopeFn = () => true) {
+      return state.messages.filter(m => m.folder === "inbox" && m.unread && scopeFn(m)).length;
+    }
+
+    let toastTimer = null;
+    function showToast(text, withUndo = false) {
+      const el = $("toast");
+      $("toastText").textContent = text;
+      $("toastUndoBtn").hidden = !withUndo;
+      el.hidden = false;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.hidden = true; }, 3200);
+    }
+
+    function renderAll() {
+      renderRailBadge();
+      renderAccountSwitcher();
+      renderTabs();
+      renderRows();
+      renderDetail();
+      renderSettingsDrawer();
+    }
+
+    function renderRailBadge() {
+      const n = countUnread();
+      const badge = $("railUnreadBadge");
+      badge.textContent = String(n);
+      badge.hidden = n === 0;
+    }
+
+    function renderAccountSwitcher() {
+      const dot = $("switcherDot");
+      const label = $("switcherLabel");
+      if (state.filterScope.type === "all") {
+        dot.style.background = "var(--accent)";
+        label.textContent = "全部邮箱";
+      } else if (state.filterScope.type === "group") {
+        const g = GROUPS.find(x => x.id === state.filterScope.id);
+        dot.style.background = g ? g.color : "var(--accent)";
+        label.textContent = g ? `${g.name}分组` : "分组";
+      } else {
+        const a = getAccount(state.filterScope.id);
+        dot.style.background = a.color;
+        label.textContent = a.label;
+      }
+
+      const pop = $("accountPopover");
+      const allUnread = countUnread();
+      let html = `
+        <button type="button" class="pop-item ${state.filterScope.type === "all" ? "is-active" : ""}" data-scope="all">
+          <span class="dot" style="background:var(--accent)"></span>
+          <span>全部邮箱</span>
+          <span class="meta">${allUnread || ""}</span>
+        </button>
+        <div class="pop-divider"></div>
+        <div class="pop-section">按分组</div>
+      `;
+      GROUPS.forEach(g => {
+        const u = countUnread(m => getAccount(m.accountId).groupId === g.id);
+        const active = state.filterScope.type === "group" && state.filterScope.id === g.id;
+        html += `
+          <button type="button" class="pop-item ${active ? "is-active" : ""}" data-scope="group" data-id="${g.id}">
+            <span class="dot" style="background:${g.color}"></span>
+            <span>${g.name}</span>
+            <span class="meta">${u || ""}</span>
+          </button>
+        `;
+      });
+      html += `<div class="pop-divider"></div><div class="pop-section">按账号</div>`;
+      ACCOUNTS.forEach(a => {
+        const u = countUnread(m => m.accountId === a.id);
+        const active = state.filterScope.type === "account" && state.filterScope.id === a.id;
+        html += `
+          <button type="button" class="pop-item ${active ? "is-active" : ""}" data-scope="account" data-id="${a.id}">
+            <span class="dot" style="background:${a.color}"></span>
+            <span>${a.label}</span>
+            <span class="meta">${u || ""}</span>
+          </button>
+        `;
+      });
+      pop.innerHTML = html;
+    }
+
+    function renderTabs() {
+      const bar = $("tabsBar");
+      if (state.checkedIds.size > 0) {
+        bar.innerHTML = `
+          <div class="bulk-bar">
+            <strong>已选 ${state.checkedIds.size} 封</strong>
+            <button type="button" class="bulk-pill" data-bulk="read">已读</button>
+            <button type="button" class="bulk-pill" data-bulk="archive">归档</button>
+            <button type="button" class="bulk-pill" data-bulk="star">星标</button>
+            <div class="bulk-spacer"></div>
+            <button type="button" class="link-btn" data-bulk="clear" style="color:var(--fg-secondary)">取消</button>
+          </div>
+        `;
+        return;
+      }
+
+      const scopeCheck = (m) => {
+        if (state.filterScope.type === "account") return m.accountId === state.filterScope.id;
+        if (state.filterScope.type === "group") return getAccount(m.accountId).groupId === state.filterScope.id;
+        return true;
+      };
+      const unreadCount = countUnread(scopeCheck);
+      const starCount = state.messages.filter(m => m.folder === "inbox" && m.starred && scopeCheck(m)).length;
+      const tabs = [
+        { id: "all", label: "全部", count: 0 },
+        { id: "unread", label: "未读", count: unreadCount },
+        { id: "starred", label: "星标", count: starCount },
+        { id: "sent", label: "已发送", count: 0 },
+      ];
+      bar.innerHTML = tabs.map(t => `
+        <button type="button" class="tab-btn ${state.tab === t.id ? "is-active" : ""}" data-tab="${t.id}">
+          ${t.label}
+          ${t.count > 0 ? `<span class="tab-count">${t.count}</span>` : ""}
+        </button>
+      `).join("");
+    }
+
+    function renderRows() {
+      const list = filteredMessages();
+      const container = $("rowsScroll");
+      container.classList.toggle("is-selecting", state.checkedIds.size > 0);
+
+      if (list.length === 0) {
+        container.innerHTML = `<div class="empty-state">这个视图下没有邮件</div>`;
+        return;
+      }
+
+      const showAccountDot = state.filterScope.type !== "account";
+      container.innerHTML = list.map(m => {
+        const acc = getAccount(m.accountId);
+        const selected = m.id === state.selectedId;
+        const checked = state.checkedIds.has(m.id);
+        return `
+          <div class="mail-row ${selected ? "is-selected" : ""} ${m.unread ? "is-unread" : ""} ${checked ? "is-checked" : ""}" data-id="${m.id}" role="option" aria-selected="${selected}">
+            <div class="row-left-slot">
+              ${m.unread ? `<span class="unread-dot"></span>` : ""}
+              <button type="button" class="row-check ${checked ? "is-on" : ""}" data-action="check" data-id="${m.id}" title="选择">${checked ? "✓" : ""}</button>
+            </div>
+            <div class="row-line-1">
+              <span class="row-sender">${m.fromName}</span>
+              ${showAccountDot ? `<span class="dot" style="background:${acc.color};width:6px;height:6px;opacity:.85" title="${acc.label} (${acc.email})"></span>` : ""}
+              <span class="row-time">${m.time}</span>
+            </div>
+            <div class="row-line-2">
+              <span class="row-subject">${m.subject}</span>
+              <span class="row-meta-icons">
+                ${m.attachments.length > 0 ? `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" title="含附件"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>` : ""}
+                ${m.starred ? `<svg class="row-star-static" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>` : ""}
+              </span>
+            </div>
+            <div class="row-line-3">${m.snippet}</div>
+            <div class="row-hover-actions">
+              <button type="button" class="row-qa-btn" data-action="toggleRead" data-id="${m.id}" title="${m.unread ? "标为已读" : "标为未读"}">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg>
+              </button>
+              <button type="button" class="row-qa-btn ${m.starred ? "is-starred" : ""}" data-action="star" data-id="${m.id}" title="${m.starred ? "取消星标" : "星标"}">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="${m.starred ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+              </button>
+              <button type="button" class="row-qa-btn" data-action="archive" data-id="${m.id}" title="归档">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>
+              </button>
+            </div>
+          </div>
+        `;
+      }).join("") + (!state.extraLoaded && state.tab === "all" && !state.search ? `<button type="button" class="load-more-btn" id="loadMoreBtn">加载更早的邮件…</button>` : "");
+    }
+
+    function renderDetail() {
+      const list = filteredMessages();
+      const msg = state.messages.find(m => m.id === state.selectedId) || null;
+      const idx = list.findIndex(m => m.id === state.selectedId);
+
+      $("prevBtn").disabled = idx <= 0;
+      $("nextBtn").disabled = idx < 0 || idx >= list.length - 1;
+      $("replyBtn").disabled = !msg;
+      $("archiveBtn").disabled = !msg;
+      $("starBtn").disabled = !msg;
+      $("aiMenuBtn").disabled = !msg;
+
+      if (msg) {
+        const starSvg = $("starBtn").querySelector("svg");
+        starSvg.setAttribute("fill", msg.starred ? "currentColor" : "none");
+        $("starBtn").style.color = msg.starred ? "var(--star)" : "";
+      }
+
+      const scroll = $("detailScroll");
+      if (!msg) {
+        scroll.innerHTML = `<div class="empty-state" style="padding-top:120px">选择左侧一封邮件开始阅读</div>`;
+        $("replyDock").hidden = true;
+        return;
+      }
+
+      const acc = getAccount(msg.accountId);
+      const initials = msg.fromName.trim().slice(0, 1).toUpperCase();
+      const imgLoaded = state.remoteImagesLoaded.has(msg.id);
+      const isPaper = state.paperModeIds.has(msg.id);
+      const aiCard = state.aiCards[msg.id];
+
+      scroll.innerHTML = `
+        <div class="detail-inner">
+          <h1 class="detail-subject">${msg.subject}</h1>
+          <div class="sender-bar" id="senderBar" title="点击展开或收起详细收发件人">
+            <div class="avatar" style="background:${acc.color}">${initials}</div>
+            <div class="sender-summary">
+              <span class="sender-name">${msg.fromName}</span>
+              <span class="sender-to">→ ${acc.label}</span>
+              <span class="sender-time">${msg.fullTime}</span>
+            </div>
+          </div>
+          ${state.senderExpanded ? `
+            <dl class="sender-details">
+              <dt>发件人</dt><dd>${msg.fromName} &lt;${msg.fromEmail}&gt;</dd>
+              <dt>收件人</dt><dd>${msg.to}</dd>
+              ${msg.cc ? `<dt>抄送</dt><dd>${msg.cc}</dd>` : ""}
+              <dt>所属账号</dt><dd>${acc.label} (${acc.email} · ${acc.protocol})</dd>
+            </dl>
+          ` : ""}
+
+          ${msg.hasRemoteImages && !imgLoaded ? `
+            <div class="remote-img-bar">
+              <span>此邮件包含外部图片，已默认拦截以保护隐私</span>
+              <button type="button" class="link-btn" id="loadRemoteImgBtn">显示外部图片</button>
+            </div>
+          ` : ""}
+
+          ${aiCard ? `
+            <div class="ai-result-card">
+              <div class="ai-result-head">
+                <span>✦ ${aiCard.title}</span>
+                <button type="button" class="link-btn" id="clearAiCardBtn" style="color:var(--fg-muted)">收起</button>
+              </div>
+              <div>${aiCard.text}</div>
+            </div>
+          ` : ""}
+
+          ${msg.isRichHtml ? `
+            <div class="paper-toggle-row">
+              <button type="button" class="link-btn" id="togglePaperBtn">${isPaper ? "切换为跟随主题底色" : "切换为浅色纸面底板"}</button>
+            </div>
+          ` : ""}
+
+          <div class="email-body ${msg.isRichHtml && isPaper ? "is-paper" : ""}">
+            ${msg.hasRemoteImages && imgLoaded ? `
+              <div class="mock-banner-img">
+                <div><strong>WaveAlstra Weekly Digest</strong><br/><span style="opacity:.85;font-size:12px">已加载外部头图 · 单一滚动条顺滑浏览</span></div>
+                <span style="font-size:12px;opacity:.9">12 Shipped</span>
+              </div>
+            ` : ""}
+            ${msg.body.map(p => `<p>${p}</p>`).join("")}
+          </div>
+
+          ${msg.attachments.length > 0 ? `
+            <div class="attachments-row">
+              ${msg.attachments.map(a => `
+                <button type="button" class="att-chip" data-att="${a.name}">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  <span>${a.name}</span>
+                  <span class="att-size">${a.size}</span>
+                </button>
+              `).join("")}
+            </div>
+          ` : ""}
+        </div>
+      `;
+
+      $("replyDock").hidden = !state.replyOpen;
+      if (state.replyOpen) {
+        $("replyToLabel").textContent = `回复 ${msg.fromName} <${msg.fromEmail}>`;
+      }
+    }
+
+    function renderSettingsDrawer() {
+      $("settingsDrawer").hidden = !state.settingsOpen;
+      if (!state.settingsOpen) return;
+      const list = $("drawerAccountsList");
+      list.innerHTML = ACCOUNTS.map(a => `
+        <div class="drawer-card">
+          <span class="dot" style="background:${a.color};width:9px;height:9px"></span>
+          <div class="drawer-card-info">
+            <strong>${a.label}</strong>
+            <small>${a.email} · ${a.protocol}</small>
+          </div>
+          <select class="drawer-select" data-acc-group="${a.id}" aria-label="所属分组">
+            ${GROUPS.map(g => `<option value="${g.id}" ${a.groupId === g.id ? "selected" : ""}>${g.name}</option>`).join("")}
+          </select>
+        </div>
+      `).join("");
+    }
+
+    function selectMessage(id) {
+      const msg = state.messages.find(m => m.id === id);
+      if (!msg) return;
+      state.selectedId = id;
+      state.senderExpanded = false;
+      state.replyOpen = false;
+      // Optimistic mark read (only if actually unread!)
+      if (msg.unread) {
+        msg.unread = false;
+      }
+      $("workspace").classList.add("mobile-reading");
+      renderAll();
+    }
+
+    function archiveMessage(id) {
+      const listBefore = filteredMessages();
+      const idx = listBefore.findIndex(m => m.id === id);
+      const msg = state.messages.find(m => m.id === id);
+      if (!msg) return;
+      state.lastArchived = { id: msg.id, prevFolder: msg.folder };
+      msg.folder = "archive";
+      state.checkedIds.delete(id);
+      if (state.selectedId === id) {
+        const listAfter = filteredMessages();
+        const next = listAfter[Math.min(idx, listAfter.length - 1)] || null;
+        state.selectedId = next ? next.id : null;
+        state.replyOpen = false;
+      }
+      renderAll();
+      showToast("已归档，自动切换下一封", true);
+    }
+
+    function openReply(prefill = null) {
+      if (!state.selectedId) return;
+      state.replyOpen = true;
+      renderDetail();
+      const ta = $("replyTextarea");
+      if (prefill !== null) ta.value = prefill;
+      ta.focus();
+    }
+
+    // Event Bindings
+    $("themeToggle").addEventListener("click", () => {
+      const html = document.documentElement;
+      const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      html.setAttribute("data-theme", next);
+      showToast(next === "dark" ? "已切换深色模式" : "已切换浅色模式");
+    });
+
+    ["railChat", "railDots", "railNotes"].forEach(id => {
+      $(id).addEventListener("click", () => showToast("当前为邮箱插件方案 A 交互效果图"));
+    });
+
+    $("accountSwitcherBtn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const pop = $("accountPopover");
+      pop.hidden = !pop.hidden;
+      $("aiPopover").hidden = true;
+    });
+
+    $("accountPopover").addEventListener("click", (e) => {
+      const btn = e.target.closest(".pop-item");
+      if (!btn) return;
+      const scope = btn.dataset.scope;
+      state.filterScope = { type: scope, id: btn.dataset.id || null };
+      $("accountPopover").hidden = true;
+      const nextList = filteredMessages();
+      if (!nextList.some(m => m.id === state.selectedId)) {
+        state.selectedId = nextList[0]?.id || null;
+      }
+      renderAll();
+    });
+
+    $("tabsBar").addEventListener("click", (e) => {
+      const tabBtn = e.target.closest(".tab-btn");
+      if (tabBtn) {
+        state.tab = tabBtn.dataset.tab;
+        const nextList = filteredMessages();
+        if (!nextList.some(m => m.id === state.selectedId)) {
+          state.selectedId = nextList[0]?.id || null;
+        }
+        renderAll();
+        return;
+      }
+      const bulkBtn = e.target.closest("[data-bulk]");
+      if (bulkBtn) {
+        const act = bulkBtn.dataset.bulk;
+        const ids = [...state.checkedIds];
+        if (act === "read") ids.forEach(id => { const m = state.messages.find(x => x.id === id); if (m) m.unread = false; });
+        if (act === "star") ids.forEach(id => { const m = state.messages.find(x => x.id === id); if (m) m.starred = true; });
+        if (act === "archive") ids.forEach(id => { const m = state.messages.find(x => x.id === id); if (m) m.folder = "archive"; });
+        state.checkedIds.clear();
+        const nextList = filteredMessages();
+        if (!nextList.some(m => m.id === state.selectedId)) state.selectedId = nextList[0]?.id || null;
+        renderAll();
+        if (act !== "clear") showToast(`已批量处理 ${ids.length} 封邮件`);
+      }
+    });
+
+    $("searchInput").addEventListener("input", (e) => {
+      state.search = e.target.value;
+      $("searchClearBtn").hidden = !state.search;
+      $("searchKbd").hidden = Boolean(state.search);
+      renderRows();
+    });
+    $("searchClearBtn").addEventListener("click", () => {
+      state.search = "";
+      $("searchInput").value = "";
+      $("searchClearBtn").hidden = true;
+      $("searchKbd").hidden = false;
+      renderRows();
+    });
+
+    $("rowsScroll").addEventListener("click", (e) => {
+      const loadMore = e.target.closest("#loadMoreBtn");
+      if (loadMore) {
+        state.extraLoaded = true;
+        state.messages.push({
+          id: "m-old",
+          accountId: "acc-outlook",
+          folder: "inbox",
+          unread: false,
+          starred: false,
+          fromName: "供应商报价 · 精密加工",
+          fromEmail: "quote@cnc-hz.com",
+          to: "bd@wavealstra.com",
+          cc: "",
+          subject: "316L 传感器外壳小批量 CNC 报价单",
+          snippet: "50 套起订单价 ¥148，含阳极氧化与激光打标，交期 7 个工作日。",
+          time: "11/28",
+          fullTime: "11月28日 15:10",
+          hasRemoteImages: false,
+          isRichHtml: false,
+          attachments: [],
+          body: ["您好，50 套 316L 外壳报价单已更新，单价 ¥148，交期 7 个工作日。"],
+          translation: null,
+        });
+        renderRows();
+        showToast("已加载更早的邮件");
+        return;
+      }
+
+      const actionBtn = e.target.closest("[data-action]");
+      if (actionBtn) {
+        e.stopPropagation();
+        const id = actionBtn.dataset.id;
+        const action = actionBtn.dataset.action;
+        const msg = state.messages.find(m => m.id === id);
+        if (!msg) return;
+        if (action === "check") {
+          if (state.checkedIds.has(id)) state.checkedIds.delete(id);
+          else state.checkedIds.add(id);
+          renderAll();
+        } else if (action === "star") {
+          msg.starred = !msg.starred;
+          renderAll();
+        } else if (action === "toggleRead") {
+          msg.unread = !msg.unread;
+          renderAll();
+        } else if (action === "archive") {
+          archiveMessage(id);
+        }
+        return;
+      }
+
+      const row = e.target.closest(".mail-row");
+      if (row) selectMessage(row.dataset.id);
+    });
+
+    $("detailScroll").addEventListener("click", (e) => {
+      if (e.target.closest("#senderBar")) {
+        state.senderExpanded = !state.senderExpanded;
+        renderDetail();
+        return;
+      }
+      if (e.target.closest("#loadRemoteImgBtn")) {
+        state.remoteImagesLoaded.add(state.selectedId);
+        renderDetail();
+        return;
+      }
+      if (e.target.closest("#clearAiCardBtn")) {
+        delete state.aiCards[state.selectedId];
+        renderDetail();
+        return;
+      }
+      if (e.target.closest("#togglePaperBtn")) {
+        if (state.paperModeIds.has(state.selectedId)) state.paperModeIds.delete(state.selectedId);
+        else state.paperModeIds.add(state.selectedId);
+        renderDetail();
+        return;
+      }
+      const att = e.target.closest("[data-att]");
+      if (att) {
+        showToast(`按需下载附件：${att.dataset.att}`);
+      }
+    });
+
+    $("replyBtn").addEventListener("click", () => openReply());
+    $("closeReplyBtn").addEventListener("click", () => { state.replyOpen = false; renderDetail(); });
+    $("cancelReplyBtn").addEventListener("click", () => { state.replyOpen = false; renderDetail(); });
+    $("replyAiFillBtn").addEventListener("click", () => {
+      $("replyTextarea").value = "收到，方案和温升测试数据都没问题，明天上午按这个版本安排 20 片工程样板贴片即可。辛苦！";
+      $("replyTextarea").focus();
+      showToast("AI 已填入回复草稿");
+    });
+    $("sendReplyBtn").addEventListener("click", () => {
+      if (!$("replyTextarea").value.trim()) { showToast("请先输入回复内容"); return; }
+      $("replyTextarea").value = "";
+      state.replyOpen = false;
+      renderDetail();
+      showToast("回复已发送");
+    });
+
+    $("archiveBtn").addEventListener("click", () => { if (state.selectedId) archiveMessage(state.selectedId); });
+    $("starBtn").addEventListener("click", () => {
+      const msg = state.messages.find(m => m.id === state.selectedId);
+      if (!msg) return;
+      msg.starred = !msg.starred;
+      renderAll();
+    });
+
+    $("prevBtn").addEventListener("click", () => {
+      const list = filteredMessages();
+      const idx = list.findIndex(m => m.id === state.selectedId);
+      if (idx > 0) selectMessage(list[idx - 1].id);
+    });
+    $("nextBtn").addEventListener("click", () => {
+      const list = filteredMessages();
+      const idx = list.findIndex(m => m.id === state.selectedId);
+      if (idx >= 0 && idx < list.length - 1) selectMessage(list[idx + 1].id);
+    });
+    $("mobileBackBtn").addEventListener("click", () => $("workspace").classList.remove("mobile-reading"));
+
+    $("aiMenuBtn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      $("aiPopover").hidden = !$("aiPopover").hidden;
+      $("accountPopover").hidden = true;
+    });
+    $("aiPopover").addEventListener("click", (e) => {
+      const item = e.target.closest("[data-ai]");
+      if (!item || !state.selectedId) return;
+      const act = item.dataset.ai;
+      const msg = state.messages.find(m => m.id === state.selectedId);
+      $("aiPopover").hidden = true;
+      if (act === "draft") {
+        openReply("收到，细节已确认，按这个方案推进即可。如有需要同步的节点随时发我。");
+        showToast("AI 草稿已填入底部回复框");
+      } else if (act === "translate") {
+        state.aiCards[msg.id] = {
+          title: "AI 中文翻译",
+          text: msg.translation || "该邮件已是中文，核心要点：" + msg.snippet,
+        };
+        renderDetail();
+      } else if (act === "task") {
+        showToast(`已创建任务：处理「${msg.subject.slice(0, 14)}…」`);
+      } else if (act === "dots") {
+        showToast("已交给 Dots 持续追踪后续回复");
+      }
+    });
+
+    $("syncBtn").addEventListener("click", () => {
+      const btn = $("syncBtn");
+      btn.classList.add("is-spinning");
+      setTimeout(() => {
+        btn.classList.remove("is-spinning");
+        showToast("已静默同步 3 个邮箱，首屏正文已预取");
+      }, 650);
+    });
+
+    // Floating Compose
+    $("composeBtn").addEventListener("click", () => {
+      $("composeFrom").innerHTML = ACCOUNTS.map(a => `<option value="${a.id}">${a.label} (${a.email})</option>`).join("");
+      $("composeFloat").hidden = false;
+      $("composeTo").focus();
+    });
+    $("closeComposeBtn").addEventListener("click", () => { $("composeFloat").hidden = true; });
+    $("sendComposeBtn").addEventListener("click", () => {
+      const to = $("composeTo").value.trim();
+      const subj = $("composeSubject").value.trim();
+      if (!to || !subj) { showToast("请填写收件人和主题"); return; }
+      state.messages.unshift({
+        id: "m-" + Date.now(),
+        accountId: $("composeFrom").value,
+        folder: "sent",
+        unread: false,
+        starred: false,
+        fromName: `我 → ${to}`,
+        fromEmail: getAccount($("composeFrom").value).email,
+        to,
+        cc: "",
+        subject: subj,
+        snippet: $("composeBody").value.trim().slice(0, 60) || "（无正文）",
+        time: "刚刚",
+        fullTime: "刚刚",
+        hasRemoteImages: false,
+        isRichHtml: false,
+        attachments: [],
+        body: [$("composeBody").value.trim() || "（无正文）"],
+        translation: null,
+      });
+      $("composeTo").value = "";
+      $("composeSubject").value = "";
+      $("composeBody").value = "";
+      $("composeFloat").hidden = true;
+      renderAll();
+      showToast("邮件已发送");
+    });
+
+    // Settings Slide-over Drawer
+    $("settingsBtn").addEventListener("click", () => { state.settingsOpen = true; renderSettingsDrawer(); });
+    $("closeSettingsBtn").addEventListener("click", () => { state.settingsOpen = false; renderSettingsDrawer(); });
+    $("settingsDrawer").addEventListener("click", (e) => {
+      if (e.target === $("settingsDrawer")) { state.settingsOpen = false; renderSettingsDrawer(); }
+    });
+    $("drawerAccountsList").addEventListener("change", (e) => {
+      const sel = e.target.closest("[data-acc-group]");
+      if (!sel) return;
+      const acc = getAccount(sel.dataset.accGroup);
+      acc.groupId = sel.value;
+      renderAll();
+      showToast(`${acc.label} 已移动到「${GROUPS.find(g => g.id === sel.value).name}」`);
+    });
+    $("mockAddAccountBtn").addEventListener("click", () => {
+      showToast("此处打开精简的 Google / Microsoft / IMAP 接入向导");
+    });
+
+    $("toastUndoBtn").addEventListener("click", () => {
+      if (!state.lastArchived) return;
+      const msg = state.messages.find(m => m.id === state.lastArchived.id);
+      if (msg) {
+        msg.folder = state.lastArchived.prevFolder;
+        state.selectedId = msg.id;
+      }
+      state.lastArchived = null;
+      $("toast").hidden = true;
+      renderAll();
+    });
+
+    // Close popovers on outside click
+    document.addEventListener("click", () => {
+      $("accountPopover").hidden = true;
+      $("aiPopover").hidden = true;
+    });
+
+    // CSS-variable Resize Handle (zero React-like re-render jank)
+    (() => {
+      const handle = $("resizeHandle");
+      let startX = 0, startW = 356, active = false;
+      handle.addEventListener("pointerdown", (e) => {
+        active = true;
+        startX = e.clientX;
+        startW = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--list-width"), 10) || 356;
+        handle.classList.add("is-dragging");
+        handle.setPointerCapture(e.pointerId);
+      });
+      handle.addEventListener("pointermove", (e) => {
+        if (!active) return;
+        const next = Math.max(280, Math.min(520, startW + (e.clientX - startX)));
+        document.documentElement.style.setProperty("--list-width", next + "px");
+      });
+      const stop = () => { active = false; handle.classList.remove("is-dragging"); };
+      handle.addEventListener("pointerup", stop);
+      handle.addEventListener("pointercancel", stop);
+    })();
+
+    // Keyboard Shortcuts
+    document.addEventListener("keydown", (e) => {
+      if (e.target.matches("input, textarea, select")) {
+        if (e.key === "Escape") {
+          e.target.blur();
+          if (state.replyOpen) { state.replyOpen = false; renderDetail(); }
+        }
+        return;
+      }
+      if (e.key === "/") { e.preventDefault(); $("searchInput").focus(); }
+      else if (e.key === "j") $("nextBtn").click();
+      else if (e.key === "k") $("prevBtn").click();
+      else if (e.key === "e") $("archiveBtn").click();
+      else if (e.key === "s") $("starBtn").click();
+      else if (e.key === "r") { e.preventDefault(); openReply(); }
+      else if (e.key === "Escape") {
+        state.replyOpen = false;
+        state.settingsOpen = false;
+        $("composeFloat").hidden = true;
+        $("accountPopover").hidden = true;
+        $("aiPopover").hidden = true;
+        renderAll();
+      }
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>
