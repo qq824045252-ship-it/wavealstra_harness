@@ -2,7 +2,7 @@
 
 import type { GadgetManifest, GadgetScope, GadgetSourceFile } from "./gadget-types";
 import { normalizeGadgetManifest, normalizeJsonRecord } from "./gadget-types";
-import type { TemplateCapabilityRegistries } from "./project-template/types";
+import type { TemplateCapabilityRegistries } from "./blueprint/capabilities";
 import { assertBlueprintSecretFree, isBlueprintSensitivePath } from "./blueprint-secret-policy";
 
 export const BLUEPRINT_DEFINITION_SCHEMA_VERSION = 1;

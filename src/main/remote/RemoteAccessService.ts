@@ -18,10 +18,9 @@ import type { AgentService } from "../agent/AgentService";
 import type { ExternalAgentRuntime } from "../external-agent/ExternalAgentRuntime";
 import type { ExternalAgentRunDto } from "../../shared/external-agent";
 import type { NotificationService } from "../notification/NotificationService";
-import type { ProjectService } from "../project/ProjectService";
 import type { AppSettingsStore } from "../AppSettingsStore";
 import type { RemoteDeviceSummary } from "../../../shared/src/remote-contract";
-import { mapRemoteAcpRun, mapRemoteHistory, mapRemoteHistoryMessage, mapRemoteModel, mapRemoteNotification, mapRemoteProject, mapRemoteSpace, mapRemoteTask } from "./RemoteDtoMapper";
+import { mapRemoteAcpRun, mapRemoteHistory, mapRemoteHistoryMessage, mapRemoteModel, mapRemoteNotification, mapRemoteSpace, mapRemoteTask } from "./RemoteDtoMapper";
 import { RemoteValidationError } from "./RemoteTaskCommandService";
 import { WELCOME_MODES } from "../../shared/mode-profile";
 import { DOTS_TASK_ID } from "../../shared/dots";
@@ -61,7 +60,6 @@ export class RemoteAccessService {
     private readonly db: AppDatabase,
     private readonly agent: AgentService,
     private readonly notifications: NotificationService,
-    private readonly projects: ProjectService,
     private readonly settings: AppSettingsStore,
     private readonly externalAgent?: ExternalAgentRuntime,
     artifactSource: () => RemoteArtifactReader | null | undefined = () => null,
@@ -187,7 +185,8 @@ export class RemoteAccessService {
       apiVersion: REMOTE_API_VERSION,
       server: this.serverInfo(),
       spaces: this.db.listSpaces().map(mapRemoteSpace),
-      projects: this.projects.list(true).map(mapRemoteProject),
+      // 项目模块已下线；字段保留空数组以维持移动端 bootstrap 协议不变。
+      projects: [],
       tasks: this.listTasks(),
       dots: mapRemoteTask(dots, {
         busy: this.agent.isTaskBusy(dots.id),

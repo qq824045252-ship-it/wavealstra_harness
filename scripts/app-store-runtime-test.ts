@@ -325,7 +325,6 @@ function createRuntimeHarness() {
         return request.promise;
       },
       listTasks: () => listTasks(),
-      listProjects: async () => [],
       getSoul: async () => null,
     },
     agent: {

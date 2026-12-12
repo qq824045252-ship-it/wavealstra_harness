@@ -1,6 +1,6 @@
 import type { BlueprintDefinition, ResolvedBlueprint } from "../../shared/blueprint-types";
-import type { TemplateCapabilityRegistries } from "../../shared/project-template/types";
-import { resolveCapabilityReferences } from "../../shared/project-template/resolver";
+import type { TemplateCapabilityRegistries } from "../../shared/blueprint/capabilities";
+import { resolveCapabilityReferences } from "../../shared/blueprint/capabilities";
 import { migrateBlueprintDefinition } from "./BlueprintDefinitionMigrator";
 
 export class BlueprintResolver {

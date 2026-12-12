@@ -8,18 +8,6 @@ import type { GadgetService } from "../gadget/GadgetService";
 import { createGadgetAgentExtension } from "../gadget/gadget-agent-extension";
 import { createMemoryExtension } from "../memory/memory-extension";
 import type { MemoryService } from "../memory/MemoryService";
-import { createProjectAutopilotExtension } from "../project/project-autopilot-extension";
-import { createProjectNotesExtension } from "../project/project-notes-extension";
-import { ProjectNotesService } from "../project/ProjectNotesService";
-import { createProjectContextExtension } from "../project/project-context-extension";
-import { createProjectEventExtension } from "../project/project-event-extension";
-import { createProjectKnowledgeExtension } from "../project/project-knowledge-extension";
-import { createProjectPlanExtension } from "../project/project-plan-extension";
-import { ProjectDocumentImporter } from "../project/ProjectDocumentImporter";
-import { ProjectEventIngestor } from "../project/ProjectEventIngestor";
-import { ProjectEventPromoter } from "../project/ProjectEventPromoter";
-import { ProjectKnowledgeRetrieval } from "../project/ProjectKnowledgeRetrieval";
-import type { ProjectService } from "../project/ProjectService";
 import { MANAGED_RUNTIME_DANGEROUS_TOOLS } from "../security/McpSideEffectPolicy";
 import type { TaskFileAccessPolicy } from "../security/TaskFileAccessPolicy";
 import { createBuiltinCapabilityExtension } from "../capabilities/builtin-capability-extension";
@@ -58,7 +46,6 @@ export interface SessionExtensionAssemblerDependencies {
   db: AppDatabase;
   memory: MemoryService;
   answerRouting: Parameters<typeof createAnswerRuleExtension>[1];
-  project: ProjectService;
   libraryWorkspace: LibraryWorkspaceContextService;
   resolveLibraryEvidenceJudge?: () => Promise<LibraryEvidenceJudge>;
   conversationInteractions: ConversationInteractionService;
@@ -66,7 +53,6 @@ export interface SessionExtensionAssemblerDependencies {
   executionAttempts: ExecutionAttemptRepository;
   executionFailures: ExecutionFailureRepository;
   mcpRuntime: McpRuntimeService;
-  onProjectEventsChanged?: (projectId: string) => void;
 }
 
 export interface SessionExtensionAssemblyInput {
@@ -98,10 +84,6 @@ export type DurableExtensionAssemblyInput = Pick<SessionExtensionAssemblyInput,
  * AgentService supplies live bridges; this class owns factory construction and domain wiring.
  */
 export class SessionExtensionAssembler {
-  private projectEventPromoter: ProjectEventPromoter | null = null;
-  private projectEventIngestor: ProjectEventIngestor | null = null;
-  private projectDocumentImporter: ProjectDocumentImporter | null = null;
-
   constructor(private readonly deps: SessionExtensionAssemblerDependencies) {}
 
   domainExtensions(taskId: string, memoryEnabled: boolean, gadgetService: GadgetService | null,
@@ -280,7 +262,6 @@ export class SessionExtensionAssembler {
             resolveWorkspaceId,
           })]
         : []),
-      ...this.projectFactories(input, resolveProjectId),
       createWorkspaceNotesExtension({
         service: new WorkspaceNotesService(this.deps.db),
         resolveWorkspaceId,
@@ -298,68 +279,6 @@ export class SessionExtensionAssembler {
         taskId: input.taskId,
       }),
       createWorkGraphAgentExtension(new WorkGraphService(this.deps.db)),
-      createProjectKnowledgeExtension({
-        taskId: input.taskId,
-        retrieval: new ProjectKnowledgeRetrieval(
-          this.deps.db,
-          this.deps.libraryWorkspace.library(),
-          this.deps.project,
-        ),
-      }),
     ];
-  }
-
-  private projectFactories(
-    input: Pick<SessionExtensionAssemblyInput, "taskId" | "getPermissionMode">,
-    resolveProjectId: () => string | null,
-  ): InlineExtension[] {
-    if (!resolveProjectId()) return [];
-    return [
-      createProjectPlanExtension({
-        taskId: input.taskId,
-        resolveProjectId,
-        service: this.deps.project,
-        getPermissionMode: input.getPermissionMode,
-      }),
-      createProjectNotesExtension({
-        service: new ProjectNotesService(this.deps.db),
-        resolveProjectId,
-        getPermissionMode: input.getPermissionMode,
-      }),
-      createProjectContextExtension({
-        taskId: input.taskId,
-        projectService: this.deps.project,
-        libraryService: this.deps.libraryWorkspace.library(),
-        getPermissionMode: input.getPermissionMode,
-      }),
-      createProjectAutopilotExtension({
-        taskId: input.taskId,
-        resolveProjectId,
-        projectService: this.deps.project,
-        getPermissionMode: input.getPermissionMode,
-      }),
-      createProjectEventExtension({
-        taskId: input.taskId,
-        resolveProjectId,
-        service: this.deps.project,
-        promoter: (this.projectEventPromoter ??= new ProjectEventPromoter(
-          this.deps.project,
-          this.deps.libraryWorkspace.library(),
-        )),
-        ingestor: this.projectEventIngestorInstance(),
-        importer: (this.projectDocumentImporter ??= new ProjectDocumentImporter(
-          this.deps.project,
-          this.deps.libraryWorkspace.library(),
-          this.projectEventIngestorInstance(),
-        )),
-        getPermissionMode: input.getPermissionMode,
-      }),
-    ];
-  }
-
-  private projectEventIngestorInstance(): ProjectEventIngestor {
-    return (this.projectEventIngestor ??= new ProjectEventIngestor(this.deps.project, {
-      onIngested: (projectId) => this.deps.onProjectEventsChanged?.(projectId),
-    }));
   }
 }

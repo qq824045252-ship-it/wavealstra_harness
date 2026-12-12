@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import type { LibraryOwnerScope } from "@shared/library-ipc";
+import type { LibraryOwnerScope, LibrarySpaceDto } from "@shared/library-ipc";
 import { DesktopSectionSidebar, useDesktopNavigate, useDesktopSectionState, useDesktopShell } from "@/components/desktop/DesktopSection";
 import { libraryOwnerKey, libraryOwnerOf, type LibraryUnsavedGuard } from "@/lib/scopedLibrary";
 import { useAppStore } from "@/store/appStore";
@@ -23,7 +23,6 @@ export default function LibraryPage(): React.JSX.Element {
   const desktop = useDesktopShell();
   const navigate = useDesktopNavigate();
   const nav = useAppStore((state) => state.libraryNav);
-  const projects = useAppStore((state) => state.projects);
   const spaces = useAppStore((state) => state.spaces);
   const [preferredOwner, setPreferredOwner] = useDesktopSectionState<LibraryOwnerScope>("notes.owner", personal);
   const [requestedOwner, requestOwner] = useState(desktop ? preferredOwner : personal);
@@ -48,6 +47,7 @@ export default function LibraryPage(): React.JSX.Element {
         let spaceId: string | undefined;
         let collectionId: string | null | undefined;
         let itemId: string | undefined;
+        let source: LibrarySpaceDto | undefined;
         if (nav) {
           const snapshot = await window.api.library.snapshot();
           const item = nav.view === "item" ? snapshot.items.find((entry) => entry.id === nav.itemId) : undefined;
@@ -55,6 +55,7 @@ export default function LibraryPage(): React.JSX.Element {
           spaceId = nav.view === "space" ? nav.spaceId : item?.spaceId;
           const space = snapshot.spaces.find((entry) => entry.id === spaceId);
           if (!space) throw new Error("资料位置已不存在");
+          source = space;
           scope = libraryOwnerOf(space);
           collectionId = nav.view === "space" ? nav.folderId : item?.collectionId;
           itemId = item?.id;
@@ -62,9 +63,8 @@ export default function LibraryPage(): React.JSX.Element {
         let name = "我的笔记";
         let readOnly = false;
         if (scope.type === "project") {
-          const project = await window.api.db.getProject(scope.projectId);
-          if (!project) throw new Error("资料所属项目已不存在");
-          name = `${project.name} · 项目资料`; readOnly = Boolean(project.archived);
+          // 「项目」模块已下线：历史项目资料空间仍可打开，名称取自空间自带的历史项目名。
+          name = `${source?.projectName ?? "历史项目"} · 项目资料`;
         } else if (scope.type === "workspace") {
           const workspaces = await window.api.db.listSpaces();
           const workspace = workspaces.find((entry) => entry.id === scope.workspaceId);
@@ -93,10 +93,7 @@ export default function LibraryPage(): React.JSX.Element {
   }, [desktop, nav, requestedOwner, requestedOwnerKey, setPreferredOwner]);
 
   const activeKey = libraryOwnerKey(destination?.scope ?? requestedOwner);
-  const choices = [
-    ...projects.map((project) => ({ scope: { type: "project" as const, projectId: project.id }, label: project.name })),
-    ...spaces.map((space) => ({ scope: { type: "workspace" as const, workspaceId: space.id }, label: space.name })),
-  ];
+  const choices = spaces.map((space) => ({ scope: { type: "workspace" as const, workspaceId: space.id }, label: space.name }));
   const scopePicker = <label className="notes-desktop-scope">
     <span>笔记范围</span>
     <select aria-label="笔记范围" value={activeKey} onChange={(event) => {
@@ -113,12 +110,9 @@ export default function LibraryPage(): React.JSX.Element {
       <option value="personal">我的笔记</option>
       {activeKey !== "personal" && !choices.some((choice) => libraryOwnerKey(choice.scope) === activeKey)
         && <option value={activeKey}>{destination?.name ?? "上次使用的笔记范围"}</option>}
-      {(["project", "workspace"] as const).map((type) => {
-        const items = choices.filter((choice) => choice.scope.type === type);
-        return items.length > 0 && <optgroup key={type} label={type === "project" ? "项目" : "工作空间"}>
-          {items.map((choice) => <option key={libraryOwnerKey(choice.scope)} value={libraryOwnerKey(choice.scope)}>{choice.label}</option>)}
-        </optgroup>;
-      })}
+      {choices.length > 0 && <optgroup label="工作空间">
+        {choices.map((choice) => <option key={libraryOwnerKey(choice.scope)} value={libraryOwnerKey(choice.scope)}>{choice.label}</option>)}
+      </optgroup>}
     </select>
   </label>;
   const opening = <>

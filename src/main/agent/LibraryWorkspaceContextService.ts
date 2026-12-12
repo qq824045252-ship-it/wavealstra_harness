@@ -2,12 +2,10 @@ import type { ResolvedProjectContext } from "../../shared/project-domain";
 import { AppDatabase } from "../db/AppDatabase";
 import { LibraryService } from "../library/LibraryService";
 import { MemoryService } from "../memory/MemoryService";
-import { ProjectContextResolver } from "../project/ProjectContextResolver";
 import { WorkspaceResourceLocator } from "../workspace/WorkspaceResourceLocator";
 import { WorkspaceSharedContextService } from "../workspace/WorkspaceSharedContextService";
-import { ProjectNotesService } from "../project/ProjectNotesService";
 import { WorkspaceNotesService } from "../workspace/WorkspaceNotesService";
-import { assembleProjectContextSegments, mapBtwProjectContextSegments } from "./PromptAssembly";
+import { mapBtwProjectContextSegments } from "./PromptAssembly";
 import { isEvidenceSegment, type SupplementalEvidence, type EvidenceAccess } from "./EvidenceBudget";
 
 export interface TaskLibraryWorkspaceContext {
@@ -36,7 +34,6 @@ export class LibraryWorkspaceContextService {
   constructor(
     private readonly db: AppDatabase,
     _memory: MemoryService,
-    private readonly projectContext: ProjectContextResolver,
     _memoryEnabled: () => boolean,
     dependencies: LibraryWorkspaceContextDependencies = {},
   ) {
@@ -86,9 +83,7 @@ export class LibraryWorkspaceContextService {
     const projectId = task?.projectId ?? null;
     return {
       projectId,
-      projectContext: projectContextOverride === undefined
-        ? this.projectContext.resolveTask(taskId)
-        : projectContextOverride,
+      projectContext: projectContextOverride === undefined ? null : projectContextOverride,
       libraryCatalog: this.catalog(projectId, toolsAvailable, taskId),
       libraryAttachments: this.attachments(taskId),
       libraryAttachedItemIds: this.attachedItemIds(taskId),
@@ -99,11 +94,10 @@ export class LibraryWorkspaceContextService {
   validateEvidenceAccess(taskId: string, access: EvidenceAccess): void {
     const projectId = this.db.getTask(taskId)?.projectId ?? null;
     switch (access.kind) {
-      case "project-note": return new ProjectNotesService(this.db).assertAvailable(taskId, access.projectId);
+      case "project-note": throw new Error("项目资料已随项目模块下线，请改用工作空间笔记");
       case "workspace-note": return new WorkspaceNotesService(this.db).assertAvailable(taskId, access.workspaceId);
       case "project":
         if (projectId !== access.projectId) throw new Error("历史项目资料已离开当前任务作用域");
-        this.projectContext.assertEvidenceAvailable(access.projectId, access.resourceIds);
         return;
       case "library": {
         const library = this.library();
@@ -114,7 +108,6 @@ export class LibraryWorkspaceContextService {
         }
         if (access.origin === "pinned") {
           if (!projectId || projectId !== access.projectId) throw new Error("历史固定资料已离开项目作用域");
-          this.projectContext.assertEvidenceAvailable(projectId, [], [access.itemId]);
         }
         return;
       }
@@ -126,12 +119,10 @@ export class LibraryWorkspaceContextService {
   projectionSources(taskId: string, readOnly = false): SupplementalEvidence[] {
     const task = this.db.getTask(taskId);
     const projectId = task?.projectId ?? null;
-    const project = this.projectContext.resolveTask(taskId);
     const library = this.library();
     const scope = library.resolveTaskScope(taskId);
-    const output: SupplementalEvidence[] = [...new ProjectNotesService(this.db).sources(taskId), ...new WorkspaceNotesService(this.db).sources(taskId)];
+    const output: SupplementalEvidence[] = [...new WorkspaceNotesService(this.db).sources(taskId)];
     const selectedItems = new Set<string>();
-    const pinnedItemIds = new Set((project?.sharedContext?.pinned ?? []).map(pin => pin.itemId));
     const addItem = (itemId: string, origin: "attached" | "pinned" | "catalog") => {
       if (selectedItems.has(itemId)) return;
       const item = library.getItem(itemId);
@@ -139,7 +130,6 @@ export class LibraryWorkspaceContextService {
       selectedItems.add(itemId);
       output.push({
         id: `library:${item.id}`, kind: "library", revision: String(item.updatedAt),
-        explicitProjectReference: pinnedItemIds.has(item.id),
         access: { kind: "library", itemId: item.id, origin, projectId },
         text: `[${origin}] [${item.kind}] ${item.title} · id=${item.id}\n${readOnly
           ? "此条目是资料引用；本只读会话不提供资料库工具，需要正文时请告知用户或由主任务读取。"
@@ -148,23 +138,11 @@ export class LibraryWorkspaceContextService {
           const current = library.getItem(item.id);
           if (!current || !library.isItemVisibleInScope(current, library.resolveTaskScope(taskId))) throw new Error("本轮引用的资料已删除或不可见");
           if (origin === "attached" && !library.listTaskReferences(taskId).items.some((ref) => ref.id === item.id)) throw new Error("本轮引用的任务资料已取消附加");
-          if (origin === "pinned" && projectId) this.projectContext.assertEvidenceAvailable(projectId, [], [item.id]);
+          if (origin === "pinned" && projectId) { /* 项目固定资料已下线，仅保留历史可见性校验 */ }
         },
       });
     };
     for (const item of library.listTaskReferences(taskId).items) addItem(item.id, "attached");
-    for (const pin of project?.sharedContext?.pinned ?? []) addItem(pin.itemId, "pinned");
-    for (const segment of assembleProjectContextSegments(project, { excludePinnedItemIds: selectedItems, planReadOnly: readOnly, libraryReadable: !readOnly })) {
-      if (!project || !isEvidenceSegment(segment.id) || segment.id === "projectPinnedRefs") continue;
-      const resourceIds = segment.id === "projectResources" ? project.resources.map((resource) => resource.id) : [];
-      output.push({
-        id: `project:${project.project.id}:${segment.id}`, kind: "project", revision: project.version,
-        explicitProjectReference: segment.id === "projectResources",
-        access: { kind: "project", projectId: project.project.id, resourceIds },
-        text: segment.content,
-        validate: () => this.projectContext.assertEvidenceAvailable(project.project.id, resourceIds),
-      });
-    }
     for (const item of library.listItemsInScope(scope).filter((item) => item.kind !== "url").slice(0, 36)) {
       addItem(item.id, "catalog");
     }
@@ -188,7 +166,7 @@ export class LibraryWorkspaceContextService {
     segments: ReadonlyArray<{ id: string; content: string }>,
     parentTaskId: string,
   ): string[] {
-    const context = this.projectContext.resolveTask(parentTaskId);
+    const context = null;
     const projectId = this.db.getTask(parentTaskId)?.projectId ?? null;
     const catalog = this.catalog(projectId, false, parentTaskId);
     const attachments = this.attachments(parentTaskId);

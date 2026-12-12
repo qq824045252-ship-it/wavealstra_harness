@@ -2,7 +2,7 @@
 
 MyBuddy (`wavealstra_harness`) 是一个基于 Electron + React + TypeScript 构建的开源桌面级 AI Agent 工作台，底层采用 Pi Durable 1.8.0，深度集成 Pi 的模型、会话与执行能力。
 
-不同于传统的扁平聊天窗口，MyBuddy 将工作流组织为「项目（Project）→ 树形空间（Blueprint / Workspace）→ 任务（Task）」的多层级结构，通过情景模式（Scenario Mode）在会话初始化阶段硬性收紧 Skill 与 MCP 权限边界，并通过统一的 Memory Gateway 让桌面端会话与外部 CLI Agent 共享同一套多层记忆（L1/L2/L3），同时保持对 WorkBuddy / CodeBuddy 插件目录规范的兼容。
+不同于传统的扁平聊天窗口，MyBuddy 将工作流组织为「树形空间（Blueprint / Workspace）→ 任务（Task）」的多层级结构，通过情景模式（Scenario Mode）在会话初始化阶段硬性收紧 Skill 与 MCP 权限边界，并通过统一的 Memory Gateway 让桌面端会话与外部 CLI Agent 共享同一套多层记忆（L1/L2/L3），同时保持对 WorkBuddy / CodeBuddy 插件目录规范的兼容。
 
 ## 文档与当前产品边界
 
@@ -16,18 +16,21 @@ MyBuddy (`wavealstra_harness`) 是一个基于 Electron + React + TypeScript 构
 
 独立 Bot 产品模式已移除；历史记录、普通任务、子代理、Goal 和本地自动化继续保留。`DurableBotService` 的名称不表示仍有独立 Bot 模式。参见 [退役边界](docs/bot-retirement.md)。
 
+「项目（Project）」模块同样已下线：侧栏、路由、IPC 与 `src/main/project/` 均已删除，历史 `tasks.project_id` 与项目资料空间仅作只读降级保留。参见 [项目模块下线](docs/projects-module-retirement.md)。
+
 ## 为什么开源
 
 这个项目最初的目标是探索一套 WorkBuddy 的开源替代方案：沿用「工作区 + 插件生态 + 桌面 Agent」的核心理念，但在工程上按照更严格的项目制层级、权限围栏（Harness）与记忆协同边界来演进。
 
 随着官方 WorkBuddy 生态的快速成熟，靠个人精力继续独立维护一个大而全的商业级桌面客户端已不现实。因此我将可公开的核心代码完整开源——这不是对标宣战，而是把经过实战打磨的半成品与架构设计交出来，欢迎感兴趣的开发者一起拆解、复用或参与改进。
 
-### 1. 树形工作空间与正交项目制（Project & Blueprint Tree）
+### 1. 树形工作空间与任务编排（Blueprint Tree & Work Graph）
 
 在 MyBuddy 中，AI 协作不是零散的对话列表，而是结构化的工程空间：
 
 - **无限嵌套的空间树**（`src/main/blueprint/`）：Workspace 支持通过 `parentKey` 与 `children` 构建任意深度的树状目录。每个空间节点可独立挂载任务（Task）、本地文件作用域、知识库绑定（Library）以及交互式微件（Gadget）。
-- **正交的 Project 域管理**（`src/main/project/`）：在执行工作区之上提供顶层 Project 抽象，统一管理参考材料、项目事件流与向量/语义检索（`src/main/retrieval/`），做到「项目知识沉淀」与「具体任务执行工作区」正交解耦。
+- **资料库与检索**（`src/main/library/`、`src/main/retrieval/`）：资料按工作空间或个人归属，任务通过附加、绑定与作用域解析读取同一份真源；语义检索与深度搜索仍服务于任务执行。
+- **项目模块已下线**：顶层 Project 抽象、项目事件流与项目专用 IPC 已从主进程、preload 与渲染层移除；历史带 `projectId` 的任务与资料空间按工作空间/独立任务降级展示，`projects` 表与 `tasks.project_id` 列保留以读取历史数据。
 - **有向无环任务编排**（`src/main/workgraph/`）：内置 Workgraph 引擎，支持复杂多步任务的依赖追踪、门禁校验（`src/shared/execution-verification.ts`）与失败恢复策略（`src/shared/execution-recovery.ts`）。
 
 ### 2. 情景模式与硬性权限收紧（Scenario Mode & Access Filter）
@@ -50,7 +53,7 @@ MyBuddy (`wavealstra_harness`) 是一个基于 Electron + React + TypeScript 构
 - **三级记忆架构**：
   - **L1（`MemoryRecord`）**：存储在本地 SQLite（`~/.mybuddy/app.db`）中的可寻址细粒度事实真源。
   - **L2 / L3（紧凑上下文投影）**：面向 LLM 上下文窗口与 MCP 工具描述自动生成的压缩视图，兼顾召回率与 Token 经济性。
-- **严格的作用域与晋升机制**：记忆默认按 `Project → Workspace → Task` 树形定界；跨层级或跨工作区写入必须经过显式 `promote`（晋升）操作，防止单一任务的临时上下文污染全局项目记忆。
+- **严格的作用域与晋升机制**：记忆默认按 `Workspace → Task` 树形定界（历史 `project` 作用域记录只读保留）；跨层级或跨工作区写入必须经过显式 `promote`（晋升）操作，防止单一任务的临时上下文污染全局记忆。
 - **自动化演进管道**：内置对话回合记忆抽取、技能自主学习与修订（Skill Learning / Revision）以及混合语义检索管道。
 - **桌面端与外部 CLI 共用真源**：外部 CLI Agent（参见 `src/main/external-agent/`）可通过 `shared-memory` 技能或 `mybuddy-memory` 接口接入同一个 Memory Gateway，实现桌面 GUI 与命令行工具的无缝记忆同步。
 
@@ -135,7 +138,6 @@ wavealstra_harness/
 │   ├── main/                 # Electron 主进程核心逻辑
 │   │   ├── agent/            # Pi coding-agent 内核桥接与会话管理
 │   │   ├── blueprint/        # 树形工作空间（Workspace Tree）与节点持久化
-│   │   ├── project/          # 顶层 Project 域管理、材料与事件流
 │   │   ├── memory/           # L1/L2/L3 多层记忆内核、抽取管道与 Memory Gateway
 │   │   ├── mcp/              # MCP Server 生命周期、策略门禁与动态注入
 │   │   ├── skills/           # 技能发现、内置技能市场与生命周期管理
@@ -170,7 +172,7 @@ wavealstra_harness/
 
 | 路径 | 用途说明 |
 | --- | --- |
-| `~/.mybuddy/app.db` | 核心 SQLite 数据库（存储项目、空间树、会话历史与 L1 记忆记录） |
+| `~/.mybuddy/app.db` | 核心 SQLite 数据库（存储空间树、会话历史与 L1 记忆记录；`projects` 表仅保留历史行） |
 | `~/.mybuddy/auth.json` | 模型服务商 API Key 与 OAuth 鉴权凭据（独立于插件目录） |
 | `~/.mybuddy/plugins/` | 已安装的技能包与 WorkBuddy / CodeBuddy 兼容专家插件资产 |
 | `~/.mybuddy/gateway/` | 消息网关（Slack 等）运行状态与持久化队列数据 |

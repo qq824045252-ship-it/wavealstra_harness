@@ -7,7 +7,6 @@ import { AppDatabase } from "../src/main/db/AppDatabase";
 import { RuntimeContextSnapshotRepository } from "../src/main/agent/RuntimeContextSnapshotRepository";
 import { collectRuntimeMaterialEvidence as collect } from "../src/main/agent/RuntimeMaterialEvidence";
 import { SessionEventCoordinator } from "../src/main/agent/SessionEventCoordinator";
-import { createProjectKnowledgeExtension } from "../src/main/project/project-knowledge-extension";
 
 async function main() {
   const web = { toolCallId: "web", toolName: "fetch_content", args: {url:"https://example.com/"}, isError:false,
@@ -44,22 +43,9 @@ async function main() {
     assert.deepEqual(collect({ ...event, isError: true }), []);
     assert.deepEqual(collect({ ...event, result: { isError: true, content: result.content } }), []);
     assert.deepEqual(collect({ ...event, toolName: "bash" }), []);
-    const tools = new Map<string, any>();
-    let metadataOnly = false;
-    createProjectKnowledgeExtension({ taskId: "task", retrieval: {
-      read: async () => ({ item: { id: "doc", title: "Specification", kind: "pdf" }, requiresFileAccess: metadataOnly,
-        content: "extracted body", truncated: true, managedPath: "managed.pdf" }),
-      searchAsync: () => ({ scope: "project", hits: [{ itemId: "doc", title: "Specification", kind: "pdf", snippet: "excerpt", readable: true }] }),
-    } as any })({ registerTool: (tool: any) => tools.set(tool.name, tool) } as any);
-    const readKnowledge = async () => collect({ toolName: "project_knowledge_read", toolCallId: "knowledge", args: { id: "doc" },
-      result: await tools.get("project_knowledge_read").execute("knowledge", { id: "doc" }), isError: false });
-    assert.equal((await readKnowledge())[0].kind, "knowledge-content");
-    metadataOnly = true;
-    assert.equal((await readKnowledge())[0].kind, "metadata", "Binary metadata is never reported as body read");
-    const search = collect({ toolName: "project_knowledge_search", toolCallId: "search", args: {},
-      result: await tools.get("project_knowledge_search").execute("search", { query: "spec" }), isError: false });
-    assert.equal(search[0].kind, "search-snippet");
-    assert.equal(search[0].returnedChars, 7);
+    // 「项目」模块已下线：knowledge 工具不再注册，材料证据只覆盖真实读工具。
+    const search = collect({ ...event, toolCallId: "search" });
+    assert.equal(search[0].kind, "file-content");
 
     const noop = () => {};
     let subscriber: (event: any) => void = noop;
@@ -100,7 +86,7 @@ async function main() {
     assert.equal(repository.list("task")[0].materialUsage?.omitted, 12, "Terminal records cannot accept late evidence");
     db.connection.prepare("UPDATE task_runtime_context_snapshots SET material_usage_json = '{broken'").run();
     assert.equal(repository.list("task")[0].materialUsage, undefined, "Corrupt audit payload must not break the inspector");
-    console.log("runtime materials: PASS (real SDK read, knowledge adapter, lifecycle identity, dedup, reopen, bounds, corrupt record)");
+    console.log("runtime materials: PASS (real SDK read, lifecycle identity, dedup, reopen, bounds, corrupt record)");
   } finally { db.close(); rmSync(root, { recursive: true, force: true }); }
 }
 void main().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -11,10 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { AppDatabase } from "../src/main/db/AppDatabase";
-import { MemoryService } from "../src/main/memory/MemoryService";
 import { LibraryService } from "../src/main/library/LibraryService";
-import { ProjectRepository } from "../src/main/project/ProjectRepository";
-import { ProjectService } from "../src/main/project/ProjectService";
 import { WorkspaceLibraryBindingService } from "../src/main/workspace/WorkspaceLibraryBindingService";
 import { createLibraryExtension, type LibraryExtensionBridge } from "../src/main/library/library-extension";
 import { LIBRARY_PERSONAL_SPACE_ID } from "../src/shared/library-ipc";
@@ -28,7 +25,10 @@ const db = new AppDatabase(join(root, "app.db"));
 const service = new LibraryService(db, { libraryRoot: join(root, "lib") });
 // 兼容旧 personal 资料的回归测试，需要显式建立旧位置。
 service.ensureReady();
-const projectService = new ProjectService(new ProjectRepository(db.connection), new MemoryService(db, { semantic: false }));
+// 「项目」模块已下线：历史项目资料空间仍可读，这里直接用 SQL 建行并切归档位。
+const archiveProject = (projectId: string, archived: boolean): void => {
+  db.connection.prepare(`UPDATE projects SET archived = ? WHERE id = ?`).run(archived ? 1 : 0, projectId);
+};
 
 // 项目 A / B 资料空间与条目
 for (const [pid, name] of [["proj-a", "项目A"], ["proj-b", "项目B"]] as const) {
@@ -378,7 +378,7 @@ async function main(): Promise<void> {
     ok(roUpdate.isError !== true, "legacy readonly: update_text succeeds");
 
     // 归档项目：默认目标仍是该项目并拒绝写入，不偷偷降级写入个人库；读取保留
-    projectService.archive("proj-a", true);
+    archiveProject("proj-a", true);
     const archCreate = await call(toolsA, "library_create_text", { kind: "markdown", title: "x", spaceId: aSpace });
     ok(archCreate.isError === true && archCreate.content[0].text.includes("归档"), "归档: 写 A 项目空间被拒");
     assert.throws(() => service.createItem({ spaceId: aSpace, kind: "markdown", title: "IPC 旁路" }), /归档/);
@@ -390,7 +390,7 @@ async function main(): Promise<void> {
     ok(archPersonal.isError === true, "归档: 默认写明确拒绝，不改写个人库作为退路");
     const archRead = await call(toolsA, "library_read", { id: aItem.id });
     ok(archRead.isError === undefined, "归档: read 允许");
-    projectService.archive("proj-a", false);
+    archiveProject("proj-a", false);
   }
 
   /* 8. 工作空间资料：继承可读、直属可写；显式文件夹/单条引用不放大授权 */

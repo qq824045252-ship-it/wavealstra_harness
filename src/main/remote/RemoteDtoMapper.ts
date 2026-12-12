@@ -4,7 +4,6 @@ import type {
   RemoteHistoryMessage,
   RemoteModelSummary,
   RemoteNotification,
-  RemoteProjectSummary,
   RemoteSpaceSummary,
   RemoteTaskHistory,
   RemoteTaskSummary,
@@ -12,7 +11,6 @@ import type {
 import type { ChatMessageDto, ModelInfoDto, SpaceDto, TaskDto, TaskHistoryDto } from "../../shared/agent-ipc";
 import type { ExternalAgentRunDto } from "../../shared/external-agent";
 import type { NotificationDto } from "../../shared/notification";
-import type { ProjectDto } from "../../shared/project-domain";
 import { isDotsAutomaticInput } from "../../shared/dots";
 
 export interface TaskRuntimeFacts {
@@ -63,16 +61,6 @@ export function mapRemoteModel(model: ModelInfoDto): RemoteModelSummary {
     contextWindow: model.contextWindow,
     supportsReasoning: model.supportsReasoning === true,
     supportsImages: model.supportsImages === true,
-  };
-}
-
-export function mapRemoteProject(project: ProjectDto): RemoteProjectSummary {
-  return {
-    id: project.id,
-    name: project.name,
-    description: project.description,
-    updatedAt: project.updatedAt,
-    archived: project.archived === true,
   };
 }
 

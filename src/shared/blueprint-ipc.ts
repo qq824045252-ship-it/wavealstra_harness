@@ -8,7 +8,7 @@ import type {
   ResolvedBlueprint,
   BlueprintUpdateRequest,
 } from "./blueprint-types";
-import type { TemplateCapabilityRegistries } from "./project-template/types";
+import type { TemplateCapabilityRegistries } from "./blueprint/capabilities";
 
 export const BlueprintIpc = {
   create: "blueprint:create",

@@ -17,7 +17,6 @@ import { createCapabilitiesState } from "./slices/capabilities";
 import { createAppUiActions } from "./slices/appUi";
 import { createTasksActions } from "./slices/tasks";
 import { createWorkspacesActions } from "./slices/workspaces";
-import { createProjectsActions } from "./slices/projects";
 import { createActiveContextActions } from "./slices/activeContext";
 import { createComposerActions } from "./slices/composer";
 import { createArtifactsActions } from "./slices/artifacts";
@@ -77,7 +76,6 @@ export function createAppStore(dependencies: AppStoreDependencies = {}) {
       ...createAppUiActions(context),
       ...createTasksActions(context),
       ...createWorkspacesActions(context),
-      ...createProjectsActions(context),
       ...createActiveContextActions(context),
       ...createComposerActions(context),
       ...createArtifactsActions(context),

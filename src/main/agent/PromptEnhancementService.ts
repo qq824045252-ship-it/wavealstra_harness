@@ -8,20 +8,17 @@ import type {
   PermissionMode,
   WelcomeMode,
 } from "../../shared/agent-ipc";
-import type { ResolvedProjectContext } from "../../shared/project-domain";
+
 import { normalizeSingleExpertId } from "../../shared/expert-id";
 import {
   resolveProjectTaskDefaults,
-  resolveProjectTemplateTaskSuggestion,
   type ProjectTaskDefaultCandidate,
 } from "../../shared/project-task-defaults";
-import { listProjectTemplates } from "../../shared/project-template";
 import { sanitizeEnhancedPrompt } from "../../shared/prompt-enhance";
 import type { AppDatabase } from "../db/AppDatabase";
 import type { AppSettingsStore } from "../AppSettingsStore";
 import type { TaskExecutionWorkspace } from "../task/TaskExecutionWorkspace";
 import type { ExpertService } from "../experts/ExpertService";
-import type { ProjectContextResolver } from "../project/ProjectContextResolver";
 import type { RuntimeContextSnapshotRepository } from "./RuntimeContextSnapshotRepository";
 import type { SessionRegistry } from "./SessionRegistry";
 import type { ModeProfileStore } from "./ModeProfileStore";
@@ -76,7 +73,7 @@ const ENHANCE_SYSTEM_ROLE = `## Prompt Enhance（增强提示词）
 - 猜测问题答案；
 - 猜测最终设计。
 
-信息来源优先级：用户明确输入 > 当前执行环境（Mode / Tag / Expert / Skill / Project 已知规则）> 通用执行结构。禁止用模型常识覆盖用户输入。
+信息来源优先级：用户明确输入 > 当前执行环境（Mode / Tag / Expert / Skill 已知规则）> 通用执行结构。禁止用模型常识覆盖用户输入。
 
 输出风格：只输出「增强后的用户 Prompt」正文；不解释；不加标题；不加「增强后的提示词：」前缀；不用代码围栏；不回答 Prompt；保持用户原始语言；不要无限膨胀；输入已明确时只做最小改写。
 
@@ -88,7 +85,6 @@ export interface PromptEnhancementServiceDependencies {
   settings: AppSettingsStore;
   taskWorkspace: TaskExecutionWorkspace;
   expertsService: ExpertService;
-  projectContextResolver: ProjectContextResolver;
   runtimeSnapshots: RuntimeContextSnapshotRepository;
   modeProfiles: ModeProfileStore;
   assembleModePreview: (request: AssembleModePreviewRequest) => { skillFilter: { visible: string[] } };
@@ -187,7 +183,6 @@ export class PromptEnhancementService {
       spaceId: task.spaceId,
       tag: this.deps.runtimeSnapshots.list(taskId, 1)[0]?.tagId ?? null,
       cwd: this.resolveWorkspaceCwd(taskId),
-      projectContext: task.projectId ? this.deps.projectContextResolver.resolveTask(taskId) : null,
     });
   }
 
@@ -220,10 +215,8 @@ export class PromptEnhancementService {
     let welcomeMode: WelcomeMode = explicitMode ?? DEFAULT_WELCOME_MODE;
     let modePresetId: string | null = null;
     let permissionMode: PermissionMode | null = null;
-    let projectContext: ResolvedProjectContext | null = null;
     if (projectId) {
       try {
-        projectContext = this.deps.projectContextResolver.resolveProject(projectId);
         const projectTasks = this.deps.db.listTasks().filter((task) => task.projectId === projectId);
         const taskCandidates: ProjectTaskDefaultCandidate[] = projectTasks.map((task) => ({
           projectId: task.projectId ?? undefined,
@@ -235,9 +228,6 @@ export class PromptEnhancementService {
         const defaults = resolveProjectTaskDefaults({
           tasks: taskCandidates,
           projectId,
-          templateSuggestion: projectContext
-            ? resolveProjectTemplateTaskSuggestion(projectContext.project, listProjectTemplates())
-            : null,
         });
         if (!explicitMode) welcomeMode = defaults.welcomeMode;
         modePresetId = defaults.modePresetId ?? null;
@@ -257,7 +247,6 @@ export class PromptEnhancementService {
       spaceId,
       tag: input.tag?.trim() || null,
       cwd,
-      projectContext,
     });
   }
 
@@ -271,7 +260,6 @@ export class PromptEnhancementService {
     spaceId?: string | null;
     tag?: string | null;
     cwd: string;
-    projectContext: ResolvedProjectContext | null;
   }): string[] {
     const lines: string[] = [];
     try {
@@ -309,7 +297,6 @@ export class PromptEnhancementService {
       });
       const visibleSkills = assembly.skillFilter.visible;
       if (visibleSkills.length > 0) lines.push(`- 可用技能：${visibleSkills.join("、")}`);
-      if (args.projectContext) lines.push(`- 项目：${args.projectContext.project.name}`);
       lines.push(`- 工作目录：${args.cwd}`);
     } catch { /* ignore */ }
     return lines.length > 0 ? [`## 当前执行环境\n${lines.join("\n")}`] : [];

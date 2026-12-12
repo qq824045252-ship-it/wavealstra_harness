@@ -19,7 +19,6 @@ export interface LoadoutCandidate {
   blockReason?: string;
   actual?: boolean;
   modeRecommended?: boolean;
-  projectRecommended?: boolean;
   tagRecommended?: boolean;
   sourceMemoryIds?: string[];
   effectiveness?: {
@@ -113,10 +112,6 @@ function evaluateCandidate(
     score += 0.22;
     evidence.push({ source: "mode", label: "Mode 推荐", weight: 0.22 });
   }
-  if (candidate.projectRecommended) {
-    score += 0.3;
-    evidence.push({ source: "project", label: "Project 推荐", weight: 0.3 });
-  }
   if (candidate.tagRecommended) {
     score += 0.32;
     evidence.push({ source: "tag", label: "Tag / Preset 推荐", weight: 0.32 });
@@ -152,7 +147,7 @@ function evaluateCandidate(
   return {
     score: clamp01(score),
     evidence,
-    explicitRecommendation: Boolean(candidate.modeRecommended || candidate.projectRecommended || candidate.tagRecommended),
+    explicitRecommendation: Boolean(candidate.modeRecommended || candidate.tagRecommended),
   };
 }
 

@@ -1,8 +1,8 @@
 {
   "scope": "src/main/**",
-  "mainRegistrations": 638,
-  "allRegistrations": 660,
-  "uniqueChannels": 638,
+  "mainRegistrations": 596,
+  "allRegistrations": 618,
+  "uniqueChannels": 596,
   "channels": [
     "agent:abort",
     "agent:abortCompaction",
@@ -215,72 +215,33 @@
     "cron:setEnabled",
     "cron:upsert",
     "db:ackTaskDone",
-    "db:acknowledgeProjectAttention",
-    "db:archiveProject",
     "db:archiveSpace",
     "db:archiveTask",
     "db:cleanLegacyBackups",
-    "db:commitProjectFolder",
     "db:compactDatabase",
-    "db:createProject",
-    "db:createProjectMemory",
-    "db:createProjectPost",
-    "db:createProjectResource",
-    "db:createProjectTodo",
-    "db:deleteProject",
-    "db:deleteProjectMemory",
-    "db:deleteProjectPost",
-    "db:deleteProjectResource",
-    "db:deleteProjectTodo",
     "db:deleteSpace",
     "db:deleteTask",
     "db:deleteTaskWriteGrant",
     "db:dismissExecutionFailure",
-    "db:dismissProjectEvent",
-    "db:duplicateProject",
-    "db:getProject",
-    "db:getProjectActions",
-    "db:getProjectAttention",
-    "db:getProjectStatus",
     "db:getSemanticIndexStats",
     "db:getSemanticModelStatus",
     "db:getSoul",
-    "db:importProjectFile",
-    "db:ingestProjectDocument",
-    "db:inspectProjectResources",
     "db:inspectStorage",
     "db:listExecutionFailures",
-    "db:listProjectEvents",
-    "db:listProjectMemory",
-    "db:listProjectPins",
-    "db:listProjectPosts",
-    "db:listProjectTodos",
-    "db:listProjects",
     "db:listSpaces",
     "db:listTaskWriteGrants",
     "db:listTasks",
     "db:listTrashedTasks",
     "db:moveSpace",
     "db:moveTaskInWorkspaceTree",
-    "db:pickImportFile",
-    "db:pinProjectItem",
-    "db:previewProjectFolder",
-    "db:promoteProjectEvent",
     "db:purgeArchivedContent",
-    "db:recordProjectReview",
     "db:renameSpace",
-    "db:reopenProjectEvent",
     "db:restoreTrashedTask",
     "db:searchConversationTurns",
     "db:setTaskDueDate",
     "db:setWorkspaceIcon",
     "db:taskBoardAction",
     "db:taskBoardPage",
-    "db:unpinProjectItem",
-    "db:updateProject",
-    "db:updateProjectMemory",
-    "db:updateProjectResource",
-    "db:updateProjectTodo",
     "db:updateSoul",
     "db:upsertSpace",
     "db:upsertTask",
@@ -295,7 +256,6 @@
     "dots-google:check",
     "dots-google:login",
     "dots-google:status",
-    "dots-read-later:enqueue",
     "dots-renewals:create",
     "dots-renewals:list",
     "dots-renewals:remove",
@@ -550,8 +510,6 @@
     "professional-tools:prepare",
     "professional-tools:status",
     "professional-tools:stop",
-    "project:notes:read",
-    "project:notes:save",
     "promptContext:collect",
     "python-runtime:cleanStaging",
     "python-runtime:exportDiagnostics",
@@ -660,7 +618,7 @@
       {
         "channel": "artifact-domain:get",
         "entries": [
-          "src/main/index.ts:3388",
+          "src/main/index.ts:3019",
           "scripts/wave5-real-open-e2e.ts:273"
         ],
         "foreign": [
@@ -670,7 +628,7 @@
       {
         "channel": "artifact-domain:list",
         "entries": [
-          "src/main/index.ts:3392",
+          "src/main/index.ts:3023",
           "scripts/wave5-real-open-e2e.ts:269"
         ],
         "foreign": [
@@ -680,7 +638,7 @@
       {
         "channel": "artifact-domain:snapshot",
         "entries": [
-          "src/main/index.ts:3396",
+          "src/main/index.ts:3027",
           "scripts/wave5-real-open-e2e.ts:266"
         ],
         "foreign": [
@@ -690,7 +648,7 @@
       {
         "channel": "artifact-domain:register",
         "entries": [
-          "src/main/index.ts:3407",
+          "src/main/index.ts:3038",
           "scripts/wave5-real-open-e2e.ts:265"
         ],
         "foreign": [
@@ -700,7 +658,7 @@
       {
         "channel": "artifact-domain:readContent",
         "entries": [
-          "src/main/index.ts:3411",
+          "src/main/index.ts:3042",
           "scripts/wave5-real-open-e2e.ts:261"
         ],
         "foreign": [
@@ -710,7 +668,7 @@
       {
         "channel": "artifact-domain:removeTask",
         "entries": [
-          "src/main/index.ts:3416",
+          "src/main/index.ts:3047",
           "scripts/wave5-real-open-e2e.ts:276"
         ],
         "foreign": [
@@ -720,7 +678,7 @@
       {
         "channel": "artifact-domain:remove",
         "entries": [
-          "src/main/index.ts:3420",
+          "src/main/index.ts:3051",
           "scripts/wave5-real-open-e2e.ts:279"
         ],
         "foreign": [
@@ -742,7 +700,7 @@
       {
         "channel": "agent:abort",
         "entries": [
-          "src/main/index.ts:2170",
+          "src/main/index.ts:2058",
           "scripts/browser-stop-ui-electron-test.ts:42"
         ],
         "foreign": [
@@ -752,7 +710,7 @@
       {
         "channel": "agent:getAppSettings",
         "entries": [
-          "src/main/index.ts:2327",
+          "src/main/index.ts:2215",
           "scripts/browser-stop-ui-electron-test.ts:41"
         ],
         "foreign": [
@@ -762,7 +720,7 @@
       {
         "channel": "agent:loadTaskHistory",
         "entries": [
-          "src/main/index.ts:2459",
+          "src/main/index.ts:2347",
           "scripts/browser-stop-ui-electron-test.ts:43"
         ],
         "foreign": [
@@ -772,7 +730,7 @@
       {
         "channel": "agent:getModeProfile",
         "entries": [
-          "src/main/index.ts:2512",
+          "src/main/index.ts:2400",
           "scripts/browser-stop-ui-electron-test.ts:40"
         ],
         "foreign": [

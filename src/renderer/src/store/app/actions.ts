@@ -77,7 +77,6 @@ export interface AppActions {
   toggleTaskSection: () => void;
   toggleSpaceCollapsed: (id: string) => void;
   setAllSpacesExpanded: (expanded: boolean) => void;
-  refreshProjects: (includeArchived?: boolean) => Promise<void>;
   clearBranchError: () => void;
   setStreamingSendMode: (mode: StreamingSendMode) => void;
   setFullAccessDuringRun: (on: boolean) => void;

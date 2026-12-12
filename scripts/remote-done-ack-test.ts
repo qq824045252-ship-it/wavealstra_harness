@@ -42,8 +42,8 @@ const agent = {
   listModels: async () => [],
   getModeProfile: () => ({ labelZh: "日常办公", policy: { presets: [] } }),
 } as never;
-const service = new RemoteAccessService(db, agent, { unreadCount: () => 0 } as never, { list: () => [] } as never, { read: () => ({ permissionMode: "default" }) } as never);
-const commands = new RemoteTaskCommandService(db, agent, { read: () => ({ permissionMode: "default" }) } as never, { get: () => undefined });
+const service = new RemoteAccessService(db, agent, { unreadCount: () => 0 } as never, { read: () => ({ permissionMode: "default" }) } as never);
+const commands = new RemoteTaskCommandService(db, agent, { read: () => ({ permissionMode: "default" }) } as never);
 
 const before = service.listTasks().find((task) => task.id === "t-done");
 check(before !== undefined && before.doneAckedAt === null, "bootstrap 摘要带 doneAckedAt（未确认 = null）");

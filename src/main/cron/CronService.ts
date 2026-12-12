@@ -101,8 +101,6 @@ export class CronService {
   constructor(
     private readonly db: AppDatabase,
     private readonly agent: CronAgent,
-    /** 项目 run 摘要钩子（可选注入）：project-bound job 完成/失败时调用一次；只传摘要+stable ref，不传敏感输出 */
-    private readonly projectRunSink?: (projectId: string, summary: { runId: string; jobName: string; status: "success" | "failed"; error?: string }) => void,
     private readonly runNotificationSink?: (summary: {
       runId: string;
       jobId: string;
@@ -747,7 +745,6 @@ export class CronService {
       if (task) this.db.upsertTask({ ...task, title: job.name, status: status === "success" ? "completed" : "failed", updatedAt: Date.now() });
     }
     broadcast(CronIpc.event, { type: "run", run: { ...run, status, error, finishedAt: Date.now() } });
-    this.notifyProjectRun(job, run.id, status === "success" ? "success" : "failed", error);
     if (run.taskId) void this.notifyRun(job, run.id, run.taskId, status === "success" ? "success" : "failed", error);
   }
 
@@ -805,16 +802,6 @@ export class CronService {
       });
     } catch (err) {
       console.warn(`[CronService] 通知投递失败 ${job.id}：`, err);
-    }
-  }
-
-  /** 项目 run 摘要钩子（fail-open：不改变既有执行语义；未绑定项目/无钩子时 no-op） */
-  private notifyProjectRun(job: RunJob, runId: string, status: "success" | "failed", error?: string): void {
-    if (!job.projectId) return;
-    try {
-      this.projectRunSink?.(job.projectId, { runId, jobName: job.name, status, error });
-    } catch (err) {
-      console.warn(`[CronService] 项目 run 摘要投递失败 ${job.projectId}：`, err);
     }
   }
 

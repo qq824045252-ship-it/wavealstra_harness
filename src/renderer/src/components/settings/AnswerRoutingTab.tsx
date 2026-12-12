@@ -227,12 +227,12 @@ export default function AnswerRoutingTab({ finishTeaching }: { finishTeaching?: 
     setDocumentsStatus("正在加载资料…");
     const projectId = formProject ?? null;
     const sameProject = contextTask && (contextTask.projectId ?? null) === projectId;
+    // 「项目」模块已下线：历史项目的固定资料不再读取，只保留任务引用与空间绑定。
     void Promise.all([
       library.snapshot(),
-      projectId ? window.api?.db.listProjectPins(projectId) : undefined,
       sameProject ? library.listTaskReferences(contextTask.id) : undefined,
       sameProject && contextTask.spaceId ? window.api?.workspace.libraryBindings.list(contextTask.spaceId) : undefined,
-    ]).then(([snapshot, pins, references, bindings]) => {
+    ]).then(([snapshot, references, bindings]) => {
       if (!alive) return;
       if (references && !references.ok) throw new Error(references.error);
       const projectSpaces = new Set(snapshot.spaces.filter(space => projectId && space.projectId === projectId).map(space => space.id));
@@ -245,10 +245,7 @@ export default function AnswerRoutingTab({ finishTeaching }: { finishTeaching?: 
           for (const id of libraryCollectionSubtree(snapshot.collections, binding.collectionId)) boundCollections.add(id);
         }
       }
-      const explicitIds = new Set([
-        ...(pins ?? []).map(pin => pin.itemId),
-        ...(references?.value.items ?? []).map(item => item.id),
-      ]);
+      const explicitIds = new Set((references?.value.items ?? []).map(item => item.id));
       setDocuments(snapshot.items.filter(item => eligibleAnswerEvidenceItem(item) &&
         (projectSpaces.has(item.spaceId) || explicitIds.has(item.id) || !!item.collectionId && boundCollections.has(item.collectionId))));
       setDocumentNames(Object.fromEntries(snapshot.items.map(item => [item.id, item.title])));

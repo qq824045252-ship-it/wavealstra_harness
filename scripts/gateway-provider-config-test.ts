@@ -48,7 +48,7 @@ const root = mkdtempSync(join(tmpdir(), "gateway-providers-"));
 const db = new AppDatabase(join(root, "test.db"));
 const adapter = new TestDiscord("discord-default", "Discord");
 let turns = 0;
-const service = new GatewayService(db, { runGatewayTurn: async () => { turns++; throw new Error("unused"); } }, undefined,
+const service = new GatewayService(db, { runGatewayTurn: async () => { turns++; throw new Error("unused"); } },
   { adapters: { discord: adapter } });
 try {
   assert.deepEqual(service.listChannels().map(c => c.type).sort(), ["dingtalk", "discord", "feishu", "qq", "slack", "telegram", "wechat", "wecom", "weixin"]);
@@ -97,7 +97,7 @@ class TestWecom extends WecomChannelAdapter {
   const database = new AppDatabase(join(dir, "test.db"));
   const feishu = new TestFeishu("feishu-default", "飞书");
   const wecom = new TestWecom("wecom-default", "企微");
-  const gateway = new GatewayService(database, { runGatewayTurn: async () => "answer" }, undefined, { adapters: { feishu, wecom } });
+  const gateway = new GatewayService(database, { runGatewayTurn: async () => "answer" }, { adapters: { feishu, wecom } });
   try {
     for (const [adapter, config, secret] of [
       [feishu, { appId: "app", appSecret: "lark-secret", transport: "websocket", allowUsers: ["owner"] }, "appSecret"],

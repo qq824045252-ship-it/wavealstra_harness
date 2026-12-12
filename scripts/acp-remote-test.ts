@@ -122,15 +122,14 @@ const agentStub = {
   abort: async () => undefined,
 } as never;
 const notifications = { unreadCount: () => 0, list: () => [], markRead: () => undefined, markAllRead: () => undefined, dismissAll: () => undefined } as never;
-const projects = { list: () => [], get: () => undefined } as never;
 const settings = {
   read: () => ({ ...appSettings }),
   write: (partial: Record<string, unknown>) => Object.assign(appSettings, partial),
   getTaskConnectorIds: () => [],
 } as never;
 
-const service = new RemoteAccessService(db, agentStub, notifications, projects, settings, runtime);
-const commands = new RemoteTaskCommandService(db, agentStub, settings, projects, join(root, "uploads"), undefined, undefined, runtime);
+const service = new RemoteAccessService(db, agentStub, notifications, settings, runtime);
+const commands = new RemoteTaskCommandService(db, agentStub, settings, join(root, "uploads"), undefined, undefined, runtime);
 const events = new RemoteEventBus();
 const devices = new RemoteDeviceStore(join(root, "devices.json"));
 const pairing = new RemoteAccessPairing(devices, 60_000);

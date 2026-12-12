@@ -67,15 +67,6 @@ function toStrArray(value: unknown): string[] {
   return value.map((v) => String(v).trim()).filter(Boolean);
 }
 
-/**
- * 外部项目投递钩子（可选注入）：入站消息在幂等/白名单之后、Agent 处理之前调用一次。
- * 由调用方（index.ts）解析 `@项目 <名>：内容` 指令并投递到 ProjectEventIngestor；
- * 不命中/解析失败不阻塞原消息流（fail-open，原 Agent 流程不变）。
- */
-export interface GatewayProjectMessageSink {
-  (msg: { text: string; channelId: string; chatId: string; messageId?: string; senderName?: string }): void;
-}
-
 export interface GatewayServiceOptions {
   settingsStore?: Pick<AppSettingsStore, "read">;
   /** Production enables the SQLite inbox/outbox; fixtures may exercise memory-only admission. */
@@ -145,7 +136,6 @@ export class GatewayService {
   constructor(
     private readonly db: AppDatabase,
     private readonly agent: Pick<AgentService, "runGatewayTurn"> & Partial<Pick<AgentService, "completeBotContinuation" | "canSendBotContinuation">>,
-    private readonly projectMessageSink?: GatewayProjectMessageSink,
     options: GatewayServiceOptions = {},
   ) {
     this.settingsStore = options.settingsStore ?? new AppSettingsStore();
@@ -558,7 +548,6 @@ export class GatewayService {
       isConversationAuthorized: (channelId, senderId) => Boolean(senderId && this.channelPolicies.get(channelId)?.allowUsers.includes(senderId)),
       isAllowed: (channelId, senderId) => this.isAllowed(channelId, senderId), processed: this.processed,
       emitEvent: event => this.emitEvent(event),
-      projectMessageSink: this.projectMessageSink,
       redact: text => this.secrets.redact(text), safeError: error => this.secrets.error(error),
       outboundFilter: () => this.secrets.outboundFilter(),
     }).handler();

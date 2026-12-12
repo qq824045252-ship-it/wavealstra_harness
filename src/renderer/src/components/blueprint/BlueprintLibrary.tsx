@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { BlueprintDescriptor, ResolvedBlueprint } from "@shared/blueprint-types";
-import type { TemplateCapabilityRegistries } from "@shared/project-template";
-import { buildCapabilityRegistries } from "@/lib/projectCreate";
+import type { TemplateCapabilityRegistries } from "@shared/blueprint/capabilities";
+import { buildCapabilityRegistries } from "@/lib/capabilityRegistries";
 import { blueprintSummaryParts } from "@/lib/blueprintUi";
 import { useTextPrompt } from "@/components/common/useTextPrompt";
 import ConfirmDialog from "@/components/common/ConfirmDialog";

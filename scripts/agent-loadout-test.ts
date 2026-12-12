@@ -32,7 +32,7 @@ try {
     candidates: [
       {
         kind: "expert", id: "review-expert", label: "Review Expert", description: "code review",
-        allowed: false, blockReason: "project_policy_denied", projectRecommended: true,
+        allowed: false, blockReason: "source_policy_denied", modeRecommended: true,
       },
       {
         kind: "skill", id: "learned-review-good", label: "learned-review-good", description: "review github bridge code",
@@ -46,7 +46,7 @@ try {
       },
       {
         kind: "connector", id: "github", label: "GitHub", description: "github connector",
-        allowed: true, projectRecommended: true,
+        allowed: true, modeRecommended: true,
       },
       {
         kind: "mcp", id: "pi", label: "pi", description: "coding runtime",
@@ -65,7 +65,7 @@ try {
   });
 
   const byId = new Map(loadout.capabilities.map((item) => [item.id, item]));
-  assert.equal(byId.get("review-expert")?.recommended, true, "Project recommendation should survive as recommendation");
+  assert.equal(byId.get("review-expert")?.recommended, true, "Mode recommendation should survive as recommendation");
   assert.equal(byId.get("review-expert")?.blocked, true, "Policy denial must remain a hard block");
   assert.equal(byId.get("pi")?.blocked, true, "Required/recommended MCP cannot bypass policy");
   assert.equal(byId.get("learned-review-good")?.actual, true);
@@ -140,13 +140,13 @@ try {
   const explicitOverflow = resolveAgentLoadout({
     taskId: "task-loadout", query: "unrelated", mode: "coding",
     candidates: ["a", "b", "c", "d"].map((id) => ({
-      kind: "expert" as const, id: `expert-${id}`, label: `Expert ${id}`, allowed: true, projectRecommended: true,
+      kind: "expert" as const, id: `expert-${id}`, label: `Expert ${id}`, allowed: true, modeRecommended: true,
     })),
   });
   assert.equal(
     explicitOverflow.capabilities.filter((item) => item.kind === "expert" && item.recommended).length,
     4,
-    "explicit Mode/Project/Tag recommendations must not be truncated by inferred Top-K quota",
+    "explicit Mode/Tag recommendations must not be truncated by inferred Top-K quota",
   );
 
   const observations = new AgentLoadoutObservationService(db);

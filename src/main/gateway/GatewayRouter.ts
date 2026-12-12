@@ -13,7 +13,6 @@ import { runGatewayAgentTurn, type GatewayAgentPort } from "./GatewayAgentTurn";
 import { safeSlackError, redactSlackText } from "./SlackSocketModeAdapter";
 import type { ChannelAdapter, GatewayInboundHandler, GatewayInboundMessage } from "./channels";
 import type { createIdempotencyGuard } from "./GatewayRateLimiter";
-import type { GatewayProjectMessageSink } from "./GatewayService";
 
 interface GatewayRouterOptions {
   db?: AppDatabase;
@@ -28,8 +27,6 @@ interface GatewayRouterOptions {
   isConversationAuthorized(channelId: string, senderId?: string): boolean;
   processed: ReturnType<typeof createIdempotencyGuard>;
   emitEvent(event: GatewayEventDto): void;
-
-  projectMessageSink?: GatewayProjectMessageSink;
   redact(text: string): string;
   outboundFilter(): (text: string) => string;
   safeError(error: unknown): string;

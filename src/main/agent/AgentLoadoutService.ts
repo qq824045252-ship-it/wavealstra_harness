@@ -16,7 +16,6 @@ import type { MemorySkillEffectivenessService } from "../memory/MemorySkillEffec
 import type { McpRuntimeService } from "../mcp/McpRuntimeService";
 import type { TaskExecutionWorkspace } from "../task/TaskExecutionWorkspace";
 import type { ModeProfileStore } from "./ModeProfileStore";
-import type { ProjectContextResolver } from "../project/ProjectContextResolver";
 import { resolveModePreset } from "../../shared/mode-profile";
 import { resolveRuntimeContextPolicy } from "./RuntimeContextResolver";
 import { collectSessionSkillPaths } from "./sessionSkillPaths";
@@ -25,7 +24,6 @@ import { resolveAgentLoadout, type LoadoutCandidate } from "./AgentLoadoutResolv
 export interface AgentLoadoutServiceDeps {
   db: AppDatabase;
   modeProfiles: ModeProfileStore;
-  projectContextResolver: ProjectContextResolver;
   expertsService: ExpertService;
   connectorsService: ConnectorService;
   skillsService: SkillsService;
@@ -61,10 +59,9 @@ export class AgentLoadoutService {
     const welcomeMode = task.welcomeMode ?? DEFAULT_WELCOME_MODE;
     const profile = d.modeProfiles.getProfile(welcomeMode);
     const preset = resolveModePreset(profile.policy, task.modePresetId);
-    const projectContext = d.projectContextResolver.resolveTask(taskId);
     const connectorIds = connectorIdsOverride;
     const selectedExpertId = normalizeSingleExpertId(expertIdOverride === undefined ? task.expertId : expertIdOverride);
-    const resolved = resolveRuntimeContextPolicy({ welcomeMode, profile, projectContext, preset });
+    const resolved = resolveRuntimeContextPolicy({ welcomeMode, profile, preset });
     const effectiveProfile = resolved.effectiveProfile;
     const cwd = task.cwd
       ?? (task.spaceId ? d.db.getSpace(task.spaceId)?.path : undefined)
@@ -88,7 +85,6 @@ export class AgentLoadoutService {
     const singleExpertRecommendations = (ids: string[]): string[] =>
       ids.map((id) => id.toLowerCase()).filter((id) => !isRemovedExpertTeamId(id));
     const modeExpertRecommended = new Set(singleExpertRecommendations(profile.policy.recommendedExpertIds));
-    const projectExpertRecommended = new Set(singleExpertRecommendations(projectContext?.policies.expert.recommended ?? []));
     const tagExpertRecommended = new Set(singleExpertRecommendations([
       ...(preset?.recommendedExpertIds ?? []),
       ...(preset?.expertPolicy?.recommended ?? []),
@@ -108,7 +104,6 @@ export class AgentLoadoutService {
     }
     const explicitlyRecommendedExperts = new Set([
       ...modeExpertRecommended,
-      ...projectExpertRecommended,
       ...tagExpertRecommended,
     ]);
     for (const id of explicitlyRecommendedExperts) {
@@ -121,7 +116,6 @@ export class AgentLoadoutService {
       const decision = expert.installed
         ? resolveSelectionCapability(expert.id, "expert", [
             { source: "mode", sourceId: welcomeMode, policy: profile.policy.expertPolicy },
-            { source: "project", sourceId: projectContext?.sourceId, policy: projectContext?.policies.expert },
             { source: "tag", sourceId: preset?.id, policy: preset?.expertPolicy },
           ], { globallyEnabled: expert.enabled && d.expertsService.isRuntimeAvailable(expert.id) })
         : { id: expert.id, kind: "expert" as const, enabled: false, sources: [], reason: "not_installed" };
@@ -139,19 +133,16 @@ export class AgentLoadoutService {
           && actualCapabilities.get(`expert:${expert.id.toLowerCase()}`)?.enabled
         ),
         modeRecommended: modeExpertRecommended.has(expert.id.toLowerCase()),
-        projectRecommended: projectExpertRecommended.has(expert.id.toLowerCase()),
         tagRecommended: tagExpertRecommended.has(expert.id.toLowerCase()),
       });
     }
 
     const connectorRecommended = new Set((profile.policy.connectorPolicy?.recommended ?? []).map((id) => id.toLowerCase()));
-    const projectConnectorRecommended = new Set((projectContext?.policies.connector.recommended ?? []).map((id) => id.toLowerCase()));
     const tagConnectorRecommended = new Set((preset?.connectorPolicy?.recommended ?? []).map((id) => id.toLowerCase()));
     const knownConnectors = d.connectorsService.list();
     const connectorById = new Map(knownConnectors.map((connector) => [connector.id.toLowerCase(), connector]));
     const explicitlyRecommendedConnectors = new Set([
       ...connectorRecommended,
-      ...projectConnectorRecommended,
       ...tagConnectorRecommended,
     ]);
     for (const id of explicitlyRecommendedConnectors) {
@@ -166,7 +157,6 @@ export class AgentLoadoutService {
       const decision = connector.installed
         ? resolveSelectionCapability(connector.id, "connector", [
             { source: "mode", sourceId: welcomeMode, policy: profile.policy.connectorPolicy },
-            { source: "project", sourceId: projectContext?.sourceId, policy: projectContext?.policies.connector },
             { source: "tag", sourceId: preset?.id, policy: preset?.connectorPolicy },
           ], { globallyEnabled: d.connectorsService.isActive(connector.id) })
         : { id: connector.id, kind: "connector" as const, enabled: false, sources: [], reason: "not_installed" };
@@ -180,7 +170,6 @@ export class AgentLoadoutService {
         blockReason: decision.reason,
         actual: actualConnectorIds.has(connector.id.toLowerCase()),
         modeRecommended: connectorRecommended.has(connector.id.toLowerCase()),
-        projectRecommended: projectConnectorRecommended.has(connector.id.toLowerCase()),
         tagRecommended: tagConnectorRecommended.has(connector.id.toLowerCase()),
       });
     }
@@ -221,10 +210,6 @@ export class AgentLoadoutService {
         modeRecommended: matchesSkillPolicyNeedles(
           { id: skill.id, name: skill.name, description: skill.description, command: skill.command },
           profile.policy.skillPolicy.prefer,
-        ),
-        projectRecommended: matchesSkillPolicyNeedles(
-          { id: skill.id, name: skill.name, description: skill.description, command: skill.command },
-          projectContext?.policies.skill.prefer ?? [],
         ),
         tagRecommended: matchesSkillPolicyNeedles(
           { id: skill.id, name: skill.name, description: skill.description, command: skill.command },

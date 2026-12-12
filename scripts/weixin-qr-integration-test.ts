@@ -50,7 +50,7 @@ const authorities: Array<string | undefined> = [];
 const service = new GatewayService(db, { runGatewayTurn: async ({ gatewayOrigin }) => {
   authorities.push(gatewayOrigin.personalMemoryBindingId);
   return "fixture reply";
-} }, undefined,
+} },
   { adapters: { weixin: adapter }, weixinQrLoginFactory: options => (login = new FakeLogin(options)) });
 const sendPrivate = async (messageId: string) => {
   const replies: string[] = [];

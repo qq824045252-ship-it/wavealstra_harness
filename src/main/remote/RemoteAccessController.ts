@@ -6,7 +6,6 @@ import type { AppDatabase } from "../db/AppDatabase";
 import type { AgentService } from "../agent/AgentService";
 import type { ExternalAgentRuntime } from "../external-agent/ExternalAgentRuntime";
 import type { NotificationService } from "../notification/NotificationService";
-import type { ProjectService } from "../project/ProjectService";
 import { join } from "node:path";
 import { getMyBuddyDir } from "../paths";
 import { AppSettingsStore } from "../AppSettingsStore";
@@ -40,7 +39,6 @@ export class RemoteAccessController {
     private readonly db: AppDatabase,
     private readonly agent: AgentService,
     notifications: NotificationService,
-    projects: ProjectService,
     private readonly staticRoot: string,
     private readonly externalAgent?: ExternalAgentRuntime,
     artifactSource?: () => RemoteArtifactReader | null | undefined,
@@ -48,9 +46,9 @@ export class RemoteAccessController {
     lifecycle?: RemoteTrashLifecycle,
     workGraph?: RemoteWorkGraphCleanup,
   ) {
-    this.service = new RemoteAccessService(db, agent, notifications, projects, this.settings, externalAgent, artifactSource);
+    this.service = new RemoteAccessService(db, agent, notifications, this.settings, externalAgent, artifactSource);
     // ACP 委托：手机端发起的一轮外部 Agent 执行走同一个 ExternalAgentRuntime（进程留在电脑端）
-    this.commands = new RemoteTaskCommandService(db, agent, this.settings, projects,
+    this.commands = new RemoteTaskCommandService(db, agent, this.settings,
       join(getMyBuddyDir(), "remote-uploads"), lifecycle, workGraph, externalAgent);
     this.unsubscribePatch = agent.onPatch((patch) => {
       // A local catalog refresh has no remote projection; do not push an unknown patch type.

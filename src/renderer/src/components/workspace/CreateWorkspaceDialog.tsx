@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import type { BlueprintDescriptor, ResolvedBlueprint } from "@shared/blueprint-types";
-import type { TemplateCapabilityRegistries } from "@shared/project-template";
+import type { TemplateCapabilityRegistries } from "@shared/blueprint/capabilities";
 import WorkspaceBlueprintPicker from "@/components/blueprint/WorkspaceBlueprintPicker";
-import { buildCapabilityRegistries } from "@/lib/projectCreate";
+import { buildCapabilityRegistries } from "@/lib/capabilityRegistries";
 import { useAppStore } from "@/store/appStore";
 
 type Choice = "folder" | "blank" | string;

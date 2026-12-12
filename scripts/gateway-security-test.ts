@@ -191,7 +191,7 @@ let fail = false;
 const gateway = new GatewayService(db, { runGatewayTurn: async () => {
   if (fail) throw new Error(`request ${token} https://api.telegram.org/bot${token}/sendMessage`);
   return `answer ${token}`;
-} }, undefined, { adapters: { telegram: adapter } });
+} }, { adapters: { telegram: adapter } });
 try {
   await gateway.connect(adapter.id, { botToken: token, allowUsers: ["owner"] });
   assert.equal(JSON.parse(db.listGatewayChannels()[0].configJson).botToken, undefined);

@@ -821,7 +821,6 @@ async function bootstrapAppliesCriticalDataBeforeOptionalCatalogs(): Promise<voi
     db: {
       listSpaces: async () => [{ id: "space", name: "Space", path: "/space", archived: false }],
       listTasks: async () => [{ id: "critical", title: "Critical", updatedAt: 5, welcomeMode: "bot" }],
-      listProjects: async () => [],
       getSoul: async () => null,
     },
     agent: {
@@ -874,7 +873,6 @@ async function bootstrapCriticalFailureLeavesNoPartialScreen(): Promise<void> {
     db: {
       listSpaces: async () => [],
       listTasks: async () => { throw new Error("database unavailable"); },
-      listProjects: async () => [],
       getSoul: async () => null,
     },
     agent: {

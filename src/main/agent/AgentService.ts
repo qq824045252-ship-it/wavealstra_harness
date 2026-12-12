@@ -79,7 +79,6 @@ import { installModelInvocationAdmission, withModelInvocationSettings } from "./
 
 
 
-import { ProjectNotesService } from "../project/ProjectNotesService";
 import { WorkspaceNotesService } from "../workspace/WorkspaceNotesService";
 import { recoverInterruptedExecutions } from "./ExecutionRestartRecovery";
 import { ensurePresetRuntimeReadyWithRecovery } from "./RuntimeRequirementRecovery";
@@ -118,8 +117,6 @@ import type { ProductCompactionSettings } from "./durable/context/types";
 
 import { UserFontsStore } from "../UserFontsStore";
 import { AppDatabase } from "../db/AppDatabase";
-import { ProjectRepository } from "../project/ProjectRepository";
-import { ProjectContextResolver } from "../project/ProjectContextResolver";
 
 import { getAuthPath, getModelsPath, getMyBuddyDir, getSkillsDir, getMcpDir } from "../paths";
 import { pickDefaultModelAfterLogin } from "../../shared/provider-login";
@@ -263,7 +260,6 @@ import {
 
 // 场景产物黑白名单已改为「产物面板显示过滤」（V3.6）：不再注册 ArtifactPolicyExtension
 // 拦截 write/edit，文件照常落地；显示过滤在 renderer 按 artifactVisibleForDisplay 执行。
-import { createProjectPlanExtension } from "../project/project-plan-extension";
 import { browserHost } from "../browser/BrowserHost";
 import { BrowserAutomationService } from "../capabilities/BrowserAutomationService";
 import { browserAgentPolicy } from "../capabilities/BrowserAgentPolicy";
@@ -286,7 +282,6 @@ import { createHttpSpeechProvider } from "../capabilities/HttpSpeechProvider";
 import { createLocalWhisperSpeechProvider } from "../capabilities/LocalWhisperSpeechProvider";
 import { createCodexImageCapabilityProvider } from "../capabilities/CodexImageCapabilityProvider";
 import { getPythonRuntimeService } from "../runtime/pythonRuntimeInstance";
-import { ProjectService } from "../project/ProjectService";
 import { RuntimeRequirementOrchestrator, type ProfessionalToolRuntimeFacade } from "../professional-tools/RuntimeRequirementOrchestrator";
 import {
   createExecutionBackendFromSettings,
@@ -551,8 +546,6 @@ export class AgentService {
   private appliedMagpieCatalogRevision = 0;
   private readonly settingsStore = new AppSettingsStore();
   private readonly modeProfiles = new ModeProfileStore();
-  private readonly projectContextResolver: ProjectContextResolver;
-  private readonly projectService: ProjectService;
   private readonly runtimeSnapshots: RuntimeContextSnapshotRepository;
   private readonly codeReview: CodeReviewService;
   private readonly taskDiagnostics: TaskDiagnosticsRepository;
@@ -911,8 +904,6 @@ export class AgentService {
       emitPatch: (patch) => this.emitPatch(patch),
       emitLifecycle: (event) => this.emitTaskLifecycle(event),
     });
-    // Project 域：resolver（上下文装配）与 service（计划工具 CRUD）共享同一 repository
-    const projectRepository = new ProjectRepository(db.connection);
     this.memoryService = new MemoryService(db);
     this.workMemoryCapture = new WorkMemoryCapture(db, this.memoryService, () => this.notifyMemoryChanged({ scope: "settings" }));
     this.memoryPipeline = new MemoryPipelineManager(db, {
@@ -927,11 +918,9 @@ export class AgentService {
     });
     this.skillEffectiveness = new MemorySkillEffectivenessService(db);
     this.skillRevision = new MemorySkillRevisionService(db);
-    this.projectContextResolver = new ProjectContextResolver(db, projectRepository, this.memoryService);
     this.libraryWorkspaceContext = new LibraryWorkspaceContextService(
       db,
       this.memoryService,
-      this.projectContextResolver,
       () => this.settingsStore.read().memoryEnabled,
     );
     this.answerRouting = new AnswerRoutingService(
@@ -941,7 +930,6 @@ export class AgentService {
       () => this.libraryWorkspaceContext.library(),
       (taskId, evidence) => taskId !== DOTS_TASK_ID || this.dotsAnswerEvidenceAllowed(evidence),
     );
-    this.projectService = new ProjectService(projectRepository, this.memoryService);
     this.runtimeSnapshots = new RuntimeContextSnapshotRepository(db.connection);
     this.codeReview = new CodeReviewService(db.connection, event => broadcast(CodeReviewIpc.changed, event));
     this.taskDiagnostics = new TaskDiagnosticsRepository(db.connection);
@@ -1098,7 +1086,7 @@ export class AgentService {
     });
     this.promptEnhancement = new PromptEnhancementService({
       db: this.db, registry: this.registry, settings: this.settingsStore, taskWorkspace: this.taskWorkspace,
-      expertsService: this.expertsService, projectContextResolver: this.projectContextResolver,
+      expertsService: this.expertsService,
       runtimeSnapshots: this.runtimeSnapshots, modeProfiles: this.modeProfiles,
       assembleModePreview: request => this.assembleModePreview(request),
       generate: request => this.runAuxiliaryText({ id: `enhance:${request.requestId ?? randomUUID()}`, kind: "prompt-enhance",
@@ -1109,7 +1097,6 @@ export class AgentService {
       db: this.db,
       memory: this.memoryService,
       answerRouting: this.answerRouting,
-      project: this.projectService,
       libraryWorkspace: this.libraryWorkspaceContext,
       resolveLibraryEvidenceJudge: () => this.resolveLibraryEvidenceJudge(),
       conversationInteractions: this.conversationInteractions,
@@ -1117,12 +1104,10 @@ export class AgentService {
       executionAttempts: this.executionAttempts,
       executionFailures: this.executionFailures,
       mcpRuntime: this.mcpRuntime,
-      onProjectEventsChanged: (projectId) => broadcast(DbIpc.projectEventsChanged, { projectId }),
     });
     this.loadoutService = new AgentLoadoutService({
       db: this.db,
       modeProfiles: this.modeProfiles,
-      projectContextResolver: this.projectContextResolver,
       expertsService: this.expertsService,
       connectorsService: this.connectorsService,
       skillsService: this.skillsService,
@@ -1708,7 +1693,7 @@ export class AgentService {
         const welcomeMode = resolveWelcomeMode(task.welcomeMode);
         const profile = this.modeProfiles.getProfile(welcomeMode);
         const preset = resolveModePreset(profile.policy, task.modePresetId);
-        const resolved = resolveRuntimeContextPolicy({ welcomeMode, profile, projectContext: this.projectContextResolver.resolveTask(taskId), preset,
+        const resolved = resolveRuntimeContextPolicy({ welcomeMode, profile, projectContext: null, preset,
           expertId: this.expertBindings.active(taskId)?.sourceExpertId ?? task.expertId,
           connectorIds: this.expertConnectorIds(taskId),
           ...this.runtimeCapabilityAvailability(task.expertId, undefined, taskId) });
@@ -2291,7 +2276,7 @@ export class AgentService {
         workBinding: () => this.workService.repo.bindingForTask(task.id),
         readOnlyWorkspace: readOnlyTag,
         allowGitBranchOrWorktree: () => !readOnlyTag,
-        workspaceNotes: () => [new ProjectNotesService(this.db).forSubagent(task.id), new WorkspaceNotesService(this.db).forSubagent(task.id)].filter(Boolean).join("\n\n"),
+        workspaceNotes: () => [new WorkspaceNotesService(this.db).forSubagent(task.id)].filter(Boolean).join("\n\n"),
         onChange: () => { for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send(SubagentIpc.event); },
       })] };
   }
@@ -2535,7 +2520,7 @@ export class AgentService {
     const requestedPreset = request.modePresetId !== undefined ? request.modePresetId : task.modePresetId;
     const preset = resolveModePreset(profile.policy, requestedPreset);
     const resolved = resolveRuntimeContextPolicy({ welcomeMode, profile,
-      projectContext: this.projectContextResolver.resolveTask(task.id), preset,
+      projectContext: null, preset,
       expertId: this.expertBindings.active(task.id)?.sourceExpertId ?? request.expertId ?? task.expertId,
       connectorIds: this.expertConnectorIds(task.id, request.connectorIds),
       ...this.runtimeCapabilityAvailability(request.expertId ?? task.expertId, request.connectorIds, task.id) });
@@ -3855,9 +3840,7 @@ export class AgentService {
     const profile = this.modeProfiles.getProfile(welcomeMode);
     // 预览同样走 preset 合成，保证与 createSession 一致
     const preset = resolveModePreset(profile.policy, req.modePresetId);
-    const projectContext = req.projectId
-      ? this.projectContextResolver.resolveProject(req.projectId)
-      : null;
+    const projectContext = null;
     const resolvedContext = resolveRuntimeContextPolicy({
       welcomeMode,
       profile,
@@ -4096,7 +4079,6 @@ export class AgentService {
     const welcomeMode = resolveWelcomeMode(task.welcomeMode);
     const profile = this.modeProfiles.getProfile(welcomeMode);
     const preset = resolveModePreset(profile.policy, task.modePresetId);
-    const projectContext = this.projectContextResolver.resolveTask(taskId);
     const connectorIds =
       this.registry.get(taskId)?.connectorIds ??
       this.settingsStore.read().taskConnectorIds?.[taskId] ??
@@ -4149,14 +4131,7 @@ export class AgentService {
       basis: "current_configuration",
       effectiveAt: "next_resolution",
       mode: { id: welcomeMode, label: profile.labelZh },
-      project: projectContext
-        ? {
-            id: projectContext.project.id,
-            name: projectContext.project.name,
-            updatedAt: projectContext.project.updatedAt,
-            archived: Boolean(projectContext.project.archived),
-          }
-        : undefined,
+      project: undefined,
       tag: preset ? { id: preset.id, label: preset.label } : undefined,
       instructions: assembly.segments,
       capabilities: assembly.capabilities ?? [],
@@ -5818,13 +5793,11 @@ export class AgentService {
         validate();
         const readOnly = binding.kind === "btw";
         const shared = readOnly && binding.parentTaskId ? await durableDomainTools([
-          ...(binding.projectId ? [createProjectPlanExtension({ taskId: binding.parentTaskId, resolveProjectId: () => { validate(); return binding.projectId ?? null; },
-            service: this.projectService, getPermissionMode: () => "readonly" })] : []),
           createMemoryExtension({ taskId: binding.parentTaskId, service: this.memoryService, readOnly: true,
             getPermissionMode: () => "readonly", resolveProjectId: () => { validate(); return binding.projectId ?? null; },
             resolveWorkspaceId: () => binding.workspaceId ?? null }),
         ], { cwd: binding.cwd, models, taskId: binding.parentTaskId }) : { tools: [], contextHooks: [] };
-        const allowed = new Set(readOnly ? ["read", "ls", "find", "grep", "project_plan_list", "project_plan_get", "memory_search", "memory_get", "memory_history"] : []);
+        const allowed = new Set(readOnly ? ["read", "ls", "find", "grep", "memory_search", "memory_get", "memory_history"] : []);
         const permit = (name: string) => allowed.has(name) && (!name.startsWith("memory_") || this.settingsStore.read().memoryEnabled);
         const usage = (message: import("@earendil-works/pi-ai").AssistantMessage, conversationId: string, generationTaskId: number) => {
           this.usageStats.recordLive({ taskId: binding.parentTaskId ?? null, sessionFile: `auxiliary:${binding.id}:${conversationId}`,

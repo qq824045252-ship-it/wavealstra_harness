@@ -1,3 +1,10 @@
+/**
+ * Library + Workspace context 装配测试（无 Electron UI）。
+ *
+ * 「项目」模块已下线：项目资料空间与 tasks.project_id 仅作为历史数据保留，
+ * 这里继续验证任务作用域（项目/工作空间/显式引用）与笔记证据，但不再经过
+ * ProjectService / ProjectContextResolver / ProjectNotesService。
+ */
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -5,11 +12,7 @@ import { join } from "node:path";
 import { AppDatabase } from "../src/main/db/AppDatabase";
 import { LibraryService } from "../src/main/library/LibraryService";
 import { MemoryService } from "../src/main/memory/MemoryService";
-import { ProjectRepository } from "../src/main/project/ProjectRepository";
-import { ProjectService } from "../src/main/project/ProjectService";
-import { ProjectContextResolver } from "../src/main/project/ProjectContextResolver";
 import { LibraryWorkspaceContextService } from "../src/main/agent/LibraryWorkspaceContextService";
-import { ProjectNotesService } from "../src/main/project/ProjectNotesService";
 import { WorkspaceNotesService } from "../src/main/workspace/WorkspaceNotesService";
 import { WorkspaceLibraryBindingService } from "../src/main/workspace/WorkspaceLibraryBindingService";
 import { assemblePrompt } from "../src/main/agent/PromptAssembly";
@@ -22,9 +25,6 @@ process.env.HOME = root;
 process.env.USERPROFILE = root;
 const db = new AppDatabase(join(root, "app.db"));
 const memory = new MemoryService(db, { semantic: false });
-const repository = new ProjectRepository(db.connection);
-const projects = new ProjectService(repository, memory);
-const resolver = new ProjectContextResolver(db, repository, memory);
 const library = new LibraryService(db, { libraryRoot: join(root, "library") });
 // 旧个人空间仅在历史兼容夹具中显式创建。
 library.ensureReady();
@@ -33,7 +33,6 @@ let memoryEnabled = true;
 const context = new LibraryWorkspaceContextService(
   db,
   memory,
-  resolver,
   () => memoryEnabled,
   { createLibraryService: () => library },
 );
@@ -57,19 +56,15 @@ try {
   new WorkspaceNotesService(db).save({ workspaceId: "workspace-context", content: "# Manual workspace note", expectedRevision: 0 });
   insertProject("proj-a", "Project A");
   insertProject("proj-b", "Project B");
-  projects.update({ id: "proj-a", goal: "A goal should disappear after rebind", currentStage: "A stage" });
-  projects.update({ id: "proj-b", goal: "B goal is current", currentStage: "B stage" });
 
   const spaceA = library.createSpace({ name: "A library", projectId: "proj-a" });
   const spaceB = library.createSpace({ name: "B library", projectId: "proj-b" });
   const attached = library.createItem({ spaceId: spaceA.id, kind: "markdown", title: "Attached A document" });
-  const pinnedOnly = library.createItem({ spaceId: spaceA.id, kind: "markdown", title: "Pinned A baseline" });
+  const catalogA = library.createItem({ spaceId: spaceA.id, kind: "markdown", title: "Catalog A document" });
   const bDoc = library.createItem({ spaceId: spaceB.id, kind: "markdown", title: "B current catalog document" });
   library.writeContent({ id: attached.id, content: "attached evidence" });
-  library.writeContent({ id: pinnedOnly.id, content: "pinned evidence" });
+  library.writeContent({ id: catalogA.id, content: "catalog evidence" });
   library.writeContent({ id: bDoc.id, content: "current B evidence" });
-  projects.pinProjectItem({ projectId: "proj-a", itemId: attached.id });
-  projects.pinProjectItem({ projectId: "proj-a", itemId: pinnedOnly.id });
 
   db.upsertTask({
     id: "task-context",
@@ -91,13 +86,10 @@ try {
   library.attachToTask({ itemId: personalAttached.id, taskId: "task-context" });
   assert(context.projectionSources("task-context").some(source => source.id === "workspace-note:workspace-context" && source.text.includes("Manual workspace note")), "saved notes enter actual task evidence projection");
 
-  new ProjectNotesService(db).save({ projectId: "proj-a", content: "# Shared project note", expectedRevision: 0 });
-  assert(context.projectionSources("task-context").some(source => source.id === "project-note:proj-a" && source.text.includes("Shared project note")));
-
   const first = context.resolveTask("task-context", true);
   assert.equal(context.library(), library, "extensions and context assembly must share one LibraryService truth source");
-  assert.equal(first.projectId, "proj-a");
-  assert(first.projectContext?.sharedContext?.goal?.includes("A goal"));
+  assert.equal(first.projectId, "proj-a", "historical project binding still scopes the library");
+  assert.equal(first.projectContext, null, "project context is retired and never synthesized");
   assert(first.libraryCatalog?.includes("Attached A document"));
   assert(first.libraryAttachments?.includes("Attached A document"));
   assert(first.libraryAttachedItemIds.has(attached.id));
@@ -132,9 +124,7 @@ try {
     libraryAttachments: first.libraryAttachments,
     libraryAttachedItemIds: first.libraryAttachedItemIds,
   });
-  const pinnedSegment = trace.segments.find((segment) => segment.id === "projectPinnedRefs");
-  assert(pinnedSegment?.content.includes("Pinned A baseline"), "non-attached pinned reference remains in project context");
-  assert(!pinnedSegment?.content.includes("Attached A document"), "task attachment is deduplicated from pinned references");
+  assert(!trace.segments.some((segment) => segment.id === "projectPinnedRefs"), "pinned project references are retired from prompt assembly");
   assert(trace.segments.some((segment) => segment.id === "libraryAttachments" && segment.content.includes("Attached A document")));
 
   memory.create({
@@ -206,7 +196,6 @@ try {
   // 自己的请求投影提供（AgentService 将其转为 supplementalEvidence）。此处只保留并重算非 evidence 段，
   // 同时必须确保陈旧 evidence 不被残留。
   assert(!btw.some((part) => part.includes("STALE A") || part.includes("STALE WORKSPACE")), "BTW rebuild drops stale project/library/workspace evidence");
-  assert(!btw.some((part) => part.includes("B goal is current")), "BTW 不重渲染 evidence（改由瞬态会话请求投影提供）");
   assert(!btw.some((part) => part.includes("B current catalog document")), "BTW 不重算 Library catalog（evidence 由请求投影提供）");
   assert(btw.some((part) => part.includes("Keep expert role")), "BTW rebuild preserves non-project context segments");
 

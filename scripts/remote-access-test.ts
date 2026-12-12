@@ -30,7 +30,7 @@ const catalogService = new RemoteAccessService({
 } as any,
   { listModels: async () => [], isTaskBusy: () => false, listPendingActions: () => [],
     getModeProfile: (id: keyof typeof modeProfiles) => modeProfiles[id] } as any,
-  { unreadCount: () => 0 } as any, { list: () => [] } as any, { read: () => ({ permissionMode: 'default' }) } as any);
+  { unreadCount: () => 0 } as any, { read: () => ({ permissionMode: 'default' }) } as any);
 const catalogBootstrap = await catalogService.bootstrap({ id: 'test', name: 'Test', createdAt: 1, lastSeenAt: 1, capabilities: [] });
 assert.equal(catalogBootstrap.taskModes?.find(mode => mode.id === 'coding')?.tags[0].label, '自定义开发');
 assert.equal(JSON.stringify(catalogBootstrap).includes('private prompt'), false, 'catalog must only expose display metadata');
@@ -45,7 +45,7 @@ const refreshCatalogService = new RemoteAccessService({} as any, {
       { id: 'fresh/hidden', name: 'Hidden', vendor: 'fresh', enabled: false, available: true, kind: 'chat' },
     ], requestedProviderIds: ['fresh'], errors: [{ providerId: 'partial', message: 'timeout' }] };
   },
-} as any, {} as any, {} as any, {} as any);
+} as any, {} as any, {} as any);
 await refreshCatalogService.listModels();
 const refreshedCatalog = await refreshCatalogService.refreshModels();
 assert.equal(remoteReloadCalls, 1, 'remote refresh must delegate once to AgentService.reloadModels');
@@ -65,7 +65,7 @@ const settingService = new RemoteAccessService({} as any, {
   updateAppSettings: async (settings: { enabledModels?: string[]; defaultModelId?: string }) => { if (settings.enabledModels) enabledIds = settings.enabledModels; return { defaultModelId: settings.defaultModelId ?? '' }; },
   getAppSettings: () => ({ defaultModelId: '' }),
   getSubagentConfig: () => ({}),
-} as any, {} as any, {} as any, {} as any);
+} as any, {} as any, {} as any);
 enabledIds = ['p/a', 'p/b', 'p/offline'];
 const visibleSettings = await settingService.modelSettings();
 assert.equal(JSON.stringify(visibleSettings).includes('secret'), false);
@@ -128,7 +128,7 @@ const runtimeService = new RemoteAccessService({ getTask: () => ({ id: "legacy-c
   getConversationRuntimeSnapshot: () => ({ taskId: "legacy-chat", interactions: [], activeGoal: null,
     todos: [{ id: "retired-todo" }], activePlan: { id: "retired-plan" } }),
   isTaskBusy: () => false, listPendingActions: () => [],
-} as any, {} as any, {} as any, {} as any);
+} as any, {} as any, {} as any);
 const runtimeProjection = runtimeService.runtime("legacy-chat")!;
 assert(!("todos" in runtimeProjection) && !("activePlan" in runtimeProjection), "remote runtime must omit removed chat state even from a legacy snapshot");
 assert.deepEqual(runtimeProjection.interactions, []);
@@ -423,7 +423,7 @@ try {
       getConversationRuntimeSnapshot: () => ({ interactions: [] }),
     };
     const settings = { read: () => ({ defaultModelId: null, permissionMode: "default" }), getTaskConnectorIds: () => [] };
-    const commands = new RemoteTaskCommandService(db as never, agent as never, settings as never, { get: () => undefined } as never, uploadsRoot);
+    const commands = new RemoteTaskCommandService(db as never, agent as never, settings as never, uploadsRoot);
 
     for (const [welcomeMode, modePresetId] of [['working', 'general-office'], ['coding', 'custom-dev'], ['general', 'native'], ['general', 'codemode']] as const) {
       const result = await commands.createAndPrompt({ operationId: randomUUID(), text: 'selected configuration', welcomeMode, modePresetId });
@@ -484,7 +484,7 @@ try {
     const beforeRetry = savedTasks.size;
     await assert.rejects(commands.createAndPrompt(retryInput), /agent runtime boom/);
     const rejectedPrompt = prompts.at(-1)!;
-    const reopenedCommands = new RemoteTaskCommandService(db as never, agent as never, settings as never, { get: () => undefined } as never, uploadsRoot);
+    const reopenedCommands = new RemoteTaskCommandService(db as never, agent as never, settings as never, uploadsRoot);
     const retry = await reopenedCommands.createAndPrompt(retryInput);
     assert.equal(savedTasks.size, beforeRetry + 1, "lost response or retry reuses the original task");
     assert.equal(retry.userMessageId, rejectedPrompt.userMessageId);
@@ -510,7 +510,7 @@ try {
     assert.deepEqual([...savedTasks.keys()].filter((id) => !savedBefore.has(id)), [], "失败的新任务必须回滚任务行");
     assert.deepEqual(readdirSync(uploadsRoot).filter((entry) => entry !== "t-ro"), [], "失败的新任务不得残留附件目录");
     const commandHost = new RemoteAccessService(
-      db as never, agent as never, { unreadCount: () => 0 } as never, { list: () => [] } as never, settings as never,
+      db as never, agent as never, { unreadCount: () => 0 } as never, settings as never,
     );
     const promptServer = new RemoteAccessServer({ port: 0, staticRoot: webRoot, devices, pairing, service: commandHost, commands, events });
     const promptAddress = await promptServer.start();

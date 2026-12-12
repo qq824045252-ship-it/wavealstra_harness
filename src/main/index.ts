@@ -19,13 +19,11 @@ import { GoogleWorkspaceIpc } from "../shared/google-workspace";
 import { googleWorkspaceService } from "./connectors/GoogleWorkspaceService";
 import "./agent-environment";
 import type { BrowserOpenOptions } from "../shared/browser-tabs";
-import { ProjectNotesIpc, type ProjectNoteSaveRequest } from "../shared/project-notes";
 import { AnswerRoutingIpc } from "../shared/answer-routing";
 import { NativeHooksIpc } from "../shared/native-hooks";
 import { NativeImprovementIpc } from "../shared/native-improvement";
 import { MaterialRetrievalIpc } from "../shared/materialRetrieval";
 import { getMaterialRetrievalSettings, resolveMaterialRetrievalScope, setMaterialRetrievalScope, setMaterialRetrievalSettings } from "./library/MaterialRetrievalSettings";
-import { ProjectNotesService } from "./project/ProjectNotesService";
 import { WorkspaceNotesIpc } from "../shared/workspace-notes";
 import { WorkspaceNotesService } from "./workspace/WorkspaceNotesService";
 import { ExecutionFailureRepository } from "./agent/ExecutionFailureRepository";
@@ -103,7 +101,7 @@ import {
 } from "../shared/gadget-ipc";
 import { BlueprintIpc, type BlueprintCaptureRequest } from "../shared/blueprint-ipc";
 import type { BlueprintCreateRequest, BlueprintInstantiateRequest, BlueprintUpdateRequest } from "../shared/blueprint-types";
-import type { TemplateCapabilityRegistries } from "../shared/project-template";
+import type { TemplateCapabilityRegistries } from "../shared/blueprint/capabilities";
 import type { GadgetCreateRequest, GadgetUpdateRequest, GadgetSourceUpdateRequest } from "../shared/gadget-types";
 import {
   LibraryIpc,
@@ -277,9 +275,6 @@ import { BlueprintRepository } from "./blueprint/BlueprintRepository";
 import { BlueprintResolver } from "./blueprint/BlueprintResolver";
 import { BlueprintInstantiationPlanner } from "./blueprint/BlueprintInstantiationPlanner";
 import { BlueprintService } from "./blueprint/BlueprintService";
-import { ProjectRepository } from "./project/ProjectRepository";
-import { ProjectService } from "./project/ProjectService";
-import { ProjectFolderRelocation } from "./project/ProjectFolderRelocation";
 import { MemoryService } from "./memory/MemoryService";
 import { MemoryGatewayController } from "./memory/MemoryGatewayController";
 import { ExternalCliMemoryBridge } from "./memory/ExternalCliMemoryBridge";
@@ -287,23 +282,6 @@ import { ensureExternalCliMemoryAssets } from "./memory/ExternalCliMemoryAssets"
 import { MemoryGatewayIpc, type MemoryGatewayConfigureRequest, type MemoryGatewayCreateGrantRequest, type MemoryGatewayUpdateGrantRequest } from "../shared/memory-gateway";
 import { MemoryOrganizationIpc } from "../shared/memory-organization";
 import { MemoryIpc, type MemoryCreateRequest, type MemorySearchRequest, type MemoryScopeType, type MemoryUpdateRequest } from "../shared/memory-kernel";
-import { ProjectAttentionTracker } from "./project/ProjectAttention";
-import { ProjectCadence } from "./project/ProjectCadence";
-import { parseProjectMessageDirective, ProjectEventIngestor, cronRunEventInput } from "./project/ProjectEventIngestor";
-import { ProjectDocumentImporter } from "./project/ProjectDocumentImporter";
-import { ProjectEventPromoter } from "./project/ProjectEventPromoter";
-import { ProjectContextResolver } from "./project/ProjectContextResolver";
-import type {
-  ProjectCreateRequest,
-  ProjectMemoryCreateRequest,
-  ProjectMemoryDeleteRequest,
-  ProjectMemoryUpdateRequest,
-  ProjectResourceCreateRequest,
-  ProjectResourceUpdateRequest,
-  ProjectTodoCreateRequest,
-  ProjectTodoUpdateRequest,
-  ProjectUpdateRequest,
-} from "../shared/project-domain";
 import type { GatewayService } from "./gateway/GatewayService";
 import {
   getBlueprintWorkspaceInstancesDir,
@@ -436,14 +414,6 @@ function scheduleDeferredLibraryIndexing(): void {
 let workspaceLibraryBindingService: WorkspaceLibraryBindingService;
 let workGraphService: WorkGraphService;
 let libraryProtocol: LibraryProtocol | null = null;
-let projectService: ProjectService;
-let projectFolderRelocation: ProjectFolderRelocation;
-let attentionTracker: ProjectAttentionTracker;
-let cadenceEngine: ProjectCadence;
-let projectEventIngestor: ProjectEventIngestor;
-let projectEventPromoter: ProjectEventPromoter;
-let projectDocumentImporter: ProjectDocumentImporter;
-let projectContextResolver: ProjectContextResolver;
 let agentService: AgentService;
 let dotsDelegations: DotsDelegations | undefined;
 let dotsActions: DotsActions | undefined;
@@ -633,30 +603,7 @@ function getGatewayService(): Promise<GatewayService> {
   if (gatewayService) return Promise.resolve(gatewayService);
   if (!gatewayServiceLoading) {
     gatewayServiceLoading = import("./gateway/GatewayService").then(({ GatewayService }) => {
-      const instance = new GatewayService(db, agentService, (msg) => {
-        dotsImBuffer.record({
-          id: msg.messageId ?? `${msg.channelId}:${Date.now()}`,
-          channel: msg.channelId,
-          author: msg.senderName ?? "未知发送者",
-          text: msg.text,
-          at: Date.now(),
-        });
-        const directive = parseProjectMessageDirective(msg.text);
-        if (!directive) return;
-        const project = projectService.resolveProjectByName(directive.projectName);
-        if (!project) return;
-        try {
-          projectEventIngestor.ingest(project.id, {
-            source: "gateway",
-            kind: "message",
-            title: `外部消息（${msg.senderName ?? msg.channelId}）`,
-            body: directive.content || undefined,
-            ref: msg.messageId,
-          });
-        } catch (err) {
-          console.warn(`[index] 项目事件投递失败 ${project.id}：`, err);
-        }
-      });
+      const instance = new GatewayService(db, agentService);
       instance.setTrashedWorkspaceRestorer((taskId) => {
         taskLifecycle.restore(taskId);
         broadcastToWindows(AgentIpc.event, { type: "gateway_conversation_restored", taskId });
@@ -678,37 +625,7 @@ function broadcastToWindows(channel: string, payload: unknown): void {
   }
 }
 
-/** 业务变更 → 注意度重算（先确定性重生成 proposals 保证计数新鲜）+ 指纹去重广播；并重排时间边界 */
-function notifyProjectAttention(projectId: string): void {
-  try {
-    projectService.generateActionProposals(projectId);
-  } catch {
-    /* 建议层失败不影响状态广播 */
-  }
-  const digest = attentionTracker?.onChange(projectId);
-  if (digest) {
-    broadcastToWindows(DbIpc.projectAttentionChanged, digest);
-    if (digest.blockerCount > 0 || digest.atRiskCount > 0 || digest.needsConfirmation > 0) {
-      const projectName = projectService?.get(projectId)?.name ?? "项目";
-      const detail = [
-        digest.blockerCount > 0 ? `${digest.blockerCount} 个阻塞` : "",
-        digest.atRiskCount > 0 ? `${digest.atRiskCount} 个风险` : "",
-        digest.needsConfirmation > 0 ? `${digest.needsConfirmation} 项待确认` : "",
-      ].filter(Boolean).join(" · ");
-      notificationService?.publish({
-        type: "project.attention",
-        level: digest.blockerCount > 0 ? "error" : "warning",
-        title: "项目需要关注",
-        body: `${projectName}${detail ? ` · ${detail}` : ""}`,
-        sourceType: "project",
-        sourceId: projectId,
-        projectId,
-        dedupeKey: `project:${projectId}:attention:${digest.fingerprint}`,
-      });
-    }
-  }
-  cadenceEngine?.schedule(projectId);
-}
+/** 业务变更 → 指纹去重广播仍由各服务自己的事件通道承担 */
 
 /** 刷新/崩溃恢复前收起原生叠加层，避免 WebContentsView 盖住刚重载的空白页 */
 function hideNativeOverlays(): void {
@@ -2518,58 +2435,6 @@ function registerIpc(): void {
   ipcMain.handle(DbIpc.listSpaces, () => agentService.botWorkspaceNavigation().spaces);
   // Renderer 只接收正常/显式归档任务；安全回收（trashed）任务保留在 DB 至 purge，但不应重启后“复活”。
   ipcMain.handle(DbIpc.listTasks, () => db.listNonTrashedTasks());
-  ipcMain.handle(DbIpc.listProjects, (_e, includeArchived?: boolean) =>
-    projectService.list(includeArchived === true),
-  );
-  ipcMain.handle(DbIpc.getProject, (_e, id: string) => projectService.get(id));
-  ipcMain.handle(DbIpc.createProject, (_e, request: ProjectCreateRequest) => {
-    try {
-      return { ok: true as const, project: projectService.create(request) };
-    } catch (err) {
-      return { ok: false as const, error: err instanceof Error ? err.message : String(err) };
-    }
-  });
-  ipcMain.handle(DbIpc.updateProject, (_e, request: ProjectUpdateRequest) => {
-    try {
-      const result = { ok: true as const, project: projectService.update(request) };
-      libraryService.scheduleSemanticIndex();
-      notifyProjectAttention(request.id);
-      return result;
-    } catch (err) {
-      return { ok: false as const, error: err instanceof Error ? err.message : String(err) };
-    }
-  });
-  ipcMain.handle(DbIpc.duplicateProject, (_e, request: import("../shared/project-domain").ProjectDuplicateRequest) => {
-    try {
-      return { ok: true as const, project: projectService.duplicate(request) };
-    } catch (err) {
-      return { ok: false as const, error: err instanceof Error ? err.message : String(err) };
-    }
-  });
-  ipcMain.handle(DbIpc.archiveProject, (_e, id: string, archived: boolean) => {
-    try {
-      const project = projectService.archive(id, archived);
-      if (archived) cronService.disableProject(id);
-      return { ok: true as const, project };
-    } catch (err) {
-      return { ok: false as const, error: err instanceof Error ? err.message : String(err) };
-    }
-  });
-  ipcMain.handle(DbIpc.deleteProject, (_e, id: string) => {
-    // 项目删除语义：级联删除该项目资料库空间（集合/条目/版本/引用/受管文件）；personal 不受影响
-    libraryService.deleteProjectLibrary(id);
-    cadenceEngine?.cancel(id);
-    cronService.removeProject(id);
-    projectService.delete(id);
-    try { workGraphService.cleanupByNode("project", id); } catch {}
-    // plan nodes are project_todos; their edges cascade via project delete cleanup of project_todos rows
-    try {
-      const conn: unknown = (db as unknown as { connection: { prepare: (sql: string) => { all: (...a: unknown[]) => Array<{ id: string }> } } }).connection;
-      // Best-effort: also remove orphan plan/artifact edges if any remain referencing deleted todos
-      void conn;
-    } catch {}
-  });
-
   const libraryResult = <T,>(fn: () => T): { ok: true; value: T } | { ok: false; error: string } => {
     try {
       return { ok: true, value: fn() };
@@ -2695,9 +2560,6 @@ function registerIpc(): void {
 
   /* ---------------- Workspace ↔ Library binding（Space / Collection） ---------------- */
 
-  const projectNotes = new ProjectNotesService(db);
-  ipcMain.handle(ProjectNotesIpc.read, (_e, projectId: string) => projectNotes.read(projectId));
-  ipcMain.handle(ProjectNotesIpc.save, (_e, request: ProjectNoteSaveRequest) => projectNotes.save(request));
   const workspaceNotes = new WorkspaceNotesService(db);
   ipcMain.handle(WorkspaceNotesIpc.read, (_e, workspaceId: string) => workspaceNotes.read(workspaceId));
   ipcMain.handle(WorkspaceNotesIpc.save, (_e, request: import("../shared/workspace-notes").WorkspaceNoteSaveRequest) => workspaceNotes.save(request));
@@ -2756,180 +2618,6 @@ function registerIpc(): void {
       else workspaceLibraryBindingService.unbind(ws, ls);
     }),
   );
-  ipcMain.handle(DbIpc.createProjectResource, (_e, request: ProjectResourceCreateRequest) =>
-    projectService.createResource(request),
-  );
-  ipcMain.handle(DbIpc.updateProjectResource, (_e, request: ProjectResourceUpdateRequest) =>
-    projectService.updateResource(request),
-  );
-  ipcMain.handle(DbIpc.deleteProjectResource, (_e, id: string) => projectService.deleteResource(id));
-  ipcMain.handle(DbIpc.inspectProjectResources, (_e, projectId: string) =>
-    projectContextResolver.inspectProjectResources(projectId),
-  );
-  ipcMain.handle(DbIpc.listProjectPosts, (_e, projectId: string) => projectService.listPosts(projectId));
-  ipcMain.handle(DbIpc.createProjectPost, (_e, request: import("../shared/project-domain").ProjectPostCreateRequest) =>
-    projectService.createPost(request),
-  );
-  ipcMain.handle(DbIpc.deleteProjectPost, (_e, id: string) => projectService.deletePost(id));
-  ipcMain.handle(DbIpc.listProjectTodos, (_e, projectId: string) => projectService.listTodos(projectId));
-  ipcMain.handle(DbIpc.createProjectTodo, (_e, request: ProjectTodoCreateRequest) => {
-    try {
-      const todo = projectService.createTodo(request);
-      notifyProjectAttention(request.projectId);
-      return todo;
-    } catch (err) {
-      throw new Error(err instanceof Error ? err.message : String(err));
-    }
-  });
-  ipcMain.handle(DbIpc.updateProjectTodo, (_e, request: ProjectTodoUpdateRequest) => {
-    try {
-      const todo = projectService.updateTodo(request);
-      const projectId = projectService.getTodo(request.id)?.projectId ?? todo.projectId;
-      if (projectId) notifyProjectAttention(projectId);
-      return todo;
-    } catch (err) {
-      throw new Error(err instanceof Error ? err.message : String(err));
-    }
-  });
-  ipcMain.handle(DbIpc.deleteProjectTodo, (_e, id: string) => {
-    const projectId = projectService.getTodo(id)?.projectId;
-    projectService.deleteTodo(id);
-    try { workGraphService.cleanupByNode("plan", id); } catch {}
-    if (projectId) notifyProjectAttention(projectId);
-  });
-  ipcMain.handle(DbIpc.listProjectMemory, (_e, projectId: string) =>
-    projectService.listMemory(projectId),
-  );
-  ipcMain.handle(DbIpc.createProjectMemory, (_e, request: ProjectMemoryCreateRequest) => {
-    try {
-      const item = projectService.createMemory(request);
-      notifyProjectAttention(request.projectId);
-      return item;
-    } catch (err) {
-      throw new Error(err instanceof Error ? err.message : String(err));
-    }
-  });
-  ipcMain.handle(DbIpc.updateProjectMemory, (_e, request: ProjectMemoryUpdateRequest) => {
-    try {
-      const item = projectService.updateMemory(request);
-      notifyProjectAttention(request.projectId);
-      return item;
-    } catch (err) {
-      throw new Error(err instanceof Error ? err.message : String(err));
-    }
-  });
-  ipcMain.handle(DbIpc.deleteProjectMemory, (_e, request: ProjectMemoryDeleteRequest) => {
-    projectService.deleteMemory(request);
-    notifyProjectAttention(request.projectId);
-  });
-  ipcMain.handle(DbIpc.getProjectAttention, (_e, projectId: string) => {
-    try {
-      projectService.generateActionProposals(projectId);
-    } catch {
-      /* 建议层失败不影响注意度 */
-    }
-    return attentionTracker.getAttention(projectId);
-  });
-  ipcMain.handle(DbIpc.listProjectEvents, (_e, projectId: string, limit?: number) =>
-    projectService.listProjectEvents(projectId, limit),
-  );
-  ipcMain.handle(DbIpc.promoteProjectEvent, (_e, request: import("../shared/project-domain").ProjectEventPromoteRequest) => {
-    // UI 路径固定 promotedBy=user（不信任 renderer 声明）；Agent 路径走扩展（固定 agent）
-    const result = projectEventPromoter.promote(request.eventId, { ...request, promotedBy: "user" });
-    notifyProjectAttention(result.promotion.projectId);
-    broadcastToWindows(DbIpc.projectEventsChanged, { projectId: result.promotion.projectId });
-    return result;
-  });
-  ipcMain.handle(
-    DbIpc.ingestProjectDocument,
-    (_e, projectId: string, request: { title: string; body: string; ref?: string }) =>
-      // 文档/纪要文本 → 事件（source=document；onIngested 已接线 attention 刷新 + 活动流广播）
-      projectEventIngestor.ingestDocument(projectId, request),
-  );
-  ipcMain.handle(DbIpc.importProjectFile, (_e, projectId: string, sourcePath: string) =>
-    // 文件 → 项目资料库真源 + document 事件（幂等按文件内容哈希；onIngested 负责刷新）
-    projectDocumentImporter.importFile(projectId, sourcePath),
-  );
-  ipcMain.handle(DbIpc.pickImportFile, async () => {
-    const win = BrowserWindow.getFocusedWindow();
-    const options: Electron.OpenDialogOptions = {
-      title: "选择要导入项目事件的文档",
-      properties: ["openFile"],
-      filters: [
-        { name: "文档", extensions: ["md", "markdown", "txt", "docx", "doc", "pptx", "ppt", "xlsx", "xls", "pdf", "html", "htm", "csv"] },
-        { name: "所有文件", extensions: ["*"] },
-      ],
-    };
-    const result = await showOpenFileDialog(win, options);
-    if (result.canceled || !result.filePaths[0]) return null;
-    return result.filePaths[0];
-  });
-  // triage 状态（工作流元数据，不参与派生）：仅广播活动流刷新，绝不触发 attention
-  ipcMain.handle(DbIpc.dismissProjectEvent, (_e, projectId: string, eventId: string) => {
-    const updated = projectService.dismissProjectEvent(projectId, eventId);
-    broadcastToWindows(DbIpc.projectEventsChanged, { projectId });
-    return updated;
-  });
-  ipcMain.handle(DbIpc.reopenProjectEvent, (_e, projectId: string, eventId: string) => {
-    const updated = projectService.reopenProjectEvent(projectId, eventId);
-    broadcastToWindows(DbIpc.projectEventsChanged, { projectId });
-    return updated;
-  });
-  ipcMain.handle(DbIpc.acknowledgeProjectAttention, (_e, projectId: string) => {
-    const digest = attentionTracker.acknowledge(projectId);
-    if (digest) broadcastToWindows(DbIpc.projectAttentionChanged, digest);
-    return digest;
-  });
-  ipcMain.handle(DbIpc.pinProjectItem, (_e, request: import("../shared/project-domain").ProjectContextPinRequest) => {
-    try {
-      return projectService.pinProjectItem(request);
-    } catch (err) {
-      throw new Error(err instanceof Error ? err.message : String(err));
-    }
-  });
-  ipcMain.handle(DbIpc.unpinProjectItem, (_e, request: import("../shared/project-domain").ProjectContextUnpinRequest) => {
-    try {
-      projectService.unpinProjectItem(request);
-      return { ok: true as const };
-    } catch (err) {
-      throw new Error(err instanceof Error ? err.message : String(err));
-    }
-  });
-  ipcMain.handle(DbIpc.listProjectPins, (_e, projectId: string) => {
-    try {
-      return projectService.listProjectPins(projectId);
-    } catch (err) {
-      throw new Error(err instanceof Error ? err.message : String(err));
-    }
-  });
-  ipcMain.handle(DbIpc.getProjectStatus, (_e, projectId: string) => {
-    try {
-      return projectService.buildStatusSnapshot(projectId);
-    } catch (err) {
-      throw new Error(err instanceof Error ? err.message : String(err));
-    }
-  });
-  ipcMain.handle(DbIpc.recordProjectReview, (_e, request: { projectId: string; note?: string }) => {
-    try {
-      const owner = (() => {
-        try {
-          return db.getSoul().name?.trim() || "UI";
-        } catch {
-          return "UI";
-        }
-      })();
-      return projectService.recordReview(request.projectId, request.note, owner);
-    } catch (err) {
-      throw new Error(err instanceof Error ? err.message : String(err));
-    }
-  });
-  ipcMain.handle(DbIpc.getProjectActions, (_e, projectId: string) => {
-    try {
-      return projectService.generateActionProposals(projectId);
-    } catch (err) {
-      throw new Error(err instanceof Error ? err.message : String(err));
-    }
-  });
   ipcMain.handle(DbIpc.upsertSpace, (_e, space: SpaceDto) => {
     try {
       return { ok: true as const, space: db.upsertSpace(space) };
@@ -2943,8 +2631,6 @@ function registerIpc(): void {
   const executionFailureRepository = new ExecutionFailureRepository(db.connection);
   ipcMain.handle(DbIpc.listExecutionFailures, (_e, taskId: string) => executionFailureRepository.listForDisplay(taskId));
   ipcMain.handle(DbIpc.dismissExecutionFailure, (_e, taskId: string, id: string) => executionFailureRepository.dismiss(taskId, id));
-  ipcMain.handle(DbIpc.previewProjectFolder, (_e, projectId: string, path: string) => projectFolderRelocation.preview(projectId, path));
-  ipcMain.handle(DbIpc.commitProjectFolder, (_e, token: string) => { projectFolderRelocation.commit(token); return { ok: true }; });
   ipcMain.handle(DbIpc.renameSpace, (_e, id: string, name: string) => {
     try {
       db.renameSpace(id, name);
@@ -2960,30 +2646,20 @@ function registerIpc(): void {
     db.setWorkspaceIcon(id, icon),
   );
   ipcMain.handle(DbIpc.upsertTask, (_e, task) => {
-    // Cockpit 即时刷新：任务绑定变化（含解绑/改绑）广播新旧项目（不 bump project.updated_at，避免会话重建扰动）
-    const prevProjectId = task?.id ? db.getTask(task.id)?.projectId : undefined;
+    // Cockpit 即时刷新：任务绑定变化（含解绑/改绑）直接重读写库，不走项目派生（项目模块已下线）。
     db.upsertTask(isTaskWorktreeId(task?.id) && !db.getTask(task.id)
       ? { ...task, cwd: resolveTaskWorktreeCwd(task.id) }
       : task);
-    for (const projectId of new Set([task?.projectId, prevProjectId].filter(Boolean) as string[])) {
-      broadcastToWindows(DbIpc.projectTaskChanged, { projectId });
-      notifyProjectAttention(projectId);
-    }
   });
   // P1.5：delete = 安全回收（不 rm -rf、不立即删 Artifact）；archive 只改状态不移动目录
   ipcMain.handle(DbIpc.deleteTask, async (_e, id: string) => {
     if (!taskLifecycle) throw new Error("TaskExecutionWorkspaceLifecycle 尚未初始化");
-    const prevProjectId = db.getTask(id)?.projectId;
     const { closeOfficeNativeTask } = await import("./office-use/OfficeNativeTools");
     await closeOfficeNativeTask(id);
     await taskLifecycle.trash(id);
     dots.refresh();
     broadcastToWindows(DotsIpc.changed, null);
     try { workGraphService.cleanupByNode("task", id); } catch {}
-    if (prevProjectId) {
-      broadcastToWindows(DbIpc.projectTaskChanged, { projectId: prevProjectId });
-      notifyProjectAttention(prevProjectId);
-    }
   });
   ipcMain.handle(DbIpc.archiveTask, (_e, id: string, archived: boolean) => {
     if (archived) {
@@ -3001,11 +2677,7 @@ function registerIpc(): void {
     db.ackTaskDone(id, ackedAt);
   });
   ipcMain.handle(DbIpc.setTaskDueDate, (_e, id: string, dueAt: number | null) => {
-    const projectId = db.setTaskDueDate(id, dueAt);
-    if (projectId) {
-      broadcastToWindows(DbIpc.projectTaskChanged, { projectId });
-      notifyProjectAttention(projectId);
-    }
+    db.setTaskDueDate(id, dueAt);
   });
   // 回收站：删除 = 可恢复回收（保留期见 shared/archive-deletion.ts 的 TRASH_RETENTION_DAYS），
   // 必须可见可恢复，否则被删除的数据既回不来也清不掉。
@@ -3013,22 +2685,10 @@ function registerIpc(): void {
   ipcMain.handle(TrashIpc.restore, async (_e, id: string) => {
     if (!taskLifecycle) throw new Error("TaskExecutionWorkspaceLifecycle 尚未初始化");
     taskLifecycle.restore(id);
-    const restored = db.getTask(id) ?? null;
-    if (restored?.projectId) {
-      broadcastToWindows(DbIpc.projectTaskChanged, { projectId: restored.projectId });
-      notifyProjectAttention(restored.projectId);
-    }
-    return restored;
+    return db.getTask(id) ?? null;
   });
-  ipcMain.handle(ArchivedContentDeletionIpc.purge, async (_e, request: ArchivedContentDeletionRequest) => {
-    const projects = new Map(db.listTasks().map((task) => [task.id, task.projectId]));
-    const result = await archivedContentDeletion.purge(request);
-    for (const projectId of new Set(result.deletedTaskIds.map((id) => projects.get(id)).filter(Boolean) as string[])) {
-      broadcastToWindows(DbIpc.projectTaskChanged, { projectId });
-      notifyProjectAttention(projectId);
-    }
-    return result;
-  });
+  ipcMain.handle(ArchivedContentDeletionIpc.purge, async (_e, request: ArchivedContentDeletionRequest) =>
+    archivedContentDeletion.purge(request));
   ipcMain.handle(DbIpc.deleteSpace, async (_e, id: string) => {
     const result = await deleteEmptyWorkspace(db, id, [
       { name: "工作空间工具", run: () => gadgetService.deleteByWorkspace(id) },
@@ -3914,42 +3574,18 @@ app.whenReady().then(async () => {
   // 不与首屏和用户交互抢主线程（见 scheduleDeferredLibraryIndexing）。
   libraryService.startSemanticIndexing();
   libraryProtocol = new LibraryProtocol(libraryService);
-  const projectRepository = new ProjectRepository(db.connection);
   const memoryKernel = new MemoryService(db);
   memoryGatewayController = new MemoryGatewayController(db, memoryKernel);
   externalCliMemoryBridge = new ExternalCliMemoryBridge(memoryGatewayController);
-  projectService = new ProjectService(projectRepository, memoryKernel);
-  projectFolderRelocation = new ProjectFolderRelocation(db, (taskId) => agentService.isTaskBusy(taskId), () => artifactDomainService);
-  attentionTracker = new ProjectAttentionTracker(projectService);
-  // 时间边界调度：启动从真源重建；边界触发仅重算/收敛（proposal 层 + attention 广播），绝不后台执行
-  cadenceEngine = new ProjectCadence(projectService, {
-    onBoundary: (projectId) => notifyProjectAttention(projectId),
-  });
-  cadenceEngine.scheduleAll();
-  // 休眠/系统恢复 catch-up：先按当前时间重算全部项目（指纹去重广播，错过边界不丢），再重建未来边界。
-  // 不信任旧 timeout（系统睡眠期间 Node timer 不保证按墙钟推进；时钟跳变同样由此收敛）。
+  // 休眠/系统恢复：Dots 定时器与 Agent 会话状态跟随系统时钟收敛（项目时间边界已随项目模块下线）。
   powerMonitor.on("resume", () => {
     cronService?.resumeDotsTimers();
-    cadenceEngine?.catchUp();
-    cadenceEngine?.scheduleAll();
     agentService?.onSystemResume();
   });
   powerMonitor.on("suspend", () => {
     cronService?.suspendDotsTimers();
     agentService?.onSystemSuspend();
   });
-  // 外部输入入口层：通用事件契约（source/kind 白名单 + 有界校验），ingest 后仅触发既有收敛
-  projectEventIngestor = new ProjectEventIngestor(projectService, {
-    onIngested: (projectId) => {
-      notifyProjectAttention(projectId);
-      broadcastToWindows(DbIpc.projectEventsChanged, { projectId });
-    },
-  });
-  // 事件显式提升（Event Triage / Promotion Loop）：人/Agent 判断后 → 既有真源 service → 派生自然重算
-  projectEventPromoter = new ProjectEventPromoter(projectService, libraryService);
-  // 文件级文档导入（Library-first：文件入项目资料库真源 + document 事件引用/摘要）
-  projectDocumentImporter = new ProjectDocumentImporter(projectService, libraryService, projectEventIngestor);
-  projectContextResolver = new ProjectContextResolver(db, projectRepository, memoryKernel);
   // 收口：rename 成功后一次性重绑 DB 中旧根下的 tasks.cwd / trash_path（升级后 UI 直接可用，
   // 无需等待首次 Agent 交互的懒重绑）；legacy 回退 / 新旧并存时 migrated=false，绝不重写。
   if (workspacesMigration.workspacesMigrated || workspacesMigration.trashMigrated) {
@@ -4006,7 +3642,6 @@ app.whenReady().then(async () => {
     db,
     agentService,
     notificationService,
-    projectService,
     join(app.getAppPath(), "app", "remote", "dist"),
     externalAgentRuntime,
     () => artifactDomainService,
@@ -4158,15 +3793,10 @@ app.whenReady().then(async () => {
         const aligned = taskLifecycle.alignTrashRetention();
         if (aligned > 0) console.log(`[trash] 已按 ${TRASH_RETENTION_DAYS} 天保留期对齐 ${aligned} 个存量回收条目`);
       }
-      const projectIds = new Map(db.listTasks().map((task) => [task.id, task.projectId]));
       const results = await taskLifecycle.purgeExpired();
       const purged = results.filter((result) => result.removedTaskRow).map((result) => result.taskId);
       if (purged.length === 0) return;
       console.log(`[trash] purgeExpired(${trigger}): 永久清理 ${purged.length} 个超期任务`);
-      for (const projectId of new Set(purged.map((id) => projectIds.get(id)).filter(Boolean) as string[])) {
-        broadcastToWindows(DbIpc.projectTaskChanged, { projectId });
-        notifyProjectAttention(projectId);
-      }
     } catch (error) {
       console.warn(`[trash] purgeExpired(${trigger}) 失败`, error);
     }
@@ -4366,7 +3996,7 @@ app.whenReady().then(async () => {
     },
   });
   agentService.setGadgetDomain(gadgetService);
-  // Blueprint 复用 project-template capability resolver，并仅协调既有 Workspace/Task/Library/Gadget 服务。
+  // Blueprint 复用 shared/blueprint capability resolver，并仅协调既有 Workspace/Task/Library/Gadget 服务。
   blueprintService = new BlueprintService({
     repository: new BlueprintRepository(db.connection),
     resolver: new BlueprintResolver(),
@@ -4473,14 +4103,6 @@ app.whenReady().then(async () => {
   cronService = new CronService(
     db,
     agentService,
-    (projectId, summary) => {
-      // 第二真实 source adapter：project-bound 定时任务完成/失败 → 项目事件（摘要+stable ref；不触发 promotion）
-      try {
-        projectEventIngestor.ingest(projectId, cronRunEventInput(summary));
-      } catch (err) {
-        console.warn(`[index] 定时任务事件投递失败 ${projectId}：`, err);
-      }
-    },
     (summary) => {
       notificationService.publish({
         type: summary.status === "success" ? "automation.completed" : "automation.failed",
@@ -4490,7 +4112,6 @@ app.whenReady().then(async () => {
         sourceType: "automation",
         sourceId: summary.jobId,
         taskId: summary.taskId,
-        projectId: summary.projectId,
         dedupeKey: `automation:${summary.jobId}:run:${summary.runId}:terminal`,
       });
     },
@@ -4670,7 +4291,6 @@ app.on("before-quit", (event) => {
     clearInterval(todoFollowUpTimer);
     todoFollowUpTimer = undefined;
     try { cronService?.stop(); } catch { /* best effort */ }
-    try { cadenceEngine?.shutdown(); } catch { /* best effort */ }
     try { surfaceCoordinator.dispose(); } catch { /* best effort */ }
     try { captureModeController?.dispose(); } catch { /* best effort */ }
     try { artifactPreviewHost.dispose(); } catch { /* best effort */ }

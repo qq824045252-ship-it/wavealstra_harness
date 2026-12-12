@@ -18,7 +18,6 @@ import type {
 } from "../shared/todo-domain";
 import type { BrowserOpenOptions, BrowserTabInfo, BrowserTabsState } from "../shared/browser-tabs";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import { ProjectNotesIpc, type ProjectNoteSaveRequest } from "../shared/project-notes";
 import { AnswerRoutingIpc, type AnswerRoutingApi } from "../shared/answer-routing";
 import { DotsIpc, type DotsApi } from "../shared/dots";
 import { NativeHooksIpc, type NativeHooksApi } from "../shared/native-hooks";
@@ -231,18 +230,6 @@ import {
   UsageIpc,
 } from "../shared/agent-ipc";
 import type { BrowserConsoleEventDto, BrowserConsoleSnapshotDto, BrowserConsoleTarget } from "../shared/browser-console";
-import type {
-  ProjectCreateRequest,
-  ProjectDetailsDto,
-  ProjectDuplicateRequest,
-  ProjectDto,
-  ProjectMutationResult,
-  ProjectResourceInspectionDto,
-  ProjectResourceCreateRequest,
-  ProjectResourceDto,
-  ProjectResourceUpdateRequest,
-  ProjectUpdateRequest,
-} from "../shared/project-domain";
 import { ArtifactDomainIpc } from "../shared/artifact-ipc";
 import {
   GadgetIpc,
@@ -268,7 +255,7 @@ import type {
   BlueprintUpdateRequest,
   ResolvedBlueprint,
 } from "../shared/blueprint-types";
-import type { TemplateCapabilityRegistries } from "../shared/project-template";
+import type { TemplateCapabilityRegistries } from "../shared/blueprint/capabilities";
 import {
   LibraryIpc,
   type LibraryContentDto,
@@ -978,100 +965,10 @@ const api = {
   db: {
     listExecutionFailures: (taskId: string): Promise<import("../shared/execution-recovery").ExecutionFailureDto[]> => ipcRenderer.invoke(DbIpc.listExecutionFailures, taskId),
     dismissExecutionFailure: (taskId: string, id: string): Promise<boolean> => ipcRenderer.invoke(DbIpc.dismissExecutionFailure, taskId, id),
-    previewProjectFolder: (projectId: string, path: string): Promise<import("../shared/project-domain").ProjectFolderPreview> => ipcRenderer.invoke(DbIpc.previewProjectFolder, projectId, path),
-    commitProjectFolder: (token: string): Promise<{ ok: true }> => ipcRenderer.invoke(DbIpc.commitProjectFolder, token),
     listSpaces: (): Promise<SpaceDto[]> => ipcRenderer.invoke(DbIpc.listSpaces),
     listTasks: (): Promise<TaskDto[]> => ipcRenderer.invoke(DbIpc.listTasks),
     taskBoardPage: (query: import("../shared/task-board").BoardQuery): Promise<import("../shared/task-board").BoardPage> => ipcRenderer.invoke(DbIpc.taskBoardPage, query),
     taskBoardAction: (id: string, action: import("../shared/task-board").BoardAction): Promise<void> => ipcRenderer.invoke(DbIpc.taskBoardAction, id, action),
-    listProjects: (includeArchived?: boolean): Promise<ProjectDto[]> =>
-      ipcRenderer.invoke(DbIpc.listProjects, includeArchived),
-    getProject: (id: string): Promise<ProjectDetailsDto | undefined> =>
-      ipcRenderer.invoke(DbIpc.getProject, id),
-    createProject: (request: ProjectCreateRequest): Promise<ProjectMutationResult> =>
-      ipcRenderer.invoke(DbIpc.createProject, request),
-    updateProject: (request: ProjectUpdateRequest): Promise<ProjectMutationResult> =>
-      ipcRenderer.invoke(DbIpc.updateProject, request),
-    duplicateProject: (request: ProjectDuplicateRequest): Promise<ProjectMutationResult> =>
-      ipcRenderer.invoke(DbIpc.duplicateProject, request),
-    archiveProject: (id: string, archived: boolean): Promise<ProjectMutationResult> =>
-      ipcRenderer.invoke(DbIpc.archiveProject, id, archived),
-    deleteProject: (id: string): Promise<void> => ipcRenderer.invoke(DbIpc.deleteProject, id),
-    createProjectResource: (request: ProjectResourceCreateRequest): Promise<ProjectResourceDto> =>
-      ipcRenderer.invoke(DbIpc.createProjectResource, request),
-    updateProjectResource: (request: ProjectResourceUpdateRequest): Promise<ProjectResourceDto> =>
-      ipcRenderer.invoke(DbIpc.updateProjectResource, request),
-    deleteProjectResource: (id: string): Promise<void> => ipcRenderer.invoke(DbIpc.deleteProjectResource, id),
-    inspectProjectResources: (projectId: string): Promise<ProjectResourceInspectionDto | null> =>
-      ipcRenderer.invoke(DbIpc.inspectProjectResources, projectId),
-    listProjectPosts: (projectId: string): Promise<import("../shared/project-domain").ProjectPostDto[]> =>
-      ipcRenderer.invoke(DbIpc.listProjectPosts, projectId),
-    createProjectPost: (request: import("../shared/project-domain").ProjectPostCreateRequest): Promise<import("../shared/project-domain").ProjectPostDto> =>
-      ipcRenderer.invoke(DbIpc.createProjectPost, request),
-    deleteProjectPost: (id: string): Promise<void> => ipcRenderer.invoke(DbIpc.deleteProjectPost, id),
-    listProjectTodos: (projectId: string): Promise<import("../shared/project-domain").ProjectTodoDto[]> =>
-      ipcRenderer.invoke(DbIpc.listProjectTodos, projectId),
-    createProjectTodo: (request: import("../shared/project-domain").ProjectTodoCreateRequest): Promise<import("../shared/project-domain").ProjectTodoDto> =>
-      ipcRenderer.invoke(DbIpc.createProjectTodo, request),
-    updateProjectTodo: (request: import("../shared/project-domain").ProjectTodoUpdateRequest): Promise<import("../shared/project-domain").ProjectTodoDto> =>
-      ipcRenderer.invoke(DbIpc.updateProjectTodo, request),
-    deleteProjectTodo: (id: string): Promise<void> => ipcRenderer.invoke(DbIpc.deleteProjectTodo, id),
-    listProjectMemory: (projectId: string): Promise<import("../shared/project-domain").ProjectMemoryItemDto[]> =>
-      ipcRenderer.invoke(DbIpc.listProjectMemory, projectId),
-    createProjectMemory: (request: import("../shared/project-domain").ProjectMemoryCreateRequest): Promise<import("../shared/project-domain").ProjectMemoryItemDto> =>
-      ipcRenderer.invoke(DbIpc.createProjectMemory, request),
-    updateProjectMemory: (request: import("../shared/project-domain").ProjectMemoryUpdateRequest): Promise<import("../shared/project-domain").ProjectMemoryItemDto> =>
-      ipcRenderer.invoke(DbIpc.updateProjectMemory, request),
-    deleteProjectMemory: (request: import("../shared/project-domain").ProjectMemoryDeleteRequest): Promise<void> =>
-      ipcRenderer.invoke(DbIpc.deleteProjectMemory, request),
-    pinProjectItem: (request: import("../shared/project-domain").ProjectContextPinRequest): Promise<import("../shared/project-domain").ProjectContextPinDto> =>
-      ipcRenderer.invoke(DbIpc.pinProjectItem, request),
-    unpinProjectItem: (request: import("../shared/project-domain").ProjectContextUnpinRequest): Promise<{ ok: true }> =>
-      ipcRenderer.invoke(DbIpc.unpinProjectItem, request),
-    listProjectPins: (projectId: string): Promise<import("../shared/project-domain").ProjectContextPinDto[]> =>
-      ipcRenderer.invoke(DbIpc.listProjectPins, projectId),
-    getProjectStatus: (projectId: string): Promise<import("../shared/project-domain").ProjectStatusSnapshotDto> =>
-      ipcRenderer.invoke(DbIpc.getProjectStatus, projectId),
-    recordProjectReview: (request: { projectId: string; note?: string }): Promise<import("../shared/project-domain").ProjectReviewDto> =>
-      ipcRenderer.invoke(DbIpc.recordProjectReview, request),
-    getProjectActions: (projectId: string): Promise<import("../shared/project-domain").ProjectActionProposalDto[]> =>
-      ipcRenderer.invoke(DbIpc.getProjectActions, projectId),
-    onProjectTaskChanged: (callback: (change: { projectId: string }) => void): (() => void) => {
-      const handler = (_: Electron.IpcRendererEvent, change: { projectId: string }): void => callback(change);
-      ipcRenderer.on(DbIpc.projectTaskChanged, handler);
-      return () => ipcRenderer.removeListener(DbIpc.projectTaskChanged, handler);
-    },
-    getProjectAttention: (projectId: string): Promise<import("../shared/project-domain").ProjectAttentionDigestDto | null> =>
-      ipcRenderer.invoke(DbIpc.getProjectAttention, projectId),
-    acknowledgeProjectAttention: (projectId: string): Promise<import("../shared/project-domain").ProjectAttentionDigestDto | null> =>
-      ipcRenderer.invoke(DbIpc.acknowledgeProjectAttention, projectId),
-    onProjectAttentionChanged: (callback: (digest: import("../shared/project-domain").ProjectAttentionDigestDto) => void): (() => void) => {
-      const handler = (_: Electron.IpcRendererEvent, digest: import("../shared/project-domain").ProjectAttentionDigestDto): void => callback(digest);
-      ipcRenderer.on(DbIpc.projectAttentionChanged, handler);
-      return () => ipcRenderer.removeListener(DbIpc.projectAttentionChanged, handler);
-    },
-    listProjectEvents: (projectId: string, limit?: number): Promise<import("../shared/project-domain").ProjectEventDto[]> =>
-      ipcRenderer.invoke(DbIpc.listProjectEvents, projectId, limit),
-    promoteProjectEvent: (request: import("../shared/project-domain").ProjectEventPromoteRequest): Promise<import("../shared/project-domain").ProjectEventPromoteResultDto> =>
-      ipcRenderer.invoke(DbIpc.promoteProjectEvent, request),
-    ingestProjectDocument: (projectId: string, request: { title: string; body: string; ref?: string }): Promise<import("../shared/project-domain").ProjectEventDto> =>
-      ipcRenderer.invoke(DbIpc.ingestProjectDocument, projectId, request),
-    importProjectFile: (projectId: string, sourcePath: string): Promise<{
-      event: import("../shared/project-domain").ProjectEventDto;
-      item: import("../shared/library-ipc").LibraryItemDto | null;
-      reused: boolean;
-    }> =>
-      ipcRenderer.invoke(DbIpc.importProjectFile, projectId, sourcePath),
-    pickImportFile: (): Promise<string | null> => ipcRenderer.invoke(DbIpc.pickImportFile),
-    dismissProjectEvent: (projectId: string, eventId: string): Promise<import("../shared/project-domain").ProjectEventDto> =>
-      ipcRenderer.invoke(DbIpc.dismissProjectEvent, projectId, eventId),
-    reopenProjectEvent: (projectId: string, eventId: string): Promise<import("../shared/project-domain").ProjectEventDto> =>
-      ipcRenderer.invoke(DbIpc.reopenProjectEvent, projectId, eventId),
-    onProjectEventsChanged: (callback: (change: { projectId: string }) => void): (() => void) => {
-      const handler = (_: Electron.IpcRendererEvent, change: { projectId: string }): void => callback(change);
-      ipcRenderer.on(DbIpc.projectEventsChanged, handler);
-      return () => ipcRenderer.removeListener(DbIpc.projectEventsChanged, handler);
-    },
     upsertSpace: (space: SpaceDto): Promise<DbUpsertResult> =>
       ipcRenderer.invoke(DbIpc.upsertSpace, space),
     renameSpace: (id: string, name: string): Promise<DbRenameResult> =>
@@ -1697,10 +1594,6 @@ const api = {
     },
   },
 
-  projectNotes: {
-    read: (projectId: string) => ipcRenderer.invoke(ProjectNotesIpc.read, projectId),
-    save: (request: ProjectNoteSaveRequest) => ipcRenderer.invoke(ProjectNotesIpc.save, request),
-  },
   workspace: {
     notes: {
       read: (workspaceId: string) => ipcRenderer.invoke(WorkspaceNotesIpc.read, workspaceId),

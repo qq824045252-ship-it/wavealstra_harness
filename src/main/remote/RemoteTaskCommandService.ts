@@ -25,8 +25,6 @@ import type { ExternalAgentRunDto } from "../../shared/external-agent";
 import { getMyBuddyDir } from "../paths";
 import { mapRemoteAcpRun, mapRemoteTask } from "./RemoteDtoMapper";
 
-interface ProjectLookup { get(id: string): unknown | undefined }
-
 /** 远程上传附件的原始字节上限（与 zod 的 base64 长度上限对齐） */
 const ATTACHMENT_MAX_BYTES = 4 * 1024 * 1024;
 const MODEL_CACHE_TTL_MS = 30_000;
@@ -78,7 +76,6 @@ export class RemoteTaskCommandService {
     private readonly db: AppDatabase,
     private readonly agent: AgentService,
     private readonly settings: AppSettingsStore,
-    private readonly projects: ProjectLookup,
     /** 测试注入用；生产走 userData/remote-uploads */
     private readonly uploadsRoot = join(getMyBuddyDir(), "remote-uploads"),
     /** 删除复用桌面端 taskLifecycle.trash（安全回收，可恢复）；缺省时退化为仅标记 trashed */
@@ -101,7 +98,6 @@ export class RemoteTaskCommandService {
       if (!text && !request.attachments?.length) throw new RemoteValidationError("消息不能为空");
       const space = request.spaceId ? this.db.getSpace(request.spaceId) : undefined;
       if (request.spaceId && (!space || space.effectiveArchived)) throw new RemoteValidationError("Workspace 不存在或不可用");
-      if (request.projectId && !this.projects.get(request.projectId)) throw new RemoteValidationError("Project 不存在");
       // Validate new-task configuration only; never gate tools or alter existing tasks.
       const welcomeMode = resolveWelcomeMode(request.welcomeMode);
       if (request.modePresetId && !this.agent.getModeProfile(welcomeMode).policy.presets?.some(tag => tag.id === request.modePresetId)) {
@@ -116,7 +112,6 @@ export class RemoteTaskCommandService {
         id: taskId,
         title: titleFromPrompt(text, request.attachments),
         spaceId: request.spaceId,
-        projectId: request.projectId,
         updatedAt: now,
         welcomeMode: resolveWelcomeMode(request.welcomeMode),
         modelId,
@@ -319,7 +314,6 @@ export class RemoteTaskCommandService {
     if (!text && !request.attachments?.length) throw new RemoteValidationError("消息不能为空");
     const space = request.spaceId ? this.db.getSpace(request.spaceId) : undefined;
     if (request.spaceId && (!space || space.effectiveArchived)) throw new RemoteValidationError("Workspace 不存在或不可用");
-    if (request.projectId && !this.projects.get(request.projectId)) throw new RemoteValidationError("Project 不存在");
     const welcomeMode = resolveWelcomeMode(request.welcomeMode);
     if (request.modePresetId && !this.agent.getModeProfile(welcomeMode).policy.presets?.some(tag => tag.id === request.modePresetId)) {
       throw new RemoteValidationError("所选 Tag 不属于当前模式或已被删除，请刷新后重新选择");
@@ -333,7 +327,6 @@ export class RemoteTaskCommandService {
       id: taskId,
       title: titleFromPrompt(text, request.attachments),
       spaceId: request.spaceId,
-      projectId: request.projectId,
       updatedAt: now,
       welcomeMode,
       modePresetId: request.modePresetId ?? null,

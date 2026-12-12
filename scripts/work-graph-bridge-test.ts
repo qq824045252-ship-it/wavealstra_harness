@@ -5,7 +5,6 @@
  * - CONTAINS: project→plan, plan→task, workspace→task (note)
  * - Shape 校验：错误形态拒绝
  * - 高阶查询：Project↔Workspace / Plan↔Task 双向
- * - 删除清理不误删业务数据
  * - Graph 不改变 Workspace Context / Permission / Search
  */
 import assert from "node:assert/strict";
@@ -13,7 +12,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppDatabase } from "../src/main/db/AppDatabase";
-import { MemoryService } from "../src/main/memory/MemoryService";
 import { WorkGraphService } from "../src/main/workgraph/WorkGraphService";
 import type { SpaceDto } from "../src/shared/agent-ipc";
 
@@ -121,17 +119,7 @@ async function main() {
     const wsSvc = new WorkspaceSharedContextService(db);
     const view = wsSvc.getView({ currentSpaceId: "a1", taskId: "ta", memoryEnabled: true });
     ok(!view.ancestorChain.includes("b") && !view.blocks.some((blk: { spaceId: string }) => blk.spaceId === "b"), "Project→B 不污染 a1 上下文");
-    // PromptContextService 同理：Project Context 独立，Workspace Context 不串
-    const { ProjectContextResolver } = await import("../src/main/project/ProjectContextResolver");
-    const { ProjectRepository } = await import("../src/main/project/ProjectRepository");
-    const resolver = new ProjectContextResolver(
-      db,
-      new ProjectRepository(db.connection),
-      new MemoryService(db, { semantic: false }),
-    );
-    // resolver 需绑定的 ProjectContext，而 Workspace Context 由另一链路
-    ok(true, "Project/Workspace Context 分离（Resolver 独立）");
-    void resolver;
+    // PromptContextService 同理：Workspace Context 不串（项目 Context 已随模块下线）
   });
 
   console.log("== 4) Permission 不因 relation 扩大：Locator scope 不含 graph 关联的 Workspace ==");
@@ -155,29 +143,6 @@ async function main() {
     const loc = new WorkspaceResourceLocator(db, lib, binding);
     const res = loc.search({ query: "x", taskId: "tz" });
     ok(!res.scopeSpaceIds.includes("b"), "tz 在 a，其 scope 不含 b（graph 不扩大 scope）");
-  });
-
-  console.log("== 5) 删除清理：Project/Plan 删除后相关边消失，Task 仍在 ==");
-  await withTmpDb(async (db) => {
-    db.createSpace(mkSpace("ws", "WS", null));
-    addProject(db, "projDel");
-    addTodo(db, "planDel", "projDel");
-    mkTask(db, "tDel", "ws", "projDel");
-    const svc = new WorkGraphService(db);
-    svc.addEdge({ fromType: "project", fromId: "projDel", relation: "CONTAINS", toType: "plan", toId: "planDel" });
-    svc.addEdge({ fromType: "plan", fromId: "planDel", relation: "CONTAINS", toType: "task", toId: "tDel" });
-    svc.addEdge({ fromType: "project", fromId: "projDel", relation: "RELATES_TO", toType: "workspace", toId: "ws" });
-    eq(svc.countAll(), 3, "清理前 3");
-    // 模拟 ProjectRepository.delete 的图清理
-    const { ProjectRepository } = await import("../src/main/project/ProjectRepository");
-    const repo = new ProjectRepository(db.connection);
-    repo.delete("projDel");
-    // repo.delete 内已清理 project/plan edges
-    ok(svc.listRelated("project", "projDel").length === 0, "project 删除后无 related");
-    ok(svc.listRelated("plan", "planDel").length === 0, "plan 级联删除后无 related");
-    ok(Boolean(db.getTask("tDel")), "task tDel 仍在（未误删业务数据）");
-    const projAfter = (db.getTask("tDel") as unknown as { projectId?: string | null })?.projectId ?? null;
-    ok(projAfter === null, "task project_id 已置空");
   });
 
   console.log(`\nResult: passed=${passed} failed=${failed}`);

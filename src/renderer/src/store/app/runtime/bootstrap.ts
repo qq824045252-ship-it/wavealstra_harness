@@ -104,10 +104,10 @@ export async function loadRuntimeBootstrap(
   } = binding;
   // Critical: without spaces, tasks, models and settings the first screen has nothing to show.
   // Catalogs load afterwards, each with its own failure boundary.
+  // 「项目」模块已下线：没有项目读取通道，store 里的 projects 恒为空列表。
   const critical = await Promise.all([
     api.db?.listSpaces() ?? Promise.resolve([]),
     api.db?.listTasks() ?? Promise.resolve([]),
-    api.db?.listProjects?.() ?? Promise.resolve([]),
     api.db?.getSoul() ?? Promise.resolve(null),
     api.agent.listModels(),
     api.agent.getAppSettings?.() ?? Promise.resolve(null),
@@ -117,7 +117,7 @@ export async function loadRuntimeBootstrap(
     return null;
   });
   if (!critical) return;
-  const [spaces, taskRows, projects, soul, models, appSettings] = critical;
+  const [spaces, taskRows, soul, models, appSettings] = critical;
   // A disposed runtime must never replace the state populated by its successor.
   if (!isActive()) return;
 const mappedModels = mapModelCatalog(models);
@@ -161,7 +161,6 @@ if (dots && !mappedTasks.some(task => task.id === DOTS_TASK_ID)) mappedTasks.pus
 const selected = mappedTasks.find(task => task.id === current.activeTaskId);
 set({
   spaces: mappedSpaces,
-  projects,
   tasks: mappedTasks,
   pinnedTaskIds: mappedTasks
     .filter((task) => task.isFavorited)

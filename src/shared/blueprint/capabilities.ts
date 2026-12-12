@@ -1,11 +1,17 @@
-/** 模板解析：把模板定义 + 本机能力注册表解析为可直接展示/落库的结果（纯函数） */
+/**
+ * Blueprint capability resolver（纯共享层，禁止 import electron / node 模块）。
+ *
+ * 该实现原先位于 project-template/resolver，Blueprint 与工作空间创建流程复用它。
+ * 「项目」模块下线后保留在这里，避免 Blueprint 的能力解析失效。
+ */
 
-import { getProjectTemplate } from "./builtins";
-import type {
-  ProjectTemplateDefinition,
-  ResolvedProjectTemplate,
-  TemplateCapabilityRegistries,
-} from "./types";
+/** 用户机器上可查询的能力注册表（UI 传入；缺省时解析器保守视为全部已具备） */
+export interface TemplateCapabilityRegistries {
+  experts?: readonly { id: string; enabled?: boolean }[];
+  skills?: readonly { id: string; enabled?: boolean }[];
+  connectors?: readonly { id: string; available?: boolean; connected?: boolean }[];
+  mcps?: readonly { id: string; installed?: boolean }[];
+}
 
 interface RegistrySet {
   experts: Set<string>;
@@ -63,7 +69,7 @@ function resolveList(
 }
 
 /**
- * Project Template 与 Blueprint 共用的 capability 解析核心。
+ * Blueprint / 工作空间的 capability 解析核心。
  * optional/missing 只形成 warnings，调用方仍可继续物化可用部分。
  */
 export function resolveCapabilityReferences(
@@ -93,53 +99,5 @@ export function resolveCapabilityReferences(
       mcps: mcps.missing,
     },
     warnings: [...experts.warnings, ...skills.warnings, ...connectors.warnings, ...mcps.warnings],
-  };
-}
-
-function policyReferences(template: ProjectTemplateDefinition): {
-  experts: string[];
-  skills: string[];
-  connectors: string[];
-  mcps: string[];
-} {
-  return {
-    experts: template.policies?.expert?.recommended ?? [],
-    skills: template.policies?.skill?.prefer ?? [],
-    connectors: template.policies?.connector?.recommended ?? [],
-    mcps: template.policies?.mcp?.allow ?? [],
-  };
-}
-
-/**
- * 解析模板 + 注册表。
- * - 未知 templateId → throw（UI 只传已知 id，属调用方 bug）
- * - 缺失能力只进 missing 列表与 warnings，绝不 throw
- * - 未提供 registries（保守）：模板引用的 id 全部视为 resolved，warnings 为空
- */
-export function resolveProjectTemplate(
-  templateId: string,
-  registries?: TemplateCapabilityRegistries,
-): ResolvedProjectTemplate {
-  const template = getProjectTemplate(templateId);
-  if (!template) throw new Error(`未知项目模板：${templateId}`);
-
-  const refs = policyReferences(template);
-  const capabilities = resolveCapabilityReferences(refs, registries);
-
-  return {
-    template,
-    instructions: template.instructions ?? "",
-    taskSuggestion: template.taskSuggestions?.recommendedModeId
-      ? { ...template.taskSuggestions }
-      : undefined,
-    resolvedExperts: capabilities.resolved.experts,
-    missingExperts: capabilities.missing.experts,
-    resolvedSkills: capabilities.resolved.skills,
-    missingSkills: capabilities.missing.skills,
-    resolvedConnectors: capabilities.resolved.connectors,
-    missingConnectors: capabilities.missing.connectors,
-    resolvedMcps: capabilities.resolved.mcps,
-    missingMcps: capabilities.missing.mcps,
-    warnings: capabilities.warnings,
   };
 }

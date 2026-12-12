@@ -139,7 +139,7 @@ async function verifyTrashedConversations(fixture: Awaited<ReturnType<typeof sta
       setInboundHandler: (handler: GatewayInboundHandler) => handlers.set(id, handler), disconnect: async () => {} }];
   }));
   const feishu = new FeishuChannelAdapter("feishu-default", "飞书");
-  const gateway = new GatewayService(db, fixture.agent, undefined, { adapters: { ...adapters, feishu } });
+  const gateway = new GatewayService(db, fixture.agent, { adapters: { ...adapters, feishu } });
   gateway.setTrashedWorkspaceRestorer(id => lifecycle.restore(id));
   const { channelPolicies } = gateway as unknown as { channelPolicies: Map<string, { allowUsers: string[] }> };
   const feishuReplies = new Map<string, string[]>();

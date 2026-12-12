@@ -41,13 +41,13 @@ const agent = {
   listModels: async () => [],
   getModeProfile: () => ({ labelZh: "日常办公", policy: { presets: [] } }),
 } as never;
-const service = new RemoteAccessService(db, agent, { unreadCount: () => 0 } as never, { list: () => [] } as never, { read: () => ({ permissionMode: "default" }) } as never);
+const service = new RemoteAccessService(db, agent, { unreadCount: () => 0 } as never, { read: () => ({ permissionMode: "default" }) } as never);
 
 // 用真实生命周期语义的上游替身：trash 后写 archived + trashed（与 commitTrashedMetadata 等价结果）
 const trashed: string[] = [];
 const cleaned: Array<[string, string]> = [];
 const commands = new RemoteTaskCommandService(
-  db, agent, { read: () => ({ permissionMode: "default" }) } as never, { get: () => undefined },
+  db, agent, { read: () => ({ permissionMode: "default" }) } as never,
   join(root, "uploads"),
   { trash: async (id: string) => {
       trashed.push(id);

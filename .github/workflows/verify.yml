@@ -103,8 +103,6 @@ jobs:
         shell: pwsh
         run: |
           Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
-          pnpm run test:project-materials-ui
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm run test:workspace-notes-ui
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

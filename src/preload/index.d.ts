@@ -129,18 +129,6 @@ import type {
   WorkspaceCopyIntoTaskResult,
 } from "../shared/agent-ipc";
 import type {
-  ProjectCreateRequest,
-  ProjectDetailsDto,
-  ProjectDuplicateRequest,
-  ProjectDto,
-  ProjectMutationResult,
-  ProjectResourceInspectionDto,
-  ProjectResourceCreateRequest,
-  ProjectResourceDto,
-  ProjectResourceUpdateRequest,
-  ProjectUpdateRequest,
-} from "../shared/project-domain";
-import type {
   TerminalCloseRequest,
   TerminalDataEvent,
   TerminalExitEvent,
@@ -603,54 +591,8 @@ export interface PreloadApi {
     listTasks: () => Promise<TaskDto[]>;
     taskBoardPage: (query: import("../shared/task-board").BoardQuery) => Promise<import("../shared/task-board").BoardPage>;
     taskBoardAction: (id: string, action: import("../shared/task-board").BoardAction) => Promise<void>;
-    listProjects: (includeArchived?: boolean) => Promise<ProjectDto[]>;
-    getProject: (id: string) => Promise<ProjectDetailsDto | undefined>;
-    createProject: (request: ProjectCreateRequest) => Promise<ProjectMutationResult>;
-    updateProject: (request: ProjectUpdateRequest) => Promise<ProjectMutationResult>;
-    duplicateProject: (request: ProjectDuplicateRequest) => Promise<ProjectMutationResult>;
-    archiveProject: (id: string, archived: boolean) => Promise<ProjectMutationResult>;
-    deleteProject: (id: string) => Promise<void>;
-    createProjectResource: (request: ProjectResourceCreateRequest) => Promise<ProjectResourceDto>;
-    updateProjectResource: (request: ProjectResourceUpdateRequest) => Promise<ProjectResourceDto>;
-    deleteProjectResource: (id: string) => Promise<void>;
-    inspectProjectResources: (projectId: string) => Promise<ProjectResourceInspectionDto | null>;
-    listProjectPosts: (projectId: string) => Promise<import("../shared/project-domain").ProjectPostDto[]>;
-    createProjectPost: (request: import("../shared/project-domain").ProjectPostCreateRequest) => Promise<import("../shared/project-domain").ProjectPostDto>;
-    deleteProjectPost: (id: string) => Promise<void>;
-    listProjectTodos: (projectId: string) => Promise<import("../shared/project-domain").ProjectTodoDto[]>;
-    createProjectTodo: (request: import("../shared/project-domain").ProjectTodoCreateRequest) => Promise<import("../shared/project-domain").ProjectTodoDto>;
-    updateProjectTodo: (request: import("../shared/project-domain").ProjectTodoUpdateRequest) => Promise<import("../shared/project-domain").ProjectTodoDto>;
-    deleteProjectTodo: (id: string) => Promise<void>;
-    listProjectMemory: (projectId: string) => Promise<import("../shared/project-domain").ProjectMemoryItemDto[]>;
-    createProjectMemory: (request: import("../shared/project-domain").ProjectMemoryCreateRequest) => Promise<import("../shared/project-domain").ProjectMemoryItemDto>;
-    updateProjectMemory: (request: import("../shared/project-domain").ProjectMemoryUpdateRequest) => Promise<import("../shared/project-domain").ProjectMemoryItemDto>;
-    deleteProjectMemory: (request: import("../shared/project-domain").ProjectMemoryDeleteRequest) => Promise<void>;
-    pinProjectItem: (request: import("../shared/project-domain").ProjectContextPinRequest) => Promise<import("../shared/project-domain").ProjectContextPinDto>;
-    unpinProjectItem: (request: import("../shared/project-domain").ProjectContextUnpinRequest) => Promise<{ ok: true }>;
-    listProjectPins: (projectId: string) => Promise<import("../shared/project-domain").ProjectContextPinDto[]>;
     listExecutionFailures: (taskId: string) => Promise<import("../shared/execution-recovery").ExecutionFailureDto[]>;
     dismissExecutionFailure: (taskId: string, id: string) => Promise<boolean>;
-    previewProjectFolder: (projectId: string, path: string) => Promise<import("../shared/project-domain").ProjectFolderPreview>;
-    commitProjectFolder: (token: string) => Promise<{ ok: true }>;
-    getProjectStatus: (projectId: string) => Promise<import("../shared/project-domain").ProjectStatusSnapshotDto>;
-    recordProjectReview: (request: { projectId: string; note?: string }) => Promise<import("../shared/project-domain").ProjectReviewDto>;
-    getProjectActions: (projectId: string) => Promise<import("../shared/project-domain").ProjectActionProposalDto[]>;
-    onProjectTaskChanged: (callback: (change: { projectId: string }) => void) => () => void;
-    getProjectAttention: (projectId: string) => Promise<import("../shared/project-domain").ProjectAttentionDigestDto | null>;
-    acknowledgeProjectAttention: (projectId: string) => Promise<import("../shared/project-domain").ProjectAttentionDigestDto | null>;
-    onProjectAttentionChanged: (callback: (digest: import("../shared/project-domain").ProjectAttentionDigestDto) => void) => () => void;
-    listProjectEvents: (projectId: string, limit?: number) => Promise<import("../shared/project-domain").ProjectEventDto[]>;
-    promoteProjectEvent: (request: import("../shared/project-domain").ProjectEventPromoteRequest) => Promise<import("../shared/project-domain").ProjectEventPromoteResultDto>;
-    ingestProjectDocument: (projectId: string, request: { title: string; body: string; ref?: string }) => Promise<import("../shared/project-domain").ProjectEventDto>;
-    importProjectFile: (projectId: string, sourcePath: string) => Promise<{
-      event: import("../shared/project-domain").ProjectEventDto;
-      item: import("../shared/library-ipc").LibraryItemDto | null;
-      reused: boolean;
-    }>;
-    pickImportFile: () => Promise<string | null>;
-    dismissProjectEvent: (projectId: string, eventId: string) => Promise<import("../shared/project-domain").ProjectEventDto>;
-    reopenProjectEvent: (projectId: string, eventId: string) => Promise<import("../shared/project-domain").ProjectEventDto>;
-    onProjectEventsChanged: (callback: (change: { projectId: string }) => void) => () => void;
     upsertSpace: (space: SpaceDto) => Promise<
       import("../shared/agent-ipc").DbUpsertResult
     >;
@@ -903,7 +845,6 @@ export interface PreloadApi {
   htmlEdit: import("../shared/html-edit").HtmlEditApi;
   officeUse: import("../shared/office-use").OfficeUseApi;
   cadCraft: import("../shared/cadcraft").CadCraftApi;
-  projectNotes: import("../shared/project-notes").ProjectNotesApi;
   workspace: {
     notes: import("../shared/workspace-notes").WorkspaceNotesApi;
     getSharedContextView: (req: WorkspaceSharedContextViewRequest) => Promise<WorkspaceSharedContextView>;

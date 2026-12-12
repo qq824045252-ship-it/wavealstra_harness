@@ -3,6 +3,7 @@ import type { PermissionMode, WelcomeMode } from "./agent-ipc";
 export type AgentLoadoutCapabilityKind = "expert" | "skill" | "connector" | "mcp";
 
 export interface AgentLoadoutEvidenceDto {
+  /** "project" 仅为历史 durable 审计记录保留的反序列化值，新解析结果不会再产生。 */
   source: "query" | "mode" | "project" | "tag" | "memory" | "effectiveness" | "current" | "policy";
   label: string;
   sourceId?: string;

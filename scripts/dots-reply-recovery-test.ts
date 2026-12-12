@@ -411,7 +411,7 @@ async function open(fault?: "before" | "after" | "waitForStop" | "unchanged" | "
   const agent = fixture.agent;
   const timerNotices: string[] = [], fileNotices: string[] = [];
   const progressNotices = new Map<string,string>();
-  const cron = new CronService(db, agent, undefined, undefined, undefined, notice => timerNotices.push(notice.jobId));
+  const cron = new CronService(db, agent, undefined, undefined, notice => timerNotices.push(notice.jobId));
   const terminal = new TerminalHost({resolveCwd:()=>root});
   agent.setLocalWorkflowServices({cron,terminal:new TaskTerminalService(terminal)});
   agent.setArtifactDomain(artifacts.service, artifacts.coordinator);
