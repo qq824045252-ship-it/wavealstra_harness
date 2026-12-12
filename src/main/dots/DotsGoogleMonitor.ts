@@ -259,7 +259,7 @@ export class DotsGoogleMonitor {
       if (signal.aborted) break;
       try {
         const value = await query(["gmail", "users", "messages", "get"],
-          { userId: "me", id, format: "metadata", metadataHeaders: ["Subject", "From"], fields: "payload/headers" });
+          { userId: "me", id, format: "metadata", metadataHeaders: ["Subject", "From"] });
         const head = mailHead(value);
         if (head) heads.push(head);
       } catch { /* 取不到摘要不影响「有几封新邮件」这条提醒。 */ }

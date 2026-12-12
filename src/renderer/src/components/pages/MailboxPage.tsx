@@ -319,6 +319,9 @@ function MailboxPage(): React.JSX.Element {
     autoSelectPending.current = true;
     setNotice(`已定位到 ${account.label || account.email} 的收件箱`);
     clearTarget();
+    // Dots 的 Gmail 检查 5 分钟一轮，邮箱同步 10 分钟一轮：落地时补一次该账号的同步，
+    // 免得点进来只看到旧列表、找不到提醒里那封。结果由 onChanged 统一刷新，这里不打扰用户。
+    void mailClient()?.sync({ accountIds: [account.id] }).catch(() => undefined);
   }, [mailboxTarget, snapshot]);
 
   const accounts = snapshot?.accounts ?? [];

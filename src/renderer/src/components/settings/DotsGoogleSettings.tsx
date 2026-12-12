@@ -23,12 +23,14 @@ function RuleForm({ source, value, status, onSave }: {
         {dotsGoogleAccounts.map(account => {
           const selected = rule.accounts.includes(account);
           const access = status?.accounts[account].connection?.access[source];
+          // 光写「个人账号 / 公司账号」分不清是哪只邮箱，把登录的地址一起露出来。
+          const email = status?.accounts[account].connection?.email;
           const check = status?.sources[source][account];
           return <label key={account} className="dots-config-check">
             <input type="checkbox" checked={selected} disabled={!selected && !access?.ready}
               onChange={event => setRule(previous => ({ ...previous, accounts: event.target.checked
                 ? [...previous.accounts, account] : previous.accounts.filter(item => item !== account) }))} />
-            <span>{labels[account]}{!access?.ready && <small>{access?.message ?? "先连接 Google 账号"}</small>}
+            <span>{labels[account]}{email && <small>{email}</small>}{!access?.ready && <small>{access?.message ?? "先连接 Google 账号"}</small>}
               {check?.message ? <small role="status">{check.message}</small> : check?.nextAt &&
                 <small>下次检查 {new Date(check.nextAt).toLocaleString()}</small>}</span>
           </label>;
