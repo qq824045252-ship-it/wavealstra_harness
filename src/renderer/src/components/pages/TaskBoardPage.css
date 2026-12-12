@@ -49,6 +49,11 @@
 .task-board-views button:hover { background: var(--bg-hover); }
 .task-board-views button[aria-pressed="true"] { color: var(--fg); border-color: var(--border-default); background: var(--surface-sidebar); }
 .task-board-views button span { font-variant-numeric: tabular-nums; font-size: 11px; }
+.task-board-search-scope {
+  display: flex; align-items: center; gap: 8px;
+  margin: -6px 24px 12px; color: var(--fg-secondary); font-size: 12px;
+}
+.task-board-search-scope .btn { min-height: 26px; padding: 3px 8px; font-size: 11px; }
 
 .task-board-columns {
   flex: 1;
@@ -237,6 +242,7 @@
   .task-board-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(156px, 1fr)); gap: 10px; padding: 0 16px 16px; }
   .task-board-header { padding: 17px 16px 15px; }
   .task-board-views { margin-inline: 16px; }
+  .task-board-search-scope { margin-inline: 16px; }
 }
 @container (max-width: 450px) {
   .task-board-columns { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-rows: minmax(156px, auto); }

@@ -132,7 +132,7 @@ export class TaskBoardRepository {
       )
       .run(
         id,
-        action === "today" ? now : null,
+        action === "today" ? now : localOffset(now, 1),
         action === "later" ? localOffset(now, 1) : null,
         action === "later" ? now : null,
       );
@@ -223,7 +223,7 @@ export class TaskBoardRepository {
         SELECT id,at,3 AS n FROM (${waits})
         UNION ALL SELECT id,due_at,2 FROM tasks WHERE archived=0 AND due_at<@end AND status IS NOT 'completed' AND status IS NOT 'stopped'
         UNION ALL SELECT id,@now,1 FROM task_board_plans WHERE day=date(@now/1000,'unixepoch','localtime')
-        UNION ALL SELECT id,later_until,1 FROM task_board_plans WHERE later_until>=@today AND later_until<=@now
+        UNION ALL SELECT id,later_until,1 FROM task_board_plans WHERE later_until<=@now
         ${q.view === "attention" ? "UNION ALL SELECT id,updated_at,0 FROM tasks WHERE status='failed' AND updated_at>=@from" : ""}
       ) GROUP BY id`;
       rank = "k.n";
@@ -288,7 +288,6 @@ export class TaskBoardRepository {
       ORDER BY b.rank DESC,b.at DESC,b.id`;
     const params = {
       now,
-      today: localOffset(now, 0),
       end,
       from,
       until,
@@ -328,7 +327,8 @@ export class TaskBoardRepository {
     const scope = q.scope === undefined ? "" : " AND b.space_id IS @scope";
     const base = `SELECT r.id AS run_id,r.job_id,r.started_at,r.status,r.error,b.id AS task_id,b.title,b.space_id,j.name
       FROM cron_runs r JOIN cron_jobs j ON j.id=r.job_id JOIN board_native b ON b.id=r.task_id
-      WHERE r.started_at>=@from ${visibility} ${scope} AND instr(lower(j.name),lower(@term))>0`;
+      WHERE r.started_at>=@from ${visibility} ${scope}
+        AND (instr(lower(j.name),lower(@term))>0 OR instr(lower(b.title),lower(@term))>0)`;
     const source = q.jobId
       ? `SELECT *,run_id AS id,1 AS runs FROM runs WHERE job_id=@job`
       : `SELECT *,job_id AS id FROM (SELECT *,count(*) OVER(PARTITION BY job_id) AS runs,

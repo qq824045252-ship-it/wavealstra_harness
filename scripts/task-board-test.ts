@@ -80,6 +80,14 @@ try {
   board.action("quote", "later", now);
   assert.ok(!ids({ view: "today" }).includes("quote"));
   assert.ok(board.page({ view: "attention" }, day(1)).rows.some((r) => r.id === "quote"));
+  assert.ok(
+    board.page({ view: "today" }, day(1)).rows.some((r) => r.id === "quote"),
+    "snoozing until tomorrow puts the task back into tomorrow's focus",
+  );
+  assert.ok(
+    board.page({ view: "attention" }, day(2)).rows.some((r) => r.id === "quote"),
+    "skipping the snooze day must not silently drop the task",
+  );
   let cursor: Parameters<typeof board.page>[0]["cursor"];
   const unique = new Set<string>();
   do {
@@ -165,6 +173,13 @@ try {
   assert.equal(grouped[0].status, "completed");
   assert.match(grouped[0].reason!, /2 次/);
   assert.deepEqual(ids({ view: "automation", jobId: "job" }), ["auto-2", "auto-1"]);
+  assert.deepEqual(ids({ view: "automation", search: "例行同步" }), ["job"], "job search also matches the task title");
+  assert.deepEqual(ids({ view: "automation", search: "库存同步" }), ["job"], "searching by job name still works");
+  assert.deepEqual(
+    ids({ view: "automation", jobId: "job", search: "例行同步" }),
+    ["auto-2", "auto-1"],
+    "a single job's runs can be filtered by task title",
+  );
   db.close();
   db = new AppDatabase(path);
   board = new TaskBoardRepository(db.connection);

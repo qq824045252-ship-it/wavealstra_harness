@@ -85,6 +85,7 @@ export function TaskBoardCard({
   const stage = cardStage(row);
   const unconfirmedCompletion = row.status === "completed" && row.unread;
   const review = row.pendingReviewCount ? `审查改动（${row.pendingReviewCount}）` : undefined;
+  const snoozed = row.laterUntil != null;
   return (
     <div className="task-board-item" data-review={review ? true : undefined}>
       <button type="button" className="task-board-card" onClick={onOpen} title={row.title}
@@ -150,8 +151,8 @@ export function TaskBoardCard({
           <button onClick={() => onAction(row.planned ? "clear" : "today")}>
             {row.planned ? "移出今天" : "今天要做"}
           </button>
-          <button onClick={() => onAction(row.laterUntil && row.laterUntil > Date.now() ? "clear" : "later")}>
-            {row.laterUntil && row.laterUntil > Date.now() ? "恢复显示" : "明天再看"}
+          <button onClick={() => onAction(snoozed ? "clear" : "later")}>
+            {snoozed ? "恢复显示" : "明天再看"}
           </button>
         </div>
       )}

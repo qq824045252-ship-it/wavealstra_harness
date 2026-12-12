@@ -318,6 +318,14 @@ export default function TaskBoardPage(): React.JSX.Element {
               ))}
           </select>
         </nav>
+        {view === "focus" && search.trim() && (
+          <div className="task-board-search-scope">
+            <span role="status">搜索已在全部任务中显示</span>
+            <button type="button" className="btn" onClick={() => go("focus")}>
+              回到我的焦点
+            </button>
+          </div>
+        )}
         {actual === "dates" && (
           <TaskBoardDates value={dates} change={setDates} today={today}>
             <TaskBoardSavedDates
