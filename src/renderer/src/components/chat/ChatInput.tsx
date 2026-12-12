@@ -102,7 +102,7 @@ type ExternalAgentSelection = Pick<ExternalAgentDescriptorDto, "id" | "name" | "
 };
 
 interface Props {
-  variant?: "home" | "chat" | "project";
+  variant?: "home" | "chat";
   /** 用户显式提交成功前通知聊天视图恢复跟随；区别于后台消息追加。 */
   onBeforeSend?: () => void;
   onSend?: (
@@ -198,8 +198,7 @@ export default function ChatInput({
 }: Props): React.JSX.Element {
   const activeTaskId = useAppStore((s) => s.activeTaskId);
   const composerId = useAppStore(s => s.draft?.composerId);
-  const composerProjectId = useAppStore(s => variant === "project" ? s.activeProjectId : null);
-  const draftScope = composerDraftScope(variant, activeTaskId, composerId, composerProjectId);
+  const draftScope = composerDraftScope(variant, activeTaskId, composerId);
   const [text, setText] = useState("");
   /** ↑/↓ 回溯已发送输入：-1 表示正编辑草稿，>=0 是停在第几条历史（0 = 最近一条）。 */
   const [recallIndex, setRecallIndex] = useState(-1);
@@ -2017,39 +2016,6 @@ export default function ChatInput({
           </div>
         )}
       </div>
-
-      {variant === "project" ? (
-        <div className="input-below-pills">
-          <WorkspacePicker
-            mode="draft-workspace"
-            open={workspaceOpen}
-            onToggle={() => {
-              setWorkspaceOpen(!workspaceOpen);
-              setModeOpen(false);
-              setTagOpen(false);
-            }}
-            onClose={() => setWorkspaceOpen(false)}
-          />
-          <ModePicker
-            open={modeOpen}
-            onToggle={() => {
-              setModeOpen(!modeOpen);
-              setWorkspaceOpen(false);
-              setTagOpen(false);
-            }}
-            onClose={() => setModeOpen(false)}
-          />
-          <TagPicker
-            open={tagOpen}
-            onToggle={() => {
-              setTagOpen(!tagOpen);
-              setWorkspaceOpen(false);
-              setModeOpen(false);
-            }}
-            onClose={() => setTagOpen(false)}
-          />
-        </div>
-      ) : null}
 
       {/* 添加菜单已有 window capture click-outside；不要再用全屏透明层阻断输入。 */}
       {(modelOpen || workspaceOpen || modeOpen || tagOpen) && (

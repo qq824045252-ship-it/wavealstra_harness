@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { LibraryOwnerScope } from "@shared/library-ipc";
 import type { WorkspaceLibraryBindingItem, WorkspaceLibraryBindingListView } from "@shared/workspace-library-binding";
-import type { ProjectUnsavedGuard } from "@/lib/projectWorkspace";
+import type { UnsavedGuard } from "@/lib/workspaceUi";
 import { useAppStore } from "@/store/appStore";
 import { ScopedLibraryManager } from "@/components/pages/library/ScopedLibraryManager";
 import "./WorkspaceMemorySection.css";
@@ -12,7 +12,7 @@ interface Props {
   currentSpaceId: string | null;
   compact?: boolean;
   className?: string;
-  onRegisterUnsaved?: (guard: ProjectUnsavedGuard | null) => void;
+  onRegisterUnsaved?: (guard: UnsavedGuard | null) => void;
   onChanged?: () => void;
 }
 

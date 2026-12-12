@@ -26,7 +26,6 @@ import { createTerminalActions } from "./slices/terminal";
 import { createAppConfigActions } from "./slices/appConfig";
 import { createCapabilitiesActions } from "./slices/capabilities";
 import { createAppNavigationActions } from "./commands/appNavigation";
-import { createProjectNavigationActions } from "./commands/projectNavigation";
 import { createTaskDraftActions } from "./commands/taskDraft";
 import { createTaskActivationActions } from "./commands/taskActivation";
 import { createSessionConfigurationActions } from "./commands/sessionConfiguration";
@@ -87,7 +86,6 @@ export function createAppStore(dependencies: AppStoreDependencies = {}) {
       ...createAppConfigActions(context),
       ...createCapabilitiesActions(context),
       ...createAppNavigationActions(context),
-      ...createProjectNavigationActions(context),
       ...createTaskDraftActions(context),
       ...createTaskActivationActions(context),
       ...createSessionConfigurationActions(context),

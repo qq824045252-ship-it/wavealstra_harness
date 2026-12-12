@@ -103,9 +103,6 @@ check("所属资料用 getPathForFile 解析拖入路径", libraryManager.includ
 check("资料文件夹行可接收拖入", libraryRows.includes('row.kind === "folder"') && libraryRows.includes("onDrop="));
 const libraryCss = read("src/renderer/src/styles/library.css");
 check("所属资料有拖入高亮样式", libraryCss.includes("library-drop-overlay") && libraryCss.includes(".scoped-library-manager.drag-over"));
-const workspace = read("src/renderer/src/components/pages/project/ProjectWorkspace.tsx");
-check("项目工作区不再内嵌资料库页", !workspace.includes("ProjectLibrary") && !workspace.includes('tab === "library"'));
-
 const standalone = read("src/renderer/src/components/workspace/WorkspaceFilesStandalone.tsx");
 check(
   "WorkspaceFilesStandalone 派生 space",

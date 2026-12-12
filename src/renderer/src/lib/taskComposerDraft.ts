@@ -31,13 +31,11 @@ export interface TaskComposerDraft {
 const drafts = new Map<string, TaskComposerDraft>();
 
 export function composerDraftScope(
-  variant: "home" | "chat" | "project",
+  variant: "home" | "chat",
   activeTaskId: string | null,
   draftId?: string,
-  projectId?: string | null,
 ): string {
   if (variant === "chat" && activeTaskId) return `task:${activeTaskId}`;
-  if (variant === "project") return `surface:project:${projectId ?? ""}`;
   if (draftId) return `draft:${draftId}`;
   if (variant === "chat") return "task:new";
   return `surface:${variant}`;

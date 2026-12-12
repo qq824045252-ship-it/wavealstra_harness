@@ -1,7 +1,6 @@
 /// <reference types="vite/client" />
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import ProjectNotes from "../src/renderer/src/components/pages/project/ProjectNotes";
 import WorkspaceNotesSection from "../src/renderer/src/components/workspace/WorkspaceNotesSection";
 import WorkspaceLibraryBindingsSection from "../src/renderer/src/components/workspace/WorkspaceLibraryBindingsSection";
 import { state } from "./workspace-notes-ui-store";
@@ -69,10 +68,9 @@ test.projectNotes = projectNotes;
 };
 function Fixture() {
   const [tab, setTab] = useState("notes");
-  const [archived, setArchived] = useState(false);
   const [workspaceId, setWorkspaceId] = useState("vps");
   test.switchWorkspace = setWorkspaceId;
-  return <div style={{ maxWidth: 1020, margin: "32px auto" }}><h1>VPS管理</h1><nav><button className="btn" onClick={() => setTab("notes")}>便签</button><button className="btn" onClick={() => setTab("library")}>资料</button><button className="btn" onClick={() => setTab("project-a")}>项目 A</button><button className="btn" onClick={() => setTab("project-b")}>项目 B</button><button className="btn" onClick={() => setArchived(!archived)}>切换归档</button></nav>
-    {tab.startsWith("project-") ? <ProjectNotes key={tab} projectId={tab} archived={archived} /> : tab === "notes" ? <WorkspaceNotesSection workspaceId="vps" /> : <WorkspaceLibraryBindingsSection currentSpaceId={workspaceId} onChanged={() => test.changeEvents.push(workspaceId)} />}</div>;
+  return <div style={{ maxWidth: 1020, margin: "32px auto" }}><h1>VPS管理</h1><nav><button className="btn" onClick={() => setTab("notes")}>便签</button><button className="btn" onClick={() => setTab("library")}>资料</button></nav>
+    {tab === "notes" ? <WorkspaceNotesSection workspaceId="vps" /> : <WorkspaceLibraryBindingsSection currentSpaceId={workspaceId} onChanged={() => test.changeEvents.push(workspaceId)} />}</div>;
 }
 createRoot(document.getElementById("root")!).render(<Fixture />);

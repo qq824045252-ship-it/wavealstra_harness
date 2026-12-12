@@ -25,10 +25,6 @@ import type {
   TerminalSessionInfo,
 } from "../../../../shared/terminal-ipc";
 import type { ArtifactRenderPayload } from "../../lib/artifactIngest";
-import type {
-  ProjectNavDestination,
-  ProjectWorkspaceTab,
-} from "../../lib/projectWorkspace";
 import type { RefFileItem } from "../../lib/refTaskArtifacts";
 import type { Theme } from "../../lib/theme";
 import type { MailboxTarget, NotificationMessageFocus } from "./slices/appUi";
@@ -81,9 +77,6 @@ export interface AppActions {
   toggleTaskSection: () => void;
   toggleSpaceCollapsed: (id: string) => void;
   setAllSpacesExpanded: (expanded: boolean) => void;
-  closeProjectDetails: () => void;
-  setActiveProjectTab: (tab: ProjectWorkspaceTab) => void;
-  clearProjectNavRequest: () => void;
   refreshProjects: (includeArchived?: boolean) => Promise<void>;
   clearBranchError: () => void;
   setStreamingSendMode: (mode: StreamingSendMode) => void;
@@ -154,10 +147,6 @@ export interface AppActions {
       | { view: "space"; spaceId: string; folderId: string | null }
       | { view: "item"; itemId: string },
   ) => void;
-  openProjectDetails: (projectId: string, tab?: ProjectWorkspaceTab) => void;
-  requestProjectsRoot: () => void;
-  requestProjectNav: (dest: ProjectNavDestination) => void;
-  applyProjectNavigation: (dest: ProjectNavDestination) => void;
   startProjectTask: (opts: {
     projectId: string;
     planId?: string;

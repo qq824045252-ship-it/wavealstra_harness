@@ -21,8 +21,8 @@ import WorkspaceIcon from "./WorkspaceIcon";
 import WorkspaceIconDialog from "./WorkspaceIconDialog";
 import { getWorkspaceBreadcrumb } from "@/lib/workspaceDisplay";
 import { useDismissOnClickOutside } from "@/hooks/useDismissOnClickOutside";
-import type { ProjectUnsavedGuard } from "@/lib/projectWorkspace";
-import UnsavedChangesDialog from "@/components/pages/project/UnsavedChangesDialog";
+import type { UnsavedGuard } from "@/lib/workspaceUi";
+import UnsavedChangesDialog from "@/components/common/UnsavedChangesDialog";
 
 const WORKSPACE_NAVIGATION = [
   { label: "工作区内容", items: [
@@ -88,7 +88,7 @@ export default function WorkspaceDetail(): React.JSX.Element | null {
     for (const group of navigation.children) observer.observe(group);
     return () => observer.disconnect();
   }, [activeWorkspaceId, foreground, tab]);
-  const materialGuard = useRef<ProjectUnsavedGuard | null>(null);
+  const materialGuard = useRef<UnsavedGuard | null>(null);
   const [pendingTab, setPendingTab] = useState<Tab | null>(null);
   const [guardBusy, setGuardBusy] = useState(false);
   const [guardError, setGuardError] = useState<string | null>(null);

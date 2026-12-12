@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useDismissOnClickOutside } from "@/hooks/useDismissOnClickOutside";
 import { useAppStore } from "@/store/appStore";
 import { IconCheck, IconChevronDown, IconSearch } from "@/components/common/icons";
-import { applyModeProfileResponse, emptyModeTagOptionLabel } from "@/lib/projectWorkspace";
+import { applyModeProfileResponse, emptyModeTagOptionLabel } from "@/lib/workspaceUi";
 import { buildPresetBarChips, isTaskModeLocked } from "@/lib/modePresetBar";
 import { defaultModePresetId } from "@shared/mode-profile";
 import { isGatewayBotTaskId } from "@shared/gateway-task";

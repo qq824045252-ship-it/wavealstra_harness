@@ -3,7 +3,7 @@ import type { LibraryItemDto, LibraryListRowDto, LibrarySnapshotDto } from "@sha
 import { LIBRARY_INLINE_FILE_MAX_BYTES } from "@shared/library-ipc";
 import ConfirmDialog from "@/components/common/ConfirmDialog";
 import { IconChevronRight, IconSearch } from "@/components/common/icons";
-import { collectDroppedLocalFiles, dataTransferHasFiles } from "@/lib/projectWorkspace";
+import { collectDroppedLocalFiles, dataTransferHasFiles } from "@/lib/workspaceUi";
 import { isOfficeUseFile } from "@/lib/officeUseFile";
 import {
   defaultLibraryLocation, isLibraryTaskOwnedBy, libraryFolderRow, libraryItemRow, libraryOwnerKey,
@@ -11,7 +11,7 @@ import {
   type LibraryLocation, type LibraryUnsavedGuard,
 } from "@/lib/scopedLibrary";
 import { ScopedLibraryOperations } from "@/lib/scopedLibraryOperations";
-import UnsavedChangesDialog from "../project/UnsavedChangesDialog";
+import UnsavedChangesDialog from "@/components/common/UnsavedChangesDialog";
 import LibraryDocumentView from "./LibraryDocumentView";
 import LargeLibraryFileView from "./LargeLibraryFileView";
 import ScopedLibraryDialog, { type ScopedLibraryCompose } from "./ScopedLibraryDialog";
