@@ -66,19 +66,31 @@ function rowsOf(source: string, payload: Record<string, unknown>, account: strin
     const refId = source === "calendar"
       ? [account, rawId || `${textOf(row.startsAt ?? row.start ?? row.capturedAt)}:${textOf(row.title ?? row.summary)}`].filter(Boolean).join(":")
       : account && rawId ? `${account}:${rawId}` : composite || rawId;
-    const body = textOf(row.body ?? row.text ?? row.plain ?? row.snippet ?? row.content ?? row.description);
+    // DotsGoogleReads only returns metadata rows (no body): synthesize a readable
+    // line so Gmail/Calendar snapshots are not silently dropped.
+    const explicitBody = textOf(row.body ?? row.text ?? row.plain ?? row.snippet ?? row.content ?? row.description);
+    const body = explicitBody.trim() ? explicitBody : source === "calendar"
+      ? [row.title ?? row.summary, row.startsAt, row.endsAt].map(textOf).filter(Boolean).join(" | ")
+      : [row.from, row.subject, row.receivedAt].map(textOf).filter(Boolean).join(" | ");
     if (!refId || !body.trim()) continue;
+    const capturedAt = toEpochMs(row.receivedAt ?? row.received_at ?? row.startsAt ?? row.capturedAt ?? row.start);
     out.push({
       source,
       refId,
       title: textOf(row.subject ?? row.title ?? row.summary).trim().slice(0, 240) || source,
       text: body,
-      ...(Number.isFinite(Number(row.receivedAt ?? row.received_at ?? row.capturedAt ?? row.start)) && {
-        capturedAt: Number(row.receivedAt ?? row.received_at ?? row.capturedAt ?? row.start),
-      }),
+      ...(capturedAt !== undefined && { capturedAt }),
     });
   }
   return out;
+}
+
+/** ISO strings (Google reads) and epoch numbers (mail rows) both map to epoch ms. */
+function toEpochMs(value: unknown): number | undefined {
+  const asNumber = typeof value === "number" ? value : typeof value === "string" && /^\d+$/.test(value) ? Number(value) : NaN;
+  if (Number.isFinite(asNumber) && asNumber > 0) return asNumber;
+  const parsed = typeof value === "string" ? Date.parse(value) : NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 }
 
 /**

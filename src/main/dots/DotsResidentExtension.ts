@@ -221,10 +221,11 @@ export function dotsResidentExtension(
         case "focus-pulse": details = await services.focusPulse?.read(); break;
         case "daily-briefing": details = await services.dailyBriefing?.read(); break;
       }
+      await check();
       try {
+        // After the freshness check: an aborted/stale resident read must not be mirrored.
         if (input.source === "imap" || input.source === "gmail" || input.source === "calendar") onRead?.(input.source, details);
       } catch { /* memory bookkeeping must not fail the resident read */ }
-      await check();
       const safeDetails = details === undefined ? { message: "该常驻能力尚未接入或暂无返回。" } : details;
       return { content: [{ type: "text", text: dotsResidentMaterial(input.source, safeDetails) }], details: safeDetails };
     },

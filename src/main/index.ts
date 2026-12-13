@@ -276,6 +276,7 @@ import { BlueprintResolver } from "./blueprint/BlueprintResolver";
 import { BlueprintInstantiationPlanner } from "./blueprint/BlueprintInstantiationPlanner";
 import { BlueprintService } from "./blueprint/BlueprintService";
 import { MemoryService } from "./memory/MemoryService";
+import { SagSourceHooks } from "./memory/sag";
 import { MemoryGatewayController } from "./memory/MemoryGatewayController";
 import { ExternalCliMemoryBridge } from "./memory/ExternalCliMemoryBridge";
 import { ensureExternalCliMemoryAssets } from "./memory/ExternalCliMemoryAssets";
@@ -3575,6 +3576,11 @@ app.whenReady().then(async () => {
   libraryService.startSemanticIndexing();
   libraryProtocol = new LibraryProtocol(libraryService);
   const memoryKernel = new MemoryService(db);
+  // 侧栏「我的笔记」的所有 IPC 写/删都走这个 LibraryService 实例（与 AgentService
+  // 内部那个不是同一个），SAG 镜像必须在同一实例上挂钩，否则个人笔记永远不进证据池。
+  const noteSagHooks = new SagSourceHooks(() => memoryKernel.sag);
+  libraryService.setNoteMutationHook(event =>
+    event.type === "delete" ? noteSagHooks.noteDeleted(event.id) : noteSagHooks.note(event));
   memoryGatewayController = new MemoryGatewayController(db, memoryKernel);
   externalCliMemoryBridge = new ExternalCliMemoryBridge(memoryGatewayController);
   // 休眠/系统恢复：Dots 定时器与 Agent 会话状态跟随系统时钟收敛（项目时间边界已随项目模块下线）。

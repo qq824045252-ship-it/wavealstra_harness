@@ -64,12 +64,23 @@ try {
     "calendar events use their stable event id");
 
   // 3b. Google reads nest per account: refId must be `${account}:${id}`.
+  const receivedAt = "2026-12-13T02:00:00.000Z";
   hooks.resident("gmail", { source: "gmail", accounts: [
-    { account: "me@example.com", status: "ok", items: [{ id: "msg-77", subject: "GX-300 付款", snippet: "首付 30% 已到账。" }] },
+    // 真实 DotsGoogleReads 形状：只有元数据，没有 body/snippet。
+    { account: "me@example.com", status: "ok", items: [{ id: "msg-77", from: "王总", subject: "GX-300 付款", receivedAt }] },
     { account: "other@example.com", status: "unavailable", items: [] },
   ] });
-  assert.ok(bridge.store.listByScope("dots").some(chunk => chunk.sourceKind === "resident_snapshot" && chunk.sourceId === "gmail:me@example.com:msg-77"),
-    "google mail snapshots key on account + message id");
+  const gmailChunk = bridge.store.listByScope("dots").find(chunk => chunk.sourceKind === "resident_snapshot" && chunk.sourceId === "gmail:me@example.com:msg-77");
+  assert.ok(gmailChunk, "metadata-only google mail rows are synthesized into snapshots");
+  assert.ok(gmailChunk!.rawText.includes("GX-300 付款") && gmailChunk!.rawText.includes("王总"));
+  assert.equal(gmailChunk!.createdAt, Date.parse(receivedAt), "ISO receivedAt must parse to epoch ms");
+  const calendarMeta = { source: "calendar", accounts: [
+    { account: "me@example.com", status: "ok", items: [{ id: "evt-9", title: "客户拜访", startsAt: "2026-12-14T02:00:00.000Z", endsAt: "2026-12-14T03:00:00.000Z", allDay: false }] },
+  ] };
+  hooks.resident("calendar", calendarMeta);
+  const calendarChunk = bridge.store.listByScope("dots").find(chunk => chunk.sourceId === "calendar:me@example.com:evt-9");
+  assert.ok(calendarChunk && calendarChunk.rawText.includes("客户拜访") && calendarChunk.rawText.includes("2026-12-14"),
+    "calendar metadata rows keep title and time even without a description");
 
   // 4. Every producer is best-effort: a broken bridge never propagates into the caller.
   const broken = new SagSourceHooks(() => ({ ingestDotsNote() { throw new Error("db closed"); },
