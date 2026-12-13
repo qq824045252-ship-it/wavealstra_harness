@@ -76,14 +76,18 @@ async function run(): Promise<void> {
     assert.deepEqual(await readFile(filePath), edited);
     assert.equal(published, 1);
     // Windows 用 EPERM 表示“目标被占用或只读”：必须转成可照做的提示，并保留草稿。
-    await chmod(filePath, 0o444);
-    try {
-      await assert.rejects(workspaceFile.write(edited, false), /保存失败：.*只读/);
-    } finally { await chmod(filePath, 0o666); }
-    assert.deepEqual(await readFile(filePath), edited);
-    assert.equal((await readdir(drafts)).filter(name => name.endsWith(".draft")).length, 1);
-    assert.deepEqual(await workspaceFile.write(edited, false), { message: "已保存", saved: true });
-    assert.deepEqual((await readdir(drafts)).filter(name => name.endsWith(".draft")), []);
+    // POSIX 的原子写是 rename 覆盖，0444 的目标放在可写目录里仍会被替换，
+    // 系统根本不会给出可翻译的错误码；这里只锁 Windows 的真实行为。
+    if (process.platform === "win32") {
+      await chmod(filePath, 0o444);
+      try {
+        await assert.rejects(workspaceFile.write(edited, false), /保存失败：.*只读/);
+      } finally { await chmod(filePath, 0o666); }
+      assert.deepEqual(await readFile(filePath), edited);
+      assert.equal((await readdir(drafts)).filter(name => name.endsWith(".draft")).length, 1);
+      assert.deepEqual(await workspaceFile.write(edited, false), { message: "已保存", saved: true });
+      assert.deepEqual((await readdir(drafts)).filter(name => name.endsWith(".draft")), []);
+    }
     await writeFile(filePath, original);
     await assert.rejects(workspaceFile.write(edited, false), /原文件已被修改/);
     destination = draftSave;

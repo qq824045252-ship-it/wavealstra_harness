@@ -13,6 +13,10 @@ await build({
   platform: "browser",
   format: "iife",
   jsx: "automatic",
+  // @excalidraw/excalidraw exports its stylesheet only under the development/
+  // production conditions; without one esbuild reports "./index.css is not
+  // exported" and the fixture never builds. Tests mirror the shipped bundle.
+  conditions: ["production"],
   alias: {
     "@": `${root}/src/renderer/src`,
     "@shared": `${root}/src/shared`,
