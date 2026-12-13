@@ -344,6 +344,10 @@ export class LibraryService {
   private readonly repo: LibraryRepository;
   readonly root: string;
   private readonly indexMaintenance: LibraryIndexMaintenance;
+  /** Best-effort mirror of personal markdown notes into the SAG evidence pool. */
+  private noteMutation?: (event:
+    | { type: "upsert"; id: string; title: string; content: string; updatedAt: number }
+    | { type: "delete"; id: string }) => void;
 
   constructor(
     private readonly db: AppDatabase,
@@ -357,6 +361,14 @@ export class LibraryService {
       assertManagedFile: (path) => this.assertManagedFile(path),
       isManagedFileSafe: (path) => this.isManagedFileSafe(path),
     });
+  }
+
+  /** Wired once by the host; the hook itself is wrapped by the caller and never throws. */
+  setNoteMutationHook(hook: typeof this.noteMutation): void { this.noteMutation = hook; }
+
+  private mirrorNote(event: { type: "upsert"; id: string; title: string; content: string; updatedAt: number } | { type: "delete"; id: string }, spaceId: string, kind: LibraryItemDto["kind"]): void {
+    if (kind !== "markdown" || this.repo.getSpace(spaceId)?.kind !== "personal") return;
+    try { this.noteMutation?.(event); } catch { /* memory bookkeeping must not fail the write */ }
   }
 
   /** 仅兼容既有个人资料/旧版本数据的显式恢复入口；普通启动和查询不再创建个人资料。 */
@@ -908,7 +920,9 @@ export class LibraryService {
     this.assertContentLength(req.spaceId, body);
     item.sizeBytes = Buffer.byteLength(body);
     item.contentHash = sha256(body);
-    return this.commitNewManagedItem(item, () => this.writeManagedFile(item, body));
+    const created = this.commitNewManagedItem(item, () => this.writeManagedFile(item, body));
+    if (req.kind === "markdown") this.mirrorNote({ type: "upsert", id: created.id, title: created.title, content: body, updatedAt: created.updatedAt }, created.spaceId, created.kind);
+    return created;
   }
 
   createUrl(req: LibraryCreateUrlRequest): LibraryItemDto {
@@ -1182,6 +1196,15 @@ export class LibraryService {
         if (!trash && this.repo.isTextSearchable(item.kind)) this.refreshFts(next);
       }
     })();
+    // Trashed notes must leave the evidence pool; restoring one brings its body back.
+    for (const item of items) {
+      if (trash) this.mirrorNote({ type: "delete", id: item.id }, item.spaceId, item.kind);
+      else {
+        let content = "";
+        try { if (this.repo.isTextReadable(item.kind)) content = this.readContent(item.id).content; } catch { content = ""; }
+        if (content) this.mirrorNote({ type: "upsert", id: item.id, title: item.title, content, updatedAt: Date.now() }, item.spaceId, item.kind);
+      }
+    }
   }
 
   moveNotes(owner: LibraryOwnerScope, ids: string[], collectionId: string | null): void {
@@ -1248,6 +1271,7 @@ export class LibraryService {
       this.repo.deleteItem(item.id); // repository also removes FTS/chunks before deleting the row
     })();
     if (deletedChunkIds.length > 0) notifyWorkspaceChunksDeleted(this.db, deletedChunkIds);
+    this.mirrorNote({ type: "delete", id: item.id }, item.spaceId, item.kind);
     try { this.removeFile(item); }
     catch (error) {
       // DB row is already gone; an orphan file is safer than a dangling durable row and can be reconciled later.
@@ -1322,6 +1346,12 @@ export class LibraryService {
 
   /** Text update commit boundary: version + file + metadata + FTS either converge together or compensate. */
   updateTextContent(req: LibraryWriteContentRequest): LibraryItemDto {
+    const next = this.commitTextContent(req);
+    this.mirrorNote({ type: "upsert", id: next.id, title: next.title, content: req.content ?? "", updatedAt: next.updatedAt }, next.spaceId, next.kind);
+    return next;
+  }
+
+  private commitTextContent(req: LibraryWriteContentRequest): LibraryItemDto {
     const item = this.repo.getItem(req.id);
     if (!item) throw new Error("条目不存在");
     this.requireWritableSpace(item.spaceId);

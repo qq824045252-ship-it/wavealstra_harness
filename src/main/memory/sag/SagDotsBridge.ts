@@ -4,6 +4,7 @@ import { DOTS_TASK_ID } from "../../../shared/dots";
 import type { AppDatabase } from "../../db/AppDatabase";
 import { SagChunkStore, type SagSourceKind } from "./SagChunkStore";
 import { SagRetriever, type SagEmbedFn, type SagRetrieveHit } from "./SagRetriever";
+import { truncateSagSnapshot } from "./SagSourceHooks";
 
 export const DOTS_SAG_SCOPE = "dots";
 
@@ -98,14 +99,16 @@ export class SagDotsBridge {
     text: string;
     capturedAt?: number;
   }): { upserted: number; chunkIds: string[] } {
-    if (!snapshot.text.trim()) return { upserted: 0, chunkIds: [] };
+    // Cap before chunking: re-reading a long mail must not rewrite thousands of chunks.
+    const text = truncateSagSnapshot(snapshot.text);
+    if (!text) return { upserted: 0, chunkIds: [] };
     const res = this.store.upsertSource({
       scopeKey: DOTS_SAG_SCOPE,
       sourceKind: "resident_snapshot",
       sourceId: `${snapshot.source}:${snapshot.refId}`,
       title: snapshot.title,
       speaker: snapshot.source,
-      text: snapshot.text,
+      text,
       createdAt: snapshot.capturedAt,
     });
     return { upserted: res.upserted, chunkIds: res.chunkIds };

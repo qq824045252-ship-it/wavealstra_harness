@@ -7,6 +7,7 @@ const bridge = new SagDotsBridge(db, { embed: async () => new Float32Array(0) })
 const warnings: string[] = [];
 let clock = Date.UTC(2026, 11, 13, 10, 0, 0);
 const hooks = new SagSourceHooks(() => bridge, (message) => { warnings.push(message); }, () => clock);
+const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 const chunkStats = () => db.connection.prepare(
   "SELECT COUNT(1) AS n, MAX(updated_at) AS newest FROM sag_chunks WHERE deleted_at IS NULL",
 ).get() as { n: number; newest: number | null };
@@ -31,6 +32,11 @@ try {
   assert.equal(outcomes.length, 1, "a finished delegation must reach SAG as a task outcome");
   assert.equal(outcomes[0]!.sourceId, "task-quote-9");
   assert.ok(outcomes[0]!.rawText.includes("SN-42"));
+
+  // 2b. Deleting a note tombstones its chunks (no ghost recall).
+  hooks.noteDeleted("note-1");
+  assert.ok(!bridge.store.listByScope("dots").some(chunk => chunk.sourceKind === "dots_note"),
+    "a deleted note must stop being recalled");
 
   // 3. Resident snapshots: stable refId dedupe, 16KB truncation, missing ids skipped.
   const longBody = "邮件正文".repeat(6_000);
@@ -57,6 +63,14 @@ try {
   assert.ok(bridge.store.listByScope("dots").some(chunk => chunk.sourceKind === "resident_snapshot" && chunk.sourceId === "calendar:evt-7"),
     "calendar events use their stable event id");
 
+  // 3b. Google reads nest per account: refId must be `${account}:${id}`.
+  hooks.resident("gmail", { source: "gmail", accounts: [
+    { account: "me@example.com", status: "ok", items: [{ id: "msg-77", subject: "GX-300 付款", snippet: "首付 30% 已到账。" }] },
+    { account: "other@example.com", status: "unavailable", items: [] },
+  ] });
+  assert.ok(bridge.store.listByScope("dots").some(chunk => chunk.sourceKind === "resident_snapshot" && chunk.sourceId === "gmail:me@example.com:msg-77"),
+    "google mail snapshots key on account + message id");
+
   // 4. Every producer is best-effort: a broken bridge never propagates into the caller.
   const broken = new SagSourceHooks(() => ({ ingestDotsNote() { throw new Error("db closed"); },
     ingestTaskOutcome() { throw new Error("db closed"); }, ingestResidentSnapshot() { throw new Error("db closed"); },
@@ -72,12 +86,16 @@ try {
     syncWorkspaceDocs(workspaceId: string) { syncs.push(workspaceId); } } as unknown as SagDotsBridge;
   const throttled = new SagSourceHooks(() => counter, () => undefined, () => clock);
   throttled.workspaceDocs("ws-1", "/work/alpha");
+  await tick();
   throttled.workspaceDocs("ws-1", "/work/alpha");
+  await tick();
   assert.deepEqual(syncs, ["ws-1"], "a second request inside the window must not rescan the workspace");
   clock += 11 * 60_000;
   throttled.workspaceDocs("ws-1", "/work/alpha");
+  await tick();
   assert.deepEqual(syncs, ["ws-1", "ws-1"], "the workspace is rescanned after the throttle window");
   throttled.workspaceDocs(undefined, "/work/alpha");
+  await tick();
   assert.equal(syncs.length, 2, "a conversation without a workspace is skipped");
 
   console.log("PASS: sag2-source-hooks-test (note/outcome/resident ingest, 16KB cap, stable dedupe, warn-only, workspace throttle)");

@@ -70,7 +70,7 @@ export class DotsGoogleReads {
       const header = (name: string) => headers.find(item => String(item.name).toLowerCase() === name)?.value;
       const internalDate = Number(data.internalDate);
       const time = internalDate > 0 && internalDate < 8.64e15 ? internalDate : Date.parse(String(header("date") ?? ""));
-      return { from: label(header("from"), "未知发件人"), subject: label(header("subject"), "无主题"),
+      return { id, from: label(header("from"), "未知发件人"), subject: label(header("subject"), "无主题"),
         receivedAt: Number.isFinite(time) ? new Date(time).toISOString() : undefined };
     }));
     return { items: loaded.sort((a, b) => (b.receivedAt ?? "").localeCompare(a.receivedAt ?? "")), more: Boolean(found.nextPageToken) };
@@ -78,10 +78,11 @@ export class DotsGoogleReads {
 
   private async calendar(query: Query, range: { timeMin: string; timeMax: string }) {
     const found = await query(["calendar", "events", "list"], { calendarId: "primary", ...range, singleEvents: true,
-      orderBy: "startTime", maxResults: limit, fields: "items(summary,start(date,dateTime),end(date,dateTime)),nextPageToken" });
+      orderBy: "startTime", maxResults: limit, fields: "items(id,summary,start(date,dateTime),end(date,dateTime)),nextPageToken" });
     return { items: list(found.items).slice(0, limit).map(event => {
       const start = object(event.start), end = object(event.end);
-      return { title: label(event.summary, "无标题日程"), startsAt: start.dateTime ?? start.date, endsAt: end.dateTime ?? end.date, allDay: Boolean(start.date) };
+      return { id: typeof event.id === "string" ? event.id : undefined,
+        title: label(event.summary, "无标题日程"), startsAt: start.dateTime ?? start.date, endsAt: end.dateTime ?? end.date, allDay: Boolean(start.date) };
     }), more: Boolean(found.nextPageToken) };
   }
 }

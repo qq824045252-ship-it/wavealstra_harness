@@ -2,7 +2,7 @@ import type { SagDotsBridge } from "./SagDotsBridge";
 
 /** Resident snapshots (mail bodies, calendar payloads) are capped before they reach the chunker. */
 export const SAG_SNAPSHOT_TEXT_MAX_CHARS = 16_384;
-const WORKSPACE_SYNC_MIN_INTERVAL_MS = 10 * 60_000;
+const WORKSPACE_SYNC_MIN_INTERVAL_MS = 60_000;
 
 export interface SagResidentSnapshotInput {
   source: string;
@@ -34,6 +34,23 @@ function objectOf(value: unknown): Record<string, unknown> | undefined {
 export function residentSnapshotsOf(source: string, details: unknown): SagResidentSnapshotInput[] {
   const payload = objectOf(details);
   if (!payload) return [];
+  // Google reads wrap per-account result sets: { accounts: [{ account, items: [...] }] }.
+  const accounts = Array.isArray(payload.accounts) ? payload.accounts : [];
+  if (accounts.length) {
+    const out: SagResidentSnapshotInput[] = [];
+    for (const rawAccount of accounts) {
+      const entry = objectOf(rawAccount);
+      if (!entry || entry.status !== "ok" || !Array.isArray(entry.items)) continue;
+      const items = entry.items;
+      const account = textOf(entry.account).trim();
+      for (const item of items) out.push(...rowsOf(source, item, account));
+    }
+    return out;
+  }
+  return rowsOf(source, payload, "");
+}
+
+function rowsOf(source: string, payload: Record<string, unknown>, account: string): SagResidentSnapshotInput[] {
   const rows = Array.isArray(payload.messages) ? payload.messages
     : Array.isArray(payload.items) ? payload.items
     : Array.isArray(payload.events) ? payload.events
@@ -42,10 +59,13 @@ export function residentSnapshotsOf(source: string, details: unknown): SagReside
   for (const raw of rows) {
     const row = objectOf(raw);
     if (!row) continue;
+    const rawId = textOf(row.eventId ?? row.id ?? row.uid ?? row.messageId ?? row.message_id).trim();
+    const composite = [textOf(row.accountId ?? row.account_id), textOf(row.folderPath ?? row.folder_path),
+      textOf(row.uidValidity ?? row.uid_validity), textOf(row.uid ?? row.id ?? row.messageId ?? row.message_id)]
+      .filter(Boolean).join(":");
     const refId = source === "calendar"
-      ? textOf(row.eventId ?? row.id ?? row.uid ?? row.htmlLink).trim()
-      : [textOf(row.accountId ?? row.account_id), textOf(row.folderPath ?? row.folder_path), textOf(row.uidValidity ?? row.uid_validity), textOf(row.uid ?? row.id ?? row.messageId ?? row.message_id)]
-        .filter(Boolean).join(":");
+      ? [account, rawId || `${textOf(row.startsAt ?? row.start ?? row.capturedAt)}:${textOf(row.title ?? row.summary)}`].filter(Boolean).join(":")
+      : account && rawId ? `${account}:${rawId}` : composite || rawId;
     const body = textOf(row.body ?? row.text ?? row.plain ?? row.snippet ?? row.content ?? row.description);
     if (!refId || !body.trim()) continue;
     out.push({
@@ -83,6 +103,13 @@ export class SagSourceHooks {
     });
   }
 
+  /** Deleting or trashing a personal note must tombstone its chunks, never leave ghost recall. */
+  noteDeleted(noteId: string): void {
+    this.guard("note-delete", () => {
+      this.sag()?.store.softDeleteBySource("dots", "dots_note", noteId);
+    });
+  }
+
   outcome(input: { taskId: string; title: string; summary: string; completedAt?: number }): void {
     this.guard("outcome", () => {
       const bridge = this.sag();
@@ -103,15 +130,17 @@ export class SagSourceHooks {
   }
 
   workspaceDocs(workspaceId: string | undefined, cwd: string | undefined): void {
-    this.guard("workspace-docs", () => {
-      const bridge = this.sag();
-      if (!bridge || !workspaceId?.trim() || !cwd?.trim()) return;
-      const now = this.now();
-      const previous = this.workspaceSyncAt.get(workspaceId);
-      if (previous !== undefined && now - previous < WORKSPACE_SYNC_MIN_INTERVAL_MS) return;
-      this.workspaceSyncAt.set(workspaceId, now);
-      bridge.syncWorkspaceDocs(workspaceId, cwd);
-    });
+    const root = cwd?.trim();
+    if (!this.sag() || !workspaceId?.trim() || !root) return;
+    const now = this.now();
+    const previous = this.workspaceSyncAt.get(workspaceId);
+    if (previous !== undefined && now - previous < WORKSPACE_SYNC_MIN_INTERVAL_MS) return;
+    this.workspaceSyncAt.set(workspaceId, now);
+    // The scan is synchronous FS work (up to 80 files x 128 KB): run it after the
+    // current turn is assembled instead of inside the first frame of a working task.
+    setImmediate(() => this.guard("workspace-docs", () => {
+      this.sag()?.syncWorkspaceDocs(workspaceId, root);
+    }));
   }
 
   private guard(label: string, run: () => void): void {

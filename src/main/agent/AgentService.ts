@@ -934,6 +934,9 @@ export class AgentService {
       this.memoryService,
       () => this.settingsStore.read().memoryEnabled,
     );
+    // Personal markdown notes written from the sidebar UI (not just dots_note) feed SAG2.
+    this.libraryWorkspaceContext.library().setNoteMutationHook(event =>
+      event.type === "delete" ? this.sagHooks.noteDeleted(event.id) : this.sagHooks.note(event));
     this.answerRouting = new AnswerRoutingService(
       db,
       (id, taskId = DOTS_TASK_ID) => this.memoryService.getForRecall(id, { taskId }),
