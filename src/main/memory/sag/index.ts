@@ -28,3 +28,10 @@ export {
   SagDotsBridge,
   type SagWorkspaceSyncResult,
 } from "./SagDotsBridge";
+export {
+  SagSourceHooks,
+  residentSnapshotsOf,
+  truncateSagSnapshot,
+  SAG_SNAPSHOT_TEXT_MAX_CHARS,
+  type SagResidentSnapshotInput,
+} from "./SagSourceHooks";

@@ -764,7 +764,8 @@
     "lint:invariants": "node scripts/repo-invariants-lint.mjs",
     "test:repo-invariants": "node --test scripts/repo-invariants-lint.test.mjs",
     "test:file-action-bar-dom": "node scripts/run-tsgo-ui-test.mjs scripts/file-action-bar-dom-test.tsx",
-    "test:drawio-editor-save": "node scripts/drawio-editor-save-test.mjs"
+    "test:drawio-editor-save": "node scripts/drawio-editor-save-test.mjs",
+    "test:sag2-source-hooks": "esbuild scripts/sag2-source-hooks-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/sag2-source-hooks-test.mjs && node scripts/test-guard.mjs out/tests/sag2-source-hooks-test.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/claude-agent-acp": "0.85.0",

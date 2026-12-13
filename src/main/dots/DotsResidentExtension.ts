@@ -142,7 +142,12 @@ function parseGitHubRemoteFromConfig(gitDir: string): string | undefined {
   }
 }
 
-export function dotsResidentExtension(services: DotsResidentServices, settings: () => Partial<DotsSettings> | undefined): ExtensionFactory {
+export function dotsResidentExtension(
+  services: DotsResidentServices,
+  settings: () => Partial<DotsSettings> | undefined,
+  /** Best-effort mirror of mail/calendar reads into the SAG evidence pool. */
+  onRead?: (source: string, details: unknown) => void,
+): ExtensionFactory {
   return pi => {
     pi.registerTool({
     name: DOTS_RESIDENT_READ, label: "Dots · 常驻工具", description: dotsResidentInstructions,
@@ -216,6 +221,9 @@ export function dotsResidentExtension(services: DotsResidentServices, settings: 
         case "focus-pulse": details = await services.focusPulse?.read(); break;
         case "daily-briefing": details = await services.dailyBriefing?.read(); break;
       }
+      try {
+        if (input.source === "imap" || input.source === "gmail" || input.source === "calendar") onRead?.(input.source, details);
+      } catch { /* memory bookkeeping must not fail the resident read */ }
       await check();
       const safeDetails = details === undefined ? { message: "该常驻能力尚未接入或暂无返回。" } : details;
       return { content: [{ type: "text", text: dotsResidentMaterial(input.source, safeDetails) }], details: safeDetails };

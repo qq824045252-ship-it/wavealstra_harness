@@ -48,6 +48,8 @@ export function createDurableDotsWorker(
   isActive: (taskId: string, operationId: string) => boolean,
   validateDependency: (taskId: string, operationId: string, dependencyOperationId: string) => DotsTerminalDependency,
   verifyCompletion: VerifyCompletion,
+  /** Best-effort mirror of a finished delegation into the SAG evidence pool. */
+  onTerminal?: (terminal: { taskId: string; operationId: string; action: "complete" | "wait"; text: string }) => void,
 ): ToolRegistration {
   return {
     name: DOTS_TASK_END,
@@ -107,6 +109,12 @@ export function createDurableDotsWorker(
         context.abortSignal?.throwIfAborted();
         return toolError(error instanceof Error ? error.message : String(error));
       }
+      try {
+        if (terminal.action === "complete") onTerminal?.({
+          taskId, operationId: source.id, action: "complete",
+          text: terminal.deliveryText?.trim() || terminal.result?.trim() || "",
+        });
+      } catch { /* memory bookkeeping must not fail the delegation end */ }
       const current = await api.snapshot(LiveDoc, api.conversationId, context);
       if (current?.run?.inputs.at(-1) !== receiptId || !isActive(taskId, source.id))
         return toolError("原交办已发生变化，未结束本次执行。");

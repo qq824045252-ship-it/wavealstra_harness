@@ -61,7 +61,12 @@ export function dotsNoteToolAllowed(settings: Partial<DotsSettings> | undefined)
  * 只写个人「我的笔记」：项目/工作空间资料仍按任务归属管理，不在对话里越界。
  * 读写都走 LibraryService 的正式入口，版本快照、FTS 索引和文件落盘由服务层负责。
  */
-export function dotsNoteExtension(settings: () => Partial<DotsSettings> | undefined, library: () => DotsNotesLibrary): ExtensionFactory {
+export function dotsNoteExtension(
+  settings: () => Partial<DotsSettings> | undefined,
+  library: () => DotsNotesLibrary,
+  /** Best-effort mirror into the SAG evidence pool; never allowed to fail the note write. */
+  onWritten?: (note: { id: string; title: string; content: string; updatedAt?: number }) => void,
+): ExtensionFactory {
   return pi => pi.registerTool({
     name: DOTS_NOTE,
     label: "Dots · 我的笔记",
@@ -80,6 +85,8 @@ export function dotsNoteExtension(settings: () => Partial<DotsSettings> | undefi
       if (input.action === "create") {
         if (!input.title) throw new Error("create 需要 title");
         const created = createPersonalNote(notes, { title: input.title, content: input.content ?? "" });
+        try { onWritten?.({ id: created.id, title: created.title, content: input.content ?? "", updatedAt: created.updatedAt }); }
+        catch { /* memory bookkeeping must not fail the note write */ }
         return textResult(`已写入「我的笔记」：\n${describe(created)}\n${created.chars} 字符`, { note: created });
       }
       if (input.action === "append") {
@@ -88,6 +95,11 @@ export function dotsNoteExtension(settings: () => Partial<DotsSettings> | undefi
           ...(input.title ? { title: input.title } : {}),
           content: input.content ?? "",
         });
+        try {
+          // append 只带回增量，SAG 需要整篇正文才能重建块；读不出来就跳过本次镜像。
+          const full = notes.readContent(appended.id, 200_000);
+          if (typeof full.content === "string") onWritten?.({ id: appended.id, title: appended.title, content: full.content, updatedAt: appended.updatedAt });
+        } catch { /* memory bookkeeping must not fail the note write */ }
         return textResult(`已追加到笔记「${appended.title}」（+${appended.chars} 字符）：\n${dotsNoteUri(appended.id)}`, { note: appended });
       }
       if (input.action === "list") {

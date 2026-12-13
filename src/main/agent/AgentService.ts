@@ -189,6 +189,7 @@ import type { ArtifactRefreshCoordinator } from "../artifact/ArtifactRefreshCoor
 import type { ArtifactKind } from "../../shared/artifact-types";
 import type { GadgetService } from "../gadget/GadgetService";
 import { MemoryService } from "../memory/MemoryService";
+import { SagSourceHooks } from "../memory/sag";
 import { WorkMemoryCapture } from "../memory/WorkMemoryCapture";
 import type { MemoryOrganizationService } from "../memory/MemoryOrganizationService";
 import { MemorySkillDistillation } from "../memory/MemorySkillDistillation";
@@ -669,6 +670,7 @@ export class AgentService {
   private memoryOrganizationLoading: Promise<MemoryOrganizationService> | null = null;
   private readonly skillDistillation: MemorySkillDistillation;
   private readonly memoryPipeline: MemoryPipelineManager;
+  private readonly sagHooks: SagSourceHooks;
   private readonly memoryBatchTimers = new Map<string, NodeJS.Timeout>();
   private readonly skillEffectiveness: MemorySkillEffectivenessService;
   private readonly durableSkills: DurableSkillProjection;
@@ -911,6 +913,9 @@ export class AgentService {
       emitLifecycle: (event) => this.emitTaskLifecycle(event),
     });
     this.memoryService = new MemoryService(db);
+    // Best-effort mirror of notes / task deliveries / mail+calendar reads / working
+    // workspace docs into the SAG evidence pool. A failure only logs a warning.
+    this.sagHooks = new SagSourceHooks(() => this.memoryService?.sag);
     this.workMemoryCapture = new WorkMemoryCapture(db, this.memoryService, () => this.notifyMemoryChanged({ scope: "settings" }));
     this.memoryPipeline = new MemoryPipelineManager(db, {
       mode: "dynamic",
@@ -1517,7 +1522,11 @@ export class AgentService {
 
   /** dots_note 的唯一构造口径：助手会话与 Dots 交办任务共用，免得两处漂移。 */
   private dotsNoteExtension() {
-    return dotsNoteExtension(() => this.settingsStore.read().dotsSettings, () => this.dotsLibrary());
+    return dotsNoteExtension(
+      () => this.settingsStore.read().dotsSettings,
+      () => this.dotsLibrary(),
+      note => this.sagHooks.note(note),
+    );
   }
 
   /** Read-only ledger projection for diagnostics and tests; the Goal chip uses the DTO. */
@@ -1837,6 +1846,9 @@ export class AgentService {
         this.durableSkills.started(taskId, info.conversationId);
         const task = this.db.getTask(taskId);
         if (!task) return;
+        // Working tasks are document-first: mirror their workspace docs into SAG once
+        // per throttle window so Dots can answer from the office archive too.
+        if (task.welcomeMode === "working") this.sagHooks.workspaceDocs(task.spaceId ?? undefined, task.cwd ?? undefined);
         const assembly = this.durableAssembly(task);
         this.runtimeSnapshots.recordOnce({ taskId, executionId: `durable:${taskId}:${info.conversationId}:${info.generationTaskId}`,
           userMessageId: `durable-run-${info.generationTaskId}`, assistantMessageId: `durable-generation-${info.generationTaskId}`,
@@ -2141,7 +2153,8 @@ export class AgentService {
       return durableDomainTools([dotsExtension(actions, () => this.settingsStore.read().dotsSettings), createAnswerRuleExtension(task.id, this.answerRouting),
         dotsWebExtension(() => this.settingsStore.read().dotsSettings),
         this.dotsNoteExtension(),
-        ...(this.dotsResident ? [dotsResidentExtension(this.dotsResident, () => this.settingsStore.read().dotsSettings)] : []),
+        ...(this.dotsResident ? [dotsResidentExtension(this.dotsResident, () => this.settingsStore.read().dotsSettings,
+          (source, details) => this.sagHooks.resident(source, details))] : []),
         ...(preview ? [dotsDesktopPreviewExtension({
           preview,
           enabled: () => dotsOperationEnabled(this.settingsStore.read().dotsSettings, DOTS_DESKTOP_PREVIEW),
@@ -2278,7 +2291,13 @@ export class AgentService {
           ...(evidence.verified.length ? { verifiedChecks: evidence.verified } : {}),
           ...(commitSha && evidence.head.startsWith(commitSha.toLowerCase()) ? { verifiedCommit: evidence.head } : {}),
         };
-      })] : [];
+      },
+      terminal => this.sagHooks.outcome({
+        taskId: task.id,
+        title: task.title,
+        summary: terminal.text,
+        completedAt: Date.now(),
+      }))] : [];
     const projectVerification = this.durableToolAllowed(task, PROJECT_VERIFY_TOOL)
       ? [createDurableProjectVerification({ taskId: task.id, cwd })] : [];
     return { ...domain, foregroundHooks: workflow, toolHooks, tools: [...domain.tools, ...workflow?.tools ?? [], ...workerNotes, ...workerTools, ...projectVerification,
