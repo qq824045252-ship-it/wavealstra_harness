@@ -50,6 +50,8 @@ import { resolveBotModel } from "./durable/BotModelCatalog";
 import { createAgentSettingsManager } from "../agent-shell-settings";
 import { resolveTaskMemoryScope } from "./MemoryContextProjection";
 import { resolvePinnedMemoryRules } from "../memory/PinnedMemoryRules";
+import { isAssistantMemoryTrack } from "../memory/memory-track";
+import { readWorkspaceContextFile } from "../workspace/WorkspaceContextFile";
 import { durableDomainTools } from "./durable/DurableDomainTools";
 import { createDurableReadOnlyTools, createDurableSubagentTools, createDurableSubagentIpcBackend, stopDurableSubagentsForModelScopeChange } from "./durable/DurableSubagents";
 import { guardSubagentWriteCall } from "../capabilities/subagent/write-conflict";
@@ -753,7 +755,10 @@ export class AgentService {
   }
 
   private memoryCaptureEnabled(taskId: string): boolean {
-    return taskId === DOTS_TASK_ID ? this.dotsMemoryMode() === "readWrite" : this.settingsStore.read().memoryEnabled;
+    if (taskId === DOTS_TASK_ID) return this.dotsMemoryMode() === "readWrite";
+    if (!this.settingsStore.read().memoryEnabled) return false;
+    // Ordinary task chats are file-first under SAG2; Bot / Work / channel tracks keep writing.
+    return isAssistantMemoryTrack(this.memoryService, taskId);
   }
 
   dotsAnswerEvidenceAllowed(evidence: AnswerEvidenceScope): boolean {
@@ -1949,12 +1954,9 @@ export class AgentService {
   async resumePersistedTasks(): Promise<void> {
     if (!this.durableBots) throw new Error("执行服务尚未初始化");
     await this.durableBots.resumePersisted();
-    if (this.settingsStore.read().memoryEnabled) {
-      this.memoryService.cognition.queueDotsViews();
-      const pendingTaskIds = this.memoryPipeline.turns.pendingTaskIds().filter(id => this.memoryCaptureEnabled(id));
-      if (pendingTaskIds.length) {
-        void this.queuePendingMemoryExtraction(pendingTaskIds).catch(error => console.warn("[Memory] Startup recovery failed", error));
-      }
+    if (this.settingsStore.read().memoryEnabled && this.dotsMemoryMode() !== "off") {
+      // Phase 4 SAG-Mem-Lite cutover: zero-LLM backfill of historical Dots turns replaces background Dreaming & L2/L3 queueing.
+      try { this.memoryService.sag.backfillDotsTurns(); } catch (error) { console.warn("[SAG2] Dots backfill failed", error); }
     }
     // A run the host pointed at before the crash is never replayed silently.
     this.goalContinuations.reconcileRestart();
@@ -2300,7 +2302,10 @@ export class AgentService {
     const pinnedFingerprint = (task.id === DOTS_TASK_ID ? this.dotsMemoryMode() !== "off" : this.settingsStore.read().memoryEnabled)
       ? resolvePinnedMemoryRules(this.memoryService, { taskId: task.id, projectId: task.projectId ?? undefined, workspaceId: task.spaceId ?? undefined }).fingerprint
       : "off";
-    const key = JSON.stringify([task.welcomeMode, task.projectId, task.spaceId, task.cwd, task.modePresetId, task.expertId, task.permissionMode, connectorIds, this.expertBindings.active(task.id)?.revision, pinnedFingerprint]);
+    const workspaceContextFingerprint = task.id === DOTS_TASK_ID
+      ? "none"
+      : readWorkspaceContextFile(task.cwd, task.welcomeMode)?.fingerprint ?? "none";
+    const key = JSON.stringify([task.welcomeMode, task.projectId, task.spaceId, task.cwd, task.modePresetId, task.expertId, task.permissionMode, connectorIds, this.expertBindings.active(task.id)?.revision, pinnedFingerprint, workspaceContextFingerprint]);
     const cached = this.durableAssemblies.get(task.id);
     if (cached?.key === key) {
       this.durableAssemblyMemo.set(task, cached.assembly);
@@ -3962,6 +3967,9 @@ export class AgentService {
       pinnedMemoryRules: memoryEnabled
         ? resolvePinnedMemoryRules(this.memoryService, { taskId: req.taskId ?? undefined, projectId: req.projectId ?? undefined, workspaceId: req.spaceId ?? undefined }).text || undefined
         : undefined,
+      workspaceContextFile: req.taskId === DOTS_TASK_ID
+        ? undefined
+        : readWorkspaceContextFile(req.cwd, req.welcomeMode)?.text,
       libraryCatalog: this.libraryWorkspaceContext.catalog(req.projectId ?? null, req.libraryToolsAvailable ?? true, req.taskId, req.spaceId),
       libraryReadable: req.libraryToolsAvailable ?? true,
       contextBudgetChars,
@@ -5004,7 +5012,7 @@ export class AgentService {
       : { track: (taskId === DOTS_TASK_ID ? "dots" : "task") as "dots" | "task", fingerprint: "off", items: [] };
     const pinnedIds = new Set(pinnedSnapshot.items.map((item) => item.id));
     const recalled: import("../../shared/memory-kernel").MountedMemoryItemDto[] = [];
-    if (enabled && this.latestAutomaticRecall?.taskId === taskId) {
+    if (enabled && taskId === DOTS_TASK_ID && this.latestAutomaticRecall?.taskId === taskId) {
       const chain = this.memoryService.resolveScopeChain(scope);
       for (const source of this.latestAutomaticRecall.semanticSources) {
         if (pinnedIds.has(source.id)) continue;
@@ -5035,10 +5043,9 @@ export class AgentService {
   }
 
   promoteTaskLessonsOnArchive(taskId: string) {
-    if (!this.settingsStore.read().memoryEnabled) return { promotedIds: [] };
-    const res = this.memoryService.promoteTaskLessonsToParentScope(taskId);
-    if (res.promotedIds.length) this.notifyMemoryChanged({ scope: "settings" });
-    return res;
+    // Ordinary tasks are decoupled from automatic DB memory promotion; Dots never promotes.
+    if (taskId !== DOTS_TASK_ID || !this.settingsStore.read().memoryEnabled) return { promotedIds: [] };
+    return { promotedIds: [] };
   }
   kernelMemoryScenarios(limit?: number) { return this.memoryService.listScenarios(limit); }
   kernelMemoryCoreProfiles(limit?: number) { return this.memoryService.listCoreProfiles(limit); }
@@ -6248,8 +6255,10 @@ export class AgentService {
 
   /**
    * Durable commits turns itself, so this is the only capture boundary for those runs.
-   * A deferred dynamic micro-batch owns its own timer here; without it a one- or two-turn
-   * ordinary conversation would stay pending until the next batch threshold is reached.
+   * Dots turns feed SAG2 directly with zero LLM work. Bot / Work / channel tracks keep the
+   * pre-SAG2 extraction pipeline (a deferred micro-batch arms its own idle timer), because
+   * their memory has no workspace file to fall back on. Ordinary project tasks are file-first
+   * and never reach this method at all ({@link memoryCaptureEnabled}).
    */
   private captureDurableTurns(taskId: string, turns: readonly CaptureMemoryTurnInput[]): void {
     if (this.memoryDisposed || !this.memoryCaptureEnabled(taskId)) return;
@@ -6257,10 +6266,23 @@ export class AgentService {
     let flushAfterMs: number | undefined;
     for (const turn of turns) {
       const decision = this.memoryPipeline.capture(turn);
-      if (decision.shouldExtractL1) {
-        extract = true;
-      } else if (decision.lane === "dynamic" && decision.flushAfterMs) {
-        flushAfterMs = flushAfterMs === undefined ? decision.flushAfterMs : Math.min(flushAfterMs, decision.flushAfterMs);
+      if (taskId === DOTS_TASK_ID) {
+        try {
+          this.memoryService.sag.ingestDotsTurn({
+            id: decision.turn.id,
+            userText: decision.turn.userText,
+            assistantText: decision.turn.assistantText,
+            capturedAt: decision.turn.capturedAt,
+          });
+          this.memoryPipeline.turns.markCompleted([decision.turn.id]);
+        } catch (error) {
+          console.warn("[SAG2] Dots turn ingest failed", error);
+        }
+      } else {
+        if (decision.shouldExtractL1) extract = true;
+        else if (decision.lane === "dynamic" && decision.flushAfterMs !== undefined) {
+          flushAfterMs = flushAfterMs === undefined ? decision.flushAfterMs : Math.min(flushAfterMs, decision.flushAfterMs);
+        }
       }
     }
     this.notifyMemoryChanged({ scope: "settings" });
@@ -6270,7 +6292,6 @@ export class AgentService {
         clearTimeout(existingTimer);
         this.memoryBatchTimers.delete(taskId);
       }
-      // A separate background consumer of committed evidence. It never steers or blocks Bot execution.
       void this.queuePendingMemoryExtraction([taskId]).catch(error => console.warn("[Durable] Memory extraction failed", error));
     } else if (flushAfterMs !== undefined) {
       this.scheduleDynamicMemoryFlush(taskId, flushAfterMs);

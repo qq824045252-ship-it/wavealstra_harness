@@ -13,6 +13,8 @@ import type { MemoryService } from "./MemoryService";
 
 export const PINNED_RULES_MAX_BYTES = 1500;
 export const PINNED_RULES_MAX_ITEMS = 8;
+export const TASK_PINNED_RULES_MAX_BYTES = 750;
+export const TASK_PINNED_RULES_MAX_ITEMS = 5;
 export const PINNED_RULE_KINDS: readonly MemoryKind[] = ["constraint", "preference", "identity"];
 
 export interface PinnedMemoryRulesSnapshot {
@@ -31,8 +33,8 @@ const EMPTY_FINGERPRINT = "none";
  * Strict isolation:
  * - Dots track (`taskId === DOTS_TASK_ID`): loads personal rules bound to `task:mybuddy-dots` and `global`
  *   (excluding project/workspace conditional exceptions, which remain on-demand in Layer 2).
- * - Task/Space track: loads rules bound to the task's `task`, `project`, `workspace`, and `global` chain.
- *   Never reads `task:mybuddy-dots`.
+ * - Ordinary Task track: loads only lightweight `global` user preferences/constraints (capped at 5 items / 750B).
+ *   Project/workspace conventions live in explicit workspace files (`AGENTS.md` / `CONTEXT.md`), never stale DB dumps.
  *
  * Priority order: `importance DESC -> explicit DESC -> scopeDistance ASC -> updatedAt DESC -> id ASC`.
  * Anti-pattern corrections (`constraint`, `importance=3`, `explicit=true`) naturally rise to the top.
@@ -44,7 +46,9 @@ export function resolvePinnedMemoryRules(
 ): PinnedMemoryRulesSnapshot {
   const isDots = scope.taskId === DOTS_TASK_ID;
   const track: "dots" | "task" = isDots ? "dots" : "task";
-  const scopeTypes: MemoryScopeType[] = isDots ? ["task", "global"] : ["task", "project", "workspace", "global"];
+  const scopeTypes: MemoryScopeType[] = isDots ? ["task", "global"] : ["global"];
+  const maxBytes = isDots ? PINNED_RULES_MAX_BYTES : TASK_PINNED_RULES_MAX_BYTES;
+  const maxItems = isDots ? PINNED_RULES_MAX_ITEMS : TASK_PINNED_RULES_MAX_ITEMS;
 
   const request: MemorySearchRequest = {
     ...scope,
@@ -94,9 +98,9 @@ export function resolvePinnedMemoryRules(
         "## Dots 常驻行为准则（Always-On）",
         "以下为用户已确认的长期个人偏好与纠偏约束，默认优先遵守（仅当本轮明确覆盖时失效；不扩大工具或文件权限）：",
       ].join("\n")
-    : [
-        "## 空间与项目硬约束（Always-On）",
-        "以下为当前项目/工作空间的架构红线与长期约定，默认优先遵守（仅当本轮明确覆盖时失效；不扩大工具或文件权限）：",
+      : [
+        "## 全局个人偏好（只读）",
+        "以下为用户跨任务通用的个人偏好与约束，默认遵守（项目事实以当前代码/工作区文件为准；本轮明确覆盖时以本轮为准；不扩大工具或文件权限）：",
       ].join("\n");
 
   const lines: string[] = [];
@@ -104,14 +108,14 @@ export function resolvePinnedMemoryRules(
   let bytes = Buffer.byteLength(header + "\n", "utf8");
 
   for (const entry of ranked) {
-    if (items.length >= PINNED_RULES_MAX_ITEMS) break;
+    if (items.length >= maxItems) break;
     const { record, scope: matched } = entry;
     const revision = memory.history(record.id)[0]?.revision ?? 1;
     const badge = formatRuleBadge(record, matched.scopeType);
     const body = record.content.replace(/\s+/g, " ").trim().slice(0, 260);
     const line = `- ${badge} ${record.title}${body ? `：${body}` : ""}`;
     const lineBytes = Buffer.byteLength(line + "\n", "utf8");
-    if (bytes + lineBytes > PINNED_RULES_MAX_BYTES) continue;
+    if (bytes + lineBytes > maxBytes) continue;
     bytes += lineBytes;
     lines.push(line);
     items.push({

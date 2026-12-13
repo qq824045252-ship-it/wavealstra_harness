@@ -15,6 +15,7 @@ import {
   type MemoryStatus,
 } from "../../shared/memory-kernel";
 import type { MemoryService } from "./MemoryService";
+import { DOTS_SAG_SCOPE, annotateChunkTemporal } from "./sag";
 
 const dotsApplicabilitySchema = Type.Optional(Type.Object({
   kind: Type.Union([Type.Literal("general"), Type.Literal("project"), Type.Literal("workspace"), Type.Literal("unresolved")]),
@@ -117,6 +118,16 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
             limit: limits ? Math.min(params.limit ?? limits.searchDefaultResults, limits.searchMaxResults) : params.limit ?? 10,
           });
           readable("memory_search");
+          const sagEvidence = params.query?.trim()
+            ? bridge.taskId === DOTS_TASK_ID
+              ? await bridge.service.sag.retrieveDotsEvidence(params.query, { limit: Math.min(params.limit ?? 6, 10) })
+              : await bridge.service.sag.retrieveWorkspaceEvidence(bridge.resolveWorkspaceId?.() ?? undefined, params.query, {
+                  // 普通任务只读自己的工作区档案：Dots 私人档案（笔记 / 邮件快照）
+                  // 只在 Dots 轨道或显式委派时可见，不能靠一次 memory_search 越界。
+                  includeDotsReadOnly: false,
+                  limit: Math.min(params.limit ?? 5, 8),
+                })
+            : { hits: [], text: "" };
           if (limits) {
             const matches = hits.flatMap(({ memory }) => {
               const current = bridge.service.getForRecall(memory.id, context());
@@ -126,11 +137,23 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
                 source: dotsToolSource(bridge.service, current.id, revision, false),
                 excerpt: current.content.slice(0, limits.searchPreviewChars), hasMore: current.content.length > limits.searchPreviewChars }];
             });
-            return textResult(JSON.stringify({ matches }), { count: matches.length, hits: matches.map(({ id, revision }) => ({ id, revision })) });
+            const sagMatches = sagEvidence.hits.map((h) => ({
+              id: h.chunk.id,
+              sourceKind: h.chunk.sourceKind,
+              title: h.chunk.title,
+              createdAt: h.chunk.createdAt,
+              excerpt: h.annotatedText.slice(0, limits.searchPreviewChars),
+            }));
+            return textResult(
+              JSON.stringify({ matches, ...(sagMatches.length ? { sagEvidence: sagMatches } : {}) }),
+              { count: matches.length + sagMatches.length, hits: matches.map(({ id, revision }) => ({ id, revision })) },
+            );
           }
+          const l1Text = hits.map((h) => `${short(h.memory)}\n  recall: ${h.reasons.join(", ")} score=${h.score.toFixed(1)}`).join("\n");
+          const combined = [l1Text, sagEvidence.text ? `\n[SAG 原文证据]\n${sagEvidence.text}` : ""].filter(Boolean).join("\n");
           return textResult(
-            hits.length ? hits.map((h) => `${short(h.memory)}\n  recall: ${h.reasons.join(", ")} score=${h.score.toFixed(1)}`).join("\n") : "没有匹配的长期记忆。",
-            { count: hits.length, hits: hits.map((h) => ({ id: h.memory.id, score: h.score, reasons: h.reasons })) },
+            combined || "没有匹配的长期记忆。",
+            { count: hits.length + sagEvidence.hits.length, hits: hits.map((h) => ({ id: h.memory.id, score: h.score, reasons: h.reasons })) },
           );
         } catch (error) { return errorResult(error); }
       },
@@ -145,6 +168,16 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
       execute: async (_id: string, params: { id: string }) => {
         try {
           readable("memory_get");
+          if (params.id.startsWith("sag_")) {
+            const chunk = bridge.service.sag.store.getById(params.id);
+            const wsId = bridge.resolveWorkspaceId?.() ?? undefined;
+            const allowed = chunk && (
+              chunk.scopeKey === DOTS_SAG_SCOPE
+              || (wsId && chunk.scopeKey === `workspace:${wsId}`)
+            );
+            if (!allowed || !chunk) throw new Error("原文证据块不存在或不属于当前任务可见作用域");
+            return textResult(annotateChunkTemporal(chunk), { chunk });
+          }
           const memory = requireVisible(params.id);
           const revision = bridge.service.history(memory.id)[0]?.revision ?? 0;
           const dotsSource = bridge.taskId === DOTS_TASK_ID ? dotsToolSource(bridge.service, memory.id, revision, true) : undefined;
@@ -161,7 +194,7 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
       },
     });
 
-    pi.registerTool({
+    if (!bridge.readOnly) pi.registerTool({
       name: "memory_create",
       label: "长期记忆 · 沉淀",
       description: "沉淀长期有价值的认知。默认 scope 由宿主绑定：后台委托使用持久 Work，团队使用 Team，个人 Bot 使用 Bot；普通任务选择 Project > Workspace > Task。Work 可记录跨轮需要的进展、决策与未决项，不保存冗长工具日志。Global 只应保存跨项目稳定身份、偏好、约束或通用 procedure。"
@@ -224,7 +257,7 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
       },
     });
 
-    pi.registerTool({
+    if (!bridge.readOnly) pi.registerTool({
       name: "memory_update",
       label: "长期记忆 · 更新",
       description: "更新当前身份可写的一条长期记忆。Work 执行者可修改本 Work 与绑定项目的记忆；Bot/团队仅修改自己的范围。其他主体的私人记忆不可修改。更新会自动生成 revision；信息被新事实取代时不要直接覆盖，请使用 supersedeId 创建替代关系。",
@@ -261,7 +294,7 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
       },
     });
 
-    pi.registerTool({
+    if (!bridge.readOnly) pi.registerTool({
       name: "memory_promote",
       label: "长期记忆 · 提升作用域",
       description: "把同一条 Memory 绑定到更高作用域，不复制正文。Workspace 记忆可提升到直接父 Workspace；当前 Project/Workspace/Task 记忆可在明确需要跨项目复用时提升 Global（仅 identity/preference/constraint/procedure）。Dots 的待确认原话及项目或工作空间例外无法提升。",
@@ -290,7 +323,7 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
       },
     });
 
-    if (bridge.sourceInput) pi.registerTool({
+    if (!bridge.readOnly && bridge.sourceInput) pi.registerTool({
       name: "memory_forget", label: "长期记忆 · 遗忘",
       description: "用户明确要求遗忘时，搜索确认所指记忆 ID 后移除该记忆在当前可见作用域的绑定。多范围记录必须指定要移除的 scopeType。重复保存应复用创建回执。",
       parameters: Type.Object({ id: Type.String({ minLength: 1, maxLength: 120 }), scopeType: Type.Optional(scopeSchema) }, { additionalProperties: false }),
@@ -308,6 +341,9 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
           bridge.service.assertMemoryWritable(memory.id);
           const result = bridge.service.detachScope(memory.id, scopes[0].scopeType, scopes[0].scopeId,
             { ...source, requestClauses: clauses.map(intent => intent.clause) });
+          if (bridge.taskId === DOTS_TASK_ID) {
+            await bridge.service.sag.forgetMatching(DOTS_SAG_SCOPE, { query: memory.title });
+          }
           return textResult("已从所选范围移除记忆", { id: memory.id, ...result });
         } catch (error) { return errorResult(error); }
       },

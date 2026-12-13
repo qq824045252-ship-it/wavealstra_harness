@@ -6,6 +6,7 @@ import { defaultDotsMemoryLimits, type DotsMemoryLimits } from "../../shared/dot
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AgentSession, ExtensionFactory, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { MemoryService } from "../memory/MemoryService";
+import { isAssistantMemoryTrack } from "../memory/memory-track";
 import { MEMORY_CONTENT_MAX_CHARS, type AutomaticRecallMode, type MemorySearchHit, type MemorySearchRequest } from "../../shared/memory-kernel";
 import { memoryProjectionQuery, projectMemoryContext, renderDerivedMemoryEvidence, renderMemoryEvidence, DOTS_EVIDENCE_RENDERER, MEMORY_EVIDENCE_RENDERER, MEMORY_EVIDENCE_CONTENT_LENGTH, type MemoryEvidenceBlock, type WorkPreferenceState, renderWorkPreferenceState, WORK_PREFERENCE_POLICY_BUDGET, WORK_PREFERENCE_SOURCE_LIMIT } from "./MemoryContextProjection";
 import { startAnswerRoutingTiming } from "./AnswerRoutingTimings";
@@ -258,10 +259,15 @@ export class EphemeralContextProjection {
     const model = session.model;
     if (!model) throw new Error("上下文投影缺少最终模型");
     const scope = this.options.scope();
-    if (scope.taskId && this.options.awaitPendingExtraction) {
+    const isDots = scope.taskId === DOTS_TASK_ID;
+    // Ordinary task chats are file-first under SAG2; Bot / Work / channel tracks (and
+    // an unbound scope) keep the assistant memory track.
+    const assistantTrack = Boolean(this.options.memory && scope.taskId
+      && isAssistantMemoryTrack(this.options.memory, scope.taskId));
+    const autoRecallEnabled = isDots || assistantTrack || !scope.taskId;
+    if (autoRecallEnabled && scope.taskId && this.options.awaitPendingExtraction) {
       await this.options.awaitPendingExtraction(scope.taskId, 1500).catch(() => undefined);
     }
-    const isDots = scope.taskId === DOTS_TASK_ID;
     const dotsLimits = isDots ? this.options.dotsMemoryLimits?.() ?? defaultDotsMemoryLimits : undefined;
     const budget = new EvidenceBudget(model, session.getContextUsage()?.tokens ?? 0, isDots);
     // Reserve a bounded short manifest; never trim previously sent bodies to make room.
@@ -276,11 +282,12 @@ export class EphemeralContextProjection {
     };
     const memory = this.options.memory;
     const epoch = this.turnEpoch;
+    const delegated = this.options.delegatedSources?.(userId) ?? [];
     let mode: AutomaticRecallMode = "off";
     let hits: MemorySearchHit[] | undefined;
     if (!memory || !this.options.enabled()) mode = "disabled";
     else if (input.budgetChars <= 0) mode = "no-budget";
-    else if (this.options.automaticSemanticRecall?.()) {
+    else if (autoRecallEnabled && this.options.automaticSemanticRecall?.()) {
       mode = "hybrid";
       const finishSearch = startAnswerRoutingTiming("memorySearch");
       try { hits = await memory.searchHybrid(memoryProjectionQuery(input), reason => { mode = reason; }); }
@@ -293,8 +300,14 @@ export class EphemeralContextProjection {
       if (!this.options.enabled()) mode = "disabled";
       else if (!this.options.automaticSemanticRecall()) { mode = "off"; hits = undefined; }
     }
-    const resolved = memory && mode !== "disabled" && input.budgetChars > 0
-      ? projectMemoryContext(memory, input, hits, this.options.delegatedSources?.(userId)) : undefined;
+    const resolved = memory && mode !== "disabled" && input.budgetChars > 0 && (autoRecallEnabled || delegated.length > 0)
+      ? projectMemoryContext(
+          memory,
+          autoRecallEnabled ? input : { ...input, query: undefined },
+          autoRecallEnabled ? hits : [],
+          delegated,
+        )
+      : undefined;
     const currentPreferences = resolved?.currentPreferences
       ?? (this.options.memory?.resolveScopeChain(scope).some(item => item.scopeType === "work")
         ? { status: "unavailable" as const, sources: [] } : undefined);

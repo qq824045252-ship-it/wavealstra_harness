@@ -41,6 +41,10 @@ const SEGMENT_POLICY: Record<string, SegmentBudgetPolicy> = {
   soul: { trimOrder: 12, minChars: 700 },
   memoryRules: { trimOrder: 13, minChars: 520 },
   pinnedMemoryRules: { trimOrder: 13, minChars: 900 },
+  // Explicit user rules (AGENTS.md / CONTEXT.md) are bounded at the loader
+  // (WORKSPACE_CONTEXT_MAX_BYTES = 4096); keep that whole budget here instead of
+  // letting the "user" source fallback silently clip them to 700 chars.
+  workspaceContextFile: { trimOrder: 13, minChars: 4096 },
   permission: { trimOrder: 14, minChars: 260 },
   workspace: { trimOrder: 15, minChars: 420 },
 };

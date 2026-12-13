@@ -607,11 +607,12 @@ try {
       await (await chat.submit(query, "recall-" + mode)).wait(context);
       assert.equal(payloads.length, previous + 1, "one actual provider request per new conversation");
       const sent = JSON.stringify(payloads.at(-1));
-      assert.equal(sent.includes(record.content), mode === "hybrid", "paraphrased fact in actual request: " + mode);
+      // Phase 1 SAG2 track split: an ordinary task is file-first and never inherits
+      // automatic DB recall, so the projection stays empty even when recall is on.
+      assert.equal(sent.includes(record.content), false, "ordinary tasks never auto-inject DB memory: " + mode);
       assert.equal(receiptLog.length, payloads.length, "each dispatch reports exactly once");
-      assert.deepEqual(receiptLog.at(-1), { mode: mode === "pruned" ? "hybrid" : mode,
-        semanticSources: mode === "hybrid" ? [{ id: record.id, revision: seed.history(record.id)[0].revision }] : [] });
+      assert.deepEqual(receiptLog.at(-1), { mode: "off", semanticSources: [] });
     } finally { await chat.close(); }
   }
-  console.log("PASS ordinary chat semantic recall off/on/unavailable, provider payload and receipt (" + (realModel ? "real BGE-M3" : "fixture vectors") + ")");
+  console.log("PASS ordinary chat is file-first: recall off/on/unavailable never injects DB memory (" + (realModel ? "real BGE-M3" : "fixture vectors") + ")");
 } finally { encoder.embed = originalEmbed; recallDb.close(); }

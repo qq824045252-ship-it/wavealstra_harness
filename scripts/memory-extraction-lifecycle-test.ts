@@ -87,10 +87,11 @@ try {
     agent.queueMemoryExtraction({ taskId: "automatic", userText: "好", assistantText: "完成", assistantMessageId: `auto-${i}`, model: {} });
     await agent.memoryWriteQueue;
   }
-  assert.equal(requests.length - callsBeforeAuto, 3, "third/final successful turn does not remain pending");
-  agent.queueMemoryExtraction({ taskId: "automatic", userText: "好", assistantText: "完成", assistantMessageId: "auto-2", model: {} });
-  await agent.memoryWriteQueue;
-  assert.equal(requests.length - callsBeforeAuto, 3, "duplicate completion event does not repeat extraction");
+  // Phase 1 SAG2 track split: automatic capture is Dots-only. A completed ordinary
+  // turn must never enter memory_turns or reach an extraction model; the manual
+  // drain below still owns whatever evidence is already queued.
+  assert.equal(pipeline.turns.listPending("automatic", 5).length, 0, "ordinary tasks must not capture background L0 turns");
+  assert.equal(requests.length - callsBeforeAuto, 0, "ordinary turns must not incur background extraction");
 
   task("trash"); capture("trash"); trash("trash");
   task("archived"); capture("archived");

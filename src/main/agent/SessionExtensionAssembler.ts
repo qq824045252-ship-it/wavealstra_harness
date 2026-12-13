@@ -7,6 +7,7 @@ import { AppDatabase } from "../db/AppDatabase";
 import type { GadgetService } from "../gadget/GadgetService";
 import { createGadgetAgentExtension } from "../gadget/gadget-agent-extension";
 import { createMemoryExtension } from "../memory/memory-extension";
+import { isAssistantMemoryTrack } from "../memory/memory-track";
 import type { MemoryService } from "../memory/MemoryService";
 import { MANAGED_RUNTIME_DANGEROUS_TOOLS } from "../security/McpSideEffectPolicy";
 import type { TaskFileAccessPolicy } from "../security/TaskFileAccessPolicy";
@@ -257,12 +258,12 @@ export class SessionExtensionAssembler {
         ? [createMemoryExtension({
             taskId: input.taskId,
             service: this.deps.memory,
+            // Read-only only for file-first ordinary task chats; Bot / Work / channel
+            // tracks and Dots keep their write tools.
+            readOnly: !isAssistantMemoryTrack(this.deps.memory, input.taskId),
             getPermissionMode: input.getPermissionMode,
             resolveProjectId,
             resolveWorkspaceId,
-            // Durable binds the exact user submission of this run. Ordinary tasks need it
-            // as well, otherwise memory_forget is never registered and a "forget" request
-            // can only be answered verbally.
             sourceInput: () => currentDurableInvocation()?.memorySource,
           })]
         : []),

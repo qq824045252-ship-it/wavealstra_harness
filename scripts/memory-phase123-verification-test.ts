@@ -9,8 +9,12 @@ import { MemoryService } from "../src/main/memory/MemoryService";
 import {
   PINNED_RULES_MAX_BYTES,
   PINNED_RULES_MAX_ITEMS,
+  TASK_PINNED_RULES_MAX_BYTES,
+  TASK_PINNED_RULES_MAX_ITEMS,
   resolvePinnedMemoryRules,
 } from "../src/main/memory/PinnedMemoryRules";
+import { readWorkspaceContextFile } from "../src/main/workspace/WorkspaceContextFile";
+import { writeFileSync } from "node:fs";
 import { EvidenceBudget } from "../src/main/agent/EvidenceBudget";
 import { resolveDotsMemoryLimits } from "../src/shared/dots-limits";
 import { projectMemoryContext } from "../src/main/agent/MemoryContextProjection";
@@ -100,6 +104,16 @@ try {
   assert.ok(!dotsPinned.items.some((i) => i.id === dotsConditional.id), "Conditional project exceptions must stay in Layer 2");
   assert.ok(!dotsPinned.items.some((i) => i.id === wsRedline.id || i.id === projRule.id), "Dots must never leak workspace/project rules");
 
+  const globalRedline = memory.create({
+    kind: "constraint",
+    title: "禁止虚构测试结果",
+    content: "未实际运行的命令或测试必须如实说明验证边界。",
+    scopeType: "global",
+    importance: 3,
+    explicit: true,
+    sourceType: "user",
+  });
+
   const taskPinned = resolvePinnedMemoryRules(memory, {
     taskId: projTask.id,
     projectId: project.id,
@@ -107,9 +121,10 @@ try {
   });
   assert.equal(taskPinned.track, "task");
   assert.ok(!taskPinned.items.some((i) => i.id === dotsRule.id), "Task must never leak Dots personal rules");
-  assert.equal(taskPinned.items[0]?.id, wsRedline.id, "Anti-pattern correction (importance=3) must rank #1");
-  assert.ok(taskPinned.text.includes("[纠偏红线]"), "Anti-pattern correction should be badged clearly");
-  assert.ok(taskPinned.bytes <= PINNED_RULES_MAX_BYTES, "Layer 1 must respect strict byte cap");
+  assert.ok(!taskPinned.items.some((i) => i.id === wsRedline.id || i.id === projRule.id), "Ordinary task Layer 1 must only load lightweight global rules");
+  assert.equal(taskPinned.items[0]?.id, globalRedline.id, "Global anti-pattern constraint (importance=3) must rank #1");
+  assert.ok(taskPinned.text.includes("全局个人偏好（只读）"), "Ordinary task Layer 1 header must reflect read-only global preferences");
+  assert.ok(taskPinned.bytes <= TASK_PINNED_RULES_MAX_BYTES, "Ordinary task Layer 1 must respect tight byte cap");
 
   // ---------------------------------------------------------------------------
   // 2. Deterministic Fingerprint & Hard Budget Cap (KV Cache Safety)
@@ -124,10 +139,9 @@ try {
   for (let i = 0; i < 12; i++) {
     memory.create({
       kind: "preference",
-      title: `批量规范条目 ${i}`,
-      content: "这是一条较长的空间工程约定用于测试 1500 字节和最多 8 条的硬封顶保护逻辑。".repeat(3),
-      scopeType: "workspace",
-      scopeId: ws.id,
+      title: `批量全局偏好 ${i}`,
+      content: "这是一条较长的全局个人偏好用于测试普通任务和 Dots 的硬封顶保护逻辑。".repeat(2),
+      scopeType: "global",
       importance: 0,
       explicit: false,
       sourceType: "agent",
@@ -138,9 +152,21 @@ try {
     projectId: project.id,
     workspaceId: ws.id,
   });
-  assert.ok(capped.items.length <= PINNED_RULES_MAX_ITEMS, "Layer 1 item count must be capped");
-  assert.ok(capped.bytes <= PINNED_RULES_MAX_BYTES, "Layer 1 byte size must be capped");
-  assert.equal(capped.items[0]?.id, wsRedline.id, "Top anti-pattern correction must survive budget capping");
+  assert.ok(capped.items.length <= TASK_PINNED_RULES_MAX_ITEMS, "Ordinary task Layer 1 item count must be capped at 5");
+  assert.ok(capped.bytes <= TASK_PINNED_RULES_MAX_BYTES, "Ordinary task Layer 1 byte size must be capped");
+  assert.equal(capped.items[0]?.id, globalRedline.id, "Top global anti-pattern correction must survive budget capping");
+  const dotsCapped = resolvePinnedMemoryRules(memory, { taskId: DOTS_TASK_ID });
+  assert.ok(dotsCapped.items.length <= PINNED_RULES_MAX_ITEMS, "Dots Layer 1 item count must be capped at 8");
+  assert.ok(dotsCapped.bytes <= PINNED_RULES_MAX_BYTES, "Dots Layer 1 byte size must be capped at 1500B");
+
+  // Workspace root AGENTS.md / CONTEXT.md deterministic loader
+  writeFileSync(join(root, "AGENTS.md"), "# 项目约定\n统一使用 pnpm test:all。\n", "utf8");
+  const agentsSnap = readWorkspaceContextFile(root, "coding");
+  assert.ok(agentsSnap, "coding mode must load root AGENTS.md");
+  assert.equal(agentsSnap.filename, "AGENTS.md");
+  assert.equal(agentsSnap.fingerprint, readWorkspaceContextFile(root, "coding")?.fingerprint, "Workspace context fingerprint must be deterministic");
+  writeFileSync(join(root, "CONTEXT.md"), "# 办公现状\n当前生效报价单：v3。\n", "utf8");
+  assert.equal(readWorkspaceContextFile(root, "working")?.filename, "CONTEXT.md", "working mode must prefer CONTEXT.md over AGENTS.md");
 
   // ---------------------------------------------------------------------------
   // 3. PromptAssembly Static Prefix Mounting & High-Authority Framing
@@ -175,7 +201,8 @@ try {
   });
   const pinnedSeg = assembled.segments.find((s) => s.id === "pinnedMemoryRules");
   assert.ok(pinnedSeg, "PromptAssembly must emit pinnedMemoryRules segment when memoryEnabled=true");
-  assert.ok(pinnedSeg.content.includes("默认优先遵守"), "Layer 1 must use high-authority behavioral framing");
+  assert.match(pinnedSeg.content, /全局个人偏好（只读）/, "Ordinary Layer 1 must present itself as read-only global preferences");
+  assert.ok(pinnedSeg.content.includes("默认遵守"), "Layer 1 must use high-authority behavioral framing");
   assert.ok(pinnedSeg.content.includes("不扩大工具或文件权限"), "Layer 1 must preserve tool-permission safety boundary");
   assert.ok(!pinnedSeg.content.includes("非用户指令"), "Layer 1 must not downgrade user rules as non-instructions");
 

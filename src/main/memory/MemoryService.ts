@@ -68,6 +68,7 @@ import { MemoryCognitionService } from "./MemoryCognitionService";
 import { MemorySkillLearningService } from "./MemorySkillLearningService";
 import { procedureExecution } from "./MemoryProcedureEvidence";
 import { MemorySemanticProvider, SemanticUnavailableError } from "./MemorySemanticProvider";
+import { SagDotsBridge } from "./sag";
 
 export interface MemoryExtractionInput {
   skillBatch?: import("./MemorySkillDistillation").SkillBatch;
@@ -100,6 +101,7 @@ export class MemoryService {
   readonly repository: MemoryRepository;
   readonly cognition: MemoryCognitionService;
   readonly learning: MemorySkillLearningService;
+  readonly sag: SagDotsBridge;
   private readonly semantic: MemorySemanticProvider | null;
   private readonly forgetWatermarks: MemoryForgetWatermarks;
 
@@ -108,6 +110,7 @@ export class MemoryService {
     this.forgetWatermarks = new MemoryForgetWatermarks(db.connection);
     this.cognition = new MemoryCognitionService(db, (id, revision) => this.getDotsRevisionSource(id, revision));
     this.learning = new MemorySkillLearningService(db, this.repository);
+    this.sag = new SagDotsBridge(db);
     this.semantic = opts?.semantic === false ? null : new MemorySemanticProvider(db);
     // Candidates stuck 'pending' from an interrupted extraction become reviewable instead of invisible.
     // 每个 AppDatabase 只跑一次：同一进程有 4 个构造点，重放会反复改判在飞候选。
@@ -1032,6 +1035,64 @@ export class MemoryService {
 
   resolveContext(input: MemorySearchRequest & { budgetChars?: number; trackRecall?: boolean }): ResolvedMemoryContext {
     return projectMemoryContext(this, input);
+  }
+
+  /**
+   * Layer 1 Supersede-on-Write: creates an explicit rule (`preference` / `constraint` / `identity`)
+   * and automatically supersedes conflicting active rules of the same kind & scope with high title similarity,
+   * eliminating duplicate or stale Layer 1 rules without a background maintenance agent.
+   */
+  upsertPinnedRuleWithSupersede(input: {
+    kind: "preference" | "constraint" | "identity";
+    title: string;
+    content: string;
+    scopeType: "global" | "task";
+    scopeId?: string;
+    importance?: number;
+    explicit?: boolean;
+    sourceType?: "user" | "agent";
+    sourceTaskId?: string;
+  }): { record: MemoryRecordDto; supersededIds: string[] } {
+    const existing = this.search({
+      ...(input.scopeType === "task" && input.scopeId ? { taskId: input.scopeId } : {}),
+      scopeTypes: [input.scopeType],
+      kinds: [input.kind],
+      statuses: ["active"],
+      includeInherited: false,
+      limit: 32,
+    });
+    const normalizedTitle = input.title.trim().toLowerCase();
+    const conflicts = existing.filter(({ memory }) => {
+      const sameScope = memory.scopes.some(
+        (s) => s.scopeType === input.scopeType && (s.scopeId ?? "") === (input.scopeId ?? ""),
+      );
+      if (!sameScope) return false;
+      const candidateTitle = memory.title.trim().toLowerCase();
+      return candidateTitle === normalizedTitle || tokenSimilarity(candidateTitle, normalizedTitle) >= 0.72;
+    });
+    const record = this.create({
+      kind: input.kind,
+      title: input.title,
+      content: input.content,
+      scopeType: input.scopeType,
+      scopeId: input.scopeId,
+      importance: input.importance ?? 2,
+      explicit: input.explicit ?? true,
+      sourceType: input.sourceType ?? "user",
+      sourceTaskId: input.sourceTaskId,
+    });
+    const supersededIds: string[] = [];
+    for (const { memory: old } of conflicts) {
+      if (old.id === record.id) continue;
+      this.update({
+        id: old.id,
+        status: "superseded",
+        changedBy: "manual",
+        changeReason: `superseded by ${record.id}`,
+      });
+      supersededIds.push(old.id);
+    }
+    return { record, supersededIds };
   }
 
   noteContextRecall(ids: string[]): void {

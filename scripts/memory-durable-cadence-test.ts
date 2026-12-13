@@ -13,6 +13,7 @@ const { AgentService } = await import("../src/main/agent/AgentService");
 const { MemoryService } = await import("../src/main/memory/MemoryService");
 const { MemoryPipelineManager } = await import("../src/main/memory/MemoryPipelineManager");
 const { createMemoryExtension } = await import("../src/main/memory/memory-extension");
+const { DOTS_TASK_ID } = await import("../src/shared/dots");
 
 const db = new AppDatabase(":memory:");
 const memory = new MemoryService(db, { semantic: false });
@@ -43,70 +44,48 @@ const state = (id: string) => pipeline.turns.get(id)?.extractionState;
 
 try {
   // ---------------------------------------------------------------------------
-  // 1. A short durable conversation must not wait for the next batch threshold.
-  //    captureDurableTurns owns the deferred lane's timer; without it a one- or
-  //    two-turn ordinary conversation stayed pending until a third turn arrived.
+  // 1. Phase 1 track split: ordinary tasks never capture L0 pending turns or arm
+  //    background dreaming timers; Dots keeps instant capture and startup recovery.
   // ---------------------------------------------------------------------------
-  task("cadence-deferred");
-  // An earlier visit already aged most of the 90s idle window:
-  // the deferred decision must hand the remaining wait to a real timer.
-  pipeline.turns.capture({
-    taskId: "cadence-deferred", userText: "上次留下的进展：驱动已升级",
-    assistantText: "已记录。", capturedAt: Date.now() - 88_500,
-  });
-  agent.captureDurableTurns("cadence-deferred", [{
-    taskId: "cadence-deferred", userText: "把日志按天分了目录，顺手清了两百兆",
-    assistantText: "已按天归档并清理。", assistantMessageId: "cadence-deferred-a1",
+  task("ordinary-no-capture");
+  agent.captureDurableTurns("ordinary-no-capture", [{
+    taskId: "ordinary-no-capture", userText: "把日志按天分了目录，顺手清了两百兆",
+    assistantText: "已按天归档并清理。", assistantMessageId: "ordinary-a1",
   }]);
-  const pending = pipeline.turns.listPending("cadence-deferred", 5);
-  assert.equal(pending.length, 2, "ordinary turns are captured as L0 pending evidence");
-  assert(pending.every(turn => turn.extractionState === "pending"));
-  assert(agent.memoryBatchTimers.has("cadence-deferred"), "deferred dynamic lane must arm an idle flush timer");
+  assert.equal(pipeline.turns.listPending("ordinary-no-capture", 5).length, 0, "ordinary tasks must not capture background L0 turns");
+  assert(!agent.memoryBatchTimers.has("ordinary-no-capture"), "ordinary tasks must not arm dreaming timers");
 
-  await wait(2_400);
-  assert(pending.every(turn => state(turn.id) === "completed"), "idle flush must extract the pending turns without a third turn");
-  assert(requests.length >= 1, "the scheduled flush actually reached the extraction model");
-  assert(!agent.memoryBatchTimers.has("cadence-deferred"), "the flush timer is consumed, not leaked");
-
-  // The third turn of a batch still takes the instant path and drops any armed timer.
-  task("cadence-batch");
-  agent.captureDurableTurns("cadence-batch", [{ taskId: "cadence-batch", userText: "先记下当前进度", assistantText: "好", assistantMessageId: "cadence-batch-a1" }]);
-  assert(agent.memoryBatchTimers.has("cadence-batch"), "first batching turn arms the idle timer");
-  for (let index = 2; index <= 3; index++) {
-    agent.captureDurableTurns("cadence-batch", [{ taskId: "cadence-batch", userText: `进度补充 ${index}`, assistantText: "好", assistantMessageId: `cadence-batch-a${index}` }]);
-  }
-  assert(!agent.memoryBatchTimers.has("cadence-batch"), "reaching the batch threshold clears the idle timer");
-  await agent.memoryWriteQueue;
-  assert.equal(pipeline.turns.listPending("cadence-batch", 5).length, 0, "the batch threshold drains synchronously through the write queue");
-
-  // ---------------------------------------------------------------------------
-  // 2. Restart recovery must drain every ordinary task, not only Dots.
-  //    A crash between capture and the idle flush leaves ordinary L0 pending.
-  // ---------------------------------------------------------------------------
-  task("cadence-restart");
-  const orphan = pipeline.capture({ taskId: "cadence-restart", userText: "排查串口重连，结论是驱动版本问题", assistantText: "已定位驱动版本。" }).turn;
-  assert.equal(orphan.extractionState, "pending");
-  assert.equal(pipeline.turns.pendingTaskIds().includes("cadence-restart"), true);
+  // Phase 4 steady state: Dots ingests raw turns directly into SAG2 with zero background LLM extraction.
+  db.openDots();
+  agent.captureDurableTurns(DOTS_TASK_ID, [{
+    taskId: DOTS_TASK_ID, userText: "记住：以后周报一律用中文要点",
+    assistantText: "已记下。", assistantMessageId: "dots-sag-a1",
+  }]);
   await agent.resumePersistedTasks();
-  await agent.memoryWriteQueue;
-  assert.equal(state(orphan.id), "completed", "startup recovery drains pending ordinary turns, not only Dots");
+  assert.equal(requests.length, 0, "Phase 4 SAG2 cutover must incur zero background LLM extraction calls");
+  const sagHits = await memory.sag.retrieveDotsEvidence("周报 中文要点", { enableSemanticRerank: false });
+  assert.ok(sagHits.hits.length >= 1, "Dots turn must be immediately searchable in SAG2 without LLM extraction");
 
   // ---------------------------------------------------------------------------
-  // 3. Ordinary tasks must expose memory_forget, otherwise the prompt tells the
-  //    model to call a tool that does not exist. Registration is the contract:
-  //    the durable run supplies the exact user submission, and the tool itself
-  //    refuses anything that is not an explicit forget request.
+  // 2. Read-only memory bridge (used by ordinary tasks) hides all write tools
+  //    while keeping read-only escape hatches; Dots readWrite registers forget.
   // ---------------------------------------------------------------------------
-  const withSource: string[] = [];
-  await createMemoryExtension({ taskId: "cadence-restart", service: memory, sourceInput: () => undefined } as any)
-    ( { registerTool: (tool: any) => { withSource.push(tool.name); } } as any );
-  assert(withSource.includes("memory_forget"), "a bridge with user-message provenance registers memory_forget");
+  const readOnlyTools: string[] = [];
+  await createMemoryExtension({ taskId: "ordinary-no-capture", service: memory, readOnly: true, sourceInput: () => undefined } as any)
+    ({ registerTool: (tool: any) => { readOnlyTools.push(tool.name); } } as any);
+  assert.deepEqual(readOnlyTools.sort(), ["memory_get", "memory_history", "memory_search"], "readOnly bridge must expose only read tools");
+
+  const dotsTools: string[] = [];
+  await createMemoryExtension({ taskId: DOTS_TASK_ID, service: memory, sourceInput: () => undefined } as any)
+    ({ registerTool: (tool: any) => { dotsTools.push(tool.name); } } as any);
+  assert(dotsTools.includes("memory_forget"), "writable bridge with provenance registers memory_forget");
   const withoutSource: string[] = [];
-  await createMemoryExtension({ taskId: "cadence-restart", service: memory } as any)
-    ( { registerTool: (tool: any) => { withoutSource.push(tool.name); } } as any );
+  await createMemoryExtension({ taskId: DOTS_TASK_ID, service: memory } as any)
+    ({ registerTool: (tool: any) => { withoutSource.push(tool.name); } } as any);
   assert(!withoutSource.includes("memory_forget"), "without provenance memory_forget stays unregistered rather than always failing");
 
-  console.log("PASS: memory-durable-cadence-test (idle flush, batch drain, restart recovery, forget registration)");
+  void wait;
+  console.log("PASS: memory-durable-cadence-test (ordinary no-capture, Dots recovery, readOnly tool surface)");
 } finally {
   for (const timer of agent.memoryBatchTimers.values()) clearTimeout(timer);
   agent.memoryBatchTimers.clear();

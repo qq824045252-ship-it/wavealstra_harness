@@ -65,8 +65,10 @@ export interface PromptAssemblyInput {
   libraryCatalog?: string | null;
   /** Workspace Shared Context 分层 digest（Task > Current > Parent > Root；同级隔离；archived 默认排除） */
   workspaceSharedContext?: string | null;
-  /** Layer 1 Always-On 常驻准则层（Dots 个人准则 / 空间与项目硬约束），仅在 revision 变化时刷新前缀 */
+  /** Layer 1 Always-On 常驻准则层（Dots 个人准则 / 普通任务全局偏好），仅在 revision 变化时刷新前缀 */
   pinnedMemoryRules?: string | null;
+  /** 工作区根目录显式规则文件（AGENTS.md / CONTEXT.md），确定性加载 */
+  workspaceContextFile?: string | null;
   /** Model-aware budget for the MyBuddy system assembly capsule. */
   contextBudgetChars?: number;
   /** Main sessions supply these facts through the request-only shared evidence budget. */
@@ -437,7 +439,7 @@ export function assemblePrompt(input: PromptAssemblyInput): AssemblyTraceDto {
         "memoryRules",
         "长期记忆规则",
         "runtime",
-        "## 内置长期记忆\n应用会自动注入部分相关记忆，并在对话后后台提取记忆，但不能只依赖被动注入或后台抽取：\n- 当用户提到过往任务、历史决策、项目约定、个人偏好、人名或跨会话背景，且当前注入证据不足以直接回答时，主动先调用 memory_search 按关键词或主体检索，再用 memory_get 读取原文，不要凭印象猜测或直接说不记得。\n- 当用户明确提出长期规则、偏好、重要决策，或说“记住”“以后按此执行”“更新这条约定”“忘记”时，优先直接调用 memory_create / memory_update / memory_forget 落库并按回执确认，不要只口头答应等待后台抽取。\n- 除非用户明确要求编辑某个文件，否则不要为保存记忆而创建或修改 AGENTS.md、MEMORY.md、SOUL.md 或其他文件，也不要声称已经修改这些文件。",
+        "## 内置长期记忆\n当前工作区代码、文件和根目录规则文件（AGENTS.md / CONTEXT.md）是本任务的主要事实来源：\n- 默认不要主动调用 memory_search；仅当用户明确提及过往个人记忆、客户口径或跨会话历史记录时，再按需只读调用 memory_search / memory_get 核对原文。\n- 普通任务只继承只读全局偏好，不向长期记忆数据库写入项目技术事实；若用户提出值得长期保留的项目或空间级约定，提议写入工作区根目录的 AGENTS.md 或 CONTEXT.md 并经用户确认后再保存。\n- 除非用户明确要求编辑，否则不要自行创建或修改 MEMORY.md、SOUL.md 等文件。",
       ),
     );
   } else {
@@ -459,6 +461,18 @@ export function assemblePrompt(input: PromptAssemblyInput): AssemblyTraceDto {
         "常驻行为准则",
         "runtime",
         pinnedRulesText,
+      ),
+    );
+  }
+
+  const workspaceContextText = input.workspaceContextFile?.trim();
+  if (workspaceContextText) {
+    segments.push(
+      seg(
+        "workspaceContextFile",
+        "工作区规则文件",
+        "user",
+        workspaceContextText,
       ),
     );
   }

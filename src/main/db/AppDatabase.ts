@@ -1005,6 +1005,7 @@ export class AppDatabase {
     this.ensureMemoryProjectionTables();
     this.ensureMemoryFts();
     this.ensureMemoryTurnsFts();
+    this.ensureSagChunks();
     ensureMemorySearchEpoch(this.db);
   }
 
@@ -1120,6 +1121,66 @@ export class AppDatabase {
       }
     } catch (err) {
       console.warn("[AppDatabase] Conversation FTS5 不可用，跨任务正文检索将降级为 LIKE：", err);
+    }
+  }
+
+  /** SAG-Mem-Lite append-only evidence chunks, tokenized FTS5 index, and local embedding cache (idempotent). */
+  private ensureSagChunks(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS sag_chunks (
+        id TEXT PRIMARY KEY,
+        scope_key TEXT NOT NULL,
+        source_kind TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        chunk_index INTEGER NOT NULL DEFAULT 0,
+        speaker TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL DEFAULT '',
+        raw_text TEXT NOT NULL,
+        tokenized_text TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted_at INTEGER
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_sag_chunks_source
+        ON sag_chunks(scope_key, source_kind, source_id, chunk_index);
+      CREATE INDEX IF NOT EXISTS idx_sag_chunks_scope_time
+        ON sag_chunks(scope_key, deleted_at, created_at DESC);
+      CREATE TABLE IF NOT EXISTS sag_chunk_embeddings (
+        chunk_id TEXT NOT NULL,
+        model_id TEXT NOT NULL,
+        model_version TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        dimension INTEGER NOT NULL,
+        embedding BLOB NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (chunk_id, model_id, model_version)
+      );
+    `);
+    try {
+      this.db.exec(`
+        CREATE VIRTUAL TABLE IF NOT EXISTS sag_chunks_fts USING fts5(
+          chunk_id UNINDEXED,
+          scope_key UNINDEXED,
+          title,
+          tokenized_text,
+          tokenize = 'unicode61'
+        );
+        CREATE TRIGGER IF NOT EXISTS sag_chunks_fts_ai AFTER INSERT ON sag_chunks WHEN new.deleted_at IS NULL BEGIN
+          INSERT INTO sag_chunks_fts(chunk_id, scope_key, title, tokenized_text)
+          VALUES (new.id, new.scope_key, new.title, new.tokenized_text);
+        END;
+        CREATE TRIGGER IF NOT EXISTS sag_chunks_fts_au AFTER UPDATE OF title, tokenized_text, deleted_at ON sag_chunks BEGIN
+          DELETE FROM sag_chunks_fts WHERE chunk_id = old.id;
+          INSERT INTO sag_chunks_fts(chunk_id, scope_key, title, tokenized_text)
+          SELECT new.id, new.scope_key, new.title, new.tokenized_text WHERE new.deleted_at IS NULL;
+        END;
+        CREATE TRIGGER IF NOT EXISTS sag_chunks_fts_ad AFTER DELETE ON sag_chunks BEGIN
+          DELETE FROM sag_chunks_fts WHERE chunk_id = old.id;
+        END;
+      `);
+    } catch (err) {
+      console.warn("[AppDatabase] SAG FTS5 不可用，检索将降级为子串扫描：", err);
     }
   }
 
