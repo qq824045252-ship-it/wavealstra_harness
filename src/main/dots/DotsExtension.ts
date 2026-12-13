@@ -69,7 +69,7 @@ const dotsInstructions: Record<DotsPromptCategoryId, readonly string[]> = {
   ],
 };
 
-export function assembleDotsPrompt(memoryMode: DotsSettings["memoryMode"], override: string, append: string, sections: DotsPromptSections = {}): AssemblySegmentDto[] {
+export function assembleDotsPrompt(memoryMode: DotsSettings["memoryMode"], override: string, append: string, sections: DotsPromptSections = {}, pinnedMemoryRules = ""): AssemblySegmentDto[] {
   const segments: AssemblySegmentDto[] = [];
   const add = (id: string, title: string, source: AssemblySegmentDto["source"], content: string) => {
     segments.push({ id, title, source, content, chars: content.length });
@@ -87,6 +87,10 @@ export function assembleDotsPrompt(memoryMode: DotsSettings["memoryMode"], overr
     add("dotsMemoryMode", "长期记忆模式", "runtime", "本轮 Dots 长期记忆已关闭。按当前对话和可用工具回答。");
   } else if (memoryMode === "readOnly") {
     add("dotsMemoryMode", "长期记忆模式", "runtime", "本轮 Dots 长期记忆为只读，可以查看已有记忆。");
+  }
+  const pinned = pinnedMemoryRules.trim();
+  if (memoryMode !== "off" && pinned) {
+    add("pinnedMemoryRules", "常驻行为准则", "runtime", pinned);
   }
   add("chatReply", "通用回复规范", "seed", CHAT_REPLY_INSTRUCTIONS);
   add("dotsResidentTools", "常驻工具调用", "runtime", dotsResidentInstructions);

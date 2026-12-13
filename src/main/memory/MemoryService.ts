@@ -1004,8 +1004,8 @@ export class MemoryService {
         if (entry.lexicalRank !== undefined) { rrf += 1 / (RRF_K + entry.lexicalRank); reasons.push(entry.lexicalReasons?.includes("bm25") ? "bm25" : "lexical"); }
         if (entry.semanticRank !== undefined) { rrf += 1 / (RRF_K + entry.semanticRank); reasons.push("semantic"); }
         if (entry.lexicalRank !== undefined && entry.semanticRank !== undefined) reasons.push("rrf");
-        const metadataBoost = Math.max(0, 7 - distance) + entry.memory.importance * 1.8 + entry.memory.confidence * 1.5 + (entry.memory.explicit ? 2 : 0);
-        return { memory: this.forgetWatermarks.projectEvidence(entry.memory, currentScopes), score: rrf * 1000 + metadataBoost,
+        const metadataBoost = Math.max(0, 7 - distance) * 0.5 + entry.memory.importance * 1.0 + entry.memory.confidence * 1.0 + (entry.memory.explicit ? 1.5 : 0);
+        return { memory: this.forgetWatermarks.projectEvidence(entry.memory, currentScopes), score: rrf * 10_000 + metadataBoost,
           reasons: [...reasons, `scope:${scope.scopeType}${distance ? `/${distance}` : ""}`], scopeDistance: distance };
       }).sort((a, b) => b.score - a.score || b.memory.updatedAt - a.memory.updatedAt);
       const expanded = this.applyRelationExpansion(request, currentScopes, ranked, requestedLimit);

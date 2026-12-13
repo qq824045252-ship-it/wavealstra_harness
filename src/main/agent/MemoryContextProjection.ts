@@ -88,11 +88,12 @@ export function memoryProjectionQuery(input: MemorySearchRequest): MemorySearchR
 /** Stateless selection/serialization. Memory repositories own facts and grounding. */
 export function projectMemoryContext(
   memory: MemoryService,
-  input: MemorySearchRequest & { budgetChars?: number; trackRecall?: boolean; dotsLimits?: DotsMemoryLimits; excludeIds?: ReadonlySet<string> },
+  input: MemorySearchRequest & { budgetChars?: number; trackRecall?: boolean; dotsLimits?: DotsMemoryLimits; excludeIds?: ReadonlySet<string>; includeDerivedViews?: boolean },
   recalled?: MemorySearchHit[],
   delegatedSources: Array<{ id: string; revision: number }> = [],
 ): ProjectedMemoryContext {
   const isDots = input.taskId === DOTS_TASK_ID;
+  const includeDerivedViews = input.includeDerivedViews !== false;
   const dotsLimits = isDots ? input.dotsLimits ?? defaultDotsMemoryLimits : undefined;
   const budget = Math.max(0, Math.min(MEMORY_CONTEXT_HARD_BUDGET, dotsLimits?.contextBytes ?? Infinity,
     input.budgetChars ?? MEMORY_CONTEXT_DEFAULT_BUDGET));
@@ -185,7 +186,9 @@ export function projectMemoryContext(
   };
   // Only use a derived view if all of its grounding remains visible. Deduplication
   // follows source IDs, never similarity or untraceable paraphrase heuristics.
-  for (const profile of sources.profiles) {
+  // When the caller can only admit versioned L1 references (includeDerivedViews=false),
+  // skip derived views so they neither consume budget nor suppress their underlying L1 atoms.
+  if (includeDerivedViews) for (const profile of sources.profiles) {
     if (dotsLimits?.profileChars === 0) break;
     if (!allowedScopes.has(`${profile.scopeType}:${profile.scopeId ?? ""}`)) continue;
     if (!profile.sourceScenarioIds.every((id) => byScenario.has(id))) continue;
@@ -215,25 +218,36 @@ export function projectMemoryContext(
     now: input.asOf ?? now,
     maxBytes: dotsLimits ? Math.min(480, Math.max(120, Math.floor(budget * 0.25))) : 480,
   });
+  const workingStateHits: MemorySearchHit[] = [];
   if (dynamicProfile) {
-    const dynSources = sourceVersions(dynamicProfile.sourceIds);
-    const dynBlock: MemoryEvidenceBlock = {
-      id: "profile:dynamic-working",
-      revision: revisions(dynSources),
-      text: dynamicProfile.text,
-      sources: dynSources,
-      scenarioIds: [],
-      profileIds: [],
-    };
-    if (isDots) {
-      optionalDotsViews.push(dynBlock);
-      result.dynamicProfile = dynamicProfile;
-    } else if (push(dynamicProfile.text)) {
-      result.blocks.push(dynBlock);
-      result.dynamicProfile = dynamicProfile;
-      // The rolling profile is a compact summary, not a derived view with grounding:
-      // never let it suppress the authoritative L1 item for the same memory.
-      dynamicProfile.sourceIds.forEach((id) => dynamicProfileSourceIds.add(id));
+    result.dynamicProfile = dynamicProfile;
+    if (includeDerivedViews) {
+      const dynSources = sourceVersions(dynamicProfile.sourceIds);
+      const dynBlock: MemoryEvidenceBlock = {
+        id: "profile:dynamic-working",
+        revision: revisions(dynSources),
+        text: dynamicProfile.text,
+        sources: dynSources,
+        scenarioIds: [],
+        profileIds: [],
+      };
+      if (isDots) {
+        optionalDotsViews.push(dynBlock);
+      } else if (push(dynamicProfile.text)) {
+        result.blocks.push(dynBlock);
+        // The rolling profile is a compact summary, not a derived view with grounding:
+        // never let it suppress the authoritative L1 item for the same memory.
+        dynamicProfile.sourceIds.forEach((id) => dynamicProfileSourceIds.add(id));
+      }
+    } else {
+      // Non-Dots ledger projection drops blocks without versioned L1 references.
+      // Surface the rolling working-state L1 records directly so recent progress/decisions/risks survive.
+      for (const id of dynamicProfile.sourceIds) {
+        if (!visible(id)) continue;
+        const record = memory.get(id);
+        if (!record) continue;
+        workingStateHits.push({ memory: record, score: 0.5, reasons: ["dynamic-working-state"], scopeDistance: 0 });
+      }
     }
   }
   // An unresolved scope stays a note pending confirmation, but a resolved
@@ -271,9 +285,9 @@ export function projectMemoryContext(
   const episodeBaseline = input.query?.trim()
     ? memory.search({ ...input, query: undefined, scopeTypes: ["conversation", "work"],
       statuses: ["active"], limit: 6 }).filter(hit => visible(hit.memory.id)) : [];
-  const hits = [...exceptionHits, ...(workPreferences?.slice(0, BOT_PREFERENCE_BASELINE_LIMIT) ?? []), ...botBaseline, ...sharedBaseline, ...episodeBaseline, ...queried, ...projectBaseline];
+  const hits = [...exceptionHits, ...(workPreferences?.slice(0, BOT_PREFERENCE_BASELINE_LIMIT) ?? []), ...botBaseline, ...sharedBaseline, ...episodeBaseline, ...queried, ...projectBaseline, ...workingStateHits];
   const relevantIds = queriedIds;
-  for (const scenario of scenarios) {
+  if (includeDerivedViews) for (const scenario of scenarios) {
     if (dotsLimits?.scenarioChars === 0) break;
     if (coveredScenarios.has(scenario.id)) continue;
     if (input.query?.trim() && !scenario.sourceMemoryIds.some((id) => relevantIds.has(id))) continue;

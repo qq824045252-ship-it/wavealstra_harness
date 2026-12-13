@@ -260,6 +260,10 @@ export class SessionExtensionAssembler {
             getPermissionMode: input.getPermissionMode,
             resolveProjectId,
             resolveWorkspaceId,
+            // Durable binds the exact user submission of this run. Ordinary tasks need it
+            // as well, otherwise memory_forget is never registered and a "forget" request
+            // can only be answered verbally.
+            sourceInput: () => currentDurableInvocation()?.memorySource,
           })]
         : []),
       createWorkspaceNotesExtension({

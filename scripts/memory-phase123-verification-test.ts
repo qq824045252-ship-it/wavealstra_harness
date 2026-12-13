@@ -281,7 +281,80 @@ try {
     "Archive promotion must never touch Dots",
   );
 
-  console.log("PASS: memory-phase123-verification-test (all 6 suites green)");
+  // ---------------------------------------------------------------------------
+  // 7. Regression: Global Pinned Rules, Non-Dots L1 Preservation & 2-Char CJK Recall
+  // ---------------------------------------------------------------------------
+  const globalRule = memory.create({
+    kind: "preference",
+    title: "默认中文回复",
+    content: "除非用户要求英文，否则默认使用简体中文回复。",
+    scopeType: "global",
+    importance: 3,
+    explicit: true,
+    sourceType: "user",
+  });
+  const dotsWithGlobal = resolvePinnedMemoryRules(memory, { taskId: DOTS_TASK_ID });
+  assert.ok(dotsWithGlobal.items.some((item) => item.id === globalRule.id), "Dots Layer 1 must include global pinned rules");
+  const taskWithGlobal = resolvePinnedMemoryRules(memory, { taskId: wsTask.id, workspaceId: ws.id });
+  assert.ok(taskWithGlobal.items.some((item) => item.id === globalRule.id), "Task Layer 1 must include global pinned rules");
+  assert.ok(!taskWithGlobal.items.some((item) => item.id === dotsRule.id), "Global inclusion must preserve Dots vs Task isolation");
+
+  const recentProgress = memory.create({
+    kind: "progress",
+    title: "本轮联调状态",
+    content: "已完成串口驱动重连测试，下一步验证 Modbus 超时恢复。",
+    scopeType: "workspace",
+    scopeId: ws.id,
+    importance: 1,
+    explicit: false,
+    sourceType: "agent",
+  });
+  const nonDotsProjection = projectMemoryContext(memory, {
+    taskId: wsTask.id,
+    workspaceId: ws.id,
+    query: "继续排查",
+    includeDerivedViews: false,
+  });
+  assert.ok(
+    nonDotsProjection.blocks.every((block) => Boolean(block.reference)),
+    "includeDerivedViews=false must emit only versioned L1 reference blocks",
+  );
+  assert.ok(
+    nonDotsProjection.blocks.some((block) => block.reference?.id === recentProgress.id),
+    "includeDerivedViews=false must preserve recent working-state L1 records instead of dropping them",
+  );
+
+  const cjkTarget = memory.create({
+    kind: "fact",
+    title: "报销流程",
+    content: "差旅发票需在每月 25 日前提交财务审批。",
+    scopeType: "workspace",
+    scopeId: ws.id,
+    importance: 1,
+    explicit: false,
+    sourceType: "user",
+  });
+  const cjkNoise = memory.create({
+    kind: "constraint",
+    title: "代码风格硬约束",
+    content: "所有接口返回体必须包含 requestId 字段。",
+    scopeType: "workspace",
+    scopeId: ws.id,
+    importance: 3,
+    explicit: true,
+    sourceType: "user",
+  });
+  const cjkHits = memory.search({
+    taskId: wsTask.id,
+    workspaceId: ws.id,
+    query: "报销",
+    includeInherited: true,
+    limit: 5,
+  });
+  assert.equal(cjkHits[0]?.memory.id, cjkTarget.id, "2-char Chinese query must recall matching record first");
+  assert.ok(!cjkHits.some((hit) => hit.memory.id === cjkNoise.id), "Unrelated high-metadata record must not match 2-char query");
+
+  console.log("PASS: memory-phase123-verification-test (all 7 suites green)");
 } finally {
   db.close();
   rmSync(root, { recursive: true, force: true });

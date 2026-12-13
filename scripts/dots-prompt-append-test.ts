@@ -28,6 +28,17 @@ const append = prompt.at(-1)!;
 assert.match(append.content, /\n先给结论。\n数字注明来源。$/);
 assert.equal(append.chars, append.content.length);
 assert.match(assembleDotsPrompt("off", "", "").find(segment => segment.id === "dotsMemoryMode")?.content ?? "", /已关闭/);
+const withPinned = assembleDotsPrompt("readWrite", "", "", {}, "## Dots 常驻行为准则（Always-On）\n- [约束][个人] 称呼我为老王");
+const pinnedSeg = withPinned.find(segment => segment.id === "pinnedMemoryRules");
+assert(pinnedSeg, "readWrite 模式下传入 pinnedMemoryRules 必须注入系统提示词");
+assert.equal(pinnedSeg.source, "runtime");
+assert.match(pinnedSeg.content, /称呼我为老王/);
+assert.equal(
+  assembleDotsPrompt("off", "", "", {}, "## Dots 常驻行为准则（Always-On）\n- [约束][个人] 称呼我为老王")
+    .find(segment => segment.id === "pinnedMemoryRules"),
+  undefined,
+  "Dots 记忆关闭时不得注入 pinnedMemoryRules",
+);
 
 // 常驻回执必须先消化：规则进系统提示词，每个来源都有一句默认答题重点。
 const digest = plain.find(segment => segment.id === "dotsResidentAnswers")!;

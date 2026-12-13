@@ -21,6 +21,45 @@ export function tokenSimilarity(a: string, b: string): number {
   return hit / Math.max(1, ga.size + gb.size - hit);
 }
 
+const CJK_QUERY_STOP_BIGRAMS = new Set([
+  "什么", "怎么", "如何", "是否", "可以", "一下", "这个", "那个", "帮我", "请问",
+  "关于", "现在", "目前", "记得", "之前", "以前", "哪里", "哪些", "为什",
+]);
+
+function extractQueryUnits(normalizedQuery: string): string[] {
+  const units = new Set<string>();
+  for (const match of normalizedQuery.matchAll(/[a-z0-9_.-]{2,}/g)) {
+    units.add(match[0]);
+  }
+  for (const match of normalizedQuery.matchAll(/[\u4e00-\u9fff]{2,}/g)) {
+    const run = match[0];
+    for (let i = 0; i <= run.length - 2; i++) {
+      const bigram = run.slice(i, i + 2);
+      if (!CJK_QUERY_STOP_BIGRAMS.has(bigram)) units.add(bigram);
+    }
+  }
+  return [...units];
+}
+
+function queryTokenCoverage(query: string, text: string): number {
+  const aa = normalizeSearchText(query);
+  const bb = normalizeSearchText(text);
+  if (!aa || !bb) return 0;
+  if (aa.length >= 2 && bb.includes(aa)) return 0.90;
+  const units = extractQueryUnits(aa);
+  if (!units.length) return 0;
+  let matched = 0;
+  let matchedLongAlnum = false;
+  for (const unit of units) {
+    if (!bb.includes(unit)) continue;
+    matched++;
+    if (unit.length >= 3 && /^[a-z0-9_.-]+$/.test(unit)) matchedLongAlnum = true;
+  }
+  if (!matched) return 0;
+  if (units.length > 2 && matched < 2 && !matchedLongAlnum) return 0;
+  return Math.min(0.85, (matched / units.length) * 0.85);
+}
+
 type RankingInput = {
   scoped: ReturnType<MemoryRepository["listByScopes"]>; ftsRank: ReadonlyMap<string, number>; query: string;
   request: MemorySearchRequest; scopes: Array<MemorySearchScope["scopes"][number] & { distance?: number }>;
@@ -46,29 +85,32 @@ function scoreMemoryItem(item: RankingInput["scoped"][number], { ftsRank, query,
     const titleSim = similarity(memory.title);
     const contentSim = similarity(memory.content);
     const sim = Math.max(titleSim * 1.15, contentSim);
+    const titleCov = queryTokenCoverage(query, memory.title);
+    const contentCov = queryTokenCoverage(query, memory.content);
+    const textSim = Math.max(sim, titleCov * 1.15, contentCov);
     const rank = ftsRank.get(memory.id);
     if (rank !== undefined) {
-      score += 48 / (1 + Math.log2(rank + 1));
+      score += 80 / (1 + Math.log2(rank + 1));
       reasons.push("bm25");
     }
-    if (sim > 0) score += sim * 36;
-    if (sim > 0.8) reasons.push("lexical-exact");
-    else if (sim > 0.20) reasons.push("lexical-related");
+    if (textSim > 0) score += textSim * 60;
+    if (textSim > 0.8) reasons.push("lexical-exact");
+    else if (textSim > 0.20) reasons.push("lexical-related");
     // Query mode must not return unrelated recent memories merely because they are in scope.
-    if (rank === undefined && sim < 0.10) return;
+    if (rank === undefined && textSim < 0.10) return;
   } else {
     score += 12;
   }
-  score += Math.max(0, 18 - distance * 2.5);
+  score += Math.max(0, 10 - distance * 1.5);
   reasons.push(`scope:${item.scopeType}${distance ? `/${distance}` : ""}`);
-  score += memory.importance * 8;
+  score += memory.importance * 4;
   if (memory.importance >= 2) reasons.push(`importance:${memory.importance}`);
-  score += memory.confidence * 8;
-  if (memory.explicit) { score += 10; reasons.push("explicit"); }
-  if (memory.kind === "identity" || memory.kind === "preference") score += item.scopeType === "global" ? 8 : 2;
+  score += memory.confidence * 4;
+  if (memory.explicit) { score += 5; reasons.push("explicit"); }
+  if (memory.kind === "identity" || memory.kind === "preference") score += item.scopeType === "global" ? 4 : 1;
   const eventTime = extractMemoryEventTime(memory);
   const ageDays = Math.max(0, (asOf - eventTime) / 86_400_000);
-  score += Math.max(0, 5 - Math.log2(ageDays + 1));
+  score += Math.max(0, 3 - Math.log2(ageDays + 1) * 0.6);
   if (item.binding === "promoted") reasons.push("promoted");
   return { memory, score, reasons, scopeDistance: distance };
 }

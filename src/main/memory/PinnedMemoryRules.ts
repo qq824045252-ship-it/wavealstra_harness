@@ -29,9 +29,9 @@ const EMPTY_FINGERPRINT = "none";
  * Deterministic, zero-LLM, zero-search Layer 1 Pinned Rules resolver.
  *
  * Strict isolation:
- * - Dots track (`taskId === DOTS_TASK_ID`): only loads personal rules bound to `task:mybuddy-dots`
+ * - Dots track (`taskId === DOTS_TASK_ID`): loads personal rules bound to `task:mybuddy-dots` and `global`
  *   (excluding project/workspace conditional exceptions, which remain on-demand in Layer 2).
- * - Task/Space track: only loads rules bound to the task's `project` and `workspace` ancestor chain.
+ * - Task/Space track: loads rules bound to the task's `task`, `project`, `workspace`, and `global` chain.
  *   Never reads `task:mybuddy-dots`.
  *
  * Priority order: `importance DESC -> explicit DESC -> scopeDistance ASC -> updatedAt DESC -> id ASC`.
@@ -44,7 +44,7 @@ export function resolvePinnedMemoryRules(
 ): PinnedMemoryRulesSnapshot {
   const isDots = scope.taskId === DOTS_TASK_ID;
   const track: "dots" | "task" = isDots ? "dots" : "task";
-  const scopeTypes: MemoryScopeType[] = isDots ? ["task"] : ["task", "project", "workspace"];
+  const scopeTypes: MemoryScopeType[] = isDots ? ["task", "global"] : ["task", "project", "workspace", "global"];
 
   const request: MemorySearchRequest = {
     ...scope,

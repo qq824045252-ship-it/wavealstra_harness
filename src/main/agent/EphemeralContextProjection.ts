@@ -267,9 +267,10 @@ export class EphemeralContextProjection {
     // Reserve a bounded short manifest; never trim previously sent bodies to make room.
     budget.takeInitial("manifest-reserve", " ".repeat(1536), 1536);
     const excludeIds = this.options.pinnedRuleIds?.();
-    const input: MemorySearchRequest & { budgetChars: number; dotsLimits?: DotsMemoryLimits; excludeIds?: ReadonlySet<string> } = {
+    const input: MemorySearchRequest & { budgetChars: number; dotsLimits?: DotsMemoryLimits; excludeIds?: ReadonlySet<string>; includeDerivedViews?: boolean } = {
       ...scope, query, includeInherited: true, statuses: ["active"],
       budgetChars: dotsLimits ? Math.min(dotsLimits.contextBytes, budget.memoryCap - 512) : budget.memoryCap - 512,
+      includeDerivedViews: isDots,
       ...(dotsLimits && { limit: dotsLimits.entries, dotsLimits }),
       ...(excludeIds?.size ? { excludeIds } : {}),
     };

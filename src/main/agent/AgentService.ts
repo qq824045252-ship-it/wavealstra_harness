@@ -191,6 +191,7 @@ import { WorkMemoryCapture } from "../memory/WorkMemoryCapture";
 import type { MemoryOrganizationService } from "../memory/MemoryOrganizationService";
 import { MemorySkillDistillation } from "../memory/MemorySkillDistillation";
 import { MemoryPipelineManager } from "../memory/MemoryPipelineManager";
+import type { CaptureMemoryTurnInput } from "../memory/MemoryTurnRepository";
 import { MemorySkillEffectivenessService } from "../memory/MemorySkillEffectivenessService";
 import { MemorySkillRevisionService } from "../memory/MemorySkillRevisionService";
 import { createMemoryExtension } from "../memory/memory-extension";
@@ -1857,7 +1858,11 @@ export class AgentService {
       evidenceProjection: task => ({
         memory: this.memoryService,
         dotsMemoryLimits: () => resolveDotsPreferences(this.settingsStore.read().dotsSettings).memoryLimits,
-        pinnedRuleIds: () => new Set(resolvePinnedMemoryRules(this.memoryService, resolveTaskMemoryScope(task.id, this.db.getTask(task.id))).items.map(item => item.id)),
+        pinnedRuleIds: () => {
+          const memoryEnabled = task.id === DOTS_TASK_ID ? this.dotsMemoryMode() !== "off" : this.settingsStore.read().memoryEnabled;
+          if (!memoryEnabled) return new Set<string>();
+          return new Set(resolvePinnedMemoryRules(this.memoryService, resolveTaskMemoryScope(task.id, this.db.getTask(task.id))).items.map(item => item.id));
+        },
         awaitPendingExtraction: (targetTaskId, timeoutMs) => this.awaitPendingMemoryExtraction(targetTaskId, timeoutMs),
         automaticSemanticRecall: () => this.settingsStore.read().automaticSemanticRecall,
         onAutomaticRecall: receipt => {
@@ -1871,15 +1876,7 @@ export class AgentService {
           : this.libraryWorkspaceContext.validateEvidenceAccess(task.id, access),
         scope: () => resolveTaskMemoryScope(task.id, this.db.getTask(task.id)),
       }),
-      onTurns: (taskId, turns) => {
-        if (this.memoryDisposed || !this.memoryCaptureEnabled(taskId)) return;
-        let extract = false;
-        for (const turn of turns) extract = this.memoryPipeline.capture(turn).shouldExtractL1 || extract;
-        if (!extract) return;
-        this.notifyMemoryChanged({ scope: "settings" });
-        // A separate background consumer of committed evidence. It never steers or blocks Bot execution.
-        void this.queuePendingMemoryExtraction([taskId]).catch(error => console.warn("[Durable] Memory extraction failed", error));
-      },
+      onTurns: (taskId, turns) => this.captureDurableTurns(taskId, turns),
       auditInput: (request, origin) => this.durableInputAudit(request, origin?.goalContinuation),
       prepareInput: request => {
         let text = request.text;
@@ -1954,8 +1951,9 @@ export class AgentService {
     await this.durableBots.resumePersisted();
     if (this.settingsStore.read().memoryEnabled) {
       this.memoryService.cognition.queueDotsViews();
-      if (this.memoryCaptureEnabled(DOTS_TASK_ID) && this.memoryPipeline.turns.listPending(DOTS_TASK_ID, 1).length) {
-        void this.queuePendingMemoryExtraction([DOTS_TASK_ID]).catch(error => console.warn("[Dots] Memory recovery failed", error));
+      const pendingTaskIds = this.memoryPipeline.turns.pendingTaskIds().filter(id => this.memoryCaptureEnabled(id));
+      if (pendingTaskIds.length) {
+        void this.queuePendingMemoryExtraction(pendingTaskIds).catch(error => console.warn("[Memory] Startup recovery failed", error));
       }
     }
     // A run the host pointed at before the crash is never replayed silently.
@@ -1987,7 +1985,19 @@ export class AgentService {
 
   getDotsPromptSegments() {
     const settings = this.settingsStore.read();
-    return assembleDotsPrompt(this.dotsMemoryMode(settings), settings.dotsPromptOverride, settings.dotsPromptAppend, settings.dotsPromptSections);
+    const memoryMode = this.dotsMemoryMode(settings);
+    // Layer 1 rules are the only place Dots sees its top personal constraints; the
+    // prompt must still assemble when memory is unavailable, so a lookup failure
+    // degrades to no pinned section instead of an unusable Dots session.
+    let pinnedMemoryRules = "";
+    if (memoryMode !== "off") {
+      try {
+        pinnedMemoryRules = resolvePinnedMemoryRules(this.memoryService, resolveTaskMemoryScope(DOTS_TASK_ID, this.db.getTask(DOTS_TASK_ID))).text;
+      } catch (error) {
+        console.warn("[Dots] pinned memory rules unavailable", error);
+      }
+    }
+    return assembleDotsPrompt(memoryMode, settings.dotsPromptOverride, settings.dotsPromptAppend, settings.dotsPromptSections, pinnedMemoryRules);
   }
 
   async newDotsConversation(): Promise<void> {
@@ -6236,6 +6246,37 @@ export class AgentService {
     });
   }
 
+  /**
+   * Durable commits turns itself, so this is the only capture boundary for those runs.
+   * A deferred dynamic micro-batch owns its own timer here; without it a one- or two-turn
+   * ordinary conversation would stay pending until the next batch threshold is reached.
+   */
+  private captureDurableTurns(taskId: string, turns: readonly CaptureMemoryTurnInput[]): void {
+    if (this.memoryDisposed || !this.memoryCaptureEnabled(taskId)) return;
+    let extract = false;
+    let flushAfterMs: number | undefined;
+    for (const turn of turns) {
+      const decision = this.memoryPipeline.capture(turn);
+      if (decision.shouldExtractL1) {
+        extract = true;
+      } else if (decision.lane === "dynamic" && decision.flushAfterMs) {
+        flushAfterMs = flushAfterMs === undefined ? decision.flushAfterMs : Math.min(flushAfterMs, decision.flushAfterMs);
+      }
+    }
+    this.notifyMemoryChanged({ scope: "settings" });
+    if (extract) {
+      const existingTimer = this.memoryBatchTimers.get(taskId);
+      if (existingTimer) {
+        clearTimeout(existingTimer);
+        this.memoryBatchTimers.delete(taskId);
+      }
+      // A separate background consumer of committed evidence. It never steers or blocks Bot execution.
+      void this.queuePendingMemoryExtraction([taskId]).catch(error => console.warn("[Durable] Memory extraction failed", error));
+    } else if (flushAfterMs !== undefined) {
+      this.scheduleDynamicMemoryFlush(taskId, flushAfterMs);
+    }
+  }
+
   private queueMemoryExtraction(input: {
     taskId: string;
     spaceId?: string;
@@ -6278,7 +6319,7 @@ export class AgentService {
     }
   }
 
-  private scheduleDynamicMemoryFlush(taskId: string, delayMs: number, model: NonNullable<AgentSession["model"]>): void {
+  private scheduleDynamicMemoryFlush(taskId: string, delayMs: number, model?: NonNullable<AgentSession["model"]>): void {
     const existing = this.memoryBatchTimers.get(taskId);
     if (existing) clearTimeout(existing);
     const timer = setTimeout(() => {
