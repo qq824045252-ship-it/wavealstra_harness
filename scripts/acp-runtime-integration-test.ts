@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppDatabase } from "../src/main/db/AppDatabase";
 import { ExternalAgentRuntime } from "../src/main/external-agent/ExternalAgentRuntime";
+import { classifyExternalAgentError } from "../src/main/external-agent/ExternalAgentErrorClassifier";
 import type { ExternalAgentConfigOptionDto, ExternalAgentConfigSelections, ExternalAgentUiEvent } from "../src/shared/external-agent";
 
 const root = mkdtempSync(join(tmpdir(), "mybuddy-acp-runtime-test-"));
@@ -65,19 +66,48 @@ try {
   (runtime as any).runtimeKey = () => `fixture-path:${runtimeVersion}`;
   const evidence = (refresh = false) => runtime.listAgents(refresh).find(item => item.id === "devin")?.capabilityEvidence;
   assert.equal(evidence(true), undefined, "before handshake, executor capability evidence is unknown");
+  // 进程生命周期观测：排队用例要证明「下一个进程只在上一进程退出后才启动」。
+  let spawnCount = 0;
+  const spawnAt: number[] = [];
+  const exitAt: number[] = [];
   (runtime as any).launch = (_manifest: unknown, runCwd: string) => {
+    spawnCount += 1;
+    spawnAt.push(Date.now());
     const child = spawn(process.execPath, [fixture], {
       cwd: runCwd,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
       env: { ...process.env, MOCK_ACP_BEHAVIOR: currentBehavior, MOCK_ACP_VERSION: runtimeVersion },
     });
+    child.once("exit", () => exitAt.push(Date.now()));
     if (currentBehavior === "hang") {
       const kill = child.kill.bind(child);
       child.kill = (signal) => { setTimeout(() => kill(signal), 250).unref(); return true; };
     }
     return child;
   };
+
+  // --- Phase 3: structured error classification (pure function) --------------
+  const lockedFailure = classifyExternalAgentError({ message: "Workspace already has an open SourceHarness session: locked", agentName: "SourceHarness" });
+  assert.equal(lockedFailure.kind, "workspace_locked");
+  assert.match(lockedFailure.message, /工作目录正被另一个会话占用/);
+  assert.match(lockedFailure.diagnostic ?? "", /already has an open/);
+  assert.equal(lockedFailure.retryable, true);
+  const authFailure = classifyExternalAgentError({ message: "Authentication required", agentName: "Codex", authMethods: ["ChatGPT Login"] });
+  assert.equal(authFailure.kind, "auth_required");
+  assert.match(authFailure.hint ?? "", /ChatGPT Login/);
+  const crashFailure = classifyExternalAgentError({
+    message: "ACP connection closed while waiting for session/prompt",
+    stderr: "\u001b[31msource_harness acp: ACP v1 over stdio\u001b[0m\nboom\nboom",
+    agentName: "SourceHarness",
+  });
+  assert.equal(crashFailure.kind, "process_crashed");
+  assert.match(crashFailure.diagnostic ?? "", /boom/);
+  assert.doesNotMatch(crashFailure.diagnostic ?? "", /ACP v1 over stdio/, "harmless startup banner is filtered");
+  assert.doesNotMatch(crashFailure.diagnostic ?? "", /\u001b\[/, "ANSI colour codes are stripped");
+  assert.equal((crashFailure.diagnostic ?? "").split("\n").filter((line) => line === "boom").length, 1, "repeated stderr lines are collapsed");
+  assert.equal(classifyExternalAgentError({ message: "request timed out after 30s", agentName: "Claude" }).kind, "upstream_error");
+  assert.equal(classifyExternalAgentError({ message: "something odd", agentName: "Devin" }).kind, "unknown");
 
   const first = runtime.prompt({
     taskId: "task-1",
@@ -104,6 +134,7 @@ try {
   assert.equal(firstRun.sessionId, "mock-session-1");
   assert.equal(firstRun.capabilities.resumeSupported, true);
   assert.equal(firstRun.continuationMode, "new");
+  assert.equal(spawnCount, 1, "the first run cold-starts exactly one ACP process");
   const firstMessage = runtime.history("task-1").messages.find((message) => message.id === "a-1")!;
   assert.match(firstMessage.text, /mock-chunk/);
   assert.match(firstMessage.text, /diag-ok/, "Devin diagnostics shim answers the extension request end-to-end");
@@ -132,12 +163,14 @@ try {
   );
   assert.equal(secondRun.sessionId, "mock-session-1");
   assert.equal(secondRun.continuationMode, "resume");
+  assert.equal(spawnCount, 1, "a continued run reuses the resident ACP process (no respawn)");
   const secondMessage = runtime.history("task-1").messages.find((message) => message.id === "a-2")!;
   assert.match(secondMessage.text, /permission-selected-reject/);
 
   // --- tool_call / tool_call_update stream -----------------------------------
   events.length = 0;
   currentBehavior = "toolcall";
+  await (runtime as any).resetPooledProcesses();
   const toolRun = runtime.prompt({
     taskId: "task-1", agentId: "devin", text: "tool run",
     userMessageId: "u-3", assistantMessageId: "a-3",
@@ -157,6 +190,8 @@ try {
 
   // --- session/load continuation (no resume capability) ----------------------
   currentBehavior = "load";
+  // 冷启路径：摘掉常驻进程，逼出「新进程 + session/load」分支。
+  await (runtime as any).resetPooledProcesses();
   const loadRun = runtime.prompt({
     taskId: "task-1", agentId: "devin", text: "load run",
     userMessageId: "u-4", assistantMessageId: "a-4",
@@ -172,6 +207,7 @@ try {
 
   // --- fallback_new when agent supports neither resume nor load ---------------
   currentBehavior = "neither";
+  await (runtime as any).resetPooledProcesses();
   const fallbackRun = runtime.prompt({
     taskId: "task-1", agentId: "devin", text: "fallback run",
     userMessageId: "u-5", assistantMessageId: "a-5",
@@ -188,6 +224,7 @@ try {
   // --- authenticate retry: session/new rejects once, then succeeds ------------
   events.length = 0;
   currentBehavior = "auth";
+  await (runtime as any).resetPooledProcesses();
   const authRun = runtime.prompt({
     taskId: "task-1", agentId: "devin", text: "auth run",
     userMessageId: "u-6", assistantMessageId: "a-6",
@@ -207,6 +244,7 @@ try {
 
   // --- cancel a hung prompt ---------------------------------------------------
   currentBehavior = "hang";
+  await (runtime as any).resetPooledProcesses();
   const hangRun = runtime.prompt({
     taskId: "task-1", agentId: "devin", text: "hang run",
     userMessageId: "u-7", assistantMessageId: "a-7",
@@ -232,6 +270,7 @@ try {
   assert.equal(evidence()?.cancellation, "agent-confirmed", "the working process can update evidence after a concurrent handshake");
 
   currentBehavior = "ignore-cancel";
+  await (runtime as any).resetPooledProcesses();
   const ignored = runtime.prompt({
     taskId: "task-1", agentId: "devin", text: "ignore cancel",
     userMessageId: "u-ignore", assistantMessageId: "a-ignore",
@@ -253,6 +292,7 @@ try {
 
   // --- process crash becomes a failed run with recovery state -----------------
   currentBehavior = "crash";
+  await (runtime as any).resetPooledProcesses();
   const crashRun = runtime.prompt({
     taskId: "task-1", agentId: "devin", text: "crash run",
     userMessageId: "u-8", assistantMessageId: "a-8",
@@ -261,8 +301,211 @@ try {
     () => runtime.history("task-1").runs.find((run) => run.runId === crashRun.runId && run.status === "failed"),
     "crashed run settling",
   );
-  assert.match(crashDone.error ?? "", /mock-crash-signal/, "stderr tail lands in the run error");
+  assert.equal(crashDone.errorKind, "process_crashed", "a lost ACP connection is classified as process crash");
+  assert.match(crashDone.errorDiagnostic ?? "", /mock-crash-signal/, "the raw stderr is preserved in the folded diagnostic");
+  assert.doesNotMatch(crashDone.error ?? "", /mock-crash-signal/, "stderr no longer leaks into the main bubble");
   assert.equal(crashDone.recovery.state, "resume-available", "failed run with session + resume capability offers recovery");
+
+  // 常驻进程自愈：崩溃的池项被摘除，下一轮冷启并把原 session 接回来。
+  currentBehavior = "toolcall";
+  const healRun = runtime.prompt({
+    taskId: "task-1", agentId: "devin", text: "heal after crash",
+    userMessageId: "u-heal", assistantMessageId: "a-heal",
+    continueFromRunId: crashRun.runId,
+  });
+  const healDone = await waitFor(
+    () => runtime.history("task-1").runs.find((run) => run.runId === healRun.runId && run.status === "completed"),
+    "crashed pool entry self-heals",
+  );
+  assert.equal(healDone.sessionId, "mock-session-1");
+  assert.equal(healDone.continuationMode, "resume", "the replacement process resumes the original session");
+
+  // --- Phase 1: workspace serialization + exit barrier ----------------------
+  events.length = 0;
+  currentBehavior = "slow";
+  await (runtime as any).resetPooledProcesses();
+  const spawnBeforeQueue = spawnCount;
+  const exitBeforeQueue = exitAt.length;
+  const queuedA = runtime.prompt({
+    taskId: "task-1", agentId: "devin", text: "queue a",
+    userMessageId: "u-q1", assistantMessageId: "a-q1",
+  });
+  const queuedB = runtime.prompt({
+    taskId: "task-1", agentId: "devin", text: "queue b",
+    userMessageId: "u-q2", assistantMessageId: "a-q2",
+  });
+  const waitingB = await waitFor(
+    () => runtime.active("task-1").find((run) => run.runId === queuedB.runId && run.queueInfo),
+    "second run queued behind the workspace gate",
+  );
+  assert.equal(waitingB.status, "starting", "queued run stays starting until the gate frees");
+  assert.equal(waitingB.queueInfo?.blockingRunId, queuedA.runId, "queue names the blocking run");
+  assert.equal(waitingB.queueInfo?.position, 1, "first waiter is next in line");
+  await waitFor(
+    () => spawnCount >= spawnBeforeQueue + 1 ? true : undefined,
+    "first workspace process spawned",
+  );
+  assert.equal(spawnCount, spawnBeforeQueue + 1, "the queued run must not spawn a second ACP process");
+  const queueNotice = await waitFor(
+    () => events.find((event) => event.runId === queuedB.runId && event.patch.type === "thinking_delta"
+      && typeof event.patch.delta === "string" && event.patch.delta.includes("正在等待同工作区会话")),
+    "queue wait notice",
+  );
+  assert.ok(queueNotice, "queued run tells the user why it is waiting");
+  await waitFor(
+    () => runtime.history("task-1").runs.find((run) => run.runId === queuedB.runId && run.status === "completed"),
+    "queued run completion",
+  );
+  const completedA = runtime.history("task-1").runs.find((run) => run.runId === queuedA.runId)!;
+  assert.equal(completedA.status, "completed");
+  assert.equal(spawnCount, spawnBeforeQueue + 1, "the queued run reuses the resident process instead of spawning a second one");
+  assert.equal(exitAt.length, exitBeforeQueue, "the resident process is not torn down between queued runs");
+  assert.equal(
+    runtime.history("task-1").runs.find((run) => run.runId === queuedB.runId)?.queueInfo,
+    undefined,
+    "queue info is dropped once the run starts",
+  );
+
+  // --- Phase 1: cancelling a queued run leaves the blocking run alone --------
+  events.length = 0;
+  const holdRun = runtime.prompt({
+    taskId: "task-1", agentId: "devin", text: "queue holder",
+    userMessageId: "u-q3", assistantMessageId: "a-q3",
+  });
+  const cancelledWhileQueued = runtime.prompt({
+    taskId: "task-1", agentId: "devin", text: "queued cancel",
+    userMessageId: "u-q4", assistantMessageId: "a-q4",
+  });
+  await waitFor(
+    () => runtime.active("task-1").find((run) => run.runId === cancelledWhileQueued.runId && run.queueInfo),
+    "third run queued",
+  );
+  const queuedCancel = await runtime.cancel(cancelledWhileQueued.runId);
+  assert.equal(queuedCancel.ok, true);
+  assert.equal(
+    runtime.history("task-1").runs.find((run) => run.runId === cancelledWhileQueued.runId)?.status,
+    "cancelled",
+    "a queued run cancels immediately, without waiting for its turn",
+  );
+  await waitFor(
+    () => runtime.history("task-1").runs.find((run) => run.runId === holdRun.runId && run.status === "completed"),
+    "blocking run still completes",
+  );
+
+  // --- Phase 1: controlled auto-continue on a per-turn budget stop ----------
+  currentBehavior = "auto-continue";
+  await (runtime as any).resetPooledProcesses();
+  const spawnBeforeAuto = spawnCount;
+  const autoRun = runtime.prompt({
+    taskId: "task-1", agentId: "devin", text: "auto continue",
+    userMessageId: "u-auto", assistantMessageId: "a-auto",
+  });
+  const autoDone = await waitFor(
+    () => runtime.history("task-1").runs.find((run) => run.runId === autoRun.runId && run.status === "completed"),
+    "auto-continued run completion",
+  );
+  assert.equal(autoDone.stopReason, "end_turn", "the final prompt ends normally");
+  assert.equal(autoDone.autoContinueCount, 2, "two budget stops are continued inside one run");
+  assert.equal(spawnCount, spawnBeforeAuto + 1, "auto-continue reuses the same ACP process");
+  const autoMessage = runtime.history("task-1").messages.find((message) => message.id === "a-auto")!;
+  assert.match(autoMessage.text, /continuation-chunk-1/);
+  assert.match(autoMessage.text, /continuation-chunk-3/, "all continuation segments land in one reply");
+  assert.equal(autoMessage.externalAgent?.autoContinueCount, 2, "history exposes the continuation count");
+  assert.equal(autoMessage.externalAgent?.stopReason, "end_turn");
+
+  // --- Phase 1: no progress + budget stop must not loop ---------------------
+  currentBehavior = "max-turns-silent";
+  await (runtime as any).resetPooledProcesses();
+  const spawnBeforeSilent = spawnCount;
+  const silentRun = runtime.prompt({
+    taskId: "task-1", agentId: "devin", text: "silent budget stop",
+    userMessageId: "u-silent", assistantMessageId: "a-silent",
+  });
+  const silentDone = await waitFor(
+    () => runtime.history("task-1").runs.find((run) => run.runId === silentRun.runId && run.status === "completed"),
+    "no-progress budget stop settles",
+  );
+  assert.equal(silentDone.stopReason, "max_turn_requests", "the budget stop is recorded for the badge");
+  assert.equal(silentDone.autoContinueCount, undefined, "a stop with no new output is never continued");
+  assert.equal(spawnCount, spawnBeforeSilent + 1, "no-progress stop must not re-prompt or respawn");
+
+  // --- Phase 1: an empty end_turn after tool calls gets one closing prompt ---
+  currentBehavior = "empty-final";
+  await (runtime as any).resetPooledProcesses();
+  const emptyRun = runtime.prompt({
+    taskId: "task-1", agentId: "devin", text: "empty final",
+    userMessageId: "u-empty", assistantMessageId: "a-empty",
+  });
+  const emptyDone = await waitFor(
+    () => runtime.history("task-1").runs.find((run) => run.runId === emptyRun.runId && run.status === "completed"),
+    "empty reply closing prompt",
+  );
+  assert.equal(emptyDone.stopReason, "end_turn");
+  const emptyMessage = runtime.history("task-1").messages.find((message) => message.id === "a-empty")!;
+  assert.match(emptyMessage.text, /nudged-summary-text/, "the closing prompt produces a real summary");
+
+  // --- Phase 1: resume failure keeps the session (no more new-run-required) --
+  currentBehavior = "toolcall";
+  await (runtime as any).resetPooledProcesses();
+  const seedRun = runtime.prompt({
+    taskId: "task-1", agentId: "devin", text: "seed session",
+    userMessageId: "u-seed", assistantMessageId: "a-seed",
+  });
+  await waitFor(
+    () => runtime.history("task-1").runs.find((run) => run.runId === seedRun.runId && run.status === "completed"),
+    "seed run completion",
+  );
+  currentBehavior = "resume-lock";
+  await (runtime as any).resetPooledProcesses();
+  const lockRun = runtime.prompt({
+    taskId: "task-1", agentId: "devin", text: "resume under lock",
+    userMessageId: "u-lock", assistantMessageId: "a-lock",
+    continueFromRunId: seedRun.runId,
+  });
+  const lockDone = await waitFor(
+    () => runtime.history("task-1").runs.find((run) => run.runId === lockRun.runId && run.status === "failed"),
+    "locked resume failure",
+    30_000,
+  );
+  assert.equal(lockDone.errorKind, "workspace_locked", "a locked workspace gets its own error class");
+  assert.match(lockDone.error ?? "", /工作目录正被另一个会话占用/, "the main bubble shows a one-line Chinese reason");
+  assert.match(lockDone.errorDiagnostic ?? "", /already has an open SourceHarness session/, "the raw agent error stays in the folded diagnostic");
+  assert.equal(lockDone.sessionId, "mock-session-1", "the original session id survives a failed resume");
+  assert.equal(lockDone.capabilities.resumeSupported, true);
+  assert.equal(lockDone.recovery.state, "resume-available", "a failed resume is resumable, never new-run-required");
+  const lockMessage = runtime.history("task-1").messages.find((message) => message.id === "a-lock")!;
+  assert.equal(lockMessage.externalAgent?.sessionReady, true, "history keeps the run resumable from the UI");
+  assert.equal(lockMessage.externalAgent?.resumeSupported, true);
+
+  // --- Phase 2: idle TTL recycles the resident process -----------------------
+  (runtime as any).poolIdleTtlMs = 120;
+  currentBehavior = "toolcall";
+  await (runtime as any).resetPooledProcesses();
+  const beforeIdle = spawnCount;
+  const idleSeed = runtime.prompt({
+    taskId: "task-1", agentId: "devin", text: "idle seed",
+    userMessageId: "u-idle-1", assistantMessageId: "a-idle-1",
+  });
+  await waitFor(
+    () => runtime.history("task-1").runs.find((run) => run.runId === idleSeed.runId && run.status === "completed"),
+    "idle seed completion",
+  );
+  assert.equal((runtime as any).pooledProcesses.size, 1, "the finished run leaves one resident ACP process");
+  await waitFor(
+    () => (runtime as any).pooledProcesses.size === 0 ? true : undefined,
+    "idle TTL recycles the resident process",
+    15_000,
+  );
+  const idleNext = runtime.prompt({
+    taskId: "task-1", agentId: "devin", text: "idle next",
+    userMessageId: "u-idle-2", assistantMessageId: "a-idle-2",
+  });
+  await waitFor(
+    () => runtime.history("task-1").runs.find((run) => run.runId === idleNext.runId && run.status === "completed"),
+    "cold start after idle recycle",
+  );
+  assert.equal(spawnCount, beforeIdle + 2, "recycling the pool forces a fresh process on the next run");
+  (runtime as any).poolIdleTtlMs = 180_000;
 
   // --- ACP management: testAgent connectivity check --------------------------
   currentBehavior = "default";
@@ -382,7 +625,7 @@ try {
   }
 
   runtime.dispose();
-  console.log("ACP runtime integration: PASS (initialize/new/prompt, permission, resume, load, fallback_new, auth retry, cancel, crash, testAgent, disabled, session config options)");
+  console.log("ACP runtime integration: PASS (initialize/new/prompt, permission, resume, load, fallback_new, auth retry, cancel, crash, testAgent, disabled, session config options; workspace queue + exit barrier, controlled auto-continue, resume-session survival, pool reuse/idle/heal)");
 } finally {
   db.close();
   // Windows 上被中止的 ACP 子进程可能还持有 workspace 里的句柄，rmSync 会 EBUSY。

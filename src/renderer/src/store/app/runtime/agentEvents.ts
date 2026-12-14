@@ -105,6 +105,10 @@ export function bindAgentEvents(
                           usage: event.usage,
                           contextUsedTokens: event.contextUsedTokens,
                           contextWindowTokens: event.contextWindowTokens,
+                          stopReason: event.stopReason,
+                          autoContinueCount: event.autoContinueCount,
+                          errorKind: event.errorKind,
+                          errorDiagnostic: event.errorDiagnostic,
                         },
                         artifactIds: event.artifactRefs.length
                           ? [

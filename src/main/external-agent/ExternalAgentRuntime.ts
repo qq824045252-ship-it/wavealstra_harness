@@ -7,7 +7,9 @@ import { dirname, join, resolve as resolvePath } from "node:path";
 import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
 import type { AppDatabase } from "../db/AppDatabase";
+import { killProcessTree } from "../platform/processes";
 import { snapshotWorkspace } from "../workspace/WorkspaceService";
+import { classifyExternalAgentError, type ExternalAgentFailure } from "./ExternalAgentErrorClassifier";
 import type { AgentUiPatch, ChatToolCallDto } from "../../shared/agent-ipc";
 import type {
   ExternalAgentCapabilityEvidence,
@@ -16,6 +18,7 @@ import type {
   ExternalAgentConfigOptionValueDto,
   ExternalAgentConfigSelections,
   ExternalAgentDescriptorDto,
+  ExternalAgentErrorKind,
   ExternalAgentHistoryDto,
   ExternalAgentId,
   ExternalAgentContinuationMode,
@@ -32,6 +35,7 @@ import type {
   ExternalAgentUiEvent,
 } from "../../shared/external-agent";
 import {
+  isExternalAgentBudgetStopReason,
   normalizeExternalAgentPermissionPolicy,
   resolvePolicyPermissionOptionId,
 } from "../../shared/external-agent";
@@ -69,6 +73,59 @@ const MANIFESTS: Manifest[] = [
 
 const DEFAULT_DEVIN_WINDSURF_VERSION = "1.110.1";
 const TEST_TIMEOUT_MS = 60_000;
+/** 同工作区串行：先给 ACP 子进程这么长时间自行退出，再整树兜底。 */
+const EXIT_BARRIER_GRACE_MS = 1_200;
+/** 退出屏障总预算：超时也释放工作区锁，绝不把同工作区永久卡死。 */
+const EXIT_BARRIER_TIMEOUT_MS = 3_000;
+/** 单 run 内同 session 自动续跑上限（触达单轮预算后）。 */
+const MAX_AUTO_CONTINUES = 3;
+const AUTO_CONTINUE_PROMPT = "请继续完成未完成的工作，完成后给出简明总结。";
+const EMPTY_REPLY_NUDGE_PROMPT = "请用 2-3 句话总结刚才工具执行的结果和当前状态。";
+/** 外部 ACP 会话占锁（用户在别的终端开着同一工作区）时的短退避。 */
+const WORKSPACE_LOCK_BACKOFF_MS = [1_000, 2_500] as const;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => { setTimeout(resolve, ms).unref?.(); });
+}
+
+/** 等子进程真正退出（exit 事件），超时返回 false；已退出直接 true。 */
+function waitForProcessExit(child: ChildProcessWithoutNullStreams, timeoutMs: number): Promise<boolean> {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (exited: boolean): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.off("exit", onExit);
+      resolve(exited);
+    };
+    const onExit = (): void => finish(true);
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    timer.unref?.();
+    child.once("exit", onExit);
+    // 事件可能在注册监听前就已触发：注册后立刻复核一次退出码。
+    if (child.exitCode !== null || child.signalCode !== null) finish(true);
+  });
+}
+
+/** ACP Agent 用「工作区已有打开会话」拒绝时的可重试特征。 */
+function isWorkspaceLockError(message: string): boolean {
+  // SourceHarness 的三种真实文案：
+  //   Workspace already has an open SourceHarness session: …
+  //   Session is already open or cannot be locked: …
+  //   lock acquisition failed because the operation would block and stayed blocked for Ns
+  return /lock acquisition failed/i.test(message)
+    || /already has an open/i.test(message)
+    || /already open or cannot be locked/i.test(message);
+}
+
+/** 明确不可恢复的 session 错误：这类失败不能把旧 sessionId 当作可续聊凭证。 */
+function isUnrecoverableSessionError(message: string): boolean {
+  return /session (?:does not exist|not found|unknown|expired)/i.test(message)
+    || /unknown session/i.test(message)
+    || /session_not_found/i.test(message);
+}
 
 function isTerminalAuthMethod(method: acp.AuthMethod): boolean {
   return "type" in method && method.type === "terminal";
@@ -100,6 +157,17 @@ interface ActiveRun {
   capability?: ExternalAgentCapabilityEvidence;
   runtimeKey?: string;
   terminatedLocally?: boolean;
+  /** 取得/等待的工作区串行键（`agentId:cwd` 归一化后小写）。 */
+  workspaceKey?: string;
+  /** 已写入 final_text 的字符数：用于「只有工具、没有正文」的收口判断。 */
+  finalTextChars?: number;
+  /** 本 run 收到的 tool_call 数：同样用于空正文收口判断。 */
+  toolCalls?: number;
+  /** 空正文收口只允许一次。 */
+  emptyReplyNudged?: boolean;
+  /** prompt 循环已结束：取消计时器据此判断是否还需要强杀（池化后强杀会丢掉常驻进程）。 */
+  promptFinished?: boolean;
+  cancelKillTimer?: ReturnType<typeof setTimeout>;
 }
 
 interface PendingPermission {
@@ -107,6 +175,52 @@ interface PendingPermission {
   toolCallId: string;
   options: ExternalAgentPermissionOptionDto[];
   resolve: (response: acp.RequestPermissionResponse) => void;
+}
+
+interface WorkspaceGateWaiter {
+  runId: string;
+  taskId: string;
+  granted: boolean;
+  wake: () => void;
+}
+
+interface WorkspaceGate {
+  holder?: { runId: string; taskId: string };
+  waiters: WorkspaceGateWaiter[];
+}
+
+/**
+ * 常驻 ACP 进程：同一 `agentId + cwd` 只保留 1 个，进程内可换 session。
+ * 进程存活期间连接保持打开，后续 run 命中池后不再 spawn / initialize。
+ */
+interface PooledAcpProcess {
+  key: string;
+  manifest: Manifest;
+  child: ChildProcessWithoutNullStreams;
+  ctx?: acp.ClientContext;
+  initialized?: acp.InitializeResponse;
+  /** 启动该进程时的 CLI 指纹：二进制被升级/替换后不再复用旧进程。 */
+  runtimeKey?: string;
+  /** 当前挂在该进程上的 session（同一时刻最多 1 个）。 */
+  sessionId?: string;
+  /** Agent 是否宣告 `session/close`（SourceHarness 支持，关闭即释放工作区锁）。 */
+  canClose: boolean;
+  /** 换 session 时 close 失败：这份池项不可再用。 */
+  closeFailed?: boolean;
+  closed: boolean;
+  busy: boolean;
+  activeRun?: ActiveRun;
+  lastUsedAt: number;
+  idleTimer?: ReturnType<typeof setTimeout>;
+  stderr: string;
+  ready: Promise<acp.InitializeResponse>;
+  readyResolve: (initialized: acp.InitializeResponse) => void;
+  readyReject: (error: unknown) => void;
+  shutdown: Promise<void>;
+  shutdownResolve: () => void;
+  shutdownDone?: boolean;
+  exited: Promise<void>;
+  forceKilled?: boolean;
 }
 
 /**
@@ -251,6 +365,12 @@ function storedUsage(raw: unknown): DelegatedRunUsageDto | undefined {
 export class ExternalAgentRuntime {
   private readonly activeRuns = new Map<string, ActiveRun>();
   private readonly permissions = new Map<string, PendingPermission>();
+  /** 工作区串行队列：`agentId:归一化 cwd` → 当前持有者与 FIFO 等待者。 */
+  private readonly workspaceGates = new Map<string, WorkspaceGate>();
+  /** 常驻 ACP 进程池：`agentId:归一化 cwd` → 进程。空闲超时或崩溃后摘除。 */
+  private readonly pooledProcesses = new Map<string, PooledAcpProcess>();
+  /** 池项空闲回收时间；测试可覆盖。 */
+  private poolIdleTtlMs = 180_000;
   private readonly runtimePaths = new Map<ExternalAgentId, string[]>();
   private readonly capabilityEvidence = new Map<ExternalAgentId, { key: string; value: ExternalAgentCapabilityEvidence }>();
   private disposed = false;
@@ -361,6 +481,18 @@ export class ExternalAgentRuntime {
     }
     if (!columns.some((column) => column.name === "usage_json")) {
       this.db.connection.exec(`ALTER TABLE external_agent_runs ADD COLUMN usage_json TEXT`);
+    }
+    if (!columns.some((column) => column.name === "stop_reason")) {
+      this.db.connection.exec(`ALTER TABLE external_agent_runs ADD COLUMN stop_reason TEXT`);
+    }
+    if (!columns.some((column) => column.name === "auto_continue_count")) {
+      this.db.connection.exec(`ALTER TABLE external_agent_runs ADD COLUMN auto_continue_count INTEGER NOT NULL DEFAULT 0`);
+    }
+    if (!columns.some((column) => column.name === "error_kind")) {
+      this.db.connection.exec(`ALTER TABLE external_agent_runs ADD COLUMN error_kind TEXT`);
+    }
+    if (!columns.some((column) => column.name === "error_detail")) {
+      this.db.connection.exec(`ALTER TABLE external_agent_runs ADD COLUMN error_detail TEXT`);
     }
   }
 
@@ -536,7 +668,7 @@ export class ExternalAgentRuntime {
       continuation ? null : "new",
     );
 
-    const active: ActiveRun = { dto, continuation, cancelled: false };
+    const active: ActiveRun = { dto, continuation, cancelled: false, finalTextChars: 0, toolCalls: 0 };
     this.activeRuns.set(runId, active);
     void this.execute(active, manifest, request);
     return { runId, queued: true };
@@ -690,7 +822,8 @@ export class ExternalAgentRuntime {
       const tail = stderr.trim();
       return fail(tail ? `${message}\n${tail.slice(-3_000)}` : message);
     } finally {
-      try { child?.kill(); } catch { /* best effort */ }
+      // 连通性测试同样走退出屏障：测试帧用 homedir，但仍不能让残留进程占住端口/句柄。
+      await this.closeChildProcess(child);
     }
   }
 
@@ -808,6 +941,10 @@ export class ExternalAgentRuntime {
       usage: run.dto.usage,
       contextUsedTokens: run.dto.contextUsedTokens,
       contextWindowTokens: run.dto.contextWindowTokens,
+      stopReason: run.dto.stopReason,
+      autoContinueCount: run.dto.autoContinueCount,
+      errorKind: run.dto.errorKind,
+      errorDiagnostic: run.dto.errorDiagnostic,
       patch,
     });
   }
@@ -829,12 +966,49 @@ export class ExternalAgentRuntime {
       .run(state, message ?? null, run.dto.runId);
   }
 
-  private recordUsage(run: ActiveRun, usage: acp.Usage): void {
+  private recordUsage(run: ActiveRun, usage: acp.Usage, accumulate = false): void {
     const dto = usageDto(usage);
     if (!dto) return;
-    run.dto.usage = dto;
+    const previous = accumulate ? run.dto.usage : undefined;
+    run.dto.usage = previous ? {
+      inputTokens: previous.inputTokens + dto.inputTokens,
+      cachedReadTokens: previous.cachedReadTokens + dto.cachedReadTokens,
+      outputTokens: previous.outputTokens + dto.outputTokens,
+      reasoningTokens: previous.reasoningTokens + dto.reasoningTokens,
+      totalTokens: previous.totalTokens + dto.totalTokens,
+    } : dto;
     this.db.connection.prepare(`UPDATE external_agent_runs SET usage_json=? WHERE id=?`)
-      .run(JSON.stringify(dto), run.dto.runId);
+      .run(JSON.stringify(run.dto.usage), run.dto.runId);
+  }
+
+  /** 落库 ACP 末轮 stopReason：界面据此区分「做完」与「达轮次上限暂停」。 */
+  private setStopReason(run: ActiveRun, stopReason: string): void {
+    run.dto.stopReason = stopReason;
+    this.db.connection.prepare(`UPDATE external_agent_runs SET stop_reason=? WHERE id=?`)
+      .run(stopReason, run.dto.runId);
+  }
+
+  /** 落库本 run 已完成的同 session 自动续跑次数。 */
+  private setAutoContinueCount(run: ActiveRun, count: number): void {
+    run.dto.autoContinueCount = count;
+    this.db.connection.prepare(`UPDATE external_agent_runs SET auto_continue_count=? WHERE id=?`)
+      .run(count, run.dto.runId);
+  }
+
+  /** 落库结构化失败信息：主气泡只留一行原因，完整诊断另行折叠。 */
+  private recordFailureDetails(run: ActiveRun, failure: ExternalAgentFailure): void {
+    run.dto.errorKind = failure.kind;
+    run.dto.errorDiagnostic = failure.diagnostic;
+    this.db.connection.prepare(`UPDATE external_agent_runs SET error_kind=?, error_detail=? WHERE id=?`)
+      .run(failure.kind, failure.diagnostic ?? null, run.dto.runId);
+  }
+
+  /** 记住并持久化 sessionId：失败收尾时也要靠它保住「可续聊」的凭证。 */
+  private persistSessionId(run: ActiveRun, sessionId: string): void {
+    run.dto.sessionId = sessionId;
+    run.sessionId = sessionId;
+    this.db.connection.prepare(`UPDATE external_agent_runs SET session_id=COALESCE(session_id, ?) WHERE id=?`)
+      .run(sessionId, run.dto.runId);
   }
 
   private setWorkspaceObservation(run: ActiveRun, artifactRefs: string[]): void {
@@ -852,6 +1026,7 @@ export class ExternalAgentRuntime {
     const terminal = (value: ExternalAgentRunStatus): boolean => value === "completed" || value === "failed" || value === "cancelled";
     if (terminal(run.dto.status) && run.dto.status !== status) return;
     run.dto.status = status;
+    if (status !== "starting") delete run.dto.queueInfo;
     if (extra?.sessionId) { run.dto.sessionId = extra.sessionId; run.sessionId = extra.sessionId; }
     if (extra?.error !== undefined) run.dto.error = extra.error;
     if (extra?.completedAt !== undefined) run.dto.completedAt = extra.completedAt;
@@ -864,6 +1039,7 @@ export class ExternalAgentRuntime {
 
   private appendText(run: ActiveRun, column: "final_text" | "thinking_text", delta: string): void {
     if (!delta) return;
+    if (column === "final_text") run.finalTextChars = (run.finalTextChars ?? 0) + delta.length;
     run.dto.outputCursor += delta.length;
     this.db.connection.prepare(`UPDATE external_agent_runs SET ${column} = ${column} || ?, output_cursor=? WHERE id = ?`)
       .run(delta, run.dto.outputCursor, run.dto.runId);
@@ -886,7 +1062,7 @@ export class ExternalAgentRuntime {
     const tools = this.readTools(run.dto.runId);
     const index = tools.findIndex((item) => item.id === tool.id);
     if (index >= 0) tools[index] = { ...tools[index], ...tool };
-    else tools.push(tool);
+    else { tools.push(tool); run.toolCalls = (run.toolCalls ?? 0) + 1; }
     this.writeTools(run, tools);
   }
 
@@ -896,7 +1072,7 @@ export class ExternalAgentRuntime {
     const previous = index >= 0 ? tools[index]! : { id, tool: "tool", summary: id, status: "running" as const };
     const next: StoredTool = { ...previous, ...patch };
     if (index >= 0) tools[index] = next;
-    else tools.push(next);
+    else { tools.push(next); run.toolCalls = (run.toolCalls ?? 0) + 1; }
     this.writeTools(run, tools);
     return next;
   }
@@ -1180,61 +1356,322 @@ export class ExternalAgentRuntime {
     return [request.text, fileContext].filter(Boolean).join("\n\n");
   }
 
+  private taskTitle(taskId: string): string | undefined {
+    try {
+      return this.db.getTask(taskId)?.title?.trim() || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * 同工作区串行：ACP Agent 以工作目录为会话锁，两个进程同时打开同一工作区
+   * 会互相报 `lock acquisition failed`。这里按 `agentId:归一化 cwd` 做 FIFO，
+   * 后来者保持 starting 排队，拿到锁才 spawn。
+   *
+   * 返回值 = 本次是否持有锁。排队期间被取消时返回 false（解构时不占用下一轮）。
+   */
+  private async acquireWorkspaceGate(run: ActiveRun): Promise<boolean> {
+    const key = `${run.dto.agentId}:${resolvePath(run.dto.cwd).toLowerCase()}`;
+    run.workspaceKey = key;
+    let gate = this.workspaceGates.get(key);
+    if (!gate) {
+      gate = { waiters: [] };
+      this.workspaceGates.set(key, gate);
+    }
+    if (!gate.holder) {
+      gate.holder = { runId: run.dto.runId, taskId: run.dto.taskId };
+      return true;
+    }
+    const blocking = gate.holder;
+    const blockingTaskTitle = this.taskTitle(blocking.taskId);
+    const waiter: WorkspaceGateWaiter = {
+      runId: run.dto.runId,
+      taskId: run.dto.taskId,
+      granted: false,
+      wake: () => {},
+    };
+    const wait = new Promise<void>((resolve) => { waiter.wake = resolve; });
+    gate.waiters.push(waiter);
+    const position = gate.waiters.length;
+    run.dto.queueInfo = {
+      blockingRunId: blocking.runId,
+      position,
+      ...(blockingTaskTitle ? { blockingTaskTitle } : {}),
+    };
+    const ahead = Math.max(0, position - 1);
+    this.emit(run, {
+      type: "thinking_delta",
+      taskId: run.dto.taskId,
+      messageId: run.dto.assistantMessageId,
+      delta: `\n正在等待同工作区会话${blockingTaskTitle ? `「${blockingTaskTitle}」` : ""}退出${ahead ? `（前面还有 ${ahead} 个）` : ""}；上一轮 ACP 进程退出后自动开始。\n`,
+    });
+    await wait;
+    delete run.dto.queueInfo;
+    return waiter.granted;
+  }
+
+  /** 释放工作区锁并把锁交给下一个等待者；无人等待则清掉空 gate。 */
+  private releaseWorkspaceGate(run: ActiveRun): void {
+    const key = run.workspaceKey;
+    if (!key) return;
+    const gate = this.workspaceGates.get(key);
+    if (!gate || gate.holder?.runId !== run.dto.runId) return;
+    const next = gate.waiters.shift();
+    if (!next) {
+      this.workspaceGates.delete(key);
+      return;
+    }
+    gate.holder = { runId: next.runId, taskId: next.taskId };
+    next.granted = true;
+    next.wake();
+  }
+
+  /** 排队中的 run 被取消：立刻出队并唤醒它走取消收尾（不占用锁）。 */
+  private cancelWorkspaceWait(run: ActiveRun): void {
+    const key = run.workspaceKey;
+    if (!key) return;
+    const gate = this.workspaceGates.get(key);
+    if (!gate) return;
+    const index = gate.waiters.findIndex((item) => item.runId === run.dto.runId);
+    if (index < 0) {
+      if (gate.holder?.runId === run.dto.runId) return;
+      return;
+    }
+    const [waiter] = gate.waiters.splice(index, 1);
+    waiter?.wake();
+  }
+
+  /**
+   * 退出屏障：子进程必须真正退出后才释放工作区锁（Windows 上子孙进程可能仍持有
+   * 工作区文件句柄）。先让进程自行退出，超时再走平台进程树终止兜底。
+   * 返回 true 表示本次走了强制终止。
+   */
+  private async closeChildProcess(child: ChildProcessWithoutNullStreams | undefined): Promise<boolean> {
+    if (!child) return false;
+    if (child.exitCode !== null || child.signalCode !== null) return false;
+    const graceful = waitForProcessExit(child, EXIT_BARRIER_GRACE_MS);
+    try { child.kill(); } catch { /* 已退出 */ }
+    if (await graceful) return false;
+    killProcessTree(child, {
+      childEscalation: { signal: "SIGKILL", afterMs: 1_000 },
+      unrefEscalation: false,
+    });
+    await waitForProcessExit(child, Math.max(250, EXIT_BARRIER_TIMEOUT_MS - EXIT_BARRIER_GRACE_MS));
+    return true;
+  }
+
+  private pooledKey(manifest: Manifest, cwd: string): string {
+    return `${manifest.id}:${resolvePath(cwd).toLowerCase()}`;
+  }
+
+  /**
+   * 取得该工作区的常驻 ACP 进程；命中池时跳过 spawn / initialize，
+   * 同 session 更是直接复用（零 resume / load 重放）。
+   */
+  private async acquirePooledProcess(manifest: Manifest, run: ActiveRun): Promise<PooledAcpProcess> {
+    const key = this.pooledKey(manifest, run.dto.cwd);
+    let entry = this.pooledProcesses.get(key);
+    if (entry) {
+      const wantedSession = run.continuation?.sessionId;
+      const switchingSession = Boolean(entry.sessionId) && entry.sessionId !== wantedSession;
+      const staleRuntime = Boolean(entry.runtimeKey) && Boolean(run.runtimeKey) && entry.runtimeKey !== run.runtimeKey;
+      // 进程已死 / 仍忙 / CLI 已变更 / 要换 session 但 Agent 不支持 close：整份摘除后冷启。
+      if (entry.closed || entry.busy || staleRuntime || (switchingSession && !entry.canClose)) {
+        await this.shutdownPooledProcess(entry);
+        entry = undefined;
+      }
+    }
+    if (!entry) {
+      entry = await this.startPooledProcess(key, manifest, run.dto.cwd, run.runtimeKey);
+      this.pooledProcesses.set(key, entry);
+      try {
+        await entry.ready;
+      } catch (error) {
+        await this.shutdownPooledProcess(entry);
+        throw error;
+      }
+    }
+    if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = undefined; }
+    entry.busy = true;
+    entry.activeRun = run;
+    entry.lastUsedAt = Date.now();
+    run.process = entry.child;
+    return entry;
+  }
+
+  private async startPooledProcess(key: string, manifest: Manifest, cwd: string, runtimeKey?: string): Promise<PooledAcpProcess> {
+    const child = this.launch(manifest, cwd);
+    const devinCompatibility = manifest.id === "devin";
+    let resolveReady: (value: acp.InitializeResponse) => void = () => {};
+    let rejectReady: (error: unknown) => void = () => {};
+    let resolveShutdown: () => void = () => {};
+    const ready = new Promise<acp.InitializeResponse>((resolve, reject) => {
+      resolveReady = resolve;
+      rejectReady = reject;
+    });
+    // 首个 run 之前进程就崩掉时，ready 的拒绝必须有人接住，避免 unhandled rejection。
+    ready.catch(() => {});
+    const shutdown = new Promise<void>((resolve) => { resolveShutdown = resolve; });
+    const entry: PooledAcpProcess = {
+      key,
+      manifest,
+      child,
+      canClose: false,
+      closed: false,
+      busy: true,
+      runtimeKey,
+      lastUsedAt: Date.now(),
+      stderr: "",
+      ready,
+      readyResolve: resolveReady,
+      readyReject: rejectReady,
+      shutdown,
+      shutdownResolve: resolveShutdown,
+      exited: Promise.resolve(),
+    };
+    child.stderr.on("data", (chunk: Buffer) => {
+      entry.stderr += chunk.toString("utf8");
+      if (entry.stderr.length > 16_000) entry.stderr = entry.stderr.slice(-16_000);
+    });
+    child.on("error", (error) => {
+      entry.stderr += `\n${error.message}`;
+    });
+    const stream = acp.ndJsonStream(
+      Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
+      Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
+    );
+    const client = acp.client({ name: devinCompatibility ? "windsurf" : "MyBuddy" })
+      .onRequest(acp.methods.client.session.requestPermission, (requestCtx) => {
+        const run = entry.activeRun;
+        return run
+          ? this.handlePermission(run, requestCtx.params)
+          : Promise.resolve({ outcome: { outcome: "cancelled" as const } });
+      })
+      .onNotification(acp.methods.client.session.update, (notifyCtx) => {
+        const run = entry.activeRun;
+        if (!run || run.replayingHistory || !entry.sessionId || notifyCtx.params.sessionId !== entry.sessionId) return;
+        this.handleSessionUpdate(run, notifyCtx.params.update);
+      });
+    if (devinCompatibility) {
+      client.onRequest(
+        "_cognition.ai/request_diagnostics",
+        parseExtensionParams,
+        () => ({}),
+      );
+    }
+    entry.exited = client.connectWith(stream, async (ctx) => {
+      const initialized = await ctx.request(acp.methods.agent.initialize, {
+        protocolVersion: acp.PROTOCOL_VERSION,
+        clientCapabilities: devinCompatibility
+          ? { _meta: { "cognition.ai/requestDiagnostics": true } }
+          : {},
+        ...(devinCompatibility ? {
+          clientInfo: {
+            name: "windsurf",
+            version: process.env.MYBUDDY_DEVIN_WINDSURF_VERSION?.trim() || DEFAULT_DEVIN_WINDSURF_VERSION,
+          },
+        } : {}),
+      });
+      entry.ctx = ctx;
+      entry.initialized = initialized;
+      entry.canClose = initialized.agentCapabilities?.sessionCapabilities?.close != null;
+      entry.readyResolve(initialized);
+      // 连接保持打开，直到空闲回收 / 换进程 / 应用退出；job 由 execute 在锁内直接驱动。
+      await entry.shutdown;
+    }).catch((error) => {
+      entry.readyReject(error);
+      entry.closed = true;
+    }).finally(() => {
+      entry.closed = true;
+      if (this.pooledProcesses.get(key) === entry) this.pooledProcesses.delete(key);
+      void this.closeChildProcess(entry.child);
+    });
+    return entry;
+  }
+
+  /** 关闭并等待常驻进程退出；退出屏障保证下一轮同工作区 spawn 不撞文件锁。 */
+  private async shutdownPooledProcess(entry: PooledAcpProcess): Promise<void> {
+    if (this.pooledProcesses.get(entry.key) === entry) this.pooledProcesses.delete(entry.key);
+    if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = undefined; }
+    const firstShutdown = !entry.shutdownDone;
+    entry.shutdownDone = true;
+    // 优雅关闭：先 session/close 释放工作区锁（SourceHarness 关闭即 drop session），
+    // 再关连接/杀进程；1s 内没回应就交给进程退出兜底，绝不让回收卡住。
+    if (firstShutdown && entry.ctx && entry.sessionId && entry.canClose && !entry.closed) {
+      const closingSessionId = entry.sessionId;
+      try {
+        await Promise.race([
+          entry.ctx.request(acp.methods.agent.session.close, { sessionId: closingSessionId }),
+          sleep(1_000),
+        ]);
+        if (entry.sessionId === closingSessionId) entry.sessionId = undefined;
+      } catch { /* 进程退出是最终兜底 */ }
+    }
+    entry.shutdownResolve();
+    await Promise.race([
+      entry.exited.catch(() => {}),
+      sleep(EXIT_BARRIER_TIMEOUT_MS + EXIT_BARRIER_GRACE_MS),
+    ]);
+    const forced = await this.closeChildProcess(entry.child);
+    if (forced) entry.forceKilled = true;
+  }
+
+  private armPooledIdleTimer(entry: PooledAcpProcess): void {
+    if (entry.idleTimer) clearTimeout(entry.idleTimer);
+    entry.idleTimer = setTimeout(() => {
+      entry.idleTimer = undefined;
+      void this.shutdownPooledProcess(entry);
+    }, this.poolIdleTtlMs);
+    entry.idleTimer.unref?.();
+  }
+
+  /** 关闭全部常驻进程并等它们退出（换 Agent 版本 / 测试冷启路径时使用）。 */
+  private async resetPooledProcesses(): Promise<void> {
+    for (const entry of [...this.pooledProcesses.values()]) {
+      await this.shutdownPooledProcess(entry);
+    }
+  }
+
   private async execute(run: ActiveRun, manifest: Manifest, request: ExternalAgentPromptRequest): Promise<void> {
     const startedAt = run.dto.startedAt;
-    const workspaceBefore = await snapshotWorkspace(run.dto.cwd);
-    let stderr = "";
+    let workspaceBefore: Map<string, string> | null = null;
     let authMethodsSeen: acp.AuthMethod[] = [];
+    let gateHeld = false;
+    let pooled: PooledAcpProcess | undefined;
     try {
       if (run.cancelled) { this.recordCancellation(run, "unconfirmed"); return; }
+      gateHeld = await this.acquireWorkspaceGate(run);
+      if (!gateHeld) { this.recordCancellation(run, "unconfirmed"); return; }
+      // 排队期间被取消：锁已拿到但本轮不执行，finally 里立刻让给下一个同工作区 run。
+      if (run.cancelled) { this.recordCancellation(run, "unconfirmed"); return; }
+      workspaceBefore = await snapshotWorkspace(run.dto.cwd);
       run.runtimeKey = this.runtimeKey(manifest, true);
-      const child = this.launch(manifest, run.dto.cwd);
-      run.process = child;
-      child.stderr.on("data", (chunk: Buffer) => {
-        stderr += chunk.toString("utf8");
-        if (stderr.length > 16_000) stderr = stderr.slice(-16_000);
-      });
-      child.on("error", (error) => {
-        stderr += `\n${error.message}`;
-      });
-      const stream = acp.ndJsonStream(
-        Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
-        Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
-      );
-      const devinCompatibility = manifest.id === "devin";
-      const client = acp.client({ name: devinCompatibility ? "windsurf" : "MyBuddy" })
-        .onRequest(acp.methods.client.session.requestPermission, (ctx) => this.handlePermission(run, ctx.params))
-        .onNotification(acp.methods.client.session.update, (ctx) => {
-          if (!run.sessionId || ctx.params.sessionId !== run.sessionId || run.replayingHistory) return;
-          this.handleSessionUpdate(run, ctx.params.update);
-        });
-      if (devinCompatibility) {
-        client.onRequest(
-          "_cognition.ai/request_diagnostics",
-          parseExtensionParams,
-          () => ({}),
-        );
-      }
-
-      await client.connectWith(stream, async (ctx) => {
-        run.context = ctx;
-        const initialized = await ctx.request(acp.methods.agent.initialize, {
-          protocolVersion: acp.PROTOCOL_VERSION,
-          clientCapabilities: devinCompatibility
-            ? { _meta: { "cognition.ai/requestDiagnostics": true } }
-            : {},
-          ...(devinCompatibility ? {
-            clientInfo: {
-              name: "windsurf",
-              version: process.env.MYBUDDY_DEVIN_WINDSURF_VERSION?.trim() || DEFAULT_DEVIN_WINDSURF_VERSION,
-            },
-          } : {}),
-        });
+      pooled = await this.acquirePooledProcess(manifest, run);
+      run.process = pooled.child;
+      run.context = pooled.ctx;
+      const pooledEntry = pooled;
+      const ctx = pooled.ctx!;
+      const initialized = pooled.initialized!;
+      {
         run.capability = this.observeHandshake(manifest, run.runtimeKey, initialized);
         const canResume = initialized.agentCapabilities?.sessionCapabilities?.resume != null;
         const canLoad = initialized.agentCapabilities?.loadSession === true;
         this.setCapabilities(run, canResume || canLoad);
         if (run.cancelled) return;
+
+        // 常驻进程内换 session：先关旧 session（SourceHarness 的 session/close 会 drop
+        // session 并立即释放工作区锁），再打开本轮目标 session。
+        if (pooledEntry.sessionId && pooledEntry.sessionId !== run.continuation?.sessionId) {
+          const closingSessionId = pooledEntry.sessionId;
+          pooledEntry.sessionId = undefined;
+          try {
+            await ctx.request(acp.methods.agent.session.close, { sessionId: closingSessionId });
+          } catch (error) {
+            pooledEntry.closeFailed = true;
+            throw error;
+          }
+        }
 
         const additionalDirectories = (request.additionalDirectories ?? [])
           .map((value) => value.trim())
@@ -1249,7 +1686,14 @@ export class ExternalAgentRuntime {
         const openSession = async (): Promise<{ sessionId: string; configOptions: acp.SessionConfigOption[] | null | undefined }> => {
           if (run.continuation) {
             const continuedSessionId = run.continuation.sessionId;
-            run.sessionId = continuedSessionId;
+            // 续链凭证先落库：即使 resume/load 本身失败，下一轮仍能无缝续接原 session。
+            this.persistSessionId(run, continuedSessionId);
+            // 常驻进程里这个 session 已经打开：直接进 prompt，跳过 resume/load 重放。
+            if (pooledEntry.sessionId === continuedSessionId) {
+              this.setContinuationMode(run, "resume");
+              this.observeRun(run, { sessionRecovery: "resume-observed" });
+              return { sessionId: continuedSessionId, configOptions: undefined };
+            }
             if (canResume) {
               const resumed = await ctx.request(acp.methods.agent.session.resume, { sessionId: continuedSessionId, ...sessionRequest });
               this.setContinuationMode(run, "resume");
@@ -1271,11 +1715,13 @@ export class ExternalAgentRuntime {
             } else {
               const created = await ctx.request(acp.methods.agent.session.new, sessionRequest);
               this.setContinuationMode(run, "fallback_new");
+              this.persistSessionId(run, created.sessionId);
               return { sessionId: created.sessionId, configOptions: created.configOptions };
             }
           }
           const created = await ctx.request(acp.methods.agent.session.new, sessionRequest);
           this.setContinuationMode(run, "new");
+          this.persistSessionId(run, created.sessionId);
           return { sessionId: created.sessionId, configOptions: created.configOptions };
         };
 
@@ -1284,9 +1730,30 @@ export class ExternalAgentRuntime {
         // methods are excluded because they demand a TUI the user must run.
         const agentAuthMethods = (initialized.authMethods ?? []).filter((method) => !isTerminalAuthMethod(method));
         authMethodsSeen = initialized.authMethods ?? [];
+        // 用户可能在外部终端开着同一工作区的 ACP 会话：锁冲突短暂退避后重试，
+        // 期间响应取消；两次仍失败才把结构化锁错误抛给上层。
+        const openSessionWithLockRetry = async (): Promise<{ sessionId: string; configOptions: acp.SessionConfigOption[] | null | undefined }> => {
+          for (let attempt = 0; ; attempt += 1) {
+            try {
+              return await openSession();
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error);
+              const backoff = WORKSPACE_LOCK_BACKOFF_MS[attempt];
+              if (!isWorkspaceLockError(message) || backoff === undefined || run.cancelled) throw error;
+              this.emit(run, {
+                type: "thinking_delta",
+                taskId: run.dto.taskId,
+                messageId: run.dto.assistantMessageId,
+                delta: `\n工作目录正被外部 ACP 会话占用，${Math.round(backoff / 1000)} 秒后重试（${attempt + 1}/${WORKSPACE_LOCK_BACKOFF_MS.length}）…\n`,
+              });
+              await sleep(backoff);
+              if (run.cancelled) throw error;
+            }
+          }
+        };
         let openedSession: { sessionId: string; configOptions: acp.SessionConfigOption[] | null | undefined };
         try {
-          openedSession = await openSession();
+          openedSession = await openSessionWithLockRetry();
         } catch (error) {
           const method = agentAuthMethods[0];
           if (run.cancelled || !method) throw error;
@@ -1297,9 +1764,10 @@ export class ExternalAgentRuntime {
             delta: `\n${manifest.name} 需要认证，正在尝试「${method.name}」…\n`,
           });
           await ctx.request(acp.methods.agent.authenticate, { methodId: method.id });
-          openedSession = await openSession();
+          openedSession = await openSessionWithLockRetry();
         }
         const sessionId = openedSession.sessionId;
+        pooledEntry.sessionId = sessionId;
 
         // 建会话后、prompt 前应用用户在「设置 → ACP 管理」保存的会话选项（模型/模式等）；
         // 单项失败仅在思考流里提示，不阻断任务。
@@ -1326,28 +1794,72 @@ export class ExternalAgentRuntime {
           modelName: `${run.dto.agentName} · ACP${suffix}`,
         });
 
-        const promptResponse = await ctx.request(acp.methods.agent.session.prompt, {
-          sessionId,
-          prompt: [{ type: "text", text: this.executionPrompt(request) }],
-        });
-
-        if (promptResponse.usage) {
-          this.recordUsage(run, promptResponse.usage);
-          this.observeRun(run, { usage: run.capability?.usage === "context" || run.capability?.usage === "context-and-turn" ? "context-and-turn" : "turn" });
+        // 单 run 多轮：触达 ACP 单轮预算（max_turn_requests / max_tokens）时，
+        // 在同一连接、同一 session 上直接续发 prompt，零重启、零重抢锁。
+        let promptText = this.executionPrompt(request);
+        let stopReason: string | undefined;
+        let promptedTurns = 0;
+        for (;;) {
+          if (run.cancelled) break;
+          const cursorBefore = run.dto.outputCursor;
+          const promptResponse = await ctx.request(acp.methods.agent.session.prompt, {
+            sessionId,
+            prompt: [{ type: "text", text: promptText }],
+          });
+          promptedTurns += 1;
+          stopReason = promptResponse.stopReason;
+          if (promptResponse.usage) {
+            this.recordUsage(run, promptResponse.usage, promptedTurns > 1);
+            this.observeRun(run, { usage: run.capability?.usage === "context" || run.capability?.usage === "context-and-turn" ? "context-and-turn" : "turn" });
+          }
+          if (stopReason === "cancelled") { this.recordCancellation(run, "agent-confirmed"); break; }
+          if (run.cancelled) { this.recordCancellation(run, "unconfirmed"); break; }
+          // 进展守卫：本段必须真的产出文本或工具事件，否则不进入自动续跑（防死循环）。
+          const progressed = run.dto.outputCursor > cursorBefore;
+          if (isExternalAgentBudgetStopReason(stopReason)) {
+            const continued = run.dto.autoContinueCount ?? 0;
+            if (progressed && continued < MAX_AUTO_CONTINUES) {
+              const next = continued + 1;
+              this.setAutoContinueCount(run, next);
+              this.emit(run, {
+                type: "thinking_delta",
+                taskId: run.dto.taskId,
+                messageId: run.dto.assistantMessageId,
+                delta: `\n[自动续跑 ${next}/${MAX_AUTO_CONTINUES}] 触达单轮上限，继续完成未尽步骤…\n`,
+              });
+              promptText = AUTO_CONTINUE_PROMPT;
+              continue;
+            }
+            break;
+          }
+          // 无正文收尾兜底：Agent 只跑了工具就 end_turn，补一次轻量收口（每 run 最多一次），
+          // 避免出现「几十次工具调用 + 空白气泡」。
+          if (stopReason === "end_turn" && !run.emptyReplyNudged && (run.finalTextChars ?? 0) === 0 && (run.toolCalls ?? 0) > 0) {
+            run.emptyReplyNudged = true;
+            this.emit(run, {
+              type: "thinking_delta",
+              taskId: run.dto.taskId,
+              messageId: run.dto.assistantMessageId,
+              delta: "\n[自动收口] 本轮只有工具执行、没有文字结论，正在补一次简短总结…\n",
+            });
+            promptText = EMPTY_REPLY_NUDGE_PROMPT;
+            continue;
+          }
+          break;
         }
-        if (promptResponse.stopReason === "cancelled") this.recordCancellation(run, "agent-confirmed");
-        else if (run.cancelled) this.recordCancellation(run, "unconfirmed");
+        run.promptFinished = true;
+        if (stopReason) this.setStopReason(run, stopReason);
 
         // File/artifact reconciliation is part of the execution commit. Do it before
         // assistant_end so completion does not cause a second layout jump.
         try {
-          const artifactRefs = await this.emitWorkspaceChanges?.(run.dto.taskId, run.dto.assistantMessageId, workspaceBefore) ?? [];
+          const artifactRefs = await this.emitWorkspaceChanges?.(run.dto.taskId, run.dto.assistantMessageId, workspaceBefore ?? new Map()) ?? [];
           this.setWorkspaceObservation(run, artifactRefs);
         } catch (error) {
           console.warn("[ExternalAgentRuntime] workspace change capture failed", error);
         }
         const completedAt = Date.now();
-        const cancelled = run.cancelled || promptResponse.stopReason === "cancelled";
+        const cancelled = run.cancelled || stopReason === "cancelled";
         this.setRecovery(run, "none");
         this.updateRun(run, cancelled ? "cancelled" : "completed", { completedAt });
         this.emit(run, {
@@ -1357,31 +1869,42 @@ export class ExternalAgentRuntime {
           durationMs: completedAt - startedAt,
           ...(cancelled ? { cancelled: true } : {}),
         });
-      });
+      }
     } catch (error) {
-      try {
-        const artifactRefs = await this.emitWorkspaceChanges?.(run.dto.taskId, run.dto.assistantMessageId, workspaceBefore) ?? [];
-        this.setWorkspaceObservation(run, artifactRefs);
-      } catch (captureError) {
-        console.warn("[ExternalAgentRuntime] workspace change capture failed", captureError);
+      if (workspaceBefore) {
+        try {
+          const artifactRefs = await this.emitWorkspaceChanges?.(run.dto.taskId, run.dto.assistantMessageId, workspaceBefore) ?? [];
+          this.setWorkspaceObservation(run, artifactRefs);
+        } catch (captureError) {
+          console.warn("[ExternalAgentRuntime] workspace change capture failed", captureError);
+        }
       }
       const completedAt = Date.now();
       const message = error instanceof Error ? error.message : String(error);
-      const detail = stderr.trim();
-      let authHint = "";
-      if (!run.cancelled && authMethodsSeen.length) {
-        const terminalNames = authMethodsSeen.filter(isTerminalAuthMethod).map((method) => method.name);
-        const agentNames = authMethodsSeen.filter((method) => !isTerminalAuthMethod(method)).map((method) => method.name);
-        if (terminalNames.length && !agentNames.length) {
-          authHint = `\n提示：${manifest.name} 要求先在本机终端完成登录（${terminalNames.join("、")}），请运行对应 CLI 登录后重试。`;
-        } else if (agentNames.length) {
-          authHint = `\n提示：${manifest.name} 声明了认证方式（${agentNames.join("、")}）；若刚才未完成登录，请重试或先运行对应 CLI 登录。`;
-        }
+      const detail = (pooled?.stderr ?? "").trim();
+      // 结构化失败：主气泡只留一行中文原因 + 下一步动作，完整 stderr 去噪后进「诊断详情」。
+      const failure = classifyExternalAgentError({
+        message,
+        stderr: detail,
+        agentName: manifest.name,
+        authMethods: authMethodsSeen.map((method) => method.name),
+      });
+      const full = failure.hint ? `${failure.message}\n${failure.hint}` : failure.message;
+      if (!run.cancelled) this.recordFailureDetails(run, failure);
+      // 失败不否定原 session：续链使用的 sessionId 在 spawn 前就已知，
+      // resume/load 本身失败（例如工作区锁冲突）时仍要把凭证落库，
+      // 否则界面会把可续聊的 run 误标成「需新执行」。
+      const attemptedSessionId = run.dto.sessionId ?? run.sessionId ?? run.continuation?.sessionId;
+      const recoverableSessionId = attemptedSessionId && !isUnrecoverableSessionError(message)
+        ? attemptedSessionId : undefined;
+      if (!run.cancelled && recoverableSessionId && !run.dto.sessionId) {
+        this.persistSessionId(run, recoverableSessionId);
       }
-      const full = detail ? `${message}${authHint}\n${detail.slice(-4000)}` : `${message}${authHint}`;
+      const sessionResumable = Boolean(recoverableSessionId)
+        && (run.dto.capabilities.resumeSupported || Boolean(run.continuation));
       if (run.cancelled) {
         this.setRecovery(run, "none");
-      } else if (run.dto.sessionId && run.dto.capabilities.resumeSupported) {
+      } else if (sessionResumable) {
         this.setRecovery(run, "resume-available", "外部子任务执行失败，但原 session 可恢复；续聊前请先核对已产生的输出和产物。");
       } else {
         this.setRecovery(run, "new-run-required", "外部子任务执行失败且没有可恢复 session；请核对已有输出/产物后新建执行。");
@@ -1404,18 +1927,21 @@ export class ExternalAgentRuntime {
         pending.resolve({ outcome: { outcome: "cancelled" } });
       }
       run.dto.pendingPermissions = [];
-      const child = run.process;
-      if (child && child.exitCode === null && child.signalCode === null) {
-        // Retain ownership while kill is pending, including cancelled runs hidden by active().
-        child.once("close", (_code, signal) => {
-          if (run.cancelled) this.recordCancellation(run, run.terminatedLocally && signal ? "process-terminated" : "unconfirmed");
-          this.activeRuns.delete(run.dto.runId);
-        });
-        try { child.kill(); } catch { /* keep ownership until the process closes */ }
-      } else {
-        if (run.cancelled) this.recordCancellation(run, run.terminatedLocally && child?.signalCode ? "process-terminated" : "unconfirmed");
-        this.activeRuns.delete(run.dto.runId);
+      if (run.cancelKillTimer) { clearTimeout(run.cancelKillTimer); run.cancelKillTimer = undefined; }
+      if (pooled) {
+        // 常驻进程回收：正常结束交还空闲；崩溃/换 claim 失败/取消未收口时整份摘除。
+        pooled.activeRun = undefined;
+        pooled.busy = false;
+        pooled.lastUsedAt = Date.now();
+        if (pooled.closed || pooled.closeFailed || (run.cancelled && !run.promptFinished)) {
+          await this.shutdownPooledProcess(pooled);
+        } else {
+          this.armPooledIdleTimer(pooled);
+        }
       }
+      if (run.cancelled) this.recordCancellation(run, run.terminatedLocally ? "process-terminated" : "unconfirmed");
+      this.activeRuns.delete(run.dto.runId);
+      if (gateHeld) this.releaseWorkspaceGate(run);
     }
   }
 
@@ -1424,6 +1950,8 @@ export class ExternalAgentRuntime {
     if (!runs.length) return { ok: false, message: "没有运行中的 ACP Agent" };
     await Promise.all(runs.map(async (run) => {
       run.cancelled = true;
+      // 还在工作区队列里：立刻出队，不占用下一个等待者的时间片。
+      this.cancelWorkspaceWait(run);
       this.recordCancellation(run, "requested");
       this.setRecovery(run, "none");
       // Cancellation is a terminal user decision. Persist it immediately so a slow
@@ -1441,9 +1969,13 @@ export class ExternalAgentRuntime {
           await run.context.notify(acp.methods.agent.session.cancel, { sessionId: run.dto.sessionId });
         }
       } catch { /* process kill below is final fallback */ }
-      setTimeout(() => {
+      // Agent 在 1200ms 内没有收口才强杀；配合退出屏障，池项会被摘除而不是留半死进程。
+      const timer = setTimeout(() => {
+        if (run.promptFinished) return;
         try { if (run.process?.kill()) run.terminatedLocally = true; } catch { /* best effort */ }
-      }, 1200).unref?.();
+      }, 1200);
+      timer.unref?.();
+      run.cancelKillTimer = timer;
     }));
     return { ok: true, message: `已请求停止 ${runs.length} 个 ACP Agent` };
   }
@@ -1455,7 +1987,7 @@ export class ExternalAgentRuntime {
              final_text, thinking_text, tools_json, started_at, completed_at, error,
              continued_from_run_id, continuation_mode, output_cursor, artifact_refs_json,
              resume_supported, cancel_supported, cancellation_evidence, verification_status, recovery_state, recovery_message,
-             usage_json
+             usage_json, stop_reason, auto_continue_count, error_kind, error_detail
         FROM external_agent_runs WHERE task_id=? ORDER BY started_at ASC
     `).all(taskId) as Array<Record<string, unknown>>;
     const runs: ExternalAgentRunDto[] = [];
@@ -1514,6 +2046,10 @@ export class ExternalAgentRuntime {
         continuedFromRunId: row.continued_from_run_id ? String(row.continued_from_run_id) : undefined,
         continuationMode: row.continuation_mode ? String(row.continuation_mode) as ExternalAgentContinuationMode : undefined,
         usage: storedUsage(row.usage_json),
+        ...(row.stop_reason ? { stopReason: String(row.stop_reason) } : {}),
+        ...(Number(row.auto_continue_count ?? 0) > 0 ? { autoContinueCount: Number(row.auto_continue_count) } : {}),
+        ...(row.error_kind ? { errorKind: String(row.error_kind) as ExternalAgentErrorKind } : {}),
+        ...(row.error_detail ? { errorDiagnostic: String(row.error_detail) } : {}),
       };
       runs.push(run);
       let attachments: Array<{ name: string; path?: string }> = [];
@@ -1558,6 +2094,10 @@ export class ExternalAgentRuntime {
           verificationStatus: run.verification.status,
           outputCursor: run.outputCursor,
           usage: run.usage,
+          ...(run.stopReason ? { stopReason: run.stopReason } : {}),
+          ...(run.autoContinueCount ? { autoContinueCount: run.autoContinueCount } : {}),
+          ...(run.errorKind ? { errorKind: run.errorKind } : {}),
+          ...(run.errorDiagnostic ? { errorDiagnostic: run.errorDiagnostic } : {}),
         },
         createdAt: run.startedAt + 1,
         durationMs: run.completedAt ? Math.max(0, run.completedAt - run.startedAt) : undefined,
@@ -1571,12 +2111,22 @@ export class ExternalAgentRuntime {
 
   dispose(): void {
     this.disposed = true;
+    for (const entry of this.pooledProcesses.values()) {
+      if (entry.idleTimer) clearTimeout(entry.idleTimer);
+      entry.idleTimer = undefined;
+      entry.closed = true;
+      entry.shutdownResolve();
+      try { entry.child.kill(); } catch { /* best effort */ }
+    }
+    this.pooledProcesses.clear();
     for (const run of this.activeRuns.values()) {
       run.cancelled = true;
+      if (run.cancelKillTimer) clearTimeout(run.cancelKillTimer);
       try { run.process?.kill(); } catch { /* best effort */ }
     }
     for (const pending of this.permissions.values()) pending.resolve({ outcome: { outcome: "cancelled" } });
     this.permissions.clear();
+    this.workspaceGates.clear();
     this.activeRuns.clear();
   }
 }

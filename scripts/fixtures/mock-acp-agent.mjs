@@ -4,13 +4,13 @@ import * as acp from "@agentclientprotocol/sdk";
 // Behavior is selected per spawned process so one fixture can exercise the
 // whole ExternalAgentRuntime matrix without extra files.
 const behavior = process.env.MOCK_ACP_BEHAVIOR || "default";
-const state = { authed: false, cancelled: false, cancelResolve: null };
+const state = { authed: false, cancelled: false, cancelResolve: null, promptCalls: 0, closedSessions: 0 };
 
 const capabilities = behavior === "load"
-  ? { loadSession: true }
+  ? { loadSession: true, sessionCapabilities: { close: {} } }
   : behavior === "neither"
     ? {}
-    : { loadSession: false, sessionCapabilities: { resume: {} } };
+    : { loadSession: false, sessionCapabilities: { resume: {}, close: {} } };
 
 const authMethods = behavior === "auth"
   ? [{ id: "mock-oauth", name: "Mock OAuth", description: "fixture auth method" }]
@@ -65,8 +65,18 @@ const app = acp.agent({ name: "mybuddy-mock-acp-agent" })
     if (behavior === "auth" && !state.authed) throw new Error("Authentication required");
     return { sessionId: "mock-session-1", configOptions };
   })
-  .onRequest(acp.methods.agent.session.resume, () => ({ configOptions }))
+  .onRequest(acp.methods.agent.session.resume, () => {
+    // 模拟 SourceHarness 的锁冲突：ACP 服务把它作为 JSON-RPC 错误返回（信息保留在 message 里）。
+    if (behavior === "resume-lock") {
+      throw new acp.RequestError(-32603, "Workspace already has an open SourceHarness session: locked");
+    }
+    return { configOptions };
+  })
   .onRequest(acp.methods.agent.session.load, () => ({ configOptions }))
+  .onRequest(acp.methods.agent.session.close, () => {
+    state.closedSessions += 1;
+    return {};
+  })
   .onRequest(acp.methods.agent.session.setConfigOption, (ctx) => {
     const { configId, value } = ctx.params;
     const option = configOptions.find((item) => item.id === configId);
@@ -81,9 +91,14 @@ const app = acp.agent({ name: "mybuddy-mock-acp-agent" })
     return { configOptions };
   })
   .onRequest(acp.methods.agent.session.prompt, async (ctx) => {
+    state.promptCalls += 1;
     if (behavior === "crash") {
       console.error("mock-crash-signal");
       process.exit(3);
+    }
+    // 单轮预算用尽但完全没有输出的场景：宿主必须靠进展守卫止损，不能无限续跑。
+    if (behavior === "max-turns-silent") {
+      return { stopReason: "max_turn_requests" };
     }
     if (behavior === "hang" || behavior === "ignore-cancel") {
       await new Promise((resolve) => {
@@ -92,11 +107,44 @@ const app = acp.agent({ name: "mybuddy-mock-acp-agent" })
       });
       return { stopReason: "cancelled" };
     }
+    if (behavior === "slow") {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      return { stopReason: "end_turn" };
+    }
 
     const notify = (update) => ctx.client.notify(acp.methods.client.session.update, {
       sessionId: ctx.params.sessionId,
       update,
     });
+
+    // 受控自动续跑：前两轮触达单轮上限（都带新文本增量），第三轮正常收尾。
+    if (behavior === "auto-continue") {
+      await notify({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: ` continuation-chunk-${state.promptCalls}` },
+      });
+      return state.promptCalls < 3
+        ? { stopReason: "max_turn_requests", usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 } }
+        : { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 } };
+    }
+
+    // 只有工具、没有正文的收尾：宿主应补一次轻量总结 prompt（且只补一次）。
+    if (behavior === "empty-final") {
+      if (state.promptCalls === 1) {
+        await notify({
+          sessionUpdate: "tool_call",
+          toolCallId: "tc-empty",
+          title: "Mock tool",
+          kind: "execute",
+          status: "completed",
+          rawInput: { cmd: "echo hi" },
+          rawOutput: { out: "hi" },
+        });
+        return { stopReason: "end_turn" };
+      }
+      await notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "nudged-summary-text" } });
+      return { stopReason: "end_turn" };
+    }
 
     // Exercise the Devin diagnostics shim end-to-end; a real non-Devin client
     // would reject this extension method.

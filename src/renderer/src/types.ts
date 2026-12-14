@@ -182,7 +182,7 @@ export interface ChatMessage {
   /** 生成本条消息的模型名 */
   modelName?: string;
   /** 外部 Agent（ACP）来源。存在时该助手消息不是 MyBuddy/Pi 主 Agent。 */
-  externalAgent?: { id: string; name: string; protocol: "acp"; runId?: string; continuationMode?: "new" | "resume" | "load" | "fallback_new"; sessionReady?: boolean; resumeSupported?: boolean; recoveryState?: import("../../shared/external-agent").DelegatedRunRecoveryState; verificationStatus?: import("../../shared/external-agent").DelegatedRunVerificationStatus; outputCursor?: number; usage?: import("../../shared/external-agent").DelegatedRunUsageDto; contextUsedTokens?: number; contextWindowTokens?: number };
+  externalAgent?: { id: string; name: string; protocol: "acp"; runId?: string; continuationMode?: "new" | "resume" | "load" | "fallback_new"; sessionReady?: boolean; resumeSupported?: boolean; recoveryState?: import("../../shared/external-agent").DelegatedRunRecoveryState; verificationStatus?: import("../../shared/external-agent").DelegatedRunVerificationStatus; outputCursor?: number; usage?: import("../../shared/external-agent").DelegatedRunUsageDto; contextUsedTokens?: number; contextWindowTokens?: number; stopReason?: string; autoContinueCount?: number; errorKind?: import("../../shared/external-agent").ExternalAgentErrorKind; errorDiagnostic?: string };
   createdAt: number;
   /** 助手消息是否仍在生成中 */
   streaming?: boolean;

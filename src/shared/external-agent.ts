@@ -53,6 +53,37 @@ export type ExternalAgentContinuationMode = "new" | "resume" | "load" | "fallbac
 export type DelegatedRunVerificationStatus = "not_verified" | "workspace_observed";
 export type DelegatedRunRecoveryState = "none" | "resume-available" | "new-run-required";
 
+/** ACP 失败的结构化分类（主进程 classifyExternalAgentError 产出，界面据此给原因与重试）。 */
+export type ExternalAgentErrorKind = "workspace_locked" | "auth_required" | "process_crashed" | "upstream_error" | "unknown";
+
+export const EXTERNAL_AGENT_ERROR_LABELS: Record<ExternalAgentErrorKind, string> = {
+  workspace_locked: "工作目录被占用",
+  auth_required: "需要登录",
+  process_crashed: "进程异常退出",
+  upstream_error: "上游请求失败",
+  unknown: "执行失败",
+};
+
+/**
+ * ACP PromptResponse.stopReason 里表示「单轮预算用尽、任务并未做完」的两个值。
+ * 宿主会在同一 session 上受控续跑；续跑次数用尽时 run 仍算传输完成，
+ * 但界面必须显示「已暂停（达轮次上限）」而不是「已完成」。
+ */
+export const EXTERNAL_AGENT_BUDGET_STOP_REASONS = ["max_turn_requests", "max_tokens"] as const;
+
+export function isExternalAgentBudgetStopReason(reason: string | undefined | null): boolean {
+  return Boolean(reason) && (EXTERNAL_AGENT_BUDGET_STOP_REASONS as readonly string[]).includes(reason!);
+}
+
+/** 同工作区排队信息：只在 run 等待工作区锁时存在，取得锁后立即清空。 */
+export interface ExternalAgentQueueInfoDto {
+  /** 正在占用该工作区的 run。 */
+  blockingRunId: string;
+  blockingTaskTitle?: string;
+  /** 1 = 下一个拿到锁。 */
+  position: number;
+}
+
 export interface DelegatedRunCapabilitiesDto {
   cancelSupported: boolean;
   resumeSupported: boolean;
@@ -334,6 +365,16 @@ export interface ExternalAgentRunDto {
   startedAt: number;
   completedAt?: number;
   error?: string;
+  /** 结构化失败分类；`error` 只保留一行中文原因。 */
+  errorKind?: ExternalAgentErrorKind;
+  /** 去噪后的 stderr/原始错误，供「诊断详情」折叠展示。 */
+  errorDiagnostic?: string;
+  /** ACP PromptResponse.stopReason（末轮）。用于区分「做完」与「触达轮次上限暂停」。 */
+  stopReason?: string;
+  /** 本 run 内由宿主发起的同 session 自动续跑次数。 */
+  autoContinueCount?: number;
+  /** 等待同工作区上一个 ACP 进程退出时的排队投影；取得锁后不存在。 */
+  queueInfo?: ExternalAgentQueueInfoDto;
   /** Monotonic cursor for streamed text/tool updates; consumers may poll from this watermark. */
   outputCursor: number;
   /** Artifact ids registered by MyBuddy for this delegated run's assistant message. */
@@ -378,6 +419,10 @@ export interface ExternalAgentUiEvent {
   usage?: DelegatedRunUsageDto;
   contextUsedTokens?: number;
   contextWindowTokens?: number;
+  stopReason?: string;
+  autoContinueCount?: number;
+  errorKind?: ExternalAgentErrorKind;
+  errorDiagnostic?: string;
   patch: AgentUiPatch;
 }
 

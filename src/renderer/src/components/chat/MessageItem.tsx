@@ -12,6 +12,7 @@ import { ChatReplyOutline } from "./ChatReplyOutline";
 import { DotsDeliveryLink } from "./DotsResult";
 import DotsTodoCard from "./DotsTodoCard";
 import { stripInjectedUserPromptTail, userPromptDisplayText } from "@shared/user-prompt-display";
+import { EXTERNAL_AGENT_ERROR_LABELS, isExternalAgentBudgetStopReason } from "@shared/external-agent";
 import { selectionLabelsFromPrompt } from "@shared/selection-display";
 import { requestUserInputDisplayText } from "@shared/request-user-input-fallback";
 import { useDismissOnClickOutside } from "@/hooks/useDismissOnClickOutside";
@@ -856,6 +857,16 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
                 {message.externalAgent.recoveryState === "resume-available" && <span className="assistant-source-badge">可恢复</span>}
                 {message.externalAgent.recoveryState === "new-run-required" && <span className="assistant-source-badge">需新执行</span>}
                 {message.externalAgent.verificationStatus === "workspace_observed" && <span className="assistant-source-badge" title="仅表示 MyBuddy 已观察工作目录并登记产物，不表示业务结果正确">工作目录已观察</span>}
+                {isExternalAgentBudgetStopReason(message.externalAgent.stopReason) && (
+                  <span className="assistant-source-badge" title="本轮触达 ACP 单轮预算或 Agent 循环保护，任务可能尚未做完；可点「继续」在同一 session 上接着跑">
+                    已暂停（达轮次上限）
+                  </span>
+                )}
+                {(message.externalAgent.autoContinueCount ?? 0) > 0 && (
+                  <span className="assistant-source-badge" title={`宿主在同一 ACP session 上自动续跑 ${message.externalAgent.autoContinueCount} 次`}>
+                    自动续跑 {message.externalAgent.autoContinueCount} 次
+                  </span>
+                )}
               </>
             ) : (
               message.dotsDelivery?.presentation === "report"
@@ -928,6 +939,20 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
 
           {/* 跟催消息自带待办引用时，给一排可直接操作的按钮，不用切到待办页。 */}
           {message.dotsTodo && <DotsTodoCard todo={message.dotsTodo} />}
+
+          {message.externalAgent?.errorDiagnostic && !message.streaming && (
+            <details className="msg-acp-diagnostic" style={{ margin: "8px 0 2px", fontSize: 12 }}>
+              <summary style={{ cursor: "pointer", opacity: 0.72 }}>
+                诊断详情
+                {message.externalAgent.errorKind
+                  ? ` · ${EXTERNAL_AGENT_ERROR_LABELS[message.externalAgent.errorKind] ?? message.externalAgent.errorKind}`
+                  : ""}
+              </summary>
+              <pre style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: 240, overflow: "auto", margin: "6px 0 0", opacity: 0.78 }}>
+                {message.externalAgent.errorDiagnostic}
+              </pre>
+            </details>
+          )}
 
           {!btw && !dotsReply && Boolean(message.externalAgent?.runId && message.externalAgent.resumeSupported === true) && !message.streaming && (
             <div className="msg-links">
