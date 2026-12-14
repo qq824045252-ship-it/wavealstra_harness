@@ -74,6 +74,10 @@ const app = acp.agent({ name: "mybuddy-mock-acp-agent" })
   })
   .onRequest(acp.methods.agent.session.load, () => ({ configOptions }))
   .onRequest(acp.methods.agent.session.close, () => {
+    // 宣告了 close 能力却拒绝执行：宿主应摘掉池项冷启，而不是让本轮 run 失败。
+    if (behavior === "close-fails") {
+      throw new acp.RequestError(-32603, "close is rejected by this mock");
+    }
     state.closedSessions += 1;
     return {};
   })
@@ -92,9 +96,30 @@ const app = acp.agent({ name: "mybuddy-mock-acp-agent" })
   })
   .onRequest(acp.methods.agent.session.prompt, async (ctx) => {
     state.promptCalls += 1;
+    const notify = (update) => ctx.client.notify(acp.methods.client.session.update, {
+      sessionId: ctx.params.sessionId,
+      update,
+    });
     if (behavior === "crash") {
       console.error("mock-crash-signal");
       process.exit(3);
+    }
+    // 第一轮往 stderr 写瞬态锁告警并成功收尾，第二轮在同一常驻进程上真的崩溃：
+    // 宿主的错误分类必须只看本轮的 stderr（复用进程时清零）。
+    if (behavior === "noise-then-crash") {
+      if (state.promptCalls === 1) {
+        console.error("lock acquisition failed: stale transient warning");
+        console.error("401 unauthorized: stale login banner");
+        await notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "noise-run-ok" } });
+        return { stopReason: "end_turn" };
+      }
+      console.error("mock-crash-signal");
+      process.exit(3);
+    }
+    // close 被拒绝的场景不需要权限交互：只产出一段正文后正常收尾。
+    if (behavior === "close-fails") {
+      await notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "close-fail-chunk" } });
+      return { stopReason: "end_turn" };
     }
     // 单轮预算用尽但完全没有输出的场景：宿主必须靠进展守卫止损，不能无限续跑。
     if (behavior === "max-turns-silent") {
@@ -111,11 +136,6 @@ const app = acp.agent({ name: "mybuddy-mock-acp-agent" })
       await new Promise((resolve) => setTimeout(resolve, 700));
       return { stopReason: "end_turn" };
     }
-
-    const notify = (update) => ctx.client.notify(acp.methods.client.session.update, {
-      sessionId: ctx.params.sessionId,
-      update,
-    });
 
     // 受控自动续跑：前两轮触达单轮上限（都带新文本增量），第三轮正常收尾。
     if (behavior === "auto-continue") {

@@ -1496,6 +1496,9 @@ export class ExternalAgentRuntime {
     entry.busy = true;
     entry.activeRun = run;
     entry.lastUsedAt = Date.now();
+    // stderr 属于进程，但错误分类属于本轮：复用常驻进程前清空，
+    // 避免上一轮的瞬态锁告警/401 污染本轮的 classifyExternalAgentError。
+    entry.stderr = "";
     run.process = entry.child;
     return entry;
   }
@@ -1647,32 +1650,49 @@ export class ExternalAgentRuntime {
       if (run.cancelled) { this.recordCancellation(run, "unconfirmed"); return; }
       workspaceBefore = await snapshotWorkspace(run.dto.cwd);
       run.runtimeKey = this.runtimeKey(manifest, true);
-      pooled = await this.acquirePooledProcess(manifest, run);
-      run.process = pooled.child;
-      run.context = pooled.ctx;
-      const pooledEntry = pooled;
-      const ctx = pooled.ctx!;
-      const initialized = pooled.initialized!;
-      {
+      // 换 session 时 session/close 失败不该让本轮失败：摘掉这份池项、冷启新进程后重试一次。
+      let pooledEntry: PooledAcpProcess;
+      let ctx: acp.ClientContext;
+      let initialized: acp.InitializeResponse;
+      let canResume = false;
+      let canLoad = false;
+      for (let attempt = 0; ; attempt += 1) {
+        pooled = await this.acquirePooledProcess(manifest, run);
+        pooledEntry = pooled;
+        ctx = pooled.ctx!;
+        initialized = pooled.initialized!;
+        run.process = pooled.child;
+        run.context = ctx;
         run.capability = this.observeHandshake(manifest, run.runtimeKey, initialized);
-        const canResume = initialized.agentCapabilities?.sessionCapabilities?.resume != null;
-        const canLoad = initialized.agentCapabilities?.loadSession === true;
+        canResume = initialized.agentCapabilities?.sessionCapabilities?.resume != null;
+        canLoad = initialized.agentCapabilities?.loadSession === true;
         this.setCapabilities(run, canResume || canLoad);
         if (run.cancelled) return;
-
         // 常驻进程内换 session：先关旧 session（SourceHarness 的 session/close 会 drop
         // session 并立即释放工作区锁），再打开本轮目标 session。
-        if (pooledEntry.sessionId && pooledEntry.sessionId !== run.continuation?.sessionId) {
-          const closingSessionId = pooledEntry.sessionId;
-          pooledEntry.sessionId = undefined;
-          try {
-            await ctx.request(acp.methods.agent.session.close, { sessionId: closingSessionId });
-          } catch (error) {
-            pooledEntry.closeFailed = true;
-            throw error;
-          }
+        if (!pooledEntry.sessionId || pooledEntry.sessionId === run.continuation?.sessionId) break;
+        const closingSessionId = pooledEntry.sessionId;
+        pooledEntry.sessionId = undefined;
+        try {
+          const outcome = await Promise.race([
+            ctx.request(acp.methods.agent.session.close, { sessionId: closingSessionId }).then(() => "closed" as const),
+            sleep(5_000).then(() => "timeout" as const),
+          ]);
+          if (outcome === "timeout") throw new Error("session/close 等待超时");
+          break;
+        } catch (error) {
+          pooledEntry.closeFailed = true;
+          await this.shutdownPooledProcess(pooledEntry);
+          if (attempt >= 1) throw error;
+          this.emit(run, {
+            type: "thinking_delta",
+            taskId: run.dto.taskId,
+            messageId: run.dto.assistantMessageId,
+            delta: "\n切换常驻会话失败，正在重启 ACP 进程后重试…\n",
+          });
         }
-
+      }
+      {
         const additionalDirectories = (request.additionalDirectories ?? [])
           .map((value) => value.trim())
           .filter(Boolean);
@@ -2116,6 +2136,14 @@ export class ExternalAgentRuntime {
       entry.idleTimer = undefined;
       entry.closed = true;
       entry.shutdownResolve();
+      // Windows 下 ACP 常驻进程可能拉起 MCP/工具子孙进程：整树终止，退出不留残余。
+      try {
+        killProcessTree(entry.child, {
+          childEscalation: { signal: "SIGKILL", afterMs: 500 },
+          unrefEscalation: true,
+          unref: true,
+        });
+      } catch { /* best effort */ }
       try { entry.child.kill(); } catch { /* best effort */ }
     }
     this.pooledProcesses.clear();

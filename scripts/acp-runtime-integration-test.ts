@@ -507,6 +507,61 @@ try {
   assert.equal(spawnCount, beforeIdle + 2, "recycling the pool forces a fresh process on the next run");
   (runtime as any).poolIdleTtlMs = 180_000;
 
+  // --- Phase 2: a rejected session/close cold-starts instead of failing ------
+  currentBehavior = "close-fails";
+  await (runtime as any).resetPooledProcesses();
+  const closeSeed = runtime.prompt({
+    taskId: "task-1", agentId: "devin", text: "close seed",
+    userMessageId: "u-close-1", assistantMessageId: "a-close-1",
+  });
+  await waitFor(
+    () => runtime.history("task-1").runs.find((run) => run.runId === closeSeed.runId && run.status === "completed"),
+    "close-fail seed completion",
+  );
+  const spawnBeforeCloseFail = spawnCount;
+  const closeNext = runtime.prompt({
+    taskId: "task-1", agentId: "devin", text: "close switch",
+    userMessageId: "u-close-2", assistantMessageId: "a-close-2",
+  });
+  const closeNextDone = await waitFor(
+    () => runtime.history("task-1").runs.find((run) => run.runId === closeNext.runId && ["completed", "failed"].includes(run.status)),
+    "close-fail switch settles",
+  );
+  assert.equal(closeNextDone.status, "completed", "a rejected session/close must not fail the run");
+  assert.equal(spawnCount, spawnBeforeCloseFail + 1, "the rejected close is replaced by a cold-started process");
+  assert.equal((runtime as any).pooledProcesses.size, 1, "the replacement process stays resident for the next run");
+
+  // --- Phase 2: stderr is scoped per run, not per resident process -----------
+  currentBehavior = "noise-then-crash";
+  await (runtime as any).resetPooledProcesses();
+  const noiseSeed = runtime.prompt({
+    taskId: "task-1", agentId: "devin", text: "noise seed",
+    userMessageId: "u-noise-1", assistantMessageId: "a-noise-1",
+  });
+  await waitFor(
+    () => runtime.history("task-1").runs.find((run) => run.runId === noiseSeed.runId && run.status === "completed"),
+    "noise seed completion",
+  );
+  const noiseCrash = runtime.prompt({
+    taskId: "task-1", agentId: "devin", text: "noise crash",
+    userMessageId: "u-noise-2", assistantMessageId: "a-noise-2",
+  });
+  const noiseCrashDone = await waitFor(
+    () => runtime.history("task-1").runs.find((run) => run.runId === noiseCrash.runId && run.status === "failed"),
+    "noise crash failure",
+  );
+  assert.equal(
+    noiseCrashDone.errorKind,
+    "process_crashed",
+    "stale lock/auth stderr from the previous run must not reclassify this failure",
+  );
+  assert.doesNotMatch(
+    noiseCrashDone.errorDiagnostic ?? "",
+    /stale transient warning|stale login banner/,
+    "reused process stderr is reset at the start of each run",
+  );
+  assert.match(noiseCrashDone.errorDiagnostic ?? "", /mock-crash-signal/);
+
   // --- ACP management: testAgent connectivity check --------------------------
   currentBehavior = "default";
   const testResult = await runtime.testAgent("devin");
