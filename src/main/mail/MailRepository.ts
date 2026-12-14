@@ -372,6 +372,15 @@ export class MailRepository {
       .run(status, lastError, lastSyncAt ?? null, Date.now(), id);
   }
 
+  /**
+   * 启动时把上次进程残留的 `syncing` 归位成 `idle`。
+   * 进程在同步中被杀掉时状态会卡在 syncing，界面会永远显示「同步中」，
+   * 看起来像「刷新没反应」，实际上没有任何连接在跑。
+   */
+  resetStaleSyncing(): void {
+    this.db.prepare("UPDATE mail_accounts SET status = 'idle', updated_at = ? WHERE status = 'syncing'").run(Date.now());
+  }
+
   deleteAccount(id: string): void {
     this.db.prepare("DELETE FROM mail_accounts WHERE id = ?").run(id);
   }

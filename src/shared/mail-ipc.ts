@@ -19,6 +19,7 @@ import type {
   MailSendInput,
   MailSendResult,
   MailSnapshot,
+  MailSyncSettings,
 } from "./mail-domain";
 
 export const MailIpc = {
@@ -42,6 +43,8 @@ export const MailIpc = {
   saveOAuthConfig: "mail:oauth:save",
   oauthProgress: "mail:oauth:progress",
   sync: "mail:sync",
+  syncSettings: "mail:sync:settings",
+  updateSyncSettings: "mail:sync:settings:update",
   send: "mail:send",
   saveAttachment: "mail:attachment:save",
   draftReply: "mail:ai:draft-reply",
@@ -54,7 +57,11 @@ export const MailIpc = {
 
 export interface MailChangedEvent {
   revision: number;
-  reason: "sync" | "account" | "group" | "flags" | "ai" | "dots";
+  /**
+   * `status` 是「只变了刷新/连接状态」：渲染层只重读快照，不重查列表，
+   * 否则每轮后台刷新都会把列表整表重画一次。
+   */
+  reason: "sync" | "status" | "account" | "group" | "flags" | "ai" | "dots";
   /** 变化涉及的账号；null 表示全局。 */
   accountId: string | null;
 }
@@ -111,6 +118,8 @@ export interface MailSyncResult {
   ok: boolean;
   syncedAccounts: number;
   newMessages: number;
+  /** 已经有一轮刷新在跑，本轮跳过的账号：界面据此提示「正在刷新中」而不是假装成功。 */
+  skippedAccounts: string[];
   errors: Array<{ accountId: string; message: string }>;
 }
 
@@ -152,6 +161,10 @@ export interface MailApi {
   /** 保存 Client ID 等默认值（分步引导最后一步用）。 */
   saveOAuthConfig(patch: MailOAuthConfigPatch): Promise<MailOAuthConfigDto>;
   sync(request?: MailSyncRequest): Promise<MailSyncResult>;
+  /** 自动刷新设置（开关 + 间隔分钟）。 */
+  syncSettings(): Promise<MailSyncSettings>;
+  /** 保存自动刷新设置；保存后下一轮刷新按新间隔重新排。 */
+  updateSyncSettings(patch: Partial<MailSyncSettings>): Promise<MailSyncSettings>;
   send(input: MailSendInput): Promise<MailSendResult>;
   /** 把已缓存的附件另存到用户选择的路径；未缓存时返回可读错误。 */
   saveAttachment(request: { messageId: string; attachmentId: string }): Promise<MailAttachmentSaveResult>;

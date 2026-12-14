@@ -71,15 +71,19 @@
 .notifications-list ul { list-style: none; padding: 0; margin: 0; }
 .notifications-row {
   --notifications-tone: var(--accent);
+  border-bottom: 1px solid var(--border);
+}
+.notifications-row-main {
   display: flex;
   align-items: center;
-  border-bottom: 1px solid var(--border);
   min-height: 58px;
 }
 .notifications-row[data-level=success] { --notifications-tone: var(--success); }
 .notifications-row[data-level=warning] { --notifications-tone: var(--warning); }
 .notifications-row[data-level=error] { --notifications-tone: var(--danger); }
-.notifications-row:hover, .notifications-row:focus-within { background: var(--bg-hover); }
+.notifications-row:hover .notifications-row-main,
+.notifications-row:focus-within .notifications-row-main { background: var(--bg-hover); }
+.notifications-row[data-expanded=true] .notifications-row-main { background: color-mix(in srgb, var(--fg) 5%, transparent); }
 .notifications-open {
   flex: 1;
   min-width: 0;
@@ -113,7 +117,15 @@
 .notifications-empty { display: grid; justify-items: center; gap: 9px; margin: 0; padding: 50px 12px; color: var(--fg-secondary); font-size: 13px; }
 .notifications-empty p { margin: 0; }
 .notifications-pagination { flex: none; justify-content: center; border-top: 1px solid var(--border); padding-top: 6px; color: var(--fg-secondary); font-size: 12px; }
-.notification-reading { flex: none; max-height: 36%; overflow: auto; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+/* 阅读正文跟在被读那一行下面展开，不置顶、不把列表整体推走。 */
+.notification-reading {
+  max-height: min(340px, 50vh);
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: 10px 14px 12px 58px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--fg) 3%, transparent);
+}
 .notification-reading-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.notification-reading h2 { margin: 0; font-size: 15px; }
+.notification-reading h2 { margin: 0; font-size: 14px; font-weight: 650; }
 .notification-reading p { margin: 6px 0; overflow-wrap: anywhere; font-size: 13px; }

@@ -14,11 +14,15 @@ import type {
   MailMessageSummary,
   MailMessageDetail,
   MailDiscoveredServer,
+  MailAccountHealth,
+  MailConnectionState,
   MailOAuthConfigPatch,
   MailSendInput,
   MailSendResult,
   MailSnapshot,
+  MailSyncSettings,
 } from "../../shared/mail-domain";
+import { MAIL_SYNC_DEFAULT_INTERVAL_MINUTES, normalizeMailSyncSettings } from "../../shared/mail-domain";
 import type {
   MailOAuthRequest,
   MailOAuthResult,
@@ -33,6 +37,7 @@ import type { MailOAuthConfig } from "./MailOAuthConfig";
 import { discoverMailServer } from "./MailServerDiscovery";
 import type { MailRepository } from "./MailRepository";
 import type { MailSyncService } from "./MailSyncService";
+import type { MailAutoSyncControl } from "./MailAutoSync";
 import type { MailSecrets } from "./MailCredentialStore";
 
 /** Dots 待办的服务端入口；由 index.ts 注入，避免邮箱模块反向依赖 Dots 实现。 */
@@ -64,6 +69,13 @@ export interface MailServiceDeps {
   sync: MailSyncService;
   credentials: MailCredentialAccess;
   adapters: Partial<Record<MailAccount["protocol"], MailAdapter>>;
+  /** 自动刷新调度器：快照要读「下次刷新时间」，改设置后要重排。 */
+  autoSync?: MailAutoSyncControl;
+  /** 自动刷新设置的读写口（文件在 `~/.mybuddy/mail/sync-settings.json`）。 */
+  syncPreferences?: {
+    read(): MailSyncSettings;
+    save(patch: Partial<MailSyncSettings>): Promise<MailSyncSettings>;
+  };
   createTask?: MailTaskCreator;
   oauth?: MailOAuthRunner;
   /** 全局 OAuth 默认值（Client ID / Tenant / 代理）。 */
@@ -81,7 +93,7 @@ export interface MailServiceDeps {
   prefetch?: boolean;
 }
 
-export type MailChangeReason = "sync" | "account" | "group" | "flags" | "ai" | "dots";
+export type MailChangeReason = "sync" | "status" | "account" | "group" | "flags" | "ai" | "dots";
 
 /** Dots 常驻看到的只读邮件行：只有开了「允许 AI 读取」的账号会出现在这里。 */
 export interface MailDotsMail {
@@ -207,13 +219,50 @@ export class MailService {
   async snapshot(): Promise<MailSnapshot> {
     const accounts = this.deps.repository.listAccounts();
     const credentials = await this.deps.credentials.state(accounts);
+    const autoSync = this.deps.autoSync?.status();
     return {
       groups: this.deps.repository.listGroups(),
       accounts,
       counts: this.deps.repository.counts(),
       credentials,
       aiAvailable: this.deps.aiAvailable?.() ?? false,
+      sync: {
+        autoSyncEnabled: autoSync?.autoSyncEnabled ?? false,
+        intervalMinutes: autoSync?.intervalMinutes ?? MAIL_SYNC_DEFAULT_INTERVAL_MINUTES,
+        nextSyncAt: autoSync?.nextSyncAt ?? null,
+        running: autoSync?.running ?? false,
+        accounts: accounts.map((account) => this.accountHealth(account)),
+      },
       revision: this.revision,
+    };
+  }
+
+  /**
+   * 单个账号「通没通」：界面靠它区分「还没到刷新时间」与「通讯断了」。
+   * 失败原因取自主进程记住的退避状态，只有真出错才带 error，正常时恒为 null。
+   */
+  private accountHealth(account: MailAccount): MailAccountHealth {
+    const retryAfter = this.deps.sync.retryAfterMs(account.id);
+    const failure = this.deps.sync.failureOf(account.id);
+    const syncing = this.deps.sync.isSyncing(account.id);
+    let state: MailConnectionState;
+    if (!account.syncEnabled) state = "paused";
+    else if (syncing) state = "syncing";
+    else if (account.status === "auth-required") state = "auth-required";
+    else if (account.status === "error") state = "error";
+    else if (account.lastSyncAt) state = "ok";
+    else state = "never";
+    const broken = state === "error" || state === "auth-required";
+    return {
+      accountId: account.id,
+      state,
+      lastSyncAt: account.lastSyncAt,
+      error: broken
+        ? account.lastError
+          ?? (state === "auth-required" ? "授权已失效，请在账号设置里重新填写授权码。" : "上次刷新失败，但没拿到具体原因。")
+        : null,
+      // 退避期内不重试：把「还要等多久」明确给界面，避免用户以为点刷新没反应。
+      retryAt: retryAfter > 0 ? failure?.nextAttemptAt ?? null : null,
     };
   }
 
@@ -523,18 +572,39 @@ export class MailService {
 
   async sync(request: MailSyncRequest = {}): Promise<MailSyncResult> {
     const result = await this.deps.sync.syncAll(request);
+    // 手动刷新过就把下一次自动刷新从此刻重新计时，别刚刷完又自动刷一遍。
+    this.deps.autoSync?.noteManualRun();
     this.touch(null, "sync");
     return result;
   }
 
   /**
-   * 定时后台同步：只在真有新邮件或出错时广播，平时安静轮询不刷界面。
-   * 与手动 `sync()` 分开，避免每 10 分钟把列表重查一遍。
+   * 定时后台同步：每轮结束都广播一次 `status`，让「上次刷新时间 / 连接状态」
+   * 在界面上是真的在动；渲染层收到 `status` 只重读快照，不重查列表，
+   * 所以不会像 `sync` 那样把整张列表重画一遍。
    */
-  async backgroundSync(): Promise<{ ok: boolean; newMessages: number }> {
+  async backgroundSync(): Promise<{ ok: boolean; newMessages: number; skipped: number }> {
     const result = await this.deps.sync.syncAll({});
-    if (result.newMessages > 0 || !result.ok) this.touch(null, "sync");
-    return { ok: result.ok, newMessages: result.newMessages };
+    if (result.newMessages > 0) this.touch(null, "sync");
+    else this.touch(null, "status");
+    return { ok: result.ok, newMessages: result.newMessages, skipped: result.skippedAccounts.length };
+  }
+
+  /** 自动刷新设置：界面打开设置抽屉时读它。 */
+  syncSettings(): MailSyncSettings {
+    return normalizeMailSyncSettings(this.deps.syncPreferences?.read());
+  }
+
+  /**
+   * 保存自动刷新设置并立即生效：调度器按新间隔重排，界面拿到新配置。
+   * 存储不可用时报错，而不是悄悄只改内存——下次启动就丢会让人以为是程序坏了。
+   */
+  async updateSyncSettings(patch: Partial<MailSyncSettings>): Promise<MailSyncSettings> {
+    if (!this.deps.syncPreferences) throw new Error("邮箱设置存储尚未接入。");
+    const saved = await this.deps.syncPreferences.save(patch);
+    this.deps.autoSync?.reschedule();
+    this.touch(null, "status");
+    return saved;
   }
 
   async send(input: MailSendInput): Promise<MailSendResult> {

@@ -106,6 +106,7 @@ function MailReadSettings({ accounts, unavailable }: {
     <div className="dots-memory-limits-actions">
       <button type="button" className="btn" onClick={() => { setSettingsOpen(false); setPage("mailbox"); }}>打开邮箱设置</button>
     </div>
+    <p className="settings-row-desc">邮箱默认每 10 分钟自动刷新一次，间隔与开关都在「邮箱设置 → 刷新」里；单个邮箱也可以在那里单独刷新。</p>
   </SettingsSection>;
 }
 

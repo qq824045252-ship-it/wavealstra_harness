@@ -1548,6 +1548,9 @@ const api = {
     oauthConfig: () => ipcRenderer.invoke(MailIpc.oauthConfig),
     saveOAuthConfig: (patch: Parameters<MailApi["saveOAuthConfig"]>[0]) => ipcRenderer.invoke(MailIpc.saveOAuthConfig, patch),
     sync: (request?: Parameters<MailApi["sync"]>[0]) => ipcRenderer.invoke(MailIpc.sync, request),
+    syncSettings: () => ipcRenderer.invoke(MailIpc.syncSettings),
+    updateSyncSettings: (patch: Parameters<MailApi["updateSyncSettings"]>[0]) =>
+      ipcRenderer.invoke(MailIpc.updateSyncSettings, patch),
     send: (input: Parameters<MailApi["send"]>[0]) => ipcRenderer.invoke(MailIpc.send, input),
     saveAttachment: (request: Parameters<MailApi["saveAttachment"]>[0]) => ipcRenderer.invoke(MailIpc.saveAttachment, request),
     draftReply: (request: Parameters<MailApi["draftReply"]>[0]) => ipcRenderer.invoke(MailIpc.draftReply, request),

@@ -21,7 +21,7 @@ export const dotsResidentAnswers: Record<DotsResidentSourceId, { label: string; 
   clipboard: { label: "剪贴板", focus: "默认先说最近复制了什么、能不能直接用，只给摘要，不贴原文。" },
   "workspace-hygiene": { label: "工作区卫生", focus: "默认先说哪个仓库不干净、差什么，干净的仓库一句带过。" },
   "memory-gardener": { label: "记忆园丁", focus: "默认先说哪些记忆可能过期或重复、建议怎么处理，别声称已经改过。" },
-  github: { label: "GitHub", focus: "默认先说哪个仓库有动静（发布、PR、Issue、CI）、要不要看，按仓库分组。" },
+  github: { label: "GitHub", focus: "默认先说哪个仓库有动静（发布、PR、Issue、CI）、新版本改了什么、要不要看，按仓库分组。" },
   imap: { label: "邮箱", focus: "默认先说谁发来的、主题、要不要回，要正文时给要点而不是全文。" },
   "meeting-prep": { label: "会前备忘", focus: "默认先说下一场几点、和谁、该提前看哪条邮件或记忆。" },
   "waiting-for": { label: "未回音跟进", focus: "默认先说哪些事等太久、发给谁、等了多久，先说过期的。" },

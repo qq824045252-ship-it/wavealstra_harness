@@ -34,6 +34,8 @@ export interface MailSyncDeps {
   /** AI 翻译的模型接入点；未注入时返回「不可用」。 */
   translate?: (input: { subject: string; text: string; target: string }) => Promise<string>;
   onChanged?: (accountId: string | null, reason: "sync" | "account" | "group" | "flags" | "ai" | "dots") => void;
+  /** 账号进出「同步中」时通知：界面靠它显示哪个邮箱正在连。 */
+  onStateChange?: () => void;
   now?: () => number;
   /** 同时同步几个账号，默认 2；IMAP 连接较重，别一次开太多。 */
   maxConcurrent?: number;
@@ -61,6 +63,8 @@ const BODY_CACHE_DIR = "mail/bodies-v2";
  */
 export class MailSyncService {
   private readonly failures = new Map<string, BackoffState>();
+  /** 正在连接的账号：界面据此显示「同步中」，并发刷新据此跳过。 */
+  private readonly inflight = new Set<string>();
   private readonly bodiesDir: string;
   /** 首屏正文预热：同一封不重复排、整轮最多每 60 秒触发一次。 */
   private readonly prefetching = new Set<string>();
@@ -111,10 +115,21 @@ export class MailSyncService {
     return Math.max(0, state.nextAttemptAt - this.now());
   }
 
+  /** 这个账号此刻是不是正在连服务器。 */
+  isSyncing(accountId: string): boolean {
+    return this.inflight.has(accountId);
+  }
+
+  /** 最近一次失败的原文与退避到期时间；没失败过为 undefined。 */
+  failureOf(accountId: string): { message: string; nextAttemptAt: number } | undefined {
+    const state = this.failures.get(accountId);
+    return state ? { message: state.message, nextAttemptAt: state.nextAttemptAt } : undefined;
+  }
+
   async syncAll(request: { accountIds?: string[]; full?: boolean } = {}): Promise<MailSyncResult> {
     const accounts = this.deps.repository.listAccounts()
       .filter((account) => account.syncEnabled && (!request.accountIds?.length || request.accountIds.includes(account.id)));
-    const result: MailSyncResult = { ok: true, syncedAccounts: 0, newMessages: 0, errors: [] };
+    const result: MailSyncResult = { ok: true, syncedAccounts: 0, newMessages: 0, skippedAccounts: [], errors: [] };
     const limit = Math.max(1, this.deps.maxConcurrent ?? 2);
     for (let index = 0; index < accounts.length; index += limit) {
       const batch = accounts.slice(index, index + limit);
@@ -123,6 +138,10 @@ export class MailSyncService {
         return { account, outcome };
       }));
       for (const { account, outcome } of settled) {
+        if (outcome.skipped) {
+          result.skippedAccounts.push(account.id);
+          continue;
+        }
         if (outcome.ok) {
           result.syncedAccounts += 1;
           result.newMessages += outcome.newMessages;
@@ -142,6 +161,23 @@ export class MailSyncService {
   async syncAccount(
     account: MailAccount,
     options: { full?: boolean } = {},
+  ): Promise<{ ok: boolean; newMessages: number; error: string | null; skipped?: boolean }> {
+    // 同一账号同时只连一次：自动刷新与手动刷新撞车时，后到的直接跳过，
+    // 既不会把 IMAP 连接池打爆，也不会让两个游标互相覆盖。
+    if (this.inflight.has(account.id)) return { ok: true, newMessages: 0, error: null, skipped: true };
+    this.inflight.add(account.id);
+    this.deps.onStateChange?.();
+    try {
+      return await this.runSync(account, options);
+    } finally {
+      this.inflight.delete(account.id);
+      this.deps.onStateChange?.();
+    }
+  }
+
+  private async runSync(
+    account: MailAccount,
+    options: { full?: boolean },
   ): Promise<{ ok: boolean; newMessages: number; error: string | null }> {
     const adapter = this.deps.adapters[account.protocol];
     if (!adapter) {

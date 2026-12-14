@@ -48,6 +48,15 @@ const snapshot = {
   counts: { all: 2, unread: 1, starred: 1, sent: 0, byGroup: { "grp-1": 1 }, byAccount: { "acc-1": 1 } },
   credentials: { encryptionAvailable: true, accounts: [] },
   aiAvailable: false,
+  sync: {
+    autoSyncEnabled: true,
+    intervalMinutes: 10,
+    nextSyncAt: now + 5 * 60_000,
+    running: false,
+    accounts: [
+      { accountId: "acc-1", state: "ok", lastSyncAt: now - 180_000, error: null, retryAt: null },
+    ],
+  },
   revision: 1,
 };
 
@@ -86,7 +95,15 @@ Object.assign(window, {
       translate: async (request: unknown) => { record("translate", request); return { ok: true, text: "中文译文摘要", error: null }; },
       trackMessage: async (request: unknown) => { record("trackMessage", request); return snapshot; },
       createTask: async (request: unknown) => { record("createTask", request); return { ok: true, taskId: "todo-1", error: null }; },
-      sync: async () => ({ ok: true, syncedAccounts: 1, newMessages: 0, errors: [] }),
+      sync: async (request: unknown) => {
+        record("sync", request);
+        return { ok: true, syncedAccounts: 1, newMessages: 0, skippedAccounts: [], errors: [] };
+      },
+      syncSettings: async () => ({ autoSyncEnabled: true, intervalMinutes: 10 }),
+      updateSyncSettings: async (patch: unknown) => {
+        record("updateSyncSettings", patch);
+        return { autoSyncEnabled: true, intervalMinutes: 10, ...(patch as object) };
+      },
       updateAccount: async (request: unknown) => { record("updateAccount", request); return snapshot; },
       updateGroup: async (request: unknown) => { record("updateGroup", request); return snapshot; },
       oauthConfig: async () => ({
@@ -132,6 +149,13 @@ async function main(): Promise<void> {
     assert.match(text(), new RegExp(label), `有「${label}」页签`);
   }
   assert.equal(document.querySelectorAll(".mb-row-account-dot").length, 2, "按账号范围之外显示账号色点");
+
+  // 1c. 刷新状态条：不用打开设置就能看见「上次什么时候刷的、会不会自动刷」
+  const syncStrip = document.querySelector(".mb-sync-strip");
+  assert.ok(syncStrip, "顶部有刷新状态条");
+  assert.match(syncStrip!.textContent ?? "", /刷新于/, "状态条说明上次刷新时间");
+  assert.match(syncStrip!.textContent ?? "", /自动刷新/, "状态条说明自动刷新状态");
+  assert.equal(syncStrip!.classList.contains("is-broken"), false, "没有断开的账号时不报红");
 
   // 左列宽度：列表默认宽度要和外壳的模块列表栏同一个数字（235），切换模块时左列不跳。
   const stream = document.querySelector(".mb-stream") as HTMLElement | null;
@@ -260,9 +284,25 @@ async function main(): Promise<void> {
   const accountScope = [...scopePop!.querySelectorAll(".mb-scope-item")]
     .find((item) => (item.textContent ?? "").includes("公司邮箱"));
   assert.ok(accountScope, "下拉里有单账号项");
-  await act(async () => { (accountScope as unknown as { click: () => void }).click(); await Promise.resolve(); });
+  // 账号行主体负责切范围，右边另有一个只刷这个邮箱的按钮：点主体不能误触刷新。
+  const accountScopeButton = accountScope!.querySelector(".mb-scope-main");
+  assert.ok(accountScopeButton, "账号行主体可点（右侧单独留刷新按钮）");
+  await act(async () => { (accountScopeButton as unknown as { click: () => void }).click(); await Promise.resolve(); });
   assert.deepEqual((lastCall("list") as { accountIds?: string[] }).accountIds, ["acc-1"], "切到单账号后按 accountIds 查询");
   assert.match(document.querySelector(".mb-scope-label")?.textContent ?? "", /公司邮箱/, "切换器显示当前账号");
+
+  // 5b2. 单个邮箱刷新：只刷点名的那个账号，不连带全部邮箱
+  (document.querySelector(".mb-scope-btn") as unknown as { click: () => void }).click();
+  await act(async () => { await Promise.resolve(); });
+  const refreshOne = document.querySelector(".mb-scope-pop .mb-scope-refresh");
+  assert.ok(refreshOne, "账号行里有单独刷新按钮");
+  await act(async () => { (refreshOne as unknown as { click: () => void }).click(); await Promise.resolve(); });
+  await act(async () => { await Promise.resolve(); });
+  assert.deepEqual(lastCall("sync"), { accountIds: ["acc-1"] }, "单独刷新只带这个账号");
+  assert.match(text(), /刷新完成/, "刷新结束给出回执");
+  // 收起下拉，保持后续步骤对「是否展开」的假设不变。
+  (document.querySelector(".mb-scope-btn") as unknown as { click: () => void }).click();
+  await act(async () => { await Promise.resolve(); });
 
   // 5c. 设置抽屉：低频管理收在齿轮里，allowDotsRead 是一级开关
   (document.querySelector('[aria-label="账号与分组管理"]') as unknown as { click: () => void }).click();
@@ -282,6 +322,13 @@ async function main(): Promise<void> {
   );
   const groupSelect = drawer!.querySelector(".mb-drawer-select") as { value?: string; dispatchEvent?: (event: Event) => void } | null;
   assert.ok(groupSelect, "抽屉里能直接改所属分组");
+  // 自动刷新设置：以前只有硬编码的 10 分钟，界面上无处可改。
+  const refreshSection = [...drawer!.querySelectorAll(".mb-drawer-section")]
+    .find((section) => (section.textContent ?? "").includes("自动刷新"));
+  assert.ok(refreshSection, "抽屉里有「刷新」设置分区");
+  assert.match(refreshSection!.textContent ?? "", /每 10 分钟/, "间隔可以选，默认 10 分钟");
+  assert.ok(refreshSection!.querySelector('select[aria-label="自动刷新间隔"]'), "自动刷新间隔是可选控件");
+  assert.ok(drawer!.querySelector('.mb-drawer-account [aria-label^="刷新"]'), "抽屉里每个账号也能单独刷新");
 
   // 5d. 浮窗写信：不遮罩，渲染成右下角浮窗
   (drawer!.querySelector('[aria-label="关闭设置"]') as unknown as { click: () => void }).click();

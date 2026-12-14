@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -7,6 +7,8 @@ import { ensureMailTables } from "../src/main/db/mail-schema";
 import { MailRepository } from "../src/main/mail/MailRepository";
 import { MailService, TRACKED_SENTINEL, type MailCredentialAccess } from "../src/main/mail/MailService";
 import { MailSyncService } from "../src/main/mail/MailSyncService";
+import { MailAutoSync } from "../src/main/mail/MailAutoSync";
+import { MailSyncSettingsStore } from "../src/main/mail/MailSyncSettingsStore";
 import { readMailOAuthConfig, saveMailOAuthConfig } from "../src/main/mail/MailOAuthConfig";
 import type { MailSecrets } from "../src/main/mail/MailCredentialStore";
 import type {
@@ -33,17 +35,23 @@ class FakeAdapter implements MailAdapter {
   failNextSync = false;
   failFlags = false;
   failTest = false;
+  /** 每次成功进入 sync 的账号邮箱：用来断言「只刷新了指定的那一个」。 */
+  syncedAccountEmails: string[] = [];
+  /** 卡住 sync 的闸门：测「同一账号并发刷新只连一次」。 */
+  gate: Promise<void> | null = null;
 
   async listFolders(): Promise<Array<{ path: string; name: string; kind: "inbox" }>> {
     return [{ path: "INBOX", name: "收件箱", kind: "inbox" }];
   }
 
   async sync(
-    _account: MailAccount,
+    account: MailAccount,
     _credentials: MailAdapterCredentials,
     _request: MailAdapterSyncRequest,
   ): Promise<MailAdapterSyncResult> {
+    if (this.gate) await this.gate;
     if (this.failNextSync) throw new Error("连接被服务器拒绝");
+    this.syncedAccountEmails.push(account.email);
     return {
       folders: [
         { path: "INBOX", name: "收件箱", kind: "inbox", unread: 2, total: 2, uidValidity: "77" },
@@ -414,8 +422,127 @@ try {
   assert.equal((await oauthService.oauthConfig()).google.clientId, "client-123");
   assert.equal((await credentials.read(authorized.account!.id))?.refreshToken, "rt-1", "OAuth 刷新令牌进凭据层");
 
+  // 15. 自动刷新设置：以前固定在代码里，界面上没地方改，也没人知道到底会不会刷
+  const settingsStore = new MailSyncSettingsStore(root);
+  assert.deepEqual(
+    settingsStore.read(),
+    { autoSyncEnabled: true, intervalMinutes: 10 },
+    "没有配置文件时默认开启、10 分钟一轮",
+  );
+  const offByUser = await settingsStore.save({ autoSyncEnabled: false });
+  assert.equal(offByUser.autoSyncEnabled, false);
+  assert.equal(settingsStore.read().intervalMinutes, 10, "只关开关不会把间隔清掉");
+  await settingsStore.save({ autoSyncEnabled: true, intervalMinutes: 5 });
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(root, "mail", "sync-settings.json"), "utf8")),
+    { autoSyncEnabled: true, intervalMinutes: 5 },
+    "设置真的落盘了，重启不丢",
+  );
+  const bogusInterval = await settingsStore.save({ intervalMinutes: 7 as never });
+  assert.equal(bogusInterval.intervalMinutes, 10, "非法档位回到默认档，不会变成忙轮询");
+
+  // 15b. 调度器：启动 30 秒后先自动取一次；到点才刷；关掉之后彻底不跑
+  const schedulerSettings = new MailSyncSettingsStore(join(root, "scheduler-home"));
+  let schedulerClock = 1_000_000;
+  let autoRuns = 0;
+  const autoSync = new MailAutoSync({
+    settings: () => schedulerSettings.read(),
+    run: async () => { autoRuns += 1; },
+    now: () => schedulerClock,
+  });
+  autoSync.start();
+  autoSync.stop(); // 只验证排期，不留真实定时器
+  assert.equal(autoSync.status().nextSyncAt, schedulerClock + 30_000, "启动后 30 秒自动获取一次");
+  await autoSync.tick();
+  assert.equal(autoRuns, 0, "没到点不连服务器");
+  schedulerClock += 30_000;
+  await autoSync.tick();
+  assert.equal(autoRuns, 1, "到点刷新一次");
+  assert.equal(autoSync.status().nextSyncAt, schedulerClock + 10 * 60_000, "下一轮按当前间隔排");
+  await schedulerSettings.save({ intervalMinutes: 5 });
+  autoSync.reschedule();
+  assert.equal(autoSync.status().nextSyncAt, schedulerClock + 5 * 60_000, "改了间隔立刻按新间隔重排");
+  await schedulerSettings.save({ autoSyncEnabled: false });
+  autoSync.reschedule();
+  assert.equal(autoSync.status().nextSyncAt, null, "关闭自动刷新后没有下一次");
+  schedulerClock += 2 * 60 * 60_000;
+  await autoSync.tick();
+  assert.equal(autoRuns, 1, "关闭后即使过了两小时也不会偷偷刷新");
+
+  // 15c. 单个邮箱刷新：只连指定的账号，不动其他账号
+  const withSecond = await service.addAccount({ groupId: null, email: "second@qq.com", protocol: "imap", password: "auth-code-2" });
+  const secondAccount = withSecond.accounts.find(item => item.email === "second@qq.com");
+  assert.ok(secondAccount, "第二个账号添加成功");
+  const scopedSync = await service.sync({ accountIds: [secondAccount!.id] });
+  assert.equal(scopedSync.syncedAccounts, 1, "只同步了一个账号");
+  assert.deepEqual(scopedSync.skippedAccounts, [], "没有并发时会真的连一次");
+  assert.deepEqual(adapter.syncedAccountEmails.slice(-1), ["second@qq.com"], "连的就是被点名的那个邮箱");
+
+  // 15d. 同一账号并发刷新：第二次直接跳过，不会开两条连接
+  let releaseGate: () => void = () => undefined;
+  adapter.gate = new Promise<void>((resolve) => { releaseGate = resolve; });
+  const firstRun = sync.syncAccount(repository.getAccount(account.id)!, { full: true });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const duplicateRun = await sync.syncAccount(repository.getAccount(account.id)!, { full: true });
+  assert.equal(duplicateRun.skipped, true, "同一账号并发刷新被跳过");
+  assert.equal(sync.isSyncing(account.id), true, "快照能看出这个账号正在连");
+  releaseGate();
+  await firstRun;
+  adapter.gate = null;
+  assert.equal(sync.isSyncing(account.id), false, "结束后状态复位");
+
+  // 15e. 快照里的连接状态：通 / 断 / 暂停各有明确说法
+  const statusHome = new MailSyncSettingsStore(join(root, "status-home"));
+  let rescheduleCalls = 0;
+  const statusService = new MailService({
+    repository,
+    sync,
+    credentials,
+    adapters: { imap: adapter },
+    autoSync: {
+      status: () => ({ autoSyncEnabled: true, intervalMinutes: 15, nextSyncAt: clock + 900_000, running: false }),
+      reschedule: () => { rescheduleCalls += 1; },
+      noteManualRun: () => undefined,
+    },
+    syncPreferences: { read: () => statusHome.read(), save: patch => statusHome.save(patch) },
+  });
+  const statusSnapshot = await statusService.snapshot();
+  assert.equal(statusSnapshot.sync.autoSyncEnabled, true);
+  assert.equal(statusSnapshot.sync.intervalMinutes, 15);
+  assert.equal(statusSnapshot.sync.nextSyncAt, clock + 900_000, "快照带上「下次自动刷新」时间");
+  const healthy = statusSnapshot.sync.accounts.find(item => item.accountId === account.id);
+  assert.equal(healthy?.state, "ok", "同步成功过的账号显示已连接");
+  assert.ok(healthy?.lastSyncAt, "带上次成功时间");
+  assert.equal(healthy?.error, null, "正常时没有错误原文");
+
+  adapter.failNextSync = true;
+  await statusService.sync({ accountIds: [account.id], full: true });
+  const failedSnapshot = await statusService.snapshot();
+  const brokenHealth = failedSnapshot.sync.accounts.find(item => item.accountId === account.id);
+  assert.equal(brokenHealth?.state, "error", "连不上时状态是断开");
+  assert.match(brokenHealth?.error ?? "", /连接被服务器拒绝/, "断开原因原样给到界面");
+  assert.ok((brokenHealth?.retryAt ?? 0) > clock, "退避到期时间也带出来，界面能说清「还要等多久」");
+  adapter.failNextSync = false;
+  await statusService.sync({ full: true });
+
+  await statusService.updateAccount(secondAccount!.id, {
+    groupId: null, email: secondAccount!.email, protocol: "imap", syncEnabled: false,
+  });
+  const pausedHealth = (await statusService.snapshot()).sync.accounts.find(item => item.accountId === secondAccount!.id);
+  assert.equal(pausedHealth?.state, "paused", "暂停同步的账号单独一种状态，不冒充断开");
+
+  const savedSyncSettings = await statusService.updateSyncSettings({ intervalMinutes: 30 });
+  assert.equal(savedSyncSettings.intervalMinutes, 30);
+  assert.equal(rescheduleCalls, 1, "保存设置后调度器立刻重排");
+  assert.equal(statusHome.read().intervalMinutes, 30, "设置写进了文件");
+  await assert.rejects(
+    () => new MailService({ repository, sync, credentials, adapters: { imap: adapter } }).updateSyncSettings({ autoSyncEnabled: false }),
+    /尚未接入/,
+    "没有设置存储时要明确报错，不能假装改好了",
+  );
+
   service = undefined;
-  console.log("PASS mail-contract: 同步/聚合/正文缓存/标记/发信/追踪/转待办/失败退避全部符合预期");
+  console.log("PASS mail-contract: 同步/聚合/正文缓存/标记/发信/追踪/转待办/失败退避/刷新设置与连接状态全部符合预期");
 } finally {
   service = undefined;
   try { db.close(); } catch { /* 已关闭 */ }

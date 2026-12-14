@@ -1,8 +1,23 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { UiIcon } from "@mybuddy/shared/icons";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import type { MailAccount, MailCounts, MailFlagAction, MailGroup, MailListResult, MailMessageSummary } from "@shared/mail-domain";
-import { formatMailTime } from "./mailFormat";
+import type {
+  MailAccount,
+  MailAccountHealth,
+  MailCounts,
+  MailFlagAction,
+  MailGroup,
+  MailListResult,
+  MailMessageSummary,
+  MailSyncStatus,
+} from "@shared/mail-domain";
+import {
+  MAIL_CONNECTION_TEXT,
+  formatMailAge,
+  formatMailCountdown,
+  formatMailTime,
+  mailConnectionTone,
+} from "./mailFormat";
 
 export const LIST_WIDTH_MIN = 220;
 export const LIST_WIDTH_MAX = 520;
@@ -34,6 +49,14 @@ export interface MailStreamListProps {
   searchInputRef: React.RefObject<HTMLInputElement | null>;
   syncing: boolean;
   onSync: () => void;
+  /** 自动刷新配置 + 每个账号通没通；主进程还没接线时为 null。 */
+  syncStatus: MailSyncStatus | null;
+  /** 页面级时钟：状态条的「几分钟前 / 几分钟后」靠它推进，不用每秒重排整列。 */
+  now: number;
+  /** 单独刷新某个邮箱（账号下拉里的行内按钮）。 */
+  onRefreshAccount: (accountId: string) => void;
+  /** 正在刷新的账号 id：行内按钮转圈并禁用。 */
+  refreshingAccountIds: string[];
   onCompose: () => void;
   onOpenSettings: () => void;
   selectedId: string | null;
@@ -173,6 +196,10 @@ function MailStreamList({
   searchInputRef,
   syncing,
   onSync,
+  syncStatus,
+  now,
+  onRefreshAccount,
+  refreshingAccountIds,
   onCompose,
   onOpenSettings,
   selectedId,
@@ -235,6 +262,29 @@ function MailStreamList({
       ? counts?.byGroup[scope.id ?? ""] ?? 0
       : counts?.unread ?? 0;
 
+  const healthByAccount = new Map<string, MailAccountHealth>(
+    (syncStatus?.accounts ?? []).map((health) => [health.accountId, health]),
+  );
+  /** 当前范围（全部 / 分组 / 单账号）里的账号：状态条与刷新按钮都按它算。 */
+  const scopedAccounts = scope.type === "account"
+    ? accounts.filter((account) => account.id === scope.id)
+    : scope.type === "group"
+      ? accounts.filter((account) => account.groupId === scope.id)
+      : accounts;
+  const scopedHealth = scopedAccounts
+    .map((account) => healthByAccount.get(account.id))
+    .filter((health): health is MailAccountHealth => Boolean(health));
+  const lastSyncAt = scopedHealth.reduce<number | null>(
+    (latest, health) => (health.lastSyncAt && (!latest || health.lastSyncAt > latest) ? health.lastSyncAt : latest),
+    null,
+  );
+  const brokenHealth = scopedHealth.filter((health) => health.state === "error" || health.state === "auth-required");
+  const brokenAccount = scopedAccounts.find((account) => brokenHealth.some((health) => health.accountId === account.id)) ?? null;
+  const brokenDetail = brokenAccount ? healthByAccount.get(brokenAccount.id) ?? null : null;
+  /** 手动刷新与自动刷新都算「正在刷新」：按钮转圈，状态条说清是谁在刷。 */
+  const busy = syncing || Boolean(syncStatus?.running);
+  const scopeSyncable = scopedAccounts.some((account) => account.syncEnabled);
+
   const emptyText = !ready
     ? "邮箱服务尚未就绪。"
     : accounts.length === 0
@@ -287,18 +337,42 @@ function MailStreamList({
                   </button>
                 ))}
                 {accounts.length > 0 && <div className="mb-scope-section">账号</div>}
-                {accounts.map((account) => (
-                  <button
-                    key={account.id}
-                    type="button"
-                    className={scope.type === "account" && scope.id === account.id ? "mb-scope-item is-active" : "mb-scope-item"}
-                    onClick={() => { setScopeOpen(false); onScope({ type: "account", id: account.id }); }}
-                  >
-                    <span className="mb-dot" style={{ background: account.color ?? "var(--palette-accent)" }} />
-                    {account.label || account.email}
-                    {(counts?.byAccount[account.id] ?? 0) > 0 && <span className="mb-scope-meta">{counts?.byAccount[account.id]}</span>}
-                  </button>
-                ))}
+                {accounts.map((account) => {
+                  const health = healthByAccount.get(account.id);
+                  const refreshing = refreshingAccountIds.includes(account.id) || health?.state === "syncing";
+                  return (
+                    <div
+                      key={account.id}
+                      className={`mb-scope-item mb-scope-account${scope.type === "account" && scope.id === account.id ? " is-active" : ""}`}
+                    >
+                      <button
+                        type="button"
+                        className="mb-scope-main"
+                        onClick={() => { setScopeOpen(false); onScope({ type: "account", id: account.id }); }}
+                      >
+                        <span className="mb-dot" style={{ background: account.color ?? "var(--palette-accent)" }} />
+                        <span className="mb-scope-name">{account.label || account.email}</span>
+                        {(counts?.byAccount[account.id] ?? 0) > 0 && <span className="mb-scope-meta">{counts?.byAccount[account.id]}</span>}
+                        {/* 通没通就在账号行上说清楚：红点 = 断开，绿点 = 正常，灰点 = 暂停。 */}
+                        <span
+                          className={`mb-conn-dot is-${health ? mailConnectionTone(health.state) : "muted"}`}
+                          title={health ? `${MAIL_CONNECTION_TEXT[health.state]}${health.error ? `：${health.error}` : ""}` : "状态未知"}
+                        />
+                      </button>
+                      {/* 单独刷新这个邮箱：不用切范围、不用刷新全部。 */}
+                      <button
+                        type="button"
+                        className="mb-scope-refresh"
+                        title={account.syncEnabled ? `刷新 ${account.label || account.email}` : "这个邮箱已暂停同步"}
+                        aria-label={`刷新 ${account.label || account.email}`}
+                        disabled={!account.syncEnabled || refreshing}
+                        onClick={() => { onRefreshAccount(account.id); }}
+                      >
+                        <UiIcon name="refresh" size={11} className={refreshing ? "mb-spin" : undefined} />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -306,12 +380,12 @@ function MailStreamList({
             <button
               type="button"
               className="mb-icon-btn"
-              disabled={!ready || syncing}
+              disabled={!ready || busy || !scopeSyncable}
               onClick={onSync}
-              title={syncing ? "正在同步" : "同步邮件"}
-              aria-label={syncing ? "正在同步" : "同步邮件"}
+              title={busy ? "正在刷新" : scopeSyncable ? `刷新${scopeLabel}` : "当前范围没有可刷新的邮箱"}
+              aria-label={busy ? "正在刷新" : scopeSyncable ? `刷新${scopeLabel}` : "当前范围没有可刷新的邮箱"}
             >
-              <UiIcon name="refresh" size={14} className={syncing ? "mb-spin" : undefined} />
+              <UiIcon name="refresh" size={14} className={busy ? "mb-spin" : undefined} />
             </button>
             <button type="button" className="mb-icon-btn is-accent" disabled={!ready || accounts.length === 0} onClick={onCompose} title="写邮件" aria-label="写邮件">
               <UiIcon name="edit" size={14} />
@@ -365,6 +439,39 @@ function MailStreamList({
           ))}
         </div>
       </header>
+
+      {/* 刷新状态条：一眼回答「是没到时间，还是连不上」。
+          正常时一行；断开时第二行直接写原因与重试时间，不用去设置里猜。 */}
+      {accounts.length > 0 && (
+        <div className={brokenDetail ? "mb-sync-strip is-broken" : "mb-sync-strip"} role="status">
+          <div className="mb-sync-line">
+            <span className={`mb-conn-dot is-${busy ? "busy" : brokenDetail ? "error" : "ok"}`} aria-hidden="true" />
+            <span className="mb-sync-text">
+              {busy ? "正在刷新…" : lastSyncAt ? `刷新于 ${formatMailAge(lastSyncAt, now)}` : "还没刷新过"}
+            </span>
+            <span className="mb-sync-sep" aria-hidden="true">·</span>
+            <span className="mb-sync-text">
+              {!syncStatus
+                ? "刷新状态未知"
+                : syncStatus.autoSyncEnabled
+                  ? `${syncStatus.nextSyncAt ? formatMailCountdown(syncStatus.nextSyncAt, now) : ""}自动刷新`
+                  : "自动刷新已关闭"}
+            </span>
+            {brokenDetail && (
+              <button type="button" className="mb-sync-fix" onClick={onOpenSettings}>查看</button>
+            )}
+          </div>
+          {brokenDetail && (
+            <div className="mb-sync-reason">
+              <strong>{brokenAccount?.label || brokenAccount?.email}</strong>
+              <span>
+                {MAIL_CONNECTION_TEXT[brokenDetail.state]}：{brokenDetail.error}
+                {brokenDetail.retryAt ? `（${formatMailCountdown(brokenDetail.retryAt, now)}自动重试）` : ""}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
 
       {error && <div className="mb-pane-error" role="alert">{error}</div>}
       {loading && !result && <p className="mb-pane-status" role="status">正在加载邮件…</p>}

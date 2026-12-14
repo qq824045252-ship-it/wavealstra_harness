@@ -138,6 +138,21 @@ export function registerMailIpc({ ipcMain, service, assertSender }: MailIpcHost)
     return service.sync(request ?? {});
   });
 
+  ipcMain.handle(MailIpc.syncSettings, async (event) => {
+    assertSender(event);
+    return service.syncSettings();
+  });
+
+  ipcMain.handle(MailIpc.updateSyncSettings, async (event, patch: unknown) => {
+    assertSender(event);
+    const source = patch && typeof patch === "object" ? patch as Record<string, unknown> : {};
+    // 只接受这两个字段：间隔与开关，其余值交给服务层归一。
+    return service.updateSyncSettings({
+      ...(typeof source.autoSyncEnabled === "boolean" ? { autoSyncEnabled: source.autoSyncEnabled } : {}),
+      ...(typeof source.intervalMinutes === "number" ? { intervalMinutes: source.intervalMinutes } : {}),
+    });
+  });
+
   ipcMain.handle(MailIpc.send, async (event, input: MailSendInput) => {
     assertSender(event);
     if (!input || typeof input.accountId !== "string") throw new Error("请选择发件账号。");

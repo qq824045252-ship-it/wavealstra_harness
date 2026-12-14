@@ -16,6 +16,7 @@ import type {
   MailMessageSummary,
   MailSendInput,
   MailSnapshot,
+  MailSyncSettings,
 } from "@shared/mail-domain";
 import { mailGroupViewId } from "@shared/mail-domain";
 import AddAccountModal from "@/components/mailbox/AddAccountModal";
@@ -77,6 +78,11 @@ function MailboxPage(): React.JSX.Element {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailToken, setDetailToken] = useState(0);
   const [syncing, setSyncing] = useState(false);
+  /** 正在单独刷新的账号：行内按钮转圈，且不允许重复点。 */
+  const [refreshingAccountIds, setRefreshingAccountIds] = useState<string[]>([]);
+  const [savingSyncSettings, setSavingSyncSettings] = useState(false);
+  /** 页面级时钟：状态条的「几分钟前 / 几分钟后」靠它推进（20 秒一跳，够用且不压渲染）。 */
+  const [now, setNow] = useState(() => Date.now());
   const [notice, setNotice] = useState<string | null>(null);
   const [listWidth, setListWidth] = useState(readStoredWidth);
   const [modal, setModal] = useState<ModalKind | null>(null);
@@ -196,12 +202,17 @@ function MailboxPage(): React.JSX.Element {
     if (!api) return;
     // 去抖：打开一封邮件会连发「标记已读」等多个事件，逐个全量刷新会让界面发卡。
     let timer: number | undefined;
+    // 「只变了刷新状态」的事件不重查列表：否则每轮后台刷新都会把整列重画一次。
+    let needsList = false;
     const unsubscribe = api.onChanged((event) => {
       if (event.reason === "flags") return;
+      if (event.reason !== "status") needsList = true;
       if (timer) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
+        const reloadList = needsList;
+        needsList = false;
         void reloadSnapshotRef.current();
-        void loadListRef.current();
+        if (reloadList) void loadListRef.current();
       }, 180);
     });
     return () => {
@@ -209,6 +220,12 @@ function MailboxPage(): React.JSX.Element {
       if (typeof unsubscribe === "function") unsubscribe();
     };
   }, [client]);
+
+  // 相对时间每 20 秒推进一次：不需要服务端心跳，也不会为一行字重抓邮件。
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 20_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // 选中即读取详情（同时标为已读）。代际只跟选中项和手动刷新令牌走。
   useEffect(() => {
@@ -612,22 +629,79 @@ function MailboxPage(): React.JSX.Element {
     }
   };
 
-  const syncNow = async (): Promise<void> => {
+  /**
+   * 一轮刷新的收尾：结果写进 toast，然后重读快照与列表。
+   * `ids` 为空表示「当前范围 = 全部邮箱」，交给主进程取所有启用的账号。
+   */
+  const runSync = async (ids: string[]): Promise<void> => {
     const api = mailClient();
-    if (!api || syncing) return;
+    if (!api) return;
+    const target = ids.length === 0
+      ? "全部邮箱"
+      : ids.length === 1
+        ? (() => {
+          const account = accounts.find((item) => item.id === ids[0]);
+          return account?.label || account?.email || "这个邮箱";
+        })()
+        : `${ids.length} 个邮箱`;
     setSyncing(true);
+    setRefreshingAccountIds(ids);
     try {
-      const result = await api.sync();
+      const result = await api.sync(ids.length ? { accountIds: ids } : {});
       const failure = result.errors[0]?.message;
-      if (!result.ok) setNotice(failure ? `同步未完成：${failure}` : "同步未完成。");
-      else if (failure) setNotice(`同步完成，${result.errors.length} 个账号出错：${failure}`);
-      else setNotice(`同步完成：${result.syncedAccounts} 个账号，新增 ${result.newMessages} 封邮件`);
+      if (failure) {
+        setNotice(`刷新未完成：${failure}`);
+      } else if (result.skippedAccounts.length) {
+        setNotice(`${target} 正在刷新中，这一轮先跳过`);
+      } else {
+        setNotice(result.newMessages > 0
+          ? `${target} 刷新完成：新增 ${result.newMessages} 封邮件`
+          : `${target} 刷新完成：没有新邮件`);
+      }
       await reloadSnapshotRef.current();
-      await loadListRef.current();
+      await loadListRef.current({ silent: true });
     } catch (cause) {
-      setNotice(mailErrorMessage(cause, "同步失败。"));
+      setNotice(mailErrorMessage(cause, "刷新失败。"));
     } finally {
       setSyncing(false);
+      setRefreshingAccountIds([]);
+    }
+  };
+
+  /** 顶部刷新按钮：只刷当前范围（全部 / 某个分组 / 某个邮箱）。 */
+  const syncNow = async (): Promise<void> => {
+    if (syncing) return;
+    const ids = scope.type === "account" && scope.id
+      ? [scope.id]
+      : scope.type === "group" && scope.id
+        ? accounts.filter((account) => account.groupId === scope.id).map((account) => account.id)
+        : [];
+    await runSync(ids);
+  };
+
+  /** 单独刷新一个邮箱：不动其他账号，也不改当前范围。 */
+  const syncAccount = async (accountId: string): Promise<void> => {
+    if (syncing) return;
+    await runSync([accountId]);
+  };
+
+  /** 自动刷新设置：保存后主进程按新间隔重排，这里把新配置与下次时间同步到界面。 */
+  const updateAutoSync = async (patch: Partial<MailSyncSettings>): Promise<void> => {
+    const api = mailClient();
+    if (!api || savingSyncSettings) return;
+    setSavingSyncSettings(true);
+    try {
+      const saved = await api.updateSyncSettings(patch);
+      setSnapshot((previous) => previous && {
+        ...previous,
+        sync: { ...previous.sync, ...saved },
+      });
+      setNotice(saved.autoSyncEnabled ? `自动刷新已开启：每 ${saved.intervalMinutes} 分钟` : "自动刷新已关闭");
+      await reloadSnapshotRef.current();
+    } catch (cause) {
+      setNotice(mailErrorMessage(cause, "保存刷新设置失败。"));
+    } finally {
+      setSavingSyncSettings(false);
     }
   };
 
@@ -781,6 +855,10 @@ function MailboxPage(): React.JSX.Element {
               searchInputRef={searchRef}
               syncing={syncing}
               onSync={() => void syncNow()}
+              syncStatus={snapshot?.sync ?? null}
+              now={now}
+              onRefreshAccount={(accountId) => void syncAccount(accountId)}
+              refreshingAccountIds={refreshingAccountIds}
               onCompose={() => setComposeOpen(true)}
               onOpenSettings={() => setSettingsOpen(true)}
               selectedId={selectedId}
@@ -858,6 +936,12 @@ function MailboxPage(): React.JSX.Element {
           snapshot={snapshot}
           accounts={accounts}
           groups={groups}
+          sync={snapshot?.sync ?? null}
+          now={now}
+          refreshingAccountIds={refreshingAccountIds}
+          onSyncAccount={(accountId) => void syncAccount(accountId)}
+          onUpdateSync={(patch) => void updateAutoSync(patch)}
+          savingSync={savingSyncSettings}
           onClose={() => setSettingsOpen(false)}
           onAddAccount={() => { setSettingsOpen(false); setModal("account"); }}
           onAddGroup={() => { setSettingsOpen(false); setModal("group"); }}

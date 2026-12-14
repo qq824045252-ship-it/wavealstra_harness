@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { safeStorage } from "electron";
 import type { DotsGitHubRepo, DotsGitHubSettings, DotsGitHubWatch } from "../../../shared/dots-residents";
 import type { DotsGitHubRepoSummary, DotsGitHubTokenSource, DotsGitHubTokenState } from "../../../shared/dots-github-auth";
+import type { DiscoveryItem } from "../../../shared/dots-discovery";
 import type { DotsResidentSelfTestOutcome } from "../DotsResidentRegistry";
+import { releaseChangeSummary, releaseDate } from "./GitHubReleaseNotes";
 
 export interface GitHubHttpResponse {
   status: number;
@@ -18,7 +20,18 @@ interface GitHubItem {
   key: string;
   title: string;
   url?: string;
+  /** 一句话说清这条是什么事；发布类写「这版改了什么」。 */
   detail?: string;
+}
+
+/** 常驻推送的交付形状：正文给通知，items/intro 给对话（可点链接 + 一行摘要）。 */
+export interface GitHubNotice {
+  key: string;
+  title: string;
+  body: string;
+  source: "GitHub";
+  intro?: string;
+  items?: DiscoveryItem[];
 }
 
 export interface GitHubEvent {
@@ -164,18 +177,25 @@ export class GitHubResident {
     const events: GitHubEvent[] = [];
     const base = `https://api.github.com/repos/${repo.repo}`;
     if (repo.watch.includes("releases")) {
-      const releases = (await this.api(`${base}/releases?per_page=3`, signal)) as Array<{ tag_name?: string; name?: string; html_url?: string }> | null;
+      const releases = (await this.api(`${base}/releases?per_page=3`, signal)) as Array<{ tag_name?: string; name?: string; body?: string;
+        html_url?: string; published_at?: string }> | null;
       const items = (releases ?? []).flatMap(item => {
         const tag = String(item.tag_name ?? item.name ?? "").trim();
         if (!tag) return [];
-        return [{ key: `${repo.repo}:release:${tag}`, title: `${repo.repo} 新版本 ${tag}`, url: item.html_url }];
+        const date = releaseDate(item.published_at, this.now());
+        const summary = releaseChangeSummary(item.body);
+        return [{ key: `${repo.repo}:release:${tag}`,
+          title: `新版本 ${tag}${date ? `（${date}）` : ""}`,
+          url: item.html_url,
+          ...(summary ? { detail: summary } : {}) }];
       });
       if (items.length) events.push({ repo: repo.repo, kind: "releases", items });
     }
     if (repo.watch.includes("prs")) {
       const pulls = (await this.api(`${base}/pulls?state=open&per_page=5&sort=created&direction=desc`, signal)) as Array<{ number?: number; title?: string; html_url?: string; user?: { login?: string } }> | null;
       const items = (pulls ?? []).flatMap(item => item.number ? [{ key: `${repo.repo}:pr:${item.number}`,
-        title: `#${item.number} ${String(item.title ?? "").slice(0, 120)}`, url: item.html_url, detail: item.user?.login }] : []);
+        title: `#${item.number} ${String(item.title ?? "").slice(0, 120)}`, url: item.html_url,
+        ...(item.user?.login ? { detail: `作者 ${item.user.login}` } : {}) }] : []);
       if (items.length) events.push({ repo: repo.repo, kind: "prs", items });
     }
     if (repo.watch.includes("issues")) {
@@ -255,7 +275,7 @@ export class GitHubResident {
     }
   }
 
-  async runCycle(signal: AbortSignal, deliver: (notice: { key: string; title: string; body: string; source: "GitHub" }) => void): Promise<void> {
+  async runCycle(signal: AbortSignal, deliver: (notice: GitHubNotice) => void): Promise<void> {
     const settings = this.dependencies.settings();
     if (!settings?.enabled || !settings.repos.length) return;
     for (const repo of settings.repos) {
@@ -266,9 +286,28 @@ export class GitHubResident {
       const fresh = events.flatMap(event => event.items.filter(item => !this.seen.has(item.key)).map(item => ({ ...item, kind: event.kind })));
       for (const item of fresh) this.seen.add(item.key);
       if (!fresh.length) continue;
+      // 只有发布和 PR 带得出一句话（改了什么、谁开的）；Issue/CI 的正文摘要不塞进提醒。
+      // 通知正文是无格式的纯文本（进系统通知），对话里则用 items 渲染成可点的一行一条。
+      const shown = fresh.slice(0, 6).map(item => ({ ...item,
+        note: item.detail && (item.kind === "releases" || item.kind === "prs") ? item.detail : undefined }));
+      const intro = freshKindSummary(shown.map(item => item.kind));
+      const body = [intro, ...shown.map(item => `- ${item.title}${item.note ? ` — ${item.note}` : ""}`)].join("\n");
       deliver({ key: `github:${repo.repo}:${new Date(this.now()).toISOString().slice(0, 10)}`,
-        source: "GitHub", title: `Dots · GitHub · ${repo.repo}`,
-        body: fresh.slice(0, 6).map(item => `${item.title}${item.url ? " " + item.url : ""}`).join("\n") });
+        source: "GitHub", title: `Dots · GitHub · ${repo.repo}`, body, intro,
+        items: shown.flatMap(item => item.url
+          ? [{ title: item.title, url: item.url, ...(item.note ? { summary: item.note } : {}) }]
+          : []) });
     }
   }
+}
+
+/** `3 个新版本、1 条新 Issue。`：一句话说清这次一共有什么动静。 */
+const kindLabels: Record<DotsGitHubWatch, string> = {
+  releases: "个新版本", prs: "条新 PR", issues: "条新 Issue", ci: "条 CI 失败", mentions: "条 @提及" };
+
+function freshKindSummary(kinds: readonly DotsGitHubWatch[]): string {
+  const counts = new Map<DotsGitHubWatch, number>();
+  for (const kind of kinds) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  const parts = [...counts].map(([kind, count]) => `${count} ${kindLabels[kind]}`);
+  return parts.length ? `${parts.join("、")}。` : "有新动静。";
 }

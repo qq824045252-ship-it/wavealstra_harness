@@ -19,6 +19,60 @@ export const MAIL_ACCOUNT_STATUSES = ["idle", "syncing", "error", "auth-required
 export type MailAccountStatus = (typeof MAIL_ACCOUNT_STATUSES)[number];
 
 /**
+ * 自动刷新档位（分钟）。关闭自动刷新用 `autoSyncEnabled: false` 表达，
+ * 不靠 0 分钟——0 会变成忙轮询，把 IMAP 配额一次打光。
+ */
+export const MAIL_SYNC_INTERVALS = [1, 5, 10, 15, 30, 60] as const;
+export const MAIL_SYNC_DEFAULT_INTERVAL_MINUTES = 10;
+
+export interface MailSyncSettings {
+  autoSyncEnabled: boolean;
+  /** 两次自动刷新之间的分钟数，只允许 `MAIL_SYNC_INTERVALS` 里的一档。 */
+  intervalMinutes: number;
+}
+
+/** 存储/表单进来的值一律归一：非法档位回到默认档，缺省视为开启。 */
+export function normalizeMailSyncSettings(input: unknown): MailSyncSettings {
+  const source = input && typeof input === "object" ? input as Record<string, unknown> : {};
+  const raw = Number(source.intervalMinutes);
+  return {
+    autoSyncEnabled: source.autoSyncEnabled !== false,
+    intervalMinutes: (MAIL_SYNC_INTERVALS as readonly number[]).includes(raw)
+      ? raw
+      : MAIL_SYNC_DEFAULT_INTERVAL_MINUTES,
+  };
+}
+
+/**
+ * 单个账号的连接状态。`never` 表示添加后一次都没同步成功，
+ * 与「同步过但现在断了」区分开——两者下一步动作完全不同。
+ */
+export const MAIL_CONNECTION_STATES = ["ok", "syncing", "error", "auth-required", "paused", "never"] as const;
+export type MailConnectionState = (typeof MAIL_CONNECTION_STATES)[number];
+
+export interface MailAccountHealth {
+  accountId: string;
+  state: MailConnectionState;
+  /** 最近一次成功同步的毫秒时间戳；从未成功为 null。 */
+  lastSyncAt: number | null;
+  /** 断开原因（已翻译成中文的下一步）；连接正常为 null。 */
+  error: string | null;
+  /** 退避到期时间：到这个点才会再试；null 表示不等待。 */
+  retryAt: number | null;
+}
+
+/** 刷新状态：自动刷新的当前配置、下一次时间，以及每个账号通没通。 */
+export interface MailSyncStatus {
+  autoSyncEnabled: boolean;
+  intervalMinutes: number;
+  /** 下一次自动刷新时间；关闭自动刷新或正在跑时为 null。 */
+  nextSyncAt: number | null;
+  /** 是否有一轮刷新正在跑（手动或自动）。 */
+  running: boolean;
+  accounts: MailAccountHealth[];
+}
+
+/**
  * 邮件 AI 归类：需回复 / 账单发票 / 通知活动 / 其他。
  * 结果缓存在 `mail_messages.ai_category`，切视图、重启都不再重复消耗 Token；
  * 未开启 AI 或离线时由 `classifyMailLocally()` 规则兜底。
@@ -263,6 +317,8 @@ export interface MailSnapshot {
   credentials: MailCredentialState;
   /** AI 归类 / 起草是否可用（模型已在设置里配好）。 */
   aiAvailable: boolean;
+  /** 自动刷新配置 + 每个账号的连接状态：界面靠它回答「为什么没新邮件」。 */
+  sync: MailSyncStatus;
   revision: number;
 }
 

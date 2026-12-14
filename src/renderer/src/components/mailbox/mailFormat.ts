@@ -1,5 +1,7 @@
 /** 邮箱渲染层的纯展示格式化：不发 IPC、不读全局状态。 */
 
+import type { MailConnectionState } from "@shared/mail-domain";
+
 const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
 const DAY_MS = 86_400_000;
 
@@ -30,6 +32,47 @@ export function formatMailDateTime(timestamp: number): string {
   const date = new Date(timestamp);
   if (Number.isNaN(date.getTime())) return "";
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
+ * 「多久之前刷新过」：邮箱状态条与设置抽屉共用。
+ * 状态条要能回答「是没到刷新时间，还是根本连不上」，所以永远不给空串。
+ */
+export function formatMailAge(timestamp: number | null, now: number = Date.now()): string {
+  if (!timestamp || !Number.isFinite(timestamp)) return "从未刷新";
+  const diff = Math.max(0, now - timestamp);
+  if (diff < 60_000) return "刚刚";
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+  if (diff < DAY_MS) return `${Math.floor(diff / 3_600_000)} 小时前`;
+  return formatMailDateTime(timestamp).slice(0, 10);
+}
+
+/** 距离下一次自动刷新的倒计时；已到期时给「马上」。 */
+export function formatMailCountdown(timestamp: number | null, now: number = Date.now()): string {
+  if (!timestamp) return "";
+  const remaining = timestamp - now;
+  if (remaining <= 5_000) return "马上";
+  if (remaining < 60_000) return `${Math.ceil(remaining / 1_000)} 秒后`;
+  return `${Math.ceil(remaining / 60_000)} 分钟后`;
+}
+
+/** 连接状态话术：状态条、账号下拉、设置抽屉同一套口径。 */
+export const MAIL_CONNECTION_TEXT: Record<MailConnectionState, string> = {
+  ok: "连接正常",
+  syncing: "正在刷新",
+  error: "连接断开",
+  "auth-required": "需要重新授权",
+  paused: "已暂停同步",
+  never: "还没刷新过",
+};
+
+/** 状态点语气：ok 绿 / busy 强调色 / warn 琥珀 / error 红 / muted 灰。 */
+export function mailConnectionTone(state: MailConnectionState): "ok" | "busy" | "warn" | "error" | "muted" {
+  if (state === "ok") return "ok";
+  if (state === "syncing") return "busy";
+  if (state === "auth-required") return "warn";
+  if (state === "error") return "error";
+  return "muted";
 }
 
 export function formatFileSize(bytes: number): string {

@@ -252,7 +252,7 @@ import type { MailService, MailDotsMail } from "./mail/MailService";
 import { registerMailIpc } from "./mail/registerMailIpc";
 import { DotsGitHubAuthIpc } from "../shared/dots-github-auth";
 import { DotsProactiveDelivery } from "./dots/DotsProactiveDelivery";
-import { DotsDiscoveryIpc, normalizeDreamSettings, normalizeRssSubscriptions } from "../shared/dots-discovery";
+import { DotsDiscoveryIpc, normalizeDreamSettings, normalizeRssSubscriptions, type DiscoveryItem } from "../shared/dots-discovery";
 import { search as searchDotsPublicWeb } from "./capabilities/web-access/gemini-search";
 import { DotsTodoIpc } from "../shared/agent-ipc";
 import type { DotsTodoListRequest, DotsTodoSettings, DotsTodoStatus } from "../shared/todo-domain";
@@ -1345,8 +1345,11 @@ function registerIpc(): void {
   const residentDeliver = (notice: { key: string; title: string; body: string;
     source: "Weather" | "Usage" | "Clipboard" | "WorkspaceHygiene" | "MemoryGardener"
       | "GitHub" | "Imap" | "MeetingPrep" | "WaitingFor" | "Renewal" | "ImDigest"
-      | "Briefing" }) => {
-    dotsProactiveDelivery?.post({ key: notice.key, source: notice.source, title: notice.title, body: notice.body });
+      | "Briefing";
+    /** 常驻能力可以给对话更好的素材：intro 是结论，items 渲染成可点的一行一条。 */
+    intro?: string; items?: DiscoveryItem[] }) => {
+    dotsProactiveDelivery?.post({ key: notice.key, source: notice.source, title: notice.title, body: notice.body,
+      ...(notice.intro ? { intro: notice.intro } : {}), ...(notice.items?.length ? { items: notice.items } : {}) });
     notificationService.publish({ type: "automation.completed", level: "info", title: notice.title, body: notice.body,
       sourceType: "automation", sourceId: "dots-resident", taskId: DOTS_TASK_ID, dedupeKey: notice.key });
   };

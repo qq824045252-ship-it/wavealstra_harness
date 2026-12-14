@@ -2918,3 +2918,190 @@
 .mb-drawer-scroll:hover::-webkit-scrollbar-thumb {
   background-color: var(--border-strong);
 }
+
+/* ---------- 刷新状态与连接状态（邮箱） ----------
+ * 目标：不开设置也能一眼看出「上次什么时候刷的、会不会自动刷、哪个邮箱断了」。
+ * 颜色只用主题 token：--success / --warning / --danger 及其 *-bg。
+ */
+
+/* 顶部刷新状态条：正常一行；断开时第二行直接给原因与重试时间。 */
+.mb-sync-strip {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 12px 6px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-main);
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.mb-sync-strip.is-broken {
+  background: var(--danger-bg);
+}
+
+.mb-sync-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.mb-sync-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mb-sync-sep {
+  flex: none;
+  opacity: 0.6;
+}
+
+.mb-sync-fix {
+  flex: none;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--danger);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.mb-sync-strip.is-broken .mb-sync-text {
+  color: var(--danger);
+}
+
+.mb-sync-reason {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  color: var(--danger);
+}
+
+.mb-sync-reason strong {
+  flex: none;
+  font-weight: 600;
+}
+
+.mb-sync-reason span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 连接状态点：账号下拉、设置抽屉、状态条共用。 */
+.mb-conn-dot {
+  flex: none;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fg-muted);
+}
+
+.mb-conn-dot.is-ok { background: var(--success); }
+.mb-conn-dot.is-busy { background: var(--palette-accent); }
+.mb-conn-dot.is-warn { background: var(--warning); }
+.mb-conn-dot.is-error { background: var(--danger); }
+.mb-conn-dot.is-muted { background: var(--fg-muted); }
+
+/* 账号下拉：左侧切范围，右侧单独刷新这个邮箱。 */
+.mb-scope-item.mb-scope-account {
+  padding: 0;
+  gap: 2px;
+  cursor: default;
+}
+
+.mb-scope-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 4px 7px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mb-scope-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mb-scope-refresh {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-right: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.mb-scope-refresh:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
+.mb-scope-refresh:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* 设置抽屉：每个账号多一行状态与刷新时间。 */
+.mb-drawer-health {
+  display: block;
+  margin-top: 1px;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.mb-drawer-health.is-ok { color: var(--success); }
+.mb-drawer-health.is-busy { color: var(--palette-accent); }
+.mb-drawer-health.is-warn { color: var(--warning); }
+.mb-drawer-health.is-error { color: var(--danger); }
+
+.mb-drawer-health-error {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--danger);
+  /* 断开原因要能读全：账号信息里其他 small 都是单行省略，这里必须放开。 */
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.mb-drawer-sync {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0 6px;
+}
+
+.mb-drawer-sync .mb-drawer-select {
+  margin-left: auto;
+}
