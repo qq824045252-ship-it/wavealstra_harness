@@ -266,6 +266,10 @@ export function createSendMessageActions(
         mcpNames: mcpNames.length ? mcpNames : undefined,
         connectorNames: connectorNames.length ? connectorNames : undefined,
         expert: expertForBubble,
+        // ACP 轮次不进 Durable journal：给用户消息留归属，Durable 投影时靠它保住这一轮。
+        externalAgentUser: effectiveExternalAgent
+          ? { agentId: effectiveExternalAgent.id }
+          : undefined,
       };
       const reply: ChatMessage = {
         id: assistantMsgId,
@@ -392,17 +396,27 @@ export function createSendMessageActions(
                   ? item
                   : {
                       ...item,
-                      messages: item.messages.map((message) =>
-                        message.id === assistantMsgId && message.externalAgent
-                          ? {
-                              ...message,
-                              externalAgent: {
-                                ...message.externalAgent,
-                                runId: result.runId,
-                              },
-                            }
-                          : message,
-                      ),
+                      messages: item.messages.map((message) => {
+                        if (message.id === assistantMsgId && message.externalAgent) {
+                          return {
+                            ...message,
+                            externalAgent: {
+                              ...message.externalAgent,
+                              runId: result.runId,
+                            },
+                          };
+                        }
+                        if (message.id === userMsgId && message.externalAgentUser) {
+                          return {
+                            ...message,
+                            externalAgentUser: {
+                              ...message.externalAgentUser,
+                              runId: result.runId,
+                            },
+                          };
+                        }
+                        return message;
+                      }),
                     },
               ),
             }));

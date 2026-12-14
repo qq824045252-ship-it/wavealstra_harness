@@ -13,6 +13,7 @@ export function historyMessageToChatMessage(m: ChatMessageDto): ChatMessage {
     createdAt: m.createdAt,
     modelName: m.modelName,
     externalAgent: m.externalAgent,
+    externalAgentUser: m.externalAgentUser,
     durationLabel: formatDuration(m.durationMs),
     entryId: m.entryId,
     finalAssistantReply: m.finalAssistantReply,

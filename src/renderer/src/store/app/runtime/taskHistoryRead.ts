@@ -1,9 +1,9 @@
 import { isGatewayConversation } from "../../../../../shared/gateway-task";
-import type { TaskHistoryDto } from "../../../../../shared/agent-ipc";
+import type { ChatMessageDto, TaskHistoryDto } from "../../../../../shared/agent-ipc";
 import type { AppContext } from "../context";
 import { durableTaskStatus, type DurableBotHistory } from "../../../../../shared/durable-bot";
 import type { ChatMessage, Task } from "../../../types";
-import { durableMessageToChatMessage } from "../messages/historyMapper";
+import { durableMessageToChatMessage, historyMessageToChatMessage } from "../messages/historyMapper";
 import { taskTitleFromFirstMessage } from "../messages/promptDisplay";
 import { advanceActivity } from "../../../../../../shared/src/activity-time";
 import { hydrateTaskMetadataFromDb } from "./taskHydration";
@@ -43,6 +43,9 @@ export async function readTaskHistory(
     if (read?.epoch !== undefined && latest?.epoch === read.epoch && latest.revision > read.revision)
       return "superseded";
     if (read) projectDurableHistory(context, taskId, read);
+    // Durable 投影只含 journal 里的回合；ACP 轮次单独存在 external_agent_runs，
+    // 必须把合并历史里的 ACP 消息补回来，否则切任务后 ACP 对话整段消失。
+    if (history) mergeExternalAgentHistoryMessages(context, taskId, history.messages);
     if (history) accept?.(history);
     return read ? "durable" : "other";
   } catch (error) {
@@ -54,6 +57,40 @@ export async function readTaskHistory(
       if (emptyTranscript) publishTaskHistoryLoading(context, taskId, false);
     }
   }
+}
+
+/** ACP 会话消息：assistant 带 externalAgent，user 带 externalAgentUser。 */
+export function isExternalAgentMessage(
+  message: Pick<ChatMessage, "externalAgent" | "externalAgentUser">,
+): boolean {
+  return Boolean(message.externalAgent || message.externalAgentUser);
+}
+
+/**
+ * 把 ACP 历史里缺失的消息补进任务。ACP 轮次不写 Durable journal，
+ * 合并历史（native + external_agent_runs）是切任务/冷启后找回它们的唯一来源。
+ * 只补带 ACP 归属的消息，Durable 投影出来的回合不动。
+ */
+export function mergeExternalAgentHistoryMessages(
+  context: AppContext,
+  taskId: string,
+  incoming: readonly ChatMessageDto[],
+): void {
+  const task = context.get().tasks.find((item) => item.id === taskId);
+  if (!task) return;
+  const known = new Set(task.messages.map((message) => message.id));
+  const missing = incoming
+    .filter((message) => !known.has(message.id))
+    .filter((message) => Boolean(message.externalAgent || message.externalAgentUser))
+    .map((message) => historyMessageToChatMessage(message));
+  if (!missing.length) return;
+  context.set((state) => ({
+    tasks: state.tasks.map((item) => item.id !== taskId ? item : {
+      ...item,
+      messages: [...item.messages, ...missing]
+        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)),
+    }),
+  }));
 }
 
 export function projectDurableHistory(storeContext: AppContext, taskId: string, snapshot: DurableBotHistory): void {
@@ -89,6 +126,15 @@ export function projectDurableHistory(storeContext: AppContext, taskId: string, 
       messages.splice(next < 0 ? messages.length : next, 0, { ...previous, streaming: false });
     }
   }
+  // ACP 消息不属于 Durable journal：快照投影会整体替换 messages，
+  // 这里把上一版里仍有效的 ACP 用户/助手消息原样保留（含 streaming 状态），
+  // 否则每次 durable snapshot 或切任务读历史都会把 ACP 对话抹掉。
+  for (const previous of known?.messages ?? []) {
+    if (!isExternalAgentMessage(previous)) continue;
+    if (messages.some((message) => message.id === previous.id)) continue;
+    messages.push(previous);
+  }
+  messages.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   set((state) => {
     const prior = state.tasks.find((task) => task.id === taskId);
     const localInputs = prior?.botPendingSubmissions;

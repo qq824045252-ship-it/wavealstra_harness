@@ -2169,6 +2169,11 @@ export interface ChatMessageDto {
   modelName?: string;
   /** 外部 Agent 来源；历史恢复后仍可区分 MyBuddy/Pi 与 ACP。 */
   externalAgent?: { id: string; name: string; protocol: "acp"; runId?: string; continuationMode?: "new" | "resume" | "load" | "fallback_new"; sessionReady?: boolean; resumeSupported?: boolean; recoveryState?: import("./external-agent").DelegatedRunRecoveryState; verificationStatus?: import("./external-agent").DelegatedRunVerificationStatus; outputCursor?: number; usage?: import("./external-agent").DelegatedRunUsageDto; contextUsedTokens?: number; contextWindowTokens?: number; stopReason?: string; autoContinueCount?: number; errorKind?: import("./external-agent").ExternalAgentErrorKind; errorDiagnostic?: string };
+  /**
+   * ACP 用户消息归属：ACP 轮次不写 Durable journal，恢复历史时必须靠这个标记
+   * 把用户 prompt 与 Durable 投影区分开，否则切任务后会只剩 MyBuddy 的回合。
+   */
+  externalAgentUser?: { runId?: string; agentId: string };
   createdAt: number;
   /**
    * 真实 Pi session entry id（会话分支主锚点，实施规划 §7.1）。

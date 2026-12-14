@@ -113,6 +113,7 @@ export function bindCronEvents(
                     createdAt: message.createdAt,
                     modelName: message.modelName,
                     externalAgent: message.externalAgent,
+                    externalAgentUser: message.externalAgentUser,
                     durationLabel: formatDuration(message.durationMs),
                     entryId: message.entryId,
                     finalAssistantReply: message.finalAssistantReply,

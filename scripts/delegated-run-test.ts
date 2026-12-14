@@ -90,6 +90,12 @@ try {
   assert.equal(restoredMessage.externalAgent?.recoveryState, "resume-available");
   assert.deepEqual(restoredMessage.externalAgent?.usage, resumed.usage);
   assert.deepEqual(restoredMessage.artifactIds, ["artifact-a"], "history exposes only trusted Artifact Domain ids");
+  const restoredUser = task1.messages.find((message) => message.id === "u-restart-resume")!;
+  assert.deepEqual(
+    restoredUser.externalAgentUser,
+    { runId: "restart-resume", agentId: "codex" },
+    "ACP user turns carry run provenance so durable projections can keep them",
+  );
 
   // Task isolation: task-1 history must not leak task-2 session/cwd/artifacts.
   assert.equal(task1.runs.some((run) => run.taskId === "task-2" || run.sessionId === "session-two"), false);

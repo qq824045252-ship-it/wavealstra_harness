@@ -2080,6 +2080,7 @@ export class ExternalAgentRuntime {
         text: String(row.display_text || row.prompt || ""),
         createdAt: run.startedAt,
         attachments,
+        externalAgentUser: { runId: run.runId, agentId: run.agentId },
       });
       let storedTools: StoredTool[] = [];
       try { storedTools = JSON.parse(String(row.tools_json || "[]")); } catch { /* ignore */ }

@@ -16,6 +16,11 @@
 import assert from "node:assert/strict";
 import { minimalTask, prepareTestEnv } from "./test-store-harness";
 import { historyMessageToChatMessage, hydrateExternalAgentHistory, useAppStore } from "../src/renderer/src/store/appStore";
+import {
+  mergeExternalAgentHistoryMessages,
+  projectDurableHistory,
+  readTaskHistory,
+} from "../src/renderer/src/store/app/runtime/taskHistoryRead";
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 const settle = async (): Promise<void> => { for (let i = 0; i < 5; i += 1) await tick(); };
@@ -126,6 +131,91 @@ async function main(): Promise<void> {
   assert.equal(empty.finalBlocks, undefined, "空正文不得生成空白 finalBlocks（否则气泡会空占位）");
   assert.equal(empty.streaming, false);
   ok("historyMessageToChatMessage 边界正确");
+
+  // ---------- 7. Durable 投影不得抹掉 ACP 回合（切任务丢对话回归） ----------
+  const context = {
+    get: () => useAppStore.getState(),
+    set: (partial: unknown) => useAppStore.setState(partial as never),
+    getApi: () => (globalThis as any).window.api,
+    runtime: {
+      deletedTaskRuntimeTombstones: new Set<string>(),
+      retiredDurableEpochs: new Map(),
+      taskHistoryReads: new Map(),
+    },
+  } as never;
+  const durableSnapshot = {
+    epoch: "epoch-1", revision: 1, historyId: "history-1", activityAt: 300,
+    pendingInputs: [],
+    messages: [
+      { id: "durable-u", role: "user", text: "durable question", createdAt: 100 },
+      { id: "durable-a", role: "assistant", text: "durable answer", createdAt: 101 },
+    ],
+  } as never;
+  seed("t-durable", [
+    { id: "durable-u", role: "user", blocks: [{ type: "text", text: "durable question" }], createdAt: 100 },
+    { id: "durable-a", role: "assistant", blocks: [], finalBlocks: [{ type: "text", text: "durable answer" }], createdAt: 101 },
+    {
+      id: "acp-u-durable", role: "user", createdAt: 200,
+      blocks: [{ type: "text", text: "acp question" }],
+      externalAgentUser: { runId: "run-durable", agentId: "sourceharness" },
+    },
+    {
+      id: "acp-a-durable", role: "assistant", createdAt: 201, streaming: true,
+      blocks: [], finalBlocks: [{ type: "text", text: "acp partial" }],
+      externalAgent: { id: "sourceharness", name: "SourceHarness", protocol: "acp", runId: "run-durable", sessionReady: true, resumeSupported: true },
+    },
+  ]);
+  projectDurableHistory(context, "t-durable", durableSnapshot);
+  const projected = taskOf("t-durable")!;
+  assert.deepEqual(
+    projected.messages.map((m) => m.id),
+    ["durable-u", "durable-a", "acp-u-durable", "acp-a-durable"],
+    "Durable 投影必须保留 ACP 用户/助手消息",
+  );
+  assert.equal(
+    projected.messages.find((m) => m.id === "acp-a-durable")?.streaming,
+    true,
+    "保留下来的 ACP 消息继续处于 streaming，后续增量还能接上",
+  );
+  ok("Durable snapshot 投影不抹掉 ACP 回合");
+
+  // 冷启：内存里没有 ACP 消息时，用合并历史的 ACP 切片补回（且不重复）。
+  seed("t-durable-cold");
+  projectDurableHistory(context, "t-durable-cold", durableSnapshot);
+  mergeExternalAgentHistoryMessages(context, "t-durable-cold", [
+    { id: "cold-u", role: "user", text: "cold acp question", createdAt: 200, externalAgentUser: { runId: "run-cold", agentId: "sourceharness" } },
+    { id: "cold-a", role: "assistant", text: "cold acp answer", createdAt: 201, externalAgent: { id: "sourceharness", name: "SourceHarness", protocol: "acp", runId: "run-cold" } },
+  ] as never);
+  mergeExternalAgentHistoryMessages(context, "t-durable-cold", [
+    { id: "cold-u", role: "user", text: "cold acp question", createdAt: 200, externalAgentUser: { runId: "run-cold", agentId: "sourceharness" } },
+  ] as never);
+  const cold = taskOf("t-durable-cold")!;
+  assert.deepEqual(
+    cold.messages.map((m) => m.id),
+    ["durable-u", "durable-a", "cold-u", "cold-a"],
+    "冷启按时间补回 ACP 消息且不重复",
+  );
+  ok("切任务/冷启后 ACP 历史可补回");
+
+  // 走完整激活读路径：loadTaskHistory 返回 durable + 合并进来的 ACP 消息。
+  api.agent.loadTaskHistory = async () => ({
+    durable: durableSnapshot,
+    messages: [
+      { id: "durable-u", role: "user", text: "durable question", createdAt: 100 },
+      { id: "durable-a", role: "assistant", text: "durable answer", createdAt: 101 },
+      { id: "cold-u", role: "user", text: "cold acp question", createdAt: 200, externalAgentUser: { runId: "run-cold", agentId: "sourceharness" } },
+      { id: "cold-a", role: "assistant", text: "cold acp answer", createdAt: 201, externalAgent: { id: "sourceharness", name: "SourceHarness", protocol: "acp", runId: "run-cold" } },
+    ],
+  });
+  seed("t-activation-read");
+  await readTaskHistory(context, "t-activation-read");
+  const activated = taskOf("t-activation-read")!;
+  assert.deepEqual(
+    activated.messages.map((m) => m.id),
+    ["durable-u", "durable-a", "cold-u", "cold-a"],
+    "切任务读历史（durable + ACP 合并）后 ACP 对话仍在",
+  );
+  ok("任务激活读历史保留 ACP 轮次");
 
   console.log(`\ndesktop ACP hydration: PASS (${passed} checks)`);
 }
