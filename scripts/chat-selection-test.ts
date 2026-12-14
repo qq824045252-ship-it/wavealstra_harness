@@ -11,13 +11,20 @@
  *   T7  sendMessage：多个 pending → prompt req.selections + 一次性消费
  *   T8  第二条消息 → req.selections 缺省（不无限复用）
  *   T9  stale 后发送 → req.selections 缺省（stale 不注入）
+ *   T10 无 id/class 的元素 → chip 用元素文本区分（三个 span 不再同名）
+ *   T11 发送后消息仍带 selectionLabels（气泡芯片与输入框一致）
+ *   T12 历史 DTO → 气泡消息保留 selectionLabels
  *
  * 运行：pnpm test:chat-selection（纯 node；window.api.agent.prompt 为 mock）
  * 注：主进程侧解析语义（指纹匹配/stale/删除不注入）由 prompt-context-test C1-C6 覆盖。
  */
-import { applySelectionMirror, useAppStore } from "../src/renderer/src/store/appStore";
+import {
+  applySelectionMirror,
+  historyMessageToChatMessage,
+  useAppStore,
+} from "../src/renderer/src/store/appStore";
 import { EMPTY_SELECTION, type SelectionState } from "../src/shared/selection";
-import type { AgentPromptRequest } from "../src/shared/agent-ipc";
+import type { AgentPromptRequest, ChatMessageDto } from "../src/shared/agent-ipc";
 
 const results: Array<[string, boolean, string]> = [];
 const check = (name: string, pass: boolean, detail = ""): void => {
@@ -202,6 +209,45 @@ async function main(): Promise<void> {
     check(
       "T9 stale 后发送 → req.selections 缺省 + chatSelections 已清",
       capturedReq?.selections === undefined && useAppStore.getState().chatSelections.length === 0,
+    );
+  }
+
+  // ---------- 芯片可辨认 + 发送后仍留在气泡上 ----------
+  {
+    resetStore();
+    applySelectionMirror(
+      makeActive({ tagName: "span", id: undefined, classNames: [], selector: "span", text: "总电流" }),
+    );
+    useAppStore.getState().attachSelectionToChat();
+    const chip = useAppStore.getState().chatSelections[0]?.label;
+    check("T10 无 id/class 的元素 → chip 用元素文本区分", chip === "span「总电流」", chip ?? "null");
+
+    resetCapturedRequest();
+    await useAppStore.getState().sendMessage("这三个可以分别显示");
+    const sending = useAppStore
+      .getState()
+      .tasks.find((item) => item.id === useAppStore.getState().activeTaskId);
+    check(
+      "T11 发送后消息仍带 selectionLabels（气泡芯片与输入框一致）",
+      JSON.stringify(sending?.botPendingSubmissions?.[0]?.selectionLabels) ===
+        JSON.stringify(["span「总电流」"]),
+      JSON.stringify(sending?.botPendingSubmissions?.[0]?.selectionLabels ?? null),
+    );
+  }
+  {
+    // durable 历史投影出的 DTO → 气泡：映射层不许吞掉抓取元素标签。
+    const mapped = historyMessageToChatMessage({
+      id: "durable-1",
+      role: "user",
+      text: "看这里",
+      createdAt: 0,
+      selectionLabels: ["span「总电流」", "div#hero.card"],
+    } as ChatMessageDto);
+    check(
+      "T12 历史 DTO → 气泡消息保留 selectionLabels",
+      JSON.stringify(mapped.selectionLabels) ===
+        JSON.stringify(["span「总电流」", "div#hero.card"]),
+      JSON.stringify(mapped.selectionLabels ?? null),
     );
   }
 

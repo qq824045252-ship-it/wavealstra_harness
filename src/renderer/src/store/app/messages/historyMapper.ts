@@ -17,6 +17,7 @@ export function historyMessageToChatMessage(m: ChatMessageDto): ChatMessage {
     entryId: m.entryId,
     finalAssistantReply: m.finalAssistantReply,
     attachments: m.attachments,
+    selectionLabels: m.selectionLabels,
     blocks:
       m.role === "user"
         ? [{ type: "text" as const, text: m.text }]

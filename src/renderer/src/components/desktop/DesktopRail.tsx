@@ -1,21 +1,27 @@
 import { useEffect, useState } from "react";
-import { UiIcon } from "@mybuddy/shared/icons";
+import { UiIcon, type UiIconName } from "@mybuddy/shared/icons";
 import { useAppStore } from "@/store/appStore";
 import type { Page } from "@/types";
 import { mailClient } from "@/components/mailbox/mailClient";
 import DesktopNotifications from "./DesktopNotifications";
 import { hidesModuleList } from "./DesktopSection";
 
-const MODULES = [
+interface RailModule { page: Page; label: string; glyph: UiIconName }
+
+const MODULES: readonly RailModule[] = [
   { page: "chat", label: "MyBuddy", glyph: "conversation" },
   { page: "task-board", label: "任务看板", glyph: "task-board-compact" },
   { page: "mailbox", label: "邮箱", glyph: "mail" },
   { page: "library", label: "笔记", glyph: "notes" },
   { page: "automation", label: "自动化", glyph: "automation" },
   { page: "experts", label: "扩展", glyph: "extensions" },
+];
+
+/** 左下角固定区：铃铛（通知中心）之下、用量统计之上，顺序即渲染顺序。 */
+const FOOTER_MODULES: readonly RailModule[] = [
   { page: "gadgets", label: "工作台", glyph: "workbench-entry" },
   { page: "files", label: "任务成果", glyph: "task-results" },
-] as const;
+];
 
 export function isTaskPage(page: Page): boolean {
   return page === "chat" || page === "workspace";
@@ -67,6 +73,18 @@ export default function DesktopRail({ onNavigate, onSettings }: {
       if (typeof unsubscribe === "function") unsubscribe();
     };
   }, []);
+  const renderModule = ({ page: destination, label, glyph }: RailModule): React.JSX.Element => {
+    const badge = destination === "mailbox" && mailUnread > 0 ? (mailUnread > 99 ? "99+" : mailUnread) : null;
+    return (
+      <button key={destination} type="button" className="desktop-rail-module"
+        title={badge ? `${label}（${mailUnread} 封未读）` : label}
+        aria-label={badge ? `${label}，${mailUnread} 封未读` : label}
+        aria-current={selected === destination ? "page" : undefined} onClick={() => onNavigate(destination)}>
+        <UiIcon name={glyph} size={19} accent={selected !== destination} />
+        {badge && <span className="desktop-rail-badge" aria-hidden="true">{badge}</span>}
+      </button>
+    );
+  };
   return <nav className="desktop-rail" aria-label="主导航">
       {sidebarCollapsed && !hidesModuleList(page, { settingsOpen, sidebarCollapsed: false }) && (
       <button type="button" className="desktop-rail-icon" title="展开模块列表" aria-label="展开模块列表"
@@ -75,21 +93,11 @@ export default function DesktopRail({ onNavigate, onSettings }: {
       </button>
     )}
     <div className="desktop-rail-modules">
-      {MODULES.map(({ page: destination, label, glyph }) => {
-        const badge = destination === "mailbox" && mailUnread > 0 ? (mailUnread > 99 ? "99+" : mailUnread) : null;
-        return (
-          <button key={destination} type="button" className="desktop-rail-module"
-            title={badge ? `${label}（${mailUnread} 封未读）` : label}
-            aria-label={badge ? `${label}，${mailUnread} 封未读` : label}
-            aria-current={selected === destination ? "page" : undefined} onClick={() => onNavigate(destination)}>
-            <UiIcon name={glyph} size={19} accent={selected !== destination} />
-            {badge && <span className="desktop-rail-badge" aria-hidden="true">{badge}</span>}
-          </button>
-        );
-      })}
+      {MODULES.map(renderModule)}
     </div>
     <div className="desktop-rail-footer">
       <DesktopNotifications onOpen={() => onNavigate("notifications")} />
+      {FOOTER_MODULES.map(renderModule)}
       <button type="button" className="desktop-rail-icon" title="用量统计" aria-label="用量统计"
         aria-current={selected === "usage" ? "page" : undefined} onClick={() => onNavigate("usage")}><UiIcon name="usage" size={17} accent={selected !== "usage"} /></button>
       <button type="button" className="desktop-rail-icon" title="设置" aria-label="设置" aria-current={settingsOpen ? "page" : undefined} onClick={onSettings}><UiIcon name="settings-entry" size={16} accent={!settingsOpen} /></button>

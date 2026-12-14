@@ -412,6 +412,14 @@ async function main(): Promise<void> {
         text.split("document excerpt:").length === 2,
     );
     check("多元素备注保持对应且历史可恢复", !!text && JSON.stringify(selectionLabelsFromPrompt(`修改\n\n${text}`)) === JSON.stringify(["div#hero.card：改成蓝色\n保留文字", "button#submit.primary：移到右侧"]));
+    check(
+      "无 id/class 的 selection 用元素文本补齐标签",
+      JSON.stringify(
+        selectionLabelsFromPrompt(
+          "看这里\n\n[Artifact Context]\nartifact: html art-A (v3, managed-content)\nselection: span [span]\nselection text: 总电流\nselection bounds: 40,110 59×19\n",
+        ),
+      ) === JSON.stringify(["span「总电流」"]),
+    );
     const history = parseUserPrompt(`修改\n\n${text}`);
     check("历史解析去除注入正文同时保留备注标签", history.text === "修改" && history.selectionLabels?.[0] === "div#hero.card：改成蓝色\n保留文字" && history.selectionLabels?.[1] === "button#submit.primary：移到右侧");
     const mixed = await h.service.collectManyForChat([

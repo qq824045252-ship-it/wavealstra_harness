@@ -9,7 +9,8 @@ import { TodoInboxService } from "../src/main/todo/TodoInboxService";
 import { TodoFollowUp } from "../src/main/todo/TodoFollowUp";
 import { defaultSnoozeUntil, todoTimeLine } from "../src/renderer/src/lib/dotsTodoPresentation";
 import {
-  buildDotsTodoBrief, dotsTodoClaimable, formatDotsTodoTitle, taskTodoParts, DEFAULT_DOTS_TODO_SETTINGS,
+  buildDotsTodoBrief, dotsTodoBodyText, dotsTodoClaimable, dotsTodoExcerpt, formatDotsTodoTitle, taskTodoParts,
+  DEFAULT_DOTS_TODO_SETTINGS,
 } from "../src/shared/todo-domain";
 
 const SCHEMA = `
@@ -55,12 +56,13 @@ function makeService() {
 
 function insertCaptured(db: Database.Database, input: {
   id: string; title: string; sourceId: string | null; mergeKey: string | null; createdAt?: number;
+  body?: string; dueAt?: number;
 }) {
   const now = input.createdAt ?? Date.now();
   db.prepare(`INSERT INTO dots_todos(id,title,body,source_kind,source_id,merge_key,source_ref,status,
-    follow_up_count,merged_count,created_at,updated_at)
-    VALUES (?,?,NULL,'reminder',?,?,'notification-1','inbox',0,1,?,?)`)
-    .run(input.id, input.title, input.sourceId, input.mergeKey, now, now);
+    due_at,follow_up_count,merged_count,created_at,updated_at)
+    VALUES (?,?,?,'reminder',?,?,'notification-1','inbox',?,0,1,?,?)`)
+    .run(input.id, input.title, input.body ?? null, input.sourceId, input.mergeKey, input.dueAt ?? null, now, now);
 }
 
 console.log("todo inbox");
@@ -177,7 +179,9 @@ console.log("follow-up coordinator");
 {
   const { db, service } = makeService();
   const now = Date.now();
-  insertCaptured(db, { id: "todo-f", title: "准备评审材料", sourceId: "gmail-10", mergeKey: null, createdAt: now - 30 * 3_600_000 });
+  const dueAt = now + 86_400_000;
+  insertCaptured(db, { id: "todo-f", title: "准备评审材料", sourceId: "gmail-10", mergeKey: null,
+    createdAt: now - 30 * 3_600_000, body: "周五评审要用的三张图还没出。", dueAt });
   const posted: { key: string; text: string; todo: { id: string } }[] = [];
   const followUp = new TodoFollowUp(service, () => ({ ...DEFAULT_DOTS_TODO_SETTINGS }), (notice) => posted.push(notice), () => now);
   await followUp.runCycle();
@@ -186,6 +190,13 @@ console.log("follow-up coordinator");
   check("second cycle does not repeat the same nudge", posted.length === 1, posted.length);
   check("notice is plain text and tells the user where to act",
     !posted[0]!.text.includes("**") && posted[0]!.text.includes("待办"), posted[0]!.text);
+  // 只说「有件事没看」等于让用户再点一次：消息里要能看出是哪件、什么时候、讲什么。
+  check("notice names the todo", posted[0]!.text.includes("准备评审材料"), posted[0]!.text);
+  check("notice says where it came from and when it is due",
+    posted[0]!.text.includes("提醒") && posted[0]!.text.includes("截止"), posted[0]!.text);
+  check("notice carries the body excerpt", posted[0]!.text.includes("周五评审要用的三张图还没出。"), posted[0]!.text);
+  // 会话里的 Markdown 只认空行分段：整条消息必须是自己一行一行分得开的。
+  check("notice reads as separate blocks", posted[0]!.text.split("\n\n").length === 3, JSON.stringify(posted[0]!.text));
   db.close();
 }
 
@@ -244,6 +255,21 @@ console.log("presentation");
   const brief = buildDotsTodoBrief(todo);
   check("brief carries the body and the back-reference", brief.includes("其中 1 封来自财务") && brief.includes("notification-9"), brief);
   check("brief stays within budget", brief.length <= 1500, brief.length);
+
+  // 列表每行补一句摘要：只有标题时用户得逐条点开才知道要不要处理。
+  check("excerpt is the body, readable in one line",
+    dotsTodoExcerpt({ title: "海关取卡", sourceKind: "manual", body: "到海关取卡。\n期限：一周内（截止 2026-12-17）。" })
+      === "到海关取卡。 期限：一周内（截止 2026-12-17）。");
+  check("excerpt drops the part that repeats the title",
+    dotsTodoExcerpt({ title: "交年报", sourceKind: "manual", body: "交年报：3 月 1 日前" }) === "3 月 1 日前");
+  check("excerpt hides machine markers",
+    !(dotsTodoExcerpt({ title: "等回信", sourceKind: "manual", body: "等你回信 [[dots-waiting:mail-1]]" }) ?? "").includes("[["),
+    dotsTodoExcerpt({ title: "等回信", sourceKind: "manual", body: "等你回信 [[dots-waiting:mail-1]]" }));
+  check("task todos do not repeat their body in the list",
+    dotsTodoExcerpt({ title: "任务需要你处理", sourceKind: "task", body: "任务名 · 要你回答什么" }) === undefined);
+  check("long excerpts are clipped", (dotsTodoExcerpt({ title: "x", sourceKind: "manual", body: "字".repeat(400) }, 30) ?? "").length === 30);
+  check("expanded body keeps its paragraphs",
+    dotsTodoBodyText({ body: "第一行\n\n\n第二行" }) === "第一行\n\n第二行");
 
   // 收件箱一行只有一列时间：有到期时间就用到期时间，过了就整行标红。
   const now = todo.createdAt;

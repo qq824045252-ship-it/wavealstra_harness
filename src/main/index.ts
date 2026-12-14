@@ -256,6 +256,7 @@ import { DotsDiscoveryIpc, normalizeDreamSettings, normalizeRssSubscriptions } f
 import { search as searchDotsPublicWeb } from "./capabilities/web-access/gemini-search";
 import { DotsTodoIpc } from "../shared/agent-ipc";
 import type { DotsTodoListRequest, DotsTodoSettings, DotsTodoStatus } from "../shared/todo-domain";
+import { dotsTodoExcerpt, formatDotsTodoTitle } from "../shared/todo-domain";
 import { TodoInboxService, type CreateTodoInput, type UpdateTodoInput } from "./todo/TodoInboxService";
 import { TodoFollowUp } from "./todo/TodoFollowUp";
 import { AppSettingsStore } from "./AppSettingsStore";
@@ -1224,7 +1225,9 @@ function registerIpc(): void {
     { id: "todos", label: "待办", section: "todos", read: async () => {
       const now = Date.now();
       const list = await todoInboxService.listAsync({ statuses: ["inbox", "doing"], limit: 100 });
-      const todoText = formatUrgentTodos(list.map(item => ({ title: item.title, dueAt: item.dueAt })), now);
+      // 一行一个标题只能说明「有事」，不知道「是什么事」：带上动作化标题与正文摘要。
+      const todoText = formatUrgentTodos(list.map(item => ({
+        title: formatDotsTodoTitle(item), dueAt: item.dueAt, note: dotsTodoExcerpt(item, 60) })), now);
       const { actionable } = briefingMailActions(now);
       return [todoText, formatActionableMails(actionable, now)].filter(Boolean).join("\n"); } },
     { id: "renewals", label: "到期台账", section: "schedule", read: async () => {

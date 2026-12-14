@@ -90,6 +90,10 @@ async function main(): Promise<void> {
   const rows = (): Element[] => [...document.querySelectorAll(".notes-todo-rows li")];
   assert.equal(rows().length, 2, "the open filter lists only unfinished todos");
   assert.match(document.querySelector(".notes-todo-filters")?.textContent ?? "", /未完成 2/, "the open filter reports its count");
+  // 左列不能只有标题：正文摘要要直接读得到，没正文的那条不占位。
+  assert.match(rows()[0]?.querySelector(".notes-todo-row-excerpt")?.textContent ?? "", /12 号前完成支付/,
+    "the row shows a one-line excerpt of the body");
+  assert.equal(rows()[1]?.querySelector(".notes-todo-row-excerpt"), null, "a todo without a body has no excerpt line");
 
   const search = document.querySelector(".notes-todo-search input") as HTMLInputElement;
   await setValue(search, "缴费");

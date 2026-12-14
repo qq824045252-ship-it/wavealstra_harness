@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   DOTS_TODO_LIST_LIMIT,
+  dotsTodoBodyText,
+  dotsTodoExcerpt,
   formatDotsTodoTitle,
   type DotsTodoCounts,
   type DotsTodoDto,
@@ -18,6 +20,8 @@ import "./DotsActivity.css";
 import "./DotsTodoInbox.css";
 
 const INITIAL_LIMIT = 8;
+/** 列表里一行摘要最多这么多字：够看清「这条说什么」，又不把下一行顶走。 */
+const EXCERPT_MAX = 140;
 /** 面板可能一直开着；到期整行变红要自己走时钟，不能等下一次加载。 */
 const OVERDUE_TICK_MS = 30_000;
 const EMPTY_COUNTS: DotsTodoCounts = { open: 0, unread: 0, overdue: 0, archived: 0 };
@@ -49,6 +53,8 @@ export function DotsTodoInbox() {
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
   const [note, setNote] = useState("");
   const [now, setNow] = useState(() => Date.now());
+  /** 展开正文的行；按 id 记录，切视图时清空，避免带着上一屏的 id。 */
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   /** 收件箱只列未完成；点掉之后要有地方回看，所以给已完成一个同层视图。 */
   const [scope, setScope] = useState<"open" | "done">("open");
   const setActiveTask = useAppStore((state) => state.setActiveTask);
@@ -79,6 +85,7 @@ export function DotsTodoInbox() {
   }, [client, deliver, scope]);
 
   useEffect(() => { void load(false); }, [load]);
+  useEffect(() => { setExpanded(new Set()); }, [scope]);
   useEffect(() => (client ? client.onChanged(() => { void load(); }) : undefined), [client, load]);
   useEffect(() => {
     if (!open) return;
@@ -225,12 +232,17 @@ export function DotsTodoInbox() {
           const overdue = time.overdue;
           const done = scope === "done";
           const pending = busy === todo.id;
+          const excerpt = dotsTodoExcerpt(todo, EXCERPT_MAX);
+          const full = excerpt ? dotsTodoBodyText(todo) : undefined;
+          const opened = expanded.has(todo.id);
+          // 正文比摘要长（或本身多行）时才有得展开；否则点开只是重复同一句。
+          const canExpand = Boolean(excerpt && full && (full.length > excerpt.length || full.includes("\n")));
           return <li key={todo.id} data-source={todo.sourceKind} data-unread={todo.readAt == null}
             data-overdue={overdue ? "true" : undefined}
             className={fresh.has(todo.id) ? "is-fresh" : undefined}>
             <div className="dots-todo-inbox-row">
               <span className={`todo-source-dot todo-source-${todo.sourceKind}`} aria-hidden="true" />
-              <span className="dots-todo-inbox-detail">
+              <div className="dots-todo-inbox-detail">
                 <button type="button" className="dots-todo-inbox-heading dots-todo-inbox-open"
                   title="打开原对话" aria-label={`打开原对话：${formatDotsTodoTitle(todo)}`}
                   onClick={() => openTodo(todo)}>
@@ -238,6 +250,16 @@ export function DotsTodoInbox() {
                   <span className="dots-todo-inbox-open-arrow" aria-hidden="true">↗</span>
                   {overdue && <span className="dots-todo-inbox-flag">逾期</span>}
                 </button>
+                {excerpt && <p className="dots-todo-inbox-excerpt" data-expanded={opened ? "true" : undefined}>
+                  {opened ? full : excerpt}
+                </p>}
+                {canExpand && <button type="button" className="dots-todo-inbox-more" aria-expanded={opened}
+                  aria-label={`${opened ? "收起" : "展开"}正文：${formatDotsTodoTitle(todo)}`}
+                  onClick={() => setExpanded((previous) => {
+                    const next = new Set(previous);
+                    if (next.has(todo.id)) next.delete(todo.id); else next.add(todo.id);
+                    return next;
+                  })}>{opened ? "收起" : "展开"}</button>}
                 <small>
                   {todoOriginLabel(todo)}
                   {todo.mergedCount > 1 ? ` · 合 ${todo.mergedCount} 条` : ""}
@@ -246,7 +268,7 @@ export function DotsTodoInbox() {
                     : <time className={overdue ? "is-overdue" : undefined}
                       dateTime={new Date(time.at).toISOString()}>{time.text}</time>}
                 </small>
-              </span>
+              </div>
               <span className="dots-todo-inbox-actions">
                 {done
                   ? <button type="button" className="dots-todo-inbox-restore" disabled={pending}

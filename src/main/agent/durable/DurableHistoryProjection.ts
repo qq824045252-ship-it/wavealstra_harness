@@ -15,6 +15,7 @@ import { consultReportFromDetails } from "../../../shared/multi-model-consult";
 import { latestActivityTime } from "../../../../shared/src/activity-time";
 import { formatStoredPstackReply } from "../pstack/PstackBlockReport";
 import { matchingNativeExecutionReceipt, nativeExecutionSucceeded, type NativeExecutionReceipt } from "../../../shared/native-execution-receipt";
+import { selectionLabelsFromPrompt } from "../../../shared/selection-display";
 
 export type DurableInputMetadata = { gatewayOrigin?: Omit<import("../../gateway/GatewayAgentTurn").GatewayBotTurnRequest["gatewayOrigin"], "workTarget">; dotsMemoryRefs?: import("../../../shared/agent-ipc").AgentPromptRequest["dotsMemoryRefs"]; text: string; displayText: string; attachments: Array<{ name: string; path: string }>; botRequestId?: string; inputRequestId?: string; goalContinuation?: import("../../../shared/conversation-goal").GoalContinuationOrigin; audit?: import("./DurableSkillProjection").DurableInputAudit };
 /** 完成态实测速度（由 `DurableBotRuntime.recordResponse()` 用 host 侧生成计时算出）。 */
@@ -176,7 +177,11 @@ export class DurableHistoryProjection {
         this.observedAt = latestActivityTime(this.observedAt, message.timestamp);
         if (message.role === "user" && (entry.kind === "pi.user" || entry.kind === "mybuddy.user")) {
           const input = metadata.get(entry.id);
-          this.rows.set(id, { id, projectionVersion: 1, entryId: String(entry.id), role: "user", botRequestId: input?.botRequestId, inputRequestId: input?.inputRequestId, goalContinuation: input?.goalContinuation, text: input?.displayText ?? durableContentText(message.content), attachments: input?.attachments, createdAt: message.timestamp });
+          const contentText = durableContentText(message.content);
+          // 抓取元素只进 model content（displayText 是纯正文），气泡芯片从这里还原；
+          // 缺了它「加入聊天」的元素在发送后就从气泡里消失。
+          const selectionLabels = selectionLabelsFromPrompt(contentText);
+          this.rows.set(id, { id, projectionVersion: 1, entryId: String(entry.id), role: "user", botRequestId: input?.botRequestId, inputRequestId: input?.inputRequestId, goalContinuation: input?.goalContinuation, text: input?.displayText ?? contentText, attachments: input?.attachments, ...(selectionLabels.length ? { selectionLabels } : {}), createdAt: message.timestamp });
           this.dirty = true;
           // 只认合法时刻：没有时间戳的用户条目不得把「本轮起点」清成 0。
           this.turnStartedAt = latestActivityTime(this.turnStartedAt, message.timestamp) ?? this.turnStartedAt;

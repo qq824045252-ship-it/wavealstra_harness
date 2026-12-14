@@ -15,11 +15,16 @@ const nodeWindow = window as unknown as Record<string, unknown>;
 if (typeof nodeWindow.setTimeout !== "function") Object.assign(window, { setTimeout, clearTimeout, setInterval, clearInterval });
 
 const now = Date.now();
+// 正文比摘要（140 字）长：末尾那句必须只在展开后才看得到。
+const longBody = "年报材料清单：" + "资产负债表、利润表、现金流量表、审计报告、银行回单、股东名册；".repeat(6)
+  + "\n末尾：交之前再核一遍股东签字和盖章。";
 const todos: DotsTodoDto[] = [
   { id: "todo-overdue", title: "商标注册缴费", sourceKind: "manual", status: "inbox",
-    dueAt: now - 60_000, followUpCount: 0, mergedCount: 1, createdAt: now - 3_600_000, updatedAt: now - 60_000 },
+    dueAt: now - 60_000, followUpCount: 0, mergedCount: 1, createdAt: now - 3_600_000, updatedAt: now - 60_000,
+    body: "窗口要带营业执照复印件。" },
   { id: "todo-later", title: "提交年报", sourceKind: "reminder", status: "inbox",
-    dueAt: now + 86_400_000, followUpCount: 0, mergedCount: 2, createdAt: now - 1_800_000, updatedAt: now - 1_800_000 },
+    dueAt: now + 86_400_000, followUpCount: 0, mergedCount: 2, createdAt: now - 1_800_000, updatedAt: now - 1_800_000,
+    body: longBody },
   { id: "todo-done", title: "已经办完的事", sourceKind: "manual", status: "done",
     followUpCount: 0, mergedCount: 1, createdAt: now - 7_200_000, updatedAt: now - 1_000, doneAt: now - 1_000 },
 ];
@@ -91,6 +96,23 @@ async function main(): Promise<void> {
   assert.match(overdueRow.querySelector("small")?.textContent ?? "", /已逾期/, "overdue row shows the missed deadline");
   assert.equal(laterRow.hasAttribute("data-overdue"), false, "future due row stays normal");
   assert.match(laterRow.querySelector("small")?.textContent ?? "", /截止/, "future due row shows its deadline");
+  // 只有标题时用户得逐条点开：每行标题下面要能读到正文摘要。
+  assert.match(overdueRow.querySelector(".dots-todo-inbox-excerpt")?.textContent ?? "", /营业执照复印件/,
+    "the row shows an excerpt of its body");
+  assert.equal(overdueRow.querySelector(".dots-todo-inbox-more"), null, "a body that fits the excerpt needs no expander");
+  const expander = laterRow.querySelector(".dots-todo-inbox-more") as HTMLElement | null;
+  assert.ok(expander, "a long body offers an expander");
+  assert.equal(expander.getAttribute("aria-expanded"), "false", "the expander starts closed");
+  assert.doesNotMatch(laterRow.querySelector(".dots-todo-inbox-excerpt")?.textContent ?? "", /股东签字/,
+    "the collapsed excerpt stops before the end of the body");
+  await act(async () => {
+    expander.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  assert.equal(laterRow.querySelector(".dots-todo-inbox-more")?.getAttribute("aria-expanded"), "true",
+    "expanding is reflected on the control");
+  assert.match(laterRow.querySelector(".dots-todo-inbox-excerpt")?.textContent ?? "", /股东签字/,
+    "the expanded row shows the rest of the body");
 
   // 已完成视图：点掉之后还能回看，并能恢复。
   const doneTab = [...document.querySelectorAll("#todo .dots-todo-inbox-modes button")]

@@ -1,3 +1,4 @@
+import { selectionChipLabel } from "../../../../../shared/selection-display";
 import {
   normalizeSelectionComment,
   selectionFingerprintMatches,
@@ -28,7 +29,11 @@ export function createComposerInputActions(
         .slice(0, 2)
         .map((c) => `.${c}`)
         .join("");
-      const label = `${d.tagName}${d.id ? `#${d.id}` : ""}${classTail}`;
+      // 无 id/class 的元素用元素文本补足，避免同页多个 span 出现同名芯片
+      const label = selectionChipLabel(
+        `${d.tagName}${d.id ? `#${d.id}` : ""}${classTail}`,
+        d.text,
+      );
       const nextSelection: ChatSelection = {
         comment:
           comment === undefined

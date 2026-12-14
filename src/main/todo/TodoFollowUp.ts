@@ -1,5 +1,5 @@
 import type { DotsTodoDto, DotsTodoRef, DotsTodoSettings } from "../../shared/todo-domain";
-import { formatDotsTodoTitle } from "../../shared/todo-domain";
+import { dotsTodoExcerpt, dotsTodoSourceLabels, formatDotsTodoTitle } from "../../shared/todo-domain";
 import type { TodoInboxService } from "./TodoInboxService";
 
 export interface TodoFollowUpNotice {
@@ -66,5 +66,16 @@ export class TodoFollowUp {
 function noticeText(todo: DotsTodoDto): string {
   const title = formatDotsTodoTitle(todo);
   // DotsProactiveDelivery 会转义 Markdown，这里给纯文本，避免出现一串星号。
-  return `你还有 1 件自己推送的待办没看：${title}。打开「待办」可以直接处理；点开后这条就不再提醒了。`;
+  const meta = [dotsTodoSourceLabels[todo.sourceKind],
+    todo.mergedCount > 1 ? `合 ${todo.mergedCount} 条` : "",
+    todo.dueAt != null ? `截止 ${new Date(todo.dueAt).toLocaleDateString("zh-CN")}` : ""]
+    .filter(Boolean).join(" · ");
+  // 只说「有件事没看」等于让用户再点一次才知道是什么；正文摘要决定这条要不要现在处理。
+  const excerpt = dotsTodoExcerpt(todo, 90);
+  // 空行分块：会话里的 Markdown 只认空行分段，单个换行会被折成空格。
+  return [
+    `你还有 1 件自己推送的待办没看：${meta ? `${title}（${meta}）` : title}`,
+    excerpt ?? "",
+    "打开「待办」可以直接处理；点开后这条就不再提醒了。",
+  ].filter(line => line !== "").join("\n\n");
 }

@@ -134,8 +134,20 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 标题下的正文摘要：左列很窄，只占一行，超出用省略号；完整正文在右侧。 */
+.notes-todo-row-excerpt {
+  overflow: hidden;
+  color: var(--notes-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .notes-todo-rows li[data-overdue="true"] .notes-todo-row-text strong,
 .notes-todo-rows li[data-overdue="true"] .notes-todo-row-text small { color: var(--danger); }
+.notes-todo-rows li[data-overdue="true"] .notes-todo-row-excerpt {
+  color: color-mix(in srgb, var(--danger) 62%, var(--notes-muted));
+}
 
 .notes-todo-detail-pane {
   display: flex;

@@ -5,6 +5,7 @@ import type { DotsImapAccount, DotsImapSettings } from "../../../shared/dots-res
 import type { DotsResidentSelfTestOutcome } from "../DotsResidentRegistry";
 import { ImapClient, type ImapLogin, type ImapMessageHeader } from "./imap/ImapClient";
 import { fetchCalDavEvents, type CalDavEvent, type CalDavHttp } from "./imap/CalDavClient";
+import { mailNoticeBody } from "../DotsMailNotice";
 
 export interface ImapSecrets {
   password?: string;
@@ -264,7 +265,7 @@ export class ImapCaldavResident {
     }
   }
 
-  /** 后台巡检：新邮件主题变化时推送（只报最近 3 封的新主题）。 */
+  /** 后台巡检：新邮件主题变化时推送：点名最新几封（时间 · 发件人 · 主题），不是只报个数。 */
   async runCycle(signal: AbortSignal, deliver: (notice: { key: string; title: string; body: string; source: "Imap" }) => void, seen: Set<string>): Promise<void> {
     const settings = this.dependencies.settings();
     if (!settings?.enabled || !settings.accounts.length) return;
@@ -277,7 +278,8 @@ export class ImapCaldavResident {
       for (const mail of fresh) seen.add(`${account.id}:${mail.uid}`);
       if (!fresh.length) continue;
       deliver({ key: `imap:${account.id}:${fresh[0]!.uid}`, source: "Imap", title: `Dots · 新邮件 · ${account.label}`,
-        body: fresh.slice(0, 3).map(mail => `${mail.subject || "无主题"} — ${mail.from}`).join("\n") });
+        body: mailNoticeBody({ total: fresh.length, headline: `收到 ${fresh.length} 封新邮件。`,
+          heads: fresh.map(mail => ({ from: mail.from, subject: mail.subject || "无主题", date: mail.date })) }) });
     }
   }
 }

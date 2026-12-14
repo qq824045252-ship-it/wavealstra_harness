@@ -141,11 +141,27 @@ try {
   }
   assert.equal(allMessages.size, history.length);
   assert([...allMessages.values()].some(message => message.text === "old question 0"));
-  const submission = await runtime.submit("new question", "input-one", "followUp", { text: "new question", displayText: "visible question", attachments: [] });
+  const capturedPrompt = [
+    "new question",
+    "",
+    "[Artifact Context]",
+    "artifact: html browser-art (v1, managed-content)",
+    "selection 1: span [span]",
+    "selection 1 text: 总电流",
+    "selection 1 bounds: 40,110 59×19",
+    "selection 2: div#hero.card [div#hero.card]",
+    "selection 2 text: Run report",
+  ].join("\n");
+  const submission = await runtime.submit(capturedPrompt, "input-one", "followUp", { text: "new question", displayText: "visible question", attachments: [] });
   assert.equal((await submission.wait(context)).status, "done");
   await runtime.conversation.waitForIdle(context);
   await runtime.refresh();
-  assert.equal(runtime.snapshot.messages.filter(message => message.role === "user").at(-1)?.text, "visible question");
+  const projectedUser = runtime.snapshot.messages.filter(message => message.role === "user").at(-1);
+  assert.equal(projectedUser?.text, "visible question");
+  // displayText 只存正文；「加入聊天」的抓取元素只存在于 model content，芯片必须从中还原，
+  // 否则发送后气泡里的元素引用直接消失。
+  assert.deepEqual(projectedUser?.selectionLabels, ["span「总电流」", "div#hero.card"],
+    "captured element labels survive the frame projection");
   assert.equal(runtime.snapshot.status, "completed");
   assert.equal(completedTurns, 1);
   assert.equal(responses, 2);
@@ -168,7 +184,10 @@ try {
 runtime = await DurableBotRuntime.open({ ...options, initialHistory: async () => { throw new Error("old source history is no longer available"); } });
 try {
   assert(runtime.snapshot.historyBefore !== undefined);
-  assert.equal(runtime.snapshot.messages.filter(message => message.role === "user").find(message => message.text === "visible question")?.text, "visible question", "display metadata survives reopen without submission joins");
+  const reopened = runtime.snapshot.messages.filter(message => message.role === "user").find(message => message.text === "visible question");
+  assert.equal(reopened?.text, "visible question", "display metadata survives reopen without submission joins");
+  assert.deepEqual(reopened?.selectionLabels, ["span「总电流」", "div#hero.card"],
+    "captured element labels survive a reopen of the same durable store");
   await (await runtime.submit("after restart", "input-three")).wait(context);
   await runtime.conversation.waitForIdle(context);
   assert.equal((await runtime.refresh()).status, "completed", "the shared ledger records a restart boundary for nonversioned evidence");

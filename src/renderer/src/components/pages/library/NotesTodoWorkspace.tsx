@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   DOTS_TODO_LIST_LIMIT,
+  dotsTodoExcerpt,
   dotsTodoSourceLabels,
   noteIdFromTodoSourceRef,
   type DotsTodoDto,
@@ -191,11 +192,14 @@ export default function NotesTodoWorkspace({ onOpenNote, onNotice }: {
           const overdue = isOpen(todo) && todo.dueAt != null && todo.dueAt < now;
           const linked = noteIdFromTodoSourceRef(todo.sourceRef);
           const dueText = formatDue(todo.dueAt, now);
+          // 左列只有标题时得先点开才知道这条是什么：补一行摘要，右侧仍是完整正文。
+          const excerpt = dotsTodoExcerpt(todo, 80);
           return <li key={todo.id} data-selected={todo.id === selectedId} data-overdue={overdue ? "true" : undefined}>
             <button type="button" className="notes-todo-row" onClick={() => setSelectedId(todo.id)}>
               <span className={`notes-todo-dot${isOpen(todo) ? "" : " is-done"}`} aria-hidden="true" />
               <span className="notes-todo-row-text">
                 <strong>{todo.title}</strong>
+                {excerpt && <span className="notes-todo-row-excerpt">{excerpt}</span>}
                 <small>{dotsTodoSourceLabels[todo.sourceKind]}{linked ? " · 笔记" : ""}{dueText ? ` · ${dueText}` : ""}
                   {" · "}{formatTodoTime(todo.doneAt ?? todo.createdAt, now)}</small>
               </span>

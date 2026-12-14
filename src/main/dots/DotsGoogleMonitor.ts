@@ -5,9 +5,10 @@ import { dotsGoogleAccounts, dotsGoogleSources, type DotsGoogleAccount, type Dot
   type DotsGoogleSource, type DotsGoogleStatus } from "../../shared/dots-google";
 import { atomicWriteJson } from "../task/TaskExecutionWorkspace";
 import { DotsGoogleAccounts, DotsGoogleError, runDotsGoogle } from "./DotsGoogleAccounts";
+import { mailNoticeBody } from "./DotsMailNotice";
 
 interface Reminder { id: string; title: string; dueAt: number; endAt: number; startsAt: number; allDay: boolean }
-interface MailHead { from?: string; subject: string }
+interface MailHead { from?: string; subject: string; date?: string }
 interface ScanState {
   stamp?: string;
   nextAt?: number;
@@ -101,20 +102,8 @@ function mailHead(value: Record<string, unknown>): MailHead | undefined {
   const subject = header("subject").slice(0, 120);
   if (!subject) return;
   const from = senderName(header("from"));
-  return { ...(from ? { from } : {}), subject };
-}
-
-/**
- * 提醒正文先说清「哪个邮箱、有几封」，再点名最新几封。
- * 用户此前只看到「公司邮箱」和一个数字，既不知道地址，也不知道该去哪里看。
- */
-function gmailBody(count: number, heads: MailHead[]): string {
-  const lines = [`收件箱有 ${count} 封新邮件。`];
-  if (heads.length) {
-    lines.push("", ...heads.map(head => `- ${[head.from, head.subject].filter(Boolean).join(" · ")}`));
-    if (count > heads.length) lines.push("", `另有 ${count - heads.length} 封未列出。`);
-  }
-  return lines.join("\n");
+  const date = header("date").slice(0, 80);
+  return { ...(from ? { from } : {}), subject, ...(date ? { date } : {}) };
 }
 
 export class DotsGoogleMonitor {
@@ -227,7 +216,8 @@ export class DotsGoogleMonitor {
           if (gmail.count) gmailNotice = {
             key: `${identity}:gmail:${state.cursor}`,
             title: `Dots · ${accountLabel[account]}邮箱 · ${email}`,
-            body: gmailBody(gmail.count, gmail.heads),
+            // 只报封数看不出该先看哪封：正文点名最新几封，带时间与发件人。
+            body: mailNoticeBody({ total: gmail.count, heads: gmail.heads, now }),
             link: { label: "打开收件箱查看 →", href: `mybuddy://mailbox/${encodeURIComponent(email)}` },
           };
           state.cursor = gmail.cursor;
@@ -259,7 +249,7 @@ export class DotsGoogleMonitor {
       if (signal.aborted) break;
       try {
         const value = await query(["gmail", "users", "messages", "get"],
-          { userId: "me", id, format: "metadata", metadataHeaders: ["Subject", "From"] });
+          { userId: "me", id, format: "metadata", metadataHeaders: ["Subject", "From", "Date"] });
         const head = mailHead(value);
         if (head) heads.push(head);
       } catch { /* 取不到摘要不影响「有几封新邮件」这条提醒。 */ }

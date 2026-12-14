@@ -78,6 +78,40 @@
 }
 .dots-todo-inbox li[data-unread="true"] .dots-todo-inbox-heading strong { font-weight: 650; }
 
+/* 正文摘要：只给标题时用户得逐条点开才知道要不要处理；两行封顶，长的可以展开。 */
+.dots-todo-inbox-excerpt {
+  margin: 0;
+  color: var(--fg-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.dots-todo-inbox-excerpt[data-expanded="true"] {
+  display: block;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  color: var(--fg);
+}
+.dots-todo-inbox-more {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.dots-todo-inbox-more:hover { text-decoration: underline; }
+.dots-todo-inbox-more:focus-visible { outline: 2px solid var(--fg-secondary); outline-offset: 2px; }
+.dots-todo-inbox li[data-overdue="true"] .dots-todo-inbox-excerpt {
+  color: color-mix(in srgb, var(--danger) 62%, var(--fg-muted));
+}
+
 .dots-todo-inbox li.is-fresh .dots-todo-inbox-row { animation: todo-letter-in var(--motion-panel) ease-out both; }
 
 .dots-todo-inbox-flag { flex: none; color: var(--danger); font-size: 11px; font-weight: 600; }

@@ -201,6 +201,41 @@ const truncate = (text: string, max: number): string => {
   return value.length <= max ? value : value.slice(0, Math.max(0, max - 1)) + "…";
 };
 
+/** 正文里的机器标记（如 `[[dots-waiting:<key>]]`）：给人看的地方一律去掉。 */
+const TODO_MARKER = /\[\[dots-[^\]\s]+\]\]/gu;
+
+const oneLine = (text: string): string => text.replace(TODO_MARKER, " ").replace(/\s+/gu, " ").trim();
+
+/**
+ * 列表与提醒里那一句「这条待办到底说了什么」。
+ *
+ * 列表只给标题时，用户得逐条点开才知道要不要处理；这里把正文压成一行摘要补在标题下。
+ * 任务来源除外：它的正文是「任务名 · 要你回答什么」，标题与来源行已经各显示一半。
+ */
+export function dotsTodoExcerpt(
+  todo: Pick<DotsTodoDto, "title" | "sourceKind"> & { body?: string },
+  max = 120,
+): string | undefined {
+  if (todo.sourceKind === "task") return undefined;
+  const body = oneLine(todo.body ?? "");
+  if (!body) return undefined;
+  const title = oneLine(todo.title);
+  // 正文以标题开头时（合并/重写过的提醒常这样），去掉重复的那半句。
+  const rest = title && body.startsWith(title)
+    ? body.slice(title.length).replace(/^[\s:：·—\-、，,。]+/u, "")
+    : body;
+  return rest ? truncate(rest, Math.max(8, max)) : undefined;
+}
+
+/** 展开视图用的正文：保留换行，只去掉机器标记、行尾空白与多余空行。 */
+export function dotsTodoBodyText(todo: { body?: string }): string | undefined {
+  const body = (todo.body ?? "").replace(TODO_MARKER, " ")
+    .split(/\r?\n/u).map(line => line.replace(/[ \t]+$/u, "")).join("\n")
+    .replace(/\n{3,}/gu, "\n\n").trim();
+  if (!body) return undefined;
+  return body.length <= DOTS_TODO_BODY_MAX_CHARS ? body : truncate(body, DOTS_TODO_BODY_MAX_CHARS);
+}
+
 /**
  * 「转为任务」时要带给 Dots 的上下文。
  * 只带「这件事」，不把整个收件箱塞进去；超长按字段顺序截断。

@@ -5,8 +5,8 @@ import { DailyBriefingResident, type BriefingSource } from "../src/main/dots/res
 import { normalizeDotsDailyBriefing } from "../src/shared/dots-residents";
 
 let passed = 0;
-const check = (label: string, condition: boolean): void => {
-  if (!condition) throw new Error(`✗ ${label}`);
+const check = (label: string, condition: boolean, detail?: string): void => {
+  if (!condition) throw new Error(`✗ ${label}${detail === undefined ? "" : `\n${detail}`}`);
   passed += 1; console.log(`  ✓ ${label}`);
 };
 
@@ -45,6 +45,8 @@ check("按版式顺序排列", result.lines.map(line => line.section).join(",") 
 const brief = resident().render(result, "evening");
 check("简报带分节标题", brief.includes("【今日日程】") && brief.includes("【工程与监控】"));
 check("邮箱独立成节，不再挂在紧急待办下", brief.includes("【邮箱】") && brief.includes("【紧急待办】"));
+// 聊天里的 Markdown 只认空行分段：单个换行会把整份简报折成一坨。
+check("简报按空行分节", /【今日日程】\n\n/.test(brief) && /【紧急待办】\n\n/.test(brief), JSON.stringify(brief.slice(0, 200)));
 check("失败来源在文末说明", brief.includes("个来源本次没取到"));
 
 const notices: Array<{ key: string; title: string; body: string }> = [];

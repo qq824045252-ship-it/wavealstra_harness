@@ -55,6 +55,13 @@ let duplicate = false;
 const events: { title: string; body: string; link?: { label: string; href: string } }[] = [];
 let calendarApis = 0;
 let clock = new Date(2026, 10, 24, 8, 0).getTime();
+// 邮件 Date 头：正文里的时间是本地时区格式化的，期望值也按本地算，换机器不飘。
+const mailDate = "Mon, 23 Nov 2026 20:31:00 +0800";
+const stampOf = (value: string): string => {
+  const date = new Date(value);
+  const pad = (part: number): string => String(part).padStart(2, "0");
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
 const startsAt = new Date(2026, 10, 24, 8, 40).toISOString();
 const endsAt = new Date(2026, 10, 24, 9, 10).toISOString();
 const command: typeof runDotsGoogle = async (dir, args, options) => {
@@ -77,7 +84,8 @@ const command: typeof runDotsGoogle = async (dir, args, options) => {
   // 新邮件摘要：提醒里要能点名「谁 · 什么主题」，否则用户不知道该看哪封。
   if (args.includes("get") && args.includes("messages")) {
     const subject = ({ first: "Q4 发票请确认", second: "周会改到周四", third: "发票复核" } as Record<string, string>)[params.id as string] ?? "";
-    return { payload: { headers: [{ name: "From", value: "\"财务部\" <finance@example.test>" }, { name: "Subject", value: subject }] } };
+    return { payload: { headers: [{ name: "From", value: "\"财务部\" <finance@example.test>" }, { name: "Subject", value: subject },
+      { name: "Date", value: mailDate }] } };
   }
   if (params.fields === "kind") return { kind: "calendar#events" };
   calendarApis += 1;
@@ -138,7 +146,8 @@ try {
   assert.equal(events[0].title, "Dots · 个人邮箱 · personal@example.test", "标题写明是哪个邮箱地址");
   assert.match(events[0].body, /收件箱有 2 封新邮件/, "正文保留封数");
   assert.deepEqual(events[0].body.split("\n").filter(line => line.startsWith("- ")),
-    ["- 财务部 · 周会改到周四", "- 财务部 · Q4 发票请确认"], "点名最新几封：发件人 · 主题");
+    [`- ${stampOf(mailDate)} · 财务部 · 周会改到周四`, `- ${stampOf(mailDate)} · 财务部 · Q4 发票请确认`],
+    "点名最新几封：时间 · 发件人 · 主题");
   assert.deepEqual(events[0].link, { label: "打开收件箱查看 →", href: "mybuddy://mailbox/personal%40example.test" },
     "带一个站内落点，打开就是该账号的邮箱");
   assert.equal(calendarApis, 1);

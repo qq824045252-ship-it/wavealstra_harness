@@ -41,6 +41,8 @@ export function formatDuration(minutes: number): string {
 export interface BriefingTodo {
   title: string;
   dueAt?: number;
+  /** 一句话说清这条待办是什么；列表里跟在到期时间后面。 */
+  note?: string;
 }
 
 function dueLabel(dueAt: number, now: number): string {
@@ -52,24 +54,43 @@ function dueLabel(dueAt: number, now: number): string {
   return `今天 ${clock(dueAt)} 到期`;
 }
 
+/** 一条待办一行时最多列几条：再多就该去「待办」里看，简报不是清单。 */
+const URGENT_SHOWN = 4;
+/** 没排期的只列标题，最多列这么多条。 */
+const UNSCHEDULED_SHOWN = 3;
+
 /**
- * 「紧急待办」= 今天结束前到期（含已逾期）的待办，按到期时间从早到晚。
- * 没排期的只报数量、不列标题：那是「没排期」，不是「紧急」。
+ * 「紧急待办」= 今天结束前到期（含已逾期）的待办，按到期时间从早到晚，一条一行。
+ *
+ * 一行只写标题时，用户只知道「有事」，不知道「是什么事」，还得逐条点开；
+ * 所以每条后面补一句正文摘要（`note`）。没排期的不算紧急，但也别只报个数字——
+ * 列出前三条标题，剩下的给总数。
  */
 export function formatUrgentTodos(items: readonly BriefingTodo[], now: number): string {
   const cutoff = endOfDay(now);
-  const due = items
-    .filter(item => typeof item.dueAt === "number" && Number.isFinite(item.dueAt) && item.dueAt <= cutoff)
+  const hasDue = (item: BriefingTodo): boolean => typeof item.dueAt === "number" && Number.isFinite(item.dueAt);
+  const due = items.filter(item => hasDue(item) && item.dueAt! <= cutoff)
     .sort((left, right) => (left.dueAt ?? 0) - (right.dueAt ?? 0));
-  const rest = items.length - due.length;
+  const unscheduled = items.filter(item => !hasDue(item) || item.dueAt! > cutoff);
   if (!due.length) {
-    return rest ? `今天没有到期或逾期的待办（另有 ${rest} 条没排期）` : "今天没有到期或逾期的待办";
+    const lines = ["今天没有到期或逾期的待办"];
+    if (unscheduled.length) lines.push(unscheduledLine(unscheduled));
+    return lines.join("\n");
   }
-  const shown = due.slice(0, 4).map(item => `${item.title}（${dueLabel(item.dueAt ?? now, now)}）`).join("、");
-  const tail = due.length > 4 ? ` 等 ${due.length} 条` : "";
-  const lines = [`${due.length} 条到期：${shown}${tail}`];
-  if (rest) lines.push(`另有 ${rest} 条没排期`);
+  const lines = [`${due.length} 条到期：`];
+  for (const item of due.slice(0, URGENT_SHOWN)) {
+    const note = item.note?.trim();
+    lines.push(`- ${item.title}（${dueLabel(item.dueAt ?? now, now)}）${note ? `— ${clip(note, 60)}` : ""}`);
+  }
+  if (due.length > URGENT_SHOWN) lines.push(`- 还有 ${due.length - URGENT_SHOWN} 条没列出`);
+  if (unscheduled.length) lines.push(unscheduledLine(unscheduled));
   return lines.join("\n");
+}
+
+function unscheduledLine(items: readonly BriefingTodo[]): string {
+  const names = items.slice(0, UNSCHEDULED_SHOWN).map(item => item.title.trim()).filter(Boolean).join("、");
+  const tail = items.length > UNSCHEDULED_SHOWN ? ` 等 ${items.length} 条` : "";
+  return `另有 ${items.length} 条没排期：${names}${tail}`;
 }
 
 // ---------------------------------------------------------------- 邮箱

@@ -109,7 +109,8 @@ export class DailyBriefingResident {
     if (blocks.length === 1) blocks.push("今天没有需要汇总的内容。");
     const failed = result.status.filter(item => !item.ok);
     if (failed.length) blocks.push(`（${failed.length} 个来源本次没取到：${failed.map(item => item.label).join("、")}）`);
-    return blocks.join("\n");
+    // 空行分节：聊天里的 Markdown 只认空行分段，单个换行会被折成空格，整份简报挤成一坨。
+    return blocks.join("\n\n");
   }
 
   async selfTest(): Promise<DotsResidentSelfTestOutcome> {

@@ -6,8 +6,8 @@ import {
 } from "../src/main/dots/briefing/BriefingFormats";
 
 let passed = 0;
-const check = (label: string, condition: boolean): void => {
-  if (!condition) throw new Error(`✗ ${label}`);
+const check = (label: string, condition: boolean, detail?: string): void => {
+  if (!condition) throw new Error(`✗ ${label}${detail === undefined ? "" : `\n${detail}`}`);
   passed += 1; console.log(`  ✓ ${label}`);
 };
 
@@ -15,21 +15,28 @@ const now = new Date(2026, 11, 11, 21, 30, 0, 0).getTime();
 const at = (day: number, hour = 9, minute = 0): number => new Date(2026, 11, day, hour, minute).getTime();
 
 // ---------------------------------------------------------------- 紧急待办
-const overdue = { title: "海关取卡", dueAt: at(8, 0) };
+const overdue = { title: "海关取卡", dueAt: at(8, 0), note: "到海关取卡，一周内" };
 const todayDateOnly = { title: "恒逸微量水18套方案完成", dueAt: at(11, 0) };
-const todayTimed = { title: "给客户回电话", dueAt: at(11, 18) };
+const todayTimed = { title: "给客户回电话", dueAt: at(11, 18), note: "客户要的是改造后的报价单" };
 const future = { title: "下季度预算", dueAt: at(15, 0) };
 const noDue = { title: "Dots · Dream · AI热点新闻" };
 
 const urgent = formatUrgentTodos([overdue, todayDateOnly, todayTimed, future, noDue], now);
 check("只把今天到期/逾期的算紧急", urgent.includes("3 条到期"));
-check("逾期按天数标注", urgent.includes("海关取卡（逾期 3 天）"));
+check("每条待办占一行", urgent.split("\n").filter(line => line.startsWith("- ")).length === 3, urgent);
+check("逾期按天数标注，并带一句正文", urgent.includes("- 海关取卡（逾期 3 天）— 到海关取卡，一周内"), urgent);
 check("只填日期的待办写「今天到期」", urgent.includes("恒逸微量水18套方案完成（今天到期）"));
 check("带时间的写具体时刻", urgent.includes("给客户回电话（今天 18:00 到期）"));
 check("按到期时间从早到晚", urgent.indexOf("海关取卡") < urgent.indexOf("恒逸") && urgent.indexOf("恒逸") < urgent.indexOf("给客户"));
-check("没排期的只报数量", urgent.includes("另有 2 条没排期") && !urgent.includes("Dots · Dream"));
-check("没有到期时不硬凑", formatUrgentTodos([future, noDue], now) === "今天没有到期或逾期的待办（另有 2 条没排期）");
+check("没排期的列出标题而不是只报数",
+  urgent.includes("另有 2 条没排期：下季度预算、Dots · Dream · AI热点新闻"), urgent);
+check("没有到期时也不把没排期的藏起来",
+  formatUrgentTodos([future, noDue], now) === "今天没有到期或逾期的待办\n另有 2 条没排期：下季度预算、Dots · Dream · AI热点新闻");
 check("一条都没有时也如实说", formatUrgentTodos([], now) === "今天没有到期或逾期的待办");
+check("正文摘要过长会截断，不把一行撑成一段",
+  (formatUrgentTodos([{ title: "长正文", dueAt: at(11, 0), note: "很长的一句话".repeat(30) }], now).split("\n")[1] ?? "").length < 100);
+check("超过四条只报剩下的条数",
+  formatUrgentTodos([1, 2, 3, 4, 5].map(index => ({ title: `事 ${index}`, dueAt: at(11, index) })), now).includes("- 还有 1 条没列出"));
 
 // ---------------------------------------------------------------- 邮箱
 const mails = [
