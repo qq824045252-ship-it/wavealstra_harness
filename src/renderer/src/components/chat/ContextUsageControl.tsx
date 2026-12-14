@@ -388,25 +388,32 @@ export default function ContextUsageControl({ executing = false }: Props): React
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const message = messages[index];
       if (message.role !== "assistant" || !message.externalAgent) continue;
-      return message.externalAgent.usage
-        ? { usage: message.externalAgent.usage, duration: message.durationLabel }
-        : null;
+      return {
+        usage: message.externalAgent.usage,
+        duration: message.durationLabel,
+        contextUsedTokens: message.externalAgent.contextUsedTokens,
+        contextWindowTokens: message.externalAgent.contextWindowTokens,
+      };
     }
     return null;
   }, [messages]);
-  const acpUncachedTokens = acpUsage
-    ? Math.max(0, acpUsage.usage.inputTokens - acpUsage.usage.cachedReadTokens)
+  const acpTokenUsage = acpUsage?.usage;
+  const acpUncachedTokens = acpTokenUsage
+    ? Math.max(0, acpTokenUsage.inputTokens - acpTokenUsage.cachedReadTokens)
     : undefined;
-  const acpCacheRate = acpUsage
+  const acpCacheRate = acpTokenUsage
     ? (() => {
-        const denominator = (acpUncachedTokens ?? 0) + acpUsage.usage.cachedReadTokens;
-        return denominator > 0 ? acpUsage.usage.cachedReadTokens / denominator : null;
+        const denominator = (acpUncachedTokens ?? 0) + acpTokenUsage.cachedReadTokens;
+        return denominator > 0 ? acpTokenUsage.cachedReadTokens / denominator : null;
       })()
     : null;
 
   const activeModel = models.find((m) => m.id === activeModelId);
-  const windowTokens = (contextUsedTokens != null ? contextWindowTokens : activeModel?.contextWindow) || contextWindowTokens || 128_000;
-  const used = contextUsedTokens;
+  const used = contextUsedTokens ?? acpUsage?.contextUsedTokens ?? null;
+  const windowTokens = (contextUsedTokens != null
+    ? contextWindowTokens
+    : acpUsage?.contextWindowTokens ?? activeModel?.contextWindow)
+    || contextWindowTokens || 128_000;
   const unknown = used == null;
   const pct = unknown
     ? 0
@@ -423,16 +430,16 @@ export default function ContextUsageControl({ executing = false }: Props): React
     ? (compactionEngine === "billion-context" ? "billion-context 正在整理上下文" : "Pi 正在压缩上下文") +
       " · " + usageText
     : usageText;
-  const effectiveCacheRate = acpUsage ? acpCacheRate : contextCacheHitRate;
+  const effectiveCacheRate = acpTokenUsage ? acpCacheRate : contextCacheHitRate;
   const cacheUnknown = effectiveCacheRate == null;
   const cachePct = cacheUnknown ? null : Math.round(effectiveCacheRate! * 1000) / 10;
   const cacheColor =
     cachePct == null ? "var(--fg-muted)" : cachePct >= 60 ? "#34c759" : "#f5a623";
 
   const tokenDetail = [
-    { key: "input", label: acpUsage ? "未缓存" : "输入", tokens: acpUsage ? acpUncachedTokens : contextInputTokens, color: "#f5a623" },
-    { key: "cacheRead", label: "缓存读取", tokens: acpUsage ? acpUsage.usage.cachedReadTokens : contextCacheReadTokens, color: "#34c759" },
-    { key: "output", label: "输出", tokens: acpUsage ? acpUsage.usage.outputTokens : contextOutputTokens, color: "#8b5cf6" },
+    { key: "input", label: acpTokenUsage ? "未缓存" : "输入", tokens: acpTokenUsage ? acpUncachedTokens : acpUsage ? null : contextInputTokens, color: "#f5a623" },
+    { key: "cacheRead", label: "缓存读取", tokens: acpTokenUsage ? acpTokenUsage.cachedReadTokens : acpUsage ? null : contextCacheReadTokens, color: "#34c759" },
+    { key: "output", label: "输出", tokens: acpTokenUsage ? acpTokenUsage.outputTokens : acpUsage ? null : contextOutputTokens, color: "#8b5cf6" },
   ];
   const hasTokenDetail = tokenDetail.some((t) => t.tokens != null);
 

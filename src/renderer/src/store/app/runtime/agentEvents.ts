@@ -103,6 +103,8 @@ export function bindAgentEvents(
                           verificationStatus: event.verificationStatus,
                           outputCursor: event.outputCursor,
                           usage: event.usage,
+                          contextUsedTokens: event.contextUsedTokens,
+                          contextWindowTokens: event.contextWindowTokens,
                         },
                         artifactIds: event.artifactRefs.length
                           ? [

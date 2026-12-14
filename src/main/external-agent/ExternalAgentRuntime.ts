@@ -806,6 +806,8 @@ export class ExternalAgentRuntime {
       outputCursor: run.dto.outputCursor,
       artifactRefs: [...run.dto.artifactRefs],
       usage: run.dto.usage,
+      contextUsedTokens: run.dto.contextUsedTokens,
+      contextWindowTokens: run.dto.contextWindowTokens,
       patch,
     });
   }
@@ -915,7 +917,15 @@ export class ExternalAgentRuntime {
       return;
     }
     if (update.sessionUpdate === "usage_update") {
+      if (typeof update.used === "number" && Number.isFinite(update.used)) {
+        run.dto.contextUsedTokens = Math.max(0, Math.floor(update.used));
+      }
+      if (typeof update.size === "number" && Number.isFinite(update.size) && update.size > 0) {
+        run.dto.contextWindowTokens = Math.floor(update.size);
+      }
       this.observeRun(run, { usage: run.capability?.usage === "turn" || run.capability?.usage === "context-and-turn" ? "context-and-turn" : "context" });
+      // Wake the renderer with the updated context figures; an empty delta is a no-op.
+      this.emit(run, { type: "text_delta", taskId: run.dto.taskId, messageId: run.dto.assistantMessageId, delta: "", final: false });
       return;
     }
     if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {

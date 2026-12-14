@@ -351,6 +351,9 @@ export interface ExternalAgentRunDto {
   continuedFromRunId?: string;
   continuationMode?: ExternalAgentContinuationMode;
   usage?: DelegatedRunUsageDto;
+  /** Latest ACP usage_update context figures, when the agent reports them. */
+  contextUsedTokens?: number;
+  contextWindowTokens?: number;
 }
 
 export interface ExternalAgentHistoryDto {
@@ -373,6 +376,8 @@ export interface ExternalAgentUiEvent {
   outputCursor: number;
   artifactRefs: string[];
   usage?: DelegatedRunUsageDto;
+  contextUsedTokens?: number;
+  contextWindowTokens?: number;
   patch: AgentUiPatch;
 }
 
