@@ -382,6 +382,28 @@ export default function ContextUsageControl({ executing = false }: Props): React
     return earlier.length === 0 ? taskMessages : [...earlier, ...taskMessages];
   }, [historyMessages, taskMessages]);
 
+  // ACP 的 PromptResponse.usage 是最近一次外部执行的本轮用量；沿用弹层已有的
+  // 输入/缓存/输出三格，不另加消息头徽标。
+  const acpUsage = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      if (message.role !== "assistant" || !message.externalAgent) continue;
+      return message.externalAgent.usage
+        ? { usage: message.externalAgent.usage, duration: message.durationLabel }
+        : null;
+    }
+    return null;
+  }, [messages]);
+  const acpUncachedTokens = acpUsage
+    ? Math.max(0, acpUsage.usage.inputTokens - acpUsage.usage.cachedReadTokens)
+    : undefined;
+  const acpCacheRate = acpUsage
+    ? (() => {
+        const denominator = (acpUncachedTokens ?? 0) + acpUsage.usage.cachedReadTokens;
+        return denominator > 0 ? acpUsage.usage.cachedReadTokens / denominator : null;
+      })()
+    : null;
+
   const activeModel = models.find((m) => m.id === activeModelId);
   const windowTokens = (contextUsedTokens != null ? contextWindowTokens : activeModel?.contextWindow) || contextWindowTokens || 128_000;
   const used = contextUsedTokens;
@@ -401,15 +423,16 @@ export default function ContextUsageControl({ executing = false }: Props): React
     ? (compactionEngine === "billion-context" ? "billion-context 正在整理上下文" : "Pi 正在压缩上下文") +
       " · " + usageText
     : usageText;
-  const cacheUnknown = contextCacheHitRate == null;
-  const cachePct = cacheUnknown ? null : Math.round(contextCacheHitRate! * 1000) / 10;
+  const effectiveCacheRate = acpUsage ? acpCacheRate : contextCacheHitRate;
+  const cacheUnknown = effectiveCacheRate == null;
+  const cachePct = cacheUnknown ? null : Math.round(effectiveCacheRate! * 1000) / 10;
   const cacheColor =
     cachePct == null ? "var(--fg-muted)" : cachePct >= 60 ? "#34c759" : "#f5a623";
 
   const tokenDetail = [
-    { key: "input", label: "输入", tokens: contextInputTokens, color: "#f5a623" },
-    { key: "cacheRead", label: "缓存读取", tokens: contextCacheReadTokens, color: "#34c759" },
-    { key: "output", label: "输出", tokens: contextOutputTokens, color: "#8b5cf6" },
+    { key: "input", label: acpUsage ? "未缓存" : "输入", tokens: acpUsage ? acpUncachedTokens : contextInputTokens, color: "#f5a623" },
+    { key: "cacheRead", label: "缓存读取", tokens: acpUsage ? acpUsage.usage.cachedReadTokens : contextCacheReadTokens, color: "#34c759" },
+    { key: "output", label: "输出", tokens: acpUsage ? acpUsage.usage.outputTokens : contextOutputTokens, color: "#8b5cf6" },
   ];
   const hasTokenDetail = tokenDetail.some((t) => t.tokens != null);
 
@@ -519,6 +542,9 @@ export default function ContextUsageControl({ executing = false }: Props): React
             <span className="context-usage-popup-used">
               已使用 {usedLabel}/{winLabel}
             </span>
+            {acpUsage?.duration && (
+              <span className="context-usage-popup-used">本轮耗时 {acpUsage.duration}</span>
+            )}
           </div>
 
           <div className="context-usage-popup-cache">
