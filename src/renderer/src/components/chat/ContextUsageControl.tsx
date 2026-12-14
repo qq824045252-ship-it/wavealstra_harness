@@ -410,10 +410,10 @@ export default function ContextUsageControl({ executing = false }: Props): React
 
   const activeModel = models.find((m) => m.id === activeModelId);
   const used = contextUsedTokens ?? acpUsage?.contextUsedTokens ?? null;
-  const windowTokens = (contextUsedTokens != null
-    ? contextWindowTokens
-    : acpUsage?.contextWindowTokens ?? activeModel?.contextWindow)
-    || contextWindowTokens || 128_000;
+  // The window belongs to the MyBuddy task/model. SourceHarness's usage_update.size
+  // is its own configured window and must not overwrite a 1M task window with 160k.
+  const windowTokens = contextWindowTokens || activeModel?.contextWindow
+    || acpUsage?.contextWindowTokens || 128_000;
   const unknown = used == null;
   const pct = unknown
     ? 0
