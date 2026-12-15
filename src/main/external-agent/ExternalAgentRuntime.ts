@@ -10,6 +10,7 @@ import type { AppDatabase } from "../db/AppDatabase";
 import { killProcessTree } from "../platform/processes";
 import { snapshotWorkspace } from "../workspace/WorkspaceService";
 import { classifyExternalAgentError, type ExternalAgentFailure } from "./ExternalAgentErrorClassifier";
+import { buildExternalAgentPromptBlocks, MAX_INLINE_IMAGE_BYTES } from "./ExternalAgentPromptBlocks";
 import type { AgentUiPatch, ChatToolCallDto } from "../../shared/agent-ipc";
 import type {
   ExternalAgentCapabilityEvidence,
@@ -864,6 +865,8 @@ export class ExternalAgentRuntime {
       runtimeVersion: result.agentInfo?.version,
       observedAt: Date.now(),
       midRunSteer: "unavailable-in-host",
+      // promptCapabilities.image 决定 prompt 里能不能带真图片块（见 executionBlocks）。
+      promptImage: result.agentCapabilities?.promptCapabilities?.image === true,
       sessionRecovery: advertised === "resume-advertised" && previousRecovery === "resume-observed" ? previousRecovery
         : advertised === "load-advertised" && previousRecovery === "load-observed" ? previousRecovery : advertised,
     };
@@ -1345,15 +1348,40 @@ export class ExternalAgentRuntime {
     return dtos;
   }
 
-  private executionPrompt(request: ExternalAgentPromptRequest): string {
-    const files = (request.attachments ?? []).filter((item) => item.path?.trim());
-    if (!files.length) return request.text;
-    const fileContext = [
-      "[MyBuddy selected attachments]",
-      ...files.map((item) => `- ${item.name}: ${item.path}`),
-      "[/MyBuddy selected attachments]",
-    ].join("\n");
-    return [request.text, fileContext].filter(Boolean).join("\n\n");
+  /**
+   * prompt 内容块：文本 + （仅在 Agent 握手声明 promptCapabilities.image 时）真图片块。
+   * 不声明图片能力的 Agent（SourceHarness 2.9 就是 image:false）只拿到路径清单，
+   * 这时必须把“图片没送达”告诉用户，而不是静默当文本发出去。
+   */
+  private executionBlocks(
+    run: ActiveRun,
+    request: ExternalAgentPromptRequest,
+  ): acp.ContentBlock[] {
+    const plan = buildExternalAgentPromptBlocks({
+      text: request.text,
+      attachments: request.attachments,
+      imagesAllowed: run.capability?.promptImage === true,
+    });
+    const notes: string[] = [];
+    if (plan.unsupportedImages.length) {
+      notes.push(
+        `[图片未送达] ${plan.unsupportedImages.join("、")}：当前 ACP Agent 握手未声明图片输入能力，只把文件路径交给了它；需要它自己用工具读取。`,
+      );
+    }
+    if (plan.skippedImages.length) {
+      notes.push(
+        `[图片未内联] ${plan.skippedImages.join("、")}：读不到或超过 ${Math.round(MAX_INLINE_IMAGE_BYTES / 1024 / 1024)}MB 上限，只发送了路径。`,
+      );
+    }
+    if (notes.length) {
+      this.emit(run, {
+        type: "thinking_delta",
+        taskId: run.dto.taskId,
+        messageId: run.dto.assistantMessageId,
+        delta: `\n${notes.join("\n")}\n`,
+      });
+    }
+    return plan.blocks;
   }
 
   private taskTitle(taskId: string): string | undefined {
@@ -1816,7 +1844,7 @@ export class ExternalAgentRuntime {
 
         // 单 run 多轮：触达 ACP 单轮预算（max_turn_requests / max_tokens）时，
         // 在同一连接、同一 session 上直接续发 prompt，零重启、零重抢锁。
-        let promptText = this.executionPrompt(request);
+        let promptBlocks = this.executionBlocks(run, request);
         let stopReason: string | undefined;
         let promptedTurns = 0;
         for (;;) {
@@ -1824,7 +1852,7 @@ export class ExternalAgentRuntime {
           const cursorBefore = run.dto.outputCursor;
           const promptResponse = await ctx.request(acp.methods.agent.session.prompt, {
             sessionId,
-            prompt: [{ type: "text", text: promptText }],
+            prompt: promptBlocks,
           });
           promptedTurns += 1;
           stopReason = promptResponse.stopReason;
@@ -1847,7 +1875,8 @@ export class ExternalAgentRuntime {
                 messageId: run.dto.assistantMessageId,
                 delta: `\n[自动续跑 ${next}/${MAX_AUTO_CONTINUES}] 触达单轮上限，继续完成未尽步骤…\n`,
               });
-              promptText = AUTO_CONTINUE_PROMPT;
+              // 续跑只补一句纯文本：图片已经在首轮送达（或在首轮就被明确告知未送达）。
+              promptBlocks = [{ type: "text", text: AUTO_CONTINUE_PROMPT }];
               continue;
             }
             break;
@@ -1862,7 +1891,7 @@ export class ExternalAgentRuntime {
               messageId: run.dto.assistantMessageId,
               delta: "\n[自动收口] 本轮只有工具执行、没有文字结论，正在补一次简短总结…\n",
             });
-            promptText = EMPTY_REPLY_NUDGE_PROMPT;
+            promptBlocks = [{ type: "text", text: EMPTY_REPLY_NUDGE_PROMPT }];
             continue;
           }
           break;

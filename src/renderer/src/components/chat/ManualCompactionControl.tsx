@@ -62,19 +62,26 @@ export default function ManualCompactionControl({ taskId, executing, contextWind
   const [threshold, setThreshold] = useState<number | null>(null);
   const active = useRef(true);
   const submitted = useRef(false);
+  /**
+   * 依赖里不能放 `window.api.agent`：contextBridge 的桥对象在长会话里每次渲染都可能
+   * 重新取到，effect 会被反复重启，`active.current` 在 IPC 回来前就被清掉，
+   * 触发线于是永远停在「—」。这里只按任务与窗口重读。
+   */
   useEffect(() => {
-    if (!api) { setNotice("桌面服务未连接。"); return; }
+    const bridge = window.api?.agent;
+    if (!bridge) { setNotice("桌面服务未连接。"); return; }
     active.current = true;
     const before = useAppStore.getState().compactionByTask[taskId];
-    void api.getCompactionStatus(taskId).then(current => {
+    void bridge.getCompactionStatus(taskId).then(current => {
       if (active.current && useAppStore.getState().compactionByTask[taskId] === before)
         useAppStore.setState(s => ({ compactionByTask: { ...s.compactionByTask, [taskId]: current } }));
     }).catch(e => { if (active.current) setNotice(String(e)); });
-    void api.getAppSettings().then(s => {
+    // 触发线来自设置，与任务是不是外部 Agent 无关：读不到就把原因记下来，不要静默留「—」。
+    void bridge.getAppSettings().then(s => {
       if (active.current) setThreshold(resolveCompactionPolicy(contextWindow, s.compactionTriggerRatio, s.compactionTriggerTokens)?.triggerTokens ?? null);
-    }).catch(() => {});
+    }).catch((error: unknown) => { console.warn("[compaction] 读取压缩设置失败", error); });
     return () => { active.current = false; };
-  }, [api, taskId, contextWindow]);
+  }, [taskId, contextWindow]);
   const compact = async (): Promise<void> => {
     if (!api) { setNotice("桌面服务未连接。"); return; }
     if (submitted.current || executing || state?.status === "running") return;

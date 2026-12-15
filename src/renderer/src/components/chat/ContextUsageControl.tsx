@@ -278,6 +278,17 @@ interface Props {
   executing?: boolean;
 }
 
+/** 只读检视的按任务累积读数：失败时沿用上一次成功值，绝不把上一个任务的装配当成本任务的。 */
+interface RuntimeProbe {
+  taskId: string;
+  assembly: AssemblyTraceDto | null;
+  /** 主进程实测的 MCP 元工具定义字符数；null = 取不到（该任务没有已打开的 bot）→ 走降级口径 */
+  mcpContext: { chars: number; tools: number; servers: number } | null;
+  mcpUsage: { servers: number; tools: number } | null;
+  /** 最近一次读取失败的原因（供「—」分类的提示文案诊断，不改变视觉） */
+  error?: string;
+}
+
 export default function ContextUsageControl({ executing = false }: Props): React.JSX.Element {
   const activeTaskId = useAppStore((s) => s.activeTaskId);
   // 压缩中判定同时认手动/自动压缩状态与 Durable 快照的 compacting 标记。
@@ -314,65 +325,58 @@ export default function ContextUsageControl({ executing = false }: Props): React
   const anchorRef = useRef<HTMLDivElement>(null);
   useDismissOnClickOutside(open, () => setOpen(false), anchorRef);
 
-  // 装配检视：只在弹窗打开时按需读取（只读 IPC，不改主进程状态）
-  const [assembly, setAssembly] = useState<AssemblyTraceDto | null>(null);
-  /** 主进程实测的 MCP 元工具定义字符数；null = 取不到（该任务没有已打开的 bot）→ 走旧降级口径 */
-  const [mcpContext, setMcpContext] = useState<{
-    chars: number;
-    tools: number;
-    servers: number;
-  } | null>(null);
-  const [mcpUsage, setMcpUsage] = useState<{ servers: number; tools: number } | null>(null);
-  const probedTaskRef = useRef<string | null>(null);
-
+  // 装配检视：只在弹窗打开时按需读取（只读 IPC，不改主进程状态）。
+  // `executing` 变化时重读一次：外部 Agent 回合结束时那次失败读数会被覆盖，
+  // 用户不必关掉弹窗再开一次。失败不再清空已知数据（那会让六类分类全退化成「—」）。
+  const [probe, setProbe] = useState<RuntimeProbe | null>(null);
   useEffect(() => {
     if (!open || !activeTaskId) return;
+    const taskId = activeTaskId;
     let cancelled = false;
-    if (probedTaskRef.current !== activeTaskId) {
-      probedTaskRef.current = activeTaskId;
-      setAssembly(null);
-      setMcpContext(null);
-      setMcpUsage(null);
-    }
+    const patch = (part: Partial<Omit<RuntimeProbe, "taskId">>): void => {
+      if (cancelled) return;
+      setProbe((previous) =>
+        previous?.taskId === taskId
+          ? { ...previous, ...part }
+          : { taskId, assembly: null, mcpContext: null, mcpUsage: null, ...part },
+      );
+    };
+    const fail = (source: string, error: unknown): void => {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(`[context-usage] ${source} 读取失败`, error);
+      patch({ error: `${source}：${message}` });
+    };
     const agentApi = window.api?.agent;
     if (typeof agentApi?.inspectRuntimeContext === "function") {
       void agentApi
-        .inspectRuntimeContext(activeTaskId)
-        .then((value: RuntimeContextInspectionDto | undefined) => {
-          if (cancelled) return;
-          setAssembly(value?.assembly ?? null);
-          setMcpContext(value?.mcpContext ?? null);
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setAssembly(null);
-            setMcpContext(null);
-          }
-        });
+        .inspectRuntimeContext(taskId)
+        .then((value: RuntimeContextInspectionDto | undefined) =>
+          patch({ assembly: value?.assembly ?? null, mcpContext: value?.mcpContext ?? null, error: undefined }))
+        .catch((error: unknown) => fail("装配检视", error));
     }
     const mcpApi = window.api?.mcp;
     if (typeof mcpApi?.status === "function") {
       void mcpApi
-        .status(activeTaskId)
-        .then((snapshot: McpStatusSnapshotDto | null) => {
-          if (cancelled) return;
-          setMcpUsage(
-            snapshot
+        .status(taskId)
+        .then((snapshot: McpStatusSnapshotDto | null) =>
+          patch({
+            mcpUsage: snapshot
               ? {
                   servers: (snapshot.servers ?? []).filter((s) => !s.disabled && s.status !== "disabled").length,
                   tools: Number.isFinite(snapshot.totalTools) ? snapshot.totalTools : 0,
                 }
               : null,
-          );
-        })
-        .catch(() => {
-          if (!cancelled) setMcpUsage(null);
-        });
+          }))
+        .catch((error: unknown) => fail("MCP 状态", error));
     }
     return () => {
       cancelled = true;
     };
-  }, [open, activeTaskId]);
+  }, [open, activeTaskId, executing]);
+  const currentProbe = probe && probe.taskId === activeTaskId ? probe : null;
+  const assembly = currentProbe?.assembly ?? null;
+  const mcpContext = currentProbe?.mcpContext ?? null;
+  const mcpUsage = currentProbe?.mcpUsage ?? null;
 
   /** 分页历史（上拉加载）会替换 ChatView 的正文，弹窗要把两段都算进对话消息 */
   const messages = useMemo(() => {
@@ -382,20 +386,21 @@ export default function ContextUsageControl({ executing = false }: Props): React
     return earlier.length === 0 ? taskMessages : [...earlier, ...taskMessages];
   }, [historyMessages, taskMessages]);
 
-  // ACP 的 PromptResponse.usage 是最近一次外部执行的本轮用量；沿用弹层已有的
-  // 输入/缓存/输出三格，不另加消息头徽标。
+  /**
+   * ACP 的 PromptResponse.usage 是最近一次外部执行的本轮用量；沿用弹层已有的
+   * 输入/缓存/输出三格，不另加消息头徽标。
+   * 只认「最后一条助手消息带 externalAgent」：翻历史里更早的 ACP 回合不算本轮，
+   * 否则会把上一轮的用量当成当前任务的用量。
+   */
   const acpUsage = useMemo(() => {
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      const message = messages[index];
-      if (message.role !== "assistant" || !message.externalAgent) continue;
-      return {
-        usage: message.externalAgent.usage,
-        duration: message.durationLabel,
-        contextUsedTokens: message.externalAgent.contextUsedTokens,
-        contextWindowTokens: message.externalAgent.contextWindowTokens,
-      };
-    }
-    return null;
+    const last = messages[messages.length - 1];
+    if (!last || last.role !== "assistant" || !last.externalAgent) return null;
+    return {
+      usage: last.externalAgent.usage,
+      duration: last.durationLabel,
+      contextUsedTokens: last.externalAgent.contextUsedTokens,
+      contextWindowTokens: last.externalAgent.contextWindowTokens,
+    };
   }, [messages]);
   const acpTokenUsage = acpUsage?.usage;
   const acpUncachedTokens = acpTokenUsage
@@ -409,7 +414,12 @@ export default function ContextUsageControl({ executing = false }: Props): React
     : null;
 
   const activeModel = models.find((m) => m.id === activeModelId);
-  const used = contextUsedTokens ?? acpUsage?.contextUsedTokens ?? null;
+  // ACP 回合的上下文由外部 Agent 独占：用量取它本轮 usage_update 上报的 used（实测值），
+  // 而不是 MyBuddy 侧 Pi 会话的估算 —— 那个数在本回合根本没被消耗，会把「额度」显示成假的低值。
+  const acpUsedTokens = acpUsage?.contextUsedTokens ?? null;
+  const used = acpUsedTokens ?? contextUsedTokens ?? null;
+  // 外部 Agent 上报的是实测值，不加「约」；只有 MyBuddy 侧估算才标注。
+  const estimated = acpUsedTokens == null && contextEstimated;
   // The window belongs to the MyBuddy task/model. SourceHarness's usage_update.size
   // is its own configured window and must not overwrite a 1M task window with 160k.
   const windowTokens = contextWindowTokens || activeModel?.contextWindow
@@ -420,8 +430,16 @@ export default function ContextUsageControl({ executing = false }: Props): React
     : Math.min(100, Math.round((used / windowTokens) * 1000) / 10);
   const dashOffset = RING_C * (1 - pct / 100);
 
-  const usedLabel = unknown ? "—" : (contextEstimated ? "约 " : "") + formatTokenCount(used);
+  const usedLabel = unknown ? "—" : (estimated ? "约 " : "") + formatTokenCount(used);
   const winLabel = formatTokenCount(windowTokens);
+  /**
+   * 外部 Agent 有自己配置的窗口（SourceHarness 160k / 任务 1M）：比例仍按任务窗口算
+   * （与压缩触发线同一口径），但把对方窗口写进提示，避免「额度」被读成对方的占用率。
+   */
+  const acpWindowHint =
+    acpUsage?.contextWindowTokens && acpUsage.contextWindowTokens !== windowTokens && acpUsedTokens != null
+      ? `外部 Agent 本轮自身上下文：${formatTokenCount(acpUsedTokens)} / ${formatTokenCount(acpUsage.contextWindowTokens)}；弹窗按任务窗口 ${winLabel} 计比例，与压缩触发线同一口径。`
+      : undefined;
   const usageText = unknown
     ? `上下文窗口 ${winLabel}`
     : `${pct}% · ${usedLabel} / ${winLabel} 上下文已使用`;
@@ -436,10 +454,11 @@ export default function ContextUsageControl({ executing = false }: Props): React
   const cacheColor =
     cachePct == null ? "var(--fg-muted)" : cachePct >= 60 ? "#34c759" : "#f5a623";
 
+  // 外部 Agent 没回报本轮 usage 时退回任务级明细：ACP 回合不该比普通任务少这一行。
   const tokenDetail = [
-    { key: "input", label: acpTokenUsage ? "未缓存" : "输入", tokens: acpTokenUsage ? acpUncachedTokens : acpUsage ? null : contextInputTokens, color: "#f5a623" },
-    { key: "cacheRead", label: "缓存读取", tokens: acpTokenUsage ? acpTokenUsage.cachedReadTokens : acpUsage ? null : contextCacheReadTokens, color: "#34c759" },
-    { key: "output", label: "输出", tokens: acpTokenUsage ? acpTokenUsage.outputTokens : acpUsage ? null : contextOutputTokens, color: "#8b5cf6" },
+    { key: "input", label: acpTokenUsage ? "未缓存" : "输入", tokens: acpTokenUsage ? acpUncachedTokens : contextInputTokens, color: "#f5a623" },
+    { key: "cacheRead", label: "缓存读取", tokens: acpTokenUsage ? acpTokenUsage.cachedReadTokens : contextCacheReadTokens, color: "#34c759" },
+    { key: "output", label: "输出", tokens: acpTokenUsage ? acpTokenUsage.outputTokens : contextOutputTokens, color: "#8b5cf6" },
   ];
   const hasTokenDetail = tokenDetail.some((t) => t.tokens != null);
 
@@ -459,6 +478,8 @@ export default function ContextUsageControl({ executing = false }: Props): React
   }, [messages, used, windowTokens, assembly, skills, mcpContext, mcpUsage]);
 
   const categoryHint = (key: string, tokens: number | null): string | undefined => {
+    // 读取失败要能被诊断：把主进程/渲染层最近一次失败原因挂在「—」的提示里。
+    const failure = currentProbe?.error ? `（最近一次读取失败：${currentProbe.error}）` : "";
     if (key === "mcp") {
       if (mcpContext) {
         return `MCP 元工具定义 ${mcpContext.chars} 字符（${mcpContext.tools} 个元工具 / ${mcpContext.servers} 个服务），按 ${CHARS_PER_TOKEN} 字符 ≈ 1 token 估算；不含工具调用结果与服务器工具清单的运行时开销。`;
@@ -467,11 +488,11 @@ export default function ContextUsageControl({ executing = false }: Props): React
       const counts = mcpUsage
         ? `当前会话有 ${mcpUsage.servers} 个 MCP 服务 / ${mcpUsage.tools} 个工具；`
         : "";
-      return `${counts}主进程未返回该任务的 MCP 元工具字符数（会话未启动），因此不估算 token。`;
+      return `${counts}主进程未返回该任务的 MCP 元工具字符数（会话未启动），因此不估算 token。${failure}`;
     }
     if (tokens != null) return undefined;
     if (key === "skills" || key === "connectors") {
-      return "未取到装配检视的技能目录字符数（主进程未返回），无法估算。";
+      return `未取到装配检视的技能目录字符数（主进程未返回），无法估算。${failure}`;
     }
     return undefined;
   };
@@ -544,9 +565,9 @@ export default function ContextUsageControl({ executing = false }: Props): React
 
           <div className="context-usage-popup-summary">
             <span className="context-usage-popup-pct">
-              {unknown ? "—" : `${contextEstimated ? "约 " : ""}${pct}%`}
+              {unknown ? "—" : `${estimated ? "约 " : ""}${pct}%`}
             </span>
-            <span className="context-usage-popup-used">
+            <span className="context-usage-popup-used" title={acpWindowHint}>
               已使用 {usedLabel}/{winLabel}
             </span>
             {acpUsage?.duration && (

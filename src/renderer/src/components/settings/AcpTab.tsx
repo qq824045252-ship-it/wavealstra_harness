@@ -89,6 +89,14 @@ function CapabilityEvidence({ evidence }: { evidence?: ExternalAgentCapabilityEv
         <dt>停止证据</dt><dd>{evidence?.cancellation ? CANCEL_EVIDENCE[evidence.cancellation] : "尚无停止结果"}</dd>
         <dt>工具日志</dt><dd>{evidence?.toolEvents ? "部分可见 · 已收到工具事件，完整性未知" : "未知"}</dd>
         <dt>用量</dt><dd>{evidence?.usage ? USAGE_EVIDENCE[evidence.usage] : "未知"}</dd>
+        <dt>图片输入</dt>
+        <dd>
+          {evidence
+            ? evidence.promptImage
+              ? "握手声明支持 · 图片按图片块送入"
+              : "握手未声明 · 图片只传文件路径，需 Agent 自己用工具读取"
+            : "未知"}
+        </dd>
       </dl>
     </details>
   );

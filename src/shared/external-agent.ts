@@ -224,6 +224,8 @@ export interface ExternalAgentCapabilityEvidence {
   runtimeVersion?: string;
   observedAt: number;
   midRunSteer: "unavailable-in-host";
+  /** 握手声明的 agentCapabilities.promptCapabilities.image：真图片块能不能进 prompt。 */
+  promptImage?: boolean;
   sessionRecovery: "resume-advertised" | "load-advertised" | "resume-observed" | "load-observed" | "not-advertised";
   cancellation?: Exclude<ExternalAgentCancellationEvidence, "requested">;
   toolEvents?: "observed";

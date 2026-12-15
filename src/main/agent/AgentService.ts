@@ -4140,13 +4140,25 @@ export class AgentService {
     });
     const assemblyHash = fingerprintRuntimeAssembly(assembly);
     const live = this.registry.get(taskId);
-    const observation = this.loadoutObservations.list(taskId, 1)[0];
-    const latestExecution = this.runtimeSnapshots.list(taskId, 1)[0];
+    /**
+     * 可选子投影（诊断/审计/负载）任一失败只降级自己：这条 IPC 是上下文用量弹窗的数据源，
+     * 让一个只读附加项把整个检视打成 reject，会把六类分类一起变成「—」。
+     */
+    const optional = <T,>(label: string, read: () => T, fallback: T): T => {
+      try {
+        return read();
+      } catch (error) {
+        console.warn(`[AgentService] inspectRuntimeContext: ${label} 读取失败`, error);
+        return fallback;
+      }
+    };
+    const observation = optional("loadoutObservations", () => this.loadoutObservations.list(taskId, 1)[0], undefined);
+    const latestExecution = optional("runtimeSnapshots", () => this.runtimeSnapshots.list(taskId, 1)[0], undefined);
     const changes = latestExecution ? diffRuntimeAssembly(assembly, latestExecution) : [];
     return {
       taskId,
       generatedAt: Date.now(),
-      sessionDiagnostics: live ? {
+      sessionDiagnostics: live ? optional("sessionDiagnostics", () => ({
         basis: "live_session",
         cwd: live.cwd,
         model: live.modelDiagnostic ? {
@@ -4167,7 +4179,7 @@ export class AgentService {
           : this.builtinCapabilities.visionProvider() ? "description_delegate" : "unavailable",
         toolBoundaries: "browser_exec 仅 MyBuddy 自有浏览器；ui_exec 仅本应用；computer_exec 为跨应用桌面后端，受平台支持限制。",
         codingSwitch: live.welcomeMode === "working" ? "编程任务请在场景选择器切换到 coding；working 的 deny 不会自动放开。" : "",
-      } : undefined,
+      }), undefined) : undefined,
       basis: "current_configuration",
       effectiveAt: "next_resolution",
       mode: { id: welcomeMode, label: profile.labelZh },
@@ -4180,7 +4192,7 @@ export class AgentService {
       assemblyHash,
       loadout: this.loadoutService.resolve(taskId, task.title, assembly, connectorIds),
       // 只读投影：取不到已打开的 bot 就是 null，渲染层退回「—」，绝不为统计而建 host。
-      mcpContext: this.durableBots?.mcpContext(taskId) ?? null,
+      mcpContext: optional("mcpContext", () => this.durableBots?.mcpContext(taskId) ?? null, null),
       latestExecution: latestExecution
         ? {
             executionId: latestExecution.executionId,
