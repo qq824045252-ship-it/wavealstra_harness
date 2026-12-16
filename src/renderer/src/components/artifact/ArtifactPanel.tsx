@@ -17,7 +17,6 @@ import OverviewView from "./OverviewView";
 import ArtifactsView from "./ArtifactsView";
 import TerminalView from "./TerminalView";
 import WorkspaceFilesView from "./WorkspaceFilesView";
-import TaskGadgetsView from "./TaskGadgetsView";
 import FileActionBar from "./FileActionBar";
 import type { Artifact } from "@/types";
 import PdfViewer from "./PdfViewer";
@@ -186,7 +185,6 @@ export default function ArtifactPanel(): React.JSX.Element | null {
   const taskCwd = useAppStore((s) => s.tasks.find((t) => t.id === activeTaskId)?.cwd);
   const spaces = useAppStore((s) => s.spaces);
   const setWorkspaceFilesCount = useAppStore((s) => s.setWorkspaceFilesCount);
-  const setGadgetsCount = useAppStore((s) => s.setGadgetsCount);
 
   // 预载空间文件数与工作台工具数，供顶栏徽标及时显示
   useEffect(() => {
@@ -199,18 +197,7 @@ export default function ArtifactPanel(): React.JSX.Element | null {
         .then((nodes) => setWorkspaceFilesCount(nodes.length))
         .catch(() => {});
     }
-    if (window.api?.gadget?.list) {
-      const scope = activeTaskId
-        ? { type: "task" as const, taskId: activeTaskId }
-        : activeWorkspaceId
-          ? { type: "workspace" as const, workspaceId: activeWorkspaceId }
-          : { type: "global" as const };
-      window.api.gadget
-        .list({ scope, includeInherited: true })
-        .then((list) => setGadgetsCount(list.length))
-        .catch(() => {});
-    }
-  }, [activeTaskId, activeWorkspaceId, taskCwd, taskSpaceId, spaces, setWorkspaceFilesCount, setGadgetsCount]);
+  }, [activeTaskId, activeWorkspaceId, taskCwd, taskSpaceId, spaces, setWorkspaceFilesCount]);
 
   const [wsSearch] = useState("");
 
@@ -300,8 +287,6 @@ export default function ArtifactPanel(): React.JSX.Element | null {
         <ArtifactsView />
       ) : panelMode === "workspace" ? (
         <WorkspaceFilesView query={wsSearch} />
-      ) : panelMode === "gadgets" ? (
-        <TaskGadgetsView />
       ) : panelMode === "terminal" ? (
         <TerminalView />
       ) : panelMode === "browser" ? (

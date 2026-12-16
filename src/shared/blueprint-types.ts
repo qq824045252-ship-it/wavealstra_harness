@@ -1,7 +1,5 @@
 /** Blueprint shared schema. Definition JSON is validated independently from the database schema. */
 
-import type { GadgetManifest, GadgetScope, GadgetSourceFile } from "./gadget-types";
-import { normalizeGadgetManifest, normalizeJsonRecord } from "./gadget-types";
 import type { TemplateCapabilityRegistries } from "./blueprint/capabilities";
 import { assertBlueprintSecretFree, isBlueprintSensitivePath } from "./blueprint-secret-policy";
 
@@ -9,14 +7,13 @@ export const BLUEPRINT_DEFINITION_SCHEMA_VERSION = 1;
 export const BLUEPRINT_MAX_WORKSPACE_DEPTH = 16;
 export const BLUEPRINT_MAX_WORKSPACES = 128;
 export const BLUEPRINT_MAX_TASKS = 512;
-export const BLUEPRINT_MAX_GADGETS = 128;
 export const BLUEPRINT_MAX_FILES = 512;
 export const BLUEPRINT_MAX_FILE_BYTES = 4 * 1024 * 1024;
 export const BLUEPRINT_MAX_TOTAL_FILE_BYTES = 20 * 1024 * 1024;
 export const BLUEPRINT_MAX_DEFINITION_BYTES = 24 * 1024 * 1024;
 export const BLUEPRINT_MAX_CONTEXT_CHARS = 6_000;
 
-export type BlueprintKind = "workspace" | "gadget" | "composite";
+export type BlueprintKind = "workspace" | "composite";
 
 export interface BlueprintCapabilityReferences {
   experts?: string[];
@@ -43,18 +40,6 @@ export interface BlueprintTaskDefinition {
   welcomeMode?: "working" | "coding" | "general";
 }
 
-export interface BlueprintGadgetDefinition {
-  key: string;
-  name: string;
-  description?: string;
-  manifest: GadgetManifest;
-  sourceFiles: GadgetSourceFile[];
-  metadata?: Record<string, unknown>;
-  workspaceKey?: string;
-  taskKey?: string;
-  scopeType?: "global" | "workspace" | "task";
-}
-
 export interface WorkspaceBlueprintNode {
   key: string;
   name: string;
@@ -63,7 +48,6 @@ export interface WorkspaceBlueprintNode {
   libraryBindings?: BlueprintLibraryBinding[];
   files?: BlueprintFile[];
   tasks?: BlueprintTaskDefinition[];
-  gadgets?: BlueprintGadgetDefinition[];
 }
 
 interface BlueprintDefinitionBase {
@@ -77,20 +61,13 @@ export interface WorkspaceBlueprintDefinition extends BlueprintDefinitionBase {
   workspace: WorkspaceBlueprintNode;
 }
 
-export interface GadgetBlueprintDefinition extends BlueprintDefinitionBase {
-  kind: "gadget";
-  gadget: BlueprintGadgetDefinition;
-}
-
 export interface CompositeBlueprintDefinition extends BlueprintDefinitionBase {
   kind: "composite";
   workspace?: WorkspaceBlueprintNode;
-  gadgets?: BlueprintGadgetDefinition[];
 }
 
 export type BlueprintDefinition =
   | WorkspaceBlueprintDefinition
-  | GadgetBlueprintDefinition
   | CompositeBlueprintDefinition;
 
 export interface BlueprintDescriptor {
@@ -150,17 +127,12 @@ export interface BlueprintLibraryBindingPlanItem extends BlueprintLibraryBinding
   workspaceKey: string;
 }
 
-export interface BlueprintGadgetPlanItem extends BlueprintGadgetDefinition {
-  targetScopeType: "global" | "workspace" | "task";
-}
-
 export interface BlueprintInstantiationPlan {
   kind: BlueprintKind;
   workspaces: BlueprintWorkspacePlanItem[];
   tasks: BlueprintTaskPlanItem[];
   files: BlueprintFilePlanItem[];
   libraryBindings: BlueprintLibraryBindingPlanItem[];
-  gadgets: BlueprintGadgetPlanItem[];
   missing: BlueprintResolvedCapabilities;
   warnings: string[];
 }
@@ -168,7 +140,6 @@ export interface BlueprintInstantiationPlan {
 export interface BlueprintInstantiateRequest {
   blueprintId: string;
   rootName?: string;
-  gadgetScope?: GadgetScope;
   registries?: TemplateCapabilityRegistries;
 }
 
@@ -176,7 +147,6 @@ export interface BlueprintInstantiationResult {
   blueprintId: string;
   workspaceIdsByKey: Record<string, string>;
   taskIdsByKey: Record<string, string>;
-  gadgetIdsByKey: Record<string, string>;
   warnings: string[];
   missing: BlueprintResolvedCapabilities;
 }
@@ -186,7 +156,6 @@ export interface BlueprintCaptureOptions {
   description?: string;
   includeChildren?: boolean;
   includeTasks?: boolean;
-  includeGadgets?: boolean;
   /** Shared context content is opt-in because it may contain business facts. */
   includeContext?: boolean;
   selectedFiles?: string[];
@@ -200,7 +169,6 @@ function requireObject(value: unknown, label: string): Record<string, unknown> {
 interface BlueprintValidationBudget {
   workspaces: number;
   tasks: number;
-  gadgets: number;
   files: number;
   totalFileBytes: number;
 }
@@ -334,8 +302,6 @@ function validateWorkspaceNode(
         return { librarySpaceId: requireString(binding.librarySpaceId, "librarySpaceId"), optional: binding.optional !== false };
       })
     : undefined;
-  const gadgetsRaw = optionalArray(node, "gadgets", "Workspace gadgets");
-  const gadgets = gadgetsRaw?.map((raw) => validateGadgetDefinition(raw, seen, budget));
   if (node.defaultContext !== undefined && typeof node.defaultContext !== "string") throw new Error("Workspace defaultContext 必须是字符串");
   if (typeof node.defaultContext === "string" && node.defaultContext.length > BLUEPRINT_MAX_CONTEXT_CHARS) {
     throw new Error(`Workspace defaultContext 不能超过 ${BLUEPRINT_MAX_CONTEXT_CHARS} 字符`);
@@ -348,65 +314,6 @@ function validateWorkspaceNode(
     ...(libraryBindings?.length ? { libraryBindings } : {}),
     ...(files?.length ? { files } : {}),
     ...(tasks?.length ? { tasks } : {}),
-    ...(gadgets?.length ? { gadgets } : {}),
-  };
-}
-
-function validateGadgetDefinition(value: unknown, seen: Set<string>, budget: BlueprintValidationBudget): BlueprintGadgetDefinition {
-  budget.gadgets += 1;
-  if (budget.gadgets > BLUEPRINT_MAX_GADGETS) throw new Error(`Blueprint Gadget 数量不能超过 ${BLUEPRINT_MAX_GADGETS}`);
-  const gadget = requireObject(value, "Blueprint gadget");
-  const key = requireString(gadget.key, "Blueprint gadget key");
-  if (seen.has(key)) throw new Error(`Blueprint key 重复：${key}`);
-  seen.add(key);
-  const manifestRaw = requireObject(gadget.manifest, "Blueprint gadget manifest");
-  const defaultConfig = manifestRaw.defaultConfig === undefined
-    ? undefined
-    : normalizeJsonRecord(manifestRaw.defaultConfig, "Gadget defaultConfig");
-  const manifest: GadgetManifest = normalizeGadgetManifest({
-    schemaVersion: Number(manifestRaw.schemaVersion),
-    name: requireString(manifestRaw.name, "Gadget manifest name"),
-    type: manifestRaw.type === "web" ? "web" : (() => { throw new Error("当前仅支持 web Gadget"); })(),
-    entry: validateRelativePath(manifestRaw.entry, "Gadget manifest entry"),
-    ...(defaultConfig ? { defaultConfig } : {}),
-    ...(manifestRaw.backend === undefined ? {} : { backend: manifestRaw.backend }),
-  });
-  const sourceFilesRaw = optionalArray(gadget, "sourceFiles", "Gadget sourceFiles");
-  if (!sourceFilesRaw) throw new Error("Gadget sourceFiles 必须存在");
-  const sourcePaths = new Set<string>();
-  const sourceFiles = sourceFilesRaw.map((raw) => {
-    const file = requireObject(raw, "Gadget source file");
-    const path = validateRelativePath(file.path, "Gadget source path");
-    const pathKey = path.toLocaleLowerCase();
-    if (sourcePaths.has(pathKey)) throw new Error(`Gadget source path 重复：${path}`);
-    sourcePaths.add(pathKey);
-    const content = requireContent(file.content, "Gadget source content");
-    const encoding = validateEncoding(file.encoding, "Gadget source encoding");
-    consumeFileBudget(content, encoding, `Gadget source ${path}`, budget);
-    return { path, content, encoding };
-  });
-  if (!sourceFiles.some((file) => file.path === manifest.entry)) throw new Error(`Gadget Blueprint 缺少入口文件：${manifest.entry}`);
-  const backendEntry = manifest.backend && "entry" in manifest.backend ? manifest.backend.entry : undefined;
-  if (backendEntry && !sourceFiles.some((file) => file.path === backendEntry)) throw new Error(`Gadget Blueprint 缺少后台入口：${backendEntry}`);
-  if (gadget.description !== undefined && typeof gadget.description !== "string") throw new Error("Blueprint gadget description 必须是字符串");
-  const metadata = gadget.metadata === undefined ? undefined : normalizeJsonRecord(gadget.metadata, "Blueprint gadget metadata");
-  if (gadget.workspaceKey !== undefined && typeof gadget.workspaceKey !== "string") throw new Error("Blueprint gadget workspaceKey 必须是字符串");
-  if (gadget.taskKey !== undefined && typeof gadget.taskKey !== "string") throw new Error("Blueprint gadget taskKey 必须是字符串");
-  if (gadget.scopeType !== undefined && gadget.scopeType !== "global" && gadget.scopeType !== "workspace" && gadget.scopeType !== "task") {
-    throw new Error("Blueprint gadget scopeType 无效");
-  }
-  return {
-    key,
-    name: requireString(gadget.name, "Blueprint gadget name"),
-    manifest,
-    sourceFiles,
-    ...(typeof gadget.description === "string" ? { description: gadget.description } : {}),
-    ...(metadata ? { metadata } : {}),
-    ...(typeof gadget.workspaceKey === "string" ? { workspaceKey: requireString(gadget.workspaceKey, "workspaceKey") } : {}),
-    ...(typeof gadget.taskKey === "string" ? { taskKey: requireString(gadget.taskKey, "taskKey") } : {}),
-    ...(gadget.scopeType === "global" || gadget.scopeType === "workspace" || gadget.scopeType === "task"
-      ? { scopeType: gadget.scopeType }
-      : {}),
   };
 }
 
@@ -415,24 +322,20 @@ export function normalizeBlueprintDefinition(value: unknown): BlueprintDefinitio
   if (Number(raw.schemaVersion) !== BLUEPRINT_DEFINITION_SCHEMA_VERSION) {
     throw new Error(`不支持的 Blueprint schemaVersion：${String(raw.schemaVersion)}`);
   }
-  if (raw.kind !== "workspace" && raw.kind !== "gadget" && raw.kind !== "composite") {
-    throw new Error("Blueprint kind 必须是 workspace、gadget 或 composite");
+  if (raw.kind === "gadget") throw new Error("Gadget Blueprint 已移除");
+  if (raw.kind !== "workspace" && raw.kind !== "composite") {
+    throw new Error("Blueprint kind 必须是 workspace 或 composite");
   }
   const seen = new Set<string>();
-  const budget: BlueprintValidationBudget = { workspaces: 0, tasks: 0, gadgets: 0, files: 0, totalFileBytes: 0 };
+  const budget: BlueprintValidationBudget = { workspaces: 0, tasks: 0, files: 0, totalFileBytes: 0 };
   const capabilities = validateCapabilities(raw.capabilities);
   const base = { schemaVersion: BLUEPRINT_DEFINITION_SCHEMA_VERSION, capabilities };
   if (raw.kind === "workspace") {
     return ensureDefinitionSafe({ ...base, kind: "workspace", workspace: validateWorkspaceNode(raw.workspace, seen, budget) });
   }
-  if (raw.kind === "gadget") {
-    return ensureDefinitionSafe({ ...base, kind: "gadget", gadget: validateGadgetDefinition(raw.gadget, seen, budget) });
-  }
   const workspace = raw.workspace === undefined ? undefined : validateWorkspaceNode(raw.workspace, seen, budget);
-  const gadgetsRaw = optionalArray(raw, "gadgets", "Composite gadgets");
-  const gadgets = gadgetsRaw?.map((gadget) => validateGadgetDefinition(gadget, seen, budget));
-  if (!workspace && !gadgets?.length) throw new Error("Composite Blueprint 至少需要 workspace 或 gadget");
-  return ensureDefinitionSafe({ ...base, kind: "composite", ...(workspace ? { workspace } : {}), ...(gadgets?.length ? { gadgets } : {}) });
+  if (!workspace) throw new Error("Composite Blueprint 至少需要 workspace");
+  return ensureDefinitionSafe({ ...base, kind: "composite", workspace });
 }
 
 function validateCapabilities(value: unknown): BlueprintCapabilityReferences | undefined {

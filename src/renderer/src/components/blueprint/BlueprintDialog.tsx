@@ -1,24 +1,23 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { IconFolderKanban, IconPuzzle, IconX } from "@/components/common/icons";
+import { IconFolderKanban, IconX } from "@/components/common/icons";
 import { useBlockNativeSurfaces } from "@/hooks/useBlockNativeSurfaces";
 import "./BlueprintDialog.css";
 
 interface Props {
   title: string;
   sourceName: string;
-  kind: "workspace" | "gadget";
   busy: boolean;
   onClose: () => void;
   children: ReactNode;
   footer: ReactNode;
 }
 
-export default function BlueprintDialog({ title, sourceName, kind, busy, onClose, children, footer }: Props): React.JSX.Element {
+export default function BlueprintDialog({ title, sourceName, busy, onClose, children, footer }: Props): React.JSX.Element {
   const titleId = useId();
   const sourceId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
-  const SourceIcon = kind === "workspace" ? IconFolderKanban : IconPuzzle;
+  const SourceIcon = IconFolderKanban;
 
   useBlockNativeSurfaces(true);
   useLayoutEffect(() => {
@@ -32,7 +31,7 @@ export default function BlueprintDialog({ title, sourceName, kind, busy, onClose
   return createPortal(
     <dialog
       ref={dialog}
-      className={`blueprint-dialog blueprint-dialog--${kind}`}
+      className="blueprint-dialog blueprint-dialog--workspace"
       aria-labelledby={titleId}
       aria-describedby={sourceId}
       onCancel={(event) => {

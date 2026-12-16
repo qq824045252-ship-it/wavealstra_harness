@@ -4,8 +4,6 @@ import { DOTS_TASK_ID } from "../../shared/dots";
 import { createAnswerRuleExtension } from "./answer-rule-extension";
 import type { ExternalWriteApprovalRequest, ExternalWriteDecision } from "../../shared/external-write";
 import { AppDatabase } from "../db/AppDatabase";
-import type { GadgetService } from "../gadget/GadgetService";
-import { createGadgetAgentExtension } from "../gadget/gadget-agent-extension";
 import { createMemoryExtension } from "../memory/memory-extension";
 import type { MemoryService } from "../memory/MemoryService";
 import { MANAGED_RUNTIME_DANGEROUS_TOOLS } from "../security/McpSideEffectPolicy";
@@ -72,12 +70,11 @@ export interface SessionExtensionAssemblyInput {
     providerIds: string[];
     ensureRuntimeReady: (providerId: string) => Promise<void>;
   };
-  gadgetService: GadgetService | null;
   extraFactories?: InlineExtension[];
 }
 
 export type DurableExtensionAssemblyInput = Pick<SessionExtensionAssemblyInput,
-  "taskId" | "taskRoot" | "memoryEnabled" | "gadgetService" | "getPermissionMode" | "requestApproval" | "builtinCapability">;
+  "taskId" | "taskRoot" | "memoryEnabled" | "getPermissionMode" | "requestApproval" | "builtinCapability">;
 
 /**
  * Single owner for main-session extension registration and ordering.
@@ -86,9 +83,9 @@ export type DurableExtensionAssemblyInput = Pick<SessionExtensionAssemblyInput,
 export class SessionExtensionAssembler {
   constructor(private readonly deps: SessionExtensionAssemblerDependencies) {}
 
-  domainExtensions(taskId: string, memoryEnabled: boolean, gadgetService: GadgetService | null,
+  domainExtensions(taskId: string, memoryEnabled: boolean,
     policy: Pick<SessionExtensionAssemblyInput, "getPermissionMode" | "requestApproval">): InlineExtension[] {
-    return this.domainFactories({ taskId, memoryEnabled, gadgetService, ...policy }, () => this.deps.db.getTask(taskId)?.projectId ?? null,
+    return this.domainFactories({ taskId, memoryEnabled, ...policy }, () => this.deps.db.getTask(taskId)?.projectId ?? null,
     () => this.deps.db.getTask(taskId)?.spaceId ?? null);
   }
 
@@ -96,7 +93,7 @@ export class SessionExtensionAssembler {
   durableExtensions(input: DurableExtensionAssemblyInput): InlineExtension[] {
     return [
       ...this.conversationCapabilityFactories({ ...input, resolveConversationContext: currentDurableExecutionContext }, true),
-      ...this.domainExtensions(input.taskId, input.memoryEnabled, input.gadgetService, input),
+      ...this.domainExtensions(input.taskId, input.memoryEnabled, input),
     ];
   }
 
@@ -238,21 +235,12 @@ export class SessionExtensionAssembler {
   }
 
   private domainFactories(
-    input: Pick<SessionExtensionAssemblyInput, "taskId" | "memoryEnabled" | "gadgetService" | "getPermissionMode" | "requestApproval">,
+    input: Pick<SessionExtensionAssemblyInput, "taskId" | "memoryEnabled" | "getPermissionMode" | "requestApproval">,
     resolveProjectId: () => string | null,
     resolveWorkspaceId: () => string | null,
   ): InlineExtension[] {
     return [
       ...(input.taskId === DOTS_TASK_ID ? [createAnswerRuleExtension(input.taskId, this.deps.answerRouting)] : []),
-      ...(input.gadgetService
-        ? [createGadgetAgentExtension({
-            taskId: input.taskId,
-            resolveWorkspaceId,
-            service: input.gadgetService,
-            getPermissionMode: input.getPermissionMode,
-            requestApproval: input.requestApproval,
-          })]
-        : []),
       ...(input.memoryEnabled
         ? [createMemoryExtension({
             taskId: input.taskId,

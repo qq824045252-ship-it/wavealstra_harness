@@ -29,14 +29,11 @@ export function createBrowserNavigationActions(
       });
     },
 
-    setBrowserUrl: (url, gadgetId) => {
+    setBrowserUrl: (url) => {
       const key = get().activeTaskId ?? HOME_BROWSER_KEY;
       const tabs = { ...get().browserTabByTask };
       delete tabs[key];
-      const bindings = { ...get().browserGadgetByTask };
-      delete bindings[key];
-      if (url && gadgetId) bindings[key] = { gadgetId, url };
-      const identity = { browserSpace: "personal" as const, browserTabByTask: tabs, browserGadgetByTask: bindings, browserNavigationVersion: get().browserNavigationVersion + 1 };
+      const identity = { browserSpace: "personal" as const, browserTabByTask: tabs, browserNavigationVersion: get().browserNavigationVersion + 1 };
       if (!url) {
         set((s) => {
           const urls = { ...s.browserUrlByTask };
@@ -54,7 +51,7 @@ export function createBrowserNavigationActions(
         ...identity,
         browserUrlByTask: { ...s.browserUrlByTask, [key]: url },
         browserUrlInput: url,
-        browserPreviousPanelMode: previousMode ?? "gadgets",
+        browserPreviousPanelMode: previousMode ?? "overview",
         panelMode: "browser",
         extensionView: "browser",
         extensionFlyoutOpen: false,

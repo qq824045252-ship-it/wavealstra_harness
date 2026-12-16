@@ -15,8 +15,11 @@ interface BlueprintRow {
   updated_at: number;
 }
 
-function mapRow(row: BlueprintRow): BlueprintDescriptor {
-  const definition = migrateBlueprintDefinition(JSON.parse(row.definition_json));
+function mapRow(row: BlueprintRow): BlueprintDescriptor | null {
+  const stored = JSON.parse(row.definition_json) as { kind?: unknown } | null;
+  // Gadget Blueprints are retired; old rows stay on disk but are ignored.
+  if (stored?.kind === "gadget") return null;
+  const definition = migrateBlueprintDefinition(stored);
   if (definition.kind !== row.kind || definition.schemaVersion !== row.schema_version) {
     throw new Error(`Blueprint ${row.id} 行元数据与 definition 不一致`);
   }
@@ -99,7 +102,8 @@ export class BlueprintRepository {
   }
 
   list(): BlueprintDescriptor[] {
-    return (this.db.prepare("SELECT * FROM blueprints ORDER BY updated_at DESC, id").all() as BlueprintRow[]).map(mapRow);
+    return (this.db.prepare("SELECT * FROM blueprints ORDER BY updated_at DESC, id").all() as BlueprintRow[])
+      .map(mapRow).filter((item): item is BlueprintDescriptor => item !== null);
   }
 
   delete(id: string): boolean {

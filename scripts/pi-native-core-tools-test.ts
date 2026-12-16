@@ -14,7 +14,6 @@ import { SessionExtensionAssembler } from "../src/main/agent/SessionExtensionAss
 import { TaskFileAccessPolicy } from "../src/main/security/TaskFileAccessPolicy";
 import { DEFAULT_BUILTIN_CAPABILITIES_CONFIG } from "../src/shared/builtin-capabilities";
 import { activateResolvedSessionTools } from "../src/main/agent/PromptAssembly";
-import { createGadgetAgentExtension } from "../src/main/gadget/gadget-agent-extension";
 
 // Only the provider and unrelated product services are controlled fixtures. The production
 // assembler, installed Pi session, final tool registry, native tools and disk/shell are real.
@@ -70,7 +69,7 @@ const factories = await assembler.build({
   resolveConversationContext: () => { hostCalls++; return undefined; }, resolveModePresetId: () => null,
   builtinCapability: { runtime: { config: () => config }, browser: { available: false }, ui: { available: false },
     computer: { available: false }, getProducerMessageId: forbidden, artifactService: records, markArtifactEmitted: forbidden },
-  mcp: { providerIds: [], ensureRuntimeReady: forbidden }, gadgetService: null,
+  mcp: { providerIds: [], ensureRuntimeReady: forbidden },
 } as any);
 
 async function makeSession(extensionFactories: InlineExtension[]): Promise<AgentSession> {
@@ -109,42 +108,6 @@ let native: AgentSession | undefined;
 let production: AgentSession | undefined;
 try {
   native = await makeSession([]); production = await makeSession(factories);
-  await test("resumed task declares newly registered product tools and executes gadget_list without losing native selection", async () => {
-    let lists = 0;
-    const extension = createGadgetAgentExtension({ taskId: "resumed-gadgets", getPermissionMode: () => "auto",
-      service: { list: () => { lists++; return []; } } } as any);
-    const manager = SessionManager.create(cwd, join(root, "gadget-sessions"));
-    manager.appendMessage({ role: "system", content: "Previously saved task tool selection", timestamp: Date.now(),
-      toolsAdded: [{ name: "gadget_create", description: "Create a Gadget", parameters: { type: "object", properties: {} } }]
-    });
-    manager.appendMessage({ role: "user", content: "Find the existing workspace Gadget", timestamp: Date.now() });
-    manager.appendMessage({ role: "assistant", content: [{ type: "text", text: "Previously only creation was available." }],
-      api: model.api, provider: model.provider, model: model.id, stopReason: "stop", timestamp: Date.now(),
-      usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } });
-    const settings = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
-    const loader = new DefaultResourceLoader({ cwd, agentDir: cwd, settingsManager: settings,
-      noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, extensionFactories: [extension] });
-    await loader.reload();
-    const { session } = await createAgentSession({ cwd, agentDir: cwd, model, modelRuntime: runtime,
-      settingsManager: settings, resourceLoader: loader, sessionManager: SessionManager.open(manager.getSessionFile()!) });
-    try {
-      await session.bindExtensions({ mode: "rpc" });
-      assert(session.getAllTools().some(tool => tool.name === "gadget_list"));
-      const resumed = session.getActiveToolNames();
-      assert(resumed.includes("gadget_list"), "Pi activates extension tools never mentioned in the saved branch");
-      assert(resumed.includes("gadget_update"), "the host exclusion must remove a tool Pi actually activated");
-      assert(!resumed.includes("bash"), "new extension tools must not reset the persisted native selection");
-      activateResolvedSessionTools(session, { excludeTools: ["gadget_update"] }, "working");
-      const active = session.getActiveToolNames();
-      for (const name of ["gadget_list", "gadget_read", "gadget_open"]) assert(active.includes(name), name + " must be active after resume");
-      assert(!active.includes("gadget_update"), "explicit exclusions still win");
-      assert(!active.includes("bash"), "do not reset the user's native tool selection to defaults");
-      const result = await invoke(session, "gadget_list", {}, "resumed-list");
-      assert(!result.isError); assert.equal(lists, 1);
-      assert(declaredTools.includes("gadget_list"), "the actual provider request must declare the tool, not only register it");
-      return { resumed, active, declared: declaredTools, lists };
-    } finally { session.dispose(); }
-  });
   await test("restored session keeps native persisted active tools over settings.defaultTools", async () => {
     const sessionDir = join(root, "restore-sessions");
     const manager = SessionManager.create(cwd, sessionDir);

@@ -134,13 +134,6 @@ export const MYBUDDY_NATIVE_EXTENSION_TOOL_NAMES = [
   "google_workspace_status", "gmail_search", "gmail_read", "calendar_agenda", "calendar_get",
   "gmail_send", "calendar_create", "calendar_update",
   // Other product-owned extensions
-  "gadget_create",
-  "gadget_list",
-  "gadget_read",
-  "gadget_update",
-  "gadget_open",
-  "gadget_call",
-  "gadget_runtime",
   "query_work_graph",
   "search_workspace_resources",
   "subagent",

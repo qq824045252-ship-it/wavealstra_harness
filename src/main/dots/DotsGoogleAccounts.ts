@@ -2,14 +2,14 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { dotsGoogleAccounts, type DotsGoogleAccount, type DotsGoogleAccountStatus, type DotsGoogleConnection } from "../../shared/dots-google";
-import { createGadgetCommandRunner, type GadgetCommandOptions } from "../platform/gadget-commands";
+import { createOwnedCommandRunner, type OwnedCommandOptions } from "../platform/owned-command-runner";
 import { atomicWriteJson } from "../task/TaskExecutionWorkspace";
 
 const configVariable = "GOOGLE_WORKSPACE_CLI_CONFIG_DIR";
 const clientFile = "client_secret.json";
 const scopes = ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/calendar.readonly"];
 type Json = Record<string, unknown>;
-type Command = (directory: string, args: string[], options?: GadgetCommandOptions) => Promise<Json>;
+type Command = (directory: string, args: string[], options?: OwnedCommandOptions) => Promise<Json>;
 
 interface Connection extends DotsGoogleConnection { profile: string }
 
@@ -92,7 +92,7 @@ export function dotsGoogleReceipt(stdout: string): Json | undefined {
 export const runDotsGoogle: Command = async (directory, args, options) => {
   const environment = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] =>
     entry[1] !== undefined && !/^(?:GOOGLE_WORKSPACE_|GOOGLE_APPLICATION_CREDENTIALS$|GWS_|ELECTRON_RUN_AS_NODE$)/i.test(entry[0])));
-  const runner = createGadgetCommandRunner({
+  const runner = createOwnedCommandRunner({
     platform: process.platform, cwd: directory, nodeExecutable: process.execPath,
     allowedCommands: ["gws"], environment: { ...environment, [configVariable]: directory },
   });

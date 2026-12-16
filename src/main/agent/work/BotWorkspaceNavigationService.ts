@@ -61,7 +61,6 @@ export class BotWorkspaceNavigationService {
       UNION ALL SELECT default_space_id FROM projects UNION ALL SELECT workspace_id FROM workspace_notes
       UNION ALL SELECT workspace_id FROM library_spaces UNION ALL SELECT workspace_id FROM workspace_library_links
       UNION ALL SELECT workspace_id FROM workspace_library_collection_links
-      UNION ALL SELECT scope_id FROM gadgets WHERE scope_type='workspace'
       UNION ALL SELECT scope_id FROM memory_scopes WHERE scope_type='workspace'
       ) WHERE space=? LIMIT 1`);
     const eligible = (id: string, name: string, path?: string) =>

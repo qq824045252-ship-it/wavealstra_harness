@@ -419,6 +419,5 @@ export type Page =
   | "files"
   | "mailbox"
   | "library"
-  | "gadgets"
   | "memory"
   | "workspace";

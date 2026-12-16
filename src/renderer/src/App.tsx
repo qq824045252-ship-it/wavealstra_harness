@@ -21,10 +21,8 @@ const LibraryPage = lazy(() => import("@/components/pages/library/LibraryPage"))
 const MailboxPage = lazy(() => import("@/components/pages/MailboxPage"));
 const NotificationsPage = lazy(() => import("@/components/pages/NotificationsPage"));
 const WorkspaceDetail = lazy(() => import("@/components/workspace/WorkspaceDetail"));
-const MyGadgetsView = lazy(() => import("@/components/gadget/MyGadgetsView"));
 import { canvasPanelWidth, PANEL_CHAT_MIN, PANEL_RAIL_WIDTH } from "@/lib/panelWidth";
 import { selectCanvasPanelOpen } from "@/store/app/selectors";
-import { subscribeGadgetBrowser } from "@/lib/gadgetBrowser";
 import { DesktopSectionProvider, DesktopSectionSidebar, DesktopSectionVisibility, hidesModuleList, useDesktopNavigate } from "@/components/desktop/DesktopSection";
 import DesktopRail, { isExtensionsPage, isTaskPage } from "@/components/desktop/DesktopRail";
 import type { Page } from "@/types";
@@ -149,8 +147,6 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
     applyTheme(theme, desktopAppearance);
   }, [theme, desktopAppearance]);
 
-  useEffect(() => subscribeGadgetBrowser(), []);
-
   useEffect(() => {
     const unsub = useAppStore.getState().initRuntime();
     return () => {
@@ -217,9 +213,8 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
       ? // Empty tasks also need the side tools; home can open browser/terminal without a task.
         Boolean(activeTask) ||
         panelMode === "browser" ||
-        panelMode === "gadgets" ||
         panelMode === "terminal"
-      : page === "workspace" || page === "gadgets");
+      : page === "workspace");
 
   // 原生 WebContentsView 不在 React DOM 树内，页面切换/右栏卸载时不能只依赖
   // 局部 cleanup；统一在宿主面板消失时关闭产物/浏览器原生视图。
@@ -282,11 +277,6 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
           <UsageStatsPage />
         ) : page === "notifications" ? (
           <NotificationsPage onBack={() => selectModule(isTaskPage(lastBeforeNotifications.current) ? "chat" : lastBeforeNotifications.current)} />
-        ) : page === "gadgets" ? (
-          <>
-            <div className="content-col"><MyGadgetsView /></div>
-            {showArtifactPanel && <><PanelResizeHandle /><Suspense fallback={null}><ArtifactPanel /></Suspense></>}
-          </>
         ) : page === "workspace" ? (
           <>
             <div className="content-col">

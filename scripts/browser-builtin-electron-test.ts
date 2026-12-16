@@ -114,7 +114,7 @@ void (async () => {
   const port = (server.address() as { port: number }).port;
   await new Promise<void>(resolve => server.close(() => resolve()));
   await assert.rejects(service.execute({ action: "navigate", url: `http://127.0.0.1:${port}/?v=2` }),
-    (e: unknown) => e instanceof BrowserAutomationError && e.message.includes("ERR_CONNECTION_REFUSED") && e.message.includes("gadget_open"));
+    (e: unknown) => e instanceof BrowserAutomationError && e.message.includes("ERR_CONNECTION_REFUSED"));
   report.checks.push({ name: "real-refused-localhost", actionableError: true });
   console.log("builtin browser Electron: PASS (target=_blank, window.open, retained parent and managed popup/session, fresh form input, actual refused localhost)");
 })().catch(error => { report.error = String(error?.stack ?? error); console.error(report.error); process.exitCode = 1; }).finally(() => {

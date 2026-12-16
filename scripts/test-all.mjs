@@ -70,7 +70,6 @@ const SERIAL_TEST_PATTERNS = [/^test:memory-semantic-scale$/,/^test:durable-stor
  * （历史教训：`-ui$` 与 `:desktop$` 都曾漏出 GUI 用例，混进"无头"门禁）。
  */
 const GUI_TESTS = new Set([
-  "test:gadget-history-recovery-electron",
   "test:browser-hover-receipt-electron",
   "test:artifact-card-visual-desktop", // isolated Electron CSS cascade fixture, no live profile
   "test:saved-preview-desktop", // real Electron saved-version protocol and UI
@@ -91,11 +90,6 @@ const GUI_TESTS = new Set([
   "test:browser-tabs-ui",
   "test:mermaid-svg-xml", // isolated Electron renderer: real mermaid output decoded through the shipped renderer modules
   "test:browser-tabs-electron",
-  "test:gadget-browser-recovery-electron",
-  "test:gadget-save-workspace-desktop",
-  "test:gadget-save-copies-desktop",
-  "test:gadget-menu-dev",
-  "test:gadget-backend-dev",
   "test:browser-builtin-electron",
   "test:browser-task-execution-electron",
   "test:browser-capabilities-electron",
@@ -128,7 +122,6 @@ const GUI_TESTS = new Set([
   "test:computer-use-behavior",
   "test:computer-use-agent-desktop",
   "test:workspace-notes-ui",
-  "test:gadget-task-desktop",
   // 真 Electron 窗口（隐藏 BrowserWindow / 真实 UI 交互）
   "test:memory-ui",
   "test:memory-organization-desktop",
@@ -191,12 +184,9 @@ const NETWORK_TESTS = new Set([
   "test:durable-context-dev:live", // real pnpm dev/Electron + configured online provider; isolated synthetic profile
   "test:desktop-verification:live", // real model and Electron ordinary task, synthetic verification workspace
   "test:answer-routing-live", // isolated dev app, same synthetic release record across three real model turns
-  "test:gadget-browser-recovery-live",
   "test:web-page-answer-runtime:live", // Real gateway model; output-pressure injection runs last.
-  "test:browser-builtin-live",
   "test:browser-production-live",
   "test:browser-ego-parity",
-  "test:gadget-agent-live",
   // 真实 Magpie 网关的缓存边界实验：要真凭据/网络/花费，缺 MYBUDDY_CACHE_LIVE=1 会自己 SKIP。
   "test:cache-live",
   "test:subagent:live",
@@ -350,7 +340,6 @@ const HEADLESS_TESTS = new Set([
   "test:durable-context-summary-limit",
   "test:durable-storage-lease",
   "test:durable-delete-stop",
-  "test:gadget-save-copies",
   "test:bot-task-reply-presentation",
   "test:bot-active-requests",
   "test:durable-artifact-registration",

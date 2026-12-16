@@ -16,7 +16,6 @@ export interface SavedArtifactTab {
 
 export interface WorkbenchState {
   workspaceFilesCount: number;
-  gadgetsCount: number;
   panelOpen: boolean;
   panelPinned: boolean;
   panelMode: PanelMode;
@@ -35,7 +34,6 @@ export interface WorkbenchState {
   browserUrlByTask: Record<string, string>;
   browserSpace: "personal" | "task";
   browserTabByTask: Record<string, { id: string; key: string; url: string }>;
-  browserGadgetByTask: Record<string, { gadgetId: string; url: string }>;
   browserNavigationVersion: number;
   browserUrlInput: string;
   browserFrameKey: number;
@@ -44,7 +42,6 @@ export interface WorkbenchState {
 export function createWorkbenchState(): WorkbenchState {
   return {
     workspaceFilesCount: 0,
-    gadgetsCount: 0,
     panelOpen: false,
     panelPinned: loadPanelPinned(),
     panelMode: "file",
@@ -61,7 +58,6 @@ export function createWorkbenchState(): WorkbenchState {
     browserUrlByTask: {},
     browserSpace: "personal",
     browserTabByTask: {},
-    browserGadgetByTask: {},
     browserNavigationVersion: 0,
     browserUrlInput: "",
     browserFrameKey: 0,
@@ -73,13 +69,11 @@ export function createWorkbenchActions(
 ): Pick<
   AppActions,
   | "setWorkspaceFilesCount"
-  | "setGadgetsCount"
   | "togglePanelPinned"
   | "showOverview"
   | "showArtifacts"
   | "showAllArtifacts"
   | "showWorkspace"
-  | "showGadgets"
   | "showTerminal"
   | "refreshBrowser"
   | "showChanges"
@@ -95,8 +89,6 @@ export function createWorkbenchActions(
   return {
     setWorkspaceFilesCount: (count: number) =>
       set({ workspaceFilesCount: count }),
-
-    setGadgetsCount: (count: number) => set({ gadgetsCount: count }),
 
     togglePanelPinned: () => {
       const next = !get().panelPinned;
@@ -142,17 +134,6 @@ export function createWorkbenchActions(
         panelMode: "workspace",
         extensionView: "workspace",
         extensionFlyoutOpen: false,
-        panelWidth: PANEL_RAIL_WIDTH,
-      });
-    },
-
-    showGadgets: () => {
-      set({
-        panelOpen: true,
-        panelMode: "gadgets",
-        extensionView: "gadgets",
-        extensionFlyoutOpen: false,
-        extensionFlyoutPinned: false,
         panelWidth: PANEL_RAIL_WIDTH,
       });
     },

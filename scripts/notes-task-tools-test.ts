@@ -48,7 +48,7 @@ try {
     libraryWorkspace: { library: () => unused, resourceLocator: () => unused },
   } as any);
   const names = ["workspace_notes_read", "workspace_notes_save"];
-  const registered = await durableDomainTools(assembler.domainExtensions("task", false, null, {
+  const registered = await durableDomainTools(assembler.domainExtensions("task", false, {
     getPermissionMode: () => "auto", requestApproval: async () => true,
   }));
   for (const name of names) assert(registered.tools.some(tool => tool.name === name), "actual task assembly must register " + name);

@@ -1,4 +1,4 @@
-export type GadgetCommandOptions = {
+export type OwnedCommandOptions = {
   args?: string[];
   stdin?: string;
   timeoutMs?: number;
@@ -7,15 +7,15 @@ export type GadgetCommandOptions = {
   onOutput?: (stream: "stdout" | "stderr", chunk: Buffer) => void;
 };
 
-export type GadgetCommandResult = {
+export type OwnedCommandResult = {
   stdout: string;
   stderr: string;
   exitCode: number | null;
   signal: string | null;
 };
 
-export type GadgetCommandRunner = {
-  run(command: string, options?: GadgetCommandOptions): Promise<GadgetCommandResult>;
+export type OwnedCommandRunner = {
+  run(command: string, options?: OwnedCommandOptions): Promise<OwnedCommandResult>;
   open(command: string, args: string[], cwd: string): {
     child: import("node:child_process").ChildProcessWithoutNullStreams;
     stop(): Promise<void>;
@@ -23,58 +23,8 @@ export type GadgetCommandRunner = {
   dispose(): Promise<void>;
 };
 
-/** Reap only command roots recorded by the host's parent before an unexpected host exit. */
-export async function terminateGadgetCommands(
-  pids: Iterable<number>,
-  platform: NodeJS.Platform = process.platform,
-): Promise<void> {
-  const { execFile } = require("node:child_process") as typeof import("node:child_process");
-  const path = require("node:path") as typeof import("node:path");
-  const roots = [...new Set(pids)];
-  for (const pid of roots) {
-    if (!Number.isSafeInteger(pid) || pid <= 1) throw new Error("Invalid owned Gadget command PID");
-  }
-  const exists = (pid: number): boolean => {
-    try { process.kill(pid, 0); return true; }
-    catch (error) {
-      if (error && typeof error === "object" && "code" in error && error.code === "ESRCH") return false;
-      throw error;
-    }
-  };
-  const results = await Promise.allSettled(roots.map(async (pid) => {
-    if (!exists(pid)) return;
-    if (platform === "win32") {
-      const executable = process.env.SystemRoot
-        ? path.join(process.env.SystemRoot, "System32", "taskkill.exe")
-        : "taskkill.exe";
-      await new Promise<void>((resolve, reject) => {
-        execFile(executable, ["/PID", String(pid), "/T", "/F"], {
-          windowsHide: true, timeout: 2_000,
-        }, (error) => {
-          if (!error) { resolve(); return; }
-          try { if (!exists(pid)) { resolve(); return; } }
-          catch (probeError) { reject(probeError); return; }
-          reject(error);
-        });
-      });
-    } else {
-      try { process.kill(-pid, "SIGKILL"); }
-      catch (error) {
-        if (!(error && typeof error === "object" && "code" in error && error.code === "ESRCH")) throw error;
-      }
-    }
-    const deadline = Date.now() + 2_000;
-    while (exists(pid)) {
-      if (Date.now() >= deadline) throw new Error(`Gadget command ${pid} did not exit after termination`);
-      await new Promise<void>((resolve) => setTimeout(resolve, 25));
-    }
-  }));
-  const errors = results.flatMap((result) => result.status === "rejected" ? [result.reason] : []);
-  if (errors.length) throw new AggregateError(errors, "Unable to clean up owned Gadget commands");
-}
-
-/** Self-contained: serialized into the Gadget host, with no runtime closure dependencies. */
-export function createGadgetCommandRunner(config: {
+/** Self-contained: serialized into the command host, with no runtime closure dependencies. */
+export function createOwnedCommandRunner(config: {
   platform: NodeJS.Platform;
   cwd: string;
   allowedCommands: string[];
@@ -82,7 +32,7 @@ export function createGadgetCommandRunner(config: {
   nodeExecutable: string;
   onSpawn?(pid: number): void;
   onExit?(pid: number): void;
-}): GadgetCommandRunner {
+}): OwnedCommandRunner {
   const { spawn } = require("node:child_process") as typeof import("node:child_process");
   const fs = require("node:fs") as typeof import("node:fs");
   const path = require("node:path") as typeof import("node:path");
@@ -120,7 +70,7 @@ export function createGadgetCommandRunner(config: {
     } catch { return unsupported(); }
   };
   const resolveCommand = (command: string): ResolvedCommand => {
-    if (!allowed.has(command)) throw failure("COMMAND_DENIED", `Gadget command is not declared: ${command}`);
+    if (!allowed.has(command)) throw failure("COMMAND_DENIED", `owned command is not declared: ${command}`);
     if (command === "node") return { executable: config.nodeExecutable, prefixArgs: [], node: true };
     if (!command || command.includes("\0")) throw failure("INVALID_COMMAND", "Invalid command");
     const hasPath = /[\\/]/.test(command) || path.isAbsolute(command);
@@ -139,7 +89,7 @@ export function createGadgetCommandRunner(config: {
         if (error instanceof Error && "code" in error && error.code === "UNSUPPORTED_COMMAND_SHIM") throw error;
       }
     }
-    throw failure("COMMAND_NOT_FOUND", `Gadget command was not found: ${command}`);
+    throw failure("COMMAND_NOT_FOUND", `owned command was not found: ${command}`);
   };
 
   const launch = (command: string, args: string[], cwd: string, env: Record<string, string>) => {
@@ -165,7 +115,7 @@ export function createGadgetCommandRunner(config: {
         try { process.kill(-child.pid, "SIGKILL"); resolve(); }
         catch (error) {
           if (error && typeof error === "object" && "code" in error && error.code === "ESRCH") resolve();
-          else reject(failure("COMMAND_CLEANUP_FAILED", "Unable to terminate Gadget process group"));
+          else reject(failure("COMMAND_CLEANUP_FAILED", "Unable to terminate owned process group"));
         }
         return;
       }
@@ -173,7 +123,7 @@ export function createGadgetCommandRunner(config: {
       const systemRoot = Object.entries(environment).find(([key]) => key.toLowerCase() === "systemroot")?.[1];
       const taskkill = systemRoot ? path.join(systemRoot, "System32", "taskkill.exe") : "taskkill.exe";
       const killer = spawn(taskkill, ["/PID", String(child.pid), "/T", "/F"], { env: environment, shell: false, windowsHide: true, stdio: "ignore" });
-      killer.once("error", () => reject(failure("COMMAND_CLEANUP_FAILED", "Unable to launch taskkill for Gadget command")));
+      killer.once("error", () => reject(failure("COMMAND_CLEANUP_FAILED", "Unable to launch taskkill for owned command")));
       killer.once("close", (code) => {
         if (code === 0 || child.exitCode !== null || child.signalCode !== null) resolve();
         else reject(failure("COMMAND_CLEANUP_FAILED", `taskkill failed with exit code ${code}`));
@@ -181,7 +131,7 @@ export function createGadgetCommandRunner(config: {
     });
   return {
     open(command, args, cwd) {
-      if (closed) throw failure("RUNNER_CLOSED", "Gadget command runner is closed");
+      if (closed) throw failure("RUNNER_CLOSED", "owned command runner is closed");
       const env = { ...environment };
       delete env.ELECTRON_RUN_AS_NODE;
       const child = launch(command, args, cwd, env);
@@ -200,9 +150,9 @@ export function createGadgetCommandRunner(config: {
       return { child, stop };
     },
     async run(command, options = {}) {
-      if (closed) throw failure("RUNNER_CLOSED", "Gadget command runner is closed");
-      if (active.size >= 4) throw failure("COMMAND_LIMIT", "At most four Gadget commands may run concurrently");
-      if (options.signal?.aborted) throw failure("COMMAND_ABORTED", "Gadget command was cancelled");
+      if (closed) throw failure("RUNNER_CLOSED", "owned command runner is closed");
+      if (active.size >= 4) throw failure("COMMAND_LIMIT", "At most four owned commands may run concurrently");
+      if (options.signal?.aborted) throw failure("COMMAND_ABORTED", "owned command was cancelled");
       const timeoutMs = options.timeoutMs ?? 30_000;
       if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 300_000) throw failure("INVALID_TIMEOUT", "Command timeout must be between 1 and 300000 milliseconds");
       const child = launch(command, options.args ?? [], config.cwd, { ...environment, ...options.env });
@@ -231,14 +181,14 @@ export function createGadgetCommandRunner(config: {
           child.kill("SIGKILL");
         });
       };
-      const owned = { cancel: () => stop(failure("COMMAND_ABORTED", "Gadget command runner was disposed")), done, cleanup: terminate };
+      const owned = { cancel: () => stop(failure("COMMAND_ABORTED", "owned command runner was disposed")), done, cleanup: terminate };
       active.add(owned);
-      const abort = (): void => stop(failure("COMMAND_ABORTED", "Gadget command was cancelled"));
+      const abort = (): void => stop(failure("COMMAND_ABORTED", "owned command was cancelled"));
       options.signal?.addEventListener("abort", abort, { once: true });
-      const timer = setTimeout(() => stop(failure("COMMAND_TIMEOUT", "Gadget command exceeded its deadline")), timeoutMs);
+      const timer = setTimeout(() => stop(failure("COMMAND_TIMEOUT", "owned command exceeded its deadline")), timeoutMs);
       const collect = (stream: "stdout" | "stderr", chunks: Buffer[], chunk: Buffer): void => {
         outputBytes += chunk.length;
-        if (outputBytes > 1024 * 1024) { stop(failure("COMMAND_OUTPUT_LIMIT", "Gadget command output exceeds 1 MiB")); return; }
+        if (outputBytes > 1024 * 1024) { stop(failure("COMMAND_OUTPUT_LIMIT", "owned command output exceeds 1 MiB")); return; }
         chunks.push(chunk);
         try { options.onOutput?.(stream, chunk); }
         catch { stop(failure("COMMAND_OUTPUT_FAILED", "Command output could not be processed")); }
@@ -251,7 +201,7 @@ export function createGadgetCommandRunner(config: {
       if (options.signal?.aborted) abort();
       child.stdin.end(options.stdin);
       try {
-        return await new Promise<GadgetCommandResult>((resolve, reject) => {
+        return await new Promise<OwnedCommandResult>((resolve, reject) => {
           child.once("error", (error) => { pendingError ??= failure("COMMAND_SPAWN_FAILED", error.message); });
           child.once("close", (exitCode, signal) => {
             void (async () => {

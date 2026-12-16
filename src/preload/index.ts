@@ -231,19 +231,6 @@ import {
 } from "../shared/agent-ipc";
 import type { BrowserConsoleEventDto, BrowserConsoleSnapshotDto, BrowserConsoleTarget } from "../shared/browser-console";
 import { ArtifactDomainIpc } from "../shared/artifact-ipc";
-import {
-  GadgetIpc,
-  type GadgetConvertFromArtifactRequest,
-  type GadgetExportArtifactRequest,
-  type GadgetSaveToTaskDirectoryRequest,
-  type GadgetSaveToTaskDirectoryResult,
-  type GadgetListRequest,
-  type GadgetCopyScopeRequest,
-  type GadgetMoveScopeRequest,
-  type GadgetSaveAsBlueprintRequest,
-  type GadgetChangedEvent,
-} from "../shared/gadget-ipc";
-import type { GadgetCreateRequest, GadgetDescriptor, GadgetListItem, GadgetRuntimeState, GadgetUpdateRequest, GadgetSourceSnapshot, GadgetSourceUpdateRequest } from "../shared/gadget-types";
 import { BlueprintIpc, type BlueprintCaptureRequest, type BlueprintChangedEvent } from "../shared/blueprint-ipc";
 import type {
   BlueprintCreateRequest,
@@ -1374,35 +1361,6 @@ const api = {
       const handler = (_: Electron.IpcRendererEvent, ev: ArtifactRemovedEvent): void => callback(ev);
       ipcRenderer.on(ArtifactDomainIpc.removed, handler);
       return () => ipcRenderer.removeListener(ArtifactDomainIpc.removed, handler);
-    },
-  },
-
-  gadget: {
-    create: (request: GadgetCreateRequest): Promise<GadgetDescriptor> => ipcRenderer.invoke(GadgetIpc.create, request),
-    list: (request?: GadgetListRequest): Promise<GadgetListItem[]> => ipcRenderer.invoke(GadgetIpc.list, request),
-    get: (id: string): Promise<GadgetListItem | null> => ipcRenderer.invoke(GadgetIpc.get, id),
-    update: (request: GadgetUpdateRequest): Promise<GadgetDescriptor> => ipcRenderer.invoke(GadgetIpc.update, request),
-    readSource: (id: string): Promise<GadgetSourceSnapshot> => ipcRenderer.invoke(GadgetIpc.readSource, id),
-    updateSource: (request: GadgetSourceUpdateRequest): Promise<GadgetSourceSnapshot> => ipcRenderer.invoke(GadgetIpc.updateSource, request),
-    copyScope: (request: GadgetCopyScopeRequest): Promise<GadgetDescriptor> => ipcRenderer.invoke(GadgetIpc.copyScope, request),
-    moveScope: (request: GadgetMoveScopeRequest): Promise<GadgetDescriptor> => ipcRenderer.invoke(GadgetIpc.moveScope, request),
-    start: (id: string): Promise<GadgetRuntimeState> => ipcRenderer.invoke(GadgetIpc.start, id),
-    health: (id: string): Promise<GadgetRuntimeState> => ipcRenderer.invoke(GadgetIpc.health, id),
-    stop: (id: string): Promise<GadgetRuntimeState> => ipcRenderer.invoke(GadgetIpc.stop, id),
-    restart: (id: string): Promise<GadgetRuntimeState> => ipcRenderer.invoke(GadgetIpc.restart, id),
-    delete: (id: string): Promise<{ ok: true }> => ipcRenderer.invoke(GadgetIpc.delete, id),
-    convertFromArtifact: (request: GadgetConvertFromArtifactRequest): Promise<GadgetDescriptor> =>
-      ipcRenderer.invoke(GadgetIpc.convertFromArtifact, request),
-    exportArtifact: (request: GadgetExportArtifactRequest): Promise<{ artifactId: string }> =>
-      ipcRenderer.invoke(GadgetIpc.exportArtifact, request),
-    saveToTaskDirectory: (request: GadgetSaveToTaskDirectoryRequest): Promise<GadgetSaveToTaskDirectoryResult> =>
-      ipcRenderer.invoke(GadgetIpc.saveToTaskDirectory, request),
-    saveAsBlueprint: (request: GadgetSaveAsBlueprintRequest): Promise<{ blueprintId: string }> =>
-      ipcRenderer.invoke(GadgetIpc.saveAsBlueprint, request),
-    onChanged: (callback: (event: GadgetChangedEvent) => void): (() => void) => {
-      const handler = (_: Electron.IpcRendererEvent, event: GadgetChangedEvent): void => callback(event);
-      ipcRenderer.on(GadgetIpc.changed, handler);
-      return () => ipcRenderer.removeListener(GadgetIpc.changed, handler);
     },
   },
 

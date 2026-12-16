@@ -482,7 +482,6 @@ export class AppDatabase {
       this.ensureSemanticIndexTables();
       ensureMaterialRetrievalTables(this.db);
       this.ensureWorkGraphTables();
-      this.ensureGadgetTables();
       this.ensureBlueprintTables();
       this.ensureMemoryKernelTables();
       this.dropLegacyMemoryStorage();
@@ -584,34 +583,6 @@ export class AppDatabase {
         ON dots_todos(status, created_at DESC);
       CREATE INDEX IF NOT EXISTS dots_todos_open_due
         ON dots_todos(status, snoozed_until, due_at);
-    `);
-  }
-
-  private ensureGadgetTables(): void {
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS gadgets (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        description TEXT,
-        scope_type TEXT NOT NULL CHECK (scope_type IN ('global', 'workspace', 'task')),
-        scope_id TEXT,
-        type TEXT NOT NULL DEFAULT 'web' CHECK (type IN ('web')),
-        manifest_path TEXT NOT NULL,
-        source_path TEXT NOT NULL,
-        created_by_task_id TEXT,
-        blueprint_id TEXT,
-        metadata_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata_json)),
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL,
-        CHECK (
-          (scope_type = 'global' AND scope_id IS NULL) OR
-          (scope_type = 'workspace' AND scope_id IS NOT NULL AND length(trim(scope_id)) > 0) OR
-          (scope_type = 'task' AND scope_id IS NOT NULL AND length(trim(scope_id)) > 0)
-        )
-      );
-      CREATE INDEX IF NOT EXISTS idx_gadgets_scope ON gadgets(scope_type, scope_id, updated_at DESC);
-      CREATE INDEX IF NOT EXISTS idx_gadgets_created_by_task ON gadgets(created_by_task_id);
-      CREATE INDEX IF NOT EXISTS idx_gadgets_blueprint ON gadgets(blueprint_id);
     `);
   }
 

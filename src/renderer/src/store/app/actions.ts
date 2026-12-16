@@ -94,13 +94,11 @@ export interface AppActions {
     payload: ArtifactRenderPayload,
   ) => void;
   setWorkspaceFilesCount: (count: number) => void;
-  setGadgetsCount: (count: number) => void;
   togglePanelPinned: () => void;
   showOverview: () => void;
   showArtifacts: () => void;
   showAllArtifacts: () => void;
   showWorkspace: () => void;
-  showGadgets: () => void;
   showTerminal: () => void;
   refreshBrowser: () => void;
   showChanges: () => void;
@@ -293,7 +291,7 @@ export interface AppActions {
   setPanelWidth: (w: number) => void;
   togglePanelExpanded: (keepModuleList?: boolean) => void;
   showBrowser: () => void;
-  setBrowserUrl: (url: string | null, gadgetId?: string) => void;
+  setBrowserUrl: (url: string | null) => void;
   navigateBrowser: () => void;
   archiveSpace: (id: string) => Promise<void>;
   restoreSpace: (id: string) => Promise<void>;

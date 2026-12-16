@@ -1,4 +1,3 @@
-import { resolveDurableGadgetPreview } from "../agent/durable/DurableGadgetPreviewIdentity";
 import { browserAgentPolicy } from "./BrowserAgentPolicy";
 import { browserExecSchema, browserToolDescription } from "./BrowserToolContract";
 import { registerLocalWorkflowTools, type LocalWorkflowBridge } from "./local-workflow-extension";
@@ -762,7 +761,7 @@ export function createBuiltinCapabilityExtension(bridge: BuiltinCapabilityExtens
             input = { ...p, maxChars: p.max_chars, timeoutMs: p.timeout_ms, elementOffset: p.element_offset, deltaX: p.delta_x, deltaY: p.delta_y };
             if (input.action === "handoff" && !bridge.browserHandoff) throw new Error("当前执行未连接真实任务交互服务，无法请求人工登录");
             let result = input.action === "handoff" ? await bridge.browser.beginHandoff(input, signal, { taskId: bridge.taskId, requestKey: context.toolCallId, ask: (request, key, requestedSignal) => bridge.browserHandoff!(request, key, requestedSignal ?? new AbortController().signal) }) : await bridge.browser.execute(input, signal, {
-              taskId: bridge.taskId, taskRoot: bridge.taskRoot, resolveGadgetId: url => resolveDurableGadgetPreview(url, bridge.taskId),
+              taskId: bridge.taskId, taskRoot: bridge.taskRoot,
               onLoginRequired: () => onUpdate?.({ content: [{ type: "text", text: "请在任务 Space 登录并点击「已登录」，核验通过后 AI 会继续。" }], details: { action: "login", waitingForInput: true } }),
             });
             if (result.collectionFile) {

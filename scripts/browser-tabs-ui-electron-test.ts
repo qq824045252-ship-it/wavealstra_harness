@@ -20,7 +20,6 @@ void (async () => {
  const browser = new BrowserAutomationService(() => host);
  host.onTabsChanged = state => { if (win && !win.isDestroyed()) win.webContents.send("tabs-state",state); };
  ipcMain.handle("tabs-test", async (_e,method: string,...args: unknown[]) => {
-   if (method === "markGadgetUpdated") { sourceVersion++; host.markGadgetUpdated(args[0] as string); return; }
    if (method === "eval") return host.getTabHost(args[0] as string)!.inspectionWebContents!.executeJavaScript(args[1] as string);
    if (method === "openTaskPage") return browser.execute({ action: "navigate", url: args[0] as string }, undefined, { taskId: "one" });
    const allowed = ["getTabsState","open","ensureTab","selectTab","closePersonalTab","hide","close","setBounds","navigate","hardReload","navigateForAutomation","previewTaskTab","takeControl","returnControl"];

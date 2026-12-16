@@ -288,13 +288,6 @@ export function getLibraryDir(): string {
   return dir;
 }
 
-/** Gadget durable storage：~/.mybuddy/gadgets/<gadgetId>/{gadget.json,code,data}. */
-export function getGadgetsDir(): string {
-  const dir = join(getMyBuddyDir(), "gadgets");
-  mkdirSync(dir, { recursive: true });
-  return dir;
-}
-
 /** 未指定外部目录时，Blueprint 实例化的 Workspace 文件根。 */
 export function getBlueprintWorkspaceInstancesDir(): string {
   const dir = join(getMyBuddyDir(), "workspace-instances");

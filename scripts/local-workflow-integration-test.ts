@@ -58,7 +58,7 @@ assert(initialization < windowCreation && windowCreation < recoveryStart,
 for (const retired of ["workNotificationHost.start", "agentService.setWorkNotificationWake", "agentService.setBotContinuationDelivery"]) {
   assert.equal(startupCalls.has(retired), false, `${retired} must not boot standalone Bot background services`);
 }
-for (const dependency of ["setSelectionContextResolver", "setArtifactDomain", "setGadgetDomain", "setLocalWorkflowServices"]) {
+for (const dependency of ["setSelectionContextResolver", "setArtifactDomain", "setLocalWorkflowServices"]) {
   assert(startupPosition(`agentService.${dependency}`) < initialization,
     `install ${dependency} before agentService.init()`);
 }

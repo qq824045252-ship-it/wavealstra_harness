@@ -1,4 +1,3 @@
-import { GadgetPreviewUnavailableError, type GadgetBrowserPreview } from "../gadget/GadgetService";
 import { browserTabKey, type BrowserTabInfo } from "../../shared/browser-tabs";
 import type { BrowserHost, BrowserPageHost } from "../browser/BrowserHost";
 import { UiAutomationService, UiAutomationError, type UiElementInfo, type UiExecInput, type UiNativeInput } from "./UiAutomationService";
@@ -61,7 +60,6 @@ export interface BrowserExecInput extends BrowserReadOptions {
   listenerId?: string;
   request?: BrowserFetchRequest;
   html?: string;
-  gadgetId?: string;
   tabId?: string;
   verifyTabId?: string;
   challenge?: "qr" | "code";
@@ -119,7 +117,6 @@ export interface BrowserExecOutput {
   fetched?: { status: number; ok: boolean; contentType: string; body: string; truncated: boolean };
   artifactId?: string;
   downloadArtifact?: { status: "registered" | "failed"; reason?: string };
-  gadgetId?: string;
   tabId?: string;
   activeTabId?: string;
   sourceTabId?: string;
@@ -218,12 +215,6 @@ export class BrowserAutomationService {
   private readonly pageFlights = new Map<number, Promise<void>>();
   private readonly navigationRequests = new Map<string, object>();
   private readonly sourceRevisions = new Map<string, string>();
-  private resolveGadgetPreview?: (url: string, taskId: string, gadgetId?: string) => Promise<GadgetBrowserPreview | null>;
-
-  setGadgetPreviewResolver(resolve: (url: string, taskId: string, gadgetId?: string) => Promise<GadgetBrowserPreview | null>): void {
-    this.resolveGadgetPreview = resolve;
-  }
-
   constructor(private readonly host: () => BrowserHost | null) {}
 
   get available(): boolean {
@@ -252,16 +243,12 @@ export class BrowserAutomationService {
     return { action: input.action, tabId: identity.tabId, handoff, outcome: { dispatch: "not_started", effect: "none" } };
   }
 
-  async execute(input: BrowserExecInput, signal?: AbortSignal, context?: { taskId: string; taskRoot?: string; resolveGadgetId?: (url: string) => Promise<string | undefined>; onLoginRequired?: () => void }): Promise<BrowserExecOutput> {
+  async execute(input: BrowserExecInput, signal?: AbortSignal, context?: { taskId: string; taskRoot?: string; onLoginRequired?: () => void }): Promise<BrowserExecOutput> {
     // Validate the complete request before touching the browser surface. A durable
     // checkpoint written here proves this exact invocation never began its action.
     try {
       if (!BROWSER_EXEC_ACTIONS.includes(input.action)) {
         throw new BrowserAutomationError("INVALID_INPUT", `不支持的 browser_exec action：${String(input.action)}`);
-      }
-      if (input.gadgetId !== undefined) {
-        requireShort(input.gadgetId, "gadgetId", 200);
-        if (input.action !== "navigate") throw new BrowserAutomationError("INVALID_INPUT", "gadgetId 仅用于 navigate；其它操作使用 tabId");
       }
       if (input.reload !== undefined && (typeof input.reload !== "boolean" || input.action !== "navigate")) {
         throw new BrowserAutomationError("INVALID_INPUT", "reload 仅用于 navigate，且必须是布尔值");
@@ -400,14 +387,13 @@ export class BrowserAutomationService {
     } finally { scope.close(); release?.(); }
   }
 
-  private async executeManaged(input: BrowserExecInput, scope: AutomationScope, context?: { taskId: string; taskRoot?: string; resolveGadgetId?: (url: string) => Promise<string | undefined> }): Promise<BrowserExecOutput> {
+  private async executeManaged(input: BrowserExecInput, scope: AutomationScope, context?: { taskId: string; taskRoot?: string }): Promise<BrowserExecOutput> {
     const signal = scope.signal;
     scope.check();
     const browser = this.host();
     if (!browser || !browser.available) throw new BrowserAutomationError("HOST_UNAVAILABLE", "MyBuddy 浏览器尚未初始化");
     const invocation = currentDurableInvocation();
     const taskId = context?.taskId ?? invocation?.execution.taskId;
-    if (input.gadgetId && (!taskId || !this.resolveGadgetPreview)) throw new BrowserAutomationError("INVALID_INPUT", "Gadget 导航需要当前任务及 Gadget 服务");
     const owner = invocation ? `${invocation.execution.taskId}:${invocation.native.conversationId}` : taskId ?? "direct-host-entry";
     const tabs = taskId ? browser.listTaskTabs(taskId) : [];
     let tab = input.tabId ? tabs.find(tab => tab.id === input.tabId) : taskId ? browser.getTaskTab(taskId) : undefined;
@@ -430,50 +416,40 @@ export class BrowserAutomationService {
     if (input.action === "navigate") {
 
       const requested = assertBrowserUrl(requireShort(input.url, "url", 2_000));
-      let target = requested;
-      let preview: GadgetBrowserPreview | null = null;
+      const target = requested;
       let page: BrowserPageHost | null = tab ? browser.getTabHost(tab.id) : taskId ? null : browser.activeTabId ? browser.getTabHost(browser.activeTabId) : null;
       const previousVersion = page?.captureVersion;
-      const versions = new Map(tabs.map(value => [value.id, browser.getTabHost(value.id)?.captureVersion]));
-      const navigationOwner = `${taskId ?? owner}:${input.tabId ?? (input.gadgetId ? `gadget:${input.gadgetId}` : browserTabKey(requested))}`;
+      const navigationOwner = `${taskId ?? owner}:${input.tabId ?? browserTabKey(requested)}`;
       const request = {};
       this.navigationRequests.set(navigationOwner, request);
       let pageNavigationKey: string | undefined;
       let pageRequest: object | undefined;
       try {
-        if (taskId && this.resolveGadgetPreview) {
-          const gadgetId = input.gadgetId ?? await scope.run(async () => context?.resolveGadgetId?.(requested));
-          preview = await scope.run(() => this.resolveGadgetPreview!(requested, taskId, gadgetId));
-        }
         if (signal?.aborted) throw new DOMException("浏览器操作已取消", "AbortError");
         if (this.navigationRequests.get(navigationOwner) !== request || page && page.captureVersion !== previousVersion) {
           throw new BrowserAutomationError("SURFACE_CHANGED", "恢复预览期间页面已变化，请重新读取后再导航");
         }
-        target = preview?.url ?? requested;
         if (taskId && !input.tabId) {
-          const key = browserTabKey(target, preview?.gadgetId);
+          const key = browserTabKey(target);
           const owned = browser.listTaskTabs(taskId);
-          const site = !preview && /^https?:/.test(target) ? new URL(target).origin : undefined;
-          const atTarget = site ? owned.filter(value => !value.gadgetId && value.url === target) : [];
+          const site = /^https?:/.test(target) ? new URL(target).origin : undefined;
+          const atTarget = site ? owned.filter(value => value.url === target) : [];
           const loggedIn = site ? owned.filter(value => {
             const host = browser.getTabHost(value.id);
-            return host && !value.gadgetId && value.url.startsWith(site + "/") && this.loginOrigins.get(host) === site;
+            return host && value.url.startsWith(site + "/") && this.loginOrigins.get(host) === site;
           }) : [];
           const existing = atTarget.find(value => value.id === tab?.id)
             ?? (atTarget.length === 1 ? atTarget[0] : undefined) ?? owned.find(value => value.key === key)
             ?? loggedIn.find(value => value.id === tab?.id) ?? (loggedIn.length === 1 ? loggedIn[0] : undefined);
-          if (existing && (!versions.has(existing.id) || browser.getTabHost(existing.id)?.captureVersion !== versions.get(existing.id))) {
-            throw new BrowserAutomationError("SURFACE_CHANGED", "目标标签在恢复预览期间变化，请重新读取后再导航");
-          }
-          tab = existing ?? browser.ensureTaskTab(taskId, { key, gadgetId: preview?.gadgetId });
+          tab = existing ?? browser.ensureTaskTab(taskId, { key });
         }
         if (tab && browser.listTabs().some(t => t.id === tab!.id && t.loginChallenge)) throw new BrowserAutomationError("PAGE_UNAVAILABLE", "此标签等待用户验证，请保留当前页面");
         if (tab) page = browser.getTabHost(tab.id);
         if (taskId && tab) browser.setTaskTab(taskId, tab.id);
         if (!page?.inspectionWebContents) throw new BrowserAutomationError("HOST_UNAVAILABLE", "MyBuddy 浏览器尚未初始化");
         const previousRevision = tab && this.sourceRevisions.get(tab.id);
-        let revision = preview ? `gadget:${preview.revision}` : undefined;
-        if (!preview && target.startsWith("file:")) {
+        let revision: string | undefined;
+        if (target.startsWith("file:")) {
           const file = statSync(fileURLToPath(new URL(target)), { bigint: true });
           revision = `file:${file.mtimeNs}:${file.ctimeNs}:${file.size}`;
         }
@@ -502,23 +478,16 @@ export class BrowserAutomationService {
         const current = page.inspectionWebContents;
         if (!current || current.isDestroyed()) throw new BrowserAutomationError("PAGE_UNAVAILABLE", "标签页已关闭");
         scope.confirmed = true;
-        const result: BrowserExecOutput = { action: input.action, tabId: tab?.id, url: current.getURL(), title: current.getTitle(),
-          ...(preview ? { gadgetId: preview.gadgetId, recoveredFromUrl: preview.previousUrl } : {}) };
+        const result: BrowserExecOutput = { action: input.action, tabId: tab?.id, url: current.getURL(), title: current.getTitle() };
         return this.afterObservation(input, result, scope, page, `${owner}:${tab?.id ?? current.id}`);
       } catch (error) {
         if (error instanceof Error && error.name === "AbortError") throw error;
         if (error instanceof BrowserAutomationError || error instanceof AutomationTimeoutError) throw error;
-        if (error instanceof GadgetPreviewUnavailableError) {
-          throw new BrowserAutomationError("NAVIGATION_FAILED", `${error.message}。源码没有重放，浏览器操作没有执行。`, {
-            targetUrl: requested, currentUrl: page?.url, reason: "gadget-preview-unavailable",
-            gadgetId: error.gadgetId, runtime: error.runtime,
-          });
-        }
         const cause = error instanceof Error ? error.message : String(error);
         const refusedLocalServer = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(target).hostname)
           && /ERR_CONNECTION_REFUSED|ECONNREFUSED/.test(cause);
         const guidance = refusedLocalServer
-          ? "本地预览服务未监听该端口。若这是 Gadget，请用 gadget_open 重新取得当前 URL；不要反复重试旧端口或改用外部浏览器。普通本地 HTML 可直接用 file:// URL 预览。"
+          ? "本地预览服务未监听该端口。不要反复重试旧端口或改用外部浏览器；普通本地 HTML 可直接用 file:// URL 预览。"
           : "请先确认当前页面和目标地址，再决定是否重试；无需切换外部浏览器。";
         throw new BrowserAutomationError("NAVIGATION_FAILED", `内置浏览器导航失败：${cause}。${guidance}`, {
           targetUrl: target, currentUrl: page?.url, cause,

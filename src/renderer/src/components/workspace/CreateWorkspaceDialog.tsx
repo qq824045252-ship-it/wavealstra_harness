@@ -40,7 +40,7 @@ export default function CreateWorkspaceDialog({ open, onClose, parentId = null, 
       Promise.allSettled([api.mcp.listServers(), store.refreshExperts(), store.refreshSkills(), store.refreshConnectors()]),
     ]).then(async ([items, capabilityResults]) => {
       if (cancelled) return;
-      const workspaceItems = items.filter((item) => item.kind !== "gadget");
+      const workspaceItems = items;
       setBlueprints(workspaceItems);
       const serverResult = capabilityResults[0];
       const servers = serverResult.status === "fulfilled" ? serverResult.value : [];

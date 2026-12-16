@@ -187,7 +187,6 @@ import { artifactKindForFile, diffWorkspaceSnapshot, isGeneratedWorkspacePath, p
 import type { ArtifactService } from "../artifact/ArtifactService";
 import type { ArtifactRefreshCoordinator } from "../artifact/ArtifactRefreshCoordinator";
 import type { ArtifactKind } from "../../shared/artifact-types";
-import type { GadgetService } from "../gadget/GadgetService";
 import { MemoryService } from "../memory/MemoryService";
 import { SagSourceHooks } from "../memory/sag";
 import { WorkMemoryCapture } from "../memory/WorkMemoryCapture";
@@ -669,7 +668,6 @@ export class AgentService {
   /** 3C：Artifact Domain 注入（Main 装配时传入；Agent 只负责 ingest 与消息关联） */
   private artifactService: ArtifactService | null = null;
   private artifactCoordinator: ArtifactRefreshCoordinator | null = null;
-  private gadgetService: GadgetService | null = null;
   /** Declarative runtime + managed professional-tool orchestration lives outside AgentService. */
   private readonly runtimeRequirements: RuntimeRequirementOrchestrator;
 
@@ -685,11 +683,6 @@ export class AgentService {
   setArtifactDomain(service: ArtifactService, coordinator: ArtifactRefreshCoordinator): void {
     this.artifactService = service;
     this.artifactCoordinator = coordinator;
-  }
-
-  setGadgetDomain(service: GadgetService): void {
-    this.gadgetService = service;
-    this.browserAutomation.setGadgetPreviewResolver((url, taskId, gadgetId) => service.resolveBrowserPreview(url, taskId, gadgetId));
   }
 
   setProfessionalToolRuntime(runtime: ProfessionalToolRuntimeFacade | null): void {
@@ -2199,7 +2192,7 @@ export class AgentService {
     const skillPaths = this.expertSkillPaths(task.id, this.expertBindings.active(task.id)?.sourceExpertId ?? task.expertId, this.expertConnectorIds(task.id));
     const domain = await durableDomainTools(this.sessionExtensions.durableExtensions({
       taskId: task.id, taskRoot: cwd, memoryEnabled: this.usesFullMemoryTrack(task.id) && this.settingsStore.read().memoryEnabled,
-      gadgetService: this.gadgetService, getPermissionMode, requestApproval: policy.requestApproval,
+      getPermissionMode, requestApproval: policy.requestApproval,
       builtinCapability: {
         nativeExecution: true, runtime: this.builtinCapabilities, browser: this.browserAutomation,
         localWorkflow: this.localWorkflow ? { ...this.localWorkflow, getPermissionMode } : undefined,

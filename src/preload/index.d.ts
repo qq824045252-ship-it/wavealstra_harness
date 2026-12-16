@@ -169,7 +169,6 @@ import type {
   WorkspaceLibraryBindingMutationResult,
   WorkspaceLibraryBindingRequest,
 } from "../shared/workspace-library-binding";
-import type { GadgetApi } from "../shared/gadget-ipc";
 import type { BlueprintApi } from "../shared/blueprint-ipc";
 import type {
   WorkGraphAddEdgeRequest,
@@ -231,7 +230,6 @@ export interface PreloadApi {
   perf: {
     mark: (name: string) => void;
   };
-  gadget: GadgetApi;
   blueprint: BlueprintApi;
   workgraph: {
     addEdge: (req: WorkGraphAddEdgeRequest) => Promise<WorkGraphAddEdgeResult>;

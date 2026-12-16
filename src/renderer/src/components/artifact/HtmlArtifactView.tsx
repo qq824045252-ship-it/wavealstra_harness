@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Artifact } from "@/types";
 import type { CaptureModeStateEvent } from "@shared/capture-mode";
-import { useTextPrompt } from "@/components/common/useTextPrompt";
-import { useBlockNativeSurfaces } from "@/hooks/useBlockNativeSurfaces";
 import { useAppStore } from "@/store/appStore";
 import BrowserNavBar from "./BrowserNavBar";
 import CaptureModeStatus from "./CaptureModeStatus";
@@ -31,10 +29,6 @@ export default function HtmlArtifactView({ artifact }: Props): React.JSX.Element
   const openBrowserErrorTimer = useRef<number | null>(null);
   // Wave 4D：Selection 唯一 truth 在 main SelectionStore；这里只读投影（R14：组件不私存 descriptor）
   const closeArtifactTab = useAppStore((s) => s.closeArtifactTab);
-  const activeTaskId = useAppStore((s) => s.activeTaskId);
-  const [convertMessage, setConvertMessage] = useState<string | null>(null);
-  const { requestText, textPromptDialog, promptOpen } = useTextPrompt();
-  useBlockNativeSurfaces(promptOpen);
 
   // 打开：加载产物（内容由主进程按 artifactId 从 Artifact Domain 解析）；卸载时关闭。
   // content/path 变化（版本刷新）时重新加载，保持旧自动刷新行为。
@@ -149,36 +143,8 @@ export default function HtmlArtifactView({ artifact }: Props): React.JSX.Element
   // 与主进程 artifactUrl() 一致的展示 URL（host 固定 ASCII，id 编码在 path）
   const url = `mybuddy-artifact://local/${encodeURIComponent(artifact.id)}/`;
 
-  const convertToGadget = useCallback(async (): Promise<void> => {
-    if (!activeTaskId) { setConvertMessage("请先打开所属任务"); return; }
-    const name = await requestText({
-      title: "Convert to Gadget",
-      label: "Gadget 名称",
-      initialValue: artifact.name,
-      maxLength: 120,
-      confirmLabel: "转换",
-    });
-    if (!name?.trim()) return;
-    try {
-      const api = window.api?.gadget;
-      if (!api) throw new Error("Gadget 能力尚未加载，请重启 MyBuddy");
-      const gadget = await api.convertFromArtifact({
-        artifactId: artifact.id,
-        scope: { type: "task", taskId: activeTaskId },
-        name: name.trim(),
-      });
-      setConvertMessage(`已创建 Task Gadget：${gadget.name}`);
-    } catch (error) {
-      setConvertMessage(error instanceof Error ? error.message : String(error));
-    }
-  }, [activeTaskId, artifact.id, artifact.name, requestText]);
-
   return (
     <div className="artifact-browser-view">
-      <div className="artifact-gadget-convert">
-        <button type="button" className="btn" disabled={!activeTaskId} onClick={() => void convertToGadget()}>Convert to Gadget</button>
-        {convertMessage && <span>{convertMessage}</span>}
-      </div>
       <BrowserNavBar
         htmlEdit={{ target: "artifact", artifactId: artifact.id, modelId }}
         url={url}
@@ -211,7 +177,6 @@ export default function HtmlArtifactView({ artifact }: Props): React.JSX.Element
       {/* WebContentsView 承载区域：真实页面在主进程原生视图中渲染 */}
       <div ref={hostRef} className="browser-wcv-host" />
       <BrowserConsolePanel target="artifact" pageUrl={url} sourceLabel="MyBuddy HTML 产物预览" />
-      {textPromptDialog}
     </div>
   );
 }

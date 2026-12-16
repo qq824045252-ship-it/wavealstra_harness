@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import type { AppDatabase } from "../db/AppDatabase";
-import type { GadgetService } from "../gadget/GadgetService";
 import { MemoryService } from "../memory/MemoryService";
 import type { WorkspaceLibraryBindingService } from "../workspace/WorkspaceLibraryBindingService";
 import type {
@@ -10,12 +9,10 @@ import type {
   BlueprintCreateRequest,
   BlueprintDefinition,
   BlueprintDescriptor,
-  BlueprintGadgetDefinition,
   BlueprintInstantiateRequest,
   BlueprintInstantiationPlan,
   BlueprintInstantiationResult,
   BlueprintUpdateRequest,
-  GadgetBlueprintDefinition,
   ResolvedBlueprint,
   WorkspaceBlueprintNode,
 } from "../../shared/blueprint-types";
@@ -27,7 +24,6 @@ import {
   BLUEPRINT_MAX_TOTAL_FILE_BYTES,
 } from "../../shared/blueprint-types";
 import { normalizeBlueprintDefinition } from "../../shared/blueprint-types";
-import type { GadgetScope } from "../../shared/gadget-types";
 import { isBlueprintSensitivePath, redactBlueprintSecrets } from "../../shared/blueprint-secret-policy";
 import type { BlueprintRepository } from "./BlueprintRepository";
 import type { BlueprintResolver } from "./BlueprintResolver";
@@ -41,7 +37,6 @@ export interface BlueprintServiceDependencies {
   resolver: BlueprintResolver;
   planner: BlueprintInstantiationPlanner;
   db: AppDatabase;
-  gadgetService: GadgetService;
   libraryBindings: WorkspaceLibraryBindingService;
   /** Shared production Memory Kernel; tests/standalone callers may omit (semantic disabled fallback). */
   memoryService?: MemoryService;
@@ -92,8 +87,6 @@ export class BlueprintService {
     const warnings = [...plan.warnings];
     const workspaceIdsByKey: Record<string, string> = {};
     const taskIdsByKey: Record<string, string> = {};
-    const gadgetIdsByKey: Record<string, string> = {};
-    const createdGadgets: string[] = [];
     const createdMemoryIds: string[] = [];
     const pendingContexts: Array<{ workspaceId: string; content: string }> = [];
     let generatedRoot: string | null = null;
@@ -168,29 +161,10 @@ export class BlueprintService {
           }
         }
 
-        for (const gadget of plan.gadgets) {
-          const scope = this.resolveGadgetScope(gadget, request.gadgetScope, workspaceIdsByKey, taskIdsByKey);
-          const created = this.deps.gadgetService.createFromBlueprint({
-            name: gadget.name,
-            description: gadget.description,
-            scope,
-            entry: gadget.manifest.entry,
-            files: gadget.sourceFiles,
-            defaultConfig: gadget.manifest.defaultConfig,
-            backend: gadget.manifest.backend,
-            metadata: gadget.metadata,
-            blueprintId: blueprint.id,
-          });
-          createdGadgets.push(created.id);
-          gadgetIdsByKey[gadget.key] = created.id;
-        }
       });
 
-      return { blueprintId: blueprint.id, workspaceIdsByKey, taskIdsByKey, gadgetIdsByKey, warnings, missing: plan.missing };
+      return { blueprintId: blueprint.id, workspaceIdsByKey, taskIdsByKey, warnings, missing: plan.missing };
     } catch (error) {
-      for (const id of createdGadgets.reverse()) {
-        try { await this.deps.gadgetService.rollbackCreate(id); } catch { /* coordinated rollback best effort */ }
-      }
       for (const id of createdMemoryIds.reverse()) {
         try { this.memory.forget(id); } catch { /* newly created L1 rollback */ }
       }
@@ -230,7 +204,6 @@ export class BlueprintService {
     const capturedWorkspaceIds = new Set<string>();
     let workspaceSequence = 0;
     let taskSequence = 0;
-    let gadgetSequence = 0;
     const captureNode = (id: string): WorkspaceBlueprintNode => {
       if (capturedWorkspaceIds.has(id)) throw new Error(`Workspace 树存在循环或重复引用：${id}`);
       capturedWorkspaceIds.add(id);
@@ -266,10 +239,6 @@ export class BlueprintService {
           ...(task.welcomeMode ? { welcomeMode: task.welcomeMode } : {}),
         }));
       }
-      if (options.includeGadgets !== false) {
-        const gadgets = this.deps.gadgetService.list({ scope: { type: "workspace", workspaceId: id } });
-        if (gadgets.length) node.gadgets = gadgets.map((item) => this.gadgetDefinition(item.id, workspaceKey, `gadget:${++gadgetSequence}`));
-      }
       if (id === workspaceId && selected.size && workspace.path) {
         node.files = [...selected.values()].map((path) => captureSelectedFile(workspace.path!, path, captureBudget));
       }
@@ -280,63 +249,13 @@ export class BlueprintService {
       return node;
     };
     const workspace = captureNode(workspaceId);
-    const hasGadgets = hasWorkspaceGadgets(workspace);
-    const definition: BlueprintDefinition = hasGadgets
-      ? { schemaVersion: BLUEPRINT_DEFINITION_SCHEMA_VERSION, kind: "composite", workspace }
-      : { schemaVersion: BLUEPRINT_DEFINITION_SCHEMA_VERSION, kind: "workspace", workspace };
+    const definition: BlueprintDefinition = { schemaVersion: BLUEPRINT_DEFINITION_SCHEMA_VERSION, kind: "workspace", workspace };
     return normalizeBlueprintDefinition(definition);
-  }
-
-  captureGadget(gadgetId: string, input: { name?: string; description?: string } = {}): BlueprintDescriptor {
-    const captured = this.deps.gadgetService.captureSource(gadgetId);
-    const definition: GadgetBlueprintDefinition = {
-      schemaVersion: BLUEPRINT_DEFINITION_SCHEMA_VERSION,
-      kind: "gadget",
-      gadget: {
-        key: "gadget:root",
-        name: captured.descriptor.name,
-        description: captured.descriptor.description,
-        manifest: captured.manifest,
-        sourceFiles: captured.sourceFiles,
-        metadata: sanitizeBlueprintMetadata(captured.descriptor.metadata),
-      },
-    };
-    return this.create({
-      name: input.name?.trim() || captured.descriptor.name,
-      description: input.description ?? captured.descriptor.description,
-      definition,
-    });
   }
 
   delete(id: string): void {
     if (!this.deps.repository.delete(id)) throw new Error(`Blueprint 不存在：${id}`);
     this.emitChanged({ type: "deleted", blueprintId: id });
-  }
-
-  private gadgetDefinition(id: string, workspaceKey?: string, key = "gadget:root"): BlueprintGadgetDefinition {
-    const captured = this.deps.gadgetService.captureSource(id);
-    return {
-      key,
-      name: captured.descriptor.name,
-      description: captured.descriptor.description,
-      manifest: captured.manifest,
-      sourceFiles: captured.sourceFiles,
-      metadata: sanitizeBlueprintMetadata(captured.descriptor.metadata),
-      ...(workspaceKey ? { workspaceKey, scopeType: "workspace" as const } : {}),
-    };
-  }
-
-  private resolveGadgetScope(
-    gadget: BlueprintInstantiationPlan["gadgets"][number],
-    requested: GadgetScope | undefined,
-    workspaceIds: Record<string, string>,
-    taskIds: Record<string, string>,
-  ): GadgetScope {
-    // Standalone Gadget Blueprint may be instantiated directly into any requested scope.
-    if (requested && !gadget.workspaceKey && !gadget.taskKey) return requested;
-    if (gadget.targetScopeType === "workspace") return { type: "workspace", workspaceId: workspaceIds[gadget.workspaceKey!] };
-    if (gadget.targetScopeType === "task") return { type: "task", taskId: taskIds[gadget.taskKey!] };
-    return requested ?? { type: "global" };
   }
 
   private require(id: string): BlueprintDescriptor {
@@ -449,28 +368,4 @@ function writeSeedFile(
     try { rmSync(target, { force: true }); } catch { /* preserve original write failure */ }
     throw error;
   }
-}
-
-function hasWorkspaceGadgets(node: WorkspaceBlueprintNode): boolean {
-  return Boolean(node.gadgets?.length || node.children?.some(hasWorkspaceGadgets));
-}
-
-function sanitizeBlueprintMetadata(value: Record<string, unknown>): Record<string, unknown> {
-  const sanitize = (current: unknown): unknown => {
-    if (Array.isArray(current)) return current.map(sanitize);
-    if (typeof current === "string") {
-      if (/^(?:task|sp|proj|gdt|bp|art)-[A-Za-z0-9_-]+$/i.test(current.trim())) return undefined;
-      if (/^(?:[a-zA-Z]:[\\/]|\\\\|\/(?:home|Users|tmp|var|etc|opt|root)(?:\/|$))/i.test(current.trim())) return undefined;
-      return current;
-    }
-    if (!current || typeof current !== "object") return current;
-    const output: Record<string, unknown> = {};
-    for (const [key, child] of Object.entries(current as Record<string, unknown>)) {
-      if (/(?:task|workspace|space|project|artifact|gadget|blueprint)(?:_?id)$|(?:source|manifest)?path$|^(?:cwd|rootDir|localRoot|home)$/i.test(key)) continue;
-      const sanitized = sanitize(child);
-      if (sanitized !== undefined) output[key] = sanitized;
-    }
-    return output;
-  };
-  return sanitize(value) as Record<string, unknown>;
 }

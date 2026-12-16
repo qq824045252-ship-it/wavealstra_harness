@@ -37,14 +37,14 @@ function closeBrowserPreview(): void {
   window.api?.captureMode?.exit();
   window.api?.browser?.hide();
   const store = useAppStore.getState();
-  const prevMode = store.browserPreviousPanelMode ?? "gadgets";
+  const prevMode = store.browserPreviousPanelMode ?? "overview";
   if (prevMode === "overview") store.showOverview();
   else if (prevMode === "artifacts") store.showArtifacts();
   else if (prevMode === "workspace") store.showWorkspace();
   else if (prevMode === "terminal") store.showTerminal();
   else if (prevMode === "changes") store.showChanges();
   else if (prevMode === "file" && store.savedArtifactTab?.artifact.id === store.activeArtifactId) store.openArtifact(store.activeArtifactId);
-  else store.showGadgets();
+  else store.showOverview();
 }
 
 function PersonalBrowserView(): React.JSX.Element {
@@ -55,7 +55,6 @@ function PersonalBrowserView(): React.JSX.Element {
   const browserFrameKey = useAppStore((s) => s.browserFrameKey);
   const setBrowserUrl = useAppStore((s) => s.setBrowserUrl);
   const browserNavigationVersion = useAppStore((s) => s.browserNavigationVersion);
-  const browserGadget = useAppStore((s) => s.browserGadgetByTask[sessionKey]);
   const refreshBrowser = useAppStore((s) => s.refreshBrowser);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const requestRef = useRef<{ sessionKey: string; url: string; version: number; frame: number } | null>(null);
@@ -72,19 +71,16 @@ function PersonalBrowserView(): React.JSX.Element {
   const tabsAvailable = typeof window.api?.browser?.getTabs === "function";
 
   // Native navigation and selection update display state, never create a new
-  // navigation intent or erase the Gadget identity of the retained document.
+  // navigation intent or replay an old URL.
   const rememberTab = useCallback((tab: BrowserTabInfo): void => {
     const store = useAppStore.getState();
     if (tab.space !== "personal" || tab.taskId !== (store.activeTaskId ?? undefined)) return;
     const key = store.activeTaskId ?? HOME_BROWSER_KEY;
     requestRef.current = { sessionKey: key, url: tab.url, version: store.browserNavigationVersion, frame: store.browserFrameKey };
     useAppStore.setState((state) => {
-      const bindings = { ...state.browserGadgetByTask };
-      if (tab.gadgetId) bindings[key] = { gadgetId: tab.gadgetId, url: tab.url };
-      else delete bindings[key];
       return { browserTabByTask: { ...state.browserTabByTask, [key]: { id: tab.id, key: tab.key, url: tab.url } },
         browserUrlByTask: { ...state.browserUrlByTask, [key]: tab.url },
-        browserGadgetByTask: bindings, browserUrlInput: tab.url };
+        browserUrlInput: tab.url };
     });
   }, []);
 
@@ -105,9 +101,9 @@ function PersonalBrowserView(): React.JSX.Element {
         const key = store.activeTaskId ?? HOME_BROWSER_KEY;
         requestRef.current = { sessionKey: key, url: "", version: store.browserNavigationVersion, frame: store.browserFrameKey };
         useAppStore.setState((current) => {
-          const urls = { ...current.browserUrlByTask }, bindings = { ...current.browserGadgetByTask }, tabs = { ...current.browserTabByTask };
-          delete urls[key]; delete bindings[key]; delete tabs[key];
-          return { browserTabByTask: tabs, browserUrlByTask: urls, browserGadgetByTask: bindings, browserUrlInput: "" };
+          const urls = { ...current.browserUrlByTask }, tabs = { ...current.browserTabByTask };
+          delete urls[key]; delete tabs[key];
+          return { browserTabByTask: tabs, browserUrlByTask: urls, browserUrlInput: "" };
         });
         return;
       }
@@ -139,9 +135,9 @@ function PersonalBrowserView(): React.JSX.Element {
     requestRef.current = { sessionKey, url: next, version: browserNavigationVersion, frame: browserFrameKey };
     if (!next) { browser.hide(); return; }
     const retained = useAppStore.getState().browserTabByTask[sessionKey];
-    const key = retained?.key ?? browserTabKey(next, browserGadget?.gadgetId);
+    const key = retained?.key ?? browserTabKey(next);
     pendingOpen.current = { key, url: next, loading: false };
-    const open = (): void => browser.open(next, { key, taskId: activeTaskId ?? undefined, gadgetId: browserGadget?.gadgetId, reload });
+    const open = (): void => browser.open(next, { key, taskId: activeTaskId ?? undefined, reload });
     if (retained && retained.url === next && !reload && browser.getTabs) {
       // While the panel was hidden, the real document may have followed a link
       // or automation navigation. Restore its identity, never replay an old URL.
@@ -156,7 +152,7 @@ function PersonalBrowserView(): React.JSX.Element {
         browser.selectTab(tab.id);
       }).catch(console.error);
     } else open();
-  }, [browserUrl, browserFrameKey, browserNavigationVersion, sessionKey, activeTaskId, browserGadget?.gadgetId, rememberTab]);
+  }, [browserUrl, browserFrameKey, browserNavigationVersion, sessionKey, activeTaskId, rememberTab]);
 
   useEffect(() => {
     const capture = window.api?.captureMode;

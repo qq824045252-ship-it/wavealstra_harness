@@ -93,7 +93,7 @@ void (async () => {
   assert.equal(host.inspectionWebContents, legacy);
   console.log("PASS group", checks.length + 1); checks.push("legacy open/close retains document and exact WebContents");
 
-  host.open(`${base}/a`, { key: "gadget:a", taskId: "task-one", gadgetId: "a" });
+  host.open(`${base}/a`, { key: "url:a", taskId: "task-one" });
   const aId = host.activeTabId!;
   const a = host.getTabHost(aId)!;
   const aWc = a.inspectionWebContents!;
@@ -108,7 +108,7 @@ void (async () => {
   await until(() => bWc.getURL() === `${base}/b` && !bWc.isLoading(), "load B");
   assert.notEqual(aWc.id, bWc.id);
   assert.equal(aWc.isDestroyed(), false);
-  host.open(`${base}/a`, { key: "gadget:a", taskId: "task-one", gadgetId: "a" });
+  host.open(`${base}/a`, { key: "url:a", taskId: "task-one" });
   assert.equal(host.activeTabId, aId);
   assert.equal(await aWc.executeJavaScript("document.querySelector('#draft').value"), "unsaved A");
   assert.equal(await aWc.executeJavaScript("window.created"), aCreated);
@@ -117,7 +117,7 @@ void (async () => {
   assert.equal(await aWc.executeJavaScript("window.created"), aCreated);
   console.log("PASS group", checks.length + 1); checks.push("A → B → A preserves unsaved input, JS state and WebContents identity");
 
-  const taskTwo = host.ensureTab({ key: "gadget:a", taskId: "task-two", gadgetId: "a", activate: false });
+  const taskTwo = host.ensureTab({ key: "url:a", taskId: "task-two", activate: false });
   const other = host.getTabHost(taskTwo.id)!;
   assert.notEqual(other.inspectionWebContents?.id, aWc.id);
   await other.navigateForAutomation(`${base}/task-two`);
@@ -139,7 +139,6 @@ void (async () => {
   const popupWc = host.getTabHost(popup.id)!.inspectionWebContents!;
   await until(() => popupWc.getURL() === `${base}/popup` && !popupWc.isLoading(), "popup loaded");
   assert.equal(popup.taskId, "task-one");
-  assert.equal(popup.gadgetId, "a");
   assert.equal(aWc.getURL(), `${base}/a`);
   assert.equal(await aWc.executeJavaScript("document.querySelector('#draft').value"), "unsaved A");
   assert.equal(popupWc.session, aWc.session);
@@ -157,44 +156,17 @@ void (async () => {
   assert.equal(await scriptWc.executeJavaScript("window.opener !== null"), true);
   console.log("PASS group", checks.length + 1); checks.push("window.open about:blank preserves opener scripting instead of losing the popup");
 
-  host.selectTab(bId);
-  const beforeUpdate = await aWc.executeJavaScript("window.created");
-  sourceVersion = 2;
-  host.markGadgetUpdated("a");
-  assert.equal(host.activeTabId, bId, "source update does not activate background Gadget");
-  assert.equal(await aWc.executeJavaScript("window.created"), beforeUpdate, "marking dirty does not reload a background page");
-  host.selectTab(aId);
-  await until(() => !aWc.isLoading(), "dirty Gadget refresh");
-  assert.equal(await aWc.executeJavaScript("document.querySelector('#source').textContent"), "2");
-  const afterUpdate = await aWc.executeJavaScript("window.created");
-  host.selectTab(bId); host.selectTab(aId);
-  assert.equal(await aWc.executeJavaScript("window.created"), afterUpdate, "dirty refresh consumed once");
-  console.log("PASS group", checks.length + 1); checks.push("background Gadget source update refreshes once on selection without stealing focus");
-
   host.selectTab(aId);
   await aWc.executeJavaScript("window.onbeforeunload=e=>{e.preventDefault();e.returnValue='unsaved'}; navigator.userActivation.hasBeenActive", true);
-  sourceVersion = 3;
-  const beforeCancelledRefresh = await aWc.executeJavaScript("window.created");
-  host.markGadgetUpdated("a"); host.selectTab(aId);
-  await until(() => unloadPrompts === 1 && !aWc.isLoading(), "cancel dirty refresh");
-  assert.equal(await aWc.executeJavaScript("window.created"), beforeCancelledRefresh);
-  allowUnload = true;
-  const refreshed = new Promise<void>(resolve => aWc.once("did-finish-load", () => resolve()));
-  host.hardReload(); await refreshed;
-  assert.equal(await aWc.executeJavaScript("document.querySelector('#source').textContent"), "3");
-  assert.equal(unloadPrompts, 2);
-  allowUnload = false;
-  await aWc.executeJavaScript("window.onbeforeunload=e=>{e.preventDefault();e.returnValue='unsaved'}; navigator.userActivation.hasBeenActive", true);
-  console.log("PASS group", checks.length + 1); checks.push("cancelled dirty refresh keeps the document and permits a later explicit refresh");
   host.closeTab(aId);
-  await until(() => unloadPrompts === 3, "close confirmation");
+  await until(() => unloadPrompts === 1, "close confirmation");
   assert.equal(aWc.isDestroyed(), false);
   assert(host.getTabHost(aId));
   allowUnload = true;
   host.closeTab(aId);
   await until(() => aWc.isDestroyed(), "confirmed close");
   assert.equal(host.getTabHost(aId), null);
-  assert.equal(unloadPrompts, 4);
+  assert.equal(unloadPrompts, 2);
   assert.equal(popupWc.isDestroyed(), false, "popup tab outlives its closed opener");
   assert.equal(scriptWc.isDestroyed(), false, "script popup tab outlives its closed opener");
   console.log("PASS group", checks.length + 1); checks.push("explicit close honors cancelled beforeunload then destroys confirmed WebContents");

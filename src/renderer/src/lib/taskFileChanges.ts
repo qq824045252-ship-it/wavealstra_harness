@@ -64,9 +64,8 @@ const FILE_WRITE_TOOLS = new Set([
 export function isFileWriteTool(toolName?: string): boolean {
   if (!toolName) return false;
   const lower = toolName.toLowerCase().trim();
-  // 显式排除常见非文件写工具（如 gadget 操作、内存操作、执行环境、只读工具等）
+  // 显式排除常见非文件写工具（如内存操作、执行环境、只读工具等）
   if (
-    lower.startsWith("gadget_") ||
     lower.startsWith("memory_") ||
     lower.startsWith("cron_") ||
     lower.startsWith("project_") ||

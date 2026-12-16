@@ -25,7 +25,6 @@ export type PanelMode =
   | "overview"
   | "artifacts"
   | "workspace"
-  | "gadgets"
   | "terminal"
   | "browser"
   | "changes";

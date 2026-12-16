@@ -19,7 +19,6 @@ const MODULES: readonly RailModule[] = [
 
 /** 左下角固定区：铃铛（通知中心）之下、用量统计之上，顺序即渲染顺序。 */
 const FOOTER_MODULES: readonly RailModule[] = [
-  { page: "gadgets", label: "工作台", glyph: "workbench-entry" },
   { page: "files", label: "任务成果", glyph: "task-results" },
 ];
 

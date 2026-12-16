@@ -5,7 +5,6 @@ import ArtifactsView from "./ArtifactsView";
 import WorkspaceFilesView from "./WorkspaceFilesView";
 import ChangesView from "./ChangesView";
 import { useCodeReviewTaskId } from "./code-review/useCodeReviewTaskId";
-import TaskGadgetsView from "./TaskGadgetsView";
 
 interface Props {
   view: PanelMode;
@@ -24,9 +23,6 @@ export default function ExtensionFlyoutContent({ view, wsSearch = "" }: Props): 
       break;
     case "artifacts":
       body = <ArtifactsView floating />;
-      break;
-    case "gadgets":
-      body = <TaskGadgetsView floating />;
       break;
     case "overview":
     default:

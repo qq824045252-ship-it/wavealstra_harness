@@ -62,23 +62,22 @@ export default function BlueprintLibrary({ compact = false }: { compact?: boolea
 
   const instantiate = async (item: BlueprintDescriptor): Promise<void> => {
     if (!registries) { setMessage("能力清单仍在加载，请稍候"); return; }
-    const rootName = item.kind === "gadget" ? undefined : await requestText({
+    const rootName = await requestText({
       title: "从 Blueprint 新建",
       label: "新工作空间名称",
       initialValue: item.name,
       maxLength: 120,
       confirmLabel: "新建",
     });
-    if (item.kind !== "gadget" && !rootName?.trim()) return;
+    if (!rootName?.trim()) return;
     try {
       setBusy(item.id);
       const result = await blueprintApi().instantiate({
         blueprintId: item.id,
         ...(rootName ? { rootName: rootName.trim() } : {}),
-        ...(item.kind === "gadget" ? { gadgetScope: { type: "global" as const } } : {}),
         registries,
       });
-      setMessage(`实例化完成：${Object.keys(result.workspaceIdsByKey).length} 个空间、${Object.keys(result.taskIdsByKey).length} 个任务、${Object.keys(result.gadgetIdsByKey).length} 个 Gadget${result.warnings.length ? `；${result.warnings.join("；")}` : ""}`);
+      setMessage(`实例化完成：${Object.keys(result.workspaceIdsByKey).length} 个空间、${Object.keys(result.taskIdsByKey).length} 个任务${result.warnings.length ? `；${result.warnings.join("；")}` : ""}`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
@@ -122,7 +121,7 @@ export default function BlueprintLibrary({ compact = false }: { compact?: boolea
     <section className={`blueprint-library${compact ? " blueprint-library--compact" : ""}`}>
       <div className="gadget-section-head"><div><h2>Blueprints</h2>{!compact && <p>可重复实例化的工作结构、配置和方法。</p>}</div></div>
       {message && <div className="blueprint-message">{message}<button type="button" onClick={() => setMessage(null)}>×</button></div>}
-      {items.length === 0 ? <div className="gadget-empty">还没有 Blueprint。可从 Workspace 或 Gadget 保存。</div> : (
+      {items.length === 0 ? <div className="gadget-empty">还没有 Blueprint。可从 Workspace 保存。</div> : (
         <div className="blueprint-list">
           {items.map((item) => (
             <article key={item.id} className="blueprint-card">

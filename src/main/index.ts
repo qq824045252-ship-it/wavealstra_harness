@@ -89,20 +89,9 @@ import { ConversationRuntimeIpc } from "../shared/conversation-runtime";
 import type { ConversationInteractionRespondRequest } from "../shared/conversation-interaction";
 import type { ConversationGoalCreateRequest, ConversationGoalUpdateRequest } from "../shared/conversation-goal";
 import { BotWorkIpc } from "../shared/bot-work-ipc";
-import {
-  GadgetIpc,
-  type GadgetConvertFromArtifactRequest,
-  type GadgetExportArtifactRequest,
-  type GadgetSaveToTaskDirectoryRequest,
-  type GadgetListRequest,
-  type GadgetCopyScopeRequest,
-  type GadgetMoveScopeRequest,
-  type GadgetSaveAsBlueprintRequest,
-} from "../shared/gadget-ipc";
 import { BlueprintIpc, type BlueprintCaptureRequest } from "../shared/blueprint-ipc";
 import type { BlueprintCreateRequest, BlueprintInstantiateRequest, BlueprintUpdateRequest } from "../shared/blueprint-types";
 import type { TemplateCapabilityRegistries } from "../shared/blueprint/capabilities";
-import type { GadgetCreateRequest, GadgetUpdateRequest, GadgetSourceUpdateRequest } from "../shared/gadget-types";
 import {
   LibraryIpc,
   type LibraryCreateItemRequest,
@@ -268,11 +257,6 @@ import { normalizeDotsSettings, resolveDotsPreferences, type DotsSettings } from
 import { DotsDelegations } from "./dots/DotsDelegations";
 import { DotsActions } from "./dots/DotsActions";
 import { DotsDesktopPreview } from "./dots/DotsDesktopPreview";
-import { GadgetRepository } from "./gadget/GadgetRepository";
-import { GadgetStorage } from "./gadget/GadgetStorage";
-import { GadgetRegistry } from "./gadget/GadgetRegistry";
-import { GadgetRuntime } from "./gadget/GadgetRuntime";
-import { GadgetService } from "./gadget/GadgetService";
 import { BlueprintRepository } from "./blueprint/BlueprintRepository";
 import { BlueprintResolver } from "./blueprint/BlueprintResolver";
 import { BlueprintInstantiationPlanner } from "./blueprint/BlueprintInstantiationPlanner";
@@ -289,7 +273,6 @@ import type { GatewayService } from "./gateway/GatewayService";
 import {
   getBlueprintWorkspaceInstancesDir,
   getDbPath,
-  getGadgetsDir,
   getMyBuddyBinDir,
   getMyBuddyDir,
   getUploadsDir,
@@ -462,7 +445,6 @@ let taskLifecycle: TaskExecutionWorkspaceLifecycle;
 let archivedContentDeletion: ArchivedContentDeletion;
 let artifactDomainService: ReturnType<typeof createArtifactDomain>["service"];
 let artifactDomain: ReturnType<typeof createArtifactDomain> | null = null;
-let gadgetService: GadgetService;
 let blueprintService: BlueprintService;
 let quitCleanupPromise: Promise<void> | null = null;
 let quitCleanupComplete = false;
@@ -1551,39 +1533,6 @@ function registerIpc(): void {
 
   // 窗口创建前先挂上 subagent 通道，避免概览一启动 invoke 打出 No handler registered
   registerSubagentIpcHost(ipcMain);
-
-  // Gadget / Blueprint：Renderer 只表达业务意图；组合与进程生命周期全部留在 Main。
-  ipcMain.handle(GadgetIpc.create, (_event, request: GadgetCreateRequest) => gadgetService.create({
-    name: request.name,
-    description: request.description,
-    scope: request.scope,
-    type: request.type,
-    entry: request.entry,
-    files: request.files,
-    defaultConfig: request.defaultConfig,
-    backend: request.backend,
-    metadata: request.metadata,
-    // createdByTaskId / blueprintId are Main-owned provenance and are never accepted from Renderer IPC.
-  }));
-  ipcMain.handle(GadgetIpc.list, (_event, request?: GadgetListRequest) => gadgetService.list(request));
-  ipcMain.handle(GadgetIpc.get, (_event, id: string) => gadgetService.get(id));
-  ipcMain.handle(GadgetIpc.update, (_event, request: GadgetUpdateRequest) => gadgetService.update(request));
-  ipcMain.handle(GadgetIpc.readSource, (_event, id: string) => gadgetService.readSource(id));
-  ipcMain.handle(GadgetIpc.updateSource, (_event, request: GadgetSourceUpdateRequest) => gadgetService.updateSource(request));
-  ipcMain.handle(GadgetIpc.copyScope, (_event, request: GadgetCopyScopeRequest) => gadgetService.copyScope(request.gadgetId, request.scope));
-  ipcMain.handle(GadgetIpc.moveScope, (_event, request: GadgetMoveScopeRequest) => gadgetService.moveScope(request.gadgetId, request.scope));
-  ipcMain.handle(GadgetIpc.start, (_event, id: string) => gadgetService.start(id));
-  ipcMain.handle(GadgetIpc.health, (_event, id: string) => gadgetService.health(id));
-  ipcMain.handle(GadgetIpc.stop, (_event, id: string) => gadgetService.stop(id));
-  ipcMain.handle(GadgetIpc.restart, (_event, id: string) => gadgetService.restart(id));
-  ipcMain.handle(GadgetIpc.delete, async (_event, id: string) => { await gadgetService.delete(id); return { ok: true as const }; });
-  ipcMain.handle(GadgetIpc.convertFromArtifact, (_event, request: GadgetConvertFromArtifactRequest) => gadgetService.convertFromArtifact(request));
-  ipcMain.handle(GadgetIpc.exportArtifact, (_event, request: GadgetExportArtifactRequest) => gadgetService.exportArtifact(request));
-  ipcMain.handle(GadgetIpc.saveToTaskDirectory, (_event, request: GadgetSaveToTaskDirectoryRequest) => gadgetService.saveToTaskDirectory(request));
-  ipcMain.handle(GadgetIpc.saveAsBlueprint, (_event, request: GadgetSaveAsBlueprintRequest) => {
-    const blueprint = blueprintService.captureGadget(request.gadgetId, request);
-    return { blueprintId: blueprint.id };
-  });
 
   ipcMain.handle(BlueprintIpc.create, (_event, request: BlueprintCreateRequest) => blueprintService.create(request));
   ipcMain.handle(BlueprintIpc.list, () => blueprintService.list());
@@ -2734,7 +2683,6 @@ function registerIpc(): void {
     archivedContentDeletion.purge(request));
   ipcMain.handle(DbIpc.deleteSpace, async (_e, id: string) => {
     const result = await deleteEmptyWorkspace(db, id, [
-      { name: "工作空间工具", run: () => gadgetService.deleteByWorkspace(id) },
       { name: "空间关联", run: () => { workGraphService.cleanupByNode("workspace", id); } },
       { name: "终端", run: () => { terminalHost?.close({ workspaceId: id }); } },
     ]);
@@ -3807,8 +3755,6 @@ app.whenReady().then(async () => {
       // Skill readiness uses distinct completed-task support. Purge has already removed the task/L0 evidence,
       // so recalculate candidates now; installed learned Skills remain untouched and require explicit re-approval.
       await cleanup("记忆技能候选", () => agentService.refreshKernelMemorySkillCandidates());
-      // Task Gadget 与回收/恢复同寿命：只在永久 purge 后清理，不在 trash 时误删。
-      await cleanup("任务 Gadget", () => gadgetService?.deleteByTask(taskId));
       // 远程上传附件目录（userData/remote-uploads/<taskId>）与任务同寿命
       await cleanup("远程上传附件", () => cleanupRemoteUploads(taskId));
       await cleanup("任务关联", () => workGraphService.cleanupByNode("task", taskId));
@@ -3822,7 +3768,6 @@ app.whenReady().then(async () => {
       terminalHost?.close({ workspaceId: spaceId });
       memoryKernel.detachAllInScope("workspace", spaceId);
       workGraphService.cleanupByNode("workspace", spaceId);
-      await gadgetService.deleteByWorkspace(spaceId);
     },
     afterDeleteTask: (task, sessionFiles) => {
       memoryKernel.detachAllInScope("task", task.id);
@@ -4008,49 +3953,12 @@ app.whenReady().then(async () => {
     artifactService: artifactDomainService,
   });
   agentService.setArtifactDomain(artifactDomain.service, artifactDomain.coordinator);
-  // Gadget 独立 Domain：SQLite descriptor truth + durable storage + Main-owned runtime。
-  const gadgetRepository = new GadgetRepository(db.connection);
-  const gadgetStorage = new GadgetStorage(getGadgetsDir());
-  const gadgetRegistry = new GadgetRegistry();
-  const gadgetRuntime = new GadgetRuntime(gadgetStorage, gadgetRegistry, (state) => {
-    broadcastToWindows(GadgetIpc.changed, { type: "runtime", gadgetId: state.gadgetId });
-  });
-  gadgetService = new GadgetService({
-    repository: gadgetRepository,
-    storage: gadgetStorage,
-    registry: gadgetRegistry,
-    runtime: gadgetRuntime,
-    workspaceExists: (id) => Boolean(db.getSpace(id)),
-    workspaceEffectiveArchived: (id) => db.getSpace(id)?.effectiveArchived === true,
-    taskExists: (id) => Boolean(db.getTask(id)),
-    taskWorkspaceId: (id) => db.getTask(id)?.spaceId ?? null,
-    resolveTaskDirectory: (id) => agentService.resolveTaskExecutionWorkspaceCwd(id),
-    workspaceAncestors: (id) => db.getSpaceAncestors(id).filter((space) => !space.effectiveArchived).map((space) => space.id),
-    onChanged: (event) => {
-      if (event.type === "updated" && event.sourceChanged) browserHost.markGadgetUpdated(event.gadgetId);
-      broadcastToWindows(GadgetIpc.changed, event);
-    },
-    artifacts: {
-      read: async (artifactId) => {
-        const descriptor = artifactDomainService.get(artifactId);
-        const content = await artifactDomainService.readContent(artifactId);
-        if (!descriptor || !content) return null;
-        return { taskId: descriptor.taskId, title: descriptor.title ?? "HTML Gadget", kind: descriptor.kind, content: content.content };
-      },
-      write: async ({ taskId, title, content }) => {
-        const artifact = await artifactDomainService.register({ taskId, kind: "html", title, content });
-        return { artifactId: artifact.id };
-      },
-    },
-  });
-  agentService.setGadgetDomain(gadgetService);
-  // Blueprint 复用 shared/blueprint capability resolver，并仅协调既有 Workspace/Task/Library/Gadget 服务。
+  // Blueprint 复用 shared/blueprint capability resolver，并协调 Workspace/Task/Library 服务。
   blueprintService = new BlueprintService({
     repository: new BlueprintRepository(db.connection),
     resolver: new BlueprintResolver(),
     planner: new BlueprintInstantiationPlanner(),
     db,
-    gadgetService,
     libraryBindings: workspaceLibraryBindingService,
     memoryService: memoryKernel,
     librarySpaceExists: (id) => Boolean(libraryService.getSpace(id)),
@@ -4362,7 +4270,6 @@ app.on("before-quit", (event) => {
         gatewayService?.stop(),
         memoryGatewayController?.stop(),
         remoteAccessController?.dispose(),
-        gadgetService?.disposeAll(),
         dotsDesktopPreview.close(),
         computerAutomationService.shutdown(),
       ].filter((pending): pending is Promise<void> => Boolean(pending)));

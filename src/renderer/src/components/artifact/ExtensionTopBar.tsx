@@ -72,7 +72,6 @@ export default function ExtensionTopBar({
   const showOverview = useAppStore((s) => s.showOverview);
   const showArtifacts = useAppStore((s) => s.showArtifacts);
   const showWorkspace = useAppStore((s) => s.showWorkspace);
-  const showGadgets = useAppStore((s) => s.showGadgets);
   const showTerminal = useAppStore((s) => s.showTerminal);
   const showBrowser = useAppStore((s) => s.showBrowser);
   const showChanges = useAppStore((s) => s.showChanges);
@@ -83,7 +82,6 @@ export default function ExtensionTopBar({
   const visibleArtifacts = useVisibleTaskArtifacts();
   const artifactsCount = visibleArtifacts.length;
   const workspaceFilesCount = useAppStore((s) => s.workspaceFilesCount);
-  const gadgetsCount = useAppStore((s) => s.gadgetsCount);
 
   const currentTask = useAppStore((s) => s.tasks.find((t) => t.id === s.activeTaskId));
 
@@ -163,23 +161,6 @@ export default function ExtensionTopBar({
             {workspaceFilesCount > 0 && (
               <span className="extension-tab-badge">
                 {workspaceFilesCount > 99 ? "99+" : workspaceFilesCount}
-              </span>
-            )}
-          </button>
-
-          {/* 🧩 工作台 */}
-          <button
-            type="button"
-            className={`extension-tab-btn ${panelMode === "gadgets" ? "active" : ""}`}
-            onClick={showGadgets}
-            aria-label="工作台"
-            aria-pressed={panelMode === "gadgets"}
-            title={gadgetsCount > 0 ? `工作台 (${gadgetsCount})` : "工作台"}
-          >
-            <UiIcon name="workbench-tools" size={16} accent />
-            {gadgetsCount > 0 && (
-              <span className="extension-tab-badge">
-                {gadgetsCount > 99 ? "99+" : gadgetsCount}
               </span>
             )}
           </button>

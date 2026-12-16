@@ -21,7 +21,6 @@ export default function BlueprintCaptureDialog({ workspaceId, workspaceName, onC
   const [description, setDescription] = useState("");
   const [includeChildren, setIncludeChildren] = useState(true);
   const [includeTasks, setIncludeTasks] = useState(true);
-  const [includeGadgets, setIncludeGadgets] = useState(true);
   const [includeContext, setIncludeContext] = useState(false);
   const [selectedFilesText, setSelectedFilesText] = useState("");
   const [preview, setPreview] = useState<BlueprintDefinition | null>(null);
@@ -42,7 +41,6 @@ export default function BlueprintCaptureDialog({ workspaceId, workspaceName, onC
       description: description.trim() || undefined,
       includeChildren,
       includeTasks,
-      includeGadgets,
       includeContext,
       selectedFiles: selectedFilesText.split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
     };
@@ -73,7 +71,6 @@ export default function BlueprintCaptureDialog({ workspaceId, workspaceName, onC
   const scopeOptions: { label: string; checked: boolean; set: (enabled: boolean) => void }[] = [
     { label: "子工作区", checked: includeChildren, set: setIncludeChildren },
     { label: "任务定义", checked: includeTasks, set: setIncludeTasks },
-    { label: "Gadget 定义", checked: includeGadgets, set: setIncludeGadgets },
     { label: "工作区上下文", checked: includeContext, set: setIncludeContext },
   ];
 
@@ -81,7 +78,6 @@ export default function BlueprintCaptureDialog({ workspaceId, workspaceName, onC
     <BlueprintDialog
       title="创建 Blueprint"
       sourceName={workspaceName}
-      kind="workspace"
       busy={busy !== null}
       onClose={onClose}
       footer={
@@ -143,7 +139,7 @@ export default function BlueprintCaptureDialog({ workspaceId, workspaceName, onC
           {preview ? <BlueprintDefinitionPreview definition={preview} /> : (
             <div className="blueprint-preview-empty">
               <span><IconFolder size={23} /></span>
-              <p>{busy === "preview" ? "正在读取工作区结构…" : "生成预览后，可核对实际包含的工作区、任务、Gadget 和文件。"}</p>
+              <p>{busy === "preview" ? "正在读取工作区结构…" : "生成预览后，可核对实际包含的工作区、任务和文件。"}</p>
             </div>
           )}
         </section>

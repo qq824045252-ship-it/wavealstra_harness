@@ -34,10 +34,10 @@ export async function run(base: string): Promise<string[]> {
   const state = (): Promise<BrowserTabsState> => invoke("getTabsState");
   const container = document.createElement("div"); document.body.append(container);
   let root = createRoot(container);
-  useAppStore.getState().setBrowserUrl(`${base}/a`, "gadget-a");
+  useAppStore.getState().setBrowserUrl(`${base}/a`);
   flushSync(() => root.render(<BrowserView />));
   await until(async () => (await state()).tabs.some(tab => tab.url === `${base}/a` && !tab.loading), "open A");
-  const a = (await state()).tabs.find(tab => tab.gadgetId === "gadget-a")!;
+  const a = (await state()).tabs.find(tab => tab.url === `${base}/a`)!;
   await invoke("eval", a.id, "document.querySelector('#draft').value='retained A'");
   useAppStore.getState().setBrowserUrl(`${base}/b`);
   await until(async () => (await state()).tabs.some(tab => tab.url === `${base}/b` && !tab.loading), "open B");
@@ -49,16 +49,7 @@ export async function run(base: string): Promise<string[]> {
   checks.push("actual BrowserView renders and selects two native tabs while preserving input");
 
   (container.querySelectorAll('[role="tab"]')[1] as HTMLButtonElement).click();
-  await until(async () => (await state()).activeTabId === b.id, "select B before source update");
-  await invoke("markGadgetUpdated", "gadget-a");
-  assert((await state()).activeTabId === b.id, "source update does not select background Gadget");
-  (container.querySelectorAll('[role="tab"]')[0] as HTMLButtonElement).click();
-  await until(async () => (await invoke("eval", a.id, "window.renderVersion")) === 2, "updated Gadget reload on UI selection");
-  const updatedDocument = await invoke("eval", a.id, "window.created");
-  (container.querySelectorAll('[role="tab"]')[1] as HTMLButtonElement).click(); await delay();
-  (container.querySelectorAll('[role="tab"]')[0] as HTMLButtonElement).click(); await delay();
-  assert(await invoke("eval", a.id, "window.created") === updatedDocument, "subsequent UI selection must not refresh unchanged source");
-  checks.push("background Gadget source update refreshes once through the real tab selection control");
+  await until(async () => (await state()).activeTabId === b.id, "select B");
 
   const address = container.querySelector(".extension-url-input") as HTMLInputElement;
   address.focus();

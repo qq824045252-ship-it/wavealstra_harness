@@ -632,7 +632,6 @@ interface ManagedBrowserTab {
   id: string;
   key: string;
   taskId?: string;
-  gadgetId?: string;
   openerTabId?: string;
   dirty?: boolean;
   surface: BrowserTabSurface;
@@ -701,7 +700,7 @@ export class BrowserHost {
   private info(tab: ManagedBrowserTab): BrowserTabInfo {
     const wc = tab.surface.inspectionWebContents;
     const control = this.tabControl(tab);
-    return { id: tab.id, key: tab.key, space: tab.space, taskId: tab.taskId, gadgetId: tab.gadgetId, openerTabId: tab.openerTabId,
+    return { id: tab.id, key: tab.key, space: tab.space, taskId: tab.taskId, openerTabId: tab.openerTabId,
       url: wc && !wc.isDestroyed() ? wc.getURL() : tab.surface.url,
       title: wc && !wc.isDestroyed() ? wc.getTitle() : "",
       loading: Boolean(wc && !wc.isDestroyed() && wc.isLoadingMainFrame()),
@@ -807,7 +806,7 @@ export class BrowserHost {
       this.confirmUnload,
     );
     const tab: ManagedBrowserTab = { id: randomUUID(), key: options.key || randomUUID(),
-      space, taskId: options.taskId, gadgetId: options.gadgetId, openerTabId, surface };
+      space, taskId: options.taskId, openerTabId, surface };
     surface.create(preferences, webContents);
     for (const token of this.blockers) surface.addBlocker(token);
     this.tabs.set(tab.id, tab);
@@ -832,7 +831,7 @@ export class BrowserHost {
     };
     surface.onCreatePopup = (popupOptions) => {
       const popup = this.createTab(space, { key: `popup:${randomUUID()}`, taskId: tab.taskId,
-        gadgetId: tab.gadgetId, activate: space === "personal" && this.activeId === tab.id }, popupOptions.webPreferences, tab.id,
+        activate: space === "personal" && this.activeId === tab.id }, popupOptions.webPreferences, tab.id,
         (popupOptions as Electron.BrowserWindowConstructorOptions & { webContents?: Electron.WebContents }).webContents);
       if (tab.taskId) {
         const taskId = tab.taskId;
@@ -857,16 +856,12 @@ export class BrowserHost {
         if (options.activate !== false && this.activeId === openerTabId) this.selectTab(tab.id);
         this.emitTabs();
       });
-      return { id: tab.id, key: tab.key, space, taskId: tab.taskId, gadgetId: tab.gadgetId,
+      return { id: tab.id, key: tab.key, space, taskId: tab.taskId,
         openerTabId, url: "", title: "", loading: true };
     }
     if (options.activate !== false) this.selectTab(tab.id);
     this.emitTabs();
     return this.info(tab);
-  }
-
-  markGadgetUpdated(gadgetId: string): void {
-    for (const tab of this.tabs.values()) if (tab.gadgetId === gadgetId) tab.dirty = true;
   }
 
   selectTab(id: string, refreshDirty = true): boolean {

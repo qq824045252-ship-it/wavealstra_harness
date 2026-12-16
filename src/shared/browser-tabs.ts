@@ -2,7 +2,6 @@
 export interface BrowserOpenOptions {
   key?: string;
   taskId?: string;
-  gadgetId?: string;
   activate?: boolean;
   reload?: boolean;
 }
@@ -15,13 +14,12 @@ export interface BrowserTabInfo {
   id: string;
   key: string;
   taskId?: string;
-  gadgetId?: string;
   url: string;
   title: string;
   loading: boolean;
 }
 export interface BrowserTabsState { activeTabId: string | null; tabs: BrowserTabInfo[]; }
 
-export function browserTabKey(url: string, gadgetId?: string): string {
-  return gadgetId ? `gadget:${gadgetId}` : `url:${url}`;
+export function browserTabKey(url: string): string {
+  return `url:${url}`;
 }
