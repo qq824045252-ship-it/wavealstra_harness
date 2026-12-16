@@ -594,11 +594,6 @@ export const DotsTodoIpc = {
   changed: "dotsTodo:changed",
 } as const;
 
-export const WorkspaceIpc = {
-  getView: "workspace:getSharedContextView",
-  promote: "workspace:promoteSharedContextItem",
-} as const;
-
 export type WelcomeMode = import("./mode-profile").WelcomeMode;
 export type PermissionMode = "default" | "readonly" | "auto";
 

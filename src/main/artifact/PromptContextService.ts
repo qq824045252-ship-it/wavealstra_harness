@@ -50,14 +50,6 @@ export interface PromptContextDeps {
   getSelection(): SelectionState;
   /** 按指纹解析同一 surface 内已抓取的可信 selection（多元素加入聊天）。 */
   resolveSelection?: (ref: ChatSelectionRef) => SelectionDescriptor | null;
-  /**
-   * Workspace Shared Context（运行时注入，可选）
-   * - 按当前 artifact 关联的 task/current space 读取分层上下文并格式化为 prompt 段
-   * - null/undefined = 无上下文（standalone/未绑定）不注入
-   * - 必须保持 Task > Current > Parent > Root 顺序，同级隔离，archived 默认排除
-   * - 仅 immediate parent 显式 promote，不自动跨级
-   */
-  getWorkspaceSharedContext?: (artifactId: string) => string | null;
 }
 
 /** selection → context.selection（不含版本字段——版本校验在 Service 层） */
@@ -141,17 +133,6 @@ export class PromptContextService {
     const sanitized = sanitizeFor(kind, rawContent);
     const excerpt = buildExcerpt(sanitized, kind, selection?.text);
 
-    // ---- Workspace Shared Context（运行时注入，冻结语义：Task>Current>Parent>Root；同级隔离；archived 排除；cycle 安全）----
-    let workspaceSharedContext: string | undefined;
-    if (this.deps.getWorkspaceSharedContext) {
-      try {
-        const digest = this.deps.getWorkspaceSharedContext(artifactId);
-        if (digest && digest.trim().length > 0) workspaceSharedContext = digest.trim();
-      } catch (error) {
-        console.warn("[PromptContextService] workspace shared context 读取失败", error);
-      }
-    }
-
     return {
       ok: true,
       context: {
@@ -175,7 +156,6 @@ export class PromptContextService {
           artifactContent: "untrusted",
           selectionText: "untrusted",
         },
-        workspaceSharedContext,
       },
     };
   }

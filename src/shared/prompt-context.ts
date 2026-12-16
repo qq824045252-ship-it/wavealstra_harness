@@ -56,9 +56,6 @@ export interface PromptContext {
     artifactContent: "untrusted";
     selectionText: "untrusted";
   };
-
-  /** Workspace Shared Context（分层确定性：Task > Current > Parent > Root；同级隔离；归档默认排除） */
-  workspaceSharedContext?: string;
 }
 
 /** 采集失败（artifact 不存在 / 读取失败）——不产生 context */

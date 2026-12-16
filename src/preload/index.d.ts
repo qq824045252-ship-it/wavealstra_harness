@@ -158,12 +158,6 @@ import type {
   ProfessionalToolStatusDto,
 } from "../shared/professional-tools";
 import type {
-  WorkspaceSharedContextView,
-  WorkspaceSharedContextViewRequest,
-  WorkspaceSharedContextPromoteRequest,
-  WorkspaceSharedContextPromoteResult,
-} from "../shared/workspace-shared-context";
-import type {
   WorkspaceLibraryBindingListView,
   WorkspaceLibraryBindingMutationResult,
   WorkspaceLibraryBindingRequest,
@@ -774,8 +768,6 @@ export interface PreloadApi {
   cadCraft: import("../shared/cadcraft").CadCraftApi;
   workspace: {
     notes: import("../shared/workspace-notes").WorkspaceNotesApi;
-    getSharedContextView: (req: WorkspaceSharedContextViewRequest) => Promise<WorkspaceSharedContextView>;
-    promoteSharedContextItem: (req: WorkspaceSharedContextPromoteRequest) => Promise<WorkspaceSharedContextPromoteResult>;
     libraryBindings: {
       createFolder: (req: { workspaceId: string; librarySpaceId: string; name: string }) => Promise<WorkspaceLibraryBindingMutationResult>;
       list: (workspaceId: string) => Promise<WorkspaceLibraryBindingListView>;

@@ -61,7 +61,6 @@ import {
   type PythonRuntimeProgressEvent,
   type PythonRuntimeStatus,
 } from "../shared/python-runtime";
-import { WorkspaceIpc } from "../shared/agent-ipc";
 import { WorkspaceCapabilityIpc, type WorkspaceCapabilityApi } from "../shared/workspace-capability-whitelist";
 import { ConversationRuntimeIpc } from "../shared/conversation-runtime";
 import { ExternalAgentIpc, type ExternalAgentDescriptorDto, type ExternalAgentHistoryDto, type ExternalAgentId, type ExternalAgentPromptRequest, type ExternalAgentPromptResult, type ExternalAgentResolvePermissionRequest, type ExternalAgentRunDto, type ExternalAgentSetConfigOptionRequest, type ExternalAgentTestResultDto, type ExternalAgentUiEvent } from "../shared/external-agent";
@@ -85,12 +84,6 @@ import {
   type WorkspaceLibraryBindingMutationResult,
   type WorkspaceLibraryBindingRequest,
 } from "../shared/workspace-library-binding";
-import type {
-  WorkspaceSharedContextView,
-  WorkspaceSharedContextViewRequest,
-  WorkspaceSharedContextPromoteRequest,
-  WorkspaceSharedContextPromoteResult,
-} from "../shared/workspace-shared-context";
 import { MemoryIpc, type MemoryCandidateDto, type MemoryCreateRequest, type MemoryKernelStats, type MemoryListRequest, type MemoryRecordDto, type MemoryRevisionDto, type MemoryScopeType, type MemorySearchHit, type MemorySearchRequest, type MemoryTurnDto, type MemoryTurnListRequest, type MemoryUpdateRequest } from "../shared/memory-kernel";
 import { RemoteAccessIpc, type RemoteCloudflaredStatus, type RemoteConfigureRequest, type RemoteDeviceSummary, type RemotePairWindowDto, type RemotePairingSession, type RemoteStatus } from "../shared/remote-access";
 import {
@@ -1434,10 +1427,6 @@ const api = {
       read: (workspaceId: string) => ipcRenderer.invoke(WorkspaceNotesIpc.read, workspaceId),
       save: (request: WorkspaceNoteSaveRequest) => ipcRenderer.invoke(WorkspaceNotesIpc.save, request),
     },
-    getSharedContextView: (req: WorkspaceSharedContextViewRequest): Promise<WorkspaceSharedContextView> =>
-      ipcRenderer.invoke(WorkspaceIpc.getView, req),
-    promoteSharedContextItem: (req: WorkspaceSharedContextPromoteRequest): Promise<WorkspaceSharedContextPromoteResult> =>
-      ipcRenderer.invoke(WorkspaceIpc.promote, req),
     libraryBindings: {
       createFolder: (req: { workspaceId: string; librarySpaceId: string; name: string }) => ipcRenderer.invoke(WorkspaceLibraryBindingIpc.createFolder, req),
       list: (workspaceId: string): Promise<WorkspaceLibraryBindingListView> =>

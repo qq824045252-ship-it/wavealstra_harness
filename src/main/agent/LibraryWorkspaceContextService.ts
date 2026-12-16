@@ -3,7 +3,6 @@ import { AppDatabase } from "../db/AppDatabase";
 import { LibraryService } from "../library/LibraryService";
 import { MemoryService } from "../memory/MemoryService";
 import { WorkspaceResourceLocator } from "../workspace/WorkspaceResourceLocator";
-import { WorkspaceSharedContextService } from "../workspace/WorkspaceSharedContextService";
 import { WorkspaceNotesService } from "../workspace/WorkspaceNotesService";
 import { mapBtwProjectContextSegments } from "./PromptAssembly";
 import { isEvidenceSegment, type SupplementalEvidence, type EvidenceAccess } from "./EvidenceBudget";
@@ -23,13 +22,11 @@ export interface TaskLibraryWorkspaceContext {
  */
 export interface LibraryWorkspaceContextDependencies {
   createLibraryService?: (db: AppDatabase) => LibraryService;
-  workspaceSharedContext?: WorkspaceSharedContextService;
 }
 
 export class LibraryWorkspaceContextService {
   private libraryInst: LibraryService | null = null;
   private readonly createLibraryService: (db: AppDatabase) => LibraryService;
-  private readonly workspaceSharedContext: WorkspaceSharedContextService;
 
   constructor(
     private readonly db: AppDatabase,
@@ -38,7 +35,6 @@ export class LibraryWorkspaceContextService {
     dependencies: LibraryWorkspaceContextDependencies = {},
   ) {
     this.createLibraryService = dependencies.createLibraryService ?? ((sourceDb) => new LibraryService(sourceDb));
-    this.workspaceSharedContext = dependencies.workspaceSharedContext ?? new WorkspaceSharedContextService(db);
   }
 
   library(): LibraryService {
@@ -147,19 +143,6 @@ export class LibraryWorkspaceContextService {
       addItem(item.id, "catalog");
     }
     return output;
-  }
-
-  promoteSharedContextItem(
-    itemId: string,
-    fromSpaceId: string,
-  ): { ok: true; targetParentId: string; alreadyExisted: boolean } | { ok: false; error: string } {
-    const result = this.workspaceSharedContext.promote(itemId, fromSpaceId);
-    if (!result.ok) return result;
-    return {
-      ok: true,
-      targetParentId: result.targetParentId,
-      alreadyExisted: result.alreadyExisted,
-    };
   }
 
   renderBtwProjectContextSegments(

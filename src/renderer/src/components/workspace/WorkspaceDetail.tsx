@@ -4,8 +4,6 @@ import type { WorkspaceRequestSelection } from "@/lib/workspace-request-selectio
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { WorkspaceFileNodeDto } from "@shared/agent-ipc";
 import { useActiveTerminalTabs, useAppStore } from "@/store/appStore";
-import WorkspaceSharedContextSection from "./WorkspaceSharedContextSection";
-import WorkspaceMemorySection from "./WorkspaceMemorySection";
 import WorkspaceLibraryBindingsSection from "./WorkspaceLibraryBindingsSection";
 import WorkspaceNotesSection from "./WorkspaceNotesSection";
 import WorkspaceFilesStandalone from "./WorkspaceFilesStandalone";
@@ -26,8 +24,6 @@ const WORKSPACE_NAVIGATION = [
   { label: "工作区内容", items: [
     { id: "overview", label: "概览" },
     { id: "notes", label: "便签" },
-    { id: "memory", label: "记忆" },
-    { id: "context", label: "上下文" },
     { id: "library", label: "资料" },
     { id: "capabilities", label: "能力白名单" },
     { id: "files", label: "文件" },
@@ -120,10 +116,7 @@ export default function WorkspaceDetail(): React.JSX.Element | null {
   const [moveOpen, setMoveOpen] = useState(false);
   const [fileCount, setFileCount] = useState<number | null>(null);
   const { tabs: terminalTabs } = useActiveTerminalTabs("workspace");
-  const [contextCounts, setContextCounts] = useState({ local: 0, inherited: 0 });
   const [libraryCounts, setLibraryCounts] = useState({ owned: 0, direct: 0, inherited: 0 });
-  const [memoryCounts, setMemoryCounts] = useState({ direct: 0, inherited: 0 });
-  const [memoryVersion, setMemoryVersion] = useState(0);
   const [materialsVersion, setMaterialsVersion] = useState(0);
   const moreRef = useRef<HTMLDivElement>(null);
   useDismissOnClickOutside(moreOpen, () => setMoreOpen(false), moreRef);
@@ -136,35 +129,20 @@ export default function WorkspaceDetail(): React.JSX.Element | null {
   const recentArtifacts = useMemo(() => spaceTasks.flatMap((task) => projection.artifactsByTask[task.id] ?? []).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 5), [spaceTasks, projection.artifactsByTask]);
 
   useEffect(() => {
-    const unsubscribe = window.api?.db?.onMemoryChanged?.(() => setMemoryVersion((version) => version + 1));
-    return () => {
-      try { unsubscribe?.(); } catch {}
-    };
-  }, []);
-
-  useEffect(() => {
     if (!space) return;
     let cancelled = false;
     setFileCount(space.path ? null : 0);
     for (const task of spaceTasks) void useAppStore.getState().hydrateArtifacts(task.id);
     void Promise.allSettled([
       space.path && !space.pathMissing ? window.api?.listWorkspaceFiles?.(space.path) ?? Promise.resolve([]) : Promise.resolve([]),
-      window.api?.workspace?.getSharedContextView({ currentSpaceId: space.id, taskId: null }),
       window.api?.workspace?.libraryBindings?.list(space.id),
-      window.api?.memory?.search({ workspaceId: space.id, scopeTypes: ["workspace"], statuses: ["active"], includeInherited: true, limit: 100 }) ?? Promise.resolve([]),
-    ]).then(([filesResult, contextResult, libraryResult, memoryResult]) => {
+    ]).then(([filesResult, libraryResult]) => {
       if (cancelled) return;
       setFileCount(filesResult.status === "fulfilled" ? countFiles(filesResult.value as WorkspaceFileNodeDto[]) : 0);
-      if (contextResult.status === "fulfilled" && contextResult.value) setContextCounts({ local: contextResult.value.grouped.local.length, inherited: contextResult.value.grouped.inherited.length });
       if (libraryResult.status === "fulfilled" && libraryResult.value) setLibraryCounts({ owned: libraryResult.value.ownedItemCount, direct: libraryResult.value.direct.length, inherited: libraryResult.value.inherited.length });
-      if (memoryResult.status === "fulfilled" && memoryResult.value) {
-        const hits = memoryResult.value;
-        const direct = hits.filter((hit) => hit.memory.scopes.some((scope) => scope.scopeType === "workspace" && scope.scopeId === space.id)).length;
-        setMemoryCounts({ direct, inherited: hits.length - direct });
-      }
     });
     return () => { cancelled = true; };
-  }, [space?.id, space?.path, space?.pathMissing, spaceTasks.map((task) => task.id).join("|"), memoryVersion, materialsVersion]);
+  }, [space?.id, space?.path, space?.pathMissing, spaceTasks.map((task) => task.id).join("|"), materialsVersion]);
 
   if (!space) return null;
   const breadcrumb = getWorkspaceBreadcrumb(spaces as any, space.id);
@@ -198,7 +176,7 @@ export default function WorkspaceDetail(): React.JSX.Element | null {
           </div>
           <div className="workspace-detail-meta">
             <p>{description}</p>
-            <div className="workspace-detail-summary">{activeTasks.length} 个进行中任务 · {memoryCounts.direct + memoryCounts.inherited} 条记忆 · {fileCount ?? "…"} 个文件</div>
+            <div className="workspace-detail-summary">{activeTasks.length} 个进行中任务 · {fileCount ?? "…"} 个文件</div>
           </div>
         </div>
         <div className="workspace-detail-actions"><button className="btn btn--primary" onClick={() => newTask(space.id)}>新建任务</button><div className="workspace-detail-more-anchor" ref={moreRef}><button className="btn btn--ghost workspace-kebab" aria-label="Workspace actions" onClick={() => setMoreOpen((value) => !value)}>•••</button>{moreOpen && <div className="workspace-detail-more-menu">
@@ -242,11 +220,9 @@ export default function WorkspaceDetail(): React.JSX.Element | null {
         <section className="workspace-overview-section"><div className="workspace-overview-section-head"><h2>当前工作</h2><span>{spaceTasks.length}</span></div>{shownTasks.length ? <div className="workspace-overview-flat-list">{shownTasks.map((task) => <button key={task.id} className="workspace-overview-task-row" onClick={() => openVisitedTask(task.id)}><span className={`ws-task-dot ${task.status === "in_progress" ? "on" : ""}`} /><span className="ws-task-name">{task.title || "未命名任务"}</span><span className="ws-task-time">{relativeTimeLabel(task.updatedAt)}</span></button>)}</div> : <div className="workspace-overview-empty"><strong>还没有任务</strong><span>从这个工作空间创建第一项任务。</span><button className="btn btn--primary" onClick={() => newTask(space.id)}>新建任务</button></div>}</section>
         <section className="workspace-overview-section"><div className="workspace-overview-section-head"><h2>子工作空间</h2><span>{children.length}</span></div>{children.length ? <div className="workspace-overview-flat-list">{children.map((child) => <button key={child.id} className="workspace-overview-child-row" onClick={() => openWorkspaceDetail(child.id)}><span><WorkspaceIcon icon={child.icon} size={15} />{child.name}</span><small>{tasks.filter((task) => task.spaceId === child.id && !task.archived).length} 个任务</small></button>)}</div> : <div className="workspace-overview-empty workspace-overview-empty--compact">暂无子工作空间</div>}</section>
         <section className="workspace-overview-section"><div className="workspace-overview-section-head"><h2>最近产物</h2><span>{recentArtifacts.length}</span></div>{recentArtifacts.length ? <div className="workspace-overview-flat-list">{recentArtifacts.map((artifact) => <button key={artifact.id} className="workspace-overview-artifact-row" onClick={() => openArtifact(artifact.taskId, artifact.id)}><span>{artifact.title || "未命名产物"}</span><small>{artifact.kind} · {relativeTimeLabel(artifact.updatedAt)}</small></button>)}</div> : <div className="workspace-overview-empty workspace-overview-empty--compact">工作空间任务产生的文件与产物会显示在这里。</div>}</section>
-        <section className="workspace-overview-section workspace-overview-section--summaries"><button className="workspace-overview-summary-row" onClick={() => setTab("memory")}><span><strong>记忆</strong><small>{memoryCounts.direct} 当前 · {memoryCounts.inherited} 继承</small></span><b>打开 →</b></button><button className="workspace-overview-summary-row" onClick={() => setTab("context")}><span><strong>上下文</strong><small>{contextCounts.local} 当前 · {contextCounts.inherited} 继承</small></span><b>打开 →</b></button><button className="workspace-overview-summary-row" onClick={() => setTab("library")}><span><strong>资料</strong><small>{libraryCounts.owned} 本空间文档 · {libraryCounts.direct} 引用 · {libraryCounts.inherited} 继承位置</small></span><b>打开 →</b></button></section>
+        <section className="workspace-overview-section workspace-overview-section--summaries"><button className="workspace-overview-summary-row" onClick={() => setTab("library")}><span><strong>资料</strong><small>{libraryCounts.owned} 本空间文档 · {libraryCounts.direct} 引用 · {libraryCounts.inherited} 继承位置</small></span><b>打开 →</b></button></section>
       </div>}
-      {tab === "memory" && <WorkspaceMemorySection workspaceId={space.id} />}
       {tab === "notes" && <WorkspaceNotesSection key={space.id} workspaceId={space.id} />}
-      {tab === "context" && <WorkspaceSharedContextSection currentSpaceId={space.id} />}
       {guardError && <div className="workspace-memory-error" role="alert">{guardError}</div>}
       {tab === "library" && <WorkspaceLibraryBindingsSection key={space.id} currentSpaceId={space.id} onRegisterUnsaved={(guard) => { materialGuard.current = guard; }} onChanged={() => setMaterialsVersion((version) => version + 1)} />}
       {tab === "capabilities" && <WorkspaceCapabilityWhitelistSection key={space.id} workspaceId={space.id} />}

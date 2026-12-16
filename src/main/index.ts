@@ -50,7 +50,6 @@ import {
   EnhanceIpc,
   McpIpc,
   UsageIpc,
-  WorkspaceIpc,
 } from "../shared/agent-ipc";
 import type {
   AgentApproveToolRequest,
@@ -192,7 +191,6 @@ import { ArtifactProtocol } from "./artifact/ArtifactProtocol";
 import { CaptureModeController } from "./artifact/CaptureModeController";
 import { NativeSurfaceCoordinator, SURFACE_MAIN } from "./artifact/NativeSurfaceCoordinator";
 import { PromptContextService } from "./artifact/PromptContextService";
-import { WorkspaceSharedContextService } from "./workspace/WorkspaceSharedContextService";
 import { SelectionStore } from "./artifact/SelectionStore";
 import { WebArtifactRuntime } from "./artifact/WebArtifactRuntime";
 import { CronService } from "./cron/CronService";
@@ -528,7 +526,6 @@ let selectionStore: SelectionStore | null = null;
 /** Prompt Context 采集（V3.5 Wave 4E §81/§82）：ACTIVE selection + Domain 内容 → 结构化 UNTRUSTED context */
 let promptContextService: PromptContextService | null = null;
 /** Workspace Shared Context 运行时（Phase 2B）：memories 复用 + 分层 digest 注入 prompt chain */
-let workspaceSharedContextService: WorkspaceSharedContextService | null = null;
 /** Legacy artifact 数据源（3B.2）：session jsonl + artifact-index.json，由 AgentService 提供 */
 let artifactLegacySource: LegacyArtifactSource | null = null;
 installSubagentInvocationEnv();
@@ -2607,69 +2604,6 @@ function registerIpc(): void {
   ipcMain.handle(DbIpc.getSoul, () => agentService.getSoul());
   ipcMain.handle(DbIpc.updateSoul, (_e, partial) => agentService.updateSoul(partial));
 
-  // Workspace Shared Context UI foundation (typed, no raw upsert bypass; single promote chain)
-  ipcMain.handle(WorkspaceIpc.getView, (_e, req: { currentSpaceId?: string | null; taskId?: string | null } | null) => {
-    try {
-      if (!workspaceSharedContextService) {
-        return {
-          currentSpaceId: req?.currentSpaceId ?? null,
-          currentSpaceName: null,
-          parentId: null,
-          parentName: null,
-          isRoot: false,
-          hasParent: false,
-          isStandalone: true,
-          memoryEnabled: false,
-          effectiveArchived: false,
-          ancestorChain: [],
-          blocks: [],
-          grouped: { local: [], inherited: [], promoted: [] },
-          totalCount: 0,
-          message: "服务未就绪",
-        };
-      }
-      const memoryEnabled = agentService.getAppSettings().memoryEnabled;
-      const currentSpaceId = (req?.currentSpaceId ?? null) as string | null;
-      const taskId = (req?.taskId ?? null) as string | null;
-      return workspaceSharedContextService.getView({ currentSpaceId, taskId, memoryEnabled });
-    } catch (err) {
-      return {
-        currentSpaceId: req?.currentSpaceId ?? null,
-        currentSpaceName: null,
-        parentId: null,
-        parentName: null,
-        isRoot: false,
-        hasParent: false,
-        isStandalone: true,
-        memoryEnabled: false,
-        effectiveArchived: false,
-        ancestorChain: [],
-        blocks: [],
-        grouped: { local: [], inherited: [], promoted: [] },
-        totalCount: 0,
-        message: err instanceof Error ? err.message : String(err),
-      };
-    }
-  });
-  ipcMain.handle(WorkspaceIpc.promote, (_e, req: { itemId: string; fromSpaceId: string }) => {
-    try {
-      if (!agentService.getAppSettings().memoryEnabled) {
-        return { ok: false as const, error: "记忆已关闭，共享上下文未启用" };
-      }
-      if (!workspaceSharedContextService) return { ok: false as const, error: "服务未就绪" };
-      if (!req?.itemId || !req?.fromSpaceId) return { ok: false as const, error: "参数缺失" };
-      const result = workspaceSharedContextService.promote(req.itemId, req.fromSpaceId);
-      if (!result.ok) return { ok: false as const, error: result.error };
-      // Promote success: broadcast memoryChanged for parent (renderer refresh)
-      try {
-        broadcastToWindows(DbIpc.memoryChanged, { scope: "space", spaceId: result.targetParentId });
-      } catch {}
-      return { ok: true as const, targetParentId: result.targetParentId, alreadyExisted: result.alreadyExisted };
-    } catch (err) {
-      return { ok: false as const, error: err instanceof Error ? err.message : String(err) };
-    }
-  });
-
   ipcMain.handle(MemoryIpc.list, (_e, request?: import("../shared/memory-kernel").MemoryListRequest | number) => agentService.listKernelMemory(request));
   ipcMain.handle(MemoryIpc.turns, (_e, request?: import("../shared/memory-kernel").MemoryTurnListRequest) => agentService.listKernelMemoryTurns(request));
   ipcMain.handle(MemoryIpc.getTurn, (_e, id: string) => agentService.getKernelMemoryTurn(id));
@@ -3577,8 +3511,6 @@ app.whenReady().then(async () => {
     }
   });
   // 4E：PromptContextService 装配（依赖 Domain 合法读取路径 + SelectionStore）
-  // Workspace Shared Context（Phase 2B）：memories 复用 + 分层 digest 注入 prompt chain（最小接入，保持其它上下文顺序）
-  workspaceSharedContextService = new WorkspaceSharedContextService(db);
   promptContextService = new PromptContextService({
     getArtifact: (artifactId) => {
       if (artifactId === BROWSER_CAPTURE_ARTIFACT_ID && browserHost.url) {
@@ -3608,24 +3540,6 @@ app.whenReady().then(async () => {
     },
     getSelection: () => selectionStore?.getState() ?? { descriptor: null, status: "empty", updatedAt: 0 },
     resolveSelection: (ref) => selectionStore?.resolveSelection(ref) ?? null,
-    getWorkspaceSharedContext: (artifactId) => {
-      try {
-        // 统一 memoryEnabled 门控：两条链语义一致，复用 settings 真相，不引入第二开关
-        if (!agentService.getAppSettings().memoryEnabled) return null;
-        if (artifactId === BROWSER_CAPTURE_ARTIFACT_ID) return null;
-        if (!workspaceSharedContextService) return null;
-        const artifact = artifactDomainService?.get(artifactId) as { taskId?: string } | null | undefined;
-        const taskId = artifact?.taskId ?? null;
-        // standalone / missing artifact -> no workspace context (真实 AppDatabase 链路)
-        if (!taskId) return null;
-        const taskRow = db.getTask(taskId) as { spaceId?: string | null } | undefined;
-        const spaceId = taskRow?.spaceId ?? null;
-        // artifact→task→space 真实链路：artifact 无 taskId 或 task 无 space 视为 standalone，仅 task 级（当前为空）
-        return workspaceSharedContextService.getDigestForTask(taskId, spaceId);
-      } catch {
-        return null;
-      }
-    },
   });
   // 「加入聊天」闭环：发送时 AgentService 经 collectForChat 解析 selection 引用
   agentService.setSelectionContextResolver((refs) =>

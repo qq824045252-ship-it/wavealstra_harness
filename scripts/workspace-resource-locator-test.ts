@@ -18,7 +18,6 @@ import { WorkspaceLibraryBindingService } from "../src/main/workspace/WorkspaceL
 import { WorkspaceResourceLocator } from "../src/main/workspace/WorkspaceResourceLocator";
 import { WorkspaceSemanticProvider, SEMANTIC_DIMENSION, SEMANTIC_MODEL_ID, SEMANTIC_MODEL_VERSION, blobToF32Export, f32ToBlob } from "../src/main/retrieval/WorkspaceSemanticProvider";
 import type { SemanticRuntime } from "../src/main/retrieval/SemanticRuntime";
-import { assembleWorkspaceSharedContext } from "../src/shared/workspace-shared-context";
 import type { SpaceDto } from "../src/shared/agent-ipc";
 
 let passed = 0, failed = 0;
@@ -275,28 +274,6 @@ async function main() {
     ok(!("content" in (hit as any)) && !("body" in (hit as any)) && !("documentText" in (hit as any)), "hit 不含 body/fullContent/documentText");
     const read = lib.readContent(hit.id);
     ok(read.content.includes("真实正文"), "library_read 读真实正文");
-  });
-
-  console.log("== §19.7 Search ≠ Context：搜索前后 WorkspaceSharedContext digest 不变 ==");
-  await withTmpDb(async (db, dir) => {
-    db.createSpace(mkSpace("ws", "WS", null));
-    const lib = new LibraryService(db, { libraryRoot: join(dir, "library") });
-    const binding = new WorkspaceLibraryBindingService(db);
-    const loc = new WorkspaceResourceLocator(db, lib, binding);
-    const proj = "proj-inj";
-    addProject(db, proj);
-    const libSpace = lib.createSpace({ name: "S", projectId: proj } as any);
-    binding.bind("ws", libSpace.id);
-    await mkItem(lib, libSpace.id, "inj", "inject body hello");
-    await lib.flushPendingIndexes();
-    mkTask(db, "t-inj", "ws", proj);
-
-    const sharedInput = () => ({ spaces: [mkSpace("ws", "WS", null)], currentSpaceId: "ws" as string | null, itemsBySpace: {} });
-    const before = assembleWorkspaceSharedContext(sharedInput()).digest;
-    const searchRes = loc.search({ query: "inject", taskId: "t-inj" });
-    ok(searchRes.hits.length > 0, "search 有结果");
-    const after = assembleWorkspaceSharedContext(sharedInput()).digest;
-    eq(before, after, "search 不改变 WorkspaceSharedContext digest");
   });
 
   console.log("== Unified task scope：精确引用在词法/分块/语义排名前限域，未知任务拒绝 ==");

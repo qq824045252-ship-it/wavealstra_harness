@@ -61,8 +61,6 @@ export interface PromptAssemblyInput {
   libraryReadable?: boolean;
   /** 资料库目录摘要（可选；无资料时也可给空段说明） */
   libraryCatalog?: string | null;
-  /** Workspace Shared Context 分层 digest（Task > Current > Parent > Root；同级隔离；archived 默认排除） */
-  workspaceSharedContext?: string | null;
   /** Layer 1 Always-On 常驻准则层（Dots 个人准则 / 普通任务全局偏好），仅在 revision 变化时刷新前缀 */
   pinnedMemoryRules?: string | null;
   /** 工作区根目录显式规则文件（AGENTS.md / CONTEXT.md），确定性加载 */
@@ -449,7 +447,7 @@ export function assemblePrompt(input: PromptAssemblyInput): AssemblyTraceDto {
     );
   }
 
-  const pinnedRulesText = input.pinnedMemoryRules?.trim() || input.workspaceSharedContext?.trim();
+  const pinnedRulesText = input.pinnedMemoryRules?.trim();
   if (input.memoryEnabled && pinnedRulesText) {
     segments.push(
       seg(

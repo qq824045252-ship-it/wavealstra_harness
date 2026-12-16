@@ -617,11 +617,6 @@ export class AgentService {
   /** LLM 用量统一事实表（TTFT/TPS 投影 + 历史回填 + 查询） */
   readonly usageStats: UsageStatsService;
 
-  /** 显式 promote：子级条目 -> immediate parent（幂等，不自动跨级，archived/cycle/missing 校验） */
-  promoteWorkspaceSharedContextItem(itemId: string, fromSpaceId: string): { ok: true; targetParentId: string; alreadyExisted: boolean } | { ok: false; error: string } {
-    return this.libraryWorkspaceContext.promoteSharedContextItem(itemId, fromSpaceId);
-  }
-
   /** 3C：接入 Artifact Domain（register/refresh 由 Domain 负责） */
   setArtifactDomain(service: ArtifactService, coordinator: ArtifactRefreshCoordinator): void {
     this.artifactService = service;

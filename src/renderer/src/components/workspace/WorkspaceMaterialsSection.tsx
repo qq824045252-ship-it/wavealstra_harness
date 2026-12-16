@@ -4,7 +4,6 @@ import type { WorkspaceLibraryBindingItem, WorkspaceLibraryBindingListView } fro
 import type { UnsavedGuard } from "@/lib/workspaceUi";
 import { useAppStore } from "@/store/appStore";
 import { ScopedLibraryManager } from "@/components/pages/library/ScopedLibraryManager";
-import "./WorkspaceMemorySection.css";
 import "./WorkspaceNotesSection.css";
 import "./WorkspaceMaterialsSection.css";
 
