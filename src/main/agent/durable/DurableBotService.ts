@@ -17,7 +17,6 @@ import { existsSync, statSync, readFileSync, rmSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join, extname, resolve, dirname, isAbsolute } from "node:path";
 import { BACKGROUND_CONTEXT as context, withAbortSignal } from "@earendil-works/chord/context";
-import { durableSandboxAssets, type NativeHookStore } from "../hooks/NativeHookStore";
 import { McpOAuthCredentialStore, SessionManager, convertToLlm, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { AgentDeleteUserMessageRequest, AgentRegenerateRequest, AgentRegenerateResult, AgentPromptRequest, AgentPromptResult, AgentSubmissionReceipt, AgentUiPatch, TaskDto, TaskHistoryDto, TaskHistoryTarget, TaskUserQuestionsDto, TaskUserQuestionsQuery } from "../../../shared/agent-ipc";
@@ -138,7 +137,6 @@ export interface DurableBotServiceOptions {
   models: ModelRuntime;
   agentDir: string;
   mcpDir: string;
-  assetsDir?: string;
   resolveCwd: (taskId: string) => string;
   createDotsWorkspace?: () => string;
   validateGatewayWorkspace?: (taskId: string, cwd: string, from?: string) => void;
@@ -150,10 +148,6 @@ export interface DurableBotServiceOptions {
   canReadAnswerEvidence?: (taskId: string, resource: "read" | "library_read") => boolean;
   answerRouting?: Pick<AnswerRoutingService, "prepare" | "hasRulesForTask" | "clearPreparedTurns">;
   dotsAnswerRoutingEnabled?: () => boolean;
-  nativeHooks?: NativeHookStore;
-  nativeImprovement?: import("../hooks/NativeImprovementService").NativeImprovementService;
-  improvementSkillAllowed?: (taskId: string, name: string) => boolean;
-  readHints?: import("../hooks/ReadRecoveryHints").ReadRecoveryHints;
   tools?: (task: TaskDto, cwd: string, recovery: ExternalEffectRecovery) => Promise<DurableDomainTools>;
   mcpSelection?: (task: TaskDto) => readonly string[] | undefined;
   toolAllowed?: (task: TaskDto, name: string) => boolean;
@@ -653,13 +647,6 @@ export class DurableBotService {
       const routing = taskId === DOTS_TASK_ID ? this.options.answerRouting : undefined;
       const runtime = await DurableBotRuntime.open({ directory, cwd, models, initialHistory,
         codeReview: this.options.codeReview && { taskId, workspace: cwd, review: this.options.codeReview },
-        nativeHooks: this.options.nativeHooks && { store: this.options.nativeHooks, readHints: this.options.readHints, cwd, directory,
-          improvement: this.options.nativeImprovement, skillAllowed: name => toolGate.allowed("read") && Boolean(this.options.improvementSkillAllowed?.(taskId, name)),
-          toolAllowed: name => toolGate.allowed(name), scope: () => {
-          const current = db.getTask(taskId);
-          if (!current) throw new Error("Hook 所属任务已不可用");
-          return { taskId, projectId: current.projectId, spaceId: current.spaceId };
-        } },
         answerRouting: routing && {
           enabled: () => this.options.dotsAnswerRoutingEnabled?.() !== false && routing.hasRulesForTask(taskId),
           prepare: (inputId, query, appended) => routing.prepare({ taskId, inputId, query, cwd, appended,

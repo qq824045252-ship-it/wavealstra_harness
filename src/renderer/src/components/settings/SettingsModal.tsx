@@ -38,8 +38,6 @@ import ModesTab from "./ModesTab";
 import MemoryTab from "./MemoryTab";
 import MaterialRetrievalTab from "./MaterialRetrievalTab";
 import DotsSettingsTab from "./DotsSettingsTab";
-import NativeHooksTab from "./NativeHooksTab";
-import NativeImprovementTab from "./NativeImprovementTab";
 import CapabilitiesTab from "./CapabilitiesTab";
 import RemoteAccessTab from "./RemoteAccessTab";
 import ArchivesTab from "./ArchivesTab";
@@ -1578,8 +1576,6 @@ const TAB_TITLE: Record<SettingsTab, string> = {
   personalize: "个性化",
   memory: "记忆",
   dots: "Dots 设置",
-  nativeHooks: "执行钩子",
-  nativeImprovement: "自我改进",
   materialRetrieval: "资料检索",
   archive: "归档管理",
   models: "模型",
@@ -1634,8 +1630,6 @@ export default function SettingsModal({ desktop = false }: { desktop?: boolean }
             {tab === "personalize" && <PersonalizeTab />}
             {tab === "memory" && <MemoryTab />}
             {tab === "dots" && <DotsSettingsTab />}
-            {tab === "nativeHooks" && <NativeHooksTab />}
-            {tab === "nativeImprovement" && <NativeImprovementTab />}
             {tab === "materialRetrieval" && <MaterialRetrievalTab />}
             {tab === "archive" && <ArchivesTab />}
             {tab === "models" && <ModelsTab />}

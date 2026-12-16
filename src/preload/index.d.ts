@@ -509,8 +509,6 @@ export interface PreloadApi {
     detectCloudflared: () => Promise<RemoteCloudflaredStatus>;
   };
   answerRouting: import("../shared/answer-routing").AnswerRoutingApi;
-  nativeHooks: import("../shared/native-hooks").NativeHooksApi;
-  nativeImprovement: import("../shared/native-improvement").NativeImprovementApi;
   materialRetrieval: import("../shared/materialRetrieval").MaterialRetrievalApi;
   memory: {
     list: (request?: MemoryListRequest | number) => Promise<MemoryRecordDto[]>;

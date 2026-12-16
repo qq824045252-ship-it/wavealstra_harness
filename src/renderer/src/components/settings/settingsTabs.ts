@@ -21,8 +21,6 @@ export const SETTINGS_TABS: SettingsTabEntry[] = [
   { id: "memory", glyph: "memory", label: "记忆" },
   { id: "materialRetrieval", glyph: "retrieval", label: "资料检索" },
   { id: "dots", glyph: "pi", label: "Dots 设置" },
-  { id: "nativeHooks", glyph: "hooks", label: "执行钩子" },
-  { id: "nativeImprovement", glyph: "improvement", label: "自我改进" },
   { id: "archive", glyph: "archive", label: "归档管理" },
   { id: "models", glyph: "models", label: "模型" },
   { id: "subagent", glyph: "subagents", label: "子代理设置" },

@@ -21,7 +21,6 @@ import { createDurableArtifactRegistrationTool, registerNativeMutation, withDura
 import { NATIVE_FILE_EVIDENCE_MEMO } from "./DurableEffectRecovery";
 import { withDurableToolCoordination } from "./DurableToolCoordination";
 import { prioritizeInputAfterDeferredGoal } from "./DurableInputFreshness";
-import { DurableNativeHooks, type DurableHookBinding } from "./DurableNativeHooks";
 import { withNativeToolOrigin } from "./DurableToolLifecycle";
 import { nativeExecutionSucceeded, nativeFileReadAttemptSchema, readNativeExecutionReceipt } from "../../../shared/native-execution-receipt";
 import { bindDotsConversationWorkspace, canRebindDurableWorkspace, migrateDurableWorkspace, WorkspaceMigrationBusyError } from "./DurableWorkspaceMigration";
@@ -267,7 +266,6 @@ export function botExtension(
     return { conversationId: String(api.conversationId), runKey, turns: run?.turns ?? 0,
       runInputs: run?.inputs.length ?? 0, latestInput: run?.inputs.at(-1) };
   };
-  const managed = options.nativeHooks && new DurableNativeHooks(options.nativeHooks, storage);
   /** 会话级回答调度静态策略（只作用于请求副本的系统提示词）。 */
   const answerRoutingStatic = new Map<string, string>();
   /** 证据投影只在用户回合入口执行一次；同回合工具续跑复用投影并追加增量消息。 */
@@ -408,7 +406,7 @@ export function botExtension(
         { turns: runScope.turns, maxTurns: agentBudget?.maxTurns });
       const finalObserved = guarded ?? observed;
       const finalChanged = guarded ?? changed;
-      return await managed?.afterTool(call, finalObserved, api, context) ?? finalChanged;
+      return finalChanged;
     },
   };
   const tools = [...native].map(tool => {
@@ -429,7 +427,7 @@ export function botExtension(
       options.beforeToolExecution?.(name, args, cwd);
     }, options.admittingUserInputs, options.codeReview, options.directory) satisfies ToolRegistration;
   });
-  return defineExtension({ name: "mybuddy.bot", tasks: [], tools: managed ? tools.map(tool => managed.wrap(tool)) : tools,
+  return defineExtension({ name: "mybuddy.bot", tasks: [], tools,
     sections: [section("mybuddy", async (input, context) => {
       const child = await input.read.snapshot(DurableSubagentIdentity, input.conversationId, context);
       const consult = await input.read.snapshot(DurableConsultIdentity, input.conversationId, context);
@@ -503,9 +501,7 @@ export function botExtension(
           // 图片窗口必须统计真正发往模型的消息：先摘要压缩，再按活跃 toolResult 判定超限。
           const boundedChild = await projectToolImageWindow(storage, api, context, afterManager, commit);
           const childMessages = boundedChild ?? afterManager;
-          const childHook = await managed?.projectBeforeRequest(childMessages, api, context);
-          const finalChild = childHook?.note ? insertTurnNote(childMessages, childHook.anchor, childHook.note) : childMessages;
-          return boundedChild || projected || childHook?.note || guardNote ? { messages: requestWithHook(finalChild) } : undefined;
+          return boundedChild || projected || guardNote ? { messages: requestWithHook(childMessages) } : undefined;
         }
         const ledger = await evidence?.();
         if (options.evidenceProjection && !ledger) throw new Error("任务的证据校验服务未就绪");
@@ -570,11 +566,9 @@ export function botExtension(
           const withStatic = applyStaticSystemText(messages, staticRuleText);
           if (withStatic) { messages = withStatic; changed = true; }
         }
-        const nativeHook = await managed?.projectBeforeRequest(messages, api, context);
-        const turnNote = [route?.note, nativeHook?.note]
-          .filter((note): note is string => typeof note === "string" && note.length > 0).join("\n\n");
+        const turnNote = route?.note;
         if (turnNote) {
-          messages = insertTurnNote(messages, nativeHook?.anchor ?? route?.anchor, turnNote);
+          messages = insertTurnNote(messages, route?.anchor, turnNote);
           changed = true;
         }
         const validateEvidence = ledger?.captureRequestGuard();
@@ -594,7 +588,6 @@ export function botExtension(
         throw error;
       }
     }, beforeProviderRequest: async (request, api, context) => {
-      await managed?.beforeProviderRequest(api, context);
       const child = await childConversation(api, context);
       identifyModelInvocation({ taskId: options.executionIdentity ? options.executionIdentity.taskId : options.taskId,
         executionScope: options.executionIdentity?.executionScope, conversationId: String(api.conversationId), generationTaskId: api.taskId,
@@ -613,7 +606,6 @@ export function botExtension(
         const skipContinuation = loopGuard.shouldSkipContinuation(responseScope.conversationId, responseScope.runKey);
         await options.foregroundHooks.afterResponse(message, api, context, { skipContinuation });
       }
-      await managed?.beforeFinish(message, api, context);
       const observed=context.abortSignal?modelUsageEvidence.get(options.models)?.get(context.abortSignal):undefined;
       const raw=observed?{...observed}:emptyUsageEvidence();
       try { options.onResponse?.(message, { conversationId: String(api.conversationId), generationTaskId: api.taskId,
@@ -646,8 +638,6 @@ export function botExtension(
       // 用户插话或连续空错误已让本轮进入收尾态：任何续跑都会把已该停止的轮次重新推回循环。
       const scope = await readRunScope(api, context);
       if (loopGuard.shouldSkipContinuation(scope.conversationId, scope.runKey)) return undefined;
-      const note = managed?.continuation(answer);
-      if (note) return { kind: "continue" as const, continue: note };
       if (options.foregroundHooks && !await childConversation(api, context)) return options.foregroundHooks.onYield(answer, api, context);
     }, afterRun: async (run, api, context) => {
       loopGuard.clearConversation(String(api.conversationId));

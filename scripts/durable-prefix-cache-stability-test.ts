@@ -22,7 +22,6 @@ import {
   TOOL_IMAGE_PRUNE_KIND,
 } from "../src/main/agent/durable/DurableToolImageWindow";
 import { defaultAnswerRuleId, defaultDotsSchedulingPolicy } from "../src/shared/answer-routing";
-import { NativeHookStore } from "../src/main/agent/hooks/NativeHookStore";
 
 process.env.MYBUDDY_CACHE_TRACE = "0";
 
@@ -431,110 +430,6 @@ async function main(): Promise<void> {
     assert.equal(countUserImages(requests[9]), 1);
     assertStrictPrefix(requests[8], requests[9], "post-restart turn keeps strict prefix");
     console.log("PASS tool-image hysteresis window bounds multimodal payload, preserves user images, and keeps strict prefix between batches & across restart");
-  }
-
-  // ---------- 4. DurableNativeHooks beforeRequest：当轮提示只附在当前请求，工具续跑前缀稳定，不写回历史 ----------
-  {
-    const requests: Message[][] = [];
-    let step = 0;
-    const models: Models = Object.assign(createModels(), {
-      getModel: () => model,
-      getAuth: async () => undefined,
-      streamSimple: (_m: unknown, input: { messages: readonly Message[] }) => {
-        requests.push(structuredClone([...input.messages]));
-        const stream = createAssistantMessageEventStream();
-        const cur = ++step;
-        queueMicrotask(() => {
-          const response = cur === 1
-            ? toolCallMsg("hook-call-1", "step_probe", { step: 1 }, Date.now())
-            : answer(`hook-reply-${cur}`, Date.now());
-          stream.push({ type: "done", reason: cur === 1 ? "toolUse" : "stop", message: response });
-          stream.end();
-        });
-        return stream;
-      },
-      completeSimple: async () => answer("summary", Date.now()),
-    });
-    const hookStore = new NativeHookStore(join(root, "native-hooks-prefix.db"));
-    const hookTaskId = "native-hook-prefix-task";
-    const published = await hookStore.publish({
-      title: "prefix-check",
-      event: "beforeRequest",
-      actor: "all",
-      tool: "",
-      scope: { kind: "task", id: hookTaskId },
-      script: 'return "ALWAYS_INCLUDE_PROJECT_TAG";',
-      cases: [{ input: {}, expected: "ALWAYS_INCLUDE_PROJECT_TAG" }],
-    });
-    const probeTool = defineTool({
-      name: "step_probe",
-      description: "returns step number",
-      parameters: Type.Object({ step: Type.Number() }),
-      replay: "safe",
-      execute: async (args) => ({ output: [{ type: "text", text: `hook-probe-${args.step}` }] }),
-    });
-    const dir = join(root, "native-hooks-prefix");
-    let runtime = await DurableBotRuntime.open({
-      taskId: hookTaskId,
-      directory: dir,
-      cwd,
-      model: { provider: model.provider, modelId: model.id },
-      models,
-      toolMode: "native",
-      instructions: () => "hook prefix fixture",
-      onSnapshot: () => {},
-      nativeHooks: { store: hookStore, scope: () => ({ taskId: hookTaskId }) },
-      tools: [probeTool],
-    });
-    try {
-      await (await runtime.submit("第一轮带工具", "hook-turn-1", "followUp", { text: "第一轮带工具", displayText: "第一轮带工具", attachments: [] })).wait(context);
-      await (await runtime.submit("第二轮直答", "hook-turn-2", "followUp", { text: "第二轮直答", displayText: "第二轮直答", attachments: [] })).wait(context);
-      await runtime.conversation.waitForIdle(context);
-      const snap = await runtime.refresh();
-      const visibleUsers = snap.messages.filter((m) => m.role === "user").map((m) => m.text);
-      assert.deepEqual(visibleUsers, ["第一轮带工具", "第二轮直答"], "UI history stays clean without native hook projection");
-    } finally {
-      await runtime.close();
-    }
-    // Disable the hook before reopening: Turn 1 & Turn 2 MUST still replay their persisted notes byte-for-byte.
-    hookStore.activate(published.id, published.generation, published.revision, false);
-    runtime = await DurableBotRuntime.open({
-      taskId: hookTaskId,
-      directory: dir,
-      cwd,
-      model: { provider: model.provider, modelId: model.id },
-      models,
-      toolMode: "native",
-      instructions: () => "hook prefix fixture",
-      onSnapshot: () => {},
-      nativeHooks: { store: hookStore, scope: () => ({ taskId: hookTaskId }) },
-      tools: [probeTool],
-    });
-    try {
-      await (await runtime.submit("第三轮停用hook重启后", "hook-turn-3", "followUp", { text: "第三轮停用hook重启后", displayText: "第三轮停用hook重启后", attachments: [] })).wait(context);
-      await runtime.conversation.waitForIdle(context);
-    } finally {
-      await runtime.close();
-      hookStore.close();
-    }
-    // 4 requests: Turn 1 step 1, Turn 1 step 2 (after tool), Turn 2, Turn 3 (after restart + hook disabled)
-    assert.equal(requests.length, 4);
-    // 当轮提示插在本轮 user 输入之后：本轮工具续跑前缀稳定，但不再写回历史，跨回合不重放旧提示。
-    assertStrictPrefix(requests[0], requests[1], "native-hook within-turn tool continuation keeps strict prefix");
-    const userTexts = (index: number) => requests[index]
-      .filter((m) => m.role === "user")
-      .map((m) => (Array.isArray(m.content) ? m.content.map((p) => (p.type === "text" ? p.text : "")).join("") : m.content));
-    assert.equal(userTexts(0).length, 2, "Turn 1 hook note is attached after the current user input");
-    assert.equal(userTexts(0)[0], "第一轮带工具");
-    assert.ok(userTexts(0)[1]?.includes("ALWAYS_INCLUDE_PROJECT_TAG"));
-    assert.deepEqual(userTexts(1), userTexts(0), "Turn 1 tool continuation reuses the same current-turn note");
-    assert.equal(userTexts(2).length, 3, "Turn 2 evaluates the still-enabled hook for its own request only");
-    assert.equal(userTexts(2)[1], "第二轮直答");
-    assert.ok(userTexts(2)[2]?.includes("ALWAYS_INCLUDE_PROJECT_TAG"));
-    assert.deepEqual(userTexts(3), ["第一轮带工具", "第二轮直答", "第三轮停用hook重启后"],
-      "Turn 3 neither replays old hook notes nor injects the disabled hook");
-    assert.ok(!JSON.stringify(userTexts(3)).includes("ALWAYS_INCLUDE_PROJECT_TAG"));
-    console.log("PASS DurableNativeHooks current-turn note keeps within-turn strict prefix without rewriting history");
   }
 
   console.log("\ndurable-prefix-cache-stability: ALL PASS");

@@ -20,8 +20,6 @@ import type { BrowserOpenOptions, BrowserTabInfo, BrowserTabsState } from "../sh
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { AnswerRoutingIpc, type AnswerRoutingApi } from "../shared/answer-routing";
 import { DotsIpc, type DotsApi } from "../shared/dots";
-import { NativeHooksIpc, type NativeHooksApi } from "../shared/native-hooks";
-import { NativeImprovementIpc, type NativeImprovementApi } from "../shared/native-improvement";
 import { MaterialRetrievalIpc, type MaterialRetrievalApi } from "../shared/materialRetrieval";
 import { WorkspaceNotesIpc, type WorkspaceNoteSaveRequest } from "../shared/workspace-notes";
 import { ArchivedContentDeletionIpc, TrashIpc, type ArchivedContentDeletionRequest, type ArchivedContentDeletionResult } from "../shared/archive-deletion";
@@ -831,20 +829,6 @@ const api = {
     getScope: scope => ipcRenderer.invoke(MaterialRetrievalIpc.getScope, scope),
     setScope: (scope, mode) => ipcRenderer.invoke(MaterialRetrievalIpc.setScope, scope, mode),
   } satisfies MaterialRetrievalApi,
-  nativeHooks: {
-    list: () => ipcRenderer.invoke(NativeHooksIpc.list),
-    publish: (draft, base) => ipcRenderer.invoke(NativeHooksIpc.publish, draft, base),
-    activate: (id, generation, revision, enabled) => ipcRenderer.invoke(NativeHooksIpc.activate, id, generation, revision, enabled),
-    receipts: id => ipcRenderer.invoke(NativeHooksIpc.receipts, id),
-  } satisfies NativeHooksApi,
-  nativeImprovement: {
-    report: () => ipcRenderer.invoke(NativeImprovementIpc.report),
-    child: (task,conversation) => ipcRenderer.invoke(NativeImprovementIpc.child,task,conversation),
-    review: () => ipcRenderer.invoke(NativeImprovementIpc.review),
-    apply: (key) => ipcRenderer.invoke(NativeImprovementIpc.apply, key),
-    source: (key,task,conversation,entry) => ipcRenderer.invoke(NativeImprovementIpc.source,key,task,conversation,entry),
-    disable: (key, generation) => ipcRenderer.invoke(NativeImprovementIpc.disable, key, generation),
-  } satisfies NativeImprovementApi,
   dots: {
     open: () => ipcRenderer.invoke(DotsIpc.open),
     newConversation: () => ipcRenderer.invoke(DotsIpc.newConversation),

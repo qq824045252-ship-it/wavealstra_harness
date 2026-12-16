@@ -10,9 +10,6 @@ import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { AgentDoc, configure, createRegistry, defineExtension, defineTool, GenerationTask, Harness, hook, ToolTask, type ToolExecutionApi, type ConversationId, type Storage } from "@earendil-works/pi-durable";
 import { openDurableStorage } from "../src/main/agent/durable/DurableStorage";
 import { readDurableSteerReceipts } from "../src/main/agent/durable/DurableSteerReceipts";
-import { freshHistory, scanImprovementHistory, type Observation } from "../src/main/agent/hooks/ImprovementHistory";
-import { reflectionEvidence } from "../src/main/agent/hooks/ImprovementReflection";
-import type { ImprovementChild } from "../src/shared/native-improvement";
 import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Type } from "typebox";
@@ -423,18 +420,6 @@ try {
       assert.equal(second.receipt.status, "queued");
       assert.equal(first.receipt.entryId, undefined);
       assert.notEqual(first.receipt.submissionId, second.receipt.submissionId);
-      const review = async () => {
-        const children: ImprovementChild[] = [], findings: Observation[] = [];
-        await scanImprovementHistory("test-task",state,freshHistory,(_identity,_history,found) => { findings.push(...found); },
-          () => false,{needsRead:()=>true, save:child=>{children.push(child);}});
-        assert.equal(children.length,1);
-        return {child:children[0]!, findings};
-      };
-      const queuedReview = await review();
-      assert.equal(queuedReview.child.steers,2);
-      assert.equal(queuedReview.child.unansweredSteers,0);
-      assert.equal(queuedReview.child.status,"unknown");
-      assert(!queuedReview.findings.some(f => f.kind === "childSteer"));
       assert.deepEqual(duplicate.receipt, first.receipt);
       assert.equal((await backend.steer(id, "another task cannot steer", "another-task", "wrong-task")).ok, false);
       if (outcome === "cancel") {
@@ -497,20 +482,6 @@ try {
       const reopened = createDurableSubagentIpcBackend((_taskId, childId) => readDurableSteerReceipts(state, childId));
       assert.deepEqual(await reopened.steerReceipts("test-task", id), terminal);
       assert(terminal.every(s => s.origin === "user"));
-      const finalReview = await review();
-      assert.equal(finalReview.child.status,outcome === "answer" ? "completed" : outcome === "fail" ? "failed" : "cancelled");
-      if (outcome.startsWith("cancel")) assert.equal(finalReview.child.stopRequest,"child-panel");
-      assert.equal(finalReview.child.unansweredSteers,outcome === "answer" ? 0 : 2);
-      const missed = finalReview.findings.filter(f => f.kind === "childSteer");
-      if (outcome === "answer") assert.deepEqual(finalReview.findings.filter(f => f.kind==="correction").map(f=>f.source.entry),terminal.map(s=>s.entryId));
-      assert.equal(missed.length,outcome === "fail" ? 2 : 0);
-      if (outcome === "fail") {
-        assert.deepEqual(missed.map(f => f.source.entry),terminal.map(s => s.submissionId));
-        const raw = await reflectionEvidence(state,missed[1]!.source);
-        assert(raw.some(e => e.id === terminal[1]?.submissionId && e.content[0]?.text?.includes("unprocessed")));
-        assert(raw.some(e => e.kind==="parent.result" && e.content[0]?.text==="failed"));
-        assert(finalReview.findings.some(f => f.kind==="childDelivery"));
-      }
     } finally {
       finishAfterRun();
       for (const request of steerProviderRequests) request.respond();

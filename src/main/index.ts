@@ -20,8 +20,6 @@ import { googleWorkspaceService } from "./connectors/GoogleWorkspaceService";
 import "./agent-environment";
 import type { BrowserOpenOptions } from "../shared/browser-tabs";
 import { AnswerRoutingIpc } from "../shared/answer-routing";
-import { NativeHooksIpc } from "../shared/native-hooks";
-import { NativeImprovementIpc } from "../shared/native-improvement";
 import { MaterialRetrievalIpc } from "../shared/materialRetrieval";
 import { getMaterialRetrievalSettings, resolveMaterialRetrievalScope, setMaterialRetrievalScope, setMaterialRetrievalSettings } from "./library/MaterialRetrievalSettings";
 import { WorkspaceNotesIpc } from "../shared/workspace-notes";
@@ -2845,16 +2843,6 @@ function registerIpc(): void {
   ipcMain.handle(MemoryIpc.resolveCandidate, (_e, id: string, decision: "approve" | "reject") => agentService.resolveKernelMemoryCandidate(id, decision));
   ipcMain.handle(MemoryIpc.stats, () => agentService.kernelMemoryStats());
   ipcMain.handle(AnswerRoutingIpc.list, () => agentService.answerRouting.list());
-  ipcMain.handle(NativeHooksIpc.list, () => agentService.nativeHooks.list());
-  ipcMain.handle(NativeImprovementIpc.report, () => agentService.nativeImprovement.report());
-  ipcMain.handle(NativeImprovementIpc.child, (_e, task, conversation) => agentService.nativeImprovement.child(task,conversation));
-  ipcMain.handle(NativeImprovementIpc.review, () => agentService.nativeImprovement.review());
-  ipcMain.handle(NativeImprovementIpc.apply, (_e, key) => agentService.nativeImprovement.apply(key));
-  ipcMain.handle(NativeImprovementIpc.source, (_e, key, task, conversation, entry) => agentService.nativeImprovement.source(key,task,conversation,entry));
-  ipcMain.handle(NativeImprovementIpc.disable, (_e, key, generation) => agentService.nativeImprovement.disable(key, generation));
-  ipcMain.handle(NativeHooksIpc.publish, (_e, draft, base) => agentService.nativeHooks.publish(draft, base));
-  ipcMain.handle(NativeHooksIpc.activate, (_e, id, generation, revision, enabled) => agentService.nativeHooks.activate(id, generation, revision, enabled));
-  ipcMain.handle(NativeHooksIpc.receipts, (_e, id) => agentService.nativeHooks.receipts(id));
   ipcMain.handle(MaterialRetrievalIpc.getSettings, () => getMaterialRetrievalSettings(db));
   ipcMain.handle(MaterialRetrievalIpc.setSettings, async (event, patch) => {
     requireMaterialRetrievalWindow(event);
@@ -3936,7 +3924,6 @@ app.whenReady().then(async () => {
         dedupeKey: `automation:${summary.jobId}:run:${summary.runId}:terminal`,
       });
     },
-    agentService.nativeImprovement,
     event => notificationService.publish({
       type:"reminder.due", level:"info", title:event.jobName, body:"定时跟进已到期。你可以让 Dots 继续处理。",
       sourceType:"automation", sourceId:event.jobId, taskId:DOTS_TASK_ID,

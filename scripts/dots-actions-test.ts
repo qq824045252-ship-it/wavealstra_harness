@@ -636,17 +636,6 @@ try {
     assert.equal(text, manualReport);
   }
   assert(!(await success({action:"deliveries",targetTaskId:task.id,query:"批次 B882 净额"})).results.length);
-  const reviewed = await agent.nativeImprovement.review();
-  assert(reviewed.items.some(item => item.pathHint?.includes("weekly/index.txt") && item.sources.some(source => source.taskId === manualId)));
-  console.log("PASS user-created native task: standalone result and registered snapshot search, original task link, isolated scope and native weekly experience");
-  const experience = reviewed.items.find(item => item.pathHint?.includes("weekly/index.txt") && item.sources.some(source => source.taskId === learning.id));
-  assert(experience, "weekly learning reads the Dots worker's matched native failure and success");
-  assert(experience.sources.some(source => source.actor === "main" && source.trigger > source.input && source.entry > source.trigger));
-  assert.deepEqual(agent.listKernelMemoryTurns({taskId:learning.id}),[], "worker prose is not a user memory turn");
-  const hint = await agent.nativeImprovement.readHints.suggest(learning.id,folder,"index.txt","verify","reuse","test");
-  assert(hint?.includes("weekly/index.txt"),"verified task-scoped experience can be reused");
-  assert.equal(await agent.nativeImprovement.readHints.suggest(task.id,folder,"index.txt","verify","other","test"),undefined);
-  console.log("PASS Dots ordinary worker: weekly native repair evidence, scoped reusable path hint, zero personal-memory turns");
   const child = await success({action:"create_space", spaceId:space.id, name:"新报价"}, 2);
   assert.equal(child.parentId, space.id);
   assert.equal(child.path, join(folder,"新报价"));

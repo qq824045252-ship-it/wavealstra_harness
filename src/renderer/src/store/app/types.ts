@@ -39,8 +39,6 @@ export type SettingsTab =
   | "memory"
   | "materialRetrieval"
   | "dots"
-  | "nativeHooks"
-  | "nativeImprovement"
   | "archive"
   | "models"
   | "subagent"

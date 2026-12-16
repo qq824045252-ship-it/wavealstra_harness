@@ -83,8 +83,6 @@ const GUI_TESTS = new Set([
   "test:dots-desktop", // isolated Electron Dots conversation and source artifact preview
   "test:dots-own-tasks-desktop", // actual all-tasks popup: my own tasks beside a Dots delegation
   "test:answer-routing-dev", // Electron settings, memory promotion, persistence and matching
-  "test:native-hooks-dev", // Electron settings, version switching and a native tool receipt
-  "test:native-improvement-dev", // Weekly review controls, scoped publication and withdrawal in Electron
   "test:workspace-files-sort-desktop", // real Electron workspace tree + production filesystem A/B
   "test:usage-dashboard-dev", // actual pnpm dev app, isolated synthetic usage ledger
   "test:browser-tabs-ui",
@@ -304,7 +302,6 @@ const KNOWN_HEADLESS_RED = new Set([
  * 显式清单优先于下面的命名兜底，否则它们会被 `^test:browser-` 之类正则误伤。
  */
 const HEADLESS_TESTS = new Set([
-  "test:improvement-release", "test:native-improvement", "test:improvement-weekly-report", "test:improvement-delivery-contract", "test:native-hooks",
   "test:gateway-conversation",
   "test:deepseek-connection",
   "test:deepseek-search",

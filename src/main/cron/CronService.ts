@@ -111,7 +111,6 @@ export class CronService {
       error?: string;
       message?: string;
     }) => void,
-    private readonly weeklyMaintenance?: {start(): void; stopSchedule(): void},
     private readonly dotsReminderSink?: (event: { jobId: string; jobName: string; occurrence: number }) => void,
   ) {
     db.connection.exec(`CREATE TABLE IF NOT EXISTS cron_run_inputs (
@@ -145,7 +144,6 @@ export class CronService {
     this.started = true;
     this.stopped = false;
     this.dotsSuspended = false;
-    this.weeklyMaintenance?.start();
     const jobs = this.db.listCronJobs();
     for (const job of jobs) {
       if (job.sourceTaskId === DOTS_TASK_ID && job.restartPolicy === "pause" && !job.reminder && job.cancelledAt === undefined)
@@ -178,7 +176,6 @@ export class CronService {
 
   stop(): void {
     this.stopped = true;
-    this.weeklyMaintenance?.stopSchedule();
     this.started = false;
     for (const id of this.revisions.keys()) this.disarm(id);
   }

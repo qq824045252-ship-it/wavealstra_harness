@@ -179,10 +179,6 @@ import type { PromptRunState } from "./PromptRunRegistry";
 import { PromptExecutionCoordinator } from "./PromptExecutionCoordinator";
 import { PromptSubmissionCoordinator } from "./PromptSubmissionCoordinator";
 import { AnswerRoutingService, answerTeachingSchema, type AnswerEvidenceScope } from "./AnswerRoutingService";
-import { NativeHookStore, durableSandboxAssets } from "./hooks/NativeHookStore";
-import { NativeImprovementService } from "./hooks/NativeImprovementService";
-import { ImprovementKnowledge } from "./hooks/ImprovementKnowledge";
-import { reflectionPrompt } from "./hooks/ImprovementReflection";
 import { artifactKindForFile, diffWorkspaceSnapshot, isGeneratedWorkspacePath, previewWorkspaceFile, snapshotWorkspace } from "../workspace/WorkspaceService";
 import type { ArtifactService } from "../artifact/ArtifactService";
 import type { ArtifactRefreshCoordinator } from "../artifact/ArtifactRefreshCoordinator";
@@ -642,9 +638,6 @@ export class AgentService {
   private readonly memoryService: MemoryService;
   private latestAutomaticRecall?: import("../../shared/memory-kernel").AutomaticRecallReceipt;
   readonly answerRouting: AnswerRoutingService;
-  readonly nativeHooks = new NativeHookStore(join(getMyBuddyDir(), "native-hooks.sqlite"),
-    () => durableSandboxAssets(typeof __dirname === "string" ? __dirname : undefined));
-  readonly nativeImprovement: NativeImprovementService;
   private readonly memoryPipeline: MemoryPipelineManager;
   private readonly sagHooks: SagSourceHooks;
   private readonly memoryBatchTimers = new Map<string, NodeJS.Timeout>();
@@ -795,79 +788,6 @@ export class AgentService {
     dependencies: { models?: ModelRuntime } = {},
   ) {
     this.modelRuntime = dependencies.models ?? null;
-    let improvementKnowledge: ImprovementKnowledge | undefined;
-    this.nativeImprovement = new NativeImprovementService(db, this.nativeHooks, join(getMyBuddyDir(), "native-improvement.sqlite"), Date.now, {
-      scope: taskId => {
-        const settings = this.settingsStore.read(), task = this.db.getTask(taskId);
-        // Memory off means no background attribution spend; scanning and draft
-        // rules stay available, and the Dots resident task is no longer clamped
-        // to read-write mode.
-        if (!settings.memoryEnabled || !task || !this.modelRuntime || this.memoryDisposed) return;
-        const bot = botMemorySource(this.db,taskId);
-        if (bot && !this.workHostAuthority.isAuthority()) return;
-        const model = (taskId === DOTS_TASK_ID ? this.configuredDotsModelId()
-          : (bot && this.botSettings.get(bot.bot_id).modelId) || task.modelId) || settings.defaultModelId || this.readSettingsDefaultModelId();
-        return model ? JSON.stringify([taskId,task.projectId,task.spaceId,bot,model,this.memorySourceEpoch]) : undefined;
-      },
-      complete: async (taskId, input, signal) => {
-        const bot = botMemorySource(this.db,taskId);
-        const fallbackModelId = this.readSettingsDefaultModelId() || this.settingsStore.read().defaultModelId;
-        const id = (taskId === DOTS_TASK_ID ? this.configuredDotsModelId()
-          : (bot && this.botSettings.get(bot.bot_id).modelId) || this.db.getTask(taskId)?.modelId) || fallbackModelId;
-        const model = (id ? await this.resolveEnabledModel(id) : undefined)
-          ?? (fallbackModelId && fallbackModelId !== id ? await this.resolveEnabledModel(fallbackModelId) : undefined);
-        if (!model || !this.modelRuntime) throw new Error("来源会话及默认模型均尚未启用");
-        const settings = createAgentSettingsManager(process.cwd(), getMyBuddyDir());
-        const response = await withModelInvocationSettings(settings, () => this.modelRuntime!.completeSimple(model, {
-          systemPrompt: reflectionPrompt, messages: [{ role: "user", content: JSON.stringify(input), timestamp: Date.now() }],
-        }, { maxTokens: Math.min(model.maxTokens || 4096, 4096), reasoning: "low", cacheRetention: "none", signal }));
-        if (response.stopReason !== "stop") throw new Error(response.errorMessage || "归因未完整返回");
-        return response.content.flatMap(p => p.type === "text" ? [p.text] : []).join("\n");
-      },
-    }, () => {
-      if (this.memoryDisposed || !this.settingsStore.read().memoryEnabled || !this.memoryService) return;
-      return improvementKnowledge ??= new ImprovementKnowledge(join(getMyBuddyDir(), "native-improvement-knowledge"), this.memoryService);
-    }, {
-      apply: ({ key, title, content, scope }) => {
-        if (!this.settingsStore.read().memoryEnabled) throw new Error("记忆功能未开启，无法采纳为长期规则");
-        // Adoption binds to the finding's own project/workspace when the source task belongs to one,
-        // keeping Dots isolated on task:mybuddy-dots and standalone tasks on their own task scope.
-        let scopeType: "project" | "workspace" | "task" = scope.kind === "project" ? "project"
-          : scope.kind === "workspace" ? "workspace"
-          : "task";
-        let scopeId = scope.id;
-        if (scopeType === "task" && scope.id !== DOTS_TASK_ID) {
-          const sourceTask = this.db.getTask(scope.id);
-          if (sourceTask?.projectId) {
-            scopeType = "project";
-            scopeId = sourceTask.projectId;
-          } else if (sourceTask?.spaceId) {
-            scopeType = "workspace";
-            scopeId = sourceTask.spaceId;
-          }
-        }
-        const created = this.memoryService.create({
-          kind: "constraint",
-          title,
-          content,
-          importance: 3,
-          confidence: 0.95,
-          explicit: true,
-          sourceType: "user",
-          sourceTaskId: scope.kind === "task" ? scope.id : undefined,
-          scopeType,
-          scopeId,
-          metadata: { improvementRuleKey: key },
-        });
-        this.notifyMemoryChanged({ scope: "settings" });
-        return { id: created.id };
-      },
-      forget: (memoryId) => {
-        try { this.memoryService.forget(memoryId); } catch { /* already forgotten */ }
-        this.notifyMemoryChanged({ scope: "settings" });
-      },
-      isActive: (memoryId) => this.memoryService.get(memoryId)?.status === "active",
-    });
     this.expertBindings = new TaskExpertBindingService(db, this.expertsService, {
       resolveSkillDirectory: (id) => {
         const skill = this.skillsService.listInstalled().find(item => item.id === id || item.name === id);
@@ -1648,21 +1568,6 @@ export class AgentService {
       (taskId, childId) => this.durableBots?.subagentSteerReceipts(taskId, childId) ?? Promise.resolve([]),
     ));
     this.durableBots = new DurableBotService(isolateGatewayConversations({
-      nativeHooks: this.nativeHooks,
-      nativeImprovement: this.nativeImprovement,
-      improvementSkillAllowed: (taskId, name) => {
-        const task = this.db.getTask(taskId);
-        if (!task) return false;
-        const welcomeMode = resolveWelcomeMode(task.welcomeMode);
-        const profile = this.modeProfiles.getProfile(welcomeMode);
-        const preset = resolveModePreset(profile.policy, task.modePresetId);
-        const resolved = resolveRuntimeContextPolicy({ welcomeMode, profile, projectContext: null, preset,
-          expertId: this.expertBindings.active(taskId)?.sourceExpertId ?? task.expertId,
-          connectorIds: this.expertConnectorIds(taskId),
-          ...this.runtimeCapabilityAvailability(task.expertId, undefined, taskId) });
-        return resolveSkillCapability(name, resolved.skillPolicySources, { welcomeMode }).enabled;
-      },
-      readHints: this.nativeImprovement.readHints,
       answerRouting: this.answerRouting,
       dotsAnswerRoutingEnabled: () => this.settingsStore.read().dotsSettings?.answerRouting !== false,
       canReadAnswerEvidence: (taskId, resource) => taskId === DOTS_TASK_ID && Boolean(this.db.getTask(taskId))
@@ -1670,7 +1575,6 @@ export class AgentService {
         && !this.db.isTaskEffectiveArchived(taskId) && this.db.getTaskExecutionWorkspaceState(taskId)?.state !== "trashed",
       expertBindings: this.expertBindings,
       db: this.db, codeReview: this.codeReview, models: this.durableModels, agentDir: getMyBuddyDir(), mcpDir: getMcpDir(),
-      assetsDir: typeof __dirname === "string" ? __dirname : undefined,
       resolveCwd: id => this.resolveTaskExecutionWorkspaceCwd(id),
       createDotsWorkspace: () => {
         const selected = this.settingsStore.read().dotsSettings?.workspaceRoot;
@@ -2542,8 +2446,6 @@ export class AgentService {
   }
   async closeDurableBots(): Promise<void> {
     await this.durableBots?.close();
-    await this.nativeImprovement.close();
-    this.nativeHooks.close();
   }
 
   async runGatewayTurn(request: GatewayBotTurnRequest): Promise<string> {

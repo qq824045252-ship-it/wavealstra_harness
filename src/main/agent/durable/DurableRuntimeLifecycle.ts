@@ -21,7 +21,6 @@ import { createDurableArtifactRegistrationTool, registerNativeMutation, withDura
 import { NATIVE_FILE_EVIDENCE_MEMO } from "./DurableEffectRecovery";
 import { withDurableToolCoordination } from "./DurableToolCoordination";
 import { prioritizeInputAfterDeferredGoal } from "./DurableInputFreshness";
-import { DurableNativeHooks, type DurableHookBinding } from "./DurableNativeHooks";
 import { withNativeToolOrigin } from "./DurableToolLifecycle";
 import { nativeExecutionSucceeded, nativeFileReadAttemptSchema, readNativeExecutionReceipt } from "../../../shared/native-execution-receipt";
 import { bindDotsConversationWorkspace, canRebindDurableWorkspace, migrateDurableWorkspace, WorkspaceMigrationBusyError } from "./DurableWorkspaceMigration";
@@ -159,7 +158,6 @@ export interface DurableBotOptions {
   initialHistory?: { messages: readonly Message[]; context: readonly Message[] } | (() => Promise<{ messages: readonly Message[]; context: readonly Message[] } | undefined>);
   initialBranch?: DurableBranchSeed;
   toolHooks?: Partial<ToolHooks>;
-  nativeHooks?: DurableHookBinding;
   foregroundHooks?: DurableDomainTools["foregroundHooks"];
   toolAllowed?: (name: string) => boolean;
   readonlyShell?: () => boolean;
