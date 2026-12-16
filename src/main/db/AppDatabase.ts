@@ -17,6 +17,12 @@ import { retireWorkBudget } from "./work-budget-retirement";
 import { retireWorkEffectBlockers } from "./work-effect-retirement";
 import { parseCronExecution } from "../../shared/cron-execution";
 import { isGatewayBotTaskId } from "../../shared/gateway-task";
+import {
+  intersectCapabilityWhitelists,
+  normalizeCapabilityWhitelist,
+  parseWhitelistJson,
+  type CapabilityWhitelistDto,
+} from "../../shared/workspace-capability-whitelist";
 import { WorkspacePathError } from "../workspace/WorkspacePathError";
 import { EXECUTION_ATTEMPT_SCHEMA } from "../agent/ExecutionAttemptRepository";
 import { randomUUID } from "node:crypto";
@@ -148,6 +154,8 @@ interface SpaceRow {
   name: string;
   path: string | null;
   archived: number;
+  enabled_skills_json: string | null;
+  enabled_mcp_providers_json: string | null;
   parent_id: string | null;
   sort_order: number;
   created_at: number;
@@ -156,8 +164,9 @@ interface SpaceRow {
   icon_color: string | null;
 }
 
-const SELECT_SPACES = `SELECT id, name, path, archived, parent_id, sort_order, created_at,
-  updated_at, workspace_icons.shape AS icon_shape, workspace_icons.color AS icon_color
+const SELECT_SPACES = `SELECT id, name, path, archived, enabled_skills_json, enabled_mcp_providers_json,
+  parent_id, sort_order, created_at, updated_at,
+  workspace_icons.shape AS icon_shape, workspace_icons.color AS icon_color
   FROM spaces LEFT JOIN workspace_icons ON workspace_icons.workspace_id = spaces.id`;
 
 /**
@@ -1421,6 +1430,8 @@ export class AppDatabase {
     const projectNames = new Set(projectColumns.map((c) => c.name));
     if (!projectNames.has("goal")) this.db.exec("ALTER TABLE projects ADD COLUMN goal TEXT");
     if (!projectNames.has("current_stage")) this.db.exec("ALTER TABLE projects ADD COLUMN current_stage TEXT");
+    if (!projectNames.has("enabled_skills_json")) this.db.exec("ALTER TABLE projects ADD COLUMN enabled_skills_json TEXT");
+    if (!projectNames.has("enabled_mcp_providers_json")) this.db.exec("ALTER TABLE projects ADD COLUMN enabled_mcp_providers_json TEXT");
 
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS project_context_pins (
@@ -1975,6 +1986,8 @@ export class AppDatabase {
         path TEXT,
         parent_id TEXT,
         sort_order INTEGER NOT NULL DEFAULT 0,
+        enabled_skills_json TEXT,
+        enabled_mcp_providers_json TEXT,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
@@ -2105,7 +2118,9 @@ export class AppDatabase {
         updated_at INTEGER NOT NULL,
         archived INTEGER NOT NULL DEFAULT 0,
         resource_budget_chars INTEGER NOT NULL DEFAULT 128000,
-        template_id TEXT
+        template_id TEXT,
+        enabled_skills_json TEXT,
+        enabled_mcp_providers_json TEXT
       );
 
       CREATE TABLE IF NOT EXISTS project_notes (
@@ -2353,6 +2368,12 @@ export class AppDatabase {
     const spaceColumnNames = new Set(spaceColumns.map((column) => column.name));
     if (!spaceColumnNames.has("archived")) {
       this.db.exec("ALTER TABLE spaces ADD COLUMN archived INTEGER NOT NULL DEFAULT 0");
+    }
+    if (!spaceColumnNames.has("enabled_skills_json")) {
+      this.db.exec("ALTER TABLE spaces ADD COLUMN enabled_skills_json TEXT");
+    }
+    if (!spaceColumnNames.has("enabled_mcp_providers_json")) {
+      this.db.exec("ALTER TABLE spaces ADD COLUMN enabled_mcp_providers_json TEXT");
     }
 
     // 任务归档：同样只做标记；upsertTask 的 ON CONFLICT 不触碰该列，归档状态不丢。
@@ -2677,6 +2698,8 @@ export class AppDatabase {
       createdAt: r.created_at,
       effectiveArchived,
       pathMissing: Boolean(r.path) && !isExistingDirectory(r.path),
+      enabledSkills: parseWhitelistJson(r.enabled_skills_json),
+      enabledMcpProviders: parseWhitelistJson(r.enabled_mcp_providers_json),
     };
   }
 
@@ -2767,6 +2790,51 @@ export class AppDatabase {
     this.db.prepare(`INSERT INTO workspace_icons (workspace_id, shape, color) VALUES (?, ?, ?)
       ON CONFLICT(workspace_id) DO UPDATE SET shape = excluded.shape, color = excluded.color`).run(id, shape, color);
     return { shape, color };
+  }
+
+  /** Per-workspace allowlists; missing rows/columns read as null (unrestricted). */
+  getSpaceCapabilityWhitelist(spaceId: string): CapabilityWhitelistDto {
+    const row = this.db.prepare("SELECT enabled_skills_json, enabled_mcp_providers_json FROM spaces WHERE id=?")
+      .get(spaceId) as { enabled_skills_json: string | null; enabled_mcp_providers_json: string | null } | undefined;
+    return {
+      enabledSkills: parseWhitelistJson(row?.enabled_skills_json),
+      enabledMcpProviders: parseWhitelistJson(row?.enabled_mcp_providers_json),
+    };
+  }
+
+  getProjectCapabilityWhitelist(projectId: string): CapabilityWhitelistDto {
+    const row = this.db.prepare("SELECT enabled_skills_json, enabled_mcp_providers_json FROM projects WHERE id=?")
+      .get(projectId) as { enabled_skills_json: string | null; enabled_mcp_providers_json: string | null } | undefined;
+    return {
+      enabledSkills: parseWhitelistJson(row?.enabled_skills_json),
+      enabledMcpProviders: parseWhitelistJson(row?.enabled_mcp_providers_json),
+    };
+  }
+
+  setSpaceCapabilityWhitelist(spaceId: string, whitelist: CapabilityWhitelistDto): void {
+    const normalized = normalizeCapabilityWhitelist(whitelist);
+    const result = this.db.prepare(`UPDATE spaces SET enabled_skills_json=?, enabled_mcp_providers_json=?, updated_at=? WHERE id=?`)
+      .run(normalized.enabledSkills === null ? null : JSON.stringify(normalized.enabledSkills),
+        normalized.enabledMcpProviders === null ? null : JSON.stringify(normalized.enabledMcpProviders), Date.now(), spaceId);
+    if (result.changes === 0) throw new Error("空间不存在");
+  }
+
+  setProjectCapabilityWhitelist(projectId: string, whitelist: CapabilityWhitelistDto): void {
+    const normalized = normalizeCapabilityWhitelist(whitelist);
+    const result = this.db.prepare(`UPDATE projects SET enabled_skills_json=?, enabled_mcp_providers_json=?, updated_at=? WHERE id=?`)
+      .run(normalized.enabledSkills === null ? null : JSON.stringify(normalized.enabledSkills),
+        normalized.enabledMcpProviders === null ? null : JSON.stringify(normalized.enabledMcpProviders), Date.now(), projectId);
+    if (result.changes === 0) throw new Error("项目不存在");
+  }
+
+  /** Task-effective whitelist from its space and project; null means use the global enabled set. */
+  getEffectiveCapabilityWhitelist(spaceId?: string | null, projectId?: string | null): CapabilityWhitelistDto {
+    const space = spaceId ? this.getSpaceCapabilityWhitelist(spaceId) : { enabledSkills: null, enabledMcpProviders: null };
+    const project = projectId ? this.getProjectCapabilityWhitelist(projectId) : { enabledSkills: null, enabledMcpProviders: null };
+    return {
+      enabledSkills: intersectCapabilityWhitelists(space.enabledSkills, project.enabledSkills),
+      enabledMcpProviders: intersectCapabilityWhitelists(space.enabledMcpProviders, project.enabledMcpProviders),
+    };
   }
 
   /** 按 id 取空间；不存在返回 undefined */

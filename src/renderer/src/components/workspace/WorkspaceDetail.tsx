@@ -9,6 +9,7 @@ import WorkspaceMemorySection from "./WorkspaceMemorySection";
 import WorkspaceLibraryBindingsSection from "./WorkspaceLibraryBindingsSection";
 import WorkspaceNotesSection from "./WorkspaceNotesSection";
 import WorkspaceFilesStandalone from "./WorkspaceFilesStandalone";
+import WorkspaceCapabilityWhitelistSection from "./WorkspaceCapabilityWhitelistSection";
 import TerminalView from "@/components/artifact/TerminalView";
 import TerminalTabsBar from "@/components/artifact/TerminalTabsBar";
 import BlueprintCaptureDialog from "@/components/blueprint/BlueprintCaptureDialog";
@@ -28,6 +29,7 @@ const WORKSPACE_NAVIGATION = [
     { id: "memory", label: "记忆" },
     { id: "context", label: "上下文" },
     { id: "library", label: "资料" },
+    { id: "capabilities", label: "能力白名单" },
     { id: "files", label: "文件" },
   ] },
   { label: "工作区工具", items: [
@@ -247,6 +249,7 @@ export default function WorkspaceDetail(): React.JSX.Element | null {
       {tab === "context" && <WorkspaceSharedContextSection currentSpaceId={space.id} />}
       {guardError && <div className="workspace-memory-error" role="alert">{guardError}</div>}
       {tab === "library" && <WorkspaceLibraryBindingsSection key={space.id} currentSpaceId={space.id} onRegisterUnsaved={(guard) => { materialGuard.current = guard; }} onChanged={() => setMaterialsVersion((version) => version + 1)} />}
+      {tab === "capabilities" && <WorkspaceCapabilityWhitelistSection key={space.id} workspaceId={space.id} />}
       {tab === "files" && <WorkspaceFilesStandalone spaceId={space.id} />}
       {tab === "terminal" && (
         <div className="workspace-terminal-pane">

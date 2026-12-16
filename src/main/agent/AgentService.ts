@@ -130,7 +130,8 @@ import type {
   ExternalWriteDecision,
 } from "../../shared/external-write";
 import { McpRuntimeService } from "../mcp/McpRuntimeService";
-import { applyMcpLoadoutSelection } from "../mcp/McpModeFilter";
+import { applyMcpLoadoutSelection, applyMcpProviderWhitelist } from "../mcp/McpModeFilter";
+import { capabilityWhitelistAllows } from "../../shared/workspace-capability-whitelist";
 import { ConnectorService } from "../connectors/ConnectorService";
 import { ExpertService } from "../experts/ExpertService";
 import { TaskExpertBindingService } from "../experts/TaskExpertBindingService";
@@ -2097,7 +2098,10 @@ export class AgentService {
     const workspaceContextFingerprint = task.id === DOTS_TASK_ID
       ? "none"
       : readWorkspaceContextFile(task.cwd, task.welcomeMode)?.fingerprint ?? "none";
-    const key = JSON.stringify([task.welcomeMode, task.projectId, task.spaceId, task.cwd, task.modePresetId, task.expertId, task.permissionMode, connectorIds, this.expertBindings.active(task.id)?.revision, pinnedFingerprint, workspaceContextFingerprint]);
+    const capabilityWhitelistFingerprint = task.id === DOTS_TASK_ID
+      ? "dots"
+      : JSON.stringify(this.db.getEffectiveCapabilityWhitelist(task.spaceId, task.projectId));
+    const key = JSON.stringify([task.welcomeMode, task.projectId, task.spaceId, task.cwd, task.modePresetId, task.expertId, task.permissionMode, connectorIds, this.expertBindings.active(task.id)?.revision, pinnedFingerprint, workspaceContextFingerprint, capabilityWhitelistFingerprint]);
     const cached = this.durableAssemblies.get(task.id);
     if (cached?.key === key) {
       this.durableAssemblyMemo.set(task, cached.assembly);
@@ -2235,7 +2239,7 @@ export class AgentService {
     const modes = profiles.map(({ id, labelZh }) => {
       const profile = this.modeProfiles.getProfile(id);
       const { capabilities, skillFilter, mcpFilter } = this.assembleModePreview({
-        spaceId, cwd, welcomeMode: id, connectorIds: activeConnectors.map(item => item.id),
+        spaceId, cwd, welcomeMode: id, connectorIds: activeConnectors.map(item => item.id), ignoreWorkspaceWhitelist: true,
       });
       for (const item of capabilities ?? []) if (item.kind === "connector" && item.enabled) eligibleConnectors.add(item.id);
       return { id, label: labelZh, presets: (profile.policy.presets ?? []).map(({ id, label }) => ({ id, label })),
@@ -3639,6 +3643,9 @@ export class AgentService {
     req = { ...req, connectorIds: this.expertConnectorIds(req.taskId, req.connectorIds) };
     const welcomeMode = resolveWelcomeMode(req.welcomeMode);
     const profile = this.modeProfiles.getProfile(welcomeMode);
+    const capabilityWhitelist = req.taskId === DOTS_TASK_ID || req.ignoreWorkspaceWhitelist
+      ? { enabledSkills: null, enabledMcpProviders: null }
+      : this.db.getEffectiveCapabilityWhitelist(req.spaceId, req.projectId);
     // 预览同样走 preset 合成，保证与 createSession 一致
     const preset = resolveModePreset(profile.policy, req.modePresetId);
     const projectContext = null;
@@ -3702,6 +3709,8 @@ export class AgentService {
       : null;
     const skills = runtimeSkills.dtos
       .filter((skill) => !selectedSkillIds || selectedSkillIds.has(skill.id.toLowerCase()))
+      .filter((skill) => capabilityWhitelistAllows(skill.id, capabilityWhitelist.enabledSkills)
+        || capabilityWhitelistAllows(skill.name, capabilityWhitelist.enabledSkills))
       .map((skill) => ({
         id: skill.id,
         name: skill.name,
@@ -3713,7 +3722,10 @@ export class AgentService {
       effProfile.policy.mcpPolicy,
       resolvedContext.mcpPolicySources,
     );
-    const mcpPreview = applyMcpLoadoutSelection(policyMcpPreview, this.boundMcpSelection(req.taskId, loadoutSelection?.mcpIds));
+    const mcpPreview = applyMcpProviderWhitelist(
+      applyMcpLoadoutSelection(policyMcpPreview, this.boundMcpSelection(req.taskId, loadoutSelection?.mcpIds)),
+      capabilityWhitelist.enabledMcpProviders,
+    );
     const capabilityTrace: ResolvedCapabilityDto[] = [
       ...(expertDecision ? [expertDecision] : []),
       ...effectiveConnectorDecisions,

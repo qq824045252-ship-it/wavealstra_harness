@@ -22,6 +22,7 @@ import { AnswerRoutingIpc } from "../shared/answer-routing";
 import { MaterialRetrievalIpc } from "../shared/materialRetrieval";
 import { getMaterialRetrievalSettings, resolveMaterialRetrievalScope, setMaterialRetrievalScope, setMaterialRetrievalSettings } from "./library/MaterialRetrievalSettings";
 import { WorkspaceNotesIpc } from "../shared/workspace-notes";
+import { WorkspaceCapabilityIpc, normalizeCapabilityWhitelist } from "../shared/workspace-capability-whitelist";
 import { WorkspaceNotesService } from "./workspace/WorkspaceNotesService";
 import { ExecutionFailureRepository } from "./agent/ExecutionFailureRepository";
 import type { HtmlEditService } from "./html-edit/HtmlEditService";
@@ -2436,6 +2437,19 @@ function registerIpc(): void {
   const workspaceNotes = new WorkspaceNotesService(db);
   ipcMain.handle(WorkspaceNotesIpc.read, (_e, workspaceId: string) => workspaceNotes.read(workspaceId));
   ipcMain.handle(WorkspaceNotesIpc.save, (_e, request: import("../shared/workspace-notes").WorkspaceNoteSaveRequest) => workspaceNotes.save(request));
+  ipcMain.handle(WorkspaceCapabilityIpc.get, (_e, workspaceId: string) => {
+    if (typeof workspaceId !== "string" || !workspaceId.trim()) throw new Error("工作区 id 无效");
+    return db.getSpaceCapabilityWhitelist(workspaceId);
+  });
+  ipcMain.handle(WorkspaceCapabilityIpc.save, (_e, workspaceId: string, request: unknown) => {
+    try {
+      if (typeof workspaceId !== "string" || !workspaceId.trim()) throw new Error("工作区 id 无效");
+      db.setSpaceCapabilityWhitelist(workspaceId, normalizeCapabilityWhitelist(request));
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
 
   const workspaceLibraryBindingList = (workspaceId: string) =>
     workspaceLibraryBindingView(db, libraryService, workspaceLibraryBindingService, workspaceId);

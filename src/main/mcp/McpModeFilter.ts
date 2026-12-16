@@ -126,3 +126,28 @@ export function applyMcpLoadoutSelection(
     capabilities,
   };
 }
+
+/**
+ * Workspace/project allowlist overlay. null = no extra restriction; otherwise
+ * only providers that are both globally enabled and listed remain enabled.
+ */
+export function applyMcpProviderWhitelist(
+  base: McpFilterResult,
+  whitelist: readonly string[] | null | undefined,
+): McpFilterResult {
+  if (whitelist == null) return base;
+  const allowed = new Set(whitelist.map((id) => id.trim().toLowerCase()).filter(Boolean));
+  const enabled = base.enabled.filter((id) => allowed.has(id.toLowerCase()));
+  const rejected = base.enabled.filter((id) => !allowed.has(id.toLowerCase()));
+  const hidden = [...new Set([...base.hidden, ...rejected])];
+  const reasons = { ...base.reasons };
+  for (const id of rejected) reasons[id] = "workspace_whitelist_not_allowed";
+  const mcpServers = Object.fromEntries(
+    Object.entries(base.config.mcpServers ?? {}).filter(([id]) => allowed.has(id.toLowerCase())),
+  );
+  const capabilities = base.capabilities.map((item) => {
+    if (!item.enabled || allowed.has(item.id.toLowerCase())) return item;
+    return { ...item, enabled: false, reason: "workspace_whitelist_not_allowed" };
+  });
+  return { config: { ...base.config, mcpServers }, enabled, hidden, reasons, capabilities };
+}

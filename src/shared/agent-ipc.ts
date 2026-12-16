@@ -654,6 +654,8 @@ export interface AssembleModePreviewRequest {
   libraryToolsAvailable?: boolean;
   /** 预览对应任务（与 createSession taskId 同源；用于 Task + Space 联合分层，避免 taskId=null 导致预览与真实执行差异） */
   taskId?: string | null;
+  /** Internal Dots/host projections that must ignore ordinary workspace allowlists. */
+  ignoreWorkspaceWhitelist?: boolean;
 }
 
 export type ArtifactKind =
@@ -2028,6 +2030,10 @@ export interface SpaceDto {
   effectiveArchived?: boolean;
   /** listSpaces 计算字段：已绑路径但目录不存在（文件夹被挪走） */
   pathMissing?: boolean;
+  /** Per-workspace Skill allowlist. null/undefined = no extra restriction. */
+  enabledSkills?: string[] | null;
+  /** Per-workspace MCP provider allowlist. null/undefined = no extra restriction. */
+  enabledMcpProviders?: string[] | null;
 }
 
 /** upsertSpace 的结果：成功时返回生效后的空间行（id 可能被主进程复用/合并） */

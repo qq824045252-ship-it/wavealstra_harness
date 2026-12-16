@@ -782,6 +782,7 @@ export interface PreloadApi {
       bind: (req: WorkspaceLibraryBindingRequest) => Promise<WorkspaceLibraryBindingMutationResult>;
       unbind: (req: WorkspaceLibraryBindingRequest) => Promise<WorkspaceLibraryBindingMutationResult>;
     };
+    capabilityWhitelist: import("../shared/workspace-capability-whitelist").WorkspaceCapabilityApi;
   };
 }
 

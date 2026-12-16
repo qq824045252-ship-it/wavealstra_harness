@@ -62,6 +62,7 @@ import {
   type PythonRuntimeStatus,
 } from "../shared/python-runtime";
 import { WorkspaceIpc } from "../shared/agent-ipc";
+import { WorkspaceCapabilityIpc, type WorkspaceCapabilityApi } from "../shared/workspace-capability-whitelist";
 import { ConversationRuntimeIpc } from "../shared/conversation-runtime";
 import { ExternalAgentIpc, type ExternalAgentDescriptorDto, type ExternalAgentHistoryDto, type ExternalAgentId, type ExternalAgentPromptRequest, type ExternalAgentPromptResult, type ExternalAgentResolvePermissionRequest, type ExternalAgentRunDto, type ExternalAgentSetConfigOptionRequest, type ExternalAgentTestResultDto, type ExternalAgentUiEvent } from "../shared/external-agent";
 import type { ConversationRuntimeApi } from "../shared/conversation-runtime";
@@ -1453,6 +1454,11 @@ const api = {
       unbind: (req: WorkspaceLibraryBindingRequest): Promise<WorkspaceLibraryBindingMutationResult> =>
         ipcRenderer.invoke(WorkspaceLibraryBindingIpc.unbind, req),
     },
+    capabilityWhitelist: {
+      get: (workspaceId: string) => ipcRenderer.invoke(WorkspaceCapabilityIpc.get, workspaceId),
+      save: (workspaceId: string, request: import("../shared/workspace-capability-whitelist").CapabilityWhitelistDto) =>
+        ipcRenderer.invoke(WorkspaceCapabilityIpc.save, workspaceId, request),
+    } satisfies WorkspaceCapabilityApi,
   },
 
 };
