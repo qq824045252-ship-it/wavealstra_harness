@@ -1837,7 +1837,7 @@ async function main(): Promise<void> {
 
     // Native lifecycle ownership: product adapters must not recreate SDK task runners.
     const durableSource = readFileSync("src/main/agent/durable/DurableBotService.ts", "utf8");
-    const runtimeSource = readFileSync("src/main/agent/durable/DurableBotRuntime.ts", "utf8");
+    const runtimeSource = readFileSync("src/main/agent/durable/DurableRuntimeLifecycle.ts", "utf8");
     assert(!agentSource.includes("createAgentSession(") && !agentSource.includes("new DefaultResourceLoader("),
       "主执行入口不创建第二套 SDK 会话或磁盘扩展加载器");
     // Delegation to Durable is the invariant; the surrounding expression is not.

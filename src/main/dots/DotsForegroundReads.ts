@@ -35,7 +35,7 @@ export class DotsForegroundReads {
       throw new DotsForegroundUnavailable("本轮策略授权已撤销");
     const saved = this.db.prepare("SELECT policy,exhausted FROM dots_foreground_policies WHERE input_id=?").get(inputId) as
       { policy: string; exhausted: number } | undefined;
-    const fallback = this.db.prepare("SELECT config FROM answer_rules WHERE id=?").pluck().get(defaultAnswerRuleId) as string | undefined;
+    const fallback = (this.db.prepare("SELECT config FROM answer_rules WHERE id=?").get(defaultAnswerRuleId) as { config: string } | undefined)?.config;
     const rule = snapshot?.snapshot ?? fallback;
     // 旧版本把默认读取额度写进了已保存的策略；统一按当前默认解释。
     const policy = resolveDotsSchedulingPolicy(saved ? JSON.parse(saved.policy) as DotsSchedulingPolicy

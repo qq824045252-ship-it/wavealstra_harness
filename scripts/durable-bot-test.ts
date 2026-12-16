@@ -555,7 +555,11 @@ for (const mode of ["native", "codemode"] as const) {
   const runtime = await DurableBotRuntime.open({ directory: join(cwd, "state"), cwd, model: ref,
     toolMode: mode, instructions: () => "fixture", onSnapshot: () => {}, tools: [publish],
     models: models(async context => {
-      const last = context.messages.at(-1);
+      // Mid-run steer adds an ephemeral loop-guard notice as a trailing user message;
+      // the fixture must still read the conversational message it was answering.
+      const last = [...context.messages].reverse().find(message => !(
+        message.role === "user" && typeof message.content === "string"
+        && message.content.includes("轮工具执行期间发来了新消息")));
       if (context.messages.some((message: any) => message.role === "toolResult" && /较新的用户输入/.test(JSON.stringify(message)))) {
         effectObserved = true;
       }
@@ -1325,6 +1329,33 @@ for (const mode of ["native", "codemode"] as const) {
       /extension factory boom/, "execution must rebuild the real tool factory and fail, rather than use the viewer");
   } finally { await service.close(); db.close(); }
   console.log("PASS 只读历史与模型目录解耦：没有可用模型也能打开，且不改写任务");
+}
+
+// 4A isolation: ordinary tasks keep the thin pinned global preferences but mount no
+// memory_* tools and never run automatic DB recall.
+{
+  const cwd = join(root, "ordinary-memory-isolation"); await mkdir(cwd);
+  const db = new AppDatabase(join(cwd, "app.db"));
+  const { createAgentDurableFixture } = await import("./agent-durable-fixture");
+  const fixture = await createAgentDurableFixture(cwd, db, () => text("ordinary reply"));
+  try {
+    const memory = new MemoryService(db);
+    const rule = memory.create({ kind: "constraint", title: "全局语言偏好",
+      content: "全局偏好：答复使用简体中文，保持简洁。", scopeType: "global", sourceType: "manual" });
+    await fixture.agent.updateAppSettings({ memoryEnabled: true, automaticSemanticRecall: true });
+    db.upsertTask({ id: "ordinary-memory-task", title: "普通任务记忆隔离", cwd,
+      welcomeMode: "general", modelId: "fixture/model", updatedAt: 1 });
+    await fixture.prompt({ taskId: "ordinary-memory-task", text: "你好", userMessageId: "ordinary-memory-user",
+      assistantMessageId: "ordinary-memory-answer" });
+    const request = fixture.requests.at(-1)!;
+    assert.ok(request.instructions.includes(rule.content), "ordinary task system prompt keeps thin pinned global preferences");
+    assert.equal(request.tools.some(name => name.startsWith("memory_")), false,
+      "ordinary tasks must not mount memory_* tools even when memoryEnabled is true");
+    assert.equal(request.input.messages.filter(message => message.role !== "system")
+      .some(message => JSON.stringify(message).includes(rule.content)), false,
+      "ordinary tasks must not auto-recall or project DB memory into the message context");
+  } finally { await fixture.close(); db.close(); }
+  console.log("PASS ordinary task keeps only pinned global preferences: no memory_* tools, no automatic DB recall");
 }
 await (await import("./durable-dots-reply-test")).verifyDurableDotsReplies(join(root, "dots-assistant-replies"));
 console.log("Durable Bot tests passed");

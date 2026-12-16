@@ -749,6 +749,14 @@ export class AgentService {
     return isAssistantMemoryTrack(this.memoryService, taskId);
   }
 
+  /**
+   * 只有 Dots 与绑定的 Gateway/Assistant 记忆轨道保留完整 Memory Track；
+   * 普通任务走文件优先 SAG2 + 薄层全局 PinnedMemoryRules，不再挂记忆投影或 memory_* 工具。
+   */
+  private usesFullMemoryTrack(taskId: string): boolean {
+    return taskId === DOTS_TASK_ID || isAssistantMemoryTrack(this.memoryService, taskId);
+  }
+
   dotsAnswerEvidenceAllowed(evidence: AnswerEvidenceScope): boolean {
     const { spaceIds } = resolveDotsPreferences(this.settingsStore.read().dotsSettings);
     if (spaceIds === null) return true;
@@ -1835,9 +1843,6 @@ export class AgentService {
         this.durableSkills.started(taskId, info.conversationId);
         const task = this.db.getTask(taskId);
         if (!task) return;
-        // Working tasks are document-first: mirror their workspace docs into SAG once
-        // per throttle window so Dots can answer from the office archive too.
-        if (task.welcomeMode === "working") this.sagHooks.workspaceDocs(task.spaceId ?? undefined, task.cwd ?? undefined);
         const assembly = this.durableAssembly(task);
         this.runtimeSnapshots.recordOnce({ taskId, executionId: `durable:${taskId}:${info.conversationId}:${info.generationTaskId}`,
           userMessageId: `durable-run-${info.generationTaskId}`, assistantMessageId: `durable-generation-${info.generationTaskId}`,
@@ -1861,27 +1866,30 @@ export class AgentService {
         }
       },
       tools: (task, cwd, recovery) => this.durableTaskTools(task, cwd, recovery),
-      evidenceProjection: task => ({
-        memory: this.memoryService,
-        dotsMemoryLimits: () => resolveDotsPreferences(this.settingsStore.read().dotsSettings).memoryLimits,
-        pinnedRuleIds: () => {
-          const memoryEnabled = task.id === DOTS_TASK_ID ? this.dotsMemoryMode() !== "off" : this.settingsStore.read().memoryEnabled;
-          if (!memoryEnabled) return new Set<string>();
-          return new Set(resolvePinnedMemoryRules(this.memoryService, resolveTaskMemoryScope(task.id, this.db.getTask(task.id))).items.map(item => item.id));
-        },
-        awaitPendingExtraction: (targetTaskId, timeoutMs) => this.awaitPendingMemoryExtraction(targetTaskId, timeoutMs),
-        automaticSemanticRecall: () => this.settingsStore.read().automaticSemanticRecall,
-        onAutomaticRecall: receipt => {
-          this.latestAutomaticRecall = { ...receipt, at: Date.now(), taskId: task.id };
-        },
-        enabled: () => task.id === DOTS_TASK_ID ? this.dotsMemoryMode() !== "off" : this.settingsStore.read().memoryEnabled,
-        supplementalEvidence: () => [...this.libraryWorkspaceContext.projectionSources(task.id),
-          ...new WorkCollaborationContext(this.workService).sources(task.id)],
-        validateEvidenceAccess: access => access.kind === "work-collaboration"
-          ? new WorkCollaborationContext(this.workService).validate(task.id, access)
-          : this.libraryWorkspaceContext.validateEvidenceAccess(task.id, access),
-        scope: () => resolveTaskMemoryScope(task.id, this.db.getTask(task.id)),
-      }),
+      evidenceProjection: task => {
+        if (!this.usesFullMemoryTrack(task.id)) return undefined;
+        return {
+          memory: this.memoryService,
+          dotsMemoryLimits: () => resolveDotsPreferences(this.settingsStore.read().dotsSettings).memoryLimits,
+          pinnedRuleIds: () => {
+            const memoryEnabled = task.id === DOTS_TASK_ID ? this.dotsMemoryMode() !== "off" : this.settingsStore.read().memoryEnabled;
+            if (!memoryEnabled) return new Set<string>();
+            return new Set(resolvePinnedMemoryRules(this.memoryService, resolveTaskMemoryScope(task.id, this.db.getTask(task.id))).items.map(item => item.id));
+          },
+          awaitPendingExtraction: (targetTaskId, timeoutMs) => this.awaitPendingMemoryExtraction(targetTaskId, timeoutMs),
+          automaticSemanticRecall: () => this.settingsStore.read().automaticSemanticRecall,
+          onAutomaticRecall: receipt => {
+            this.latestAutomaticRecall = { ...receipt, at: Date.now(), taskId: task.id };
+          },
+          enabled: () => task.id === DOTS_TASK_ID ? this.dotsMemoryMode() !== "off" : this.settingsStore.read().memoryEnabled,
+          supplementalEvidence: () => [...this.libraryWorkspaceContext.projectionSources(task.id),
+            ...new WorkCollaborationContext(this.workService).sources(task.id)],
+          validateEvidenceAccess: access => access.kind === "work-collaboration"
+            ? new WorkCollaborationContext(this.workService).validate(task.id, access)
+            : this.libraryWorkspaceContext.validateEvidenceAccess(task.id, access),
+          scope: () => resolveTaskMemoryScope(task.id, this.db.getTask(task.id)),
+        };
+      },
       onTurns: (taskId, turns) => this.captureDurableTurns(taskId, turns),
       auditInput: (request, origin) => this.durableInputAudit(request, origin?.goalContinuation),
       prepareInput: request => {
@@ -2190,7 +2198,7 @@ export class AgentService {
       toolAllowed: name => this.durableToolAllowed(this.db.getTask(task.id) ?? task, name) });
     const skillPaths = this.expertSkillPaths(task.id, this.expertBindings.active(task.id)?.sourceExpertId ?? task.expertId, this.expertConnectorIds(task.id));
     const domain = await durableDomainTools(this.sessionExtensions.durableExtensions({
-      taskId: task.id, taskRoot: cwd, memoryEnabled: this.settingsStore.read().memoryEnabled,
+      taskId: task.id, taskRoot: cwd, memoryEnabled: this.usesFullMemoryTrack(task.id) && this.settingsStore.read().memoryEnabled,
       gadgetService: this.gadgetService, getPermissionMode, requestApproval: policy.requestApproval,
       builtinCapability: {
         nativeExecution: true, runtime: this.builtinCapabilities, browser: this.browserAutomation,

@@ -589,7 +589,9 @@ export class DurableToolLoopGuard {
     }
     // 轮次预算提示已在上一轮 afterTool 持久化进 toolResult；仅当未经过 tool（如纯错误重试）
     // 抵达最后 1 轮时兜底注入，保证账单与收尾仍生效且常规长任务零前缀断裂。
-    if (maxTurns !== undefined && maxTurns - turns === 1) {
+    // budgetBoundary 只在实际存在轮次预算（maxTurns >= 4）并到达最后一轮时成立；
+    // 小上限任务不走 TURN_BUDGET 提示，也不能凭空给最终答复追加账单。
+    if (maxTurns !== undefined && maxTurns >= 4 && maxTurns - turns === 1) {
       state.budgetBoundary = true;
       if (state.budgetReportedAtTurn !== turns) {
         const budget = turnBudgetNotice(turns, maxTurns);

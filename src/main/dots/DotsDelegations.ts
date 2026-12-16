@@ -161,7 +161,7 @@ export class DotsDelegations {
       if (turn?.status === "revoked") return;
       const applied = turn?.snapshot ? (JSON.parse(turn.snapshot) as AnswerRuleDraft).policy?.trackingPolicy : undefined;
       if (applied) return applied;
-      const config = this.db.prepare("SELECT config FROM answer_rules WHERE id=?").pluck().get(defaultAnswerRuleId) as string | undefined;
+      const config = (this.db.prepare("SELECT config FROM answer_rules WHERE id=?").get(defaultAnswerRuleId) as { config: string } | undefined)?.config;
       if (config) return (JSON.parse(config) as AnswerRuleDraft).policy?.trackingPolicy ?? defaultDotsSchedulingPolicy().trackingPolicy;
     }
     return defaultDotsSchedulingPolicy().trackingPolicy;
