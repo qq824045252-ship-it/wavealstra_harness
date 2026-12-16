@@ -37,7 +37,6 @@ async function main() {
   const followup = new DotsFollowup(db, {
     allowed: () => true,
     proactive: () => true,
-    goal: () => undefined,
     link: () => {},
     version: async () => JSON.stringify([1, 1]),
     receipt: async () => 1,

@@ -78,7 +78,7 @@ export function registerLocalWorkflowTools(pi: Pick<ExtensionAPI, "registerTool"
         if (input.cursor !== undefined) throw new Error("runs pagination requires id");
         return services.cron.runsForTask(taskId, input.limit, visible);
       }
-      if (context.sourceOperation && (!source || source.startsWith("cron-") || source.startsWith("goal-continuation:")))
+      if (context.sourceOperation && (!source || source.startsWith("cron-")))
         throw new Error("需要用户明确交代才能修改 Dots 跟进计划");
       if (input.action === "create") {
         if (!input.name?.trim() || !input.prompt?.trim() || !input.schedule_type || !input.schedule_expr) throw new Error("create requires name, prompt, schedule_type and schedule_expr");

@@ -201,7 +201,6 @@ export function createTaskActivationActions(
                 }
                 return {
                   ...candidate,
-                  activeGoal: snapshot.activeGoal,
                   messages: candidate.messages.map((message) => ({
                     ...message,
                     interactions:

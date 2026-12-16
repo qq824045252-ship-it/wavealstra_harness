@@ -6,14 +6,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
-import { defineTool, GenerationTask, type TaskId } from "@earendil-works/pi-durable";
+import { defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/compat";
 import type { AssistantMessage, Model } from "@earendil-works/pi-ai";
 import { DurableBotRuntime, type DurableBotOptions } from "../src/main/agent/durable/DurableBotRuntime";
-import { readGoalNativeEvidence } from "../src/main/agent/durable/GoalNativeEvidence";
-import { readGoalObservations } from "../src/main/agent/durable/ConversationGoalObservations";
-import { withDurableExecution } from "../src/main/agent/durable/DurableExecutionContext";
 import { normalizePstackSettings } from "../src/shared/pstack";
 import { createPstackWorkflow, isPstackCheck } from "../src/main/agent/pstack/PstackWorkflow";
 import { isPstackObservation } from "../src/main/agent/pstack/PstackObservationCommand";
@@ -371,24 +368,8 @@ try {
 
   const settings = normalizePstackSettings({});
   const host = createPstackWorkflow({ taskId: "pstack-fixture", cwd, settings: () => settings, active: () => enabled });
-  const acceptedChecks: Array<Awaited<ReturnType<typeof readGoalObservations>>["observations"][number]["checkIdentity"]> = [];
-  const rejectedChecks: string[] = [];
-  const observe = defineTool({ name: "fixture_observe_goal_check", description: "Resolve this Goal's quoted check", replay: "safe",
-    parameters: Type.Object({ operation: Type.String(), quote: Type.String(), toolCallId: Type.String() }),
-    async execute({ operation, quote, toolCallId }, native, context) {
-      const proof = await withDurableExecution({
-        native, context, cwd, runId: operation, presentationConversationId: native.conversationId,
-        execution: { taskId: "pstack-fixture", assistantMessageId: "fixture-accept", executionId: "fixture-accept" },
-      }, () => readGoalObservations("git-check", operation, [{ quote, toolCallId }], [], "Verified checkout.")).catch((error: Error) => {
-        rejectedChecks.push(error.message);
-        throw error;
-      });
-      acceptedChecks.push(proof.observations[0].checkIdentity);
-      return { output: [{ type: "text", text: "Recorded the current check." }] };
-    },
-  });
   const open = () => DurableBotRuntime.open({ directory: join(root, "store"), cwd, models, model: { provider: model.provider, modelId: model.id },
-    toolMode: "native", instructions: () => "Fixture", tools: [...host.tools, observe], foregroundHooks: host, onSnapshot: () => {} });
+    toolMode: "native", instructions: () => "Fixture", tools: [...host.tools], foregroundHooks: host, onSnapshot: () => {} });
   let runtime = await open();
   const status = () => runtime.harness.snapshot(WorkflowState, runtime.conversation.id, ctx);
   async function turn(input: string, id: string, calls: Call[]) {
@@ -457,26 +438,6 @@ try {
     assert.deepEqual(identity, completed.verification?.checkIdentity);
     assert.equal(identity.beforeFingerprint, identity.afterFingerprint);
     assert.notEqual(identity.operationTaskId, identity.toolTaskId);
-    const generations = await runtime.harness.commit(async tx => {
-      const owners = new Map<number, { conversationId: string; generationTaskId: number }>();
-      for (const { checkIdentity: check } of completed.checkReceipts!) {
-        const child = await tx.task(check.toolTaskId as TaskId);
-        assert.equal(child?.owner, check.operationTaskId);
-        let task = await tx.task(check.operationTaskId as TaskId);
-        while (task && task.kind !== GenerationTask.definition.name)
-          task = task.owner === undefined ? undefined : await tx.task(task.owner);
-        assert(task, "Pstack operation descends from the generation receiving its evidence");
-        owners.set(task.id, { conversationId: String(task.conversationId), generationTaskId: Number(task.id) });
-      }
-      return [...owners.values()];
-    }, ctx);
-    const nativeChecks = (await readGoalNativeEvidence(join(root, "store"), generations)).flatMap(row =>
-      row.evidence.kind === "check" ? [{ operation: row.toolTaskId, check: row.evidence }] : []);
-    assert.deepEqual(nativeChecks.map(({ check }) => check.checkIdentity), completed.checkReceipts!.map(receipt => receipt.checkIdentity));
-    assert.deepEqual(nativeChecks.at(-1), { operation: identity.operationTaskId, check: {
-      kind: "check", command: "node --test check.cjs", passed: true, exitCode: 0,
-      fingerprint: identity.afterFingerprint, outcome: "passed", checkIdentity: identity,
-    } });
     const persistedResult = history.items.find(entry => entry.byTaskId === identity.operationTaskId)?.model
       ?.find(message => message.role === "toolResult" && message.toolName === "pstack_workflow");
     assert(persistedResult?.role === "toolResult" && persistedResult.content[0]?.type === "text");
@@ -588,35 +549,27 @@ try {
     await checkout("add", "check.cjs");
     await checkout("commit", "-qm", "initial test revision");
     const gitCheck = (id: string): Call => ({ ...work("verify", { shell: "bash", command: "node --test check.cjs" }), id });
-    const quoteCheckout = (operation: string, sha: string, toolCallId: string): Call =>
-      ({ name: observe.name, arguments: { operation, quote: `"checkoutSha": "${sha}"`, toolCallId } });
     const originalSha = (await checkout("rev-parse", "HEAD")).stdout.trim();
     await turn("Verify the exact checkout revision.", "git-check", [
       work("start", { skill, replace: true, note: "Verify the initial checkout." }), advance("apply"), gitCheck("verify-old"),
-      quoteCheckout("git-check", originalSha, "verify-old"),
       work("block", { note: "Wait for checkout change." }),
     ]);
     const checkAtOldHead = (await status())!.run!.verification!;
     assert.equal(checkAtOldHead.checkIdentity?.checkoutSha, originalSha);
-    assert.deepEqual(acceptedChecks, [checkAtOldHead.checkIdentity], JSON.stringify(rejectedChecks));
     await checkout("commit", "--allow-empty", "-qm", "same file bytes, new checkout revision");
     await turn("Continue on the current checkout.", "git-stale", [
-      work("resume"), quoteCheckout("git-stale", originalSha, "verify-old"), work("complete"),
+      work("resume"), work("complete"),
       work("block", { note: "Run a fresh check on the new commit." }),
     ]);
     assert.equal((await status())!.run!.phase, "blocked", "a passing check at a different same-tree commit cannot authorize completion");
-    assert.equal(acceptedChecks.length, 1, "a prior passing tool result cannot satisfy current Goal acceptance");
-    assert.deepEqual(rejectedChecks, ["引用的 Pstack 校验不适用于当前工作区版本，请重新校验并引用最新结果"]);
-    const freshSha = (await checkout("rev-parse", "HEAD")).stdout.trim();
     await turn("Verify the new checkout.", "git-fresh", [
-      work("resume"), gitCheck("verify-new"), quoteCheckout("git-fresh", freshSha, "verify-new"), work("complete"),
+      work("resume"), gitCheck("verify-new"), work("complete"),
     ]);
     const newHead = (await status())!.run!;
     assert.equal(newHead.phase, "complete");
     assert.equal(newHead.verification?.fingerprint, checkAtOldHead.fingerprint);
     assert.equal(newHead.verification?.checkIdentity?.checkoutSha, (await checkout("rev-parse", "HEAD")).stdout.trim());
     assert.notEqual(newHead.verification?.checkIdentity?.checkoutSha, checkAtOldHead.checkIdentity?.checkoutSha);
-    assert.deepEqual(acceptedChecks, [checkAtOldHead.checkIdentity, newHead.verification?.checkIdentity]);
     assert.deepEqual(currentVerificationEvidence(newHead, newHead.verification!.fingerprint, [], newHead.verification!.checkIdentity!.checkoutSha)
       .map(check => check.checkIdentity?.toolTaskId), [newHead.verification?.toolTaskId]);
     console.log("PASS same-tree checkout change invalidates the previous receipt through native workflow completion and review");

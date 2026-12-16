@@ -1,6 +1,6 @@
 import { defineDoc, type TaskId, type Tx } from "@earendil-works/pi-durable";
 import type { Api, WorkflowRun } from "./PstackState";
-import type { PstackCheckIdentity } from "../../../shared/conversation-goal-activity";
+import type { PstackCheckIdentity } from "../../../shared/pstack-evidence";
 
 export type Unit = { id: string; track: string; brief: string; dependencies: string[]; status: "pending" | "running" | "returned" | "failed" | "verified";
   attempts: number; unknownFailures: number; providerFailures?: number; dispatch: number; receipt: number; branch: string; pr: number; sha: string; lastError: string };

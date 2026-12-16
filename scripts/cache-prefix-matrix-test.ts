@@ -171,7 +171,7 @@ async function boot(options: BootOptions): Promise<Booted> {
     cwd: options.root, agentDir: options.root, settingsManager: settings,
     noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
     extensionFactories: [
-      createConversationRuntimeExtension({ resolveContext: () => undefined, interaction: {} as never, goal: {} as never }),
+      createConversationRuntimeExtension({ resolveContext: () => undefined, interaction: {} as never }),
       createBuiltinCapabilityExtension({ taskId: "prefix-matrix", taskRoot: options.root,
         runtime: capabilityRuntime(), browser: { available: false } as never, artifactService: () => null,
         getProducerMessageId: () => undefined, getIsolationLevel: () => "guarded" }),

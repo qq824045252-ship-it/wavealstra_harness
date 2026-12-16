@@ -24,7 +24,7 @@ let failNext = false
 const client = {
   bootstrap: async () => structuredClone(bootstrap), notifications: async () => [],
   history: async (taskId: string) => ({ taskId, messages: [] }),
-  runtime: async (taskId: string) => ({ taskId, busy: false, pendingActions: [], todos: [], interactions: [], activeGoal: null }),
+  runtime: async (taskId: string) => ({ taskId, busy: false, pendingActions: [], todos: [], interactions: [] }),
   createTask: async (request: RemotePromptRequest) => {
     requests.push(request)
     if (failNext) { failNext = false; throw new Error('fixture network unavailable') }

@@ -347,15 +347,13 @@ try {
   writeFileSync(join(orchRoot, "check.cjs"), readFileSync(join(workflowRoot, "check.cjs")));
   db.upsertTask({ id: "pstack-orch", title: "Orchestration", ...selected, modelId: request.modelId, updatedAt: 1 });
   const git = (...args: string[]) => execFileSync("git", ["-C", orchRoot, ...args], { encoding: "utf8", windowsHide: true }).trim();
-  git("init", "-q", "-b", "goal-board");
+  git("init", "-q", "-b", "orchestration-board");
   git("add", ".");
   git("-c", "user.name=fixture", "-c", "user.email=fixture@invalid", "commit", "-qm", "orchestration baseline");
   const boardSha = git("rev-parse", "HEAD");
   const verifyUnit = orchestrationCalls.find(([tool, args]) => tool === "pstack_orchestrate" && args.action === "verify");
   assert(verifyUnit);
-  Object.assign(verifyUnit[1], { sha: boardSha, branch: "goal-board" });
-  const goal = await agent.createConversationGoal({ taskId: "pstack-orch", title: "Verify the parser work unit", criteria: [{ text: "A native project check verified the parser." }] });
-  assert(goal.ok, JSON.stringify(goal));
+  Object.assign(verifyUnit[1], { sha: boardSha, branch: "orchestration-board" });
   const startOrch = requests.length;
   await agent.prompt({ ...request, taskId: "pstack-orch", text: "PSTACK_ORCH_RUN 编排两个任务", userMessageId: "orch-input", assistantMessageId: "orch-output" }, { durableAdmissionOnly: false });
   const orchResults: string[] = requests.slice(startOrch).flatMap(raw => JSON.parse(raw).input ?? [])
@@ -368,21 +366,6 @@ try {
   assert.deepEqual(board.order, ["parser", "client"]); assert.deepEqual(board.inbox, []);
   assert(requests.slice(startOrch).some(raw => JSON.parse(raw).model === "observer"), "pstack.json must configure the dispatched worker model");
   assert.equal(childRounds.get("observer"), 2, "the dispatched worker reads the real file before returning");
-  const beforeClose = (await agent.getConversationGoalEvidence("pstack-orch", goal.goal.id))?.activity?.nativeEvidence;
-  assert(beforeClose, "Goal's exact generation owns native orchestration evidence");
-  const units = beforeClose.filter(row => row.kind === "unit");
-  assert.deepEqual(units.map(row => [row.unitId, row.state]), [["parser", "running"], ["parser", "returned"], ["parser", "verified"]]);
-  const verified = units.at(-1);
-  assert.equal(verified?.branch, "goal-board");
-  assert.equal(verified?.sha, boardSha);
-  assert.equal(verified?.command, "node --test check.cjs");
-  assert.equal(verified?.fingerprint, beforeClose.find(row => row.kind === "check")?.fingerprint);
-  assert.equal(agent.cancelConversationGoal(goal.goal.id, "pstack-orch").ok, true);
-  const replacement = await agent.createConversationGoal({ taskId: "pstack-orch", title: "An unrelated future goal" });
-  assert(replacement.ok);
-  await agent.releaseDurableTask("pstack-orch");
-  assert.deepEqual((await agent.getConversationGoalEvidence("pstack-orch", goal.goal.id))?.activity?.nativeEvidence, beforeClose);
-  assert.deepEqual((await agent.getConversationGoalEvidence("pstack-orch", replacement.goal.id))?.activity?.nativeEvidence, []);
   console.log("PASS native orchestration dependency, real nested child, unit verification, inbox drain and ordered frontier");
 
   // 阶段/决策轨迹的 provider 失败仍要记录真实依赖并支持恢复。

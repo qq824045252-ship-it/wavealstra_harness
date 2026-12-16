@@ -69,10 +69,6 @@ export const NATIVE_CAPABILITY_TOOL_NAMES = [
 export const MYBUDDY_NATIVE_EXTENSION_TOOL_NAMES = [
   // Conversation runtime
   "request_user_input",
-  "conversation_goal_get",
-  "conversation_goal_create",
-  "conversation_goal_update",
-  "conversation_goal_propose_complete",
   "workspace_notes_read",
   "workspace_notes_save",
   ...Object.values(OFFICE_USE_TOOLS),

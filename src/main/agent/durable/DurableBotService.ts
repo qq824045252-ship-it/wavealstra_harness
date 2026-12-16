@@ -1,6 +1,5 @@
 import { DotsIntentChanged } from "../../dots/DotsNativeIntent";
 import { DotsCapabilityUnavailable } from "../../dots/DotsCapabilityRequirements";
-import { dotsGoalConclusion } from "../../dots/DotsGoalConclusion";
 import { ConversationIdle } from "@earendil-works/pi-durable";
 import { DOTS_TASK_ID, isDotsAutomaticInput, type DotsAssistantReply, type DotsCapabilityRequirement } from "../../../shared/dots";
 import { sameWorkspacePath } from "../../task/QQTaskWorkspace";
@@ -150,7 +149,7 @@ export interface DurableBotServiceOptions {
   onDotsProgress?: (taskId: string, operationId: string, identity: string, at: number) => void;
   onEntries?: (taskId: string, entries: readonly EntryRecord[], info: { conversationId: string; sourceKind: "main" | "subagent" }) => void;
   onResponse?: (taskId: string, message: AssistantMessage, info: { conversationId: string; generationTaskId: number; sourceKind: "main" | "subagent" }) => void;
-  onRequest?: (taskId: string, info: import("../../../shared/conversation-goal-activity").GoalActivityAdmission & { sourceKind: "main" | "subagent" }) => void;
+  onRequest?: (taskId: string, info: { conversationId: string; generationTaskId: number; sourceKind: "main" | "subagent" }) => void;
   onTool?: (event: ToolDiagnosticEvent) => void;
   observedUsage?: (taskId: string, conversationId: string) => import("../../../shared/task-diagnostics").ConversationUsageReceipt;
   waitingForInput?: (taskId: string) => boolean;
@@ -358,13 +357,6 @@ export class DurableBotService {
   async subagentSteerReceipts(taskId: string, childId: string) {
     const binding = this.binding(taskId);
     return binding ? await readDurableSteerReceipts(binding.directory, childId) : [];
-  }
-
-  async goalNativeEvidence(taskId: string, runs: readonly import("../../../shared/conversation-goal-activity").GoalActivityIdentity[]) {
-    const binding = this.binding(taskId);
-    if (!binding || !runs.length) return [];
-    const { readGoalNativeEvidence } = await import("./GoalNativeEvidence");
-    return await readGoalNativeEvidence(binding.directory, runs);
   }
 
   private binding(taskId: string): BotBinding | undefined {
@@ -1153,7 +1145,7 @@ export class DurableBotService {
   }
 
   async dotsSubmission(taskId: string, operationId: string, requestedFilename?: string):
-    Promise<(DurableDotsOutcome & { completion?: import("../../dots/DotsGoalConclusion").DotsGoalCompletion }) | undefined> {
+    Promise<DurableDotsOutcome | undefined> {
     const binding = this.binding(taskId);
     if (!binding) return undefined;
     return this.withRecovery(taskId, async open => {
@@ -1173,20 +1165,13 @@ export class DurableBotService {
         }
         if (live?.run?.inputs.at(-1) !== input.id) return { status: "running" as const, text: "", messageIds: [], files: [] };
       }
-      const acceptance = (input.status === "done" || input.status === "unanswered") && this.hasDotsDelegation(taskId, operationId)
-        ? dotsGoalConclusion(this.options.db.connection, taskId, operationId)
-        : undefined;
-      const proof = acceptance?.completion?.native;
-      const accepted = proof && (proof.conversationId !== input.conversationId || proof.submissionId !== input.id ||
-        proof.entryId !== input.entry) ? undefined : acceptance;
       const result = await open.runtime.conversation.commit(
-        tx => readDurableDotsResult(tx, input, binding.directory, question, accepted &&
-          { text: accepted.text, citations: accepted.completion?.citations }, requestedFilename), context);
+        tx => readDurableDotsResult(tx, input, binding.directory, question, requestedFilename), context);
       // Logical waits can outlive a completed native turn. Refreshing them here
       // wakes the same Dots inspector again even though no new result exists.
       if (input.status === "done" && result.status !== "blocked") await open.runtime.refresh();
       await this.projections.get(taskId);
-      return { ...result, completion: accepted?.completion };
+      return result;
     });
   }
 

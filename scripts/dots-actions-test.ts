@@ -10,7 +10,6 @@ import { resolveDotsMemoryLimits } from "../src/shared/dots-limits";
 import { observeDotsWireEvidence } from "./dots-memory-wire-evidence";
 
 const root = mkdtempSync(join(realpathSync.native(tmpdir()), "dots-actions-"));
-process.env.MYBUDDY_DISABLE_GOAL_CONTINUATION = "1";
 process.env.USERPROFILE = root;
 process.env.HOME = root;
 mkdirSync(join(root, ".mybuddy", "plugins", "mcp"), { recursive: true });
@@ -266,8 +265,6 @@ try {
   await assert.rejects(actions.execute(DOTS_TASK_ID, "track-missing-a08", {action:"track"}, "追踪它"), /缺少原任务 ID/);
   await assert.rejects(actions.execute(DOTS_TASK_ID, "track-pinned-a08",
     {action:"track", targetTaskId:pinnedTarget}, "追踪它"), /普通任务不存在或未授权/);
-  await assert.rejects(actions.execute(DOTS_TASK_ID, "goal-continuation:test-a08",
-    {action:"track", targetTaskId:trackedTarget}, "自动追踪"), /只按用户本轮明确要求/);
   db.deleteTask(trackedTarget);
   db.deleteTask(pinnedTarget);
   const task = db.getTask(job.id)!;
@@ -567,16 +564,6 @@ try {
   assert(observedDelegatedEvidence, "worker provider receives current shared fact");
   const persistent = await agent.loadTaskHistory(task.id);
   assert(!JSON.stringify(persistent).includes("reference-evidence-7462"), "worker transcript owns references only");
-    const createdGoal = agent.createConversationGoal({taskId:task.id,title:"长期客户报价",description:"持续维护",criteria:[{text:"完成专属目标"}]});
-  assert(createdGoal.ok);
-  const goal = createdGoal.goal;
-  assert((await turn({action:"delegate",targetTaskId:task.id,goalId:"wrong-goal",text:"阶段任务"})).error);
-  const linkedGoal = await success({action:"delegate",targetTaskId:task.id,goalId:goal.id,text:"完成本轮阶段任务"});
-  assert.equal(linkedGoal.goalId,goal.id);
-  await agent.waitForSubmission(linkedGoal.receipt);
-  const storedGoal = db.connection.prepare("SELECT goal_id FROM dots_delegations WHERE operation_id=?").get(linkedGoal.receipt.operationId) as {goal_id:string};
-  assert.equal(storedGoal.goal_id,goal.id);
-  assert.equal(agent.getConversationGoals().getLive(task.id,goal.id)?.status,"active");
   mkdirSync(join(folder,"weekly"));
   writeFileSync(join(folder,"weekly","index.txt"),"客户资料索引");
   weeklyLookup = true;
@@ -992,7 +979,7 @@ try {
   console.log("PASS Dots 后台 Bash 无输出时失败，外部操作结果仍标记为待核对");
   console.log("PASS Dots 专属模型与主模型、已有任务模型隔离，失效明确报错，取消选择恢复跟随主模型");
   console.log("PASS disabled main model reported with zero worker requests, paraphrase replay and separate dated assignments");
-  console.log("PASS proactive pause, scoped batch and unrelated active task isolation, preserved subscriptions, global stop of Dots timers only, explicit existing Goal");
+  console.log("PASS proactive pause, scoped batch and unrelated active task isolation, preserved subscriptions, global stop of Dots timers only");
   console.log("PASS file follow-up: native filesystem event and native target receipt, one-time dispatch, cancellation, stale user intent, offline catch-up");
   console.log("PASS Dots: native foreground tools, scoped task search and evidence, bound files, delegation and replay, accepted steer, persistent pause/stop, resume, exact blocked-question answer, prior result search and isolated scheduling");
 } finally {

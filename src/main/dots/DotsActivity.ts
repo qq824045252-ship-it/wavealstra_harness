@@ -11,7 +11,6 @@ type ActivityRow = {
   summary: string | null; delivered_at: number | null; delivered_file_count: number | null;
   assignment: string | null; ready_text: string | null; source_conclusion: string | null;
   following: number; control: "paused" | "stopped" | null;
-  goal_lifecycle: string | null; goal_conclusion: string | null;
   dependency_id: string | null; dependency_title: string | null; dependency_deadline: number | null;
 };
 
@@ -115,7 +114,7 @@ export class DotsActivity {
         WHERE r.operation_id=d.operation_id AND r.settled=0 AND r.reply IS NOT NULL
         AND json_extract(r.reply,'$.kind')='conclusion' ORDER BY r.rowid DESC LIMIT 1) AS ready_text,
       EXISTS(SELECT 1 FROM dots_reply_events p WHERE p.operation_id=d.operation_id AND p.status=d.status AND p.settled=0) AS following,
-      c.state AS control,w.lifecycle AS goal_lifecycle,w.closure_conclusion AS goal_conclusion,
+      c.state AS control,
       dw.prerequisite_id AS dependency_id,dw.title AS dependency_title,dw.deadline_at AS dependency_deadline
       FROM tasks t JOIN dots_delegations d ON d.seq=COALESCE(
         (SELECT waiting.seq FROM dots_delegations waiting JOIN conversation_interactions pending
@@ -123,7 +122,7 @@ export class DotsActivity {
           WHERE waiting.task_id=t.id AND waiting.status='blocked' ORDER BY waiting.seq DESC LIMIT 1),
         (SELECT latest.seq FROM dots_delegations latest WHERE latest.task_id=t.id ORDER BY latest.seq DESC LIMIT 1))
       LEFT JOIN spaces s ON s.id=t.space_id
-      LEFT JOIN dots_target_controls c ON c.task_id=d.task_id LEFT JOIN works w ON w.work_id=d.goal_id
+      LEFT JOIN dots_target_controls c ON c.task_id=d.task_id
       LEFT JOIN conversation_interactions i ON i.id=d.interaction_id AND i.task_id=d.task_id AND i.status='pending'
       LEFT JOIN dots_tool_observations a ON a.operation_id=d.operation_id
       LEFT JOIN dots_dependency_waits dw ON dw.operation_id=d.operation_id AND d.status='blocked'
@@ -149,9 +148,8 @@ export class DotsActivity {
         return [{ ...task, state: "delivered", deliveryKey: row.delivery_key, fileCount: row.delivered_file_count ?? row.file_count,
           presentation: { phase: "summary", text } }];
       }
-      if (row.control === "stopped" || row.goal_conclusion === "cancelled") return [{ ...task, state: "stopped" }];
-      if (row.control === "paused" || row.goal_lifecycle === "paused") return [{ ...task, state: "paused" }];
-      if (row.goal_conclusion === "ended_unsuccessfully") return [{ ...task, state: "failed" }];
+      if (row.control === "stopped") return [{ ...task, state: "stopped" }];
+      if (row.control === "paused") return [{ ...task, state: "paused" }];
       if (row.interaction_id && row.question_message_id) {
         const question = [row.question_title, row.question_description].filter(Boolean).join("\n");
         return [{ ...task, state: "waiting", summary: activitySummary(question),

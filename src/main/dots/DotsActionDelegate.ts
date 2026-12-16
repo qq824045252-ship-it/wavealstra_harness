@@ -67,13 +67,6 @@ export class DotsActionDelegate extends DotsActionHost {
     for (const ref of request.dotsMemoryRefs ?? []) {
       if (!this.agent.dotsMemoryReferenceCurrent(request.taskId, ref.id, ref.revision)) throw new DotsIntentChanged("记忆引用已更新、已停用或超出共享范围");
     }
-    if (request.dotsGoalId) {
-      const goals = this.agent.getConversationGoals();
-      const goal = goals.getLive(request.taskId, request.dotsGoalId);
-      const work = goal && goals.getGoal(goal.id);
-      if (!work || (request.dotsGoalIntentRevision !== undefined && work.intentRevision !== request.dotsGoalIntentRevision))
-        throw new DotsIntentChanged("原任务已不再关联指定 Goal，或原 Goal 要求已更新");
-    }
     const control = this.control(request.taskId);
     if (control && control.operation_id !== request.userMessageId) throw new DotsIntentChanged("Dots 已暂停或停止此事项，请明确恢复后再派发");
     if (initialCwd) this.db.connection.prepare("UPDATE dots_delegations SET cwd=? WHERE operation_id=? AND task_id=? AND status='pending' AND cwd IS NULL")
@@ -95,7 +88,7 @@ export class DotsActionDelegate extends DotsActionHost {
     })();
   }
 
-  private delegationAdmission(task: TaskDto, operationId: string, result?: Awaited<ReturnType<Agent["prompt"]>>, goalId?: string) {
+  private delegationAdmission(task: TaskDto, operationId: string, result?: Awaited<ReturnType<Agent["prompt"]>>) {
     if (result?.error || result?.cancelled) {
       const reason = result.error?.message ?? "执行已取消";
       this.hooks.failed?.(task.id, operationId, reason);
@@ -105,7 +98,7 @@ export class DotsActionDelegate extends DotsActionHost {
     if (!result?.receipt) return { operationId, taskId: task.id, admission: "pending" as const,
       message: "普通任务的持久受理尚未确认。继续核对同一操作后才能报告交办成功。" };
     this.deferred.accepted(operationId);
-    return { ...this.summary(task), operationId, goalId, queued: result.queued, receipt: result.receipt };
+    return { ...this.summary(task), operationId, queued: result.queued, receipt: result.receipt };
   }
 
   async execute(caller: string, source: string | undefined, input: DotsActionInput, originalText?: string, origin?:DotsReplyOrigin, receivedAt?: number, foreground?: {
@@ -277,17 +270,17 @@ export class DotsActionDelegate extends DotsActionHost {
       const quote = input.assignmentQuote?.trim();
       continuationBase = this.controls.continuationTarget(sourceId, continuingTask.id, originalText, quote && originalText?.includes(quote) ? quote : undefined);
       const operationId = "dots-input-" + continuationIdentity;
-      const replay = this.db.connection.prepare("SELECT status,request_json,text,goal_id FROM dots_delegations WHERE operation_id=? AND task_id=?")
-        .get(operationId, continuingTask.id) as {status: DotsDelegation["status"]; request_json: string | null; text: string; goal_id: string | null} | undefined;
+      const replay = this.db.connection.prepare("SELECT status,request_json,text FROM dots_delegations WHERE operation_id=? AND task_id=?")
+        .get(operationId, continuingTask.id) as {status: DotsDelegation["status"]; request_json: string | null; text: string} | undefined;
       if (replay) {
         const accepted = await this.agent.findSubmission(continuingTask.id, operationId);
-        if (accepted?.receipt) return this.delegationAdmission(continuingTask, operationId, accepted, replay.goal_id ?? undefined);
+        if (accepted?.receipt) return this.delegationAdmission(continuingTask, operationId, accepted);
         if (replay.status === "failed") throw new Error(replay.text || "原任务未接收本次重跑，请在确认后发送新的重跑请求");
         if (foreground?.followUp) await foreground.followUp.checkCurrent();
         if (foreground?.checkCurrentInstruction) await foreground.checkCurrentInstruction();
         const result = replay.status === "pending" && replay.request_json
           ? await this.agent.prompt(JSON.parse(replay.request_json) as AgentPromptRequest, { durableAdmissionOnly: true }) : undefined;
-        return this.delegationAdmission(continuingTask, operationId, result, replay.goal_id ?? undefined);
+        return this.delegationAdmission(continuingTask, operationId, result);
       }
       const restored = followUp ? undefined : await this.controls.resumeFinishedTurn(continuingTask, operationId);
       if (restored) return restored;
@@ -353,11 +346,8 @@ export class DotsActionDelegate extends DotsActionHost {
     const text = followUp ? originalText?.trim()
       : input.action === "resume" ? input.text?.trim() || "继续之前暂停的任务。" : input.text?.trim();
     const steps=input.steps?.map(value=>required(value,"续办步骤"))??[];
-    if(steps.length && (input.goalId||input.action!=="delegate"||steps.length<2||steps.length>8))throw new Error("单次委派可固定 2 至 8 个步骤，已有 Goal 由原任务推进");
+    if(steps.length && (input.action!=="delegate"||steps.length<2||steps.length>8))throw new Error("单次委派可固定 2 至 8 个步骤");
     if(steps.length && (!originalText || steps.some(step=>!originalText.includes(step))))throw new Error("各步骤需引用本次用户交办中的原文");
-    const acceptanceQuote = input.goalUserAcceptanceQuote?.trim();
-    if (acceptanceQuote && (!input.goalId || !originalText?.includes(acceptanceQuote) || isDotsAutomaticInput(sourceId)))
-      throw new Error("需引用本轮用户明确约定由自己验收的原文");
     const deliveryInstruction = input.deliveryInstruction?.trim();
     if (deliveryInstruction && (!originalText?.includes(deliveryInstruction) || isDotsAutomaticInput(sourceId)))
       throw new Error("请从用户本轮原话引用适用于该任务的交付要求");
@@ -399,12 +389,11 @@ export class DotsActionDelegate extends DotsActionHost {
     // The source is already part of digest(). A rephrased plan is the same assignment.
     let identity = continuationIdentity ?? (foreground?.priorOperationId ? digest(JSON.stringify(["foreground-continue", input.targetTaskId, foreground.priorOperationId])) : creating
       ? digest(JSON.stringify(["delegate", input.spaceId, assignment ?? ""]))
-      : digest(JSON.stringify([...(acceptanceQuote ? [acceptanceQuote] : []),...(deliveryInstruction ? [deliveryInstruction] : []),...(steps.length?[steps]:[]),...(input.memoryRefs?.length ? [input.memoryRefs] : []), input.action, input.spaceId, input.targetTaskId, input.goalId, undefined, text])));
+      : digest(JSON.stringify([...(deliveryInstruction ? [deliveryInstruction] : []),...(steps.length?[steps]:[]),...(input.memoryRefs?.length ? [input.memoryRefs] : []), input.action, input.spaceId, input.targetTaskId, undefined, text])));
     let task: TaskDto;
     let newTask = false;
     const splitAnchors: Array<{ operationId: string; quote: string }> = [];
     let executionConfiguration: DotsExecutionConfiguration | undefined;
-    if (input.goalId && !input.targetTaskId) throw new Error("请指定该 Goal 的原任务");
     if (input.action === "delegate" && !input.targetTaskId) {
       const space = this.space(input.spaceId);
       const prior = this.db.connection.prepare(`SELECT d.operation_id, json_extract(p.plan,'$.assignment') AS assignment,
@@ -466,15 +455,8 @@ export class DotsActionDelegate extends DotsActionHost {
       task = this.task(id, space.id);
     } else task = this.task(input.targetTaskId, input.spaceId, input.action === "stop" || input.action === "pause");
     if (input.action === "stop" || input.action === "pause") return this.controls.controlTask(task, input.action, identity);
-    const goals = this.agent.getConversationGoals();
-    const continuePlan = followUp || input.action === "resume" || Boolean(continuingTask && !steps.length && !input.goalId && !this.agent.isTaskBusy(task.id));
+    const continuePlan = followUp || input.action === "resume" || Boolean(continuingTask && !steps.length && !this.agent.isTaskBusy(task.id));
     if (continuePlan && continuationBase) this.controls.assertContinuationScope(task, continuationBase);
-    const priorGoal = input.action === "steer" || (continuePlan && !followUp) ? this.db.connection.prepare(
-      "SELECT goal_id FROM dots_delegations WHERE task_id=? ORDER BY seq DESC LIMIT 1",
-    ).get(task.id) as { goal_id: string | null } | undefined : undefined;
-    const requestedGoalId = input.goalId ?? priorGoal?.goal_id;
-    const goal = requestedGoalId ? goals.getLive(task.id, requestedGoalId) : undefined;
-    if (input.goalId && !goal) throw new Error("该 Goal 不属于原任务");
     const message = required(text, "任务要求");
     const priorPlan = continuePlan || input.action === "steer" ? this.followups.latestPlan(task.id) : undefined;
     const resumed = continuePlan ? priorPlan : undefined;
@@ -485,7 +467,7 @@ export class DotsActionDelegate extends DotsActionHost {
       throw new Error("这条待办已经用于一次交办。");
     const deliverySource = unblocked?.source ?? sourceId;
     if (input.action === "resume" && isDotsAutomaticInput(sourceId)) throw new Error("暂停后的恢复需要用户明确交代");
-    if (input.action === "resume" && !input.text?.trim() && !input.goalId && !deliveryInstruction && !input.memoryRefs?.length) {
+    if (input.action === "resume" && !input.text?.trim() && !deliveryInstruction && !input.memoryRefs?.length) {
       const restored = await this.controls.resumeFinishedTurn(task, operationId, resumed?.request.userMessageId, foreground?.checkCurrentInstruction);
       if (restored) return restored;
     }
@@ -522,17 +504,14 @@ export class DotsActionDelegate extends DotsActionHost {
     if (currentDeliveryInstruction) instructions.push(dotsDeliveryInstruction(currentDeliveryInstruction));
     if (steps.length) instructions.push("本次依次完成："+JSON.stringify(steps)+"。本轮只做第一步："+steps[0]);
     if (input.memoryRefs?.length) instructions.push("以下是本轮引用的记忆版本，仅使用宿主本轮提供的可见证据："+JSON.stringify(input.memoryRefs));
-    const goalWork = goal ? goals.getGoal(goal.id) : undefined;
     instructions.push(followupInstructions);
-    if (goal) instructions.push("本次工作关联原任务 Goal："+goal.title+"（"+goal.id+"）。达到条件后通过 conversation_goal_propose_complete 提交最终交付正文和逐项依据。验收通过后，应用会将已验收的正文和登记文件回传至原对话。此后直接结束本轮，最后一条助手消息仅保留原任务的执行记录。");
     const request: AgentPromptRequest = {
       taskId: task.id, spaceId: task.spaceId ?? undefined,
       ...(newTask ? executionConfiguration : {}),
       userMessageId: operationId, assistantMessageId: "dots-reply-" + identity,
-      dotsMemoryRefs: input.memoryRefs ?? (followUp ? undefined : resumed?.request.dotsMemoryRefs?.filter(ref => this.agent.dotsMemoryReferenceCurrent(task.id, ref.id, ref.revision))), dotsGoalId: goal?.id,
+      dotsMemoryRefs: input.memoryRefs ?? (followUp ? undefined : resumed?.request.dotsMemoryRefs?.filter(ref => this.agent.dotsMemoryReferenceCurrent(task.id, ref.id, ref.revision))),
       dotsForegroundInputs: foreground?.revisions,
       ...(requiredCapabilities.length ? { dotsRequiredCapabilities: requiredCapabilities } : {}),
-      dotsGoalIntentRevision: goalWork?.intentRevision, dotsGoalUserAcceptance: acceptanceQuote ?? resumed?.request.dotsGoalUserAcceptance,
       ...(foreground?.followUp?.attachments.length ? { attachments: foreground.followUp.attachments } : {}),
       text: instructions.join("\n\n"), displayText: message,
       streamingBehavior: input.action === "steer" ? "steer" : "followUp",
@@ -566,7 +545,7 @@ export class DotsActionDelegate extends DotsActionHost {
             throw new DotsIntentChanged("接续期间原任务已有更新，请读取当前进度");
           if (unblocked && resumed?.request.userMessageId !== unblocked.id)
             throw new DotsIntentChanged("待补资料的原交办已变化，请读取当前问题");
-          if (sourceId.startsWith("cron-") || sourceId.startsWith("goal-continuation:")) throw new Error("暂停后的恢复需要用户明确交代");
+          if (sourceId.startsWith("cron-")) throw new Error("暂停后的恢复需要用户明确交代");
           this.db.connection.prepare("UPDATE dots_target_controls SET operation_id=? WHERE task_id=?").run(operationId, task.id);
         }
         if (!previous) {
@@ -595,7 +574,7 @@ export class DotsActionDelegate extends DotsActionHost {
       this.abandonDelegation(task.id, operationId, error, newTask);
       throw error;
     }
-    return this.delegationAdmission(task, operationId, result, goal?.id);
+    return this.delegationAdmission(task, operationId, result);
   }
 
   /**

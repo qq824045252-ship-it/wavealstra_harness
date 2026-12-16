@@ -1,6 +1,6 @@
 import type { EntryRecord, NestedToolExecutionResult } from "@earendil-works/pi-durable";
 import { z } from "zod";
-import type { GoalCheckOutcome, PstackCheckIdentity } from "../../../shared/conversation-goal-activity";
+import type { GoalCheckOutcome, PstackCheckIdentity } from "../../../shared/pstack-evidence";
 import { hasNativeExecutionReceipt, matchingNativeExecutionReceipt } from "../../../shared/native-execution-receipt";
 import type { WorkflowRun } from "./PstackState";
 import type { WorkspaceDelta } from "./PstackWorkspace";

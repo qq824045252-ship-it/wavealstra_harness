@@ -2,7 +2,7 @@ import { projectLegacyExecutionControlHistory } from "../src/main/agent/LegacyEx
 import { nativeRunPhaseLabel } from "../src/shared/generation-stats";
 import assert from "node:assert/strict";
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { canRefreshProgressGuard, createConversationRuntimeExtension } from "../src/main/agent/conversation-runtime-extension";
+import { createConversationRuntimeExtension } from "../src/main/agent/conversation-runtime-extension";
 import { mapPiEventToPatches, type MapperContext } from "../src/shared/pi-event-mapper";
 import { PromptSubmissionCoordinator } from "../src/main/agent/PromptSubmissionCoordinator";
 
@@ -33,9 +33,8 @@ test("no hidden follow-up, completion gate, or text-to-tool recovery", () => {
 test("no automatic task classifier or forced planning", () => {
   assert(!/routeExecution|Execution Router|尚未进入 executing/.test(extensionSource));
 });
-test("runtime exposes only user input and goal tools, with no retired conversation controls", () => {
-  assert.deepEqual([...tools.keys()].sort(), ["request_user_input", "conversation_goal_get", "conversation_goal_create",
-    "conversation_goal_update", "conversation_goal_propose_complete"].sort());
+test("runtime exposes only the user input tool, with no retired conversation controls", () => {
+  assert.deepEqual([...tools.keys()], ["request_user_input"]);
   assert.deepEqual([...handlers.keys()], ["context"], "removed tools cannot keep an execution or compaction hook");
 });
 test("agent_end is not a UI terminal, including non-retry endings", () => {
@@ -127,78 +126,6 @@ test("tool wait, native retry and user input are not mislabeled as thinking", ()
   assert.match(nativeRunPhaseLabel("waiting", []), /正在准备回复/);
   assert.doesNotMatch(nativeRunPhaseLabel("waiting", []), /思考|thinking/i);
 });
-test("progress refresh tolerates bookkeeping but not concurrent content or intent changes", () => {
-  const before: any = { workId: "w", stateVersion: 5, intentRevision: 1, ownerEpoch: 1,
-    lifecycle: "active", inputSnapshotId: "input", progressSummary: "old", criteria: [{ id: "c", status: "pending" }] };
-  const now = { ...before, stateVersion: 28 };
-  const params = { expectedStateVersion: 5, expectedIntentRevision: 1, expectedOwnerEpoch: 1, progressSummary: "new" };
-  assert(canRefreshProgressGuard(before, now, params));
-  for (const change of [{ progressSummary: "other report" }, { intentRevision: 2 }, { ownerEpoch: 2 },
-    { lifecycle: "paused" }, { inputSnapshotId: "replacement" }, { criteria: [] }, { workId: "other" }])
-    assert(!canRefreshProgressGuard(before, { ...now, ...change }, params));
-  assert(!canRefreshProgressGuard(undefined, now, params));
-  assert(!canRefreshProgressGuard(before, now, { ...params, expectedStateVersion: 4 }));
-  assert(!canRefreshProgressGuard(before, now, { ...params, status: "cancelled" }));
-  assert(!canRefreshProgressGuard(before, now, { ...params, criterionUpdates: [{ id: "c", status: "met" }] }));
-  assert(canRefreshProgressGuard(before, now, { ...params, criterionUpdates: [{ id: "c", evidence: "read back" }] }));
-});
-try {
-  const registered = new Map<string, any>();
-  let work: any = { workId: "w", stateVersion: 5, intentRevision: 1, ownerEpoch: 1, lifecycle: "active",
-    inputSnapshotId: "i", criteria: [], progressSummary: "old" };
-  const bridge: any = { resolveContext: () => ({ taskId: "t" }), goal: {
-    getLive: () => ({ id: "w", title: "test", status: "active" }),
-    workService: { getWork: () => work }, modelActor: () => ({ kind: "worker" }),
-    update: (request: any, context: any) => {
-      if (context.versionGuard.expectedStateVersion !== work.stateVersion)
-        return { ok: false, code: "conflict", message: "version conflict" };
-      work = { ...work, stateVersion: work.stateVersion + 1, progressSummary: request.progressSummary };
-      return { ok: true, goal: { id: "w", title: "test" } };
-    },
-  } };
-  createConversationRuntimeExtension(bridge)({ on: () => {}, registerTool: (tool: any) => registered.set(tool.name, tool) } as any);
-  await registered.get("conversation_goal_get").execute("get", {});
-  work = { ...work, stateVersion: 28 };
-  const params = { expectedStateVersion: 5, expectedIntentRevision: 1, expectedOwnerEpoch: 1, status: "active", progressSummary: "saved" };
-  const saved = await registered.get("conversation_goal_update").execute("update", params);
-  assert(!saved.isError); assert.equal(work.progressSummary, "saved");
-  work = { ...work, stateVersion: 30, progressSummary: "other actor" };
-  const conflict = await registered.get("conversation_goal_update").execute("conflict", { ...params, expectedStateVersion: 29 });
-  assert(conflict.isError); assert.equal(work.progressSummary, "other actor");
-  assert.equal(conflict.details.versionGuard.expectedStateVersion, 30);
-  results.push({ name: "real registered progress tool refreshes bookkeeping and returns conflicts without overwrite", passed: true });
-} catch (error) {
-  results.push({ name: "registered progress tool", passed: false, error: String(error) });
-  console.error(error);
-}
-try {
-  const registered = new Map<string, any>();
-  let mode = "watch", interactions = 0, updates = 0;
-  const bridge: any = { resolveContext: () => ({ taskId: "watch-task" }),
-    interaction: { cancelDurable: () => ({ ok: false, code: "not_found" }) },
-    requestInteraction: async () => { interactions++; return true; },
-    goal: { getLive: () => ({ id: "watch", title: "发布准备" }),
-      workService: { getWork: () => ({ mode, stateVersion: 1, intentRevision: 1, ownerEpoch: 1, criteria: [] }) },
-      completeFromConfirmation: () => { updates++; return { ok: true, goal: { id: "watch" } }; } } };
-  createConversationRuntimeExtension(bridge)({ on: () => {}, registerTool: (tool: any) => registered.set(tool.name, tool) } as any);
-  const params = { summary: "已读取 READY", expectedStateVersion: 1, expectedIntentRevision: 1, expectedOwnerEpoch: 1 };
-  const tool = registered.get("conversation_goal_propose_complete");
-  for (let call = 0; call < 2; call++) {
-    const receipt = await tool.execute(`watch-${call}`, params, new AbortController().signal);
-    assert(!receipt.isError); assert.equal(receipt.details.handledBy, "watch_supervision");
-    assert.equal(receipt.details.confirmed, false); assert.equal(receipt.details.observationRequired, true);
-    assert.match(receipt.content[0].text, /没有宣布目标达成/);
-    assert.equal(interactions, 0); assert.equal(updates, 0);
-  }
-  mode = "once";
-  const ordinary = await tool.execute("once", params, new AbortController().signal);
-  assert(!ordinary.isError); assert.equal(ordinary.details.confirmed, true);
-  assert.equal(interactions, 1); assert.equal(updates, 1, "finite goal behavior remains unchanged");
-  results.push({ name: "watch goal completion never waits for a person or changes lifetime state; once unchanged", passed: true });
-} catch (error) {
-  results.push({ name: "watch goal completion routing", passed: false, error: String(error) });
-  console.error(error);
-}
 mkdirSync("artifacts/pi-native-control", { recursive: true });
 writeFileSync("artifacts/pi-native-control/contract-results.json", JSON.stringify({ at: new Date().toISOString(), results, passed: results.every(r => r.passed) }, null, 2));
 process.exitCode = results.every(r => r.passed) ? 0 : 1;

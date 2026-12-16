@@ -47,7 +47,7 @@ export function nativeRunPhaseLabel(
   retry?: GenerationStats["retry"],
   attempts?: number,
 ): string {
-  if (activeTools.includes("request_user_input") || activeTools.includes("conversation_goal_propose_complete")) return "等待用户回答…";
+  if (activeTools.includes("request_user_input")) return "等待用户回答…";
   if (activeTools.length) return `正在执行 ${activeTools[0]}…`;
   if (phase === "retrying") {
     if (!retry) return "连接重试中…";

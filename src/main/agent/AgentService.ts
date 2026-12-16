@@ -198,19 +198,10 @@ import { observeCacheRequestTraces } from "./CacheRequestTrace";
 import type { TaskDiagnosticsDto } from "../../shared/task-diagnostics";
 import { ConversationInteractionRepository } from "./ConversationInteractionRepository";
 import { ConversationInteractionService } from "./ConversationInteractionService";
-import { ConversationGoalActivity } from "./ConversationGoalActivity";
-import { ConversationGoalSavedArtifacts } from "./ConversationGoalSavedArtifacts";
-import type { SavedArtifactRequest } from "../../shared/saved-artifact";
-import { ConversationGoalService } from "./ConversationGoalService";
-import { renderConversationGoalSection } from "./ConversationGoalPrompt";
 import type { DurableInputAudit } from "./durable/DurableInputAudit";
-import { GoalStore } from "./GoalStore";
-import { DEFAULT_BOT_ID, LOCAL_USER_ID } from "../../shared/bot-work";
 import type { ConversationRuntimeSnapshotDto } from "../../shared/conversation-runtime";
 import type { AgentLoadoutEffectiveSelectionDto } from "../../shared/agent-loadout";
 import type { ConversationInteractionAnswer, ConversationInteractionMutationResult } from "../../shared/conversation-interaction";
-import type { ConversationGoalCreateRequest, ConversationGoalDto, ConversationGoalUpdateRequest } from "../../shared/conversation-goal";
-import type { ConversationGoalMutationResult } from "../../shared/conversation-runtime";
 import { AgentLoadoutObservationService } from "./AgentLoadoutObservationService";
 
 import { AgentLoadoutService } from "./AgentLoadoutService";
@@ -514,12 +505,8 @@ export class AgentService {
   private readonly runtimeSnapshots: RuntimeContextSnapshotRepository;
   private readonly codeReview: CodeReviewService;
   private readonly taskDiagnostics: TaskDiagnosticsRepository;
-  private readonly conversationGoalActivity: ConversationGoalActivity;
-  private readonly conversationGoalSavedArtifacts: ConversationGoalSavedArtifacts;
   private readonly stopDiagnosticObservation: () => void;
   private readonly conversationInteractions: ConversationInteractionService;
-  private readonly conversationGoals: ConversationGoalService;
-  private readonly goalStore: GoalStore;
   // Retired channel outbox records must never replay after removing Bot mode.
   completeBotContinuation(_operationId: string): void {}
   canSendBotContinuation(_operationId: string): boolean { return false; }
@@ -588,7 +575,7 @@ export class AgentService {
     }
   }
 
-  isDotsOrdinaryTask(taskId: string): boolean { return !this.goalStore.repo.bindingForTask(taskId); }
+  isDotsOrdinaryTask(_taskId: string): boolean { return true; }
 
   private boundedLocalTask(taskId: string): boolean {
     return taskId !== DOTS_TASK_ID && !isGatewayConversation(taskId) && !isGatewayBotTaskId(taskId) && this.isDotsOrdinaryTask(taskId);
@@ -810,8 +797,6 @@ export class AgentService {
     this.runtimeSnapshots = new RuntimeContextSnapshotRepository(db.connection);
     this.codeReview = new CodeReviewService(db.connection, event => broadcast(CodeReviewIpc.changed, event));
     this.taskDiagnostics = new TaskDiagnosticsRepository(db.connection);
-    this.conversationGoalActivity = new ConversationGoalActivity(db.connection);
-    this.conversationGoalSavedArtifacts = new ConversationGoalSavedArtifacts(db.connection);
     this.stopDiagnosticObservation = observeCacheRequestTraces((event, model) => this.taskDiagnostics.observeTrace(event, model));
     this.conversationInteractions = new ConversationInteractionService(
       new ConversationInteractionRepository(db.connection),
@@ -819,16 +804,6 @@ export class AgentService {
         this.emitPatch(patch);
         if (patch.type === "conversation_interaction_snapshot") void this.durableBots?.refresh(patch.taskId).catch(error => console.warn("[Durable] Interaction projection failed", error));
       },
-    );
-    this.goalStore = new GoalStore(db.connection);
-    this.conversationGoals = new ConversationGoalService(
-      this.goalStore,
-      (patch) => this.emitPatch(patch),
-      { userId: LOCAL_USER_ID, botId: DEFAULT_BOT_ID,
-        resolveSourceMessageId: taskId => {
-          const invocation = currentDurableInvocation();
-          return invocation?.execution.taskId === taskId ? invocation.sourceUserMessageId : undefined;
-        } },
     );
     this.executionFailures = new ExecutionFailureRepository(db.connection);
     this.executionAttempts = new ExecutionAttemptRepository(db.connection);
@@ -905,7 +880,6 @@ export class AgentService {
       libraryWorkspace: this.libraryWorkspaceContext,
       resolveLibraryEvidenceJudge: () => this.resolveLibraryEvidenceJudge(),
       conversationInteractions: this.conversationInteractions,
-      conversationGoals: this.conversationGoals,
       executionAttempts: this.executionAttempts,
       executionFailures: this.executionFailures,
       mcpRuntime: this.mcpRuntime,
@@ -1099,56 +1073,7 @@ export class AgentService {
     return {
       taskId,
       interactions: this.conversationInteractions.listByTask(taskId),
-      activeGoal: this.conversationGoals.getLive(taskId),
-      goals: this.conversationGoals.listByTask(taskId),
     };
-  }
-
-  goalForNotificationMessage(taskId: string, messageId: string): string | undefined {
-    const conversationId = this.durableBots?.liveConversationId(taskId);
-    return conversationId ? this.conversationGoalActivity.ownerForMessage(taskId, conversationId, messageId)?.goalId : undefined;
-  }
-
-  async getConversationGoalEvidence(taskId: string, goalId: string) {
-    if (!this.db.getTask(taskId)) return undefined;
-    const evidence = this.conversationGoals.readEvidence(taskId, goalId);
-    if (!evidence) return undefined;
-    const activity = this.conversationGoalActivity.read(goalId, (id, generations) => this.taskDiagnostics.requestsForGenerations(id, generations),
-      () => [], id => this.taskDiagnostics.auxiliaryRequestsForTask(id));
-    const byTask = new Map<string, Map<string, typeof activity.runs[number]>>();
-    const key = (conversationId: string, generationTaskId: number) => JSON.stringify([conversationId, generationTaskId]);
-    for (const run of activity.runs) {
-      const runs = byTask.get(run.taskId) ?? new Map();
-      runs.set(key(run.conversationId, run.generationTaskId), run);
-      byTask.set(run.taskId, runs);
-    }
-    const native = (await Promise.all([...byTask].map(async ([id, runs]) => {
-      const records = await this.durableBots?.goalNativeEvidence(id, [...runs.values()]) ?? [];
-      return records.flatMap(row => {
-        const run = runs.get(key(row.conversationId, row.generationTaskId));
-        return run ? [{ ...row.evidence, toolTaskId: row.toolTaskId, taskId: id, conversationId: row.conversationId,
-          generationTaskId: row.generationTaskId, intentRevision: run.intentRevision }] : [];
-      });
-    }))).flat();
-    activity.nativeEvidence = native;
-    return { ...evidence, activity, savedArtifacts: this.conversationGoalSavedArtifacts.read(goalId, native) };
-  }
-
-  async readGoalArtifactText(taskId: string, goalId: string, artifactId: string,
-    readText: (request: SavedArtifactRequest) => Promise<string>): Promise<string | undefined> {
-    const evidence = await this.getConversationGoalEvidence(taskId, goalId);
-    const artifact = evidence?.savedArtifacts.find(candidate => candidate.id === artifactId);
-    return artifact ? readText(artifact.request) : undefined;
-  }
-
-  async verifyGoalArtifact(taskId: string, goalId: string, artifactId: string,
-    verifySnapshot: (request: SavedArtifactRequest) => Promise<unknown>) {
-    const evidence = await this.getConversationGoalEvidence(taskId, goalId);
-    const artifact = evidence?.savedArtifacts.find(candidate => candidate.id === artifactId);
-    if (!artifact) return undefined;
-    await verifySnapshot(artifact.request);
-    if (!this.db.getTask(taskId) || !this.goalStore.repo.getWorkByTaskForUser(goalId, taskId, LOCAL_USER_ID)) return undefined;
-    return this.conversationGoalSavedArtifacts.confirm(goalId, artifact);
   }
 
   /** Remote/UI reconnect snapshot. Approval resolvers intentionally stay private in SessionRegistry. */
@@ -1166,93 +1091,6 @@ export class AgentService {
     const result = this.conversationInteractions.cancel(interactionId);
     if (result.ok) void this.durableBots?.refresh(result.interaction.taskId).catch(error => console.warn("[Durable] Interaction projection failed", error));
     return result;
-  }
-
-  createConversationGoal(request: ConversationGoalCreateRequest & { sourceMessage?: undefined }): ConversationGoalMutationResult;
-  createConversationGoal(request: ConversationGoalCreateRequest): ConversationGoalMutationResult | Promise<ConversationGoalMutationResult>;
-  createConversationGoal(request: ConversationGoalCreateRequest): ConversationGoalMutationResult | Promise<ConversationGoalMutationResult> {
-    if (!this.db.getTask(request.taskId) || this.goalStore.repo.bindingForTask(request.taskId)) {
-      return { ok: false, code: "not_found", message: "找不到可以建立 Goal 的对话" };
-    }
-    const reference = request.sourceMessage;
-    if (!reference) return this.conversationGoals.create({ ...request, createdBy: "user" });
-    return this.createConversationGoalFromMessage(request, reference);
-  }
-
-  private async createConversationGoalFromMessage(
-    request: ConversationGoalCreateRequest,
-    reference: NonNullable<ConversationGoalCreateRequest["sourceMessage"]>,
-  ): Promise<ConversationGoalMutationResult> {
-    if (typeof reference.messageId !== "string" || !reference.messageId) {
-      return { ok: false, code: "invalid_request", message: "缺少原始消息身份" };
-    }
-
-    const entryId = Number(reference.entryId);
-    const around = Number.isSafeInteger(entryId) && entryId > 0 ? { aroundEntryId: entryId } : undefined;
-    const history = await this.loadTaskHistory(request.taskId, around);
-    if (history.durable?.historyId !== reference.historyId) {
-      return { ok: false, code: "conflict", message: "对话历史已变化，请重新选择来源消息" };
-    }
-    const index = history.messages.findIndex(candidate => candidate.id === reference.messageId && candidate.entryId === reference.entryId);
-    const message = history.messages[index];
-    if (!message || !this.db.getTask(request.taskId) || this.goalStore.repo.bindingForTask(request.taskId)) {
-      return { ok: false, code: "not_found", message: "此对话中找不到已保存的原始消息" };
-    }
-    if (!message.entryId || message.streaming
-      || message.role === "assistant" && (!message.text.trim() || history.durable && !message.finalAssistantReply)) {
-      return { ok: false, code: "invalid_request", message: "仅可使用已保存的用户消息或带正文的已完成回复" };
-    }
-    const liveConversationId = this.durableBots?.liveConversationId(request.taskId);
-    if (!this.db.getTask(request.taskId) || this.goalStore.repo.bindingForTask(request.taskId)
-      || liveConversationId !== undefined && liveConversationId !== history.durable?.conversationId) {
-      return { ok: false, code: "conflict", message: "对话历史已变化，请重新选择来源消息" };
-    }
-    const sourceTitle = message.text.trim().split(/\r?\n/)[0]?.trim().slice(0, 240);
-    const title = typeof request.title === "string" ? request.title.trim() : "";
-    return this.conversationGoals.create({ ...request, title: title || sourceTitle || "消息目标",
-      createdBy: "user" }, { source: {
-      taskId: request.taskId, conversationId: history.durable?.conversationId ?? request.taskId,
-      messageId: message.id, entryId: message.entryId, inputRequestId: message.inputRequestId, role: message.role, text: message.text,
-    } });
-  }
-
-  private goalMutationAllowed(goalId: string, taskId?: string): boolean {
-    if (taskId !== undefined) return Boolean(this.db.getTask(taskId) && !this.goalStore.repo.bindingForTask(taskId)
-      && this.conversationGoals.scopedWork(taskId, goalId));
-    return this.goalStore.getWork(goalId)?.userId === LOCAL_USER_ID;
-  }
-
-  updateConversationGoal(request: ConversationGoalUpdateRequest): ConversationGoalMutationResult {
-    if (!this.goalMutationAllowed(request.goalId, request.taskId)) {
-      return { ok: false, code: "not_found", message: "找不到该 Goal" };
-    }
-    const { taskId: _taskId, ...goalRequest } = request;
-    const hasGoalChange = goalRequest.title !== undefined || goalRequest.description !== undefined
-      || goalRequest.progressSummary !== undefined || goalRequest.status !== undefined
-      || goalRequest.criteria !== undefined || goalRequest.criterionUpdates !== undefined;
-    let result: ConversationGoalMutationResult;
-    if (hasGoalChange) {
-      return this.conversationGoals.update(goalRequest);
-    } else {
-      const work = this.goalStore.getWork(request.goalId);
-      if (!work) return { ok: false, code: "not_found", message: "找不到该 Goal" };
-      const taskId = work.legacyTaskId ?? this.goalStore.repo.listConversationIds(work.workId)[0] ?? work.workId;
-      result = { ok: true, goal: this.conversationGoals.toGoal(work, taskId) };
-    }
-    return result;
-  }
-
-  cancelConversationGoal(goalId: string, taskId?: string): ConversationGoalMutationResult {
-    if (!this.goalMutationAllowed(goalId, taskId)) return { ok: false, code: "not_found", message: "找不到该 Goal" };
-    return this.conversationGoals.cancel(goalId);
-  }
-
-  cloneConversationGoal(sourceTaskId: string, childTaskId: string): void {
-    this.conversationGoals.cloneLive(sourceTaskId, childTaskId);
-  }
-
-  getConversationGoals(): ConversationGoalService {
-    return this.conversationGoals;
   }
 
   dotsLibrary() {
@@ -1307,7 +1145,6 @@ export class AgentService {
       if (childMessageId) messageIdMap.set(record.messageId, childMessageId);
     }
     this.conversationInteractions.cloneTerminal(sourceTaskId, childTaskId, messageIdMap);
-    this.conversationGoals.cloneLive(sourceTaskId, childTaskId);
   }
 
   setTaskLifecycleListener(listener: ((event: AgentTaskLifecycleEvent) => void) | null): void {
@@ -1499,7 +1336,6 @@ export class AgentService {
       },
       observedUsage: (taskId, conversationId) => this.taskDiagnostics.usageForConversation(taskId, conversationId),
       onRequest: (taskId, info) => {
-        this.admitGoalActivityForRequest(taskId, info);
         if (info.sourceKind !== "main") return;
         const task = this.db.getTask(taskId);
         if (!task) return;
@@ -1678,10 +1514,6 @@ export class AgentService {
       isGatewayConversation(task.id) || isGatewayBotTaskId(task.id) ? "" : CHAT_REPLY_INSTRUCTIONS,
       this.boundedLocalTask(task.id) ? "对于有限执行任务，按原要求用 project_verify 运行当前项目适用的检查。按约定顺序完成必验检查，最终以交付版本的验收回执为准，再直接结束回复。只有相关输入确有变化、已有证据未涵盖必验项或出现有依据的新失败时，才再运行检查。" : "",
       this.dotsWorkerActive(task.id) ? "Dots 交办结束时优先单独调用 dots_task_end(action=complete)，在 checks 和 commitSha 中列出当前有效验收和已约定的本地提交。只有在独立工作已做完且只能等另一项委派时，单独调用 dots_task_end(action=wait)，填已知的依赖 operationId 和实质进展。交由 Dots 等待回执，避免用 shell 轮询。要在用户「我的笔记」里留下正文时用 dots_note（create 新建、append 追加，先用 list 拿 noteId）：它走资料库正式入口，不要改数据库或猜笔记的文件格式；随手记只是待办。" : "",
-      // Live Goal state, re-read per model request: a foreground conversation has no
-      // execution binding, so this section is the only place the open requirement and
-      // its stop rules reach the model. Never cache it with the static capsule.
-      this.conversationGoalPrompt(task.id),
       browserAgentPolicy,
       this.durableToolAllowed(task, CAD_USE_TOOLS.inspect) ? cadUseInstructions(this.durableToolAllowed(task, CAD_USE_TOOLS.edit)) : "",
       this.durableToolAllowed(task, DRAWIO_USE_TOOLS.read) ? drawioUseInstructions(this.durableToolAllowed(task, DRAWIO_USE_TOOLS.edit)) : "",
@@ -1692,35 +1524,6 @@ export class AgentService {
         .filter(s => assembly.skillFilter.visible.includes(s.name))
         .map(s => `- ${s.name}: ${s.description} (${s.filePath})`).join("\n"),
     ].filter(Boolean).join("\n\n");
-  }
-
-  /** The Goal section must never fail a turn: ambiguity is a UI conflict, not a prompt fact.
-   * A delegated execution (binding) keeps its own worker contract and tool surface, so the
-   * interactive Goal rules are only injected into conversations the user actually drives. */
-  private conversationGoalPrompt(taskId: string): string {
-    const goal = this.liveConversationGoal(taskId);
-    const original = goal && this.goalStore.repo.getGoalSource(goal.id);
-    return renderConversationGoalSection(goal, original?.text) ?? "";
-  }
-
-  private liveConversationGoal(taskId: string): ConversationGoalDto | null {
-    if (this.goalStore.repo.bindingForTask(taskId)) return null;
-    try {
-      return this.conversationGoals.getLive(taskId) ?? null;
-    } catch {
-      return null;
-    }
-  }
-
-  /** Attribute each native generation to the Task's live Goal without scanning Durable storage. */
-  private admitGoalActivityForRequest(taskId: string, info: { conversationId: string; generationTaskId: number }): void {
-    const goal = this.liveConversationGoal(taskId);
-    const work = goal?.status === "active" ? this.goalStore.getWork(goal.id) : undefined;
-    if (!work || work.lifecycle !== "active") return;
-    this.conversationGoalActivity.admit(taskId, {
-      conversationId: info.conversationId, generationTaskId: info.generationTaskId,
-      inputs: [{ owner: { goalId: work.workId, intentRevision: work.intentRevision }, assistantMessageId: "" }],
-    });
   }
 
   /** Authorized Skill files for explicit `/skill:` commands; the visible set is the same as the prompt catalog. */
@@ -1746,7 +1549,7 @@ export class AgentService {
     return skills;
   }
 
-  /** Input identity/provenance for memory writes, Goal actions, and regeneration checks. */
+  /** Input identity/provenance for memory writes and regeneration checks. */
   private durableInputAudit(request: AgentPromptRequest): DurableInputAudit {
     const task = this.db.getTask(request.taskId);
     if (!task) throw new Error("任务不存在");
@@ -1759,8 +1562,6 @@ export class AgentService {
 
   private recordDurableUsage(taskId: string, message: import("@earendil-works/pi-ai").AssistantMessage,
     info: { conversationId: string; generationTaskId: number; sourceKind: "main" | "subagent"; assistantMessageId?: string }): void {
-    const outcome = message.stopReason === "aborted" ? "aborted" : message.stopReason === "error" || message.stopReason === "length" ? "failed" : "completed";
-    this.conversationGoalActivity.settle({ taskId, ...info }, outcome, info.assistantMessageId);
     this.runtimeSnapshots.finish(`durable:${taskId}:${info.conversationId}:${info.generationTaskId}`,
       message.stopReason === "aborted" ? "aborted" : message.stopReason === "error" || message.stopReason === "length" ? "failed" : "completed", message.errorMessage);
     this.usageStats.recordLive({ taskId, sessionFile: `durable:${taskId}:${info.conversationId}`,
@@ -5201,11 +5002,6 @@ export class AgentService {
   async dotsSubmission(taskId: string, operationId: string) {
     const result = await this.durableBots?.dotsSubmission(taskId, operationId, this.dotsActions?.requestedFilename(taskId, operationId));
     if (!result) return undefined;
-    if ("completion" in result && result.completion) {
-      return { status: result.status, text: result.text, interactionId: undefined,
-        artifacts: result.completion.artifacts, citations: result.completion.citations,
-        acceptedGoalReceiptId: result.completion.id };
-    }
     const domain = this.artifactService;
     const artifacts: import("../../shared/dots").DotsDelegation["artifacts"] = [];
     if (result.status !== "running") {

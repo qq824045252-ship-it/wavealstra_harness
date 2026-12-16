@@ -21,13 +21,11 @@ const ChatFindBar = lazy(() => import("./ChatFindBar"));
 import { useDismissOnClickOutside } from "@/hooks/useDismissOnClickOutside";
 import { useActiveTask, useActiveTaskArtifacts, useVisibleTaskArtifacts, useAppStore } from "@/store/appStore";
 import type { Artifact, ChatMessage, Space } from "@/types";
-import type { ConversationGoalDto } from "@shared/conversation-goal";
 import ChatAnswerRuleDialog from "@/components/answer-routing/ChatAnswerRuleDialog";
 import { botMessagePresentation } from "@/lib/botMessagePresentation";
 import ChatInput from "./ChatInput";
 import BrowserLoginNotice from "./BrowserLoginNotice";
 import FailedSubmissions from "./FailedSubmissions";
-import ConversationGoalChip from "./ConversationGoalChip";
 import ConversationBranchChip from "./ConversationBranchChip";
 import WorkspaceCrumb from "./WorkspaceCrumb";
 import SubagentRunsChip from "./SubagentRunsChip";
@@ -309,8 +307,6 @@ const GIT_UNCOMMITTED_REFRESH_MS = 2000;
 
 export default function ChatView(): React.JSX.Element {
   const task = useActiveTask();
-  const [selectedMessageGoal, setSelectedMessageGoal] = useState<ConversationGoalDto>();
-  useEffect(() => setSelectedMessageGoal(undefined), [task?.id]);
   const draftSpaceId = useAppStore((s) => s.draft?.spaceId);
   const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
   // 3E：产物直读 projection 派生视图（task.artifacts 已退役）
@@ -960,7 +956,6 @@ export default function ChatView(): React.JSX.Element {
             <CollapsedSidebarActions />
             {draftSpaceId ? <WorkspaceCrumb spaceId={draftSpaceId} /> : null}
             <div className="chat-header-sub" />
-            {task && <ConversationGoalChip key={task.id} taskId={task.id} goal={task.activeGoal} />}
             {task && dotsTrackable && <DotsTrackButton taskId={task.id} />}
             {task && sidePanelButton}
           </div>
@@ -982,7 +977,6 @@ export default function ChatView(): React.JSX.Element {
           <CollapsedSidebarActions />
           <WorkspaceCrumb spaceId={task.spaceId ?? null} />
           <div className="chat-header-title" title={task.title || undefined}>{task.title || "任务"}</div>
-          <ConversationGoalChip key={task.id} taskId={task.id} goal={task.activeGoal} />
           <ConversationBranchChip />
           {/* 子代理查看（数据源与侧栏概览同一个 hook）：取代原来的场景 chip */}
           <SubagentRunsChip taskId={task.id} />
@@ -1068,8 +1062,6 @@ export default function ChatView(): React.JSX.Element {
           )}
         </div>
         <div className="chat-header-sub" />
-        <ConversationGoalChip key={task.id} taskId={task.id} goal={task.activeGoal}
-          viewGoal={selectedMessageGoal?.taskId === task.id ? selectedMessageGoal : undefined} />
         <ConversationBranchChip />
         {/* 子代理查看（数据源与侧栏概览同一个 hook）：取代原来的场景 chip */}
         <SubagentRunsChip taskId={task.id} />
@@ -1207,7 +1199,6 @@ export default function ChatView(): React.JSX.Element {
             isUserInteractingRef={pointerScrollingRef}
             anchorSyncRef={anchorSyncRef}
             writeScrollTop={applyProgrammaticScrollTop}
-            onGoalCreated={setSelectedMessageGoal}
             toolFocusMessageId={notificationTarget?.toolCallId ? turnMessage?.id : undefined}
             taskId={task.id}
             messages={displayMessages}

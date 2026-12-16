@@ -41,7 +41,7 @@ export class DotsReporting {
     const plan = this.db.prepare(`SELECT json_extract(plan,'$.goal') AS goal,
       json_extract(plan,'$.deliveryInstruction') AS format FROM dots_followup_plans WHERE operation_id=?`)
       .get(reply.operationId) as { goal?: string; format?: string } | undefined;
-    const prose = reply.kind === "conclusion" && reply.text.trim() && !reply.completion && !reply.citations?.length
+    const prose = reply.kind === "conclusion" && reply.text.trim() && !reply.citations?.length
       && !plan?.format && !/^\s*(?:[\[{\x60"<]|(?:true|false|null|[+-]?[\d.]+%?)\s*$)/u.test(reply.text);
     if (reply.presentation !== "report" && !prose) return this.active ? pending : this.write(reply, current);
 

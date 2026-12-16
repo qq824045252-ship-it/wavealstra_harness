@@ -779,10 +779,6 @@ export interface AgentPromptRequest {
   dotsSteerInputVersion?: string;
   /** Host-only originating inputs for an automatic Dots read handoff. */
   dotsForegroundInputs?: string[];
-  /** Persisted reference to an explicitly designated Goal owned by this task. */
-  dotsGoalId?: string;
-  dotsGoalIntentRevision?: number;
-  dotsGoalUserAcceptance?: string;
   dotsMemoryRefs?: Array<{ id: string; revision: number }>;
   /** Prerequisites for an existing Dots worker loadout. These never grant capabilities. */
   dotsRequiredCapabilities?: import("./dots").DotsCapabilityRequirement[];
@@ -1091,11 +1087,6 @@ export type AgentUiPatch =
       executionId: string;
       messageId: string;
       interaction: import("./conversation-interaction").ConversationInteractionDto;
-    }
-  | {
-      type: "conversation_goal_snapshot";
-      taskId: string;
-      goal?: import("./conversation-goal").ConversationGoalDto;
     }
   | {
       /** Late provider discovery changed the catalog; the renderer re-reads it without touching the user's selection. */

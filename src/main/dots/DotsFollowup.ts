@@ -2,10 +2,8 @@ import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
 import type { ProjectCommitStart } from "../agent/pstack/PstackWorkspace";
 import type { AgentPromptRequest } from "../../shared/agent-ipc";
-import type { ConversationGoalDto } from "../../shared/conversation-goal";
 import { DOTS_NO_CHANGE, type DotsDelegation, type DotsDependencyWait } from "../../shared/dots";
 import { dotsDelegationScopeMatches } from "./DotsDelegations";
-import { dotsGoalConclusion, dotsOriginalDestination } from "./DotsGoalConclusion";
 import { dotsDeliveryText, onlyDeliveryFilename, readDotsWorkerOutcome } from "./DotsWorkerOutcome";
 import { DOTS_REPLY_STYLE } from "./DotsReplyStyle";
 import { dotsRetryQuestions } from "./DotsFollowUpInput";
@@ -15,7 +13,6 @@ export type DotsFollowupDecision = {
   text?: string;
   artifacts?: DotsDelegation["artifacts"];
   retryApproval?: true;
-  completion?: import("./DotsGoalConclusion").DotsGoalCompletion;
 };
 
 export const followupInstructions = [
@@ -78,7 +75,6 @@ interface Plan {
 interface Hooks {
   allowed(task: string): boolean;
   proactive(task: string): boolean;
-  goal(task: string, id: string): ConversationGoalDto | undefined;
   link(request: AgentPromptRequest, source: string): void;
   version(task: string): Promise<string>;
   receipt(task: string, id: string): Promise<number | undefined>;
@@ -101,7 +97,6 @@ type DependencyOperation = {
   space_id: string | null;
   space_path: string | null;
   cwd: string | null;
-  goal_id: string | null;
   status: DotsDelegation["status"];
   text: string;
   supersedes: number;
@@ -163,7 +158,7 @@ export class DotsFollowup {
 
   requestedFilename(taskId: string, operationId: string) {
     const plan = this.get(operationId);
-    if (plan?.taskId !== taskId || plan.request.dotsGoalId) return;
+    if (plan?.taskId !== taskId) return;
     return onlyDeliveryFilename(plan.deliveryInstruction);
   }
 
@@ -219,32 +214,6 @@ export class DotsFollowup {
     }
   }
 
-  goalCompletion(taskId: string, id: string, workId: string, revision: number) {
-    const plan = this.get(id);
-    if (!plan || plan.taskId !== taskId || plan.request.dotsGoalId !== workId) return;
-    if (!this.current(id, taskId) || plan.request.dotsGoalIntentRevision !== revision) return { stale: true } as const;
-    let root = plan;
-    const lineage: string[] = [];
-    while (root.parent) {
-      if (lineage.includes(root.parent)) return { stale: true } as const;
-      lineage.push(root.parent);
-      const parent = this.get(root.parent);
-      if (!parent || parent.taskId !== taskId || parent.source !== plan.source || parent.request.dotsGoalId !== workId ||
-        parent.request.dotsGoalIntentRevision !== revision) return { stale: true } as const;
-      root = parent;
-    }
-    const userAcceptance = this.db.prepare(`SELECT 1 FROM dots_followup_plans p JOIN dots_delegations d ON d.operation_id=p.operation_id
-      WHERE d.task_id=? AND d.goal_id=? AND json_extract(p.plan,'$.request.dotsGoalUserAcceptance') IS NOT NULL LIMIT 1`).get(taskId, workId);
-    return {
-      stale: false,
-      evidenceOrigin: root.request.userMessageId,
-      lineage,
-      sourceMessageId: plan.source,
-      destination: dotsOriginalDestination(this.db, plan.source),
-      userAcceptance: Boolean(userAcceptance || root.request.dotsGoalUserAcceptance),
-    } as const;
-  }
-
   private current(id: string, taskId: string, child?: string) {
     if (!this.hooks.allowed(taskId)) return false;
     return Boolean(
@@ -282,9 +251,8 @@ export class DotsFollowup {
   async handle(row: DotsDelegation, original?: AgentPromptRequest): Promise<DotsFollowupDecision> {
     const files = this.retainedArtifacts(row);
     const decision = row.dependencyWait ? await this.resumeDependency(row, row.dependencyWait) : await this.decide(row, files, original);
-    if (decision.completion) return decision;
     if (!["ask", "deliver", "progress"].includes(decision.kind) || !this.hooks.allowed(row.taskId)) return decision;
-    if (decision.kind === "deliver" && !row.goalId) {
+    if (decision.kind === "deliver") {
       const filename = this.requestedFilename(row.taskId, row.id);
       const file = files.find(f => f.saved?.name === filename);
       if (filename && file) return { ...decision, text: "", artifacts: [file] };
@@ -306,7 +274,7 @@ export class DotsFollowup {
     }
     const blocked = { status: "blocked", text: `依赖「${wait.title}」已停止、失败或改向。` } as const;
     if (upstream.replaced || upstream.control === "stopped" || upstream.status === "superseded") return blocked;
-    const chain = this.db.prepare(`SELECT d.operation_id,d.source_message_id,d.space_id,d.space_path,d.cwd,d.goal_id,d.status,d.text,
+    const chain = this.db.prepare(`SELECT d.operation_id,d.source_message_id,d.space_id,d.space_path,d.cwd,d.status,d.text,
       d.supersedes,(${dotsDelegationScopeMatches}) AS current_scope,v.sha AS verified_commit
       FROM dots_delegations root JOIN dots_delegations d ON d.task_id=root.task_id AND d.seq>=root.seq
       JOIN tasks t ON t.id=d.task_id LEFT JOIN spaces s ON s.id=t.space_id
@@ -397,12 +365,6 @@ export class DotsFollowup {
     }
 
     let plan = this.get(row.id);
-    if (row.goalId && (row.status === "completed" || row.status === "failed")) {
-      const accepted = dotsGoalConclusion(this.db, row.taskId, row.id);
-      if (accepted?.completion) {
-        return { kind: "deliver", text: accepted.text, artifacts: accepted.completion.artifacts, completion: accepted.completion };
-      }
-    }
     if (text === DOTS_NO_CHANGE) return quiet;
     if (row.status === "running") {
       const checkpoint = readDotsWorkerOutcome(text);
@@ -428,26 +390,6 @@ export class DotsFollowup {
       text: [plan?.lastProgress || "", reason, question].filter(Boolean).join("\n\n"),
       ...(retryApproval && { retryApproval }),
     });
-
-    if (row.goalId) {
-      const g = this.hooks.goal(row.taskId, row.goalId);
-      if (!g || g.status === "cancelled" || g.status === "paused") return quiet;
-      if (g.status === "achieved") {
-        const closed = dotsGoalConclusion(this.db, row.taskId, row.id);
-        return closed && (closed.text || row.artifacts.length) ? { kind: "deliver", text: closed.text } : quiet;
-      }
-      if (g.status === "blocked") {
-        const outstanding = g.criteria.find(c => c.status === "pending" || c.status === "not_met");
-        return stopped(
-          "原目标尚未完成。" + (g.progressSummary ?? ""),
-          outstanding ? "关于「" + outstanding.text + "」，当前可以提供哪项缺少的信息？" : "要如何处理原目标当前的阻碍？",
-        );
-      }
-      if (row.status === "failed") return stopped("原任务执行失败：" + humanFailure(text), dotsRetryQuestions.interrupted, true);
-      const outcome = readDotsWorkerOutcome(text);
-      const summary = outcome ? dotsDeliveryText(outcome) : text;
-      return summary.trim() || files.length ? { kind: "progress", text: summary } : quiet;
-    }
 
     // Completed background work: deliver directly to the user without host-side regex completion gates.
     if (row.status === "completed") {

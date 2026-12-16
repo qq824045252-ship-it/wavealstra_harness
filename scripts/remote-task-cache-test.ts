@@ -32,7 +32,7 @@ const fakeClient = {
   },
   runtime: async (taskId: string) => {
     calls.push(["runtime", taskId]);
-    return { taskId, busy: false, interactions: [], activeGoal: null, pendingActions: [] };
+    return { taskId, busy: false, interactions: [], pendingActions: [] };
   },
   ackDone: async () => ({ ok: true }),
   image: async () => new Blob(),

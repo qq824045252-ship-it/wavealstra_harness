@@ -114,7 +114,7 @@ const agentStub = {
   loadTaskHistory: async () => ({ messages: [] }),
   isTaskBusy: () => false,
   listPendingActions: () => [],
-  getConversationRuntimeSnapshot: () => ({ taskId: TASK, interactions: [], activeGoal: null }),
+  getConversationRuntimeSnapshot: () => ({ taskId: TASK, interactions: [] }),
   listModels: async () => [],
   getModeProfile: (id: string) => ({ labelZh: id, policy: { presets: [] } }),
   // 续聊判定要求「工作目录仍是本任务权威 root」：测试里任务 cwd 就是 workspace
@@ -424,7 +424,7 @@ try {
         return Promise.resolve(new Response(JSON.stringify({ taskId: "t-store", messages: [] }), { status: 200, headers: { "content-type": "application/json" } }));
       }
       if (url.endsWith("/v1/tasks/t-store/runtime")) {
-        return Promise.resolve(new Response(JSON.stringify({ taskId: "t-store", busy: true, interactions: [], activeGoal: null, pendingActions: [], acpRun: null }), { status: 200, headers: { "content-type": "application/json" } }));
+        return Promise.resolve(new Response(JSON.stringify({ taskId: "t-store", busy: true, interactions: [], pendingActions: [], acpRun: null }), { status: 200, headers: { "content-type": "application/json" } }));
       }
       return Promise.reject(new TypeError("unexpected fetch " + url));
     }) as typeof fetch;

@@ -48,8 +48,7 @@ export interface DurableDotsOutcome {
 /** Registered files name the producing input. Intermediate statements and tool
  * attachments belong only to its native interval, ending before the next user. */
 export async function readDurableDotsResult(tx: Tx, input: Extract<SubmissionRecord, {type: "input"}>,
-  directory: string, question?: ConversationInteractionDto, accepted?: { text: string; citations?: ReplyCitation[] },
-  requestedFilename?: string): Promise<DurableDotsOutcome> {
+  directory: string, question?: ConversationInteractionDto, requestedFilename?: string): Promise<DurableDotsOutcome> {
   const files = new Map<string, { path: string; snapshotPath: string; manifestPath?: string }>();
   const registeredForDelivery = new Set<string>();
   const messageIds = new Set<string>();
@@ -74,7 +73,7 @@ export async function readDurableDotsResult(tx: Tx, input: Extract<SubmissionRec
         if (file.explicitlyRegistered) registeredForDelivery.add(file.path);
       }
       if (!inOwnTurn && item.byTaskId !== final?.byTaskId) continue;
-      if (!accepted?.citations && (answer?.stopReason === "stop" || terminal?.action === "complete" || accepted))
+      if (answer?.stopReason === "stop" || terminal?.action === "complete")
         sources.push(...durableDotsReplySources(item, item.id === input.entry));
       if (item.kind !== "pi.assistant" || item.byTaskId === undefined) continue;
       messageIds.add(`durable-${item.id}`);
@@ -104,19 +103,16 @@ export async function readDurableDotsResult(tx: Tx, input: Extract<SubmissionRec
       text: [checkpoint?.result, prompt].filter(Boolean).join("\n\n"), ...deliveryAssets };
   }
   if (input.status === "placed") return { status: "running" as const, text: checkpoint ? JSON.stringify(checkpoint) : "", messageIds: [], files: [], observation };
-  // An accepted Goal can be delivered even if the worker's final composition fails.
-  // Only sources retained in this native input can verify its accepted body.
-  const acceptedCitations = accepted && (accepted.citations ?? collectReplyCitations(accepted.text, sources));
   if (input.status === "unanswered") {
     if (input.reason === "turn_limit") return { status: "failed" as const, text: DURABLE_TURN_LIMIT_MESSAGE, ...assets };
     const detail = typeof input.detail === "string" ? input.detail
       : input.detail && typeof input.detail === "object" && !Array.isArray(input.detail) && typeof input.detail.message === "string" ? input.detail.message : "";
-    return { status: "failed" as const, text: detail || error || input.reason, citations: acceptedCitations, ...assets };
+    return { status: "failed" as const, text: detail || error || input.reason, ...assets };
   }
   if (terminal?.action === "wait") return { status: "blocked" as const, text: terminal.progress,
     dependencyWait: terminal.dependencyWait, ...deliveryAssets };
   if (!answer || answer.stopReason !== "stop" && terminal?.action !== "complete") {
-    return { status: "failed" as const, text: answer?.errorMessage || error || "本次执行未能完成", citations: acceptedCitations, ...assets };
+    return { status: "failed" as const, text: answer?.errorMessage || error || "本次执行未能完成", ...assets };
   }
   const text = terminal?.action === "complete"
     ? JSON.stringify({ dotsState: "complete", result: terminal.result, delivery: { text: terminal.deliveryText } })
@@ -128,11 +124,11 @@ export async function readDurableDotsResult(tx: Tx, input: Extract<SubmissionRec
     outcome?.dotsState === "complete" ? outcome.executionRecord : undefined,
     outcome?.result !== delivery ? outcome?.result : undefined,
   ].filter(Boolean).join("\n\n");
-  const citations = acceptedCitations ?? collectReplyCitations(delivery, sources);
-  if (!accepted && outcome?.dotsState === "blocked") {
+  const citations = collectReplyCitations(delivery, sources);
+  if (outcome?.dotsState === "blocked") {
     return { status: "blocked" as const, text: delivery, ...deliveryAssets };
   }
-  if (!accepted && outcome?.dotsState !== "progress") {
+  if (outcome?.dotsState !== "progress") {
     const question = dotsMissingInputQuestion(delivery, executionRecord);
     if (question) return { status: "blocked" as const, text: question, ...deliveryAssets };
   }

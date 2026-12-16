@@ -179,7 +179,7 @@ export class DotsTrackedMonitor {
     if (this.disposed || !("taskId" in patch) || patch.taskId === DOTS_TASK_ID) return;
     const taskId = patch.taskId;
     if (!this.eligible(taskId)) return;
-    if (patch.type === "conversation_interaction_snapshot" || patch.type === "conversation_goal_snapshot") {
+    if (patch.type === "conversation_interaction_snapshot") {
       this.scheduleNotify();
       return;
     }

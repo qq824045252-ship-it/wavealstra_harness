@@ -103,7 +103,7 @@ async function main() {
     cwd: root, agentDir: root, settingsManager: settings,
     noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
     extensionFactories: [
-      createConversationRuntimeExtension({ resolveContext: () => undefined, interaction: {} as never, goal: {} as never }),
+      createConversationRuntimeExtension({ resolveContext: () => undefined, interaction: {} as never }),
       createBuiltinCapabilityExtension({ taskId: "image-prefix-fixture", taskRoot: root, runtime: capabilityRuntime,
         browser: { available: false } as never, artifactService: () => null,
         getProducerMessageId: () => undefined, getIsolationLevel: () => "guarded" }),

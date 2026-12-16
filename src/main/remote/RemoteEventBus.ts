@@ -54,7 +54,6 @@ export function mapAgentPatchToRemoteEvent(patch: AgentUiPatch): Record<string, 
     case "capability_notices":
       return { type: patch.type, taskId: patch.taskId, notices: patch.notices };
     case "conversation_interaction_snapshot":
-    case "conversation_goal_snapshot":
       return { ...patch };
     case "models_changed":
       // Desktop-only catalog refresh: remote clients read their own model list.

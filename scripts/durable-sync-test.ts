@@ -49,12 +49,12 @@ const client = new RemoteClient("http://durable-sync-fixture", "token");
 const interaction = { id: "question", taskId: "task", executionId: "execution", assistantMessageId: "live", kind: "confirm" as const, title: "Continue?", options: [], status: "pending" as const, version: 1, createdAt: 2 };
 globalThis.fetch = async input => {
   if (String(input).endsWith("/history")) { reads++; await blockedHistory; return Response.json({ taskId: "task", messages: snapshot(4).messages, durable: snapshot(4) }); }
-  return Response.json({ taskId: "task", busy: true, interactions: [interaction], pendingActions: [], activeGoal: null });
+  return Response.json({ taskId: "task", busy: true, interactions: [interaction], pendingActions: [], });
 };
 let eventId = 0;
 const emit = (payload: unknown) => applyEvent({ apiVersion: REMOTE_API_VERSION, id: ++eventId, at: Date.now(), type: "agent.patch", payload });
 try {
-  useRemoteStore.setState({ client, histories: {}, live: {}, runtimes: { task: { taskId: "task", busy: true, pendingActions: [], interactions: [interaction], activeGoal: null } } });
+  useRemoteStore.setState({ client, histories: {}, live: {}, runtimes: { task: { taskId: "task", busy: true, pendingActions: [], interactions: [interaction], } } });
   emit(mapAgentPatchToRemoteEvent({ type: "durable_snapshot", taskId: "task", snapshot: first }));
   emit(mapAgentPatchToRemoteEvent({ type: "durable_delta", taskId: "task", delta }));
   assert.equal(useRemoteStore.getState().histories.task.durable?.revision, 2);
@@ -69,7 +69,7 @@ try {
   assert.equal(reads, 1);
   globalThis.fetch = async input => {
     if (String(input).endsWith("/history")) { reads++; return Response.json({ taskId: "task", messages: restarted.messages, durable: restarted }); }
-    return Response.json({ taskId: "task", busy: true, interactions: [], pendingActions: [], activeGoal: null });
+    return Response.json({ taskId: "task", busy: true, interactions: [], pendingActions: [], });
   };
   emit(mapAgentPatchToRemoteEvent({ type: "durable_delta", taskId: "task", delta: update(snapshot(7), snapshot(8)) }));
   emit(mapAgentPatchToRemoteEvent({ type: "durable_delta", taskId: "task", delta: update(restarted, restartedNext) }));

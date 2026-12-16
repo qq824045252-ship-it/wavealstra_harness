@@ -37,7 +37,7 @@ async function main(): Promise<void> {
     new Promise((resolve) => historyResolvers.set(taskId, resolve));
   api.agent.getContextUsage = async () => undefined;
   api.conversationRuntime = {
-    snapshot: async () => ({ todos: [], interactions: [], activeGoal: null }),
+    snapshot: async () => ({ todos: [], interactions: [] }),
   };
   api.artifactDomain = {
     snapshot: async ({ taskId }: { taskId: string }) => ({

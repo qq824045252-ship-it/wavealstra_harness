@@ -1287,7 +1287,6 @@ function projectInteraction(state: State, taskId: string, interaction: RemoteCon
     busy: true,
     pendingActions: [],
     interactions: [],
-    activeGoal: null,
   }
   const interactions = current.interactions.some(item => item.id === interaction.id)
     ? current.interactions.map(item => item.id === interaction.id ? interaction : item)
@@ -1315,7 +1314,7 @@ function projectDurableSnapshot(taskId: string, snapshot: RemoteDurableSnapshot)
     return {
       histories: { ...current.histories, [taskId]: { ...previousHistory, taskId, messages: snapshot.messages, durable: snapshot, historyError: undefined } },
       live: { ...current.live, [taskId]: {} },
-      runtimes: { ...current.runtimes, [taskId]: { ...(current.runtimes[taskId] ?? { taskId, pendingActions: [], interactions: [], activeGoal: null }), busy: snapshot.busy } },
+      runtimes: { ...current.runtimes, [taskId]: { ...(current.runtimes[taskId] ?? { taskId, pendingActions: [], interactions: [] }), busy: snapshot.busy } },
     };
   });
 }
@@ -1371,7 +1370,7 @@ export function applyEvent(event: RemoteEventEnvelope): void {
     }
     useRemoteStore.setState(current => ({
       runtimes: { ...current.runtimes, [payload.taskId]: {
-        ...(current.runtimes[payload.taskId] ?? { taskId: payload.taskId, busy: true, interactions: [], activeGoal: null }),
+        ...(current.runtimes[payload.taskId] ?? { taskId: payload.taskId, busy: true, interactions: [] }),
         pendingActions: payload.pendingActions,
         ...(payload.acpRun !== undefined ? { acpRun: payload.acpRun } : {}),
       } },
@@ -1403,7 +1402,7 @@ export function applyEvent(event: RemoteEventEnvelope): void {
     return {
       live: { ...current.live, [taskId]: live },
       ...(lifecycle ? { runtimes: { ...current.runtimes, [taskId]: {
-        ...(current.runtimes[taskId] ?? { taskId, pendingActions: [], interactions: [], activeGoal: null }), busy,
+        ...(current.runtimes[taskId] ?? { taskId, pendingActions: [], interactions: [] }), busy,
       } } } : {}),
     }
   })

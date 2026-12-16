@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import { AppDatabase } from "../src/main/db/AppDatabase";
-import { GoalStore } from "../src/main/agent/GoalStore";
-import { DESKTOP_USER_GRANTS } from "../src/main/agent/GoalAuthority";
 import { MemoryService } from "../src/main/memory/MemoryService";
-import { DEFAULT_BOT_ID, LOCAL_USER_ID } from "../src/shared/bot-work";
 import { DOTS_TASK_ID } from "../src/shared/dots";
 import type { MemoryScopeType, MemorySearchRequest } from "../src/shared/memory-kernel";
 
@@ -15,18 +12,6 @@ try {
   const child = db.createSpace({ name: "Child", parentId: root.id });
   db.upsertTask({ id: "t1", title: "t1", projectId: "p1", spaceId: child.id, updatedAt: 1 });
   db.upsertTask({ id: "t2", title: "t2", projectId: "p1", spaceId: root.id, updatedAt: 1 });
-
-  // Historical Work/Bot rows remain readable data, but no longer synthesize scopes.
-  const store = new GoalStore(db.connection);
-  const created = store.createWork({ kind: "user", userId: LOCAL_USER_ID, grants: DESKTOP_USER_GRANTS }, {
-    operationId: "legacy-work", title: "Legacy work", conversationId: "t1", legacyTaskId: "t1", inputSnapshotId: "input",
-  });
-  assert(created.ok);
-  db.connection.prepare(`INSERT INTO work_execution_bindings
-    (binding_id,work_id,operation_id,bot_id,task_id,durable_store_key,conversation_id,intent_revision,owner_epoch,input_snapshot_id,
-     expert_snapshot_json,delegated_scope_json,workspace_binding,status,admitted_at)
-    VALUES(?,?,?,?,?,?,?,1,1,'input','{}','[]','/tmp','completed',1)`)
-    .run("binding-old", created.work.workId, "op", DEFAULT_BOT_ID, "t1", "store", "t1");
 
   const memory = new MemoryService(db, { semantic: false });
   const chain = memory.resolveScopeChain({ taskId: "t1" });

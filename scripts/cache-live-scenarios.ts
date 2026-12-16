@@ -223,7 +223,7 @@ async function runScenario(name: string, options: {
       cwd: root, agentDir: root, settingsManager: settings,
       noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
       extensionFactories: [
-        createConversationRuntimeExtension({ resolveContext: () => undefined, interaction: {} as never, goal: {} as never }),
+        createConversationRuntimeExtension({ resolveContext: () => undefined, interaction: {} as never }),
         createBuiltinCapabilityExtension({ taskId: "cache-live", taskRoot: root,
           runtime: new BuiltinCapabilityRuntime({
             store: { read: capabilityConfig, write: next => structuredClone(next) },

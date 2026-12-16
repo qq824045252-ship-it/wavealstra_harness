@@ -298,16 +298,6 @@ export function createAgentProjectionActions(
             return { ...current, capabilityNotices: patch.notices };
           }
 
-          if (patch.type === "conversation_goal_snapshot") {
-            // 元数据快照不是新产出：推进 updatedAt 会让侧栏按 updatedAt DESC
-            // 反复重排（多条任务交替变"刚刚"→ 列表来回跳），也会让已确认的
-            // 完成绿点靠噪声复活。只有 assistant_start/end 才推进任务时间。
-            return {
-              ...current,
-              activeGoal: patch.goal,
-            };
-          }
-
           if (patch.type === "artifact_ref") {
             // 3C：Artifact 本体由 Domain created/updated 事件驱动（projection → 派生视图）；
             // 这里只做消息关联 + 变更计数，不再直接写 task.artifacts。

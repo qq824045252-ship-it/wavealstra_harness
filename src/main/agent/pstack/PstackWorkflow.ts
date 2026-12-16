@@ -19,7 +19,6 @@ import { createPstackWatchTool } from "./watch";
 import { inspectOwnerAudit, inspectPrBody, inspectPublishedPr, isAutopilot } from "./PstackDelivery";
 import { recordedOwnerAudits } from "./PstackOwnerMonitor";
 import { createPstackOrchestrationTools, orchestrationProgress } from "./PstackOrchestration";
-import { recordGoalNativeEvidence as recordPstackGoalEvidence } from "../durable/GoalNativeEvidence";
 
 const actions = ["status", "start", "advance", "review", "complete", "block", "resume", "skill", "invoke", "verify", "decision", "decision-audit", "audit", "pr-body", "export-eval"] as const;
 const parameters = Type.Object({
@@ -306,8 +305,6 @@ export function createPstackWorkflow(options: WorkflowOptions) {
             if (prBody) next.prBody = prBody;
             if (published) {
               next.publishedPr = published;
-              await recordPstackGoalEvidence(tx, api, { kind: "delivery", url: published.url, branch: published.headRef,
-                sha: published.head, digest: published.body });
             }
             if (checkpoint) { next.phase = "blocked"; next.block = "架构确认点。请确认以下方案后再实施。\n" + note.trim(); next.blockKind = "architect-checkpoint"; }
           })));
@@ -345,7 +342,6 @@ export function createPstackWorkflow(options: WorkflowOptions) {
           });
           const { passed, exitCode, fingerprint, checkIdentity, outcome, unchanged, toolTaskId, ...extra } = receipt;
           await save(async (next, tx) => {
-            await recordPstackGoalEvidence(tx, api, { kind: "check", command, passed, exitCode, fingerprint, outcome, checkIdentity });
             next.checkReceipts ??= [];
             next.checkReceipts.push(receipt);
             next.verification = { command, passed, exitCode, toolTaskId, fingerprint, checkIdentity, outcome,
@@ -427,7 +423,6 @@ export function createPstackWorkflow(options: WorkflowOptions) {
         return success(render(await save(async (next, tx) => { next.phase = "complete";
           if (planReceipt) {
             next.plan = planReceipt;
-            await recordPstackGoalEvidence(tx, api, { kind: "delivery", path: planReceipt.path, digest: planReceipt.digest });
           }
           if (stage && snapshotDone) { next.notes.push("PR snapshot: " + next.watch!.repository + " #" + next.watch!.prs.join(", #") + " at " + next.watch!.observedAt); next.stage = playbookFor(next).stages.length; }
         })));

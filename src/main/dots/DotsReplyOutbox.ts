@@ -2,13 +2,12 @@ import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
 import type { AgentPromptRequest } from "../../shared/agent-ipc";
 import type { ReplyCitation } from "../../shared/chat-reply-content";
-import { collectReplyCitations } from "../../shared/chat-reply-sources";
 import { dotsSummaryInterval } from "../../shared/dots-settings";
 import { DOTS_TASK_ID, type DotsAssistantReply, type DotsDelegation, type DotsReplyOrigin, type DotsTaskDelivery } from "../../shared/dots";
 import { readCommittedDotsDeliveries, type CommittedDotsDelivery, type DotsAppendOutcome } from "../agent/durable/DurableDotsReply";
 import type { DotsFollowupDecision } from "./DotsFollowup";
 import { activitySummary } from "./DotsActivity";
-import { dotsGoalConclusion, dotsOriginalDestination } from "./DotsGoalConclusion";
+import { dotsOriginalDestination } from "./DotsDestination";
 
 export type DotsFollowup = (job: DotsDelegation, request?: AgentPromptRequest) =>
   Promise<DotsFollowupDecision>;
@@ -19,16 +18,11 @@ type Event = { event_key: string; operation_id: string; status: string; interact
   task_id: string; snapshot: string; reply: string | null; settled: number };
 type SampleTiming = { sampledAt?: number; reportAt?: number; sampleFingerprint?: string };
 
-function goalDeliveryKey(taskId: string, completion: { id: string; stateVersion: number }) {
-  return createHash("sha256").update(JSON.stringify([taskId, completion.id, completion.stateVersion])).digest("hex");
-}
-
 function deliverySnapshot({ reply, deliveredAt }: CommittedDotsDelivery, terminal: boolean, sourceConclusion?: string,
   sampleFingerprint?: string): string {
   return JSON.stringify({
     delivered: reply.kind,
     deliveryKey: reply.deliveryKey,
-    ...(reply.completion && { completion: reply.completion }),
     ...(sourceConclusion !== undefined && { sourceConclusion: activitySummary(sourceConclusion) }),
     ...(sampleFingerprint && { sampleFingerprint, deliveredAt }),
     ...((reply.kind !== "progress" || terminal) && { summary: activitySummary(reply.text), deliveredAt, fileCount: reply.artifacts.length }),
@@ -68,14 +62,14 @@ export class DotsReplyOutbox {
     if (request) this.db.prepare("INSERT OR IGNORE INTO dots_followup_requests VALUES(?,?)").run(operationId, JSON.stringify(request));
   }
 
-  observe(job: DotsDelegation, citations?: ReplyCitation[], acceptedGoalReceiptId?: string, restoreSilentlySettled = false) {
+  observe(job: DotsDelegation, citations?: ReplyCitation[], restoreSilentlySettled = false) {
     if (job.status === "pending" || job.status === "superseded" || (job.status === "running" && !job.text.trim())) return;
     const identity = [job.id, job.status, job.interactionId ?? "", job.status === "running" ? job.text : ""];
     const key = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
     this.db.prepare(`INSERT INTO dots_reply_events(event_key,operation_id,task_id,status,interaction_id,snapshot) VALUES(?,?,?,?,?,?)
       ON CONFLICT(event_key) DO UPDATE SET settled=0,snapshot=excluded.snapshot
       WHERE ? AND dots_reply_events.settled=1 AND dots_reply_events.reply IS NULL AND dots_reply_events.snapshot=''`)
-      .run(key, job.id, job.taskId, job.status, job.interactionId ?? null, JSON.stringify({ ...job, citations, acceptedGoalReceiptId }),
+      .run(key, job.id, job.taskId, job.status, job.interactionId ?? null, JSON.stringify({ ...job, citations }),
         Number(restoreSilentlySettled));
   }
 
@@ -164,28 +158,23 @@ export class DotsReplyOutbox {
     const [receipt] = await this.committedDeliveries([event.delivery_key]);
     if (!this.db.open || receipt?.reply.kind !== "conclusion") return;
     const { reply } = receipt;
-    // Formal Goal delivery can select an earlier commissioning input in its accepted lineage.
-    const source = reply.completion ? reply.sourceMessageId : event.source_message_id;
-    if (!this.matchesReceipt(event, receipt, dotsOriginalDestination(this.db, source))) return;
+    if (!this.matchesReceipt(event, receipt, dotsOriginalDestination(this.db, event.source_message_id))) return;
     return { deliveryKey: reply.deliveryKey, operationId: event.operation_id, artifacts: reply.artifacts.filter(file => file.saved) };
   }
 
   /** Rebuild incomplete projections by reading the original conversation's committed messages. */
   async recoverDelivered(alive: () => boolean): Promise<void> {
-    const events = this.db.prepare(`SELECT e.*,d.source_message_id,d.goal_id FROM dots_reply_events e
+    const events = this.db.prepare(`SELECT e.*,d.source_message_id FROM dots_reply_events e
       JOIN dots_delegations d ON d.operation_id=e.operation_id AND d.task_id=e.task_id
       WHERE (e.settled=0 AND e.reply IS NOT NULL) OR (e.settled=1 AND e.status IN ('completed','failed','blocked')
         AND CASE WHEN json_valid(e.snapshot) THEN json_extract(e.snapshot,'$.deliveryKey') IS NULL ELSE e.snapshot='' END)`)
-      .all() as (Event & {source_message_id: string; goal_id: string | null})[];
+      .all() as (Event & {source_message_id: string})[];
     if (!events.length) return;
     const candidates = events.map(event => {
       const prepared = event.reply ? JSON.parse(event.reply) as DotsAssistantReply : undefined;
-      const old = event.settled && event.snapshot ? JSON.parse(event.snapshot) as { delivered?: DotsAssistantReply["kind"]; completion?: DotsAssistantReply["completion"] } : undefined;
-      const accepted = event.goal_id && !prepared && old?.delivered !== "question"
-        ? dotsGoalConclusion(this.db, event.task_id, event.operation_id)?.completion : undefined;
-      const goal = old?.completion ?? accepted;
-      const keys = prepared ? [prepared.deliveryKey] : goal ? [goalDeliveryKey(event.task_id, goal), event.event_key] : [event.event_key];
-      return { event, keys, kind: prepared?.kind ?? old?.delivered, destination: prepared ?? accepted?.destination ?? dotsOriginalDestination(this.db, event.source_message_id) };
+      const old = event.settled && event.snapshot ? JSON.parse(event.snapshot) as { delivered?: DotsAssistantReply["kind"] } : undefined;
+      const keys = prepared ? [prepared.deliveryKey] : [event.event_key];
+      return { event, keys, kind: prepared?.kind ?? old?.delivered, destination: prepared ?? dotsOriginalDestination(this.db, event.source_message_id) };
     });
     const committed = await this.committedDeliveries([...new Set(candidates.flatMap(candidate => candidate.keys))]);
     if (!alive()) return;
@@ -201,17 +190,15 @@ export class DotsReplyOutbox {
   }
 
   private disposition(event: Event): "active" | "hold" | "obsolete" {
-    const row = this.db.prepare(`SELECT d.status,d.interaction_id,c.state,d.text,w.lifecycle,w.closure_conclusion,
+    const row = this.db.prepare(`SELECT d.status,d.interaction_id,c.state,d.text,
       EXISTS(SELECT 1 FROM tasks t WHERE t.id=d.task_id) task_exists,
       EXISTS(SELECT 1 FROM dots_delegations newer WHERE newer.task_id=d.task_id AND newer.seq>d.seq AND newer.supersedes=1 AND newer.status<>'superseded') replaced,
-      EXISTS(SELECT 1 FROM dots_followup_plans p WHERE p.operation_id=d.operation_id
-        AND json_extract(p.plan,'$.request.dotsGoalIntentRevision') <> w.intent_revision) goal_revised,
       EXISTS(SELECT 1 FROM dots_proactive_pauses p WHERE p.scope='' OR p.scope=d.space_id) paused
       FROM dots_delegations d LEFT JOIN dots_target_controls c ON c.task_id=d.task_id
-      LEFT JOIN works w ON w.work_id=d.goal_id WHERE d.operation_id=?`).get(event.operation_id) as
-      {status:string;interaction_id:string|null;state:string|null;replaced:number;paused:number;goal_revised:number;text:string;lifecycle:string|null;closure_conclusion:string|null;task_exists:number} | undefined;
-    if (!row?.task_exists || row.state === "stopped" || row.lifecycle === "closed" && row.closure_conclusion !== "succeeded" ||
-      row.replaced || row.goal_revised || row.status !== (event.status === "activity" || event.status === "sample" ? "running" : event.status) ||
+      WHERE d.operation_id=?`).get(event.operation_id) as
+      {status:string;interaction_id:string|null;state:string|null;replaced:number;paused:number;text:string;task_exists:number} | undefined;
+    if (!row?.task_exists || row.state === "stopped" ||
+      row.replaced || row.status !== (event.status === "activity" || event.status === "sample" ? "running" : event.status) ||
       row.interaction_id !== event.interaction_id ||
       (event.status === "running" && row.text !== (JSON.parse(event.snapshot) as DotsDelegation).text)) return "obsolete";
     if ((event.status === "activity" || event.status === "running" || event.status === "sample") &&
@@ -221,7 +208,7 @@ export class DotsReplyOutbox {
     if (event.status === "blocked" && event.interaction_id && !this.db.prepare(
       "SELECT 1 FROM conversation_interactions WHERE id=? AND task_id=(SELECT task_id FROM dots_delegations WHERE operation_id=?) AND status='pending'"
     ).get(event.interaction_id, event.operation_id)) return "obsolete";
-    const held = row.paused || row.state === "paused" || row.lifecycle === "paused";
+    const held = row.paused || row.state === "paused";
     if (event.status === "activity" && event.snapshot) {
       // A queued heartbeat is a sample, not a milestone. Re-sample after a
       // pause or after the worker has produced newer facts.
@@ -289,9 +276,7 @@ export class DotsReplyOutbox {
       return false;
     }
     const current = () => alive() && handler.allowed(event.task_id) && this.disposition(event) === "active";
-    const { citations, acceptedGoalReceiptId, ...job } = JSON.parse(event.snapshot) as DotsDelegation & {
-      citations?: ReplyCitation[]; acceptedGoalReceiptId?: string;
-    };
+    const { citations, ...job } = JSON.parse(event.snapshot) as DotsDelegation & { citations?: ReplyCitation[] };
     let reply: DotsAssistantReply;
     if (preparedReply) reply = preparedReply;
     else {
@@ -304,28 +289,14 @@ export class DotsReplyOutbox {
       const afterFollowup = this.disposition(event);
       if (afterFollowup === "obsolete") this.settle(event);
       if (afterFollowup !== "active") return false;
-      const accepted = step.completion;
-      if (accepted && accepted.id !== acceptedGoalReceiptId) {
-        this.settle(event);
-        return false;
-      }
-      const destination = accepted?.destination ?? dotsOriginalDestination(this.db, job.sourceMessageId);
-      const replyCitations = accepted ? accepted.citations : citations;
-      const deliveryKey = accepted ? goalDeliveryKey(accepted.taskId, accepted)
-        : event.event_key;
+      const destination = dotsOriginalDestination(this.db, job.sourceMessageId);
+      const deliveryKey = event.event_key;
       reply = { deliveryKey, operationId: job.id, taskId: job.taskId, ...destination,
-        ...(accepted && { completion: { id: accepted.id, workId: accepted.workId, intentRevision: accepted.intentRevision,
-          stateVersion: accepted.stateVersion } }),
         title: job.title, kind: step.kind === "deliver" ? "conclusion" : step.kind === "progress" ? "progress" : "question", text: step.text ?? job.text,
         ...(step.retryApproval && { retryApproval: true }),
         ...(event.status === "sample" && { presentation: "report" }),
         artifacts: step.artifacts ?? job.artifacts,
-        ...(step.kind === "deliver" && (step.text ?? job.text).trim() && replyCitations?.length ? { citations: replyCitations } : {}) };
-    }
-    if (job.goalId && !reply.completion && reply.kind === "conclusion" && reply.citations?.length) {
-      // Also check replies prepared before the current body and citation selection were linked.
-      const matched = collectReplyCitations(reply.text, reply.citations.map(citation => ({ ...citation, text: citation.excerpt })));
-      reply.citations = matched.length ? matched : undefined;
+        ...(step.kind === "deliver" && (step.text ?? job.text).trim() && citations?.length ? { citations } : {}) };
     }
     const prepared = JSON.stringify(reply);
     if (prepared !== event.reply) {
@@ -333,12 +304,7 @@ export class DotsReplyOutbox {
       if (reply.kind === "conclusion") this.changed?.(event.operation_id);
     }
     if (!handler.allowedReply(reply.kind)) { this.settle(event); return false; }
-    const acceptedCurrent = () => {
-      if (!reply.completion) return true;
-      const current = dotsGoalConclusion(this.db, job.taskId, job.id)?.completion;
-      return current?.id === reply.completion.id && current.stateVersion === reply.completion.stateVersion;
-    };
-    const result = await handler.append(reply, () => current() && acceptedCurrent() && handler.allowedReply(reply.kind));
+    const result = await handler.append(reply, () => current() && handler.allowedReply(reply.kind));
     if (!alive()) return false;
     if (result.status === "pending") return true;
     if ("reply" in result) this.settle(event, result);

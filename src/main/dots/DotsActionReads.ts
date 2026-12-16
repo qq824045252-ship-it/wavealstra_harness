@@ -52,7 +52,7 @@ export class DotsActionReads extends DotsActionHost {
     const query = input.query?.trim().toLowerCase() ?? "";
     const links = this.hooks.list?.() ?? [];
     const candidates = (input.cursor ? [] : links).filter(item => !input.targetTaskId || item.taskId === input.targetTaskId);
-    const hits: Array<NativeResultHit | Pick<DotsDelegation, "title" | "text" | "artifacts" | "taskId" | "goalId"> & {
+    const hits: Array<NativeResultHit | Pick<DotsDelegation, "title" | "text" | "artifacts" | "taskId"> & {
       status: ReturnType<DotsActionHost["delegationResult"]>["status"]; textTruncated?: true; readTextCall?: ReturnType<typeof dotsTextCall>;
       operationId: string; link: string }> = [];
     for (const item of candidates.reverse()) {
@@ -60,10 +60,10 @@ export class DotsActionReads extends DotsActionHost {
       if (!task || !this.allowsSpace(task.spaceId) || !this.ordinary(task) || this.db.isTaskEffectiveArchived(task.id) ||
         this.db.getTaskExecutionWorkspaceState(task.id)?.state === "trashed" || (input.spaceId && task.spaceId !== input.spaceId)) continue;
       const result = this.delegationResult(item);
-      const artifacts = result.artifacts ?? item.artifacts;
+      const artifacts = ("artifacts" in result ? result.artifacts : undefined) ?? item.artifacts;
       if (query && ![item.title, result.text, ...artifacts.map(file => file.name)]
         .some(value => value.toLowerCase().includes(query))) continue;
-      hits.push({ operationId: item.id, taskId: task.id, goalId: item.goalId, link: taskLink(task), status: result.status, title: item.title,
+      hits.push({ operationId: item.id, taskId: task.id, link: taskLink(task), status: result.status, title: item.title,
         ...this.delegationExcerpt(task.id, item.id, result.text, 1200, query), artifacts: artifacts.slice(0, 10) });
       if (hits.length === offset + 21) break;
     }
@@ -292,9 +292,6 @@ export class DotsActionReads extends DotsActionHost {
       id: current.id, title: current.title, spaceId: current.spaceId ?? null, status: summary.status, updatedAt: current.updatedAt,
       pinned: false, unread: false, wait: { kind: "input" as const }, at: Date.now(), rank: 0, planned: false,
     } : undefined;
-    const goals = this.agent.getConversationGoals().listByTask(current.id).map(({ id, title, description, status, criteria }) => ({
-      id, title, description, status, criteria,
-    }));
     const expanded = detail === "execution";
     const observation = this.agent.getTaskDiagnostics(current.id, expanded ? dotsExecutionPageSize : 30, offset);
     const diagnostics = dotsTaskExecutionDiagnostics(history, observation, expanded);
@@ -313,7 +310,7 @@ export class DotsActionReads extends DotsActionHost {
         ? { ...progress, status: summary.status, unread: false, wait: progress.wait ?? { kind: "input" } } : progress,
       ...(state && { executionState: { status: state.status, outcome: state.outcome, queued: state.queued,
         retry: state.retry && { at: state.retry.at, error: diagnosticText(state.retry.error) }, error: diagnosticText(state.error), modelId: history.modelId } }),
-      goals, deliveries,
+      deliveries,
       ...(detail === "history" ? dotsTaskHistoryPage(history, current.id) : {
         messages: history.messages.slice(-5).map(m => ({ role: m.role,
           ...dotsTaskMessageExcerpt(m, 2400, current.id, history.page?.historyId ?? state?.historyId),

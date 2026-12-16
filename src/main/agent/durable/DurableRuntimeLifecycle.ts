@@ -123,7 +123,7 @@ export interface DurableBotOptions {
   evidenceProjection?: DurableEvidenceOptions;
   answerRouting?: TurnAnswerRouting;
   onResponse?: (message: AssistantMessage, identity: { conversationId: string; generationTaskId: number; sourceKind: "main" | "subagent"; usageEvidence?: ProviderUsageEvidence; usagePresence?: ProviderUsagePresence }) => void;
-  onRequest?: (identity: import("../../../shared/conversation-goal-activity").GoalActivityAdmission & { sourceKind: "main" | "subagent" }) => void;
+  onRequest?: (identity: { conversationId: string; generationTaskId: number; sourceKind: "main" | "subagent" }) => void;
   beforeProviderRequest?: () => void;
   beforeToolExecution?: (name: string, args: unknown, cwd: string) => void;
   admittingUserInputs?: () => readonly string[];

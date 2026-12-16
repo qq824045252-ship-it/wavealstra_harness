@@ -45,12 +45,6 @@ export class DotsActions extends DotsActionHost {
         this.link(request, source);
         this.hooks.changed?.();
       },
-      goal: (taskId, goalId) => {
-        const goals = agent.getConversationGoals();
-        if (!goals.listConversationIds(goalId).includes(taskId)) return;
-        const work = goals.getGoal(goalId);
-        return work ? goals.toGoal(work, taskId) : undefined;
-      },
       version: taskId => agent.dotsInputVersion(taskId),
       receipt: async (taskId, operationId) => (await agent.findSubmission(taskId, operationId))?.receipt?.submissionId,
       prerequisite: (taskId, operationId, prerequisiteId) => this.controls.workerPrerequisite(taskId, operationId, prerequisiteId),
@@ -66,9 +60,6 @@ export class DotsActions extends DotsActionHost {
         return Boolean(result.receipt);
       },
     });
-    agent.getConversationGoals().bindDotsCompletion(
-      (taskId, operationId, workId, revision) => this.followups.goalCompletion(taskId, operationId, workId, revision),
-    );
     core.watches = new DotsFileWatches(db, {
       root: (taskId, spaceId) => {
         const task = this.db.getTask(taskId);

@@ -49,7 +49,6 @@ import {
 
 interface Props {
   message: ChatMessage;
-  onGoalCreated?: (goal: import("@shared/conversation-goal").ConversationGoalDto) => void;
   focusTool?: boolean;
   sourceQuestion?: ChatMessage;
   deliveryQuestion?: ChatMessage;
@@ -476,7 +475,7 @@ function TaskReferenceNotice({
 }
 
 function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, deliveryFiles, dotsDeliveryKey,
-  artifacts = EMPTY_ARTIFACTS, visibleArtifacts, btw = false, gatewayStatus, onGoalCreated, focusTool }: Props): React.JSX.Element {
+  artifacts = EMPTY_ARTIFACTS, visibleArtifacts, btw = false, gatewayStatus, focusTool }: Props): React.JSX.Element {
   const replyBody = useRef<HTMLDivElement>(null);
   const dotsWorkerReply = !btw && message.finalAssistantReply && sourceQuestion?.inputRequestId?.startsWith("dots-input-");
   const workerFinals = dotsWorkerReply && !message.streaming ? nonEmptyFinalTextBlocks(message.finalBlocks) : [];
@@ -525,32 +524,6 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
   );
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [goalCreating, setGoalCreating] = useState(false);
-  const [goalError, setGoalError] = useState<string | null>(null);
-  const canCreateGoal = Boolean(taskId && onGoalCreated && message.entryId
-    && !message.streaming && !message.submitting && !message.submissionFailed
-    && (message.role === "user" || (!message.externalAgent
-      && (!currentTask?.durable || message.finalAssistantReply)
-      && (message.generationStats?.outcome ?? "completed") === "completed"
-      && nonEmptyFinalTextBlocks(message.finalBlocks).some(block => block.type === "text" && block.text.trim()))));
-  const createGoal = async (): Promise<void> => {
-    if (!canCreateGoal || !taskId || goalCreating) return;
-    setGoalCreating(true);
-    setGoalError(null);
-    try {
-      const result = await window.api?.conversationRuntime?.createGoal({
-        taskId,
-        title: "",
-        sourceMessage: { messageId: message.id, entryId: message.entryId, historyId: currentTask?.durable?.historyId },
-      });
-      if (!result?.ok) throw new Error(result?.message ?? "Goal 服务不可用");
-      onGoalCreated?.({ ...result.goal });
-    } catch (error) {
-      setGoalError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setGoalCreating(false);
-    }
-  };
   /** 任务执行中（流式/挂起交互/状态 in_progress）→ 删除与分支都会先停止当前运行 */
   const taskExecuting = useAppStore((s) => {
     const active = s.tasks.find((item) => item.id === s.activeTaskId) ?? null;
@@ -733,7 +706,6 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
           ) : null}
           {message.submitting && <div className="bot-submission-status" role="status">发送中…</div>}
           {message.submissionFailed && <div className="bot-submission-status" role="status">未发送</div>}
-          {goalError && <div className="conversation-interaction-error" role="alert">{goalError}</div>}
         </div>
         {!btw && taskId === DOTS_TASK_ID && message.createdAt > 0 && (
           <time
@@ -752,10 +724,6 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
             btw
               ? []
               : [
-                  ...(canCreateGoal ? [{
-                    label: goalCreating ? "正在建立 Goal…" : "从此消息建立 Goal",
-                    onClick: () => void createGoal(),
-                  }] : []),
                   ...(canBranch
                     ? [
                         {
@@ -985,10 +953,6 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
             >
               {copyState === "copied" ? <IconCheck size={14} /> : <IconCopy size={14} />}
             </button>
-            {canCreateGoal && <button type="button" className="icon-btn" aria-label="从此回复建立 Goal"
-              title="从此回复建立 Goal" disabled={goalCreating} onClick={() => void createGoal()}>
-              <IconTarget size={14} />
-            </button>}
             {btw ? null : (
               <>
 
@@ -1035,7 +999,6 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
             )}
             <span className="msg-time">{clockTime(message.createdAt)}</span>
           </div>}
-          {goalError && <div className="conversation-interaction-error" role="alert">{goalError}</div>}
         </div>
       </div></ChatImageScope>
     </div>

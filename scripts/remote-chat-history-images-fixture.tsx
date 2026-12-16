@@ -116,7 +116,7 @@ const fakeClient = {
     if (before !== undefined && pageDelayMs > 0) await new Promise(resolve => setTimeout(resolve, pageDelayMs))
     return before === undefined ? windowHistory() : pageHistory(before)
   },
-  runtime: async (taskId: string) => ({ taskId, busy: false, pendingActions: [], interactions: [], activeGoal: null }),
+  runtime: async (taskId: string) => ({ taskId, busy: false, pendingActions: [], interactions: [], }),
   image: async (taskId: string, artifactId: string, version: number) => {
     calls.push(`image:${artifactId}@${version}`)
     return samplePng(artifactId)
@@ -147,7 +147,7 @@ useRemoteStore.setState({
   connection: 'connected',
   activeTaskId: TASK_ID,
   histories: { [TASK_ID]: windowHistory() },
-  runtimes: { [TASK_ID]: { taskId: TASK_ID, busy: false, pendingActions: [], interactions: [], activeGoal: null } },
+  runtimes: { [TASK_ID]: { taskId: TASK_ID, busy: false, pendingActions: [], interactions: [], } },
   live: { [TASK_ID]: {} },
 })
 

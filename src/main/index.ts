@@ -85,7 +85,6 @@ import type {
 import { ArtifactDomainIpc } from "../shared/artifact-ipc";
 import { ConversationRuntimeIpc } from "../shared/conversation-runtime";
 import type { ConversationInteractionRespondRequest } from "../shared/conversation-interaction";
-import type { ConversationGoalCreateRequest, ConversationGoalUpdateRequest } from "../shared/conversation-goal";
 import { LOCAL_USER_ID } from "../shared/bot-work";
 import { BotWorkspaceNavigationService } from "./workspace/BotWorkspaceNavigationService";
 import { BlueprintIpc, type BlueprintCaptureRequest } from "../shared/blueprint-ipc";
@@ -1885,29 +1884,10 @@ function registerIpc(): void {
   });
   ipcMain.handle(ConversationRuntimeIpc.snapshot, (_e, taskId: string) =>
     agentService.getConversationRuntimeSnapshot(taskId));
-  ipcMain.handle(ConversationRuntimeIpc.goalEvidence, (_e, taskId: string, goalId: string) =>
-    agentService.getConversationGoalEvidence(taskId, goalId));
-  ipcMain.handle(ConversationRuntimeIpc.readGoalArtifactText, (event, taskId: string, goalId: string, artifactId: string) => {
-    if (!isMainAppWindowRequest(event, botManagementWindow, process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href)) return undefined;
-    return agentService.readGoalArtifactText(taskId, goalId, artifactId, request => savedArtifactActions.readText(request));
-  });
-  ipcMain.handle(ConversationRuntimeIpc.verifyGoalArtifact, (event, taskId: string, goalId: string, artifactId: string) => {
-    if (!isMainAppWindowRequest(event, botManagementWindow, process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href)) return undefined;
-    return agentService.verifyGoalArtifact(taskId, goalId, artifactId, async request => {
-      await savedArtifactActions.verifiedSnapshot(request);
-      if (request.manifestPath || /\.html?$/i.test(request.name)) await savedArtifactPreviewService.verifyBundle(request);
-    });
-  });
   ipcMain.handle(ConversationRuntimeIpc.respondInteraction, (_e, req: ConversationInteractionRespondRequest) =>
     agentService.respondConversationInteraction(req.interactionId, req.answer));
   ipcMain.handle(ConversationRuntimeIpc.cancelInteraction, (_e, req: { interactionId: string }) =>
     agentService.cancelConversationInteraction(req.interactionId));
-  ipcMain.handle(ConversationRuntimeIpc.createGoal, (_e, req: ConversationGoalCreateRequest) =>
-    agentService.createConversationGoal(req));
-  ipcMain.handle(ConversationRuntimeIpc.updateGoal, (_e, req: ConversationGoalUpdateRequest) =>
-    agentService.updateConversationGoal(req));
-  ipcMain.handle(ConversationRuntimeIpc.cancelGoal, (_e, goalId: string, taskId?: string) =>
-    agentService.cancelConversationGoal(goalId, taskId));
 
   // Read-only access for the existing workspace history; no standalone Bot commands.
 
@@ -3370,12 +3350,9 @@ app.whenReady().then(async () => {
       } },
   );
   agentService.setTaskLifecycleListener((event) => {
-    publishTaskLifecycleNotification({ event, task: db.getTask(event.taskId),
-      goalId: agentService.goalForNotificationMessage(event.taskId, event.assistantMessageId),
-      notifications: notificationService });
+    publishTaskLifecycleNotification({ event, task: db.getTask(event.taskId), notifications: notificationService });
   });
-  agentService.onPatch(createTaskInteractionNotificationListener(id => db.getTask(id), notificationService,
-    (id, messageId) => agentService.goalForNotificationMessage(id, messageId)));
+  agentService.onPatch(createTaskInteractionNotificationListener(id => db.getTask(id), notificationService));
   // 用量统计：启动后延迟调度异步分片回填历史 session jsonl + 扫描 subagent 归档
   // （水位+size/mtime 短路；分片让出事件循环，不阻塞启动；失败仅告警）
   try {

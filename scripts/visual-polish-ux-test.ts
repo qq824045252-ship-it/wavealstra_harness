@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import ConversationGoalChip from "../src/renderer/src/components/chat/ConversationGoalChip";
 import { SETTINGS_TABS } from "../src/renderer/src/components/settings/settingsTabs";
 
 const source = (path: string): string => readFileSync(resolve(process.cwd(), path), "utf8");
@@ -73,19 +70,6 @@ contains(globalCssPath, ".sidebar .space-header.space-active", "real workspace r
 for (const marker of ["WorkspaceCrumb", "RuntimeStatusChips", "<ChatInput", "chat-expert-chip-label"]) {
   contains(chatViewPath, marker, `chat header/composer capability missing: ${marker}`);
 }
-const emptyGoalChip = renderToStaticMarkup(createElement(ConversationGoalChip, { taskId: "task" }));
-assert.match(emptyGoalChip, /class="conversation-goal-chip-label">Goal<\/span>/, "Goal chip empty label must be Goal");
-const activeGoalChip = renderToStaticMarkup(createElement(ConversationGoalChip, {
-  taskId: "task",
-  goal: { id: "goal", taskId: "task", title: "交付凭证", status: "active", criteria: [], version: 1,
-    createdBy: "user", createdAt: 1, updatedAt: 1 },
-}));
-assert.match(activeGoalChip, /class="conversation-goal-chip-label">交付凭证<\/span>/, "Goal chip label must show the active title");
-contains(
-  globalCssPath,
-  ".chat-column.task-ambient .conversation-goal-chip",
-  "Goal/Todo chips must inherit the scene-mode tint used by 代码开发",
-);
 contains(globalCssPath, "var(--hero-mode) 14%", "Goal/Todo and mode chips must share the scene-mode fill");
 const taskLocationHeader = /<WorkspaceCrumb[^>]*\/>\s*<div className="chat-header-title"/g;
 assert.equal(

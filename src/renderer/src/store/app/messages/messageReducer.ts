@@ -101,13 +101,7 @@ export function applyPatchToMessage(
       };
     case "tool_start": {
       if (
-        [
-          "request_user_input",
-          "conversation_goal_get",
-          "conversation_goal_create",
-          "conversation_goal_update",
-          "conversation_goal_propose_complete",
-        ].includes(patch.tool)
+        ["request_user_input"].includes(patch.tool)
       )
         return msg;
       const exists = msg.blocks.some(

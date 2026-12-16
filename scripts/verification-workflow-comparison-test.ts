@@ -12,7 +12,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { getAgentBashShellPath } from "../src/main/agent-shell-settings";
 import { readNativeExecutionReceipt, type NativeExecutionReceipt } from "../src/shared/native-execution-receipt";
-import type { PstackCheckIdentity } from "../src/shared/conversation-goal-activity";
+import type { PstackCheckIdentity } from "../src/shared/pstack-evidence";
 
 const root = await mkdtemp(join(tmpdir(), "verification-comparison-"));
 process.env.HOME = root;
@@ -168,8 +168,6 @@ async function verifyHostedCheckReceipt() {
   await writeFile(join(root, ".mybuddy", "pstack.json"), "{}\n");
   const space = db.upsertSpace({ id: taskId, name: "Hosted desktop check", path: cwd });
   db.upsertTask({ id: taskId, title: "Compare one checked version", spaceId: space.id, cwd, welcomeMode: "coding", modePresetId: "potato", updatedAt: Date.now() });
-  const goal = agent.getConversationGoals().create({ taskId, title: "Verify the title case", criteria: [{ text: "Check title width" }] });
-  assert(goal.ok);
 
   const actions: Record<string, string>[] = [{ action: "start", skill: "principle-prove-it-works" },
     { action: "verify", shell: "bash", command: "node desktop-check.cjs" },
@@ -202,11 +200,6 @@ async function verifyHostedCheckReceipt() {
   assert.equal(tool.executionId, checkIdentity.executionId);
   assert.equal(tool.toolTaskId, checkIdentity.toolTaskId);
   assert.equal(tool.status, "passed");
-  const panel = await agent.getConversationGoalEvidence(taskId, goal.goal.id);
-  const check = panel?.activity?.nativeEvidence?.find(item => item.kind === "check");
-  assert(check?.kind === "check");
-  assert.equal(check.outcome, result.outcome);
-  assert.deepEqual(check.checkIdentity, checkIdentity);
 }
 
 try {
@@ -285,7 +278,7 @@ try {
   await verifyHostedCheckReceipt();
   console.table(matrix);
   console.log("PASS the same real shell tests distinguish masked assertions, preserved failures, useful progress, timeout, and a native cap truncating useful work");
-  console.log("PASS MyBuddy publishes the same real shell attempt and desktop report version in the Pstack check and Goal evidence");
+  console.log("PASS MyBuddy publishes the same real shell attempt and desktop report version in the Pstack check");
   await writeFile("out/tests/verification-workflow-comparison.json", JSON.stringify(matrix, null, 2) + "\n");
   await writeFile("out/tests/desktop-verification-comparison.json", JSON.stringify(desktopResults, null, 2) + "\n");
 } finally {

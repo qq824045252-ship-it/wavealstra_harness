@@ -104,10 +104,9 @@ export async function durableDomainTools(factories: readonly InlineExtension[], 
           // Ordinary tasks write memory from the same conversation; the provenance is only
           // used as evidence and as the "user actually asked to forget" gate.
           const memoryWrite = tool.name === "memory_create" || tool.name === "memory_update" || tool.name === "memory_forget";
-          const goalCompletion = tool.name === "conversation_goal_get" || tool.name === "conversation_goal_propose_complete";
           const dotsForegroundTool = capabilities.taskId === DOTS_TASK_ID && (tool.name === "dots_action" || tool.name === DOTS_DESKTOP_PREVIEW || tool.name === DOTS_RESIDENT_READ || tool.name === DOTS_RESIDENT_MANAGE);
-          const source = (goalCompletion || personalWrite || memoryWrite || dotsForegroundTool || tool.name === "conversation_goal_create" || (tool.name === "automation_exec" && capabilities.taskId === DOTS_TASK_ID))
-            ? await durableSourceInput(native, context, conversationId, live?.run?.inputs ?? [], goalCompletion) : undefined;
+          const source = (personalWrite || memoryWrite || dotsForegroundTool || (tool.name === "automation_exec" && capabilities.taskId === DOTS_TASK_ID))
+            ? await durableSourceInput(native, context, conversationId, live?.run?.inputs ?? []) : undefined;
           if (personalWrite && (!source || isDotsAutomaticInput(source.id))) throw new Error("更改个人记忆或对话规则需要本轮用户输入");
           const includeAttachments = tool.name === "dots_action" && args !== null && typeof args === "object"
             && "action" in args && (args.action === "follow_up" || args.action === "task");

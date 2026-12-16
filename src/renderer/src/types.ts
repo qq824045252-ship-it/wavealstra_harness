@@ -233,8 +233,6 @@ export interface Task {
   status?: TaskStatus;
   updatedAt: number;
   messages: ChatMessage[];
-  /** Task 跨轮长期目标；与 Project Goal 完全独立。 */
-  activeGoal?: import("../../shared/conversation-goal").ConversationGoalDto;
   /** 右侧栏概览中的任务进程 */
   progressSteps?: ProgressStep[];
   /** 文件变更列表（变更面板） */

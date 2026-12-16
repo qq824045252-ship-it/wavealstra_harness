@@ -115,10 +115,9 @@ assert.deepEqual(notifications.list({ grouped: true })[1].group?.target, comment
 const task = { id: "child-run", title: "测试任务", updatedAt: today };
 db.prepare("INSERT INTO tasks VALUES (?)").run(task.id);
 publishTaskLifecycleNotification({ event: { kind: "action_required", taskId: task.id, assistantMessageId: "real-reply",
-  toolCallId: "real-tool", summary: "需要批准" }, task, goalId: "original-goal",
+  toolCallId: "real-tool", summary: "需要批准" }, task,
   notifications });
-const listener = createTaskInteractionNotificationListener(() => task, notifications,
-  (taskId, assistantMessageId) => taskId === task.id && assistantMessageId === "second-reply" ? "original-goal" : undefined);
+const listener = createTaskInteractionNotificationListener(() => task, notifications);
 listener({ type: "conversation_interaction_snapshot", taskId: task.id, executionId: "execution",
   messageId: "second-reply", interaction: { id: "real-question",
   taskId: task.id, assistantMessageId: "second-reply", executionId: "execution", kind: "confirm", title: "需要确认",
@@ -126,8 +125,8 @@ listener({ type: "conversation_interaction_snapshot", taskId: task.id, execution
 const lifecycle = notifications.list({ query: "测试任务" });
 assert.deepEqual(lifecycle.map(item => notifications.resolveActivation(item.id)).sort((a, b) =>
   JSON.stringify(a).localeCompare(JSON.stringify(b))), [
-  { kind: "task", taskId: task.id, messageId: "real-reply", workId: "original-goal", toolCallId: "real-tool" },
-  { kind: "task", taskId: task.id, messageId: "second-reply", workId: "original-goal", interactionId: "real-question" },
+  { kind: "task", taskId: task.id, messageId: "real-reply", toolCallId: "real-tool" },
+  { kind: "task", taskId: task.id, messageId: "second-reply", interactionId: "real-question" },
 ]);
 db.close(); rmSync(directory,{recursive:true,force:true});
 

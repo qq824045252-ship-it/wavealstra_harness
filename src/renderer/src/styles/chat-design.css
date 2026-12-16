@@ -144,20 +144,8 @@ html[data-theme="light"] {
   font-weight: 680;
 }
 
-.chat-column.task-ambient .chat-mode-chip,
-.chat-column.task-ambient .conversation-goal-chip {
+.chat-column.task-ambient .chat-mode-chip {
   border-radius: var(--radius-sm);
-}
-
-.chat-column.task-ambient .conversation-goal-chip {
-  background: var(--accent-surface);
-  color: var(--accent);
-}
-
-.chat-column.task-ambient .conversation-goal-chip.has-goal,
-.chat-column.task-ambient .conversation-goal-chip:hover {
-  border-color: var(--accent-border);
-  background: var(--accent-surface);
 }
 
 .chat-column.task-ambient .input-area:not(.hero-input) .input-box,
@@ -523,7 +511,6 @@ html[data-theme="light"] {
 .web-search-card,
 .consult-card,
 .capability-result-card,
-.goal-execution-panel,
 .td-turn {
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);

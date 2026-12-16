@@ -5,15 +5,13 @@ import type { NotificationService } from "./NotificationService";
 /** Work completion is announced by its owner; ordinary Tasks keep their existing path. */
 export function publishTaskLifecycleNotification(input: {
   event: AgentTaskLifecycleEvent; task?: TaskDto;
-  goalId?: string;
   notifications: Pick<NotificationService, "publish">;
 }): void {
   const { event, task, notifications } = input;
   if (event.taskId.startsWith("cron-")) return;
   const taskTitle = task?.title?.trim() || "任务";
-  const workId = input.goalId;
   const common = { sourceType: "task" as const, sourceId: event.taskId, taskId: event.taskId,
-    target: { kind: "task" as const, taskId: event.taskId, messageId: event.assistantMessageId, ...(workId ? { workId } : {}),
+    target: { kind: "task" as const, taskId: event.taskId, messageId: event.assistantMessageId,
       ...(event.kind === "action_required" ? { toolCallId: event.toolCallId } : {}) },
     workspaceId: task?.spaceId ?? undefined, projectId: task?.projectId ?? undefined };
   if (event.kind === "completed") {
@@ -34,7 +32,6 @@ export function publishTaskLifecycleNotification(input: {
 export function createTaskInteractionNotificationListener(
   getTask: (id: string) => TaskDto | undefined,
   notifications: Pick<NotificationService, "publish" | "markReadByDedupeKey">,
-  getGoalId?: (taskId: string, messageId: string) => string | undefined,
 ): (patch: AgentUiPatch) => void {
   return patch => {
     if (patch.type !== "conversation_interaction_snapshot") return;
@@ -46,7 +43,6 @@ export function createTaskInteractionNotificationListener(
     }
     const task = getTask(interaction.taskId);
     if (!task) return;
-    const workId = getGoalId?.(task.id, interaction.assistantMessageId);
     notifications.publish({
       type: "task.action_required",
       level: "warning",
@@ -55,8 +51,7 @@ export function createTaskInteractionNotificationListener(
       sourceType: "task",
       sourceId: interaction.taskId,
       taskId: interaction.taskId,
-      target: { kind: "task", taskId: interaction.taskId, messageId: interaction.assistantMessageId, interactionId: interaction.id,
-        ...(workId ? { workId } : {}) },
+      target: { kind: "task", taskId: interaction.taskId, messageId: interaction.assistantMessageId, interactionId: interaction.id },
       workspaceId: task.spaceId ?? undefined,
       projectId: task.projectId ?? undefined,
       dedupeKey,

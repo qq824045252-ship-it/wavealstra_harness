@@ -40,7 +40,7 @@ const fakeClient = {
     historyCalls.push(before)
     return pageHistory(taskId, before)
   },
-  runtime: async (taskId: string) => ({ taskId, busy: false, pendingActions: [], interactions: [], activeGoal: null }),
+  runtime: async (taskId: string) => ({ taskId, busy: false, pendingActions: [], interactions: [] }),
   eventStream: () => new Promise<void>(() => {}),
 } as never
 

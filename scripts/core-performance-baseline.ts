@@ -278,7 +278,7 @@ async function main(): Promise<void> {
       getContextUsage: async () => undefined,
       loadTaskHistory: async () => ({ messages: [] }),
     };
-    api.conversationRuntime = { snapshot: async () => ({ todos: [], interactions: [], activeGoal: null }) };
+    api.conversationRuntime = { snapshot: async () => ({ todos: [], interactions: [] }) };
     api.artifactDomain = { snapshot: async ({ taskId }: { taskId: string }) => ({ taskId, artifacts: [], revision: 1, state: "ready" }) };
     api.db = { ...(api.db ?? {}), getTaskBranchInfo: async () => null, listTaskBranches: async () => [] };
     const tasks = Array.from({ length: 300 }, (_, taskIndex) => ({

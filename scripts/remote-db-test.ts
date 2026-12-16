@@ -48,7 +48,7 @@ check(Array.isArray(listA!.tasks) && listA!.tasks[0]!.id === "t1", "快照内容
 check(await loadTaskList(SERVER_B) === null, "另一台服务器读不到本机快照（按 serverKey 隔离）");
 
 // 2. 单任务历史
-await saveHistory(SERVER_A, "t1", historyOf("t1", "hello"), { taskId: "t1", busy: false, interactions: [], activeGoal: null, pendingActions: [] });
+await saveHistory(SERVER_A, "t1", historyOf("t1", "hello"), { taskId: "t1", busy: false, interactions: [], pendingActions: [] });
 const hist = await loadHistory(SERVER_A, "t1");
 check(hist !== null, "单任务历史可读回");
 check(hist!.history.messages[0]!.text === "hello", "历史消息内容正确");

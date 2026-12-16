@@ -57,7 +57,7 @@ const assembler = new SessionExtensionAssembler({
   db: { getTask: () => ({ id: "native-core", projectId: null, spaceId: null }) },
   memory: records, project: records,
   libraryWorkspace: { library: () => records, resourceLocator: () => records },
-  conversationInteractions: records, conversationGoals: records,
+  conversationInteractions: records,
   executionAttempts: records, executionFailures: records,
   mcpRuntime: { getInlineExtensions: () => [] },
 } as any);
@@ -161,8 +161,7 @@ try {
     assert(!production!.extensionRunner.getAllRegisteredTools().some((tool) => names.includes(tool.definition.name as any)));
     const registered = production!.extensionRunner.getAllRegisteredTools().map(tool => tool.definition.name);
     assert(!registered.some(name => /^conversation_(?:todo|plan|finding)_/.test(name)), "retired chat controls must not be exposed in a real Pi session");
-    for (const name of ["request_user_input", "conversation_goal_get", "conversation_goal_create", "conversation_goal_update", "conversation_goal_propose_complete"])
-      assert(registered.includes(name), "retained conversation tool: " + name);
+    assert(registered.includes("request_user_input"), "retained conversation tool: request_user_input");
     return production!.getAllTools().filter((tool) => names.includes(tool.name as any)).map((tool) => ({ name: tool.name, source: tool.sourceInfo }));
   });
   const file = join(external, "result.txt");

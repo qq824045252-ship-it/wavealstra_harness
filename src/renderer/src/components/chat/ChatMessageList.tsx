@@ -1,6 +1,5 @@
 import { Component, lazy, memo, Suspense, useEffect, useState, type ReactNode, type RefObject } from "react";
 import { DOTS_TASK_ID, isDotsAutomaticInput, type DotsDelegation, type DotsLiveReport, type DotsTaskDelivery } from "@shared/dots";
-import type { ConversationGoalDto } from "@shared/conversation-goal";
 import type { Artifact, ChatMessage } from "@/types";
 import { useAppStore } from "@/store/appStore";
 import { isQuietDotsReply } from "@/lib/botMessagePresentation";
@@ -421,7 +420,7 @@ class PrependScrollAnchor extends Component<PrependScrollAnchorProps> {
 }
 
 export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRef, readingKey, rows, taskId, messages,
-  suppressPrependAnchor, suppressAnchorRef, isUserInteractingRef, anchorSyncRef, writeScrollTop, artifacts, visibleArtifacts, onGoalCreated, toolFocusMessageId }: {
+  suppressPrependAnchor, suppressAnchorRef, isUserInteractingRef, anchorSyncRef, writeScrollTop, artifacts, visibleArtifacts, toolFocusMessageId }: {
   listRef: RefObject<HTMLDivElement | null>;
   scrollRef: RefObject<HTMLDivElement | null>;
   readingKey: string | undefined;
@@ -435,7 +434,6 @@ export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRe
   writeScrollTop: (top: number) => void;
   artifacts: Artifact[];
   visibleArtifacts: Artifact[];
-  onGoalCreated: (goal: ConversationGoalDto) => void;
   toolFocusMessageId?: string;
 }) {
   return (
@@ -461,7 +459,7 @@ export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRe
                   dotsDeliveryKey={row.deliveryKey} deliveryQuestion={row.deliveryQuestion}
                   deliveryFiles={delivery && delivery.artifacts.length > 0 ? <DotsDeliveryFiles row={delivery} /> : undefined}
                   artifacts={artifacts} visibleArtifacts={visibleArtifacts}
-                  onGoalCreated={onGoalCreated} focusTool={toolFocusMessageId === message.id} />}
+                  focusTool={toolFocusMessageId === message.id} />}
                 {row.delegations?.map(entry => <DotsResult key={entry.id} row={entry} />)}
               </>}
             </div>

@@ -15,7 +15,6 @@ export const dotsDelegationScopeMatches = `t.space_id IS d.space_id AND s.path I
 type Result = Pick<DotsDelegation, "text" | "artifacts" | "interactionId" | "dependencyWait"> & {
   status: "running" | "blocked" | "completed" | "failed";
   citations?: ReplyCitation[];
-  acceptedGoalReceiptId?: string;
   verifiedCommit?: string;
   observation?: DotsWorkerObservation;
 };
@@ -26,14 +25,14 @@ type RecoverPolicy = (request: AgentPromptRequest, source: string) => boolean;
 type Row = {
   proactive_reply?: number;
   seq: number; operation_id: string; task_id: string; source_message_id: string; status: DotsDelegation["status"];
-  title: string; text: string; files: string; created_at: number; updated_at: number; supersedes: number; interaction_id: string | null; goal_id: string | null;
+  title: string; text: string; files: string; created_at: number; updated_at: number; supersedes: number; interaction_id: string | null;
 };
 
 type Activity = { operation_id: string; at: number; tool: string; phase: "start" | "finish"; last_report_at: number | null; progress_at?: number | null };
 
 function toDelegation(row: Row, activity?: Activity, dependencyWait?: DotsDependencyWait): DotsDelegation {
   return { id: row.operation_id, taskId: row.task_id, title: row.title, sourceMessageId: row.source_message_id,
-    status: row.status, goalId: row.goal_id ?? undefined, proactiveReply: row.proactive_reply ? true : undefined, text: row.text, artifacts: JSON.parse(row.files),
+    status: row.status, proactiveReply: row.proactive_reply ? true : undefined, text: row.text, artifacts: JSON.parse(row.files),
     ...(dependencyWait && { dependencyWait }),
     ...(activity && { activity: { lastActivityAt: activity.at, lastProgressAt: activity.progress_at ?? undefined, lastReportAt: activity.last_report_at ?? undefined,
       tool: activity.tool, phase: activity.phase } }),
@@ -265,9 +264,9 @@ export class DotsDelegations {
     if (request && (request.taskId !== taskId || request.userMessageId !== operationId)) throw new Error("委派请求身份不符");
     const now = Date.now();
     const inserted = this.db.transaction(() => {
-      const insert = this.db.prepare(`INSERT OR IGNORE INTO dots_delegations(operation_id,task_id,source_message_id,title,created_at,updated_at,supersedes,request_json,space_id,space_path,cwd,goal_id)
-      SELECT ?,t.id,?,t.title,?,?,?,?,t.space_id,s.path,t.cwd,? FROM tasks t LEFT JOIN spaces s ON s.id=t.space_id WHERE t.id=?`)
-      .run(operationId, sourceMessageId, now, now, Number(supersedes), request ? JSON.stringify(request) : null, request?.dotsGoalId ?? null, taskId);
+      const insert = this.db.prepare(`INSERT OR IGNORE INTO dots_delegations(operation_id,task_id,source_message_id,title,created_at,updated_at,supersedes,request_json,space_id,space_path,cwd)
+      SELECT ?,t.id,?,t.title,?,?,?,?,t.space_id,s.path,t.cwd FROM tasks t LEFT JOIN spaces s ON s.id=t.space_id WHERE t.id=?`)
+      .run(operationId, sourceMessageId, now, now, Number(supersedes), request ? JSON.stringify(request) : null, taskId);
       if (!insert.changes && !this.db.prepare("SELECT 1 FROM dots_delegations WHERE operation_id=? AND task_id=? AND source_message_id=?").get(operationId, taskId, sourceMessageId))
         throw new Error("原任务不存在或委派标识已被占用");
       this.outbox.track(operationId, request);
@@ -302,7 +301,7 @@ export class DotsDelegations {
       LEFT JOIN spaces s ON s.id=t.space_id JOIN durable_bot_bindings b ON b.task_id=t.id AND b.cwd=t.cwd
       WHERE d.cwd IS NULL AND d.space_path IS NULL AND s.path IS NULL AND t.space_id IS d.space_id AND t.archived=0
         AND NOT EXISTS(SELECT 1 FROM dots_delegations newer WHERE newer.task_id=d.task_id AND newer.seq>d.seq)
-        AND (d.status IN ('pending','running','blocked') OR (d.status='completed' AND d.goal_id IS NULL
+        AND (d.status IN ('pending','running','blocked') OR (d.status='completed'
           AND EXISTS(SELECT 1 FROM dots_reply_origins o WHERE o.source=d.source_message_id)
           AND EXISTS(SELECT 1 FROM dots_reply_events e WHERE e.operation_id=d.operation_id AND e.status='completed'
             AND e.settled=1 AND e.snapshot='')
@@ -326,9 +325,9 @@ export class DotsDelegations {
           const updated = pin.get(row.workspace, row.seq, row.status, row.workspace) as Row | undefined;
           if (!updated) return false;
           if (result) {
-            this.outbox.observe({ ...toDelegation(updated), text: result.text, artifacts: result.artifacts }, result.citations, undefined, true);
+            this.outbox.observe({ ...toDelegation(updated), text: result.text, artifacts: result.artifacts }, result.citations, true);
           } else if (updated.status === "blocked") {
-            this.outbox.observe(toDelegation(updated), undefined, undefined, true);
+            this.outbox.observe(toDelegation(updated), undefined, true);
           }
           return true;
         })();
@@ -434,7 +433,7 @@ export class DotsDelegations {
     }
     const checkpoint = rows.some(row => row.dotsWorkerProgress);
     const observation = this.sampleIntervalMs && rows.some(row => row.role === "assistant" && row.entryId && (row.text.trim() || row.thinking?.trim()));
-    if (checkpoint || observation || patch.type === "conversation_interaction_snapshot" || patch.type === "conversation_goal_snapshot"
+    if (checkpoint || observation || patch.type === "conversation_interaction_snapshot"
       || state?.status === "waiting_input" || (state && !state.busy && (!state.queued || state.outcome !== undefined))) this.refresh(patch.taskId);
   }
 
@@ -513,7 +512,7 @@ export class DotsDelegations {
         if (result.status === "completed" && result.verifiedCommit) this.db.prepare("INSERT OR IGNORE INTO dots_verified_commits VALUES(?,?)")
           .run(row.operation_id, result.verifiedCommit);
         if (result.status !== "running" || (!sample && this.tracking(update)?.milestones))
-          this.outbox.observe(toDelegation(update, undefined, result.dependencyWait), result.citations, result.acceptedGoalReceiptId);
+          this.outbox.observe(toDelegation(update, undefined, result.dependencyWait), result.citations);
         if (result.status !== "running")
           this.db.prepare("UPDATE dots_tool_observations SET next_at=NULL WHERE operation_id=?").run(row.operation_id);
         if (row.supersedes) this.db.prepare(`UPDATE dots_delegations SET status='superseded',interaction_id=NULL,request_json=NULL,updated_at=?

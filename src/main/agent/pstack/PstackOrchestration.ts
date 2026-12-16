@@ -12,7 +12,6 @@ import { measureWorkspace, verificationCheckout } from "./PstackWorkspace";
 import { latestCheck, passedCurrentCheck } from "./PstackVerificationEvidence";
 import { authoredFiles } from "./PstackAuthoredSkills";
 import { boardDoc, empty, type Board, type Unit } from "./PstackOrchestrationBoard";
-import { recordGoalNativeEvidence as recordPstackGoalEvidence } from "../durable/GoalNativeEvidence";
 
 const exec = promisify(execFile);
 const text = Type.String({ minLength: 1, maxLength: 3000 });
@@ -43,7 +42,6 @@ export async function recordBlockedUnit(tx: Tx, api: Api, run: WorkflowRun, reas
   unit.providerFailures = (unit.providerFailures ?? 0) + 1;
   board.inbox.push({ id: unit.id, dispatch: unit.receipt, status: unit.status, note: reason });
   board.operations.push(dispatch);
-  await recordPstackGoalEvidence(tx, api, { kind: "unit", unitId: unit.id, state: "failed", boardRun: run.run, reason }, dispatch);
   return true;
 }
 
@@ -147,7 +145,6 @@ export function createPstackOrchestrationTools(options: WorkflowOptions): ToolRe
             if (!["pending", "failed"].includes(unit.status) || unit.attempts - (unit.providerFailures ?? 0) > budget || unit.unknownFailures > unknownBudget) throw new Error("Unit is active, done, or out of retries.");
             if (unit.dependencies.some(id => unitFor(draft, id).status !== "verified")) throw new Error("Unit prerequisites are unverified.");
             unit.status = "running"; unit.attempts++; unit.dispatch = api.taskId;
-            await recordPstackGoalEvidence(tx, api, { kind: "unit", unitId: unit.id, state: "running", boardRun: run.run });
             return unit;
           }, false);
           const result = await api.executeTool("pstack_delegate", { role: args.role, tasks: [original.brief] }, ctx, { key: "unit-" + original.id, progress: true });
@@ -163,8 +160,6 @@ export function createPstackOrchestrationTools(options: WorkflowOptions): ToolRe
             unit.lastError = result.isError ? JSON.stringify(result.structuredOutput ?? result.diagnostics).slice(0, 1600) : "";
             if (result.isError && !/timeout|timedout|unavailable|quota|network|rate.limit|write conflict/i.test(unit.lastError)) unit.unknownFailures++;
             draft.inbox.push({ id: unit.id, dispatch: unit.receipt, status: unit.status, note: unit.lastError });
-            await recordPstackGoalEvidence(tx, api, { kind: "unit", unitId: unit.id, state: unit.status, boardRun: run.run,
-              ...(unit.lastError ? { reason: unit.lastError } : {}) });
             return unit;
           });
           return { ...success(receipt), isError: result.isError };
@@ -207,9 +202,6 @@ export function createPstackOrchestrationTools(options: WorkflowOptions): ToolRe
             const row = { id: unit.id, pr: unit.pr, sha, fingerprint: evidence.fingerprint, toolTaskId: evidence.toolTaskId,
               command: evidence.command, acceptanceTaskId: Number(api.taskId), ...(checkIdentity && { checkIdentity }) };
             draft.checks.push(row);
-            await recordPstackGoalEvidence(tx, api, { kind: "unit", unitId: unit.id, state: "verified", boardRun: run.run,
-              command: row.command, fingerprint: row.fingerprint, ...(sha ? { sha } : {}), ...(branch ? { branch } : {}), ...(unit.pr ? { pr: unit.pr } : {}),
-              ...(checkIdentity && { checkIdentity }) });
             return row;
           }));
         }

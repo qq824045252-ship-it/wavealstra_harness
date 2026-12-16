@@ -21,7 +21,6 @@ import { WorkspaceNotesService } from "../workspace/WorkspaceNotesService";
 import { createWorkspaceResourceLocatorExtension } from "../workspace/workspace-resource-locator-extension";
 import type { McpRuntimeService } from "../mcp/McpRuntimeService";
 import { createConversationRuntimeExtension } from "./conversation-runtime-extension";
-import type { ConversationGoalService } from "./ConversationGoalService";
 import type { ConversationInteractionService } from "./ConversationInteractionService";
 import { createMcpSideEffectExtension } from "./mcp-side-effect-extension";
 import { createPermissionExtension } from "./permission-extension";
@@ -45,7 +44,6 @@ export interface SessionExtensionAssemblerDependencies {
   libraryWorkspace: LibraryWorkspaceContextService;
   resolveLibraryEvidenceJudge?: () => Promise<LibraryEvidenceJudge>;
   conversationInteractions: ConversationInteractionService;
-  conversationGoals: ConversationGoalService;
   executionAttempts: ExecutionAttemptRepository;
   executionFailures: ExecutionFailureRepository;
   mcpRuntime: McpRuntimeService;
@@ -137,7 +135,6 @@ export class SessionExtensionAssembler {
       createConversationRuntimeExtension({
         resolveContext: input.resolveConversationContext,
         interaction: this.deps.conversationInteractions,
-        goal: this.deps.conversationGoals,
         ...(durable ? { requestInteraction: async (context, request, signal, toolCallId) => {
           const active = currentDurableInvocation();
           if (!active || active.execution.taskId !== input.taskId) throw new Error("交互缺少当前任务的持久执行身份");

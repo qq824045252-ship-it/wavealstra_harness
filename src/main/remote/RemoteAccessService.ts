@@ -241,7 +241,6 @@ export class RemoteAccessService {
       taskId,
       busy: this.agent.isTaskBusy(taskId) || Boolean(live),
       interactions: snapshot.interactions,
-      activeGoal: snapshot.activeGoal ?? null,
       pendingActions: this.pendingActions(taskId),
       acpRun: live ?? null,
     };

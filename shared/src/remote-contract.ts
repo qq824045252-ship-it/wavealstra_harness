@@ -331,7 +331,6 @@ export interface RemoteRuntimeSnapshot {
   taskId: string
   busy: boolean
   interactions: RemoteConversationInteraction[]
-  activeGoal: unknown | null
   pendingActions: RemotePendingAction[]
   /** 当前活着的 ACP 外部 Agent 轮次（无则为 null）；手机端据此显示 Agent 胶囊与停止按钮 */
   acpRun?: RemoteAcpRunInfo | null

@@ -7,7 +7,6 @@ import { DOTS_TASK_ID, dotsLocalSpacePath, isDotsAutomaticInput, type DotsAssist
 import { gatewayChannelForSpace, isGatewayConversation } from "../../shared/gateway-task";
 import { dotsInstructionText } from "./DotsFollowUpInput";
 import { dotsDeliveryText, readDotsWorkerOutcome } from "./DotsWorkerOutcome";
-import { dotsGoalConclusion } from "./DotsGoalConclusion";
 import { dotsResultExcerpt } from "./DotsNativeResults";
 import { dotsTextCall, type DotsTextReference } from "./DotsTaskEvidence";
 import { formatDotsTodoTitle, type DotsTodoDto } from "../../shared/todo-domain";
@@ -22,7 +21,7 @@ import type { TodoInboxService } from "../todo/TodoInboxService";
 import type { AppDatabase } from "../db/AppDatabase";
 import type { DotsExecutionSelection } from "./DotsCapabilityRequirements";
 
-export type Agent = Pick<AgentService, "dotsLibrary" | "dotsAnswerEvidenceAllowed" | "isTaskBusy" | "findSubmission" | "prompt" | "assertDelegationAdmissible" | "listDotsExecutionConfigurations" | "stopDotsTarget" | "loadTaskHistory" | "isDotsOrdinaryTask" | "dotsSubmission" | "getConversationRuntimeSnapshot" | "respondConversationInteraction" | "dotsMemoryReferenceCurrent" | "dotsInputVersion" | "getAppSettings" | "dotsScheduleIds" | "dotsScheduleOwnerTask" | "controlDotsSchedule" | "holdDotsSchedule" | "assertDotsScheduleInput" | "getConversationGoals" | "resolveTaskExecutionWorkspaceCwd" | "matchesDotsInitialPrivateWorkspace">;
+export type Agent = Pick<AgentService, "dotsLibrary" | "dotsAnswerEvidenceAllowed" | "isTaskBusy" | "findSubmission" | "prompt" | "assertDelegationAdmissible" | "listDotsExecutionConfigurations" | "stopDotsTarget" | "loadTaskHistory" | "isDotsOrdinaryTask" | "dotsSubmission" | "getConversationRuntimeSnapshot" | "respondConversationInteraction" | "dotsMemoryReferenceCurrent" | "dotsInputVersion" | "getAppSettings" | "dotsScheduleIds" | "dotsScheduleOwnerTask" | "controlDotsSchedule" | "holdDotsSchedule" | "assertDotsScheduleInput" | "resolveTaskExecutionWorkspaceCwd" | "matchesDotsInitialPrivateWorkspace">;
 export type DiagnosticAgent = Pick<AgentService, "getTaskDiagnostics" | "getTaskFailuresForDiagnosis">;
 
 export interface DotsActionHooks {
@@ -62,8 +61,6 @@ export interface DotsActionInput {
   memoryRefs?: AgentPromptRequest["dotsMemoryRefs"];
   requiredCapabilities?: AgentPromptRequest["dotsRequiredCapabilities"];
   executionConfiguration?: DotsExecutionSelection;
-  goalId?: string;
-  goalUserAcceptanceQuote?: string;
   deliveryInstruction?: string;
   watchId?: string;
   operationId?: string;
@@ -251,13 +248,6 @@ export abstract class DotsActionHost {
     return Boolean(task && this.autonomousIn(task.spaceId));
   }
 
-  canAdvanceGoal(taskId: string, goalId: string) {
-    if (this.control(taskId)) return false;
-    const latest = this.db.connection.prepare("SELECT goal_id FROM dots_delegations WHERE task_id=? ORDER BY seq DESC LIMIT 1")
-      .pluck().get(taskId);
-    return latest !== goalId || this.autonomousForTask(taskId);
-  }
-
   mayRecover(request: AgentPromptRequest, source: string) {
     if (!this.allowsResult(request.taskId)) return false;
     if (request.dotsFileWatch || request.userMessageId.startsWith("dots-input-auto-") || source.startsWith("cron-") && isDotsAutomaticInput(source))
@@ -351,13 +341,14 @@ export abstract class DotsActionHost {
     return (this.hooks.list?.() ?? []).filter(item => item.taskId === task.id).sort((a,b) => b.updatedAt - a.updatedAt).slice(0, 5)
       .map(item => {
         const result = this.delegationResult(item);
-        return { operationId: item.id, goalId: item.goalId, status: result.status, interactionId: item.interactionId,
-          ...this.delegationExcerpt(task.id, item.id, result.text, 900), artifacts: (result.artifacts ?? item.artifacts).slice(0, 10),
+        return { operationId: item.id, status: result.status, interactionId: item.interactionId,
+          ...this.delegationExcerpt(task.id, item.id, result.text, 900), artifacts: (("artifacts" in result ? result.artifacts : undefined) ?? item.artifacts).slice(0, 10),
           updatedAt: item.updatedAt, activity: item.activity, dependencyWait: item.dependencyWait };
       });
   }
 
-  protected delegationResult(row: DotsDelegation) {
+  protected delegationResult(row: DotsDelegation): { status: "waiting_dependency" | "awaiting_outcome" | "completed" | "failed" | "pending" | "running" | "superseded" | "blocked" | "progress"; text: string;
+    artifacts?: DotsDelegation["artifacts"] } {
     if (row.dependencyWait) return { status: "waiting_dependency" as const, text: row.text };
     const outcome = readDotsWorkerOutcome(row.text);
     const terminal = row.status === "completed" || row.status === "failed";
@@ -365,12 +356,8 @@ export abstract class DotsActionHost {
       json_extract(snapshot,'$.summary') AS summary FROM dots_reply_events
       WHERE operation_id=? AND task_id=? AND status=? AND settled=1 AND json_valid(snapshot)
       ORDER BY rowid DESC LIMIT 1`).get(row.id, row.taskId, row.status) as { kind: string; summary?: string | null } | undefined : undefined;
-    if (receipt?.kind === "conclusion") {
-      const accepted = row.goalId ? dotsGoalConclusion(this.db.connection, row.taskId, row.id) : undefined;
-      if (accepted || !row.goalId && row.status === "completed")
-        return { status: "completed" as const, text: accepted?.text ?? (outcome ? dotsDeliveryText(outcome) : row.text),
-          artifacts: accepted?.completion?.artifacts };
-    }
+    if (receipt?.kind === "conclusion" && row.status === "completed")
+      return { status: "completed" as const, text: outcome ? dotsDeliveryText(outcome) : row.text };
     if (row.status !== "completed") return { status: row.status, text: receipt?.summary ?? outcome?.result ?? row.text };
     if (receipt?.kind === "question") return { status: "blocked" as const, text: receipt.summary ?? "交付尚缺条件，待用户回应。" };
     if (receipt?.kind === "progress" || outcome?.dotsState === "progress")

@@ -44,7 +44,6 @@ export interface DotsDelegation {
   sourceMessageId: string;
   /** The desktop journal handles the result as a conversation follow-up. */
   proactiveReply?: boolean;
-  goalId?: string;
   activity?: {
     lastActivityAt: number;
     lastProgressAt?: number;
@@ -76,7 +75,6 @@ export interface DotsAssistantReply {
   tracked?: true;
   origin?: DotsReplyOrigin;
   retryApproval?: true;
-  completion?: { id: string; workId: string; intentRevision: number; stateVersion: number };
   title: string;
   kind: "conclusion" | "question" | "progress";
   presentation?: "report";

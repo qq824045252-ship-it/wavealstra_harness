@@ -12,7 +12,7 @@ export class DotsActionControls extends DotsActionHost {
 
   public proactive(input: DotsActionInput, sourceId: string) {
     if (input.action === "pause_proactive" || input.action === "resume_proactive") {
-      if (sourceId.startsWith("cron-") || sourceId.startsWith("goal-continuation:")) throw new Error("主动跟进策略需要用户明确交代");
+      if (sourceId.startsWith("cron-")) throw new Error("主动跟进策略需要用户明确交代");
       if (input.spaceId) this.space(input.spaceId);
       const scope = input.spaceId ?? "";
       const pause = input.action === "pause_proactive";
@@ -39,7 +39,7 @@ export class DotsActionControls extends DotsActionHost {
 
   public controlBatchAction(input: DotsActionInput, sourceId: string) {
     if (input.action === "stop_all" || input.action === "pause_all") {
-      if (sourceId.startsWith("cron-") || sourceId.startsWith("goal-continuation:")) throw new Error("批量控制需要用户明确交代");
+      if (sourceId.startsWith("cron-")) throw new Error("批量控制需要用户明确交代");
       return this.controlBatch(sourceId, input.action === "pause_all" ? "pause" : "stop", input.spaceId);
     }
     return undefined as never;
@@ -47,7 +47,7 @@ export class DotsActionControls extends DotsActionHost {
 
   public watchAction(input: DotsActionInput, sourceId: string) {
     if (input.action === "watch_file" || input.action === "cancel_watch") {
-      if (sourceId.startsWith("cron-") || sourceId.startsWith("goal-continuation:")) throw new Error("需要用户明确交代文件订阅");
+      if (sourceId.startsWith("cron-")) throw new Error("需要用户明确交代文件订阅");
       const task = this.task(input.targetTaskId, input.spaceId, input.action === "cancel_watch");
       if (input.action === "cancel_watch") {
         const result = this.watches.cancel(required(input.watchId, "订阅 ID"), task.id);
@@ -69,7 +69,7 @@ export class DotsActionControls extends DotsActionHost {
       if (!operationId || operationId !== latest || (control && control.operation_id !== operationId)) return false;
       this.assertContinuationScope(task, operationId);
       return Boolean(this.db.connection.prepare(`SELECT 1 FROM dots_delegations
-        WHERE task_id=? AND operation_id=? AND goal_id IS NULL
+        WHERE task_id=? AND operation_id=?
           AND (status IN ('pending','running') OR (status='blocked' AND interaction_id IS NOT NULL))`).get(taskId, operationId));
     } catch { return false; }
   }

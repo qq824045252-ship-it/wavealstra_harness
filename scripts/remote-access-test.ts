@@ -125,14 +125,13 @@ assert.equal("path" in space, false);
 
 const events = new RemoteEventBus();
 const runtimeService = new RemoteAccessService({ getTask: () => ({ id: "legacy-chat" }) } as any, {
-  getConversationRuntimeSnapshot: () => ({ taskId: "legacy-chat", interactions: [], activeGoal: null,
+  getConversationRuntimeSnapshot: () => ({ taskId: "legacy-chat", interactions: [],
     todos: [{ id: "retired-todo" }], activePlan: { id: "retired-plan" } }),
   isTaskBusy: () => false, listPendingActions: () => [],
 } as any, {} as any, {} as any);
 const runtimeProjection = runtimeService.runtime("legacy-chat")!;
 assert(!("todos" in runtimeProjection) && !("activePlan" in runtimeProjection), "remote runtime must omit removed chat state even from a legacy snapshot");
 assert.deepEqual(runtimeProjection.interactions, []);
-assert.equal(runtimeProjection.activeGoal, null);
 assert.deepEqual(
   mapAgentPatchToRemoteEvent({ type: "assistant_message_start", taskId: "t", messageId: "m" }),
   { type: "assistant_message_start", taskId: "t", messageId: "m" },
@@ -606,7 +605,7 @@ try {
         status: "pending" as const, version: 1, createdAt: 1,
       };
       useRemoteStore.setState({
-        runtimes: { t1: { taskId: "t1", busy: true, pendingActions: [], interactions: [pendingInteraction], activeGoal: null } },
+        runtimes: { t1: { taskId: "t1", busy: true, pendingActions: [], interactions: [pendingInteraction], } },
       });
       route = (url, init) => {
         if (url.endsWith("/v1/tasks/t1/interactions/interaction-mobile/respond") && init?.method === "POST") {
