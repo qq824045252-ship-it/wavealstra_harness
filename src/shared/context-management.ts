@@ -1,9 +1,9 @@
 import type { TaskCompactionStatusDto } from "./compaction";
 
-/** 当前生效的上下文管理引擎。`native` 表示 Pi Durable 原生压缩，`billion-context` 表示内嵌 acp-kernel 适配层。 */
-export type ContextManagementEngine = "billion-context" | "native";
+/** Pi Durable 原生压缩是唯一引擎；历史配置的 billion-context 读取时静默归一化。 */
+export type ContextManagementEngine = "native";
 
-/** 产品设置默认引擎：内嵌分层摘要（带原文回查）；用户可显式切换为 Pi 原生按比例压缩。 */
+/** 产品设置默认引擎：Pi Durable 原生按比例压缩。 */
 export const DEFAULT_COMPACTION_ENGINE: ContextManagementEngine = "native";
 
 export function normalizeCompactionEngine(_raw: unknown): ContextManagementEngine {

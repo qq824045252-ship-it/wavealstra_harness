@@ -1537,28 +1537,6 @@ function HelpTab(): React.JSX.Element {
       </div>
       <div>Agent 底座：pi（@earendil-works，阶段 2 接入）</div>
       <div>
-        上下文管理：基于 billion-context / acp-kernel (MIT)
-      </div>
-      <div>
-        billion-context：{" "}
-        <button
-          type="button"
-          className="link-btn"
-          onClick={() => { window.api?.browser?.openExternal?.("https://github.com/ranxianglei/billion-context"); }}
-        >
-          https://github.com/ranxianglei/billion-context
-        </button>
-        {" · "}
-        acp-kernel：{" "}
-        <button
-          type="button"
-          className="link-btn"
-          onClick={() => { window.api?.browser?.openExternal?.("https://github.com/ranxianglei/acp-kernel"); }}
-        >
-          https://github.com/ranxianglei/acp-kernel
-        </button>
-      </div>
-      <div>
         Electron {versions?.electron ?? "-"} · Node {versions?.node ?? "-"}
       </div>
       <div>数据目录：~/.mybuddy</div>

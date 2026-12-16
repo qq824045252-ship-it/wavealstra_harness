@@ -16,12 +16,19 @@ const modelText = message => message.content.filter(part => part.type === 'text'
 async function readTurn(home, taskId, receipt, until) {
   const digest = createHash('sha256').update(taskId).digest('hex');
   const file = path.join(home, '.mybuddy', 'durable', digest, 'durable.sqlite');
-  const db = new DatabaseSync(file, { readOnly: true });
+  const db = new DatabaseSync(file, { readOnly: true, timeout: 5000 });
   try {
     const findSubmission = db.prepare('SELECT conversation_id, status, record FROM submissions WHERE id=?');
     let submission;
     await until(() => {
-      submission = findSubmission.get(receipt.submissionId);
+      try {
+        submission = findSubmission.get(receipt.submissionId);
+      } catch (error) {
+        // durable.sqlite uses journal_mode=delete; a concurrent writer holds an
+        // exclusive lock. Treat that as transient and let until() retry.
+        if (/database is locked/i.test(String(error?.message ?? error))) return false;
+        throw error;
+      }
       return submission?.status === 'done' || submission?.status === 'unanswered';
     }, `native settlement ${receipt.operationId}`);
     assert(submission, `Missing native submission ${receipt.operationId}`);

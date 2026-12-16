@@ -1,4 +1,4 @@
-/** Headless UI test: 设置页「上下文管理方式」在 billion-context / Pi 原生之间切换并保存。 */
+/** Headless UI test: 设置页压缩触发阈值预设与保存流程。 */
 import assert from "node:assert/strict";
 import { parseHTML } from "linkedom";
 import { act } from "react";
@@ -17,7 +17,6 @@ Object.defineProperty(window, "matchMedia", {
 const settings = {
   compactionTriggerRatio: 0.8,
   compactionTriggerTokens: 200_000,
-  compactionEngine: "billion-context",
   theme: "dark",
 };
 let saved: Record<string, unknown> | undefined;
@@ -58,33 +57,19 @@ await act(async () => { root.render(<CompactionSettingsControl />); });
 await flush();
 
 const text = (): string => document.getElementById("root")?.textContent ?? "";
-assert(text().includes("分层摘要"), `默认应显示分层摘要引擎：${text().slice(0, 400)}`);
-assert(text().includes("billion-context"), "默认引擎说明必须提到 billion-context");
-const bcButton = buttonByText("分层摘要（billion-context）");
-const nativeButton = buttonByText("按比例压缩（Pi 原生）");
-assert(bcButton.getAttribute("aria-pressed") === "true", "默认应选中分层摘要");
-assert(nativeButton.getAttribute("aria-pressed") === "false", "默认不应选中按比例压缩");
+assert(text().includes("压缩触发阈值"), `应显示压缩触发阈值：${text().slice(0, 400)}`);
+assert(!text().includes("billion-context") && !text().includes("acp-kernel"), "已移除的引擎文案不得出现");
 
-await act(async () => { nativeButton.click(); });
+await act(async () => { buttonByText("50%").click(); buttonByText("64K").click(); });
 await flush();
-assert(nativeButton.getAttribute("aria-pressed") === "true", "点击后应选中按比例压缩");
-assert(text().includes("不提供按引用的原文回查"), "native 说明必须说明没有原文回查");
-
 await act(async () => { buttonByText("保存压缩设置").click(); });
 await flush();
 assert(saved, "保存必须调用 updateAppSettings");
-assert.equal(saved!.compactionEngine, "native", `保存必须写入 compactionEngine=native：${JSON.stringify(saved)}`);
-assert.equal(saved!.compactionTriggerRatio, 0.8, "保存必须同时保留阈值比例");
-assert.equal(saved!.compactionTriggerTokens, 200_000, "保存必须同时保留绝对阈值");
-console.log("PASS compaction settings UI: default billion-context, switch to native, persist via updateAppSettings");
+assert.equal(saved!.compactionTriggerRatio, 0.5, "保存必须保留阈值比例");
+assert.equal(saved!.compactionTriggerTokens, 64_000, "保存必须保留绝对阈值");
+assert(!("compactionEngine" in saved!), "UI 不应再写入已移除的引擎设置");
+console.log("PASS compaction settings UI: threshold presets persist via updateAppSettings");
 
-// 重新挂载：持久化后的 native 选择必须回显，实时状态引擎展示 Pi 原生压缩。
-settings.compactionEngine = "native";
-await act(async () => { root.render(<CompactionSettingsControl key="persisted" />); });
-await flush();
-assert(buttonByText("按比例压缩（Pi 原生）").className.includes("active"), "重新加载后应回显 native 选择");
-assert(text().includes("Pi 原生压缩"), `当前引擎必须显示实时 native 状态：${text().slice(0, 500)}`);
-console.log("PASS compaction settings UI: persisted native engine and live engine label");
 assert(buttonByText("保存压缩设置").disabled, "已同步设置不应允许重复保存");
 await act(async () => { buttonByText("50%").click(); buttonByText("64K").click(); });
 await flush();

@@ -165,7 +165,7 @@ export interface AppSettings {
   compactionTriggerRatio?: number;
   /** Absolute token threshold; null disables it. Combined with ratio using OR. */
   compactionTriggerTokens?: number | null;
-  /** 上下文管理引擎（默认 billion-context；native = Pi 原生按比例压缩，可随时切换并下一轮生效）。 */
+  /** 上下文管理引擎（统一为 Pi 原生按比例压缩；旧配置读取归一化为 native）。 */
   compactionEngine?: ContextManagementEngine;
   /**
    * 对话分支（Branch in new task）灰度开关（实施规划 §15.1）。

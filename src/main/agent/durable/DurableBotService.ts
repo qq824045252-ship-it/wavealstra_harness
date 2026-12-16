@@ -165,7 +165,6 @@ export interface DurableBotServiceOptions {
   productCompaction?: () => ProductCompactionSettings;
   /** 命令静默超时（同步 getter，毫秒，`0` = 不限制）：透传给 Pi 执行环境的看门狗。 */
   shellInactivityMs?: () => number;
-  /** 上下文管理引擎选择（billion-context / native）；同步 getter，切换后下一轮生效。 */
   /** 上下文管理状态投影回调：只做 UI 投影，绝不在这里等待或阻塞运行时线程。 */
   onContextStatus?: (taskId: string, status: ContextManagementStatusDto) => void;
   emit: (patch: AgentUiPatch) => void;

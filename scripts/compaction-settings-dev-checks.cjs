@@ -41,20 +41,19 @@ module.exports = async ({evaluate, rpc, until, report, out, getOwnedElectronPids
   };
   await evaluate(`(async()=>{
     const {useAppStore:s}=await import('/src/store/appStore.ts');window.compactionTestStore=s;
-    await window.api.agent.updateAppSettings({compactionEngine:'billion-context',compactionTriggerRatio:0.8,compactionTriggerTokens:500000});
+    await window.api.agent.updateAppSettings({compactionTriggerRatio:0.8,compactionTriggerTokens:500000});
     const m=s.getState().models.find(m=>m.id==='fixture/fixture');if(!m)throw Error('Fixture model missing');
     s.setState({activeTaskId:null,activeModelId:m.id,models:[{...m,name:'DeepSeek V4.1 Flash Eco · Open Design · 长模型名称布局验收',contextWindow:1000000}],theme:'light'});
   })()`);
   report.seededPresentationFacts.push('Synthetic 1M-token model with a long name; production settings component and real settings IPC in isolated HOME; zero model calls.');
   await open();
   assert(await evaluate(`document.querySelector('.compaction-summary-trigger strong').textContent==='500K'`));
-  await click(button('按比例压缩（Pi 原生）'));
   await click(button('50%'));
   await click(button('64K'));
   let saved=await save();
-  assert.equal(saved.compactionEngine,'native');assert.equal(saved.compactionTriggerRatio,0.5);assert.equal(saved.compactionTriggerTokens,64000);
+  assert.equal(saved.compactionTriggerRatio,0.5);assert.equal(saved.compactionTriggerTokens,64000);
   await close();await open();
-  assert(await evaluate(`document.querySelector('[aria-label="按比例压缩（Pi 原生）"]').getAttribute('aria-pressed')==='true' && document.querySelector('#compaction-absolute').value==='64'`));
+  assert(await evaluate(`document.querySelector('#compaction-absolute').value==='64'`));
   await click(button('启用绝对压缩阈值'));
   assert(await evaluate(`document.querySelector('#compaction-absolute').disabled && [...document.querySelectorAll('[aria-label="上下文用量预设"] button')].every(e=>e.disabled)`));
   saved=await save();assert.equal(saved.compactionTriggerTokens,null);
@@ -67,7 +66,7 @@ module.exports = async ({evaluate, rpc, until, report, out, getOwnedElectronPids
   assert(await evaluate(`document.querySelector('.compaction-footer button').disabled`),'fractional tokens remain invalid');
   await input('1.001');saved=await save();assert.equal(saved.compactionTriggerTokens,1001);
   assert(await evaluate(`document.querySelector('.compaction-feedback--warning').textContent.includes('不是硬性用量上限')`));
-  await click(button('分层摘要（billion-context）'));await click(button('80%'));await input('500');await save();
+  await click(button('80%'));await input('500');await save();
   await close();await open();
   await click(button('30%'));await close();await open();
   assert(await evaluate(`document.querySelector('#compaction-ratio').value==='80'`),'discarded edits do not become persisted settings');
@@ -80,7 +79,7 @@ module.exports = async ({evaluate, rpc, until, report, out, getOwnedElectronPids
   report.checks.push({keyboardFocus:await evaluate(`(()=>{const e=document.querySelector('#compaction-ratio'),s=getComputedStyle(e);return {focusVisible:e.matches(':focus-visible'),style:s.outlineStyle,width:s.outlineWidth,color:s.outlineColor}})()`)});
   await until(()=>evaluate(`document.querySelector('#compaction-ratio').value==='75'`),'keyboard range adjustment');
   await click(button('80%'));await save();
-  report.actualControlChecks.push('Electron mouse/keyboard: engine switch, ratio and absolute presets, save/reopen persistence, disabled absolute threshold, empty/oversized/fractional token validation, low-threshold warning, discard/reopen, keyboard range. Actual preload and Main settings IPC, no mock save.');
+  report.actualControlChecks.push('Electron mouse/keyboard: ratio and absolute presets, save/reopen persistence, disabled absolute threshold, empty/oversized/fractional token validation, low-threshold warning, discard/reopen, keyboard range. Actual preload and Main settings IPC, no mock save.');
   await rpc('Emulation.clearDeviceMetricsOverride');
   const clients=()=>JSON.parse(cp.execFileSync('hyprctl',['clients','-j'],{encoding:'utf8'}));
   const ownWindows=clients().filter(w=>getOwnedElectronPids().includes(w.pid));

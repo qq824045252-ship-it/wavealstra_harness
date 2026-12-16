@@ -158,8 +158,8 @@ export interface DurableBotOptions {
   /** 扩展的 context 钩子（改写每次请求的上下文）；在 beforeRequest 里与 evidence 一起执行。 */
   contextHooks?: readonly DurableContextHook[];
   /**
-   * 自动上下文管理（内嵌 acp-kernel）。缺省时 Durable 使用 Pi 原生压缩策略；
-   * 提供后由本运行时统一接线 Harness settings/getter、请求前投影、原生压缩协调与工具。
+   * 产品压缩阈值（Pi 原生压缩）。提供后由本运行时统一接线 Harness settings/getter
+   * 与状态 DTO 投影；上下文工具和分层摘要引擎已移除。
    */
   contextManagement?: DurableContextManagementOptions;
   /** Task-scoped compatibility registrations for stored names, without transport startup. */

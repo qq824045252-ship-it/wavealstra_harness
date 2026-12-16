@@ -7,13 +7,13 @@ export interface TaskCompactionStatusDto {
   /** 压缩后的真实/估算输入 token；`estimatedTokensAfter` 保留给上下文用量估算的历史口径。 */
   tokensAfter?: number;
   estimatedTokensAfter?: number;
-  /** 本次操作实际使用的引擎：`billion-context` 为内嵌上下文管理，`native` 为 Pi 原生压缩。 */
-  engine?: "billion-context" | "native";
+  /** 本次操作实际使用的引擎：统一为 Pi 原生压缩。 */
+  engine?: "native";
   /** 本次整理提交的摘要块数量；内嵌引擎才有。 */
   blocks?: number;
   /** 是否为自动维护（阈值/增长/溢出触发），而不是用户手动点击。 */
   automatic?: boolean;
-  /** 前后 token 是否为估算口径（billion-context 与 native 都只能估算）；UI 据此显示「约」。 */
+  /** 前后 token 是否为估算口径（Pi 原生压缩只能估算）；UI 据此显示「约」。 */
   estimated?: boolean;
   message?: string;
 }

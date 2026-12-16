@@ -86,11 +86,11 @@ try {
   check("settings default, disable, reload and unrelated preferences", () => {
     const store = new AppSettingsStore();
     assert.equal(store.read().compactionTriggerTokens, 200_000);
-    assert.equal(store.read().compactionEngine, "billion-context", "默认引擎必须是 billion-context");
-    store.write({ compactionEngine: "native" });
-    assert.equal(new AppSettingsStore().read().compactionEngine, "native", "引擎选择必须持久化");
+    assert.equal(store.read().compactionEngine, "native", "默认引擎必须是 Pi 原生压缩");
+    store.write({ compactionEngine: "billion-context" as never });
+    assert.equal(new AppSettingsStore().read().compactionEngine, "native", "旧引擎值必须静默回退 native");
     store.write({ compactionEngine: "bogus" as never });
-    assert.equal(store.read().compactionEngine, "billion-context", "非法引擎值必须回退默认");
+    assert.equal(store.read().compactionEngine, "native", "非法引擎值必须回退 native");
     store.write({ compactionTriggerRatio: 0.5, compactionTriggerTokens: 96000, theme: "dark" });
     assert.equal(new AppSettingsStore().read().compactionTriggerTokens, 96000);
     store.write({ compactionTriggerTokens: null });

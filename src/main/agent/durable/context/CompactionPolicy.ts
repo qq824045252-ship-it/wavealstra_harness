@@ -7,10 +7,8 @@
  * 严格落在产品阈值上，否则设置页显示 102400、native 实际 111616。
  *
  * 两个刻意的取舍：
- *  - `enabled` 始终为 true：它是 overflow 恢复通道，内嵌引擎（billion-context）自己的
- *    高水位不依赖它；关掉只会让 provider 溢出时无法恢复。
- *  - `backgroundTokens` 固定为 0：内嵌引擎接管期间禁止 native 在后台提前压缩，
- *    否则两条压缩路径会在同一前缀上互相踩。
+ *  - `enabled` 始终为 true：它是 overflow 恢复通道；关掉只会让 provider 溢出时无法恢复。
+ *  - `backgroundTokens` 固定为 0：压缩只在产品阈值触发，避免后台提前压缩。
  */
 import { resolveCompactionPolicy, DEFAULT_COMPACTION_TRIGGER_RATIO, DEFAULT_COMPACTION_TRIGGER_TOKENS } from "../../../../shared/compaction-policy";
 import type { ProductCompactionSettings } from "./types";

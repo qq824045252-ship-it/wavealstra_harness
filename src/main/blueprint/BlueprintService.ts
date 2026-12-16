@@ -87,8 +87,6 @@ export class BlueprintService {
     const warnings = [...plan.warnings];
     const workspaceIdsByKey: Record<string, string> = {};
     const taskIdsByKey: Record<string, string> = {};
-    const createdMemoryIds: string[] = [];
-    const pendingContexts: Array<{ workspaceId: string; content: string }> = [];
     let generatedRoot: string | null = null;
     let rootWorkspaceId: string | null = null;
 
@@ -117,7 +115,6 @@ export class BlueprintService {
             workspaceIdsByKey[item.key] = created.id;
             if (!rootWorkspaceId) rootWorkspaceId = created.id;
             if (item.defaultContext) {
-              pendingContexts.push({ workspaceId: created.id, content: item.defaultContext });
             }
           }
           for (const task of plan.tasks) {
@@ -140,17 +137,6 @@ export class BlueprintService {
             }
             this.deps.libraryBindings.bind(workspaceIdsByKey[binding.workspaceKey], binding.librarySpaceId);
           }
-          for (const context of pendingContexts) {
-            const memory = this.memory.create({
-              kind: "constraint",
-              title: "Blueprint default context",
-              content: context.content,
-              scopeType: "workspace", scopeId: context.workspaceId,
-              sourceType: "import", explicit: true, confidence: 1, importance: 1,
-              metadata: { blueprintId: request.blueprintId, source: "blueprint-default-context" },
-            });
-            createdMemoryIds.push(memory.id);
-          }
           for (const file of plan.files) {
             const root = this.deps.db.getSpace(workspaceIdsByKey[file.workspaceKey])?.path;
             if (!root) {
@@ -165,9 +151,6 @@ export class BlueprintService {
 
       return { blueprintId: blueprint.id, workspaceIdsByKey, taskIdsByKey, warnings, missing: plan.missing };
     } catch (error) {
-      for (const id of createdMemoryIds.reverse()) {
-        try { this.memory.forget(id); } catch { /* newly created L1 rollback */ }
-      }
       for (const id of Object.values(taskIdsByKey)) {
         try { this.deps.db.deleteTask(id); } catch { /* newly created task rollback */ }
       }

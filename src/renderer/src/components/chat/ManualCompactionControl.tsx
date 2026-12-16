@@ -36,12 +36,8 @@ function isManualState(state: CompactionStatusView | undefined): boolean {
   return state?.reason === "manual" || state?.automatic === false;
 }
 
-/** running 文案按引擎区分：billion-context 是「整理上下文」，Pi 路径是「压缩」。 */
 function runningLabel(state: CompactionStatusView): string {
   const manual = isManualState(state);
-  if (state.engine === "billion-context") {
-    return (manual ? "正在手动整理上下文…" : "正在自动整理上下文…") + "（billion-context）";
-  }
   return manual ? "Pi 正在压缩上下文…" : "Pi 原生压缩…";
 }
 
@@ -98,7 +94,7 @@ export default function ManualCompactionControl({ taskId, executing, contextWind
   };
   const running = state?.status === "running";
   return <div className="manual-compaction-control">
-    <div className="settings-row-desc">{state?.engine === "billion-context" ? "压力触发线（分层整理也可提前触发）" : "设置触发线"}：{threshold == null ? "—" : formatTokenCount(threshold)}</div>
+    <div className="settings-row-desc">设置触发线：{threshold == null ? "—" : formatTokenCount(threshold)}</div>
     {(notice || resultLabel(state)) && <div role={state?.status === "failed" ? "alert" : "status"} className="compaction-result">{notice || resultLabel(state)}</div>}
     <div className="compaction-actions"><button type="button" className="btn btn--primary" disabled={executing || running || pending}
       onClick={() => void compact()}>{running || pending ? "正在整理…" : executing ? "执行结束后可整理" : "立即整理上下文"}</button>
