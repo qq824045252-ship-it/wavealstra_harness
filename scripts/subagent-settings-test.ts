@@ -23,9 +23,11 @@ assert.deepEqual(resolveSubagentTimeout({ timeoutMs: 900000, timeoutPolicy: "fix
 assert.deepEqual(resolveSubagentTimeout({ timeoutMs: 900000, timeoutPolicy: "allow-override" }, 300000), { timeoutMs: 300000, timeoutSource: "invocation" });
 assert.deepEqual(resolveSubagentTimeout({ timeoutMs: 900000, timeoutPolicy: "allow-override" }), { timeoutMs: 900000, timeoutSource: "settings" });
 for (const timeout of [0, 999, 3600001, 1.5, NaN, Infinity]) assert.throws(() => resolveSubagentTimeout({}, timeout));
-for (const invalid of [null, [], { timeoutMs: 0 }, { timeoutMs: 3600001 }, { timeoutPolicy: "ignore" }, { allowedModels: "fixture/a" }, { allowedModels: ["fixture/a", "fixture/a"] }, { allowedModels: ["bare"] }, { roles: { fast: ["bare"] } }, { roles: { auto: [] } }, { roles: { "bad name": [] } }, { roles: { ["__proto__"]: [] } }]) {
+for (const invalid of [null, [], { timeoutMs: 0 }, { timeoutMs: 3600001 }, { timeoutPolicy: "ignore" }, { allowedModels: "fixture/a" }, { allowedModels: ["fixture/a", "fixture/a"] }, { allowedModels: ["bare"] }, { roles: { fast: ["bare"] } }, { roles: { auto: [] } }, { roles: { default: [] } }, { roles: { "bad name": [] } }, { roles: { ["__proto__"]: [] } }]) {
   assert.throws(() => parseSubagentExecutionPolicy(invalid), /Invalid subagent/);
 }
+// diverse 是扇出保留角色名，仍可作为 roles 键；default 则是保留模型引用，不再是合法角色别名。
+assert.deepEqual(parseSubagentExecutionPolicy({ roles: { diverse: ["fixture/a"] } }).roles, { diverse: ["fixture/a"] });
 const settings = { defaultModel: "fixture/a", timeoutMs: 1000, allowedModels: [], roles: { fast: ["fixture/b", "fixture/a"], strong: [] } };
 assert.deepEqual(parseSubagentExecutionPolicy(settings), {
   timeoutMs: 1000, allowedModels: [], roles: settings.roles, timeoutPolicy: undefined,

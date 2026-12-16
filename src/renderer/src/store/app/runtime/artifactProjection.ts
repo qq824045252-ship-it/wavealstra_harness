@@ -138,6 +138,8 @@ export function createArtifactProjectionActions(
           event,
         }),
       }));
+      // 实时创建的产物立即与当前消息对账，避免等切任务/重进才出现回复底部产物芯片。
+      get().reconcileTaskMessageArtifacts(event.taskId);
     },
 
     applyArtifactUpdated: (event) => {
@@ -147,6 +149,7 @@ export function createArtifactProjectionActions(
           event,
         }),
       }));
+      get().reconcileTaskMessageArtifacts(event.taskId);
       // V3.5 hotfix §10：cache 与 artifactVersion 绑定；内容版本移动 → 旧缓存失效
       getRenderHydration(storeContext).invalidate(
         event.artifactId,

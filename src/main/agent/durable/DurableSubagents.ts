@@ -30,7 +30,7 @@ import { computeChildTools, READONLY_TOOLS, RECURSION_TOOLS, tightenPolicy, type
 import {
   createParallelWriteGuard, registerGuardedChildWrite, releaseGuardedChildWrite, type ParallelWriteGuard,
 } from "../../capabilities/subagent/write-conflict";
-import { assignDiverseModels, DIVERSE_SUBAGENT_ROLE, resolveSubagentSelection } from "../../capabilities/subagent/selection";
+import { assignDiverseModels, DIVERSE_SUBAGENT_ROLE, resolveSubagentScopeDefaultModel, resolveSubagentSelection } from "../../capabilities/subagent/selection";
 import { normalizeThinking } from "../../capabilities/subagent/config";
 import { assertGitIsolationAllowed, repositoryAllowsGitIsolation, prepareSubagentWorkspace, type PreparedSubagentWorkspace } from "../../capabilities/subagent/worktree";
 import {
@@ -475,9 +475,14 @@ async function planDispatch(params: Invocation, api: ToolExecutionApi, context: 
   const parentModelId = parent.model && `${parent.model.provider}/${parent.model.modelId}`;
   const host = loadHostDefaults(options.cwd);
   const requestedModels = items.map(item => item.model ?? params.model);
+  // ContestScope 只能看到模型 id：先按 native 默认链把默认模型解析成 available 中的完整 provider/id。
+  const scopeDefaultModel = resolveSubagentScopeDefaultModel({
+    defaultModel: config.defaultModel, defaultProvider: host.defaultProvider,
+    globalDefaultModel: host.defaultModelId, parentModelId, available: availableModels.map(model => model.id),
+  });
   const privateGroup = await options.privateParticipants?.(items.map(i => i.agent), {
     available: availableModels.map(m => m.id), pools: config.roles ?? {}, parent: parentModelId ?? undefined,
-    defaultModel: config.defaultModel ?? host.defaultModelId ?? undefined,
+    defaultModel: scopeDefaultModel,
     supportsEffort: (model,effort) => {
       if (effort === "default") return true;
       try {
@@ -526,7 +531,8 @@ async function planDispatch(params: Invocation, api: ToolExecutionApi, context: 
         ?? (["default", "assistant", "agent", "general", "general-purpose", "generalpurpose"].includes(item.agent.trim().toLowerCase()) ? roles.find(role => role.name === "worker") ?? roles[0] : undefined);
       if (!role) throw new Error(`Unknown agent: ${item.agent}. Available: ${roles.map(role => role.name).join(", ")}`);
       const sourceCwd = await realpath(resolve(options.cwd, item.cwd ?? params.cwd ?? options.cwd));
-      const selected = resolveSubagentSelection({ invocation: { model: assignments?.[index] ?? item.model ?? params.model, reasoning: item.reasoning ?? params.reasoning }, parentModelId,
+      const selected = resolveSubagentSelection({ invocation: { model: assignments?.[index] ?? item.model ?? params.model, reasoning: item.reasoning ?? params.reasoning,
+        reasoningFallback: item.reasoningFallback ?? params.reasoningFallback }, parentModelId,
         defaults: { roleModel: role.model, defaultModel: config.defaultModel, transportThinking: config.transportThinking, transportThinkingModelId: config.transportThinkingModelId,
           globalDefaultModel: host.defaultModelId ?? parentModelId, globalDefaultProvider: host.defaultProvider }, availableModels, roles: config.roles });
       const model = models.find(model => `${model.provider}/${model.id}` === selected.model);

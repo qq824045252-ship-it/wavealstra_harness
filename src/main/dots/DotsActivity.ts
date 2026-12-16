@@ -27,6 +27,12 @@ export type DotsActivityPeers = {
   tracked(taskId: string): boolean;
   tracks(taskId: string): boolean;
   busy(taskId: string): boolean;
+  /** 追踪中的普通任务实时流式预览（运行中用）。 */
+  liveOutput?(taskId: string): DotsTaskOutput | undefined;
+  /** 追踪中的普通任务最近活动时间（运行中用）。 */
+  lastActivityAt?(taskId: string): number | undefined;
+  /** 追踪中的普通任务最近一次完成总结（完成后展示）。 */
+  latestSummary?(taskId: string): string | undefined;
 };
 
 /** 列表条目的稳定身份：委派按 operationId，普通任务按 taskId，互不撞车。 */
@@ -199,11 +205,27 @@ export class DotsActivity {
         return [{ ...task, state: "waiting", summary: activitySummary(question),
           target: { taskId: row.id, messageId: row.question_message_id, interactionId: row.interaction_id } }];
       }
-      if (peers.busy(row.id) || row.status === "in_progress")
-        return [{ ...task, state: "running", phase: "working" }];
+      if (peers.busy(row.id) || row.status === "in_progress") {
+        const live = peers.liveOutput?.(row.id);
+        const lastActivityAt = peers.lastActivityAt?.(row.id);
+        return [{
+          ...task,
+          state: "running",
+          phase: "working",
+          ...(live ? { presentation: { phase: "streaming" as const, text: live.text, active: live.active } } : {}),
+          ...(lastActivityAt !== undefined ? { lastActivityAt } : {}),
+        }];
+      }
       if (row.status === "failed") return [{ ...task, state: "failed" }];
       if (row.status === "stopped") return [{ ...task, state: "stopped" }];
-      if (row.status === "completed") return [{ ...task, state: "completed" }];
+      if (row.status === "completed") {
+        const reportSummary = peers.latestSummary?.(row.id);
+        return [{
+          ...task,
+          state: "completed",
+          ...(reportSummary ? { presentation: { phase: "summary" as const, text: activitySummary(reportSummary) } } : {}),
+        }];
+      }
       return [{ ...task, state: "planned" }];
     });
   }

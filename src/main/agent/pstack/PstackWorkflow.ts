@@ -3,16 +3,16 @@ import { createPstackWorkflowHooks, textMessage } from "./PstackWorkflowHooks";
 import { authoredFiles } from "./PstackAuthoredSkills";
 import { Type } from "typebox";
 import { dirname, relative, resolve, sep } from "node:path";
-import { PSTACK_PLAYBOOKS, PSTACK_SKILLS, PSTACK_VERSION, normalizePstackSettings, validatePstackPlan } from "../../../shared/pstack";
+import { PSTACK_PLAYBOOKS, PSTACK_SKILLS, PSTACK_VERSION, normalizePstackSettings, resolvePstackRole, validatePstackPlan } from "../../../shared/pstack";
 import { createPstackDelegate } from "./PstackDelegate";
 import { codingTagSupportsRoute, readOnlyCodingTag } from "../../../shared/pstack/coding-tags";
 import { isPstackObservation } from "./PstackObservationCommand";
 import { contestStep, prepareContestAdvance } from "./PstackContest";
 import { checkEvalExport, createEvalSave, exportEval, requestedEvalFiles } from "./PstackEvalExport";
-import { checked, detached, failure, live, observation, owner, playbookFor, REVIEW, reviewReasons, routeSettings, runSettings, skillView, stageRole, state, success,
+import { checked, detached, evalStartConfigurationIssue, failure, live, liveRuntimeSettings, observation, owner, playbookFor, requiresIndependentSubagents, REVIEW, roleReceiptRequired, routeSettings, skillView, stageRole, state, success,
   transcript, update, view, WorkflowFiles, WorkflowState, type WorkflowOptions, type WorkflowRun } from "./PstackState";
 import { baselineWorkspace, branchReviewBase, measureWorkspace, readPlanFile, reviewBaseline, reviewCommit, reviewScope, verificationCheckout } from "./PstackWorkspace";
-import { checkWorkspaceStamp, latestCheck, passedCurrentCheck, pstackCheckReceipt, reviewMatchesVerification, type PstackCheckReceipt } from "./PstackVerificationEvidence";
+import { checkWorkspaceStamp, latestCheck, passedCurrentCheck, pstackCheckReceipt, type PstackCheckReceipt } from "./PstackVerificationEvidence";
 import { appendPstackDecision, auditPstackDecisions, createPstackDecisionAppend, decisionParameters, hasPstackDecisions } from "./PstackDecisionTrail";
 import { decisionDigest } from "./PstackAttention";
 import { createPstackWatchTool } from "./watch";
@@ -40,20 +40,60 @@ const parameters = Type.Object({
   shell: Type.Optional(Type.Union([Type.Literal("bash"), Type.Literal("powershell")])),
 });
 
+/** 单条校验命令只允许这些字符；shell 链、命令替换、注释与换行一律拒绝。 */
+const checkSyntaxCharacters = /^[\p{L}\p{N}_@./:\\=,+ "'-]+$/u;
+const checkShellMetacharacters = /[\r\n;|&<>`$(){}]/;
+const checkDisguise = /(?:^|\s)(?:--help|-h|--version|-v(?:ersion)?|--list(?:Tests)?|--collect-only|--no-run|--passWithNoTests|--if-present|--dry-run)(?=\s|$)/i;
+/** POSIX 前置环境变量赋值；值可以是无引号安全 token、单引号串或不含命令替换的双引号串。 */
+const checkEnvironmentAssignment = /^([A-Za-z_][A-Za-z0-9_]*)=(?:'[^']*'|"(?:[^"\\]|\\.)*"|[^\s"']+)\s+/;
+const knownCheck = /^(?:(?:pnpm|yarn|npm|bun)\s+(?:(?:run|-s|--silent)\s+)*(?:test|check|typecheck|lint|verify|build)(?:\b|:)|(?:pnpm|yarn)\s+exec\s+(?:vitest|jest|tsc|eslint)\b|(?:node|bun)\s+--test\b|(?:python3?|py)\s+-m\s+(?:unittest|pytest|mypy)\b|uv\s+run\s+(?:pytest\b|python3?\s+-m\s+pytest\b)|(?:pytest|vitest|jest|tsc|eslint|ruff)\b|go\s+(?:test|vet)\b|cargo\s+(?:(?:test|check|clippy)\b|nextest\s+run\b)|dotnet\s+test\b|(?:mvn|mvnw|gradle|gradlew)\s+(?:test|check|verify)\b|ctest\b|make\s+(?:test|check|verify|build)(?=\s|$)|just\s+(?:test|check|verify|build)(?=\s|$)|zig\s+build\s+(?:test|check)(?=\s|$)|bazel(?:isk)?\s+test\b|deno\s+test\b|git\s+diff\s+--check\b)/i;
+function checkSyntaxSafe(value: string) {
+  return checkSyntaxCharacters.test(value) && !checkShellMetacharacters.test(value);
+}
+function stripCheckEnvironment(command: string) {
+  let main = command.trim();
+  for (;;) {
+    const assignment = checkEnvironmentAssignment.exec(main);
+    if (!assignment) break;
+    main = main.slice(assignment[0].length).trimStart();
+  }
+  return main;
+}
+function parseCheckCommand(command: string) {
+  if (/[\r\n]/.test(command)) return;
+  const full = command.trim();
+  if (!full || !checkSyntaxSafe(full)) return;
+  const main = stripCheckEnvironment(full);
+  if (!main || !checkSyntaxSafe(main)) return;
+  if (/^(?:echo|printf|write-(?:output|host)|exit|true|rem|cmd|bash|powershell|pwsh)(?:\s|$)/i.test(main)) return;
+  return { full, main };
+}
 /** A single ordinary check invocation. A shell expression that only prints a
  * result or masks the child process' exit cannot supply verification. */
 export function isPstackCheck(command: string, custom: unknown = "") {
-  if (!/^[\p{L}\p{N}_@./:\\=,+ "'-]+$/u.test(command)) return false;
-  if (/^(?:echo|printf|write-(?:output|host)|exit|true|rem|cmd|bash|powershell|pwsh)(?:\s|$)/i.test(command)) return false;
-  if (typeof custom === "string" && custom.split(/\r?\n/).some(line => line.trim() === command)) return true;
-  const script = /^(?:node|bun|python3?|py)\s+(?:"([^"]+)"|'([^']+)'|([^\s"']+))$/i.exec(command);
+  const parsed = parseCheckCommand(command);
+  if (!parsed) return false;
+  const { full, main } = parsed;
+  if (typeof custom === "string") {
+    for (const raw of custom.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      // 完整的可信配置行精确匹配，行为与旧版一致。
+      if (line === full || line === main) return true;
+      // 安全前缀匹配：配置行本身和待校验命令都必须是安全单条命令；只允许追加参数。
+      const trusted = parseCheckCommand(line);
+      if (!trusted || (trusted.main !== main && !main.startsWith(trusted.main + " "))) continue;
+      if (checkDisguise.test(trusted.main) || checkDisguise.test(main)) continue;
+      return true;
+    }
+  }
+  const script = /^(?:node|bun|python3?|py)\s+(?:"([^"]+)"|'([^']+)'|([^\s"']+))$/i.exec(main);
   if (script) {
     const path = script[1] ?? script[2] ?? script[3] ?? "";
     if (/^[\w./\\-]+\.(?:[cm]?js|py)$/i.test(path) && !path.startsWith("-") &&
       /(?:^|[./\\_-])(?:check|checks|test|tests|verify|validate)(?:[./\\_-]|$)/i.test(path)) return true;
   }
-  return /^(?:(?:pnpm|yarn|npm|bun)\s+(?:(?:run|-s|--silent)\s+)*(?:test|check|typecheck|lint|verify|build)(?:\b|:)|(?:node|bun)\s+--test\b|(?:python3?|py)\s+-m\s+(?:unittest|pytest|mypy)\b|(?:pytest|vitest|jest|tsc|eslint|ruff)\b|go\s+(?:test|vet)\b|cargo\s+(?:test|check|clippy)\b|dotnet\s+test\b|(?:mvn|mvnw|gradle|gradlew)\s+(?:test|check|verify)\b|ctest\b|git\s+diff\s+--check\b)/i.test(command)
-    && !/(?:^|\s)(?:--help|-h|--version|-v(?:ersion)?|--list(?:Tests)?|--collect-only|--no-run|--passWithNoTests|--if-present|--dry-run)(?:\s|$)/i.test(command);
+  return knownCheck.test(main) && !checkDisguise.test(main);
 }
 const checkReply = (receipt: PstackCheckReceipt) => ({
   ...success(receipt), details: { checkIdentity: receipt.checkIdentity }, isError: receipt.outcome !== "passed",
@@ -62,14 +102,19 @@ const checkReply = (receipt: PstackCheckReceipt) => ({
 export function createPstackWorkflow(options: WorkflowOptions) {
   const workflow: ToolRegistration = defineTool({
     name: "pstack_workflow", replay: "safe", executionMode: "sequential",
-    description: "The pstack native workflow for this session. Start it before editing the repository: status lists the enabled playbooks and the tag's preferred playbook; start opts this input into the chosen playbook or skill; resume opts into a paused run. skill displays instructions. invoke(skill) runs a supporting method. advance(stage,note) records a stage outcome. verify(shell,command) records a check against the workspace version. decision appends to the configured TSV. complete checks current evidence. block(note) records a real dependency.",
+    description: "The pstack native workflow for this session. Start it before editing the repository: status lists the enabled playbooks and the tag's preferred playbook; start opts this input into the chosen playbook or skill; resume opts into a paused run. skill displays instructions. invoke(skill) runs a supporting method. advance(stage,note) records a stage outcome. verify(shell,command) records a check against the workspace version. decision appends to the configured TSV. complete checks current evidence. block(note) records a real dependency. review is a read-only diff diagnostic for legacy read-only tags; it never starts a Thermos review and is not required for normal completion.",
     parameters,
     async execute(args, api, ctx) {
       try {
         checked(options, ctx); await owner(api, ctx);
         const { action, note } = args;
         const current = await state(api, ctx), run = current?.task === options.taskId ? current : null;
-        const settings = run && run.phase !== "complete" && !(action === "start" && args.replace) ? runSettings(run) : normalizePstackSettings(options.settings());
+        const latestSettings = normalizePstackSettings(options.settings());
+        // 进行中的运行冻结协议/评测参数，但热读角色模型与验收命令；空闲与 start(replace) 使用最新配置。
+        const settings = run && run.phase !== "complete" && !(action === "start" && args.replace)
+          ? liveRuntimeSettings(run, latestSettings) : latestSettings;
+        const subagentDisabled = options.subagentEnabled?.() === false;
+        const render = (current: WorkflowRun) => view(current, settings, { subagentDisabled });
         const preferred = settings.skills["poteto-mode"]?.parameters.preferredPlaybook;
         const tagId = options.tag?.id;
         // Thermos 深度质量评审已下线：即使配置里重新打开，也不出现在可选剧本/技能里。
@@ -81,14 +126,14 @@ export function createPstackWorkflow(options: WorkflowOptions) {
             !["status", "skill", "block"].includes(action) && !(action === "start" && args.replace))
           throw new Error("原有流程超出当前只读标签的范围。用 start(replace=true,note) 记录新目标并启动当前标签的流程。");
         if (action === "skill") return success(skillView(settings, args.skill ?? ""));
-        if (action === "status") return success(run ? { ...view(run), pstackVersion: PSTACK_VERSION, preferredPlaybook: defaultRoute, ...(isAutopilot(run.playbook) && { ownerAuditHistory: await recordedOwnerAudits(api, ctx, run.run) }) } : {
+        if (action === "status") return success(run ? { ...render(run), pstackVersion: PSTACK_VERSION, preferredPlaybook: defaultRoute, ...(isAutopilot(run.playbook) && { ownerAuditHistory: await recordedOwnerAudits(api, ctx, run.run) }) } : {
           phase: "idle", pstackVersion: PSTACK_VERSION, preferredPlaybook: defaultRoute,
           playbooks: PSTACK_PLAYBOOKS.filter(s => allowedRoute(s.id)).map(({ id, description }) => ({ id, description })),
           skills: PSTACK_SKILLS.filter(s => allowedRoute("skill:" + s.id)).map(({ id }) => id),
         });
         const active = await live(api, ctx);
         if (!active?.first || !active.inputs.length) throw new Error("Workflow requires a current user input.");
-        if ((action === "start" || action === "resume") && options.settings().skills["poteto-mode"]?.parameters.githubBinding === "required"
+        if ((action === "start" || action === "resume") && settings.skills["poteto-mode"]?.parameters.githubBinding === "required"
           && !options.githubAvailable?.()) {
           throw new Error("此流程要求 GitHub MCP。请启用 GitHub MCP 并允许本场景使用，或在 pstack 任务路由中改为按需绑定。");
         }
@@ -97,7 +142,7 @@ export function createPstackWorkflow(options: WorkflowOptions) {
         };
         if (run?.operations.includes(api.taskId)) {
           const check = action === "verify" && run.checkReceipts?.find(receipt => receipt.checkIdentity.operationTaskId === api.taskId);
-          return check ? checkReply(check) : success(view(run));
+          return check ? checkReply(check) : success(render(run));
         }
         if (action === "start") {
           const requested = args.skill ? "skill:" + args.skill : args.playbook ??
@@ -105,13 +150,19 @@ export function createPstackWorkflow(options: WorkflowOptions) {
           if (run && run.phase !== "complete" && !args.replace) {
             if (requested !== run.playbook) throw new Error("A workflow is already active. Finish it or resume its current stage.");
             if (run.phase === "running" && active.inputs.some(id => !run.inputs.includes(id)))
-              return success(view(await update(options, run, api, ctx, bindInputs)));
-            return success(view(run));
+              return success(render(await update(options, run, api, ctx, bindInputs)));
+            return success(render(run));
           }
           if (run?.inputs.some(id => active.inputs.includes(id as typeof active.inputs[number]))) throw new Error("This input already completed its workflow.");
           if (args.replace && !note?.trim()) throw new Error("Record the change in the user's requested objective in note.");
           if (!allowedRoute(requested)) throw new Error("Select an enabled playbook or skill from status for this tag.");
           const book = playbookFor({ playbook: requested, tagId });
+          if (subagentDisabled && requiresIndependentSubagents(book.id))
+            throw new Error(`此流程（${book.id}）需要独立子代理会话，但当前会话已关闭子代理。请先在设置 → 能力 → 子代理（或 ~/.mybuddy/capabilities.json 的 subagent.enabled）中启用子代理，再开始该流程。`);
+          if (book.id === "eval") {
+            const issue = evalStartConfigurationIssue(settings);
+            if (issue) throw new Error(issue);
+          }
           const base = await baselineWorkspace(options.cwd, ctx.abortSignal);
           let reviewBase: string | undefined;
           if (args.baseRef) reviewBase = await reviewCommit(base, args.baseRef, ctx.abortSignal);
@@ -122,7 +173,7 @@ export function createPstackWorkflow(options: WorkflowOptions) {
           const started: WorkflowRun = { task: options.taskId, run: api.taskId, first: active.first, inputs: [...active.inputs],
             revision: 1, operations: [api.taskId], playbook: book.id, config: JSON.stringify(settings), phase: "running",
             ...(tagId && { tagId }),
-            block: "", stage: 0, notes: [], verification: null, review: null, delegates: [],
+            block: "", stage: 0, notes: [], verification: null, delegates: [],
             ...(reviewBase !== undefined && { reviewCommit: reviewBase }) };
           const result = await api.commit(async tx => {
             const doc = await tx.doc(WorkflowState, api.conversationId), files = await tx.doc(WorkflowFiles, api.conversationId);
@@ -132,7 +183,7 @@ export function createPstackWorkflow(options: WorkflowOptions) {
             doc.run = started; files.base = base;
             return started;
           }, ctx);
-          return success(view(result));
+          return success(render(result));
         }
         if (!run) throw new Error("No workflow. Call start with an enabled playbook.");
         const save = (change: (next: WorkflowRun, tx: Tx) => void | Promise<void>) => update(options, run, api, ctx, (next, tx) => {
@@ -141,27 +192,27 @@ export function createPstackWorkflow(options: WorkflowOptions) {
         });
         if (action === "export-eval") {
           const report=await exportEval(options,run,args.artifactDirectory ?? run.contests?.eval?.directory ?? ".",api,ctx);
-          return success(view(await save(next=>{next.evalExport=report;})));
+          return success(render(await save(next=>{next.evalExport=report;})));
         }
         if (action === "resume") {
           if (run.phase !== "blocked") throw new Error("Only a blocked workflow can resume.");
-          const dependency = run.dispatchDependency ?? run.reviewDependency;
+          const dependency = run.dispatchDependency;
           if (dependency && !active.inputs.some(id => !dependency.inputs.includes(id)))
             throw new Error(run.block + "\n待服务恢复后可在新消息中继续。");
-          if (run.block.startsWith("架构确认点")) {
+          if (run.blockKind === "architect-checkpoint" || (!run.blockKind && run.block.startsWith("架构确认点"))) {
             if (!active.inputs.some(id => !run.inputs.includes(id))) throw new Error("等待用户在新的输入中确认架构。");
             const inputs = (await transcript(api, ctx, active.first)).filter(e => e.kind === "pi.user" || e.kind === "mybuddy.user")
               .flatMap(e => (e.model ?? []).flatMap(m => m.role === "user" ? [textMessage(m.content)] : []));
             if (!inputs.some(text => /^(?:确认|同意|批准|可以实施|继续实施|go ahead|approve(?:d)?|yes)(?:[，,。.!！\s]|$)/i.test(text.trim())))
               throw new Error("架构方案仍需用户明确批准。可以回复“确认”后继续。");
           }
-          return success(view(await save(next => { next.phase = "running"; next.block = ""; delete next.reviewDependency; delete next.dispatchDependency; })));
+          return success(render(await save(next => { next.phase = "running"; next.block = ""; delete next.blockKind; delete next.dispatchDependency; })));
         }
         if (run.phase !== "running") throw new Error("Workflow is " + run.phase + ". Read status.");
         if (action === "pr-body") {
           if (run.playbook !== "opening-a-pr") throw new Error("PR briefings belong to opening-a-pr.");
           const body = await inspectPrBody(options.cwd, args.artifact ?? run.prBody?.path, Number(settings.playbooks[run.playbook].parameters.bodyLines));
-          return success(view(await save(next => { next.prBody = body; })));
+          return success(render(await save(next => { next.prBody = body; })));
         }
         if (action === "decision" || action === "decision-audit") {
           if (!settings.skills["show-me-your-work"]?.enabled) throw new Error("Decision trail is disabled in this workflow.");
@@ -171,7 +222,7 @@ export function createPstackWorkflow(options: WorkflowOptions) {
         }
         if (action === "block") {
           if (!note?.trim()) throw new Error("Explain which decision or external dependency is needed.");
-          return success(view(await save(next => { next.phase = "blocked"; next.block = note.trim(); })));
+          return success(render(await save(next => { next.phase = "blocked"; next.block = note.trim(); next.blockKind = "user"; })));
         }
         const stage = playbookFor(run).stages[run.stage];
         const [, nestedSkill, nestedStep] = stage?.id.split("::") ?? [];
@@ -185,7 +236,7 @@ export function createPstackWorkflow(options: WorkflowOptions) {
           const selected = args.skill;
           if (run.invoked?.some(entry => entry.stage === stage.id && entry.skill === selected))
             throw new Error("This supporting method was already executed in this stage.");
-          return success(view(await save(next => { next.invoked = [...next.invoked ?? [], { stage: stage.id, skill: selected }]; })));
+          return success(render(await save(next => { next.invoked = [...next.invoked ?? [], { stage: stage.id, skill: selected }]; })));
         }
         if (action === "advance") {
           if (!stage || stage.id !== args.stage || !note?.trim()) throw new Error("Pass the current stage ID and its concrete outcome.");
@@ -208,8 +259,17 @@ export function createPstackWorkflow(options: WorkflowOptions) {
             else if (run.evalExport) await checkEvalExport(options.cwd,run.evalExport);
           }
           if (contest && stage.roleId && !role) throw new Error("This comparison requires the Arena method enabled on the workflow settings.");
-          if (role && !run.delegates.some(item => item.role === role && (item.stageId === stage.id || (!contest && item.stageId?.startsWith(stage.id + "::")))))
+          const roleReceipt = role && run.delegates.some(item => item.role === role && (item.stageId === stage.id || (!contest && item.stageId?.startsWith(stage.id + "::"))));
+          // 普通剧本的单人角色允许主代理直接完成并 advance；强独立流程与多角色并发仍强制回执。
+          if (role && !roleReceipt && roleReceiptRequired(settings, run.playbook, role)) {
+            if (subagentDisabled) {
+              const count = resolvePstackRole(settings, role).count;
+              throw new Error(requiresIndependentSubagents(run.playbook)
+                ? "This stage needs a completed pstack_delegate receipt for " + role + " (subagents are disabled for this session; enable them to dispatch)."
+                : `This stage needs ${count} independent subagents for ${role}, but subagents are disabled for this session. Enable subagents or set roles["${role}"].count to 1.`);
+            }
             throw new Error("This stage needs a completed pstack_delegate receipt for " + role);
+          }
           if (run.playbook === "authoring-a-skill" && stage.id === "assess") {
             const history = await transcript(api, ctx, run.first);
             if (!history.some(e => e.kind === "pi.tool-result" && e.byTaskId !== undefined && e.model?.some(m =>
@@ -239,7 +299,7 @@ export function createPstackWorkflow(options: WorkflowOptions) {
           const checkpoint = !readOnlyCodingTag(run.tagId) && settings.skills.architect?.enabled && settings.skills.architect.parameters.checkpoint === true
             && (method === "architect" ? stepId === "synthesize" : stage.skillIds.includes("architect") && stage.id === "design"
               && !run.invoked?.some(entry => entry.stage === stage.id && entry.skill === "architect"));
-          return success(view(await save(async (next, tx) => {
+          return success(render(await save(async (next, tx) => {
             if (contest) next.contests = { ...next.contests, [contestStep(run.playbook, stage.id)!.key]: contest };
             if (exported) next.evalExport=exported;
             next.notes.push(note.trim()); next.stage++;
@@ -249,7 +309,7 @@ export function createPstackWorkflow(options: WorkflowOptions) {
               await recordPstackGoalEvidence(tx, api, { kind: "delivery", url: published.url, branch: published.headRef,
                 sha: published.head, digest: published.body });
             }
-            if (checkpoint) { next.phase = "blocked"; next.block = "架构确认点。请确认以下方案后再实施。\n" + note.trim(); }
+            if (checkpoint) { next.phase = "blocked"; next.block = "架构确认点。请确认以下方案后再实施。\n" + note.trim(); next.blockKind = "architect-checkpoint"; }
           })));
         }
         const base = (await api.snapshot(WorkflowFiles, api.conversationId, ctx))?.base;
@@ -259,7 +319,7 @@ export function createPstackWorkflow(options: WorkflowOptions) {
         if (action === "audit") {
           const timing = settings.playbooks[run.playbook]?.parameters;
           const receipt = await inspectOwnerAudit(api, ctx, run, delta, Number(timing?.auditMinutes), Number(timing?.firstReportMinutes), args.scheduleId);
-          return success(view(await save(next => { next.audit = receipt; })));
+          return success(render(await save(next => { next.audit = receipt; })));
         }
         if (action === "verify") {
           const command = args.command?.trim() ?? "";
@@ -268,7 +328,8 @@ export function createPstackWorkflow(options: WorkflowOptions) {
           const prior = await api.memo<{ command: string; shell: string; measurement: boolean; workspace: ReturnType<typeof checkWorkspaceStamp> }>(memoKey, ctx);
           const measurement = prior?.measurement ?? await isPstackObservation(run.playbook, command, options.cwd);
           if (!shell || (!prior && !measurement && !isPstackCheck(command, settings.skills["poteto-mode"]?.parameters.verificationCommands)))
-            throw new Error("Run one check from the current task directory, e.g. node --test check.cjs. Omit cd and shell chains. Additional project commands can be saved in poteto-mode settings.");
+            throw new Error("Run one check from the current task directory, e.g. node --test check.cjs. Omit cd and shell chains. "
+              + "Additional project commands can be saved in ~/.mybuddy/pstack.json at skills[\"poteto-mode\"].parameters.verificationCommands, one complete trusted command per line; a configured command also admits appended arguments.");
           checked(options, ctx);
           // A restarted parent can recover the original shell result, so keep its original workspace observation.
           const intent = prior ?? await api.memo(memoKey, {
@@ -298,17 +359,10 @@ export function createPstackWorkflow(options: WorkflowOptions) {
         const history = await transcript(api, ctx, run.first);
         const scope = reviewScope(base, run.reviewCommit);
         const reviewedDelta = scope === base ? delta : await measureWorkspace(scope, settings.thermos.fileLines, ctx.abortSignal,scoped);
-        const reasons = reviewReasons(settings, reviewedDelta, history, run);
         const checkoutSha = await verificationCheckout(base, ctx.abortSignal);
-        const currentReview = run.review?.fingerprint === reviewedDelta.fingerprint && reviewMatchesVerification(run, delta, history, checkoutSha);
-        const reviewed = currentReview && !!run.review?.passed
-          && (run.playbook !== "investigation" || !!run.review.answerDraft);
-        // A read-only review can deliver a substantiated negative verdict. Missing or invalid member receipts still block delivery.
-        const reportedFindings = currentReview && run.tagId === "code-review" && run.review?.passed === false && !run.review.error &&
-          !!run.review.members?.length && run.review.members.every(member => !member.error);
-        if (action === "review") return success({ reasons, reviewBase: run.reviewCommit ?? "task start",
+        if (action === "review") return success({ deprecated: true, hint: "review 是只读差异诊断（历史只读标签仍可使用）；它不会发起 Thermos 评审，优先使用 status 或 complete。", reviewBase: run.reviewCommit ?? "task start",
           ...(tagId === "code-review" && await reviewBaseline(scope, reviewedDelta.paths, ctx.abortSignal, scoped)),
-          currentReviewPassed: reviewed, currentReviewFinished: reviewed || reportedFindings, authoredSkills:scoped.map(f=>({file:f.path,sha256:f.current.digest})), ...reviewedDelta });
+          authoredSkills:scoped.map(f=>({file:f.path,sha256:f.current.digest})), ...reviewedDelta });
         const snapshotDone = run.watch?.allowed && ["STATUS", "ORIGIN_STATUS"].includes(run.watch.verdict) && !delta.paths.length &&
           (run.watch.mergedSnapshot || (run.playbook === "babysit" && settings.playbooks.babysit.parameters.mode === "check"));
         if (stage && !snapshotDone) throw new Error("Complete the current stage: " + stage.id);
@@ -363,14 +417,14 @@ export function createPstackWorkflow(options: WorkflowOptions) {
             throw new Error(verification.error);
           if (!verifiedCurrentWorkspace)
             throw new Error("Current workspace needs a successful verification. Call verify with the project's focused check.");
-        } else if (!planReceipt && !auditedTrail && !authored.length && !observation(history) && !verifiedCurrentWorkspace && !run.delegates.length && !reviewed && !run.watch?.allowed) {
+        } else if (!planReceipt && !auditedTrail && !authored.length && !observation(history) && !verifiedCurrentWorkspace && !run.delegates.length && !run.watch?.allowed) {
           if (verification?.passed) throw new Error("The successful check covered a different workspace version. Verify a stable current snapshot before completing.");
           throw new Error("No successful workspace observation, verification or worker receipt in this workflow.");
         }
         if ((await measureWorkspace(base, settings.thermos.fileLines, ctx.abortSignal,await authoredFiles(api,ctx,run))).fingerprint !== delta.fingerprint ||
           checkoutSha !== await verificationCheckout(base, ctx.abortSignal))
           throw new Error("Workspace changed while evaluating the completion gate; inspect the latest version.");
-        return success(view(await save(async (next, tx) => { next.phase = "complete";
+        return success(render(await save(async (next, tx) => { next.phase = "complete";
           if (planReceipt) {
             next.plan = planReceipt;
             await recordPstackGoalEvidence(tx, api, { kind: "delivery", path: planReceipt.path, digest: planReceipt.digest });

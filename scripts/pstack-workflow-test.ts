@@ -17,7 +17,7 @@ import { withDurableExecution } from "../src/main/agent/durable/DurableExecution
 import { normalizePstackSettings } from "../src/shared/pstack";
 import { createPstackWorkflow, isPstackCheck } from "../src/main/agent/pstack/PstackWorkflow";
 import { isPstackObservation } from "../src/main/agent/pstack/PstackObservationCommand";
-import { WorkflowState } from "../src/main/agent/pstack/PstackState";
+import { evalStartConfigurationIssue, liveRuntimeSettings, requiresIndependentSubagents, view, WorkflowState, type WorkflowRun } from "../src/main/agent/pstack/PstackState";
 import { formatPstackBlock, formatStoredPstackReply } from "../src/main/agent/pstack/PstackBlockReport";
 
 const rawBlock = String.raw`目录 C:\new\repo。\n已完成：验证通过。\n解除条件：\n1) 选择仓库。\n2) 再次验证。`;
@@ -32,9 +32,8 @@ const codeSample = ["```js", String.raw`const s = "。\n已完成：";`, "```"].
 assert.ok(formatPstackBlock(codeSample).includes(codeSample));
 import { testInFlightOwners } from "./pstack-owner-monitor-fixture";
 import { baselineWorkspace, branchReviewBase, measureWorkspace, missingFile, readPlanFile, reviewBaseline, reviewCommit, reviewScope, skillFileState } from "../src/main/agent/pstack/PstackWorkspace";
-import { reviewIntent } from "../src/main/agent/pstack/PstackReviewIntent";
-import { parseThermosVerdict } from "../src/main/agent/pstack/PstackDelegate";
-import { observedReviewFiles, reviewTargets, validateInspections } from "../src/main/agent/pstack/PstackReviewEvidence";
+import { dispatchFailureMessage } from "../src/main/agent/pstack/PstackDelegate";
+import { preparePstackDispatch } from "../src/main/agent/PstackDispatch";
 import { currentVerificationEvidence, verificationOutcome } from "../src/main/agent/pstack/PstackVerificationEvidence";
 import { createDurableProjectVerification, PROJECT_VERIFY_TOOL, readCurrentProjectVerification } from "../src/main/agent/durable/DurableProjectVerification";
 import { createDurableToolPolicy } from "../src/main/agent/durable/DurableToolPolicy";
@@ -219,25 +218,6 @@ try {
   assert.deepEqual(delta.unknown, []);
   assert.equal(delta.changedLines, 4); assert.equal(delta.largestCrossing, 3); assert.equal(delta.addedBranches, 1);
   assert.match((await reviewBaseline(baseline, delta.paths)).originals["tracked.ts"], /prior change/);
-  for (const [request, review, merge] of [
-    ["No remote writes, uploads or publication.", false, false],
-    ["Code review isn't needed; 代码审查不必做。", false, false],
-    ["Do not run a code review or merge the patch; 这次无需审查，也不要合并。", false, false],
-    ["Read the `review` action and explain it.\n> Please review the patch", false, false],
-    ["修复本地测试样例，严格看下质量，先不要合并", true, false],
-    ["Please review target.cjs; do not merge.", true, false],
-    ["This is the pre-merge check. Do not merge.", false, true],
-    ["合入前先做独立复核，现阶段不要合入。", true, true],
-  ] as const) assert.deepEqual(reviewIntent([request]), { review, merge }, request);
-  assert.equal(parseThermosVerdict(JSON.stringify({ verdict: "revise", findings: [{ path: "a.ts", issue: "Missing case" }], checks: { types: { path: "a.ts", detail: "Unbounded input" } } }), ["types"]), false);
-  const valid = '{"verdict":"pass","findings":[],"checks":{"types":"Inspected target.cjs:1"}}';
-  assert.equal(parseThermosVerdict("## 结论\nVerified the target.\n" + valid, ["types"]), true);
-  assert.equal(parseThermosVerdict(JSON.stringify({ verdict: "pass", findings: [], notes: ["Optional rename"], checks: { types: "a.ts:1 validates input" } }), ["types"]), true);
-  assert.equal(parseThermosVerdict(JSON.stringify({ verdict: "pass", findings: ["Unresolved type leak"], checks: { types: "a.ts:1" } }), ["types"]), false);
-  assert.equal(parseThermosVerdict(JSON.stringify({ verdict: "revise", findings: [], notes: ["Investigate"], checks: { types: "a.ts:1" } }), ["types"]), false);
-  assert.throws(() => parseThermosVerdict(valid + "\n" + valid, ["types"]), /exactly one/);
-  assert.throws(() => parseThermosVerdict(valid + "\nActually, revise this.", ["types"]), /trailing/);
-  assert.throws(() => parseThermosVerdict('{"verdict":"pass","findings":[],"checks":{}}', ["types"]), /Missing criteria: types/);
   const signals = join(root, "signals");
   await mkdir(signals);
   await writeFile(join(signals, "photo.png"), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 40]));
@@ -273,6 +253,105 @@ try {
   for (const cmd of ["node ../compare.cjs", "node compare.cjs && echo ok", "node compare.cjs --help", "node missing.cjs"])
     assert.equal(await isPstackObservation("trace-forensics", cmd, cwd), false, cmd);
   assert.equal(isPstackCheck("node -e \"console.log('test')\""), false);
+  for (const command of [
+    "LIBCLANG_PATH=/opt/clang cargo test",
+    "BINDGEN_EXTRA_CLANG_ARGS=\"-isystem /a\" cargo test",
+    "TOOLCHAIN='stable x' pnpm test",
+    "FOO=1 BAR=2 node check.cjs",
+    "make test", "just check", "uv run pytest", "uv run python -m pytest", "zig build test",
+    "bazel test //...", "bazelisk test //...", "cargo nextest run", "deno test",
+    "pnpm exec vitest run", "yarn exec jest", "pnpm exec tsc --noEmit", "pnpm exec eslint src",
+  ]) assert.equal(isPstackCheck(command), true, command);
+  for (const command of ["nsh test", "nsh test --filter foo", "scripts/check.sh --full --verbose"])
+    assert.equal(isPstackCheck(command, "nsh test\nscripts/check.sh --full"), true, command);
+  for (const [command, custom] of [
+    ["FOO=$(id) cargo test", ""], ["FOO=`id` cargo test", ""],
+    ["FOO='a;b' cargo test", ""], ["FOO=\"a;b\" cargo test", ""], ["FOO=1 echo ok", ""],
+    ["nsh test && echo ok", "nsh test"], ["nsh test --help", "nsh test"],
+    ["nsh test --collect-only", "nsh test"], ["nsh test --version", "nsh test"],
+    ["LIBCLANG_PATH=a cargo test --dry-run", ""], ["nsh testing", "nsh test"],
+    ["make test --help", ""], ["pnpm exec vitest --dry-run", ""],
+  ] as const) assert.equal(isPstackCheck(command, custom), false, command);
+  console.log("PASS env-prefixed and standard build/test commands, safe custom prefix matching and command-substitution rejection matrix");
+
+  const frozenSettings = normalizePstackSettings({
+    roles: { "how-explorer": { model: "fixture/old", count: 1, effort: "default", isolation: "shared" } },
+    playbooks: { eval: { parameters: { rubricCount: 3 } } },
+    skills: {
+      "setup-pstack": { parameters: { budget: "small", excludeModels: "fixture/old" } },
+      "poteto-mode": { parameters: { verificationCommands: "nsh old", githubBinding: "on-demand" } },
+      "show-me-your-work": { parameters: { logPath: "old.tsv" } },
+    },
+    thermos: { fileLines: 777 },
+  });
+  const latestSettings = normalizePstackSettings({
+    roles: { "how-explorer": { model: "fixture/live", count: 1, effort: "high", isolation: "shared" } },
+    playbooks: { eval: { parameters: { rubricCount: 6 } } },
+    skills: {
+      "setup-pstack": { parameters: { budget: "large", excludeModels: "fixture/new" } },
+      "poteto-mode": { parameters: { verificationCommands: "nsh test", githubBinding: "required" } },
+      "show-me-your-work": { parameters: { logPath: "new.tsv" } },
+      tdd: { enabled: false },
+    },
+    thermos: { fileLines: 12 },
+  });
+  const runtimeSettings = liveRuntimeSettings({ config: JSON.stringify(frozenSettings) }, latestSettings);
+  assert.deepEqual(runtimeSettings.roles["how-explorer"], { model: "fixture/live", count: 1, effort: "high", isolation: "shared" });
+  assert.equal(runtimeSettings.skills["setup-pstack"].parameters.budget, "large");
+  assert.equal(runtimeSettings.skills["setup-pstack"].parameters.excludeModels, "fixture/new");
+  assert.equal(runtimeSettings.skills["poteto-mode"].parameters.verificationCommands, "nsh test");
+  assert.equal(runtimeSettings.skills["poteto-mode"].parameters.githubBinding, "required");
+  assert.equal(runtimeSettings.playbooks.eval.parameters.rubricCount, 3, "evaluation protocol stays frozen");
+  assert.equal(runtimeSettings.skills.tdd.enabled, true, "skill enablement stays frozen");
+  assert.equal(runtimeSettings.skills["show-me-your-work"].parameters.logPath, "old.tsv", "other skill parameters stay frozen");
+  assert.equal(runtimeSettings.thermos.fileLines, 777, "thermos settings stay frozen");
+  const viewRun = { task: "fixture", run: 1, first: 1 as WorkflowRun["first"], inputs: [1], revision: 1, playbook: "bug-fix",
+    config: JSON.stringify(frozenSettings), phase: "running", stage: 1, block: "", notes: [], operations: [], verification: null,
+    delegates: [] } as WorkflowRun;
+  const liveView = view(viewRun, runtimeSettings, { subagentDisabled: true });
+  assert.equal(liveView.current?.role?.model, "fixture/live");
+  assert.equal(liveView.current?.roleReceipt, "optional");
+  assert.equal(liveView.current?.roleSkippedReason, "subagent_disabled");
+  const requiredView = view({ ...viewRun, playbook: "eval", stage: 3 }, runtimeSettings);
+  assert.equal(requiredView.current?.roleReceipt, "required");
+  runtimeSettings.roles["how-explorer"].model = "fixture/mutated";
+  runtimeSettings.thermos.criteria.types = false;
+  assert.equal(latestSettings.roles["how-explorer"].model, "fixture/live");
+  assert.equal(frozenSettings.thermos.fileLines, 777);
+  assert.equal(evalStartConfigurationIssue(normalizePstackSettings({ roles: { "arena-runners": { model: "fixture/one", count: 1 } } }))?.includes("roles[\"arena-runners\"].count"), true);
+  assert.equal(evalStartConfigurationIssue(normalizePstackSettings({ roles: { "arena-runners": { model: "default", count: 2 } } }))?.includes("diverse"), true);
+  assert.equal(evalStartConfigurationIssue(normalizePstackSettings({ roles: { "arena-runners": { model: "diverse", count: 2 } } })), undefined);
+  assert.equal(evalStartConfigurationIssue(normalizePstackSettings({ roles: { "arena-runners": { model: "my-models", count: 2 } } })), undefined);
+  for (const route of ["eval", "skill:arena", "skill:interrogate", "skill:show-me-your-work", "autopilot-full", "autopilot-stack", "shipping", "orchestrate"])
+    assert.equal(requiresIndependentSubagents(route), true, route);
+  for (const route of ["feature", "bug-fix", "skill:tdd", "skill:how", "skill:no-comments"])
+    assert.equal(requiresIndependentSubagents(route), false, route);
+  assert.match(dispatchFailureMessage({ details: { results: [{ subagentId: "s1", agent: "pstack-feature", status: "error", exitCode: 1,
+    errorMessage: 'Subagent model role "fast" is configured with no candidate models' }] } }),
+    /Subagent dispatch failed: pstack-feature: Subagent model role "fast" is configured with no candidate models/);
+  assert.match(dispatchFailureMessage({ structuredOutput: "Subagent model must be an explicit provider/id reference: foo" }),
+    /Subagent model must be an explicit provider\/id reference/);
+  assert.match(dispatchFailureMessage({ diagnostics: [{ message: "Subagent reasoning cannot be honored losslessly" }] }),
+    /Subagent reasoning cannot be honored losslessly/);
+  // preparePstackDispatch：budget 派生的 effort 是 prefer 语义（标记回退）；显式角色 effort 保持严格。
+  const dispatchSettings = (role: { effort?: string; model?: string }, budget: string) => normalizePstackSettings({
+    roles: { "how-explorer": { model: "default", count: 1, effort: "default", isolation: "shared", ...role } },
+    skills: { "setup-pstack": { parameters: { budget } } },
+  });
+  const budgetDispatch = preparePstackDispatch(dispatchSettings({}, "small"), "how-explorer", ["task"], root);
+  assert.deepEqual(budgetDispatch.reasoning, { effort: "medium" });
+  assert.equal(budgetDispatch.reasoningFallback, true);
+  const explicitDispatch = preparePstackDispatch(dispatchSettings({ effort: "xhigh" }, "small"), "how-explorer", ["task"], root);
+  assert.deepEqual(explicitDispatch.reasoning, { effort: "xhigh" });
+  assert.equal(explicitDispatch.reasoningFallback, undefined);
+  const defaultDispatch = preparePstackDispatch(dispatchSettings({}, "default"), "how-explorer", ["task"], root);
+  assert.equal(defaultDispatch.reasoning, undefined);
+  assert.equal(defaultDispatch.reasoningFallback, undefined);
+  const autoDispatch = preparePstackDispatch(dispatchSettings({ model: "auto" }, "small"), "how-explorer", ["task"], root);
+  assert.equal(autoDispatch.model, "auto");
+  assert.equal(autoDispatch.reasoning, undefined);
+  assert.equal(autoDispatch.reasoningFallback, undefined);
+  console.log("PASS live runtime settings keep protocol frozen while hot-reading roles, budget and verification commands; eval and dispatch guidance");
   console.log("PASS task-relative Git diff, pre-existing tracked and untracked work, native review baseline, check command admission");
 
   const incomplete = join(root, "incomplete-workspace");
@@ -424,13 +503,6 @@ try {
       work("advance", { stage: "apply", note: "Read the actual test" }), work("complete")]);
     assert.equal(readTurn.status, "done", JSON.stringify(readTurn)); assert.notEqual((await status())!.run!.run, completed.run);
     const actual = await runtime.harness.commit(tx => tx.scanEntries({ conversationId: runtime.conversation.id, order: "ascending" }, 250), ctx);
-    const observations = observedReviewFiles(actual.items, cwd, cwd);
-    assert(observations.some(o => o.tool === "read" && o.path === "check.cjs"));
-    const targets = await reviewTargets(cwd, [], ["Inspect check.cjs."], actual.items);
-    assert.deepEqual(targets, ["check.cjs"]);
-    await validateInspections(cwd, targets, [{ child: 3, observations }]);
-    await assert.rejects(validateInspections(cwd, targets, [{ child: 4, observations: [] }]), /without a successful native read/);
-    await assert.rejects(validateInspections(cwd, targets, [{ child: 3, observations }, { child: 4, observations: [{ path: ".mybuddy-task.json", tool: "read", entry: 46 }] }]), /Reviewer 4/);
     assert(!actual.items.some(e => e.model?.some(m => m.role === "assistant" && m.content.some(p => p.type === "text" && p.text.includes("Thermos")))),
       "Thermos 结论不再拼进回复");
     assert(actual.items.some(e => e.model?.some(m => m.role === "toolResult" && m.isError && m.content.some(p => p.type === "text" && p.text.includes("cannot append a workspace decision log")))));
@@ -552,6 +624,105 @@ try {
     assert.equal((await turn("Question", "run-5", [])).status, "done");
     console.log("PASS actual read receipt, independent next workflow, bounded native onYield and disabled task");
   } finally { await runtime.close(); }
+  {
+    const gateCwd = join(root, "gate-cwd");
+    await mkdir(gateCwd);
+    await writeFile(join(gateCwd, "check.cjs"), "require('node:test')('gate',()=>{});\n");
+    let subagentsEnabled = false, gateSettings = normalizePstackSettings({});
+    const gateHost = createPstackWorkflow({ taskId: "pstack-gates", cwd: gateCwd, settings: () => gateSettings,
+      active: () => true, subagentEnabled: () => subagentsEnabled });
+    const gateRuntime = await DurableBotRuntime.open({ directory: join(root, "gate-store"), cwd: gateCwd, models,
+      model: { provider: model.provider, modelId: model.id }, toolMode: "native", instructions: () => "Fixture",
+      tools: gateHost.tools, foregroundHooks: gateHost, onSnapshot: () => {} });
+    try {
+      const gateTurn = async (input: string, id: string, calls: Call[]) => {
+        queue.push(...calls);
+        const result = await (await gateRuntime.submit(input, id)).wait(ctx);
+        await gateRuntime.conversation.waitForIdle(ctx);
+        assert.equal(result.status, "done", JSON.stringify(result));
+        assert.equal(queue.length, 0, JSON.stringify(result));
+      };
+      const gateOutputs = async () => {
+        const entries = await gateRuntime.harness.commit(tx => tx.scanEntries({ conversationId: gateRuntime.conversation.id, order: "ascending" }, 300), ctx);
+        return entries.items.flatMap(entry => (entry.model ?? []).flatMap(message => message.role === "toolResult" && message.toolName === "pstack_workflow"
+          ? message.content.flatMap(part => part.type === "text" ? [part.text] : []) : []));
+      };
+      const gateRun = async () => (await gateRuntime.harness.snapshot(WorkflowState, gateRuntime.conversation.id, ctx))?.run ?? null;
+      await gateTurn("Fix the defect without subagents.", "gate-1", [
+        work("start", { playbook: "bug-fix" }),
+        work("advance", { stage: "reproduce", note: "Reproduced the failing behavior." }),
+        work("status"),
+        work("advance", { stage: "diagnose", note: "Root cause verified in the actual path." }),
+        work("block", { note: "Pause after skipping the single-role receipt." }),
+      ]);
+      let outputs = await gateOutputs();
+      assert(outputs.some(text => text.includes('"roleSkippedReason": "subagent_disabled"')), outputs.join("\n").slice(-3000));
+      assert(!outputs.some(text => text.includes("needs a completed pstack_delegate receipt")), outputs.join("\n").slice(-3000));
+      assert.equal((await gateRun())?.stage, 2);
+      gateSettings = normalizePstackSettings({
+        roles: { "bug-fix": { model: "fixture/live", count: 1, effort: "high", isolation: "shared" } },
+        skills: { "poteto-mode": { parameters: { verificationCommands: "node check.cjs" } } },
+      });
+      await gateTurn("Continue with the updated configuration.", "gate-2", [
+        work("resume"), work("status"), work("verify", { shell: "bash", command: "node check.cjs --filter foo" }),
+        work("block", { note: "Pause after the live verification." }),
+      ]);
+      outputs = await gateOutputs();
+      assert(outputs.some(text => text.includes('"model": "fixture/live"')), outputs.join("\n").slice(-3000));
+      assert(outputs.some(text => text.includes('"command": "node check.cjs --filter foo"') && text.includes('"passed": true')), outputs.join("\n").slice(-3000));
+      assert(!outputs.some(text => text.includes("Run one check from the current task directory")), outputs.join("\n").slice(-3000));
+      gateSettings = normalizePstackSettings({
+        roles: { "bug-fix": { model: "fixture/live", count: 2, effort: "high", isolation: "shared" } },
+      });
+      await gateTurn("Continue with a two-worker stage.", "gate-3", [
+        work("resume"), work("status"), work("advance", { stage: "fix", note: "Attempt to skip two workers." }),
+        work("block", { note: "Pause with two workers required." }),
+      ]);
+      outputs = await gateOutputs();
+      assert(outputs.some(text => text.includes("needs 2 independent subagents for bug-fix") && text.includes("subagents are disabled")), outputs.join("\n").slice(-3000));
+      const multiRoleStatus = outputs.filter(text => text.includes('"pstackVersion"') && text.includes('"count": 2'));
+      assert(multiRoleStatus.length > 0 && multiRoleStatus.every(text => !text.includes('"roleSkippedReason"')), multiRoleStatus.join("\n").slice(-3000));
+      await gateTurn("Try eval without subagents.", "gate-4", [
+        work("start", { playbook: "eval", replace: true, note: "Switch to a controlled evaluation." }),
+        work("start", { skill: "show-me-your-work", replace: true, note: "Switch to the decision trail." }),
+        work("status"),
+      ]);
+      outputs = await gateOutputs();
+      assert(outputs.some(text => text.includes("需要独立子代理会话")), outputs.join("\n").slice(-3000));
+      assert(outputs.some(text => text.includes("skill:show-me-your-work") && text.includes("需要独立子代理会话")), outputs.join("\n").slice(-3000));
+      assert.equal((await gateRun())?.playbook, "bug-fix", "rejected eval start must not replace the run");
+      // 子代理开启时，普通剧本的单人阶段仍允许主代理直接完成并 advance；强流程与多角色仍强制回执。
+      subagentsEnabled = true;
+      gateSettings = normalizePstackSettings({});
+      await gateTurn("Skip a single-role stage with subagents enabled.", "gate-enabled-single", [
+        work("start", { playbook: "bug-fix", replace: true, note: "Switch to a bug fix with optional single-role delegation." }),
+        work("advance", { stage: "reproduce", note: "Reproduced the failing behavior." }),
+        work("status"),
+        work("advance", { stage: "diagnose", note: "Root cause verified without a delegate receipt." }),
+        work("block", { note: "Pause after optional single-role advance." }),
+      ]);
+      outputs = await gateOutputs();
+      assert(outputs.some(text => text.includes('"roleReceipt": "optional"')), outputs.join("\n").slice(-3000));
+      assert(!outputs.some(text => text.includes("needs a completed pstack_delegate receipt")), outputs.join("\n").slice(-3000));
+      assert.equal((await gateRun())?.stage, 2);
+      gateSettings = normalizePstackSettings({ roles: { "arena-runners": { model: "fixture/one", count: 1 } } });
+      await gateTurn("Try eval with a single candidate.", "gate-5", [
+        work("start", { playbook: "eval", replace: true, note: "Switch to a controlled evaluation." }), work("status"),
+      ]);
+      outputs = await gateOutputs();
+      assert(outputs.some(text => text.includes("roles[\"arena-runners\"].count") && text.includes("diverse")), outputs.join("\n").slice(-3000));
+      assert.equal((await gateRun())?.playbook, "bug-fix", "invalid eval settings must not replace the run");
+      gateSettings = normalizePstackSettings({ roles: { "arena-runners": { model: "diverse", count: 2 } } });
+      await gateTurn("Start a valid eval workflow.", "gate-6", [
+        work("start", { playbook: "eval", replace: true, note: "Switch to a controlled evaluation." }),
+        work("block", { note: "Pause after the valid eval start." }),
+      ]);
+      const evalRun = await gateRun();
+      assert.equal(evalRun?.playbook, "eval");
+      assert.equal(evalRun?.phase, "blocked");
+      console.log("PASS subagent-disabled single-role gate bypass, multi-role refusal, live role/verification hot reload and eval start validation");
+    } finally { await gateRuntime.close(); }
+  }
   enabled = true;
   const codeMode = await DurableBotRuntime.open({ directory: join(root, "codemode-explanation"), cwd, models,
     model: { provider: model.provider, modelId: model.id }, toolMode: "codemode", instructions: () => "Fixture",
@@ -597,7 +768,6 @@ try {
       const evidence=results.map(t=>{try{return JSON.parse(t)}catch{return null}}).find(x=>x?.authoredSkills);
       assert(evidence,JSON.stringify(results).slice(-2000));assert.deepEqual(evidence.paths,[selected]);assert.equal(evidence.changedLines,1);
       assert.equal(evidence.largestCrossing,201);
-      assert.deepEqual(evidence.reasons,[],"Thermos 触发条件已下线：review 不再给出评审理由");
       console.log("PASS assessed installed skill uses its pre-edit fingerprint after durable reopen; unrelated files stay out of review");
     } finally {await auth.close();}
   } finally { for (const [key,value] of Object.entries(originalEnv)) if(value===undefined) delete process.env[key]; else process.env[key]=value; }

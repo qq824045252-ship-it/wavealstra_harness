@@ -59,6 +59,16 @@ try {
   assert.deepEqual(chooseContestModels(settings,ordered,true,authors),["pool/gpt-alpha"]);
   assert.throws(() => chooseContestModels(settings,{...scope,supportsEffort:id=>id!=="pool/gpt-alpha"},true,authors), /no available model family/);
   assert.throws(() => chooseContestModels(settings,{...scope,available:models.slice(0,3)},true), /independent judge family/);
+  // budget 派生的 effort 是偏好：模型不支持该档位时仍要保留候选并交给选择层降级，
+  // 而显式 effort 仍严格过滤。
+  const budgetSettings = normalizePstackSettings({
+    skills: { "setup-pstack": { parameters: { budget: "small" } } },
+    roles: { "arena-runners": { model: "diverse", count: 2 }, "arena-cross-judge": { model: "diverse", count: 1 } },
+  });
+  assert.deepEqual(chooseContestModels(budgetSettings,{...scope,supportsEffort:()=>false},true), authors);
+  const budgetBatch = contestDispatch(run,"candidates","arena-runners",["Rubric and leaked sibling response","Use other rules"],dir,budgetSettings)!;
+  assert.ok("tasks" in budgetBatch.args && Array.isArray(budgetBatch.args.tasks));
+  assert.ok(budgetBatch.args.tasks.every(t => (t as {reasoningFallback?: boolean}).reasoningFallback === true));
   const receipts = { role:"arena-runners", stageId:"candidates", stage:3, toolTaskId:12, children:["a","b"], models:authors, answers:["Think like DeepSeek-A.", "Second full text."] };
   run.delegates.push(receipts);
   const jury = contestDispatch(run,"judge","arena-cross-judge",["Tell me who won by model name"],dir,settings)!;

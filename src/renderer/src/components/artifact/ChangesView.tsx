@@ -45,10 +45,12 @@ interface WorkbenchProps {
   toolbar: React.ReactNode;
   onRefreshRefs: () => void;
   onSelectCommit: (base: string, compare: string) => void;
+  onSwitchToGitUncommitted?: () => void;
+  onTaskFilesLoaded?: (files: readonly CodeReviewFile[]) => void;
 }
 
 function ReviewWorkbench({
-  taskId, source, comparison, comparisonKey, draftScope, draftContext, toolbar, onRefreshRefs, onSelectCommit,
+  taskId, source, comparison, comparisonKey, draftScope, draftContext, toolbar, onRefreshRefs, onSelectCommit, onSwitchToGitUncommitted, onTaskFilesLoaded,
 }: WorkbenchProps): React.JSX.Element {
   const isRunning = useAppStore((state) => state.tasks.find((item) => item.id === taskId)?.status === "in_progress");
   const isTask = source === "task";
@@ -72,6 +74,9 @@ function ReviewWorkbench({
   const deciding = useRef(false);
   const queuedRead = useRef<boolean | null>(null);
   const wasRunning = useRef(false);
+  // 回调走 ref：父组件每次渲染都可能给新函数，不能让它进入 refresh 的依赖而触发重复拉取。
+  const onTaskFilesLoadedRef = useRef(onTaskFilesLoaded);
+  onTaskFilesLoadedRef.current = onTaskFilesLoaded;
   const viewport = useRef<HTMLDivElement>(null);
   const fileNodes = useRef(new Map<string, HTMLElement>());
 
@@ -90,6 +95,8 @@ function ReviewWorkbench({
         const current = await api.list(taskId);
         if (id !== requestId.current) return;
         setFiles(current);
+        // 任务侧列表就是判断「要不要切到 Git 未提交变更」的唯一依据，不再让外层再拉一次 list + gitList。
+        onTaskFilesLoadedRef.current?.(current);
       } else {
         const current = await api.gitList(taskId, comparison);
         if (id !== requestId.current) return;
@@ -381,6 +388,9 @@ function ReviewWorkbench({
           {!allFiles.length && <p className="code-review-message code-review-empty" role="status">
             {loading ? "正在读取代码变更…" : loadError ? "可刷新后重试。"
               : gitList === null ? "当前任务没有 Git 工作树。" : isTask ? "当前任务暂无代码变更。" : "此范围暂无 Git 变更。"}
+            {isTask && !loading && !loadError && onSwitchToGitUncommitted && (
+              <>{" "}<button type="button" className="code-review-button" onClick={onSwitchToGitUncommitted}>查看 Git 未提交变更</button></>
+            )}
           </p>}
         </div>
       </section>
@@ -405,6 +415,7 @@ function TaskReview({ taskId }: { taskId: string }): React.JSX.Element {
   const workspace = useAppStore((state) => task?.cwd ?? state.spaces.find((item) => item.id === task?.spaceId)?.path ?? "");
   const [refs, setRefs] = useState<CodeReviewGitRefs | null>();
   const [source, setSource] = useState<Source>("task");
+  const userSelectedSourceRef = useRef(false);
   const [base, setBase] = useState("");
   const [compare, setCompare] = useState("HEAD");
   const [threeDot, setThreeDot] = useState(true);
@@ -429,6 +440,30 @@ function TaskReview({ taskId }: { taskId: string }): React.JSX.Element {
     return () => { refsTicket.current++; };
   }, [readRefs, workspace]);
 
+  // 任务若通过 bash / python 等脚本修改文件，task_code_review 会为空（或只剩上一轮已处理的旧记录）；
+  // 若工作区是 Git 仓库且存在未提交改动，自动切换到「Git 未提交变更」避免显示空白。
+  // 判定用 ReviewWorkbench 已经拉到的列表，不再另外调一次 list + gitList。
+  const gitProbeTicket = useRef(0);
+  const [taskFiles, setTaskFiles] = useState<readonly CodeReviewFile[]>();
+  const checkGitWorktree = useCallback((files: readonly CodeReviewFile[]): void => {
+    if (userSelectedSourceRef.current || !refs) return;
+    if (files.some((file) => file.status === "pending")) return;
+    const api = window.api?.codeReview;
+    if (!api?.gitList) return;
+    const ticket = ++gitProbeTicket.current;
+    void api.gitList(taskId, WORKTREE).then((list) => {
+      if (ticket !== gitProbeTicket.current || userSelectedSourceRef.current) return;
+      if ((list?.files.length ?? 0) > 0) setSource("uncommitted");
+    }).catch(() => undefined);
+  }, [taskId, refs]);
+
+  useEffect(() => () => { gitProbeTicket.current += 1; }, [taskId]);
+
+  // 运行期间 bash 改的5文件不会产生待审记录：任务状态变化（尤其是结束）后再判一次。
+  useEffect(() => {
+    if (taskFiles) checkGitWorktree(taskFiles);
+  }, [taskFiles, task?.status, checkGitWorktree]);
+
   const actualBase = base || refs?.defaultBase || "HEAD";
   const comparison = useMemo<CodeReviewGitComparison | undefined>(() => {
     if (source === "task") return undefined;
@@ -444,10 +479,12 @@ function TaskReview({ taskId }: { taskId: string }): React.JSX.Element {
 
   return <ReviewWorkbench key={scope} taskId={taskId} source={source} comparison={comparison}
     comparisonKey={comparisonKey} draftScope={scope} draftContext={context} onRefreshRefs={readRefs}
-    onSelectCommit={(parent, sha) => { setBase(parent); setCompare(sha); setThreeDot(false); setSource("compare"); }}
+    onSelectCommit={(parent, sha) => { userSelectedSourceRef.current = true; setBase(parent); setCompare(sha); setThreeDot(false); setSource("compare"); }}
+    onSwitchToGitUncommitted={refs ? () => { userSelectedSourceRef.current = true; setSource("uncommitted"); } : undefined}
+    onTaskFilesLoaded={(files) => { setTaskFiles(files); checkGitWorktree(files); }}
     toolbar={<div className="code-review-source">
       <label>审查来源<select aria-label="审查来源" value={source}
-        onChange={(event) => setSource(event.target.value as Source)}>
+        onChange={(event) => { userSelectedSourceRef.current = true; setSource(event.target.value as Source); }}>
         <option value="task">任务变更</option>
         <option value="uncommitted" disabled={!refs}>Git 未提交变更</option>
         <option value="compare" disabled={!refs}>Git 引用比较</option>

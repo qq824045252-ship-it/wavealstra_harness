@@ -71,6 +71,7 @@ import { DurableSubagentIdentity, resolveDurableExecutionCwd } from "./DurableSu
 import { recoverChildMeasurements } from "./DurableChildMeasurements";
 import { DurableEvidenceProjection, type DurableEvidenceOptions } from "./DurableEvidenceProjection";
 import { projectAnswerRule, type TurnAnswerRouting } from "./DurableAnswerRouting";
+import { projectToolImageWindow } from "./DurableToolImageWindow";
 import { startAnswerRoutingTiming, withAnswerRoutingTimings } from "../AnswerRoutingTimings";
 import { DurableContextManager } from "./context/DurableContextManager";
 import { DurableContextStateDoc, type DurableContextPersistedState } from "./context/DurableContextState";
@@ -1549,6 +1550,7 @@ export class DurableBotRuntime {
         if (this.liveDotsInput.recoverNarrative) recoveredReply = narrative;
       }
       const row = assistantRow(`durable-live-${live.run.taskId}`, live.run.taskId, live.generation.message, undefined, turnStartedAt, true, undefined, dotsWorker, recoveredReply);
+      row.createdAt = Math.max(row.createdAt, messages.at(-1)?.createdAt ?? 0);
       if (dotsWorker && this.liveDotsInput?.operationId)
         row.dotsWorkerOutput = { operationId: this.liveDotsInput.operationId, generationId: live.run.taskId };
       messages.push(row);
@@ -1559,7 +1561,13 @@ export class DurableBotRuntime {
       const currentIndex = generationId ? this.history.index(generationId) : undefined;
       let current = currentIndex !== undefined ? messages[currentIndex] : messages.at(-1)?.presentationKey === key ? messages.at(-1) : undefined;
       if (!current) {
-        current = { id: `durable-live-${live.run.taskId}`, presentationKey: key, role: "assistant", text: "", createdAt: turnStartedAt ?? now };
+        current = {
+          id: `durable-live-${live.run.taskId}`,
+          presentationKey: key,
+          role: "assistant",
+          text: "",
+          createdAt: Math.max(turnStartedAt ?? now, messages.at(-1)?.createdAt ?? 0),
+        };
         messages.push(current);
       }
       current.streaming = true;
@@ -2050,7 +2058,9 @@ function botExtension(
       } catch { /* Observers never change tool execution. */ }
       dotsToolOwners.delete(api.taskId);
       const runScope = await readRunScope(api, context);
-      const guarded = loopGuard.afterTool(runScope.conversationId, runScope.runKey, call, observed, isError);
+      const agentBudget = await api.snapshot(AgentDoc, api.conversationId, context).catch(() => undefined);
+      const guarded = loopGuard.afterTool(runScope.conversationId, runScope.runKey, call, observed, isError,
+        { turns: runScope.turns, maxTurns: agentBudget?.maxTurns });
       const finalObserved = guarded ?? observed;
       const finalChanged = guarded ?? changed;
       return await managed?.afterTool(call, finalObserved, api, context) ?? finalChanged;
@@ -2128,9 +2138,8 @@ function botExtension(
           agent?.maxTurns, child ? undefined : runScope.runInputs, callerInput);
         // 注入给模型的提示不落库：不写进日志，事后就没有任何证据能证明它真的到达过模型。
         if (guardNote) console.info(`[durable-guard] conv=${runScope.conversationId} turns=${runScope.turns} :: ${guardNote.replace(/\n/g, " ⏎ ").slice(0, 200)}`);
-        const hookNote = [await managed?.beforeRequest(messages, api, context), guardNote].filter(Boolean).join("\n\n") || undefined;
-        const requestWithHook = (projected: readonly Message[]) => hookNote
-          ? [...projected, { role: "user" as const, content: hookNote, timestamp: 0 }] : projected;
+        const requestWithHook = (projected: readonly Message[]) => guardNote
+          ? [...projected, { role: "user" as const, content: guardNote, timestamp: 0 }] : projected;
         rememberGeneration(String(api.conversationId), api.taskId);
         try {
           if (options.onRequest) {
@@ -2144,7 +2153,13 @@ function botExtension(
           validate = () => {};
           const childManager = await getContextManager?.(api.conversationId, context);
           const projected = await childManager?.beforeRequest(messages, api, context);
-          return projected || hookNote ? { messages: requestWithHook(projected?.messages ?? messages) } : undefined;
+          const afterManager = projected?.messages ?? messages;
+          // 图片窗口必须统计真正发往模型的消息：先摘要压缩，再按活跃 toolResult 判定超限。
+          const boundedChild = await projectToolImageWindow(storage, api, context, afterManager, commit);
+          const childMessages = boundedChild ?? afterManager;
+          const childHook = await managed?.projectBeforeRequest(childMessages, api, context, commit);
+          const finalChild = childHook?.messages ?? childMessages;
+          return boundedChild || projected || childHook || guardNote ? { messages: requestWithHook(finalChild) } : undefined;
         }
         const ledger = await evidence?.();
         if (options.evidenceProjection && !ledger) throw new Error("任务的证据校验服务未就绪");
@@ -2176,10 +2191,17 @@ function botExtension(
           const projected = await manager.beforeRequest(messages, api, context);
           if (projected) { messages = projected.messages; changed = true; }
         }
+        // 对历史 read 出来的多张旧图片做持久滞回裁剪，避免每次请求重复上传 2~9 MB 旧图导致上游超时，
+        // 同时保持用户输入图片与最近读图完整可见、批次间前缀严格稳定。
+        // 必须在上下文摘要之后统计，否则已被摘要丢弃的旧图会被算进活跃额度，误删最近的有效图片。
+        const boundedImages = await projectToolImageWindow(storage, api, context, messages, commit);
+        if (boundedImages) { messages = boundedImages; changed = true; }
         const routing = options.answerRouting;
         const route = routing && await withAnswerRoutingTimings(timingIdentity, () => projectAnswerRule(routing, storage, api, context,
-          messages, ledger && ((instruction, sourceId) => ledger.findRuleInstruction(messages, instruction, sourceId))));
+          messages, ledger && ((instruction, sourceId) => ledger.findRuleInstruction(messages, instruction, sourceId)), commit));
         if (route) { messages = route.messages; changed = true; }
+        const nativeHook = await managed?.projectBeforeRequest(messages, api, context, commit);
+        if (nativeHook) { messages = nativeHook.messages; changed = true; }
         const validateEvidence = ledger?.captureRequestGuard();
         let recorded = false;
         validate = providerMessages => {
@@ -2191,7 +2213,7 @@ function botExtension(
           }
           if (route && !recorded) { route.record(); recorded = true; }
         };
-        return changed || hookNote ? { messages: requestWithHook(messages) } : undefined;
+        return changed || guardNote ? { messages: requestWithHook(messages) } : undefined;
       } catch (error) {
         validate = () => { throw error; };
         throw error;
@@ -2211,7 +2233,10 @@ function botExtension(
           message as unknown as { stopReason?: string; content?: Array<{ type: string; text?: string }> });
       } catch (error) { console.warn("[Durable] Loop guard response accounting failed", error); }
       if (options.foregroundHooks && !await childConversation(api, context)) {
-        await options.foregroundHooks.afterResponse(message, api, context);
+        // 记账（空错误计数、预算账单）完成后再判定本轮是否收尾：账单已经追加进答复，
+        // 钩子据此决定是保留模型正文收尾，还是按原流程改写并让 onYield 续跑。
+        const skipContinuation = loopGuard.shouldSkipContinuation(responseScope.conversationId, responseScope.runKey);
+        await options.foregroundHooks.afterResponse(message, api, context, { skipContinuation });
       }
       await managed?.beforeFinish(message, api, context);
       const observed=context.abortSignal?modelUsageEvidence.get(options.models)?.get(context.abortSignal):undefined;

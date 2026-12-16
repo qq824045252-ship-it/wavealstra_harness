@@ -24,10 +24,27 @@ interface CapabilityContext { cwd: string; models: ModelRuntime; taskId?: string
 /** 扩展的 context 钩子（改写每次请求的模型上下文），由 Durable 的 beforeRequest 钩子执行。 */
 export type DurableContextHook = (messages: readonly Message[]) => Promise<{ messages: readonly Message[] } | undefined> | { messages: readonly Message[] } | undefined;
 
+/** 运行时交给前景 `afterResponse` 钩子的本轮收尾状态。 */
+export type ForegroundResponseControl = {
+  /** 循环守卫已判定本轮到此收尾：钩子不得覆写模型答复，也不得让 `onYield` 重新续跑。 */
+  readonly skipContinuation: boolean;
+};
+
+/**
+ * 前景 `afterResponse`：与 `GenerationHooks["afterResponse"]` 相同，另加一个可选的第 4 参数。
+ * 运行时在记账（空错误计数、预算账单）完成后才计算并传入它，因此钩子能看出本轮是否还会续跑。
+ */
+export type ForegroundAfterResponse = (
+  message: Parameters<GenerationHooks["afterResponse"]>[0],
+  api: Parameters<GenerationHooks["afterResponse"]>[1],
+  context: Parameters<GenerationHooks["afterResponse"]>[2],
+  control?: ForegroundResponseControl,
+) => void | Promise<void>;
+
 export interface DurableDomainTools {
   tools: ToolRegistration[];
   toolHooks?: Partial<ToolHooks>;
-  foregroundHooks?: Pick<GenerationHooks, "onYield" | "afterResponse"> & Pick<ToolHooks, "beforeTool"> & {
+  foregroundHooks?: Pick<GenerationHooks, "onYield"> & { afterResponse: ForegroundAfterResponse } & Pick<ToolHooks, "beforeTool"> & {
     afterTool?: (...args: [...Parameters<ToolHooks["afterTool"]>, commit?: Harness["commit"]]) => void | Promise<void>;
   };
   /** 供 DurableBotRuntime 在 beforeRequest 里按序执行；不由 ToolTask 执行，也不影响打开历史。 */

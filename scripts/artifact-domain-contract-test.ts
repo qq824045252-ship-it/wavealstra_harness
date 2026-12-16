@@ -863,6 +863,40 @@ async function main(): Promise<void> {
     h.close();
   }
 
+  // ---------- T29: 运行期 durable-live-* 制作人 ID / refs 收敛到定稿消息 ID ----------
+  {
+    const h = makeHarness();
+    const ws = join(h.root, "ws");
+    mkdirSync(ws, { recursive: true });
+    const file = join(ws, "live.md");
+    writeFileSync(file, "# live\n", "utf-8");
+    const live = await h.service.register({
+      taskId: "task-live",
+      kind: "markdown",
+      workspaceFile: { entryFile: file, rootDir: ws },
+      producerMessageId: "durable-live-run1",
+      producerToolCallId: "call-1",
+    });
+    // 运行中同一文件又被写了一次 → 流式消息上多一条 updated ref。
+    h.service.addMessageRef({ taskId: "task-live", messageId: "durable-live-run1", artifactId: live.id, relation: "updated", toolCallId: "call-2" });
+    // 定稿消息已经自己写过一条 updated ref → 迁移时不能撞主键报错，也不能重复。
+    h.service.addMessageRef({ taskId: "task-live", messageId: "durable-final-1", artifactId: live.id, relation: "updated", toolCallId: "call-2" });
+    const revisionBefore = h.repository.getTaskRevision("task-live");
+    const settled = h.service.settleLiveProducerMessage("task-live", live.id, "durable-final-1");
+    check("T29a settle 返回 true 且 createdByMessageId 收敛到定稿 ID", settled && h.service.get(live.id)?.createdByMessageId === "durable-final-1");
+    const refs = h.service.listMessageRefs("task-live");
+    check("T29b 不再存在 durable-live-* 孤儿 ref", refs.every((r) => !r.messageId.startsWith("durable-live-")),
+      `refs=${refs.map((r) => `${r.messageId}:${r.relation}`).join(",")}`);
+    check("T29c 定稿消息得到 created + updated 各一条（不重复）",
+      refs.filter((r) => r.messageId === "durable-final-1").length === 2 && refs.some((r) => r.relation === "created"),
+      `refs=${refs.map((r) => `${r.messageId}:${r.relation}`).join(",")}`);
+    check("T29d task revision 已 bump", h.repository.getTaskRevision("task-live") > revisionBefore);
+    check("T29e 广播 artifact:updated（渲染层投影才会更新 createdByMessageId）",
+      h.sink.events.some((e) => e.type === "updated" && e.artifactId === live.id && (e.revision ?? 0) > revisionBefore));
+    check("T29f 再次 settle 幂等返回 false（不再重复迁移）", h.service.settleLiveProducerMessage("task-live", live.id, "durable-final-2") === false);
+    h.close();
+  }
+
   // ---------- 汇总 ----------
   const failed = results.filter(([, p]) => !p);
   console.log(`\n===== Artifact Domain Contract: ${results.length - failed.length}/${results.length} 通过 =====`);

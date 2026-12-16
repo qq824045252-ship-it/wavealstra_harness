@@ -10,8 +10,9 @@ export function pstackSettingsPath(myBuddyDir: string): string {
 }
 
 /**
- * 装配 potato 任务时读取一次（用于子代理默认项），并且每次 pstack 工具调用都会重读：
- * 改完 pstack.json 后，下一次 status/start 就使用新配置；已启动的运行仍沿用 start 时的快照。
+ * 装配 potato 任务时读取一次（用于决定是否挂载 pstack 工具），并且每次 pstack 工具调用都会重读：
+ * 改完 pstack.json 后，下一次 status/start 就使用新配置；进行中的运行在 start 时冻结协议、
+ * 评测与路径参数，但角色模型、推理预算、排除模型与验收命令等运行设置持续热读最新文件。
  * 文件缺失用出厂默认；文件损坏直接抛出，避免静默用默认值覆盖用户配置。
  */
 export function loadPstackSettings(myBuddyDir: string): PstackSettings {

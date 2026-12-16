@@ -263,6 +263,7 @@ import { AppSettingsStore } from "./AppSettingsStore";
 import { DotsReporting } from "./dots/DotsReporting";
 import { DotsActivity } from "./dots/DotsActivity";
 import { DotsTrackedTasks } from "./dots/DotsTrackedTasks";
+import { DotsTrackedMonitor } from "./dots/DotsTrackedMonitor";
 import { normalizeDotsSettings, resolveDotsPreferences, type DotsSettings } from "../shared/dots-settings";
 import { DotsDelegations } from "./dots/DotsDelegations";
 import { DotsActions } from "./dots/DotsActions";
@@ -418,6 +419,7 @@ let workGraphService: WorkGraphService;
 let libraryProtocol: LibraryProtocol | null = null;
 let agentService: AgentService;
 let dotsDelegations: DotsDelegations | undefined;
+let dotsTrackedMonitor: DotsTrackedMonitor | undefined;
 let dotsActions: DotsActions | undefined;
 const dotsDesktopPreview = new DotsDesktopPreview();
 let dotsGoogleAccounts: DotsGoogleAccounts | undefined;
@@ -869,11 +871,16 @@ function registerIpc(): void {
     rememberOrigin: (source, origin) => dots.rememberOrigin(source, origin),
     // Dots 在对话里按用户原话把普通任务交给「所有任务」追踪；面板靠 changed 广播刷新。
     trackTask: (taskId, tracked) => {
-      if (tracked) trackedTasks.track(taskId);
-      else trackedTasks.untrack(taskId);
+      if (tracked) {
+        trackedTasks.track(taskId);
+        dotsTrackedMonitor?.onTracked(taskId);
+      } else {
+        trackedTasks.untrack(taskId);
+        dotsTrackedMonitor?.onUntracked(taskId);
+      }
       return trackedTasks.has(taskId);
     },
-    changed: () => { dots.refresh(); broadcastToWindows(DotsIpc.changed, null); },
+    changed: () => { dots.refresh(); dotsTrackedMonitor?.onPreferencesChanged(); broadcastToWindows(DotsIpc.changed, null); },
     failed: (...args) => dots.failed(...args),
     preferences: () => resolveDotsPreferences(agentService.getAppSettings().dotsSettings),
     fileNotice: event => notificationService.publish({
@@ -896,13 +903,34 @@ function registerIpc(): void {
     }),
   }, taskBoard, todoInboxService);
   const actions = dotsActions;
-  const activity = new DotsActivity(db.connection, id => actions.allowsResult(id) && !db.isTaskEffectiveArchived(id)
-    && db.getTaskExecutionWorkspaceState(id)?.state !== "trashed", id => dots.taskLiveOutput(id),
-    { tracked: id => trackedTasks.has(id), tracks: id => actions.tracksTask(id), busy: id => agentService.isTaskBusy(id) });
   const reporting = new DotsReporting(db.connection, () => agentService.isTaskBusy(DOTS_TASK_ID),
     (prompt, signal, onText) => agentService.generateDotsReport(prompt, signal, onText),
     (reply, current) => agentService.appendDotsReply(reply, current),
     draft => broadcastToWindows(DotsIpc.reportChanged, draft));
+  const trackedMonitor = new DotsTrackedMonitor({
+    db: db.connection,
+    isTracked: id => trackedTasks.has(id),
+    allowsResult: id => actions.allowsResult(id) && !db.isTaskEffectiveArchived(id)
+      && db.getTaskExecutionWorkspaceState(id)?.state !== "trashed",
+    allowsReply: kind => actions.allowsReply(kind),
+    isBusy: id => agentService.isTaskBusy(id),
+    taskTitle: id => db.getTask(id)?.title,
+    liveSnapshot: id => agentService.liveTaskSnapshot(id),
+    sampleIntervalMs: () => resolveDotsPreferences(agentService.getAppSettings().dotsSettings).summaryIntervalSeconds * 1_000,
+    report: (reply, current) => reporting.append(reply, current),
+    notify: () => broadcastToWindows(DotsIpc.changed, null),
+  });
+  dotsTrackedMonitor = trackedMonitor;
+  const activity = new DotsActivity(db.connection, id => actions.allowsResult(id) && !db.isTaskEffectiveArchived(id)
+    && db.getTaskExecutionWorkspaceState(id)?.state !== "trashed", id => dots.taskLiveOutput(id),
+    {
+      tracked: id => trackedTasks.has(id),
+      tracks: id => actions.tracksTask(id),
+      busy: id => agentService.isTaskBusy(id),
+      liveOutput: id => trackedMonitor.liveOutput(id),
+      lastActivityAt: id => trackedMonitor.lastActivityAt(id),
+      latestSummary: id => trackedMonitor.latestSummary(id),
+    });
   agentService.setDotsForeground(() => reporting.beginForeground());
   dots.connect((job, request) => actions.followup(job, request), (reply, current) => reporting.append(reply, current),
     taskId => actions.allowsResult(taskId), kind => actions.allowsReply(kind));
@@ -1440,8 +1468,13 @@ function registerIpc(): void {
   // 只有 Dots 读得到的普通任务才能交给它追踪；不接受把网关会话或工作流绑定写进清单。
   ipcMain.handle(DotsIpc.setTaskTracked, (_event, taskId: string, tracked: boolean) => {
     if (!actions.tracksTask(taskId)) return false;
-    if (tracked) trackedTasks.track(taskId);
-    else trackedTasks.untrack(taskId);
+    if (tracked) {
+      trackedTasks.track(taskId);
+      trackedMonitor.onTracked(taskId);
+    } else {
+      trackedTasks.untrack(taskId);
+      trackedMonitor.onUntracked(taskId);
+    }
     broadcastToWindows(DotsIpc.changed, null);
     return trackedTasks.has(taskId);
   });
@@ -1454,7 +1487,10 @@ function registerIpc(): void {
     return visible() ? delivery : undefined;
   });
   ipcMain.handle(DotsIpc.getPromptSegments, () => agentService.getDotsPromptSegments());
-  agentService.onPatch(patch => dots.onPatch(patch));
+  agentService.onPatch(patch => {
+    dots.onPatch(patch);
+    trackedMonitor.onPatch(patch);
+  });
   agentService.onPatch(patch => taskBoard.patch(patch));
   ipcMain.handle(DbIpc.taskBoardPage, (_e, query) => taskBoard.page(query));
   ipcMain.handle(DbIpc.taskBoardAction, (_e, id, action) => taskBoard.action(id, action));
@@ -4298,6 +4334,7 @@ app.on("before-quit", (event) => {
     try { browserHost.dispose(); } catch { /* best effort */ }
     try { trayService?.dispose(); } catch { /* best effort */ }
     dotsDelegations?.close();
+    dotsTrackedMonitor?.close();
     await dotsActions?.closeFileWatches();
     try { await Promise.allSettled([dotsGoogleMonitor?.close(), dotsGoogleAccounts?.close(), dotsDiscovery?.close(), dotsProactiveDelivery?.close()]); } catch { /* best effort */ }
     clearInterval(todoFollowUpTimer);

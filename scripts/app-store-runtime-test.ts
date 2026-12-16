@@ -23,6 +23,7 @@ import type { AppContext } from "../src/renderer/src/store/app/context";
 import type { AppState } from "../src/renderer/src/store/app/types";
 import { createInitRuntimeActions } from "../src/renderer/src/store/app/runtime/initRuntime";
 import { createAppRuntimeState } from "../src/renderer/src/store/app/runtime/state";
+import { insertChronologically } from "../src/renderer/src/store/app/messages/historyMapper";
 import { hydrateExternalAgentHistory } from "../src/renderer/src/store/app/runtime/taskHydration";
 import {
   createAgentDeltaBuffer,
@@ -865,9 +866,28 @@ async function main(): Promise<void> {
   await testExternalTaskDiscoveryKeepsApprovals();
   await testTrayMenuNavigationRunsThroughStore();
   testStoreResourcesOutliveRuntimeDisposal();
+  testChronologicalInsertSurvivesClockSkew();
   console.log(
     "app store runtime: ok (stream ordering, lifecycle ownership, stale async reads, store resource lifetime)",
   );
+}
+
+/** 单条历史消息时钟回拨/校时后，新消息仍必须落在尾部时间槽位，不能被挤到异常旧消息前面。 */
+function testChronologicalInsertSurvivesClockSkew(): void {
+  const skewed: Array<{ id: string; createdAt: number }> = [
+    { id: "a", createdAt: 100 },
+    { id: "clock-spike", createdAt: 999_999 },
+    { id: "b", createdAt: 200 },
+  ];
+  insertChronologically(skewed, { id: "new", createdAt: 300 });
+  assert.deepEqual(skewed.map((item) => item.id), ["a", "clock-spike", "b", "new"],
+    "时钟回拨的旧消息不能把新消息挤到前面");
+  const sorted: Array<{ id: string; createdAt: number }> = [
+    { id: "a", createdAt: 100 },
+    { id: "c", createdAt: 300 },
+  ];
+  insertChronologically(sorted, { id: "b", createdAt: 200 });
+  assert.deepEqual(sorted.map((item) => item.id), ["a", "b", "c"], "升序历史保持原有插入位置");
 }
 
 void main().catch((error) => {

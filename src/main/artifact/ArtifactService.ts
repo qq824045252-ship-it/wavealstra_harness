@@ -428,6 +428,27 @@ export class ArtifactService {
     return this.repository.addMessageRef(input);
   }
 
+  /** 将运行中暂挂在 durable-live-* 上的创建者消息 ID 收敛为定稿消息 ID 并同步内存注册表。 */
+  settleLiveProducerMessage(taskId: string, artifactId: string, settledMessageId: string): boolean {
+    const updated = this.repository.settleLiveProducerMessage(taskId, artifactId, settledMessageId);
+    if (!updated) return false;
+    this.registry.upsert(updated);
+    // 渲染层的 artifactProjection 还拿着 createdByMessageId=durable-live-*，不发事件就会永久陈旧。
+    const evt: ArtifactUpdatedEvent = {
+      artifactId: updated.id,
+      taskId: updated.taskId,
+      version: updated.version,
+      revision: this.repository.getTaskRevision(taskId),
+      descriptor: updated,
+    };
+    try {
+      this.eventSink?.updated?.(evt);
+    } catch (error) {
+      console.error("[ArtifactService] updated 事件广播失败:", error);
+    }
+    return true;
+  }
+
   /** task-scoped 查询 refs；重启后消息卡片可从持久 refs 恢复 */
   listMessageRefs(
     taskId: string,

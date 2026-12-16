@@ -635,3 +635,55 @@ try {
   }
   console.log("PASS ordinary chat is file-first: recall off/on/unavailable never injects DB memory (" + (realModel ? "real BGE-M3" : "fixture vectors") + ")");
 } finally { encoder.embed = originalEmbed; recallDb.close(); }
+
+// Running live placeholder must carry a monotonic createdAt >= preceding message (e.g. steer).
+{
+  let releaseStream!: () => void;
+  let streamEntered!: () => void;
+  const entered = new Promise<void>(resolve => { streamEntered = resolve; });
+  const gate = new Promise<void>(resolve => { releaseStream = resolve; });
+  const liveModels: Models = { ...api, streamSimple: () => {
+    const stream = createAssistantMessageEventStream();
+    streamEntered();
+    void gate.then(() => {
+      stream.push({ type: "done", reason: "stop", message: answer("live done", Date.now()) });
+      stream.end();
+    });
+    return stream;
+  } };
+  const liveRuntime = await DurableBotRuntime.open({
+    ...forkOptions,
+    directory: join(directory, "live-monotonic-ts"),
+    models: liveModels,
+    tools: [],
+  });
+  try {
+    const firstTurn = await liveRuntime.submit("first question", "live-first");
+    await entered;
+    const futureSteerTs = Date.now() + 60_000;
+    await liveRuntime.conversation.commit(
+      tx => tx.appendEntry(liveRuntime.conversation.id, {
+        kind: "pi.user",
+        model: [{ role: "user", content: "mid-run steer", timestamp: futureSteerTs }],
+      }),
+      context,
+    );
+    const snap = await liveRuntime.refresh();
+    const liveRow = snap.messages.at(-1);
+    const prevRow = snap.messages.at(-2);
+    assert(liveRow?.id.startsWith("durable-live-"), "live placeholder must be projected at tail while run is active");
+    assert.equal(liveRow?.streaming, true);
+    assert(prevRow && prevRow.createdAt === futureSteerTs, "preceding steer entry should carry the later timestamp");
+    assert(
+      liveRow.createdAt >= prevRow.createdAt,
+      `durable-live createdAt (${liveRow.createdAt}) must not fall behind preceding message (${prevRow.createdAt})`,
+    );
+    releaseStream();
+    await firstTurn.wait(context);
+    await liveRuntime.conversation.waitForIdle(context);
+  } finally {
+    releaseStream();
+    await liveRuntime.close();
+  }
+  console.log("PASS durable-live placeholder enforces monotonic createdAt lower bound");
+}

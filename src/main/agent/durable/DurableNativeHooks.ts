@@ -1,6 +1,6 @@
 import { withoutAbortSignal, type Context } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
-import { LiveDoc, type EntryRecord, type HookApi, type Storage, type ToolExecutionResult, type ToolHookCall, type ToolRegistration } from "@earendil-works/pi-durable";
+import { LiveDoc, type Cursor, type EntryId, type EntryRecord, type Harness, type HookApi, type Storage, type ToolExecutionResult, type ToolHookCall, type ToolRegistration } from "@earendil-works/pi-durable";
 import type { HookActor, NativeHookEvent, NativeHookReceipt } from "../../../shared/native-hooks";
 import type { HookScope, NativeHookStore, SelectedHook } from "../hooks/NativeHookStore";
 import { lookupFileName } from "../hooks/ReadRecoveryHints";
@@ -18,7 +18,48 @@ export interface DurableHookBinding { store: NativeHookStore; scope: () => HookS
 type Api = Pick<HookApi, "taskId" | "conversationId" | "snapshot" | "memo">;
 type Selection = { actor: HookActor; role: string; taskId: string; hooks: SelectedHook[] };
 const toolPlan = "mybuddy.native-hook-tool-plan";
+const NATIVE_HOOK_PROJECTION_KIND = "mybuddy.native-hook-projection";
 type PinnedPlan = { actor: HookActor; role: string; taskId: string; versions: { id: string; revision: number }[] };
+type HookProjectionCache = { newest?: EntryId; notes: Map<number, string>; userMessages: Map<number, Message> };
+
+function userParts(content: Extract<Message, { role: "user" }>["content"]): readonly unknown[] {
+  return typeof content === "string" ? [{ type: "text", text: content }] : content;
+}
+
+/**
+ * Matches a historical/current user message even if an earlier projection (e.g. DurableAnswerRouting)
+ * already appended trailing text parts to it, while still distinguishing memory capsules sharing the
+ * same timestamp.
+ */
+function findUniqueAnchoredUserIndex(messages: readonly Message[], original: Message): number {
+  if (original.role !== "user") return -1;
+  const origParts = userParts(original.content);
+  const origJson = JSON.stringify(origParts);
+  let matchIndex = -1;
+  for (let i = 0; i < messages.length; i += 1) {
+    const candidate = messages[i];
+    if (candidate.role !== "user" || candidate.timestamp !== original.timestamp) continue;
+    let matched = false;
+    if (typeof original.content === "string" && typeof candidate.content === "string") {
+      matched = candidate.content === original.content || candidate.content.startsWith(original.content + "\n\n");
+    } else {
+      const candParts = userParts(candidate.content);
+      matched = candParts.length >= origParts.length
+        && JSON.stringify(candParts.slice(0, origParts.length)) === origJson;
+    }
+    if (!matched) continue;
+    if (matchIndex >= 0) return -1;
+    matchIndex = i;
+  }
+  return matchIndex;
+}
+
+function appendHookText(anchor: Extract<Message, { role: "user" }>, text: string): Extract<Message, { role: "user" }> {
+  if (typeof anchor.content === "string") {
+    return { ...anchor, content: anchor.content + "\n\n" + text };
+  }
+  return { ...anchor, content: [...anchor.content, { type: "text", text: "\n\n" + text }] };
+}
 
 function toolIdentity(name: string, args: unknown) {
   if (name === "mcp_call_tool" && args && typeof args === "object" && "server" in args && typeof args.server === "string"
@@ -57,8 +98,135 @@ export class DurableNativeHooks {
   private readonly continuations = new WeakMap<AssistantMessage, string>();
   private readonly improvement?: DurableImprovementRuntime;
   private readonly improvementAttempts = new Map<string, number>();
+  private readonly projectionCaches = new Map<string, HookProjectionCache>();
   constructor(private readonly binding: DurableHookBinding, private readonly storage: Storage) {
     if (binding.improvement) this.improvement = new DurableImprovementRuntime(binding, storage, binding.improvement);
+  }
+
+  private async syncProjectionCache(api: HookApi, ctx: Context): Promise<HookProjectionCache> {
+    const key = String(api.conversationId);
+    let cache = this.projectionCaches.get(key);
+    if (!cache) {
+      cache = { notes: new Map(), userMessages: new Map() };
+      this.projectionCaches.set(key, cache);
+    }
+    let cursor: Cursor | undefined;
+    do {
+      const page = await api.entries(
+        { ...(cache.newest === undefined ? {} : { minEntryId: (cache.newest + 1) as EntryId }), order: "ascending" },
+        500,
+        cursor,
+        ctx,
+      );
+      for (const entry of page.items) {
+        if (entry.kind === "mybuddy.user" || entry.kind === "pi.user") {
+          const original = entry.model?.find(message => message.role === "user");
+          if (original) cache.userMessages.set(entry.id, original);
+        } else if (entry.kind === NATIVE_HOOK_PROJECTION_KIND) {
+          const data = entry.data as { entryId?: unknown; text?: unknown } | undefined;
+          if (typeof data?.entryId === "number" && typeof data?.text === "string" && !cache.notes.has(data.entryId)) {
+            cache.notes.set(data.entryId, data.text);
+          }
+        }
+        cache.newest = entry.id;
+      }
+      cursor = page.next;
+    } while (cursor);
+    return cache;
+  }
+
+  /**
+   * Projects beforeRequest hook notes onto their anchored user message and persists them in the
+   * journal so subsequent tool continuations and turns replay byte-for-byte without breaking prompt cache.
+   */
+  async projectBeforeRequest(
+    messages: readonly Message[],
+    api: HookApi,
+    ctx: Context,
+    commit?: Harness["commit"],
+  ): Promise<{ messages: readonly Message[] } | undefined> {
+    const cache = await this.syncProjectionCache(api, ctx);
+    const live = (await api.snapshot(LiveDoc, api.conversationId, ctx))?.run;
+    const inputId = live?.inputs.at(-1);
+    const currentEntryId = inputId === undefined
+      ? live?.first
+      : ((await this.storage.submission(inputId, ctx))?.entry ?? live?.first);
+
+    const projected = [...messages];
+    let changed = false;
+
+    for (const [entryId, persistedText] of cache.notes) {
+      if (entryId === currentEntryId) continue;
+      const original = cache.userMessages.get(entryId);
+      if (!original) continue;
+      const index = findUniqueAnchoredUserIndex(projected, original);
+      if (index < 0) continue;
+      const anchor = projected[index];
+      if (anchor.role !== "user") continue;
+      projected[index] = appendHookText(anchor, persistedText);
+      changed = true;
+    }
+
+    let currentNote: string | undefined;
+    if (currentEntryId !== undefined && cache.notes.has(currentEntryId)) {
+      const persisted = cache.notes.get(currentEntryId)!;
+      const original = cache.userMessages.get(currentEntryId);
+      const index = original ? findUniqueAnchoredUserIndex(projected, original) : -1;
+      if (index >= 0 && projected[index].role === "user") {
+        projected[index] = appendHookText(projected[index] as Extract<Message, { role: "user" }>, persisted);
+        changed = true;
+      }
+      // Re-evaluate mid-turn only when repeatedReadFailure could newly trip an improvement hook.
+      if (repeatedReadFailure(messages)) {
+        const extra = (await this.beforeRequestParts(messages, api, ctx)).filter(part => !persisted.includes(part));
+        if (extra.length) currentNote = extra.join("\n");
+      }
+    } else {
+      let original = currentEntryId !== undefined ? cache.userMessages.get(currentEntryId) : undefined;
+      if (!original && currentEntryId !== undefined) {
+        const entry = await api.entry(currentEntryId, ctx);
+        original = entry?.model?.find(message => message.role === "user");
+        if (original) cache.userMessages.set(currentEntryId, original);
+      }
+      const index = original ? findUniqueAnchoredUserIndex(projected, original) : -1;
+      // Turn entry means the anchored user message is the newest conversational turn: other user
+      // messages may follow (supplemental injections), but once an assistant answer or tool result
+      // exists the projection would rewrite cached history, so it must stay at the entry point only.
+      const atTurnEntry = index >= 0 && projected[index].role === "user"
+        && !projected.slice(index + 1).some(m => m.role === "assistant" || m.role === "toolResult");
+      // Only evaluate full beforeRequest at turn entry or when repeatedReadFailure newly trips mid-turn,
+      // and never retroactively mutate an earlier user message once assistant/tool messages follow it.
+      if (atTurnEntry || repeatedReadFailure(messages)) {
+        const parts = await this.beforeRequestParts(messages, api, ctx);
+        const fresh = parts.join("\n");
+        if (fresh) {
+          if (currentEntryId !== undefined && atTurnEntry) {
+            if (commit) {
+              await commit(
+                tx => tx.appendEntry(api.conversationId, {
+                  kind: NATIVE_HOOK_PROJECTION_KIND,
+                  data: { entryId: currentEntryId, text: fresh },
+                }),
+                ctx,
+              );
+              cache.notes.set(currentEntryId, fresh);
+              // Do NOT advance cache.newest: a concurrent append (e.g. steered user input) may own an
+              // id between the scan cursor and this commit, and skipping it would lose its hook note.
+            }
+            projected[index] = appendHookText(projected[index] as Extract<Message, { role: "user" }>, fresh);
+            changed = true;
+          } else {
+            currentNote = fresh;
+          }
+        }
+      }
+    }
+
+    if (currentNote) {
+      projected.push({ role: "user", content: currentNote, timestamp: 0 });
+      changed = true;
+    }
+    return changed ? { messages: projected } : undefined;
   }
 
   private async select(candidates: SelectedHook[], api: Api, ctx: Context): Promise<Selection | undefined> {
@@ -163,15 +331,20 @@ export class DurableNativeHooks {
     return advised;
   }
   async beforeRequest(messages: readonly Message[], api: HookApi, ctx: Context): Promise<string> {
+    return (await this.beforeRequestParts(messages, api, ctx)).join("\n");
+  }
+  /** Block-level parts so a mid-turn re-evaluation can emit only genuinely new blocks. */
+  private async beforeRequestParts(messages: readonly Message[], api: HookApi, ctx: Context): Promise<string[]> {
+    const texts = (parts: Array<string | undefined>): string[] => parts.filter((part): part is string => typeof part === "string" && part.length > 0);
     const improvement = await this.improvement?.beforeRequest(api, ctx);
     const selected = await this.select(this.binding.store.candidates("beforeRequest"), api, ctx);
     const { readHints, cwd } = this.binding;
     const scope = readHints && cwd && messages.at(-1)?.role === "user" ? this.binding.scope() : undefined;
     const lookup = Boolean(scope && cwd && readHints?.has(scope.taskId, cwd));
-    if (!selected && !lookup) return improvement ?? "";
+    if (!selected && !lookup) return texts([improvement]);
     const user = [...messages].reverse().find(m => m.role === "user");
     const userText = durableContentText(user?.content).slice(0, 16000);
-    if (!lookup && selected && !selected.hooks.some(h => h.id.startsWith("improvement-"))) return [improvement, await this.evaluate(selected, "beforeRequest", api, ctx, { userText })].filter(Boolean).join("\n");
+    if (!lookup && selected && !selected.hooks.some(h => h.id.startsWith("improvement-"))) return texts([improvement, await this.evaluate(selected, "beforeRequest", api, ctx, { userText })]);
     const live = (await api.snapshot(LiveDoc, api.conversationId, ctx))?.run;
     const inputId = live?.inputs.at(-1);
     const entryId = inputId === undefined ? live?.first : (await this.storage.submission(inputId, ctx))?.entry;
@@ -190,7 +363,7 @@ export class DurableNativeHooks {
     const checks = selected && await this.evaluate(selected, "beforeRequest", api, ctx, { userText, ...requestFeatures(original),
       hasPriorAnswer: user && messages.at(-1) === user && messages.slice(0, messages.lastIndexOf(user)).some(m => m.role === "assistant" && m.stopReason === "stop"),
       repeatedReadFailure: Boolean(original) && repeatedReadFailure(messages) }, "", "", String(live?.first ?? inputId ?? ""));
-    return [improvement, fileNote, checks].filter(Boolean).join("\n");
+    return texts([improvement, fileNote, checks]);
   }
   async beforeFinish(answer: AssistantMessage, api: HookApi, ctx: Context): Promise<void> {
     if (!["stop", "length", "toolUse"].includes(answer.stopReason) || answer.content.some(item => item.type === "toolCall")) return;

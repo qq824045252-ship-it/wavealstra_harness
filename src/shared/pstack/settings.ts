@@ -120,7 +120,7 @@ function thermosSettings(raw: unknown, errors: string[]): PstackSettings["thermo
 }
 
 function parse(raw: unknown, errors: string[]): PstackSettings {
-  const cfg = section(raw, "pstackThermos", ["skills", "playbooks", "roles", "thermos"], errors);
+  const cfg = section(raw, "pstack", ["skills", "playbooks", "roles", "thermos"], errors);
   return {
     skills: entries(cfg.skills, PSTACK_SKILLS, "skills", errors),
     playbooks: entries(cfg.playbooks, PSTACK_PLAYBOOKS, "playbooks", errors),

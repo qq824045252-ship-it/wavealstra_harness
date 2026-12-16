@@ -1,4 +1,5 @@
 import { dotsRecordApplicability } from "./DotsRevisionSource";
+import { PINNED_RULE_KINDS } from "./PinnedMemoryRules";
 import { isSensitive } from "./MemoryCandidateExtraction";
 import { MemoryInstructionDocument } from "./MemoryIntent";
 import { DOTS_TASK_ID } from "../../shared/dots";
@@ -197,7 +198,7 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
     if (!bridge.readOnly) pi.registerTool({
       name: "memory_create",
       label: "长期记忆 · 沉淀",
-      description: "沉淀长期有价值的认知。默认 scope 由宿主绑定：后台委托使用持久 Work，团队使用 Team，个人 Bot 使用 Bot；普通任务选择 Project > Workspace > Task。Work 可记录跨轮需要的进展、决策与未决项，不保存冗长工具日志。Global 只应保存跨项目稳定身份、偏好、约束或通用 procedure。"
+      description: "沉淀长期有价值的认知。默认 scope 由宿主绑定：后台委托使用持久 Work，团队使用 Team，个人 Bot 使用 Bot；普通任务选择 Project > Workspace > Task。Work 可记录跨轮需要的进展、决策与未决项，不保存冗长工具日志。Global 只应保存跨项目稳定身份、偏好、约束或通用 procedure。注意：普通任务不会自动注入 project/workspace/task 记忆，只有 scopeType=global 且 kind 为 constraint/preference/identity 才会常驻注入；用户要求“以后都这样做”时必须写 global 配这三类之一，否则下次读不到。"
         + (bridge.taskId === DOTS_TASK_ID ? " Dots 专属记忆由宿主写入 task:mybuddy-dots；项目或工作空间仅填 applicability，请省略 scopeType。用户明确要求全局时才传 scopeType=global、applicability.kind=general。content 与 sourceQuote 用规则原文，applicability.evidence 引用范围原话。两段可以来自相邻句。同一原话重复创建会返回同一记忆。" : ""),
       promptSnippet: "memory_create(kind,title,content?,importance?,confidence?,scopeType?) — 沉淀长期认知",
       parameters: Type.Object({
@@ -252,7 +253,14 @@ export function createMemoryExtension(bridge: MemoryExtensionBridge): ExtensionF
           const label = scopeUnresolved ? "已保存待确认原话" : "已保存记忆";
           const exactText = bridge.taskId === DOTS_TASK_ID && params.content?.trim() !== memory.content
             ? `\n实际保存的是用户原话，回复请按此确认。\n${memory.content}` : "";
-          return textResult(`${label} ${short(memory)}${exactText}`, { memory, outcome: scopeUnresolved ? "scope_unresolved" : "saved" });
+          // 普通任务不会自动召回 project/workspace/task 记忆，Pinned Rules 只注入 global 下的
+          // constraint/preference/identity。写错作用域时模型会以为「以后都生效」，实则下次永远读不到。
+          const autoInjected = PINNED_RULE_KINDS.includes(memory.kind)
+            && memory.scopes.some((item) => item.scopeType === "global");
+          const recallNote = bridge.taskId !== DOTS_TASK_ID && !scopeUnresolved && !autoInjected
+            ? `\n注意：这条记忆不会自动注入后续普通任务的上下文（仅 scope=global 且 kind 为 constraint/preference/identity 才会常驻注入），后续只能靠记忆检索按需命中。若用户要的是“以后都这样做”，请改用 scopeType=global 配 constraint/preference/identity 重新写入。`
+            : "";
+          return textResult(`${label} ${short(memory)}${exactText}${recallNote}`, { memory, outcome: scopeUnresolved ? "scope_unresolved" : "saved" });
         } catch (error) { return errorResult(error); }
       },
     });

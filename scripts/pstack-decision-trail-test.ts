@@ -19,10 +19,32 @@ const model: Model<"openai-completions"> = { api: "openai-completions", provider
 const root = await mkdtemp(join(tmpdir(), "mybuddy-trail-"));
 const cwd = join(root, "workspace"), path = ".audit/notes.tsv";
 const settings = normalizePstackSettings({ skills: { "show-me-your-work": { parameters: { logPath: path } } } });
+// 出厂角色模型统一为保留字 default；本用例显式把 judgment 指向 subagent.json 的 strong 别名。
+settings.roles.judgment = { ...settings.roles.judgment, model: "strong" };
 const judgmentPool = ["team/gpt-reviewer", "team/deepseek-reviewer"];
 const judgeScope = { available: judgmentPool, pools: {strong:judgmentPool} };
 assert.deepEqual(chooseDecisionReviewers(settings, judgeScope, ["source/gpt-author"]), ["team/deepseek-reviewer"]);
 assert.throws(() => chooseDecisionReviewers(settings, judgeScope, ["source/gpt-author","source/deepseek-writer"]), /No reviewer was dispatched/);
+// 出厂 judgment 模型 default：取 scope.defaultModel 或 scope.parent，不把 roles.default/strong 当别名。
+const defaultSettings = normalizePstackSettings();
+assert.ok(Object.values(defaultSettings.roles).every(role => role.model === "default"));
+const reviewerAvailable = ["team/deepseek-reviewer", "team/gpt-reviewer", "source/gpt-author"];
+assert.deepEqual(
+  chooseDecisionReviewers(defaultSettings, { available: reviewerAvailable, pools: { default: ["team/gpt-reviewer"], strong: judgmentPool }, defaultModel: "team/deepseek-reviewer", parent: "source/gpt-author" }, ["source/gpt-author"]),
+  ["team/deepseek-reviewer"],
+);
+assert.deepEqual(
+  chooseDecisionReviewers(defaultSettings, { available: reviewerAvailable, pools: {}, parent: "team/deepseek-reviewer" }, ["source/gpt-author"]),
+  ["team/deepseek-reviewer"],
+);
+assert.deepEqual(
+  chooseDecisionReviewers(defaultSettings, { available: reviewerAvailable, pools: {}, defaultModel: "team/missing", parent: "team/deepseek-reviewer" }, ["source/gpt-author"]),
+  ["team/deepseek-reviewer"],
+);
+assert.throws(
+  () => chooseDecisionReviewers(defaultSettings, { available: reviewerAvailable, pools: { default: judgmentPool, strong: judgmentPool } }, ["source/gpt-author"]),
+  /No reviewer was dispatched/,
+);
 const expectedHeader = "ts\tphase\tdecision\twhy\tevidence\tresult";
 const decide = (decision: string, phase = "test") => ({ action: "decision", decision: {
   phase, decision, why: "line\none\twith\rcontrols", evidence: "spec.txt:1", result: "@formula",

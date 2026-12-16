@@ -14,7 +14,7 @@ import { defineTool, type ToolRegistration, type JsonObject } from "@earendil-wo
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Type } from "typebox";
 import type { PermissionMode } from "../src/shared/agent-ipc";
-import { nativeExecutionOperationId, nativeFileVersion, readNativeExecutionReceipt, type NativeExecutionReceipt } from "../src/shared/native-execution-receipt";
+import { nativeExecutionOperationId, readNativeExecutionReceipt, type NativeExecutionReceipt } from "../src/shared/native-execution-receipt";
 import { AppDatabase } from "../src/main/db/AppDatabase";
 import { ConversationInteractionRepository } from "../src/main/agent/ConversationInteractionRepository";
 import { ConversationInteractionService } from "../src/main/agent/ConversationInteractionService";
@@ -41,7 +41,6 @@ import { createDurableSubagentTools } from "../src/main/agent/durable/DurableSub
 import { recoverInterruptedExecutions } from "../src/main/agent/ExecutionRestartRecovery";
 import { prepareFileEffect, verifyFileEffect, type ExternalEffectRecovery } from "../src/main/agent/durable/DurableEffectRecovery";
 import { arenaSubmission } from "../src/main/agent/pstack/PstackArenaSubmission";
-import { observedReviewFiles, validateInspections } from "../src/main/agent/pstack/PstackReviewEvidence";
 import { DURABLE_ARTIFACT_ENTRY_KIND } from "../src/main/agent/durable/DurableArtifactReceipt";
 import type { DurableCodeReview } from "../src/main/agent/durable/DurableCodeReview";
 import { ArtifactRepository } from "../src/main/artifact/ArtifactRepository";
@@ -660,16 +659,6 @@ try {
     assert.equal(settled.status, "done");
     const { items } = await reviewRuntime.harness.commit(tx => tx.scanEntries({ conversationId: reviewRuntime.conversation.id,
       order: "ascending" }, 100), ctx);
-    const inspections = observedReviewFiles(items, versionedReview.cwd, versionedReview.cwd);
-    assert.deepEqual(inspections.map(item => [item.tool, item.path, item.executionReceipt?.callId]), [
-      ["read", "review file.txt", "review-read-url"], ["read_missing", "removed file.txt", "review-missing-url"],
-    ]);
-    await validateInspections(versionedReview.cwd, ["review file.txt", "removed file.txt"], [{ child: 1, observations: inspections }]);
-    assert.match(nativeFileVersion(inspections[0].executionReceipt) ?? "", /^[a-f0-9]{64}$/);
-    const replacedVersion = new Map([["review file.txt", "0".repeat(64)]]);
-    await assert.rejects(validateInspections(versionedReview.cwd, ["review file.txt"], [{ child: 1, observations: inspections }], true, replacedVersion), /native read/);
-    await writeFile(join(versionedReview.cwd, "removed file.txt"), "recreated after review");
-    await assert.rejects(validateInspections(versionedReview.cwd, ["removed file.txt"], [{ child: 1, observations: inspections }]), /native read/);
     const messages = items.flatMap(entry => (entry.model ?? []).flatMap(message =>
       message.role === "assistant" || message.role === "toolResult" ? [message] : []));
     const workspace = { cwd: versionedReview.cwd, kind: "shared" };
@@ -677,7 +666,7 @@ try {
       [["review file.txt", "verified version"]]);
     await writeFile(join(versionedReview.cwd, "review file.txt"), "edited by another operation");
     await assert.rejects(arenaSubmission(workspace, messages, undefined, reviewRuntime.conversation.id), /changed after its write was verified/);
-    console.log("PASS Pstack reviews the actual opened path and native absence; Arena only accepts the verified write version");
+    console.log("PASS Arena only accepts the verified write version; edited files are rejected");
   } finally { await reviewRuntime.close(); }
 
   const unverifiedWrite = await fixture("unverified-artifact-write", request => request.messages.at(-1)?.role === "toolResult"

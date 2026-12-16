@@ -3,6 +3,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { live, state, transcript, type WorkflowOptions } from "./PstackState";
 import { captureAuthoredSkill } from "./PstackAuthoredSkills";
 import { formatPstackBlock } from "./PstackBlockReport";
+import type { ForegroundAfterResponse } from "../durable/DurableDomainTools";
 
 const mutatingTools = new Set(["write", "edit", "bash", "powershell", "subagent", "terminal_exec", "execute_code", "apply_patch", "skill_authoring_create"]);
 export const textMessage = (content: string | readonly { type: string; text?: string }[]) =>
@@ -29,8 +30,7 @@ export function createPstackWorkflowHooks(options: WorkflowOptions) {
   };
 
   async function gate(api: HookApi, ctx: Context, { first, inputs, run }: NonNullable<Awaited<ReturnType<typeof currentWorkflow>>>) {
-    if (run.phase === "complete") return { complete: true, attention: run.attention,
-      answerDraft: run.playbook === "investigation" && run.review?.passed ? run.review.answerDraft : undefined } as const;
+    if (run.phase === "complete") return { complete: true, attention: run.attention } as const;
     if (run.phase === "blocked") return { blocked: run.block } as const;
     const history = await transcript(api, ctx, first);
     const messages = history.filter(e => e.kind === "pi.user" || e.kind === "mybuddy.user").flatMap(e =>
@@ -40,7 +40,9 @@ export function createPstackWorkflowHooks(options: WorkflowOptions) {
     if (nudges >= 2) return { unfinished: "pstack 工作流尚未通过完成检查。当前剧本为 " + run.playbook + "。请查看当前阶段，补齐证据，或记录具体阻碍。" } as const;
     return { kind: "continue" as const, continue: identity + " The native workflow has not completed. Call pstack_workflow status, then finish the required phase or call block with the specific dependency." } as const;
   }
-  const afterResponse: GenerationHooks["afterResponse"] = async (answer, api, ctx) => {
+  /** 循环守卫已判定本轮收尾时追加的非破坏性提示：保留模型正文与 stopReason，不覆写整段答复。 */
+  const skipContinuationNotice = "\n\n[pstack] 工作流尚未完成，但本轮已进入收尾，未继续自动续跑。调用 pstack_workflow status 查看剩余阶段。";
+  const afterResponse: ForegroundAfterResponse = async (answer, api, ctx, control) => {
     if (!options.active() || !["stop", "length", "toolUse"].includes(answer.stopReason) || answer.content.some(c => c.type === "toolCall")) return;
     const current = await currentWorkflow(api, ctx);
     if (!current) return;
@@ -53,7 +55,6 @@ export function createPstackWorkflowHooks(options: WorkflowOptions) {
     }
     if (!options.active()) return;
     if (result?.complete) {
-      if (result.answerDraft) answer.content = [{type:"text",text:result.answerDraft}];
       if (result.attention) {
         const { models, flags } = result.attention;
         answer.content = [...answer.content, { type: "text", text: "\n\n## Attention\n\nreviewed by " + models.join(", ") + "\n\n" + (flags.length ? flags.map(flag => "- " + flag).join("\n") : "No flags") }];
@@ -61,11 +62,21 @@ export function createPstackWorkflowHooks(options: WorkflowOptions) {
     } else if (result?.blocked) {
       answer.content = [{ type: "text", text: formatPstackBlock(result.blocked) }];
     } else if (result?.unfinished) {
-      answer.content = [{ type: "text", text: result.unfinished }];
-      answer.stopReason = "aborted";
-      answer.errorMessage = result.unfinished;
+      if (control?.skipContinuation) {
+        // 收尾轮次：模型正文、stopReason、errorMessage 全部保留，只补一条状态提示。
+        answer.content = [...answer.content, { type: "text", text: skipContinuationNotice }];
+      } else {
+        // 2 次 nudge 后仍未完成：保留模型正文，追加明确提示，再用 aborted 标记未完成（既有 settled 语义）。
+        answer.content = [...answer.content, { type: "text", text: "\n\n" + result.unfinished }];
+        answer.stopReason = "aborted";
+        answer.errorMessage = result.unfinished;
+      }
     } else if (result?.continue) {
-      answer.content = [{ type: "text", text: "pstack 工作流尚未完成验证，正在继续。" }];
+      if (control?.skipContinuation) {
+        answer.content = [...answer.content, { type: "text", text: skipContinuationNotice }];
+      } else {
+        answer.content = [{ type: "text", text: "pstack 工作流尚未完成验证，正在继续。" }];
+      }
     }
   };
   const onYield: GenerationHooks["onYield"] = async (_answer, api, ctx) => {

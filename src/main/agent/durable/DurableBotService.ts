@@ -155,6 +155,7 @@ export interface DurableBotServiceOptions {
   onContextStatus?: (taskId: string, status: ContextManagementStatusDto) => void;
   emit: (patch: AgentUiPatch) => void;
   projectArtifacts?: (taskId: string, snapshot: DurableBotSnapshot, before: Map<string, string>, cwd: string, messageWorkspaces?: ReadonlyMap<string, string>) => Promise<void>;
+  projectLiveToolArtifact?: (taskId: string, messageId: string, tool: NonNullable<DurableBotSnapshot["messages"][number]["tools"]>[number], cwd: string) => Promise<void>;
   thinking?: (task: TaskDto, request: AgentPromptRequest) => ModelThinkingLevel | undefined;
   prepareInput?: (request: AgentPromptRequest) => Promise<string> | string;
   auditInput?: (request: AgentPromptRequest, origin?: DurableInputOrigin) => import("./DurableSkillProjection").DurableInputAudit | undefined;
@@ -232,6 +233,7 @@ export class DurableBotService {
     });
   }
   cwd(taskId: string): string | undefined { return this.workspaceMove(taskId)?.to_cwd ?? this.binding(taskId)?.cwd; }
+  liveSnapshot(taskId: string): DurableBotSnapshot | undefined { return this.opened.get(taskId)?.runtime.snapshot; }
   liveConversationId(taskId: string): string | undefined { return this.opened.get(taskId)?.runtime.snapshot.conversationId; }
   livePredictionFork(taskId: string) { return this.opened.get(taskId)?.runtime.livePredictionFork(); }
   /** Called only within a Gateway trash restore transaction. Native cwd stays authoritative until migration commits. */
@@ -524,6 +526,7 @@ export class DurableBotService {
       // pre-existing project file look like a newly produced artifact of the current turn.
       let workspaceBefore = await snapshotWorkspace(cwd);
       let projected = "";
+      const liveEmittedTools = new Set<string>();
       const messageWorkspaces = new Map((db.connection.prepare("SELECT message_id, cwd FROM durable_bot_message_workspaces WHERE task_id = ?").all(taskId) as Array<{ message_id: string; cwd: string }>).map(row => [row.message_id, row.cwd]));
       // 打开会话/读历史不是「发请求」：模型目录暂时解析不到也不能阻断，先沿用任务记录的坐标。
       const resolvedModel = await this.resolveTaskModelForOpen(task);
@@ -660,6 +663,39 @@ export class DurableBotService {
           for (const message of snapshot.messages) if (!messageWorkspaces.has(message.id)) {
             taskProjection.rememberWorkspace(taskId, message.id, cwd);
             messageWorkspaces.set(message.id, cwd);
+          }
+          // 运行中即可见产物：write / edit / register_artifact / office_document_create 成功后立刻落库并推给前端，
+          // 不再等到整轮彻底结束（!snapshot.busy）才出现。
+          if ((!dots || dotsWorkspace) && snapshot.busy && this.options.projectLiveToolArtifact) {
+            // 不能只看最后一条 assistant：多步工具调用时新一步的流式占位行会排在末尾，
+            // 上一步刚 success 的工具被整条跳过，直到整轮结束才落库。改为回扫当前回合
+            // （最后一条 user 消息之后）的全部 assistant 行，按时间顺序补齐。
+            const freshTools: Array<{
+              messageId: string;
+              tool: NonNullable<DurableBotSnapshot["messages"][number]["tools"]>[number];
+              cwd: string;
+            }> = [];
+            for (let index = snapshot.messages.length - 1; index >= 0; index -= 1) {
+              const message = snapshot.messages[index];
+              if (message.role === "user") break;
+              if (message.role !== "assistant" || message.dotsProactive || !message.tools?.length) continue;
+              for (const tool of message.tools) {
+                if (tool.status !== "success") continue;
+                if (tool.tool !== "write" && tool.tool !== "edit" && tool.tool !== "register_artifact" && tool.tool !== "office_document_create") continue;
+                if (liveEmittedTools.has(tool.id)) continue;
+                liveEmittedTools.add(tool.id);
+                freshTools.push({ messageId: message.id, tool, cwd: messageWorkspaces.get(message.id) ?? cwd });
+              }
+            }
+            if (freshTools.length) {
+              freshTools.reverse();
+              const liveProjection = (this.projections.get(taskId) ?? Promise.resolve()).then(async () => {
+                for (const item of freshTools) {
+                  await this.options.projectLiveToolArtifact!(taskId, item.messageId, item.tool, item.cwd);
+                }
+              }).catch(error => console.warn("[Durable] Live artifact projection failed", taskId, error));
+              this.projections.set(taskId, liveProjection);
+            }
           }
           const signature = lastConversationMessageId(snapshot);
           if ((!dots || dotsWorkspace) && !snapshot.busy && signature && signature !== projected && this.options.projectArtifacts) {

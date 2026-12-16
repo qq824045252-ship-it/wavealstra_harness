@@ -1,16 +1,26 @@
-import { resolvePstackRole, type PstackSettings } from "../../../shared/pstack";
+import { pstackEffortIsBudgetDerived, resolvePstackRole, type PstackSettings } from "../../../shared/pstack";
 import { observedModelFamily } from "./PstackAttention";
 import { canonicalSubagentModelReference } from "../../capabilities/subagent/config";
+import { DEFAULT_SUBAGENT_MODEL } from "../../capabilities/subagent/selection";
 
 export interface ContestScope { available: string[]; pools: Record<string, string[]>; parent?: string; defaultModel?: string;
   supportsEffort?: (id: string, effort: string) => boolean }
 
-function eligible(model: string, effort: string, scope: ContestScope): string[] {
-  const choices = model === "auto" || model === "inherit-parent" ? [scope.parent] : model === "default" ? [[scope.defaultModel, scope.parent].find(id => id && scope.available.includes(id))] :
-    Object.hasOwn(scope.pools, model) ? scope.pools[model] : [model];
+function eligible(model: string, effort: string, scope: ContestScope, preferEffort = false): string[] {
+  const canonical = (id: string | undefined) => id?.trim() ? canonicalSubagentModelReference(id.trim()) : undefined;
+  const available = new Set(scope.available.map(id => canonical(id)).filter((id): id is string => !!id));
+  // default 走 subagent 原生默认链的可用子集：scope.defaultModel 优先，其次 scope.parent。
+  // 它和 auto/inherit-parent 一样是保留字，绝不查 scope.pools（roles.default 不算别名）。
+  const choices = model === DEFAULT_SUBAGENT_MODEL
+    ? [[scope.defaultModel, scope.parent].map(canonical).find(id => !!id && available.has(id))]
+    : model === "auto" || model === "inherit-parent"
+      ? [canonical(scope.parent)]
+      : Object.hasOwn(scope.pools, model) ? scope.pools[model] : [model];
   const seen = new Set<string>();
-  return choices.map(id => id && canonicalSubagentModelReference(id.trim())).filter((id): id is string => {
-    if (!id || !scope.available.includes(id) || scope.supportsEffort?.(id,effort) === false) return false;
+  return choices.map(canonical).filter((id): id is string => {
+    // budget 派生的 effort 只是偏好：目标模型不支持时交给子代理选择层降级为模型默认，
+    // 不能在这里把候选全部过滤掉；显式 effort 仍然严格过滤。
+    if (!id || !available.has(id) || (!preferEffort && scope.supportsEffort?.(id, effort) === false)) return false;
     const identity = id.split("/").at(-1)!.toLowerCase();
     if (seen.has(identity)) return false;
     seen.add(identity); return true;
@@ -21,7 +31,7 @@ export function chooseDecisionReviewers(settings: PstackSettings, scope: Contest
   const writerFamilies = new Set(authors.map(observedModelFamily));
   if (!writerFamilies.size || writerFamilies.has(undefined)) throw Error("Cannot establish all decision author families from the execution receipts.");
   const role = resolvePstackRole(settings, "judgment");
-  const pool = eligible(role.model, role.effort, scope);
+  const pool = eligible(role.model, role.effort, scope, pstackEffortIsBudgetDerived(settings, "judgment"));
   const independent = pool.filter(id => {
     const family = observedModelFamily(id);
     return family && !writerFamilies.has(family);
@@ -35,8 +45,8 @@ export function chooseDecisionReviewers(settings: PstackSettings, scope: Contest
 /** A cross-judge pool supplies one juror. Reserve its family before picking authors. */
 export function chooseContestModels(settings: PstackSettings, scope: ContestScope, isEval: boolean, previous?: string[]) {
   const authors = resolvePstackRole(settings, "arena-runners"), judge = resolvePstackRole(settings, "arena-cross-judge");
-  const pool = eligible(authors.model, authors.effort, scope);
-  const jurors = eligible(judge.model, judge.effort, scope).slice(0, judge.count);
+  const pool = eligible(authors.model, authors.effort, scope, pstackEffortIsBudgetDerived(settings, "arena-runners"));
+  const jurors = eligible(judge.model, judge.effort, scope, pstackEffortIsBudgetDerived(settings, "arena-cross-judge")).slice(0, judge.count);
   if (!isEval) {
     if (!jurors.length) throw Error("The configured cross-judge pool has no enabled and available model.");
     if (previous) {

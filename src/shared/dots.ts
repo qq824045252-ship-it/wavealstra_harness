@@ -72,6 +72,8 @@ export interface DotsAssistantReply {
   operationId: string;
   taskId: string;
   sourceMessageId: string;
+  /** 用户主动交给 Dots 追踪的普通任务（无 Dots 对话发起源消息）。 */
+  tracked?: true;
   origin?: DotsReplyOrigin;
   retryApproval?: true;
   completion?: { id: string; workId: string; intentRevision: number; stateVersion: number };

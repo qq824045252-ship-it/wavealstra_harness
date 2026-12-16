@@ -36,6 +36,7 @@ import RuntimeStatusChips from "./RuntimeStatusChips";
 import MountedMemoryBar from "./MountedMemoryBar";
 import TaskDiagnosticsButton from "./TaskDiagnosticsButton";
 import TaskDiagnosticsDialog from "./TaskDiagnosticsDialog";
+import { usePendingReviewCount } from "@/components/artifact/code-review/PendingReviewBadge";
 import WelcomeModeIcon from "@/components/common/WelcomeModeIcon";
 import {
   IconChevronDown,
@@ -309,18 +310,6 @@ function HistoryPopup({ messages, taskId, historyId, onClose, onJumpToMessage }:
   );
 }
 
-type ReadingPosition = { messageId?: string; offset: number; following: boolean };
-const readingPositions = new Map<string, ReadingPosition>();
-
-function readPosition(scroller: HTMLElement, following: boolean): ReadingPosition {
-  const top = scroller.getBoundingClientRect().top;
-  for (const row of scroller.querySelectorAll<HTMLElement>('.message-list > [role="listitem"]')) {
-    const rect = row.getBoundingClientRect();
-    if (rect.bottom > top + 1) return { messageId: row.id.slice(4), offset: rect.top - top, following };
-  }
-  return { offset: 0, following };
-}
-
 /** Returns true when a nested scrollable element inside `scroller` will consume this vertical wheel delta. */
 function nestedCanConsumeWheelY(target: EventTarget | null, scroller: HTMLElement, deltaY: number): boolean {
   let node = target instanceof HTMLElement ? target : target instanceof Node ? target.parentElement : null;
@@ -336,6 +325,9 @@ function nestedCanConsumeWheelY(target: EventTarget | null, scroller: HTMLElemen
   }
   return false;
 }
+
+/** 运行中头部「Git 未提交变更」计数的刷新间隔：durable delta 很密，不能每条都跑一次 `git status`。 */
+const GIT_UNCOMMITTED_REFRESH_MS = 2000;
 
 export default function ChatView(): React.JSX.Element {
   const task = useActiveTask();
@@ -355,8 +347,53 @@ export default function ChatView(): React.JSX.Element {
   const panelOpen = useAppStore((s) => s.panelOpen);
   const closePanel = useAppStore((s) => s.closePanel);
   const showOverview = useAppStore((s) => s.showOverview);
+  const showArtifacts = useAppStore((s) => s.showArtifacts);
+  const showChanges = useAppStore((s) => s.showChanges);
+  const pendingReviewCount = usePendingReviewCount();
+  const [gitUncommittedCount, setGitUncommittedCount] = useState(0);
+  const gitProbeAt = useRef(0);
+  const gitProbeSeq = useRef(0);
+  const gitRepoKnown = useRef(new Map<string, boolean>());
   const branchError = useAppStore((s) => s.branchError);
   const clearBranchError = useAppStore((s) => s.clearBranchError);
+
+  useEffect(() => {
+    const taskId = task?.id;
+    const gitList = window.api?.codeReview?.gitList;
+    if (!taskId || taskId === DOTS_TASK_ID || panelOpen || !gitList) {
+      setGitUncommittedCount(0);
+      return;
+    }
+    // 已知不是 Git 仓库的任务不再探测：否则每条消息变化都会白跑一次 `git` 子进程。
+    if (gitRepoKnown.current.get(taskId) === false) {
+      setGitUncommittedCount(0);
+      return;
+    }
+    // Durable 运行中 messages.length 不变，计数会全程停在 0；改用 durable.revision 驱动并按节流刷新。
+    const busy = Boolean(task?.durable?.busy);
+    const wait = busy ? Math.max(0, GIT_UNCOMMITTED_REFRESH_MS - (Date.now() - gitProbeAt.current)) : 0;
+    let active = true;
+    const probe = (): void => {
+      if (!active) return;
+      const seq = ++gitProbeSeq.current;
+      gitProbeAt.current = Date.now();
+      void gitList(taskId, { mode: "uncommitted" })
+        .then((list) => {
+          if (!active || seq !== gitProbeSeq.current) return;
+          gitRepoKnown.current.set(taskId, list !== null);
+          setGitUncommittedCount(list?.files.length ?? 0);
+        })
+        .catch(() => {
+          if (active && seq === gitProbeSeq.current) setGitUncommittedCount(0);
+        });
+    };
+    if (wait <= 0) {
+      probe();
+      return () => { active = false; };
+    }
+    const timer = window.setTimeout(probe, wait);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [task?.id, task?.status, task?.messages.length, task?.durable?.revision, task?.durable?.busy, panelOpen]);
 
   /** 关栏后再开：打开概览 */
   const openSidePanel = (): void => {
@@ -604,7 +641,6 @@ export default function ChatView(): React.JSX.Element {
     const offset = node.getBoundingClientRect().top - el.getBoundingClientRect().top;
     applyProgrammaticScrollTop(el.scrollTop + offset - pendingJump.offset);
     anchorSyncRef.current?.();
-    readingPositions.set(readingKey, readPosition(el, false));
     setHistoryJump(undefined);
   }, [pendingJump, readingKey, targetIndex, startIndex, rows, stopFollowingLatest, commitFollow, applyProgrammaticScrollTop]);
 
@@ -643,14 +679,15 @@ export default function ChatView(): React.JSX.Element {
     const scrollToEnd = () => {
       if (!followingLatestRef.current || !followStateRef.current.follow) return;
       applyProgrammaticScrollTop(el.scrollHeight);
-      readingPositions.set(readingKey, { offset: 0, following: true });
     };
     scrollToEnd();
     // Delivery rows and attachments can change the height after the first layout.
-    const observer = new ResizeObserver(scrollToEnd);
-    latestObserverRef.current = observer;
-    observer.observe(list);
-    observer.observe(el);
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(scrollToEnd);
+      latestObserverRef.current = observer;
+      observer.observe(list);
+      observer.observe(el);
+    }
   }, [applyProgrammaticScrollTop, commitFollow, readingKey, stopFollowingLatest]);
 
   useLayoutEffect(() => {
@@ -674,23 +711,23 @@ export default function ChatView(): React.JSX.Element {
     const firstOpen = openedHistoryRef.current !== readingKey && !bootstrappingSameTask;
     openedHistoryRef.current = readingKey;
     if (task?.id) openedTaskRef.current = { taskId: task.id, historyId: task.durable?.historyId };
+    const hasExplicitJumpTarget = Boolean(notificationTarget) || turnTarget?.taskId === task?.id;
     if (showLatest) {
       useAppStore.setState({ chatLatestTarget: undefined });
-      if (!localQuestionArrived && !notificationTarget && turnTarget?.taskId !== task?.id) {
+      if (!localQuestionArrived && !hasExplicitJumpTarget) {
         scrollToLatest();
         return;
       }
     }
-    if (firstOpen && !localQuestionArrived) {
-      const saved = readingPositions.get(readingKey);
-      if (saved?.messageId && !saved.following) {
-        void jumpToHistoryQuestion(saved.messageId, saved.offset);
-        return;
-      }
+    if (localQuestionArrived) {
+      pinUserMessageToTop();
+      return;
     }
-    if (firstOpen || localQuestionArrived) pinUserMessageToTop();
+    if (firstOpen && !hasExplicitJumpTarget) {
+      scrollToLatest();
+    }
   }, [task?.id, task?.durable?.historyId, readingKey, hasMessages, history.loading, latestUserMessageId, showLatest, notificationTarget, turnTarget?.taskId,
-    pinUserMessageToTop, scrollToLatest, jumpToHistoryQuestion]);
+    pinUserMessageToTop, scrollToLatest]);
 
   useLayoutEffect(() => {
     if (!turnMessage || history.loading) return;
@@ -777,9 +814,6 @@ export default function ChatView(): React.JSX.Element {
         commitFollow({ ...next, direction: null });
       } else {
         commitFollow(next);
-      }
-      if (readingKey && !historyLoadingRef.current) {
-        readingPositions.set(readingKey, readPosition(el, next.follow));
       }
     };
     const markWheelIntent = (event: WheelEvent): void => {
@@ -1090,6 +1124,36 @@ export default function ChatView(): React.JSX.Element {
           )}
         </div>
         <TaskDiagnosticsButton open={diagnosticsOpen} onClick={() => setDiagnosticsOpen(true)} />
+        {!panelOpen && visibleArtifacts.length > 0 && (
+          <button
+            type="button"
+            className="icon-btn task-header-badge-btn"
+            title={`查看任务产物 (${visibleArtifacts.length})`}
+            aria-label={`查看任务产物 (${visibleArtifacts.length})`}
+            onClick={showArtifacts}
+          >
+            <UiIcon name="artifact" size={14} />
+            <span className="task-header-count-badge">
+              {visibleArtifacts.length > 99 ? "99+" : visibleArtifacts.length}
+            </span>
+          </button>
+        )}
+        {!panelOpen && (pendingReviewCount > 0 || gitUncommittedCount > 0) && (
+          <button
+            type="button"
+            className="icon-btn task-header-badge-btn"
+            title={pendingReviewCount > 0 && gitUncommittedCount > 0
+              ? `待审查变更 ${pendingReviewCount} 个，Git 未提交变更 ${gitUncommittedCount} 个`
+              : pendingReviewCount > 0 ? `查看待审查变更 (${pendingReviewCount})` : `查看 Git 未提交变更 (${gitUncommittedCount})`}
+            aria-label="查看文件变更"
+            onClick={showChanges}
+          >
+            <UiIcon name="git-branch" size={14} />
+            <span className="task-header-count-badge">
+              {pendingReviewCount + gitUncommittedCount > 99 ? "99+" : pendingReviewCount + gitUncommittedCount}
+            </span>
+          </button>
+        )}
         {exportMarkdownButton}
         {sidePanelButton}
       </div>}
@@ -1183,7 +1247,7 @@ export default function ChatView(): React.JSX.Element {
             className="jump-to-bottom"
             title="回到底部"
             onMouseDown={(e) => e.preventDefault()}
-            onClick={isDots ? scrollToLatest : pinUserMessageToTop}
+            onClick={scrollToLatest}
           >
             <IconChevronDown size={14} />
             回到底部

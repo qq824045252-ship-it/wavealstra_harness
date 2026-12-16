@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/compat";
 import { createModels, type AssistantMessage, type Context as PiContext, type Model, type Models } from "@earendil-works/pi-ai";
-import { MemoryStorage, type TaskId, type ToolExecutionResult } from "@earendil-works/pi-durable";
+import { LiveDoc, MemoryStorage, type HookApi, type TaskId, type ToolExecutionResult } from "@earendil-works/pi-durable";
 import {
   DurableToolLoopGuard,
   LOOP_GUARD_TAG,
@@ -16,7 +16,9 @@ import {
   normalizeToolErrorSignature,
   turnBudgetNotice,
 } from "../src/main/agent/durable/DurableLoopGuard";
-import { DurableBotRuntime } from "../src/main/agent/durable/DurableBotRuntime";
+import { DurableBotRuntime, type DurableBotOptions } from "../src/main/agent/durable/DurableBotRuntime";
+import { createPstackWorkflowHooks } from "../src/main/agent/pstack/PstackWorkflowHooks";
+import { normalizePstackSettings } from "../src/shared/pstack";
 
 function errResult(text: string): ToolExecutionResult {
   return { isError: true, output: [{ type: "text", text }] };
@@ -54,6 +56,52 @@ function testDeterministicHostErrorClassificationAndFastBreak(): void {
 
   // New run resets the guard.
   assert.equal(guard.beforeTool("c1", "r2", call1), undefined);
+}
+
+/** 子代理模型/角色配置错误是确定性的：必须被标成不可重试，同一次调用重试不会成功。 */
+function testSubagentModelConfigurationErrorsAreNonRetryable(): void {
+  const cases = [
+    "Subagent model must be an explicit provider/id reference: auto",
+    'Subagent model "writer" is not a defined role alias for this task',
+    "Subagent model is not a defined role alias",
+    'Subagent model role "reviewer" is configured with no candidate models, so every dispatch fails before start.',
+    'Subagent model role "reviewer" has no available model in the native model scope. Candidates: openai/gpt-5.',
+    "Subagent model is unavailable: openai/gpt-5",
+    "Subagent model is unavailable in the native model scope: openai/gpt-5",
+    "Subagent reasoning cannot be honored losslessly for openai/gpt-5: unsupported preference",
+    "Subagent model is blocked by Settings > Models > Subagent execution limits: openai/gpt-5",
+    "No usable subagent default model in the native model scope: nothing configured",
+  ];
+  for (const text of cases) assert.ok(classifyNonRetryableHostError(text), `must classify as non-retryable: ${text}`);
+
+  // 大小写与空白稳健：错误文案可能被上游包装成不同大小写或缩进。
+  assert.ok(classifyNonRetryableHostError("SUBAGENT  MODEL  IS  UNAVAILABLE: openai/gpt-5"));
+  assert.ok(classifyNonRetryableHostError("subagent model is blocked by Settings>Models>Subagent execution limits: x"));
+
+  // 只收录明确的配置/能力错误：文件缺失、普通回退诊断与临时失败仍可重试。
+  assert.equal(classifyNonRetryableHostError("ENOENT: no such file or directory"), undefined);
+  assert.equal(classifyNonRetryableHostError(
+    "Subagent model default openai/gpt-5 is unavailable in the native model scope; falling back"), undefined,
+  "a fallback diagnostic is not the terminal configuration error");
+  assert.equal(classifyNonRetryableHostError(
+    'Subagent model role "diverse" needs 2 distinct available models for parallel, got 1'), undefined,
+  "candidate-count diagnostics are not the no-candidate configuration error");
+  assert.equal(classifyNonRetryableHostError("Subagent dispatch timed out"), undefined);
+
+  // 真实的子代理配置拒绝（未定义别名）必须在 NON_RETRYABLE_BLOCK_COUNT 内被拦截，
+  // 而不是让模型把同一个 pstack_delegate 调用反复重试到轮次上限。
+  const guard = new DurableToolLoopGuard();
+  const call = { name: "pstack_delegate", arguments: { role: "how-explorer", tasks: ["Inspect the caller."] } };
+  const rejected = errResult('Subagent dispatch failed: pstack-how-explorer: 未在 subagent.json 定义角色别名 fast'
+    + '（Subagent model alias "fast" is not a defined role alias）');
+  assert.equal(guard.beforeTool("c-subagent", "r1", call), undefined);
+  const first = guard.afterTool("c-subagent", "r1", call, rejected, true);
+  assert.ok(textOf(first).includes(NON_RETRYABLE_HOST_TAG), "1st config rejection must carry the non-retryable tag");
+  assert.equal(guard.beforeTool("c-subagent", "r1", call), undefined);
+  const second = guard.afterTool("c-subagent", "r1", call, rejected, true);
+  assert.match(textOf(second), /已连续 2 次命中不可重试宿主限制/u, "2nd rejection must trip the breaker");
+  const blocked = guard.beforeTool("c-subagent", "r1", call);
+  assert.ok(blocked?.block.includes(LOOP_GUARD_TAG), "3rd identical dispatch must be blocked before execution");
 }
 
 function testIdenticalCallRepeatAndPollingAllowance(): void {
@@ -247,6 +295,18 @@ async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
   let steerRequested = false;
   let steerPlaced = false;
   let closingExecutions = 0;
+  // 前景钩子观察到的收尾判定：验证 runtime 在记账之后把 skipContinuation 传给钩子。
+  const responseControls: Array<{ skipContinuation: boolean; text: string }> = [];
+  const foregroundHooks: NonNullable<DurableBotOptions["foregroundHooks"]> = {
+    beforeTool: () => undefined,
+    afterResponse: async (message, _api, _context, control) => {
+      responseControls.push({
+        skipContinuation: control?.skipContinuation === true,
+        text: message.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n"),
+      });
+    },
+    onYield: () => undefined,
+  };
 
   const models: Models = Object.assign(createModels(), {
     getAuth: async () => undefined,
@@ -293,8 +353,12 @@ async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
           // 同样的两次失败调用来回切换：不靠连续计数，只能靠窗口拦。
           msg = reply([{ type: "toolCall", id: `alt-${genCount}`, name: genCount % 2 === 1 ? "alt_a" : "alt_b", arguments: {} }], "toolUse");
         } else if (scenario === "turn_budget") {
-          // Turn budget scenario with maxTurns=5: keep calling ok_tool until final-turn TURN_BUDGET notice arrives.
-          const sawFinal = lastMsg?.role === "user" && typeof lastMsg.content === "string" && lastMsg.content.includes("最后一次生成机会");
+          // Turn budget scenario with maxTurns=5: keep calling ok_tool until final-turn TURN_BUDGET notice arrives
+          // (persisted inside the previous toolResult so prompt cache prefix stays unbroken).
+          const lastText = lastMsg?.role === "toolResult"
+            ? lastMsg.content.filter((c): c is { type: "text"; text: string } => c.type === "text").map(c => c.text).join("\n")
+            : lastMsg?.role === "user" && typeof lastMsg.content === "string" ? lastMsg.content : "";
+          const sawFinal = lastText.includes("最后一次生成机会");
           if (sawFinal) {
             msg = reply([{ type: "text", text: "wrapped up cleanly on final turn" }], "stop");
           } else {
@@ -336,6 +400,7 @@ async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
       maxTurns: 5,
       instructions: () => "test instructions",
       onSnapshot: () => {},
+      foregroundHooks,
       tools: [
         {
           name: "broken_core_tool",
@@ -388,16 +453,23 @@ async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
     assert.equal(brokenExecutions, 2, "3rd call to broken_core_tool must be blocked in beforeTool without executing");
     assert.ok(observedToolTexts.some(t => t.includes(NON_RETRYABLE_HOST_TAG)), "model must see NON_RETRYABLE_HOST_TAG");
     assert.ok(observedToolTexts.some(t => t.includes(LOOP_GUARD_TAG)), "model must see LOOP_GUARD_TAG");
+    assert.ok(responseControls.some(item => item.skipContinuation && item.text.includes("stopped after loop guard")),
+      "a run whose guard tripped must tell foreground hooks to stop continuation");
 
-    // Scenario 2: maxTurns=5 -> model receives TURN_BUDGET final-turn notice at turns=4 and finishes cleanly instead of hitting turn_limit.
+    // Scenario 2: maxTurns=5 -> model receives TURN_BUDGET final-turn notice via persisted toolResult at turns=4 and finishes cleanly.
     scenario = "turn_budget";
     genCount = 0;
     observedNotices.length = 0;
+    observedToolTexts.length = 0;
+    responseControls.length = 0;
     const sub2 = await runtime.submit("do multi-step work", "req-turn-budget");
     const settled2 = await sub2.wait(ctx);
     assert.equal(settled2.status, "done", "run must finish cleanly via final-turn TURN_BUDGET notice instead of turn_limit");
     await runtime.conversation.waitForIdle(ctx);
-    assert.ok(observedNotices.some(n => n.includes(TURN_BUDGET_TAG) && n.includes("最后一次生成机会")), "final-turn TURN_BUDGET notice must reach model");
+    assert.ok(observedToolTexts.some(t => t.includes(TURN_BUDGET_TAG) && t.includes("最后一次生成机会")),
+      "final-turn TURN_BUDGET notice must reach model inside persisted toolResult");
+    assert.equal(observedNotices.some(n => n.includes(TURN_BUDGET_TAG)), false,
+      "TURN_BUDGET notice must not be injected as an ephemeral user message in normal tool loops");
     // 账单必须真的落到持久化的答复上：模型改不掉，用户看得到。
     const budgetEntries = await runtime.conversation.entries({ order: "ascending" }, 2000, undefined, ctx);
     const answerTexts = budgetEntries.items.flatMap(entry => entry.model ?? [])
@@ -407,6 +479,9 @@ async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
       .map(content => content.text);
     assert.ok(answerTexts.some(text => text.includes("本轮客观账单")),
       "the runtime must append its own ledger to the answer that ends at the budget boundary");
+    assert.ok(responseControls.some(item => item.skipContinuation
+      && item.text.includes("wrapped up cleanly on final turn") && item.text.includes("本轮客观账单")),
+      "at the budget boundary the hook must see the already-appended ledger and skipContinuation=true");
 
     // Scenario 3: A → B → A → B 交替失败，必须在约 10 轮内被硬刹车，而不是烧到 maxTurns。
     scenario = "alternation";
@@ -426,6 +501,7 @@ async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
     genCount = 0;
     observedNotices.length = 0;
     observedToolTexts.length = 0;
+    responseControls.length = 0;
     steerRequested = false;
     steerPlaced = false;
     closingExecutions = 0;
@@ -437,17 +513,22 @@ async function testEndToEndRuntimeBudgetAndLoopGuard(): Promise<void> {
     assert.equal(closingExecutions, 1, "a parallel round after the interrupt must not slip the whole round past the budget");
     assert.ok(observedToolTexts.some(t => t.includes("收尾调用额度")), "the block must reach the model as a tool result");
     assert.equal(settled4.status, "done", "the run must answer instead of burning the turn budget");
+    assert.ok(responseControls.some(item => item.skipContinuation && item.text.includes("stopped after the interrupt")),
+      "after a mid-run interrupt foreground hooks must not restart the run");
 
     // Scenario 5: 连续空错误生成必须被 afterResponse 计数并打断，而不是静默重试到轮次上限。
     scenario = "empty_error";
     genCount = 0;
     observedNotices.length = 0;
+    responseControls.length = 0;
     const sub5 = await runtime.submit("provider keeps failing", "req-empty-error");
     const settled5 = await sub5.wait(ctx);
     await runtime.conversation.waitForIdle(ctx);
     assert.equal(settled5.status, "done", "the run must answer after the empty-error breaker");
     assert.ok(observedNotices.some(n => n.includes("生成失败")), "afterResponse must count empty error generations");
     assert.ok(genCount <= 5, `the breaker must cut the retry short（actual ${genCount}）`);
+    assert.ok(responseControls.some(item => !item.skipContinuation && item.text.includes("stopped after empty errors")),
+      "the ordinary answer after the empty-error breaker is not a skip-continuation turn");
   } finally {
     await runtime?.close();
     rmSync(dir, { recursive: true, force: true });
@@ -565,14 +646,184 @@ function testEmptyErrorGenerationBreaker(): void {
     "a tripped breaker blocks tool calls");
   assert.ok(guard.beforeRequestNotice("c-err", "r1", 4, undefined, 1)?.includes(LOOP_GUARD_TAG), "and tells the model to stop");
 
-  // 任何有内容的回合清零。
+  // 任何有内容的回合清零空错误计数；但该 run 此前已被守卫拦截过一次（blockedAfterTripCount > 0），
+  // 按收尾语义 onYield 仍须交还控制权，不能因为后续生成恢复正常就重新续跑。
   assert.equal(guard.recordGenerationOutcome("c-err", "r1", { stopReason: "stop", content: [{ type: "text", text: "ok" }] }), false);
-  assert.equal(guard.shouldSkipContinuation("c-err", "r1"), false);
+  assert.equal(guard.shouldSkipContinuation("c-err", "r1"), true,
+    "a run whose guard tripped must hand control back even after a healthy generation");
+
+  // 从未被拦截过的 run：空错误清零后照常允许续跑。
+  const healthy = new DurableToolLoopGuard();
+  healthy.beforeRequestNotice("c-healthy", "r1", 1, undefined, 1);
+  healthy.recordGenerationOutcome("c-healthy", "r1", emptyError);
+  healthy.recordGenerationOutcome("c-healthy", "r1", emptyError);
+  assert.equal(healthy.shouldSkipContinuation("c-healthy", "r1"), false, "two failures still allow a retry");
+  healthy.recordGenerationOutcome("c-healthy", "r1", emptyError);
+  assert.equal(healthy.shouldSkipContinuation("c-healthy", "r1"), true, "the third empty failure trips the breaker");
+  healthy.recordGenerationOutcome("c-healthy", "r1", { stopReason: "stop", content: [{ type: "text", text: "ok" }] });
+  assert.equal(healthy.shouldSkipContinuation("c-healthy", "r1"), false,
+    "a healthy generation on a never-tripped run keeps continuation allowed");
 
   // 过期作用域不得清空正在跑的 run：否则恰好在这个钩子里丢掉插话额度。
   assert.equal(guard.recordGenerationOutcome("c-err", "another-run", emptyError), false);
   assert.equal(guard.beforeTool("c-err", "r1", { name: "bash", arguments: { command: "echo again" } }), undefined,
     "a stale scope must not reset the live run");
+}
+
+/** 除了插话与空错误，熔断、已拦截、预算边界同样要求 onYield 交还控制权。 */
+function testSkipContinuationCoversGuardTerminalStates(): void {
+  // 状态不存在或 runKey 不匹配：不得跳过续跑。
+  const fresh = new DurableToolLoopGuard();
+  assert.equal(fresh.shouldSkipContinuation("missing", "r1"), false);
+
+  // 正常进行中的 run 不跳过。
+  const normal = new DurableToolLoopGuard();
+  normal.beforeRequestNotice("c-normal", "r1", 1, undefined, 1);
+  assert.equal(normal.shouldSkipContinuation("c-normal", "r1"), false);
+  assert.equal(normal.shouldSkipContinuation("c-normal", "stale-run"), false, "a stale scope must not see the live run");
+
+  // 轮次预算边界：最后一轮答复已带客观账单，钩子不得再续跑把它覆写掉。
+  const budget = new DurableToolLoopGuard();
+  assert.ok(budget.beforeRequestNotice("c-budget", "r1", 4, 5, 1)?.includes(TURN_BUDGET_TAG));
+  assert.equal(budget.shouldSkipContinuation("c-budget", "r1"), true, "the budget boundary must stop continuation");
+
+  // 连续全部工具调用失败：熔断后模型只剩一次收尾答复，不得被重新推回循环。
+  const errors = new DurableToolLoopGuard();
+  for (let round = 1; round <= 5; round += 1) {
+    errors.recordRoundOutcome("c-errors", "r1", 1, 1);
+    assert.equal(errors.shouldSkipContinuation("c-errors", "r1"), false, `round ${round} is still below the breaker limit`);
+  }
+  errors.recordRoundOutcome("c-errors", "r1", 1, 1);
+  assert.equal(errors.shouldSkipContinuation("c-errors", "r1"), true, "consecutive all-error rounds must stop continuation");
+
+  // 守卫已拦截过调用（首次 trip）：模型这次纯文本收尾就是本轮答复，不得续跑。
+  const blocked = new DurableToolLoopGuard();
+  blocked.beforeRequestNotice("c-blocked", "r1", 1, undefined, 1);
+  const hostError = "memory_create 失败：Core 模式下请使用异步助手记忆作用域查询";
+  const firstCall = { name: "memory_create", arguments: { title: "a" } };
+  const secondCall = { name: "memory_create", arguments: { title: "b" } };
+  blocked.beforeTool("c-blocked", "r1", firstCall);
+  blocked.afterTool("c-blocked", "r1", firstCall, errResult(hostError), true);
+  assert.equal(blocked.shouldSkipContinuation("c-blocked", "r1"), false, "a single host error has not blocked the tool yet");
+  blocked.beforeTool("c-blocked", "r1", secondCall);
+  blocked.afterTool("c-blocked", "r1", secondCall, errResult(hostError), true);
+  assert.equal(blocked.shouldSkipContinuation("c-blocked", "r1"), false,
+    "tagging the tool as non-retryable is not a trip yet");
+  const trip = blocked.beforeTool("c-blocked", "r1", { name: "memory_create", arguments: { title: "c" } });
+  assert.ok(trip?.block.includes(LOOP_GUARD_TAG));
+  assert.equal(blocked.shouldSkipContinuation("c-blocked", "r1"), true, "after the guard tripped, onYield must hand control back");
+
+  // 新 run 不继承上一轮的收尾状态。
+  assert.equal(blocked.shouldSkipContinuation("c-blocked", "r2"), false);
+}
+
+function pstackAnswer(text: string): AssistantMessage {
+  return {
+    role: "assistant",
+    api: "openai-completions",
+    provider: "fixture",
+    model: "fixture",
+    timestamp: 1,
+    content: [{ type: "text", text }],
+    stopReason: "stop",
+    usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+  };
+}
+
+function pstackAfterResponseFixture(options: {
+  run?: Record<string, unknown>;
+  transcript?: Array<{ kind: string; model: Array<{ role: "user"; content: string }> }>;
+} = {}) {
+  const run = {
+    task: "pstack-task", run: 1, first: 1, inputs: [1], revision: 1, playbook: "feature", config: "{}",
+    phase: "running", stage: 0, block: "", notes: [], operations: [], verification: null, delegates: [],
+    ...options.run,
+  };
+  const api = {
+    conversationId: "pstack-conversation",
+    taskId: 1 as TaskId,
+    snapshot: async (doc: unknown) => doc === LiveDoc
+      ? { run: { taskId: 1 as TaskId, inputs: [1], turns: 1, first: 1 } }
+      : { run },
+    entries: async () => ({ items: options.transcript ?? [], next: undefined }),
+  } as unknown as HookApi;
+  const hooks = createPstackWorkflowHooks({
+    taskId: "pstack-task", cwd: tmpdir(), active: () => true, settings: () => normalizePstackSettings({}),
+  });
+  return { hooks, api };
+}
+
+/**
+ * 循环守卫判定本轮收尾时，pstack 钩子必须保留模型正文与 stopReason，只追加非破坏性提示；
+ * 普通路径仍保持既有“正在继续”/unfinished 语义，blocked 分支照旧。
+ */
+async function testPstackAfterResponseRespectsSkipContinuation(): Promise<void> {
+  const nudges = [0, 1].map(index => ({
+    kind: "pi.user",
+    model: [{ role: "user" as const, content: `[MyBuddy pstack 1] nudge ${index}` }],
+  }));
+
+  // 跳过续跑 + continue 门：保留正文与 stopReason，只追加提示。
+  {
+    const { hooks, api } = pstackAfterResponseFixture();
+    const answer = pstackAnswer("模型原始答复");
+    // 运行时在钩子之前追加的客观账单必须原样保留，提示只能排在其后。
+    answer.content.push({ type: "text", text: "本轮客观账单：耗时约 1.0 分钟 / 1 轮" });
+    await hooks.afterResponse(answer, api, ctx, { skipContinuation: true });
+    assert.equal(answer.content.length, 3, "original content and ledger kept, one status hint appended");
+    assert.deepEqual(answer.content[0], { type: "text", text: "模型原始答复" });
+    assert.deepEqual(answer.content[1], { type: "text", text: "本轮客观账单：耗时约 1.0 分钟 / 1 轮" });
+    const hint = answer.content[2];
+    assert.ok(hint.type === "text" && hint.text.includes("[pstack]") && hint.text.includes("未继续自动续跑"));
+    assert.equal(answer.stopReason, "stop", "the skipped turn keeps the model's stopReason");
+    assert.equal(answer.errorMessage, undefined);
+  }
+
+  // 未跳过续跑 + continue 门：保持既有“正在继续”改写，由 onYield 发起续跑。
+  {
+    const { hooks, api } = pstackAfterResponseFixture();
+    const answer = pstackAnswer("模型原始答复");
+    await hooks.afterResponse(answer, api, ctx, { skipContinuation: false });
+    assert.equal(answer.content.length, 1);
+    assert.ok(answer.content[0].type === "text" && answer.content[0].text.includes("正在继续"));
+    assert.equal(answer.stopReason, "stop");
+  }
+
+  // 2 次 nudge 后仍未完成 + 跳过续跑：保留正文，不改 stopReason / errorMessage。
+  {
+    const { hooks, api } = pstackAfterResponseFixture({ transcript: nudges });
+    const answer = pstackAnswer("模型原始答复");
+    await hooks.afterResponse(answer, api, ctx, { skipContinuation: true });
+    assert.equal(answer.content.length, 2);
+    assert.deepEqual(answer.content[0], { type: "text", text: "模型原始答复" });
+    const hint = answer.content[1];
+    assert.ok(hint.type === "text" && hint.text.includes("[pstack]") && hint.text.includes("未继续自动续跑"));
+    assert.equal(answer.stopReason, "stop");
+    assert.equal(answer.errorMessage, undefined);
+  }
+
+  // 2 次 nudge 后仍未完成 + 正常路径：保留正文、追加明确提示，仍以 aborted 标记未完成。
+  {
+    const { hooks, api } = pstackAfterResponseFixture({ transcript: nudges });
+    const answer = pstackAnswer("模型原始答复");
+    await hooks.afterResponse(answer, api, ctx, { skipContinuation: false });
+    assert.equal(answer.content.length, 2);
+    assert.deepEqual(answer.content[0], { type: "text", text: "模型原始答复" });
+    const notice = answer.content[1];
+    assert.ok(notice.type === "text" && notice.text.includes("尚未通过完成检查"));
+    assert.equal(answer.stopReason, "aborted");
+    assert.ok(answer.errorMessage?.includes("尚未通过完成检查"));
+  }
+
+  // blocked 分支照旧整段替换为阻碍报告。
+  {
+    const { hooks, api } = pstackAfterResponseFixture({ run: { phase: "blocked", block: "等待用户选择仓库" } });
+    const answer = pstackAnswer("模型原始答复");
+    await hooks.afterResponse(answer, api, ctx, { skipContinuation: true });
+    assert.equal(answer.content.length, 1);
+    assert.ok(answer.content[0].type === "text" && answer.content[0].text.includes("等待用户选择仓库"));
+  }
 }
 
 /** 撞到轮次上限时，客观账单由运行时追加，不依赖模型转述。 */
@@ -630,32 +881,45 @@ function testOutwardPublishNeedsAFreshUserMessage(): void {
     "ordinary work stays inside the closing budget");
 }
 
-/** 调用成本必须在预算耗尽前可见，否则"一次只取一个事实"永远免费。 */
+/** 调用成本必须在预算耗尽前可见，且随 toolResult 持久落盘，不得走临时 user 消息打断前缀缓存。 */
 function testProgressCounterCadence(): void {
   const guard = new DurableToolLoopGuard();
   const call = (name: string) => ({ name: "bash", arguments: { command: `echo ${name}` } });
   for (let turn = 1; turn <= 9; turn += 1) {
     assert.equal(guard.beforeRequestNotice("c-prog", "r1", turn, 36, 1), undefined, `turn ${turn} must stay quiet`);
   }
-  for (const name of ["a", "b", "c"]) {
+  for (const name of ["a", "b"]) {
     guard.beforeTool("c-prog", "r1", call(name));
-    guard.afterTool("c-prog", "r1", call(name), okResult("ok"), false);
+    const res = guard.afterTool("c-prog", "r1", call(name), okResult("ok"), false);
+    assert.equal(res, undefined, "non-cadence turns do not attach progress note");
   }
-  const notice = guard.beforeRequestNotice("c-prog", "r1", 10, 36, 1);
-  assert.ok(notice?.includes(PROGRESS_TAG), "the 10th turn reports what the run has spent");
-  assert.ok(notice?.includes("第 10/36 轮"), "the report names the budget position");
-  assert.ok(notice?.includes("工具调用 3 次") && notice?.includes("bash×3"), "the report counts tool calls");
-  assert.ok(notice?.includes("已改文件 0 个"));
-  // 同一次请求被重试时不能让模型看到第二份计数。
-  assert.ok(!(guard.beforeRequestNotice("c-prog", "r1", 10, 36, 1)?.includes(PROGRESS_TAG) ?? false),
-    "one turn reports once");
+  // 第 10 轮 beforeRequestNotice 不得吐临时 PROGRESS_TAG（否则第 11 轮消失导致 prefix=false）。
+  assert.equal(guard.beforeRequestNotice("c-prog", "r1", 10, 36, 1), undefined,
+    "beforeRequestNotice must stay prefix-stable and not inject ephemeral progress user message");
+  guard.beforeTool("c-prog", "r1", call("c"));
+  const tenth = guard.afterTool("c-prog", "r1", call("c"), okResult("ok"), false);
+  const note = tenth?.output?.map(b => b.type === "text" ? b.text : "").join("\n");
+  assert.ok(note?.includes(PROGRESS_TAG), "the 10th turn attaches progress report to committed tool result");
+  assert.ok(note?.includes("第 10/36 轮"), "the report names the budget position");
+  assert.ok(note?.includes("工具调用 3 次") && note?.includes("bash×3"), "the report counts tool calls");
+  assert.ok(note?.includes("已改文件 0 个"));
+  // 同轮并行第二个工具或重试不得重复写第二份计数。
+  guard.beforeTool("c-prog", "r1", call("d"));
+  const tenthSecond = guard.afterTool("c-prog", "r1", call("d"), okResult("ok"), false);
+  assert.equal(tenthSecond, undefined, "one turn reports progress once");
   // DOTS / gateway 任务没有轮次上限，也要看得到成本。
-  assert.ok(guard.beforeRequestNotice("c-prog", "r1", 20, undefined, 1)?.includes("无轮次上限"));
+  assert.equal(guard.beforeRequestNotice("c-prog", "r1", 20, undefined, 1), undefined);
+  guard.beforeTool("c-prog", "r1", call("e"));
+  const twentieth = guard.afterTool("c-prog", "r1", call("e"), okResult("ok"), false);
+  const note20 = twentieth?.output?.map(b => b.type === "text" ? b.text : "").join("\n");
+  assert.ok(note20?.includes("无轮次上限"));
 }
 
 async function main(): Promise<void> {
   testDeterministicHostErrorClassificationAndFastBreak();
   console.log("PASS testDeterministicHostErrorClassificationAndFastBreak");
+  testSubagentModelConfigurationErrorsAreNonRetryable();
+  console.log("PASS testSubagentModelConfigurationErrorsAreNonRetryable");
   testIdenticalCallRepeatAndPollingAllowance();
   console.log("PASS testIdenticalCallRepeatAndPollingAllowance");
   testSameErrorStreakWithTweakedArgsAndInterleavedReads();
@@ -672,6 +936,8 @@ async function main(): Promise<void> {
   console.log("PASS testCallerSteerKeepsWorking");
   testEmptyErrorGenerationBreaker();
   console.log("PASS testEmptyErrorGenerationBreaker");
+  testSkipContinuationCoversGuardTerminalStates();
+  console.log("PASS testSkipContinuationCoversGuardTerminalStates");
   testBudgetBoundaryLedgerIsRuntimeAuthored();
   console.log("PASS testBudgetBoundaryLedgerIsRuntimeAuthored");
   testOutwardPublishNeedsAFreshUserMessage();
@@ -684,7 +950,9 @@ async function main(): Promise<void> {
   console.log("PASS testEndToEndRuntimeBudgetAndLoopGuard");
   await testInstallExtensionKeepsLoopState();
   console.log("PASS testInstallExtensionKeepsLoopState");
-  console.log("[durable-loop-guard] 15 behavior groups passed");
+  await testPstackAfterResponseRespectsSkipContinuation();
+  console.log("PASS testPstackAfterResponseRespectsSkipContinuation");
+  console.log("[durable-loop-guard] 18 behavior groups passed");
 }
 
 void main().catch(error => {

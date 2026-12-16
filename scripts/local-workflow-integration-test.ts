@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -78,6 +78,43 @@ const requests: string[] = [];
 // pstack 配置外置在 <mybuddyDir>/pstack.json；每个新任务装配 potato 时读取一次。
 const writePstackSettings = (settings?: unknown) =>
   writeFileSync(join(config, "pstack.json"), JSON.stringify(normalizePstackSettings(settings)));
+/**
+ * DurableLoopGuard appends runtime notices (`[PROGRESS]`, `[LOOP_GUARD]`, budget lines) as extra
+ * text blocks, so a `function_call_output` is the tool's JSON payload followed by those notes.
+ * Scan the leading complete JSON value (respecting strings and nesting) and ignore the tail.
+ */
+function parseToolOutputJson<T = any>(output: unknown): T | undefined {
+  const text = String(output);
+  const start = text.search(/\S/u);
+  if (start < 0 || (text[start] !== "{" && text[start] !== "[")) return undefined;
+  let depth = 0, inString = false, escaped = false;
+  for (let index = start; index < text.length; index++) {
+    const char = text[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') inString = true;
+    else if (char === "{" || char === "[") depth++;
+    else if (char === "}" || char === "]") {
+      depth--;
+      if (depth === 0) {
+        try { return JSON.parse(text.slice(start, index + 1)) as T; } catch { return undefined; }
+      }
+    }
+  }
+  return undefined;
+}
+const toolOutputs = (body: { input?: { type?: string; output?: unknown }[] }) =>
+  (body.input ?? []).filter(item => item.type === "function_call_output").map(item => String(item.output));
+type FixtureStep = [string, Record<string, unknown>] | null;
+type OrchestrationBoard = { order: string[]; units: { id: string; status: string }[]; inbox: unknown[] };
+type BlockedView = { phase?: string; block?: string; steps?: string[]; completed?: unknown[]; current?: { id?: string } };
+type DelegateReceipt = { models?: string[]; children?: string[] };
+type VerifyReceipt = { command?: string; passed?: boolean; exitCode?: number; outcome?: string };
+const verifyShell = process.platform === "win32" ? "powershell" : "bash";
 let parentRounds = 0;
 const workflowCalls: [string, Record<string, unknown>][] = [
   ["pstack_workflow", { action: "status" }],
@@ -105,6 +142,43 @@ const orchestrationCalls: [string, Record<string, unknown>][] = [
   ["pstack_orchestrate", { action: "status" }],
   ["pstack_workflow", { action: "block", note: "Waiting for the caller specification" }],
 ];
+// 零配置全链路：pstack.json 与 subagent.json 都不存在，bug-fix 剧本在同一个 prompt 里一次跑通。
+const zeroConfigSteps: FixtureStep[] = [
+  ["pstack_workflow", { action: "start", playbook: "bug-fix" }],
+  ["pstack_workflow", { action: "advance", stage: "reproduce", note: "Reproduced the missing receipt in the isolated fixture." }],
+  ["pstack_delegate", { role: "how-explorer", tasks: ["Inspect check.cjs and tested.txt for the missing receipt."] }],
+  ["pstack_workflow", { action: "advance", stage: "diagnose", note: "The explorer traced the missing receipt to tested.txt." }],
+  ["pstack_delegate", { role: "bug-fix", tasks: ["Record verified in tested.txt."] }],
+  ["write", { path: "tested.txt", content: "verified\n" }],
+  ["pstack_workflow", { action: "advance", stage: "fix", note: "Recorded the verified receipt." }],
+  ["pstack_workflow", { action: "verify", shell: verifyShell, command: "node --test check.cjs" }],
+  ["pstack_workflow", { action: "advance", stage: "verify", note: "The focused check passed on the current workspace." }],
+  ["pstack_workflow", { action: "advance", stage: "sequence", note: "The change is one independently verifiable unit." }],
+  ["pstack_workflow", { action: "advance", stage: "handoff", note: "Delivered the receipt and the check result." }],
+  ["pstack_workflow", { action: "complete" }],
+];
+let zeroConfigRound = 0;
+// 进行中热重载：第一轮 prompt 在 block 之后用 null 结束本轮；第二轮 prompt 从 resume 继续。
+const reloadSteps: FixtureStep[] = [
+  ["pstack_workflow", { action: "start", playbook: "bug-fix" }],
+  ["pstack_workflow", { action: "advance", stage: "reproduce", note: "Reproduced the missing receipt in the isolated fixture." }],
+  ["pstack_workflow", { action: "verify", shell: verifyShell, command: "sh check.sh" }],
+  ["pstack_delegate", { role: "how-explorer", tasks: ["Inspect check.cjs and tested.txt for the missing receipt."] }],
+  ["pstack_workflow", { action: "block", note: "Waiting for the configured check command and role models." }],
+  null,
+  ["pstack_workflow", { action: "resume" }],
+  ["pstack_delegate", { role: "how-explorer", tasks: ["Inspect check.cjs and tested.txt for the missing receipt."] }],
+  ["pstack_workflow", { action: "advance", stage: "diagnose", note: "The explorer traced the missing receipt to tested.txt." }],
+  ["pstack_delegate", { role: "bug-fix", tasks: ["Record verified in tested.txt."] }],
+  ["write", { path: "tested.txt", content: "verified\n" }],
+  ["pstack_workflow", { action: "advance", stage: "fix", note: "Recorded the verified receipt." }],
+  ["pstack_workflow", { action: "verify", shell: verifyShell, command: "sh check.sh" }],
+  ["pstack_workflow", { action: "advance", stage: "verify", note: "The configured check passed on the current workspace." }],
+  ["pstack_workflow", { action: "advance", stage: "sequence", note: "The change is one independently verifiable unit." }],
+  ["pstack_workflow", { action: "advance", stage: "handoff", note: "Delivered the receipt and the check result." }],
+  ["pstack_workflow", { action: "complete" }],
+];
+let reloadRound = 0;
 const childRounds = new Map<string, number>();
 const server = createServer(async (request, response) => {
   const chunks: Buffer[] = [];
@@ -114,6 +188,8 @@ const server = createServer(async (request, response) => {
   const body = JSON.parse(raw);
   let call: [string, Record<string, unknown>] | undefined;
   let answer = "CRON_ACTUAL_OK";
+  // pstack 工具只挂在 potato 父会话上；子代理请求没有 pstack_workflow，继续走下面的子代理/默认分支。
+  const parentTools = Array.isArray(body.tools) && body.tools.some((tool: { name?: string }) => tool.name === "pstack_workflow");
   const fixture = providerFixtureResponse(raw, body.model);
   const tagCase = /CODING_TAG_CASE_([a-z-]+)/.exec(raw)?.[1];
   if (tagCase) {
@@ -126,6 +202,14 @@ const server = createServer(async (request, response) => {
       return;
     }
     call=fixture.call; answer=fixture.answer ?? "";
+  } else if (parentTools && raw.includes("PSTACK_ZERO_CONFIG")) {
+    const step = zeroConfigSteps[zeroConfigRound++];
+    if (step) { call = step; answer = "Zero-config workflow step recorded."; }
+    else answer = "Zero-config workflow finished.";
+  } else if (parentTools && raw.includes("PSTACK_RELOAD")) {
+    const step = reloadSteps[reloadRound++];
+    if (step) { call = step; answer = "Reload workflow step recorded."; }
+    else answer = "Reload workflow paused.";
   } else if (body.model !== "cron") {
     // pstack 子代理：读一次真实文件，然后给出返回。
     const round = (childRounds.get(body.model) ?? 0) + 1;
@@ -278,8 +362,10 @@ try {
   const orchResults: string[] = requests.slice(startOrch).flatMap(raw => JSON.parse(raw).input ?? [])
     .filter(item => item.type === "function_call_output").map(item => item.output);
   assert(orchResults.some(s => s.includes("Unit prerequisites are unverified")), "dependent unit must not start early");
-  const board = orchResults.map(s => { try { return JSON.parse(s); } catch { return null; } }).find(value => value?.order?.length && value.units);
-  assert.deepEqual(board?.units.map((u: { id: string; status: string }) => [u.id, u.status]), [["parser", "verified"], ["client", "pending"]], orchResults.map(s => String(s).slice(0, 180)).join("\n"));
+  const board = orchResults.map(s => parseToolOutputJson<Partial<OrchestrationBoard>>(s))
+    .find((value): value is OrchestrationBoard => !!value && !!value.order?.length && Array.isArray(value.units) && Array.isArray(value.inbox));
+  assert.ok(board, orchResults.map(s => String(s).slice(0, 180)).join("\n"));
+  assert.deepEqual(board.units.map((u: { id: string; status: string }) => [u.id, u.status]), [["parser", "verified"], ["client", "pending"]]);
   assert.deepEqual(board.order, ["parser", "client"]); assert.deepEqual(board.inbox, []);
   assert(requests.slice(startOrch).some(raw => JSON.parse(raw).model === "observer"), "pstack.json must configure the dispatched worker model");
   assert.equal(childRounds.get("observer"), 2, "the dispatched worker reads the real file before returning");
@@ -319,7 +405,7 @@ try {
     const begin=requests.length;
     await agent.prompt({...request,taskId,text,modelId,userMessageId:taskId+"-in-"+initial,assistantMessageId:taskId+"-out-"+initial},{durableAdmissionOnly:false});
     return requests.slice(begin).filter(raw=>JSON.parse(raw).model===modelId.split("/").at(-1)).flatMap(raw=>JSON.parse(raw).input ?? [])
-      .filter(item=>item.type==="function_call_output").flatMap(item=>{try{return [JSON.parse(item.output)];}catch{return [];}});
+      .filter(item=>item.type==="function_call_output").flatMap(item=>{const parsed=parseToolOutputJson(item.output);return parsed===undefined?[]:[parsed];});
   },async()=>{await agent.releaseDurableTask("UNIT_PROVIDER_BOARD");});
   console.log("PASS stage and decision provider failures, atomic owner failure receipt, durable reopen and same-unit retry with zero internal retry budget");
 
@@ -357,6 +443,93 @@ try {
   assert(requiredBody.input.some((item: {type: string; name?: string}) => item.type === "function_call" && item.name === "pstack_workflow"));
   assert(requiredBody.input.some((item: {type: string; output?: unknown}) =>
     item.type === "function_call_output" && String(item.output).includes("要求 GitHub MCP")));
+
+  // 零配置全链路：pstack.json 与 subagent.json 都不存在时，potato 的 bug-fix 剧本仍应端到端跑通，
+  // 两组 pstack_delegate 真实派发，子代理模型走 subagent 原生默认链（宿主默认 fixture/cron）。
+  rmSync(join(config, "pstack.json"), { force: true });
+  rmSync(join(config, "subagent.json"), { force: true });
+  assert(!existsSync(join(config, "pstack.json")) && !existsSync(join(config, "subagent.json")),
+    "zero-config run starts without pstack.json or subagent.json");
+  const zeroRoot = workspaces.ensureTaskExecutionWorkspace("pstack-zero-config");
+  writeFileSync(join(zeroRoot, "check.cjs"), "const assert = require('node:assert/strict'); assert.equal(require('fs').readFileSync('tested.txt','utf8'), 'verified\\n'); console.log('HOST_RECEIPT_CHECK_PASSED');");
+  db.upsertTask({ id: "pstack-zero-config", title: "Zero-config bug fix", cwd: zeroRoot, ...selected, modelId: request.modelId, updatedAt: 1 });
+  const zeroBegin = requests.length;
+  await agent.prompt({ ...request, taskId: "pstack-zero-config", text: "PSTACK_ZERO_CONFIG 修复本地测试样例里的回执错误。",
+    userMessageId: "zero-config-input", assistantMessageId: "zero-config-output" }, { durableAdmissionOnly: false });
+  const zeroBodies = requests.slice(zeroBegin).map(raw => JSON.parse(raw));
+  const hasPstackTools = (body: { tools?: { name?: string }[] }) => !!body.tools?.some(tool => tool.name === "pstack_workflow");
+  const zeroParents = zeroBodies.filter(hasPstackTools), zeroChildren = zeroBodies.filter(body => !hasPstackTools(body));
+  assert.equal(zeroParents.length, zeroConfigSteps.length + 1, "the parent runs every scripted call then answers once");
+  assert.deepEqual(zeroParents.map(body => body.model), Array.from({ length: zeroParents.length }, () => "cron"));
+  assert.equal(zeroChildren.length, 2, "both pstack_delegate calls dispatch a real child conversation");
+  assert.deepEqual(zeroChildren.map(body => body.model), ["cron", "cron"], "children resolve through the native default chain without subagent.json");
+  const zeroFinalOutputs = toolOutputs(zeroParents.at(-1)!);
+  assert(zeroFinalOutputs.some(text => text.includes('"phase": "complete"')), "the zero-config workflow reaches completion");
+  assert(zeroFinalOutputs.some(text => text.includes('"outcome": "passed"') && text.includes("HOST_RECEIPT_CHECK_PASSED")),
+    "verification records the real shell receipt");
+  const zeroDelegates = zeroFinalOutputs.map(s => parseToolOutputJson<DelegateReceipt>(s))
+    .filter((value): value is { models: string[]; children: string[] } => Array.isArray(value?.models) && Array.isArray(value?.children));
+  assert.equal(zeroDelegates.length, 2, "each delegate call returns a child receipt");
+  assert.deepEqual(zeroDelegates.map(receipt => receipt.models), [["fixture/cron"], ["fixture/cron"]],
+    "delegate receipts record the native default model");
+  assert.equal(new Set(zeroDelegates.flatMap(receipt => receipt.children)).size, 2, "each dispatch owns an independent child conversation");
+  assert.equal(readFileSync(join(zeroRoot, "tested.txt"), "utf8"), "verified\n");
+  assert(!existsSync(join(config, "pstack.json")) && !existsSync(join(config, "subagent.json")),
+    "a zero-config run creates no configuration files");
+  await agent.releaseDurableTask("pstack-zero-config");
+  console.log("PASS zero-config bug-fix workflow without pstack.json or subagent.json: real native-default children, verify passed and complete");
+
+  // 进行中热重载：先写入把 how-explorer/bug-fix 指向未定义别名 fast 且没有 verificationCommands 的
+  // pstack.json；工作流进入 blocked 后更新配置，同一进程的同一运行无需重启即可恢复并完成。
+  writePstackSettings({ roles: { "how-explorer": { model: "fast", count: 1 }, "bug-fix": { model: "fast", count: 1 } } });
+  const reloadRoot = workspaces.ensureTaskExecutionWorkspace("pstack-reload");
+  writeFileSync(join(reloadRoot, "check.sh"), "#!/bin/sh\nset -eu\n[ \"$(cat tested.txt)\" = \"verified\" ]\n");
+  writeFileSync(join(reloadRoot, "tested.txt"), "old\n");
+  db.upsertTask({ id: "pstack-reload", title: "Hot reload bug fix", cwd: reloadRoot, ...selected, modelId: request.modelId, updatedAt: 1 });
+  const reloadFirstBegin = requests.length;
+  await agent.prompt({ ...request, taskId: "pstack-reload", text: "PSTACK_RELOAD 修复回执并复核验收命令。",
+    userMessageId: "reload-input-1", assistantMessageId: "reload-output-1" }, { durableAdmissionOnly: false });
+  const reloadFirstBodies = requests.slice(reloadFirstBegin).map(raw => JSON.parse(raw));
+  const reloadFirstParents = reloadFirstBodies.filter(hasPstackTools), reloadFirstChildren = reloadFirstBodies.filter(body => !hasPstackTools(body));
+  assert.equal(reloadFirstParents.length, 6, "five scripted calls plus the answer that ends the blocked prompt");
+  assert.equal(reloadFirstChildren.length, 0, "both initial dispatches are rejected before a child starts");
+  const reloadFirstOutputs = toolOutputs(reloadFirstParents.at(-1)!);
+  assert(reloadFirstOutputs.some(text => text.includes("verificationCommands")),
+    "verify rejects the unconfigured custom command with the verificationCommands hint");
+  assert(reloadFirstOutputs.some(text => text.includes("未在 subagent.json 定义角色别名 fast")),
+    "delegate rejects the undefined model alias fast");
+  const blocked = reloadFirstOutputs.map(s => parseToolOutputJson<BlockedView>(s)).find(value => value?.phase === "blocked");
+  assert.ok(blocked, "the workflow records a blocked phase");
+  assert.equal(blocked.block, "Waiting for the configured check command and role models.");
+  assert.equal(blocked.steps?.indexOf(blocked.current?.id ?? ""), 1, "the run is blocked at stage 1 (diagnose)");
+  assert.equal(blocked.completed?.length, 1, "only reproduce was recorded before the block");
+
+  writePstackSettings({
+    roles: { "how-explorer": { model: "fixture/observer", count: 1 }, "bug-fix": { model: "fixture/observer", count: 1 } },
+    skills: { "poteto-mode": { parameters: { verificationCommands: "sh check.sh" } } },
+  });
+  const reloadSecondBegin = requests.length;
+  await agent.prompt({ ...request, taskId: "pstack-reload", text: "PSTACK_RELOAD 配置已更新，继续完成修复。",
+    userMessageId: "reload-input-2", assistantMessageId: "reload-output-2" }, { durableAdmissionOnly: false });
+  const reloadSecondBodies = requests.slice(reloadSecondBegin).map(raw => JSON.parse(raw));
+  const reloadSecondParents = reloadSecondBodies.filter(hasPstackTools), reloadSecondChildren = reloadSecondBodies.filter(body => !hasPstackTools(body));
+  assert.equal(reloadSecondParents.length, 12, "resume plus ten more scripted calls and the final answer");
+  assert.equal(reloadSecondChildren.length, 2, "both roles dispatch after the in-flight config update");
+  assert.deepEqual(reloadSecondChildren.map(body => body.model), ["observer", "observer"], "children use the updated fixture/observer model");
+  const reloadSecondOutputs = toolOutputs(reloadSecondParents.at(-1)!);
+  assert(reloadSecondOutputs.some(text => text.includes('"phase": "complete"')), "the same run completes without a restart");
+  const verifyReceipt = reloadSecondOutputs.map(s => parseToolOutputJson<VerifyReceipt>(s)).find(value => value?.command === "sh check.sh");
+  assert.ok(verifyReceipt, "the configured custom command returns a real verification receipt");
+  assert.equal(verifyReceipt.passed, true);
+  assert.equal(verifyReceipt.outcome, "passed");
+  assert.equal(verifyReceipt.exitCode, 0);
+  const reloadDelegates = reloadSecondOutputs.map(s => parseToolOutputJson<DelegateReceipt>(s))
+    .filter((value): value is { models: string[]; children: string[] } => Array.isArray(value?.models) && Array.isArray(value?.children));
+  assert.equal(reloadDelegates.length, 2, "both stages return a child receipt after the hot reload");
+  assert.deepEqual(reloadDelegates.map(receipt => receipt.models), [["fixture/observer"], ["fixture/observer"]]);
+  assert.equal(readFileSync(join(reloadRoot, "tested.txt"), "utf8"), "verified\n");
+  await agent.releaseDurableTask("pstack-reload");
+  console.log("PASS in-flight pstack.json hot reload: blocked run resumes without restart, live roles and verificationCommands complete it");
   console.log("PASS potato-only pstack activation, real status→start→read→verify→complete loop, orchestration evidence, provider recovery, tag matrix, and GitHub binding only after opt-in");
 } finally {
   cron.stop();

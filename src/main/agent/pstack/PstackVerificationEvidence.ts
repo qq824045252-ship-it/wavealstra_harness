@@ -72,6 +72,7 @@ export function verificationOutcome(before: MeasuredWorkspace, after: MeasuredWo
     const changedPaths = [...new Set([...before.paths, ...after.paths])]
       .filter(path => before.fileDigests.get(path) !== after.fileDigests.get(path)).slice(0, 12);
     return { outcome: "workspace_changed", changedPaths, error: "The check exited successfully. The workspace changed while it ran. " +
+      "If the check generated build or test artifacts, clean them or exclude them (for example with .gitignore) before verifying. " +
       (changedPaths.length ? "Inspect the changed paths before checking a stable snapshot. " + changedPaths.join(", ") :
         "Inspect concurrent workspace changes before checking a stable snapshot.") };
   }
@@ -157,19 +158,6 @@ export function passedCurrentCheck(check: WorkflowRun["verification"], workspace
 
 export function latestCheck(run: WorkflowRun): WorkflowRun["verification"] {
   return run.checkReceipts?.at(-1) ?? run.verification;
-}
-
-export function verificationEvidenceKey(checks: readonly ReviewCheck[]): string {
-  return checks.map(check => check.toolTaskId).join(",");
-}
-
-export function reviewMatchesVerification(run: WorkflowRun, workspace: MeasuredWorkspace, entries: readonly EntryRecord[],
-  checkoutSha?: string): boolean {
-  const review = run.review;
-  return !!review && workspace.coverageComplete &&
-    (review.checkoutSha === undefined || review.checkoutSha === (checkoutSha ?? null)) &&
-    (review.verificationKey === undefined ||
-      review.verificationKey === verificationEvidenceKey(currentVerificationEvidence(run, workspace.fingerprint, entries, checkoutSha)));
 }
 
 function object(value: unknown): value is Record<string, unknown> { return !!value && typeof value === "object"; }

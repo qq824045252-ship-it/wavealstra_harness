@@ -3,7 +3,7 @@ import type { ChatMessageDto, TaskHistoryDto } from "../../../../../shared/agent
 import type { AppContext } from "../context";
 import { durableTaskStatus, type DurableBotHistory } from "../../../../../shared/durable-bot";
 import type { ChatMessage, Task } from "../../../types";
-import { durableMessageToChatMessage, historyMessageToChatMessage } from "../messages/historyMapper";
+import { durableMessageToChatMessage, historyMessageToChatMessage, insertChronologically } from "../messages/historyMapper";
 import { taskTitleFromFirstMessage } from "../messages/promptDisplay";
 import { advanceActivity } from "../../../../../../shared/src/activity-time";
 import { hydrateTaskMetadataFromDb } from "./taskHydration";
@@ -85,10 +85,11 @@ export function mergeExternalAgentHistoryMessages(
     .map((message) => historyMessageToChatMessage(message));
   if (!missing.length) return;
   context.set((state) => ({
-    tasks: state.tasks.map((item) => item.id !== taskId ? item : {
-      ...item,
-      messages: [...item.messages, ...missing]
-        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)),
+    tasks: state.tasks.map((item) => {
+      if (item.id !== taskId) return item;
+      const nextMessages = [...item.messages];
+      for (const message of missing) insertChronologically(nextMessages, message);
+      return { ...item, messages: nextMessages };
     }),
   }));
 }
@@ -122,19 +123,17 @@ export function projectDurableHistory(storeContext: AppContext, taskId: string, 
     const projectedIds = new Set(messages.map(message => message.id));
     for (const previous of known?.messages ?? []) {
       if (!previous.interactions?.length || projectedIds.has(previous.id)) continue;
-      const next = messages.findIndex(message => message.createdAt > previous.createdAt);
-      messages.splice(next < 0 ? messages.length : next, 0, { ...previous, streaming: false });
+      insertChronologically(messages, { ...previous, streaming: false });
     }
   }
   // ACP 消息不属于 Durable journal：快照投影会整体替换 messages，
-  // 这里把上一版里仍有效的 ACP 用户/助手消息原样保留（含 streaming 状态），
-  // 否则每次 durable snapshot 或切任务读历史都会把 ACP 对话抹掉。
+  // 这里把上一版里仍有效的 ACP 用户/助手消息按时间戳插回（含 streaming 状态），
+  // 保持 Durable snapshot.messages 的 journal 顺序不被重排。
   for (const previous of known?.messages ?? []) {
     if (!isExternalAgentMessage(previous)) continue;
     if (messages.some((message) => message.id === previous.id)) continue;
-    messages.push(previous);
+    insertChronologically(messages, previous);
   }
-  messages.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   set((state) => {
     const prior = state.tasks.find((task) => task.id === taskId);
     const localInputs = prior?.botPendingSubmissions;

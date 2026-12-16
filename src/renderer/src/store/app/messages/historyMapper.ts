@@ -47,3 +47,21 @@ export function durableMessageToChatMessage(message: ChatMessageDto): ChatMessag
   return { ...row, presentationKey: message.presentationKey, generationStats: message.generationStats, streaming: message.streaming,
     blocks: message.role === "assistant" ? row.blocks.filter(block => block.type !== "text") : row.blocks };
 }
+
+/**
+ * 按 createdAt 将单条非 Durable 消息插到末尾，绝不重排已有 Durable 消息之间的权威 journal 相对顺序。
+ * 从尾部往回找最后一个不晚于 item 的消息：早期历史里个别时钟回拨/校时的异常时间戳
+ * 不会把新消息挿到它前面，新消息仍落在正确的近期时间槽位。
+ */
+export function insertChronologically<T extends { createdAt: number }>(
+  messages: T[],
+  item: T,
+): void {
+  let index = messages.length;
+  while (index > 0) {
+    const previous = messages[index - 1];
+    if (previous === undefined || previous.createdAt <= item.createdAt) break;
+    index -= 1;
+  }
+  messages.splice(index, 0, item);
+}

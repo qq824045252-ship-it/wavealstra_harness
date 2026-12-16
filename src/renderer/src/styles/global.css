@@ -3938,7 +3938,8 @@ html[data-theme="dark"] .task-ref-chip {
 }
 
 .text-prompt-field input,
-.text-prompt-field textarea {
+.text-prompt-field textarea,
+.text-prompt-field select {
   width: 100%;
   box-sizing: border-box;
   border: 1px solid var(--border);
@@ -3949,9 +3950,16 @@ html[data-theme="dark"] .task-ref-chip {
   outline: none;
 }
 
-.text-prompt-field input {
+.text-prompt-field input,
+.text-prompt-field select {
   height: 36px;
   padding: 0 10px;
+}
+
+.text-prompt-field select {
+  appearance: none;
+  cursor: pointer;
+  color-scheme: inherit;
 }
 
 .text-prompt-field textarea {
@@ -3962,7 +3970,8 @@ html[data-theme="dark"] .task-ref-chip {
 }
 
 .text-prompt-field input:focus,
-.text-prompt-field textarea:focus {
+.text-prompt-field textarea:focus,
+.text-prompt-field select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent);
 }

@@ -241,6 +241,9 @@ const ExecutionFields = {
     effort: Type.Optional(Type.String({ minLength: 1 })),
     budgetTokens: Type.Optional(Type.Integer({ minimum: 1 })),
   }, { additionalProperties: false, description: "Native reasoning preference. Unsupported or lossy subprocess settings fail explicitly." })),
+  reasoningFallback: Type.Optional(Type.Boolean({
+    description: "Prefer-only reasoning fallback. When true, a reasoning preference the target model cannot honor losslessly falls back to that model's default reasoning with a diagnostic instead of failing the dispatch. Explicit reasoning still takes precedence when supported; defaults to false (strict).",
+  })),
   isolation: Type.Optional(StringEnum(["auto", "shared", "worktree"] as const, { description: "auto isolates a parallel write-capable dispatch that can run more than one child in retained Git worktrees. worktree requires a clean repository. shared explicitly opts into the supplied cwd. Single tasks, chain steps, read-only tool sets and one-child dispatches use the supplied cwd under auto." })),
 };
 

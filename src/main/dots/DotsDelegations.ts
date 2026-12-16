@@ -6,6 +6,7 @@ import type { DotsAssistantReply, DotsDelegation, DotsDependencyWait, DotsReplyO
 import type { ReplyCitation } from "../../shared/chat-reply-content";
 import { DOTS_TASK_ID } from "../../shared/dots";
 import { DotsReplyOutbox, type AppendDotsReply, type DotsFollowup } from "./DotsReplyOutbox";
+import { extractLivePreview } from "./DotsLivePreview";
 import { readDotsWorkerOutcome } from "./DotsWorkerOutcome";
 
 export const dotsDelegationScopeMatches = `t.space_id IS d.space_id AND s.path IS d.space_path
@@ -424,10 +425,11 @@ export class DotsDelegations {
     const state = patch.type === "durable_snapshot" ? patch.snapshot : patch.type === "durable_delta" ? patch.delta.state : undefined;
     const rows = patch.type === "durable_snapshot" ? patch.snapshot.messages : patch.type === "durable_delta" ? patch.delta.upserts : [];
     if (this.sampleIntervalMs) {
-      const live = rows.filter(row => row.dotsWorkerOutput && row.text.trim()).at(-1);
-      if (live?.dotsWorkerOutput) {
-        const { operationId, generationId } = live.dotsWorkerOutput;
-        this.showOutput(operationId, generationId, live.text, true);
+      const live = rows.map(row => ({ row, preview: row.dotsWorkerOutput ? extractLivePreview(row) : "" }))
+        .filter(entry => Boolean(entry.preview)).at(-1);
+      if (live?.row.dotsWorkerOutput) {
+        const { operationId, generationId } = live.row.dotsWorkerOutput;
+        this.showOutput(operationId, generationId, live.preview, true);
       }
     }
     const checkpoint = rows.some(row => row.dotsWorkerProgress);

@@ -1,4 +1,4 @@
-import { resolvePstackRole, type PstackSettings } from "../../../shared/pstack";
+import { pstackEffortIsBudgetDerived, resolvePstackRole, type PstackSettings } from "../../../shared/pstack";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { observedModelFamily } from "./PstackAttention";
 import { createHash } from "node:crypto";
@@ -158,11 +158,13 @@ export function contestDispatch(run: WorkflowRun, stage: string, role: string, t
   const task = prev ? judgingBrief(contest, prev) : phase.eval ? contest.prompt : tasks[0];
   if (!task?.trim()) throw Error("Freeze the shared assignment first.");
   const config = resolvePstackRole(settings, role), count = judging ? 1 : config.count;
+  const preferEffort = pstackEffortIsBudgetDerived(settings, role);
   const items = Array.from({ length: count }, () => {
     const item: JsonObject = { agent: judging ? readerRole : phase.eval ? authorRole : "pstack-arena-runners", task, cwd,
       isolation: judging || phase.eval ? "shared" : config.isolation };
     if (config.effort === "off") item.reasoning = { enabled: false };
     else if (config.effort !== "default") item.reasoning = { effort: config.effort };
+    if (preferEffort && item.reasoning !== undefined) item.reasoningFallback = true;
     return item;
   });
   return { args: count === 1 ? items[0] : { tasks: items }, count, privatePrompt: judging || phase.eval ? task : undefined, check(models: string[], answers: string[]) {

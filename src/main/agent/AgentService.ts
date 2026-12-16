@@ -1934,6 +1934,23 @@ export class AgentService {
         if (request.reasoningPreference && request.reasoningPreferenceModelId === id) return this.nativeReasoningLevel(model, request.reasoningPreference);
         return createAgentSettingsManager(task.cwd ?? this.resolveTaskExecutionWorkspaceCwd(task.id), getMyBuddyDir()).getModelThinkingLevel(model.provider, model.id);
       },
+      projectLiveToolArtifact: async (taskId, messageId, tool, cwd) => {
+        const target = argsPathOf(tool.detail) ?? argsPathOf(tool.summary) ?? tool.summary;
+        if (!target) return;
+        try {
+          const file = resolve(cwd, target);
+          if (!existsSync(file) || !statSync(file).isFile()) return;
+          // rootDir 取消息所在工作区（与回合末 diff 的事件根一致），工作区外的文件才退回文件目录。
+          const rootDir = isPathInsideOrEqual(cwd, file) ? cwd : dirname(file);
+          const known = this.artifactService?.findByEntryFile(taskId, file);
+          await this.emitArtifactFile(taskId, messageId, rootDir, file, tool.id);
+          // 同一轮内二次 write/edit 同一文件：已注册产物必须 version++ 并广播，
+          // 否则右栏预览会停在首次登记时的内容，直到整轮结束才刷新。
+          if (known) {
+            await this.artifactCoordinator?.onWorkspaceChanged({ taskId, cwd: rootDir, changedFiles: [file] });
+          }
+        } catch { /* Non-file results remain visible verbatim in the Durable transcript. */ }
+      },
       projectArtifacts: async (taskId, snapshot, before, cwd, messageWorkspaces) => {
         const messageId = snapshot.messages.filter(message => message.role === "assistant" && !message.dotsProactive).at(-1)?.id;
         if (!messageId) return;
@@ -1941,11 +1958,13 @@ export class AgentService {
         // Native tool records also expose outputs outside the workspace or beyond scan limits.
         // Their containing directory is display metadata, never an execution permission grant.
         for (const message of snapshot.messages) for (const tool of message.tools ?? []) {
-          if (tool.status !== "success" || !["write", "edit"].includes(tool.tool)) continue;
+          if (tool.status !== "success" || !["write", "edit", "register_artifact", "office_document_create"].includes(tool.tool)) continue;
           const target = argsPathOf(tool.detail) ?? argsPathOf(tool.summary) ?? tool.summary;
           try {
-            const file = resolve(messageWorkspaces?.get(message.id) ?? cwd, target);
-            if (existsSync(file) && statSync(file).isFile()) await this.emitArtifactFile(taskId, message.id, dirname(file), file, tool.id);
+            const messageCwd = messageWorkspaces?.get(message.id) ?? cwd;
+            const file = resolve(messageCwd, target);
+            const rootDir = isPathInsideOrEqual(messageCwd, file) ? messageCwd : dirname(file);
+            if (existsSync(file) && statSync(file).isFile()) await this.emitArtifactFile(taskId, message.id, rootDir, file, tool.id);
           } catch { /* Non-file results remain visible verbatim in the Durable transcript. */ }
         }
         for (const message of snapshot.messages) for (const artifact of message.artifacts ?? []) {
@@ -2187,9 +2206,10 @@ export class AgentService {
     const pstackTag = task.welcomeMode === "coding" && task.modePresetId === POTATO_TAG_ID;
     const workflowSettings = pstackTag ? loadPstackSettings(getMyBuddyDir()) : undefined;
     const workflow = workflowSettings && (await import("./pstack/PstackWorkflow")).createPstackWorkflow({
-      // 每次工具调用都重读外置配置：改完 pstack.json，下一次 status/start 就用新配置；
-      // 已启动的运行沿用 start 时写进 run.config 的快照。
+      // 每次工具调用都重读外置配置：协议、评测与路径参数在 start 时冻结进 run.config，
+      // 进行中的运行仍热读 pstack.json 的角色模型、推理预算、排除模型与验收命令。
       taskId: task.id, cwd, settings: () => loadPstackSettings(getMyBuddyDir()),
+      subagentEnabled: () => this.builtinCapabilities.config().subagent.enabled,
       tag: resolveModePreset(this.modeProfiles.getProfile("coding").policy, task.modePresetId),
       active: () => this.pstackActive(this.db.getTask(task.id)),
       githubAvailable: () => this.durableAssembly(this.db.getTask(task.id) ?? task).mcpFilter.enabled.includes("github"),
@@ -2306,7 +2326,7 @@ export class AgentService {
     return { ...domain, foregroundHooks: workflow, toolHooks, tools: [...domain.tools, ...workflow?.tools ?? [], ...workerNotes, ...workerTools, ...projectVerification,
       ...createDurableSubagentTools({ taskId: task.id, cwd, models: this.durableModels!, permissionMode: getPermissionMode,
         observedUsage: id => this.taskDiagnostics.usageForConversation(task.id, id),
-        ...(workflowSettings && (await import("./PstackDispatch")).pstackSubagentOptions(task.id, workflowSettings)),
+        ...(workflowSettings && (await import("./PstackDispatch")).pstackSubagentOptions(task.id, () => loadPstackSettings(getMyBuddyDir()))),
         workBinding: () => this.workService.repo.bindingForTask(task.id),
         readOnlyWorkspace: readOnlyTag,
         allowGitBranchOrWorktree: () => !readOnlyTag,
@@ -4397,7 +4417,9 @@ export class AgentService {
     const nextApp = this.settingsStore.write(productPartial);
     const beforePolicy = resolveDotsPreferences(previous.dotsSettings);
     const afterPolicy = resolveDotsPreferences(nextApp.dotsSettings);
-    if (beforePolicy.followupMode !== afterPolicy.followupMode || JSON.stringify(beforePolicy.spaceIds) !== JSON.stringify(afterPolicy.spaceIds)) {
+    if (beforePolicy.followupMode !== afterPolicy.followupMode
+      || beforePolicy.summaryIntervalSeconds !== afterPolicy.summaryIntervalSeconds
+      || JSON.stringify(beforePolicy.spaceIds) !== JSON.stringify(afterPolicy.spaceIds)) {
       this.localWorkflow?.cron.refreshDotsPolicy();
       this.dotsActions?.preferencesChanged();
       this.goalContinuations.refreshPolicy();
@@ -5435,6 +5457,10 @@ export class AgentService {
     );
   }
 
+  liveTaskSnapshot(taskId: string): DurableBotSnapshot | undefined {
+    return this.durableBots?.liveSnapshot(taskId);
+  }
+
   /** 托盘「正在运行」用：durable 运行时在跑/排队、正在打开或正在手动压缩的会话 id。 */
   listRunningTaskIds(): string[] {
     const ids = new Set(this.promptExecution.runningTaskIds());
@@ -5517,25 +5543,53 @@ export class AgentService {
     return { title: clean.slice(0, 40) };
   }
 
+  private readonly predictionBackoffUntil = new Map<string, number>();
+  private readonly predictionTimeoutStreak = new Map<string, number>();
+
+  private isPredictionBackedOff(modelKey: string): boolean {
+    return (this.predictionBackoffUntil.get(modelKey) ?? 0) > Date.now();
+  }
+
+  private recordPredictionTimeout(modelKey: string): void {
+    const streak = (this.predictionTimeoutStreak.get(modelKey) ?? 0) + 1;
+    this.predictionTimeoutStreak.set(modelKey, streak);
+    // 60s -> 180s -> 540s -> 600s cap: prevents hammering a slow gateway with doomed 3s/4.5s requests.
+    const cooldownMs = Math.min(10 * 60_000, 60_000 * Math.pow(3, streak - 1));
+    this.predictionBackoffUntil.set(modelKey, Date.now() + cooldownMs);
+  }
+
+  private clearPredictionBackoff(modelKey: string): void {
+    this.predictionTimeoutStreak.delete(modelKey);
+    this.predictionBackoffUntil.delete(modelKey);
+  }
+
   /**
    * 输入框幽灵文字预测（纯瞬时、无持久会话、不碰主对话 KV Cache）：
    * - 优先选配置的预测模型，其次自动挑选轻量快速模型，再退回当前对话模型；
-   * - 任何超时或失败均静默返回空串，绝不打断用户输入。
+   * - 任何超时或失败均静默返回空串，绝不打断用户输入；超时触发退避，避免持续灌发必败请求。
    */
   async predictInput(req: InputPredictionRequest): Promise<InputPredictionResult> {
     const settings = this.getAppSettings();
     if (settings.inputPredictionEnabled === false) return { suggestion: "" };
     if (!this.modelRuntime) return { suggestion: "" };
+    let activeModelKey: string | undefined;
+    // 部分适配器把本地超时包装成 stopReason="error"，只看 stopReason 会漏掉退避；
+    // 直接检查自己的 AbortSignal 才 100% 准确地知道这次是不是本地超时。
+    let timeoutSignal: AbortSignal | undefined;
     try {
       const draft = (req.draft ?? "").slice(-400);
       const isInline = req.mode === "inline" && draft.length > 0;
       // 回合结束的空输入框优先复用主会话只读热缓存 Fork（100% 复用原 system/tools/messages 前缀）。
       if (!isInline && !settings.inputPredictionModelId && req.taskId) {
         const forked = await this.predictNextTurnFromHotCacheFork(req.taskId);
-        if (forked) return { suggestion: forked };
+        if (forked.suggestion) return { suggestion: forked.suggestion };
+        // 热缓存 Fork 超时/退避时直接放弃本轮预测，避免紧接着再发第二条必超时的冷请求。
+        if (forked.aborted) return { suggestion: "" };
       }
       const model = await this.resolvePredictionModel(settings.inputPredictionModelId, req.modelId);
       if (!model) return { suggestion: "" };
+      activeModelKey = `${model.provider}/${model.id}`;
+      if (this.isPredictionBackedOff(activeModelKey)) return { suggestion: "" };
       const recent = (req.recentMessages ?? [])
         .slice(-6)
         .map((m) => `${m.role === "user" ? "用户" : "助手"}：${String(m.text ?? "").trim().slice(-600)}`)
@@ -5554,9 +5608,14 @@ export class AgentService {
           systemPrompt,
           messages: [{ role: "user", content: userPrompt, timestamp: Date.now() }],
         },
-        { signal: AbortSignal.timeout(3_000), maxTokens: 512, cacheRetention: "none" },
+        { signal: timeoutSignal = AbortSignal.timeout(3_000), maxTokens: 512, cacheRetention: "none" },
       );
-      if (response.stopReason === "error" || response.stopReason === "aborted") return { suggestion: "" };
+      if (response.stopReason === "aborted" || timeoutSignal.aborted) {
+        this.recordPredictionTimeout(activeModelKey);
+        return { suggestion: "" };
+      }
+      if (response.stopReason === "error") return { suggestion: "" };
+      this.clearPredictionBackoff(activeModelKey);
       let raw = response.content
         .filter((part) => part.type === "text")
         .map((part) => (part.type === "text" ? part.text : ""))
@@ -5573,20 +5632,26 @@ export class AgentService {
       }
       if (!raw.trim()) return { suggestion: "" };
       return { suggestion: raw.length > 120 ? raw.slice(0, 120) : raw };
-    } catch {
+    } catch (error) {
+      if (activeModelKey && (timeoutSignal?.aborted || (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")))) {
+        this.recordPredictionTimeout(activeModelKey);
+      }
       return { suggestion: "" };
     }
   }
 
   /** 复用主会话刚热好的 KV Cache 做只读 Fork；重思考或过冷时返回空串，由调用方降级。 */
-  private async predictNextTurnFromHotCacheFork(taskId: string): Promise<string> {
-    if (!this.modelRuntime) return "";
+  private async predictNextTurnFromHotCacheFork(taskId: string): Promise<{ suggestion: string; aborted?: boolean }> {
+    if (!this.modelRuntime) return { suggestion: "" };
     const fork = this.durableBots?.livePredictionFork(taskId);
-    if (!fork) return "";
+    if (!fork) return { suggestion: "" };
+    const forkModelKey = `${fork.model.provider}/${fork.model.id}`;
+    if (this.isPredictionBackedOff(forkModelKey)) return { suggestion: "", aborted: true };
     const isDeepSeek = /deepseek/i.test(fork.model.provider) || /deepseek/i.test(fork.model.id);
     const maxAgeMs = isDeepSeek ? 20 * 60 * 60_000 : 10 * 60_000;
-    if (Date.now() - fork.capturedAt > maxAgeMs) return "";
-    if (fork.reasoning === "high" || fork.reasoning === "xhigh") return "";
+    if (Date.now() - fork.capturedAt > maxAgeMs) return { suggestion: "" };
+    if (fork.reasoning === "high" || fork.reasoning === "xhigh") return { suggestion: "" };
+    let timeoutSignal: AbortSignal | undefined;
     try {
       const response = await this.modelRuntime.completeSimple(
         fork.model,
@@ -5603,13 +5668,18 @@ export class AgentService {
           ],
         },
         {
-          signal: AbortSignal.timeout(4_500),
+          signal: timeoutSignal = AbortSignal.timeout(4_500),
           maxTokens: 512,
           cacheRetention: "none",
           ...(fork.reasoning ? { reasoning: fork.reasoning } : {}),
         },
       );
-      if (response.stopReason === "error" || response.stopReason === "aborted") return "";
+      if (response.stopReason === "aborted" || timeoutSignal.aborted) {
+        this.recordPredictionTimeout(forkModelKey);
+        return { suggestion: "", aborted: true };
+      }
+      if (response.stopReason === "error") return { suggestion: "" };
+      this.clearPredictionBackoff(forkModelKey);
       const raw = response.content
         .filter((part) => part.type === "text")
         .map((part) => (part.type === "text" ? part.text : ""))
@@ -5618,10 +5688,14 @@ export class AgentService {
         .replace(/^[「『“‘"']+|[」』”’"']+$/g, "")
         .replace(/^(?:下一句|建议|预测|用户)[:：]\s*/, "")
         .trim();
-      if (!raw) return "";
-      return raw.length > 120 ? raw.slice(0, 120) : raw;
-    } catch {
-      return "";
+      if (!raw) return { suggestion: "" };
+      return { suggestion: raw.length > 120 ? raw.slice(0, 120) : raw };
+    } catch (error) {
+      if (timeoutSignal?.aborted || (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"))) {
+        this.recordPredictionTimeout(forkModelKey);
+        return { suggestion: "", aborted: true };
+      }
+      return { suggestion: "" };
     }
   }
 
@@ -6860,6 +6934,14 @@ export class AgentService {
       const existing = this.artifactService?.findByEntryFile(taskId, filePath);
       if (existing) {
         artifactId = existing.id;
+        // 运行中通过 live tool projection 登记的产物最初挂在 durable-live-* 上；定稿后收敛到持久 durable-* ID。
+        if (messageId && !messageId.startsWith("durable-live-") && existing.createdByMessageId?.startsWith("durable-live-")) {
+          try {
+            this.artifactService?.settleLiveProducerMessage(taskId, existing.id, messageId);
+          } catch (err) {
+            console.warn("[AgentService] settleLiveProducerMessage failed", err);
+          }
+        }
         // P1：已存在 → 幂等 updated ref（tool 即时事件与回合末 snapshot 可重复调用）
         if (messageId) {
           try {

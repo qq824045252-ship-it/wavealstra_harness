@@ -145,7 +145,11 @@ try {
       assert(last.content.some(p => p.type === "text" && p.text === "真实索引"));
       return text("已找到索引");
     }
-    const body = last?.role === "user" && typeof last.content === "string" ? last.content : "";
+    const body = last?.role === "user"
+      ? (typeof last.content === "string"
+        ? last.content
+        : last.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n"))
+      : "";
     const offered = body.match(/本任务曾在 "([^"]+)" 成功读取同名文件/);
     const path = offered?.[1] ?? (last?.role === "toolResult" ? "docs/index.txt" : "index.txt");
     indexReads.push(path);

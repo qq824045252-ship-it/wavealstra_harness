@@ -8,7 +8,7 @@ export const MAX_CONCURRENCY = 100;
 const ModelId = Type.String({ pattern: "^[^\\s/]+/[^\\s]+$" });
 export const SubagentExecutionPolicySchema = Type.Object({
   allowedModels: Type.Optional(Type.Array(ModelId, { uniqueItems: true })),
-  roles: Type.Optional(Type.Record(Type.String({ pattern: "^(?!(?:auto|inherit-parent|__proto__|constructor|prototype)$)[a-zA-Z0-9_-]+$" }), Type.Array(ModelId, { uniqueItems: true }), { additionalProperties: false })),
+  roles: Type.Optional(Type.Record(Type.String({ pattern: "^(?!(?:auto|inherit-parent|default|__proto__|constructor|prototype)$)[a-zA-Z0-9_-]+$" }), Type.Array(ModelId, { uniqueItems: true }), { additionalProperties: false })),
   timeoutMs: Type.Optional(Type.Integer({ minimum: 1000, maximum: MAX_SUBAGENT_TIMEOUT_MS })),
   timeoutPolicy: Type.Optional(Type.Union([Type.Literal("fixed"), Type.Literal("allow-override")])),
 });

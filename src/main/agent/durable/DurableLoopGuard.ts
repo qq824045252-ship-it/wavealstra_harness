@@ -70,6 +70,40 @@ const NON_RETRYABLE_HOST_RULES: readonly NonRetryableRule[] = [
   { pattern: /当前任务工具(?:已)?不可用/u, reason: "当前任务未开启或已禁用该工具" },
   { pattern: /独立 Bot 模式已移除/u, reason: "独立 Bot 执行模式已移除" },
   { pattern: /历史证据渲染版本或来源不匹配|历史 Memory 正文校验失败|无法验证历史资料的访问范围/u, reason: "历史上下文证据校验失败" },
+  // 子代理模型/角色配置错误是确定性的：同一调用重试多少次都得到同一个错误，只有改 pstack.json /
+  // subagent.json / 模型设置才能恢复。只收录明确的配置或能力错误，不涵盖临时不可用与普通运行失败。
+  {
+    pattern: /Subagent\s+model\s+must\s+be\s+an\s+explicit\s+provider\/id\s+reference/iu,
+    reason: "子代理模型引用不是 provider/id 形式（需修正 pstack.json/subagent.json 或模型配置），重试同一调用不会成功",
+  },
+  {
+    pattern: /Subagent\s+model\s+(?:.+?\s+)?is\s+not\s+a\s+defined\s+role\s+alias/iu,
+    reason: "子代理模型角色别名未定义（需修正 subagent.json 的角色映射或调用参数中的模型配置），重试同一调用不会成功",
+  },
+  {
+    pattern: /Subagent\s+model\s+role\s+"[^"]+"\s+is\s+configured\s+with\s+no\s+candidate\s+models/iu,
+    reason: "子代理模型角色未配置任何候选模型（需修正 subagent.json 的 roles），重试同一调用不会成功",
+  },
+  {
+    pattern: /Subagent\s+model\s+role\s+"[^"]+"\s+has\s+no\s+available\s+model/iu,
+    reason: "子代理模型角色的候选模型均不可用（需修正 subagent.json 角色候选或放宽可用模型范围），重试同一调用不会成功",
+  },
+  {
+    pattern: /Subagent\s+model\s+is\s+unavailable/iu,
+    reason: "子代理模型不可用（需修正 pstack.json/subagent.json 或模型配置），重试同一调用不会成功",
+  },
+  {
+    pattern: /Subagent\s+reasoning\s+cannot\s+be\s+honored\s+losslessly/iu,
+    reason: "子代理 reasoning 配置无法无损传递（需修正 subagent.json 或模型推理档位配置），重试同一调用不会成功",
+  },
+  {
+    pattern: /Subagent\s+model\s+is\s+blocked\s+by\s+Settings\s*>\s*Models\s*>\s*Subagent\s+execution\s+limits/iu,
+    reason: "子代理模型被执行上限设置阻止（需调整 Settings > Models > Subagent execution limits 或改用其他模型），重试同一调用不会成功",
+  },
+  {
+    pattern: /No\s+usable\s+subagent\s+default\s+model/iu,
+    reason: "没有可用的子代理默认模型（需修正 pstack.json/subagent.json 或模型配置），重试同一调用不会成功",
+  },
 ];
 
 export function classifyNonRetryableHostError(text: string): string | undefined {
@@ -204,6 +238,7 @@ interface RunLoopState {
   /** Run start time and objective counters for the runtime-authored budget ledger. */
   startedAt: number;
   turns: number;
+  maxTurns?: number;
   toolCounts: Map<string, number>;
   modifiedPaths: Set<string>;
   /** The final-turn budget notice was emitted: the next answer ends the run and carries the ledger. */
@@ -213,6 +248,8 @@ interface RunLoopState {
   outwardBlockedAtInputs?: number;
   /** Last turn a periodic progress count was emitted, so one retried attempt does not report twice. */
   progressReportedAtTurn?: number;
+  /** Last turn a turn-budget notice was emitted into a committed toolResult, avoiding ephemeral prefix breaks. */
+  budgetReportedAtTurn?: number;
   /**
    * Calls the model pushed after the guard already blocked one in this run. The first block asks
    * for a text-only wrap-up; the second one ends the run instead of burning the turn budget.
@@ -386,9 +423,16 @@ export class DurableToolLoopGuard {
     call: Pick<ToolHookCall, "name" | "arguments" | "parent">,
     result: ToolExecutionResult,
     isError: boolean,
+    turnContext?: { turns: number; maxTurns?: number },
   ): ToolExecutionResult | undefined {
     if (call.parent) return undefined;
     const state = this.stateFor(conversationId, runKey);
+    // 恢复运行（进程重启或跳过 beforeRequestNotice 的重试路径）时内存状态可能是空的：
+    // 直接用当前回合号与轮次上限补齐，否则这一步的进度计数与预算提示会整段丢失。
+    if (turnContext) {
+      if (Number.isFinite(turnContext.turns)) state.turns = Math.max(state.turns, turnContext.turns);
+      if (turnContext.maxTurns !== undefined) state.maxTurns = turnContext.maxTurns;
+    }
     const text = extractToolResultText(result);
     const notes: string[] = [];
 
@@ -455,6 +499,24 @@ export class DurableToolLoopGuard {
       } else if (count >= SAME_ERROR_BLOCK_COUNT) {
         state.blockedErrorCalls.add(callKey);
         notes.push(`${LOOP_GUARD_TAG} 工具 ${call.name} 已连续 ${count} 次返回相同错误且无进展；本次调用（相同参数）后续将被直接拦截。请修改参数或输入、改换方案，或向用户说明阻碍并结束。`);
+      }
+    }
+
+    // 进度计数与轮次预算提示必须随 toolResult 一起落盘，不能走 beforeRequest 的临时 user 注入：
+    // 临时消息下一轮会蒸发，导致每 10 轮及接近轮次上限时主动打断 prompt cache 前缀。
+    if (!blockedCall) {
+      // 进度报的是「已完成的第 turns 轮」，预算报的是「下一轮（nextTurn）还剩多少」；
+      // 两个口径不同是有意的：progress 描述刚结束的这一轮，budget 预告即将到来的那一轮。
+      const progress = progressNotice(state, state.turns, state.maxTurns);
+      if (progress) notes.push(progress);
+      const nextTurn = state.turns + 1;
+      if (state.budgetReportedAtTurn !== nextTurn) {
+        const budget = turnBudgetNotice(nextTurn, state.maxTurns);
+        if (budget) {
+          state.budgetReportedAtTurn = nextTurn;
+          if (state.maxTurns !== undefined && state.maxTurns - nextTurn === 1) state.budgetBoundary = true;
+          notes.push(budget);
+        }
       }
     }
 
@@ -534,6 +596,7 @@ export class DurableToolLoopGuard {
     // A model request opens a round: blocks are charged once per round, never once per call.
     state.roundBlockCharged = false;
     state.turns = turns;
+    state.maxTurns = maxTurns;
     const inputNotice = trackRunInputs(state, turns, runInputs, callerInput);
     if (inputNotice) notices.push(inputNotice);
     if (state.consecutiveErrorRounds >= CONSECUTIVE_ERROR_ROUNDS_LIMIT) {
@@ -542,12 +605,14 @@ export class DurableToolLoopGuard {
     if (state.consecutiveEmptyErrorGenerations >= CONSECUTIVE_EMPTY_ERROR_GENERATIONS_LIMIT) {
       notices.push(`${LOOP_GUARD_TAG} 本轮已连续 ${state.consecutiveEmptyErrorGenerations} 次模型生成失败且无任何输出，已熔断。请不要再调用工具，直接向用户说明生成异常并结束回复。`);
     }
-    const progress = progressNotice(state, turns, maxTurns);
-    if (progress) notices.push(progress);
-    const budget = turnBudgetNotice(turns, maxTurns);
-    if (budget) {
-      if (maxTurns !== undefined && maxTurns - turns === 1) state.budgetBoundary = true;
-      notices.push(budget);
+    // 轮次预算提示已在上一轮 afterTool 持久化进 toolResult；仅当未经过 tool（如纯错误重试）
+    // 抵达最后 1 轮时兜底注入，保证账单与收尾仍生效且常规长任务零前缀断裂。
+    if (maxTurns !== undefined && maxTurns - turns === 1) {
+      state.budgetBoundary = true;
+      if (state.budgetReportedAtTurn !== turns) {
+        const budget = turnBudgetNotice(turns, maxTurns);
+        if (budget) notices.push(budget);
+      }
     }
     return notices.length ? notices.join("\n") : undefined;
   }
@@ -566,7 +631,12 @@ export class DurableToolLoopGuard {
   shouldSkipContinuation(conversationId: string, runKey: string): boolean {
     const state = this.liveState(conversationId, runKey);
     if (!state) return false;
+    // 除了插话与连续空错误，以下三种状态同样要求本轮收尾而不是被钩子重新推回循环：
+    // 连续全错轮次已被熔断、循环守卫已经拦截过调用、最后一轮预算边界已到（账单已随答复落盘）。
     return state.callsSinceMidRunInput !== undefined
-      || state.consecutiveEmptyErrorGenerations >= CONSECUTIVE_EMPTY_ERROR_GENERATIONS_LIMIT;
+      || state.consecutiveEmptyErrorGenerations >= CONSECUTIVE_EMPTY_ERROR_GENERATIONS_LIMIT
+      || state.consecutiveErrorRounds >= CONSECUTIVE_ERROR_ROUNDS_LIMIT
+      || state.blockedAfterTripCount > 0
+      || state.budgetBoundary === true;
   }
 }

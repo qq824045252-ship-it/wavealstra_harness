@@ -59,7 +59,7 @@ export async function testInFlightOwners() {
         await api.commit(async tx => {
           const first = (await tx.scanEntries({ conversationId: api.conversationId }, 1)).items[0]!.id;
           (await tx.doc(WorkflowState, api.conversationId)).run = { task: "owner-fixture", run: api.taskId, first, inputs: [first], revision: 1, playbook: "autopilot-stack",
-            config: "{}", phase: "running", stage: 0, block: "", notes: [], operations: [], verification: null, review: null, delegates: [] };
+            config: "{}", phase: "running", stage: 0, block: "", notes: [], operations: [], verification: null, delegates: [] };
         }, context);
         const recording = Object.create(api) as typeof api;
         Object.defineProperty(recording, "output", { value: (chunk: string | Uint8Array) => {

@@ -5,7 +5,7 @@ import {
 } from "../../../../../shared/mode-profile";
 import type { Task } from "../../../types";
 import type { AppContext } from "../context";
-import { historyMessageToChatMessage } from "../messages/historyMapper";
+import { historyMessageToChatMessage, insertChronologically } from "../messages/historyMapper";
 import { advanceActivity } from "../../../../../../shared/src/activity-time";
 
 export const EXTERNAL_HISTORY_HYDRATION_MS = 2000;
@@ -45,11 +45,11 @@ export function hydrateExternalAgentHistory(
             .filter((message) => !known.has(message.id))
             .map((message) => historyMessageToChatMessage(message));
           if (!missing.length) return task;
+          const nextMessages = [...task.messages];
+          for (const message of missing) insertChronologically(nextMessages, message);
           return {
             ...task,
-            messages: [...task.messages, ...missing].sort(
-              (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id),
-            ),
+            messages: nextMessages,
           };
         }),
       }));

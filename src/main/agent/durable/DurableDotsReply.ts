@@ -15,6 +15,7 @@ class DeliveryRevoked extends Error {}
 const origin = z.object({ conversationId: z.number().int().positive(), entryId: z.number().int().positive() });
 const replySchema = z.object({
   deliveryKey: z.string().min(1), operationId: z.string().min(1), sourceMessageId: z.string().min(1),
+  tracked: z.literal(true).optional(),
   taskId: z.string().min(1), title: z.string(), text: z.string(), kind: z.enum(["question","conclusion","progress"]),
   retryApproval: z.literal(true).optional(),
   presentation: z.literal("report").optional(),
@@ -101,26 +102,29 @@ export async function appendDurableDotsReply(conversation: Conversation, input: 
     const archivedDestination = reply.origin?.conversationId === conversation.id && active.previousDotsPages?.includes(conversation.id);
     if (!isCurrent() || active.conversationId !== null && active.conversationId !== conversation.id && !archivedDestination
       || reply.origin && reply.origin.conversationId !== conversation.id) return discarded;
-    const source = await tx.submissionByRequest(conversation.id, reply.sourceMessageId);
-    if (source?.type !== "input" || source.conversationId !== conversation.id
-      || source.status === "unanswered" && (source.reason === "aborted" || source.reason === "reset")) return discarded;
-    if (!reply.origin && !await uniqueLegacySource(tx, reply, conversation)) return discarded;
-    if (source.status === "queued") return pending;
-    if (source.entry === undefined) return discarded;
-    const user = await tx.entry(source.entry);
-    const data = user?.data;
-    const meta = data && typeof data === "object" && !Array.isArray(data) ? data.mybuddyInput : undefined;
-    if (user?.conversationId !== conversation.id || user.kind !== "mybuddy.user" || reply.origin && source.entry !== reply.origin.entryId
-      || !meta || typeof meta !== "object" || Array.isArray(meta) || meta.inputRequestId !== reply.sourceMessageId) return discarded;
-    if (source.status === "placed") return pending;
-    const acknowledged = source.status === "done" ? await tx.entry(source.answer) : undefined;
-    const answer = acknowledged?.model?.find(m => m.role === "assistant");
-    if (source.status === "done" && (!answer || acknowledged?.conversationId !== conversation.id || answer.stopReason === "aborted")) return discarded;
+    let timestamp = Date.now();
+    if (!reply.tracked) {
+      const source = await tx.submissionByRequest(conversation.id, reply.sourceMessageId);
+      if (source?.type !== "input" || source.conversationId !== conversation.id
+        || source.status === "unanswered" && (source.reason === "aborted" || source.reason === "reset")) return discarded;
+      if (!reply.origin && !await uniqueLegacySource(tx, reply, conversation)) return discarded;
+      if (source.status === "queued") return pending;
+      if (source.entry === undefined) return discarded;
+      const user = await tx.entry(source.entry);
+      const data = user?.data;
+      const meta = data && typeof data === "object" && !Array.isArray(data) ? data.mybuddyInput : undefined;
+      if (user?.conversationId !== conversation.id || user.kind !== "mybuddy.user" || reply.origin && source.entry !== reply.origin.entryId
+        || !meta || typeof meta !== "object" || Array.isArray(meta) || meta.inputRequestId !== reply.sourceMessageId) return discarded;
+      if (source.status === "placed") return pending;
+      const acknowledged = source.status === "done" ? await tx.entry(source.answer) : undefined;
+      const answer = acknowledged?.model?.find(m => m.role === "assistant");
+      if (source.status === "done" && (!answer || acknowledged?.conversationId !== conversation.id || answer.stopReason === "aborted")) return discarded;
+      const userTimestamp = user.model?.find(message => message.role === "user")?.timestamp ?? 0;
+      timestamp = Math.max(timestamp, (answer?.timestamp ?? userTimestamp) + 1);
+    }
     // Never cut between a native tool call and its result, even on a later turn.
     if ((await tx.doc(LiveDoc, conversation.id)).run) return pending;
     if (!isCurrent()) return discarded;
-    const userTimestamp = user.model?.find(message => message.role === "user")?.timestamp ?? 0;
-    const timestamp = Math.max(Date.now(), (answer?.timestamp ?? userTimestamp) + 1);
     const deliveryData = JSON.parse(JSON.stringify({ ...reply, deliveredAt: timestamp })) as JsonObject;
     const entry = await tx.appendEntry(conversation.id, { kind: DOTS_REPLY_ENTRY, data: deliveryData,
       ...(reply.text.trim() ? { model: [{ role: "assistant", content: [{ type: "text", text: reply.text }], timestamp, stopReason: "stop",

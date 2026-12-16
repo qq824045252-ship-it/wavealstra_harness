@@ -63,3 +63,19 @@
   color: var(--success, #21714f);
   opacity: 1;
 }
+
+.task-chat-header .task-header-badge-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  width: auto;
+  padding: 0 6px;
+}
+
+.task-chat-header .task-header-count-badge {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}

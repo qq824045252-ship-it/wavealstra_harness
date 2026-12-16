@@ -21,6 +21,7 @@ import {
   projectDurableHistory,
   readTaskHistory,
 } from "../src/renderer/src/store/app/runtime/taskHistoryRead";
+import { botMessagePresentation } from "../src/renderer/src/lib/botMessagePresentation";
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 const settle = async (): Promise<void> => { for (let i = 0; i < 5; i += 1) await tick(); };
@@ -216,6 +217,97 @@ async function main(): Promise<void> {
     "切任务读历史（durable + ACP 合并）后 ACP 对话仍在",
   );
   ok("任务激活读历史保留 ACP 轮次");
+
+  // ---------- 8. 纯 Durable 插话乱序时间戳 + 流式占位气泡不被吞并 ----------
+  const steerSnapshot = {
+    epoch: "epoch-steer", revision: 1, historyId: "history-steer", activityAt: 350,
+    pendingInputs: [],
+    messages: [
+      { id: "user-a", role: "user", text: "第一轮提问", createdAt: 100 },
+      { id: "reply-a", role: "assistant", text: "第一轮完成回复", createdAt: 300, presentationKey: "durable-generation-1" },
+      { id: "user-b-steer", role: "user", text: "运行中插话", createdAt: 200 },
+      { id: "durable-live-t-steer", role: "assistant", text: "", createdAt: 100, streaming: true, presentationKey: "durable-generation-2" },
+    ],
+  } as never;
+  seed("t-durable-steer");
+  projectDurableHistory(context, "t-durable-steer", steerSnapshot);
+  const steerTask = taskOf("t-durable-steer")!;
+  assert.deepEqual(
+    steerTask.messages.map((m) => m.id),
+    ["user-a", "reply-a", "user-b-steer", "durable-live-t-steer"],
+    "纯 Durable 插话与流式占位不得按 createdAt 全量重排",
+  );
+  const presented = botMessagePresentation(steerTask.messages);
+  assert.deepEqual(
+    presented.map((m) => m.id),
+    ["user-a", "reply-a", "user-b-steer", "durable-live-t-steer"],
+    "botMessagePresentation 必须保留独立流式气泡，不得将其吞并进前一条助手回复",
+  );
+  assert.equal(presented.at(-1)?.streaming, true, "尾部流式占位必须保持 streaming");
+  ok("纯 Durable 插话顺序与尾部流式气泡不被打乱或吞并");
+
+  // ---------- 9. Durable + ACP 混排：保留 Durable 相对顺序且 ACP 插入正确时间槽位 ----------
+  const mixedDurableSnapshot = {
+    epoch: "epoch-mixed", revision: 1, historyId: "history-mixed", activityAt: 450,
+    pendingInputs: [],
+    messages: [
+      { id: "user-a", role: "user", text: "第一轮提问", createdAt: 100 },
+      { id: "reply-a", role: "assistant", text: "第一轮完成回复", createdAt: 300 },
+      { id: "user-b-steer", role: "user", text: "运行中插话", createdAt: 200 },
+    ],
+  } as never;
+  seed("t-durable-mixed", [
+    {
+      id: "acp-u-mid", role: "user", createdAt: 250,
+      blocks: [{ type: "text", text: "中间 ACP 提问" }],
+      externalAgentUser: { runId: "run-mid", agentId: "sourceharness" },
+    },
+    {
+      id: "acp-a-mid", role: "assistant", createdAt: 251,
+      blocks: [], finalBlocks: [{ type: "text", text: "中间 ACP 回复" }],
+      externalAgent: { id: "sourceharness", name: "SourceHarness", protocol: "acp", runId: "run-mid" },
+    },
+  ]);
+  projectDurableHistory(context, "t-durable-mixed", mixedDurableSnapshot);
+  const mixedProjected = taskOf("t-durable-mixed")!;
+  assert.deepEqual(
+    mixedProjected.messages.map((m) => m.id),
+    ["user-a", "acp-u-mid", "acp-a-mid", "reply-a", "user-b-steer"],
+    "projectDurableHistory 必须保持 Durable 相对顺序并将 ACP 轮次插入对应时间槽位",
+  );
+  mergeExternalAgentHistoryMessages(context, "t-durable-mixed", [
+    { id: "acp-u-late", role: "user", text: "末尾 ACP 提问", createdAt: 400, externalAgentUser: { runId: "run-late", agentId: "sourceharness" } },
+    { id: "acp-a-late", role: "assistant", text: "末尾 ACP 回复", createdAt: 401, externalAgent: { id: "sourceharness", name: "SourceHarness", protocol: "acp", runId: "run-late" } },
+  ] as never);
+  const mixedMerged = taskOf("t-durable-mixed")!;
+  assert.deepEqual(
+    mixedMerged.messages.map((m) => m.id),
+    ["user-a", "acp-u-mid", "acp-a-mid", "reply-a", "user-b-steer", "acp-u-late", "acp-a-late"],
+    "mergeExternalAgentHistoryMessages 补回 ACP 消息时不得打乱已有 Durable 相对顺序",
+  );
+  // 同样验证 hydrateExternalAgentHistory 不重排已有 Durable 顺序
+  seed("t-hydrate-mixed", [
+    { id: "user-a", role: "user", blocks: [{ type: "text", text: "第一轮提问" }], createdAt: 100 },
+    { id: "reply-a", role: "assistant", blocks: [], finalBlocks: [{ type: "text", text: "第一轮回复" }], createdAt: 300 },
+    { id: "user-b-steer", role: "user", blocks: [{ type: "text", text: "运行中插话" }], createdAt: 200 },
+  ]);
+  historyPayload = {
+    taskId: "t-hydrate-mixed",
+    messages: [
+      { id: "acp-u-late", role: "user", text: "末尾 ACP 提问", createdAt: 400, externalAgentUser: { runId: "run-late", agentId: "sourceharness" } },
+      { id: "acp-a-late", role: "assistant", text: "末尾 ACP 回复", createdAt: 401, externalAgent: { id: "sourceharness", name: "SourceHarness", protocol: "acp", runId: "run-late" } },
+    ],
+  };
+  api.agent.loadTaskHistory = async () => historyPayload;
+  hydrateExternalAgentHistory("t-hydrate-mixed");
+  await settle();
+  const hydrateMixed = taskOf("t-hydrate-mixed")!;
+  assert.deepEqual(
+    hydrateMixed.messages.map((m) => m.id),
+    ["user-a", "reply-a", "user-b-steer", "acp-u-late", "acp-a-late"],
+    "hydrateExternalAgentHistory 补历史时不得打乱已有 Durable 顺序",
+  );
+  ok("Durable + ACP 混排保持 Durable 相对顺序且 ACP 插入正确时间槽位");
 
   console.log(`\ndesktop ACP hydration: PASS (${passed} checks)`);
 }

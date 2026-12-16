@@ -13,6 +13,13 @@ import {
 export interface SubagentInvocationSelection {
   model?: string;
   reasoning?: ModelReasoningPreferenceDto;
+  /**
+   * Prefer-only reasoning: when an explicit `reasoning` cannot be honored losslessly for the
+   * selected model, use that model's default reasoning (with a diagnostic) instead of failing.
+   * Absent or false keeps strict validation. Pstack sets this only for effort derived from the
+   * setup-pstack budget; explicit role effort stays strict.
+   */
+  reasoningFallback?: boolean;
 }
 
 export interface SubagentSelectionInput {
@@ -38,6 +45,11 @@ export interface SubagentSelectionResult {
 /** 保留角色名：扇出时按任务分配不同模型；单任务使用它直接报错，不退化为同模型。 */
 export const DIVERSE_SUBAGENT_ROLE = "diverse";
 
+/** 保留模型引用：等价于未指定 invocation.model，走 subagent 原生默认链；不作为 roles.default 别名。 */
+export const DEFAULT_SUBAGENT_MODEL = "default";
+
+const RESERVED_SUBAGENT_MODEL_WORDS = new Set(["auto", "inherit-parent", DEFAULT_SUBAGENT_MODEL, DIVERSE_SUBAGENT_ROLE]);
+
 function requireAvailableModel(reference: string, models: SubagentModelOptionLike[]): string {
   const model = canonicalSubagentModelReference(reference.trim());
   const slash = model.indexOf("/");
@@ -48,6 +60,19 @@ function requireAvailableModel(reference: string, models: SubagentModelOptionLik
     throw new Error(`Subagent model is unavailable in the native model scope: ${model}`);
   }
   return model;
+}
+
+/** 裸别名：不含 provider/id 分隔符、无空白，且不是保留字。 */
+function isBareModelAlias(reference: string): boolean {
+  return reference.length > 0 && !reference.includes("/") && !/\s/.test(reference)
+    && !RESERVED_SUBAGENT_MODEL_WORDS.has(reference);
+}
+
+function undefinedRoleAliasError(reference: string): Error {
+  return new Error(
+    `未在 subagent.json 定义角色别名 ${reference}（Subagent model alias "${reference}" is not a defined role alias）；`
+    + `请使用完整的 provider/id 引用，或在 subagent.json 的 roles.${reference} 中配置候选项。`,
+  );
 }
 
 function validateExplicitReasoning(
@@ -124,6 +149,41 @@ export function assignDiverseModels(input: {
   return distinct.slice(0, input.taskCount);
 }
 
+export interface SubagentScopeDefaultModelInput {
+  /** subagent.json defaultModel（provider/id 或裸名） */
+  defaultModel?: string;
+  /** settings.json defaultProvider：裸名唯一化依据 */
+  defaultProvider?: string;
+  /** 全局默认模型（通常 provider/id） */
+  globalDefaultModel?: string;
+  /** 父会话模型（provider/id） */
+  parentModelId?: string;
+  /** 当前 native 模型作用域可用的模型 id */
+  available: readonly string[];
+}
+
+/**
+ * 给受限 scope（如 Pstack 的 ContestScope）解析默认模型：按 native selection 的默认链
+ * （subagent defaultModel → 全局默认 → 父模型）取第一个能落到 available 的完整 provider/id。
+ * 裸名按 defaultProvider 唯一化；无法解析或不可用时继续降级，绝不猜测模型。
+ */
+export function resolveSubagentScopeDefaultModel(input: SubagentScopeDefaultModelInput): string | undefined {
+  const available = new Set(
+    input.available.map((id) => canonicalSubagentModelReference(id.trim())).filter((id) => !!id),
+  );
+  const candidate = (reference: string | undefined): string | undefined => {
+    const trimmed = reference?.trim();
+    if (!trimmed) return undefined;
+    const resolved = trimmed.includes("/")
+      ? canonicalSubagentModelReference(trimmed)
+      : input.defaultProvider?.trim()
+        ? canonicalSubagentModelReference(`${input.defaultProvider.trim()}/${trimmed}`)
+        : undefined;
+    return resolved && available.has(resolved) ? resolved : undefined;
+  };
+  return candidate(input.defaultModel) ?? candidate(input.globalDefaultModel) ?? candidate(input.parentModelId);
+}
+
 export function resolveSubagentSelection(input: SubagentSelectionInput): SubagentSelectionResult {
   const diagnostics: string[] = [];
   let model: string;
@@ -131,8 +191,9 @@ export function resolveSubagentSelection(input: SubagentSelectionInput): Subagen
   let modelRole: string | undefined;
   let roleCandidates: string[] | undefined;
   const requested = input.invocation?.model;
-  if (requested !== undefined) {
-    const reference = requested.trim();
+  const reference = requested?.trim();
+  // "default" 是保留模型引用：与未传 invocation.model 共用原生默认链，绝不查 roles.default。
+  if (reference !== undefined && reference !== DEFAULT_SUBAGENT_MODEL) {
     if (reference === "inherit-parent" || reference === "auto") {
       if (!input.parentModelId) throw new Error(`Subagent ${reference} requires an explicit parent model`);
       model = requireAvailableModel(input.parentModelId, input.availableModels);
@@ -151,6 +212,8 @@ export function resolveSubagentSelection(input: SubagentSelectionInput): Subagen
       model = picked;
       modelSource = "role-map";
       modelRole = reference;
+    } else if (isBareModelAlias(reference)) {
+      throw undefinedRoleAliasError(reference);
     } else {
       model = requireAvailableModel(reference, input.availableModels);
       modelSource = "invocation";
@@ -180,8 +243,15 @@ export function resolveSubagentSelection(input: SubagentSelectionInput): Subagen
   let thinking: string | null = null;
   let thinkingSource: SubagentSelectionResult["thinkingSource"] = null;
   if (input.invocation?.reasoning !== undefined) {
-    thinking = validateExplicitReasoning(model, input.invocation.reasoning, input.availableModels);
-    thinkingSource = "invocation";
+    try {
+      thinking = validateExplicitReasoning(model, input.invocation.reasoning, input.availableModels);
+      thinkingSource = "invocation";
+    } catch (error) {
+      if (input.invocation.reasoningFallback !== true) throw error;
+      thinking = null;
+      thinkingSource = null;
+      diagnostics.push(`${error instanceof Error ? error.message : String(error)}; using model default reasoning`);
+    }
   } else {
     const resolved = resolveSubagentModelThinking({
       ...input.defaults,

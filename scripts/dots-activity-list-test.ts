@@ -116,5 +116,29 @@ assert.equal(store.dismiss("mine-late-failed", now + 120_000), true, "失败的�
 assert.equal(store.list().some(item => item.taskId === "mine-late-failed"), false);
 assert.equal(store.dismiss("not-in-the-list", now + 120_000), false, "列表里没有的 id 不会有任何效果");
 
+// 追踪中的普通任务应暴露流式实时预览与完成总结。
+task.run("mine-streaming", "正在写的方案", "sp-own", "in_progress", now + 200_000);
+db.prepare("INSERT INTO dots_tracked_tasks(task_id,created_at) VALUES(?,?)").run("mine-streaming", now + 200_000);
+trackedTasks.add("mine-streaming");
+task.run("mine-summarized", "刚做完的方案", "sp-own", "completed", now + 200_000);
+db.prepare("INSERT INTO dots_tracked_tasks(task_id,created_at) VALUES(?,?)").run("mine-summarized", now + 200_000);
+trackedTasks.add("mine-summarized");
+const liveStore = new DotsActivity(db, id => id !== "hidden-task", () => undefined, {
+  tracked: id => trackedTasks.has(id),
+  tracks: id => id !== "bound-task",
+  busy: id => id === "mine-streaming",
+  liveOutput: id => id === "mine-streaming" ? { text: "正在生成镇海炼化对比章节…", active: true } : undefined,
+  lastActivityAt: id => id === "mine-streaming" ? now + 205_000 : undefined,
+  latestSummary: id => id === "mine-summarized" ? "已完成方案初稿并核对全部参数。" : undefined,
+});
+const liveById = new Map(liveStore.list().map(item => [item.taskId, item]));
+const streamingItem = liveById.get("mine-streaming");
+assert.equal(streamingItem?.state, "running");
+assert.deepEqual(streamingItem?.presentation, { phase: "streaming", text: "正在生成镇海炼化对比章节…", active: true });
+assert.equal(streamingItem && "lastActivityAt" in streamingItem ? streamingItem.lastActivityAt : undefined, now + 205_000);
+const summarizedItem = liveById.get("mine-summarized");
+assert.equal(summarizedItem?.state, "completed");
+assert.deepEqual(summarizedItem?.presentation, { phase: "summary", text: "已完成方案初稿并核对全部参数。" });
+
 db.close();
 console.log("PASS All tasks lists Dots delegations and only the tasks the user handed to Dots, with their own state and no invented deliveries.");

@@ -7,7 +7,6 @@ import { AppDatabase } from "../db/AppDatabase";
 import type { GadgetService } from "../gadget/GadgetService";
 import { createGadgetAgentExtension } from "../gadget/gadget-agent-extension";
 import { createMemoryExtension } from "../memory/memory-extension";
-import { isAssistantMemoryTrack } from "../memory/memory-track";
 import type { MemoryService } from "../memory/MemoryService";
 import { MANAGED_RUNTIME_DANGEROUS_TOOLS } from "../security/McpSideEffectPolicy";
 import type { TaskFileAccessPolicy } from "../security/TaskFileAccessPolicy";
@@ -258,9 +257,11 @@ export class SessionExtensionAssembler {
         ? [createMemoryExtension({
             taskId: input.taskId,
             service: this.deps.memory,
-            // Read-only only for file-first ordinary task chats; Bot / Work / channel
-            // tracks and Dots keep their write tools.
-            readOnly: !isAssistantMemoryTrack(this.deps.memory, input.taskId),
+            // Ordinary tasks keep background capture & auto-recall off (file-first),
+            // but must expose explicit memory write tools so user-requested rules
+            // (e.g. global constraints/preferences) use Memory Kernel directly
+            // instead of falling back to bash or computer use.
+            readOnly: false,
             getPermissionMode: input.getPermissionMode,
             resolveProjectId,
             resolveWorkspaceId,

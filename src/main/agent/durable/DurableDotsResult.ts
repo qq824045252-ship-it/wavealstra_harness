@@ -84,7 +84,7 @@ export async function readDurableDotsResult(tx: Tx, input: Extract<SubmissionRec
         const body = durableContentText(assistant.content).trim();
         const candidate = readDotsWorkerOutcome(body);
         if (candidate?.dotsState === "progress" && candidate.result.trim()) checkpoint = candidate;
-        const visibleThinking = assistant.content.find(part => part.type === "thinking")?.thinking ?? "";
+        const visibleThinking = assistant.content.filter(part => part.type === "thinking").map(part => part.thinking).join("\n");
         const publicText = candidate?.dotsState === "progress" ? candidate.result.trim()
           : candidate || /^[{[<\x60]/u.test(body) ? "" : body;
         const caption = thinkingConclusion(visibleThinking, publicText) || publicText.slice(0, 240);
