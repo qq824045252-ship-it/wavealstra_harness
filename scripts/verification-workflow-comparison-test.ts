@@ -164,7 +164,6 @@ async function verifyHostedCheckReceipt() {
   await writeFile(join(reports, "fixture-layout.txt"), "fixed\n");
   await writeFile(join(cwd, "desktop-check.cjs"), `process.chdir(${JSON.stringify(reports)}); process.argv[2] = 'title'; require(${JSON.stringify(resolve("scripts/desktop-verification-case-fixture.cjs"))});\n`);
   const agent = fixture.agent;
-  await agent.updateAppSettings({ conversationGoalContinuationEnabled: false });
   // pstack 只由 coding + potato Tag 激活，配置来自外置的 ~/.mybuddy/pstack.json。
   await writeFile(join(root, ".mybuddy", "pstack.json"), "{}\n");
   const space = db.upsertSpace({ id: taskId, name: "Hosted desktop check", path: cwd });

@@ -88,7 +88,7 @@ type BotInputMetadata = DurableInputMetadata;
 
 function allowsDotsReplyRecovery(input?: BotInputMetadata): boolean {
   return Boolean(input?.inputRequestId && !isDotsAutomaticInput(input.inputRequestId)
-    && !input.inputRequestId.startsWith("dots-input-") && !input.goalContinuation && !input.gatewayOrigin
+    && !input.inputRequestId.startsWith("dots-input-") && !input.gatewayOrigin
     && !/\b(?:json|dotsState)\b/i.test(input.displayText));
 }
 /** 孤立的工具结果最多回扫多少条 entry 去找调用行（默认窗口 50 条；留足余量但固定上限）。 */
@@ -1051,19 +1051,10 @@ export class DurableBotRuntime {
         && typeof item.name === "string" && typeof item.path === "string" ? [{ name: item.name, path: item.path }] : []);
       const audit = durableInputAuditSchema.safeParse(input.audit);
       const gatewayOrigin = gatewayBotOriginSchema.omit({ workTarget: true }).safeParse(input.gatewayOrigin);
-      const rawContinuation = input.goalContinuation;
-      const intentRevision = rawContinuation && typeof rawContinuation === "object" && !Array.isArray(rawContinuation)
-        ? Number(rawContinuation.intentRevision) : NaN;
-      const attempt = rawContinuation && typeof rawContinuation === "object" && !Array.isArray(rawContinuation)
-        ? Number(rawContinuation.attempt) : NaN;
-      const goalContinuation = rawContinuation && typeof rawContinuation === "object" && !Array.isArray(rawContinuation)
-        && typeof rawContinuation.workId === "string" && Number.isSafeInteger(intentRevision) && Number.isSafeInteger(attempt)
-        ? { workId: rawContinuation.workId, intentRevision, attempt }
-        : undefined;
       target.set(entry.id, { text: input.text, displayText: input.displayText, attachments,
         ...(typeof input.inputRequestId === "string" ? { inputRequestId: input.inputRequestId } : {}),
         ...(typeof input.botRequestId === "string" ? { botRequestId: input.botRequestId } : {}), ...(audit.success ? { audit: audit.data } : {}),
-        ...(goalContinuation ? { goalContinuation } : {}), ...(gatewayOrigin.success ? { gatewayOrigin: gatewayOrigin.data } : {}) });
+        ...(gatewayOrigin.success ? { gatewayOrigin: gatewayOrigin.data } : {}) });
     }
   }
 

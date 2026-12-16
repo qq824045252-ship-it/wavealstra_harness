@@ -1,37 +1,8 @@
-import type { ConversationGoalContinuationDto, ConversationGoalDto, ConversationGoalEvidenceDto } from "@shared/conversation-goal";
-
-export const GOAL_CHECK_REASON: Record<string, string> = {
-  waiting_input: "等待用户输入", queued: "等待已排队的输入", busy: "等待当前执行结算",
-  compacting: "等待上下文整理", no_session: "没有可调度的会话", igniting: "等待续跑结算",
-  active: "进行中", paused: "Goal 已暂停", closing: "Goal 正在关闭", closed: "Goal 已关闭",
-  complete_pending: "验收项已满足或豁免，等待结项", watch: "由 Watch 调度",
-  deferred: "续跑已暂停", exhausted: "达到续跑上限", disabled: "自动续跑已关闭",
-  attempts: "自动续跑次数用尽", budget: "预算用尽", no_progress: "连续无进展",
-  user_interrupt: "用户中断", turn_aborted: "本轮中止", run_failed: "执行失败", restart: "宿主重启",
-  manual_stop: "手动停止", submitting: "正在提交续跑", submitted: "续跑已受理", submit_failed: "续跑提交失败",
-  goal_changed: "检查期间 Goal 已变更", ledger_changed: "检查期间续跑状态已变更",
-};
-
-export function goalContinuationSummary(continuation?: ConversationGoalContinuationDto): string | undefined {
-  if (!continuation) return undefined;
-  if (continuation.state === "igniting") return "自动续跑中";
-  if (continuation.state !== "deferred" && continuation.state !== "exhausted") return undefined;
-  const reason = continuation.deferReason && GOAL_CHECK_REASON[continuation.deferReason];
-  const status = continuation.state === "exhausted" ? "续跑已停止" : "续跑已暂停";
-  return reason ? `${status}（${reason}）` : status;
-}
-
-const WAITING_CHECKS = new Set(["waiting_input", "queued", "busy", "compacting", "no_session", "complete_pending", "watch"]);
+import type { ConversationGoalDto, ConversationGoalEvidenceDto } from "@shared/conversation-goal";
 
 export function goalWaitingSummary(goal: ConversationGoalDto): string | undefined {
   if (goal.closedAt != null || goal.status === "achieved" || goal.status === "cancelled") return undefined;
-  const continuation = goal.continuation;
-  const stopped = continuation?.state === "deferred" || continuation?.state === "exhausted"
-    ? goalContinuationSummary(continuation) : undefined;
-  const check = continuation?.lastCheck;
-  const currentCheck = goal.status === "active" && !stopped && check && WAITING_CHECKS.has(check.reason)
-    ? GOAL_CHECK_REASON[check.reason] : undefined;
-  return [goal.waitingReason, stopped ?? currentCheck].filter(Boolean).join(" · ") || undefined;
+  return goal.waitingReason?.trim() || undefined;
 }
 
 /** Overview counters describe recorded activity. They do not infer task completion. */

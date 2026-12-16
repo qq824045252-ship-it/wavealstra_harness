@@ -241,7 +241,7 @@ const address = server.address();
 assert(address && typeof address !== "string");
 const modelIds = ["cron", "observer", "gpt-author", "claude-observer"];
 writeFileSync(join(config, "models.json"), JSON.stringify({ providers: { fixture: { api: "openai-responses", baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: "local-fixture-only", models: modelIds.map(id => ({ id, name: id, reasoning: false, input: ["text"], contextWindow: 128000, maxTokens: 2048, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } })) } } }));
-writeFileSync(join(config, "settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: "cron", enabledModels: modelIds.map(id => "fixture/" + id), permissionMode: "auto", memoryEnabled: false, conversationGoalContinuationEnabled: false, retry: { enabled: false }, compaction: { enabled: false } }));
+writeFileSync(join(config, "settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: "cron", enabledModels: modelIds.map(id => "fixture/" + id), permissionMode: "auto", memoryEnabled: false, retry: { enabled: false }, compaction: { enabled: false } }));
 writeFileSync(join(config, "auth.json"), "{}");
 const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
 const { AgentService } = await import("../src/main/agent/AgentService");

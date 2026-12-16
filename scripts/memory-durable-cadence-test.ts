@@ -33,7 +33,6 @@ Object.assign(agent, {
   resolveEnabledModel: async () => ({ id: "model", provider: "test" }),
   notifyMemoryChanged: () => {},
   durableBots: { resumePersisted: async () => undefined },
-  goalContinuations: { reconcileRestart: () => undefined },
   modelRuntime: { completeSimple: async (_model: unknown, request: any) => {
     try { requests.push(JSON.parse(request.messages[0].content)); } catch { requests.push(request); }
     return { content: [{ type: "text", text: JSON.stringify({ candidates: [] }) }], stopReason: "stop" };

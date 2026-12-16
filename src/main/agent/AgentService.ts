@@ -205,13 +205,12 @@ import { ConversationGoalSavedArtifacts } from "./ConversationGoalSavedArtifacts
 import type { SavedArtifactRequest } from "../../shared/saved-artifact";
 import { ConversationGoalService } from "./ConversationGoalService";
 import { renderConversationGoalSection } from "./ConversationGoalPrompt";
-import { GoalContinuationService } from "./GoalContinuationService";
 import { GoalStore } from "./GoalStore";
 import { DEFAULT_BOT_ID, LOCAL_USER_ID } from "../../shared/bot-work";
 import type { ConversationRuntimeSnapshotDto } from "../../shared/conversation-runtime";
 import type { AgentLoadoutEffectiveSelectionDto } from "../../shared/agent-loadout";
 import type { ConversationInteractionAnswer, ConversationInteractionMutationResult } from "../../shared/conversation-interaction";
-import type { ConversationGoalContinuationDto, ConversationGoalCreateRequest, ConversationGoalDto, ConversationGoalUpdateRequest } from "../../shared/conversation-goal";
+import type { ConversationGoalCreateRequest, ConversationGoalDto, ConversationGoalUpdateRequest } from "../../shared/conversation-goal";
 import type { ConversationGoalMutationResult } from "../../shared/conversation-runtime";
 import { AgentLoadoutObservationService } from "./AgentLoadoutObservationService";
 
@@ -522,9 +521,6 @@ export class AgentService {
   private readonly conversationInteractions: ConversationInteractionService;
   private readonly conversationGoals: ConversationGoalService;
   private readonly goalStore: GoalStore;
-  /** Host-side Goal auto-continuation scheduler; declared before DurableBots so its
-   * settle/tool hooks can reference it, assigned once the Work authority exists. */
-  private goalContinuations!: GoalContinuationService;
   // Retired channel outbox records must never replay after removing Bot mode.
   completeBotContinuation(_operationId: string): void {}
   canSendBotContinuation(_operationId: string): boolean { return false; }
@@ -831,59 +827,11 @@ export class AgentService {
       this.goalStore,
       (patch) => this.emitPatch(patch),
       { userId: LOCAL_USER_ID, botId: DEFAULT_BOT_ID,
-        resolveContinuation: workId => this.goalContinuations?.read(workId),
-        onStatusChange: (goal, status) => this.goalContinuations?.onGoalStatusChange(goal, status),
-        onCreate: goal => this.goalContinuations?.register(goal),
-        resolvePrimaryTask: workId => this.goalContinuations?.resolveTaskId(workId),
         resolveSourceMessageId: taskId => {
           const invocation = currentDurableInvocation();
           return invocation?.execution.taskId === taskId ? invocation.sourceUserMessageId : undefined;
         } },
     );
-    this.goalContinuations = new GoalContinuationService({
-      db: db.connection,
-      work: this.goalStore,
-      goals: this.conversationGoals,
-      emit: patch => this.emitPatch(patch),
-      submit: async (request, origin) => {
-        if (!this.durableBots) throw new Error("执行服务尚未初始化");
-        const result = await this.durableBots.submit(request, origin);
-        if (result.receipt && this.dotsActions) {
-          try { await this.dotsActions.goalAccepted(request, origin.goalContinuation); }
-          catch (error) {
-            // Goal already owns the accepted input. Its recovery ledger can restore the Dots link.
-            console.warn("[Dots] 无法记录已接收的 Goal 续办", request.taskId, request.userMessageId, error);
-          }
-        }
-        return result;
-      },
-      inspect: taskId => this.durableBots?.inspect(taskId) ?? Promise.resolve(undefined),
-      artifactVersions: async (taskId, work) => {
-        const generations = this.conversationGoalActivity.generationsForRevision(taskId, work.workId, work.intentRevision);
-        const records = await this.durableBots?.goalNativeEvidence(taskId, generations) ?? [];
-        const latest = new Map<string, { version: string; at: number }>();
-        for (const { evidence } of records) {
-          if (evidence.kind !== "delivery" || !evidence.path || !evidence.digest) continue;
-          const at = evidence.saved?.registeredAt ?? 0;
-          if ((latest.get(evidence.path)?.at ?? 0) <= at)
-            latest.set(evidence.path, { version: JSON.stringify([evidence.digest, evidence.saved?.manifestPath]), at });
-        }
-        return [...latest].map(([path, { version }]) => JSON.stringify([path, version])).sort();
-      },
-      waitingForInput: taskId => this.conversationInteractions.listByTask(taskId).some(interaction => interaction.status === "pending"),
-      canAdvance: (taskId, goalId) => this.dotsActions?.canAdvanceGoal(taskId, goalId) ?? true,
-      enabled: () => this.settingsStore.read().conversationGoalContinuationEnabled !== false
-        && process.env.MYBUDDY_DISABLE_GOAL_CONTINUATION !== "1",
-      maxAttempts: () => {
-        const configured = this.settingsStore.read().conversationGoalMaxAttempts;
-        const fallback = Number(process.env.MYBUDDY_GOAL_MAX_ATTEMPTS);
-        return Number.isFinite(configured) ? configured! : Number.isFinite(fallback) && fallback > 0 ? fallback : 3;
-      },
-      tokenBudget: () => {
-        const configured = this.settingsStore.read().conversationGoalTokenBudget;
-        return typeof configured === "number" && Number.isFinite(configured) && configured > 0 ? configured : null;
-      },
-    });
     this.executionFailures = new ExecutionFailureRepository(db.connection);
     this.executionAttempts = new ExecutionAttemptRepository(db.connection);
     recoverInterruptedExecutions(this.executionAttempts, this.executionFailures);
@@ -1253,24 +1201,9 @@ export class AgentService {
     if (!message || !this.db.getTask(request.taskId) || this.goalStore.repo.bindingForTask(request.taskId)) {
       return { ok: false, code: "not_found", message: "此对话中找不到已保存的原始消息" };
     }
-    if (!message.entryId || message.streaming || message.goalContinuation
+    if (!message.entryId || message.streaming
       || message.role === "assistant" && (!message.text.trim() || history.durable && !message.finalAssistantReply)) {
       return { ok: false, code: "invalid_request", message: "仅可使用已保存的用户消息或带正文的已完成回复" };
-    }
-    if (message.role === "assistant" && history.durable) {
-      let previousInput = history.messages.slice(0, index).reverse().find(candidate => candidate.role === "user");
-      let before = history.page?.before;
-      while (!previousInput && before !== undefined) {
-        const older = await this.loadTaskHistory(request.taskId, before);
-        if (older.durable?.historyId !== history.durable.historyId) {
-          return { ok: false, code: "conflict", message: "对话历史已变化，请重新选择来源消息" };
-        }
-        previousInput = older.messages.slice().reverse().find(candidate => candidate.role === "user");
-        before = older.page?.before;
-      }
-      if (previousInput?.goalContinuation) {
-        return { ok: false, code: "invalid_request", message: "自动续跑回复不能建立新的 Goal" };
-      }
     }
     const liveConversationId = this.durableBots?.liveConversationId(request.taskId);
     if (!this.db.getTask(request.taskId) || this.goalStore.repo.bindingForTask(request.taskId)
@@ -1296,38 +1229,20 @@ export class AgentService {
     if (!this.goalMutationAllowed(request.goalId, request.taskId)) {
       return { ok: false, code: "not_found", message: "找不到该 Goal" };
     }
-    const { tokenBudget, taskId: _taskId, ...goalRequest } = request;
-    if (tokenBudget !== undefined && tokenBudget !== null && (!Number.isFinite(tokenBudget) || tokenBudget < 1)) {
-      return { ok: false, code: "invalid_request", message: "token 预算必须是正整数，或留空表示不限" };
-    }
+    const { taskId: _taskId, ...goalRequest } = request;
     const hasGoalChange = goalRequest.title !== undefined || goalRequest.description !== undefined
       || goalRequest.progressSummary !== undefined || goalRequest.status !== undefined
       || goalRequest.criteria !== undefined || goalRequest.criterionUpdates !== undefined;
     let result: ConversationGoalMutationResult;
     if (hasGoalChange) {
-      result = this.conversationGoals.update(goalRequest);
+      return this.conversationGoals.update(goalRequest);
     } else {
       const work = this.goalStore.getWork(request.goalId);
       if (!work) return { ok: false, code: "not_found", message: "找不到该 Goal" };
-      const taskId = this.goalContinuations.resolveTaskId(work.workId)
-        ?? work.legacyTaskId ?? this.goalStore.repo.listConversationIds(work.workId)[0] ?? work.workId;
+      const taskId = work.legacyTaskId ?? this.goalStore.repo.listConversationIds(work.workId)[0] ?? work.workId;
       result = { ok: true, goal: this.conversationGoals.toGoal(work, taskId) };
     }
-    if (!result.ok || tokenBudget === undefined) return result;
-    const work = this.goalStore.getWork(request.goalId);
-    if (!work) return { ok: false, code: "not_found", message: "找不到该 Goal" };
-    this.goalContinuations.setBudget(work.workId, tokenBudget === null ? null : Math.round(tokenBudget));
-    const taskId = this.goalContinuations.resolveTaskId(work.workId)
-      ?? work.legacyTaskId ?? this.goalStore.repo.listConversationIds(work.workId)[0] ?? work.workId;
-    return { ok: true, goal: this.conversationGoals.toGoal(this.goalStore.getWork(work.workId) ?? work, taskId) };
-  }
-
-  /** Explicit "continue" on a deferred/exhausted Goal: fresh attempts and budget window. */
-  resumeGoalContinuation(goalId: string, taskId?: string): ConversationGoalMutationResult {
-    if (!this.goalMutationAllowed(goalId, taskId)) return { ok: false, code: "not_found", message: "找不到该 Goal" };
-    const result = this.goalContinuations.resume(goalId);
-    if (result.ok) return result;
-    return { ok: false, code: result.message.startsWith("找不到") ? "not_found" : "conflict", message: result.message };
+    return result;
   }
 
   cancelConversationGoal(goalId: string, taskId?: string): ConversationGoalMutationResult {
@@ -1354,11 +1269,6 @@ export class AgentService {
       () => this.dotsLibrary(),
       note => this.sagHooks.note(note),
     );
-  }
-
-  /** Read-only ledger projection for diagnostics and tests; the Goal chip uses the DTO. */
-  getGoalContinuation(goalId: string): ConversationGoalContinuationDto | undefined {
-    return this.goalContinuations?.read(goalId);
   }
 
   async previewConversationBranch(request: CreateConversationBranchRequest): Promise<DurableBranchAnchor> {
@@ -1557,9 +1467,6 @@ export class AgentService {
       beforeSubmit: request => {
         this.dotsActions?.assertAdmission(request);
         if (request.taskId === DOTS_TASK_ID) this.assertDotsScheduleInput(request.userMessageId);
-        const goalId = /^goal-continuation:(.+):\d+:\d+$/.exec(request.userMessageId)?.[1];
-        if (goalId && this.dotsActions?.canAdvanceGoal(request.taskId, goalId) === false)
-          throw new Error("Dots 设置当前暂停主动推进这项目标");
         if (isGatewayBotTaskId(request.taskId))
           throw new Error("独立 Bot 模式已移除，历史 Bot 执行仅供查看。");
       },
@@ -1581,14 +1488,6 @@ export class AgentService {
       waitingForInput: taskId => this.conversationInteractions.listByTask(taskId).some(interaction => interaction.status === "pending"),
       onRelease: taskId => { this.durableSkills.release(taskId); computerUseRunCoordinator.endTask(taskId, "failed"); },
       onSettled: (taskId, snapshot) => {
-        // A continuation is decided from the settle, including aborted/failed ones:
-        // the host must record why it will not point at the Goal again.
-        const last = snapshot.messages.at(-1);
-        const lastInput = snapshot.messages.filter(message => message.role === "user").at(-1);
-        const owner = last?.role === "assistant"
-          ? this.conversationGoalActivity.ownerForMessage(taskId, snapshot.conversationId, last.id)
-          : undefined;
-        this.goalContinuations.onSettled(taskId, snapshot, owner?.goalId ?? lastInput?.goalContinuation?.workId ?? null);
         computerUseRunCoordinator.endTask(taskId, snapshot.outcome === "completed" ? "completed" : "failed");
         if (!snapshot.outcome || snapshot.outcome === "aborted") return;
         const message = snapshot.messages.filter(message => message.role === "assistant").at(-1);
@@ -1600,7 +1499,6 @@ export class AgentService {
       onTool: event => {
         this.taskDiagnostics.observeTool(event);
         if (event.dotsOperationId) this.dotsActions?.observeTool(event);
-        if (event.phase === "finish" && event.taskId) this.goalContinuations.account(event.taskId);
       },
       onGoalToolEvidence: (taskId, owner, toolTaskId, receipt) => {
         const identity = { taskId, ...owner };
@@ -1680,7 +1578,7 @@ export class AgentService {
         };
       },
       onTurns: (taskId, turns) => this.captureDurableTurns(taskId, turns),
-      auditInput: (request, origin) => this.durableInputAudit(request, origin?.goalContinuation),
+      auditInput: request => this.durableInputAudit(request),
       prepareInput: request => {
         let text = request.text;
         if (request.taskId === DOTS_TASK_ID) {
@@ -1746,8 +1644,6 @@ export class AgentService {
       // Phase 4 SAG-Mem-Lite cutover: zero-LLM backfill of historical Dots turns replaces background Dreaming & L2/L3 queueing.
       try { this.memoryService.sag.backfillDotsTurns(); } catch (error) { console.warn("[SAG2] Dots backfill failed", error); }
     }
-    // A run the host pointed at before the crash is never replayed silently.
-    this.goalContinuations.reconcileRestart();
   }
 
   private boundExpertPrompt(identity: TaskExpertSnapshot): string {
@@ -1843,8 +1739,7 @@ export class AgentService {
     }
   }
 
-  private durableInputAudit(request: AgentPromptRequest,
-    continuation?: import("../../shared/conversation-goal").GoalContinuationOrigin): DurableInputAudit {
+  private durableInputAudit(request: AgentPromptRequest): DurableInputAudit {
     const task = this.db.getTask(request.taskId);
     if (!task) throw new Error("任务不存在");
     if (task.id === DOTS_TASK_ID) return {
@@ -1874,9 +1769,7 @@ export class AgentService {
     }
     const goal = this.liveConversationGoal(request.taskId);
     const work = goal?.status === "active" ? this.goalStore.getWork(goal.id) : undefined;
-    const goalOwner = continuation
-      ? { goalId: continuation.workId, intentRevision: continuation.intentRevision }
-      : work && work.lifecycle === "active" ? { goalId: work.workId, intentRevision: work.intentRevision } : undefined;
+    const goalOwner = work && work.lifecycle === "active" ? { goalId: work.workId, intentRevision: work.intentRevision } : undefined;
     return durableInputAuditSchema.parse(JSON.parse(JSON.stringify({ goalOwner, userMessageId: request.userMessageId,
       assistantMessageId: request.assistantMessageId, cwd: task.cwd ?? this.resolveTaskExecutionWorkspaceCwd(task.id), skills,
       recommendation: this.loadoutService.resolve(task.id, request.text, assembly, connectors, identity?.sourceExpertId) })));
@@ -1885,7 +1778,7 @@ export class AgentService {
   private recordDurableUsage(taskId: string, message: import("@earendil-works/pi-ai").AssistantMessage,
     info: { conversationId: string; generationTaskId: number; sourceKind: "main" | "subagent"; assistantMessageId?: string }): void {
     const outcome = message.stopReason === "aborted" ? "aborted" : message.stopReason === "error" || message.stopReason === "length" ? "failed" : "completed";
-    const owner = this.conversationGoalActivity.settle({ taskId, ...info }, outcome, info.assistantMessageId);
+    this.conversationGoalActivity.settle({ taskId, ...info }, outcome, info.assistantMessageId);
     this.runtimeSnapshots.finish(`durable:${taskId}:${info.conversationId}:${info.generationTaskId}`,
       message.stopReason === "aborted" ? "aborted" : message.stopReason === "error" || message.stopReason === "length" ? "failed" : "completed", message.errorMessage);
     this.usageStats.recordLive({ taskId, sessionFile: `durable:${taskId}:${info.conversationId}`,
@@ -1896,12 +1789,6 @@ export class AgentService {
       pricingConfigured: this.durablePricingConfigured(message.provider, message.model),
       sample: { turnIndex: info.generationTaskId, requestStartedAt: null, firstResponseAt: null, completedAt: message.timestamp,
         ttftMs: null, decodeMs: null, generationTps: null, modelWallMs: null, outputTokens: message.usage.output, reasoningTokens: null } });
-    // Goal continuation budget is measured from real provider usage, independent
-    // of the observation-only diagnostics table. The event key makes a replay of
-    // the same committed message (live + projection) count once.
-    if (owner) this.goalContinuations.noteResponse(taskId, `durable:${taskId}:${info.conversationId}:${info.generationTaskId}:${message.timestamp}`, {
-      input: message.usage.input, output: message.usage.output, cacheRead: message.usage.cacheRead,
-    }, owner.goalId);
   }
 
   /** 模型目录里的单价是否真实配置；用于区分「未配置 → 0」与「真实 0 费用」。 */
@@ -4163,7 +4050,6 @@ export class AgentService {
       || JSON.stringify(beforePolicy.spaceIds) !== JSON.stringify(afterPolicy.spaceIds)) {
       this.localWorkflow?.cron.refreshDotsPolicy();
       this.dotsActions?.preferencesChanged();
-      this.goalContinuations.refreshPolicy();
     }
     const nextDotsMemory = this.dotsMemoryMode(nextApp);
     if (previousDotsMemory !== nextDotsMemory) {
@@ -5313,8 +5199,6 @@ export class AgentService {
 
   async prompt(req: AgentPromptRequest, options?: { durableAdmissionOnly?: boolean }): Promise<AgentPromptResult> {
     if (!this.durableBots) throw new Error("执行服务尚未初始化");
-    // A real user input always wins over a pending automatic continuation.
-    this.goalContinuations.noteUserInput(req.taskId);
     const resume = req.taskId === DOTS_TASK_ID && !isDotsAutomaticInput(req.userMessageId) ? this.dotsForeground?.() : undefined;
     const result = await this.durableBots.prompt(req, options?.durableAdmissionOnly ?? true).finally(() => resume?.());
     if (result.receipt && !result.error && !result.cancelled) await this.dotsActions?.accepted(req, result.receipt.submissionId);
@@ -5833,7 +5717,6 @@ export class AgentService {
   }
 
   dispose(): void {
-    this.goalContinuations?.dispose();
     this.builtinCapabilities.speechStreams.close();
     this.stopDiagnosticObservation();
     this.memoryDisposed = true;

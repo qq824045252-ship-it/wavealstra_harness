@@ -103,7 +103,6 @@ export function exportTaskToCleanMarkdown(input: ExportTaskMarkdownInput): strin
   let turnIndex = 0;
 
   for (const message of input.messages) {
-    if (message.goalContinuation) continue;
     const { sections, files } = extractCleanBlocks(message);
     for (const [k, v] of files) {
       if (!allFiles.has(k)) allFiles.set(k, v);

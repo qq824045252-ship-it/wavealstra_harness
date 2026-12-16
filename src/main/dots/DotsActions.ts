@@ -7,7 +7,6 @@ import { normalizeDotsTodoSettings } from "../../shared/todo-domain";
 import { DotsFileWatches } from "./DotsFileWatches";
 import { DotsIntentChanged } from "./DotsNativeIntent";
 import type { AppDatabase } from "../db/AppDatabase";
-import type { GoalContinuationOrigin } from "../../shared/conversation-goal";
 import type { AgentPromptRequest } from "../../shared/agent-ipc";
 import { type DotsDelegation } from "../../shared/dots";
 import { resolvedPathKey } from "../platform/paths";
@@ -69,7 +68,6 @@ export class DotsActions extends DotsActionHost {
     });
     agent.getConversationGoals().bindDotsCompletion(
       (taskId, operationId, workId, revision) => this.followups.goalCompletion(taskId, operationId, workId, revision),
-      (taskId, operationId, workId, revision) => this.followups.recoverGoalCompletionLink(taskId, operationId, workId, revision),
     );
     core.watches = new DotsFileWatches(db, {
       root: (taskId, spaceId) => {
@@ -105,7 +103,7 @@ export class DotsActions extends DotsActionHost {
     this.watches.start();
     const rows = this.db.connection.prepare("SELECT task_id,operation_id FROM dots_target_controls WHERE operation_id LIKE 'dots-input-%'").all() as
       Array<{task_id:string;operation_id:string}>;
-    this.controlRecovery = Promise.all([this.followups.recoverGoals(), this.reads.recoverForegroundHandoffs(),...rows.map(async row => {
+    this.controlRecovery = Promise.all([this.reads.recoverForegroundHandoffs(),...rows.map(async row => {
       try {
         const receipt = (await this.agent.findSubmission(row.task_id, row.operation_id))?.receipt;
         if (receipt) await this.accepted({ taskId:row.task_id, userMessageId:row.operation_id }, receipt.submissionId);
@@ -123,12 +121,7 @@ export class DotsActions extends DotsActionHost {
 
   preferencesChanged() {
     this.watches.refresh();
-    void this.followups.recoverGoals().catch(error => console.warn("[Dots] 恢复目标交付失败", error));
     this.hooks.changed?.();
-  }
-
-  goalAccepted(request: AgentPromptRequest, origin: GoalContinuationOrigin) {
-    return this.followups.goalAccepted(request, origin);
   }
 
   requestedFilename(taskId: string, operationId: string) {

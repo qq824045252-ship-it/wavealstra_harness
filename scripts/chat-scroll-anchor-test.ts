@@ -29,8 +29,7 @@ console.log(`\n===== ChatScrollAnchor: ${checks.length - failed.length}/${checks
 if (failed.length > 0) process.exit(1);
 
 assert.equal(latestHumanMessageId([
-  { id: "human", role: "user" }, { id: "goal", role: "user", goalContinuation: true },
-  { id: "reply", role: "assistant" },
+  { id: "human", role: "user" }, { id: "reply", role: "assistant" },
 ]), "human");
 const short = chatPinPosition({ scrollTop: 100, anchorOffset: 200, topInset: 8, naturalHeight: 380, viewportHeight: 500 });
 assert.deepEqual(short, { top: 292, tailSpace: 412 }, "a completed short reply still permits an 8px inset");

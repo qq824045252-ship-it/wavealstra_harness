@@ -2,7 +2,6 @@ import { createHash, randomUUID } from "node:crypto";
 import type { AgentUiPatch } from "../../shared/agent-ipc";
 import {
   CONVERSATION_GOAL_MAX_CRITERIA,
-  type ConversationGoalContinuationDto,
   type ConversationGoalCreateRequest,
   type ConversationGoalDto,
   type ConversationGoalEvidenceDto,
@@ -37,16 +36,6 @@ export interface ConversationGoalServiceOptions {
   botId?: string;
   resolveBotId?: (taskId: string) => string;
   resolveSourceMessageId?: (taskId: string) => string | undefined;
-  /** Read-only ledger projection supplied by the host scheduler. */
-  resolveContinuation?: (workId: string) => ConversationGoalContinuationDto | undefined;
-  /** Foreground pause/resume is a scheduling event, not a second goal authority. */
-  onStatusChange?: (goal: ConversationGoalDto, status: "paused" | "active") => void;
-  /** A freshly created Goal gets a ledger baseline before its first turn, so its
-   * budget window starts at creation instead of at the first settle. */
-  onCreate?: (goal: ConversationGoalDto) => void;
-  /** A Work is linked to its canonical Bot conversation and the desktop task; only
-   * the latter is a schedulable task. Fallback: reported linked conversations. */
-  resolvePrimaryTask?: (workId: string) => string | undefined;
 }
 
 /**
@@ -62,18 +51,11 @@ type DotsCompletionPolicy = { stale: true } | { stale: false; evidenceOrigin: st
 export class ConversationGoalService {
   private dotsCompletion?: (taskId: string, operationId: string, workId: string, revision: number) => DotsCompletionPolicy | undefined;
 
-  private recoverDotsCompletionLink?: (taskId: string, operationId: string, workId: string, revision: number) => Promise<void>;
-
-  bindDotsCompletion(resolver: NonNullable<ConversationGoalService["dotsCompletion"]>,
-    recover: NonNullable<ConversationGoalService["recoverDotsCompletionLink"]>) {
+  bindDotsCompletion(resolver: NonNullable<ConversationGoalService["dotsCompletion"]>) {
     this.dotsCompletion = resolver;
-    this.recoverDotsCompletionLink = recover;
   }
 
   async resolveDotsCompletion(taskId: string, operationId: string, work: WorkDto) {
-    const known = this.dotsCompletionPolicy(taskId, operationId, work);
-    if (known || !operationId.startsWith("goal-continuation:")) return known;
-    await this.recoverDotsCompletionLink?.(taskId, operationId, work.workId, work.intentRevision);
     return this.dotsCompletionPolicy(taskId, operationId, work);
   }
 
@@ -184,19 +166,13 @@ export class ConversationGoalService {
     });
     if (!result.ok) return { ok: false, code: result.code === "conflict" ? "conflict" : mapErrorCode(result.code), message: result.message };
     const goal = this.toGoal(result.work, request.taskId);
-    if (!result.replayed) {
-      this.publish(goal);
-      this.options.onCreate?.(goal);
-    }
+    if (!result.replayed) this.publish(goal);
     return { ok: true, goal };
   }
 
   update(request: ConversationGoalUpdateRequest, context: GoalCallContext = {}): ConversationGoalMutationResult {
     // Completion is one Work control operation. Its own transaction commits the
     // validation and closure; file evidence is read before entering that boundary.
-    // Only a real paused → active transition is a resume; an update that merely
-    // includes status:"active" must not clear a host deferral.
-    const lifecycleBefore = request.status === "active" ? this.work.getWork(request.goalId)?.lifecycle : undefined;
     if (request.status === "achieved") {
       const result = this.applyUpdate(request, context);
       if (result.ok) this.publish(result.goal);
@@ -209,11 +185,7 @@ export class ConversationGoalService {
         if (!changed.ok) throw new GoalMutationRejected(changed);
         return changed;
       });
-      if (result.ok) {
-        this.publish(result.goal);
-        if (request.status === "paused") this.options.onStatusChange?.(result.goal, "paused");
-        else if (request.status === "active" && lifecycleBefore === "paused") this.options.onStatusChange?.(result.goal, "active");
-      }
+      if (result.ok) this.publish(result.goal);
       return result;
     } catch (error) {
       if (error instanceof GoalMutationRejected) return error.result;
@@ -408,7 +380,6 @@ export class ConversationGoalService {
   }
 
   toGoal(work: WorkDto, taskId: string): ConversationGoalDto {
-    const continuation = this.options.resolveContinuation?.(work.workId);
     const blocker = work.lifecycle === "active" ? this.work.repo.listOpenBlockers(work.workId)[0] : undefined;
     return {
       id: work.workId,
@@ -429,7 +400,6 @@ export class ConversationGoalService {
       waitingReason: blocker?.reason ?? (work.lifecycle === "closing" ? "正在结算在途操作" : undefined),
       closureConclusion: work.closureConclusion,
       achievedAt: work.lifecycle === "closed" && work.closureConclusion === "succeeded" ? work.closedAt : undefined,
-      ...(continuation ? { continuation } : {}),
     };
   }
 
@@ -477,8 +447,7 @@ export class ConversationGoalService {
   }
 
   private primaryConversation(work: WorkDto): string {
-    return this.options.resolvePrimaryTask?.(work.workId)
-      ?? work.legacyTaskId ?? this.work.repo.listConversationIds(work.workId)[0] ?? work.workId;
+    return work.legacyTaskId ?? this.work.repo.listConversationIds(work.workId)[0] ?? work.workId;
   }
 
   private userActor(): WorkActor {

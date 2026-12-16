@@ -18,7 +18,6 @@ import { BACKGROUND_CONTEXT as context, withAbortSignal } from "@earendil-works/
 import { McpOAuthCredentialStore, SessionManager, convertToLlm, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { AgentDeleteUserMessageRequest, AgentRegenerateRequest, AgentRegenerateResult, AgentPromptRequest, AgentPromptResult, AgentSubmissionReceipt, AgentUiPatch, TaskDto, TaskHistoryDto, TaskHistoryTarget, TaskUserQuestionsDto, TaskUserQuestionsQuery } from "../../../shared/agent-ipc";
-import type { GoalContinuationOrigin } from "../../../shared/conversation-goal";
 import { normalizedEditorTextHash } from "../../../shared/regenerate-hash";
 import { durableTaskStatus, type BotToolMode, type DurableBotSnapshot } from "../../../shared/durable-bot";
 import { durableDelta } from "../../../../shared/src/durable-sync";
@@ -124,7 +123,6 @@ interface OpenBot {
   dotsWorkspace?: string;
 }
 export interface DurableInputOrigin {
-  goalContinuation?: GoalContinuationOrigin;
   gatewayOrigin?: Omit<GatewayBotTurnRequest["gatewayOrigin"], "workTarget">;
 }
 
@@ -947,12 +945,11 @@ export class DurableBotService {
       signal.throwIfAborted();
       this.options.beforeSubmit?.(request);
       mark?.("payload");
-      const guarded = request.dotsFileWatch || request.dotsSteerInputVersion || origin?.goalContinuation
+      const guarded = request.dotsFileWatch || request.dotsSteerInputVersion
         || request.userMessageId.startsWith("dots-input-") || request.taskId === DOTS_TASK_ID && isDotsAutomaticInput(request.userMessageId);
       const submission = await open.runtime.submit(content, request.userMessageId, request.streamingBehavior,
         { dotsMemoryRefs: request.dotsMemoryRefs, text: request.text, displayText: request.displayText ?? request.text, attachments: request.attachments ?? [],
-          ...(audit ? { audit } : {}), ...(origin?.gatewayOrigin ? { gatewayOrigin: origin.gatewayOrigin } : {}),
-          ...(origin?.goalContinuation ? { goalContinuation: origin.goalContinuation } : {}) }, mark, request.requireActiveRun,
+          ...(audit ? { audit } : {}), ...(origin?.gatewayOrigin ? { gatewayOrigin: origin.gatewayOrigin } : {}) }, mark, request.requireActiveRun,
         { inputVersion: request.dotsFileWatch?.inputVersion ?? request.dotsSteerInputVersion, validate: () => {
           signal.throwIfAborted();
           if (guarded) this.options.beforeSubmit?.(request);
@@ -1105,7 +1102,7 @@ export class DurableBotService {
   }
 
   async submit(request: AgentPromptRequest, origin?: DurableInputOrigin): Promise<AgentPromptResult> {
-    const inputs = origin?.goalContinuation ? undefined : this.admittingUserInputs.get(request.taskId) ?? new Set<{ requestId: string }>();
+    const inputs = this.admittingUserInputs.get(request.taskId) ?? new Set<{ requestId: string }>();
     const input = { requestId: request.userMessageId };
     if (inputs) {
       inputs.add(input);
@@ -1141,7 +1138,7 @@ export class DurableBotService {
 
   /** Resolve the exact accepted input. A later answer in the same task is never its result. */
   private isDotsWorkerInput(taskId: string, requestId: string): boolean {
-    return /^(?:dots-input-|goal-continuation:)/.test(requestId) && this.hasDotsDelegation(taskId, requestId);
+    return /^dots-input-/.test(requestId) && this.hasDotsDelegation(taskId, requestId);
   }
 
   private hasDotsDelegation(taskId: string, requestId?: string): boolean {

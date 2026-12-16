@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
-import type { ConversationGoalContinuationDto, ConversationGoalDto, ConversationGoalEvidenceDto } from "@shared/conversation-goal";
+import type { ConversationGoalDto, ConversationGoalEvidenceDto } from "@shared/conversation-goal";
 import type { GoalCheckOutcome } from "@shared/conversation-goal-activity";
-import { GOAL_CHECK_REASON, goalProgressFacts } from "./goalOverview";
+import { goalProgressFacts } from "./goalOverview";
 import GoalArtifacts from "./GoalArtifacts";
 import GoalExecutionPanel from "./GoalExecutionPanel";
 import "./ConversationGoalEvidence.css";
 
 const UNKNOWN = "未知";
-const CHECK_TRIGGER = { settled: "执行结算", resumed: "恢复 Goal", continued: "手动继续" };
 const DELIVERABLE_STATUS: Record<string, string> = {
   proposed: "已返回，待验收", accepted: "已接收", rejected: "已拒绝", superseded: "已被替代",
 };
@@ -20,46 +19,6 @@ const CHECK_OUTCOME: Record<GoalCheckOutcome, string> = {
 
 function formatTokens(tokens?: number | null): string {
   return tokens == null ? UNKNOWN : `${(tokens / 1_000_000).toFixed(3)} M`;
-}
-
-function resumeCondition(goal: ConversationGoalDto, continuation: ConversationGoalContinuationDto): string {
-  if (goal.closedAt != null || goal.status === "achieved" || goal.status === "cancelled") return "Goal 已结束";
-  if (goal.status === "paused") return "恢复 Goal 后重新检查";
-  if (continuation.enabled === false) return "启用自动续跑后，等待新一轮结算或手动继续";
-  if (continuation.state === "exhausted") return "手动继续会开启新的轮次和预算窗口";
-  if (continuation.state === "deferred") return "在原对话提交新输入，或手动继续";
-  return "执行结算后检查 Goal 状态、待输入、排队、运行、整理和续跑限额";
-}
-
-function Continuation({ goal }: { goal: ConversationGoalDto }): React.JSX.Element {
-  const state = goal.continuation;
-  const check = state?.lastCheck;
-  const wake = state?.lastWake;
-  const ended = goal.closedAt != null || goal.status === "achieved" || goal.status === "cancelled";
-  const date = (at?: number) => at == null ? UNKNOWN : new Date(at).toLocaleString();
-  return <section className="goal-evidence-section" aria-label="自动续跑">
-    <h3>自动续跑</h3>
-    {state ? <>
-      <dl>
-        <dt>最近唤醒</dt><dd>{wake ? `${date(wake.at)} · ${CHECK_TRIGGER[wake.trigger]}` : UNKNOWN}</dd>
-        <dt>最近检查原因</dt><dd>{check ? GOAL_CHECK_REASON[check.reason] ?? UNKNOWN : UNKNOWN}</dd>
-        {!ended && <><dt>停止原因</dt><dd>{state.deferReason ? GOAL_CHECK_REASON[state.deferReason] ?? UNKNOWN : "暂无停止记录"}</dd></>}
-        <dt>恢复条件</dt><dd>{resumeCondition(goal, state)}</dd>
-      </dl>
-      <details><summary>续跑诊断</summary>
-        <dl>
-          <dt>全局开关</dt><dd>{state.enabled === undefined ? UNKNOWN : state.enabled ? "已启用" : "已关闭"}</dd>
-          <dt>调度任务</dt><dd>{state.taskId ?? UNKNOWN}</dd>
-          <dt>轮次</dt><dd>{state.attempts}/{state.maxAttempts}</dd>
-          <dt>预算窗口计量</dt><dd>{state.taskId ? formatTokens(state.tokensUsed) : UNKNOWN} / {state.tokenBudget === null ? "不限" : formatTokens(state.tokenBudget)}</dd>
-          <dt>停止时间</dt><dd>{date(state.lastStoppedAt)}</dd>
-          {ended && state.deferReason && <><dt>历史停止原因</dt><dd>{GOAL_CHECK_REASON[state.deferReason] ?? UNKNOWN}</dd></>}
-          <dt>最近检查时间</dt><dd>{check ? `${date(check.at)} · ${CHECK_TRIGGER[check.trigger]}` : UNKNOWN}</dd>
-          <dt>连续无进展</dt><dd>{state.progressStalls != null && state.stallLimit != null ? `${state.progressStalls}/${state.stallLimit}` : UNKNOWN}</dd>
-        </dl>
-      </details>
-    </> : <p>续跑状态未知</p>}
-  </section>;
 }
 
 export default function ConversationGoalEvidence({ taskId, goal, onChanged, onProgress, children }: {
@@ -91,7 +50,7 @@ export default function ConversationGoalEvidence({ taskId, goal, onChanged, onPr
     };
     void refresh();
     return () => { active = false; clearTimeout(timer); };
-  }, [taskId, goal.id, goal.version, goal.continuation?.lastCheck?.at, goal.closedAt, reload, onProgress]);
+  }, [taskId, goal.id, goal.version, goal.closedAt, reload, onProgress]);
   const current = loaded?.taskId === taskId && loaded.goalId === goal.id ? loaded : undefined;
   const details = current?.details;
   const registeredFiles = new Map<string, { path: string; digest?: string }>();
@@ -111,7 +70,6 @@ export default function ConversationGoalEvidence({ taskId, goal, onChanged, onPr
     <GoalArtifacts taskId={taskId} goalId={goal.id} artifacts={details?.savedArtifacts}
       loading={!current} onVerified={refresh} />
     <GoalExecutionPanel taskId={taskId} activity={details?.activity} />
-    <Continuation goal={goal} />
     {children}
     <details className="goal-evidence-section">
       <summary>执行归属与诊断</summary>

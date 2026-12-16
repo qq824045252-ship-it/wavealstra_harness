@@ -527,9 +527,9 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [goalCreating, setGoalCreating] = useState(false);
   const [goalError, setGoalError] = useState<string | null>(null);
-  const canCreateGoal = Boolean(taskId && onGoalCreated && message.entryId && !message.goalContinuation
+  const canCreateGoal = Boolean(taskId && onGoalCreated && message.entryId
     && !message.streaming && !message.submitting && !message.submissionFailed
-    && (message.role === "user" || (!sourceQuestion?.goalContinuation && !message.externalAgent
+    && (message.role === "user" || (!message.externalAgent
       && (!currentTask?.durable || message.finalAssistantReply)
       && (message.generationStats?.outcome ?? "completed") === "completed"
       && nonEmptyFinalTextBlocks(message.finalBlocks).some(block => block.type === "text" && block.text.trim()))));
@@ -588,19 +588,6 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
     }
     copyTimerRef.current = window.setTimeout(() => setCopyState("idle"), COPY_FEEDBACK_MS);
   }, [message, replySources, exactDotsJson]);
-
-  if (message.role === "user" && message.goalContinuation) {
-    const label = message.blocks.map((block) => (block.type === "text" ? block.text : "")).join("\n").trim()
-      || `Goal 自动续跑 #${message.goalContinuation.attempt}`;
-    return (
-      <div className="msg-row user goal-continuation-row">
-        <div className="goal-continuation-bar" title={`宿主第 ${message.goalContinuation.attempt} 次自动续跑（非用户输入）`}>
-          <IconTarget size={12} strokeWidth={1.5} />
-          <span>{label}</span>
-        </div>
-      </div>
-    );
-  }
 
   if (message.role === "user") {
     const rawText = message.blocks
@@ -973,7 +960,7 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
           )}
 
           {!btw && taskId === DOTS_TASK_ID && sourceInputId && !sourceQuestion?.submitting && !sourceQuestion?.submissionFailed
-            && !sourceQuestion?.goalContinuation && !message.externalAgent && !message.streaming && (
+            && !message.externalAgent && !message.streaming && (
             <AnswerRoutingReceipt key={JSON.stringify([taskId, sourceInputId, message.id])}
               taskId={taskId} inputId={sourceInputId} replyId={message.id}
               question={questionText()} replyStatus={message.generationStats?.outcome === "completed"

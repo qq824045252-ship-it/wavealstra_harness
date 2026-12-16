@@ -1908,8 +1908,6 @@ function registerIpc(): void {
     agentService.updateConversationGoal(req));
   ipcMain.handle(ConversationRuntimeIpc.cancelGoal, (_e, goalId: string, taskId?: string) =>
     agentService.cancelConversationGoal(goalId, taskId));
-  ipcMain.handle(ConversationRuntimeIpc.resumeGoalContinuation, (_e, goalId: string, taskId?: string) =>
-    agentService.resumeGoalContinuation(goalId, taskId));
 
   // Read-only access for the existing workspace history; no standalone Bot commands.
 

@@ -48,7 +48,7 @@ export async function projectAnswerRule(
   const entry = await api.entry(currentEntryId, context);
   const data = entry?.data;
   const meta = data && typeof data === "object" && !Array.isArray(data) ? data.mybuddyInput : undefined;
-  if (entry?.kind !== "mybuddy.user" || !meta || typeof meta !== "object" || Array.isArray(meta) || meta.goalContinuation
+  if (entry?.kind !== "mybuddy.user" || !meta || typeof meta !== "object" || Array.isArray(meta) || "goalContinuation" in meta
     || typeof meta.displayText !== "string" || (typeof meta.text === "string" && meta.text.trimStart().startsWith("/"))) return undefined;
   const anchor = entry.model?.find((message): message is Extract<Message, { role: "user" }> => message.role === "user");
   if (!anchor) return undefined;

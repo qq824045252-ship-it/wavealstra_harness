@@ -1,4 +1,4 @@
-import type { ConversationGoalDto, GoalContinuationDeferReason, GoalCriterionDto, GoalCriterionStatus } from "../../shared/conversation-goal";
+import type { ConversationGoalDto, GoalCriterionDto, GoalCriterionStatus } from "../../shared/conversation-goal";
 
 /**
  * Live Goal section of the foreground system prompt.
@@ -48,7 +48,6 @@ export function renderConversationGoalSection(goal: ConversationGoalDto | null |
 
   const unmet = goal.criteria.filter(criterion => criterion.status === "pending" || criterion.status === "not_met");
   const rules = goal.status === "paused" ? PAUSED_RULES : goal.criteria.length > 0 && unmet.length === 0 ? ALL_MET_RULES : UNMET_RULES;
-  const autoStop = goal.continuation?.state === "exhausted" ? exhaustedRule(goal.continuation.deferReason) : "";
   const lines = [
     "## 对话 Goal（本 Task 的长期目标，跨轮有效）",
     `- 标题：${title}`,
@@ -59,17 +58,10 @@ export function renderConversationGoalSection(goal: ConversationGoalDto | null |
     ...(goal.progressSummary?.trim() ? [`- 当前进展：${goal.progressSummary.trim()}`] : []),
     "",
     rules,
-    ...(autoStop ? ["", autoStop] : []),
     ...(originalMessage ? ["", "建立 Goal 时选中的原始用户消息（后来明确更新的要求优先）：", originalMessage] : []),
   ];
   const body = lines.join("\n");
   return body.length > GOAL_SECTION_MAX_CHARS
     ? `${body.slice(0, GOAL_SECTION_MAX_CHARS - TRUNCATION_SUFFIX.length).trimEnd()}${TRUNCATION_SUFFIX}`
     : body;
-}
-
-function exhaustedRule(reason: GoalContinuationDeferReason | undefined): string {
-  return reason === "budget"
-    ? "宿主自动续跑已停止（token 预算用尽）：不会再有自动轮次。按用户当前消息处理；如需继续推进，写清剩余条件、下一步和所需输入，由用户手动「继续」。"
-    : "宿主自动续跑已停止（自动轮次用尽）：不会再有自动轮次。按用户当前消息处理；如需继续推进，写清剩余条件、下一步和所需输入，由用户手动「继续」。";
 }

@@ -681,7 +681,6 @@ const api = {
     createGoal: (request) => ipcRenderer.invoke(ConversationRuntimeIpc.createGoal, request),
     updateGoal: (request) => ipcRenderer.invoke(ConversationRuntimeIpc.updateGoal, request),
     cancelGoal: (goalId, taskId) => ipcRenderer.invoke(ConversationRuntimeIpc.cancelGoal, goalId, taskId),
-    resumeGoalContinuation: (goalId, taskId) => ipcRenderer.invoke(ConversationRuntimeIpc.resumeGoalContinuation, goalId, taskId),
   } satisfies ConversationRuntimeApi,
 
   notification: {

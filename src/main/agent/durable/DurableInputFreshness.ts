@@ -15,9 +15,7 @@ const browserReads = new Set(["status", "tabs", "read", "screenshot", "find", "i
 function isUserInstruction(entry: { kind: string; data?: unknown }): boolean {
   if (entry.kind === "pi.user" || entry.kind === STEER_ENTRY_KIND) return true;
   if (entry.kind !== "mybuddy.user") return false;
-  const data = entry.data;
-  const input = data && typeof data === "object" && "mybuddyInput" in data ? data.mybuddyInput : undefined;
-  return !input || typeof input !== "object" || !("goalContinuation" in input) || !input.goalContinuation;
+  return true;
 }
 
 /** A mixed tool batch cannot terminate through Pi's per-tool control. Place the waiting

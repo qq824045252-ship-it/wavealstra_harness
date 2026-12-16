@@ -48,8 +48,7 @@ async function goalArtifactPreviewKeepsExactVersion(): Promise<void> {
   const { createRoot } = await import("react-dom/client");
   const { default: ConversationGoalChip } = await import("../src/renderer/src/components/chat/ConversationGoalChip");
   const goal: ConversationGoalDto = { id: "goal", taskId: "task", title: "核对交付物", status: "active",
-    criteria: [], version: 1, createdBy: "user", createdAt: 1, updatedAt: 2,
-    continuation: { state: "exhausted", deferReason: "attempts", attempts: 2, maxAttempts: 2, tokensUsed: 0 } };
+    criteria: [], version: 1, createdBy: "user", createdAt: 1, updatedAt: 2 };
   const historical: ConversationGoalDto = { ...goal, id: "historical", title: "旧目标", status: "achieved",
     closedAt: 1, progressSummary: "历史材料已送审" };
   const cost = { knownCostUsd: null, observedRequests: 0, requestsWithCost: 0,
@@ -107,10 +106,9 @@ async function goalArtifactPreviewKeepsExactVersion(): Promise<void> {
     assert.equal(document.querySelectorAll(".goal-artifact-section").length, 1);
     assert.match(rows()[0], /版本 2 · 最新.*待核验/);
     assert.match(rows()[1], /版本 1.*待核验/);
-    assert.match(overviewRows()[0], /已登记 2 个文件版本.*已核验 0 个.*1 个子代理已返回.*续跑已停止（自动续跑次数用尽）/);
+    assert.match(overviewRows()[0], /已登记 2 个文件版本.*已核验 0 个.*1 个子代理已返回/);
     assert.match(overviewRows()[1], /历史材料已送审/);
-    assert.doesNotMatch(overviewRows()[1], /receipt\.txt|子代理已返回|自动续跑次数用尽/);
-    assert.match(document.querySelector(".conversation-goal-dialog > p:nth-of-type(2)")?.textContent ?? "", /自动续跑次数用尽/);
+    assert.doesNotMatch(overviewRows()[1], /receipt\.txt|子代理已返回/);
     await click('button[aria-label="打开 receipt.txt 版本 1"]');
     assert.equal(document.querySelector(".goal-artifact-preview pre")?.textContent, "旧版本内容");
     await click(".goal-artifact-preview button", "我已核验此版本");
@@ -138,7 +136,7 @@ async function goalArtifactPreviewKeepsExactVersion(): Promise<void> {
     assert.equal(document.querySelector(".conversation-goal-dialog h2")?.textContent, "旧目标");
     assert.doesNotMatch(document.querySelector(".goal-evidence")?.textContent ?? "", /receipt\.txt/);
     assert.equal(document.querySelector(".conversation-goal-dialog > p[role=status]"), null, "完成后不把历史停因显示为当前等待");
-    assert.match(document.querySelector(".goal-evidence")?.textContent ?? "", /自动续跑次数用尽/, "续跑区仍可查历史停因");
+    assert.doesNotMatch(document.querySelector(".goal-evidence")?.textContent ?? "", /自动续跑/, "Goal 证据不再显示续跑区");
   } finally {
     await act(async () => root.unmount());
   }

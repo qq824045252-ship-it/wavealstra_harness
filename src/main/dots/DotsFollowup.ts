@@ -1,11 +1,8 @@
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
-import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
-import { type ConversationId, type Cursor } from "@earendil-works/pi-durable";
-import { openDurablePassiveStorage } from "../agent/durable/DurableStorage";
 import type { ProjectCommitStart } from "../agent/pstack/PstackWorkspace";
 import type { AgentPromptRequest } from "../../shared/agent-ipc";
-import type { ConversationGoalDto, GoalContinuationOrigin } from "../../shared/conversation-goal";
+import type { ConversationGoalDto } from "../../shared/conversation-goal";
 import { DOTS_NO_CHANGE, type DotsDelegation, type DotsDependencyWait } from "../../shared/dots";
 import { dotsDelegationScopeMatches } from "./DotsDelegations";
 import { dotsGoalConclusion, dotsOriginalDestination } from "./DotsGoalConclusion";
@@ -222,18 +219,6 @@ export class DotsFollowup {
     }
   }
 
-  async recoverGoalCompletionLink(taskId: string, id: string, workId: string, revision: number) {
-    if (this.get(id)) return;
-    const prefix = `goal-continuation:${workId}:${revision}:`;
-    if (!id.startsWith(prefix)) return;
-    const attempt = Number(id.slice(prefix.length));
-    if (!Number.isSafeInteger(attempt) || attempt < 1) return;
-    await this.goalAccepted(
-      { taskId, userMessageId: id, assistantMessageId: `goal-continuation-answer:${workId}:${revision}:${attempt}`, text: "原目标续跑" },
-      { workId, intentRevision: revision, attempt },
-    );
-  }
-
   goalCompletion(taskId: string, id: string, workId: string, revision: number) {
     const plan = this.get(id);
     if (!plan || plan.taskId !== taskId || plan.request.dotsGoalId !== workId) return;
@@ -269,80 +254,6 @@ export class DotsFollowup {
         AND NOT EXISTS(SELECT 1 FROM dots_delegations newer WHERE newer.task_id=d.task_id AND newer.seq>d.seq AND newer.operation_id IS NOT ?)`,
       ).get(id, taskId, child ?? null),
     );
-  }
-
-  async goalAccepted(request: AgentPromptRequest, origin: GoalContinuationOrigin) {
-    if (!this.hooks.allowed(request.taskId)) return;
-    const prior = this.db.prepare(
-      "SELECT operation_id,source_message_id,goal_id FROM dots_delegations WHERE task_id=? ORDER BY seq DESC LIMIT 1",
-    ).get(request.taskId) as { operation_id: string; source_message_id: string; goal_id: string } | undefined;
-    if (!prior || prior.goal_id !== origin.workId || prior.operation_id === request.userMessageId) return;
-    const plan = this.get(prior.operation_id);
-    if (!plan || !this.current(prior.operation_id, request.taskId)) return;
-    const binding = this.db.prepare("SELECT directory FROM durable_bot_bindings WHERE task_id=?")
-      .get(request.taskId) as { directory: string } | undefined;
-    if (!binding) return;
-    const [cid] = JSON.parse(await this.hooks.version(request.taskId)) as [ConversationId, number];
-    const storage = await openDurablePassiveStorage(binding.directory, ctx);
-    if (!storage) return;
-    let found = false;
-    let previous: string | undefined;
-    let cursor: Cursor | undefined;
-    try {
-      do {
-        const page = await storage.scanSubmissions({ conversationId: cid, order: "descending" }, 32, cursor, ctx);
-        for (const input of page.items) {
-          if (input.type !== "input") continue;
-          if (!found) {
-            if (input.requestId !== request.userMessageId) return;
-            found = true;
-            continue;
-          }
-          previous = input.requestId;
-          break;
-        }
-        cursor = page.next;
-      } while (cursor && !previous);
-    } finally {
-      await storage.close(ctx);
-    }
-    if (previous !== prior.operation_id || !this.current(prior.operation_id, request.taskId)) return;
-    if (plan.request.dotsGoalIntentRevision !== origin.intentRevision) return;
-    const bound = {
-      ...request,
-      spaceId: plan.request.spaceId,
-      dotsGoalId: origin.workId,
-      dotsGoalIntentRevision: origin.intentRevision,
-      dotsGoalUserAcceptance: plan.request.dotsGoalUserAcceptance,
-    };
-    this.db.transaction(() => {
-      this.put(bound, { ...plan, parent: prior.operation_id, request: bound });
-      this.hooks.link(bound, prior.source_message_id);
-    })();
-  }
-
-  async recoverGoals() {
-    const roots = this.db.prepare(
-      `SELECT d.task_id,d.goal_id,d.operation_id FROM dots_delegations d
-      WHERE d.goal_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM dots_delegations n WHERE n.task_id=d.task_id AND n.seq>d.seq)`,
-    ).all() as { task_id: string; goal_id: string; operation_id: string }[];
-    for (const row of roots) {
-      if (!this.hooks.allowed(row.task_id) || !this.get(row.operation_id)) continue;
-      const counter = this.db.prepare("SELECT intent_revision,attempt_serial AS serial FROM conversation_goal_continuations WHERE work_id=?")
-        .get(row.goal_id) as { intent_revision: number; serial: number } | undefined;
-      if (!counter) continue;
-      const key = `goal-continuation:${row.goal_id}:${counter.intent_revision}:${counter.serial}`;
-      if (key === row.operation_id || (await this.hooks.receipt(row.task_id, key)) === undefined) continue;
-      await this.goalAccepted(
-        {
-          taskId: row.task_id,
-          userMessageId: key,
-          assistantMessageId: "goal-continuation-answer:" + key.slice("goal-continuation:".length),
-          text: "原目标续跑",
-        },
-        { workId: row.goal_id, intentRevision: counter.intent_revision, attempt: counter.serial },
-      );
-    }
   }
 
   private retainedArtifacts(row: DotsDelegation) {
@@ -525,7 +436,7 @@ export class DotsFollowup {
         const closed = dotsGoalConclusion(this.db, row.taskId, row.id);
         return closed && (closed.text || row.artifacts.length) ? { kind: "deliver", text: closed.text } : quiet;
       }
-      if (g.status === "blocked" || g.continuation?.state === "exhausted" || g.continuation?.state === "deferred") {
+      if (g.status === "blocked") {
         const outstanding = g.criteria.find(c => c.status === "pending" || c.status === "not_met");
         return stopped(
           "原目标尚未完成。" + (g.progressSummary ?? ""),

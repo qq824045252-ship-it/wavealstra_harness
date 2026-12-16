@@ -100,7 +100,7 @@ export function botMessagePresentation(
     result.push({ ...input, presentationKey: `durable-input-${input.id}` });
   }
   const tail = result.at(-1);
-  if (dotsBusy && tail?.role === "user" && !tail.submissionFailed && !tail.goalContinuation && !isDotsAutomaticInput(tail.inputRequestId ?? tail.id)) {
+  if (dotsBusy && tail?.role === "user" && !tail.submissionFailed && !isDotsAutomaticInput(tail.inputRequestId ?? tail.id)) {
     result.push({ id: `dots-activity-${tail.id}`, presentationKey: `durable-turn-${tail.inputRequestId ?? tail.id}`,
       role: "assistant", createdAt: 0, blocks: [], streaming: true });
   } else if (dotsBusy && tail?.role === "assistant" && !tail.finalAssistantReply && !tail.dotsDelivery && !tail.dotsProactive

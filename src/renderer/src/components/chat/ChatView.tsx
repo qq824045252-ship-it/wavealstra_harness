@@ -261,7 +261,7 @@ function HistoryPopup({ messages, taskId, historyId, onClose, onJumpToMessage }:
   onJumpToMessage: (messageId: string) => void;
 }): React.JSX.Element {
   const remote = useHistoryQuestions(historyId ? taskId : undefined, historyId);
-  const loaded = messages.filter(message => message.role === "user" && !message.goalContinuation).map(message => ({
+  const loaded = messages.filter(message => message.role === "user").map(message => ({
     id: message.id,
     text: message.blocks.flatMap(block => block.type === "text" ? [block.text] : []).join(" ").trim(),
   })).filter(question => question.text);
