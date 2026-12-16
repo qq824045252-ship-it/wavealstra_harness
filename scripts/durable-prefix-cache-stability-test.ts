@@ -2,7 +2,7 @@
  * Durable 前缀缓存稳定性 + 工具图片滞回窗口回归测试。
  *
  * 覆盖三处 MyBuddy 侧缓存击穿根因：
- * 1. DurableLoopGuard.progressNotice 改为随 toolResult 落盘，连续 12+ 轮工具调用保持 100% 前缀稳定（不再每 10 轮 prefix=false）。
+ * 1. Durable 工具结果与提示保持落盘，连续 12+ 轮工具调用保持 100% 前缀稳定。
  * 2. DurableAnswerRouting 把静态调度策略放进系统提示词，历史 user 消息不再被改写；Dots 多轮对话（含重启后）前缀稳定。
  * 3. DurableToolImageWindow 对历史 toolResult 图片执行高/低水位滞回裁剪并落盘，保留用户输入图与最近读图，批次间 100% 前缀稳定。
  */

@@ -78,8 +78,7 @@ const requests: string[] = [];
 const writePstackSettings = (settings?: unknown) =>
   writeFileSync(join(config, "pstack.json"), JSON.stringify(normalizePstackSettings(settings)));
 /**
- * DurableLoopGuard appends runtime notices (`[PROGRESS]`, `[LOOP_GUARD]`, budget lines) as extra
- * text blocks, so a `function_call_output` is the tool's JSON payload followed by those notes.
+ * Tool output may be a `function_call_output` JSON payload followed by extra text.
  * Scan the leading complete JSON value (respecting strings and nesting) and ignore the tail.
  */
 function parseToolOutputJson<T = any>(output: unknown): T | undefined {

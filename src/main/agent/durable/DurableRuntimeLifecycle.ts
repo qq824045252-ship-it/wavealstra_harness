@@ -2,7 +2,6 @@ import { DURABLE_ARTIFACT_ENTRY_KIND as DOTS_ARTIFACT_KIND, durableArtifactRegis
 import { dotsInputVersion, DotsIntentChanged } from "../../dots/DotsNativeIntent";
 import { appendDurableDotsReply } from "./DurableDotsReply";
 import { appendDurableDotsProactive } from "./DurableDotsProactive";
-import { DurableToolLoopGuard } from "./DurableLoopGuard";
 import { DOTS_TASK_END, readDurableDotsTerminal } from "./DurableDotsWorker";
 import { PROJECT_VERIFY_TOOL } from "./DurableProjectVerification";
 import { DURABLE_TURN_LIMIT_MESSAGE } from "./DurableRunLimits";
@@ -207,8 +206,6 @@ export class DurableBotRuntime {
   private projection: Promise<void> = Promise.resolve();
   private nativeTools: ToolRegistration[] = [];
   private compatibilityTools: ToolRegistration[] = [];
-  /** Shared with the installed extension so a re-install keeps the current run's loop state. */
-  loopGuard = new DurableToolLoopGuard();
   private registry!: ReturnType<typeof createRegistry>;
   private storage!: Storage;
   /** Cross-process single-writer lease; only present when the runtime opened its own directory. */
@@ -356,10 +353,7 @@ export class DurableBotRuntime {
     // Recovered generations may enter their hook while the host is still opening.
     let finishOpening!: (projection: DurableEvidenceProjection | undefined) => void;
     const openingEvidence = new Promise<DurableEvidenceProjection | undefined>(resolve => { finishOpening = resolve; });
-    // One loop guard for this runtime's whole life: re-installing the extension
-    // must not reset the loop state of the run that is in progress.
-    const loopGuard = new DurableToolLoopGuard();
-    registry.install(botExtension(loopGuard, options, storage, native, (id, message) => runtime?.recordResponse(id, message),
+    registry.install(botExtension(options, storage, native, (id, message) => runtime?.recordResponse(id, message),
       () => options.evidenceProjection ? openingEvidence : undefined, async (id, context) => harness?.getTask(id, context),
       async (operation, context) => {
         const opened = await requestHarness;
@@ -392,7 +386,6 @@ export class DurableBotRuntime {
       const conversation = await resolveActiveDurableConversation(harness, root, ctx);
       mainConversationId = conversation.id;
       runtime = new DurableBotRuntime(harness, conversation, options);
-      runtime.loopGuard = loopGuard;
       if (options.evidenceProjection) runtime.evidence = new DurableEvidenceProjection(options.evidenceProjection, conversation, options.models);
       runtime.storage = storage;
       runtime.lease = handle?.lease;
@@ -492,7 +485,7 @@ export class DurableBotRuntime {
   private installExtension(): void {
     const names = new Set(this.nativeTools.map(tool => tool.name));
     const registered = [...this.nativeTools, ...this.compatibilityTools.filter(tool => !names.has(tool.name))];
-    this.registry.install(botExtension(this.loopGuard, this.options, this.storage, registered,
+    this.registry.install(botExtension(this.options, this.storage, registered,
       (id, message) => this.recordResponse(id, message),
       () => this.evidence,
       (id, context) => this.harness.getTask(id, context),

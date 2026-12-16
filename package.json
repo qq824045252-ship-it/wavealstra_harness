@@ -434,7 +434,6 @@
     "test:dots-discovery": "esbuild scripts/dots-discovery-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/dots-discovery-test.mjs && node scripts/test-guard.mjs out/tests/dots-discovery-test.mjs",
     "test:todo-inbox": "esbuild scripts/todo-inbox-test.ts --bundle --platform=node --format=esm --packages=external --alias:@=./src/renderer/src --alias:@shared=./src/shared --outfile=out/tests/todo-inbox-test.mjs && node scripts/test-guard.mjs out/tests/todo-inbox-test.mjs",
     "test:todo-cron-sync": "esbuild scripts/todo-cron-sync-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/todo-cron-sync-test.mjs && node scripts/test-guard.mjs out/tests/todo-cron-sync-test.mjs",
-    "test:durable-loop-guard": "esbuild scripts/durable-loop-guard-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/durable-loop-guard-test.mjs && node scripts/test-guard.mjs out/tests/durable-loop-guard-test.mjs",
     "test:dots-delivery": "node scripts/run-dots-test.mjs delivery",
     "test:dots-reply-recovery": "node scripts/run-dots-test.mjs reply-recovery",
     "test:dots-activity-list": "esbuild scripts/dots-activity-list-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/dots-activity-list-test.mjs && node scripts/test-guard.mjs out/tests/dots-activity-list-test.mjs",

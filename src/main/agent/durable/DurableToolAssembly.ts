@@ -2,7 +2,6 @@ import { DURABLE_ARTIFACT_ENTRY_KIND as DOTS_ARTIFACT_KIND, durableArtifactRegis
 import { dotsInputVersion, DotsIntentChanged } from "../../dots/DotsNativeIntent";
 import { appendDurableDotsReply } from "./DurableDotsReply";
 import { appendDurableDotsProactive } from "./DurableDotsProactive";
-import { DurableToolLoopGuard } from "./DurableLoopGuard";
 import { DOTS_TASK_END, readDurableDotsTerminal } from "./DurableDotsWorker";
 import { PROJECT_VERIFY_TOOL } from "./DurableProjectVerification";
 import { DURABLE_TURN_LIMIT_MESSAGE } from "./DurableRunLimits";

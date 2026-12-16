@@ -2,7 +2,6 @@ import { DURABLE_ARTIFACT_ENTRY_KIND as DOTS_ARTIFACT_KIND, durableArtifactRegis
 import { dotsInputVersion, DotsIntentChanged } from "../../dots/DotsNativeIntent";
 import { appendDurableDotsReply } from "./DurableDotsReply";
 import { appendDurableDotsProactive } from "./DurableDotsProactive";
-import { DurableToolLoopGuard } from "./DurableLoopGuard";
 import { DOTS_TASK_END, readDurableDotsTerminal } from "./DurableDotsWorker";
 import { PROJECT_VERIFY_TOOL } from "./DurableProjectVerification";
 import { DURABLE_TURN_LIMIT_MESSAGE } from "./DurableRunLimits";
@@ -228,7 +227,6 @@ function deltaRequiresEvidenceProjection(messages: readonly Message[], from: num
 }
 
 export function botExtension(
-  loopGuard: DurableToolLoopGuard,
   options: DurableBotOptions,
   storage: Storage,
   native: readonly ToolRegistration[],
@@ -242,9 +240,8 @@ export function botExtension(
     Boolean((await api.snapshot(DurableSubagentIdentity, api.conversationId, context))?.value || (await api.snapshot(DurableConsultIdentity, api.conversationId, context))?.key);
   const readRunScope = async (api: Pick<HookApi, "conversationId" | "snapshot">, context: Context) => {
     const live = await api.snapshot(LiveDoc, api.conversationId, context);
-    // `run.inputs` grows when a steer joins the run, so it can never key the guard: the key would change
-    // mid-run, `stateFor` would rebuild the state, and every interrupt budget would silently reset. The
-    // run's first entry and its first input stay fixed for the run's whole life and change with the next one.
+    // `run.inputs` grows when a steer joins the run, so use the run's first entry
+    // and its first input as the stable key for this run's turn identity.
     const run = live?.run;
     const runKey = `first:${run?.first ?? "none"}:${run?.inputs[0] ?? "none"}`;
     return { conversationId: String(api.conversationId), runKey, turns: run?.turns ?? 0,
@@ -307,9 +304,6 @@ export function botExtension(
   };
   const toolHooks: Partial<ToolHooks> = {
     beforeTool: async (call, api, context) => {
-      const runScope = await readRunScope(api, context);
-      const loopBlock = loopGuard.beforeTool(runScope.conversationId, runScope.runKey, call);
-      if (loopBlock) return loopBlock;
       if (options.foregroundHooks && !await childConversation(api, context)) {
         const gate = await options.foregroundHooks.beforeTool(call, api, context);
         if (gate && "block" in gate) return gate;
@@ -347,11 +341,7 @@ export function botExtension(
           sourceKind: options.executionIdentity?.sourceKind ?? (await childConversation(api, context) ? "subagent" : "main") });
       } catch { /* Observers never change tool execution. */ }
       dotsToolOwners.delete(api.taskId);
-      const runScope = await readRunScope(api, context);
-      const guarded = loopGuard.afterTool(runScope.conversationId, runScope.runKey, call, observed, isError);
-      const finalObserved = guarded ?? observed;
-      const finalChanged = guarded ?? changed;
-      return finalChanged;
+      return changed;
     },
   };
   const tools = [...native].map(tool => {
@@ -407,7 +397,6 @@ export function botExtension(
       try {
         const child = await childConversation(api, context);
         const runScope = await readRunScope(api, context);
-        loopGuard.beginRound(runScope.conversationId, runScope.runKey);
         rememberGeneration(String(api.conversationId), api.taskId);
         try {
           if (options.onRequest) {
@@ -509,10 +498,8 @@ export function botExtension(
         sourceKind: options.executionIdentity?.sourceKind ?? (child ? "subagent" : "main") });
     }, afterResponse: async (message, api, context) => {
       // 生成失败的空响应不执行任何工具，工具轮计数看不到它；账单由运行时追加，不经过模型转述。
-      const responseScope = await readRunScope(api, context);
       if (options.foregroundHooks && !await childConversation(api, context)) {
-        const skipContinuation = loopGuard.shouldSkipContinuation(responseScope.conversationId, responseScope.runKey);
-        await options.foregroundHooks.afterResponse(message, api, context, { skipContinuation });
+        await options.foregroundHooks.afterResponse(message, api, context);
       }
       const observed=context.abortSignal?modelUsageEvidence.get(options.models)?.get(context.abortSignal):undefined;
       const raw=observed?{...observed}:emptyUsageEvidence();
@@ -526,12 +513,8 @@ export function botExtension(
         if (captured) onMainFork({ ...captured, assistantMessage: message, capturedAt: Date.now() });
       }
     }, onYield: async (answer, api, context) => {
-      // 用户插话或连续空错误已让本轮进入收尾态：任何续跑都会把已该停止的轮次重新推回循环。
-      const scope = await readRunScope(api, context);
-      if (loopGuard.shouldSkipContinuation(scope.conversationId, scope.runKey)) return undefined;
       if (options.foregroundHooks && !await childConversation(api, context)) return options.foregroundHooks.onYield(answer, api, context);
     }, afterRun: async (run, api, context) => {
-      loopGuard.clearConversation(String(api.conversationId));
       if (!options.onEntries || !await childConversation(api, context)) return undefined;
       try {
         let cursor: Cursor | undefined;

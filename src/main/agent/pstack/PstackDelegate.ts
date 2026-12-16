@@ -37,7 +37,7 @@ type DispatchFailureResult = {
 /**
  * Pre-start rejections and model/role configuration errors live in
  * `details.results[].errorMessage`; tool-level failures may only appear in output or diagnostics.
- * Keep the original message text (no JSON escaping) so loop guards can match the real reason.
+ * Keep the original message text (no JSON escaping) so callers can match the real reason.
  */
 export function dispatchFailureMessage(result: DispatchFailureResult): string {
   const itemFailures = (value: unknown) => {
