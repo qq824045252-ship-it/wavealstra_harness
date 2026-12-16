@@ -12,7 +12,7 @@ import { measureWorkspace, verificationCheckout } from "./PstackWorkspace";
 import { latestCheck, passedCurrentCheck } from "./PstackVerificationEvidence";
 import { authoredFiles } from "./PstackAuthoredSkills";
 import { boardDoc, empty, type Board, type Unit } from "./PstackOrchestrationBoard";
-import { recordGoalNativeEvidence as recordPstackGoalEvidence } from "../durable/DurableGoalNativeEvidence";
+import { recordGoalNativeEvidence as recordPstackGoalEvidence } from "../durable/GoalNativeEvidence";
 
 const exec = promisify(execFile);
 const text = Type.String({ minLength: 1, maxLength: 3000 });

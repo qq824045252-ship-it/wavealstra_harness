@@ -2,7 +2,7 @@
 import { procedureExecution } from "../src/main/memory/MemoryProcedureEvidence";
 import assert from "node:assert/strict";
 import { durableCompletedTurns } from "../src/main/agent/durable/DurableTurnProjection";
-import { durableInputAuditSchema } from "../src/main/agent/durable/DurableSkillProjection";
+import { durableInputAuditSchema } from "../src/main/agent/durable/DurableInputAudit";
 import { DOTS_TASK_ID } from "../src/shared/dots";
 
 const entries: any[] = [

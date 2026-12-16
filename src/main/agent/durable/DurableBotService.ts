@@ -52,7 +52,7 @@ import { stopDurableSubagentsForTask } from "./DurableSubagents";
 import { readDurableSteerReceipts } from "./DurableSteerReceipts";
 import { durableContentText } from "./DurableHistoryProjection";
 import { DurableMcp } from "./DurableMcp";
-import type { ExternalEffectRecovery } from "./DurableEffectRecovery";
+import type { DurableInputAudit } from "./DurableInputAudit";
 import { DurableStorageOwnedError } from "./DurableStorageLease";
 import { snapshotWorkspace } from "../../workspace/WorkspaceService";
 import { AgentDoc, LiveDoc, SessionFailed, type Cursor, type EntryRecord, type SubmissionId, type SubmissionRecord } from "@earendil-works/pi-durable";
@@ -128,7 +128,6 @@ export interface DurableInputOrigin {
 
 export interface DurableBotServiceOptions {
   db: AppDatabase;
-  codeReview?: import("../CodeReviewService").CodeReviewService;
   models: ModelRuntime;
   agentDir: string;
   mcpDir: string;
@@ -143,7 +142,7 @@ export interface DurableBotServiceOptions {
   canReadAnswerEvidence?: (taskId: string, resource: "read" | "library_read") => boolean;
   answerRouting?: Pick<AnswerRoutingService, "prepare" | "hasRulesForTask" | "clearPreparedTurns">;
   dotsAnswerRoutingEnabled?: () => boolean;
-  tools?: (task: TaskDto, cwd: string, recovery: ExternalEffectRecovery) => Promise<DurableDomainTools>;
+  tools?: (task: TaskDto, cwd: string) => Promise<DurableDomainTools>;
   mcpSelection?: (task: TaskDto) => readonly string[] | undefined;
   toolAllowed?: (task: TaskDto, name: string) => boolean;
   assertDotsCapabilities?: (task: TaskDto, cwd: string, requirements: readonly DotsCapabilityRequirement[]) => void;
@@ -151,12 +150,8 @@ export interface DurableBotServiceOptions {
   onDotsProgress?: (taskId: string, operationId: string, identity: string, at: number) => void;
   onEntries?: (taskId: string, entries: readonly EntryRecord[], info: { conversationId: string; sourceKind: "main" | "subagent" }) => void;
   onResponse?: (taskId: string, message: AssistantMessage, info: { conversationId: string; generationTaskId: number; sourceKind: "main" | "subagent" }) => void;
-  onGoalToolResult?: (taskId: string, identity: import("../../../shared/conversation-goal-activity").GoalActivityIdentity, tool: {
-    name: string; callId: string; details: unknown;
-  }) => void;
   onRequest?: (taskId: string, info: import("../../../shared/conversation-goal-activity").GoalActivityAdmission & { sourceKind: "main" | "subagent" }) => void;
   onTool?: (event: ToolDiagnosticEvent) => void;
-  onGoalToolEvidence?: (taskId: string, ...args: Parameters<NonNullable<DurableBotOptions["onGoalToolEvidence"]>>) => void;
   observedUsage?: (taskId: string, conversationId: string) => import("../../../shared/task-diagnostics").ConversationUsageReceipt;
   waitingForInput?: (taskId: string) => boolean;
   /** Startup resumption width; interactive access bypasses the queue and is never throttled here. */
@@ -180,7 +175,7 @@ export interface DurableBotServiceOptions {
   projectToolArtifact?: (taskId: string, artifact: DurableToolArtifact) => Promise<void>;
   thinking?: (task: TaskDto, request: AgentPromptRequest) => ModelThinkingLevel | undefined;
   prepareInput?: (request: AgentPromptRequest) => Promise<string> | string;
-  auditInput?: (request: AgentPromptRequest, origin?: DurableInputOrigin) => import("./DurableSkillProjection").DurableInputAudit | undefined;
+  auditInput?: (request: AgentPromptRequest, origin?: DurableInputOrigin) => DurableInputAudit | undefined;
   prepareImages?: (request: AgentPromptRequest) => Promise<{ images: Array<{ type: "image"; mimeType: string; data: string }>; text?: string }>;
   prepareTask?: (request: AgentPromptRequest, mark?: AdmissionMark) => Promise<AgentPromptRequest>;
   beforeSubmit?: (request: AgentPromptRequest) => void;
@@ -368,7 +363,7 @@ export class DurableBotService {
   async goalNativeEvidence(taskId: string, runs: readonly import("../../../shared/conversation-goal-activity").GoalActivityIdentity[]) {
     const binding = this.binding(taskId);
     if (!binding || !runs.length) return [];
-    const { readGoalNativeEvidence } = await import("./DurableGoalNativeEvidence");
+    const { readGoalNativeEvidence } = await import("./GoalNativeEvidence");
     return await readGoalNativeEvidence(binding.directory, runs);
   }
 
@@ -615,7 +610,7 @@ export class DurableBotService {
         ? { from: resolvedModel.repairedFrom, to: modelKey(resolvedModel.target) }
         : undefined;
       let domain: DurableDomainTools | undefined;
-      try { domain = await this.options.tools?.(task, cwd, mcp); }
+      try { domain = await this.options.tools?.(task, cwd); }
       catch (error) { throw new DurableToolAssemblyError(error); }
       const initialHistory = async () => {
         const legacy = task.sessionFile ? SessionManager.open(task.sessionFile, undefined, cwd) : undefined;
@@ -638,7 +633,6 @@ export class DurableBotService {
       );
       const routing = taskId === DOTS_TASK_ID ? this.options.answerRouting : undefined;
       const runtime = await DurableBotRuntime.open({ directory, cwd, models, initialHistory,
-        codeReview: this.options.codeReview && { taskId, workspace: cwd, review: this.options.codeReview },
         answerRouting: routing && {
           enabled: () => this.options.dotsAnswerRoutingEnabled?.() !== false && routing.hasRulesForTask(taskId),
           prepare: (inputId, query, appended) => routing.prepare({ taskId, inputId, query, cwd, appended,
@@ -686,14 +680,12 @@ export class DurableBotService {
         },
         onResponse: (message, info) => { this.options.onResponse?.(taskId, message, info); },
         onRequest: info => this.options.onRequest?.(taskId, info),
-        onGoalToolResult: (identity, tool) => this.options.onGoalToolResult?.(taskId, identity, tool),
         beforeProviderRequest: () => {
           this.options.beforeModelRequest?.(taskId);
         },
         providerAuthorityGuarded: () => this.options.providerAuthorityGuarded?.(taskId) ?? false,
         onProviderUsage: input => { this.options.onProviderUsage?.(taskId, input); },
         onTool: this.options.onTool,
-        onGoalToolEvidence: this.options.onGoalToolEvidence ? (...args) => this.options.onGoalToolEvidence?.(taskId, ...args) : undefined,
         observedUsage: conversationId => this.options.observedUsage?.(taskId, conversationId) ?? { inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheHitRate: null },
         waitingForInput: () => this.options.waitingForInput?.(taskId) ?? false,
         evidence: messages => this.options.evidence?.(db.getTask(taskId) ?? task, messages) ?? "",
@@ -866,7 +858,7 @@ export class DurableBotService {
       open.modelRepair = resolvedModel.repairedFrom
         ? { from: resolvedModel.repairedFrom, to: modelKey(resolvedModel.target) }
         : undefined;
-      const domain = await this.options.tools?.(current, cwd, mcp);
+      const domain = await this.options.tools?.(current, cwd);
       mark?.("tools");
       const configuredRequest = current.id === DOTS_TASK_ID ? { ...request, modelId: modelKey(resolvedModel.target) } : request;
       const verifyTools = requirements?.length ? async (tools: ReadonlySet<string>) => {

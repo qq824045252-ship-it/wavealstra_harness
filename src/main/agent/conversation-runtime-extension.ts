@@ -1,13 +1,12 @@
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkCurrentToolInput, DurableInputDeferredError } from "./durable/DurableToolInputScope";
 import type { ConversationGoalService } from "./ConversationGoalService";
 import type { ConversationInteractionService } from "./ConversationInteractionService";
 import type { ConversationExecutionContext } from "./ConversationExecutionContext";
 import { projectLegacyExecutionControlHistory } from "./LegacyExecutionControlHistory";
 import type { ConversationInteractionAnswer, ConversationInteractionRequest } from "../../shared/conversation-interaction";
 import { currentDurableInvocation } from "./durable/DurableExecutionContext";
-import { readGoalObservations, type GoalObservationQuote } from "./durable/DurableGoalCompletion";
+import { readGoalObservations, type GoalObservationQuote } from "./durable/ConversationGoalObservations";
 import { criterionNeedsEnvironment, isCriterionResolved, isRequiredCriterion, type WorkDto, type ExpectedVersionGuard } from "../../shared/bot-work";
 
 export interface ConversationRuntimeBridge {
@@ -260,7 +259,6 @@ export function createConversationRuntimeExtension(bridge: ConversationRuntimeBr
             if (signal?.aborted) throw new Error("当前执行已中止");
             if (policy.userAcceptance && !confirmed) return result("用户暂未确认完成 Work，事项保持原状态。", { confirmed: false });
             if (confirmed) proof = await readGoalObservations(policy.evidenceOrigin, operation, params.observations ?? [], policy.lineage, delivery);
-            await checkCurrentToolInput();
             signal?.throwIfAborted();
             const updated = bridge.goal.completeFromDots(context.taskId, operation, goal.id, guard, params.summary, { ...proof, text: delivery }, confirmed);
             if (!updated.ok) throw new Error(updated.message);
@@ -278,13 +276,11 @@ export function createConversationRuntimeExtension(bridge: ConversationRuntimeBr
           }, signal, id);
           if (signal?.aborted) throw new Error("当前执行已中止");
           if (answer !== true) return result("用户暂未确认完成 Work，事项保持原状态。", { confirmed: false });
-          await checkCurrentToolInput();
           signal?.throwIfAborted();
           const updated = bridge.goal.completeFromConfirmation(context, goal.id, guard, params.summary);
           if (!updated.ok) throw new Error(updated.message);
           return result(`Work「${updated.goal.title}」已由用户确认结束。`, { confirmed: true, goal: updated.goal });
         } catch (error) {
-          if (error instanceof DurableInputDeferredError) throw error;
           return failure("conversation_goal_propose_complete", error);
         }
       },

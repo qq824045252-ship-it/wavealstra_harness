@@ -8,7 +8,6 @@ import { dotsResidentMaterial } from "./DotsResidentDigest";
 import { normalizeRssSubscriptions } from "../../shared/dots-discovery";
 import { type DotsGoogleAccount } from "../../shared/dots-google";
 import { currentDurableInvocation } from "../agent/durable/DurableExecutionContext";
-import { checkCurrentToolInput } from "../agent/durable/DurableToolInputScope";
 import type { DotsDiscovery } from "./DotsDiscovery";
 import { dotsInstructionText } from "./DotsFollowUpInput";
 import type { DotsGoogleReads } from "./DotsGoogleReads";
@@ -175,7 +174,6 @@ export function dotsResidentExtension(
       if (denial.test(request)) throw new Error("用户这轮说了先不要查；等用户明确要看时再读。");
       const check = async () => {
         signal?.throwIfAborted();
-        await checkCurrentToolInput();
         if (!dotsResidentEnabled(settings(), input.source)) throw new Error("这项常驻能力当前未开启，可以在 Dots 设置里打开。");
       };
       await check();
@@ -271,7 +269,6 @@ export function dotsResidentExtension(
           if (denial.test(sourceText(text)))
             throw new Error("用户这轮说了先不要操作；等用户明确要求时再执行。");
           signal?.throwIfAborted();
-          await checkCurrentToolInput();
           if (!dotsOperationEnabled(settings(), DOTS_RESIDENT_MANAGE))
             throw new Error("常驻配置能力当前未开启，可以在 Dots 设置 → 工具与操作里打开。");
 

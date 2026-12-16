@@ -109,13 +109,9 @@ try {
   assert.equal(entries.length, 2, "recovery finds original call even after run identity changes");
   inputIds = [71];
   callId = "write-1"; taskId++;
-  const observed = await registerNativeMutation(path, api, ctx, directory);
+  await registerNativeMutation(path, api, ctx, directory);
   assert.equal(entries.length, 3, "the committed file version gets trusted registration");
-  assert.equal(entries[2].data.digest, observed?.observed.sha256);
-  callId = "write-superseded"; taskId++;
-  await writeFile(path, "later version");
-  await registerNativeMutation(path, api, ctx, directory, observed);
-  assert.equal(entries.length, 3, "a newer file version cannot be published as the verified write");
+  assert.equal(entries[2].data.digest, entries[1].data.digest);
   callId = "parallel-register"; taskId++;
   await Promise.all([tool.execute({ path }, api, ctx), tool.execute({ path }, api, ctx)]);
   assert.equal(entries.length, 4, "same native call racing produces one receipt");

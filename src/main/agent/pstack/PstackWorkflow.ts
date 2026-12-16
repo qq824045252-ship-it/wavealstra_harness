@@ -19,7 +19,7 @@ import { createPstackWatchTool } from "./watch";
 import { inspectOwnerAudit, inspectPrBody, inspectPublishedPr, isAutopilot } from "./PstackDelivery";
 import { recordedOwnerAudits } from "./PstackOwnerMonitor";
 import { createPstackOrchestrationTools, orchestrationProgress } from "./PstackOrchestration";
-import { recordGoalNativeEvidence as recordPstackGoalEvidence } from "../durable/DurableGoalNativeEvidence";
+import { recordGoalNativeEvidence as recordPstackGoalEvidence } from "../durable/GoalNativeEvidence";
 
 const actions = ["status", "start", "advance", "review", "complete", "block", "resume", "skill", "invoke", "verify", "decision", "decision-audit", "audit", "pr-body", "export-eval"] as const;
 const parameters = Type.Object({

@@ -1,6 +1,4 @@
 import { DURABLE_ARTIFACT_ENTRY_KIND as DOTS_ARTIFACT_KIND, durableArtifactRegistrationSchema, durableRegisteredArtifact as registeredDotsArtifact } from "./DurableArtifactRegistration";
-import { durableGoalAdmission, nativeGoalParentGeneration } from "./DurableGoalLineage";
-import { durableGoalToolEvidence } from "./DurableGoalToolEvidence";
 import { dotsInputVersion, DotsIntentChanged } from "../../dots/DotsNativeIntent";
 import { appendDurableDotsReply } from "./DurableDotsReply";
 import { appendDurableDotsProactive } from "./DurableDotsProactive";
@@ -11,16 +9,12 @@ import { DURABLE_TURN_LIMIT_MESSAGE } from "./DurableRunLimits";
 import { readDotsWorkerOutcome, recoverDotsNarrativeReply } from "../../dots/DotsWorkerOutcome";
 import { DOTS_TASK_ID, isDotsAutomaticInput, type DotsAssistantReply } from "../../../shared/dots";
 import { OFFICE_USE_TOOLS } from "../../../shared/office-use";
-import { FILE_MUTATION_TARGET_MEMO, resolveFileMutationTarget, withAdmittedFileMutationPath,
-  type FileMutationTarget } from "../../platform/bash-workspace-path";
 import { withShellTerminalGuidance } from "./DurableShellTerminal";
 import { durableToolDiagnosticMessages } from "./DurableToolDiagnostics";
 import { emptyUsageEvidence, usagePresence, type ProviderUsageEvidence, type ProviderUsagePresence } from "../../../shared/provider-usage-evidence";
 import { supportsUsageObservation, withUsageEvidence } from "../../usage/provider-usage-evidence";
-import { createDurableArtifactRegistrationTool, registerNativeMutation, withDurableArtifactRegistration } from "./DurableArtifactRegistration";
-import { NATIVE_FILE_EVIDENCE_MEMO } from "./DurableEffectRecovery";
+import { createDurableArtifactRegistrationTool, withDurableArtifactRegistration } from "./DurableArtifactRegistration";
 import { withDurableToolCoordination } from "./DurableToolCoordination";
-import { prioritizeInputAfterDeferredGoal } from "./DurableInputFreshness";
 import { withNativeToolOrigin } from "./DurableToolLifecycle";
 import { nativeExecutionSucceeded, nativeFileReadAttemptSchema, readNativeExecutionReceipt } from "../../../shared/native-execution-receipt";
 import { bindDotsConversationWorkspace, canRebindDurableWorkspace, migrateDurableWorkspace, WorkspaceMigrationBusyError } from "./DurableWorkspaceMigration";
@@ -76,7 +70,6 @@ import { ActiveDurableConversation, forkDurableConversation, resolveActiveDurabl
 import { DurableConsultIdentity } from "./DurableConsultSession";
 import type { DiagnosticSource, ToolDiagnosticEvent } from "../../../shared/task-diagnostics";
 import { gatewayBotOriginSchema } from "../../gateway/GatewayBotOrigin";
-import { durableInputAuditSchema, type DurableInputAudit } from "./DurableSkillProjection";
 import { mergeContextUsage } from "../../usage/context-usage-merge";
 import { GenerationTiming, generationContentTokens } from "../../usage/generation-timing";
 import { deepseekCitationMarkdown } from "../../../shared/deepseek";
@@ -91,7 +84,6 @@ export function codingTools(directory: string, readonlyShell?: () => boolean): T
   const read = createReadTool({ images: getPiImageProcessor() });
   return [
     ...(CodingTools.tools ?? []).map(tool => {
-      if (tool.name === "write" || tool.name === "edit") return withAdmittedFileMutationPath(tool);
       if (tool.name === "read") return withMissingFileRecovery(read);
       return withDurableArtifactRegistration(tool, directory);
     }),

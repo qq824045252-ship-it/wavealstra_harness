@@ -3,7 +3,6 @@ import { Type } from "typebox";
 import { DOTS_TASK_ID, isDotsAutomaticInput } from "../../shared/dots";
 import { DOTS_DESKTOP_PREVIEW } from "../../shared/dots-settings";
 import { currentDurableInvocation } from "../agent/durable/DurableExecutionContext";
-import { checkCurrentToolInput } from "../agent/durable/DurableToolInputScope";
 import type { ArtifactService } from "../artifact/ArtifactService";
 import type { VisionCapabilityProvider } from "../capabilities/BuiltinCapabilityRuntime";
 import { visionAwareImageResult } from "../capabilities/builtin-capability-extension";
@@ -64,7 +63,6 @@ export function dotsDesktopPreviewExtension(options: PreviewOptions): ExtensionF
       const workspaceRoot = options.workspace(input.spaceId);
       const check = async () => {
         signal?.throwIfAborted();
-        await checkCurrentToolInput();
         if (!options.enabled() || options.workspace(input.spaceId) !== workspaceRoot) {
           throw new Error("桌面预览的工作空间或授权已变更。");
         }

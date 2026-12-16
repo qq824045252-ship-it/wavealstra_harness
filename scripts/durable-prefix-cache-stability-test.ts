@@ -16,7 +16,6 @@ import { createModels, type AssistantMessage, type Message, type Models } from "
 import { defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { DurableBotRuntime } from "../src/main/agent/durable/DurableBotRuntime";
-import { PROGRESS_TAG, TURN_BUDGET_TAG } from "../src/main/agent/durable/DurableLoopGuard";
 import {
   TOOL_IMAGE_OMITTED_PLACEHOLDER,
   TOOL_IMAGE_PRUNE_KIND,
@@ -80,7 +79,7 @@ async function main(): Promise<void> {
   const cwd = join(root, "workspace");
   await mkdir(cwd);
 
-  // ---------- 1. 连续 12 轮工具调用（跨第 10 轮 progressNotice）：前缀 100% 稳定 ----------
+  // ---------- 1. 连续 12 轮工具调用：前缀 100% 稳定 ----------
   {
     const requests: Message[][] = [];
     let step = 0;
@@ -127,89 +126,10 @@ async function main(): Promise<void> {
       for (let i = 1; i < requests.length; i += 1) {
         assertStrictPrefix(requests[i - 1], requests[i], `loop-progress step ${i} -> ${i + 1}`);
       }
-      const lastReq = requests.at(-1)!;
-      const progressInToolResult = lastReq.some(
-        (m) =>
-          m.role === "toolResult" &&
-          m.content.some((part) => part.type === "text" && part.text.includes(PROGRESS_TAG)),
-      );
-      const ephemeralUserProgress = requests.some((req) =>
-        req.some(
-          (m) =>
-            m.role === "user" &&
-            typeof m.content === "string" &&
-            m.content.includes(PROGRESS_TAG),
-        ),
-      );
-      assert.equal(progressInToolResult, true, "PROGRESS_TAG must be delivered inside a persisted toolResult");
-      assert.equal(ephemeralUserProgress, false, "PROGRESS_TAG must never be injected as an ephemeral user message");
     } finally {
       await runtime.close();
     }
-    console.log("PASS 12-turn tool loop keeps 100% strict prefix across turn-10 progressNotice");
-  }
-
-  // ---------- 1b. 触及 maxTurns 软/硬预算提示并紧接「继续」：前缀 100% 稳定 ----------
-  {
-    const requests: Message[][] = [];
-    let step = 0;
-    const models: Models = Object.assign(createModels(), {
-      getModel: () => model,
-      getAuth: async () => undefined,
-      streamSimple: (_m: unknown, input: { messages: readonly Message[] }) => {
-        requests.push(structuredClone([...input.messages]));
-        const stream = createAssistantMessageEventStream();
-        const cur = ++step;
-        queueMicrotask(() => {
-          const last = input.messages.at(-1);
-          const lastText = last?.role === "toolResult"
-            ? last.content.filter((p): p is { type: "text"; text: string } => p.type === "text").map(p => p.text).join("\n")
-            : "";
-          const response = lastText.includes("最后一次生成机会") || cur >= 6
-            ? answer(`budget-stop-${cur}`, Date.now())
-            : toolCallMsg(`budget-call-${cur}`, "step_probe", { step: cur }, Date.now());
-          stream.push({ type: "done", reason: response.stopReason === "toolUse" ? "toolUse" : "stop", message: response });
-          stream.end();
-        });
-        return stream;
-      },
-      completeSimple: async () => answer("summary", Date.now()),
-    });
-    const runtime = await DurableBotRuntime.open({
-      directory: join(root, "turn-budget-prefix"),
-      cwd,
-      model: { provider: model.provider, modelId: model.id },
-      models,
-      toolMode: "native",
-      maxTurns: 5,
-      instructions: () => "fixture",
-      onSnapshot: () => {},
-      tools: [
-        defineTool({
-          name: "step_probe",
-          description: "returns step number",
-          parameters: Type.Object({ step: Type.Number() }),
-          replay: "safe",
-          execute: async (args) => ({ output: [{ type: "text", text: `budget-ok-${args.step}` }] }),
-        }),
-      ],
-    });
-    try {
-      await (await runtime.submit("run to budget", "budget-input-1")).wait(context);
-      await (await runtime.submit("继续", "budget-input-2")).wait(context);
-      await runtime.conversation.waitForIdle(context);
-      assert.ok(requests.length >= 6, `expected budget run + follow-up (got ${requests.length})`);
-      for (let i = 1; i < requests.length; i += 1) {
-        assertStrictPrefix(requests[i - 1], requests[i], `turn-budget step ${i} -> ${i + 1}`);
-      }
-      const sawBudgetInTool = requests.at(-1)!.some(
-        (m) => m.role === "toolResult" && m.content.some((p) => p.type === "text" && p.text.includes(TURN_BUDGET_TAG)),
-      );
-      assert.equal(sawBudgetInTool, true, "TURN_BUDGET_TAG must be persisted inside toolResult");
-    } finally {
-      await runtime.close();
-    }
-    console.log("PASS turn-budget soft/urgent/final notices + follow-up keep 100% strict prefix");
+    console.log("PASS 12-turn tool loop keeps 100% strict prefix");
   }
 
   // ---------- 2. Dots 多轮 answerRouting：静态策略进系统提示词，历史 user 消息干净，含重启保持前缀 ----------

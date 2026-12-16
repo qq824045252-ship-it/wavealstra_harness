@@ -310,7 +310,7 @@ try {
   }
   assert.match(modePrompt("coding", POTATO_TAG_ID), /本会话固定运行 pstack 原生工作流/);
   assert(modePrompt("coding", legacy.id).includes(legacy.promptAddon));
-  assert(!modePrompt("working", POTATO_TAG_ID).includes("pstack_workflow"));
+  assert(modePrompt("working", POTATO_TAG_ID).includes("pstack_workflow"), "potato prescribes pstack in the single active mode");
   assert(!modePrompt("general", "native").includes("pstack_workflow"));
 
   const selected = { welcomeMode: "coding" as const, modePresetId: POTATO_TAG_ID };

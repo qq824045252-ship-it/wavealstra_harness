@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ConversationGoalDto } from "@shared/conversation-goal";
 import { IconTarget } from "@/components/common/icons";
 import { useBlockNativeSurfaces } from "@/hooks/useBlockNativeSurfaces";
-import ConversationGoalEvidence from "./ConversationGoalEvidence";
-import { goalProgressFacts, goalWaitingSummary } from "./goalOverview";
+import { goalWaitingSummary } from "./goalOverview";
 
 const STATUS_LABEL: Record<ConversationGoalDto["status"], string> = {
   active: "进行中",
@@ -24,11 +23,9 @@ function statusLabel(goal: ConversationGoalDto): string {
   return goal.closureConclusion === "ended_unsuccessfully" ? "未达成并结束" : STATUS_LABEL[goal.status];
 }
 
-function progressText(goal: ConversationGoalDto, observedFacts?: string | null): string {
+function progressText(goal: ConversationGoalDto): string {
   const met = goal.criteria.filter(item => item.status === "met").length;
-  const parts = [goal.progressSummary?.trim(), observedFacts?.trim(), met ? `已满足 ${met} 项验收条件` : undefined].filter(Boolean);
-  if (parts.length) return parts.join(" · ");
-  return observedFacts === undefined ? "正在读取进展…" : observedFacts === null ? "进展暂不可读" : "暂无进展记录";
+  return [goal.progressSummary?.trim(), met ? `已满足 ${met} 项验收条件` : undefined].filter(Boolean).join(" · ") || "暂无进展记录";
 }
 
 export default function ConversationGoalChip({ taskId, goal: latestGoal, viewGoal }: {
@@ -43,8 +40,6 @@ export default function ConversationGoalChip({ taskId, goal: latestGoal, viewGoa
   const [refreshRevision, setRefreshRevision] = useState(0);
   const [loading, setLoading] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const [progressFacts, setProgressFacts] = useState<Record<string, string | null>>({});
-  const readListVersions = useRef(new Map<string, string>());
   const activeGoal = latestGoal?.closedAt ? undefined : latestGoal;
   const visibleGoals = useMemo(() => {
     const result = new Map(goals.map(item => [item.id, item]));
@@ -67,11 +62,6 @@ export default function ConversationGoalChip({ taskId, goal: latestGoal, viewGoa
   /** Seed the form only when the dialog opens (or the edited Goal changes);
    * background Goal updates must not discard the user's edits. */
   const seeded = useRef<string | null>(null);
-  const recordProgress = useCallback((goalId: string, facts: string | null): void => {
-    setProgressFacts(previous => previous[goalId] === facts || facts === null && previous[goalId]
-      ? previous : { ...previous, [goalId]: facts });
-  }, []);
-
   useBlockNativeSurfaces(open);
 
   useEffect(() => {
@@ -102,37 +92,10 @@ export default function ConversationGoalChip({ taskId, goal: latestGoal, viewGoa
     return () => { live = false; };
   }, [open, taskId, latestGoal, refreshRevision]);
 
-  useEffect(() => {
-    if (!open) return;
-    const api = window.api?.conversationRuntime;
-    if (!api?.goalEvidence) return;
-    let active = true;
-    const readList = async (): Promise<void> => {
-      for (const item of visibleGoals) {
-        if (!active) return;
-        if (item.id === selectedId) continue; // The open detail already refreshes its own evidence.
-        const revision = JSON.stringify([item.version, item.closedAt]);
-        if (readListVersions.current.get(item.id) === revision) continue;
-        try {
-          const details = await api.goalEvidence(taskId, item.id);
-          if (!active) return;
-          readListVersions.current.set(item.id, revision);
-          recordProgress(item.id, details ? goalProgressFacts(details) : null);
-        } catch {
-          if (active) recordProgress(item.id, null);
-        }
-      }
-    };
-    void readList();
-    return () => { active = false; };
-  }, [open, taskId, visibleGoals, selectedId, recordProgress]);
-
   const refresh = (): void => setRefreshRevision(revision => revision + 1);
   const close = (): void => {
     setOpen(false);
     setEditing(false);
-    setProgressFacts({});
-    readListVersions.current.clear();
     triggerRef.current?.focus();
   };
   const selectGoal = (id: string | null): void => {
@@ -246,7 +209,7 @@ export default function ConversationGoalChip({ taskId, goal: latestGoal, viewGoa
                   <button type="button" disabled={busy} aria-current={selectedId === item.id ? "true" : undefined}
                     onClick={() => selectGoal(item.id)}>
                     <span><strong>{item.title}</strong> <small>{statusLabel(item)}</small></span>
-                    <span>进展：{progressText(item, progressFacts[item.id])}</span>
+                    <span>进展：{progressText(item)}</span>
                     {waiting && <span>等待／停止原因：{waiting}</span>}
                   </button>
                 </li>;
@@ -259,10 +222,9 @@ export default function ConversationGoalChip({ taskId, goal: latestGoal, viewGoa
             {goal && (!editing || readOnly) && <>
               <p>状态：{statusLabel(goal)}</p>
               {waitingSummary && <p role="status">等待／停止原因：{waitingSummary}</p>}
-              <p>进展：{progressText(goal, progressFacts[goal.id])}</p>
+              <p>进展：{progressText(goal)}</p>
               {goal.description && <p>{goal.description}</p>}
-              <ConversationGoalEvidence key={goal.id} taskId={taskId} goal={goal} onChanged={refresh} onProgress={recordProgress}>
-                {goal.criteria.length > 0 && <ul className="conversation-goal-criteria" aria-label="验收条件">
+              {goal.criteria.length > 0 && <ul className="conversation-goal-criteria" aria-label="验收条件">
                   {goal.criteria.map(item => <li key={item.id}><strong>{CRITERION_LABEL[item.status]}</strong> {item.text}</li>)}
                 </ul>}
                 {goal.source && <details>
@@ -281,8 +243,7 @@ export default function ConversationGoalChip({ taskId, goal: latestGoal, viewGoa
                     {!readOnly && <button type="button" className="danger" disabled={busy} onClick={() => void cancelGoal()}>取消 Goal</button>}
                   </div>
                 </footer>
-                {error && <div className="conversation-interaction-error" role="alert">{error}</div>}
-              </ConversationGoalEvidence>
+              {error && <div className="conversation-interaction-error" role="alert">{error}</div>}
             </>}
             {showForm && <form onSubmit={event => { event.preventDefault(); void save(); }}>
               <label>目标标题<input value={title} maxLength={240} onChange={(event) => setTitle(event.target.value)} placeholder="这段对话最终要达成什么？" /></label>

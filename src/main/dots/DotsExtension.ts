@@ -6,7 +6,6 @@ import { dotsOperationEnabled, dotsOperations, dotsPromptCategories, type DotsPr
 import { Type } from "typebox";
 import { currentDurableInvocation } from "../agent/durable/DurableExecutionContext";
 import { durableDotsRetryQuestion, durableEarlierUserText } from "../agent/durable/DurableInputProvenance";
-import { checkCurrentToolInput } from "../agent/durable/DurableToolInputScope";
 import { DotsForegroundUnavailable } from "./DotsForegroundReads";
 import { dotsDeferredInstruction, dotsFollowUpInput, dotsForwardingDenied, dotsInstructionText, dotsResumeInput, dotsRetryApprovalInput, hasDotsResumeInstruction } from "./DotsFollowUpInput";
 import { DOTS_REPLY_STYLE } from "./DotsReplyStyle";
@@ -204,7 +203,7 @@ export function dotsExtension(actions: DotsActions, settings: () => Partial<Dots
           const result = await actions.executeForegroundRead(input, invocation.foregroundInputs ?? [],
             invocation.presentationConversationId ?? invocation.native.conversationId, invocation.execution.executionId,
             () => actionAllowed("delegate", settings()), () => actionAllowed(input.action, settings()),
-            async () => { invocation.context.abortSignal?.throwIfAborted(); await checkCurrentToolInput(); });
+            async () => { invocation.context.abortSignal?.throwIfAborted(); });
           invocation.terminateForeground = result.terminate;
           return toolResult(result.details);
         } catch (error) {
@@ -220,7 +219,6 @@ export function dotsExtension(actions: DotsActions, settings: () => Partial<Dots
       }
       const checkCurrentInstruction = async () => {
         invocation.context.abortSignal?.throwIfAborted();
-        await checkCurrentToolInput();
         if (!actionAllowed(input.action, settings())) throw new Error("Dots 操作已关闭。");
       };
       if (input.action === "defer") {

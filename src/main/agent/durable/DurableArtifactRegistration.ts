@@ -6,9 +6,7 @@ import { resolve, join } from "node:path";
 import { defineEntry, defineTool, LiveDoc, type ToolRegistration, type Cursor } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { z } from "zod";
-import { recordGoalNativeEvidence } from "./DurableGoalNativeEvidence";
-import type { EffectEvidence } from "./DurableEffectRecovery";
-import { resolvedPathKey } from "../../platform/paths";
+import { recordGoalNativeEvidence } from "./GoalNativeEvidence";
 import { DURABLE_ARTIFACT_ENTRY_KIND, durableArtifactRegistrationSchema, inside, snapshotName, type DurableArtifactRegistration } from "./DurableArtifactReceipt";
 export { DURABLE_ARTIFACT_ENTRY_KIND, durableArtifactRegistrationSchema, durableRegisteredArtifact, type DurableArtifactRegistration } from "./DurableArtifactReceipt";
 
@@ -92,7 +90,7 @@ type Api = Parameters<ToolRegistration["execute"]>[1];
 type Context = Parameters<ToolRegistration["execute"]>[2];
 /** Replay-safe host receipt, scoped to the owning run and exact native call. */
 async function register(path: string, api: Api, context: Context, directory: string,
-  options?: { explicitlyRegistered?: true; previousDigest?: string | null; verified?: EffectEvidence }): Promise<DurableArtifactRegistration> {
+  options?: { explicitlyRegistered?: true; previousDigest?: string | null }): Promise<DurableArtifactRegistration> {
   const agent = await api.agent(context);
   if (!agent.cwd) throw new Error("Artifact registration requires a host-bound workspace");
   const owner = await api.commit(async tx => {
@@ -128,10 +126,6 @@ async function register(path: string, api: Api, context: Context, directory: str
   const inputIds = [...live?.run?.inputs ?? []];
   if (!inputIds.length) throw new Error("Artifact registration requires an active input identity");
   const file = await inspectDurableArtifact(agent.cwd, path, directory);
-  const verified = options?.verified;
-  if (verified && (resolvedPathKey(file.path) !== resolvedPathKey(verified.canonicalTarget) ||
-    file.digest !== verified.observed.sha256 || file.sizeBytes !== verified.observed.bytes))
-    throw new Error("Artifact bytes changed after the native write was verified");
   context.abortSignal?.throwIfAborted();
   if (!file.snapshotPath) throw new Error("Artifact snapshot was not persisted");
   const previewManifestPath = /\.html?$/i.test(file.path) ? await captureSavedWebBundle(agent.cwd, file.path, file.snapshotPath, directory, inspectDurableArtifact) : undefined;
@@ -198,13 +192,11 @@ export function createDurableArtifactRegistrationTool(directory: string): ToolRe
   });
 }
 
-/** Verify the immutable version before publishing an implicit file registration. */
-export async function registerNativeMutation(path: string, api: Api, context: Context, directory: string, verified?: EffectEvidence,
-  explicitlyRegistered?: true): Promise<EffectEvidence | undefined> {
+/** Publish an implicit file registration for a native write. */
+export async function registerNativeMutation(path: string, api: Api, context: Context, directory: string,
+  explicitlyRegistered?: true): Promise<void> {
   try {
-    const artifact = await register(path, api, context, directory, { verified, explicitlyRegistered });
-    return { status: "passed", verifierId: "durable-file-content", canonicalTarget: artifact.path,
-      expected: { nativeWriteReturned: true }, observed: { sha256: artifact.digest, bytes: artifact.sizeBytes }, checkedAt: artifact.registeredAt };
+    await register(path, api, context, directory, { explicitlyRegistered });
   } catch (error) {
     api.output(`Generated file registration unavailable: ${error instanceof Error ? error.message : String(error)}`);
   }

@@ -19,14 +19,12 @@ import type { ExecutionAttemptRepository } from "../ExecutionAttemptRepository";
 import type { SessionToolApprovalRequest } from "../SessionApprovalBridge";
 import { nativeExecutionOperationId, nativeExecutionReceiptSchema, nativeFileReadAttemptSchema, type NativeExecutionReceipt } from "../../../shared/native-execution-receipt";
 import { collectRuntimeMaterialEvidence } from "../RuntimeMaterialEvidence";
-import { FILE_MUTATION_TARGET_MEMO, type FileMutationTarget } from "../../platform/bash-workspace-path";
+import { isAbsolute, resolve } from "node:path";
 import { durableExecutionContext } from "./DurableExecutionContext";
 import { DurableSubagentIdentity } from "./DurableSubagents";
 import { durableMcpToolName } from "./DurableMcp";
 import { isNativeShell } from "./DurableShellTerminal";
 import { isBashInactivityMessage } from "../../platform/bash-inactivity";
-import { effectIntentSchema, effectOperationId, isNativeFileMutation, NATIVE_FILE_EVIDENCE_MEMO, NATIVE_FILE_INTENT_MEMO,
-  prepareFileEffect, readEffectIntent, verifyFileEffect, type EffectEvidence, type EffectIntent, type ExternalEffectRecovery } from "./DurableEffectRecovery";
 
 function isArguments(value: unknown): value is ToolHookCall["arguments"] {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -47,7 +45,6 @@ const receiptMemo = "mybuddy.native-execution-receipt.v1";
 const receiptCheckpointSchema = z.object({
   receipt: nativeExecutionReceiptSchema,
   verification: z.object({ canonicalTarget: z.string(), expected: jsonArguments, observed: jsonArguments }),
-  effectStatus: z.enum(["passed", "failed", "inconclusive"]).optional(),
 });
 const unconfirmedBrowserResult = z.object({
   outcome: z.object({ dispatch: z.literal("dispatched"), effect: z.literal("unknown") }),
@@ -64,7 +61,6 @@ export interface DurableToolPolicyOptions {
   getPolicy?: () => TaskFileAccessPolicy;
   ensureRuntimeReady?: (providerId: string) => Promise<void>;
   toolAllowed?: (name: string) => boolean;
-  effectRecovery?: ExternalEffectRecovery;
   admitWorkAction?: (input: { operationId: string; actionKind: string; paths: string[] }) => string | undefined;
   settleWorkAction?: (receipt: NativeExecutionReceipt) => void;
 }
@@ -130,27 +126,10 @@ export function createDurableToolPolicy(options: DurableToolPolicyOptions): {
         };
         if (sideEffect || dangerous) {
           const execution = await durableExecutionContext(options.taskId, api, context);
-          const priorIntent = await api.memo("mybuddy.effect-intent", context);
-          const fileCall = originalCall.name === "pstack_decision_append" ? originalCall : call;
-          let intent: EffectIntent | undefined = priorIntent !== undefined ? effectIntentSchema.parse(priorIntent)
-            : isNativeFileMutation(originalCall.name) ? undefined : await prepareFileEffect(fileCall, taskRoot);
-          const origin = originalCall.name === "mcp_call_tool" && typeof originalCall.arguments.server === "string" && typeof originalCall.arguments.tool === "string"
-            ? { server: originalCall.arguments.server, tool: originalCall.arguments.tool } : undefined;
-          const prepared = !intent && !isNativeFileMutation(originalCall.name) && options.effectRecovery
-            ? await options.effectRecovery.prepare(call.name, jsonArguments.parse(call.arguments), effectOperationId(execution.executionId, call.id), context, origin) : undefined;
-          if (prepared) { intent = prepared.intent; call = { ...call, arguments: prepared.arguments }; }
-          if (intent && priorIntent === undefined) await api.memo("mybuddy.effect-intent", intent, context);
           options.attempts.beginDurable({ ...execution, toolCallId: call.id, toolName: call.name,
             target: `durable-tool:${api.conversationId}:${api.taskId}`,
-            verifierId: intent?.kind === "file" ? "durable-file-content" : intent?.kind === "receipt" ? "durable-business-receipt" : "durable-tool-result", verifierVersion: 1,
+            verifierId: "durable-tool-result", verifierVersion: 1,
           });
-          if (intent?.kind === "receipt") {
-            const argumentsWithIdentity = { ...call.arguments, [intent.contract.idempotencyArgument]: intent.operationId };
-            const blocked = await admitWork();
-            if (blocked) return { block: blocked };
-            return { arguments: jsonArguments.parse(originalCall.name === "mcp_call_tool"
-              ? { ...originalCall.arguments, arguments: argumentsWithIdentity } : argumentsWithIdentity) };
-          }
         }
         const blocked = await admitWork();
         if (blocked) return { block: blocked };
@@ -190,10 +169,7 @@ export function createDurableToolPolicy(options: DurableToolPolicyOptions): {
           if (receipt.status !== "inconclusive") options.failures.resolveMatching(options.taskId, { target: attempt.target, causeCodes: ["application-restarted", "durable-tool-interrupted", "effect-unverified"] });
         }
         if (!container) options.settleWorkAction?.(receipt);
-        if (checkpoint.effectStatus === "inconclusive" && attempt)
-          options.failures.recordIfAbsent({ ...execution, causeCode: "effect-unverified", phase: "verify", recovery: "requires-user-action", sideEffects: "unknown",
-            target: attempt.target, message: "工具结果尚未通过内容或业务回执核验", nextAction: "检查核验证据和实际外部状态，确认前不要重复提交原操作。" });
-        if (interrupted && receipt.transport === "interrupted" && !checkpoint.effectStatus) {
+        if (interrupted && receipt.transport === "interrupted") {
           options.interactions.cancelExecution(execution.executionId, "当前工具执行已结束");
           if (receipt.settlement === "unknown" && attempt) options.failures.recordIfAbsent({ ...execution,
             causeCode: "durable-tool-interrupted", phase: "recover", recovery: "requires-user-action", sideEffects: "unknown",
@@ -217,25 +193,7 @@ async function observeToolReceipt(call: ToolHookCall, originalCall: ToolHookCall
   const notStarted = isNativeNotStarted(api.taskId, String(api.conversationId)) || proof !== null && typeof proof === "object" && !Array.isArray(proof)
     && proof.toolName === call.name && proof.callId === call.id && proof.taskId === api.taskId
     && proof.conversationId === api.conversationId && proof.phase === "validation";
-  // A blocked call cannot be reconciled by a file or receipt lookup.
-  const nativeFile = isNativeFileMutation(originalCall.name);
-  let evidence: EffectEvidence | undefined;
-  if (attempt && !notStarted && nativeFile) {
-    evidence = await api.memo<EffectEvidence>(NATIVE_FILE_EVIDENCE_MEMO, context);
-  }
-  const savedIntent = attempt && !notStarted && !evidence
-    ? (nativeFile ? await api.memo(NATIVE_FILE_INTENT_MEMO, context) : undefined) ?? await api.memo("mybuddy.effect-intent", context) : undefined;
-  if (savedIntent !== undefined) {
-    const intent = readEffectIntent(savedIntent, originalCall);
-    if (intent.kind === "file") evidence = await verifyFileEffect(intent, context.abortSignal);
-    else if (options.effectRecovery && options.toolAllowed?.(durableMcpToolName(intent.server, intent.contract.receiptTool)) !== false) evidence = await options.effectRecovery.verify(intent, context);
-    else evidence = { status: "inconclusive", verifierId: "durable-business-receipt",
-      canonicalTarget: `${intent.server}/${intent.tool}/${intent.operationId}`,
-      expected: { operationId: intent.operationId, completed: intent.contract.completedValues },
-      observed: { reason: "receipt-verifier-unavailable-or-not-authorized" }, checkedAt: Date.now() };
-  }
-  const reconciled = evidence?.status === "passed";
-  const confirmedFailure = evidence?.status === "failed";
+  const nativeFile = originalCall.name === "write" || originalCall.name === "edit";
   // A completed error is a normal tool result, not a lost execution. In
   // particular, native shell exit_code covers every command without parsing
   // shell text. A nonzero exit does NOT prove that no partial write occurred.
@@ -253,12 +211,11 @@ async function observeToolReceipt(call: ToolHookCall, originalCall: ToolHookCall
     && !Array.isArray(result.structuredOutput) && typeof result.structuredOutput.exitCode === "number"
     && Number.isSafeInteger(result.structuredOutput.exitCode) ? result.structuredOutput.exitCode : undefined;
   const unconfirmedDelivery = Boolean(browserOutcome) || desktopOutcome?.sideEffects === "unknown";
-  const status = notStarted ? "failed" : evidence?.status ?? (!completedResponse || browserOutcome ? "inconclusive" : desktopOutcome?.status ?? (result.isError ? "failed" : "passed"));
-  const settlement = notStarted ? "released" : reconciled || confirmedFailure || (!evidence && completedResponse && !unconfirmedDelivery) ? "consumed" : mayWrite ? "unknown" : "released";
-  const causeCode = reconciled ? undefined : confirmedFailure ? "effect-receipt-failed" : evidence ? "effect-unverified"
-    : browserOutcome ? "browser-effect-unknown" : interrupted?.code ?? desktopOutcome?.causeCode ??
-      (notStarted ? result.diagnostics?.find(item => item.severity === "error" && item.code)?.code : threw ? "tool_error" : undefined);
-  const checkedAt = evidence?.checkedAt ?? Date.now();
+  const status = notStarted ? "failed" : !completedResponse || browserOutcome ? "inconclusive" : desktopOutcome?.status ?? (result.isError ? "failed" : "passed");
+  const settlement = notStarted ? "released" : completedResponse && !unconfirmedDelivery ? "consumed" : mayWrite ? "unknown" : "released";
+  const causeCode = browserOutcome ? "browser-effect-unknown" : interrupted?.code ?? desktopOutcome?.causeCode ??
+    (notStarted ? result.diagnostics?.find(item => item.severity === "error" && item.code)?.code : threw ? "tool_error" : undefined);
+  const checkedAt = Date.now();
   const rawDetails = result.details !== null && typeof result.details === "object" && !Array.isArray(result.details) ? result.details : {};
   const openedPath = originalCall.name === "read" && !notStarted
     && originalCall.arguments && typeof originalCall.arguments === "object" && !Array.isArray(originalCall.arguments)
@@ -269,39 +226,34 @@ async function observeToolReceipt(call: ToolHookCall, originalCall: ToolHookCall
   const fileRead = material && typeof openedPath === "string" ? { target: openedPath, outputHash: material.outputHash,
     returnedChars: material.returnedChars, images: material.images, partial: material.partial,
     ...(material.offset !== undefined && { offset: material.offset }), ...(material.limit !== undefined && { limit: material.limit }) } : undefined;
-  const admittedTarget = nativeFile ? await api.memo<FileMutationTarget>(FILE_MUTATION_TARGET_MEMO, context) : undefined;
-  const changedPath = evidence?.verifierId === "durable-file-content" ? evidence.canonicalTarget : admittedTarget?.path;
-  const checkedRange = evidence?.verifierId === "durable-file-content" && reconciled && typeof evidence.observed.sha256 === "string"
-    && typeof evidence.observed.bytes === "number" ? { sha256: evidence.observed.sha256, bytes: evidence.observed.bytes,
-      ...(typeof evidence.expected.offset === "number" && { offset: evidence.expected.offset }) } : undefined;
+  const changedPath = nativeFile && originalCall.arguments && typeof originalCall.arguments === "object"
+    && !Array.isArray(originalCall.arguments) && typeof originalCall.arguments.path === "string"
+    ? (isAbsolute(originalCall.arguments.path) ? originalCall.arguments.path : resolve(options.taskRoot, originalCall.arguments.path))
+    : undefined;
   const receipt: NativeExecutionReceipt = { ...boundary, version: 1, status,
     transport: notStarted ? "not_started" : completedResponse ? "returned" : "interrupted", settlement,
-    verifierId: evidence?.verifierId ?? "durable-tool-result", verifierVersion: 1, checkedAt,
+    verifierId: "durable-tool-result", verifierVersion: 1, checkedAt,
     ...(exitCode === undefined ? {} : { exitCode }), ...(causeCode === undefined ? {} : { causeCode }),
     ...(fileRead && { fileRead }),
-    ...(changedPath && { fileChange: { target: changedPath, ...(checkedRange && { checkedRange }) } }),
+    ...(changedPath && { fileChange: { target: changedPath } }),
   };
-  const verification = { canonicalTarget: evidence?.canonicalTarget ?? attempt?.target ?? `durable-tool:${api.conversationId}:${api.taskId}`,
-    expected: evidence?.expected ?? { successfulToolResponse: true }, observed: evidence?.observed ?? { isError: result.isError === true,
+  const verification = { canonicalTarget: attempt?.target ?? `durable-tool:${api.conversationId}:${api.taskId}`,
+    expected: { successfulToolResponse: true }, observed: { isError: result.isError === true,
       diagnosticCodes: (result.diagnostics ?? []).map(item => item.code ?? ""),
       ...(exitCode === undefined ? {} : { exitCode }), ...(browserOutcome ? { outcome: browserOutcome } : {}),
       ...(desktopOutcome ? { desktopOutcome } : {}), completedResponse, notStarted } };
-  return receiptCheckpointSchema.parse(await api.memo(receiptMemo, { receipt, verification,
-    ...(evidence ? { effectStatus: evidence.status } : {}) }, context));
+  return receiptCheckpointSchema.parse(await api.memo(receiptMemo, { receipt, verification }, context));
 }
 
-function projectToolReceipt(result: ToolExecutionResult, { receipt, effectStatus }: z.infer<typeof receiptCheckpointSchema>, interrupted: boolean): ToolExecutionResult {
+function projectToolReceipt(result: ToolExecutionResult, { receipt }: z.infer<typeof receiptCheckpointSchema>, interrupted: boolean): ToolExecutionResult {
   const details = result.details !== null && typeof result.details === "object" && !Array.isArray(result.details)
     ? result.details : result.details === undefined ? {} : { toolDetails: result.details };
-  const note = effectStatus === "failed" ? "业务回执确认本次操作失败。"
-    : effectStatus === "inconclusive" ? "核验未确认原操作完成；没有自动重发。"
-    : interrupted && receipt.settlement === "unknown"
+  const note = interrupted && receipt.settlement === "unknown"
       ? "工具已中断，外部操作结果尚未确认。先回读已有文件或业务回执，并核对由命令启动的外部进程，再决定是否重试。"
     : receipt.status === "passed" && (interrupted || result.isError)
-      ? effectStatus === "passed" ? "已通过回读确认原操作完成，未重复执行。" : "已恢复原工具的执行回执，未重复执行。"
+      ? "已恢复原工具的执行回执，未重复执行。"
       : undefined;
   const projectedDetails: JsonObject = { ...details, executionReceipt: receipt };
-  if (effectStatus && note) projectedDetails.recovery = { verifierId: receipt.verifierId, checkedAt: receipt.checkedAt, status: effectStatus };
   return { ...result, isError: receipt.status !== "passed", details: projectedDetails,
     ...(note ? { output: [...(result.output ?? []), { type: "text", text: note }] } : {}) };
 }

@@ -1,6 +1,4 @@
 import { DURABLE_ARTIFACT_ENTRY_KIND as DOTS_ARTIFACT_KIND, durableArtifactRegistrationSchema, durableRegisteredArtifact as registeredDotsArtifact } from "./DurableArtifactRegistration";
-import { durableGoalAdmission, nativeGoalParentGeneration } from "./DurableGoalLineage";
-import { durableGoalToolEvidence } from "./DurableGoalToolEvidence";
 import { dotsInputVersion, DotsIntentChanged } from "../../dots/DotsNativeIntent";
 import { appendDurableDotsReply } from "./DurableDotsReply";
 import { appendDurableDotsProactive } from "./DurableDotsProactive";
@@ -11,18 +9,14 @@ import { DURABLE_TURN_LIMIT_MESSAGE } from "./DurableRunLimits";
 import { readDotsWorkerOutcome, recoverDotsNarrativeReply } from "../../dots/DotsWorkerOutcome";
 import { DOTS_TASK_ID, isDotsAutomaticInput, type DotsAssistantReply } from "../../../shared/dots";
 import { OFFICE_USE_TOOLS } from "../../../shared/office-use";
-import { FILE_MUTATION_TARGET_MEMO, resolveFileMutationTarget, withAdmittedFileMutationPath,
-  type FileMutationTarget } from "../../platform/bash-workspace-path";
 import { withShellTerminalGuidance } from "./DurableShellTerminal";
 import { durableToolDiagnosticMessages } from "./DurableToolDiagnostics";
 import { emptyUsageEvidence, usagePresence, type ProviderUsageEvidence, type ProviderUsagePresence } from "../../../shared/provider-usage-evidence";
 import { supportsUsageObservation, withUsageEvidence } from "../../usage/provider-usage-evidence";
-import { createDurableArtifactRegistrationTool, registerNativeMutation, withDurableArtifactRegistration } from "./DurableArtifactRegistration";
-import { NATIVE_FILE_EVIDENCE_MEMO } from "./DurableEffectRecovery";
+import { registerNativeMutation } from "./DurableArtifactRegistration";
 import { withDurableToolCoordination } from "./DurableToolCoordination";
-import { prioritizeInputAfterDeferredGoal } from "./DurableInputFreshness";
 import { withNativeToolOrigin } from "./DurableToolLifecycle";
-import { nativeExecutionSucceeded, nativeFileReadAttemptSchema, readNativeExecutionReceipt } from "../../../shared/native-execution-receipt";
+import { nativeExecutionSucceeded } from "../../../shared/native-execution-receipt";
 import { bindDotsConversationWorkspace, canRebindDurableWorkspace, migrateDurableWorkspace, WorkspaceMigrationBusyError } from "./DurableWorkspaceMigration";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
@@ -76,12 +70,10 @@ import { ActiveDurableConversation, forkDurableConversation, resolveActiveDurabl
 import { DurableConsultIdentity } from "./DurableConsultSession";
 import type { DiagnosticSource, ToolDiagnosticEvent } from "../../../shared/task-diagnostics";
 import { gatewayBotOriginSchema } from "../../gateway/GatewayBotOrigin";
-import { durableInputAuditSchema, type DurableInputAudit } from "./DurableSkillProjection";
 import { mergeContextUsage } from "../../usage/context-usage-merge";
 import { GenerationTiming, generationContentTokens } from "../../usage/generation-timing";
 import { deepseekCitationMarkdown } from "../../../shared/deepseek";
 import type { DurableBotOptions, LivePredictionForkContext } from "./DurableRuntimeLifecycle";
-import { durableExecutionEnv } from "./DurableToolAssembly";
 /** Every native generation, including retries and compaction, uses the owning task's settings. */
 const modelUsageEvidence = new WeakMap<Models, WeakMap<AbortSignal, ProviderUsageEvidence>>();
 type RequestGuard = (providerMessages?: readonly Message[]) => void;
@@ -242,7 +234,6 @@ export function botExtension(
   native: readonly ToolRegistration[],
   recordResponse: (taskId: number, message: AssistantMessage) => void | Promise<void>,
   evidence?: () => DurableEvidenceProjection | undefined | Promise<DurableEvidenceProjection | undefined>,
-  recordSkillRead?: (call: Parameters<ToolHooks["afterTool"]>[0], api: HookApi, context: Parameters<ToolRegistration["execute"]>[2]) => Promise<void> | void,
   readNativeTask?: (id: Parameters<Harness["getTask"]>[0], context: Parameters<Harness["getTask"]>[1]) => ReturnType<Harness["getTask"]>,
   commit?: Harness["commit"],
   onMainFork?: (fork: LivePredictionForkContext) => void,
@@ -319,22 +310,6 @@ export function botExtension(
       const runScope = await readRunScope(api, context);
       const loopBlock = loopGuard.beforeTool(runScope.conversationId, runScope.runKey, call);
       if (loopBlock) return loopBlock;
-      let mappedArguments: JsonObject | undefined;
-      if ((call.name === "write" || call.name === "edit") && typeof call.arguments.path === "string") {
-        let target = await api.memo<FileMutationTarget>(FILE_MUTATION_TARGET_MEMO, context);
-        if (!target) {
-          const { conversationId } = api;
-          const agent = await api.snapshot(AgentDoc, conversationId, context);
-          const env = await durableExecutionEnv({ conversationId, cwd: agent?.cwd, read: api }, context, options.cwd, options.shellInactivityMs);
-          try {
-            target = await api.memo(FILE_MUTATION_TARGET_MEMO, await resolveFileMutationTarget(call.arguments.path, env, context), context);
-          } finally {
-            await env.cleanup(context);
-          }
-        }
-        mappedArguments = { ...call.arguments, path: target.path };
-        call = { ...call, arguments: mappedArguments };
-      }
       if (options.foregroundHooks && !await childConversation(api, context)) {
         const gate = await options.foregroundHooks.beforeTool(call, api, context);
         if (gate && "block" in gate) return gate;
@@ -351,7 +326,7 @@ export function botExtension(
           callId: call.id, name: call.name, at: Date.now(),
           sourceKind: options.executionIdentity?.sourceKind ?? (await childConversation(api, context) ? "subagent" : "main") });
       } catch { /* Observers never change tool execution. */ }
-      return decision ?? (mappedArguments && { arguments: mappedArguments });
+      return decision;
     },
     afterTool: async (call, result, api, context) => {
       const task = await readNativeTask?.(api.taskId, context);
@@ -363,28 +338,7 @@ export function botExtension(
         toolTaskId: api.taskId, callId: call.id, toolName: call.name });
       if (options.foregroundHooks?.afterTool && !await childConversation(api, context))
         await options.foregroundHooks.afterTool(call, observed, api, context, commit);
-      const callPath = call.arguments && typeof call.arguments === "object" && !Array.isArray(call.arguments)
-        && typeof call.arguments.path === "string" ? call.arguments.path : undefined;
-      const readPath = !isError && call.name === "read"
-        ? readNativeExecutionReceipt(observed.details)?.fileRead?.target ?? callPath : undefined;
-      if (readPath) await recordSkillRead?.({ ...call, arguments: { ...call.arguments, path: readPath } }, api, context);
-      if (options.onGoalToolEvidence) {
-        try {
-          const receipt = readPath && /(?:^|[\\/])SKILL\.md$/i.test(readPath)
-            ? { readPath }
-            : durableGoalToolEvidence(call.name, observed);
-          if (receipt) {
-            const owner = await nativeGoalParentGeneration(storage, task?.owner, context);
-            if (owner) options.onGoalToolEvidence(owner, api.taskId, receipt);
-          }
-        } catch (error) { console.warn("[Durable] Goal tool observation failed", error); }
-      }
       try {
-        if (options.onGoalToolResult && !isError && (call.name === "subagent" || call.name === "pstack_delegate")) {
-          const parent = await nativeGoalParentGeneration(storage, task?.owner, context);
-          if (parent) options.onGoalToolResult(parent, { name: call.name, callId: call.id,
-            details: observed.details ?? observed.structuredOutput });
-        }
         options.onTool?.({ phase: "finish", taskId: options.executionIdentity ? options.executionIdentity.taskId : options.taskId,
           executionScope: options.executionIdentity?.executionScope, conversationId: String(api.conversationId), toolTaskId: api.taskId,
           generationTaskId: toolGeneration(api.taskId, String(api.conversationId)), dotsOperationId: dotsToolOwners.get(api.taskId),
@@ -394,9 +348,7 @@ export function botExtension(
       } catch { /* Observers never change tool execution. */ }
       dotsToolOwners.delete(api.taskId);
       const runScope = await readRunScope(api, context);
-      const agentBudget = await api.snapshot(AgentDoc, api.conversationId, context).catch(() => undefined);
-      const guarded = loopGuard.afterTool(runScope.conversationId, runScope.runKey, call, observed, isError,
-        { turns: runScope.turns, maxTurns: agentBudget?.maxTurns });
+      const guarded = loopGuard.afterTool(runScope.conversationId, runScope.runKey, call, observed, isError);
       const finalObserved = guarded ?? observed;
       const finalChanged = guarded ?? changed;
       return finalChanged;
@@ -410,15 +362,14 @@ export function botExtension(
       const detail = result.details;
       if (!result.isError && dotsToolOwners.has(api.taskId) && detail && typeof detail === "object" && !Array.isArray(detail) &&
         detail.status === "created" && typeof detail.path === "string") {
-        const proof = await registerNativeMutation(detail.path, api, context, options.directory, undefined, true);
-        if (proof) await api.memo(NATIVE_FILE_EVIDENCE_MEMO, proof, context);
+        await registerNativeMutation(detail.path, api, context, options.directory, true);
       }
       return result;
     } };
     return withDurableToolCoordination(guarded, options.cwd, (name, args, cwd) => {
       if (options.toolAllowed?.(name) === false) throw new Error(`当前任务工具已不可用：${name}`);
       options.beforeToolExecution?.(name, args, cwd);
-    }, options.admittingUserInputs, options.codeReview, options.directory) satisfies ToolRegistration;
+    }) satisfies ToolRegistration;
   });
   return defineExtension({ name: "mybuddy.bot", tasks: [], tools,
     sections: [section("mybuddy", async (input, context) => {
@@ -456,24 +407,12 @@ export function botExtension(
       try {
         const child = await childConversation(api, context);
         const runScope = await readRunScope(api, context);
-        const agent = await api.snapshot(AgentDoc, api.conversationId, context);
-        // A Dots delegation input (initial or steer) is the caller handing work over, not the person typing
-        // into this conversation. It reaches the run as a normal input, so only its request id tells them apart.
-        const latestInput = runScope.latestInput === undefined ? undefined : await storage.submission(runScope.latestInput, context);
-        const callerInput = Boolean(latestInput?.requestId && options.isDotsWorkerInput?.(latestInput.requestId));
-        // Only a steer from the person grows the run's input count; a subagent's steer is the caller
-        // handing work over, so child conversations keep no closing budget.
-        const guardNote = loopGuard.beforeRequestNotice(runScope.conversationId, runScope.runKey, runScope.turns,
-          agent?.maxTurns, child ? undefined : runScope.runInputs, callerInput);
-        // 注入给模型的提示不落库：不写进日志，事后就没有任何证据能证明它真的到达过模型。
-        if (guardNote) console.info(`[durable-guard] conv=${runScope.conversationId} turns=${runScope.turns} :: ${guardNote.replace(/\n/g, " ⏎ ").slice(0, 200)}`);
-        const requestWithHook = (projected: readonly Message[]) => guardNote
-          ? [...projected, { role: "user" as const, content: guardNote, timestamp: 0 }] : projected;
+        loopGuard.beginRound(runScope.conversationId, runScope.runKey);
         rememberGeneration(String(api.conversationId), api.taskId);
         try {
           if (options.onRequest) {
-            const admission = await durableGoalAdmission(storage, api, context, child);
-            options.onRequest({ ...admission, sourceKind: child ? "subagent" : "main" });
+            options.onRequest({ conversationId: String(api.conversationId), generationTaskId: api.taskId,
+              sourceKind: child ? "subagent" : "main" });
           }
         }
         catch (error) { console.warn("[Durable] Request diagnostics failed", error); }
@@ -483,7 +422,7 @@ export function botExtension(
           // 图片窗口必须统计真正发往模型的消息：按活跃 toolResult 判定超限。
           const boundedChild = await projectToolImageWindow(storage, api, context, messages, commit);
           const childMessages = boundedChild ?? messages;
-          return boundedChild || guardNote ? { messages: requestWithHook(childMessages) } : undefined;
+          return boundedChild ? { messages: childMessages } : undefined;
         }
         const ledger = await evidence?.();
         if (options.evidenceProjection && !ledger) throw new Error("任务的证据校验服务未就绪");
@@ -558,7 +497,7 @@ export function botExtension(
           }
           if (route && !recorded) { route.record(); recorded = true; }
         });
-        return changed || guardNote ? { messages: requestWithHook(messages) } : undefined;
+        return changed ? { messages } : undefined;
       } catch (error) {
         registerGuard(() => { throw error; });
         throw error;
@@ -571,14 +510,7 @@ export function botExtension(
     }, afterResponse: async (message, api, context) => {
       // 生成失败的空响应不执行任何工具，工具轮计数看不到它；账单由运行时追加，不经过模型转述。
       const responseScope = await readRunScope(api, context);
-      try {
-        loopGuard.recordGenerationOutcome(responseScope.conversationId, responseScope.runKey, message);
-        loopGuard.appendBudgetLedger(responseScope.conversationId, responseScope.runKey,
-          message as unknown as { stopReason?: string; content?: Array<{ type: string; text?: string }> });
-      } catch (error) { console.warn("[Durable] Loop guard response accounting failed", error); }
       if (options.foregroundHooks && !await childConversation(api, context)) {
-        // 记账（空错误计数、预算账单）完成后再判定本轮是否收尾：账单已经追加进答复，
-        // 钩子据此决定是保留模型正文收尾，还是按原流程改写并让 onYield 续跑。
         const skipContinuation = loopGuard.shouldSkipContinuation(responseScope.conversationId, responseScope.runKey);
         await options.foregroundHooks.afterResponse(message, api, context, { skipContinuation });
       }
@@ -593,23 +525,6 @@ export function botExtension(
         const captured = modelRequestSnapshots.get(options.models)?.get(context.abortSignal);
         if (captured) onMainFork({ ...captured, assistantMessage: message, capturedAt: Date.now() });
       }
-    }, afterTools: async (_assistant, results, api, context) => {
-      if (results.length > 0) {
-        let totalTools = 0;
-        let errorTools = 0;
-        for (const id of results) {
-          const msg = (await api.entry(id, context))?.model?.[0];
-          if (msg?.role === "toolResult") {
-            totalTools += 1;
-            if (msg.isError) errorTools += 1;
-          }
-        }
-        if (totalTools > 0) {
-          const runScope = await readRunScope(api, context);
-          loopGuard.recordRoundOutcome(runScope.conversationId, runScope.runKey, totalTools, errorTools);
-        }
-      }
-      if (commit) await prioritizeInputAfterDeferredGoal(results, api, context, commit);
     }, onYield: async (answer, api, context) => {
       // 用户插话或连续空错误已让本轮进入收尾态：任何续跑都会把已该停止的轮次重新推回循环。
       const scope = await readRunScope(api, context);

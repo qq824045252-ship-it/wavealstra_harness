@@ -65,8 +65,8 @@ export function isolateGatewayConversations(base: DurableBotServiceOptions): Dur
     mcpSelection: task => isGatewayConversation(task.id) ? []
       : base.mcpSelection ? base.mcpSelection(task) : base.expertBindings?.active(task.id)?.mcpIds,
     toolMode: task => isGatewayConversation(task.id) ? "native" : base.toolMode(task),
-    tools: async (task, cwd, recovery) => {
-      const domain = await base.tools?.(task, cwd, recovery) ?? { tools: [], contextHooks: [] };
+    tools: async (task, cwd) => {
+      const domain = await base.tools?.(task, cwd) ?? { tools: [], contextHooks: [] };
       if (!isGatewayConversation(task.id)) return domain;
       return { ...domain, tools: domain.tools.filter(tool => allowsGatewayTool(tool.name)), toolHooks: {
         ...domain.toolHooks,

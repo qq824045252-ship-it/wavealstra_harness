@@ -6,7 +6,6 @@ import { nativeExecutionSucceeded } from "../../../shared/native-execution-recei
 import { PROJECT_CHECK_NAME_PATTERN } from "../../../shared/project-check";
 import { DOTS_WORK_ITEM_ID_PATTERN } from "../../dots/DotsWorkerOutcome";
 import { DOTS_TASK_END, dotsWorkEvidenceSchema, readDotsTerminalReceipt, type DotsTerminalDependency, type DotsTerminalOutcome } from "./DurableDotsTerminal";
-import { checkDurableInputFreshness } from "./DurableInputFreshness";
 import { durableSourceInput } from "./DurableInputProvenance";
 
 export { DOTS_TASK_END } from "./DurableDotsTerminal";
@@ -104,7 +103,6 @@ export function createDurableDotsWorker(
             ...(args.completedItems?.length ? { completedItems: args.completedItems } : {}),
             ...(proof.verifiedChecks?.length ? { verifiedChecks: proof.verifiedChecks } : {}) };
         }
-        await checkDurableInputFreshness(api, context);
       } catch (error) {
         context.abortSignal?.throwIfAborted();
         return toolError(error instanceof Error ? error.message : String(error));

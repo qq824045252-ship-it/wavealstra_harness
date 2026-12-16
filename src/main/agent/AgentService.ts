@@ -49,7 +49,6 @@ import { durableDomainTools } from "./durable/DurableDomainTools";
 import { createDurableReadOnlyTools, createDurableSubagentTools, createDurableSubagentIpcBackend, stopDurableSubagentsForModelScopeChange } from "./durable/DurableSubagents";
 import { guardSubagentWriteCall } from "../capabilities/subagent/write-conflict";
 import { openDurableAuxiliary, type DurableAuxiliaryBinding } from "./durable/DurableAuxiliaryRuntime";
-import { DurableSkillProjection, durableInputAuditSchema, type DurableInputAudit } from "./durable/DurableSkillProjection";
 import { homedir } from "node:os";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { DurableBotRuntime, DurableBotOptions } from "./durable/DurableBotRuntime";
@@ -58,7 +57,6 @@ import { setSubagentIpcBackend } from "./subagent-ipc-host";
 import { createDurableToolPolicy } from "./durable/DurableToolPolicy";
 import { createDurableConsultSession, createDurableConsultToolHooks, runDurableMultiModelConsult } from "./durable/DurableConsultSession";
 import { currentDurableExecutionContext, currentDurableInvocation } from "./durable/DurableExecutionContext";
-import { durableGoalToolGeneration } from "./durable/DurableGoalLineage";
 import { TaskFileAccessPolicy } from "../security/TaskFileAccessPolicy";
 
 
@@ -205,6 +203,7 @@ import { ConversationGoalSavedArtifacts } from "./ConversationGoalSavedArtifacts
 import type { SavedArtifactRequest } from "../../shared/saved-artifact";
 import { ConversationGoalService } from "./ConversationGoalService";
 import { renderConversationGoalSection } from "./ConversationGoalPrompt";
+import type { DurableInputAudit } from "./durable/DurableInputAudit";
 import { GoalStore } from "./GoalStore";
 import { DEFAULT_BOT_ID, LOCAL_USER_ID } from "../../shared/bot-work";
 import type { ConversationRuntimeSnapshotDto } from "../../shared/conversation-runtime";
@@ -617,7 +616,6 @@ export class AgentService {
   private readonly memoryPipeline: MemoryPipelineManager;
   private readonly sagHooks: SagSourceHooks;
   private readonly memoryBatchTimers = new Map<string, NodeJS.Timeout>();
-  private readonly durableSkills: DurableSkillProjection;
   private readonly libraryWorkspaceContext: LibraryWorkspaceContextService;
   private readonly sessionExtensions: SessionExtensionAssembler;
   private durableBots: DurableBotService | undefined;
@@ -836,7 +834,6 @@ export class AgentService {
     this.executionAttempts = new ExecutionAttemptRepository(db.connection);
     recoverInterruptedExecutions(this.executionAttempts, this.executionFailures);
     this.loadoutObservations = new AgentLoadoutObservationService(db);
-    this.durableSkills = new DurableSkillProjection(this.loadoutObservations);
     this.mcpRuntime = new McpRuntimeService();
     this.sessionLifecycle = new SessionLifecycleManager({
       endComputerUse: (taskId, executionId) => computerUseRunCoordinator.endTask(taskId, "failed", executionId),
@@ -1428,7 +1425,7 @@ export class AgentService {
         && dotsOperationEnabled(this.settingsStore.read().dotsSettings, resource === "library_read" ? "read_material" : "read_file")
         && !this.db.isTaskEffectiveArchived(taskId) && this.db.getTaskExecutionWorkspaceState(taskId)?.state !== "trashed",
       expertBindings: this.expertBindings,
-      db: this.db, codeReview: this.codeReview, models: this.durableModels, agentDir: getMyBuddyDir(), mcpDir: getMcpDir(),
+      db: this.db, models: this.durableModels, agentDir: getMyBuddyDir(), mcpDir: getMcpDir(),
       resolveCwd: id => this.resolveTaskExecutionWorkspaceCwd(id),
       createDotsWorkspace: () => {
         const selected = this.settingsStore.read().dotsSettings?.workspaceRoot;
@@ -1486,7 +1483,7 @@ export class AgentService {
       instructions: task => this.botInstructions(task),
       maxTurns: task => this.boundedLocalTask(task.id) ? LOCAL_TASK_MAX_TOOL_ROUNDS : null,
       waitingForInput: taskId => this.conversationInteractions.listByTask(taskId).some(interaction => interaction.status === "pending"),
-      onRelease: taskId => { this.durableSkills.release(taskId); computerUseRunCoordinator.endTask(taskId, "failed"); },
+      onRelease: taskId => { computerUseRunCoordinator.endTask(taskId, "failed"); },
       onSettled: (taskId, snapshot) => {
         computerUseRunCoordinator.endTask(taskId, snapshot.outcome === "completed" ? "completed" : "failed");
         if (!snapshot.outcome || snapshot.outcome === "aborted") return;
@@ -1500,35 +1497,10 @@ export class AgentService {
         this.taskDiagnostics.observeTool(event);
         if (event.dotsOperationId) this.dotsActions?.observeTool(event);
       },
-      onGoalToolEvidence: (taskId, owner, toolTaskId, receipt) => {
-        const identity = { taskId, ...owner };
-        if (receipt.readPath) {
-          const pathKey = resolvedPathKey(receipt.readPath);
-          if (this.conversationGoalActivity.authoredSkillAtPath(pathKey)) {
-            this.conversationGoalActivity.recordAuthoredSkillRead(pathKey,
-              createHash("sha256").update(readFileSync(receipt.readPath)).digest("hex"), Date.now());
-          }
-          return;
-        }
-        if (!receipt.skill || !this.conversationGoalActivity.generation(identity)) return;
-        const { id, filePath } = receipt.skill;
-        const skill = this.skillsService.listInstalled().find(item => item.id === id && item.filePath === filePath && item.installed);
-        if (!skill) return;
-        const installed = this.skillsService.getLearnedSkillRevisionSource(id);
-        this.conversationGoalActivity.recordSkill(identity, String(toolTaskId), {
-          skillId: id, description: skill.description, candidateId: installed?.candidateId, sourceMemoryIds: installed?.sourceMemoryIds ?? [],
-          installedVersion: installed?.version ?? this.skillAuthoringService.readSkillVersion(dirname(filePath)),
-          installedFingerprint: createHash("sha256").update(readFileSync(filePath)).digest("hex"),
-          scopeType: installed?.scopeType ?? "global", scopeId: installed?.scopeId,
-          creationToolCallId: String(toolTaskId), createdAt: Date.now(),
-        }, resolvedPathKey(filePath));
-      },
       observedUsage: (taskId, conversationId) => this.taskDiagnostics.usageForConversation(taskId, conversationId),
-      onGoalToolResult: (taskId, identity, tool) => this.conversationGoalActivity.recordTool({ taskId, ...identity }, tool),
       onRequest: (taskId, info) => {
-        this.conversationGoalActivity.admit(taskId, info);
+        this.admitGoalActivityForRequest(taskId, info);
         if (info.sourceKind !== "main") return;
-        this.durableSkills.started(taskId, info.conversationId);
         const task = this.db.getTask(taskId);
         if (!task) return;
         const assembly = this.durableAssembly(task);
@@ -1541,7 +1513,6 @@ export class AgentService {
       },
       onDotsProgress: (taskId, operationId, identity, at) => this.dotsActions?.observeProgress(taskId, operationId, identity, at),
       onEntries: (taskId, entries, info) => {
-        if (info.sourceKind === "main") this.durableSkills.entries(taskId, info.conversationId, entries);
         for (const entry of [...entries].sort((a, b) => a.id - b.id)) {
           if (!entry.byTaskId) continue;
           for (const message of entry.model ?? []) {
@@ -1553,7 +1524,7 @@ export class AgentService {
           }
         }
       },
-      tools: (task, cwd, recovery) => this.durableTaskTools(task, cwd, recovery),
+      tools: (task, cwd) => this.durableTaskTools(task, cwd),
       evidenceProjection: task => {
         if (!this.usesFullMemoryTrack(task.id)) return undefined;
         return {
@@ -1587,7 +1558,9 @@ export class AgentService {
         }
         const command = /^\/skill:([^\s]+)(?:\s+([\s\S]*))?$/.exec(text);
         if (command) {
-          const skill = this.durableInputAudit(request).skills.find(item => item.id === command[1] || item.name === command[1]);
+          const task = this.db.getTask(request.taskId);
+          if (!task) throw new Error("任务不存在");
+          const skill = this.visibleSkillFiles(task).find(item => item.id === command[1] || item.name === command[1]);
           if (!skill) throw new Error(`当前任务未授权 Skill：${command[1]}`);
           text = `# Skill: ${skill.name}\n${readFileSync(skill.path, "utf8")}\n\n${command[2] ?? ""}`;
         }
@@ -1739,22 +1712,26 @@ export class AgentService {
     }
   }
 
-  private durableInputAudit(request: AgentPromptRequest): DurableInputAudit {
-    const task = this.db.getTask(request.taskId);
-    if (!task) throw new Error("任务不存在");
-    if (task.id === DOTS_TASK_ID) return {
-      userMessageId: request.userMessageId, assistantMessageId: request.assistantMessageId,
-      ...(this.memoryCaptureEnabled(task.id) ? {} : { skipMemoryCapture: true }),
-      cwd: task.cwd ?? this.resolveTaskExecutionWorkspaceCwd(task.id), skills: [],
-      recommendation: { query: request.text, mode: "general", context: { memoryIds: [], scenarioIds: [], profileIds: [] }, capabilities: [] },
-    };
+  /** Attribute each native generation to the Task's live Goal without scanning Durable storage. */
+  private admitGoalActivityForRequest(taskId: string, info: { conversationId: string; generationTaskId: number }): void {
+    const goal = this.liveConversationGoal(taskId);
+    const work = goal?.status === "active" ? this.goalStore.getWork(goal.id) : undefined;
+    if (!work || work.lifecycle !== "active") return;
+    this.conversationGoalActivity.admit(taskId, {
+      conversationId: info.conversationId, generationTaskId: info.generationTaskId,
+      inputs: [{ owner: { goalId: work.workId, intentRevision: work.intentRevision }, assistantMessageId: "" }],
+    });
+  }
+
+  /** Authorized Skill files for explicit `/skill:` commands; the visible set is the same as the prompt catalog. */
+  private visibleSkillFiles(task: TaskDto): Array<{ id: string; name: string; path: string }> {
     const assembly = this.durableAssembly(task);
     const identity = this.expertBindings.active(task.id);
     const connectors = this.expertConnectorIds(task.id);
     const paths = this.expertSkillPaths(task.id, identity?.sourceExpertId, connectors);
     const skills = this.resolveSkillsForContext(task.cwd, paths, { projectId: task.projectId, workspaceId: task.spaceId, taskId: task.id }).dtos
       .filter(skill => skill.enabled && skill.filePath && assembly.skillFilter.visible.includes(skill.name))
-      .map(skill => ({ id: skill.id, name: skill.name, path: skill.filePath!, learned: this.skillsService.getLearnedSkillMetadataForFile(skill.filePath!) }));
+      .map(skill => ({ id: skill.id, name: skill.name, path: skill.filePath! }));
     // A frozen task-owned package is an authorized read location for the same
     // advertised Skill. Preserve that exact location and lineage for native read receipts.
     for (const pack of this.expertBindings.activeSkillPackages(task.id)) {
@@ -1764,15 +1741,20 @@ export class AgentService {
         || !this.learnedSkillVisibleInContext({ id: pack.id, filePath }, {
           projectId: task.projectId, workspaceId: task.spaceId, botId: this.runtimeBotId(task.id), taskId: task.id,
         })) continue;
-      skills.push({ id: advertised.id, name: advertised.name, path: filePath,
-        learned: this.skillsService.getLearnedSkillMetadataForFile(filePath) });
+      skills.push({ id: advertised.id, name: advertised.name, path: filePath });
     }
-    const goal = this.liveConversationGoal(request.taskId);
-    const work = goal?.status === "active" ? this.goalStore.getWork(goal.id) : undefined;
-    const goalOwner = work && work.lifecycle === "active" ? { goalId: work.workId, intentRevision: work.intentRevision } : undefined;
-    return durableInputAuditSchema.parse(JSON.parse(JSON.stringify({ goalOwner, userMessageId: request.userMessageId,
-      assistantMessageId: request.assistantMessageId, cwd: task.cwd ?? this.resolveTaskExecutionWorkspaceCwd(task.id), skills,
-      recommendation: this.loadoutService.resolve(task.id, request.text, assembly, connectors, identity?.sourceExpertId) })));
+    return skills;
+  }
+
+  /** Input identity/provenance for memory writes, Goal actions, and regeneration checks. */
+  private durableInputAudit(request: AgentPromptRequest): DurableInputAudit {
+    const task = this.db.getTask(request.taskId);
+    if (!task) throw new Error("任务不存在");
+    return {
+      userMessageId: request.userMessageId, assistantMessageId: request.assistantMessageId,
+      cwd: task.cwd ?? this.resolveTaskExecutionWorkspaceCwd(task.id),
+      ...(task.id === DOTS_TASK_ID && !this.memoryCaptureEnabled(task.id) ? { skipMemoryCapture: true } : {}),
+    };
   }
 
   private recordDurableUsage(taskId: string, message: import("@earendil-works/pi-ai").AssistantMessage,
@@ -1807,7 +1789,7 @@ export class AgentService {
   private readonly durableAssemblyMemo = new WeakMap<TaskDto, AssemblyTraceDto>();
   private readonly toolSelectionMemo = new WeakMap<AssemblyTraceDto, Map<string, SessionToolSelection>>();
 
-  private async durableTaskTools(task: TaskDto, cwd: string, effectRecovery: import("./durable/DurableEffectRecovery").ExternalEffectRecovery) {
+  private async durableTaskTools(task: TaskDto, cwd: string) {
     if (task.id === DOTS_TASK_ID) {
       const actions = this.dotsActions;
       if (!actions) throw new Error("Dots 操作服务尚未初始化");
@@ -1868,7 +1850,7 @@ export class AgentService {
     const readOnlyTag = readOnlyCodingTag(task.modePresetId);
     const policy = createDurableToolPolicy({ taskId: task.id, taskRoot: cwd, getPermissionMode,
       interactions: this.conversationInteractions, failures: this.executionFailures, attempts: this.executionAttempts,
-      providerIds, getPolicy, effectRecovery, ensureRuntimeReady: id => this.runtimeRequirements.ensureProviderReady(id),
+      providerIds, getPolicy, ensureRuntimeReady: id => this.runtimeRequirements.ensureProviderReady(id),
       toolAllowed: name => this.durableToolAllowed(this.db.getTask(task.id) ?? task, name) });
     const skillPaths = this.expertSkillPaths(task.id, this.expertBindings.active(task.id)?.sourceExpertId ?? task.expertId, this.expertConnectorIds(task.id));
     const domain = await durableDomainTools(this.sessionExtensions.durableExtensions({
@@ -3035,10 +3017,6 @@ export class AgentService {
     if (requestId) this.authoringRequests.set(requestId, stop);
     try {
       const id = `authoring:${key}`;
-      if (invocation) {
-        const parent = await durableGoalToolGeneration(invocation.native, invocation.context);
-        if (parent) this.conversationGoalActivity.recordAuxiliaryScope(`authoring:${id}`, { ...parent, taskId: invocation.execution.taskId });
-      }
       return await this.runAuxiliaryText({ id, kind: "authoring",
         parentTaskId: invocation?.execution.taskId, cwd: invocation?.cwd ?? process.cwd(), instructions: systemPrompt,
         prompt: userPrompt, modelId, thinking: "low", signal: controller.signal, observationSignal: invocation?.context.abortSignal });

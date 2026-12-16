@@ -7,7 +7,6 @@ import { app, BrowserWindow, shell } from "electron";
 import { BrowserHost } from "../src/main/browser/BrowserHost";
 import { ArtifactPreviewHost } from "../src/main/artifact/ArtifactPreviewHost";
 import { BrowserAutomationService, BrowserAutomationError } from "../src/main/capabilities/BrowserAutomationService";
-import { DurableInputDeferredError, withToolInputFreshness } from "../src/main/agent/durable/DurableToolInputScope";
 
 const profiles = join(process.cwd(), "out/tests/browser-electron-profiles");
 mkdirSync(profiles, { recursive: true });
@@ -74,13 +73,9 @@ void (async () => {
   const publish = (body: string) => service.execute({
     action: "fetch", url: "/publish", request: { method: "POST", contentType: "text/plain", body },
   });
-  await assert.rejects(withToolInputFreshness(async () => { throw new DurableInputDeferredError("revised input pending"); }, () => publish("original")),
-    (error: unknown) => error instanceof BrowserAutomationError && error.message.includes("revised input pending")
-      && (error.details as { outcome?: { dispatch?: string } })?.outcome?.dispatch === "not_started");
-  assert.deepEqual(publications, []);
-  await withToolInputFreshness(async () => {}, () => publish("revised"));
+  await publish("revised");
   assert.deepEqual(publications, ["revised"]);
-  report.checks.push({ name: "browser-post-freshness-before-real-dispatch", publications });
+  report.checks.push({ name: "browser-post-publish", publications });
   const observed = await service.execute({ action: "read" });
   assert.match(observed.text ?? "", /Alpha\t17\t3/, "rendered table cells retain their numeric boundaries");
   assert(observed.elements?.some(element => element.id === "name" && element.type === "text"));

@@ -1,6 +1,4 @@
 import { DURABLE_ARTIFACT_ENTRY_KIND as DOTS_ARTIFACT_KIND, durableArtifactRegistrationSchema, durableRegisteredArtifact as registeredDotsArtifact } from "./DurableArtifactRegistration";
-import { durableGoalAdmission, nativeGoalParentGeneration } from "./DurableGoalLineage";
-import { durableGoalToolEvidence } from "./DurableGoalToolEvidence";
 import { dotsInputVersion, DotsIntentChanged } from "../../dots/DotsNativeIntent";
 import { appendDurableDotsReply } from "./DurableDotsReply";
 import { appendDurableDotsProactive } from "./DurableDotsProactive";
@@ -11,16 +9,11 @@ import { DURABLE_TURN_LIMIT_MESSAGE } from "./DurableRunLimits";
 import { readDotsWorkerOutcome, recoverDotsNarrativeReply } from "../../dots/DotsWorkerOutcome";
 import { DOTS_TASK_ID, isDotsAutomaticInput, type DotsAssistantReply } from "../../../shared/dots";
 import { OFFICE_USE_TOOLS } from "../../../shared/office-use";
-import { FILE_MUTATION_TARGET_MEMO, resolveFileMutationTarget, withAdmittedFileMutationPath,
-  type FileMutationTarget } from "../../platform/bash-workspace-path";
 import { withShellTerminalGuidance } from "./DurableShellTerminal";
 import { durableToolDiagnosticMessages } from "./DurableToolDiagnostics";
 import { emptyUsageEvidence, usagePresence, type ProviderUsageEvidence, type ProviderUsagePresence } from "../../../shared/provider-usage-evidence";
 import { supportsUsageObservation, withUsageEvidence } from "../../usage/provider-usage-evidence";
-import { createDurableArtifactRegistrationTool, registerNativeMutation, withDurableArtifactRegistration } from "./DurableArtifactRegistration";
-import { NATIVE_FILE_EVIDENCE_MEMO } from "./DurableEffectRecovery";
 import { withDurableToolCoordination } from "./DurableToolCoordination";
-import { prioritizeInputAfterDeferredGoal } from "./DurableInputFreshness";
 import { withNativeToolOrigin } from "./DurableToolLifecycle";
 import { nativeExecutionSucceeded, nativeFileReadAttemptSchema, readNativeExecutionReceipt } from "../../../shared/native-execution-receipt";
 import { bindDotsConversationWorkspace, canRebindDurableWorkspace, migrateDurableWorkspace, WorkspaceMigrationBusyError } from "./DurableWorkspaceMigration";
@@ -77,7 +70,7 @@ import { ActiveDurableConversation, forkDurableConversation, resolveActiveDurabl
 import { DurableConsultIdentity } from "./DurableConsultSession";
 import type { DiagnosticSource, ToolDiagnosticEvent } from "../../../shared/task-diagnostics";
 import { gatewayBotOriginSchema } from "../../gateway/GatewayBotOrigin";
-import { durableInputAuditSchema, type DurableInputAudit } from "./DurableSkillProjection";
+import { durableInputAuditSchema } from "./DurableInputAudit";
 import { mergeContextUsage } from "../../usage/context-usage-merge";
 import { GenerationTiming, generationContentTokens } from "../../usage/generation-timing";
 import { deepseekCitationMarkdown } from "../../../shared/deepseek";
@@ -96,9 +89,6 @@ const ORPHAN_CALL_SCAN_ENTRIES = 500;
 const CompactionRequestSequence = defineDoc({ kind: "mybuddy.compaction-request-sequence", version: 1, scope: "session",
   initial: () => ({ next: 0 }), checkpointWhen: () => false,
 });
-const AuditReceipts = defineDoc({ kind: "mybuddy.audit-receipts", version: 1, scope: "conversation", history: "latest", fork: "current", checkpointWhen: () => false,
-  initial: () => ({ settled: {} as Record<string, number> }),
-});
 
 // Display telemetry lives with Durable, never in the task scheduler or renderer clock.
 // `completed` keeps the completion clock (durationMs); `speed` keeps the host-measured generation speed
@@ -116,7 +106,6 @@ export interface LivePredictionForkContext {
 }
 
 export interface DurableBotOptions {
-  codeReview?: import("./DurableCodeReview").DurableCodeReview;
   /** Native passive viewer: never configure, recover, admit or settle work. */
   readOnly?: boolean;
   directory: string;
@@ -134,9 +123,6 @@ export interface DurableBotOptions {
   evidenceProjection?: DurableEvidenceOptions;
   answerRouting?: TurnAnswerRouting;
   onResponse?: (message: AssistantMessage, identity: { conversationId: string; generationTaskId: number; sourceKind: "main" | "subagent"; usageEvidence?: ProviderUsageEvidence; usagePresence?: ProviderUsagePresence }) => void;
-  onGoalToolResult?: (identity: import("../../../shared/conversation-goal-activity").GoalActivityIdentity, tool: {
-    name: string; callId: string; details: unknown;
-  }) => void;
   onRequest?: (identity: import("../../../shared/conversation-goal-activity").GoalActivityAdmission & { sourceKind: "main" | "subagent" }) => void;
   beforeProviderRequest?: () => void;
   beforeToolExecution?: (name: string, args: unknown, cwd: string) => void;
@@ -147,8 +133,6 @@ export interface DurableBotOptions {
     reported: boolean; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; usageEvidence?: ProviderUsageEvidence; usagePresence?: ProviderUsagePresence }) => void;
   executionIdentity?: { taskId?: string; sourceKind: DiagnosticSource; executionScope: string };
   onTool?: (event: ToolDiagnosticEvent) => void;
-  onGoalToolEvidence?: (owner: import("../../../shared/conversation-goal-activity").GoalActivityIdentity,
-    toolTaskId: number, receipt: NonNullable<ReturnType<typeof durableGoalToolEvidence>>) => void;
   observedUsage?: (conversationId: string) => import("../../../shared/task-diagnostics").ConversationUsageReceipt;
   initialHistory?: { messages: readonly Message[]; context: readonly Message[] } | (() => Promise<{ messages: readonly Message[]; context: readonly Message[] } | undefined>);
   initialBranch?: DurableBranchSeed;
@@ -234,7 +218,6 @@ export class DurableBotRuntime {
   private liveDotsInput?: { id: number; operationId?: string; recoverNarrative: boolean };
   private historyBefore?: EntryId;
   private readonly metadataByEntry = new Map<number, BotInputMetadata>();
-  private readonly pendingAuditInputs = new Map<string, DurableInputAudit>();
   private readonly nestedHistory = new Map<number, { entries: EntryRecord[]; newest?: EntryId;
     toolsByAssistant: Map<string, Map<string, string>>; latestToolByCall: Map<string, string> }>();
   /** 找过 owner 行的孤立工具结果：同一个 callId 只扫一次，避免每帧重新扫历史。 */
@@ -377,7 +360,7 @@ export class DurableBotRuntime {
     // must not reset the loop state of the run that is in progress.
     const loopGuard = new DurableToolLoopGuard();
     registry.install(botExtension(loopGuard, options, storage, native, (id, message) => runtime?.recordResponse(id, message),
-      () => options.evidenceProjection ? openingEvidence : undefined, (call, api, context) => runtime?.recordSkillRead(call, api, context), async (id, context) => harness?.getTask(id, context),
+      () => options.evidenceProjection ? openingEvidence : undefined, async (id, context) => harness?.getTask(id, context),
       async (operation, context) => {
         const opened = await requestHarness;
         if (!opened) throw new Error("前台工具无法持久化本次执行凭据。");
@@ -512,7 +495,7 @@ export class DurableBotRuntime {
     this.registry.install(botExtension(this.loopGuard, this.options, this.storage, registered,
       (id, message) => this.recordResponse(id, message),
       () => this.evidence,
-      (call, api, context) => this.recordSkillRead(call, api, context), (id, context) => this.harness.getTask(id, context),
+      (id, context) => this.harness.getTask(id, context),
       this.harness.commit.bind(this.harness),
       fork => { this.latestPredictionFork = fork; }));
     this.registry.install(createDurableImageFitExtension());
@@ -624,43 +607,6 @@ export class DurableBotRuntime {
     }
     if (message) entry.timing.observe(generationContentTokens(message.content), now);
     return entry;
-  }
-
-  private async recordSkillRead(call: Parameters<ToolHooks["afterTool"]>[0], api: HookApi, context: Parameters<ToolRegistration["execute"]>[2]): Promise<void> {
-    if (typeof call.arguments.path !== "string") return;
-    const path = call.arguments.path;
-    const live = await api.snapshot(LiveDoc, api.conversationId, context);
-    const userMessageIds: string[] = [];
-    for (const id of live?.run?.inputs ?? []) {
-      const receipt = await this.storage.submission(id, context);
-      const entry = receipt?.entry && await api.entry(receipt.entry, context);
-      const data = entry && entry.data;
-      const input = data && typeof data === "object" && !Array.isArray(data) ? data.mybuddyInput : undefined;
-      const audit = input && typeof input === "object" && !Array.isArray(input) ? durableInputAuditSchema.safeParse(input.audit) : undefined;
-      if (audit?.success) userMessageIds.push(audit.data.userMessageId);
-    }
-    if (!userMessageIds.length) return;
-    const conversation = await this.harness.conversation(api.conversationId, context);
-    if (conversation) await conversation.commit(tx => tx.appendEntry(api.conversationId, { kind: "mybuddy.skill-read",
-      data: { callId: call.id, path, userMessageIds, at: Date.now() } }), context);
-  }
-
-  private async reconcileAuditReceipts(): Promise<void> {
-    if (this.options.readOnly) return;
-    for (const [requestId, audit] of this.pendingAuditInputs) {
-      const receipt = await this.storage.submissionByRequest(this.conversation.id, requestId, ctx);
-      if (!receipt || (receipt.status !== "done" && receipt.status !== "unanswered")) continue;
-      const outcome = receipt.status === "done" ? "completed" : receipt.reason === "aborted" ? "aborted" : "failed";
-      await this.conversation.commit(async tx => {
-        const state = await tx.doc(AuditReceipts, this.conversation.id);
-        if (state.settled[requestId] !== undefined) return;
-        const stored = await tx.appendEntry(this.conversation.id, { kind: "mybuddy.input-outcome",
-          data: { userMessageId: requestId, assistantMessageId: audit.assistantMessageId, outcome, at: Date.now() } });
-        state.settled[requestId] = stored.id;
-      }, ctx);
-      // The watch consumes this marker after all earlier read evidence. Receipt state may be newer than this view.
-      this.pendingAuditInputs.delete(requestId);
-    }
   }
 
   dotsInputVersion() {
@@ -1574,8 +1520,6 @@ export class DurableBotRuntime {
     if (evidenceEntries.length) {
       await this.loadInputMetadata(evidenceEntries);
       for (const entry of evidenceEntries) {
-        const audit = this.metadataByEntry.get(entry.id)?.audit;
-        if (audit) this.pendingAuditInputs.set(audit.userMessageId, audit);
       }
       if (this.options.onDotsProgress && this.options.isDotsWorkerInput) {
         try {
@@ -1594,7 +1538,6 @@ export class DurableBotRuntime {
       }
       try { this.options.onEntries?.(evidenceEntries, { conversationId: String(this.conversation.id), sourceKind: "main" }); }
       catch (error) { console.warn("[Durable] Usage projection failed", error); }
-      await this.reconcileAuditReceipts();
       if (this.options.onTurns) {
         this.pendingTurnEntries.push(...evidenceEntries);
         try {
@@ -1607,7 +1550,6 @@ export class DurableBotRuntime {
         } catch (error) { console.warn("[Durable] Memory projection failed; committed entries remain recoverable", error); }
       }
     }
-    if (!evidenceEntries.length && !snapshot.busy) await this.reconcileAuditReceipts();
     const pendingIds = new Set<number>(this.pendingTurnEntries.map(entry => entry.id));
     for (const id of this.metadataByEntry.keys()) if (!this.history.has(id) && !pendingIds.has(id)) this.metadataByEntry.delete(id);
     const retainedChildren = new Set(this.history.children.values());
