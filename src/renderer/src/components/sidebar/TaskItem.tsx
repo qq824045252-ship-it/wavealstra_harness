@@ -19,7 +19,6 @@ import {
   IconSparkles,
   IconTrash,
 } from "@/components/common/icons";
-import WelcomeModeIcon from "@/components/common/WelcomeModeIcon";
 import TaskStatusIndicator from "./TaskStatusIndicator";
 import { layoutRect, layoutViewportSize, placeFixedMenu } from "@/lib/placeFixedMenu";
 import {
@@ -252,7 +251,7 @@ export default function TaskItem({ task, nested = false, indent, onDragStartNoti
   const menuContent = menuOpen ? (
     <ContextMenuSurface
       menuRef={menuPortalRef}
-      heading={{ title: task.title || "未命名任务", icon: <WelcomeModeIcon mode={task.welcomeMode} size={17} /> }}
+      heading={{ title: task.title || "未命名任务", icon: <IconSparkles size={17} /> }}
       style={menuPos ?? { visibility: "hidden", top: 0, left: 0 }}
       onClose={closeMenu}
     >
@@ -351,7 +350,6 @@ export default function TaskItem({ task, nested = false, indent, onDragStartNoti
       }}
       onDrop={handleFileDrop}
     >
-      <WelcomeModeIcon mode={task.welcomeMode} size={13} className="task-mode-icon" />
       {task.projectId && (
         <span className="task-project-mark" title={projectName ? `项目：${projectName}` : "项目任务"}>
           <IconFolderKanban size={12} />

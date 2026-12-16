@@ -196,8 +196,8 @@ async function main(): Promise<void> {
         },
       ],
     };
-    write(join(sandbox, ".mybuddy", "modes", "coding", "policy.json"), JSON.stringify(customPolicy));
-    const p = store.getProfile("coding");
+    write(join(sandbox, ".mybuddy", "modes", "general", "policy.json"), JSON.stringify(customPolicy));
+    const p = store.getProfile("general");
     const custom = p.policy.presets?.find((x) => x.id === "custom-review");
     assert(!!custom, "自定义 preset 可读");
     assert(custom?.suggestedPermissionMode === "readonly", "preset suggestedPermissionMode 保存后不丢");
@@ -205,7 +205,7 @@ async function main(): Promise<void> {
       (custom?.recommendedExpertIds ?? []).includes("code-review-expert"),
       "preset recommendedExpertIds 保存后不丢",
     );
-    // 旧 policy（无 presets）→ 回退出厂 coding presets（含升级后的 code-review）
+    // 旧 policy（无 presets）→ 回退到单一模式出厂 presets
     const legacy = {
       skillPolicy: { prefer: ["review"], demote: [], hide: [], allow: [] },
       toolPolicy: { mode: "soft", prefer: [], demote: [], deny: [] },
@@ -215,22 +215,22 @@ async function main(): Promise<void> {
       recommendedExpertIds: [],
       scenes: [],
     };
-    write(join(sandbox, ".mybuddy", "modes", "working", "policy.json"), JSON.stringify(legacy));
-    const pw = store.getProfile("working");
+    write(join(sandbox, ".mybuddy", "modes", "general", "policy.json"), JSON.stringify(legacy));
+    const pw = store.getProfile("general");
     assert(
       Array.isArray(pw.policy.presets) &&
-        pw.policy.presets.map((preset) => preset.id).join(",") === "general-office,drawio-ai,finance-analysis",
-      "旧 working policy 回退出厂 presets",
+        pw.policy.presets.map((preset) => preset.id).join(",") === "native,general-office,drawio-ai,finance-analysis,minimal,potato,web-html",
+      "旧 policy 回退到单一模式出厂 presets",
     );
     assert(
       pw.policy.artifactPolicy?.deny?.includes("py"),
-      "旧 working policy 无 artifactPolicy 时回退出厂产物黑名单（含 py）",
+      "旧 policy 无 artifactPolicy 时回退出厂产物黑名单（含 py）",
     );
     // 未知/非法字段被安全归一化（不会破坏读取）
     const dirty = { ...customPolicy, presets: [{ id: "bad", label: "坏", suggestedPermissionMode: "banana" }] };
     write(join(sandbox, ".mybuddy", "modes", "general", "policy.json"), JSON.stringify(dirty));
     const pd = store.getProfile("general");
-    assert(pd.policy.presets?.[0]?.suggestedPermissionMode === undefined, "Bot 不继承旧权限字段");
+    assert(pd.policy.presets?.[0]?.suggestedPermissionMode == null, "非法权限字段被静默归一化");
   }
 
   /* ================= B. model precedence ================= */
@@ -441,8 +441,8 @@ async function main(): Promise<void> {
     assert(allowOnly.visible.length === 1 && allowOnly.visible[0].name === "gamma", "allow 白名单作用于全部来源");
   }
 
-  /* ================= G. MCP 模式过滤回归 ================= */
-  console.log("\nG. MCP 过滤回归（working/design/coding fixture）");
+  /* ================= G. MCP 名单过滤；modes 元数据不再筛选 ================= */
+  console.log("\nG. MCP 过滤回归（modes 元数据不再筛选，仅保留显式名单）");
   {
     const full: McpConfig = {
       mcpServers: {
@@ -453,13 +453,13 @@ async function main(): Promise<void> {
       },
     };
     const w = filterMcpConfigForMode(full, "working", { mode: "hard", allow: [], deny: ["serena"] });
-    assert(w.enabled.includes("drawio-ai") && w.enabled.includes("plain"), "working 启用 drawio-ai（modes）");
-    assert(w.enabled.includes("penpot") && !w.enabled.includes("serena"), "working 加载迁入的 Penpot，隐藏 coding 服务器");
+    assert(w.enabled.includes("drawio-ai") && w.enabled.includes("plain"), "显式名单外的 modes 元数据不隐藏 drawio-ai");
+    assert(w.enabled.includes("penpot") && !w.enabled.includes("serena"), "显式 deny 隐藏 serena，modes 元数据不影响 penpot");
     const d = filterMcpConfigForMode(full, "working", { mode: "hard", allow: ["penpot"], deny: [] });
     assert(d.enabled.includes("penpot") && !d.enabled.includes("plain"), "办公 Penpot 白名单只放行 penpot");
     const c = filterMcpConfigForMode(full, "coding", { mode: "hard", allow: [], deny: [] });
-    assert(c.enabled.includes("serena") && c.enabled.includes("plain"), "coding 启用 serena（modes）");
-    assert(!c.enabled.includes("drawio-ai") && !c.enabled.includes("penpot"), "coding 隐藏 working/design 服务器");
+    assert(c.enabled.includes("serena") && c.enabled.includes("plain"), "无显式名单时 serena 仍启用");
+    assert(c.enabled.includes("drawio-ai") && c.enabled.includes("penpot"), "modes 元数据不再隐藏 working/design 服务器");
   }
 
   /* ================= H. coding 出厂 Tag 走通用机制 ================= */
@@ -489,6 +489,15 @@ async function main(): Promise<void> {
       resolveEffectiveModePolicy(codingPolicy, p); // 不抛错即通用
     }
     assert(resolveModePreset(codingPolicy, "code-review") === undefined, "退役 Tag 不再解析");
+    const restrictTag: ModePresetDto = {
+      id: "restrict-tag",
+      label: "限制 Tag",
+      skillPolicy: { prefer: [], demote: [], hide: ["*"], allow: [] },
+      mcpPolicy: { mode: "hard", allow: [], deny: ["*"] },
+    };
+    const restricted = resolveEffectiveModePolicy(codingPolicy, restrictTag);
+    assert(JSON.stringify(restricted.skillPolicy) === JSON.stringify(codingPolicy.skillPolicy), "Tag skillPolicy 不再限制技能");
+    assert(JSON.stringify(restricted.mcpPolicy) === JSON.stringify(codingPolicy.mcpPolicy), "Tag mcpPolicy 不再限制 MCP");
   }
 
   /* ================= I. Related Task ================= */
@@ -571,7 +580,7 @@ async function main(): Promise<void> {
     const row = db.listTasks().find((t) => t.id === "related-1");
     assert(!!row, "关联任务落库");
     assert(row?.spaceId === "space-1", "同 Space");
-    assert(row?.welcomeMode === "coding" && row?.modePresetId === "code-review", "mode/tag 持久化");
+    assert(row?.welcomeMode === "general" && row?.modePresetId === "code-review", "历史 mode 被归一化为单一模式，tag 仍持久化");
     assert(row?.permissionMode === "readonly" && row?.expertId === "code-review-expert", "权限/专家持久化");
     assert(row?.modelId === "m1", "模型持久化");
     const rawDb = new Database(join(sandbox, ".mybuddy", "app.db"));

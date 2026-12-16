@@ -19,7 +19,6 @@ import type {
   PermissionMode,
   TaskDto,
 } from "../../../../shared/agent-ipc";
-import { WELCOME_MODE_LABELS, WELCOME_MODES } from "../../../../shared/mode-profile";
 import {
   automationTemplates,
   type AutomationTemplate,
@@ -33,7 +32,6 @@ import {
   PERMISSION_LABEL,
 } from "@/components/chat/permissionCopy";
 import ConfirmDialog from "@/components/common/ConfirmDialog";
-import WelcomeModeIcon from "@/components/common/WelcomeModeIcon";
 import {
   DesktopSectionRow,
   DesktopSectionSidebar,
@@ -756,17 +754,8 @@ export default function AutomationPage({
         )}
         <button type="button" className="auto-row-main" onClick={() => onJobRowClick(job)}>
           <span className="auto-row-name">{job.reminder ? "⏰ " : ""}{job.name}</span>
-          <span
-            className="auto-row-mode"
-            title={WELCOME_MODE_LABELS[job.welcomeMode === "coding" || job.welcomeMode === "general" ? job.welcomeMode : "working"]}
-          >
-            <WelcomeModeIcon
-              mode={job.welcomeMode === "coding" || job.welcomeMode === "general" ? job.welcomeMode : "working"}
-              size={13}
-            />
-            <span>
-              {job.reminder ? "纯提醒 · 不调用模型" : WELCOME_MODE_LABELS[job.welcomeMode === "coding" || job.welcomeMode === "general" ? job.welcomeMode : "working"]}
-            </span>
+          <span className="auto-row-mode" title={job.reminder ? "纯提醒 · 不调用模型" : "通用模式"}>
+            <span>{job.reminder ? "纯提醒 · 不调用模型" : "通用模式"}</span>
           </span>
           <span className="auto-row-id" title={job.id}>
             {job.id}
@@ -1124,26 +1113,6 @@ export default function AutomationPage({
                 autoFocus
               />
             </label>
-
-            <div className="auto-field" style={form.reminder ? { display: "none" } : undefined}>
-              <span className="auto-field-label">任务类型</span>
-              <div className="auto-seg auto-mode-seg">
-                {WELCOME_MODES.map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    className={`auto-seg-btn auto-mode-seg-btn ${form.welcomeMode === mode ? "active" : ""}`}
-                    onClick={() => patchForm("welcomeMode", mode)}
-                  >
-                    <WelcomeModeIcon mode={mode} size={14} />
-                    {WELCOME_MODE_LABELS[mode]}
-                  </button>
-                ))}
-              </div>
-              <div className="auto-field-hint">
-                决定执行时的场景策略（技能过滤、权限建议、系统提示等），与新建任务的办公 / 代码 / 设计一致。
-              </div>
-            </div>
 
             <div className="auto-field" style={form.reminder ? { display: "none" } : undefined}>
               <span className="auto-field-label">

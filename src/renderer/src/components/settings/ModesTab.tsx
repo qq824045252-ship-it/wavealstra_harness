@@ -41,7 +41,6 @@ import {
   IconShield,
   IconTarget,
 } from "@/components/common/icons";
-import WelcomeModeIcon from "@/components/common/WelcomeModeIcon";
 import ConfirmDialog from "@/components/common/ConfirmDialog";
 import { useAppStore } from "@/store/appStore";
 import {
@@ -1571,7 +1570,6 @@ export default function ModesTab(): React.JSX.Element {
               className={`modes-switch-item modes-switch-item--${id}${active ? " active" : ""}`}
               onClick={() => selectMode(id)}
             >
-              <WelcomeModeIcon mode={id} size={16} />
               <span className="modes-switch-label">{WELCOME_MODE_LABELS[id]}</span>
               {hasOverride ? <span className="modes-override-dot" title="含用户自定义" /> : null}
             </button>

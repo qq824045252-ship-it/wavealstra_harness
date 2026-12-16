@@ -70,14 +70,14 @@ console.log("2. coding 全量（entry.modes 放行）");
   assert(!!r.config.mcpServers.weather, "coding 有 weather");
 }
 
-console.log("3. design entry.modes  alone");
+console.log("3. entry.modes 元数据不再筛选");
 {
   const r = filterMcpConfigForMode(full, "general", {
     mode: "hard",
     allow: [],
     deny: [],
   });
-  assert(!r.config.mcpServers.serena, "design 因 modes 无 serena");
+  assert(!!r.config.mcpServers.serena, "modes 元数据不再隐藏 serena");
   assert(!!r.config.mcpServers.weather, "design 仍有通用 weather");
 }
 
@@ -109,14 +109,14 @@ console.log("5. soft 不剔除");
   );
 }
 
-console.log("6. 退役 bot/design metadata 不再隐式放行");
+console.log("6. 退役 bot/design metadata 不再筛选（显式 allow 仍生效）");
 for (const modes of [["design"], ["bot"], "design", "bot", ["coding", "design"]]) {
   const config = { mcpServers: { penpot: { url: "http://localhost:9001", modes } } };
   const allowed = filterMcpConfigForMode(config, "working", { mode: "hard", allow: ["penpot"], deny: [] });
-  assert(!allowed.enabled.includes("penpot"), `退役声明 ${JSON.stringify(modes)} 不再放行`);
-  assert(allowed.hidden.includes("penpot"), `退役声明 ${JSON.stringify(modes)} 明确隐藏`);
+  assert(allowed.enabled.includes("penpot"), `退役声明 ${JSON.stringify(modes)} 不阻止显式 allow`);
+  assert(!allowed.hidden.includes("penpot"), `退役声明 ${JSON.stringify(modes)} 不进入 hidden`);
   const general = filterMcpConfigForMode(config, "general", { mode: "hard", allow: ["penpot"], deny: [] });
-  assert(!general.enabled.includes("penpot"), `退役声明 ${JSON.stringify(modes)} 不迁入 general`);
+  assert(general.enabled.includes("penpot"), `退役声明 ${JSON.stringify(modes)} 不阻止 general 显式 allow`);
 }
 
 console.log(`\n[mcp-mode-filter-test] ${passed} passed, ${failed} failed`);

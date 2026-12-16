@@ -37,8 +37,6 @@ import { ExpertBindingModal } from "@/components/hub/ExpertBindingModal";
 import BtwPanel from "./BtwPanel";
 import { btwComposerSendInput, useBtwStore } from "@/store/btwStore";
 import WorkspacePicker from "./WorkspacePicker";
-import ModePicker from "./ModePicker";
-import TagPicker from "./TagPicker";
 import ContextUsageControl from "./ContextUsageControl";
 import { isManualCompactionRunning } from "@shared/compaction";
 import GenerationSpeed from "./GenerationSpeed";
@@ -438,7 +436,6 @@ export default function ChatInput({
   const [addOpen, setAddOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
-  const [modeOpen, setModeOpen] = useState(false);
   const [tagOpen, setTagOpen] = useState(false);
   const [streamingModeOpen, setStreamingModeOpen] = useState(false);
 
@@ -584,7 +581,6 @@ export default function ChatInput({
     setModelOpen(false);
     setAddOpen(false);
     setWorkspaceOpen(false);
-    setModeOpen(false);
     setTagOpen(false);
   };
 
@@ -1164,7 +1160,6 @@ export default function ChatInput({
     addOpen ||
     modelOpen ||
     workspaceOpen ||
-    modeOpen ||
     tagOpen ||
     streamingModeOpen ||
     slashMatches.length > 0;
@@ -2018,7 +2013,7 @@ export default function ChatInput({
       </div>
 
       {/* 添加菜单已有 window capture click-outside；不要再用全屏透明层阻断输入。 */}
-      {(modelOpen || workspaceOpen || modeOpen || tagOpen) && (
+      {(modelOpen || workspaceOpen || tagOpen) && (
         <div className="input-popup-backdrop" onClick={closeAllPopups} />
       )}
 

@@ -126,7 +126,6 @@ const GUI_TESTS = new Set([
   "test:svg-preview-resize",
   "test:consult-selection",
   "test:consult-entry:desktop",
-  "test:mode-navigation:desktop",
   "test:desktop-task-title",
   "test:code-review:desktop",
   // Electron 运行时 / e2e

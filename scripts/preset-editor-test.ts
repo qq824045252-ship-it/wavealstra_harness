@@ -168,9 +168,9 @@ async function main(): Promise<void> {
   console.log("\n== 4. ModeProfileStore：全字段 preset 保存→回读 ==");
   {
     const store = new ModeProfileStore();
-    const wFile = join(sandbox, ".mybuddy", "modes", "working", "policy.json");
-    mkdirSync(join(sandbox, ".mybuddy", "modes", "working"), { recursive: true });
-    const working = store.getProfile("working");
+    const wFile = join(sandbox, ".mybuddy", "modes", "general", "policy.json");
+    mkdirSync(join(sandbox, ".mybuddy", "modes", "general"), { recursive: true });
+    const working = store.getProfile("general");
     const policy: ModePolicyDto = {
       ...working.policy,
       presets: [
@@ -178,8 +178,8 @@ async function main(): Promise<void> {
         normalizePresetDraft(fullPreset()) as ModePresetDto,
       ],
     };
-    store.savePolicy("working", policy);
-    const back = store.getProfile("working");
+    store.savePolicy("general", policy);
+    const back = store.getProfile("general");
     const saved = back.policy.presets?.find((p) => p.id === "ui-edited");
     assert(!!saved, "自定义 preset 保存后可回读");
     assert(saved?.label === "UI 编辑全字段" && saved?.promptAddon === "附加段", "label/promptAddon 回读");
@@ -213,15 +213,15 @@ async function main(): Promise<void> {
     const freecad = design.policy.presets?.find((p) => p.id === "mechanical-cad");
     const aiUi = design.policy.presets?.find((p) => p.id === "ai-ui");
     assert(!blender && !freecad && !aiUi, "Ardot / Blender / FreeCAD Tag 已退役");
-    const penpot = store.getProfile("working").policy.presets?.find((p) => p.id === "web-prototype");
+    const penpot = store.getProfile("general").policy.presets?.find((p) => p.id === "web-prototype");
     assert(penpot === undefined, "Penpot 已退出办公出厂");
     assert(!design.policy.presets?.some((p) => ["general", "web-prototype"].includes(p.id)), "Bot 不保留通用设计和 Penpot");
     const opendesign = design.policy.presets?.find((p) => p.id === "opendesign");
     assert(!opendesign, "OpenDesign Tag 已退役");
-    // 三模式 seed 一致
-    assert(MODE_SEEDS.working.policy.presets?.length === 3, "working 出厂 3 presets");
-    assert(MODE_SEEDS.general.policy.presets?.length === 2, "Bot 出厂 2 Tags");
-    assert(MODE_SEEDS.coding.policy.presets?.length === 3, "coding 出厂 3 presets");
+    // 单一模式 seed：历史 mode id 共享同一份预设
+    assert(MODE_SEEDS.working.policy.presets?.length === 7, "单一模式出厂 7 presets");
+    assert(MODE_SEEDS.general.policy.presets?.length === 7, "通用模式共享同一份 presets");
+    assert(MODE_SEEDS.coding.policy.presets?.length === 7, "历史 coding 别名共享同一份 presets");
   }
 
   console.log("\n== 5. buildPresetBarChips：providerMcpIds 与编辑器数据一致 ==");

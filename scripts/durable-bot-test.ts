@@ -30,7 +30,8 @@ import { LibraryService } from "../src/main/library/LibraryService";
 import { answerRuleExamples } from "../src/shared/answer-routing";
 import { durableDomainTools } from "../src/main/agent/durable/DurableDomainTools";
 import { clearResults, getResult } from "../src/main/capabilities/web-access/storage";
-import { generalModeConfiguration, emptyModePolicy, artifactVisibleForDisplay } from "../src/shared/mode-profile";
+import { artifactVisibleForDisplay } from "../src/shared/mode-profile";
+import { MODE_SEEDS } from "../src/main/agent/mode-defaults";
 import { createAppStore } from "../src/renderer/src/store/app/createAppStore";
 import { isActivityTime } from "../shared/src/activity-time";
 
@@ -57,13 +58,13 @@ function models(reply: (context: any, options: any) => any): any {
 const text = (value: string) => [{ type: "text" as const, text: value }];
 let toolCallSequence = 0;
 const call = (name: string, args: object) => [{ type: "toolCall", id: `fixture-call-${++toolCallSequence}`, name, arguments: args }];
-const forbidden = { ...emptyModePolicy(), artifactPolicy: { mode: "hard" as const, allow: ["pdf"], deny: ["py"] }, presets: [{id: "old", label: "kept", promptAddon: "user prompt", mcpPolicy: { mode: "hard" as const, allow: [], deny: ["*"] } }] };
-const policy = generalModeConfiguration(forbidden);
-assert.equal(policy.presets?.[0].promptAddon, "user prompt");
-assert.equal(policy.presets?.[0].mcpPolicy, undefined);
-// Bot 产物策略 soft + unfiltered：任何产物都不隐藏（含 .py；不再有 CAD/FreeCAD 临时脚本特判）
-assert(artifactVisibleForDisplay("scripts/generated/report.py", policy.artifactPolicy));
-assert(artifactVisibleForDisplay("pages/a.html", policy.artifactPolicy, ["deck.pptd"]));
+const policy = MODE_SEEDS.general.policy;
+assert(policy.presets?.some(preset => preset.id === "potato" && preset.promptAddon?.includes("pstack_workflow")));
+assert(policy.artifactPolicy.deny.includes("py"));
+// Single mode keeps ModeArtifactPolicy: junk script extensions stay out of artifact display.
+assert(!artifactVisibleForDisplay("scripts/generated/report.py", policy.artifactPolicy));
+assert(artifactVisibleForDisplay("report.pdf", policy.artifactPolicy));
+assert(!artifactVisibleForDisplay("pages/a.html", policy.artifactPolicy, ["deck.pptd"]), "PPTD internal pages remain hidden");
 
 // The provider boundary sees the route/file for its own input, including after a reopen.
 {

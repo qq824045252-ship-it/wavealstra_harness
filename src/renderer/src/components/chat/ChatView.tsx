@@ -37,7 +37,6 @@ import MountedMemoryBar from "./MountedMemoryBar";
 import TaskDiagnosticsButton from "./TaskDiagnosticsButton";
 import TaskDiagnosticsDialog from "./TaskDiagnosticsDialog";
 import { usePendingReviewCount } from "@/components/artifact/code-review/PendingReviewBadge";
-import WelcomeModeIcon from "@/components/common/WelcomeModeIcon";
 import {
   IconChevronDown,
   IconCheck,
@@ -51,7 +50,6 @@ import {
 } from "@/components/common/icons";
 import type { McpServerDto, ModePresetDto, TaskUserQuestionDto, WelcomeMode } from "@shared/agent-ipc";
 import { TASK_TITLE_MAX_CHARS } from "@shared/task-title";
-import { WELCOME_MODES, WELCOME_MODE_LABELS } from "@shared/mode-profile";
 import { buildPresetBarChips, isTaskModeLocked } from "@/lib/modePresetBar";
 import { COPY, getWorkspaceBreadcrumb } from "@/lib/workspaceDisplay";
 import { heroHeadline, heroSubline } from "./heroCopy";
@@ -103,7 +101,6 @@ function formatRecentTime(ts: number): string {
 function HomeHero(): React.JSX.Element {
   const welcomeMode = useAppStore((s) => s.welcomeMode);
   const settingsOpen = useAppStore((s) => s.settingsOpen);
-  const setWelcomeMode = useAppStore((s) => s.setWelcomeMode);
   const modePresetId = useAppStore((s) => s.modePresetId);
   const setModePreset = useAppStore((s) => s.setModePreset);
   const fillComposer = useAppStore((s) => s.fillComposer);
@@ -180,24 +177,6 @@ function HomeHero(): React.JSX.Element {
         <p className="hero-subtitle">{subtitle}</p>
       </div>
 
-      <div className="hero-categories">
-        {WELCOME_MODES.map((mode) => {
-          const c = WELCOME_MODE_LABELS[mode];
-          return (
-            <button
-              key={c}
-              type="button"
-              className={`pill ${mode === welcomeMode ? "dark" : ""}`}
-              aria-pressed={mode === welcomeMode}
-              onClick={() => setWelcomeMode(mode)}
-            >
-              <WelcomeModeIcon mode={mode} size={13} />
-              {c}
-            </button>
-          );
-        })}
-      </div>
-
       <div className="hero-scenes">
         {presetChips.map((chip) => (
           <button
@@ -248,7 +227,6 @@ function HomeHero(): React.JSX.Element {
                   title={spaceLabel}
                   onClick={() => openVisitedTask(item.id)}
                 >
-                  <WelcomeModeIcon mode={item.welcomeMode} size={13} />
                   <span className="hero-recent-title">{item.title || "未命名任务"}</span>
                   <span className="hero-recent-space">{spaceLabel}</span>
                   <span className="hero-recent-time">{formatRecentTime(item.updatedAt)}</span>

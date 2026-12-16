@@ -250,11 +250,9 @@ export function resolveRuntimePolicy(input: {
   return {
     skillPolicy: composeSkillPolicies(
       composeSkillPolicies(input.mode.skillPolicy, input.project?.skill),
-      input.tag?.skillPolicy,
     ),
     mcpPolicy: composeMcpPolicies(
       composeMcpPolicies(input.mode.mcpPolicy, input.project?.mcp),
-      input.tag?.mcpPolicy,
     ),
     expertPolicy: composeSelectionPolicies(
       composeSelectionPolicies(modeExpert, input.project?.expert),
@@ -343,14 +341,6 @@ export function resolveSkillCapability(
       traces.push({ source: source.source, sourceId: source.sourceId, decision: "neutral" });
     }
   }
-  if (
-    options.welcomeMode &&
-    ref.modes?.length &&
-    !ref.modes.includes(options.welcomeMode)
-  ) {
-    traces.push({ source: "mode", sourceId: options.welcomeMode, decision: "denied" });
-    return { id, kind: "skill", enabled: false, sources: traces, reason: "mode_not_supported" };
-  }
   return { id, kind: "skill", enabled: true, sources: traces };
 }
 
@@ -371,20 +361,6 @@ export function resolveMcpCapability(
       enabled: !hard,
       sources: traces,
       reason: hard ? "global_disabled" : "global_disabled_soft",
-    };
-  }
-  if (
-    options.welcomeMode &&
-    ref.modes != null &&
-    !ref.modes.includes(options.welcomeMode)
-  ) {
-    traces.push({ source: "mode", sourceId: options.welcomeMode, decision: "denied" });
-    return {
-      id,
-      kind: "mcp",
-      enabled: !hard,
-      sources: traces,
-      reason: hard ? "mode_not_supported" : "mode_not_supported_soft",
     };
   }
   for (const source of sources) {

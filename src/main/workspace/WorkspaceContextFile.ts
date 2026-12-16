@@ -51,9 +51,7 @@ export function readWorkspaceContextFile(
   const root = cwd?.trim();
   if (!root || !existsSync(root)) return undefined;
 
-  const candidates: Array<"AGENTS.md" | "CONTEXT.md"> = welcomeMode === "working"
-    ? ["CONTEXT.md", "AGENTS.md"]
-    : ["AGENTS.md", "CONTEXT.md"];
+  const candidates: Array<"AGENTS.md" | "CONTEXT.md"> = ["AGENTS.md", "CONTEXT.md"];
 
   for (const filename of candidates) {
     const fullPath = join(root, filename);

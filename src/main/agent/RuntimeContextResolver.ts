@@ -77,12 +77,10 @@ export function resolveRuntimeContextPolicy(
     skillPolicySources: [
       { source: "mode", sourceId: input.welcomeMode, policy: input.profile.policy.skillPolicy },
       { source: "project", sourceId: input.projectContext?.sourceId, policy: input.projectContext?.policies.skill },
-      { source: "tag", sourceId: input.preset?.id, policy: input.preset?.skillPolicy },
     ],
     mcpPolicySources: [
       { source: "mode", sourceId: input.welcomeMode, policy: input.profile.policy.mcpPolicy },
       { source: "project", sourceId: input.projectContext?.sourceId, policy: input.projectContext?.policies.mcp },
-      { source: "tag", sourceId: input.preset?.id, policy: input.preset?.mcpPolicy },
     ],
   };
 }

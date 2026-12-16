@@ -55,9 +55,6 @@ export function isSkillVisibleForMode(
   const hide = policy?.hide ?? [];
   const allow = policy?.allow ?? [];
   if (skillMatchesPolicy(skill, hide)) return false;
-  if (skill.modes && skill.modes.length > 0 && !skill.modes.includes(welcomeMode)) {
-    return false;
-  }
   if (allow.length > 0 && !skillMatchesPolicy(skill, allow)) return false;
   return true;
 }
@@ -74,8 +71,6 @@ export function isMcpVisibleForMode(
   options?: { modes?: WelcomeMode[] | null; disabled?: boolean },
 ): boolean {
   if (options?.disabled === true) return false;
-  const modes = options?.modes;
-  if (modes && modes.length > 0 && !modes.includes(welcomeMode)) return false;
   const deny = policy?.deny ?? [];
   const allow = policy?.allow ?? [];
   if (deny.length && nameMatchesPolicy(name, deny)) return false;

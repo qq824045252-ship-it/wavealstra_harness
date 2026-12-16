@@ -1530,8 +1530,8 @@ export class AgentService {
         if (id === DOTS_TASK_ID) return undefined;
         if (isGatewayConversation(id)) return ensureGatewayTaskCwd(this.db, this.taskWorkspace, id);
         const task = this.db.getTask(id);
-        if (task?.welcomeMode !== "general" || isTaskWorktreeId(id)) return undefined;
-        return this.db.resolveWorkspaceExecutionPath(task.spaceId, { requireExisting: true })
+        if (isTaskWorktreeId(id)) return undefined;
+        return this.db.resolveWorkspaceExecutionPath(task?.spaceId, { requireExisting: true })
           ?? this.taskWorkspace.ensureTaskExecutionWorkspace(id);
       },
       defaultModel: () => this.readSettingsDefaultModelId(),
@@ -1954,16 +1954,16 @@ export class AgentService {
           sourceInput: () => currentDurableInvocation()?.memorySource })] : []),
       ], { cwd, models: this.durableModels!, taskId: task.id });
     }
-    // pstack 只属于 coding 模式的 potato Tag：其他 Tag 不挂载任何 pstack 工具或 hooks。
+    // pstack is an independent Tag trigger: only the potato Tag mounts pstack tools/hooks.
     // 配置来自外置 ~/.mybuddy/pstack.json，与场景 policy.json 解耦。
-    const pstackTag = task.welcomeMode === "coding" && task.modePresetId === POTATO_TAG_ID;
+    const pstackTag = task.modePresetId === POTATO_TAG_ID;
     const workflowSettings = pstackTag ? loadPstackSettings(getMyBuddyDir()) : undefined;
     const workflow = workflowSettings && (await import("./pstack/PstackWorkflow")).createPstackWorkflow({
       // 每次工具调用都重读外置配置：协议、评测与路径参数在 start 时冻结进 run.config，
       // 进行中的运行仍热读 pstack.json 的角色模型、推理预算、排除模型与验收命令。
       taskId: task.id, cwd, settings: () => loadPstackSettings(getMyBuddyDir()),
       subagentEnabled: () => this.builtinCapabilities.config().subagent.enabled,
-      tag: resolveModePreset(this.modeProfiles.getProfile("coding").policy, task.modePresetId),
+      tag: resolveModePreset(this.modeProfiles.getProfile(resolveWelcomeMode(task.welcomeMode)).policy, task.modePresetId),
       active: () => this.pstackActive(this.db.getTask(task.id)),
       githubAvailable: () => this.durableAssembly(this.db.getTask(task.id) ?? task).mcpFilter.enabled.includes("github"),
       worktreeActivity: () => this.db.listTasks().flatMap(item => {
@@ -1977,7 +1977,7 @@ export class AgentService {
     const getPolicy = () => new TaskFileAccessPolicy({ taskId: task.id, taskRoot: cwd,
       writeGrants: this.db.listTaskWriteGrants(task.id).map(grant => ({ path: grant.path, source: "user-approval", createdAt: grant.createdAt })) });
     const sessionPolicy = getPolicy();
-    const readOnlyTag = task.welcomeMode === "coding" && readOnlyCodingTag(task.modePresetId);
+    const readOnlyTag = readOnlyCodingTag(task.modePresetId);
     const policy = createDurableToolPolicy({ taskId: task.id, taskRoot: cwd, getPermissionMode,
       interactions: this.conversationInteractions, failures: this.executionFailures, attempts: this.executionAttempts,
       providerIds, getPolicy, effectRecovery, ensureRuntimeReady: id => this.runtimeRequirements.ensureProviderReady(id),
@@ -2113,7 +2113,7 @@ export class AgentService {
   }
 
   private pstackActive(task: TaskDto | null | undefined): boolean {
-    return task?.welcomeMode === "coding" && task.modePresetId === POTATO_TAG_ID;
+    return task?.modePresetId === POTATO_TAG_ID;
   }
 
   private durableToolAllowed(task: TaskDto, name: string): boolean {
@@ -2142,7 +2142,7 @@ export class AgentService {
     // 笔记工具只给 Dots 交办的后台任务开；普通任务既不挂它，也不在门禁里放行。
     if (name === DOTS_NOTE) return this.dotsWorkerActive(task.id) && dotsNoteToolAllowed(this.settingsStore.read().dotsSettings);
     if (name === PROJECT_VERIFY_TOOL) return this.boundedLocalTask(task.id) && this.durableToolAllowed(task, "bash");
-    if (task.welcomeMode === "coding" && readOnlyCodingTag(task.modePresetId) &&
+    if (readOnlyCodingTag(task.modePresetId) &&
         ![...codingReadTools, "pstack_workflow", "pstack_delegate", "subagent", "subagent_list", "request_user_input"].includes(name)) return false;
     if (isPstackForegroundTool(name) && !this.pstackActive(task)) return false;
     if (["pstack_decision_append","pstack_eval_save"].includes(name) && !this.durableToolAllowed(task, "write")) return false;
@@ -3927,7 +3927,7 @@ export class AgentService {
         vision: modelSupportsImageInput(live.session.model) ? "native_image"
           : this.builtinCapabilities.visionProvider() ? "description_delegate" : "unavailable",
         toolBoundaries: "browser_exec 仅 MyBuddy 自有浏览器；ui_exec 仅本应用；computer_exec 为跨应用桌面后端，受平台支持限制。",
-        codingSwitch: live.welcomeMode === "working" ? "编程任务请在场景选择器切换到 coding；working 的 deny 不会自动放开。" : "",
+        codingSwitch: "",
       }), undefined) : undefined,
       basis: "current_configuration",
       effectiveAt: "next_resolution",

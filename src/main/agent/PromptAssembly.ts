@@ -9,7 +9,6 @@ import type {
   WelcomeMode,
 } from "../../shared/mode-profile";
 import { emptyArtifactPolicy } from "../../shared/mode-profile";
-import { CODING_TASK_INTENT_INSTRUCTIONS } from "./mode-defaults";
 import type { ResolvedProjectContext } from "../../shared/project-domain";
 import {
   formatProjectTodoLine,
@@ -326,7 +325,6 @@ export function assemblePrompt(input: PromptAssemblyInput): AssemblyTraceDto {
 
   const modeParts = [
     `## 场景模式：${profile.labelZh}`,
-    ...(welcomeMode === "coding" ? [CODING_TASK_INTENT_INSTRUCTIONS] : []),
     ...profile.blocks.map((b) => {
       if (b.source === "user") {
         /* mark later */
@@ -360,8 +358,7 @@ export function assemblePrompt(input: PromptAssemblyInput): AssemblyTraceDto {
         artPol.allow.length
           ? `- 白名单 allow（仅允许）：${artPol.allow.map((e) => `.${e}`).join(", ")}`
           : "- 白名单：未启用（allow 为空 = 不限制白名单）",
-        "黑白名单按当前场景模式独立配置；不要用违规扩展名凑交付。",
-        "若用户明确要求本场景未允许的文件类型，请建议切换场景（如代码交付 → 代码开发）。",
+        "黑白名单按当前场景模式配置；不要用违规扩展名凑交付。",
       ].join("\n"),
     );
   }

@@ -18,19 +18,6 @@ export interface McpFilterResult {
   capabilities: ResolvedCapabilityDto[];
 }
 
-function entryModes(entry: McpServerEntry): WelcomeMode[] | null {
-  const raw = entry.modes;
-  if (raw == null) return null;
-  const values = Array.isArray(raw) ? raw.map(String) : typeof raw === "string" ? raw.split(/[,\s]+/) : [];
-  const modes = values
-    .map((value) => value.trim())
-    .filter((value): value is WelcomeMode =>
-      value === "working" || value === "coding" || value === "general",
-    );
-  // A retired/unknown mode metadata list must not become unrestricted.
-  return modes.length ? modes : [];
-}
-
 export function emptyMcpFilterResult(base?: McpConfig): McpFilterResult {
   const config: McpConfig = base ?? { mcpServers: {} };
   const enabled = Object.keys(config.mcpServers ?? {});
@@ -45,17 +32,11 @@ export function emptyMcpFilterResult(base?: McpConfig): McpFilterResult {
 
 function formatReason(
   decision: ResolvedCapabilityDto,
-  modes: WelcomeMode[] | null,
   welcomeMode: WelcomeMode,
 ): string | null {
   const code = decision.reason?.replace(/_soft$/, "");
   if (!code) return null;
   if (code === "global_disabled") return "全局已停用";
-  if (code === "mode_not_supported") {
-    return modes?.length
-      ? `仅限模式 [${modes.join(", ")}], 当前 ${welcomeMode}`
-      : `仅限已退役或未知模式, 当前 ${welcomeMode}`;
-  }
   if (code.endsWith("_policy_denied")) {
     return `mcpPolicy.deny 命中（场景 ${welcomeMode}）`;
   }
@@ -82,15 +63,14 @@ export function filterMcpConfigForMode(
 
   for (const [name, entry] of Object.entries(servers)) {
     if (!entry || typeof entry !== "object") continue;
-    const modes = entryModes(entry);
     const decision = resolveMcpCapability(
-      { id: name, disabled: entry.disabled === true || entry.enabled === false, modes },
+      { id: name, disabled: entry.disabled === true || entry.enabled === false },
       policySources ?? [{ source: "mode", sourceId: welcomeMode, policy }],
       { welcomeMode, policyMode },
     );
     capabilities.push(decision);
 
-    const detail = formatReason(decision, modes, welcomeMode);
+    const detail = formatReason(decision, welcomeMode);
     if (detail) {
       hidden.push(name);
       reasons[name] = detail;

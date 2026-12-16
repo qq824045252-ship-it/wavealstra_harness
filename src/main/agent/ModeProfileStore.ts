@@ -18,10 +18,11 @@ import {
   sanitizeModePresets,
   WELCOME_MODE_LABELS,
   WELCOME_MODES,
+  ACTIVE_WELCOME_MODE,
   emptyArtifactPolicy,
   emptyModePolicy,
-  generalModeConfiguration,
   normalizeArtifactExtensions,
+  normalizeWelcomeMode,
   type ModeArtifactPolicy,
   type ModeBlockId,
   type ModeMcpPolicy,
@@ -43,7 +44,11 @@ import { getModesDir } from "../paths";
 import { MODE_SEEDS, refreshLegacyDrawioPreset, refreshLegacyOfficePreset, refreshLegacyWebHtmlPreset } from "./mode-defaults";
 
 function isWelcomeMode(id: string): id is WelcomeMode {
-  return (WELCOME_MODES as string[]).includes(id);
+  return normalizeWelcomeMode(id) !== null;
+}
+
+function canonicalMode(): WelcomeMode {
+  return ACTIVE_WELCOME_MODE;
 }
 
 function ensureDir(dir: string): void {
@@ -403,7 +408,7 @@ export class ModeProfileStore {
   ensureMaterialized(id?: WelcomeMode): void {
     this.migrateLegacyModeDirs();
     this.migrateLegacyReadme();
-    const ids = id && isWelcomeMode(id) ? [id] : [...WELCOME_MODES];
+    const ids = id && isWelcomeMode(id) ? [canonicalMode()] : [...WELCOME_MODES];
     for (const mid of ids) {
       try {
         const seed = MODE_SEEDS[mid];
@@ -481,10 +486,11 @@ export class ModeProfileStore {
     if (!isWelcomeMode(id)) {
       throw new Error(`未知场景模式: ${id}`);
     }
-    this.ensureMaterialized(id);
-    const seed = MODE_SEEDS[id];
+    const modeId = canonicalMode();
+    this.ensureMaterialized(modeId);
+    const seed = MODE_SEEDS[modeId];
     const blocks = MODE_BLOCK_IDS.map((blockId) => {
-      const path = this.blockPath(id, blockId);
+      const path = this.blockPath(modeId, blockId);
       const disk = readText(path);
       const seedText = seed.blocks[blockId];
       const content = disk ?? seedText;
@@ -499,7 +505,7 @@ export class ModeProfileStore {
       };
     });
 
-    const policyPath = this.policyFilePath(id);
+    const policyPath = this.policyFilePath(modeId);
     const policyUser = readText(policyPath);
     const seedPolicy = normalizePolicy(seed.policy);
     let policy = seedPolicy;
@@ -524,7 +530,7 @@ export class ModeProfileStore {
           ? (diskSkillPolicy!.allow as unknown[]).filter((x): x is string => typeof x === "string")
           : null;
         if (diskBaseAllow && diskBaseAllow.length > 0) {
-          const factory = factorySkillAllowForMode(id);
+          const factory = factorySkillAllowForMode(modeId);
           const missing = factory.filter((name) => !diskBaseAllow.includes(name));
           if (missing.length > 0) {
             diskRaw = {
@@ -545,7 +551,7 @@ export class ModeProfileStore {
           const diskScenes = normalizeScenes(diskRaw.scenes);
           const scenesDiffer = diskScenes.length > 0 && !scenesEqual(diskScenes, seedPolicy.scenes);
           fallbackPresets = scenesDiffer
-            ? sanitizeModePresets(id, [...legacyPresetsFromScenes(diskScenes), ...(seedPresets ?? [])])
+            ? sanitizeModePresets(modeId, [...legacyPresetsFromScenes(diskScenes), ...(seedPresets ?? [])])
             : seedPresets;
         } else {
           // 升级语义（只增不改）：磁盘已有 presets 数组时，把出厂新增的 seed preset 并入，
@@ -553,7 +559,7 @@ export class ModeProfileStore {
           // seed preset 是出厂能力：读时总是补回缺失 id（UI 已禁止删除 seed，见
           // ModesTab.deleteSelectedPreset 门禁）；用户同名 preset 不被覆盖，用户自定义
           // preset 保持不变。
-          const retired = new Set(RETIRED_MODE_PRESET_IDS[id]);
+          const retired = new Set(RETIRED_MODE_PRESET_IDS[modeId]);
           const diskPresets = normalizePresets(diskRaw.presets).filter((p) => !retired.has(p.id));
           const diskIds = new Set(diskPresets.map((p) => p.id));
           const merged: ModePresetDto[] = [...diskPresets];
@@ -574,22 +580,20 @@ export class ModeProfileStore {
             if (seedMatch && !merged[i].skillPolicy && seedMatch.skillPolicy) {
               merged[i] = { ...merged[i], skillPolicy: seedMatch.skillPolicy };
             }
-            if (id === "working" && seedMatch) {
+            if (seedMatch) {
               merged[i] = refreshLegacyDrawioPreset(refreshLegacyOfficePreset(merged[i], seedMatch), seedMatch);
-            }
-            if (id === "coding" && seedMatch) {
               merged[i] = refreshLegacyWebHtmlPreset(merged[i], seedMatch);
             }
           }
           diskRaw = {
             ...diskRaw,
-            presets: sanitizeModePresets(id, merged),
+            presets: sanitizeModePresets(modeId, merged),
           };
         }
         policy = normalizePolicy(diskRaw, fallbackPresets);
         policy = {
           ...policy,
-          presets: sanitizeModePresets(id, policy.presets ?? []),
+          presets: sanitizeModePresets(modeId, policy.presets ?? []),
         };
         policyUserOverride = !policiesEqual(policy, seedPolicy);
       } catch {
@@ -603,14 +607,14 @@ export class ModeProfileStore {
     const totalChars = blocks.reduce((n, b) => n + b.chars, 0);
 
     return {
-      id,
-      labelZh: WELCOME_MODE_LABELS[id],
+      id: modeId,
+      labelZh: WELCOME_MODE_LABELS[modeId],
       version: seed.version,
       blocks,
-      policy: id === "general" ? generalModeConfiguration(policy) : policy,
+      policy,
       hasUserOverride,
       totalChars,
-      userDir: this.modeDir(id),
+      userDir: this.modeDir(modeId),
       policyPath,
     };
   }
@@ -659,53 +663,58 @@ export class ModeProfileStore {
     const text = content ?? "";
     if (!text.trim()) throw new Error("内容不能为空");
     if (text.length > 20_000) throw new Error("单块内容过长（上限 20000 字符）");
-    ensureDir(this.modeDir(id));
-    writeText(this.blockPath(id, blockId), text);
-    return this.getProfile(id);
+    const modeId = canonicalMode();
+    ensureDir(this.modeDir(modeId));
+    writeText(this.blockPath(modeId, blockId), text);
+    return this.getProfile(modeId);
   }
 
   savePolicy(id: WelcomeMode, policy: ModePolicyDto): ModeProfileDto {
     if (!isWelcomeMode(id)) throw new Error(`未知场景模式: ${id}`);
+    const modeId = canonicalMode();
     // 保存时同样兼容：缺 presets 的旧 policy 回退出厂预设
-    const normalized = id === "general" ? generalModeConfiguration(normalizePolicy(policy, MODE_SEEDS[id].policy.presets)) : normalizePolicy(policy, MODE_SEEDS[id].policy.presets);
+    const normalized = normalizePolicy(policy, MODE_SEEDS[modeId].policy.presets);
     const err = validatePolicy(normalized);
     if (err) throw new Error(err);
-    ensureDir(this.modeDir(id));
-    writeText(this.policyFilePath(id), JSON.stringify(normalized, null, 2));
-    return this.getProfile(id);
+    ensureDir(this.modeDir(modeId));
+    writeText(this.policyFilePath(modeId), JSON.stringify(normalized, null, 2));
+    return this.getProfile(modeId);
   }
 
   resetBlock(id: WelcomeMode, blockId: ModeBlockId): ModeProfileDto {
     if (!isWelcomeMode(id)) throw new Error(`未知场景模式: ${id}`);
     if (!MODE_BLOCK_IDS.includes(blockId)) throw new Error(`未知块: ${blockId}`);
-    const seed = MODE_SEEDS[id];
+    const modeId = canonicalMode();
+    const seed = MODE_SEEDS[modeId];
     // 写回出厂内容（文件始终存在，便于暴露）
-    writeText(this.blockPath(id, blockId), seed.blocks[blockId]);
-    return this.getProfile(id);
+    writeText(this.blockPath(modeId, blockId), seed.blocks[blockId]);
+    return this.getProfile(modeId);
   }
 
   resetPolicy(id: WelcomeMode): ModeProfileDto {
     if (!isWelcomeMode(id)) throw new Error(`未知场景模式: ${id}`);
-    const seed = MODE_SEEDS[id];
-    writeText(this.policyFilePath(id), JSON.stringify(normalizePolicy(seed.policy), null, 2));
-    return this.getProfile(id);
+    const modeId = canonicalMode();
+    const seed = MODE_SEEDS[modeId];
+    writeText(this.policyFilePath(modeId), JSON.stringify(normalizePolicy(seed.policy), null, 2));
+    return this.getProfile(modeId);
   }
 
   resetProfile(id: WelcomeMode): ModeProfileDto {
     if (!isWelcomeMode(id)) throw new Error(`未知场景模式: ${id}`);
-    const seed = MODE_SEEDS[id];
-    ensureDir(this.modeDir(id));
+    const modeId = canonicalMode();
+    const seed = MODE_SEEDS[modeId];
+    ensureDir(this.modeDir(modeId));
     for (const blockId of MODE_BLOCK_IDS) {
-      writeText(this.blockPath(id, blockId), seed.blocks[blockId]);
+      writeText(this.blockPath(modeId, blockId), seed.blocks[blockId]);
     }
-    writeText(this.policyFilePath(id), JSON.stringify(normalizePolicy(seed.policy), null, 2));
-    return this.getProfile(id);
+    writeText(this.policyFilePath(modeId), JSON.stringify(normalizePolicy(seed.policy), null, 2));
+    return this.getProfile(modeId);
   }
 
   async openModesDir(id?: WelcomeMode): Promise<string> {
     if (id && isWelcomeMode(id)) this.ensureMaterialized(id);
     else this.ensureMaterialized();
-    const dir = id && isWelcomeMode(id) ? this.modeDir(id) : getModesDir();
+    const dir = id && isWelcomeMode(id) ? this.modeDir(canonicalMode()) : getModesDir();
     ensureDir(dir);
     await shell.openPath(dir);
     return dir;
@@ -714,11 +723,12 @@ export class ModeProfileStore {
   /** 用系统默认程序打开某一文案块（.md）或 policy.json */
   async openModeFile(id: WelcomeMode, target: ModeBlockId | "policy"): Promise<string> {
     if (!isWelcomeMode(id)) throw new Error(`未知场景模式: ${id}`);
-    this.ensureMaterialized(id);
-    const seed = MODE_SEEDS[id];
+    const modeId = canonicalMode();
+    this.ensureMaterialized(modeId);
+    const seed = MODE_SEEDS[modeId];
     let path: string;
     if (target === "policy") {
-      path = this.policyFilePath(id);
+      path = this.policyFilePath(modeId);
       if (!existsSync(path)) {
         writeText(path, JSON.stringify(normalizePolicy(seed.policy), null, 2));
       }
@@ -726,7 +736,7 @@ export class ModeProfileStore {
       if (!MODE_BLOCK_IDS.includes(target)) {
         throw new Error(`未知文案块: ${target}（期望 goal/workflow/… 或 policy）`);
       }
-      path = this.blockPath(id, target);
+      path = this.blockPath(modeId, target);
       // 双保险：缺失则立即写出对应 md，绝不误开 policy.json
       if (!existsSync(path)) {
         writeText(path, seed.blocks[target]);

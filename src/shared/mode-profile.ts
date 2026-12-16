@@ -1,27 +1,27 @@
-/** 欢迎三模式（日常办公 / 代码开发 / 通用模式）资料契约 */
+/** 单一默认模式；历史持久化 id 只作为兼容输入读取。 */
 
-import { composeMcpPolicies, composeSkillPolicies } from "./runtime-policy";
 import type { RuntimeRequirementInput } from "./runtime-requirement";
 
 export type WelcomeMode = "working" | "coding" | "general";
 
-/** A missing scene is ordinary office work, never implicit coding. Explicit persisted scenes win. */
-export const DEFAULT_WELCOME_MODE: WelcomeMode = "working";
+/** The only active mode. Legacy working/coding values resolve to this on read. */
+export const ACTIVE_WELCOME_MODE: WelcomeMode = "general";
+export const DEFAULT_WELCOME_MODE: WelcomeMode = ACTIVE_WELCOME_MODE;
 export const MYBUDDY_GUIDE_SKILL_ID = "mybuddy";
 /** Former built-in tag. Its stored tasks now follow the coding mode setting. */
 export const PSTACK_THERMOS_ID = "mybuddy-pstack-thermos";
 /** 唯一会挂载 pstack 原生工作流的代码开发 Tag。 */
 export const POTATO_TAG_ID = "potato";
 
-/** Canonical scene ids only; persisted legacy ids are migrated before reads. */
+/** Persisted legacy scene ids read quietly as the single active mode. */
 export function normalizeWelcomeMode(value: unknown): WelcomeMode | null {
-  return value === "working" || value === "coding" || value === "general" ? value : null;
+  return value === "working" || value === "coding" || value === "general" || value === "bot"
+    ? ACTIVE_WELCOME_MODE : null;
 }
 
 export function resolveWelcomeMode(...candidates: unknown[]): WelcomeMode {
   for (const candidate of candidates) {
-    const mode = normalizeWelcomeMode(candidate);
-    if (mode) return mode;
+    if (normalizeWelcomeMode(candidate)) return ACTIVE_WELCOME_MODE;
   }
   return DEFAULT_WELCOME_MODE;
 }
@@ -50,7 +50,7 @@ export const WELCOME_MODE_LABELS: Record<WelcomeMode, string> = {
   general: "通用模式",
 };
 
-export const WELCOME_MODES: WelcomeMode[] = ["coding", "working", "general"];
+export const WELCOME_MODES: WelcomeMode[] = [ACTIVE_WELCOME_MODE];
 
 export interface ModeSkillPolicy {
   prefer: string[];
@@ -358,13 +358,10 @@ export interface ModePresetDto {
  */
 export const OFFICE_PROVIDER_MCP_IDS = ["drawio-ai"] as const;
 
-/**
- * 各模式出厂默认 preset id（集中式，禁止 UI/store 各自硬编码）。
- * working = 通用办公（default）；coding / general 固定。
- */
+/** Single-mode default Tag; legacy mode ids share it. */
 export const MODE_DEFAULT_PRESET_IDS: Record<WelcomeMode, string> = {
-  working: "general-office",
-  coding: "minimal",
+  working: "native",
+  coding: "native",
   general: "native",
 };
 
@@ -372,30 +369,32 @@ export const MODE_DEFAULT_PRESET_IDS: Record<WelcomeMode, string> = {
  * 已退出厂的 preset id：旧任务 resolve 回落到该模式默认；
  * 读盘时从欢迎页 tag 列表剔除（见 ModeProfileStore）。
  */
+const RETIRED_PRESET_IDS = [
+  "inventory-summary",
+  "documents",
+  "spreadsheets",
+  "presentations",
+  "summary",
+  "weekly-report",
+  "meeting-notes",
+  "project-management",
+  "data-analysis",
+  "web-prototype",
+  PSTACK_THERMOS_ID,
+  "bugfix-test",
+  "feature-dev",
+  "refactor",
+  "add-tests",
+  "code-review",
+  "plan-design",
+  "readonly-explain",
+  "general",
+] as const;
+
 export const RETIRED_MODE_PRESET_IDS: Record<WelcomeMode, readonly string[]> = {
-  working: [
-    "inventory-summary",
-    "documents",
-    "spreadsheets",
-    "presentations",
-    "summary",
-    "weekly-report",
-    "meeting-notes",
-    "project-management",
-    "data-analysis",
-    "web-prototype",
-  ],
-  coding: [
-    PSTACK_THERMOS_ID,
-    "bugfix-test",
-    "feature-dev",
-    "refactor",
-    "add-tests",
-    "code-review",
-    "plan-design",
-    "readonly-explain",
-  ],
-  general: ["general", "web-prototype"],
+  working: RETIRED_PRESET_IDS,
+  coding: RETIRED_PRESET_IDS,
+  general: RETIRED_PRESET_IDS,
 };
 
 export function isRetiredModePresetId(
@@ -405,11 +404,12 @@ export function isRetiredModePresetId(
   return presetId != null && RETIRED_MODE_PRESET_IDS[mode].includes(presetId);
 }
 
-/** 各模式出厂 preset id 清单（测试/防御性校验用；用户自定义 preset 不在其中） */
+/** Single-mode factory preset list; every legacy mode id shares it. */
+const SEED_PRESET_IDS = ["native", "general-office", "drawio-ai", "finance-analysis", "minimal", POTATO_TAG_ID, "web-html"];
 export const MODE_SEED_PRESET_IDS: Record<WelcomeMode, string[]> = {
-  working: ["general-office", "drawio-ai", "finance-analysis"],
-  coding: ["minimal", POTATO_TAG_ID, "web-html"],
-  general: ["native"],
+  working: SEED_PRESET_IDS,
+  coding: SEED_PRESET_IDS,
+  general: SEED_PRESET_IDS,
 };
 
 /** 去掉已退役 Tag，并把出厂 seed 按 MODE_SEED_PRESET_IDS 排到对应位置。 */
@@ -430,13 +430,6 @@ export function sanitizeModePresets<T extends { id: string }>(mode: WelcomeMode,
     for (const id of order) {
       const seed = present.get(id);
       if (seed) out.push(seed);
-    }
-  }
-  if (mode === "coding") {
-    const minimalIndex = out.findIndex((preset) => preset.id === "minimal");
-    if (minimalIndex > 0) {
-      const [minimal] = out.splice(minimalIndex, 1);
-      out.unshift(minimal);
     }
   }
   return out;
@@ -536,23 +529,6 @@ export function emptyModePolicy(): ModePolicyDto {
   };
 }
 
-/** 通用模式 presets supply configuration and prose only; they never restrict execution or display. */
-export function generalModeConfiguration(policy: ModePolicyDto): ModePolicyDto {
-  return {
-    ...emptyModePolicy(),
-    skillPolicy: { ...emptySkillPolicy(), prefer: [MYBUDDY_GUIDE_SKILL_ID] },
-    artifactPolicy: { mode: "soft", allow: [], deny: [], unfiltered: true },
-    suggestedModelId: policy.suggestedModelId,
-    recommendedExpertIds: policy.recommendedExpertIds,
-    scenes: policy.scenes,
-    presets: policy.presets?.map(preset => ({
-      id: preset.id, label: preset.label, description: preset.description,
-      promptAddon: preset.promptAddon, suggestedModelId: preset.suggestedModelId,
-      recommendedExpertIds: preset.recommendedExpertIds,
-    })),
-  };
-}
-
 /* ------------------------- Mode Preset 纯函数合成 ------------------------- */
 
 /** 列表去重合并（preset 不能通过覆盖移除 base 的项，只能叠加） */
@@ -592,9 +568,9 @@ export function resolveModePreset(
 }
 
 /**
- * 合成 base ModePolicy 与选中 preset 的 effective policy（纯函数）。
- * 无 preset / 未知 preset → 原样返回 base（working/coding 等无 preset 模式行为不变）。
- * 合成永远是「收窄」：preset 不能越过 base 的 deny / allow。
+ * Compose the base single-mode policy with a Tag's prompt/model/permission
+ * suggestions. Tag skill/MCP lists are intentionally ignored: Tags no longer
+ * filter Skill or MCP availability.
  */
 export function resolveEffectiveModePolicy(
   base: ModePolicyDto,
@@ -611,8 +587,8 @@ export function resolveEffectiveModePolicy(
     };
   }
   return {
-    skillPolicy: composeSkillPolicies(base.skillPolicy, preset.skillPolicy ?? emptySkillPolicy()),
-    mcpPolicy: composeMcpPolicies(base.mcpPolicy, preset.mcpPolicy ?? emptyMcpPolicy()),
+    skillPolicy: base.skillPolicy,
+    mcpPolicy: base.mcpPolicy,
     promptAddon: preset.promptAddon?.trim() || null,
     suggestedModelId: preset.suggestedModelId ?? base.suggestedModelId ?? null,
     suggestedPermissionMode: preset.suggestedPermissionMode ?? base.suggestedPermissionMode ?? null,
@@ -682,13 +658,6 @@ export function splitProviderModelId(
   return { provider: trimmed.slice(0, slash), model: trimmed.slice(slash + 1) };
 }
 
-function emptySkillPolicy(): ModeSkillPolicy {
-  return { prefer: [], demote: [], hide: [], allow: [] };
-}
-
-function emptyMcpPolicy(): ModeMcpPolicy {
-  return { mode: "hard", allow: [], deny: [] };
-}
 
 /** 装配检视：每一段的来源与内容（调试 / 预览） */
 export interface AssemblySegmentDto {
