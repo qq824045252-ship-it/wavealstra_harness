@@ -7,7 +7,6 @@ import { SavedArtifactActions } from "./artifact/SavedArtifactActions";
 import { CadCraftIpc, type CadCraftSource } from "../shared/cadcraft";
 import type { OfficeUseHost } from "./office-use/OfficeUseHost";
 import { OfficeUseIpc, type OfficeOpen } from "../shared/office-use";
-import { BotMessageHtmlService } from "./artifact/BotMessageHtmlService";
 import { WindowsNotificationActivation } from "./platform/notification-activation";
 import { SavedArtifactIpc } from "../shared/saved-artifact";
 import { savedArtifactPreviewService } from "./artifact/SavedArtifactPreview";
@@ -86,7 +85,8 @@ import { ArtifactDomainIpc } from "../shared/artifact-ipc";
 import { ConversationRuntimeIpc } from "../shared/conversation-runtime";
 import type { ConversationInteractionRespondRequest } from "../shared/conversation-interaction";
 import type { ConversationGoalCreateRequest, ConversationGoalUpdateRequest } from "../shared/conversation-goal";
-import { BotWorkIpc } from "../shared/bot-work-ipc";
+import { LOCAL_USER_ID } from "../shared/bot-work";
+import { BotWorkspaceNavigationService } from "./workspace/BotWorkspaceNavigationService";
 import { BlueprintIpc, type BlueprintCaptureRequest } from "../shared/blueprint-ipc";
 import type { BlueprintCreateRequest, BlueprintInstantiateRequest, BlueprintUpdateRequest } from "../shared/blueprint-types";
 import type { TemplateCapabilityRegistries } from "../shared/blueprint/capabilities";
@@ -113,12 +113,6 @@ import {
   WorkspaceLibraryBindingIpc,
   type WorkspaceLibraryBindingRequest,
 } from "../shared/workspace-library-binding";
-import { WorkGraphService } from "./workgraph/WorkGraphService";
-import {
-  WorkGraphIpc,
-  type WorkGraphAddEdgeRequest,
-  type WorkGraphListRequest,
-} from "../shared/work-graph";
 import { CaptureModeEvent, CaptureModeIpc, type CaptureModeEnterRequest } from "../shared/capture-mode";
 import {
   PromptContextIpc,
@@ -386,7 +380,6 @@ function scheduleDeferredLibraryIndexing(): void {
   deferredLibraryIndexTimer.unref?.();
 }
 let workspaceLibraryBindingService: WorkspaceLibraryBindingService;
-let workGraphService: WorkGraphService;
 let libraryProtocol: LibraryProtocol | null = null;
 let agentService: AgentService;
 let dotsDelegations: DotsDelegations | undefined;
@@ -1651,11 +1644,6 @@ function registerIpc(): void {
     shell.showItemInFolder(filePath);
   });
 
-  const messageHtml = new BotMessageHtmlService(getMyBuddyDir(), request => agentService.botMessageForHtmlExport(request));
-  ipcMain.handle(SavedArtifactIpc.saveMessageHtml, (event, request) => {
-    if (!isMainAppWindowRequest(event, botManagementWindow, process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href)) throw new Error('仅应用主界面可以保存消息 HTML');
-    return messageHtml.save(request);
-  });
   const savedArtifactActions = new SavedArtifactActions({
     storageRoot: getMyBuddyDir(),
     exportRoot: join(app.getPath("temp"), "mybuddy-saved-exports"),
@@ -1923,9 +1911,6 @@ function registerIpc(): void {
     agentService.resumeGoalContinuation(goalId, taskId));
 
   // Read-only access for the existing workspace history; no standalone Bot commands.
-  ipcMain.handle(BotWorkIpc.history, (_e, request: unknown) => agentService.botMessageHistory(request));
-  ipcMain.handle(BotWorkIpc.workspaceNavigation, () => agentService.botWorkspaceNavigation());
-  ipcMain.handle(BotWorkIpc.getWork, (_e, workId: string) => agentService.getWorkProjection(workId));
 
   // BTW（临时上下文分支）：瞬时会话，与 Task Registry / agent:event 完全隔离
   ipcMain.handle(BtwIpc.start, async (_e, req: BtwStartRequest) => {
@@ -2320,7 +2305,7 @@ function registerIpc(): void {
   );
 
   // DB
-  ipcMain.handle(DbIpc.listSpaces, () => agentService.botWorkspaceNavigation().spaces);
+  ipcMain.handle(DbIpc.listSpaces, () => new BotWorkspaceNavigationService(db, LOCAL_USER_ID).snapshot({ repair: false }).spaces);
   // Renderer 只接收正常/显式归档任务；安全回收（trashed）任务保留在 DB 至 purge，但不应重启后“复活”。
   ipcMain.handle(DbIpc.listTasks, () => db.listNonTrashedTasks());
   const libraryResult = <T,>(fn: () => T): { ok: true; value: T } | { ok: false; error: string } => {
@@ -2547,7 +2532,6 @@ function registerIpc(): void {
     await taskLifecycle.trash(id);
     dots.refresh();
     broadcastToWindows(DotsIpc.changed, null);
-    try { workGraphService.cleanupByNode("task", id); } catch {}
   });
   ipcMain.handle(DbIpc.archiveTask, (_e, id: string, archived: boolean) => {
     if (archived) {
@@ -2579,7 +2563,6 @@ function registerIpc(): void {
     archivedContentDeletion.purge(request));
   ipcMain.handle(DbIpc.deleteSpace, async (_e, id: string) => {
     const result = await deleteEmptyWorkspace(db, id, [
-      { name: "空间关联", run: () => { workGraphService.cleanupByNode("workspace", id); } },
       { name: "终端", run: () => { terminalHost?.close({ workspaceId: id }); } },
     ]);
     if (result.ok && result.warning) console.warn(`[WorkspaceDeletion] ${result.warning}`);
@@ -2676,73 +2659,6 @@ function registerIpc(): void {
       };
     }
   });
-  // Phase 6 Work Graph — typed relation (centralized validation, no Context/Permission change)
-  ipcMain.handle(WorkGraphIpc.addEdge, (_e, req: WorkGraphAddEdgeRequest) => {
-    try {
-      const r = workGraphService.addEdge(req);
-      return { ok: true as const, edge: r.edge, created: r.created };
-    } catch (err) { return { ok: false as const, error: err instanceof Error ? err.message : String(err) }; }
-  });
-  ipcMain.handle(WorkGraphIpc.removeEdge, (_e, id: string) => {
-    try {
-      const removed = workGraphService.removeEdge(id);
-      return { ok: true as const, removed };
-    } catch (err) { return { ok: false as const, error: err instanceof Error ? err.message : String(err) }; }
-  });
-  ipcMain.handle(WorkGraphIpc.listOutgoing, (_e, req: WorkGraphListRequest) => {
-    try { return workGraphService.listOutgoing(req.type, req.id, req.relation); } catch (err) { throw new Error(err instanceof Error ? err.message : String(err)); }
-  });
-  ipcMain.handle(WorkGraphIpc.listIncoming, (_e, req: WorkGraphListRequest) => {
-    try { return workGraphService.listIncoming(req.type, req.id, req.relation); } catch (err) { throw new Error(err instanceof Error ? err.message : String(err)); }
-  });
-  ipcMain.handle(WorkGraphIpc.listRelated, (_e, req: WorkGraphListRequest) => {
-    try { return workGraphService.listRelated(req.type, req.id, req.relation); } catch (err) { throw new Error(err instanceof Error ? err.message : String(err)); }
-  });
-  // Phase 10: integrity / repair (explicit, previewable, reversible — never silent on boot)
-  ipcMain.handle(WorkGraphIpc.checkIntegrity, () => {
-    const { checkIntegrity } = require("./workgraph/WorkGraphIntegrity");
-    return checkIntegrity(db);
-  });
-  ipcMain.handle(WorkGraphIpc.previewRepair, (_e, report: import("../shared/work-graph").WorkGraphIntegrityReport) => {
-    const { previewRepair } = require("./workgraph/WorkGraphIntegrity");
-    return previewRepair(db, report as unknown as Parameters<typeof previewRepair>[1]);
-  });
-  ipcMain.handle(WorkGraphIpc.applyRepair, (_e, preview: import("../shared/work-graph").WorkGraphRepairPreview) => {
-    const { applyRepair } = require("./workgraph/WorkGraphIntegrity");
-    return applyRepair(db, preview as unknown as Parameters<typeof applyRepair>[1]);
-  });
-  ipcMain.handle(WorkGraphIpc.observability, () => {
-    try {
-      const edges = workGraphService.countAll();
-      const start = Date.now();
-      try { workGraphService.listRelated("task" as unknown as import("../shared/work-graph").WorkGraphNodeType, "non-existent", undefined); } catch {}
-      const resolverMs = Date.now() - start;
-      return { edges, resolverMs };
-    } catch (e) { return { edges: 0, error: String(e) }; }
-  });
-  ipcMain.handle(WorkGraphIpc.benchmark, async () => {
-    const t0 = Date.now();
-    const spaces = db.listSpaces().length;
-    const t1 = Date.now();
-    const tasks = db.listTasks().length;
-    const t2 = Date.now();
-    const edges = workGraphService.countAll();
-    const t3 = Date.now();
-    // Locator timing (if available)
-    let locatorMs: number | undefined;
-    try {
-      const { WorkspaceResourceLocator } = require("./workspace/WorkspaceResourceLocator");
-      const { WorkspaceLibraryBindingService } = require("./workspace/WorkspaceLibraryBindingService");
-      const { LibraryService } = require("./library/LibraryService");
-      const binding = new WorkspaceLibraryBindingService(db);
-      const lib = new LibraryService(db);
-      const loc = new WorkspaceResourceLocator(db, lib, binding);
-      const t = db.listTasks()[0]?.id ?? null;
-      if (t) { const s = Date.now(); loc.search({ query: "test", taskId: t }); locatorMs = Date.now() - s; }
-    } catch {}
-    return { spaces, tasks, edges, timingsMs: { listSpaces: t1 - t0, listTasks: t2 - t1, countEdges: t3 - t2, ...(locatorMs !== undefined ? { locator: locatorMs } : {}) } };
-  });
-
   ipcMain.handle(WorkspaceIpc.promote, (_e, req: { itemId: string; fromSpaceId: string }) => {
     try {
       if (!agentService.getAppSettings().memoryEnabled) {
@@ -3349,7 +3265,6 @@ app.whenReady().then(async () => {
   });
   libraryService = new LibraryService(db);
   workspaceLibraryBindingService = new WorkspaceLibraryBindingService(db);
-  workGraphService = new WorkGraphService(db);
   // Python 项目模式绑定：运行时服务是模块级单例、早于 DB 创建，故在此后注入。
   // 注入前 resolveForExecution 一律走受管环境，绑定读写返回「尚未就绪」。
   getPythonRuntimeService().setProjectBindingStore(new PythonProjectBindingStore(db.connection));
@@ -3441,12 +3356,11 @@ app.whenReady().then(async () => {
         if (!taskLifecycle) throw new Error("TaskExecutionWorkspaceLifecycle 尚未初始化");
         return taskLifecycle.trash(id);
       } },
-    { cleanupByNode: (kind, id) => workGraphService.cleanupByNode(kind, id) },
   );
   agentService.setTaskLifecycleListener((event) => {
     publishTaskLifecycleNotification({ event, task: db.getTask(event.taskId),
       goalId: agentService.goalForNotificationMessage(event.taskId, event.assistantMessageId),
-      workRepo: agentService.getWorkService().repo, notifications: notificationService });
+      notifications: notificationService });
   });
   agentService.onPatch(createTaskInteractionNotificationListener(id => db.getTask(id), notificationService,
     (id, messageId) => agentService.goalForNotificationMessage(id, messageId)));
@@ -3550,7 +3464,6 @@ app.whenReady().then(async () => {
       // so recalculate candidates now; installed learned Skills remain untouched and require explicit re-approval.
       // 远程上传附件目录（userData/remote-uploads/<taskId>）与任务同寿命
       await cleanup("远程上传附件", () => cleanupRemoteUploads(taskId));
-      await cleanup("任务关联", () => workGraphService.cleanupByNode("task", taskId));
       if (errors.length) throw new Error(errors.join("；"));
     },
   });
@@ -3560,7 +3473,6 @@ app.whenReady().then(async () => {
     afterDeleteSpace: async (spaceId) => {
       terminalHost?.close({ workspaceId: spaceId });
       memoryKernel.detachAllInScope("workspace", spaceId);
-      workGraphService.cleanupByNode("workspace", spaceId);
     },
     afterDeleteTask: (task, sessionFiles) => {
       memoryKernel.detachAllInScope("task", task.id);

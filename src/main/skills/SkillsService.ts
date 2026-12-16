@@ -22,7 +22,7 @@ import { loadSkills, loadSkillsFromDir, type ResourceDiagnostic, type Skill as P
 import type { SkillDto } from "../../shared/agent-ipc";
 import { getExpertMarketDir, getPluginsDir, getMyBuddyDir, getSkillsDir } from "../paths";
 import { DIMAGENT_DEBUG_SKILL_ID, DIMAGENT_DEBUG_SKILL_MD } from "./BuiltinSkills";
-import { createBotComposerSkillAccess } from "../agent/work/BotComposerSkillAccess";
+import { createComposerSkillAccess } from "./ComposerSkillAccess";
 
 export interface MarketSkillDto {
   id: string;
@@ -1015,7 +1015,7 @@ export class SkillsService {
         ? meta.scopeType as LearnedSkillMetadata["scopeType"]
         : undefined;
       // A copied header is evidence to compare, never a second installation authority.
-      if (!installed && !createBotComposerSkillAccess({ identity: { botId: "", shared: false },
+      if (!installed && !createComposerSkillAccess({ identity: { botId: "", shared: false },
         current: id => this.getLearnedSkillRevisionSource(id), runnable: () => true, scopeAllowed: () => true,
       }).canRead({ id: skillId, directory: parent })) return undefined;
       return {

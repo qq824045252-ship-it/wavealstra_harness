@@ -7,9 +7,6 @@ import { NotificationService } from "../src/main/notification/NotificationServic
 import { NotificationRepository } from "../src/main/notification/NotificationRepository";
 import { createTaskInteractionNotificationListener, publishTaskLifecycleNotification } from "../src/main/notification/TaskLifecycleNotifications";
 import { parseNotificationTarget, type NotificationDto } from "../src/shared/notification";
-import { openHistoricalNotification } from "../src/renderer/src/lib/historicalNotification";
-import type { BotWorkspaceRequestDto } from "../src/shared/bot-workspace-navigation";
-import { activateWorkspaceRequest } from "../src/renderer/src/lib/workspace-request-selection";
 
 const directory = mkdtempSync(join(tmpdir(), "notification-routing-"));
 const filename = join(directory, "test.db");
@@ -119,7 +116,7 @@ const task = { id: "child-run", title: "测试任务", updatedAt: today };
 db.prepare("INSERT INTO tasks VALUES (?)").run(task.id);
 publishTaskLifecycleNotification({ event: { kind: "action_required", taskId: task.id, assistantMessageId: "real-reply",
   toolCallId: "real-tool", summary: "需要批准" }, task, goalId: "original-goal",
-  workRepo: { bindingForTask: () => undefined }, notifications });
+  notifications });
 const listener = createTaskInteractionNotificationListener(() => task, notifications,
   (taskId, assistantMessageId) => taskId === task.id && assistantMessageId === "second-reply" ? "original-goal" : undefined);
 listener({ type: "conversation_interaction_snapshot", taskId: task.id, executionId: "execution",
@@ -134,64 +131,7 @@ assert.deepEqual(lifecycle.map(item => notifications.resolveActivation(item.id))
 ]);
 db.close(); rmSync(directory,{recursive:true,force:true});
 
-// Production store actions route retired Bot notifications into exact read-only
-// workspace history, without creating an ordinary Task or reviving Bot mode.
-(globalThis as any).localStorage = {getItem:()=>null,setItem:()=>{},removeItem:()=>{}};
-const events: any[] = [];
-(globalThis as any).window = { dispatchEvent: (event: any) => { events.push(event); return true; } };
-const { selectedWorkspaceRequest, clearWorkspaceRequest } = await import('../src/renderer/src/lib/workspace-request-selection');
-const ordinaryDraft = { title: 'ordinary draft' };
-let state: any = { page:'chat', activeTaskId:'ordinary-task', draft:ordinaryDraft };
-const requests: any[] = [];
-const routes: BotWorkspaceRequestDto[] = [
- {id:'r-old',spaceId:'space-b',botId:'b',conversationId:'old',requestId:'old-request',messageId:'old-user',title:'old',status:'completed',createdAt:1,updatedAt:1,archived:true},
- {id:'r-new',spaceId:'space-b',botId:'b',conversationId:'old',requestId:'new-request',messageId:'new-user',title:'new',status:'completed',createdAt:2,updatedAt:2,archived:false},
- {id:'r-other',spaceId:'space-other',botId:'other-bot',conversationId:'old',requestId:'old-request',messageId:'old-user',title:'wrong owner',status:'completed',createdAt:3,updatedAt:3,archived:false},
-];
-let release: (()=>void) | undefined;
-let gate: Promise<void> | undefined;
-let invalidIdentity = false;
-const api: any = { botWork: {
- workspaceNavigation:async()=>{ if(gate) await gate; return {spaces:[],taskSpaces:[],conversations:[],foregroundRequests:routes}; },
- history:async(request:any)=>{requests.push(request); return {botId:invalidIdentity?'wrong':request.botId,teamId:request.teamId,conversationId:request.conversationId,
-  messages:request.before === undefined ? [{messageId:'new-user',requestId:'new-request'}] : [{messageId:'old-assistant',requestId:'old-request'}],
-  before:request.before === undefined ? 10 : undefined};},
-} };
-const actions = { openNotificationConversation: (target: any, signal?: AbortSignal) => {
- const page = state.page, taskId = state.activeTaskId;
- return openHistoricalNotification(target, api.botWork, request => activateWorkspaceRequest(request, spaceId => state.openWorkspaceDetail(spaceId)),
-   { signal, isCurrent: () => state.page === page && state.activeTaskId === taskId });
-}};
-state={...state,...actions,openWorkspaceDetail:(spaceId:string)=>{state={...state,page:'workspace',activeWorkspaceId:spaceId};}};
-await actions.openNotificationConversation({kind:'botConversation',botId:'b',conversationId:'old',messageId:'old-assistant'});
-assert.equal(state.page,'workspace');assert.equal(state.activeWorkspaceId,'space-b');
-assert.equal(selectedWorkspaceRequest('space-b')?.requestId,'old-request','message identity, not newest neighbour, selects history');
-assert.equal(selectedWorkspaceRequest('space-b')?.focusMessageId, 'old-assistant', 'the selected conversation retains the exact message anchor');
-assert.equal(events.at(-1).detail.requestId,'old-request');assert.equal(requests.length,2,'historical message lookup paginates');
-assert.equal(state.draft,ordinaryDraft);assert.equal(state.activeTaskId,'ordinary-task');
-
-assert.equal(Object.hasOwn(api.botWork,'listBots'),false,'history routing does not require live Bot runtime');
-await actions.openNotificationConversation({kind:'botConversation',botId:'b',conversationId:'old'});
-assert.equal(selectedWorkspaceRequest('space-b')?.requestId,'new-request','conversation-only target selects latest matching owner request');
-const navigations=events.length;
-await assert.rejects(actions.openNotificationConversation({kind:'botConversation',botId:'b',teamId:'other-team',conversationId:'old'}),/尚无工作空间入口/);
-await assert.rejects(actions.openNotificationConversation({kind:'botConversation',botId:'b',conversationId:'old',messageId:'missing'}),/未找到/);
-invalidIdentity=true;
-await assert.rejects(actions.openNotificationConversation({kind:'botConversation',botId:'b',conversationId:'old',messageId:'old-assistant'}),/身份不匹配/);
-invalidIdentity=false;assert.equal(events.length,navigations,'invalid targets cannot navigate to neighbours');
-gate=new Promise<void>(resolve=>{release=resolve;});
-const pending=actions.openNotificationConversation({kind:'botConversation',botId:'b',conversationId:'old'});
-await Promise.resolve();state.activeTaskId="newer-task";release!();gate=undefined;
-await assert.rejects(pending,/新的选择/);assert.equal(events.length,navigations,'late response cannot replace newer selection');
-gate=new Promise<void>(resolve=>{release=resolve;});
-const sameSpacePending=actions.openNotificationConversation({kind:'botConversation',botId:'b',conversationId:'old'});
-await Promise.resolve();activateWorkspaceRequest(routes[0],()=>{});const afterUserSelection=events.length;release!();gate=undefined;
-await assert.rejects(sameSpacePending,/新的选择/);
-assert.equal(events.length,afterUserSelection,'late notification cannot replace another historical request in the same workspace');
-const aborted=new AbortController();aborted.abort();
-await assert.rejects(actions.openNotificationConversation({kind:'botConversation',botId:'b',conversationId:'old'},aborted.signal));
-assert.equal(events.length,afterUserSelection,'disposed renderer cannot navigate');clearWorkspaceRequest();
-console.log('notification routing: PASS (SQLite restart/desktop-only/deletion/expiry/dedupe + exact read-only workspace request/drafts/pagination/race)');
+console.log('notification routing: PASS (SQLite restart/desktop-only/deletion/expiry/dedupe)');
 
 // Use the production per-click delivery policy, not a duplicate test-only drain.
 const { deliverNotificationActivation } = await import('../src/renderer/src/lib/notificationActivationDelivery');

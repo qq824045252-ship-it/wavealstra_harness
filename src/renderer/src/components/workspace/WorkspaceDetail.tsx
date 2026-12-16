@@ -1,7 +1,6 @@
 import { openVisitedTask } from "@/lib/taskNavigation";
 import { useBotWorkspaceNavigation, selectedWorkspaceRequest, clearWorkspaceRequest, openWorkspaceRequest, foregroundStatus } from "@/hooks/useBotWorkspaceNavigation";
 import type { WorkspaceRequestSelection } from "@/lib/workspace-request-selection";
-import { WorkspaceForegroundConversation } from "./WorkspaceForegroundConversation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { WorkspaceFileNodeDto } from "@shared/agent-ipc";
 import { useActiveTerminalTabs, useAppStore } from "@/store/appStore";
@@ -180,7 +179,6 @@ export default function WorkspaceDetail(): React.JSX.Element | null {
     queueMicrotask(() => useAppStore.getState().openArtifact(artifactId));
   };
 
-  if (foreground?.spaceId === space.id) return <WorkspaceForegroundConversation key={foreground.id} request={foreground} conversationTitle={foregroundConversations.find(conversation => conversation.conversationId === foreground.conversationId)?.title} spaceName={space.name} onBack={() => { clearWorkspaceRequest(); setForeground(null); }} />;
   return <div className="workspace-detail">
     <header className="workspace-detail-header">
       {breadcrumb.length > 1 && <div className="workspace-detail-breadcrumb" aria-label="工作空间路径">{breadcrumb.slice(0, -1).map((segment, index, parents) => <span key={segment.id} className="workspace-breadcrumb-seg"><button className="workspace-breadcrumb-btn" onClick={() => openWorkspaceDetail(segment.id)}>{segment.name}</button>{index < parents.length - 1 && <IconChevronRight size={12} />}</span>)}</div>}

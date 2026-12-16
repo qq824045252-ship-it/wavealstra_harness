@@ -111,7 +111,7 @@ export function createConversationRuntimeExtension(bridge: ConversationRuntimeBr
         try {
           const taskId = requireContext(bridge).taskId;
           const goal = bridge.goal.getLive(taskId, params.workId);
-          const work = goal ? bridge.goal.workService.getWork(goal.id) : undefined;
+          const work = goal ? bridge.goal.getGoal(goal.id) : undefined;
           remember(taskId, work);
           const operation = currentDurableInvocation()?.sourceUserMessageId;
           const policy = work && operation ? await bridge.goal.resolveDotsCompletion(taskId, operation, work) : undefined;
@@ -186,14 +186,14 @@ export function createConversationRuntimeExtension(bridge: ConversationRuntimeBr
             expectedIntentRevision: params.expectedIntentRevision,
             expectedOwnerEpoch: params.expectedOwnerEpoch,
           };
-          const latest = bridge.goal.workService.getWork(goal.id);
+          const latest = bridge.goal.getGoal(goal.id);
           if (canRefreshProgressGuard(observed.get(context.taskId), latest, params)) guard.expectedStateVersion = latest!.stateVersion;
           const updated = bridge.goal.update(
             { goalId: goal.id, ...params },
             { actor: bridge.goal.modelActor(context.taskId), versionGuard: guard },
           );
           if (!updated.ok) {
-            const current = bridge.goal.workService.getWork(goal.id);
+            const current = bridge.goal.getGoal(goal.id);
             remember(context.taskId, current);
             return { ...failure("conversation_goal_update", new Error(updated.message)), details: {
               error: updated.message, goal: bridge.goal.getLive(context.taskId, params.workId),
@@ -202,7 +202,7 @@ export function createConversationRuntimeExtension(bridge: ConversationRuntimeBr
               instruction: "请基于返回的最新目标与进展重新评估；不要盲目重放原更新。",
             } };
           }
-          remember(context.taskId, bridge.goal.workService.getWork(goal.id));
+          remember(context.taskId, bridge.goal.getGoal(goal.id));
           return result(`已更新 Work「${updated.goal.title}」。`, { goal: updated.goal });
         } catch (error) { return failure("conversation_goal_update", error); }
       },
@@ -233,7 +233,7 @@ export function createConversationRuntimeExtension(bridge: ConversationRuntimeBr
           // Watch executors report observations, not lifetime control. Waiting for
           // confirmation here prevents the terminal receipt the owner needs to
           // evaluate the user's stop condition, so return without an interaction.
-          const work = bridge.goal.workService.getWork(goal.id);
+          const work = bridge.goal.getGoal(goal.id);
           if (work?.mode === "watch") {
             bridge.interaction.cancelDurable(context, id, "持续委托由前台核对结束，不再等待旧版完成确认");
             return result("这是持续委托的一轮观察，不需要用户确认完成。请直接交付本轮实际观察、停止条件及对应证据后结束本轮回复；前台会依据原委托核对并自动处理持续委托的结束。不要调用 automation_exec 取消订阅，Work 的调度不是普通 automation。此回执没有宣布目标达成，也没有停止后续检查。", {

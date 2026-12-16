@@ -70,7 +70,7 @@ export class DotsActionDelegate extends DotsActionHost {
     if (request.dotsGoalId) {
       const goals = this.agent.getConversationGoals();
       const goal = goals.getLive(request.taskId, request.dotsGoalId);
-      const work = goal && goals.workService.getWork(goal.id);
+      const work = goal && goals.getGoal(goal.id);
       if (!work || (request.dotsGoalIntentRevision !== undefined && work.intentRevision !== request.dotsGoalIntentRevision))
         throw new DotsIntentChanged("原任务已不再关联指定 Goal，或原 Goal 要求已更新");
     }
@@ -522,7 +522,7 @@ export class DotsActionDelegate extends DotsActionHost {
     if (currentDeliveryInstruction) instructions.push(dotsDeliveryInstruction(currentDeliveryInstruction));
     if (steps.length) instructions.push("本次依次完成："+JSON.stringify(steps)+"。本轮只做第一步："+steps[0]);
     if (input.memoryRefs?.length) instructions.push("以下是本轮引用的记忆版本，仅使用宿主本轮提供的可见证据："+JSON.stringify(input.memoryRefs));
-    const goalWork = goal ? goals.workService.getWork(goal.id) : undefined;
+    const goalWork = goal ? goals.getGoal(goal.id) : undefined;
     instructions.push(followupInstructions);
     if (goal) instructions.push("本次工作关联原任务 Goal："+goal.title+"（"+goal.id+"）。达到条件后通过 conversation_goal_propose_complete 提交最终交付正文和逐项依据。验收通过后，应用会将已验收的正文和登记文件回传至原对话。此后直接结束本轮，最后一条助手消息仅保留原任务的执行记录。");
     const request: AgentPromptRequest = {

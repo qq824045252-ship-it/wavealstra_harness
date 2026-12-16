@@ -3,7 +3,7 @@ import type {
   ConversationGoalContinuationDto,
   GoalContinuationDeferReason,
   GoalContinuationState,
-} from "../../../shared/conversation-goal";
+} from "../../shared/conversation-goal";
 
 /**
  * Ledger of host-side Goal continuations.

@@ -75,7 +75,7 @@ import type { ContextManagementEngine, ContextManagementStatusDto } from "../../
 import { ActiveDurableConversation, forkDurableConversation, resolveActiveDurableConversation, type DurableRegenerationInput, type DurableRegenerationState } from "./DurableConversationBranch";
 import { DurableConsultIdentity } from "./DurableConsultSession";
 import type { DiagnosticSource, ToolDiagnosticEvent } from "../../../shared/task-diagnostics";
-import { gatewayBotOriginSchema } from "../work/BotTurnOrigins";
+import { gatewayBotOriginSchema } from "../../gateway/GatewayBotOrigin";
 import { durableInputAuditSchema, type DurableInputAudit } from "./DurableSkillProjection";
 import { mergeContextUsage } from "../../usage/context-usage-merge";
 import { GenerationTiming, generationContentTokens } from "../../usage/generation-timing";

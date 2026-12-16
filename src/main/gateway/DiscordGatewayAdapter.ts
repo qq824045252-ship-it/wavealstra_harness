@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { deliveryFileBytes } from "../agent/work/WorkDeliveryArtifacts";
+import { deliveryFileBytes } from "./DeliveryFiles";
 import { assertGatewayWorkSend, workRequestSignal, GatewayWorkNotSentError, type GatewayWorkSendInput, type GatewayWorkSendResult } from "./work-outbound";
 import { createHash } from 'node:crypto';
 import { BoundedTTLCache } from './BoundedTTLCache';

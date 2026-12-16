@@ -1,9 +1,7 @@
 import { useEffect, useState } from "react";
 import { useAppStore } from "@/store/appStore";
 import { useBlockNativeSurfaces } from "@/hooks/useBlockNativeSurfaces";
-import { openWorkspaceRequest } from "@/hooks/useBotWorkspaceNavigation";
 import { workspaceRequestRevision } from "@/lib/workspace-request-selection";
-import { openHistoricalNotification } from "@/lib/historicalNotification";
 import { deliverNotificationActivation } from "@/lib/notificationActivationDelivery";
 import type { NotificationActivationTarget } from "@shared/notification";
 import ConfirmDialog from "@/components/common/ConfirmDialog";
@@ -36,21 +34,10 @@ async function openActivationTarget(target: NotificationActivationTarget, signal
     case "project": open(() => state.setPage("chat")); break;
     case "automation": open(() => state.setPage("automation")); break;
     case "runtime": state.setSettingsOpen(true, "extensions"); break;
+    // 历史 Bot/Work 入口已退役；保留分支以避免旧通知显示为未知类型。
     case "botConversation":
-      await openHistoricalNotification(target, window.api?.botWork,
-        request => open(() => openWorkspaceRequest(request)),
-        { signal, isCurrent: () => { assertSelection(); return true; } });
-      break;
-    case "work": {
-      const work = await window.api?.botWork.getWork(target.workId);
-      if (!work || work.workId !== target.workId || work.archive?.deletedAt !== undefined) throw new Error("通知对应的事项已不可用");
-      assertSelection();
-      const navigation = await window.api?.botWork.workspaceNavigation();
-      const request = navigation?.foregroundRequests.find(item => item.botId === work.ownerBotId && work.originalDelegation?.messages.some(message => message.messageId === item.messageId));
-      if (!request) throw new Error("此历史事项尚无工作空间入口，记录未删除");
-      open(() => openWorkspaceRequest({ ...request, focusWork: target }));
-      break;
-    }
+    case "work":
+      throw new Error("历史 Bot/Work 通知已下线");
   }
 }
 

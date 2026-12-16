@@ -65,7 +65,6 @@ import { WorkspaceIpc } from "../shared/agent-ipc";
 import { ConversationRuntimeIpc } from "../shared/conversation-runtime";
 import { ExternalAgentIpc, type ExternalAgentDescriptorDto, type ExternalAgentHistoryDto, type ExternalAgentId, type ExternalAgentPromptRequest, type ExternalAgentPromptResult, type ExternalAgentResolvePermissionRequest, type ExternalAgentRunDto, type ExternalAgentSetConfigOptionRequest, type ExternalAgentTestResultDto, type ExternalAgentUiEvent } from "../shared/external-agent";
 import type { ConversationRuntimeApi } from "../shared/conversation-runtime";
-import { BotWorkIpc, type BotWorkApi } from "../shared/bot-work-ipc";
 import {
   ConversationBranchIpc,
   type ConversationBranchCreateOutcome,
@@ -79,14 +78,6 @@ import {
   type NotificationDto,
   type NotificationListRequest,
 } from "../shared/notification";
-import {
-  WorkGraphIpc,
-  type WorkGraphAddEdgeRequest,
-  type WorkGraphAddEdgeResult,
-  type WorkGraphEdgeDto,
-  type WorkGraphListRequest,
-  type WorkGraphRemoveEdgeResult,
-} from "../shared/work-graph";
 import {
   WorkspaceLibraryBindingIpc,
   type WorkspaceLibraryBindingListView,
@@ -359,7 +350,6 @@ const api = {
   listWorkspaceFiles: (root: string): Promise<WorkspaceFileNodeDto[]> =>
     ipcRenderer.invoke("workspace:listFiles", root),
   savedArtifact: {
-    saveMessageHtml: (request: import('../shared/saved-artifact').MessageHtmlRequest): Promise<import('../shared/saved-artifact').MessageHtmlArtifact> => ipcRenderer.invoke(SavedArtifactIpc.saveMessageHtml, request),
     openSystem: (request: SavedArtifactRequest): Promise<void> => ipcRenderer.invoke(SavedArtifactIpc.openSystem, request),
     saveAs: (request: SavedArtifactRequest): Promise<{ canceled: boolean; path?: string }> => ipcRenderer.invoke(SavedArtifactIpc.saveAs, request),
     prepare: (request: SavedArtifactRequest): Promise<SavedArtifactPreview> => ipcRenderer.invoke(SavedArtifactIpc.prepare, request),
@@ -692,13 +682,6 @@ const api = {
     cancelGoal: (goalId, taskId) => ipcRenderer.invoke(ConversationRuntimeIpc.cancelGoal, goalId, taskId),
     resumeGoalContinuation: (goalId, taskId) => ipcRenderer.invoke(ConversationRuntimeIpc.resumeGoalContinuation, goalId, taskId),
   } satisfies ConversationRuntimeApi,
-
-  // Read-only workspace history. The standalone Bot feature no longer exposes commands.
-  botWork: {
-    history: request => ipcRenderer.invoke(BotWorkIpc.history, request),
-    workspaceNavigation: () => ipcRenderer.invoke(BotWorkIpc.workspaceNavigation),
-    getWork: (workId: string) => ipcRenderer.invoke(BotWorkIpc.getWork, workId),
-  } satisfies BotWorkApi,
 
   notification: {
     activate: (id: string): Promise<void> => ipcRenderer.invoke(NotificationIpc.activate, id),
@@ -1472,28 +1455,6 @@ const api = {
     },
   },
 
-  workgraph: {
-    addEdge: (req: WorkGraphAddEdgeRequest): Promise<WorkGraphAddEdgeResult> =>
-      ipcRenderer.invoke(WorkGraphIpc.addEdge, req),
-    removeEdge: (id: string): Promise<WorkGraphRemoveEdgeResult> =>
-      ipcRenderer.invoke(WorkGraphIpc.removeEdge, id),
-    listOutgoing: (req: WorkGraphListRequest): Promise<WorkGraphEdgeDto[]> =>
-      ipcRenderer.invoke(WorkGraphIpc.listOutgoing, req),
-    listIncoming: (req: WorkGraphListRequest): Promise<WorkGraphEdgeDto[]> =>
-      ipcRenderer.invoke(WorkGraphIpc.listIncoming, req),
-    listRelated: (req: WorkGraphListRequest): Promise<WorkGraphEdgeDto[]> =>
-      ipcRenderer.invoke(WorkGraphIpc.listRelated, req),
-    checkIntegrity: (): Promise<import("../shared/work-graph").WorkGraphIntegrityReport> =>
-      ipcRenderer.invoke(WorkGraphIpc.checkIntegrity),
-    previewRepair: (report: import("../shared/work-graph").WorkGraphIntegrityReport): Promise<import("../shared/work-graph").WorkGraphRepairPreview> =>
-      ipcRenderer.invoke(WorkGraphIpc.previewRepair, report),
-    applyRepair: (preview: import("../shared/work-graph").WorkGraphRepairPreview): Promise<{ deletedEdges: number; deletedBindings: number }> =>
-      ipcRenderer.invoke(WorkGraphIpc.applyRepair, preview),
-    observability: (): Promise<import("../shared/work-graph").WorkGraphObservability> =>
-      ipcRenderer.invoke(WorkGraphIpc.observability),
-    benchmark: (): Promise<import("../shared/work-graph").WorkGraphBenchmarkResult> =>
-      ipcRenderer.invoke(WorkGraphIpc.benchmark),
-  },
 };
 
 contextBridge.exposeInMainWorld("api", api);

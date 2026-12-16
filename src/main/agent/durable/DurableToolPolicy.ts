@@ -1,7 +1,7 @@
 import { TOOL_NOT_STARTED_MEMO } from "./DurableToolOutcome";
 import { readDesktopOperationOutcome } from "../DesktopOperationOutcome";
 import { isNativeNotStarted, nativeAssistantEntry } from "./DurableToolLifecycle";
-import { workShellRead } from "../work/WorkShellRead";
+import { workShellRead } from "./WorkShellRead";
 import { z } from "zod";
 import type { Context } from "@earendil-works/chord/context";
 import type { HookApi, JsonObject, ToolExecutionResult, ToolHookCall, ToolHooks } from "@earendil-works/pi-durable";

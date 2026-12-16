@@ -1,21 +1,17 @@
 import type { AgentUiPatch, TaskDto } from "../../shared/agent-ipc";
 import type { AgentTaskLifecycleEvent } from "../agent/AgentService";
-import type { WorkRepository } from "../agent/work/WorkRepository";
 import type { NotificationService } from "./NotificationService";
 
 /** Work completion is announced by its owner; ordinary Tasks keep their existing path. */
 export function publishTaskLifecycleNotification(input: {
   event: AgentTaskLifecycleEvent; task?: TaskDto;
   goalId?: string;
-  workRepo: Pick<WorkRepository, "bindingForTask">;
   notifications: Pick<NotificationService, "publish">;
 }): void {
-  const { event, task, workRepo, notifications } = input;
+  const { event, task, notifications } = input;
   if (event.taskId.startsWith("cron-")) return;
-  const binding = workRepo.bindingForTask(event.taskId);
-  if (event.kind === "completed" && binding) return;
   const taskTitle = task?.title?.trim() || "任务";
-  const workId = binding?.workId ?? input.goalId;
+  const workId = input.goalId;
   const common = { sourceType: "task" as const, sourceId: event.taskId, taskId: event.taskId,
     target: { kind: "task" as const, taskId: event.taskId, messageId: event.assistantMessageId, ...(workId ? { workId } : {}),
       ...(event.kind === "action_required" ? { toolCallId: event.toolCallId } : {}) },

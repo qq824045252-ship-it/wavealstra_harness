@@ -4,7 +4,6 @@ import { act } from "react";
 import CapabilityResultCard, { speechDownloadName } from "../src/renderer/src/components/chat/CapabilityResultCard";
 import ExecutionTimeline from "../src/renderer/src/components/chat/ExecutionTimeline";
 import ToolCallCard from "../src/renderer/src/components/chat/ToolCallCard";
-import BotToolResults from "../src/renderer/src/components/pages/BotToolResults";
 import WebSearchCard from "../src/renderer/src/components/chat/WebSearchCard";
 import { getSpeechStream, ingestSpeechAudio, stopSpeechPlayback } from "../src/renderer/src/lib/speechStreams";
 import type { ToolCall } from "../src/renderer/src/types";
@@ -163,8 +162,6 @@ try {
   await draw(<ExecutionTimeline taskId={scope.taskId} message={{ id: scope.messageId, role: "assistant", createdAt: 1,
     streaming: false, blocks: [{ type: "tool", toolCall: transcript }] }} />);
   assert(document.querySelector(".capability-transcript"), "ordinary chat keeps usable results outside its collapsed process timeline");
-  await draw(<BotToolResults taskId={scope.taskId} messageId={scope.messageId} tools={[ocr as never, transcript as never, complete as never]} />);
-  assert.equal(document.querySelectorAll(".capability-result-card").length, 3, "Bot and ordinary chat share the same result cards");
   await draw(<ToolCallCard taskId={scope.taskId} messageId={scope.messageId} toolCall={{ ...speech, status: "pending_approval", approvalKind: "acp",
     externalRunId: "external-run", acpPermissionOptions: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }] }} />);
   assert(document.querySelector(".approval-acp-shell"), "a media-shaped external tool retains its original permission controls");
@@ -188,16 +185,13 @@ try {
   assert(document.querySelector('[role="tabpanel"]')!.getAttribute("aria-labelledby")?.endsWith("-tab-1"));
   await click("继续核验关键结论");
   assert.match(followup, /查询/);
-  await draw(<BotToolResults taskId={scope.taskId} messageId={scope.messageId} tools={[search as never]} />);
-  await act(async () => document.querySelector<HTMLButtonElement>(".web-search-heading")!.click());
-  assert.equal(document.querySelector(".web-search-followup"), null, "read-only Bot views do not append into an unrelated ordinary composer");
 
   artifactValue = { ...descriptor, taskId: "other-task" };
   await draw(<CapabilityResultCard key="other-task" taskId={scope.taskId} toolCall={complete} />);
   assert.equal(document.querySelector("audio"), null, "a mismatched artifact never becomes a media source");
   assert.match(text(), /不属于当前工具调用/);
   assert(getSpeechStream(scope));
-  console.log("PASS DOM capability results: scoped live playback/actions, saved WAV controls, navigation cleanup, OCR pages/truncation/copy, ASR metadata, shared Bot/chat cards, labeled search summaries and accessible tabs");
+  console.log("PASS DOM capability results: scoped live playback/actions, saved WAV controls, navigation cleanup, OCR pages/truncation/copy, ASR metadata, labeled search summaries and accessible tabs");
 } finally { await act(async () => { root.unmount(); stopSpeechPlayback(); });
   globalThis.fetch = realFetch; URL.createObjectURL = realCreateObjectURL; URL.revokeObjectURL = realRevokeObjectURL;
   window.HTMLAnchorElement.prototype.click = anchorClick;

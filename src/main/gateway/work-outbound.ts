@@ -1,4 +1,4 @@
-import type { FrozenDeliveryFile } from "../agent/work/WorkDeliveryArtifacts";
+import type { FrozenDeliveryFile } from "./DeliveryFiles";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { GatewayChannelType } from "../../shared/agent-ipc";

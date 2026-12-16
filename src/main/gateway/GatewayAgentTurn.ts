@@ -1,7 +1,7 @@
 import { gatewayConversationId } from "./GatewayConversation";
 import type { AgentPromptRequest } from "../../shared/agent-ipc";
 import type { SlackChannelHistory } from "./channels";
-import type { GatewayBotOrigin } from "../agent/work/BotTurnOrigins";
+import type { GatewayBotOrigin } from "./GatewayBotOrigin";
 
 export function withSlackChannelHistory(instruction: string, history?: SlackChannelHistory): string {
   if (!history) return instruction;

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import type { AppDatabase } from '../../db/AppDatabase';
-import type { BotWorkspaceNavigationDto, BotWorkspaceRequestDto } from '../../../shared/bot-workspace-navigation';
+import type { AppDatabase } from '../db/AppDatabase';
+import type { BotWorkspaceNavigationDto, BotWorkspaceRequestDto } from '../../shared/bot-workspace-navigation';
 
 const digest = (id: string) => createHash('sha256').update(id).digest('hex').slice(0, 24);
 export const botWorkspaceSpaceId = (id: string) => `bot-space-${digest(id)}`;

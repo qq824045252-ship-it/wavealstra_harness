@@ -5,7 +5,7 @@ import { dotsInputVersion } from "../../dots/DotsNativeIntent";
 import { hasNativeExecutionReceipt, matchingNativeExecutionReceipt, nativeExecutionSucceeded, type NativeExecutionReceipt } from "../../../shared/native-execution-receipt";
 import { resolvedPathKey } from "../../platform/paths";
 import { collectRuntimeMaterialEvidence } from "../RuntimeMaterialEvidence";
-import type { GoalCompletionObservation } from "../work/WorkClosureMutations";
+import type { GoalCompletionObservation } from "../../../shared/conversation-goal";
 import { currentDurableInvocation } from "./DurableExecutionContext";
 import { durableArtifactRegistrationSchema, DURABLE_ARTIFACT_ENTRY_KIND } from "./DurableArtifactRegistration";
 import { durableDotsReplySources } from "./DurableDotsResult";

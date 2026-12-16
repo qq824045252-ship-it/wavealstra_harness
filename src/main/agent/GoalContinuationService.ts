@@ -1,16 +1,16 @@
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
-import type { AgentPromptRequest, AgentPromptResult, AgentUiPatch, ChatMessageDto } from "../../../shared/agent-ipc";
+import type { AgentPromptRequest, AgentPromptResult, AgentUiPatch, ChatMessageDto } from "../../shared/agent-ipc";
 import type {
   ConversationGoalContinuationDto,
   ConversationGoalDto,
   GoalContinuationDeferReason,
   GoalContinuationOrigin,
-} from "../../../shared/conversation-goal";
-import type { DurableBotSnapshot } from "../../../shared/durable-bot";
-import type { WorkDto } from "../../../shared/bot-work";
-import type { ConversationGoalService } from "../ConversationGoalService";
-import type { WorkService } from "./WorkService";
+} from "../../shared/conversation-goal";
+import type { DurableBotSnapshot } from "../../shared/durable-bot";
+import type { WorkDto } from "../../shared/bot-work";
+import type { ConversationGoalService } from "./ConversationGoalService";
+import type { GoalAuthority } from "./GoalAuthority";
 import { GoalContinuationStore, type GoalContinuationRow } from "./GoalContinuationStore";
 
 /** The narrow runtime window the host is allowed to look at before igniting. */
@@ -29,7 +29,7 @@ export interface GoalContinuationSubmitOrigin {
 
 export interface GoalContinuationServiceOptions {
   db: Database.Database;
-  work: WorkService;
+  work: GoalAuthority;
   goals: ConversationGoalService;
   emit: (patch: AgentUiPatch) => void;
   submit: (request: AgentPromptRequest, origin: GoalContinuationSubmitOrigin) => Promise<AgentPromptResult>;

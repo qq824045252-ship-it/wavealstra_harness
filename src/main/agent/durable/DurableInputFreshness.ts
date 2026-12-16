@@ -3,7 +3,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { isDangerousTool, isSideEffectTool } from "../../../shared/pi-event-mapper";
 import { DOTS_DESKTOP_PREVIEW } from "../../../shared/dots-settings";
 import { classifyMcpToolCall } from "../../security/McpSideEffectPolicy";
-import { workShellRead } from "../work/WorkShellRead";
+import { workShellRead } from "./WorkShellRead";
 import { durableMcpToolName } from "./DurableMcp";
 import { STEER_ENTRY_KIND } from "./DurableSteerReceipts";
 import { DurableInputDeferredError } from "./DurableToolInputScope";

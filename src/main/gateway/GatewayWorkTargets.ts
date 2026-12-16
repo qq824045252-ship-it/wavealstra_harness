@@ -1,4 +1,4 @@
-import { ensureBotTurnOriginSchema } from "../agent/work/BotTurnOriginSchema";
+import { ensureBotTurnOriginSchema } from "./GatewayBotOrigin";
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
 import { z } from "zod";

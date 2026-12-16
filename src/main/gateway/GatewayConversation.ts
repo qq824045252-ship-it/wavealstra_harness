@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { GatewayBotOrigin } from "../agent/work/BotTurnOrigins";
+import type { GatewayBotOrigin } from "./GatewayBotOrigin";
 
 /** New conversations never adopt retired gw-bot histories or share a group sender's context. */
 export function gatewayConversationId<T extends Pick<GatewayBotOrigin, "channelId" | "connectionKey" | "chatId" | "senderId" | "personalMemoryBindingId">>(origin: T): string {

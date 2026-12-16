@@ -2,21 +2,21 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import type { LearnedSkillRevisionSource } from "../../skills/SkillsService";
+import type { LearnedSkillRevisionSource } from "./SkillsService";
 
 const learnedSchema = z.object({ source: z.literal("memory-learned"), candidateId: z.string().min(1),
   sourceMemoryIds: z.array(z.string().min(1)).min(1), scopeType: z.enum(["global", "workspace", "project", "bot"]),
   scopeId: z.string().nullable().optional() });
-export interface BotComposerSkillAccess { canRead(input: { id: string; directory: string }): boolean }
+export interface ComposerSkillAccess { canRead(input: { id: string; directory: string }): boolean }
 
 /** Frozen packages keep provenance; current installation and memory decide whether they remain usable. */
-export function createBotComposerSkillAccess(input: {
+export function createComposerSkillAccess(input: {
   identity: { botId: string; shared: boolean };
   current: (id: string) => LearnedSkillRevisionSource | undefined;
   runnable: (id: string, sourceMemoryIds: string[]) => boolean;
   /** Background tasks may carry a host-resolved project/workspace scope. */
   scopeAllowed?: (source: LearnedSkillRevisionSource) => boolean;
-}): BotComposerSkillAccess {
+}): ComposerSkillAccess {
   const provenance = new Map<string, string>();
   return { canRead(pack) {
     try {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { deliveryFileBytes, type FrozenDeliveryFile } from "../agent/work/WorkDeliveryArtifacts";
+import { deliveryFileBytes, type FrozenDeliveryFile } from "./DeliveryFiles";
 import { GatewayWorkNotSentError } from "./work-outbound";
 
 /** One effect owns one QQ reply slot. Multiple immutable files travel as an

@@ -7,7 +7,8 @@ import { isAbsolute, resolve } from "node:path";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Cursor, SubmissionRecord, TaskId } from "@earendil-works/pi-durable";
 import { recoverMissingSubitems, type DurableWorkReadTx } from "./DurableMissingSubitems";
-import type { WorkExecutionObservation } from "../work/WorkExecutionObservation";
+import type { workExecutionObservationSchema } from "../../../shared/bot-work-phase3";
+type WorkExecutionObservation = z.infer<typeof workExecutionObservationSchema>;
 import { DurableHistoryProjection, durableContentText } from "./DurableHistoryProjection";
 import type { WorkSubitemResult } from "../../../shared/bot-work-phase3";
 

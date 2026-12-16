@@ -17,12 +17,8 @@ import { dotsCalendarContext } from "../dots/DotsCalendar";
 import { isolateGatewayConversations } from "./durable/GatewayConversationIsolation";
 import { isGatewayConversation } from "../gateway/GatewayConversation";
 import { assignedGatewayConversation } from "../gateway/GatewayConversationSession";
-import { HistoricalBotReader } from "./work/HistoricalBotReader";
-
-
-import { createBotComposerSkillAccess } from "./work/BotComposerSkillAccess";
+import { createComposerSkillAccess } from "../skills/ComposerSkillAccess";
 import { connectorRuntimeContext } from "../connectors/ConnectorRuntimeContext";
-import { BotWorkspaceNavigationService } from "./work/BotWorkspaceNavigationService";
 import { botMemorySource } from "../memory/BotMemorySource";
 
 import { parseSubagentExecutionPolicy, SUBAGENT_POLICY_KEYS } from "../../shared/subagent-execution-policy";
@@ -43,9 +39,6 @@ import { LOCAL_TASK_MAX_TOOL_ROUNDS } from "./durable/DurableRunLimits";
 import { createDurableProjectVerification, PROJECT_VERIFY_TOOL, readCurrentProjectVerification } from "./durable/DurableProjectVerification";
 import { projectCommitStart } from "./pstack/PstackWorkspace";
 import type { GatewayBotTurnRequest } from "../gateway/GatewayAgentTurn";
-import { botWorkHasSharedOrigin } from "../memory/BotMemorySource";
-import { BotReportImageService } from "./work/BotReportImageService";
-import { resolveWorkContinuationCwd } from "./work/WorkContinuationWorkspace";
 import { resolveBotModel } from "./durable/BotModelCatalog";
 import { createAgentSettingsManager } from "../agent-shell-settings";
 import { resolveTaskMemoryScope } from "./MemoryContextProjection";
@@ -63,7 +56,6 @@ import type { DurableBotRuntime, DurableBotOptions } from "./durable/DurableBotR
 import type { DurableBotSnapshot } from "../../shared/durable-bot";
 import { setSubagentIpcBackend } from "./subagent-ipc-host";
 import { createDurableToolPolicy } from "./durable/DurableToolPolicy";
-import { WorkCollaborationContext } from "./work/WorkCollaborationContext";
 import { createDurableConsultSession, createDurableConsultToolHooks, runDurableMultiModelConsult } from "./durable/DurableConsultSession";
 import { currentDurableExecutionContext, currentDurableInvocation } from "./durable/DurableExecutionContext";
 import { durableGoalToolGeneration } from "./durable/DurableGoalLineage";
@@ -212,15 +204,9 @@ import { ConversationGoalSavedArtifacts } from "./ConversationGoalSavedArtifacts
 import type { SavedArtifactRequest } from "../../shared/saved-artifact";
 import { ConversationGoalService } from "./ConversationGoalService";
 import { renderConversationGoalSection } from "./ConversationGoalPrompt";
-import { GoalContinuationService } from "./work/GoalContinuationService";
-import { BotRegistry } from "./work/BotRegistry";
-import { BotSettingsService } from "./work/BotSettingsService";
-import { BotExpertBindingService } from "./work/BotExpertBindingService";
-import { BotWorkContextService } from "./work/BotWorkContextService";
-import { WorkService } from "./work/WorkService";
-import { workExecutionToolAllowed } from "./work/WorkExecutionToolPolicy";
-import { WorkHostAuthority } from "./work/WorkHostAuthority";
-import { DEFAULT_BOT_ID, LOCAL_USER_ID, type WorkProjectionDto } from "../../shared/bot-work";
+import { GoalContinuationService } from "./GoalContinuationService";
+import { GoalStore } from "./GoalStore";
+import { DEFAULT_BOT_ID, LOCAL_USER_ID } from "../../shared/bot-work";
 import type { ConversationRuntimeSnapshotDto } from "../../shared/conversation-runtime";
 import type { AgentLoadoutEffectiveSelectionDto } from "../../shared/agent-loadout";
 import type { ConversationInteractionAnswer, ConversationInteractionMutationResult } from "../../shared/conversation-interaction";
@@ -534,20 +520,13 @@ export class AgentService {
   private readonly stopDiagnosticObservation: () => void;
   private readonly conversationInteractions: ConversationInteractionService;
   private readonly conversationGoals: ConversationGoalService;
+  private readonly goalStore: GoalStore;
   /** Host-side Goal auto-continuation scheduler; declared before DurableBots so its
    * settle/tool hooks can reference it, assigned once the Work authority exists. */
   private goalContinuations!: GoalContinuationService;
-  private readonly botRegistry: BotRegistry;
-  private readonly botHistory: HistoricalBotReader;
-  private readonly botSettings: BotSettingsService;
-  private readonly botExpertBindings: BotExpertBindingService;
-  private readonly botWorkContext: BotWorkContextService;
-  private readonly workService: WorkService;
-  private readonly workHostAuthority: WorkHostAuthority;
   // Retired channel outbox records must never replay after removing Bot mode.
   completeBotContinuation(_operationId: string): void {}
   canSendBotContinuation(_operationId: string): boolean { return false; }
-  private botReportImages?: BotReportImageService;
   private readonly executionFailures: ExecutionFailureRepository;
   private readonly executionAttempts: ExecutionAttemptRepository;
   private readonly loadoutObservations: AgentLoadoutObservationService;
@@ -613,7 +592,7 @@ export class AgentService {
     }
   }
 
-  isDotsOrdinaryTask(taskId: string): boolean { return !this.workService.repo.bindingForTask(taskId); }
+  isDotsOrdinaryTask(taskId: string): boolean { return !this.goalStore.repo.bindingForTask(taskId); }
 
   private boundedLocalTask(taskId: string): boolean {
     return taskId !== DOTS_TASK_ID && !isGatewayConversation(taskId) && !isGatewayBotTaskId(taskId) && this.isDotsOrdinaryTask(taskId);
@@ -846,37 +825,23 @@ export class AgentService {
         if (patch.type === "conversation_interaction_snapshot") void this.durableBots?.refresh(patch.taskId).catch(error => console.warn("[Durable] Interaction projection failed", error));
       },
     );
-    this.botRegistry = new BotRegistry(db.connection);
-    this.botRegistry.ensureDefaultBot(LOCAL_USER_ID);
-    this.botExpertBindings = new BotExpertBindingService(this.expertBindings);
-    this.botSettings = new BotSettingsService(this.db, this.botRegistry, LOCAL_USER_ID, join(getMyBuddyDir(), "bot-workspaces"));
-    this.workHostAuthority = new WorkHostAuthority(db.connection, `authority-${randomUUID()}`);
-    this.workHostAuthority.start();
-    this.workService = new WorkService(db.connection, {
-      bots: this.botRegistry,
-      requestExpert: (work, botId) => botId === work.ownerBotId ? this.botSettings.workMessageSettings(work, botId)?.profile : undefined,
-      isAuthority: () => this.workHostAuthority.isAuthority(),
-    });
-    this.botReportImages = new BotReportImageService(db.connection, LOCAL_USER_ID, this.workService, () => this.artifactService);
-    this.botHistory = new HistoricalBotReader(db, this.botRegistry, this.workService, this.botReportImages);
+    this.goalStore = new GoalStore(db.connection);
     this.conversationGoals = new ConversationGoalService(
-      this.workService,
+      this.goalStore,
       (patch) => this.emitPatch(patch),
       { userId: LOCAL_USER_ID, botId: DEFAULT_BOT_ID,
         resolveContinuation: workId => this.goalContinuations?.read(workId),
         onStatusChange: (goal, status) => this.goalContinuations?.onGoalStatusChange(goal, status),
         onCreate: goal => this.goalContinuations?.register(goal),
         resolvePrimaryTask: workId => this.goalContinuations?.resolveTaskId(workId),
-        resolveBotId: taskId => this.botWorkContext.resolveBot(LOCAL_USER_ID, "desktop", taskId, DEFAULT_BOT_ID).botId,
         resolveSourceMessageId: taskId => {
           const invocation = currentDurableInvocation();
           return invocation?.execution.taskId === taskId ? invocation.sourceUserMessageId : undefined;
         } },
     );
-    this.botWorkContext = new BotWorkContextService(db.connection, this.botRegistry, this.workService);
     this.goalContinuations = new GoalContinuationService({
       db: db.connection,
-      work: this.workService,
+      work: this.goalStore,
       goals: this.conversationGoals,
       emit: patch => this.emitPatch(patch),
       submit: async (request, origin) => {
@@ -1096,13 +1061,6 @@ export class AgentService {
       if (this.db.getTask(taskId)?.cwd !== bound) this.db.bindTaskExecutionWorkspaceCwd(taskId, bound);
       return bound;
     }
-    const continuation = this.workService && resolveWorkContinuationCwd(this.db, this.workService, taskId);
-    if (continuation) {
-      this.db.bindTaskExecutionWorkspaceCwd(taskId, continuation);
-      return continuation;
-    }
-    const botWorkspace = this.botSettings?.taskWorkspace(taskId);
-    if (botWorkspace) { this.db.bindTaskExecutionWorkspaceCwd(taskId, botWorkspace); return botWorkspace; }
     return resolveTaskWorkspaceCwd(this.db, this.taskWorkspace, taskId);
   }
 
@@ -1243,7 +1201,7 @@ export class AgentService {
     const artifact = evidence?.savedArtifacts.find(candidate => candidate.id === artifactId);
     if (!artifact) return undefined;
     await verifySnapshot(artifact.request);
-    if (!this.db.getTask(taskId) || !this.workService.repo.getWorkByTaskForUser(goalId, taskId, LOCAL_USER_ID)) return undefined;
+    if (!this.db.getTask(taskId) || !this.goalStore.repo.getWorkByTaskForUser(goalId, taskId, LOCAL_USER_ID)) return undefined;
     return this.conversationGoalSavedArtifacts.confirm(goalId, artifact);
   }
 
@@ -1267,7 +1225,7 @@ export class AgentService {
   createConversationGoal(request: ConversationGoalCreateRequest & { sourceMessage?: undefined }): ConversationGoalMutationResult;
   createConversationGoal(request: ConversationGoalCreateRequest): ConversationGoalMutationResult | Promise<ConversationGoalMutationResult>;
   createConversationGoal(request: ConversationGoalCreateRequest): ConversationGoalMutationResult | Promise<ConversationGoalMutationResult> {
-    if (!this.db.getTask(request.taskId) || this.workService.repo.bindingForTask(request.taskId)) {
+    if (!this.db.getTask(request.taskId) || this.goalStore.repo.bindingForTask(request.taskId)) {
       return { ok: false, code: "not_found", message: "找不到可以建立 Goal 的对话" };
     }
     const reference = request.sourceMessage;
@@ -1291,7 +1249,7 @@ export class AgentService {
     }
     const index = history.messages.findIndex(candidate => candidate.id === reference.messageId && candidate.entryId === reference.entryId);
     const message = history.messages[index];
-    if (!message || !this.db.getTask(request.taskId) || this.workService.repo.bindingForTask(request.taskId)) {
+    if (!message || !this.db.getTask(request.taskId) || this.goalStore.repo.bindingForTask(request.taskId)) {
       return { ok: false, code: "not_found", message: "此对话中找不到已保存的原始消息" };
     }
     if (!message.entryId || message.streaming || message.goalContinuation
@@ -1314,7 +1272,7 @@ export class AgentService {
       }
     }
     const liveConversationId = this.durableBots?.liveConversationId(request.taskId);
-    if (!this.db.getTask(request.taskId) || this.workService.repo.bindingForTask(request.taskId)
+    if (!this.db.getTask(request.taskId) || this.goalStore.repo.bindingForTask(request.taskId)
       || liveConversationId !== undefined && liveConversationId !== history.durable?.conversationId) {
       return { ok: false, code: "conflict", message: "对话历史已变化，请重新选择来源消息" };
     }
@@ -1328,9 +1286,9 @@ export class AgentService {
   }
 
   private goalMutationAllowed(goalId: string, taskId?: string): boolean {
-    if (taskId !== undefined) return Boolean(this.db.getTask(taskId) && !this.workService.repo.bindingForTask(taskId)
+    if (taskId !== undefined) return Boolean(this.db.getTask(taskId) && !this.goalStore.repo.bindingForTask(taskId)
       && this.conversationGoals.scopedWork(taskId, goalId));
-    return this.workService.getWork(goalId)?.userId === LOCAL_USER_ID;
+    return this.goalStore.getWork(goalId)?.userId === LOCAL_USER_ID;
   }
 
   updateConversationGoal(request: ConversationGoalUpdateRequest): ConversationGoalMutationResult {
@@ -1348,19 +1306,19 @@ export class AgentService {
     if (hasGoalChange) {
       result = this.conversationGoals.update(goalRequest);
     } else {
-      const work = this.workService.getWork(request.goalId);
+      const work = this.goalStore.getWork(request.goalId);
       if (!work) return { ok: false, code: "not_found", message: "找不到该 Goal" };
       const taskId = this.goalContinuations.resolveTaskId(work.workId)
-        ?? work.legacyTaskId ?? this.workService.repo.listConversationIds(work.workId)[0] ?? work.workId;
+        ?? work.legacyTaskId ?? this.goalStore.repo.listConversationIds(work.workId)[0] ?? work.workId;
       result = { ok: true, goal: this.conversationGoals.toGoal(work, taskId) };
     }
     if (!result.ok || tokenBudget === undefined) return result;
-    const work = this.workService.getWork(request.goalId);
+    const work = this.goalStore.getWork(request.goalId);
     if (!work) return { ok: false, code: "not_found", message: "找不到该 Goal" };
     this.goalContinuations.setBudget(work.workId, tokenBudget === null ? null : Math.round(tokenBudget));
     const taskId = this.goalContinuations.resolveTaskId(work.workId)
-      ?? work.legacyTaskId ?? this.workService.repo.listConversationIds(work.workId)[0] ?? work.workId;
-    return { ok: true, goal: this.conversationGoals.toGoal(this.workService.getWork(work.workId) ?? work, taskId) };
+      ?? work.legacyTaskId ?? this.goalStore.repo.listConversationIds(work.workId)[0] ?? work.workId;
+    return { ok: true, goal: this.conversationGoals.toGoal(this.goalStore.getWork(work.workId) ?? work, taskId) };
   }
 
   /** Explicit "continue" on a deferred/exhausted Goal: fresh attempts and budget window. */
@@ -1400,21 +1358,6 @@ export class AgentService {
   /** Read-only ledger projection for diagnostics and tests; the Goal chip uses the DTO. */
   getGoalContinuation(goalId: string): ConversationGoalContinuationDto | undefined {
     return this.goalContinuations?.read(goalId);
-  }
-
-  botWorkspaceNavigation() { return new BotWorkspaceNavigationService(this.db, LOCAL_USER_ID).snapshot({ repair: false }); }
-  botMessageForHtmlExport(request: import('../../shared/saved-artifact').MessageHtmlRequest) {
-    return this.botHistory.messageForHtmlExport(request);
-  }
-  botMessageHistory(request: unknown) { return this.botHistory.history(request); }
-
-  getWorkProjection(workId: string): WorkProjectionDto | undefined {
-    if (this.workService.getWork(workId)?.userId !== LOCAL_USER_ID) return undefined;
-    return this.workService.getDetailProjection(workId);
-  }
-
-  getWorkService(): WorkService {
-    return this.workService;
   }
 
   async previewConversationBranch(request: CreateConversationBranchRequest): Promise<DurableBranchAnchor> {
@@ -1587,8 +1530,7 @@ export class AgentService {
         if (id === DOTS_TASK_ID) return undefined;
         if (isGatewayConversation(id)) return ensureGatewayTaskCwd(this.db, this.taskWorkspace, id);
         const task = this.db.getTask(id);
-        if (task?.welcomeMode !== "general" || isTaskWorktreeId(id) || this.workService.repo.bindingForTask(id)
-          || resolveWorkContinuationCwd(this.db, this.workService, id)) return undefined;
+        if (task?.welcomeMode !== "general" || isTaskWorktreeId(id)) return undefined;
         return this.db.resolveWorkspaceExecutionPath(task.spaceId, { requireExisting: true })
           ?? this.taskWorkspace.ensureTaskExecutionWorkspace(id);
       },
@@ -1617,20 +1559,17 @@ export class AgentService {
         const goalId = /^goal-continuation:(.+):\d+:\d+$/.exec(request.userMessageId)?.[1];
         if (goalId && this.dotsActions?.canAdvanceGoal(request.taskId, goalId) === false)
           throw new Error("Dots 设置当前暂停主动推进这项目标");
-        if (isGatewayBotTaskId(request.taskId) || this.workService.repo.bindingForTask(request.taskId))
+        if (isGatewayBotTaskId(request.taskId))
           throw new Error("独立 Bot 模式已移除，历史 Bot 执行仅供查看。");
-        const blocked = this.workService.checkTaskInput(request.taskId, request.userMessageId);
-        if (blocked) throw new Error(blocked);
       },
-      providerAuthorityGuarded: taskId => Boolean(this.workService.repo.bindingForTask(taskId)),
       beforeModelRequest: taskId => {
-        if (isGatewayBotTaskId(taskId) || this.workService.repo.bindingForTask(taskId))
+        if (isGatewayBotTaskId(taskId))
           throw new Error("独立 Bot 模式已移除，历史 Bot 执行仅供查看。");
       },
       resumeAllowed: taskId => {
         // Keep Ordinary recovery, but do not resurrect the removed Bot mode's
         // workers or legacy Gateway sessions through the shared Durable engine.
-        return !isGatewayBotTaskId(taskId) && !this.workService.repo.bindingForTask(taskId);
+        return !isGatewayBotTaskId(taskId);
       },
       mcpSelection: task => task.id === DOTS_TASK_ID ? [] : this.durableAssembly(task).mcpFilter.enabled,
       toolAllowed: (task, name) => this.durableToolAllowed(task, name),
@@ -1732,10 +1671,9 @@ export class AgentService {
             this.latestAutomaticRecall = { ...receipt, at: Date.now(), taskId: task.id };
           },
           enabled: () => task.id === DOTS_TASK_ID ? this.dotsMemoryMode() !== "off" : this.settingsStore.read().memoryEnabled,
-          supplementalEvidence: () => [...this.libraryWorkspaceContext.projectionSources(task.id),
-            ...new WorkCollaborationContext(this.workService).sources(task.id)],
+          supplementalEvidence: () => this.libraryWorkspaceContext.projectionSources(task.id),
           validateEvidenceAccess: access => access.kind === "work-collaboration"
-            ? new WorkCollaborationContext(this.workService).validate(task.id, access)
+            ? false
             : this.libraryWorkspaceContext.validateEvidenceAccess(task.id, access),
           scope: () => resolveTaskMemoryScope(task.id, this.db.getTask(task.id)),
         };
@@ -1891,12 +1829,12 @@ export class AgentService {
    * interactive Goal rules are only injected into conversations the user actually drives. */
   private conversationGoalPrompt(taskId: string): string {
     const goal = this.liveConversationGoal(taskId);
-    const original = goal && this.workService.repo.getGoalSource(goal.id);
+    const original = goal && this.goalStore.repo.getGoalSource(goal.id);
     return renderConversationGoalSection(goal, original?.text) ?? "";
   }
 
   private liveConversationGoal(taskId: string): ConversationGoalDto | null {
-    if (this.workService.repo.bindingForTask(taskId)) return null;
+    if (this.goalStore.repo.bindingForTask(taskId)) return null;
     try {
       return this.conversationGoals.getLive(taskId) ?? null;
     } catch {
@@ -1934,7 +1872,7 @@ export class AgentService {
         learned: this.skillsService.getLearnedSkillMetadataForFile(filePath) });
     }
     const goal = this.liveConversationGoal(request.taskId);
-    const work = goal?.status === "active" ? this.workService.getWork(goal.id) : undefined;
+    const work = goal?.status === "active" ? this.goalStore.getWork(goal.id) : undefined;
     const goalOwner = continuation
       ? { goalId: continuation.workId, intentRevision: continuation.intentRevision }
       : work && work.lifecycle === "active" ? { goalId: work.workId, intentRevision: work.intentRevision } : undefined;
@@ -2043,8 +1981,6 @@ export class AgentService {
     const policy = createDurableToolPolicy({ taskId: task.id, taskRoot: cwd, getPermissionMode,
       interactions: this.conversationInteractions, failures: this.executionFailures, attempts: this.executionAttempts,
       providerIds, getPolicy, effectRecovery, ensureRuntimeReady: id => this.runtimeRequirements.ensureProviderReady(id),
-      admitWorkAction: input => this.workService.admitTaskAction(task.id, input),
-      settleWorkAction: receipt => this.workService.settleTaskNativeAction(task.id, receipt),
       toolAllowed: name => this.durableToolAllowed(this.db.getTask(task.id) ?? task, name) });
     const skillPaths = this.expertSkillPaths(task.id, this.expertBindings.active(task.id)?.sourceExpertId ?? task.expertId, this.expertConnectorIds(task.id));
     const domain = await durableDomainTools(this.sessionExtensions.durableExtensions({
@@ -2142,7 +2078,6 @@ export class AgentService {
       ...createDurableSubagentTools({ taskId: task.id, cwd, models: this.durableModels!, permissionMode: getPermissionMode,
         observedUsage: id => this.taskDiagnostics.usageForConversation(task.id, id),
         ...(workflowSettings && (await import("./PstackDispatch")).pstackSubagentOptions(task.id, () => loadPstackSettings(getMyBuddyDir()))),
-        workBinding: () => this.workService.repo.bindingForTask(task.id),
         readOnlyWorkspace: readOnlyTag,
         allowGitBranchOrWorktree: () => !readOnlyTag,
         workspaceNotes: () => [new WorkspaceNotesService(this.db).forSubagent(task.id)].filter(Boolean).join("\n\n"),
@@ -2211,7 +2146,6 @@ export class AgentService {
         ![...codingReadTools, "pstack_workflow", "pstack_delegate", "subagent", "subagent_list", "request_user_input"].includes(name)) return false;
     if (isPstackForegroundTool(name) && !this.pstackActive(task)) return false;
     if (["pstack_decision_append","pstack_eval_save"].includes(name) && !this.durableToolAllowed(task, "write")) return false;
-    if (!workExecutionToolAllowed(name, () => this.workService.repo.bindingForTask(task.id))) return false;
     if (BUILTIN_CAPABILITY_TOOLS["office-use"].includes(name) && this.builtinCapabilities.config().officeUse?.enabled === false) return false;
     if (BUILTIN_CAPABILITY_TOOLS["drawio-use"].includes(name)) {
       if (this.builtinCapabilities.config().drawioUse?.enabled === false) return false;
@@ -2376,9 +2310,7 @@ export class AgentService {
     assertSingleExpertId(request.expertId);
     const cwd = prepareTaskWorkspace(this.db, this.taskWorkspace, this.executionFailures, request.taskId, request.assistantMessageId,
       () => this.resolveTaskExecutionWorkspaceCwd(request.taskId));
-    const binding = this.workService.repo.bindingForTask(request.taskId);
-    if (binding) this.botExpertBindings.install(binding);
-    else this.expertBindings.ensureLegacy(request.taskId);
+    this.expertBindings.ensureLegacy(request.taskId);
     const task = this.db.getTask(request.taskId);
     if (!task) throw new Error("任务不存在");
     await this.dotsActions?.captureCommitBase(task.id, request.userMessageId, async () => {
@@ -2448,8 +2380,7 @@ export class AgentService {
   }
 
   async runGatewayTurn(request: GatewayBotTurnRequest): Promise<string> {
-    if (!isGatewayConversation(request.taskId) || request.taskId !== assignedGatewayConversation(this.db.connection, request.gatewayOrigin)
-      || this.workService.repo.bindingForTask(request.taskId)) {
+    if (!isGatewayConversation(request.taskId) || request.taskId !== assignedGatewayConversation(this.db.connection, request.gatewayOrigin)) {
       throw new Error("历史 Bot 渠道绑定仅供查看，不能转换为新的渠道对话。");
     }
     if (!this.durableBots) throw new Error("执行服务尚未初始化");
@@ -3857,7 +3788,7 @@ export class AgentService {
     const learned = this.skillsService.getLearnedSkillMetadataForFile(skill.filePath);
     if (!frozen && !learned && !this.skillsService.hasLearnedSkillProvenance(skill.filePath)) return true;
     const id = frozen?.id ?? learned?.skillId ?? skill.id ?? basename(directory);
-    return createBotComposerSkillAccess({ identity: { botId: context.botId ?? "", shared: !context.botId },
+    return createComposerSkillAccess({ identity: { botId: context.botId ?? "", shared: !context.botId },
       current: skillId => this.skillsService.getLearnedSkillRevisionSource(skillId),
       runnable: () => true,
       scopeAllowed: source => this.learnedSkillScopeAllowed(source, context),
@@ -3907,33 +3838,18 @@ export class AgentService {
     );
   }
 
-  private runtimeBotId(taskId?: string): string | undefined {
-    if (!taskId) return;
-    const binding = this.db.connection.prepare(`SELECT b.bot_id,b.work_id FROM work_execution_bindings b
-      JOIN works w ON w.work_id=b.work_id AND w.user_id=?
-      WHERE b.task_id=? AND b.invalidated_at IS NULL AND b.owner_epoch=w.owner_epoch
-        AND b.intent_revision=w.intent_revision AND b.input_snapshot_id=w.input_snapshot_id
-      ORDER BY b.admitted_at DESC,b.rowid DESC LIMIT 1`).get(LOCAL_USER_ID, taskId) as { bot_id: string; work_id: string } | undefined;
-    if (binding) return botWorkHasSharedOrigin(this.db, binding.work_id)
-      || Boolean(this.db.connection.prepare("SELECT 1 FROM work_teams WHERE work_id=?").get(binding.work_id)) ? undefined : binding.bot_id;
-    if (this.db.connection.prepare("SELECT 1 FROM work_execution_bindings WHERE task_id=? LIMIT 1").get(taskId)) return;
-    return this.botRegistry.resolveBotByChannel("desktop", JSON.stringify([LOCAL_USER_ID, taskId]))?.botId;
+  private runtimeBotId(_taskId?: string): string | undefined {
+    return undefined;
   }
 
   private ownedInstalledSkills() {
-    const skills = this.skillsService.listInstalled();
-    for (const bot of this.botRegistry.listBots(LOCAL_USER_ID))
-      skills.push(...this.skillsService.listInstalled(undefined, [], { botId: bot.botId }));
-    return [...new Map(skills.map(skill => [skill.id, skill])).values()];
+    return this.skillsService.listInstalled();
   }
 
   private ownedSkillContext(id: string): { botId?: string } {
     const installed = this.ownedInstalledSkills().find(skill => skill.id === id || skill.name === id);
     const learned = installed?.filePath && this.skillsService.getLearnedSkillMetadataForFile(installed.filePath);
-    if (learned && learned.scopeType === "bot") {
-      if (!learned.scopeId || this.botRegistry.getBot(learned.scopeId)?.userId !== LOCAL_USER_ID) throw new Error("技能不属于当前用户的 Bot");
-      return { botId: learned.scopeId };
-    }
+    if (learned && learned.scopeType === "bot" && learned.scopeId) return { botId: learned.scopeId };
     return {};
   }
 
@@ -4785,8 +4701,7 @@ export class AgentService {
             const current = this.db.getTask(taskId);
             return this.memoryPipeline.turns.canExtractTask(taskId)
               && current?.projectId === task?.projectId && current?.spaceId === task?.spaceId && sourcesExist()
-              && JSON.stringify(botMemorySource(this.db, taskId) ?? null) === sourceIdentity
-              && (!botSource || this.workHostAuthority.isAuthority());
+              && JSON.stringify(botMemorySource(this.db, taskId) ?? null) === sourceIdentity;
           };
           this.memoryPipeline.beginL1(pendingTurns);
           this.notifyMemoryChanged({ scope: "settings" });
@@ -4796,7 +4711,7 @@ export class AgentService {
             const id = settings.getDefaultModel();
             const defaultModelId = provider && id ? `${provider}/${id}` : this.settingsStore.read().defaultModelId;
             const modelId = taskId === DOTS_TASK_ID ? this.configuredDotsModelId()
-              : (botSource ? this.botSettings.get(botSource.bot_id).modelId : task?.modelId) || defaultModelId;
+              : task?.modelId || defaultModelId;
             // Historical chats can reference a retired model. Background extraction
             // may use the current enabled default without changing that chat's model.
             const model = capturedModel ?? (modelId ? await this.resolveEnabledModel(modelId, settings) : undefined)
@@ -5908,8 +5823,6 @@ export class AgentService {
   dispose(): void {
     this.goalContinuations?.dispose();
     this.builtinCapabilities.speechStreams.close();
-    this.workService.scheduler.stop();
-    this.workHostAuthority.stop();
     this.stopDiagnosticObservation();
     this.memoryDisposed = true;
     for (const timer of this.memoryBatchTimers.values()) clearTimeout(timer);

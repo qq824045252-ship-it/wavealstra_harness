@@ -10,8 +10,6 @@ import { isGatewayConversation } from "../../gateway/GatewayConversation";
 import { DEFAULT_WELCOME_MODE, defaultModePresetId } from "../../../shared/mode-profile";
 import type { GatewayBotTurnRequest } from "../../gateway/GatewayAgentTurn";
 import { importGatewayAttachments } from "../../gateway/GatewayMedia";
-import { WorkExecutionMetricsStore } from "../work/WorkExecutionMetrics";
-import { recordCollaborationExecutionStarted } from "../work/BotCollaborationExecutionFacts";
 import { createHash } from "node:crypto";
 import { existsSync, statSync, readFileSync, rmSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -57,7 +55,6 @@ import { durableContentText } from "./DurableHistoryProjection";
 import { DurableMcp } from "./DurableMcp";
 import type { ExternalEffectRecovery } from "./DurableEffectRecovery";
 import { DurableStorageOwnedError } from "./DurableStorageLease";
-import type { WorkExecutionBindingDto } from "../../../shared/bot-work";
 import { snapshotWorkspace } from "../../workspace/WorkspaceService";
 import { AgentDoc, LiveDoc, SessionFailed, type Cursor, type EntryRecord, type SubmissionId, type SubmissionRecord } from "@earendil-works/pi-durable";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
@@ -215,9 +212,7 @@ export class DurableBotService {
   private resumeAdmission?: ResumeAdmission;
   /** Last startup drain outcome: delivered means open+resume was handed over, not that native work finished. */
   lastResumeReport?: ResumeAdmissionReport;
-  private readonly workMetrics: WorkExecutionMetricsStore;
   constructor(private readonly options: DurableBotServiceOptions) {
-    this.workMetrics = new WorkExecutionMetricsStore(options.db.connection);
     options.db.connection.exec(`CREATE TABLE IF NOT EXISTS durable_bot_bindings (
       task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
       backend TEXT NOT NULL CHECK(backend = 'pi-durable'), directory TEXT NOT NULL UNIQUE, cwd TEXT NOT NULL)`);
@@ -691,15 +686,14 @@ export class DurableBotService {
             this.projectCompletedToolArtifacts(taskId, entries, { snapshot: previousSnapshot, cwd, messageWorkspaces });
           }
         },
-        onResponse: (message, info) => { this.workMetrics.response(taskId, message, info); this.options.onResponse?.(taskId, message, info); },
+        onResponse: (message, info) => { this.options.onResponse?.(taskId, message, info); },
         onRequest: info => this.options.onRequest?.(taskId, info),
         onGoalToolResult: (identity, tool) => this.options.onGoalToolResult?.(taskId, identity, tool),
         beforeProviderRequest: () => {
           this.options.beforeModelRequest?.(taskId);
-          recordCollaborationExecutionStarted(this.options.db.connection, taskId);
         },
         providerAuthorityGuarded: () => this.options.providerAuthorityGuarded?.(taskId) ?? false,
-        onProviderUsage: input => { this.workMetrics.usage(taskId, input); this.options.onProviderUsage?.(taskId, input); },
+        onProviderUsage: input => { this.options.onProviderUsage?.(taskId, input); },
         onTool: this.options.onTool,
         onGoalToolEvidence: this.options.onGoalToolEvidence ? (...args) => this.options.onGoalToolEvidence?.(taskId, ...args) : undefined,
         observedUsage: conversationId => this.options.observedUsage?.(taskId, conversationId) ?? { inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheHitRate: null },
@@ -726,7 +720,6 @@ export class DurableBotService {
         },
         instructions: () => this.options.instructions(db.getTask(taskId) ?? task),
         onSnapshot: snapshot => {
-          this.workMetrics.project(taskId, snapshot);
           // Projection only; this status is never consulted to resume or finish durable work.
           taskProjection.writeStatus(taskId, durableTaskStatus(snapshot));
           // 「最后活动时间」只有一个写入口：先让 DB 单调前进，再把库里的权威值回填给 UI。

@@ -11,6 +11,7 @@ import {
   type ConversationGoalUpdateRequest,
   type GoalCriterionDto,
   type GoalCriterionStatus,
+  type GoalCompletionObservation,
 } from "../../shared/conversation-goal";
 import type { ConversationGoalMutationResult } from "../../shared/conversation-runtime";
 import type {
@@ -23,8 +24,7 @@ import type {
 } from "../../shared/bot-work";
 import { DEFAULT_BOT_ID, LOCAL_USER_ID, isCriterionResolved, isRequiredCriterion } from "../../shared/bot-work";
 import type { ConversationExecutionContext } from "./ConversationExecutionContext";
-import type { GoalCompletionObservation } from "./work/WorkClosureMutations";
-import { DESKTOP_USER_GRANTS, WorkService } from "./work/WorkService";
+import { DESKTOP_USER_GRANTS, type GoalAuthority } from "./GoalAuthority";
 
 export interface GoalCallContext {
   actor?: WorkActor;
@@ -119,13 +119,29 @@ export class ConversationGoalService {
   }
 
   constructor(
-    private readonly work: WorkService,
+    private readonly work: GoalAuthority,
     private readonly emit: (patch: AgentUiPatch) => void,
     private readonly options: ConversationGoalServiceOptions = {},
   ) {}
 
-  get workService(): WorkService {
+  get goalStore(): GoalAuthority {
     return this.work;
+  }
+
+  getGoal(goalId: string): WorkDto | undefined {
+    return this.work.getWork(goalId);
+  }
+
+  listConversationIds(goalId: string): string[] {
+    return this.work.repo.listConversationIds(goalId);
+  }
+
+  listEvidence(goalId: string): import("../../shared/bot-work").WorkEvidenceDto[] {
+    return this.work.repo.listEvidence(goalId);
+  }
+
+  bindingForTask(taskId: string): boolean {
+    return Boolean(this.work.repo.bindingForTask(taskId));
   }
 
   modelActor(taskId: string): WorkActor {

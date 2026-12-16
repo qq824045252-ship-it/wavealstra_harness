@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { isDotsAutomaticInput, type DotsDelegation, type DotsReplyOrigin } from "../../shared/dots";
+import type { GoalCompletionObservation } from "../../shared/conversation-goal";
 
 export interface DotsGoalAcceptance {
   taskId: string;
@@ -21,7 +22,7 @@ export interface DotsGoalCompletion extends DotsGoalAcceptance {
   ownerEpoch: number;
   inputSnapshotId: string;
   evidenceRefs: string[];
-  observations: readonly import("../agent/work/WorkClosureMutations").GoalCompletionObservation[];
+  observations: readonly GoalCompletionObservation[];
 }
 
 export function dotsOriginalDestination(db: Database.Database, sourceMessageId: string): DotsGoalAcceptance["destination"] {

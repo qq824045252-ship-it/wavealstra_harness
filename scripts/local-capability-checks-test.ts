@@ -1,4 +1,4 @@
-import { withWorkShellRead } from "../src/main/agent/work/WorkShellRead";
+import { withWorkShellRead } from "../src/main/agent/durable/WorkShellRead";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";

@@ -563,7 +563,7 @@ try {
     await writeFile(join(closing.cwd, "proof.txt"), "实测记录");
     const created = goals.create({ taskId: closingTask, title: "Isolated closure", criteria: [{ text: "相关测试通过" }] });
     assert(created.ok);
-    const work = goals.workService.getWork(created.goal.id)!;
+    const work = goals.getGoal(created.goal.id)!;
     closureGuard = { workId: work.workId, expectedStateVersion: work.stateVersion, expectedIntentRevision: work.intentRevision, expectedOwnerEpoch: work.ownerEpoch };
     const closingRuntime = await closing.open();
     try {
@@ -583,10 +583,10 @@ try {
         assert.equal(revisedRequests, 1);
         assert.equal(obsoleteRequests, 0, "the provider must see the revised input before it can retry the old proposal");
       }
-      const final = goals.workService.getWork(work.workId)!;
+      const final = goals.getGoal(work.workId)!;
       assert.equal(final.lifecycle, scenario === "confirmed" ? "closed" : "active");
       assert.equal(final.criteria[0].status, scenario === "confirmed" ? "satisfied" : "pending");
-      const attestations = goals.workService.repo.listEvidence(work.workId).filter(item => item.kind === "user_attestation");
+      const attestations = goals.listEvidence(work.workId).filter(item => item.kind === "user_attestation");
       assert.deepEqual(attestations.map(item => [item.provenance, item.criterionIds]),
         scenario === "confirmed" ? [["user", [final.criteria[0].id]]] : []);
     } finally { await closingRuntime.close(); }

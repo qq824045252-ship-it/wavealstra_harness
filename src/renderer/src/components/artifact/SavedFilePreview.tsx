@@ -8,8 +8,9 @@ import OfficeDocumentView from "@/components/artifact/OfficeDocumentView";
 import { cadCraftExtension } from "@shared/cadcraft";
 import { isOfficeUseFile } from "@/lib/officeUseFile";
 import { useAppStore } from "@/store/appStore";
-import { previewManifestFor, type WorkFile } from "./workFileIdentity";
-import "./WorkFilePreview.css";
+import { previewManifestFor, type SavedFile } from "./savedFileIdentity";
+import "./SavedFileCards.css";
+import "./SavedFilePreview.css";
 
 const PdfViewer = lazy(() => import("@/components/artifact/PdfViewer"));
 const languageFor = (name: string): string => {
@@ -18,8 +19,8 @@ const languageFor = (name: string): string => {
 };
 
 /** The saved identity is independent of the selected ordinary Task and mutable source path. */
-export default function WorkFilePreview({ file, target, onClose, cardControlled = false, id, panel }: {
-  file: WorkFile;
+export default function SavedFilePreview({ file, target, onClose, cardControlled = false, id, panel }: {
+  file: SavedFile;
   target: string;
   onClose?: () => void;
   cardControlled?: boolean;

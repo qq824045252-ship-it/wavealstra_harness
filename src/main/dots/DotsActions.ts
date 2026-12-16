@@ -48,8 +48,8 @@ export class DotsActions extends DotsActionHost {
       },
       goal: (taskId, goalId) => {
         const goals = agent.getConversationGoals();
-        if (!goals.workService.repo.listConversationIds(goalId).includes(taskId)) return;
-        const work = goals.workService.getWork(goalId);
+        if (!goals.listConversationIds(goalId).includes(taskId)) return;
+        const work = goals.getGoal(goalId);
         return work ? goals.toGoal(work, taskId) : undefined;
       },
       version: taskId => agent.dotsInputVersion(taskId),

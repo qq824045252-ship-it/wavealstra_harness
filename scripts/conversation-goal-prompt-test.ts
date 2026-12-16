@@ -53,7 +53,7 @@ const prompt = async (taskId: string): Promise<string> => {
 const lastPromptHasGoalSection = (instructions: string): boolean => instructions.includes("## 对话 Goal");
 
 const work = (id: string) => {
-  const current = agent.getConversationGoals().workService.getWork(id);
+  const current = agent.getConversationGoals().getGoal(id);
   assert(current, "Goal 应存在");
   return current;
 };

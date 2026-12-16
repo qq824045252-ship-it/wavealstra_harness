@@ -1,5 +1,5 @@
 import type { GatewayDotsBindings } from "./GatewayDotsBindings";
-import type { GatewayBotOrigin } from "../agent/work/BotTurnOrigins";
+import type { GatewayBotOrigin } from "./GatewayBotOrigin";
 import type { AppDatabase } from "../db/AppDatabase";
 import type { GatewayEventDto } from "../../shared/agent-ipc";
 

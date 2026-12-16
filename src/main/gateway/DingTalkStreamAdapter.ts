@@ -1,5 +1,5 @@
 import { extname } from "node:path";
-import { deliveryFileBytes } from "../agent/work/WorkDeliveryArtifacts";
+import { deliveryFileBytes } from "./DeliveryFiles";
 import { assertGatewayWorkSend, workRequestSignal, GatewayWorkNotSentError, type GatewayWorkSendInput, type GatewayWorkSendResult } from "./work-outbound";
 import { gatewayInboundAccepted, type ChannelAdapter, type ChannelConfig, type GatewayInboundHandler } from "./channels";
 import { GatewayReplyNotSentError, type GatewayReplyRestoreInput, type GatewayRouteCodec, type GatewayReplyRoute } from "./GatewayReply";

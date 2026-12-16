@@ -28,7 +28,7 @@ import { canNativeDrag, startNativeFileDrag } from "@/lib/nativeFileDrag";
 import { openDotsTask } from "@/lib/taskNavigation";
 import type { SavedArtifactTab } from "@/store/app/slices/workbench";
 
-const WorkFilePreview = lazy(() => import("../pages/WorkFilePreview"));
+const SavedFilePreview = lazy(() => import("./SavedFilePreview"));
 
 function ArtifactPanelFrame({ children }: { children: ReactNode }): React.JSX.Element {
   const width = useAppStore(s => s.panelWidth);
@@ -303,7 +303,7 @@ export default function ArtifactPanel(): React.JSX.Element | null {
 function SavedFilePanel({ entry, blocked }: { entry: SavedArtifactTab; blocked: boolean }): React.JSX.Element {
   const { file, sourceTask } = entry;
   const [error, setError] = useState("");
-  return <WorkFilePreview
+  return <SavedFilePreview
     target={file.snapshotPath}
     file={{ ref: file.snapshotPath, name: file.name, previewManifestPath: file.manifestPath }}
     panel={{ blocked, actions: sourceTask.taskId !== DOTS_TASK_ID && <>

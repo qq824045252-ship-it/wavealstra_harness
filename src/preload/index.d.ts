@@ -169,17 +169,6 @@ import type {
   WorkspaceLibraryBindingRequest,
 } from "../shared/workspace-library-binding";
 import type { BlueprintApi } from "../shared/blueprint-ipc";
-import type {
-  WorkGraphAddEdgeRequest,
-  WorkGraphAddEdgeResult,
-  WorkGraphBenchmarkResult,
-  WorkGraphEdgeDto,
-  WorkGraphIntegrityReport,
-  WorkGraphListRequest,
-  WorkGraphObservability,
-  WorkGraphRemoveEdgeResult,
-  WorkGraphRepairPreview,
-} from "../shared/work-graph";
 import type { ConversationRuntimeApi } from "../shared/conversation-runtime";
 import type { CodeReviewApi } from "../shared/code-review";
 
@@ -229,24 +218,11 @@ export interface PreloadApi {
     mark: (name: string) => void;
   };
   blueprint: BlueprintApi;
-  workgraph: {
-    addEdge: (req: WorkGraphAddEdgeRequest) => Promise<WorkGraphAddEdgeResult>;
-    removeEdge: (id: string) => Promise<WorkGraphRemoveEdgeResult>;
-    listOutgoing: (req: WorkGraphListRequest) => Promise<WorkGraphEdgeDto[]>;
-    listIncoming: (req: WorkGraphListRequest) => Promise<WorkGraphEdgeDto[]>;
-    listRelated: (req: WorkGraphListRequest) => Promise<WorkGraphEdgeDto[]>;
-    checkIntegrity: () => Promise<WorkGraphIntegrityReport>;
-    previewRepair: (report: WorkGraphIntegrityReport) => Promise<WorkGraphRepairPreview>;
-    applyRepair: (preview: WorkGraphRepairPreview) => Promise<{ deletedEdges: number; deletedBindings: number }>;
-    observability: () => Promise<WorkGraphObservability>;
-    benchmark: () => Promise<WorkGraphBenchmarkResult>;
-  };
   conversationRuntime: ConversationRuntimeApi;
   speech: {
     cancel: (request: import("../shared/speech-stream").SpeechCancelRequest) => Promise<boolean>;
     onAudio: (listener: (event: import("../shared/speech-stream").SpeechAudioEvent) => void) => () => void;
   };
-  botWork: import("../shared/bot-work-ipc").BotWorkApi;
   setTheme: (theme: import("../shared/desktop-theme").AppThemeMode, palette?: import("../shared/desktop-theme").DesktopPalette) => void;
   onThemeRequest: (callback: () => void) => void;
   pickLocalFile: (editorPreview?: boolean) => Promise<WorkspaceFilePreviewDto | null>;

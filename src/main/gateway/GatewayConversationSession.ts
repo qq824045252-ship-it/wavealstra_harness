@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
-import type { GatewayBotOrigin } from "../agent/work/BotTurnOrigins";
+import type { GatewayBotOrigin } from "./GatewayBotOrigin";
 import { gatewayConversationId } from "./GatewayConversation";
 
 type Origin = Pick<GatewayBotOrigin, "channelId" | "connectionKey" | "chatId" | "senderId" | "messageId" | "personalMemoryBindingId">;

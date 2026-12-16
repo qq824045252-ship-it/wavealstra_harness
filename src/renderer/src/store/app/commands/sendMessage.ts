@@ -342,23 +342,6 @@ export function createSendMessageActions(
           externalAgentPin: updated.externalAgentPin,
         });
         taskPersistence = persisted;
-        if (materializedPlanId && persisted) {
-          void persisted
-            .then(async () => {
-              const result = await storeContext.getApi()?.workgraph?.addEdge?.({
-                fromType: "plan",
-                fromId: materializedPlanId!,
-                relation: "CONTAINS",
-                toType: "task",
-                toId: updated.id,
-              });
-              if (result && !result.ok)
-                console.warn("[ProjectPlan] failed to link task", result.error);
-            })
-            .catch((cause) =>
-              console.warn("[ProjectPlan] failed to persist/link task", cause),
-            );
-        }
       }
 
       const api = storeContext.getApi();

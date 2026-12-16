@@ -4,7 +4,7 @@ import type { ChannelAdapter, ChannelConfig, GatewayInboundDelivery, GatewayInbo
 import { gatewayWorkTargetSchema } from "./work-outbound";
 import { GatewayDeliveryJournal, type GatewayInboxEntry } from "./GatewayDeliveryJournal";
 import { GatewayReplyNotSentError, gatewayReplyRouteSchema } from "./GatewayReply";
-import type { GatewayBotOrigin } from "../agent/work/BotTurnOrigins";
+import type { GatewayBotOrigin } from "./GatewayBotOrigin";
 
 import { GATEWAY_CAPABILITIES, type GatewayCapabilities } from "./GatewayCapabilities";
 export { GATEWAY_CAPABILITIES, type GatewayCapabilities } from "./GatewayCapabilities";

@@ -21,7 +21,7 @@ import {
   responseText,
   extractCandidates,
 } from "./MemoryCandidateExtraction";
-import { resolveAssistantScopeChain, resolveWorkMemoryScope } from "./AssistantMemoryScopes";
+import { resolveAssistantScopeChain } from "./AssistantMemoryScopes";
 import { gatewayDotsMemorySource, hasGatewayDotsMemory } from "../gateway/GatewayDotsBindings";
 import { isGatewayConversation } from "../../shared/gateway-task";
 import { botMemorySource, botMemoryTextEligible, botMemoryConversationOnly, botMemoryWriteEvidenceAllowed, botMemoryAutomaticBoundary, botPeerMemoryInput } from "./BotMemorySource";
@@ -208,8 +208,6 @@ export class MemoryService {
   /** Default durable scope for an Agent write: Project > Workspace > Task. Global requires explicit selection. */
   inferAgentScope(taskId: string): { scopeType: MemoryScopeType; scopeId?: string } {
     if (isGatewayConversation(taskId)) return { scopeType: "task", scopeId: taskId };
-    const work = this.workMemoryScope(taskId);
-    if (work) return { scopeType: "work", scopeId: work.work_id };
     const conversation = botMemorySource(this.db, taskId);
     if (conversation?.shared) return { scopeType: "conversation", scopeId: taskId };
     if (conversation?.team_id) return { scopeType: "team", scopeId: conversation.team_id };
@@ -316,7 +314,7 @@ export class MemoryService {
 
   create(request: MemoryCreateRequest, revisionReason?: string): MemoryRecordDto {
     if (request.sourceTaskId && request.sourceType === "agent"
-      && (isGatewayConversation(request.sourceTaskId) || this.workMemoryScope(request.sourceTaskId) || this.channelBotId(request.sourceTaskId))
+      && (isGatewayConversation(request.sourceTaskId) || this.channelBotId(request.sourceTaskId))
       && !this.canPromoteFromTask(request.sourceTaskId, request.scopeType, request.scopeId)) {
       throw new Error("记忆写入范围不属于当前 Bot、团队、项目或 Work");
     }
@@ -606,17 +604,13 @@ export class MemoryService {
 
   canPromoteFromTask(taskId: string, targetScopeType: MemoryScopeType, targetScopeId?: string): boolean {
     if (isGatewayConversation(taskId)) return targetScopeType === "task" && targetScopeId === taskId;
-    const work = this.workMemoryScope(taskId);
-    if (work) return (targetScopeType === "task" && targetScopeId === taskId)
-      || (targetScopeType === "work" && targetScopeId === work.work_id)
-      || (!work.shared && targetScopeType === "project" && Boolean(work.project_id) && targetScopeId === work.project_id);
     const conversation = botMemorySource(this.db, taskId);
     if (conversation) return (targetScopeType === "conversation" && targetScopeId === taskId)
       || (!conversation.shared && targetScopeType === (conversation.team_id ? "team" : "bot") && targetScopeId === (conversation.team_id ?? conversation.bot_id));
     const channelBotId = this.channelBotId(taskId);
     if (channelBotId) return (targetScopeType === "bot" && targetScopeId === channelBotId)
       || (targetScopeType === "task" && targetScopeId === taskId);
-    if (["bot", "team", "conversation", "work"].includes(targetScopeType)) return false;
+    if (["bot", "team", "conversation"].includes(targetScopeType)) return false;
     const task = this.db.getTask(taskId);
     if (!task) return false;
     if (targetScopeType === "global") return targetScopeId == null;
@@ -1452,19 +1446,14 @@ export class MemoryService {
   private canMutateFromTask(taskId: string, memory: MemoryRecordDto): boolean {
     if (this.isCapturedSnapshot(memory.id)) return false;
     if (isGatewayConversation(taskId)) return memory.scopes.length === 1 && this.canPromoteFromTask(taskId, memory.scopes[0].scopeType, memory.scopes[0].scopeId);
-    const work = this.workMemoryScope(taskId);
     const conversation = botMemorySource(this.db, taskId);
-    const botId = work || conversation?.team_id || conversation?.shared ? undefined : this.channelBotId(taskId);
-    if (!work && !botId && !conversation) return true;
+    const botId = conversation?.team_id || conversation?.shared ? undefined : this.channelBotId(taskId);
+    if (!botId && !conversation) return true;
     // A retained local scope does not grant permission to rewrite the same atom
     // after it has been promoted to shared/project/global memory.
     return memory.scopes.length > 0 && memory.scopes.every(scope =>
       (scope.scopeType === "task" && scope.scopeId === taskId)
-      || (work && scope.scopeType === "work" && scope.scopeId === work.work_id)
-      || (work && !work.shared && memory.scopes.length === 1 && memory.sourceType === "agent" && Boolean(memory.sourceTaskId)
-        && this.workMemoryScope(memory.sourceTaskId!)?.work_id === work.work_id
-        && scope.scopeType === "project" && Boolean(work.project_id) && scope.scopeId === work.project_id)
-      || (!work && scope.scopeType === "bot" && scope.scopeId === botId)
+      || (scope.scopeType === "bot" && scope.scopeId === botId)
       || (conversation && scope.scopeType === "conversation" && scope.scopeId === taskId)
       || (conversation?.team_id && scope.scopeType === "team" && scope.scopeId === conversation.team_id));
   }
@@ -1485,11 +1474,9 @@ export class MemoryService {
     return row?.bot_id ?? botMemorySource(this.db, taskId)?.bot_id;
   }
 
-  private workMemoryScope(taskId: string) { return resolveWorkMemoryScope(this.db, taskId); }
-
   private isAssistantMemoryContext(request: MemorySearchRequest): boolean {
     return Boolean(request.botId || request.teamId || request.conversationId || request.workId
-      || (request.taskId && (this.workMemoryScope(request.taskId) || this.channelBotId(request.taskId))));
+      || (request.taskId && this.channelBotId(request.taskId)));
   }
 
   private recallVisibility(request: MemorySearchRequest, chain: ReturnType<MemoryService["resolveScopeChain"]>) {
@@ -1527,7 +1514,7 @@ export class MemoryService {
   }
 
   resolveScopeChain(request: MemorySearchRequest) {
-    return resolveAssistantScopeChain(this.db, request, taskId => this.channelBotId(taskId));
+    return resolveAssistantScopeChain(this.db, request);
   }
 
   bestMatchedScope(memory: MemoryRecordDto, chain: Array<{ scopeType: MemoryScopeType; scopeId?: string; distance: number }>) {
@@ -1544,9 +1531,6 @@ export class MemoryService {
     const conversation = botMemorySource(this.db, ctx.taskId);
     if (conversation) return scopeType === "conversation" || conversation.shared ? { scopeType: "conversation", scopeId: ctx.taskId }
       : { scopeType: conversation.team_id ? "team" : "bot", scopeId: conversation.team_id ?? conversation.bot_id };
-    const work = this.workMemoryScope(ctx.taskId);
-    if (work) return !work.shared && scopeType === "project" && work.project_id ? { scopeType: "project", scopeId: work.project_id }
-      : { scopeType: "work", scopeId: work.work_id };
     if (this.channelBotId(ctx.taskId)) return { scopeType: "task", scopeId: ctx.taskId };
     if (scopeType === "global") return { scopeType: "global" };
     if (scopeType === "project") {

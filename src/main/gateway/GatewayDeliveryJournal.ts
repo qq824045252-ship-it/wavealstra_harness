@@ -9,7 +9,7 @@ import type { GatewayInboundMessage } from "./channels";
 import { GATEWAY_MEDIA_LIMITS } from "./GatewayMedia";
 import { gatewayReplyRouteSchema, type GatewayReplyRoute } from "./GatewayReply";
 import { gatewayWorkTargetSchema, type GatewayWorkTarget } from "./work-outbound";
-import type { GatewayBotOrigin } from "../agent/work/BotTurnOrigins";
+import type { GatewayBotOrigin } from "./GatewayBotOrigin";
 
 type InboxStatus = "pending" | "running" | "reply_pending" | "completed" | "blocked" | "unknown";
 type OutboxStatus = "pending" | "sending" | "sent" | "blocked" | "failed" | "unknown";

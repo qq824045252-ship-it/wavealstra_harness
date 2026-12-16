@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
-import { gatewayBotOriginSchema, type GatewayBotOrigin } from "../agent/work/BotTurnOrigins";
+import { gatewayBotOriginSchema, type GatewayBotOrigin } from "./GatewayBotOrigin";
 import type { GatewayInboundMessage } from "./channels";
 
 type PrivateSource = Pick<GatewayBotOrigin, "channelId" | "connectionKey" | "chatId" | "senderId" | "messageId" | "audience">;

@@ -12,7 +12,7 @@ export { createIdempotencyGuard, isAllowedUser } from "./GatewayRateLimiter";
 export { GATEWAY_REDACTED } from "./GatewaySecrets";
 import { GatewayLifecycleManager } from "./GatewayLifecycleManager";
 import { GatewayDeliveryJournal } from "./GatewayDeliveryJournal";
-import type { GatewayBotOrigin } from "../agent/work/BotTurnOrigins";
+import type { GatewayBotOrigin } from "./GatewayBotOrigin";
 import { gatewayReplySecretCodec } from "./GatewayRouteCredentials";
 import { join } from "node:path";
 import { BrowserWindow } from "electron";

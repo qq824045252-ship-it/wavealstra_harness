@@ -303,7 +303,7 @@ try {
   await agent.resumePersistedTasks();
   await waitFor("重启把在途点火改为可见 debt", () => continuationOf(capGoalId).state === "deferred");
   assert.equal(continuationOf(capGoalId).deferReason, "restart");
-  const { GoalContinuationStore } = await import("../src/main/agent/work/GoalContinuationStore");
+  const { GoalContinuationStore } = await import("../src/main/agent/GoalContinuationStore");
   const reopenedLedger = new GoalContinuationStore(db.connection);
   assert.deepEqual(reopenedLedger.lastCheck(reopenedLedger.get(capGoalId)!), lastCheckBeforeRestart,
     "检查读取来自持久账本，重启停止原因应独立保留");

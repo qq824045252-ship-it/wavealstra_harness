@@ -32,6 +32,17 @@ export type GoalContinuationOrigin = {
   attempt: number;
 };
 
+/** Native observation accepted as Goal completion evidence. */
+export interface GoalCompletionObservation {
+  criterionId?: string;
+  sourceRef: string;
+  detail: string;
+  kind: "tool_receipt" | "inspection" | "user_attestation";
+  executionReceipt?: import("./native-execution-receipt").NativeExecutionReceipt;
+  checkIdentity?: import("./conversation-goal-activity").PstackCheckIdentity;
+  readVersion?: { target: string; outputHash: string };
+}
+
 /** Ledger projection shown on the Goal chip. The Work remains the completion authority. */
 export interface ConversationGoalContinuationDto {
   state: GoalContinuationState;
