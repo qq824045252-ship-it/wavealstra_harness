@@ -1,77 +1,17 @@
-import { DURABLE_ARTIFACT_ENTRY_KIND as DOTS_ARTIFACT_KIND, durableArtifactRegistrationSchema, durableRegisteredArtifact as registeredDotsArtifact } from "./DurableArtifactRegistration";
-import { dotsInputVersion, DotsIntentChanged } from "../../dots/DotsNativeIntent";
-import { appendDurableDotsReply } from "./DurableDotsReply";
-import { appendDurableDotsProactive } from "./DurableDotsProactive";
-import { DOTS_TASK_END, readDurableDotsTerminal } from "./DurableDotsWorker";
-import { PROJECT_VERIFY_TOOL } from "./DurableProjectVerification";
-import { DURABLE_TURN_LIMIT_MESSAGE } from "./DurableRunLimits";
-import { readDotsWorkerOutcome, recoverDotsNarrativeReply } from "../../dots/DotsWorkerOutcome";
-import { DOTS_TASK_ID, isDotsAutomaticInput, type DotsAssistantReply } from "../../../shared/dots";
-import { OFFICE_USE_TOOLS } from "../../../shared/office-use";
 import { withShellTerminalGuidance } from "./DurableShellTerminal";
-import { durableToolDiagnosticMessages } from "./DurableToolDiagnostics";
-import { emptyUsageEvidence, usagePresence, type ProviderUsageEvidence, type ProviderUsagePresence } from "../../../shared/provider-usage-evidence";
-import { supportsUsageObservation, withUsageEvidence } from "../../usage/provider-usage-evidence";
 import { createDurableArtifactRegistrationTool, withDurableArtifactRegistration } from "./DurableArtifactRegistration";
-import { withDurableToolCoordination } from "./DurableToolCoordination";
-import { withNativeToolOrigin } from "./DurableToolLifecycle";
-import { nativeExecutionSucceeded, nativeFileReadAttemptSchema, readNativeExecutionReceipt } from "../../../shared/native-execution-receipt";
-import { bindDotsConversationWorkspace, canRebindDurableWorkspace, migrateDurableWorkspace, WorkspaceMigrationBusyError } from "./DurableWorkspaceMigration";
-import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
-import { realpath } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { resolvedPathKey } from "../../platform/paths";
-import { isPathInsideOrEqual } from "../../task/TaskExecutionWorkspace";
-import { BACKGROUND_CONTEXT as ctx, type Context } from "@earendil-works/chord/context";
-import type { Models, Message, AssistantMessage } from "@earendil-works/pi-ai";
-import {
-  Harness, SessionFailed, StorageRequestError, NestedCallDoc, createRegistry, defineExtension, section, AgentDoc, LiveDoc, hook, CompactionTask, GenerationTask, ToolTask, defineDoc, InboxDoc,
-  type Conversation, type ConversationWatch, type ConversationView, type EntryRecord, type EnvTarget, type JsonObject,
-  type LiveState, type InboxState, type Storage, type TaskId, type ToolRegistration, type ToolTaskInput, type UserInput, type Cursor, type UsageState, type Submission, type ToolHooks, type EntryId, type HookApi,
-} from "@earendil-works/pi-durable";
+import { type Context } from "@earendil-works/chord/context";
+import { type EnvTarget, type ToolRegistration } from "@earendil-works/pi-durable";
 import { CodingTools, createReadTool } from "@earendil-works/pi-durable/tools";
 import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
 import { getPiImageProcessor } from "../../platform/pi-images";
-import { capabilityResultFromDetails } from "../../../shared/capability-result";
-import { searchReportFromDetails } from "../../../shared/web-search";
-import { consultReportFromDetails } from "../../../shared/multi-model-consult";
 import { DurableExecutionEnv } from "./DurableExecutionEnv";
-import type { ChatMessageDto, TaskHistoryTarget, TaskUserQuestionsDto, TaskUserQuestionsQuery } from "../../../shared/agent-ipc";
-import { durableHistoryIdentity } from "./DurableHistoryIdentity";
-import { summarizeToolInput } from "../../../shared/pi-event-mapper";
-import type { BotToolMode, DurableBotSnapshot, DurableHistoryBlock } from "../../../shared/durable-bot";
-import { seedDurableBranch, type DurableBranchSeed } from "./DurableTaskBranch";
-import type { DurableContextHook, DurableDomainTools } from "./DurableDomainTools";
-import { openDurableStorage } from "./DurableStorage";
-import type { DurableStorageLease } from "./DurableStorageLease";
-import { durableStorageOwnerState } from "./DurableStorageLease";
-import { durableCompletedTurns } from "./DurableTurnProjection";
-import { activityTimeOrUndefined, latestActivityTime } from "../../../../shared/src/activity-time";
 import { withMissingFileRecovery } from "./DurableMissingFile";
-import { createAgentSettingsManager, getAgentBashShellPath } from "../../agent-shell-settings";
+import { getAgentBashShellPath } from "../../agent-shell-settings";
 import { getMyBuddyDir } from "../../paths";
 import { createPlatformShellTools } from "../../platform/shell-tools";
-import { DurableHistoryProjection, assistantRow, durableToolStatus, nestedToolRow, toolMessageReceipt, durableContentText as contentText, type NestedCallDetail, type DurableInputMetadata, type DurableResponseSpeed } from "./DurableHistoryProjection";
-import { estimateTextTokens } from "../../../shared/token-format";
-import { identifyModelInvocation, requestTraceBoundary, setRequestTraceBoundary, withModelInvocationSettings } from "../ModelInvocationAdmission";
-import type { CacheTraceBoundary, CacheTraceOperation } from "../CacheRequestTracer";
-import { DurableSubagentIdentity, resolveDurableExecutionCwd } from "./DurableSubagents";
-import { recoverChildMeasurements } from "./DurableChildMeasurements";
-import { DurableEvidenceProjection, type DurableEvidenceOptions } from "./DurableEvidenceProjection";
-import { projectAnswerRule, type TurnAnswerRouting } from "./DurableAnswerRouting";
-import { projectToolImageWindow } from "./DurableToolImageWindow";
-import { startAnswerRoutingTiming, withAnswerRoutingTimings } from "../AnswerRoutingTimings";
-import { resolveDurableCompactionSettings } from "./context/CompactionPolicy";
-import type { DurableCompactionOutcome, DurableContextManagementOptions } from "./context/types";
-import type { ContextManagementEngine, ContextManagementStatusDto } from "../../../shared/context-management";
-import { ActiveDurableConversation, forkDurableConversation, resolveActiveDurableConversation, type DurableRegenerationInput, type DurableRegenerationState } from "./DurableConversationBranch";
-import { DurableConsultIdentity } from "./DurableConsultSession";
-import type { DiagnosticSource, ToolDiagnosticEvent } from "../../../shared/task-diagnostics";
-import { gatewayBotOriginSchema } from "../../gateway/GatewayBotOrigin";
-import { mergeContextUsage } from "../../usage/context-usage-merge";
-import { GenerationTiming, generationContentTokens } from "../../usage/generation-timing";
-import { deepseekCitationMarkdown } from "../../../shared/deepseek";
+import { resolveDurableExecutionCwd } from "./DurableSubagents";
 /**
  * Durable leaves the platform shell tool opt-in：Windows 额外暴露 PowerShell 的原生 argv 执行
  * （两个 Tag 都生效），Linux/macOS 复用 CodingTools 自带的 bash。
