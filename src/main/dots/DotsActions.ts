@@ -8,7 +8,6 @@ import { DotsFileWatches } from "./DotsFileWatches";
 import { DotsIntentChanged } from "./DotsNativeIntent";
 import type { AppDatabase } from "../db/AppDatabase";
 import type { GoalContinuationOrigin } from "../../shared/conversation-goal";
-import { TaskBoardRepository } from "../task/TaskBoardRepository";
 import type { AgentPromptRequest } from "../../shared/agent-ipc";
 import { type DotsDelegation } from "../../shared/dots";
 import { resolvedPathKey } from "../platform/paths";
@@ -23,8 +22,8 @@ export class DotsActions extends DotsActionHost {
   private controlRecovery?: Promise<void>;
 
   constructor(db: AppDatabase, agent: Agent & DiagnosticAgent, hooks: DotsActionHooks,
-    board = new TaskBoardRepository(db.connection), todos?: TodoInboxService) {
-    const core = { db, agent, hooks, board, todos: todos ?? new TodoInboxService({ fixture: db.connection }, {
+    todos?: TodoInboxService) {
+    const core = { db, agent, hooks, todos: todos ?? new TodoInboxService({ fixture: db.connection }, {
       read: () => ({ dotsTodoSettings: normalizeDotsTodoSettings(agent.getAppSettings().dotsTodoSettings) }),
       write: () => { throw new Error("请从设置页保存待办设置"); },
     }) } as unknown as DotsActionCore;

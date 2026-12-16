@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import type { AgentService } from "../agent/AgentService";
 import type { ToolDiagnosticEvent } from "../../shared/task-diagnostics";
 import type { AgentPromptRequest, SpaceDto, TaskDto } from "../../shared/agent-ipc";
-import type { BoardQuery } from "../../shared/task-board";
 import type { ConversationInteractionDto } from "../../shared/conversation-interaction";
 import { DOTS_TASK_ID, dotsLocalSpacePath, isDotsAutomaticInput, type DotsAssistantReply, type DotsDelegation, type DotsReplyOrigin } from "../../shared/dots";
 import { gatewayChannelForSpace, isGatewayConversation } from "../../shared/gateway-task";
@@ -20,7 +19,6 @@ import type { DotsActionReads } from "./DotsActionReads";
 import type { DotsActionControls } from "./DotsActionControls";
 import type { DotsActionDelegate } from "./DotsActionDelegate";
 import type { TodoInboxService } from "../todo/TodoInboxService";
-import type { TaskBoardRepository } from "../task/TaskBoardRepository";
 import type { AppDatabase } from "../db/AppDatabase";
 import type { DotsExecutionSelection } from "./DotsCapabilityRequirements";
 
@@ -80,7 +78,7 @@ export interface DotsActionInput {
   path?: string;
   text?: string;
   query?: string;
-  cursor?: BoardQuery["cursor"];
+  cursor?: { rank: number; at: number; id: string };
   offset?: number;
 }
 
@@ -103,7 +101,6 @@ export interface DotsActionCore {
   db: AppDatabase;
   agent: Agent & DiagnosticAgent;
   hooks: DotsActionHooks;
-  board: TaskBoardRepository;
   todos: TodoInboxService;
   followups: DotsFollowup;
   deferred: DotsDeferredRequirements;
@@ -226,7 +223,6 @@ export abstract class DotsActionHost {
   protected get db() { return this.core.db; }
   protected get agent() { return this.core.agent; }
   protected get hooks() { return this.core.hooks; }
-  protected get board() { return this.core.board; }
   protected get todos() { return this.core.todos; }
   protected get followups() { return this.core.followups; }
   protected get deferred() { return this.core.deferred; }

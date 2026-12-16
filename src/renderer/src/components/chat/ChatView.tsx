@@ -9,7 +9,7 @@ import "./ChatFindBar.css";
 import { buildCleanExportFilename, exportTaskToCleanMarkdown } from "@/lib/exportTaskMarkdown";
 import { DOTS_TASK_ID } from "@shared/dots";
 import { isGatewayConversation } from "@shared/gateway-task";
-import { openVisitedTask } from "@/lib/taskBoardVisits";
+import { openVisitedTask } from "@/lib/taskNavigation";
 import { DEFAULT_WELCOME_MODE } from "@shared/mode-profile";
 import TaskRecoveryNotice from "./TaskRecoveryNotice";
 import SessionHistoryRecoveryNotice from "./SessionHistoryRecoveryNotice";

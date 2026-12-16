@@ -3,7 +3,6 @@ import { defaultDotsMemoryLimits, dotsMemoryLimitFields, type DotsMemoryLimit, t
 import { dotsCapabilityOptions, dotsOperationEnabled, dotsOperations, dotsSummaryInterval, resolveDotsPreferences, type DotsOperation, type DotsSettings } from "@shared/dots-settings";
 import type { AppSettingsDto, ModelInfoDto, SpaceDto } from "@shared/agent-ipc";
 import { DOTS_TASK_ID, dotsLocalSpacePath } from "@shared/dots";
-import type { MailAccount } from "@shared/mail-domain";
 import { useAppStore } from "@/store/appStore";
 import AnswerRoutingTab from "./AnswerRoutingTab";
 import DotsGoogleSettings from "./DotsGoogleSettings";
@@ -33,7 +32,7 @@ const sections = ["调度", "提示词", "模型与记忆", "专属记忆", "读
 const residentGroups = [
   { id: "info", label: "信息与天气", items: ["天气", "用量", "IM 摘要"] },
   { id: "dev", label: "研发与运维", items: ["GitHub", "工作区卫生"] },
-  { id: "mail", label: "邮件与事务", items: ["Google", "RSS", "Dream", "邮箱与日历", "会前备忘", "未回音跟进", "到期台账"] },
+  { id: "mail", label: "邮件与事务", items: ["Google", "RSS", "Dream", "会前备忘", "未回音跟进", "到期台账"] },
   { id: "learn", label: "知识与节律", items: ["记忆园丁", "剪贴板", "专注统计", "晨报与复盘"] },
 ] as const;
 const residentCapabilities = residentGroups.flatMap(group => group.items);
@@ -81,34 +80,6 @@ function Switch({ label, subject, on, change }: {
   </button>;
 }
 
-/** 邮箱与日历：账号统一在侧栏「邮箱」模块维护，这里只读展示哪些账号允许 Dots 读取。 */
-function MailReadSettings({ accounts, unavailable }: {
-  accounts: MailAccount[] | null;
-  unavailable: boolean;
-}) {
-  const setPage = useAppStore(s => s.setPage);
-  const setSettingsOpen = useAppStore(s => s.setSettingsOpen);
-  return <SettingsSection title="邮箱与日历"
-    description="邮箱来自左侧「邮箱」模块。在那里给账号打开「允许 AI 读取」后，Dots 的会前备忘、未回音跟进、每日简报和对话里的常驻查询都能读到这封邮件；关闭后立刻不可见，读正文不会把邮件标为已读。">
-    {unavailable ? <p className="settings-row-desc">邮箱服务尚未就绪</p>
-      : accounts === null ? <p role="status">正在读取邮箱账号…</p>
-      : accounts.length === 0 ? <p className="settings-row-desc">还没有邮箱账号。在「邮箱」模块添加账号后，这里会显示每个账号是否允许 Dots 读取。</p>
-      : <>
-        {accounts.map(account => <div className="dots-google-account" key={account.id}>
-          <span>{account.label}（{account.email}）</span>
-          <span className={`resident-test-badge${account.allowDotsRead ? " is-pass" : ""}`}>
-            {account.allowDotsRead ? "允许 AI 读取" : "未开启"}
-          </span>
-        </div>)}
-        <p className="settings-row-desc">未开启「允许 AI 读取」的账号不会进入模型上下文。</p>
-      </>}
-    <div className="dots-memory-limits-actions">
-      <button type="button" className="btn" onClick={() => { setSettingsOpen(false); setPage("mailbox"); }}>打开邮箱设置</button>
-    </div>
-    <p className="settings-row-desc">邮箱默认每 10 分钟自动刷新一次，间隔与开关都在「邮箱设置 → 刷新」里；单个邮箱也可以在那里单独刷新。</p>
-  </SettingsSection>;
-}
-
 export default function DotsSettingsTab() {
   const [section, setSection] = useState<typeof sections[number]>(sections[0]);
   const [resident, setResident] = useState<string>("天气");
@@ -119,9 +90,6 @@ export default function DotsSettingsTab() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState("");
   const [error, setError] = useState("");
-  const [mailAccounts, setMailAccounts] = useState<MailAccount[] | null>(null);
-  const [mailUnavailable, setMailUnavailable] = useState(false);
-  const [mailReadable, setMailReadable] = useState(false);
 
   useEffect(() => {
     if (showScheduling) return;
@@ -135,19 +103,6 @@ export default function DotsSettingsTab() {
     void api.db.listSpaces().then(rows => { if (active) setSpaces(rows); }).catch(e => { if (active) setError(String(e)); });
     return () => { active = false; };
   }, [showScheduling]);
-
-  // 邮箱账号统一在侧栏「邮箱」模块维护：这里只读一次快照，供账号清单与侧栏指示灯使用。
-  useEffect(() => {
-    let active = true;
-    const mail = window.api?.mail;
-    if (!mail) { setMailUnavailable(true); return; }
-    void mail.snapshot().then(snapshot => {
-      if (!active) return;
-      setMailAccounts(snapshot.accounts);
-      setMailReadable(snapshot.accounts.some(account => account.allowDotsRead));
-    }).catch(() => { if (active) setMailUnavailable(true); });
-    return () => { active = false; };
-  }, []);
 
   async function save(label: string, patch: Partial<DotsSettings>) {
     setSaving(true);
@@ -230,7 +185,6 @@ export default function DotsSettingsTab() {
             case "Google": return prefs.google.gmail.accounts.length > 0 || prefs.google.calendar.accounts.length > 0;
             case "RSS": return prefs.rss.some(item => item.enabled);
             case "Dream": return prefs.dream.enabled;
-            case "邮箱与日历": return mailReadable;
             case "会前备忘": return prefs.meetingPrep.enabled;
             case "未回音跟进": return prefs.waitingFor.enabled;
             case "到期台账": return prefs.renewals.enabled;
@@ -279,7 +233,6 @@ export default function DotsSettingsTab() {
             <DotsMemoryGardenerSettings value={prefs.memoryGardener} onSave={next => save("记忆园丁设置", { memoryGardener: next })} /></Suspense>
           : resident === "GitHub" ? <Suspense fallback={<p role="status">正在加载 GitHub 设置…</p>}>
             <DotsGitHubSettings value={prefs.github} onSave={next => save("GitHub 设置", { github: next })} /></Suspense>
-          : resident === "邮箱与日历" ? <MailReadSettings accounts={mailAccounts} unavailable={mailUnavailable} />
           : resident === "会前备忘" ? <Suspense fallback={<p role="status">正在加载会前备忘设置…</p>}>
             <DotsMeetingPrepSettings value={prefs.meetingPrep} onSave={next => save("会前备忘设置", { meetingPrep: next })} /></Suspense>
           : resident === "未回音跟进" ? <Suspense fallback={<p role="status">正在加载未回音跟进设置…</p>}>

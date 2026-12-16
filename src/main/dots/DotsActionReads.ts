@@ -67,8 +67,10 @@ export class DotsActionReads extends DotsActionHost {
         ...this.delegationExcerpt(task.id, item.id, result.text, 1200, query), artifacts: artifacts.slice(0, 10) });
       if (hits.length === offset + 21) break;
     }
-    const page = this.board.page({view:"all", scope:input.spaceId, cursor:input.cursor}, Date.now(),
-      {taskId:input.targetTaskId,spaceIds:this.preferences.spaceIds});
+    const page = { rows: this.db.listTasks()
+      .filter(task => this.allowsSpace(task.spaceId) && (!input.spaceId || task.spaceId === input.spaceId))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map(task => ({ id: task.id, at: task.updatedAt, rank: task.updatedAt })), next: undefined };
     const delegated = new Set(links.map(item => item.id));
     const batch = page.rows.slice(0,4);
     const last = batch.at(-1);
@@ -285,7 +287,11 @@ export class DotsActionReads extends DotsActionHost {
     const current = checkScope();
 
     const summary = this.summary(current);
-    const progress = this.board.page({ view: "all" }, Date.now(), { taskId: current.id }).rows[0];
+    const progressTask = this.db.getTask(current.id);
+    const progress = summary.status === "waiting_input" && progressTask ? {
+      id: current.id, title: current.title, spaceId: current.spaceId ?? null, status: summary.status, updatedAt: current.updatedAt,
+      pinned: false, unread: false, wait: { kind: "input" as const }, at: Date.now(), rank: 0, planned: false,
+    } : undefined;
     const goals = this.agent.getConversationGoals().listByTask(current.id).map(({ id, title, description, status, criteria }) => ({
       id, title, description, status, criteria,
     }));

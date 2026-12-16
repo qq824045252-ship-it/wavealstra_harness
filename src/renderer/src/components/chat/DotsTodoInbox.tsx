@@ -15,7 +15,6 @@ import { useBlockNativeSurfaces } from "@/hooks/useBlockNativeSurfaces";
 import { DOTS_TASK_ID } from "../../../../shared/dots";
 import { useAppStore } from "@/store/appStore";
 import { resolveTodoJumpTarget } from "@/lib/wave1Navigation";
-import { Mailbox, useMailboxDelivery } from "./MailboxArt";
 import "./DotsActivity.css";
 import "./DotsTodoInbox.css";
 
@@ -38,7 +37,6 @@ export const OPEN_TODO_INBOX_EVENT = "dots-todo-inbox:open";
 export function DotsTodoInbox() {
   const id = useId();
   const popover = useRef<HTMLDivElement>(null);
-  const { artRef, deliver } = useMailboxDelivery();
   const known = useRef<Set<string>>(new Set());
   const seeded = useRef(false);
 
@@ -77,12 +75,11 @@ export function DotsTodoInbox() {
       if (!seeded.current) { seeded.current = true; return; }
       if (!animate || arrived.length === 0) return;
       setFresh(new Set(arrived.map((todo) => todo.id)));
-      await deliver();
       window.setTimeout(() => setFresh(new Set()), 1200);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "待办加载失败");
     }
-  }, [client, deliver, scope]);
+  }, [client, scope]);
 
   useEffect(() => { void load(false); }, [load]);
   useEffect(() => { setExpanded(new Set()); }, [scope]);
@@ -179,9 +176,6 @@ export function DotsTodoInbox() {
         }
       }}>
       <header className="dots-todo-inbox-head">
-        <div className="todo-mailbox-art" ref={artRef} aria-hidden="true">
-          <Mailbox invalid={counts.overdue} compact />
-        </div>
         <span className="dots-todo-inbox-title">
           <h2 id={`${id}-title`}>待办</h2>
           <small>{scope === "done"

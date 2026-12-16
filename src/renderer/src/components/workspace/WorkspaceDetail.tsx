@@ -1,4 +1,4 @@
-import { openVisitedTask } from "@/lib/taskBoardVisits";
+import { openVisitedTask } from "@/lib/taskNavigation";
 import { useBotWorkspaceNavigation, selectedWorkspaceRequest, clearWorkspaceRequest, openWorkspaceRequest, foregroundStatus } from "@/hooks/useBotWorkspaceNavigation";
 import type { WorkspaceRequestSelection } from "@/lib/workspace-request-selection";
 import { WorkspaceForegroundConversation } from "./WorkspaceForegroundConversation";

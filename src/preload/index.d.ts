@@ -195,7 +195,6 @@ export interface PreloadApi {
   /** GitHub 令牌来源与保存：明文只在主进程 safeStorage 里进出。 */
   dotsGitHubAuth: DotsGitHubAuthApi;
   /** 邮箱：聚合视图/正文/发信/AI 起草；凭据只回状态，不回明文。 */
-  mail: import("../shared/mail-ipc").MailApi;
   /** 到期台账（dots_renewals）。 */
   dotsRenewal: DotsRenewalApi;
   /** Dots 待办（收件箱）。捕获在主进程通知事务内完成，这里只读与动作。 */
@@ -543,8 +542,6 @@ export interface PreloadApi {
     compactDatabase: () => Promise<import("../shared/agent-ipc").StorageCompactResultDto>;
     listSpaces: () => Promise<SpaceDto[]>;
     listTasks: () => Promise<TaskDto[]>;
-    taskBoardPage: (query: import("../shared/task-board").BoardQuery) => Promise<import("../shared/task-board").BoardPage>;
-    taskBoardAction: (id: string, action: import("../shared/task-board").BoardAction) => Promise<void>;
     listExecutionFailures: (taskId: string) => Promise<import("../shared/execution-recovery").ExecutionFailureDto[]>;
     dismissExecutionFailure: (taskId: string, id: string) => Promise<boolean>;
     upsertSpace: (space: SpaceDto) => Promise<

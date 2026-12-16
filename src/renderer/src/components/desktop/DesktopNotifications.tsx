@@ -33,7 +33,7 @@ async function openActivationTarget(target: NotificationActivationTarget, signal
       } : undefined);
     }); break;
     // 「项目」模块已下线：历史通知不再跳项目详情，降级打开任务看板。
-    case "project": open(() => state.setPage("task-board")); break;
+    case "project": open(() => state.setPage("chat")); break;
     case "automation": open(() => state.setPage("automation")); break;
     case "runtime": state.setSettingsOpen(true, "extensions"); break;
     case "botConversation":

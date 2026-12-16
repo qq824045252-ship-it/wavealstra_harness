@@ -206,7 +206,6 @@ import { TaskTerminalService } from "./terminal/TaskTerminalService";
 import { AppDatabase } from "./db/AppDatabase";
 import { inspectDatabaseCompatibility } from "./db/database-compatibility";
 import { cleanLegacyBackups, compactDatabase, inspectMyBuddyStorage } from "./db/StorageHealthService";
-import { TaskBoardRepository } from "./task/TaskBoardRepository";
 import { DotsIpc, DOTS_TASK_ID } from "../shared/dots";
 import { DotsGoogleIpc, normalizeDotsGoogleRules, type DotsGoogleAccount, type DotsGoogleStatus } from "../shared/dots-google";
 import { DotsGoogleAccounts } from "./dots/DotsGoogleAccounts";
@@ -225,18 +224,14 @@ import { GitHubResident, clearStoredGitHubToken, gitHubTokenState, listUserGitHu
 import { ImapCaldavResident, readImapSecrets } from "./dots/residents/ImapCaldavResident";
 import { MeetingPrepResident } from "./dots/residents/MeetingPrepResident";
 import { SqliteWaitingStore, WaitingForResident } from "./dots/residents/WaitingForResident";
+import { formatFocusBriefing, formatUrgentTodos } from "./dots/briefing/BriefingFormats";
 import { scanMailWaiting } from "./dots/waiting-for/MailWaiting";
-import { formatActionableMails, formatFocusBriefing, formatMailBriefing, formatUrgentTodos } from "./dots/briefing/BriefingFormats";
-import { findActionableMails } from "./dots/briefing/MailActions";
 import { RenewalExpiryResident, SqliteRenewalStore } from "./dots/residents/RenewalExpiryResident";
 import { ImDigestResident, ImMessageBuffer } from "./dots/residents/ImDigestResident";
 import { FocusPulseResident, SqliteFocusStore } from "./dots/residents/FocusPulseResident";
 import { readActiveWindow } from "./platform/foreground-window";
 import { DailyBriefingResident, type BriefingSource } from "./dots/residents/DailyBriefingResident";
 import { DotsRenewalIpc } from "../shared/dots-renewals";
-import { createMailRuntime } from "./mail/MailRuntime";
-import type { MailService, MailDotsMail } from "./mail/MailService";
-import { registerMailIpc } from "./mail/registerMailIpc";
 import { DotsGitHubAuthIpc } from "../shared/dots-github-auth";
 import { DotsProactiveDelivery } from "./dots/DotsProactiveDelivery";
 import { DotsDiscoveryIpc, normalizeDreamSettings, normalizeRssSubscriptions, type DiscoveryItem } from "../shared/dots-discovery";
@@ -827,7 +822,6 @@ function createWindow(): void {
 
 function registerIpc(): void {
   registerFileDialogIpc();
-  const taskBoard = new TaskBoardRepository(db.connection);
   const todoInboxService = new TodoInboxService({ fixture: db.connection }, new AppSettingsStore());
   const notifyTodosChanged = (): void => broadcastToWindows(DotsTodoIpc.changed, { at: Date.now() });
   todoInboxService.setChangedListener(notifyTodosChanged);
@@ -874,7 +868,7 @@ function registerIpc(): void {
       sourceType:"task", sourceId:event.taskId, taskId:event.taskId,
       dedupeKey:`task:${event.taskId}:dispatch-failed`,
     }),
-  }, taskBoard, todoInboxService);
+  }, todoInboxService);
   const actions = dotsActions;
   const reporting = new DotsReporting(db.connection, () => agentService.isTaskBusy(DOTS_TASK_ID),
     (prompt, signal, onText) => agentService.generateDotsReport(prompt, signal, onText),
@@ -1061,22 +1055,15 @@ function registerIpc(): void {
     db: { query: <T,>(sql: string, params: readonly unknown[] = []): T[] => db.connection.prepare(sql).all(...params as never[]) as T[] } });
   const dotsGitHubResident = new GitHubResident({ settings: () => normalizeDotsSettings(dotsSettings()).github,
     token: () => resolveGitHubToken(getMyBuddyDir()) });
-  // 邮件统一走侧栏「邮箱」模块（MailService 直读本地库，覆盖 IMAP / Gmail / Outlook），
-  // Dots 不再自己连 IMAP；`dotsImap` 只剩 CalDAV 日历这一条老路径，账号表也只读 Dots 自己的配置。
-  // mail 服务在下方初始化，闭包按需取值。
-  let mailService: MailService | null = null;
   const dotsImap = new ImapCaldavResident({
     settings: () => normalizeDotsSettings(dotsSettings()).imap,
     secrets: () => readImapSecrets(getMyBuddyDir()),
   });
-  /** Dots 侧的邮件只读口：只覆盖邮箱模块里开了「允许 AI 读取」的账号，零网络请求。 */
-  const dotsMailList = (options: { limit?: number; folderKind?: "inbox" | "sent"; query?: string }): MailDotsMail[] =>
-    mailService?.listForDots(options) ?? [];
-  /** 交给对话工具与常驻能力的统一邮箱只读口（实现见 MailService.listForDots / readBodyForDots）。 */
+  /** Generic mailbox is retired; Dots mail modules remain but receive no mailbox-source rows. */
+  const dotsMailList = (_options: { limit?: number; folderKind?: "inbox" | "sent"; query?: string }): Array<{ id: string; subject: string; from: string; fromAddress: string; receivedAt: number; unread: boolean }> => [];
   const dotsMailboxReads = {
     list: (options?: { limit?: number; folderKind?: "inbox" | "sent"; query?: string }) => dotsMailList(options ?? {}),
-    readBody: async (query: { id?: string; subject?: string; query?: string }) =>
-      mailService?.readBodyForDots(query) ?? null,
+    readBody: async (_query: { id?: string; subject?: string; query?: string }) => null,
   };
   // 会前备忘的数据源：Google 日历/邮箱 + IMAP 邮件 + 待办收件箱。
   const preparedEvents = async (signal: AbortSignal) => {
@@ -1104,9 +1091,8 @@ function registerIpc(): void {
   const dotsMeetingPrep = new MeetingPrepResident({ settings: () => normalizeDotsSettings(dotsSettings()).meetingPrep,
     ports: {
       events: signal => preparedEvents(signal),
-      // 会前要看的相关邮件：直接从统一邮箱本地库按主题关键词取，不再现场连 IMAP。
-      mails: async query =>
-        dotsMailList({ query: query?.slice(0, 60), limit: 3 }).map(mail => ({ subject: mail.subject, from: mail.from })),
+      // Generic mailbox is retired; Dots meeting prep no longer injects mailbox rows.
+      mails: async () => [],
       // 记忆检索端口尚未接线：MemoryKernel 需要一个明确的只读检索口，接线前这里保持空数组。
       memories: async () => [],
       todos: async () => (await todoInboxService.listAsync({ statuses: ["inbox", "doing"], limit: 20 }))
@@ -1129,11 +1115,9 @@ function registerIpc(): void {
     ports: {
       sentMails: async () => {
         const settings = normalizeDotsSettings(dotsSettings()).waitingFor;
-        const mailbox = mailService?.dotsWaitingMailbox({ lookbackDays: settings.lookbackDays })
-          ?? { sent: [], inbox: [], selfAddresses: [] };
         return scanMailWaiting({ now: Date.now(),
           lookbackMs: settings.lookbackDays * 86_400_000,
-          sent: mailbox.sent, inbox: mailbox.inbox, selfAddresses: mailbox.selfAddresses,
+          sent: [], inbox: [], selfAddresses: [],
           ignoreRecipients: settings.ignoreRecipients });
       },
       reviewRequests: async () => [],
@@ -1169,19 +1153,6 @@ function registerIpc(): void {
     assertGoogleSettingsSender(event);
     return listUserGitHubRepos(getMyBuddyDir());
   });
-  // Dots 不再有自己的邮箱账号/密码表单：账号在侧栏「邮箱」模块管理，密码走 MailCredentialStore。
-  // ---------------------------------------------------------------- 邮箱（mail:*）
-  const mail = createMailRuntime({
-    db: db.connection,
-    settings: dotsSettings,
-    agent: agentService,
-    createTask: async input => (await todoInboxService.createAsync({ title: input.title, body: input.note })).id,
-    broadcast: broadcastToWindows,
-    onQuit: fn => app.once("before-quit", fn),
-  });
-  // 把统一邮箱服务交给上面的 Dots 常驻闭包：只有开了「允许 AI 读取」的账号会出现。
-  mailService = mail.service;
-  registerMailIpc({ ipcMain, service: mail.service, assertSender: assertGoogleSettingsSender });
   // #20 到期台账：#6 IM 消息进内存缓冲。
   const dotsRenewalStore = new SqliteRenewalStore(db.connection);
   const dotsRenewals = new RenewalExpiryResident({ settings: () => normalizeDotsSettings(dotsSettings()).renewals,
@@ -1189,20 +1160,6 @@ function registerIpc(): void {
   const dotsFocusStore = new SqliteFocusStore(db.connection);
   const dotsFocusPulse = new FocusPulseResident({ settings: () => normalizeDotsSettings(dotsSettings()).focusPulse, store: dotsFocusStore,
     reader: readActiveWindow });
-  /**
-   * 复盘里的「等你回复」：本地判据（未读、直接发给本人、有明确请求词、我还没回）。
-   * 开关关掉时只返回空行动项，邮箱那节照常显示。
-   */
-  const briefingMailActions = (now: number) => {
-    const settings = normalizeDotsSettings(dotsSettings()).dailyBriefing;
-    const mailbox = mailService?.dotsActionableMailbox({ now, hours: 24 })
-      ?? { mails: [], sent: [], selfAddresses: [] };
-    const actionable = settings.includeMailActions
-      ? findActionableMails({ mails: mailbox.mails, sent: mailbox.sent,
-        selfAddresses: mailbox.selfAddresses, now, hours: 24 })
-      : [];
-    return { mailbox, actionable };
-  };
   const briefingSources: BriefingSource[] = [
     { id: "weather", label: "天气", section: "schedule", read: async signal => {
       const result = await dotsWeatherResident.read(undefined, signal) as { cities?: Array<{ city?: string; current?: number; condition?: string; low?: number; high?: number }> };
@@ -1211,17 +1168,6 @@ function registerIpc(): void {
         .slice(0, 3)
         .map(c => `${c.city} ${Math.round(c.current!)}°C${c.condition ? ` ${c.condition}` : ""}`);
       return lines.length ? lines.join("；") : undefined; } },
-    // 邮箱只报最近 24 小时、按主题线程合并；已经进了「等你回复」的不重复列，只报剩余数量。
-    { id: "imap", label: "邮箱", section: "mail", read: async () => {
-      const now = Date.now();
-      const { mailbox, actionable } = briefingMailActions(now);
-      const skip = new Set(actionable.map(item => item.id));
-      const visible = mailbox.mails.filter(mail => !skip.has(mail.id)).map(mail => ({ subject: mail.subject,
-        from: mail.fromAddress, receivedAt: mail.receivedAt, unread: mail.unread }));
-      const text = formatMailBriefing(visible, now);
-      if (!actionable.length) return text;
-      const note = `另有 ${actionable.length} 封等你回复，见紧急待办`;
-      return text ? `${text}\n${note}` : `最近 24 小时 ${mailbox.mails.length} 封，都在等你回复（见紧急待办）`; } },
     // 「紧急待办」只放今天到期或已逾期的待办（带逾期天数）+ 等我回复的邮件；没排期的只报数量。
     { id: "todos", label: "待办", section: "todos", read: async () => {
       const now = Date.now();
@@ -1229,8 +1175,7 @@ function registerIpc(): void {
       // 一行一个标题只能说明「有事」，不知道「是什么事」：带上动作化标题与正文摘要。
       const todoText = formatUrgentTodos(list.map(item => ({
         title: formatDotsTodoTitle(item), dueAt: item.dueAt, note: dotsTodoExcerpt(item, 60) })), now);
-      const { actionable } = briefingMailActions(now);
-      return [todoText, formatActionableMails(actionable, now)].filter(Boolean).join("\n"); } },
+      return todoText; } },
     { id: "renewals", label: "到期台账", section: "schedule", read: async () => {
       const due = dotsRenewals.due();
       return due.length ? `30 天内 ${due.length} 条：${due.slice(0, 3).map(item => `${item.row.title}（${item.daysLeft} 天）`).join("、")}` : undefined; } },
@@ -1316,7 +1261,7 @@ function registerIpc(): void {
     workspaceHygiene: dotsWorkspaceHygiene, memoryGardener: dotsMemoryGardener,
     github: dotsGitHubResident,
     mailbox: { selfTest: async () => {
-      const accounts = mailService?.dotsAccounts() ?? [];
+      const accounts: Array<{ label: string }> = [];
       const mails = dotsMailList({ limit: 3 });
       const ready = accounts.length > 0 && mails.length > 0;
       return { status: ready ? "pass" as const : "warn" as const,
@@ -1464,9 +1409,6 @@ function registerIpc(): void {
     dots.onPatch(patch);
     trackedMonitor.onPatch(patch);
   });
-  agentService.onPatch(patch => taskBoard.patch(patch));
-  ipcMain.handle(DbIpc.taskBoardPage, (_e, query) => taskBoard.page(query));
-  ipcMain.handle(DbIpc.taskBoardAction, (_e, id, action) => taskBoard.action(id, action));
   const requireMaterialRetrievalWindow = (event: Electron.IpcMainInvokeEvent): void => {
     const url = process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href;
     if (!isMainAppWindowRequest(event, botManagementWindow, url)) {
@@ -1942,7 +1884,6 @@ function registerIpc(): void {
   ipcMain.handle(AgentIpc.prompt, async (_e, req: AgentPromptRequest) => {
     const submittedAt = Date.now();
     const result = await agentService.prompt(req);
-    if (!result.error && !result.cancelled) taskBoard.follow(req.taskId, req.displayText ?? req.text, submittedAt);
     return result;
   });
   ipcMain.handle(AgentIpc.submissionStatus, (_e, receipt: import("../shared/agent-ipc").AgentSubmissionReceipt) => agentService.submissionStatus(receipt));
@@ -2041,7 +1982,6 @@ function registerIpc(): void {
   ipcMain.handle(AgentIpc.abort, (_e, taskId: string) => agentService.abort(taskId));
   ipcMain.handle(AgentIpc.approveTool, (_e, req: AgentApproveToolRequest) => {
     const result = agentService.approveTool(req);
-    if (result) taskBoard.follow(req.taskId, req.approved ? "批准了操作" : "拒绝了操作");
     notificationService.markReadByDedupeKey(`task:${req.taskId}:tool:${req.toolCallId}:action`);
     return result;
   });

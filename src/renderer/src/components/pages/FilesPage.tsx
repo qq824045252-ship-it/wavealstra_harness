@@ -1,5 +1,5 @@
 import { DOTS_TASK_ID } from "@shared/dots";
-import { openVisitedTask } from "@/lib/taskBoardVisits";
+import { openVisitedTask } from "@/lib/taskNavigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Artifact, Task } from "@/types";
 import { relativeTime, sizeLabel, useAppStore } from "@/store/appStore";

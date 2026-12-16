@@ -27,7 +27,7 @@ import type {
 import type { ArtifactRenderPayload } from "../../lib/artifactIngest";
 import type { RefFileItem } from "../../lib/refTaskArtifacts";
 import type { Theme } from "../../lib/theme";
-import type { MailboxTarget, NotificationMessageFocus } from "./slices/appUi";
+import type { NotificationMessageFocus } from "./slices/appUi";
 import type { SavedArtifactTab } from "./slices/workbench";
 import type {
   Attachment,
@@ -58,8 +58,6 @@ export interface AppActions {
   openWorkspaceDetail: (spaceId: string) => void;
   closeWorkspaceDetail: () => void;
   /** 打开邮箱页并落点：Dots 提醒里的「打开收件箱」走这条。 */
-  openMailbox: (target?: MailboxTarget) => void;
-  clearMailboxTarget: () => void;
   openSubagentDrawer: (instanceId: string) => void;
   closeSubagentDrawer: () => void;
   /** 进入子代理对话页（共用聊天外壳；导航回父任务用 closeSubagentView） */

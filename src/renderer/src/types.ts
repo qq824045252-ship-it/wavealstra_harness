@@ -406,7 +406,6 @@ export type PermissionMode = "default" | "readonly" | "auto";
 
 export type Page =
   | "chat"
-  | "task-board"
   | "assistant"
   | "projects"
   | "experts"
@@ -417,7 +416,6 @@ export type Page =
   | "usage"
   | "notifications"
   | "files"
-  | "mailbox"
   | "library"
   | "memory"
   | "workspace";

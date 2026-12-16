@@ -25,7 +25,7 @@ import { cadCraftExtension } from "@shared/cadcraft";
 import { isOfficeUseKind } from "@/lib/officeUseFile";
 import { ensureHtmlDocument } from "@/components/chat/DetailCard";
 import { canNativeDrag, startNativeFileDrag } from "@/lib/nativeFileDrag";
-import { openDotsTask } from "@/lib/taskBoardVisits";
+import { openDotsTask } from "@/lib/taskNavigation";
 import type { SavedArtifactTab } from "@/store/app/slices/workbench";
 
 const WorkFilePreview = lazy(() => import("../pages/WorkFilePreview"));

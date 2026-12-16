@@ -68,7 +68,6 @@ export function hidesModuleList(
   state: { settingsOpen: boolean; sidebarCollapsed: boolean },
 ): boolean {
   if (state.sidebarCollapsed) return true;
-  if (page === "mailbox") return true;
   return page === "notifications" && !state.settingsOpen;
 }
 

@@ -3,15 +3,8 @@ import { mapTaskRowToTask } from "@/store/app/tasks/taskMapper";
 import { useAppStore } from "@/store/appStore";
 import type { NotificationMessageFocus } from "@/store/app/slices/appUi";
 
-export function recordBoardVisit(id: string): void {
-  void window.api?.db
-    ?.taskBoardAction?.(id, "visit")
-    .catch((error) => console.warn("[TaskBoard] 访问记录未保存", error));
-}
-
 /** Explicit user navigation only. Session restoration and recommended impressions do not count. */
 export function openVisitedTask(id: string, focus?: NotificationMessageFocus): void {
-  recordBoardVisit(id);
   useAppStore.getState().setActiveTask(id, focus);
 }
 
@@ -55,6 +48,5 @@ export async function openDotsActivityTarget(taskId: string, focus?: Notificatio
     await state.refreshSpaces();
     if (!stillNavigating()) return;
   }
-  recordBoardVisit(taskId);
   useAppStore.getState().setActiveTask(taskId, focus, { revealInSidebar: true });
 }

@@ -2,7 +2,7 @@ import "./DotsResult.css";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { DOTS_TASK_ID, type DotsDelegation, type DotsTaskDelivery } from "@shared/dots";
 import { useAppStore } from "@/store/appStore";
-import { openDotsActivityTarget, openDotsTask } from "@/lib/taskBoardVisits";
+import { openDotsActivityTarget, openDotsTask } from "@/lib/taskNavigation";
 import { toRendererArtifact } from "@/lib/artifactIngest";
 import { inferArtifactKind } from "@/lib/workspace";
 import { ArtifactChip } from "../common/FileBadge";

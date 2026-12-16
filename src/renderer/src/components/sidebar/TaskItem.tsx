@@ -1,5 +1,5 @@
 import { UiIcon } from "@mybuddy/shared/icons";
-import { openVisitedTask } from "@/lib/taskBoardVisits";
+import { openVisitedTask } from "@/lib/taskNavigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isGatewayConversation } from "../../../../shared/gateway-task";
 import { TASK_TITLE_MAX_CHARS } from "../../../../shared/task-title";

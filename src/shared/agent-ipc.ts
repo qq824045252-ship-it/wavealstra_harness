@@ -515,8 +515,6 @@ export const DbIpc = {
   dismissExecutionFailure: "db:dismissExecutionFailure",
   listSpaces: "db:listSpaces",
   listTasks: "db:listTasks",
-  taskBoardPage: "db:taskBoardPage",
-  taskBoardAction: "db:taskBoardAction",
   upsertSpace: "db:upsertSpace",
   renameSpace: "db:renameSpace",
   setWorkspaceIcon: "db:setWorkspaceIcon",

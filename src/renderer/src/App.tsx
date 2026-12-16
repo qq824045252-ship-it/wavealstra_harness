@@ -14,11 +14,9 @@ const QuickSwitcherModal = lazy(() => import("@/components/quick-switcher/QuickS
 const UsageStatsPage = lazy(() => import("@/components/account/UsageStatsPage"));
 const AssistantPage = lazy(() => import("@/components/pages/AssistantPage"));
 const HubPage = lazy(() => import("@/components/pages/HubPage"));
-const TaskBoardPage = lazy(() => import("@/components/pages/TaskBoardPage"));
 const AutomationPage = lazy(() => import("@/components/pages/AutomationPage"));
 const FilesPage = lazy(() => import("@/components/pages/FilesPage"));
 const LibraryPage = lazy(() => import("@/components/pages/library/LibraryPage"));
-const MailboxPage = lazy(() => import("@/components/pages/MailboxPage"));
 const NotificationsPage = lazy(() => import("@/components/pages/NotificationsPage"));
 const WorkspaceDetail = lazy(() => import("@/components/workspace/WorkspaceDetail"));
 import { canvasPanelWidth, PANEL_CHAT_MIN, PANEL_RAIL_WIDTH } from "@/lib/panelWidth";
@@ -140,7 +138,7 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
   // 「项目」模块已下线：历史页面状态或旧通知仍可能指向 projects，统一回落到任务看板。
   useEffect(() => {
     if (page !== "projects") return;
-    selectModule("task-board");
+    selectModule("chat");
   }, [page]);
 
   useEffect(() => {
@@ -259,8 +257,6 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
               </>
             )}
           </>
-        ) : page === "task-board" ? (
-          <TaskBoardPage />
         ) : page === "assistant" ? (
           <AssistantPage />
         ) : page === "experts" || page === "skills" || page === "mcp" || page === "connectors" ? (
@@ -269,8 +265,6 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
           <AutomationPage />
         ) : page === "files" ? (
           <FilesPage />
-        ) : page === "mailbox" ? (
-          <MailboxPage />
         ) : page === "library" ? (
           <LibraryPage />
         ) : page === "usage" ? (

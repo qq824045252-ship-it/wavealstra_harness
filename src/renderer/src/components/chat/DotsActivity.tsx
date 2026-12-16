@@ -17,7 +17,7 @@ import {
   IconX,
 } from "@/components/common/icons";
 import { refreshDotsActivity, useDotsActivity } from "@/lib/dotsActivityFeed";
-import { openDotsActivityTarget } from "@/lib/taskBoardVisits";
+import { openDotsActivityTarget } from "@/lib/taskNavigation";
 import { useBlockNativeSurfaces } from "@/hooks/useBlockNativeSurfaces";
 import "./DotsActivity.css";
 

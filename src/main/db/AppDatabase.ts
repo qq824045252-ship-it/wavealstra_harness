@@ -11,7 +11,6 @@ import { ensureBotWorkPhase3Tables } from "./bot-work-phase3-schema";
 import { ensureBotWorkPhase4Tables } from "./bot-work-phase4-schema";
 import { ensureBotWorkPhase5Tables } from "./bot-work-phase5-schema";
 import { ensureGatewayDeliveryTables } from "./gateway-delivery-schema";
-import { ensureMailTables } from "./mail-schema";
 import { listGatewayChannels, upsertGatewayChannel, type GatewayChannelRecord } from "./gateway-channel-store";
 import { ensureExtendedMemoryScopes } from "./memory-scope-schema";
 import { retireWorkIsolation } from "./work-isolation-retirement";
@@ -494,7 +493,6 @@ export class AppDatabase {
       ensureBotWorkPhase4Tables(this.db);
       ensureBotWorkPhase5Tables(this.db);
       ensureGatewayDeliveryTables(this.db);
-      ensureMailTables(this.db);
       const isolationRetirement = retireWorkIsolation(this.db);
       if (isolationRetirement.droppedTables.length || isolationRetirement.deletedBlockers) {
         console.info(`[AppDatabase] work isolation retired: ${JSON.stringify(isolationRetirement)}`);
