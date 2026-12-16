@@ -22,6 +22,7 @@ import { readDurableWorkRevisionContext, type WorkRevisionBinding } from "./Dura
 import { assertModelAdmission } from "../ModelInvocationAdmission";
 import type { SubagentSteerReceipt, SubagentSteerResultDto, SubagentStopRequestSource, SubagentSummaryDto } from "../../../shared/agent-ipc";
 import { assertSubagentModelAllowed, filterSubagentModels, resolveSubagentTimeout } from "../../../shared/subagent-execution-policy";
+import { SubagentConfigError } from "../../../shared/subagent-config-error";
 import { discoverAgents, type AgentConfig, type AgentScope } from "../../capabilities/subagent/agents";
 import { isPstackForegroundTool } from "../../../shared/pstack/tool-names";
 import { appendWorkspaceNotes, buildContextBlock, buildSystemPromptContent, inspectSharedContext } from "../../capabilities/subagent/context";
@@ -536,7 +537,7 @@ async function planDispatch(params: Invocation, api: ToolExecutionApi, context: 
         defaults: { roleModel: role.model, defaultModel: config.defaultModel, transportThinking: config.transportThinking, transportThinkingModelId: config.transportThinkingModelId,
           globalDefaultModel: host.defaultModelId ?? parentModelId, globalDefaultProvider: host.defaultProvider }, availableModels, roles: config.roles });
       const model = models.find(model => `${model.provider}/${model.id}` === selected.model);
-      if (!model) throw new Error(`Subagent model is unavailable: ${selected.model}`);
+      if (!model) throw new SubagentConfigError("SUBAGENT_MODEL_UNAVAILABLE", `Subagent model is unavailable: ${selected.model}`);
       await assertModelAdmission(options.models, settings, model);
       assertSubagentModelAllowed(config, selected.model);
       const policy = computeChildTools({ roleTools: role.tools, permissionMode: config.permissionMode ?? permissionMode,

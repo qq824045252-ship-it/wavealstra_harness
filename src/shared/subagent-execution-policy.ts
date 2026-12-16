@@ -1,5 +1,6 @@
 import { Type, type Static } from "typebox";
 import { Check } from "typebox/value";
+import { SubagentConfigError } from "./subagent-config-error";
 
 export const DEFAULT_SUBAGENT_TIMEOUT_MS = 600_000;
 export const MAX_SUBAGENT_TIMEOUT_MS = 3_600_000;
@@ -29,7 +30,7 @@ export function parseSubagentExecutionPolicy(value: unknown): SubagentExecutionP
 
 export function assertSubagentModelAllowed(policy: SubagentExecutionPolicy, modelId: string): void {
   if (policy.allowedModels !== undefined && !policy.allowedModels.includes(modelId)) {
-    throw new Error(`Subagent model is blocked by Settings > Models > Subagent execution limits: ${modelId}`);
+    throw new SubagentConfigError("SUBAGENT_MODEL_BLOCKED", `Subagent model is blocked by Settings > Models > Subagent execution limits: ${modelId}`);
   }
 }
 

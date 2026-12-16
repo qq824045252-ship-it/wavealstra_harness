@@ -9,6 +9,15 @@ import {
   resolveSubagentModelThinking,
   type SubagentModelThinkingInput,
 } from "./config";
+import { SubagentConfigError } from "../../../shared/subagent-config-error";
+export {
+  SubagentConfigError,
+  SUBAGENT_CONFIG_ERROR_CODES,
+  SUBAGENT_CONFIG_ERROR_PREFIX,
+  subagentConfigErrorCodeFromText,
+  subagentConfigErrorMarker,
+  type SubagentConfigErrorCode,
+} from "../../../shared/subagent-config-error";
 
 export interface SubagentInvocationSelection {
   model?: string;
@@ -54,10 +63,10 @@ function requireAvailableModel(reference: string, models: SubagentModelOptionLik
   const model = canonicalSubagentModelReference(reference.trim());
   const slash = model.indexOf("/");
   if (slash <= 0 || slash === model.length - 1 || /\s/.test(model)) {
-    throw new Error(`Subagent model must be an explicit provider/id reference: ${reference}`);
+    throw new SubagentConfigError("SUBAGENT_MODEL_REFERENCE_INVALID", `Subagent model must be an explicit provider/id reference: ${reference}`);
   }
   if (!models.some((candidate) => candidate.id === model)) {
-    throw new Error(`Subagent model is unavailable in the native model scope: ${model}`);
+    throw new SubagentConfigError("SUBAGENT_MODEL_UNAVAILABLE", `Subagent model is unavailable in the native model scope: ${model}`);
   }
   return model;
 }
@@ -69,7 +78,8 @@ function isBareModelAlias(reference: string): boolean {
 }
 
 function undefinedRoleAliasError(reference: string): Error {
-  return new Error(
+  return new SubagentConfigError(
+    "SUBAGENT_MODEL_ROLE_UNDEFINED",
     `未在 subagent.json 定义角色别名 ${reference}（Subagent model alias "${reference}" is not a defined role alias）；`
     + `请使用完整的 provider/id 引用，或在 subagent.json 的 roles.${reference} 中配置候选项。`,
   );
@@ -96,7 +106,7 @@ function validateExplicitReasoning(
     || (preference.enabled === true && disabledEffort);
   if (changed || conflicting || preference.budgetTokens !== undefined
     || validated.problems.length > 0 || !validated.cliThinking) {
-    throw new Error(`Subagent reasoning cannot be honored losslessly for ${model}: ${
+    throw new SubagentConfigError("SUBAGENT_REASONING_UNREPRESENTABLE", `Subagent reasoning cannot be honored losslessly for ${model}: ${
       validated.problems.join("; ") || "unsupported, conflicting, or unrepresentable native preference"
     }`);
   }
@@ -205,9 +215,10 @@ export function resolveSubagentSelection(input: SubagentSelectionInput): Subagen
     } else if (input.roles && Object.hasOwn(input.roles, reference) && (roleCandidates = input.roles[reference]) !== undefined) {
       const picked = resolveRoleCandidate(roleCandidates, input.availableModels);
       if (!picked) {
-        throw new Error(roleCandidates.length === 0
-          ? `Subagent model role "${reference}" is configured with no candidate models, so every dispatch fails before start. Add at least one provider/model to subagent.json roles.${reference}.`
-          : `Subagent model role "${reference}" has no available model in the native model scope. Candidates: ${roleCandidates.join(", ")}. Add an available model to subagent.json roles.${reference}, or widen the allowed models.`);
+        throw new SubagentConfigError(roleCandidates.length === 0 ? "SUBAGENT_MODEL_ROLE_NO_CANDIDATES" : "SUBAGENT_MODEL_ROLE_UNAVAILABLE",
+          roleCandidates.length === 0
+            ? `Subagent model role "${reference}" is configured with no candidate models, so every dispatch fails before start. Add at least one provider/model to subagent.json roles.${reference}.`
+            : `Subagent model role "${reference}" has no available model in the native model scope. Candidates: ${roleCandidates.join(", ")}. Add an available model to subagent.json roles.${reference}, or widen the allowed models.`);
       }
       model = picked;
       modelSource = "role-map";
@@ -234,7 +245,7 @@ export function resolveSubagentSelection(input: SubagentSelectionInput): Subagen
       diagnostics.push(...resolved.diagnostics);
     }
     if (!resolved.model || !resolved.modelSource) {
-      throw new Error(`No usable subagent default model in the native model scope${diagnostics.length ? `: ${diagnostics.join("; ")}` : ""}`);
+      throw new SubagentConfigError("SUBAGENT_DEFAULT_MODEL_MISSING", `No usable subagent default model in the native model scope${diagnostics.length ? `: ${diagnostics.join("; ")}` : ""}`);
     }
     model = resolved.model;
     modelSource = resolved.modelSource;

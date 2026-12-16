@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mock } from "node:test";
 import Database from "better-sqlite3";
 import { DotsTrackedMonitor } from "../src/main/dots/DotsTrackedMonitor";
 import { DotsDelegations } from "../src/main/dots/DotsDelegations";
@@ -250,6 +251,87 @@ async function run(): Promise<void> {
 
   monitor.close();
   delegations.close();
+
+  // 10. onUntracked / close 必须释放唯一状态表，并阻止迟到的采样/重试回调。
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const settle = async () => {
+      await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setImmediate(resolve));
+    };
+    clock = 200_000;
+    const cleanupTracked = new Set(["t-clean"]);
+    const cleanupBusy = new Set(["t-clean"]);
+    const cleanupReports: DotsAssistantReply[] = [];
+    let cleanupClock = 200_000;
+    db.prepare("INSERT INTO tasks(id,title,status,updated_at) VALUES(?,?,?,?)").run("t-clean", "清理验证任务", "in_progress", cleanupClock);
+    db.prepare("INSERT INTO dots_tracked_tasks(task_id,created_at) VALUES(?,?)").run("t-clean", cleanupClock);
+    const cleanupMonitor = new DotsTrackedMonitor({
+      db,
+      isTracked: id => cleanupTracked.has(id),
+      allowsResult: () => true,
+      allowsReply: () => true,
+      isBusy: id => cleanupBusy.has(id),
+      taskTitle: id => (db.prepare("SELECT title FROM tasks WHERE id=?").get(id) as { title: string } | undefined)?.title,
+      sampleIntervalMs: () => 5_000,
+      report: async reply => {
+        cleanupReports.push(reply);
+        return { status: "pending" };
+      },
+      notify: () => {},
+      now: () => cleanupClock,
+    });
+    const cleanupTasks = () => (cleanupMonitor as unknown as { tasks: Map<string, unknown> }).tasks;
+
+    cleanupMonitor.onPatch(delta("t-clean", true, [{
+      id: "durable-clean-1",
+      entryId: "clean-1",
+      role: "assistant",
+      text: "",
+      thinking: "阶段观察：已读取配置并核对全部参数。",
+      createdAt: cleanupClock,
+      streaming: false,
+    }]));
+    await settle();
+    assert.equal(cleanupTasks().size, 1, "单个 taskId 只产生一条状态表条目");
+    assert.equal(cleanupReports.length, 0, "未到小结间隔时只排期，不提前报告");
+
+    cleanupClock = 260_000;
+    cleanupMonitor.onPreferencesChanged();
+    await settle();
+    assert.equal(cleanupReports.length, 1, "到点后 report 被调用一次，pending 结果触发重试排期");
+
+    cleanupTracked.delete("t-clean");
+    cleanupBusy.delete("t-clean");
+    cleanupMonitor.onUntracked("t-clean");
+    assert.equal(cleanupTasks().size, 0, "onUntracked 后唯一状态表为空");
+    mock.timers.tick(10_000);
+    await settle();
+    assert.equal(cleanupReports.length, 1, "取消追踪后挂起的重试定时器不得再触发报告");
+
+    // 重新追踪后再验证 close：状态表同样清空，挂起的定时器回调不再触发报告。
+    cleanupTracked.add("t-clean");
+    cleanupBusy.add("t-clean");
+    cleanupMonitor.onPatch(delta("t-clean", true, [{
+      id: "durable-clean-2",
+      entryId: "clean-2",
+      role: "assistant",
+      text: "",
+      thinking: "阶段观察：正在重新生成验证内容，并等待下一次小结窗口。",
+      createdAt: cleanupClock,
+      streaming: false,
+    }]));
+    await settle();
+    assert.equal(cleanupTasks().size, 1, "重新追踪后状态表重建一条");
+    cleanupMonitor.close();
+    assert.equal(cleanupTasks().size, 0, "close 后唯一状态表为空");
+    mock.timers.tick(10_000);
+    await settle();
+    assert.equal(cleanupReports.length, 1, "close 后不得再触发任何采样/重试报告");
+  } finally {
+    mock.timers.reset();
+  }
+
   db.close();
   console.log("PASS DotsTrackedMonitor streams live output, emits periodic summaries and conclusions, and honors untrack/pause.");
 }

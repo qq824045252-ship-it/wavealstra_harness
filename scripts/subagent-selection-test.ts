@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import type { ModelReasoningPreferenceDto } from "../src/shared/model-metadata";
 import type { SubagentModelOptionLike } from "../src/shared/subagent-model-config";
-import { assignDiverseModels, resolveSubagentScopeDefaultModel, resolveSubagentSelection, type SubagentSelectionInput } from "../src/main/capabilities/subagent/selection";
+import {
+  SubagentConfigError,
+  assignDiverseModels,
+  resolveSubagentScopeDefaultModel,
+  resolveSubagentSelection,
+  subagentConfigErrorCodeFromText,
+  type SubagentConfigErrorCode,
+  type SubagentSelectionInput,
+} from "../src/main/capabilities/subagent/selection";
 
 const availableModels: SubagentModelOptionLike[] = [
   { id: "native/effort", metadata: { source: "pi", reasoningOptions: [{ type: "effort", values: ["none", "low", "high", "xhigh", "ultra"] }] } },
@@ -202,4 +210,42 @@ assert.throws(() => assignDiverseModels({
   taskCount: 2, mode: "parallel",
 }), /got 1/);
 assert.throws(() => assignDiverseModels({ candidates: roles.diverse, availableModels, taskCount: 1, mode: "parallel" }), /at least two/);
+
+// ---- 结构化配置错误：文案可改，机器码与 nonRetryable 标记稳定 ----
+const configError = (fn: () => unknown): SubagentConfigError => {
+  try { fn(); } catch (error) {
+    assert.ok(error instanceof SubagentConfigError, `expected SubagentConfigError, got ${String(error)}`);
+    return error;
+  }
+  throw new Error("expected subagent selection to reject");
+};
+const expectConfigError = (code: SubagentConfigErrorCode, fn: () => unknown): SubagentConfigError => {
+  const error = configError(fn);
+  assert.equal(error.name, "SubagentConfigError");
+  assert.equal(error.code, code);
+  assert.equal(error.nonRetryable, true);
+  assert.equal(subagentConfigErrorCodeFromText(error.message), code);
+  assert.ok(error.message.includes(`[NON_RETRYABLE_SUBAGENT_CONFIG:${code}]`));
+  return error;
+};
+expectConfigError("SUBAGENT_MODEL_REFERENCE_INVALID", () => select({ invocation: { model: " /plain" } }));
+expectConfigError("SUBAGENT_MODEL_ROLE_UNDEFINED", () => select({ invocation: { model: "fast" }, roles: {} }));
+expectConfigError("SUBAGENT_MODEL_ROLE_UNDEFINED", () => select({ invocation: { model: "other" }, roles: {} }));
+expectConfigError("SUBAGENT_MODEL_ROLE_NO_CANDIDATES",
+  () => resolveSubagentSelection({ availableModels, defaults, roles: { reviewer: [] }, invocation: { model: "reviewer" } }));
+expectConfigError("SUBAGENT_MODEL_ROLE_UNAVAILABLE", () => roleSelect({ invocation: { model: "unavailable" } }));
+expectConfigError("SUBAGENT_MODEL_UNAVAILABLE", () => select({ invocation: { model: "other/effort" } }));
+expectConfigError("SUBAGENT_MODEL_UNAVAILABLE", () => select({ invocation: { model: "inherit-parent" }, parentModelId: "native/unavailable" }));
+expectConfigError("SUBAGENT_REASONING_UNREPRESENTABLE",
+  () => select({ invocation: { model: "native/plain", reasoning: { effort: "high" } } }));
+expectConfigError("SUBAGENT_DEFAULT_MODEL_MISSING", () => select({ availableModels: [] }));
+expectConfigError("SUBAGENT_DEFAULT_MODEL_MISSING", () => select({ defaults: {} }));
+const serialized = configError(() => select({ invocation: { model: "other/effort" } }));
+assert.equal(subagentConfigErrorCodeFromText(JSON.stringify({ message: serialized.message })), "SUBAGENT_MODEL_UNAVAILABLE",
+  "machine code survives text serialization into a tool result");
+// 文案改写（中文提示、无英文配置文案）不影响机器码解析结果。
+const reworded = new SubagentConfigError("SUBAGENT_MODEL_BLOCKED", "设置冲突：目标模型被限制，请调整后重试。");
+assert.equal(reworded.code, "SUBAGENT_MODEL_BLOCKED");
+assert.equal(reworded.nonRetryable, true);
+assert.equal(subagentConfigErrorCodeFromText(reworded.message), "SUBAGENT_MODEL_BLOCKED");
 console.log("subagent-selection tests passed");

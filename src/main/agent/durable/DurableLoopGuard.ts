@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ToolExecutionResult, ToolHookCall } from "@earendil-works/pi-durable";
 import { canonicalJson } from "../../../shared/bot-work-phase5";
+import { subagentConfigErrorCodeFromText, type SubagentConfigErrorCode } from "../../../shared/subagent-config-error";
 
 export const NON_RETRYABLE_HOST_TAG = "[不可重试 · 宿主限制]";
 export const LOOP_GUARD_TAG = "[LOOP_GUARD]";
@@ -70,44 +71,25 @@ const NON_RETRYABLE_HOST_RULES: readonly NonRetryableRule[] = [
   { pattern: /当前任务工具(?:已)?不可用/u, reason: "当前任务未开启或已禁用该工具" },
   { pattern: /独立 Bot 模式已移除/u, reason: "独立 Bot 执行模式已移除" },
   { pattern: /历史证据渲染版本或来源不匹配|历史 Memory 正文校验失败|无法验证历史资料的访问范围/u, reason: "历史上下文证据校验失败" },
-  // 子代理模型/角色配置错误是确定性的：同一调用重试多少次都得到同一个错误，只有改 pstack.json /
-  // subagent.json / 模型设置才能恢复。只收录明确的配置或能力错误，不涵盖临时不可用与普通运行失败。
-  {
-    pattern: /Subagent\s+model\s+must\s+be\s+an\s+explicit\s+provider\/id\s+reference/iu,
-    reason: "子代理模型引用不是 provider/id 形式（需修正 pstack.json/subagent.json 或模型配置），重试同一调用不会成功",
-  },
-  {
-    pattern: /Subagent\s+model\s+(?:.+?\s+)?is\s+not\s+a\s+defined\s+role\s+alias/iu,
-    reason: "子代理模型角色别名未定义（需修正 subagent.json 的角色映射或调用参数中的模型配置），重试同一调用不会成功",
-  },
-  {
-    pattern: /Subagent\s+model\s+role\s+"[^"]+"\s+is\s+configured\s+with\s+no\s+candidate\s+models/iu,
-    reason: "子代理模型角色未配置任何候选模型（需修正 subagent.json 的 roles），重试同一调用不会成功",
-  },
-  {
-    pattern: /Subagent\s+model\s+role\s+"[^"]+"\s+has\s+no\s+available\s+model/iu,
-    reason: "子代理模型角色的候选模型均不可用（需修正 subagent.json 角色候选或放宽可用模型范围），重试同一调用不会成功",
-  },
-  {
-    pattern: /Subagent\s+model\s+is\s+unavailable/iu,
-    reason: "子代理模型不可用（需修正 pstack.json/subagent.json 或模型配置），重试同一调用不会成功",
-  },
-  {
-    pattern: /Subagent\s+reasoning\s+cannot\s+be\s+honored\s+losslessly/iu,
-    reason: "子代理 reasoning 配置无法无损传递（需修正 subagent.json 或模型推理档位配置），重试同一调用不会成功",
-  },
-  {
-    pattern: /Subagent\s+model\s+is\s+blocked\s+by\s+Settings\s*>\s*Models\s*>\s*Subagent\s+execution\s+limits/iu,
-    reason: "子代理模型被执行上限设置阻止（需调整 Settings > Models > Subagent execution limits 或改用其他模型），重试同一调用不会成功",
-  },
-  {
-    pattern: /No\s+usable\s+subagent\s+default\s+model/iu,
-    reason: "没有可用的子代理默认模型（需修正 pstack.json/subagent.json 或模型配置），重试同一调用不会成功",
-  },
 ];
+
+// 子代理模型/角色配置错误是确定性的：同一调用重试多少次都得到同一个错误，只有改 pstack.json /
+// subagent.json / 模型设置才能恢复。分类只看 SubagentConfigError 携带的稳定机器码，不匹配文案。
+const SUBAGENT_CONFIG_ERROR_REASONS: Readonly<Record<SubagentConfigErrorCode, string>> = {
+  SUBAGENT_MODEL_REFERENCE_INVALID: "子代理模型引用不是 provider/id 形式（需修正 pstack.json/subagent.json 或模型配置），重试同一调用不会成功",
+  SUBAGENT_MODEL_ROLE_UNDEFINED: "子代理模型角色别名未定义（需修正 subagent.json 的角色映射或调用参数中的模型配置），重试同一调用不会成功",
+  SUBAGENT_MODEL_ROLE_NO_CANDIDATES: "子代理模型角色未配置任何候选模型（需修正 subagent.json 的 roles），重试同一调用不会成功",
+  SUBAGENT_MODEL_ROLE_UNAVAILABLE: "子代理模型角色的候选模型均不可用（需修正 subagent.json 角色候选或放宽可用模型范围），重试同一调用不会成功",
+  SUBAGENT_MODEL_UNAVAILABLE: "子代理模型不可用（需修正 pstack.json/subagent.json 或模型配置），重试同一调用不会成功",
+  SUBAGENT_REASONING_UNREPRESENTABLE: "子代理 reasoning 配置无法无损传递（需修正 subagent.json 或模型推理档位配置），重试同一调用不会成功",
+  SUBAGENT_MODEL_BLOCKED: "子代理模型被执行上限设置阻止（需调整 Settings > Models > Subagent execution limits 或改用其他模型），重试同一调用不会成功",
+  SUBAGENT_DEFAULT_MODEL_MISSING: "没有可用的子代理默认模型（需修正 pstack.json/subagent.json 或模型配置），重试同一调用不会成功",
+};
 
 export function classifyNonRetryableHostError(text: string): string | undefined {
   if (!text) return undefined;
+  const subagentCode = subagentConfigErrorCodeFromText(text);
+  if (subagentCode) return SUBAGENT_CONFIG_ERROR_REASONS[subagentCode];
   for (const rule of NON_RETRYABLE_HOST_RULES) {
     if (rule.pattern.test(text)) return rule.reason;
   }

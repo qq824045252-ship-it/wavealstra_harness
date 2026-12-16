@@ -19,6 +19,15 @@ import {
 import { DurableBotRuntime, type DurableBotOptions } from "../src/main/agent/durable/DurableBotRuntime";
 import { createPstackWorkflowHooks } from "../src/main/agent/pstack/PstackWorkflowHooks";
 import { normalizePstackSettings } from "../src/shared/pstack";
+import {
+  SubagentConfigError,
+  resolveSubagentSelection,
+  subagentConfigErrorCodeFromText,
+  type SubagentConfigErrorCode,
+  type SubagentSelectionInput,
+} from "../src/main/capabilities/subagent/selection";
+import { assertSubagentModelAllowed } from "../src/shared/subagent-execution-policy";
+import type { SubagentModelOptionLike } from "../src/shared/subagent-model-config";
 
 function errResult(text: string): ToolExecutionResult {
   return { isError: true, output: [{ type: "text", text }] };
@@ -60,23 +69,45 @@ function testDeterministicHostErrorClassificationAndFastBreak(): void {
 
 /** 子代理模型/角色配置错误是确定性的：必须被标成不可重试，同一次调用重试不会成功。 */
 function testSubagentModelConfigurationErrorsAreNonRetryable(): void {
-  const cases = [
-    "Subagent model must be an explicit provider/id reference: auto",
-    'Subagent model "writer" is not a defined role alias for this task',
-    "Subagent model is not a defined role alias",
-    'Subagent model role "reviewer" is configured with no candidate models, so every dispatch fails before start.',
-    'Subagent model role "reviewer" has no available model in the native model scope. Candidates: openai/gpt-5.',
-    "Subagent model is unavailable: openai/gpt-5",
-    "Subagent model is unavailable in the native model scope: openai/gpt-5",
-    "Subagent reasoning cannot be honored losslessly for openai/gpt-5: unsupported preference",
-    "Subagent model is blocked by Settings > Models > Subagent execution limits: openai/gpt-5",
-    "No usable subagent default model in the native model scope: nothing configured",
+  const availableModels: SubagentModelOptionLike[] = [
+    { id: "native/effort", metadata: { source: "pi", reasoningOptions: [{ type: "effort", values: ["none", "low", "high"] }] } },
+    { id: "native/plain", metadata: { source: "pi", reasoningOptions: [] } },
   ];
-  for (const text of cases) assert.ok(classifyNonRetryableHostError(text), `must classify as non-retryable: ${text}`);
+  const defaults = { globalDefaultModel: "native/plain" };
+  const select = (overrides: Partial<SubagentSelectionInput> = {}) => resolveSubagentSelection({ availableModels, defaults, ...overrides });
+  const configError = (fn: () => unknown): SubagentConfigError => {
+    try { fn(); } catch (error) {
+      assert.ok(error instanceof SubagentConfigError, `expected SubagentConfigError, got ${String(error)}`);
+      return error;
+    }
+    throw new Error("expected subagent configuration to be rejected");
+  };
 
-  // 大小写与空白稳健：错误文案可能被上游包装成不同大小写或缩进。
-  assert.ok(classifyNonRetryableHostError("SUBAGENT  MODEL  IS  UNAVAILABLE: openai/gpt-5"));
-  assert.ok(classifyNonRetryableHostError("subagent model is blocked by Settings>Models>Subagent execution limits: x"));
+  const cases: Array<{ code: SubagentConfigErrorCode; error: SubagentConfigError }> = [
+    { code: "SUBAGENT_MODEL_REFERENCE_INVALID", error: configError(() => select({ invocation: { model: " /plain" } })) },
+    { code: "SUBAGENT_MODEL_ROLE_UNDEFINED", error: configError(() => select({ invocation: { model: "fast" }, roles: {} })) },
+    { code: "SUBAGENT_MODEL_ROLE_NO_CANDIDATES", error: configError(() => select({ invocation: { model: "reviewer" }, roles: { reviewer: [] } })) },
+    { code: "SUBAGENT_MODEL_ROLE_UNAVAILABLE", error: configError(() => select({ invocation: { model: "reviewer" }, roles: { reviewer: ["native/gone"] } })) },
+    { code: "SUBAGENT_MODEL_UNAVAILABLE", error: configError(() => select({ invocation: { model: "native/gone" } })) },
+    { code: "SUBAGENT_REASONING_UNREPRESENTABLE", error: configError(() => select({ invocation: { model: "native/plain", reasoning: { effort: "high" } } })) },
+    { code: "SUBAGENT_MODEL_BLOCKED", error: configError(() => assertSubagentModelAllowed({ allowedModels: [] }, "native/effort")) },
+    { code: "SUBAGENT_DEFAULT_MODEL_MISSING", error: configError(() => resolveSubagentSelection({ availableModels: [], defaults: {} })) },
+  ];
+  for (const { code, error } of cases) {
+    assert.equal(error.name, "SubagentConfigError");
+    assert.equal(error.code, code, `structured code must survive for ${code}`);
+    assert.equal(error.nonRetryable, true, `${code} must be non-retryable`);
+    assert.equal(subagentConfigErrorCodeFromText(error.message), code, `machine code must be embedded for ${code}`);
+    assert.ok(classifyNonRetryableHostError(error.message), `must classify as non-retryable: ${error.message}`);
+  }
+  // 机器码是唯一判定依据：提示文案改成中文/任意措辞后仍必须判定为不可重试。
+  for (const code of ["SUBAGENT_MODEL_UNAVAILABLE", "SUBAGENT_MODEL_BLOCKED"] as const) {
+    const localized = new SubagentConfigError(code, "子代理配置有误：这是改写后的中文提示，不含任何英文设置路径或配置文案。");
+    assert.ok(classifyNonRetryableHostError(localized.message), `${code} must classify after wording changes`);
+    assert.equal(subagentConfigErrorCodeFromText(localized.message), code);
+  }
+  assert.equal(classifyNonRetryableHostError("[NON_RETRYABLE_SUBAGENT_CONFIG:NOT_A_REAL_CODE] 文案"), undefined,
+    "an unknown machine code is not a classification signal");
 
   // 只收录明确的配置/能力错误：文件缺失、普通回退诊断与临时失败仍可重试。
   assert.equal(classifyNonRetryableHostError("ENOENT: no such file or directory"), undefined);
@@ -92,8 +123,8 @@ function testSubagentModelConfigurationErrorsAreNonRetryable(): void {
   // 而不是让模型把同一个 pstack_delegate 调用反复重试到轮次上限。
   const guard = new DurableToolLoopGuard();
   const call = { name: "pstack_delegate", arguments: { role: "how-explorer", tasks: ["Inspect the caller."] } };
-  const rejected = errResult('Subagent dispatch failed: pstack-how-explorer: 未在 subagent.json 定义角色别名 fast'
-    + '（Subagent model alias "fast" is not a defined role alias）');
+  const undefinedAlias = configError(() => select({ invocation: { model: "fast" }, roles: {} }));
+  const rejected = errResult(`Subagent dispatch failed: pstack-how-explorer: ${undefinedAlias.message}`);
   assert.equal(guard.beforeTool("c-subagent", "r1", call), undefined);
   const first = guard.afterTool("c-subagent", "r1", call, rejected, true);
   assert.ok(textOf(first).includes(NON_RETRYABLE_HOST_TAG), "1st config rejection must carry the non-retryable tag");
@@ -102,6 +133,20 @@ function testSubagentModelConfigurationErrorsAreNonRetryable(): void {
   assert.match(textOf(second), /已连续 2 次命中不可重试宿主限制/u, "2nd rejection must trip the breaker");
   const blocked = guard.beforeTool("c-subagent", "r1", call);
   assert.ok(blocked?.block.includes(LOOP_GUARD_TAG), "3rd identical dispatch must be blocked before execution");
+
+  // 提示文案被改写后（例如改为中文）仍能准确阻断重试，证明分类不依赖英文 UI 文案。
+  const rewordingGuard = new DurableToolLoopGuard();
+  const unreachableModel = configError(() => select({ invocation: { model: "native/gone" } }));
+  const rewritten = errResult(`Subagent dispatch failed: ${new SubagentConfigError(unreachableModel.code,
+    "子代理配置冲突：目标模型不可用（提示文案已改写）").message}`);
+  assert.equal(rewordingGuard.beforeTool("c-rewrite", "r1", call), undefined);
+  const firstRewrite = rewordingGuard.afterTool("c-rewrite", "r1", call, rewritten, true);
+  assert.ok(textOf(firstRewrite).includes(NON_RETRYABLE_HOST_TAG), "rewritten wording must still be non-retryable");
+  assert.equal(rewordingGuard.beforeTool("c-rewrite", "r1", call), undefined);
+  const secondRewrite = rewordingGuard.afterTool("c-rewrite", "r1", call, rewritten, true);
+  assert.match(textOf(secondRewrite), /已连续 2 次命中不可重试宿主限制/u, "rewritten wording must still trip the breaker");
+  assert.ok(rewordingGuard.beforeTool("c-rewrite", "r1", call)?.block.includes(LOOP_GUARD_TAG),
+    "rewritten wording must still block the 3rd retry");
 }
 
 function testIdenticalCallRepeatAndPollingAllowance(): void {

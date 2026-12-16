@@ -40,6 +40,31 @@ type CommittedAssistant = {
   finalAssistantReply: boolean;
 };
 
+/**
+ * 单个追踪任务的全部内存状态。
+ * 旧实现把这些字段拆成 14 个按 taskId 索引的 Map/Set，清理时必须逐个删除，漏掉一个就会在
+ * 取消追踪后泄漏状态，甚至留下迟到的定时器回调。现在唯一容器是 `tasks`，清理只需一次 delete。
+ */
+interface TrackedTaskState {
+  liveOutput?: DotsTaskOutput;
+  lastActivity?: number;
+  knownBusy?: boolean;
+  knownStatus?: string;
+  seenBusy: boolean;
+  lastCommitted?: CommittedAssistant;
+  pendingSample?: PendingSample;
+  pendingConclusion?: PendingConclusion;
+  lastSampleDeliveredAt?: number;
+  sampleSeq: number;
+  readonly deliveredFingerprints: Set<string>;
+  /** 该任务当前是否有一个刷新循环在跑（替代旧的 flights Set 成员判断）。 */
+  flushing: boolean;
+  /** 刷新期间又有新的待发送内容（替代旧的 dirty Set 成员判断）。 */
+  dirty: boolean;
+  /** 该任务挂起的重试定时器（替代旧的 retries Map）。 */
+  retryTimer?: ReturnType<typeof setTimeout>;
+}
+
 const sha256 = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const fingerprintText = (text: string): string => createHash("sha256").update(text.replace(/\s+/gu, " ").trim()).digest("hex");
 
@@ -49,22 +74,12 @@ const fingerprintText = (text: string): string => createHash("sha256").update(te
  * 2. 按 Dots 设置的「小结间隔」在 Dots 对话里推送阶段「小结」，任务完成时推送「总结」。
  */
 export class DotsTrackedMonitor {
-  private readonly liveOutputs = new Map<string, DotsTaskOutput>();
-  private readonly lastActivity = new Map<string, number>();
-  private readonly knownBusy = new Map<string, boolean>();
-  private readonly knownStatus = new Map<string, string | undefined>();
-  private readonly seenBusy = new Set<string>();
-  private readonly lastCommitted = new Map<string, CommittedAssistant>();
-  private readonly pendingSamples = new Map<string, PendingSample>();
-  private readonly pendingConclusions = new Map<string, PendingConclusion>();
-  private readonly lastSampleDeliveredAt = new Map<string, number>();
-  private readonly sampleSeq = new Map<string, number>();
-  private readonly deliveredFingerprints = new Map<string, Set<string>>();
-  private readonly flights = new Set<string>();
-  private readonly dirty = new Set<string>();
-  private readonly retries = new Map<string, ReturnType<typeof setTimeout>>();
+  /** 唯一的按 taskId 索引状态容器：所有中间态、去重指纹与定时器句柄都在这里。 */
+  private readonly tasks = new Map<string, TrackedTaskState>();
   private liveNotify?: ReturnType<typeof setTimeout>;
   private disposed = false;
+  /** 正在进行的刷新循环数量（跨任务计数，不按 taskId 建容器），供 drain() 等待。 */
+  private activeFlushes = 0;
   private readonly now: () => number;
 
   constructor(private readonly options: DotsTrackedMonitorOptions) {
@@ -77,8 +92,49 @@ export class DotsTrackedMonitor {
     )`);
   }
 
+  private getOrCreateTaskState(taskId: string): TrackedTaskState {
+    let state = this.tasks.get(taskId);
+    if (!state) {
+      state = {
+        seenBusy: false,
+        sampleSeq: 0,
+        deliveredFingerprints: new Set(),
+        flushing: false,
+        dirty: false,
+      };
+      this.tasks.set(taskId, state);
+    }
+    return state;
+  }
+
+  /**
+   * 释放单个任务的全部状态：先取消挂起的重试定时器并清空引用，再一次性删除状态表条目。
+   * 正在进行的报告回调由 `tasks.get(taskId) === state` 判定为过期并丢弃，不再写回任何字段。
+   */
+  private cleanupTask(taskId: string): void {
+    const state = this.tasks.get(taskId);
+    if (!state) return;
+    if (state.retryTimer) {
+      clearTimeout(state.retryTimer);
+      state.retryTimer = undefined;
+    }
+    state.liveOutput = undefined;
+    state.lastActivity = undefined;
+    state.knownBusy = undefined;
+    state.knownStatus = undefined;
+    state.seenBusy = false;
+    state.lastCommitted = undefined;
+    state.pendingSample = undefined;
+    state.pendingConclusion = undefined;
+    state.lastSampleDeliveredAt = undefined;
+    state.sampleSeq = 0;
+    state.deliveredFingerprints.clear();
+    state.dirty = false;
+    this.tasks.delete(taskId);
+  }
+
   liveOutput(taskId: string): DotsTaskOutput | undefined {
-    const cached = this.liveOutputs.get(taskId);
+    const cached = this.tasks.get(taskId)?.liveOutput;
     if (cached) return { text: cached.text, active: cached.active };
     if (!this.eligible(taskId)) return undefined;
     const snapshot = this.options.liveSnapshot?.(taskId);
@@ -87,7 +143,7 @@ export class DotsTrackedMonitor {
   }
 
   lastActivityAt(taskId: string): number | undefined {
-    return this.lastActivity.get(taskId);
+    return this.tasks.get(taskId)?.lastActivity;
   }
 
   latestSummary(taskId: string): string | undefined {
@@ -108,28 +164,15 @@ export class DotsTrackedMonitor {
 
   /** 用户取消追踪时立刻停止推送与流式缓存。 */
   onUntracked(taskId: string): void {
-    this.liveOutputs.delete(taskId);
-    this.lastActivity.delete(taskId);
-    this.knownBusy.delete(taskId);
-    this.knownStatus.delete(taskId);
-    this.seenBusy.delete(taskId);
-    this.lastCommitted.delete(taskId);
-    this.pendingSamples.delete(taskId);
-    this.pendingConclusions.delete(taskId);
-    this.sampleSeq.delete(taskId);
-    this.dirty.delete(taskId);
-    const timer = this.retries.get(taskId);
-    if (timer) {
-      clearTimeout(timer);
-      this.retries.delete(taskId);
-    }
+    this.cleanupTask(taskId);
   }
 
   /** Dots 偏好变化（如小结间隔调整、从暂停恢复）时重新触发待发送小结。 */
   onPreferencesChanged(): void {
     if (this.disposed) return;
-    const targets = new Set([...this.pendingSamples.keys(), ...this.pendingConclusions.keys()]);
-    for (const taskId of targets) this.triggerFlush(taskId);
+    for (const [taskId, state] of this.tasks) {
+      if (state.pendingSample || state.pendingConclusion) this.triggerFlush(taskId);
+    }
   }
 
   onPatch(patch: AgentUiPatch): void {
@@ -141,60 +184,61 @@ export class DotsTrackedMonitor {
       return;
     }
     if (patch.type !== "durable_snapshot" && patch.type !== "durable_delta") return;
-    const state = patch.type === "durable_snapshot" ? patch.snapshot : patch.delta.state;
+    const snapshotState = patch.type === "durable_snapshot" ? patch.snapshot : patch.delta.state;
     const rows = patch.type === "durable_snapshot" ? patch.snapshot.messages : patch.delta.upserts;
 
-    const prevBusy = this.knownBusy.get(taskId);
-    const prevStatus = this.knownStatus.get(taskId);
-    this.knownBusy.set(taskId, state.busy);
-    this.knownStatus.set(taskId, state.status);
-    if ((prevBusy !== undefined && prevBusy !== state.busy) || (prevStatus !== undefined && prevStatus !== state.status)) {
+    const state = this.getOrCreateTaskState(taskId);
+    const prevBusy = state.knownBusy;
+    const prevStatus = state.knownStatus;
+    state.knownBusy = snapshotState.busy;
+    state.knownStatus = snapshotState.status;
+    if ((prevBusy !== undefined && prevBusy !== snapshotState.busy) || (prevStatus !== undefined && prevStatus !== snapshotState.status)) {
       this.scheduleNotify();
     }
 
     const currentTurnRows = patch.type === "durable_snapshot" ? currentTurnMessages(rows) : rows;
     for (const row of currentTurnRows) {
       if (row.role === "assistant" && row.entryId && !row.streaming) {
-        this.lastCommitted.set(taskId, {
+        state.lastCommitted = {
           entryId: row.entryId,
-          conversationId: state.conversationId ?? "",
+          conversationId: snapshotState.conversationId ?? "",
           text: row.text.trim(),
           finalAssistantReply: Boolean(row.finalAssistantReply),
-        });
+        };
       }
     }
 
-    if (state.busy) {
-      this.seenBusy.add(taskId);
-      this.lastActivity.set(taskId, state.activityAt ?? this.now());
+    if (snapshotState.busy) {
+      state.seenBusy = true;
+      state.lastActivity = snapshotState.activityAt ?? this.now();
       this.updateLiveFromRows(taskId, currentTurnRows);
       const committed = [...currentTurnRows].reverse().find(row => row.role === "assistant" && row.entryId && !row.streaming);
       if (committed?.entryId) {
         const observation = extractStepObservation(committed);
-        if (observation) this.enqueueSample(taskId, `${state.conversationId ?? ""}:${committed.entryId}`, observation.text);
+        if (observation) this.enqueueSample(taskId, `${snapshotState.conversationId ?? ""}:${committed.entryId}`, observation.text);
       } else {
         const streaming = [...currentTurnRows].reverse().find(row => row.role === "assistant" && row.streaming);
         const liveText = streaming ? extractLivePreview(streaming) : "";
         if (streaming && liveText.length >= 60) {
-          const seq = this.sampleSeq.get(taskId) ?? 0;
-          const liveId = `live:${state.conversationId ?? ""}:${streaming.presentationKey ?? streaming.id}:${seq}`;
+          const liveId = `live:${snapshotState.conversationId ?? ""}:${streaming.presentationKey ?? streaming.id}:${state.sampleSeq}`;
           this.enqueueSample(taskId, liveId, liveText.slice(0, 600), true);
         }
       }
       return;
     }
 
-    if (!state.queued) {
-      const wasRunning = this.seenBusy.delete(taskId);
+    if (!snapshotState.queued) {
+      const wasRunning = state.seenBusy;
+      state.seenBusy = false;
       this.clearLiveOutput(taskId);
-      this.pendingSamples.delete(taskId);
+      state.pendingSample = undefined;
       if (!wasRunning) return;
       this.scheduleNotify();
-      if (state.outcome === "aborted" || state.outcome === "failed" || state.status === "waiting_input") {
-        this.pendingConclusions.delete(taskId);
+      if (snapshotState.outcome === "aborted" || snapshotState.outcome === "failed" || snapshotState.status === "waiting_input") {
+        state.pendingConclusion = undefined;
         return;
       }
-      const committed = this.lastCommitted.get(taskId);
+      const committed = state.lastCommitted;
       const fallbackRow = [...currentTurnRows].reverse().find(row => row.role === "assistant" && row.text.trim());
       const finalText = committed?.text || fallbackRow?.text.trim() || "";
       if (!finalText) return;
@@ -202,16 +246,16 @@ export class DotsTrackedMonitor {
       this.scheduleNotify();
       const conclusionId = committed
         ? `${committed.conversationId}:${committed.entryId}`
-        : `${state.conversationId ?? ""}:${fallbackRow?.entryId ?? fallbackRow?.id ?? this.now()}`;
+        : `${snapshotState.conversationId ?? ""}:${fallbackRow?.entryId ?? fallbackRow?.id ?? this.now()}`;
       const deliveryKey = sha256(["tracked", taskId, "conclusion", conclusionId]);
-      this.pendingConclusions.set(taskId, { deliveryKey, text: finalText });
+      state.pendingConclusion = { deliveryKey, text: finalText };
       this.triggerFlush(taskId);
     }
   }
 
   async drain(): Promise<void> {
     // 等待当前进行中的刷新循环结束（主要供测试用）。
-    while (this.flights.size) {
+    while (this.activeFlushes > 0) {
       await new Promise(resolve => setTimeout(resolve, 10));
     }
   }
@@ -220,12 +264,13 @@ export class DotsTrackedMonitor {
     this.disposed = true;
     if (this.liveNotify) clearTimeout(this.liveNotify);
     this.liveNotify = undefined;
-    for (const timer of this.retries.values()) clearTimeout(timer);
-    this.retries.clear();
-    this.liveOutputs.clear();
-    this.pendingSamples.clear();
-    this.pendingConclusions.clear();
-    this.dirty.clear();
+    for (const state of this.tasks.values()) {
+      if (state.retryTimer) {
+        clearTimeout(state.retryTimer);
+        state.retryTimer = undefined;
+      }
+    }
+    this.tasks.clear();
   }
 
   private eligible(taskId: string): boolean {
@@ -245,10 +290,11 @@ export class DotsTrackedMonitor {
   }
 
   private seedFromSnapshot(taskId: string, snapshot: DurableBotSnapshot, allowSample: boolean): DotsTaskOutput | undefined {
-    this.seenBusy.add(taskId);
-    this.knownBusy.set(taskId, snapshot.busy);
-    this.knownStatus.set(taskId, snapshot.status);
-    this.lastActivity.set(taskId, snapshot.activityAt ?? this.now());
+    const state = this.getOrCreateTaskState(taskId);
+    state.seenBusy = true;
+    state.knownBusy = snapshot.busy;
+    state.knownStatus = snapshot.status;
+    state.lastActivity = snapshot.activityAt ?? this.now();
     const turnRows = currentTurnMessages(snapshot.messages);
     this.updateLiveFromRows(taskId, turnRows, false);
     if (allowSample) {
@@ -258,7 +304,7 @@ export class DotsTrackedMonitor {
         if (observation) this.enqueueSample(taskId, `${snapshot.conversationId ?? ""}:${committed.entryId}`, observation.text);
       }
     }
-    const seeded = this.liveOutputs.get(taskId);
+    const seeded = state.liveOutput;
     return seeded ? { text: seeded.text, active: seeded.active } : undefined;
   }
 
@@ -276,14 +322,18 @@ export class DotsTrackedMonitor {
   private setLiveOutput(taskId: string, text: string, active: boolean, notify = true): void {
     const preview = text.trim().slice(0, 1200);
     if (!preview) return;
-    const previous = this.liveOutputs.get(taskId);
+    const state = this.getOrCreateTaskState(taskId);
+    const previous = state.liveOutput;
     if (previous && previous.text === preview && previous.active === active) return;
-    this.liveOutputs.set(taskId, { text: preview, active });
+    state.liveOutput = { text: preview, active };
     if (notify) this.scheduleNotify();
   }
 
   private clearLiveOutput(taskId: string): void {
-    if (this.liveOutputs.delete(taskId)) this.scheduleNotify();
+    const state = this.tasks.get(taskId);
+    if (!state?.liveOutput) return;
+    state.liveOutput = undefined;
+    this.scheduleNotify();
   }
 
   private scheduleNotify(): void {
@@ -298,15 +348,16 @@ export class DotsTrackedMonitor {
   private enqueueSample(taskId: string, observationId: string, text: string, streamingFallback = false): void {
     const clean = text.trim();
     if (!clean) return;
+    const state = this.getOrCreateTaskState(taskId);
     const fingerprint = fingerprintText(clean);
-    if (this.deliveredFingerprints.get(taskId)?.has(fingerprint)) return;
-    const existing = this.pendingSamples.get(taskId);
+    if (state.deliveredFingerprints.has(fingerprint)) return;
+    const existing = state.pendingSample;
     if (existing?.fingerprint === fingerprint) return;
     // 若正在推送本次流式小结，避免后续增量把正在生成的采样作废。
-    if (streamingFallback && this.flights.has(taskId) && existing?.id === observationId) return;
+    if (streamingFallback && state.flushing && existing?.id === observationId) return;
     // 沿用尚未发出的采样起点，避免连续步骤把小结间隔无限往后推迟。
     const sampledAt = existing?.sampledAt ?? this.now();
-    this.pendingSamples.set(taskId, { id: observationId, text: clean, fingerprint, sampledAt });
+    state.pendingSample = { id: observationId, text: clean, fingerprint, sampledAt };
     this.triggerFlush(taskId);
   }
 
@@ -323,40 +374,46 @@ export class DotsTrackedMonitor {
 
   private triggerFlush(taskId: string): void {
     if (this.disposed) return;
-    if (this.flights.has(taskId)) {
-      this.dirty.add(taskId);
+    const state = this.tasks.get(taskId);
+    if (!state) return;
+    if (state.flushing) {
+      state.dirty = true;
       return;
     }
-    this.flights.add(taskId);
-    void this.flushTask(taskId).catch(error => {
+    state.flushing = true;
+    this.activeFlushes += 1;
+    void this.flushTask(taskId, state).catch(error => {
       console.warn("[Dots] 追踪任务汇报失败", taskId, error);
-      this.scheduleRetry(taskId, 2_000);
+      this.scheduleRetry(taskId, state, 2_000);
     }).finally(() => {
-      this.flights.delete(taskId);
-      if (this.dirty.delete(taskId) && !this.disposed) this.triggerFlush(taskId);
+      state.flushing = false;
+      this.activeFlushes -= 1;
+      const rerun = state.dirty && !this.disposed && this.tasks.get(taskId) === state;
+      state.dirty = false;
+      if (rerun) this.triggerFlush(taskId);
     });
   }
 
-  private scheduleRetry(taskId: string, delayMs: number): void {
-    if (this.disposed || this.retries.has(taskId)) return;
+  private scheduleRetry(taskId: string, state: TrackedTaskState, delayMs: number): void {
+    if (this.disposed || state.retryTimer || this.tasks.get(taskId) !== state) return;
     const timer = setTimeout(() => {
-      this.retries.delete(taskId);
-      if (!this.disposed) this.triggerFlush(taskId);
+      state.retryTimer = undefined;
+      if (!this.disposed && this.tasks.get(taskId) === state) this.triggerFlush(taskId);
     }, Math.max(10, Math.min(2_000, delayMs)));
     timer.unref?.();
-    this.retries.set(taskId, timer);
+    state.retryTimer = timer;
   }
 
-  private async flushTask(taskId: string): Promise<void> {
-    const conclusion = this.pendingConclusions.get(taskId);
+  private async flushTask(taskId: string, state: TrackedTaskState): Promise<void> {
+    const conclusion = state.pendingConclusion;
     if (conclusion) {
       if (!this.canDeliver(taskId, "conclusion")) {
-        this.pendingConclusions.delete(taskId);
+        state.pendingConclusion = undefined;
         return;
       }
       const title = this.options.taskTitle(taskId);
       if (!title) {
-        this.pendingConclusions.delete(taskId);
+        state.pendingConclusion = undefined;
         return;
       }
       const reply: DotsAssistantReply = {
@@ -372,39 +429,40 @@ export class DotsTrackedMonitor {
         artifacts: [],
       };
       const outcome = await this.options.report(reply, () =>
-        !this.disposed && this.canDeliver(taskId, "conclusion") && this.pendingConclusions.get(taskId)?.deliveryKey === conclusion.deliveryKey);
-      if (this.disposed) return;
+        !this.disposed && this.tasks.get(taskId) === state && this.canDeliver(taskId, "conclusion")
+        && state.pendingConclusion?.deliveryKey === conclusion.deliveryKey);
+      if (this.disposed || this.tasks.get(taskId) !== state) return;
       if (outcome.status === "pending") {
-        this.scheduleRetry(taskId, 2_000);
+        this.scheduleRetry(taskId, state, 2_000);
         return;
       }
       if ("reply" in outcome && outcome.reply.text.trim()) {
         this.saveSummary(taskId, activitySummary(outcome.reply.text));
         this.scheduleNotify();
       }
-      if (this.pendingConclusions.get(taskId)?.deliveryKey === conclusion.deliveryKey) {
-        this.pendingConclusions.delete(taskId);
+      if (state.pendingConclusion?.deliveryKey === conclusion.deliveryKey) {
+        state.pendingConclusion = undefined;
       }
       return;
     }
 
-    const sample = this.pendingSamples.get(taskId);
+    const sample = state.pendingSample;
     if (!sample) return;
     if (!this.canDeliver(taskId, "progress") || !this.options.isBusy(taskId)) {
-      if (!this.eligible(taskId) || !this.options.isBusy(taskId)) this.pendingSamples.delete(taskId);
+      if (!this.eligible(taskId) || !this.options.isBusy(taskId)) state.pendingSample = undefined;
       return;
     }
     const interval = Math.max(1_000, this.options.sampleIntervalMs());
-    const lastDelivered = this.lastSampleDeliveredAt.get(taskId) ?? 0;
+    const lastDelivered = state.lastSampleDeliveredAt ?? 0;
     const readyAt = Math.max(sample.sampledAt + interval, lastDelivered + interval);
     const remaining = readyAt - this.now();
     if (remaining > 0) {
-      this.scheduleRetry(taskId, remaining);
+      this.scheduleRetry(taskId, state, remaining);
       return;
     }
     const title = this.options.taskTitle(taskId);
     if (!title) {
-      this.pendingSamples.delete(taskId);
+      state.pendingSample = undefined;
       return;
     }
     const reply: DotsAssistantReply = {
@@ -420,22 +478,20 @@ export class DotsTrackedMonitor {
       artifacts: [],
     };
     const outcome = await this.options.report(reply, () =>
-      !this.disposed && this.canDeliver(taskId, "progress") && this.options.isBusy(taskId)
-      && this.pendingSamples.get(taskId)?.id === sample.id);
-    if (this.disposed) return;
+      !this.disposed && this.tasks.get(taskId) === state && this.canDeliver(taskId, "progress") && this.options.isBusy(taskId)
+      && state.pendingSample?.id === sample.id);
+    if (this.disposed || this.tasks.get(taskId) !== state) return;
     if (outcome.status === "pending") {
-      this.scheduleRetry(taskId, 2_000);
+      this.scheduleRetry(taskId, state, 2_000);
       return;
     }
     if ("reply" in outcome) {
-      this.lastSampleDeliveredAt.set(taskId, outcome.deliveredAt);
-      this.sampleSeq.set(taskId, (this.sampleSeq.get(taskId) ?? 0) + 1);
-      const seen = this.deliveredFingerprints.get(taskId) ?? new Set<string>();
-      seen.add(sample.fingerprint);
-      this.deliveredFingerprints.set(taskId, seen);
+      state.lastSampleDeliveredAt = outcome.deliveredAt;
+      state.sampleSeq += 1;
+      state.deliveredFingerprints.add(sample.fingerprint);
     }
-    if (this.pendingSamples.get(taskId)?.id === sample.id) {
-      this.pendingSamples.delete(taskId);
+    if (state.pendingSample?.id === sample.id) {
+      state.pendingSample = undefined;
     }
   }
 }

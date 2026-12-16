@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { assertSubagentModelAllowed, filterSubagentModels, parseSubagentExecutionPolicy, resolveSubagentTimeout } from "../src/shared/subagent-execution-policy";
+import { SubagentConfigError, subagentConfigErrorCodeFromText } from "../src/shared/subagent-config-error";
 import { assignDiverseModels, resolveSubagentSelection } from "../src/main/capabilities/subagent/selection";
 
 const models = [{ id: "fixture/a" }, { id: "fixture/b" }];
@@ -8,6 +9,16 @@ assert.deepEqual(filterSubagentModels(models, { allowedModels: [] }), []);
 const scoped = filterSubagentModels(models, { allowedModels: ["fixture/a"] });
 assert.deepEqual(scoped, [{ id: "fixture/a" }]);
 assert.throws(() => assertSubagentModelAllowed({ allowedModels: [] }, "fixture/a"), /blocked/);
+try {
+  assertSubagentModelAllowed({ allowedModels: [] }, "fixture/a");
+  assert.fail("assertSubagentModelAllowed must reject a blocked model");
+} catch (error) {
+  assert.ok(error instanceof SubagentConfigError);
+  assert.equal(error.code, "SUBAGENT_MODEL_BLOCKED");
+  assert.equal(error.nonRetryable, true);
+  assert.equal(subagentConfigErrorCodeFromText(error.message), "SUBAGENT_MODEL_BLOCKED");
+  assert.ok(error.message.includes("Settings > Models > Subagent execution limits"));
+}
 for (const model of ["fixture/b", "inherit-parent", "auto", "strong"]) {
   assert.throws(() => resolveSubagentSelection({
     invocation: { model }, parentModelId: "fixture/b", availableModels: scoped,
