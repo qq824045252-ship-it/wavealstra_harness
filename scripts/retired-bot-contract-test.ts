@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppDatabase } from "../src/main/db/AppDatabase";
@@ -9,6 +9,8 @@ import { BotWorkIpc } from "../src/shared/bot-work-ipc";
 import { createActiveContextState } from "../src/renderer/src/store/app/slices/activeContext";
 import type { BotWorkApi } from "../src/shared/bot-work-ipc";
 
+assert.equal(existsSync(join(process.cwd(), "src/main/agent/work")), false, "retired Work implementation is gone");
+assert.equal(existsSync(join(process.cwd(), "src/main/workgraph")), false, "retired WorkGraph implementation is gone");
 // The retired Bot/Work IPC contract is empty; no channel can return from the grave.
 assert.deepEqual(BotWorkIpc, {});
 type RetiredApiKeys = keyof BotWorkApi;

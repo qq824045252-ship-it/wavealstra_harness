@@ -50,11 +50,11 @@ export interface ConversationGoalServiceOptions {
 }
 
 /**
- * Projection adapter over the single Work authority.
+ * Projection adapter over the lightweight Goal authority.
  *
  * The conversation chip keeps its historical DTO shape, but every write goes through
- * WorkService (idempotency receipts, version guards, evidence-based acceptance). This
- * class never owns a second live record.
+ * GoalStore over the legacy `works` rows (idempotency receipts, version guards,
+ * evidence-based acceptance). This class never owns a second live record.
  */
 type DotsCompletionPolicy = { stale: true } | { stale: false; evidenceOrigin: string; userAcceptance: boolean;
   lineage: readonly string[]; sourceMessageId: string; destination: import("../dots/DotsGoalConclusion").DotsGoalAcceptance["destination"] };

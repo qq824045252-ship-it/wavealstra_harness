@@ -6,12 +6,9 @@ import { monitorEventLoopDelay } from "node:perf_hooks";
 import { setTimeout as pause } from "node:timers/promises";
 import { AppDatabase } from "../src/main/db/AppDatabase";
 import { MemoryService } from "../src/main/memory/MemoryService";
-import { BotRegistry } from "../src/main/agent/work/BotRegistry";
-import { BotConversationRepository } from "../src/main/agent/work/BotConversationRepository";
 import { MemoryPipelineManager } from "../src/main/memory/MemoryPipelineManager";
 import { SemanticRuntime } from "../src/main/retrieval/SemanticRuntime";
 import { SEMANTIC_DIMENSION, SEMANTIC_MODEL_ID, SEMANTIC_MODEL_VERSION } from "../src/main/retrieval/SemanticModelManager";
-import { LOCAL_USER_ID } from "../src/shared/bot-work";
 import { memorySearchWhere } from "../src/main/memory/MemorySearchScope";
 
 // Budgets apply to this fixed fixture, not an arbitrary production profile.
@@ -22,13 +19,11 @@ const originalEmbed = SemanticRuntime.prototype.embed;
 const samples: Array<{ path: string; durationMs: number; eventLoopDelayMs: number; firstTickMs: number; histogramMaxMs: number; rssBytes: number; returned: number }> = [];
 const loop = monitorEventLoopDelay({ resolution: 5 });
 try {
-  new BotRegistry(db.connection).registerBot({ userId: LOCAL_USER_ID, botId: "scale-owner", displayName: "scale" });
-  const messages = new BotConversationRepository(db.connection);
-  const receipt = messages.accept(LOCAL_USER_ID, { botId: "scale-owner", requestId: "seed", text: "isolated scope fixture" });
   const space = db.createSpace({ name: "unrelated scope" });
+  db.upsertTask({ id: "scale-task", title: "scale-task", spaceId: space.id, updatedAt: 1 });
   const lexical = new MemoryService(db, { semantic: false });
   const longText = "unrelated technical reference; stable fixture data and vocabulary without the unique target. ".repeat(100).slice(0, 8192);
-  const target = lexical.create({ scopeType: "bot", scopeId: "scale-owner", kind: "fact", title: "QZVXNEEDLE", content: "Calibration constant 17.25", sourceType: "user" });
+  const target = lexical.create({ scopeType: "task", scopeId: "scale-task", kind: "fact", title: "QZVXNEEDLE", content: "Calibration constant 17.25", sourceType: "user" });
   const queryVector = new Float32Array(SEMANTIC_DIMENSION); queryVector[0] = 1;
   const fillerVector = new Float32Array(SEMANTIC_DIMENSION); fillerVector[0] = 0.25; fillerVector[1] = Math.sqrt(1 - 0.25 ** 2);
   db.connection.transaction(() => {
@@ -41,10 +36,10 @@ try {
       const hash = i === 0 ? target.contentHash : `scale-hash-${i}`;
       if (i > 0) {
         insert.run(id, `Reference ${i}`, longText, hash, target.id);
-        bind.run(`bot-${i}`, id, "bot", "scale-owner", "owned", Date.now());
+        bind.run(`task-${i}`, id, "task", "scale-task", "owned", Date.now());
       }
-      bind.run(`conversation-${i}`, id, "conversation", receipt.conversationId, "promoted", Date.now());
       bind.run(`workspace-${i}`, id, "workspace", space.id, "promoted", Date.now());
+      bind.run(`global-${i}`, id, "global", null, "promoted", Date.now());
       embedding.run(id, SEMANTIC_MODEL_ID, SEMANTIC_MODEL_VERSION, hash, SEMANTIC_DIMENSION,
         Buffer.from((i === 0 ? queryVector : fillerVector).buffer), Date.now());
     }
@@ -57,15 +52,15 @@ try {
   let embeddings = 0;
   SemanticRuntime.prototype.embed = async () => { embeddings++; return queryVector; };
   const semantic = new MemoryService(db);
-  const where = memorySearchWhere({ scopes: semantic.resolveScopeChain({ botId: "scale-owner", conversationId: receipt.conversationId,
-    scopeTypes: ["global", "conversation", "bot"], includeInherited: true }) });
+  const where = memorySearchWhere({ scopes: semantic.resolveScopeChain({ taskId: "scale-task",
+    scopeTypes: ["global", "task", "workspace"], includeInherited: true }) });
   const vectorPlan = db.connection.prepare(`EXPLAIN QUERY PLAN SELECT e.memory_id,e.embedding,e.dimension,e.content_hash,m.content_hash AS current_hash
     FROM memory_embeddings e CROSS JOIN memory_records m ON m.id=e.memory_id WHERE e.model_id=? AND e.model_version=? AND ${where.sql}
     AND e.memory_id>? ORDER BY e.memory_id LIMIT 128`).all(SEMANTIC_MODEL_ID, SEMANTIC_MODEL_VERSION, ...where.args, "");
-  const bridge = (memory: MemoryService) => ({ search: (botId: string, query: string, conversationId: string) =>
-    memory.searchHybrid({ botId, conversationId, scopeTypes: ["global", "conversation", "bot"], includeInherited: true, query, statuses: ["active"], limit: 20 }) });
+  const bridge = (memory: MemoryService) => ({ search: (_scope: string, query: string) =>
+    memory.searchHybrid({ taskId: "scale-task", scopeTypes: ["global", "task", "workspace"], includeInherited: true, query, statuses: ["active"], limit: 20 }) });
   const routes = [{ path: "lexical", adapter: bridge(lexical), query: "QZVXNEEDLE" }, { path: "semantic", adapter: bridge(semantic), query: "ZZYXYX" }];
-  for (const route of routes) assert((await route.adapter.search("scale-owner", route.query, receipt.conversationId)).some(hit => hit.memory.id === target.id));
+  for (const route of routes) assert((await route.adapter.search("scale-task", route.query)).some(hit => hit.memory.id === target.id));
   const baselineRss = process.memoryUsage().rss;
   loop.enable();
   for (let i = 0; i < 5; i++) {
@@ -73,7 +68,7 @@ try {
       await pause(10); loop.reset();
       const begin = performance.now();
       const firstTick = pause(0).then(() => performance.now() - begin);
-      const hits = await route.adapter.search("scale-owner", route.query, receipt.conversationId);
+      const hits = await route.adapter.search("scale-task", route.query);
       const durationMs = performance.now() - begin;
       const firstTickMs = await firstTick;
       await pause(10);

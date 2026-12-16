@@ -10,9 +10,6 @@ import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { DurableBotRuntime, durableAuthorityRequestOptions, type DurableBotOptions } from "../src/main/agent/durable/DurableBotRuntime";
 import { DurableBotService } from "../src/main/agent/durable/DurableBotService";
 import { AppDatabase } from "../src/main/db/AppDatabase";
-import { BotRegistry } from "../src/main/agent/work/BotRegistry";
-import { WorkService, DESKTOP_USER_GRANTS } from "../src/main/agent/work/WorkService";
-import { DEFAULT_BOT_ID, LOCAL_USER_ID, type WorkActor } from "../src/shared/bot-work";
 
 assert.deepEqual(durableAuthorityRequestOptions("openai-codex-responses", true), { maxRetries: 0 });
 assert.deepEqual({ transport: "auto", maxRetries: 7, ...durableAuthorityRequestOptions("openai-codex-responses", false) }, { transport: "auto", maxRetries: 7 });
@@ -43,10 +40,6 @@ const server = createServer(async (request, response) => {
   response.end(`data: ${JSON.stringify({ type: "response.completed", response: { id: `resp_${sends}`, model: "fixture", status: "completed", output: [item], usage: { input_tokens: 3, output_tokens: 2 } } })}\n\n`);
 });
 const db = new AppDatabase(join(root, "business.db"));
-const bots = new BotRegistry(db.connection);
-bots.registerBot({ userId: LOCAL_USER_ID, botId: DEFAULT_BOT_ID, displayName: "fixture", authorization: DESKTOP_USER_GRANTS });
-const works = new WorkService(db.connection, { bots });
-const user: WorkActor = { kind: "user", userId: LOCAL_USER_ID, grants: DESKTOP_USER_GRANTS };
 const runtimes: DurableBotRuntime[] = [];
 try {
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -64,20 +57,16 @@ try {
   await models.refresh({ allowNetwork: false });
   const usage: Array<{ conversationId: string; generationTaskId: number; reported: boolean; inputTokens: number; outputTokens: number }> = [];
   const setup = async (id: string, provider = "fixture") => {
-    const created = works.createWork(user, { operationId: id, title: id, inputSnapshotId: id, authorization: DESKTOP_USER_GRANTS, workspacePath: root });
-    assert(created.ok); const workId = created.work.workId;
-    const dispatched = works.dispatchExecution(user, { operationId: `dispatch:${id}`, workId, botId: DEFAULT_BOT_ID, taskId: id, durableStoreKey: id, conversationId: id, workspaceBinding: root });
-    assert(dispatched.ok);
     let block = false;
     const options: DurableBotOptions = { directory: join(root, id), cwd: root, models, model: { provider, modelId: "fixture" }, toolMode: "native", instructions: () => "isolated authority fixture", onSnapshot: () => {}, executionIdentity: { taskId: id, sourceKind: "main", executionScope: id },
-      providerAuthorityGuarded: () => Boolean(works.repo.bindingForTask(id)),
+      providerAuthorityGuarded: () => true,
       initialHistory: { messages: Array.from({ length: 4 }, (_, i) => ({ role: "user" as const, content: `old ${i} ` + "context ".repeat(4000), timestamp: i })), context: [] },
       beforeProviderRequest: () => { if (block) throw Error("fixture task revoked"); },
       onProviderUsage: input => { usage.push(input); },
     };
     const runtime = await DurableBotRuntime.open(options);
     runtimes.push(runtime);
-    return { runtime, workId, revoke: () => { block = true; }, reopen: async () => {
+    return { runtime, revoke: () => { block = true; }, reopen: async () => {
       await runtime.close(); runtimes.splice(runtimes.indexOf(runtime), 1);
       const reopened = await DurableBotRuntime.open(options); runtimes.push(reopened); return reopened;
     } };
@@ -128,7 +117,7 @@ try {
   const beforeBedrock = sends;
   assert.notEqual((await (await bedrock.runtime.submit("blocked Work Bedrock", "bedrock-input")).wait(ctx)).status, "done");
   await assert.rejects(bedrock.runtime.compact());
-  assert.equal(sends, beforeBedrock + 2, "Work-bound Bedrock generation and compaction reach the local provider without application approval");
+  assert.equal(sends, beforeBedrock + 2, "authority-guarded Bedrock generation and compaction reach the local provider without application approval");
   let ordinaryAdmissions = 0;
   const ordinary = await DurableBotRuntime.open({ directory: join(root, "bedrock-ordinary"), cwd: root, models,
     model: { provider: "fixture-bedrock", modelId: "fixture" }, toolMode: "native", instructions: () => "isolated ordinary chat", onSnapshot: () => {},
@@ -139,12 +128,12 @@ try {
   await (await ordinary.submit("ordinary Bedrock remains enabled", "ordinary-input")).wait(ctx);
   assert.equal(ordinaryAdmissions, 1);
   assert.equal(sends, beforeBedrock + 3, "unbound ordinary Bedrock reaches the real native SDK's local HTTP endpoint");
-  // Use the actual service wiring: callbacks exist for both ordinary and Work tasks.
+  // Use the actual service wiring: callbacks exist for both ordinary and authority-guarded tasks.
   const serviceAdmissions = new Map<string, number>();
   let revokedServiceTask = "";
   const service = new DurableBotService({ db, models, agentDir: join(root, "service-agent"), mcpDir: join(root, "service-mcp"),
     resolveCwd: () => root, instructions: () => "isolated service fixture", toolMode: () => "native", defaultModel: () => "fixture/fixture", emit: () => {},
-    providerAuthorityGuarded: taskId => Boolean(works.repo.bindingForTask(taskId)),
+    providerAuthorityGuarded: taskId => taskId === "service-work",
     beforeModelRequest: taskId => {
       if (taskId === revokedServiceTask) throw Error("fixture service authority revoked");
       serviceAdmissions.set(taskId, (serviceAdmissions.get(taskId) ?? 0) + 1);
@@ -152,9 +141,6 @@ try {
   });
   try {
     for (const taskId of ["service-ordinary", "service-work", "service-bedrock"]) db.upsertTask({ id: taskId, title: taskId, modelId: taskId === "service-bedrock" ? "fixture-bedrock/fixture" : "fixture/fixture", updatedAt: Date.now() });
-    const bound = works.createWork(user, { operationId: "service-work", title: "service work", inputSnapshotId: "service-work", authorization: DESKTOP_USER_GRANTS, workspacePath: root });
-    assert(bound.ok);
-    assert(works.dispatchExecution(user, { operationId: "service-dispatch", workId: bound.work.workId, botId: DEFAULT_BOT_ID, taskId: "service-work", durableStoreKey: "service-work", conversationId: "service-work", workspaceBinding: root }).ok);
     const prompt = (taskId: string) => service.prompt({ taskId, text: "local service fixture", userMessageId: `${taskId}-input`, assistantMessageId: `${taskId}-answer` }, false);
     const beforeOrdinary = sends;
     failNext = () => {};
@@ -164,13 +150,13 @@ try {
     const beforeWork = sends;
     failNext = () => { revokedServiceTask = "service-work"; };
     assert.notEqual((await prompt("service-work")).receipt?.status, "done");
-    assert.equal(sends, beforeWork + 1, "Work service disables internal retry; outer retry rechecks authority");
+    assert.equal(sends, beforeWork + 1, "authority-guarded service disables internal retry; outer retry rechecks authority");
     const beforeOrdinaryBedrock = sends;
     await prompt("service-bedrock");
     assert.equal(sends, beforeOrdinaryBedrock + 1, "ordinary Bedrock remains enabled through actual service wiring");
   } finally { await service.close(); }
   console.log("PASS lifecycle-checked tasks avoid hidden retries and Bedrock is available");
-  console.log("PASS Work-bound and ordinary Bedrock reach the provider without an approval gate");
+  console.log("PASS authority-guarded and ordinary Bedrock reach the provider without an approval gate");
   console.log("PASS successful compact/reopen/compact keeps two reported receipts and 503 retry cannot bypass revocation");
   console.log("PASS real Pi provider gate: denied/retried/concurrent/revoked/compaction HTTP counts and raw compaction telemetry");
 } finally {

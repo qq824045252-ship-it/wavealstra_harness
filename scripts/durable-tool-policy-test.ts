@@ -19,9 +19,8 @@ import { AppDatabase } from "../src/main/db/AppDatabase";
 import { ConversationInteractionRepository } from "../src/main/agent/ConversationInteractionRepository";
 import { ConversationInteractionService } from "../src/main/agent/ConversationInteractionService";
 import { ConversationGoalService } from "../src/main/agent/ConversationGoalService";
-import { BotRegistry } from "../src/main/agent/work/BotRegistry";
-import { DESKTOP_USER_GRANTS, WorkService } from "../src/main/agent/work/WorkService";
-import { DEFAULT_BOT_ID, LOCAL_USER_ID, type WorkActor } from "../src/shared/bot-work";
+import { GoalStore } from "../src/main/agent/GoalStore";
+import { LOCAL_USER_ID } from "../src/shared/bot-work";
 import { createConversationRuntimeExtension } from "../src/main/agent/conversation-runtime-extension";
 import { ExecutionAttemptRepository } from "../src/main/agent/ExecutionAttemptRepository";
 import { ExecutionFailureRepository } from "../src/main/agent/ExecutionFailureRepository";
@@ -50,10 +49,7 @@ const root = await mkdtemp(join(tmpdir(), "mybuddy-durable-policy-"));
 const db = new AppDatabase(join(root, "app.db"));
 const attempts = new ExecutionAttemptRepository(db.connection);
 const failures = new ExecutionFailureRepository(db.connection);
-const policyBots = new BotRegistry(db.connection);
-policyBots.ensureDefaultBot(LOCAL_USER_ID);
-const policyWorks = new WorkService(db.connection, { bots: policyBots });
-const goals = new ConversationGoalService(policyWorks, () => {}, { userId: LOCAL_USER_ID });
+const goals = new ConversationGoalService(new GoalStore(db.connection), () => {}, { userId: LOCAL_USER_ID });
 let interactions = new ConversationInteractionService(new ConversationInteractionRepository(db.connection), () => {});
 const call = (name: string, args: JsonObject, id = `fixture-${name}`): AssistantMessage["content"] => [{ type: "toolCall", id, name, arguments: args }];
 const text = (value: string): TextContent[] => [{ type: "text", text: value }];
@@ -203,18 +199,6 @@ async function checkDesktopOutcomes() {
         await mkdir(agents, { recursive: true });
         await writeFile(join(agents, "desktop-worker.md"), "---\nname: desktop-worker\ndescription: Desktop outcome fixture\ntools: computer_exec\n---\nCheck and report the fixture operation.\n");
       }
-      const settlements: string[] = [];
-      const actor = { kind: "user", userId: LOCAL_USER_ID, entry: "desktop", grants: DESKTOP_USER_GRANTS } as const;
-      const created = policyWorks.createWork(actor, { operationId: taskId + "-work", title: taskId, ownerBotId: DEFAULT_BOT_ID,
-        workspacePath: scenario.cwd, inputSnapshotId: "receipt-input" });
-      assert(created.ok);
-      const work = created.work;
-      const dispatched = policyWorks.dispatchExecution(actor, { operationId: taskId + "-dispatch", workId: work.workId, taskId,
-        botId: DEFAULT_BOT_ID, durableStoreKey: taskId, conversationId: taskId, workspaceBinding: scenario.cwd,
-        versionGuard: { expectedStateVersion: work.stateVersion, expectedIntentRevision: work.intentRevision, expectedOwnerEpoch: work.ownerEpoch } });
-      assert(dispatched.ok);
-      scenario.state.admit = input => policyWorks.admitTaskAction(taskId, input);
-      scenario.state.settle = (_id, status, receipt) => { settlements.push(status); policyWorks.settleTaskNativeAction(taskId, receipt); };
       const runtime = await scenario.open();
       try {
         const expected = sample.status === "passed" ? undefined
@@ -236,10 +220,6 @@ async function checkDesktopOutcomes() {
         assert.equal(receipt.status, attempt.verification.status, taskId);
         assert.equal(receipt.checkedAt, attempt.verification.checkedAt, taskId);
         assert.equal(receipt.verifierVersion, attempt.verification.verifierVersion, taskId);
-        const operationId = nativeExecutionOperationId(receipt);
-        const admission = policyWorks.repo.listAdmissions(work.workId).find(item => item.operationId === operationId);
-        assert.equal(admission?.state, receipt.settlement, taskId);
-        assert.deepEqual(settlements, mode === "subagent" ? ["unknown", "consumed"] : [expected?.sideEffects === "unknown" ? "unknown" : "consumed"], taskId);
         assert.deepEqual(failures.list(taskId).map(({ causeCode, sideEffects }) => ({ causeCode, sideEffects })),
           expected ? [{ causeCode: expected.causeCode, sideEffects: expected.sideEffects }] : [], taskId);
         if (mode !== "subagent") {

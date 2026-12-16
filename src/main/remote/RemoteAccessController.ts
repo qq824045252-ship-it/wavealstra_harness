@@ -15,7 +15,7 @@ import { RemoteAccessServer } from "./RemoteAccessServer";
 import { RemoteAccessService } from "./RemoteAccessService";
 import { RemoteDeviceStore } from "./RemoteDeviceStore";
 import { RemoteEventBus, mapAgentPatchToRemoteEvent } from "./RemoteEventBus";
-import { RemoteTaskCommandService, type RemoteTrashLifecycle, type RemoteWorkGraphCleanup } from "./RemoteTaskCommandService";
+import { RemoteTaskCommandService, type RemoteTrashLifecycle } from "./RemoteTaskCommandService";
 import { remoteConfigureSchema } from "./remoteSchemas";
 import { isAllowedRemoteBaseUrl } from "./RemoteNetwork";
 
@@ -40,14 +40,13 @@ export class RemoteAccessController {
     private readonly staticRoot: string,
     private readonly externalAgent?: ExternalAgentRuntime,
     artifactSource?: () => RemoteArtifactReader | null | undefined,
-    /** 桌面端同一条安全回收 + 工作图清理链路，供手机端删除复用 */
+    /** 桌面端同一条安全回收链路，供手机端删除复用 */
     lifecycle?: RemoteTrashLifecycle,
-    workGraph?: RemoteWorkGraphCleanup,
   ) {
     this.service = new RemoteAccessService(db, agent, notifications, this.settings, externalAgent, artifactSource);
     // ACP 委托：手机端发起的一轮外部 Agent 执行走同一个 ExternalAgentRuntime（进程留在电脑端）
     this.commands = new RemoteTaskCommandService(db, agent, this.settings,
-      join(getMyBuddyDir(), "remote-uploads"), lifecycle, workGraph, externalAgent);
+      join(getMyBuddyDir(), "remote-uploads"), lifecycle, externalAgent);
     this.unsubscribePatch = agent.onPatch((patch) => {
       // A local catalog refresh has no remote projection; do not push an unknown patch type.
       if (patch.type !== "models_changed") this.events.publish("agent.patch", mapAgentPatchToRemoteEvent(patch));

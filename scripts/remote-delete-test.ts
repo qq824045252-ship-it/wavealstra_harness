@@ -45,7 +45,6 @@ const service = new RemoteAccessService(db, agent, { unreadCount: () => 0 } as n
 
 // 用真实生命周期语义的上游替身：trash 后写 archived + trashed（与 commitTrashedMetadata 等价结果）
 const trashed: string[] = [];
-const cleaned: Array<[string, string]> = [];
 const commands = new RemoteTaskCommandService(
   db, agent, { read: () => ({ permissionMode: "default" }) } as never,
   join(root, "uploads"),
@@ -57,7 +56,6 @@ const commands = new RemoteTaskCommandService(
         VALUES (?, ?, 'trashed', ?, ?, ?)`)
         .run(id, `dir-${id}`, now, now, now);
     } },
-  { cleanupByNode: (kind: string, id: string) => { cleaned.push([kind, id]); } },
 );
 
 try {
@@ -83,7 +81,6 @@ try {
     const response = await fetch(`${base}/v1/tasks/t-del`, { method: "DELETE", headers: auth });
     check(response.status === 200, "DELETE /v1/tasks/:id → 200");
     check(trashed.includes("t-del"), "删除复用了桌面端 taskLifecycle.trash 链路");
-    check(cleaned.some(([kind, id]) => kind === "task" && id === "t-del"), "删除后清理了 work graph 节点");
     check(published.includes("task.changed"), "删除后广播 task.changed 让其它设备刷新");
 
     // 2. 回收后从列表消失

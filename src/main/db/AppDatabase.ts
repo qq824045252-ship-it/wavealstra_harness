@@ -7,7 +7,6 @@ import { ensureBotWorkTables } from "./bot-work-schema";
 import { ensureCodeReviewSchema } from "./code-review-schema";
 import { ensureMaterialRetrievalTables } from "../library/MaterialRetrievalSettings";
 import { ensureBotWorkPhase2Tables } from "./bot-work-phase2-schema";
-import { ensureBotWorkPhase3Tables } from "./bot-work-phase3-schema";
 import { ensureBotWorkPhase4Tables } from "./bot-work-phase4-schema";
 import { ensureBotWorkPhase5Tables } from "./bot-work-phase5-schema";
 import { ensureGatewayDeliveryTables } from "./gateway-delivery-schema";
@@ -479,7 +478,6 @@ export class AppDatabase {
       this.ensureLibraryChunksTables();
       this.ensureSemanticIndexTables();
       ensureMaterialRetrievalTables(this.db);
-      this.ensureWorkGraphTables();
       this.ensureBlueprintTables();
       this.ensureMemoryKernelTables();
       this.dropLegacyMemoryStorage();
@@ -489,7 +487,6 @@ export class AppDatabase {
       this.ensureConversationRuntimeTables();
       ensureBotWorkTables(this.db);
       ensureBotWorkPhase2Tables(this.db);
-      ensureBotWorkPhase3Tables(this.db);
       ensureBotWorkPhase4Tables(this.db);
       ensureBotWorkPhase5Tables(this.db);
       ensureGatewayDeliveryTables(this.db);
@@ -1787,32 +1784,6 @@ export class AppDatabase {
         error TEXT,
         updated_at INTEGER NOT NULL
       );
-    `);
-  }
-
-  /**
-   * Phase 6 Work Graph（ADR-001）：work_graph_edges。
-   * - 幂等、无 FK（entity 删除时由 WorkGraphService 显式清理，避免 orphan）
-   * - UNIQUE(from_type,from_id,relation,to_type,to_id) 防重复
-   * - 索引 from/to/relation 供查询；不建 work_graph_nodes（node=现有 entity 引用）
-   */
-  private ensureWorkGraphTables(): void {
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS work_graph_edges (
-        id            TEXT PRIMARY KEY,
-        from_type     TEXT NOT NULL,
-        from_id       TEXT NOT NULL,
-        relation      TEXT NOT NULL,
-        to_type       TEXT NOT NULL,
-        to_id         TEXT NOT NULL,
-        metadata_json TEXT NOT NULL DEFAULT '{}',
-        created_at    INTEGER NOT NULL,
-        updated_at    INTEGER NOT NULL,
-        UNIQUE(from_type, from_id, relation, to_type, to_id)
-      );
-      CREATE INDEX IF NOT EXISTS idx_wge_from ON work_graph_edges(from_type, from_id);
-      CREATE INDEX IF NOT EXISTS idx_wge_to   ON work_graph_edges(to_type, to_id);
-      CREATE INDEX IF NOT EXISTS idx_wge_rel  ON work_graph_edges(relation);
     `);
   }
 
@@ -4005,11 +3976,6 @@ export class AppDatabase {
         deleteSpaceStmt.run(sid);
       }
     });
-    // Post-transaction: cleanup work_graph_edges for deleted workspaces (best-effort)
-    try {
-      const delWs = this.db.prepare(`DELETE FROM work_graph_edges WHERE (from_type='workspace' AND from_id=?) OR (to_type='workspace' AND to_id=?)`);
-      for (const sid of wsIds) delWs.run(sid, sid);
-    } catch {}
   }
 
   /**

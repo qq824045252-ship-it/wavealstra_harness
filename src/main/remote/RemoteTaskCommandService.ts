@@ -57,11 +57,6 @@ export class RemotePromptRejectedError extends RemoteValidationError {}
 export interface RemoteTrashLifecycle {
   trash(taskId: string): Promise<unknown>;
 }
-/** 远程删除后清理工作图节点；失败只告警，与桌面端一致不阻断删除。 */
-export interface RemoteWorkGraphCleanup {
-  cleanupByNode(kind: "task", id: string): unknown;
-}
-
 /** 任务永久删除（purge）时清理其远程附件目录；失败只告警，不阻断删除流程 */
 export async function cleanupRemoteUploads(taskId: string, uploadsRoot = join(getMyBuddyDir(), "remote-uploads")): Promise<void> {
   const dir = join(uploadsRoot, taskId);
@@ -80,7 +75,6 @@ export class RemoteTaskCommandService {
     private readonly uploadsRoot = join(getMyBuddyDir(), "remote-uploads"),
     /** 删除复用桌面端 taskLifecycle.trash（安全回收，可恢复）；缺省时退化为仅标记 trashed */
     private readonly lifecycle?: RemoteTrashLifecycle,
-    private readonly workGraph?: RemoteWorkGraphCleanup,
     /** ACP 外部 Agent：手机端把一轮委托交给电脑端真实 ACP 进程 */
     private readonly externalAgent?: ExternalAgentRuntime,
   ) {}
@@ -460,7 +454,6 @@ export class RemoteTaskCommandService {
     if (this.lifecycle) await this.lifecycle.trash(taskId);
     // 无生命周期实现时（仅测试/降级）退化为落库标记，保证远端语义一致。
     else this.db.connection.prepare("UPDATE tasks SET archived = 1 WHERE id = ?").run(taskId);
-    try { this.workGraph?.cleanupByNode("task", taskId); } catch { /* 与桌面端一致：清理失败不阻断删除 */ }
     // 附件目录保留到最后 purge：回收区内的任务仍可从桌面端恢复。
   }
 

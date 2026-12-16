@@ -19,8 +19,6 @@ import { createDrawioUseExtension } from "../capabilities/DrawioUseTools";
 import { createOfficeDocument, OFFICE_RECOVERY_CREATE_MEMO } from "../office-use/OfficeDocumentCreation";
 import { WorkspaceNotesService } from "../workspace/WorkspaceNotesService";
 import { createWorkspaceResourceLocatorExtension } from "../workspace/workspace-resource-locator-extension";
-import { WorkGraphService } from "../workgraph/WorkGraphService";
-import { createWorkGraphAgentExtension } from "../workgraph/work-graph-agent-extension";
 import type { McpRuntimeService } from "../mcp/McpRuntimeService";
 import { createConversationRuntimeExtension } from "./conversation-runtime-extension";
 import type { ConversationGoalService } from "./ConversationGoalService";
@@ -272,7 +270,6 @@ export class SessionExtensionAssembler {
         locator: this.deps.libraryWorkspace.resourceLocator(),
         taskId: input.taskId,
       }),
-      createWorkGraphAgentExtension(new WorkGraphService(this.deps.db)),
     ];
   }
 }

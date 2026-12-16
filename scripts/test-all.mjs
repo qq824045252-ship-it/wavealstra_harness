@@ -53,7 +53,7 @@ const SELF_EXCLUDE_PATTERNS = [/^test:all/, /^test:verify/];
  * 内部还会再跑一遍同类用例，所以性能用例仍放在最后。
  * 不跳过用例、不重试失败，也不调整 timeout 或失败基线。
  */
-const SERIAL_TEST_PATTERNS = [/^test:memory-semantic-scale$/,/^test:durable-storage-(current|lease)$/,/^test:improvement-release$/,/^test:core-performance/, /^test:bot-work-summary-query$/, /^test:gateway-port-fallback$/];
+const SERIAL_TEST_PATTERNS = [/^test:memory-semantic-scale$/,/^test:durable-storage-(current|lease)$/,/^test:improvement-release$/,/^test:core-performance/, /^test:gateway-port-fallback$/];
 
 /**
  * 排除集合按执行前置条件分类（+ 一个临时桶），默认套件只跑 headless 用例：
@@ -112,10 +112,7 @@ const GUI_TESTS = new Set([
   "test:diagnostics-cache-ui",
   "test:model-menu-ui",
   "test:chat-resync-desktop",
-  "test:bot-report-dedup-desktop",
-  "test:bot-message-actions-desktop",
   "test:acp-menu-dev", // actual pnpm dev Electron, isolated profile and seeded ACP catalog
-  "test:bot-work-phase3-focus-desktop",
   "test:media-capabilities-ui",
   "test:computer-use-behavior",
   "test:computer-use-agent-desktop",
@@ -125,7 +122,6 @@ const GUI_TESTS = new Set([
   "test:expert-ui",
   "test:consult-card-ui",
   "test:overview-model-ui",
-  "test:subagent-header-ui",
   "test:settings-records-ui",
   "test:svg-preview-resize",
   "test:consult-selection",
@@ -221,7 +217,6 @@ const DATASET_TESTS = new Set([
 const ARTIFACT_TESTS = new Set([
   "test:image-resize-assets",
   "test:oauth-build-assets",
-  "test:pi-codemode-assets",
 ]);
 
 /**
@@ -256,7 +251,6 @@ const GUI_WINDOWS_ONLY = new Set([
  */
 const PLATFORM_ONLY_TESTS = new Map([
   ["test:usage-dashboard-dev", ["linux"]], // real Linux dev app with owned-process cleanup
-  ["test:bot-work-phase3-focus-desktop", ["windows"]],
   ["test:compaction-settings-dev", ["linux"]], // Exact-address native window acceptance on the Hyprland desktop.
   ["test:computer-use-linux", ["linux"]],
   ["test:computer-use-linux:packaged", ["linux"]],
@@ -325,8 +319,6 @@ const HEADLESS_TESTS = new Set([
   "test:durable-storage-current",
   "test:durable-storage-lease",
   "test:durable-delete-stop",
-  "test:bot-task-reply-presentation",
-  "test:bot-active-requests",
   "test:durable-artifact-registration",
   "test:web-access-extract-runtime", // Default fixture is local; real weather request is opt-in.
   "test:chat-composer-ui", // React DOM behavior using linkedom; no Electron/display dependency.
@@ -343,12 +335,6 @@ const HEADLESS_TESTS = new Set([
   "test:gateway-media",
   "test:discord-media",
   "test:telegram-media",
-  "test:bot-work-phase4-hook-fanout",
-  "test:bot-work-phase4-offline-catchup",
-  "test:bot-work-phase4-schedule-clock",
-  "test:bot-work-phase4-causal-guard",
-  "test:bot-work-no-quota",
-  "test:bot-work-phase4-backpressure",
   "test:dingtalk-gateway",
   "test:discord-gateway",
   "test:gateway-provider-config",
@@ -361,18 +347,11 @@ const HEADLESS_TESTS = new Set([
   "test:weixin-gateway",
   "test:weixin-qr-integration",
   "test:weixin-qr-ui",
-  "test:bot-work-summary-query",
-  "test:bot-work-phase5-owner-summary",
-  "test:remote-work-sync",
 
   "test:durable-sync",
   "test:durable-tool-policy",
   "test:verification-workflow-comparison",
   "test:desktop-dev-harness-result",
-  "test:team-subagent-policy",
-  "test:work-isolation-retirement",
-  "test:work-budget-retirement",
-  "test:work-effect-retirement",
   "test:task-diagnostics",
   "test:dots-actions",
   "test:dots-profile",

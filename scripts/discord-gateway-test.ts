@@ -128,16 +128,18 @@ assert.deepEqual(entered, ['20', '21', '22'], 'executed failures stay deduplicat
 }
 {
   const { gatewayWorkTargetSchema } = await import('../src/main/gateway/work-outbound');
-  const { freezeDeliveryFiles, deliveryFileBytes } = await import('../src/main/agent/work/WorkDeliveryArtifacts');
+  const { deliveryFileBytes } = await import('../src/main/gateway/DeliveryFiles');
   const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os'); const { join } = await import('node:path');
   const { createHash } = await import('node:crypto');
   const dir = mkdtempSync(join(tmpdir(), 'discord-frozen-')); const path = join(dir, 'result.txt');
   try {
-    writeFileSync(path, 'approved bytes');
-    const files = freezeDeliveryFiles({ workId: 'w', intentRevision: 1, inputSnapshotId: 'i', observed: [{ path, entity: path, digest: createHash('sha256').update('approved bytes').digest('hex') }] });
+    const approved = Buffer.from('approved bytes');
+    writeFileSync(path, approved);
+    const files = [{ name: 'result.txt', sha256: createHash('sha256').update(approved).digest('hex'),
+      bytes: approved.length, base64: approved.toString('base64') }];
     writeFileSync(path, 'later different bytes');
-    assert.equal(Buffer.from(deliveryFileBytes(files[0])).toString(), 'approved bytes');
+    assert.equal(Buffer.from(deliveryFileBytes(files[0]!)).toString(), 'approved bytes');
     const target = gatewayWorkTargetSchema.parse({ version: 1, channelType: 'discord', channelId: 'channel', connectionKey: adapter.workConnectionKey(), chatId: 'channel:200:100:400:500:300', senderId: '300', address: { channelId: '500', guildId: '400', applicationId: '200', botId: '100', messageId: '1' } });
     const result = await adapter.sendWorkNotification({ target, text: 'completed', files, effectKey: 'one-effect', assertCurrent: () => {} });
     assert.equal(result.ok, true); assert.equal(requests.at(-1)?.body?.attachments instanceof Array, true);

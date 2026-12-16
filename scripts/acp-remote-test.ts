@@ -129,7 +129,7 @@ const settings = {
 } as never;
 
 const service = new RemoteAccessService(db, agentStub, notifications, settings, runtime);
-const commands = new RemoteTaskCommandService(db, agentStub, settings, join(root, "uploads"), undefined, undefined, runtime);
+const commands = new RemoteTaskCommandService(db, agentStub, settings, join(root, "uploads"), undefined, runtime);
 const events = new RemoteEventBus();
 const devices = new RemoteDeviceStore(join(root, "devices.json"));
 const pairing = new RemoteAccessPairing(devices, 60_000);

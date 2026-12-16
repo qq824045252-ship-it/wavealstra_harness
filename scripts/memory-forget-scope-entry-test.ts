@@ -1,68 +1,40 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { AppDatabase } from "../src/main/db/AppDatabase";
-import { BotRegistry } from "../src/main/agent/work/BotRegistry";
-import { BotConversationRepository } from "../src/main/agent/work/BotConversationRepository";
-import { ensureWorkTeamSchema } from "../src/main/agent/work/WorkTeamService";
 import { MemoryService } from "../src/main/memory/MemoryService";
 import { MemoryPipelineManager } from "../src/main/memory/MemoryPipelineManager";
-import { LOCAL_USER_ID } from "../src/shared/bot-work";
 import type { MemoryCandidateDto, MemoryScopeType, MemorySearchRequest, MemoryTurnDto } from "../src/shared/memory-kernel";
 
 // Real database, scope graph, MemoryService, persisted L0 and public review entry.
 // Candidate JSON is controlled input: this is not model extraction / UI acceptance.
-// Conversation and task scopes cannot legitimately span distinct conversations/tasks;
-// those two cross-conversation cases are intentionally excluded, not made to pass
-// by injecting an unauthorized scope hint.
+// Task scope cannot legitimately span distinct tasks; that cross-conversation
+// case is intentionally excluded, not made to pass by injecting a hint.
 const A = { title: "AsterPreference", content: "AsterPreference 的标记是紫杉7319" };
 const B = { title: "HeliosCalibration", content: "HeliosCalibration 的标记是青丘8264" };
 const BPending = { title: "HeliosMeasurementUnit", content: "HeliosMeasurementUnit 的默认单位为毫秒" };
 type Layout = "same-message" | "different-message" | "different-conversation";
-const scopes: MemoryScopeType[] = ["bot", "team", "conversation", "work", "project", "workspace", "task", "global"];
+const scopes: MemoryScopeType[] = ["project", "workspace", "task", "global"];
 let cases = 0;
 for (const scopeType of scopes) for (const layout of ["same-message", "different-message", "different-conversation"] as Layout[]) {
-  if (layout === "different-conversation" && ["conversation", "task"].includes(scopeType)) continue;
+  if (layout === "different-conversation" && scopeType === "task") continue;
   const db = new AppDatabase(":memory:");
   try {
-    const bots = new BotRegistry(db.connection);
-    for (const id of ["owner", "outsider"]) bots.registerBot({ botId: id, userId: LOCAL_USER_ID, displayName: id });
-    ensureWorkTeamSchema(db.connection);
-    for (const id of ["team-owner", "team-outsider"]) db.connection.prepare(
-      "INSERT INTO work_team_templates(template_id,user_id,operation_id,request_hash,name,plan_json,created_at) VALUES(?,?,?,'hash',?,'{}',1)")
-      .run(id, LOCAL_USER_ID, id, id);
     for (const id of ["project-owner", "project-outsider"]) db.connection.prepare(
       "INSERT INTO projects(id,name,created_at,updated_at,archived,resource_budget_chars) VALUES(?,?,1,1,0,128000)").run(id, id);
     const space = db.createSpace({ name: "owner workspace" }), otherSpace = db.createSpace({ name: "other workspace" });
-    const messages = new BotConversationRepository(db.connection);
-    const conversation = (botId: string, teamId?: string) => messages.accept(LOCAL_USER_ID,
-      { botId, teamId, requestId: randomUUID(), text: "准备独立的记忆验收来源" }).conversationId;
-    const c1 = conversation("owner", scopeType === "team" ? "team-owner" : undefined);
-    const c2 = conversation("owner", scopeType === "team" ? "team-owner" : undefined);
-    const foreign = conversation("outsider", scopeType === "team" ? "team-outsider" : undefined);
     for (const [id, projectId, spaceId] of [["task-one", "project-owner", space.id], ["task-two", "project-owner", space.id],
       ["task-other", "project-outsider", otherSpace.id]]) db.upsertTask({ id, projectId, spaceId, title: id, status: "completed", updatedAt: 1 });
-    for (const [id, owner, project] of [["work-owner", "owner", "project-owner"], ["work-other", "outsider", "project-outsider"]]) {
-      db.connection.prepare(`INSERT INTO works(work_id,user_id,owner_bot_id,project_id,title,authorization_json,active_intent_snapshot_id,input_snapshot_id,created_by,created_at,updated_at)
-        VALUES(?,?,?,?,?,'{}','intent','input','user',1,1)`).run(id, LOCAL_USER_ID, owner, project, id);
-    }
-    if (scopeType === "work") for (const [taskId, work, bot] of [["task-one", "work-owner", "owner"], ["task-two", "work-owner", "owner"], ["task-other", "work-other", "outsider"]]) {
-      db.connection.prepare(`INSERT INTO work_execution_bindings(binding_id,work_id,operation_id,bot_id,task_id,durable_store_key,conversation_id,intent_revision,owner_epoch,input_snapshot_id,expert_snapshot_json,workspace_binding,status,admitted_at)
-        VALUES(?,?,?,?,?,?,?,1,1,'input','{}','fixture','completed',1)`).run(taskId, work, taskId, bot, taskId, taskId, taskId);
-    }
-    const ids: Record<MemoryScopeType, string | undefined> = { bot: "owner", team: "team-owner", conversation: c1, work: "work-owner",
-      project: "project-owner", workspace: space.id, task: "task-one", global: undefined };
-    const contexts: Record<MemoryScopeType, MemorySearchRequest> = { bot: { botId: "owner" }, team: { teamId: "team-owner" },
-      conversation: { conversationId: c1 }, work: { taskId: "task-one" }, project: { taskId: "task-one" }, workspace: { taskId: "task-one" },
-      task: { taskId: "task-one" }, global: {} };
-    const outsiders: Record<MemoryScopeType, MemorySearchRequest> = { bot: { botId: "outsider" }, team: { teamId: "team-outsider" },
-      conversation: { conversationId: foreign }, work: { taskId: "task-other" }, project: { taskId: "task-other" },
+    const ids: Record<string, string | undefined> = { project: "project-owner", workspace: space.id,
+      task: "task-one", global: undefined };
+    const contexts: Record<string, MemorySearchRequest> = { project: { taskId: "task-one" },
+      workspace: { taskId: "task-one" }, task: { taskId: "task-one" }, global: {} };
+    const outsiders: Record<string, MemorySearchRequest> = { project: { taskId: "task-other" },
       workspace: { taskId: "task-other" }, task: { taskId: "task-other" }, global: { botId: "outsider" } };
     const scopeId = ids[scopeType], context = { ...contexts[scopeType], scopeTypes: [scopeType], includeInherited: false };
     const outsider = { ...outsiders[scopeType], scopeTypes: [scopeType], includeInherited: false };
     const memory = new MemoryService(db, { semantic: false }), pipeline = new MemoryPipelineManager(db);
-    const conversationScope = ["bot", "team", "conversation"].includes(scopeType);
-    const source1 = conversationScope ? c1 : "task-one";
-    const source2 = layout === "different-conversation" ? (conversationScope ? c2 : "task-two") : source1;
+    const source1 = "task-one";
+    const source2 = layout === "different-conversation" ? "task-two" : source1;
     const capture = (taskId: string, text: string): MemoryTurnDto => pipeline.capture({ taskId, sessionId: taskId,
       userMessageId: randomUUID(), userText: text, assistantText: "", metadata: {} }).turn;
     const turnA = capture(source1, layout === "same-message" ? `${A.content}；${B.content}；${BPending.content}。` : `${A.content}。`);
@@ -113,5 +85,5 @@ for (const scopeType of scopes) for (const layout of ["same-message", "different
     cases++; console.log(`PASS #41 service/candidate scope=${scopeType} layout=${layout}`);
   } finally { db.close(); }
 }
-assert.equal(cases, 22);
-console.log("memory-forget-scope-entry-test: PASS (22 real service/review cases; no real model or UI)");
+assert.equal(cases, 11);
+console.log("memory-forget-scope-entry-test: PASS (11 real service/review cases; no real model or UI)");

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createConversationRuntimeExtension } from "../src/main/agent/conversation-runtime-extension";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppDatabase } from "../src/main/db/AppDatabase";
@@ -10,8 +10,7 @@ import { ConversationInteractionService } from "../src/main/agent/ConversationIn
 import { ConversationGoalService } from "../src/main/agent/ConversationGoalService";
 import { NotificationService } from "../src/main/notification/NotificationService";
 import { createTaskInteractionNotificationListener } from "../src/main/notification/TaskLifecycleNotifications";
-import { BotRegistry } from "../src/main/agent/work/BotRegistry";
-import { DESKTOP_USER_GRANTS, WorkService } from "../src/main/agent/work/WorkService";
+import { GoalStore } from "../src/main/agent/GoalStore";
 import { DEFAULT_BOT_ID, LOCAL_USER_ID } from "../src/shared/bot-work";
 import type { AgentUiPatch } from "../src/shared/agent-ipc";
 
@@ -30,10 +29,8 @@ try {
   db.upsertTask({ id: "task-a", title: "A", updatedAt: Date.now() });
   db.upsertTask({ id: "task-b", title: "B", updatedAt: Date.now() });
   const interactions = new ConversationInteractionService(new ConversationInteractionRepository(db.connection), emit);
-  const bots = new BotRegistry(db.connection);
-  bots.ensureDefaultBot(LOCAL_USER_ID);
-  const work = new WorkService(db.connection, { bots });
-  const goals = new ConversationGoalService(work, emit, { userId: LOCAL_USER_ID, botId: DEFAULT_BOT_ID });
+  const goalStore = new GoalStore(db.connection);
+  const goals = new ConversationGoalService(goalStore, emit, { userId: LOCAL_USER_ID, botId: DEFAULT_BOT_ID });
   const ctx = { taskId: "task-a", executionId: "exec-a", assistantMessageId: "assistant-a" };
 
   const answerPromise = interactions.request(ctx, {
@@ -89,7 +86,7 @@ try {
   const replayService = new ConversationInteractionService(new ConversationInteractionRepository(db.connection), emit);
   const replayTools = new Map<string,any>();
   createConversationRuntimeExtension({ resolveContext: () => upgradeCtx, interaction: replayService,
-    goal: { getLive: () => ({ id: "watch-work", title: "发布准备" }), workService: { getWork: () => ({ mode: "watch" }) } } as any,
+    goal: { getLive: () => ({ id: "watch-work", title: "发布准备" }), getGoal: () => ({ mode: "watch" }) } as any,
   })({ on: () => {}, registerTool: (tool:any) => replayTools.set(tool.name,tool) } as any);
   const resumedResult = await replayTools.get("conversation_goal_propose_complete").execute("complete-call", { summary:"READY", expectedStateVersion:1, expectedIntentRevision:1, expectedOwnerEpoch:1 },new AbortController().signal);
   assert.equal(resumedResult.details.handledBy,"watch_supervision");
@@ -114,35 +111,10 @@ try {
   const completed = goals.update({ goalId: created.goal.id, status: "achieved", progressSummary: "完成" });
   assert.equal(completed.ok, true);
   assert.equal(completed.ok ? completed.goal.status : undefined, "achieved");
-  const closedWork = work.getWork(created.goal.id)!;
+  const closedWork = goalStore.getWork(created.goal.id)!;
   assert.equal(closedWork.closureConclusion, "succeeded");
   assert.equal(closedWork.progressSummary, "主链完成");
-  assert.equal(work.cards.list(closedWork).find(card => card.kind === "closure_succeeded")?.summary, "完成");
   assert.equal(goals.listByTask("task-a").find(goal => goal.id === created.goal.id)?.progressSummary, "完成");
-
-  // Ordinary Goal completion must hash outside the transaction and retain a
-  // committed artifact invalidation when the close request is rejected.
-  const fileGoal = goals.create({ taskId: "task-b", title: "Current artifact", criteria: [{ text: "current content verified" }] });
-  assert(fileGoal.ok);
-  const owner = { kind: "user", userId: LOCAL_USER_ID, grants: DESKTOP_USER_GRANTS } as const;
-  db.upsertTask({ id: "goal-artifact-worker", title: "artifact worker", updatedAt: Date.now() });
-  const dispatched = work.dispatchExecution(owner, { operationId: "goal-artifact-dispatch", workId: fileGoal.goal.id,
-    botId: DEFAULT_BOT_ID, taskId: "goal-artifact-worker", durableStoreKey: "goal-artifact-store", conversationId: "1",
-    workspaceBinding: root, delegatedScope: ["workspace:read"] });
-  assert(dispatched.ok);
-  const fileBinding = work.repo.listBindings(fileGoal.goal.id)[0]!;
-  const artifact = join(root, "goal-output.txt");
-  writeFileSync(artifact, "verified content");
-  const fingerprint = work.artifacts.register(fileBinding, [artifact]);
-  work.transaction(() => work.artifacts.record(fileBinding, fingerprint));
-  assert(work.reconcileExecution({ kind: "system", reason: "goal-artifact-test" }, { bindingId: fileBinding.bindingId, outcome: "completed", usageTokens: 0 }).ok);
-  const criterionId = work.getWork(fileGoal.goal.id)!.criteria[0]!.id;
-  assert(goals.update({ goalId: fileGoal.goal.id, criterionUpdates: [{ id: criterionId, status: "met", evidence: "checked original artifact" }] }).ok);
-  writeFileSync(artifact, "external replacement");
-  const rejectedClose = goals.update({ goalId: fileGoal.goal.id, status: "achieved" });
-  assert.equal(rejectedClose.ok, false);
-  assert.equal(work.getWork(fileGoal.goal.id)!.lifecycle, "active");
-  assert.equal(work.getWork(fileGoal.goal.id)!.criteria[0]!.status, "pending", "failed close preserves committed artifact invalidation");
 
   assert.ok(patches.some((patch) => patch.type === "conversation_interaction_snapshot"));
   assert.ok(patches.some((patch) => patch.type === "conversation_goal_snapshot"));
