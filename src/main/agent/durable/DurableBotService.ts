@@ -15,7 +15,7 @@ import { recordCollaborationExecutionStarted } from "../work/BotCollaborationExe
 import { createHash } from "node:crypto";
 import { existsSync, statSync, readFileSync, rmSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { join, extname, resolve, dirname } from "node:path";
+import { join, extname, resolve, dirname, isAbsolute } from "node:path";
 import { BACKGROUND_CONTEXT as context, withAbortSignal } from "@earendil-works/chord/context";
 import { durableSandboxAssets, type NativeHookStore } from "../hooks/NativeHookStore";
 import { McpOAuthCredentialStore, SessionManager, convertToLlm, type ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -34,6 +34,8 @@ import { emptyMcpFilterResult } from "../../mcp/McpModeFilter";
 import { toNativeMcpConfig } from "../../mcp/NativeMcpConfig";
 import { McpCredentialBackend } from "../../mcp/McpCredentialBackend";
 import { DurableBotRuntime, type DurableBotOptions } from "./DurableBotRuntime";
+import { DURABLE_ARTIFACT_ENTRY_KIND, durableArtifactRegistrationSchema } from "./DurableArtifactRegistration";
+import { OFFICE_USE_TOOLS } from "../../../shared/office-use";
 import { collectRunningTaskIds } from "./RunningTaskIds";
 import { DURABLE_TURN_LIMIT_MESSAGE } from "./DurableRunLimits";
 import type { AnswerRoutingService } from "../AnswerRoutingService";
@@ -75,6 +77,37 @@ function lastConversationMessageId({ messages }: DurableBotSnapshot) {
     if (!messages[index].dotsProactive) return messages[index].id;
   }
   return "";
+}
+
+/** 工具完成点的确定性产物登记输入（由 AgentService 幂等写入 Artifact Domain）。 */
+export interface DurableToolArtifact {
+  /** 最终持久 assistant message ID；绝不使用 durable-live-* 临时行。 */
+  messageId?: string;
+  rootDir: string;
+  filePath: string;
+  toolCallId?: string;
+  contentDigest?: string;
+  sizeBytes?: number;
+}
+
+/**
+ * 用 toolCallId 在当前快照里定位已提交的 assistant 消息。
+ * 嵌套工具（Code Mode）的 callId 可能只存在于活跃消息的 nested tools 中，退回最近一条
+ * 已提交且带工具的 assistant 行；live 行永不参与，避免重新产生 durable-live-* 引用。
+ */
+function producerMessageIdForTool(snapshot: DurableBotSnapshot | undefined, toolCallId: string): string | undefined {
+  const messages = snapshot?.messages ?? [];
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.role !== "assistant" || message.dotsProactive || message.id.startsWith("durable-live-")) continue;
+    if (message.tools?.some(tool => tool.id === toolCallId)) return message.id;
+  }
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.role !== "assistant" || message.dotsProactive || message.id.startsWith("durable-live-")) continue;
+    if (message.tools?.length) return message.id;
+  }
+  return undefined;
 }
 
 class InputAdmissionStopped extends Error {
@@ -155,7 +188,8 @@ export interface DurableBotServiceOptions {
   onContextStatus?: (taskId: string, status: ContextManagementStatusDto) => void;
   emit: (patch: AgentUiPatch) => void;
   projectArtifacts?: (taskId: string, snapshot: DurableBotSnapshot, before: Map<string, string>, cwd: string, messageWorkspaces?: ReadonlyMap<string, string>) => Promise<void>;
-  projectLiveToolArtifact?: (taskId: string, messageId: string, tool: NonNullable<DurableBotSnapshot["messages"][number]["tools"]>[number], cwd: string) => Promise<void>;
+  /** 工具完成点（write/edit/register_artifact 回执、office 文档与图片工具结果）的确定性产物登记。 */
+  projectToolArtifact?: (taskId: string, artifact: DurableToolArtifact) => Promise<void>;
   thinking?: (task: TaskDto, request: AgentPromptRequest) => ModelThinkingLevel | undefined;
   prepareInput?: (request: AgentPromptRequest) => Promise<string> | string;
   auditInput?: (request: AgentPromptRequest, origin?: DurableInputOrigin) => import("./DurableSkillProjection").DurableInputAudit | undefined;
@@ -206,6 +240,67 @@ export class DurableBotService {
     this.config = new McpConfigService();
     this.credentials = new McpOAuthCredentialStore(
       new McpCredentialBackend(join(options.mcpDir, "mcp-native-auth.encrypted.json")), join(options.mcpDir, "mcp-native-refresh-locks"));
+  }
+
+  /**
+   * 把工具完成回执改成确定性的 Artifact Domain 写入：不再扫描流式占位消息，
+   * 不产生 durable-live-* 引用，也不在回合结束后迁移。
+   */
+  private projectCompletedToolArtifacts(
+    taskId: string,
+    entries: readonly EntryRecord[],
+    context: {
+      snapshot: DurableBotSnapshot | undefined;
+      cwd: string;
+      messageWorkspaces: ReadonlyMap<string, string>;
+    },
+  ): void {
+    if (!this.options.projectToolArtifact) return;
+    const artifacts: DurableToolArtifact[] = [];
+    const messageIdForTool = (toolCallId: string): string | undefined =>
+      producerMessageIdForTool(context.snapshot, toolCallId);
+    for (const entry of entries) {
+      if (entry.kind === DURABLE_ARTIFACT_ENTRY_KIND) {
+        const parsed = durableArtifactRegistrationSchema.safeParse(entry.data);
+        if (!parsed.success) continue;
+        const data = parsed.data;
+        artifacts.push({
+          messageId: messageIdForTool(data.toolCallId),
+          rootDir: data.cwd,
+          filePath: data.path,
+          toolCallId: data.toolCallId,
+          contentDigest: data.digest,
+          sizeBytes: data.sizeBytes,
+        });
+        continue;
+      }
+      if (entry.kind !== "pi.tool-result") continue;
+      for (const message of entry.model ?? []) {
+        if (message.role !== "toolResult") continue;
+        const details = message.details && typeof message.details === "object" && !Array.isArray(message.details)
+          ? message.details as { status?: unknown; path?: unknown; imagePaths?: unknown }
+          : undefined;
+        if (!details) continue;
+        const messageId = messageIdForTool(message.toolCallId);
+        const workspace = (messageId && context.messageWorkspaces.get(messageId)) ?? context.cwd;
+        if (!message.isError && message.toolName === OFFICE_USE_TOOLS.documentCreate
+          && details.status === "created" && typeof details.path === "string") {
+          artifacts.push({ messageId, rootDir: workspace, filePath: details.path, toolCallId: message.toolCallId });
+        }
+        if (Array.isArray(details.imagePaths)) {
+          for (const value of details.imagePaths) {
+            if (typeof value !== "string" || !value.trim()) continue;
+            const filePath = isAbsolute(value) ? value : resolve(workspace, value);
+            artifacts.push({ messageId, rootDir: dirname(filePath), filePath, toolCallId: message.toolCallId });
+          }
+        }
+      }
+    }
+    if (!artifacts.length) return;
+    const projection = (this.projections.get(taskId) ?? Promise.resolve()).then(async () => {
+      for (const artifact of artifacts) await this.options.projectToolArtifact!(taskId, artifact);
+    }).catch(error => console.warn("[Durable] Tool artifact registration failed", taskId, error));
+    this.projections.set(taskId, projection);
   }
 
   owns(taskId: string): boolean {
@@ -526,7 +621,6 @@ export class DurableBotService {
       // pre-existing project file look like a newly produced artifact of the current turn.
       let workspaceBefore = await snapshotWorkspace(cwd);
       let projected = "";
-      const liveEmittedTools = new Set<string>();
       const messageWorkspaces = new Map((db.connection.prepare("SELECT message_id, cwd FROM durable_bot_message_workspaces WHERE task_id = ?").all(taskId) as Array<{ message_id: string; cwd: string }>).map(row => [row.message_id, row.cwd]));
       // 打开会话/读历史不是「发请求」：模型目录暂时解析不到也不能阻断，先沿用任务记录的坐标。
       const resolvedModel = await this.resolveTaskModelForOpen(task);
@@ -607,7 +701,12 @@ export class DurableBotService {
         restoreTools: names => mcp.restoreTools(names),
         prepareCodeMode: (code, context) => (this.opened.get(taskId)?.mcp ?? mcp).codeModeTools(code, context),
         onDotsProgress: (operationId, identity, at) => this.options.onDotsProgress?.(taskId, operationId, identity, at),
-        onEntries: (entries, info) => this.options.onEntries?.(taskId, entries, info),
+        onEntries: (entries, info) => {
+          this.options.onEntries?.(taskId, entries, info);
+          if (!dots || dotsWorkspace) {
+            this.projectCompletedToolArtifacts(taskId, entries, { snapshot: previousSnapshot, cwd, messageWorkspaces });
+          }
+        },
         onResponse: (message, info) => { this.workMetrics.response(taskId, message, info); this.options.onResponse?.(taskId, message, info); },
         onRequest: info => this.options.onRequest?.(taskId, info),
         onGoalToolResult: (identity, tool) => this.options.onGoalToolResult?.(taskId, identity, tool),
@@ -663,39 +762,6 @@ export class DurableBotService {
           for (const message of snapshot.messages) if (!messageWorkspaces.has(message.id)) {
             taskProjection.rememberWorkspace(taskId, message.id, cwd);
             messageWorkspaces.set(message.id, cwd);
-          }
-          // 运行中即可见产物：write / edit / register_artifact / office_document_create 成功后立刻落库并推给前端，
-          // 不再等到整轮彻底结束（!snapshot.busy）才出现。
-          if ((!dots || dotsWorkspace) && snapshot.busy && this.options.projectLiveToolArtifact) {
-            // 不能只看最后一条 assistant：多步工具调用时新一步的流式占位行会排在末尾，
-            // 上一步刚 success 的工具被整条跳过，直到整轮结束才落库。改为回扫当前回合
-            // （最后一条 user 消息之后）的全部 assistant 行，按时间顺序补齐。
-            const freshTools: Array<{
-              messageId: string;
-              tool: NonNullable<DurableBotSnapshot["messages"][number]["tools"]>[number];
-              cwd: string;
-            }> = [];
-            for (let index = snapshot.messages.length - 1; index >= 0; index -= 1) {
-              const message = snapshot.messages[index];
-              if (message.role === "user") break;
-              if (message.role !== "assistant" || message.dotsProactive || !message.tools?.length) continue;
-              for (const tool of message.tools) {
-                if (tool.status !== "success") continue;
-                if (tool.tool !== "write" && tool.tool !== "edit" && tool.tool !== "register_artifact" && tool.tool !== "office_document_create") continue;
-                if (liveEmittedTools.has(tool.id)) continue;
-                liveEmittedTools.add(tool.id);
-                freshTools.push({ messageId: message.id, tool, cwd: messageWorkspaces.get(message.id) ?? cwd });
-              }
-            }
-            if (freshTools.length) {
-              freshTools.reverse();
-              const liveProjection = (this.projections.get(taskId) ?? Promise.resolve()).then(async () => {
-                for (const item of freshTools) {
-                  await this.options.projectLiveToolArtifact!(taskId, item.messageId, item.tool, item.cwd);
-                }
-              }).catch(error => console.warn("[Durable] Live artifact projection failed", taskId, error));
-              this.projections.set(taskId, liveProjection);
-            }
           }
           const signature = lastConversationMessageId(snapshot);
           if ((!dots || dotsWorkspace) && !snapshot.busy && signature && signature !== projected && this.options.projectArtifacts) {

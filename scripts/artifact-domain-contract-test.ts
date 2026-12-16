@@ -863,37 +863,83 @@ async function main(): Promise<void> {
     h.close();
   }
 
-  // ---------- T29: 运行期 durable-live-* 制作人 ID / refs 收敛到定稿消息 ID ----------
+  // ---------- T29: 工具完成点的幂等产物登记（taskId + entryFile + 内容摘要） ----------
   {
     const h = makeHarness();
     const ws = join(h.root, "ws");
     mkdirSync(ws, { recursive: true });
     const file = join(ws, "live.md");
-    writeFileSync(file, "# live\n", "utf-8");
-    const live = await h.service.register({
+    writeFileSync(file, "# v1\n", "utf-8");
+    const created = await h.service.upsertWorkspaceArtifact({
+      taskId: "task-live",
+      kind: "markdown",
+      title: "live.md",
+      workspaceFile: { entryFile: file, rootDir: ws },
+      contentDigest: "digest-1",
+      producerMessageId: "durable-final-1",
+      producerToolCallId: "call-1",
+    });
+    check("T29a 首次 upsert 创建单条 artifact 并记录内容摘要",
+      created.created && created.descriptor.createdByMessageId === "durable-final-1"
+      && created.descriptor.capabilities.contentHash === "digest-1"
+      && h.service.listByTask("task-live").length === 1);
+    check("T29b 首次 upsert 广播一次 created 事件",
+      h.sink.events.filter((e) => e.type === "created" && e.artifactId === created.descriptor.id).length === 1);
+    const revisionBefore = h.repository.getTaskRevision("task-live");
+    const eventsBefore = h.sink.events.length;
+    const same = await h.service.upsertWorkspaceArtifact({
+      taskId: "task-live",
+      kind: "markdown",
+      title: "live.md",
+      workspaceFile: { entryFile: file, rootDir: ws },
+      contentDigest: "digest-1",
+      producerMessageId: "durable-final-2",
+      producerToolCallId: "call-1",
+    });
+    check("T29c 相同内容摘要只补消息引用，不重复 bump/广播",
+      !same.updated && same.created === false && same.descriptor.id === created.descriptor.id
+      && same.descriptor.version === 1 && h.repository.getTaskRevision("task-live") === revisionBefore
+      && h.sink.events.length === eventsBefore
+      && h.service.listMessageRefs("task-live", { messageId: "durable-final-2" })
+        .some((ref) => ref.artifactId === created.descriptor.id && ref.relation === "updated"));
+
+    writeFileSync(file, "# v2\n", "utf-8");
+    const changed = await h.service.upsertWorkspaceArtifact({
+      taskId: "task-live",
+      kind: "markdown",
+      title: "live.md",
+      workspaceFile: { entryFile: file, rootDir: ws },
+      contentDigest: "digest-2",
+      producerMessageId: "durable-final-3",
+      producerToolCallId: "call-2",
+    });
+    check("T29d 同文件覆写后仍只有一条 artifact，version++ 并广播一次 updated",
+      changed.updated && changed.descriptor.id === created.descriptor.id
+      && changed.descriptor.version === 2 && h.service.listByTask("task-live").length === 1
+      && changed.descriptor.capabilities.contentHash === "digest-2"
+      && h.repository.getTaskRevision("task-live") > revisionBefore
+      && h.sink.events.filter((e) => e.type === "updated" && e.artifactId === created.descriptor.id).length === 1);
+    check("T29e 定稿消息的引用全部可寻址，不存在 durable-live-* 记录",
+      h.service.listMessageRefs("task-live").every((ref) => !ref.messageId.startsWith("durable-live-"))
+      && h.service.listMessageRefs("task-live", { messageId: "durable-final-3" })
+        .some((ref) => ref.artifactId === created.descriptor.id && ref.relation === "updated"));
+
+    // workspace diff 仍由 RefreshCoordinator 完成 version++；refreshExisting=false 不得重复 bump。
+    const revisionBeforeRef = h.repository.getTaskRevision("task-live");
+    const refOnly = await h.service.upsertWorkspaceArtifact({
       taskId: "task-live",
       kind: "markdown",
       workspaceFile: { entryFile: file, rootDir: ws },
-      producerMessageId: "durable-live-run1",
-      producerToolCallId: "call-1",
+      producerMessageId: "durable-final-4",
+      refreshExisting: false,
     });
-    // 运行中同一文件又被写了一次 → 流式消息上多一条 updated ref。
-    h.service.addMessageRef({ taskId: "task-live", messageId: "durable-live-run1", artifactId: live.id, relation: "updated", toolCallId: "call-2" });
-    // 定稿消息已经自己写过一条 updated ref → 迁移时不能撞主键报错，也不能重复。
-    h.service.addMessageRef({ taskId: "task-live", messageId: "durable-final-1", artifactId: live.id, relation: "updated", toolCallId: "call-2" });
-    const revisionBefore = h.repository.getTaskRevision("task-live");
-    const settled = h.service.settleLiveProducerMessage("task-live", live.id, "durable-final-1");
-    check("T29a settle 返回 true 且 createdByMessageId 收敛到定稿 ID", settled && h.service.get(live.id)?.createdByMessageId === "durable-final-1");
-    const refs = h.service.listMessageRefs("task-live");
-    check("T29b 不再存在 durable-live-* 孤儿 ref", refs.every((r) => !r.messageId.startsWith("durable-live-")),
-      `refs=${refs.map((r) => `${r.messageId}:${r.relation}`).join(",")}`);
-    check("T29c 定稿消息得到 created + updated 各一条（不重复）",
-      refs.filter((r) => r.messageId === "durable-final-1").length === 2 && refs.some((r) => r.relation === "created"),
-      `refs=${refs.map((r) => `${r.messageId}:${r.relation}`).join(",")}`);
-    check("T29d task revision 已 bump", h.repository.getTaskRevision("task-live") > revisionBefore);
-    check("T29e 广播 artifact:updated（渲染层投影才会更新 createdByMessageId）",
-      h.sink.events.some((e) => e.type === "updated" && e.artifactId === live.id && (e.revision ?? 0) > revisionBefore));
-    check("T29f 再次 settle 幂等返回 false（不再重复迁移）", h.service.settleLiveProducerMessage("task-live", live.id, "durable-final-2") === false);
+    check("T29f refreshExisting=false 只补引用，不重复 bump",
+      refOnly.updated === false && refOnly.descriptor.version === 2
+      && h.repository.getTaskRevision("task-live") === revisionBeforeRef
+      && h.service.listMessageRefs("task-live", { messageId: "durable-final-4" }).length === 1);
+    check("T29g settleLiveProducerMessage 迁移事务已从服务与仓库移除",
+      typeof (h.service as unknown as { settleLiveProducerMessage?: unknown }).settleLiveProducerMessage === "undefined"
+      && typeof (h.repository as unknown as { settleLiveProducerMessage?: unknown }).settleLiveProducerMessage === "undefined");
     h.close();
   }
 
@@ -912,6 +958,5 @@ main().catch((error) => {
   console.error("\n[artifact-domain] 未捕获异常，测试中止:", error);
   process.exitCode = 1;
 });
-
 
 

@@ -428,25 +428,118 @@ export class ArtifactService {
     return this.repository.addMessageRef(input);
   }
 
-  /** 将运行中暂挂在 durable-live-* 上的创建者消息 ID 收敛为定稿消息 ID 并同步内存注册表。 */
-  settleLiveProducerMessage(taskId: string, artifactId: string, settledMessageId: string): boolean {
-    const updated = this.repository.settleLiveProducerMessage(taskId, artifactId, settledMessageId);
-    if (!updated) return false;
-    this.registry.upsert(updated);
-    // 渲染层的 artifactProjection 还拿着 createdByMessageId=durable-live-*，不发事件就会永久陈旧。
+  /**
+   * 工具完成点的确定性产物登记（幂等）：
+   * - 同一 taskId + entryFile 只保留一条 artifact；
+   * - 首次出现 → 注册（created 事件）；
+   * - 内容摘要（contentHash）相同 → 只补消息引用，不重复 bump、不广播；
+   * - 内容摘要变化（或未提供摘要且要求刷新）→ version++、更新元数据、广播 artifact:updated。
+   *
+   * `refreshExisting: false` 供 workspace diff 使用：version++ 已由 RefreshCoordinator 完成，
+   * 这里只注册新文件或补 updated 引用，避免同一轮重复 bump。
+   */
+  async upsertWorkspaceArtifact(input: {
+    taskId: string;
+    spaceId?: string;
+    kind: ArtifactRegistration["kind"];
+    title?: string;
+    mimeType?: string;
+    capabilities?: ArtifactRegistration["capabilities"];
+    workspaceFile: { entryFile: string; rootDir: string };
+    contentDigest?: string;
+    producerMessageId?: string;
+    producerToolCallId?: string;
+    refreshExisting?: boolean;
+  }): Promise<{ descriptor: ArtifactDescriptor; created: boolean; updated: boolean }> {
+    const filePath = input.workspaceFile.entryFile;
+    const existing = this.findByEntryFile(input.taskId, filePath);
+    if (!existing) {
+      const descriptor = await this.register({
+        taskId: input.taskId,
+        spaceId: input.spaceId,
+        kind: input.kind,
+        title: input.title,
+        mimeType: input.mimeType,
+        capabilities: {
+          ...input.capabilities,
+          ...(input.contentDigest ? { contentHash: input.contentDigest } : {}),
+        },
+        workspaceFile: input.workspaceFile,
+        producerMessageId: input.producerMessageId,
+        producerToolCallId: input.producerToolCallId,
+      });
+      return { descriptor, created: true, updated: false };
+    }
+    const producerMessageId = input.producerMessageId?.trim() || undefined;
+    const producerToolCallId = input.producerToolCallId?.trim() || undefined;
+    const addRef = (): void => {
+      if (!producerMessageId) return;
+      this.repository.addMessageRef({
+        taskId: existing.taskId,
+        messageId: producerMessageId,
+        artifactId: existing.id,
+        relation: "updated",
+        toolCallId: producerToolCallId,
+      });
+    };
+    if (input.refreshExisting === false) {
+      addRef();
+      return { descriptor: existing, created: false, updated: false };
+    }
+    const previousHash = typeof existing.capabilities.contentHash === "string"
+      ? existing.capabilities.contentHash
+      : undefined;
+    const contentChanged = input.contentDigest === undefined
+      || previousHash === undefined
+      || previousHash !== input.contentDigest;
+    if (!contentChanged) {
+      addRef();
+      return { descriptor: existing, created: false, updated: false };
+    }
+    const capabilities = {
+      ...existing.capabilities,
+      ...input.capabilities,
+      ...(input.contentDigest ? { contentHash: input.contentDigest } : {}),
+    };
+    let next: ArtifactDescriptor | undefined;
+    let revision = 0;
+    this.repository.transaction(() => {
+      const bumped = this.repository.markChanged(existing.id);
+      if (!bumped) return;
+      next = {
+        ...bumped,
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.mimeType !== undefined ? { mimeType: input.mimeType } : {}),
+        capabilities,
+        updatedAt: Date.now(),
+      };
+      this.repository.update(next);
+      if (producerMessageId) {
+        this.repository.addMessageRef({
+          taskId: next.taskId,
+          messageId: producerMessageId,
+          artifactId: next.id,
+          relation: "updated",
+          toolCallId: producerToolCallId,
+        });
+      }
+      revision = this.repository.bumpTaskRevision(next.taskId);
+    });
+    if (!next) return { descriptor: existing, created: false, updated: false };
+    this.registry.upsert(next);
     const evt: ArtifactUpdatedEvent = {
-      artifactId: updated.id,
-      taskId: updated.taskId,
-      version: updated.version,
-      revision: this.repository.getTaskRevision(taskId),
-      descriptor: updated,
+      artifactId: next.id,
+      taskId: next.taskId,
+      version: next.version,
+      revision,
+      descriptor: next,
     };
     try {
       this.eventSink?.updated?.(evt);
     } catch (error) {
       console.error("[ArtifactService] updated 事件广播失败:", error);
     }
-    return true;
+    return { descriptor: next, created: false, updated: true };
   }
 
   /** task-scoped 查询 refs；重启后消息卡片可从持久 refs 恢复 */

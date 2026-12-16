@@ -37,7 +37,7 @@ import { isPstackForegroundTool } from "../../shared/pstack/tool-names";
 import { resolveParallelLimits } from "../capabilities/subagent/shared";
 import { resolvedPathKey } from "../platform/paths";
 import { currentNodePlatform } from "../platform/runtime";
-import { DurableBotService } from "./durable/DurableBotService";
+import { DurableBotService, type DurableToolArtifact } from "./durable/DurableBotService";
 import { createDurableDotsWorker, DOTS_TASK_END } from "./durable/DurableDotsWorker";
 import { LOCAL_TASK_MAX_TOOL_ROUNDS } from "./durable/DurableRunLimits";
 import { createDurableProjectVerification, PROJECT_VERIFY_TOOL, readCurrentProjectVerification } from "./durable/DurableProjectVerification";
@@ -350,20 +350,6 @@ async function loadAttachmentImages(
     }
   }
   return images;
-}
-
-/**
- * write/edit 工具行里的参数路径：detail 可能带原始参数 JSON，也可能只有人读摘要。
- * 只有长得像参数 JSON 的文本才参与解析，非 JSON 由调用方按规范路径处理。
- */
-function argsPathOf(raw: string | undefined): string | undefined {
-  if (!raw || !raw.trimStart().startsWith("{")) return undefined;
-  try {
-    const args = JSON.parse(raw) as { path?: unknown };
-    return typeof args?.path === "string" ? args.path : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 /** renderer ArtifactKind（含 table/docx/xlsx/pptx）→ Domain ArtifactKind（3C Agent ingest 用） */
@@ -1934,46 +1920,17 @@ export class AgentService {
         if (request.reasoningPreference && request.reasoningPreferenceModelId === id) return this.nativeReasoningLevel(model, request.reasoningPreference);
         return createAgentSettingsManager(task.cwd ?? this.resolveTaskExecutionWorkspaceCwd(task.id), getMyBuddyDir()).getModelThinkingLevel(model.provider, model.id);
       },
-      projectLiveToolArtifact: async (taskId, messageId, tool, cwd) => {
-        const target = argsPathOf(tool.detail) ?? argsPathOf(tool.summary) ?? tool.summary;
-        if (!target) return;
-        try {
-          const file = resolve(cwd, target);
-          if (!existsSync(file) || !statSync(file).isFile()) return;
-          // rootDir 取消息所在工作区（与回合末 diff 的事件根一致），工作区外的文件才退回文件目录。
-          const rootDir = isPathInsideOrEqual(cwd, file) ? cwd : dirname(file);
-          const known = this.artifactService?.findByEntryFile(taskId, file);
-          await this.emitArtifactFile(taskId, messageId, rootDir, file, tool.id);
-          // 同一轮内二次 write/edit 同一文件：已注册产物必须 version++ 并广播，
-          // 否则右栏预览会停在首次登记时的内容，直到整轮结束才刷新。
-          if (known) {
-            await this.artifactCoordinator?.onWorkspaceChanged({ taskId, cwd: rootDir, changedFiles: [file] });
-          }
-        } catch { /* Non-file results remain visible verbatim in the Durable transcript. */ }
+      projectToolArtifact: async (taskId: string, artifact: DurableToolArtifact) => {
+        const filePath = isAbsolute(artifact.filePath) ? artifact.filePath : resolve(artifact.rootDir, artifact.filePath);
+        await this.emitArtifactFile(taskId, artifact.messageId, artifact.rootDir, filePath, artifact.toolCallId, {
+          contentDigest: artifact.contentDigest,
+          refreshExisting: true,
+        });
       },
-      projectArtifacts: async (taskId, snapshot, before, cwd, messageWorkspaces) => {
+      projectArtifacts: async (taskId, snapshot, before, cwd) => {
         const messageId = snapshot.messages.filter(message => message.role === "assistant" && !message.dotsProactive).at(-1)?.id;
         if (!messageId) return;
         await this.emitChangedArtifacts(taskId, messageId, cwd, before);
-        // Native tool records also expose outputs outside the workspace or beyond scan limits.
-        // Their containing directory is display metadata, never an execution permission grant.
-        for (const message of snapshot.messages) for (const tool of message.tools ?? []) {
-          if (tool.status !== "success" || !["write", "edit", "register_artifact", "office_document_create"].includes(tool.tool)) continue;
-          const target = argsPathOf(tool.detail) ?? argsPathOf(tool.summary) ?? tool.summary;
-          try {
-            const messageCwd = messageWorkspaces?.get(message.id) ?? cwd;
-            const file = resolve(messageCwd, target);
-            const rootDir = isPathInsideOrEqual(messageCwd, file) ? messageCwd : dirname(file);
-            if (existsSync(file) && statSync(file).isFile()) await this.emitArtifactFile(taskId, message.id, rootDir, file, tool.id);
-          } catch { /* Non-file results remain visible verbatim in the Durable transcript. */ }
-        }
-        for (const message of snapshot.messages) for (const artifact of message.artifacts ?? []) {
-          try {
-            if (artifact.kind !== "image" || !artifact.path) continue;
-            const file = resolve(artifact.path);
-            if (existsSync(file) && statSync(file).isFile()) await this.emitArtifactFile(taskId, message.id, dirname(file), file);
-          } catch { /* Image-save diagnostics stay in the native tool result. */ }
-        }
       },
       emit: patch => this.emitPatch(patch),
     }));
@@ -6874,33 +6831,39 @@ export class AgentService {
     // 3C：已注册 artifact 的版本刷新（RefreshCoordinator → markFilesChanged → version++ → artifact:updated）
     // 同一 Agent turn 内多文件只让每个 artifact 最多 +1（Domain 语义，T17 已锁）
     // P1：带 messageId 写入 relation=updated ref（与 tool 即时事件幂等）
+    const producerMessageId = messageId && !messageId.startsWith("durable-live-") ? messageId : undefined;
     if (changed.length > 0 && this.artifactCoordinator) {
       await this.artifactCoordinator.onWorkspaceChanged({
         taskId,
         cwd: taskRoot,
         changedFiles: changed,
-        messageId,
+        messageId: producerMessageId,
       });
     }
     for (const filePath of changed) {
-      await this.emitArtifactFile(taskId, messageId, taskRoot, filePath);
+      await this.emitArtifactFile(taskId, producerMessageId, taskRoot, filePath, undefined, { refreshExisting: false });
     }
   }
 
   /**
    * 3C：Agent 产物文件 → Artifact Domain（唯一创建通道）。
-   * 已注册（同 entryFile）→ 只发 artifact_ref 关联消息 + 幂等 message ref（version++ 由 Refresh 完成）；
-   * 未注册 → register（workspace-file + producer 溯源）→ created 事件 → artifact_ref。
+   * 工具完成回执 / workspace diff / 原生会话事件统一走这里：
+   * - 未注册 → 注册（workspace-file + producer 溯源）→ created 事件 → artifact_ref；
+   * - 已注册且带 contentDigest → 相同摘要只补引用，摘要变化才 version++ 并广播 artifact:updated；
+   * - 已注册且 refreshExisting=false（workspace diff 已由 RefreshCoordinator bump）→ 只补引用；
+   * - 绝不写入 durable-live-* 临时消息 ID。
    * P0：rootDir 固定为 canonical taskRoot；preview/register 前先做边界校验（§10.1）。
    * P1：producerMessageId/toolCallId 写入 createdBy*（仅首次）与 artifact_message_refs。
    */
   private async emitArtifactFile(
     taskId: string,
-    messageId: string,
+    messageId: string | undefined,
     rootDir: string,
     filePath: string,
     toolCallId?: string,
+    options?: { contentDigest?: string; refreshExisting?: boolean },
   ): Promise<void> {
+    const producerMessageId = messageId && !messageId.startsWith("durable-live-") ? messageId : undefined;
     try {
       // preview 前校验：越界拒绝登记，记录 taskId/root/path/reason（不记录文件内容）
       assertPathInsideTask(rootDir, filePath);
@@ -6931,51 +6894,28 @@ export class AgentService {
       this.emittedArtifactPaths.get(taskId)?.add(filePath.toLowerCase());
       // 3C：Artifact 创建/刷新唯一通道 = Artifact Domain（P1：不再写 legacy artifact-index）
       let artifactId: string | null = null;
-      const existing = this.artifactService?.findByEntryFile(taskId, filePath);
-      if (existing) {
-        artifactId = existing.id;
-        // 运行中通过 live tool projection 登记的产物最初挂在 durable-live-* 上；定稿后收敛到持久 durable-* ID。
-        if (messageId && !messageId.startsWith("durable-live-") && existing.createdByMessageId?.startsWith("durable-live-")) {
-          try {
-            this.artifactService?.settleLiveProducerMessage(taskId, existing.id, messageId);
-          } catch (err) {
-            console.warn("[AgentService] settleLiveProducerMessage failed", err);
-          }
-        }
-        // P1：已存在 → 幂等 updated ref（tool 即时事件与回合末 snapshot 可重复调用）
-        if (messageId) {
-          try {
-            this.artifactService?.addMessageRef({
-              taskId,
-              messageId,
-              artifactId: existing.id,
-              relation: "updated",
-              toolCallId,
-            });
-          } catch (err) {
-            console.warn("[AgentService] addMessageRef(updated) failed", err);
-          }
-        }
-      } else {
+      if (this.artifactService) {
         const isCodeOrTextKind = ["code", "markdown", "html"].includes(preview.kind);
         const lineCount = isCodeOrTextKind && preview.content ? preview.content.split("\n").length : undefined;
-        const descriptor = await this.artifactService?.register({
+        const result = await this.artifactService.upsertWorkspaceArtifact({
           taskId,
           kind: toDomainArtifactKind(preview.kind),
           title: preview.name,
           capabilities: { originalKind: preview.kind, ...(lineCount ? { lineCount } : {}) },
           workspaceFile: { entryFile: filePath, rootDir },
-          producerMessageId: messageId || undefined,
+          contentDigest: options?.contentDigest,
+          producerMessageId,
           producerToolCallId: toolCallId,
+          refreshExisting: options?.refreshExisting,
         });
-        artifactId = descriptor?.id ?? null;
+        artifactId = result.descriptor.id;
       }
       if (!artifactId) return; // register 失败：created/updated 事件由 Domain 负责，不阻塞消息
       const isCodeOrText = ["code", "markdown", "html"].includes(preview.kind);
-      this.emitPatch({
+      if (producerMessageId) this.emitPatch({
         type: "artifact_ref",
         taskId,
-        messageId,
+        messageId: producerMessageId,
         artifactId,
         name: preview.name,
         kind: preview.kind,

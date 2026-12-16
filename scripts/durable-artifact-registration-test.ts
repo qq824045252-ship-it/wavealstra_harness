@@ -195,4 +195,86 @@ for (const mode of ["native", "codemode"] as const) {
     await runtime.close();
   } finally { release(); await rm(root, { recursive: true, force: true }); }
 }
+
+// Tool receipts are the single deterministic registration point: final committed message IDs,
+// no durable-live-* references, no artifact work during text-only streaming turns.
+{
+  const [{ AppDatabase }, { DurableBotService }] = await Promise.all([
+    import("../src/main/db/AppDatabase"),
+    import("../src/main/agent/durable/DurableBotService"),
+  ]);
+  const serviceRoot = await mkdtemp(join(tmpdir(), "artifact-service-"));
+  const taskId = "artifact-service-task";
+  const runtimeModel: any = { id: "fixture", name: "fixture", provider: "fixture", api: "openai-completions", reasoning: false,
+    input: ["text"], contextWindow: 128000, maxTokens: 1024, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+  let generation = 0;
+  const modelApi: any = {
+    getAuth: async () => undefined,
+    getModel: () => runtimeModel,
+    getAvailable: async () => [runtimeModel],
+    refresh: async () => ({}),
+    streamSimple: () => {
+      const stream = createAssistantMessageEventStream();
+      void Promise.resolve().then(() => {
+        generation += 1;
+        const base: any = { role: "assistant", api: runtimeModel.api, model: runtimeModel.id, provider: runtimeModel.provider,
+          timestamp: Date.now(), usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+        let content: any[];
+        if (generation === 1) content = [{ type: "toolCall", id: "service-write-1", name: "write",
+          arguments: { path: "report.html", content: "<h1>v1</h1>" } }];
+        else if (generation === 4) content = [{ type: "toolCall", id: "service-write-2", name: "write",
+          arguments: { path: "report.html", content: "<h1>v2</h1>" } }];
+        else content = [{ type: "text", text: "fixture reply" }];
+        const stopReason = content.some((part) => part.type === "toolCall") ? "toolUse" : "stop";
+        stream.push({ type: "done", reason: stopReason, message: { ...base, content, stopReason } });
+        stream.end();
+      }).catch((error) => { console.error(error); stream.end(); });
+      return stream;
+    },
+  };
+  modelApi.completeSimple = (...args: any[]) => modelApi.streamSimple(...args).result();
+  const db = new AppDatabase(join(serviceRoot, "app.db"));
+  db.upsertTask({ id: taskId, title: "artifact service task", cwd: serviceRoot, modelId: "fixture/fixture", updatedAt: 1 });
+  const artifacts: Array<{ messageId?: string; rootDir: string; filePath: string; contentDigest?: string }> = [];
+  const service = new DurableBotService({
+    db, agentDir: join(serviceRoot, "agent"), mcpDir: join(serviceRoot, "mcp"), models: modelApi,
+    resolveCwd: () => serviceRoot, instructions: () => "fixture", toolMode: () => "native",
+    defaultModel: () => "fixture/fixture", emit: () => {},
+    projectToolArtifact: async (_taskId, artifact) => { artifacts.push(artifact); },
+    projectArtifacts: async () => {},
+  });
+  try {
+    const first = await service.prompt({ taskId, text: "write report", userMessageId: "u-1", assistantMessageId: "a-1" }, false);
+    assert.ok(!first.error, JSON.stringify(first));
+    for (let i = 0; i < 200 && artifacts.length < 1; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(artifacts.length, 1, "a successful write emits exactly one deterministic receipt projection");
+    const firstArtifact = artifacts[0]!;
+    assert.match(firstArtifact.messageId ?? "", /^durable-\d+$/, "producer message id must be the committed durable entry id");
+    assert.equal(firstArtifact.contentDigest, createHash("sha256").update("<h1>v1</h1>").digest("hex"));
+    assert.equal(firstArtifact.filePath, join(serviceRoot, "report.html"));
+
+    // A text-only turn must not trigger any artifact scan or registration.
+    const second = await service.prompt({ taskId, text: "just answer", userMessageId: "u-2", assistantMessageId: "a-2" }, false);
+    assert.ok(!second.error, JSON.stringify(second));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(artifacts.length, 1, "streaming text-only output registers no artifacts");
+
+    // Overwriting the same file produces a fresh receipt with the latest digest; the Domain layer
+    // keeps a single artifact and deduplicates identical hashes.
+    const third = await service.prompt({ taskId, text: "overwrite report", userMessageId: "u-3", assistantMessageId: "a-3" }, false);
+    assert.ok(!third.error, JSON.stringify(third));
+    for (let i = 0; i < 200 && artifacts.length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(artifacts.length, 2, "a second overwrite emits its own deterministic receipt");
+    assert.equal(artifacts[1]!.filePath, firstArtifact.filePath);
+    assert.notEqual(artifacts[1]!.contentDigest, firstArtifact.contentDigest);
+    assert.match(artifacts[1]!.messageId ?? "", /^durable-\d+$/);
+    assert.ok(artifacts.every((artifact) => !artifact.messageId?.startsWith("durable-live-")),
+      "no durable-live-* producer reference is ever produced");
+  } finally {
+    await service.close();
+    db.close();
+    await rm(serviceRoot, { recursive: true, force: true });
+  }
+}
 console.log("durable artifact runtime shell/register/stop/reopen fixtures passed");

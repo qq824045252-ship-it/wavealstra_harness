@@ -301,42 +301,6 @@ export class ArtifactRepository {
     return result.changes > 0;
   }
 
-  /** 将流式阶段暂挂在 durable-live-* 上的创建者 ID 收敛到定稿后的 durable-* 消息 ID。 */
-  settleLiveProducerMessage(taskId: string, artifactId: string, settledMessageId: string): ArtifactDescriptor | null {
-    if (!taskId || !artifactId || !settledMessageId || settledMessageId.startsWith("durable-live-")) return null;
-    let settled = false;
-    this.transaction(() => {
-      const result = this.db
-        .prepare(
-          `UPDATE artifacts
-           SET created_by_message_id = @settled
-           WHERE id = @id AND task_id = @task_id AND created_by_message_id LIKE 'durable-live-%'`,
-        )
-        .run({ settled: settledMessageId, id: artifactId, task_id: taskId });
-      if (result.changes === 0) return;
-      // 消息引用也要一起收敛：否则 artifact_message_refs 会留下指向 durable-live-* 的孤儿行，
-      // 定稿消息卡片反而查不到自己的 produced/updated 关联。
-      this.db
-        .prepare(
-          `INSERT OR IGNORE INTO artifact_message_refs
-             (task_id, message_id, artifact_id, relation, tool_call_id, created_at)
-           SELECT task_id, @settled, artifact_id, relation, tool_call_id, created_at
-           FROM artifact_message_refs
-           WHERE task_id = @task_id AND artifact_id = @id AND message_id LIKE 'durable-live-%'`,
-        )
-        .run({ settled: settledMessageId, id: artifactId, task_id: taskId });
-      this.db
-        .prepare(
-          `DELETE FROM artifact_message_refs
-           WHERE task_id = @task_id AND artifact_id = @id AND message_id LIKE 'durable-live-%'`,
-        )
-        .run({ id: artifactId, task_id: taskId });
-      this.bumpTaskRevision(taskId);
-      settled = true;
-    });
-    return settled ? this.get(artifactId) : null;
-  }
-
   /** task-scoped 查询；不可仅凭 artifactId 跨任务读取 */
   listMessageRefs(taskId: string, filter?: { messageId?: string; artifactId?: string }): ArtifactMessageRef[] {
     if (!taskId) return [];
