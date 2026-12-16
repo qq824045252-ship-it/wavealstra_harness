@@ -1906,6 +1906,43 @@ export function durableAuthorityRequestOptions(_api: string, lifecycleChecked: b
 
 }
 
+function messageContentKey(content: Message["content"]): string {
+  return typeof content === "string" ? content : JSON.stringify(content);
+}
+
+/**
+ * 把当轮临时提示插到本轮 user 消息之后（而不是改写历史消息）。同一轮后续工具调用
+ * 仍会得到相同位置的提示，从而保持请求前缀字节稳定。
+ */
+function insertTurnNote(messages: readonly Message[], anchor: Message | undefined, text: string): readonly Message[] {
+  const note: Message = { role: "user", content: text, timestamp: 0 };
+  if (!anchor || anchor.role !== "user") return [...messages, note];
+  const key = messageContentKey(anchor.content);
+  const index = messages.findIndex(message => message.role === "user"
+    && message.timestamp === anchor.timestamp && messageContentKey(message.content) === key);
+  if (index < 0) return [...messages, note];
+  return [...messages.slice(0, index + 1), note, ...messages.slice(index + 1)];
+}
+
+/** 静态回答调度策略写进系统提示词（仅当前请求副本，不修改持久化历史）。 */
+function applyStaticSystemText(messages: readonly Message[], text: string): readonly Message[] | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  const index = messages.findIndex(message => message.role === "system");
+  if (index < 0) return [{ role: "system", content: trimmed, timestamp: 0 }, ...messages];
+  const message = messages[index];
+  if (message.role !== "system") return undefined;
+  if (typeof message.content === "string") {
+    if (message.content.includes(trimmed)) return undefined;
+    return [...messages.slice(0, index), { ...message, content: message.content ? `${message.content}\n\n${trimmed}` : trimmed },
+      ...messages.slice(index + 1)];
+  }
+  if (!Array.isArray(message.content)) return undefined;
+  if (message.content.some(part => part.type === "text" && part.text.includes(trimmed))) return undefined;
+  return [...messages.slice(0, index), { ...message, content: [...message.content, { type: "text", text: `\n\n${trimmed}` }] },
+    ...messages.slice(index + 1)];
+}
+
 function botExtension(
   loopGuard: DurableToolLoopGuard,
   options: DurableBotOptions,
@@ -1934,6 +1971,8 @@ function botExtension(
       runInputs: run?.inputs.length ?? 0, latestInput: run?.inputs.at(-1) };
   };
   const managed = options.nativeHooks && new DurableNativeHooks(options.nativeHooks, storage);
+  /** 会话级回答调度静态策略（只作用于请求副本的系统提示词）。 */
+  const answerRoutingStatic = new Map<string, string>();
   // 工具任务是独立的 ToolTask（toolTaskId），触发它的却是一次 generation。
   // 只按 toolTaskId 记诊断会让每个工具单独成「一轮」；这里记录每个会话最近一次
   // generation，并在工具开始时固化到 toolTaskId，供执行诊断把工具挂回模型轮次。
@@ -2157,9 +2196,9 @@ function botExtension(
           // 图片窗口必须统计真正发往模型的消息：先摘要压缩，再按活跃 toolResult 判定超限。
           const boundedChild = await projectToolImageWindow(storage, api, context, afterManager, commit);
           const childMessages = boundedChild ?? afterManager;
-          const childHook = await managed?.projectBeforeRequest(childMessages, api, context, commit);
-          const finalChild = childHook?.messages ?? childMessages;
-          return boundedChild || projected || childHook || guardNote ? { messages: requestWithHook(finalChild) } : undefined;
+          const childHook = await managed?.projectBeforeRequest(childMessages, api, context);
+          const finalChild = childHook?.note ? insertTurnNote(childMessages, childHook.anchor, childHook.note) : childMessages;
+          return boundedChild || projected || childHook?.note || guardNote ? { messages: requestWithHook(finalChild) } : undefined;
         }
         const ledger = await evidence?.();
         if (options.evidenceProjection && !ledger) throw new Error("任务的证据校验服务未就绪");
@@ -2198,10 +2237,21 @@ function botExtension(
         if (boundedImages) { messages = boundedImages; changed = true; }
         const routing = options.answerRouting;
         const route = routing && await withAnswerRoutingTimings(timingIdentity, () => projectAnswerRule(routing, storage, api, context,
-          messages, ledger && ((instruction, sourceId) => ledger.findRuleInstruction(messages, instruction, sourceId)), commit));
-        if (route) { messages = route.messages; changed = true; }
-        const nativeHook = await managed?.projectBeforeRequest(messages, api, context, commit);
-        if (nativeHook) { messages = nativeHook.messages; changed = true; }
+          ledger && ((instruction, sourceId) => ledger.findRuleInstruction(messages, instruction, sourceId))));
+        const conversationKey = String(api.conversationId);
+        if (route?.staticText) answerRoutingStatic.set(conversationKey, route.staticText);
+        const staticRuleText = answerRoutingStatic.get(conversationKey);
+        if (staticRuleText) {
+          const withStatic = applyStaticSystemText(messages, staticRuleText);
+          if (withStatic) { messages = withStatic; changed = true; }
+        }
+        const nativeHook = await managed?.projectBeforeRequest(messages, api, context);
+        const turnNote = [route?.note, nativeHook?.note]
+          .filter((note): note is string => typeof note === "string" && note.length > 0).join("\n\n");
+        if (turnNote) {
+          messages = insertTurnNote(messages, nativeHook?.anchor ?? route?.anchor, turnNote);
+          changed = true;
+        }
         const validateEvidence = ledger?.captureRequestGuard();
         let recorded = false;
         validate = providerMessages => {

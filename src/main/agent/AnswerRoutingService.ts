@@ -588,14 +588,7 @@ export class AnswerRoutingService {
     const scope = JSON.stringify({ projectId: task.projectId ?? null, cwd: input.cwd,
       ...(rule.sourceMemoryId ? { sourceHash: rule.sourceHash } : {}) });
     if (prior && (rule.sourceUnavailable || prior.scope !== scope)) throw cannotRestore();
-    const routeInstruction = {
-      direct: "优先依据已有事实和有界读取直接回答。超出前台范围时，按本轮授权移交。",
-      delegate: "需要执行的事项在完成必要定位后优先交给普通任务。用户要求直答或禁止委派时按其要求处理。",
-      auto: "按本轮请求和现有任务状态选择直答、查询或委派。已有事实或少量核对足以回答就直接答；查询、修改或停止已有事项用原任务。预计要核对大量资料、修改文件、运行测试或长时间等待时，定位到已获准的工作空间后优先交普通任务，不必先把前台读取用满。",
-    }[rule.policy.routeMode];
-    const introduction = "本轮回答调度。用户本次明确要求优先，包括只在对话内处理、暂停或停止。"
-      + routeInstruction
-      + (rule.id !== defaultAnswerRuleId ? "下面的回答规则仅提供答复方法和佐证；处理方式、任务权限和回报由本轮要求及调度策略决定。" : "");
+    const introduction = answerRoutingIntroduction(rule);
     const evidenceParts: string[] = [];
     const branch = match.flow?.steps.find(step => step.outcome === "selected");
     const flowDecision = branch ? `流程采用「${branch.title}」` : undefined;
@@ -755,4 +748,20 @@ export class AnswerRoutingService {
       policy: snapshot ? (JSON.parse(snapshot) as AnswerRule).policy : undefined,
       evidence: evidence ? JSON.parse(evidence) as AnswerRuleEvidence : undefined }));
   }
+}
+
+/**
+ * 回答调度的静态策略说明（不含任何用户规则正文或证据）。
+ * Durable 会话把它固定进系统提示词，动态规则正文只作为当前请求的临时提示。
+ */
+export function answerRoutingIntroduction(rule: Pick<AnswerRule, "id" | "policy">): string {
+  const policy = rule.policy ?? defaultDotsSchedulingPolicy();
+  const routeInstruction = {
+    direct: "优先依据已有事实和有界读取直接回答。超出前台范围时，按本轮授权移交。",
+    delegate: "需要执行的事项在完成必要定位后优先交给普通任务。用户要求直答或禁止委派时按其要求处理。",
+    auto: "按本轮请求和现有任务状态选择直答、查询或委派。已有事实或少量核对足以回答就直接答；查询、修改或停止已有事项用原任务。预计要核对大量资料、修改文件、运行测试或长时间等待时，定位到已获准的工作空间后优先交普通任务，不必先把前台读取用满。",
+  }[policy.routeMode];
+  return "本轮回答调度。用户本次明确要求优先，包括只在对话内处理、暂停或停止。"
+    + routeInstruction
+    + (rule.id !== defaultAnswerRuleId ? "下面的回答规则仅提供答复方法和佐证；处理方式、任务权限和回报由本轮要求及调度策略决定。" : "");
 }

@@ -3,7 +3,7 @@
  *
  * 覆盖三处 MyBuddy 侧缓存击穿根因：
  * 1. DurableLoopGuard.progressNotice 改为随 toolResult 落盘，连续 12+ 轮工具调用保持 100% 前缀稳定（不再每 10 轮 prefix=false）。
- * 2. DurableAnswerRouting.projectAnswerRule 将非撤销类调度规则持久化重放，Dots 多轮对话（含重启后）不再每轮扒掉上一轮 548B 炸缓存。
+ * 2. DurableAnswerRouting 把静态调度策略放进系统提示词，历史 user 消息不再被改写；Dots 多轮对话（含重启后）前缀稳定。
  * 3. DurableToolImageWindow 对历史 toolResult 图片执行高/低水位滞回裁剪并落盘，保留用户输入图与最近读图，批次间 100% 前缀稳定。
  */
 import assert from "node:assert/strict";
@@ -213,7 +213,7 @@ async function main(): Promise<void> {
     console.log("PASS turn-budget soft/urgent/final notices + follow-up keep 100% strict prefix");
   }
 
-  // ---------- 2. Dots 多轮 answerRouting：历史 user 消息保留已注入规则，含重启不炸前缀 ----------
+  // ---------- 2. Dots 多轮 answerRouting：静态策略进系统提示词，历史 user 消息干净，含重启保持前缀 ----------
   {
     const requests: Message[][] = [];
     let callCount = 0;
@@ -304,11 +304,14 @@ async function main(): Promise<void> {
     const turn4UserTexts = requests[3]
       .filter((m) => m.role === "user")
       .map((m) => (Array.isArray(m.content) ? m.content.map((p) => (p.type === "text" ? p.text : "")).join("") : m.content));
-    assert.equal(turn4UserTexts.length, 4);
-    for (const text of turn4UserTexts) {
-      assert.ok(text.includes(ruleText), "every persisted user turn replays its scheduling rule text");
-    }
-    console.log("PASS Dots answer-rule projection keeps 100% strict prefix across turns and restart");
+    assert.deepEqual(turn4UserTexts, ["第一轮问题", "第二轮问题", "第三轮问题", "第四轮重启后"],
+      "user history never embeds scheduling rule text");
+    const turn4System = requests[3]
+      .filter((m) => m.role === "system")
+      .map((m) => (Array.isArray(m.content) ? m.content.map((p) => (p.type === "text" ? p.text : "")).join("") : m.content))
+      .join("\n");
+    assert.ok(turn4System.includes(ruleText), "the static scheduling policy lives in the system prompt");
+    console.log("PASS Dots answer-rule static policy stays in the system prompt with a clean, strict-prefix history across turns and restart");
   }
 
   // ---------- 3. 工具读图高/低水位滞回裁剪：保护用户上传图、批次间前缀稳定、重启可重放 ----------
@@ -430,7 +433,7 @@ async function main(): Promise<void> {
     console.log("PASS tool-image hysteresis window bounds multimodal payload, preserves user images, and keeps strict prefix between batches & across restart");
   }
 
-  // ---------- 4. DurableNativeHooks beforeRequest：锚定持久化到 user 消息，多步工具/多轮/重启+停用 Hook 仍 100% 保持严格前缀 ----------
+  // ---------- 4. DurableNativeHooks beforeRequest：当轮提示只附在当前请求，工具续跑前缀稳定，不写回历史 ----------
   {
     const requests: Message[][] = [];
     let step = 0;
@@ -516,17 +519,22 @@ async function main(): Promise<void> {
     }
     // 4 requests: Turn 1 step 1, Turn 1 step 2 (after tool), Turn 2, Turn 3 (after restart + hook disabled)
     assert.equal(requests.length, 4);
-    for (let i = 1; i < requests.length; i += 1) {
-      assertStrictPrefix(requests[i - 1], requests[i], `native-hook beforeRequest req ${i} -> ${i + 1}`);
-    }
-    const turn3Users = requests[3]
+    // 当轮提示插在本轮 user 输入之后：本轮工具续跑前缀稳定，但不再写回历史，跨回合不重放旧提示。
+    assertStrictPrefix(requests[0], requests[1], "native-hook within-turn tool continuation keeps strict prefix");
+    const userTexts = (index: number) => requests[index]
       .filter((m) => m.role === "user")
       .map((m) => (Array.isArray(m.content) ? m.content.map((p) => (p.type === "text" ? p.text : "")).join("") : m.content));
-    assert.equal(turn3Users.length, 3);
-    assert.ok(turn3Users[0].includes("ALWAYS_INCLUDE_PROJECT_TAG"), "Turn 1 user message replays persisted hook note");
-    assert.ok(turn3Users[1].includes("ALWAYS_INCLUDE_PROJECT_TAG"), "Turn 2 user message replays persisted hook note");
-    assert.ok(!turn3Users[2].includes("ALWAYS_INCLUDE_PROJECT_TAG"), "Turn 3 does not inject disabled hook note");
-    console.log("PASS DurableNativeHooks beforeRequest projection keeps 100% strict prefix across tool steps, turns, and restart");
+    assert.equal(userTexts(0).length, 2, "Turn 1 hook note is attached after the current user input");
+    assert.equal(userTexts(0)[0], "第一轮带工具");
+    assert.ok(userTexts(0)[1]?.includes("ALWAYS_INCLUDE_PROJECT_TAG"));
+    assert.deepEqual(userTexts(1), userTexts(0), "Turn 1 tool continuation reuses the same current-turn note");
+    assert.equal(userTexts(2).length, 3, "Turn 2 evaluates the still-enabled hook for its own request only");
+    assert.equal(userTexts(2)[1], "第二轮直答");
+    assert.ok(userTexts(2)[2]?.includes("ALWAYS_INCLUDE_PROJECT_TAG"));
+    assert.deepEqual(userTexts(3), ["第一轮带工具", "第二轮直答", "第三轮停用hook重启后"],
+      "Turn 3 neither replays old hook notes nor injects the disabled hook");
+    assert.ok(!JSON.stringify(userTexts(3)).includes("ALWAYS_INCLUDE_PROJECT_TAG"));
+    console.log("PASS DurableNativeHooks current-turn note keeps within-turn strict prefix without rewriting history");
   }
 
   console.log("\ndurable-prefix-cache-stability: ALL PASS");
