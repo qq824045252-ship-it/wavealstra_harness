@@ -71,7 +71,6 @@ export function isFileWriteTool(toolName?: string): boolean {
     lower.startsWith("project_") ||
     lower.startsWith("workspace_") ||
     lower.startsWith("search_") ||
-    lower === "codemode" ||
     lower === "bash" ||
     lower === "terminal" ||
     lower === "exec" ||

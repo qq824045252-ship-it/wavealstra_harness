@@ -699,7 +699,6 @@ export class DurableBotService {
         toolHooks: domain?.toolHooks,
         foregroundHooks: domain?.foregroundHooks,
         restoreTools: names => mcp.restoreTools(names),
-        prepareCodeMode: (code, context) => (this.opened.get(taskId)?.mcp ?? mcp).codeModeTools(code, context),
         onDotsProgress: (operationId, identity, at) => this.options.onDotsProgress?.(taskId, operationId, identity, at),
         onEntries: (entries, info) => {
           this.options.onEntries?.(taskId, entries, info);
@@ -740,7 +739,6 @@ export class DurableBotService {
               .run(taskId, fresh.at(-1)!.entryId);
           })();
         },
-        assets: durableSandboxAssets(this.options.assetsDir),
         instructions: () => this.options.instructions(db.getTask(taskId) ?? task),
         onSnapshot: snapshot => {
           this.workMetrics.project(taskId, snapshot);
@@ -914,7 +912,7 @@ export class DurableBotService {
           if (!available) throw new DotsCapabilityUnavailable(requirement, "该服务的工具目录没有开放所需工具。");
         }
       } : undefined;
-      await open.runtime.configure(resolvedModel.target, this.toolMode(current), this.options.thinking?.(current, configuredRequest),
+      await open.runtime.configure(resolvedModel.target, this.options.thinking?.(current, configuredRequest),
         [...mcp.tools, ...domain?.tools ?? []], domain?.contextHooks ?? [], domain?.toolHooks, domain?.foregroundHooks, verifyTools);
       mark?.("configure");
       return resolvedModel.target;

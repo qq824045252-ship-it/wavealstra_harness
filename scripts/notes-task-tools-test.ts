@@ -83,7 +83,7 @@ try {
     });
     try {
       // Production DurableBotService refreshes task tools before every submission.
-      await runtime.configure(ref, mode, undefined, registered.tools);
+      await runtime.configure(ref, undefined, registered.tools);
       const outcome = await (await runtime.submit("Update the note", mode)).wait(ctx);
       assert.equal(outcome.status, "done", JSON.stringify({outcome, snapshot:runtime.snapshot}));
       assert.equal(workspace.read("space").content, "Workspace written by " + mode);

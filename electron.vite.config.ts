@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import type { Plugin } from "vite";
 import { buildSubagentRuntime } from "./scripts/build-subagent-runtime.mjs";
-import { buildPiCodemodeAssets } from "./scripts/build-pi-codemode-assets.mjs";
 import { buildPiImageResizeAssets } from "./scripts/build-pi-image-resize-assets.mjs";
 import { buildLinuxComputerUseAssets } from "./scripts/build-linux-computer-use.mjs";
 import { syncExcalidrawAssets } from "./scripts/sync-excalidraw-assets.mjs";
@@ -52,7 +51,6 @@ export default defineConfig({
       name: "durable-runtime-assets",
       async generateBundle() {
         for (const asset of await buildSubagentRuntime(__dirname)) this.emitFile(asset);
-        for (const asset of await buildPiCodemodeAssets(__dirname)) this.emitFile(asset);
         for (const asset of await buildPiImageResizeAssets(__dirname)) this.emitFile(asset);
         for (const asset of await buildLinuxComputerUseAssets(__dirname)) this.emitFile(asset);
         for (const fileName of ["capabilities/subagent/worker-launcher.mjs"]) {

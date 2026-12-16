@@ -1,9 +1,8 @@
-import { isPiCodeModeEnabled, piCodeModeState, type PiCodeModeState } from '../../shared/pi-code-mode';
 /** Native Pi MCP for both task sessions and the desktop manager. No legacy protocol runtime. */
 import { BrowserWindow } from 'electron';
 import { join } from 'node:path';
 import {
-  createAgentSession, createCodemodeExtension, createEventBus, createMcpExtension, createToolSearchExtension,
+  createAgentSession, createEventBus, createMcpExtension, createToolSearchExtension,
   DefaultResourceLoader, SessionManager, SettingsManager, McpOAuthCredentialStore,
   type AgentSession, type EventBusController, type Extension, type ExtensionUIContext,
   type InlineExtension, type LoadExtensionsResult, type ModelRuntime, type McpHostController, type McpHostSnapshot,
@@ -30,7 +29,6 @@ interface UiWaiter { resolve: (value: unknown) => void; reject: (error: Error) =
 interface NativeSession {
   extensions: Extension[]; bus: EventBusController; controller?: McpHostController;
   snapshot?: McpStatusSnapshotDto; token?: symbol;
-  codeMode?: PiCodeModeState; readCodeModeActive?: () => boolean;
 }
 interface AuthFlow { cancelled?: boolean; redirect?: (value: string | undefined) => void; completion: Promise<McpProxyResultDto>; }
 const UI_REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
@@ -74,14 +72,12 @@ export class McpRuntimeService {
     const full = this.configService.loadRuntimeConfig();
     const filtered = opts?.mcpFilter ?? (opts?.welcomeMode
       ? filterMcpConfigForMode(full, opts.welcomeMode, opts.mcpPolicy) : emptyMcpFilterResult(full));
-    const codeModeEnabled = isPiCodeModeEnabled(opts?.welcomeMode);
-    const config = toNativeMcpConfig(filtered, this.configService.getAppGlobalConfigPath(), codeModeEnabled);
+    const config = toNativeMcpConfig(filtered, this.configService.getAppGlobalConfigPath(), false);
     const token = Symbol(label);
     const factoryEpoch = this.epoch;
     return [
       // Pi's models facade exposes catalog lookup, explicit classification and image generation.
       // It uses this session's native ModelRegistry/auth; no chat stream or automatic router is added.
-      ...(codeModeEnabled ? [createCodemodeExtension({ mode: 'on', models: true })] : []),
       // Discovery remains native and usable in office/general scenes without Code Mode.
       createToolSearchExtension(),
       createPolicyAwareNativeMcpExtension({
@@ -118,7 +114,7 @@ export class McpRuntimeService {
       disabled: !server.enabled, toolCount: server.toolCount, resourceCount: server.resourceCount,
       error: server.error, exposure: server.exposure, hasCredentials: server.hasCredentials, oauth: server.oauth,
     }));
-    return { version: 1, sessionId, runtime: 'pi-native', codeMode: this.codeModeState(sessionId), errors: state.errors, servers,
+    return { version: 1, sessionId, runtime: 'pi-native', errors: state.errors, servers,
       totalTools: servers.reduce((n,s) => n+s.toolCount,0), totalResources: servers.reduce((n,s) => n+(s.resourceCount??0),0),
       connectedCount: servers.filter(s => s.status === 'connected').length,
       disabledCount: servers.filter(s => s.disabled).length };
@@ -130,22 +126,14 @@ export class McpRuntimeService {
     this.detachSession(taskId);
     const bus = createEventBus(); this.sessions.set(taskId,{extensions:[],bus}); return bus;
   }
-  attachSession(taskId: string, result: LoadExtensionsResult, _enabledServers: string[] = [], codeMode?: { session: Pick<AgentSession, "getActiveToolNames">; welcomeMode: WelcomeMode }): void {
+  attachSession(taskId: string, result: LoadExtensionsResult, _enabledServers: string[] = []): void {
     const entry = this.sessions.get(taskId);
     if (entry) entry.extensions = result.extensions;
     else this.sessions.set(taskId,{extensions:result.extensions,bus:createEventBus()});
-    if (codeMode) {
-      const current = this.sessions.get(taskId)!;
-      current.codeMode = piCodeModeState(codeMode.welcomeMode, null);
-      current.readCodeModeActive = () => codeMode.session.getActiveToolNames().includes("codemode");
-      const snapshot = this.getStatus(taskId);
-      if (snapshot) broadcast(McpIpc.statusEvent, snapshot);
-    }
   }
   detachSession(taskId: string): void {
     const entry = this.sessions.get(taskId); if (!entry) return;
     this.sessions.delete(taskId); entry.bus.clear();
-    if (entry.snapshot && entry.codeMode) broadcast(McpIpc.statusEvent, { ...entry.snapshot, codeMode: { ...entry.codeMode, active: null } });
     void entry.controller?.close().catch(error => console.warn('[McpRuntime] close failed:',message(error)));
   }
   async ensureHeadlessSession(): Promise<boolean> {
@@ -185,19 +173,10 @@ export class McpRuntimeService {
   }
   attachModelRuntime(runtime: ModelRuntime): void { this.modelRuntime=runtime; }
   getUiBridge(): ExtensionUIContext { return this.uiBridge ??= this.createUiBridge(); }
-  private codeModeState(taskId: string): PiCodeModeState | undefined {
-    const entry = this.sessions.get(taskId);
-    if (!entry?.codeMode) return undefined;
-    let active: boolean | null = null;
-    try { active = entry.readCodeModeActive?.() ?? null; } catch { /* disposed session */ }
-    return { ...entry.codeMode, active };
-  }
   getStatus(taskId?: string): McpStatusSnapshotDto | null {
     const id = taskId ?? MCP_HEADLESS_SESSION_ID, entry = this.sessions.get(id);
     if (!entry) return null;
-    const codeMode = this.codeModeState(id);
-    if (entry.snapshot) return { ...entry.snapshot, codeMode };
-    return codeMode ? { version: 1, sessionId: id, runtime: "pi-native", codeMode, servers: [], totalTools: 0, totalResources: 0, connectedCount: 0, disabledCount: 0 } : null;
+    return entry.snapshot ?? null;
   }
   getServerStatus(name: string, taskId?: string) { return this.getStatus(taskId)?.servers.find(server => server.name===name); }
   async getServerTools(name: string): Promise<McpServerToolsDto> {

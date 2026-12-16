@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { CodemodeOutputItem } from "@earendil-works/pi-codemode";
+type DurableImageItem = { type: "image"; data: string; mimeType: string } | { type: "text"; text: string };
 
 const extensions: Record<string, string> = { "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp" };
 
 /** Images remain model content even when disk persistence fails after a script's side effects. */
-export async function persistDurableImages(items: readonly CodemodeOutputItem[], directory: string): Promise<{ content: CodemodeOutputItem[]; paths: string[] }> {
-  const content: CodemodeOutputItem[] = [], paths = new Set<string>();
+export async function persistDurableImages(items: readonly DurableImageItem[], directory: string): Promise<{ content: DurableImageItem[]; paths: string[] }> {
+  const content: DurableImageItem[] = [], paths = new Set<string>();
   const labels = new Map<string, Promise<string>>();
   for (const item of items) {
     if (item.type === "image") {

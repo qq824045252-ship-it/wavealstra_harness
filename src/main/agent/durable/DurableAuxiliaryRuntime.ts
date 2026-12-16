@@ -56,7 +56,7 @@ export async function openDurableAuxiliary(options: {
   try {
     const agent = await runtime.conversation.agent(BACKGROUND_CONTEXT);
     if (binding.thinking && agent.thinkingLevel !== binding.thinking) {
-      await runtime.configure(undefined, "native", binding.thinking);
+      await runtime.configure(undefined, binding.thinking);
     }
     return { runtime, binding };
   } catch (error) {

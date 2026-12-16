@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import "./McpManager.css";
 
 export const MCP_EXPOSURE_LABELS: Record<string, string> = {
-  codemode: "Code Mode", deferred: "按需发现", direct: "直接提供", hidden: "隐藏工具",
+  deferred: "按需发现", direct: "直接提供", hidden: "隐藏工具",
 };
 
 const MAIN_FIELDS = new Set(["type", "command", "args", "url", "exposure", "timeout", "enabled", "disabled"]);
@@ -16,7 +16,7 @@ export function McpConfigEditor({ serverName, onClose, onSaved }: {
   const [transport, setTransport] = useState("http");
   const [endpoint, setEndpoint] = useState("");
   const [args, setArgs] = useState("[]");
-  const [exposure, setExposure] = useState("codemode");
+  const [exposure, setExposure] = useState("deferred");
   const [timeout, setTimeoutValue] = useState("");
   const [enabled, setEnabled] = useState(true);
   const [advanced, setAdvanced] = useState("{}");
@@ -38,7 +38,7 @@ export function McpConfigEditor({ serverName, onClose, onSaved }: {
         setTransport(entry.url ? "http" : "stdio");
         setEndpoint(String(entry.url ?? entry.command ?? ""));
         setArgs(JSON.stringify(entry.args ?? [], null, 2));
-        setExposure(String(entry.exposure === "codemode-deferred" ? "codemode" : entry.exposure ?? (entry.directTools === true ? "direct" : "codemode")));
+        setExposure(String(entry.exposure === "codemode" || entry.exposure === "codemode-deferred" ? "deferred" : entry.exposure ?? (entry.directTools === true ? "direct" : "deferred")));
         setTimeoutValue(entry.timeout == null ? "" : String(entry.timeout));
         setEnabled(entry.enabled !== false && entry.disabled !== true);
         setAdvanced(JSON.stringify(Object.fromEntries(Object.entries(entry).filter(([key]) => !MAIN_FIELDS.has(key))), null, 2));
@@ -90,7 +90,7 @@ export function McpConfigEditor({ serverName, onClose, onSaved }: {
               </select></label>
               <label>请求超时（秒）<input aria-label="请求超时（秒）" type="number" min="0.001" step="any" value={timeout} onChange={event => setTimeoutValue(event.target.value)} placeholder="60" /></label>
             </div>
-            <p className="mcp-config-hint">Code Mode 在编码场景通过脚本调用，在办公、设计场景按需发现；直接提供会将工具加入模型上下文。隐藏工具仍保留服务器连接。</p>
+            <p className="mcp-config-hint">按需发现会由模型先搜索工具再调用；直接提供会将工具加入模型上下文。隐藏工具仍保留服务器连接。</p>
             <label className="mcp-config-enabled"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />启用此服务器</label>
             <label>高级配置（JSON）<textarea aria-label="高级配置（JSON）" rows={7} value={advanced} onChange={event => setAdvanced(event.target.value)} spellCheck={false} /></label>
             <p className="mcp-config-hint">支持 env、cwd、headers、oauth、auth、description、toolExposure、protocol 和场景 modes。环境变量用 {"${变量名}"}；OAuth 参数在此配置，授权可在卡片中发起。授权服务器拒绝自动注册（动态客户端注册失败）时，向服务方索取预注册的 Client ID 后写 {"\"oauth\": {\"clientId\": \"…\"}"}；只提供访问令牌时改用 headers 的 Authorization。protocol 用 "auto"（先握手，失败时回退无状态协议）或 "2026-07-28"（只用无状态协议）。</p>

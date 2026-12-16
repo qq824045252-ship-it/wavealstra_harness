@@ -2371,7 +2371,6 @@ export interface McpServerStatusSnapshotDto {
 }
 
 export interface McpStatusSnapshotDto {
-  codeMode?: import("./pi-code-mode").PiCodeModeState;
   sessionId?: string;
   runtime?: "pi-native";
   errors?: string[];

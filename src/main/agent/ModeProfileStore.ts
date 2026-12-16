@@ -184,7 +184,6 @@ function normalizePresets(raw: unknown, seedPresets?: ModePresetDto[]): ModePres
       return {
         id,
         label,
-        durableToolMode: item.durableToolMode === "codemode" ? "codemode" : item.durableToolMode === "native" ? "native" : undefined,
         description:
           item.description === undefined || item.description === null
             ? undefined
@@ -397,30 +396,6 @@ export class ModeProfileStore {
     writeText(path, text.replace(/^# Bot（bot）/, "# 通用模式（general）"));
   }
 
-  /** Rewrite the retired botToolMode preset key to durableToolMode without touching other fields. */
-  private migrateLegacyPolicyKeys(): void {
-    for (const mid of WELCOME_MODES) {
-      const path = this.policyFilePath(mid);
-      if (!existsSync(path)) continue;
-      try {
-        const raw = JSON.parse(readFileSync(path, "utf-8")) as { presets?: Array<Record<string, unknown>> };
-        if (!Array.isArray(raw.presets)) continue;
-        let changed = false;
-        for (const preset of raw.presets) {
-          if (!preset || typeof preset !== "object") continue;
-          if (preset.durableToolMode === undefined && preset.botToolMode !== undefined) {
-            preset.durableToolMode = preset.botToolMode;
-            changed = true;
-          }
-          if ("botToolMode" in preset) { delete preset.botToolMode; changed = true; }
-        }
-        if (changed) writeText(path, JSON.stringify(raw, null, 2));
-      } catch {
-        // Invalid policy files are handled by the normal normalize/fallback path.
-      }
-    }
-  }
-
   /**
    * 将出厂文案/策略写入磁盘（已存在则不覆盖）。
    * 打开设置、列模式、打开目录/文件时调用，保证 .md 与 policy.json 都在。
@@ -428,7 +403,6 @@ export class ModeProfileStore {
   ensureMaterialized(id?: WelcomeMode): void {
     this.migrateLegacyModeDirs();
     this.migrateLegacyReadme();
-    this.migrateLegacyPolicyKeys();
     const ids = id && isWelcomeMode(id) ? [id] : [...WELCOME_MODES];
     for (const mid of ids) {
       try {

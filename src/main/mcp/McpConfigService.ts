@@ -482,7 +482,7 @@ export class McpConfigService {
         disabled: isServerDisabled(entry),
         installed: installedNames.has(name),
         fields: Object.keys(entry),
-        exposure: typeof entry.exposure === "string" ? entry.exposure : entry.directTools === true ? "direct" : "codemode",
+        exposure: typeof entry.exposure === "string" ? entry.exposure : entry.directTools === true ? "direct" : "deferred",
         description: typeof entry.description === "string" ? entry.description : undefined,
       } satisfies McpServerDto;
     });

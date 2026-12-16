@@ -318,8 +318,6 @@ export interface ModeSceneChip {
  * 挂载在 ModePolicyDto.presets 上，随 policy.json 一起持久化（向后兼容：旧文件缺 presets 时回退出厂）。
  */
 export interface ModePresetDto {
-  /** 通用模式 Tag selects durable tool presentation; both options run on Pi Durable. */
-  durableToolMode?: "native" | "codemode";
   /** 场景 preset id（如 web-prototype / general），与 provider 解耦 */
   id: string;
   label: string;
@@ -411,7 +409,7 @@ export function isRetiredModePresetId(
 export const MODE_SEED_PRESET_IDS: Record<WelcomeMode, string[]> = {
   working: ["general-office", "drawio-ai", "finance-analysis"],
   coding: ["minimal", POTATO_TAG_ID, "web-html"],
-  general: ["native", "codemode"],
+  general: ["native"],
 };
 
 /** 去掉已退役 Tag，并把出厂 seed 按 MODE_SEED_PRESET_IDS 排到对应位置。 */
@@ -551,7 +549,6 @@ export function generalModeConfiguration(policy: ModePolicyDto): ModePolicyDto {
       id: preset.id, label: preset.label, description: preset.description,
       promptAddon: preset.promptAddon, suggestedModelId: preset.suggestedModelId,
       recommendedExpertIds: preset.recommendedExpertIds,
-      durableToolMode: preset.durableToolMode ?? (preset.id === "codemode" ? "codemode" : "native"),
     })),
   };
 }

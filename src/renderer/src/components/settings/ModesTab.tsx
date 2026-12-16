@@ -635,11 +635,6 @@ function PresetEditor({
       <label className="modes-preset-field"><span>名称</span><input value={p.label} onChange={e => patch({ label: e.target.value })} /></label>
       <label className="modes-preset-field"><span>ID</span><input value={p.id} disabled={idLocked} onChange={e => patch({ id: e.target.value.trim() })} /></label>
       <label className="modes-preset-field"><span>描述</span><input value={p.description ?? ""} onChange={e => patch({ description: e.target.value })} /></label>
-      <label className="modes-preset-field"><span>工具模式</span>
-        <select aria-label="工具模式" value={p.durableToolMode ?? "native"} onChange={e => patch({ durableToolMode: e.target.value as "native" | "codemode" })}>
-          <option value="native">原生模式</option><option value="codemode">Code Mode</option>
-        </select>
-      </label>
       <label className="modes-preset-field"><span>提示词附加段</span><textarea rows={8} value={p.promptAddon ?? ""} onChange={e => patch({ promptAddon: e.target.value })} /></label>
       <label className="modes-preset-field"><span>建议模型</span>
         <select value={p.suggestedModelId ?? ""} onChange={e => patch({ suggestedModelId: e.target.value || null })}>

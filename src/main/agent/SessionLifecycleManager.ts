@@ -74,8 +74,8 @@ export class SessionLifecycleManager {
     return { dirty, released };
   }
 
-  attachExtensions(taskId: string, extensionsResult: McpExtensionsResult, enabledServers: string[] = [], codeMode?: Parameters<McpRuntimeService["attachSession"]>[3]): void {
-    this.deps.mcpRuntime.attachSession(taskId, extensionsResult, enabledServers, codeMode);
+  attachExtensions(taskId: string, extensionsResult: McpExtensionsResult, enabledServers: string[] = []): void {
+    this.deps.mcpRuntime.attachSession(taskId, extensionsResult, enabledServers);
   }
 
   cleanupFailedCreate(taskId: string, session?: Pick<AgentSession, "dispose"> | null): void {

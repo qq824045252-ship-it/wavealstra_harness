@@ -1732,11 +1732,7 @@ export class AgentService {
       mcpSelection: task => task.id === DOTS_TASK_ID ? [] : this.durableAssembly(task).mcpFilter.enabled,
       toolAllowed: (task, name) => this.durableToolAllowed(task, name),
       assertDotsCapabilities: (task, cwd, requirements) => this.assertDotsCapabilityPolicy(requirements, cwd, task),
-      toolMode: task => {
-        if (task.id === DOTS_TASK_ID || isGatewayBotTaskId(task.id)) return "native";
-        const preset = resolveModePreset(this.modeProfiles.getProfile(resolveWelcomeMode(task.welcomeMode)).policy, task.modePresetId);
-        return preset?.durableToolMode ?? (task.modePresetId === "codemode" ? "codemode" : "native");
-      },
+      toolMode: () => "native",
       instructions: task => this.botInstructions(task),
       maxTurns: task => this.boundedLocalTask(task.id) ? LOCAL_TASK_MAX_TOOL_ROUNDS : null,
       waitingForInput: taskId => this.conversationInteractions.listByTask(taskId).some(interaction => interaction.status === "pending"),

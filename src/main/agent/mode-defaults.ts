@@ -328,8 +328,7 @@ export const MODE_SEEDS: Record<WelcomeMode, ModeSeed> = {
     labelZh: "通用模式",
     version: "1.0.0",
     policy: generalModeConfiguration({ ...emptyModePolicy(), presets: [
-      { id: "native", label: "原生模式", description: "Pi Durable 原生工具调用", durableToolMode: "native" },
-      { id: "codemode", label: "Code Mode", description: "在 Pi Durable 上用 JavaScript 组合工具调用", durableToolMode: "codemode" },
+      { id: "native", label: "原生模式", description: "Pi Durable 原生工具调用" },
     ] }),
     blocks: {
       goal: `你是 MyBuddy，当前处于通用模式，是面向通用任务的助手。

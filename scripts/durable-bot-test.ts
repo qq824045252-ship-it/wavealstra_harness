@@ -538,7 +538,7 @@ assert(artifactVisibleForDisplay("pages/a.html", policy.artifactPolicy, ["deck.p
   console.log("PASS host input arrival fences dispatch before native admission without blocking another task");
 }
 
-for (const mode of ["native", "codemode"] as const) {
+for (const mode of (["native"] as ("native" | "codemode")[])) {
   const cwd = join(root, "input-freshness-" + mode); await mkdir(cwd);
   const calls: string[] = [];
   const { promise: proposed, resolve: modelProposing } = Promise.withResolvers<void>();
@@ -590,7 +590,7 @@ for (const mode of ["native", "codemode"] as const) {
   } finally { releaseModel(); await runtime.close(); }
 }
 
-for (const mode of ["native", "codemode"] as const) {
+for (const mode of (["native"] as ("native" | "codemode")[])) {
   const cwd = join(root, mode); await mkdir(cwd);
   let calls = 0;
   const runtime = await DurableBotRuntime.open({ directory: join(cwd, "state"), cwd, model: ref, toolMode: mode, instructions: () => "fixture", onSnapshot: () => {},
@@ -618,55 +618,7 @@ for (const mode of ["native", "codemode"] as const) {
   await reopened.close();
   console.log("PASS",mode,"real native tools, no artifact blacklist, deduplication and reopen");
 }
-{
-  const cwd = join(root, "document-semantics"); await mkdir(cwd);
-  let code = 'store("n",1);';
-  const api = models(context => {
-    const last = context.messages.at(-1);
-    if (last?.role !== "toolResult") return call("codemode", { code });
-    assert.equal(last.isError, false, JSON.stringify(last.content));
-    return text("document turn complete");
-  });
-  const options = { directory: join(cwd, "state"), cwd, model: ref, toolMode: "codemode" as const, instructions: () => "fixture", onSnapshot: () => {}, models: api };
-  let runtime = await DurableBotRuntime.open(options);
-  try {
-    for (const n of [1, 2]) {
-      code = `store("n",${n});`;
-      const metadata = { text: `raw-${n}`, displayText: `visible-${n}`, attachments: [{ name: `file-${n}`, path: join(cwd, `file-${n}`) }] };
-      assert.equal((await (await runtime.submit(metadata.text, `document-${n}`, "followUp", metadata)).wait(ctx)).status, "done");
-    }
-    await runtime.conversation.waitForIdle(ctx);
-    const history = await runtime.conversation.entries({ order: "ascending" }, 100, undefined, ctx);
-    const firstAnswer = history.items.find(entry => entry.kind === "pi.assistant" && entry.model?.some(message => message.role === "assistant" && message.stopReason === "stop"));
-    assert(firstAnswer);
-    const fork = await runtime.conversation.fork(firstAnswer.id, { ownership: { kind: "ownerless" } }, ctx);
-    code = 'if(load("n")!==1)throw Error("fork must copy store as of its entry"); store("n",3);';
-    assert.equal((await (await fork.submit({ type: "input", content: "fork", requestId: "fork" }, ctx)).wait(ctx)).status, "done");
-    await fork.waitForIdle(ctx);
-    const sibling = await runtime.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { cwd, model: ref, tools: (await runtime.conversation.agent(ctx)).tools } }, ctx);
-    code = 'if(load("n")!==undefined)throw Error("conversation store leaked"); store("n",9);';
-    assert.equal((await (await sibling.submit({ type: "input", content: "sibling", requestId: "sibling" }, ctx)).wait(ctx)).status, "done");
-    await sibling.waitForIdle(ctx);
-    const before = (await runtime.refresh()).messages;
-    // 「最后活动时间」端到端契约：它必须是真实时刻，且与投影窗口无关（旧实现从
-    // messages.at(-1) 推算，长任务里占位行会把它变成 epoch 0 → 侧栏 20774 天）。
-    const activity = (await runtime.refresh()).activityAt;
-    assert(isActivityTime(activity), `activity must be a real instant, got ${String(activity)}`);
-    const newestMessageAt = Math.max(...before.map(message => message.createdAt));
-    assert.equal(activity, newestMessageAt, "activity is the newest real message instant, not a placeholder's");
-    assert.deepEqual(before.filter(message => message.role === "user").map(message => message.text), ["visible-1", "visible-2"]);
-    assert.deepEqual(before.filter(message => message.role === "user").map(message => message.attachments?.[0].name), ["file-1", "file-2"]);
-    assert(before.filter(message => message.role === "assistant").every(message => message.durationMs !== undefined));
-    await runtime.close();
-    runtime = await DurableBotRuntime.open(options);
-    assert.deepEqual(runtime.snapshot.messages, before, "input display metadata, response timing and complete history survive reopen");
-    assert.equal(runtime.snapshot.activityAt, activity, "activity survives reopen: the window no longer decides it");
-    code = 'if(load("n")!==2)throw Error("reopen lost root store or fork/sibling mutated it"); text(load("n"));';
-    assert.equal((await (await runtime.submit("read persisted store", "document-reopen")).wait(ctx)).status, "done");
-  } finally { await runtime.close(); }
-  console.log("PASS conversation documents preserve entry-time forks, isolate siblings and restore store, input metadata, timing and history");
-}
-if (process.platform === "win32") for (const mode of ["native", "codemode"] as const) {
+if (process.platform === "win32") for (const mode of (["native"] as ("native" | "codemode")[])) {
   const cwd = join(root, mode + "-powershell"); await mkdir(cwd);
   const fileName = "argv 空格 & [x].txt", proof = "中文 durable $ & argv";
   const command = [
@@ -688,7 +640,7 @@ if (process.platform === "win32") for (const mode of ["native", "codemode"] as c
       return text("powershell complete");
     }) });
   try {
-    await runtime.configure(ref, mode, undefined, []);
+    await runtime.configure(ref, undefined, []);
     assert.equal((await (await runtime.submit("use PowerShell", `powershell-${mode}`)).wait(ctx)).status, "done");
     assert.equal(await readFile(join(cwd, fileName), "utf8"), proof, "argv execution preserves UTF-8, spaces and shell metacharacters");
     await runtime.refresh();
@@ -720,7 +672,7 @@ if (process.platform === "win32") for (const mode of ["native", "codemode"] as c
 const tinyPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAEElEQVR4AQEFAPr/AACA//8EggJ/LF23YQAAAABJRU5ErkJggg==";
 const decodedPng = await resizeImage(Buffer.from(tinyPng, "base64"), "image/png");
 assert(decodedPng?.width === 1 && decodedPng.height === 1, "image fixture must pass Pi's real decoder rather than the raw-byte fallback");
-for (const mode of ["native", "codemode"] as const) {
+for (const mode of (["native"] as ("native" | "codemode")[])) {
   const cwd = join(root, mode + "-image"); await mkdir(cwd);
   await writeFile(join(cwd, "input.png"), Buffer.from(tinyPng, "base64"));
   let requests = 0, restored = false;
@@ -813,7 +765,7 @@ async function until(check: () => boolean): Promise<void> {
 }
 // The original tool passes its initial guard, then waits for the actual MCP
 // connection to initialize. A new input arriving here must stop tools/call.
-for (const mode of ["native", "codemode"] as const) {
+for (const mode of (["native"] as ("native" | "codemode")[])) {
   const cwd = join(root, "late-mcp-fresh-" + mode); await mkdir(cwd);
   const audit = join(cwd, "audit.jsonl"), allowInitialize = join(cwd, "initialize");
   const config = { errors: [], servers: [{ name: "fixture", source: "isolated-mcp-fixture", config: {
@@ -823,7 +775,7 @@ for (const mode of ["native", "codemode"] as const) {
   const host = await DurableMcp.open(config, {} as any, {} as any, cwd);
   const toolResults: string[] = [];
   const runtime = await DurableBotRuntime.open({ directory: join(cwd, "state"), cwd, model: ref,
-    toolMode: mode, tools: host.tools, prepareCodeMode: (code, context) => host.codeModeTools(code, context),
+    toolMode: mode, tools: host.tools,
     instructions: () => "fixture", onSnapshot: () => {}, models: models(request => {
       const last = request.messages.at(-1);
       if (last?.role === "toolResult") toolResults.push(JSON.stringify(last.content));
@@ -862,12 +814,12 @@ console.log("PASS real MCP stdio tools/call rechecks after initialization, in na
   ] };
   const audit = async () => { try { return (await readFile(join(root, "lazy-audit.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line)); } catch { return []; } };
   try {
-    for (const mode of ["native", "codemode"] as const) {
+    for (const mode of (["native"] as ("native" | "codemode")[])) {
       const cwd = join(root, "lazy-" + mode); await mkdir(cwd);
       const host = await DurableMcp.open(config, {} as any, {} as any, cwd);
       let phase = "greet", step = 0;
       const runtime = await DurableBotRuntime.open({ directory: join(cwd, "state"), cwd, model: ref, toolMode: mode, instructions: () => "fixture", onSnapshot: () => {},
-        tools: host.tools, restoreTools: names => host.restoreTools(names), prepareCodeMode: (code, context) => host.codeModeTools(code, context),
+        tools: host.tools, restoreTools: names => host.restoreTools(names),
         models: models(context => {
           if (phase === "greet") return text("hello without MCP");
           const last = context.messages.at(-1);
@@ -917,7 +869,7 @@ console.log("PASS real MCP stdio tools/call rechecks after initialization, in na
       } finally { await runtime.close(); await host.close(); }
       const reopenedHost = await DurableMcp.open(config, {} as any, {} as any, cwd);
       const reopened = await DurableBotRuntime.open({ directory: join(cwd, "state"), cwd, model: ref, toolMode: mode, instructions: () => "fixture", onSnapshot: () => {}, tools: reopenedHost.tools,
-        restoreTools: names => reopenedHost.restoreTools(names), prepareCodeMode: (code, context) => reopenedHost.codeModeTools(code, context), models: models(() => text("reopened greeting")) });
+        restoreTools: names => reopenedHost.restoreTools(names), models: models(() => text("reopened greeting")) });
       try {
         const before = (await audit()).length;
         await (await reopened.submit("hello again", "reopened")).wait(ctx);
@@ -947,7 +899,7 @@ console.log("PASS real MCP stdio tools/call rechecks after initialization, in na
     } finally { await resumed.close(); await host.close(); }
   } finally { blocked.closeAllConnections(); await new Promise<void>(resolve => blocked.close(() => resolve())); }
 }
-for (const mode of ["native", "codemode"] as const) {
+for (const mode of (["native"] as ("native" | "codemode")[])) {
   const cwd = join(root, mode + "-recovery"); await mkdir(cwd);
   let calls = 0, started = 0, received = 0;
   const external = createServer((request, response) => {
@@ -987,7 +939,7 @@ for (const mode of ["native", "codemode"] as const) {
   await runtime.conversation.waitForIdle(ctx);
   await runtime.refresh(); assert.equal(runtime.snapshot.busy,false);
   assert(runtime.snapshot.messages.some(m=>m.tools?.some(t=>t.status==="error")),"interrupted tool must be visible");
-  await runtime.configure(ref,"native");
+  await runtime.configure(ref);
   assert.equal((await runtime.submit("new turn", "switch-tag")).id > first.id,true);
   await runtime.close();
   console.log("PASS",mode,"HTTP accepted once without receipt, preserved submission, no unsafe replay", { submissionId: first.id, received });
@@ -1061,49 +1013,6 @@ for (const mode of ["native", "codemode"] as const) {
     assert.equal(modelRequests, 2);
   } finally { await runtime.close(); }
   console.log("PASS native turn limit stops a recovered loop, preserves its last tool result, and allows a new user request");
-}
-{
-  const cwd = join(root, "dots-codemode-terminal");
-  await mkdir(cwd);
-  const taskId = "dots-worker-fixture";
-  const isDotsWorkerInput = (operationId: string) => operationId === "dots-input-park" || operationId === "dots-input-complete";
-  const tool = createDurableDotsWorker(taskId, (_task, operationId) => isDotsWorkerInput(operationId),
-    (_task, _operation, operationId) => ({ operationId, title: "Prerequisite task", deadlineAt: Date.now() + 60_000 }), async () => ({}));
-  let modelRequests = 0;
-  const options = {
-    taskId, directory: join(cwd, "state"), cwd, model: ref, toolMode: "codemode" as const, instructions: () => "fixture", onSnapshot: () => {},
-    isDotsWorkerInput, tools: [tool], models: models(context => {
-      const offered = getCurrentTools(context.messages);
-      assert(offered.some(entry => entry.name === DOTS_TASK_END));
-      assert(!offered.find(entry => entry.name === "codemode")?.description.includes(DOTS_TASK_END));
-      const request = ++modelRequests;
-      if (request === 1) return call(DOTS_TASK_END, { action: "wait", progress: "report ready", dependencyOperationId: "dots-input-upstream" });
-      if (request === 2) return call(DOTS_TASK_END, { action: "complete", result: "report delivered", deliveryText: "report delivered" });
-      throw new Error("A terminal tool incorrectly started another model request");
-    }),
-  };
-  let runtime = await DurableBotRuntime.open(options);
-  const submit = (input: string, operation: string) => runtime.submit(input, operation, "followUp", {
-    text: input, displayText: input, attachments: [],
-    audit: { userMessageId: operation, assistantMessageId: "assistant-" + operation, cwd, skills: [],
-      recommendation: { query: input, mode: "working", context: { memoryIds: [], scenarioIds: [], profileIds: [] }, capabilities: [] } },
-  });
-  try {
-    const wait = await submit("prepare report and wait", "dots-input-park");
-    assert.equal((await wait.wait(ctx)).status, "done");
-    await until(() => !runtime.snapshot.busy);
-    assert.equal(runtime.snapshot.status, "idle");
-
-    const complete = await submit("dependency ready, deliver report", "dots-input-complete");
-    assert.equal((await complete.wait(ctx)).status, "done");
-    await until(() => !runtime.snapshot.busy);
-    assert.equal(runtime.snapshot.status, "completed");
-    await runtime.close();
-    runtime = await DurableBotRuntime.open(options);
-    assert.equal(runtime.snapshot.status, "completed");
-    assert.equal(modelRequests, 2);
-  } finally { await runtime.close(); }
-  console.log("PASS Dots terminal tool is direct in Code Mode, parks idle and preserves confirmed completion across reopen");
 }
 {
   const cwd = join(root,"compaction"); await mkdir(cwd);
@@ -1184,7 +1093,7 @@ for (const mode of ["native", "codemode"] as const) {
   const cwd = join(root, "extension-metadata"); await mkdir(cwd);
   let stage = "save";
   const api = models(context => context.messages.at(-1)?.role === "toolResult" ? text("metadata complete")
-    : call("codemode", { code: stage === "save" ? "await tools.remember_fixture({});" : "text(await tools.recall_fixture({}));" }));
+    : call(stage === "save" ? "remember_fixture" : "recall_fixture", {}));
   const domain = await durableDomainTools([pi => {
     pi.registerTool({ name: "remember_fixture", label: "remember", description: "fixture", parameters: Type.Object({}), execute: async () => {
       pi.appendEntry("web-search-results", { id: "native-search-fixture", type: "search", timestamp: Date.now(), queries: [{ query: "q", answer: "persisted source", results: [], error: null }] });
@@ -1195,7 +1104,7 @@ for (const mode of ["native", "codemode"] as const) {
       return { content: text("restored source") as any, details: {} };
     } });
   }], { cwd, models: api });
-  const options = { directory: join(cwd, "state"), cwd, model: ref, toolMode: "codemode" as const, instructions: () => "fixture", models: api, tools: domain.tools, contextHooks: domain.contextHooks, onSnapshot: () => {} };
+  const options = { directory: join(cwd, "state"), cwd, model: ref, toolMode: "native" as const, instructions: () => "fixture", models: api, tools: domain.tools, contextHooks: domain.contextHooks, onSnapshot: () => {} };
   let runtime = await DurableBotRuntime.open(options);
   await (await runtime.submit("save", "save-metadata")).wait(ctx);
   await runtime.close(); clearResults(); stage = "recall";
@@ -1205,9 +1114,8 @@ for (const mode of ["native", "codemode"] as const) {
     await runtime.conversation.waitForIdle(ctx);
     await runtime.refresh();
     assert(runtime.snapshot.messages.some(m => m.tools?.some(t => t.tool === "recall_fixture" && t.status === "success")), "metadata lookup must succeed after restart");
-    assert(runtime.snapshot.messages.some(m => m.tools?.some(t => t.tool === "codemode" && t.status === "success" && t.output?.includes("restored source"))), "restored metadata must reach the persisted Code Mode output");
   } finally { await runtime.close(); clearResults(); }
-  console.log("PASS extension metadata survives restart and new Code Mode child ownership");
+  console.log("PASS extension metadata survives restart and native tool execution");
 }
 {
   // 真实事故：网关路由重组把 magpie/commandcode/* 整组下线，任务里持久化的 model_id 变成悬空坐标，

@@ -1,5 +1,3 @@
-import { dirname } from "node:path";
-import { fileURLToPath } from "node:url";
 /**
  * Electron 把 pi-coding-agent / pi-ai 打进 out/main/index.js 后，
  * `import.meta.url` 变成打包入口，pi-ai 里用变量 specifier 的
@@ -14,6 +12,3 @@ import { setBedrockProviderModule } from "@earendil-works/pi-ai/compat";
 
 registerBunOAuthFlows();
 setBedrockProviderModule(bedrockProviderModule);
-
-import { configurePiCodemodeAssets } from "./pi-codemode-assets";
-configurePiCodemodeAssets(typeof __dirname === "string" ? __dirname : dirname(fileURLToPath(import.meta.url)));

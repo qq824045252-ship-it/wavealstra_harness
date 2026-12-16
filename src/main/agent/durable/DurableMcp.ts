@@ -143,27 +143,6 @@ export class DurableMcp implements ExternalEffectRecovery {
     return restored;
   }
 
-  /** Old scripts can keep their native names; enumeration discovers tools only during execution. */
-  async codeModeTools(code: string, context: Parameters<ToolRegistration["execute"]>[2]): Promise<ToolRegistration[]> {
-    const names = [...code.matchAll(/\bmcp__[A-Za-z0-9_]+/g)].map(match => match[0]);
-    const restored = new Map(this.restoreTools(names).map(tool => [tool.name, tool]));
-    if (/\bALL_TOOLS\b/.test(code)) {
-      const referenced = [...this.servers.keys()].filter(name => code.includes("mcp__" + namespace(name) + "__"));
-      await Promise.all((referenced.length ? referenced : [...this.servers.keys()]).map(async server => {
-        const state = this.servers.get(server)!;
-        if (state.config.exposure === "hidden" && !Object.values(state.config.toolExposure ?? {}).some(value => value !== "hidden")) return;
-        try {
-          const catalog = await awaitWithContext(this.catalog(server), context);
-          for (const tool of catalog) {
-            const name = toolName(server, tool.name);
-            restored.set(name, { ...this.restoreTools([name])[0], description: tool.description ?? server + ": " + tool.name, parameters: Type.Unsafe(normalizeMcpInputSchema(tool.inputSchema)) });
-          }
-        } catch (error) { if (context.abortSignal?.aborted) throw error; } // One unavailable server cannot hide healthy tools.
-      }));
-    }
-    return [...restored.values()];
-  }
-
   private server(name: string): Server {
     if (this.closed) throw new Error("MCP host is closed");
     const server = this.servers.get(name);

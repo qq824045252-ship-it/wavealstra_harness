@@ -81,7 +81,6 @@ async function main(): Promise<void> {
   const generalDir = join(sandbox, ".mybuddy", "modes", "general");
   assert(!existsSync(legacyBotDirAfter) && existsSync(generalDir), "modes/bot 目录迁移为 modes/general");
   assert(bot.blocks.find(b => b.id === "goal")?.content === "LEGACY_BOT_GOAL", "迁移保留用户 goal.md");
-  assert(bot.policy.presets?.find(p => p.id === "legacy-tag")?.durableToolMode === "codemode", "迁移 botToolMode 为 durableToolMode");
   const migratedReadme = (await import("node:fs")).readFileSync(join(generalDir, "README.md"), "utf-8");
   assert(migratedReadme.startsWith("# 通用模式（general）"), "迁移 README 标题");
   assert(bot.policy.skillPolicy.allow.length === 0 && bot.policy.skillPolicy.hide.length === 0, "Bot 不应用技能名单");

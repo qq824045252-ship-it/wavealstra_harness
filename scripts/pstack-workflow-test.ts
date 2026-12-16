@@ -724,19 +724,6 @@ try {
     } finally { await gateRuntime.close(); }
   }
   enabled = true;
-  const codeMode = await DurableBotRuntime.open({ directory: join(root, "codemode-explanation"), cwd, models,
-    model: { provider: model.provider, modelId: model.id }, toolMode: "codemode", instructions: () => "Fixture",
-    tools: host.tools, foregroundHooks: host, onSnapshot: () => {} });
-  try {
-    queue.push({ name: "codemode", arguments: { code: 'text(await tools.read({path:"compare.cjs"}));' } });
-    const input = await codeMode.submit("Explain the existing compare.cjs script.", "codemode-explain");
-    assert.equal(await codeMode.reply(input), "Fixture yielded.");
-    const history = await codeMode.harness.commit(tx => tx.scanEntries({ conversationId: codeMode.conversation.id, order: "ascending" }, 100), ctx);
-    const output = history.items.flatMap(entry => entry.model ?? []).flatMap(message => message.role === "toolResult" && message.toolName === "codemode"
-      ? message.content.flatMap(part => part.type === "text" ? [part.text] : []) : []).join("\n");
-    assert.match(output, /A: 1, B: 2/);
-    assert.equal((await codeMode.harness.snapshot(WorkflowState, codeMode.conversation.id, ctx))?.run ?? null, null);
-  } finally { await codeMode.close(); }
   const originalEnv = { HOME:process.env.HOME, USERPROFILE:process.env.USERPROFILE, PI_CODING_AGENT_DIR:process.env.PI_CODING_AGENT_DIR };
   try {
     const home=join(root,"author-profile"), workspace=join(home,"work");

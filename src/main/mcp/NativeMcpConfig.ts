@@ -30,9 +30,9 @@ function stringRecord(value: unknown): Record<string, string> | undefined {
   return result;
 }
 /** Product policy resolves once; Pi exclusively owns transport, discovery and invocation. */
-export function toNativeMcpConfig(filtered: McpFilterResult, source = 'mybuddy:resolved-session', codeModeEnabled = true): LoadedMcpConfig {
+export function toNativeMcpConfig(filtered: McpFilterResult, source = 'mybuddy:resolved-session', _codeModeEnabled = false): LoadedMcpConfig {
   // Session projection only: never rewrite the user's persisted MCP exposure configuration.
-  const projectExposure = (value: McpExposure): McpExposure => !codeModeEnabled && value === 'codemode' ? 'deferred' : value;
+  const projectExposure = (value: McpExposure): McpExposure => value === 'codemode' ? 'deferred' : value;
   const servers: LoadedMcpConfig['servers'] = [];
   const errors: string[] = [];
   const names = Object.keys(filtered.config.mcpServers ?? {});
@@ -72,7 +72,7 @@ export function toNativeMcpConfig(filtered: McpFilterResult, source = 'mybuddy:r
       const common = {
         ...(typeof entry.description === 'string' ? { description: entry.description } : {}),
         enabled: entry.disabled !== true && entry.enabled !== false,
-        exposure: projectExposure(exposure(entry.exposure) ?? (entry.directTools === true ? 'direct' : 'codemode')),
+        exposure: projectExposure(exposure(entry.exposure) ?? (entry.directTools === true ? 'direct' : 'deferred')),
         ...(Object.keys(toolExposure).length ? { toolExposure } : {}),
         ...(typeof rawTimeout === 'number' ? { timeout: rawTimeout } : {}),
         ...(selectedProtocol ? { protocol: selectedProtocol } : {}),
@@ -128,5 +128,5 @@ export function toNativeMcpConfig(filtered: McpFilterResult, source = 'mybuddy:r
       servers.push({ name, config, source, scope: 'global' });
     } catch (error) { errors.push('MCP ' + name + ': ' + (error instanceof Error ? error.message : String(error))); }
   }
-  return { servers, autoEnableCodemode: codeModeEnabled, errors };
+  return { servers, autoEnableCodemode: false, errors };
 }

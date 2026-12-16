@@ -56,7 +56,6 @@ export function normalizePresetDraft(raw: Partial<ModePresetDto> | undefined): M
     description: optString(raw?.description) ?? undefined,
     promptAddon: optString(raw?.promptAddon) ?? undefined,
     requiredRuntimes: raw?.requiredRuntimes,
-    durableToolMode: raw?.durableToolMode === "codemode" ? "codemode" : raw?.durableToolMode === "native" ? "native" : undefined,
     providerMcpIds: strList(raw?.providerMcpIds),
     suggestedModelId: optString(raw?.suggestedModelId),
     suggestedPermissionMode: PERMISSION_MODES.includes(

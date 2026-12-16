@@ -45,12 +45,10 @@ import { capabilityResultFromDetails } from "../../../shared/capability-result";
 import { searchReportFromDetails } from "../../../shared/web-search";
 import { consultReportFromDetails } from "../../../shared/multi-model-consult";
 import { DurableExecutionEnv } from "./DurableExecutionEnv";
-import type { CodemodeSandboxOptions } from "@earendil-works/pi-codemode";
 import type { ChatMessageDto, TaskHistoryTarget, TaskUserQuestionsDto, TaskUserQuestionsQuery } from "../../../shared/agent-ipc";
 import { durableHistoryIdentity } from "./DurableHistoryIdentity";
 import { summarizeToolInput } from "../../../shared/pi-event-mapper";
 import type { BotToolMode, DurableBotSnapshot, DurableHistoryBlock } from "../../../shared/durable-bot";
-import { createDurableCodeMode } from "./DurableCodeMode";
 import { seedDurableBranch, type DurableBranchSeed } from "./DurableTaskBranch";
 import type { DurableContextHook, DurableDomainTools } from "./DurableDomainTools";
 import { openDurableStorage } from "./DurableStorage";
@@ -249,9 +247,7 @@ export function botExtension(
   options: DurableBotOptions,
   storage: Storage,
   native: readonly ToolRegistration[],
-  codemode: ToolRegistration,
   recordResponse: (taskId: number, message: AssistantMessage) => void | Promise<void>,
-  prewarmCodeMode?: (code: string, context: Parameters<ToolRegistration["execute"]>[2], conversationId: Conversation["id"]) => Promise<void> | void,
   evidence?: () => DurableEvidenceProjection | undefined | Promise<DurableEvidenceProjection | undefined>,
   recordSkillRead?: (call: Parameters<ToolHooks["afterTool"]>[0], api: HookApi, context: Parameters<ToolRegistration["execute"]>[2]) => Promise<void> | void,
   readNativeTask?: (id: Parameters<Harness["getTask"]>[0], context: Parameters<Harness["getTask"]>[1]) => ReturnType<Harness["getTask"]>,
@@ -415,7 +411,7 @@ export function botExtension(
       return await managed?.afterTool(call, finalObserved, api, context) ?? finalChanged;
     },
   };
-  const tools = [...native, codemode].map(tool => {
+  const tools = [...native].map(tool => {
     let guarded: ToolRegistration = tool;
     if (tool.name === OFFICE_USE_TOOLS.documentCreate && options.isDotsWorkerInput) guarded = { ...tool, execute: async (args, api, context) => {
       const result = await tool.execute(args, api, context);
@@ -629,10 +625,6 @@ export function botExtension(
         const captured = modelRequestSnapshots.get(options.models)?.get(context.abortSignal);
         if (captured) onMainFork({ ...captured, assistantMessage: message, capturedAt: Date.now() });
       }
-      const codes = message.content.flatMap(content => content.type === "toolCall" && content.name === "codemode"
-        ? [(content.arguments as { code?: unknown }).code].filter((code): code is string => typeof code === "string")
-        : []);
-      for (const code of codes) await prewarmCodeMode?.(code, context, api.conversationId);
     }, afterTools: async (_assistant, results, api, context) => {
       if (results.length > 0) {
         let totalTools = 0;

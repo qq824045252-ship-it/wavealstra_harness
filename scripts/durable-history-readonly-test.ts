@@ -78,7 +78,7 @@ try {
   assert.equal(requests, initialRequests);
   assert.equal(effects, 0);
   await assert.rejects(runtime.submit("forbidden", "viewer-write"), /read.?only/i);
-  await assert.rejects(runtime.configure(options.model, "native"), /read.?only/i);
+  await assert.rejects(runtime.configure(options.model), /read.?only/i);
   await runtime.close();
   assert.deepEqual(files(), committed, "passive native viewer must not rewrite the journal, agent or pending regeneration");
   db.upsertTask({ id: "task", title: "task", cwd, modelId: "fixture/fixture", updatedAt: Date.now() });

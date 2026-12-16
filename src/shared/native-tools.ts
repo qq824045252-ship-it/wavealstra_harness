@@ -24,7 +24,6 @@ export const PI_BUILTIN_TOOL_NAMES = [
   "grep",
   "find",
   "ls",
-  "codemode",
   "tool_search",
   "list_mcp_resources",
   "list_mcp_resource_templates",

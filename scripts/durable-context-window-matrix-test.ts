@@ -87,7 +87,7 @@ try {
     await turn(runtime, 'large'); const large = source.requests.at(-1)!;
     assert(tokens(large.messages) > 128_000, 'fixture must prove old view cannot fit smaller window');
     for (const window of [272_000, 128_000]) {
-      await runtime.configure({ provider: 'fixture', modelId: `w${window}` }, 'native'); await turn(runtime, `switch-${window}`);
+      await runtime.configure({ provider: 'fixture', modelId: `w${window}` }); await turn(runtime, `switch-${window}`);
       const request = source.requests.at(-1)!; const status = runtime.contextManagementStatus()!;
       assert.equal(request.model, `w${window}`); assert.equal(status.contextWindow, window); assert.equal(status.triggerTokens, window * 0.8);
       assert(tokens(request.messages) + 4096 < window, 'no stale oversized provider input after model shrink');

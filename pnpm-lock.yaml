@@ -306,9 +306,6 @@ importers:
       '@earendil-works/chord':
         specifier: 1.8.0
         version: 1.8.0(patch_hash=8450c267f7a870dd4e76f37f4bce766cd11b5904365c476e434d0cd701707add)(esbuild@0.28.2(patch_hash=a7780f69400ea4074d9afb728de3cfbc30e6726b61e38d87b0707eeb40e7c55e))(react@19.3.0)(ws@8.21.2)
-      '@earendil-works/pi-codemode':
-        specifier: 1.8.0
-        version: 1.8.0
       '@earendil-works/pi-coding-agent':
         specifier: 1.8.0
         version: 1.8.0(patch_hash=33347facf56b4120ed17998e1ebf12b5b43d1038bb7a7bb81595b4e06f0ca1e8)(@modelcontextprotocol/sdk@1.31.0(supports-color@7.1.0)(zod@4.6.5))(@smithy/signature-v4@5.6.12)(google-auth-library@10.9.1(supports-color@7.1.0))(supports-color@7.1.0)(ws@8.21.2)(zod@4.6.5)

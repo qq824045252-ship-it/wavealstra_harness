@@ -1,4 +1,3 @@
-import { piCodeModeExtraActiveTools } from "../../shared/pi-code-mode";
 import type { BuiltinCapabilitiesConfigDto } from "../../shared/builtin-capabilities";
 import type {
   AssemblyMcpFilterDto,
@@ -626,7 +625,7 @@ export function activateResolvedSessionTools(
   const registered = new Set(session.getAllTools().map((tool) => tool.name));
   const exclude = new Set((selection.excludeTools ?? []).map((name) => name.toLowerCase()));
   const next = new Set(session.getActiveToolNames().filter((name) => !exclude.has(name.toLowerCase())));
-  for (const name of [...(selection.extraActiveTools ?? []), ...piCodeModeExtraActiveTools(welcomeMode)]) {
+  for (const name of selection.extraActiveTools ?? []) {
     if (registered.has(name) && !exclude.has(name.toLowerCase())) next.add(name);
   }
   // Pi restores the persisted loadout on resume, which can predate installed

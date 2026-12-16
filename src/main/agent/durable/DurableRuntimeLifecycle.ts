@@ -45,12 +45,10 @@ import { capabilityResultFromDetails } from "../../../shared/capability-result";
 import { searchReportFromDetails } from "../../../shared/web-search";
 import { consultReportFromDetails } from "../../../shared/multi-model-consult";
 import { DurableExecutionEnv } from "./DurableExecutionEnv";
-import type { CodemodeSandboxOptions } from "@earendil-works/pi-codemode";
 import type { ChatMessageDto, TaskHistoryTarget, TaskUserQuestionsDto, TaskUserQuestionsQuery } from "../../../shared/agent-ipc";
 import { durableHistoryIdentity } from "./DurableHistoryIdentity";
 import { summarizeToolInput } from "../../../shared/pi-event-mapper";
 import type { BotToolMode, DurableBotSnapshot, DurableHistoryBlock } from "../../../shared/durable-bot";
-import { createDurableCodeMode } from "./DurableCodeMode";
 import { seedDurableBranch, type DurableBranchSeed } from "./DurableTaskBranch";
 import type { DurableContextHook, DurableDomainTools } from "./DurableDomainTools";
 import { openDurableStorage } from "./DurableStorage";
@@ -190,8 +188,6 @@ export interface DurableBotOptions {
   contextManagement?: DurableContextManagementOptions;
   /** Task-scoped compatibility registrations for stored names, without transport startup. */
   restoreTools?: (names: readonly string[]) => readonly ToolRegistration[];
-  prepareCodeMode?: (code: string, context: Parameters<ToolRegistration["execute"]>[2]) => Promise<readonly ToolRegistration[]>;
-  assets?: Pick<CodemodeSandboxOptions, "wasm" | "workerUrl">;
   onSnapshot: (snapshot: DurableBotSnapshot) => void;
   onProjected?: (snapshot: DurableBotSnapshot) => void;
   /** Only for isolated tests; production always opens its own durable JSONL directory. */
@@ -236,7 +232,6 @@ export class DurableBotRuntime {
   private compatibilityTools: ToolRegistration[] = [];
   /** Shared with the installed extension so a re-install keeps the current run's loop state. */
   loopGuard = new DurableToolLoopGuard();
-  private codemode!: ToolRegistration;
   private registry!: ReturnType<typeof createRegistry>;
   private storage!: Storage;
   /** Cross-process single-writer lease; only present when the runtime opened its own directory. */
@@ -387,30 +382,21 @@ export class DurableBotRuntime {
     } catch (error) {
       return failedOpen(error, async () => { await storage.close(ctx); handle?.lease?.release(); });
     }
-    // 上下文管理工具必须在 Code Mode 的 tool declaration 冻结之前进入 native 列表：
-    // 否则第一次 configure 会改变 codemode 的声明，同一轮内触发 planTools 的 remove+add，
-    // 让 provider 请求末尾多出 tool-change system 消息（已验证会导致工具重放）。
     let contextManagerRef: DurableContextManager | undefined;
     let mainConversationId: Conversation["id"] | undefined;
     const contextTools = options.contextManagement && !options.readOnly
       ? createDurableContextTools({ manager: (conversationId, context) => runtime!.contextManagerFor(conversationId, context) })
       : [];
     native.push(...contextTools);
-    const codemode = createDurableCodeMode(() => native.filter(tool =>
-      (tool.callers?.includes("tools") ?? true) && options.toolAllowed?.(tool.name) !== false), options.assets, join(options.directory, "images"), async (code, context) => {
-      const tools = await options.prepareCodeMode?.(code, context) ?? [];
-      runtime?.installCompatibility(tools);
-      return tools;
-    });
     let runtime: DurableBotRuntime | undefined;
     // Recovered generations may enter their hook while the host is still opening.
     let finishOpening!: (projection: DurableEvidenceProjection | undefined) => void;
     const openingEvidence = new Promise<DurableEvidenceProjection | undefined>(resolve => { finishOpening = resolve; });
-    // One loop guard for this runtime's whole life: re-installing the extension (Code Mode prewarm,
-    // native tool rebuild) must not reset the loop state of the run that is in progress.
+    // One loop guard for this runtime's whole life: re-installing the extension
+    // must not reset the loop state of the run that is in progress.
     const loopGuard = new DurableToolLoopGuard();
-    registry.install(botExtension(loopGuard, options, storage, native, codemode, (id, message) => runtime?.recordResponse(id, message),
-      (code, context, conversationId) => runtime?.prewarmCodeMode(code, context, conversationId), () => options.evidenceProjection ? openingEvidence : undefined, (call, api, context) => runtime?.recordSkillRead(call, api, context), async (id, context) => harness?.getTask(id, context), (conversationId, context) => runtime!.contextManagerFor(conversationId, context),
+    registry.install(botExtension(loopGuard, options, storage, native, (id, message) => runtime?.recordResponse(id, message),
+      () => options.evidenceProjection ? openingEvidence : undefined, (call, api, context) => runtime?.recordSkillRead(call, api, context), async (id, context) => harness?.getTask(id, context), (conversationId, context) => runtime!.contextManagerFor(conversationId, context),
       async (operation, context) => {
         const opened = await requestHarness;
         if (!opened) throw new Error("前台工具无法持久化本次执行凭据。");
@@ -449,7 +435,6 @@ export class DurableBotRuntime {
       runtime.registry = registry;
       runtime.nativeTools = native;
       runtime.compatibilityTools = compatibility;
-      runtime.codemode = codemode;
       const persistedContext = await harness.snapshot(DurableContextStateDoc, conversation.id, ctx);
       if (persistedContext) runtime.passiveContextStatus = await contextStatusFromStorage(persistedContext as DurableContextPersistedState, storage, conversation.id, Boolean(options.readOnly && durableStorageOwnerState(options.directory) === "inactive"));
       if (options.contextManagement && !options.readOnly) {
@@ -502,14 +487,10 @@ export class DurableBotRuntime {
         return Boolean(state.tools);
       }, ctx);
       if (configured) {
-        options.toolMode = bound.tools.some(tool => tool.name === "codemode") ? "codemode" : "native";
-        // Normalize Code Mode sessions persisted before executeTool: scripts may call every registered tool,
-        // while the model is still offered only codemode.
-        if (!options.readOnly && options.toolMode === "codemode") await runtime.configure(undefined, "codemode");
-        else if (!options.readOnly && options.maxTurns !== undefined && bound.maxTurns !== (options.maxTurns ?? undefined)) {
+        if (!options.readOnly && options.maxTurns !== undefined && bound.maxTurns !== (options.maxTurns ?? undefined)) {
           await conversation.configure({ maxTurns: options.maxTurns }, ctx);
         }
-      } else if (!options.readOnly) await runtime.configure(options.model, options.toolMode);
+      } else if (!options.readOnly) await runtime.configure(options.model);
       // Context tools are created after Harness.open, so a reopened (already-configured) session
       // re-installs the extension once to make them visible to the model.
       if (runtime.contextManager) runtime.installExtension();
@@ -533,7 +514,7 @@ export class DurableBotRuntime {
     }
   }
 
-  async configure(model: DurableBotOptions["model"], toolMode: BotToolMode, thinkingLevel?: import("@earendil-works/pi-ai").ModelThinkingLevel,
+  async configure(model: DurableBotOptions["model"], thinkingLevel?: import("@earendil-works/pi-ai").ModelThinkingLevel,
     extensions?: readonly ToolRegistration[], contextHooks?: readonly DurableContextHook[], toolHooks?: Partial<ToolHooks>,
     foregroundHooks?: DurableDomainTools["foregroundHooks"],
     verifyTools?: (names: ReadonlySet<string>) => Promise<void>): Promise<void> {
@@ -541,10 +522,8 @@ export class DurableBotRuntime {
     const nativeTools = extensions ? [...codingTools(this.options.directory, this.options.readonlyShell), ...extensions,
       ...this.contextTools.filter(tool => !extensions.some(item => item.name === tool.name))] : this.nativeTools;
     if (verifyTools) {
-      const available = new Set(nativeTools.filter(tool => this.options.toolAllowed?.(tool.name) !== false
-        && (toolMode !== "codemode" || tool.name === DOTS_TASK_END || (tool.callers?.includes("tools") ?? true)))
+      const available = new Set(nativeTools.filter(tool => this.options.toolAllowed?.(tool.name) !== false)
         .map(tool => tool.name));
-      if (toolMode === "codemode") available.add(this.codemode.name);
       await verifyTools(available);
     }
     // Request-context hooks come from the same extension factories as the tools; they are re-installed
@@ -560,22 +539,13 @@ export class DurableBotRuntime {
     }
     if (extensions || contextHooks) {
       this.nativeTools = nativeTools;
-      const available = this.nativeTools;
-      this.codemode = createDurableCodeMode(() => available.filter(tool =>
-        (tool.callers?.includes("tools") ?? true) && this.options.toolAllowed?.(tool.name) !== false), this.options.assets, join(this.options.directory, "images"), async (code, context) => {
-        const tools = await this.options.prepareCodeMode?.(code, context) ?? [];
-        this.installCompatibility(tools);
-        return tools;
-      });
       this.installExtension();
     }
-    this.options.toolMode = toolMode;
     const tools = this.nativeTools.filter(tool => this.options.toolAllowed?.(tool.name) !== false);
     await this.conversation.configure({
       ...(model ? { model } : {}), ...(thinkingLevel ? { thinkingLevel } : {}),
       maxTurns: this.options.maxTurns,
-      tools: toolMode === "codemode" ? [...tools, this.codemode] : tools,
-      modelTools: toolMode === "codemode" ? [this.codemode, ...tools.filter(tool => tool.name === DOTS_TASK_END)] : null,
+      tools,
     }, ctx);
   }
 
@@ -583,9 +553,9 @@ export class DurableBotRuntime {
   private installExtension(): void {
     const names = new Set(this.nativeTools.map(tool => tool.name));
     const registered = [...this.nativeTools, ...this.compatibilityTools.filter(tool => !names.has(tool.name))];
-    this.registry.install(botExtension(this.loopGuard, this.options, this.storage, registered, this.codemode,
+    this.registry.install(botExtension(this.loopGuard, this.options, this.storage, registered,
       (id, message) => this.recordResponse(id, message),
-      (code, context, conversationId) => this.prewarmCodeMode(code, context, conversationId), () => this.evidence,
+      () => this.evidence,
       (call, api, context) => this.recordSkillRead(call, api, context), (id, context) => this.harness.getTask(id, context),
       (conversationId, context) => this.contextManagerFor(conversationId, context), this.harness.commit.bind(this.harness),
       fork => { this.latestPredictionFork = fork; }));
@@ -683,26 +653,6 @@ export class DurableBotRuntime {
   }
 
   resume(): void { this.assertSessionHealthy(); this.harness.resume(); }
-  private installCompatibility(tools: readonly ToolRegistration[]): void {
-    if (!tools.length) return;
-    const compatibility = new Map(this.compatibilityTools.map(tool => [tool.name, tool]));
-    for (const tool of tools) compatibility.set(tool.name, tool);
-    this.compatibilityTools = [...compatibility.values()];
-    this.installExtension();
-  }
-  /** Install Code Mode's dynamically discovered tools before the nested ToolTask freezes its registry snapshot. */
-  private async prewarmCodeMode(code: string, context: Parameters<ToolRegistration["execute"]>[2], conversationId = this.conversation.id): Promise<void> {
-    const tools = await this.options.prepareCodeMode?.(code, context) ?? [];
-    if (!tools.length) return;
-    this.installCompatibility(tools);
-    const conversation = conversationId === this.conversation.id ? this.conversation : await this.harness.conversation(conversationId, context);
-    if (!conversation) throw new Error("Code Mode conversation is unavailable");
-    const agent = await conversation.agent(context);
-    const callable = new Map([...agent.callable, ...agent.tools].map(tool => [tool.name, tool]));
-    for (const tool of tools) if (this.options.toolAllowed?.(tool.name) !== false) callable.set(tool.name, tool);
-    await conversation.configure({ tools: [...callable.values()] }, context);
-  }
-
   get snapshot(): DurableBotSnapshot { return this.latest; }
   inputMetadata(entryId: number): DurableInputMetadata | undefined { return this.metadataByEntry.get(entryId); }
 
@@ -1716,7 +1666,7 @@ export class DurableBotRuntime {
     const status: DurableBotSnapshot["status"] = waitingForInput ? "waiting_input" : live.generation?.retry ? "retrying"
       : busy ? "running" : queued ? "queued" : outcome === "failed" ? "failed" : outcome === "aborted" ? "stopped" : outcome === "completed" ? "completed" : "idle";
     const snapshot: DurableBotSnapshot = { backend: "pi-durable", epoch: this.epoch, historyId: this.historyId, revision: ++this.revision,
-      conversationId: String(this.conversation.id), toolMode: this.options.toolMode,
+      conversationId: String(this.conversation.id), toolMode: "native",
       busy, queued, status, historyBefore: this.historyBefore, messages, ...(error ? { error } : {}),
       // 本轮起点与「投影见过的最新消息时间」取大：与行、与窗口无关，也永不是 0。
       activityAt: latestActivityTime(turnStartedAt, this.history.observedAt),
