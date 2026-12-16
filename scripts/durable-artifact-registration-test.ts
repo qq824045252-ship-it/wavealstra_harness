@@ -126,7 +126,7 @@ try {
 // Actual Pi durable runtime and shell; provider output is a deterministic fixture, not a live model.
 const { DurableBotRuntime } = await import("../src/main/agent/durable/DurableBotRuntime");
 const { createAssistantMessageEventStream } = await import("@earendil-works/pi-ai/compat");
-const { readDurableWorkExecution } = await import("../src/main/agent/durable/DurableWorkExecutionProjection");
+const { readDurableWorkExecution } = await import("./fixtures/durable-work-execution-fixture");
 const model: any = { id: "fixture", name: "fixture", provider: "fixture", api: "openai-completions", reasoning: false,
   input: ["text"], contextWindow: 128000, maxTokens: 1024, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
 for (const mode of ["native", "codemode"] as const) {

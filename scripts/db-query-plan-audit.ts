@@ -155,12 +155,6 @@ const queries: HotQuery[] = [
     sql: "SELECT id, title, status, updated_at FROM tasks WHERE space_id = ? AND archived = 0 ORDER BY updated_at DESC LIMIT 50",
     params: ["sp-3"],
   },
-  {
-    id: "tasks.due-overdue",
-    source: "TaskBoardRepository.page（attention/today）：SELECT id,due_at FROM tasks WHERE archived=0 AND due_at<@end ...",
-    sql: "SELECT id, due_at FROM tasks WHERE archived = 0 AND due_at IS NOT NULL AND due_at < ? AND status IS NOT 'completed' AND status IS NOT 'stopped'",
-    params: [now],
-  },
 
   // ── 2. dots_todos：待办收件箱计数与看板过滤 ─────────────────────────────────
   {

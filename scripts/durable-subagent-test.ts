@@ -15,7 +15,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Type } from "typebox";
 import type { WorkRevisionBinding } from "../src/main/agent/durable/DurableWorkRevisionContext";
 import { recoverMissingSubitems } from "../src/main/agent/durable/DurableMissingSubitems";
-import { readDurableWorkExecution, readNativeSubitems } from "../src/main/agent/durable/DurableWorkExecutionProjection";
+import { readDurableWorkExecution, readNativeSubitems } from "./fixtures/durable-work-execution-fixture";
 import { Value } from "typebox/value";
 import { assertWorktreeIsolationPreflight, createDurableSubagentIpcBackend, createDurableSubagentTools, DurableSubagentIdentity, durableSubagentIpcBackend, legacyPlannedWorkspace, resolveDurableExecutionCwd } from "../src/main/agent/durable/DurableSubagents";
 import { findDurableUserEntry, forkDurableConversation, resolveActiveDurableConversation } from "../src/main/agent/durable/DurableConversationBranch";

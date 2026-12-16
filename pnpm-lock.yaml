@@ -218,12 +218,6 @@ importers:
       '@ovftank/agy-acp':
         specifier: 0.1.0
         version: 0.1.0(patch_hash=3052c2d6f67ed7184d09eea9b85904d6b5f48656421047916bd31666cf478d00)(zod@4.6.5)
-      '@types/mailparser':
-        specifier: ^3.10.0
-        version: 3.10.0
-      '@types/nodemailer':
-        specifier: ^8.0.2
-        version: 8.0.2
       '@xmldom/xmldom':
         specifier: 0.9.10
         version: 0.9.10
@@ -242,9 +236,6 @@ importers:
       dbus-native:
         specifier: 0.16.3
         version: 0.16.3
-      imapflow:
-        specifier: ^2.12.2
-        version: 2.12.2
       jiti:
         specifier: 2.7.0
         version: 2.7.0
@@ -254,15 +245,9 @@ importers:
       linkedom:
         specifier: 0.18.13
         version: 0.18.13
-      mailparser:
-        specifier: ^3.15.2
-        version: 3.15.2
       node-pty:
         specifier: 1.1.0
         version: 1.1.0(patch_hash=c316b15cae4dcc4cd7e5ab9c329f5494c4d53c473457ce0beb681fd426c0aeb2)
-      nodemailer:
-        specifier: ^10.6.5
-        version: 10.6.5
       p-limit:
         specifier: 7.3.3
         version: 7.3.3

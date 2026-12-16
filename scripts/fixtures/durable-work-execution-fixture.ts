@@ -1,16 +1,16 @@
-import { collectRuntimeMaterialEvidence } from "../RuntimeMaterialEvidence";
-import { nativeExecutionSucceeded, readNativeExecutionReceipt } from "../../../shared/native-execution-receipt";
-import { durableRegisteredArtifact } from "./DurableArtifactRegistration";
-import type { GeneratedArtifact } from "../../../shared/bot-work-phase3";
+import { collectRuntimeMaterialEvidence } from "../../src/main/agent/RuntimeMaterialEvidence";
+import { nativeExecutionSucceeded, readNativeExecutionReceipt } from "../../src/shared/native-execution-receipt";
+import { durableRegisteredArtifact } from "../../src/main/agent/durable/DurableArtifactRegistration";
+import type { GeneratedArtifact } from "../../src/shared/bot-work-phase3";
 import { z } from "zod";
 import { isAbsolute, resolve } from "node:path";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Cursor, SubmissionRecord, TaskId } from "@earendil-works/pi-durable";
-import { recoverMissingSubitems, type DurableWorkReadTx } from "./DurableMissingSubitems";
-import type { workExecutionObservationSchema } from "../../../shared/bot-work-phase3";
+import { recoverMissingSubitems, type DurableWorkReadTx } from "../../src/main/agent/durable/DurableMissingSubitems";
+import type { workExecutionObservationSchema } from "../../src/shared/bot-work-phase3";
 type WorkExecutionObservation = z.infer<typeof workExecutionObservationSchema>;
-import { DurableHistoryProjection, durableContentText } from "./DurableHistoryProjection";
-import type { WorkSubitemResult } from "../../../shared/bot-work-phase3";
+import { DurableHistoryProjection, durableContentText } from "../../src/main/agent/durable/DurableHistoryProjection";
+import type { WorkSubitemResult } from "../../src/shared/bot-work-phase3";
 
 /** Read only this input's persisted evidence, before the next user input. */
 export async function readDurableWorkExecution(
