@@ -2,7 +2,6 @@ import { dotsEvidenceRange, dotsPreferenceQuote, dotsQueryTerms, restoreDotsPref
 import { DOTS_EVIDENCE_RENDERER, projectMemoryContext, renderMemoryEvidence } from "../src/main/agent/MemoryContextProjection";
 import { AnswerRoutingService } from "../src/main/agent/AnswerRoutingService";
 import "./dots-recall-ranking-test";
-import "./dots-revision-source-test";
 import { createMemoryExtension } from "../src/main/memory/memory-extension";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { DOTS_TASK_ID } from "../src/shared/dots";

@@ -2,7 +2,6 @@ import { resolve } from "node:path";
 import { z } from "zod";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import type { AgentLoadoutObservationService } from "../AgentLoadoutObservationService";
-import type { MemorySkillEffectivenessService } from "../../memory/MemorySkillEffectivenessService";
 import { resolvedPathKey } from "../../platform/paths";
 
 const strings = z.array(z.string());
@@ -32,19 +31,17 @@ interface Turn { audits: DurableInputAudit[] }
 /** Observes committed native entries. Persisted input facts make replays independent of today's skill policy. */
 export class DurableSkillProjection {
   private readonly turns = new Map<string, Turn>();
-  constructor(private readonly loadouts: AgentLoadoutObservationService, private readonly effectiveness: MemorySkillEffectivenessService) {}
+  constructor(private readonly loadouts: AgentLoadoutObservationService) {}
 
   started(taskId: string, conversationId: string): void {
     const turn = this.turns.get(`${taskId}:${conversationId}`);
     if (!turn) return;
     for (const audit of turn.audits) {
       if (!this.loadouts.getByTurn(taskId, audit.assistantMessageId)) this.loadouts.recordAcceptedTurn({ taskId, ...audit });
-      this.effectiveness.recordExposure({ taskId, assistantMessageId: audit.assistantMessageId, skills: audit.skills.flatMap(skill => skill.learned ? [skill.learned] : []) });
       const explicit = /^\/skill:([^\s]+)(?:\s|$)/.exec(audit.recommendation.query)?.[1];
       const skill = audit.skills.find(item => item.id === explicit || item.name === explicit);
       if (skill) {
         this.loadouts.markSkillUsed(taskId, audit.assistantMessageId, skill.id);
-        if (skill.learned) this.effectiveness.markInvoked({ taskId, assistantMessageId: audit.assistantMessageId, skill: skill.learned, kind: "command" });
       }
     }
   }
@@ -61,7 +58,6 @@ export class DurableSkillProjection {
         const skill = audit.skills.find(item => resolvedPathKey(resolve(audit.cwd, item.path)) === path);
         if (!skill) continue;
         this.loadouts.markSkillUsed(taskId, audit.assistantMessageId, skill.id);
-        if (skill.learned) this.effectiveness.markInvoked({ taskId, assistantMessageId: audit.assistantMessageId, skill: skill.learned, kind: "read", toolCallId: callId });
       }
     };
     for (const entry of entries) {
@@ -78,7 +74,6 @@ export class DurableSkillProjection {
         const result = inputOutcome.safeParse(entry.data);
         if (result.success) {
           const { assistantMessageId, userMessageId, outcome, at } = result.data;
-          this.effectiveness.markTurnOutcome(taskId, assistantMessageId, outcome, at);
           this.loadouts.markOutcome(taskId, assistantMessageId, outcome, at);
           turn.audits = turn.audits.filter(audit => audit.userMessageId !== userMessageId);
         }

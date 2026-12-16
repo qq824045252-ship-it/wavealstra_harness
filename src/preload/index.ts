@@ -102,9 +102,7 @@ import type {
   WorkspaceSharedContextPromoteRequest,
   WorkspaceSharedContextPromoteResult,
 } from "../shared/workspace-shared-context";
-import { MemoryOrganizationIpc, type MemoryOrganizationRun } from "../shared/memory-organization";
-import { MemoryIpc, type MemoryCandidateDto, type MemoryCoreProfileDto, type MemoryCreateRequest, type MemoryDismissedProjectionDto, type MemoryKernelStats, type MemoryListRequest, type MemoryProjectionProposalDto, type MemoryRecordDto, type MemoryRevisionDto, type MemoryScenarioDto, type MemoryScopeType, type MemorySearchHit, type MemorySearchRequest, type MemoryTurnDto, type MemoryTurnListRequest, type MemorySkillCandidateDto, type MemorySkillCandidateStatus, type MemorySkillEffectivenessDto, type MemorySkillEffectivenessSummaryDto, type MemorySkillFeedbackKind, type MemorySkillRevisionCandidateDto, type MemorySkillRevisionStatus, type MemoryUpdateRequest } from "../shared/memory-kernel";
-import { MemoryGatewayIpc, type MemoryGatewayAccessGrantDto, type MemoryGatewayConfigureRequest, type MemoryGatewayCreateGrantRequest, type MemoryGatewayIssuedGrantDto, type MemoryGatewayStatusDto, type MemoryGatewayUpdateGrantRequest } from "../shared/memory-gateway";
+import { MemoryIpc, type MemoryCandidateDto, type MemoryCreateRequest, type MemoryKernelStats, type MemoryListRequest, type MemoryRecordDto, type MemoryRevisionDto, type MemoryScopeType, type MemorySearchHit, type MemorySearchRequest, type MemoryTurnDto, type MemoryTurnListRequest, type MemoryUpdateRequest } from "../shared/memory-kernel";
 import { RemoteAccessIpc, type RemoteCloudflaredStatus, type RemoteConfigureRequest, type RemoteDeviceSummary, type RemotePairWindowDto, type RemotePairingSession, type RemoteStatus } from "../shared/remote-access";
 import {
   AgentIpc,
@@ -814,16 +812,6 @@ const api = {
       ipcRenderer.invoke(EnhanceIpc.prompt, req),
   },
 
-  memoryGateway: {
-    status: (): Promise<MemoryGatewayStatusDto> => ipcRenderer.invoke(MemoryGatewayIpc.status),
-    configure: (request: MemoryGatewayConfigureRequest): Promise<MemoryGatewayStatusDto> => ipcRenderer.invoke(MemoryGatewayIpc.configure, request),
-    listGrants: (): Promise<MemoryGatewayAccessGrantDto[]> => ipcRenderer.invoke(MemoryGatewayIpc.listGrants),
-    createGrant: (request: MemoryGatewayCreateGrantRequest): Promise<MemoryGatewayIssuedGrantDto> => ipcRenderer.invoke(MemoryGatewayIpc.createGrant, request),
-    updateGrant: (request: MemoryGatewayUpdateGrantRequest): Promise<MemoryGatewayAccessGrantDto> => ipcRenderer.invoke(MemoryGatewayIpc.updateGrant, request),
-    rotateGrant: (id: string): Promise<MemoryGatewayIssuedGrantDto> => ipcRenderer.invoke(MemoryGatewayIpc.rotateGrant, id),
-    deleteGrant: (id: string): Promise<void> => ipcRenderer.invoke(MemoryGatewayIpc.deleteGrant, id),
-  },
-
   remoteAccess: {
     status: (): Promise<RemoteStatus> => ipcRenderer.invoke(RemoteAccessIpc.status),
     configure: (request: RemoteConfigureRequest): Promise<RemoteStatus> => ipcRenderer.invoke(RemoteAccessIpc.configure, request),
@@ -893,12 +881,6 @@ const api = {
     suggest: (teaching, question, answer) => ipcRenderer.invoke(AnswerRoutingIpc.suggest, teaching, question, answer),
   } satisfies AnswerRoutingApi,
   memory: {
-    organization: (): Promise<MemoryOrganizationRun | null> => ipcRenderer.invoke(MemoryOrganizationIpc.latest),
-    startOrganization: (resumeId?: string): Promise<MemoryOrganizationRun> => ipcRenderer.invoke(MemoryOrganizationIpc.start, resumeId),
-    pauseOrganization: (id: string): Promise<MemoryOrganizationRun> => ipcRenderer.invoke(MemoryOrganizationIpc.pause, id),
-    applyOrganization: (id: string): Promise<MemoryOrganizationRun> => ipcRenderer.invoke(MemoryOrganizationIpc.apply, id),
-    undoOrganization: (id: string): Promise<MemoryOrganizationRun> => ipcRenderer.invoke(MemoryOrganizationIpc.undo, id),
-    dismissOrganization: (id: string): Promise<MemoryOrganizationRun> => ipcRenderer.invoke(MemoryOrganizationIpc.dismiss, id),
     list: (request?: MemoryListRequest | number): Promise<MemoryRecordDto[]> => ipcRenderer.invoke(MemoryIpc.list, request),
     turns: (request?: MemoryTurnListRequest): Promise<MemoryTurnDto[]> => ipcRenderer.invoke(MemoryIpc.turns, request),
     getTurn: (id: string): Promise<MemoryTurnDto | undefined> => ipcRenderer.invoke(MemoryIpc.getTurn, id),
@@ -915,36 +897,10 @@ const api = {
     detachScope: (id: string, scopeType: MemoryScopeType, scopeId?: string): Promise<{ detached: boolean; forgotten: boolean }> => ipcRenderer.invoke(MemoryIpc.detachScope, id, scopeType, scopeId),
     retryFailedTurns: (): Promise<number> => ipcRenderer.invoke(MemoryIpc.retryFailedTurns),
     extractPendingTurns: (): Promise<import("../shared/memory-kernel").MemoryExtractionRunResult> => ipcRenderer.invoke(MemoryIpc.extractPendingTurns),
-    dismissProjection: (id: string, kind: "scenario" | "profile"): Promise<boolean> => ipcRenderer.invoke(MemoryIpc.dismissProjection, id, kind),
-    deleteProjectionRecords: (request: import("../shared/memory-kernel").MemoryProjectionDeleteRequest): Promise<import("../shared/memory-kernel").MemoryProjectionDeleteResult> => ipcRenderer.invoke(MemoryIpc.deleteProjectionRecords, request),
-    restoreProjection: (id: string): Promise<boolean> => ipcRenderer.invoke(MemoryIpc.restoreProjection, id),
-    dismissedProjections: (): Promise<MemoryDismissedProjectionDto[]> => ipcRenderer.invoke(MemoryIpc.dismissedProjections),
-    generateL2Proposals: (): Promise<{ completed: boolean; scopesProcessed: number; outputs: number }> => ipcRenderer.invoke(MemoryIpc.generateL2Proposals),
-    generateL3Proposals: (): Promise<{ completed: boolean; scopesProcessed: number; outputs: number }> => ipcRenderer.invoke(MemoryIpc.generateL3Proposals),
-    projectionProposals: (): Promise<MemoryProjectionProposalDto[]> => ipcRenderer.invoke(MemoryIpc.projectionProposals),
-    approveProjectionProposal: (id: string): Promise<boolean> => ipcRenderer.invoke(MemoryIpc.approveProjectionProposal, id),
-    rejectProjectionProposal: (id: string): Promise<boolean> => ipcRenderer.invoke(MemoryIpc.rejectProjectionProposal, id),
-    restoreProjectionProposal: (id: string): Promise<boolean> => ipcRenderer.invoke(MemoryIpc.restoreProjectionProposal, id),
     history: (id: string): Promise<MemoryRevisionDto[]> => ipcRenderer.invoke(MemoryIpc.history, id),
     candidates: (status?: MemoryCandidateDto["status"], limit?: number): Promise<MemoryCandidateDto[]> => ipcRenderer.invoke(MemoryIpc.candidates, status, limit),
     resolveCandidate: (id: string, decision: "approve" | "reject"): Promise<{ status: "committed" | "rejected" | "needs_review"; memoryId?: string }> => ipcRenderer.invoke(MemoryIpc.resolveCandidate, id, decision),
     stats: (): Promise<MemoryKernelStats> => ipcRenderer.invoke(MemoryIpc.stats),
-    scenarios: (limit?: number): Promise<MemoryScenarioDto[]> => ipcRenderer.invoke(MemoryIpc.scenarios, limit),
-    coreProfiles: (limit?: number): Promise<MemoryCoreProfileDto[]> => ipcRenderer.invoke(MemoryIpc.coreProfiles, limit),
-    skillCandidates: (status?: MemorySkillCandidateStatus, limit?: number): Promise<MemorySkillCandidateDto[]> => ipcRenderer.invoke(MemoryIpc.skillCandidates, status, limit),
-    skillLearningStatus: (): Promise<import("../shared/memory-kernel").MemorySkillLearningStatusDto> => ipcRenderer.invoke(MemoryIpc.skillLearningStatus),
-    deleteSkillHistory: (request: import("../shared/memory-kernel").MemorySkillHistoryDeleteRequest): Promise<number> => ipcRenderer.invoke(MemoryIpc.deleteSkillHistory, request),
-    distillSkills: (action: "start" | "pause"): Promise<import("../shared/memory-kernel").SkillDistillationProgress | undefined> => ipcRenderer.invoke(MemoryIpc.distillSkills, action),
-    refreshSkillCandidates: (): Promise<{ evaluated: number; created: number; updated: number; staled: number; ready: number }> => ipcRenderer.invoke(MemoryIpc.refreshSkillCandidates),
-    approveSkillCandidate: (id: string): Promise<MemorySkillCandidateDto> => ipcRenderer.invoke(MemoryIpc.approveSkillCandidate, id),
-    rejectSkillCandidate: (id: string): Promise<MemorySkillCandidateDto> => ipcRenderer.invoke(MemoryIpc.rejectSkillCandidate, id),
-    skillEffectiveness: (limit?: number, invokedOnly?: boolean): Promise<MemorySkillEffectivenessDto[]> => ipcRenderer.invoke(MemoryIpc.skillEffectiveness, limit, invokedOnly),
-    skillEffectivenessSummary: (limit?: number): Promise<MemorySkillEffectivenessSummaryDto[]> => ipcRenderer.invoke(MemoryIpc.skillEffectivenessSummary, limit),
-    setSkillFeedback: (id: string, kind: MemorySkillFeedbackKind | null, note?: string): Promise<MemorySkillEffectivenessDto> => ipcRenderer.invoke(MemoryIpc.setSkillFeedback, id, kind, note),
-    skillRevisionCandidates: (status?: MemorySkillRevisionStatus, limit?: number): Promise<MemorySkillRevisionCandidateDto[]> => ipcRenderer.invoke(MemoryIpc.skillRevisionCandidates, status, limit),
-    refreshSkillRevisionCandidates: (): Promise<{ evaluated: number; created: number; staled: number; ready: number }> => ipcRenderer.invoke(MemoryIpc.refreshSkillRevisionCandidates),
-    approveSkillRevisionCandidate: (id: string): Promise<{ candidate: MemorySkillRevisionCandidateDto; skill: import("../shared/agent-ipc").SkillDto }> => ipcRenderer.invoke(MemoryIpc.approveSkillRevisionCandidate, id),
-    rejectSkillRevisionCandidate: (id: string): Promise<MemorySkillRevisionCandidateDto> => ipcRenderer.invoke(MemoryIpc.rejectSkillRevisionCandidate, id),
     reindexSemantic: (limit?: number): Promise<import("../shared/memory-kernel").MemoryIndexResult> => ipcRenderer.invoke(MemoryIpc.reindexSemantic, limit),
     mountedContext: (taskId: string): Promise<import("../shared/memory-kernel").MountedMemoryContextDto> => ipcRenderer.invoke(MemoryIpc.mountedContext, taskId),
   },

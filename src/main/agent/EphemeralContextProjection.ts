@@ -218,8 +218,6 @@ export class EphemeralContextProjection {
         if (!this.options.enabled() || !memory || memory.contextSnapshotRevocationReason(source, scope)
           || memory.get(source.id)?.status !== "active" || memory.history(source.id)[0]?.revision !== source.revision) return true;
       }
-      if (ref.scenarioIds.some(id => this.options.memory?.cognition.projections.isRevoked(id, "scenario"))
-        || ref.profileIds.some(id => this.options.memory?.cognition.projections.isRevoked(id, "profile"))) return true;
     }
     return false;
   }
@@ -238,10 +236,6 @@ export class EphemeralContextProjection {
         if (!this.options.memory || this.options.memory.contextSnapshotRevocationReason(source, scope)) {
           throw new Error(`历史 Memory ${source.id} 已撤销或不可见，请新建任务以移除可能受影响的回复和摘要`);
         }
-      }
-      if (ref.scenarioIds.some(id => this.options.memory?.cognition.projections.isRevoked(id, "scenario"))
-        || ref.profileIds.some(id => this.options.memory?.cognition.projections.isRevoked(id, "profile"))) {
-        throw new Error("历史派生记忆已撤销，请新建任务上下文");
       }
       if (ref.supplemental) {
         // Prefer the original access witness, never today's replacement attachment/pin.
@@ -371,16 +365,9 @@ export class EphemeralContextProjection {
     const cached = this.bodies.get(this.blockKey(ref));
     if (cached) return cached.text;
     if (!ref.reference) {
-      if (this.options.scope().taskId !== DOTS_TASK_ID) return;
-      const kind = ref.profileIds.length ? "profile" : "scenario";
-      const id = (kind === "profile" ? ref.profileIds : ref.scenarioIds)[0];
-      if (!id || ref.id !== `${kind}:${id}`) return;
-      const view = this.options.memory?.cognition.projections.getActiveDotsView(id, kind);
-      if (!view) return;
-      const text = renderDerivedMemoryEvidence(kind, view, ref.sources, ref.derivedContentChars);
-      if (digest(text) !== ref.hash) return;
-      this.bodies.set(this.blockKey(ref), { ref, text });
-      return text;
+      // L2/L3 derived projections are retired; historical derived refs stay inert and
+      // trigger a silent context rebuild instead of failing old sessions.
+      return;
     }
     const reference = ref.reference;
     if ((reference.renderer !== MEMORY_EVIDENCE_RENDERER && reference.renderer !== DOTS_EVIDENCE_RENDERER) || ref.sources.length !== 1

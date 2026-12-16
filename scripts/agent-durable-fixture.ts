@@ -8,7 +8,6 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Harness, MemoryStorage, createRegistry, type EntryDraft } from "@earendil-works/pi-durable";
 import { DurableSkillProjection, durableInputAuditSchema } from "../src/main/agent/durable/DurableSkillProjection";
 import { AgentLoadoutObservationService } from "../src/main/agent/AgentLoadoutObservationService";
-import { MemorySkillEffectivenessService } from "../src/main/memory/MemorySkillEffectivenessService";
 
 type FixtureResponse = AssistantMessage["content"] | { content: AssistantMessage["content"]; errorMessage: string };
 
@@ -79,8 +78,8 @@ export async function createAgentDurableFixture(root: string, db: AppDatabase,
 export async function verifySkillProjectionRecovery(db: AppDatabase, root: string, models: Models): Promise<void> {
   const taskId = "audit-recovery";
   db.upsertTask({ id: taskId, title: "Audit recovery", updatedAt: 1 });
-  const loadouts = new AgentLoadoutObservationService(db), effectiveness = new MemorySkillEffectivenessService(db);
-  const projection = new DurableSkillProjection(loadouts, effectiveness);
+  const loadouts = new AgentLoadoutObservationService(db);
+  const projection = new DurableSkillProjection(loadouts);
   const harness = await Harness.open(new MemoryStorage(), { registry: createRegistry(), models }, BACKGROUND_CONTEXT);
   const conversation = await harness.root(BACKGROUND_CONTEXT);
   const longPath = join(root, "long-".repeat(55), "SKILL.md");
@@ -111,7 +110,7 @@ export async function verifySkillProjectionRecovery(db: AppDatabase, root: strin
     assert.equal(loadouts.getByTurn(taskId, "audit-answer")?.outcome, "pending", "only native run completion settles the audit");
     const completed = await append({ kind: "mybuddy.input-outcome", data: { userMessageId: "audit-user", assistantMessageId: "audit-answer", outcome: "completed", at: Date.now() } });
     assert.equal(loadouts.getByTurn(taskId, "audit-answer")?.outcome, "completed");
-    new DurableSkillProjection(loadouts, effectiveness).entries(taskId, String(conversation.id), [completed]);
+    new DurableSkillProjection(loadouts).entries(taskId, String(conversation.id), [completed]);
     assert.equal(loadouts.getByTurn(taskId, "audit-answer")?.outcome, "completed", "checkpoint replay does not duplicate or regress outcome");
     await append({ kind: "mybuddy.user", data: { mybuddyInput: { audit: { ...audit, userMessageId: "failed-user", assistantMessageId: "failed-answer" } } } });
     await append({ kind: "pi.assistant", model: [partial("error")] });

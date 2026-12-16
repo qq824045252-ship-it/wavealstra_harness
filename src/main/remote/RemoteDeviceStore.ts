@@ -3,7 +3,7 @@ import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, re
 import { dirname, join } from "node:path";
 import type { RemoteDeviceSummary } from "../../../shared/src/remote-contract";
 import { getMyBuddyDir } from "../paths";
-import { protectMemoryGatewaySecretFile } from "../memory/MemoryGatewayFileSecurity";
+import { protectSecretFile } from "../platform/fs-security";
 
 interface StoredDevice extends RemoteDeviceSummary {
   tokenHash: string;
@@ -123,7 +123,7 @@ export class RemoteDeviceStore {
   private read(): DeviceFile {
     if (!existsSync(this.path)) return { version: 1, devices: [] };
     if (!this.protectionVerified) {
-      protectMemoryGatewaySecretFile(this.path);
+      protectSecretFile(this.path);
       this.protectionVerified = true;
     }
     const parsed = JSON.parse(readFileSync(this.path, "utf-8")) as Partial<DeviceFile>;
@@ -147,9 +147,9 @@ export class RemoteDeviceStore {
       fsyncSync(fd);
       closeSync(fd);
       fd = null;
-      protectMemoryGatewaySecretFile(tmp);
+      protectSecretFile(tmp);
       renameSync(tmp, this.path);
-      protectMemoryGatewaySecretFile(this.path);
+      protectSecretFile(this.path);
       this.protectionVerified = true;
     } catch (error) {
       if (fd !== null) { try { closeSync(fd); } catch { /* ignore */ } }

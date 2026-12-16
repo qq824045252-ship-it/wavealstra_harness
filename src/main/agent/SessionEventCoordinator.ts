@@ -9,7 +9,6 @@ import { GenerationSpeedTracker } from "../usage/GenerationSpeedTracker";
 import { activateNextAssistantTurn, type SessionEntry, SessionRegistry } from "./SessionRegistry";
 import type { PendingActionRegistry } from "./PendingActionRegistry";
 import type { RuntimeContextSnapshotRepository } from "./RuntimeContextSnapshotRepository";
-import type { MemorySkillEffectivenessService } from "../memory/MemorySkillEffectivenessService";
 import type { AgentLoadoutObservationService } from "./AgentLoadoutObservationService";
 import type { SkillsService } from "../skills/SkillsService";
 import type { PromptExecutionCoordinator } from "./PromptExecutionCoordinator";
@@ -29,7 +28,6 @@ export interface SessionEventCoordinatorDependencies {
   usageStats: UsageStatsService;
   pendingActions: PendingActionRegistry;
   runtimeSnapshots: RuntimeContextSnapshotRepository;
-  skillEffectiveness: MemorySkillEffectivenessService;
   loadoutObservations: AgentLoadoutObservationService;
   skillsService: SkillsService;
   promptExecution: PromptExecutionCoordinator;
@@ -252,14 +250,6 @@ export class SessionEventCoordinator {
             const learned = this.deps.skillsService.resolveLearnedSkillRead(rawPath, cwd);
             const allowed = learned && entry.learnedSkills?.find((item) => item.skillId === learned.skillId);
             if (allowed) {
-              this.deps.skillEffectiveness.markInvoked({
-                taskId,
-                assistantMessageId: entry.assistantMessageId,
-                skill: allowed,
-                kind: "read",
-                toolCallId: event.toolCallId,
-                at: Date.now(),
-              });
               this.deps.loadoutObservations.markSkillUsed(taskId, entry.assistantMessageId, allowed.skillId);
             }
           }
@@ -288,23 +278,10 @@ export class SessionEventCoordinator {
     this.deps.promptExecution.forgetRetry(nextTurn?.messageId ?? entry.assistantMessageId!);
     if (!nextTurn) return;
 
-    this.deps.skillEffectiveness.recordExposure({
-      taskId,
-      assistantMessageId: nextTurn.messageId,
-      skills: entry.learnedSkills ?? [],
-      at: Date.now(),
-    });
     const explicitSkillId = entry.pendingSkillCommands?.get(nextTurn.messageId);
     if (explicitSkillId) {
       const skill = entry.learnedSkills?.find((item) => item.skillId === explicitSkillId);
       if (skill) {
-        this.deps.skillEffectiveness.markInvoked({
-          taskId,
-          assistantMessageId: nextTurn.messageId,
-          skill,
-          kind: "command",
-          at: Date.now(),
-        });
         this.deps.loadoutObservations.markSkillUsed(taskId, nextTurn.messageId, skill.skillId);
       }
       entry.pendingSkillCommands?.delete(nextTurn.messageId);
@@ -357,7 +334,6 @@ export class SessionEventCoordinator {
       }
       this.deps.deletePendingMemoryTurn(terminalMessageId);
       this.deps.runtimeSnapshots.finishByAssistantMessage(taskId, terminalMessageId, "failed", error);
-      this.deps.skillEffectiveness.markTurnOutcome(taskId, terminalMessageId, "failed");
       this.deps.loadoutObservations.markOutcome(taskId, terminalMessageId, "failed");
       this.deps.emitLifecycle({ kind: "failed", taskId, assistantMessageId: terminalMessageId, error });
       return;
@@ -370,7 +346,6 @@ export class SessionEventCoordinator {
     }
     this.deps.finalizePendingMemoryTurn(taskId, terminalMessageId, session);
     this.deps.runtimeSnapshots.finishByAssistantMessage(taskId, terminalMessageId, "completed");
-    this.deps.skillEffectiveness.markTurnOutcome(taskId, terminalMessageId, "completed");
     this.deps.loadoutObservations.markOutcome(taskId, terminalMessageId, "completed");
     this.deps.emitLifecycle({
       kind: "completed",

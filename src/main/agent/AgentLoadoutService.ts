@@ -12,7 +12,6 @@ import type { ExpertService } from "../experts/ExpertService";
 import type { ConnectorService } from "../connectors/ConnectorService";
 import type { SkillsService, RuntimeSkillSelection } from "../skills/SkillsService";
 import type { MemoryService } from "../memory/MemoryService";
-import type { MemorySkillEffectivenessService } from "../memory/MemorySkillEffectivenessService";
 import type { McpRuntimeService } from "../mcp/McpRuntimeService";
 import type { TaskExecutionWorkspace } from "../task/TaskExecutionWorkspace";
 import type { ModeProfileStore } from "./ModeProfileStore";
@@ -28,7 +27,6 @@ export interface AgentLoadoutServiceDeps {
   connectorsService: ConnectorService;
   skillsService: SkillsService;
   memoryService: MemoryService;
-  skillEffectiveness: MemorySkillEffectivenessService;
   mcpRuntime: McpRuntimeService;
   taskWorkspace: TaskExecutionWorkspace;
   memoryEnabled: () => boolean;
@@ -183,7 +181,6 @@ export class AgentLoadoutService {
       expertSkillDir: (id) => d.expertsService.getPrivateSkillsDir(id),
       connectorSkillDirs: (ids) => d.connectorsService.getPrivateSkillDirs(ids),
     });
-    const effectiveness = d.skillEffectiveness.summaries(500);
     const runtimeSkills = d.resolveSkillsForContext(
       cwd,
       skillPaths,
@@ -196,9 +193,6 @@ export class AgentLoadoutService {
         { welcomeMode },
       );
       const learned = skill.filePath ? d.skillsService.getLearnedSkillMetadataForFile(skill.filePath) : undefined;
-      const eff = learned?.candidateId
-        ? effectiveness.find((item) => item.skillId.toLowerCase() === skill.id.toLowerCase() && item.candidateId === learned.candidateId)
-        : undefined;
       candidates.push({
         kind: "skill",
         id: skill.id,
@@ -216,13 +210,6 @@ export class AgentLoadoutService {
           preset?.skillPolicy?.prefer ?? [],
         ),
         sourceMemoryIds: learned?.sourceMemoryIds,
-        effectiveness: eff ? {
-          invocations: eff.invocations,
-          completionRate: eff.completionRate,
-          helpfulFeedback: eff.helpfulFeedback,
-          needsRevisionFeedback: eff.needsRevisionFeedback,
-          incorrectFeedback: eff.incorrectFeedback,
-        } : undefined,
       });
     }
 

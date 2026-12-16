@@ -62,8 +62,7 @@ for (const dependency of ["setSelectionContextResolver", "setArtifactDomain", "s
   assert(startupPosition(`agentService.${dependency}`) < initialization,
     `install ${dependency} before agentService.init()`);
 }
-for (const producer of ["cronService.start", "restoreChannels", "memoryGatewayController.start", "remoteAccessController.start"]) {
-  // Memory Gateway may also be started later by an IPC handler; the last call is bootstrap.
+for (const producer of ["cronService.start", "restoreChannels", "remoteAccessController.start"]) {
   const position = producer.includes(".") ? startupCalls.get(producer)?.at(-1) : startupMethods.get(producer)?.at(-1);
   assert(typeof position === "number" && position > recoveryStart, `${producer} must wait for persisted task recovery`);
 }

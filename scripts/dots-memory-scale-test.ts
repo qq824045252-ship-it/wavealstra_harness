@@ -42,7 +42,6 @@ const busy = after.map((stat, i) => {
 });
 const samples: Array<{ route: string; ms: number; firstTimerMs: number; correct: boolean; query: string }> = [];
 const stages: Array<{ retrievalMs: number; projectionMs: number; withPersonalMs: number; withoutPersonalMs: number }> = [];
-const comparePersonalViews = process.env.DOTS_SCALE_SPLIT === "1";
 const quality: Array<{ group: string; correct: boolean; expected?: string; returned?: string }> = [];
 const summary = (values: number[]) => {
   const sorted = [...values].sort((a,b) => a-b);
@@ -145,37 +144,14 @@ try {
       await delay(5);
       const start=performance.now(), tick=delay(0).then(()=>performance.now()-start);
       let correct:boolean;
-      let compareStages: (() => void) | undefined;
       if(route==="dots-provider-projection"){
         const selected=await kernel.searchHybrid(memoryProjectionQuery(request));
         const projectionStart = performance.now();
         const projected=projectMemoryContext(kernel,request,selected);
         const projectionMs = performance.now() - projectionStart;
         correct=row.id ? projected.blocks.some(block=>block.sources.some(src=>src.id===row.id)&&block.text.includes(row.content!)) : projected.blocks.length===0;
-        if (comparePersonalViews && cycle >= 0) compareStages = () => {
-          // Reuse the exact same evidence so the pair isolates foreground view selection.
-          const getContextSources = kernel.cognition.getContextSources;
-          const order = cycle % 2 ? [true, false] : [false, true];
-          const timings = new Map<boolean, number>();
-          const outputs = new Map<boolean, string>();
-          try {
-            for (const personal of order) {
-              kernel.cognition.getContextSources = personal ? getContextSources : function (input) {
-                return getContextSources.call(this, { ...input, taskId: undefined });
-              };
-              const started = performance.now();
-              const variant = projectMemoryContext(kernel, { ...request, trackRecall: false }, selected);
-              timings.set(personal, performance.now() - started);
-              outputs.set(personal, variant.text);
-            }
-          } finally { kernel.cognition.getContextSources = getContextSources; }
-          assert.equal(outputs.get(true), outputs.get(false), "this fixture does not seed user-backed personal views");
-          stages.push({ retrievalMs: projectionStart - start, projectionMs, withPersonalMs: timings.get(true)!,
-            withoutPersonalMs: timings.get(false)! });
-        };
       } else correct=valid(row, await (route==="lexical" ? lexical : kernel).searchHybrid(request));
       const ms=performance.now()-start, firstTimerMs=await tick;
-      compareStages?.();
       if(cycle>=0) samples.push({route,ms,firstTimerMs,correct,query:row.query});
       assert(correct,route+" missed "+row.query);
     }

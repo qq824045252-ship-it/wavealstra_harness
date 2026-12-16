@@ -123,8 +123,6 @@ const GUI_TESTS = new Set([
   "test:computer-use-agent-desktop",
   "test:workspace-notes-ui",
   // 真 Electron 窗口（隐藏 BrowserWindow / 真实 UI 交互）
-  "test:memory-ui",
-  "test:memory-organization-desktop",
   "test:tray",
   "test:expert-ui",
   "test:consult-card-ui",
@@ -380,7 +378,6 @@ const HEADLESS_TESTS = new Set([
   "test:bot-work-phase5-owner-summary",
   "test:remote-work-sync",
 
-  "test:durable-projection",
   "test:durable-sync",
   "test:durable-tool-policy",
   "test:verification-workflow-comparison",

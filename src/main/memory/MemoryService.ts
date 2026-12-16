@@ -4,7 +4,6 @@ import { dotsRecordApplicability, dotsScopeCondition, dotsSourcePointer, dotsSub
 import { dotsQuestionTerms, rankDotsEvidence } from "./DotsRecallRanking";
 import { memorySearchWhere } from "./MemorySearchScope";
 import { rankMemorySearch, rankMemorySearchAsync, tokenSimilarity } from "./MemoryRecallRanking";
-import { expandMemoryRelations } from "./MemoryGraphExpansion";
 import { isMemoryTemporallyActive, parseMemoryExpiry, parseMemoryTimestamp } from "./MemoryTemporal";
 import { searchUnifiedContext, type UnifiedContextSearchInput } from "./UnifiedContextSearch";
 import { botExtractionPolicy } from "./BotMemoryExtractionPolicy";
@@ -13,7 +12,6 @@ import type { MemoryForgetSource, MemoryRemovalIntent } from "./MemoryIntent";
 import {
   MAX_INPUT_CHARS,
   EXTRACTION_SYSTEM_PROMPT,
-  SKILL_DISTILLATION_PROMPT,
   type ExtractedCandidate,
   clamp,
   cleanText,
@@ -64,14 +62,11 @@ import {
 } from "../../shared/memory-kernel";
 import { MemoryRepository } from "./MemoryRepository";
 import { MemoryTurnRepository } from "./MemoryTurnRepository";
-import { MemoryCognitionService } from "./MemoryCognitionService";
-import { MemorySkillLearningService } from "./MemorySkillLearningService";
 import { procedureExecution } from "./MemoryProcedureEvidence";
 import { MemorySemanticProvider, SemanticUnavailableError } from "./MemorySemanticProvider";
 import { SagDotsBridge } from "./sag";
 
 export interface MemoryExtractionInput {
-  skillBatch?: import("./MemorySkillDistillation").SkillBatch;
   modelRuntime: ModelRuntime;
   model: NonNullable<AgentSession["model"]>;
   taskId: string;
@@ -99,8 +94,6 @@ const reapedDatabases = new WeakSet<AppDatabase>();
 
 export class MemoryService {
   readonly repository: MemoryRepository;
-  readonly cognition: MemoryCognitionService;
-  readonly learning: MemorySkillLearningService;
   readonly sag: SagDotsBridge;
   private readonly semantic: MemorySemanticProvider | null;
   private readonly forgetWatermarks: MemoryForgetWatermarks;
@@ -108,8 +101,6 @@ export class MemoryService {
   constructor(private readonly db: AppDatabase, opts?: { semantic?: boolean }) {
     this.repository = new MemoryRepository(db);
     this.forgetWatermarks = new MemoryForgetWatermarks(db.connection);
-    this.cognition = new MemoryCognitionService(db, (id, revision) => this.getDotsRevisionSource(id, revision));
-    this.learning = new MemorySkillLearningService(db, this.repository);
     this.sag = new SagDotsBridge(db);
     this.semantic = opts?.semantic === false ? null : new MemorySemanticProvider(db);
     // Candidates stuck 'pending' from an interrupted extraction become reviewable instead of invisible.
@@ -320,40 +311,6 @@ export class MemoryService {
     if (record) this.assertRecordWritable(record);
   }
 
-  dismissProjection(id: string, kind: "scenario" | "profile"): boolean { return this.cognition.dismissProjection(id, kind); }
-  deleteProjectionRecords(request: MemoryProjectionDeleteRequest): MemoryProjectionDeleteResult { return this.cognition.deleteProjectionRecords(request); }
-  restoreProjection(id: string): boolean { return this.cognition.restoreProjection(id); }
-  listDismissedProjections(): MemoryDismissedProjectionDto[] { return this.cognition.listDismissedProjections(); }
-  listProjectionProposals(status?: "pending" | "rejected"): MemoryProjectionProposalDto[] { return this.cognition.listProposals(status); }
-  approveProjectionProposal(id: string): boolean { return this.cognition.approveProposal(id); }
-  rejectProjectionProposal(id: string): boolean { return this.cognition.rejectProposal(id); }
-  restoreProjectionProposal(id: string): boolean { return this.cognition.restoreProposal(id); }
-
-  listScenarios(limit = 300): MemoryScenarioDto[] { return this.cognition.listScenarios(limit); }
-  listCoreProfiles(limit = 100): MemoryCoreProfileDto[] { return this.cognition.listCoreProfiles(limit); }
-  listSkillCandidates(status?: import("../../shared/memory-kernel").MemorySkillCandidateStatus, limit?: number) { return this.learning.list(status, limit); }
-  refreshSkillCandidates() { return this.learning.refresh(); }
-  deleteSkillHistory(request: import("../../shared/memory-kernel").MemorySkillHistoryDeleteRequest): number {
-    if (!request || !["candidate", "revision"].includes(request.kind)
-      || (request.all !== undefined && typeof request.all !== "boolean")
-      || (request.ids !== undefined && (!Array.isArray(request.ids) || request.ids.some((id) => typeof id !== "string" || !id.trim())))
-      || (request.all ? request.ids !== undefined : !Array.isArray(request.ids))) {
-      throw new Error("请选择要删除的技能历史记录。");
-    }
-    const table = request.kind === "candidate" ? "memory_skill_candidates" : "memory_skill_revision_candidates";
-    const conn = this.db.connection;
-    return conn.transaction(() => {
-      if (request.all) return conn.prepare(`DELETE FROM ${table} WHERE status IN ('stale','rejected')`).run().changes;
-      const ids = [...new Set(request.ids!)];
-      const lookup = conn.prepare(`SELECT status FROM ${table} WHERE id=?`);
-      for (const id of ids) {
-        const row = lookup.get(id) as { status: string } | undefined;
-        if (row && row.status !== "stale" && row.status !== "rejected") throw new Error("只能删除已过期或已拒绝的历史记录；待处理记录请拒绝，已生成技能请在技能中心管理。");
-      }
-      const remove = conn.prepare(`DELETE FROM ${table} WHERE id=? AND status IN ('stale','rejected')`);
-      return ids.reduce((deleted, id) => deleted + remove.run(id).changes, 0);
-    })();
-  }
   listCandidates(status?: MemoryCandidateDto["status"], limit?: number): MemoryCandidateDto[] {
     return this.repository.listCandidates(status, limit);
   }
@@ -402,14 +359,6 @@ export class MemoryService {
     };
   }
 
-  private invalidateProjectionScopes(scopes: MemoryRecordDto["scopes"], changedId?: string): void {
-    this.cognition.projections.invalidateScopes(scopes.filter(scope => scope.scopeType !== "task"));
-    if (scopes.some(scope => scope.scopeType === "task" && scope.scopeId === DOTS_TASK_ID)) {
-      if (changedId) this.cognition.projections.invalidateByMemoryIds([changedId]);
-      this.cognition.queueDotsViews();
-    }
-  }
-
   /** Project-scoped L1 changes also advance the Project activity/version clock. */
   private touchProjectScopes(scopes: MemoryRecordDto["scopes"], now: number): void {
     const projectIds = new Set(
@@ -432,13 +381,9 @@ export class MemoryService {
     const record = this.buildRecord(request);
     const saved = this.db.connection.transaction(() => {
       const inserted = this.repository.insert(record, revisionReason);
-      this.invalidateProjectionScopes(inserted.scopes);
       this.touchProjectScopes(inserted.scopes, inserted.updatedAt);
       return inserted;
     })();
-    if (saved.kind === "procedure") {
-      try { this.learning.invalidateByMemoryIds([saved.id]); } catch (error) { console.warn("[MemoryKernel] skill candidate invalidation failed", error); }
-    }
     this.queueSemanticIndex(saved);
     return saved;
   }
@@ -594,16 +539,9 @@ export class MemoryService {
     };
     const saved = this.db.connection.transaction(() => {
       const updated = this.repository.update(next, request.changedBy ?? "manual", request.changeReason);
-      this.invalidateProjectionScopes(updated.scopes, updated.id);
       this.touchProjectScopes(updated.scopes, updated.updatedAt);
       return updated;
     })();
-    if (current.kind === "procedure" || saved.kind === "procedure") {
-      try {
-        const procedureMeaningChanged = current.kind !== saved.kind || current.status !== saved.status || current.contentHash !== saved.contentHash;
-        if (procedureMeaningChanged) this.learning.invalidateByMemoryIds([saved.id]);
-      } catch (error) { console.warn("[MemoryKernel] skill candidate invalidation failed", error); }
-    }
     this.queueSemanticIndex(saved);
     return saved;
   }
@@ -636,18 +574,9 @@ export class MemoryService {
         `superseded by ${replacement.id}`,
         replacementReason,
       );
-      this.invalidateProjectionScopes([...old.scopes, ...inserted.scopes], old.id);
       this.touchProjectScopes([...old.scopes, ...inserted.scopes], now);
       return inserted;
     })();
-    if (old.kind === "procedure") {
-      try { this.learning.invalidateByMemoryIds([old.id]); }
-      catch (error) { console.warn("[MemoryKernel] skill candidate invalidation failed", error); }
-    }
-    if (created.kind === "procedure") {
-      try { this.learning.invalidateByMemoryIds([created.id]); }
-      catch (error) { console.warn("[MemoryKernel] skill candidate invalidation failed", error); }
-    }
     this.queueSemanticIndex(created);
     return created;
   }
@@ -662,17 +591,11 @@ export class MemoryService {
     this.db.connection.transaction(() => {
       if (current) this.forgetWatermarks.withdrawRecord(current, this.repository.listRevisions(id), current.scopes);
       if (current?.id.startsWith("mem_weekly_")) this.forgetWatermarks.withdraw(current.scopes, [current.id]);
-      this.cognition.projections.forgetDotsSource(id);
       this.repository.hardDelete(id);
       if (current) {
-        this.invalidateProjectionScopes(current.scopes);
         this.touchProjectScopes(current.scopes, Date.now());
       }
     })();
-    if (current?.kind === "procedure") {
-      try { this.learning.invalidateByMemoryIds([id]); }
-      catch (error) { console.warn("[MemoryKernel] skill candidate invalidation failed", error); }
-    }
   }
 
   latestWithdrawalAt(taskId: string): number {
@@ -688,13 +611,11 @@ export class MemoryService {
   recordForgetBoundary(scopeType: MemoryScopeType, scopeId: string | undefined, cutoffAt: number, allowedMessageId?: string): void {
     this.assertScope(scopeType, scopeId);
     this.forgetWatermarks.advance([{ scopeType, scopeId }], cutoffAt, allowedMessageId);
-    if (scopeType === "global" || (scopeType === "task" && scopeId === DOTS_TASK_ID)) this.cognition.invalidateDotsSources();
   }
 
   recordForgetIntent(scopeType: MemoryScopeType, scopeId: string | undefined, intent: Extract<MemoryRemovalIntent, { kind: "forget" }>, cutoffAt: number, messageId: string): void {
     this.assertScope(scopeType, scopeId);
     this.forgetWatermarks.recordIntent([{ scopeType, scopeId }], intent, cutoffAt, messageId);
-    if (scopeType === "global" || (scopeType === "task" && scopeId === DOTS_TASK_ID)) this.cognition.invalidateDotsSources();
   }
 
   /**
@@ -712,27 +633,17 @@ export class MemoryService {
     const forgotten = this.db.connection.transaction(() => {
       this.forgetWatermarks.withdrawRecord(current, this.repository.listRevisions(id), [target], source);
       if (current.id.startsWith("mem_weekly_")) this.forgetWatermarks.withdraw([target], [current.id], source?.createdAt, source?.messageId);
-      if (scopeType === "task" && scopeId === DOTS_TASK_ID) this.cognition.projections.forgetDotsSource(id);
       this.repository.removeScope(id, scopeType, scopeId);
       const remaining = this.repository.get(id)?.scopes ?? [];
       if (remaining.length === 0) {
         this.repository.hardDelete(id);
-        this.invalidateProjectionScopes(current.scopes);
         this.touchProjectScopes([target], Date.now());
         return true;
       }
-      this.invalidateProjectionScopes([target]);
       this.touchProjectScopes([target], Date.now());
       return false;
     })();
 
-    if (current.kind === "procedure") {
-      try {
-        this.learning.invalidateByMemoryIds([id]);
-      } catch (error) {
-        console.warn("[MemoryKernel] skill candidate scope invalidation failed", error);
-      }
-    }
     return { detached: true, forgotten };
   }
 
@@ -827,13 +738,9 @@ export class MemoryService {
     const promoted = this.db.connection.transaction(() => {
       const scope = { memoryId: id, scopeType, scopeId, binding: "promoted" as const, createdAt: now };
       this.repository.addScope(scope);
-      this.invalidateProjectionScopes([scope]);
       this.touchProjectScopes([scope], now);
       return this.repository.get(id)!;
     })();
-    if (promoted.kind === "procedure") {
-      try { this.learning.invalidateByMemoryIds([promoted.id]); } catch (error) { console.warn("[MemoryKernel] skill candidate invalidation failed", error); }
-    }
     return promoted;
   }
 
@@ -860,31 +767,11 @@ export class MemoryService {
 
   private applyRelationExpansion(
     request: MemorySearchRequest,
-    scopes: ReturnType<MemoryService["resolveScopeChain"]>,
+    _scopes: ReturnType<MemoryService["resolveScopeChain"]>,
     hits: MemorySearchHit[],
     limit: number,
   ): MemorySearchHit[] {
-    if (request.includeRelations === false || !request.query?.trim() || !hits.length) return hits.slice(0, limit);
-    const statuses = new Set<MemoryStatus>(request.statuses?.length ? request.statuses : ["active"]);
-    const canRead = this.recallVisibility(request, scopes);
-    const asOf = request.asOf ?? Date.now();
-    const expanded = expandMemoryRelations({
-      seedHits: hits,
-      getRecord: (id) => {
-        const record = this.repository.get(id);
-        return record ? this.forgetWatermarks.projectEvidence(record, scopes) : undefined;
-      },
-      visible: canRead,
-      resolveScope: (record) => {
-        const scope = this.bestMatchedScope(record, scopes);
-        const distance = scopes.find((item) => item.scopeType === scope.scopeType && item.scopeId === scope.scopeId)?.distance ?? 10;
-        return { scopeType: scope.scopeType, scopeId: scope.scopeId, distance };
-      },
-      statuses,
-      kinds: request.kinds,
-      asOf,
-    });
-    return expanded.slice(0, limit);
+    return hits.slice(0, limit);
   }
 
   private async searchLexicalAsync(request: MemorySearchRequest): Promise<MemorySearchHit[]> {
@@ -1106,7 +993,7 @@ export class MemoryService {
     if (!input.isEnabled()) return empty();
     const botSource = botMemorySource(this.db, input.taskId);
     const gatewayPrivate = isGatewayConversation(input.taskId) && hasGatewayDotsMemory(this.db.connection, input.taskId);
-    const dotsPersonal = input.taskId === DOTS_TASK_ID && !input.skillBatch;
+    const dotsPersonal = input.taskId === DOTS_TASK_ID;
     const automaticOnly = Boolean(botSource) || input.taskId === DOTS_TASK_ID || gatewayPrivate;
     if (botSource?.peer) return empty();
     if (/^(?:bot-conversation-|bot-peer-)/.test(input.taskId) && (!botSource || botSource.status !== "active")) return empty();
@@ -1185,10 +1072,6 @@ export class MemoryService {
       conversationTurns: sourceTurns.map((turn) => ({
         id: turn.id,
         user: turn.userText.trim().slice(-MAX_INPUT_CHARS),
-        // Assistant output may echo a request-only capsule. For the manual skills pass
-        // it provides context only. Candidate evidence still requires a user quote or a verified tool.
-        ...(input.skillBatch && !botSource && !isSensitive(turn.assistantText)
-          ? { assistantContext: turn.assistantText.trim().slice(-2400) } : {}),
         capturedAt: turn.capturedAt,
       })),
       executionTurns,
@@ -1198,10 +1081,10 @@ export class MemoryService {
       input.model,
       { systemPrompt: EXTRACTION_SYSTEM_PROMPT + (botSource ? "\n当前来源是用户与 Bot 或团队的直接对话。只提取有用户原话支持的身份、偏好、事实、决定或约束。稳定身份与偏好保存到当前Bot或团队专属范围，不读写成员私有记忆。任务要求、一次性约束、执行决定和局部事实必须与长期偏好分成不同候选；候选不要自行指定Work身份，宿主根据该候选原话所属的实际用户消息关联Work，无法唯一关联则限本对话。用户明确要求所有Bot共享时scopeType=global；明确仅本次对话时scopeType=conversation、retention=temporary；否则稳定信息retention=stable。一次性查询与任务本身、敏感细节和权限授予不得成为记忆。scope最终由宿主根据原话决定。每条候选 JSON 必须显式包含 retention（稳定事实为 \"stable\"，仅本会话为 \"temporary\"）和 sensitivity（非敏感为 \"none\"）；不得省略这两个字段。敏感内容不输出候选。不要把用户要求本轮直接回答或不调用工具误当作禁止后台提炼；只有明确不保存、不要记住或仅本会话等要求才限制记忆。userEvidence仅引用支持事实的最短原话。不重复输出已保存的相同事实。" : "") + (dotsPersonal ? "\n当前来源是 Dots 个人对话。长期偏好、身份、决定及带适用条件的例外写入 task。只对本次生效的要求和用户明确不要保存的内容不输出候选。每条候选提供 applicability 对象。kind 选 general（用户明确声明通用默认）、project、workspace 或 unresolved（局部引用的身份不明）。evidence 逐字引用说明本条事实适用范围的原话，相邻句子可引用范围标题。明确指名时保留 name；用户原文有 ID 时保留 id。识别范围要依据语义与指代，不依赖固定句式。多主题分别绑定各自的 userEvidence 和 applicability。项目例外不得改写默认记录。" : "")
         + (gatewayPrivate ? "\n当前是已关联的私人入口。身份、稳定偏好及长期约束须有本轮用户原话，并明确标记 retention（stable 或 temporary）和 sensitivity（none 或 sensitive）。敏感信息不输出候选。" : "")
-        + (input.skillBatch ? "\n" + SKILL_DISTILLATION_PROMPT : ""), messages: [{ role: "user", content: JSON.stringify(payload), timestamp: Date.now() }] },
+        , messages: [{ role: "user", content: JSON.stringify(payload), timestamp: Date.now() }] },
       // Reasoning shares the response ceiling on Responses-compatible providers.
       // Leave room for both low-effort reasoning and the complete candidate JSON.
-      { maxTokens: Math.min(input.model.maxTokens || 8192, input.model.reasoning ? 8192 : 4096), reasoning: "low", cacheRetention: "none", ...(input.skillBatch && { signal: input.skillBatch.signal }) },
+      { maxTokens: Math.min(input.model.maxTokens || 8192, input.model.reasoning ? 8192 : 4096), reasoning: "low", cacheRetention: "none" },
     );
     if (response.stopReason === "error" || response.stopReason === "aborted") throw new Error(response.errorMessage || "Memory extraction failed");
     if (response.stopReason === "length") throw new Error("记忆提炼输出被截断，请重试或减少本批对话");
@@ -1212,15 +1095,13 @@ export class MemoryService {
       const changed = new Set<MemoryScopeType>();
       let committedCount = 0;
       let reviewCount = 0;
-      let createdSkills = 0;
       for (const candidate of extracted) {
         if (!input.isEnabled()) break;
-        if (input.skillBatch && (candidate.kind !== "procedure" || candidate.operationHint !== "create")) continue;
         assertExtractionScope();
         const { supportingTurns, durableEvidence, localFact, sourceWork, temporary, publicShared, rejected } =
           botExtractionPolicy(this.db, input.taskId, candidate, sourceTurns, botSource);
         if (rejected || (dotsPersonal && (candidate.operationHint === "forget" || candidate.retention === "temporary"))) continue;
-        const privateDotsSource = gatewayPrivate && !input.skillBatch && !candidate.executionEvidence
+        const privateDotsSource = gatewayPrivate && !candidate.executionEvidence
           && candidate.retention === "stable" && candidate.sensitivity === "none"
           && ["identity", "preference", "constraint"].includes(candidate.kind)
           && candidate.operationHint !== "forget" && candidate.operationHint !== "resolve"
@@ -1234,9 +1115,7 @@ export class MemoryService {
           : this.normalizeCandidateScope(botSource ? temporary ? "conversation" : "bot" : candidate.scopeType, { projectId, workspaceId, taskId: input.taskId });
         if (!scope) continue;
         const availableTurns = automaticOnly && !candidate.executionEvidence ? supportingTurns : sourceTurns;
-        const evidenceSources = input.skillBatch ? availableTurns.filter(turn => candidate.executionEvidence
-          ? turn.id === candidate.executionEvidence.turnId
-          : Boolean(candidate.userEvidence && turn.userText.includes(candidate.userEvidence))) : availableTurns;
+        const evidenceSources = availableTurns;
         const eligibleTurns = this.forgetWatermarks.candidateSources(scope.scopeType, scope.scopeId, evidenceSources,
           `${candidate.title}\n${candidate.content}\n${candidate.userEvidence ?? ""}`);
         if (!eligibleTurns.length) continue;
@@ -1254,7 +1133,7 @@ export class MemoryService {
           operationHint: candidate.operationHint,
           replaces: candidate.replaces,
           status: "pending",
-          rawJson: JSON.stringify({ ...candidate, publicShared, sourceTurnIds: (input.skillBatch || automaticOnly ? eligibleTurns : sourceTurns).map((turn) => turn.id) }),
+          rawJson: JSON.stringify({ ...candidate, publicShared, sourceTurnIds: (automaticOnly ? eligibleTurns : sourceTurns).map((turn) => turn.id) }),
           createdAt: Date.now(),
         };
         // A single bad candidate (e.g. scope deleted between capture and extraction) must not
@@ -1270,7 +1149,6 @@ export class MemoryService {
             const evidenceTurns = botSource ? freshTurns
               .map(turn => ({ ...turn, userText: candidate.userEvidence!, assistantText: "" })) : freshTurns;
             const result = this.reconcileCandidate(dto, evidenceTurns);
-            if (input.skillBatch && result.memoryId) createdSkills += this.learning.refreshMemory(result.memoryId).created;
             if (result.status === "committed") {
               committedCount++;
               changed.add(scope.scopeType);
@@ -1284,27 +1162,11 @@ export class MemoryService {
           if (automaticOnly) this.db.connection.transaction(apply)();
           else apply();
         } catch (error) {
-          if (input.skillBatch) throw error;
           console.warn("[MemoryKernel] candidate reconcile failed", error);
           try { this.repository.resolveCandidate(dto.id, automaticOnly ? "rejected" : "needs_review"); } catch { /* candidate row may not exist */ }
           if (!automaticOnly) reviewCount++;
         }
       }
-      if (input.skillBatch) {
-        // The model may correctly return no new method because an earlier L1 pass
-        // already saved it. Include those grounded procedures in this same review queue.
-        const ids = sourceTurns.map(turn => turn.id);
-        const linked = this.db.connection.prepare(`SELECT DISTINCT m.id FROM memory_records m
-          JOIN memory_evidence e ON e.memory_id=m.id
-          WHERE m.kind='procedure' AND m.status='active' AND e.evidence_kind='conversation'
-            AND e.ref_id IN (${ids.map(() => "?").join(",")})`).all(...ids) as Array<{ id: string }>;
-        for (const row of linked) {
-          if (this.canAccess(row.id, { taskId: input.taskId, includeInherited: true })) {
-            createdSkills += this.learning.refreshMemory(row.id).created;
-          }
-        }
-        input.skillBatch.complete(createdSkills);
-      } else if (input.isEnabled()) this.learning.refresh();
       return {
         globalChanged: changed.has("global"),
         spaceChanged: changed.has("workspace"),
@@ -1315,7 +1177,7 @@ export class MemoryService {
         reviewCount,
       };
     };
-    return input.skillBatch ? this.db.connection.transaction(applyCandidates)() : applyCandidates();
+    return applyCandidates();
   }
 
   /**
@@ -1334,7 +1196,6 @@ export class MemoryService {
     }
     const sourceTurns = this.candidateSourceTurns(candidate);
     const result = this.reconcileCandidate(candidate, sourceTurns, true);
-    if (candidate.kind === "procedure" && result.status === "committed") this.learning.refresh();
     return result;
   }
 

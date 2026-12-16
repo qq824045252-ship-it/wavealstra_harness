@@ -252,23 +252,6 @@ try {
     assert.equal(pipeline.turns.get(survivor.id)?.attemptCount, 1, "deletion does not consume survivors' retry budget");
     assert.equal(pipeline.turns.countByState("processing"), 0);
   }
-  // Queued manual generations belong to the deletion version captured before model resolution.
-  let finishProjection!: (value: any) => void;
-  let startProjection!: () => void;
-  const projectionStarted = new Promise<void>((resolve) => { startProjection = resolve; });
-  response = async () => { startProjection(); return new Promise((resolve) => { finishProjection = resolve; }); };
-  const oldGeneration = agent.generateKernelL2Proposals();
-  await projectionStarted;
-  const queuedGeneration = agent.generateKernelL2Proposals();
-  agent.deleteKernelProjectionRecords({ kind: "scenario", all: true });
-  const generationCalls = requests.length;
-  finishProjection({ scenarios: [{ scopeKey: "global:", title: "不能重新出现的场景", summary: "删除前的请求", sourceMemoryIds: [retained.id, selectionMemory.id] }] });
-  const generationResults = await Promise.all([oldGeneration, queuedGeneration]);
-  assert.ok(generationResults.every((result) => result.completed === false));
-  assert.equal(requests.length, generationCalls, "queued pre-delete generation must not call the model");
-  assert.equal(memory.listProjectionProposals().length, 0);
-  response = async () => ({ scenarios: [{ scopeKey: "global:", title: "删除后主动生成的场景", summary: "等待批准的新提案", sourceMemoryIds: [retained.id, selectionMemory.id] }] });
-  assert.equal((await agent.generateKernelL2Proposals()).outputs, 1);
   // A retired historical chat model must not strand otherwise eligible originals.
   task("retired-model");
   db.connection.prepare("UPDATE tasks SET model_id='retired/model' WHERE id='retired-model'").run();

@@ -189,13 +189,8 @@ import type { ArtifactRefreshCoordinator } from "../artifact/ArtifactRefreshCoor
 import type { ArtifactKind } from "../../shared/artifact-types";
 import { MemoryService } from "../memory/MemoryService";
 import { SagSourceHooks } from "../memory/sag";
-import { WorkMemoryCapture } from "../memory/WorkMemoryCapture";
-import type { MemoryOrganizationService } from "../memory/MemoryOrganizationService";
-import { MemorySkillDistillation } from "../memory/MemorySkillDistillation";
 import { MemoryPipelineManager } from "../memory/MemoryPipelineManager";
 import type { CaptureMemoryTurnInput } from "../memory/MemoryTurnRepository";
-import { MemorySkillEffectivenessService } from "../memory/MemorySkillEffectivenessService";
-import { MemorySkillRevisionService } from "../memory/MemorySkillRevisionService";
 import { createMemoryExtension } from "../memory/memory-extension";
 import { ModeProfileStore } from "./ModeProfileStore";
 
@@ -650,16 +645,10 @@ export class AgentService {
   readonly nativeHooks = new NativeHookStore(join(getMyBuddyDir(), "native-hooks.sqlite"),
     () => durableSandboxAssets(typeof __dirname === "string" ? __dirname : undefined));
   readonly nativeImprovement: NativeImprovementService;
-  private readonly workMemoryCapture: WorkMemoryCapture;
-  private memoryOrganization: MemoryOrganizationService | null = null;
-  private memoryOrganizationLoading: Promise<MemoryOrganizationService> | null = null;
-  private readonly skillDistillation: MemorySkillDistillation;
   private readonly memoryPipeline: MemoryPipelineManager;
   private readonly sagHooks: SagSourceHooks;
   private readonly memoryBatchTimers = new Map<string, NodeJS.Timeout>();
-  private readonly skillEffectiveness: MemorySkillEffectivenessService;
   private readonly durableSkills: DurableSkillProjection;
-  private readonly skillRevision: MemorySkillRevisionService;
   private readonly libraryWorkspaceContext: LibraryWorkspaceContextService;
   private readonly sessionExtensions: SessionExtensionAssembler;
   private durableBots: DurableBotService | undefined;
@@ -774,7 +763,6 @@ export class AgentService {
     const deepest = Math.max(...owners.map(owner => owner.depth));
     return owners.length > 0 && owners.filter(owner => owner.depth === deepest).every(owner => owner.allowed);
   }
-  private memoryCognitionQueue: Promise<void> = Promise.resolve();
   private memoryDisposed = false;
   private readonly pendingMemoryTurns = new Map<string, {
     taskId: string;
@@ -903,7 +891,6 @@ export class AgentService {
     // Best-effort mirror of notes / task deliveries / mail+calendar reads / working
     // workspace docs into the SAG evidence pool. A failure only logs a warning.
     this.sagHooks = new SagSourceHooks(() => this.memoryService?.sag);
-    this.workMemoryCapture = new WorkMemoryCapture(db, this.memoryService, () => this.notifyMemoryChanged({ scope: "settings" }));
     this.memoryPipeline = new MemoryPipelineManager(db, {
       mode: "dynamic",
       batchSize: 3,
@@ -911,11 +898,6 @@ export class AgentService {
       instantOnExplicit: true,
       instantOnProcedure: true,
     });
-    this.skillDistillation = new MemorySkillDistillation(db, () => {
-      if (!this.memoryDisposed) this.notifyMemoryChanged({ scope: "settings" });
-    });
-    this.skillEffectiveness = new MemorySkillEffectivenessService(db);
-    this.skillRevision = new MemorySkillRevisionService(db);
     this.libraryWorkspaceContext = new LibraryWorkspaceContextService(
       db,
       this.memoryService,
@@ -953,16 +935,8 @@ export class AgentService {
     this.workService = new WorkService(db.connection, {
       bots: this.botRegistry,
       requestExpert: (work, botId) => botId === work.ownerBotId ? this.botSettings.workMessageSettings(work, botId)?.profile : undefined,
-      emitProjection: (projection) => {
-        if (this.settingsStore.read().memoryEnabled) {
-          try { this.workMemoryCapture.capture(projection.workId); } catch (error) { console.warn("[Work] memory capture deferred", error); }
-        }
-      },
       isAuthority: () => this.workHostAuthority.isAuthority(),
     });
-    void this.workMemoryCapture.catchUp(() => !this.memoryDisposed && this.db.connection.open
-      && this.settingsStore.read().memoryEnabled && this.workHostAuthority.isAuthority())
-      .catch(error => console.warn("[Work] memory catch-up deferred", error));
     this.botReportImages = new BotReportImageService(db.connection, LOCAL_USER_ID, this.workService, () => this.artifactService);
     this.botHistory = new HistoricalBotReader(db, this.botRegistry, this.workService, this.botReportImages);
     this.conversationGoals = new ConversationGoalService(
@@ -1028,7 +1002,7 @@ export class AgentService {
     this.executionAttempts = new ExecutionAttemptRepository(db.connection);
     recoverInterruptedExecutions(this.executionAttempts, this.executionFailures);
     this.loadoutObservations = new AgentLoadoutObservationService(db);
-    this.durableSkills = new DurableSkillProjection(this.loadoutObservations, this.skillEffectiveness);
+    this.durableSkills = new DurableSkillProjection(this.loadoutObservations);
     this.mcpRuntime = new McpRuntimeService();
     this.sessionLifecycle = new SessionLifecycleManager({
       endComputerUse: (taskId, executionId) => computerUseRunCoordinator.endTask(taskId, "failed", executionId),
@@ -1051,7 +1025,6 @@ export class AgentService {
       usageStats: this.usageStats,
       pendingActions: this.pendingActions,
       runtimeSnapshots: this.runtimeSnapshots,
-      skillEffectiveness: this.skillEffectiveness,
       loadoutObservations: this.loadoutObservations,
       skillsService: this.skillsService,
       promptExecution: this.promptExecution,
@@ -1113,7 +1086,6 @@ export class AgentService {
       connectorsService: this.connectorsService,
       skillsService: this.skillsService,
       memoryService: this.memoryService,
-      skillEffectiveness: this.skillEffectiveness,
       mcpRuntime: this.mcpRuntime,
       taskWorkspace: this.taskWorkspace,
       memoryEnabled: () => this.settingsStore.read().memoryEnabled,
@@ -1318,21 +1290,7 @@ export class AgentService {
     const evidence = this.conversationGoals.readEvidence(taskId, goalId);
     if (!evidence) return undefined;
     const activity = this.conversationGoalActivity.read(goalId, (id, generations) => this.taskDiagnostics.requestsForGenerations(id, generations),
-      (id, assistantMessageId) => this.skillEffectiveness.listInvokedForTurn(id, assistantMessageId).map(item => {
-        const installed = this.skillsService.getLearnedSkillRevisionSource(item.skillId);
-        const sameRevision = installed && installed.candidateId === item.candidateId;
-        return {
-          skillId: item.skillId, candidateId: item.candidateId, sourceMemoryIds: item.sourceMemoryIds,
-          installedVersion: sameRevision ? installed.version : undefined,
-          installedFingerprint: sameRevision ? installed.contentHash : undefined,
-          description: sameRevision ? installed.description : undefined,
-          scopeType: sameRevision ? installed.scopeType : undefined,
-          scopeId: sameRevision ? installed.scopeId : undefined,
-          invokedAt: item.invokedAt, invocationKind: item.invocationKind,
-          laterInvokedAt: item.candidateId && item.invokedAt
-            ? this.skillEffectiveness.latestInvocationAfter(item.skillId, item.candidateId, item.invokedAt) : undefined,
-        };
-      }), id => this.taskDiagnostics.auxiliaryRequestsForTask(id));
+      () => [], id => this.taskDiagnostics.auxiliaryRequestsForTask(id));
     const byTask = new Map<string, Map<string, typeof activity.runs[number]>>();
     const key = (conversationId: string, generationTaskId: number) => JSON.stringify([conversationId, generationTaskId]);
     for (const run of activity.runs) {
@@ -4004,7 +3962,7 @@ export class AgentService {
     const id = frozen?.id ?? learned?.skillId ?? skill.id ?? basename(directory);
     return createBotComposerSkillAccess({ identity: { botId: context.botId ?? "", shared: !context.botId },
       current: skillId => this.skillsService.getLearnedSkillRevisionSource(skillId),
-      runnable: (skillId, ids) => this.memoryService.learning.isInstalledSkillRunnable(skillId, ids),
+      runnable: () => true,
       scopeAllowed: source => this.learnedSkillScopeAllowed(source, context),
     }).canRead({ id, directory });
   }
@@ -4401,7 +4359,6 @@ export class AgentService {
       this.durableBots?.refreshCompactionPolicy();
     }
     if (previous.memoryEnabled !== nextApp.memoryEnabled) {
-      if (!nextApp.memoryEnabled) this.memoryOrganization?.pauseActive();
       this.sessionLifecycle.invalidateAll();
       this.notifyMemoryChanged({ scope: "settings" });
     }
@@ -4867,26 +4824,6 @@ export class AgentService {
     this.notifyMemoryChanged({ scope: "settings" });
     return result;
   }
-  dismissKernelProjection(id: string, kind: "scenario" | "profile") {
-    const dismissed = this.memoryService.dismissProjection(id, kind);
-    if (!dismissed) throw new Error("投影不存在");
-    this.notifyMemoryChanged({ scope: "settings" });
-    return true;
-  }
-  deleteKernelProjectionRecords(request: import("../../shared/memory-kernel").MemoryProjectionDeleteRequest) {
-    const result = this.memoryService.deleteProjectionRecords(request);
-    this.notifyMemoryChanged({ scope: "settings" });
-    return result;
-  }
-  restoreKernelProjection(id: string) {
-    const restored = this.memoryService.restoreProjection(id);
-    if (!restored) throw new Error("屏蔽记录不存在");
-    this.notifyMemoryChanged({ scope: "settings" });
-    return true;
-  }
-  listKernelDismissedProjections() {
-    return this.memoryService.listDismissedProjections();
-  }
   retryKernelFailedTurns() {
     if (!this.settingsStore.read().memoryEnabled) throw new Error("请先开启记忆再重试提炼");
     const { reset, taskIds } = this.memoryService.retryFailedTurns();
@@ -4906,7 +4843,6 @@ export class AgentService {
     // Clear immediately; a slow model request must not delay a user's deletion.
     const deleted = this.memoryPipeline.turns.deleteAll();
     this.memorySourceEpoch += 1;
-    if (deleted > 0) this.memoryService.cognition.invalidateDotsSources();
     this.notifyMemoryChanged({ scope: "settings" });
     return deleted;
   }
@@ -4917,7 +4853,6 @@ export class AgentService {
     }
     const deleted = this.memoryPipeline.turns.deleteMany(ids);
     if (deleted > 0) {
-      this.memoryService.cognition.invalidateDotsSources();
       this.notifyMemoryChanged({ scope: "settings" });
     }
     return deleted;
@@ -5060,178 +4995,6 @@ export class AgentService {
     // Ordinary tasks are decoupled from automatic DB memory promotion; Dots never promotes.
     if (taskId !== DOTS_TASK_ID || !this.settingsStore.read().memoryEnabled) return { promotedIds: [] };
     return { promotedIds: [] };
-  }
-  kernelMemoryScenarios(limit?: number) { return this.memoryService.listScenarios(limit); }
-  kernelMemoryCoreProfiles(limit?: number) { return this.memoryService.listCoreProfiles(limit); }
-  kernelMemorySkillCandidates(status?: import("../../shared/memory-kernel").MemorySkillCandidateStatus, limit?: number) {
-    return this.memoryService.listSkillCandidates(status, limit);
-  }
-  kernelSkillLearningStatus(): import("../../shared/memory-kernel").MemorySkillLearningStatusDto {
-    const procedures = this.memoryService.list({ kind: "procedure", status: "active", limit: 2000 });
-    const failures = this.db.connection.prepare("SELECT COUNT(*) n FROM memory_turns WHERE extraction_state='failed'").get() as { n: number };
-    const pending = this.db.connection.prepare("SELECT task_id,extraction_state,attempt_count,COUNT(*) n FROM memory_turns WHERE extraction_state IN ('pending','failed') GROUP BY task_id,extraction_state,attempt_count").all() as Array<{ task_id: string; extraction_state: string; attempt_count: number; n: number }>;
-    let retryableFailedTurns = 0;
-    let pendingTurns = 0;
-    for (const row of pending) {
-      if (!this.memoryPipeline.turns.canExtractTask(row.task_id)) continue;
-      if (row.extraction_state === "failed") retryableFailedTurns += Number(row.n);
-      if (row.extraction_state === "pending" || row.attempt_count < 3) pendingTurns += Number(row.n);
-    }
-    const latest = this.db.connection.prepare("SELECT last_error FROM memory_turns WHERE extraction_state='failed' ORDER BY captured_at DESC LIMIT 1").get() as { last_error?: string } | undefined;
-    const blockedSkills: import("../../shared/memory-kernel").MemorySkillLearningStatusDto["blockedSkills"] = [];
-    for (const skill of this.ownedInstalledSkills()) {
-      if (!skill.filePath) continue;
-      const learned = this.skillsService.getLearnedSkillMetadataForFile(skill.filePath);
-      if (!learned) continue;
-      const candidate = this.memoryService.learning.findByInstalledSkillId(learned.skillId);
-      const reason = !candidate ? "来源记忆或审批记录已不存在，请重新学习并审核"
-        : !this.memoryService.learning.isInstalledSkillRunnable(learned.skillId, learned.sourceMemoryIds) ? "来源流程已变化或失效，请审核新候选"
-        : !skill.enabled ? "自动调用尚未启用，可前往技能中心启用" : undefined;
-      if (reason) blockedSkills.push({ id: skill.id, title: skill.name, reason });
-    }
-    return { distillation: this.skillDistillation.status(), procedures: procedures.length, reusableProcedures: procedures.filter((memory) => memory.scopes.some((scope) => scope.scopeType !== "task")).length,
-      failedTurns: Number(failures.n), retryableFailedTurns, pendingTurns, latestError: latest?.last_error?.slice(0, 200), blockedSkills };
-  }
-  deleteKernelSkillHistory(request: import("../../shared/memory-kernel").MemorySkillHistoryDeleteRequest) {
-    const deleted = this.memoryService.deleteSkillHistory(request);
-    this.notifyMemoryChanged({ scope: "settings" });
-    return deleted;
-  }
-  distillKernelSkills(action: "start" | "pause") {
-    if (action === "pause") return this.skillDistillation.pause();
-    if (action !== "start") throw new Error("未知的技能提炼操作");
-    const epoch = this.memorySourceEpoch;
-    let modelPromise: ReturnType<typeof this.resolveCognitionModel> | undefined;
-    return this.skillDistillation.start({
-      enabled: () => !this.memoryDisposed && epoch === this.memorySourceEpoch && this.settingsStore.read().memoryEnabled,
-      scopeStamp: taskId => JSON.stringify([botMemorySource(this.db, taskId), this.memoryService.resolveScopeChain({ taskId }),
-        this.db.getTask(taskId)?.spaceId, this.db.getTask(taskId)?.projectId]),
-      extract: async (turns, enabled, skillBatch) => {
-        const taskId = turns[0].taskId;
-        const bot = botMemorySource(this.db, taskId);
-        const allowed = () => enabled() && (!bot || this.workHostAuthority.isAuthority());
-        if (!allowed()) throw new Error("当前无法读取来源对话，请在拥有该对话的设备继续提炼。");
-        const model = await (modelPromise ??= this.resolveCognitionModel());
-        if (!allowed()) throw new Error("来源对话或归属已改变，提炼已停止。");
-        const task = this.db.getTask(taskId);
-        const settings = createAgentSettingsManager(process.cwd(), getMyBuddyDir());
-        return withModelInvocationSettings(settings, () => this.memoryService.extractAndStore({
-          taskId, spaceId: task?.spaceId ?? undefined, projectBound: Boolean(task?.projectId),
-          sourceTurns: turns, userText: turns[turns.length - 1].userText, assistantText: "",
-          model, modelRuntime: this.modelRuntime!, skillBatch, isEnabled: allowed,
-        })).then(result => {
-          if (!skillBatch.signal.aborted && bot && !this.workHostAuthority.isAuthority()) throw new Error("Bot 对话归属已改变，提炼已暂停。");
-          return result;
-        });
-      },
-    });
-  }
-  refreshKernelMemorySkillCandidates() {
-    const result = this.memoryService.refreshSkillCandidates();
-    this.notifyMemoryChanged({ scope: "settings" });
-    return result;
-  }
-  approveKernelMemorySkillCandidate(id: string) {
-    const candidate = this.memoryService.learning.get(id);
-    if (!candidate) throw new Error(`Skill Candidate 不存在：${id}`);
-    if (!["draft", "ready"].includes(candidate.status)) throw new Error(`Skill Candidate 当前状态不可批准：${candidate.status}`);
-    if (!this.memoryService.learning.isCandidateGrounded(candidate)) throw new Error("Skill Candidate 来源 Procedure 已变化，请刷新后重新批准");
-    const installed = this.skillsService.installLearnedSkill({
-      candidateId: candidate.id,
-      slug: candidate.slug,
-      title: candidate.title,
-      description: candidate.description,
-      instructions: candidate.instructions,
-      sourceMemoryIds: candidate.sourceMemoryIds,
-      scopeType: candidate.scopeType,
-      scopeId: candidate.scopeId,
-    });
-    const updated = this.memoryService.learning.markMaterialized(candidate.id, installed.id);
-    this.notifyMemoryChanged({ scope: "settings" });
-    return updated;
-  }
-  rejectKernelMemorySkillCandidate(id: string) {
-    const updated = this.memoryService.learning.reject(id);
-    this.notifyMemoryChanged({ scope: "settings" });
-    return updated;
-  }
-  kernelSkillEffectiveness(limit?: number, invokedOnly?: boolean) {
-    return this.skillEffectiveness.listRecent(limit, invokedOnly ?? true);
-  }
-  kernelSkillEffectivenessSummary(limit?: number) {
-    return this.skillEffectiveness.summaries(limit);
-  }
-  setKernelSkillFeedback(id: string, kind: import("../../shared/memory-kernel").MemorySkillFeedbackKind | null, note?: string) {
-    const updated = this.skillEffectiveness.setFeedback(id, kind, note);
-    const source = this.skillsService.getLearnedSkillRevisionSource(updated.skillId);
-    if (source) this.skillRevision.refresh(source);
-    this.notifyMemoryChanged({ scope: "settings" });
-    return updated;
-  }
-  kernelSkillRevisionCandidates(status?: import("../../shared/memory-kernel").MemorySkillRevisionStatus, limit?: number) {
-    return this.skillRevision.list(status, limit);
-  }
-  refreshKernelSkillRevisionCandidates() {
-    let evaluated = 0;
-    let created = 0;
-    let staled = 0;
-    let ready = 0;
-    const activeLearned = new Set<string>();
-    for (const skill of this.ownedInstalledSkills()) {
-      const source = this.skillsService.getLearnedSkillRevisionSource(skill.id);
-      if (!source) continue;
-      activeLearned.add(source.skillId);
-      evaluated += 1;
-      const result = this.skillRevision.refresh(source);
-      if (result.created) created += 1;
-      staled += result.staled;
-      if (result.candidate?.status === "ready") ready += 1;
-    }
-    staled += this.skillRevision.staleMissingSkills(activeLearned);
-    this.notifyMemoryChanged({ scope: "settings" });
-    return { evaluated, created, staled, ready };
-  }
-  approveKernelSkillRevisionCandidate(id: string) {
-    const candidate = this.skillRevision.get(id);
-    if (!candidate) throw new Error(`Skill Revision Candidate 不存在：${id}`);
-    const source = this.skillsService.getLearnedSkillRevisionSource(candidate.skillId);
-
-    // Idempotence / crash recovery: file swap may have succeeded immediately before DB status persistence.
-    if (source?.candidateId === candidate.id && source.description === candidate.proposedDescription && source.instructions === candidate.proposedInstructions) {
-      const recovered = candidate.status === "materialized"
-        ? candidate
-        : this.skillRevision.markMaterialized(id, candidate.id, source.version);
-      const installed = this.ownedInstalledSkills().find((skill) => skill.id === candidate.skillId || skill.name === candidate.skillId);
-      if (!installed) throw new Error(`已物化 Skill 不可见：${candidate.skillId}`);
-      return { candidate: recovered, skill: installed };
-    }
-
-    if (candidate.status !== "ready") throw new Error(`Skill Revision Candidate 当前状态不可批准：${candidate.status}`);
-    if (!source || source.candidateId !== candidate.baseCandidateId || source.contentHash !== candidate.baseContentHash) {
-      this.skillRevision.markStale(id);
-      throw new Error("当前 learned Skill 已发生变化，Revision Candidate 已标记 stale；请刷新后重新评估");
-    }
-    const version = bumpSkillPatchVersion(source.version);
-    const installed = this.skillsService.installLearnedSkill({
-      candidateId: candidate.id,
-      supersedesCandidateId: source.candidateId,
-      version,
-      slug: candidate.skillId,
-      title: candidate.title,
-      description: candidate.proposedDescription,
-      instructions: candidate.proposedInstructions,
-      sourceMemoryIds: candidate.sourceMemoryIds,
-      scopeType: source.scopeType,
-      scopeId: source.scopeId,
-    });
-    const updated = this.skillRevision.markMaterialized(id, candidate.id, version);
-    this.notifyMemoryChanged({ scope: "settings" });
-    return { candidate: updated, skill: installed };
-  }
-  rejectKernelSkillRevisionCandidate(id: string) {
-    const updated = this.skillRevision.reject(id);
-    this.notifyMemoryChanged({ scope: "settings" });
-    return updated;
   }
   reindexKernelMemory(limit?: number) { return this.memoryService.reindexSemantic(limit); }
 
@@ -6038,7 +5801,6 @@ export class AgentService {
       this.conversationInteractions.cancelExecution(turn.executionId, "排队执行已取消");
     }
     this.runtimeSnapshots.abortRunningForTask(taskId);
-    this.skillEffectiveness.abortPendingForTask(taskId);
     this.loadoutObservations.abortPendingForTask(taskId);
     // 先让所有尚在预处理/等待入队的旧请求失效，再清 SDK 队列；否则它们可能在
     // abort 完成后重新入队，导致“停止/引导”之后旧的继续任务再次执行。
@@ -6260,8 +6022,6 @@ export class AgentService {
     this.memoryDisposed = true;
     for (const timer of this.memoryBatchTimers.values()) clearTimeout(timer);
     this.memoryBatchTimers.clear();
-    this.skillDistillation.pause();
-    this.memoryOrganization?.pauseActive();
     this.pendingMemoryTurns.clear();
     this.flushDeltaPatches();
     this.sessionLifecycle.disposeAll();
@@ -6445,105 +6205,6 @@ export class AgentService {
           }
         : undefined,
     });
-  }
-
-  /** Serialize manual cognition runs on the same queue used by memory writes. */
-  private queueCognitionRun<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.memoryCognitionQueue.then(work);
-    this.memoryCognitionQueue = run.then(() => undefined, () => undefined);
-    return run;
-  }
-
-  private async resolveCognitionModel(): Promise<NonNullable<AgentSession["model"]>> {
-    if (!this.modelRuntime) throw new Error("ModelRuntime 未初始化");
-    const modelId = this.settingsStore.read().defaultModelId;
-    const model = modelId ? await this.resolveEnabledModel(modelId) : undefined;
-    if (!model) throw new Error("请在模型设置中选择已启用的默认模型，再使用 AI 提炼或整理。");
-    return model;
-  }
-
-  private getMemoryOrganization(): Promise<MemoryOrganizationService> {
-    if (this.memoryOrganization) return Promise.resolve(this.memoryOrganization);
-    if (!this.memoryOrganizationLoading) {
-      this.memoryOrganizationLoading = import("../memory/MemoryOrganizationService").then(({ MemoryOrganizationService }) => {
-        this.memoryOrganization = new MemoryOrganizationService(this.db, this.memoryService, () => {
-          if (!this.memoryDisposed) this.notifyMemoryChanged({ scope: "settings" });
-        });
-        return this.memoryOrganization;
-      }).catch((error) => {
-        this.memoryOrganizationLoading = null;
-        throw error;
-      });
-    }
-    return this.memoryOrganizationLoading;
-  }
-
-  async kernelMemoryOrganization() { return (await this.getMemoryOrganization()).latest(); }
-  async startKernelMemoryOrganization(resumeId?: string) {
-    const model = await this.resolveCognitionModel();
-    const runtime = this.modelRuntime!;
-    const settings = createAgentSettingsManager(process.cwd(), getMyBuddyDir());
-    const org = await this.getMemoryOrganization();
-    return withModelInvocationSettings(settings, () => org.start({
-      model, modelRuntime: runtime,
-      isEnabled: () => !this.memoryDisposed && this.settingsStore.read().memoryEnabled,
-    }, resumeId));
-  }
-  async pauseKernelMemoryOrganization(id: string) { return (await this.getMemoryOrganization()).pause(id); }
-  async applyKernelMemoryOrganization(id: string) { return (await this.getMemoryOrganization()).apply(id); }
-  async undoKernelMemoryOrganization(id: string) { return (await this.getMemoryOrganization()).undo(id); }
-  async dismissKernelMemoryOrganization(id: string) { return (await this.getMemoryOrganization()).dismiss(id); }
-
-  async generateKernelL2Proposals() {
-    const generation = this.memoryService.cognition.generationVersion("scenario");
-    const model = await this.resolveCognitionModel();
-    const runtime = this.modelRuntime!;
-    const result = await this.queueCognitionRun(() => this.memoryService.cognition.generateL2({
-      includeAllScopes: true,
-      modelRuntime: runtime,
-      model,
-      isEnabled: () => !this.memoryDisposed && this.settingsStore.read().memoryEnabled
-        && generation === this.memoryService.cognition.generationVersion("scenario"),
-    }));
-    this.notifyMemoryChanged({ scope: "settings" });
-    return result;
-  }
-
-  async generateKernelL3Proposals() {
-    const generation = this.memoryService.cognition.generationVersion("profile");
-    const model = await this.resolveCognitionModel();
-    const runtime = this.modelRuntime!;
-    const result = await this.queueCognitionRun(() => this.memoryService.cognition.generateL3({
-      includeAllScopes: true,
-      modelRuntime: runtime,
-      model,
-      isEnabled: () => !this.memoryDisposed && this.settingsStore.read().memoryEnabled
-        && generation === this.memoryService.cognition.generationVersion("profile"),
-    }));
-    this.notifyMemoryChanged({ scope: "settings" });
-    return result;
-  }
-
-  listKernelProjectionProposals() {
-    return this.memoryService.listProjectionProposals();
-  }
-
-  approveKernelProjectionProposal(id: string) {
-    if (!this.memoryService.approveProjectionProposal(id)) throw new Error("提案不存在或已处理");
-    this.notifyMemoryChanged({ scope: "settings" });
-    return true;
-  }
-
-  rejectKernelProjectionProposal(id: string) {
-    if (!this.memoryService.rejectProjectionProposal(id)) throw new Error("提案不存在或已处理");
-    this.notifyMemoryChanged({ scope: "settings" });
-    return true;
-  }
-
-  restoreKernelProjectionProposal(id: string) {
-    if (!this.memoryService.restoreProjectionProposal(id)) throw new Error("提案不存在或未拒绝");
-    this.notifyMemoryChanged({ scope: "settings" });
-    return true;
   }
 
   private nativeReasoningLevel(model: NonNullable<AgentSession["model"]>, preference: ModelReasoningPreferenceDto): Parameters<SettingsManager["setModelThinkingLevel"]>[2] | undefined {

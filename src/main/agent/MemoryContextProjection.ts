@@ -104,8 +104,8 @@ export function projectMemoryContext(
   };
   if (!budget) return result;
   const header = isDots
-    ? "历史记忆证据：L1 是事实来源，L2/L3 是仍有依据的派生视图；本轮明确指令优先。明确提及项目或工作空间时，先应用该范围的例外，再采用其他默认偏好。"
-    : "历史记忆证据：L1 是事实来源，L2/L3 是经审批且仍有依据的派生视图；本轮明确指令优先。";
+    ? "历史记忆证据：L1 是事实来源；本轮明确指令优先。明确提及项目或工作空间时，先应用该范围的例外，再采用其他默认偏好。"
+    : "历史记忆证据：L1 是事实来源；本轮明确指令优先。";
   const optionalDotsViews: MemoryEvidenceBlock[] = [];
   const lines: string[] = [];
   // UTF-8 byte budget is conservative for tokens, including labels and separators.
@@ -118,15 +118,6 @@ export function projectMemoryContext(
     return true;
   };
   const chain = memory.resolveScopeChain(input);
-  // Use the same authoritative Work/Bot scope for derived views and L1 recall.
-  // Passing taskId here would let cognition fall back to unrelated UI task metadata.
-  const sources = memory.cognition.getContextSources({
-    taskId: isDots && chain.some(scope => scope.scopeType === "task" && scope.scopeId === DOTS_TASK_ID)
-      ? DOTS_TASK_ID : undefined,
-    projectId: chain.find(scope => scope.scopeType === "project")?.scopeId,
-    workspaceId: chain.find(scope => scope.scopeType === "workspace")?.scopeId,
-  });
-  const allowedScopes = new Set(chain.map(scope => `${scope.scopeType}:${scope.scopeId ?? ""}`));
   const now = Date.now();
   const visibility = new Map<string, boolean>();
   const overriddenDefaults = new Set<string>();
@@ -162,12 +153,7 @@ export function projectMemoryContext(
     const defaultId = exception.metadata.dotsOverrides;
     if (typeof defaultId === "string" && defaultId !== exception.id) overriddenDefaults.add(defaultId);
   }
-  const scenarios = sources.scenarios.filter((scenario) => allowedScopes.has(`${scenario.scopeType}:${scenario.scopeId ?? ""}`)
-    && scenario.sourceMemoryIds.length > 0 && scenario.sourceMemoryIds.every(visible));
-  const byScenario = new Map(scenarios.map((scenario) => [scenario.id, scenario]));
-  const coveredAtoms = new Set<string>();
   const dynamicProfileSourceIds = new Set<string>();
-  const coveredScenarios = new Set<string>();
   const versionById = new Map<string, number>();
   const latestRevision = (id: string) => {
     const known = versionById.get(id);
@@ -178,38 +164,6 @@ export function projectMemoryContext(
   };
   const sourceVersions = (ids: string[]) => ids.map(id => ({ id, revision: latestRevision(id) }));
   const revisions = (sources: MemoryEvidenceBlock["sources"]) => sources.map(({ id, revision }) => `${id}@${revision}`).join(",");
-  const derivedLimit = (kind: "scenario" | "profile", body: string) => {
-    const configured = dotsLimits?.[kind === "scenario" ? "scenarioChars" : "profileChars"];
-    if (configured === undefined) return undefined;
-    const selected = Math.min(configured, body.length);
-    return selected === Math.min(LEGACY_DERIVED_MEMORY_CHARS[kind], body.length) ? undefined : selected;
-  };
-  // Only use a derived view if all of its grounding remains visible. Deduplication
-  // follows source IDs, never similarity or untraceable paraphrase heuristics.
-  // When the caller can only admit versioned L1 references (includeDerivedViews=false),
-  // skip derived views so they neither consume budget nor suppress their underlying L1 atoms.
-  if (includeDerivedViews) for (const profile of sources.profiles) {
-    if (dotsLimits?.profileChars === 0) break;
-    if (!allowedScopes.has(`${profile.scopeType}:${profile.scopeId ?? ""}`)) continue;
-    if (!profile.sourceScenarioIds.every((id) => byScenario.has(id))) continue;
-    const atomIds = [...new Set(profile.sourceScenarioIds.flatMap((id) => byScenario.get(id)!.sourceMemoryIds))];
-    if (!atomIds.length || atomIds.every((id) => coveredAtoms.has(id))) continue;
-    const grounding = sourceVersions(atomIds);
-    const derivedContentChars = derivedLimit("profile", profile.content);
-    const line = renderDerivedMemoryEvidence("profile", { ...profile, body: profile.content }, grounding, derivedContentChars);
-    const block = { id: `profile:${profile.id}`, revision: revisions(grounding), text: line,
-      sources: grounding, scenarioIds: [...profile.sourceScenarioIds], profileIds: [profile.id], derivedContentChars };
-    if (isDots) {
-      optionalDotsViews.push(block);
-      continue;
-    }
-    if (push(line)) {
-      result.blocks.push(block);
-      result.profileIds!.push(profile.id);
-      profile.sourceScenarioIds.forEach((id) => coveredScenarios.add(id));
-      atomIds.forEach((id) => coveredAtoms.add(id));
-    }
-  }
   const dynamicProfile = dotsLimits?.profileChars === 0 ? undefined : buildDynamicWorkingProfile({
     memory,
     request: input,
@@ -287,27 +241,6 @@ export function projectMemoryContext(
       statuses: ["active"], limit: 6 }).filter(hit => visible(hit.memory.id)) : [];
   const hits = [...exceptionHits, ...(workPreferences?.slice(0, BOT_PREFERENCE_BASELINE_LIMIT) ?? []), ...botBaseline, ...sharedBaseline, ...episodeBaseline, ...queried, ...projectBaseline, ...workingStateHits];
   const relevantIds = queriedIds;
-  if (includeDerivedViews) for (const scenario of scenarios) {
-    if (dotsLimits?.scenarioChars === 0) break;
-    if (coveredScenarios.has(scenario.id)) continue;
-    if (input.query?.trim() && !scenario.sourceMemoryIds.some((id) => relevantIds.has(id))) continue;
-    if (scenario.sourceMemoryIds.every((id) => coveredAtoms.has(id))) continue;
-    const grounding = sourceVersions(scenario.sourceMemoryIds);
-    const derivedContentChars = derivedLimit("scenario", scenario.summary);
-    const line = renderDerivedMemoryEvidence("scenario", { ...scenario, body: scenario.summary }, grounding, derivedContentChars);
-    const block = { id: `scenario:${scenario.id}`, revision: revisions(grounding), text: line,
-      sources: grounding, scenarioIds: [scenario.id], profileIds: [], derivedContentChars };
-    if (isDots) {
-      optionalDotsViews.push(block);
-      continue;
-    }
-    if (push(line)) {
-      result.blocks.push(block);
-      result.scenarioIds!.push(scenario.id);
-      coveredScenarios.add(scenario.id);
-      scenario.sourceMemoryIds.forEach((id) => coveredAtoms.add(id));
-    }
-  }
   const delegatedHits: MemorySearchHit[] = [];
   for (const { id, revision } of delegatedSources.slice(0, 8)) {
     const record = input.taskId && memory.currentDelegationSource(input.taskId, id, revision);
@@ -319,7 +252,7 @@ export function projectMemoryContext(
   const ordered: typeof decorated = [];
   const add = (entry: typeof decorated[number]) => {
     if (input.excludeIds?.has(entry.hit.memory.id)) return;
-    if (picked.has(entry.hit.memory.id) || (coveredAtoms.has(entry.hit.memory.id) && !preferenceIds.has(entry.hit.memory.id))) return;
+    if (picked.has(entry.hit.memory.id)) return;
     picked.add(entry.hit.memory.id);
     ordered.push(entry);
   };
@@ -375,14 +308,11 @@ export function projectMemoryContext(
     result.blocks.push(block);
     result.profileIds!.push(...block.profileIds);
     if (!block.profileIds.length) result.scenarioIds!.push(...block.scenarioIds);
-    block.scenarioIds.forEach(id => coveredScenarios.add(id));
-    block.sources.forEach(({ id }) => coveredAtoms.add(id));
   }
   if (lines.length) result.text = [header, ...lines].join("\n");
   result.includedChars = result.text.length;
-  const sourceIds = [...new Set([...coveredAtoms, ...dynamicProfileSourceIds, ...result.items.map((item) => item.id)])];
+  const sourceIds = [...new Set([...dynamicProfileSourceIds, ...result.items.map((item) => item.id)])];
   result.sourceRevisions = sourceVersions(sourceIds);
-  result.groundingScenarioIds = [...coveredScenarios];
   if (workPreferences) {
     const currentSources = result.sourceRevisions.filter(source => preferenceIds.has(source.id)
       && result.items.some(item => item.id === source.id));

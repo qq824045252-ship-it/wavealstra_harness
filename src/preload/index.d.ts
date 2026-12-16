@@ -9,8 +9,7 @@ import type { DotsRenewalApi } from "../shared/dots-renewals";
 import type { BrowserOpenOptions, BrowserTabInfo, BrowserTabsState } from "../shared/browser-tabs";
 import type { BrowserConsoleEventDto, BrowserConsoleSnapshotDto, BrowserConsoleTarget } from "../shared/browser-console";
 import type { ArchivedContentDeletionRequest, ArchivedContentDeletionResult, TrashedTaskDto } from "../shared/archive-deletion";
-import type { MemoryCandidateDto, MemoryCoreProfileDto, MemoryCreateRequest, MemoryDismissedProjectionDto, MemoryKernelStats, MemoryListRequest, MemoryProjectionProposalDto, MemoryRecordDto, MemoryRevisionDto, MemoryScenarioDto, MemoryScopeType, MemorySearchHit, MemorySearchRequest, MemoryTurnDto, MemoryTurnListRequest, MemorySkillCandidateDto, MemorySkillCandidateStatus, MemorySkillEffectivenessDto, MemorySkillEffectivenessSummaryDto, MemorySkillFeedbackKind, MemorySkillRevisionCandidateDto, MemorySkillRevisionStatus, MemoryUpdateRequest } from "../shared/memory-kernel";
-import type { MemoryGatewayAccessGrantDto, MemoryGatewayConfigureRequest, MemoryGatewayCreateGrantRequest, MemoryGatewayIssuedGrantDto, MemoryGatewayStatusDto, MemoryGatewayUpdateGrantRequest } from "../shared/memory-gateway";
+import type { MemoryCandidateDto, MemoryCreateRequest, MemoryKernelStats, MemoryListRequest, MemoryRecordDto, MemoryRevisionDto, MemoryScopeType, MemorySearchHit, MemorySearchRequest, MemoryTurnDto, MemoryTurnListRequest, MemoryUpdateRequest } from "../shared/memory-kernel";
 import type { RemoteCloudflaredStatus, RemoteConfigureRequest, RemoteDeviceSummary, RemotePairingSession, RemoteStatus } from "../shared/remote-access";
 import type { NotificationChangedEvent, NotificationDto, NotificationListRequest } from "../shared/notification";
 import type { ExternalAgentDescriptorDto, ExternalAgentHistoryDto, ExternalAgentId, ExternalAgentPromptRequest, ExternalAgentPromptResult, ExternalAgentResolvePermissionRequest, ExternalAgentRunDto, ExternalAgentSetConfigOptionRequest, ExternalAgentTestResultDto, ExternalAgentUiEvent } from "../shared/external-agent";
@@ -497,15 +496,6 @@ export interface PreloadApi {
   enhance: {
     prompt: (req: EnhancePromptRequest) => Promise<EnhancePromptResult>;
   };
-  memoryGateway: {
-    status: () => Promise<MemoryGatewayStatusDto>;
-    configure: (request: MemoryGatewayConfigureRequest) => Promise<MemoryGatewayStatusDto>;
-    listGrants: () => Promise<MemoryGatewayAccessGrantDto[]>;
-    createGrant: (request: MemoryGatewayCreateGrantRequest) => Promise<MemoryGatewayIssuedGrantDto>;
-    updateGrant: (request: MemoryGatewayUpdateGrantRequest) => Promise<MemoryGatewayAccessGrantDto>;
-    rotateGrant: (id: string) => Promise<MemoryGatewayIssuedGrantDto>;
-    deleteGrant: (id: string) => Promise<void>;
-  };
   remoteAccess: {
     status: () => Promise<RemoteStatus>;
     configure: (request: RemoteConfigureRequest) => Promise<RemoteStatus>;
@@ -523,12 +513,6 @@ export interface PreloadApi {
   nativeImprovement: import("../shared/native-improvement").NativeImprovementApi;
   materialRetrieval: import("../shared/materialRetrieval").MaterialRetrievalApi;
   memory: {
-    organization: () => Promise<import("../shared/memory-organization").MemoryOrganizationRun | null>;
-    startOrganization: (resumeId?: string) => Promise<import("../shared/memory-organization").MemoryOrganizationRun>;
-    pauseOrganization: (id: string) => Promise<import("../shared/memory-organization").MemoryOrganizationRun>;
-    applyOrganization: (id: string) => Promise<import("../shared/memory-organization").MemoryOrganizationRun>;
-    undoOrganization: (id: string) => Promise<import("../shared/memory-organization").MemoryOrganizationRun>;
-    dismissOrganization: (id: string) => Promise<import("../shared/memory-organization").MemoryOrganizationRun>;
     list: (request?: MemoryListRequest | number) => Promise<MemoryRecordDto[]>;
     turns: (request?: MemoryTurnListRequest) => Promise<MemoryTurnDto[]>;
     getTurn: (id: string) => Promise<MemoryTurnDto | undefined>;
@@ -545,37 +529,11 @@ export interface PreloadApi {
     detachScope: (id: string, scopeType: MemoryScopeType, scopeId?: string) => Promise<{ detached: boolean; forgotten: boolean }>;
     retryFailedTurns: () => Promise<number>;
     extractPendingTurns: () => Promise<import("../shared/memory-kernel").MemoryExtractionRunResult>;
-    dismissProjection: (id: string, kind: "scenario" | "profile") => Promise<boolean>;
-    deleteProjectionRecords: (request: import("../shared/memory-kernel").MemoryProjectionDeleteRequest) => Promise<import("../shared/memory-kernel").MemoryProjectionDeleteResult>;
-    restoreProjection: (id: string) => Promise<boolean>;
-    dismissedProjections: () => Promise<MemoryDismissedProjectionDto[]>;
-    generateL2Proposals: () => Promise<{ completed: boolean; scopesProcessed: number; outputs: number }>;
-    generateL3Proposals: () => Promise<{ completed: boolean; scopesProcessed: number; outputs: number }>;
-    projectionProposals: () => Promise<MemoryProjectionProposalDto[]>;
-    approveProjectionProposal: (id: string) => Promise<boolean>;
-    rejectProjectionProposal: (id: string) => Promise<boolean>;
-    restoreProjectionProposal: (id: string) => Promise<boolean>;
     history: (id: string) => Promise<MemoryRevisionDto[]>;
     candidates: (status?: MemoryCandidateDto["status"], limit?: number) => Promise<MemoryCandidateDto[]>;
     resolveCandidate: (id: string, decision: "approve" | "reject") => Promise<{ status: "committed" | "rejected" | "needs_review"; memoryId?: string }>;
     stats: () => Promise<MemoryKernelStats>;
     mountedContext: (taskId: string) => Promise<import("../shared/memory-kernel").MountedMemoryContextDto>;
-    scenarios: (limit?: number) => Promise<MemoryScenarioDto[]>;
-    coreProfiles: (limit?: number) => Promise<MemoryCoreProfileDto[]>;
-    skillCandidates: (status?: MemorySkillCandidateStatus, limit?: number) => Promise<MemorySkillCandidateDto[]>;
-    skillLearningStatus: () => Promise<import("../shared/memory-kernel").MemorySkillLearningStatusDto>;
-    deleteSkillHistory: (request: import("../shared/memory-kernel").MemorySkillHistoryDeleteRequest) => Promise<number>;
-    distillSkills: (action: "start" | "pause") => Promise<import("../shared/memory-kernel").SkillDistillationProgress | undefined>;
-    refreshSkillCandidates: () => Promise<{ evaluated: number; created: number; updated: number; staled: number; ready: number }>;
-    approveSkillCandidate: (id: string) => Promise<MemorySkillCandidateDto>;
-    rejectSkillCandidate: (id: string) => Promise<MemorySkillCandidateDto>;
-    skillEffectiveness: (limit?: number, invokedOnly?: boolean) => Promise<MemorySkillEffectivenessDto[]>;
-    skillEffectivenessSummary: (limit?: number) => Promise<MemorySkillEffectivenessSummaryDto[]>;
-    setSkillFeedback: (id: string, kind: MemorySkillFeedbackKind | null, note?: string) => Promise<MemorySkillEffectivenessDto>;
-    skillRevisionCandidates: (status?: MemorySkillRevisionStatus, limit?: number) => Promise<MemorySkillRevisionCandidateDto[]>;
-    refreshSkillRevisionCandidates: () => Promise<{ evaluated: number; created: number; staled: number; ready: number }>;
-    approveSkillRevisionCandidate: (id: string) => Promise<{ candidate: MemorySkillRevisionCandidateDto; skill: SkillDto }>;
-    rejectSkillRevisionCandidate: (id: string) => Promise<MemorySkillRevisionCandidateDto>;
     reindexSemantic: (limit?: number) => Promise<import("../shared/memory-kernel").MemoryIndexResult>;
   };
   db: {

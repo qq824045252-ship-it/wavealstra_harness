@@ -263,11 +263,6 @@ import { BlueprintInstantiationPlanner } from "./blueprint/BlueprintInstantiatio
 import { BlueprintService } from "./blueprint/BlueprintService";
 import { MemoryService } from "./memory/MemoryService";
 import { SagSourceHooks } from "./memory/sag";
-import { MemoryGatewayController } from "./memory/MemoryGatewayController";
-import { ExternalCliMemoryBridge } from "./memory/ExternalCliMemoryBridge";
-import { ensureExternalCliMemoryAssets } from "./memory/ExternalCliMemoryAssets";
-import { MemoryGatewayIpc, type MemoryGatewayConfigureRequest, type MemoryGatewayCreateGrantRequest, type MemoryGatewayUpdateGrantRequest } from "../shared/memory-gateway";
-import { MemoryOrganizationIpc } from "../shared/memory-organization";
 import { MemoryIpc, type MemoryCreateRequest, type MemorySearchRequest, type MemoryScopeType, type MemoryUpdateRequest } from "../shared/memory-kernel";
 import type { GatewayService } from "./gateway/GatewayService";
 import {
@@ -422,8 +417,6 @@ let gatewayService: GatewayService | undefined;
 let gatewayServiceLoading: Promise<GatewayService> | null = null;
 const dotsImBuffer = new ImMessageBuffer();
 let gatewayRestoreScheduled = false;
-let memoryGatewayController: MemoryGatewayController | null = null;
-let externalCliMemoryBridge: ExternalCliMemoryBridge | null = null;
 let remoteAccessController: RemoteAccessController | null = null;
 let trayService: TrayService;
 let notificationService: NotificationService;
@@ -2208,19 +2201,9 @@ function registerIpc(): void {
   ipcMain.handle(AgentIpc.updateAppSettings, async (_e, partial) => {
     if (partial && "gatewayBotBindings" in partial) throw new Error("渠道个人助理绑定已移除");
     const {
-      memoryGatewayEnabled, memoryGatewayWriteEnabled, memoryGatewayPort,
       remoteAccessEnabled, remoteAccessPort, remoteAccessBaseUrl,
       ...ordinary
     } = partial;
-    const hasGatewayChange = memoryGatewayEnabled !== undefined || memoryGatewayWriteEnabled !== undefined || memoryGatewayPort !== undefined;
-    if (hasGatewayChange) {
-      if (!memoryGatewayController) throw new Error("Memory Gateway 未初始化");
-      await memoryGatewayController.configure({
-        enabled: memoryGatewayEnabled,
-        writeEnabled: memoryGatewayWriteEnabled,
-        port: memoryGatewayPort,
-      });
-    }
     const hasRemoteChange = remoteAccessEnabled !== undefined || remoteAccessPort !== undefined || remoteAccessBaseUrl !== undefined;
     if (hasRemoteChange) {
       if (!remoteAccessController) throw new Error("Remote Access 未初始化");
@@ -2232,31 +2215,6 @@ function registerIpc(): void {
     trayService?.setCloseToTray(next.closeToTray !== false);
     trayService?.refreshMenu();
     return next;
-  });
-  ipcMain.handle(MemoryGatewayIpc.status, () => {
-    if (!memoryGatewayController) throw new Error("Memory Gateway 未初始化");
-    return memoryGatewayController.status();
-  });
-  ipcMain.handle(MemoryGatewayIpc.configure, async (_e, request: MemoryGatewayConfigureRequest) => {
-    if (!memoryGatewayController) throw new Error("Memory Gateway 未初始化");
-    return memoryGatewayController.configure(request);
-  });
-  ipcMain.handle(MemoryGatewayIpc.listGrants, () => memoryGatewayController?.listGrants() ?? []);
-  ipcMain.handle(MemoryGatewayIpc.createGrant, (_e, request: MemoryGatewayCreateGrantRequest) => {
-    if (!memoryGatewayController) throw new Error("Memory Gateway 未初始化");
-    return memoryGatewayController.createGrant(request);
-  });
-  ipcMain.handle(MemoryGatewayIpc.updateGrant, (_e, request: MemoryGatewayUpdateGrantRequest) => {
-    if (!memoryGatewayController) throw new Error("Memory Gateway 未初始化");
-    return memoryGatewayController.updateGrant(request);
-  });
-  ipcMain.handle(MemoryGatewayIpc.rotateGrant, (_e, id: string) => {
-    if (!memoryGatewayController) throw new Error("Memory Gateway 未初始化");
-    return memoryGatewayController.rotateGrant(id);
-  });
-  ipcMain.handle(MemoryGatewayIpc.deleteGrant, (_e, id: string) => {
-    if (!memoryGatewayController) throw new Error("Memory Gateway 未初始化");
-    memoryGatewayController.deleteGrant(id);
   });
   ipcMain.handle(AgentIpc.getDiskSpace, () => agentService.getDiskSpace());
   ipcMain.handle(AgentIpc.listUserFonts, () => agentService.listUserFonts());
@@ -2866,13 +2824,6 @@ function registerIpc(): void {
     }
   });
 
-  // Unified Memory Kernel IPC (single truth for Global/Workspace/Project/Task).
-  ipcMain.handle(MemoryOrganizationIpc.latest, () => agentService.kernelMemoryOrganization());
-  ipcMain.handle(MemoryOrganizationIpc.start, (_e, resumeId?: string) => agentService.startKernelMemoryOrganization(resumeId));
-  ipcMain.handle(MemoryOrganizationIpc.pause, (_e, id: string) => agentService.pauseKernelMemoryOrganization(id));
-  ipcMain.handle(MemoryOrganizationIpc.apply, (_e, id: string) => agentService.applyKernelMemoryOrganization(id));
-  ipcMain.handle(MemoryOrganizationIpc.undo, (_e, id: string) => agentService.undoKernelMemoryOrganization(id));
-  ipcMain.handle(MemoryOrganizationIpc.dismiss, (_e, id: string) => agentService.dismissKernelMemoryOrganization(id));
   ipcMain.handle(MemoryIpc.list, (_e, request?: import("../shared/memory-kernel").MemoryListRequest | number) => agentService.listKernelMemory(request));
   ipcMain.handle(MemoryIpc.turns, (_e, request?: import("../shared/memory-kernel").MemoryTurnListRequest) => agentService.listKernelMemoryTurns(request));
   ipcMain.handle(MemoryIpc.getTurn, (_e, id: string) => agentService.getKernelMemoryTurn(id));
@@ -2889,23 +2840,10 @@ function registerIpc(): void {
   ipcMain.handle(MemoryIpc.turnTasks, () => agentService.kernelMemoryTurnTasks());
   ipcMain.handle(MemoryIpc.deleteAllTurns, () => agentService.deleteAllKernelMemoryTurns());
   ipcMain.handle(MemoryIpc.deleteTurns, (_e, ids: string[]) => agentService.deleteKernelMemoryTurns(ids));
-  ipcMain.handle(MemoryIpc.dismissProjection, (_e, id: string, kind: "scenario" | "profile") => agentService.dismissKernelProjection(id, kind));
-  ipcMain.handle(MemoryIpc.deleteProjectionRecords, (_e, request: import("../shared/memory-kernel").MemoryProjectionDeleteRequest) => agentService.deleteKernelProjectionRecords(request));
-  ipcMain.handle(MemoryIpc.restoreProjection, (_e, id: string) => agentService.restoreKernelProjection(id));
-  ipcMain.handle(MemoryIpc.dismissedProjections, () => agentService.listKernelDismissedProjections());
-  ipcMain.handle(MemoryIpc.generateL2Proposals, () => agentService.generateKernelL2Proposals());
-  ipcMain.handle(MemoryIpc.generateL3Proposals, () => agentService.generateKernelL3Proposals());
-  ipcMain.handle(MemoryIpc.projectionProposals, () => agentService.listKernelProjectionProposals());
-  ipcMain.handle(MemoryIpc.approveProjectionProposal, (_e, id: string) => agentService.approveKernelProjectionProposal(id));
-  ipcMain.handle(MemoryIpc.rejectProjectionProposal, (_e, id: string) => agentService.rejectKernelProjectionProposal(id));
-  ipcMain.handle(MemoryIpc.restoreProjectionProposal, (_e, id: string) => agentService.restoreKernelProjectionProposal(id));
   ipcMain.handle(MemoryIpc.history, (_e, id: string) => agentService.kernelMemoryHistory(id));
   ipcMain.handle(MemoryIpc.candidates, (_e, status?: import("../shared/memory-kernel").MemoryCandidateDto["status"], limit?: number) => agentService.kernelMemoryCandidates(status, limit));
   ipcMain.handle(MemoryIpc.resolveCandidate, (_e, id: string, decision: "approve" | "reject") => agentService.resolveKernelMemoryCandidate(id, decision));
   ipcMain.handle(MemoryIpc.stats, () => agentService.kernelMemoryStats());
-  ipcMain.handle(MemoryIpc.scenarios, (_e, limit?: number) => agentService.kernelMemoryScenarios(limit));
-  ipcMain.handle(MemoryIpc.coreProfiles, (_e, limit?: number) => agentService.kernelMemoryCoreProfiles(limit));
-  ipcMain.handle(MemoryIpc.skillCandidates, (_e, status?: import("../shared/memory-kernel").MemorySkillCandidateStatus, limit?: number) => agentService.kernelMemorySkillCandidates(status, limit));
   ipcMain.handle(AnswerRoutingIpc.list, () => agentService.answerRouting.list());
   ipcMain.handle(NativeHooksIpc.list, () => agentService.nativeHooks.list());
   ipcMain.handle(NativeImprovementIpc.report, () => agentService.nativeImprovement.report());
@@ -2946,19 +2884,6 @@ function registerIpc(): void {
   ipcMain.handle(AnswerRoutingIpc.versions, (_e, id) => agentService.answerRouting.versions(id));
   ipcMain.handle(AnswerRoutingIpc.restore, (_e, id, revision) => agentService.answerRouting.restore(id, revision));
   ipcMain.handle(AnswerRoutingIpc.suggest, (_e, teaching, question, answer) => agentService.suggestAnswerRule(teaching, question, answer));
-  ipcMain.handle(MemoryIpc.skillLearningStatus, () => agentService.kernelSkillLearningStatus());
-  ipcMain.handle(MemoryIpc.deleteSkillHistory, (_e, request: import("../shared/memory-kernel").MemorySkillHistoryDeleteRequest) => agentService.deleteKernelSkillHistory(request));
-  ipcMain.handle(MemoryIpc.distillSkills, (_e, action: "start" | "pause") => agentService.distillKernelSkills(action));
-  ipcMain.handle(MemoryIpc.refreshSkillCandidates, () => agentService.refreshKernelMemorySkillCandidates());
-  ipcMain.handle(MemoryIpc.approveSkillCandidate, (_e, id: string) => agentService.approveKernelMemorySkillCandidate(id));
-  ipcMain.handle(MemoryIpc.rejectSkillCandidate, (_e, id: string) => agentService.rejectKernelMemorySkillCandidate(id));
-  ipcMain.handle(MemoryIpc.skillEffectiveness, (_e, limit?: number, invokedOnly?: boolean) => agentService.kernelSkillEffectiveness(limit, invokedOnly));
-  ipcMain.handle(MemoryIpc.skillEffectivenessSummary, (_e, limit?: number) => agentService.kernelSkillEffectivenessSummary(limit));
-  ipcMain.handle(MemoryIpc.setSkillFeedback, (_e, id: string, kind: import("../shared/memory-kernel").MemorySkillFeedbackKind | null, note?: string) => agentService.setKernelSkillFeedback(id, kind, note));
-  ipcMain.handle(MemoryIpc.skillRevisionCandidates, (_e, status?: import("../shared/memory-kernel").MemorySkillRevisionStatus, limit?: number) => agentService.kernelSkillRevisionCandidates(status, limit));
-  ipcMain.handle(MemoryIpc.refreshSkillRevisionCandidates, () => agentService.refreshKernelSkillRevisionCandidates());
-  ipcMain.handle(MemoryIpc.approveSkillRevisionCandidate, (_e, id: string) => agentService.approveKernelSkillRevisionCandidate(id));
-  ipcMain.handle(MemoryIpc.rejectSkillRevisionCandidate, (_e, id: string) => agentService.rejectKernelSkillRevisionCandidate(id));
   ipcMain.handle(MemoryIpc.reindexSemantic, (_e, limit?: number) => agentService.reindexKernelMemory(limit));
   ipcMain.handle(MemoryIpc.mountedContext, (_e, taskId: string) => agentService.getMountedMemories(taskId));
 
@@ -3235,58 +3160,10 @@ function registerIpc(): void {
     // Skill-first sharing: every terminal launch refreshes the one-way Skill projection,
     // so direct Codex/Claude/Hermes launches do not need Herdr to see MyBuddy Skills.
     try {
-      ensureExternalCliMemoryAssets();
       const projection = projectMyBuddySkillsToCliRoots();
       if (projection.errors.length > 0) console.warn("[Terminal] shared Skill projection incomplete", projection);
     } catch (error) {
       console.warn(`[Terminal] shared Skill projection failed: ${error instanceof Error ? error.message : String(error)}`);
-    }
-
-    if (!memoryGatewayController || !externalCliMemoryBridge) return;
-    try {
-      const gateway = await memoryGatewayController.start();
-      if (!gateway.running || !gateway.memoryEnabled) return;
-
-      let workspaceId = owner.workspaceId?.trim();
-      let cwd: string | undefined;
-      if (owner.taskId?.trim()) {
-        const taskId = owner.taskId.trim();
-        const taskBeforeResolve = db.getTask(taskId);
-        cwd = agentService.resolveTaskExecutionWorkspaceCwd(taskId);
-        const task = db.getTask(taskId) ?? taskBeforeResolve;
-        workspaceId = task?.spaceId?.trim() || undefined;
-        if (!workspaceId && task && cwd) {
-          const prepared = externalCliMemoryBridge.ensureTaskAccess({
-            taskId,
-            taskName: task.title || taskId,
-            cwd,
-          });
-          if (prepared.enabled) {
-            console.log(`[Terminal] CLI Memory ready task=${taskId} mode=${prepared.mode}`);
-          }
-          return;
-        }
-      }
-      if (!workspaceId) return;
-      const space = db.getSpace(workspaceId);
-      if (!space) return;
-      if (!cwd) {
-        cwd = resolveBoundWorkspaceCwd(space, (p) => {
-          try { return existsSync(p) && statSync(p).isDirectory(); } catch { return false; }
-        });
-      }
-      const prepared = externalCliMemoryBridge.ensureWorkspaceAccess({
-        workspaceId,
-        workspaceName: space.name || basename(cwd),
-        cwd,
-      });
-      if (prepared.enabled) {
-        console.log(`[Terminal] CLI Memory ready workspace=${workspaceId} mode=${prepared.mode}`);
-      }
-    } catch (error) {
-      // Memory sharing is an additive capability; a gateway/profile failure must
-      // never prevent the user's terminal from opening.
-      console.warn(`[Terminal] CLI Memory preparation failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
 
@@ -3503,15 +3380,6 @@ app.whenReady().then(async () => {
 
   getMyBuddyDir();
   getPluginStorage();
-  try {
-    const assets = ensureExternalCliMemoryAssets();
-    if (assets.skill === "created" || assets.cli.created.length > 0 || assets.cli.updated.length > 0) {
-      console.log(`[Memory] external CLI assets ready skill=${assets.skill} cliCreated=${assets.cli.created.length} cliUpdated=${assets.cli.updated.length}`);
-    }
-  } catch (error) {
-    // External CLI sharing is additive; asset materialization must never block MyBuddy startup.
-    console.warn(`[Memory] external CLI assets unavailable: ${error instanceof Error ? error.message : String(error)}`);
-  }
   // TaskExecutionWorkspace 语义纠偏：目录决策先行（幂等迁移/legacy 回退）；
   // 决策结果缓存于 paths 模块，后续 getters 与本次一致。
   const workspacesMigration = migrateLegacyTaskWorkspacesDirs();
@@ -3571,8 +3439,6 @@ app.whenReady().then(async () => {
   const noteSagHooks = new SagSourceHooks(() => memoryKernel.sag);
   libraryService.setNoteMutationHook(event =>
     event.type === "delete" ? noteSagHooks.noteDeleted(event.id) : noteSagHooks.note(event));
-  memoryGatewayController = new MemoryGatewayController(db, memoryKernel);
-  externalCliMemoryBridge = new ExternalCliMemoryBridge(memoryGatewayController);
   // 休眠/系统恢复：Dots 定时器与 Agent 会话状态跟随系统时钟收敛（项目时间边界已随项目模块下线）。
   powerMonitor.on("resume", () => {
     cronService?.resumeDotsTimers();
@@ -3754,7 +3620,6 @@ app.whenReady().then(async () => {
       await cleanup("任务连接器配置", () => agentService.clearTaskConnectorIds(taskId));
       // Skill readiness uses distinct completed-task support. Purge has already removed the task/L0 evidence,
       // so recalculate candidates now; installed learned Skills remain untouched and require explicit re-approval.
-      await cleanup("记忆技能候选", () => agentService.refreshKernelMemorySkillCandidates());
       // 远程上传附件目录（userData/remote-uploads/<taskId>）与任务同寿命
       await cleanup("远程上传附件", () => cleanupRemoteUploads(taskId));
       await cleanup("任务关联", () => workGraphService.cleanupByNode("task", taskId));
@@ -4176,17 +4041,6 @@ app.whenReady().then(async () => {
   } else {
     startupMark("gatewayRestored");
   }
-  if (memoryGatewayController) {
-    try {
-      const status = await memoryGatewayController.start();
-      if (status.running) {
-        console.log(`[MemoryGateway] listening ${status.mcpUrl} (${status.writeEnabled ? "read-write" : "read-only"})`);
-      }
-      startupMark("memoryGatewayReady");
-    } catch (error) {
-      console.warn(`[MemoryGateway] 启动失败，MyBuddy 将继续运行：${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
   if (remoteAccessController) {
     try {
       const status = await remoteAccessController.start();
@@ -4268,7 +4122,6 @@ app.on("before-quit", (event) => {
     try {
       await Promise.allSettled([
         gatewayService?.stop(),
-        memoryGatewayController?.stop(),
         remoteAccessController?.dispose(),
         dotsDesktopPreview.close(),
         computerAutomationService.shutdown(),

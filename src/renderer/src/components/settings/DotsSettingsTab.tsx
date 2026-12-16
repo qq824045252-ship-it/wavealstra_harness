@@ -24,7 +24,6 @@ const DotsRenewalSettings = lazy(() => import("./DotsRenewalSettings"));
 const DotsImDigestSettings = lazy(() => import("./DotsImDigestSettings"));
 const DotsFocusPulseSettings = lazy(() => import("./DotsFocusPulseSettings"));
 const DotsDailyBriefingSettings = lazy(() => import("./DotsDailyBriefingSettings"));
-import MemoryKernelExplorer from "./MemoryKernelExplorer";
 import { SettingsInput, SettingsSection, SettingsSelect } from "./SettingsPrimitives";
 import "./DotsSettingsTab.css";
 import "./Memory.css";
@@ -318,7 +317,9 @@ export default function DotsSettingsTab() {
       </>}
       {section === "专属记忆" && (
         <div className="memory-tab">
-          <MemoryKernelExplorer fixedScope={dotsMemoryScope} />
+          <div className="memory-tab-scroll">
+            <div className="settings-row-desc">Dots 的专属记忆通过对话和记忆工具维护；旧版 L0/L2/L3 浏览面板已移除。</div>
+          </div>
         </div>
       )}
       {section === "读取额度" && (
