@@ -20,7 +20,6 @@ import type { SessionToolApprovalRequest } from "../SessionApprovalBridge";
 import { nativeExecutionOperationId, nativeExecutionReceiptSchema, nativeFileReadAttemptSchema, type NativeExecutionReceipt } from "../../../shared/native-execution-receipt";
 import { collectRuntimeMaterialEvidence } from "../RuntimeMaterialEvidence";
 import { FILE_MUTATION_TARGET_MEMO, type FileMutationTarget } from "../../platform/bash-workspace-path";
-import { NATIVE_FILE_READ_ATTEMPT } from "./DurableFileReadEvidence";
 import { durableExecutionContext } from "./DurableExecutionContext";
 import { DurableSubagentIdentity } from "./DurableSubagents";
 import { durableMcpToolName } from "./DurableMcp";
@@ -261,9 +260,9 @@ async function observeToolReceipt(call: ToolHookCall, originalCall: ToolHookCall
       (notStarted ? result.diagnostics?.find(item => item.severity === "error" && item.code)?.code : threw ? "tool_error" : undefined);
   const checkedAt = evidence?.checkedAt ?? Date.now();
   const rawDetails = result.details !== null && typeof result.details === "object" && !Array.isArray(result.details) ? result.details : {};
-  const fileReadAttempt = originalCall.name === "read" && !notStarted
-    ? nativeFileReadAttemptSchema.safeParse(rawDetails[NATIVE_FILE_READ_ATTEMPT]).data : undefined;
-  const openedPath = fileReadAttempt && !fileReadAttempt.openFailure ? fileReadAttempt.target : undefined;
+  const openedPath = originalCall.name === "read" && !notStarted
+    && originalCall.arguments && typeof originalCall.arguments === "object" && !Array.isArray(originalCall.arguments)
+    && typeof originalCall.arguments.path === "string" ? originalCall.arguments.path : undefined;
   const [material] = status === "passed" && openedPath !== undefined
     ? collectRuntimeMaterialEvidence({ toolName: "read", toolCallId: call.id, isError: false,
       args: { ...call.arguments, path: openedPath }, result: { content: result.output, details: rawDetails } }, checkedAt) : [];
@@ -279,7 +278,7 @@ async function observeToolReceipt(call: ToolHookCall, originalCall: ToolHookCall
     transport: notStarted ? "not_started" : completedResponse ? "returned" : "interrupted", settlement,
     verifierId: evidence?.verifierId ?? "durable-tool-result", verifierVersion: 1, checkedAt,
     ...(exitCode === undefined ? {} : { exitCode }), ...(causeCode === undefined ? {} : { causeCode }),
-    ...(fileReadAttempt && { fileReadAttempt }), ...(fileRead && { fileRead }),
+    ...(fileRead && { fileRead }),
     ...(changedPath && { fileChange: { target: changedPath, ...(checkedRange && { checkedRange }) } }),
   };
   const verification = { canonicalTarget: evidence?.canonicalTarget ?? attempt?.target ?? `durable-tool:${api.conversationId}:${api.taskId}`,
@@ -302,7 +301,6 @@ function projectToolReceipt(result: ToolExecutionResult, { receipt, effectStatus
       ? effectStatus === "passed" ? "已通过回读确认原操作完成，未重复执行。" : "已恢复原工具的执行回执，未重复执行。"
       : undefined;
   const projectedDetails: JsonObject = { ...details, executionReceipt: receipt };
-  delete projectedDetails[NATIVE_FILE_READ_ATTEMPT];
   if (effectStatus && note) projectedDetails.recovery = { verifierId: receipt.verifierId, checkedAt: receipt.checkedAt, status: effectStatus };
   return { ...result, isError: receipt.status !== "passed", details: projectedDetails,
     ...(note ? { output: [...(result.output ?? []), { type: "text", text: note }] } : {}) };

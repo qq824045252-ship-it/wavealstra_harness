@@ -114,7 +114,7 @@ import { resolveCompactionPolicy, normalizeCompactionTriggerRatio, normalizeComp
 import { normalizeShellInactivityMs } from "../../shared/shell-inactivity";
 import type { TaskCompactionStatusDto, TaskCompactionResultDto } from "../../shared/compaction";
 import { resolveContextTokenEstimate } from "../../shared/compaction";
-import { normalizeCompactionEngine, type ContextManagementEngine, type ContextManagementStatusDto } from "../../shared/context-management";
+import type { ContextManagementStatusDto } from "../../shared/context-management";
 import type { ProductCompactionSettings } from "./durable/context/types";
 
 import { UserFontsStore } from "../UserFontsStore";
@@ -1607,7 +1607,6 @@ export class AgentService {
       productCompaction: () => this.productCompactionSettings(),
       // 命令静默超时同样只读设置文件：运行中改设置，下一条命令就按新值判定。
       shellInactivityMs: () => this.shellInactivityTimeoutMs(),
-      compactionEngine: () => this.compactionEngineSetting(),
       // 自动/手动整理的状态都从运行时回调进来；这里只做 DTO 投影并 emit，不同步等待。
       onContextStatus: (taskId, status) =>
         this.publishCompactionState(this.durableCompactionStatus(taskId, status, this.lastCompactionStatus.get(taskId))),
@@ -4247,8 +4246,7 @@ export class AgentService {
     }
     const next = this.getAppSettings();
     if (previous.compactionTriggerRatio !== nextApp.compactionTriggerRatio ||
-        previous.compactionTriggerTokens !== nextApp.compactionTriggerTokens ||
-        previous.compactionEngine !== nextApp.compactionEngine) {
+        previous.compactionTriggerTokens !== nextApp.compactionTriggerTokens) {
       for (const entry of this.registry.values()) {
         this.applyCompactionReserveForModel(entry.session);
       }
@@ -4946,10 +4944,6 @@ export class AgentService {
    * 产品压缩阈值（设置页同一口径）：所有 Durable 通道共用一个同步 getter，
    * 运行中改设置对下一次请求立即生效，不需要重开会话。
    */
-  private compactionEngineSetting(): ContextManagementEngine {
-    return normalizeCompactionEngine(this.settingsStore.read().compactionEngine);
-  }
-
   private productCompactionSettings(): ProductCompactionSettings {
     const settings = this.settingsStore.read();
     // 缺省 0.8/200K；显式 null 表示只按比例，不能被 ?? 折回默认值。
@@ -5563,7 +5557,7 @@ export class AgentService {
         return {
           onSnapshot: input.onSnapshot ?? (() => {}),
           // 辅助会话（btw/prompt-enhance/authoring）也跟随产品压缩阈值，与任务/前台同源。
-          contextManagement: { policy: () => this.productCompactionSettings(), engine: () => this.compactionEngineSetting() },
+          contextManagement: { policy: () => this.productCompactionSettings() },
           onTool: event => this.taskDiagnostics.observeTool(event),
           tools: readOnly ? [...createDurableReadOnlyTools(binding.cwd), ...shared.tools.filter(tool => allowed.has(tool.name)).map(tool => ({ ...tool, replay: "safe" as const }))] : [],
           toolAllowed: permit,

@@ -11,7 +11,7 @@ import { DURABLE_TURN_LIMIT_MESSAGE } from "./DurableRunLimits";
 import { readDotsWorkerOutcome, recoverDotsNarrativeReply } from "../../dots/DotsWorkerOutcome";
 import { DOTS_TASK_ID, isDotsAutomaticInput, type DotsAssistantReply } from "../../../shared/dots";
 import { OFFICE_USE_TOOLS } from "../../../shared/office-use";
-import { FILE_MUTATION_TARGET_MEMO, resolveFileMutationTarget, withAdmittedFileMutationPath, withWindowsBashWorkspacePath,
+import { FILE_MUTATION_TARGET_MEMO, resolveFileMutationTarget, withAdmittedFileMutationPath,
   type FileMutationTarget } from "../../platform/bash-workspace-path";
 import { withShellTerminalGuidance } from "./DurableShellTerminal";
 import { durableToolDiagnosticMessages } from "./DurableToolDiagnostics";
@@ -55,7 +55,6 @@ import type { DurableStorageLease } from "./DurableStorageLease";
 import { durableStorageOwnerState } from "./DurableStorageLease";
 import { durableCompletedTurns } from "./DurableTurnProjection";
 import { activityTimeOrUndefined, latestActivityTime } from "../../../../shared/src/activity-time";
-import { NATIVE_FILE_READ_ATTEMPT, withDurableFileReadEvidence } from "./DurableFileReadEvidence";
 import { withMissingFileRecovery } from "./DurableMissingFile";
 import { createAgentSettingsManager, getAgentBashShellPath } from "../../agent-shell-settings";
 import { getMyBuddyDir } from "../../paths";
@@ -70,11 +69,6 @@ import { DurableEvidenceProjection, type DurableEvidenceOptions } from "./Durabl
 import { projectAnswerRule, type TurnAnswerRouting } from "./DurableAnswerRouting";
 import { projectToolImageWindow } from "./DurableToolImageWindow";
 import { startAnswerRoutingTiming, withAnswerRoutingTimings } from "../AnswerRoutingTimings";
-import { DurableContextManager } from "./context/DurableContextManager";
-import { DurableContextStateDoc, type DurableContextPersistedState } from "./context/DurableContextState";
-import { captureContextBranchAt } from "./context/DurableContextBranch";
-import { contextStatusFromStorage } from "./context/DurableContextStatus";
-import { createDurableContextTools } from "./context/DurableContextTools";
 import { resolveDurableCompactionSettings } from "./context/CompactionPolicy";
 import type { DurableCompactionOutcome, DurableContextManagementOptions } from "./context/types";
 import type { ContextManagementEngine, ContextManagementStatusDto } from "../../../shared/context-management";
@@ -250,7 +244,6 @@ export function botExtension(
   evidence?: () => DurableEvidenceProjection | undefined | Promise<DurableEvidenceProjection | undefined>,
   recordSkillRead?: (call: Parameters<ToolHooks["afterTool"]>[0], api: HookApi, context: Parameters<ToolRegistration["execute"]>[2]) => Promise<void> | void,
   readNativeTask?: (id: Parameters<Harness["getTask"]>[0], context: Parameters<Harness["getTask"]>[1]) => ReturnType<Harness["getTask"]>,
-  getContextManager?: (conversationId: Conversation["id"], context: Context) => Promise<DurableContextManager | undefined>,
   commit?: Harness["commit"],
   onMainFork?: (fork: LivePredictionForkContext) => void,
 ) {
@@ -370,10 +363,10 @@ export function botExtension(
         toolTaskId: api.taskId, callId: call.id, toolName: call.name });
       if (options.foregroundHooks?.afterTool && !await childConversation(api, context))
         await options.foregroundHooks.afterTool(call, observed, api, context, commit);
-      const rawRead = observed.details && typeof observed.details === "object" && !Array.isArray(observed.details)
-        ? nativeFileReadAttemptSchema.safeParse(observed.details[NATIVE_FILE_READ_ATTEMPT]).data : undefined;
-      const readPath = !isError && call.name === "read" ? readNativeExecutionReceipt(observed.details)?.fileRead?.target
-        ?? (rawRead && !rawRead.openFailure ? rawRead.target : undefined) : undefined;
+      const callPath = call.arguments && typeof call.arguments === "object" && !Array.isArray(call.arguments)
+        && typeof call.arguments.path === "string" ? call.arguments.path : undefined;
+      const readPath = !isError && call.name === "read"
+        ? readNativeExecutionReceipt(observed.details)?.fileRead?.target ?? callPath : undefined;
       if (readPath) await recordSkillRead?.({ ...call, arguments: { ...call.arguments, path: readPath } }, api, context);
       if (options.onGoalToolEvidence) {
         try {
@@ -451,14 +444,6 @@ export function botExtension(
       // Compaction is its own task, never a GenerationTask: its summarization request must not share a
       // prefix chain with the visible answer, so it registers `compact` under its own invocation signal.
       setRequestTraceBoundary(context.abortSignal, traceBoundary(api, "compact"));
-      // 主会话与子代理/会诊各自持有独立协调器；Code Mode 私有会话没有子代理身份，不会命中。
-      const manager = await getContextManager?.(api.conversationId, context);
-      if (!manager) return undefined;
-      // BC 安全文本前缀通过 SDK 提交真实 head；受保护的固定 cut 拒绝，手动/溢出仍使用有界 fallback。
-      const decision = await manager.beforeCompact({ reason: compaction.reason, messages: compaction.messages, entries: compaction.entries, firstKept: compaction.firstKept }, api, context);
-      // 管理器与 Pi 用同一个契约（kind），只有 decline 表示原生边界不提交。
-      if (decision?.kind !== "decline") manager.markNativeCompaction();
-      return decision;
     } }), hook(GenerationTask, { beforeRequest: async (request, api, context) => {
       // Same signal-keyed contract as modelRequestGuards: the invocation signal identifies the request.
       setRequestTraceBoundary(context.abortSignal, traceBoundary(api, "stream"));
@@ -495,13 +480,10 @@ export function botExtension(
         if (child) {
           // 子代理/会诊是独立 conversation：用各自的协调器投影，绝不套用主会话的 refs。
           registerGuard(() => {});
-          const childManager = await getContextManager?.(api.conversationId, context);
-          const projected = await childManager?.beforeRequest(messages, api, context);
-          const afterManager = projected?.messages ?? messages;
-          // 图片窗口必须统计真正发往模型的消息：先摘要压缩，再按活跃 toolResult 判定超限。
-          const boundedChild = await projectToolImageWindow(storage, api, context, afterManager, commit);
-          const childMessages = boundedChild ?? afterManager;
-          return boundedChild || projected || guardNote ? { messages: requestWithHook(childMessages) } : undefined;
+          // 图片窗口必须统计真正发往模型的消息：按活跃 toolResult 判定超限。
+          const boundedChild = await projectToolImageWindow(storage, api, context, messages, commit);
+          const childMessages = boundedChild ?? messages;
+          return boundedChild || guardNote ? { messages: requestWithHook(childMessages) } : undefined;
         }
         const ledger = await evidence?.();
         if (options.evidenceProjection && !ledger) throw new Error("任务的证据校验服务未就绪");
@@ -545,12 +527,6 @@ export function botExtension(
         for (const contextHook of options.contextHooks ?? []) {
           const rewritten = await contextHook(messages);
           if (rewritten?.messages) { messages = rewritten.messages; changed = true; }
-        }
-        // 自动上下文管理必须在 evidence 投影之后运行：它只替换被摘要覆盖的历史，保留证据注入与当前回合。
-        const manager = await getContextManager?.(api.conversationId, context);
-        if (manager && !ledger?.hasDotsBoundary) {
-          const projected = await manager.beforeRequest(messages, api, context);
-          if (projected) { messages = projected.messages; changed = true; }
         }
         // 对历史 read 出来的多张旧图片做持久滞回裁剪，避免每次请求重复上传 2~9 MB 旧图导致上游超时，
         // 同时保持用户输入图片与最近读图完整可见、批次间前缀严格稳定。

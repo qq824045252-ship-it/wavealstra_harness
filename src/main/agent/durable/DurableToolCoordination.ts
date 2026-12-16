@@ -11,7 +11,6 @@ import { DRAWIO_USE_TOOLS } from "../../../shared/drawio-use";
 import { fileResourceAddress, resourcePathContains } from "../../platform/resource-identity";
 import { classifyMcpToolCall } from "../../security/McpSideEffectPolicy";
 import { durableMcpToolName } from "./DurableMcp";
-import { isDurableContextToolName } from "./context/DurableContextTools";
 import { TOOL_NOT_STARTED_MEMO } from "./DurableToolOutcome";
 import { checkDurableInputFreshness, needsFreshUserInput } from "./DurableInputFreshness";
 import { DurableInputDeferredError, withToolInputFreshness } from "./DurableToolInputScope";
@@ -99,7 +98,7 @@ function inspectAccess(name: string, value: unknown, cwd: string): Access[] {
     return inspectAccess(durableMcpToolName(envelope.server, envelope.tool), envelope.arguments, cwd);
   }
   const verifiesSavedOfficeFile = name === OFFICE_USE_TOOLS.documentRead && args.action === "verify";
-  if (containers.has(name) || isDurableContextToolName(name) || (hostControls.has(name) && !verifiesSavedOfficeFile)) return [];
+  if (containers.has(name) || (hostControls.has(name) && !verifiesSavedOfficeFile)) return [];
   // The board queries SQLite. Target runtimes take their own resource leases.
   if (name === "dots_action" && typeof args.action === "string" && dotsTaskControls.has(args.action)) return [];
   const file = (path: string, mode: "read" | "write"): Access => {
@@ -130,7 +129,7 @@ export function withDurableToolCoordination(tool: ToolRegistration, fallbackCwd:
   beforeExecute?: (name: string, args: unknown, cwd: string) => void, admitting?: () => readonly string[],
   codeReview?: DurableCodeReview, artifactDirectory?: string,
   registerRecoveryWrite?: (api: Parameters<ToolRegistration["execute"]>[1], context: Parameters<ToolRegistration["execute"]>[2]) => Promise<boolean>): ToolRegistration {
-  if (containers.has(tool.name) || isDurableContextToolName(tool.name))
+  if (containers.has(tool.name))
     return { ...tool, execute: (args, api, context) => withToolInputFreshness(undefined, async () => tool.execute(args, api, context)) };
   return { ...tool, execute: async (args, api, context) => {
     let release: (() => void) | undefined;

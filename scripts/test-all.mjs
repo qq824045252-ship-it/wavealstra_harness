@@ -177,7 +177,6 @@ const GUI_TESTS = new Set([
 const NETWORK_TESTS = new Set([
   "test:dots-rule-memory-live", // live Dots preferences, corrections and forgetting across restart
   "test:bot-task-reply-harness", // loopback-only HTTP/WebSocket fixture and driver checks; no external account or desktop
-  "test:durable-context-dev:live", // real pnpm dev/Electron + configured online provider; isolated synthetic profile
   "test:desktop-verification:live", // real model and Electron ordinary task, synthetic verification workspace
   "test:answer-routing-live", // isolated dev app, same synthetic release record across three real model turns
   "test:web-page-answer-runtime:live", // Real gateway model; output-pressure injection runs last.
@@ -213,7 +212,6 @@ const NETWORK_TESTS = new Set([
 const DATASET_TESTS = new Set([
   "test:dots-memory-scale",
   "test:dots-memory-longmemeval",
-  "test:durable-context-cold-store", // Explicit large generated JSONL corpus (1K/10K/100K), not a per-edit default run.
   "test:google-workspace-write", // Existing POSIX Python runtime required for isolated SDK subprocess fixtures.
   // node-pty 原生模块 + 真实 pty。
   "test:terminal",
@@ -328,11 +326,6 @@ const HEADLESS_TESTS = new Set([
   "test:gateway-qr-race-ui",
   "test:gateway-setup-guide",
   "test:durable-storage-current",
-  "test:durable-context-live-assessment",
-  "test:durable-context-active-view",
-  "test:durable-context-entrypoints",
-  "test:durable-context-window-matrix",
-  "test:durable-context-summary-limit",
   "test:durable-storage-lease",
   "test:durable-delete-stop",
   "test:bot-task-reply-presentation",

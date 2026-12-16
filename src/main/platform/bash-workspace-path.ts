@@ -110,14 +110,3 @@ export function withAdmittedFileMutationPath(tool: ToolRegistration): ToolRegist
   };
 }
 
-/** Retains original tool validation, filesystem semantics and artifact registration. */
-export function withWindowsBashWorkspacePath(tool: ToolRegistration, platform: PlatformId = currentPlatformId): ToolRegistration {
-  if (platform !== "windows" || !["read", "write", "edit", "register_artifact"].includes(tool.name)) return tool;
-  return { ...tool, execute: async (args, api, context) => {
-    const input = (args as { path?: unknown }).path;
-    const alias = windowsBashWorkspaceAlias(tool.name === "read" && typeof input === "string" ? input.replace(/^@/, "") : input, platform);
-    if (alias === undefined) return tool.execute(args, api, context);
-    const { path } = await resolveBashWorkspaceTarget(alias, api.env, context);
-    return tool.execute({ ...(args as Record<string, unknown>), path }, api, context);
-  } };
-}

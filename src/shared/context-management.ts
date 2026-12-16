@@ -4,10 +4,10 @@ import type { TaskCompactionStatusDto } from "./compaction";
 export type ContextManagementEngine = "billion-context" | "native";
 
 /** 产品设置默认引擎：内嵌分层摘要（带原文回查）；用户可显式切换为 Pi 原生按比例压缩。 */
-export const DEFAULT_COMPACTION_ENGINE: ContextManagementEngine = "billion-context";
+export const DEFAULT_COMPACTION_ENGINE: ContextManagementEngine = "native";
 
-export function normalizeCompactionEngine(raw: unknown): ContextManagementEngine {
-  return raw === "native" ? "native" : DEFAULT_COMPACTION_ENGINE;
+export function normalizeCompactionEngine(_raw: unknown): ContextManagementEngine {
+  return "native";
 }
 
 /** 一次上下文维护操作的生命周期。 */

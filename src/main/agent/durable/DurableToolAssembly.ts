@@ -11,7 +11,7 @@ import { DURABLE_TURN_LIMIT_MESSAGE } from "./DurableRunLimits";
 import { readDotsWorkerOutcome, recoverDotsNarrativeReply } from "../../dots/DotsWorkerOutcome";
 import { DOTS_TASK_ID, isDotsAutomaticInput, type DotsAssistantReply } from "../../../shared/dots";
 import { OFFICE_USE_TOOLS } from "../../../shared/office-use";
-import { FILE_MUTATION_TARGET_MEMO, resolveFileMutationTarget, withAdmittedFileMutationPath, withWindowsBashWorkspacePath,
+import { FILE_MUTATION_TARGET_MEMO, resolveFileMutationTarget, withAdmittedFileMutationPath,
   type FileMutationTarget } from "../../platform/bash-workspace-path";
 import { withShellTerminalGuidance } from "./DurableShellTerminal";
 import { durableToolDiagnosticMessages } from "./DurableToolDiagnostics";
@@ -55,7 +55,6 @@ import type { DurableStorageLease } from "./DurableStorageLease";
 import { durableStorageOwnerState } from "./DurableStorageLease";
 import { durableCompletedTurns } from "./DurableTurnProjection";
 import { activityTimeOrUndefined, latestActivityTime } from "../../../../shared/src/activity-time";
-import { NATIVE_FILE_READ_ATTEMPT, withDurableFileReadEvidence } from "./DurableFileReadEvidence";
 import { withMissingFileRecovery } from "./DurableMissingFile";
 import { createAgentSettingsManager, getAgentBashShellPath } from "../../agent-shell-settings";
 import { getMyBuddyDir } from "../../paths";
@@ -70,11 +69,6 @@ import { DurableEvidenceProjection, type DurableEvidenceOptions } from "./Durabl
 import { projectAnswerRule, type TurnAnswerRouting } from "./DurableAnswerRouting";
 import { projectToolImageWindow } from "./DurableToolImageWindow";
 import { startAnswerRoutingTiming, withAnswerRoutingTimings } from "../AnswerRoutingTimings";
-import { DurableContextManager } from "./context/DurableContextManager";
-import { DurableContextStateDoc, type DurableContextPersistedState } from "./context/DurableContextState";
-import { captureContextBranchAt } from "./context/DurableContextBranch";
-import { contextStatusFromStorage } from "./context/DurableContextStatus";
-import { createDurableContextTools } from "./context/DurableContextTools";
 import { resolveDurableCompactionSettings } from "./context/CompactionPolicy";
 import type { DurableCompactionOutcome, DurableContextManagementOptions } from "./context/types";
 import type { ContextManagementEngine, ContextManagementStatusDto } from "../../../shared/context-management";
@@ -98,11 +92,11 @@ export function codingTools(directory: string, readonlyShell?: () => boolean): T
   return [
     ...(CodingTools.tools ?? []).map(tool => {
       if (tool.name === "write" || tool.name === "edit") return withAdmittedFileMutationPath(tool);
-      if (tool.name === "read") return withWindowsBashWorkspacePath(withMissingFileRecovery(withDurableFileReadEvidence(read)));
+      if (tool.name === "read") return withMissingFileRecovery(read);
       return withDurableArtifactRegistration(tool, directory);
     }),
     ...createPlatformShellTools().map(tool => withDurableArtifactRegistration(tool, directory)),
-    withWindowsBashWorkspacePath(createDurableArtifactRegistrationTool(directory)),
+    createDurableArtifactRegistrationTool(directory),
   ].map(withShellTerminalGuidance);
 }
 

@@ -297,10 +297,6 @@ export default function ContextUsageControl({ executing = false }: Props): React
     if (s.compactionByTask[s.activeTaskId]?.status === "running") return true;
     return s.tasks.find((t) => t.id === s.activeTaskId)?.durable?.compacting === true;
   });
-  /** 压缩引擎（billion-context / native）；字段可选，缺失时按 Pi 路径文案展示。 */
-  const compactionEngine = useAppStore((s) =>
-    s.activeTaskId ? s.compactionByTask[s.activeTaskId]?.engine : undefined,
-  );
   const activeModelId = useAppStore(selectChatModelId);
   const models = useAppStore((s) => s.models);
   const contextUsedTokens = useAppStore((s) => s.contextUsedTokens);
@@ -445,7 +441,7 @@ export default function ContextUsageControl({ executing = false }: Props): React
     : `${pct}% · ${usedLabel} / ${winLabel} 上下文已使用`;
 
   const summaryText = compacting
-    ? (compactionEngine === "billion-context" ? "billion-context 正在整理上下文" : "Pi 正在压缩上下文") +
+    ? ("Pi 正在压缩上下文") +
       " · " + usageText
     : usageText;
   const effectiveCacheRate = acpTokenUsage ? acpCacheRate : contextCacheHitRate;

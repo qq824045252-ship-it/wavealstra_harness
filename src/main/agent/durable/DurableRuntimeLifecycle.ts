@@ -11,7 +11,7 @@ import { DURABLE_TURN_LIMIT_MESSAGE } from "./DurableRunLimits";
 import { readDotsWorkerOutcome, recoverDotsNarrativeReply } from "../../dots/DotsWorkerOutcome";
 import { DOTS_TASK_ID, isDotsAutomaticInput, type DotsAssistantReply } from "../../../shared/dots";
 import { OFFICE_USE_TOOLS } from "../../../shared/office-use";
-import { FILE_MUTATION_TARGET_MEMO, resolveFileMutationTarget, withAdmittedFileMutationPath, withWindowsBashWorkspacePath,
+import { FILE_MUTATION_TARGET_MEMO, resolveFileMutationTarget, withAdmittedFileMutationPath,
   type FileMutationTarget } from "../../platform/bash-workspace-path";
 import { withShellTerminalGuidance } from "./DurableShellTerminal";
 import { durableToolDiagnosticMessages } from "./DurableToolDiagnostics";
@@ -55,7 +55,6 @@ import type { DurableStorageLease } from "./DurableStorageLease";
 import { durableStorageOwnerState } from "./DurableStorageLease";
 import { durableCompletedTurns } from "./DurableTurnProjection";
 import { activityTimeOrUndefined, latestActivityTime } from "../../../../shared/src/activity-time";
-import { NATIVE_FILE_READ_ATTEMPT, withDurableFileReadEvidence } from "./DurableFileReadEvidence";
 import { withMissingFileRecovery } from "./DurableMissingFile";
 import { createAgentSettingsManager, getAgentBashShellPath } from "../../agent-shell-settings";
 import { getMyBuddyDir } from "../../paths";
@@ -70,14 +69,10 @@ import { DurableEvidenceProjection, type DurableEvidenceOptions } from "./Durabl
 import { projectAnswerRule, type TurnAnswerRouting } from "./DurableAnswerRouting";
 import { projectToolImageWindow } from "./DurableToolImageWindow";
 import { startAnswerRoutingTiming, withAnswerRoutingTimings } from "../AnswerRoutingTimings";
-import { DurableContextManager } from "./context/DurableContextManager";
-import { DurableContextStateDoc, type DurableContextPersistedState } from "./context/DurableContextState";
-import { captureContextBranchAt } from "./context/DurableContextBranch";
-import { contextStatusFromStorage } from "./context/DurableContextStatus";
-import { createDurableContextTools } from "./context/DurableContextTools";
 import { resolveDurableCompactionSettings } from "./context/CompactionPolicy";
 import type { DurableCompactionOutcome, DurableContextManagementOptions } from "./context/types";
-import type { ContextManagementEngine, ContextManagementStatusDto } from "../../../shared/context-management";
+import type { ContextManagementStatusDto } from "../../../shared/context-management";
+import { resolveCompactionPolicy } from "../../../shared/compaction-policy";
 import { ActiveDurableConversation, forkDurableConversation, resolveActiveDurableConversation, type DurableRegenerationInput, type DurableRegenerationState } from "./DurableConversationBranch";
 import { DurableConsultIdentity } from "./DurableConsultSession";
 import type { DiagnosticSource, ToolDiagnosticEvent } from "../../../shared/task-diagnostics";
@@ -258,17 +253,11 @@ export class DurableBotRuntime {
   private runStarted?: { taskId: TaskId; at: number };
   private evidence?: DurableEvidenceProjection;
   /** 自动上下文管理协调器；仅在 DurableBotOptions.contextManagement 提供时存在。 */
-  private contextManager?: DurableContextManager;
-  private passiveContextStatus?: ContextManagementStatusDto;
   /** 上下文管理工具需在 configure 重建 nativeTools 时保留。 */
-  private contextTools: ToolRegistration[] = [];
   /** 当前会话模型窗口/键的同步缓存，供 Harness settings getter 每次读取。 */
   private modelWindow = 0;
   private modelOutputLimit: number | undefined;
   private modelKeyCache?: string;
-  /** 子代理/会诊 conversation 的独立协调器（每个 conversation 一份压缩状态）。 */
-  private readonly childManagers = new Map<string, Promise<DurableContextManager | undefined>>();
-  private readonly ownedChildManagers = new Set<DurableContextManager>();
   private constructor(readonly harness: Harness, readonly conversation: Conversation, private readonly options: DurableBotOptions) {
     this.historyId = durableHistoryIdentity(options.directory, String(conversation.id), options.storage);
     this.observeSession();
@@ -344,15 +333,14 @@ export class DurableBotRuntime {
         return {
           documentRetentionMs: 0,
           compaction: resolveDurableCompactionSettings(
-            runtime?.currentModelWindow() || initialModelWindow,
+            runtime?.currentModelWindow() || initialModelWindow || 128_000,
             options.contextManagement!.policy(),
-            { modelKey: runtime?.currentModelKey() ?? initialModelKey,
-              estimateRawContext: (options.contextManagement!.engine?.() ?? "billion-context") !== "native" },
+            { modelKey: runtime?.currentModelKey() ?? initialModelKey },
           ),
         };
       } catch {
         // 设置 store 暂时不可读时按产品默认值继续，绝不因为读阈值失败而阻断生成。
-        return { documentRetentionMs: 0, compaction: resolveDurableCompactionSettings(initialModelWindow || 128_000, { ratio: 0.8, absoluteTokens: 200_000 }, { modelKey: initialModelKey, estimateRawContext: (options.contextManagement!.engine?.() ?? "billion-context") !== "native" }) };
+        return { documentRetentionMs: 0, compaction: resolveDurableCompactionSettings(initialModelWindow || 128_000, { ratio: 0.8, absoluteTokens: 200_000 }, { modelKey: initialModelKey }) };
       }
     } : undefined;
     const handle = options.storage ? undefined : await openDurableStorage(options.directory, ctx, { readOnly: options.readOnly });
@@ -380,12 +368,7 @@ export class DurableBotRuntime {
     } catch (error) {
       return failedOpen(error, async () => { await storage.close(ctx); handle?.lease?.release(); });
     }
-    let contextManagerRef: DurableContextManager | undefined;
     let mainConversationId: Conversation["id"] | undefined;
-    const contextTools = options.contextManagement && !options.readOnly
-      ? createDurableContextTools({ manager: (conversationId, context) => runtime!.contextManagerFor(conversationId, context) })
-      : [];
-    native.push(...contextTools);
     let runtime: DurableBotRuntime | undefined;
     // Recovered generations may enter their hook while the host is still opening.
     let finishOpening!: (projection: DurableEvidenceProjection | undefined) => void;
@@ -394,7 +377,7 @@ export class DurableBotRuntime {
     // must not reset the loop state of the run that is in progress.
     const loopGuard = new DurableToolLoopGuard();
     registry.install(botExtension(loopGuard, options, storage, native, (id, message) => runtime?.recordResponse(id, message),
-      () => options.evidenceProjection ? openingEvidence : undefined, (call, api, context) => runtime?.recordSkillRead(call, api, context), async (id, context) => harness?.getTask(id, context), (conversationId, context) => runtime!.contextManagerFor(conversationId, context),
+      () => options.evidenceProjection ? openingEvidence : undefined, (call, api, context) => runtime?.recordSkillRead(call, api, context), async (id, context) => harness?.getTask(id, context),
       async (operation, context) => {
         const opened = await requestHarness;
         if (!opened) throw new Error("前台工具无法持久化本次执行凭据。");
@@ -433,30 +416,9 @@ export class DurableBotRuntime {
       runtime.registry = registry;
       runtime.nativeTools = native;
       runtime.compatibilityTools = compatibility;
-      const persistedContext = await harness.snapshot(DurableContextStateDoc, conversation.id, ctx);
-      if (persistedContext) runtime.passiveContextStatus = await contextStatusFromStorage(persistedContext as DurableContextPersistedState, storage, conversation.id, Boolean(options.readOnly && durableStorageOwnerState(options.directory) === "inactive"));
-      if (options.contextManagement && !options.readOnly) {
-        runtime.modelWindow = initialModelWindow;
-        runtime.modelOutputLimit = initialModel?.maxTokens;
-        runtime.modelKeyCache = initialModelKey;
-        const manager = new DurableContextManager({
-          conversation, models: options.models, archiveReader: harness,
-          initialState: persistedContext as DurableContextPersistedState | undefined,
-          initialStatus: runtime.passiveContextStatus,
-          policy: options.contextManagement.policy,
-          engine: () => runtime!.currentCompactionEngine(),
-          contextWindow: () => runtime!.currentModelWindow(),
-          modelKey: () => runtime!.currentModelKey(),
-          outputReserveTokens: () => runtime!.modelOutputLimit,
-          toolEstimateTokens: options.contextManagement.toolEstimateTokens ?? (() => runtime!.estimateNativeToolTokens()),
-          ...(options.contextManagement.onStatus ? { onStatus: options.contextManagement.onStatus } : {}),
-          log: (message, error) => console.warn(message, error ?? ""),
-        });
-        contextManagerRef = manager;
-        runtime.contextManager = manager;
-        // 工具在 Harness.open 前创建（保证 codemode 声明不含中途变化），这里只登记以便 configure 重建时保留。
-        runtime.contextTools = contextTools;
-      }
+      runtime.modelWindow = initialModelWindow;
+      runtime.modelOutputLimit = initialModel?.maxTokens;
+      runtime.modelKeyCache = initialModelKey;
       if (options.workspaceMigrationFrom) {
         if (options.readOnly) throw new Error("Read-only history cannot migrate a Bot workspace");
         if (options.waitingForInput?.()) throw new WorkspaceMigrationBusyError();
@@ -489,9 +451,6 @@ export class DurableBotRuntime {
           await conversation.configure({ maxTurns: options.maxTurns }, ctx);
         }
       } else if (!options.readOnly) await runtime.configure(options.model);
-      // Context tools are created after Harness.open, so a reopened (already-configured) session
-      // re-installs the extension once to make them visible to the model.
-      if (runtime.contextManager) runtime.installExtension();
       runtime.watch = await conversation.watch(ctx);
       await runtime.refresh();
       runtime.watch.start(async () => { await runtime!.refresh(); });
@@ -517,8 +476,7 @@ export class DurableBotRuntime {
     foregroundHooks?: DurableDomainTools["foregroundHooks"],
     verifyTools?: (names: ReadonlySet<string>) => Promise<void>): Promise<void> {
     this.assertSessionHealthy();
-    const nativeTools = extensions ? [...codingTools(this.options.directory, this.options.readonlyShell), ...extensions,
-      ...this.contextTools.filter(tool => !extensions.some(item => item.name === tool.name))] : this.nativeTools;
+    const nativeTools = extensions ? [...codingTools(this.options.directory, this.options.readonlyShell), ...extensions] : this.nativeTools;
     if (verifyTools) {
       const available = new Set(nativeTools.filter(tool => this.options.toolAllowed?.(tool.name) !== false)
         .map(tool => tool.name));
@@ -555,7 +513,7 @@ export class DurableBotRuntime {
       (id, message) => this.recordResponse(id, message),
       () => this.evidence,
       (call, api, context) => this.recordSkillRead(call, api, context), (id, context) => this.harness.getTask(id, context),
-      (conversationId, context) => this.contextManagerFor(conversationId, context), this.harness.commit.bind(this.harness),
+      this.harness.commit.bind(this.harness),
       fork => { this.latestPredictionFork = fork; }));
     this.registry.install(createDurableImageFitExtension());
   }
@@ -587,63 +545,26 @@ export class DurableBotRuntime {
     return this.toolTokenCache;
   }
 
-  /** 上下文管理真实状态；未启用时返回 undefined（UI/服务层不得伪造）。 */
-  contextManagementStatus(): ContextManagementStatusDto | undefined { return this.contextManager?.statusSnapshot() ?? this.passiveContextStatus; }
-
-  /** 当前设置的引擎：native = Pi 原生按比例压缩；billion-context = 内嵌分层摘要。 */
-  currentCompactionEngine(): ContextManagementEngine {
-    const configured = this.options.contextManagement?.engine?.();
-    if (configured === "native") return "native";
-    return this.options.contextManagement ? "billion-context" : "native";
+  /** Thin projection over Pi-native compaction pressure; no layered engine state remains. */
+  contextManagementStatus(): ContextManagementStatusDto | undefined {
+    if (!this.options.contextManagement) return undefined;
+    const policy = this.options.contextManagement.policy();
+    const contextWindow = this.modelWindow || this.latest?.contextUsage?.contextWindow || 128_000;
+    const resolved = resolveCompactionPolicy(contextWindow, policy.ratio, policy.absoluteTokens);
+    const used = this.latest?.contextUsage?.usedTokens;
+    return {
+      engine: "native", enabled: true, phase: "idle", automatic: true,
+      contextWindow, triggerTokens: resolved?.triggerTokens ?? Math.floor(contextWindow * policy.ratio),
+      ...(typeof used === "number" ? { estimatedInputTokens: used } : {}),
+      estimated: true, updatedAt: Date.now(),
+    };
   }
 
-  /**
-   * 每个 conversation 一份协调器：主会话用构造时那份；子代理/会诊按身份懒创建并缓存。
-   * 其他私有会话（Code Mode 内部 conversation）没有子代理身份，不接管。
-   */
-  private contextManagerFor(conversationId: Conversation["id"], context: Context): Promise<DurableContextManager | undefined> {
-    if (!this.contextManager || !this.options.contextManagement) return Promise.resolve(undefined);
-    const key = String(conversationId);
-    if (key === String(this.conversation.id)) return Promise.resolve(this.contextManager);
-    const cached = this.childManagers.get(key);
-    if (cached) return cached;
-    const created = (async (): Promise<DurableContextManager | undefined> => {
-      try {
-        const conversation = await this.harness.conversation(conversationId, context);
-        if (!conversation) return undefined;
-        const [subagent, consult] = await Promise.all([
-          this.harness.snapshot(DurableSubagentIdentity, conversationId, context),
-          this.harness.snapshot(DurableConsultIdentity, conversationId, context),
-        ]);
-        if (!subagent?.value && !consult?.key) return undefined;
-        const agent = await conversation.agent(context);
-        const model = agent.model ? this.options.models.getModel(agent.model.provider, agent.model.modelId) : undefined;
-        const window = model?.contextWindow ?? this.modelWindow;
-        const manager: DurableContextManager = new DurableContextManager({
-          conversation, models: this.options.models, archiveReader: this.harness,
-          initialState: await this.harness.snapshot(DurableContextStateDoc, conversationId, context) as DurableContextPersistedState | undefined,
-          policy: this.options.contextManagement!.policy,
-          engine: () => this.currentCompactionEngine(),
-          contextWindow: () => window,
-          outputReserveTokens: () => model?.maxTokens,
-          ...(agent.model ? { modelKey: () => `${agent.model!.provider}/${agent.model!.modelId}` } : {}),
-          toolEstimateTokens: this.options.contextManagement!.toolEstimateTokens ?? (() => this.estimateNativeToolTokens()),
-          log: (message, error) => console.warn(message, error ?? ""),
-        });
-        this.ownedChildManagers.add(manager);
-        return manager;
-      } catch (error) {
-        console.warn("[Durable] 子会话上下文管理初始化失败，该会话沿用 Pi 原生压缩", error);
-        return undefined;
-      }
-    })();
-    this.childManagers.set(key, created);
-    return created;
-  }
+  currentCompactionEngine(): "native" { return "native"; }
 
   /** 设置里的压缩阈值变化后：Harness getter 每轮重读，这里刷新状态投影并推送一次。 */
   refreshContextPolicy(): void {
-    const status = this.contextManager?.statusSnapshot();
+    const status = this.contextManagementStatus();
     if (status) {
       try { this.options.contextManagement?.onStatus?.(status); }
       catch (error) { console.warn("[Durable] 上下文管理状态推送失败", error); }
@@ -1234,17 +1155,6 @@ export class DurableBotRuntime {
   async compact(): Promise<DurableCompactionOutcome> {
     this.assertSessionHealthy();
     const beforeTokens = this.latest?.contextUsage?.usedTokens ?? undefined;
-    if (this.contextManager && this.currentCompactionEngine() === "billion-context") {
-      try {
-        const outcome = await this.contextManager.compressNow(ctx);
-        if (outcome.applied || !outcome.skippedReason?.includes("失败")) {
-          await this.refresh();
-          return { ...outcome, ...(outcome.beforeTokens === undefined && beforeTokens !== undefined ? { beforeTokens } : {}) };
-        }
-      } catch (error) {
-        console.warn("[Durable] BC 手动整理失败，回退原生压缩", error);
-      }
-    }
     try {
       const id = await this.conversation.compact(undefined, ctx);
       const result = await this.harness.waitForTask(id, ctx);
@@ -1252,8 +1162,6 @@ export class DurableBotRuntime {
       const payload = result.state.outcome.result;
       const submissionId = payload.submissionId;
       if (submissionId) await (await this.harness.submission(submissionId, ctx))?.wait(ctx);
-      this.contextManager?.markNativeCompaction();
-      await this.contextManager?.nativeCompactionCommitted(ctx);
       await this.refresh();
       const applied = payload.entryId !== undefined || payload.submissionId !== undefined;
       const afterTokens = this.latest?.contextUsage?.usedTokens ?? undefined;
@@ -1272,18 +1180,11 @@ export class DurableBotRuntime {
 
   async abortCompaction(): Promise<boolean> {
     this.assertSessionHealthy();
-    // 内嵌引擎的手动整理不是 Durable task：先取消它的摘要调用，再检查原生 manual compaction。
-    if (this.contextManager?.cancelMaintenance()) { await this.refresh(); return true; }
     const live = await this.harness.snapshot(LiveDoc, this.conversation.id, ctx);
     const manual = live?.compactions?.filter(compaction => compaction.trigger === "manual") ?? [];
     for (const compaction of manual) await this.harness.abortTask(compaction.taskId, ctx);
     await this.refresh();
     return manual.length > 0;
-  }
-
-  /** Read-only historical context export for an independent task branch. */
-  contextBranchAt(conversationId: Conversation["id"], entryId: EntryId) {
-    return captureContextBranchAt(this.storage, conversationId, entryId, ctx);
   }
 
   close(): Promise<void> {
@@ -1294,19 +1195,10 @@ export class DurableBotRuntime {
       catch (error) { if (!this.failed) throw error; }
       await Promise.allSettled([...this.children.values()].map(watch => watch.stop()));
       await this.projection.catch(() => {});
-      // 关闭前把节流中的上下文状态强制落盘一次（失败只影响跨重启恢复）。
-      try {
-        await this.contextManager?.flush(ctx);
-        for (const manager of this.ownedChildManagers) await manager.flush(ctx);
-      } catch (error) { console.warn("[Durable] Context state flush before close failed", error); }
       // close checkpoints pending work; abort would permanently cancel it.
       await this.harness.close(ctx);
       // Keep ownership and retryable resources until the underlying close succeeds.
       this.evidence?.dispose();
-      this.contextManager?.dispose();
-      for (const manager of this.ownedChildManagers) manager.dispose();
-      this.ownedChildManagers.clear();
-      this.childManagers.clear();
       this.lease?.release();
     }).then(() => {
       this.closeState = { kind: "closed" };
