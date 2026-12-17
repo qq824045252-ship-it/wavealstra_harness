@@ -623,3 +623,37 @@ html[data-theme="light"] {
     animation: none;
   }
 }
+
+
+/* Home composer layout after the preset bar was removed. Keep content vertically
+   centred when it fits, and let it scroll from the top when recent tasks grow. */
+.hero-inner {
+  width: 100%;
+  max-width: 700px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-block: auto;
+}
+
+.hero-inner .hero-copy,
+.hero-inner .hero-composer,
+.hero-inner .hero-recent {
+  max-width: 700px;
+}
+
+.hero-inner .hero-composer {
+  margin-top: 24px;
+}
+
+.hero-inner .hero-recent {
+  margin-top: 26px;
+}
+
+.input-context-label {
+  padding-left: 2px;
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+}

@@ -1,5 +1,5 @@
 /**
- * Python 运行时管理 IPC 契约
+ * Python 运行时类型契约（设置页已移除，主进程能力仍复用这些类型）
  *
  * 定位：MyBuddy 受管的 Python 解释器与环境层。Agent 不决定安装目录、不拼装
  * uv 参数、不寻找解释器；它只声明「需要什么」，由运行时服务负责准备与绑定。
@@ -209,37 +209,6 @@ export interface PythonDiagnosticsExportResult {
   cancelled: boolean;
   detail: string;
 }
-
-export const PythonRuntimeIpc = {
-  /** invoke：查询当前状态（不触发下载） */
-  status: "python-runtime:status",
-  /** invoke：按规格准备环境（复用或新建） */
-  prepare: "python-runtime:prepare",
-  /** invoke：列出已就绪环境 */
-  list: "python-runtime:list",
-  /** invoke：删除一个未被使用的环境（回收） */
-  remove: "python-runtime:remove",
-  /** invoke：清理 staging 残留 */
-  cleanStaging: "python-runtime:cleanStaging",
-  /** invoke：回收被取代的 uv 版本目录与下载缓存 */
-  reclaimDisk: "python-runtime:reclaimDisk",
-  /** invoke：导出诊断信息到用户选择的 JSON 文件 */
-  exportDiagnostics: "python-runtime:exportDiagnostics",
-  /** invoke：检查当前项目实际会使用的解释器（自动发现 + 手动覆盖） */
-  inspectProject: "python-runtime:project:inspect",
-  /** invoke：列出手动覆盖记录（诊断/兼容用；产品 UI 不管理此列表） */
-  listProjectBindings: "python-runtime:projectBindings:list",
-  /** invoke：显式绑定一个项目目录到它自己的解释器 */
-  bindProject: "python-runtime:projectBindings:bind",
-  /** invoke：解除项目模式绑定，回到受管环境 */
-  unbindProject: "python-runtime:projectBindings:unbind",
-  /** invoke：原生目录选择器（返回 null 表示取消） */
-  pickProjectDir: "python-runtime:pickProjectDir",
-  /** invoke：原生解释器选择器（返回 null 表示取消） */
-  pickInterpreter: "python-runtime:pickInterpreter",
-  /** main → renderer：准备进度/状态变更 */
-  progress: "python-runtime:progress",
-} as const;
 
 /**
  * 中文 detail 文案的唯一来源，保证 CLI/IPC/前端措辞一致。纯函数。

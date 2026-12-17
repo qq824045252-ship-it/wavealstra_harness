@@ -26,8 +26,6 @@ export const SETTINGS_TABS: SettingsTabEntry[] = [
   { id: "subagent", glyph: "subagents", label: "子代理设置" },
   { id: "assistant", glyph: "settings-assistant", label: "助理设置" },
   { id: "acp", glyph: "acp", label: "ACP 管理" },
-  { id: "data", glyph: "data", label: "数据管理" },
-  { id: "python", glyph: "python", label: "Python 运行时" },
   { id: "shortcuts", glyph: "shortcuts", label: "快捷键" },
   { id: "notifications", glyph: "notifications", label: "通知" },
   { id: "remote", glyph: "remote", label: "远程连接" },

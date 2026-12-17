@@ -2000,6 +2000,7 @@ export default function ChatInput({
         />
         {variant === "home" && (
           <div className="input-context-bar">
+            <span className="input-context-label">工作空间</span>
             <WorkspacePicker
               mode="draft-workspace"
               open={workspaceOpen}

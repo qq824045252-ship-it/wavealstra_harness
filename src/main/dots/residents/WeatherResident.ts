@@ -212,12 +212,18 @@ export class WeatherResident {
       catch { continue; }
       const alerts = this.alertsFor(snapshot);
       const summary = `当前 ${Math.round(snapshot.currentC)}°C（体感 ${Math.round(snapshot.apparentC)}°C）${snapshot.condition} · 今日 ${Math.round(snapshot.lowC)}–${Math.round(snapshot.highC)}°C · 风 ${Math.round(snapshot.windKmh)} km/h`;
-      for (const alert of alerts) {
-        const key = `weather:${city.id}:${alert.kind}:${day}`;
-        if (this.alerted.has(key)) continue;
-        this.alerted.add(key);
-        deliver({ key, source: "Weather", title: `Dots · 天气 · ${city.name}`, body: `${alert.headline}。\n${summary}` });
-      }
+      // Combine every newly triggered alert for this city into one message. Sending one
+      // message per alert used to produce two near-identical cards for the same snapshot.
+      const fresh = alerts.filter(alert => !this.alerted.has(`weather:${city.id}:${alert.kind}:${day}`));
+      if (!fresh.length) continue;
+      for (const alert of fresh) this.alerted.add(`weather:${city.id}:${alert.kind}:${day}`);
+      const kinds = fresh.map(alert => alert.kind).sort().join("+");
+      deliver({
+        key: `weather:${city.id}:${kinds}:${day}`,
+        source: "Weather",
+        title: `Dots · 天气 · ${city.name}`,
+        body: `${fresh.map(alert => `· ${alert.headline}`).join("\n")}。\n${summary}`,
+      });
     }
   }
 }

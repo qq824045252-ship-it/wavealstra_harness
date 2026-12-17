@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** Package acceptance: unpacked payload, native Durable child/receipt recovery,
- * CodeMode/image workers, platform dependencies and optional application startup.
+ * image workers, platform dependencies and optional application startup.
  * The native probe runs with packaged Electron Node and an isolated temporary profile.
  */
 "use strict";
@@ -20,9 +20,7 @@ const REQUIRED_UNPACKED_ENTRIES = [
   "out/main/capabilities/subagent/runtime/pi-runtime.mjs",
   "out/main/capabilities/subagent/runtime/package.json",
   "out/main/capabilities/subagent/worker-launcher.mjs",
-  "out/main/codemode-worker.cjs",
   "out/main/image-resize-worker.js",
-  "out/main/quickjs.wasm",
   "out/main/photon_rs_bg.wasm",
 ];
 

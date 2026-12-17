@@ -5,35 +5,28 @@ import type { AppSettingsDto, ModelInfoDto, SpaceDto } from "@shared/agent-ipc";
 import { DOTS_TASK_ID, dotsLocalSpacePath } from "@shared/dots";
 import { useAppStore } from "@/store/appStore";
 import AnswerRoutingTab from "./AnswerRoutingTab";
-import DotsGoogleSettings from "./DotsGoogleSettings";
 import DotsDiscoverySettings from "./DotsDiscoverySettings";
 import DotsPromptSection from "./DotsPromptSection";
 import { lazy, Suspense } from "react";
 
 // R1 常驻能力的设置子页按需加载：只有真正点进「常驻能力」分组时才拉进这些代码。
 const DotsWeatherSettings = lazy(() => import("./DotsWeatherSettings"));
-const DotsUsageBudgetSettings = lazy(() => import("./DotsUsageBudgetSettings"));
-const DotsClipboardSettings = lazy(() => import("./DotsClipboardSettings"));
 const DotsWorkspaceHygieneSettings = lazy(() => import("./DotsWorkspaceHygieneSettings"));
-const DotsMemoryGardenerSettings = lazy(() => import("./DotsMemoryGardenerSettings"));
 const DotsGitHubSettings = lazy(() => import("./DotsGitHubSettings"));
-const DotsMeetingPrepSettings = lazy(() => import("./DotsMeetingPrepSettings"));
-const DotsWaitingForSettings = lazy(() => import("./DotsWaitingForSettings"));
 const DotsRenewalSettings = lazy(() => import("./DotsRenewalSettings"));
-const DotsImDigestSettings = lazy(() => import("./DotsImDigestSettings"));
 const DotsFocusPulseSettings = lazy(() => import("./DotsFocusPulseSettings"));
 const DotsDailyBriefingSettings = lazy(() => import("./DotsDailyBriefingSettings"));
 import { SettingsInput, SettingsSection, SettingsSelect } from "./SettingsPrimitives";
 import "./DotsSettingsTab.css";
 import "./Memory.css";
 
-const sections = ["调度", "提示词", "模型与记忆", "专属记忆", "读取额度", "跟进与空间", "工作目录", "工具与操作", "常驻能力"] as const;
+const sections = ["调度", "提示词", "模型与记忆", "读取额度", "跟进与空间", "工作目录", "工具与操作", "常驻能力"] as const;
 // 16 项常驻能力分四组：分组按钮 + 组内条目，避免在一条长列表里翻找。
 const residentGroups = [
-  { id: "info", label: "信息与天气", items: ["天气", "用量", "IM 摘要"] },
+  { id: "info", label: "信息与天气", items: ["天气"] },
   { id: "dev", label: "研发与运维", items: ["GitHub", "工作区卫生"] },
-  { id: "mail", label: "邮件与事务", items: ["Google", "RSS", "Dream", "会前备忘", "未回音跟进", "到期台账"] },
-  { id: "learn", label: "知识与节律", items: ["记忆园丁", "剪贴板", "专注统计", "晨报与复盘"] },
+  { id: "mail", label: "邮件与事务", items: ["RSS", "到期台账"] },
+  { id: "learn", label: "知识与节律", items: ["专注统计", "晨报与复盘"] },
 ] as const;
 const residentCapabilities = residentGroups.flatMap(group => group.items);
 const dotsMemoryScope = { scopeType: "task", scopeId: DOTS_TASK_ID } as const;
@@ -172,24 +165,16 @@ export default function DotsSettingsTab() {
         {settings.dotsCurrentWorkspace && <p className="settings-row-desc">当前对话目录 {settings.dotsCurrentWorkspace}{" "}
           <button type="button" className="btn" onClick={() => void openCurrentWorkspace(settings.dotsCurrentWorkspace!)}>打开目录</button>
         </p>}
-        <p className="settings-row-desc">Google、RSS 和 Dream 简报保存在当前对话的「常驻能力」目录中，各有一个子目录。</p>
+        <p className="settings-row-desc">RSS 订阅保存在当前对话的「常驻能力」目录中。</p>
       </SettingsSection>}
       {section === "常驻能力" && (() => {
         const isResidentOn = (name: string): boolean => {
           switch (name) {
             case "天气": return prefs.weather.enabled;
-            case "用量": return prefs.usage.enabled;
-            case "IM 摘要": return prefs.imDigest.enabled;
             case "GitHub": return prefs.github.enabled;
             case "工作区卫生": return prefs.workspaceHygiene.enabled;
-            case "Google": return prefs.google.gmail.accounts.length > 0 || prefs.google.calendar.accounts.length > 0;
             case "RSS": return prefs.rss.some(item => item.enabled);
-            case "Dream": return prefs.dream.enabled;
-            case "会前备忘": return prefs.meetingPrep.enabled;
-            case "未回音跟进": return prefs.waitingFor.enabled;
             case "到期台账": return prefs.renewals.enabled;
-            case "记忆园丁": return prefs.memoryGardener.enabled;
-            case "剪贴板": return prefs.clipboard.enabled;
             case "专注统计": return prefs.focusPulse.enabled;
             case "晨报与复盘": return prefs.dailyBriefing.enabled;
             default: return false;
@@ -219,35 +204,21 @@ export default function DotsSettingsTab() {
           ))}
         </aside>
         <div className="dots-resident-detail">
-        {resident === "Google" ? <DotsGoogleSettings rules={prefs.google}
-          onSave={(source, rule) => void save(source === "gmail" ? "邮箱设置" : "日历设置", { google: { ...prefs.google, [source]: rule } })} />
-          : resident === "天气" ? <Suspense fallback={<p role="status">正在加载天气设置…</p>}>
+        {resident === "天气" ? <Suspense fallback={<p role="status">正在加载天气设置…</p>}>
             <DotsWeatherSettings value={prefs.weather} onSave={next => save("天气设置", { weather: next })} /></Suspense>
-          : resident === "用量" ? <Suspense fallback={<p role="status">正在加载用量设置…</p>}>
-            <DotsUsageBudgetSettings value={prefs.usage} onSave={next => save("用量设置", { usage: next })} /></Suspense>
-          : resident === "剪贴板" ? <Suspense fallback={<p role="status">正在加载剪贴板设置…</p>}>
-            <DotsClipboardSettings value={prefs.clipboard} onSave={next => save("剪贴板设置", { clipboard: next })} /></Suspense>
           : resident === "工作区卫生" ? <Suspense fallback={<p role="status">正在加载工作区卫生设置…</p>}>
-            <DotsWorkspaceHygieneSettings value={prefs.workspaceHygiene} onSave={next => save("工作区卫生设置", { workspaceHygiene: next })} /></Suspense>
-          : resident === "记忆园丁" ? <Suspense fallback={<p role="status">正在加载记忆园丁设置…</p>}>
-            <DotsMemoryGardenerSettings value={prefs.memoryGardener} onSave={next => save("记忆园丁设置", { memoryGardener: next })} /></Suspense>
+            <DotsWorkspaceHygieneSettings value={prefs.workspaceHygiene} workspaces={selectableSpaces} onSave={next => save("工作区卫生设置", { workspaceHygiene: next })} /></Suspense>
           : resident === "GitHub" ? <Suspense fallback={<p role="status">正在加载 GitHub 设置…</p>}>
             <DotsGitHubSettings value={prefs.github} onSave={next => save("GitHub 设置", { github: next })} /></Suspense>
-          : resident === "会前备忘" ? <Suspense fallback={<p role="status">正在加载会前备忘设置…</p>}>
-            <DotsMeetingPrepSettings value={prefs.meetingPrep} onSave={next => save("会前备忘设置", { meetingPrep: next })} /></Suspense>
-          : resident === "未回音跟进" ? <Suspense fallback={<p role="status">正在加载未回音跟进设置…</p>}>
-            <DotsWaitingForSettings value={prefs.waitingFor} onSave={next => save("未回音跟进设置", { waitingFor: next })} /></Suspense>
           : resident === "到期台账" ? <Suspense fallback={<p role="status">正在加载到期台账设置…</p>}>
             <DotsRenewalSettings value={prefs.renewals} onSave={next => save("到期台账设置", { renewals: next })} /></Suspense>
-          : resident === "IM 摘要" ? <Suspense fallback={<p role="status">正在加载 IM 摘要设置…</p>}>
-            <DotsImDigestSettings value={prefs.imDigest} onSave={next => save("IM 摘要设置", { imDigest: next })} /></Suspense>
           : resident === "专注统计" ? <Suspense fallback={<p role="status">正在加载专注统计设置…</p>}>
             <DotsFocusPulseSettings value={prefs.focusPulse} onSave={next => save("专注统计设置", { focusPulse: next })} /></Suspense>
           : resident === "晨报与复盘" ? <Suspense fallback={<p role="status">正在加载晨报设置…</p>}>
             <DotsDailyBriefingSettings value={prefs.dailyBriefing} onSave={next => save("晨报设置", { dailyBriefing: next })} /></Suspense>
-          : <DotsDiscoverySettings key={resident} kind={resident === "RSS" ? "rss" : "dream"}
-            rss={prefs.rss} dream={prefs.dream}
-            saveRss={rss => save("RSS 订阅", { rss })} saveDream={dream => save("Dream 设置", { dream })} />}
+          : <Suspense fallback={<p role="status">正在加载 RSS 设置…</p>}>
+            <DotsDiscoverySettings key="rss" kind="rss" rss={prefs.rss} dream={prefs.dream}
+              saveRss={rss => save("RSS 订阅", { rss })} saveDream={dream => save("Dream 设置", { dream })} /></Suspense>}
         </div>
       </div>;
       })()}
@@ -268,13 +239,6 @@ export default function DotsSettingsTab() {
           {!settings.memoryEnabled && <p className="settings-row-desc">应用记忆已关闭。开启后会使用这里保存的选择。 <button className="btn" type="button" onClick={() => openSettings(true, "memory")}>打开应用记忆设置</button></p>}
         </SettingsSection>
       </>}
-      {section === "专属记忆" && (
-        <div className="memory-tab">
-          <div className="memory-tab-scroll">
-            <div className="settings-row-desc">Dots 的专属记忆通过对话和记忆工具维护；旧版 L0/L2/L3 浏览面板已移除。</div>
-          </div>
-        </div>
-      )}
       {section === "读取额度" && (
         <SettingsSection title="记忆读取额度">
           <MemoryLimitsForm key={JSON.stringify(prefs.memoryLimits)} limits={prefs.memoryLimits}

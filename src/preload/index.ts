@@ -48,19 +48,6 @@ import {
   type TerminalTailRequest,
   type TerminalTailResult,
 } from "../shared/terminal-ipc";
-import {
-  PythonRuntimeIpc,
-  type PreparePythonEnvironmentRequest,
-  type PreparePythonEnvironmentResult,
-  type PythonDiagnosticsExportResult,
-  type PythonEnvironmentInfo,
-  type PythonProjectBindingMutationResult,
-  type PythonProjectBindingRequest,
-  type PythonProjectBindingView,
-  type PythonProjectInterpreterView,
-  type PythonRuntimeProgressEvent,
-  type PythonRuntimeStatus,
-} from "../shared/python-runtime";
 import { WorkspaceCapabilityIpc, type WorkspaceCapabilityApi } from "../shared/workspace-capability-whitelist";
 import { ConversationRuntimeIpc } from "../shared/conversation-runtime";
 import { ExternalAgentIpc, type ExternalAgentDescriptorDto, type ExternalAgentHistoryDto, type ExternalAgentId, type ExternalAgentPromptRequest, type ExternalAgentPromptResult, type ExternalAgentResolvePermissionRequest, type ExternalAgentRunDto, type ExternalAgentSetConfigOptionRequest, type ExternalAgentTestResultDto, type ExternalAgentUiEvent } from "../shared/external-agent";
@@ -1158,47 +1145,6 @@ const api = {
       const handler = (_: Electron.IpcRendererEvent, ev: TerminalExitEvent): void => callback(ev);
       ipcRenderer.on(TerminalIpc.exit, handler);
       return () => ipcRenderer.removeListener(TerminalIpc.exit, handler);
-    },
-  },
-
-  /** 受管 Python 运行时：解释器与环境由主进程权威解析，renderer 只读状态、只按 id 回收 */
-  pythonRuntime: {
-    /** 当前阶段 / uv / 解释器 / 环境 / 根目录（高级设置展示路径与版本用） */
-    status: (): Promise<PythonRuntimeStatus> => ipcRenderer.invoke(PythonRuntimeIpc.status),
-    list: (): Promise<PythonEnvironmentInfo[]> => ipcRenderer.invoke(PythonRuntimeIpc.list),
-    /** 按需准备环境；失败返回结果对象（含 failureStage），不抛错 */
-    prepare: (req: PreparePythonEnvironmentRequest): Promise<PreparePythonEnvironmentResult> =>
-      ipcRenderer.invoke(PythonRuntimeIpc.prepare, req),
-    remove: (environmentId: string): Promise<{ ok: boolean; detail: string }> =>
-      ipcRenderer.invoke(PythonRuntimeIpc.remove, environmentId),
-    /** 清理安装失败留下的暂存目录 */
-    cleanStaging: (): Promise<{ removed: number; detail: string }> =>
-      ipcRenderer.invoke(PythonRuntimeIpc.cleanStaging),
-    /** 回收被取代的 uv 版本目录与下载缓存 */
-    reclaimDisk: (): Promise<{ removed: number; detail: string }> =>
-      ipcRenderer.invoke(PythonRuntimeIpc.reclaimDisk),
-    /** 导出诊断快照（路径 / 版本 / 环境清单 / 项目绑定）到用户选择的 JSON 文件 */
-    exportDiagnostics: (): Promise<PythonDiagnosticsExportResult> =>
-      ipcRenderer.invoke(PythonRuntimeIpc.exportDiagnostics),
-    /** 当前项目解释器：手动覆盖优先，否则自动识别项目内虚拟环境 */
-    inspectProject: (projectDir: string): Promise<PythonProjectInterpreterView> =>
-      ipcRenderer.invoke(PythonRuntimeIpc.inspectProject, projectDir),
-    /** 手动覆盖记录，仅诊断/兼容使用 */
-    listProjectBindings: (): Promise<PythonProjectBindingView[]> =>
-      ipcRenderer.invoke(PythonRuntimeIpc.listProjectBindings),
-    bindProject: (req: PythonProjectBindingRequest): Promise<PythonProjectBindingMutationResult> =>
-      ipcRenderer.invoke(PythonRuntimeIpc.bindProject, req),
-    unbindProject: (projectDir: string): Promise<{ ok: boolean; detail: string }> =>
-      ipcRenderer.invoke(PythonRuntimeIpc.unbindProject, projectDir),
-    /** 原生目录选择器；取消返回 null */
-    pickProjectDir: (): Promise<string | null> => ipcRenderer.invoke(PythonRuntimeIpc.pickProjectDir),
-    /** 原生解释器选择器；取消返回 null */
-    pickInterpreter: (defaultPath?: string): Promise<string | null> =>
-      ipcRenderer.invoke(PythonRuntimeIpc.pickInterpreter, defaultPath),
-    onProgress: (callback: (ev: PythonRuntimeProgressEvent) => void): (() => void) => {
-      const handler = (_: Electron.IpcRendererEvent, ev: PythonRuntimeProgressEvent): void => callback(ev);
-      ipcRenderer.on(PythonRuntimeIpc.progress, handler);
-      return () => ipcRenderer.removeListener(PythonRuntimeIpc.progress, handler);
     },
   },
 

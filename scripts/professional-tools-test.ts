@@ -285,7 +285,7 @@ async function main(): Promise<void> {
   }
   {
     const chat = readFileSync("src/renderer/src/components/chat/ChatView.tsx", "utf-8");
-    assert(chat.includes("setModePreset(presetId)"), "HomeHero 点击仍先选择 Mode Preset");
+    assert(!chat.includes("setModePreset(presetId)"), "HomeHero 已移除 Mode Preset 选择条");
     assert(!chat.includes("professionalTools?.prepare"), "HomeHero 点击专业 preset 不预热 Runtime");
     assert(!chat.includes("professionalTools?.open"), "HomeHero 点击专业 preset 不 open");
     assert(!chat.includes("PENPOT_DEFAULT_OPEN_URL"), "HomeHero 不持有 Penpot open URL");

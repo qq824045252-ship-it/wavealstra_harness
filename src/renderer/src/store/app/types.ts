@@ -44,8 +44,6 @@ export type SettingsTab =
   | "subagent"
   | "assistant"
   | "acp"
-  | "data"
-  | "python"
   | "shortcuts"
   | "notifications"
   | "remote"

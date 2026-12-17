@@ -30,7 +30,7 @@ const STATUS_LABEL: Record<string, string> = {
   disabled: "已停用",
 };
 
-const HUB_TABS: HubTab[] = ["experts", "skills", "mcp", "connectors"];
+const HUB_TABS: HubTab[] = ["experts", "skills", "mcp"];
 
 const TAB_LABEL: Record<HubTab, string> = {
   experts: "专家",

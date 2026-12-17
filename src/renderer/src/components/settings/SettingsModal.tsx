@@ -17,13 +17,10 @@ import type {
 } from "@shared/agent-ipc";
 import ConfirmDialog from "@/components/common/ConfirmDialog";
 import {
-  IconClock,
   IconFile,
   IconFolder,
-  IconGrid,
   IconPlus,
   IconRefresh,
-  IconShare,
   IconShield,
   IconX,
 } from "@/components/common/icons";
@@ -41,7 +38,6 @@ import DotsSettingsTab from "./DotsSettingsTab";
 import CapabilitiesTab from "./CapabilitiesTab";
 import RemoteAccessTab from "./RemoteAccessTab";
 import ArchivesTab from "./ArchivesTab";
-import PythonRuntimeTab from "./PythonRuntimeTab";
 import AcpTab from "./AcpTab";
 import type { UserFontDto } from "@shared/agent-ipc";
 import CompactionSettingsControl from "./CompactionSettingsControl";
@@ -1127,36 +1123,6 @@ function RecordPager({ page, total, onChange }: { page: number; total: number; o
   );
 }
 
-function DataTab(): React.JSX.Element {
-  const rows: Array<{
-    icon: React.ComponentType<{ size?: number }>;
-    label: string;
-    tab?: SettingsTab;
-  }> = [
-    { icon: IconFile, label: "我分享的文件" },
-    { icon: IconShare, label: "我分享的任务" },
-    { icon: IconGrid, label: "我发布的应用" },
-    { icon: IconClock, label: "已归档任务", tab: "archive" },
-  ];
-  return (
-    <>
-      {rows.map((r) => (
-        <div key={r.label} className="settings-row">
-          <div className="settings-row-label with-icon">
-            <r.icon size={15} /> {r.label}
-          </div>
-          <button
-            className="btn"
-            onClick={r.tab ? () => useAppStore.setState({ settingsTab: r.tab }) : undefined}
-          >
-            管理
-          </button>
-        </div>
-      ))}
-    </>
-  );
-}
-
 function ShortcutsTab(): React.JSX.Element {
   const shortcuts = [
     { label: "新建任务", keys: "Ctrl + N" },
@@ -1560,8 +1526,6 @@ const TAB_TITLE: Record<SettingsTab, string> = {
   subagent: "子代理设置",
   assistant: "助理设置",
   acp: "ACP 管理",
-  data: "数据管理",
-  python: "Python 运行时",
   shortcuts: "快捷键",
   notifications: "通知",
   remote: "远程连接",
@@ -1614,8 +1578,6 @@ export default function SettingsModal({ desktop = false }: { desktop?: boolean }
             {tab === "subagent" && <SubagentSettingsTab />}
             {tab === "assistant" && <AssistantTab />}
             {tab === "acp" && <AcpTab />}
-            {tab === "data" && <DataTab />}
-            {tab === "python" && <PythonRuntimeTab />}
             {tab === "shortcuts" && <ShortcutsTab />}
             {tab === "notifications" && <NotificationsTab />}
             {tab === "remote" && <RemoteAccessTab />}

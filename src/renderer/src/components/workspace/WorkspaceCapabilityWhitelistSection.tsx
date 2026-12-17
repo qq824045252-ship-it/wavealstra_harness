@@ -1,8 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import type { McpServerDto, SkillDto } from "@shared/agent-ipc";
 import type { CapabilityWhitelistDto } from "@shared/workspace-capability-whitelist";
+import { IconSearch } from "@/components/common/icons";
+import "./WorkspaceCapabilityWhitelistSection.css";
 
 const UNRESTRICTED: CapabilityWhitelistDto = { enabledSkills: null, enabledMcpProviders: null };
+
+interface WhitelistItem {
+  id: string;
+  name: string;
+  detail: string;
+}
+
+type Kind = "skills" | "mcp";
 
 function includesCaseInsensitive(list: readonly string[] | null, id: string): boolean {
   return Boolean(list?.some(item => item.toLowerCase() === id.toLowerCase()));
@@ -12,31 +22,46 @@ function withoutId(list: readonly string[], id: string): string[] {
   return list.filter(item => item.toLowerCase() !== id.toLowerCase());
 }
 
+function whitelistKey(value: CapabilityWhitelistDto | null): string {
+  if (!value) return "";
+  return JSON.stringify({
+    skills: value.enabledSkills === null ? null : [...value.enabledSkills].sort(),
+    mcp: value.enabledMcpProviders === null ? null : [...value.enabledMcpProviders].sort(),
+  });
+}
+
 /**
  * Workspace-level Skill / MCP allowlists. null keeps the global enabled set;
  * an explicit array intersects with it for tasks in this workspace.
  */
 export default function WorkspaceCapabilityWhitelistSection({ workspaceId }: { workspaceId: string }): React.JSX.Element {
   const [whitelist, setWhitelist] = useState<CapabilityWhitelistDto | null>(null);
+  const [savedWhitelist, setSavedWhitelist] = useState<CapabilityWhitelistDto | null>(null);
   const [skills, setSkills] = useState<SkillDto[]>([]);
   const [servers, setServers] = useState<McpServerDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [skillQuery, setSkillQuery] = useState("");
+  const [mcpQuery, setMcpQuery] = useState("");
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
     setMessage(null);
+    setSkillQuery("");
+    setMcpQuery("");
     Promise.all([
       window.api?.workspace?.capabilityWhitelist?.get(workspaceId) ?? Promise.resolve(UNRESTRICTED),
       window.api?.agent?.listSkills?.() ?? Promise.resolve([] as SkillDto[]),
       window.api?.mcp?.listServers?.() ?? Promise.resolve([] as McpServerDto[]),
     ]).then(([loaded, skillList, serverList]) => {
       if (cancelled) return;
-      setWhitelist(loaded ?? UNRESTRICTED);
+      const next = loaded ?? UNRESTRICTED;
+      setWhitelist(next);
+      setSavedWhitelist(next);
       setSkills(skillList.filter(skill => skill.installed && skill.enabled));
       setServers(serverList.filter(server => server.installed && !server.disabled));
     }).catch((cause: unknown) => {
@@ -45,24 +70,57 @@ export default function WorkspaceCapabilityWhitelistSection({ workspaceId }: { w
     return () => { cancelled = true; };
   }, [workspaceId]);
 
-  const sortedSkills = useMemo(() => [...skills].sort((a, b) => a.name.localeCompare(b.name)), [skills]);
-  const sortedServers = useMemo(() => [...servers].sort((a, b) => a.name.localeCompare(b.name)), [servers]);
+  const sortedSkills = useMemo<WhitelistItem[]>(() => [...skills]
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map(skill => ({ id: skill.id, name: skill.name || skill.id, detail: skill.id })), [skills]);
+  const sortedServers = useMemo<WhitelistItem[]>(() => [...servers]
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map(server => ({ id: server.name, name: server.name, detail: server.endpoint })), [servers]);
+  const dirty = whitelist !== null && savedWhitelist !== null && whitelistKey(whitelist) !== whitelistKey(savedWhitelist);
 
-  if (loading) return <div className="workspace-capability-whitelist">正在读取能力白名单…</div>;
-  if (!whitelist) return <div className="workspace-capability-whitelist">{error ?? "无法读取能力白名单"}</div>;
+  if (loading) {
+    return <section className="workspace-capability-whitelist" aria-busy="true">
+      <header className="capability-whitelist-header">
+        <div>
+          <h2>能力白名单</h2>
+          <p>不限制时沿用全局已启用的 Skill 与 MCP；设置后仅放行白名单与全局启用集合的交集。Dots 不受此设置影响。</p>
+        </div>
+        <span className="capability-scope-badge">仅本工作区</span>
+      </header>
+      <div className="capability-state" role="status">正在读取能力白名单…</div>
+    </section>;
+  }
+  if (!whitelist) {
+    return <section className="workspace-capability-whitelist">
+      <header className="capability-whitelist-header">
+        <div>
+          <h2>能力白名单</h2>
+          <p>不限制时沿用全局已启用的 Skill 与 MCP；设置后仅放行白名单与全局启用集合的交集。Dots 不受此设置影响。</p>
+        </div>
+        <span className="capability-scope-badge">仅本工作区</span>
+      </header>
+      <div className="capability-alert" role="alert">{error ?? "无法读取能力白名单"}</div>
+    </section>;
+  }
 
-  const setWhitelistMode = (kind: "skills" | "mcp", unrestricted: boolean): void => {
+  const setMode = (kind: Kind, custom: boolean): void => {
     setWhitelist(current => {
       if (!current) return current;
       if (kind === "skills") {
-        return { ...current, enabledSkills: unrestricted ? null : (current.enabledSkills ?? sortedSkills.map(skill => skill.id)) };
+        return {
+          ...current,
+          enabledSkills: custom ? (current.enabledSkills ?? sortedSkills.map(item => item.id)) : null,
+        };
       }
-      return { ...current, enabledMcpProviders: unrestricted ? null : (current.enabledMcpProviders ?? sortedServers.map(server => server.name)) };
+      return {
+        ...current,
+        enabledMcpProviders: custom ? (current.enabledMcpProviders ?? sortedServers.map(item => item.id)) : null,
+      };
     });
     setMessage(null);
   };
 
-  const toggle = (kind: "skills" | "mcp", id: string, checked: boolean): void => {
+  const toggle = (kind: Kind, id: string, checked: boolean): void => {
     setWhitelist(current => {
       if (!current) return current;
       if (kind === "skills") {
@@ -75,6 +133,13 @@ export default function WorkspaceCapabilityWhitelistSection({ workspaceId }: { w
     setMessage(null);
   };
 
+  const setAll = (kind: Kind, items: readonly WhitelistItem[]): void => {
+    setWhitelist(current => current && (kind === "skills"
+      ? { ...current, enabledSkills: items.map(item => item.id) }
+      : { ...current, enabledMcpProviders: items.map(item => item.id) }));
+    setMessage(null);
+  };
+
   const save = async (): Promise<void> => {
     const api = window.api?.workspace?.capabilityWhitelist;
     if (!api) { setError("能力白名单接口不可用"); return; }
@@ -83,7 +148,9 @@ export default function WorkspaceCapabilityWhitelistSection({ workspaceId }: { w
     try {
       const result = await api.save(workspaceId, whitelist);
       if (!result.ok) throw new Error(result.error ?? "保存失败");
-      setWhitelist(await api.get(workspaceId) ?? whitelist);
+      const next = await api.get(workspaceId) ?? whitelist;
+      setWhitelist(next);
+      setSavedWhitelist(next);
       setMessage("已保存；本工作区的后续任务按新白名单生效");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -92,60 +159,107 @@ export default function WorkspaceCapabilityWhitelistSection({ workspaceId }: { w
     }
   };
 
-  return <section className="workspace-capability-whitelist" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-    <header>
-      <h3 style={{ margin: 0 }}>能力白名单</h3>
-      <p style={{ margin: "6px 0 0", color: "var(--fg-secondary)" }}>
-        不限制时沿用全局已启用的 Skill 与 MCP；设置后仅放行白名单与全局启用集合的交集。Dots 不受此设置影响。
-      </p>
+  const renderGroup = (kind: Kind): React.JSX.Element => {
+    const isSkills = kind === "skills";
+    const label = isSkills ? "Skill" : "MCP";
+    const items = isSkills ? sortedSkills : sortedServers;
+    const value = isSkills ? whitelist.enabledSkills : whitelist.enabledMcpProviders;
+    const query = isSkills ? skillQuery : mcpQuery;
+    const setQuery = isSkills ? setSkillQuery : setMcpQuery;
+    const custom = value !== null;
+    const normalizedQuery = query.trim().toLowerCase();
+    const visible = custom
+      ? items.filter(item => !normalizedQuery
+        || item.name.toLowerCase().includes(normalizedQuery)
+        || item.id.toLowerCase().includes(normalizedQuery)
+        || item.detail.toLowerCase().includes(normalizedQuery))
+      : [];
+    const selectedCount = custom ? items.filter(item => includesCaseInsensitive(value, item.id)).length : items.length;
+
+    return <section className="capability-card" aria-labelledby={`capability-${kind}-title`}>
+      <div className="capability-card-head">
+        <div>
+          <h3 id={`capability-${kind}-title`}>{label}</h3>
+          <p>{isSkills
+            ? "仅放行选中的 Skill；任务可用的范围仍受全局启用集合限制。"
+            : "仅放行选中的 MCP 服务；任务可用的范围仍受全局启用集合限制。"}</p>
+        </div>
+        <div className="capability-mode" role="group" aria-label={`${label} 白名单模式`}>
+          <button type="button" aria-pressed={!custom} onClick={() => setMode(kind, false)}>沿用全局</button>
+          <button type="button" aria-pressed={custom} onClick={() => setMode(kind, true)}>自定义白名单</button>
+        </div>
+      </div>
+      {custom ? (
+        <div className="capability-card-body">
+          <div className="capability-toolbar">
+            <label className="capability-search">
+              <IconSearch size={14} aria-hidden="true" />
+              <input
+                aria-label={`搜索 ${label}`}
+                placeholder={`搜索 ${label}…`}
+                value={query}
+                onChange={event => setQuery(event.target.value)}
+              />
+            </label>
+            <span className="capability-count">{selectedCount} / {items.length}</span>
+            <button type="button" className="capability-link" disabled={items.length === 0}
+              onClick={() => setAll(kind, items)}>全选</button>
+            <button type="button" className="capability-link" disabled={selectedCount === 0}
+              onClick={() => setAll(kind, [])}>清空</button>
+          </div>
+          {visible.length > 0 ? (
+            <div className="capability-grid">
+              {visible.map(item => {
+                const checked = includesCaseInsensitive(value, item.id);
+                return <label className="capability-item" key={item.id}>
+                  <input type="checkbox" checked={checked}
+                    onChange={event => toggle(kind, item.id, event.target.checked)} />
+                  <span className="capability-item-main">
+                    <span className="capability-item-name" title={item.name}>{item.name}</span>
+                    <span className="capability-item-detail" title={item.detail}>{item.detail}</span>
+                  </span>
+                </label>;
+              })}
+            </div>
+          ) : (
+            <div className="capability-empty">
+              {items.length === 0
+                ? `当前没有全局已启用的 ${label}，白名单暂时为空。`
+                : `没有匹配“${query.trim()}”的 ${label}。`}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="capability-global-note">
+          <span className="capability-status-dot" aria-hidden="true" />
+          <span>{items.length > 0
+            ? `不限制，沿用全局已启用的 ${items.length} 个 ${label}。`
+            : `当前没有全局已启用的 ${label}。`}</span>
+        </div>
+      )}
+    </section>;
+  };
+
+  return <section className="workspace-capability-whitelist">
+    <header className="capability-whitelist-header">
+      <div>
+        <h2>能力白名单</h2>
+        <p>不限制时沿用全局已启用的 Skill 与 MCP；设置后仅放行白名单与全局启用集合的交集。Dots 不受此设置影响。</p>
+      </div>
+      <span className="capability-scope-badge">仅本工作区</span>
     </header>
-    {error && <div role="alert" style={{ color: "var(--danger)" }}>{error}</div>}
-    {message && <div role="status" style={{ color: "var(--success)" }}>{message}</div>}
-
-    <div>
-      <label style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600 }}>
-        <input type="checkbox" checked={whitelist.enabledSkills === null}
-          onChange={event => setWhitelistMode("skills", event.target.checked)} />
-        不限制 Skill（沿用全局已启用集合）
-      </label>
-      <div style={{ display: "grid", gap: 6, marginTop: 10 }}>
-        {sortedSkills.length === 0 && <span style={{ color: "var(--fg-secondary)" }}>当前没有全局已启用的 Skill</span>}
-        {sortedSkills.map(skill => {
-          const checked = whitelist.enabledSkills === null || includesCaseInsensitive(whitelist.enabledSkills, skill.id);
-          return <label key={skill.id} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <input type="checkbox" checked={checked} disabled={whitelist.enabledSkills === null}
-              onChange={event => toggle("skills", skill.id, event.target.checked)} />
-            <span>{skill.name}</span>
-            <small style={{ color: "var(--fg-secondary)" }}>{skill.id}</small>
-          </label>;
-        })}
+    {error && <div className="capability-alert" role="alert">{error}</div>}
+    {message && <div className="capability-notice" role="status">{message}</div>}
+    {renderGroup("skills")}
+    {renderGroup("mcp")}
+    <footer className="capability-savebar">
+      <div className="capability-save-meta">
+        <span className={`capability-save-dot${dirty ? " is-dirty" : ""}`} aria-hidden="true" />
+        <span>{dirty ? "有未保存的更改" : "当前白名单已保存"}</span>
       </div>
-    </div>
-
-    <div>
-      <label style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600 }}>
-        <input type="checkbox" checked={whitelist.enabledMcpProviders === null}
-          onChange={event => setWhitelistMode("mcp", event.target.checked)} />
-        不限制 MCP（沿用全局已启用集合）
-      </label>
-      <div style={{ display: "grid", gap: 6, marginTop: 10 }}>
-        {sortedServers.length === 0 && <span style={{ color: "var(--fg-secondary)" }}>当前没有全局已启用的 MCP</span>}
-        {sortedServers.map(server => {
-          const checked = whitelist.enabledMcpProviders === null || includesCaseInsensitive(whitelist.enabledMcpProviders, server.name);
-          return <label key={server.name} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <input type="checkbox" checked={checked} disabled={whitelist.enabledMcpProviders === null}
-              onChange={event => toggle("mcp", server.name, event.target.checked)} />
-            <span>{server.name}</span>
-            <small style={{ color: "var(--fg-secondary)" }}>{server.endpoint}</small>
-          </label>;
-        })}
-      </div>
-    </div>
-
-    <div>
-      <button type="button" className="btn" disabled={saving} onClick={() => void save()}>
+      <button type="button" className="btn primary" disabled={saving || !dirty} onClick={() => void save()}>
         {saving ? "保存中…" : "保存白名单"}
       </button>
-    </div>
+    </footer>
   </section>;
 }

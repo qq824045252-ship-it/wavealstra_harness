@@ -141,16 +141,7 @@ import type {
   TerminalTailResult,
 } from "../shared/terminal-ipc";
 import type {
-  PreparePythonEnvironmentRequest,
-  PreparePythonEnvironmentResult,
   PythonDiagnosticsExportResult,
-  PythonEnvironmentInfo,
-  PythonProjectBindingMutationResult,
-  PythonProjectBindingRequest,
-  PythonProjectBindingView,
-  PythonProjectInterpreterView,
-  PythonRuntimeProgressEvent,
-  PythonRuntimeStatus,
 } from "../shared/python-runtime";
 import type {
   ProfessionalToolProviderId,
@@ -643,27 +634,6 @@ export interface PreloadApi {
     prepareHerdr: (req: TerminalPrepareHerdrRequest) => Promise<TerminalPrepareHerdrResult>;
     onData: (callback: (ev: TerminalDataEvent) => void) => () => void;
     onExit: (callback: (ev: TerminalExitEvent) => void) => () => void;
-  };
-  /** 受管 Python 运行时（解释器/环境由主进程权威解析，renderer 不传安装路径） */
-  pythonRuntime: {
-    status: () => Promise<PythonRuntimeStatus>;
-    list: () => Promise<PythonEnvironmentInfo[]>;
-    prepare: (req: PreparePythonEnvironmentRequest) => Promise<PreparePythonEnvironmentResult>;
-    remove: (environmentId: string) => Promise<{ ok: boolean; detail: string }>;
-    cleanStaging: () => Promise<{ removed: number; detail: string }>;
-    /** 回收被取代的 uv 版本目录与下载缓存 */
-    reclaimDisk: () => Promise<{ removed: number; detail: string }>;
-    /** 导出诊断快照到用户选择的 JSON 文件 */
-    exportDiagnostics: () => Promise<PythonDiagnosticsExportResult>;
-    /** 当前项目解释器：手动覆盖优先，否则自动识别项目内虚拟环境 */
-    inspectProject: (projectDir: string) => Promise<PythonProjectInterpreterView>;
-    /** 手动覆盖记录，仅诊断/兼容使用 */
-    listProjectBindings: () => Promise<PythonProjectBindingView[]>;
-    bindProject: (req: PythonProjectBindingRequest) => Promise<PythonProjectBindingMutationResult>;
-    unbindProject: (projectDir: string) => Promise<{ ok: boolean; detail: string }>;
-    pickProjectDir: () => Promise<string | null>;
-    pickInterpreter: (defaultPath?: string) => Promise<string | null>;
-    onProgress: (callback: (ev: PythonRuntimeProgressEvent) => void) => () => void;
   };
   artifact: {
     preview: (req: ArtifactPreviewRequest) => Promise<{ ok: boolean }>;

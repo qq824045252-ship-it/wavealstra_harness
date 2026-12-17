@@ -190,3 +190,67 @@
   .dots-prompt-layout { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .dots-prompt-categories { grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); }
 }
+
+/* Repository / workspace pickers for the resident capability settings. */
+.dots-github-picker,
+.dots-workspace-picker {
+  margin-top: 10px;
+}
+
+.dots-repo-pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 280px;
+  margin-top: 8px;
+  padding: 4px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.dots-repo-pick {
+  width: 100%;
+  align-items: flex-start;
+  margin: 0;
+  padding: 7px 8px;
+  border-radius: 6px;
+}
+
+.dots-repo-pick:hover {
+  background: var(--bg-hover);
+}
+
+.dots-repo-pick > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dots-repo-pick strong {
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.dots-repo-pick small {
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.dots-workspace-pick-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dots-workspace-pick-row > .dots-repo-pick {
+  flex: 1;
+  min-width: 0;
+}
+
+.dots-workspace-legacy {
+  margin-top: 12px;
+}

@@ -42,6 +42,7 @@ import {
   IconTarget,
 } from "@/components/common/icons";
 import ConfirmDialog from "@/components/common/ConfirmDialog";
+import "./ModesTab.css";
 import { useAppStore } from "@/store/appStore";
 import {
   PERMISSION_OPTIONS,
@@ -1428,7 +1429,7 @@ export default function ModesTab(): React.JSX.Element {
     setSkillFilterOn(on);
     try {
       await window.api?.agent?.updateAppSettings?.({ skillModeFilterEnabled: on });
-      setHint(on ? "已开启：技能按场景过滤" : "已关闭：技能不按场景过滤");
+      setHint("");
     } catch (err) {
       setErrorMsg(errText(err));
     }
@@ -1548,34 +1549,38 @@ export default function ModesTab(): React.JSX.Element {
   return (
     <div className={`modes-tab${previewOpen ? " modes-tab--preview-open" : ""}`}>
       <header className="modes-header">
-        <p className="modes-header-desc">
-          文案与策略落在 <code>~/.mybuddy/modes/&lt;模式&gt;/</code>
-          （<code>goal.md</code> 等 + <code>policy.json</code>），可直接用外部编辑器改。
-          <strong>仅对新任务生效</strong>。
-        </p>
+        <div className="modes-header-copy">
+          <span className="modes-header-kicker">当前模式</span>
+          <h2>{WELCOME_MODE_LABELS[mode]}</h2>
+          <p className="modes-header-desc">
+            文案与策略保存在 <code>~/.mybuddy/modes/&lt;模式&gt;/</code>，也可直接用外部编辑器修改；<strong>仅对新任务生效</strong>。
+          </p>
+        </div>
       </header>
 
-      <div className="modes-switcher" role="tablist" aria-label="模式与提示词">
-        {WELCOME_MODES.map((id) => {
-          const active = mode === id;
-          const fromSummary = summaries.find((s) => s.id === id)?.hasUserOverride;
-          const hasOverride =
-            fromSummary ?? (profile?.id === id ? profile.hasUserOverride : false);
-          return (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              className={`modes-switch-item modes-switch-item--${id}${active ? " active" : ""}`}
-              onClick={() => selectMode(id)}
-            >
-              <span className="modes-switch-label">{WELCOME_MODE_LABELS[id]}</span>
-              {hasOverride ? <span className="modes-override-dot" title="含用户自定义" /> : null}
-            </button>
-          );
-        })}
-      </div>
+      {WELCOME_MODES.length > 1 && (
+        <div className="modes-switcher" role="tablist" aria-label="模式与提示词">
+          {WELCOME_MODES.map((id) => {
+            const active = mode === id;
+            const fromSummary = summaries.find((s) => s.id === id)?.hasUserOverride;
+            const hasOverride =
+              fromSummary ?? (profile?.id === id ? profile.hasUserOverride : false);
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`modes-switch-item modes-switch-item--${id}${active ? " active" : ""}`}
+                onClick={() => selectMode(id)}
+              >
+                <span className="modes-switch-label">{WELCOME_MODE_LABELS[id]}</span>
+                {hasOverride ? <span className="modes-override-dot" title="含用户自定义" /> : null}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {errorMsg ? (
         <div className="modes-banner modes-banner--err" role="alert">
@@ -1708,16 +1713,6 @@ export default function ModesTab(): React.JSX.Element {
                   ) : null}
                 </button>
                 </>}
-                <button
-                  type="button"
-                  className={`modes-nav-item${pane === "presets" ? " active" : ""}`}
-                  aria-label="预设 / Tags"
-                  onClick={() => selectPane("presets")}
-                >
-                  <span className="modes-nav-icon">{paneIcon("presets")}</span>
-                  <span className="modes-nav-text">预设 / Tags</span>
-                  {visiblePresetCount ? <span className="modes-nav-tag">{visiblePresetCount}</span> : null}
-                </button>
               </div>
               {mode !== "general" && <div className="modes-nav-group">
                 <div className="modes-nav-label">高级</div>

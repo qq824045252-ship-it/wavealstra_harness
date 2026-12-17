@@ -137,15 +137,6 @@ import {
   type TerminalResizeRequest,
   type TerminalTailRequest,
 } from "../shared/terminal-ipc";
-import {
-  PythonRuntimeIpc,
-  type PreparePythonEnvironmentRequest,
-  type PreparePythonEnvironmentResult,
-  type PythonDiagnosticsExportResult,
-  type PythonProjectBindingMutationResult,
-  type PythonProjectBindingRequest,
-  type PythonProjectBindingView,
-} from "../shared/python-runtime";
 import { getPythonRuntimeService } from "./runtime/pythonRuntimeInstance";
 import { PythonProjectBindingStore } from "./runtime/PythonProjectBindingStore";
 import { registerSubagentIpcHost } from "./agent/subagent-ipc-host";
@@ -3032,75 +3023,6 @@ function registerIpc(): void {
   });
   ipcMain.on(TerminalIpc.close, (_e, req: TerminalCloseRequest) => {
     terminalHost?.close(req);
-  });
-
-  /* ------------------- Python 运行时（受管解释器与环境） ------------------- */
-  const pythonRuntime = getPythonRuntimeService();
-  ipcMain.handle(PythonRuntimeIpc.status, () => pythonRuntime.status());
-  ipcMain.handle(PythonRuntimeIpc.list, () => pythonRuntime.store.list());
-  ipcMain.handle(
-    PythonRuntimeIpc.prepare,
-    (_e, req: PreparePythonEnvironmentRequest): Promise<PreparePythonEnvironmentResult> =>
-      pythonRuntime.prepare(req ?? {}),
-  );
-  ipcMain.handle(PythonRuntimeIpc.remove, (_e, id: string) => pythonRuntime.removeEnvironment(id));
-  ipcMain.handle(PythonRuntimeIpc.cleanStaging, () => pythonRuntime.cleanStaging());
-  ipcMain.handle(PythonRuntimeIpc.reclaimDisk, () => pythonRuntime.reclaimDisk());
-  // 诊断导出走「保存」对话框而不是固定目录：用户要把它发给别人，落在哪儿得自己定
-  ipcMain.handle(PythonRuntimeIpc.exportDiagnostics, async (): Promise<PythonDiagnosticsExportResult> => {
-    const win = BrowserWindow.getFocusedWindow();
-    const options: Electron.SaveDialogOptions = {
-      title: "导出 Python 运行时诊断信息",
-      defaultPath: `mybuddy-python-diagnostics-${new Date().toISOString().slice(0, 10)}.json`,
-      filters: [{ name: "JSON", extensions: ["json"] }],
-    };
-    const result = await showSaveFileDialog(win, options);
-    if (result.canceled || !result.filePath) return { ok: false, cancelled: true, detail: "已取消" };
-    try {
-      writeFileSync(result.filePath, JSON.stringify(pythonRuntime.exportDiagnostics(), null, 2), "utf8");
-      return { ok: true, cancelled: false, detail: `已导出：${result.filePath}` };
-    } catch (error) {
-      return {
-        ok: false,
-        cancelled: false,
-        detail: `导出失败：${error instanceof Error ? error.message : String(error)}`,
-      };
-    }
-  });
-  ipcMain.handle(PythonRuntimeIpc.inspectProject, (_e, projectDir: string) => pythonRuntime.inspectProject(projectDir));
-  ipcMain.handle(PythonRuntimeIpc.listProjectBindings, (): PythonProjectBindingView[] => pythonRuntime.listProjectBindings());
-  ipcMain.handle(
-    PythonRuntimeIpc.bindProject,
-    (_e, req: PythonProjectBindingRequest): Promise<PythonProjectBindingMutationResult> => pythonRuntime.bindProject(req),
-  );
-  ipcMain.handle(PythonRuntimeIpc.unbindProject, (_e, projectDir: string) => pythonRuntime.unbindProject(projectDir));
-  // 旧版项目目录选择器保留 IPC 兼容；新 UI 直接使用当前空间/任务目录。
-  ipcMain.handle(PythonRuntimeIpc.pickProjectDir, async () => {
-    const win = BrowserWindow.getFocusedWindow();
-    const options: Electron.OpenDialogOptions = {
-      title: "选择 Python 项目目录",
-      properties: ["openDirectory"],
-    };
-    const result = await showOpenFileDialog(win, options);
-    if (result.canceled || !result.filePaths[0]) return null;
-    return result.filePaths[0];
-  });
-  ipcMain.handle(PythonRuntimeIpc.pickInterpreter, async (_e, defaultPath?: string) => {
-    const win = BrowserWindow.getFocusedWindow();
-    const options: Electron.OpenDialogOptions = {
-      title: "选择项目自己的 Python 解释器",
-      properties: ["openFile"],
-      // 不加扩展名过滤：venv 里的解释器在 macOS/Linux 上没有扩展名
-      ...(defaultPath ? { defaultPath } : {}),
-    };
-    const result = await showOpenFileDialog(win, options);
-    if (result.canceled || !result.filePaths[0]) return null;
-    return result.filePaths[0];
-  });
-  pythonRuntime.on("progress", (event) => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed()) win.webContents.send(PythonRuntimeIpc.progress, event);
-    }
   });
 
   /* ------------------- 对话分支（Branch in new task） ------------------- */

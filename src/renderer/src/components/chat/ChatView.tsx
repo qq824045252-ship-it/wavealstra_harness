@@ -46,9 +46,8 @@ import {
   IconPanelRight,
   IconX,
 } from "@/components/common/icons";
-import type { McpServerDto, ModePresetDto, TaskUserQuestionDto, WelcomeMode } from "@shared/agent-ipc";
+import type { TaskUserQuestionDto, WelcomeMode } from "@shared/agent-ipc";
 import { TASK_TITLE_MAX_CHARS } from "@shared/task-title";
-import { buildPresetBarChips, isTaskModeLocked } from "@/lib/modePresetBar";
 import { COPY, getWorkspaceBreadcrumb } from "@/lib/workspaceDisplay";
 import { heroHeadline, heroSubline } from "./heroCopy";
 import HeroSuggestChips from "./HeroSuggestChips";
@@ -98,15 +97,11 @@ function formatRecentTime(ts: number): string {
 
 function HomeHero(): React.JSX.Element {
   const welcomeMode = useAppStore((s) => s.welcomeMode);
-  const settingsOpen = useAppStore((s) => s.settingsOpen);
   const modePresetId = useAppStore((s) => s.modePresetId);
-  const setModePreset = useAppStore((s) => s.setModePreset);
   const fillComposer = useAppStore((s) => s.fillComposer);
   const tasks = useAppStore((s) => s.tasks);
   const spaces = useAppStore((s) => s.spaces);
   const task = useActiveTask();
-  const [presets, setPresets] = useState<ModePresetDto[]>([]);
-  const [mcpServers, setMcpServers] = useState<McpServerDto[]>([]);
   const [activePrompt, setActivePrompt] = useState<string | null>(null);
   const recentTasks = useMemo(
     () =>
@@ -117,47 +112,7 @@ function HomeHero(): React.JSX.Element {
     [tasks],
   );
 
-  useEffect(() => {
-    if (settingsOpen) return;
-    let current = true;
-    setPresets([]);
-    void window.api?.agent?.getModeProfile?.(welcomeMode).then((p) => {
-      if (current) setPresets(p?.policy?.presets ?? []);
-    });
-    return () => { current = false; };
-  }, [welcomeMode, settingsOpen]);
-
-  // Preset Bar 可用性：仅当 preset 声明了 providerMcpIds 才需要查 MCP（复用现有 mcp:listServers）
-  const needsProviderCheck = presets.some((p) => (p.providerMcpIds?.length ?? 0) > 0);
-  useEffect(() => {
-    if (!needsProviderCheck) {
-      setMcpServers([]);
-      return;
-    }
-    void window.api?.mcp?.listServers?.().then((list) => setMcpServers(list ?? []));
-  }, [needsProviderCheck]);
-
-  const availableMcpServerNames = useMemo(
-    () => new Set(mcpServers.filter((s) => s.installed && !s.disabled).map((s) => s.name)),
-    [mcpServers],
-  );
-  // 无任务 = 全局 selection（跟随当前模式，始终合法）；有（未锁定）任务 = 任务 selection
   const selectedPresetId = task?.modePresetId ?? modePresetId;
-  const presetChips = useMemo(
-    () =>
-      buildPresetBarChips({
-        presets,
-        selectedPresetId,
-        availableMcpServerNames,
-        locked: isTaskModeLocked(task),
-      }),
-    [presets, selectedPresetId, availableMcpServerNames, task],
-  );
-
-  const selectPreset = (presetId: string): void => {
-    setModePreset(presetId);
-  };
-
   const headline = heroHeadline(welcomeMode, selectedPresetId);
   const sceneKey = `${welcomeMode}:${selectedPresetId ?? ""}`;
   useEffect(() => {
@@ -167,28 +122,13 @@ function HomeHero(): React.JSX.Element {
 
   return (
     <div className="hero" data-mode={welcomeMode}>
+      <div className="hero-inner">
       <div className="hero-copy">
         <div className="hero-brand">
           <span className="brand-mybuddy"><span className="brand-my">My</span><span className="brand-buddy">Buddy</span></span>
         </div>
         <h1 className="hero-title">{headline}</h1>
         <p className="hero-subtitle">{subtitle}</p>
-      </div>
-
-      <div className="hero-scenes">
-        {presetChips.map((chip) => (
-          <button
-            key={chip.id}
-            type="button"
-            className={`scene-chip preset-chip${chip.selected ? " selected" : ""}`}
-            disabled={chip.disabled}
-            title={chip.title ?? chip.description}
-            aria-pressed={chip.selected}
-            onClick={() => selectPreset(chip.id)}
-          >
-            {chip.label}
-          </button>
-        ))}
       </div>
 
       <div className="hero-composer">
@@ -213,7 +153,7 @@ function HomeHero(): React.JSX.Element {
 
       {recentTasks.length > 0 && (
         <div className="hero-recent">
-          <div className="hero-recent-label">最近</div>
+          <div className="hero-recent-label">最近任务</div>
           <div className="hero-recent-list">
             {recentTasks.map((item) => {
               const spaceLabel = recentSpaceLabel(spaces, item.spaceId);
@@ -234,6 +174,7 @@ function HomeHero(): React.JSX.Element {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }
