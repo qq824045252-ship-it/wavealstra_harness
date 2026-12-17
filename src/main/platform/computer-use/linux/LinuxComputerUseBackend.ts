@@ -2,7 +2,7 @@ import type { ResourceRecoveryAttempt } from "../../../../shared/resource-recove
 import { isComputerExecReadonly } from "../../../../shared/pi-event-mapper";
 import { randomUUID } from "node:crypto";
 import { computerUseRunCoordinator } from "../../../capabilities/ComputerUseRunCoordinator";
-import { withComputerUseDeliveryEvidence, validateComputerAction } from "../../../capabilities/ComputerUsePolicy";
+import { withComputerUseDeliveryEvidence, validateComputerAction, MAX_COMPUTER_USE_BATCH_ACTIONS } from "../../../capabilities/ComputerUsePolicy";
 import type { ComputerUseBackend, ComputerUseStatus, ComputerUseCapabilityName, ComputerUseCapabilityStatus } from "../backend";
 import {
   COMPUTER_BATCH_ACTIONS, ComputerUseError,
@@ -87,7 +87,13 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
   constructor(private readonly options: LinuxComputerUseBackendOptions = {}) {
     this.atspi = options.atspi ?? new AtSpiClient({ onUnexpectedExit: error => this.onTransportLoss(error) });
     this.compositor = options.compositor ?? createHyprlandDesktop(undefined, { onDisconnect: error => this.onTransportLoss(error) });
-    this.input = options.input ?? new YdotoolInput({ runner: options.ydotoolRunner, onUnexpectedExit: error => this.onTransportLoss(error) });
+    this.input = options.input ?? new YdotoolInput({
+      runner: options.ydotoolRunner,
+      // The explicit runner seam models a pre-wired emitter; the default
+      // production path (no injected runner) keeps daemon probing enabled.
+      probeBeforeInput: options.ydotoolRunner ? false : undefined,
+      onUnexpectedExit: error => this.onTransportLoss(error),
+    });
     this.windowControl = options.windowControl ?? createHyprlandWindowControl(undefined, { desktop: this.compositor });
     const screenshots = options.screenshotProvider ?? createGrimScreenshotProvider();
     this.screenshots = options.screenshot ? { probe: screenshots.probe, capture: options.screenshot } : screenshots;
@@ -101,19 +107,27 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
     const stale = !this.diagnostics || this.now() - this.diagnostics.checkedAt > DIAGNOSTIC_TTL;
     let capabilities = this.diagnostics ? { ...this.diagnostics.capabilities } : undefined;
     const recoveryReason = this.recoveryPending ? this.recoveryReason ?? "原因未知" : undefined;
+    const quarantineError = this.atspi instanceof AtSpiClient ? this.atspi.quarantineError : undefined;
     if (recoveryReason) {
       capabilities = {
         ...(capabilities ?? {}),
         keyboard: { available: false, verified: false, checkedAt: this.now(), reason: `输入清理挂起：${recoveryReason}` },
       };
     }
+    if (quarantineError) {
+      capabilities = {
+        ...(capabilities ?? {}),
+        accessibility: { available: false, verified: false, checkedAt: this.now(), reason: `AT-SPI worker 隔离尚未完成：${quarantineError.message}` },
+      };
+    }
     const recoveryNote = recoveryReason ? `；输入清理挂起：${recoveryReason}` : "";
+    const quarantineNote = quarantineError ? `；AT-SPI worker 隔离尚未完成：${quarantineError.message}` : "";
     return {
       platform: this.platform, backend: this.backend, supported: this.available,
       missingDependencies: support.missingDependencies,
       installHint: support.installHint,
-      reason: !this.available ? support.reason : recoveryReason ? `输入清理挂起：${recoveryReason}` : stale ? "能力诊断尚未刷新或已过期；动作会独立验证实际依赖" : undefined,
-      detail: !this.available ? `Linux 原生后端不可用：${support.reason ?? "需要 Hyprland/Wayland"}` : `Linux AT-SPI / Hyprland${stale ? "（诊断待刷新）" : "（按能力报告就绪状态）"}${recoveryNote}`,
+      reason: !this.available ? support.reason : recoveryReason ? `输入清理挂起：${recoveryReason}` : quarantineError ? `AT-SPI worker 隔离尚未完成：${quarantineError.message}` : stale ? "能力诊断尚未刷新或已过期；动作会独立验证实际依赖" : undefined,
+      detail: !this.available ? `Linux 原生后端不可用：${support.reason ?? "需要 Hyprland/Wayland"}` : `Linux AT-SPI / Hyprland${stale ? "（诊断待刷新）" : "（按能力报告就绪状态）"}${recoveryNote}${quarantineNote}`,
       hostPid: this.atspi instanceof AtSpiClient ? this.atspi.pid : undefined,
       checkedAt: this.diagnostics?.checkedAt, expiresAt: this.diagnostics ? this.diagnostics.checkedAt + DIAGNOSTIC_TTL : undefined, capabilities,
     };
@@ -152,7 +166,9 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
     return this.executeManaged(input, externalSignal);
   }
 
-  private executeManaged(input: ComputerExecInput, externalSignal?: AbortSignal): Promise<ComputerExecOutput> {
+  private async executeManaged(input: ComputerExecInput, externalSignal?: AbortSignal): Promise<ComputerExecOutput> {
+    // async keeps every validation/scope failure a rejected Promise rather
+    // than a synchronous throw from execute().
     validateComputerAction(input);
     this.validateInput(input);
     if (input.taskId) externalSignal = computerUseRunCoordinator.scope(input.taskId, externalSignal);
@@ -188,7 +204,7 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
       } finally { if (this.activeController === controller) this.activeController = undefined; }
     });
     this.queue = operation.catch(() => undefined);
-    return operation.finally(() => { clearTimeout(timer); externalSignal?.removeEventListener("abort", abort); this.lifetime.signal.removeEventListener("abort", abort); });
+    return await operation.finally(() => { clearTimeout(timer); externalSignal?.removeEventListener("abort", abort); this.lifetime.signal.removeEventListener("abort", abort); });
   }
 
   private errorDetails(error: ComputerUseError): Record<string, unknown> {
@@ -212,6 +228,12 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
       throw new ComputerUseError("HOST_UNAVAILABLE", "剪贴板粘贴需要 ydotool 及可访问的 ydotoold；未修改系统剪贴板", { executed: false, retrySafe: true });
     }
   }
+  private async assertPasteInputReady(signal?: AbortSignal): Promise<void> {
+    this.assertPasteInputAvailable();
+    // Verify the daemon handshake before the clipboard side effect whenever
+    // the input driver needs it (production ydotool path).
+    await this.input.ensureReady(signal);
+  }
   private validateInput(input: ComputerExecInput): void {
     if (input.background) throw new ComputerUseError("HOST_PROTOCOL_ERROR", "Hyprland 后端不支持后台输入或后台窗口截图");
     for (const name of ["x", "y", "x2", "y2", "deltaX", "deltaY", "windowX", "windowY", "windowWidth", "windowHeight"] as const) if (input[name] !== undefined) finiteNumber(input[name], name);
@@ -225,7 +247,7 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
     if (input.windowHandle && !hyprlandAddressFromHandle(input.windowHandle)) throw new ComputerUseError("HOST_PROTOCOL_ERROR", "windowHandle 必须是当前合成器返回的字符串地址");
     if (input.waitState !== undefined && !["visible", "foreground", "closed"].includes(input.waitState)) throw new ComputerUseError("HOST_PROTOCOL_ERROR", "无效 waitState");
     for (const [key, min, max] of [["maxDepth", 1, 32], ["maxNodes", 1, 5000]] as const) if (input[key] !== undefined && (!Number.isInteger(input[key]) || input[key]! < min || input[key]! > max)) throw new ComputerUseError("HOST_PROTOCOL_ERROR", `${key} 必须是 ${min}..${max} 的整数`);
-    if (input.actions && (!Array.isArray(input.actions) || !input.actions.length || input.actions.length > 64)) throw new ComputerUseError("HOST_PROTOCOL_ERROR", "批处理需要 1..64 个步骤");
+    if (input.actions && (!Array.isArray(input.actions) || !input.actions.length || input.actions.length > MAX_COMPUTER_USE_BATCH_ACTIONS)) throw new ComputerUseError("HOST_PROTOCOL_ERROR", `批处理需要 1–${MAX_COMPUTER_USE_BATCH_ACTIONS} 个步骤`);
     const action = input.action;
     if (COORDINATE_ACTIONS.has(action!) && !input.observationId) throw new ComputerUseError("STALE_OBSERVATION", "坐标输入必须携带本任务最近一次窗口观察的 observationId");
     if (["key_down", "key_up", "key_press"].includes(action ?? "") && (typeof input.key !== "string" || !input.key.trim())) throw new ComputerUseError("HOST_PROTOCOL_ERROR", "按键动作需要 key");
@@ -512,7 +534,7 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
     const action = input.action!;
     if (action === "status") { await this.refreshDiagnostics(); return { action, ...this.status() }; }
     if (!this.available) throw new ComputerUseError("HOST_UNAVAILABLE", this.status().detail);
-    if (action === "ocr_window") throw new ComputerUseError("OCR_UNAVAILABLE", "Linux 原生后端不包含 OCR 定位；请读取 AT-SPI 控件，或明确请求截图");
+    if (action === "ocr_window") throw new ComputerUseError("OCR_UNAVAILABLE", "Linux 原生后端不提供 ocr_window/OCR 定位；请读取 AT-SPI 控件，或显式截图供观察（截图不可用于自动坐标定位）");
     if (action === "mouse_up_client") {
       const released = await this.buttonUp(input.button ?? "left", owner, signal);
       return { action, executed: released, verified: false, releasedButton: released ? input.button ?? "left" : undefined };
@@ -591,7 +613,7 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
           throw new ComputerUseError("CONTROL_NOT_ACTIONABLE", "控件没有 EditableText/Value，且未同时声明 editable 与 focusable；拒绝猜测输入目标");
         }
         if (this.heldKeys.size || this.heldButtons.size) throw new ComputerUseError("CONTROL_NOT_ACTIONABLE", "控件文本替换需要先释放本任务持有的按键和按钮");
-        this.assertPasteInputAvailable();
+        await this.assertPasteInputReady(signal);
         const focus = await this.atspi.focus(target!, control.runtimeId, signal);
         if (focus.executed !== false) context.submitted = true;
         await this.guard(context, signal, true, false);
@@ -600,7 +622,7 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
         if (!focused.enabled || !focused.keyboardFocusable || !focused.states.includes("editable") || !focused.hasKeyboardFocus) {
           throw new ComputerUseError("FOCUS_FAILED", "AT-SPI Component.GrabFocus 后未能读回目标输入框为 focused；未发送键盘文本", { focus, control: focused });
         }
-        this.assertPasteInputAvailable();
+        await this.assertPasteInputReady(signal);
         await (this.options.pasteViaClipboard ?? writeWaylandClipboard)(input.text!, signal);
         context.clipboardChanged = true;
         await this.guard(context, signal, true, false);
@@ -659,7 +681,7 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
       // A paste chord cannot be safely added while unrelated held modifiers are active.
       if (this.heldKeys.size || this.heldButtons.size) throw new ComputerUseError("CONTROL_NOT_ACTIONABLE", "粘贴需要先释放本任务持有的按键和按钮");
       // Never overwrite the user's clipboard when no key injection path exists.
-      this.assertPasteInputAvailable();
+      await this.assertPasteInputReady(signal);
       let focused: ControlInfo | undefined;
       try {
         const tree = await this.inspect(target!, context.snapshot, owner, input, signal);
@@ -668,7 +690,7 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
       } catch (error) { if (signal.aborted) throw error; /* no semantic tree is a valid input-only case */ }
       const pasteChord = pasteChordForWindow(target);
       await this.guard(context, signal);
-      this.assertPasteInputAvailable();
+      await this.assertPasteInputReady(signal);
       await (this.options.pasteViaClipboard ?? writeWaylandClipboard)(input.text!, signal);
       context.clipboardChanged = true;
       await this.guard(context, signal);

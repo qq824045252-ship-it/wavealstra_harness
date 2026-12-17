@@ -64,14 +64,14 @@ export default function SubagentDrawer(): React.JSX.Element | null {
   const refresh = useCallback(async () => {
     if (!instanceId) return;
     try {
-      const dto = await window.api?.subagent?.transcript(instanceId);
+      const dto = await window.api?.subagent?.transcript(instanceId, taskId ?? undefined);
       setTranscript(dto ?? null);
       if (dto?.ended) setEnded(true);
     } catch {
       /* 实例已销毁/跨任务 → ended */
       setEnded(true);
     }
-  }, [instanceId]);
+  }, [instanceId, taskId]);
 
   useEffect(() => {
     if (!instanceId) return;
@@ -128,7 +128,7 @@ export default function SubagentDrawer(): React.JSX.Element | null {
   const cancel = async (): Promise<void> => {
     if (!instanceId) return;
     try {
-      const res = await window.api?.subagent?.cancel(instanceId);
+      const res = await window.api?.subagent?.cancel(instanceId, taskId ?? undefined);
       setNotice(res?.ok ? "已发送中止" : `取消失败: ${res?.message ?? ""}`);
       await refresh();
     } catch (e) {

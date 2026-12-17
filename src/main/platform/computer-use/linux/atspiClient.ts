@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { ComputerUseError, type AutomationErrorCode, type WindowInfo } from "../protocol";
 import {
   ATSPI_WORKER_PROTOCOL,
+  isCompatibleDbusNativeVersion,
   type AtSpiControlInfo,
   type AtSpiDriverApi,
   type AtSpiHandshake,
@@ -31,6 +32,9 @@ export interface AtSpiClientOptions {
   /** Injected only by transport lifecycle tests. */
   spawnWorker?: (workerPath: string) => ChildProcess;
   startupTimeoutMs?: number;
+  /** Timings for confirming an old worker exited; overridable by lifecycle tests. */
+  terminateGraceMs?: number;
+  stopConfirmTimeoutMs?: number;
   onUnexpectedExit?: (error: ComputerUseError) => void;
 }
 
@@ -47,14 +51,20 @@ export function resolveAtSpiWorkerPath(explicit?: string): string | undefined {
 }
 
 function isMutation(method: RpcMethod): boolean { return method === "focus" || method === "invoke" || method === "setValue"; }
+function asComputerUseError(error: unknown): ComputerUseError {
+  if (error instanceof ComputerUseError) return error;
+  return new ComputerUseError("HOST_UNAVAILABLE", error instanceof Error ? error.message : String(error), {
+    diagnosticCode: "WORKER_STOP_UNCONFIRMED",
+  });
+}
 
 export function validateAtSpiHandshake(value: unknown): AtSpiHandshake {
   const handshake = value as Partial<AtSpiHandshake> | null;
   const nodeVersion = typeof handshake?.nodeVersion === "string" ? /^(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?$/.exec(handshake.nodeVersion) : null;
   if (!handshake || handshake.protocol !== ATSPI_WORKER_PROTOCOL || handshake.backend !== "linux-atspi" ||
     handshake.ready !== true || !nodeVersion || !Number.isSafeInteger(Number(nodeVersion[1])) || Number(nodeVersion[1]) < 24 ||
-    handshake.dbusNativeVersion !== "0.16.3" || !Number.isSafeInteger(handshake.pid) || Number(handshake.pid) <= 0) {
-    throw new ComputerUseError("HOST_PROTOCOL_ERROR", "AT-SPI worker 握手不符合协议、Node >=24 或锁定 dbus-native 版本要求", { handshake });
+    !isCompatibleDbusNativeVersion(handshake.dbusNativeVersion) || !Number.isSafeInteger(handshake.pid) || Number(handshake.pid) <= 0) {
+    throw new ComputerUseError("HOST_PROTOCOL_ERROR", "AT-SPI worker 握手不符合协议、Node >=24 或 dbus-native 0.16.x 兼容要求", { handshake });
   }
   return handshake as AtSpiHandshake;
 }
@@ -72,6 +82,7 @@ export class AtSpiClient implements AtSpiDriverApi {
   private stopping = false;
   private shutdownPromise?: Promise<void>;
   private quarantineFence?: Promise<void>;
+  private quarantineFailure?: { child: ChildProcess; error: ComputerUseError };
   private readonly quarantined = new WeakMap<ChildProcess, Promise<void>>();
   private readonly exited = new WeakSet<ChildProcess>();
   private nextId = 1;
@@ -82,9 +93,12 @@ export class AtSpiClient implements AtSpiDriverApi {
 
   get handshake(): AtSpiHandshake | undefined { return this.handshakeValue; }
   get pid(): number | undefined { return this.handshakeValue?.pid; }
+  /** Non-null when the previous worker's exit could not be confirmed; surfaced via status. */
+  get quarantineError(): ComputerUseError | undefined { return this.quarantineFailure?.error; }
 
   /** A signal request is not proof of exit. Never reuse or replace a worker
-   * until its process has exited; a failed fence keeps the client closed. */
+   * until its process has exited; a failed fence is recorded for retry/status
+   * instead of silently reusing the old worker or pinning a rejected promise. */
   private async stopWorker(child: ChildProcess): Promise<void> {
     if (this.exited.has(child) || typeof child.exitCode === "number" || typeof child.signalCode === "string") return;
     await new Promise<void>((resolveStop, reject) => {
@@ -106,9 +120,9 @@ export class AtSpiClient implements AtSpiDriverApi {
           reject(new ComputerUseError("HOST_UNAVAILABLE", "无法确认旧 AT-SPI worker 已停止，拒绝启动新请求", {
             diagnosticCode: "WORKER_STOP_UNCONFIRMED", workerPid: child.pid, referencesInvalidated: true,
           }));
-        }, 2_000);
+        }, Math.max(1, this.options.stopConfirmTimeoutMs ?? 2_000));
         try { child.kill("SIGKILL"); } catch { /* Exit/close remains the authority. */ }
-      }, 500);
+      }, Math.max(1, this.options.terminateGraceMs ?? 500));
       try { child.kill("SIGTERM"); } catch { /* Escalate and require actual exit. */ }
     });
   }
@@ -125,6 +139,20 @@ export class AtSpiClient implements AtSpiDriverApi {
     this.quarantined.set(child, fence);
     this.quarantineFence = fence;
     void fence.catch(() => {});
+    // Do not retain a rejected fence forever. Keep an explicit failure record
+    // so the next request can retry stop-confirmation and status() can expose
+    // the blocker; a confirmed exit clears it and permits a fresh worker.
+    void fence.then(
+      () => {
+        if (this.quarantineFence === fence) this.quarantineFence = undefined;
+        if (this.quarantineFailure?.child === child) this.quarantineFailure = undefined;
+        this.quarantined.delete(child);
+      },
+      (failure) => {
+        if (this.quarantineFence === fence) this.quarantineFence = undefined;
+        this.quarantineFailure = { child, error: asComputerUseError(failure) };
+      },
+    );
     for (const [id, request] of this.pending) {
       if (request.child !== child) continue;
       this.pending.delete(id); request.clear();
@@ -140,8 +168,23 @@ export class AtSpiClient implements AtSpiDriverApi {
 
   private async ensureWorker(): Promise<void> {
     if (this.stopped || this.stopping) throw new ComputerUseError("HOST_UNAVAILABLE", "AT-SPI worker 已关闭");
-    if (this.quarantineFence) await this.quarantineFence;
+    if (this.quarantineFence) {
+      try { await this.quarantineFence; }
+      catch (error) { throw asComputerUseError(error); }
+    }
     if (this.stopped || this.stopping) throw new ComputerUseError("HOST_UNAVAILABLE", "AT-SPI worker 已关闭");
+    if (this.quarantineFailure) {
+      const failed = this.quarantineFailure;
+      try {
+        await this.stopWorker(failed.child);
+        if (this.quarantineFailure === failed) this.quarantineFailure = undefined;
+        this.quarantined.delete(failed.child);
+      } catch (error) {
+        const failure = asComputerUseError(error);
+        this.quarantineFailure = { child: failed.child, error: failure };
+        throw failure;
+      }
+    }
     if (this.child?.connected && this.handshakeValue) return;
     if (this.starting) return await this.starting;
     const workerPath = resolveAtSpiWorkerPath(this.options.workerPath);
@@ -304,7 +347,11 @@ export class AtSpiClient implements AtSpiDriverApi {
       try {
         if (child?.connected) child.send({ id: this.nextId++, method: "shutdown" }, () => {});
         if (child) await this.quarantineWorker(child, new ComputerUseError("REQUEST_CANCELLED", "AT-SPI worker 正在关闭"));
-        else if (this.quarantineFence) await this.quarantineFence;
+        else if (this.quarantineFailure) {
+          await this.stopWorker(this.quarantineFailure.child);
+          this.quarantined.delete(this.quarantineFailure.child);
+          this.quarantineFailure = undefined;
+        } else if (this.quarantineFence) await this.quarantineFence;
       } finally {
         this.stopped = true; this.stopping = false;
         this.child = undefined; this.handshakeValue = undefined;

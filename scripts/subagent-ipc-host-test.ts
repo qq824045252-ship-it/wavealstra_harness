@@ -65,6 +65,8 @@ async function main(): Promise<void> {
 
   console.log("== backend 接管 ==");
   let lastScope: string | null = null;
+  let lastTranscriptScope: string | undefined;
+  let lastCancelScope: string | undefined;
   slot.setBackend({
     active: (taskId: string) => {
       lastScope = taskId;
@@ -73,10 +75,16 @@ async function main(): Promise<void> {
         ? [{ subagentId: "sa-1", displayName: "皮卡丘" }]
         : [{ subagentId: "sa-other-task", displayName: "超梦" }];
     },
-    transcript: (id: string) => ({ record: { subagentId: id, displayName: "皮卡丘" }, entries: [1], ended: false }),
+    transcript: (id: string, taskId?: string) => {
+      lastTranscriptScope = taskId;
+      return { record: { subagentId: id, displayName: "皮卡丘" }, entries: [1], ended: false };
+    },
     steer: async (_id, _instruction, scope, requestId) => ({ ok: scope === "task-1" && requestId === "request-1" }),
     steerReceipts: async (scope, id) => scope === "task-1" && id === "sa-1" ? [{ submissionId: 1 }] : [],
-    cancel: async () => ({ ok: true, message: "cancelled" }),
+    cancel: async (_id: string, taskId?: string) => {
+      lastCancelScope = taskId;
+      return { ok: true, message: "cancelled" };
+    },
   });
   const active = handleSubagentActive("task-1") as Array<{ subagentId: string; displayName?: string }>;
   assert(active[0]?.subagentId === "sa-1", "active 委托 backend");
@@ -98,6 +106,11 @@ async function main(): Promise<void> {
   };
   assert(live.ended === false && live.entries.length === 1, "transcript 委托 backend");
   assert(live.record?.displayName === "皮卡丘", "transcript DTO 透传 displayName");
+  assert(lastTranscriptScope === undefined, "旧单参数 transcript 调用保持向后兼容");
+  handleSubagentTranscript("sa-1", "  task-1  ");
+  assert(lastTranscriptScope === "task-1", "transcript 必须透传裁剪后的 taskId 作用域");
+  handleSubagentTranscript("sa-1", "   ");
+  assert(lastTranscriptScope === "", "空白 taskId 归一为空作用域并交由 backend 拒绝");
   const steered = (await handleSubagentSteer("sa-1", "x", "task-1", "request-1")) as { ok: boolean };
   assert(steered.ok === true, "steer 透传任务和请求 ID");
   const scoped = await handleSubagentSteerReceipts("task-1", "sa-1") as unknown[];
@@ -106,6 +119,9 @@ async function main(): Promise<void> {
   assert(unscoped.length === 0, "拒绝无任务作用域的回执查询");
   const cancelled = (await handleSubagentCancel("sa-1")) as { ok: boolean };
   assert(cancelled.ok === true, "cancel 委托 backend");
+  assert(lastCancelScope === undefined, "旧单参数 cancel 调用保持向后兼容");
+  await handleSubagentCancel("sa-1", "task-1");
+  assert(lastCancelScope === "task-1", "cancel 必须透传 taskId 作用域");
 
   slot.setBackend(null);
   assert((handleSubagentActive("task-1") as unknown[]).length === 0, "卸 backend 后回到 stub");

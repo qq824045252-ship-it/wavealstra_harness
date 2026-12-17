@@ -371,7 +371,7 @@ await check("keyStateArgs presses in order and releases in reverse", () => {
 
 await check("YdotoolInput routes down/up through the injected runner without touching the real machine", async () => {
   const calls: string[][] = [];
-  const input = new YdotoolInput({ runner: async (args) => { calls.push([...args]); } });
+  const input = new YdotoolInput({ probeBeforeInput: false, runner: async (args) => { calls.push([...args]); } });
   assert.equal(input.available, true);
   const codes = await input.setKeysHeld("Ctrl+Shift", true);
   assert.deepEqual(codes, [29, 42]);

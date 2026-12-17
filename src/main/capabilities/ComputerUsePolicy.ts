@@ -22,11 +22,20 @@ export function isComputerUseLightweightAction(action: ComputerExecInput["action
   return action !== undefined && LIGHTWEIGHT_ACTIONS.has(action);
 }
 
+/** Shared upper bound for batched desktop input steps (tool schema and backends). */
+export const MAX_COMPUTER_USE_BATCH_ACTIONS = 8;
+
 /** Validate before any window lookup, focus change, clipboard write or overlay. */
 export function validateComputerAction(input: ComputerExecInput): void {
-  if (input.action != null && input.actions != null) throw new Error("computer_exec 的 action 与 actions 只能二选一");
-  if (input.actions != null && (!Array.isArray(input.actions) || input.actions.length < 1 || input.actions.length > 8)) throw new Error("actions 需要 1–8 个步骤");
-  if (!input.action && !input.actions?.length) throw new Error("computer_exec 需要 action 或 actions");
+  if (input.action != null && input.actions != null) {
+    throw new ComputerUseError("HOST_PROTOCOL_ERROR", "computer_exec 的 action 与 actions 只能二选一");
+  }
+  if (input.actions != null && (!Array.isArray(input.actions) || input.actions.length < 1 || input.actions.length > MAX_COMPUTER_USE_BATCH_ACTIONS)) {
+    throw new ComputerUseError("HOST_PROTOCOL_ERROR", `actions 需要 1–${MAX_COMPUTER_USE_BATCH_ACTIONS} 个步骤`);
+  }
+  if (!input.action && !input.actions?.length) {
+    throw new ComputerUseError("HOST_PROTOCOL_ERROR", "computer_exec 需要 action 或 actions");
+  }
 }
 
 /** Preserve backend failure evidence and returned results through cancellation/artifact delivery. */

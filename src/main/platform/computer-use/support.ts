@@ -180,12 +180,12 @@ const LINUX_DESCRIPTION = [
   "Linux Computer Use（TypeScript + AT-SPI 无障碍总线 + Hyprland IPC；仅支持 Omarchy/Hyprland/Wayland）。",
   "先 inspect_window → inspect_controls/find_control；优先 invoke_control/set_control_value。控件引用绑定总线代次、应用对象和窗口观测，过期后重新查询。不能按标题或 PID 猜另一个窗口。",
   "只有 boundsReliable=true 的结构化边界可用于 click_client；clientBoundsDip 是客户区 DIP，Hyprland 桌面坐标是全局逻辑坐标。不得拿截图/OCR/视觉模型的位置进行自动定位，不得把全局坐标统一乘某块屏幕的缩放。边界无法验证、树未导出或目标为无接口的 Canvas 时明确报告该能力不支持。",
-  "坐标输入携带 inspect_window/inspect_controls 返回的 observation_id；布局、窗口或控件变化后必须重新观察。移动光标会回读 compositor 的实际位置；输入前重新验证窗口身份和前台焦点。",
+  "坐标输入携带 inspect_window/inspect_controls 返回的 observation_id（ATSPI_REFERENCE_TTL_MS = 5 分钟，绑定当前 task_id，跨任务不可复用）；布局、窗口或控件变化后必须重新观察。移动光标会回读 compositor 的实际位置；输入前重新验证窗口身份和前台焦点。",
   "mouse_down_client/key_down 的按住状态跨调用保留，显式 mouse_up_client/key_up 或任务结束/取消才释放。click_count/modifiers/hold_ms、scroll_client 的 notches 和带 steps/duration_ms 的 drag 均有实际输入语义。",
   "文本优先 set_control_value；type_text/paste_text 支持中文与 Unicode，但会覆盖系统剪贴板且不自动恢复原内容。常见终端窗口改用 Ctrl+Shift+V，其余窗口使用 Ctrl+V；结果里会返回 clipboardChanged/clipboardRestored/pasteChord。completed=false 或结果未知时先回读 typedLength/当前内容，不得重放整段文本。",
-  "actions 可执行 1–8 个同目标顺序步骤，出错即停并返回已完成步骤；禁止重复整个部分完成的批次。attach_app 返回 app_session_id，供后续操作锁定同一窗口。",
+  "actions 可执行 1–8 个同目标顺序步骤，出错即停并返回已完成步骤；禁止重复整个部分完成的批次。attach_app 返回 app_session_id（10 分钟 TTL，绑定当前 task_id，跨任务不可复用），供后续操作锁定同一窗口。",
   "executed 仅证明指令发出；verified 需要相关文本/状态回读或 expected_outcomes 的明确成功条件。超时/取消不能证明远端动作已撤销。",
-  "screenshot/screenshot_window 是独立、显式观察，capture_after 默认关闭；截图失败不影响输入/语义就绪，也不撤销已执行动作。显式截图只能用于观察，不能接入目标定位。无 Linux OCR 自动回退。",
+  "screenshot/screenshot_window 是独立、显式观察，capture_after 默认关闭；截图失败不影响输入/语义就绪，也不撤销已执行动作。显式截图只能用于观察，不能接入目标定位。Linux 原生后端不提供 OCR 自动回退，ocr_window 明确返回 OCR_UNAVAILABLE；Chrome/Chromium 在 Wayland 下需以 --force-renderer-accessibility 启动，或在 chrome://accessibility 开启 AT-SPI 导出。",
   "status 是轻量缓存；异步检查分别报告 accessibility、semantic、bounds、window、pointer、keyboard、screenshot 的能力与时间。操作时用 Hyprland 通知反馈阶段，通过现有任务停止入口取消。",
 ].join("");
 

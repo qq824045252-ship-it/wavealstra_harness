@@ -521,6 +521,16 @@ try {
   assert.equal(active[0]?.displayName, "皮卡丘");
   // 跨任务不得串店：其他 taskId 看到的是空表
   assert.equal(durableSubagentIpcBackend.active("another-task").length, 0);
+  const liveChildId = active[0]?.subagentId;
+  assert(liveChildId);
+  const ownTranscript = await durableSubagentIpcBackend.transcript(liveChildId, "test-task");
+  assert.equal(ownTranscript.ended, false);
+  const wrongTranscript = await durableSubagentIpcBackend.transcript(liveChildId, "another-task");
+  assert.equal(wrongTranscript.record, null);
+  assert.equal(wrongTranscript.ended, true);
+  const wrongCancel = await durableSubagentIpcBackend.cancel(liveChildId, "another-task");
+  assert.equal(wrongCancel.ok, false, "a mismatched taskId must not cancel another task's child");
+  assert.equal(durableSubagentIpcBackend.active("test-task").length, 1);
   /**
    * 契约：subagent_list 只索引 live 子会话，且与 IPC backend 同样按 taskId 隔离。
    * 直接取工具并调 execute，不经模型，避免用 fixture 的调用意图代替断言本身。

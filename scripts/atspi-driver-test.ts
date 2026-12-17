@@ -294,12 +294,15 @@ async function main(): Promise<void> {
   await test("AT-SPI state words decode high bits correctly", () => {
     assert.deepEqual(atSpiStateNames(stateWords([8, 30, 32, 43])), ["enabled", "visible", "indeterminate", "read_only"]);
   });
-  await test("Worker handshake checks actual Node and pinned library versions", () => {
+  await test("Worker handshake accepts compatible dbus-native patches and rejects incompatible lines", () => {
     const good = { protocol: 1, backend: "linux-atspi", nodeVersion: "24.1.0", dbusNativeVersion: "0.16.3", pid: 123, ready: true };
     assert.equal(validateAtSpiHandshake(good).pid, 123);
+    assert.equal(validateAtSpiHandshake({ ...good, dbusNativeVersion: "0.16.9" }).dbusNativeVersion, "0.16.9");
     assert.throws(() => validateAtSpiHandshake({ ...good, nodeVersion: "22.12.0" }), /Node/);
     assert.throws(() => validateAtSpiHandshake({ ...good, nodeVersion: "garbage" }), /Node/);
     assert.throws(() => validateAtSpiHandshake({ ...good, dbusNativeVersion: "0.15.0" }), /dbus-native/);
+    assert.throws(() => validateAtSpiHandshake({ ...good, dbusNativeVersion: "0.17.0" }), /dbus-native/);
+    assert.throws(() => validateAtSpiHandshake({ ...good, dbusNativeVersion: "garbage" }), /dbus-native/);
   });
   await test("Discovery uses session GetAddress followed by a separate accessibility bus", () => withDriver(async (driver, fixture) => {
     const result = await driver.probe();
@@ -325,6 +328,19 @@ async function main(): Promise<void> {
       });
     });
   });
+  await test("Chromium APPLICATION_NOT_ACCESSIBLE explains the Wayland AT-SPI precondition", () => withDriver(async (driver, fixture, window) => {
+    fixture.appPresent = false;
+    window.className = "google-chrome";
+    window.processName = "chrome";
+    await assert.rejects(driver.inspectWindow(window, { peerWindows: [window] }), (error: unknown) => {
+      assert(error instanceof ComputerUseError);
+      assert.equal(error.code, "CONTROL_NOT_FOUND");
+      assert.equal((error.details as Record<string, unknown>).diagnosticCode, "APPLICATION_NOT_ACCESSIBLE");
+      assert.match(error.message, /--force-renderer-accessibility/);
+      assert.match(error.message, /chrome:\/\/accessibility/);
+      return true;
+    });
+  }));
   await test("GTK sensitive state replaces missing enabled and inherits disabled ancestors", () => withDriver(async (driver, fixture, window) => {
     fixture.nodes.get(EDIT)!.states = stateWords([7, 11, 24, 25, 30]); // editable/focusable/sensitive, deliberately no enabled
     fixture.nodes.get(FRAME)!.states = stateWords([1, 24, 25, 30]); // sensitive parent, deliberately no enabled
@@ -772,6 +788,69 @@ async function main(): Promise<void> {
     assert.equal(children.flatMap(child => child.sent).filter(request => request.method === "invoke").length, 1);
     await client.shutdown();
   });
+  await test("Failed worker-stop quarantine retries confirmation instead of pinning a rejected fence", async () => {
+    type QuarantineChild = EventEmitter & {
+      connected: boolean; stderr: PassThrough; pid: number; exitCode: number | null; signalCode: NodeJS.Signals | null;
+      sent: AtSpiWorkerRequest[]; signals: NodeJS.Signals[];
+      send: (request: AtSpiWorkerRequest, callback?: (error?: Error | null) => void) => boolean;
+      kill: (signal: NodeJS.Signals) => boolean;
+    };
+    const children: QuarantineChild[] = [];
+    const ready = (pid: number) => ({ type: "ready", handshake: { protocol: 1, backend: "linux-atspi", nodeVersion: process.versions.node, dbusNativeVersion: "0.16.4", pid, ready: true } });
+    const client = new AtSpiClient({
+      workerPath: resolve("src/main/platform/computer-use/linux/atspiWorker.ts"),
+      terminateGraceMs: 1,
+      stopConfirmTimeoutMs: 10,
+      spawnWorker: () => {
+        const index = children.length;
+        const child = new EventEmitter() as QuarantineChild;
+        child.connected = true; child.stderr = new PassThrough(); child.pid = 9300 + index;
+        child.exitCode = null; child.signalCode = null; child.sent = []; child.signals = [];
+        child.send = (request, callback) => {
+          child.sent.push(request); callback?.();
+          if (index > 0 && request.method === "probe") {
+            queueMicrotask(() => child.emit("message", { type: "result", id: request.id, result: { available: true, generation: "recovered-worker" } }));
+          }
+          return true;
+        };
+        child.kill = signal => {
+          child.signals.push(signal);
+          // The first worker refuses to exit; the recovered worker exits normally.
+          if (index > 0) { child.connected = false; child.signalCode = signal; child.emit("exit", null, signal); }
+          return true;
+        };
+        children.push(child);
+        queueMicrotask(() => child.emit("message", ready(child.pid)));
+        return child as unknown as ChildProcess;
+      },
+    });
+    try {
+      const controller = new AbortController();
+      const mutation = client.invoke(windowFixture(), "quarantine-test", undefined, controller.signal);
+      const rejected = assert.rejects(mutation, (error: unknown) => error instanceof ComputerUseError && error.code === "REQUEST_CANCELLED");
+      await new Promise(resume => setImmediate(resume));
+      controller.abort();
+      await rejected;
+      await assert.rejects(client.probe(), (error: unknown) => {
+        assert(error instanceof ComputerUseError);
+        assert.equal(error.code, "HOST_UNAVAILABLE");
+        assert.equal((error.details as Record<string, unknown>).diagnosticCode, "WORKER_STOP_UNCONFIRMED");
+        return true;
+      });
+      assert.match(client.quarantineError?.message ?? "", /无法确认旧 AT-SPI worker 已停止/);
+      // The old worker finally exits. The next request must retry confirmation
+      // and spawn a fresh generation instead of forever awaiting the rejected fence.
+      children[0].exitCode = 137; children[0].signalCode = "SIGKILL"; children[0].connected = false;
+      const recovered = await client.probe();
+      assert.equal(recovered.generation, "recovered-worker");
+      assert.equal(children.length, 2);
+      assert.equal(client.quarantineError, undefined);
+    } finally {
+      for (const child of children) if (child.exitCode === null) child.exitCode = 137;
+      await client.shutdown();
+    }
+  });
+
   console.log("AT-SPI driver: " + passed + " behavior checks passed");
 }
 

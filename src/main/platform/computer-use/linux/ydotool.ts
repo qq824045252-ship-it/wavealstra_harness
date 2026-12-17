@@ -135,10 +135,9 @@ export class YdotoolInput {
     probeBeforeInput?: boolean;
   } = {}) {
     this.guardian = options.guardian ?? (options.runner ? undefined : new InputGuardian({ onUnexpectedExit: options.onUnexpectedExit }));
-    // Production uses the real ydotool + guardian path and must verify the
-    // daemon before the first event. Dependency-injected test runners keep
-    // their explicit call ledger unless they opt into the probe.
-    this.probeBeforeInput = options.probeBeforeInput ?? (!options.runner && !options.available && !options.guardian);
+    // The zero-event daemon handshake precedes the first real input unless a
+    // caller explicitly opts out (controlled fixtures with call ledgers).
+    this.probeBeforeInput = options.probeBeforeInput ?? true;
   }
   get available(): boolean { return this.options.available?.() ?? Boolean(this.options.runner || executableInPath("ydotool")); }
   private runner(): YdotoolRunner {
@@ -173,6 +172,8 @@ export class YdotoolInput {
       throw error;
     }
   }
+  /** Zero-event readiness gate for callers that must avoid side effects before key injection. */
+  async ensureReady(signal?: AbortSignal): Promise<void> { await this.ensureDaemonReady(signal); }
   async shutdown(): Promise<void> { await this.guardian?.shutdown(); }
 
   async setKeysHeld(key: string, pressed: boolean, signal?: AbortSignal): Promise<number[]> {

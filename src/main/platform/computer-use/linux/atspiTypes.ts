@@ -3,6 +3,15 @@ import type { ControlInfo, WindowInfo } from "../protocol";
 export const ATSPI_WORKER_PROTOCOL = 1 as const;
 
 /**
+ * The driver is written against dbus-native's 0.16 API (single-value invoke
+ * semantics). Patch releases in the same major/minor line are compatible and
+ * must not brick AT-SPI merely because the lockfile patch changed.
+ */
+export function isCompatibleDbusNativeVersion(version: unknown): boolean {
+  return typeof version === "string" && /^0\.16\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(version);
+}
+
+/**
  * 控件引用 / 窗口观察在内存里的最长复用寿命。
  *
  * 这不是输入安全阀：每次动作前都会重新读取合成器快照（layoutId、窗口几何、生命期标记）、

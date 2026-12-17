@@ -703,14 +703,14 @@ const api = {
   /** Subagent 临时 Chat（task-scoped：仅当前父 Task 运行中实例） */
   subagent: {
     active: (taskId: string): Promise<SubagentSummaryDto[]> => ipcRenderer.invoke(SubagentIpc.active, taskId),
-    transcript: (subagentId: string): Promise<SubagentTranscriptDto> =>
-      ipcRenderer.invoke(SubagentIpc.transcript, subagentId),
+    transcript: (subagentId: string, taskId?: string): Promise<SubagentTranscriptDto> =>
+      ipcRenderer.invoke(SubagentIpc.transcript, subagentId, taskId),
     steer: (subagentId: string, instruction: string, taskId: string, requestId: string): Promise<SubagentSteerResultDto> =>
       ipcRenderer.invoke(SubagentIpc.steer, subagentId, instruction, taskId, requestId),
     steerReceipts: (taskId: string, subagentId: string): Promise<SubagentSteerReceipt[]> =>
       ipcRenderer.invoke(SubagentIpc.steerReceipts, taskId, subagentId),
-    cancel: (subagentId: string): Promise<{ ok: boolean; message: string }> =>
-      ipcRenderer.invoke(SubagentIpc.cancel, subagentId),
+    cancel: (subagentId: string, taskId?: string): Promise<{ ok: boolean; message: string }> =>
+      ipcRenderer.invoke(SubagentIpc.cancel, subagentId, taskId),
     onEvent: (callback: (ev: { ts: number }) => void): (() => void) => {
       const handler = (_: Electron.IpcRendererEvent, ev: { ts: number }): void => callback(ev);
       ipcRenderer.on(SubagentIpc.event, handler);

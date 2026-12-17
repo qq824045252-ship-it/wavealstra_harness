@@ -540,9 +540,14 @@ export class AtSpiDriver implements AtSpiDriverApi {
       requireActive(budget);
     }
     if (matchingApplications.length === 0) {
-      throw new ComputerUseError("CONTROL_NOT_FOUND", "目标应用没有导出可绑定的 AT-SPI 应用树；请检查应用的无障碍桥", {
+      const identity = `${window.className ?? ""} ${window.processName ?? ""}`.toLocaleLowerCase();
+      const chromiumHint = /chrom(e|ium)|google-chrome|brave|msedge/.test(identity)
+        ? "；Wayland 下 Chromium/Chrome 默认不导出 AT-SPI 树：请使用 --force-renderer-accessibility 启动，或在 chrome://accessibility 中开启原生无障碍"
+        : "";
+      throw new ComputerUseError("CONTROL_NOT_FOUND", `目标应用没有导出可绑定的 AT-SPI 应用树；请检查应用的无障碍桥${chromiumHint}`, {
         diagnosticCode: discoveryFailures.length ? "APPLICATION_DISCOVERY_INCOMPLETE" : "APPLICATION_NOT_ACCESSIBLE",
         processId: window.processId, applicationCount: applications.refs.length, discoveryFailures,
+        ...(chromiumHint ? { chromiumAccessibilityHint: chromiumHint.slice(1) } : {}),
       });
     }
     const candidates: Array<{ node: NodeSnapshot; app: AtSpiObjectReference }> = [];

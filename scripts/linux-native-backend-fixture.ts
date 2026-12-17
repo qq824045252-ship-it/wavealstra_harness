@@ -61,7 +61,7 @@ export function createLinuxFixture(options: { input?: YdotoolInput } = {}) {
     async setValue(target, runtimeId, text, signal) { throwIfCancelled(signal); state.setValueCalls++; const before = await atspi.readControl(target, runtimeId, signal); state.text = text; const after = await atspi.readControl(target, runtimeId, signal); return { executed: true, verified: after.text === text, before, after, evidence: "fixture exact text readback" }; },
     async shutdown() {},
   };
-  const input = options.input ?? new YdotoolInput({ runner: async (args, signal) => { throwIfCancelled(signal); state.edges.push([...args]); await state.inputHook?.(args); throwIfCancelled(signal); } });
+  const input = options.input ?? new YdotoolInput({ probeBeforeInput: false, runner: async (args, signal) => { throwIfCancelled(signal); state.edges.push([...args]); await state.inputHook?.(args); throwIfCancelled(signal); } });
   const backend = new LinuxComputerUseBackend({
     compositor, atspi, input,
     screenshotProvider: { async probe() { return { available: !state.captureFailure, verified: false, checkedAt: state.time }; }, async capture({ window: target }) { state.captureCalls++; if (state.captureFailure) throw new ComputerUseError("CAPTURE_FAILED", "fixture capture failed"); return { screenshot: new Uint8Array([1, 2, 3]), screenshotMimeType: "image/png", imageScale: 1, imageSize: { width: target?.clientRect.width ?? 100, height: target?.clientRect.height ?? 100 }, coordinateSpace: "hyprland-logical", captureRegion: { x: target?.clientOrigin.x ?? 0, y: target?.clientOrigin.y ?? 0, width: target?.clientRect.width ?? 100, height: target?.clientRect.height ?? 100 } }; } },

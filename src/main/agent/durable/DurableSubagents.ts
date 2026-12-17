@@ -100,10 +100,12 @@ export function resolveChildToolNames(
     confirmTools: config.confirmTools,
   });
   const tightened = tightenPolicy(policy, mode);
-  const allowed = new Set(tightened.tools ?? hostTools);
-  const filtered = [...new Set(hostTools)].filter(name =>
-    allowed.has(name)
-    && !(SUBAGENT_EXCLUDED_TOOLS as readonly string[]).includes(name)
+  // A null whitelist inherits the live host catalogue. An explicit whitelist
+  // is preserved even if a named tool is missing so runChild fails loudly
+  // instead of silently turning a role declaration into fewer permissions.
+  const candidates = tightened.tools === null ? [...new Set(hostTools)] : [...new Set(tightened.tools)];
+  const filtered = candidates.filter(name =>
+    !(SUBAGENT_EXCLUDED_TOOLS as readonly string[]).includes(name)
     && !tightened.excludeTools.includes(name)
     && !isPstackForegroundTool(name)
     && (!options.readOnlyWorkspace || (READONLY_TOOLS as readonly string[]).includes(name)));
@@ -148,6 +150,8 @@ type Dispatch = {
   items: PlanItem[];
   /** Frozen input evidence for this dispatch, never the latest mutable Work. */
   workRevisionContext?: string;
+  /** Permission/tool-policy snapshot so durable replay never widens a planned child. */
+  toolPolicy?: ChildToolPolicyConfig;
 };
 export type DurableChildIdentity = {
   taskId: string;
@@ -235,7 +239,11 @@ export function createDurableSubagentIpcBackend(readReceipts?: (taskId: string, 
   active: (taskId: string) => [...activeChildren.values()]
     .filter(child => child.taskId === taskId)
     .map(child => child.snapshot()),
-  transcript: async (id: string) => await activeChildren.get(id)?.transcript() ?? { record: null, entries: [], ended: true },
+  transcript: async (id: string, taskId?: string) => {
+    const child = activeChildren.get(id);
+    if (!child || (taskId !== undefined && child.taskId !== taskId)) return { record: null, entries: [], ended: true };
+    return await child.transcript();
+  },
   steer: async (id: string, instruction: string, taskId: string, requestId: string): Promise<SubagentSteerResultDto> => {
     if (!taskId || !validSteerId(requestId) || !instruction.trim()) return steerUnavailable(requestId, "invalid_request");
     const child = activeChildren.get(id);
@@ -255,9 +263,11 @@ export function createDurableSubagentIpcBackend(readReceipts?: (taskId: string, 
     const receipt = (await readReceipts?.(taskId, id))?.find(row => row.requestId === requestId);
     return receipt ? { ok: true, receipt } : unavailable;
   },
-  cancel: async (id: string) => {
+  cancel: async (id: string, taskId?: string) => {
     const child = activeChildren.get(id);
-    if (!child) return { ok: false, message: "子代理已经结束" };
+    if (!child || (taskId !== undefined && child.taskId !== taskId)) {
+      return { ok: false, message: "子代理不存在或不属于当前任务" };
+    }
     await child.cancel("child-panel");
     return { ok: true };
   },
@@ -316,10 +326,12 @@ export function createDurableSubagentTools(options: DurableSubagentOptions): Too
       // Keep legacy workspace decisions; refresh the executable tool catalogue.
       const normalized = dispatch.items.map(item => normalizePlanItem(item, dispatch));
       const parent = await api.agent(context);
-      const config = loadSubagentConfig();
+      // Replay uses the policy frozen at plan time; legacy memos without a
+      // snapshot fall back to the current config without ever widening a role.
+      const config = dispatch.toolPolicy ?? loadSubagentConfig();
       const hostTools = parent.callable.map(tool => tool.name);
       const items = normalized.map(item => item.kind === "run"
-        ? { ...item, tools: resolveChildToolNames(item.role, hostTools, config, { readOnlyWorkspace: options.readOnlyWorkspace, permissionMode: "auto" }) }
+        ? { ...item, tools: resolveChildToolNames(item.role, hostTools, config, { readOnlyWorkspace: options.readOnlyWorkspace, permissionMode: dispatch.permissionMode }) }
         : item);
       const results: SingleResult[] = [];
       /** D-1: the identity deadline observed by the first attempt; a retry must stay inside it. */
@@ -526,7 +538,13 @@ async function planDispatch(params: Invocation, api: ToolExecutionApi, context: 
   const scope = params.agentScope === "project" || params.agentScope === "both" || params.agentScope === "user" ? params.agentScope : config.agentScope ?? "user";
   const discovery = discoverAgents(options.cwd, scope);
   const roles = resolveAvailableRoles(options.cwd, scope, options.builtinRoles, config.disabledAgents ?? []);
-  const permissionMode: PermissionMode = "auto";
+  const permissionMode: PermissionMode = config.permissionMode ?? "auto";
+  const toolPolicy: ChildToolPolicyConfig = {
+    ...(config.permissionMode !== undefined ? { permissionMode: config.permissionMode } : {}),
+    ...(config.allowTools !== undefined ? { allowTools: [...config.allowTools] } : {}),
+    ...(config.denyTools !== undefined ? { denyTools: [...config.denyTools] } : {}),
+    ...(config.confirmTools !== undefined ? { confirmTools: [...config.confirmTools] } : {}),
+  };
   const models = await options.models.getAvailable();
   const settings = SettingsManager.create(options.cwd, getAgentDir());
   const patterns = settings.getEnabledModels();
@@ -655,6 +673,7 @@ async function planDispatch(params: Invocation, api: ToolExecutionApi, context: 
   const workRevisionContext = await readDurableWorkRevisionContext(api, context, options.workBinding?.(), options.taskId);
   return { mode, agentScope: scope, projectAgentsDir: discovery.projectAgentsDir, concurrency: limits.maxConcurrency,
     ...(workRevisionContext ? { workRevisionContext } : {}),
+    ...(Object.keys(toolPolicy).length ? { toolPolicy } : {}),
     permissionMode, timeout, ...(timeoutDiagnostic ? { timeoutDiagnostic } : {}), items: planned };
 }
 

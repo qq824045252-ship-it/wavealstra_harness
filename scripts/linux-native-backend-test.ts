@@ -12,6 +12,9 @@ import { createLinuxFixture, type LinuxFixture } from "./linux-native-backend-fi
 import { ComputerUseError } from "../src/main/platform/computer-use/protocol";
 import { YdotoolInput } from "../src/main/platform/computer-use/linux/ydotool";
 import { LinuxComputerUseBackend } from "../src/main/platform/computer-use/linux/LinuxComputerUseBackend";
+import { AtSpiClient } from "../src/main/platform/computer-use/linux/atspiClient";
+import { validateComputerAction } from "../src/main/capabilities/ComputerUsePolicy";
+import { computerUseToolCopy } from "../src/main/platform/computer-use/support";
 import { clientDipToLogical } from "../src/main/platform/computer-use/linux/nativeHelpers";
 import { logicalToOutputPixel, outputPixelToLogical, monitorForPoint, monitorLayoutId, parseHyprlandMonitors } from "../src/main/platform/computer-use/linux/hyprlandMonitors";
 import { buildFocusScript, buildCursorMoveScript, buildMoveScript, createHyprlandDesktop, createHyprlandWindowControl, parseHyprlandWindows, hyprlandAddressFromHandle, HYPRLAND_LUA_CAPABILITY_PROBE } from "../src/main/platform/computer-use/linux/hyprlandWindows";
@@ -56,7 +59,7 @@ async function main() {
   await check("proven pre-dispatch failure rolls back the held-key reservation", async f => {
     const calls: string[][] = [];
     let fail = true;
-    const input = new YdotoolInput({ available: () => true, runner: async args => {
+    const input = new YdotoolInput({ available: () => true, probeBeforeInput: false, runner: async args => {
       calls.push([...args]);
       if (fail && args[0] === "key" && args.includes("42:1")) {
         fail = false;
@@ -87,7 +90,7 @@ async function main() {
   await check("recoveryPending blocks only input actions and surfaces the cleanup root cause", async f => {
     const calls: string[][] = [];
     let allow = false;
-    const input = new YdotoolInput({ available: () => true, runner: async args => {
+    const input = new YdotoolInput({ available: () => true, probeBeforeInput: false, runner: async args => {
       calls.push([...args]);
       if (!allow && args[0] === "key" && args[1] === "42:1") throw new ComputerUseError("HOST_UNAVAILABLE", "down result unknown", { executed: "unknown" });
       if (!allow && args[0] === "key" && args[1] === "42:0") throw new ComputerUseError("HOST_UNAVAILABLE", "cleanup daemon missing", { executed: false });
@@ -322,6 +325,19 @@ async function main() {
     const second = f.observe(); await nextTurn(); assert.equal(f.state.snapshotCalls, snapshots);
     unblock(); await first; await second; assert.equal(f.state.edges.at(-1)?.[1], "0x80");
   });
+  await check("computer_exec validation is asynchronous and shares the 1–8 step ComputerUseError contract", async f => {
+    const steps = Array.from({ length: 9 }, () => ({ action: "key_press" as const, key: "A" }));
+    assert.throws(() => validateComputerAction({ actions: steps }), (error: unknown) =>
+      error instanceof ComputerUseError && error.code === "HOST_PROTOCOL_ERROR" && /1–8/.test(error.message));
+    let protocol!: Promise<unknown>;
+    assert.doesNotThrow(() => { protocol = f.backend.execute({ action: "status", actions: [{ action: "key_press", key: "A" }] }); });
+    await assert.rejects(protocol, (error: unknown) => error instanceof ComputerUseError && error.code === "HOST_PROTOCOL_ERROR");
+    let nine!: Promise<unknown>;
+    assert.doesNotThrow(() => { nine = f.backend.execute({ actions: steps }); });
+    await assert.rejects(nine, (error: unknown) =>
+      error instanceof ComputerUseError && error.code === "HOST_PROTOCOL_ERROR" && /1–8/.test(error.message));
+  });
+
   await check("batch preflight rejects invalid later steps before any event", async f => {
     const observed = await f.observe();
     await rejects("HOST_PROTOCOL_ERROR", () => f.backend.execute({ observationId: observed.observationId, actions: [{ action: "key_press", key: "A" }, { action: "drag_client", x: 10, y: 10 }] }));
@@ -403,6 +419,29 @@ async function main() {
     } finally { await backend.shutdown(); }
   });
 
+  await check("clipboard paste probes ydotoold before overwriting user clipboard", async f => {
+    const calls: string[][] = [];
+    const input = new YdotoolInput({ available: () => true, probeBeforeInput: true, runner: async args => {
+      calls.push([...args]);
+      if (args[0] === "debug") throw new ComputerUseError("HOST_UNAVAILABLE", "failed to connect to ydotoold", { executed: false });
+    } });
+    const backend = new LinuxComputerUseBackend({
+      compositor: f.compositor, atspi: f.atspi, input,
+      now: () => f.state.time, sleep: async () => {},
+      pasteViaClipboard: text => { f.state.clipboard.push(text); },
+    });
+    try {
+      await assert.rejects(() => backend.execute({ action: "type_text", windowHandle: f.handle, text: "must not overwrite" }), (error: unknown) => {
+        assert.ok(error instanceof ComputerUseError);
+        assert.equal(error.code, "HOST_UNAVAILABLE");
+        assert.equal((error.details as { executed?: unknown } | undefined)?.executed, false);
+        return true;
+      });
+      assert.deepEqual(f.state.clipboard, [], "daemon probe failure must happen before clipboard side effect");
+      assert.deepEqual(calls, [["debug"]]);
+    } finally { await backend.shutdown(); }
+  });
+
   await check("type_text uses Ctrl+Shift+V for terminal windows and reports clipboard side effect", async f => {
     f.window.className = "Alacritty";
     f.window.processName = "alacritty";
@@ -452,6 +491,34 @@ async function main() {
     assert.equal(f.state.captureCalls, 0); assert.deepEqual(f.state.edges, [["debug"]]);
     const count = f.state.snapshotCalls; f.backend.status(); f.backend.status(); assert.equal(f.state.snapshotCalls, count);
   });
+  await check("Linux diagnostics document task-scoped lifetimes, OCR boundary and Chromium accessibility", async f => {
+    const description = computerUseToolCopy("linux").description;
+    assert.match(description, /observation_id.*5 分钟.*task_id/);
+    assert.match(description, /app_session_id.*10 分钟.*task_id/);
+    assert.match(description, /ocr_window.*OCR_UNAVAILABLE/);
+    assert.match(description, /--force-renderer-accessibility/);
+    await assert.rejects(() => f.backend.execute({ action: "ocr_window", windowHandle: f.handle }), (error: unknown) =>
+      error instanceof ComputerUseError && error.code === "OCR_UNAVAILABLE" && /不提供/.test(error.message));
+  });
+
+  await check("status exposes an unconfirmed AT-SPI quarantine fence in the accessibility capability", async f => {
+    const atspi = new AtSpiClient();
+    (atspi as unknown as { quarantineFailure?: unknown }).quarantineFailure = {
+      child: {},
+      error: new ComputerUseError("HOST_UNAVAILABLE", "无法确认旧 AT-SPI worker 已停止"),
+    };
+    const backend = new LinuxComputerUseBackend({
+      compositor: f.compositor, atspi,
+      input: new YdotoolInput({ available: () => false }),
+      now: () => f.state.time, sleep: async () => {},
+    });
+    const status = backend.status();
+    assert.equal(status.capabilities?.accessibility?.available, false);
+    assert.match(status.capabilities?.accessibility?.reason ?? "", /无法确认旧 AT-SPI worker 已停止/);
+    assert.match(status.detail, /AT-SPI worker 隔离尚未完成/);
+    (atspi as unknown as { quarantineFailure?: unknown }).quarantineFailure = undefined;
+  });
+
   await check("Lua cursor/focus APIs use exact opaque addresses and verified cursor readback", async f => {
     assert.match(buildFocusScript(f.handle), /hl\.dsp\.focus/); assert.match(buildCursorMoveScript({ x: -5, y: 7 }), /hl\.dsp\.cursor\.move/);
     const calls: string[][] = [];

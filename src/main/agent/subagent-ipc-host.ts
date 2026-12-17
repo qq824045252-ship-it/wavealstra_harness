@@ -16,10 +16,10 @@ export const SUBAGENT_IPC_HOST_KEY = "__mybuddySubagentIpcHost";
 export interface SubagentIpcBackend {
   /** taskId 是唯一作用域：缺省或不匹配时必须返回空表，绝不做跨任务并集。 */
   active: (taskId: string) => unknown;
-  transcript: (subagentId: string) => unknown;
+  transcript: (subagentId: string, taskId?: string) => unknown;
   steer: (subagentId: string, instruction: string, taskId: string, requestId: string) => unknown | Promise<unknown>;
   steerReceipts?: (taskId: string, subagentId: string) => unknown | Promise<unknown>;
-  cancel: (subagentId: string) => unknown | Promise<unknown>;
+  cancel: (subagentId: string, taskId?: string) => unknown | Promise<unknown>;
 }
 
 export interface SubagentIpcHostSlot {
@@ -81,11 +81,16 @@ export function handleSubagentActive(taskId?: unknown): unknown {
   }
 }
 
-export function handleSubagentTranscript(subagentId: unknown): unknown {
+export function handleSubagentTranscript(subagentId: unknown, taskId?: unknown): unknown {
   try {
     const id = typeof subagentId === "string" ? subagentId : "";
-    if (backend) return backend.transcript(id);
-    const adoptedResult = invokeAdopted(SubagentIpc.transcript, id);
+    // Backward-compatible optional scope: supplied taskId must match the live
+    // child; omitted taskId preserves the legacy single-argument caller.
+    const scope = taskId === undefined ? undefined : normalizeTaskScope(taskId);
+    if (backend) return backend.transcript(id, scope);
+    const adoptedResult = scope === undefined
+      ? invokeAdopted(SubagentIpc.transcript, id)
+      : invokeAdopted(SubagentIpc.transcript, id, scope);
     return adoptedResult === undefined ? EMPTY_TRANSCRIPT : adoptedResult;
   } catch {
     return EMPTY_TRANSCRIPT;
@@ -117,11 +122,14 @@ export async function handleSubagentSteerReceipts(taskId: unknown, subagentId: u
   return await backend?.steerReceipts?.(scope, subagentId) ?? [];
 }
 
-export async function handleSubagentCancel(subagentId: unknown): Promise<unknown> {
+export async function handleSubagentCancel(subagentId: unknown, taskId?: unknown): Promise<unknown> {
   try {
     const id = typeof subagentId === "string" ? subagentId : "";
-    if (backend) return await backend.cancel(id);
-    const adoptedResult = invokeAdopted(SubagentIpc.cancel, id);
+    const scope = taskId === undefined ? undefined : normalizeTaskScope(taskId);
+    if (backend) return await backend.cancel(id, scope);
+    const adoptedResult = scope === undefined
+      ? invokeAdopted(SubagentIpc.cancel, id)
+      : invokeAdopted(SubagentIpc.cancel, id, scope);
     return adoptedResult === undefined ? { ok: false, message: NOT_READY.message } : await adoptedResult;
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : String(err) };
@@ -158,8 +166,8 @@ export function registerSubagentIpcHost(ipcMain: {
   registered = true;
   exposeGlobalHost();
   ipcMain.handle(SubagentIpc.active, (_e: unknown, taskId: unknown) => handleSubagentActive(taskId));
-  ipcMain.handle(SubagentIpc.transcript, (_e: unknown, subagentId: unknown) =>
-    handleSubagentTranscript(subagentId),
+  ipcMain.handle(SubagentIpc.transcript, (_e: unknown, subagentId: unknown, taskId: unknown) =>
+    handleSubagentTranscript(subagentId, taskId),
   );
   ipcMain.handle(SubagentIpc.steer, (_e: unknown, subagentId: unknown, instruction: unknown, taskId: unknown, requestId: unknown) =>
     handleSubagentSteer(subagentId, instruction, taskId, requestId),
@@ -167,8 +175,8 @@ export function registerSubagentIpcHost(ipcMain: {
   ipcMain.handle(SubagentIpc.steerReceipts, (_e: unknown, taskId: unknown, subagentId: unknown) =>
     handleSubagentSteerReceipts(taskId, subagentId),
   );
-  ipcMain.handle(SubagentIpc.cancel, (_e: unknown, subagentId: unknown) =>
-    handleSubagentCancel(subagentId),
+  ipcMain.handle(SubagentIpc.cancel, (_e: unknown, subagentId: unknown, taskId: unknown) =>
+    handleSubagentCancel(subagentId, taskId),
   );
   // 旧扩展仍会 ipcMain.handle 同名通道；拦截下来当 backend，避免 “second handler”
   patchHandleToAdoptLegacy(ipcMain);

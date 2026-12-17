@@ -2,12 +2,14 @@ import * as dbus from "dbus-native";
 import dbusPackage from "dbus-native/package.json";
 import { ComputerUseError } from "../protocol";
 import { AtSpiDriver } from "./atspiDriver";
-import { ATSPI_WORKER_PROTOCOL, type AtSpiHandshake, type AtSpiWorkerReply, type AtSpiWorkerRequest } from "./atspiTypes";
+import { ATSPI_WORKER_PROTOCOL, isCompatibleDbusNativeVersion, type AtSpiHandshake, type AtSpiWorkerReply, type AtSpiWorkerRequest } from "./atspiTypes";
 
 function handshake(): AtSpiHandshake {
   const nodeVersion = process.versions.node;
   if (Number(nodeVersion.split(".")[0]) < 24) throw new Error("AT-SPI worker requires Electron's built-in Node >=24");
-  if (dbusPackage.version !== "0.16.3" || typeof dbus.createClient !== "function") throw new Error("AT-SPI worker requires bundled dbus-native 0.16.3");
+  if (!isCompatibleDbusNativeVersion(dbusPackage.version) || typeof dbus.createClient !== "function") {
+    throw new Error(`AT-SPI worker requires compatible dbus-native 0.16.x (found ${String(dbusPackage.version)})`);
+  }
   return { protocol: ATSPI_WORKER_PROTOCOL, backend: "linux-atspi", nodeVersion, dbusNativeVersion: dbusPackage.version, pid: process.pid, ready: true };
 }
 

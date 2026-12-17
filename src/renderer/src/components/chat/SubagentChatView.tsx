@@ -71,12 +71,12 @@ export default function SubagentChatView({
   const refreshTranscript = useCallback(async () => {
     if (!running) return;
     try {
-      const dto = await window.api?.subagent?.transcript(subagentId);
+      const dto = await window.api?.subagent?.transcript(subagentId, taskId);
       setTranscript(transcriptEntriesToChildMessages(dto?.entries as { type?: string; message?: unknown }[] | undefined));
     } catch {
       /* 实例已销毁：保留最后一帧，等结构化结果接管 */
     }
-  }, [running, subagentId]);
+  }, [running, subagentId, taskId]);
 
   useEffect(() => {
     if (!running) return;
@@ -240,7 +240,7 @@ export default function SubagentChatView({
 
   const cancel = async (): Promise<void> => {
     try {
-      const res = await window.api?.subagent?.cancel(subagentId);
+      const res = await window.api?.subagent?.cancel(subagentId, taskId);
       setNotice(res?.ok ? "已发送中止" : `中止失败：${res?.message ?? ""}`);
     } catch (error) {
       setNotice(`中止失败：${error instanceof Error ? error.message : String(error)}`);

@@ -414,10 +414,10 @@ export interface PreloadApi {
   /** Subagent 临时 Chat（task-scoped：仅当前父 Task 运行中实例） */
   subagent: {
     active: (taskId: string) => Promise<SubagentSummaryDto[]>;
-    transcript: (subagentId: string) => Promise<SubagentTranscriptDto>;
+    transcript: (subagentId: string, taskId?: string) => Promise<SubagentTranscriptDto>;
     steer: (subagentId: string, instruction: string, taskId: string, requestId: string) => Promise<SubagentSteerResultDto>;
     steerReceipts: (taskId: string, subagentId: string) => Promise<SubagentSteerReceipt[]>;
-    cancel: (subagentId: string) => Promise<{ ok: boolean; message: string }>;
+    cancel: (subagentId: string, taskId?: string) => Promise<{ ok: boolean; message: string }>;
     onEvent: (callback: (ev: { ts: number }) => void) => () => void;
   };
   /** 外部 Agent：ACP Runtime（与 Pi/Subagent 独立） */
