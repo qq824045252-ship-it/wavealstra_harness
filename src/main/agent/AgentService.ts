@@ -1243,22 +1243,25 @@ export class AgentService {
       },
       tools: (task, cwd) => this.durableTaskTools(task, cwd),
       evidenceProjection: task => {
-        if (!this.usesFullMemoryTrack(task.id)) return undefined;
+        const fullTrack = this.usesFullMemoryTrack(task.id);
         return {
           memory: this.memoryService,
           dotsMemoryLimits: () => resolveDotsPreferences(this.settingsStore.read().dotsSettings).memoryLimits,
-          pinnedRuleIds: () => {
+          // Ordinary worker tasks mount the projection only for explicit delegated
+          // memory references; keep automatic recall, pinned-rule lookup, supplemental
+          // library evidence and memory writes disabled for them.
+          pinnedRuleIds: fullTrack ? () => {
             const memoryEnabled = task.id === DOTS_TASK_ID ? this.dotsMemoryMode() !== "off" : this.settingsStore.read().memoryEnabled;
             if (!memoryEnabled) return new Set<string>();
             return new Set(resolvePinnedMemoryRules(this.memoryService, resolveTaskMemoryScope(task.id, this.db.getTask(task.id))).items.map(item => item.id));
-          },
+          } : () => new Set<string>(),
           awaitPendingExtraction: (targetTaskId, timeoutMs) => this.awaitPendingMemoryExtraction(targetTaskId, timeoutMs),
-          automaticSemanticRecall: () => this.settingsStore.read().automaticSemanticRecall,
-          onAutomaticRecall: receipt => {
+          automaticSemanticRecall: () => fullTrack && this.settingsStore.read().automaticSemanticRecall,
+          onAutomaticRecall: fullTrack ? receipt => {
             this.latestAutomaticRecall = { ...receipt, at: Date.now(), taskId: task.id };
-          },
+          } : () => {},
           enabled: () => task.id === DOTS_TASK_ID ? this.dotsMemoryMode() !== "off" : this.settingsStore.read().memoryEnabled,
-          supplementalEvidence: () => this.libraryWorkspaceContext.projectionSources(task.id),
+          supplementalEvidence: fullTrack ? () => this.libraryWorkspaceContext.projectionSources(task.id) : () => [],
           validateEvidenceAccess: access => access.kind === "work-collaboration"
             ? false
             : this.libraryWorkspaceContext.validateEvidenceAccess(task.id, access),

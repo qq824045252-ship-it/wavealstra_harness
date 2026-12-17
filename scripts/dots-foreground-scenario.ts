@@ -199,7 +199,9 @@ export async function verifyForegroundScheduling(root: string) {
     assert.match(adjustment?.detail ?? "", /暂未自动预读.*流程采用「检查食材」/);
     assert.equal(adjustment.evidence?.status, "skipped");
     assert.equal(adjustment.policy?.routeMode, "direct");
-    assert.match(JSON.stringify(fixture.requests.at(-1)?.input.messages), /只核对食材.*优先依据已有事实/s);
+    const modelInput = JSON.stringify(fixture.requests.at(-1)?.input.messages);
+    assert(modelInput.includes("只核对食材"), "the current user correction must reach the model");
+    assert(modelInput.includes("优先依据已有事实"), "the answer-routing system policy must reach the model");
     const recipe = reads.state("recipe-summary");
     assert.equal(recipe.calls, 3);
     assert.equal(recipe.reads[0].characters, "synthetic recipe notes".length);

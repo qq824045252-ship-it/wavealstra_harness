@@ -68,7 +68,8 @@ export class DotsActionReads extends DotsActionHost {
       if (hits.length === offset + 21) break;
     }
     const page = { rows: this.db.listTasks()
-      .filter(task => this.allowsSpace(task.spaceId) && (!input.spaceId || task.spaceId === input.spaceId))
+      .filter(task => this.allowsSpace(task.spaceId) && (!input.spaceId || task.spaceId === input.spaceId)
+        && (!input.targetTaskId || task.id === input.targetTaskId))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map(task => ({ id: task.id, at: task.updatedAt, rank: task.updatedAt })), next: undefined };
     const delegated = new Set(links.map(item => item.id));

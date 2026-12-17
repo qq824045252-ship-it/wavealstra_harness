@@ -317,7 +317,8 @@ try {
   assert(!locatorOnly.inspection, "locating a task respects its separately disabled details permission");
   await agent.updateAppSettings({ dotsSettings: { operations: { task: true } } });
   const status = await success({ action: "task", targetTaskId: task.id });
-  assert.equal(status.progress.id, task.id);
+  assert.equal(status.status, "completed");
+  assert.equal(status.progress, undefined, "completed tasks do not expose a waiting-input progress card");
   assert(status.messages.some((m: {text: string}) => m.text.includes("改为方案")));
   const execution = await success({ action: "task", targetTaskId: task.id, detail: "execution" });
   assert(execution.executionDiagnostics.tools.some((tool: {name: string; status: string}) => tool.name === "read" && tool.status === "completed"));
@@ -777,14 +778,15 @@ try {
   const catalog = await success({ action: "execution_configs", spaceId: child.id });
   assert.equal(catalog.spaceId, child.id);
   assert.equal(catalog.defaultMode, db.getTask(childJob.id)?.welcomeMode);
-  assert(catalog.modes.some((mode: { id: string }) => mode.id === "coding"));
-  const configurationQuote = "新建一个 coding 任务";
+  assert(catalog.modes.some((mode: { id: string }) => mode.id === "general"));
+  assert(!catalog.modes.some((mode: { id: string }) => mode.id === "coding"));
+  const configurationQuote = "新建一个 general 任务";
   const configure = { action: "delegate", spaceId: child.id, text: "检查项目说明",
-    requiredCapabilities: [{ kind: "mode", id: "coding" }],
-    executionConfiguration: { welcomeMode: "coding", authorizationQuote: configurationQuote } };
-  for (const text of ["请检查项目说明。", "比如，新建一个 coding 任务。", "这是个例子。新建一个 coding 任务。",
-    "如果有需要，新建一个 coding 任务。", "不要新建一个 coding 任务。", "新建一个 coding 任务吗？",
-    "> 新建一个 coding 任务。"]) {
+    requiredCapabilities: [{ kind: "mode", id: "general" }],
+    executionConfiguration: { welcomeMode: "general", authorizationQuote: configurationQuote } };
+  for (const text of ["请检查项目说明。", "比如，新建一个 general 任务。", "这是个例子。新建一个 general 任务。",
+    "如果有需要，新建一个 general 任务。", "不要新建一个 general 任务。", "新建一个 general 任务吗？",
+    "> 新建一个 general 任务。"]) {
     const unapproved = await turn(configure, "dots_action", 1, text);
     assert(unapproved.error, unapproved.text);
     assert.match(unapproved.text, /本轮原话|明确授权/);
@@ -806,7 +808,7 @@ try {
     executionConfiguration: { ...configure.executionConfiguration, authorizationQuote: authorizedConfiguration } }, "dots_action", 2, authorizedConfiguration);
   assert(!selectedMode.error, selectedMode.text);
   const selected = JSON.parse(selectedMode.text);
-  assert.equal(db.getTask(selected.id)?.welcomeMode, "coding");
+  assert.equal(db.getTask(selected.id)?.welcomeMode, "general");
   assert.equal(journal.list(["dots-user-" + serial]).length, 1);
   await agent.waitForSubmission(selected.receipt);
 
