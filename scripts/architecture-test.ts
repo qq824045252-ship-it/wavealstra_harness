@@ -1113,59 +1113,6 @@ async function main(): Promise<void> {
       "清理其它任务不影响本任务",
     );
 
-    // F1 根因纯函数：装配检测 + regenerate 连接器保留
-    const { assemblyInputsChanged, resolveRegenerateConnectorIds } = await import(
-      "../src/main/agent/SessionRegistry"
-    );
-    assert(
-      resolveRegenerateConnectorIds(["c1"], undefined, undefined)?.join(",") === "c1",
-      "F1：请求显式连接器优先",
-    );
-    assert(
-      resolveRegenerateConnectorIds(undefined, ["c1"], ["c0"])?.join(",") === "c1",
-      "F1：无请求值 → 沿用 entry 连接器",
-    );
-    assert(
-      resolveRegenerateConnectorIds(undefined, undefined, ["c0"])?.join(",") === "c0",
-      "F1：无 entry → 沿用重建前捕获值",
-    );
-    assert(
-      assemblyInputsChanged({ connectorIds: ["c1"] }, null, ["c1"]) === false,
-      "F1：connectorIds 一致 → 不重建（regenerate 全链保留后不再误判）",
-    );
-    assert(
-      assemblyInputsChanged({ connectorIds: ["c1"] }, null, undefined) === true,
-      "F1 根因：entry 有连接器而请求缺省 → 判定变更（修复前触发错误重建）",
-    );
-    assert(
-      assemblyInputsChanged({ connectorIds: ["c1"], assemblyDirty: true }, null, ["c1"]) === true,
-      "F3：assemblyDirty 标记 → 下一轮重建",
-    );
-    assert(
-      assemblyInputsChanged({ connectorIds: ["c1"], expertId: "e1" }, null, ["c1"]) === true,
-      "专家变更 → 重建",
-    );
-
-    // F3：SessionRegistry.markConnectorDirty 只标记装配了该连接器的会话
-    const { SessionRegistry } = await import("../src/main/agent/SessionRegistry");
-    const reg = new SessionRegistry();
-    const mkEntry = (taskId: string, connectorIds: string[]) =>
-      ({
-        taskId,
-        session: { dispose: () => {}, unsubscribe: () => {} },
-        unsubscribe: () => {},
-        cwd: "C:/x",
-        permissionMode: "default",
-        connectorIds,
-        assemblyDirty: false,
-      }) as unknown as import("../src/main/agent/SessionRegistry").SessionEntry;
-    reg.set(mkEntry("t1", ["c1"]));
-    reg.set(mkEntry("t2", ["c2"]));
-    const affected = reg.markConnectorDirty("c1");
-    assert(affected.join(",") === "t1", "F3：仅含 c1 的会话被标记");
-    assert(reg.get("t1")?.assemblyDirty === true, "F3：t1 assemblyDirty=true");
-    assert(reg.get("t2")?.assemblyDirty === false, "F3：t2 不受影响");
-    assert(reg.markConnectorDirty("nope").length === 0, "F3：未装配连接器 → 无影响");
   }
 
   /* ================= L. 旧版 Connector 全局技能副本安全迁移 ================= */
@@ -1398,7 +1345,6 @@ async function main(): Promise<void> {
   /* ================= N. 收口回归：P1 重启兜底 / P2 预览守卫 + shadowed cwd / settings 生命周期 ================= */
   console.log("\nN. P1 重启兜底 + P2 预览守卫/shadowed cwd + F3 settings 原子写与 purge 清理");
   {
-    const { resolveSessionRestartFallback } = await import("../src/main/agent/SessionRegistry");
     const { AppSettingsStore, getSettingsPath } = await import("../src/main/AppSettingsStore");
     const { TaskExecutionWorkspaceLifecycle } = await import("../src/main/task/TaskExecutionWorkspaceLifecycle");
     const { TaskExecutionWorkspace } = await import("../src/main/task/TaskExecutionWorkspace");
@@ -1410,73 +1356,6 @@ async function main(): Promise<void> {
     const { SkillsService } = await import("../src/main/skills/SkillsService");
     const expertSvcN = new ExpertService();
     const skillsSvcN = new SkillsService();
-
-    // ---- N1. P1 重启 explicit 语义：resolveSessionRestartFallback 矩阵 + 真实 DB 行 ----
-    // 新任务（无行）：无兜底 → 走 显式 > Tag/Mode 建议 > 默认 链
-    const fbNew = resolveSessionRestartFallback({}, undefined);
-    assert(
-      fbNew.modelId === undefined && fbNew.permissionMode === undefined,
-      "N1：新任务无兜底（走建议链）",
-    );
-    // 已有任务首次会话（无 sessionFile = 未锁定）：不冻结持久化值，仍走建议链
-    const fbUnlocked = resolveSessionRestartFallback({}, { modelId: "X", permissionMode: "auto" });
-    assert(
-      fbUnlocked.modelId === undefined && fbUnlocked.permissionMode === undefined,
-      "N1：未锁定任务（无会话）不冻结持久化值，仍走建议链",
-    );
-    // 已有任务重启恢复（sessionFile = 上次生效值已落库）：沿用持久化值（优先于建议）
-    const fbLocked = resolveSessionRestartFallback(
-      {},
-      { sessionFile: "s.jsonl", modelId: "X", permissionMode: "auto" },
-    );
-    assert(fbLocked.modelId === "X" && fbLocked.permissionMode === "auto", "N1：重启恢复沿用上次生效值");
-    // 显式请求永远优先
-    const fbExplicit = resolveSessionRestartFallback(
-      { modelId: "Y", permissionMode: "readonly" },
-      { sessionFile: "s.jsonl", modelId: "X", permissionMode: "auto" },
-    );
-    assert(
-      fbExplicit.modelId === "Y" && fbExplicit.permissionMode === "readonly",
-      "N1：显式请求优先于重启兜底",
-    );
-    // followSuggested 语义：解析值已写回 DB → 兜底返回的正是建议解析值（建议链经 DB 生效）
-    const fbFollowed = resolveSessionRestartFallback(
-      {},
-      { sessionFile: "s.jsonl", modelId: "tag-suggested", permissionMode: "default" },
-    );
-    assert(fbFollowed.modelId === "tag-suggested", "N1：followSuggested 后兜底=建议解析值");
-    // 与真实 resolution 链组合：新任务 → 建议生效；重启任务 → 兜底生效（建议被压制）
-    assert(
-      resolveEffectiveModelId(fbUnlocked.modelId, "tag-suggest", () => true) === "tag-suggest",
-      "N1：新任务建议链生效",
-    );
-    assert(
-      resolveEffectiveModelId(fbLocked.modelId, "tag-suggest", () => true) === "X",
-      "N1：重启任务兜底压制建议（UI/DB 显示值一致）",
-    );
-    assert(
-      resolveEffectivePermission(fbUnlocked.permissionMode, "readonly", "default") === "auto" &&
-        resolveEffectivePermission(fbLocked.permissionMode, "readonly", "default") === "auto",
-      "N1：旧权限配置不因新建或重启重新启用审批",
-    );
-    // 真实 DB 行：重启恢复路径从 DB 取值（模拟 renderer flag 丢失后主进程仍用上次生效值）
-    const nDb = new AppDatabase(join(sandbox, "n1.db"));
-    nDb.upsertTask({
-      id: "n-restart",
-      title: "t",
-      updatedAt: Date.now(),
-      sessionFile: "s.jsonl",
-      modelId: "X",
-      permissionMode: "auto",
-    });
-    const nRow = nDb.listTasks().find((t) => t.id === "n-restart");
-    assert(nRow?.sessionFile != null, "N1：DB 行含 sessionFile");
-    const fbDb = resolveSessionRestartFallback({}, nRow);
-    assert(
-      fbDb.modelId === "X" && fbDb.permissionMode === "auto",
-      "N1：重启兜底取自真实 DB 行（显式值在重启后仍被主进程使用）",
-    );
-    nDb.close();
 
     // ---- N2. 预览 dirty 守卫（P2）：未保存修改时阻断预览并提示基于已保存配置 ----
     assert(previewBlockedHint(false) === null, "N2：无未保存修改不阻断预览");

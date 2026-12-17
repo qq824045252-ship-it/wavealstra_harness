@@ -5,7 +5,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PendingActionRegistry } from "../src/main/agent/PendingActionRegistry";
 import { mapRemoteSpace, mapRemoteTask } from "../src/main/remote/RemoteDtoMapper";
 import { RemoteEventBus, mapAgentPatchToRemoteEvent } from "../src/main/remote/RemoteEventBus";
 import { RemoteDeviceStore } from "../src/main/remote/RemoteDeviceStore";
@@ -105,17 +104,6 @@ function httpJson(port: number, method: string, path: string, headers: Record<st
     req.end();
   });
 }
-
-const pending = new PendingActionRegistry();
-pending.register({ taskId: "t1", assistantMessageId: "a1", toolCallId: "x", tool: "bash", summary: "run", dangerous: true, approvalKind: "tool", createdAt: 1 });
-pending.register({ taskId: "t2", assistantMessageId: "a2", toolCallId: "x", tool: "write", summary: "write", dangerous: true, approvalKind: "external-write", createdAt: 2, externalWrite: { targetPath: "C:\\target.txt", taskRoot: "C:\\task", canonicalDir: "C:\\" } });
-assert.equal(pending.list("t1").length, 1);
-assert.equal(pending.get("t2", "x")?.externalWrite?.canonicalDir, "C:\\");
-pending.remove("t1", "x");
-assert.equal(pending.list("t1").length, 0);
-assert.equal(pending.list("t2").length, 1, "same toolCallId must remain task-scoped");
-pending.removeTask("t2");
-assert.equal(pending.list().length, 0);
 
 const task = mapRemoteTask({ id: "t", title: "T", cwd: "C:\\secret", sessionFile: "C:\\secret.jsonl", updatedAt: 1 }, { busy: false, pendingActionCount: 0 });
 assert.equal("cwd" in task, false);

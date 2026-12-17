@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { uiAutomationService as ui, setUiAutomationMainWindow, UiAutomationError } from "../src/main/capabilities/UiAutomationService";
 import { computerUseRunCoordinator as coordinator } from "../src/main/capabilities/ComputerUseRunCoordinator";
 import { computerUseOverlayService as overlay } from "../src/main/platform/computer-use/overlay";
-import { SessionEventCoordinator } from "../src/main/agent/SessionEventCoordinator";
 
 const profile = mkdtempSync(join(tmpdir(), "mybuddy-cu-behavior-"));
 app.setPath("userData", profile); process.env.HOME = profile; process.env.USERPROFILE = profile;
@@ -128,29 +127,6 @@ async function main() {
   coordinator.endTask("other-agent"); overlay.setAbortHandler(null);
   results.push("manual Stop still revokes CU for the execution without aborting its parent");
 
-  for (const stopReason of ["stop", "aborted", "error"] as const) {
-    const taskId = "terminal-" + stopReason, executionId = "execution-" + stopReason;
-    const parent = new AbortController(); const settledScope = coordinator.scope(taskId, parent.signal, executionId);
-    let deliver: (event: unknown) => void = () => {};
-    const patches: string[] = [];
-    const session = { messages: [{ role: "assistant", stopReason, errorMessage: "fixture", content: [] }], subscribe: (fn: typeof deliver) => { deliver = fn; return () => {}; } };
-    const entry = { session, assistantMessageId: "reply-" + stopReason, executionId, pendingAssistantTurns: [], startedAt: Date.now() };
-    const events = new SessionEventCoordinator({ registry: { get: () => entry }, userTurnCounters: new Map(),
-      emitPatch: (p: { type: string }) => patches.push(p.type), emitContextUsage: () => {},
-      endComputerUse: (id: string, execution: string, outcome: "completed" | "failed") => coordinator.endTask(id, outcome, execution),
-      emitLifecycle: () => {}, finalizePendingMemoryTurn: () => {}, deletePendingMemoryTurn: () => {},
-      runtimeSnapshots: { finishByAssistantMessage: () => {} }, skillEffectiveness: { markTurnOutcome: () => {} }, loadoutObservations: { markOutcome: () => {} },
-    } as never);
-    events.attach(taskId, "", session as never);
-    coordinator.prepare({ action: "list_windows", taskId });
-    coordinator.complete({ action: "list_windows", taskId }, { action: "list_windows" });
-    await until(() => BrowserWindow.getAllWindows().some(w => w.getTitle().includes("COMPUTER_USE_OVERLAY") && w.isVisible()));
-    deliver({ type: "agent_settled", aborted: stopReason === "aborted" });
-    assert(patches.includes("assistant_end"));
-    assert.equal(settledScope.aborted, true, "terminal cleanup must release the run, independently of automatic UI retraction");
-    await until(() => BrowserWindow.getAllWindows().filter(w => w.getTitle().includes("COMPUTER_USE_")).every(w => !w.isVisible()));
-    results.push(`${stopReason} settlement hides BOTH native windows with notification listener absent`);
-  }
   const parent = new AbortController(); coordinator.scope("parent-abort", parent.signal, "old");
   coordinator.prepare({ action: "list_windows", taskId: "parent-abort" });
   await until(() => BrowserWindow.getAllWindows().some(w => w.getTitle().includes("COMPUTER_USE_OVERLAY") && w.isVisible()));

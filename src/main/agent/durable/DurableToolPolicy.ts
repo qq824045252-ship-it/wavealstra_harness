@@ -16,7 +16,6 @@ import { TaskFileAccessPolicy } from "../../security/TaskFileAccessPolicy";
 import type { ConversationInteractionService } from "../ConversationInteractionService";
 import type { ExecutionFailureRepository } from "../ExecutionFailureRepository";
 import type { ExecutionAttemptRepository } from "../ExecutionAttemptRepository";
-import type { SessionToolApprovalRequest } from "../SessionApprovalBridge";
 import { nativeExecutionOperationId, nativeExecutionReceiptSchema, nativeFileReadAttemptSchema, type NativeExecutionReceipt } from "../../../shared/native-execution-receipt";
 import { collectRuntimeMaterialEvidence } from "../RuntimeMaterialEvidence";
 import { isAbsolute, resolve } from "node:path";
@@ -63,6 +62,14 @@ export interface DurableToolPolicyOptions {
   toolAllowed?: (name: string) => boolean;
   admitWorkAction?: (input: { operationId: string; actionKind: string; paths: string[] }) => string | undefined;
   settleWorkAction?: (receipt: NativeExecutionReceipt) => void;
+}
+
+export interface SessionToolApprovalRequest {
+  toolCallId: string;
+  toolName: string;
+  summary: string;
+  detail?: string;
+  dangerous: boolean;
 }
 
 /** Native ToolTask hooks run for model tools, child agents, and Code Mode's nested calls. */

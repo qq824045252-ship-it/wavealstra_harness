@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { createConversationRuntimeExtension } from "../src/main/agent/conversation-runtime-extension";
 import { mapPiEventToPatches, type MapperContext } from "../src/shared/pi-event-mapper";
-import { PromptSubmissionCoordinator } from "../src/main/agent/PromptSubmissionCoordinator";
 
 const results: Array<{ name: string; passed: boolean; error?: string }> = [];
 function test(name: string, fn: () => void) {
@@ -70,25 +69,6 @@ test("tool error remains a tool error, not an invented run failure", () => {
   const patches = mapPiEventToPatches(event("tool_execution_end", { toolName: "bash", toolCallId: "call-1", isError: true, result: { content: [{ type: "text", text: "exit 7" }] } }), ctx);
   assert(patches.some(p => p.type === "tool_update" && p.status === "error"));
   assert(!patches.some(p => p.type === "assistant_end"));
-});
-test("successive steer requests neither cancel a run nor replace Pi queues", () => {
-  let cancels = 0;
-  const entry: any = { session: { isStreaming: true, isCompacting: false, clearQueue: () => { throw Error("must not clear native queue"); } },
-    executionId: "old-exec", assistantMessageId: "old", pendingAssistantTurns: [],
-    promptQueueEpoch: 0, promptSubmissionTail: Promise.resolve() };
-  const c = new PromptSubmissionCoordinator();
-  const a = c.begin(entry, { streamingBehavior: "steer", assistantMessageId: "a", executionId: "ea", startedAt: 1 });
-  const b = c.begin(entry, { streamingBehavior: "steer", assistantMessageId: "b", executionId: "eb", startedAt: 2 });
-  assert(a.ok && b.ok);
-  assert.equal(c.enqueue(entry, a.context), "ready");
-  assert.equal(c.enqueue(entry, b.context), "ready");
-  assert.equal(cancels, 0);
-  assert.deepEqual(entry.pendingAssistantTurns.map((x: any) => x.messageId), ["a", "b"]);
-});
-test("runtime observer does not turn business evidence into a model error", () => {
-  const s = source("src/main/agent/SessionEventCoordinator.ts");
-  assert(!/executionGateReasons|verificationError|previousVerificationError/.test(s));
-  assert(s.includes('event.type === "agent_settled"'));
 });
 test("legacy hidden directives are removed without erasing real user answers/history", () => {
   const user: any = { role: "user", content: "Explain mybuddy_completion_gate", timestamp: 1 };

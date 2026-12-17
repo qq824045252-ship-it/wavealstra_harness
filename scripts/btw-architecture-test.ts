@@ -48,7 +48,7 @@ ok(Boolean(btwSection), "2.0 dedicated BTW service source loaded");
 {
   ok(!/AgentIpc\.event/.test(btwSection), "2.1 BTW service never emits agent:event");
   ok(/this\.deps\.emitPatch\(/.test(btwSection), "2.2 BTW service uses dedicated patch bridge");
-  ok(!/this\.deps\.registry\.set\(/.test(btwSection), "2.3 BTW service never writes SessionRegistry");
+  ok(!/this\.deps\.registry\.set\(/.test(btwSection), "2.3 BTW service never writes the main-session registry");
   ok(!/this\.deps\.registry\.delete\(/.test(btwSection), "2.4 BTW service never deletes main registry entries");
   ok(
     !/this\.deps\.db\.(upsertTask|createTask|insertTask|deleteTask|setTaskContextUsage|updateTask)/.test(btwSection),

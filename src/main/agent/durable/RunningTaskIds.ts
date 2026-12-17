@@ -1,8 +1,8 @@
 /**
  * 托盘「正在运行」的会话投影。
  *
- * 会话执行走 DurableBotService，不再经过 PromptExecutionCoordinator；
- * 这里只认运行时真在跑/排队的事实，不读 tasks.status（崩溃重启后会残留 in_progress）。
+ * 会话执行走 DurableBotService；这里只认运行时真在跑/排队的事实，
+ * 不读 tasks.status（崩溃重启后会残留 in_progress）。
  */
 export interface DurableRunningTaskInput {
   /** 已打开的运行时：running = 快照 busy/queued。 */

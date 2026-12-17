@@ -275,7 +275,7 @@ async function main(): Promise<void> {
     /revokeTaskWriteGrant\(taskId: string, path: string\)/.test(agentSrc) &&
       agentSrc.includes("return this.db.deleteTaskWriteGrant(taskId, path)") &&
       !agentSrc.includes("sessionApprovals"),
-    "G2 AgentService revoke 删除 DB grant，旧 SessionApprovalBridge 双轨已拆除",
+    "G2 AgentService revoke 删除 DB grant，旧审批双轨已拆除",
   );
   const durablePolicySrc = readFileSync(join(repo, "src/main/agent/durable/DurableToolPolicy.ts"), "utf8");
   ok(

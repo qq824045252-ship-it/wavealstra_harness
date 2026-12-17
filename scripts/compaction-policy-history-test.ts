@@ -7,8 +7,6 @@ import { resolveCompactionPolicy, normalizeCompactionTriggerTokens, normalizeCom
 import { AppSettingsStore } from "../src/main/AppSettingsStore";
 import { loadTaskHistoryFromSession } from "../src/main/agent/session-history";
 import { getVisibleSessionUserMessages } from "../src/main/agent/session-user-messages";
-import { PromptSubmissionCoordinator, resolvePromptCompactionBehavior } from "../src/main/agent/PromptSubmissionCoordinator";
-import type { SessionEntry } from "../src/main/agent/SessionRegistry";
 import { resolveContextTokenEstimate, isManualCompactionRunning } from "../src/shared/compaction";
 
 const root = mkdtempSync(join(tmpdir(), "mybuddy-compaction-policy-history-"));
@@ -61,26 +59,6 @@ try {
     assert.equal(isManualCompactionRunning({ taskId: "t", status: "running", reason: "overflow" }), false);
     assert.equal(isManualCompactionRunning({ taskId: "t", status: "cancelled", reason: "manual" }), false);
     assert.equal(isManualCompactionRunning(undefined), false);
-  });
-  check("new input during native auto compaction uses follow-up without relaxing normal busy checks", () => {
-    assert.equal(resolvePromptCompactionBehavior(undefined, true), "followUp");
-    assert.equal(resolvePromptCompactionBehavior("steer", true), "steer");
-    assert.equal(resolvePromptCompactionBehavior(undefined, false), undefined);
-    const entry = { session: { isStreaming: true, isCompacting: false },
-      assistantMessageId: "previous", executionId: "previous-execution", pendingAssistantTurns: [],
-      promptQueueEpoch: 0, latestSteerGeneration: 0 } as unknown as SessionEntry;
-    const coordinator = new PromptSubmissionCoordinator();
-    const input = { assistantMessageId: "next", executionId: "next-execution", startedAt: Date.now() };
-    assert.equal(coordinator.begin(entry, input).ok, false, "ordinary streaming still requires explicit behavior");
-    (entry.session as unknown as { isCompacting: boolean }).isCompacting = true;
-    const queued = coordinator.begin(entry, input);
-    assert.equal(queued.ok, true);
-    if (!queued.ok) throw new Error("expected queued context");
-    assert.equal(queued.context.behavior, "followUp");
-    assert.equal(queued.context.wasStreaming, true);
-    assert.equal(entry.assistantMessageId, "previous", "do not steal the previous assistant's event target");
-    coordinator.enqueue(entry, queued.context);
-    assert.equal(entry.pendingAssistantTurns[0]?.messageId, "next");
   });
   process.env.HOME = root; process.env.USERPROFILE = root; mkdirSync(join(root, ".mybuddy"), { recursive: true });
   check("settings default, disable, reload and unrelated preferences", () => {

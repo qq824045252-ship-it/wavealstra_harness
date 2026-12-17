@@ -11,7 +11,7 @@ import type { ModelMetadataDto, ModelPreferencesDto, ModelReasoningPreferenceDto
  *
  * BTW 是独立于 Task Registry 的瞬时会话：
  * - 独立事件通道 btw:event，绝不经过 agent:event / applyAgentPatch 的任务 reducer；
- * - 主进程侧不入 SessionRegistry、不写 sessionFile / DB / memory；
+ * - 主进程侧使用独立瞬态运行时，不写 sessionFile / DB / memory；
  * - renderer 侧不落 Task.messages；重载/重启即消失。
  */
 export const BtwIpc = {

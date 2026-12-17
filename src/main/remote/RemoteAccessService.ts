@@ -247,9 +247,9 @@ export class RemoteAccessService {
   }
 
   /**
-   * 待审批动作 = 内置 Pi 工具的 PendingActionRegistry + ACP 外部 Agent 的权限请求。
-   * ACP 权限请求不经过 AgentService 审批注册表（它由 ExternalAgentRuntime 的 Promise 承担），
-   * 必须在同一响应里交给手机端，否则手机端永远看不到「需要授权」。
+   * 待审批动作 = ACP 外部 Agent 的权限请求（内置 Pi 工具审批已退役）。
+   * ACP 权限请求由 ExternalAgentRuntime 的 Promise 承担，必须在同一响应里交给手机端，
+   * 否则手机端永远看不到「需要授权」。
    */
   pendingActions(taskId: string): RemotePendingAction[] {
     const native = this.agent.listPendingActions(taskId);

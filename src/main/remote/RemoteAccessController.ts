@@ -140,7 +140,7 @@ export class RemoteAccessController {
     if (patch.type === "assistant_start" || patch.type === "assistant_end") {
       this.events.publish("task.changed", { taskId: patch.taskId });
     }
-    // ACP 权限请求由 ExternalAgentRuntime 的 Promise 承担，不会走内置 PendingActionRegistry；
+    // ACP 权限请求由 ExternalAgentRuntime 的 Promise 承担；
     // 手机端的审批卡片数据来自 runtime()，这里必须主动推一次让它刷新。
     if (patch.type === "tool_start" || patch.type === "tool_update") {
       const taskId = patch.taskId;

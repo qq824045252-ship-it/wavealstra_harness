@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { resolveAgentLoadout, resolveEffectiveLoadoutSelection } from "../src/main/agent/AgentLoadoutResolver";
 import { applyPromptContextBudget, derivePromptContextCharBudget } from "../src/main/agent/PromptContextBudget";
-import { PromptRetryRegistry, PromptRunRegistry } from "../src/main/agent/PromptRunRegistry";
 import { evaluateComputerOutcome } from "../src/main/capabilities/ComputerUseOutcome";
 import type { AssemblySegmentDto } from "../src/shared/mode-profile";
 import type { WindowInfo } from "../src/main/platform/computer-use/protocol";
@@ -121,40 +120,12 @@ async function effectiveLoadoutGate(): Promise<void> {
   assert(!loadout.effectiveSelection?.mcpIds.includes("forbidden"), "blocked MCP can never be auto-enabled by Loadout");
 }
 
-async function promptRunGate(): Promise<void> {
-  const registry = new PromptRunRegistry();
-  const first = registry.begin("task", false);
-  const second = registry.begin("task", true);
-  assert.equal(registry.isBusy("task"), true);
-  assert.equal(second.predecessors.length, 1);
-  registry.cancel("task", first.run);
-  assert.equal(first.run.cancelled, false);
-  assert.equal(second.run.cancelled, true);
-  first.run.markReady();
-  first.run.finish();
-  registry.release("task", first.run);
-  second.run.markReady();
-  second.run.finish();
-  registry.release("task", second.run);
-  assert.equal(registry.isBusy("task"), false);
-
-  const retries = new PromptRetryRegistry<{ nested: { value: number } }>(2);
-  const original = { nested: { value: 1 } };
-  retries.remember("a", original);
-  original.nested.value = 9;
-  assert.equal(retries.get("a")?.nested.value, 1, "retry registry must snapshot the original request");
-  retries.remember("b", { nested: { value: 2 } });
-  retries.remember("c", { nested: { value: 3 } });
-  assert.equal(retries.get("a"), undefined, "retry registry must stay bounded");
-}
-
 async function main(): Promise<void> {
   await nativeControlBoundary();
   await contextBudgetGate();
   await semanticOutcomeGate();
   await effectiveLoadoutGate();
-  await promptRunGate();
-  console.log("harness quality gate: PASS (native control boundary, context budget, semantic outcome, effective loadout, prompt run registry)");
+  console.log("harness quality gate: PASS (native control boundary, context budget, semantic outcome, effective loadout)");
 }
 
 void main().catch((error) => {
