@@ -23,9 +23,8 @@ import { botMemorySource } from "../memory/BotMemorySource";
 
 import { parseSubagentExecutionPolicy, SUBAGENT_POLICY_KEYS } from "../../shared/subagent-execution-policy";
 import { computerUseRunCoordinator } from "../capabilities/ComputerUseRunCoordinator";
-import { diagnoseSessionModel, probeSkillDependency } from "./SessionDiagnostics";
 import { normalizeSearchPolicy, SEARCH_PROVIDER_IDS } from "../../shared/web-search";
-import { MYBUDDY_GUIDE_SKILL_ID, POTATO_TAG_ID, resolveWelcomeMode } from "../../shared/mode-profile";
+import { ACTIVE_WELCOME_MODE, MYBUDDY_GUIDE_SKILL_ID, POTATO_TAG_ID } from "../../shared/mode-profile";
 import { loadPstackSettings } from "./pstack/PstackSettingsFile";
 import { readOnlyCodingTag } from "../../shared/pstack/coding-tags";
 import { READONLY_TOOLS as codingReadTools } from "../capabilities/subagent/policy";
@@ -61,7 +60,6 @@ import { TaskFileAccessPolicy } from "../security/TaskFileAccessPolicy";
 
 
 import type { LocalWorkflowBridge } from "../capabilities/local-workflow-extension";
-import { captureProcedureExecution } from "../memory/MemoryProcedureEvidence";
 import type { CreateConversationBranchRequest } from "../../shared/conversation-branch";
 import type { DurableBranchAnchor, MaterializedDurableBranch } from "./durable/DurableTaskBranch";
 
@@ -84,9 +82,8 @@ import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node
 import { createHash, randomUUID } from "node:crypto";
 
 
-import { UsageStatsService, type RecordLiveInput } from "../usage/UsageStatsService";
-import { applyMyBuddyModelAttribution } from "../../shared/usage-stats";
-import { CredentialSynchronizationError, ModelRuntime, SettingsManager, resolveModelScopeWithDiagnostics, type AgentSession, type ScopedModel } from "@earendil-works/pi-coding-agent";
+import { UsageStatsService } from "../usage/UsageStatsService";
+import { CredentialSynchronizationError, ModelRuntime, SettingsManager, resolveModelScopeWithDiagnostics, type ScopedModel } from "@earendil-works/pi-coding-agent";
 import { AgentIpc, SubagentIpc, BtwIpc, DbIpc, type AgentApproveToolRequest, type AgentPromptRequest, type AgentPromptResult, type AgentSubmissionReceipt, type AgentRegenerateRequest, type AgentRegenerateResult, type AgentDeleteUserMessageRequest, type AgentRestoreBackupRequest, type AgentSetPermissionModeRequest, type AgentSwitchExpertRequest, type AgentUiPatch, type BtwStartRequest, type BtwPromptRequest, type BtwUiPatch, type EnhancePromptRequest, type EnhancePromptResult, type CapabilityPolicyNoticeDto, type AppSettingsDto, type AuthEventDto, type AuthLoginRequest, type AuthLoginResult, type AuthLogoutResult, type AuthPromptDto, type AuthPromptRequestDto, type AuthTypeDto, type ContextUsageDto, type CredentialInfoDto, type ExpertDto, type ExpertAuthoringCreateRequest, type ExpertAuthoringCreateResult, type ExpertAuthoringDraft, type ExpertAuthoringGenerateRequest, type LocalConnectorDto, type PrivateSkillDto, type LoginProviderDto, type MarketExpertDto, type MarketSkillDto, type MemoryChangedDto, type ModelInfoDto, type ModelReloadResultDto, type ModelsFileConfigDto, type PermissionMode, type RuntimeContextInspectionDto, type RuntimeContextSnapshotDto, type SkillAuthoringCreateRequest, type SkillAuthoringCreateResult, type SkillAuthoringDraft, type SkillAuthoringGenerateRequest, type SkillEvalRunRequest, type SkillEvalRunResultDto, type SkillImprovementApplyRequest, type SkillImprovementDraftResult, type SkillDetailDto, type SkillImprovementGenerateRequest, type SkillPackageValidationDto, type SkillDto, type SoulDto, type TaskHistoryDto, type TaskHistoryTarget, type TaskUserQuestionsDto, type TaskUserQuestionsQuery, type TaskDto, type WelcomeMode, type FileBackupInfoDto, type ModeBlockId, type ModePolicyDto, type ModeProfileDto, type ModeProfileSummaryDto, type AssembleModePreviewRequest, type AssemblyTraceDto, type DiskSpaceDto, type BuiltinCapabilitiesConfigDto, type BuiltinCapabilitiesSnapshotDto, type BuiltinCapabilityId, type SaveBuiltinCredentialRequest, type SaveBuiltinCapabilitySettingsRequest, type CapabilityVideoJobDto, type TestBuiltinCapabilityResultDto, type SubagentConfigDto, type SubagentConfigPatch, type UserFontDto, type WebSearchConfigDto, type ApiKeyPoolStateDto, type SearchProviderKeyUsageDto } from "../../shared/agent-ipc";
 import { estimateTextTokens } from "../../shared/token-format";
 
@@ -100,10 +97,9 @@ import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/compat";
 
 import { formatTerminalContextForPrompt } from "../../shared/terminal-ipc";
 import { AppSettingsStore } from "../AppSettingsStore";
-import { resolveCompactionPolicy, normalizeCompactionTriggerRatio, normalizeCompactionTriggerTokens } from "../../shared/compaction-policy";
+import { normalizeCompactionTriggerRatio, normalizeCompactionTriggerTokens } from "../../shared/compaction-policy";
 import { normalizeShellInactivityMs } from "../../shared/shell-inactivity";
 import type { TaskCompactionStatusDto, TaskCompactionResultDto } from "../../shared/compaction";
-import { resolveContextTokenEstimate } from "../../shared/compaction";
 import type { ContextManagementStatusDto } from "../../shared/context-management";
 import type { ProductCompactionSettings } from "./durable/context/types";
 
@@ -114,19 +110,13 @@ import { getAuthPath, getModelsPath, getMyBuddyDir, getSkillsDir, getMcpDir } fr
 import { pickDefaultModelAfterLogin } from "../../shared/provider-login";
 import {
   assertPathInsideTask,
-  canonicalizeExternalGrantPath,
   isPathInsideOrEqual,
   MANIFEST_FILENAME,
   MANIFEST_TMP_SUFFIX,
-  normalizePathForComparison,
-  TaskExecutionWorkspaceError,
   TaskExecutionWorkspace,
 } from "../task/TaskExecutionWorkspace";
 import { ensureGatewayTaskCwd, validateGatewayTaskCwd, resolveTaskWorkspaceCwd } from "../task/TaskWorkspaceResolver";
 import { isTaskWorktreeId } from "../../shared/task-worktree";
-import type {
-  ExternalWriteDecision,
-} from "../../shared/external-write";
 import { McpRuntimeService } from "../mcp/McpRuntimeService";
 import { applyMcpLoadoutSelection, applyMcpProviderWhitelist } from "../mcp/McpModeFilter";
 import { capabilityWhitelistAllows } from "../../shared/workspace-capability-whitelist";
@@ -164,11 +154,6 @@ import { FileBackupService } from "./FileBackupService";
 import { loadTaskHistoryFromSession } from "./session-history";
 import { isGatewayBotTaskId } from "../../shared/gateway-task";
 import { loadTaskArtifacts } from "./artifact-index";
-import { invalidatePendingPromptQueue, SessionRegistry } from "./SessionRegistry";
-import { PendingActionRegistry } from "./PendingActionRegistry";
-import type { PromptRunState } from "./PromptRunRegistry";
-import { PromptExecutionCoordinator } from "./PromptExecutionCoordinator";
-import { PromptSubmissionCoordinator } from "./PromptSubmissionCoordinator";
 import { AnswerRoutingService, answerTeachingSchema, type AnswerEvidenceScope } from "./AnswerRoutingService";
 import { artifactKindForFile, diffWorkspaceSnapshot, isGeneratedWorkspacePath, previewWorkspaceFile, snapshotWorkspace } from "../workspace/WorkspaceService";
 import type { ArtifactService } from "../artifact/ArtifactService";
@@ -209,9 +194,6 @@ import { LibraryWorkspaceContextService } from "./LibraryWorkspaceContextService
 import { SessionExtensionAssembler } from "./SessionExtensionAssembler";
 import { LIBRARY_EVIDENCE_JUDGE_PROMPT, type LibraryEvidenceJudge } from "../library/LibraryDeepSearch";
 import { getMaterialRetrievalSettings } from "../library/MaterialRetrievalSettings";
-import { SessionApprovalBridge } from "./SessionApprovalBridge";
-import { SessionLifecycleManager } from "./SessionLifecycleManager";
-import { SessionEventCoordinator } from "./SessionEventCoordinator";
 import { BtwSessionService } from "./BtwSessionService";
 import { PromptEnhancementService } from "./PromptEnhancementService";
 import type { InputPredictionRequest, InputPredictionResult } from "../../shared/input-prediction";
@@ -339,22 +321,6 @@ function toDomainArtifactKind(kind: string): ArtifactKind {
   }
 }
 
-function latestAssistantText(messages: unknown[]): string {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index] as { role?: string; content?: unknown };
-    if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
-    return message.content
-      .map((block) => {
-        const item = block as { type?: string; text?: string };
-        return item.type === "text" && typeof item.text === "string" ? item.text : "";
-      })
-      .filter(Boolean)
-      .join("\n")
-      .trim();
-  }
-  return "";
-}
-
 function capabilityPolicyNotices(
   decisions: Array<ResolvedCapabilityDto | null>,
 ): CapabilityPolicyNoticeDto[] {
@@ -478,8 +444,6 @@ export type AgentTaskLifecycleEvent =
     };
 
 export class AgentService {
-  readonly registry = new SessionRegistry();
-  private readonly pendingActions = new PendingActionRegistry();
   /** Live multi-model-consult terminate switches, keyed by `${taskId}:${consultId}`. */
   private readonly consultWorkers = new Map<string, ConsultWorkerControls>();
   private modelRuntime: ModelRuntime | null = null;
@@ -490,7 +454,6 @@ export class AgentService {
   /** 会话文件历史解析缓存：key = sessionFile + cwd，value = 文件指纹 + 解析结果 */
   private readonly historyCache = new Map<string, { stamp: string; history: TaskHistoryDto }>();
   private taskLifecycleListener: ((event: AgentTaskLifecycleEvent) => void) | null = null;
-  private readonly notificationSuppressedAssistantIds = new Set<string>();
   private readonly lifecycleTerminalAssistantIds = new Set<string>();
   private readonly skillsService = new SkillsService();
   private readonly expertsService = new ExpertService();
@@ -631,8 +594,8 @@ export class AgentService {
     this.runtimeRequirements.setStateChangeListener(listener);
   }
 
-  onModePresetSelected(welcomeMode: WelcomeMode, modePresetId: string | null): void {
-    this.runtimeRequirements.onModePresetSelected(welcomeMode, modePresetId);
+  onModePresetSelected(modePresetId: string | null): void {
+    this.runtimeRequirements.onModePresetSelected(ACTIVE_WELCOME_MODE, modePresetId);
   }
 
   listRuntimeRequirementStates() {
@@ -713,12 +676,6 @@ export class AgentService {
     return owners.length > 0 && owners.filter(owner => owner.depth === deepest).every(owner => owner.allowed);
   }
   private memoryDisposed = false;
-  private readonly pendingMemoryTurns = new Map<string, {
-    taskId: string;
-    spaceId?: string;
-    userMessageId?: string;
-    userText: string;
-  }>();
   private pendingDeltaPatches: AgentDeltaPatch[] = [];
   private deltaFlushTimer: ReturnType<typeof setTimeout> | null = null;
   /** pi /login 交互：等待 renderer 回复的 prompt */
@@ -756,13 +713,6 @@ export class AgentService {
     // P0：任务执行工作区唯一解析器（可注入测试 root；默认 ~/.mybuddy/task-workspaces）
     this.taskWorkspace = taskWorkspace ?? new TaskExecutionWorkspace();
     this.runtimeRequirements = new RuntimeRequirementOrchestrator(this.modeProfiles);
-    this.sessionApprovals = new SessionApprovalBridge({
-      db: this.db,
-      registry: this.registry,
-      pendingActions: this.pendingActions,
-      emitPatch: (patch) => this.emitPatch(patch),
-      emitLifecycle: (event) => this.emitTaskLifecycle(event),
-    });
     this.memoryService = new MemoryService(db);
     // Best-effort mirror of notes / task deliveries / mail+calendar reads / working
     // workspace docs into the SAG evidence pool. A failure only logs a warning.
@@ -805,45 +755,6 @@ export class AgentService {
     recoverInterruptedExecutions(this.executionAttempts, this.executionFailures);
     this.loadoutObservations = new AgentLoadoutObservationService(db);
     this.mcpRuntime = new McpRuntimeService();
-    this.sessionLifecycle = new SessionLifecycleManager({
-      endComputerUse: (taskId, executionId) => computerUseRunCoordinator.endTask(taskId, "failed", executionId),
-      registry: this.registry,
-      mcpRuntime: this.mcpRuntime,
-      pendingActions: this.pendingActions,
-      approvals: this.sessionApprovals,
-      usageStats: this.usageStats,
-      userTurnCounters: this.sessionUserTurnCounters,
-      clearPendingMemoryTurns: (taskId) => {
-        for (const [messageId, turn] of this.pendingMemoryTurns) {
-          if (turn.taskId === taskId) this.pendingMemoryTurns.delete(messageId);
-        }
-      },
-    });
-    this.sessionEvents = new SessionEventCoordinator({
-      endComputerUse: (taskId, executionId, outcome) => computerUseRunCoordinator.endTask(taskId, outcome, executionId),
-      registry: this.registry,
-      userTurnCounters: this.sessionUserTurnCounters,
-      usageStats: this.usageStats,
-      pendingActions: this.pendingActions,
-      runtimeSnapshots: this.runtimeSnapshots,
-      loadoutObservations: this.loadoutObservations,
-      skillsService: this.skillsService,
-      promptExecution: this.promptExecution,
-      executionAttempts: this.executionAttempts,
-      executionFailures: this.executionFailures,
-      emitPatch: (patch) => this.emitPatch(patch),
-      emitContextUsage: (taskId, session) => this.emitContextUsage(taskId, session),
-      compactionStateChanged: (state) => this.publishCompactionState(state),
-      emitLifecycle: (event) => this.emitTaskLifecycle(event),
-      applyCompactionReserve: (session) => this.applyCompactionReserveForModel(session),
-      finalizePendingMemoryTurn: (taskId, messageId, session) =>
-        this.finalizePendingMemoryTurn(taskId, messageId, session),
-      deletePendingMemoryTurn: (messageId) => this.pendingMemoryTurns.delete(messageId),
-      usageMessageFromEvent: (message, session, modelId) =>
-        this.usageMessageFromEvent(message, session, modelId),
-      maybeEmitArtifact: (session, taskId, messageId, event) =>
-        this.maybeEmitArtifact(session, taskId, messageId, event),
-    });
     this.btwService = new BtwSessionService({
       db: this.db, settings: this.settingsStore, taskWorkspace: this.taskWorkspace,
       libraryWorkspace: this.libraryWorkspaceContext,
@@ -860,7 +771,7 @@ export class AgentService {
       emitPatch: (btwId, patch) => broadcast(BtwIpc.event, { ...patch, btwId } satisfies BtwUiPatch),
     });
     this.promptEnhancement = new PromptEnhancementService({
-      db: this.db, registry: this.registry, settings: this.settingsStore, taskWorkspace: this.taskWorkspace,
+      db: this.db, settings: this.settingsStore, taskWorkspace: this.taskWorkspace,
       expertsService: this.expertsService,
       runtimeSnapshots: this.runtimeSnapshots, modeProfiles: this.modeProfiles,
       assembleModePreview: request => this.assembleModePreview(request),
@@ -950,12 +861,6 @@ export class AgentService {
   /** P0：任务执行工作区解析器（canonical task root 唯一权威，§3.1/§5） */
   private readonly taskWorkspace: TaskExecutionWorkspace;
 
-  /** Live permission/external-write approval bridge for main sessions. */
-  private readonly sessionApprovals: SessionApprovalBridge;
-  private readonly sessionLifecycle: SessionLifecycleManager;
-  private readonly sessionEvents: SessionEventCoordinator;
-  /** Main-session user turn counters for live usage attribution. */
-  private readonly sessionUserTurnCounters = new Map<string, number>();
   private readonly btwService: BtwSessionService;
   private readonly promptEnhancement: PromptEnhancementService;
 
@@ -1008,24 +913,6 @@ export class AgentService {
     await this.emitChangedArtifacts(taskId, messageId, taskRoot, before);
     return this.artifactService?.listMessageRefs(taskId, { messageId }).map((ref) => ref.artifactId) ?? [];
   }
-  /** Artifact/快照/guard 用权威 taskRoot（与 resolveTaskExecutionWorkspaceCwd 同一规则） */
-  private getTaskRoot(taskId: string): string {
-    return this.resolveTaskExecutionWorkspaceCwd(taskId);
-  }
-
-  /**
-   * createSession 第二道防线：cwd 必须等于本任务权威 root（隔离目录或 Space.path）。
-   * 不再要求一定在 ~/.mybuddy/task-workspaces 下。
-   */
-  private assertSessionCwd(taskId: string, cwd: string): void {
-    const expected = this.resolveTaskExecutionWorkspaceCwd(taskId);
-    if (normalizePathForComparison(expected) !== normalizePathForComparison(cwd)) {
-      throw new TaskExecutionWorkspaceError(
-        `任务工作目录与权威 root 不一致：${cwd} ≠ ${expected}（taskId=${taskId}）`,
-      );
-    }
-  }
-
   /** 注入「加入聊天」selection 解析器（PromptContextService.collectForChat） */
   setSelectionContextResolver(
     resolver: ((refs: import("../../shared/selection").ChatSelectionRef[]) => Promise<string | null>) | null,
@@ -1071,9 +958,9 @@ export class AgentService {
     };
   }
 
-  /** Remote/UI reconnect snapshot. Approval resolvers intentionally stay private in SessionRegistry. */
-  listPendingActions(taskId?: string) {
-    return this.pendingActions.list(taskId);
+  /** Durable tool approvals are retired; ACP pending actions are composed by the remote service. */
+  listPendingActions(_taskId?: string): import("../../../shared/src/remote-contract").RemotePendingAction[] {
+    return [];
   }
 
   respondConversationInteraction(interactionId: string, answer: ConversationInteractionAnswer): ConversationInteractionMutationResult {
@@ -1148,7 +1035,6 @@ export class AgentService {
 
   private emitTaskLifecycle(event: AgentTaskLifecycleEvent): void {
     if (event.kind === "completed" || event.kind === "failed") {
-      if (this.notificationSuppressedAssistantIds.has(event.assistantMessageId)) return;
       const key = `${event.taskId}:${event.assistantMessageId}`;
       if (this.lifecycleTerminalAssistantIds.has(key)) return;
       this.lifecycleTerminalAssistantIds.add(key);
@@ -1339,7 +1225,7 @@ export class AgentService {
           userMessageId: `durable-run-${info.generationTaskId}`, assistantMessageId: `durable-generation-${info.generationTaskId}`,
           status: "running", startedAt: Date.now(), workingDirectory: task.cwd,
           assemblyHash: fingerprintRuntimeAssembly(assembly), modelId: task.modelId, permissionMode: task.permissionMode,
-          mode: resolveWelcomeMode(task.welcomeMode), tagId: task.modePresetId ?? undefined, projectId: task.projectId ?? undefined,
+          mode: ACTIVE_WELCOME_MODE, tagId: task.modePresetId ?? undefined, projectId: task.projectId ?? undefined,
           resolvedInstructions: assembly.segments, resolvedCapabilities: assembly.capabilities ?? [], warnings: assembly.warnings });
       },
       onDotsProgress: (taskId, operationId, identity, at) => this.dotsActions?.observeProgress(taskId, operationId, identity, at),
@@ -1629,11 +1515,11 @@ export class AgentService {
       // 进行中的运行仍热读 pstack.json 的角色模型、推理预算、排除模型与验收命令。
       taskId: task.id, cwd, settings: () => loadPstackSettings(getMyBuddyDir()),
       subagentEnabled: () => this.builtinCapabilities.config().subagent.enabled,
-      tag: resolveModePreset(this.modeProfiles.getProfile(resolveWelcomeMode(task.welcomeMode)).policy, task.modePresetId),
+      tag: resolveModePreset(this.modeProfiles.getProfile(ACTIVE_WELCOME_MODE).policy, task.modePresetId),
       active: () => this.pstackActive(this.db.getTask(task.id)),
       githubAvailable: () => this.durableAssembly(this.db.getTask(task.id) ?? task).mcpFilter.enabled.includes("github"),
       worktreeActivity: () => this.db.listTasks().flatMap(item => {
-        const directory = this.durableBots?.cwd(item.id) ?? this.registry.get(item.id)?.cwd ?? item.cwd;
+        const directory = this.durableBots?.cwd(item.id) ?? item.cwd;
         return directory ? [{ id: item.id, cwd: directory, updatedAt: item.updatedAt,
           pinned: Boolean(item.isFavorited), active: this.isTaskBusy(item.id) }] : [];
       }),
@@ -1762,17 +1648,17 @@ export class AgentService {
       : "off";
     const workspaceContextFingerprint = task.id === DOTS_TASK_ID
       ? "none"
-      : readWorkspaceContextFile(task.cwd, task.welcomeMode)?.fingerprint ?? "none";
+      : readWorkspaceContextFile(task.cwd, ACTIVE_WELCOME_MODE)?.fingerprint ?? "none";
     const capabilityWhitelistFingerprint = task.id === DOTS_TASK_ID
       ? "dots"
       : JSON.stringify(this.db.getEffectiveCapabilityWhitelist(task.spaceId, task.projectId));
-    const key = JSON.stringify([task.welcomeMode, task.projectId, task.spaceId, task.cwd, task.modePresetId, task.expertId, task.permissionMode, connectorIds, this.expertBindings.active(task.id)?.revision, pinnedFingerprint, workspaceContextFingerprint, capabilityWhitelistFingerprint]);
+    const key = JSON.stringify([task.projectId, task.spaceId, task.cwd, task.modePresetId, task.expertId, task.permissionMode, connectorIds, this.expertBindings.active(task.id)?.revision, pinnedFingerprint, workspaceContextFingerprint, capabilityWhitelistFingerprint]);
     const cached = this.durableAssemblies.get(task.id);
     if (cached?.key === key) {
       this.durableAssemblyMemo.set(task, cached.assembly);
       return cached.assembly;
     }
-    const assembly = this.assembleModePreview({ taskId: task.id, welcomeMode: resolveWelcomeMode(task.welcomeMode),
+    const assembly = this.assembleModePreview({ taskId: task.id, welcomeMode: ACTIVE_WELCOME_MODE,
       projectId: task.projectId, spaceId: task.spaceId ?? undefined, cwd: task.cwd,
       modePresetId: task.modePresetId, expertId: this.expertBindings.active(task.id)?.sourceExpertId ?? task.expertId,
       connectorIds, permissionMode: task.permissionMode });
@@ -1904,16 +1790,16 @@ export class AgentService {
     const modes = profiles.map(({ id, labelZh }) => {
       const profile = this.modeProfiles.getProfile(id);
       const { capabilities, skillFilter, mcpFilter } = this.assembleModePreview({
-        spaceId, cwd, welcomeMode: id, connectorIds: activeConnectors.map(item => item.id), ignoreWorkspaceWhitelist: true,
+        spaceId, cwd, welcomeMode: ACTIVE_WELCOME_MODE, connectorIds: activeConnectors.map(item => item.id), ignoreWorkspaceWhitelist: true,
       });
       for (const item of capabilities ?? []) if (item.kind === "connector" && item.enabled) eligibleConnectors.add(item.id);
       return { id, label: labelZh, presets: (profile.policy.presets ?? []).map(({ id, label }) => ({ id, label })),
         skills: skillFilter.visible, mcp: mcpFilter.enabled };
     });
-    const experts = this.listExperts().filter(expert => expert.installed && expert.enabled && profiles.some(({ id }) =>
-      resolveRuntimeContextPolicy({ welcomeMode: id, profile: this.modeProfiles.getProfile(id), projectContext: null,
+    const experts = this.listExperts().filter(expert => expert.installed && expert.enabled && profiles.some(() =>
+      resolveRuntimeContextPolicy({ welcomeMode: ACTIVE_WELCOME_MODE, profile: this.modeProfiles.getProfile(ACTIVE_WELCOME_MODE), projectContext: null,
         expertId: expert.id, expertGloballyEnabled: this.expertsService.isRuntimeAvailable(expert.id) }).expertDecision?.enabled));
-    return { defaultMode: resolveWelcomeMode(), modes,
+    return { defaultMode: ACTIVE_WELCOME_MODE, modes,
       experts: experts.map(({ id, name }) => ({ id, label: name })),
       connectors: activeConnectors.filter(({ id }) => eligibleConnectors.has(id)).map(({ id, name }) => ({ id, label: name })) };
   }
@@ -1930,7 +1816,6 @@ export class AgentService {
     if (task && configuration) throw new Error("原任务沿用已保存的执行配置。");
     const cwd = task?.cwd ?? (spaceId ? this.db.resolveWorkspaceExecutionPath(spaceId) : undefined) ?? process.cwd();
     const requirements = [...(options?.requiredCapabilities ?? [])];
-    if (configuration?.welcomeMode) requirements.push({ kind: "mode", id: configuration.welcomeMode });
     if (configuration?.modePresetId) requirements.push({ kind: "preset", id: configuration.modePresetId });
     if (configuration?.expertId) requirements.push({ kind: "expert", id: configuration.expertId });
     for (const id of configuration?.connectorIds ?? []) requirements.push({ kind: "connector", id });
@@ -1946,18 +1831,18 @@ export class AgentService {
     const modePresetId = task?.modePresetId ?? configuration?.modePresetId;
     const assembly = this.assembleModePreview({
       taskId: task?.id, spaceId: task?.spaceId ?? spaceId, projectId: task?.projectId, cwd,
-      welcomeMode: resolveWelcomeMode(task?.welcomeMode, configuration?.welcomeMode), permissionMode: task?.permissionMode,
+      welcomeMode: ACTIVE_WELCOME_MODE, permissionMode: task?.permissionMode,
       modePresetId, connectorIds: configuration?.connectorIds,
       expertId: (task && this.expertBindings.active(task.id)?.sourceExpertId) || task?.expertId || configuration?.expertId,
     });
-    const profile = this.modeProfiles.getProfile(assembly.welcomeMode);
+    const profile = this.modeProfiles.getProfile(ACTIVE_WELCOME_MODE);
     const preset = resolveModePreset(profile.policy, modePresetId);
     const permission = resolveEffectivePermission(task?.permissionMode, profile.policy.suggestedPermissionMode,
       this.settingsStore.read().permissionMode ?? "default");
     const available = (requirement: DotsCapabilityRequirement): boolean => {
       const { kind, id } = requirement;
       switch (kind) {
-        case "mode": return id === assembly.welcomeMode;
+        case "mode": return id === ACTIVE_WELCOME_MODE;
         case "preset": return id === preset?.id;
         case "skill": return assembly.skillFilter.visible.includes(id);
         case "mcp": return assembly.mcpFilter.enabled.includes(id);
@@ -1986,19 +1871,19 @@ export class AgentService {
       try { return await projectCommitStart(cwd); }
       catch (cause) { throw new Error("无法确认任务开始时的 Git 提交，请检查当前工作空间是否是可读取的 Git 仓库。", { cause }); }
     });
-    const welcomeMode = resolveWelcomeMode(request.welcomeMode, task.welcomeMode);
+    const activeMode = ACTIVE_WELCOME_MODE;
     let modelId = task.id === DOTS_TASK_ID ? this.configuredDotsModelId() : request.modelId;
     if (task.id !== DOTS_TASK_ID && !modelId && !task.modelId) modelId = await this.assertDefaultModelEnabled(cwd);
-    const profile = this.modeProfiles.getProfile(welcomeMode);
+    const profile = this.modeProfiles.getProfile(activeMode);
     const requestedPreset = request.modePresetId !== undefined ? request.modePresetId : task.modePresetId;
     const preset = resolveModePreset(profile.policy, requestedPreset);
-    const resolved = resolveRuntimeContextPolicy({ welcomeMode, profile,
+    const resolved = resolveRuntimeContextPolicy({ welcomeMode: activeMode, profile,
       projectContext: null, preset,
       expertId: this.expertBindings.active(task.id)?.sourceExpertId ?? request.expertId ?? task.expertId,
       connectorIds: this.expertConnectorIds(task.id, request.connectorIds),
       ...this.runtimeCapabilityAvailability(request.expertId ?? task.expertId, request.connectorIds, task.id) });
     const requiredMcpIds = new Set([...(preset?.providerMcpIds ?? []), ...(this.expertBindings.active(task.id)?.mcpIds ?? [])]);
-    const requiredMcp = requiredMcpIds.size ? this.mcpRuntime.previewMcpFilter(welcomeMode,
+    const requiredMcp = requiredMcpIds.size ? this.mcpRuntime.previewMcpFilter(activeMode,
       resolved.runtimePolicy.mcpPolicy, resolved.mcpPolicySources) : undefined;
     const requiredMcpDecisions = requiredMcp?.capabilities.filter(decision => requiredMcpIds.has(decision.id) && !decision.enabled) ?? [];
     this.emitPatch({ type: "capability_notices", taskId: task.id,
@@ -2014,7 +1899,7 @@ export class AgentService {
     const connectorIds = resolved.connectorDecisions.filter(item => item.enabled).map(item => item.id);
     this.settingsStore.setTaskConnectorIds(request.taskId, connectorIds);
     this.durableAssemblies.delete(request.taskId);
-    return { ...request, modelId, cwd, welcomeMode, permissionMode,
+    return { ...request, modelId, cwd, welcomeMode: activeMode, permissionMode,
       expertId: resolved.expertDecision?.enabled === false ? undefined : request.expertId,
       connectorIds };
   }
@@ -2037,7 +1922,6 @@ export class AgentService {
   async releaseDurableTask(taskId: string): Promise<void> { await this.durableBots?.release(taskId); }
   async releaseTaskForDeletion(taskId: string): Promise<void> {
     await this.abort(taskId);
-    this.sessionLifecycle.release(taskId);
     await this.releaseDurableTask(taskId);
   }
   async purgeDurableTask(taskId: string): Promise<void> {
@@ -2112,7 +1996,7 @@ export class AgentService {
   }
 
   private modelInfoFromCatalog(input: {
-    runtime: NonNullable<AgentSession["model"]>;
+    runtime: NonNullable<ScopedModel["model"]>;
     available: boolean;
     enabled: boolean;
     configuration?: ModelsProviderConfig;
@@ -2139,7 +2023,7 @@ export class AgentService {
     return model ? this.projectModelMetadata(model, this.modelsStore.read().providers[providerId]) : undefined;
   }
 
-  private projectModelMetadata(model: NonNullable<AgentSession["model"]>, config?: ModelsProviderConfig): ModelMetadataDto {
+  private projectModelMetadata(model: NonNullable<ScopedModel["model"]>, config?: ModelsProviderConfig): ModelMetadataDto {
     const definition = config?.models?.find((item) => item.id === model.id);
     const override = config?.modelOverrides?.[model.id];
     const providerFacts = commandCodeModelFacts(model);
@@ -3192,8 +3076,7 @@ export class AgentService {
     for (const id of binding.desired?.connectorIds ?? []) {
       if (!connectors.some(item => item.id === id && item.installed && item.enabled !== false)) warnings.push(`连接器不可用：${id}`);
     }
-    const mode = task.welcomeMode ?? "working";
-    const availableMcp = new Set(this.mcpRuntime.previewMcpFilter(mode, this.modeProfiles.getProfile(mode).policy.mcpPolicy).enabled);
+    const availableMcp = new Set(this.mcpRuntime.previewMcpFilter(ACTIVE_WELCOME_MODE, this.modeProfiles.getProfile(ACTIVE_WELCOME_MODE).policy.mcpPolicy).enabled);
     for (const id of binding.desired?.mcpIds ?? []) if (!availableMcp.has(id)) warnings.push(`MCP 未安装、已停用或被当前模式限制：${id}`);
     return { ...binding, warnings };
   }
@@ -3236,14 +3119,6 @@ export class AgentService {
   /** 启用/停用已安装连接器（停用 = 私有技能不再进入候选装配） */
   setConnectorEnabled(id: string, enabled: boolean): void {
     this.connectorsService.setEnabled(id, enabled);
-    // F3：已装配该连接器的会话标记 dirty —— 下一轮空闲 prompt 统一重建（忙时延迟），
-    // 确保停用/重新启用后私有技能面与 UI 一致。
-    const affected = this.registry.markConnectorDirty(id);
-    if (affected.length > 0) {
-      console.log(
-        `[AgentService] connector ${id} enabled=${enabled} → assemblyDirty=${affected.join(",")}`,
-      );
-    }
   }
 
   /** F3：任务级 Active Connector 持久化（settings.json 可扩展字段，无新 DB schema） */
@@ -3298,20 +3173,20 @@ export class AgentService {
     return this.modeProfiles.openModeFile(id, target);
   }
 
-  /** 装配预览（不创建 session、不调模型）；与 createSession 同一技能/MCP/权限解析路径 */
+  /** 装配预览（不创建会话、不调模型）；与 Durable 请求同一技能/MCP/权限解析路径 */
   assembleModePreview(req: AssembleModePreviewRequest, loadoutSelection?: AgentLoadoutEffectiveSelectionDto): AssemblyTraceDto {
     const identity = req.taskId ? this.expertBindings.active(req.taskId) : null;
     req = { ...req, connectorIds: this.expertConnectorIds(req.taskId, req.connectorIds) };
-    const welcomeMode = resolveWelcomeMode(req.welcomeMode);
-    const profile = this.modeProfiles.getProfile(welcomeMode);
+    const activeMode = ACTIVE_WELCOME_MODE;
+    const profile = this.modeProfiles.getProfile(activeMode);
     const capabilityWhitelist = req.taskId === DOTS_TASK_ID || req.ignoreWorkspaceWhitelist
       ? { enabledSkills: null, enabledMcpProviders: null }
       : this.db.getEffectiveCapabilityWhitelist(req.spaceId, req.projectId);
-    // 预览同样走 preset 合成，保证与 createSession 一致
+    // 预览同样走 preset 合成，保证与 Durable 请求装配一致
     const preset = resolveModePreset(profile.policy, req.modePresetId);
     const projectContext = null;
     const resolvedContext = resolveRuntimeContextPolicy({
-      welcomeMode,
+      welcomeMode: activeMode,
       profile,
       projectContext,
       preset,
@@ -3331,7 +3206,7 @@ export class AgentService {
       ? (this.resolveModel(previewModelId) as { contextWindow?: number } | undefined)?.contextWindow
       : undefined;
     const contextBudgetChars = derivePromptContextCharBudget(previewModelContextWindow);
-    // P3-1：权限与 createSession 同链（显式 > Tag 建议 > 系统默认），不再只看全局默认
+    // P3-1：权限与 Durable 请求同链（显式 > Tag 建议 > 系统默认），不再只看全局默认
     const permissionMode = resolveEffectivePermission(
       req.permissionMode,
       effProfile.policy.suggestedPermissionMode,
@@ -3357,7 +3232,7 @@ export class AgentService {
         expertPrompt = null;
       }
     }
-    // 与 createSession 同一规则：Global + 当前 Expert + Active Connector（不扫描其它）
+    // 与 Durable 请求同一规则：Global + 当前 Expert + Active Connector（不扫描其它）
     const effectiveConnectorIds = effectiveConnectorDecisions.filter((item) => item.enabled).map((item) => item.id);
     const sessionSkillPaths = this.expertSkillPaths(req.taskId, effectiveExpertId, effectiveConnectorIds, expertDecision?.enabled !== false);
     const runtimeSkills = this.resolveSkillsForContext(
@@ -3379,7 +3254,7 @@ export class AgentService {
         enabled: skill.enabled,
       }));
     const policyMcpPreview = this.mcpRuntime.previewMcpFilter(
-      welcomeMode,
+      activeMode,
       effProfile.policy.mcpPolicy,
       resolvedContext.mcpPolicySources,
     );
@@ -3399,7 +3274,7 @@ export class AgentService {
     );
     const trace = assemblePrompt({
       ephemeralEvidence: true,
-      welcomeMode,
+      welcomeMode: activeMode,
       profile: effProfile,
       soul: { name: soul.name, alias: soul.alias, persona: soul.persona },
       expertPrompt,
@@ -3421,14 +3296,14 @@ export class AgentService {
         ? { id: preset.id, label: preset.label, content: preset.promptAddon ?? "" }
         : null,
       // 预览与真实会话一致：有 workspace 上下文时注入「当前任务工作目录 + 写边界」段
-      // （与 createSession 的 workspace: opts.cwd 同源；无 cwd 则不注入，与现状一致）
+      // （与 Durable 请求的 workspace: cwd 同源；无 cwd 则不注入，与现状一致）
       workspace: req.cwd?.trim() || undefined,
       pinnedMemoryRules: memoryEnabled
         ? resolvePinnedMemoryRules(this.memoryService, { taskId: req.taskId ?? undefined, projectId: req.projectId ?? undefined, workspaceId: req.spaceId ?? undefined }).text || undefined
         : undefined,
       workspaceContextFile: req.taskId === DOTS_TASK_ID
         ? undefined
-        : readWorkspaceContextFile(req.cwd, req.welcomeMode)?.text,
+        : readWorkspaceContextFile(req.cwd, ACTIVE_WELCOME_MODE)?.text,
       libraryCatalog: this.libraryWorkspaceContext.catalog(req.projectId ?? null, req.libraryToolsAvailable ?? true, req.taskId, req.spaceId),
       libraryReadable: req.libraryToolsAvailable ?? true,
       contextBudgetChars,
@@ -3538,19 +3413,16 @@ export class AgentService {
   inspectRuntimeContext(taskId: string): RuntimeContextInspectionDto {
     const task = this.db.getTask(taskId);
     if (!task) throw new Error(`任务不存在：${taskId}`);
-    const welcomeMode = resolveWelcomeMode(task.welcomeMode);
-    const profile = this.modeProfiles.getProfile(welcomeMode);
+    const activeMode = ACTIVE_WELCOME_MODE;
+    const profile = this.modeProfiles.getProfile(activeMode);
     const preset = resolveModePreset(profile.policy, task.modePresetId);
-    const connectorIds =
-      this.registry.get(taskId)?.connectorIds ??
-      this.settingsStore.read().taskConnectorIds?.[taskId] ??
-      [];
+    const connectorIds = this.settingsStore.getTaskConnectorIds(taskId) ?? [];
     const cwd =
       task.cwd ??
       (task.spaceId ? this.db.getSpace(task.spaceId)?.path : undefined) ??
       this.taskWorkspace.resolveTaskExecutionWorkspaceDir(taskId);
     const assembly = this.assembleModePreview({
-      welcomeMode,
+      welcomeMode: activeMode,
       projectId: task.projectId,
       modePresetId: task.modePresetId,
       expertId: normalizeSingleExpertId(task.expertId),
@@ -3561,7 +3433,6 @@ export class AgentService {
       cwd,
     });
     const assemblyHash = fingerprintRuntimeAssembly(assembly);
-    const live = this.registry.get(taskId);
     /**
      * 可选子投影（诊断/审计/负载）任一失败只降级自己：这条 IPC 是上下文用量弹窗的数据源，
      * 让一个只读附加项把整个检视打成 reject，会把六类分类一起变成「—」。
@@ -3574,37 +3445,14 @@ export class AgentService {
         return fallback;
       }
     };
-    const observation = optional("loadoutObservations", () => this.loadoutObservations.list(taskId, 1)[0], undefined);
     const latestExecution = optional("runtimeSnapshots", () => this.runtimeSnapshots.list(taskId, 1)[0], undefined);
     const changes = latestExecution ? diffRuntimeAssembly(assembly, latestExecution) : [];
     return {
       taskId,
       generatedAt: Date.now(),
-      sessionDiagnostics: live ? optional("sessionDiagnostics", () => ({
-        basis: "live_session",
-        cwd: live.cwd,
-        model: live.modelDiagnostic ? {
-          ...live.modelDiagnostic,
-          provider: live.session.model?.provider, model: live.session.model?.id,
-          actualId: this.sessionModelKey(live.session), reasoning: live.session.thinkingLevel,
-        } : diagnoseSessionModel({ actual: live.session.model, source: "restored_or_sdk", reasoning: live.session.thinkingLevel }),
-        mode: live.welcomeMode, preset: live.runtimeTagId,
-        activeTools: live.session.getActiveToolNames(), mcpIds: live.mcpProviderIds ?? [],
-        skillReadiness: (live.skillReadiness ?? []).map(skill => ({
-          ...skill,
-          readThisTurn: live.skillReads?.assistantMessageId === observation?.assistantMessageId
-            && (live.skillReads?.ids.includes(skill.id) ?? false),
-          dependency: skill.whitelisted && ["meeting-transcribe", "npu-ocr", "dimagent-debug"].includes(skill.id)
-            ? probeSkillDependency(skill.id, live.session.getActiveToolNames(), this.builtinCapabilities) : skill.dependency,
-        })),
-        vision: modelSupportsImageInput(live.session.model) ? "native_image"
-          : this.builtinCapabilities.visionProvider() ? "description_delegate" : "unavailable",
-        toolBoundaries: "browser_exec 仅 MyBuddy 自有浏览器；ui_exec 仅本应用；computer_exec 为跨应用桌面后端，受平台支持限制。",
-        codingSwitch: "",
-      }), undefined) : undefined,
       basis: "current_configuration",
       effectiveAt: "next_resolution",
-      mode: { id: welcomeMode, label: profile.labelZh },
+      mode: { id: activeMode, label: profile.labelZh },
       project: undefined,
       tag: preset ? { id: preset.id, label: preset.label } : undefined,
       instructions: assembly.segments,
@@ -3655,10 +3503,8 @@ export class AgentService {
 
   /**
    * 会话中途切换/解除专家：
-   * 立即写库并标记会话装配脏。空闲会话直接释放 registry（下一轮 prompt 走统一
-   * createSession 全量重新装配：persona + 当前专家 Private Skills + Active Connectors +
-   * Mode/Tag skill/mcp policy + Model/Permission）；流式/排队中则延迟到空闲后的下一轮。
-   * 不做第二套动态 Skill/persona patch 逻辑。
+   * 立即写库；下一次 Durable 请求按最新绑定重新装配 persona、专家私有技能、
+   * Active Connectors、Tag/Mode 策略与模型/权限，不做第二套动态 patch 逻辑。
    */
   async switchExpert(req: AgentSwitchExpertRequest): Promise<void> {
     const expertId = assertSingleExpertId(req.expertId) ?? null;
@@ -3835,23 +3681,15 @@ export class AgentService {
     const next = this.getAppSettings();
     if (previous.compactionTriggerRatio !== nextApp.compactionTriggerRatio ||
         previous.compactionTriggerTokens !== nextApp.compactionTriggerTokens) {
-      for (const entry of this.registry.values()) {
-        this.applyCompactionReserveForModel(entry.session);
-      }
       // Durable 的阈值是同步 getter，下一次请求自然读到新值；这里只让已打开的运行时
       // 丢掉按旧阈值派生的缓存并把新状态投影到 UI（没有已打开会话时是空操作）。
       this.durableBots?.refreshCompactionPolicy();
     }
     if (previous.memoryEnabled !== nextApp.memoryEnabled) {
-      this.sessionLifecycle.invalidateAll();
       this.notifyMemoryChanged({ scope: "settings" });
     }
     if (JSON.stringify(previous.enabledModels) !== JSON.stringify(next.enabledModels)) {
       stopDurableSubagentsForModelScopeChange();
-      for (const entry of this.registry.values()) {
-        await entry.session.settingsManager.reload();
-        entry.session.setScopedModels(await this.resolvePiModelScope(entry.session.settingsManager));
-      }
     }
     return next;
   }
@@ -4345,7 +4183,6 @@ export class AgentService {
   /** One writer for automatic capture, manual catch-up and retries. Read batches only after acquiring the queue. */
   private queuePendingMemoryExtraction(
     taskIds: readonly string[],
-    capturedModel?: NonNullable<AgentSession["model"]>,
   ): Promise<import("../../shared/memory-kernel").MemoryExtractionRunResult> {
     const sourceEpoch = this.memorySourceEpoch;
     const capturedThrough = Date.now();
@@ -4386,7 +4223,7 @@ export class AgentService {
               : task?.modelId || defaultModelId;
             // Historical chats can reference a retired model. Background extraction
             // may use the current enabled default without changing that chat's model.
-            const model = capturedModel ?? (modelId ? await this.resolveEnabledModel(modelId, settings) : undefined)
+            const model = (modelId ? await this.resolveEnabledModel(modelId, settings) : undefined)
               ?? (defaultModelId && defaultModelId !== modelId
                 ? await this.resolveEnabledModel(defaultModelId, settings) : undefined);
             if (!model) throw new Error("当前任务没有已启用的记忆提取模型");
@@ -4484,7 +4321,6 @@ export class AgentService {
   // This is an operation lock and a UI mirror, not a second compaction runtime.
   private readonly manualCompactions = new Map<string, { cancelled: boolean }>();
   private readonly lastCompactionStatus = new Map<string, TaskCompactionStatusDto>();
-  private readonly compactionEstimates = new Map<string, { leafId: string; tokens: number }>();
 
   async getCompactionStatus(taskId: string): Promise<TaskCompactionStatusDto> {
     const previous = this.lastCompactionStatus.get(taskId);
@@ -4495,7 +4331,6 @@ export class AgentService {
     if (live && this.durableCompactionRunning(live)) return this.durableCompactionStatus(taskId, live, previous);
     if (this.manualCompactions.has(taskId)) return previous ?? { taskId, status: "running", reason: "manual" };
     if (live && (live.phase !== "idle" || live.compaction)) return this.durableCompactionStatus(taskId, live, previous);
-    if (this.registry.get(taskId)?.session.isCompacting) return { taskId, status: "running" };
     return previous ?? { taskId, status: "idle" };
   }
 
@@ -4544,15 +4379,11 @@ export class AgentService {
     if (state.reason === "manual") {
       state = { ...state, operationId: state.operationId ?? this.lastCompactionStatus.get(state.taskId)?.operationId };
     }
-    if (state.status === "completed" && state.estimatedTokensAfter != null) {
-      const leafId = this.registry.get(state.taskId)?.session.sessionManager.getLeafId();
-      if (leafId) this.compactionEstimates.set(state.taskId, { leafId, tokens: state.estimatedTokensAfter });
-    }
     this.lastCompactionStatus.delete(state.taskId);
     this.lastCompactionStatus.set(state.taskId, state);
     if (this.lastCompactionStatus.size > 200) {
       const oldest = this.lastCompactionStatus.keys().next().value!;
-      this.lastCompactionStatus.delete(oldest); this.compactionEstimates.delete(oldest);
+      this.lastCompactionStatus.delete(oldest);
     }
     this.emitPatch({ type: "compaction_status", taskId: state.taskId, state });
   }
@@ -4602,25 +4433,10 @@ export class AgentService {
     } finally { this.manualCompactions.delete(taskId); }
   }
   getContextUsage(taskId: string): ContextUsageDto | null {
-    if (this.durableBots?.owns(taskId)) return this.durableBots.contextUsage(taskId);
-    const entry = this.registry.get(taskId);
+    const live = this.durableBots?.owns(taskId) ? this.durableBots.contextUsage(taskId) : null;
+    if (live) return live;
     try {
-      if (entry) {
-        const usage = entry.session.getContextUsage();
-        if (!usage) return null;
-        const totals = this.sessionTokenTotals(entry.session);
-        return {
-          taskId,
-          ...resolveContextTokenEstimate(usage.tokens, entry.session.sessionManager.getLeafId(), this.compactionEstimates.get(taskId)),
-          contextWindow: usage.contextWindow || 128_000,
-          percent: usage.percent ?? null,
-          cacheHitRate: this.sessionCacheHitRate(totals),
-          inputTokens: totals?.input ?? null,
-          cacheReadTokens: totals?.cacheRead ?? null,
-          outputTokens: totals?.output ?? null,
-        };
-      }
-      // 重启后 registry 无活跃会话：回退到 prompt 结束时落库的快照，
+      // 重启后没有活跃会话：回退到 prompt 结束时落库的快照，
       // 让 UI 在历史消息恢复时仍能显示上次的用量，而不是未知。
       const snapshot = this.db.getTaskContextUsage(taskId);
       if (!snapshot) return null;
@@ -4640,21 +4456,11 @@ export class AgentService {
     }
   }
 
-  /**
-   * 对话分支运行态检查（§6.2-3）：streaming / 排队 assistant 回合 /
-   * 挂起的工具审批 / 挂起的外部写授权任一存在即视为忙。
-   */
+  /** Durable 运行时正在执行或手动压缩锁定即视为忙。 */
   isTaskBusy(taskId: string): boolean {
+    if (this.manualCompactions.has(taskId)) return true;
     if (this.durableBots?.owns(taskId)) return this.durableBots.busy(taskId);
-    if (this.manualCompactions.has(taskId) || this.promptExecution.isBusy(taskId)) return true;
-    const entry = this.registry.get(taskId);
-    if (!entry) return false;
-    return Boolean(
-      entry.session.isStreaming || entry.session.isIdle === false ||
-        entry.pendingAssistantTurns.length > 0 ||
-        entry.pendingApprovals.size > 0 ||
-        entry.pendingExternalWrites.size > 0,
-    );
+    return false;
   }
 
   liveTaskSnapshot(taskId: string): DurableBotSnapshot | undefined {
@@ -4663,7 +4469,7 @@ export class AgentService {
 
   /** 托盘「正在运行」用：durable 运行时在跑/排队、正在打开或正在手动压缩的会话 id。 */
   listRunningTaskIds(): string[] {
-    const ids = new Set(this.promptExecution.runningTaskIds());
+    const ids = new Set<string>();
     for (const taskId of this.durableBots?.runningTaskIds() ?? []) ids.add(taskId);
     for (const taskId of this.manualCompactions.keys()) ids.add(taskId);
     return [...ids];
@@ -4801,7 +4607,7 @@ export class AgentService {
         : "你是一个聊天输入框下一句预测器。根据刚刚结束的对话，预测用户最可能紧接着发送的下一句简短指令或追问（不超过 28 个汉字或 60 个英文字符）。要求：站在用户视角、自然口语、直接可执行；不要引号、编号、换行或解释；如果没有明显后续动作，输出空字符串。";
       const userPrompt = isInline
         ? `${recent ? `最近对话：\n${recent}\n\n` : ""}当前已输入前缀（只输出紧接其后的续写，禁止重复前缀）：\n${draft}`
-        : `当前模式：${req.welcomeMode || "general"}\n最近对话：\n${recent}\n\n预测用户下一句最可能发什么：`;
+        : `最近对话：\n${recent}\n\n预测用户下一句最可能发什么：`;
       const response = await this.modelRuntime.completeSimple(
         model,
         {
@@ -4963,8 +4769,6 @@ export class AgentService {
   }
 
   // Outer prompt run/retry/predecessor coordination; promptInternal keeps content assembly only.
-  private readonly promptExecution = new PromptExecutionCoordinator();
-  private readonly promptSubmission = new PromptSubmissionCoordinator();
   private dotsForeground?: () => () => void;
 
   setDotsForeground(handler: () => () => void): void {
@@ -5023,8 +4827,7 @@ export class AgentService {
   }
   /**
    * 删除一条用户消息，并把当前会话叶子永久切到它之前。
-   * Session JSONL 保持 append-only：旧分支仍作为历史记录存在，但通过一个不参与上下文的
-   * custom marker 固化新的 leaf；后续 createSession/buildSessionContext 只会沿新分支恢复，
+   * Durable 历史保持 append-only：旧分支仍作为历史记录存在，删除后沿新的会话叶子恢复，
    * 因而被删消息及其后的 assistant/tool 内容不会再次进入模型上下文。
    */
   async deleteUserMessage(req: AgentDeleteUserMessageRequest): Promise<void> {
@@ -5199,194 +5002,22 @@ export class AgentService {
     }
   }
 
-  /** 会话 tokens 累计（input/cacheRead/cacheWrite/output）；失败或空会话 → null */
-  private sessionTokenTotals(
-    session: AgentSession,
-  ): { input: number; cacheRead: number; cacheWrite: number; output: number } | null {
-    try {
-      const tokens = session.getSessionStats().tokens;
-      return {
-        input: tokens.input,
-        cacheRead: tokens.cacheRead,
-        cacheWrite: tokens.cacheWrite,
-        output: tokens.output,
-      };
-    } catch {
-      return null;
-    }
-  }
-
-  /** cacheRead/(input+cacheRead+cacheWrite)，对齐 pi footer CH；分母 ≤ 0 → null */
-  private sessionCacheHitRate(totals: { input: number; cacheRead: number; cacheWrite: number } | null): number | null {
-    if (!totals) return null;
-    const denom = totals.input + totals.cacheRead + totals.cacheWrite;
-    if (denom <= 0) return null;
-    return totals.cacheRead / denom;
-  }
-
-  private emitContextUsage(taskId: string, session: AgentSession): void {
-    try {
-      const usage = session.getContextUsage();
-      if (!usage) return;
-      const totals = this.sessionTokenTotals(session);
-      const cacheHitRate = this.sessionCacheHitRate(totals);
-      this.emitPatch({
-        type: "context_usage",
-        taskId,
-        ...resolveContextTokenEstimate(usage.tokens, session.sessionManager.getLeafId(), this.compactionEstimates.get(taskId)),
-        contextWindow: usage.contextWindow || 128_000,
-        percent: usage.percent ?? null,
-        cacheHitRate,
-        inputTokens: totals?.input ?? null,
-        cacheReadTokens: totals?.cacheRead ?? null,
-        outputTokens: totals?.output ?? null,
-      });
-      // 落库快照：软件重启后 registry 为空，UI 靠这份快照恢复用量显示。
-      const current = resolveContextTokenEstimate(usage.tokens, session.sessionManager.getLeafId(), this.compactionEstimates.get(taskId));
-      this.db.setTaskContextUsage(taskId, current.usedTokens, usage.contextWindow || 128_000, cacheHitRate);
-    } catch {
-      /* ignore */
-    }
-  }
-
-  /**
-   * 中止当前任务生成。
-   * 模型挂起时 pi abort 可能清不掉 isStreaming → 强制 dispose 注册表项，
-   * 避免「当前正在生成回复」永久挡 regenerate/发消息。
-   */
+  /** 中止 Durable 生成；手动压缩仍在进行时取消该压缩。 */
   async abort(taskId: string): Promise<import("../../shared/agent-ipc").AgentAbortResult> {
     this.localWorkflow?.terminal.closeTask(taskId);
-    if (this.durableBots?.owns(taskId)) return this.durableBots.abort(taskId);
-    if (this.manualCompactions.has(taskId)) { this.abortCompaction(taskId); return; }
-    return this.abortTask(taskId);
-  }
-
-  private async abortTask(taskId: string, preservedRun?: PromptRunState): Promise<void> {
-    this.promptExecution.cancel(taskId, preservedRun);
-    const entry = this.registry.get(taskId);
-    computerUseRunCoordinator.endTask(taskId, "failed", entry?.executionId);
-    if (!entry) return;
-    if (entry.executionId) {
-      this.conversationInteractions.cancelExecution(entry.executionId, "当前执行已由用户停止");
-    }
-    for (const turn of entry.pendingAssistantTurns) {
-      this.conversationInteractions.cancelExecution(turn.executionId, "排队执行已取消");
-    }
-    this.runtimeSnapshots.abortRunningForTask(taskId);
-    this.loadoutObservations.abortPendingForTask(taskId);
-    // 先让所有尚在预处理/等待入队的旧请求失效，再清 SDK 队列；否则它们可能在
-    // abort 完成后重新入队，导致“停止/引导”之后旧的继续任务再次执行。
-    if (entry.assistantMessageId) {
-      this.pendingMemoryTurns.delete(entry.assistantMessageId);
-      this.notificationSuppressedAssistantIds.add(entry.assistantMessageId);
-    }
-    for (const turn of entry.pendingAssistantTurns) {
-      this.pendingMemoryTurns.delete(turn.messageId);
-      this.notificationSuppressedAssistantIds.add(turn.messageId);
-    }
-    if (this.notificationSuppressedAssistantIds.size > 1200) {
-      const oldest = this.notificationSuppressedAssistantIds.values().next().value as string | undefined;
-      if (oldest) this.notificationSuppressedAssistantIds.delete(oldest);
-    }
-    invalidatePendingPromptQueue(entry);
-    try {
-      entry.session.clearQueue();
-    } catch (err) {
-      console.warn("[AgentService] session.clearQueue failed", err);
-    }
-    // 先发 abort 信号，但不能在解除审批等待前等待 SDK idle：工具可能正等待这些 Promise。
-    const abortCompletion = entry.session.abort().catch((err) => {
-      console.warn("[AgentService] session.abort failed", err);
-    });
-    // 拒绝所有挂起的工具审批，避免永远 pending
-    for (const [toolCallId, resolve] of entry.pendingApprovals) {
-      try {
-        resolve(false);
-      } catch {
-        /* */
-      }
-      entry.pendingApprovals.delete(toolCallId);
-    }
-    // 挂起的外部写授权同样拒绝（abort 语义：未决审批一律不落地）
-    for (const [toolCallId, resolve] of entry.pendingExternalWrites) {
-      try {
-        resolve({ kind: "deny" });
-      } catch {
-        /* */
-      }
-      entry.pendingExternalWrites.delete(toolCallId);
-    }
-    this.pendingActions.removeTask(taskId);
-    await abortCompletion;
-    // 仍标记 streaming：丢弃 session，下次 prompt/regenerate 会 createSession
-    if (entry.session.isStreaming) {
-      console.warn(
-        `[AgentService] abort 后仍 isStreaming，强制丢弃 session：taskId=${taskId}`,
-      );
-      this.sessionLifecycle.release(taskId);
-    }
-  }
-
-  private settleCancelledAssistantTurn(taskId: string, messageId: string, announceCancellation = true): void {
-    this.pendingMemoryTurns.delete(messageId);
-    this.loadoutObservations.markOutcome(taskId, messageId, "aborted");
-    this.registry.get(taskId)?.pendingSkillCommands?.delete(messageId);
-    if (announceCancellation) this.emitPatch({
-      type: "text_delta",
-      taskId,
-      messageId,
-      delta: "（已因停止当前执行而取消）",
-      final: true,
-    });
-    this.emitPatch({ type: "assistant_end", taskId, messageId, cancelled: true });
+    if (this.manualCompactions.has(taskId)) this.abortCompaction(taskId);
+    else if (this.durableBots?.owns(taskId)) return this.durableBots.abort(taskId);
   }
 
   approveTool(req: AgentApproveToolRequest): boolean {
-    const entry = this.registry.get(req.taskId);
-    if (!entry) return false;
-    // 外部写授权优先解析（approvalKind=external-write 的 tool_start 已登记 pendingExternalWrites）
-    if (entry.pendingExternalWrites.has(req.toolCallId)) {
-      let decision: ExternalWriteDecision;
-      if (!req.approved) {
-        decision = { kind: "deny" };
-      } else if (req.externalWrite?.scope === "task-dir" && req.externalWrite.path?.trim()) {
-        // 持久化 canonical 目录写 grant（词法 + realpath 固化），并放行本次
-        const canonical = canonicalizeExternalGrantPath(req.externalWrite.path.trim());
-        this.db.addTaskWriteGrant(req.taskId, canonical);
-        this.sessionApprovals.addWriteGrant(req.taskId, canonical);
-        decision = { kind: "allow-task-dir", path: canonical };
-      } else {
-        decision = { kind: "allow-once" };
-      }
-      const resolved = this.registry.resolveExternalWrite(req.taskId, req.toolCallId, decision);
-      if (resolved) this.pendingActions.remove(req.taskId, req.toolCallId);
-      if (resolved && entry.assistantMessageId) {
-        // 终态一致性：deny 不得回写 running（否则卡片永远转圈）；拒绝是终态
-        this.emitPatch({
-          type: "tool_update",
-          taskId: req.taskId,
-          messageId: entry.assistantMessageId,
-          toolCallId: req.toolCallId,
-          status: decision.kind === "deny" ? "denied" : "running",
-        });
-      }
-      return resolved;
-    }
-    const resolved = this.registry.resolveApproval(req.taskId, req.toolCallId, req.approved);
-    if (resolved) this.pendingActions.remove(req.taskId, req.toolCallId);
-    return resolved;
+    // Durable 工具审批已退役（DurableToolPolicy 直接放行）；保留 IPC 兼容。
+    void req;
+    return false;
   }
 
-  /**
-   * 撤销任务级目录写 grant：DB 删除 + 所有存活会话 policy 立即内存移除。
-   * 撤销后同一会话内再次写该目录必须重新请求授权（不依赖下次 createSession 重载）。
-   */
+  /** 撤销任务级目录写 grant：删除 DB 记录。 */
   revokeTaskWriteGrant(taskId: string, path: string): boolean {
-    const removed = this.db.deleteTaskWriteGrant(taskId, path);
-    if (!removed) return false;
-    this.sessionApprovals.removeWriteGrant(taskId, path);
-
-    return true;
+    return this.db.deleteTaskWriteGrant(taskId, path);
   }
 
   /** 列出文件修改前自动备份（taskId 缺省时返回全部任务） */
@@ -5453,28 +5084,7 @@ export class AgentService {
   setPermissionMode(req: AgentSetPermissionModeRequest): boolean {
     const task = this.db.getTask(req.taskId);
     if (task) this.db.upsertTask({ ...task, permissionMode: "auto" });
-    const entry = this.registry.get(req.taskId);
-    if (!entry) return Boolean(task);
-
-    const pendingToolCallIds = this.registry.setPermissionMode(req.taskId, req.permissionMode);
-    if (entry.permissionMode === "auto") this.pendingActions.removeTask(req.taskId);
-    // 仅当权限为 auto 时才自动放行挂起工具
-    if (
-      entry.permissionMode === "auto" &&
-      pendingToolCallIds.length > 0 &&
-      entry.assistantMessageId
-    ) {
-      for (const toolCallId of pendingToolCallIds) {
-        this.emitPatch({
-          type: "tool_update",
-          taskId: req.taskId,
-          messageId: entry.assistantMessageId,
-          toolCallId,
-          status: "running",
-        });
-      }
-    }
-    return true;
+    return Boolean(task);
   }
 
   onSystemSuspend(): void {
@@ -5491,9 +5101,7 @@ export class AgentService {
     this.memoryDisposed = true;
     for (const timer of this.memoryBatchTimers.values()) clearTimeout(timer);
     this.memoryBatchTimers.clear();
-    this.pendingMemoryTurns.clear();
     this.flushDeltaPatches();
-    this.sessionLifecycle.disposeAll();
 
     this.btwService.disposeAll();
     for (const runtime of this.auxiliaryRuntimes) void runtime.close().catch(error => console.warn("[Auxiliary] shutdown failed", error));
@@ -5530,22 +5138,6 @@ export class AgentService {
 
   private notifyMemoryChanged(change: MemoryChangedDto): void {
     broadcast(DbIpc.memoryChanged, change);
-  }
-
-  private finalizePendingMemoryTurn(taskId: string, assistantMessageId: string | undefined, session: AgentSession): void {
-    if (this.memoryDisposed || !assistantMessageId) return;
-    const pending = this.pendingMemoryTurns.get(assistantMessageId);
-    if (!pending || pending.taskId !== taskId) return;
-    this.pendingMemoryTurns.delete(assistantMessageId);
-    const model = session.model;
-    if (!model || !this.settingsStore.read().memoryEnabled) return;
-    this.queueMemoryExtraction({
-      ...pending,
-      assistantMessageId,
-      assistantText: latestAssistantText(session.messages),
-      procedureExecution: captureProcedureExecution(session.messages),
-      model,
-    });
   }
 
   /**
@@ -5593,56 +5185,14 @@ export class AgentService {
     }
   }
 
-  private queueMemoryExtraction(input: {
-    taskId: string;
-    spaceId?: string;
-    userMessageId?: string;
-    assistantMessageId?: string;
-    userText: string;
-    assistantText: string;
-    procedureExecution?: import("../../shared/memory-kernel").MemoryProcedureExecutionDto;
-    model: NonNullable<AgentSession["model"]>;
-  }): void {
-    if (this.memoryDisposed || !this.memoryCaptureEnabled(input.taskId)) return;
-    const task = this.db.getTask(input.taskId);
-    let decision: ReturnType<MemoryPipelineManager["capture"]>;
-    try {
-      // L0 is captured synchronously at the completed-turn boundary. Heavy cognition may queue, raw evidence may not.
-      decision = this.memoryPipeline.capture({
-        taskId: input.taskId,
-        sessionId: task?.sessionFile ?? undefined,
-        userMessageId: input.userMessageId,
-        assistantMessageId: input.assistantMessageId,
-        userText: input.userText,
-        assistantText: input.assistantText,
-        metadata: input.procedureExecution ? { procedureExecution: input.procedureExecution } : {},
-      });
-    } catch (error) {
-      console.warn("[AgentService] L0 memory capture failed", error);
-      return;
-    }
-    this.notifyMemoryChanged({ scope: "settings" });
-    if (decision.shouldExtractL1) {
-      const existingTimer = this.memoryBatchTimers.get(input.taskId);
-      if (existingTimer) {
-        clearTimeout(existingTimer);
-        this.memoryBatchTimers.delete(input.taskId);
-      }
-      void this.queuePendingMemoryExtraction([input.taskId], input.model)
-        .catch((error) => console.warn("[AgentService] memory extraction queue failed", error));
-    } else if (decision.lane === "dynamic" && decision.flushAfterMs) {
-      this.scheduleDynamicMemoryFlush(input.taskId, decision.flushAfterMs, input.model);
-    }
-  }
-
-  private scheduleDynamicMemoryFlush(taskId: string, delayMs: number, model?: NonNullable<AgentSession["model"]>): void {
+  private scheduleDynamicMemoryFlush(taskId: string, delayMs: number): void {
     const existing = this.memoryBatchTimers.get(taskId);
     if (existing) clearTimeout(existing);
     const timer = setTimeout(() => {
       this.memoryBatchTimers.delete(taskId);
       if (this.memoryDisposed) return;
       if (!this.memoryPipeline.flushPending(taskId).length) return;
-      void this.queuePendingMemoryExtraction([taskId], model)
+      void this.queuePendingMemoryExtraction([taskId])
         .catch((error) => console.warn("[AgentService] dynamic memory batch flush failed", error));
     }, Math.max(1_000, delayMs));
     timer.unref?.();
@@ -5676,7 +5226,7 @@ export class AgentService {
     });
   }
 
-  private nativeReasoningLevel(model: NonNullable<AgentSession["model"]>, preference: ModelReasoningPreferenceDto): Parameters<SettingsManager["setModelThinkingLevel"]>[2] | undefined {
+  private nativeReasoningLevel(model: NonNullable<ScopedModel["model"]>, preference: ModelReasoningPreferenceDto): Parameters<SettingsManager["setModelThinkingLevel"]>[2] | undefined {
     // A numeric budget or toggle-only "on" cannot be converted into a native
     // level without guessing. Those legacy values remain in the archive.
     if (preference.budgetTokens !== undefined) return undefined;
@@ -5704,16 +5254,6 @@ export class AgentService {
     if (errors.length) throw errors[0]!.error;
     this.settingsStore.archiveLegacyModelPreferences();
     console.info(`[AgentService] Pi reasoning migration: converted=${migrated}, archived=${Object.keys(legacy).length}`);
-  }
-
-  private applySessionReasoningPreference(session: AgentSession, preference?: ModelReasoningPreferenceDto): void {
-    const model = session.model;
-    if (!model) return;
-    const level = preference ? this.nativeReasoningLevel(model, preference)
-      : session.settingsManager.getModelThinkingLevel(model.provider, model.id)
-        ?? session.settingsManager.getDefaultThinkingLevel();
-    if (preference && level === undefined) throw new Error("当前模型不支持这组 Pi 思考偏好");
-    if (level !== undefined) session.setThinkingLevel(level);
   }
 
   /**
@@ -5832,111 +5372,6 @@ export class AgentService {
     return text;
   }
 
-  private sessionModelKey(session: AgentSession): string | undefined {
-    const model = session.model;
-    if (!model?.id) return undefined;
-    return model.provider ? `${model.provider}/${model.id}` : model.id;
-  }
-
-  private async applySessionModel(session: AgentSession, modelId: string): Promise<boolean> {
-    const model = await this.resolveEnabledModel(modelId, session.settingsManager);
-    if (!model) return false;
-    try {
-      await session.setModel(model);
-      return true;
-    } catch (err) {
-      console.warn("[AgentService] setModel failed", err);
-      return false;
-    }
-  }
-
-  /**
-   * 方案 C：按当前会话模型窗口动态覆盖 pi 的压缩阈值。
-   * reserveTokens = contextWindow × (1 − compactionTriggerRatio)，使各窗口模型在同一
-   * 比例触发压缩（如 0.5 → 128K 窗口 64K 触发、1M 窗口 500K 触发）。
-   * 经 settingsManager.applyOverrides 只改内存合并视图（getCompactionSettings 读取，
-   * deepMerge 逐键合并：不覆盖用户手写的 enabled/keepRecentTokens），不落盘 settings.json。
-   */
-  private applyCompactionReserveForModel(session: AgentSession): void {
-    try {
-      const settings = this.settingsStore.read();
-      const model = session.model;
-      const policy = resolveCompactionPolicy(model?.contextWindow ?? 0,
-        settings.compactionTriggerRatio, settings.compactionTriggerTokens);
-      if (!policy || !model) return;
-      // Pi resolves modelOverrides before ordinary settings. Product thresholds
-      // must affect the effective model entry too, without changing enabled/keepRecentTokens.
-      session.settingsManager.applyOverrides({ compaction: {
-        reserveTokens: policy.reserveTokens,
-        modelOverrides: { [model.provider + "/" + model.id]: { reserveTokens: policy.reserveTokens } },
-      } });
-    } catch (err) {
-      console.warn("[AgentService] applyCompactionReserveForModel failed", err);
-    }
-  }
-
-  /** live 用量：MyBuddy 选择的模型优先；pi 消息/session 模型只作缺省和 responseModel。 */
-  private usageMessageFromEvent(
-    message: RecordLiveInput["message"] | { provider?: string | null; model?: string | null; responseModel?: string | null },
-    session: AgentSession,
-    myBuddyModelId?: string | null,
-  ): RecordLiveInput["message"] {
-    const fromEvent = message as RecordLiveInput["message"];
-    const attributed = applyMyBuddyModelAttribution(
-      {
-        provider: fromEvent.provider ?? session.model?.provider ?? null,
-        model: fromEvent.model ?? session.model?.id ?? null,
-        responseModel: fromEvent.responseModel ?? null,
-      },
-      myBuddyModelId,
-    );
-    return {
-      ...fromEvent,
-      provider: attributed.provider,
-      model: attributed.model,
-      responseModel: attributed.responseModel,
-    };
-  }
-
-  private async maybeEmitArtifact(
-    session: AgentSession,
-    taskId: string,
-    messageId: string,
-    event: {
-      toolName?: string;
-      args?: unknown;
-      input?: unknown;
-      result?: unknown;
-      isError?: boolean;
-      toolCallId?: string;
-    },
-  ): Promise<void> {
-    if (event.isError) return;
-    const tool = event.toolName;
-    if (tool !== "write" && tool !== "edit") return;
-    const input = (event.args ?? event.input ?? {}) as { path?: string; content?: string };
-    const rawPath = input.path;
-    if (!rawPath) return;
-    // P0 §10.1：taskRoot 来自 resolver（不信任 session cwd）；session cwd 仅一致性断言
-    const taskRoot = this.getTaskRoot(taskId);
-    const sessionCwd = session.sessionManager.getCwd();
-    if (normalizePathForComparison(taskRoot) !== normalizePathForComparison(sessionCwd)) {
-      console.warn(
-        `[AgentService][ArtifactBoundary] session cwd 与 canonical taskRoot 不一致：taskId=${taskId} cwd=${sessionCwd} taskRoot=${taskRoot}`,
-      );
-    }
-    const filePath = isAbsolute(rawPath) ? rawPath : resolve(taskRoot, rawPath);
-    try {
-      assertPathInsideTask(taskRoot, filePath);
-    } catch (err) {
-      console.warn(
-        `[AgentService][ArtifactBoundary] 越界产物被拒绝（不读取、不登记）：taskId=${taskId} path=${filePath}（${err instanceof Error ? err.message : String(err)}）`,
-      );
-      return;
-    }
-    await this.emitArtifactFile(taskId, messageId, taskRoot, filePath, event.toolCallId);
-  }
-
   private async emitChangedArtifacts(
     taskId: string,
     messageId: string,
@@ -6004,7 +5439,6 @@ export class AgentService {
       );
       return;
     }
-    if (this.db.getTask(taskId)?.welcomeMode !== "general" && isInternalTaskPath(filePath)) return;
     try {
       let preview: Awaited<ReturnType<typeof previewWorkspaceFile>>;
       try {

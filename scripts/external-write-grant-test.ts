@@ -267,20 +267,20 @@ async function main(): Promise<void> {
 {
   const mainIndexSrc = readFileSync(join(repo, "src/main/index.ts"), "utf8");
   const agentSrc = readFileSync(join(repo, "src/main/agent/AgentService.ts"), "utf8");
-  const approvalBridgeSrc = readFileSync(join(repo, "src/main/agent/SessionApprovalBridge.ts"), "utf8");
   ok(
     /agentService\.revokeTaskWriteGrant\(taskId, path\)/.test(mainIndexSrc),
-    "G1 deleteTaskWriteGrant IPC 必须经 AgentService（DB + 存活会话 policy 同步失效）",
+    "G1 deleteTaskWriteGrant IPC 必须经 AgentService 删除 DB grant",
   );
   ok(
     /revokeTaskWriteGrant\(taskId: string, path: string\)/.test(agentSrc) &&
-      agentSrc.includes("this.sessionApprovals.removeWriteGrant(taskId, path)") &&
-      approvalBridgeSrc.includes("policy.removeWriteGrant(path)"),
-    "G2 AgentService revoke 委托 SessionApprovalBridge 对存活 policy 即时移除 grant",
+      agentSrc.includes("return this.db.deleteTaskWriteGrant(taskId, path)") &&
+      !agentSrc.includes("sessionApprovals"),
+    "G2 AgentService revoke 删除 DB grant，旧 SessionApprovalBridge 双轨已拆除",
   );
+  const durablePolicySrc = readFileSync(join(repo, "src/main/agent/durable/DurableToolPolicy.ts"), "utf8");
   ok(
-    /status: decision\.kind === "deny" \? "denied" : "running"/.test(agentSrc),
-    "G3 外部写 deny 回写 denied 终态（不得回写 running 造成卡片卡死）",
+    /requestApproval: async _request => true/.test(durablePolicySrc) && !/decision\.kind === "deny"/.test(agentSrc),
+    "G3 Durable 工具审批直接放行，旧外部写 deny 状态回写随双轨退役",
   );
   ok(
     /workspace: req\.cwd\?\.trim\(\) \|\| undefined/.test(agentSrc),

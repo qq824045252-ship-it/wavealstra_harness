@@ -197,17 +197,11 @@ try {
     } });
     bindings.promote("custom-ordinary");
     const runningRevision = bindings.active("custom-ordinary")!.revision;
-    let prematureRelease = 0;
-    const releaseIfIdle = (agent as any).sessionLifecycle.releaseIfIdle;
-    (agent as any).sessionLifecycle.releaseIfIdle = () => { prematureRelease++; return "released"; };
-    try {
-      const pending = agent.saveTaskExpertBinding({ taskId: "custom-ordinary", expectedRevision: runningRevision, custom: {
-        name: "待生效身份", instructions: "PENDING_MUST_NOT_INTERRUPT_PREPARATION", skillIds: [], mcpIds: [], connectorIds: [],
-      } });
-      assert.equal(prematureRelease, 0, "UI save must not release a session that appears native-idle during prompt preparation");
-      assert.equal(pending.active!.revision, runningRevision, "saving never promotes or changes the active request identity");
-      assert.equal(pending.pending, true);
-    } finally { (agent as any).sessionLifecycle.releaseIfIdle = releaseIfIdle; }
+    const pending = agent.saveTaskExpertBinding({ taskId: "custom-ordinary", expectedRevision: runningRevision, custom: {
+      name: "待生效身份", instructions: "PENDING_MUST_NOT_INTERRUPT_PREPARATION", skillIds: [], mcpIds: [], connectorIds: [],
+    } });
+    assert.equal(pending.active!.revision, runningRevision, "saving never promotes or changes the active request identity");
+    assert.equal(pending.pending, true);
     for (const welcomeMode of ["working", "coding"] as const) {
       const trace = agent.assembleModePreview({ taskId: "custom-ordinary", welcomeMode, cwd });
       assert(trace.segments.some(segment => segment.id === "expert" && segment.content.includes("CUSTOM_WITHOUT_TEMPLATE")), `${welcomeMode} preserves custom identity without sourceExpertId`);

@@ -1970,7 +1970,7 @@ function registerIpc(): void {
   ipcMain.handle(
     AgentIpc.selectModePreset,
     (_e, req: AgentSelectModePresetRequest) => {
-      agentService.onModePresetSelected(req.welcomeMode, req.modePresetId);
+      agentService.onModePresetSelected(req.modePresetId);
     },
   );
   ipcMain.handle(AgentIpc.getRuntimeRequirementStates, () => agentService.listRuntimeRequirementStates());

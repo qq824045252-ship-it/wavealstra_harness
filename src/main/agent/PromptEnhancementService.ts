@@ -20,7 +20,6 @@ import type { AppSettingsStore } from "../AppSettingsStore";
 import type { TaskExecutionWorkspace } from "../task/TaskExecutionWorkspace";
 import type { ExpertService } from "../experts/ExpertService";
 import type { RuntimeContextSnapshotRepository } from "./RuntimeContextSnapshotRepository";
-import type { SessionRegistry } from "./SessionRegistry";
 import type { ModeProfileStore } from "./ModeProfileStore";
 import { resolveModePreset } from "../../shared/mode-profile";
 
@@ -81,7 +80,6 @@ const ENHANCE_SYSTEM_ROLE = `## Prompt Enhance（增强提示词）
 
 export interface PromptEnhancementServiceDependencies {
   db: AppDatabase;
-  registry: SessionRegistry;
   settings: AppSettingsStore;
   taskWorkspace: TaskExecutionWorkspace;
   expertsService: ExpertService;
@@ -169,10 +167,7 @@ export class PromptEnhancementService {
   private buildEnvironmentContext(taskId: string): string[] {
     const task = this.deps.db.getTask(taskId);
     if (!task) return [];
-    const connectorIds =
-      this.deps.registry.get(taskId)?.connectorIds ??
-      this.deps.settings.read().taskConnectorIds?.[taskId] ??
-      [];
+    const connectorIds = this.deps.settings.read().taskConnectorIds?.[taskId] ?? [];
     return this.buildEnvironmentLines({
       welcomeMode: task.welcomeMode ?? DEFAULT_WELCOME_MODE,
       modePresetId: task.modePresetId ?? null,

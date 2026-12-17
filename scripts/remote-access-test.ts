@@ -32,7 +32,7 @@ const catalogService = new RemoteAccessService({
     getModeProfile: (id: keyof typeof modeProfiles) => modeProfiles[id] } as any,
   { unreadCount: () => 0 } as any, { read: () => ({ permissionMode: 'default' }) } as any);
 const catalogBootstrap = await catalogService.bootstrap({ id: 'test', name: 'Test', createdAt: 1, lastSeenAt: 1, capabilities: [] });
-assert.equal(catalogBootstrap.taskModes?.find(mode => mode.id === 'coding')?.tags[0].label, '自定义开发');
+assert.equal(catalogBootstrap.taskModes?.find(mode => mode.id === 'general')?.tags[0].label, '原生模式');
 assert.equal(JSON.stringify(catalogBootstrap).includes('private prompt'), false, 'catalog must only expose display metadata');
 
 let remoteReloadCalls = 0;
@@ -424,11 +424,11 @@ try {
     const settings = { read: () => ({ defaultModelId: null, permissionMode: "default" }), getTaskConnectorIds: () => [] };
     const commands = new RemoteTaskCommandService(db as never, agent as never, settings as never, uploadsRoot);
 
-    for (const [welcomeMode, modePresetId] of [['working', 'general-office'], ['coding', 'custom-dev'], ['general', 'native'], ['general', 'codemode']] as const) {
+    for (const [welcomeMode, modePresetId] of [['general', 'native'], ['general', 'codemode']] as const) {
       const result = await commands.createAndPrompt({ operationId: randomUUID(), text: 'selected configuration', welcomeMode, modePresetId });
-      assert.equal(result.task.welcomeMode, welcomeMode);
+      assert.equal(result.task.welcomeMode, 'general');
       assert.equal(result.task.modePresetId, modePresetId);
-      assert.equal(prompts.at(-1)?.welcomeMode, welcomeMode);
+      assert.equal(prompts.at(-1)?.welcomeMode, 'general');
       assert.equal(prompts.at(-1)?.modePresetId, modePresetId);
     }
     const beforeInvalid = savedTasks.size;
@@ -626,8 +626,8 @@ try {
       route = (url, init) => {
         if (url.endsWith("/v1/tasks") && init?.method === "POST") {
           const body = JSON.parse(String(init.body));
-          assert.equal(body.welcomeMode, "working", "必须提交用户选择的模式");
-          assert.equal(body.modePresetId, "general-office", "必须提交用户选择的 Tag");
+          assert.equal(body.welcomeMode, "general", "必须提交当前模式");
+          assert.equal(body.modePresetId, "native", "必须提交用户选择的 Tag");
           assert.equal(body.spaceId, "s1", "文件夹选择必须随创建请求传到服务端");
           assert.equal(body.projectId, "p1", "空间与项目归属必须同时保留");
           return Promise.resolve(jsonResponse({ task: { id: "created-1" }, userMessageId: "u2", assistantMessageId: "a2", queued: true }, 201));
@@ -635,7 +635,7 @@ try {
         return networkFail(); // bootstrap / notifications / history / runtime 全部失败
       };
       useRemoteStore.setState({ selectedModelId: "m1", toolAccessMode: "auto", selectedProjectId: "p1", selectedSpaceId: "s1", activeTaskId: null,
-        selectedWelcomeMode: 'working', selectedModePresetId: 'general-office',
+        selectedWelcomeMode: 'general', selectedModePresetId: 'native',
         bootstrap: { taskModes: catalogBootstrap.taskModes, projects: [{ id: "p1", name: "Project", archived: false }], spaces: [{ id: "s1", name: "Workspace", archived: false, effectiveArchived: false, pathMissing: false }] } as never });
       await useRemoteStore.getState().create("new task"); // 不得 reject
       assert.equal(useRemoteStore.getState().activeTaskId, "created-1", "创建成功后必须进入新任务（同步失败不回滚 activeTaskId）");

@@ -43,11 +43,17 @@ mkdirSync(sandbox, { recursive: true });
 
 // eslint-disable-next-line import/first
 import {
+  ACTIVE_WELCOME_MODE,
+  DEFAULT_WELCOME_MODE,
+  WELCOME_MODES,
+  defaultModePresetId,
   emptyModePolicy,
+  normalizeWelcomeMode,
   resolveEffectiveModelId,
   resolveEffectiveModePolicy,
   resolveEffectivePermission,
   resolveModePreset,
+  resolveWelcomeMode,
   splitProviderModelId,
   withEffectiveModePolicy,
   type ModePolicyDto,
@@ -175,6 +181,32 @@ async function main(): Promise<void> {
   // ModeProfileStore：新增字段持久化 round-trip + 旧 policy 兼容
   console.log("\nA2. ModeProfileStore 序列化兼容");
   {
+    // 单一 active mode 与历史 id 读取兼容（原 mode-preset-test 的核心断言）。
+    assert(DEFAULT_WELCOME_MODE === "general" && ACTIVE_WELCOME_MODE === "general", "唯一默认为 general");
+    assert(WELCOME_MODES.length === 1 && WELCOME_MODES[0] === "general", "UI 只列出单一模式");
+    assert(normalizeWelcomeMode("working") === "general", "历史 working 读取为单一模式");
+    assert(normalizeWelcomeMode("coding") === "general", "历史 coding 读取为单一模式");
+    assert(normalizeWelcomeMode("bot") === "general", "历史 bot 读取为单一模式");
+    assert(normalizeWelcomeMode("unknown") === null, "未知值仍返回 null");
+    assert(resolveWelcomeMode("coding") === "general", "resolveWelcomeMode 收敛到单一模式");
+    assert(defaultModePresetId("working") === "native", "默认 Tag 统一为 native");
+    assert(
+      MODE_SEEDS.working.policy === MODE_SEEDS.general.policy &&
+        MODE_SEEDS.coding.policy === MODE_SEEDS.general.policy,
+      "历史 mode seed 共享单一 active policy",
+    );
+    const legacyDb = new AppDatabase(":memory:");
+    try {
+      legacyDb.upsertTask({ id: "legacy-mode", title: "Legacy", welcomeMode: "coding", modePresetId: "potato", updatedAt: 1 });
+      const row = legacyDb.listTasks().find((task) => task.id === "legacy-mode");
+      assert(row?.welcomeMode === "general", "历史 welcomeMode 读取归一化");
+      assert(row?.modePresetId === "potato", "历史 modePresetId 仍可读取");
+      legacyDb.upsertTask({ id: "default-mode", title: "Default", modePresetId: "native", updatedAt: 1 });
+      const fresh = legacyDb.listTasks().find((task) => task.id === "default-mode");
+      assert(resolveWelcomeMode(fresh?.welcomeMode) === "general", "缺省 welcomeMode 读取仍收敛到单一模式");
+    } finally {
+      legacyDb.close();
+    }
     const store = new ModeProfileStore();
     // 自定义 preset 含新字段
     const customPolicy = {
