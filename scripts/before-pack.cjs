@@ -13,8 +13,5 @@ module.exports = async function beforePack(context) {
     execFileSync(process.execPath, [path.join(__dirname, 'prepare-craft-office-native.cjs'), target], {
       stdio: 'inherit', windowsHide: true, timeout: 600000,
     });
-    execFileSync(process.execPath, [path.join(__dirname, 'prepare-cadcraft.cjs'), '--target', target], {
-      stdio: 'inherit', windowsHide: true, timeout: 600000,
-    });
   }
 };

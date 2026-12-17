@@ -16,7 +16,6 @@ import {
 import { canNativeDrag, fileTitleDragProps } from "@/lib/nativeFileDrag";
 import { isOfficeUseKind } from "@/lib/officeUseFile";
 import { useOfficeSession } from "@/lib/officeUseSessions";
-import { cadCraftExtension } from "@shared/cadcraft";
 import {
   IconArrowUpRight,
   IconCheck,
@@ -33,7 +32,7 @@ import {
 
 interface Props {
   artifact: Artifact;
-  /** 任务内产物在 Office / CAD 会话之外另存副本时需要它来定位来源。 */
+  /** 任务内产物在 Office 会话之外另存副本时需要它来定位来源。 */
   taskId?: string;
 }
 
@@ -50,9 +49,8 @@ export default function FileActionBar({ artifact, taskId }: Props): React.JSX.El
   const moreRef = useRef<HTMLDivElement>(null);
   const session = useOfficeSession(artifact.id);
   const office = isOfficeUseKind(artifact.kind);
-  const cad = Boolean(cadCraftExtension(artifact.path ?? artifact.name));
-  // Office / CAD 产物的内容不进入渲染进程内存（大二进制），但它们仍然可以另存副本。
-  const canDownload = Boolean(artifact.content) || office || cad;
+  // Office 产物的内容不进入渲染进程内存（大二进制），但它们仍然可以另存副本。
+  const canDownload = Boolean(artifact.content) || office;
 
   const canSearch = isTextualArtifact(artifact.kind) && Boolean(artifact.content);
   const matches = useMemo(
@@ -161,7 +159,7 @@ export default function FileActionBar({ artifact, taskId }: Props): React.JSX.El
       downloadArtifact(artifact);
       return;
     }
-    if (!office && !cad) {
+    if (!office) {
       hint("内容尚未加载");
       return;
     }
@@ -176,12 +174,6 @@ export default function FileActionBar({ artifact, taskId }: Props): React.JSX.El
         hint(await api.officeUse.action(session, "export"));
         return;
       }
-      if (cad) {
-        if (!taskId) throw new Error("请先在任务里打开这张图纸，再另存副本");
-        const path = await api.cadCraft.copy({ type: "artifact", id: artifact.id, taskId });
-        hint(path ? `已另存至 ${path}` : "已取消另存");
-        return;
-      }
       const path = await api.officeUse.copy({
         source: { type: "artifact", id: artifact.id, taskId },
         name: artifact.name,
@@ -190,7 +182,7 @@ export default function FileActionBar({ artifact, taskId }: Props): React.JSX.El
     } catch (error) {
       hint(error instanceof Error ? error.message : String(error));
     }
-  }, [artifact, cad, office, session, taskId]);
+  }, [artifact, office, session, taskId]);
 
   const handleSendToChat = useCallback((): void => {
     const ok = attachArtifactToChat(artifactToRefFile(artifact));

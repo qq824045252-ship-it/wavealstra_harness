@@ -54,7 +54,6 @@
     "dev": "node scripts/prepare-drawio.cjs && node scripts/prepare-workspace-integrity.mjs && electron-vite dev",
     "prepare:drawio": "node scripts/prepare-drawio.cjs",
     "prepare:office-runtime": "node scripts/prepare-craft-office.cjs",
-    "prepare:cadcraft": "node scripts/prepare-cadcraft.cjs",
     "prepare:office-native": "node scripts/prepare-craft-office-native.cjs",
     "test:office-craft-electron": "node scripts/office-craft-electron.cjs",
     "test:office-native-tools": "esbuild scripts/office-native-tools-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/office-native-tools-test.mjs && node out/tests/office-native-tools-test.mjs --desktop",
@@ -776,21 +775,8 @@
         "filter": [
           "host/**",
           "craft/**",
-          "cad/**",
           "drawio/**"
         ]
-      },
-      {
-        "from": "vendor/cadcraft/assets/${os}-${arch}",
-        "to": "cadcraft"
-      },
-      {
-        "from": "vendor/cadcraft/assets/web",
-        "to": "cadcraft/web"
-      },
-      {
-        "from": "vendor/cadcraft/skill",
-        "to": "builtin-skills"
       },
       {
         "from": "vendor/drawio/assets/web",

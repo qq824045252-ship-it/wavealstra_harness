@@ -117,7 +117,6 @@ function normalize(raw: unknown): BuiltinCapabilitiesConfigDto {
     },
     browser: { enabled: value.browser?.enabled !== false },
     officeUse: { enabled: value.officeUse?.enabled !== false },
-    cadUse: { enabled: value.cadUse?.enabled !== false },
     drawioUse: { enabled: value.drawioUse?.enabled !== false },
     diagnostics: { enabled: value.diagnostics?.enabled ?? value.browser?.enabled !== false },
     execution: {

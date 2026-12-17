@@ -1,7 +1,6 @@
 import { fileUrlForAbsolutePath } from "../../../lib/browserLinks";
 import { PANEL_RAIL_WIDTH, adaptivePanelWidth } from "../../../lib/panelWidth";
 import { inferArtifactKind } from "../../../lib/workspace";
-import { cadCraftExtension } from "../../../../../shared/cadcraft";
 import { DOTS_TASK_ID } from "../../../../../shared/dots";
 import type { ArtifactKind } from "../../../types";
 import type { AppActions } from "../actions";
@@ -35,7 +34,7 @@ export function createArtifactPreviewActions(
       const state = get();
       if (state.activeTaskId !== DOTS_TASK_ID) return;
       const id = `saved:${JSON.stringify([sourceTask.taskId, file.snapshotPath, file.name, file.manifestPath])}`;
-      const kind = cadCraftExtension(file.name) ? "cad" : inferArtifactKind(file.name, "");
+      const kind = inferArtifactKind(file.name, "");
       const tabs = state.artifactTabs.filter(tab => tab !== state.savedArtifactTab?.artifact.id);
       get().closeExtensionFlyout();
       set(s => ({

@@ -1,5 +1,4 @@
 import type { ArtifactDescriptor } from "../../../../../shared/artifact-types";
-import { cadCraftExtension } from "../../../../../shared/cadcraft";
 import { chatUploadName } from "../../../../../shared/chat-upload";
 import { buildRegistration } from "../../../lib/artifactIngest";
 import { fileUrlForAbsolutePath } from "../../../lib/browserLinks";
@@ -63,7 +62,7 @@ export function createFileArtifactsActions(
               content: file.content,
               language,
               path: file.path,
-              workspaceRoot: file.path && cadCraftExtension(file.name) ? parentDir(file.path) : workspaceRoot,
+              workspaceRoot,
             }),
           )) ?? null;
       } catch (err) {

@@ -796,9 +796,6 @@ export default function CapabilitiesTab(): React.JSX.Element {
       <CapabilityRow {...rowCommon("office-use", draft.officeUse?.enabled !== false)} title="Office Use" description="让任务助手新建、读取和预览办公文件，提交内容或样式修改建议。你确认后，助手可以回读核对。" tools={BUILTIN_CAPABILITY_TOOLS["office-use"]} onToggle={enabled => changeConfig(current => ({ ...current, officeUse: { enabled } }))}>
         <div className="settings-row-desc">支持 DOCX、XLSX、PPTX。检查内置编辑器资源，无需打开文件。</div>
       </CapabilityRow>
-      <CapabilityRow {...rowCommon("cad-use", draft.cadUse?.enabled !== false)} title="CAD Use" description="让任务助手创建、读取和修改 DWG、DXF，或导出 DWG、DXF、PDF、SVG、PNG。" tools={BUILTIN_CAPABILITY_TOOLS["cad-use"]} onToggle={enabled => changeConfig(current => ({ ...current, cadUse: { enabled } }))}>
-        <div className="settings-row-desc">使用本机 CADCraft。图纸交付到当前任务的产物区。</div>
-      </CapabilityRow>
       <CapabilityRow {...rowCommon("drawio-use", draft.drawioUse?.enabled !== false)} title="Draw.io Use" description="在 MyBuddy 中创建和编辑 Draw.io 图纸，支持 Mermaid、自动布局和带源图的 PNG、SVG、PDF 导出。" tools={BUILTIN_CAPABILITY_TOOLS["drawio-use"]} onToggle={enabled => changeConfig(current => ({ ...current, drawioUse: { enabled } }))}>
         <div className="settings-row-desc">在任务的产物区打开 .drawio 图纸。</div>
       </CapabilityRow>

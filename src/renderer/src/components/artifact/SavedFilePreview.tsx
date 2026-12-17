@@ -5,7 +5,6 @@ import MediaArtifactView from "@/components/artifact/MediaArtifactView";
 import CodeView from "@/components/artifact/CodeView";
 import MarkdownArtifactView from "@/components/artifact/MarkdownArtifactView";
 import OfficeDocumentView from "@/components/artifact/OfficeDocumentView";
-import { cadCraftExtension } from "@shared/cadcraft";
 import { isOfficeUseFile } from "@/lib/officeUseFile";
 import { useAppStore } from "@/store/appStore";
 import { previewManifestFor, type SavedFile } from "./savedFileIdentity";
@@ -30,7 +29,6 @@ export default function SavedFilePreview({ file, target, onClose, cardControlled
   const html = /\.html?$/i.test(file.name);
   const markdown = /\.md$/i.test(file.name);
   const office = isOfficeUseFile(file.name);
-  const cad = Boolean(cadCraftExtension(file.name));
   const manifestPath = previewManifestFor(file);
   const officeSource = useMemo(() => ({ type: "work" as const, file: { snapshotPath: target, name: file.name, manifestPath } }),
     [target, file.name, manifestPath]);
@@ -109,7 +107,7 @@ export default function SavedFilePreview({ file, target, onClose, cardControlled
   const plain = /\.(txt|log|csv|tsv)$/i.test(file.name);
   return <section id={id} className={`bot-work-file-preview${panel ? " work-file-preview-panel" : ""}${cardControlled || expanded ? " is-expanded" : ""}`} aria-label={`文件预览：${file.name}`}>
     <header className="bot-work-file-preview-header">
-      <div><strong>{file.name}</strong><span className="bot-work-file-version-label">{office || cad ? "保存版本 · 可编辑副本" : "保存版本 · 只读"}</span></div>
+      <div><strong>{file.name}</strong><span className="bot-work-file-version-label">{office ? "保存版本 · 可编辑副本" : "保存版本 · 只读"}</span></div>
       {!panel && !cardControlled && <div className="bot-work-file-preview-actions">
         <button type="button" aria-expanded={expanded} onClick={toggleExpanded}>{expanded ? "收起查看" : "展开查看"}</button>
         <button type="button" onClick={onClose}>关闭预览</button>
@@ -122,11 +120,9 @@ export default function SavedFilePreview({ file, target, onClose, cardControlled
     <details className="bot-work-file-version"><summary>版本信息</summary><p>读取版本：{target}</p>
       {file.artifact && <><p>SHA-256：{file.artifact.digest}</p><p>保存时间：{Number.isFinite(file.artifact.registeredAt) ? new Date(file.artifact.registeredAt).toLocaleString() : "未记录"}</p></>}
       <p>{office ? "从交付时的保存版本开始编辑。使用「保存编辑副本」选择位置。"
-        : cad ? "编辑副本以交付时的保存版本为起点。"
         : "此处查看交付时的保存版本，不修改原文件或历史成果。页面内操作仅用于本次预览，重新打开后重置。"}</p>
     </details>
     {office ? <div className="bot-work-file-preview-body"><OfficeDocumentView source={officeSource} name={file.name} blocked={panel?.blocked} /></div>
-      : cad ? <div className="bot-work-file-preview-body"><OfficeDocumentView kind="cad" name={file.name} source={officeSource} blocked={panel?.blocked} /></div>
       : !supported ? <p role="status">此格式暂不支持内置预览。可尝试系统应用打开，或定位保存文件。</p>
       : error ? <><p role="alert">无法读取文件：{error}</p><button type="button" onClick={() => setAttempt(value => value + 1)}>重试读取</button></>
       : content === undefined ? <p role="status">正在读取文件…</p>

@@ -21,7 +21,6 @@ import FileActionBar from "./FileActionBar";
 import type { Artifact } from "@/types";
 import PdfViewer from "./PdfViewer";
 import OfficeDocumentView from "./OfficeDocumentView";
-import { cadCraftExtension } from "@shared/cadcraft";
 import { isOfficeUseKind } from "@/lib/officeUseFile";
 import { ensureHtmlDocument } from "@/components/chat/DetailCard";
 import { canNativeDrag, startNativeFileDrag } from "@/lib/nativeFileDrag";
@@ -126,8 +125,7 @@ function ArtifactBody({
     case "drawio":
       return <></>;
     case "cad":
-      // Mechanical CAD 二进制产物（FCStd/STL）：P0 不渲染 3D，按代码/文本回退显示说明
-      return <CodeView key={artifact.id} content={artifact.content} language="text" />;
+      return <UnsupportedBuiltinPreview />;
   }
 }
 
@@ -173,7 +171,7 @@ export default function ArtifactPanel(): React.JSX.Element | null {
   useEffect(() => {
     const current = panelMode === "file" ? artifacts.find((a) => a.id === activeArtifactId) : undefined;
     if (
-      current && !isOfficeUseKind(current.kind) && !cadCraftExtension(current.path ?? current.name) &&
+      current && !isOfficeUseKind(current.kind) &&
       !current.content &&
       renderLoadState !== "loading" &&
       renderLoadState !== "error"
@@ -234,7 +232,6 @@ export default function ArtifactPanel(): React.JSX.Element | null {
   const isHtmlPreview = showFilePreview && current.kind === "html";
   const isSvgPreview = showFilePreview && current.kind === "svg";
   const isOfficePreview = showFilePreview && isOfficeUseKind(current.kind);
-  const isCadPreview = showFilePreview && Boolean(current.path && cadCraftExtension(current.path));
 
   return (
     <ArtifactPanelFrame>
@@ -255,16 +252,13 @@ export default function ArtifactPanel(): React.JSX.Element | null {
         </Suspense>
       ) : showFilePreview ? (
         <div
-          className={`artifact-body artifact-body-with-flyout ${current.kind === "markdown" || current.kind === "table" ? "doc-mode" : ""} ${isHtmlPreview || isSvgPreview || isOfficePreview || isCadPreview || current.kind === "pdf" ? "html-mode" : ""}`}
+          className={`artifact-body artifact-body-with-flyout ${current.kind === "markdown" || current.kind === "table" ? "doc-mode" : ""} ${isHtmlPreview || isSvgPreview || isOfficePreview || current.kind === "pdf" ? "html-mode" : ""}`}
         >
           {isHtmlPreview ? (
             <HtmlArtifactView artifact={current} />
           ) : isOfficePreview ? (
             <ArtifactOfficeView artifact={current} taskId={previewTaskId ?? undefined}
               blocked={extensionFlyoutOpen && !extensionFlyoutPinned} />
-          ) : previewTaskId && isCadPreview ? (
-            <OfficeDocumentView kind="cad" name={current.name} sessionKey={current.id} blocked={extensionFlyoutOpen && !extensionFlyoutPinned}
-              source={{ type: "artifact", id: current.id, taskId: previewTaskId }} />
           ) : (
             <ArtifactBody
               artifact={current}
@@ -314,6 +308,13 @@ function SavedFilePanel({ entry, blocked }: { entry: SavedArtifactTab; blocked: 
       {error && <span role="alert">{error}</span>}
     </> }}
   />;
+}
+
+function UnsupportedBuiltinPreview(): React.JSX.Element {
+  return <div className="artifact-render-load" data-testid="artifact-unsupported-preview">
+    <div className="artifact-render-load-title">此格式不支持内置预览</div>
+    <div className="artifact-render-load-detail">可通过上方「本地打开」或「在文件夹中显示」查看。</div>
+  </div>;
 }
 
 function ArtifactOfficeView({ artifact, taskId, blocked }: { artifact: Artifact; taskId?: string; blocked: boolean }): React.JSX.Element {

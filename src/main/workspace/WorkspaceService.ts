@@ -1,6 +1,5 @@
 import { cp, open, lstat, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { cadCraftExtension } from "../../shared/cadcraft";
 import { getPiImageProcessor } from "../platform/pi-images";
 import { MANIFEST_FILENAME, MANIFEST_TMP_SUFFIX } from "../task/TaskExecutionWorkspace";
 import type {
@@ -681,7 +680,7 @@ export async function createWorkspacePath(
 export async function previewWorkspaceFileForEditor(filePath: string): Promise<WorkspaceFilePreviewDto> {
   const name = basename(filePath);
   const extension = extname(name).toLowerCase();
-  if (![".docx", ".xlsx", ".pptx", ".drawio"].includes(extension) && !cadCraftExtension(name)) {
+  if (![".docx", ".xlsx", ".pptx", ".drawio"].includes(extension)) {
     return previewWorkspaceFile(filePath);
   }
   const info = await stat(filePath);

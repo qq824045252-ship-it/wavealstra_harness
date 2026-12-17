@@ -1,7 +1,6 @@
 import { resolve } from "node:path";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { OFFICE_USE_TOOLS } from "../../../shared/office-use";
-import { CAD_USE_TOOLS } from "../../../shared/cadcraft";
 import { DRAWIO_USE_TOOLS } from "../../../shared/drawio-use";
 import { fileResourceAddress, resourcePathContains } from "../../platform/resource-identity";
 
@@ -54,10 +53,10 @@ export async function withCodeReviewLease<T>(path: string, operation: () => T): 
 }
 
 const writeTools = new Set<string>(["write", "edit", "pstack_decision_append", "pstack_eval_save",
-  OFFICE_USE_TOOLS.documentCreate, CAD_USE_TOOLS.create, CAD_USE_TOOLS.edit, CAD_USE_TOOLS.export,
+  OFFICE_USE_TOOLS.documentCreate,
   DRAWIO_USE_TOOLS.create, DRAWIO_USE_TOOLS.edit, DRAWIO_USE_TOOLS.layout, DRAWIO_USE_TOOLS.export]);
 const readTools = new Set<string>(["read", "ls", "find", "grep", "glob", OFFICE_USE_TOOLS.documentRead,
-  CAD_USE_TOOLS.inspect, DRAWIO_USE_TOOLS.read, DRAWIO_USE_TOOLS.link]);
+  DRAWIO_USE_TOOLS.read, DRAWIO_USE_TOOLS.link]);
 
 function inspectAccess(name: string, value: unknown, cwd: string): Access[] {
   if (!writeTools.has(name) && !readTools.has(name)) return [];

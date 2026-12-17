@@ -1,14 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAppStore } from "@/store/appStore";
 import { registerOfficeSession } from "@/lib/officeUseSessions";
-import type { CadCraftSource } from "@shared/cadcraft";
 import "./OfficeDocumentView.css";
 
 type OfficeApi = NonNullable<Window["api"]>["officeUse"];
 export type OfficeDocumentSource = Parameters<OfficeApi["open"]>[0]["source"];
 const releases = new Map<string, Promise<void>>();
 
-type Props = ({ kind?: "office"; source: OfficeDocumentSource } | { kind: "cad"; source: CadCraftSource }) & {
+type Props = {
+  source: OfficeDocumentSource;
   name: string;
   blocked?: boolean;
   /** 顶栏按产物 id 找到这个会话；不传则不登记（资料库 / 工作文件预览等场景）。 */
@@ -46,31 +46,28 @@ function dimensions(host: HTMLDivElement, blocked: boolean) {
   return { x, y, width, height };
 }
 
-export default function OfficeDocumentView({ kind = "office", source, name, blocked = false, sessionKey }: Props): React.JSX.Element {
+export default function OfficeDocumentView({ source, name, blocked = false, sessionKey }: Props): React.JSX.Element {
   const host = useRef<HTMLDivElement>(null);
   const [session, setSession] = useState<string>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const sourceKey = JSON.stringify([kind, source]);
+  const sourceKey = JSON.stringify(source);
 
   useEffect(() => {
     let current = true;
     const api = window.api?.officeUse;
     setError("");
     setSession(undefined);
-    const cadApi = window.api?.cadCraft;
-    if (!api || (kind === "cad" && !cadApi)) {
-      setError(`${kind === "cad" ? "CADCraft" : "Office Use"} 接口不可用，请重启 MyBuddy 后重试。`);
+    if (!api) {
+      setError("Office Use 接口不可用，请重启 MyBuddy 后重试。");
       return;
     }
     const previous = releases.get(sourceKey);
     const opening = Promise.resolve().then(async () => {
       await previous;
       if (!current) return undefined;
-      const [, stableSource] = JSON.parse(sourceKey);
-      const { id } = kind === "cad" && cadApi
-        ? await cadApi.open(stableSource)
-        : await api.open({ source: stableSource, name, modelId: useAppStore.getState().activeModelId ?? undefined });
+      const stableSource = JSON.parse(sourceKey) as OfficeDocumentSource;
+      const { id } = await api.open({ source: stableSource, name, modelId: useAppStore.getState().activeModelId ?? undefined });
       if (current) setSession(id);
       return id;
     });
@@ -83,7 +80,7 @@ export default function OfficeDocumentView({ kind = "office", source, name, bloc
       releases.set(sourceKey, released);
       void released.then(() => { if (releases.get(sourceKey) === released) releases.delete(sourceKey); });
     };
-  }, [sourceKey, kind, name, attempt]);
+  }, [sourceKey, name, attempt]);
 
   useEffect(() => {
     if (!session) return;

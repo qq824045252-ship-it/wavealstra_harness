@@ -286,17 +286,6 @@ function verifyPackagedApp(appDir, options = {}) {
       encoding: "utf8", windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
     });
     if (nativeOffice.status !== 0) fail("Office native payload verification failed: " + (nativeOffice.stderr || nativeOffice.error));
-    for (const [cadTarget, root] of [[target, "cadcraft"], ["web", "cadcraft/web"]]) {
-      const cadCheck = cp.spawnSync(process.execPath, [path.join(__dirname, "prepare-cadcraft.cjs"),
-        "--target", cadTarget, "--verify-assets", path.join(resources, root)], {
-        encoding: "utf8", windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-      });
-      if (cadCheck.status !== 0) fail("CADCraft runtime payload verification failed: " + (cadCheck.stderr || cadCheck.error));
-    }
-    for (const entry of ["index.html", "cad.js", "cad.css"]) {
-      if (!fs.existsSync(path.join(officeEditor, "editor/cad", entry))) fail("Missing CAD editor file: " + entry);
-    }
-    if (!fs.existsSync(path.join(resources, "builtin-skills/cad-use/SKILL.md"))) fail("Missing CAD Use skill");
     for (const file of ["SKILL.md", "LICENSE", "references/word.md", "references/excel.md", "references/powerpoint.md"]) {
       if (!fs.existsSync(path.join(resources, "builtin-skills", "office-use", file))) fail("Missing Office Use skill file: " + file);
     }

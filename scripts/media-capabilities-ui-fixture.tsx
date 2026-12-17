@@ -46,7 +46,6 @@ function enabled(id: BuiltinCapabilityId): boolean {
     case "web": return config.web.enabled;
     case "browser": return config.browser.enabled;
     case "office-use": return config.officeUse?.enabled !== false;
-    case "cad-use": return config.cadUse?.enabled !== false;
     case "drawio-use": return config.drawioUse?.enabled !== false;
     case "runtime-diagnostics": return config.diagnostics?.enabled ?? config.browser.enabled;
     case "terminal": return config.execution.terminalEnabled;

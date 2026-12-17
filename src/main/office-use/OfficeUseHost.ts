@@ -6,8 +6,6 @@ import { randomUUID } from "node:crypto";
 import { extname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { OfficeOpen, OfficeRect } from "../../shared/office-use";
-import cadRelease from "../../../vendor/cadcraft/releases.json";
-import { CadCraftFile } from "../artifact/CadCraftFile";
 import { OfficeFile, type OfficeFileTarget } from "./OfficeFile";
 import { bindOfficeSelection } from "./OfficeSelectionTools";
 import { locateOfficeNative, officeNativeEngines } from "../platform/office-native";
@@ -16,7 +14,7 @@ import { installDrawioRuntime, restrictDrawioContent } from "../drawio-use/Drawi
 import { DRAWIO_FILE_LIMIT } from "../drawio-use/DrawioXml";
 
 interface Session {
-  id: string; owner: BrowserWindow; view: WebContentsView; file: OfficeFile | CadCraftFile; initial: Buffer | undefined;
+  id: string; owner: BrowserWindow; view: WebContentsView; file: OfficeFile; initial: Buffer | undefined;
   modelId?: string; visible: boolean; release?: () => void; closing?: Promise<void>; retained?: boolean; abort: AbortController;
 }
 interface Ports {
@@ -47,7 +45,6 @@ export class OfficeUseHost {
   private server?: ReturnType<typeof createServer>;
   private runtime = app.isPackaged ? join(process.resourcesPath, "office-editor/craft-assets") : join(app.getAppPath(), "vendor/craft-office/assets");
   private editor = app.isPackaged ? join(process.resourcesPath, "office-editor/editor") : join(app.getAppPath(), "src/renderer/src/lib/office-use");
-  private cadRuntime = app.isPackaged ? join(process.resourcesPath, "cadcraft/web") : join(app.getAppPath(), "vendor/cadcraft/assets/web");
   readonly drawio = installDrawioRuntime(() => this.start());
   constructor(private ports: Ports) {}
 
@@ -99,14 +96,11 @@ export class OfficeUseHost {
   private async asset(group: string, name: string, res: ServerResponse): Promise<void> {
     if (group === "drawio-runtime") return this.drawio.serveAsset(name, res);
     const engine = isOfficeEngineAsset(group,name);
-    const cadEngine = group === "cadcraft" && Object.hasOwn(cadRelease.targets.web.files, name);
-    const cadHost = group === "cad" && ["index.html", "cad.js", "cad.css"].includes(name);
     const drawioHost = group === "drawio" && ["index.html", "editor.js", "editor.css", "engine.js"].includes(name);
-    if (!engine && !cadEngine && !cadHost && !drawioHost && (!Object.hasOwn(officeStaticFiles,group) || !officeStaticFiles[group].includes(name))) { res.writeHead(404).end(); return; }
-    const path = cadEngine ? join(this.cadRuntime, name)
-      : join(engine || group === "fonts" ? this.runtime : this.editor, group, name);
+    if (!engine && !drawioHost && (!Object.hasOwn(officeStaticFiles,group) || !officeStaticFiles[group].includes(name))) { res.writeHead(404).end(); return; }
+    const path = join(engine || group === "fonts" ? this.runtime : this.editor, group, name);
     const size = (await stat(path)).size;
-    if (engine || cadEngine || group === "fonts") res.setHeader("Cache-Control","private, max-age=86400");
+    if (engine || group === "fonts") res.setHeader("Cache-Control","private, max-age=86400");
     res.writeHead(200, {"Content-Type":mime[extname(name)] ?? "application/octet-stream", "Content-Length":size});
     await pipeline(createReadStream(path),res);
   }
@@ -126,11 +120,11 @@ export class OfficeUseHost {
     if (path.length !== 4 || !s || (req.headers.origin && req.headers.origin !== origin)) { res.writeHead(403).end(); return; }
     const action = path[3];
     if (req.method === "GET") {
-      if (action === "") return this.asset(s.file instanceof CadCraftFile ? "cad" : s.file.target.kind === "drawio" ? "drawio" : "host", "index.html", res);
+      if (action === "") return this.asset(s.file.target.kind === "drawio" ? "drawio" : "host", "index.html", res);
       if (action === "config") {
         const t = s.file.target;
         res.setHeader("Content-Type","application/json");
-        res.end(JSON.stringify(s.file instanceof CadCraftFile ? s.file.config() : {
+        res.end(JSON.stringify({
           kind: s.file.target.kind, name: t.name, readOnly: !!t.readOnly, copy: !!s.file.target.copy,
           recovered: s.file.recovered, conflict: s.file.conflict,
         }));
@@ -145,17 +139,6 @@ export class OfficeUseHost {
     // 只读文档仍然要能“另存副本”：导出走的是读字节 + 文件对话框，不写回原文件。
     const exportable = action === "export" || action === "export-engine-copy";
     if (req.method === "POST" && req.headers.origin === origin && (!s.file.target.readOnly || exportable)) {
-      if (s.file instanceof CadCraftFile) {
-        if (action === "draft" || action === "save") {
-          const bytes = await body(req, 128 * 1024 * 1024);
-          if (!bytes.length) throw new Error("CAD 编辑器没有返回图纸数据");
-          if (action === "draft") { await s.file.writeDraft(bytes); res.end(); return; }
-          res.setHeader("Content-Type", "application/json");
-          res.end(JSON.stringify(await s.file.saveCopy(bytes)));
-          return;
-        }
-        res.writeHead(404).end(); return;
-      }
       if (action === "propose") {
         if (s.file.target.kind === "drawio") { res.writeHead(404).end(); return; }
         const {selection,instruction} = JSON.parse((await body(req,512*1024)).toString());
@@ -192,16 +175,9 @@ export class OfficeUseHost {
     });
     return this.openEditor(new OfficeFile(target, this.ports.drafts), owner, request.modelId);
   }
-  async openCadCraft(file: CadCraftFile, owner: BrowserWindow) {
-    await access(join(this.cadRuntime, "index.html")).catch(() => {
-      throw new Error("缺少嵌入式 CADCraft 资源，请运行 pnpm prepare:cadcraft。");
-    });
-    return this.openEditor(file, owner);
-  }
-  private async openEditor(file: OfficeFile | CadCraftFile, owner: BrowserWindow, modelId?: string) {
+  private async openEditor(file: OfficeFile, owner: BrowserWindow, modelId?: string) {
     const { target } = file;
-    const cad = file instanceof CadCraftFile;
-    const drawing = !cad && file.target.kind === "drawio";
+    const drawing = file.target.kind === "drawio";
     if (!target.readOnly && this.activeFiles.has(target.path)) {
       const previous = [...this.sessions.values()].find(s => s.file.target.path === target.path && s.owner === owner);
       if (previous?.closing) await previous.closing.catch(() => {});
@@ -236,7 +212,7 @@ export class OfficeUseHost {
       if (drawing) restrictDrawioContent(wc, origin);
       wc.on("render-process-gone", (_event, details) => {
         if (!owner.isDestroyed() && this.sessions.has(id)) {
-          owner.webContents.send("office-use:failed", id, (cad ? "CADCraft" : drawing ? "Draw.io" : "Office") + " 编辑器已停止（" + details.reason + "）。请重新打开以恢复最近的草稿。");
+          owner.webContents.send("office-use:failed", id, (drawing ? "Draw.io" : "Office") + " 编辑器已停止（" + details.reason + "）。请重新打开以恢复最近的草稿。");
         }
         this.destroy(s);
       });
@@ -278,7 +254,7 @@ export class OfficeUseHost {
       s.closing ?? this.flushDraft(s)));
   }
   private flushDraft(s: Session): Promise<unknown> {
-    return s.view.webContents.executeJavaScript(s.file instanceof CadCraftFile ? "window.flushCadDraft?.()" :
+    return s.view.webContents.executeJavaScript(
       s.file.target.kind === "drawio" ? "window.flushDrawioDraft?.()" : "window.flushOfficeDraft?.()");
   }
   private show(s: Session) {
@@ -318,10 +294,7 @@ export class OfficeUseHost {
     if (!s || s.owner.isDestroyed() || s.owner.webContents.id !== ownerId) throw new Error("Office 会话已关闭，请重新打开文档。");
     if (s.view.webContents.isDestroyed()) throw new Error("Office 编辑器已停止，请重新打开文档。");
     if (action === "save" && s.file.target.readOnly) throw new Error("只读文档不能保存，请改用另存副本。");
-    const cad = s.file instanceof CadCraftFile;
-    const call = cad
-      ? (action === "save" ? "window.cadSave?.()" : "window.cadExport?.()")
-      : (action === "save" ? "window.officeSave?.()" : "window.officeExport?.()");
+    const call = action === "save" ? "window.officeSave?.()" : "window.officeExport?.()";
     const result = await s.view.webContents.executeJavaScript(call);
     if (typeof result === "string" && result.trim()) return result;
     // 编辑器没有提供保存入口时必须报错：静默兜底成功会让“没弹对话框、没写文件”看起来像成功。

@@ -2,7 +2,6 @@ import type { GatewayRegistrationProvider, GatewayRegistrationDetails, GatewayRe
 import { SpeechIpc, type SpeechAudioEvent, type SpeechCancelRequest } from "../shared/speech-stream";
 import { CodeReviewIpc, type CodeReviewApi, type CodeReviewChangedEvent } from "../shared/code-review";
 import { SavedArtifactIpc, type SavedArtifactRequest, type SavedArtifactPreview } from "../shared/saved-artifact";
-import { CadCraftIpc, type CadCraftSource } from "../shared/cadcraft";
 import { GoogleWorkspaceWriteIpc, type GoogleWorkspaceWriteApi } from "../shared/google-workspace-write";
 import { GoogleWorkspaceIpc, type GoogleWorkspaceApi } from "../shared/google-workspace";
 import { DotsGoogleIpc, type DotsGoogleApi } from "../shared/dots-google";
@@ -1014,10 +1013,6 @@ const api = {
       ipcRenderer.invoke(ProfessionalToolIpc.stop, providerId),
   },
 
-  cadCraft: {
-    open: (source: CadCraftSource): Promise<{ id: string }> => ipcRenderer.invoke(CadCraftIpc.open, source),
-    copy: (source: CadCraftSource): Promise<string | null> => ipcRenderer.invoke(CadCraftIpc.copy, source),
-  },
   officeUse: {
     onFailure: (callback: (id: string, message: string) => void) => {
       const listener = (_: Electron.IpcRendererEvent, id: string, message: string) => callback(id, message);

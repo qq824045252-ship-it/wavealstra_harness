@@ -11,7 +11,6 @@
  *  - pi-event-mapper.isSideEffectTool：用 MUTATING_BUILTIN_TOOLS 判定写类工具。
  */
 import { OFFICE_USE_TOOLS } from "./office-use";
-import { CAD_USE_TOOLS } from "./cadcraft";
 import { DRAWIO_USE_TOOLS } from "./drawio-use";
 
 /** pi 内置工具（SDK 自带，非 MCP） */
@@ -72,7 +71,6 @@ export const MYBUDDY_NATIVE_EXTENSION_TOOL_NAMES = [
   "workspace_notes_read",
   "workspace_notes_save",
   ...Object.values(OFFICE_USE_TOOLS),
-  ...Object.values(CAD_USE_TOOLS),
   ...Object.values(DRAWIO_USE_TOOLS),
   // Library / Memory
   "library_list",
@@ -160,9 +158,6 @@ export const MUTATING_BUILTIN_TOOLS = [
   OFFICE_USE_TOOLS.selectionPropose,
   OFFICE_USE_TOOLS.editPropose,
   OFFICE_USE_TOOLS.nativeCall,
-  CAD_USE_TOOLS.create,
-  CAD_USE_TOOLS.edit,
-  CAD_USE_TOOLS.export,
   DRAWIO_USE_TOOLS.create,
   DRAWIO_USE_TOOLS.edit,
   DRAWIO_USE_TOOLS.layout,

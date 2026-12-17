@@ -735,7 +735,6 @@ export interface PreloadApi {
   };
   htmlEdit: import("../shared/html-edit").HtmlEditApi;
   officeUse: import("../shared/office-use").OfficeUseApi;
-  cadCraft: import("../shared/cadcraft").CadCraftApi;
   workspace: {
     notes: import("../shared/workspace-notes").WorkspaceNotesApi;
     libraryBindings: {

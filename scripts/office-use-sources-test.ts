@@ -3,7 +3,6 @@ import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile, realpat
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { SavedArtifactActions } from "../src/main/artifact/SavedArtifactActions";
-import { resolveCadCraftFile } from "../src/main/artifact/CadCraftFile";
 import type { ArtifactService } from "../src/main/artifact/ArtifactService";
 import type { LibraryService } from "../src/main/library/LibraryService";
 import type { ArtifactDescriptor } from "../src/shared/artifact-types";
@@ -162,17 +161,6 @@ async function run(): Promise<void> {
     await assert.rejects(lstat(destination), { code: "ENOENT" });
     actionOnChoose = undefined;
 
-    const dxf = (version: string) => "0\nSECTION\n2\nHEADER\n999\n" + version + "\n0\nENDSEC\n0\nEOF\n";
-    const drawing = dxf("ORIGINAL");
-    const drawingPath = join(snapshotDirectory, digest(drawing) + ".dxf");
-    await writeFile(drawingPath, drawing);
-    const savedDrawing = { type: "work", file: { snapshotPath: drawingPath, name: "plan.dxf" } } as const;
-    const cadPorts = { ...ports, locateCli: async () => { throw new Error("DXF must open without conversion"); } };
-    const cad = await resolveCadCraftFile(savedDrawing, cadPorts);
-    assert.equal((await cad.open()).toString(), drawing);
-    await writeFile(drawingPath, dxf("REPLACED"));
-    await assert.rejects(cad.open(), /完整性校验失败/);
-
     const libraryRequest: OfficeOpen = { name: "library.xlsx", source: { type: "library", id: "item", owner } };
     await writeFile(libraryApi.absolutePath(), original);
     const libraryTarget = await resolveOfficeTarget(libraryRequest, ports);
@@ -193,18 +181,7 @@ async function run(): Promise<void> {
     destination = join(taskArea, "readonly-copy.xlsx");
     assert.equal(await saveOfficeAs(original, readOnlyTarget, ports), destination);
     assert.deepEqual(await readFile(destination), original);
-    await assert.rejects(new OfficeFile(readOnlyTarget, drafts).write(original, false), /只读/);
-    // CAD：确认覆盖后必须真的覆盖；受保护内部目录仍然拦。
-    await writeFile(drawingPath, drawing);
-    destination = join(taskArea, "plan-copy.dxf");
-    await writeFile(destination, dxf("OLD"));
-    const cadCopy = await cad.saveCopy(await cad.open());
-    assert.equal(cadCopy.path, destination);
-    assert.match((await readFile(destination)).toString(), /ORIGINAL/);
-    destination = join(storage, "cadcraft-drafts", "blocked.dxf");
-    await mkdir(join(storage, "cadcraft-drafts"), { recursive: true });
-    await assert.rejects(cad.saveCopy(await cad.open()), /工作区/);
-  } finally {
+    await assert.rejects(new OfficeFile(readOnlyTarget, drafts).write(original, false), /只读/);  } finally {
     const checked = resolve(root);
     assert.equal(checked.startsWith(resolve(await realpath(tmpdir()), "mybuddy-office-sources-")), true);
     await rm(checked, { recursive: true, force: true });

@@ -4,7 +4,6 @@ import { SpeechIpc } from "../shared/speech-stream";
 import { CodeReviewIpc, type CodeReviewDecisionRequest, type CodeReviewGitComparison,
   type CodeReviewGitFile } from "../shared/code-review";
 import { SavedArtifactActions } from "./artifact/SavedArtifactActions";
-import { CadCraftIpc, type CadCraftSource } from "../shared/cadcraft";
 import type { OfficeUseHost } from "./office-use/OfficeUseHost";
 import { OfficeUseIpc, type OfficeOpen } from "../shared/office-use";
 import { WindowsNotificationActivation } from "./platform/notification-activation";
@@ -1682,34 +1681,9 @@ function registerIpc(): void {
     return officeUseHostLoading;
   };
   agentService.builtinCapabilities.registerLocalCheck("office-use", async () => (await getOfficeUseHost()).checkAssets());
-  agentService.builtinCapabilities.registerLocalCheck("cad-use", async () => (await import("./capabilities/CadUseTools")).checkCadUse());
   agentService.builtinCapabilities.registerLocalCheck("drawio-use", async () => (await getOfficeUseHost()).drawio.check());
   const officeSender = (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) =>
     isMainAppWindowRequest(event, botManagementWindow, process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href);
-  ipcMain.handle(CadCraftIpc.open, async (event, source: CadCraftSource) => {
-    const owner = botManagementWindow;
-    if (!officeSender(event) || !owner) throw new Error("请从 MyBuddy 主窗口打开 CAD 图纸");
-    const [{ resolveCadCraftFile }, { locateCadCraftCli }, officeUse] = await Promise.all([
-      import("./artifact/CadCraftFile"),
-      import("./platform/cadcraft"),
-      getOfficeUseHost(),
-    ]);
-    const file = await resolveCadCraftFile(source, {
-      artifacts: artifactDomainService,
-      saved: savedArtifactActions,
-      storageRoot: getMyBuddyDir(),
-      locateCli: () => locateCadCraftCli(app.getAppPath(), app.isPackaged ? process.resourcesPath : undefined),
-      choose: async (defaultPath, extension) => {
-        const result = await showSaveFileDialog(owner, {
-          title: "保存 CAD 编辑副本",
-          defaultPath,
-          filters: [{ name: `${extension.toUpperCase()} 图纸`, extensions: [extension] }],
-        });
-        return result.canceled ? undefined : result.filePath;
-      },
-    });
-    return officeUse.openCadCraft(file, owner);
-  });
   ipcMain.handle(OfficeUseIpc.open, async (event, request) => {
     if (!officeSender(event) || !botManagementWindow) throw new Error("请从 MyBuddy 主窗口打开 Office 文档");
     return (await getOfficeUseHost()).open(request, botManagementWindow);
@@ -1738,31 +1712,6 @@ function registerIpc(): void {
     const bytes = await file.open();
     // 与会话内导出一致：.pptx 的嵌入式图表工作簿要先回环，否则离线副本会缺数据。
     return saveOfficeAs(await file.prepareExport(bytes), target, { storageRoot: getMyBuddyDir(), choose }, target.check);
-  });
-  ipcMain.handle(CadCraftIpc.copy, async (event, source: CadCraftSource) => {
-    if (!officeSender(event) || !botManagementWindow) throw new Error("请从 MyBuddy 主窗口另存 CAD 图纸");
-    const owner = botManagementWindow;
-    const [{ resolveCadCraftFile }, { locateCadCraftCli }] = await Promise.all([
-      import("./artifact/CadCraftFile"),
-      import("./platform/cadcraft"),
-    ]);
-    const file = await resolveCadCraftFile(source, {
-      artifacts: artifactDomainService,
-      saved: savedArtifactActions,
-      storageRoot: getMyBuddyDir(),
-      locateCli: () => locateCadCraftCli(app.getAppPath(), app.isPackaged ? process.resourcesPath : undefined),
-      choose: async (defaultPath, extension) => {
-        const result = await showSaveFileDialog(owner, {
-          title: "保存 CAD 编辑副本",
-          defaultPath,
-          filters: [{ name: `${extension.toUpperCase()} 图纸`, extensions: [extension] }],
-        });
-        return result.canceled ? undefined : result.filePath;
-      },
-    });
-    const bytes = await file.open();
-    const saved = await file.saveCopy(bytes);
-    return saved.path ?? null;
   });
   app.once("will-quit", () => officeUseHost?.dispose());
   ipcMain.handle(SavedArtifactIpc.saveAs, (event, request) => {
