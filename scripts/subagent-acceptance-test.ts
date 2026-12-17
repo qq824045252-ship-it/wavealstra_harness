@@ -15,7 +15,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createServer, type ServerResponse } from "node:http";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -41,7 +41,7 @@ const reportPath = argv.includes("--report") && reportArg && !reportArg.startsWi
   : join(process.cwd(), "out", "acceptance", `subagent-acceptance-${new Date().toISOString().replace(/[:.]/g, "-")}.md`);
 
 /** 非 Git 工作目录是 v5 环境的关键前提：auto 隔离只有在「并行 + 可写 + >1 子任务」才触发。 */
-const root = await mkdtemp(join(tmpdir(), "mybuddy-subagent-acceptance-"));
+const root = await realpath(await mkdtemp(join(tmpdir(), "mybuddy-subagent-acceptance-")));
 const agentDir = join(root, "agent");
 const cwd = join(root, "workspace");
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;

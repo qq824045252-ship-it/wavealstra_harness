@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, open, readFile, realpath, rename, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import * as path from "node:path";
+import { canonicalPathKey } from "../../platform/paths";
 
 export type SubagentIsolation = "auto" | "shared" | "worktree";
 
@@ -170,10 +171,14 @@ export async function prepareSubagentWorkspace(options: PrepareSubagentWorkspace
     }
     if (receiptText !== undefined) {
       const saved: unknown = JSON.parse(receiptText);
-      if (!saved || typeof saved !== "object" || !("sourceCwd" in saved) || saved.sourceCwd !== cwd
-        || !("root" in saved) || saved.root !== path.join(allocation, "worktree")
-        || !("cwd" in saved) || saved.cwd !== path.join(allocation, "worktree", relativeCwd)
-        || !("repository" in saved) || saved.repository !== repository
+      if (!saved || typeof saved !== "object" || !("sourceCwd" in saved)
+        || typeof saved.sourceCwd !== "string" || canonicalPathKey(saved.sourceCwd) !== canonicalPathKey(cwd)
+        || !("root" in saved) || typeof saved.root !== "string"
+        || canonicalPathKey(saved.root) !== canonicalPathKey(path.join(allocation, "worktree"))
+        || !("cwd" in saved) || typeof saved.cwd !== "string"
+        || canonicalPathKey(saved.cwd) !== canonicalPathKey(path.join(allocation, "worktree", relativeCwd))
+        || !("repository" in saved) || typeof saved.repository !== "string"
+        || canonicalPathKey(saved.repository) !== canonicalPathKey(repository)
         || !("baseCommit" in saved) || typeof saved.baseCommit !== "string"
         || !("branch" in saved) || typeof saved.branch !== "string"
         || !("state" in saved)) throw new Error(`Invalid subagent workspace receipt: ${receiptPath}`);
@@ -181,10 +186,11 @@ export async function prepareSubagentWorkspace(options: PrepareSubagentWorkspace
         // An interrupted git operation is a side effect with an uncertain outcome. Never repeat it.
         throw new Error(`Subagent workspace provisioning needs reconciliation: ${receiptPath} (${String(saved.state)})`);
       }
-      if (await realpath(saved.root) !== saved.root || await realpath(saved.cwd) !== saved.cwd) {
+      if (canonicalPathKey(await realpath(saved.root)) !== canonicalPathKey(saved.root)
+        || canonicalPathKey(await realpath(saved.cwd)) !== canonicalPathKey(saved.cwd)) {
         throw new Error(`Subagent workspace path changed: ${receiptPath}`);
       }
-      if (path.resolve(await git(saved.cwd, ["rev-parse", "--show-toplevel"], signal)) !== saved.root) {
+      if (canonicalPathKey(path.resolve(await git(saved.cwd, ["rev-parse", "--show-toplevel"], signal))) !== canonicalPathKey(saved.root)) {
         throw new Error(`Subagent workspace no longer belongs to its receipt: ${receiptPath}`);
       }
       return { kind: "worktree", cwd: saved.cwd, root: saved.root, repository, baseCommit: saved.baseCommit, branch: saved.branch, receiptPath };

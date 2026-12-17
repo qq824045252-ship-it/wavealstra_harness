@@ -2,6 +2,7 @@ import { realpathSync } from "node:fs";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { z } from "zod";
+import { canonicalPathKey } from "../../platform/paths";
 
 export const DURABLE_ARTIFACT_ENTRY_KIND = "mybuddy.artifact-registered";
 export const durableArtifactRegistrationSchema = z.object({
@@ -26,13 +27,19 @@ export function durableRegisteredArtifact(entry: EntryRecord, inputId: number, w
   const parsed = durableArtifactRegistrationSchema.safeParse(entry.data);
   if (!parsed.success) return undefined;
   const data = parsed.data;
-  let bound = workspaceBinding && resolve(workspaceBinding);
-  if (bound) { try { bound = realpathSync(bound); } catch { /* Keep historical evidence if the workspace was removed. */ } }
-  if (!data.inputIds.includes(inputId) || !isAbsolute(data.path) || !isAbsolute(data.cwd)
-    || !inside(data.cwd, data.path) || (bound && bound !== data.cwd)) return undefined;
+  if (!data.inputIds.includes(inputId) || !isAbsolute(data.path) || !isAbsolute(data.cwd)) return undefined;
+  const canonical = (value: string): string => { try { return realpathSync(value); } catch { return resolve(value); } };
+  const cwd = canonical(data.cwd), path = canonical(data.path);
+  // Windows can surface the same directory as an 8.3 alias or with different
+  // casing; compare canonical keys while keeping the realpath confinement check.
+  const rel = relative(canonicalPathKey(cwd), canonicalPathKey(path));
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return undefined;
+  const bound = workspaceBinding ? canonicalPathKey(canonical(workspaceBinding)) : undefined;
+  if (bound && bound !== canonicalPathKey(cwd)) return undefined;
   let store = resolve(directory);
   try { store = realpathSync(store); } catch { /* Historical paths can outlive their stores. */ }
-  if (data.snapshotPath !== join(store, "artifacts", snapshotName(data.path, data.digest))) return undefined;
-  try { if (realpathSync(data.snapshotPath) !== data.snapshotPath) return undefined; } catch { /* Opening reports a missing snapshot separately. */ }
+  const expectedSnapshot = join(store, "artifacts", snapshotName(data.path, data.digest));
+  if (canonicalPathKey(canonical(data.snapshotPath)) !== canonicalPathKey(expectedSnapshot)) return undefined;
+  try { if (canonicalPathKey(realpathSync(data.snapshotPath)) !== canonicalPathKey(data.snapshotPath)) return undefined; } catch { /* Opening reports a missing snapshot separately. */ }
   return data;
 }

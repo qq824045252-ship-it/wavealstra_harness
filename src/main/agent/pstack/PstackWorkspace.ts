@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { largeDiff } from "./PstackLargeDiff";
 import { MANIFEST_FILENAME } from "../../task/TaskExecutionWorkspace";
+import { canonicalPathKey } from "../../platform/paths";
 
 const exec = promisify(execFile);
 const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
@@ -55,7 +56,7 @@ async function fileState(cwd: string, path: string, budget: { bytes: number }, r
   try {
     const st = await lstat(target);
     if (st.isSymbolicLink()) return { digest: hash("link:" + await readlink(target)), lines: -1, hashes: "", branches: {}, link: true };
-    if (!st.isFile() || await realpath(target) !== target) throw new Error("non-regular file");
+    if (!st.isFile() || canonicalPathKey(await realpath(target)) !== canonicalPathKey(target)) throw new Error("non-regular file");
     budget.bytes += st.size;
     let state: FileState;
     if (st.size > maxFileBytes || budget.bytes > maxBytes) {
@@ -194,7 +195,7 @@ export async function recoverProjectCommit(directory: string, start: ProjectComm
     throw new Error("工作树包含未核实的改动，无法只提交原交办的文件。");
   for (const path of paths) {
     const target = resolve(state.root, path);
-    if (await realpath(target) !== target || !(await lstat(target)).isFile()) throw new Error("提交目标已变化：" + path);
+    if (canonicalPathKey(await realpath(target)) !== canonicalPathKey(target) || !(await lstat(target)).isFile()) throw new Error("提交目标已变化：" + path);
   }
   await remember?.(paths);
   await git(state.root, ["--literal-pathspecs", "add", "--", ...paths], signal);
@@ -399,7 +400,7 @@ export async function readPlanFile(cwd: string, artifact?: string, configuredPat
     const start = await file.stat();
     if (!start.isFile() || start.size > 2 * 1024 * 1024) throw new Error("Plan must be a regular text document under 2 MiB.");
     const data = await file.readFile(), end = await file.stat();
-    if (data.length !== start.size || end.mtimeMs !== start.mtimeMs || await realpath(resolve(root, name)) !== path || (await lstat(path)).ino !== end.ino)
+    if (data.length !== start.size || end.mtimeMs !== start.mtimeMs || canonicalPathKey(await realpath(resolve(root, name))) !== canonicalPathKey(path) || (await lstat(path)).ino !== end.ino)
       throw new Error("Plan changed during validation.");
     return { path: rel.split(sep).join("/"), digest: hash(data), text: data.toString("utf8") };
   } finally { await file.close(); }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -41,7 +41,7 @@ import { ConversationInteractionRepository } from "../src/main/agent/Conversatio
 import { ConversationInteractionService } from "../src/main/agent/ConversationInteractionService";
 import { TaskFileAccessPolicy } from "../src/main/security/TaskFileAccessPolicy";
 
-const exec = promisify(execFile), root = await mkdtemp(join(tmpdir(), "mybuddy-pstack-"));
+const exec = promisify(execFile), root = await realpath(await mkdtemp(join(tmpdir(), "mybuddy-pstack-")));
 const model: Model<"openai-completions"> = { id: "fixture", name: "Fixture", provider: "fixture", api: "openai-completions", baseUrl: "http://fixture.invalid",
   reasoning: false, input: ["text"], contextWindow: 128_000, maxTokens: 4096, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
 type Call = { name: string; id?: string; arguments: Record<string, string | string[] | boolean | Record<string, string>> };

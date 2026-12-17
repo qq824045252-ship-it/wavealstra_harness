@@ -18,6 +18,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   readdirSync,
   rmSync,
   symlinkSync,
@@ -69,7 +70,7 @@ const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 /* ---------------- 测试骨架 ---------------- */
 
-const tempRoot = mkdtempSync(join(tmpdir(), "mybuddy-task-isolation-"));
+const tempRoot = realpathSync(mkdtempSync(join(tmpdir(), "mybuddy-task-isolation-")));
 const workspacesRoot = join(tempRoot, "task-workspaces");
 mkdirSync(workspacesRoot, { recursive: true });
 
@@ -431,7 +432,7 @@ if (existsSync(realWorkspaces)) {
 /* 全部使用临时 sqlite + 临时 workspaces root，不碰真实 ~/.mybuddy    */
 /* ================================================================= */
 
-const stageDbRoot = mkdtempSync(join(tmpdir(), "mybuddy-stage2-"));
+const stageDbRoot = realpathSync(mkdtempSync(join(tmpdir(), "mybuddy-stage2-")));
 const stageDbPath = join(stageDbRoot, "app.db");
 const stageDb = new AppDatabase(stageDbPath);
 const dbWs = new TaskExecutionWorkspace(join(stageDbRoot, "task-workspaces"));

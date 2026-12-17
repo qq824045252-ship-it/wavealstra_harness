@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { SavedArtifactActions } from "../src/main/artifact/SavedArtifactActions";
@@ -12,7 +12,7 @@ import { digest, OfficeFile } from "../src/main/office-use/OfficeFile";
 import { resolveOfficeTarget, saveOfficeAs } from "../src/main/office-use/OfficeSources";
 
 async function run(): Promise<void> {
-  const root = await mkdtemp(join(tmpdir(), "mybuddy-office-sources-"));
+  const root = await realpath(await mkdtemp(join(tmpdir(), "mybuddy-office-sources-")));
   try {
     const fixture = resolve("fixtures/artifacts/synthetic/office");
     const original = await readFile(join(fixture, "xlsx-simple.xlsx"));
@@ -206,7 +206,7 @@ async function run(): Promise<void> {
     await assert.rejects(cad.saveCopy(await cad.open()), /工作区/);
   } finally {
     const checked = resolve(root);
-    assert.equal(checked.startsWith(resolve(tmpdir(), "mybuddy-office-sources-")), true);
+    assert.equal(checked.startsWith(resolve(await realpath(tmpdir()), "mybuddy-office-sources-")), true);
     await rm(checked, { recursive: true, force: true });
   }
   console.log("Office Use source identity and save tests passed");

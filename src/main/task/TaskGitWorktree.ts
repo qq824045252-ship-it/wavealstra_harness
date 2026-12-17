@@ -6,6 +6,7 @@ import { getMyBuddyDir } from "../paths";
 import { isPathInsideOrEqual, normalizePathForComparison } from "./TaskExecutionWorkspace";
 import type { PrepareTaskWorktreeRequest } from "../../shared/agent-ipc";
 import { isTaskWorktreeId } from "../../shared/task-worktree";
+import { canonicalPathKey } from "../platform/paths";
 
 function worktreeBase(): string {
   return join(getMyBuddyDir(), "task-worktrees");
@@ -18,7 +19,8 @@ export function resolveTaskWorktreeCwd(taskId: string): string {
     const root = join(allocation, "worktree");
     const receiptPath = join(allocation, "receipt.json");
     const receipt: { state?: unknown; root?: unknown; cwd?: unknown } = JSON.parse(readFileSync(receiptPath, "utf8"));
-    if (receipt.state !== "ready" || receipt.root !== root || typeof receipt.cwd !== "string"
+    if (receipt.state !== "ready" || typeof receipt.root !== "string"
+      || canonicalPathKey(receipt.root) !== canonicalPathKey(root) || typeof receipt.cwd !== "string"
       || !isPathInsideOrEqual(root, receipt.cwd)
       || normalizePathForComparison(realpathSync(root)) !== normalizePathForComparison(root)
       || normalizePathForComparison(realpathSync(receipt.cwd)) !== normalizePathForComparison(receipt.cwd)

@@ -4,6 +4,7 @@ import { constants } from 'node:fs';
 import { open, readFile, writeFile, realpath, stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { basename, dirname, extname, join, relative, resolve, sep, posix } from 'node:path';
+import { canonicalPathKey } from '../platform/paths';
 import { parse } from 'parse5';
 import { mimeFor } from './WebArtifactRuntime';
 import { resolveByteRange } from './ByteRange';
@@ -74,7 +75,8 @@ export async function captureSavedWebBundle(cwd: string, sourcePath: string, sna
   // Compare against the same canonical parent, while requiring artifacts itself to be a real directory.
   const store = join(await realpath(directory), 'artifacts');
   if (await realpath(store) !== store) throw new Error('保存版本路径无效');
-  const entry = relative(root, sourcePath).split(sep).join('/');
+  const canonicalSource = await realpath(sourcePath).catch(() => resolve(sourcePath));
+  const entry = relative(canonicalPathKey(root), canonicalPathKey(canonicalSource)).split(sep).join('/');
   const queue = [{ name: entry, snapshotPath }];
   const resources: Manifest['resources'] = Object.create(null);
   const warnings: string[] = [];

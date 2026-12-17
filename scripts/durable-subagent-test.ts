@@ -22,7 +22,7 @@ import { findDurableUserEntry, forkDurableConversation, resolveActiveDurableConv
 import { guardSubagentWriteCall } from "../src/main/capabilities/subagent/write-conflict";
 import { ListParams, SubagentParams } from "../src/main/capabilities/subagent/shared";
 
-const root = await mkdtemp(join(tmpdir(), "mybuddy-durable-child-"));
+const root = await realpath(await mkdtemp(join(tmpdir(), "mybuddy-durable-child-")));
 const agentDir = join(root, "agent"), cwd = join(root, "workspace"), directory = join(root, "state");
 const previousDir = process.env.PI_CODING_AGENT_DIR;
 process.env.PI_CODING_AGENT_DIR = agentDir;

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, realpath } from "node:fs/promises";
 import { join, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import { inspectDurableArtifact, createDurableArtifactRegistrationTool, DURABLE_ARTIFACT_ENTRY_KIND } from '../src/main/agent/durable/DurableArtifactRegistration';
 import { captureSavedWebBundle, SavedArtifactPreviewService, savedResourceReferences } from '../src/main/artifact/SavedArtifactPreview';
 import { SavedArtifactActions } from '../src/main/artifact/SavedArtifactActions';
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
-const root = await mkdtemp(join(tmpdir(), 'saved-preview-'));
+const root = await realpath(await mkdtemp(join(tmpdir(), 'saved-preview-')));
 try {
   const cwd = join(root, 'workspace'), store = join(root, 'store');
   await mkdir(join(cwd, 'pages'), { recursive: true }); await mkdir(join(cwd, 'assets'));

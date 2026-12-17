@@ -7,7 +7,7 @@ import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createDurableArtifactRegistrationTool, registerNativeMutation, inspectDurableArtifact,
   durableRegisteredArtifact, DURABLE_ARTIFACT_ENTRY_KIND } from "../src/main/agent/durable/DurableArtifactRegistration";
 
-const root = await mkdtemp(join(tmpdir(), "artifact-registration-"));
+const root = await realpath(await mkdtemp(join(tmpdir(), "artifact-registration-")));
 try {
   const workspace = join(root, "workspace"); await mkdir(workspace);
   // Artifact receipts use the canonical workspace, including Windows path casing.
@@ -130,7 +130,7 @@ const { readDurableWorkExecution } = await import("./fixtures/durable-work-execu
 const model: any = { id: "fixture", name: "fixture", provider: "fixture", api: "openai-completions", reasoning: false,
   input: ["text"], contextWindow: 128000, maxTokens: 1024, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
 for (const mode of ["native"] as const) {
-  const root = await mkdtemp(join(tmpdir(), `artifact-runtime-${mode}-`));
+  const root = await realpath(await mkdtemp(join(tmpdir(), `artifact-runtime-${mode}-`)));
   let calls = 0, registrationSeen = false;
   let release!: () => void;
   const afterRegistration = new Promise<void>(resolve => { release = resolve; });
@@ -198,7 +198,7 @@ for (const mode of ["native"] as const) {
     import("../src/main/db/AppDatabase"),
     import("../src/main/agent/durable/DurableBotService"),
   ]);
-  const serviceRoot = await mkdtemp(join(tmpdir(), "artifact-service-"));
+  const serviceRoot = await realpath(await mkdtemp(join(tmpdir(), "artifact-service-")));
   const taskId = "artifact-service-task";
   const runtimeModel: any = { id: "fixture", name: "fixture", provider: "fixture", api: "openai-completions", reasoning: false,
     input: ["text"], contextWindow: 128000, maxTokens: 1024, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };

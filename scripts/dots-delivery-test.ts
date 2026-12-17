@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { cpus, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { getCurrentTools } from "@earendil-works/pi-ai";
@@ -9,7 +9,7 @@ import type { AnswerRoutingFlow } from "../src/shared/answer-routing-flow";
 import { DotsDelegations } from "../src/main/dots/DotsDelegations";
 import type { CronJobDto } from "../src/shared/agent-ipc";
 
-const root = mkdtempSync(join(tmpdir(), "mybuddy-dots-delivery-"));
+const root = realpathSync(mkdtempSync(join(tmpdir(), "mybuddy-dots-delivery-")));
 process.env.USERPROFILE = root;
 process.env.HOME = root;
 mkdirSync(join(root, ".mybuddy", "plugins", "mcp"), { recursive: true });

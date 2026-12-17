@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import Database from "better-sqlite3";
@@ -60,7 +60,7 @@ function assertCurrentSchema(db: AppDatabase, label: string): void {
 }
 
 console.log("== AppDatabase current-only schema contract ==");
-const root = mkdtempSync(join(tmpdir(), "db-current-only-"));
+const root = realpathSync(mkdtempSync(join(tmpdir(), "db-current-only-")));
 try {
   const freshPath = join(root, "fresh.db");
   const fresh = new AppDatabase(freshPath);
@@ -183,14 +183,14 @@ try {
   assert(orphan?.parentTitle === "父", "parent 删除后标题快照保留");
   branchDb.close();
 } finally {
-  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+  rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 }
 
 // python_project_bindings 真实 SQL 往返。
 // Python 运行时门禁用内存替身跑逻辑，建表语句与 upsert 语法只能在这里对真库验证：
 // 替身永远不会告诉你 ON CONFLICT 写错了。
 {
-  const pyRoot = mkdtempSync(join(tmpdir(), "db-python-binding-"));
+  const pyRoot = realpathSync(mkdtempSync(join(tmpdir(), "db-python-binding-")));
   const projectDir = join(pyRoot, "我的 项目");
   const binding = {
     projectDir,
@@ -221,7 +221,7 @@ try {
     assert(again.list().length === 0, "解绑后为空");
     reopened.close();
   } finally {
-    rmSync(pyRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+    rmSync(pyRoot, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   }
 }
 
