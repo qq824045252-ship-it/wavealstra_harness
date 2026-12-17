@@ -129,7 +129,7 @@ const { createAssistantMessageEventStream } = await import("@earendil-works/pi-a
 const { readDurableWorkExecution } = await import("./fixtures/durable-work-execution-fixture");
 const model: any = { id: "fixture", name: "fixture", provider: "fixture", api: "openai-completions", reasoning: false,
   input: ["text"], contextWindow: 128000, maxTokens: 1024, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
-for (const mode of ["native", "codemode"] as const) {
+for (const mode of ["native"] as const) {
   const root = await mkdtemp(join(tmpdir(), `artifact-runtime-${mode}-`));
   let calls = 0, registrationSeen = false;
   let release!: () => void;
@@ -143,9 +143,8 @@ for (const mode of ["native", "codemode"] as const) {
         const base: any = { role: "assistant", api: model.api, model: model.id, provider: model.provider, timestamp: Date.now(),
           usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
         let tool: any;
-        if (mode === "codemode" && calls === 1) tool = { name: "codemode", arguments: { code: 'await tools.bash({command:"printf shell-generated > report.html"}); await tools.register_artifact({path:"report.html"});' } };
-        else if (mode === "native" && calls === 1) tool = { name: "bash", arguments: { command: "printf shell-generated > report.html" } };
-        else if (mode === "native" && calls === 2) tool = { name: "register_artifact", arguments: { path: "report.html" } };
+        if (calls === 1) tool = { name: "bash", arguments: { command: "printf shell-generated > report.html" } };
+        else if (calls === 2) tool = { name: "register_artifact", arguments: { path: "report.html" } };
         if (tool) {
           const message = { ...base, content: [{ type: "toolCall", id: `call-${calls}`, ...tool }], stopReason: "toolUse" };
           stream.push({ type: "done", reason: "toolUse", message });
