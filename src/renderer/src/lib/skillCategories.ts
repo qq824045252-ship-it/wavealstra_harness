@@ -7,7 +7,7 @@ const CATALOG = {
   "开发调试": [
     "apk-reverse", "architect", "benchmark-checklist", "blast-radius", "code-view", "correct",
     "create-verification-skill", "dim-feature-add", "dimagent-debug", "git-worktree-flow", "how",
-    "maintain-verification-skill", "make-bot-ui", "modern-web-guidance", "no-comments", "pstack",
+    "maintain-verification-skill", "make-bot-ui", "modern-web-guidance", "no-comments",
     "reverse-engineer-anything", "root-cause-debugging", "tdd", "thermo-nuclear-code-quality-review",
     "typescript-best-practices",
   ],

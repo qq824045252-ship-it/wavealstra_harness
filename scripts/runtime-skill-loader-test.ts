@@ -41,16 +41,6 @@ try {
   const restored = service.resolveRuntimeSkills(root);
   assert(restored.dtos.some((skill) => skill.id === beta.id), "re-enabled skill must be runnable again");
 
-  // pstack 重新以纯 Skill 安装，不依赖任何模式 Tag 或专用运行时。
-  const pstackMarket = service.listMarket().find((skill) => skill.id === "pstack");
-  assert(pstackMarket?.content, "pstack must be available in the built-in skill market");
-  const pstack = service.installFromMarket("pstack");
-  assert(pstack.filePath && pstack.filePath.includes(`${join(".mybuddy", "plugins", "skills", "pstack")}`), "pstack must install into the user skill directory");
-  assert.equal(service.installFromMarket("pstack").filePath, pstack.filePath, "pstack reinstall must be idempotent");
-  const runtimePstack = service.resolveRuntimeSkills(root).dtos.find((skill) => skill.id === "pstack");
-  assert(runtimePstack?.enabled, "installed pstack skill must be model-invocable without selecting a tag");
-  assert(runtimePstack?.description.includes("pstack"), "pstack description must advertise its workflow");
-
   console.log("runtime-skill-loader-test: ok");
 } finally {
   rmSync(root, { recursive: true, force: true });

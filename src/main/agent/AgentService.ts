@@ -3318,11 +3318,13 @@ export class AgentService {
     context: { projectId?: string | null; workspaceId?: string | null; botId?: string; taskId?: string },
   ) {
     const identity = { ...context, botId: context.botId ?? this.runtimeBotId(context.taskId) };
+    const builtinSkillsRoot = join(app.isPackaged ? process.resourcesPath : app.getAppPath(), "builtin-skills");
     return this.skillsService.resolveRuntimeSkills(
       cwd,
       [
         ...extraSkillPaths,
-        join(app.isPackaged ? process.resourcesPath : app.getAppPath(), "builtin-skills", MYBUDDY_GUIDE_SKILL_ID),
+        join(builtinSkillsRoot, MYBUDDY_GUIDE_SKILL_ID),
+        join(builtinSkillsRoot, "pstack", "skills"),
       ],
       (skill) => this.learnedSkillVisibleInContext(skill, identity),
       { botId: identity.botId },

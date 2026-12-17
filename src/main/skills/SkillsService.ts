@@ -21,7 +21,7 @@ function directoryMtime(dir: string): number {
 import { loadSkills, loadSkillsFromDir, type ResourceDiagnostic, type Skill as PiSkill } from "@earendil-works/pi-coding-agent";
 import type { SkillDto } from "../../shared/agent-ipc";
 import { getExpertMarketDir, getPluginsDir, getMyBuddyDir, getSkillsDir } from "../paths";
-import { DIMAGENT_DEBUG_SKILL_ID, DIMAGENT_DEBUG_SKILL_MD, PSTACK_SKILL_ID, PSTACK_SKILL_MD } from "./BuiltinSkills";
+import { DIMAGENT_DEBUG_SKILL_ID, DIMAGENT_DEBUG_SKILL_MD } from "./BuiltinSkills";
 import { createComposerSkillAccess } from "./ComposerSkillAccess";
 
 export interface MarketSkillDto {
@@ -96,16 +96,6 @@ export interface LearnedSkillInstallInput {
 }
 
 const BUILTIN_MARKET: MarketSkillDto[] = [
-  {
-    id: PSTACK_SKILL_ID,
-    name: PSTACK_SKILL_ID,
-    description: "pstack 严谨工程工作流：先复现取证，用 subagent 独立分工，做最小根因修复，再用真实入口验收。",
-    author: "MyBuddy",
-    icon: "🧭",
-    version: "1.0.0",
-    source: "local",
-    content: PSTACK_SKILL_MD,
-  },
   {
     id: DIMAGENT_DEBUG_SKILL_ID,
     name: DIMAGENT_DEBUG_SKILL_ID,
