@@ -139,7 +139,7 @@ export const MANAGED_RUNTIME_DANGEROUS_TOOLS: ReadonlyMap<string, ReadonlySet<st
 
 /**
  * 注册受管 runtime 的 side-effect 策略（进程级默认 registry 已含）。
- * 统一全部 managed provider（ardot-local/penpot/blender/opendesign/drawio-ai）：
+ * 统一全部 managed provider：
  * 自动 prewarm/start 本身不是业务写操作；这些 provider 的工具按 task-write 放行，
  * 危险 escape-hatch 工具由 MANAGED_RUNTIME_DANGEROUS_TOOLS 强制审批。
  */

@@ -66,7 +66,6 @@ function providerDisplayName(id: string): string {
   const known: Record<string, string> = {
     penpot: "Penpot MCP",
     canva: "Canva MCP",
-    "drawio-ai": "Draw.io AI MCP",
   };
   return known[id] ?? id;
 }

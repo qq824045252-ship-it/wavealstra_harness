@@ -3,13 +3,13 @@
  *
  * 解决的问题：preset/Tag 声明了外部 runtime requirement 后，agent 跑到一半才发现依赖没开。
  * 外部软件一律由用户自行安装/启动（本产品不内置第三方软件）；本服务只做
- * 启动与就绪探测（如 Penpot Docker、drawio-ai adapter 等未退役的 managed runtime）。本服务提供：
+ * 启动与就绪探测（如 Penpot Docker 等未退役的 managed runtime）。本服务提供：
  *
  * - prewarm(requirement)：Tag/preset 激活时 best-effort 异步启动。按 launchPolicy：
  *   - "gui"：spawn 桌面软件 + 等待其 MCP bridge ready；
  *   - "backend"：只启动服务/daemon/Docker（不弹 GUI）；
  *   - "none"：adapter-managed（进程由会话内 MCP adapter 托管），不 spawn，只做无副作用
- *     状态探测（如 drawio-ai）。只做 readiness handshake（TCP/HTTP/归属探测），绝不调用
+ *     状态探测。只做 readiness handshake（TCP/HTTP/归属探测），绝不调用
  *     业务 MCP tool。
  * - ensureReady(requirement)：用户真正发送任务前的 required-runtime preflight gate。
  *   未 ready → 先等 prewarm 完成 / 发起启动并等待；失败 → 明确失败（任务不开始）。
@@ -187,7 +187,7 @@ export class RuntimePrewarmService {
     }
     if (this.inflight.has(id)) return;
     if (requirement.launchPolicy === "none") {
-      // adapter-managed（drawio-ai 等）：进程由会话内 MCP adapter 托管，绝不 spawn
+      // adapter-managed：进程由会话内 MCP adapter 托管，绝不 spawn
       const gen = this.bumpGen(id);
       this.setState(id, {
         launch: "none",

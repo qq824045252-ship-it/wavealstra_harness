@@ -42,10 +42,6 @@ if (process.argv.includes("--proactive")) {
   require("./dots-proactive-desktop-test.cjs");
   return;
 }
-if (process.argv.includes("--excel")) {
-  require("./dots-office-desktop-test.cjs");
-  return;
-}
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");

@@ -27,7 +27,7 @@ function assert(cond: unknown, label: string): void {
 // 工具根 = 用户数据目录（~/.mybuddy/tools 语义，只放 compose/配置，不内置软件）。
 // 用例用临时目录代替真实用户目录，避免污染 ~/.mybuddy。
 // 现行受管 runtime 只剩 penpot（compose），
-// 不再有 Blender / FreeCAD / Ardot / OpenDesign / Draw.io 的探测夹具。
+// 不再有条目之外的其它受管 runtime 探测夹具。
 const toolsRoot = mkdtempSync(join(tmpdir(), "mybuddy-tools-"));
 const runtimeDir = String.raw`C:\Users\tester\.mybuddy\runtime`;
 const penpotCompose = join(toolsRoot, "penpot", "docker-compose.yaml");
@@ -45,7 +45,7 @@ function fakeHarness(options: {
 
   const ops: ProfessionalToolPlatformOps = {
     exists: (path) => files.has(path),
-    // 现行 runtime 不扫描工具根目录（Penpot 直接查 compose，Draw.io 走 npx + 端口）。
+    // 现行 runtime 不扫描工具根目录（Penpot 直接查 compose）。
     listDirectories: () => [],
     ensureDir: (path) => events.push(`mkdir:${path}`),
     writeText: (path, _text) => {

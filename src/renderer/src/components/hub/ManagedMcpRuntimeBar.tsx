@@ -6,7 +6,6 @@ import { RUNTIME_REQUIREMENT_DEFAULTS } from "@shared/runtime-requirement";
 
 const PROVIDER_LABELS: Record<string, string> = {
   penpot: "Penpot",
-  "drawio-ai": "Draw.io",
 };
 
 type RuntimeAction = "start" | "stop" | "restart" | "open";
@@ -46,7 +45,7 @@ function errorMessage(cause: unknown): string {
 }
 
 /**
- * Penpot / Draw.io 本机进程启停。只出现在插件页已装的受管 MCP 卡片上，
+ * Penpot 本机进程启停。只出现在插件页已装的受管 MCP 卡片上，
  * 替代账户菜单「扩展软件」总入口。
  */
 export function ManagedMcpRuntimeBar({ serverName }: { serverName: string }): React.JSX.Element | null {

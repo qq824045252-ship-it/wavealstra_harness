@@ -15,7 +15,6 @@ import { useAppStore } from "@/store/appStore";
 
 const PROVIDER_LABELS: Record<string, string> = {
   penpot: "Penpot",
-  "drawio-ai": "Draw.io",
 };
 
 function phaseLabel(state: RuntimeRequirementStateDto): string {

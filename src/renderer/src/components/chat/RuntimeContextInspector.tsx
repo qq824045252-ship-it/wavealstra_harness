@@ -33,7 +33,6 @@ const SOURCE_LABELS: Record<string, string> = {
 
 const PROVIDER_LABELS: Record<string, string> = {
   penpot: "Penpot",
-  "drawio-ai": "Draw.io",
 };
 
 const PHASE_RANK: Record<RuntimeRequirementStateDto["phase"], number> = {

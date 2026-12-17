@@ -54,7 +54,6 @@ $Root = (Resolve-Path -LiteralPath $Root).Path
 # 同时把它们的目录也置为 Medium，让重新生成/复制进来的文件继承正确的标签。整树遍历留给默认模式。
 if ($ExecutablesOnly) {
   $roots = @(
-    "vendor\craft-office\assets\native",
     "node_modules\electron\dist",
     "node_modules\@esbuild\win32-x64"
   ) | ForEach-Object { Join-Path $Root $_ } | Where-Object { Test-Path -LiteralPath $_ }

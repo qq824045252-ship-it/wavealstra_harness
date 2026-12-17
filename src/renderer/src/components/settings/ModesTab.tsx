@@ -772,11 +772,11 @@ function PresetEditor({
             selected={p.providerMcpIds ?? []}
             onChange={(next) => patch({ providerMcpIds: next })}
             loading={catalogLoading}
-            emptyText="暂无受管 MCP（Penpot / Draw.io AI）"
+            emptyText="暂无受管 MCP（Penpot）"
             searchPlaceholder="筛选 MCP…"
           />
           <div className="modes-preset-field-note">
-            与下方「MCP 限制」不同：这里声明的是 Tag 依赖的受管服务（如 drawio-ai / penpot），
+            与下方「MCP 限制」不同：这里声明的是 Tag 依赖的受管服务（如 penpot），
             用于可用性判断；「MCP 限制」才是会话级 allow/deny 白黑名单。
           </div>
         </div>

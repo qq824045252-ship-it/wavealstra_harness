@@ -756,7 +756,7 @@ function createWindow(): void {
     win.webContents.invalidate();
   });
 
-  // 扩展栏浏览器宿主（手动浏览 / 抓取 / Penpot·Draw.io openInApp）
+  // 扩展栏浏览器宿主（手动浏览 / 抓取 / Penpot openInApp）
   browserHost.attach(win);
   browserHost.onTabsChanged = (state) => {
     if (!win.isDestroyed()) win.webContents.send(BrowserIpc.tabsChanged, state);

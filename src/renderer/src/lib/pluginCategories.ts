@@ -5,7 +5,7 @@ export const ALL_PLUGIN_CATEGORIES = "全部";
 const OTHER = "其他";
 
 const MCP_CATEGORIES = {
-  "设计与制图": ["drawio-ai", "opendesign", "penpot"],
+  "设计与制图": ["opendesign", "penpot"],
   "开发与代码": ["github"],
   "通信协作": ["slack"],
   "云服务": ["cloudflare", "tencent-lighthouse"],
