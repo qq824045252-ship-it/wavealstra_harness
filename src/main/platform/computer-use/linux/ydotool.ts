@@ -126,24 +126,52 @@ export function createYdotoolRunner(binPath = "ydotool", timeoutMs = 10_000): Yd
 }
 export class YdotoolInput {
   private readonly guardian?: InputGuardianApi;
-  constructor(private readonly options: { runner?: YdotoolRunner; available?: () => boolean; guardian?: InputGuardianApi; onUnexpectedExit?: (error: ComputerUseError) => void } = {}) {
+  private readonly probeBeforeInput: boolean;
+  private daemonChecked = false;
+  constructor(private readonly options: {
+    runner?: YdotoolRunner; available?: () => boolean; guardian?: InputGuardianApi;
+    onUnexpectedExit?: (error: ComputerUseError) => void;
+    /** Force or suppress the zero-event daemon handshake probe before input. */
+    probeBeforeInput?: boolean;
+  } = {}) {
     this.guardian = options.guardian ?? (options.runner ? undefined : new InputGuardian({ onUnexpectedExit: options.onUnexpectedExit }));
+    // Production uses the real ydotool + guardian path and must verify the
+    // daemon before the first event. Dependency-injected test runners keep
+    // their explicit call ledger unless they opt into the probe.
+    this.probeBeforeInput = options.probeBeforeInput ?? (!options.runner && !options.available && !options.guardian);
   }
   get available(): boolean { return this.options.available?.() ?? Boolean(this.options.runner || executableInPath("ydotool")); }
   private runner(): YdotoolRunner {
     if (!this.available) throw new ComputerUseError("HOST_UNAVAILABLE", "此输入需要 ydotool 及可访问的 ydotoold；请安装 ydotool 并配置用户输入权限", { executed: false, retrySafe: true });
     return this.options.runner ?? createYdotoolRunner();
   }
-  async probe(): Promise<{ available: boolean; verified: boolean; reason?: string; checkedAt: number }> {
+  async probe(signal?: AbortSignal): Promise<{ available: boolean; verified: boolean; reason?: string; checkedAt: number }> {
     const checkedAt = Date.now();
-    if (!this.available) return { available: false, verified: false, checkedAt, reason: "找不到 ydotool" };
+    if (!this.available) { this.daemonChecked = false; return { available: false, verified: false, checkedAt, reason: "找不到 ydotool" }; }
     try {
       // Upstream Client/ydotool.c connects to the configured daemon before running
       // debug; tool_debug emits no uinput events. A filesystem stat cannot prove access.
-      await this.runner()(["debug"]);
-      await this.guardian?.probe();
+      await this.runner()(["debug"], signal);
+      await this.guardian?.probe(signal);
+      this.daemonChecked = true;
       return { available: true, verified: false, checkedAt, reason: "已连接 ydotoold，清理守护进程就绪；应用效果仍需每次动作读回" };
-    } catch (error) { return { available: false, verified: false, checkedAt, reason: errorText(error) }; }
+    } catch (error) { this.daemonChecked = false; return { available: false, verified: false, checkedAt, reason: errorText(error) }; }
+  }
+  private async ensureDaemonReady(signal?: AbortSignal): Promise<void> {
+    if (!this.probeBeforeInput || this.daemonChecked) return;
+    const probe = await this.probe(signal);
+    if (!probe.available) {
+      throw new ComputerUseError("HOST_UNAVAILABLE", `ydotool 无法连接 ydotoold：${probe.reason ?? "探测失败"}`, {
+        executed: false, retrySafe: true, probe,
+      });
+    }
+  }
+  private async runInput(fn: () => Promise<void>): Promise<void> {
+    try { await fn(); }
+    catch (error) {
+      if (error instanceof ComputerUseError && (error.details as { executed?: unknown } | undefined)?.executed === false) this.daemonChecked = false;
+      throw error;
+    }
   }
   async shutdown(): Promise<void> { await this.guardian?.shutdown(); }
 
@@ -152,23 +180,32 @@ export class YdotoolInput {
   }
   async setKeycodesHeld(codes: readonly number[], pressed: boolean, signal?: AbortSignal): Promise<void> {
     throwIfCancelled(signal); if (!codes.length) return;
+    await this.ensureDaemonReady(signal);
     const runner = this.runner();
-    if (this.guardian) await this.guardian.setHeld(codes, [], pressed, signal);
-    else await runner(keyStateArgs(codes, pressed), signal);
+    await this.runInput(async () => {
+      if (this.guardian) await this.guardian.setHeld(codes, [], pressed, signal);
+      else await runner(keyStateArgs(codes, pressed), signal);
+    });
   }
   async setButtonHeld(button: "left" | "right" | "middle", phase: "down" | "up", signal?: AbortSignal): Promise<void> {
     throwIfCancelled(signal);
+    await this.ensureDaemonReady(signal);
     const runner = this.runner();
-    if (this.guardian) await this.guardian.setHeld([], [BUTTON_NUMBERS[button]], phase === "down", signal);
-    else await runner(clickStateArgs(clickMask(button, phase)), signal);
+    await this.runInput(async () => {
+      if (this.guardian) await this.guardian.setHeld([], [BUTTON_NUMBERS[button]], phase === "down", signal);
+      else await runner(clickStateArgs(clickMask(button, phase)), signal);
+    });
   }
   async scroll(horizontalNotches: number, verticalNotches: number, signal?: AbortSignal): Promise<void> {
     throwIfCancelled(signal);
     if (![horizontalNotches, verticalNotches].every(Number.isInteger)) throw new ComputerUseError("HOST_PROTOCOL_ERROR", "滚轮增量必须是整数刻度");
     if (horizontalNotches || verticalNotches) {
+      await this.ensureDaemonReady(signal);
       const runner = this.runner();
-      if (this.guardian) await this.guardian.scroll(horizontalNotches, verticalNotches, signal);
-      else await runner(["mousemove", "--wheel", "-x", String(horizontalNotches), "-y", String(verticalNotches)], signal);
+      await this.runInput(async () => {
+        if (this.guardian) await this.guardian.scroll(horizontalNotches, verticalNotches, signal);
+        else await runner(["mousemove", "--wheel", "-x", String(horizontalNotches), "-y", String(verticalNotches)], signal);
+      });
     }
   }
 }

@@ -13,9 +13,12 @@
  * 边界（有意不处理）：
  *   - bash/powershell 写文件绕过检测（本模块只认 write/edit 工具调用）；
  *   - 不同 child 拿到 worktree 时路径自然不同，不会互相冲突；
- *   - 路径按 resolve(cwd, path) 归一（Windows 下大小写不敏感），不做 realpath —— 符号链接目录可能漏检。
+ *   - 路径按 resolve + realpathSync（已存在目标或最近存在祖先）归一，堵住符号链接别名；
+ *   - 恢复边界：writeGuard 是进程内态。进程崩溃重启后，已完成的 sibling 不会重跑，
+ *     因此其历史路径归属不会被重新登记；未完成 sibling 的恢复仍受同一进程内守卫约束。
  */
-import { isAbsolute, resolve, sep } from "node:path";
+import { realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 
 /** 会计入写冲突的工具名（edit 同样是「写」）。 */
@@ -30,9 +33,27 @@ export function isWriteToolName(name: string | undefined): name is WriteToolName
  * normalize：只看「最终落到哪个文件」，因此相对路径按 child 自己的工作目录解析。
  * Windows 文件系统大小写不敏感，统一小写比较；POSIX 保持原样。
  */
+function canonicalizeExistingPrefix(absolute: string): string {
+  const tail: string[] = [];
+  let current = absolute;
+  for (;;) {
+    try {
+      return resolve(realpathSync(current), ...tail);
+    } catch {
+      // Target may not exist yet; canonicalize the nearest existing ancestor
+      // so symlinked parent directories resolve to the same physical file.
+    }
+    const parent = dirname(current);
+    if (parent === current) return absolute;
+    tail.unshift(basename(current));
+    current = parent;
+  }
+}
+
 export function canonicalWritePath(rawPath: string, cwd: string): string {
   const absolute = isAbsolute(rawPath) ? resolve(rawPath) : resolve(cwd, rawPath);
-  return sep === "\\" ? absolute.toLowerCase() : absolute;
+  const canonical = canonicalizeExistingPrefix(absolute);
+  return sep === "\\" ? canonical.toLowerCase() : canonical;
 }
 
 export type WriteClaim = {

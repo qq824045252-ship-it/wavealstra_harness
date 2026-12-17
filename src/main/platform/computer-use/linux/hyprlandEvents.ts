@@ -3,6 +3,18 @@ import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import { ComputerUseError } from "../protocol";
 
+/**
+ * Only lifecycle/focus/geometry/topology events may invalidate an in-flight
+ * snapshot. High-frequency content events such as `windowtitlev2` change no
+ * window identity or geometry and must never force STALE_OBSERVATION retries.
+ */
+const SNAPSHOT_REVISION_EVENTS = new Set([
+  "openwindow", "closewindow", "movewindow", "movewindowv2",
+  "activewindow", "activewindowv2", "workspace", "workspacev2", "focusedmon",
+  "monitoradded", "monitorremoved", "fullscreen", "changefloatingmode",
+  "pin", "minimized", "moveworkspace", "moveworkspacev2",
+]);
+
 /** socket2 gives window lifetime events that polling cannot distinguish after address reuse. */
 export interface HyprlandEventSource {
   connect(): Promise<void>;
@@ -64,8 +76,8 @@ export class HyprlandEvents implements HyprlandEventSource {
               this.lifetimes.set(`0x${raw}`, ++this.serial);
             }
           }
-          // Ignore high-frequency irrelevant events such as screencast notifications.
-          if (/window|workspace|monitor|fullscreen|floating|pin/.test(event)) this.eventRevision++;
+          // Ignore high-frequency irrelevant events such as windowtitlev2 and screencast notifications.
+          if (SNAPSHOT_REVISION_EVENTS.has(event)) this.eventRevision++;
         }
       });
       socket.on("error", (error) => finish(new ComputerUseError("HOST_UNAVAILABLE", `Hyprland 事件连接失败：${error.message}`)));

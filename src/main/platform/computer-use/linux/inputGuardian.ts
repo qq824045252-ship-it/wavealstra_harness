@@ -74,6 +74,8 @@ function validateCommand(command: InputGuardianCommand): void {
  * execFile's abort callback alone is insufficient: it can reject before a
  * terminating emitter has stopped, allowing a cleanup UP to precede late DOWN.
  */
+const DAEMON_CONNECTION_FAILURE = /failed to connect|ydotoold|connection refused|no such file or directory|ENOENT|EACCES|permission denied|\buinput\b/i;
+
 export function createGuardianRunner(options: {
   spawnCommand?: (args: readonly string[]) => ChildProcess;
   timeoutMs?: number;
@@ -117,8 +119,13 @@ export function createGuardianRunner(options: {
         signal?.removeEventListener("abort", onAbort);
         if (!cause && code === 0 && !signal?.aborted) { resolveCommand(); return; }
         const errorCode = signal?.aborted ? "REQUEST_CANCELLED" : timedOut ? "REQUEST_TIMEOUT" : "HOST_UNAVAILABLE";
-        reject(new ComputerUseError(errorCode, "ydotool 已终止，发送结果" + (spawned ? "可能部分发生" : "未发生") + "：" + (cause ? message(cause) : stderr || "exit=" + String(code) + ", signal=" + String(processSignal)), {
-          executed: spawned ? "unknown" : false, args, emitterPid: child.pid, emitterStopped: true,
+        // ydotool can spawn and then fail its daemon socket handshake before
+        // emitting any kernel event. Those explicit diagnostics are a proven
+        // pre-dispatch failure, not an uncertain prefix.
+        const daemonUnavailable = spawned && !signal?.aborted && !timedOut && DAEMON_CONNECTION_FAILURE.test(stderr);
+        const noEvents = !spawned || daemonUnavailable;
+        reject(new ComputerUseError(errorCode, "ydotool 已终止，发送结果" + (noEvents ? "未发生" : "可能部分发生") + "：" + (cause ? message(cause) : stderr || "exit=" + String(code) + ", signal=" + String(processSignal)), {
+          executed: noEvents ? false : "unknown", retrySafe: noEvents, args, emitterPid: child.pid, emitterStopped: true,
         }));
       });
       signal?.addEventListener("abort", onAbort, { once: true });

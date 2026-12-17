@@ -335,6 +335,9 @@ export function createDurableSubagentTools(options: DurableSubagentOptions): Too
       // D-2: pi's write has no version check, so two children writing one file both "succeed" and the
       // later content silently overwrites the earlier one. Only a concurrent parallel dispatch can
       // race; single and chain write in order, and chain steps may legitimately rewrite a prior file.
+      // Recovery boundary: this guard is in-memory only. Completed siblings are not rerun after a
+      // restart, so their historical path claims are intentionally not replayed; only writers that
+      // execute in this process share claims.
       const writeGuard = dispatch.mode === "parallel" && workers > 1 ? createParallelWriteGuard() : undefined;
       const detailsOf = () => json({ mode: dispatch.mode, agentScope: dispatch.agentScope, projectAgentsDir: dispatch.projectAgentsDir,
         concurrency: { workers, queued, maxConcurrency: dispatch.concurrency },

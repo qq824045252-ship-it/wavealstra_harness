@@ -4,6 +4,9 @@ import { setHeldInputReleaser } from "../src/main/platform/computer-use/heldInpu
 import type { ResourceRecoveryAttempt } from "../src/shared/resource-recovery";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Socket } from "node:net";
 import { createLinuxFixture, type LinuxFixture } from "./linux-native-backend-fixture";
 import { ComputerUseError } from "../src/main/platform/computer-use/protocol";
@@ -11,7 +14,7 @@ import { YdotoolInput } from "../src/main/platform/computer-use/linux/ydotool";
 import { LinuxComputerUseBackend } from "../src/main/platform/computer-use/linux/LinuxComputerUseBackend";
 import { clientDipToLogical } from "../src/main/platform/computer-use/linux/nativeHelpers";
 import { logicalToOutputPixel, outputPixelToLogical, monitorForPoint, monitorLayoutId, parseHyprlandMonitors } from "../src/main/platform/computer-use/linux/hyprlandMonitors";
-import { buildFocusScript, buildCursorMoveScript, buildMoveScript, createHyprlandDesktop, parseHyprlandWindows, hyprlandAddressFromHandle, HYPRLAND_LUA_CAPABILITY_PROBE } from "../src/main/platform/computer-use/linux/hyprlandWindows";
+import { buildFocusScript, buildCursorMoveScript, buildMoveScript, createHyprlandDesktop, createHyprlandWindowControl, parseHyprlandWindows, hyprlandAddressFromHandle, HYPRLAND_LUA_CAPABILITY_PROBE } from "../src/main/platform/computer-use/linux/hyprlandWindows";
 import { HyprlandEvents } from "../src/main/platform/computer-use/linux/hyprlandEvents";
 import { createGrimScreenshotProvider } from "../src/main/platform/computer-use/linux/screenshotProvider";
 
@@ -128,6 +131,42 @@ async function main() {
     } finally {
       allow = true;
       await backend.shutdown();
+    }
+  });
+
+  await check("YdotoolInput probes ydotoold before the first event and reports executed:false", async f => {
+    const calls: string[][] = [];
+    const input = new YdotoolInput({ available: () => true, probeBeforeInput: true, runner: async args => {
+      calls.push([...args]);
+      if (args[0] === "debug") throw new ComputerUseError("HOST_UNAVAILABLE", "failed to connect to ydotoold", { executed: false });
+    } });
+    const backend = new LinuxComputerUseBackend({ compositor: f.compositor, atspi: f.atspi, input, now: () => f.state.time, sleep: async () => {} });
+    try {
+      await assert.rejects(() => backend.execute({ action: "key_press", key: "Shift", windowHandle: f.handle }), (error: unknown) => {
+        assert.ok(error instanceof ComputerUseError);
+        assert.equal(error.code, "HOST_UNAVAILABLE");
+        assert.equal((error.details as { executed?: unknown } | undefined)?.executed, false);
+        return true;
+      });
+      assert.deepEqual(calls, [["debug"]], "failed daemon probe must not reach the key event");
+      assert.equal((backend as unknown as { heldKeys: Map<number, string> }).heldKeys.size, 0);
+      assert.equal((backend as unknown as { recoveryPending: boolean }).recoveryPending, false);
+    } finally { await backend.shutdown(); }
+  });
+
+  await check("status refresh updates PATH dependencies installed while running", async f => {
+    const temporary = mkdtempSync(join(tmpdir(), "mybuddy-cu-path-"));
+    const previousPath = process.env.PATH;
+    try {
+      process.env.PATH = temporary;
+      const before = await f.backend.execute({ action: "status" });
+      assert.ok((before.missingDependencies as string[]).includes("ydotool"));
+      writeFileSync(join(temporary, "ydotool"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      const after = await f.backend.execute({ action: "status" });
+      assert.equal((after.missingDependencies as string[]).includes("ydotool"), false, "status must refresh PATH dependencies");
+    } finally {
+      process.env.PATH = previousPath;
+      rmSync(temporary, { recursive: true, force: true });
     }
   });
 
@@ -333,6 +372,79 @@ async function main() {
     assert.equal(f.state.clipboard[0], "中文 e\u0301 😀"); assert.equal(result.pasted, true); assert.equal(result.verified, false); assert.equal(f.state.captureCalls, 0);
     assert.deepEqual(f.state.edges, [["key", "29:1", "47:1"], ["key", "47:0", "29:0"]]);
   });
+  await check("type_text never overwrites clipboard when ydotool is unavailable", async f => {
+    const input = new YdotoolInput({ available: () => false });
+    const backend = new LinuxComputerUseBackend({
+      compositor: f.compositor, atspi: f.atspi, input,
+      now: () => f.state.time, sleep: async () => {},
+      pasteViaClipboard: text => { f.state.clipboard.push(text); },
+    });
+    try {
+      await assert.rejects(() => backend.execute({ action: "type_text", windowHandle: f.handle, text: "must not reach clipboard" }), (error: unknown) => {
+        assert.ok(error instanceof ComputerUseError);
+        assert.equal(error.code, "HOST_UNAVAILABLE");
+        assert.equal((error.details as { executed?: unknown } | undefined)?.executed, false);
+        return true;
+      });
+      assert.deepEqual(f.state.clipboard, [], "unavailable input must fail before touching clipboard");
+
+      f.state.text = "existing";
+      f.state.controls = [{ runtimeId: "electron-text-only", controlType: "Edit", name: "Unicode input", enabled: true, offscreen: false, keyboardFocusable: true, hasKeyboardFocus: false, patterns: ["TextPattern"], text: f.state.text, boundsReliable: false, interfaces: ["org.a11y.atspi.Accessible", "org.a11y.atspi.Component", "org.a11y.atspi.Text"], states: ["editable", "focusable", "sensitive", "visible"] } as any];
+      const inspection = await backend.execute({ action: "inspect_controls", windowHandle: f.handle });
+      const control = inspection.controls?.[0];
+      assert.ok(control);
+      await assert.rejects(() => backend.execute({ action: "set_control_value", windowHandle: f.handle, controlRuntimeId: control.runtimeId, text: "must not replace" }), (error: unknown) => {
+        assert.ok(error instanceof ComputerUseError);
+        assert.equal((error.details as { executed?: unknown } | undefined)?.executed, false);
+        return true;
+      });
+      assert.deepEqual(f.state.clipboard, []);
+      assert.equal(f.state.atspiFocusCalls, 0, "no focus side effect before clipboard/tool readiness");
+    } finally { await backend.shutdown(); }
+  });
+
+  await check("type_text uses Ctrl+Shift+V for terminal windows and reports clipboard side effect", async f => {
+    f.window.className = "Alacritty";
+    f.window.processName = "alacritty";
+    const result = await f.backend.execute({ action: "type_text", windowHandle: f.handle, text: "echo hi" });
+    assert.equal(result.pasted, true);
+    assert.equal(result.pasteChord, "Ctrl+Shift+V");
+    assert.equal(result.clipboardRestored, false);
+    assert.equal(f.state.clipboard.at(-1), "echo hi");
+    assert.deepEqual(f.state.edges, [["key", "29:1", "42:1", "47:1"], ["key", "47:0", "42:0", "29:0"]]);
+  });
+
+  await check("batch refreshes observationId from re-observing steps", async f => {
+    const observed = await f.observe();
+    const backend = f.backend as unknown as {
+      perform: (stepInput: { observationId?: string; action?: string }, owner: string, signal: AbortSignal) => Promise<unknown>;
+      remember: (window: unknown, owner: string) => string;
+    };
+    const original = backend.perform.bind(f.backend);
+    const seen: Array<string | undefined> = [];
+    let refreshed = "";
+    backend.perform = async (stepInput, owner, signal) => {
+      seen.push(stepInput.observationId);
+      if (seen.length === 1) {
+        refreshed = backend.remember(f.window, owner);
+        return { action: stepInput.action, window: f.window, observationId: refreshed, executed: true, verified: false, detail: "fixture re-observation" };
+      }
+      return await original(stepInput, owner, signal);
+    };
+    try {
+      const result = await f.backend.execute({
+        observationId: observed.observationId,
+        actions: [{ action: "key_press", key: "A" }, { action: "key_press", key: "B" }],
+      });
+      assert.equal(result.batch?.completed, true);
+      assert.notEqual(refreshed, observed.observationId);
+      assert.deepEqual(seen, [observed.observationId, refreshed], "later batch steps must receive the refreshed observationId");
+      assert.equal(f.state.edges.length, 2, "only the second step should emit events");
+    } finally {
+      delete (f.backend as unknown as { perform?: unknown }).perform;
+    }
+  });
+
   await check("diagnostics probe separately without a screenshot or input event", async f => {
     f.state.captureFailure = true;
     const status = await f.backend.execute({ action: "status" });
@@ -347,6 +459,29 @@ async function main() {
     await rejects("HOST_PROTOCOL_ERROR", () => desktop.movePointer({ x: -5, y: 7 }));
     assert.ok(calls.some(args => args[0] === "repl")); assert.ok(calls.some(args => args[1] === "cursorpos")); await desktop.shutdown?.();
   });
+  await check("window control validates expected pid and lifecycle identity before mutation", async f => {
+    assert.match(buildMoveScript(f.handle, -1200, 80, 1001), /tonumber\(w\.pid\) == 1001/);
+    const calls: string[][] = [];
+    const control = createHyprlandWindowControl(async args => {
+      calls.push([...args]);
+      if (args[0] === "repl" && args[1].includes("tonumber(w.pid) == 999")) return "changed";
+      throw new Error(`unexpected ${args.join(" ")}`);
+    });
+    await rejects("TARGET_CHANGED", () => control.move(f.handle, 10, 10, undefined, { ...f.window, processId: 999 }));
+    assert.equal(calls.length, 1);
+
+    let snapshots = 0;
+    const desktop = { ...f.compositor, async snapshot(signal?: AbortSignal) { snapshots += 1; return await f.compositor.snapshot(signal); } };
+    const controlWithProbe = createHyprlandWindowControl(async args => {
+      if (args[0] === "repl" && args[1].includes('return "moved"')) return "moved";
+      if (args[0] === "repl" && args[1].includes("tonumber(w.pid) == 1001")) return "0,80,600,500,true";
+      throw new Error(`unexpected ${args.join(" ")}`);
+    }, { desktop });
+    await controlWithProbe.move(f.handle, 10, 10, undefined, f.window);
+    assert.equal(snapshots, 2, "desktop probe/snapshot must verify identity before and after mutation");
+    await rejects("TARGET_CHANGED", () => controlWithProbe.move(f.handle, 10, 10, undefined, { ...f.window, identityToken: "stale:0" }));
+  });
+
   await check("compositor stable IDs close socket delivery races and visibility blocks input", async f => {
     let stableId = "1abc";
     const client = () => ({ address: f.handle, stableId, pid: 10, class: "Fixture", title: "Fixture", mapped: true, visible: true, acceptsInput: true, at: [-1500, 80], size: [600, 500], monitor: 1, workspace: { id: 1 }, xwayland: false, floating: true });
@@ -400,6 +535,46 @@ async function main() {
     assert.deepEqual(calls[0], ["-g", "-1500,80 600x500", "-s", "1", "-t", "png", "-"]);
     assert.deepEqual(calls[1], ["-g", "-1600,0 1600x960", "-s", "1", "-t", "png", "-"]);
     assert.deepEqual(calls[2], ["-g", "-1600,0 2800x960", "-s", "1", "-t", "png", "-"]);
+  });
+
+  await check("windowtitlev2 storms do not advance snapshot revision and snapshot succeeds in one pass", async f => {
+    class EventSocket extends EventEmitter {
+      destroyed = false; connecting = true;
+      destroy() { if (!this.destroyed) { this.destroyed = true; this.emit("close"); } return this; }
+    }
+    const sockets: EventSocket[] = [];
+    const events = new HyprlandEvents({
+      path: "/test/windowtitle/socket2",
+      connectSocket: () => {
+        const socket = new EventSocket(); sockets.push(socket);
+        queueMicrotask(() => { socket.connecting = false; socket.emit("connect"); });
+        return socket as unknown as Socket;
+      },
+    });
+    const rawMonitors = [{ id: 1, name: "DP-1", x: -1600, y: 0, width: 2000, height: 1500, scale: 1.25, transform: 0, activeWorkspace: { id: 1 } }];
+    const rawClient = { address: f.handle, stableId: "1abc", pid: 1001, class: "Fixture", title: "Fixture", mapped: true, visible: true, acceptsInput: true, at: [-1500, 80], size: [600, 500], monitor: 1, workspace: { id: 1 }, xwayland: false, floating: true };
+    const calls: string[][] = [];
+    try {
+      await events.connect();
+      const desktop = createHyprlandDesktop(async args => {
+        calls.push(args);
+        if (args[1] === "version") return JSON.stringify({ version: "0.56.2" });
+        if (args[0] === "repl" && args[1] === HYPRLAND_LUA_CAPABILITY_PROBE) return "wavealstra-lua-1";
+        if (args[1] === "monitors") return JSON.stringify(rawMonitors);
+        if (args[1] === "clients") {
+          sockets[0].emit("data", Buffer.from("windowtitlev2>>abc,Title One\nwindowtitle>>abc,Title Two\n"));
+          return JSON.stringify([rawClient]);
+        }
+        if (args[1] === "activewindow") return JSON.stringify({ address: f.handle });
+        throw new Error(`unexpected ${args.join(" ")}`);
+      }, { events });
+      const revision = events.revision;
+      const snapshot = await desktop.snapshot();
+      assert.equal(events.revision, revision, "windowtitle/windowtitlev2 must not invalidate snapshots");
+      assert.equal(snapshot.windows[0]?.handle, f.handle);
+      assert.equal(calls.filter(args => args[1] === "clients").length, 1, "snapshot must not retry on title events");
+      await desktop.shutdown?.();
+    } finally { await events.shutdown(); }
   });
 
   await check("socket2 window lifetime changes invalidate reused identical addresses", async () => {

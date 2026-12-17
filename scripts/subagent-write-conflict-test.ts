@@ -4,7 +4,9 @@
  * 跑法：`pnpm run test:subagent-write-conflict`（test:all 的 default/headless 套件会跑它）。
  */
 import assert from "node:assert/strict";
-import { resolve, sep } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve, sep } from "node:path";
 import type { ToolExecutionApi, ToolRegistration } from "@earendil-works/pi-durable";
 import {
   canonicalWritePath, createParallelWriteGuard, formatWriteConflict, guardSubagentWriteCall, guardedChildWriteCount,
@@ -32,6 +34,35 @@ assert.equal(canonicalWritePath(file("src/a.ts"), cwd), canonical("src/a.ts"), "
 assert.equal(canonical("./src/a.ts"), canonical("src/a.ts"));
 assert.equal(canonical("../outside.ts"), canonical("../outside.ts"));
 if (sep === "\\") assert.equal(canonical("SRC/A.TS"), canonical("src/a.ts"), "Windows 文件系统大小写不敏感");
+
+// ---- 2b. symlink alias resolves to the same physical target (existing file and missing leaf) --
+const symlinkRoot = mkdtempSync(join(tmpdir(), "subagent-write-realpath-"));
+try {
+  const realDir = join(symlinkRoot, "real");
+  const aliasDir = join(symlinkRoot, "alias");
+  mkdirSync(join(realDir, "sub"), { recursive: true });
+  symlinkSync(realDir, aliasDir, process.platform === "win32" ? "junction" : "dir");
+  assert.equal(
+    canonicalWritePath(join(aliasDir, "sub", "new-file.txt"), symlinkRoot),
+    canonicalWritePath(join(realDir, "sub", "new-file.txt"), symlinkRoot),
+    "nearest existing symlinked ancestor must be canonicalized for a not-yet-existing file",
+  );
+  writeFileSync(join(realDir, "sub", "existing.txt"), "x");
+  assert.equal(
+    canonicalWritePath(join(aliasDir, "sub", "existing.txt"), symlinkRoot),
+    canonicalWritePath(join(realDir, "sub", "existing.txt"), symlinkRoot),
+    "existing symlink target must be canonicalized",
+  );
+  const symlinkGuard = createParallelWriteGuard();
+  symlinkGuard.claim({ childId: "a", label: "a", cwd: symlinkRoot, tool: "write", path: join(aliasDir, "sub", "existing.txt") });
+  assert.throws(
+    () => symlinkGuard.claim({ childId: "b", label: "b", cwd: symlinkRoot, tool: "edit", path: join(realDir, "sub", "existing.txt") }),
+    WriteConflictError,
+    "two spellings of the same physical file must conflict",
+  );
+} finally {
+  rmSync(symlinkRoot, { recursive: true, force: true });
+}
 
 // ---- 3. 同一 dispatch 内第二个 child 写同一路径 → 冲突 ---------------------------------------
 const guard = createParallelWriteGuard();
@@ -182,6 +213,6 @@ assert.ok(message.includes("first") && message.includes("second"));
 assert.ok(message.includes("edit") && message.includes("write"));
 assert.ok(message.includes('isolation:"shared"'));
 
-console.log("PASS subagent write-conflict guard: path claims, cross-child conflict (write/edit), same-child sequential writes, "
+console.log("PASS subagent write-conflict guard: path claims, symlink realpath canonicalization, cross-child conflict (write/edit), same-child sequential writes, "
   + "different paths/cwds, hook passthrough for parent/unregistered/non-write/codeless args, dispatch isolation, "
   + "cross-task conversationId collisions isolated by (taskId, conversationId), wrapWriteTool");

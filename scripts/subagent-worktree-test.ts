@@ -6,7 +6,10 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  cleanupSubagentWorktree,
+  durableWorktreeAllocation,
   prepareSubagentWorkspace,
+  pruneStaleSubagentWorktrees,
   SubagentWorkspaceProvisionError,
 } from "../src/main/capabilities/subagent/worktree.ts";
 
@@ -171,6 +174,76 @@ setTimeout(() => process.exit(fs.existsSync(${JSON.stringify(failHook)}) ? 17 : 
     assert.equal(git(repository, "status", "--porcelain=v1", "--untracked-files=all"), "");
     assert.equal(git(repository, "rev-parse", "HEAD"), head);
     assert.equal(git(repository, "symbolic-ref", "HEAD"), branch);
+    // ---- SA-06: failed receipt self-heal, controlled cleanup and stale pruning ----------------
+    const cleanupRepo = path.join(temporary, "cleanup repo");
+    const cleanupCwd = path.join(cleanupRepo, "nested");
+    const cleanupBase = path.join(temporary, "cleanup worktrees");
+    await mkdir(cleanupCwd, { recursive: true });
+    git(cleanupRepo, "init");
+    git(cleanupRepo, "config", "user.email", "cleanup-test@example.invalid");
+    git(cleanupRepo, "config", "user.name", "Cleanup test");
+    git(cleanupRepo, "config", "commit.gpgsign", "false");
+    git(cleanupRepo, "config", "core.autocrlf", "false");
+    await writeFile(path.join(cleanupCwd, "file.txt"), "base\n");
+    git(cleanupRepo, "add", ".");
+    git(cleanupRepo, "commit", "-m", "cleanup base");
+    const cleanupHead = git(cleanupRepo, "rev-parse", "HEAD");
+    const cleanupOptions = { cwd: cleanupCwd, baseDir: cleanupBase, parallel: true, writable: true };
+
+    const healOperation = "failed-receipt-no-side-effect";
+    const healAllocation = durableWorktreeAllocation(cleanupBase, healOperation);
+    const healRoot = path.join(healAllocation, "worktree");
+    const realCleanupRepo = await realpath(cleanupRepo);
+    const realCleanupCwd = await realpath(cleanupCwd);
+    await mkdir(healAllocation, { recursive: true });
+    await writeFile(path.join(healAllocation, "receipt.json"), JSON.stringify({
+      kind: "worktree", cwd: path.join(healRoot, "nested"), root: healRoot, repository: realCleanupRepo,
+      baseCommit: cleanupHead, branch: "subagent/no-such-branch", receiptPath: path.join(healAllocation, "receipt.json"),
+      sourceCwd: realCleanupCwd, state: "failed", error: "cancelled before git side effects",
+    }));
+    const healed = await prepareSubagentWorkspace({ ...cleanupOptions, operationId: healOperation });
+    assert.equal(healed.kind, "worktree");
+    if (healed.kind !== "worktree") throw new Error("Expected healed worktree");
+    assert.ok(existsSync(healed.root), "residual failed receipt with no Git side effects must self-heal");
+    assert.equal(JSON.parse(await readFile(healed.receiptPath, "utf8")).state, "ready");
+
+    const cleanWs = await prepareSubagentWorkspace(cleanupOptions);
+    assert.equal(cleanWs.kind, "worktree");
+    if (cleanWs.kind !== "worktree") throw new Error("Expected clean worktree");
+    assert.ok(git(cleanupRepo, "worktree", "list").includes(cleanWs.root));
+    assert.ok(git(cleanupRepo, "branch", "--list", cleanWs.branch).includes(cleanWs.branch));
+    const cleanRemoved = await cleanupSubagentWorktree(cleanWs);
+    assert.equal(cleanRemoved.removedRoot, true);
+    assert.equal(existsSync(cleanWs.root), false);
+    assert.equal(git(cleanupRepo, "branch", "--list", cleanWs.branch), "");
+    assert.equal(existsSync(path.dirname(cleanWs.root)), false, "cleanup must remove the empty allocation directory");
+
+    const dirtyWs = await prepareSubagentWorkspace(cleanupOptions);
+    if (dirtyWs.kind !== "worktree") throw new Error("Expected dirty worktree");
+    await writeFile(path.join(dirtyWs.cwd, "dirty.txt"), "dirty\n");
+    await assert.rejects(cleanupSubagentWorktree(dirtyWs), /uncommitted changes/);
+    assert.ok(existsSync(dirtyWs.root), "dirty worktree must be retained by default");
+    await cleanupSubagentWorktree(dirtyWs, { force: true });
+    assert.equal(existsSync(dirtyWs.root), false);
+
+    const committedWs = await prepareSubagentWorkspace(cleanupOptions);
+    if (committedWs.kind !== "worktree") throw new Error("Expected committed worktree");
+    await writeFile(path.join(committedWs.cwd, "commit.txt"), "commit\n");
+    git(committedWs.cwd, "add", ".");
+    git(committedWs.cwd, "commit", "-m", "worker commit");
+    await assert.rejects(cleanupSubagentWorktree(committedWs), /unmerged commits/);
+    assert.ok(existsSync(committedWs.root), "unmerged commit must be retained by default");
+    await cleanupSubagentWorktree(committedWs, { force: true });
+    assert.equal(existsSync(committedWs.root), false);
+    assert.equal(git(cleanupRepo, "branch", "--list", committedWs.branch), "");
+
+    const staleWs = await prepareSubagentWorkspace(cleanupOptions);
+    if (staleWs.kind !== "worktree") throw new Error("Expected stale worktree");
+    const staleAllocation = path.dirname(staleWs.root);
+    const pruned = await pruneStaleSubagentWorktrees(cleanupBase, 0);
+    assert.ok(pruned.removed.some(dir => path.resolve(dir) === path.resolve(staleAllocation)), JSON.stringify(pruned));
+    assert.equal(existsSync(staleWs.root), false, "stale worktree past retention window must be collected");
+
     console.log("PASS subagent worktree isolation, receipts, failures and cancellation in real temporary repositories");
   } finally {
     assert.ok(path.dirname(temporary) === await realpath(tmpdir()) && path.basename(temporary).startsWith("subagent worktree test "));

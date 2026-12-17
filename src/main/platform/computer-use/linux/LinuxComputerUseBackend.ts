@@ -33,6 +33,11 @@ const INPUT_ACTIONS = new Set<ComputerExecAction>(["focus_window", "move_client"
 const SCREEN_ACTIONS = new Set<ComputerExecAction>(["mouse_move", "mouse_click", "mouse_drag", "drag_screen", "scroll"]);
 const COORDINATE_ACTIONS = new Set<ComputerExecAction>(["move_client", "click_client", "drag_client", "scroll_client", "mouse_down_client", "drag_screen", "mouse_move", "mouse_click", "mouse_drag", "scroll"]);
 const NO_TARGET_ACTIONS = new Set<ComputerExecAction>(["status", "list_windows", "active_window", "screenshot", "wait_for_window", "key_up"]);
+const TERMINAL_PASTE_CLASSES = ["alacritty", "kitty", "foot", "ghostty", "wezterm", "gnome-terminal", "konsole", "xterm"] as const;
+function pasteChordForWindow(window: WindowInfo | undefined): "Ctrl+V" | "Ctrl+Shift+V" {
+  const identity = `${window?.className ?? ""} ${window?.processName ?? ""}`.toLocaleLowerCase();
+  return TERMINAL_PASTE_CLASSES.some(name => identity.includes(name)) ? "Ctrl+Shift+V" : "Ctrl+V";
+}
 /** Read-only diagnostics and explicit release actions remain usable while held-input cleanup is pending. */
 const RECOVERY_EXEMPT_ACTIONS = new Set<ComputerExecAction>([
   "status", "list_windows", "active_window", "inspect_window", "inspect_controls", "find_control",
@@ -83,7 +88,7 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
     this.atspi = options.atspi ?? new AtSpiClient({ onUnexpectedExit: error => this.onTransportLoss(error) });
     this.compositor = options.compositor ?? createHyprlandDesktop(undefined, { onDisconnect: error => this.onTransportLoss(error) });
     this.input = options.input ?? new YdotoolInput({ runner: options.ydotoolRunner, onUnexpectedExit: error => this.onTransportLoss(error) });
-    this.windowControl = options.windowControl ?? createHyprlandWindowControl();
+    this.windowControl = options.windowControl ?? createHyprlandWindowControl(undefined, { desktop: this.compositor });
     const screenshots = options.screenshotProvider ?? createGrimScreenshotProvider();
     this.screenshots = options.screenshot ? { probe: screenshots.probe, capture: options.screenshot } : screenshots;
     this.now = options.now ?? Date.now;
@@ -105,7 +110,7 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
     const recoveryNote = recoveryReason ? `；输入清理挂起：${recoveryReason}` : "";
     return {
       platform: this.platform, backend: this.backend, supported: this.available,
-      missingDependencies: this.options.compositor ? [] : support.missingDependencies,
+      missingDependencies: support.missingDependencies,
       installHint: support.installHint,
       reason: !this.available ? support.reason : recoveryReason ? `输入清理挂起：${recoveryReason}` : stale ? "能力诊断尚未刷新或已过期；动作会独立验证实际依赖" : undefined,
       detail: !this.available ? `Linux 原生后端不可用：${support.reason ?? "需要 Hyprland/Wayland"}` : `Linux AT-SPI / Hyprland${stale ? "（诊断待刷新）" : "（按能力报告就绪状态）"}${recoveryNote}`,
@@ -121,6 +126,9 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
   }
   private async probeCapabilities(): Promise<void> {
     const checkedAt = this.now();
+    // PATH dependencies can be installed while the app is running; refresh the
+    // synchronous support cache together with the async capability probes.
+    detectComputerUseSupport("linux", { refresh: true });
     const results = await Promise.allSettled([this.atspi.probe(this.lifetime.signal), this.compositor.snapshot(this.lifetime.signal), this.compositor.cursor(this.lifetime.signal), this.input.probe(), this.screenshots.probe()]);
     const [accessibility, windows, pointer, keyboard, screenshot] = results;
     const unavailable = (result: PromiseRejectedResult): ComputerUseCapabilityStatus => ({ available: false, verified: false, checkedAt, reason: errorText(result.reason) });
@@ -198,6 +206,11 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
   private requiresInputRecoveryGate(input: ComputerExecInput): boolean {
     if (input.actions?.length) return true;
     return input.action !== undefined && INPUT_ACTIONS.has(input.action) && !RECOVERY_EXEMPT_ACTIONS.has(input.action);
+  }
+  private assertPasteInputAvailable(): void {
+    if (!this.input.available) {
+      throw new ComputerUseError("HOST_UNAVAILABLE", "剪贴板粘贴需要 ydotool 及可访问的 ydotoold；未修改系统剪贴板", { executed: false, retrySafe: true });
+    }
   }
   private validateInput(input: ComputerExecInput): void {
     if (input.background) throw new ComputerUseError("HOST_PROTOCOL_ERROR", "Hyprland 后端不支持后台输入或后台窗口截图");
@@ -578,6 +591,7 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
           throw new ComputerUseError("CONTROL_NOT_ACTIONABLE", "控件没有 EditableText/Value，且未同时声明 editable 与 focusable；拒绝猜测输入目标");
         }
         if (this.heldKeys.size || this.heldButtons.size) throw new ComputerUseError("CONTROL_NOT_ACTIONABLE", "控件文本替换需要先释放本任务持有的按键和按钮");
+        this.assertPasteInputAvailable();
         const focus = await this.atspi.focus(target!, control.runtimeId, signal);
         if (focus.executed !== false) context.submitted = true;
         await this.guard(context, signal, true, false);
@@ -586,6 +600,7 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
         if (!focused.enabled || !focused.keyboardFocusable || !focused.states.includes("editable") || !focused.hasKeyboardFocus) {
           throw new ComputerUseError("FOCUS_FAILED", "AT-SPI Component.GrabFocus 后未能读回目标输入框为 focused；未发送键盘文本", { focus, control: focused });
         }
+        this.assertPasteInputAvailable();
         await (this.options.pasteViaClipboard ?? writeWaylandClipboard)(input.text!, signal);
         context.clipboardChanged = true;
         await this.guard(context, signal, true, false);
@@ -610,7 +625,7 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
           ? "目标 Component.GrabFocus + Ctrl+A/Ctrl+V 后，AT-SPI Text 完整回读与请求值一致"
           : "已通过目标焦点提交 Ctrl+A/Ctrl+V，但没有完整匹配的 AT-SPI Text 回读；执行与验证状态分别保留";
         this.markCapability("semantic", true, verified, evidence);
-        return result({ executed: true, verified, control: after ?? focused, textReadback: after?.text, textLength: input.text!.length, clipboardChanged: true, pasted: true, readbackError, focus, detail: evidence });
+        return result({ executed: true, verified, control: after ?? focused, textReadback: after?.text, textLength: input.text!.length, clipboardChanged: true, clipboardRestored: false, pasted: true, readbackError, focus, detail: evidence });
       }
       context.submitted = true;
       const semantic = action === "invoke_control" ? await this.atspi.invoke(target!, control.runtimeId, undefined, signal) : await this.atspi.setValue(target!, control.runtimeId, input.text!, signal);
@@ -620,7 +635,9 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
     if (action === "move_window" || action === "resize_window") {
       await this.guard(context, signal);
       context.submitted = true;
-      const geometry = action === "move_window" ? await this.windowControl.move(target!.handle, input.windowX!, input.windowY!, signal) : await this.windowControl.resize(target!.handle, input.windowWidth!, input.windowHeight!, signal);
+      const geometry = action === "move_window"
+        ? await this.windowControl.move(target!.handle, input.windowX!, input.windowY!, signal, target)
+        : await this.windowControl.resize(target!.handle, input.windowWidth!, input.windowHeight!, signal, target);
       const verified = Boolean(geometry && (action === "move_window" ? Math.abs(geometry.x - Math.round(input.windowX!)) <= 1 && Math.abs(geometry.y - Math.round(input.windowY!)) <= 1 : Math.abs(geometry.width - Math.round(input.windowWidth!)) <= 1 && Math.abs(geometry.height - Math.round(input.windowHeight!)) <= 1));
       return result({ geometry, verified, detail: verified ? "已读回请求的窗口几何" : "窗口操作已提交，但未读回所需几何；不要据此重复操作" });
     }
@@ -639,25 +656,33 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
     }
     if (action === "type_text" || action === "paste_text") {
       // Clipboard preserves Unicode/layout semantics; insertion is never converted into replacement.
-      // Ctrl+V cannot be safely added while unrelated held modifiers are active.
+      // A paste chord cannot be safely added while unrelated held modifiers are active.
       if (this.heldKeys.size || this.heldButtons.size) throw new ComputerUseError("CONTROL_NOT_ACTIONABLE", "粘贴需要先释放本任务持有的按键和按钮");
+      // Never overwrite the user's clipboard when no key injection path exists.
+      this.assertPasteInputAvailable();
       let focused: ControlInfo | undefined;
       try {
         const tree = await this.inspect(target!, context.snapshot, owner, input, signal);
         const candidates = tree.controls.filter(c => c.hasKeyboardFocus && c.text !== undefined);
         if (candidates.length === 1) focused = candidates[0];
       } catch (error) { if (signal.aborted) throw error; /* no semantic tree is a valid input-only case */ }
+      const pasteChord = pasteChordForWindow(target);
       await this.guard(context, signal);
+      this.assertPasteInputAvailable();
       await (this.options.pasteViaClipboard ?? writeWaylandClipboard)(input.text!, signal);
       context.clipboardChanged = true;
       await this.guard(context, signal);
       context.submitted = true;
-      const pressed = await this.keysDown(keyChordToKeycodes("Ctrl+V"), owner, target, signal);
+      const pressed = await this.keysDown(keyChordToKeycodes(pasteChord), owner, target, signal);
       await this.withInputCleanup(() => this.sleep(35, signal), () => this.keysUp(pressed, owner));
       let after: ControlInfo | undefined; let readbackError: string | undefined;
       if (focused) try { after = await this.atspi.readControl(target!, focused.runtimeId, signal); } catch (error) { readbackError = errorText(error); }
       // Without selection/caret readback a text delta cannot prove exact insertion, especially on repeats.
-      return result({ clipboardChanged: true, pasted: true, textLength: input.text!.length, control: after, readbackError, textReadback: after?.text, detail: "已将 Unicode 文本写入剪贴板并提交 Ctrl+V；返回可用的控件文本，未推断光标或选区位置" });
+      return result({
+        clipboardChanged: true, clipboardRestored: false, pasted: true, pasteChord,
+        textLength: input.text!.length, control: after, readbackError, textReadback: after?.text,
+        detail: `已覆盖系统剪贴板（不会自动恢复原内容）并提交 ${pasteChord}${pasteChord === "Ctrl+Shift+V" ? "（终端粘贴）" : ""}；返回可用的控件文本，未推断光标或选区位置`,
+      });
     }
     if (action === "mouse_up_client") {
       await this.guard(context, signal); const released = await this.buttonUp(input.button ?? "left", owner, signal);
@@ -861,6 +886,12 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
         if (index) await this.guard(context, signal, false, true);
         const stepInput: ComputerExecInput = { ...input, ...step, actions: undefined, action: step.action, windowHandle: target.handle, observationId, restoreForeground: false, expectedOutcomes: undefined, captureAfter: false, observeAfter: false };
         const result = await this.perform(stepInput, owner, signal);
+        if (result.observationId) observationId = result.observationId;
+        if (result.observationId && result.window && sameWindowIdentity(target, result.window)) {
+          // A legitimate re-observation inside the batch refreshes the shared
+          // target so later coordinate steps do not reuse the expired token.
+          context.target = result.window as LinuxWindowInfo;
+        }
         context.submitted ||= result.executed !== false;
         results.push(result);
         steps.push({ index, action: step.action, ok: true, detail: result.detail, executed: result.executed, verified: result.verified });

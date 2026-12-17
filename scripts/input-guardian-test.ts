@@ -129,6 +129,24 @@ async function main(): Promise<void> {
     assert.deepEqual(calls, [["key", "30:1"]]);
     await engine.close();
   });
+  await test("ydotoold socket/permission stderr is classified as proven pre-dispatch failure", async () => {
+    const runner = createGuardianRunner({ timeoutMs: 5_000, spawnCommand: args => {
+      assert.deepEqual([...args], ["key", "30:1"]);
+      const emitter = new FakeEmitter();
+      queueMicrotask(() => {
+        emitter.emit("spawn");
+        emitter.stderr.write("failed to connect to ydotoold socket: No such file or directory (ENOENT)\n");
+        setImmediate(() => emitter.emit("close", 1, null));
+      });
+      return emitter as unknown as ChildProcess;
+    } });
+    const engine = new InputGuardianEngine(runner);
+    const failure = await rejection(engine.execute(1, held([30], true)), "HOST_UNAVAILABLE");
+    assert.equal(errorDetails(failure).executed, false);
+    assert.match(failure.message, /发送结果未发生/);
+    assert.deepEqual(engine.snapshot().heldKeys, []);
+    await engine.close();
+  });
   await test("queued cancellation never registers or sends its DOWN", async () => {
     const running = deferred(); const entered = deferred(); const calls: string[][] = [];
     const engine = new InputGuardianEngine(async args => {

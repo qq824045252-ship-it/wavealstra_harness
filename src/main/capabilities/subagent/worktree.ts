@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, open, readFile, realpath, rename, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import * as path from "node:path";
 import { canonicalPathKey } from "../../platform/paths";
@@ -37,7 +37,7 @@ export type PreparedSubagentWorkspace =
       receiptPath: string;
     };
 
-type WorktreeWorkspace = Extract<PreparedSubagentWorkspace, { kind: "worktree" }>;
+export type WorktreeWorkspace = Extract<PreparedSubagentWorkspace, { kind: "worktree" }>;
 
 export function durableWorktreeAllocation(baseDir: string, operationId: string): string {
   return path.join(baseDir, `durable-${createHash("sha256").update(operationId).digest("hex")}`);
@@ -129,6 +129,180 @@ async function writeReceipt(receipt: WorkspaceReceipt): Promise<void> {
   await rename(temporary, receipt.receiptPath);
 }
 
+async function pathExists(target: string): Promise<boolean> {
+  try { await stat(target); return true; }
+  catch (error) {
+    if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR")) return false;
+    throw error;
+  }
+}
+
+async function worktreeListPaths(repository: string, signal?: AbortSignal): Promise<string[] | undefined> {
+  try {
+    const listing = await git(repository, ["worktree", "list", "--porcelain"], signal);
+    return listing.split(/\r?\n/).filter(line => line.startsWith("worktree ")).map(line => path.resolve(line.slice("worktree ".length)));
+  } catch {
+    return undefined;
+  }
+}
+
+async function branchExists(repository: string, branch: string, signal?: AbortSignal): Promise<boolean> {
+  try { return Boolean((await git(repository, ["branch", "--list", branch], signal)).trim()); }
+  catch { return true; } // Unknown side effect: fail closed and preserve for reconciliation.
+}
+
+/**
+ * A failed/cancelled receipt can self-heal only when both filesystem and Git
+ * prove that worktree creation never landed (no directory, no registered
+ * worktree path, no branch). Anything else remains an uncertain operation.
+ */
+async function receiptHasNoGitSideEffects(
+  receipt: Pick<WorktreeWorkspace, "repository" | "root" | "branch">,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (await pathExists(receipt.root)) return false;
+  const listed = await worktreeListPaths(receipt.repository, signal);
+  if (listed === undefined) return false;
+  if (listed.some(candidate => canonicalPathKey(candidate) === canonicalPathKey(receipt.root))) return false;
+  return !(await branchExists(receipt.repository, receipt.branch, signal));
+}
+
+export interface CleanupSubagentWorktreeOptions {
+  /** Explicitly discard uncommitted changes/unmerged commits and force metadata cleanup. */
+  force?: boolean;
+  /** Defaults to safe branch deletion; force also permits -D when needed. */
+  deleteBranch?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface CleanupSubagentWorktreeResult {
+  removedRoot: boolean;
+  deletedBranch: boolean;
+  removedAllocation: boolean;
+}
+
+/**
+ * Remove one worktree after confirming it contains no unmerged work unless
+ * `force` is explicit. Clean, empty worktrees and their temporary branches are
+ * collected; dirty worktrees and commits beyond baseCommit are retained by
+ * default for parent/user review.
+ */
+export async function cleanupSubagentWorktree(
+  workspace: WorktreeWorkspace,
+  options: CleanupSubagentWorktreeOptions = {},
+): Promise<CleanupSubagentWorktreeResult> {
+  const signal = options.signal;
+  signal?.throwIfAborted();
+  if (workspace.kind !== "worktree") throw new Error("Expected a worktree workspace");
+  const rootExists = await pathExists(workspace.root);
+  let dirty = false;
+  let unmerged = false;
+  if (rootExists) {
+    dirty = Boolean((await git(workspace.root, ["status", "--porcelain=v1", "--untracked-files=all"], signal)).trim());
+  }
+  if (await branchExists(workspace.repository, workspace.branch, signal)) {
+    try {
+      const count = Number(await git(workspace.repository, ["rev-list", "--count", `${workspace.baseCommit}..${workspace.branch}`], signal));
+      unmerged = Number.isFinite(count) && count > 0;
+    } catch {
+      unmerged = true;
+    }
+  }
+  if ((dirty || unmerged) && !options.force) {
+    const why = dirty && unmerged ? "uncommitted changes and unmerged commits"
+      : dirty ? "uncommitted changes" : "unmerged commits";
+    throw new Error(`Subagent worktree retained because it has ${why}: ${workspace.root}`);
+  }
+
+  let removedRoot = false;
+  if (rootExists) {
+    try {
+      await git(workspace.repository, ["worktree", "remove", ...(options.force ? ["--force"] : []), "--", workspace.root], signal);
+    } catch (error) {
+      if (!options.force) throw error;
+      await rm(workspace.root, { recursive: true, force: true });
+      await git(workspace.repository, ["worktree", "prune"], signal).catch(() => undefined);
+    }
+    removedRoot = !(await pathExists(workspace.root));
+  } else {
+    await git(workspace.repository, ["worktree", "prune"], signal).catch(() => undefined);
+  }
+
+  let deletedBranch = false;
+  if (options.deleteBranch !== false && await branchExists(workspace.repository, workspace.branch, signal)) {
+    try {
+      await git(workspace.repository, ["branch", options.force ? "-D" : "-d", "--", workspace.branch], signal);
+      deletedBranch = true;
+    } catch (error) {
+      if (options.force) throw error;
+      // A branch with no commits beyond baseCommit is empty even if `-d`
+      // cannot prove merge status against a moved repository HEAD.
+      if (!unmerged) {
+        try { await git(workspace.repository, ["branch", "-D", "--", workspace.branch], signal); deletedBranch = true; }
+        catch { deletedBranch = false; }
+      }
+    }
+  }
+
+  let removedAllocation = false;
+  const allocation = path.dirname(workspace.root);
+  const receiptParent = path.dirname(workspace.receiptPath);
+  if (path.basename(workspace.root) === "worktree" && canonicalPathKey(allocation) === canonicalPathKey(receiptParent)) {
+    await rm(allocation, { recursive: true, force: true });
+    removedAllocation = !(await pathExists(allocation));
+  } else {
+    await rm(workspace.receiptPath, { force: true });
+  }
+  return { removedRoot, deletedBranch, removedAllocation };
+}
+
+/**
+ * Retention-window GC for subagent worktrees. Stale allocations (including
+ * failed/cancelled residuals) are force-removed only after the configured
+ * window; merged/dirty review material inside the window is untouched.
+ */
+export async function pruneStaleSubagentWorktrees(
+  baseDir: string,
+  maxAgeMs = 7 * 24 * 60 * 60 * 1000,
+  options: { signal?: AbortSignal; now?: () => number } = {},
+): Promise<{ removed: string[]; retained: string[] }> {
+  const removed: string[] = [];
+  const retained: string[] = [];
+  const base = await realpath(baseDir).catch(() => undefined);
+  if (!base) return { removed, retained };
+  const now = options.now?.() ?? Date.now();
+  let entries;
+  try { entries = await readdir(base, { withFileTypes: true }); }
+  catch { return { removed, retained }; }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !(entry.name.startsWith("durable-") || entry.name.startsWith("subagent-"))) continue;
+    const allocation = path.join(base, entry.name);
+    const receiptPath = path.join(allocation, "receipt.json");
+    let receipt: (WorkspaceReceipt & { sourceCwd?: string }) | undefined;
+    try { receipt = JSON.parse(await readFile(receiptPath, "utf8")) as WorkspaceReceipt; }
+    catch { continue; }
+    if (!receipt || typeof receipt !== "object" || typeof receipt.root !== "string" || typeof receipt.cwd !== "string"
+      || typeof receipt.repository !== "string" || typeof receipt.baseCommit !== "string" || typeof receipt.branch !== "string") {
+      retained.push(allocation); continue;
+    }
+    const expectedRoot = path.join(allocation, "worktree");
+    if (canonicalPathKey(receipt.root) !== canonicalPathKey(expectedRoot)) { retained.push(allocation); continue; }
+    let mtime = 0;
+    try { mtime = (await stat(receiptPath)).mtimeMs; } catch { retained.push(allocation); continue; }
+    if (now - mtime < maxAgeMs) { retained.push(allocation); continue; }
+    try {
+      await cleanupSubagentWorktree({
+        kind: "worktree", cwd: receipt.cwd, root: receipt.root, repository: receipt.repository,
+        baseCommit: receipt.baseCommit, branch: receipt.branch, receiptPath,
+      }, { force: true, deleteBranch: true, signal: options.signal });
+      removed.push(allocation);
+    } catch {
+      retained.push(allocation);
+    }
+  }
+  return { removed, retained };
+}
+
 export async function prepareSubagentWorkspace(options: PrepareSubagentWorkspaceOptions): Promise<PreparedSubagentWorkspace> {
   const { signal } = options;
   signal?.throwIfAborted();
@@ -182,18 +356,26 @@ export async function prepareSubagentWorkspace(options: PrepareSubagentWorkspace
         || !("baseCommit" in saved) || typeof saved.baseCommit !== "string"
         || !("branch" in saved) || typeof saved.branch !== "string"
         || !("state" in saved)) throw new Error(`Invalid subagent workspace receipt: ${receiptPath}`);
-      if (saved.state !== "ready") {
-        // An interrupted git operation is a side effect with an uncertain outcome. Never repeat it.
-        throw new Error(`Subagent workspace provisioning needs reconciliation: ${receiptPath} (${String(saved.state)})`);
+      const savedReceipt = saved as WorkspaceReceipt;
+      if (savedReceipt.state !== "ready") {
+        const settledFailure = savedReceipt.state === "failed" || savedReceipt.state === "cancelled";
+        if (!settledFailure || !await receiptHasNoGitSideEffects(savedReceipt, signal)) {
+          // An interrupted git operation is a side effect with an uncertain outcome. Never repeat it.
+          throw new Error(`Subagent workspace provisioning needs reconciliation: ${receiptPath} (${String(savedReceipt.state)})`);
+        }
+        // Both the worktree directory and Git registration/branch are absent:
+        // this is a residual receipt from a pre-git failure, safe to recreate.
+        await rm(receiptPath, { force: true });
+      } else {
+        if (canonicalPathKey(await realpath(savedReceipt.root)) !== canonicalPathKey(savedReceipt.root)
+          || canonicalPathKey(await realpath(savedReceipt.cwd)) !== canonicalPathKey(savedReceipt.cwd)) {
+          throw new Error(`Subagent workspace path changed: ${receiptPath}`);
+        }
+        if (canonicalPathKey(path.resolve(await git(savedReceipt.cwd, ["rev-parse", "--show-toplevel"], signal))) !== canonicalPathKey(savedReceipt.root)) {
+          throw new Error(`Subagent workspace no longer belongs to its receipt: ${receiptPath}`);
+        }
+        return { kind: "worktree", cwd: savedReceipt.cwd, root: savedReceipt.root, repository, baseCommit: savedReceipt.baseCommit, branch: savedReceipt.branch, receiptPath };
       }
-      if (canonicalPathKey(await realpath(saved.root)) !== canonicalPathKey(saved.root)
-        || canonicalPathKey(await realpath(saved.cwd)) !== canonicalPathKey(saved.cwd)) {
-        throw new Error(`Subagent workspace path changed: ${receiptPath}`);
-      }
-      if (canonicalPathKey(path.resolve(await git(saved.cwd, ["rev-parse", "--show-toplevel"], signal))) !== canonicalPathKey(saved.root)) {
-        throw new Error(`Subagent workspace no longer belongs to its receipt: ${receiptPath}`);
-      }
-      return { kind: "worktree", cwd: saved.cwd, root: saved.root, repository, baseCommit: saved.baseCommit, branch: saved.branch, receiptPath };
     }
   }
   if (await git(repository, ["status", "--porcelain=v1", "--untracked-files=all"], signal)) {

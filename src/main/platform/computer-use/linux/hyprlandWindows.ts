@@ -163,18 +163,34 @@ export function createHyprlandDesktop(runner: HyprctlRunner = createHyprctlRunne
   };
 }
 
-const findWindowLua = (address: string) => `local target = nil\nfor _, w in ipairs(hl.get_windows()) do\n  if string.lower(tostring(w.address)) == "${addressOrThrow(address)}" then target = w end\nend\nif target == nil then return "missing" end`;
-export function buildMoveScript(address: string, x: number, y: number): string {
-  return `${findWindowLua(address)}\nif not target.floating then hl.dispatch(hl.dsp.window.float({window = target, action = "set"})) end\nhl.dispatch(hl.dsp.window.move({window = target, x = ${Math.round(finiteNumber(x, "windowX"))}, y = ${Math.round(finiteNumber(y, "windowY"))}}))\nreturn "moved"`;
+function expectedPidBind(expectedPid?: number): string {
+  if (expectedPid === undefined) return "    target = w";
+  if (!Number.isSafeInteger(expectedPid) || expectedPid <= 0) throw new ComputerUseError("HOST_PROTOCOL_ERROR", "expectedPid 必须是正整数");
+  return `    if tonumber(w.pid) == ${expectedPid} then target = w end`;
 }
-export function buildResizeScript(address: string, width: number, height: number): string {
+const findWindowLua = (address: string, expectedPid?: number) => `local found = false
+local target = nil
+for _, w in ipairs(hl.get_windows()) do
+  if string.lower(tostring(w.address)) == "${addressOrThrow(address)}" then
+    found = true
+${expectedPidBind(expectedPid)}
+  end
+end
+if target == nil then
+  if found then return "changed" end
+  return "missing"
+end`;
+export function buildMoveScript(address: string, x: number, y: number, expectedPid?: number): string {
+  return `${findWindowLua(address, expectedPid)}\nif not target.floating then hl.dispatch(hl.dsp.window.float({window = target, action = "set"})) end\nhl.dispatch(hl.dsp.window.move({window = target, x = ${Math.round(finiteNumber(x, "windowX"))}, y = ${Math.round(finiteNumber(y, "windowY"))}}))\nreturn "moved"`;
+}
+export function buildResizeScript(address: string, width: number, height: number, expectedPid?: number): string {
   finiteNumber(width, "windowWidth"); finiteNumber(height, "windowHeight");
   if (width < 1 || height < 1) throw new ComputerUseError("HOST_PROTOCOL_ERROR", "窗口宽高必须大于零");
-  return `${findWindowLua(address)}\nif not target.floating then hl.dispatch(hl.dsp.window.float({window = target, action = "set"})) end\nhl.dispatch(hl.dsp.window.resize({window = target, x = ${Math.round(width)}, y = ${Math.round(height)}}))\nreturn "resized"`;
+  return `${findWindowLua(address, expectedPid)}\nif not target.floating then hl.dispatch(hl.dsp.window.float({window = target, action = "set"})) end\nhl.dispatch(hl.dsp.window.resize({window = target, x = ${Math.round(width)}, y = ${Math.round(height)}}))\nreturn "resized"`;
 }
 export interface HyprlandWindowRect { x: number; y: number; width: number; height: number; floating: boolean }
-export function buildReadGeometryScript(address: string): string {
-  return `${findWindowLua(address)}\nreturn tostring(target.at.x) .. "," .. tostring(target.at.y) .. "," .. tostring(target.size.x) .. "," .. tostring(target.size.y) .. "," .. tostring(target.floating)`;
+export function buildReadGeometryScript(address: string, expectedPid?: number): string {
+  return `${findWindowLua(address, expectedPid)}\nreturn tostring(target.at.x) .. "," .. tostring(target.at.y) .. "," .. tostring(target.size.x) .. "," .. tostring(target.size.y) .. "," .. tostring(target.floating)`;
 }
 export function parseGeometry(raw: string): HyprlandWindowRect | undefined {
   const parts = raw.trim().split(",");
@@ -183,18 +199,48 @@ export function parseGeometry(raw: string): HyprlandWindowRect | undefined {
   return [x, y, width, height].every(Number.isFinite) && width > 0 && height > 0 ? { x, y, width, height, floating: parts[4].trim() === "true" } : undefined;
 }
 export interface HyprlandWindowControl {
-  move(handle: string, x: number, y: number, signal?: AbortSignal): Promise<HyprlandWindowRect | undefined>;
-  resize(handle: string, width: number, height: number, signal?: AbortSignal): Promise<HyprlandWindowRect | undefined>;
-  geometry(handle: string, signal?: AbortSignal): Promise<HyprlandWindowRect | undefined>;
+  move(handle: string, x: number, y: number, signal?: AbortSignal, expected?: WindowInfo): Promise<HyprlandWindowRect | undefined>;
+  resize(handle: string, width: number, height: number, signal?: AbortSignal, expected?: WindowInfo): Promise<HyprlandWindowRect | undefined>;
+  geometry(handle: string, signal?: AbortSignal, expected?: WindowInfo): Promise<HyprlandWindowRect | undefined>;
 }
-export function createHyprlandWindowControl(runner: HyprctlRunner = createHyprctlRunner()): HyprlandWindowControl {
-  const geometry = async (handle: string, signal?: AbortSignal) => parseGeometry(await runner(["repl", buildReadGeometryScript(addressOrThrow(handle))], signal));
-  const apply = async (handle: string, script: string, signal?: AbortSignal) => {
+export function createHyprlandWindowControl(
+  runner: HyprctlRunner = createHyprctlRunner(),
+  options: { desktop?: HyprlandDesktop } = {},
+): HyprlandWindowControl {
+  const assertExpected = async (handle: string, expected: WindowInfo | undefined, signal?: AbortSignal): Promise<void> => {
+    if (!expected) return;
+    if (expected.handle !== handle) throw new ComputerUseError("TARGET_CHANGED", "窗口控制目标与预期句柄不一致");
+    if (!options.desktop) return;
+    // Going through desktop.snapshot() also runs the compositor capability
+    // probe and verifies the full lifecycle token, not just the reused address.
+    const snapshot = await options.desktop.snapshot(signal);
+    const current = snapshot.windows.find(window => window.handle === handle);
+    if (!current || !sameWindowIdentity(expected, current)) {
+      throw new ComputerUseError("TARGET_CHANGED", "窗口控制前目标已关闭、重建或句柄被复用");
+    }
+  };
+  const geometry = async (handle: string, signal?: AbortSignal, expected?: WindowInfo) => {
+    const response = (await runner(["repl", buildReadGeometryScript(addressOrThrow(handle), expected?.processId)], signal)).trim();
+    if (response === "changed") throw new ComputerUseError("TARGET_CHANGED", "目标窗口 pid 与预期不符");
+    if (response === "missing") return undefined;
+    return parseGeometry(response);
+  };
+  const apply = async (handle: string, expected: WindowInfo | undefined, script: string, signal?: AbortSignal) => {
     throwIfCancelled(signal);
+    await assertExpected(handle, expected, signal);
     const response = (await runner(["repl", script], signal)).trim();
     if (response === "missing") throw new ComputerUseError("WINDOW_NOT_FOUND", "Hyprland 目标窗口已关闭");
+    if (response === "changed") throw new ComputerUseError("TARGET_CHANGED", "目标窗口 pid 与预期不符");
     if (!/^(moved|resized)$/.test(response)) throw new ComputerUseError("HOST_PROTOCOL_ERROR", "窗口操作没有获得 Hyprland 确认", { response, executionUnknown: true });
-    return geometry(handle, signal).catch(() => undefined);
+    await assertExpected(handle, expected, signal);
+    return geometry(handle, signal, expected).catch((error: unknown) => {
+      if (error instanceof ComputerUseError && error.code === "TARGET_CHANGED") throw error;
+      return undefined;
+    });
   };
-  return { geometry, move: (h, x, y, s) => apply(h, buildMoveScript(h, x, y), s), resize: (h, w, hgt, s) => apply(h, buildResizeScript(h, w, hgt), s) };
+  return {
+    geometry,
+    move: (h, x, y, s, expected) => apply(h, expected, buildMoveScript(h, x, y, expected?.processId), s),
+    resize: (h, w, hgt, s, expected) => apply(h, expected, buildResizeScript(h, w, hgt, expected?.processId), s),
+  };
 }

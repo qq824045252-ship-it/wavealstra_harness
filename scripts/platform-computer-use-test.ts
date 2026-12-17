@@ -403,6 +403,25 @@ await check("YdotoolInput rejects missing input dependencies before any event", 
   await assert.rejects(() => input.setButtonHeld("left", "down"), /ydotool/);
 });
 
+await check("YdotoolInput probes ydotoold before the first input and fails closed with executed:false", async () => {
+  const failedCalls: string[][] = [];
+  const failing = new YdotoolInput({ available: () => true, probeBeforeInput: true, runner: async args => {
+    failedCalls.push([...args]);
+    if (args[0] === "debug") throw new ComputerUseError("HOST_UNAVAILABLE", "failed to connect to ydotoold", { executed: false });
+  } });
+  await assert.rejects(() => failing.setKeysHeld("Ctrl", true), (error: unknown) => {
+    assert.ok(error instanceof ComputerUseError);
+    assert.equal(error.code, "HOST_UNAVAILABLE");
+    assert.equal((error.details as { executed?: unknown } | undefined)?.executed, false);
+    return true;
+  });
+  assert.deepEqual(failedCalls, [["debug"]], "no key event may be emitted after a failed daemon probe");
+
+  const calls: string[][] = [];
+  const healthy = new YdotoolInput({ available: () => true, probeBeforeInput: true, runner: async args => { calls.push([...args]); } });
+  await healthy.setKeysHeld("Ctrl", true);
+  assert.deepEqual(calls, [["debug"], ["key", "29:1"]], "daemon probe must precede the first key event");
+});
 await check("phasePresentation maps every phase to a distinct hyprctl notify colour", () => {
   const phases = ["observing", "acting", "verifying", "waiting", "recovering", "completed", "failed"] as const;
   const seen = new Set<string>();
