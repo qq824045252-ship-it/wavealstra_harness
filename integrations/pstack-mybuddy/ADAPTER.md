@@ -103,7 +103,10 @@ Follow the authoring flow with these MyBuddy changes:
 
 ## show-me-your-work
 
-Use `multi_model_consult` or a subagent on a different configured provider when one exists. If only one provider/model is configured in MyBuddy, run a fresh reviewer subagent on that model and write the Attention line as `reviewed by <model> (single-model fallback; no second vendor is configured)`. Never invent a second vendor. The TSV format, evidence audit, and Attention flags still apply.
+Read `~/.mybuddy/models.json` (and the enabled models in `~/.mybuddy/settings.json`). Pick a reviewer model from a different vendor family than the working model, for example:
+- working model `magpie/openkodo/deepseek-...` → reviewer `magpie/openkodo/claude-haiku-5-5` or another `claude-*` / `gpt-*` model listed there.
+
+Spawn a fresh read-only `subagent` with the exact reviewer reference in `model`, for example `model: "magpie/openkodo/claude-haiku-5-5"`. Have it read the TSV trail and the conversation evidence and return flags. In the final Attention section, write `reviewed by <reviewer model>`. If only one vendor family is configured, run a fresh reviewer subagent on that model and write `reviewed by <model> (single-model fallback; no second vendor is configured)`. Never invent another vendor. The TSV format, evidence audit, and Attention flags still apply.
 
 ## Paths
 
@@ -128,7 +131,7 @@ When a step needs one of these, use the MyBuddy equivalent when the current task
 | `/loop` | Continue in the current turn, or use `automation_exec` when authorized; do not call a Cursor `/loop` command. |
 | `/automate` | Use MyBuddy's `skill_authoring_assess` and `skill_authoring_create` (or a reviewed `SKILL.md` package under the MyBuddy skill directory) when authorized. |
 | `cursor-team-kit` skills (`/deslop`, `control-ui`, `control-cli`, etc.) | Not bundled in this pstack pack. Use pstack's `unslop` / `no-prose` for prose work; skip a missing external skill with the one-line note. |
-| Cursor bugbot/automation editor handoffs in `make-bot-ui` | There is no Cursor routine/editor. Build the local page/server only when authorized; report the missing Cursor routine handoff instead of inventing one. |
+| Cursor bugbot/automation editor handoffs in `make-bot-ui` | `make-bot-ui` is not shipped in the MyBuddy pack because it requires Cursor Routines (`update_state`), `SendToUser secret-request`, and a Cursor webhook routine with no MyBuddy equivalent. If the user asks for it, report that it is unavailable in MyBuddy; do not invent a Cursor routine or fake a webhook. |
 
 ## Scripts and external tools
 

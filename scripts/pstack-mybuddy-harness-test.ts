@@ -30,15 +30,16 @@ try {
   const service = new SkillsService();
   const resolved = service.resolveRuntimeSkills(root, [skillsRoot]);
   const ids = resolved.dtos.map((skill) => skill.id);
-  assert.equal(resolved.dtos.length, 60, "builtin pstack pack must expose all 60 official skills");
-  assert.equal(new Set(ids).size, 60, "builtin pstack skill ids must be unique");
+  assert.equal(resolved.dtos.length, 59, "builtin pstack pack must expose the 59 shipped skills");
+  assert.equal(new Set(ids).size, 59, "builtin pstack skill ids must be unique");
   assert.equal(ids.filter((id) => id.startsWith("principle-")).length, 24, "24 principle skills expected");
-  assert.equal(ids.filter((id) => !id.startsWith("principle-")).length, 36, "36 command skills expected");
+  assert.equal(ids.filter((id) => !id.startsWith("principle-")).length, 35, "35 command skills expected (make-bot-ui removed)");
   assert(resolved.dtos.every((skill) => skill.enabled), "every builtin pstack skill must be model-invocable in MyBuddy");
   assert(resolved.dtos.every((skill) => skill.filePath?.startsWith(skillsRoot + sep)), "skills must resolve from the bundled pack");
   for (const id of ["poteto-mode", "poteto-help", "setup-pstack", "statechart", "bro", "principle-prove-it-works"]) {
     assert(ids.includes(id), `builtin pstack missing ${id}`);
   }
+  assert(!ids.includes("make-bot-ui"), "Cursor-only make-bot-ui must not be shipped in the MyBuddy pack");
 
   // Generated pack must keep local Markdown links resolvable.
   const markdownFiles = walkFiles(packRoot).filter((file) => file.endsWith(".md"));
@@ -84,7 +85,7 @@ try {
     const linkAt = text.indexOf(adapterLink);
     assert(h1 >= 0 && linkAt > h1, `${name} adapter link must appear after its H1`);
   }
-  assert(cursorAdaptedSkills >= 16, `expected at least 16 Cursor-dependent skills to be adapted, got ${cursorAdaptedSkills}`);
+  assert(cursorAdaptedSkills >= 15, `expected adapted Cursor-dependent skills, got ${cursorAdaptedSkills}`);
 
   // Source provenance and runtime scripts must be present in the pack.
   const source = readFileSync(join(packRoot, "SOURCE.md"), "utf8");
@@ -105,7 +106,7 @@ try {
 
   console.log(JSON.stringify({
     skills: resolved.dtos.length,
-    commands: 36,
+    commands: 35,
     principles: 24,
     markdownFiles: markdownFiles.length,
     linksChecked,

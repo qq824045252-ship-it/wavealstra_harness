@@ -21,6 +21,8 @@ const OFFICIAL_REPO = "https://github.com/cursor/plugins";
 const ADAPTER_SOURCE = "integrations/pstack-mybuddy/ADAPTER.md";
 const SKIPPED_DIRS = new Set(["node_modules", ".git"]);
 const SKIPPED_FILES = new Set([".DS_Store", ".poteto-mode-tools-install-key"]);
+// Cursor Routines/webhook skill with no MyBuddy equivalent; excluded from the MyBuddy pack.
+const SKIPPED_SKILLS = new Set(["make-bot-ui"]);
 const SKIPPED_SKILL_SUBDIRS = new Set(["statechart/scripts/test"]);
 const ADAPTER_LINE = "In MyBuddy, read [the MyBuddy adapter](../../docs/harness/mybuddy.md) once per session before you follow this skill. It maps Cursor tools, subagent fields, model names, and paths to MyBuddy.";
 
@@ -83,7 +85,7 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
 let copiedFiles = 0;
-copiedFiles += copyTree("skills", (rel) => !isSkippedSkillPath(rel));
+copiedFiles += copyTree("skills", (rel) => !SKIPPED_SKILLS.has(rel.split("/")[0]) && !isSkippedSkillPath(rel));
 copiedFiles += copyTree("docs");
 copiedFiles += copyTree("agents");
 for (const name of ["README.md", "LICENSE", "plugin.json"]) {
@@ -99,7 +101,9 @@ writeFileSync(join(out, "docs", "harness", "mybuddy.md"), readFileSync(adapterSo
 copiedFiles += 1;
 
 const plugin = JSON.parse(readFileSync(join(source, "plugin.json"), "utf8"));
-const skillDirs = readdirSync(join(out, "skills")).filter((name) => existsSync(join(out, "skills", name, "SKILL.md"))).sort();
+const skillDirs = readdirSync(join(out, "skills"))
+  .filter((name) => !SKIPPED_SKILLS.has(name) && existsSync(join(out, "skills", name, "SKILL.md")))
+  .sort();
 
 function markdownFiles(dir) {
   return walk(dir).filter((rel) => rel.endsWith(".md"));
@@ -192,11 +196,14 @@ const sourceDoc = `# Official pstack snapshot for MyBuddy
 
 ## MyBuddy harness changes
 
-- The 60 official skills are included with references, playbooks, docs, agents and runtime scripts.
-- Omitted from the generated tree: \`skills/statechart/scripts/test\` (test corpus), \`node_modules\` (never tracked), and
-  the Cursor-specific \`automations/benny\` pack (3 dormant automation skills outside the regular skill root).
+- The official pstack pack has 60 skills; ${skillDirs.length} are shipped in this MyBuddy tree, with references,
+  playbooks, docs, agents and runtime scripts.
+- \`skills/make-bot-ui\` is omitted in MyBuddy because it requires Cursor Routines (\`update_state\`),
+  \`SendToUser secret-request\`, and a Cursor webhook routine that have no MyBuddy equivalent.
+- Also omitted from the generated tree: \`skills/statechart/scripts/test\` (test corpus), \`node_modules\` (never tracked),
+  and the Cursor-specific \`automations/benny\` pack (3 dormant automation skills outside the regular skill root).
 - Removed \`disable-model-invocation: true\` from ${disabledFlagsRemoved} SKILL.md files so MyBuddy exposes all
-  ${skillDirs.length} skills as ordinary pure skills without a Tag.
+  ${skillDirs.length} shipped skills as ordinary pure skills without a Tag.
 - Added the MyBuddy adapter pointer after the H1 in ${adaptedSkills} skills and ${adaptedAgents} agent reference docs
   that use Cursor names: ${adaptedSkillNames.join(", ")}.
 - Added \`docs/harness/mybuddy.md\` (copied from \`${ADAPTER_SOURCE}\`), mapping Cursor tools, subagent fields,

@@ -2,8 +2,9 @@
 
 MyBuddy ships the official `cursor/plugins/pstack` pack as pure skills under
 [`builtin-skills/pstack/`](../../builtin-skills/pstack/). `AgentService` mounts
-`builtin-skills/pstack/skills` alongside the built-in `mybuddy` guide, so all 60 official
-skills (36 commands + 24 principles) are available without a Tag or Cursor runtime.
+`builtin-skills/pstack/skills` alongside the built-in `mybuddy` guide, so the 59 shipped
+official skills (35 commands + 24 principles) are available without a Tag or Cursor runtime.
+`make-bot-ui` is intentionally excluded because it depends on Cursor Routines/webhooks that MyBuddy does not provide.
 
 - Official source: `https://github.com/cursor/plugins/tree/21fd23b108e61ccfbc99f48a07a3168dbec8e052/pstack`
 - pstack version: `0.15.51` (MIT, Lauren Tan)

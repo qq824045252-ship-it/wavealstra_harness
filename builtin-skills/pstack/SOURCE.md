@@ -8,16 +8,19 @@
 
 ## MyBuddy harness changes
 
-- The 60 official skills are included with references, playbooks, docs, agents and runtime scripts.
-- Omitted from the generated tree: `skills/statechart/scripts/test` (test corpus), `node_modules` (never tracked), and
-  the Cursor-specific `automations/benny` pack (3 dormant automation skills outside the regular skill root).
-- Removed `disable-model-invocation: true` from 59 SKILL.md files so MyBuddy exposes all
-  60 skills as ordinary pure skills without a Tag.
-- Added the MyBuddy adapter pointer after the H1 in 17 skills and 2 agent reference docs
-  that use Cursor names: arena, automate-me, create-verification-skill, figure-it-out, how, interrogate, maintain-verification-skill, make-bot-ui, no-comments, no-prose, poteto-help, poteto-mode, recall, reflect, setup-pstack, show-me-your-work, swarm.
+- The official pstack pack has 60 skills; 59 are shipped in this MyBuddy tree, with references,
+  playbooks, docs, agents and runtime scripts.
+- `skills/make-bot-ui` is omitted in MyBuddy because it requires Cursor Routines (`update_state`),
+  `SendToUser secret-request`, and a Cursor webhook routine that have no MyBuddy equivalent.
+- Also omitted from the generated tree: `skills/statechart/scripts/test` (test corpus), `node_modules` (never tracked),
+  and the Cursor-specific `automations/benny` pack (3 dormant automation skills outside the regular skill root).
+- Removed `disable-model-invocation: true` from 58 SKILL.md files so MyBuddy exposes all
+  59 shipped skills as ordinary pure skills without a Tag.
+- Added the MyBuddy adapter pointer after the H1 in 16 skills and 2 agent reference docs
+  that use Cursor names: arena, automate-me, create-verification-skill, figure-it-out, how, interrogate, maintain-verification-skill, no-comments, no-prose, poteto-help, poteto-mode, recall, reflect, setup-pstack, show-me-your-work, swarm.
 - Added `docs/harness/mybuddy.md` (copied from `integrations/pstack-mybuddy/ADAPTER.md`), mapping Cursor tools, subagent fields,
   model slugs, paths and Cursor-only features to MyBuddy.
-- Rewrote 4 relative links whose targets are not shipped in this tree to the exact pinned official commit.
+- Rewrote 7 relative links whose targets are not shipped in this tree to the exact pinned official commit.
 - Official bodies, scripts and references are otherwise unchanged.
 
 Do not edit generated files directly. Edit `integrations/pstack-mybuddy/ADAPTER.md` or the generator, then regenerate from a pinned
