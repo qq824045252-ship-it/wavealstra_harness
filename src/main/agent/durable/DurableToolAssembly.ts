@@ -17,7 +17,7 @@ import { resolveDurableExecutionCwd } from "./DurableSubagents";
  * （两个 Tag 都生效），Linux/macOS 复用 CodingTools 自带的 bash。
  * 平台判定见 `platform/shell-tools.ts`（业务侧不再直接判断 process.platform）。
  */
-export function codingTools(directory: string, readonlyShell?: () => boolean): ToolRegistration[] {
+export function codingTools(directory: string): ToolRegistration[] {
   // Pi 1.8：read 自己用 ImageProcessor 处理图片（流式解码、EXIF 摆正、BMP→PNG、按模型上限缩放），
   // 取代原先「先让 read 报 unsupported_image，再手写重读一遍文件 + Photon resizeImage」的补偿。
   const read = createReadTool({ images: getPiImageProcessor() });

@@ -829,12 +829,12 @@ export class ArtifactService {
     }
     const target = this.workspaceTarget(id);
     if (!target) return null;
-    // 只有 renderer IPC（inline）走协议 URL；main 内部的 PromptContext / Gadget /
+    // 只有 renderer IPC（inline）走协议 URL；main 内部的 PromptContext /
     // 预览宿主仍按旧契约拿 data URI，避免改变喂给模型或其它服务的内容语义。
     const inlineImage = Boolean(options?.inline) && INLINE_IMAGE_EXTENSIONS.has(extname(target).toLowerCase());
     // SVG / 文本 / Office 走原契约（content 是文本或 data URI）；位图一律不生成 base64
     const preview = await previewWorkspaceFile(target, {
-      // main 内部调用方（PromptContext/Gadget/预览宿主）不需要缩略图，别让它们等 resize
+      // main 内部调用方（PromptContext/预览宿主）不需要缩略图，别让它们等 resize
       thumbnail: Boolean(options?.inline),
       inlineImage,
     });

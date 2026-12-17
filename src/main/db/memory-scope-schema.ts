@@ -51,7 +51,7 @@ export function attachReliableLegacyWorkScopes(db: Database.Database): void {
     const migrationKey = 'migration:legacy-work-scopes:v1';
     db.prepare("INSERT OR IGNORE INTO memory_capture_receipts(source_key,memory_id,content_hash,updated_at) VALUES(?,'','',?)").run(migrationKey,Date.now());
     const cutoff = (db.prepare("SELECT updated_at FROM memory_capture_receipts WHERE source_key=?").get(migrationKey) as {updated_at:number}).updated_at;
-    // Record the first-install cutoff even before WorkService creates its tables.
+    // Record the first-install cutoff even before optional legacy work tables are inspected.
     // Reopening a fresh database must not introduce a later migration boundary.
     for (const table of ['works', 'work_execution_bindings']) {
       if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) return;

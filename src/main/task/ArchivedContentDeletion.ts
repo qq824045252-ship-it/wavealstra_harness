@@ -58,7 +58,7 @@ export class ArchivedContentDeletion {
       selectedSubtrees.set(id, visited);
     }
     // A tree with owned documents is protected as a whole. Decide this before trashing
-    // any task or deleting any Gadget, so a rejected workspace purge cannot lose its children.
+    // any task or deleting legacy child resources, so a rejected workspace purge cannot lose its children.
     const protectedSpaces = new Set<string>();
     const materialFailures = new Set<string>();
     const spacesWithMaterials = new Set([...selectedSpaces].filter((id) => db.hasWorkspaceOwnedMaterials(id)));

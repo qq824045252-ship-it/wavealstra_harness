@@ -294,11 +294,11 @@ export function botExtension(
   };
   const tools = [...native].map(tool => {
     let guarded: ToolRegistration = tool;
-    if (tool.name === OFFICE_USE_TOOLS.documentCreate && options.isDotsWorkerInput) guarded = { ...tool, execute: async (args, api, context) => {
+    if (tool.name === OFFICE_USE_TOOLS.documentCreate) guarded = { ...tool, execute: async (args, api, context) => {
       const result = await tool.execute(args, api, context);
       if ("kind" in result) return result;
       const detail = result.details;
-      if (!result.isError && dotsToolOwners.has(api.taskId) && detail && typeof detail === "object" && !Array.isArray(detail) &&
+      if (!result.isError && detail && typeof detail === "object" && !Array.isArray(detail) &&
         detail.status === "created" && typeof detail.path === "string") {
         await registerNativeMutation(detail.path, api, context, options.directory, true);
       }

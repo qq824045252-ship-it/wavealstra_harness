@@ -108,7 +108,7 @@ export function retireWorkEffectBlockers(db: Database.Database, now = Date.now()
       affectedWorks.add(blocker.work_id);
     }
   }
-  // Optional tables are initialized by WorkService, and may not exist on first boot.
+  // Optional legacy work tables may not exist on first boot.
   if (!["work_automatic_recovery", "work_continuation_plans", "works", "tasks", "work_execution_bindings", "work_blockers"]
     .every(table => has(db, table)) || !has(db, "work_dispatch_requests", "continuation_plan_id")
     || !has(db, "work_execution_bindings", "inbox_event_id")) return finish();

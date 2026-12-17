@@ -18,8 +18,6 @@ import { coalesceAssistantTurnMessages, reconcileLiveMessagesWithHistory, useRem
 import { DOTS_TASK_ID } from "../src/shared/dots";
 
 const modeProfiles = {
-  working: { labelZh: '日常办公', policy: { presets: [{ id: 'general-office', label: '通用办公', promptAddon: 'private prompt' }] } },
-  coding: { labelZh: '代码开发', policy: { presets: [{ id: 'custom-dev', label: '自定义开发', promptAddon: 'private prompt' }] } },
   general: { labelZh: '通用模式', policy: { presets: [{ id: 'native', label: '原生模式' }] } },
 };
 
@@ -424,7 +422,7 @@ try {
     assert.equal(savedTasks.size, beforeInvalid, 'invalid mode/tag must not create a task or invoke the runtime');
 
     // P0：readonly 任务、手机端未显式覆盖权限 → 不写回任务（权限保持 readonly），agent 收到 readonly
-    savedTasks.set("t-ro", { id: "t-ro", title: "RO", updatedAt: 1, permissionMode: "readonly", modelId: undefined, sessionFile: "s.jsonl", welcomeMode: "coding" });
+    savedTasks.set("t-ro", { id: "t-ro", title: "RO", updatedAt: 1, permissionMode: "readonly", modelId: undefined, sessionFile: "s.jsonl", welcomeMode: "general" });
     upsertCalls.length = 0;
     await commands.promptExisting("t-ro", { operationId: randomUUID(), text: "hi" });
     assert.equal(upsertCalls.length, 0, "未显式覆盖权限时必须保持任务 readonly，不得写回 default");
@@ -480,7 +478,7 @@ try {
     await cleanupRemoteUploads(retry.task.id, uploadsRoot);
 
     // P1：附件写盘失败时任务的模型/权限不得半提交（先附件后 upsert 的事务顺序）
-    savedTasks.set("t-ro", { id: "t-ro", title: "RO", updatedAt: 1, permissionMode: "readonly", modelId: undefined, sessionFile: "s.jsonl", welcomeMode: "coding" });
+    savedTasks.set("t-ro", { id: "t-ro", title: "RO", updatedAt: 1, permissionMode: "readonly", modelId: undefined, sessionFile: "s.jsonl", welcomeMode: "general" });
     const upsertsBefore = upsertCalls.length;
     await assert.rejects(
       () => commands.promptExisting("t-ro", { operationId: randomUUID(), text: "hi", permissionMode: "auto", attachments: [{ name: "big2.bin", data: Buffer.alloc(4 * 1024 * 1024 + 1).toString("base64") }] }),

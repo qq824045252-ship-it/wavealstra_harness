@@ -596,7 +596,7 @@ export class AppDatabase {
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         description TEXT,
-        kind TEXT NOT NULL CHECK (kind IN ('workspace', 'gadget', 'composite')),
+        kind TEXT NOT NULL CHECK (kind IN ('workspace', 'composite')),
         schema_version INTEGER NOT NULL CHECK (schema_version > 0),
         definition_json TEXT NOT NULL CHECK (json_valid(definition_json)),
         created_at INTEGER NOT NULL,

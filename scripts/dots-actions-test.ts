@@ -319,6 +319,18 @@ try {
   const status = await success({ action: "task", targetTaskId: task.id });
   assert.equal(status.status, "completed");
   assert.equal(status.progress, undefined, "completed tasks do not expose a waiting-input progress card");
+  const waitingProgressTask = "dots-waiting-progress";
+  db.upsertTask({ id: waitingProgressTask, title: "等待补充", spaceId: space.id, updatedAt: Date.now() });
+  db.connection.prepare("INSERT INTO dots_delegations(operation_id,task_id,source_message_id,title,status,text,files,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)")
+    .run("dots-input-waiting-progress", waitingProgressTask, "dots-user-waiting-progress", "等待补充", "blocked", "", "[]", Date.now(), Date.now());
+  try {
+    const waiting = await success({ action: "task", targetTaskId: waitingProgressTask });
+    assert.equal(waiting.status, "waiting_input");
+    assert.equal(waiting.progress.id, waitingProgressTask, "waiting_input tasks expose their progress card");
+  } finally {
+    db.connection.prepare("DELETE FROM dots_delegations WHERE operation_id=?").run("dots-input-waiting-progress");
+    db.deleteTask(waitingProgressTask);
+  }
   assert(status.messages.some((m: {text: string}) => m.text.includes("改为方案")));
   const execution = await success({ action: "task", targetTaskId: task.id, detail: "execution" });
   assert(execution.executionDiagnostics.tools.some((tool: {name: string; status: string}) => tool.name === "read" && tool.status === "completed"));

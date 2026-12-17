@@ -2,11 +2,12 @@ import type { LoadedMcpConfig, McpExposure, McpServerConfig } from '@earendil-wo
 import { existsSync } from 'node:fs';
 import type { McpFilterResult } from './McpModeFilter';
 
-const EXPOSURES = new Set<McpExposure>(['codemode', 'deferred', 'direct', 'hidden']);
+const EXPOSURES = new Set<McpExposure>(['deferred', 'direct', 'hidden']);
 /** Pi 1.8 protocol selection: `auto` tries `initialize` first, the stateless revision skips the handshake. */
 const PROTOCOLS = new Set<NonNullable<Extract<McpServerConfig, { url: string }>['protocol']>>(['auto', '2026-07-28']);
 function exposure(value: unknown): McpExposure | undefined {
-  if (value === 'codemode-deferred') return 'codemode'; // Pi 0.99.2 canonical alias
+  // Legacy Code Mode exposures remain readable but project as native deferred tools.
+  if (value === 'codemode' || value === 'codemode-deferred') return 'deferred';
   return typeof value === 'string' && EXPOSURES.has(value as McpExposure) ? value as McpExposure : undefined;
 }
 function protocol(value: unknown): NonNullable<Extract<McpServerConfig, { url: string }>['protocol']> | undefined {
@@ -32,7 +33,6 @@ function stringRecord(value: unknown): Record<string, string> | undefined {
 /** Product policy resolves once; Pi exclusively owns transport, discovery and invocation. */
 export function toNativeMcpConfig(filtered: McpFilterResult, source = 'mybuddy:resolved-session', _codeModeEnabled = false): LoadedMcpConfig {
   // Session projection only: never rewrite the user's persisted MCP exposure configuration.
-  const projectExposure = (value: McpExposure): McpExposure => value === 'codemode' ? 'deferred' : value;
   const servers: LoadedMcpConfig['servers'] = [];
   const errors: string[] = [];
   const names = Object.keys(filtered.config.mcpServers ?? {});
@@ -60,7 +60,7 @@ export function toNativeMcpConfig(filtered: McpFilterResult, source = 'mybuddy:r
         for (const [tool, value] of Object.entries(entry.toolExposure)) {
           const normalized = exposure(value);
           if (!normalized) throw new Error('invalid tool exposure: ' + tool);
-          toolExposure[tool] = projectExposure(normalized);
+          toolExposure[tool] = normalized;
         }
       }
       if (Array.isArray(entry.directTools)) for (const tool of entry.directTools) toolExposure[tool] ??= 'direct';
@@ -72,7 +72,7 @@ export function toNativeMcpConfig(filtered: McpFilterResult, source = 'mybuddy:r
       const common = {
         ...(typeof entry.description === 'string' ? { description: entry.description } : {}),
         enabled: entry.disabled !== true && entry.enabled !== false,
-        exposure: projectExposure(exposure(entry.exposure) ?? (entry.directTools === true ? 'direct' : 'deferred')),
+        exposure: exposure(entry.exposure) ?? (entry.directTools === true ? 'direct' : 'deferred'),
         ...(Object.keys(toolExposure).length ? { toolExposure } : {}),
         ...(typeof rawTimeout === 'number' ? { timeout: rawTimeout } : {}),
         ...(selectedProtocol ? { protocol: selectedProtocol } : {}),

@@ -400,6 +400,16 @@ export class EphemeralContextProjection {
     const execution = this.options.execution?.();
     if (this.options.execution && !execution?.executionId) return;
 
+    // Ordinary tasks only project explicitly delegated memory references. When there
+    // is no automatic-recall track and no delegated source this turn, leave the
+    // request untouched instead of appending an empty context-capsule/ledger entry.
+    const scope = this.options.scope();
+    const assistantTrack = Boolean(this.options.memory && scope.taskId
+      && isAssistantMemoryTrack(this.options.memory, scope.taskId));
+    const autoRecallEnabled = scope.taskId === DOTS_TASK_ID || assistantTrack || !scope.taskId;
+    const delegated = this.options.delegatedSources?.(user.id) ?? [];
+    if (!autoRecallEnabled && delegated.length === 0) return;
+
     // Pi exposes provenance after context edits and compaction. Matching only timestamps
     // or only the last user would mis-anchor identical/steering messages and kept tails.
     const projection = manager.buildSessionProjection();

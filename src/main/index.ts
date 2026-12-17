@@ -682,7 +682,7 @@ function createWindow(): void {
       }
     };
 
-    // Gadget iframe 中 Chromium 会阻止 http 页面直接打开 file://。
+    // 嵌入视图中的 Chromium 会阻止 http 页面直接打开 file://。
     // Runtime 会把显式 file 链接转成这个仅用于 window.open 的哨兵 URL；Main 再安全落到 shell.openPath。
     try {
       const parsed = new URL(url);
@@ -3858,7 +3858,7 @@ app.on("before-quit", (event) => {
       ]);
     } catch { /* best effort */ }
     try { agentService?.dispose(); } catch { /* best effort */ }
-    // Gadget 进程必须真正退出后才关闭 DB / 允许 Electron 结束。
+    // 执行进程必须真正退出后才关闭 DB / 允许 Electron 结束。
     // 退出路径不得因参数列表求值失败产生未处理 rejection（同函数其余 cleanup 均已包 try/catch）。
     try {
       await Promise.allSettled([

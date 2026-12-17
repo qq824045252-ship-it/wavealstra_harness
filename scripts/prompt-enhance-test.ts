@@ -316,8 +316,7 @@ const policySrc = readFileSync(join(repo, "src/renderer/src/features/prompt-enha
   ok(/enhance: \{/.test(preload) && /EnhanceIpc\.prompt/.test(preload), "F3 preload 暴露 enhance.prompt 桥");
   ok(/EnhancePromptRequest/.test(preload) && /EnhancePromptResult/.test(preload), "F4 类型契约完整（EnhancePromptRequest/Result）");
   // 「旧 improve 命名」只指 prompt 增强自己：该桥曾以 improve/improvePrompt 命名，
-  // 现在唯一入口是 enhance.prompt（F3/F4 已正向锁定）。自我改进
-  // （native-improvement / NativeImprovementApi）与技能改进（SkillImprovement*）
+  // 现在唯一入口是 enhance.prompt（F3/F4 已正向锁定）。技能改进（SkillImprovement*）
   // 是彼此独立的特性，不能被这条反向断言误伤，故只排除 improve*ment 家族。
   const retiredImproveNaming = /\bimprove(?!ment)/i;
   ok(!retiredImproveNaming.test(preload), "F5 preload 无旧 improve 命名残留");

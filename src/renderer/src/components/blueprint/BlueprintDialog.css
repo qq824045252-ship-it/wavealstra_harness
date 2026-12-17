@@ -19,10 +19,6 @@
   flex-direction: column;
 }
 
-.blueprint-dialog--gadget {
-  width: min(470px, calc(100vw - 36px));
-}
-
 .blueprint-dialog::backdrop {
   background: var(--overlay);
 }
@@ -66,9 +62,7 @@
 
 .blueprint-dialog-source h2,
 .blueprint-dialog-source p,
-.blueprint-definition-header h3,
-.blueprint-gadget-source h3,
-.blueprint-gadget-source p {
+.blueprint-definition-header h3 {
   margin: 0;
 }
 
@@ -98,8 +92,7 @@
 }
 
 .blueprint-capture-fields,
-.blueprint-definition-pane,
-.blueprint-gadget-form {
+.blueprint-definition-pane {
   min-width: 0;
   min-height: 0;
   overflow: auto;
@@ -122,8 +115,7 @@
 }
 
 .blueprint-fields legend,
-.blueprint-definition-header h3,
-.blueprint-gadget-source h3 {
+.blueprint-definition-header h3 {
   color: var(--fg);
   font-size: 13px;
   font-weight: 650;
@@ -311,8 +303,7 @@
 }
 
 .blueprint-workspace-node > summary,
-.blueprint-workspace-items > li:not(:has(> details)),
-.blueprint-gadget-preview {
+.blueprint-workspace-items > li:not(:has(> details)) {
   display: flex;
   min-width: 0;
   align-items: flex-start;
@@ -345,9 +336,7 @@
   color: var(--accent);
 }
 
-.blueprint-workspace-tree span,
-.blueprint-gadget-source strong,
-.blueprint-gadget-source p {
+.blueprint-workspace-tree span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -362,26 +351,6 @@
 
 .blueprint-tree-empty {
   color: var(--fg-muted);
-}
-
-.blueprint-gadget-form,
-.blueprint-gadget-source {
-  display: grid;
-  gap: 12px;
-}
-
-.blueprint-gadget-source {
-  gap: 6px;
-  padding: 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-right);
-}
-
-.blueprint-gadget-source p,
-.blueprint-gadget-source > span {
-  color: var(--fg-secondary);
-  font-size: 12px;
 }
 
 .bp-button {
@@ -551,8 +520,7 @@
   }
 
   .blueprint-capture-fields,
-  .blueprint-definition-pane,
-  .blueprint-gadget-form {
+  .blueprint-definition-pane {
     padding: 14px;
   }
 

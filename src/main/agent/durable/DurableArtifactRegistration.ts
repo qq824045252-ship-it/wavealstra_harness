@@ -201,10 +201,11 @@ export async function registerNativeMutation(path: string, api: Api, context: Co
 export function withDurableArtifactRegistration(tool: ToolRegistration, directory: string): ToolRegistration {
   if (tool.name === "write" || tool.name === "edit") {
     return { ...tool, execute: async (args, api, context) => {
-      const file = z.object({ path: z.string() }).safeParse(args);
+      const file = z.object({ path: z.string().optional(), file_path: z.string().optional() }).safeParse(args);
+      const target = file.success ? file.data.path ?? file.data.file_path : undefined;
       const result = await tool.execute(args, api, context);
       if ("kind" in result) return result;
-      if (!result.isError && file.success) await registerNativeMutation(file.data.path, api, context, directory);
+      if (!result.isError && target) await registerNativeMutation(target, api, context, directory);
       return result;
     } };
   }

@@ -110,7 +110,6 @@ export interface DurableBotOptions {
   toolHooks?: Partial<ToolHooks>;
   foregroundHooks?: DurableDomainTools["foregroundHooks"];
   toolAllowed?: (name: string) => boolean;
-  readonlyShell?: () => boolean;
   /**
    * 命令静默超时的同步 getter（毫秒，`0` = 不限制）。
    * Durable 每次 exec 重新读取，运行中改设置即时生效；缺省用共享默认 120 秒。
@@ -298,7 +297,7 @@ export class DurableBotRuntime {
     const handle = options.storage ? undefined : await openDurableStorage(options.directory, ctx, { readOnly: options.readOnly });
     const storage = options.storage ?? handle!.storage;
     const registry = createRegistry();
-    const native = [...codingTools(options.directory, options.readonlyShell), ...(options.tools ?? [])];
+    const native = [...codingTools(options.directory), ...(options.tools ?? [])];
     let compatibility: ToolRegistration[] = [];
     try {
       if (options.restoreTools) {
@@ -386,7 +385,7 @@ export class DurableBotRuntime {
       // also be able to verify its work and end or park a Dots assignment.
       const configured = await conversation.commit(async tx => {
         const state = await tx.doc(AgentDoc, conversation.id);
-        if (!options.readOnly && Array.isArray(state.tools) && !state.tools.includes("codemode")) {
+        if (!options.readOnly && Array.isArray(state.tools)) {
           for (const tool of native) {
             if ([DOTS_TASK_END, PROJECT_VERIFY_TOOL].includes(tool.name) && options.toolAllowed?.(tool.name) !== false
                 && !state.tools.includes(tool.name)) state.tools.push(tool.name);
@@ -424,7 +423,7 @@ export class DurableBotRuntime {
     foregroundHooks?: DurableDomainTools["foregroundHooks"],
     verifyTools?: (names: ReadonlySet<string>) => Promise<void>): Promise<void> {
     this.assertSessionHealthy();
-    const nativeTools = extensions ? [...codingTools(this.options.directory, this.options.readonlyShell), ...extensions] : this.nativeTools;
+    const nativeTools = extensions ? [...codingTools(this.options.directory), ...extensions] : this.nativeTools;
     if (verifyTools) {
       const available = new Set(nativeTools.filter(tool => this.options.toolAllowed?.(tool.name) !== false)
         .map(tool => tool.name));

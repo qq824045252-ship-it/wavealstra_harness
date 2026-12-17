@@ -258,7 +258,7 @@ export function createDurableSubagentTools(options: DurableSubagentOptions): Too
       // Keep legacy workspace decisions; refresh the executable tool catalogue.
       const normalized = dispatch.items.map(item => normalizePlanItem(item, dispatch));
       const parent = await api.agent(context);
-      const excluded = new Set<string>([...RECURSION_TOOLS, "codemode", "execute_code", "multi_model_consult"]);
+      const excluded = new Set<string>([...RECURSION_TOOLS, "execute_code", "multi_model_consult"]);
       const inherited = parent.callable.map(tool => tool.name).filter(name => !excluded.has(name) && !isPstackForegroundTool(name) &&
         (!options.readOnlyWorkspace || READONLY_TOOLS.some(tool => tool === name)));
       const items = normalized.map(item => item.kind === "run" ? { ...item, tools: childRoleTools(item.role, inherited) } : item);
@@ -545,7 +545,7 @@ async function planDispatch(params: Invocation, api: ToolExecutionApi, context: 
       const tightened = tightenPolicy(policy, permissionMode);
       const allowed = tightened.tools ?? parent.callable.map(tool => tool.name);
       const tools = childRoleTools(role, allowed.filter(name => (!options.readOnlyWorkspace || READONLY_TOOLS.some(tool => tool === name)) &&
-        !tightened.excludeTools.includes(name) && !isPstackForegroundTool(name) && !["codemode", "execute_code", "multi_model_consult"].includes(name)));
+        !tightened.excludeTools.includes(name) && !isPstackForegroundTool(name) && !["execute_code", "multi_model_consult"].includes(name)));
       candidates.push({ base, role, sourceCwd, tools, selection: selected,
         explicitIsolation: item.isolation !== undefined || params.isolation !== undefined });
     } catch (error) {
