@@ -6,13 +6,12 @@ export const PROFESSIONAL_TOOL_PROVIDER_IDS = [
 export type ProfessionalToolProviderId = (typeof PROFESSIONAL_TOOL_PROVIDER_IDS)[number];
 
 /**
- * 跨模式 managed provider 全集（设计类工具 + 办公 Draw.io AI）。
+ * 跨模式 managed provider 全集（当前为设计类工具）。
  * createSession 的 providerMcpIds gate 与 ProfessionalToolRuntimeService 统一走此集合；
  * 新 provider 只需：注册 id → 加 Runtime 类 → 加 mcp.json 条目（modes 限模式）。
  */
 export const MANAGED_TOOL_PROVIDER_IDS = [
   ...PROFESSIONAL_TOOL_PROVIDER_IDS,
-  "drawio-ai",
 ] as const;
 
 export type ManagedToolProviderId = (typeof MANAGED_TOOL_PROVIDER_IDS)[number];
@@ -121,42 +120,3 @@ export function isProfessionalToolProvider(id: string): id is ProfessionalToolPr
 
 /** OpenDesign MCP server 名（集中式；与受管 provider 注册表的 opendesign 一致）。 */
 export const OPENDESIGN_MCP_SERVER_ID = "opendesign";
-
-/* ------------------------- Draw.io AI（办公 provider） ------------------------- */
-
-/** Draw.io MCP server 名（集中式；与 OFFICE_PROVIDER_MCP_IDS 的 drawio-ai 一致）。 */
-export const DRAWIO_MCP_SERVER_ID = "drawio-ai";
-
-/** npm 包（官方 README 推荐 npx 直启：`npx @next-ai-drawio/mcp-server@latest`）。 */
-export const DRAWIO_NPM_PACKAGE = "@next-ai-drawio/mcp-server@latest";
-
-/** 内嵌 HTTP server 默认端口（官方 PORT env；6002 起被占时自动回退至 6020）。 */
-export const DRAWIO_DEFAULT_PORT = 6002;
-
-/** 官方自动回退上限（http-server.ts MAX_PORT=6020）。 */
-export const DRAWIO_MAX_PORT = 6020;
-
-/** 身份标记：内嵌页 HTML `<title>Next AI Draw.io</title>`（http-server.ts getHtmlPage）。 */
-export const DRAWIO_HTTP_TITLE_MARKER = "Next AI Draw.io";
-
-/** 端口探测轮询参数（与其它 provider 对齐）。 */
-export const DRAWIO_READY_TIMEOUT_MS = 30_000;
-export const DRAWIO_READY_POLL_MS = 400;
-
-/** 扩展栏浏览器默认打开 URL（根路径；有会话时服务端自动 302 到最近会话）。 */
-export function drawioOpenUrl(port: number): string {
-  return `http://127.0.0.1:${port}`;
-}
-
-/**
- * Draw.io 本地 stdio MCP 条目 payload（写入 ~/.mybuddy/plugins/mcp/mcp.json 的 drawio-ai server）。
- * command = 解析到的 npx（或 "npx"），args = [npm 包]，env.PORT 固定默认端口。
- * 进程生命周期由会话内 MCP adapter 托管（spawn/kill），本 Runtime 不重复拉起。
- */
-export interface DrawioMcpPayload {
-  command: string;
-  args: string[];
-  env: Record<string, string>;
-  /** 期望端口（PORT env；探测按 6002-6020 扫描）。 */
-  port: number;
-}

@@ -6,7 +6,6 @@ import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, existsSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { McpConfigService } from "../src/main/mcp/McpConfigService";
-import type { DrawioMcpPayload } from "../src/shared/professional-tools";
 
 function assert(cond: boolean, msg: string): void {
   if (!cond) throw new Error(`断言失败: ${msg}`);
@@ -114,59 +113,6 @@ console.log("\n[6] 安装不存在的服务器");
 {
   const r = service.installServers(["does-not-exist"]);
   assert(r.ok === false && (r.error ?? "").includes("未找到"), "未找到时报错");
-}
-
-console.log("\n[6.5] Draw.io（ensureDrawioServer）幂等 / 停用尊重 / 过期更新 / modes 隔离");
-{
-  const drawioPayload: DrawioMcpPayload = {
-    command: "C:\\Program Files\\nodejs\\npx.cmd",
-    args: ["@next-ai-drawio/mcp-server@latest"],
-    env: { PORT: "6002" },
-    port: 6002,
-  };
-  const installed = service.ensureDrawioServer(drawioPayload);
-  assert(installed.ok === true && installed.added?.includes("drawio-ai") === true, "缺失时写入 drawio-ai 条目");
-  let raw = JSON.parse(readFileSync(appGlobal, "utf-8"));
-  const entry = raw.mcpServers["drawio-ai"];
-  assert(entry?.command === drawioPayload.command, "条目 command = 解析后的 npx");
-  assert(
-    JSON.stringify(entry?.args) === JSON.stringify(drawioPayload.args),
-    "条目 args = [@next-ai-drawio/mcp-server@latest]",
-  );
-  assert(entry?.env?.PORT === "6002", "条目 env 含 PORT=6002");
-  assert(JSON.stringify(entry?.modes) === JSON.stringify(["working"]), "条目 modes=[working]（不泄漏到 coding/design）");
-  assert(entry?.disabled !== true, "条目未停用");
-  // 幂等：内容一致 => 不重写
-  const again = service.ensureDrawioServer(drawioPayload);
-  assert(again.ok === true && !again.added && !again.removed, "内容一致 => 幂等不重写");
-  // 过期（command 变化，如 npx 解析结果更新）=> 重写，保留 modes
-  const stalePayload: DrawioMcpPayload = {
-    ...drawioPayload,
-    command: "C:\\Users\\me\\AppData\\Roaming\\nvm\\npx.cmd",
-  };
-  const updated = service.ensureDrawioServer(stalePayload);
-  assert(updated.ok === true && updated.removed?.includes("drawio-ai") === true, "过期条目被重写");
-  raw = JSON.parse(readFileSync(appGlobal, "utf-8"));
-  assert(
-    raw.mcpServers["drawio-ai"]?.command === stalePayload.command,
-    "重写后 command 指向新 npx",
-  );
-  assert(
-    JSON.stringify(raw.mcpServers["drawio-ai"]?.modes) === JSON.stringify(["working"]),
-    "重写保留 modes=[working]",
-  );
-  // 用户停用 => 尊重，不碰
-  assert(service.setServerEnabled("drawio-ai", false).ok === true, "停用 drawio-ai 成功");
-  const respect = service.ensureDrawioServer(stalePayload);
-  assert(respect.ok === true, "停用状态下 ensure 不报错");
-  raw = JSON.parse(readFileSync(appGlobal, "utf-8"));
-  assert(raw.mcpServers["drawio-ai"]?.disabled === true, "用户显式停用不被自动恢复");
-  assert(service.setServerEnabled("drawio-ai", true).ok === true, "重新启用 drawio-ai 成功");
-  // payload 为 null（npx 未解析到）=> 不写、不破坏现有条目
-  const noNpx = service.ensureDrawioServer(null);
-  assert(noNpx.ok === false && (noNpx.error ?? "").includes("npx 未解析"), "npx 未解析 => 明确失败原因");
-  raw = JSON.parse(readFileSync(appGlobal, "utf-8"));
-  assert(raw.mcpServers["drawio-ai"] !== undefined, "null payload 不删除现有条目");
 }
 
 console.log("\n[7] 应用全局配置文件读写");

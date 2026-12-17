@@ -58,8 +58,6 @@ export const RUNTIME_REQUIREMENT_DEFAULTS: Readonly<
 > = {
   // 服务类：Docker compose。Penpot Ready 后用系统浏览器打开 9001
   penpot: { launchPolicy: "backend", readinessPolicy: "http", openUi: "browser" },
-  // adapter-managed：进程由会话内 MCP adapter 托管，MyBuddy 不启动、不判 backend
-  "drawio-ai": { launchPolicy: "none", readinessPolicy: "preflight-only", openUi: "none" },
 };
 
 function pickEnum<T extends string>(

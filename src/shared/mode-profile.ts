@@ -351,13 +351,6 @@ export interface ModePresetDto {
   connectorPolicy?: import("./project-domain").ProjectSelectionPolicyDto;
 }
 
-/**
- * 集中式：全部「办公 managed provider」MCP id（当前仅 Draw.io AI）。
- * 用于非流程图办公 tag 的排除合成（deny 并集）
- * 与 UI 可用性判断；与 professional-tools 的受管 provider 注册表同构。
- */
-export const OFFICE_PROVIDER_MCP_IDS = ["drawio-ai"] as const;
-
 /** Single-mode default Tag; legacy mode ids share it. */
 export const MODE_DEFAULT_PRESET_IDS: Record<WelcomeMode, string> = {
   working: "native",
@@ -389,6 +382,7 @@ const RETIRED_PRESET_IDS = [
   "plan-design",
   "readonly-explain",
   "general",
+  "drawio-ai",
 ] as const;
 
 export const RETIRED_MODE_PRESET_IDS: Record<WelcomeMode, readonly string[]> = {
@@ -405,7 +399,7 @@ export function isRetiredModePresetId(
 }
 
 /** Single-mode factory preset list; every legacy mode id shares it. */
-const SEED_PRESET_IDS = ["native", "general-office", "drawio-ai", "finance-analysis", "minimal", POTATO_TAG_ID, "web-html"];
+const SEED_PRESET_IDS = ["native", "general-office", "finance-analysis", "minimal", POTATO_TAG_ID, "web-html"];
 export const MODE_SEED_PRESET_IDS: Record<WelcomeMode, string[]> = {
   working: SEED_PRESET_IDS,
   coding: SEED_PRESET_IDS,

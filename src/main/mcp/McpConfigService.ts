@@ -31,10 +31,6 @@ import { roamingAppDataDir } from "../platform/apps";
 import { toNativeMcpConfig } from "./NativeMcpConfig";
 import { emptyMcpFilterResult } from "./McpModeFilter";
 import { parseJsonc as parseConfigJsonc } from "../../shared/jsonc";
-import {
-  DRAWIO_MCP_SERVER_ID,
-  type DrawioMcpPayload,
-} from "../../shared/professional-tools";
 import { listBundledMcpExtensions } from "./BundledMcpExtensions";
 
 export interface McpServerEntry {
@@ -617,53 +613,6 @@ export class McpConfigService {
         names: [name],
         added: enabled ? [name] : [],
         removed: enabled ? [] : [name],
-        preview,
-      };
-    } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
-    }
-  }
-
-  /**
-   * Draw.io 本地 stdio MCP 条目自愈/同步（启动时调用，幂等）：
-   * - payload 为 null（npx 未解析到）→ 不动现有配置（用户可能手动配置了命令），ok:false 说明原因；
-   * - 条目缺失 → 写入 {command, args, env, modes:["working"], disabled:false}；
-   * - 条目存在且内容过期（command/args/env 变化）→ 重写，保留 modes；
-   * - 条目存在且用户显式停用（disabled:true）→ 尊重用户，不碰。
-   * modes:["working"] 保证 drawio-ai 不泄漏到 coding/通用模式 会话。
-   */
-  ensureDrawioServer(payload: DrawioMcpPayload | null): McpInstallResultDto {
-    if (!payload) {
-      return { ok: false, error: "npx 未解析到，跳过 Draw.io MCP 条目写入" };
-    }
-    try {
-      const raw = readRawConfigObject(this.appGlobalPath);
-      const servers = getServersObject(raw);
-      const existing = servers[DRAWIO_MCP_SERVER_ID];
-      if (existing?.disabled === true) {
-        return { ok: true, path: this.appGlobalPath, names: [DRAWIO_MCP_SERVER_ID] };
-      }
-      const next: McpServerEntry = {
-        command: payload.command,
-        args: payload.args,
-        env: { ...payload.env },
-        modes: ["working"],
-        disabled: false,
-      };
-      const transportOf = (entry: McpServerEntry | undefined): unknown =>
-        entry ? { command: entry.command, args: entry.args, env: entry.env } : null;
-      if (existing && JSON.stringify(transportOf(existing)) === JSON.stringify(transportOf(next))) {
-        return { ok: true, path: this.appGlobalPath, names: [DRAWIO_MCP_SERVER_ID] };
-      }
-      servers[DRAWIO_MCP_SERVER_ID] = next;
-      setServersObject(raw, servers);
-      const preview = writeRawConfigObject(this.appGlobalPath, raw);
-      return {
-        ok: true,
-        path: this.appGlobalPath,
-        names: [DRAWIO_MCP_SERVER_ID],
-        added: existing ? [] : [DRAWIO_MCP_SERVER_ID],
-        removed: existing ? [DRAWIO_MCP_SERVER_ID] : [],
         preview,
       };
     } catch (error) {

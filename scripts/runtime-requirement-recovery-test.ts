@@ -8,7 +8,7 @@ db.exec("CREATE TABLE tasks(id TEXT PRIMARY KEY); INSERT INTO tasks VALUES ('tas
 const failures = new ExecutionFailureRepository(db);
 const preset: any = { id: "design", label: "Design", requiredRuntimes: [{ providerId: "penpot" }, { providerId: "drawio-ai" }] };
 try {
-  assert.equal(runtimeRequirementRecoveryTarget(preset), "runtime-requirements:drawio-ai,penpot");
+  assert.equal(runtimeRequirementRecoveryTarget(preset), "runtime-requirements:penpot");
   assert.equal(runtimeRequirementRecoveryTarget({ ...preset, requiredRuntimes: [] }), null);
   await assert.rejects(ensurePresetRuntimeReadyWithRecovery({ failures, taskId: "task", assistantMessageId: "a1", preset,
     ensureReady: async () => { throw new Error("required runtime unavailable"); } }), /unavailable/);
@@ -17,7 +17,7 @@ try {
   assert.equal(failure.phase, "prepare");
   assert.equal(failure.recovery, "recoverable");
   assert.equal(failure.sideEffects, "none");
-  assert.equal(failure.target, "runtime-requirements:drawio-ai,penpot");
+  assert.equal(failure.target, "runtime-requirements:penpot");
   assert.equal(failure.executionId, undefined, "preflight happens before execution identity exists");
   await ensurePresetRuntimeReadyWithRecovery({ failures, taskId: "task", assistantMessageId: "a2", preset, ensureReady: async () => {} });
   assert(failures.list("task").find((item) => item.id === failure.id)?.resolvedAt, "readiness success resolves prior prepare failure");

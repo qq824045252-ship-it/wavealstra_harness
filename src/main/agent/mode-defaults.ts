@@ -1,12 +1,10 @@
 import type { ModeBlockId, ModePolicyDto, ModePresetDto, WelcomeMode } from "../../shared/mode-profile";
 import {
   MYBUDDY_GUIDE_SKILL_ID,
-  OFFICE_PROVIDER_MCP_IDS,
   POTATO_TAG_ID,
   WORKING_ARTIFACT_DENY_DEFAULT,
   emptyModePolicy,
 } from "../../shared/mode-profile";
-import { DRAWIO_MCP_SERVER_ID } from "../../shared/professional-tools";
 
 export interface ModeSeed {
   labelZh: string;
@@ -14,13 +12,6 @@ export interface ModeSeed {
   blocks: Record<ModeBlockId, string>;
   policy: ModePolicyDto;
 }
-
-/** 非流程图办公 tag：硬禁 Draw.io，避免会话里漏出画布工具 */
-const WORKING_DENY_DRAWIO: ModePresetDto["mcpPolicy"] = {
-  mode: "hard",
-  allow: [],
-  deny: [...OFFICE_PROVIDER_MCP_IDS],
-};
 
 const OFFICE_DOCUMENT_GUIDANCE = "用 Office Use 新建和读取办公文档。修改已打开的文档时，提交建议供用户确认。";
 
@@ -36,17 +27,6 @@ export function refreshLegacyOfficePreset(preset: ModePresetDto, seed: ModePrese
     ? { ...preset, promptAddon: prompt } : preset;
 }
 
-export function refreshLegacyDrawioPreset(preset: ModePresetDto, seed: ModePresetDto): ModePresetDto {
-  if (preset.id !== "drawio-ai" || !preset.promptAddon?.includes("使用 drawio-ai MCP（next-ai-draw-io 官方 server）")) return preset;
-  return {
-    ...preset, promptAddon: seed.promptAddon, mcpPolicy: seed.mcpPolicy,
-    skillPolicy: preset.skillPolicy ?? seed.skillPolicy,
-    providerMcpIds: preset.providerMcpIds?.filter(id => id !== DRAWIO_MCP_SERVER_ID),
-    requiredRuntimes: preset.requiredRuntimes?.filter(runtime =>
-      (typeof runtime === "string" ? runtime : runtime.providerId) !== DRAWIO_MCP_SERVER_ID),
-  };
-}
-
 /** Older HTML tag asked for a Thermos review the host no longer mounts. Keep user policy, refresh the prompt. */
 export function refreshLegacyWebHtmlPreset(preset: ModePresetDto, seed: ModePresetDto): ModePresetDto {
   if (preset.id !== "web-html" || !preset.promptAddon?.includes("取得独立 Thermos 审查回执")) return preset;
@@ -54,11 +34,9 @@ export function refreshLegacyWebHtmlPreset(preset: ModePresetDto, seed: ModePres
 }
 
 /**
- * working 出厂 Mode Presets：办公闭环只保留三类 Tag。
- * 顺序：通用办公 → 流程图 → 财务分析。
+ * working 出厂 Mode Presets：办公闭环包含通用办公与财务分析。
  * 已退役：summary / weekly-report / meeting-notes / project-management / data-analysis /
- * web-prototype 等旧 Tag（新建或切换时回落到 general-office，见 RETIRED_MODE_PRESET_IDS）。
- * 流程图预设用内置 Draw.io Use。
+ * web-prototype / drawio-ai 等旧 Tag（新建或切换时回落到 general-office，见 RETIRED_MODE_PRESET_IDS）。
  */
 export const WORKING_MODE_PRESETS: ModePresetDto[] = [
   {
@@ -71,25 +49,13 @@ export const WORKING_MODE_PRESETS: ModePresetDto[] = [
       "2. 开头 3–5 行写清：是什么、所以呢、下一步谁做什么。不要先铺背景。\n" +
       "3. 正文短段、小标题、列表或表格；一段一个意思。人名、日期、数字、责任人必须可扫读、可对账。\n" +
       `4. ${OFFICE_DOCUMENT_GUIDANCE}引用源文件或字段名。\n` +
-      "5. 收尾给出产物路径，并点明局限。不写空话套话。流程图请切到「流程图」标签。",
+      "5. 收尾给出产物路径，并点明局限。不写空话套话。",
     skillPolicy: {
       prefer: ["fastcopy-copy", "weekly-report-fill", "周报", "summary", "report", "excel", "文档", "会议"],
       demote: [],
       hide: [],
       allow: [],
     },
-    mcpPolicy: WORKING_DENY_DRAWIO,
-  },
-  {
-    id: "drawio-ai",
-    label: "流程图",
-    description: "给人看的流程图 / 架构图 / UML：节点少、标签人话、可扫读",
-    promptAddon:
-      "当前为「流程图」。用内置 Draw.io Use 创建、打开和修改图纸，先读 drawio-use 技能。\n" +
-      "用 Mermaid 创建标准流程图、架构图和 UML。需要精确样式和专业图元时用 Draw.io XML。交付可编辑文件，核对节点、连线和标签。\n" +
-      "标签用用户的语言。节点短、布局清楚。用 drawio_export 交付所需格式。",
-    mcpPolicy: WORKING_DENY_DRAWIO,
-    skillPolicy: { prefer: ["drawio-use"], demote: [], hide: [], allow: [] },
   },
   {
     id: "finance-analysis",
@@ -111,7 +77,6 @@ export const WORKING_MODE_PRESETS: ModePresetDto[] = [
       hide: [],
       allow: ["ego-browser", "pdf", "npu-ocr", "ego-price-check", "mybuddy"],
     },
-    mcpPolicy: WORKING_DENY_DRAWIO,
   },
 ];
 

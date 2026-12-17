@@ -14,7 +14,6 @@ import type { LibraryEvidenceJudge } from "../library/LibraryDeepSearch";
 import { createWorkspaceNotesExtension } from "../workspace/workspace-notes-extension";
 import { createOfficeSelectionExtension } from "../office-use/OfficeSelectionTools";
 import { createOfficeNativeExtension } from "../office-use/OfficeNativeTools";
-import { createDrawioUseExtension } from "../capabilities/DrawioUseTools";
 import { createOfficeDocument, OFFICE_RECOVERY_CREATE_MEMO } from "../office-use/OfficeDocumentCreation";
 import { WorkspaceNotesService } from "../workspace/WorkspaceNotesService";
 import { createWorkspaceResourceLocatorExtension } from "../workspace/workspace-resource-locator-extension";
@@ -107,7 +106,6 @@ export class SessionExtensionAssembler {
   private conversationCapabilityFactories(input: Pick<SessionExtensionAssemblyInput,
     "taskId" | "taskRoot" | "resolveConversationContext" | "builtinCapability" | "getPermissionMode">, durable = false): InlineExtension[] {
     const officeUseEnabled = () => input.builtinCapability.runtime.config().officeUse?.enabled !== false;
-    const drawioUseEnabled = () => input.builtinCapability.runtime.config().drawioUse?.enabled !== false;
     const getPermissionMode = durable
       ? () => this.deps.db.getTask(input.taskId)?.permissionMode ?? input.getPermissionMode()
       : input.getPermissionMode;
@@ -179,14 +177,6 @@ export class SessionExtensionAssembler {
             preserveExisting: invocation && await invocation.native.memo(OFFICE_RECOVERY_CREATE_MEMO, invocation.context) === true,
           });
         },
-      })] : []),
-      ...(durable || drawioUseEnabled() ? [createDrawioUseExtension({
-        taskId: input.taskId,
-        taskRoot: () => (durable ? currentDurableExecutionCwd() : undefined) ?? input.taskRoot,
-        artifacts: input.builtinCapability.artifactService,
-        producerMessageId: input.builtinCapability.getProducerMessageId,
-        getPermissionMode,
-        isEnabled: drawioUseEnabled,
       })] : []),
     ];
   }

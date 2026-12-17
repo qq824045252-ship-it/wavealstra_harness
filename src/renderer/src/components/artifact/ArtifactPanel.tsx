@@ -122,8 +122,8 @@ function ArtifactBody({
     case "docx":
     case "xlsx":
     case "pptx":
-    case "drawio":
       return <></>;
+    case "drawio":
     case "cad":
       return <UnsupportedBuiltinPreview />;
   }

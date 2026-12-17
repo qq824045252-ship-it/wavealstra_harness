@@ -3,21 +3,11 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { get as httpGet } from "node:http";
 import { connect as netConnect } from "node:net";
 import { join } from "node:path";
-import { npxFallbackPaths, npxProbeCommand } from "../platform/apps";
 import {
-  DRAWIO_DEFAULT_PORT,
-  DRAWIO_HTTP_TITLE_MARKER,
-  DRAWIO_MAX_PORT,
-  DRAWIO_MCP_SERVER_ID,
-  DRAWIO_NPM_PACKAGE,
-  DRAWIO_READY_POLL_MS,
-  DRAWIO_READY_TIMEOUT_MS,
-  drawioOpenUrl,
   isManagedToolProvider,
   PENPOT_DEFAULT_OPEN_URL,
   isPenpotIdentityHtml,
   PENPOT_ORIGIN,
-  type DrawioMcpPayload,
   type ManagedToolProviderId,
   type ProfessionalToolResultDto,
   type ProfessionalToolStatusDto,
@@ -67,7 +57,7 @@ export interface ProfessionalToolPlatformOps {
   httpReady(url: string): Promise<boolean>;
   /** HTTP 状态码（0 = 不可达）。 */
   httpStatus(url: string): Promise<number>;
-  /** GET 并返回响应体（截断；不可达/错误 => null）。供身份标记探测（如 Draw.io HTML title）。 */
+  /** GET 并返回响应体（截断；不可达/错误 => null）。供身份标记探测（如 Penpot HTML title）。 */
   httpGet(url: string): Promise<string | null>;
   /** 应用内打开（扩展栏浏览器/现有 Web surface）；未配置时明确报错，不回落系统浏览器。 */
   openInApp(url: string): Promise<void>;
@@ -234,9 +224,7 @@ abstract class BaseRuntime implements ProfessionalToolRuntime {
 
   /**
    * prepare 自定义钩子：返回非 null 时 service.prepareForProvider 直接采用，跳过通用
-   * status→start→ready 流程。自托管进程的 provider（drawio：进程由会话内 MCP adapter
-   * 托管）用它做「预检 = npx 可解析 + MCP 条目已配置启用」，避免死锁（HTTP 就绪只出现在
-   * 会话内首条工具调用之后）。
+   * status→start→ready 流程。
    */
   async customPrepare(): Promise<ProfessionalToolResultDto | null> {
     return null;
@@ -395,176 +383,6 @@ class PenpotRuntime extends BaseRuntime {
   }
 }
 
-/**
- * next-ai-draw-io MCP server（@next-ai-drawio/mcp-server）Runtime。
- *
- * 官方事实（0.2.3 源码实证，packages/mcp-server）：
- * - 自包含 stdio MCP server + 内嵌 HTTP server（127.0.0.1，PORT 默认 6002，被占自动回退至 6020）；
- * - GET / 返回 draw.io embed 画布页，HTML <title> 恒为 "Next AI Draw.io"（身份标记），
- *   无 ?mcp= 参数时自动 302 到最近会话；/api/state 提供会话状态轮询；
- * - 工具：start_session（开浏览器）/ create_new_diagram / load_diagram（磁盘 .drawio，含压缩格式）/\
- *   edit_diagram / get_diagram / export_diagram（.drawio/.png/.svg 落盘）/ list_pages / add_page /\
- *   rename_page / delete_page。
- *
- * 生命周期模型：进程由 MyBuddy 会话内的 MCP adapter 托管（会话创建时 spawn、会话销毁时 kill），
- * 本 Runtime 不重复拉起进程；只负责：npx 解析（MCP 条目 payload）、就绪探测/身份识别、
- * 端口冲突预检、画布打开（应用内扩展栏浏览器优先）。
- */
-class DrawioRuntime extends BaseRuntime {
-  readonly providerId = "drawio-ai" as const;
-
-  /** 探测到的活动端口（外部实例或本会话实例；open/status 用）。 */
-  private activePort: number | null = null;
-  /** npx 解析结果缓存（只做一次进程探测）。 */
-  private npxResolvePromise: Promise<string | null> | null = null;
-
-  /**
-   * 端口扫描 + 身份识别：6002-6020 逐个 GET /，HTML 含 <title>Next AI Draw.io</title> 即命中。
-   * 返回 { found, port, occupiedByOther }（occupiedByOther = 至少一个端口被非本服务占用）。
-   */
-  private async probeHttp(): Promise<{
-    found: boolean;
-    port: number | null;
-    occupiedByOther: boolean;
-  }> {
-    let occupiedByOther = false;
-    for (let port = DRAWIO_DEFAULT_PORT; port <= DRAWIO_MAX_PORT; port += 1) {
-      const url = drawioOpenUrl(port);
-      const status = await this.ops.httpStatus(url);
-      if (status === 0) continue;
-      const body = await this.ops.httpGet(url);
-      if (body != null && body.includes(DRAWIO_HTTP_TITLE_MARKER)) {
-        this.activePort = port;
-        return { found: true, port, occupiedByOther };
-      }
-      occupiedByOther = true;
-    }
-    return { found: false, port: null, occupiedByOther };
-  }
-
-  /** npx 解析：where/which 优先取绝对路径（Electron PATH 不可靠），找不到回落 "npx"。 */
-  private resolveNpx(): Promise<string | null> {
-    if (this.npxResolvePromise) return this.npxResolvePromise;
-    this.npxResolvePromise = (async () => {
-      const probe = await this.ops.run(npxProbeCommand(), ["npx"], { timeoutMs: 10_000 });
-      if (probe.code !== 0) {
-        // 直接探测常见路径，避免 PATH 探测失败误判
-        const candidates = npxFallbackPaths();
-        const hit = candidates.find((c) => this.ops.exists(c));
-        return hit ?? null;
-      }
-      const first = probe.output
-        .split(/\r?\n/)
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .find((c) => !/\.ps1$/i.test(c));
-      return first ?? null;
-    })();
-    return this.npxResolvePromise;
-  }
-
-  async status(): Promise<ProfessionalToolStatusDto> {
-    const probe = await this.probeHttp();
-    if (probe.found) {
-      return {
-        providerId: this.providerId,
-        state: "ready",
-        installed: true,
-        ready: true,
-        detail: `Next AI Draw.io 已就绪（127.0.0.1:${probe.port}）`,
-      };
-    }
-    const npx = await this.resolveNpx();
-    if (!npx) {
-      return {
-        providerId: this.providerId,
-        state: "missing",
-        installed: false,
-        ready: false,
-        detail:
-          "未找到 npx/Node：请安装 Node.js（含 npx）。Draw.io MCP 由会话内自动拉起，无需单独安装服务。",
-      };
-    }
-    return {
-      providerId: this.providerId,
-      state: "stopped",
-      installed: true,
-      ready: false,
-      detail: probe.occupiedByOther
-        ? `端口 6002-${DRAWIO_MAX_PORT} 有非 Draw.io 服务占用；MCP server 启动时会自动回退端口（官方 PORT 语义）`
-        : "Draw.io MCP 未运行：在 drawio-ai 标签下发消息后由会话自动拉起（首条工具调用即就绪）",
-    };
-  }
-
-  async start(): Promise<ProfessionalToolStatusDto> {
-    const before = await this.status();
-    if (before.ready || before.state === "missing") return before;
-    // 进程由会话内 MCP adapter 托管：这里只做预检（npx 已解析即视为可启动），
-    // 不重复 spawn，避免与 adapter 实例抢端口/双实例。
-    return before;
-  }
-
-  async stop(): Promise<ProfessionalToolStatusDto> {
-    this.stopOwned(); // 从不自启，恒为 no-op（防御）
-    return this.status();
-  }
-
-  /** 应用内扩展栏浏览器打开画布（无会话时根路径自动 302 最近会话）；未配置 openInApp 时明确失败，不回落系统浏览器。 */
-  async open(): Promise<ProfessionalToolResultDto> {
-    const status = await this.status();
-    if (!status.installed) {
-      return this.fail(status, status.detail ?? "npx/Node 未找到");
-    }
-    const probe = await this.probeHttp();
-    if (!probe.found) {
-      return this.fail(
-        status,
-        "Draw.io 画布尚未启动：在「流程图」标签下发消息，Agent 调用 start_session 后画布会自动打开；也可直接开始对话生成图。",
-      );
-    }
-    const url = drawioOpenUrl(probe.port!);
-    try {
-      await this.ops.openInApp(url);
-      return { ok: true, providerId: this.providerId, status };
-    } catch (error) {
-      return this.fail(status, error instanceof Error ? error.message : String(error));
-    }
-  }
-
-  /** 本地 stdio MCP 条目 payload（npx 未解析到 => null，不写配置）。 */
-  async getMcpPayload(): Promise<DrawioMcpPayload | null> {
-    const npx = await this.resolveNpx();
-    if (!npx) return null;
-    return {
-      command: npx,
-      args: [DRAWIO_NPM_PACKAGE],
-      env: { PORT: String(DRAWIO_DEFAULT_PORT) },
-      port: DRAWIO_DEFAULT_PORT,
-    };
-  }
-
-  /** 预检 = npx 可解析 + MCP 条目已配置启用；不要求 HTTP ready（进程由会话内 adapter 拉起）。 */
-  async customPrepare(): Promise<ProfessionalToolResultDto | null> {
-    const status = await this.status();
-    if (status.state === "missing") {
-      return { ok: false, providerId: this.providerId, status, error: status.detail ?? "npx/Node 未找到" };
-    }
-    if (status.ready) {
-      if (!(await this.providerEnabled(this.providerId))) {
-        return this.fail(status, `${this.providerId} MCP 未配置或已停用`);
-      }
-      return { ok: true, providerId: this.providerId, status };
-    }
-    if (!(await this.providerEnabled(this.providerId))) {
-      return this.fail(
-        status,
-        "drawio-ai MCP 未配置或已停用：请先在 MCP 设置中启用（首条 drawio 工具调用会自动拉起服务）",
-      );
-    }
-    return { ok: true, providerId: this.providerId, status };
-  }
-}
-
 export class ProfessionalToolRuntimeService {
   private readonly runtimes: Record<ManagedToolProviderId, BaseRuntime>;
 
@@ -578,7 +396,6 @@ export class ProfessionalToolRuntimeService {
     const poll = options.readyPollMs ?? DEFAULT_READY_POLL_MS;
     this.runtimes = {
       penpot: new PenpotRuntime(toolsRoot, runtimeDir, ops, providerEnabled, timeout, poll),
-      "drawio-ai": new DrawioRuntime(toolsRoot, runtimeDir, ops, providerEnabled, timeout, poll),
     };
   }
 
@@ -593,7 +410,6 @@ export class ProfessionalToolRuntimeService {
 
   async prepareForProvider(providerId: ManagedToolProviderId): Promise<ProfessionalToolResultDto> {
     const runtime = this.runtimes[providerId];
-    // 自托管进程的 provider（drawio）：采用其预检钩子，不要求 HTTP ready（会话内拉起）
     const custom = await runtime.customPrepare();
     if (custom) return custom;
     let status = await runtime.status();
@@ -619,12 +435,7 @@ export class ProfessionalToolRuntimeService {
     // Penpot Docker 是独立服务，MyBuddy 退出时不自动 stop。
   }
 
-  /** Draw.io 本地 stdio MCP 条目 payload（npx 未找到时 null）。 */
-  drawioMcpPayload(): Promise<DrawioMcpPayload | null> {
-    return (this.runtimes["drawio-ai"] as unknown as DrawioRuntime).getMcpPayload();
-  }
-
-  /** 给 Agent/UI 防御性调用：非受管 provider 不进入 Runtime（设计类工具旧 5 个 + 办公 drawio-ai）。 */
+  /** 给 Agent/UI 防御性调用：非受管 provider 不进入 Runtime。 */
   static manages(providerId: string): providerId is ManagedToolProviderId {
     return isManagedToolProvider(providerId);
   }

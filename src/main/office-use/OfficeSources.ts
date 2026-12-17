@@ -4,7 +4,6 @@ import type { OfficeOpen } from "../../shared/office-use";
 import type { ArtifactService } from "../artifact/ArtifactService";
 import type { SavedArtifactActions } from "../artifact/SavedArtifactActions";
 import type { LibraryService } from "../library/LibraryService";
-import { DRAWIO_FILE_LIMIT } from "../drawio-use/DrawioXml";
 import { assertCopyDestination, assertEditorFile, atomicBytes, editorKindFor, inside, plainFile, type OfficeFileTarget } from "./OfficeFile";
 
 interface OfficeSourcePorts {
@@ -61,7 +60,7 @@ export async function saveOfficeAs(
   const parent = await realpath(dirname(requested));
   const destination = join(parent, basename(requested));
   if (editorKindFor(destination) !== target.kind || equalPath(destination, target.path)) {
-    throw new Error(target.kind === "drawio" ? "请选择其他 .drawio 文件名" : "请选择同格式的其他 Office 文件名");
+    throw new Error("请选择同格式的其他 Office 文件名");
   }
   await assertCopyDestination(ports.storageRoot, destination);
   const parentInfo = await lstat(parent);
@@ -104,7 +103,7 @@ export async function resolveOfficeTarget(request: OfficeOpen, ports: OfficeSour
     const originalKind = descriptor.capabilities.originalKind;
     const declaredKind = base64 && typeof originalKind === "string" ? editorKindFor("file." + originalKind) : undefined;
     const kind = declaredKind ?? editorKindFor(name);
-    if (!kind) throw new Error("支持 DOCX、XLSX、PPTX 和 Draw.io 文件");
+    if (!kind) throw new Error("支持 DOCX、XLSX 和 PPTX 文件");
     const fileName = editorKindFor(name) === kind ? basename(name) :
       basename(name, extname(name)) + "." + originalKind;
     const root = descriptor.source.rootDir;
@@ -136,9 +135,7 @@ export async function resolveOfficeTarget(request: OfficeOpen, ports: OfficeSour
       await plainFile(path);
     };
     const target: OfficeFileTarget = { path, name, kind, identity: JSON.stringify(["work", path]), check,
-      readVerified: () => kind === "drawio"
-        ? ports.saved.readVerifiedBytes(source.file, DRAWIO_FILE_LIMIT, "Draw.io 源文件超过 32 MiB")
-        : ports.saved.readVerifiedBytes(source.file) };
+      readVerified: () => ports.saved.readVerifiedBytes(source.file) };
     target.copy = async (bytes, unchanged) => {
       const destination = await saveOfficeAs(bytes, target, ports, unchanged ?? check);
       return destination ? "已保存副本 " + destination : null;

@@ -3,7 +3,8 @@
  * 与目标策略一致（统一框架 + 每 Tag 不同 launch policy）。
  *
  * 断言：
- * - 办公三类 Tag（通用办公 / 流程图 / 财务分析）零自动启动，不声明 requiredRuntimes；
+ * - 办公 Tag（通用办公 / 财务分析）零自动启动，不声明 requiredRuntimes；
+ * - 流程图 Tag 随内置 Draw.io 编辑器下线，不再出厂；
  * - Penpot / Ardot / Blender / FreeCAD / OpenDesign Tag 已退役，不再出厂；
  * - 旧 string 声明仍能归一化（保留运行时能力，不依赖 preset）。
  */
@@ -44,10 +45,10 @@ async function main(): Promise<void> {
     }
   }
 
-  console.log("== 3) 零自动启动：drawio-ai / 其它 preset ==");
+  console.log("== 3) 已下线：drawio-ai 流程图 preset ==");
   {
     const drawio = requirementsFor("drawio-ai", WORKING_MODE_PRESETS);
-    assert(drawio.preset !== undefined && drawio.requirements.length === 0, "drawio-ai（流程图）零自动启动（进程由会话 adapter 托管）");
+    assert(drawio.preset === undefined, "drawio-ai（流程图）已退出出厂");
   }
 
   console.log("== 4) 旧 string 声明归一化：未知/已删除 provider 跳过 ==");

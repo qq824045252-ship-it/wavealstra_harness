@@ -117,7 +117,6 @@ function normalize(raw: unknown): BuiltinCapabilitiesConfigDto {
     },
     browser: { enabled: value.browser?.enabled !== false },
     officeUse: { enabled: value.officeUse?.enabled !== false },
-    drawioUse: { enabled: value.drawioUse?.enabled !== false },
     diagnostics: { enabled: value.diagnostics?.enabled ?? value.browser?.enabled !== false },
     execution: {
       terminalEnabled: value.execution?.terminalEnabled !== false,

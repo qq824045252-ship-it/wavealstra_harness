@@ -54,6 +54,18 @@ function req(providerId: string, patch: Partial<RuntimeRequirement> = {}): Runti
   return requirement;
 }
 
+/** 服务层的多 provider 独立性/并发回归使用合成 id，不依赖真实 managed 注册表。 */
+const fixtureProvider = (id: string): ManagedToolProviderId => id as ManagedToolProviderId;
+function fixtureRequirement(providerId: string, patch: Partial<RuntimeRequirement> = {}): RuntimeRequirement {
+  return {
+    providerId: fixtureProvider(providerId),
+    launchPolicy: "backend",
+    readinessPolicy: "http",
+    openUi: "none",
+    ...patch,
+  };
+}
+
 /** 可控 mock runtime：start 次数、ready 时间点、失败注入 */
 function makeRuntime(opts: { readyAfterStarts?: number; failStarts?: number } = {}) {
   let starts = 0;
@@ -96,8 +108,7 @@ async function main(): Promise<void> {
       penpot?.launchPolicy === "backend" && penpot?.readinessPolicy === "http" && penpot?.openUi === "browser",
       "penpot 默认 backend/http/browser",
     );
-    const drawio = resolveRuntimeRequirement("drawio-ai");
-    assert(drawio?.launchPolicy === "none" && drawio?.readinessPolicy === "preflight-only", "drawio 默认 none/preflight-only");
+    assert(resolveRuntimeRequirement("drawio-ai") === null, "已移除的 drawio-ai 不再解析为 managed runtime");
     const structured = resolveRuntimeRequirement({ providerId: "penpot", launchPolicy: "backend", readinessPolicy: "http", openUi: "browser" });
     assert(structured?.openUi === "browser", "结构化字段覆盖生效");
     const invalid = resolveRuntimeRequirement({ providerId: "penpot", launchPolicy: "bogus" as never });
@@ -105,8 +116,8 @@ async function main(): Promise<void> {
     assert(resolveRuntimeRequirement("not-a-provider") === null, "未知 provider → null");
     const list = resolveRuntimeRequirementList(["freecad", "penpot", "drawio-ai", "penpot", "blender"]);
     assert(
-      list.length === 2 && list[0].providerId === "penpot" && list[1].providerId === "drawio-ai",
-      "列表跳过退役 provider + 同 provider 去重保序",
+      list.length === 1 && list[0].providerId === "penpot",
+      "列表跳过退役与已移除 provider + 同 provider 去重保序",
     );
   }
   console.log("== 1) prewarm：异步启动 + 状态可见 ==");
@@ -191,9 +202,9 @@ async function main(): Promise<void> {
   {
     const m = makeRuntime({ readyAfterStarts: 1 });
     const svc = new RuntimePrewarmService(m.runtime);
-    svc.prewarm(req("drawio-ai", { launchPolicy: "backend", readinessPolicy: "http", openUi: "none" }));
+    svc.prewarm(fixtureRequirement("fixture-b", { launchPolicy: "backend", readinessPolicy: "http", openUi: "none" }));
     await new Promise((r) => setTimeout(r, 20));
-    assert(svc.getState("drawio-ai").phase === "ready", "drawio override ready");
+    assert(svc.getState(fixtureProvider("fixture-b")).phase === "ready", "override provider ready");
     assert(svc.getState("penpot").phase === "idle", "penpot 仍 idle（不串）");
   }
 
@@ -228,7 +239,7 @@ async function main(): Promise<void> {
     let starts = 0;
     const runtime: RuntimeStartable = {
       async status(providerId) {
-        return notReady("drawio 未运行（由会话 adapter 拉起）");
+        return notReady("fixture 未运行（由会话 adapter 拉起）");
       },
       async start(providerId) {
         starts += 1;
@@ -236,11 +247,11 @@ async function main(): Promise<void> {
       },
     };
     const svc = new RuntimePrewarmService(runtime);
-    svc.prewarm(req("drawio-ai", { launchPolicy: "none" }));
+    svc.prewarm(req("penpot", { launchPolicy: "none" }));
     await new Promise((r) => setTimeout(r, 20));
     assert(starts === 0, "none 策略 prewarm 不 spawn");
-    assert(svc.getState("drawio-ai").phase === "idle", "none 未 ready 时保持 idle（不 failed）");
-    const status = await svc.ensureReady(req("drawio-ai", { launchPolicy: "none" }), 5000);
+    assert(svc.getState("penpot").phase === "idle", "none 未 ready 时保持 idle（不 failed）");
+    const status = await svc.ensureReady(req("penpot", { launchPolicy: "none" }), 5000);
     assert(status.ready === false, "none 未 ready 返回真实状态");
     assert(starts === 0, "none 策略 ensureReady 不 spawn");
     // none 策略 ensureReady 必须不抛错（首次 tool call fallback 不被阻断）
@@ -259,7 +270,7 @@ async function main(): Promise<void> {
         return p === "penpot" ? m1.runtime.start(p) : m2.runtime.start(p);
       },
     });
-    const results = await svc.ensureMany([req("penpot"), req("drawio-ai", { launchPolicy: "backend", readinessPolicy: "http", openUi: "none" })], 5000);
+    const results = await svc.ensureMany([req("penpot"), fixtureRequirement("fixture-b", { launchPolicy: "backend", readinessPolicy: "http", openUi: "none" })], 5000);
     assert(results.length === 2 && results.every((s) => s.ready), "两个 provider 都 ready");
     assert(m1.starts === 1 && m2.starts === 1, "两个 provider 各启动一次");
     // 一个失败 → 聚合错误且包含失败 provider
@@ -274,11 +285,11 @@ async function main(): Promise<void> {
     });
     let threw: Error | null = null;
     try {
-      await svc2.ensureMany([req("penpot"), req("drawio-ai", { launchPolicy: "backend", readinessPolicy: "http", openUi: "none" })], 5000);
+      await svc2.ensureMany([req("penpot"), fixtureRequirement("fixture-b", { launchPolicy: "backend", readinessPolicy: "http", openUi: "none" })], 5000);
     } catch (e) {
       threw = e as Error;
     }
-    assert(threw !== null && threw.message.includes("drawio-ai"), "聚合失败信息含失败 provider");
+    assert(threw !== null && threw.message.includes("fixture-b"), "聚合失败信息含失败 provider");
     assert(threw?.message.includes("任务未开始"), "失败信息提示任务未开始、可重试");
   }
 

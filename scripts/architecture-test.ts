@@ -251,7 +251,7 @@ async function main(): Promise<void> {
     const pw = store.getProfile("general");
     assert(
       Array.isArray(pw.policy.presets) &&
-        pw.policy.presets.map((preset) => preset.id).join(",") === "native,general-office,drawio-ai,finance-analysis,minimal,potato,web-html",
+        pw.policy.presets.map((preset) => preset.id).join(",") === "native,general-office,finance-analysis,minimal,potato,web-html",
       "旧 policy 回退到单一模式出厂 presets",
     );
     assert(
@@ -1688,36 +1688,22 @@ async function main(): Promise<void> {
     );
     cwDb.close();
 
-    // ---- N6. 三 Mode + 5+1 受管 provider 回归；私有技能不污染 Global Skill Center ----
+    // ---- N6. 三 Mode + 受管 provider 回归；私有技能不污染 Global Skill Center ----
     const modeStoreN = new ModeProfileStore();
     const working = modeStoreN.getProfile("working");
     const design = modeStoreN.getProfile("general");
     const coding = modeStoreN.getProfile("coding");
-    const workingPreset = resolveModePreset(working.policy, "drawio-ai");
-    assert(workingPreset != null, "N6：working/drawio-ai 预设存在");
-    assert(
-      workingPreset?.skillPolicy?.prefer?.includes("drawio-use") &&
-        (workingPreset?.promptAddon ?? "").includes("drawio_export"),
-      "N6：流程图预设优先内置 Draw.io Use 技能及导出工具",
-    );
-    assert(
-      !(workingPreset?.providerMcpIds ?? []).includes("drawio-ai") &&
-        workingPreset?.mcpPolicy?.mode === "hard" &&
-        !workingPreset.mcpPolicy.allow.includes("drawio-ai") &&
-        workingPreset.mcpPolicy.deny.includes("drawio-ai"),
-      "N6：流程图预设不自动启动旧 Draw.io MCP，且明确禁止它",
-    );
+    assert(resolveModePreset(working.policy, "drawio-ai") === undefined, "N6：working/流程图预设已下线");
     const penpotPreset = resolveModePreset(working.policy, "web-prototype");
     assert(penpotPreset === undefined, "N6：working/Penpot 已退役");
     assert(resolveModePreset(working.policy, "finance-analysis") != null, "N6：working/财务分析 预设存在");
     assert(!resolveModePreset(design.policy, "web-prototype") && !resolveModePreset(design.policy, "general"), "N6：Bot 不再保留通用设计和 Penpot");
     assert(resolveModePreset(coding.policy, "web-html") != null, "N6：coding/web-html 预设存在");
-    for (const id of ["drawio-ai", "penpot"]) {
-      assert(
-        (MANAGED_TOOL_PROVIDER_IDS as readonly string[]).includes(id),
-        `N6：受管 provider 注册表包含 ${id}`,
-      );
-    }
+    assert(
+      (MANAGED_TOOL_PROVIDER_IDS as readonly string[]).includes("penpot") &&
+        !(MANAGED_TOOL_PROVIDER_IDS as readonly string[]).includes("drawio-ai"),
+      "N6：受管 provider 注册表保留 penpot、移除 drawio-ai",
+    );
     // 专家/连接器私有技能不进入 Global Skill Center
     const globalSkills = skillsSvcN.listInstalled(sandbox).map((s) => s.id);
     assert(globalSkills.includes("alpha"), "N6：全局技能仍在");

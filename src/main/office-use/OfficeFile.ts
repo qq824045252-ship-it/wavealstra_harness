@@ -4,15 +4,13 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep, extname } 
 import type { EventEmitter } from "node:events";
 import yauzlPackage from "yauzl";
 import { prepareOfficeRoundTrip } from "./OfficeRoundTrip";
-import { assertDrawioBytes, DRAWIO_FILE_LIMIT } from "../drawio-use/DrawioXml";
 import { currentPlatformId } from "../platform";
 
 export type OfficeKind = "word" | "excel" | "ppt";
-export type EditorFileKind = OfficeKind | "drawio";
+export type EditorFileKind = OfficeKind;
 export const kindFor = (name: string): OfficeKind | undefined =>
   ({ ".docx": "word", ".xlsx": "excel", ".pptx": "ppt" } as const)[extname(name).toLowerCase() as ".docx" | ".xlsx" | ".pptx"];
-export const editorKindFor = (name: string): EditorFileKind | undefined =>
-  extname(name).toLowerCase() === ".drawio" ? "drawio" : kindFor(name);
+export const editorKindFor = (name: string): EditorFileKind | undefined => kindFor(name);
 export const digest = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 export const inside = (root: string, path: string) => {
   const rel = relative(root, path);
@@ -136,8 +134,7 @@ export function assertOfficePackage(bytes: Buffer, kind: OfficeKind): Promise<vo
 }
 
 export async function assertEditorFile(bytes: Buffer, kind: EditorFileKind) {
-  if (kind === "drawio") assertDrawioBytes(bytes);
-  else await assertOfficePackage(bytes, kind);
+  await assertOfficePackage(bytes, kind);
 }
 export class OfficeFile {
   private base = "";
@@ -155,10 +152,6 @@ export class OfficeFile {
     }
     await this.target.check();
     await plainFile(this.target.path);
-    if (this.target.kind === "drawio" && (await lstat(this.target.path)).size >
-        (this.target.base64 ? Math.ceil(DRAWIO_FILE_LIMIT / 3) * 4 + 1024 : DRAWIO_FILE_LIMIT)) {
-      throw new Error("Draw.io 源文件超过 32 MiB");
-    }
     const data = await readFile(this.target.path);
     if (!this.target.base64) return data;
     const encoded = data.toString("utf8");

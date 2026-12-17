@@ -26,28 +26,17 @@ function assert(cond: unknown, label: string): void {
 
 // 工具根 = 用户数据目录（~/.mybuddy/tools 语义，只放 compose/配置，不内置软件）。
 // 用例用临时目录代替真实用户目录，避免污染 ~/.mybuddy。
-// 现行受管 runtime 只剩 penpot（compose）与 drawio-ai（npx + 端口），
-// 不再有 Blender / FreeCAD / Ardot / OpenDesign 的 exe 探测夹具。
+// 现行受管 runtime 只剩 penpot（compose），
+// 不再有 Blender / FreeCAD / Ardot / OpenDesign / Draw.io 的探测夹具。
 const toolsRoot = mkdtempSync(join(tmpdir(), "mybuddy-tools-"));
 const runtimeDir = String.raw`C:\Users\tester\.mybuddy\runtime`;
 const penpotCompose = join(toolsRoot, "penpot", "docker-compose.yaml");
 
 function fakeHarness(options: {
   secretFailure?: boolean;
-  /** `where npx` 返回的 PATH 候选（Draw.io npx 解析） */
-  npxCandidates?: string[];
-  /** 预置 Draw.io HTTP 已就绪（端口扫描命中身份标记） */
-  seedDrawioReady?: boolean;
-  /** 预置 Draw.io 端口被非本服务占用（httpStatus 200 但无身份标记） */
-  seedDrawioOccupiedPorts?: number[];
   failSidebarOnce?: boolean;
 } = {}) {
   const files = new Set<string>([penpotCompose]);
-  const drawioOccupied = new Set<number>(options.seedDrawioOccupiedPorts ?? []);
-  const npxCandidates = options.npxCandidates ?? [];
-  let drawioReady = options.seedDrawioReady ?? false;
-  const drawioHtml = (port: number): string =>
-    `<html><head><title>Next AI Draw.io</title></head><body></body></html>`;
   const events: string[] = [];
   let penpotReady = false;
   let killCount = 0;
@@ -78,10 +67,6 @@ function fakeHarness(options: {
     },
     run: async (command, args) => {
       events.push(`run:${command}:${args.join("|")}`);
-      if (command === "where" || command === "which") {
-        if (args.includes("npx")) return { code: npxCandidates.length ? 0 : 1, output: npxCandidates.join("\n") };
-        return { code: 1, output: "" };
-      }
       if (options.secretFailure && args.includes("up")) {
         return { code: 1, output: "failed http://localhost:9001/mcp/stream?userToken=TOPSECRET" };
       }
@@ -97,25 +82,8 @@ function fakeHarness(options: {
     runningPidsByImageName: async () => [],
     pidExecutablePath: async () => null,
     httpReady: async (url) => (url.startsWith("http://localhost:9001") ? penpotReady : false),
-    httpStatus: async (url) => {
-      const m = /^http:\/\/127\.0\.0\.1:(600[2-9]|601\d|6020)$/.exec(url);
-      if (!m) return 0;
-      const port = Number(m[1]);
-      if (drawioReady) return 200;
-      if (drawioOccupied.has(port)) return 200;
-      return 0;
-    },
-    httpGet: async (url) => {
-      if (url.startsWith("http://localhost:9001")) {
-        return penpotReady ? penpotHtml : null;
-      }
-      const m = /^http:\/\/127\.0\.0\.1:(600[2-9]|601\d|6020)$/.exec(url);
-      if (!m) return null;
-      const port = Number(m[1]);
-      if (drawioReady) return drawioHtml(port);
-      if (drawioOccupied.has(port)) return "<html><title>other service</title></html>";
-      return null;
-    },
+    httpStatus: async () => 0,
+    httpGet: async (url) => url.startsWith("http://localhost:9001") && penpotReady ? penpotHtml : null,
     openInApp: async (url) => {
       events.push(`inapp:${url}`);
       if (options.failSidebarOnce) { options.failSidebarOnce = false; throw new Error("fixture sidebar unavailable"); }
@@ -208,55 +176,6 @@ async function main(): Promise<void> {
     assert(!h.events.some((e) => e.startsWith("open:")), "已 Ready 的 start 也不启动系统浏览器");
   }
 
-  console.log("\n== 6.5 Draw.io Runtime：探测 / 生命周期 / 打开 / payload ==");
-  {
-    // npx 未解析 → missing（明确失败原因）
-    const h = fakeHarness({});
-    const status = await h.service.status("drawio-ai");
-    assert(status.state === "missing" && !status.installed, "npx 未解析 => missing（detail 含安装指引）");
-    assert((status.detail ?? "").includes("npx"), "missing detail 指明 npx/Node");
-    const payloadNull = await h.service.drawioMcpPayload();
-    assert(payloadNull === null, "npx 未解析 => payload null（不写 MCP 配置）");
-  }
-  {
-    // npx 可解析 + 外部实例已就绪（端口扫描 + 身份标记）=> ready / 复用
-    const npx = "C:\\Program Files\\nodejs\\npx.cmd";
-    const h = fakeHarness({ npxCandidates: [npx], seedDrawioReady: true });
-    const status = await h.service.status("drawio-ai");
-    assert(status.state === "ready" && status.ready, "外部实例已就绪 => ready（复用，不重复拉起）");
-    assert((status.detail ?? "").includes("6002"), "ready detail 带活动端口 6002");
-    const prepared = await h.service.prepareForProvider("drawio-ai");
-    assert(prepared.ok && prepared.status.ready, "外部实例场景 prepare 通过");
-    const payload = await h.service.drawioMcpPayload();
-    assert(payload?.command === npx && payload?.args[0] === "@next-ai-drawio/mcp-server@latest", "payload command=解析 npx / args=npm 包");
-    assert(payload?.env?.PORT === "6002", "payload env.PORT=6002");
-    // open → 应用内浏览器（openInApp）
-    const opened = await h.service.open("drawio-ai");
-    assert(opened.ok, "open 成功");
-    assert(h.events.includes("inapp:http://127.0.0.1:6002"), "open 走应用内扩展栏浏览器（openInApp）");
-    // stopOwned：从不自启 => 无 kill
-    await h.service.stop("drawio-ai");
-    assert(h.killCount() === 0, "stopOwned 恒为 no-op（进程由会话内 MCP adapter 托管）");
-  }
-  {
-    // npx 可解析 + 无实例 => stopped（预检通过；进程由会话内 adapter 拉起）
-    const h = fakeHarness({ npxCandidates: ["C:\\Program Files\\nodejs\\npx.cmd"] });
-    const status = await h.service.status("drawio-ai");
-    assert(status.state === "stopped" && status.installed, "未运行 => stopped（installed=true）");
-    const prepared = await h.service.prepareForProvider("drawio-ai");
-    assert(prepared.ok && !prepared.status.ready, "prepare：预检通过（不要求 HTTP ready，会话内首条工具调用拉起）");
-    // open 在未运行时明确失败（不静默）
-    const opened = await h.service.open("drawio-ai");
-    assert(!opened.ok && (opened.error ?? "").includes("start_session"), "未运行时 open 明确失败并指引 start_session");
-  }
-  {
-    // 端口被非 Draw.io 服务占用 => 明确 detail（不自欺）
-    const h = fakeHarness({ npxCandidates: ["npx"], seedDrawioOccupiedPorts: [6002] });
-    const status = await h.service.status("drawio-ai");
-    assert(status.state === "stopped", "占用端口 => stopped");
-    assert((status.detail ?? "").includes("占用"), "占用 detail 说明端口被非 Draw.io 服务占用（将自动回退）");
-  }
-
   console.log("\n== 7. session/UI 静态强制 gate ==");
   {
     const agent = readFileSync("src/main/agent/AgentService.ts", "utf-8");
@@ -298,7 +217,7 @@ async function main(): Promise<void> {
     const runtimeSrc = readFileSync("src/main/professional-tools/ProfessionalToolRuntime.ts", "utf-8");
     const penpotOpen = runtimeSrc.slice(
       runtimeSrc.indexOf("class PenpotRuntime"),
-      runtimeSrc.indexOf("class DrawioRuntime"),
+      runtimeSrc.indexOf("export class ProfessionalToolRuntimeService"),
     );
     assert(
       penpotOpen.includes("this.ops.openInApp(PENPOT_DEFAULT_OPEN_URL)") &&
@@ -332,7 +251,7 @@ async function main(): Promise<void> {
     const app = readFileSync("src/renderer/src/App.tsx", "utf-8");
     assert(!app.includes("RuntimeContextInspector"), "主界面不再挂扩展软件调试台");
     const hubPage = readFileSync("src/renderer/src/components/pages/HubPage.tsx", "utf-8");
-    assert(hubPage.includes("ManagedMcpRuntimeBar"), "Penpot/Draw.io 启停在插件 MCP 卡片上");
+    assert(hubPage.includes("ManagedMcpRuntimeBar"), "Penpot 启停在插件 MCP 卡片上");
     const chips = readFileSync("src/renderer/src/components/chat/RuntimeStatusChips.tsx", "utf-8");
     assert(chips.includes("openHubMcp"), "聊天 runtime chip 跳到插件 MCP 卡片");
     assert(isRetiredManagedProvider("blender"), "blender 不再作为受管 runtime 自动拉起");

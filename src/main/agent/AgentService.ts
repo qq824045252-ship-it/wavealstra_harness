@@ -218,8 +218,6 @@ import { browserAgentPolicy } from "../capabilities/BrowserAgentPolicy";
 import { BuiltinCapabilityRuntime } from "../capabilities/BuiltinCapabilityRuntime";
 import { BUILTIN_CAPABILITY_TOOLS } from "../../shared/builtin-capabilities";
 import { OFFICE_USE_TOOLS } from "../../shared/office-use";
-import { DRAWIO_READ_TOOLS, DRAWIO_USE_TOOLS } from "../../shared/drawio-use";
-import { drawioUseInstructions, drawioUseSkillDirectory } from "../skills/DrawioUseSkill";
 import { officeUseInstructions, officeUseSkillDirectory } from "../skills/OfficeUseSkill";
 import { MediaCapabilityServices } from "../capabilities/MediaCapabilityServices";
 import { configureDeepSeekConnectionSource, isDeepSeekConnectionConfigured } from "../capabilities/providers/DeepSeekConnection";
@@ -1397,7 +1395,6 @@ export class AgentService {
       this.boundedLocalTask(task.id) ? "对于有限执行任务，按原要求用 project_verify 运行当前项目适用的检查。按约定顺序完成必验检查，最终以交付版本的验收回执为准，再直接结束回复。只有相关输入确有变化、已有证据未涵盖必验项或出现有依据的新失败时，才再运行检查。" : "",
       this.dotsWorkerActive(task.id) ? "Dots 交办结束时优先单独调用 dots_task_end(action=complete)，在 checks 和 commitSha 中列出当前有效验收和已约定的本地提交。只有在独立工作已做完且只能等另一项委派时，单独调用 dots_task_end(action=wait)，填已知的依赖 operationId 和实质进展。交由 Dots 等待回执，避免用 shell 轮询。要在用户「我的笔记」里留下正文时用 dots_note（create 新建、append 追加，先用 list 拿 noteId）：它走资料库正式入口，不要改数据库或猜笔记的文件格式；随手记只是待办。" : "",
       browserAgentPolicy,
-      this.durableToolAllowed(task, DRAWIO_USE_TOOLS.read) ? drawioUseInstructions(this.durableToolAllowed(task, DRAWIO_USE_TOOLS.edit)) : "",
       assembly.skillFilter.visible.includes("office-use") && this.durableToolAllowed(task, OFFICE_USE_TOOLS.documentRead)
         ? officeUseInstructions(this.durableToolAllowed(task, OFFICE_USE_TOOLS.selectionPropose)) : "",
       connectors.length ? connectorRuntimeContext(connectors, this.connectorsService.list(), "execution") : "",
@@ -1702,10 +1699,6 @@ export class AgentService {
     if (isPstackForegroundTool(name) && !this.pstackActive(task)) return false;
     if (["pstack_decision_append","pstack_eval_save"].includes(name) && !this.durableToolAllowed(task, "write")) return false;
     if (BUILTIN_CAPABILITY_TOOLS["office-use"].includes(name) && this.builtinCapabilities.config().officeUse?.enabled === false) return false;
-    if (BUILTIN_CAPABILITY_TOOLS["drawio-use"].includes(name)) {
-      if (this.builtinCapabilities.config().drawioUse?.enabled === false) return false;
-      if (task.permissionMode === "readonly" && !DRAWIO_READ_TOOLS.includes(name)) return false;
-    }
     if ((name === OFFICE_USE_TOOLS.documentCreate || name === OFFICE_USE_TOOLS.selectionPropose || name === OFFICE_USE_TOOLS.editPropose ||
       name === OFFICE_USE_TOOLS.nativeCall) && task.permissionMode === "readonly") return false;
     const assembly = this.durableAssembly(task);
@@ -3373,7 +3366,6 @@ export class AgentService {
       [
         ...extraSkillPaths,
         join(app.isPackaged ? process.resourcesPath : app.getAppPath(), "builtin-skills", MYBUDDY_GUIDE_SKILL_ID),
-        ...(config.drawioUse?.enabled === false ? [] : [drawioUseSkillDirectory()]),
         ...(config.officeUse?.enabled === false ? [] : [officeUseSkillDirectory()]),
       ],
       (skill) => this.learnedSkillVisibleInContext(skill, identity),

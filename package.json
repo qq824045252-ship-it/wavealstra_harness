@@ -51,8 +51,7 @@
     "test:cloudflared-cli-detect": "esbuild scripts/cloudflared-cli-detect-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/cloudflared-cli-detect-test.mjs && node scripts/test-guard.mjs out/tests/cloudflared-cli-detect-test.mjs",
     "test:remote-renderer-stdio": "node scripts/test-guard.mjs scripts/remote-renderer-stdio-test.cjs",
     "test:remote-connection": "esbuild scripts/remote-connection-setup-test.ts --bundle --platform=node --format=esm --outfile=out/tests/remote-connection-setup.mjs && node scripts/test-guard.mjs out/tests/remote-connection-setup.mjs && node scripts/test-guard.mjs scripts/remote-connection-ui-test.cjs",
-    "dev": "node scripts/prepare-drawio.cjs && node scripts/prepare-workspace-integrity.mjs && electron-vite dev",
-    "prepare:drawio": "node scripts/prepare-drawio.cjs",
+    "dev": "node scripts/prepare-workspace-integrity.mjs && electron-vite dev",
     "prepare:office-runtime": "node scripts/prepare-craft-office.cjs",
     "prepare:office-native": "node scripts/prepare-craft-office-native.cjs",
     "test:office-craft-electron": "node scripts/office-craft-electron.cjs",
@@ -251,7 +250,6 @@
     "test:office-preview-size": "esbuild scripts/office-preview-size-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/office-preview-size-test.cjs && node scripts/test-guard.mjs out/tests/office-preview-size-test.cjs",
     "test:office-selection-tools": "esbuild scripts/office-selection-tools-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/office-selection-tools-test.cjs && node --test out/tests/office-selection-tools-test.cjs",
     "test:office-use-desktop": "node scripts/office-use-desktop-test.cjs",
-    "test:drawio-use-desktop": "node scripts/drawio-use-desktop-test.cjs",
     "gate:artifact": "pnpm run test:native-surface && pnpm run test:web-artifact-runtime && pnpm run test:artifact-image-cache && pnpm run test:capture-mode && pnpm run test:selection-store && pnpm run test:prompt-context && pnpm run test:artifact-domain && pnpm run test:artifact-projection && pnpm run test:artifact-cross-ref && pnpm run test:artifact-char && pnpm run typecheck",
     "spike:wcv-cdp": "electron scripts/wcv-cdp-spike.cjs",
     "extract:fixtures": "node scripts/extract-real-artifacts.mjs",
@@ -626,7 +624,6 @@
     "test:notifications-page-ui": "node scripts/run-tsgo-ui-test.mjs scripts/notifications-page-dom-test.tsx",
     "test:chat-switch-scroll-latest": "node scripts/run-tsgo-ui-test.mjs scripts/chat-switch-scroll-latest-dom-test.tsx",
     "test:durable-prefix-cache-stability": "esbuild scripts/durable-prefix-cache-stability-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/durable-prefix-cache-stability-test.mjs && node scripts/test-guard.mjs out/tests/durable-prefix-cache-stability-test.mjs",
-    "test:drawio-editor-save": "node scripts/drawio-editor-save-test.mjs",
     "test:sag2-source-hooks": "esbuild scripts/sag2-source-hooks-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/sag2-source-hooks-test.mjs && node scripts/test-guard.mjs out/tests/sag2-source-hooks-test.mjs"
   },
   "dependencies": {
@@ -774,21 +771,8 @@
         "to": "office-editor/editor",
         "filter": [
           "host/**",
-          "craft/**",
-          "drawio/**"
+          "craft/**"
         ]
-      },
-      {
-        "from": "vendor/drawio/assets/web",
-        "to": "drawio/web"
-      },
-      {
-        "from": "vendor/drawio/LICENSE.editor",
-        "to": "drawio/LICENSE.editor"
-      },
-      {
-        "from": "vendor/drawio/skill/drawio-use",
-        "to": "builtin-skills/drawio-use"
       },
       {
         "from": "scripts/windows-ocr.ps1",

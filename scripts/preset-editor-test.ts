@@ -202,12 +202,9 @@ async function main(): Promise<void> {
       disk.presets?.some((p) => p.id === "ui-edited" && p.suggestedPermissionMode === "readonly"),
       "policy.json 落盘包含全字段 preset",
     );
-    // 出厂 preset 回读（旧 Working/Design 配置可读）
+    // 出厂 preset 回读：已下线的流程图标签不再补回
     const drawio = back.policy.presets?.find((p) => p.id === "drawio-ai");
-    assert(
-      drawio?.mcpPolicy?.deny.includes("drawio-ai") && !drawio.providerMcpIds?.length,
-      "回读出厂流程图标签时保留本机 Draw.io 路由",
-    );
+    assert(drawio === undefined, "回读出厂配置不再包含已下线的流程图标签");
     const design = store.getProfile("general");
     const blender = design.policy.presets?.find((p) => p.id === "3d-blender");
     const freecad = design.policy.presets?.find((p) => p.id === "mechanical-cad");
@@ -219,9 +216,9 @@ async function main(): Promise<void> {
     const opendesign = design.policy.presets?.find((p) => p.id === "opendesign");
     assert(!opendesign, "OpenDesign Tag 已退役");
     // 单一模式 seed：历史 mode id 共享同一份预设
-    assert(MODE_SEEDS.working.policy.presets?.length === 7, "单一模式出厂 7 presets");
-    assert(MODE_SEEDS.general.policy.presets?.length === 7, "通用模式共享同一份 presets");
-    assert(MODE_SEEDS.coding.policy.presets?.length === 7, "历史 coding 别名共享同一份 presets");
+    assert(MODE_SEEDS.working.policy.presets?.length === 6, "单一模式出厂 6 presets");
+    assert(MODE_SEEDS.general.policy.presets?.length === 6, "通用模式共享同一份 presets");
+    assert(MODE_SEEDS.coding.policy.presets?.length === 6, "历史 coding 别名共享同一份 presets");
   }
 
   console.log("\n== 5. buildPresetBarChips：providerMcpIds 与编辑器数据一致 ==");
@@ -268,6 +265,7 @@ async function main(): Promise<void> {
     assert(isSeedPreset("coding", "code-review") === false, "code-review 已退役，不再是 seed");
     assert(isSeedPreset("working", "general-office") === true, "working general-office 是 seed");
     assert(isSeedPreset("working", "web-prototype") === false, "办公 Penpot 已退役");
+    assert(isSeedPreset("working", "drawio-ai") === false, "流程图已下线，不再是 seed");
     assert(isSeedPreset("general", "web-prototype") === false, "Bot Penpot 已移除");
     assert(isSeedPreset("general", "ai-ui") === false, "design ai-ui 已退役");
     assert(isSeedPreset("general", "opendesign") === false, "design opendesign 已退役");

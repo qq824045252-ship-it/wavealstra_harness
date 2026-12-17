@@ -41,7 +41,7 @@ import {
   type RuntimeRequirementInput,
 } from "../../shared/runtime-requirement";
 import { getModesDir } from "../paths";
-import { MODE_SEEDS, refreshLegacyDrawioPreset, refreshLegacyOfficePreset, refreshLegacyWebHtmlPreset } from "./mode-defaults";
+import { MODE_SEEDS, refreshLegacyOfficePreset, refreshLegacyWebHtmlPreset } from "./mode-defaults";
 
 function isWelcomeMode(id: string): id is WelcomeMode {
   return normalizeWelcomeMode(id) !== null;
@@ -542,7 +542,7 @@ export class ModeProfileStore {
         // 向后兼容（全模式通用）：用户旧 policy.json 无 presets 时回退出厂预设；
         // 仅当该模式出厂 presets 全为 prompt-only（working/coding，无 provider/MCP 语义）
         // 且用户自定义过 scenes（≠ 出厂）时，运行时转换为 legacy presets，避免用户 tag 消失；
-        // 出厂 seed presets（如 working 的 general-office/drawio-ai）始终只增不改地并入。
+        // 出厂 seed presets（如 working 的 general-office）始终只增不改地并入。
         let fallbackPresets: ModePresetDto[] | undefined;
         if (!Array.isArray(diskRaw.presets)) {
           // 向后兼容（全模式通用）：旧 policy.json 无 presets 时，用户自定义 scenes
@@ -555,7 +555,7 @@ export class ModeProfileStore {
             : seedPresets;
         } else {
           // 升级语义（只增不改）：磁盘已有 presets 数组时，把出厂新增的 seed preset 并入，
-          // 保证新出厂 tag（如 working 的 general-office/drawio-ai）在已个性化机器上也可见。
+          // 保证新出厂 tag（如 working 的 general-office）在已个性化机器上也可见。
           // seed preset 是出厂能力：读时总是补回缺失 id（UI 已禁止删除 seed，见
           // ModesTab.deleteSelectedPreset 门禁）；用户同名 preset 不被覆盖，用户自定义
           // preset 保持不变。
@@ -581,7 +581,7 @@ export class ModeProfileStore {
               merged[i] = { ...merged[i], skillPolicy: seedMatch.skillPolicy };
             }
             if (seedMatch) {
-              merged[i] = refreshLegacyDrawioPreset(refreshLegacyOfficePreset(merged[i], seedMatch), seedMatch);
+              merged[i] = refreshLegacyOfficePreset(merged[i], seedMatch);
               merged[i] = refreshLegacyWebHtmlPreset(merged[i], seedMatch);
             }
           }
