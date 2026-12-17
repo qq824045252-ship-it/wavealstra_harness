@@ -1013,19 +1013,6 @@ const api = {
       ipcRenderer.invoke(ProfessionalToolIpc.stop, providerId),
   },
 
-  officeUse: {
-    onFailure: (callback: (id: string, message: string) => void) => {
-      const listener = (_: Electron.IpcRendererEvent, id: string, message: string) => callback(id, message);
-      ipcRenderer.on("office-use:failed", listener);
-      return () => ipcRenderer.removeListener("office-use:failed", listener);
-    },
-    open: (request: import("../shared/office-use").OfficeOpen) => ipcRenderer.invoke("office-use:open", request),
-    bounds: (id: string, rect: import("../shared/office-use").OfficeRect) => ipcRenderer.send("office-use:bounds", id, rect),
-    close: (id: string) => ipcRenderer.invoke("office-use:close", id),
-    action: (id: string, action: import("../shared/office-use").OfficeAction) =>
-      ipcRenderer.invoke("office-use:action", id, action),
-    copy: (request: import("../shared/office-use").OfficeOpen) => ipcRenderer.invoke("office-use:copy", request),
-  },
   htmlEdit: {
     start: (request: import("../shared/html-edit").HtmlEditStart): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke("html-edit:start", request),
     stop: (): Promise<void> => ipcRenderer.invoke("html-edit:stop"),

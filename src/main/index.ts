@@ -4,8 +4,6 @@ import { SpeechIpc } from "../shared/speech-stream";
 import { CodeReviewIpc, type CodeReviewDecisionRequest, type CodeReviewGitComparison,
   type CodeReviewGitFile } from "../shared/code-review";
 import { SavedArtifactActions } from "./artifact/SavedArtifactActions";
-import type { OfficeUseHost } from "./office-use/OfficeUseHost";
-import { OfficeUseIpc, type OfficeOpen } from "../shared/office-use";
 import { WindowsNotificationActivation } from "./platform/notification-activation";
 import { SavedArtifactIpc } from "../shared/saved-artifact";
 import { savedArtifactPreviewService } from "./artifact/SavedArtifactPreview";
@@ -30,7 +28,7 @@ import "./pi-bundled-runtime";
 import { randomUUID } from "node:crypto";
 import { closeSync, copyFileSync, existsSync, openSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
-import { basename, dirname, extname, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, protocol, shell } from "electron";
 import appIconPath from "./assets/app.ico?asset";
@@ -418,8 +416,6 @@ let quitCleanupComplete = false;
 let selectionPopover: SelectionPopover | null = null;
 let htmlEditService: HtmlEditService | null = null;
 let htmlEditServiceLoading: Promise<HtmlEditService> | null = null;
-let officeUseHost: OfficeUseHost | undefined;
-let officeUseHostLoading: Promise<OfficeUseHost> | null = null;
 let reopenSelectionComment: (() => void) | null = null;
 let perfStartupReported = false;
 let botManagementWindow: BrowserWindow | null = null;
@@ -1646,73 +1642,8 @@ function registerIpc(): void {
     if (!isMainAppWindowRequest(event, botManagementWindow, process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href)) throw new Error("仅应用主界面可以打开保存版本");
     return savedArtifactActions.openSystem(request);
   });
-  const chooseOfficeCopy = (owner: BrowserWindow) => async (name: string, sourcePath?: string) => {
-    const extension = extname(name).slice(1).toLowerCase();
-    const title = extension === "drawio" ? "保存 Draw.io 图纸副本" : "保存 Office 编辑副本";
-    // filters 有两个作用：给用户一个“只显示同格式”的选择器，同时让保存对话框在漏写扩展名时自动补上，
-    // 否则后续的同格式校验会把刚选好的路径判成非法。
-    const filters = extension ? [{ name: `${extension.toUpperCase()} 文件`, extensions: [extension] }] : [];
-    const folder = sourcePath ? dirname(sourcePath) : undefined;
-    const result = await showSaveFileDialog(owner, { title, defaultPath: folder ? join(folder, name) : name, filters });
-    return result.canceled ? undefined : result.filePath;
-  };
-  const getOfficeUseHost = (): Promise<OfficeUseHost> => {
-    if (officeUseHost) return Promise.resolve(officeUseHost);
-    if (!officeUseHostLoading) {
-      officeUseHostLoading = Promise.all([
-        import("./office-use/OfficeUseHost"),
-        import("./office-use/OfficeSources"),
-      ]).then(([{ OfficeUseHost }, { resolveOfficeTarget, saveOfficeAs }]) => {
-        officeUseHost = new OfficeUseHost({
-          drafts: join(getMyBuddyDir(), "office-drafts"),
-          target: (request, owner) => resolveOfficeTarget(request, {
-            artifacts: artifactDomainService, library: libraryService, saved: savedArtifactActions, storageRoot: getMyBuddyDir(),
-            choose: chooseOfficeCopy(owner),
-          }),
-          saveAs: (bytes, target, owner) => saveOfficeAs(bytes, target, { storageRoot: getMyBuddyDir(), choose: chooseOfficeCopy(owner) }, target.check),
-          propose: (modelId, selection, instruction, signal) => agentService.proposeOfficeEdit(modelId, selection, instruction, signal),
-        });
-        return officeUseHost;
-      }).catch((error) => {
-        officeUseHostLoading = null;
-        throw error;
-      });
-    }
-    return officeUseHostLoading;
-  };
-  agentService.builtinCapabilities.registerLocalCheck("office-use", async () => (await getOfficeUseHost()).checkAssets());
   const officeSender = (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) =>
     isMainAppWindowRequest(event, botManagementWindow, process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href);
-  ipcMain.handle(OfficeUseIpc.open, async (event, request) => {
-    if (!officeSender(event) || !botManagementWindow) throw new Error("请从 MyBuddy 主窗口打开 Office 文档");
-    return (await getOfficeUseHost()).open(request, botManagementWindow);
-  });
-  ipcMain.on(OfficeUseIpc.bounds, (event, id, rect) => { if (officeSender(event)) officeUseHost?.bounds(event.sender.id, id, rect); });
-  ipcMain.handle(OfficeUseIpc.close, async (event, id) => { if (officeSender(event)) return officeUseHost?.close(event.sender.id, id); });
-  ipcMain.handle(OfficeUseIpc.action, async (event, id: string, action: "save" | "export") => {
-    if (!officeSender(event)) throw new Error("仅应用主界面可以保存 Office 文档");
-    if (action !== "save" && action !== "export") throw new Error("未知的 Office 文件操作");
-    return (await getOfficeUseHost()).action(event.sender.id, id, action);
-  });
-  // 没有打开的编辑会话时（例如顶栏直接点“下载”），按磁盘内容另存副本。
-  ipcMain.handle(OfficeUseIpc.copy, async (event, request: OfficeOpen) => {
-    if (!officeSender(event) || !botManagementWindow) throw new Error("请从 MyBuddy 主窗口另存 Office 副本");
-    const owner = botManagementWindow;
-    const [{ resolveOfficeTarget, saveOfficeAs }, { OfficeFile }] = await Promise.all([
-      import("./office-use/OfficeSources"),
-      import("./office-use/OfficeFile"),
-    ]);
-    const choose = chooseOfficeCopy(owner);
-    const target = await resolveOfficeTarget(request, {
-      artifacts: artifactDomainService, library: libraryService, saved: savedArtifactActions,
-      storageRoot: getMyBuddyDir(), choose,
-    });
-    const file = new OfficeFile(target, join(getMyBuddyDir(), "office-drafts"));
-    const bytes = await file.open();
-    // 与会话内导出一致：.pptx 的嵌入式图表工作簿要先回环，否则离线副本会缺数据。
-    return saveOfficeAs(await file.prepareExport(bytes), target, { storageRoot: getMyBuddyDir(), choose }, target.check);
-  });
-  app.once("will-quit", () => officeUseHost?.dispose());
   ipcMain.handle(SavedArtifactIpc.saveAs, (event, request) => {
     if (!isMainAppWindowRequest(event, botManagementWindow, process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href)) throw new Error("仅应用主界面可以保存成果副本");
     return savedArtifactActions.saveAs(request);
@@ -2455,8 +2386,6 @@ function registerIpc(): void {
   // P1.5：delete = 安全回收（不 rm -rf、不立即删 Artifact）；archive 只改状态不移动目录
   ipcMain.handle(DbIpc.deleteTask, async (_e, id: string) => {
     if (!taskLifecycle) throw new Error("TaskExecutionWorkspaceLifecycle 尚未初始化");
-    const { closeOfficeNativeTask } = await import("./office-use/OfficeNativeTools");
-    await closeOfficeNativeTask(id);
     await taskLifecycle.trash(id);
     dots.refresh();
     broadcastToWindows(DotsIpc.changed, null);
@@ -2713,14 +2642,12 @@ function registerIpc(): void {
   ipcMain.on(
     ArtifactSurfaceIpc.addBlocker,
     (event, req: ArtifactSurfaceBlockerRequest) => {
-      if ((req.surfaceId ?? SURFACE_MAIN) === SURFACE_MAIN) officeUseHost?.block(event.sender.id, req.token, true);
       surfaceCoordinator.addBlocker(req.surfaceId ?? SURFACE_MAIN, req.token);
     },
   );
   ipcMain.on(
     ArtifactSurfaceIpc.removeBlocker,
     (event, req: ArtifactSurfaceBlockerRequest) => {
-      if ((req.surfaceId ?? SURFACE_MAIN) === SURFACE_MAIN) officeUseHost?.block(event.sender.id, req.token, false);
       surfaceCoordinator.removeBlocker(req.surfaceId ?? SURFACE_MAIN, req.token);
     },
   );
@@ -3693,11 +3620,6 @@ app.on("before-quit", (event) => {
   event.preventDefault();
   if (quitCleanupPromise) return;
   quitCleanupPromise = (async () => {
-    try { await officeUseHost?.flush(); }
-    catch (error) {
-      dialog.showErrorBox("Office 草稿未保存", String(error));
-      return false;
-    }
     const semanticIndexStopped = libraryService?.stopSemanticIndexing();
     if (deferredLibraryIndexTimer) {
       clearTimeout(deferredLibraryIndexTimer);
@@ -3722,10 +3644,7 @@ app.on("before-quit", (event) => {
     try { computerUseOverlayService.dispose(); } catch { /* best effort */ }
     try { await gatewayService?.suspend(); } catch { /* best effort */ }
     try {
-      await Promise.all([
-        agentService?.closeDurableBots(),
-        import("./office-use/OfficeNativeTools").then(({ closeOfficeNativeSessions }) => closeOfficeNativeSessions()),
-      ]);
+      await agentService?.closeDurableBots();
     } catch { /* best effort */ }
     try { agentService?.dispose(); } catch { /* best effort */ }
     // 执行进程必须真正退出后才关闭 DB / 允许 Electron 结束。

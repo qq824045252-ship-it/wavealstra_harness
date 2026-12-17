@@ -12,9 +12,6 @@ import { createBuiltinCapabilityExtension } from "../capabilities/builtin-capabi
 import { createLibraryExtension } from "../library/library-extension";
 import type { LibraryEvidenceJudge } from "../library/LibraryDeepSearch";
 import { createWorkspaceNotesExtension } from "../workspace/workspace-notes-extension";
-import { createOfficeSelectionExtension } from "../office-use/OfficeSelectionTools";
-import { createOfficeNativeExtension } from "../office-use/OfficeNativeTools";
-import { createOfficeDocument, OFFICE_RECOVERY_CREATE_MEMO } from "../office-use/OfficeDocumentCreation";
 import { WorkspaceNotesService } from "../workspace/WorkspaceNotesService";
 import { createWorkspaceResourceLocatorExtension } from "../workspace/workspace-resource-locator-extension";
 import type { McpRuntimeService } from "../mcp/McpRuntimeService";
@@ -105,10 +102,6 @@ export class SessionExtensionAssembler {
 
   private conversationCapabilityFactories(input: Pick<SessionExtensionAssemblyInput,
     "taskId" | "taskRoot" | "resolveConversationContext" | "builtinCapability" | "getPermissionMode">, durable = false): InlineExtension[] {
-    const officeUseEnabled = () => input.builtinCapability.runtime.config().officeUse?.enabled !== false;
-    const getPermissionMode = durable
-      ? () => this.deps.db.getTask(input.taskId)?.permissionMode ?? input.getPermissionMode()
-      : input.getPermissionMode;
     const ask = async (request: Parameters<NonNullable<SessionBuiltinCapabilityBridge["browserHandoff"]>>[0],
       key: string, signal: AbortSignal) => {
       const context = input.resolveConversationContext();
@@ -153,31 +146,6 @@ export class SessionExtensionAssembler {
         browserRecovery: { resolveContext: input.resolveConversationContext, failures: this.deps.executionFailures },
         skillAuthoringRecovery: { resolveContext: input.resolveConversationContext, failures: this.deps.executionFailures },
       }),
-      // Durable filters tools on each request and keeps their registrations for existing call records.
-      ...(durable || officeUseEnabled() ? [createOfficeNativeExtension({
-        taskId: input.taskId,
-        taskRoot: () => (durable ? currentDurableExecutionCwd() : undefined) ?? input.taskRoot,
-        getPermissionMode,
-        isEnabled: officeUseEnabled,
-      })] : []),
-      ...(durable || officeUseEnabled() ? [createOfficeSelectionExtension({
-        taskId: input.taskId,
-        taskRoot: () => (durable ? currentDurableExecutionCwd() : undefined) ?? input.taskRoot,
-        getPermissionMode,
-        isEnabled: officeUseEnabled,
-        create: async (request, toolCallId, assertWritable) => {
-          const artifacts = input.builtinCapability.artifactService();
-          if (!artifacts) throw new Error("当前任务的产物服务不可用。");
-          const invocation = durable ? currentDurableInvocation() : undefined;
-          return createOfficeDocument(request, {
-            taskId: input.taskId,
-            taskRoot: (durable ? currentDurableExecutionCwd() : undefined) ?? input.taskRoot,
-            producerMessageId: input.builtinCapability.getProducerMessageId(),
-            toolCallId, artifacts, assertWritable,
-            preserveExisting: invocation && await invocation.native.memo(OFFICE_RECOVERY_CREATE_MEMO, invocation.context) === true,
-          });
-        },
-      })] : []),
     ];
   }
 

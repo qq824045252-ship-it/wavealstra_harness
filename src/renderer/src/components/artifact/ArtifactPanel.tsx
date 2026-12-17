@@ -1,5 +1,4 @@
 import { DOTS_TASK_ID } from "@shared/dots";
-import { findDescriptorByIdAnyTask } from "@/store/app/selectors";
 import { toRendererArtifact } from "@/lib/artifactIngest";
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useDesktopShell } from "@/components/desktop/DesktopSection";
@@ -20,8 +19,6 @@ import WorkspaceFilesView from "./WorkspaceFilesView";
 import FileActionBar from "./FileActionBar";
 import type { Artifact } from "@/types";
 import PdfViewer from "./PdfViewer";
-import OfficeDocumentView from "./OfficeDocumentView";
-import { isOfficeUseKind } from "@/lib/officeUseFile";
 import { ensureHtmlDocument } from "@/components/chat/DetailCard";
 import { canNativeDrag, startNativeFileDrag } from "@/lib/nativeFileDrag";
 import { openDotsTask } from "@/lib/taskNavigation";
@@ -122,7 +119,6 @@ function ArtifactBody({
     case "docx":
     case "xlsx":
     case "pptx":
-      return <></>;
     case "drawio":
     case "cad":
       return <UnsupportedBuiltinPreview />;
@@ -152,8 +148,6 @@ export default function ArtifactPanel(): React.JSX.Element | null {
     const linked = Object.values(linkedDescriptors).flat().filter(item => item.taskId !== DOTS_TASK_ID && artifactTabs.includes(item.id));
     return [...ownArtifacts, ...linked.map(item => toRendererArtifact(item, linkedCache[item.id]))];
   }, [ownArtifacts, linkedDescriptors, linkedCache, artifactTabs]);
-  const previewTaskId = useAppStore(s => activeTaskId === DOTS_TASK_ID
-    ? findDescriptorByIdAnyTask(s, activeArtifactId)?.taskId ?? activeTaskId : activeTaskId);
   const openArtifact = useAppStore((s) => s.openArtifact);
   const closeArtifactTab = useAppStore((s) => s.closeArtifactTab);
   const extensionFlyoutOpen = useAppStore((s) => s.extensionFlyoutOpen);
@@ -171,7 +165,7 @@ export default function ArtifactPanel(): React.JSX.Element | null {
   useEffect(() => {
     const current = panelMode === "file" ? artifacts.find((a) => a.id === activeArtifactId) : undefined;
     if (
-      current && !isOfficeUseKind(current.kind) &&
+      current &&
       !current.content &&
       renderLoadState !== "loading" &&
       renderLoadState !== "error"
@@ -231,7 +225,6 @@ export default function ArtifactPanel(): React.JSX.Element | null {
   const showFilePreview = panelMode === "file" && current;
   const isHtmlPreview = showFilePreview && current.kind === "html";
   const isSvgPreview = showFilePreview && current.kind === "svg";
-  const isOfficePreview = showFilePreview && isOfficeUseKind(current.kind);
 
   return (
     <ArtifactPanelFrame>
@@ -244,7 +237,7 @@ export default function ArtifactPanel(): React.JSX.Element | null {
         wsSearch={wsSearch}
       />
 
-      {showFilePreview && !isHtmlPreview && <FileActionBar artifact={current} taskId={previewTaskId ?? undefined} />}
+      {showFilePreview && !isHtmlPreview && <FileActionBar artifact={current} />}
 
       {saved ? (
         <Suspense fallback={<div className="artifact-render-load" role="status">正在打开文件…</div>}>
@@ -252,13 +245,10 @@ export default function ArtifactPanel(): React.JSX.Element | null {
         </Suspense>
       ) : showFilePreview ? (
         <div
-          className={`artifact-body artifact-body-with-flyout ${current.kind === "markdown" || current.kind === "table" ? "doc-mode" : ""} ${isHtmlPreview || isSvgPreview || isOfficePreview || current.kind === "pdf" ? "html-mode" : ""}`}
+          className={`artifact-body artifact-body-with-flyout ${current.kind === "markdown" || current.kind === "table" ? "doc-mode" : ""} ${isHtmlPreview || isSvgPreview || current.kind === "pdf" ? "html-mode" : ""}`}
         >
           {isHtmlPreview ? (
             <HtmlArtifactView artifact={current} />
-          ) : isOfficePreview ? (
-            <ArtifactOfficeView artifact={current} taskId={previewTaskId ?? undefined}
-              blocked={extensionFlyoutOpen && !extensionFlyoutPinned} />
           ) : (
             <ArtifactBody
               artifact={current}
@@ -315,9 +305,4 @@ function UnsupportedBuiltinPreview(): React.JSX.Element {
     <div className="artifact-render-load-title">此格式不支持内置预览</div>
     <div className="artifact-render-load-detail">可通过上方「本地打开」或「在文件夹中显示」查看。</div>
   </div>;
-}
-
-function ArtifactOfficeView({ artifact, taskId, blocked }: { artifact: Artifact; taskId?: string; blocked: boolean }): React.JSX.Element {
-  const source = useMemo(() => ({ type: "artifact" as const, id: artifact.id, taskId }), [artifact.id, taskId]);
-  return <OfficeDocumentView source={source} name={artifact.name} sessionKey={artifact.id} blocked={blocked} />;
 }

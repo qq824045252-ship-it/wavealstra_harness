@@ -52,11 +52,6 @@
     "test:remote-renderer-stdio": "node scripts/test-guard.mjs scripts/remote-renderer-stdio-test.cjs",
     "test:remote-connection": "esbuild scripts/remote-connection-setup-test.ts --bundle --platform=node --format=esm --outfile=out/tests/remote-connection-setup.mjs && node scripts/test-guard.mjs out/tests/remote-connection-setup.mjs && node scripts/test-guard.mjs scripts/remote-connection-ui-test.cjs",
     "dev": "node scripts/prepare-workspace-integrity.mjs && electron-vite dev",
-    "prepare:office-runtime": "node scripts/prepare-craft-office.cjs",
-    "prepare:office-native": "node scripts/prepare-craft-office-native.cjs",
-    "test:office-craft-electron": "node scripts/office-craft-electron.cjs",
-    "test:office-native-tools": "esbuild scripts/office-native-tools-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/office-native-tools-test.mjs && node out/tests/office-native-tools-test.mjs --desktop",
-    "test:office-use-sources": "esbuild scripts/office-use-sources-test.ts --bundle --platform=node --format=cjs --packages=external --outfile=out/tests/office-use-sources-test.cjs && node scripts/test-guard.mjs out/tests/office-use-sources-test.cjs",
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.node.json && node scripts/typecheck-scripts.mjs",
     "test:browser-refresh": "esbuild scripts/browser-refresh-e2e.ts --bundle --platform=node --format=cjs --outfile=out/tests/browser-refresh-e2e.cjs --external:electron && electron out/tests/browser-refresh-e2e.cjs",
@@ -246,10 +241,6 @@
     "test:pdf-page-identity-e2e": "node scripts/build-pdf-runtime-preview.mjs && esbuild scripts/pdf-page-identity-e2e.ts --bundle --platform=node --format=cjs --outfile=out/tests/pdf-page-identity-e2e.cjs --external:electron && electron out/tests/pdf-page-identity-e2e.cjs",
     "test:artifact-render-hydration": "esbuild scripts/artifact-render-hydration-test.ts --bundle --platform=node --format=cjs --alias:@shared=./src/shared --outfile=out/tests/artifact-render-hydration-test.cjs && node scripts/test-guard.mjs out/tests/artifact-render-hydration-test.cjs",
     "test:artifact-open-e2e": "node scripts/build-wave5-real-open.mjs && node scripts/build-wave5-real-open-e2e.mjs && electron out/tests/wave5-real-open-e2e.cjs",
-    "gen:office-fixtures": "node scripts/gen-office-fixtures.mjs",
-    "test:office-preview-size": "esbuild scripts/office-preview-size-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/office-preview-size-test.cjs && node scripts/test-guard.mjs out/tests/office-preview-size-test.cjs",
-    "test:office-selection-tools": "esbuild scripts/office-selection-tools-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/office-selection-tools-test.cjs && node --test out/tests/office-selection-tools-test.cjs",
-    "test:office-use-desktop": "node scripts/office-use-desktop-test.cjs",
     "gate:artifact": "pnpm run test:native-surface && pnpm run test:web-artifact-runtime && pnpm run test:artifact-image-cache && pnpm run test:capture-mode && pnpm run test:selection-store && pnpm run test:prompt-context && pnpm run test:artifact-domain && pnpm run test:artifact-projection && pnpm run test:artifact-cross-ref && pnpm run test:artifact-char && pnpm run typecheck",
     "spike:wcv-cdp": "electron scripts/wcv-cdp-spike.cjs",
     "extract:fixtures": "node scripts/extract-real-artifacts.mjs",
@@ -744,34 +735,6 @@
           "LICENSE",
           "licenses/**/*",
           "SOURCE.md"
-        ]
-      },
-      {
-        "from": "vendor/craft-office/assets",
-        "to": "office-editor/craft-assets",
-        "filter": [
-          "**/*",
-          "!native/**"
-        ]
-      },
-      {
-        "from": "vendor/craft-office/assets/native/${os}-${arch}",
-        "to": "office-editor/native"
-      },
-      {
-        "from": "vendor/craft-office/LICENSE.noto-cjk",
-        "to": "office-editor/licenses/LICENSE.noto-cjk"
-      },
-      {
-        "from": "vendor/craft-office/skill/office-use",
-        "to": "builtin-skills/office-use"
-      },
-      {
-        "from": "src/renderer/src/lib/office-use",
-        "to": "office-editor/editor",
-        "filter": [
-          "host/**",
-          "craft/**"
         ]
       },
       {

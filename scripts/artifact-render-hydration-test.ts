@@ -314,12 +314,13 @@ async function main(): Promise<void> {
     check("H12 path = response.path", r?.path === "C:/data/artifacts/t/a1/f", r?.path ?? "");
     check("H12 kind 保留 PDF", r?.kind === "pdf");
   }
-  // Office Use opens the bytes by source identity, bypassing renderer hydration.
+  // Office 内置编辑器已移除，所有产物统一走 renderer hydration 后由面板显示不支持预览提示。
   for (const kind of ["docx", "xlsx", "pptx"]) {
     const h = makeHarness();
     h.setDescriptor("a1", D("a1", undefined, { kind: "office", capabilities: { originalKind: kind } }));
     const r = await h.hydration.ensure("a1");
-    check(`Office Use ${kind} 不读取渲染内容`, r === null && h.readCalls.length === 0 && !h.getState("a1"));
+    check(`Office ${kind} 走通用 hydration`, !!r?.content && h.readCalls.length === 1 && h.getState("a1") === "ready");
+    check(`Office ${kind} 保留原始 kind`, r?.kind === kind, r?.kind ?? "");
   }
 
   console.log(`\n结果: ${passed}/${passed + failed} PASS`);

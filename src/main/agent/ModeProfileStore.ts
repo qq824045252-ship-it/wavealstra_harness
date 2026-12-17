@@ -41,7 +41,7 @@ import {
   type RuntimeRequirementInput,
 } from "../../shared/runtime-requirement";
 import { getModesDir } from "../paths";
-import { MODE_SEEDS, refreshLegacyOfficePreset, refreshLegacyWebHtmlPreset } from "./mode-defaults";
+import { MODE_SEEDS, refreshLegacyWebHtmlPreset } from "./mode-defaults";
 
 function isWelcomeMode(id: string): id is WelcomeMode {
   return normalizeWelcomeMode(id) !== null;
@@ -581,7 +581,6 @@ export class ModeProfileStore {
               merged[i] = { ...merged[i], skillPolicy: seedMatch.skillPolicy };
             }
             if (seedMatch) {
-              merged[i] = refreshLegacyOfficePreset(merged[i], seedMatch);
               merged[i] = refreshLegacyWebHtmlPreset(merged[i], seedMatch);
             }
           }

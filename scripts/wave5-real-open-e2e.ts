@@ -12,9 +12,7 @@
  *   → data URI → renderCache（version 绑定）→ ArtifactPanel → 真实 Viewer
  *
  * 场景：
- *   E1 DOCX（通过 artifact 身份打开，不读二进制缓存）
- *   E2 XLSX（同上）
- *   E3 PPTX（同上）
+ *   E1 DOCX / E2 XLSX / E3 PPTX（统一显示不支持内置预览的提示，并走通用 hydration）
  *   E4 PDF（page slots）
  *   E5 Image（naturalWidth > 0）
  *   E6 重启恢复（新窗口 = 新 renderer = cache 空 → 历史 artifact 自动 hydration）
@@ -99,6 +97,7 @@ const OPEN_STATE = `(() => {
     activeId: st.activeId,
     panelMode: st.panelMode,
     errorText: viewer?.textContent?.slice(0, 120) ?? '',
+    unsupported: !!document.querySelector('[data-testid="artifact-unsupported-preview"]'),
     loading: !!document.querySelector('[data-testid="artifact-render-loading"]'),
     errorBox: !!document.querySelector('[data-testid="artifact-render-error"]'),
   };
@@ -115,15 +114,16 @@ function renderReady(id: string, version?: number): string {
   })()`;
 }
 
-async function openOfficeArtifact(wc: Electron.WebContents, label: string, id: string): Promise<void> {
+async function openUnsupportedArtifact(wc: Electron.WebContents, label: string, id: string): Promise<void> {
   const before = readContentCalls.count;
   await wc.executeJavaScript(`window.__open.open(${JSON.stringify(id)})`);
-  const ready = await waitFor(wc, `window.officeOpens().some(source =>
-    source.type === "artifact" && source.id === ${JSON.stringify(id)} && source.taskId === "t1")`);
-  check(`${label}: 以当前任务的 artifact 身份打开原生 Office 面板`, ready);
+  const ready = await waitFor(wc, `!!document.querySelector('[data-testid="artifact-unsupported-preview"]')`);
+  check(`${label}: 显示不支持内置预览的提示卡片`, ready);
   const state = await evalJson<any>(wc, OPEN_STATE);
-  check(`${label}: 预览无需读取或缓存 Office 二进制`,
-    readContentCalls.count === before && state.cache[id] === undefined && state.loads[id] === undefined);
+  check(`${label}: 通用 hydration 读取产物后进入 ready 缓存`,
+    readContentCalls.count === before + 1 && !!state.cache[id]?.content && state.loads[id] === "ready");
+  check(`${label}: 提示卡片保留本地打开/文件夹显示指引`,
+    state.unsupported && state.errorText.includes("不支持内置预览") && state.errorText.includes("本地打开"));
 }
 
 async function e4Pdf(wc: Electron.WebContents): Promise<void> {
@@ -302,14 +302,7 @@ const dom = {
   onUpdated: (cb) => bridge("artifact-domain:updated", cb),
   onRemoved: (cb) => bridge("artifact-domain:removed", cb),
 };
-const officeSources = [];
-contextBridge.exposeInMainWorld("officeOpens", () => officeSources);
 contextBridge.exposeInMainWorld("api", {
-  officeUse: {
-    open: async ({ source }) => { officeSources.push(source); return { id: source.id }; },
-    bounds: () => {},
-    close: async () => {},
-  },
   artifactDomain: dom,
   agent: {
     onEvent: () => () => {},
@@ -393,9 +386,9 @@ contextBridge.exposeInMainWorld("api", {
     });
 
   const scenarios: Array<[string, (wc: Electron.WebContents) => Promise<void>]> = [
-    ["E1 DOCX", (wc) => openOfficeArtifact(wc, "E1 DOCX", "docx1")],
-    ["E2 XLSX", (wc) => openOfficeArtifact(wc, "E2 XLSX", "xlsx1")],
-    ["E3 PPTX", (wc) => openOfficeArtifact(wc, "E3 PPTX", "pptx1")],
+    ["E1 DOCX", (wc) => openUnsupportedArtifact(wc, "E1 DOCX", "docx1")],
+    ["E2 XLSX", (wc) => openUnsupportedArtifact(wc, "E2 XLSX", "xlsx1")],
+    ["E3 PPTX", (wc) => openUnsupportedArtifact(wc, "E3 PPTX", "pptx1")],
     ["E4 PDF", (wc) => e4Pdf(wc)],
     ["E5 Image", (wc) => e5Image(wc)],
     ["E7 Updated", (wc) => e7Updated(wc, textPath)],

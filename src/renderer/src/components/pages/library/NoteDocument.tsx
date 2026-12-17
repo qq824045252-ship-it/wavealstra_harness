@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { LIBRARY_TITLE_MAX_CHARS, type LibraryItemDto, type LibraryVersionDto } from "@shared/library-ipc";
 import type { LibraryUnsavedGuard } from "@/lib/scopedLibrary";
 import type { ScopedLibraryOperations } from "@/lib/scopedLibraryOperations";
@@ -6,8 +6,6 @@ import { hasMathDelimiter } from "@/lib/markdownPluginsLazy";
 import { useLibraryDocumentEditor } from "./useLibraryDocumentEditor";
 import NotesMenu from "./NotesMenu";
 import ScopedLibraryMarkdown from "./ScopedLibraryMarkdown";
-import OfficeDocumentView from "@/components/artifact/OfficeDocumentView";
-import { isOfficeUseFile } from "@/lib/officeUseFile";
 
 const NoteEditor = lazy(() => import("./NoteEditor"));
 const PdfPreview = lazy(() => import("@/components/artifact/PdfViewer"));
@@ -166,8 +164,6 @@ function VersionComparison({ oldText, currentText }: { oldText: string; currentT
 
 export function NoteAttachmentPreview({ item, access }: { item: LibraryItemDto; access: ScopedLibraryOperations }): React.JSX.Element {
   const pdf = /\.pdf$/i.test(item.filename);
-  const source = useMemo(() => ({ type: "library" as const, id: item.id, readOnly: access.readOnly,
-    owner: access.scope, reference: access.reference }), [access, item.id]);
   const [data, setData] = useState<{ content?: string; error?: string } | null>(null);
   useEffect(() => {
     let active = true;
@@ -177,7 +173,6 @@ export function NoteAttachmentPreview({ item, access }: { item: LibraryItemDto; 
   }, [pdf, access, item.id]);
   if (item.kind === "image") return <img className="note-attachment-image" alt={item.title}
     src={"mybuddy-library://local/" + encodeURIComponent(item.id) + "/"} />;
-  if (isOfficeUseFile(item.filename)) return <OfficeDocumentView source={source} name={item.filename} />;
   if (!pdf) return <p>请从「打开位置」查看此文件。</p>;
   if (data?.error) return <p role="alert">{data.error}</p>;
   if (!data?.content) return <p role="status">正在打开附件…</p>;

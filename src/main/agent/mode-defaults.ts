@@ -13,20 +13,6 @@ export interface ModeSeed {
   policy: ModePolicyDto;
 }
 
-const OFFICE_DOCUMENT_GUIDANCE = "用 Office Use 新建和读取办公文档。修改已打开的文档时，提交建议供用户确认。";
-
-/** Refresh the previous factory prompt while preserving custom settings. */
-export function refreshLegacyOfficePreset(preset: ModePresetDto, seed: ModePresetDto): ModePresetDto {
-  const prompt = seed.promptAddon;
-  if (preset.id !== "general-office" || !prompt) return preset;
-  const previous = [
-    "编辑当前打开的 Office 文档选区时使用 Office Use，并让用户确认修改。",
-    "操作当前打开的 Office 文档时，用 Office Use 查找、读取和定位内容。提交改写建议后由用户确认。",
-  ];
-  return previous.some(text => preset.promptAddon === prompt.replace(OFFICE_DOCUMENT_GUIDANCE, text))
-    ? { ...preset, promptAddon: prompt } : preset;
-}
-
 /** Older HTML tag asked for a Thermos review the host no longer mounts. Keep user policy, refresh the prompt. */
 export function refreshLegacyWebHtmlPreset(preset: ModePresetDto, seed: ModePresetDto): ModePresetDto {
   if (preset.id !== "web-html" || !preset.promptAddon?.includes("取得独立 Thermos 审查回执")) return preset;
@@ -48,7 +34,7 @@ export const WORKING_MODE_PRESETS: ModePresetDto[] = [
       "1. 先弄清读者是谁、这份东西拿去干什么（汇报 / 对齐 / 决策 / 跟进）；材料不够就问，或标「待确认」。\n" +
       "2. 开头 3–5 行写清：是什么、所以呢、下一步谁做什么。不要先铺背景。\n" +
       "3. 正文短段、小标题、列表或表格；一段一个意思。人名、日期、数字、责任人必须可扫读、可对账。\n" +
-      `4. ${OFFICE_DOCUMENT_GUIDANCE}引用源文件或字段名。\n` +
+      "4. 引用源文件或字段名，并核对交付文档内容。\n" +
       "5. 收尾给出产物路径，并点明局限。不写空话套话。",
     skillPolicy: {
       prefer: ["fastcopy-copy", "weekly-report-fill", "周报", "summary", "report", "excel", "文档", "会议"],

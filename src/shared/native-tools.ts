@@ -10,7 +10,6 @@
  *    NATIVE_CAPABILITY_TOOL_NAMES 生成会话工具选择。
  *  - pi-event-mapper.isSideEffectTool：用 MUTATING_BUILTIN_TOOLS 判定写类工具。
  */
-import { OFFICE_USE_TOOLS } from "./office-use";
 
 /** pi 内置工具（SDK 自带，非 MCP） */
 export const PI_BUILTIN_TOOL_NAMES = [
@@ -69,7 +68,6 @@ export const MYBUDDY_NATIVE_EXTENSION_TOOL_NAMES = [
   "request_user_input",
   "workspace_notes_read",
   "workspace_notes_save",
-  ...Object.values(OFFICE_USE_TOOLS),
   // Library / Memory
   "library_list",
   "library_search",
@@ -153,10 +151,6 @@ export const MUTATING_BUILTIN_TOOLS = [
   "skill_authoring_create",
   "project_notes_save",
   "workspace_notes_save",
-  OFFICE_USE_TOOLS.selectionPropose,
-  OFFICE_USE_TOOLS.editPropose,
-  OFFICE_USE_TOOLS.nativeCall,
-  OFFICE_USE_TOOLS.documentCreate,
 ] as const;
 
 /** readonly 时补上不在 pi 默认 active 集里的只读内置工具 */

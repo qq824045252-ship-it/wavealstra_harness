@@ -1,9 +1,7 @@
 import { DOTS_TASK_ID, isDotsAutomaticInput } from "../../../shared/dots";
-import { OFFICE_USE_TOOLS } from "../../../shared/office-use";
 import { durableToolDiagnosticMessages } from "./DurableToolDiagnostics";
 import { emptyUsageEvidence, usagePresence, type ProviderUsageEvidence } from "../../../shared/provider-usage-evidence";
 import { supportsUsageObservation, withUsageEvidence } from "../../usage/provider-usage-evidence";
-import { registerNativeMutation } from "./DurableArtifactRegistration";
 import { withDurableToolCoordination } from "./DurableToolCoordination";
 import { withNativeToolOrigin } from "./DurableToolLifecycle";
 import { nativeExecutionSucceeded } from "../../../shared/native-execution-receipt";
@@ -292,23 +290,10 @@ export function botExtension(
       return changed;
     },
   };
-  const tools = [...native].map(tool => {
-    let guarded: ToolRegistration = tool;
-    if (tool.name === OFFICE_USE_TOOLS.documentCreate) guarded = { ...tool, execute: async (args, api, context) => {
-      const result = await tool.execute(args, api, context);
-      if ("kind" in result) return result;
-      const detail = result.details;
-      if (!result.isError && detail && typeof detail === "object" && !Array.isArray(detail) &&
-        detail.status === "created" && typeof detail.path === "string") {
-        await registerNativeMutation(detail.path, api, context, options.directory, true);
-      }
-      return result;
-    } };
-    return withDurableToolCoordination(guarded, options.cwd, (name, args, cwd) => {
-      if (options.toolAllowed?.(name) === false) throw new Error(`当前任务工具已不可用：${name}`);
-      options.beforeToolExecution?.(name, args, cwd);
-    }) satisfies ToolRegistration;
-  });
+  const tools = [...native].map(tool => withDurableToolCoordination(tool, options.cwd, (name, args, cwd) => {
+    if (options.toolAllowed?.(name) === false) throw new Error(`当前任务工具已不可用：${name}`);
+    options.beforeToolExecution?.(name, args, cwd);
+  }) satisfies ToolRegistration);
   return defineExtension({ name: "mybuddy.bot", tasks: [], tools,
     sections: [section("mybuddy", async (input, context) => {
       const child = await input.read.snapshot(DurableSubagentIdentity, input.conversationId, context);

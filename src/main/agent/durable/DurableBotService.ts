@@ -30,7 +30,6 @@ import { toNativeMcpConfig } from "../../mcp/NativeMcpConfig";
 import { McpCredentialBackend } from "../../mcp/McpCredentialBackend";
 import { DurableBotRuntime, type DurableBotOptions } from "./DurableBotRuntime";
 import { DURABLE_ARTIFACT_ENTRY_KIND, durableArtifactRegistrationSchema } from "./DurableArtifactRegistration";
-import { OFFICE_USE_TOOLS } from "../../../shared/office-use";
 import { collectRunningTaskIds } from "./RunningTaskIds";
 import { DURABLE_TURN_LIMIT_MESSAGE } from "./DurableRunLimits";
 import type { AnswerRoutingService } from "../AnswerRoutingService";
@@ -169,7 +168,7 @@ export interface DurableBotServiceOptions {
   onContextStatus?: (taskId: string, status: ContextManagementStatusDto) => void;
   emit: (patch: AgentUiPatch) => void;
   projectArtifacts?: (taskId: string, snapshot: DurableBotSnapshot, before: Map<string, string>, cwd: string, messageWorkspaces?: ReadonlyMap<string, string>) => Promise<void>;
-  /** 工具完成点（write/edit/register_artifact 回执、office 文档与图片工具结果）的确定性产物登记。 */
+  /** 工具完成点（write/edit/register_artifact 回执与图片工具结果）的确定性产物登记。 */
   projectToolArtifact?: (taskId: string, artifact: DurableToolArtifact) => Promise<void>;
   thinking?: (task: TaskDto, request: AgentPromptRequest) => ModelThinkingLevel | undefined;
   prepareInput?: (request: AgentPromptRequest) => Promise<string> | string;
@@ -262,10 +261,6 @@ export class DurableBotService {
         if (!details) continue;
         const messageId = messageIdForTool(message.toolCallId);
         const workspace = (messageId && context.messageWorkspaces.get(messageId)) ?? context.cwd;
-        if (!message.isError && message.toolName === OFFICE_USE_TOOLS.documentCreate
-          && details.status === "created" && typeof details.path === "string") {
-          artifacts.push({ messageId, rootDir: workspace, filePath: details.path, toolCallId: message.toolCallId });
-        }
         if (Array.isArray(details.imagePaths)) {
           for (const value of details.imagePaths) {
             if (typeof value !== "string" || !value.trim()) continue;

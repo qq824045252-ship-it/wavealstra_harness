@@ -734,7 +734,6 @@ export interface PreloadApi {
     listTaskReferences: (taskId: string) => Promise<{ ok: true; value: import("../shared/library-ipc").LibraryTaskReferencesDto } | { ok: false; error: string }>;
   };
   htmlEdit: import("../shared/html-edit").HtmlEditApi;
-  officeUse: import("../shared/office-use").OfficeUseApi;
   workspace: {
     notes: import("../shared/workspace-notes").WorkspaceNotesApi;
     libraryBindings: {

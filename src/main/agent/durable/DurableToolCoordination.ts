@@ -1,6 +1,5 @@
 import { resolve } from "node:path";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
-import { OFFICE_USE_TOOLS } from "../../../shared/office-use";
 import { fileResourceAddress, resourcePathContains } from "../../platform/resource-identity";
 
 type Access = { mode: "read" | "write"; path: string; entity: string | null };
@@ -51,9 +50,8 @@ export async function withCodeReviewLease<T>(path: string, operation: () => T): 
   try { return operation(); } finally { release(); }
 }
 
-const writeTools = new Set<string>(["write", "edit", "pstack_decision_append", "pstack_eval_save",
-  OFFICE_USE_TOOLS.documentCreate]);
-const readTools = new Set<string>(["read", "ls", "find", "grep", "glob", OFFICE_USE_TOOLS.documentRead]);
+const writeTools = new Set<string>(["write", "edit", "pstack_decision_append", "pstack_eval_save"]);
+const readTools = new Set<string>(["read", "ls", "find", "grep", "glob"]);
 
 function inspectAccess(name: string, value: unknown, cwd: string): Access[] {
   if (!writeTools.has(name) && !readTools.has(name)) return [];

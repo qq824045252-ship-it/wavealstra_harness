@@ -73,9 +73,6 @@ const GUI_TESTS = new Set([
   "test:browser-hover-receipt-electron",
   "test:artifact-card-visual-desktop", // isolated Electron CSS cascade fixture, no live profile
   "test:saved-preview-desktop", // real Electron saved-version protocol and UI
-  "test:office-craft-electron",
-  "test:office-native-tools",
-  "test:office-use-desktop", // actual task tools and native Office editor views
   "test:compaction-settings-dev", // actual app, native window bounds, settings IPC, light/dark layouts
   "test:typography-desktop", // actual typography settings, glyph rendering and restart
   "test:dots-host", // two Electron mains sharing a local MyBuddy data directory

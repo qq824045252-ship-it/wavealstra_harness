@@ -17,7 +17,6 @@ import NotesTodoWorkspace from "./NotesTodoWorkspace";
 import LibraryDocumentView from "./LibraryDocumentView";
 import LargeLibraryFileView from "./LargeLibraryFileView";
 import { LIBRARY_INLINE_FILE_MAX_BYTES } from "@shared/library-ipc";
-import { isOfficeUseFile } from "@/lib/officeUseFile";
 import ScopedLibraryDialog, { type ScopedLibraryCompose } from "./ScopedLibraryDialog";
 import type { ScopedLibraryManagerProps } from "./ScopedLibraryManager";
 import "./notes-workbench.css";
@@ -684,11 +683,11 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
         </section>{(!desktop || threeColumns) && resize("center")}
       </>}
       {(!desktop || threeColumns || showDocument) && <main className="notes-canvas" aria-label="笔记编辑区">
-        {current ? current.sizeBytes > LIBRARY_INLINE_FILE_MAX_BYTES && !isOfficeUseFile(current.filename)
+        {current ? current.sizeBytes > LIBRARY_INLINE_FILE_MAX_BYTES
           ? <LargeLibraryFileView key={current.id} item={current} access={access} onError={report} actions={activeActions} />
           : current.kind === "markdown" ? <NoteDocument key={current.id + ":" + (selected?.version ?? "")} item={current} initialVersion={selected?.version}
           access={access} onSaved={saved} onOpenItem={openItem} onError={report} actions={activeActions} onRegisterUnsaved={register} />
-          : (isOfficeUseFile(current.filename) || ["image", "office", "pdf", "file"].includes(current.kind)) ? <article className="notes-attachment">
+          : ["image", "office", "pdf", "file"].includes(current.kind) ? <article className="notes-attachment">
             <header><h2>{current.title}</h2><button type="button" onClick={() => void access.showInFolder(current.id).catch(report)}>打开位置</button>{activeActions}</header>
             <NoteAttachmentPreview key={current.id} item={current} access={access} />
           </article>

@@ -14,8 +14,6 @@ import {
   scrollArtifactBodyToOffset,
 } from "@/lib/artifactActions";
 import { canNativeDrag, fileTitleDragProps } from "@/lib/nativeFileDrag";
-import { isOfficeUseKind } from "@/lib/officeUseFile";
-import { useOfficeSession } from "@/lib/officeUseSessions";
 import {
   IconArrowUpRight,
   IconCheck,
@@ -32,11 +30,9 @@ import {
 
 interface Props {
   artifact: Artifact;
-  /** 任务内产物在 Office 会话之外另存副本时需要它来定位来源。 */
-  taskId?: string;
 }
 
-export default function FileActionBar({ artifact, taskId }: Props): React.JSX.Element {
+export default function FileActionBar({ artifact }: Props): React.JSX.Element {
   const attachArtifactToChat = useAppStore((s) => s.attachArtifactToChat);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -47,10 +43,7 @@ export default function FileActionBar({ artifact, taskId }: Props): React.JSX.El
   const [moreOpen, setMoreOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const moreRef = useRef<HTMLDivElement>(null);
-  const session = useOfficeSession(artifact.id);
-  const office = isOfficeUseKind(artifact.kind);
-  // Office 产物的内容不进入渲染进程内存（大二进制），但它们仍然可以另存副本。
-  const canDownload = Boolean(artifact.content) || office;
+  const canDownload = Boolean(artifact.content);
 
   const canSearch = isTextualArtifact(artifact.kind) && Boolean(artifact.content);
   const matches = useMemo(
@@ -150,39 +143,14 @@ export default function FileActionBar({ artifact, taskId }: Props): React.JSX.El
     }
   }, [artifact]);
 
-  const handleDownload = useCallback(async (): Promise<void> => {
-    const hint = (text: string): void => {
-      setOpenHint(text);
+  const handleDownload = useCallback((): void => {
+    if (!artifact.content) {
+      setOpenHint("内容尚未加载");
       window.setTimeout(() => setOpenHint(""), 4000);
-    };
-    if (artifact.content) {
-      downloadArtifact(artifact);
       return;
     }
-    if (!office) {
-      hint("内容尚未加载");
-      return;
-    }
-    const api = window.api;
-    if (!api) {
-      hint("应用接口不可用，请重启 MyBuddy 后重试");
-      return;
-    }
-    try {
-      // 优先驱动已打开的编辑会话：这样下载的是编辑器里的最新内容（含未落盘的修改）。
-      if (session) {
-        hint(await api.officeUse.action(session, "export"));
-        return;
-      }
-      const path = await api.officeUse.copy({
-        source: { type: "artifact", id: artifact.id, taskId },
-        name: artifact.name,
-      });
-      hint(path ? `已另存至 ${path}` : "已取消另存");
-    } catch (error) {
-      hint(error instanceof Error ? error.message : String(error));
-    }
-  }, [artifact, office, session, taskId]);
+    downloadArtifact(artifact);
+  }, [artifact]);
 
   const handleSendToChat = useCallback((): void => {
     const ok = attachArtifactToChat(artifactToRefFile(artifact));

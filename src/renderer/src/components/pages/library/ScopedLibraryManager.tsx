@@ -4,7 +4,6 @@ import { LIBRARY_INLINE_FILE_MAX_BYTES } from "@shared/library-ipc";
 import ConfirmDialog from "@/components/common/ConfirmDialog";
 import { IconChevronRight, IconSearch } from "@/components/common/icons";
 import { collectDroppedLocalFiles, dataTransferHasFiles } from "@/lib/workspaceUi";
-import { isOfficeUseFile } from "@/lib/officeUseFile";
 import {
   defaultLibraryLocation, isLibraryTaskOwnedBy, libraryFolderRow, libraryItemRow, libraryOwnerKey,
   requireLibraryDestination,
@@ -257,7 +256,7 @@ function ScopedLibraryManagerBody(props: ScopedLibraryManagerProps): React.JSX.E
     </div>
     {notice && <div className={`scoped-library-notice${notice.error ? " is-error" : ""}`} role={notice.error ? "alert" : "status"}>{notice.text}</div>}
     {loading && !snapshot ? <div className="library-empty">正在加载资料…</div> : !snapshot ? <div className="library-empty">资料暂时不可用，请刷新重试。</div>
-      : itemId && currentItem ? currentItem.sizeBytes > LIBRARY_INLINE_FILE_MAX_BYTES && !isOfficeUseFile(currentItem.filename)
+      : itemId && currentItem ? currentItem.sizeBytes > LIBRARY_INLINE_FILE_MAX_BYTES
         ? <LargeLibraryFileView key={itemId} item={currentItem} access={access} onBack={() => navigate(() => setItemId(null))}
           onError={report} actions={props.renderItemActions?.(currentItem)} />
         : <LibraryDocumentView key={itemId} itemId={itemId} access={access} onBack={() => navigate(() => setItemId(null))}
