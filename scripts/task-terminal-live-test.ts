@@ -78,7 +78,7 @@ process.stdin.on('data', data => {
     assert.equal(host.getInfo({ kind: "task", id: "fixture", terminalId: "user" })?.alive, true);
     assert.equal(host.sessionCount(), 1);
     const report = { platform: process.platform, node: process.versions.node, backend: process.platform === "win32" ? "ConPTY" : "PTY", cwd: terminal.cwd, ready, resized, interrupted, exited, userTerminalPreserved: true, activeTuiProcessTerminated: pid };
-    if (process.env.PSTACK_TERMINAL_REPORT) writeFileSync(process.env.PSTACK_TERMINAL_REPORT, JSON.stringify(report, null, 2));
+    if (process.env.MYBUDDY_TERMINAL_LIVE_REPORT) writeFileSync(process.env.MYBUDDY_TERMINAL_LIVE_REPORT, JSON.stringify(report, null, 2));
     console.log(`PASS real ${report.backend}: TUI read/input/resize/Ctrl-C/exit; task-owned cleanup preserves user terminal`);
   } finally {
     host.dispose();

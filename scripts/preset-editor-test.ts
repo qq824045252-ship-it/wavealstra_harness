@@ -4,7 +4,7 @@
  *      providerMcpIds / promptAddon / skillPolicy / mcpPolicy 序列化与非法值回退
  *   2. upsertPreset / removePreset / suggestPresetId / applyPresetsToPolicy（base 字段不丢）
  *   3. buildModelSuggestionOptions：缺失模型「已缺失」呈现 + 清除路径
- *   4. ModeProfileStore round-trip：全字段 preset 保存→回读不丢；旧 working/design 出厂预设可回读
+ *   4. ModeProfileStore round-trip：用户自定义 preset 保存→回读不丢；无内置 Tag
  *   5. buildPresetBarChips：providerMcpIds 未配置 → Tag 置灰（UI gate 与编辑器数据一致）
  *
  * 运行：pnpm test:preset-editor
@@ -24,7 +24,6 @@ import {
   buildModelSuggestionOptions,
   isModelSuggestionAvailable,
   isPresetDraftValid,
-  isSeedPreset,
   normalizePresetDraft,
   removePreset,
   suggestPresetId,
@@ -202,23 +201,10 @@ async function main(): Promise<void> {
       disk.presets?.some((p) => p.id === "ui-edited" && p.suggestedPermissionMode === "readonly"),
       "policy.json 落盘包含全字段 preset",
     );
-    // 出厂 preset 回读：已下线的流程图标签不再补回
-    const drawio = back.policy.presets?.find((p) => p.id === "drawio-ai");
-    assert(drawio === undefined, "回读出厂配置不再包含已下线的流程图标签");
-    const design = store.getProfile("general");
-    const blender = design.policy.presets?.find((p) => p.id === "3d-blender");
-    const freecad = design.policy.presets?.find((p) => p.id === "mechanical-cad");
-    const aiUi = design.policy.presets?.find((p) => p.id === "ai-ui");
-    assert(!blender && !freecad && !aiUi, "Ardot / Blender / FreeCAD Tag 已退役");
-    const penpot = store.getProfile("general").policy.presets?.find((p) => p.id === "web-prototype");
-    assert(penpot === undefined, "Penpot 已退出办公出厂");
-    assert(!design.policy.presets?.some((p) => ["general", "web-prototype"].includes(p.id)), "Bot 不保留通用设计和 Penpot");
-    const opendesign = design.policy.presets?.find((p) => p.id === "opendesign");
-    assert(!opendesign, "OpenDesign Tag 已退役");
-    // 单一模式 seed：历史 mode id 共享同一份预设
-    assert(MODE_SEEDS.working.policy.presets?.length === 6, "单一模式出厂 6 presets");
-    assert(MODE_SEEDS.general.policy.presets?.length === 6, "通用模式共享同一份 presets");
-    assert(MODE_SEEDS.coding.policy.presets?.length === 6, "历史 coding 别名共享同一份 presets");
+    assert(back.policy.presets?.length === 1, "读取只保留用户自定义 preset，不补回任何内置 Tag");
+    assert((MODE_SEEDS.working.policy.presets ?? []).length === 0, "单一模式无内置 presets");
+    assert((MODE_SEEDS.general.policy.presets ?? []).length === 0, "通用模式无内置 presets");
+    assert((MODE_SEEDS.coding.policy.presets ?? []).length === 0, "历史 coding 别名无内置 presets");
   }
 
   console.log("\n== 5. buildPresetBarChips：providerMcpIds 与编辑器数据一致 ==");
@@ -257,22 +243,6 @@ async function main(): Promise<void> {
       locked: true,
     });
     assert(chips3[0].disabled && chips3[0].title?.includes("锁定"), "任务已开始 → Tag 锁定（语义不回归）");
-  }
-
-  // 6. 出厂预设删除 gate（seed preset 不可删：读时会被 ModeProfileStore 合并还原）
-  {
-    assert(isSeedPreset("coding", "potato") === true, "coding potato 是 seed（不可删）");
-    assert(isSeedPreset("coding", "code-review") === false, "code-review 已退役，不再是 seed");
-    assert(isSeedPreset("working", "general-office") === true, "working general-office 是 seed");
-    assert(isSeedPreset("working", "web-prototype") === false, "办公 Penpot 已退役");
-    assert(isSeedPreset("working", "drawio-ai") === false, "流程图已下线，不再是 seed");
-    assert(isSeedPreset("general", "web-prototype") === false, "Bot Penpot 已移除");
-    assert(isSeedPreset("general", "ai-ui") === false, "design ai-ui 已退役");
-    assert(isSeedPreset("general", "opendesign") === false, "design opendesign 已退役");
-    assert(isSeedPreset("coding", "custom-tag") === false, "自定义 preset 不是 seed（可删）");
-    assert(isSeedPreset("working", "project-management") === false, "project-management 已退役，不再是 seed");
-    assert(isSeedPreset("working", "finance-analysis") === true, "财务分析是 seed");
-    assert(isSeedPreset("working", "inventory-summary") === false, "库存摘要已退役，不再是 seed");
   }
 
   console.log(`\npreset-editor: ${passed} passed, ${failed} failed`);

@@ -13,9 +13,6 @@ import { shell } from "electron";
 import {
   MODE_BLOCK_IDS,
   MODE_BLOCK_LABELS,
-  PSTACK_THERMOS_ID,
-  RETIRED_MODE_PRESET_IDS,
-  sanitizeModePresets,
   WELCOME_MODE_LABELS,
   WELCOME_MODES,
   ACTIVE_WELCOME_MODE,
@@ -41,7 +38,7 @@ import {
   type RuntimeRequirementInput,
 } from "../../shared/runtime-requirement";
 import { getModesDir } from "../paths";
-import { MODE_SEEDS, refreshLegacyWebHtmlPreset } from "./mode-defaults";
+import { MODE_SEEDS } from "./mode-defaults";
 
 function isWelcomeMode(id: string): id is WelcomeMode {
   return normalizeWelcomeMode(id) !== null;
@@ -153,29 +150,8 @@ function normalizeRuntimeRequirements(raw: unknown): RuntimeRequirementInput[] |
   return out.length > 0 ? out : undefined;
 }
 
-/**
- * 该模式出厂 preset skillPolicy.allow 的并集（工厂技能白名单，去重保序）。
- * seed preset 是出厂能力声明；用户 base allow 已启用白名单时，这些工厂技能应始终
- * 能被子集 preset 收窄命中（base ∩ preset 不为空），旧配置迁移机器由此自动获得
- * 新出厂技能（如 3d-blender 的 blender-*）——只补缺失，绝不删除/覆盖用户条目。
- */
-export function factorySkillAllowForMode(mode: WelcomeMode): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const preset of MODE_SEEDS[mode].policy.presets ?? []) {
-    for (const name of preset.skillPolicy?.allow ?? []) {
-      const key = name.trim();
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      out.push(key);
-    }
-  }
-  return out;
-}
-
-function normalizePresets(raw: unknown, seedPresets?: ModePresetDto[]): ModePresetDto[] {
-  // 向后兼容：旧 policy.json 无 presets 字段 → 回退出厂预设（base 策略仍用用户覆盖）
-  if (!Array.isArray(raw)) return seedPresets ?? [];
+function normalizePresets(raw: unknown): ModePresetDto[] {
+  if (!Array.isArray(raw)) return [];
   const arr = (v: unknown): string[] =>
     Array.isArray(v) ? v.map(String).map((s) => s.trim()).filter(Boolean) : [];
   return raw
@@ -184,7 +160,7 @@ function normalizePresets(raw: unknown, seedPresets?: ModePresetDto[]): ModePres
       const item = p as Record<string, unknown>;
       const id = String(item.id ?? "").trim();
       const label = String(item.label ?? "").trim();
-      if (!id || !label || id === PSTACK_THERMOS_ID) return null;
+      if (!id || !label) return null;
       const providerMcpIds = arr(item.providerMcpIds);
       return {
         id,
@@ -239,21 +215,7 @@ function normalizeScenes(raw: unknown): ModeSceneChip[] {
     .filter((x): x is ModeSceneChip => x != null);
 }
 
-function scenesEqual(a: ModeSceneChip[], b: ModeSceneChip[]): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
-}
-
-/** 旧 policy 的用户自定义 scenes → 运行时 promptAddon-only legacy presets（保留用户 tag） */
-function legacyPresetsFromScenes(scenes: ModeSceneChip[]): ModePresetDto[] {
-  return scenes.map((s, i) => ({
-    id: `legacy-scene-${i + 1}`,
-    label: s.label,
-    description: "由原有场景芯片自动转换",
-    promptAddon: s.prompt,
-  }));
-}
-
-function normalizePolicy(raw: unknown, seedPresets?: ModePresetDto[]): ModePolicyDto {
+function normalizePolicy(raw: unknown): ModePolicyDto {
   const base = emptyModePolicy();
   if (!raw || typeof raw !== "object") return base;
   const o = raw as Record<string, unknown>;
@@ -299,7 +261,7 @@ function normalizePolicy(raw: unknown, seedPresets?: ModePresetDto[]): ModePolic
     expertPolicy: normalizeSelectionPolicy(o.expertPolicy),
     connectorPolicy: normalizeSelectionPolicy(o.connectorPolicy),
     scenes,
-    presets: normalizePresets(o.presets, seedPresets),
+    presets: normalizePresets(o.presets),
   };
 }
 
@@ -513,87 +475,11 @@ export class ModeProfileStore {
     if (policyUser != null) {
       try {
         let diskRaw = JSON.parse(policyUser) as Record<string, unknown>;
-        const seedPresets = seedPolicy.presets;
-        // 向后兼容：旧 policy.json 无 artifactPolicy 时回退出厂产物黑名单（办公禁 py 等）
+        // 向后兼容：旧 policy.json 无 artifactPolicy 时回退出厂产物黑名单。
         if (diskRaw.artifactPolicy === undefined || diskRaw.artifactPolicy === null) {
           diskRaw = { ...diskRaw, artifactPolicy: seedPolicy.artifactPolicy };
         }
-        // 出厂技能白名单补全（只增不改，全模式通用）：用户 base skillPolicy.allow 非空
-        // （= 已启用白名单收窄）时，把该模式出厂 preset skillPolicy.allow 声明的工厂技能
-        // 补进 base allow。原因：effective allow = base ∩ preset（tag 不能越出 base），旧配置
-        // 迁移机器若 base allow 缺新出厂技能（如 3d-blender 的 blender-*），交集为空导致
-        // 新出厂技能被静默隐藏（曾发生在 freecad/blender-* 上）。只补缺失项，绝不删除/
-        // 覆盖用户显式条目；base allow 为空（未启用白名单）时不补，避免凭空创建白名单
-        // 改变技能目录语义。
-        const diskSkillPolicy = diskRaw.skillPolicy as Record<string, unknown> | undefined;
-        const diskBaseAllow = Array.isArray(diskSkillPolicy?.allow)
-          ? (diskSkillPolicy!.allow as unknown[]).filter((x): x is string => typeof x === "string")
-          : null;
-        if (diskBaseAllow && diskBaseAllow.length > 0) {
-          const factory = factorySkillAllowForMode(modeId);
-          const missing = factory.filter((name) => !diskBaseAllow.includes(name));
-          if (missing.length > 0) {
-            diskRaw = {
-              ...diskRaw,
-              skillPolicy: { ...(diskSkillPolicy ?? {}), allow: [...diskBaseAllow, ...missing] },
-            };
-          }
-        }
-        // 向后兼容（全模式通用）：用户旧 policy.json 无 presets 时回退出厂预设；
-        // 仅当该模式出厂 presets 全为 prompt-only（working/coding，无 provider/MCP 语义）
-        // 且用户自定义过 scenes（≠ 出厂）时，运行时转换为 legacy presets，避免用户 tag 消失；
-        // 出厂 seed presets（如 working 的 general-office）始终只增不改地并入。
-        let fallbackPresets: ModePresetDto[] | undefined;
-        if (!Array.isArray(diskRaw.presets)) {
-          // 向后兼容（全模式通用）：旧 policy.json 无 presets 时，用户自定义 scenes
-          // 转换为 promptAddon-only legacy presets（保留用户 tag）并与出厂 seed preset 并存，
-          // 保证旧用户 tag 不消失、新出厂能力不缩水；无自定义 scenes 时直接回退出厂。
-          const diskScenes = normalizeScenes(diskRaw.scenes);
-          const scenesDiffer = diskScenes.length > 0 && !scenesEqual(diskScenes, seedPolicy.scenes);
-          fallbackPresets = scenesDiffer
-            ? sanitizeModePresets(modeId, [...legacyPresetsFromScenes(diskScenes), ...(seedPresets ?? [])])
-            : seedPresets;
-        } else {
-          // 升级语义（只增不改）：磁盘已有 presets 数组时，把出厂新增的 seed preset 并入，
-          // 保证新出厂 tag（如 working 的 general-office）在已个性化机器上也可见。
-          // seed preset 是出厂能力：读时总是补回缺失 id（UI 已禁止删除 seed，见
-          // ModesTab.deleteSelectedPreset 门禁）；用户同名 preset 不被覆盖，用户自定义
-          // preset 保持不变。
-          const retired = new Set(RETIRED_MODE_PRESET_IDS[modeId]);
-          const diskPresets = normalizePresets(diskRaw.presets).filter((p) => !retired.has(p.id));
-          const diskIds = new Set(diskPresets.map((p) => p.id));
-          const merged: ModePresetDto[] = [...diskPresets];
-          for (const seedPreset of seedPresets ?? []) {
-            if (!diskIds.has(seedPreset.id)) merged.push(seedPreset);
-          }
-          // 出厂能力字段补全（只增不改）：磁盘同名 preset 缺 requiredRuntimes 时
-          // 从 seed 补回（如 mechanical-cad 的 freecad runtime requirement），
-          // 保证旧个性化机器也能获得新出厂能力声明；不覆盖用户显式字段。
-          for (let i = 0; i < merged.length; i += 1) {
-            const seedMatch = (seedPresets ?? []).find((sp) => sp.id === merged[i].id);
-            if (seedMatch && !merged[i].requiredRuntimes && seedMatch.requiredRuntimes) {
-              merged[i] = { ...merged[i], requiredRuntimes: seedMatch.requiredRuntimes };
-            }
-            // 出厂能力字段补全（只增不改）：磁盘同名 preset 缺 skillPolicy 时从 seed 补回
-            // （如 3d-blender 的 blender-* 技能白名单），保证旧个性化机器也能获得新出厂
-            // 技能策略；不覆盖用户显式设置的 skillPolicy。
-            if (seedMatch && !merged[i].skillPolicy && seedMatch.skillPolicy) {
-              merged[i] = { ...merged[i], skillPolicy: seedMatch.skillPolicy };
-            }
-            if (seedMatch) {
-              merged[i] = refreshLegacyWebHtmlPreset(merged[i], seedMatch);
-            }
-          }
-          diskRaw = {
-            ...diskRaw,
-            presets: sanitizeModePresets(modeId, merged),
-          };
-        }
-        policy = normalizePolicy(diskRaw, fallbackPresets);
-        policy = {
-          ...policy,
-          presets: sanitizeModePresets(modeId, policy.presets ?? []),
-        };
+        policy = normalizePolicy(diskRaw);
         policyUserOverride = !policiesEqual(policy, seedPolicy);
       } catch {
         policy = seedPolicy;
@@ -671,8 +557,7 @@ export class ModeProfileStore {
   savePolicy(id: WelcomeMode, policy: ModePolicyDto): ModeProfileDto {
     if (!isWelcomeMode(id)) throw new Error(`未知场景模式: ${id}`);
     const modeId = canonicalMode();
-    // 保存时同样兼容：缺 presets 的旧 policy 回退出厂预设
-    const normalized = normalizePolicy(policy, MODE_SEEDS[modeId].policy.presets);
+    const normalized = normalizePolicy(policy);
     const err = validatePolicy(normalized);
     if (err) throw new Error(err);
     ensureDir(this.modeDir(modeId));

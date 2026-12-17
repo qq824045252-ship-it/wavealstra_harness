@@ -8,10 +8,6 @@ export type WelcomeMode = "working" | "coding" | "general";
 export const ACTIVE_WELCOME_MODE: WelcomeMode = "general";
 export const DEFAULT_WELCOME_MODE: WelcomeMode = ACTIVE_WELCOME_MODE;
 export const MYBUDDY_GUIDE_SKILL_ID = "mybuddy";
-/** Former built-in tag. Its stored tasks now follow the coding mode setting. */
-export const PSTACK_THERMOS_ID = "mybuddy-pstack-thermos";
-/** 唯一会挂载 pstack 原生工作流的代码开发 Tag。 */
-export const POTATO_TAG_ID = "potato";
 
 /** Persisted legacy scene ids read quietly as the single active mode. */
 export function normalizeWelcomeMode(value: unknown): WelcomeMode | null {
@@ -318,7 +314,7 @@ export interface ModeSceneChip {
  * 挂载在 ModePolicyDto.presets 上，随 policy.json 一起持久化（向后兼容：旧文件缺 presets 时回退出厂）。
  */
 export interface ModePresetDto {
-  /** 场景 preset id（如 web-prototype / general），与 provider 解耦 */
+  /** 场景 preset id（用户自定义或未来外部扩展），与 provider 解耦 */
   id: string;
   label: string;
   description?: string;
@@ -351,108 +347,16 @@ export interface ModePresetDto {
   connectorPolicy?: import("./project-domain").ProjectSelectionPolicyDto;
 }
 
-/** Single-mode default Tag; legacy mode ids share it. */
+/** Internal default marker for "no preset selected"; no factory Tag ships. */
 export const MODE_DEFAULT_PRESET_IDS: Record<WelcomeMode, string> = {
   working: "native",
   coding: "native",
   general: "native",
 };
 
-/**
- * 已退出厂的 preset id：旧任务 resolve 回落到该模式默认；
- * 读盘时从欢迎页 tag 列表剔除（见 ModeProfileStore）。
- */
-const RETIRED_PRESET_IDS = [
-  "inventory-summary",
-  "documents",
-  "spreadsheets",
-  "presentations",
-  "summary",
-  "weekly-report",
-  "meeting-notes",
-  "project-management",
-  "data-analysis",
-  "web-prototype",
-  PSTACK_THERMOS_ID,
-  "bugfix-test",
-  "feature-dev",
-  "refactor",
-  "add-tests",
-  "code-review",
-  "plan-design",
-  "readonly-explain",
-  "general",
-  "drawio-ai",
-] as const;
-
-export const RETIRED_MODE_PRESET_IDS: Record<WelcomeMode, readonly string[]> = {
-  working: RETIRED_PRESET_IDS,
-  coding: RETIRED_PRESET_IDS,
-  general: RETIRED_PRESET_IDS,
-};
-
-export function isRetiredModePresetId(
-  mode: WelcomeMode,
-  presetId: string | null | undefined,
-): boolean {
-  return presetId != null && RETIRED_MODE_PRESET_IDS[mode].includes(presetId);
-}
-
-/** Single-mode factory preset list; every legacy mode id shares it. */
-const SEED_PRESET_IDS = ["native", "general-office", "finance-analysis", "minimal", POTATO_TAG_ID, "web-html"];
-export const MODE_SEED_PRESET_IDS: Record<WelcomeMode, string[]> = {
-  working: SEED_PRESET_IDS,
-  coding: SEED_PRESET_IDS,
-  general: SEED_PRESET_IDS,
-};
-
-/** 去掉已退役 Tag，并把出厂 seed 按 MODE_SEED_PRESET_IDS 排到对应位置。 */
-export function sanitizeModePresets<T extends { id: string }>(mode: WelcomeMode, presets: T[]): T[] {
-  const visible = presets.filter((preset) => !isRetiredModePresetId(mode, preset.id));
-  const order = MODE_SEED_PRESET_IDS[mode];
-  const seedIds = new Set(order);
-  const present = new Map(visible.filter((preset) => seedIds.has(preset.id)).map((preset) => [preset.id, preset]));
-  let flushed = false;
-  const out: T[] = [];
-  for (const preset of visible) {
-    if (!seedIds.has(preset.id)) {
-      out.push(preset);
-      continue;
-    }
-    if (flushed) continue;
-    flushed = true;
-    for (const id of order) {
-      const seed = present.get(id);
-      if (seed) out.push(seed);
-    }
-  }
-  return out;
-}
-
-/** 目标模式默认 preset id（切换顶层模式 / 新建任务时取此值，保证合法） */
+/** 目标模式默认 preset id（内部空默认值；当前无内置 Tag） */
 export function defaultModePresetId(mode: WelcomeMode): string {
   return MODE_DEFAULT_PRESET_IDS[mode];
-}
-
-/** presetId 是否为目标模式的出厂合法 id（含空值处理） */
-export function isKnownModePresetId(
-  mode: WelcomeMode,
-  presetId: string | null | undefined,
-): boolean {
-  return presetId != null && MODE_SEED_PRESET_IDS[mode].includes(presetId);
-}
-
-/**
- * 把任意 presetId 归一化为目标模式的合法值：
- * - 已知合法 → 原样返回
- * - null/未知（防御）→ 目标模式默认
- */
-export function resolveModePresetId(
-  mode: WelcomeMode,
-  presetId: string | null | undefined,
-): string {
-  if (presetId != null && MODE_SEED_PRESET_IDS[mode].includes(presetId)) return presetId;
-  return defaultModePresetId(mode);
 }
 
 export interface ModePolicyDto {
@@ -470,7 +374,7 @@ export interface ModePolicyDto {
   expertPolicy?: import("./project-domain").ProjectSelectionPolicyDto;
   connectorPolicy?: import("./project-domain").ProjectSelectionPolicyDto;
   scenes: ModeSceneChip[];
-  /** 场景预设列表（各模式出厂可内置；无 preset 时为空数组） */
+  /** 场景预设列表（当前无内置 Tag；仅保留用户自定义条目） */
   presets?: ModePresetDto[];
 }
 

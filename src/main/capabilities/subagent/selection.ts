@@ -25,8 +25,7 @@ export interface SubagentInvocationSelection {
   /**
    * Prefer-only reasoning: when an explicit `reasoning` cannot be honored losslessly for the
    * selected model, use that model's default reasoning (with a diagnostic) instead of failing.
-   * Absent or false keeps strict validation. Pstack sets this only for effort derived from the
-   * setup-pstack budget; explicit role effort stays strict.
+   * Absent or false keeps strict validation.
    */
   reasoningFallback?: boolean;
 }
@@ -173,9 +172,9 @@ export interface SubagentScopeDefaultModelInput {
 }
 
 /**
- * 给受限 scope（如 Pstack 的 ContestScope）解析默认模型：按 native selection 的默认链
- * （subagent defaultModel → 全局默认 → 父模型）取第一个能落到 available 的完整 provider/id。
- * 裸名按 defaultProvider 唯一化；无法解析或不可用时继续降级，绝不猜测模型。
+ * 按 native selection 的默认链（subagent defaultModel → 全局默认 → 父模型）解析默认模型：
+ * 取第一个能落到 available 的完整 provider/id。裸名按 defaultProvider 唯一化；
+ * 无法解析或不可用时继续降级，绝不猜测模型。
  */
 export function resolveSubagentScopeDefaultModel(input: SubagentScopeDefaultModelInput): string | undefined {
   const available = new Set(

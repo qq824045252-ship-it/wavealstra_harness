@@ -13,7 +13,7 @@
 Windows 用进程映像文件（.exe）的完整性标签决定新进程的完整性级别。标签是 Low 时，
 从该树启动的任何可执行文件都以 Low 运行，只能写同样带 Low 标签的位置；写 %TEMP%、
 用户目录、任务工作目录等默认 Medium 位置会得到“拒绝访问 (os error 5)”。这正是
-GridCraft / WordCraft / DeckCraft 原生 CLI 保存必失败、而 Excel COM 正常的原因。
+工作区内原生 CLI 保存必失败、而系统目录下的程序正常的原因。
 
 本脚本把完整性标签恢复为 Medium，并移除上面两项残留在根目录的 ACE。可以重复执行：
 目录树健康时直接退出 0。
@@ -25,7 +25,7 @@ GridCraft / WordCraft / DeckCraft 原生 CLI 保存必失败、而 Excel COM 正
 只报告状态，不修改安全描述符。
 
 .PARAMETER ExecutablesOnly
-只修“会被执行”的对象：三个上游引擎目录、Electron 与 esbuild 的目录（约百来个对象，秒级完成）。
+只修“会被执行”的对象：Electron 与 esbuild 的目录（约百来个对象，秒级完成）。
 用来在 `pnpm dev` 之前把被沙箱重新打上 Low 标签的可执行文件拉回 Medium。
 
 .EXAMPLE

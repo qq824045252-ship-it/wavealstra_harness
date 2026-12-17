@@ -58,7 +58,7 @@ const text = (value: string) => [{ type: "text" as const, text: value }];
 let toolCallSequence = 0;
 const call = (name: string, args: object) => [{ type: "toolCall", id: `fixture-call-${++toolCallSequence}`, name, arguments: args }];
 const policy = MODE_SEEDS.general.policy;
-assert(policy.presets?.some(preset => preset.id === "potato" && preset.promptAddon?.includes("pstack_workflow")));
+assert((policy.presets ?? []).length === 0, "通用模式不再内置任何 Tag/Preset");
 assert(policy.artifactPolicy.deny.includes("py"));
 // Single mode keeps ModeArtifactPolicy: junk script extensions stay out of artifact display.
 assert(!artifactVisibleForDisplay("scripts/generated/report.py", policy.artifactPolicy));

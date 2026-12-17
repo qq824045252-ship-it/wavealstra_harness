@@ -14,9 +14,9 @@ let bootstrap = { apiVersion: 1, server: { apiVersion: 1, service: 'mybuddy-remo
   spaces, projects: [{ id: 'project', name: '共享项目记忆', updatedAt: 1, archived: false }], tasks: [], models: [],
   unreadNotificationCount: 0, defaultPermissionMode: 'default', defaultModelId: null,
   taskModes: [
-    { id: 'working', label: '日常办公', tags: [{ id: 'general-office', label: '通用办公' }, { id: 'web-prototype', label: 'Penpot' }] },
-    { id: 'coding', label: '代码开发', tags: [{ id: 'minimal', label: '极简' }, { id: 'custom-dev', label: '自定义开发' }] },
-    { id: 'general', label: '通用模式', tags: [{ id: 'native', label: '原生模式' }, { id: 'codemode', label: 'Code Mode' }] },
+    { id: 'working', label: '日常办公', tags: [{ id: 'tag-a', label: '标签 A' }, { id: 'tag-b', label: '标签 B' }] },
+    { id: 'coding', label: '代码开发', tags: [{ id: 'tag-c', label: '标签 C' }, { id: 'tag-d', label: '标签 D' }] },
+    { id: 'general', label: '通用模式', tags: [{ id: 'tag-e', label: '默认标签' }, { id: 'tag-f', label: '备用标签' }] },
   ],
   device: { id: 'fixture', name: 'Fixture', capabilities: [], createdAt: 1, lastSeenAt: 1 } } as RemoteBootstrap
 const requests: RemotePromptRequest[] = [], alerts: string[] = []

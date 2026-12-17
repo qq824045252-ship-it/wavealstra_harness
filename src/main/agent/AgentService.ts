@@ -24,11 +24,7 @@ import { botMemorySource } from "../memory/BotMemorySource";
 import { parseSubagentExecutionPolicy, SUBAGENT_POLICY_KEYS } from "../../shared/subagent-execution-policy";
 import { computerUseRunCoordinator } from "../capabilities/ComputerUseRunCoordinator";
 import { normalizeSearchPolicy, SEARCH_PROVIDER_IDS } from "../../shared/web-search";
-import { ACTIVE_WELCOME_MODE, MYBUDDY_GUIDE_SKILL_ID, POTATO_TAG_ID } from "../../shared/mode-profile";
-import { loadPstackSettings } from "./pstack/PstackSettingsFile";
-import { readOnlyCodingTag } from "../../shared/pstack/coding-tags";
-import { READONLY_TOOLS as codingReadTools } from "../capabilities/subagent/policy";
-import { isPstackForegroundTool } from "../../shared/pstack/tool-names";
+import { ACTIVE_WELCOME_MODE, MYBUDDY_GUIDE_SKILL_ID } from "../../shared/mode-profile";
 import { resolveParallelLimits } from "../capabilities/subagent/shared";
 import { resolvedPathKey } from "../platform/paths";
 import { currentNodePlatform } from "../platform/runtime";
@@ -36,7 +32,7 @@ import { DurableBotService, type DurableToolArtifact } from "./durable/DurableBo
 import { createDurableDotsWorker, DOTS_TASK_END } from "./durable/DurableDotsWorker";
 import { LOCAL_TASK_MAX_TOOL_ROUNDS } from "./durable/DurableRunLimits";
 import { createDurableProjectVerification, PROJECT_VERIFY_TOOL, readCurrentProjectVerification } from "./durable/DurableProjectVerification";
-import { projectCommitStart } from "./pstack/PstackWorkspace";
+import { projectCommitStart } from "./durable/ProjectVerificationWorkspace";
 import type { GatewayBotTurnRequest } from "../gateway/GatewayAgentTurn";
 import { resolveBotModel } from "./durable/BotModelCatalog";
 import { createAgentSettingsManager } from "../agent-shell-settings";
@@ -1498,30 +1494,11 @@ export class AgentService {
           sourceInput: () => currentDurableInvocation()?.memorySource })] : []),
       ], { cwd, models: this.durableModels!, taskId: task.id });
     }
-    // pstack is an independent Tag trigger: only the potato Tag mounts pstack tools/hooks.
-    // 配置来自外置 ~/.mybuddy/pstack.json，与场景 policy.json 解耦。
-    const pstackTag = task.modePresetId === POTATO_TAG_ID;
-    const workflowSettings = pstackTag ? loadPstackSettings(getMyBuddyDir()) : undefined;
-    const workflow = workflowSettings && (await import("./pstack/PstackWorkflow")).createPstackWorkflow({
-      // 每次工具调用都重读外置配置：协议、评测与路径参数在 start 时冻结进 run.config，
-      // 进行中的运行仍热读 pstack.json 的角色模型、推理预算、排除模型与验收命令。
-      taskId: task.id, cwd, settings: () => loadPstackSettings(getMyBuddyDir()),
-      subagentEnabled: () => this.builtinCapabilities.config().subagent.enabled,
-      tag: resolveModePreset(this.modeProfiles.getProfile(ACTIVE_WELCOME_MODE).policy, task.modePresetId),
-      active: () => this.pstackActive(this.db.getTask(task.id)),
-      githubAvailable: () => this.durableAssembly(this.db.getTask(task.id) ?? task).mcpFilter.enabled.includes("github"),
-      worktreeActivity: () => this.db.listTasks().flatMap(item => {
-        const directory = this.durableBots?.cwd(item.id) ?? item.cwd;
-        return directory ? [{ id: item.id, cwd: directory, updatedAt: item.updatedAt,
-          pinned: Boolean(item.isFavorited), active: this.isTaskBusy(item.id) }] : [];
-      }),
-    });
     const getPermissionMode = (): PermissionMode => "auto";
     const providerIds = this.durableAssembly(task).mcpFilter.enabled;
     const getPolicy = () => new TaskFileAccessPolicy({ taskId: task.id, taskRoot: cwd,
       writeGrants: this.db.listTaskWriteGrants(task.id).map(grant => ({ path: grant.path, source: "user-approval", createdAt: grant.createdAt })) });
     const sessionPolicy = getPolicy();
-    const readOnlyTag = readOnlyCodingTag(task.modePresetId);
     const policy = createDurableToolPolicy({ taskId: task.id, taskRoot: cwd, getPermissionMode,
       interactions: this.conversationInteractions, failures: this.executionFailures, attempts: this.executionAttempts,
       providerIds, getPolicy, ensureRuntimeReady: id => this.runtimeRequirements.ensureProviderReady(id),
@@ -1618,12 +1595,9 @@ export class AgentService {
       }))] : [];
     const projectVerification = this.durableToolAllowed(task, PROJECT_VERIFY_TOOL)
       ? [createDurableProjectVerification({ taskId: task.id, cwd })] : [];
-    return { ...domain, foregroundHooks: workflow, toolHooks, tools: [...domain.tools, ...workflow?.tools ?? [], ...workerNotes, ...workerTools, ...projectVerification,
+    return { ...domain, toolHooks, tools: [...domain.tools, ...workerNotes, ...workerTools, ...projectVerification,
       ...createDurableSubagentTools({ taskId: task.id, cwd, models: this.durableModels!, permissionMode: getPermissionMode,
         observedUsage: id => this.taskDiagnostics.usageForConversation(task.id, id),
-        ...(workflowSettings && (await import("./PstackDispatch")).pstackSubagentOptions(task.id, () => loadPstackSettings(getMyBuddyDir()))),
-        readOnlyWorkspace: readOnlyTag,
-        allowGitBranchOrWorktree: () => !readOnlyTag,
         workspaceNotes: () => [new WorkspaceNotesService(this.db).forSubagent(task.id)].filter(Boolean).join("\n\n"),
         onChange: () => { for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send(SubagentIpc.event); },
       })] };
@@ -1659,10 +1633,6 @@ export class AgentService {
     return assembly;
   }
 
-  private pstackActive(task: TaskDto | null | undefined): boolean {
-    return task?.modePresetId === POTATO_TAG_ID;
-  }
-
   private durableToolAllowed(task: TaskDto, name: string): boolean {
     if (task.id === DOTS_TASK_ID) {
       if (name === DOTS_ACTION || name === "automation_exec") return true;
@@ -1689,10 +1659,6 @@ export class AgentService {
     // 笔记工具只给 Dots 交办的后台任务开；普通任务既不挂它，也不在门禁里放行。
     if (name === DOTS_NOTE) return this.dotsWorkerActive(task.id) && dotsNoteToolAllowed(this.settingsStore.read().dotsSettings);
     if (name === PROJECT_VERIFY_TOOL) return this.boundedLocalTask(task.id) && this.durableToolAllowed(task, "bash");
-    if (readOnlyCodingTag(task.modePresetId) &&
-        ![...codingReadTools, "pstack_workflow", "pstack_delegate", "subagent", "subagent_list", "request_user_input"].includes(name)) return false;
-    if (isPstackForegroundTool(name) && !this.pstackActive(task)) return false;
-    if (["pstack_decision_append","pstack_eval_save"].includes(name) && !this.durableToolAllowed(task, "write")) return false;
     const assembly = this.durableAssembly(task);
     const permissionMode = task.permissionMode ?? "default";
     let selections = this.toolSelectionMemo.get(assembly);
@@ -1702,7 +1668,7 @@ export class AgentService {
       selection = resolveDurableToolSelection(permissionMode, assembly.toolPolicy, this.builtinCapabilities.config());
       selections.set(permissionMode, selection);
     }
-    if (["subagent", "subagent_list", "subagent_steer", "pstack_delegate"].includes(name) && !this.builtinCapabilities.config().subagent.enabled) return false;
+    if (["subagent", "subagent_list", "subagent_steer"].includes(name) && !this.builtinCapabilities.config().subagent.enabled) return false;
     return !(selection.excludeTools ?? []).some(tool => tool.toLowerCase() === name.toLowerCase());
   }
 

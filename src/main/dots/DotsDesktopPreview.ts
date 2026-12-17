@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { projectVerificationWorkspace } from "../agent/pstack/PstackWorkspace";
+import { projectVerificationWorkspace } from "../agent/durable/ProjectVerificationWorkspace";
 import { whereFirst } from "../platform/apps";
 import { directorySymlinkType, resolvedPathKey } from "../platform/paths";
 

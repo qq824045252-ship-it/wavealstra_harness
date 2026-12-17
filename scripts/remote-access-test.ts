@@ -418,7 +418,7 @@ try {
       assert.equal(prompts.at(-1)?.modePresetId, modePresetId);
     }
     const beforeInvalid = savedTasks.size;
-    await assert.rejects(() => commands.createAndPrompt({ operationId: randomUUID(), text: 'wrong tag', welcomeMode: 'general', modePresetId: 'general-office' }), RemoteValidationError);
+    await assert.rejects(() => commands.createAndPrompt({ operationId: randomUUID(), text: 'wrong tag', welcomeMode: 'general', modePresetId: 'wrong-tag' }), RemoteValidationError);
     assert.equal(savedTasks.size, beforeInvalid, 'invalid mode/tag must not create a task or invoke the runtime');
 
     // P0：readonly 任务、手机端未显式覆盖权限 → 不写回任务（权限保持 readonly），agent 收到 readonly

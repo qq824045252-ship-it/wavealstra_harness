@@ -30,7 +30,6 @@ import { activityTimeOrUndefined, latestActivityTime } from "../../../../shared/
 import { DurableHistoryProjection, assistantRow, durableToolStatus, nestedToolRow, toolMessageReceipt, durableContentText as contentText, type NestedCallDetail, type DurableInputMetadata, type DurableResponseSpeed } from "./DurableHistoryProjection";
 import { estimateTextTokens } from "../../../shared/token-format";
 import { DurableSubagentIdentity } from "./DurableSubagents";
-import { recoverChildMeasurements } from "./DurableChildMeasurements";
 import { DurableEvidenceProjection, type DurableEvidenceOptions } from "./DurableEvidenceProjection";
 import { type TurnAnswerRouting } from "./DurableAnswerRouting";
 import { resolveDurableCompactionSettings } from "./context/CompactionPolicy";
@@ -717,16 +716,9 @@ export class DurableBotRuntime {
     return true;
   }
 
-  private async historyEntries(history: DurableHistoryProjection, entries: readonly EntryRecord[]): Promise<EntryRecord[]> {
-    const fresh = entries.filter(entry => !history.has(entry.id));
-    return Promise.all(fresh.map(entry => entry.model?.some(m => m.role === "toolResult" && m.toolName === "pstack_delegate")
-      ? recoverChildMeasurements(entry, this.storage, this.harness, ctx, this.options.observedUsage)
-      : entry));
-  }
-
   private async mergeHistory(history: DurableHistoryProjection, entries: readonly EntryRecord[], metadata: Map<number, BotInputMetadata>,
     timing?: { completed?: Readonly<Record<string, number>>; speed?: Readonly<Record<string, DurableResponseSpeed>> }) {
-    const fresh = await this.historyEntries(history, entries);
+    const fresh = entries.filter(entry => !history.has(entry.id));
     const dotsEntries = new Set<number>();
     const recoveredReplies = new Map<number, string>();
     const isDots = this.options.isDotsWorkerInput;
@@ -788,7 +780,7 @@ export class DurableBotRuntime {
           return true;
         });
         if (results?.length) {
-          history.merge(await this.historyEntries(history, [{ ...entry, model: results }]), metadata, {});
+          history.merge([{ ...entry, model: results }], metadata, {});
           for (const [callId, owner] of matches) {
             const owners = unresolved.get(callId)!;
             owners.delete(owner);

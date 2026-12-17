@@ -25,7 +25,6 @@ import { assertSubagentModelAllowed, filterSubagentModels, resolveSubagentTimeou
 import { SubagentConfigError } from "../../../shared/subagent-config-error";
 import { discoverAgents, type AgentConfig, type AgentScope } from "../../capabilities/subagent/agents";
 import { DEFAULT_BUILTIN_SUBAGENT_ROLES, type BuiltinSubagentRole } from "../../capabilities/subagent/builtin-roles";
-import { isPstackForegroundTool } from "../../../shared/pstack/tool-names";
 import { appendWorkspaceNotes, buildContextBlock, buildSystemPromptContent, inspectSharedContext } from "../../capabilities/subagent/context";
 import { resolveBatchDisplayNames } from "../../capabilities/subagent/display-names";
 import { computeChildTools, READONLY_TOOLS, RECURSION_TOOLS, SUBAGENT_EXCLUDED_TOOLS, tightenPolicy, type PermissionMode } from "../../capabilities/subagent/policy";
@@ -52,13 +51,13 @@ function childRoleTools(role: DispatchRole, tools: string[]): string[] {
 }
 
 function isProtectedBuiltinRole(role: DispatchRole | undefined): boolean {
-  return Boolean(role && role.source === "builtin" && (role.privateBrief === true || role.name.startsWith("pstack-")));
+  return Boolean(role && role.source === "builtin" && role.privateBrief === true);
 }
 
 /**
  * Deterministic role merge shared by the tool description and planDispatch.
- * Priority: default/custom builtins < discovered product < user < project; pstack
- * private/worker roles are protected from disk-name shadowing. Disabled agents
+ * Priority: default/custom builtins < discovered product < user < project;
+ * private builtins are protected from disk-name shadowing. Disabled agents
  * are filtered after de-duplication.
  */
 export function resolveAvailableRoles(
@@ -107,7 +106,6 @@ export function resolveChildToolNames(
   const filtered = candidates.filter(name =>
     !(SUBAGENT_EXCLUDED_TOOLS as readonly string[]).includes(name)
     && !tightened.excludeTools.includes(name)
-    && !isPstackForegroundTool(name)
     && (!options.readOnlyWorkspace || (READONLY_TOOLS as readonly string[]).includes(name)));
   return childRoleTools(role, filtered);
 }

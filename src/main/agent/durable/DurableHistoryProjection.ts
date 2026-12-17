@@ -13,7 +13,6 @@ import { capabilityResultFromDetails } from "../../../shared/capability-result";
 import { searchReportFromDetails } from "../../../shared/web-search";
 import { consultReportFromDetails } from "../../../shared/multi-model-consult";
 import { latestActivityTime } from "../../../../shared/src/activity-time";
-import { formatStoredPstackReply } from "../pstack/PstackBlockReport";
 import { matchingNativeExecutionReceipt, nativeExecutionSucceeded, type NativeExecutionReceipt } from "../../../shared/native-execution-receipt";
 import { selectionLabelsFromPrompt } from "../../../shared/selection-display";
 
@@ -273,13 +272,6 @@ function dotsForegroundNotice(message: ToolResult): string | undefined {
 
 function toolResultDetail(tool: ToolRow, message: ToolResult): string | undefined {
   if (message.details === undefined) return tool.detail;
-  if (message.toolName === "pstack_delegate" && tool.detail && message.details && typeof message.details === "object" && !Array.isArray(message.details)) {
-    // The display receipt adds measurements; keep the caller's public assignment alongside it.
-    try {
-      const args = JSON.parse(tool.detail);
-      if (Array.isArray(args.tasks)) return JSON.stringify({ tasks: args.tasks, ...message.details });
-    } catch { /* Some tool inputs have only a human-readable summary. */ }
-  }
   return JSON.stringify(message.details);
 }
 
@@ -303,7 +295,7 @@ export function assistantRow(id: string, taskId: TaskId | undefined, message: As
       tps: streaming ? null : validSpeed(metrics?.tps), estimated: false, outputTokens: message.usage.output,
       ttftMs: streaming ? null : validDuration(metrics?.ttftMs),
       ...(!streaming ? { outcome: message.stopReason === "aborted" ? "aborted" as const : message.stopReason === "error" || message.stopReason === "length" ? "error" as const : "completed" as const } : {}) },
-    text: formatStoredPstackReply(text) + deepseekCitationMarkdown(message) + (message.errorMessage ? `\n${message.errorMessage}` : ""),
+    text: text + deepseekCitationMarkdown(message) + (message.errorMessage ? `\n${message.errorMessage}` : ""),
     ...(outcome?.dotsState === "progress" && message.stopReason === "toolUse" && !streaming ? { dotsWorkerProgress: true } : {}),
     thinking: message.content.filter(item => item.type === "thinking").map(item => item.thinking).join(""),
     tools: [...deepseekHostedToolRows(message, streaming), ...message.content.filter(item => item.type === "toolCall").map(call => {

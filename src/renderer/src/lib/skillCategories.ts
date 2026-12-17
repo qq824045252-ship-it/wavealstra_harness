@@ -7,7 +7,7 @@ const CATALOG = {
   "开发调试": [
     "apk-reverse", "architect", "benchmark-checklist", "blast-radius", "code-view", "correct",
     "create-verification-skill", "dim-feature-add", "dimagent-debug", "git-worktree-flow", "how",
-    "maintain-verification-skill", "make-bot-ui", "modern-web-guidance", "no-comments",
+    "maintain-verification-skill", "make-bot-ui", "modern-web-guidance", "no-comments", "pstack",
     "reverse-engineer-anything", "root-cause-debugging", "tdd", "thermo-nuclear-code-quality-review",
     "typescript-best-practices",
   ],
@@ -31,7 +31,7 @@ const CATALOG = {
   "联网与协作": ["chatgpt-ask", "defuddle", "ego-browser", "herdr-gpui-browser", "rss-agent", "wechat-public", "wx-cli"],
   "自动化与工作流": [
     "arena", "automate-me", "fastcopy-copy", "figure-it-out", "find-skills", "gemini-agent-platform",
-    "herdr-automations", "loop-agent", "poteto-help", "poteto-mode", "recall", "reflect", "setup-pstack",
+    "herdr-automations", "loop-agent", "recall", "reflect",
     "shared-memory", "show-me-your-work", "swarm",
     "principle-attack-the-premise", "principle-boundary-discipline", "principle-build-the-lever",
     "principle-encode-lessons-in-structure", "principle-exhaust-the-design-space",

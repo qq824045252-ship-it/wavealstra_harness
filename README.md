@@ -8,7 +8,6 @@ MyBuddy (`wavealstra_harness`) 是一个基于 Electron + React + TypeScript 构
 
 从 [文档索引](docs/README.md) 开始。主要入口：
 
-- [PStack 与子代理](docs/pstack-mybuddy.md)：代码开发流程、模型选择、工作树、终端与本地定时执行。
 - [Gadget 开发接口](docs/gadgets.md)：HTML、持久数据、Node 后台及 CLI / HTTP API 接入。
 - [统一 API 服务设置](docs/api-service-settings.md)：工具连接、联网搜索与模型原生能力。
 - [内置浏览器](docs/browser-tabs.md)：标签、页面操作、登录交接与会话续期。
@@ -39,12 +38,10 @@ MyBuddy (`wavealstra_harness`) 是一个基于 Electron + React + TypeScript 构
 
 | 情景模式 | 标识 (`mode`) | 适用场景 | 策略重点 |
 | --- | --- | --- | --- |
-| 日常办公 | `working` | 默认模式，适用于文档处理、日常问答与综合检索 | 启用通用办公技能与基础知识库检索 |
-| 代码开发 | `coding` | 软件工程、代码重构、终端调试与仓库分析 | 标签只保留最小模式、Potato（内置 pstack 0.15.51）与 HTML 开发 |
-| 通用模式 | `general` | 通用 Agent 任务 | 标签选择工具呈现方式，仍使用 Pi Durable 执行 |
+| 通用模式 | `general` | 通用 Agent 任务（历史 `working` / `coding` 别名自动收敛） | 按需加载 Skill / MCP，Pi Durable 原生执行 |
 
 - **前置硬隔离**：每个情景模式（及自定义标签预设）均可绑定独立的 `skillPolicy` 与 `mcpPolicy`，支持白名单（`allow`）、黑名单（`hide` / `deny`），其中 MCP 策略支持 `hard` 级别——在会话创建时直接跳过 Adapter 注入，而非仅仅依赖 System Prompt 事后提醒。
-- **出厂标签**：办公模式 = 通用办公 / 流程图 / 财务分析；代码开发 = 最小模式 / Potato（pstack 0.15.51）/ HTML 开发。旧标签 id 在读取时回落到该模式默认标签。
+- **无内置 Tag**：应用不再出厂任何内置 Tag / Preset；后续能力通过 MCP 或 Skill 扩展，用户仍可按需创建自定义 Tag。
 
 ### 3. 多层记忆内核与跨端协同（Multi-Tiered Memory Kernel）
 
@@ -62,7 +59,7 @@ MyBuddy (`wavealstra_harness`) 是一个基于 Electron + React + TypeScript 构
 插件与专家系统（`src/main/plugins/`、`src/main/experts/`）尽量对齐主流插件目录规范，降低迁移成本：
 
 - **专家包（Expert Packages）**：支持解析并安装标准 `.codebuddy-plugin/plugin.json` 清单、`agents/*.md` 角色定义及可选 `avatars/` 资源。
-- **内置技能与市场管理**（`src/main/skills/`）：支持本地技能发现、生命周期管理与元数据同步，默认内置 `dimagent-debug`、`hello-buddy`、`weekly-summary` 等实用技能。
+- **内置技能与市场管理**（`src/main/skills/`）：支持本地技能发现、生命周期管理与元数据同步，默认内置 `pstack`、`dimagent-debug`、`hello-buddy`、`weekly-summary` 等实用技能。`pstack` 以纯 Skill 提供严谨工程剧本与验收方法，不再依赖内置 Tag 或专用工具。
 - **资产与凭据物理隔离**：所有已安装插件与技能资产统一落盘于 `~/.mybuddy/plugins/`；而模型 API Key 与 OAuth 令牌严格隔离在 `~/.mybuddy/auth.json` 及系统级密钥环中，绝不与插件目录混写。
 
 ### 5. 全栈桌面能力与外部连接器

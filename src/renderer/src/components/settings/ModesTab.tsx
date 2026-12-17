@@ -17,8 +17,6 @@ import type {
 } from "@shared/agent-ipc";
 import {
   defaultModePresetId,
-  isRetiredModePresetId,
-  sanitizeModePresets,
   MODE_BLOCK_IDS,
   MODE_BLOCK_LABELS,
   MYBUDDY_GUIDE_SKILL_ID,
@@ -50,7 +48,6 @@ import {
   buildModelSuggestionOptions,
   isModelSuggestionAvailable,
   isPresetDraftValid,
-  isSeedPreset,
   normalizeArtifactPolicy,
   normalizeMcpPolicy,
   normalizePresetDraft,
@@ -597,7 +594,6 @@ function CatalogPickList({
 function PresetEditor({
   general = false,
   preset,
-  idLocked,
   onChange,
   skillItems,
   mcpItems,
@@ -608,8 +604,6 @@ function PresetEditor({
 }: {
   general?: boolean;
   preset: ModePresetDto;
-  /** 出厂 seed preset 的 id 不可改（避免破坏 defaultModePresetId 解析） */
-  idLocked: boolean;
   onChange: (next: ModePresetDto) => void;
   skillItems: CatalogItem[];
   mcpItems: CatalogItem[];
@@ -633,7 +627,7 @@ function PresetEditor({
   if (general) return (
     <div className="modes-preset-form-body">
       <label className="modes-preset-field"><span>名称</span><input value={p.label} onChange={e => patch({ label: e.target.value })} /></label>
-      <label className="modes-preset-field"><span>ID</span><input value={p.id} disabled={idLocked} onChange={e => patch({ id: e.target.value.trim() })} /></label>
+      <label className="modes-preset-field"><span>ID</span><input value={p.id} onChange={e => patch({ id: e.target.value.trim() })} /></label>
       <label className="modes-preset-field"><span>描述</span><input value={p.description ?? ""} onChange={e => patch({ description: e.target.value })} /></label>
       <label className="modes-preset-field"><span>提示词附加段</span><textarea rows={8} value={p.promptAddon ?? ""} onChange={e => patch({ promptAddon: e.target.value })} /></label>
       <label className="modes-preset-field"><span>建议模型</span>
@@ -656,18 +650,17 @@ function PresetEditor({
             <input
               value={p.label}
               onChange={(e) => patch({ label: e.target.value })}
-              placeholder="如：机械 CAD"
+              placeholder="如：我的工作流"
             />
           </label>
           <label className="modes-preset-field">
-            <span className="modes-preset-field-label">ID{idLocked ? "（出厂预设，不可改）" : ""}</span>
+            <span className="modes-preset-field-label">ID</span>
             <input
               value={p.id}
-              disabled={idLocked}
               onChange={(e) =>
                 patch({ id: e.target.value.trim().toLowerCase().replace(/[^\w\u4e00-\u9fa5-]+/g, "-") })
               }
-              placeholder="如：finance-analysis"
+              placeholder="如：custom-tag"
             />
           </label>
         </div>
@@ -956,7 +949,7 @@ export default function ModesTab(): React.JSX.Element {
   const [mode, setMode] = useState<WelcomeMode>("working");
   const [pane, setPane] = useState<EditPane>("goal");
   const [profile, setProfile] = useState<ModeProfileDto | null>(null);
-  const visiblePresetCount = sanitizeModePresets(mode, profile?.policy.presets ?? []).length;
+  const visiblePresetCount = (profile?.policy.presets ?? []).length;
   const [draft, setDraft] = useState("");
   const [skillDraft, setSkillDraft] = useState<ModeSkillPolicy>(emptyModePolicy().skillPolicy);
   const [mcpDraft, setMcpDraft] = useState<ModeMcpPolicy>(emptyModePolicy().mcpPolicy);
@@ -1086,18 +1079,13 @@ export default function ModesTab(): React.JSX.Element {
     } else if (nextPane === "artifacts") {
       setArtifactDraft(normalizeArtifactPolicy(p.policy.artifactPolicy));
     } else if (nextPane === "presets") {
-      const presets = sanitizeModePresets(
-        p.id,
-        (p.policy.presets ?? [])
-          .filter((item) => !isRetiredModePresetId(p.id, item.id))
-          .map((item) => {
-            const draft = normalizePresetDraft(item);
-            return {
-              ...draft,
-              providerMcpIds: (draft.providerMcpIds ?? []).filter((id) => !isRetiredManagedProvider(id)),
-            };
-          }),
-      );
+      const presets = (p.policy.presets ?? []).map((item) => {
+        const draft = normalizePresetDraft(item);
+        return {
+          ...draft,
+          providerMcpIds: (draft.providerMcpIds ?? []).filter((id) => !isRetiredManagedProvider(id)),
+        };
+      });
       setPresetList(presets);
       const preferred = defaultModePresetId(p.id);
       setSelectedPresetId((cur) => {
@@ -1489,11 +1477,6 @@ export default function ModesTab(): React.JSX.Element {
 
   const deleteSelectedPreset = (): void => {
     if (!selectedPreset) return;
-    // 出厂预设不可删除：ModeProfileStore 读时会把缺失 seed 合并还原，删除只会造成“假删除”
-    if (isSeedPreset(mode, selectedPreset.id)) {
-      setHint(`「${selectedPreset.label}」是出厂预设（seed），不可删除；内容可编辑。`);
-      return;
-    }
     setPendingConfirm({ kind: "delete-preset" });
   };
 
@@ -1841,21 +1824,15 @@ export default function ModesTab(): React.JSX.Element {
                           <button
                             type="button"
                             className="btn btn-ghost danger-ghost"
-                            disabled={saving || isSeedPreset(mode, selectedPreset.id)}
-                            title={
-                              isSeedPreset(mode, selectedPreset.id)
-                                ? "出厂预设不可删除（读时会被还原）；自定义预设可删除"
-                                : undefined
-                            }
+                            disabled={saving}
                             onClick={() => void deleteSelectedPreset()}
                           >
-                            {isSeedPreset(mode, selectedPreset.id) ? "出厂预设（不可删）" : "删除此预设"}
+                            删除此预设
                           </button>
                         </div>
                         <PresetEditor
                           general={mode === "general"}
                           preset={selectedPreset}
-                          idLocked={isSeedPreset(mode, selectedPreset.id)}
                           onChange={updateSelectedPreset}
                           skillItems={skillItems}
                           mcpItems={mcpItems}

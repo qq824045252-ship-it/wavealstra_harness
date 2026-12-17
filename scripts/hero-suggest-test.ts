@@ -42,7 +42,7 @@ function memoryStorage(seed: Record<string, string> = {}): HeroSuggestStorage & 
 }
 
 {
-  ok(heroSuggestSceneKey("coding", "bugfix-test") === "coding:bugfix-test", "scene key includes mode and preset");
+  ok(heroSuggestSceneKey("coding", "custom-tag") === "coding:custom-tag", "scene key includes mode and preset");
   ok(heroSuggestSceneKey("working", null) === "working:", "missing preset still keys by mode");
 }
 
@@ -51,11 +51,11 @@ function memoryStorage(seed: Record<string, string> = {}): HeroSuggestStorage & 
   ok(Object.keys(parseHeroSuggestStore("nope")).length === 0, "non-object store → empty");
   ok(Object.keys(parseHeroSuggestStore([])).length === 0, "array store → empty");
   const parsed = parseHeroSuggestStore({
-    "coding:bugfix-test": ["  帮我排查  ", "帮我排查", "", 12, "新的一句"],
+    "coding:custom-tag": ["  帮我排查  ", "帮我排查", "", 12, "新的一句"],
     bad: "nope",
   });
   ok(
-    parsed["coding:bugfix-test"]?.join("|") === "帮我排查|新的一句",
+    parsed["coding:custom-tag"]?.join("|") === "帮我排查|新的一句",
     "parse trims, drops non-strings, de-dupes",
   );
 }
@@ -79,38 +79,38 @@ function memoryStorage(seed: Record<string, string> = {}): HeroSuggestStorage & 
 }
 
 {
-  const defaults = heroSuggestions("coding", "bugfix-test");
+  const defaults = heroSuggestions("coding", "custom-tag");
   ok(defaults.includes("帮我排查这个报错"), "bugfix defaults exist");
   const storage = memoryStorage();
-  let store = writeHeroSuggestions(storage, {}, "coding", "bugfix-test", [...defaults, "我的常用词"]);
-  ok(sceneHasCustomHeroSuggestions("coding", "bugfix-test", store), "added phrase marks scene customized");
+  let store = writeHeroSuggestions(storage, {}, "coding", "custom-tag", [...defaults, "我的常用词"]);
+  ok(sceneHasCustomHeroSuggestions("coding", "custom-tag", store), "added phrase marks scene customized");
   ok(
-    resolveHeroSuggestions("coding", "bugfix-test", store).includes("我的常用词"),
+    resolveHeroSuggestions("coding", "custom-tag", store).includes("我的常用词"),
     "custom phrase appears in resolved list",
   );
   ok(
-    !resolveHeroSuggestions("coding", "feature-dev", store).includes("我的常用词"),
+    !resolveHeroSuggestions("coding", "another-tag", store).includes("我的常用词"),
     "custom phrase stays on that scene",
   );
   const loaded = loadHeroSuggestStore(storage);
-  ok(loaded["coding:bugfix-test"]?.includes("我的常用词"), "persisted under scene key");
+  ok(loaded["coding:custom-tag"]?.includes("我的常用词"), "persisted under scene key");
   ok(storage.getItem(HERO_SUGGEST_STORAGE_KEY)?.includes("我的常用词"), "writes JSON to storage");
 
-  store = writeHeroSuggestions(storage, store, "coding", "bugfix-test", defaults);
-  ok(!sceneHasCustomHeroSuggestions("coding", "bugfix-test", store), "matching defaults clears override");
+  store = writeHeroSuggestions(storage, store, "coding", "custom-tag", defaults);
+  ok(!sceneHasCustomHeroSuggestions("coding", "custom-tag", store), "matching defaults clears override");
   ok(
-    resolveHeroSuggestions("coding", "bugfix-test", store).join("|") === defaults.join("|"),
+    resolveHeroSuggestions("coding", "custom-tag", store).join("|") === defaults.join("|"),
     "cleared override falls back to defaults",
   );
 
-  store = writeHeroSuggestions(storage, store, "coding", "bugfix-test", []);
-  ok(sceneHasCustomHeroSuggestions("coding", "bugfix-test", store), "empty list is a real customization");
-  ok(resolveHeroSuggestions("coding", "bugfix-test", store).length === 0, "empty customization hides defaults");
+  store = writeHeroSuggestions(storage, store, "coding", "custom-tag", []);
+  ok(sceneHasCustomHeroSuggestions("coding", "custom-tag", store), "empty list is a real customization");
+  ok(resolveHeroSuggestions("coding", "custom-tag", store).length === 0, "empty customization hides defaults");
 }
 
 {
   const storage = memoryStorage();
-  const store = writeHeroSuggestions(storage, {}, "working", "weekly-report", ["本周只写风险"]);
+  const store = writeHeroSuggestions(storage, {}, "working", "custom-tag", ["本周只写风险"]);
   ok(isHeroSuggestion("帮我排查这个报错"), "builtin phrases still count");
   ok(isHeroSuggestion("本周只写风险", store), "custom phrases count for scene-switch clear");
   ok(!isHeroSuggestion("随便一句话", store), "unrelated text is not a suggestion");

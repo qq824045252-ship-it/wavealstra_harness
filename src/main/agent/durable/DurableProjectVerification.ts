@@ -5,8 +5,8 @@ import type { Context } from "@earendil-works/chord/context";
 import { defineDoc, defineTool, type ToolExecutionApi, type ToolRegistration } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { PROJECT_CHECK_NAME_PATTERN, standaloneProjectTest } from "../../../shared/project-check";
-import { checkWorkspaceStamp, pstackCheckReceipt } from "../pstack/PstackVerificationEvidence";
-import { projectVerificationWorkspace } from "../pstack/PstackWorkspace";
+import { checkWorkspaceStamp, projectCheckReceipt } from "./ProjectVerificationEvidence";
+import { projectVerificationWorkspace } from "./ProjectVerificationWorkspace";
 
 export const PROJECT_VERIFY_TOOL = "project_verify";
 export const PROJECT_VERIFY_CHILD_KEY = "project-verification";
@@ -104,7 +104,7 @@ export function createDurableProjectVerification({ taskId, cwd }: { taskId: stri
         const before = prior?.stamp ?? (await api.memo(memoKey, { key, stamp: observed }, ctx)).stamp;
         const result = await api.executeTool("bash", { command, timeout: 600 }, ctx, { key: PROJECT_VERIFY_CHILD_KEY, progress: true });
         const after = await projectStamp(cwd, ctx.abortSignal);
-        const receipt = pstackCheckReceipt({ taskId, conversationId: Number(api.conversationId), workflowRun: Number(api.taskId),
+        const receipt = projectCheckReceipt({ taskId, conversationId: Number(api.conversationId), workflowRun: Number(api.taskId),
           operationTaskId: Number(api.taskId), shell: "bash", command, measurement: false, before, after, result });
         const executionId = receipt.checkIdentity.executionId;
         if (!receipt.passed || !executionId) return respond({ script, args, outcome: receipt.passed ? "tool_error" : receipt.outcome,

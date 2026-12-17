@@ -197,10 +197,10 @@ async function main(): Promise<void> {
     );
     const legacyDb = new AppDatabase(":memory:");
     try {
-      legacyDb.upsertTask({ id: "legacy-mode", title: "Legacy", welcomeMode: "coding", modePresetId: "potato", updatedAt: 1 });
+      legacyDb.upsertTask({ id: "legacy-mode", title: "Legacy", welcomeMode: "coding", modePresetId: "legacy-custom-tag", updatedAt: 1 });
       const row = legacyDb.listTasks().find((task) => task.id === "legacy-mode");
       assert(row?.welcomeMode === "general", "历史 welcomeMode 读取归一化");
-      assert(row?.modePresetId === "potato", "历史 modePresetId 仍可读取");
+      assert(row?.modePresetId === "legacy-custom-tag", "历史 modePresetId 仍可读取");
       legacyDb.upsertTask({ id: "default-mode", title: "Default", modePresetId: "native", updatedAt: 1 });
       const fresh = legacyDb.listTasks().find((task) => task.id === "default-mode");
       assert(resolveWelcomeMode(fresh?.welcomeMode) === "general", "缺省 welcomeMode 读取仍收敛到单一模式");
@@ -237,7 +237,7 @@ async function main(): Promise<void> {
       (custom?.recommendedExpertIds ?? []).includes("code-review-expert"),
       "preset recommendedExpertIds 保存后不丢",
     );
-    // 旧 policy（无 presets）→ 回退到单一模式出厂 presets
+    // 旧 policy（无 presets）→ 不补回任何内置 Tag
     const legacy = {
       skillPolicy: { prefer: ["review"], demote: [], hide: [], allow: [] },
       toolPolicy: { mode: "soft", prefer: [], demote: [], deny: [] },
@@ -250,9 +250,8 @@ async function main(): Promise<void> {
     write(join(sandbox, ".mybuddy", "modes", "general", "policy.json"), JSON.stringify(legacy));
     const pw = store.getProfile("general");
     assert(
-      Array.isArray(pw.policy.presets) &&
-        pw.policy.presets.map((preset) => preset.id).join(",") === "native,general-office,finance-analysis,minimal,potato,web-html",
-      "旧 policy 回退到单一模式出厂 presets",
+      Array.isArray(pw.policy.presets) && pw.policy.presets.length === 0,
+      "旧 policy 不再回退任何内置 Tag presets",
     );
     assert(
       pw.policy.artifactPolicy?.deny?.includes("py"),
@@ -494,42 +493,26 @@ async function main(): Promise<void> {
     assert(c.enabled.includes("drawio-ai") && c.enabled.includes("penpot"), "modes 元数据不再隐藏 working/design 服务器");
   }
 
-  /* ================= H. coding 出厂 Tag 走通用机制 ================= */
-  console.log("\nH. coding 出厂 Tag 走通用机制（无特判）");
+  /* ================= H. 无内置 Tag；自定义 preset 仍走通用机制 ================= */
+  console.log("\nH. 无内置 Tag；自定义 preset 仍走通用机制");
   {
     const codingPolicy = MODE_SEEDS.coding.policy;
-    const potato = resolveModePreset(codingPolicy, "potato");
-    assert(!!potato, "potato preset 存在");
-    const potatoEff = resolveEffectiveModePolicy(codingPolicy, potato);
-    assert(potatoEff.suggestedPermissionMode === null, "potato 不强制权限");
-    assert(
-      !!potatoEff.promptAddon &&
-        potatoEff.promptAddon.includes("pstack_workflow") &&
-        potatoEff.promptAddon.includes("pstack_delegate"),
-      "potato promptAddon 覆盖 pstack 原生工作流",
-    );
-    const webHtml = resolveModePreset(codingPolicy, "web-html");
-    assert(!!webHtml, "web-html preset 存在");
-    assert(
-      (webHtml!.skillPolicy?.prefer ?? []).includes("modern-web-guidance") &&
-        (webHtml!.promptAddon ?? "").includes("Modern Web Guidance"),
-      "web-html 走 Modern Web Guidance",
-    );
-    for (const id of ["minimal", "potato", "web-html"]) {
-      const p = resolveModePreset(codingPolicy, id);
-      assert(!!p, `${id} preset 可解析`);
-      resolveEffectiveModePolicy(codingPolicy, p); // 不抛错即通用
-    }
-    assert(resolveModePreset(codingPolicy, "code-review") === undefined, "退役 Tag 不再解析");
-    const restrictTag: ModePresetDto = {
-      id: "restrict-tag",
-      label: "限制 Tag",
+    assert((codingPolicy.presets ?? []).length === 0, "单一模式不再内置任何 Tag");
+    assert(resolveModePreset(codingPolicy, "legacy-tag") === undefined, "未知/旧 Tag 不再解析");
+    assert(resolveModePreset(codingPolicy, "potato") === undefined, "pstack 不再通过 Potato Tag 触发");
+    const customTag: ModePresetDto = {
+      id: "custom-tag",
+      label: "自定义 Tag",
+      promptAddon: "自定义附加段",
+      suggestedPermissionMode: "readonly",
       skillPolicy: { prefer: [], demote: [], hide: ["*"], allow: [] },
       mcpPolicy: { mode: "hard", allow: [], deny: ["*"] },
     };
-    const restricted = resolveEffectiveModePolicy(codingPolicy, restrictTag);
-    assert(JSON.stringify(restricted.skillPolicy) === JSON.stringify(codingPolicy.skillPolicy), "Tag skillPolicy 不再限制技能");
-    assert(JSON.stringify(restricted.mcpPolicy) === JSON.stringify(codingPolicy.mcpPolicy), "Tag mcpPolicy 不再限制 MCP");
+    const effective = resolveEffectiveModePolicy(codingPolicy, customTag);
+    assert(effective.promptAddon === "自定义附加段", "自定义 Tag 提示词仍可合成");
+    assert(effective.suggestedPermissionMode === "readonly", "自定义 Tag 权限建议仍可合成");
+    assert(JSON.stringify(effective.skillPolicy) === JSON.stringify(codingPolicy.skillPolicy), "Tag skillPolicy 不再限制技能");
+    assert(JSON.stringify(effective.mcpPolicy) === JSON.stringify(codingPolicy.mcpPolicy), "Tag mcpPolicy 不再限制 MCP");
   }
 
   /* ================= I. Related Task ================= */
@@ -1693,12 +1676,6 @@ async function main(): Promise<void> {
     const working = modeStoreN.getProfile("working");
     const design = modeStoreN.getProfile("general");
     const coding = modeStoreN.getProfile("coding");
-    assert(resolveModePreset(working.policy, "drawio-ai") === undefined, "N6：working/流程图预设已下线");
-    const penpotPreset = resolveModePreset(working.policy, "web-prototype");
-    assert(penpotPreset === undefined, "N6：working/Penpot 已退役");
-    assert(resolveModePreset(working.policy, "finance-analysis") != null, "N6：working/财务分析 预设存在");
-    assert(!resolveModePreset(design.policy, "web-prototype") && !resolveModePreset(design.policy, "general"), "N6：Bot 不再保留通用设计和 Penpot");
-    assert(resolveModePreset(coding.policy, "web-html") != null, "N6：coding/web-html 预设存在");
     assert(
       (MANAGED_TOOL_PROVIDER_IDS as readonly string[]).includes("penpot") &&
         !(MANAGED_TOOL_PROVIDER_IDS as readonly string[]).includes("drawio-ai"),

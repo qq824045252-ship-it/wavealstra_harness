@@ -373,7 +373,7 @@ export function buildDoneSubagents(
   >();
   for (const msg of messages) {
     for (const block of msg.blocks ?? []) {
-      if (block.type !== "tool" || !["subagent","pstack_delegate"].includes(block.toolCall.tool)) continue;
+      if (block.type !== "tool" || block.toolCall.tool !== "subagent") continue;
       const tc = block.toolCall;
       // 未开始的不算完成；**运行中的派发必须算**：rolling pool 里已跑完的 child 会立刻从
       // IPC 索引移除，只有 details.results[] 还留着它们——以前在这里一律 skip，“完成态”

@@ -50,7 +50,7 @@ export async function withCodeReviewLease<T>(path: string, operation: () => T): 
   try { return operation(); } finally { release(); }
 }
 
-const writeTools = new Set<string>(["write", "edit", "pstack_decision_append", "pstack_eval_save"]);
+const writeTools = new Set<string>(["write", "edit"]);
 const readTools = new Set<string>(["read", "ls", "find", "grep", "glob"]);
 
 function inspectAccess(name: string, value: unknown, cwd: string): Access[] {

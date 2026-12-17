@@ -27,7 +27,6 @@ function isArguments(value: unknown): value is ToolHookCall["arguments"] {
 }
 
 function policyCall(call: ToolHookCall): ToolHookCall {
-  if (call.name === "pstack_decision_append" || call.name === "pstack_eval_save") return { ...call, name: "write" };
   if (call.name !== "mcp_call_tool") return call;
   const { server, tool, arguments: args } = call.arguments;
   if (typeof server !== "string" || !server || typeof tool !== "string" || !tool || !isArguments(args)) {

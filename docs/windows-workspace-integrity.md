@@ -6,12 +6,11 @@ Low 完整性级别运行，于是它写工作区之外的任何位置都会得�
 
 ## 症状
 
-- 从仓库内启动的原生程序（`vendor/craft-office` 下的 `gridcraft-cli.exe`、`wordcraft-cli.exe`、
-  `deckcraft-cli.exe`，以及 `node_modules/electron/dist/electron.exe`）**能读**任意文件，
+- 从仓库内启动的原生程序（例如 `node_modules/electron/dist/electron.exe`）**能读**任意文件，
   但**创建**任何文件都失败。
 - 换成全新的文件名、换目录（`%TEMP%`、`Documents`、`~/.mybuddy/task-worktrees`）同样失败。
 - 同一路径由 PowerShell、Node、`cmd.exe` 写入正常；由系统目录下的程序（Excel、`C:\Program Files` 下的可执行文件）写入也正常。
-- 于是表现为“GridCraft 的 `save_workbook` 一律拒绝访问，而改用 Excel COM 就正常”。
+- 于是表现为“工作区内程序保存文件一律拒绝访问，而改用系统目录下的程序写入就正常”。
 
 ## 机理
 
@@ -25,7 +24,7 @@ Low 运行。Low 进程受 no-write-up 约束，只能写同样带 Low 标签的
 里，另一个仓库 `wavealstra-bridge` 根目录的 SDDL 与本仓库逐项一致：`(D;CI;DT;;;WD)` +
 `(A;OICI;0x110156;;;S-1-4-…)` + `S:AI(ML;OICI;NW;;;LW)`，连多出来的那条
 `S-1-5-21-…-1002:(RX)` 都一样）。本仓库自己在 2026-10-05 的初始提交里就有
-`scripts/after-pack-windows.cjs` 针对这个现象打补丁，2026-11-20 又给 CADCraft 加了同样的补丁。
+`scripts/after-pack-windows.cjs` 针对这个现象打补丁。
 所以要把"谁打的标签"当成一个独立问题去抓，别默认成某一个工具。
 
 这三项的形状（能力 SID 允许 ACE + Everyone 删除子目录拒绝 + Low 标签）出现在工作区根目录，
@@ -92,9 +91,9 @@ DSH 复用工作区授权时把它当缓存。移除它要重写整棵树的 DAC
 
 `pnpm dev` 因此把修复做进了启动链：`scripts/prepare-workspace-integrity.mjs` 在
 `electron-vite dev` 之前调用 `repair-workspace-integrity.ps1 -ExecutablesOnly`，
-只把**会被执行**的对象拉回 Medium——三个上游引擎目录、Electron 与 esbuild 的目录，
-共 8 个 `.exe`、约 1 秒，并且把目录本身也置为 Medium，让重新生成的文件继承正确标签。
-进程的完整性级别只取自它自己的映像文件，所以这一步足以让应用和三个引擎恢复正常写盘。
+只把**会被执行**的对象拉回 Medium——Electron 与 esbuild 的目录，约 1 秒，
+并且把目录本身也置为 Medium，让重新生成的文件继承正确标签。
+进程的完整性级别只取自它自己的映像文件，所以这一步足以让应用恢复正常写盘。
 
 也可以单独跑：
 
@@ -106,10 +105,10 @@ pnpm repair:workspace-integrity           # 整棵树，对象多时很慢
 验证自愈是否真的有效（会造成一次拒绝访问，属预期）：
 
 ```powershell
-# 1. 人为模拟复发：把 Low 标签打回引擎目录
-icacls .\vendor\craft-office\assets\native /setintegritylevel (OI)(CI)L /T
-# 2. 此时引擎保存应报 “拒绝访问 (os error 5)”
-# 3. 跑自愈，再保存应成功
+# 1. 人为模拟复发：把 Low 标签打回 Electron 目录
+icacls .\node_modules\electron\dist /setintegritylevel (OI)(CI)L /T
+# 2. 此时从该目录启动的程序写入应报 “拒绝访问 (os error 5)”
+# 3. 跑自愈，再验证应成功
 pnpm repair:workspace-integrity:fast
 ```
 

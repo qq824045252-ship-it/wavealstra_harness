@@ -35,7 +35,7 @@ export function isTaskModeLocked(task: {
  * 生成 preset bar chips（三种顶层模式通用）：
  * - locked（任务已有消息/session）→ 全部 disabled + 说明 title
  * - preset 声明了 providerMcpIds 且对应 MCP 未配置/未启用 → disabled + 说明 title（不 silent fallback）
- * - 无 providerMcpIds 的 preset（working/coding prompt-only 等）始终可选
+ * - 无 providerMcpIds 的 preset 始终可选
  */
 export function buildPresetBarChips(input: PresetBarInput): PresetBarChip[] {
   return input.presets.map((p) => {

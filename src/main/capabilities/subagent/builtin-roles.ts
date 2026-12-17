@@ -3,7 +3,7 @@ import { READONLY_TOOLS } from "./policy";
 
 /**
  * 默认内置通用子代理角色。它们不依赖用户目录或安装包里的 .md 文件，
- * 新装环境也能直接使用；磁盘角色可按名称覆盖普通内置角色（pstack 专用角色除外）。
+ * 新装环境也能直接使用；磁盘角色可按名称覆盖普通内置角色。
  */
 export type BuiltinSubagentRole = Pick<AgentConfig, "name" | "description" | "systemPrompt" | "tools" | "model"> & {
   source: "builtin";

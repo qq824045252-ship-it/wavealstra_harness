@@ -339,7 +339,6 @@ const HEADLESS_TESTS = new Set([
   "test:weixin-qr-ui",
 
   "test:durable-sync",
-  "test:verification-workflow-comparison",
   "test:desktop-dev-harness-result",
   "test:task-diagnostics",
   "test:dots-actions",

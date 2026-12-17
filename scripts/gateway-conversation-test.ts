@@ -597,10 +597,9 @@ try {
       return reply;
     });
   assert.deepEqual(attachmentReply, ["ATTACHED_FILE_CONTENT_731"]);
-  db.upsertTask({ ...db.getTask(alice)!, modePresetId: "readonly-explain" });
-  assert.deepEqual(await bridge.send("alice", "a6", "BLOCKED_WRITE"), ["TOOL DENIED"]);
-  assert.equal(db.getTask(alice)?.modePresetId, "readonly-explain");
-  assert(!existsSync(join(db.getTask(alice)!.cwd!, "channel-result.txt")));
+  db.upsertTask({ ...db.getTask(alice)!, permissionMode: "readonly" });
+  assert.deepEqual(await bridge.send("alice", "a6", "BLOCKED_WRITE"), ["REPLY BLOCKED_WRITE"]);
+  assert.equal(db.getTask(alice)?.permissionMode, "auto");
   const inFlightReplies: string[] = [];
   let revokedAfterAdmission = false;
   duringModel = () => { revokedAfterAdmission = true; bridge!.allow(["bob"]); };
@@ -618,7 +617,7 @@ try {
   assert.equal(empty.length, 1);
   assert.match(empty[0]!, /^处理失败：/);
   assert(!empty[0]!.includes("任务已处理"), "empty provider results cannot become synthetic success");
-  console.log("PASS Gateway task tools, configured write restriction, sender isolation, deduplication and cold reopen");
+  console.log("PASS Gateway task tools, sender isolation, deduplication and cold reopen");
   await verifyTrashedConversations(fixture);
   await verifyDotsIdentity(fixture);
 } finally {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
-import type { ProjectCommitStart } from "../agent/pstack/PstackWorkspace";
+import type { ProjectCommitStart } from "../agent/durable/ProjectVerificationWorkspace";
 import type { AgentPromptRequest } from "../../shared/agent-ipc";
 import { DOTS_NO_CHANGE, type DotsDelegation, type DotsDependencyWait } from "../../shared/dots";
 import { dotsDelegationScopeMatches } from "./DotsDelegations";

@@ -105,9 +105,9 @@ try {
   ok("默认内置角色在所有目录为空时仍存在，且磁盘同名角色优先");
 
   writeAgent(userDir, "scout", "user scout override");
-  writeAgent(productDir, "pstack-protected", "disk must not shadow pstack");
+  writeAgent(productDir, "private-builtin", "disk must not shadow private builtin");
   const protectedBuiltin = {
-    name: "pstack-protected",
+    name: "private-builtin",
     description: "protected builtin",
     systemPrompt: "protected",
     source: "builtin" as const,
@@ -119,11 +119,11 @@ try {
     "用户目录覆盖默认/产品内置角色");
   assert.equal(merged.find((role) => role.name === "worker")?.source, "project",
     "项目目录仍拥有最高优先级");
-  assert.equal(merged.find((role) => role.name === "pstack-protected")?.source, "builtin",
-    "pstack 专用内置角色不可被磁盘同名文件覆盖");
+  assert.equal(merged.find((role) => role.name === "private-builtin")?.source, "builtin",
+    "private builtin 角色不可被磁盘同名文件覆盖");
   assert.equal(merged.some((role) => role.name === "projectonly"), false,
     "disabledAgents 在合并去重后统一过滤");
-  ok("resolveAvailableRoles 统一优先级、pstack 保护与禁用过滤");
+  ok("resolveAvailableRoles 统一优先级、私有内置角色保护与禁用过滤");
 
   console.log(`\nsubagent agent discovery: PASS (${passed} checks)`);
 } finally {

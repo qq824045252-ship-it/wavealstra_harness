@@ -9,9 +9,8 @@ import type {
   ModePolicyDto,
   ModePresetDto,
   ModeSkillPolicy,
-  WelcomeMode,
 } from "@shared/mode-profile";
-import { MODE_SEED_PRESET_IDS, normalizeArtifactExtensions } from "@shared/mode-profile";
+import { normalizeArtifactExtensions } from "@shared/mode-profile";
 
 /** 建议权限合法枚举（与 ModePresetDto.suggestedPermissionMode 一致） */
 export const PERMISSION_MODES = ["default", "readonly", "auto"] as const;
@@ -103,11 +102,6 @@ export function normalizeArtifactPolicy(
 /** preset 是否可保存（id 与 label 非空） */
 export function isPresetDraftValid(draft: ModePresetDto): boolean {
   return Boolean(draft.id.trim() && draft.label.trim());
-}
-
-/** 出厂（seed）预设不可删除：读时会被 ModeProfileStore 合并还原，删除只会造成“假删除” */
-export function isSeedPreset(mode: WelcomeMode, presetId: string): boolean {
-  return MODE_SEED_PRESET_IDS[mode].includes(presetId);
 }
 
 /** 列表操作（新增 / 更新 / 删除） ---------------- */
