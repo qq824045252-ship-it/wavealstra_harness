@@ -93,6 +93,18 @@ Follow the skill's steps with these MyBuddy changes:
 
 Only include exact `provider/model` IDs confirmed available in MyBuddy. Omit a role, or use an empty array, when it should inherit the parent/default model. Never write `~/.cursor/rules/` or any `.mdc` file.
 
+## automate-me
+
+Follow the authoring flow with these MyBuddy changes:
+
+- Write the generated personal mode skill to `~/.mybuddy/plugins/skills/<handle>-mode/SKILL.md` (global) or `.pi/skills/<handle>-mode/SKILL.md` (project), not under `.cursor/skills/`. Use `skill_authoring_assess` and `skill_authoring_create` when available.
+- Do not write `disable-model-invocation: true` in a MyBuddy-generated skill. MyBuddy cannot invoke disabled skills from the catalog or `/skill:`, so a disabled mode skill would never run. Omit the field or set it to `false`.
+- Use the current conversation and workspace as the transcript evidence. If no git remote or publishing authorization exists, stop at the reviewed draft instead of trying to open a PR.
+
+## show-me-your-work
+
+Use `multi_model_consult` or a subagent on a different configured provider when one exists. If only one provider/model is configured in MyBuddy, run a fresh reviewer subagent on that model and write the Attention line as `reviewed by <model> (single-model fallback; no second vendor is configured)`. Never invent a second vendor. The TSV format, evidence audit, and Attention flags still apply.
+
 ## Paths
 
 | Cursor | MyBuddy |
