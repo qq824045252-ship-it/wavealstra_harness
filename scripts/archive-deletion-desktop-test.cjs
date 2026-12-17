@@ -210,7 +210,7 @@ async function seed() {
   }
   for (const [i, task] of [...batchTasks, ...cascadeTasks, { id: activeTaskId, title: '保留活动任务', spaceId: activeSpaceId, cwd: outsideActive }].entries()) {
     seedManagedFiles(task.id);
-    await invoke('db.upsertTask', { ...task, updatedAt: Date.now() + i, executionBackend: 'pi', welcomeMode: 'coding', cwd: task.cwd || managedDirectory(task.id), sessionFile: sessionFile(task.id) });
+    await invoke('db.upsertTask', { ...task, updatedAt: Date.now() + i, executionBackend: 'pi', welcomeMode: 'general', cwd: task.cwd || managedDirectory(task.id), sessionFile: sessionFile(task.id) });
     if (batchTasks.some(item => item.id === task.id)) await invoke('db.archiveTask', task.id, true);
     const memory = await invoke('memory.create', { kind: 'fact', title: 'TASK_MEMORY_' + task.id, content: 'Isolated task-owned archive evidence ' + task.id,
       scopeType: 'task', scopeId: task.id, sourceTaskId: task.id, sourceType: 'manual', explicit: true });

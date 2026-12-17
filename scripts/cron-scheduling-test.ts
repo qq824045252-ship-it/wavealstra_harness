@@ -79,7 +79,7 @@ async function main() {
     const future = Date.UTC(2035, 1, 1);
     assert.equal(computeNextRunAt(job("far", { scheduleType: "cron", scheduleExpr: "* * * * * *", effectiveFrom: future }), future - 86400000), future);
     assert.equal(computeNextRunAt(job("quota", { maxRuns: 1, runCount: 1 })), undefined);
-    db.upsertTask({ id: "source", title: "Keep title", cwd: root, modelId: "native/source", permissionMode: "readonly", welcomeMode: "coding", updatedAt: 1 });
+    db.upsertTask({ id: "source", title: "Keep title", cwd: root, modelId: "native/source", permissionMode: "readonly", welcomeMode: "general", updatedAt: 1 });
     const sourceBefore = db.getTask("source");
     const scoped = cron.createForTask("source", root, { name: "continue", prompt: "check", scheduleType: "every", scheduleExpr: "1h", timezone: "UTC", target: "current-task", maxRuns: 1 });
     assert.throws(() => cron.changeForTask("other", scoped.id, "cancel"), /不属于/);

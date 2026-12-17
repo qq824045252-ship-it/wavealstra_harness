@@ -23,8 +23,8 @@ official skills (35 commands + 24 principles) are available without a Tag or Cur
 - Documents Cursor-only features (Automations, Bugbot, cloud agents, built-in PR tool,
   `cursor-team-kit`) and the MyBuddy fallback or skip line.
 - Inserts a pointer to `../../docs/harness/mybuddy.md` after the H1 of every skill that
-  uses Cursor names (17 skills currently).
-- Removes `disable-model-invocation: true` from the 60 SKILL.md files because MyBuddy
+  uses Cursor names (16 skills currently).
+- Removes `disable-model-invocation: true` from the 58 shipped SKILL.md files because MyBuddy
   has no manual-only slash mode; all skills load as ordinary model-invocable skills.
 - Omits `skills/statechart/scripts/test` test corpus, `node_modules`, and the dormant
   Cursor `automations/benny` pack from the runtime tree. Official runtime scripts remain

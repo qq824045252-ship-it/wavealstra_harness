@@ -42,9 +42,9 @@ try {
   ).run(projectId, "WaveAlstra Core", now, now, ws.id);
   const project = { id: projectId, name: "WaveAlstra Core", spaceId: ws.id };
   db.upsertTask({ id: "task-ws-only", title: "空间任务", cwd: root, spaceId: ws.id,
-    welcomeMode: "coding", status: "todo", updatedAt: now });
+    welcomeMode: "general", status: "todo", updatedAt: now });
   db.upsertTask({ id: "task-proj-bound", title: "项目任务", cwd: root, spaceId: ws.id,
-    projectId: project.id, welcomeMode: "coding", status: "todo", updatedAt: now });
+    projectId: project.id, welcomeMode: "general", status: "todo", updatedAt: now });
   const wsTask = db.getTask("task-ws-only")!;
   const projTask = db.getTask("task-proj-bound")!;
 
@@ -193,7 +193,7 @@ try {
     policyPath: "",
   };
   const assembled = assemblePrompt({
-    welcomeMode: "coding",
+    welcomeMode: "general",
     profile: codingProfile,
     soul: { name: "MyBuddy", alias: "老板", persona: "专业协作助手" },
     permissionMode: "default",

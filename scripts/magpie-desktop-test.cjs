@@ -81,7 +81,7 @@ const server = http.createServer(async (req, res) => {
 async function prompt(taskId) {
   const request = { taskId, text: 'Recall the shared calibration reference and read the fixture file.',
     userMessageId: crypto.randomUUID(), assistantMessageId: crypto.randomUUID(),
-    modelId: 'magpie/relay/probe', permissionMode: 'auto', welcomeMode: 'coding' };
+    modelId: 'magpie/relay/probe', permissionMode: 'auto', welcomeMode: 'general' };
   await evaluate(`(()=>{window.__memoryLifecycle={taskId:${JSON.stringify(taskId)},done:false,tools:[],text:''};
     window.api.agent.prompt(${JSON.stringify(request)}).then(result=>{window.__memoryLifecycle.promptResult=result;})
       .catch(error=>{window.__memoryLifecycle.error=String(error);window.__memoryLifecycle.done=true;});return true;})()`);
@@ -175,7 +175,7 @@ async function prompt(taskId) {
     assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath)).enabledModels,['magpie/relay/probe']);
     report.tests.push({name:'adapter enables selection from empty scope',status:'passed'});
     await evaluate(`window.api.agent.onEvent(event=>{const state=window.__memoryLifecycle;if(!state||event.taskId!==state.taskId)return;if(event.type==='tool_start')state.tools.push(event.tool);if(event.type==='text_delta')state.text+=event.delta||'';if(event.type==='assistant_end'){state.error=event.error;state.done=true;}})`);
-    await invoke('db.upsertTask',{id:'gateway-task',title:'Magpie tool loop',modelId:'magpie/relay/probe',welcomeMode:'coding',modePresetId:'minimal',permissionMode:'auto',updatedAt:Date.now()});
+    await invoke('db.upsertTask',{id:'gateway-task',title:'Magpie tool loop',modelId:'magpie/relay/probe',welcomeMode:'general',modePresetId:'minimal',permissionMode:'auto',updatedAt:Date.now()});
     current={};const answer=await prompt('gateway-task');
     assert(!answer.error,answer.error);assert(!current.serverError,current.serverError);
     assert(answer.text.includes('MAGPIE_ADAPTATION_COMPLETED'));assert(answer.tools.includes('read'));

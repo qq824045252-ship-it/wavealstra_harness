@@ -62,7 +62,7 @@ const assembler = new SessionExtensionAssembler({
   mcpRuntime: { getInlineExtensions: () => [] },
 } as any);
 const factories = await assembler.build({
-  taskId: "native-core", taskRoot: cwd, welcomeMode: "coding", memoryEnabled: false, subagentEnabled: false,
+  taskId: "native-core", taskRoot: cwd, welcomeMode: "general", memoryEnabled: false, subagentEnabled: false,
   // Full access exposes the Pi core; unavailable host execution records must not participate.
   sessionPolicy: new TaskFileAccessPolicy({ taskId: "native-core", taskRoot: cwd }),
   getPermissionMode: () => { hostCalls++; return "auto"; }, requestExternalWriteApproval: forbidden, requestApproval: forbidden,

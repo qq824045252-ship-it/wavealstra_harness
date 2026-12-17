@@ -197,7 +197,7 @@ async function main(): Promise<void> {
     );
     const legacyDb = new AppDatabase(":memory:");
     try {
-      legacyDb.upsertTask({ id: "legacy-mode", title: "Legacy", welcomeMode: "coding", modePresetId: "legacy-custom-tag", updatedAt: 1 });
+      legacyDb.upsertTask({ id: "legacy-mode", title: "Legacy", welcomeMode: "working", modePresetId: "legacy-custom-tag", updatedAt: 1 });
       const row = legacyDb.listTasks().find((task) => task.id === "legacy-mode");
       assert(row?.welcomeMode === "general", "历史 welcomeMode 读取归一化");
       assert(row?.modePresetId === "legacy-custom-tag", "历史 modePresetId 仍可读取");
@@ -528,7 +528,7 @@ async function main(): Promise<void> {
     const profile = { policy: codingPolicy } as Parameters<typeof resolveRelatedTaskSpec>[0]["profile"];
     const spec = resolveRelatedTaskSpec({
       sourceTitle: "任务A",
-      welcomeMode: "coding",
+      welcomeMode: "general",
       modePresetId: "review-probe",
       expertId: "code-review-expert",
       fallbackPermission: "default",
@@ -545,7 +545,7 @@ async function main(): Promise<void> {
     // 显式覆盖建议
     const spec2 = resolveRelatedTaskSpec({
       sourceTitle: "任务A",
-      welcomeMode: "coding",
+      welcomeMode: "general",
       modePresetId: "review-probe",
       permissionMode: "auto",
       modelId: "explicit-model",
@@ -560,7 +560,7 @@ async function main(): Promise<void> {
     const withSuggestion = { ...codingPolicy, suggestedModelId: "review-model" };
     const spec3 = resolveRelatedTaskSpec({
       sourceTitle: "任务A",
-      welcomeMode: "coding",
+      welcomeMode: "general",
       modePresetId: "review-probe",
       fallbackPermission: "default",
       fallbackModelId: "m1",
@@ -586,7 +586,7 @@ async function main(): Promise<void> {
       title: "关联：任务A",
       spaceId: "space-1",
       updatedAt: Date.now(),
-      welcomeMode: "coding",
+      welcomeMode: "working",
       modelId: "m1",
       permissionMode: "readonly",
       expertId: "code-review-expert",
@@ -707,7 +707,7 @@ async function main(): Promise<void> {
       permissionMode: "default",
       permissionExplicit: false,
       activeConnectorIds: [],
-      welcomeMode: "coding",
+      welcomeMode: "general",
       modePresetId: "code-review",
       homeSpaceId: null,
     });
@@ -822,7 +822,7 @@ async function main(): Promise<void> {
           modelExplicit: true,
           permissionMode: "readonly",
           permissionExplicit: true,
-          welcomeMode: "coding",
+          welcomeMode: "general",
           modePresetId: "code-review",
           connectorIds: [],
         },
@@ -833,7 +833,7 @@ async function main(): Promise<void> {
           messages: [],
           modelId: "m-b",
           permissionMode: "default",
-          welcomeMode: "coding",
+          welcomeMode: "general",
           modePresetId: "code-review",
           connectorIds: [],
         },
@@ -845,7 +845,7 @@ async function main(): Promise<void> {
       permissionMode: "readonly",
       permissionExplicit: true,
       activeConnectorIds: [],
-      welcomeMode: "coding",
+      welcomeMode: "general",
       modePresetId: "code-review",
       homeSpaceId: null,
       models: [
@@ -931,7 +931,7 @@ async function main(): Promise<void> {
           modelExplicit: true,
           permissionMode: "readonly",
           permissionExplicit: true,
-          welcomeMode: "coding",
+          welcomeMode: "general",
           modePresetId: "code-review",
           connectorIds: [],
         },
@@ -973,7 +973,7 @@ async function main(): Promise<void> {
           ],
           modelId: "gpt-5",
           permissionMode: "default",
-          welcomeMode: "coding",
+          welcomeMode: "general",
           modePresetId: "code-review",
           connectorIds: ["c1", "c2"],
         },
@@ -1189,7 +1189,7 @@ async function main(): Promise<void> {
     write(join(pkgDir, "skills", "beta", "SKILL.md"), skillMd("beta"));
     expertSvc.installByPath(pkgDir);
 
-    db.upsertTask({ id: "reg-task", title: "Native regeneration", updatedAt: 1, welcomeMode: "coding" });
+    db.upsertTask({ id: "reg-task", title: "Native regeneration", updatedAt: 1, welcomeMode: "general" });
     const initial = { taskId: "reg-task", text: "hello\n\n## 用户附带文件\n- fixture.txt", displayText: "hello",
       userMessageId: "reg-user", assistantMessageId: "reg-answer", connectorIds: ["demoX"] };
     await fixture.prompt(initial);
@@ -1224,7 +1224,7 @@ async function main(): Promise<void> {
     await fixture.prompt({ ...initial, userMessageId: "enabled-user", assistantMessageId: "enabled-answer" });
     assert(requests.at(-1)?.instructions.includes("gamma"), "重新启用后下一轮恢复连接器技能");
 
-    db.upsertTask({ id: "retry-preflight", title: "Preflight retry", updatedAt: 1, welcomeMode: "coding" });
+    db.upsertTask({ id: "retry-preflight", title: "Preflight retry", updatedAt: 1, welcomeMode: "general" });
     const prepare = runtimeRequirements.ensurePresetReady;
     const preflight = { taskId: "retry-preflight", text: "retry", userMessageId: "preflight-user", assistantMessageId: "preflight-answer" };
     runtimeRequirements.ensurePresetReady = async () => { throw new Error("fixture connection failure"); };
@@ -1245,7 +1245,7 @@ async function main(): Promise<void> {
     ).modeProfiles.getProfile("coding");
     const expected = resolveEffectiveModePolicy(profile.policy, resolveModePreset(profile.policy, "code-review"));
     const trace = agent.assembleModePreview({
-      welcomeMode: "coding",
+      welcomeMode: "general",
       modePresetId: "code-review",
       expertId: "demo-expert",
       connectorIds: ["demoX"],
@@ -1262,7 +1262,7 @@ async function main(): Promise<void> {
     assert(trace.skillFilter.visible.includes("gamma"), "P3-1：预览包含 Active Connector 私有技能");
     assert(trace.skillFilter.visible.includes("beta"), "P3-1：预览包含当前专家私有技能");
     const narrowedTrace = agent.assembleModePreview({
-      welcomeMode: "coding",
+      welcomeMode: "general",
       modePresetId: "code-review",
       expertId: "demo-expert",
       connectorIds: ["demoX"],
@@ -1310,7 +1310,7 @@ async function main(): Promise<void> {
       }).length === 0,
       "E：disabled 专家不进会话候选路径",
     );
-    const trace2 = agent.assembleModePreview({ welcomeMode: "coding", expertId: "demo-expert" });
+    const trace2 = agent.assembleModePreview({ welcomeMode: "general", expertId: "demo-expert" });
     assert(
       !trace2.skillFilter.visible.includes("beta"),
       "E：预览不再包含 disabled 专家私有技能",
@@ -1381,7 +1381,7 @@ async function main(): Promise<void> {
         title: "T",
         updatedAt: Date.now(),
         messages: [],
-        welcomeMode: "coding",
+        welcomeMode: "general",
         modelId: "X",
         permissionMode: "default",
         connectorIds: [],
@@ -1395,7 +1395,7 @@ async function main(): Promise<void> {
         permissionMode: "default",
         permissionExplicit: false,
         activeConnectorIds: [],
-        welcomeMode: "coding",
+        welcomeMode: "general",
         modePresetId: null,
         homeSpaceId: null,
         chatSelections: [],

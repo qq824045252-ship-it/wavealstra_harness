@@ -67,7 +67,7 @@ function resetStore(): void {
       {
         id: TASK_B,
         title: "编码任务",
-        welcomeMode: "coding",
+        welcomeMode: "general",
         messages: [],
         updatedAt: 1,
       } as never,
@@ -211,27 +211,33 @@ async function main(): Promise<void> {
     },
   });
 
-  // B1：切换 activeTask 到 coding（无 policy 缓存）→ 全量
+  // B1：切到单一通用模式任务（即使缓存了历史 working 策略）→ 不过滤
   useAppStore.setState({
     activeTaskId: TASK_B,
     artifactPolicies: { working: OFFICE_POLICY },
   });
   const visibleB = selectVisibleActiveTaskArtifacts(useAppStore.getState());
-  check("B1 coding 任务（无缓存）→ 不过滤", names(visibleB) === "art-ts,art-readme", names(visibleB));
+  check("B1 通用任务（有其它策略缓存）→ 不过滤", names(visibleB) === "art-ts,art-readme", names(visibleB));
 
-  // B2：coding 也配了 deny ts → 按自己任务的 mode 过滤（FilesPage 每任务独立策略）
+  // B2：历史 working 任务配了 deny ts → 按任务 mode 的缓存策略过滤
   useAppStore.setState({
-    artifactPolicies: { working: OFFICE_POLICY, coding: { mode: "hard", allow: [], deny: ["ts"] } },
+    tasks: useAppStore.getState().tasks.map((task) =>
+      task.id === TASK_B ? { ...task, welcomeMode: "working" } : task,
+    ),
+    artifactPolicies: { working: { mode: "hard", allow: [], deny: ["ts"] } },
   });
   const visibleB2 = selectVisibleActiveTaskArtifacts(useAppStore.getState());
   check(
-    "B2 coding 任务 deny ts → app.ts 隐藏、README 保留",
+    "B2 working 任务 deny ts → app.ts 隐藏、README 保留",
     names(visibleB2) === "art-readme",
     names(visibleB2),
   );
 
   // B3：回切办公任务 → 按 working 策略过滤
-  useAppStore.setState({ activeTaskId: TASK_A });
+  useAppStore.setState({
+    activeTaskId: TASK_A,
+    artifactPolicies: { working: OFFICE_POLICY },
+  });
   const visibleB3 = selectVisibleActiveTaskArtifacts(useAppStore.getState());
   check(
     "B3 切回办公任务 → 按 working 策略过滤",

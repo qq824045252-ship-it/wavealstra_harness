@@ -103,10 +103,9 @@ Follow the authoring flow with these MyBuddy changes:
 
 ## show-me-your-work
 
-Read `~/.mybuddy/models.json` (and the enabled models in `~/.mybuddy/settings.json`). Pick a reviewer model from a different vendor family than the working model, for example:
-- working model `magpie/openkodo/deepseek-...` → reviewer `magpie/openkodo/claude-haiku-5-5` or another `claude-*` / `gpt-*` model listed there.
+Read `~/.mybuddy/models.json` (and the enabled models in `~/.mybuddy/settings.json`). Pick a reviewer model from a different vendor family than the working model, using only model references actually listed in `~/.mybuddy/models.json`. Do not hardcode a gateway or model slug; another machine may not have it.
 
-Spawn a fresh read-only `subagent` with the exact reviewer reference in `model`, for example `model: "magpie/openkodo/claude-haiku-5-5"`. Have it read the TSV trail and the conversation evidence and return flags. In the final Attention section, write `reviewed by <reviewer model>`. If only one vendor family is configured, run a fresh reviewer subagent on that model and write `reviewed by <model> (single-model fallback; no second vendor is configured)`. Never invent another vendor. The TSV format, evidence audit, and Attention flags still apply.
+Spawn a fresh read-only `subagent` with the exact reviewer reference copied from `models.json` in `model`. Have it read the TSV trail and the conversation evidence and return flags. In the final Attention section, write `reviewed by <reviewer model>`. If only one vendor family is configured, run a fresh reviewer subagent on that model and write `reviewed by <model> (single-model fallback; no second vendor is configured)`. Never invent another vendor. The TSV format, evidence audit, and Attention flags still apply.
 
 ## Paths
 

@@ -82,7 +82,7 @@ const server = http.createServer(async (req, res) => {
 async function prompt(taskId) {
   const request = { taskId, text: 'Recall the shared calibration reference and read the fixture file.',
     userMessageId: crypto.randomUUID(), assistantMessageId: crypto.randomUUID(),
-    modelId: 'fixture/memory-fixture', permissionMode: 'auto', welcomeMode: 'coding' };
+    modelId: 'fixture/memory-fixture', permissionMode: 'auto', welcomeMode: 'general' };
   await evaluate(`(()=>{window.__memoryLifecycle={taskId:${JSON.stringify(taskId)},done:false,tools:[],text:''};
     window.api.agent.prompt(${JSON.stringify(request)}).then(result=>{window.__memoryLifecycle.promptResult=result;})
       .catch(error=>{window.__memoryLifecycle.error=String(error);window.__memoryLifecycle.done=true;});return true;})()`);
@@ -142,7 +142,7 @@ async function prompt(taskId) {
       current = { mutation, phase: 'first', requests: [], canary: 'MEMORY_OLD_' + crypto.randomUUID(), newCanary: 'MEMORY_NEW_' + crypto.randomUUID(), status: 'running' };
       report.tests.push(current);
       const taskId = 'fixture-reader-' + mutation;
-      await invoke('db.upsertTask', { id: taskId, title: mutation, modelId: 'fixture/memory-fixture', welcomeMode: 'coding', modePresetId: 'minimal', permissionMode: 'auto', updatedAt: Date.now() });
+      await invoke('db.upsertTask', { id: taskId, title: mutation, modelId: 'fixture/memory-fixture', welcomeMode: 'general', modePresetId: 'minimal', permissionMode: 'auto', updatedAt: Date.now() });
       const memory = await invoke('memory.create', { scopeType: 'global', kind: 'fact', title: 'Shared calibration reference', content: current.canary, sourceTaskId: 'fixture-writer', sourceType: 'user', explicit: true });
       current.memoryId = memory.id;
       if (mutation === 'scope') await invoke('memory.promote', memory.id, 'task', 'fixture-writer');

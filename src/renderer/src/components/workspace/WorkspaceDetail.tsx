@@ -114,7 +114,7 @@ export default function WorkspaceDetail(): React.JSX.Element | null {
 
   if (!space) return null;
   const breadcrumb = getWorkspaceBreadcrumb(spaces as any, space.id);
-  const description = space.path ? "长期工作空间 · 已连接本地文件夹" : "长期工作空间 · 汇总任务、记忆、上下文、资料与工具";
+  const description = space.path ? "长期工作空间 · 已连接本地文件夹" : "长期工作空间 · 汇总任务、资料与工具";
 
   const handleRename = async (): Promise<void> => {
     const value = renameVal.trim();

@@ -329,7 +329,7 @@ try {
     }
   });
   try {
-    db.upsertTask({ id: "lifecycle", title: "Lifecycle", updatedAt: 1, welcomeMode: "coding" });
+    db.upsertTask({ id: "lifecycle", title: "Lifecycle", updatedAt: 1, welcomeMode: "general" });
     await submit("first");
     await started;
     await submit("second");

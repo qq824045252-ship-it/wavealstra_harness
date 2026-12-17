@@ -128,7 +128,7 @@ async function activationIsAtomicAndLateReadsStayWithTheirOwner(): Promise<void>
         modelExplicit: true,
         permissionMode: "auto",
         permissionExplicit: true,
-        welcomeMode: "coding",
+        welcomeMode: "general",
         connectorIds: ["connector-b"],
       }),
     ],

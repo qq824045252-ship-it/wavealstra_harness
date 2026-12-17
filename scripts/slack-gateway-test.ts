@@ -402,7 +402,7 @@ try {
       listGatewayChannels: () => stored ? [stored] : [],
       upsertGatewayChannel: (row: any) => { if (failSave) throw new Error("fixture store failure"); stored = { ...row }; },
       insertGatewayMessage: () => undefined,
-      getTask: () => ({ id: "native-task", welcomeMode: "coding", sessionFile: "fixture-session.jsonl" }),
+      getTask: () => ({ id: "native-task", welcomeMode: "general", sessionFile: "fixture-session.jsonl" }),
     };
     const agent: GatewayAgentPort = {
       runGatewayTurn: async request => {

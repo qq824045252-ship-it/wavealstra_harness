@@ -78,7 +78,7 @@ const CHILD_TASKDTO = {
   updatedAt: Date.now(),
   sessionFile: "/tmp/child.jsonl",
   cwd: "/tmp/child-work",
-  welcomeMode: "coding" as const,
+  welcomeMode: "general" as const,
   permissionMode: "default" as const,
   expertId: undefined,
   modePresetId: undefined,

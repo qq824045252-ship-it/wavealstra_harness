@@ -812,8 +812,7 @@
           ]
         }
       ]
-    },
-    "beforePack": "scripts/before-pack.cjs"
+    }
   },
   "optionalDependencies": {
     "onnxruntime-node": "1.30.0"

@@ -209,7 +209,7 @@ console.log("== 5. inspectRuntimeContext：真实夹具里确实返回 mcpContex
   const { createAgentDurableFixture } = await import("./agent-durable-fixture");
   const db = new AppDatabase(join(home, "app.db"));
   const taskId = "mcp-context-projection";
-  db.upsertTask({ id: taskId, title: "MCP context projection", updatedAt: 1, welcomeMode: "coding" });
+  db.upsertTask({ id: taskId, title: "MCP context projection", updatedAt: 1, welcomeMode: "general" });
   const fixture = await createAgentDurableFixture(home, db);
   const { agent } = fixture;
   try {
@@ -221,7 +221,7 @@ console.log("== 5. inspectRuntimeContext：真实夹具里确实返回 mcpContex
       text: "hello",
       userMessageId: "mcp-context-user",
       assistantMessageId: "mcp-context-answer",
-      welcomeMode: "coding",
+      welcomeMode: "general",
     });
 
     const after = agent.inspectRuntimeContext(taskId);

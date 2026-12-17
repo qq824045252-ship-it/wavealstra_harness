@@ -351,7 +351,7 @@ try {
     const created = await client.createAcpTask({
       agentId: "devin",
       text: "新任务第一轮交给 ACP",
-      welcomeMode: "coding",
+      welcomeMode: "general",
     });
     assert.match(created.task.id, /^remote-/, "电脑端落库新任务并返回");
     assert.equal(created.task.title, "新任务第一轮交给 ACP");
@@ -378,7 +378,7 @@ try {
 
     // 新建路径同样拒绝不可用 Agent，且不留下半创建任务
     const beforeTasks = db.listNonTrashedTasks().length;
-    await expectApiError(client.createAcpTask({ agentId: "codex", text: "x", welcomeMode: "coding" }), 400, "新任务 + 不可用 Agent → 400");
+    await expectApiError(client.createAcpTask({ agentId: "codex", text: "x", welcomeMode: "general" }), 400, "新任务 + 不可用 Agent → 400");
     assert.equal(db.listNonTrashedTasks().length, beforeTasks, "失败的新任务不得残留任务行");
     ok("新任务 ACP 失败回滚（无半创建任务）");
 
@@ -468,9 +468,9 @@ try {
       useRemoteStore.setState({
         client: new RemoteClient("http://127.0.0.1:9", "stub"),
         activeTaskId: null, creating: false, live: {}, runtimes: {},
-        selectedAcpAgentId: "devin", selectedWelcomeMode: "coding", selectedModePresetId: "dev",
+        selectedAcpAgentId: "devin", selectedWelcomeMode: "general", selectedModePresetId: "dev",
         bootstrap: {
-          taskModes: [{ id: "coding", label: "代码开发", tags: [{ id: "dev", label: "开发" }] }],
+          taskModes: [{ id: "general", label: "通用模式", tags: [{ id: "dev", label: "开发" }] }],
           spaces: [], projects: [],
         } as never,
       });
@@ -478,7 +478,7 @@ try {
       assert.deepEqual(captured, {
         url: "http://127.0.0.1:9/v1/tasks",
         method: "POST",
-        body: { acpAgentId: "devin", text: "新任务交给 Devin", welcomeMode: "coding", modePresetId: "dev" },
+        body: { acpAgentId: "devin", text: "新任务交给 Devin", welcomeMode: "general", modePresetId: "dev" },
       }, "createAcp 必须在创建请求里带 acpAgentId");
       assert.equal(useRemoteStore.getState().activeTaskId, "t-new", "创建成功立即进入新任务");
       assert.equal(useRemoteStore.getState().live["t-new"]?.["u-new"]?.text, "新任务交给 Devin");

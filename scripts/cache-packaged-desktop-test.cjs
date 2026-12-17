@@ -320,13 +320,13 @@ async function screenshot(name) {
     const listed = await invoke('agent.listModels');
     assert(listed.some(model => model.id === selection && model.enabled && model.available), 'Product must resolve the configured Magpie model');
     await invoke('db.upsertSpace', { id: taskId, name: 'Packaged cache acceptance', path: workspace, createdAt: Date.now(), updatedAt: Date.now() });
-    await invoke('db.upsertTask', { id: taskId, spaceId: taskId, title: 'Packaged cache acceptance', cwd: workspace, modelId: selection, welcomeMode: 'coding', modePresetId: 'minimal', permissionMode: 'readonly', updatedAt: Date.now() });
+    await invoke('db.upsertTask', { id: taskId, spaceId: taskId, title: 'Packaged cache acceptance', cwd: workspace, modelId: selection, welcomeMode: 'general', modePresetId: 'minimal', permissionMode: 'readonly', updatedAt: Date.now() });
     await ui(`window.__cachePackageEvents=[];window.api.agent.onEvent(event=>{if(event.taskId===${JSON.stringify(taskId)})window.__cachePackageEvents.push(event)});true`);
     report.tests.push('Selected executable is packaged, PID matched, hidden, HOME/userData isolated and database initially empty.');
     for (currentTurn = 1; currentTurn <= 2; currentTurn++) {
       const assistantMessageId = `package-assistant-${currentTurn}`;
       const request = { taskId, spaceId: taskId, text: `${promptMarker} turn ${currentTurn}: Read ${fixtureFile} with the native read tool, then complete this turn.`,
-        modelId: selection, welcomeMode: 'coding', permissionMode: 'readonly', userMessageId: `package-user-${currentTurn}`, assistantMessageId };
+        modelId: selection, welcomeMode: 'general', permissionMode: 'readonly', userMessageId: `package-user-${currentTurn}`, assistantMessageId };
       await ui(`window.__cachePackagePrompt={done:false};window.api.agent.prompt(${JSON.stringify(request)}).then(result=>{window.__cachePackagePrompt={done:true,result}},error=>{window.__cachePackagePrompt={done:true,error:String(error)}});true`);
       const completion = await until(() => ui('window.__cachePackagePrompt.done && window.__cachePackagePrompt'), `user turn ${currentTurn} completion`, 90000);
       assert(!completion.error, completion.error); assert(!completion.result?.error, completion.result?.error);

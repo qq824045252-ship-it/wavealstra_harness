@@ -77,7 +77,7 @@ async function run() {
   await rpc('Runtime.enable');
   await rpc('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   await until(() => evaluate('Boolean(window.api?.externalAgent && document.querySelector("button[title=设置]"))'), 'app ready');
-  await invoke('db.upsertTask', { id: taskId, title: '附件与 ACP 验收', updatedAt: Date.now(), welcomeMode: 'coding', cwd: workspace, sessionFile: session });
+  await invoke('db.upsertTask', { id: taskId, title: '附件与 ACP 验收', updatedAt: Date.now(), welcomeMode: 'general', cwd: workspace, sessionFile: session });
   await rpc('Page.reload');
   await until(() => evaluate('document.body?.innerText.includes("附件与 ACP 验收")'), 'seeded task');
   await click('.task-item-title', '附件与 ACP 验收');

@@ -16,9 +16,9 @@ module.exports = async ({ evaluate, rpc, until, report, out }) => {
   report.seededPresentationFacts.push('ACP catalog: 4 available native/adapter agents with short/long models, 1 unavailable, 1 disabled; no real ACP call');
   await evaluate(`(async()=>{
     const {useAppStore:s}=await import('/src/store/appStore.ts'); window.acpMenuStore=s;
-    const task={id:${JSON.stringify(taskId)},title:'ACP 菜单样式验收',updatedAt:Date.now(),welcomeMode:'coding',messages:[]};
+    const task={id:${JSON.stringify(taskId)},title:'ACP 菜单样式验收',updatedAt:Date.now(),welcomeMode:'general',messages:[]};
     await window.api.db.upsertTask(task);
-    s.setState({page:'chat',activeTaskId:task.id,draft:null,welcomeMode:'coding',tasks:[task],sidebarCollapsed:true,panelOpen:false});
+    s.setState({page:'chat',activeTaskId:task.id,draft:null,welcomeMode:'general',tasks:[task],sidebarCollapsed:true,panelOpen:false});
     (await import('/src/lib/externalAgentCatalog.ts')).updateExternalAgentCatalog(${JSON.stringify(agents)});
   })()`);
   await until(() => evaluate('Boolean(document.querySelector("button[title=添加]"))'), 'chat composer');

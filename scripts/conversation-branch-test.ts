@@ -671,7 +671,7 @@ try {
         updatedAt: 100,
         sessionFile: s1.sessionFile,
         cwd: join(root, "child-work"),
-        welcomeMode: "coding" as never,
+        welcomeMode: "general" as never,
         permissionMode: "default" as never,
         expertId: undefined,
         modePresetId: undefined,
