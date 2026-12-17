@@ -447,7 +447,9 @@ export class AppSettingsStore {
         if (existsSync(backup)) {
           try {
             rmSync(prev, { force: true });
-            renameSync(backup, prev);
+            // copyFileSync avoids Windows rename failures when the previous
+            // backup or its directory has a transient handle/attribute lock.
+            copyFileSync(backup, prev);
           } catch {
             /* 轮换失败仍保留当前 bak */
           }

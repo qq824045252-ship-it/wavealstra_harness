@@ -84,7 +84,7 @@ try {
   task("automatic");
   const callsBeforeAuto = requests.length;
   for (let i = 0; i < 3; i++) {
-    agent.queueMemoryExtraction({ taskId: "automatic", userText: "好", assistantText: "完成", assistantMessageId: `auto-${i}`, model: {} });
+    agent.captureDurableTurns("automatic", [{ taskId: "automatic", userText: "好", assistantText: "完成", assistantMessageId: `auto-${i}` }]);
     await agent.memoryWriteQueue;
   }
   // Phase 1 SAG2 track split: automatic capture is Dots-only. A completed ordinary

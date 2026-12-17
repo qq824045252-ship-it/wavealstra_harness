@@ -32,7 +32,7 @@ function assertCurrentSchema(db: AppDatabase, label: string): void {
   assert(db.schemaVersion === CURRENT_DATABASE_SCHEMA_VERSION, `${label}: current user_version`);
   for (const table of [
     "tasks", "projects", "usage_events", "workspace_library_links", "python_project_bindings",
-    "library_chunks", "work_graph_edges", "gadgets", "blueprints", "memory_records",
+    "library_chunks", "blueprints", "memory_records",
     "memory_skill_candidates", "memory_skill_effectiveness", "memory_skill_revision_candidates",
     "agent_loadout_observations",
     "conversation_branches",
@@ -42,9 +42,10 @@ function assertCurrentSchema(db: AppDatabase, label: string): void {
     "work_deliverables", "work_evidence", "work_blockers", "work_operation_receipts",
     "work_telemetry_state", "work_source_events", "work_events_inbox", "work_events_outbox",
     "work_subscriptions", "work_notifications", "work_host_lease",
-    "mail_groups", "mail_accounts", "mail_folders", "mail_messages", "mail_attachments",
-    "mail_sync_state", "mail_flag_queue",
   ]) assert(tableExists(db, table), `${label}: ${table} exists`);
+  for (const table of ["work_graph_edges", "gadgets", "mail_groups", "mail_accounts", "mail_folders",
+    "mail_messages", "mail_attachments", "mail_sync_state", "mail_flag_queue"])
+    assert(!tableExists(db, table), `${label}: retired ${table} is not created`);
   assert(!tableExists(db, "work_budget_reservations"), `${label}: retired work_budget_reservations is not created`);
   assert(!columnExists(db, "works", "budget_json"), `${label}: retired works.budget_json is not created`);
   assert(!tableExists(db, "conversation_goals"), `${label}: retired conversation_goals is not created`);

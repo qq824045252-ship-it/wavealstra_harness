@@ -52,31 +52,28 @@ try {
     getPermissionMode: () => "auto", requestApproval: async () => true,
   }));
   for (const name of names) assert(registered.tools.some(tool => tool.name === name), "actual task assembly must register " + name);
-  for (const mode of ["native", "codemode"] as const) {
+  {
+    const mode = "native";
     const cwd = join(root, mode); await mkdir(cwd);
     const spaceRevision = workspace.read("space").revision;
     const calls: Array<[string, object]> = [
       ["workspace_notes_read", {}],
-      ["workspace_notes_save", { content: "Workspace written by " + mode, expectedRevision: spaceRevision }],
+      ["workspace_notes_save", { content: "Workspace written by native", expectedRevision: spaceRevision }],
     ];
-    const prior = await DurableBotRuntime.open({ directory: join(cwd, "state"), cwd, model: ref, toolMode: mode,
+    const prior = await DurableBotRuntime.open({ directory: join(cwd, "state"), cwd, model: ref, toolMode: "native",
       tools: registered.tools.filter(tool => !tool.name.endsWith("_save")),
       instructions: () => "Previously only note reading was available", onSnapshot: () => {}, models: models(() => text("Old task history")),
     });
     try { assert.equal((await (await prior.submit("Read-only note history", "previous")).wait(ctx)).status, "done"); }
     finally { await prior.close(); }
     let requests = 0;
-    const runtime = await DurableBotRuntime.open({ directory: join(cwd, "state"), cwd, model: ref, toolMode: mode,
+    const runtime = await DurableBotRuntime.open({ directory: join(cwd, "state"), cwd, model: ref, toolMode: "native",
       tools: registered.tools, instructions: () => "Read and update the task's workspace note.", onSnapshot: () => {},
       models: models(context => {
         const offered = getCurrentTools(context.messages);
-        for (const name of names) assert(mode === "native" ? offered.some(tool => tool.name === name) : offered.find(tool => tool.name === "codemode")?.description.includes(name), "model must discover " + name);
+        for (const name of names) assert(offered.some(tool => tool.name === name), "model must discover " + name);
         assert(++requests < 8, "tool sequence must settle");
-        if (mode === "native" && requests <= calls.length) return call(...calls[requests - 1]);
-        if (mode === "codemode" && requests === 1) return call("codemode", { code: `
-          const w = JSON.parse(await tools.workspace_notes_read({}));
-          text(await tools.workspace_notes_save({content: "Workspace written by codemode", expectedRevision:w.revision}));
-        ` });
+        if (requests <= calls.length) return call(...calls[requests - 1]);
         assert(!context.messages.some((message: any) => message.role === "toolResult" && message.isError), JSON.stringify(context.messages.filter((message: any) => message.role === "toolResult")));
         return text("Notes saved");
       }),
@@ -86,9 +83,9 @@ try {
       await runtime.configure(ref, undefined, registered.tools);
       const outcome = await (await runtime.submit("Update the note", mode)).wait(ctx);
       assert.equal(outcome.status, "done", JSON.stringify({outcome, snapshot:runtime.snapshot}));
-      assert.equal(workspace.read("space").content, "Workspace written by " + mode);
+      assert.equal(workspace.read("space").content, "Workspace written by native");
       assert.equal(workspace.read("space").revision, spaceRevision + 1);
-      console.log("PASS actual task " + mode + ": model-visible workspace read and save tools persist to database");
+      console.log("PASS actual task native: model-visible workspace read and save tools persist to database");
     } finally { await runtime.close(); }
   }
   let readonly = false;

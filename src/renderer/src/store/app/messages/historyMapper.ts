@@ -64,3 +64,15 @@ export function insertChronologically<T extends { createdAt: number }>(
   }
   messages.splice(index, 0, item);
 }
+
+/**
+ * ACP 回合不属于 Durable journal：插入时按「第一条晚于它的消息」定位时间槽位，
+ * 同时保留 journal 中已有消息（包括时间戳乱序的 steer）的相对顺序。
+ */
+export function insertIntoJournalChronologically<T extends { createdAt: number }>(
+  messages: T[],
+  item: T,
+): void {
+  const index = messages.findIndex((message) => message.createdAt > item.createdAt);
+  messages.splice(index === -1 ? messages.length : index, 0, item);
+}

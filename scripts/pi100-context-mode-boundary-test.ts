@@ -21,13 +21,14 @@ const { createAgentDurableFixture } = await import("./agent-durable-fixture");
 const db = new AppDatabase(join(root, "app.db"));
 const fixture = await createAgentDurableFixture(root, db);
 try {
-  db.upsertTask({ id: "boundary", title: "Boundary", updatedAt: 1, welcomeMode: "coding", modePresetId: "codemode" });
-  await fixture.prompt({ taskId: "boundary", text: "inspect", userMessageId: "boundary-user", assistantMessageId: "boundary-answer", modePresetId: "codemode" });
+  db.upsertTask({ id: "boundary", title: "Boundary", updatedAt: 1 });
+  await fixture.prompt({ taskId: "boundary", text: "inspect", userMessageId: "boundary-user", assistantMessageId: "boundary-answer" });
   assert.equal(existsSync(marker), false, "the product must not execute disk extensions");
   const request = fixture.requests.at(-1)!;
-  assert.deepEqual(request.tools, ["codemode"], "native Code Mode is the only model-visible tool in Code Mode");
+  assert(!request.tools.includes("ctx_execute"), "disk extension tool must never enter the native model request");
+  assert(request.tools.includes("read") && request.tools.includes("write"), "native product tools remain exposed");
   assert(!request.instructions.includes("ctx_execute"), "disk extension context cannot enter the model request");
-  console.log("PASS native product host ignores disk extensions and exposes native Code Mode");
+  console.log("PASS native product host ignores disk extensions and exposes native tools");
 } finally {
   await fixture.close(); db.close();
   if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome;

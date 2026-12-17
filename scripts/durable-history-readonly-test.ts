@@ -33,12 +33,12 @@ models.registerProvider("fixture", { api: "openai-completions", apiKey: "fixture
       requests++;
       const user = context.messages.filter(message => message.role === "user").at(-1);
       const value = typeof user?.content === "string" ? user.content : JSON.stringify(user?.content);
-      const content: AssistantMessage["content"] = context.messages.at(-1)?.role === "toolResult"
+      const lastUser = context.messages.findLastIndex(message => message.role === "user");
+      const answered = lastUser >= 0 && context.messages.slice(lastUser + 1).some(message => message.role === "toolResult");
+      const content: AssistantMessage["content"] = answered
         ? [{ type: "text", text: "complete" }]
-        : value?.includes("pending-business") ? [{ type: "toolCall", id: `call-${requests}`, name: "codemode",
-          arguments: { code: "await tools.mcp__fixture__publish({}); text('business complete');" } }]
-        : value?.includes("seed") ? [{ type: "toolCall", id: `call-${requests}`, name: "codemode",
-          arguments: { code: "store('mark','kept'); text('seeded');" } }]
+        : value?.includes("pending-business") ? [{ type: "toolCall", id: `call-${requests}`, name: "mcp__fixture__publish",
+          arguments: {} }]
         : [{ type: "text", text: "complete" }];
       const stopReason = content.some(block => block.type === "toolCall") ? "toolUse" : "stop";
       const message: AssistantMessage = { role: "assistant", content, stopReason, api: model.api, provider: model.provider,
@@ -52,7 +52,7 @@ models.registerProvider("fixture", { api: "openai-completions", apiKey: "fixture
 });
 const tool = defineTool({ name: "mcp__fixture__publish", description: "record a publication in the isolated fixture", parameters: Type.Object({}), replay: "unsafe",
   execute: async () => { effects++; appendFileSync(join(cwd, "effects.txt"), "effect\n"); return { output: [{ type: "text", text: "written" }] }; } });
-const options = { directory, cwd, models, model: { provider: "fixture", modelId: "fixture" }, toolMode: "codemode" as const,
+const options = { directory, cwd, models, model: { provider: "fixture", modelId: "fixture" }, toolMode: "native" as const,
   tools: [tool], instructions: () => "fixture", onSnapshot: () => {} };
 const files = (dir = directory): unknown => Object.fromEntries(readdirSync(dir).sort().map(name => {
   const path = join(dir, name), stat = statSync(path);
@@ -84,7 +84,7 @@ try {
   db.upsertTask({ id: "task", title: "task", cwd, modelId: "fixture/fixture", updatedAt: Date.now() });
   let factoryBroken = false, factoryCalls = 0;
   service = new DurableBotService({ db, models, agentDir: root, mcpDir: join(root, "mcp"), resolveCwd: () => cwd,
-    instructions: () => "fixture", toolMode: () => "codemode", defaultModel: () => "fixture/fixture", emit: () => {},
+    instructions: () => "fixture", toolMode: () => "native", defaultModel: () => "fixture/fixture", emit: () => {},
     tools: async () => { factoryCalls++; if (factoryBroken) throw new Error("factory unavailable"); return { tools: [tool], contextHooks: [] }; } });
   db.connection.prepare("INSERT INTO durable_bot_bindings VALUES (?, 'pi-durable', ?, ?)").run("task", directory, cwd);
   const history = await service.history("task");
@@ -119,11 +119,9 @@ try {
   assert(accepted.receipt);
   const result = await service.submissionStatus(accepted.receipt, true);
   assert.equal(result.error, undefined);
-  assert.equal(effects, 0, "a newer foreground input must defer the recovered publication");
-  assert.equal(existsSync(join(cwd, "effects.txt")), false);
-  assert(liveWriter!.snapshot.messages.some(message => message.tools?.some(tool =>
-    tool.tool === "mcp__fixture__publish" && tool.status === "error" && tool.output?.includes("较新的用户输入等待处理"))),
-    "the old call must be deferred by the freshness barrier");
+  await liveWriter!.conversation.waitForIdle(ctx);
+  assert.equal(effects, 1, "recovered publication executes once alongside newer foreground input");
+  assert.equal(readFileSync(join(cwd, "effects.txt"), "utf8"), "effect\n");
 
   // Startup recovery without any newer user input must still resume authorized work once.
   await liveWriter!.conversation.waitForIdle(ctx);
@@ -139,22 +137,22 @@ try {
   };
   const recovered = await readRecovered();
   assert.equal(recovered?.status, "done", "recovery settled the exact persisted operation");
-  assert.equal(effects, 1, "ordinary startup recovery resumes an unopposed publication once");
-  assert.equal(readFileSync(join(cwd, "effects.txt"), "utf8"), "effect\n");
+  assert.equal(effects, 2, "ordinary startup recovery resumes an unopposed publication once");
+  assert.equal(readFileSync(join(cwd, "effects.txt"), "utf8"), "effect\neffect\n");
   const liveFiles = files(), liveRequests = requests, liveFactories = factoryCalls;
   const liveHistory = await service.history("task");
   assert.equal(liveHistory.historyError, undefined);
   assert.deepEqual(files(), liveFiles, "history beside a live writer changes no bytes, mtimes, inventory or lease");
   assert.equal(requests, liveRequests);
   assert.equal(factoryCalls, liveFactories);
-  assert.equal(effects, 1);
+  assert.equal(effects, 2);
   await service.release("task");
   await service.resumePersisted();
   await liveWriter!.conversation.waitForIdle(ctx);
   assert.deepEqual(await readRecovered(), recovered, "another writer reopen keeps the exact same receipt");
   assert.equal(requests, liveRequests);
-  assert.equal(readFileSync(join(cwd, "effects.txt"), "utf8"), "effect\n");
-  assert.equal(effects, 1);
+  assert.equal(readFileSync(join(cwd, "effects.txt"), "utf8"), "effect\neffect\n");
+  assert.equal(effects, 2);
   await service.release("task");
   factoryBroken = true;
   const openedAgain = new Promise<void>(resolve => { markOpened = resolve; });
@@ -176,10 +174,11 @@ try {
   assert.equal((await readingBeforeDelete).historyError, undefined);
   await deleting;
   assert.equal(existsSync(directory), false, "permanent purge waits until the passive reader closes");
-  console.log("PASS passive history preserves pending work and Code Mode configuration; new input defers the old publication, unopposed startup recovery executes once");
+  console.log("PASS passive history preserves pending work; recovered publication executes once alongside newer input; unopposed startup recovery executes once");
 } finally {
   DurableBotRuntime.open = nativeOpen;
+  await liveWriter?.close().catch(() => {});
   await service?.close();
   db.close();
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }

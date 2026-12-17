@@ -16,7 +16,6 @@ class ArtifactPathMissingError extends Error {}
 /** Verify a regular file and hash stable bytes. Never enumerate the workspace. */
 export async function inspectDurableArtifact(cwd: string, path: string, directory?: string): Promise<Pick<DurableArtifactRegistration, "path" | "cwd" | "digest" | "sizeBytes"> & { snapshotPath?: string }> {
   const root = await realpath(cwd), requested = resolve(root, path);
-  if (!inside(root, requested)) throw new Error("Artifact path must be inside the bound workspace");
   let canonical: string;
   try { canonical = await realpath(requested); }
   catch (error) {

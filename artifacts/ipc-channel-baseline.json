@@ -1,8 +1,8 @@
 {
   "scope": "src/main/**",
-  "mainRegistrations": 596,
-  "allRegistrations": 618,
-  "uniqueChannels": 596,
+  "mainRegistrations": 482,
+  "allRegistrations": 504,
+  "uniqueChannels": 482,
   "channels": [
     "agent:abort",
     "agent:abortCompaction",
@@ -154,9 +154,6 @@
     "blueprint:previewCapture",
     "blueprint:resolve",
     "blueprint:update",
-    "bot-work:get-work",
-    "bot-work:history",
-    "bot-work:workspace-navigation",
     "browser:addBlocker",
     "browser:back",
     "browser:closeTab",
@@ -194,16 +191,9 @@
     "codeReview:gitRefs",
     "codeReview:list",
     "codeReview:pendingCount",
-    "conversation-runtime:cancel-goal",
     "conversation-runtime:cancel-interaction",
-    "conversation-runtime:create-goal",
-    "conversation-runtime:goal-evidence",
-    "conversation-runtime:read-goal-artifact-text",
     "conversation-runtime:respond-interaction",
-    "conversation-runtime:resume-goal-continuation",
     "conversation-runtime:snapshot",
-    "conversation-runtime:update-goal",
-    "conversation-runtime:verify-goal-artifact",
     "conversationBranch:create",
     "conversationBranch:getInfo",
     "conversationBranch:listChildren",
@@ -240,8 +230,6 @@
     "db:searchConversationTurns",
     "db:setTaskDueDate",
     "db:setWorkspaceIcon",
-    "db:taskBoardAction",
-    "db:taskBoardPage",
     "db:updateSoul",
     "db:upsertSpace",
     "db:upsertTask",
@@ -296,23 +284,6 @@
     "file-dialog:set-pinned",
     "file-dialog:start",
     "file-dialog:submit",
-    "gadget:convertFromArtifact",
-    "gadget:copyScope",
-    "gadget:create",
-    "gadget:delete",
-    "gadget:exportArtifact",
-    "gadget:get",
-    "gadget:health",
-    "gadget:list",
-    "gadget:moveScope",
-    "gadget:readSource",
-    "gadget:restart",
-    "gadget:saveAsBlueprint",
-    "gadget:saveToTaskDirectory",
-    "gadget:start",
-    "gadget:stop",
-    "gadget:update",
-    "gadget:updateSource",
     "gateway:connect",
     "gateway:disconnect",
     "gateway:getChannelConfig",
@@ -370,31 +341,6 @@
     "library:snapshot",
     "library:updateItem",
     "library:writeContent",
-    "mail:account:add",
-    "mail:account:discover",
-    "mail:account:gws",
-    "mail:account:oauth",
-    "mail:account:oauth:cancel",
-    "mail:account:remove",
-    "mail:account:test",
-    "mail:account:update",
-    "mail:ai:draft-reply",
-    "mail:ai:translate",
-    "mail:attachment:save",
-    "mail:detail",
-    "mail:dots:create-task",
-    "mail:dots:track",
-    "mail:flags",
-    "mail:group:create",
-    "mail:group:delete",
-    "mail:group:update",
-    "mail:list",
-    "mail:oauth:config",
-    "mail:oauth:save",
-    "mail:send",
-    "mail:setup:open",
-    "mail:snapshot",
-    "mail:sync",
     "material-retrieval:get-scope",
     "material-retrieval:get-settings",
     "material-retrieval:set-scope",
@@ -418,77 +364,28 @@
     "mcp:uiCancel",
     "mcp:uiRespond",
     "mcp:writeAppConfig",
-    "memory-gateway:configure",
-    "memory-gateway:createGrant",
-    "memory-gateway:deleteGrant",
-    "memory-gateway:listGrants",
-    "memory-gateway:rotateGrant",
-    "memory-gateway:status",
-    "memory-gateway:updateGrant",
-    "memory:approveProjectionProposal",
-    "memory:approveSkillCandidate",
-    "memory:approveSkillRevisionCandidate",
     "memory:candidates",
-    "memory:coreProfiles",
     "memory:create",
     "memory:deleteAllTurns",
-    "memory:deleteProjectionRecords",
-    "memory:deleteSkillHistory",
     "memory:deleteTurns",
     "memory:detachScope",
-    "memory:dismissProjection",
-    "memory:dismissedProjections",
-    "memory:distillSkills",
     "memory:extractPendingTurns",
     "memory:forget",
-    "memory:generateL2Proposals",
-    "memory:generateL3Proposals",
     "memory:get",
     "memory:getTurn",
     "memory:history",
     "memory:list",
     "memory:memoriesForTurn",
     "memory:mountedContext",
-    "memory:organization:apply",
-    "memory:organization:dismiss",
-    "memory:organization:latest",
-    "memory:organization:pause",
-    "memory:organization:start",
-    "memory:organization:undo",
-    "memory:projectionProposals",
     "memory:promote",
-    "memory:refreshSkillCandidates",
-    "memory:refreshSkillRevisionCandidates",
     "memory:reindexSemantic",
-    "memory:rejectProjectionProposal",
-    "memory:rejectSkillCandidate",
-    "memory:rejectSkillRevisionCandidate",
     "memory:resolveCandidate",
-    "memory:restoreProjection",
-    "memory:restoreProjectionProposal",
     "memory:retryFailedTurns",
-    "memory:scenarios",
     "memory:search",
-    "memory:setSkillFeedback",
-    "memory:skillCandidates",
-    "memory:skillEffectiveness",
-    "memory:skillEffectivenessSummary",
-    "memory:skillLearningStatus",
-    "memory:skillRevisionCandidates",
     "memory:stats",
     "memory:turnTasks",
     "memory:turns",
     "memory:update",
-    "native-hooks:activate",
-    "native-hooks:list",
-    "native-hooks:publish",
-    "native-hooks:receipts",
-    "native-improvement:apply",
-    "native-improvement:child",
-    "native-improvement:disable",
-    "native-improvement:report",
-    "native-improvement:review",
-    "native-improvement:source",
     "notification:acknowledgeActivation",
     "notification:activate",
     "notification:consumeActivation",
@@ -541,7 +438,6 @@
     "saved-artifact:prepare-binary",
     "saved-artifact:release",
     "saved-artifact:save-as",
-    "saved-artifact:save-message-html",
     "selection-popover:action",
     "selection:clear",
     "selection:comment",
@@ -568,19 +464,10 @@
     "usage:monthly",
     "usage:summary",
     "usage:trend",
-    "workgraph:addEdge",
-    "workgraph:applyRepair",
-    "workgraph:benchmark",
-    "workgraph:checkIntegrity",
-    "workgraph:listIncoming",
-    "workgraph:listOutgoing",
-    "workgraph:listRelated",
-    "workgraph:observability",
-    "workgraph:previewRepair",
-    "workgraph:removeEdge",
+    "workspace:capability-whitelist:get",
+    "workspace:capability-whitelist:save",
     "workspace:copyIntoTask",
     "workspace:createPath",
-    "workspace:getSharedContextView",
     "workspace:libraryBindings:bind",
     "workspace:libraryBindings:createFolder",
     "workspace:libraryBindings:list",
@@ -594,7 +481,6 @@
     "workspace:pickLocalFile",
     "workspace:pickLocalFolder",
     "workspace:pickZipFile",
-    "workspace:promoteSharedContextItem",
     "workspace:readFile",
     "workspace:renamePath",
     "workspace:saveTempFile",
@@ -618,7 +504,7 @@
       {
         "channel": "artifact-domain:get",
         "entries": [
-          "src/main/index.ts:3019",
+          "src/main/index.ts:2705",
           "scripts/wave5-real-open-e2e.ts:273"
         ],
         "foreign": [
@@ -628,7 +514,7 @@
       {
         "channel": "artifact-domain:list",
         "entries": [
-          "src/main/index.ts:3023",
+          "src/main/index.ts:2709",
           "scripts/wave5-real-open-e2e.ts:269"
         ],
         "foreign": [
@@ -638,7 +524,7 @@
       {
         "channel": "artifact-domain:snapshot",
         "entries": [
-          "src/main/index.ts:3027",
+          "src/main/index.ts:2713",
           "scripts/wave5-real-open-e2e.ts:266"
         ],
         "foreign": [
@@ -648,7 +534,7 @@
       {
         "channel": "artifact-domain:register",
         "entries": [
-          "src/main/index.ts:3038",
+          "src/main/index.ts:2724",
           "scripts/wave5-real-open-e2e.ts:265"
         ],
         "foreign": [
@@ -658,7 +544,7 @@
       {
         "channel": "artifact-domain:readContent",
         "entries": [
-          "src/main/index.ts:3042",
+          "src/main/index.ts:2728",
           "scripts/wave5-real-open-e2e.ts:261"
         ],
         "foreign": [
@@ -668,7 +554,7 @@
       {
         "channel": "artifact-domain:removeTask",
         "entries": [
-          "src/main/index.ts:3047",
+          "src/main/index.ts:2733",
           "scripts/wave5-real-open-e2e.ts:276"
         ],
         "foreign": [
@@ -678,7 +564,7 @@
       {
         "channel": "artifact-domain:remove",
         "entries": [
-          "src/main/index.ts:3051",
+          "src/main/index.ts:2737",
           "scripts/wave5-real-open-e2e.ts:279"
         ],
         "foreign": [
@@ -700,7 +586,7 @@
       {
         "channel": "agent:abort",
         "entries": [
-          "src/main/index.ts:2058",
+          "src/main/index.ts:1943",
           "scripts/browser-stop-ui-electron-test.ts:42"
         ],
         "foreign": [
@@ -710,7 +596,7 @@
       {
         "channel": "agent:getAppSettings",
         "entries": [
-          "src/main/index.ts:2215",
+          "src/main/index.ts:2099",
           "scripts/browser-stop-ui-electron-test.ts:41"
         ],
         "foreign": [
@@ -720,7 +606,7 @@
       {
         "channel": "agent:loadTaskHistory",
         "entries": [
-          "src/main/index.ts:2347",
+          "src/main/index.ts:2196",
           "scripts/browser-stop-ui-electron-test.ts:43"
         ],
         "foreign": [
@@ -730,7 +616,7 @@
       {
         "channel": "agent:getModeProfile",
         "entries": [
-          "src/main/index.ts:2400",
+          "src/main/index.ts:2249",
           "scripts/browser-stop-ui-electron-test.ts:40"
         ],
         "foreign": [

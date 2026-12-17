@@ -22,7 +22,6 @@ const bridge = await durableDomainTools([api => {
       return { content: [{ type: "text", text: JSON.stringify(details) }], details, isError: failed };
     } });
 }]);
-if (process.env.BROWSER_CONTRACT_MISSING_SCHEMA === "1") bridge.tools = bridge.tools.map(({ structuredOutputSchema: _missing, ...tool }) => tool);
 const model = await ModelRuntime.create({ authPath: join(root, "auth.json"), modelsPath: null, modelsStorePath: join(root, "catalog.json"), refreshOnCreate: false });
 let generations = 0;
 model.registerProvider("fixture", { api: "openai-completions", apiKey: "isolated", baseUrl: "http://127.0.0.1:1",
@@ -31,28 +30,38 @@ model.registerProvider("fixture", { api: "openai-completions", apiKey: "isolated
     generations++;
     const previous = request.messages.at(-1);
     let content: AssistantMessage["content"];
-    if (previous?.role !== "toolResult") content = [{ type: "toolCall", id: "compose", name: "codemode", arguments: { code: `const completed=[];let failedStep;for(let i=1;i<=4;i++){const r=await tools.browser_exec({action:'fill',text:String(i)});if(r.isError){if(r.outcome.dispatch!=='not_started')throw Error('lost dispatch state');failedStep=i;break;}if(r.observation.status!=='completed'||r.outcome.effect!=='confirmed')throw Error('lost confirmed result');completed.push(r.text);}text({completed,failedStep});` } }];
-    else {
-      assert.equal(previous.isError, false, "Pi must accept the declared structured output, including after-observation results");
+    if (previous?.role !== "toolResult") {
+      content = [{ type: "toolCall", id: "browser-1", name: "browser_exec", arguments: { action: "fill", text: "1" } }];
+    } else {
       const output = previous.content.filter(item => item.type === "text").map(item => item.text).join("\n");
-      assert.match(output, /"completed"\s*:\s*\[\s*"1"\s*,\s*"2"\s*\]/);
-      assert.match(output, /"failedStep"\s*:\s*3/);
-      content = [{ type: "text", text: "verified partial execution" }];
+      const completed = calls.length;
+      if (completed < 3) {
+        assert.equal(previous.isError, false, "Pi must accept the declared structured output, including after-observation results");
+        assert.match(output, /"effect":"confirmed"/);
+        assert.match(output, /"status":"completed"/);
+        content = [{ type: "toolCall", id: `browser-${completed + 1}`, name: "browser_exec", arguments: { action: "fill", text: String(completed + 1) } }];
+      } else {
+        assert.equal(previous.isError, true, "the third native browser step reports its structured host error");
+        assert.match(output, /"code":"SURFACE_CHANGED"/);
+        assert.match(output, /"outcome":\{"dispatch":"not_started","effect":"none"\}/);
+        content = [{ type: "text", text: "verified partial execution" }];
+      }
     }
     const stream = createAssistantMessageEventStream();
     const reason = content.some(item => item.type === "toolCall") ? "toolUse" : "stop";
     queueMicrotask(() => { stream.push({ type: "done", reason, message: { role: "assistant", content, stopReason: reason, api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(), usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } } }); stream.end(); });
     return stream;
   } });
-const open = () => DurableBotRuntime.open({ taskId: "browser-contract", cwd: root, directory: join(root, "state"), models: model, model: { provider: "fixture", modelId: "model" }, toolMode: "codemode", tools: bridge.tools, instructions: () => "boundary contract fixture", onSnapshot: () => {} });
+const open = () => DurableBotRuntime.open({ taskId: "browser-contract", cwd: root, directory: join(root, "state"), models: model, model: { provider: "fixture", modelId: "model" }, toolMode: "native", tools: bridge.tools, instructions: () => "boundary contract fixture", onSnapshot: () => {} });
 await mkdir(join(root, "state"));
 let runtime = await open();
 try {
   assert.equal((await (await runtime.submit("run", "stable-input")).wait(context)).status, "done");
   assert.deepEqual(calls, ["1", "2", "3"]);
-  assert.equal(generations, 2);
+  assert.equal(generations, 4);
   await runtime.close(); runtime = await open();
   assert.equal((await (await runtime.submit("run", "stable-input")).wait(context)).status, "done");
-  assert.deepEqual(calls, ["1", "2", "3"], "reopening the same native input must not replay completed nested browser actions");
-  console.log("browser Durable composition: PASS (real Pi schema validation, two retained successes, third failure, fourth absent, native journal reopen)");
+  assert.deepEqual(calls, ["1", "2", "3"], "reopening the same native input must not replay completed browser actions");
+  assert.equal(generations, 4);
+  console.log("browser Durable composition: PASS (native browser_exec structured output, retained successes, third failure, fourth absent, native journal reopen)");
 } finally { await runtime.close(); }

@@ -385,16 +385,21 @@ export async function reviewBaseline(base: WorkspaceBaseline, paths: string[], s
 export async function readPlanFile(cwd: string, artifact?: string, configuredPath?: string) {
   const name = configuredPath || artifact;
   if (!name) throw new Error("Supply the actual plan document in complete({artifact}) or configure planPath.");
-  if (configuredPath && artifact && relative(resolve(cwd, configuredPath), resolve(cwd, artifact)) !== "")
+  const root = await realpath(cwd);
+  const canonical = async (value: string) => {
+    const candidate = resolve(root, value);
+    try { return await realpath(candidate); } catch { return candidate; }
+  };
+  if (configuredPath && artifact && relative(await canonical(configuredPath), await canonical(artifact)) !== "")
     throw new Error("The saved planPath for this workflow is " + configuredPath + ". Verify that document.");
-  const path = await realpath(resolve(cwd, name)), rel = relative(cwd, path);
+  const path = await realpath(resolve(root, name)), rel = relative(root, path);
   if (!rel || rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) throw new Error("Plan must be a document in this workspace.");
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const start = await file.stat();
     if (!start.isFile() || start.size > 2 * 1024 * 1024) throw new Error("Plan must be a regular text document under 2 MiB.");
     const data = await file.readFile(), end = await file.stat();
-    if (data.length !== start.size || end.mtimeMs !== start.mtimeMs || await realpath(resolve(cwd, name)) !== path || (await lstat(path)).ino !== end.ino)
+    if (data.length !== start.size || end.mtimeMs !== start.mtimeMs || await realpath(resolve(root, name)) !== path || (await lstat(path)).ino !== end.ino)
       throw new Error("Plan changed during validation.");
     return { path: rel.split(sep).join("/"), digest: hash(data), text: data.toString("utf8") };
   } finally { await file.close(); }

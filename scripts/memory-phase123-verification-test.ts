@@ -166,7 +166,9 @@ try {
   assert.equal(agentsSnap.filename, "AGENTS.md");
   assert.equal(agentsSnap.fingerprint, readWorkspaceContextFile(root, "coding")?.fingerprint, "Workspace context fingerprint must be deterministic");
   writeFileSync(join(root, "CONTEXT.md"), "# 办公现状\n当前生效报价单：v3。\n", "utf8");
-  assert.equal(readWorkspaceContextFile(root, "working")?.filename, "CONTEXT.md", "working mode must prefer CONTEXT.md over AGENTS.md");
+  assert.equal(readWorkspaceContextFile(root, "working")?.filename, "AGENTS.md", "single active mode keeps AGENTS.md priority over CONTEXT.md");
+  rmSync(join(root, "AGENTS.md"));
+  assert.equal(readWorkspaceContextFile(root, "working")?.filename, "CONTEXT.md", "CONTEXT.md is the fallback when AGENTS.md is absent");
 
   // ---------------------------------------------------------------------------
   // 3. PromptAssembly Static Prefix Mounting & High-Authority Framing

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { lstat, opendir, statfs } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { lstat, opendir, realpath, statfs } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { resolvedPathKey } from "../../platform/paths";
@@ -15,6 +15,21 @@ async function git(cwd: string, args: string[], signal?: AbortSignal) {
 async function optionalGit(cwd: string, args: string[], signal?: AbortSignal) {
   try { return (await git(cwd, args, signal)).trim(); }
   catch { signal?.throwIfAborted(); return null; }
+}
+
+async function canonicalPath(value: string): Promise<string> {
+  let current = resolve(value);
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      return join(await realpath(current), ...tail.reverse());
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return resolve(value);
+      tail.push(basename(current));
+      current = parent;
+    }
+  }
 }
 
 async function treeBytes(root: string, signal?: AbortSignal) {
@@ -60,8 +75,12 @@ export async function auditPstackWorktrees(cwd: string, options: {
   }
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(ref)) throw new Error("Invalid comparison ref");
   const revision = await optionalGit(cwd, ["rev-parse", "--verify", ref + "^{commit}"], signal);
-  const currentRoot = resolvedPathKey((await git(cwd, ["rev-parse", "--show-toplevel"], signal)).trim());
+  const currentRoot = resolvedPathKey(await canonicalPath((await git(cwd, ["rev-parse", "--show-toplevel"], signal)).trim()));
   const records = (await git(cwd, ["worktree", "list", "--porcelain", "-z"], signal)).split("\0\0").filter(Boolean);
+  const scopedRoot = options.root ? await canonicalPath(resolve(cwd, options.root)) : undefined;
+  const taskEntries = await Promise.all((options.tasks ?? []).map(async task => ({
+    task, key: resolvedPathKey(await canonicalPath(task.cwd)),
+  })));
   let prs: z.infer<typeof pullRequests> = [], githubError: string | undefined;
   if (options.queryGithub) {
     try {
@@ -77,8 +96,9 @@ export async function auditPstackWorktrees(cwd: string, options: {
     signal?.throwIfAborted();
     const fields = record.split("\0");
     const path = fields[0]!.slice("worktree ".length), head = fields.find(f => f.startsWith("HEAD "))?.slice(5);
-    if (options.root) {
-      const child = relative(resolve(cwd, options.root), path);
+    const canonicalWorktree = await canonicalPath(path);
+    if (scopedRoot) {
+      const child = relative(scopedRoot, canonicalWorktree);
       if (child === ".." || child.startsWith(".." + sep) || isAbsolute(child)) continue;
     }
     const branch = fields.find(f => f.startsWith("branch refs/heads/"))?.slice(18) ?? null;
@@ -91,14 +111,14 @@ export async function auditPstackWorktrees(cwd: string, options: {
     const ancestor = head && revision ? await optionalGit(cwd, ["merge-base", head, revision], signal) : null;
     const remoteHead = branch && await optionalGit(cwd, ["rev-parse", "--verify", `refs/remotes/origin/${branch}^{commit}`], signal);
     const matchingPrs = prs.filter(pr => pr.headRefName === branch);
-    const directory = resolvedPathKey(path);
-    const tasks = options.tasks?.filter(task => {
-      const fromTree = relative(directory, resolvedPathKey(task.cwd));
+    const directory = resolvedPathKey(canonicalWorktree);
+    const tasks = taskEntries.filter(({ key }) => {
+      const fromTree = relative(directory, key);
       return fromTree === "" || (fromTree !== ".." && !fromTree.startsWith(".." + sep) && !isAbsolute(fromTree));
-    }) ?? [];
+    }).map(({ task }) => task);
     const activity = tasks.reduce<number | null>((last, task) => Math.max(last ?? 0, task.updatedAt), null);
     const protectedTasks = tasks.filter(task => task.pinned || task.active).map(({ id, pinned, active }) => ({ id, pinned, active }));
-    const current = resolvedPathKey(path) === currentRoot;
+    const current = directory === currentRoot;
     const reason = index === 0 || current ? "current-or-primary"
       : fields.some(f => f.startsWith("locked")) ? "locked"
       : protectedTasks.length ? "pinned-or-active-task"

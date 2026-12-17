@@ -471,7 +471,7 @@ check("bindTaskExecutionWorkspaceCwd：只更新 cwd/updated_at，不覆盖其�
   assert.equal(row.sessionFile, join(stageDbRoot, "s.json"));
   assert.equal(row.modelId, "openai/gpt-x");
   assert.equal(row.permissionMode, "default");
-  assert.equal(row.welcomeMode, "working");
+  assert.equal(row.welcomeMode, "general", "legacy welcomeMode reads as the single active mode");
   assert.equal(row.archived, true, "bind 不得清掉 archived");
   assert.equal(row.expertId, "expert-a");
   assert.equal(row.modePresetId, "preset-1");

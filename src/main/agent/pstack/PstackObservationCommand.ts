@@ -11,7 +11,8 @@ export async function isPstackObservation(playbook: string, command: string, cwd
   const file = match[2] ?? match[3] ?? match[4];
   if (!/^[\p{L}\p{N}_ .\\/-]+\.(?:[cm]?js|py)$/u.test(file) || file.startsWith("-") || isAbsolute(file)) return false;
   if (/(?:^|\s)(?:-h|--help|--version)(?:\s|$)/.test(match[5])) return false;
-  const target = resolve(cwd, file), subpath = relative(cwd, target);
+  const root = await realpath(cwd).catch(() => resolve(cwd));
+  const target = resolve(root, file), subpath = relative(root, target);
   if (!subpath || subpath === ".." || subpath.startsWith(".." + sep) || isAbsolute(subpath)) return false;
   try {
     return (await lstat(target)).isFile() && canonicalPathKey(await realpath(target)) === canonicalPathKey(target);

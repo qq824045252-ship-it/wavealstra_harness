@@ -5,6 +5,7 @@ import type { EventEmitter } from "node:events";
 import yauzlPackage from "yauzl";
 import { prepareOfficeRoundTrip } from "./OfficeRoundTrip";
 import { assertDrawioBytes, DRAWIO_FILE_LIMIT } from "../drawio-use/DrawioXml";
+import { currentPlatformId } from "../platform";
 
 export type OfficeKind = "word" | "excel" | "ppt";
 export type EditorFileKind = OfficeKind | "drawio";
@@ -40,7 +41,15 @@ export interface OfficeFileTarget {
 
 export async function plainFile(path: string): Promise<void> {
   const st = await lstat(path);
-  if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1 || relative(await realpath(path), resolve(path)) !== "") {
+  const requested = resolve(path);
+  const canonical = await realpath(path);
+  // Windows returns long paths from realpath() even when the caller used an
+  // 8.3/case alias from tmpdir(). Compare the canonical parent + basename there
+  // while keeping the stricter no-symlink-segment check on POSIX.
+  const plain = currentPlatformId === "windows"
+    ? canonical.toLowerCase() === join(await realpath(dirname(requested)), basename(requested)).toLowerCase()
+    : relative(canonical, requested) === "";
+  if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1 || !plain) {
     throw new Error("Office 文件位置已变化，请重新打开");
   }
 }

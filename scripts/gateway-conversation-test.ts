@@ -597,7 +597,7 @@ try {
       return reply;
     });
   assert.deepEqual(attachmentReply, ["ATTACHED_FILE_CONTENT_731"]);
-  db.upsertTask({ ...db.getTask(alice)!, welcomeMode: "coding", modePresetId: "readonly-explain" });
+  db.upsertTask({ ...db.getTask(alice)!, modePresetId: "readonly-explain" });
   assert.deepEqual(await bridge.send("alice", "a6", "BLOCKED_WRITE"), ["TOOL DENIED"]);
   assert.equal(db.getTask(alice)?.modePresetId, "readonly-explain");
   assert(!existsSync(join(db.getTask(alice)!.cwd!, "channel-result.txt")));

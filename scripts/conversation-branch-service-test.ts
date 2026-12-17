@@ -4,7 +4,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { CodemodeStoreDoc } from "@earendil-works/pi-durable/codemode";
 import type { EntryDraft } from "@earendil-works/pi-durable";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/compat";
@@ -52,20 +51,17 @@ await models.refresh({ allowNetwork: false });
 const sourceDirectory = join(agentDir, "durable", createHash("sha256").update("source").digest("hex"));
 const runtimeOptions = { models, toolMode: "native" as const, instructions: () => "fixture", onSnapshot: () => {} };
 const source = await DurableBotRuntime.open({ ...runtimeOptions, directory: sourceDirectory, cwd: sourceCwd });
-const append = (entry: EntryDraft, stage: string) => source.conversation.commit(async tx => {
-  (await tx.doc(CodemodeStoreDoc, source.conversation.id)).values = { stage };
-  return tx.appendEntry(source.conversation.id, entry);
-}, context);
+const append = (entry: EntryDraft) => source.conversation.commit(tx => tx.appendEntry(source.conversation.id, entry), context);
 const user1 = await append({ kind: "mybuddy.user", model: [{ role: "user", content: "q1", timestamp: 1 }],
-  data: { mybuddyInput: { text: "q1", displayText: "question one", attachments: [] } } }, "before-first");
+  data: { mybuddyInput: { text: "q1", displayText: "question one", attachments: [] } } });
 await append({ kind: "pi.assistant", model: [{ ...answer(""), stopReason: "toolUse",
-  content: [{ type: "toolCall", id: "before-leaf", name: "read", arguments: { path: "notes.txt" } }] }] }, "after-tool");
+  content: [{ type: "toolCall", id: "before-leaf", name: "read", arguments: { path: "notes.txt" } }] }] });
 const result1 = await append({ kind: "pi.tool-result", model: [{ role: "toolResult", toolCallId: "before-leaf", toolName: "read",
-  timestamp: 2, isError: false, content: [{ type: "text", text: "source notes" }] }] }, "after-tool");
-const reply1 = await append({ kind: "pi.assistant", model: [answer("a1")] }, "after-first");
-await append({ kind: "pi.compaction", head: "self", model: [{ role: "user", content: "compacted q1", timestamp: 3 }] }, "compacted");
-const user2 = await append({ kind: "pi.user", model: [{ role: "user", content: "q2", timestamp: 4 }] }, "before-second");
-await append({ kind: "pi.assistant", model: [answer("a2")] }, "after-second");
+  timestamp: 2, isError: false, content: [{ type: "text", text: "source notes" }] }] });
+const reply1 = await append({ kind: "pi.assistant", model: [answer("a1")] });
+await append({ kind: "pi.compaction", head: "self", model: [{ role: "user", content: "compacted q1", timestamp: 3 }] });
+const user2 = await append({ kind: "pi.user", model: [{ role: "user", content: "q2", timestamp: 4 }] });
+await append({ kind: "pi.assistant", model: [answer("a2")] });
 const sourceContext = await source.conversation.context(context);
 await source.close();
 const consumed: string[] = [];
@@ -114,8 +110,12 @@ try {
   assert.equal((await bots.history(childId)).messages.filter(message => message.role === "user")[0].text, "question one");
   assert(!consumed.includes(childId), "inherited records do not re-enter usage, memory or audit consumers");
   const child = await openChild(childId);
-  assert.equal((await child.harness.snapshot(CodemodeStoreDoc, child.conversation.id, context))?.values.stage, "after-first");
-  assert(!(await child.conversation.context(context)).messages.some(message => message.role === "user" && message.content === "q2"));
+  const childContext = await child.conversation.context(context);
+  assert(childContext.messages.some(message => message.role === "assistant" && JSON.stringify(message.content).includes("a1")),
+    "branch includes the chosen reply");
+  assert(childContext.messages.some(message => message.role === "toolResult" && JSON.stringify(message.content).includes("source notes")),
+    "branch includes tool history before the chosen reply");
+  assert(!childContext.messages.some(message => message.role === "user" && message.content === "q2"));
   await child.close();
 
   const later = await service.create(request({ entryId: String(user2.id) }));
@@ -129,8 +129,6 @@ try {
   assert(grandchild.ok);
   assert.equal(grandchild.result.branch.rootTaskId, "source");
   const grandRuntime = await openChild(grandchild.result.task.id);
-  assert.equal((await grandRuntime.harness.snapshot(CodemodeStoreDoc, grandRuntime.conversation.id, context))?.values.stage, "before-first",
-    "forking inside inherited history restores the native store at that earlier entry");
   assert.deepEqual((await grandRuntime.conversation.context(context)).messages, user1.model);
   await grandRuntime.close();
 
@@ -176,5 +174,5 @@ try {
   const reopened = await DurableBotRuntime.open({ ...runtimeOptions, directory: sourceDirectory, cwd: sourceCwd });
   assert.deepEqual((await reopened.conversation.context(context)).messages, sourceContext.messages, "child continuation never changes the source");
   await reopened.close();
-  console.log("PASS native branches, historical store/context, inheritance, idempotency, rollback and task model policy");
+  console.log("PASS native branches, historical context, inheritance, idempotency, rollback and task model policy");
 } finally { await bots.close(); db.close(); }

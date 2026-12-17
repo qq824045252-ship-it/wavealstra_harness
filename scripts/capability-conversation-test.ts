@@ -190,7 +190,7 @@ try {
     } finally { f.close(); }
   });
 
-  for (const mode of ["native", "codemode"] as const) {
+  for (const mode of ["native"] as const) {
     await check(`${mode} Durable execution presents live speech details and restores the saved card without replay`, async () => {
       const f = await fixture(`durable-${mode}`);
       let runtime: Awaited<ReturnType<typeof DurableBotRuntime.open>> | undefined;
@@ -201,8 +201,8 @@ try {
         const stream = createAssistantMessageEventStream();
         queueMicrotask(() => {
           const first = generations++ === 0;
-          const message = { role: "assistant", content: first ? [{ type: "toolCall", id: `speak-${mode}`, name: mode === "native" ? "text_to_speech" : "codemode",
-            arguments: mode === "native" ? { text: "hello" } : { code: 'const result = await tools.text_to_speech({text:"hello"}); text(result);' } }] : [{ type: "text", text: "Speech saved" }],
+          const message = { role: "assistant", content: first ? [{ type: "toolCall", id: `speak-${mode}`, name: "text_to_speech",
+            arguments: { text: "hello" } }] : [{ type: "text", text: "Speech saved" }],
             stopReason: first ? "toolUse" : "stop", api: model.api, model: model.id, provider: model.provider, timestamp: Date.now(),
             usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
           stream.push({ type: "done", reason: message.stopReason, message } as never); stream.end();

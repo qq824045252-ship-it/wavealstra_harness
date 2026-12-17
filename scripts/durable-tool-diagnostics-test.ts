@@ -19,7 +19,7 @@ const failures = [
   { content: [{ type: "text", text: "DO_NOT_COPY" }], isError: true, details: { unrelated: "DO_NOT_COPY" } },
   { content: [{ type: "text", text: "success" }], isError: false, details: { error: "stale field" } },
 ];
-for (const mode of ["native", "codemode"] as const) {
+for (const mode of ["native"] as const) {
   const cwd = await mkdtemp(join(tmpdir(), "mybuddy-tool-diagnostics-"));
   let turn = 0;
   const events: ToolDiagnosticEvent[] = [];
@@ -29,8 +29,8 @@ for (const mode of ["native", "codemode"] as const) {
     const stream = createAssistantMessageEventStream();
     queueMicrotask(() => {
       const index = turn++;
-      const content = index < failures.length ? [{ type: "toolCall", id: `call-${index}`, name: mode === "native" ? "browser_exec" : "codemode",
-        arguments: mode === "native" ? { index } : { code: `const result = await tools.browser_exec({index:${index}}); text(result);` } }]
+      const content = index < failures.length ? [{ type: "toolCall", id: `call-${index}`, name: "browser_exec",
+        arguments: { index } }]
         : [{ type: "text", text: "done" }];
       const stopReason = index < failures.length ? "toolUse" : "stop";
       const message: any = { role: "assistant", content, stopReason, api: model.api, model: model.id, provider: model.provider,

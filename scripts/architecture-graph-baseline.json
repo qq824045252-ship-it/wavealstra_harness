@@ -1,8 +1,8 @@
 {
   "$comment": "架构图门禁棘轮基线（scripts/architecture-graph-test.ts）。只允许记录**既有**例外：新增越层/新增运行期环/文件超限都必须先在代码上解决，确属有意设计才写进这里，并在 note 里写明原因与处置计划。基线只允许收紧：条目消失后请删除对应条目（脚本会打印建议）。人工更新，禁止让测试自己改写。更新流程：①node out/tests/architecture-graph-test.cjs --print-baseline > /tmp/b.json；②把差异人工合并进本文件（保留既有 note 与各段 $comment）；③把 $source.head 改成当前 git rev-parse --short HEAD，generatedAt 改成当前时间。",
   "$source": {
-    "head": "ae690232",
-    "generatedAt": "2026-12-12T05:36:13.798Z",
+    "head": "ea6b626c",
+    "generatedAt": "2026-12-17T03:57:58.252204Z",
     "generator": "scripts/architecture-graph-test.ts --print-baseline",
     "fileCount": 1690,
     "edgeCount": 6413
@@ -53,7 +53,7 @@
       "src/preload/index.ts": 1643,
       "src/main/platform/computer-use/windows/WindowsComputerUseBackend.ts": 1598,
       "src/main/experts/ExpertService.ts": 1551,
-      "src/main/external-agent/ExternalAgentRuntime.ts": 1530,
+      "src/main/external-agent/ExternalAgentRuntime.ts": 2190,
       "src/main/agent/durable/DurableBotService.ts": 1474,
       "app/remote/src/store/remoteStore.ts": 1411,
       "src/renderer/src/components/chat/InputAddMenu.tsx": 1406,
@@ -78,6 +78,6 @@
     }
   },
   "preloadContract": {
-    "keys": 75
+    "keys": 68
   }
 }

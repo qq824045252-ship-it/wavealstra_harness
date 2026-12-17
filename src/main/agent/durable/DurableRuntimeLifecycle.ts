@@ -422,6 +422,7 @@ export class DurableBotRuntime {
     extensions?: readonly ToolRegistration[], contextHooks?: readonly DurableContextHook[], toolHooks?: Partial<ToolHooks>,
     foregroundHooks?: DurableDomainTools["foregroundHooks"],
     verifyTools?: (names: ReadonlySet<string>) => Promise<void>): Promise<void> {
+    if (this.options.readOnly) throw new Error("Read-only history cannot be reconfigured");
     this.assertSessionHealthy();
     const nativeTools = extensions ? [...codingTools(this.options.directory), ...extensions] : this.nativeTools;
     if (verifyTools) {
@@ -597,6 +598,7 @@ export class DurableBotRuntime {
   }
 
   async submit(content: UserInput, requestId: string, whenBusy: "steer" | "followUp" = "followUp", metadata?: BotInputMetadata, mark?: (stage: string) => void, requireActiveRun = false, guard?: { inputVersion?: string; validate(): void }) {
+    if (this.options.readOnly) throw new Error("Read-only history cannot accept new input");
     this.assertSessionHealthy();
     try {
       const draft = { type: "input" as const, content, requestId, whenBusy, ...(requireActiveRun ? { whenIdle: "reject" as const } : {}),

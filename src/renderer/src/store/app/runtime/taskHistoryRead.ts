@@ -3,7 +3,12 @@ import type { ChatMessageDto, TaskHistoryDto } from "../../../../../shared/agent
 import type { AppContext } from "../context";
 import { durableTaskStatus, type DurableBotHistory } from "../../../../../shared/durable-bot";
 import type { ChatMessage, Task } from "../../../types";
-import { durableMessageToChatMessage, historyMessageToChatMessage, insertChronologically } from "../messages/historyMapper";
+import {
+  durableMessageToChatMessage,
+  historyMessageToChatMessage,
+  insertChronologically,
+  insertIntoJournalChronologically,
+} from "../messages/historyMapper";
 import { taskTitleFromFirstMessage } from "../messages/promptDisplay";
 import { advanceActivity } from "../../../../../../shared/src/activity-time";
 import { hydrateTaskMetadataFromDb } from "./taskHydration";
@@ -132,7 +137,7 @@ export function projectDurableHistory(storeContext: AppContext, taskId: string, 
   for (const previous of known?.messages ?? []) {
     if (!isExternalAgentMessage(previous)) continue;
     if (messages.some((message) => message.id === previous.id)) continue;
-    insertChronologically(messages, previous);
+    insertIntoJournalChronologically(messages, previous);
   }
   set((state) => {
     const prior = state.tasks.find((task) => task.id === taskId);
