@@ -9,7 +9,7 @@ import type { AnswerRoutingFlow } from "../src/shared/answer-routing-flow";
 import { DotsDelegations } from "../src/main/dots/DotsDelegations";
 import type { CronJobDto } from "../src/shared/agent-ipc";
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), "mybuddy-dots-delivery-")));
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), "mybuddy-dots-delivery-")));
 process.env.USERPROFILE = root;
 process.env.HOME = root;
 mkdirSync(join(root, ".mybuddy", "plugins", "mcp"), { recursive: true });

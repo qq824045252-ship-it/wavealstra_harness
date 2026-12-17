@@ -60,7 +60,7 @@ function assertCurrentSchema(db: AppDatabase, label: string): void {
 }
 
 console.log("== AppDatabase current-only schema contract ==");
-const root = realpathSync(mkdtempSync(join(tmpdir(), "db-current-only-")));
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), "db-current-only-")));
 try {
   const freshPath = join(root, "fresh.db");
   const fresh = new AppDatabase(freshPath);
@@ -190,7 +190,7 @@ try {
 // Python 运行时门禁用内存替身跑逻辑，建表语句与 upsert 语法只能在这里对真库验证：
 // 替身永远不会告诉你 ON CONFLICT 写错了。
 {
-  const pyRoot = realpathSync(mkdtempSync(join(tmpdir(), "db-python-binding-")));
+  const pyRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "db-python-binding-")));
   const projectDir = join(pyRoot, "我的 项目");
   const binding = {
     projectDir,

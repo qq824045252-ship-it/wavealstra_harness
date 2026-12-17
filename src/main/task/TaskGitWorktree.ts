@@ -15,15 +15,15 @@ function worktreeBase(): string {
 /** The receipt is written by the Git provisioner. Renderer input never supplies a cwd. */
 export function resolveTaskWorktreeCwd(taskId: string): string {
   try {
-    const allocation = durableWorktreeAllocation(realpathSync(worktreeBase()), taskId);
+    const allocation = durableWorktreeAllocation(realpathSync.native(worktreeBase()), taskId);
     const root = join(allocation, "worktree");
     const receiptPath = join(allocation, "receipt.json");
     const receipt: { state?: unknown; root?: unknown; cwd?: unknown } = JSON.parse(readFileSync(receiptPath, "utf8"));
     if (receipt.state !== "ready" || typeof receipt.root !== "string"
       || canonicalPathKey(receipt.root) !== canonicalPathKey(root) || typeof receipt.cwd !== "string"
       || !isPathInsideOrEqual(root, receipt.cwd)
-      || normalizePathForComparison(realpathSync(root)) !== normalizePathForComparison(root)
-      || normalizePathForComparison(realpathSync(receipt.cwd)) !== normalizePathForComparison(receipt.cwd)
+      || normalizePathForComparison(realpathSync.native(root)) !== normalizePathForComparison(root)
+      || normalizePathForComparison(realpathSync.native(receipt.cwd)) !== normalizePathForComparison(receipt.cwd)
       || !lstatSync(join(root, ".git")).isFile() || !statSync(receipt.cwd).isDirectory()) {
       throw new Error(`工作树记录或目录无效：${receiptPath}`);
     }
