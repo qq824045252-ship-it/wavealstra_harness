@@ -3568,7 +3568,6 @@ app.whenReady().then(async () => {
     planner: new BlueprintInstantiationPlanner(),
     db,
     libraryBindings: workspaceLibraryBindingService,
-    memoryService: memoryKernel,
     librarySpaceExists: (id) => Boolean(libraryService.getSpace(id)),
     workspaceInstancesRoot: getBlueprintWorkspaceInstancesDir(),
     onChanged: (event) => broadcastToWindows(BlueprintIpc.changed, event),

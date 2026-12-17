@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import type { AppDatabase } from "../db/AppDatabase";
-import { MemoryService } from "../memory/MemoryService";
 import type { WorkspaceLibraryBindingService } from "../workspace/WorkspaceLibraryBindingService";
 import type {
   BlueprintCaptureOptions,
@@ -18,7 +17,6 @@ import type {
 } from "../../shared/blueprint-types";
 import {
   BLUEPRINT_DEFINITION_SCHEMA_VERSION,
-  BLUEPRINT_MAX_CONTEXT_CHARS,
   BLUEPRINT_MAX_FILES,
   BLUEPRINT_MAX_FILE_BYTES,
   BLUEPRINT_MAX_TOTAL_FILE_BYTES,
@@ -38,17 +36,13 @@ export interface BlueprintServiceDependencies {
   planner: BlueprintInstantiationPlanner;
   db: AppDatabase;
   libraryBindings: WorkspaceLibraryBindingService;
-  /** Shared production Memory Kernel; tests/standalone callers may omit (semantic disabled fallback). */
-  memoryService?: MemoryService;
   librarySpaceExists(id: string): boolean;
   workspaceInstancesRoot: string;
   onChanged?(event: BlueprintChangedEvent): void;
 }
 
 export class BlueprintService {
-  private readonly memory: MemoryService;
   constructor(private readonly deps: BlueprintServiceDependencies) {
-    this.memory = deps.memoryService ?? new MemoryService(deps.db, { semantic: false });
     mkdirSync(deps.workspaceInstancesRoot, { recursive: true });
     this.reconcileWorkspaceInstances();
   }
@@ -114,8 +108,6 @@ export class BlueprintService {
             const created = this.deps.db.createSpace({ name, parentId, path: workspacePath });
             workspaceIdsByKey[item.key] = created.id;
             if (!rootWorkspaceId) rootWorkspaceId = created.id;
-            if (item.defaultContext) {
-            }
           }
           for (const task of plan.tasks) {
             const id = `task-${randomUUID()}`;
@@ -194,24 +186,6 @@ export class BlueprintService {
       if (!workspace) throw new Error(`工作空间不存在：${id}`);
       const workspaceKey = `workspace:${++workspaceSequence}`;
       const node: WorkspaceBlueprintNode = { key: workspaceKey, name: workspace.name };
-      if (options.includeContext === true) {
-        const manualContext = this.memory.search({
-          workspaceId: id, scopeTypes: ["workspace"], includeInherited: false, statuses: ["active"], limit: 500,
-        })
-          .map(({ memory }) => memory)
-          .filter((memory) => memory.sourceType !== "agent")
-          .map((memory) => redactBlueprintSecrets((memory.content ? `${memory.title} — ${memory.content}` : memory.title).trim()))
-          .filter(Boolean);
-        const bounded: string[] = [];
-        let chars = 0;
-        for (const item of manualContext) {
-          const separator = bounded.length ? 2 : 0;
-          if (chars + separator + item.length > BLUEPRINT_MAX_CONTEXT_CHARS) break;
-          bounded.push(item);
-          chars += separator + item.length;
-        }
-        if (bounded.length) node.defaultContext = bounded.join("\n\n");
-      }
       const bindings = this.deps.libraryBindings.listByWorkspace(id);
       if (bindings.length) node.libraryBindings = bindings.map((librarySpaceId) => ({ librarySpaceId, optional: true }));
       if (options.includeTasks !== false) {

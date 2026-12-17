@@ -20,7 +20,7 @@ import { DOTS_TASK_ID } from "../src/shared/dots";
 const modeProfiles = {
   working: { labelZh: '日常办公', policy: { presets: [{ id: 'general-office', label: '通用办公', promptAddon: 'private prompt' }] } },
   coding: { labelZh: '代码开发', policy: { presets: [{ id: 'custom-dev', label: '自定义开发', promptAddon: 'private prompt' }] } },
-  general: { labelZh: '通用模式', policy: { presets: [{ id: 'native', label: '原生模式' }, { id: 'codemode', label: 'Code Mode' }] } },
+  general: { labelZh: '通用模式', policy: { presets: [{ id: 'native', label: '原生模式' }] } },
 };
 
 const catalogService = new RemoteAccessService({
@@ -412,7 +412,7 @@ try {
     const settings = { read: () => ({ defaultModelId: null, permissionMode: "default" }), getTaskConnectorIds: () => [] };
     const commands = new RemoteTaskCommandService(db as never, agent as never, settings as never, uploadsRoot);
 
-    for (const [welcomeMode, modePresetId] of [['general', 'native'], ['general', 'codemode']] as const) {
+    for (const [welcomeMode, modePresetId] of [['general', 'native']] as const) {
       const result = await commands.createAndPrompt({ operationId: randomUUID(), text: 'selected configuration', welcomeMode, modePresetId });
       assert.equal(result.task.welcomeMode, 'general');
       assert.equal(result.task.modePresetId, modePresetId);

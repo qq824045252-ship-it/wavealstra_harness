@@ -151,11 +151,6 @@ async function smokePackagedApp(executable) {
         save();
         await run('typecheck', 'pnpm run typecheck');
         await run('remote-typecheck', 'pnpm run remote:typecheck');
-        await run('minimal-mode-contract', 'pnpm run test:minimal-coding-mode');
-        await run('hidden-codemode-ui', 'pnpm run test:pi-codemode-ui');
-        await run('mode-presets', 'pnpm run test:mode-preset');
-        await run('codemode-auto-contract', 'pnpm run test:pi-codemode-auto');
-        await run('codemode-native-integration', 'pnpm run test:pi-codemode-native');
         await run('host-boundary', 'pnpm run test:pi-host-boundary');
         await run('host-contract', 'pnpm run test:pi-host-control');
         await run('host-native', 'pnpm run test:pi-host-native');

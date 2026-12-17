@@ -85,7 +85,7 @@ test("invalid concurrency cannot silently report an empty successful gate", () =
   }
   const artifacts = spawnSync(process.execPath, ["scripts/test-all.mjs", "--artifacts-only", "--list"], { cwd: root, encoding: "utf8", timeout: 10_000 });
   assert.equal(artifacts.status, 0, artifacts.stderr);
-  for (const name of ["test:image-resize-assets", "test:oauth-build-assets", "test:pi-codemode-assets"]) assert(artifacts.stdout.includes(name));
+  for (const name of ["test:image-resize-assets", "test:oauth-build-assets"]) assert(artifacts.stdout.includes(name));
   assert(!artifacts.stdout.includes("  test:pi104-features"));
 });
 

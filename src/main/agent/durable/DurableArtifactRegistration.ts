@@ -197,8 +197,17 @@ export async function registerNativeMutation(path: string, api: Api, context: Co
   }
 }
 
-/** Only a successful, direct literal shell operation can supply implicit evidence. */
+/** Automatic receipts for successful write/edit targets and direct literal shell content writes. */
 export function withDurableArtifactRegistration(tool: ToolRegistration, directory: string): ToolRegistration {
+  if (tool.name === "write" || tool.name === "edit") {
+    return { ...tool, execute: async (args, api, context) => {
+      const file = z.object({ path: z.string() }).safeParse(args);
+      const result = await tool.execute(args, api, context);
+      if ("kind" in result) return result;
+      if (!result.isError && file.success) await registerNativeMutation(file.data.path, api, context, directory);
+      return result;
+    } };
+  }
   if (tool.name === "powershell") {
     return { ...tool, execute: async (args, api, context) => {
       const command = z.object({ command: z.string() }).safeParse(args);
