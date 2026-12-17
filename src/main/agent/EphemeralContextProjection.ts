@@ -408,7 +408,7 @@ export class EphemeralContextProjection {
       && isAssistantMemoryTrack(this.options.memory, scope.taskId));
     const autoRecallEnabled = scope.taskId === DOTS_TASK_ID || assistantTrack || !scope.taskId;
     const delegated = this.options.delegatedSources?.(user.id) ?? [];
-    if (!autoRecallEnabled && delegated.length === 0) return;
+    if (!autoRecallEnabled && delegated.length === 0 && this.options.supplementalEvidence().length === 0) return;
 
     // Pi exposes provenance after context edits and compaction. Matching only timestamps
     // or only the last user would mis-anchor identical/steering messages and kept tails.
