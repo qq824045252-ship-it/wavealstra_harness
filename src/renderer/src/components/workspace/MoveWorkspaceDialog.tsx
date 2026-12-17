@@ -36,7 +36,7 @@ export default function MoveWorkspaceDialog({ workspaceId, workspaceName, onClos
         <label className={`workspace-create-option ${topLevel ? "selected" : ""}`}><input type="radio" checked={topLevel} onChange={() => setTopLevel(true)} /><span><strong>Top level</strong><small>Keep this workspace at the root of the workspace tree.</small></span></label>
         <label className={`workspace-create-option ${!topLevel ? "selected" : ""}`}><input type="radio" checked={!topLevel} onChange={() => setTopLevel(false)} /><span><strong>Inside a workspace</strong><small>Select a new parent from the existing tree.</small></span></label>
       </div>
-      {!topLevel && <div className="gadget-workspace-picker"><span>Parent workspace</span><WorkspacePicker open={pickerOpen} onToggle={() => setPickerOpen((value) => !value)} onClose={() => setPickerOpen(false)} mode="selection" selectedSpaceId={parentId} onSelectSpace={setParentId} allowIndependent={false} showCreateActions={false} excludedSpaceIds={excluded} /></div>}
+      {!topLevel && <div className="workspace-parent-picker"><span>Parent workspace</span><WorkspacePicker open={pickerOpen} onToggle={() => setPickerOpen((value) => !value)} onClose={() => setPickerOpen(false)} mode="selection" selectedSpaceId={parentId} onSelectSpace={setParentId} allowIndependent={false} showCreateActions={false} excludedSpaceIds={excluded} /></div>}
       {error && <div className="workspace-create-error">{error}</div>}
       <footer><button className="btn" disabled={busy} onClick={onClose}>Cancel</button><button className="btn btn--primary" disabled={busy || (!topLevel && !parentId)} onClick={() => void move()}>{busy ? "Moving…" : "Move"}</button></footer>
     </section>

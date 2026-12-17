@@ -119,9 +119,9 @@ export default function BlueprintLibrary({ compact = false }: { compact?: boolea
 
   return (
     <section className={`blueprint-library${compact ? " blueprint-library--compact" : ""}`}>
-      <div className="gadget-section-head"><div><h2>Blueprints</h2>{!compact && <p>可重复实例化的工作结构、配置和方法。</p>}</div></div>
+      <div className="blueprint-section-head"><div><h2>Blueprints</h2>{!compact && <p>可重复实例化的工作结构、配置和方法。</p>}</div></div>
       {message && <div className="blueprint-message">{message}<button type="button" onClick={() => setMessage(null)}>×</button></div>}
-      {items.length === 0 ? <div className="gadget-empty">还没有 Blueprint。可从 Workspace 保存。</div> : (
+      {items.length === 0 ? <div className="blueprint-empty">还没有 Blueprint。可从 Workspace 保存。</div> : (
         <div className="blueprint-list">
           {items.map((item) => (
             <article key={item.id} className="blueprint-card">
@@ -133,10 +133,10 @@ export default function BlueprintLibrary({ compact = false }: { compact?: boolea
                   <div className="blueprint-warnings">{resolvedById[item.id].warnings.map((warning) => <div key={warning}>⚠ {warning}</div>)}</div>
                 ) : null}
               </div>
-              <div className="gadget-card-actions">
+              <div className="blueprint-card-actions">
                 <button className="btn btn--primary" disabled={busy === item.id || !registries} onClick={() => void instantiate(item)}>New from Blueprint</button>
                 <button className="btn btn--ghost" disabled={busy === item.id} onClick={() => void rename(item)}>重命名</button>
-                <button className="btn btn--ghost gadget-danger" disabled={busy === item.id} onClick={() => setPendingDelete(item)}>删除</button>
+                <button className="btn btn--ghost blueprint-danger" disabled={busy === item.id} onClick={() => setPendingDelete(item)}>删除</button>
               </div>
             </article>
           ))}

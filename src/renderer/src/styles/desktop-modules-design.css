@@ -274,7 +274,7 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.desktop-app :is(.workspace-overview-task-row, .workspace-overview-artifact-row, .workspace-overview-child-row, .workspace-overview-gadget-row, .workspace-overview-summary-row) {
+.desktop-app :is(.workspace-overview-task-row, .workspace-overview-artifact-row, .workspace-overview-child-row, .workspace-overview-summary-row) {
   border-radius: var(--radius-sm);
 }
 
@@ -422,7 +422,7 @@
   border-color: var(--border-subtle);
 }
 
-/* File records, notes, workspace materials and the gadget browser */
+/* File records, notes and workspace materials */
 .desktop-app .desktop-results .desktop-results-container {
   padding-inline: var(--module-gutter);
 }
@@ -536,17 +536,6 @@
 .desktop-app .notes-workbench .note-document-header {
   border-bottom: 1px solid var(--border-subtle);
   padding-bottom: 11px;
-}
-
-.desktop-app .desktop-workbench .desktop-workbench-detail .gadget-card {
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  background: var(--surface-elevated);
-  box-shadow: var(--module-card-shadow);
-}
-
-.desktop-app .desktop-workbench .desktop-workbench-detail .gadget-card-description {
-  color: var(--fg-secondary);
 }
 
 /* Mail, calendar, notification inbox and usage */

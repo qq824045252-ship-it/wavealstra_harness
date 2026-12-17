@@ -67,8 +67,7 @@
 }
 
 .desktop-hub .hub-page-container,
-.desktop-results .desktop-results-container,
-.desktop-workbench .gadget-page-body {
+.desktop-results .desktop-results-container {
   padding: 14px 18px 24px;
 }
 
@@ -79,16 +78,6 @@
 
 .desktop-workbench-search {
   margin: 2px 4px 8px;
-}
-
-.desktop-workbench .desktop-workbench-detail .gadget-card {
-  gap: 8px;
-  padding: 12px 14px;
-}
-
-.desktop-workbench .desktop-workbench-detail .gadget-card-description {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 .desktop-results-search {

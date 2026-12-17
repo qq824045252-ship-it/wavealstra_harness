@@ -143,20 +143,20 @@ html[data-theme="light"] .artifact-panel .extension-url-bar {
   border-bottom-color: var(--border-default);
 }
 
-:is(.artifact-panel, .extension-flyout-card) :is(.artifacts-view-header, .workspace-view-header, .gadgets-view-header, .changes-view-header) {
+:is(.artifact-panel, .extension-flyout-card) :is(.artifacts-view-header, .workspace-view-header, .changes-view-header) {
   min-height: 43px;
   padding: 8px 12px;
   border-bottom-color: var(--border-default);
   background: var(--surface-elevated);
 }
 
-:is(.artifact-panel, .extension-flyout-card) :is(.artifacts-count-label, .workspace-count-label, .gadgets-count-label, .changes-count-label) {
+:is(.artifact-panel, .extension-flyout-card) :is(.artifacts-count-label, .workspace-count-label, .changes-count-label) {
   color: var(--fg);
   font-size: 13px;
   font-weight: 650;
 }
 
-:is(.artifact-panel, .extension-flyout-card) :is(.artifacts-count-badge, .workspace-count-badge, .gadgets-count-badge, .changes-count-badge) {
+:is(.artifact-panel, .extension-flyout-card) :is(.artifacts-count-badge, .workspace-count-badge, .changes-count-badge) {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-pill);
   background: var(--surface-right);
@@ -184,7 +184,7 @@ html[data-theme="light"] .artifact-panel .extension-url-bar {
   padding-inline: 6px;
 }
 
-:is(.artifact-panel, .extension-flyout-card) :is(.extension-empty, .task-gadgets-panel-empty, .terminal-empty) {
+:is(.artifact-panel, .extension-flyout-card) :is(.extension-empty, .terminal-empty) {
   padding: 18px 14px;
   color: var(--fg-secondary);
 }
@@ -213,12 +213,6 @@ html[data-theme="light"] .artifact-panel .extension-url-bar {
   background: var(--surface-input);
   border-color: var(--border-default);
   border-radius: var(--radius-sm);
-}
-
-.artifact-panel .artifact-gadget-convert {
-  border-color: var(--border-default);
-  background: var(--surface-elevated);
-  color: var(--fg-secondary);
 }
 
 .artifact-panel .artifact-browser-notice {
