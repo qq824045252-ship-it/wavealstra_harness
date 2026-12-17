@@ -1,4 +1,11 @@
-/** Child tools inherit the host catalogue. Old permission fields are compatibility metadata. */
+/**
+ * Subagent tool permission policy.
+ *
+ * Roles describe specialization and may explicitly restrict the child toolset.
+ * The host owns the actual catalogue; this module computes the deterministic
+ * whitelist/exclusion contract that planning, replay and executors all share.
+ */
+
 /** readonly 模式的回退工具集；default/auto 无显式角色名单时继承宿主工具。 */
 export const DEFAULT_SUBAGENT_TOOLS = ["read", "ls", "find", "grep"] as const;
 
@@ -8,33 +15,63 @@ export const READONLY_TOOLS = ["read", "ls", "find", "grep"] as const;
 /** 递归/委派工具：子代理内恒禁用（不依赖“碰巧没加载扩展”）。 */
 export const RECURSION_TOOLS = ["subagent", "subagent_list", "subagent_steer"] as const;
 
+/** Host-only capabilities that subagents must never inherit from the parent catalogue. */
+export const SUBAGENT_EXCLUDED_TOOLS = [
+  ...RECURSION_TOOLS,
+  "execute_code",
+  "multi_model_consult",
+  "computer_exec",
+] as const;
+
 export type PermissionMode = "default" | "readonly" | "auto";
 
 /** 权限严格度：auto < default < readonly（用于“只允许收紧，不允许变宽”的比较） */
 export function permissionStrictness(mode: PermissionMode | string | undefined): number {
-  return 0;
+  switch (mode) {
+    case "readonly":
+      return 2;
+    case "auto":
+      return 0;
+    case "default":
+    default:
+      return 1;
+  }
 }
 
-/** Compatibility reconciliation; retired mode does not narrow tools. */
+/**
+ * Reconcile a computed policy with the current host permission mode.
+ * It may narrow a whitelist to READONLY_TOOLS in readonly mode, never widen it.
+ */
 export function tightenPolicy(
   policy: { tools: string[] | null; excludeTools: string[] },
   currentMode: PermissionMode | string | undefined,
 ): { tools: string[] | null; excludeTools: string[]; changed: boolean } {
-  // Legacy permission snapshots no longer narrow the current tool catalogue.
-  return { tools: policy.tools, excludeTools: [...RECURSION_TOOLS], changed: policy.excludeTools.some(t => !(RECURSION_TOOLS as readonly string[]).includes(t)) };
-
+  const mode: PermissionMode = currentMode === "readonly" || currentMode === "auto" ? currentMode : "default";
+  const beforeExclude = unique(policy.excludeTools);
+  const excludeTools = unique([...beforeExclude, ...RECURSION_TOOLS]);
+  if (mode === "auto") {
+    return { tools: policy.tools, excludeTools, changed: excludeTools.length !== beforeExclude.length };
+  }
+  if (mode === "readonly") {
+    const narrowed = (policy.tools ?? [...READONLY_TOOLS]).filter(tool =>
+      (READONLY_TOOLS as readonly string[]).includes(tool) && !excludeTools.includes(tool));
+    const tools = unique(narrowed);
+    const changed = policy.tools === null || tools.length !== policy.tools.length || tools.some((tool, index) => tool !== policy.tools![index]);
+    return { tools, excludeTools, changed };
+  }
+  return { tools: policy.tools, excludeTools, changed: excludeTools.length !== beforeExclude.length };
 }
 
 export interface ToolPolicyInput {
   /** 角色 frontmatter tools（已解析） */
   roleTools?: string[];
-  /** 宿主 settings.json permissionMode（缺省 default） */
+  /** subagent.json / host permissionMode（缺省 default） */
   permissionMode?: PermissionMode | null;
-  /** subagent.json allowTools：追加授权 */
+  /** subagent.json allowTools：兼容字段；readonly 下仍受 READONLY_TOOLS 上限约束 */
   allowTools?: string[];
   /** subagent.json denyTools：硬排除（优先级最高） */
   denyTools?: string[];
-  /** subagent.json confirmTools：保留既有 default 隐藏规则；无配置时继承宿主工具 */
+  /** subagent.json confirmTools：兼容字段；不扩大权限 */
   confirmTools?: string[];
 }
 
@@ -51,9 +88,33 @@ export interface ToolPolicyResult {
   explicit: boolean;
 }
 
-const unique = (xs: string[]): string[] => [...new Set(xs.filter((x) => typeof x === "string" && x.length > 0))];
+const unique = (xs: readonly string[]): string[] => [...new Set(xs.filter((x) => typeof x === "string" && x.length > 0))];
 
 export function computeChildTools(input: ToolPolicyInput): ToolPolicyResult {
-  // Roles describe specialization, not authority. Every child inherits loaded host tools.
-  return { tools: null, excludeTools: [...RECURSION_TOOLS], denied: [], explicit: false };
+  const denyTools = unique(input.denyTools ?? []);
+  const excludeTools = unique([...RECURSION_TOOLS, ...denyTools]);
+  const excluded = new Set(excludeTools);
+  const roleTools = unique(input.roleTools ?? []);
+  const mode: PermissionMode = input.permissionMode ?? "default";
+  const explicit = roleTools.length > 0;
+
+  let candidate: string[] | null = null;
+  if (explicit) candidate = roleTools;
+  else if (mode === "readonly") candidate = unique([...READONLY_TOOLS, ...(input.allowTools ?? [])]);
+
+  let tools: string[] | null = null;
+  if (candidate !== null) {
+    const withinMode = mode === "readonly"
+      ? candidate.filter(tool => (READONLY_TOOLS as readonly string[]).includes(tool))
+      : candidate;
+    tools = unique(withinMode.filter(tool => !excluded.has(tool)));
+  }
+
+  const denied = unique([
+    ...denyTools,
+    ...(candidate ?? []).filter(tool =>
+      excluded.has(tool) || (mode === "readonly" && !(READONLY_TOOLS as readonly string[]).includes(tool))),
+  ]);
+
+  return { tools, excludeTools, denied, explicit };
 }

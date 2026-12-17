@@ -33,6 +33,11 @@ const INPUT_ACTIONS = new Set<ComputerExecAction>(["focus_window", "move_client"
 const SCREEN_ACTIONS = new Set<ComputerExecAction>(["mouse_move", "mouse_click", "mouse_drag", "drag_screen", "scroll"]);
 const COORDINATE_ACTIONS = new Set<ComputerExecAction>(["move_client", "click_client", "drag_client", "scroll_client", "mouse_down_client", "drag_screen", "mouse_move", "mouse_click", "mouse_drag", "scroll"]);
 const NO_TARGET_ACTIONS = new Set<ComputerExecAction>(["status", "list_windows", "active_window", "screenshot", "wait_for_window", "key_up"]);
+/** Read-only diagnostics and explicit release actions remain usable while held-input cleanup is pending. */
+const RECOVERY_EXEMPT_ACTIONS = new Set<ComputerExecAction>([
+  "status", "list_windows", "active_window", "inspect_window", "inspect_controls", "find_control",
+  "screenshot", "screenshot_window", "wait_for_window", "key_up", "mouse_up_client",
+]);
 
 export interface LinuxComputerUseBackendOptions {
   atspi?: AtSpiDriverApi;
@@ -89,13 +94,21 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
   status(): ComputerUseStatus {
     const support = detectComputerUseSupport("linux");
     const stale = !this.diagnostics || this.now() - this.diagnostics.checkedAt > DIAGNOSTIC_TTL;
-    const capabilities = this.diagnostics?.capabilities;
+    let capabilities = this.diagnostics ? { ...this.diagnostics.capabilities } : undefined;
+    const recoveryReason = this.recoveryPending ? this.recoveryReason ?? "原因未知" : undefined;
+    if (recoveryReason) {
+      capabilities = {
+        ...(capabilities ?? {}),
+        keyboard: { available: false, verified: false, checkedAt: this.now(), reason: `输入清理挂起：${recoveryReason}` },
+      };
+    }
+    const recoveryNote = recoveryReason ? `；输入清理挂起：${recoveryReason}` : "";
     return {
       platform: this.platform, backend: this.backend, supported: this.available,
       missingDependencies: this.options.compositor ? [] : support.missingDependencies,
       installHint: support.installHint,
-      reason: !this.available ? support.reason : stale ? "能力诊断尚未刷新或已过期；动作会独立验证实际依赖" : undefined,
-      detail: !this.available ? `Linux 原生后端不可用：${support.reason ?? "需要 Hyprland/Wayland"}` : `Linux AT-SPI / Hyprland${stale ? "（诊断待刷新）" : "（按能力报告就绪状态）"}`,
+      reason: !this.available ? support.reason : recoveryReason ? `输入清理挂起：${recoveryReason}` : stale ? "能力诊断尚未刷新或已过期；动作会独立验证实际依赖" : undefined,
+      detail: !this.available ? `Linux 原生后端不可用：${support.reason ?? "需要 Hyprland/Wayland"}` : `Linux AT-SPI / Hyprland${stale ? "（诊断待刷新）" : "（按能力报告就绪状态）"}${recoveryNote}`,
       hostPid: this.atspi instanceof AtSpiClient ? this.atspi.pid : undefined,
       checkedAt: this.diagnostics?.checkedAt, expiresAt: this.diagnostics ? this.diagnostics.checkedAt + DIAGNOSTIC_TTL : undefined, capabilities,
     };
@@ -149,7 +162,7 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
       let prepared = input;
       try {
         this.activeController = controller;
-        if (this.recoveryPending) await this.recoverInputs();
+        if (this.recoveryPending && this.requiresInputRecoveryGate(input)) await this.recoverInputs();
         throwIfCancelled(controller.signal);
         if (this.closing) throw new ComputerUseError("HOST_UNAVAILABLE", "Linux 桌面后端正在关闭");
         prepared = input.taskId ? computerUseRunCoordinator.prepare(input) : input;
@@ -178,6 +191,13 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
     const details = this.errorDetails(error);
     const result = details.actionResult && typeof details.actionResult === "object" ? details.actionResult as Record<string, unknown> : undefined;
     return details.executed ?? result?.executed ?? false;
+  }
+  private declaredExecution(error: unknown): unknown {
+    return error instanceof ComputerUseError ? this.errorDetails(error).executed : undefined;
+  }
+  private requiresInputRecoveryGate(input: ComputerExecInput): boolean {
+    if (input.actions?.length) return true;
+    return input.action !== undefined && INPUT_ACTIONS.has(input.action) && !RECOVERY_EXEMPT_ACTIONS.has(input.action);
   }
   private validateInput(input: ComputerExecInput): void {
     if (input.background) throw new ComputerUseError("HOST_PROTOCOL_ERROR", "Hyprland 后端不支持后台输入或后台窗口截图");
@@ -309,7 +329,10 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
   }
   private async recoverInputs(): Promise<void> {
     const result = await this.releaseOwned();
-    if (result.errors.length) throw new ComputerUseError("HOST_UNAVAILABLE", "输入清理尚未完成，暂停后续桌面动作", { cleanup: result, reason: this.recoveryReason });
+    if (result.errors.length) {
+      const reason = this.recoveryReason ?? result.errors[0] ?? "未知原因";
+      throw new ComputerUseError("HOST_UNAVAILABLE", `输入清理尚未完成，暂停后续输入动作：${reason}`, { cleanup: result, reason: this.recoveryReason });
+    }
     this.recoveryPending = false; this.recoveryReason = undefined;
   }
   private assertOwner(owner: string, target?: WindowInfo): void {
@@ -327,9 +350,19 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
     this.assertOwner(owner, target);
     const added = codes.filter(code => !this.heldKeys.has(code));
     if (!added.length) return [];
+    if (!this.input.available) throw new ComputerUseError("HOST_UNAVAILABLE", "此输入需要 ydotool 及可访问的 ydotoold；请安装 ydotool 并配置用户输入权限", { executed: false });
     added.forEach(code => this.heldKeys.set(code, owner)); this.rememberHeldTarget(owner, target);
     // Reserve before dispatch: a failed/cancelled process may have sent a prefix.
-    await this.input.setKeycodesHeld(added, true, signal);
+    try { await this.input.setKeycodesHeld(added, true, signal); }
+    catch (error) {
+      // A proven pre-dispatch failure emitted no key edge, so roll back only this
+      // reservation; keep uncertain/partial deliveries for releaseOwned().
+      if (this.declaredExecution(error) === false) {
+        added.forEach(code => { if (this.heldKeys.get(code) === owner) this.heldKeys.delete(code); });
+        this.clearHeldTarget(owner);
+      }
+      throw error;
+    }
     return added;
   }
   private async keysUp(codes: readonly number[], owner: string, signal?: AbortSignal): Promise<number[]> {
@@ -342,8 +375,16 @@ export class LinuxComputerUseBackend implements ComputerUseBackend {
   private async buttonDown(button: MouseButton, owner: string, target?: WindowInfo, signal?: AbortSignal): Promise<boolean> {
     this.assertOwner(owner, target);
     if (this.heldButtons.get(button) === owner) return false;
+    if (!this.input.available) throw new ComputerUseError("HOST_UNAVAILABLE", "此输入需要 ydotool 及可访问的 ydotoold；请安装 ydotool 并配置用户输入权限", { executed: false });
     this.heldButtons.set(button, owner); this.rememberHeldTarget(owner, target);
-    await this.input.setButtonHeld(button, "down", signal); return true;
+    try { await this.input.setButtonHeld(button, "down", signal); return true; }
+    catch (error) {
+      if (this.declaredExecution(error) === false) {
+        if (this.heldButtons.get(button) === owner) this.heldButtons.delete(button);
+        this.clearHeldTarget(owner);
+      }
+      throw error;
+    }
   }
   private async buttonUp(button: MouseButton, owner: string, signal?: AbortSignal): Promise<boolean> {
     if (this.heldButtons.get(button) !== owner) return false;

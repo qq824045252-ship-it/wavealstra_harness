@@ -7,6 +7,8 @@ import { EventEmitter } from "node:events";
 import type { Socket } from "node:net";
 import { createLinuxFixture, type LinuxFixture } from "./linux-native-backend-fixture";
 import { ComputerUseError } from "../src/main/platform/computer-use/protocol";
+import { YdotoolInput } from "../src/main/platform/computer-use/linux/ydotool";
+import { LinuxComputerUseBackend } from "../src/main/platform/computer-use/linux/LinuxComputerUseBackend";
 import { clientDipToLogical } from "../src/main/platform/computer-use/linux/nativeHelpers";
 import { logicalToOutputPixel, outputPixelToLogical, monitorForPoint, monitorLayoutId, parseHyprlandMonitors } from "../src/main/platform/computer-use/linux/hyprlandMonitors";
 import { buildFocusScript, buildCursorMoveScript, buildMoveScript, createHyprlandDesktop, parseHyprlandWindows, hyprlandAddressFromHandle, HYPRLAND_LUA_CAPABILITY_PROBE } from "../src/main/platform/computer-use/linux/hyprlandWindows";
@@ -14,8 +16,8 @@ import { HyprlandEvents } from "../src/main/platform/computer-use/linux/hyprland
 import { createGrimScreenshotProvider } from "../src/main/platform/computer-use/linux/screenshotProvider";
 
 let passed = 0;
-async function check(name: string, run: (fixture: LinuxFixture) => Promise<void> | void): Promise<void> {
-  const f = createLinuxFixture();
+async function check(name: string, run: (fixture: LinuxFixture) => Promise<void> | void, options: Parameters<typeof createLinuxFixture>[0] = {}): Promise<void> {
+  const f = createLinuxFixture(options);
   try { await run(f); passed++; console.log(`PASS ${name}`); }
   finally { await f.backend.shutdown(); }
 }
@@ -31,6 +33,104 @@ async function main() {
     assert.equal(read.window?.handle, f.handle); assert.ok(read.observationId); assert.equal(f.state.inspectCalls, 0); assert.equal(f.state.captureCalls, 0);
     const active = await f.backend.execute({ action: "active_window" }); assert.equal(active.window?.handle, f.handle);
   });
+  await check("missing ydotool fails closed with executed:false and leaves read-only actions usable", async f => {
+    await assert.rejects(() => f.backend.execute({ action: "key_press", key: "Shift", windowHandle: f.handle }), (error: unknown) => {
+      assert.ok(error instanceof ComputerUseError);
+      assert.equal(error.code, "HOST_UNAVAILABLE");
+      assert.equal((error.details as { executed?: unknown } | undefined)?.executed, false);
+      return true;
+    });
+    await f.backend.execute({ action: "status" });
+    await f.backend.execute({ action: "list_windows" });
+    await f.backend.execute({ action: "active_window" });
+    const observed = await f.observe();
+    await f.backend.execute({ action: "move_client", windowHandle: f.handle, observationId: observed.observationId, x: 20, y: 20 });
+    const release = await f.backend.releaseHeldInput("missing-owner");
+    assert.deepEqual({ keys: release.keys, buttons: release.buttons }, { keys: [], buttons: [] });
+    assert.equal((f.backend as unknown as { recoveryPending: boolean }).recoveryPending, false);
+  }, { input: new YdotoolInput({ available: () => false }) });
+
+  await check("proven pre-dispatch failure rolls back the held-key reservation", async f => {
+    const calls: string[][] = [];
+    let fail = true;
+    const input = new YdotoolInput({ available: () => true, runner: async args => {
+      calls.push([...args]);
+      if (fail && args[0] === "key" && args.includes("42:1")) {
+        fail = false;
+        throw new ComputerUseError("HOST_UNAVAILABLE", "pre-dispatch rejected", { executed: false });
+      }
+    } });
+    const backend = new LinuxComputerUseBackend({
+      compositor: f.compositor, atspi: f.atspi, input,
+      screenshotProvider: { probe: async () => ({ available: true, verified: false, checkedAt: 0 }), capture: async () => { throw new Error("unused"); } },
+      now: () => f.state.time, sleep: async () => {}, pasteViaClipboard: async () => {},
+    });
+    try {
+      await assert.rejects(() => backend.execute({ action: "key_press", key: "Shift", windowHandle: f.handle }), (error: unknown) => {
+        assert.ok(error instanceof ComputerUseError);
+        assert.equal((error.details as { executed?: unknown } | undefined)?.executed, false);
+        return true;
+      });
+      const result = await backend.execute({ action: "key_press", key: "Shift", windowHandle: f.handle });
+      assert.equal(result.executed, true);
+      assert.deepEqual(calls, [["key", "42:1"], ["key", "42:1"], ["key", "42:0"]]);
+      assert.equal((backend as unknown as { recoveryPending: boolean }).recoveryPending, false);
+      assert.equal((backend as unknown as { heldKeys: Map<number, string> }).heldKeys.size, 0);
+    } finally {
+      await backend.shutdown();
+    }
+  });
+
+  await check("recoveryPending blocks only input actions and surfaces the cleanup root cause", async f => {
+    const calls: string[][] = [];
+    let allow = false;
+    const input = new YdotoolInput({ available: () => true, runner: async args => {
+      calls.push([...args]);
+      if (!allow && args[0] === "key" && args[1] === "42:1") throw new ComputerUseError("HOST_UNAVAILABLE", "down result unknown", { executed: "unknown" });
+      if (!allow && args[0] === "key" && args[1] === "42:0") throw new ComputerUseError("HOST_UNAVAILABLE", "cleanup daemon missing", { executed: false });
+    } });
+    const backend = new LinuxComputerUseBackend({
+      compositor: f.compositor, atspi: f.atspi, input,
+      screenshotProvider: { probe: async () => ({ available: true, verified: false, checkedAt: 0 }), capture: async () => ({ screenshot: new Uint8Array([1, 2, 3]), screenshotMimeType: "image/png", imageScale: 1, imageSize: { width: 600, height: 500 }, captureRegion: { x: -1500, y: 80, width: 600, height: 500 }, coordinateSpace: "hyprland-logical" }) },
+      now: () => f.state.time, sleep: async () => {}, pasteViaClipboard: async () => {},
+    });
+    const cleanupCalls = () => calls.filter(args => args[0] === "key" && args[1] === "42:0").length;
+    try {
+      await assert.rejects(() => backend.execute({ action: "key_press", key: "Shift", windowHandle: f.handle }));
+      assert.equal(cleanupCalls(), 1);
+      const status = await backend.execute({ action: "status" });
+      const keyboard = (status.capabilities as { keyboard?: { available?: boolean; reason?: string } } | undefined)?.keyboard;
+      assert.equal(keyboard?.available, false);
+      assert.match(keyboard?.reason ?? "", /cleanup daemon missing/);
+      assert.match(String(status.detail), /cleanup daemon missing/);
+      await backend.execute({ action: "list_windows" });
+      await backend.execute({ action: "active_window" });
+      await backend.execute({ action: "screenshot", windowHandle: f.handle });
+      await backend.execute({ action: "inspect_window", windowHandle: f.handle });
+      assert.equal(cleanupCalls(), 1, "read-only actions must not call recoverInputs");
+      await assert.rejects(() => backend.execute({ action: "key_press", key: "A", windowHandle: f.handle }), (error: unknown) => {
+        assert.ok(error instanceof ComputerUseError);
+        assert.equal(error.code, "HOST_UNAVAILABLE");
+        assert.match(error.message, /输入清理尚未完成/);
+        assert.match(error.message, /cleanup daemon missing/);
+        return true;
+      });
+      const observed = await backend.execute({ action: "inspect_window", windowHandle: f.handle });
+      await assert.rejects(() => backend.execute({ action: "click_client", windowHandle: f.handle, observationId: observed.observationId, x: 20, y: 20 }), (error: unknown) => {
+        assert.ok(error instanceof ComputerUseError);
+        assert.match(error.message, /cleanup daemon missing/);
+        return true;
+      });
+      allow = true;
+      const recovered = await backend.execute({ action: "key_press", key: "A", windowHandle: f.handle });
+      assert.equal(recovered.executed, true);
+      assert.equal((backend as unknown as { recoveryPending: boolean }).recoveryPending, false);
+    } finally {
+      allow = true;
+      await backend.shutdown();
+    }
+  });
+
   await check("negative origin and fractional scale use client logical translation", f => {
     assert.equal(hyprlandAddressFromHandle(f.handle), f.handle);
     assert.deepEqual(clientDipToLogical(f.window, 40, 50), { x: -1460, y: 130 });
@@ -274,6 +374,34 @@ async function main() {
     fail = true; await rejects("CAPTURE_FAILED", () => provider.capture({ snapshot: { windows: f.state.windows, monitors: f.state.monitors, layoutId: f.state.layoutId, observedAt: f.state.time }, window: f.window }));
     assert.equal((await provider.probe()).verified, false);
   });
+  await check("grim receives mutually exclusive -g geometry for window, screen and full captures", async f => {
+    const calls: string[][] = [];
+    const png = (width: number, height: number) => {
+      const bytes = Buffer.alloc(24);
+      Buffer.from("89504e470d0a1a0a", "hex").copy(bytes);
+      bytes.writeUInt32BE(width, 16);
+      bytes.writeUInt32BE(height, 20);
+      return bytes;
+    };
+    const provider = createGrimScreenshotProvider({
+      available: () => true,
+      runner: async args => {
+        calls.push([...args]);
+        const match = /^(-?\d+),(-?\d+) (\d+)x(\d+)$/.exec(args[1] ?? "");
+        if (!match) throw new Error(`unexpected grim geometry: ${args.join(" ")}`);
+        return png(Number(match[3]), Number(match[4]));
+      },
+    });
+    const snapshot = await f.compositor.snapshot();
+    await provider.capture({ snapshot, window: f.window });
+    await provider.capture({ snapshot, screenId: "DP-left" });
+    await provider.capture({ snapshot });
+    for (const args of calls) assert.equal(args.includes("-g") && args.includes("-o"), false, `-g/-o must not coexist: ${args.join(" ")}`);
+    assert.deepEqual(calls[0], ["-g", "-1500,80 600x500", "-s", "1", "-t", "png", "-"]);
+    assert.deepEqual(calls[1], ["-g", "-1600,0 1600x960", "-s", "1", "-t", "png", "-"]);
+    assert.deepEqual(calls[2], ["-g", "-1600,0 2800x960", "-s", "1", "-t", "png", "-"]);
+  });
+
   await check("socket2 window lifetime changes invalidate reused identical addresses", async () => {
     class EventSocket extends EventEmitter {
       destroyed = false; connecting = true;

@@ -131,7 +131,7 @@ export class YdotoolInput {
   }
   get available(): boolean { return this.options.available?.() ?? Boolean(this.options.runner || executableInPath("ydotool")); }
   private runner(): YdotoolRunner {
-    if (!this.available) throw new ComputerUseError("HOST_UNAVAILABLE", "此输入需要 ydotool 及可访问的 ydotoold；请安装 ydotool 并配置用户输入权限");
+    if (!this.available) throw new ComputerUseError("HOST_UNAVAILABLE", "此输入需要 ydotool 及可访问的 ydotoold；请安装 ydotool 并配置用户输入权限", { executed: false, retrySafe: true });
     return this.options.runner ?? createYdotoolRunner();
   }
   async probe(): Promise<{ available: boolean; verified: boolean; reason?: string; checkedAt: number }> {

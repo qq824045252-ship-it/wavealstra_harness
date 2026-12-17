@@ -7,7 +7,7 @@ import { throwIfCancelled } from "../src/main/platform/computer-use/linux/native
 import { YdotoolInput } from "../src/main/platform/computer-use/linux/ydotool";
 
 /** Deterministic, dependency-injected integration fixture. No display, capture or input side effect. */
-export function createLinuxFixture() {
+export function createLinuxFixture(options: { input?: YdotoolInput } = {}) {
   const monitors = parseHyprlandMonitors([{ id: 1, name: "DP-left", x: -1600, y: 0, width: 2000, height: 1200, scale: 1.25, transform: 0, activeWorkspace: { id: 1 } }, { id: 2, name: "DP-right", x: 0, y: 0, width: 2400, height: 1600, scale: 2, transform: 0, activeWorkspace: { id: 2 } }]);
   const handle = "0x123456789abcdef0123456789abcdef";
   const window = parseHyprlandWindows([{ address: handle, pid: 1001, class: "Fixture", title: "Fixture", at: [-1500, 80], size: [600, 500], monitor: 1, workspace: { id: 1 }, mapped: true, hidden: false, xwayland: false, floating: true }], monitors, handle, 1_000)[0];
@@ -61,7 +61,7 @@ export function createLinuxFixture() {
     async setValue(target, runtimeId, text, signal) { throwIfCancelled(signal); state.setValueCalls++; const before = await atspi.readControl(target, runtimeId, signal); state.text = text; const after = await atspi.readControl(target, runtimeId, signal); return { executed: true, verified: after.text === text, before, after, evidence: "fixture exact text readback" }; },
     async shutdown() {},
   };
-  const input = new YdotoolInput({ runner: async (args, signal) => { throwIfCancelled(signal); state.edges.push([...args]); await state.inputHook?.(args); throwIfCancelled(signal); } });
+  const input = options.input ?? new YdotoolInput({ runner: async (args, signal) => { throwIfCancelled(signal); state.edges.push([...args]); await state.inputHook?.(args); throwIfCancelled(signal); } });
   const backend = new LinuxComputerUseBackend({
     compositor, atspi, input,
     screenshotProvider: { async probe() { return { available: !state.captureFailure, verified: false, checkedAt: state.time }; }, async capture({ window: target }) { state.captureCalls++; if (state.captureFailure) throw new ComputerUseError("CAPTURE_FAILED", "fixture capture failed"); return { screenshot: new Uint8Array([1, 2, 3]), screenshotMimeType: "image/png", imageScale: 1, imageSize: { width: target?.clientRect.width ?? 100, height: target?.clientRect.height ?? 100 }, coordinateSpace: "hyprland-logical", captureRegion: { x: target?.clientOrigin.x ?? 0, y: target?.clientOrigin.y ?? 0, width: target?.clientRect.width ?? 100, height: target?.clientRect.height ?? 100 } }; } },

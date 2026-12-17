@@ -42,7 +42,9 @@ export function createGrimScreenshotProvider(options: { runner?: GrimRunner; ava
       }
       // grim accepts compositor logical geometry. Force a known raster scale so mixed-output scale never becomes a guessed global conversion.
       region = { x: Math.floor(region.x), y: Math.floor(region.y), width: Math.ceil(region.x + region.width) - Math.floor(region.x), height: Math.ceil(region.y + region.height) - Math.floor(region.y) };
-      const args = ["-g", `${region.x},${region.y} ${region.width}x${region.height}`, "-s", "1", "-t", "png", ...(outputName ? ["-o", outputName] : []), "-"];
+      // `grim -o` and `-g` are mutually exclusive. Always use the verified
+      // logical geometry; `outputName` stays as response metadata only.
+      const args = ["-g", `${region.x},${region.y} ${region.width}x${region.height}`, "-s", "1", "-t", "png", "-"];
       let bytes: Buffer;
       try { bytes = await runner(args, signal); } catch (error) { throw new ComputerUseError(signal?.aborted ? "REQUEST_CANCELLED" : "CAPTURE_FAILED", `grim 截图失败：${errorText(error)}`); }
       if (bytes.length < 24 || bytes.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") throw new ComputerUseError("CAPTURE_FAILED", "grim 未返回有效 PNG 图像");

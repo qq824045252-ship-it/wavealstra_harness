@@ -18,6 +18,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { discoverAgents } from "../src/main/capabilities/subagent/agents";
+import { resolveAvailableRoles } from "../src/main/agent/durable/DurableSubagents";
 
 let passed = 0;
 function ok(label: string): void { passed += 1; console.log(`  ✓ ${label}`); }
@@ -93,6 +94,36 @@ try {
   assert.equal(alt.agents.some((agent) => agent.name === "scout"), false, "覆盖后不再读默认产品目录");
   delete process.env.MYBUDDY_AGENTS_DIR;
   ok("MYBUDDY_AGENTS_DIR 覆盖产品目录");
+
+  // ---------- 7. builtin roles + precedence/protection ----------
+  const projectScoped = resolveAvailableRoles(project, "project");
+  const defaultScout = projectScoped.find((role) => role.name === "scout");
+  assert.equal(defaultScout?.source, "builtin", "空角色目录仍应提供默认内置 scout");
+  assert.equal(defaultScout && "readOnly" in defaultScout ? defaultScout.readOnly : undefined, true);
+  const projectWorker = projectScoped.find((role) => role.name === "worker");
+  assert.equal(projectWorker?.source, "project", "项目同名角色覆盖默认内置 worker");
+  ok("默认内置角色在所有目录为空时仍存在，且磁盘同名角色优先");
+
+  writeAgent(userDir, "scout", "user scout override");
+  writeAgent(productDir, "pstack-protected", "disk must not shadow pstack");
+  const protectedBuiltin = {
+    name: "pstack-protected",
+    description: "protected builtin",
+    systemPrompt: "protected",
+    source: "builtin" as const,
+    readOnly: true,
+    privateBrief: true,
+  };
+  const merged = resolveAvailableRoles(project, "both", [protectedBuiltin], ["projectonly"]);
+  assert.equal(merged.find((role) => role.name === "scout")?.description, "user scout override",
+    "用户目录覆盖默认/产品内置角色");
+  assert.equal(merged.find((role) => role.name === "worker")?.source, "project",
+    "项目目录仍拥有最高优先级");
+  assert.equal(merged.find((role) => role.name === "pstack-protected")?.source, "builtin",
+    "pstack 专用内置角色不可被磁盘同名文件覆盖");
+  assert.equal(merged.some((role) => role.name === "projectonly"), false,
+    "disabledAgents 在合并去重后统一过滤");
+  ok("resolveAvailableRoles 统一优先级、pstack 保护与禁用过滤");
 
   console.log(`\nsubagent agent discovery: PASS (${passed} checks)`);
 } finally {

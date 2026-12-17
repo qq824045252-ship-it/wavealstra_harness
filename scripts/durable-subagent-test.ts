@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer, type ServerResponse } from "node:http";
-import { cp, mkdtemp, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
@@ -17,7 +17,7 @@ import type { WorkRevisionBinding } from "../src/main/agent/durable/DurableWorkR
 import { recoverMissingSubitems } from "../src/main/agent/durable/DurableMissingSubitems";
 import { readDurableWorkExecution, readNativeSubitems } from "./fixtures/durable-work-execution-fixture";
 import { Value } from "typebox/value";
-import { assertWorktreeIsolationPreflight, createDurableSubagentIpcBackend, createDurableSubagentTools, DurableSubagentIdentity, durableSubagentIpcBackend, legacyPlannedWorkspace, resolveDurableExecutionCwd } from "../src/main/agent/durable/DurableSubagents";
+import { assertWorktreeIsolationPreflight, createDurableSubagentIpcBackend, createDurableSubagentTools, DurableSubagentIdentity, durableSubagentIpcBackend, legacyPlannedWorkspace, resolveChildToolNames, resolveDurableExecutionCwd } from "../src/main/agent/durable/DurableSubagents";
 import { findDurableUserEntry, forkDurableConversation, resolveActiveDurableConversation } from "../src/main/agent/durable/DurableConversationBranch";
 import { guardSubagentWriteCall } from "../src/main/capabilities/subagent/write-conflict";
 import { ListParams, SubagentParams } from "../src/main/capabilities/subagent/shared";
@@ -32,6 +32,7 @@ let writes = 0;
 /** D-2: file writes the fixture `write` tool actually performed (a blocked write never lands here). */
 let writtenFiles: Array<{ path: string; content: string }> = [];
 let allowFinal = false;
+let auditDirtyRepo = "";
 let waiting: (() => void) | undefined;
 let serverError: unknown;
 const reachedWaiting = new Promise<void>(resolve => { waiting = resolve; });
@@ -158,6 +159,15 @@ const parentDispatch = (prompt: string): Record<string, unknown> | undefined => 
   // D-5: an explicit `auto` that cannot isolate must say so instead of reading like a silent choice.
   if (marker("auto-explicit")) return { agent: "worker", task: "SCENARIO=auto-explicit task", model, isolation: "auto" };
   if (marker("auto-tasks-one")) return { tasks: [{ agent: "worker", task: "SCENARIO=auto-tasks-one task", model }] };
+  // Audit regressions: default builtin roles without disk .md files, and read-only
+  // scout parallel runs in a dirty Git repository (auto must resolve to shared).
+  if (marker("scout-dirty")) return { tasks: [
+    { agent: "scout", task: "SCENARIO=scout-dirty one", model, cwd: auditDirtyRepo },
+    { agent: "scout", task: "SCENARIO=scout-dirty two", model, cwd: auditDirtyRepo },
+  ] };
+  if (marker("blank-worker")) return { agent: "worker", task: "SCENARIO=blank-worker task", model };
+  if (marker("blank-general")) return { agent: "general-purpose", task: "SCENARIO=blank-general task", model };
+  if (marker("deny-bash")) return { agent: "worker", task: "SCENARIO=deny-bash task", model };
   return undefined;
 };
 
@@ -287,6 +297,16 @@ try {
       await writeFile(target, args.content);
       return { output: [{ type: "text", text: `wrote ${args.path}` }] };
     } });
+  // Audit fixtures: host tools that built-in worker/scout policy must filter correctly.
+  const readFixture = defineTool({ name: "read", description: "Read fixture", replay: "safe",
+    parameters: Type.Object({ path: Type.Optional(Type.String()) }), execute: async () => ({ output: [{ type: "text" as const, text: "fixture read" }] }) });
+  const editFixture = defineTool({ name: "edit", description: "Edit fixture", replay: "unsafe",
+    parameters: Type.Object({ path: Type.String(), oldText: Type.Optional(Type.String()), newText: Type.Optional(Type.String()) }),
+    execute: async () => ({ output: [{ type: "text" as const, text: "fixture edit" }] }) });
+  const bashFixture = defineTool({ name: "bash", description: "Bash fixture", replay: "unsafe",
+    parameters: Type.Object({ command: Type.String() }), execute: async () => ({ output: [{ type: "text" as const, text: "fixture bash" }] }) });
+  const computerExecFixture = defineTool({ name: "computer_exec", description: "Computer use fixture", replay: "unsafe",
+    parameters: Type.Object({}), execute: async () => ({ output: [{ type: "text" as const, text: "fixture computer" }] }) });
   const readIdentity = async (h: Harness, id: ConversationId) => (await h.snapshot(DurableSubagentIdentity, id, ctx))?.value;
   type Identity = NonNullable<Awaited<ReturnType<typeof readIdentity>>>;
   let legacyFixture: "uncreated" | "owned" | undefined;
@@ -297,7 +317,7 @@ try {
   const open = async (store: string, providedStorage?: Storage, onChildAnswer?: () => Promise<void>) => {
     const registry = createRegistry();
     registry.install(defineExtension({ name: "fixture",
-      tools: [proof, write, ...createDurableSubagentTools({ taskId: "test-task", cwd, models: native, permissionMode: () => permission, allowGitBranchOrWorktree: () => allowGitIsolation,
+      tools: [proof, write, readFixture, editFixture, bashFixture, computerExecFixture, ...createDurableSubagentTools({ taskId: "test-task", cwd, models: native, permissionMode: () => permission, allowGitBranchOrWorktree: () => allowGitIsolation,
         workBinding: () => { workBindingReads++; return workBinding; } }).map(tool => {
         if (tool.name !== "subagent" || !legacyFixture) return tool;
         const fixture = legacyFixture;
@@ -649,14 +669,15 @@ try {
     const input = { type: "input" as const, content: "Delegate", requestId: `legacy-${fixture}` };
     const submission = await parent.submit(input, ctx);
     assert.equal((await submission.wait(ctx)).status, "done");
-    assert.equal(writes, before + 1, `${fixture}: old empty tools must regain actual write capability`);
+    assert.equal(writes, before + 1, `${fixture}: old empty tools must regain the role-resolved toolset`);
     const owned = (await upgrade.commit(tx => tx.scanConversations({}, 20), ctx)).items.filter(child => child.owner);
     assert.equal(owned.length, 1);
     const childId = owned[0]!.id;
     const identity = (await readIdentity(upgrade, childId))!;
-    assert(identity.item.tools.includes("proof") && identity.item.tools.includes("write"));
+    assert(identity.item.tools.includes("proof"), "replay must resolve role.tools");
+    assert.equal(identity.item.tools.includes("write"), false, "replay must not widen beyond role.tools");
     const agent = (await upgrade.snapshot(AgentDoc, childId, ctx))!;
-    assert(JSON.stringify(agent).includes('"proof"') && JSON.stringify(agent).includes('"write"'));
+    assert(JSON.stringify(agent).includes('"proof"') && !JSON.stringify(agent).includes('"write"'));
     if (fixture === "owned") {
       assert.equal(childId, legacyChildId);
       const previous = seededIdentity!;
@@ -946,6 +967,83 @@ try {
   assert.deepEqual(parallelCacheResults.map(item => item.usage?.turns), [2, 2, 2], "each child reports its own two calls");
   assert.equal(parallelCacheResults.reduce((sum, item) => sum + (item.usage?.cacheRead ?? 0), 0), 3000,
     "the dispatch total is the sum of the per-child cacheRead values");
+
+  // ---- Audit SA-01/02/03/04/05/09 regression: empty install, read-only scout in a
+  // dirty repository, denyTools, computer_exec exclusion and one shared tool resolver ----
+  const diskRole = { name: "disk-role", description: "fixture", systemPrompt: "fixture",
+    tools: ["read", "write", "edit", "bash", "computer_exec"], source: "user" as const, filePath: "/fixture/disk-role.md" };
+  assert.deepEqual(
+    resolveChildToolNames(diskRole, ["read", "write", "edit", "bash", "computer_exec"], { denyTools: ["bash"] }, {}),
+    ["read", "write", "edit"],
+    "roleTools + denyTools + host-only exclusions must compose without widening",
+  );
+  assert.deepEqual(
+    resolveChildToolNames(diskRole, ["read", "write", "edit", "bash"], { permissionMode: "readonly" }, {}),
+    ["read"],
+    "readonly subagent.json must narrow explicit roleTools too",
+  );
+
+  const blankAgentDir = join(root, "audit-blank-agent-dir");
+  await mkdir(blankAgentDir, { recursive: true });
+  const auditPreviousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = blankAgentDir;
+  try {
+    await rm(join(blankAgentDir, "plugins"), { recursive: true, force: true });
+    const descriptionTools = createDurableSubagentTools({ taskId: "audit-description", cwd, models: native, permissionMode: () => "auto" });
+    const subagentTool = descriptionTools.find(tool => tool.name === "subagent") as { description?: string } | undefined;
+    assert.match(subagentTool?.description ?? "", /worker/, "empty install must advertise builtin worker");
+    assert.match(subagentTool?.description ?? "", /scout/, "empty install must advertise builtin scout");
+
+    await writeFile(join(blankAgentDir, "subagent.json"), JSON.stringify({ disabledAgents: ["worker", "scout"] }));
+    const emptyDescriptionTools = createDurableSubagentTools({ taskId: "audit-description-empty", cwd, models: native, permissionMode: () => "auto" });
+    const emptyDescription = (emptyDescriptionTools.find(tool => tool.name === "subagent") as { description?: string } | undefined)?.description ?? "";
+    assert.match(emptyDescription, /No subagent roles are configured/);
+    assert.match(emptyDescription, /~\/\.mybuddy\/agents/);
+    await rm(join(blankAgentDir, "subagent.json"), { force: true });
+
+    const blankWorker = await runScenario("blank-worker", "SCENARIO=blank-worker");
+    assert.equal(blankWorker.isError, false, blankWorker.output);
+    assert.equal(blankWorker.children, 1);
+    const workerTools = seenChildTools.at(-1) ?? [];
+    assert(workerTools.includes("proof"), `builtin worker should inherit host tools (${workerTools.join(",")})`);
+    assert.equal(workerTools.includes("computer_exec"), false, "subagents must never inherit computer_exec");
+
+    const blankGeneral = await runScenario("blank-general", "SCENARIO=blank-general");
+    assert.equal(blankGeneral.isError, false, blankGeneral.output);
+    assert.equal(blankGeneral.children, 1, "general-purpose alias must resolve to builtin worker without disk roles");
+
+    await writeFile(join(blankAgentDir, "subagent.json"), JSON.stringify({ denyTools: ["bash"] }));
+    const denyBash = await runScenario("deny-bash", "SCENARIO=deny-bash");
+    assert.equal(denyBash.isError, false, denyBash.output);
+    assert.equal((seenChildTools.at(-1) ?? []).includes("bash"), false, "subagent.json denyTools must hard-exclude bash");
+
+    auditDirtyRepo = join(root, "audit-dirty-repo");
+    await mkdir(auditDirtyRepo, { recursive: true });
+    auditDirtyRepo = await realpath(auditDirtyRepo);
+    const dirtyGit = (...args: string[]) => execFileSync("git", ["-C", auditDirtyRepo, ...args], { stdio: "ignore" });
+    dirtyGit("init", "-q");
+    dirtyGit("config", "user.email", "fixture@example.com");
+    dirtyGit("config", "user.name", "fixture");
+    await writeFile(join(auditDirtyRepo, "tracked.txt"), "base\n");
+    dirtyGit("add", ".");
+    dirtyGit("commit", "-q", "-m", "base");
+    await writeFile(join(auditDirtyRepo, "tracked.txt"), "dirty\n");
+
+    const scoutRun = await runScenario("scout-dirty", "SCENARIO=scout-dirty");
+    assert.equal(scoutRun.children, 2, scoutRun.output);
+    assert.equal(scoutRun.isError, false, `dirty repo must not reject read-only scout auto: ${scoutRun.output}`);
+    assert.match(scoutRun.output, /toolset is read-only/);
+    assert.doesNotMatch(scoutRun.output, /Retained worktree:/);
+    const scoutTools = seenChildTools.slice(-2);
+    assert.equal(scoutTools.length, 2);
+    for (const tools of scoutTools) {
+      for (const required of ["read", "ls", "find", "grep"]) assert(tools.includes(required), `scout missing ${required}: ${tools.join(",")}`);
+      for (const forbidden of ["write", "edit", "bash", "computer_exec"]) assert.equal(tools.includes(forbidden), false, `scout must not inherit ${forbidden}: ${tools.join(",")}`);
+    }
+  } finally {
+    if (auditPreviousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = auditPreviousAgentDir;
+  }
 
   assert.equal(serverError, undefined);
   console.log("PASS durable child identity, model, display name, bound cwd, persisted receipt, restart, completed effect reuse, recursion limits and retired readonly mode");

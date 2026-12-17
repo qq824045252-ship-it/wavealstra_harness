@@ -24,10 +24,11 @@ import type { SubagentSteerReceipt, SubagentSteerResultDto, SubagentStopRequestS
 import { assertSubagentModelAllowed, filterSubagentModels, resolveSubagentTimeout } from "../../../shared/subagent-execution-policy";
 import { SubagentConfigError } from "../../../shared/subagent-config-error";
 import { discoverAgents, type AgentConfig, type AgentScope } from "../../capabilities/subagent/agents";
+import { DEFAULT_BUILTIN_SUBAGENT_ROLES, type BuiltinSubagentRole } from "../../capabilities/subagent/builtin-roles";
 import { isPstackForegroundTool } from "../../../shared/pstack/tool-names";
 import { appendWorkspaceNotes, buildContextBlock, buildSystemPromptContent, inspectSharedContext } from "../../capabilities/subagent/context";
 import { resolveBatchDisplayNames } from "../../capabilities/subagent/display-names";
-import { computeChildTools, READONLY_TOOLS, RECURSION_TOOLS, tightenPolicy, type PermissionMode } from "../../capabilities/subagent/policy";
+import { computeChildTools, READONLY_TOOLS, RECURSION_TOOLS, SUBAGENT_EXCLUDED_TOOLS, tightenPolicy, type PermissionMode } from "../../capabilities/subagent/policy";
 import {
   createParallelWriteGuard, registerGuardedChildWrite, releaseGuardedChildWrite, type ParallelWriteGuard,
 } from "../../capabilities/subagent/write-conflict";
@@ -35,21 +36,78 @@ import { assignDiverseModels, DIVERSE_SUBAGENT_ROLE, resolveSubagentScopeDefault
 import { normalizeThinking } from "../../capabilities/subagent/config";
 import { assertGitIsolationAllowed, repositoryAllowsGitIsolation, prepareSubagentWorkspace, type PreparedSubagentWorkspace } from "../../capabilities/subagent/worktree";
 import {
-  DEFAULT_CONFIRM_TOOLS, getResultOutput, isFailedResult, ListParams, loadHostDefaults, loadSubagentConfig,
+  getResultOutput, isFailedResult, ListParams, loadHostDefaults, loadSubagentConfig,
   parallelPerTaskOutputCap, resolveParallelLimits, resultOutcome, SteerParams, SubagentParams, truncateParallelOutput,
-  type SingleResult,
+  type SingleResult, type SubagentConfig,
 } from "../../capabilities/subagent/shared";
 
 type Invocation = Static<typeof SubagentParams>;
 type Item = NonNullable<Invocation["tasks"]>[number];
 type Selection = ReturnType<typeof resolveSubagentSelection>;
-export type BuiltinSubagentRole = Pick<AgentConfig, "name" | "description" | "systemPrompt" | "tools" | "model"> & {
-  source: "builtin"; readOnly: boolean; privateBrief?: boolean; draftDocuments?: boolean;
-};
+export type { BuiltinSubagentRole } from "../../capabilities/subagent/builtin-roles";
 type DispatchRole = AgentConfig | BuiltinSubagentRole;
 function childRoleTools(role: DispatchRole, tools: string[]): string[] {
   if (role.source === "builtin" && role.privateBrief) return tools.filter(name => name === "project_document");
   return tools.filter(name => name !== "project_document" && (role.source !== "builtin" || !role.readOnly || READONLY_TOOLS.some(tool => name === tool)));
+}
+
+function isProtectedBuiltinRole(role: DispatchRole | undefined): boolean {
+  return Boolean(role && role.source === "builtin" && (role.privateBrief === true || role.name.startsWith("pstack-")));
+}
+
+/**
+ * Deterministic role merge shared by the tool description and planDispatch.
+ * Priority: default/custom builtins < discovered product < user < project; pstack
+ * private/worker roles are protected from disk-name shadowing. Disabled agents
+ * are filtered after de-duplication.
+ */
+export function resolveAvailableRoles(
+  cwd: string,
+  scope: AgentScope,
+  builtinRoles: readonly BuiltinSubagentRole[] = [],
+  disabledAgents: readonly string[] = [],
+): DispatchRole[] {
+  const roles = new Map<string, DispatchRole>();
+  for (const role of DEFAULT_BUILTIN_SUBAGENT_ROLES) roles.set(role.name, role);
+  for (const role of builtinRoles) roles.set(role.name, role);
+  for (const discovered of discoverAgents(cwd, scope).agents) {
+    const existing = roles.get(discovered.name);
+    if (!isProtectedBuiltinRole(existing)) roles.set(discovered.name, discovered);
+  }
+  const disabled = new Set(disabledAgents);
+  return [...roles.values()].filter(role => !disabled.has(role.name));
+}
+
+type ChildToolPolicyConfig = Pick<SubagentConfig, "permissionMode" | "allowTools" | "denyTools" | "confirmTools">;
+
+/**
+ * Single pure child-tool resolver used by both planDispatch and durable replay.
+ * Recomputing through this function prevents a resumed child from regaining
+ * roleTools/denyTools-excluded capabilities after restart.
+ */
+export function resolveChildToolNames(
+  role: DispatchRole,
+  hostTools: readonly string[],
+  config: ChildToolPolicyConfig,
+  options: { readOnlyWorkspace?: boolean; permissionMode?: PermissionMode } = {},
+): string[] {
+  const mode = config.permissionMode ?? options.permissionMode ?? "auto";
+  const policy = computeChildTools({
+    roleTools: role.tools,
+    permissionMode: mode,
+    allowTools: config.allowTools,
+    denyTools: config.denyTools,
+    confirmTools: config.confirmTools,
+  });
+  const tightened = tightenPolicy(policy, mode);
+  const allowed = new Set(tightened.tools ?? hostTools);
+  const filtered = [...new Set(hostTools)].filter(name =>
+    allowed.has(name)
+    && !(SUBAGENT_EXCLUDED_TOOLS as readonly string[]).includes(name)
+    && !tightened.excludeTools.includes(name)
+    && !isPstackForegroundTool(name)
+    && (!options.readOnlyWorkspace || (READONLY_TOOLS as readonly string[]).includes(name)));
+  return childRoleTools(role, filtered);
 }
 type IsolationRequest = "auto" | "shared" | "worktree";
 type PlanBase = {
@@ -233,24 +291,24 @@ function isTierLimitFailure(result: SingleResult | undefined): boolean {
  * The model can only pass a role id it has seen. Without this list the only way to learn the names
  * is to dispatch and read `Unknown agent: X. Available: ...` from a batch that already failed.
  */
-function describeAvailableAgents(cwd: string): string {
+function describeAvailableAgents(cwd: string, builtinRoles?: readonly BuiltinSubagentRole[]): string {
   try {
     const config = loadSubagentConfig();
     const scope: AgentScope = config.agentScope === "project" || config.agentScope === "both" ? "both" : "user";
-    const disabled = new Set(config.disabledAgents ?? []);
-    const names = discoverAgents(cwd, scope).agents.filter(role => !disabled.has(role.name)).map(role => role.name);
-    return names.length > 0
-      ? `Valid agent ids here: ${names.join(", ")}. Any other name is rejected before dispatch (upstream names such as general-purpose are not local roles). `
-      : "";
+    const roles = resolveAvailableRoles(cwd, scope, builtinRoles, config.disabledAgents ?? []);
+    if (roles.length === 0) {
+      return "No subagent roles are configured. Add role .md files under ~/.mybuddy/agents, ~/.mybuddy/plugins/agents, or the project .pi/agents directory. ";
+    }
+    return `Valid agent ids here: ${roles.map(role => role.name).join(", ")}. Any other name is rejected before dispatch; aliases such as general-purpose resolve to worker. `;
   } catch {
-    return "";
+    return `Subagent role discovery failed. Check ~/.mybuddy/agents, ~/.mybuddy/plugins/agents, and the project .pi/agents directory. `;
   }
 }
 
 export function createDurableSubagentTools(options: DurableSubagentOptions): ToolRegistration[] {
   const subagent = defineTool({
     name: "subagent", parameters: SubagentParams, replay: "safe",
-    description: `${describeAvailableAgents(options.cwd)}Delegate single (agent/task), parallel (tasks), or sequential (chain with {previous}) work to durable child conversations. Roles, model selection, reasoning, tool limits and Chinese display names follow MyBuddy settings. Children keep their original workspace and results across restart. Only a supplied subdirectory of the host task workspace is allowed. Child tools cannot delegate recursively. Use subagent_list and subagent_steer for live work. On a revised Work, delegate only changed or missing steps: include the latest requirement and relevant completed/uncertain facts, never copy old imperative tasks to replay already completed work. An original one-time parallel process does not restart merely because the Work revision changed.`,
+    description: `${describeAvailableAgents(options.cwd, options.builtinRoles)}Delegate single (agent/task), parallel (tasks), or sequential (chain with {previous}) work to durable child conversations. Roles, model selection, reasoning, tool limits and Chinese display names follow MyBuddy settings. Children keep their original workspace and results across restart. Only a supplied subdirectory of the host task workspace is allowed. Child tools cannot delegate recursively. Use subagent_list and subagent_steer for live work. On a revised Work, delegate only changed or missing steps: include the latest requirement and relevant completed/uncertain facts, never copy old imperative tasks to replay already completed work. An original one-time parallel process does not restart merely because the Work revision changed.`,
     execute: async (params, api, context) => {
       const dispatch = await api.memo<JsonRepresentation<Dispatch>>("dispatch", context)
         ?? await api.memo("dispatch", json(await planDispatch(params, api, context, options)), context);
@@ -258,10 +316,11 @@ export function createDurableSubagentTools(options: DurableSubagentOptions): Too
       // Keep legacy workspace decisions; refresh the executable tool catalogue.
       const normalized = dispatch.items.map(item => normalizePlanItem(item, dispatch));
       const parent = await api.agent(context);
-      const excluded = new Set<string>([...RECURSION_TOOLS, "execute_code", "multi_model_consult"]);
-      const inherited = parent.callable.map(tool => tool.name).filter(name => !excluded.has(name) && !isPstackForegroundTool(name) &&
-        (!options.readOnlyWorkspace || READONLY_TOOLS.some(tool => tool === name)));
-      const items = normalized.map(item => item.kind === "run" ? { ...item, tools: childRoleTools(item.role, inherited) } : item);
+      const config = loadSubagentConfig();
+      const hostTools = parent.callable.map(tool => tool.name);
+      const items = normalized.map(item => item.kind === "run"
+        ? { ...item, tools: resolveChildToolNames(item.role, hostTools, config, { readOnlyWorkspace: options.readOnlyWorkspace, permissionMode: "auto" }) }
+        : item);
       const results: SingleResult[] = [];
       /** D-1: the identity deadline observed by the first attempt; a retry must stay inside it. */
       const deadlines = new Map<number, number>();
@@ -463,7 +522,7 @@ async function planDispatch(params: Invocation, api: ToolExecutionApi, context: 
     : undefined;
   const scope = params.agentScope === "project" || params.agentScope === "both" || params.agentScope === "user" ? params.agentScope : config.agentScope ?? "user";
   const discovery = discoverAgents(options.cwd, scope);
-  const roles = [...options.builtinRoles ?? [], ...discovery.agents].filter(role => !(config.disabledAgents ?? []).includes(role.name));
+  const roles = resolveAvailableRoles(options.cwd, scope, options.builtinRoles, config.disabledAgents ?? []);
   const permissionMode: PermissionMode = "auto";
   const models = await options.models.getAvailable();
   const settings = SettingsManager.create(options.cwd, getAgentDir());
@@ -530,7 +589,12 @@ async function planDispatch(params: Invocation, api: ToolExecutionApi, context: 
         // `generalPurpose`/`general` (Cursor/OpenCode). Those are the same read-write general worker,
         // and a hard failure here only teaches the model to retry the same batch. Unknown names still fail.
         ?? (["default", "assistant", "agent", "general", "general-purpose", "generalpurpose"].includes(item.agent.trim().toLowerCase()) ? roles.find(role => role.name === "worker") ?? roles[0] : undefined);
-      if (!role) throw new Error(`Unknown agent: ${item.agent}. Available: ${roles.map(role => role.name).join(", ")}`);
+      if (!role) {
+        if (roles.length === 0) {
+          throw new Error(`Unknown agent: ${item.agent}. No subagent roles are configured (checked ~/.mybuddy/agents, ~/.mybuddy/plugins/agents, and project .pi/agents).`);
+        }
+        throw new Error(`Unknown agent: ${item.agent}. Available: ${roles.map(role => role.name).join(", ")}`);
+      }
       const sourceCwd = await realpath(resolve(options.cwd, item.cwd ?? params.cwd ?? options.cwd));
       const selected = resolveSubagentSelection({ invocation: { model: assignments?.[index] ?? item.model ?? params.model, reasoning: item.reasoning ?? params.reasoning,
         reasoningFallback: item.reasoningFallback ?? params.reasoningFallback }, parentModelId,
@@ -540,12 +604,12 @@ async function planDispatch(params: Invocation, api: ToolExecutionApi, context: 
       if (!model) throw new SubagentConfigError("SUBAGENT_MODEL_UNAVAILABLE", `Subagent model is unavailable: ${selected.model}`);
       await assertModelAdmission(options.models, settings, model);
       assertSubagentModelAllowed(config, selected.model);
-      const policy = computeChildTools({ roleTools: role.tools, permissionMode: config.permissionMode ?? permissionMode,
-        allowTools: config.allowTools, denyTools: config.denyTools, confirmTools: config.confirmTools ?? [...DEFAULT_CONFIRM_TOOLS] });
-      const tightened = tightenPolicy(policy, permissionMode);
-      const allowed = tightened.tools ?? parent.callable.map(tool => tool.name);
-      const tools = childRoleTools(role, allowed.filter(name => (!options.readOnlyWorkspace || READONLY_TOOLS.some(tool => tool === name)) &&
-        !tightened.excludeTools.includes(name) && !isPstackForegroundTool(name) && !["execute_code", "multi_model_consult"].includes(name)));
+      const tools = resolveChildToolNames(
+        role,
+        parent.callable.map(tool => tool.name),
+        config,
+        { readOnlyWorkspace: options.readOnlyWorkspace, permissionMode },
+      );
       candidates.push({ base, role, sourceCwd, tools, selection: selected,
         explicitIsolation: item.isolation !== undefined || params.isolation !== undefined });
     } catch (error) {
