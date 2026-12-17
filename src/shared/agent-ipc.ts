@@ -441,6 +441,8 @@ export const ArtifactIpc = {
   hardReload: "artifact:hardReload",
   /** renderer → main：在系统默认浏览器打开当前 HTML 产物（按 artifact id 安全解析本地入口） */
   openInBrowser: "artifact:openInBrowser",
+  /** renderer → main：用系统默认应用打开产物（当前文件 / 原地迁移 / 不可变保存版本） */
+  openSystem: "artifact:openSystem",
   /** renderer → main：关闭并隐藏（切换产物 / 关闭面板时调用） */
   close: "artifact:close",
 } as const;

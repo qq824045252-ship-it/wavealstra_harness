@@ -4,6 +4,7 @@ import { SpeechIpc } from "../shared/speech-stream";
 import { CodeReviewIpc, type CodeReviewDecisionRequest, type CodeReviewGitComparison,
   type CodeReviewGitFile } from "../shared/code-review";
 import { SavedArtifactActions } from "./artifact/SavedArtifactActions";
+import { resolveArtifactSystemOpenTarget } from "./artifact/ArtifactSystemOpen";
 import { WindowsNotificationActivation } from "./platform/notification-activation";
 import { SavedArtifactIpc } from "../shared/saved-artifact";
 import { savedArtifactPreviewService } from "./artifact/SavedArtifactPreview";
@@ -26,7 +27,7 @@ import type { HtmlEditService } from "./html-edit/HtmlEditService";
 import { HtmlEditIpc, type HtmlEditStart } from "../shared/html-edit";
 import "./pi-bundled-runtime";
 import { randomUUID } from "node:crypto";
-import { closeSync, copyFileSync, existsSync, openSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { basename, extname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -2627,6 +2628,45 @@ function registerIpc(): void {
     if (!target) return { ok: false, error: "产物入口文件不可用" };
     const error = await shell.openPath(target);
     return error ? { ok: false, error } : { ok: true };
+  });
+  ipcMain.handle(ArtifactIpc.openSystem, async (event, req: ArtifactPreviewRequest) => {
+    if (!isMainAppWindowRequest(event, botManagementWindow, process.env.ELECTRON_RENDERER_URL ?? pathToFileURL(join(__dirname, "../renderer/index.html")).href)) {
+      return { ok: false, error: "仅应用主界面的按钮可用系统默认应用打开产物" };
+    }
+    try {
+      const descriptor = artifactDomainService.get(req.id);
+      if (!descriptor) return { ok: false, error: "产物不存在或已移除" };
+      let durableDirectory: string | null = null;
+      try {
+        const binding = db.connection.prepare("SELECT directory FROM durable_bot_bindings WHERE task_id = ?").get(descriptor.taskId) as { directory?: unknown } | undefined;
+        if (typeof binding?.directory === "string") durableDirectory = binding.directory;
+      } catch { /* older/minimal databases may not have durable bindings yet */ }
+      const target = await resolveArtifactSystemOpenTarget({
+        artifacts: artifactDomainService,
+        artifactId: req.id,
+        durableDirectory,
+      });
+      if (!target) return { ok: false, error: "文件已移动或不存在，且没有可用的保存版本" };
+      if (target.kind === "snapshot") {
+        await savedArtifactActions.openSystem({ snapshotPath: target.snapshotPath, name: target.name });
+        return { ok: true };
+      }
+      let openPath = target.path;
+      if (descriptor.source.type === "managed-content") {
+        const originalKind = typeof descriptor.capabilities.originalKind === "string" ? descriptor.capabilities.originalKind : "";
+        let name = (descriptor.title ?? basename(target.path)).replace(/\\/g, "/").split("/").pop() ?? "artifact";
+        name = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/g, "").slice(0, 120) || "artifact";
+        if (!extname(name) && /^[a-z0-9]{1,8}$/i.test(originalKind)) name += "." + originalKind;
+        const stagedDirectory = join(app.getPath("temp"), "mybuddy-artifact-open", randomUUID());
+        mkdirSync(stagedDirectory, { recursive: true });
+        openPath = join(stagedDirectory, name);
+        copyFileSync(target.path, openPath);
+      }
+      const error = await shell.openPath(openPath);
+      return error ? { ok: false, error } : { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
   });
   ipcMain.on(ArtifactIpc.close, () => surfaceCoordinator.close(SURFACE_MAIN));
   ipcMain.on(

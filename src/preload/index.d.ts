@@ -640,6 +640,7 @@ export interface PreloadApi {
     reload: () => void;
     hardReload: () => void;
     openInBrowser: (req: ArtifactPreviewRequest) => Promise<{ ok: boolean; error?: string }>;
+    openSystem: (req: ArtifactPreviewRequest) => Promise<{ ok: boolean; error?: string }>;
     close: () => void;
     /** Wave 4A：显示意图统一走 NativeSurfaceCoordinator（§75）；setRect/hide/show 已移除 */
     surface: {

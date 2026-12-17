@@ -205,6 +205,7 @@
     "test:artifact-projection": "esbuild scripts/artifact-projection-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/artifact-projection-test.cjs && node scripts/test-guard.mjs out/tests/artifact-projection-test.cjs",
     "test:artifact-cross-ref": "esbuild scripts/artifact-cross-ref-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/artifact-cross-ref-test.cjs --external:better-sqlite3 --external:electron && node scripts/test-guard.mjs out/tests/artifact-cross-ref-test.cjs",
     "test:artifact-provenance": "esbuild scripts/artifact-provenance-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/artifact-provenance-test.cjs --external:better-sqlite3 --external:electron && node scripts/test-guard.mjs out/tests/artifact-provenance-test.cjs",
+    "test:artifact-system-open": "esbuild scripts/artifact-system-open-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/artifact-system-open-test.cjs --external:better-sqlite3 && node scripts/test-guard.mjs out/tests/artifact-system-open-test.cjs",
     "test:web-page-answer-runtime": "node scripts/test-guard.mjs scripts/web-page-answer-runtime-test.mjs",
     "test:web-page-answer-runtime:live": "node scripts/test-guard.mjs scripts/web-page-answer-runtime-test.mjs --live",
     "test:web-access-extract-runtime": "node scripts/test-guard.mjs scripts/web-access-extract-runtime-test.mjs",

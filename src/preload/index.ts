@@ -1084,6 +1084,8 @@ const api = {
     hardReload: (): void => ipcRenderer.send(ArtifactIpc.hardReload),
     openInBrowser: (req: ArtifactPreviewRequest): Promise<{ ok: boolean; error?: string }> =>
       ipcRenderer.invoke(ArtifactIpc.openInBrowser, req),
+    openSystem: (req: ArtifactPreviewRequest): Promise<{ ok: boolean; error?: string }> =>
+      ipcRenderer.invoke(ArtifactIpc.openSystem, req),
     close: (): void => ipcRenderer.send(ArtifactIpc.close),
     /** Wave 4A：显示意图统一走 NativeSurfaceCoordinator（§75）；setRect/hide/show 已移除 */
     surface: {

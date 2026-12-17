@@ -191,7 +191,7 @@ export default function ArtifactRail({
         className="task-context-item"
         role="menuitem"
         tabIndex={-1}
-        disabled={!menu.artifact.path}
+        disabled={!menu.artifact.id && !menu.artifact.path}
         onClick={() => {
           closeMenu();
           void openArtifactInSystem(menu.artifact);

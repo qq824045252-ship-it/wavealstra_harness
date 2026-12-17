@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Artifact } from "@/types";
 import { sizeLabel, useAppStore } from "@/store/appStore";
-import { openArtifactInSystem } from "@/lib/artifactActions";
+import { isDirectSystemOpenArtifactKind, openArtifactInSystem } from "@/lib/artifactActions";
 import { canNativeDrag, startNativeFileDrag } from "@/lib/nativeFileDrag";
 import {
   IconChevronDown,
@@ -225,15 +225,28 @@ export function ArtifactChip({ artifact, onPreview, onSystemOpen }: {
 }): React.JSX.Element {
   const openArtifact = useAppStore((s) => s.openArtifact);
   const hasPath = Boolean(artifact.path?.trim());
+  const directSystemOpen = isDirectSystemOpenArtifactKind(artifact.kind);
+  const canSystemOpen = Boolean(onSystemOpen || artifact.id || hasPath);
   const dragEnabled = canNativeDrag(artifact.path);
   const size = sizeLabel(artifact.content);
 
+  const openInSystem = (): void => {
+    if (onSystemOpen) onSystemOpen();
+    else void openArtifactInSystem(artifact);
+  };
   const handleSystemOpen = (e: React.MouseEvent): void => {
     e.stopPropagation();
     e.preventDefault();
-    if (!hasPath) return;
-    if (onSystemOpen) onSystemOpen();
-    else void openArtifactInSystem(artifact);
+    if (!canSystemOpen) return;
+    openInSystem();
+  };
+  const handleMainOpen = (): void => {
+    if (directSystemOpen) {
+      openInSystem();
+      return;
+    }
+    if (onPreview) onPreview();
+    else openArtifact(artifact.id);
   };
 
   const handleDragStart = (e: React.DragEvent): void => {
@@ -259,8 +272,8 @@ export function ArtifactChip({ artifact, onPreview, onSystemOpen }: {
       <button
         type="button"
         className="artifact-chip-main"
-        onClick={onPreview ?? (() => openArtifact(artifact.id))}
-        title={`在产物面板打开：${artifact.name}${sizeHint}`}
+        onClick={handleMainOpen}
+        title={directSystemOpen ? `用系统默认应用打开：${artifact.name}${sizeHint}` : `在产物面板打开：${artifact.name}${sizeHint}`}
       >
         <FileBadge name={artifact.name} size={16} />
         <span className="artifact-chip-meta">
@@ -274,11 +287,11 @@ export function ArtifactChip({ artifact, onPreview, onSystemOpen }: {
         type="button"
         className="artifact-chip-system"
         onClick={handleSystemOpen}
-        disabled={!hasPath}
+        disabled={!canSystemOpen}
         title={
-          hasPath
-            ? `用系统默认应用打开\n${artifact.path}`
-            : "无磁盘路径，无法用系统应用打开"
+          canSystemOpen
+            ? `用系统默认应用打开${hasPath ? `\n${artifact.path}` : ""}`
+            : "文件不可用，无法用系统应用打开"
         }
         aria-label="用系统默认应用打开"
         // 系统打开按钮不参与拖出，避免误拖

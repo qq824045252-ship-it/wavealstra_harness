@@ -182,9 +182,29 @@ export async function copyArtifact(artifact: Artifact): Promise<"content" | "pat
   return "name";
 }
 
-/** 在系统默认应用中打开磁盘文件；无路径时返回 false */
+const DIRECT_SYSTEM_OPEN_KINDS: ReadonlySet<ArtifactKind> = new Set(["pdf", "docx", "xlsx", "pptx", "drawio", "cad"]);
+
+/** 这些文档点击主体直接交给系统默认应用（PDF 统一走系统阅读器，不走内置侧栏）。 */
+export function isDirectSystemOpenArtifactKind(kind: ArtifactKind): boolean {
+  return DIRECT_SYSTEM_OPEN_KINDS.has(kind);
+}
+
+/**
+ * 在系统默认应用中打开产物。优先按 artifact id 交给主进程解析
+ * （当前磁盘路径 → 工作区内迁移位置 → 不可变保存版本），只有旧 preload
+ * 或非 Domain 产物才回退到路径直开。
+ */
 export async function openArtifactInSystem(artifact: Artifact): Promise<boolean> {
   const path = artifact.path?.trim();
+  const openById = window.api?.artifact?.openSystem;
+  if (artifact.id && !artifact.id.startsWith("saved:") && typeof openById === "function") {
+    try {
+      const result = await openById({ id: artifact.id });
+      if (result?.ok) return true;
+    } catch {
+      /* fall through to the path bridge used by older preloads */
+    }
+  }
   if (!path) return false;
   try {
     // openFolder 底层 shell.openPath，对文件/目录均可用

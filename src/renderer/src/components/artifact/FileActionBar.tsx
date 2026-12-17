@@ -113,14 +113,16 @@ export default function FileActionBar({ artifact }: Props): React.JSX.Element {
     [matches.length],
   );
 
+  const canSystemOpen = Boolean(artifact.id || artifact.path?.trim());
+
   const handleOpenFile = useCallback(async (): Promise<void> => {
     setOpenHint("");
     const ok = await openArtifactInSystem(artifact);
     if (!ok) {
-      setOpenHint(artifact.path ? "打开失败" : "无磁盘路径，无法打开");
+      setOpenHint(canSystemOpen ? "打开失败" : "无磁盘路径，无法打开");
       window.setTimeout(() => setOpenHint(""), 2500);
     }
-  }, [artifact]);
+  }, [artifact, canSystemOpen]);
 
   const handleReveal = useCallback(async (): Promise<void> => {
     setMoreOpen(false);
@@ -181,7 +183,9 @@ export default function FileActionBar({ artifact }: Props): React.JSX.Element {
 
   const pathTitle = artifact.path
     ? `用系统默认应用打开\n${artifact.path}`
-    : "用系统默认应用打开（无磁盘路径）";
+    : canSystemOpen
+      ? "用系统默认应用打开"
+      : "用系统默认应用打开（无磁盘路径）";
   const dragEnabled = canNativeDrag(artifact.path);
 
   return (
@@ -214,7 +218,7 @@ export default function FileActionBar({ artifact }: Props): React.JSX.Element {
             className="icon-btn"
             title={pathTitle}
             onClick={() => void handleOpenFile()}
-            disabled={!artifact.path}
+            disabled={!canSystemOpen}
           >
             <IconOpenExternal size={15} />
           </button>
@@ -279,7 +283,7 @@ export default function FileActionBar({ artifact }: Props): React.JSX.Element {
                   className="task-context-item"
                   tabIndex={-1}
                   role="menuitem"
-                  disabled={!artifact.path}
+                  disabled={!canSystemOpen}
                   onClick={() => {
                     setMoreOpen(false);
                     void handleOpenFile();
