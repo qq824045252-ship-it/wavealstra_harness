@@ -34,7 +34,8 @@ import type {
 import type { BrowserAutomationService, BrowserExecInput } from "./BrowserAutomationService";
 import type { ConversationInteractionAnswer, ConversationInteractionRequest } from "../../shared/conversation-interaction";
 import { uiAutomationService, UiAutomationError, type UiExecInput } from "./UiAutomationService";
-import { computerAutomationService, type ComputerBatchAction, type ComputerExecInput, type ComputerExecOutput } from "./ComputerAutomationService";
+import { createComputerUseBackend } from "../platform/computer-use/index";
+import type { ComputerBatchAction, ComputerExecInput, ComputerExecOutput } from "../platform/computer-use/protocol";
 import { formatComputerUseFailureEvidence, withComputerUseDeliveryEvidence } from "./ComputerUsePolicy";
 import { computerUseToolCopy } from "../platform/computer-use/support";
 import { currentPlatformId } from "../platform";
@@ -60,6 +61,9 @@ import type { PythonEnvironmentSpec } from "../../shared/python-runtime";
 import type { SkillScriptOwner } from "../skills/SkillsService";
 import type { SpeechStreamHandle } from "./SpeechStreamService";
 
+/** 当前平台的 Computer Use backend（platform 工厂按平台缓存单例）。 */
+const computerAutomationService = createComputerUseBackend();
+
 export interface BuiltinCapabilityExtensionBridge {
   localWorkflow?: LocalWorkflowBridge;
   /** Durable owns execution; keep product capabilities without session gates/recovery or execute_code. */
@@ -81,7 +85,7 @@ export interface BuiltinCapabilityExtensionBridge {
   shellInactivityMs?: () => number;
   /** Evidence for the optional execute_code capability; Pi core tools do not use this bridge. */
   shellVerification?: VerifiedProcessBridge;
-  /** Task-scoped Computer Use recovery evidence; execution policy remains in ComputerAutomationService. */
+  /** Task-scoped Computer Use recovery evidence; execution policy remains in `platform/computer-use/`. */
   computerRecovery?: ComputerUseRecoveryBridge;
   /** Task-scoped MyBuddy UI automation recovery evidence. */
   uiRecovery?: UiAutomationRecoveryBridge;

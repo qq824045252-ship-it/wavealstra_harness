@@ -14,12 +14,15 @@ import { createBuiltinCapabilityExtension } from "./builtin-capability-extension
 import { BuiltinCapabilityRuntime, type LocalCapabilityCheckResult } from "./BuiltinCapabilityRuntime";
 import type { BrowserAutomationService } from "./BrowserAutomationService";
 import { uiAutomationService } from "./UiAutomationService";
-import { computerAutomationService } from "./ComputerAutomationService";
+import { createComputerUseBackend } from "../platform/computer-use/index";
 import { runtimeProbeService } from "./RuntimeProbeService";
 import { getMyBuddyDir } from "../paths";
 import { platformShellLanguageIds } from "../platform/shell-tools";
 import { computerUseToolCopy } from "../platform/computer-use/support";
 import { currentPlatformId } from "../platform";
+
+/** 当前平台的 Computer Use backend（platform 工厂按平台缓存单例）。 */
+const computerAutomationService = createComputerUseBackend();
 
 type RegisteredTool = Parameters<ExtensionAPI["registerTool"]>[0];
 

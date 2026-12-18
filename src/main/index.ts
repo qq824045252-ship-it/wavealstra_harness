@@ -173,8 +173,8 @@ import { artifactPreviewHost } from "./artifact/ArtifactPreviewHost";
 import { runtimeProbeService } from "./capabilities/RuntimeProbeService";
 import { requireBrowserConsoleTarget, toBrowserConsoleEntry } from "./capabilities/BrowserConsoleProjection";
 import { BROWSER_CONSOLE_MAX_ENTRIES, type BrowserConsoleEntryDto, type BrowserConsoleSnapshotDto } from "../shared/browser-console";
-import { computerAutomationService } from "./capabilities/ComputerAutomationService";
-import { computerUseOverlayService } from "./capabilities/ComputerUseOverlayService";
+import { createComputerUseBackend } from "./platform/computer-use/index";
+import { computerUseOverlayService } from "./platform/computer-use/overlay";
 import { computerUseRunCoordinator } from "./capabilities/ComputerUseRunCoordinator";
 import { ArtifactProtocol } from "./artifact/ArtifactProtocol";
 import { CaptureModeController } from "./artifact/CaptureModeController";
@@ -517,6 +517,8 @@ let promptContextService: PromptContextService | null = null;
 let artifactLegacySource: LegacyArtifactSource | null = null;
 installSubagentInvocationEnv();
 const mcpService = new McpConfigService();
+/** 当前平台的 Computer Use backend（platform 工厂按平台缓存单例）。 */
+const computerAutomationService = createComputerUseBackend();
 let professionalToolService: ProfessionalToolRuntimeService | undefined;
 let professionalToolServiceLoading: Promise<ProfessionalToolRuntimeService> | null = null;
 

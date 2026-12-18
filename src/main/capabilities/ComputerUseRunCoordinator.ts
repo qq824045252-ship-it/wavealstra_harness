@@ -1,7 +1,7 @@
 import type { ResourceRecoveryAttempt } from "../../shared/resource-recovery";
 import type { ComputerExecInput, ComputerExecOutput } from "../platform/computer-use/protocol";
 import { releaseHeldInput, waitForHeldInputRelease } from "../platform/computer-use/heldInput";
-import { computerUseOverlayService } from "./ComputerUseOverlayService";
+import { computerUseOverlayService } from "../platform/computer-use/overlay";
 import { prepareComputerUseInput, verificationFor, type ComputerUsePhase } from "./ComputerUsePolicy";
 import type { ComputerUseRecoveryPlan } from "./ComputerUseRecoveryPolicy";
 import { WindowsAutomationError, type WindowInfo } from "../platform/computer-use/protocol";

@@ -10,8 +10,11 @@ import { createBuiltinCapabilityExtension } from "../src/main/capabilities/built
 import { BuiltinCapabilityRuntime } from "../src/main/capabilities/BuiltinCapabilityRuntime";
 import { BuiltinCapabilityStore } from "../src/main/capabilities/BuiltinCapabilityStore";
 import { BrowserAutomationService } from "../src/main/capabilities/BrowserAutomationService";
-import { computerAutomationService } from "../src/main/capabilities/ComputerAutomationService";
+import { createComputerUseBackend } from "../src/main/platform/computer-use/index";
 import { computerUseRunCoordinator } from "../src/main/capabilities/ComputerUseRunCoordinator";
+
+/** 与 builtin-capability-extension 共用 platform 工厂的单例，monkeypatch 才能生效。 */
+const computerAutomationService = createComputerUseBackend();
 
 const root = mkdtempSync(join(tmpdir(), "mybuddy-control-lookup-"));
 // The production main process loads Electron's native modules through require.

@@ -5,12 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { createBuiltinCapabilityExtension } from "../src/main/capabilities/builtin-capability-extension";
-import { computerAutomationService } from "../src/main/capabilities/ComputerAutomationService";
+import { createComputerUseBackend } from "../src/main/platform/computer-use/index";
 import { computerUseRunCoordinator } from "../src/main/capabilities/ComputerUseRunCoordinator";
 import {
   MediaArtifactMaterializer,
   MediaMaterializationPartialStateError,
 } from "../src/main/capabilities/MediaArtifactMaterializer";
+
+/** 与 builtin-capability-extension 共用 platform 工厂的单例，execute monkeypatch 才能生效。 */
+const computerAutomationService = createComputerUseBackend();
 
 const root = await mkdtemp(join(tmpdir(), "mybuddy-media-tx-"));
 const context = { taskId: "task", taskRoot: root, toolCallId: "tool", producerMessageId: "msg" };
