@@ -6,6 +6,8 @@
  */
 import assert from "node:assert/strict";
 import { prepareTestEnv } from "./test-store-harness";
+import { runningSpacePathIds } from "../src/renderer/src/store/app/workspaces/spaceHelpers";
+import type { Space } from "../src/renderer/src/types";
 
 const storage = new Map<string, string>();
 prepareTestEnv();
@@ -77,6 +79,29 @@ storage.clear();
 storage.set(EXPANDED_KEY, JSON.stringify(["sp-2"]));
 const restored = JSON.parse(storage.get(EXPANDED_KEY) ?? "[]") as string[];
 check(restored.length === 1 && restored[0] === "sp-2", "重开后只恢复用户展开过的空间（其余保持收起）");
+
+// 7. 运行中任务的空间自动展开：纯派生，不写 store、不落盘、任务结束就收回
+function nested(id: string, name: string, parentId: string | null, archived = false): Space {
+  return { id, name, parentId, sortOrder: 0, archived, path: `C:\\ws\\${name}` } as Space;
+}
+const tree = [nested("sp-a", "alpha", null), nested("sp-b", "beta", "sp-a"), nested("sp-c", "gamma", "sp-b"),
+  nested("sp-x", "xray", null), nested("sp-old", "old", null, true)];
+const storageBefore = storage.get(EXPANDED_KEY);
+const storeBefore = useAppStore.getState().expandedSpaceIds;
+const deep = runningSpacePathIds(tree, ["sp-c"]);
+check(deep.length === 3 && ["sp-a", "sp-b", "sp-c"].every((id) => deep.includes(id)),
+  "运行中任务在三级子空间 → 连同 a/b 两个祖先一起派生展开");
+const twoBranches = runningSpacePathIds(tree, ["sp-c", "sp-x"]);
+check(twoBranches.length === 4 && twoBranches.includes("sp-x"), "两条分支同时运行 → 各自祖先链都进入派生集合");
+check(runningSpacePathIds(tree, ["sp-c"]).length === 3, "derive 可重复调用（无内部状态）");
+check(runningSpacePathIds(tree, []).length === 0, "没有运行中任务 → 派生集合为空（等价于恢复用户折叠态）");
+check(runningSpacePathIds(tree, [null, undefined, ""]).length === 0, "缺失 spaceId 不产生任何派生展开");
+check(runningSpacePathIds(tree, ["sp-missing"]).length === 0, "未知 spaceId 不产生任何派生展开");
+check(runningSpacePathIds(tree, ["sp-old"]).length === 0, "归档空间及其子树不因运行中而展开");
+check(useAppStore.getState().expandedSpaceIds === storeBefore
+  && useAppStore.getState().expandedSpaceIds.length === storeBefore.length,
+  "派生展开不改写 store.expandedSpaceIds（引用与内容都不变）");
+check(storage.get(EXPANDED_KEY) === storageBefore, "派生展开不写 mybuddy:sidebar-expanded");
 
 console.log(`\n${failed === 0 ? "PASS" : "FAIL"}  passed=${passed} failed=${failed}`);
 if (failed > 0) process.exit(1);

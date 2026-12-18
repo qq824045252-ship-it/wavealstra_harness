@@ -27,6 +27,7 @@ import {
   deriveTaskStatus, FOREGROUND_TASK_STATUS, isTaskDoneUnread, matchesTaskFilter,
   matchesTaskTimeFilter, taskHasActiveExecution, taskPendingAction,
 } from "@/utils/taskFilters";
+import { runningSpacePathIds } from "@/store/app/workspaces/spaceHelpers";
 import TaskStatusIndicator from "@/components/sidebar/TaskStatusIndicator";
 import TaskFilterControls from "@/components/sidebar/TaskFilterControls";
 import TaskItem from "@/components/sidebar/TaskItem";
@@ -241,7 +242,12 @@ export default function Sidebar({ onClose }: { onClose?: () => void } = {}): Rea
     let tasksById: Map<string, Task> | undefined;
     const rows: VisibleRow[] = [];
     // 默认全部收起。手动展开和任务导航展开共用 expandedSpaceIds。
+    // 运行中任务所在空间及祖先链只在本次渲染派生合并：不写回 store，也不落 localStorage。
     const expandedSet = new Set(expandedSpaceIds);
+    for (const spaceId of runningSpacePathIds(
+      spaces,
+      tasks.filter((task) => taskHasActiveExecution(task)).map((task) => task.spaceId),
+    )) expandedSet.add(spaceId);
     const walk = (nodes: WorkspaceTreeNode[], depth: number): void => {
       for (const n of nodes) {
         if (n.kind === "space") {

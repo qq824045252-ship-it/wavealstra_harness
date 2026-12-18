@@ -142,10 +142,8 @@ import type {
 } from "../shared/workspace-library-binding";
 import type { BlueprintApi } from "../shared/blueprint-ipc";
 import type { ConversationRuntimeApi } from "../shared/conversation-runtime";
-import type { CodeReviewApi } from "../shared/code-review";
 
 export interface PreloadApi {
-  codeReview: CodeReviewApi;
   dots: import("../shared/dots").DotsApi;
   googleWorkspaceWrite: GoogleWorkspaceWriteApi;
   googleWorkspace: GoogleWorkspaceApi;

@@ -34,8 +34,6 @@ import RuntimeStatusChips from "./RuntimeStatusChips";
 import MountedMemoryBar from "./MountedMemoryBar";
 import TaskDiagnosticsButton from "./TaskDiagnosticsButton";
 import TaskDiagnosticsDialog from "./TaskDiagnosticsDialog";
-import { usePendingReviewCount } from "@/components/artifact/code-review/PendingReviewBadge";
-import { useGitUncommittedCount } from "@/hooks/useGitUncommittedCount";
 import {
   IconChevronDown,
   IconCheck,
@@ -261,12 +259,6 @@ export default function ChatView(): React.JSX.Element {
   const closePanel = useAppStore((s) => s.closePanel);
   const showOverview = useAppStore((s) => s.showOverview);
   const showArtifacts = useAppStore((s) => s.showArtifacts);
-  const showChanges = useAppStore((s) => s.showChanges);
-  const pendingReviewCount = usePendingReviewCount();
-  // 与右侧栏 git-branch 徽标同一份口径（探测逻辑收在 hook 里，避免两处各写一套）。
-  // 侧栏打开时顶栏徽标隐藏（见下方 `!panelOpen && …`），探测权让给侧栏那一个实例，
-  // 否则两个 hook 各自每 2s 打一次 `git`。
-  const gitUncommittedCount = useGitUncommittedCount(!panelOpen);
   const branchError = useAppStore((s) => s.branchError);
   const clearBranchError = useAppStore((s) => s.clearBranchError);
 
@@ -1006,22 +998,6 @@ export default function ChatView(): React.JSX.Element {
             <UiIcon name="artifact" size={14} />
             <span className="task-header-count-badge">
               {visibleArtifacts.length > 99 ? "99+" : visibleArtifacts.length}
-            </span>
-          </button>
-        )}
-        {!panelOpen && (pendingReviewCount > 0 || gitUncommittedCount > 0) && (
-          <button
-            type="button"
-            className="icon-btn task-header-badge-btn"
-            title={pendingReviewCount > 0 && gitUncommittedCount > 0
-              ? `待审查变更 ${pendingReviewCount} 个，Git 未提交变更 ${gitUncommittedCount} 个`
-              : pendingReviewCount > 0 ? `查看待审查变更 (${pendingReviewCount})` : `查看 Git 未提交变更 (${gitUncommittedCount})`}
-            aria-label="查看文件变更"
-            onClick={showChanges}
-          >
-            <UiIcon name="git-branch" size={14} />
-            <span className="task-header-count-badge">
-              {pendingReviewCount + gitUncommittedCount > 99 ? "99+" : pendingReviewCount + gitUncommittedCount}
             </span>
           </button>
         )}

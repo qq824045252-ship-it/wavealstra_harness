@@ -52,3 +52,22 @@ export function expandSpacePath(spaces: Space[], spaceId: string, expandedIds: s
   const missing = [...path].filter((id) => !expandedIds.includes(id));
   return missing.length ? [...expandedIds, ...missing] : expandedIds;
 }
+
+/**
+ * 运行中任务所在的空间及其祖先链。
+ *
+ * 纯派生：调用方只把它并进本次渲染用的集合，绝不写回 expandedSpaceIds 或 localStorage。
+ * 任务结束后这份结果自动消失，用户原本的折叠偏好原样保留，也不会因为一次运行把老空间钻开。
+ * 归档 / 缺失 / 成环的空间由 expandSpacePath 统一返回空，这里自然也不会展开它们。
+ */
+export function runningSpacePathIds(
+  spaces: Space[],
+  taskSpaceIds: readonly (string | null | undefined)[],
+): string[] {
+  const ids = new Set<string>();
+  for (const spaceId of taskSpaceIds) {
+    if (!spaceId) continue;
+    for (const id of expandSpacePath(spaces, spaceId, [])) ids.add(id);
+  }
+  return [...ids];
+}

@@ -1,4 +1,4 @@
-import { PANEL_RAIL_WIDTH, canvasPanelWidth } from "../../../lib/panelWidth";
+import { PANEL_RAIL_WIDTH } from "../../../lib/panelWidth";
 import type { AppActions } from "../actions";
 import type { AppContext } from "../context";
 import { loadPanelPinned, savePanelPinned } from "../persistence/uiPreferences";
@@ -75,8 +75,6 @@ export function createWorkbenchActions(
   | "showAllArtifacts"
   | "showWorkspace"
   | "refreshBrowser"
-  | "showChanges"
-  | "showAllChanges"
   | "openExtensionFlyout"
   | "toggleExtensionFlyout"
   | "closeExtensionFlyout"
@@ -140,19 +138,6 @@ export function createWorkbenchActions(
     refreshBrowser: () =>
       set((s) => ({ browserFrameKey: s.browserFrameKey + 1 })),
 
-    showChanges: () => {
-      set((s) => ({
-        panelOpen: true,
-        panelMode: "changes",
-        extensionView: "changes",
-        extensionFlyoutOpen: false,
-        extensionFlyoutPinned: false,
-        panelWidth: canvasPanelWidth(s.sidebarCollapsed),
-      }));
-    },
-
-    showAllChanges: () => get().showChanges(),
-
     openExtensionFlyout: (mode) => {
       const s = get();
       if (s.artifactTabs.length === 0) return;
@@ -163,7 +148,6 @@ export function createWorkbenchActions(
       else if (view === "artifacts") get().showArtifacts();
       else if (view === "workspace") get().showWorkspace();
       else if (view === "browser") get().showBrowser();
-      else if (view === "changes") get().showChanges();
     },
 
     toggleExtensionFlyout: () => {

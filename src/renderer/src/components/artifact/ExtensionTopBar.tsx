@@ -13,8 +13,6 @@ import {
   IconX,
 } from "@/components/common/icons";
 import { hasActiveExecutionMessages } from "@/utils/taskFilters";
-import { PendingReviewBadge, usePendingReviewCount } from "./code-review/PendingReviewBadge";
-import { useGitUncommittedCount } from "@/hooks/useGitUncommittedCount";
 
 interface Props {
   tabs: Artifact[];
@@ -72,19 +70,6 @@ export default function ExtensionTopBar({
   const showArtifacts = useAppStore((s) => s.showArtifacts);
   const showWorkspace = useAppStore((s) => s.showWorkspace);
   const showBrowser = useAppStore((s) => s.showBrowser);
-  const showChanges = useAppStore((s) => s.showChanges);
-  const pendingReviewCount = usePendingReviewCount();
-  // 与对话页头部徽标同一口径：待审查 + Git 未提交。旧实现只算前者，只有未提交变更时这里什么都不显示。
-  const gitUncommittedCount = useGitUncommittedCount();
-  // 口径是「两项之和」，不是去重后的文件数：待审查的是对话产物、Git 未提交的是工作树，
-  // 同一个文件可能两边各算一次。合并只是为了「有改动」这件事在一个入口说得清；
-  // 将来若要列出文件清单，再按路径去重。
-  const changeCount = pendingReviewCount + gitUncommittedCount;
-  const changeHint = pendingReviewCount > 0 && gitUncommittedCount > 0
-    ? `待审查 ${pendingReviewCount} · Git 未提交 ${gitUncommittedCount}`
-    : pendingReviewCount > 0
-      ? `文件改动（${pendingReviewCount} 个文件待查看）`
-      : gitUncommittedCount > 0 ? `Git 未提交变更（${gitUncommittedCount} 个文件）` : "文件改动";
 
   const visibleArtifacts = useVisibleTaskArtifacts();
   const artifactsCount = visibleArtifacts.length;
@@ -142,20 +127,6 @@ export default function ExtensionTopBar({
             )}
           </button>
 
-          <button
-            type="button"
-            className={`extension-tab-btn ${panelMode === "changes" ? "active" : ""}`}
-            onClick={showChanges}
-            title={changeHint}
-            aria-label="文件改动"
-            aria-description={changeCount > 0 ? changeHint : undefined}
-            aria-pressed={panelMode === "changes"}
-          >
-            <UiIcon name="git-branch" size={16} accent />
-            <PendingReviewBadge count={changeCount} />
-          </button>
-
-          {/* 📁 工作空间文件 */}
           <button
             type="button"
             className={`extension-tab-btn ${panelMode === "workspace" ? "active" : ""}`}

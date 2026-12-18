@@ -1,5 +1,5 @@
 export function defaultFlyoutViewForArtifact(
   artifact: { kind: string } | undefined,
-): "overview" | "workspace" | "changes" {
+): "overview" | "workspace" {
   return "overview";
 }

@@ -25,8 +25,7 @@ export type PanelMode =
   | "overview"
   | "artifacts"
   | "workspace"
-  | "browser"
-  | "changes";
+  | "browser";
 
 export type StreamingSendMode = "continue" | "steer" | "interrupt";
 

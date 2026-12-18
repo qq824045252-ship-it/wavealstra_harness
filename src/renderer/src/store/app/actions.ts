@@ -91,8 +91,6 @@ export interface AppActions {
   showAllArtifacts: () => void;
   showWorkspace: () => void;
   refreshBrowser: () => void;
-  showChanges: () => void;
-  showAllChanges: () => void;
   openExtensionFlyout: (mode?: PanelMode) => void;
   toggleExtensionFlyout: () => void;
   closeExtensionFlyout: () => void;

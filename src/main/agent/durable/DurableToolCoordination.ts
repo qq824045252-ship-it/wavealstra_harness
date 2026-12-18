@@ -42,14 +42,6 @@ function acquire(inspect: () => Access[], signal?: AbortSignal): Promise<() => v
   });
 }
 
-export async function withCodeReviewLease<T>(path: string, operation: () => T): Promise<T> {
-  const release = await acquire(() => {
-    try { const address = fileResourceAddress(path); return [{ mode: "write" as const, path: address.path, entity: address.entity }]; }
-    catch { return [{ mode: "write" as const, path, entity: null }]; }
-  });
-  try { return operation(); } finally { release(); }
-}
-
 const writeTools = new Set<string>(["write", "edit"]);
 const readTools = new Set<string>(["read", "ls", "find", "grep", "glob"]);
 

@@ -240,7 +240,6 @@
 }
 .desktop-task-tree .space-chevron:hover { border-radius: 4px; background: var(--bg-hover); color: var(--fg); }
 .desktop-task-tree .task-mode-icon { margin-right: 0; }
-.desktop-app .desktop-task-tree .task-item-time { display: none; }
 .task-filter-toggle { position: relative; }
 .task-filter-dot {
   position: absolute;

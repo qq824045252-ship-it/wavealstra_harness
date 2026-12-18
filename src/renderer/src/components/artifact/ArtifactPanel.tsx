@@ -8,8 +8,6 @@ import MarkdownArtifactView from "./MarkdownArtifactView";
 import ImageArtifactView from "./ImageArtifactView";
 import MediaArtifactView from "./MediaArtifactView";
 import BrowserView from "./BrowserView";
-import ChangesView from "./ChangesView";
-import { useCodeReviewTaskId } from "./code-review/useCodeReviewTaskId";
 import ExtensionTopBar from "./ExtensionTopBar";
 import HtmlArtifactView from "./HtmlArtifactView";
 import OverviewView from "./OverviewView";
@@ -132,7 +130,6 @@ export default function ArtifactPanel(): React.JSX.Element | null {
   const taskSpaceId = useAppStore((s) => s.tasks.find((t) => t.id === s.activeTaskId)?.spaceId);
   const workspaceContextId =
     (page === "workspace" ? activeWorkspaceId : null) || taskSpaceId || draftSpaceId || null;
-  const reviewTaskId = useCodeReviewTaskId();
   const ownArtifacts = useActiveTaskArtifacts();
   const panelMode = useAppStore((s) => s.panelMode);
   const togglePanelExpanded = useAppStore((s) => s.togglePanelExpanded);
@@ -271,8 +268,6 @@ export default function ArtifactPanel(): React.JSX.Element | null {
         <WorkspaceFilesView query={wsSearch} />
       ) : panelMode === "browser" ? (
         <BrowserView />
-      ) : panelMode === "changes" ? (
-        <ChangesView key={reviewTaskId ?? "no-task"} taskId={reviewTaskId} />
       ) : (
         <OverviewView />
       )}

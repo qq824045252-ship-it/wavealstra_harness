@@ -5,7 +5,6 @@ import type { PanelMode } from "@/store/appStore";
 import { useAppStore } from "@/store/appStore";
 import { IconCheck, IconChevronDown } from "@/components/common/icons";
 import { EXTENSION_MODES, EXTENSION_MODE_LABEL } from "./extensionModes";
-import { PendingReviewBadge, usePendingReviewCount } from "./code-review/PendingReviewBadge";
 
 interface Props {
   /** 固定展示某一模式标签（浏览器侧栏等） */
@@ -20,7 +19,6 @@ export default function ExtensionModeDropdown({ fixedMode, variant = "default" }
   const showOverview = useAppStore((s) => s.showOverview);
   const showWorkspace = useAppStore((s) => s.showWorkspace);
   const showBrowser = useAppStore((s) => s.showBrowser);
-  const showChanges = useAppStore((s) => s.showChanges);
 
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -30,14 +28,11 @@ export default function ExtensionModeDropdown({ fixedMode, variant = "default" }
 
   const displayMode = fixedMode ?? (panelMode === "file" ? extensionView : panelMode);
   const label = EXTENSION_MODE_LABEL[displayMode];
-  const pendingReviewCount = usePendingReviewCount();
-  const pendingReviewDescription = pendingReviewCount ? `${pendingReviewCount} 个文件待审查` : undefined;
 
   const pickMode = (mode: PanelMode): void => {
     if (mode === "overview") showOverview();
     else if (mode === "workspace") showWorkspace();
     else if (mode === "browser") showBrowser();
-    else if (mode === "changes") showChanges();
     setOpen(false);
   };
 
@@ -49,10 +44,8 @@ export default function ExtensionModeDropdown({ fixedMode, variant = "default" }
         type="button"
         className={isPanel ? "extension-panel-header-btn" : "extension-mode-section-btn"}
         onClick={() => setOpen(!open)}
-        aria-description={displayMode === "changes" ? pendingReviewDescription : undefined}
       >
         {label}
-        {displayMode === "changes" && <PendingReviewBadge count={pendingReviewCount} />}
         <IconChevronDown size={13} className={open ? "chevron-up" : ""} />
       </button>
       {open && (
@@ -66,12 +59,10 @@ export default function ExtensionModeDropdown({ fixedMode, variant = "default" }
                 type="button"
                 className={`extension-mode-item ${selected ? "active" : ""}`}
                 onClick={() => pickMode(mode)}
-                aria-description={mode === "changes" ? pendingReviewDescription : undefined}
               >
                 <span className="extension-mode-item-label" data-text={text}>
                   {text}
                 </span>
-                {mode === "changes" && <PendingReviewBadge count={pendingReviewCount} />}
                 <span className={`extension-mode-check ${selected ? "" : "empty"}`} aria-hidden={!selected}>
                   <IconCheck size={14} />
                 </span>
