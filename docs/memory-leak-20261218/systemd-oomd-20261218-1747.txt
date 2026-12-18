@@ -1,0 +1,8 @@
+Dec 18 17:47:24 krafemo-lenovo-thinkbook16 systemd-oomd[909]: Considered 35 cgroups for killing, top candidates were:
+Dec 18 17:47:24 krafemo-lenovo-thinkbook16 systemd-oomd[909]:         Path: /user.slice/user-1000.slice/user@1000.service/app.slice/app-graphical.slice/app-Hyprland-foot-aaf0bf37.scope
+Dec 18 17:47:24 krafemo-lenovo-thinkbook16 systemd-oomd[909]:                 Swap Usage: 984.7M
+Dec 18 17:47:24 krafemo-lenovo-thinkbook16 systemd-oomd[909]: Marked /user.slice/user-1000.slice/user@1000.service/app.slice/app-graphical.slice/app-Hyprland-foot-aaf0bf37.scope for killing due to memory used (32762716160) / total (33034641408) and swap used (7787438080) / total (8589930496) being more than 90.00%
+Dec 18 17:47:26 krafemo-lenovo-thinkbook16 systemd-oomd[909]: Considered 33 cgroups for killing, top candidates were:
+Dec 18 17:47:26 krafemo-lenovo-thinkbook16 systemd-oomd[909]:         Path: /user.slice/user-1000.slice/user@1000.service/app.slice/app-wavealstra\x2dharness-3860140.scope
+Dec 18 17:47:26 krafemo-lenovo-thinkbook16 systemd-oomd[909]:                 Swap Usage: 1.3G
+Dec 18 17:47:26 krafemo-lenovo-thinkbook16 systemd-oomd[909]: Marked /user.slice/user-1000.slice/user@1000.service/app.slice/app-wavealstra\x2dharness-3860140.scope for killing due to memory used (33015885824) / total (33034641408) and swap used (7769534464) / total (8589930496) being more than 90.00%

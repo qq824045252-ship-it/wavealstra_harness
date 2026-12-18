@@ -1,0 +1,4 @@
+Result=oom-kill
+MemoryCurrent=[not set]
+MemoryPeak=23783804928
+MemoryAccounting=yes
