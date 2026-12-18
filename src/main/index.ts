@@ -18,7 +18,7 @@ import { googleWorkspaceService } from "./connectors/GoogleWorkspaceService";
 import "./agent-environment";
 import type { BrowserOpenOptions } from "../shared/browser-tabs";
 import { AnswerRoutingIpc } from "../shared/answer-routing";
-import { MaterialRetrievalIpc, type MaterialRetrievalTestTarget } from "../shared/materialRetrieval";
+import { MATERIAL_RETRIEVAL_TEST_TARGETS, MaterialRetrievalIpc, type MaterialRetrievalTestTarget } from "../shared/materialRetrieval";
 import { getMaterialRetrievalSettings, resolveMaterialRetrievalScope, setMaterialRetrievalScope, setMaterialRetrievalSettings } from "./library/MaterialRetrievalSettings";
 import { WorkspaceNotesIpc } from "../shared/workspace-notes";
 import { WorkspaceCapabilityIpc, normalizeCapabilityWhitelist } from "../shared/workspace-capability-whitelist";
@@ -103,7 +103,7 @@ import { LibraryProtocol } from "./library/LibraryProtocol";
 import { LibraryService } from "./library/LibraryService";
 import { getSemanticRuntime } from "./retrieval/SemanticRuntime";
 import { WorkspaceSemanticProvider } from "./retrieval/WorkspaceSemanticProvider";
-import { MATERIAL_PROBE_QUERY, probeMaterialRetrieval, type MaterialRetrievalProbeDeps } from "./library/MaterialRetrievalProbe";
+import { MATERIAL_PROBE_QUERY, probeMaterialRetrievalOnce, type MaterialRetrievalProbeDeps } from "./library/MaterialRetrievalProbe";
 import { closeAllSemanticWorkers } from "./retrieval/SemanticWorkerHost";
 import { registerFileDialogIpc, showOpenFileDialog, showSaveFileDialog } from "./FileDialogService";
 import { WorkspaceLibraryBindingService } from "./workspace/WorkspaceLibraryBindingService";
@@ -2504,7 +2504,13 @@ function registerIpc(): void {
     libraryService.scheduleSemanticIndex();
     return settings;
   });
-  ipcMain.handle(MaterialRetrievalIpc.test, async (_e, target: MaterialRetrievalTestTarget) => {
+  ipcMain.handle(MaterialRetrievalIpc.test, async (event, target: MaterialRetrievalTestTarget) => {
+    // 与 setSettings / setScope 同一个入口守卫：这条通道也只在资料检索设置窗口里开放。
+    requireMaterialRetrievalWindow(event);
+    // 白名单先做：deps 是惰性闭包，但没理由为垃圾参数去读设置和资料空间。
+    if (!MATERIAL_RETRIEVAL_TEST_TARGETS.includes(target)) {
+      throw new Error(`未知的资料检索自检项：${String(target)}`);
+    }
     // 只读自检：不写设置、不重建索引、不把用户资料发给模型。
     const deps: MaterialRetrievalProbeDeps = {
       settings: () => getMaterialRetrievalSettings(db),
@@ -2524,7 +2530,8 @@ function registerIpc(): void {
       },
       decisionProbe: () => agentService.probeMaterialDecisionModel(),
     };
-    return probeMaterialRetrieval(deps, target);
+    // 同一项并发点击复用进行中的结果，避免同时压本地模型或并发烧远程额度。
+    return probeMaterialRetrievalOnce(deps, target);
   });
   /* ------------------- 外部 Agent（ACP Runtime） ------------------- */
   // handler 体在 registerIpc.ts：那里能用 fake ipcMain 单测，不必启动 Electron。

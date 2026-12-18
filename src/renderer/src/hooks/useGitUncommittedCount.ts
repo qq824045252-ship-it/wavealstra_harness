@@ -9,10 +9,12 @@ const REFRESH_MS = 2000;
  * 当前任务的 Git 未提交文件数。
  *
  * 顶栏徽标（`pendingReviewCount + gitUncommittedCount`）与右侧栏 `git-branch` 徽标必须用
- * 同一份口径，否则「只有 Git 未提交变更」时一处显示 1、一处什么都不显示。所以探测只做一份：
- * 这里不按侧栏是否打开而关闭探测 —— 侧栏打开时正好就是它在用这个数。
+ * 同一份口径，否则「只有 Git 未提交变更」时一处显示 1、一处什么都不显示。所以两个位置共用
+ * 这一个 hook —— 但同一时刻只该有一份在探测：侧栏打开时顶栏徽标本来就隐藏
+ * （`ChatView` 只在 `!panelOpen` 渲染它），所以聊天页传 `!panelOpen`，探测权交给侧栏那一个。
+ * 每个实例各自持有 `probeAt` / `repoKnown`，两个实例同时跑就是每 2s 打两次 `git`。
  */
-export function useGitUncommittedCount(): number {
+export function useGitUncommittedCount(enabled = true): number {
   const taskId = useAppStore((s) => s.activeTaskId);
   const taskStatus = useAppStore((s) => s.tasks.find((task) => task.id === s.activeTaskId)?.status);
   const messageCount = useAppStore((s) => s.tasks.find((task) => task.id === s.activeTaskId)?.messages.length ?? 0);
@@ -26,6 +28,7 @@ export function useGitUncommittedCount(): number {
 
   useEffect(() => {
     const gitList = window.api?.codeReview?.gitList;
+    if (!enabled) return;
     if (!taskId || taskId === DOTS_TASK_ID || !gitList) {
       setCount(0);
       return;
@@ -59,7 +62,7 @@ export function useGitUncommittedCount(): number {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [taskId, taskStatus, messageCount, durableRevision, durableBusy]);
+  }, [enabled, taskId, taskStatus, messageCount, durableRevision, durableBusy]);
 
   return count;
 }

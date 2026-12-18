@@ -185,6 +185,62 @@ test("preview-iframe-origin-isolation allows allow-same-origin for http(s) frame
   }
 });
 
+// 下面 4 个写法在 `d691f0a` 上实测全部漏检（只认单行 `const X = …process.platform` 的旧规则）：
+// 解构默认值、参数默认值、先声明后赋值、换行把 `=` 与右侧拆开。
+for (const [label, body] of Object.entries({
+  "destructuring default": `export function f(opts) {
+  const { platform = process.platform } = opts;
+  return platform === "win32";
+}
+`,
+  "parameter default": `export function f(platform = process.platform) {
+  return platform === "win32";
+}
+`,
+  "reassignment": `export function f() {
+  let p = "linux";
+  p = process.platform;
+  return p === "win32";
+}
+`,
+  "declaration split across lines": `export function f(options) {
+  const p =
+    options?.platform ?? process.platform;
+  return p === "win32";
+}
+`,
+})) {
+  test(`platform-boundary catches an alias introduced by ${label}`, () => {
+    const dir = makeTempRepo({ "src/main/remote/AliasShape.ts": body });
+    try {
+      const res = runInvariantChecks(dir);
+      assert.equal(res.passed, false, `alias via ${label} must be reported`);
+      assert.ok(res.violations.some(v => v.rule === "platform-boundary" && v.file === "src/main/remote/AliasShape.ts"),
+        JSON.stringify(res.violations));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+test("platform-boundary does not mistake a platform value smuggled into a blob for an alias", () => {
+  // 反向护栏：`sha(JSON.stringify([…, process.platform, …]))` 里的平台只是数据的一部分，
+  // 之后对它 `=== a` 不是平台分支。放宽别名识别后必须仍然不报。
+  const dir = makeTempRepo({
+    "src/main/remote/Fingerprint.ts": `export function f() {
+  const fingerprint = sha(JSON.stringify([1, process.platform, 2]));
+  return fingerprint === "abc";
+}
+`,
+  });
+  try {
+    const res = runInvariantChecks(dir);
+    assert.equal(res.passed, true, JSON.stringify(res.violations));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("readme-schema-sync rejects a stale schema number", () => {
   const dir = makeTempRepo({
     "src/shared/database-version.ts": `export const CURRENT_DATABASE_SCHEMA_VERSION = 37;\n`,

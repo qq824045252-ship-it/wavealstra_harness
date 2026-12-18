@@ -147,3 +147,28 @@ export async function probeMaterialRetrieval(
   const outcome = await run(deps);
   return { target, ok: outcome.ok, durationMs: Date.now() - started, summary: outcome.summary, details: outcome.details };
 }
+
+/**
+ * 进行中的探针。同一 `target` 并发点击不该同时压本地 BGE-M3、也不该并发烧远程决策模型额度：
+ * 第二次调用直接复用第一次的结果，并在回执上标 `reused`，UI 据此说明「这是复用」。
+ * 只按 target 去重（不同 target 互相独立，本来就不抢同一份资源）。
+ */
+const inflight = new Map<MaterialRetrievalTestTarget, Promise<MaterialRetrievalTestResult>>();
+
+export function resetMaterialProbeLocks(): void {
+  inflight.clear();
+}
+
+export async function probeMaterialRetrievalOnce(
+  deps: MaterialRetrievalProbeDeps,
+  target: MaterialRetrievalTestTarget,
+): Promise<MaterialRetrievalTestResult> {
+  const pending = inflight.get(target);
+  if (pending) return { ...(await pending), reused: true };
+  const tracked = probeMaterialRetrieval(deps, target).finally(() => {
+    // 失败也要释放，否则一次异常会把该 target 永久锁死。
+    if (inflight.get(target) === tracked) inflight.delete(target);
+  });
+  inflight.set(target, tracked);
+  return tracked;
+}

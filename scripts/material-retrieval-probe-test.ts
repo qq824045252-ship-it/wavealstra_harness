@@ -12,6 +12,8 @@ import {
   MATERIAL_PROBE_DECISION_TEXT,
   MATERIAL_PROBE_QUERY,
   probeMaterialRetrieval,
+  probeMaterialRetrievalOnce,
+  resetMaterialProbeLocks,
   type MaterialRetrievalProbeDeps,
 } from "../src/main/library/MaterialRetrievalProbe";
 import type { MaterialRetrievalSettings } from "../src/shared/materialRetrieval";
@@ -137,5 +139,66 @@ ok("未知自检项明确报错");
 // 回执恒带耗时
 assert.ok(embedRun.durationMs >= 0 && hybridRun.durationMs >= 0);
 ok("回执带耗时");
+
+// ---------- 6. 并发防重入：同一项只跑一次 ----------
+{
+  resetMaterialProbeLocks();
+  let resolveEmbed: (() => void) | undefined;
+  let embedCalls = 0;
+  const gate = new Promise<void>((resolve) => { resolveEmbed = resolve; });
+  const slow = deps().deps;
+  const slowDeps: MaterialRetrievalProbeDeps = {
+    ...slow,
+    embedProbe: async () => {
+      embedCalls += 1;
+      await gate;
+      return { status: "ready", dimension: 1024, loadMs: 120, embedMs: 18 };
+    },
+  };
+
+  const first = probeMaterialRetrievalOnce(slowDeps, "embedding");
+  const second = probeMaterialRetrievalOnce(slowDeps, "embedding");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  resolveEmbed?.();
+  const [a, b] = await Promise.all([first, second]);
+
+  assert.equal(embedCalls, 1, "同一 target 并发两次只允许跑一次底层探针");
+  assert.equal(a.reused, undefined, "第一次是真实执行");
+  assert.equal(b.reused, true, "第二次必须标记为复用");
+  assert.equal(b.durationMs, a.durationMs, "复用的是同一份回执");
+  assert.equal(b.summary, a.summary);
+  ok("同一自检项并发点击只跑一次，第二次回执标 reused");
+
+  // 结束后锁必须释放：再来一次是真跑
+  const third = await probeMaterialRetrievalOnce(slowDeps, "embedding");
+  assert.equal(embedCalls, 2, "锁必须在 finally 释放");
+  assert.equal(third.reused, undefined);
+  ok("探针结束后锁立即释放，再点一次重新实测");
+
+  // 失败也要释放锁，否则一次异常会把该 target 永久锁死
+  resetMaterialProbeLocks();
+  const failing: MaterialRetrievalProbeDeps = { ...slow, embedProbe: async () => { throw new Error("model missing"); } };
+  const failed = await probeMaterialRetrievalOnce(failing, "embedding");
+  assert.equal(failed.ok, false);
+  let retried = false;
+  const recover: MaterialRetrievalProbeDeps = { ...slow, embedProbe: async () => { retried = true; return { status: "ready", dimension: 8 }; } };
+  await probeMaterialRetrievalOnce(recover, "embedding");
+  assert.equal(retried, true, "失败后必须能重试");
+  ok("失败回执同样释放锁，不会把自检项锁死");
+}
+
+// ---------- 7. 不同 target 互不阻塞 ----------
+{
+  resetMaterialProbeLocks();
+  const shared = deps({ settings: { decisionModel: "vendor/judge" }, decision: { model: "vendor/judge", replied: "OK" } });
+  const results = await Promise.all([
+    probeMaterialRetrievalOnce(shared.deps, "embedding"),
+    probeMaterialRetrievalOnce(shared.deps, "sag2"),
+  ]);
+  assert.deepEqual(results.map((r) => r.target), ["embedding", "sag2"]);
+  assert.equal(shared.calls.embed, 1);
+  assert.equal(shared.calls.decision, 1);
+  ok("不同自检项各自独立执行（去重只按 target）");
+}
 
 console.log(`\nmaterial-retrieval-probe: ${passed} checks PASS`);

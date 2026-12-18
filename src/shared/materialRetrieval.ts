@@ -37,6 +37,8 @@ export interface MaterialRetrievalTestResult {
   durationMs: number;
   summary: string;
   details: MaterialRetrievalTestDetail[];
+  /** 同一自检项正在跑时复用进行中的结果：UI 要说明「这是复用，不是第二次实测」。 */
+  reused?: boolean;
 }
 
 export interface MaterialRetrievalApi {

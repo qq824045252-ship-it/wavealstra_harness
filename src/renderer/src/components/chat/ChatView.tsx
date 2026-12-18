@@ -264,7 +264,9 @@ export default function ChatView(): React.JSX.Element {
   const showChanges = useAppStore((s) => s.showChanges);
   const pendingReviewCount = usePendingReviewCount();
   // 与右侧栏 git-branch 徽标同一份口径（探测逻辑收在 hook 里，避免两处各写一套）。
-  const gitUncommittedCount = useGitUncommittedCount();
+  // 侧栏打开时顶栏徽标隐藏（见下方 `!panelOpen && …`），探测权让给侧栏那一个实例，
+  // 否则两个 hook 各自每 2s 打一次 `git`。
+  const gitUncommittedCount = useGitUncommittedCount(!panelOpen);
   const branchError = useAppStore((s) => s.branchError);
   const clearBranchError = useAppStore((s) => s.clearBranchError);
 

@@ -167,7 +167,33 @@ try {
   rmSync(scratch, { recursive: true, force: true });
 }
 
-// ---------- 7. 单任务证据行不伪造来源 ----------
+// ---------- 7. 200 路：紧凑回执不得顶穿外层上限 ----------
+{
+  const many: ResultShard[] = Array.from({ length: 200 }, (_, index) => ({
+    agent: "worker",
+    status: "completed",
+    subagentId: `7c1f4a2b-${String(index).padStart(4, "0")}-4d5e-8f90-abcdef123456`,
+    displayName: `子代理${index + 1}`,
+    nativeConversationId: 500000 + index,
+    resolvedModel: "anthropic/claude-sonnet-4",
+    modelSource: "role-map" as const,
+    modelRole: "fast",
+    body: `Model source: role-map:fast\n\n${"报告正文段落。".repeat(1500)}`,
+  }));
+  const text = assembleSubagentResult(many, { header: "200 个子代理已完成", taskId: undefined });
+  // 修前实测 66,503B：索引 25,791B + 200 份标题与空段落，越顶 15,303B。
+  assert.ok(bytes(text) <= OUTER_TOOL_RESULT_BYTES_CAP, `200 路总字节必须 ≤ 外层上限（实际 ${bytes(text)}）`);
+  assert.ok(bytes(text) <= SUBAGENT_RESULT_TOTAL_BUDGET, `200 路总字节必须 ≤ 回执预算（实际 ${bytes(text)}）`);
+  for (let index = 1; index <= 200; index += 1) {
+    assert.ok(text.includes(`| ${index} | worker |`), `第 ${index} 份必须留在索引表里`);
+  }
+  assert.ok(!text.includes("正文超出本次回执预算"), "紧凑回执不得再堆 200 份空段落");
+  assert.match(text, /共 200 份回执/, "说明行要交代总数");
+  assert.ok(!text.includes("### [worker]"), "预算耗尽时不展开逐份标题（它们只占字节）");
+  ok("200 路 → 只回索引与说明，总字节不越上限且 200 份身份全在");
+}
+
+// ---------- 8. 单任务证据行不伪造来源 ----------
 const baseResult = {
   agent: "worker", agentSource: "user", task: "t", subagentId: "sub-1", status: "completed", exitCode: 0,
   messages: [{ role: "assistant", content: [{ type: "text", text: "done" }] }], stderr: "",

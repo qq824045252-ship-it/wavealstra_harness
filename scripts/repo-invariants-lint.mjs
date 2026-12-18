@@ -52,20 +52,41 @@ export function runInvariantChecks(rootDir = DEFAULT_ROOT) {
   // 别名只认「直接取平台」的形状：`X = process.platform` 或 `X = 某个取值 ?? process.platform`。
   // 不含逗号/括号，所以 `const fingerprint = sha(JSON.stringify([..., process.platform, ...]))`
   // 这类"顺手带进一串字段"的变量不会被当成平台别名（否则后续 fingerprint === a 全是误报）。
-  const aliasDeclRe = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?=\s*([^;\n]+)/;
-  const platformAliasRhsRe = /^(?:[\w$.?\[\]"\']+\s*(?:\?\?|\|\|)\s*)?process\.platform$/;
+  const platformAliasRhsRe = /^(?:[\w$.?\[\]"\'\s]+\s*(?:\?\?|\|\|)\s*)?process\.platform$/;
+  // 赋值右侧允许的「前缀」：只有 `X ??` / `X ||` 这种直取形状，不含括号与逗号。
+  const aliasPrefixRe = /^[\w$.?\[\]"\'\s]*\s*(?:\?\?|\|\|)\s*$/;
   const aliasBranchRe = (alias) =>
     new RegExp(`(?<![.\\w$])${alias}\\s*(?:===|!==|==|!=)|switch\\s*\\(\\s*${alias}\\s*\\)`);
+
+  /**
+   * 回收文件里所有「平台别名」。
+   *
+   * 只看 `const X = …process.platform` 这一种形状会漏掉四种实际写法（都已实测漏检过）：
+   * 解构默认值、函数参数默认值、先声明后赋值、以及换行把 `=` 和右侧拆开。
+   * 统一做法：从每个 `process.platform` 出现处往回看一小段，判断紧邻的赋值形状。
+   */
+  const collectPlatformAliases = (cleaned) => {
+    const names = [];
+    const platformRe = /process\.platform/g;
+    let match;
+    while ((match = platformRe.exec(cleaned))) {
+      const lookback = cleaned.slice(Math.max(0, match.index - 140), match.index);
+      // NAME (= 或 : NAME = 或 { … NAME =) [X ??|…] ← 必须正好停在 process.platform 之前
+      const assign = /(?:(?:const|let|var)\s+)?(?:\{?\s*)?([A-Za-z_$][\w$]*)(?:\s*:[^=;{}]{0,60})?\s*=(?![=>])\s*([\w$.?\[\]"\'\s]*(?:\?\?|\|\|)?\s*)$/.exec(lookback);
+      if (!assign) continue;
+      const prefix = assign[2];
+      // 前缀要么为空，要么是 `X ??`/`X ||`；其它（含括号、逗号）说明这不是直取平台。
+      if (prefix.trim() === "" || aliasPrefixRe.test(prefix)) names.push(assign[1]);
+    }
+    return names;
+  };
+
   for (const f of mainFiles) {
     const r = rel(rootDir, f);
     if (r.startsWith("src/main/platform/") || /\/(test|tests)\//.test(r)) continue;
     const cleaned = stripComments(readFileSync(f, "utf8"));
     const lines = cleaned.split("\n");
-    const aliases = [];
-    for (const line of lines) {
-      const decl = aliasDeclRe.exec(line);
-      if (decl && platformAliasRhsRe.test(decl[2].trim())) aliases.push(decl[1]);
-    }
+    const aliases = [...new Set(collectPlatformAliases(cleaned))];
     const aliasBranches = aliases.map(aliasBranchRe);
     for (let i = 0; i < lines.length; i++) {
       const direct = branchRe.test(lines[i]);

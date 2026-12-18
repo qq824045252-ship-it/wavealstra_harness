@@ -44,6 +44,7 @@ export default function MaterialRetrievalTestBar({ target, label, disabled }: {
         {result.ok ? "✓ 通过" : "✕ 失败"} · {result.durationMs}ms
       </span>}
       {result && <span className="settings-field-hint">{result.summary}</span>}
+      {result?.reused && <span className="settings-field-hint" role="status">复用正在进行中的同项测试</span>}
       {result && result.details.length > 0 && <button type="button" className="btn"
         aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? "收起详情" : "查看详情"}</button>}
     </div>
@@ -54,7 +55,9 @@ export default function MaterialRetrievalTestBar({ target, label, disabled }: {
           <span aria-hidden>{item.ok ? "✓" : "✕"}</span> <strong>{item.label}</strong> {item.detail}
         </li>)}
       </ul>
-      <p className="settings-field-hint">全程只读，不改动任何设置与索引</p>
+      <p className="settings-field-hint">
+        全程只读，不改动任何设置与索引{result.reused ? "（本次复用前一次仍在进行的测试结果）" : ""}
+      </p>
     </div>}
   </div>;
 }
