@@ -8,29 +8,32 @@
 .dots-retry-approval-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
+/* 与对话里的交互卡片同一套按钮尺度：30px 高、--radius-sm 圆角。 */
 .dots-retry-approval-actions button {
-  height: 28px;
+  height: 30px;
   padding: 0 12px;
   border: 1px solid var(--border-default);
-  border-radius: 6px;
-  background: var(--surface-main);
+  border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--fg-secondary);
   font-size: 12.5px;
+  line-height: 1;
   cursor: pointer;
-  transition: background var(--motion-fast) ease, color var(--motion-fast) ease, border-color var(--motion-fast) ease;
+  transition: background var(--motion-fast) ease, border-color var(--motion-fast) ease,
+    color var(--motion-fast) ease, transform var(--motion-fast) ease;
 }
 
 .dots-retry-approval-actions button:hover:not(:disabled) {
+  border-color: var(--border-strong);
   background: var(--surface-hover);
   color: var(--fg);
 }
 
-.dots-retry-approval-actions button:disabled {
-  opacity: .5;
-  cursor: default;
+.dots-retry-approval-actions button:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .dots-retry-approval-actions button:focus-visible {
@@ -38,22 +41,32 @@
   outline-offset: 2px;
 }
 
+.dots-retry-approval-actions button:disabled {
+  opacity: .52;
+  cursor: not-allowed;
+}
+
+/* 每张卡片只有一个主操作：允许重试用全局主按钮色，而不是浅底描边。 */
 .dots-retry-approval-actions .dots-retry-approval-allow {
-  border-color: var(--accent-border);
-  background: var(--accent-surface);
-  color: var(--accent);
+  border-color: transparent;
+  background: var(--accent-button);
+  color: var(--accent-button-fg);
 }
 
 .dots-retry-approval-actions .dots-retry-approval-allow:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 16%, var(--surface-main));
-  color: var(--accent);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent-button) 90%, var(--fg));
+  color: var(--accent-button-fg);
 }
 
 .dots-retry-approval-note {
   margin: 6px 0 0;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--fg-muted);
+}
+
+.dots-retry-approval[data-state="sending"] .dots-retry-approval-note {
+  color: var(--fg-secondary);
 }
 
 .dots-retry-approval-note.is-error {
@@ -61,5 +74,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dots-retry-approval-actions button { transition: none; }
+  .dots-retry-approval-actions button {
+    transition: none;
+  }
+
+  .dots-retry-approval-actions button:active:not(:disabled) {
+    transform: none;
+  }
 }

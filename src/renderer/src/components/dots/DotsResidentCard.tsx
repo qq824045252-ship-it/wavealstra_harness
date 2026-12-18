@@ -11,7 +11,7 @@ import type {
   DotsWeatherCondition,
   DotsWorkspaceHygieneCardData,
 } from "@shared/dots-resident-card";
-import { useAppStore } from "@/store/appStore";
+import { sendCardPrompt } from "@/lib/sendCardPrompt";
 
 interface Props {
   card: DotsResidentCardData;
@@ -22,7 +22,7 @@ interface Props {
 const DEFAULT_WEATHER_AXIS = ["现在", "+6h", "+12h", "+18h", "+24h"];
 
 function defaultSendPrompt(text: string): void {
-  void useAppStore.getState().sendMessage(text);
+  void sendCardPrompt(text, { sourceKey: "dots-resident" });
 }
 
 async function copyText(text: string): Promise<boolean> {

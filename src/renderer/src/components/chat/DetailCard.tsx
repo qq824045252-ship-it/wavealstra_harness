@@ -10,6 +10,7 @@ import {
   readHostGenuiTheme,
 } from "@/lib/genuiBridge";
 import { useAppStore } from "@/store/appStore";
+import { sendCardPrompt } from "@/lib/sendCardPrompt";
 import {
   IconChevronDown,
   IconCopy,
@@ -576,7 +577,6 @@ export default function DetailCard({
   const registeredKeyRef = useRef<string | null>(null);
   // 每次挂载生成一个新 nonce：桥消息只认「本帧 + 本 nonce」，别的消息一律丢弃。
   const bridgeNonceRef = useRef<string>(createGenuiNonce());
-  const lastPromptAtRef = useRef<number>(0);
 
   useDismissOnClickOutside(menuOpen, () => setMenuOpen(false), menuAnchorRef);
 
@@ -678,10 +678,12 @@ export default function DetailCard({
         return;
       }
       if (msg.type === "ui:send_prompt") {
-        const now = Date.now();
-        if (now - lastPromptAtRef.current < GENUI_PROMPT_COOLDOWN_MS) return;
-        lastPromptAtRef.current = now;
-        void useAppStore.getState().sendMessage(msg.text);
+        // 冷却与长度策略沿用 GenUI 桥既有的约定，避免沙箱里连点刷屏。
+        void sendCardPrompt(msg.text, {
+          sourceKey: `genui:${nonce}`,
+          truncate: true,
+          cooldownMs: GENUI_PROMPT_COOLDOWN_MS,
+        });
       }
       // ui:resize：内容高度已由 clampGenuiHeight 校验过，这里不改变外层高度。
     };

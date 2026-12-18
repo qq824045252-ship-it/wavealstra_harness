@@ -4,6 +4,7 @@ import React,{act} from 'react';
 import {DotsRetryApproval,DOTS_RETRY_APPROVAL,DOTS_RETRY_DECLINE} from '../src/renderer/src/components/chat/DotsRetryApproval';
 import {dotsForwardingDenied,dotsRetryApprovalInput} from '../src/main/dots/DotsFollowUpInput';
 import {pendingDotsRetryQuestions} from '../src/renderer/src/lib/dotsQuestionPending';
+import type {SendCardPromptResult} from '../src/renderer/src/lib/sendCardPromptCore';
 
 const {window}=parseHTML('<html><body><div id="root"></div></body></html>');
 Object.assign(globalThis,{window,document:window.document,HTMLElement:window.HTMLElement,IS_REACT_ACT_ENVIRONMENT:true});
@@ -22,9 +23,9 @@ async function main(){
   const {createRoot}=await import('react-dom/client');
   const root=createRoot(document.getElementById('root')!);
 
-  let release:((value:unknown)=>void)|undefined;
+  let release:((result:SendCardPromptResult)=>void)|undefined;
   const sent:string[]=[];
-  const send=(text:string)=>new Promise(resolve=>{sent.push(text);release=resolve;});
+  const send=(text:string)=>new Promise<SendCardPromptResult>(resolve=>{sent.push(text);release=resolve;});
   await act(async()=>root.render(<DotsRetryApproval key="sending" send={send}/>));
   assert.equal(buttons().length,2,'提问旁边给出两个回答入口');
   assert.equal(allow().disabled,false);
@@ -37,18 +38,25 @@ async function main(){
   await act(async()=>allow().click());
   assert.deepEqual(sent,[DOTS_RETRY_APPROVAL],'锁定期间重复点击不再发消息');
 
-  await act(async()=>release?.(undefined));
-  assert(document.body.textContent?.includes('回答已发送'));
+  await act(async()=>release?.({ok:true}));
+  assert(document.body.textContent?.includes('已发送，等待 Dots 回应…'));
   assert(allow().disabled,'已发送后不再重复发同一条授权');
 
+  // 通道拒绝（例如准入校验没通过）把原因交给卡片显示，并恢复可点状态。
   const sends:string[]=[];
-  const failing=(text:string)=>{sends.push(text);return Promise.reject(new Error('原任务已暂停或问题已经结束'));};
-  await act(async()=>root.render(<DotsRetryApproval key="failing" send={failing}/>));
+  const refused=(text:string)=>{sends.push(text);return Promise.resolve<SendCardPromptResult>({ok:false,code:'send_failed',reason:'原任务已暂停或问题已经结束'});};
+  await act(async()=>root.render(<DotsRetryApproval key="refused" send={refused}/>));
   await act(async()=>decline().click());
   assert.deepEqual(sends,[DOTS_RETRY_DECLINE]);
   const alert=document.querySelector('[role="alert"]');
-  assert(alert?.textContent?.includes('原任务已暂停或问题已经结束'),'发送失败要露出来，不能假装已回答');
-  assert.equal(allow().disabled,false,'失败后可以重来');
+  assert(alert?.textContent?.includes('原任务已暂停或问题已经结束'),'通道拒绝要露出来，不能假装已回答');
+  assert.equal(allow().disabled,false,'拒绝后可以重来');
+
+  // 意外抛错同样兜住。
+  const throwing=(text:string)=>{sends.push(text);return Promise.reject(new Error('渲染层意外异常'));};
+  await act(async()=>root.render(<DotsRetryApproval key="throwing" send={throwing}/>));
+  await act(async()=>allow().click());
+  assert(document.querySelector('[role="alert"]')?.textContent?.includes('渲染层意外异常'));
 
   // 历史里的提问不能再被当成「还在等你回答」：之后有用户消息就算回答过。
   const ask={id:'msg-durable-549',role:'assistant' as const,createdAt:1,blocks:[],dotsDelivery:{deliveryKey:'k',operationId:'o',taskId:'t',sourceMessageId:'s',title:'t',kind:'question' as const,retryApproval:true as const,text:'是否允许在原任务中再试这一步？',artifacts:[]}};

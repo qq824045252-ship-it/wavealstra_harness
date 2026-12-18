@@ -23,7 +23,7 @@
 .bot-work-file-version { margin:10px 0; color:var(--text-secondary); font-size:12px; }
 .bot-work-file-version summary { cursor:pointer; }
 .bot-work-file-preview-tabs { display:flex; gap:4px; margin-top:12px; }
-.bot-work-file-preview-tabs button[aria-pressed="true"] { color:var(--accent,#3463ed); background:var(--accent-soft,rgba(52,99,237,.08)); }
+.bot-work-file-preview-tabs button[aria-pressed="true"] { color:var(--accent); background:var(--accent-soft); }
 .bot-work-file-preview-body { height:420px; min-width:0; overflow:auto; margin-top:10px; border:1px solid var(--border-subtle); border-radius:8px; }
 .bot-work-file-preview.is-expanded .bot-work-file-preview-body { height:min(78vh,900px); }
 .bot-work-file-preview-body > iframe { display:block; width:100%; height:100%; border:0; background:white; }

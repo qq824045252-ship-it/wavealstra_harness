@@ -386,7 +386,7 @@ html[data-theme="light"] {
 
 .conversation-runtime-card.interaction-card.is-pending,
 .tool-row--acp-approval .approval-acp-shell {
-  border-inline-start: 3px solid color-mix(in srgb, var(--warning) 67%, var(--border-default));
+  border-inline-start: 2px solid color-mix(in srgb, var(--warning) 55%, var(--border-default));
   box-shadow: var(--shadow-sm);
 }
 
@@ -394,13 +394,19 @@ html[data-theme="light"] {
   color: var(--warning);
 }
 
+/* 选项常态只用轻底色区分，不和外框形成「框套框」；只有选中态才亮描边。 */
 .conversation-option {
-  border-color: var(--border-default);
+  border-color: transparent;
   border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--fg) 3%, var(--surface-main));
+}
+
+.conversation-option:hover:not(.is-disabled) {
+  background: color-mix(in srgb, var(--fg) 6%, var(--surface-main));
 }
 
 .conversation-option.is-selected {
-  border-color: color-mix(in srgb, var(--accent) 48%, var(--border-default));
+  border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 8%, var(--surface-main));
 }
 

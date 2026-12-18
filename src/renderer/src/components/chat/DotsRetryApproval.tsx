@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { SendCardPromptResult } from "@/lib/sendCardPromptCore";
 import "./DotsRetryApproval.css";
 
 /**
@@ -12,9 +13,9 @@ type State = "idle" | "sending" | "sent";
 
 /**
  * Dots 的重试确认问题原本只有一段文字，用户只能自己猜着回一句「允许」。
- * 这里给出两个等价于手打的回答入口：按钮发的是同一条用户消息，走的是同一条授权路径。
+ * 这里给出两个等价于手打的回答入口：按钮走 sendCardPrompt，发的是同一条用户消息。
  */
-export function DotsRetryApproval({ send }: { send: (text: string) => Promise<unknown> | void }): React.JSX.Element {
+export function DotsRetryApproval({ send }: { send: (text: string) => Promise<SendCardPromptResult> }): React.JSX.Element {
   const [state, setState] = useState<State>("idle");
   const [error, setError] = useState("");
   const busy = state === "sending";
@@ -25,7 +26,12 @@ export function DotsRetryApproval({ send }: { send: (text: string) => Promise<un
     setState("sending");
     setError("");
     try {
-      await send(text);
+      const result = await send(text);
+      if (!result.ok) {
+        setState("idle");
+        setError(result.reason);
+        return;
+      }
       setState("sent");
     } catch (cause) {
       setState("idle");
@@ -45,7 +51,7 @@ export function DotsRetryApproval({ send }: { send: (text: string) => Promise<un
     {error
       ? <p className="dots-retry-approval-note is-error" role="alert">{error}</p>
       : <p className="dots-retry-approval-note" role="status">
-        {state === "sending" ? "正在发送回答…" : state === "sent" ? "回答已发送" : "回答会作为你的消息发给 Dots。"}
+        {state === "sending" ? "正在发送回答…" : state === "sent" ? "已发送，等待 Dots 回应…" : "回答会作为你的消息发给 Dots。"}
       </p>}
   </div>;
 }
