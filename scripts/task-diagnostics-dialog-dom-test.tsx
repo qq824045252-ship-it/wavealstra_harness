@@ -65,13 +65,16 @@ check("正文区包在 .runtime-inspector-body 里（滚动容器）", doc.query
 // 2) 最大化按钮：切 class，且可回到普通尺寸。
 const toggle = doc.querySelector('button[aria-label="最大化诊断窗口"]') as HTMLElement | null;
 check("标题栏有关闭与最大化两个按钮", Boolean(toggle) && Boolean(doc.querySelector('button[aria-label="关闭执行诊断"]')));
+check("默认图标是 maximize（与 aria-label 同源）", toggle?.querySelector("svg")?.getAttribute("data-icon") === "maximize");
 act(() => { toggle?.dispatchEvent(new window.Event("click", { bubbles: true })); });
 const expanded = doc.querySelector(".runtime-inspector") as HTMLElement | null;
 check("点最大化后带 expanded 类", Boolean(expanded?.classList.contains("runtime-inspector--expanded")));
 const restore = doc.querySelector('button[aria-label="还原诊断窗口大小"]') as HTMLElement | null;
 check("最大化后按钮语义变为还原", Boolean(restore) && restore!.getAttribute("aria-pressed") === "true");
+check("最大化后图标切成 minimize（不再停在最大化）", restore?.querySelector("svg")?.getAttribute("data-icon") === "minimize");
 act(() => { restore?.dispatchEvent(new window.Event("click", { bubbles: true })); });
 check("再点一次回到普通尺寸", !(doc.querySelector(".runtime-inspector") as HTMLElement | null)?.classList.contains("runtime-inspector--expanded"));
+check("还原后图标回到 maximize", doc.querySelector('button[aria-label="最大化诊断窗口"] svg')?.getAttribute("data-icon") === "maximize");
 
 // 3) 关闭仍然走 onClose（不受布局改动影响）。
 const closeBtn = doc.querySelector('button[aria-label="关闭执行诊断"]') as HTMLElement | null;

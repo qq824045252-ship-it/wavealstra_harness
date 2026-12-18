@@ -90,7 +90,8 @@ async function runHybrid(deps: MaterialRetrievalProbeDeps): Promise<{ ok: boolea
   const semanticOk = semantic !== undefined;
   const details = [
     detail("有效模式", true, settings.mode === "hybrid" ? "混合检索（关键词 + 语义）" : "仅关键词"),
-    detail("可检索范围", spaces.length > 0, spaces.length > 0 ? `${spaces.length} 个资料空间` : "还没有可检索的资料空间"),
+    // 空库不是失败：它只决定命中数（必然为 0），不决定「链路是否通」，所以这里不画红叉。
+    detail("可检索范围", true, spaces.length > 0 ? `${spaces.length} 个资料空间` : "当前为空库（尚未添加资料空间），命中数为 0 属正常"),
     detail("关键词命中", keywordError === undefined, keywordError ?? `${keyword} 条`),
     detail("语义命中", semanticOk, semanticError ?? `${semantic} 条`),
     detail("本次探针耗时", true, `${Date.now() - started}ms`),

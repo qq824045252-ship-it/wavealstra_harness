@@ -25,6 +25,7 @@ interface Calls { keyword: string[]; semantic: Array<{ query: string; spaces: st
 
 function deps(options: {
   settings?: Partial<MaterialRetrievalSettings>;
+  spaces?: string[];
   keyword?: number | Error;
   semantic?: number | Error;
   embed?: { status: string; dimension?: number; loadMs?: number | null; embedMs?: number; error?: string } | Error;
@@ -36,7 +37,7 @@ function deps(options: {
     calls,
     deps: {
       settings: () => settings,
-      spaceIds: () => ["space-1", "space-2"],
+      spaceIds: () => options.spaces ?? ["space-1", "space-2"],
       keywordHits: (query) => {
         calls.keyword.push(query);
         if (options.keyword instanceof Error) throw options.keyword;
@@ -199,6 +200,26 @@ ok("回执带耗时");
   assert.equal(shared.calls.embed, 1);
   assert.equal(shared.calls.decision, 1);
   ok("不同自检项各自独立执行（去重只按 target）");
+}
+
+// ---------- 8. 空库不是失败 ----------
+{
+  const emptyLib = deps({ spaces: [], keyword: 0, semantic: 0 });
+  const result = await probeMaterialRetrieval(emptyLib.deps, "hybrid");
+  assert.equal(result.ok, true, "空库时链路仍然是通的");
+  const scope = result.details.find((d) => d.label === "可检索范围");
+  assert.ok(scope, "必须回执可检索范围");
+  assert.equal(scope!.ok, true, "空库不得显示红叉：它只决定命中数，不决定链路是否通");
+  assert.match(scope!.detail, /空库/);
+  ok("空库：可检索范围不再画红叉，总判定仍为可用");
+}
+
+// ---------- 9. 有资料空间时照旧显示数量 ----------
+{
+  const result = await probeMaterialRetrieval(deps({ keyword: 1, semantic: 1 }).deps, "hybrid");
+  const scope = result.details.find((d) => d.label === "可检索范围");
+  assert.equal(scope?.detail, "2 个资料空间");
+  ok("有空间时回执具体数量");
 }
 
 console.log(`\nmaterial-retrieval-probe: ${passed} checks PASS`);

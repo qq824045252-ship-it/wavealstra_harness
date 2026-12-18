@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { IconMaximize, IconX } from "@/components/common/icons";
+import { IconMaximize, IconMinimize, IconX } from "@/components/common/icons";
 import { useBlockNativeSurfaces } from "@/hooks/useBlockNativeSurfaces";
 import TaskDiagnosticsPanel from "./TaskDiagnosticsPanel";
 
@@ -45,7 +45,8 @@ export function ExecutionDiagnosticsDialog({ title, subtitle, children, onClose 
               title={expanded ? "还原" : "最大化"}
               onClick={() => setExpanded((value) => !value)}
             >
-              <IconMaximize size={16} />
+              {/* 图标跟 aria-label/title 一起切：展开态显示「还原」，别让按钮形状停在「最大化」。 */}
+              {expanded ? <IconMinimize size={16} /> : <IconMaximize size={16} />}
             </button>
             <button ref={close} className="icon-btn" type="button" aria-label="关闭执行诊断" onClick={onClose}>
               <IconX size={16} />

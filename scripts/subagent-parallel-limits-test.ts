@@ -26,6 +26,7 @@ import {
   SUBAGENT_RESULT_TOTAL_BUDGET,
   getResultOutput,
   parallelPerTaskOutputCap,
+  truncateParallelOutput,
   resolveParallelLimits,
   type SingleResult,
 } from "../src/main/capabilities/subagent/shared";
@@ -193,7 +194,51 @@ try {
   ok("200 路 → 只回索引与说明，总字节不越上限且 200 份身份全在");
 }
 
-// ---------- 8. 单任务证据行不伪造来源 ----------
+// ---------- 8. 多字节截断：不切代理对 ----------
+{
+  const loneSurrogate = (text: string): boolean => {
+    for (let index = 0; index < text.length; index += 1) {
+      const code = text.charCodeAt(index);
+      const next = index + 1 < text.length ? text.charCodeAt(index + 1) : -1;
+      const isHigh = code >= 0xd800 && code <= 0xdbff;
+      const isLow = code >= 0xdc00 && code <= 0xdfff;
+      if (isHigh && next >= 0xdc00 && next <= 0xdfff) { index += 1; continue; }
+      if (isHigh || isLow) return true;
+    }
+    return false;
+  };
+  const bodyOf = (text: string): string => {
+    const at = text.indexOf("\n\n[Output truncated");
+    return at < 0 ? text : text.slice(0, at);
+  };
+
+  // 旧实现是逐码元回退：cap 越小越容易正好切在一个 emoji 的中间。
+  const emoji = "😀".repeat(20000);
+  let broken = 0;
+  for (let cap = 4; cap <= 400; cap += 1) {
+    if (loneSurrogate(bodyOf(truncateParallelOutput(emoji, cap, [])))) broken += 1;
+  }
+  assert.equal(broken, 0, `任何 cap 都不得切出孤立代理对（仍坏 ${broken} 个）`);
+  ok("emoji 正文在任意 cap 下都不会切出孤立代理对");
+
+  // 中文长文本：二分定位，且仍不超 cap。
+  const cjk = "中文正文段落".repeat(30000);
+  const started = Date.now();
+  const out = truncateParallelOutput(cjk, 40960, []);
+  const elapsedMs = Date.now() - started;
+  const body = bodyOf(out);
+  assert.ok(bytes(body) <= 40960, `正文必须 ≤ cap（实际 ${bytes(body)}）`);
+  assert.ok(body.length > 0);
+  assert.ok(!loneSurrogate(body));
+  assert.ok(elapsedMs < 1000, `540KB 中文截断应在毫秒级（实际 ${elapsedMs}ms）`);
+  ok(`中文正文按字节切准且不拖慢（${elapsedMs}ms）`);
+
+  // 短于 cap 的内容原样返回，不加任何通知。
+  assert.equal(truncateParallelOutput("短文本", 40960, []), "短文本");
+  ok("未超 cap 时原样返回");
+}
+
+// ---------- 9. 单任务证据行不伪造来源 ----------
 const baseResult = {
   agent: "worker", agentSource: "user", task: "t", subagentId: "sub-1", status: "completed", exitCode: 0,
   messages: [{ role: "assistant", content: [{ type: "text", text: "done" }] }], stderr: "",

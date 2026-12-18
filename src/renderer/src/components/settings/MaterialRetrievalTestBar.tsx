@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { MaterialRetrievalTestResult, MaterialRetrievalTestTarget } from "@shared/materialRetrieval";
 
 /**
@@ -17,6 +17,9 @@ export default function MaterialRetrievalTestBar({ target, label, disabled }: {
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState("");
   const [open, setOpen] = useState(false);
+  // 测试是异步的：用户切走设置页后组件已卸载，回写状态纯属浪费（React 18 起也不报错，但没必要）。
+  const alive = useRef(true);
+  useEffect(() => () => { alive.current = false; }, []);
 
   const run = async (): Promise<void> => {
     const api = window.api?.materialRetrieval;
@@ -25,13 +28,14 @@ export default function MaterialRetrievalTestBar({ target, label, disabled }: {
     setError("");
     try {
       const next = await api.test(target);
+      if (!alive.current) return;
       setResult(next);
       // 失败直接展开明细；全绿时保持收起，少一次点击。
       setOpen(!next.ok);
     } catch {
-      setError("测试请求失败，请确认 MyBuddy 主进程仍在运行后重试。");
+      if (alive.current) setError("测试请求失败，请确认 MyBuddy 主进程仍在运行后重试。");
     } finally {
-      setTesting(false);
+      if (alive.current) setTesting(false);
     }
   };
 
