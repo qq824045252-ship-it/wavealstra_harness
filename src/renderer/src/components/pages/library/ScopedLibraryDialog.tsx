@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
+import LightweightSelect from "@/components/common/LightweightSelect";
 import {
   LIBRARY_NAME_MAX_CHARS, LIBRARY_TITLE_MAX_CHARS, type LibraryArtifactDto,
   type LibraryCreateItemRequest, type LibraryListRowDto, type LibrarySnapshotDto,
@@ -59,20 +60,20 @@ export default function ScopedLibraryDialog({ value, snapshot, unlimitedItemTitl
         {value.type === "move" && <>
           <p className="library-compose-note">{value.row.title}</p>
           <label className="new-project-field"><span className="new-project-label">移动到</span>
-            <select className="new-project-input" aria-label="目标文件夹" autoFocus disabled={busy} value={value.collectionId ?? ""}
-              onChange={(event) => onChange({ ...value, collectionId: event.target.value || null })}>
-              <option value="">{snapshot.spaces.find((space) => space.id === value.row.spaceId)?.name ?? "当前资料位置"} / 根目录</option>
-              {libraryMoveTargets(snapshot, value.row).map((folder) => <option key={folder.id} value={folder.id}>{libraryFolderPath(snapshot, folder.id)}</option>)}
-            </select>
+            <LightweightSelect ariaLabel="目标文件夹" title="目标文件夹" className="new-project-input" disabled={busy}
+              value={value.collectionId ?? ""}
+              onChange={(next) => onChange({ ...value, collectionId: next || null })}
+              options={[{ value: "", label: `${snapshot.spaces.find((space) => space.id === value.row.spaceId)?.name ?? "当前资料位置"} / 根目录` },
+                ...libraryMoveTargets(snapshot, value.row).map((folder) => ({ value: folder.id, label: libraryFolderPath(snapshot, folder.id) }))]} />
           </label>
         </>}
         {value.type === "artifact" && <>
           <label className="new-project-field"><span className="new-project-label">任务成果</span>
-            <select className="new-project-input" aria-label="选择任务成果" autoFocus disabled={busy} value={value.artifactId}
-              onChange={(event) => onChange({ ...value, artifactId: event.target.value })}>
-              <option value="">选择当前范围的任务成果</option>
-              {value.artifacts.map((artifact) => <option key={artifact.id} value={artifact.id}>{artifact.title || "未命名成果"}</option>)}
-            </select>
+            <LightweightSelect ariaLabel="选择任务成果" title="选择任务成果" className="new-project-input" disabled={busy}
+              value={value.artifactId}
+              onChange={(next) => onChange({ ...value, artifactId: next })}
+              options={[{ value: "", label: "选择当前范围的任务成果" },
+                ...value.artifacts.map((artifact) => ({ value: artifact.id, label: artifact.title || "未命名成果" }))]} />
           </label>
           {!value.artifacts.length && <p className="library-compose-note">这里还没有可保存的任务成果。</p>}
         </>}

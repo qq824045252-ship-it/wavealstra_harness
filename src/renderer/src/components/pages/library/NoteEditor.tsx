@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type ClipboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type DragEvent, type ClipboardEvent, type ReactNode } from "react";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, useEditorState, type Editor, type NodeViewProps } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
@@ -9,6 +9,8 @@ import Image from "@tiptap/extension-image";
 import type { ScopedLibraryOperations } from "@/lib/scopedLibraryOperations";
 import { libraryLinkedVersion } from "@/lib/scopedLibrary";
 import ScopedLibraryMarkdown, { ScopedImage } from "./ScopedLibraryMarkdown";
+import LightweightSelect from "@/components/common/LightweightSelect";
+import NoteBubbleMenu from "./NoteBubbleMenu";
 // 白板依赖较重，只在真正打开涂鸦时加载。
 const NoteDoodle = lazy(() => import("./NoteDoodle").then((module) => ({ default: module.NoteDoodle })));
 import { hasMathDelimiter, loadKatexCss } from "@/lib/markdownPluginsLazy";
@@ -73,6 +75,8 @@ export default function NoteEditor(props: Props): React.JSX.Element {
   const [replace, setReplace] = useState("");
   const [assetItems, setAssetItems] = useState<Array<{ id: string; title: string; kind: string }>>([]);
   const [chosenItem, setChosenItem] = useState("");
+  // 格式条默认收起：正常打字时标题直接衔接正文，点 Aa 才展开块级工具。
+  const [showFormat, setShowFormat] = useState(false);
   const [pickingImages, setPickingImages] = useState(false);
   const [doodle, setDoodle] = useState<{ scene: string | null; replace: string | null } | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -327,8 +331,8 @@ export default function NoteEditor(props: Props): React.JSX.Element {
   const toolButton = (label: string, text: ReactNode, action: () => void, active?: boolean, disabled?: boolean) =>
     <button type="button" title={label} aria-label={label} aria-pressed={active} disabled={disabled}
       onMouseDown={(event) => event.preventDefault()} onClick={action}>{text}</button>;
-  const pickLanguage = (event: ChangeEvent<HTMLSelectElement>) =>
-    editor?.chain().focus().updateAttributes("codeBlock", { language: event.target.value.trim() || null }).run();
+  const pickLanguage = (language: string) =>
+    editor?.chain().focus().updateAttributes("codeBlock", { language: language.trim() || null }).run();
 
   return <div className="note-editor" onPasteCapture={transferImages} onDropCapture={transferImages}
     onDragOver={(event) => { if (!access.readOnly && event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
@@ -345,14 +349,20 @@ export default function NoteEditor(props: Props): React.JSX.Element {
       <button aria-pressed={actualMode === "preview"} onClick={() => { remember(); setMode("preview"); }}>预览</button>
     </div>
     {cannotRich && actualMode === "source" && <div className="note-status">这篇笔记包含原始 HTML 或扩展语法，已保留全部 Markdown。</div>}
-    {actualMode !== "preview" && <div className="note-format-bar" role="toolbar" aria-label="笔记格式">
+    {actualMode !== "preview" && <div className="note-format-toggle">
+      <button type="button" aria-pressed={showFormat} aria-label="格式栏" title="格式栏"
+        onClick={() => setShowFormat((previous) => !previous)}>Aa</button>
+    </div>}
+    {actualMode !== "preview" && showFormat && <div className="note-format-bar" role="toolbar" aria-label="笔记格式">
       {actualMode === "rich" && editor && toolbar && <>
         {toolButton("撤销", "↶", () => editor.chain().focus().undo().run(), undefined, !toolbar.undo)}
         {toolButton("重做", "↷", () => editor.chain().focus().redo().run(), undefined, !toolbar.redo)}
-        <select value={toolbar.heading} aria-label="段落或标题" onChange={(event) => {
-          const level = Number(event.target.value) as 0 | 1 | 2 | 3 | 4 | 5 | 6;
-          if (level) editor.chain().focus().setHeading({ level }).run(); else editor.chain().focus().setParagraph().run();
-        }}><option value={0}>正文</option>{[1, 2, 3, 4, 5, 6].map((level) => <option value={level} key={level}>标题 {level}</option>)}</select>
+        <LightweightSelect ariaLabel="段落或标题" value={String(toolbar.heading)} title="段落或标题"
+          onChange={(next) => {
+            const level = Number(next) as 0 | 1 | 2 | 3 | 4 | 5 | 6;
+            if (level) editor.chain().focus().setHeading({ level }).run(); else editor.chain().focus().setParagraph().run();
+          }}
+          options={[{ value: "0", label: "正文" }, ...[1, 2, 3, 4, 5, 6].map((level) => ({ value: String(level), label: `标题 ${level}` }))]} />
         {toolButton("粗体", <b>B</b>, () => editor.chain().focus().toggleBold().run(), toolbar.bold)}
         {toolButton("斜体", <i>I</i>, () => editor.chain().focus().toggleItalic().run(), toolbar.italic)}
         {toolButton("删除线", <s>S</s>, () => editor.chain().focus().toggleStrike().run(), toolbar.strike)}
@@ -362,21 +372,23 @@ export default function NoteEditor(props: Props): React.JSX.Element {
         {toolButton("任务列表", "☑", () => editor.chain().focus().toggleTaskList().run(), toolbar.task)}
         {toolButton("行内代码", "<>", () => editor.chain().focus().toggleCode().run(), toolbar.code)}
         {toolButton("代码块", "代码", () => editor.chain().focus().toggleCodeBlock().run(), toolbar.language !== null)}
-        {toolbar.language !== null && <select aria-label="代码语言" value={toolbar.language} onChange={pickLanguage}>
-          {Array.from(new Set(["", "text", "javascript", "typescript", "python", "bash", "json", "sql", "html", "css", "mermaid", toolbar.language])).map((lang) =>
-            <option value={lang} key={lang}>{lang || "语言"}</option>)}</select>}
+        {toolbar.language !== null && <LightweightSelect ariaLabel="代码语言" title="代码语言" value={toolbar.language}
+          onChange={pickLanguage}
+          options={Array.from(new Set(["", "text", "javascript", "typescript", "python", "bash", "json", "sql", "html", "css", "mermaid", toolbar.language])).map((lang) => ({ value: lang, label: lang || "语言" }))} />}
         {toolButton("表格", "▦", () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run())}
-        {toolbar.table && <select aria-label="编辑表格" value="" onChange={(event) => {
-          const chain = editor.chain().focus();
-          switch (event.target.value) {
-            case "row": chain.addRowAfter().run(); break;
-            case "col": chain.addColumnAfter().run(); break;
-            case "delrow": chain.deleteRow().run(); break;
-            case "delcol": chain.deleteColumn().run(); break;
-            case "deltable": chain.deleteTable().run(); break;
-          }
-        }}><option value="">编辑表格</option><option value="row">插入行</option><option value="col">插入列</option>
-          <option value="delrow">删除行</option><option value="delcol">删除列</option><option value="deltable">删除表格</option></select>}
+        {toolbar.table && <LightweightSelect ariaLabel="编辑表格" title="编辑表格" value=""
+          onChange={(next) => {
+            const chain = editor.chain().focus();
+            switch (next) {
+              case "row": chain.addRowAfter().run(); break;
+              case "col": chain.addColumnAfter().run(); break;
+              case "delrow": chain.deleteRow().run(); break;
+              case "delcol": chain.deleteColumn().run(); break;
+              case "deltable": chain.deleteTable().run(); break;
+            }
+          }}
+          options={[{ value: "", label: "编辑表格" }, { value: "row", label: "插入行" }, { value: "col", label: "插入列" },
+            { value: "delrow", label: "删除行" }, { value: "delcol", label: "删除列" }, { value: "deltable", label: "删除表格" }]} />}
       </>}
       {toolButton("插入链接或笔记引用", "链接", addLink)}
       {toolButton("插入图片", "图片", () => void pickImages(), undefined, pickingImages)}
@@ -388,9 +400,9 @@ export default function NoteEditor(props: Props): React.JSX.Element {
     {tool && <form className="note-inline-form" onSubmit={(event) => { event.preventDefault(); submitTool(); }}>
       <input autoFocus aria-label={tool.includes("Math") ? "LaTeX 公式" : "链接网址"} placeholder={tool.includes("Math") ? "LaTeX" : "https://"}
         value={toolValue} onChange={(event) => setToolValue(event.target.value)} />
-      {tool === "link" && <select aria-label="引用现有资料" value={chosenItem} onChange={(event) => setChosenItem(event.target.value)}>
-        <option value="">选择笔记或附件</option>{assetItems.map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}
-      </select>}
+      {tool === "link" && <LightweightSelect ariaLabel="引用现有资料" title="引用现有资料" value={chosenItem}
+        onChange={setChosenItem}
+        options={[{ value: "", label: "选择笔记或附件" }, ...assetItems.map((asset) => ({ value: asset.id, label: asset.title }))]} />}
       <button type="submit">插入</button><button type="button" onClick={() => setTool(null)}>取消</button>
     </form>}
     {searchOpen && actualMode !== "preview" && <form className="note-inline-form" onSubmit={(event) => { event.preventDefault(); moveToMatches(); }}>
@@ -408,7 +420,8 @@ export default function NoteEditor(props: Props): React.JSX.Element {
       void editDoodleAt(src);
     }}>
       {actualMode === "rich" && <EditorContent editor={editor} className="note-rich" />}
-      {actualMode === "source" && <textarea value={content} ref={input} spellCheck={false} aria-label="文档正文" placeholder="用 Markdown 写正文"
+      <NoteBubbleMenu editor={editor} />
+      {actualMode === "source" && <textarea value={content} ref={input} spellCheck={false} aria-label="文档正文" placeholder="写点什么…"
         onChange={(event) => props.onChange(event.target.value)} onScroll={remember}
         onSelect={(event) => {
           sourceCursor.current = { from: event.currentTarget.selectionStart, to: event.currentTarget.selectionEnd };

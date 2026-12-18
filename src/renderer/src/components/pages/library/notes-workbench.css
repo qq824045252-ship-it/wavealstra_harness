@@ -1,13 +1,16 @@
 .notes-workbench {
   --notes-bg: #fcfcfe;
   --notes-side: #f3f4f8;
-  --notes-list: #f9f9fc;
-  --notes-edge: #dfe1e9;
-  --notes-text: #252839;
-  --notes-muted: #62697c;
-  --notes-selected: #e7e8f9;
-  --notes-accent: #5147a8;
+  /* 列表比正文暗半档，用表面差分出层级，靠 1px 细线而非阴影。 */
+  --notes-list: #f7f7f8;
+  --notes-edge: #e2e3e8;
+  --notes-text: #1f2126;
+  --notes-muted: #6b6f79;
+  /* 选中态只给中性灰底，不给紫色，也不给每行下划线。 */
+  --notes-selected: rgba(0, 0, 0, 0.06);
+  --notes-accent: var(--accent, #3a3d45);
   --notes-paper: #fff;
+  --notes-canvas-width: 720px;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -26,12 +29,12 @@
 [data-theme="dark"] .notes-workbench {
   --notes-bg: #1d1e26;
   --notes-side: #23252e;
-  --notes-list: #20212a;
+  --notes-list: #1b1d24;
   --notes-edge: #373a49;
   --notes-text: #eaebf2;
-  --notes-muted: #abb1c3;
-  --notes-selected: #33334b;
-  --notes-accent: #bdb6ff;
+  --notes-muted: #a3a8b6;
+  --notes-selected: rgba(255, 255, 255, 0.08);
+  --notes-accent: var(--accent, #cfd2dc);
   --notes-paper: #272933;
 }
 .library-page--notes > .notes-workbench { height: 100%; min-height: 0; border-radius: 0; }
@@ -67,10 +70,12 @@
 .notes-top > strong { font-size: 14px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notes-top-actions, .note-document-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .notes-top-actions > button, .notes-top-actions > details, .note-document-actions { font-size: 12px; }
+/* 空态那一个主按钮也不上品牌色：中性描边即可，不抢正文。 */
 .notes-primary {
-  color: var(--notes-accent);
-  background: var(--notes-selected);
-  font-weight: 650;
+  color: var(--notes-text);
+  background: var(--notes-paper);
+  border: 1px solid var(--notes-edge);
+  font-weight: 600;
   font-size: 12px;
   display: inline-flex;
   gap: 5px;
@@ -129,10 +134,19 @@
 .notes-list-scroll { overflow: auto; min-height: 0; flex: 1; padding: 0 5px 8px; }
 .notes-list-row { display: flex; align-items: center; gap: 5px; border-radius: 6px; }
 .notes-list-row > input { margin-inline-start: 6px; }
-.notes-list-row .notes-list-item { display: flex; flex-direction: column; align-items: start; padding: 10px 8px; min-width: 0; flex: 1; gap: 4px; text-align: start; }
+.notes-list-row .notes-list-item { display: flex; flex-direction: column; align-items: start; padding: 10px 8px; min-width: 0; flex: 1; gap: 3px; text-align: start; }
 .notes-list[data-compact="true"] .notes-list-item { padding-block: 4px; gap: 0; }
 .notes-list-item > * { display: block; overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; }
-.notes-list-item > span { font-size: 13px; font-weight: 630; }
+.notes-list-item > .notes-row-title { font-size: 13.5px; font-weight: 600; }
+.notes-list-item > .notes-row-excerpt {
+  color: var(--notes-muted); font-size: 12.5px; line-height: 1.5;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal;
+}
+.notes-list[data-compact="true"] .notes-list-item > .notes-row-excerpt { display: none; }
+.notes-list-item > .notes-row-meta { display: flex; gap: 6px; align-items: center; font-size: 11px; color: var(--notes-muted); }
+.notes-row-meta > span { overflow: hidden; text-overflow: ellipsis; }
+.notes-row-tag { color: var(--notes-muted); }
+.notes-row-mark { flex: 0 0 auto; vertical-align: -2px; margin-inline-end: 3px; color: var(--notes-muted); }
 .notes-list-item small, .notes-muted, .note-save-status, .note-source time { color: var(--notes-muted); font-size: 12px; }
 .notes-empty { padding: 16px; color: var(--notes-muted); font-size: 13px; }
 .notes-empty-canvas { height: 100%; display: grid; place-content: center; justify-items: center; gap: 10px; }
@@ -143,7 +157,9 @@
 .notes-attachment header h2 { flex: 1; color: var(--notes-text); font-size: 19px; overflow-wrap: anywhere; }
 .notes-attachment img { object-fit: contain; max-width: 100%; max-height: 85%; }
 .note-document-header { min-width: 0; display: flex; flex-direction: column; padding: 8px 12px 4px; gap: 4px; }
-.notes-workbench .note-document-header > input { font-size: 21px; font-weight: 650; border: 0; background: transparent; width: 100%; }
+.notes-workbench .note-document-header > input { font-size: 26px; font-weight: 700; line-height: 1.3; border: 0; background: transparent; width: 100%; }
+.note-document-header, .note-editor-scroll > textarea { max-width: var(--notes-canvas-width); width: 100%; margin-inline: auto; }
+.note-document-header { padding: 28px clamp(24px, 5vw, 48px) 4px; }
 .note-save-status { margin-right: auto; white-space: nowrap; }
 .note-status, .note-source { font-size: 12px; display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 5px 12px; color: var(--notes-muted); overflow-wrap: anywhere; }
 .note-status[role="alert"] { color: var(--danger, #bd344a); }
@@ -167,13 +183,13 @@
   background: var(--notes-bg); padding: 14px 18px; font: 13px/1.65 ui-monospace, Consolas, monospace; outline: none;
 }
 .note-editor-scroll .md-doc, .note-rich .tiptap, .note-history > .md-doc {
-  max-width: 860px; margin: 0 auto; padding: 12px clamp(13px, 3vw, 32px) 26px;
-  font: 14px/1.68 system-ui, sans-serif; overflow-wrap: anywhere;
+  max-width: var(--notes-canvas-width); margin: 0 auto; padding: 4px clamp(24px, 5vw, 48px) 32vh;
+  font: 15.5px/1.75 system-ui, sans-serif; overflow-wrap: anywhere;
 }
 .note-rich, .note-rich .tiptap { min-height: 100%; }
 .note-rich .tiptap { outline: none; }
 .note-rich :where(h1, h2, h3, h4, h5, h6) { line-height: 1.25; margin: .85em 0 .4em; }
-.note-rich :where(p, ul, ol, pre, blockquote) { margin: .55em 0; }
+.note-rich :where(p, ul, ol, pre, blockquote) { margin: .85em 0; }
 .note-rich :where(ul, ol) { padding-inline-start: 22px; }
 .note-rich ul[data-type="taskList"] { list-style: none; padding-inline-start: 3px; }
 .note-rich ul[data-type="taskList"] > li { display: flex; align-items: baseline; gap: 7px; }
@@ -222,7 +238,8 @@
   --notes-edge: var(--border-subtle);
   --notes-text: var(--fg);
   --notes-muted: var(--fg-secondary);
-  --notes-selected: color-mix(in srgb, var(--accent) 12%, var(--surface-main));
+  /* 选中态用中性灰：把 accent 掺进选中底色会变成品牌色块，笔记列表不需要那种重量。 */
+  --notes-selected: color-mix(in srgb, var(--fg) 8%, var(--surface-main));
   --notes-accent: var(--accent);
   --notes-paper: var(--surface-elevated);
   flex: 1;
@@ -253,8 +270,7 @@
   overflow-anchor: none;
 }
 .notes-workbench--desktop .notes-list-row {
-  border-bottom: 1px solid var(--notes-edge);
-  border-radius: 3px;
+  border-radius: 6px;
 }
 .notes-workbench--desktop .notes-list-row .notes-list-item { min-height: 36px; }
 .notes-workbench--desktop .notes-list[data-compact="true"] .notes-list-item {
@@ -282,12 +298,12 @@
   --notes-muted: var(--fg-secondary);
   --notes-paper: var(--surface-elevated);
   --notes-edge: var(--border-subtle);
-  --notes-selected: color-mix(in srgb, var(--accent) 12%, var(--surface-sidebar));
+  --notes-selected: color-mix(in srgb, var(--fg) 8%, var(--surface-sidebar));
 }
-.notes-desktop-folders .notes-desktop-create { font-weight: 600; color: var(--accent); }
+.notes-desktop-folders .notes-desktop-create { font-weight: 600; color: var(--fg); }
 .notes-desktop-folders .notes-desktop-trash { margin-top: 7px; }
 .notes-desktop-folders .notes-tree-heading { padding-block: 7px 2px; }
-.notes-desktop-folders .notes-tree-row { position: relative; left: -4px; min-height: 32px; }
+.notes-desktop-folders .notes-tree-row { position: relative; min-height: 34px; }
 .notes-desktop-folders .notes-tree-row[data-selected="true"] { background: var(--notes-selected); }
 .notes-desktop-folders :is(.notes-tree-label, .notes-caret, .notes-folder-actions button, .notes-menu button, .notes-menu summary) {
   min-height: 26px;
@@ -331,4 +347,64 @@
 .note-doodle-fail {
   height: 100%; display: grid; place-content: center; justify-items: center; gap: 10px;
   color: var(--notes-muted); font-size: 13px;
+}
+
+/* 轻量下拉：替掉原生 select 的系统外观，视觉上只有文字 + 细箭头。 */
+.lightweight-select { position: relative; display: inline-flex; min-width: 0; }
+.lightweight-select-trigger {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 26px; padding: 2px 6px;
+  border: 1px solid transparent; border-radius: 5px; background: transparent;
+  color: inherit; font: inherit; text-align: start; cursor: pointer;
+}
+.lightweight-select-trigger:hover { background: var(--notes-selected, rgba(0, 0, 0, 0.06)); }
+.lightweight-select-trigger[aria-expanded="true"] { background: var(--notes-selected, rgba(0, 0, 0, 0.06)); }
+.lightweight-select-trigger > .lightweight-select-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lightweight-select-trigger > svg { flex: 0 0 auto; opacity: .55; }
+.lightweight-select-menu {
+  position: absolute; top: calc(100% + 4px); inset-inline-start: 0; z-index: 6;
+  min-width: 132px; max-height: 280px; overflow: auto; padding: 4px;
+  border: 1px solid var(--notes-edge, #e2e3e8); border-radius: 7px;
+  background: var(--notes-paper, #fff); box-shadow: 0 8px 20px rgba(15, 17, 21, .1);
+}
+.lightweight-select-option {
+  display: block; width: 100%; padding: 5px 7px; border: 0; border-radius: 5px;
+  background: transparent; color: inherit; font: inherit; text-align: start; white-space: nowrap; cursor: pointer;
+}
+.lightweight-select-option[data-active="true"], .lightweight-select-option:hover { background: var(--notes-selected, rgba(0, 0, 0, 0.06)); }
+.lightweight-select-option[aria-selected="true"] { font-weight: 600; }
+
+/* 选中文字浮出的极简气泡条：只有线性图标，不占版面。 */
+.note-bubble-menu {
+  display: inline-flex; align-items: center; gap: 1px; padding: 2px;
+  border: 1px solid var(--notes-edge, #e2e3e8); border-radius: 7px;
+  background: var(--notes-paper, #fff); box-shadow: 0 6px 18px rgba(15, 17, 21, .12);
+  visibility: visible; opacity: 1; z-index: 7;
+}
+.note-bubble-btn {
+  display: grid; place-items: center; width: 28px; height: 26px; padding: 0;
+  border: 0; border-radius: 5px; background: transparent; color: var(--notes-muted, #6b6f79); cursor: pointer;
+}
+.note-bubble-btn:hover, .note-bubble-btn[aria-pressed="true"] { background: var(--notes-selected, rgba(0, 0, 0, 0.06)); color: var(--notes-text, #1f2126); }
+
+/* 格式条默认收起，只留一个 Aa 入口。 */
+.note-format-toggle { display: flex; justify-content: flex-end; padding: 2px 10px 0; border: 0; }
+.note-format-toggle > button { min-height: 24px; padding: 1px 7px; font-size: 12px; color: var(--notes-muted); }
+
+/* 空笔记的起手式：灰字按钮，点一下填 3 行骨架。 */
+.note-starters { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 clamp(24px, 5vw, 48px) 42vh; max-width: var(--notes-canvas-width); margin-inline: auto; }
+.note-starters > button {
+  min-height: 26px; padding: 3px 9px; border: 1px dashed var(--notes-edge); border-radius: 6px;
+  background: transparent; color: var(--notes-muted); font-size: 12.5px; cursor: pointer;
+}
+.note-starters > button:hover { color: var(--notes-text); border-color: var(--notes-muted); }
+
+/* 对话回链：一行灰字，不做胶囊。 */
+.note-source--chat { justify-content: flex-start; }
+.note-source--chat > button { color: var(--notes-muted); background: transparent; border: 0; padding: 0; font-size: 12px; }
+.note-source--chat > button:hover { color: var(--notes-text); text-decoration: underline; }
+
+.notes-workbench :where(.notes-desktop-scope, .notes-desktop-folders) :where(.lightweight-select) { width: 100%; }
+.notes-workbench .notes-desktop-scope .lightweight-select-trigger {
+  width: 100%; justify-content: space-between; min-height: 28px; padding: 3px 6px;
+  border: 1px solid var(--notes-edge); border-radius: 5px; background: var(--notes-paper);
 }

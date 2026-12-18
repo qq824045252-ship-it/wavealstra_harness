@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 import type { LibraryScopedDeepSearchRequest, LibraryDeepSearchResult } from "@shared/library-ipc";
 import type { MaterialRetrievalMode, MaterialRetrievalScope } from "@shared/materialRetrieval";
 import { useAppStore } from "@/store/appStore";
+import LightweightSelect from "@/components/common/LightweightSelect";
 import "./material-retrieval-controls.css";
 
 const modeLabel: Record<MaterialRetrievalMode, string> = {
@@ -56,18 +57,19 @@ export function MaterialRetrievalRow({ scope, readOnly }: {
   return <div className="material-retrieval-setting">
     <label>
       <span>检索方式</span>
-      <select value={value ? value.override ?? "inherit" : ""} aria-describedby={description}
-        disabled={!value || busy || readOnly} onChange={(event) => {
-          const next = event.target.value;
+      <LightweightSelect ariaLabel="检索方式" title="检索方式" value={value ? value.override ?? "inherit" : ""}
+        disabled={!value || busy || readOnly}
+        onChange={(next) => {
           if (next === "inherit" || next === "keyword" || next === "hybrid") {
             void change(next === "inherit" ? null : next);
           }
-        }}>
-        {!value && <option value="">{!api || error ? "暂不可用" : "读取中…"}</option>}
-        <option value="inherit">继承上级设置</option>
-        <option value="keyword">{modeLabel.keyword}</option>
-        <option value="hybrid">{modeLabel.hybrid}</option>
-      </select>
+        }}
+        options={[
+          ...(!value ? [{ value: "", label: !api || error ? "暂不可用" : "读取中…" }] : []),
+          { value: "inherit", label: "继承上级设置" },
+          { value: "keyword", label: modeLabel.keyword },
+          { value: "hybrid", label: modeLabel.hybrid },
+        ]} />
     </label>
     <small id={description} role="status">{value && `当前生效 · ${modeLabel[value.effective]} · ${source}`}{readOnly && " · 已归档"}</small>
     {error && <small role="alert">{error}</small>}

@@ -3,6 +3,7 @@ import type { LibraryOwnerScope, LibrarySpaceDto } from "@shared/library-ipc";
 import { DesktopSectionSidebar, useDesktopNavigate, useDesktopSectionState, useDesktopShell } from "@/components/desktop/DesktopSection";
 import { libraryOwnerKey, libraryOwnerOf, type LibraryUnsavedGuard } from "@/lib/scopedLibrary";
 import { useAppStore } from "@/store/appStore";
+import LightweightSelect from "@/components/common/LightweightSelect";
 import ScopedLibraryManager from "./ScopedLibraryManager";
 import "@/styles/library.css";
 
@@ -96,8 +97,12 @@ export default function LibraryPage(): React.JSX.Element {
   const choices = spaces.map((space) => ({ scope: { type: "workspace" as const, workspaceId: space.id }, label: space.name }));
   const scopePicker = <label className="notes-desktop-scope">
     <span>笔记范围</span>
-    <select aria-label="笔记范围" value={activeKey} onChange={(event) => {
-      const key = event.target.value;
+    <LightweightSelect ariaLabel="笔记范围" title="笔记范围" value={activeKey} options={[
+      { value: "personal", label: "我的笔记" },
+      ...(activeKey !== "personal" && !choices.some((choice) => libraryOwnerKey(choice.scope) === activeKey)
+        ? [{ value: activeKey, label: destination?.name ?? "上次使用的笔记范围" }] : []),
+      ...choices.map((choice) => ({ value: libraryOwnerKey(choice.scope), label: choice.label })),
+    ]} onChange={(key) => {
       const next = key === "personal" ? personal : choices.find((choice) => libraryOwnerKey(choice.scope) === key)?.scope;
       if (!next) return;
       const apply = (): void => {
@@ -106,14 +111,7 @@ export default function LibraryPage(): React.JSX.Element {
       };
       if (navigate) void navigate(apply);
       else apply();
-    }}>
-      <option value="personal">我的笔记</option>
-      {activeKey !== "personal" && !choices.some((choice) => libraryOwnerKey(choice.scope) === activeKey)
-        && <option value={activeKey}>{destination?.name ?? "上次使用的笔记范围"}</option>}
-      {choices.length > 0 && <optgroup label="工作空间">
-        {choices.map((choice) => <option key={libraryOwnerKey(choice.scope)} value={libraryOwnerKey(choice.scope)}>{choice.label}</option>)}
-      </optgroup>}
-    </select>
+    }} />
   </label>;
   const opening = <>
     {desktop && <DesktopSectionSidebar title="笔记">{scopePicker}</DesktopSectionSidebar>}

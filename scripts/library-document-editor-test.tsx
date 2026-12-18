@@ -6,7 +6,7 @@ import type { Root } from "react-dom/client";
 import type { LibraryContentDto, LibraryItemDto } from "../src/shared/library-ipc";
 import type { ScopedLibraryOperations } from "../src/renderer/src/lib/scopedLibraryOperations";
 import { libraryDraftKey, readLibraryDraft } from "../src/renderer/src/lib/libraryDraft";
-import { useLibraryDocumentEditor } from "../src/renderer/src/components/pages/library/useLibraryDocumentEditor";
+import { DRAFT_DEBOUNCE_MS, useLibraryDocumentEditor } from "../src/renderer/src/components/pages/library/useLibraryDocumentEditor";
 
 const { window: testWindow, document: testDocument } = parseHTML("<html><body></body></html>");
 const entries = new Map<string, string>();
@@ -57,7 +57,14 @@ const makeAccess = (readOnly = false) => ({
   saveNote: (base: LibraryContentDto, title: string, content: string) => saveNote(base, title, content),
 }) as unknown as ScopedLibraryOperations;
 const render = async () => { await act(async () => { root.render(<Harness />); }); };
-const edits = async (content: string, title?: string) => { await act(async () => { editor.setDraft(content); if (title) editor.setTitle(title); }); };
+/** 等防抖窗口过去：草稿不是每键落盘，输入后要等一跳才写进 localStorage。 */
+const settleDraft = async () => {
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, DRAFT_DEBOUNCE_MS + 30)); });
+};
+const edits = async (content: string, title?: string) => {
+  await act(async () => { editor.setDraft(content); if (title) editor.setTitle(title); });
+  await settleDraft();
+};
 async function mount() {
   const { createRoot } = await import("react-dom/client");
   root = createRoot(testDocument.body.appendChild(testDocument.createElement("div")));
@@ -84,6 +91,14 @@ async function test(name: string, run: () => Promise<void>) {
   console.log(`PASS ${name}`);
 }
 async function main() {
+  await test("draft persistence is debounced instead of per keystroke", async () => {
+    await act(async () => { editor.setDraft("typed once"); });
+    assert.equal(readLibraryDraft(storage, key()), null, "按键当下不写 localStorage");
+    assert.equal(editor.dirty, true, "内存里的脏标记已经生效");
+    await settleDraft();
+    assert.equal(readLibraryDraft(storage, key())?.content, "typed once", "防抖窗口结束后落盘");
+    assert.equal(entries.size, 1, "一轮输入只落一次盘");
+  });
   await test("save persists title/body and withdraws only the saved draft", async () => {
     await edits("New body", "New title");
     assert.equal(readLibraryDraft(storage, key())?.content, "New body");

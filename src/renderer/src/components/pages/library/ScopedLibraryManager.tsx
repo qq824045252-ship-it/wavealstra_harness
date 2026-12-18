@@ -11,6 +11,7 @@ import {
 } from "@/lib/scopedLibrary";
 import { ScopedLibraryOperations } from "@/lib/scopedLibraryOperations";
 import UnsavedChangesDialog from "@/components/common/UnsavedChangesDialog";
+import LightweightSelect from "@/components/common/LightweightSelect";
 import LibraryDocumentView from "./LibraryDocumentView";
 import LargeLibraryFileView from "./LargeLibraryFileView";
 import ScopedLibraryDialog, { type ScopedLibraryCompose } from "./ScopedLibraryDialog";
@@ -266,13 +267,15 @@ function ScopedLibraryManagerBody(props: ScopedLibraryManagerProps): React.JSX.E
       : <>
         <div className="scoped-library-controls">
           {snapshot.spaces.length > 1 && !reference && <label className="scoped-library-location">资料位置
-            <select aria-label="资料位置" value={location.spaceId ?? ""} disabled={busy} onChange={(event) => setLocation({ spaceId: event.target.value, collectionId: null })}>
-              {snapshot.spaces.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}{scope.type === "personal" && entry.kind === "team" ? "（历史资料）" : ""}</option>)}
-            </select></label>}
+            <LightweightSelect ariaLabel="资料位置" title="资料位置" value={location.spaceId ?? ""} disabled={busy}
+              onChange={(next) => setLocation({ spaceId: next, collectionId: null })}
+              options={snapshot.spaces.map((entry) => ({ value: entry.id,
+                label: `${entry.name}${scope.type === "personal" && entry.kind === "team" ? "（历史资料）" : ""}` }))} /></label>}
           {props.searchQuery === undefined && <label className="scoped-library-search"><IconSearch size={14} /><input aria-label="搜索当前资料" placeholder="搜索当前资料" value={query} onChange={(event) => setQuery(event.target.value)} /></label>}
-          <select className="scoped-library-type" aria-label="资料类型" value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}>
-            {[['all', '全部类型'], ['markdown', '文档'], ['csv', '表格'], ['html', '页面'], ['office', '办公'], ['other', '其他']].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
+          <LightweightSelect ariaLabel="资料类型" title="资料类型" className="scoped-library-type" value={typeFilter}
+            onChange={setTypeFilter}
+            options={[["all", "全部类型"], ["markdown", "文档"], ["csv", "表格"], ["html", "页面"], ["office", "办公"], ["other", "其他"]]
+              .map(([value, label]) => ({ value, label }))} />
         </div>
         {policyScope && <MaterialRetrievalRow key={policyScope.id} scope={policyScope} readOnly={readOnly} />}
         {scope.type !== "personal" && <MaterialDeepSearch key={JSON.stringify(deepRequest)} request={deepRequest} onOpen={openEvidence} />}

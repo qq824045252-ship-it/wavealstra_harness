@@ -4,6 +4,9 @@ import { libraryOwnerKey, type LibraryUnsavedGuard } from "@/lib/scopedLibrary";
 import { clearLibraryDraft, libraryDraftKey, readLibraryDraft, syncLibraryDraft } from "@/lib/libraryDraft";
 import type { ScopedLibraryOperations } from "@/lib/scopedLibraryOperations";
 
+/** 草稿落盘防抖：打字期间不同步写 localStorage（测试直接引用这个值等待落盘）。 */
+export const DRAFT_DEBOUNCE_MS = 250;
+
 interface Options {
   itemId: string;
   access: ScopedLibraryOperations;
@@ -60,15 +63,34 @@ export function useLibraryDocumentEditor({ itemId, access, onSaved, onRegisterUn
     return () => { epoch.current += 1; };
   }, [access, autoSave, draftKey, itemId, storage]);
 
+  /** 草稿落盘只有一个写入点：250ms 防抖，切页/卸载时立即 flush。重复的两条同步写会卡住每次按键。 */
+  const persistDraft = useCallback((): boolean => {
+    const next = state.current;
+    if (!next.payload || access.readOnly) return false;
+    const retained = syncLibraryDraft(storage, draftKey, next.dirty ? {
+      title: next.title, content: next.draft,
+      baseUpdatedAt: autoSave ? draftBase.current ?? next.payload.item.updatedAt : next.payload.item.updatedAt,
+    } : null);
+    setDraftSaved(next.dirty && retained);
+    if (next.dirty && !retained) setNotice("草稿暂时无法保留，请先保存再离开。");
+    return retained;
+  }, [access.readOnly, autoSave, draftKey, storage]);
+  const persistRef = useRef(persistDraft);
+  persistRef.current = persistDraft;
+
   useEffect(() => {
     if (!currentPayload || access.readOnly) return;
-    const retained = syncLibraryDraft(storage, draftKey, dirty ? { title, content: draft,
-      baseUpdatedAt: autoSave ? draftBase.current ?? currentPayload.item.updatedAt : currentPayload.item.updatedAt } : null);
-    setDraftSaved(dirty && retained);
-    if (dirty && !retained) {
-      setNotice("草稿暂时无法保留，请先保存再离开。");
+    if (!dirty) {
+      // 不再改动时也要把旧草稿清掉（保存成功后由 save 清）。
+      persistRef.current();
+      return;
     }
-  }, [draftKey, currentPayload, title, draft, dirty, access.readOnly, storage, autoSave]);
+    const timer = window.setTimeout(() => { persistRef.current(); }, DRAFT_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [draftKey, currentPayload, title, draft, dirty, access.readOnly]);
+
+  // 卸载/切页前最后一次写入：防抖计时器不会在这个时机帮你。
+  useEffect(() => () => { persistRef.current(); }, []);
 
   useEffect(() => {
     if (!dirty) return;
@@ -173,13 +195,13 @@ export function useLibraryDocumentEditor({ itemId, access, onSaved, onRegisterUn
     if (autoSave) updateLocalDraft(state.current.title, value);
     setDraft(value);
   };
+  /** 只同步内存里的脏状态；落盘交给防抖写入点，避免每次按键都同步写 localStorage。 */
   function updateLocalDraft(nextTitle: string, nextContent: string): void {
     const base = state.current.payload;
     if (!base || access.readOnly) return;
     const dirty = nextTitle !== base.item.title || nextContent !== base.content;
     state.current = { payload: base, title: nextTitle, draft: nextContent, dirty };
-    setDraftSaved(syncLibraryDraft(storage, draftKey, dirty ? { title: nextTitle, content: nextContent,
-      baseUpdatedAt: draftBase.current ?? base.item.updatedAt } : null));
+    setDraftSaved(false);
   }
 
   return { payload: currentPayload, title, setTitle: autoSave ? changeTitle : setTitle, draft, setDraft: autoSave ? changeDraft : setDraft,

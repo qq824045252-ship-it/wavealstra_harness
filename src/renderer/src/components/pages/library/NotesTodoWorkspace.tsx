@@ -9,6 +9,7 @@ import {
 import { defaultSnoozeUntil, formatDue, formatTodoTime, isOpen, todoOriginLabel } from "@/lib/dotsTodoPresentation";
 import { dateInputToMs, msToDateInput } from "@/lib/projectPlanSchedule";
 import { IconCheck, IconClock, IconListTodo, IconSearch, IconX } from "@/components/common/icons";
+import LightweightSelect from "@/components/common/LightweightSelect";
 import "./NotesTodoWorkspace.css";
 
 type Filter = "all" | "open" | "overdue" | "done";
@@ -182,10 +183,9 @@ export default function NotesTodoWorkspace({ onOpenNote, onNotice }: {
       <header className="notes-todo-list-head">
         <strong>{FILTERS.find(entry => entry.id === filter)?.label}</strong>
         <span>{visible.length} 条</span>
-        <select aria-label="待办排序" value={sort} onChange={(event) => setSort(event.target.value as Sort)}>
-          <option value="recent">最近活动</option>
-          <option value="due">截止优先</option>
-        </select>
+        <LightweightSelect ariaLabel="待办排序" title="待办排序" value={sort}
+          onChange={(next) => setSort(next as Sort)}
+          options={[{ value: "recent", label: "最近活动" }, { value: "due", label: "截止优先" }]} />
       </header>
       <ul className="notes-todo-rows" aria-label="待办">
         {visible.map(todo => {
