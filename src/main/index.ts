@@ -145,6 +145,7 @@ import { armStartupReport, onStartupReport, startupMark, startupMarkEnabled } fr
 import { probeStartupPhase, startMainLoopProbe } from "./perf/MainLoopProbe";
 import { createTaskInteractionNotificationListener, publishTaskLifecycleNotification } from "./notification/TaskLifecycleNotifications";
 import { ExternalAgentRuntime } from "./external-agent/ExternalAgentRuntime";
+import { registerExternalAgentIpc } from "./external-agent/registerIpc";
 import { ExternalAgentIpc, type ExternalAgentId, type ExternalAgentPromptRequest, type ExternalAgentResolvePermissionRequest, type ExternalAgentSetConfigOptionRequest } from "../shared/external-agent";
 import { ConversationBranchService } from "./agent/ConversationBranchService";
 import { TaskWorkspaceBrancher } from "./task/TaskWorkspaceBrancher";
@@ -2525,6 +2526,14 @@ function registerIpc(): void {
     };
     return probeMaterialRetrieval(deps, target);
   });
+  /* ------------------- 外部 Agent（ACP Runtime） ------------------- */
+  // handler 体在 registerIpc.ts：那里能用 fake ipcMain 单测，不必启动 Electron。
+  registerExternalAgentIpc({
+    ipcMain,
+    getRuntime: () => externalAgentRuntime,
+    settings: agentService,
+  });
+
   ipcMain.handle(AnswerRoutingIpc.save, (_e, draft, version) => agentService.answerRouting.save(draft, version));
   ipcMain.handle(AnswerRoutingIpc.remove, (_e, id, revision) => agentService.answerRouting.remove(id, revision));
   ipcMain.handle(AnswerRoutingIpc.preview, (_e, query, projectId) => agentService.answerRouting.preview(query, projectId));
