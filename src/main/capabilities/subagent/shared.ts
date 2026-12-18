@@ -20,8 +20,30 @@ export interface MessageLike {
 export { MAX_PARALLEL_TASKS, MAX_CONCURRENCY };
 export const DEFAULT_TASK_TIMEOUT_MS = DEFAULT_SUBAGENT_TIMEOUT_MS;
 export const DEFAULT_CONFIRM_TOOLS = ["write", "edit"] as const;
+/**
+ * 单份报告的硬上限（未压缩前）。
+ */
 const PER_TASK_OUTPUT_CAP = 50 * 1024;
-const PER_PARALLEL_TOTAL_OUTPUT_CAP = 400 * 1024;
+
+/**
+ * 一次 tool result 装得下的字节数（外层上限）。
+ *
+ * 工具结果的截断由 Pi 负责（见 EvidenceBudget: "Pi owns tool-output truncation"）：
+ * `@earendil-works/pi-coding-agent` 编译产物 dist/core/tools/truncate.js 里
+ * DEFAULT_MAX_BYTES = 50KB、DEFAULT_MAX_LINES = 2000，先到者为准。超了不是「少一点」，
+ * 而是**保留开头、丢掉尾部整块**：8 路并行时后面几份报告连标题都到不了调用方
+ * （实测丢过 829 行 / 80,298 字节）。
+ *
+ * 所以并行总量必须自己封在 50KB × 0.8 = 40,960 字节以内，把其余空间留给 header、
+ * 索引表、分片标题与分隔符。这个数只在这里定义一次：调用方不再各自算预算。
+ */
+export const OUTER_TOOL_RESULT_BYTES_CAP = 50 * 1024;
+export const SUBAGENT_RESULT_TOTAL_BUDGET = Math.floor(OUTER_TOOL_RESULT_BYTES_CAP * 0.8);
+/** 单份正文的最低额度：再小就只剩一句「已截断」，不如把额度让给别人。 */
+export const MIN_SHARD_BODY_BYTES = 512;
+
+/** 模型解析来源：与 selection.ts 的 SubagentSelectionResult["modelSource"] 同源。 */
+export type SubagentModelSource = "invocation" | "role-map" | "parent" | "role" | "default" | "global";
 
 export interface SingleResult {
   agent: string;
@@ -39,6 +61,8 @@ export interface SingleResult {
   stderr: string;
   usage: import("../../../shared/subagent-model-config").SubagentUsage;
   model?: string;
+  /** 这个模型是「谁定的」：显式调用、角色别名还是默认链（溯源用，不改变解析优先级）。 */
+  modelSource?: SubagentModelSource;
   stopReason?: string;
   errorMessage?: string;
   step?: number;
@@ -94,6 +118,12 @@ export function buildSubagentIdLine(result: Pick<SingleResult, "subagentId" | "d
 }
 
 
+/** `role-map:fast` 这样的可读来源；没有 modelSource 时返回空串（旧结果不伪造来源）。 */
+export function modelSourceLabel(result: Pick<SingleResult, "modelSource" | "modelRole">): string {
+  if (!result.modelSource) return "";
+  return result.modelRole ? `${result.modelSource}:${result.modelRole}` : result.modelSource;
+}
+
 export function getResultOutput(result: SingleResult): string {
   // A run that produced text and then failed still carries that text in `messages`; dropping it
   // forced the caller to redo the whole task. Keep the error line first, then what was produced.
@@ -103,6 +133,8 @@ export function getResultOutput(result: SingleResult): string {
     : [result.errorMessage || result.stderr, produced ? `--- 失败前已产出的内容 ---\n${produced}` : ""].filter(Boolean).join("\n\n") || "(no output)";
   const evidence = [
     result.resolvedModel ? `Resolved model: ${result.resolvedModel}${result.resolvedThinking ? `; thinking: ${result.resolvedThinking}` : ""}` : "",
+    // 溯源：命中角色别名时写成 source: role-map:fast，调用方不必再猜 roles.fast 有没有生效。
+    modelSourceLabel(result) ? `Model source: ${modelSourceLabel(result)}` : "",
     result.model ? `Observed model: ${result.model}` : "",
     result.timeoutMs ? `Run time limit: ${result.timeoutMs / 1000}s (${result.timeoutSource})` : "",
     result.workspace?.kind === "worktree"
@@ -130,18 +162,23 @@ export function getFinalOutput(messages: MessageLike[]): string {
   return "";
 }
 
-/** 单次 parallel 调用的每任务输出上限：总量封顶后按任务数均分，任务少时保持 50KB。 */
+/** 单次 parallel 调用的每任务输出上限：总预算封顶后按任务数均分。 */
 export function parallelPerTaskOutputCap(taskCount: number): number {
-  if (!Number.isFinite(taskCount) || taskCount <= 0) return PER_TASK_OUTPUT_CAP;
-  return Math.max(2 * 1024, Math.min(PER_TASK_OUTPUT_CAP, Math.floor(PER_PARALLEL_TOTAL_OUTPUT_CAP / taskCount)));
+  if (!Number.isFinite(taskCount) || taskCount <= 0) return Math.min(PER_TASK_OUTPUT_CAP, SUBAGENT_RESULT_TOTAL_BUDGET);
+  const shared = Math.floor(SUBAGENT_RESULT_TOTAL_BUDGET / taskCount);
+  return Math.max(MIN_SHARD_BODY_BYTES, Math.min(PER_TASK_OUTPUT_CAP, shared));
 }
 
-export function truncateParallelOutput(output: string, cap = PER_TASK_OUTPUT_CAP): string {
+export function truncateParallelOutput(output: string, cap = PER_TASK_OUTPUT_CAP, hintLines: string[] = []): string {
   const byteLength = Buffer.byteLength(output, "utf8");
   if (byteLength <= cap) return output;
   let truncated = output.slice(0, cap);
   while (Buffer.byteLength(truncated, "utf8") > cap) truncated = truncated.slice(0, -1);
-  return `${truncated}\n\n[Output truncated: ${byteLength - Buffer.byteLength(truncated, "utf8")} bytes omitted. Full output preserved in tool details.]`;
+  const omitted = byteLength - Buffer.byteLength(truncated, "utf8");
+  const notice = `\n\n[Output truncated: ${omitted} bytes omitted. Full output preserved in tool details.]`;
+  // 回查提示写成 `>` 行，和 id/name 行走同一条文本桥，不会污染正文段落。
+  const hints = hintLines.length ? `\n${hintLines.map(line => `> ${line}`).join("\n")}` : "";
+  return `${truncated}${notice}${hints}`;
 }
 
 

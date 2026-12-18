@@ -99,7 +99,8 @@ export default function SubagentSettingsTab(): React.JSX.Element {
               {modelInvalid && config?.defaultModel && <option value={config.defaultModel}>不可用 · {config.defaultModel}</option>}
               {selectableModels.map((model) => <option key={model.id} value={model.id}>{modelOptionLabel(model)}</option>)}
             </select>
-            <small>角色配置中指定的模型仍会优先使用。默认模型不限制可选范围；如需限制，请在下方执行限制中设置。</small>
+            {/* 优先级写清楚，避免把 defaultModel 理解成"角色别名会插队"：角色只在调用方显式传名字时生效。 */}
+            <small>未指定模型时用这里的默认模型；只有调用方显式传角色名（如 fast）才按 subagent.json 的角色候选解析。默认模型不限制可选范围；如需限制，请在下方执行限制中设置。</small>
           </label>
           <div className="models-usage-field">
             <span>子代理思考偏好</span>

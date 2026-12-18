@@ -303,6 +303,14 @@ export const WORKING_ARTIFACT_ALLOW_DEFAULT: string[] = [];
 export const CODING_ARTIFACT_DENY_DEFAULT: string[] = [];
 export const CODING_ARTIFACT_ALLOW_DEFAULT: string[] = [];
 
+/**
+ * 各模式的出厂产物黑名单 —— 主进程建种子（mode-defaults）与设置页「填入出厂默认」共用这一份。
+ * 唯一在用的模式（general）沿用办公期那份 deny：它决定了什么产物不能直接打开。
+ */
+export function factoryArtifactDeny(mode: WelcomeMode): string[] {
+  return mode === "coding" ? CODING_ARTIFACT_DENY_DEFAULT : WORKING_ARTIFACT_DENY_DEFAULT;
+}
+
 export interface ModeSceneChip {
   label: string;
   prompt: string;

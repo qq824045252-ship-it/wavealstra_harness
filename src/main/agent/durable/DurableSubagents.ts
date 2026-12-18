@@ -36,9 +36,10 @@ import { normalizeThinking } from "../../capabilities/subagent/config";
 import { assertGitIsolationAllowed, repositoryAllowsGitIsolation, prepareSubagentWorkspace, type PreparedSubagentWorkspace } from "../../capabilities/subagent/worktree";
 import {
   getResultOutput, isFailedResult, ListParams, loadHostDefaults, loadSubagentConfig,
-  parallelPerTaskOutputCap, resolveParallelLimits, resultOutcome, SteerParams, SubagentParams, truncateParallelOutput,
+  resolveParallelLimits, resultOutcome, SteerParams, SubagentParams,
   type SingleResult, type SubagentConfig,
 } from "../../capabilities/subagent/shared";
+import { assembleSubagentResult, type ResultShard } from "../../capabilities/subagent/result-text";
 
 type Invocation = Static<typeof SubagentParams>;
 type Item = NonNullable<Invocation["tasks"]>[number];
@@ -418,17 +419,24 @@ export function createDurableSubagentTools(options: DurableSubagentOptions): Too
       const clean = outcomes.filter(outcome => outcome === "completed").length;
       const blocked = outcomes.filter(outcome => outcome === "blocked").length;
       const rejectedCount = outcomes.filter(outcome => outcome === "rejected").length;
-      const cap = parallelPerTaskOutputCap(completed.length);
-      const summaries = completed.map(result => {
+      // 每份的身份与正文分成两段：索引表先落盘（外层截断只会砍尾部），正文再按预算均分。
+      const shards: ResultShard[] = completed.map(result => {
         const outcome = resultOutcome(result);
-        const status = outcome === "failed"
-          ? `failed${result.stopReason && result.stopReason !== "end" ? ` (${result.stopReason})` : ""}`
-          : outcome;
-        const nameLine = result.displayName && result.subagentId ? `\n> subagent-name: ${result.displayName}` : "";
-        const heading = dispatch.mode === "chain" && result.step
-          ? `Step ${result.step}: [${result.agent}] ${status} (id: ${result.subagentId})`
-          : `### [${result.agent}] ${status} (id: ${result.subagentId})`;
-        return `${heading}${nameLine}\n\n${truncateParallelOutput(getResultOutput(result), cap)}`;
+        return {
+          agent: result.agent,
+          status: outcome === "failed"
+            ? `failed${result.stopReason && result.stopReason !== "end" ? ` (${result.stopReason})` : ""}`
+            : outcome,
+          subagentId: result.subagentId,
+          displayName: result.displayName,
+          nativeConversationId: result.nativeConversationId,
+          resolvedModel: result.resolvedModel,
+          modelSource: result.modelSource,
+          modelRole: result.modelRole,
+          // 只有链式才有 step；并行分片不带 step，标题保持 `### [agent] …` 形态。
+          step: dispatch.mode === "chain" ? result.step : undefined,
+          body: getResultOutput(result),
+        };
       });
       // N-2: `x/y succeeded` used to count a shard whose writes were all blocked, which read as success
       // even though its content never landed. `succeeded` now counts clean completions only; blocked,
@@ -451,7 +459,12 @@ export function createDurableSubagentTools(options: DurableSubagentOptions): Too
       const stopped = dispatch.mode === "chain" && last && lastOutcome !== "completed" && completed.length < items.length
         ? `\n\nChain stopped at step ${last.step ?? completed.length} (${last.agent}): ${lastOutcome === "rejected" ? "the step was rejected before start" : "the step failed"}.`
         : "";
-      const text = `${header}${summaries.join("\n\n---\n\n")}${stopped}`;
+      const text = assembleSubagentResult(shards, {
+        header,
+        stopped,
+        // 溢写目录按任务分桶；只读环境写失败时 assembler 会退回 nativeConversationId 提示。
+        taskId: options.taskId,
+      });
       return { output: [{ type: "text", text }], isError: outcomes.some(outcome => outcome !== "completed"),
         details: detailsOf() };
     },
@@ -842,6 +855,7 @@ async function runChild(item: PlannedChild, dispatch: Dispatch, api: ToolExecuti
     subagentId: item.id, displayName: item.displayName, status: "running", exitCode: -1, messages: [], stderr: "",
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 },
     model: item.selection.model, resolvedModel: item.selection.model, resolvedThinking: item.selection.thinking ?? undefined,
+    modelSource: item.selection.modelSource,
     diagnostics: diagnostics.length ? diagnostics : item.selection.diagnostics, isolationNote,
     modelRole: item.selection.modelRole, roleCandidates: item.selection.roleCandidates,
     ...dispatch.timeout, workspace, ...(dispatch.mode === "chain" ? { step: item.index + 1 } : {}) });

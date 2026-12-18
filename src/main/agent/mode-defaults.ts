@@ -1,8 +1,9 @@
 import type { ModeBlockId, ModePolicyDto, WelcomeMode } from "../../shared/mode-profile";
 import {
+  ACTIVE_WELCOME_MODE,
   MYBUDDY_GUIDE_SKILL_ID,
-  WORKING_ARTIFACT_DENY_DEFAULT,
   emptyModePolicy,
+  factoryArtifactDeny,
 } from "../../shared/mode-profile";
 
 export interface ModeSeed {
@@ -34,7 +35,7 @@ const singleModePolicy: ModePolicyDto = {
   artifactPolicy: {
     mode: "hard",
     allow: [],
-    deny: [...WORKING_ARTIFACT_DENY_DEFAULT],
+    deny: [...factoryArtifactDeny(ACTIVE_WELCOME_MODE)],
   },
   recommendedExpertIds: [],
   scenes: [],

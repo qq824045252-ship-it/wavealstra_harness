@@ -20,9 +20,10 @@ import {
   MODE_BLOCK_IDS,
   MODE_BLOCK_LABELS,
   MYBUDDY_GUIDE_SKILL_ID,
+  ACTIVE_WELCOME_MODE,
   WELCOME_MODE_LABELS,
   WELCOME_MODES,
-  WORKING_ARTIFACT_DENY_DEFAULT,
+  factoryArtifactDeny,
   emptyModePolicy,
   normalizeArtifactExtension,
 } from "@shared/mode-profile";
@@ -286,7 +287,7 @@ function ArtifactPolicyEditor({
   /** 填入当前模式出厂默认（只改对应侧，不动另一侧） */
   const fillSeedSide = (side: ArtifactAccessSubTab): void => {
     if (side === "deny") {
-      const seed = mode === "working" ? WORKING_ARTIFACT_DENY_DEFAULT : [];
+      const seed = factoryArtifactDeny(mode);
       const seedSet = new Set(seed);
       onChange({
         ...value,
@@ -946,7 +947,8 @@ function PresetEditor({
 }
 
 export default function ModesTab(): React.JSX.Element {
-  const [mode, setMode] = useState<WelcomeMode>("working");
+  // 唯一在用的模式只能从 ACTIVE_WELCOME_MODE 起步：写死历史 id 会让 profile.id === mode 恒假，整页空白。
+  const [mode, setMode] = useState<WelcomeMode>(ACTIVE_WELCOME_MODE);
   const [pane, setPane] = useState<EditPane>("goal");
   const [profile, setProfile] = useState<ModeProfileDto | null>(null);
   const visiblePresetCount = (profile?.policy.presets ?? []).length;
