@@ -9,7 +9,8 @@ export interface DiscoverySchedule {
 export interface RssSubscription { id: string; name: string; url: string; enabled: boolean; schedule: DiscoverySchedule }
 export interface DreamTag { id: string; name: string; query: string; enabled: boolean }
 export interface DreamSettings { enabled: boolean; useMemory: boolean; schedule: DiscoverySchedule; tags: DreamTag[] }
-export interface DiscoveryItem { title: string; url: string; summary?: string }
+/** 订阅条目：publishedAt 是 ISO 时间，卡片/对话的「发布时间」都从它派生。 */
+export interface DiscoveryItem { title: string; url: string; summary?: string; publishedAt?: string }
 export interface DiscoveryStatus {
   checkedAt?: number;
   nextAt?: number;
@@ -39,6 +40,19 @@ export function isDotsDiscoveryScheduleStalled(
 }
 
 export const DotsDiscoveryIpc = { status: "dots-discovery:status", run: "dots-discovery:run", suggestTags: "dots-discovery:suggest-tags" } as const;
+
+/**
+ * ISO 发布时间 → 卡片上的本地可读标签（`12月5日 08:30`）。
+ * 时间戳是给模型看的，卡片给用户看，两处都从同一个字段派生，别各写一套格式化。
+ */
+export function publishedLabel(iso?: string): string | undefined {
+  if (!iso) return undefined;
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return undefined;
+  const clock = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  // 手拼「12月5日」而不是依赖 toLocaleDateString：不同 ICU/时区下可能给 `12/5` 或英文月份。
+  return `${date.getMonth() + 1}月${date.getDate()}日 ${clock}`;
+}
 
 export function discoveryUrl(value: string, base?: string): string | undefined {
   if (value.length > 2048) return;

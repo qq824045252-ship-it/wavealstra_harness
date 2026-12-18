@@ -10,7 +10,8 @@ import { parseDotsRss } from "../src/main/dots/DotsRss";
 const at = (hours: number, minutes = 0) => new Date(2026, 10, 24, hours, minutes).getTime();
 const base = "https://news.example.test/feed";
 const rssDoc = (entries: string) => `<rss version="2.0"><channel><title>Updates</title>${entries}</channel></rss>`;
-const item = (id: string, title: string) => `<item><title>${title}</title><guid>${id}</guid><link>/news/${id}</link><description><![CDATA[<p>摘要-${id}</p>]]></description></item>`;
+const item = (id: string, title: string) => `<item><title>${title}</title><guid>${id}</guid><link>/news/${id}</link>`
+  + `<description><![CDATA[<p>摘要-${id}</p>]]></description><pubDate>Fri, 05 Dec 2026 08:30:00 GMT</pubDate></item>`;
 assert.deepEqual(parseDotsRss(rssDoc(item("alpha", "Alpha &amp; Beta")), base).map(({ title, url }) => ({ title, url })),
   [{ title: "Alpha & Beta", url: "https://news.example.test/news/alpha" }]);
 assert.deepEqual(parseDotsRss(`<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>new</id><title>Atom item</title><link href="/atom"/></entry></feed>`, base)
@@ -25,6 +26,11 @@ assert.equal(parseDotsRss(`<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>
   + `<summary type="html">&lt;b&gt;原子摘要&lt;/b&gt;</summary></entry></feed>`, base)[0]?.summary, "原子摘要");
 assert.equal(parseDotsRss(rssDoc('<item><title>只有标题</title><link>/news/plain</link><guid>plain</guid></item>'), base)[0]?.summary, undefined,
   "源本身没给正文时不要编造摘要");
+assert.equal(parseDotsRss(rssDoc(item("alpha", "Alpha")), base)[0]?.publishedAt, "2026-12-05T08:30:00.000Z",
+  "RSS 的 pubDate 收敛成 ISO，卡片与对话的发布时间都从它派生");
+assert.equal(parseDotsRss(`<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>p</id><title>Atom 时间</title>`
+  + `<link href="/atom-time"/><updated>2026-12-04T21:15:00Z</updated></entry></feed>`, base)[0]?.publishedAt, "2026-12-04T21:15:00.000Z",
+  "Atom 的 updated 同样收敛成 ISO");
 assert.throws(() => parseDotsRss('<!DOCTYPE rss [<!ENTITY x SYSTEM "file:///fixture">]><rss/>', base), /XML 声明/);
 assert.deepEqual(parseDotsRss(rssDoc('<item><title>Unsafe</title><link>javascript:alert(1)</link></item>'), base), []);
 
@@ -81,6 +87,9 @@ try {
   // 模型看到的回执是 JSON 文本，按序列化后的形状断言。
   const receipt = JSON.parse(JSON.stringify(await host.readRss(undefined, new AbortController().signal)));
   assert.equal(receipt.feeds[0]?.items[0]?.summary, "摘要-old", "读取回执要带上订阅正文摘要");
+  assert.equal(receipt.feeds[0]?.items[0]?.publishedAt, "2026-12-05T08:30:00.000Z", "读取回执带上发布时间戳");
+  assert.equal(receipt.card?.kind, "rss", "对话读取回执带固定卡片");
+  assert.ok(receipt.card?.entries?.[0]?.publishedLabel, "卡片带本地可读发布时间");
   assert.equal(receipt.feeds[0]?.items[0]?.title, "既有内容");
   assert.equal(isDotsDiscoveryScheduleStalled(rss[1].schedule, host.status().rss.instant, false, at(8, 15)), false);
   assert.equal(isDotsDiscoveryScheduleStalled(rss[1].schedule, host.status().rss.instant, false, at(8, 16)), true);

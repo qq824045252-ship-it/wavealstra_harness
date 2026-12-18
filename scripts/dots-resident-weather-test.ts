@@ -19,7 +19,7 @@ const hourly = Array.from({ length: 24 }, (_, index) => ({
 }));
 
 const payload = {
-  current: { temperature_2m: 22, apparent_temperature: 21, weather_code: 1, wind_speed_10m: 8, precipitation_probability: 12 },
+  current: { temperature_2m: 22, apparent_temperature: 21, weather_code: 1, wind_speed_10m: 8, precipitation_probability: 12, relative_humidity_2m: 46 },
   hourly: { time: hourly.map(item => item.at), temperature_2m: hourly.map(item => item.temperatureC),
     precipitation_probability: hourly.map(item => item.precipitationChance), wind_speed_10m: hourly.map(item => item.windKmh) },
   daily: { temperature_2m_max: [36], temperature_2m_min: [4] },
@@ -60,6 +60,19 @@ const read = await resident().read("hz", new AbortController().signal) as { citi
 check("对话读取返回城市快照与预警", read.cities[0]?.current === 22 && (read.cities[0]?.alerts?.length ?? 0) === 4);
 const readByName = await resident().read(" 杭州 ", new AbortController().signal) as { cities: Array<{ city?: string; current?: number }> };
 check("对话读取支持按城市名称匹配", readByName.cities.length === 1 && readByName.cities[0]?.city === "杭州" && readByName.cities[0]?.current === 22);
+
+// 明细要够用：湿度、完整 24 小时逐时数组，以及给渲染层的同一张天气卡。
+const detail = await resident().read("hz", new AbortController().signal) as { cities: Array<{ humidityPct?: number;
+  next24h?: Array<{ at: string; c: number; rain: number; wind: number }> }>; card?: { kind: string; humidityPct?: number; hourlyTempsC?: number[] } };
+check("对话读取带湿度", detail.cities[0]?.humidityPct === 46);
+check("对话读取返回完整 24 小时逐时数组", detail.cities[0]?.next24h?.length === 24);
+check("逐时数组带风力，不只温度与降水", detail.cities[0]?.next24h?.[10]?.wind === 62);
+check("对话读取回执带天气卡（含湿度）", detail.card?.kind === "weather" && detail.card.humidityPct === 46);
+check("卡片逐时曲线是 8 个采样点", detail.card?.hourlyTempsC?.length === 8);
+
+// 设置页「立即测试」复用同一张卡，不另外投递。
+const selfTestCard = await resident().selfTest({ targetId: "hz" });
+check("自检回执带同一张天气卡", selfTestCard.card?.kind === "weather" && selfTestCard.card.city === "杭州");
 
 const offline = new WeatherResident({ settings: () => settings,
   fetchJson: async () => { throw new Error("天气服务返回 HTTP 503。"); } });

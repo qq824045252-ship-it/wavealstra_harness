@@ -30,6 +30,13 @@ const selfTest = await resident().selfTest();
 check("自检只读：没有写台账", selfTest.status === "pass" && writes.length === 0);
 check("自检列出 30 天内的条目", (selfTest.samples?.length ?? 0) === 2);
 check("自检明确说明只读", selfTest.checks.some(item => item.name === "只读" && item.ok));
+check("自检回执带到期台账卡", selfTest.card?.kind === "expiry_ledger" && (selfTest.card.items.length ?? 0) === 2);
+
+const read = await resident().read() as { items: Array<{ title: string; dueDate?: string; daysLeft: number }>;
+  card?: { kind: string; items: Array<{ dueDateLabel: string }> } };
+check("对话读取同时给时间戳与可读日期", read.items.length > 0 && /\d{4}\/\d{1,2}\/\d{1,2}|\d{4}-\d{1,2}-\d{1,2}/.test(read.items[0]!.dueDate ?? ""));
+check("对话读取回执带到期台账卡", read.card?.kind === "expiry_ledger" && (read.card.items.length ?? 0) > 0
+  && Boolean(read.card.items[0]!.dueDateLabel));
 
 const due = resident().due();
 check("30 天梯度命中", due.some(item => item.row.id === "r1" && item.stage === 30));

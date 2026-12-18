@@ -4,6 +4,8 @@ import type { DotsSettings, DotsResidentSourceId } from "../../shared/dots-setti
 import type {
   DotsResidentTestCheck, DotsResidentTestRequest, DotsResidentTestResult, DotsResidentTestSample,
 } from "../../shared/dots-resident-test";
+import type { DotsResidentCard } from "../../shared/dots-resident-card";
+import { discoveryUrl, publishedLabel } from "../../shared/dots-discovery";
 import { dotsResidentEnabled } from "./DotsResidentExtension";
 import type { DotsGoogleReads } from "./DotsGoogleReads";
 import type { DotsDiscovery } from "./DotsDiscovery";
@@ -34,6 +36,8 @@ export interface DotsResidentSelfTestOutcome {
   checks: DotsResidentTestCheck[];
   samples?: DotsResidentTestSample[];
   remediation?: string;
+  /** 与推送/对话同构的卡片：设置页「立即测试」内联预览，不走投递。 */
+  card?: DotsResidentCard;
 }
 
 export interface DotsResidentCapability {
@@ -146,6 +150,7 @@ export class DotsResidentRegistry {
         checks: outcome.checks,
         samples: (outcome.samples ?? []).slice(0, sampleLimit),
         ...(outcome.remediation ? { remediation: outcome.remediation } : {}),
+        ...(outcome.card ? { card: outcome.card } : {}),
       };
     } catch (error) {
       const timedOut = controller.signal.aborted;
@@ -246,7 +251,7 @@ export class DotsResidentRegistry {
       const settings = this.dependencies.settings();
       const enabled = expectationEnabled(settings, "rss");
       const result = await this.dependencies.discovery.readRss(request.targetId, signal) as {
-        feeds: Array<{ name: string; items?: Array<{ title?: string; summary?: string; url?: string }>; message?: string }>;
+        feeds: Array<{ name: string; items?: Array<{ title?: string; summary?: string; url?: string; publishedAt?: string }>; message?: string }>;
       };
       const feeds = result.feeds ?? [];
       const items = feeds.flatMap(feed => feed.items ?? []);
@@ -261,6 +266,14 @@ export class DotsResidentRegistry {
       const samples = titled.slice(0, sampleLimit).map(item => ({ title: clean(item.title, "无标题"),
         ...(item.summary ? { subtitle: clean(item.summary, "").slice(0, 160) } : {}), ...(item.url ? { url: item.url } : {}) }));
       const failed = !enabled.ok || !feeds.length || (!titled.length && feeds.every(feed => feed.message));
+      // 卡片跟对话/推送同一套条目：设置页「立即测试」能直接看见真的会渲染成什么样。
+      const cardEntries = titled.flatMap(item => {
+        const url = item.url && discoveryUrl(item.url);
+        const name = feeds.find(feed => (feed.items ?? []).some(row => row.title === item.title))?.name ?? feeds[0]?.name ?? "RSS";
+        return url ? [{ title: clean(item.title, "无标题"), source: name, url,
+          ...(item.publishedAt ? { publishedLabel: publishedLabel(item.publishedAt) } : {}),
+          ...(item.summary ? { summary: clean(item.summary, "").slice(0, 160) } : {}) }] : [];
+      }).slice(0, 6);
       return {
         status: failed ? "fail" : titled.length ? "pass" : "warn",
         summary: failed
@@ -268,6 +281,7 @@ export class DotsResidentRegistry {
           : titled.length ? `读到 ${titled.length} 条真实文章。` : "订阅可以访问，暂时没有新条目。",
         checks,
         samples,
+        ...(cardEntries.length ? { card: { kind: "rss", totalNew: titled.length, entries: cardEntries } as const } : {}),
         ...(failed ? { remediation: enabled.ok
           ? "检查订阅地址是否仍返回 RSS/Atom；部分站点会拦截程序访问，可在浏览器里确认后再试。"
           : "在 Dots 设置 → 常驻能力里打开这一项后重试。" } : {}),

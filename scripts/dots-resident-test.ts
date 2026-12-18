@@ -10,6 +10,7 @@
  * - 推送正文带标题 + 摘要，和 Dream 同口径。
  */
 import assert from "node:assert/strict";
+import { extractDotsCardFromMarkdown } from "../src/shared/dots-resident-card";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,12 +35,15 @@ interface CapturedTool {
   description?: string;
   execute: (id: string, input: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>;
 }
+/** 带固定卡片的 RSS 回执：与真实 DotsDiscovery.readRss 同形状。 */
+const rssCard = { kind: "rss" as const, totalNew: 1,
+  entries: [{ title: "今日三条", source: "早报", url: "https://news.example.test/a", publishedLabel: "12月5日 08:30" }] };
 function residentTool(reads: { rss?: number; mail?: number; explore?: number; dream?: number }) {
   let tool: CapturedTool | undefined;
   const services = {
     google: { read: async () => { reads.mail = (reads.mail ?? 0) + 1; return { accounts: [] }; } },
     discovery: {
-      readRss: async () => { reads.rss = (reads.rss ?? 0) + 1; return { feeds: [{ name: "早报", items: [{ title: "今日三条" }] }] }; },
+      readRss: async () => { reads.rss = (reads.rss ?? 0) + 1; return { feeds: [{ name: "早报", items: [{ title: "今日三条" }] }], card: rssCard }; },
       exploreDream: async () => { reads.explore = (reads.explore ?? 0) + 1; return { items: [] }; },
       readDream: () => { reads.dream = (reads.dream ?? 0) + 1; return { items: [] }; },
     },
@@ -62,6 +66,16 @@ function run(text: string, input: Record<string, unknown>, inputId = "user-messa
     context: { abortSignal: signal } as never,
     foregroundInputs: [{ id: inputId, text, entryId: 1 }],
   }, () => tool.execute("call", input, signal));
+}
+
+console.log("== 0) 回执卡片透传 ==");
+{
+  const result = await run("今天有什么新内容", { source: "rss", __reads: {} }) as { content?: Array<{ text?: string }>; details?: unknown };
+  const text = result.content?.map(block => block.text ?? "").join("") ?? "";
+  check("模型读的回执带隐藏卡片标记", text.includes("<!--dots-card:") && text.includes('"kind":"rss"'));
+  check("卡片负载不重复塞进模型读的正文", !text.split("<!--dots-card:")[0]!.includes('"kind":"rss"'));
+  check("工具 details 保留卡片给下游", Boolean((result.details as { card?: unknown } | undefined)?.card));
+  check("隐藏标记可以被渲染层解析回卡片", Boolean(extractDotsCardFromMarkdown(text).card));
 }
 
 console.log("== 1) 死正则解绑 ==");
@@ -110,7 +124,9 @@ console.log("== 1b) 回执是素材，不是成品 ==");
   const text = result.content[0]!.text;
   check("回执带宿主注：只作素材，附该来源的默认答题重点",
     text.startsWith("（宿主注：RSS 订阅的原始回执，只作素材，不要整段转述。") && text.includes("默认先说哪条值得点开"));
-  check("宿主注不吞掉原始数据", text.endsWith(JSON.stringify(result.details)));
+  // 卡片是给渲染层的负载：正文放数据（不带 card），末尾只附隐藏标记。
+  const { card: _card, ...payload } = result.details as Record<string, unknown>;
+  check("宿主注不吞掉原始数据", text.includes(JSON.stringify(payload)));
 }
 
 console.log("== 2) RSS 标题提取 ==");
@@ -202,6 +218,13 @@ console.log("== 4) 常驻能力自检注册表 ==");
   const emptyRss = await registry({ readRss: async () => ({ feeds: [{ name: "早报", items: [] }] }) }).test({ capabilityId: "rss" });
   check("rss 订阅可访问但没有条目 → warn", emptyRss.status === "warn");
 
+  // RSS 自检回执带与对话同构的卡片：设置页内联预览就是用户之后会看到的那张。
+  const rssCardReceipt = await registry({ readRss: async () => ({ feeds: [{ name: "早报", items: [
+    { title: "今日三条", url: "https://news.example.test/a", publishedAt: "2026-12-05T08:30:00.000Z" }] }] }) })
+    .test({ capabilityId: "rss" });
+  check("rss 自检回执带固定卡片", rssCardReceipt.status === "pass" && rssCardReceipt.card?.kind === "rss"
+    && /^12月5日 \d{2}:\d{2}$/.test(rssCardReceipt.card.entries[0]?.publishedLabel ?? ""));
+
   const brokenRss = await registry({ readRss: async () => { throw new Error("订阅 XML 无法解析。"); } }).test({ capabilityId: "rss" });
   check("rss 抛错被收敛成 fail（不向渲染层抛裸错）", brokenRss.status === "fail" && brokenRss.summary.includes("测试没有完成"));
 
@@ -210,6 +233,7 @@ console.log("== 4) 常驻能力自检注册表 ==");
 
   const unknown = await registry().test({ capabilityId: "not-a-capability" });
   check("未知能力 → fail 而不是抛错", unknown.status === "fail");
+  check("失败/无卡片的能力不带 card", unknown.card === undefined && brokenRss.card === undefined);
 
   const slow = registry({ timeoutMs: 40 });
   slow.register({ id: "slow", selfTest: () => new Promise(() => undefined) });

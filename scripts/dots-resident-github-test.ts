@@ -33,6 +33,8 @@ check("自检显示认证身份", selfTest.checks.some(item => item.name === "�
 check("自检显示 API 配额", selfTest.checks.some(item => item.name === "API 配额" && item.detail.includes("4999")));
 check("自检拿到 Release 样例", (selfTest.samples?.length ?? 0) === 1 && selfTest.samples![0]!.title.includes("v1.2.0"));
 check("有令牌时状态为 pass", selfTest.status === "pass");
+check("自检回执带 GitHub 卡（Release 一行一条）", selfTest.card?.kind === "github" && selfTest.card.repo === "earendil-works/pi"
+  && selfTest.card.items[0]?.kind === "release" && selfTest.card.items[0]?.url === "https://example.com/r1");
 
 const delivered: Array<{ key: string; body: string; intro?: string; items?: Array<{ title: string; url: string; summary?: string }> }> = [];
 const cycle = resident();

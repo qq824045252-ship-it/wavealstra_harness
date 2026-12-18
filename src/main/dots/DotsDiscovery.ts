@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { discoveryUrl, type DiscoveryItem, type DiscoverySchedule, type DiscoveryStatus, type DotsDiscoveryStatus,
+import { discoveryUrl, publishedLabel, type DiscoveryItem, type DiscoverySchedule, type DiscoveryStatus, type DotsDiscoveryStatus,
   type DreamSettings, type DreamTag, type RssSubscription } from "../../shared/dots-discovery";
 import type { WebSearchSource } from "../../shared/web-search";
 import { canonicalSearchUrl } from "../capabilities/web-access/search-aggregation";
@@ -131,20 +131,28 @@ export class DotsDiscovery {
     const all = this.preferences().rss;
     const feeds = name ? all.filter(feed => feed.id.toLowerCase() === name || feed.name.toLowerCase() === name) : all.filter(feed => feed.enabled);
     if (!feeds.length) return { feeds: [], subscriptions: all.map(({ name }) => name), message: "没有找到对应的 RSS 订阅。" };
-    const results = await Promise.all(feeds.slice(0, 6).map(async feed => {
+    // 20 条订阅、每条 15 篇文章：用户问「今天有什么值得看」时，5 条会把真正的重点挤掉。
+    const results = await Promise.all(feeds.slice(0, 20).map(async feed => {
       const state = this.rssState(feed);
       try {
         const result = await this.fetchFeed(feed.url, {}, signal);
         signal.throwIfAborted();
         const seen = state.seen && new Set(state.seen);
-        return { name: feed.name, items: (result.entries ?? []).slice(0, 5).map(({ id, title, url, summary }) => ({ title, url, summary,
+        return { name: feed.name, items: (result.entries ?? []).slice(0, 15).map(({ id, title, url, summary, publishedAt }) => ({ title, url, summary, publishedAt,
           newSinceLastCheck: seen ? !seen.has(id) || state.queue?.some(item => item.id === id) === true : undefined })) };
       } catch {
         signal.throwIfAborted();
         return { name: feed.name, message: "暂时无法读取这条订阅。" };
       }
     }));
-    return { feeds: results, moreFeeds: feeds.length > results.length };
+    const entries = results.flatMap(feed => ("items" in feed ? (feed.items ?? []) : []).flatMap(item => {
+      const url = discoveryUrl(item.url, feeds.find(f => f.name === feed.name)?.url);
+      return url ? [{ title: item.title, source: feed.name, url,
+        ...(item.publishedAt ? { publishedLabel: publishedLabel(item.publishedAt) } : {}),
+        ...(item.summary ? { summary: item.summary.slice(0, 120) } : {}) }] : [];
+    })).slice(0, 8);
+    return { feeds: results, moreFeeds: feeds.length > results.length,
+      ...(entries.length ? { card: { kind: "rss", totalNew: entries.length, entries } as const } : {}) };
   }
 
   readDream() {
@@ -252,7 +260,7 @@ export class DotsDiscovery {
             state.newItems = unseen.length;
             state.queue = [...unseen, ...(state.queue ?? [])].slice(0, 250);
           }
-          state.recent = read.entries.slice(0, 8).map(({ title, url, summary }) => ({ title, url, summary }));
+          state.recent = read.entries.slice(0, 8).map(({ title, url, summary, publishedAt }) => ({ title, url, summary, publishedAt }));
           state.seen = keepUnique([...read.entries.map(entry => entry.id), ...seen], 800);
         }
         state.etag = read.etag;
@@ -273,7 +281,7 @@ export class DotsDiscovery {
       state.nextAt = feed.schedule.mode === "new" ? state.scanAt : nextDiscoveryRun(feed.schedule, now).nextAt;
     this.save(key, state);
     if (!deliveryDue || !state.queue?.length || !current()) return;
-    const items = state.queue.slice(0, 8).map(({ title, url, summary }) => ({ title, url, summary }));
+    const items = state.queue.slice(0, 8).map(({ title, url, summary, publishedAt }) => ({ title, url, summary, publishedAt }));
     this.deliver({ key: `${key}:${digest([feed.url, ...state.queue.map(item => item.id)])}`, source: "RSS", title: `Dots · RSS · ${feed.name}`,
       intro: `发现 ${state.queue.length} 条新内容。`, items,
       // 与 Dream 同口径：正文带上标题和简短摘要，落进 dots_todos 与通知时能直接看出讲了什么，
@@ -286,7 +294,9 @@ export class DotsDiscovery {
         totalNew: state.queue.length,
         entries: items.slice(0, 6).flatMap(item => {
           const url = discoveryUrl(item.url, feed.url);
-          return url ? [{ title: item.title, source: feed.name, url, ...(item.summary ? { summary: item.summary.slice(0, 120) } : {}) }] : [];
+          return url ? [{ title: item.title, source: feed.name, url,
+            ...(item.publishedAt ? { publishedLabel: publishedLabel(item.publishedAt) } : {}),
+            ...(item.summary ? { summary: item.summary.slice(0, 120) } : {}) }] : [];
         }),
       } satisfies DotsRssCardData });
     this.save(key, { ...state, queue: [] });

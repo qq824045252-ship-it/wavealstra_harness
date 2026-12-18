@@ -59,6 +59,17 @@ function entrySummary(entry: Element, names: readonly string[]) {
   return undefined;
 }
 
+/** 发布时间：RSS 用 pubDate，Atom 用 published/updated，RDF 常用 dc:date；统一收敛成 ISO。 */
+function entryPublishedAt(entry: Element): string | undefined {
+  for (const name of ["pubdate", "published", "updated", "date", "created"]) {
+    const raw = text(entry, name) || text(entry, `dc:${name}`);
+    if (!raw) continue;
+    const parsed = new Date(raw);
+    if (Number.isFinite(parsed.getTime())) return parsed.toISOString();
+  }
+  return undefined;
+}
+
 export function parseDotsRss(xml: string, base: string): RssEntry[] {
   if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Error("订阅包含不支持的 XML 声明。");
   let feed: Element | null;
@@ -82,7 +93,8 @@ export function parseDotsRss(xml: string, base: string): RssEntry[] {
     const url = link && discoveryUrl(link, base);
     if (!title || !url) continue;
     const id = createHash("sha256").update(text(entry, format === "feed" ? "id" : "guid") || url).digest("hex");
-    unique.set(id, { id, title, url, ...(summary ? { summary } : {}) });
+    const publishedAt = entryPublishedAt(entry);
+    unique.set(id, { id, title, url, ...(summary ? { summary } : {}), ...(publishedAt ? { publishedAt } : {}) });
   }
   return [...unique.values()];
 }

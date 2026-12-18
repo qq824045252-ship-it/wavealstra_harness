@@ -140,6 +140,19 @@ export class RenewalExpiryResident {
     return result.sort((left, right) => left.daysLeft - right.daysLeft);
   }
 
+  /** 台账 → 固定卡片：推送、自检、对话读取共用同一份构造（最多 6 条，一条提醒就能看完）。 */
+  card(entries: Array<{ row: RenewalRow; daysLeft: number }>): DotsExpiryLedgerCardData {
+    return { kind: "expiry_ledger", items: entries.slice(0, 6).map(item => ({
+      id: item.row.id,
+      title: item.row.title,
+      categoryLabel: label[item.row.category],
+      dueDateLabel: new Date(item.row.dueAt).toLocaleDateString(),
+      daysLeft: item.daysLeft,
+      ...(item.row.amount ? { amountCny: item.row.amount } : {}),
+      cycleLabel: cycleLabels[item.row.cycle],
+    })) };
+  }
+
   async selfTest(): Promise<DotsResidentSelfTestOutcome> {
     const settings = this.dependencies.settings();
     const enabled = Boolean(settings?.enabled);
@@ -161,7 +174,7 @@ export class RenewalExpiryResident {
         subtitle: `${item.daysLeft} 天后到期（${new Date(item.row.dueAt).toLocaleDateString()}）` }));
       return { status: overdue.length ? "warn" : "pass",
         summary: rows.length ? `台账 ${rows.length} 条，30 天内 ${upcoming.length} 条。` : "台账还是空的。",
-        checks, samples };
+        checks, samples, ...(upcoming.length ? { card: this.card(upcoming) } : {}) };
     } catch (error) {
       return { status: "fail", summary: "读取台账失败。",
         checks: [...checks, { name: "台账", ok: false, detail: error instanceof Error ? error.message : String(error) }],
@@ -173,8 +186,14 @@ export class RenewalExpiryResident {
     const settings = this.dependencies.settings();
     if (!settings?.enabled) return { items: [], message: "到期哨兵当前未开启。" };
     const now = this.now();
-    return { items: this.dependencies.store.list().map(row => ({ title: row.title, category: label[row.category],
-      dueAt: row.dueAt, daysLeft: Math.ceil((row.dueAt - now) / day), cycle: row.cycle, amount: row.amount })) };
+    const rows = this.dependencies.store.list().map(row => ({ row, daysLeft: Math.ceil((row.dueAt - now) / day) }))
+      .sort((left, right) => left.daysLeft - right.daysLeft);
+    return { items: rows.map(item => ({ title: item.row.title, category: label[item.row.category],
+      dueAt: item.row.dueAt,
+      // 时间戳之外再给一个可读日期：模型不必自己把 epoch 换算成本地日期。
+      dueDate: new Date(item.row.dueAt).toLocaleDateString("zh-CN"),
+      daysLeft: item.daysLeft, cycle: item.row.cycle, amount: item.row.amount })),
+      ...(rows.some(item => item.daysLeft >= 0) ? { card: this.card(rows.filter(item => item.daysLeft >= 0)) } : {}) };
   }
 
   async runCycle(signal: AbortSignal, deliver: (notice: { key: string; title: string; body: string; source: "Renewal";
@@ -185,15 +204,7 @@ export class RenewalExpiryResident {
     const due = this.due();
     if (!due.length) return;
     // 卡片列整本临近台账（最多 6 条），不只看本条：一条提醒里就能看完今天该续什么。
-    const ledgerItems = due.slice(0, 6).map(item => ({
-      id: item.row.id,
-      title: item.row.title,
-      categoryLabel: label[item.row.category],
-      dueDateLabel: new Date(item.row.dueAt).toLocaleDateString(),
-      daysLeft: item.daysLeft,
-      ...(item.row.amount ? { amountCny: item.row.amount } : {}),
-      cycleLabel: cycleLabels[item.row.cycle],
-    }));
+    const ledgerCard = this.card(due);
     for (const item of due) {
       const notified = item.row.notifiedStage ? `${item.row.notifiedStage},${item.stage}` : String(item.stage);
       this.dependencies.store.markNotified(item.row.id, notified);
@@ -204,7 +215,7 @@ export class RenewalExpiryResident {
         title: `Dots · 到期提醒 · ${item.row.title}`,
         body: `${label[item.row.category]} · ${new Date(item.row.dueAt).toLocaleDateString()} 到期，还剩 ${item.daysLeft} 天`
           + `${item.row.amount ? `（¥${item.row.amount}）` : ""}。`,
-        card: { kind: "expiry_ledger", items: ledgerItems } });
+        card: ledgerCard });
     }
   }
 }

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { DotsResidentTestResult } from "@shared/dots-resident-test";
+import { DotsResidentCard } from "@/components/dots/DotsResidentCard";
 
 const STATUS_LABEL = { pass: "通过", warn: "警告", fail: "失败" } as const;
 const STATUS_ICON = { pass: "✓", warn: "!", fail: "✕" } as const;
@@ -52,6 +53,10 @@ export default function ResidentCapabilityTestBar({ capabilityId, targetId, labe
     </div>
     {error && <p role="alert">{error}</p>}
     {result && open && <div className="resident-test-panel">
+      {/* 与对话里同一张卡：测试读到的就是用户之后会看到的那张，不是另一套预览。 */}
+      {result.card && <div className="resident-test-card-preview">
+        <DotsResidentCard card={result.card} />
+      </div>}
       {result.checks.length > 0 && <ul className="resident-test-checks">
         {result.checks.map(check => <li key={check.name} data-ok={check.ok}>
           <span aria-hidden>{check.ok ? "✓" : "✕"}</span> <strong>{check.name}</strong> {check.detail}

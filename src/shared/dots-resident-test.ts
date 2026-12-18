@@ -6,6 +6,8 @@
  * 以及失败时的可执行修复建议。渲染层只认这份结构，不再为每个能力写一套面板。
  */
 
+import type { DotsResidentCard } from "./dots-resident-card";
+
 export type DotsResidentTestStatus = "pass" | "warn" | "fail";
 
 export interface DotsResidentTestCheck {
@@ -41,6 +43,8 @@ export interface DotsResidentTestResult {
   samples: DotsResidentTestSample[];
   /** 失败/警告时的可执行修复建议。 */
   remediation?: string;
+  /** 与对话/推送同构的固定卡片：设置页「立即测试」直接内联预览，不另发一条消息。 */
+  card?: DotsResidentCard;
 }
 
 export const DotsResidentIpc = {

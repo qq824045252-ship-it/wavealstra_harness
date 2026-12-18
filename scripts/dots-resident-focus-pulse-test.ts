@@ -68,6 +68,11 @@ const read = await resident().read() as { totalMinutes: number; apps: Array<{ ap
 check("对话读取给出总时长", read.totalMinutes === 1);
 check("对话读取按应用与中文分组给出分钟", read.apps[0]!.app === "Code.exe" && read.apps[0]!.minutes === 1
   && read.apps[0]!.label === "编码" && read.categories[0]!.category === "coding");
+check("自检回执带专注统计卡", selfTest.card?.kind === "focus_stats" && selfTest.card.totalMinutes === 1
+  && (selfTest.card.topApps?.length ?? 0) > 0);
+const readCard = (read as { card?: { kind: string; totalMinutes: number; topApps: Array<{ app: string; minutes: number }> } }).card;
+check("对话读取回执带同一张专注卡", readCard?.kind === "focus_stats" && readCard.totalMinutes === 1
+  && readCard.topApps[0]?.app === "Code.exe");
 
 // 本地日期分桶：本地 00:30 属于当天，不能按 UTC 算到前一天。
 let storedDay = "";

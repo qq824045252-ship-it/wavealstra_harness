@@ -4,11 +4,12 @@ import type { DotsRepoEntry, DotsWorkspaceHygieneSettings } from "../../../share
 import type { DotsWorkspaceHygieneCardData } from "../../../shared/dots-resident-card";
 import type { DotsResidentSelfTestOutcome } from "../DotsResidentRegistry";
 
-/** `git status --porcelain -b` 的解析结果：分支、脏文件数、领先远端的 commit 数。 */
+/** `git status --porcelain -b` 的解析结果：分支、脏文件数、领先/落后远端的 commit 数。 */
 export interface WorkspaceGitState {
   branch: string;
   dirty: number;
   ahead: number;
+  behind: number;
 }
 
 export interface WorkspaceHygieneProbe {
@@ -25,7 +26,9 @@ export const workspaceHygieneProbe: WorkspaceHygieneProbe = {
       const head = lines.find(line => line.startsWith("## ")) ?? "";
       const branch = head.replace(/^## /u, "").split("...")[0]?.trim() || "（未知分支）";
       const ahead = Number(/ahead (\d+)/u.exec(head)?.[1] ?? 0);
-      resolve({ branch, dirty: lines.filter(line => !line.startsWith("## ")).length, ahead });
+      // 落后远端同样是「差什么」：只报 ahead 会让用户以为本地最新。
+      const behind = Number(/behind (\d+)/u.exec(head)?.[1] ?? 0);
+      resolve({ branch, dirty: lines.filter(line => !line.startsWith("## ")).length, ahead, behind });
     });
   }),
   diskFreeGb: async (path) => {
@@ -80,21 +83,43 @@ export class WorkspaceHygieneResident {
     return { ...state, repo, name: repo.name ?? repo.path.split(/[\\/]/u).pop() ?? repo.path, diskFreeGb, problems };
   }
 
+  /** 一次探测 → 固定卡片：推送、自检、对话读取共用同一份构造。 */
+  card(state: RepoHygiene): DotsWorkspaceHygieneCardData {
+    return {
+      kind: "workspace_hygiene",
+      repoName: state.name,
+      branch: state.branch,
+      ...(state.dirty > 0 ? { dirtyCount: state.dirty } : {}),
+      ...(state.ahead > 0 ? { aheadCount: state.ahead } : {}),
+      ...(state.behind > 0 ? { behindCount: state.behind } : {}),
+      // 磁盘余量告急要比未推送严重：前者会直接搞坏下一次构建。
+      problems: state.problems.map(problem => ({
+        label: problem,
+        detail: "",
+        severity: problem.includes("磁盘") ? "bad" : "warn",
+      })),
+    };
+  }
+
   /** dots_resident_read(source: "workspace-hygiene")：当前有哪些仓库不干净。 */
   async read(signal: AbortSignal) {
     const settings = this.dependencies.settings();
     if (!settings?.enabled) return { repos: [], message: "工作区卫生常驻能力当前未开启。" };
     if (!settings.repos.length) return { repos: [], message: "还没有配置仓库。" };
+    const cards: RepoHygiene[] = [];
     const repos = await Promise.all(settings.repos.map(async repo => {
       try {
         const state = await this.inspect(repo, signal);
-        return { repo: state.name, branch: state.branch, dirty: state.dirty, ahead: state.ahead,
+        cards.push(state);
+        return { repo: state.name, branch: state.branch, dirty: state.dirty, ahead: state.ahead, behind: state.behind,
           diskFreeGb: state.diskFreeGb, problems: state.problems };
       } catch (error) {
         return { repo: repo.name ?? repo.path, message: error instanceof Error ? error.message : "读取失败。" };
       }
     }));
-    return { repos };
+    // 卡片优先给有问题的仓库；都干净时给第一个，卡片上照实显示「0 未提交、0 未推送」。
+    const featured = cards.find(state => state.problems.length) ?? cards[0];
+    return { repos, ...(featured ? { card: this.card(featured) } : {}) };
   }
 
   async selfTest(request: { targetId?: string }, signal: AbortSignal): Promise<DotsResidentSelfTestOutcome> {
@@ -123,9 +148,10 @@ export class WorkspaceHygieneResident {
       detail: diskLow.length ? diskLow.map(item => `${item.name} ${item.diskFreeGb} GB`).join("、") : `均 ≥ ${settings!.diskFreeGb} GB` });
     const samples = results.slice(0, 3).map(item => ({ title: `${item.name} · ${item.branch}`,
       subtitle: `未提交 ${item.dirty} · 未推送 ${item.ahead} · 磁盘剩余 ${item.diskFreeGb} GB${item.problems.length ? " · " + item.problems.join("、") : ""}` }));
+    const featured = results.find(item => item.problems.length) ?? results[0]!;
     return { status: failures.length ? "warn" : "pass",
       summary: results.some(item => item.problems.length) ? `有 ${results.filter(item => item.problems.length).length} 个仓库需要处理。` : "仓库都是干净的。",
-      checks, samples };
+      checks, samples, card: this.card(featured) };
   }
 
   async runCycle(signal: AbortSignal, deliver: (notice: { key: string; title: string; body: string; source: "WorkspaceHygiene";
@@ -143,20 +169,7 @@ export class WorkspaceHygieneResident {
       if (this.alerted.has(key)) continue;
       this.alerted.add(key);
       deliver({ key, source: "WorkspaceHygiene", title: `Dots · 工作区 · ${state.name}`,
-        body: `${state.branch}：${state.problems.join("；")}。`,
-        card: {
-          kind: "workspace_hygiene",
-          repoName: state.name,
-          branch: state.branch,
-          ...(state.dirty > 0 ? { dirtyCount: state.dirty } : {}),
-          ...(state.ahead > 0 ? { aheadCount: state.ahead } : {}),
-          // 磁盘余量告急要比未推送严重：前者会直接搞坏下一次构建。
-          problems: state.problems.map(problem => ({
-            label: problem,
-            detail: "",
-            severity: problem.includes("磁盘") ? "bad" : "warn",
-          })),
-        } });
+        body: `${state.branch}：${state.problems.join("；")}。`, card: this.card(state) });
     }
   }
 }

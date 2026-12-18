@@ -114,6 +114,24 @@ export class DailyBriefingResident {
     return blocks.join("\n\n");
   }
 
+  /** 当前时段：设置页自检与对话读取都按同一个时钟判晨报/复盘。 */
+  private period(settings: { eveningAt: string; morningAt: string }): "morning" | "evening" {
+    const time = new Date(this.now());
+    const clock = `${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`;
+    return clock >= settings.eveningAt ? "evening" : "morning";
+  }
+
+  /** 聚合结果 → 固定卡片：自检与对话读取共用，不重新取数。 */
+  private card(result: BriefingResult, period: "morning" | "evening"): DotsBriefingCardData {
+    return {
+      kind: "briefing",
+      period,
+      title: period === "morning" ? "Dots · 早报" : "Dots · 晚间复盘",
+      dayLabel: new Date(this.now()).toLocaleDateString("zh-CN"),
+      ...briefingCardContent(result),
+    };
+  }
+
   async selfTest(): Promise<DotsResidentSelfTestOutcome> {
     const settings = this.dependencies.settings();
     const enabled = Boolean(settings?.enabled);
@@ -136,6 +154,7 @@ export class DailyBriefingResident {
         subtitle: `${item.ms} ms${item.reason ? ` · ${item.reason}` : ""}` })),
       ...(failed.length ? {} : {}),
       remediation: failed.length ? "失败的来源会在下一次汇总重试；可以在各自设置里用「立即测试」排查。" : undefined,
+      card: this.card(result, this.period(settings!)),
       ...{ preview } };
   }
 
@@ -143,11 +162,9 @@ export class DailyBriefingResident {
     const settings = this.dependencies.settings();
     if (!settings?.enabled) return { message: "简报当前未开启。" };
     const result = await this.collect();
-    const time = new Date(this.now());
-    const clock = `${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`;
-    const kind = clock >= settings.eveningAt ? "evening" : "morning";
+    const kind = this.period(settings);
     return { briefing: this.render(result, kind), lines: result.lines, failed: result.status.filter(item => !item.ok), totalMs: result.totalMs,
-      morningAt: settings.morningAt, eveningAt: settings.eveningAt };
+      morningAt: settings.morningAt, eveningAt: settings.eveningAt, card: this.card(result, kind) };
   }
 
   async runCycle(signal: AbortSignal, deliver: (notice: { key: string; title: string; body: string; source: "Briefing";
@@ -166,13 +183,7 @@ export class DailyBriefingResident {
     this.sent.set(key, new Date(this.now()).toISOString());
     deliver({ key, source: "Briefing", title: kind === "morning" ? "Dots · 早报" : "Dots · 晚间复盘",
       body: this.render(result, kind),
-      card: {
-        kind: "briefing",
-        period: kind,
-        title: kind === "morning" ? "Dots · 早报" : "Dots · 晚间复盘",
-        dayLabel: time.toLocaleDateString(),
-        ...briefingCardContent(result),
-      } });
+      card: this.card(result, kind) });
   }
 }
 

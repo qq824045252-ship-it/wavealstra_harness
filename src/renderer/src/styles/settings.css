@@ -33,3 +33,6 @@
 .resident-test-checks li[data-ok="false"] { color: #a3271d; }
 .resident-test-samples li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .resident-test-remediation { margin: 0; font-size: 12px; color: #8a6100; }
+/* 测试面板里的卡片预览：宽度跟面板走，不撑破设置页 */
+.resident-test-card-preview { display: flex; justify-content: flex-start; overflow: hidden; }
+.resident-test-card-preview > * { max-width: 100%; }

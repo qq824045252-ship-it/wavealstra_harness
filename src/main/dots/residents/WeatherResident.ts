@@ -148,6 +148,33 @@ export class WeatherResident {
     return alerts;
   }
 
+  /**
+   * 一次快照的固定卡片：推送、自检、对话读取共用同一份构造，避免三处各写一套字段。
+   * 逐时曲线每 3 小时取一点（8 个点够看清 24 小时走势，卡片不会被拉宽）。
+   */
+  card(snapshot: WeatherSnapshot, alerts: WeatherAlert[] = this.alertsFor(snapshot)): DotsWeatherCardData {
+    const thresholds = this.dependencies.settings()?.thresholds;
+    const clock = new Date(this.now()).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+    return {
+      kind: "weather",
+      city: snapshot.city.name,
+      condition: weatherConditionKey(snapshot.condition),
+      conditionLabel: snapshot.condition,
+      tempC: snapshot.currentC,
+      feelsLikeC: snapshot.apparentC,
+      humidityPct: snapshot.humidityPct,
+      windKmh: snapshot.windKmh,
+      updatedAt: `更新于 ${clock}`,
+      hourlyTempsC: snapshot.next24h.filter((_item, index) => index % 3 === 0).map(item => item.temperatureC),
+      alerts: alerts.map(alert => ({
+        kind: weatherAlertKind(alert.kind),
+        // 小标签只放结论，长句留在正文与通知里。
+        label: alert.headline.split("（")[0] ?? alert.headline,
+        thresholdLabel: weatherThresholdLabel(alert.kind, thresholds),
+      })),
+    };
+  }
+
   private configuredCities(): DotsWeatherCity[] {
     return this.dependencies.settings()?.cities ?? [];
   }
@@ -161,18 +188,22 @@ export class WeatherResident {
       ? this.configuredCities().filter(city => city.id.toLowerCase() === needle || city.name.trim().toLowerCase() === needle)
       : this.configuredCities();
     if (!targets.length) return { cities: [], message: cityId ? "找不到这座城市。" : "还没有配置城市。" };
+    const cards: DotsWeatherCardData[] = [];
     const results = await Promise.all(targets.map(async city => {
       try {
         const snapshot = await this.snapshot(city, signal);
+        const alerts = this.alertsFor(snapshot);
+        cards.push(this.card(snapshot, alerts));
         return { city: city.name, current: snapshot.currentC, feelsLike: snapshot.apparentC, condition: snapshot.condition,
-          precipitationChance: snapshot.precipitationChance, windKmh: snapshot.windKmh,
-          high: snapshot.highC, low: snapshot.lowC, alerts: this.alertsFor(snapshot).map(alert => alert.headline),
-          next24h: snapshot.next24h.slice(0, 8).map(item => ({ at: item.at, c: item.temperatureC, rain: item.precipitationChance })) };
+          precipitationChance: snapshot.precipitationChance, humidityPct: snapshot.humidityPct, windKmh: snapshot.windKmh,
+          high: snapshot.highC, low: snapshot.lowC, alerts: alerts.map(alert => alert.headline),
+          // 完整 24 小时逐时数组：用户问「几点最冷」「什么时候下雨」时不能再靠 8 点概览猜。
+          next24h: snapshot.next24h.map(item => ({ at: item.at, c: item.temperatureC, rain: item.precipitationChance, wind: item.windKmh })) };
       } catch (error) {
         return { city: city.name, message: error instanceof Error ? error.message : "读取天气失败。" };
       }
     }));
-    return { cities: results };
+    return { cities: results, ...(cards.length ? { card: cards[0]! } : {}) };
   }
 
   async selfTest(request: { targetId?: string }, signal?: AbortSignal): Promise<DotsResidentSelfTestOutcome> {
@@ -194,7 +225,7 @@ export class WeatherResident {
       checks.push({ name: "预报拉取", ok: samples.length > 0, detail: samples.length ? `拿到 ${snapshot.next24h.length} 小时预报` : "没有拿到预报" });
       return { status: samples.length ? "pass" : "warn",
         summary: samples.length ? `${targets[0]!.name} 当前 ${Math.round(snapshot.currentC)}°C ${snapshot.condition}。` : "城市解析成功，但预报为空。",
-        checks, samples };
+        checks, samples, card: this.card(snapshot) };
     } catch (error) {
       return { status: "fail", summary: "天气服务没有返回可用数据。",
         checks: [...checks, { name: "预报拉取", ok: false, detail: error instanceof Error ? error.message : String(error) }],
@@ -207,7 +238,6 @@ export class WeatherResident {
     card?: DotsWeatherCardData }) => void): Promise<void> {
     const settings = this.dependencies.settings();
     if (!settings?.enabled || !settings.cities.length) return;
-    const thresholds = settings.thresholds;
     const nowDate = new Date(this.now());
     const day = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, "0")}-${String(nowDate.getDate()).padStart(2, "0")}`;
     for (const city of settings.cities) {
@@ -223,31 +253,12 @@ export class WeatherResident {
       if (!fresh.length) continue;
       for (const alert of fresh) this.alerted.add(`weather:${city.id}:${alert.kind}:${day}`);
       const kinds = fresh.map(alert => alert.kind).sort().join("+");
-      const clock = new Date(this.now()).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
       deliver({
         key: `weather:${city.id}:${kinds}:${day}`,
         source: "Weather",
         title: `Dots · 天气 · ${city.name}`,
         body: `${fresh.map(alert => `· ${alert.headline}`).join("\n")}。\n${summary}`,
-        card: {
-          kind: "weather",
-          city: city.name,
-          condition: weatherConditionKey(snapshot.condition),
-          conditionLabel: snapshot.condition,
-          tempC: snapshot.currentC,
-          feelsLikeC: snapshot.apparentC,
-          humidityPct: snapshot.humidityPct,
-          windKmh: snapshot.windKmh,
-          updatedAt: `更新于 ${clock}`,
-          // 每 3 小时一个采样点：8 个点足够看清 24 小时的走势，又不至于把卡片拉太宽。
-          hourlyTempsC: snapshot.next24h.filter((_item, index) => index % 3 === 0).map(item => item.temperatureC),
-          alerts: fresh.map(alert => ({
-            kind: weatherAlertKind(alert.kind),
-            // 小标签只放结论，长句留在正文与通知里。
-            label: alert.headline.split("（")[0] ?? alert.headline,
-            thresholdLabel: weatherThresholdLabel(alert.kind, thresholds),
-          })),
-        },
+        card: this.card(snapshot, fresh),
       });
     }
   }
@@ -267,7 +278,7 @@ const weatherAlertKind = (kind: WeatherAlert["kind"]): DotsWeatherCardData["aler
   kind === "drop" ? "temp_drop" : kind === "rain" ? "rain_prob" : kind === "wind" ? "wind_gust" : "high_temp";
 
 /** 卡片上的阈值说明：与 alertsFor 用的是同一份阈值设置。 */
-function weatherThresholdLabel(kind: WeatherAlert["kind"], thresholds: DotsWeatherSettings["thresholds"]): string {
+function weatherThresholdLabel(kind: WeatherAlert["kind"], thresholds: DotsWeatherSettings["thresholds"] | undefined): string {
   const value = kind === "drop" ? thresholds?.dropC : kind === "rain" ? thresholds?.rainChance
     : kind === "wind" ? thresholds?.windKmh : thresholds?.highC;
   if (typeof value !== "number") return "";

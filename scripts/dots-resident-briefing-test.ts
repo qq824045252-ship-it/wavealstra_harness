@@ -61,6 +61,8 @@ check("自检给出耗时与容错说明", selfTest.status === "warn"
   && selfTest.checks.some(item => item.name === "并发聚合" && item.detail.includes("ms"))
   && selfTest.checks.some(item => item.name === "单源容错"));
 check("自检提示失败来源可重试", Boolean(selfTest.remediation?.includes("重试")));
+check("自检回执带简报卡与分节", selfTest.card?.kind === "briefing" && (selfTest.card.sections?.length ?? 0) > 0
+  && selfTest.card.highlights.length > 0);
 
 const early = new DailyBriefingResident({ settings: () => ({ ...settings, morningAt: "23:00", eveningAt: "23:30" }),
   sources: () => sources, now: () => now, timeoutMs: 120 });

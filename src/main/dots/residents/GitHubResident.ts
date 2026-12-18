@@ -221,6 +221,28 @@ export class GitHubResident {
     return events;
   }
 
+  /**
+   * 事件 → 固定卡片：推送、自检、对话读取共用同一份构造。
+   * 只放能点开的一行一条，CI 失败标 bad，Issue/@提及标 warn，发布与 PR 算正常动静。
+   */
+  card(repo: string, items: Array<GitHubItem & { kind: DotsGitHubWatch }>, intro?: string): DotsGitHubCardData {
+    return {
+      kind: "github",
+      repo,
+      ...(intro ? { intro } : {}),
+      items: items.map(item => {
+        const kind = githubCardKind(item.kind);
+        return {
+          kind,
+          title: item.title,
+          ...(item.detail ? { subtitle: item.detail } : {}),
+          status: githubCardStatus(kind),
+          ...(item.url ? { url: item.url } : {}),
+        };
+      }),
+    };
+  }
+
   /** dots_resident_read(source: "github")：当前有哪些待看的事件。 */
   async read(signal: AbortSignal) {
     const settings = this.dependencies.settings();
@@ -228,15 +250,21 @@ export class GitHubResident {
     if (!this.repos().length) return { repos: [], message: "还没有配置仓库。" };
     const { token } = await this.dependencies.token();
     const repos: Array<Record<string, unknown>> = [];
+    const withCard: Array<{ repo: string; events: GitHubEvent[] }> = [];
     for (const repo of this.repos()) {
       try {
         const events = await this.events(repo, signal);
-        repos.push({ repo: repo.repo, watching: repo.watch, events: events.map(event => ({ kind: event.kind, items: event.items.slice(0, 5) })) });
+        // 每个监听项放到 20 条：CI 失败和刚发的 Release 很容易被前 5 条挤掉。
+        repos.push({ repo: repo.repo, watching: repo.watch, events: events.map(event => ({ kind: event.kind, items: event.items.slice(0, 20) })) });
+        withCard.push({ repo: repo.repo, events });
       } catch (error) {
         repos.push({ repo: repo.repo, message: error instanceof Error ? error.message : "读取失败。" });
       }
     }
-    return { authenticated: Boolean(token), repos };
+    const shown = withCard[0];
+    const cardItems = shown ? shown.events.flatMap(event => event.items.map(item => ({ ...item, kind: event.kind }))) : [];
+    return { authenticated: Boolean(token), repos,
+      ...(shown && cardItems.length ? { card: this.card(shown.repo, cardItems.slice(0, 12)) } : {}) };
   }
 
   async selfTest(request: { targetId?: string }, signal: AbortSignal): Promise<DotsResidentSelfTestOutcome> {
@@ -257,18 +285,25 @@ export class GitHubResident {
       checks.push({ name: "API 配额", ok: true, detail: rate?.rate ? `剩余 ${rate.rate.remaining ?? "?"} / ${rate.rate.limit ?? "?"}` : "未返回配额" });
       const targets = request.targetId ? this.repos().filter(repo => repo.id === request.targetId) : this.repos().slice(0, 2);
       const samples: Array<{ title: string; subtitle?: string; url?: string }> = [];
+      const cardItems: Array<GitHubItem & { kind: DotsGitHubWatch }> = [];
+      const cardRepo = targets[0]?.repo;
       for (const repo of targets) {
         const releases = await this.api(`https://api.github.com/repos/${repo.repo}/releases?per_page=2`, signal) as
           Array<{ tag_name?: string; published_at?: string; html_url?: string }> | null;
         for (const release of releases ?? []) {
           if (!release.tag_name) continue;
           samples.push({ title: `${repo.repo} · ${release.tag_name}`, subtitle: release.published_at?.slice(0, 10), url: release.html_url });
+          if (repo.repo === cardRepo)
+            cardItems.push({ key: `${repo.repo}:release:${release.tag_name}`, kind: "releases",
+              title: release.tag_name, ...(release.published_at ? { detail: release.published_at.slice(0, 10) } : {}),
+              ...(release.html_url ? { url: release.html_url } : {}) });
         }
       }
       checks.push({ name: "预览拉取", ok: true, detail: samples.length ? `拿到 ${samples.length} 条 Release` : "暂无 Release" });
       return { status: token ? "pass" : "warn",
         summary: token ? `已认证，拿到 ${samples.length} 条最新发布。` : "可以读取公开数据，但未认证（配额低、看不到私有仓库）。",
         checks, samples: samples.slice(0, 3),
+        ...(cardRepo && cardItems.length ? { card: this.card(cardRepo, cardItems.slice(0, 6)) } : {}),
         ...(token ? {} : { remediation: "在本机执行 `gh auth login`，或在这一页保存一个只读个人访问令牌。" }) };
     } catch (error) {
       return { status: "fail", summary: "GitHub API 没有返回可用数据。",
@@ -299,21 +334,7 @@ export class GitHubResident {
         items: shown.flatMap(item => item.url
           ? [{ title: item.title, url: item.url, ...(item.note ? { summary: item.note } : {}) }]
           : []),
-        card: {
-          kind: "github",
-          repo: repo.repo,
-          intro,
-          items: shown.map(item => {
-            const kind = githubCardKind(item.kind);
-            return {
-              kind,
-              title: item.title,
-              ...(item.note ? { subtitle: item.note } : {}),
-              status: githubCardStatus(kind),
-              ...(item.url ? { url: item.url } : {}),
-            };
-          }),
-        } });
+        card: this.card(repo.repo, shown.map(item => ({ ...item, detail: item.note })), intro) });
     }
   }
 }

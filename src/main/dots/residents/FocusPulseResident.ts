@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import type { DotsFocusPulseSettings } from "../../../shared/dots-residents";
+import type { DotsFocusStatsCardData } from "../../../shared/dots-resident-card";
 import type { DotsResidentSelfTestOutcome } from "../DotsResidentRegistry";
 
 export type FocusCategory = "coding" | "design" | "office" | "meeting" | "communication" | "browsing" | "other";
@@ -139,6 +140,32 @@ export class FocusPulseResident {
     return { counted: true, app: window.app, category };
   }
 
+  /**
+   * 今日桶 → 固定卡片：自检与对话读取共用同一份构造，两处不再各算一遍分钟数。
+   * 不再按 8 项截断：用户问「今天花在什么上」时，Top 应用与全部分类都要给。
+   */
+  card(buckets: readonly FocusBucket[]): DotsFocusStatsCardData {
+    const byCategory = new Map<FocusCategory, number>();
+    let seconds = 0;
+    for (const bucket of buckets) {
+      const category: FocusCategory = CATEGORIES.has(bucket.category) ? bucket.category : "other";
+      byCategory.set(category, (byCategory.get(category) ?? 0) + bucket.seconds);
+      seconds += bucket.seconds;
+    }
+    return {
+      kind: "focus_stats",
+      dayLabel: new Date(this.now()).toLocaleDateString("zh-CN"),
+      totalMinutes: Math.round(seconds / 60),
+      categories: [...byCategory].map(([category, value]) => ({ category, label: FOCUS_CATEGORY_LABELS[category],
+        minutes: Math.round(value / 60) })).sort((left, right) => right.minutes - left.minutes),
+      topApps: buckets.filter(bucket => bucket.seconds > 0).slice(0, 20).map(bucket => ({
+        app: bucket.app,
+        label: focusCategoryLabel(CATEGORIES.has(bucket.category) ? bucket.category : "other"),
+        minutes: Math.round(bucket.seconds / 60),
+      })),
+    };
+  }
+
   async selfTest(): Promise<DotsResidentSelfTestOutcome> {
     const settings = this.dependencies.settings();
     const enabled = Boolean(settings?.enabled);
@@ -157,27 +184,24 @@ export class FocusPulseResident {
         : `本轮未计入：${result.reason ?? "未知原因"}。今日已统计 ${minutes} 分钟。`,
       checks,
       samples: today.slice(0, 3).map(bucket => ({ title: `${bucket.app} · ${Math.round(bucket.seconds / 60)} 分钟`,
-        subtitle: focusCategoryLabel(bucket.category) })) };
+        subtitle: focusCategoryLabel(bucket.category) })),
+      // 今天还没有低于采样阈值以上的数据时不给卡片，免得预览是空图表。
+      ...(minutes > 0 ? { card: this.card(today) } : {}) };
   }
 
   async read() {
     const settings = this.dependencies.settings();
     if (!settings?.enabled) return { apps: [], message: "专注统计当前未开启。" };
     const today = this.dependencies.store.today(dayKey(this.now()), 200);
-    const byCategory = new Map<FocusCategory, number>();
-    let seconds = 0;
-    for (const bucket of today) {
-      const category: FocusCategory = CATEGORIES.has(bucket.category) ? bucket.category : "other";
-      byCategory.set(category, (byCategory.get(category) ?? 0) + bucket.seconds);
-      seconds += bucket.seconds;
-    }
+    const card = this.card(today);
     return { day: dayKey(this.now()),
-      totalMinutes: Math.round(seconds / 60),
-      apps: today.filter(bucket => bucket.seconds > 0).slice(0, 8).map(bucket => ({ app: bucket.app,
+      totalMinutes: card.totalMinutes,
+      // 20 项而不是 8 项：用户问「今天花在什么上」时，被截掉的都是真实耗时的应用。
+      apps: today.filter(bucket => bucket.seconds > 0).slice(0, 20).map(bucket => ({ app: bucket.app,
         category: CATEGORIES.has(bucket.category) ? bucket.category : "other",
         label: focusCategoryLabel(bucket.category), minutes: Math.round(bucket.seconds / 60) })),
-      categories: [...byCategory].map(([category, value]) => ({ category, label: FOCUS_CATEGORY_LABELS[category],
-        minutes: Math.round(value / 60) })).sort((left, right) => right.minutes - left.minutes) };
+      categories: card.categories,
+      card };
   }
 
   /** 释放采样相关状态（退出应用时调用）。 */
