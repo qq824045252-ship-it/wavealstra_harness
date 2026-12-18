@@ -8,7 +8,7 @@ import { searchPolicyFromConfig, normalizeSearchPolicy, DEFAULT_SEARCH_POLICY } 
 import type { WebSearchPolicy } from "@shared/web-search";
 import { BUILTIN_CAPABILITY_TOOLS, BUILTIN_CODEX_IMAGE_PROVIDER_ID } from "@shared/builtin-capabilities";
 import type { BuiltinCapabilitiesConfigDto, BuiltinCapabilitiesSnapshotDto, BuiltinCapabilityId, BuiltinCapabilityStatusDto } from "@shared/builtin-capabilities";
-import { API_PROTOCOL_CAPABILITIES, BAIDU_OCR_DEFAULT_MODE, BAIDU_OCR_MODES, CODEX_CONNECTION_ID, LOCAL_WHISPER_CONNECTION_ID, MEDIA_CAPABILITY_IDS, MEDIA_PROVIDER_PRESETS, OPENROUTER_API_ROOT, connectionCapabilities, connectionRequiresModel } from "@shared/media-capabilities";
+import { API_PROTOCOL_CAPABILITIES, BAIDU_OCR_DEFAULT_MODE, BAIDU_OCR_MODES, CODEX_CONNECTION_ID, MEDIA_CAPABILITY_IDS, MEDIA_PROVIDER_PRESETS, OPENROUTER_API_ROOT, connectionCapabilities, connectionRequiresModel } from "@shared/media-capabilities";
 import type { ApiCapabilityConnection, ApiCapabilityProtocol, CapabilityConnectionOption, CapabilityCredentialChange, CapabilityVideoJobDto, MediaCapabilityBinding, MediaCapabilityId } from "@shared/media-capabilities";
 import { desktopPlatformLabel, desktopRuntimeSummary } from "@shared/desktop-platform";
 import { useAppStore } from "@/store/appStore";
@@ -110,7 +110,6 @@ function mediaBinding(config: BuiltinCapabilitiesConfigDto, id: MediaCapabilityI
       const service = config.services?.[config.speechToText.serviceId];
       return { connectionId: `legacy:${config.speechToText.serviceId}`, model: service?.model, dataPolicy: service?.dataPolicy };
     }
-    if (!config.speechToText.provider || config.speechToText.provider === "local-whisper") return { connectionId: LOCAL_WHISPER_CONNECTION_ID };
   }
   if (id === "ocr" && config.ocr?.serviceId) {
     const service = config.services?.[config.ocr.serviceId];

@@ -102,8 +102,6 @@ class Fixture {
       runtime: this.runtime,
       getMagpieConfig: () => undefined,
       videoJobs: new MemoryJobs(),
-      // Keep the local OCR probe out of this suite: it would touch the host machine.
-      localOcr: { resolveCli: () => undefined },
       discoverOpenRouter: async (key: string) => {
         this.discoverCalls.push(key);
         return this.discoverImpl(key);

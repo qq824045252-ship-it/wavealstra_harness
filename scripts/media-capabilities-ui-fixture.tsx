@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import CapabilitiesTab from "../src/renderer/src/components/settings/CapabilitiesTab";
 import { BUILTIN_CAPABILITY_TOOLS, DEFAULT_BUILTIN_CAPABILITIES_CONFIG } from "../src/shared/builtin-capabilities";
 import type { BuiltinCapabilitiesConfigDto, BuiltinCapabilitiesSnapshotDto, BuiltinCapabilityId, SaveBuiltinCapabilitySettingsRequest } from "../src/shared/builtin-capabilities";
-import { API_PROTOCOL_CAPABILITIES, CODEX_CONNECTION_ID, connectionRequiresModel, DEEPSEEK_API_ROOT, LOCAL_WHISPER_CONNECTION_ID, MAGPIE_CONNECTION_ID, MEDIA_CAPABILITY_IDS, OPENROUTER_API_ROOT } from "../src/shared/media-capabilities";
+import { API_PROTOCOL_CAPABILITIES, CODEX_CONNECTION_ID, connectionRequiresModel, DEEPSEEK_API_ROOT, MAGPIE_CONNECTION_ID, MEDIA_CAPABILITY_IDS, OPENROUTER_API_ROOT } from "../src/shared/media-capabilities";
 import type { CapabilityConnectionOption, MediaCapabilityId } from "../src/shared/media-capabilities";
 import type { WebSearchConfigDto } from "../src/shared/agent-ipc";
 import type { ChatMessage } from "../src/renderer/src/types";
@@ -56,7 +56,6 @@ function snapshot(): BuiltinCapabilitiesSnapshotDto {
   const mediaServices: CapabilityConnectionOption[] = [
     { id: CODEX_CONNECTION_ID, label: "OpenAI Codex", source: "login", capabilities: ["image-generation"], models: { "image-generation": [{ id: "gpt-image-2", label: "GPT Image 2" }] }, allowCustomModel: false, configured: signedIn, authState: signedIn ? "signed-in" : "needs-login" },
     { id: MAGPIE_CONNECTION_ID, label: "Magpie", source: "login", capabilities: ["image-generation"], models: { "image-generation": [{ id: "magpie-image", label: "Magpie 图片模型" }] }, allowCustomModel: false, configured: true, authState: "signed-in" },
-    { id: LOCAL_WHISPER_CONNECTION_ID, label: "本机 Whisper", source: "local", capabilities: ["speech-to-text"], models: {}, allowCustomModel: false, configured: true, authState: "none", location: "loopback" },
     ...Object.entries(config.services ?? {}).map(([id, service]): CapabilityConnectionOption => {
       const capability = service.adapter === "http-asr" ? "speech-to-text" : "ocr";
       return { id: `legacy:${id}`, label: "现有识别服务", source: "legacy", capabilities: [capability], models: { [capability]: [{ id: service.model, label: service.model }] }, allowCustomModel: true, configured: true, authState: service.credentialRef ? keyReferences.has(service.credentialRef) ? "configured" : "missing-key" : "none", location: "loopback" };

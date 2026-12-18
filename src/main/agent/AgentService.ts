@@ -220,7 +220,6 @@ import { registerLocalCapabilityChecks } from "../capabilities/LocalCapabilityCh
 import { createVisionModelCapabilityProvider } from "../capabilities/VisionModelCapabilityProvider";
 import { modelSupportsImageInput, routeVisionForPaths } from "../capabilities/VisionRouting";
 import { createHttpSpeechProvider } from "../capabilities/HttpSpeechProvider";
-import { createLocalWhisperSpeechProvider } from "../capabilities/LocalWhisperSpeechProvider";
 import { createCodexImageCapabilityProvider } from "../capabilities/CodexImageCapabilityProvider";
 import { getPythonRuntimeService } from "../runtime/pythonRuntimeInstance";
 import { RuntimeRequirementOrchestrator, type ProfessionalToolRuntimeFacade } from "../professional-tools/RuntimeRequirementOrchestrator";
@@ -798,7 +797,6 @@ export class AgentService {
     this.builtinCapabilities.registerProvider("media", createCodexImageCapabilityProvider({
       getRuntime: () => this.modelRuntime,
     }));
-    this.builtinCapabilities.registerProvider("speech", createLocalWhisperSpeechProvider());
     this.builtinCapabilities.registerProvider("speech", createHttpSpeechProvider(this.builtinCapabilities));
     this.mediaCapabilityServices = new MediaCapabilityServices({
       runtime: this.builtinCapabilities,

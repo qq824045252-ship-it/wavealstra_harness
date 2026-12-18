@@ -7,7 +7,7 @@ import {
   type BuiltinCapabilitiesConfigDto, type RecognitionServiceConfig,
 } from "../src/shared/builtin-capabilities";
 import {
-  CODEX_CONNECTION_ID, LOCAL_WHISPER_CONNECTION_ID, MAGPIE_CONNECTION_ID, MEDIA_CAPABILITY_IDS, OPENROUTER_API_ROOT,
+  CODEX_CONNECTION_ID, MAGPIE_CONNECTION_ID, MEDIA_CAPABILITY_IDS, OPENROUTER_API_ROOT,
   type ApiCapabilityConnection, type MediaCapabilityId,
 } from "../src/shared/media-capabilities";
 import { BuiltinCapabilityRuntime, type ToolExecutionContext } from "../src/main/capabilities/BuiltinCapabilityRuntime";
@@ -571,9 +571,6 @@ async function main(): Promise<void> {
       await f.runtime.imageProvider()!.generateImage!({ prompt: "fixture" }, context("codex-image"));
       assert.equal(f.codexCalls, 1);
       assert.equal(f.requests.length, 1);
-      f.bind("speech-to-text", LOCAL_WHISPER_CONNECTION_ID);
-      const transcript = await f.runtime.speechToTextProvider()!.speechToText!({ audioPath }, context("local-asr"));
-      assert.equal(transcript.provider, "local-whisper"); assert.equal(f.localWhisperCalls, 1);
       assert.equal(f.requests.length, 1);
       assertNoSecrets(f.runtime.snapshot());
     });
@@ -781,17 +778,6 @@ async function main(): Promise<void> {
       assert.equal(f.requests.length, before, "privacy policy rejects before token or image upload");
     });
 
-    await test("a local Whisper check surfaces the provider's diagnostic detail", async () => {
-      const config = manualConfig();
-      config.speechToText = { ...config.speechToText, enabled: true, provider: "local-whisper" };
-      config.mediaBindings = { "speech-to-text": { connectionId: LOCAL_WHISPER_CONNECTION_ID, selection: "manual" } };
-      const f = new Fixture(config);
-      assert.equal(f.manager.status("speech-to-text").state, "unchecked");
-      const checked = await f.manager.test("speech-to-text");
-      assert(checked.ok, checked.detail);
-      assert.match(checked.detail, /fixture local ready/, "the provider's check text must reach the caller");
-      assert.doesNotMatch(checked.detail, /未发送样本/, "a real check result must not be replaced by the generic sentence");
-    });
 
     await test("an API key that cannot travel in an HTTP header is rejected before it reaches the keyring", () => {
       const config = manualConfig();

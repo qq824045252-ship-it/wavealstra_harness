@@ -1,11 +1,10 @@
 import { createHash } from "node:crypto";
 import type { BuiltinCapabilitiesConfigDto, SaveBuiltinCapabilitySettingsRequest, TestBuiltinCapabilityResultDto, BuiltinCapabilityStatusDto } from "../../shared/builtin-capabilities";
 import { BUILTIN_CODEX_IMAGE_MODEL, BUILTIN_CODEX_IMAGE_PROVIDER_ID } from "../../shared/builtin-capabilities";
-import { API_PROTOCOL_CAPABILITIES, BAIDU_OCR_API_ROOT, BAIDU_OCR_MODES, CODEX_CONNECTION_ID, DEEPSEEK_API_ROOT, LOCAL_OCR_CONNECTION_ID, LOCAL_WHISPER_CONNECTION_ID, MAGPIE_CONNECTION_ID, MEDIA_CAPABILITY_IDS, MEDIA_PROVIDER_PRESETS, OPENROUTER_API_ROOT, connectionCapabilities, connectionRequiresModel, type CapabilityConnectionOption, type MediaCapabilityBinding, type MediaCapabilityId } from "../../shared/media-capabilities";
+import { API_PROTOCOL_CAPABILITIES, BAIDU_OCR_API_ROOT, BAIDU_OCR_MODES, CODEX_CONNECTION_ID, DEEPSEEK_API_ROOT, MAGPIE_CONNECTION_ID, MEDIA_CAPABILITY_IDS, MEDIA_PROVIDER_PRESETS, OPENROUTER_API_ROOT, connectionCapabilities, connectionRequiresModel, type CapabilityConnectionOption, type MediaCapabilityBinding, type MediaCapabilityId } from "../../shared/media-capabilities";
 import type { MagpieGatewayConfig } from "../agent/providers/magpie";
 import type { BuiltinCapabilityRuntime, GeneratedMediaOutput, MediaCapabilityProvider, SpeechCapabilityProvider, ToolExecutionContext } from "./BuiltinCapabilityRuntime";
 import { createHttpOcrAdapter, type ImageRecognitionAdapter } from "./HttpOcrProvider";
-import { LOCAL_OCR_SETUP_HINT, createLocalOcrAdapter, localOcrUnavailableMessage, probeLocalOcr, resolveLocalOcrCli, type LocalOcrProviderOptions } from "./LocalOcrProvider";
 import { discoverMagpieCapabilities, type MagpieCapabilityCatalog } from "./providers/MagpieCapabilityCatalog";
 import { describeOpenRouterCatalogError, discoverOpenRouterCapabilities, type OpenRouterCapabilityCatalog } from "./providers/OpenRouterCapabilityCatalog";
 import { createApiMediaProvider } from "./providers/ApiMediaProvider";
@@ -110,18 +109,9 @@ export class MediaCapabilityServices {
     fetch?: typeof fetch;
     discover?: typeof discoverMagpieCapabilities;
     discoverOpenRouter?: typeof discoverOpenRouterCapabilities;
-    /** 本机 OCR 的注入点（诊断/单测）；默认走真实 CLI 解析与本地执行。 */
-    localOcr?: LocalOcrProviderOptions;
   }) {}
 
   private get runtime(): BuiltinCapabilityRuntime { return this.options.runtime; }
-
-  /** 本机 OCR 的注入选项；null 表示没有注入，使用真实解析器。 */
-  private localOcrOptions(): LocalOcrProviderOptions { return this.options.localOcr ?? {}; }
-
-  private localOcrCli(): string | undefined {
-    return (this.localOcrOptions().resolveCli ?? resolveLocalOcrCli)();
-  }
 
   /** Old schema-v1 selections remain usable and visible until deliberately changed. */
   binding(id: MediaCapabilityId, config = this.runtime.config()): MediaCapabilityBinding | undefined {
@@ -129,7 +119,7 @@ export class MediaCapabilityServices {
     if (id === "image-generation" && config.imageGeneration.provider === BUILTIN_CODEX_IMAGE_PROVIDER_ID) {
       return { connectionId: CODEX_CONNECTION_ID, model: config.imageGeneration.model, selection: "manual" };
     }
-    if (id === "speech-to-text" && config.speechToText.provider === "local-whisper") return { connectionId: LOCAL_WHISPER_CONNECTION_ID, selection: "manual" };
+    if (id === "speech-to-text" && config.speechToText.provider === "local-whisper") return undefined;
     const serviceId = id === "ocr" ? config.ocr?.serviceId : id === "speech-to-text" && config.speechToText.provider === "http-asr" ? config.speechToText.serviceId : undefined;
     if (serviceId) {
       const service = config.services?.[serviceId];
@@ -173,11 +163,8 @@ export class MediaCapabilityServices {
   services(config = this.runtime.config()): CapabilityConnectionOption[] {
     const codex = this.runtime.registeredMediaProvider(BUILTIN_CODEX_IMAGE_PROVIDER_ID);
     const codexAvailable = codex?.isAvailable?.() === true;
-    const localOcrCli = this.localOcrCli();
     const result: CapabilityConnectionOption[] = [
       { id: CODEX_CONNECTION_ID, label: "OpenAI Codex", source: "login", capabilities: ["image-generation"], models: { "image-generation": [{ id: BUILTIN_CODEX_IMAGE_MODEL, label: "GPT Image 2" }] }, allowCustomModel: false, configured: codexAvailable, authState: codexAvailable ? "signed-in" : "needs-login", location: "remote", detail: codexAvailable ? "使用本应用已登录的 Codex 账号；尚未验证当前账号的生成额度。" : "请在模型供应商中登录 Codex。" },
-      { id: LOCAL_WHISPER_CONNECTION_ID, label: "本机 Whisper · NPU", source: "local", capabilities: ["speech-to-text"], models: {}, allowCustomModel: false, configured: Boolean(this.runtime.registeredSpeechProvider("local-whisper")), authState: "none", location: "loopback", detail: "在本机转写文件；识别正文会提供给当前对话模型。" },
-      { id: LOCAL_OCR_CONNECTION_ID, label: "本机 OCR · NPU", source: "local", capabilities: ["ocr"], models: {}, allowCustomModel: false, configured: Boolean(localOcrCli), authState: "none", location: "loopback", detail: localOcrCli ? `本机 NPU 识别；识别正文会进入当前对话。CLI：${localOcrCli}` : `未找到本机 OCR_NPU_CLI：${LOCAL_OCR_SETUP_HINT}` },
     ];
     const magpie = this.options.getMagpieConfig();
     if (magpie?.baseUrl || Object.values(config.mediaBindings ?? {}).some((binding) => binding?.connectionId === MAGPIE_CONNECTION_ID)) {
@@ -501,8 +488,7 @@ export class MediaCapabilityServices {
     const binding = this.binding(id);
     if (!binding?.connectionId) return null;
     const speechTransport = this.runtime.config().textToSpeech.transport ?? "websocket";
-    const provider = binding.connectionId === LOCAL_WHISPER_CONNECTION_ID && id === "speech-to-text" ? this.runtime.registeredSpeechProvider("local-whisper")
-      : binding.connectionId.startsWith("legacy:") && id === "speech-to-text" ? this.runtime.registeredSpeechProvider("http-asr")
+    const provider = binding.connectionId.startsWith("legacy:") && id === "speech-to-text" ? this.runtime.registeredSpeechProvider("http-asr")
         : binding.connectionId.startsWith("registered:") ? this.runtime.registeredSpeechProvider(binding.connectionId.slice(11))
         : binding.connectionId === MAGPIE_CONNECTION_ID || this.runtime.config().connections?.[binding.connectionId]
           ? this.runtime.config().connections?.[binding.connectionId]?.protocol === "deepseek"
@@ -550,11 +536,7 @@ export class MediaCapabilityServices {
     const connection = this.runtime.config().connections?.[binding.connectionId];
     let adapter: ImageRecognitionAdapter | null = null;
     if (binding.connectionId.startsWith("legacy:")) adapter = createHttpOcrAdapter(this.runtime);
-    else if (binding.connectionId === LOCAL_OCR_CONNECTION_ID) {
-      const cli = this.localOcrCli();
-      if (!cli) throw new Error(localOcrUnavailableMessage());
-      adapter = createLocalOcrAdapter({ ...this.localOcrOptions(), resolveCli: () => cli });
-    } else if (connection?.protocol === "baidu-ocr") {
+    else if (connection?.protocol === "baidu-ocr") {
       adapter = this.baiduOcrAdapters.get(binding.connectionId) ?? null;
       if (!adapter) {
         const connectionId = binding.connectionId;
@@ -598,7 +580,7 @@ export class MediaCapabilityServices {
     if (id === "ocr" || id === "speech-to-text") {
       try { this.assertRecognitionPolicy(id); } catch (error) { return { ...base, state: "needs-configuration", detail: (error as Error).message }; }
     }
-    if (service.requiresModel !== false && binding?.connectionId !== LOCAL_WHISPER_CONNECTION_ID && binding?.connectionId !== LOCAL_OCR_CONNECTION_ID && !binding?.connectionId.startsWith("registered:") && !binding?.model) return { ...base, state: "needs-configuration", detail: "请填写此能力使用的模型。" };
+    if (service.requiresModel !== false && !binding?.connectionId.startsWith("registered:") && !binding?.model) return { ...base, state: "needs-configuration", detail: "请填写此能力使用的模型。" };
     if (id === "text-to-speech" && config.connections?.[binding.connectionId]?.protocol !== "deepseek" && !binding.connectionId.startsWith("registered:") && !config.textToSpeech.voice) return { ...base, state: "needs-configuration", detail: "请填写服务支持的默认音色，或在调用时指定音色。" };
     const last = this.lastRuns.get(id);
     return { ...base, state: last?.key === this.key(id) ? "ready" : "unchecked", detail: last?.key === this.key(id) ? `最近成功使用：${new Date(last.at).toLocaleString()}。` : "配置已保存；尚未执行实际任务。检查不会发送样本或产生生成请求。" };
@@ -613,8 +595,6 @@ export class MediaCapabilityServices {
       // 检查结果本身就是可诊断信息（root/依赖探测），不能被通用文案覆盖；
       // provider 未提供 test 或返回空白时保留通用文案。
       if (binding.connectionId === CODEX_CONNECTION_ID) detail = (await this.runtime.registeredMediaProvider(BUILTIN_CODEX_IMAGE_PROVIDER_ID)?.test?.())?.trim() || detail;
-      else if (binding.connectionId === LOCAL_WHISPER_CONNECTION_ID) detail = (await this.runtime.registeredSpeechProvider("local-whisper")?.test?.())?.trim() || detail;
-      else if (binding.connectionId === LOCAL_OCR_CONNECTION_ID) detail = await probeLocalOcr(this.localOcrOptions());
       else if (binding.connectionId.startsWith("legacy:")) this.runtime.recognitionService(id as "ocr" | "speech-to-text", id === "ocr" ? "http-ocr" : "http-asr");
       else if (binding.connectionId.startsWith("registered:")) { /* Configuration only: custom tests may perform inference. */ }
       else if (id === "ocr" && this.runtime.config().connections?.[binding.connectionId]?.protocol === "baidu-ocr") this.baiduSettings(binding.connectionId);

@@ -181,7 +181,7 @@ export const DEFAULT_BUILTIN_CAPABILITIES_CONFIG: BuiltinCapabilitiesConfigDto =
   videoGeneration: {
     enabled: true,
   },
-  speechToText: { enabled: true, provider: "local-whisper" },
+  speechToText: { enabled: true },
   textToSpeech: {
     enabled: true,
   },
