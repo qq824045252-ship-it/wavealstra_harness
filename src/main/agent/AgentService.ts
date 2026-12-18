@@ -30,7 +30,6 @@ import { resolvedPathKey } from "../platform/paths";
 import { currentNodePlatform } from "../platform/runtime";
 import { DurableBotService, type DurableToolArtifact } from "./durable/DurableBotService";
 import { createDurableDotsWorker, DOTS_TASK_END } from "./durable/DurableDotsWorker";
-import { LOCAL_TASK_MAX_TOOL_ROUNDS } from "./durable/DurableRunLimits";
 import { createDurableProjectVerification, PROJECT_VERIFY_TOOL, readCurrentProjectVerification } from "./durable/DurableProjectVerification";
 import { projectCommitStart } from "./durable/ProjectVerificationWorkspace";
 import type { GatewayBotTurnRequest } from "../gateway/GatewayAgentTurn";
@@ -1173,7 +1172,8 @@ export class AgentService {
       assertDotsCapabilities: (task, cwd, requirements) => this.assertDotsCapabilityPolicy(requirements, cwd, task),
       toolMode: () => "native",
       instructions: task => this.botInstructions(task),
-      maxTurns: task => this.boundedLocalTask(task.id) ? LOCAL_TASK_MAX_TOOL_ROUNDS : null,
+      // 本地任务不再设工具轮次上限：长任务跑不完时由宿主中断，而不是在第 N 轮被截断。
+      maxTurns: () => null,
       waitingForInput: taskId => this.conversationInteractions.listByTask(taskId).some(interaction => interaction.status === "pending"),
       onRelease: taskId => { computerUseRunCoordinator.endTask(taskId, "failed"); },
       onSettled: (taskId, snapshot) => {
