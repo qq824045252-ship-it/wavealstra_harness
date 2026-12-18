@@ -405,10 +405,16 @@ function verifyPackagedApp(appDir, options = {}) {
     requiredNativeModules.push(
       "node_modules/@napi-rs/keyring",
       "node_modules/@napi-rs/keyring-linux-x64-gnu",
+      // BGE-M3 向量化在 require("onnxruntime-node") 时才加载平台 binding；
+      // build.files 的排除规则一旦把它扫掉，打包版只会在用户点「测试向量化」时崩。
+      "node_modules/onnxruntime-node/bin/napi-v6/linux/x64/onnxruntime_binding.node",
     );
   }
   if (targetPlatform === "win32") {
-    requiredNativeModules.push("node_modules/@napi-rs/keyring-win32-x64-msvc");
+    requiredNativeModules.push(
+      "node_modules/@napi-rs/keyring-win32-x64-msvc",
+      "node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime_binding.node",
+    );
   }
   for (const rel of requiredNativeModules) {
     if (!fs.existsSync(path.join(unpackedRoot, rel))) fail(`missing unpacked native module: ${rel}`);

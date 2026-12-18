@@ -6,11 +6,13 @@
  */
 import assert from "node:assert/strict";
 import {
+  AUTO_REGISTER_EXTRA_EXTENSIONS,
   CAD_ARTIFACT_EXTENSIONS,
   MODEL_3D_ARTIFACT_EXTENSIONS,
   OFFICE_ARTIFACT_EXTENSIONS,
   artifactExtension,
   classifyArtifactExtension,
+  isAutoRegisterArtifactFile,
   isLocalOpenArtifactFile,
 } from "../src/shared/artifact-extensions";
 import { inferArtifactKind } from "../src/renderer/src/lib/workspace";
@@ -60,5 +62,17 @@ ok("dwg 落到 CAD 桶", inferArtifactKind("图纸.dwg", "") === "cad");
 ok("stl 也落到 CAD 桶", inferArtifactKind("零件.stl", "") === "cad");
 ok("markdown 与源码不受影响", inferArtifactKind("说明.md", "") === "markdown"
   && inferArtifactKind("main.ts", "const a = 1;") === "code");
+
+// ── 6) 自动登记白名单：write/edit 顺手改的源码不该自己跳进产物栏 ───────────────
+const sourceFiles = ["main.ts", "App.tsx", "index.js", "view.jsx", "mod.mjs", "conf.cjs",
+  "train.py", "lib.rs", "main.go", "Makefile"];
+ok("源码与无后缀文件不自动登记", sourceFiles.every(name => !isAutoRegisterArtifactFile(name)));
+const deliveredFiles = ["方案.docx", "图纸.dwg", "零件.stl", "合同.pdf", "说明.md",
+  "截图.png", "页面.html", "打包.zip", "录屏.MP4", "C:\\Users\\me\\Desktop\\报告.xlsx"];
+ok("交付型扩展名自动登记（含大小写与 Windows 路径）", deliveredFiles.every(name => isAutoRegisterArtifactFile(name)));
+ok("原有 office/cad/3d 分类清单全部仍在自动登记范围内",
+  all.every(ext => isAutoRegisterArtifactFile(`file${ext}`)));
+ok("额外清单不与三份分类清单重叠",
+  AUTO_REGISTER_EXTRA_EXTENSIONS.every(ext => !(all as readonly string[]).includes(ext)));
 
 console.log(`\nartifact-extensions: ${passed} checks PASS`);

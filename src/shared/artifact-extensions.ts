@@ -49,3 +49,35 @@ export function isLocalOpenArtifactFile(fileNameOrPath: string): boolean {
   const category = classifyArtifactExtension(fileNameOrPath);
   return category === "office" || category === "cad" || category === "model3d";
 }
+
+/**
+ * 上面三份清单按「打开方式」分组，交付型产物并不只这些：文本、网页、图片、音视频、
+ * 压缩包同样会被用户当成成果。它们不进 classifyArtifactExtension（预览器分桶另有判定），
+ * 只用于自动登记白名单。
+ */
+export const AUTO_REGISTER_EXTRA_EXTENSIONS = [
+  ".md", ".txt", ".html", ".htm",
+  ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg",
+  ".mp3", ".wav",
+  ".mp4", ".mov",
+  ".zip", ".7z", ".tar", ".gz",
+] as const;
+
+const autoRegisterSet = new Set<string>([
+  ...OFFICE_ARTIFACT_EXTENSIONS,
+  ...CAD_ARTIFACT_EXTENSIONS,
+  ...MODEL_3D_ARTIFACT_EXTENSIONS,
+  ...AUTO_REGISTER_EXTRA_EXTENSIONS,
+]);
+
+/**
+ * `write` / `edit` 自动登记产物时用的交付型扩展名白名单。
+ *
+ * 自动登记只在「模型顺手改了个文件」时发生，没有用户明说「这是成果」的证据，
+ * 所以源码（.ts/.tsx/.js/.py/.rs/.go…）不该被它拉进产物栏。
+ * 显式调用 `register_artifact` 不受这里限制——那是模型主动认定成果。
+ */
+export function isAutoRegisterArtifactFile(fileNameOrPath: string): boolean {
+  const ext = artifactExtension(fileNameOrPath);
+  return Boolean(ext && autoRegisterSet.has(ext));
+}

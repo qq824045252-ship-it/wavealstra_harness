@@ -1,4 +1,5 @@
 import { captureSavedWebBundle, savedBundleDependsOn } from "../../artifact/SavedArtifactPreview";
+import { isAutoRegisterArtifactFile } from "../../../shared/artifact-extensions";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, realpath, mkdir, link, unlink } from "node:fs/promises";
@@ -196,15 +197,18 @@ export async function registerNativeMutation(path: string, api: Api, context: Co
   }
 }
 
-/** Automatic receipts for successful write/edit targets and direct literal shell content writes. */
-export function withDurableArtifactRegistration(tool: ToolRegistration, directory: string): ToolRegistration {
+/** Automatic receipts for successful write/edit targets and direct literal shell content writes.
+ * Only delivery-shaped extensions qualify; source files stay out of the artifact panel unless
+ * the model registers them explicitly, or the caller supplies its own predicate. */
+export function withDurableArtifactRegistration(tool: ToolRegistration, directory: string,
+  shouldAutoRegister: (target: string) => boolean = isAutoRegisterArtifactFile): ToolRegistration {
   if (tool.name === "write" || tool.name === "edit") {
     return { ...tool, execute: async (args, api, context) => {
       const file = z.object({ path: z.string().optional(), file_path: z.string().optional() }).safeParse(args);
       const target = file.success ? file.data.path ?? file.data.file_path : undefined;
       const result = await tool.execute(args, api, context);
       if ("kind" in result) return result;
-      if (!result.isError && target) await registerNativeMutation(target, api, context, directory);
+      if (!result.isError && target && shouldAutoRegister(target)) await registerNativeMutation(target, api, context, directory);
       return result;
     } };
   }
@@ -225,7 +229,8 @@ export function withDurableArtifactRegistration(tool: ToolRegistration, director
       // A park (kind sleep/wait) is not a result: it has no structuredOutput to inspect.
       if ("kind" in result) return result;
       const receipt = z.object({ exitCode: z.literal(0), output: z.string(), truncated: z.literal(false) }).safeParse(result.structuredOutput);
-      if (target && before !== undefined && !result.isError && receipt.success && !receipt.data.output.trim()) {
+      if (target && before !== undefined && !result.isError && receipt.success && !receipt.data.output.trim()
+        && shouldAutoRegister(target)) {
         try { await register(target, api, context, directory, { previousDigest: before }); }
         catch (error) { api.output(`Generated file registration unavailable: ${error instanceof Error ? error.message : String(error)}`); }
       }

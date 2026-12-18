@@ -137,9 +137,9 @@ export default function FilesPage(): React.JSX.Element {
       const artifacts = descriptors.map((entry) => toRendererArtifact(entry, renderCache[entry.id]));
       const names = artifacts.map((item) => item.path ?? item.name);
       const policy = task.welcomeMode ? artifactPolicies[task.welcomeMode] : undefined;
-      const visible = task.welcomeMode === "general"
-        ? artifacts
-        : artifacts.filter((artifact) => artifactVisibleForDisplay(artifact.path ?? artifact.name, policy, names));
+      const visible = artifacts.filter((artifact) =>
+        artifactVisibleForDisplay(artifact.path ?? artifact.name, policy, names),
+      );
       if (visible.length === 0) continue;
       const space = spaces.find((entry) => entry.id === task.spaceId);
       const id = space?.id ?? "none";

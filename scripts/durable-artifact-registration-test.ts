@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createDurableArtifactRegistrationTool, registerNativeMutation, inspectDurableArtifact,
-  durableRegisteredArtifact, DURABLE_ARTIFACT_ENTRY_KIND } from "../src/main/agent/durable/DurableArtifactRegistration";
+  durableRegisteredArtifact, withDurableArtifactRegistration, DURABLE_ARTIFACT_ENTRY_KIND } from "../src/main/agent/durable/DurableArtifactRegistration";
 
 const root = await realpath(await mkdtemp(join(tmpdir(), "artifact-registration-")));
 try {
@@ -120,6 +120,37 @@ try {
   callId = "no-input"; taskId++;
   inputIds = [];
   await assert.rejects(tool.execute({ path }, api, ctx));
+  // write/edit 的自动回执只认交付型扩展名：顺手改的源码不该自己跳进产物栏。
+  inputIds = [71];
+  const fakeTool = (name: string) => ({ name,
+    execute: async () => ({ output: [{ type: "text", text: `${name} ok` }] }) }) as any;
+  const wrappedWrite = withDurableArtifactRegistration(fakeTool("write"), directory);
+  const wrappedEdit = withDurableArtifactRegistration(fakeTool("edit"), directory);
+  await writeFile(join(cwd, "src.ts"), "export const a = 1;");
+  callId = "auto-write-ts"; taskId++;
+  await wrappedWrite.execute({ path: "src.ts" }, api, ctx);
+  assert.equal(entries.length, 4, "writing a source file must not create an artifact receipt");
+  callId = "auto-edit-ts"; taskId++;
+  await wrappedEdit.execute({ file_path: "src.ts" }, api, ctx);
+  assert.equal(entries.length, 4, "editing a source file must not create an artifact receipt");
+  await writeFile(join(cwd, "notes.md"), "# notes");
+  callId = "auto-write-md"; taskId++;
+  await wrappedWrite.execute({ path: "notes.md" }, api, ctx);
+  assert.equal(entries.length, 5, "a delivery-shaped write still registers automatically");
+  await writeFile(join(cwd, "chart.png"), "png");
+  callId = "auto-write-png"; taskId++;
+  await wrappedWrite.execute({ path: "chart.png" }, api, ctx);
+  assert.equal(entries.length, 6, "images stay inside the automatic whitelist");
+  // 显式 register_artifact 是模型主动认定成果，不受自动登记白名单限制。
+  callId = "explicit-ts"; taskId++;
+  await tool.execute({ path: "src.ts" }, api, ctx);
+  assert.equal(entries.length, 7, "an explicit register_artifact still registers source files");
+  // 调用方可以注入自己的判定（模式级 allow 白名单就接在这里，不让底层反向依赖 ModeProfileStore）。
+  const allowAll = withDurableArtifactRegistration(fakeTool("write"), directory, () => true);
+  await writeFile(join(cwd, "other.ts"), "export const b = 2;");
+  callId = "custom-predicate"; taskId++;
+  await allowAll.execute({ path: "other.ts" }, api, ctx);
+  assert.equal(entries.length, 8, "an injected predicate overrides the default whitelist");
   console.log("durable artifact registration passed");
 } finally { await rm(root, { recursive: true, force: true }); }
 

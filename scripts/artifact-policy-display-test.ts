@@ -245,6 +245,24 @@ async function main(): Promise<void> {
     names(visibleB3),
   );
 
+  // B4：通用模式缓存了出厂 deny（含 ts）→ 历史源码产物不再露出。
+  // 出厂 mode-defaults 给 general 的就是这份名单，此前被 selectors 的 general 短路挡掉了。
+  useAppStore.setState({
+    activeTaskId: TASK_B,
+    tasks: useAppStore.getState().tasks.map((task) =>
+      task.id === TASK_B ? { ...task, welcomeMode: "general" } : task,
+    ),
+    artifactPolicies: { general: { mode: "hard", allow: [], deny: ["ts"] } },
+  });
+  const visibleB4 = selectVisibleActiveTaskArtifacts(useAppStore.getState());
+  check(
+    "B4 通用模式 deny ts → app.ts 隐藏、README 保留",
+    names(visibleB4) === "art-readme",
+    names(visibleB4),
+  );
+  const fullB4 = selectActiveTaskArtifacts(useAppStore.getState());
+  check("B4 变更显示: 全量仍含 app.ts", names(fullB4) === "art-ts,art-readme", names(fullB4));
+
   check("I1 CAD 成品扩展名 → fcstd/step/stl", fileBadgeExt("lego_car.fcstd") === "fcstd" && fileBadgeExt("lego_car.step") === "step" && fileBadgeExt("lego_car.stl") === "stl");
   check("I2 普通脚本仍按末段扩展名", fileBadgeExt("model.py") === "py" && fileBadgeExt("data.json") === "json");
 
