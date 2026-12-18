@@ -18,6 +18,32 @@ import { DotsActionHost, dotsRequestDigest, required, singleChoice, spaceLink, u
 export class DotsActionDelegate extends DotsActionHost {
   constructor(core: DotsActionCore) { super(core); }
 
+  /**
+   * 同一轮消息里刚由 create_expert 建成的专家 id，按消息来源索引。
+   * 用户只说「建个审校专家来核对表格」时，本轮 delegate 的 executionConfiguration
+   * 传的是模型刚起的专家 id，原话里当然不存在这个名字；只对这批 id 放行字面匹配。
+   * 不落库、不跨消息生效，并限制条数，避免长会话里无限累积。
+   */
+  private readonly createdExpertsBySource = new Map<string, Set<string>>();
+  private static readonly createdExpertsSourceLimit = 64;
+
+  private rememberCreatedExpert(source: string | undefined, expertId: string): void {
+    if (!source) return;
+    const set = this.createdExpertsBySource.get(source) ?? new Set<string>();
+    set.add(expertId);
+    this.createdExpertsBySource.delete(source);
+    this.createdExpertsBySource.set(source, set);
+    while (this.createdExpertsBySource.size > DotsActionDelegate.createdExpertsSourceLimit) {
+      const oldest = this.createdExpertsBySource.keys().next().value;
+      if (oldest === undefined) break;
+      this.createdExpertsBySource.delete(oldest);
+    }
+  }
+
+  private trustedExpertIds(source: string | undefined): ReadonlySet<string> | undefined {
+    return source ? this.createdExpertsBySource.get(source) : undefined;
+  }
+
   scheduleScope(source: string, taskId?: string, spaceId?: string) {
     if (!taskId && !spaceId) {
       const links = this.db.connection.prepare("SELECT DISTINCT task_id FROM dots_delegations WHERE source_message_id=? LIMIT 2")
@@ -135,6 +161,27 @@ export class DotsActionDelegate extends DotsActionHost {
       const catalog = await this.agent.listDotsExecutionConfigurations(space.id);
       this.space(space.id);
       return { spaceId: space.id, ...catalog };
+    }
+    if (input.action === "experts") {
+      return { experts: this.agent.listExperts().filter(expert => expert.installed).map(({ id, name, description, emoji, enabled }) => ({
+        id, name, description, emoji, enabled,
+      })) };
+    }
+    if (input.action === "create_expert") {
+      const name = required(input.name?.trim(), "专家名称");
+      const description = required(input.expertDescription?.trim(), "专家描述");
+      const instructions = required(input.expertInstructions?.trim(), "专家提示词");
+      const created = this.agent.authorExpert({ name, description, instructions,
+        ...(input.expertSkillIds?.length ? { skillIds: input.expertSkillIds } : {}),
+        ...(input.expertMcpIds?.length ? { mcpIds: input.expertMcpIds } : {}),
+        ...(input.expertConnectorIds?.length ? { connectorIds: input.expertConnectorIds } : {}),
+      });
+      this.rememberCreatedExpert(source, created.expert.id);
+      this.forgetExpertNames();
+      this.hooks.changed?.();
+      return { expert: { id: created.expert.id, name: created.expert.name, description: created.expert.description,
+        emoji: created.expert.emoji, enabled: created.expert.enabled, installed: created.expert.installed },
+        packagePath: created.packagePath };
     }
     if (input.action === "task" && requestedCapabilities.length) {
       if (input.detail !== undefined || input.beforeEntryId !== undefined || input.offset !== undefined)
@@ -441,7 +488,8 @@ export class DotsActionDelegate extends DotsActionHost {
         const selection = input.executionConfiguration;
         if (selection) {
           const authorization = required(requestedQuote ?? originalText, "用户授权的执行配置原话");
-          executionConfiguration = dotsExecutionConfiguration(selection, authorization, await this.agent.listDotsExecutionConfigurations(space.id));
+          executionConfiguration = dotsExecutionConfiguration(selection, authorization,
+            await this.agent.listDotsExecutionConfigurations(space.id), { trustedExpertIds: this.trustedExpertIds(source) });
         }
         await this.agent.assertDelegationAdmissible(space.id, { requiredCapabilities: requestedCapabilities, configuration: executionConfiguration });
         if (selection && foreground?.checkCurrentInstruction) await foreground.checkCurrentInstruction();

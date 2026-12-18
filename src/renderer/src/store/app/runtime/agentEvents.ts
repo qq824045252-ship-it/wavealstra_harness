@@ -35,6 +35,13 @@ export function bindAgentEvents(
     }),
   );
 
+  // 主进程可能在后台新建专家（Dots 本轮 create_expert）。拿到信号就刷列表，
+  // 「设置 → 专家」与 Composer 专家菜单无需重开窗口、无需手动刷新。
+  addCleanup(api.agent.onExpertsChanged(() => {
+    if (!isActive()) return;
+    void get().refreshExperts();
+  }));
+
   const discovering = new Map<string, ExternalAgentUiEvent[]>();
   const applyExternalEvent = (event: ExternalAgentUiEvent): void => {
       if (!isActive()) return;

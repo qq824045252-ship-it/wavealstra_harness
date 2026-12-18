@@ -78,7 +78,12 @@ function explicitlySelects(text: string, names: readonly string[], expert: boole
   return selected;
 }
 
-export function dotsExecutionConfiguration(selection: DotsExecutionSelection, intent: string, catalog: DotsExecutionCatalog): DotsExecutionConfiguration {
+export function dotsExecutionConfiguration(selection: DotsExecutionSelection, intent: string, catalog: DotsExecutionCatalog,
+  options?: {
+    /** 同一轮 create_expert 刚建成的专家 id：目录校验照旧，只跳过原话字面匹配。 */
+    trustedExpertIds?: ReadonlySet<string>;
+  },
+): DotsExecutionConfiguration {
   const sourceQuote = selection.authorizationQuote?.trim();
   const instruction = dotsInstructionText(intent);
   if (!sourceQuote || sourceQuote.length > 500 || !instruction.includes(sourceQuote)) throw new Error("请选择本轮原话中明确授权的执行配置。");
@@ -87,8 +92,11 @@ export function dotsExecutionConfiguration(selection: DotsExecutionSelection, in
   const choices = (label: string, id: string, available: readonly DotsExecutionChoice[], aliases: readonly string[] = []) => {
     const option = available.find(item => item.id === id);
     if (!option) throw new Error(`${label}「${id}」在所选工作空间不可用。`);
-    const names = [option.id, option.label, ...aliases];
     const expert = label === "专家";
+    // 用户只说了「建个审校专家来核对表格」时，原话里不会有模型刚起的那个名字；
+    // 这种同一轮建、同一轮派的情况放行字面匹配，但上面的目录存在性校验仍然强制。
+    if (expert && options?.trustedExpertIds?.has(id)) return;
+    const names = [option.id, option.label, ...aliases];
     if (!explicitlySelects(quote, names, expert, true) || !explicitlySelects(original, names, expert)) {
       throw new Error(`本轮原话没有明确授权选择${label}「${id}」。`);
     }

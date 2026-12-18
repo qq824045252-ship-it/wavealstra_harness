@@ -273,6 +273,7 @@ export interface PreloadApi {
     deleteMarketSkill: (id: string) => Promise<void>;
     setSkillEnabled: (id: string, enabled: boolean) => Promise<SkillDto>;
     listExperts: () => Promise<ExpertDto[]>;
+    onExpertsChanged: (listener: () => void) => () => void;
     listMarketExperts: () => Promise<MarketExpertDto[]>;
     /** 只读：已安装专家的 Private Skills 详情（名称/描述） */
     listExpertPrivateSkills: (expertId: string) => Promise<PrivateSkillDto[]>;

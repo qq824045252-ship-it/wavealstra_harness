@@ -2944,6 +2944,9 @@ export class AgentService {
     );
     if (existing) throw new Error(`专家「${existing.name}」已安装，Authoring 不会静默覆盖现有专家`);
     const expert = this.expertsService.installByPath(authored.path);
+    // 后台可能刚建好专家（例如 Dots 本轮 create_expert）：推一条无载荷刷新信号，
+    // 让「设置 → 专家」与 Composer 专家菜单不必重开窗口就能看到。
+    broadcast(AgentIpc.expertsChanged, null);
     return { expert, packagePath: authored.path };
   }
 

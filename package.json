@@ -403,6 +403,7 @@
     "test:dots-desktop": "node scripts/dots-desktop-test.cjs",
     "test:dots-own-tasks-desktop": "node scripts/dots-own-tasks-desktop-test.cjs",
     "test:dots-actions": "node scripts/run-dots-test.mjs actions",
+    "test:dots-expert-create": "esbuild scripts/dots-expert-create-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-expert-create-test.mjs && node scripts/test-guard.mjs out/tests/dots-expert-create-test.mjs",
     "test:dots-google": "esbuild scripts/dots-google-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/dots-google-test.mjs && node scripts/test-guard.mjs out/tests/dots-google-test.mjs",
     "test:dots-web": "esbuild scripts/dots-web-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-web-test.mjs && node scripts/test-guard.mjs out/tests/dots-web-test.mjs",
     "test:doodle-scene": "esbuild scripts/doodle-scene-test.ts --bundle --platform=node --format=cjs --external:better-sqlite3 --external:electron --external:onnxruntime-node --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/doodle-scene-test.cjs && node scripts/test-guard.mjs out/tests/doodle-scene-test.cjs",

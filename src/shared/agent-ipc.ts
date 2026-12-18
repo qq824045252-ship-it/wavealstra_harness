@@ -153,6 +153,8 @@ export const AgentIpc = {
   deleteMarketSkill: "agent:deleteMarketSkill",
   setSkillEnabled: "agent:setSkillEnabled",
   listExperts: "agent:listExperts",
+  /** 专家列表在后台发生变化（例如 Dots 刚建了一个专家）：无载荷刷新信号。 */
+  expertsChanged: "agent:expertsChanged",
   listMarketExperts: "agent:listMarketExperts",
   installExpert: "agent:installExpert",
   installExpertByPath: "agent:installExpertByPath",

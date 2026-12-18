@@ -71,7 +71,7 @@ function scriptCount(json) {
  * 相对 HEAD 的裁剪判定：
  *   1. 文件不再是合法 JSON（被写坏）；
  *   2. HEAD 里有的顶层段在现在这个文件里没了（scripts / build / devDependencies …）；
- *   3. script 数量变少（裁剪版恒为 0）。
+ *   3. scripts 数量暴跌（裁剪版恒为 0）。
  * 没有 git 基线时退化为「保护段缺失 + 数量低于兜底阈值」。
  */
 function detectPruning(current, head) {
@@ -84,8 +84,13 @@ function detectPruning(current, head) {
     for (const key of Object.keys(head.json)) {
       if (!(key in current)) reasons.push(`顶层段 "${key}" 丢失（HEAD 里有）`)
     }
-    const lost = scriptCount(head.json) - scriptCount(current)
-    if (lost > 0) reasons.push(`scripts 从 ${scriptCount(head.json)} 个降到 ${scriptCount(current)} 个`)
+    const headScripts = scriptCount(head.json)
+    // 裁剪版会把整段 scripts 抹掉；而「有意删掉几个测试脚本」同样是数量下降。
+    // 所以只在数量归零或丢掉过半时判裁剪，正常的脚本清理不会被误判成打包事故。
+    const lost = headScripts - scriptCount(current)
+    if (lost > 0 && (scriptCount(current) === 0 || lost >= headScripts / 2)) {
+      reasons.push(`scripts 从 ${headScripts} 个降到 ${scriptCount(current)} 个`)
+    }
     return reasons
   }
   for (const key of PROTECTED_KEYS) {

@@ -436,6 +436,11 @@ const api = {
     setSkillEnabled: (id: string, enabled: boolean): Promise<SkillDto> =>
       ipcRenderer.invoke(AgentIpc.setSkillEnabled, id, enabled),
     listExperts: (): Promise<ExpertDto[]> => ipcRenderer.invoke(AgentIpc.listExperts),
+    onExpertsChanged: (listener: () => void): (() => void) => {
+      const handler = () => listener();
+      ipcRenderer.on(AgentIpc.expertsChanged, handler);
+      return () => ipcRenderer.removeListener(AgentIpc.expertsChanged, handler);
+    },
     listMarketExperts: (): Promise<MarketExpertDto[]> =>
       ipcRenderer.invoke(AgentIpc.listMarketExperts),
     listExpertPrivateSkills: (expertId: string): Promise<PrivateSkillDto[]> =>

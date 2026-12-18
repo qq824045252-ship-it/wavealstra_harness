@@ -21,7 +21,7 @@ import type { TodoInboxService } from "../todo/TodoInboxService";
 import type { AppDatabase } from "../db/AppDatabase";
 import type { DotsExecutionSelection } from "./DotsCapabilityRequirements";
 
-export type Agent = Pick<AgentService, "dotsLibrary" | "dotsAnswerEvidenceAllowed" | "isTaskBusy" | "findSubmission" | "prompt" | "assertDelegationAdmissible" | "listDotsExecutionConfigurations" | "stopDotsTarget" | "loadTaskHistory" | "isDotsOrdinaryTask" | "dotsSubmission" | "getConversationRuntimeSnapshot" | "respondConversationInteraction" | "dotsMemoryReferenceCurrent" | "dotsInputVersion" | "getAppSettings" | "dotsScheduleIds" | "dotsScheduleOwnerTask" | "controlDotsSchedule" | "holdDotsSchedule" | "assertDotsScheduleInput" | "resolveTaskExecutionWorkspaceCwd" | "matchesDotsInitialPrivateWorkspace">;
+export type Agent = Pick<AgentService, "dotsLibrary" | "dotsAnswerEvidenceAllowed" | "isTaskBusy" | "findSubmission" | "prompt" | "assertDelegationAdmissible" | "listDotsExecutionConfigurations" | "stopDotsTarget" | "loadTaskHistory" | "isDotsOrdinaryTask" | "dotsSubmission" | "getConversationRuntimeSnapshot" | "respondConversationInteraction" | "dotsMemoryReferenceCurrent" | "dotsInputVersion" | "getAppSettings" | "dotsScheduleIds" | "dotsScheduleOwnerTask" | "controlDotsSchedule" | "holdDotsSchedule" | "assertDotsScheduleInput" | "resolveTaskExecutionWorkspaceCwd" | "matchesDotsInitialPrivateWorkspace" | "listExperts" | "authorExpert">;
 export type DiagnosticAgent = Pick<AgentService, "getTaskDiagnostics" | "getTaskFailuresForDiagnosis">;
 
 export interface DotsActionHooks {
@@ -48,9 +48,19 @@ export interface DotsActionInput {
   steps?: string[];
   itemId?: string;
   version?: number;
-  action: "materials" | "read_material" | "find_tasks" | "task" | "execution_configs" | "spaces" | "files" | "read_file" | "bind" | "create_space" | "rename" | "defer" | "delegate" | "steer" | "pause" | "stop" | "resume" | "follow_up" | "answer" | "deliveries" | "watch_file" | "file_watches" | "cancel_watch" | "pause_all" | "stop_all" | "pause_proactive" | "resume_proactive"
+  action: "materials" | "read_material" | "find_tasks" | "task" | "execution_configs" | "experts" | "create_expert" | "spaces" | "files" | "read_file" | "bind" | "create_space" | "rename" | "defer" | "delegate" | "steer" | "pause" | "stop" | "resume" | "follow_up" | "answer" | "deliveries" | "watch_file" | "file_watches" | "cancel_watch" | "pause_all" | "stop_all" | "pause_proactive" | "resume_proactive"
     | "todos" | "todo_get" | "todo_create" | "todo_update" | "todo_complete" | "todo_reopen" | "todo_snooze" | "todo_archive"
     | "track" | "untrack";
+  /** create_expert 的专家描述（必填） */
+  expertDescription?: string;
+  /** create_expert 的角色提示词（必填） */
+  expertInstructions?: string;
+  /** create_expert 复制进专家包的已安装技能 id */
+  expertSkillIds?: string[];
+  /** create_expert 绑定的已安装 MCP 服务 id */
+  expertMcpIds?: string[];
+  /** create_expert 绑定的连接器 id */
+  expertConnectorIds?: string[];
   todoId?: string;
   todoFilter?: "inbox" | "today" | "overdue" | "done" | "archive";
   todoTitle?: string;
@@ -215,6 +225,21 @@ export function userAnswer(question: ConversationInteractionDto, userText: strin
 }
 
 export abstract class DotsActionHost {
+
+  /**
+   * 专家名按 id 缓存：summary 在 find_tasks 列表里逐条调用，不能每次都扫一遍专家目录。
+   * create_expert 建完就让缓存过期，下一轮就能查到新名字。
+   */
+  private expertNameCache: Map<string, string> | null = null;
+
+  protected expertName(id: string): string | undefined {
+    this.expertNameCache ??= new Map(this.agent.listExperts().map(expert => [expert.id, expert.name] as const));
+    return this.expertNameCache.get(id);
+  }
+
+  protected forgetExpertNames(): void {
+    this.expertNameCache = null;
+  }
   protected constructor(protected readonly core: DotsActionCore) {}
 
   protected get db() { return this.core.db; }
@@ -334,7 +359,8 @@ export abstract class DotsActionHost {
       .get(task.id) as { status: string; dependency: number } | undefined;
     const status = latest?.status === "blocked" ? latest.dependency ? "waiting_dependency" : "waiting_input" : running ? "in_progress" : task.status;
     return { id: task.id, title: task.title, link: taskLink(task), spaceId: task.spaceId, status, dotsState: this.control(task.id)?.state,
-      running, updatedAt: task.updatedAt };
+      running, updatedAt: task.updatedAt,
+      ...(task.expertId ? { expertId: task.expertId, expertName: this.expertName(task.expertId) ?? null } : {}) };
   }
 
   protected deliveries(task: TaskDto) {
