@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { ModelInfoDto } from "@shared/agent-ipc";
 import type { MaterialRetrievalMode, MaterialRetrievalSettings } from "@shared/materialRetrieval";
 import { SettingsSection, SettingsSelect } from "./SettingsPrimitives";
+import MaterialRetrievalTestBar from "./MaterialRetrievalTestBar";
 
 const modelStatusLabels: Record<string, string> = {
   not_installed: "未安装",
@@ -87,6 +88,7 @@ export default function MaterialRetrievalTab(): React.JSX.Element {
         <option value="keyword">关键词检索</option>
         <option value="hybrid">混合检索 · 关键词 + 语义</option>
       </SettingsSelect>
+      <MaterialRetrievalTestBar target="hybrid" label="混合检索" disabled={!settings} />
     </SettingsSection>
     <SettingsSection title="BGE-M3 语义索引" description="统计当前启用混合检索的资料片段。">
       <div className="settings-row" aria-live="polite">
@@ -98,6 +100,7 @@ export default function MaterialRetrievalTab(): React.JSX.Element {
         <span className="settings-row-label">{status?.running ? "正在索引" : "索引进度"}</span>
         <span>{statusError ? "读取失败" : status ? `已完成 ${status.completed} · 待处理 ${status.pending}` : "正在读取"}</span>
       </div>
+      <MaterialRetrievalTestBar target="embedding" label="BGE-M3 向量化" />
     </SettingsSection>
     <SettingsSection title="SAG2 决策模型">
       <SettingsSelect
@@ -112,6 +115,7 @@ export default function MaterialRetrievalTab(): React.JSX.Element {
         {models.map(model => <option key={model.id} value={model.id}>{model.name} · {model.vendor}</option>)}
       </SettingsSelect>
       {modelListError && <p role="alert">无法读取模型列表</p>}
+      <MaterialRetrievalTestBar target="sag2" label="决策模型" disabled={!settings} />
     </SettingsSection>
     {error && <p role="alert">{error}</p>}
   </>;

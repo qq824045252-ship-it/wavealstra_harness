@@ -32,7 +32,7 @@ import { estimateTextTokens } from "../../../shared/token-format";
 import { DurableSubagentIdentity } from "./DurableSubagents";
 import { DurableEvidenceProjection, type DurableEvidenceOptions } from "./DurableEvidenceProjection";
 import { type TurnAnswerRouting } from "./DurableAnswerRouting";
-import { resolveDurableCompactionSettings } from "./context/CompactionPolicy";
+import { DEFAULT_PRODUCT_COMPACTION_SETTINGS, resolveDurableCompactionSettings } from "./context/CompactionPolicy";
 import type { DurableCompactionOutcome, DurableContextManagementOptions } from "./context/types";
 import type { ContextManagementStatusDto } from "../../../shared/context-management";
 import { resolveCompactionPolicy } from "../../../shared/compaction-policy";
@@ -290,7 +290,7 @@ export class DurableBotRuntime {
         };
       } catch {
         // 设置 store 暂时不可读时按产品默认值继续，绝不因为读阈值失败而阻断生成。
-        return { documentRetentionMs: 0, compaction: resolveDurableCompactionSettings(initialModelWindow || 128_000, { ratio: 0.8, absoluteTokens: 200_000 }, { modelKey: initialModelKey }) };
+        return { documentRetentionMs: 0, compaction: resolveDurableCompactionSettings(initialModelWindow || 128_000, DEFAULT_PRODUCT_COMPACTION_SETTINGS, { modelKey: initialModelKey }) };
       }
     } : undefined;
     const handle = options.storage ? undefined : await openDurableStorage(options.directory, ctx, { readOnly: options.readOnly });

@@ -18,11 +18,32 @@ export const MaterialRetrievalIpc = {
   setSettings: "material-retrieval:set-settings",
   getScope: "material-retrieval:get-scope",
   setScope: "material-retrieval:set-scope",
+  test: "material-retrieval:test",
 } as const;
+
+/** 只读自检点：向量化、混合检索、决策模型连通性。 */
+export type MaterialRetrievalTestTarget = "embedding" | "hybrid" | "sag2";
+export const MATERIAL_RETRIEVAL_TEST_TARGETS: readonly MaterialRetrievalTestTarget[] = ["embedding", "hybrid", "sag2"];
+
+export interface MaterialRetrievalTestDetail {
+  label: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface MaterialRetrievalTestResult {
+  target: MaterialRetrievalTestTarget;
+  ok: boolean;
+  durationMs: number;
+  summary: string;
+  details: MaterialRetrievalTestDetail[];
+}
 
 export interface MaterialRetrievalApi {
   getSettings(): Promise<MaterialRetrievalSettings>;
   setSettings(settings: Partial<MaterialRetrievalSettings>): Promise<MaterialRetrievalSettings>;
   getScope(scope: MaterialRetrievalScope): Promise<MaterialRetrievalScopeSettings>;
   setScope(scope: MaterialRetrievalScope, mode: MaterialRetrievalMode | null): Promise<MaterialRetrievalScopeSettings>;
+  /** 只读探针：绝不改设置、绝不动索引。 */
+  test(target: MaterialRetrievalTestTarget): Promise<MaterialRetrievalTestResult>;
 }

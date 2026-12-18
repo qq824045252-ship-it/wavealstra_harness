@@ -9,5 +9,5 @@
 ## Domain & Architecture Boundaries
 - **Platform boundary**: Keep all OS branching (`process.platform`) inside `src/main/platform/`; service layers must call platform helpers.
 - **Single-process SQLite**: Electron main owns `~/.mybuddy/app.db` via `better-sqlite3` (WAL, `synchronous=NORMAL`, `timeout`, `wal_checkpoint(TRUNCATE)`). No migrations, no dual sync/async write paths, no sidecar DB owner.
-- **SummaryBudget**: All host summary budgets must derive from `Config.compress.maxSummaryLength` via `src/main/agent/durable/context/SummaryBudget.ts`; never add a second token budget.
+- **Compaction budget**: All host compaction thresholds must derive from `shared/compaction-policy` through `src/main/agent/durable/context/CompactionPolicy.ts` (product defaults = `DEFAULT_PRODUCT_COMPACTION_SETTINGS`); never add a second token budget.
 - **Testing**: Assert runtime behavior rather than `readFileSync` source-text matching.

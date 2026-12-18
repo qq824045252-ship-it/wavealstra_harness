@@ -5248,6 +5248,34 @@ export class AgentService {
     )?.model;
   }
 
+  /**
+   * 资料检索「决策模型」只读探针：发一条固定短语确认能连通，**不带任何用户资料**。
+   * 不写设置、不动索引；失败原因原样返回给设置页，不抛裸错。
+   */
+  async probeMaterialDecisionModel(): Promise<{ model: string | null; replied?: string; error?: string }> {
+    const modelId = getMaterialRetrievalSettings(this.db).decisionModel;
+    if (!modelId) return { model: null, error: "未选择决策模型" };
+    const runtime = this.modelRuntime;
+    if (!runtime) return { model: modelId, error: "模型运行时未就绪" };
+    const model = await this.resolveEnabledModel(modelId);
+    if (!model) return { model: modelId, error: `${modelId} 不在 Pi enabledModels 可用范围内` };
+    const available = (await runtime.getAvailable()).some((candidate) => candidate.provider === model.provider && candidate.id === model.id);
+    if (!available) return { model: modelId, error: `${modelId} 当前不可用` };
+    try {
+      const response = await runtime.completeSimple(model, {
+        systemPrompt: "You are a connectivity probe. Reply with exactly OK and nothing else.",
+        messages: [{ role: "user", content: "reply with OK only", timestamp: Date.now() }],
+      }, { maxTokens: 8, cacheRetention: "none", signal: AbortSignal.timeout(30_000) });
+      if (response.stopReason === "error" || response.stopReason === "aborted") {
+        return { model: modelId, error: response.errorMessage ?? "调用失败" };
+      }
+      const replied = response.content.flatMap((part) => part.type === "text" ? [part.text] : []).join("").trim();
+      return replied ? { model: modelId, replied } : { model: modelId, error: "模型没有返回文本" };
+    } catch (error) {
+      return { model: modelId, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
   async resolveLibraryEvidenceJudge(): Promise<LibraryEvidenceJudge> {
     const modelId = getMaterialRetrievalSettings(this.db).decisionModel;
     if (!modelId) throw new Error("请先在资料检索设置中选择深搜判断模型");

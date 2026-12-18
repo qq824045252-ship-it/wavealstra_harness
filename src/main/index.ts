@@ -18,7 +18,7 @@ import { googleWorkspaceService } from "./connectors/GoogleWorkspaceService";
 import "./agent-environment";
 import type { BrowserOpenOptions } from "../shared/browser-tabs";
 import { AnswerRoutingIpc } from "../shared/answer-routing";
-import { MaterialRetrievalIpc } from "../shared/materialRetrieval";
+import { MaterialRetrievalIpc, type MaterialRetrievalTestTarget } from "../shared/materialRetrieval";
 import { getMaterialRetrievalSettings, resolveMaterialRetrievalScope, setMaterialRetrievalScope, setMaterialRetrievalSettings } from "./library/MaterialRetrievalSettings";
 import { WorkspaceNotesIpc } from "../shared/workspace-notes";
 import { WorkspaceCapabilityIpc, normalizeCapabilityWhitelist } from "../shared/workspace-capability-whitelist";
@@ -102,6 +102,8 @@ import {
 import { LibraryProtocol } from "./library/LibraryProtocol";
 import { LibraryService } from "./library/LibraryService";
 import { getSemanticRuntime } from "./retrieval/SemanticRuntime";
+import { WorkspaceSemanticProvider } from "./retrieval/WorkspaceSemanticProvider";
+import { MATERIAL_PROBE_QUERY, probeMaterialRetrieval, type MaterialRetrievalProbeDeps } from "./library/MaterialRetrievalProbe";
 import { closeAllSemanticWorkers } from "./retrieval/SemanticWorkerHost";
 import { registerFileDialogIpc, showOpenFileDialog, showSaveFileDialog } from "./FileDialogService";
 import { WorkspaceLibraryBindingService } from "./workspace/WorkspaceLibraryBindingService";
@@ -2500,6 +2502,28 @@ function registerIpc(): void {
     const settings = setMaterialRetrievalScope(db, scope, mode);
     libraryService.scheduleSemanticIndex();
     return settings;
+  });
+  ipcMain.handle(MaterialRetrievalIpc.test, async (_e, target: MaterialRetrievalTestTarget) => {
+    // 只读自检：不写设置、不重建索引、不把用户资料发给模型。
+    const deps: MaterialRetrievalProbeDeps = {
+      settings: () => getMaterialRetrievalSettings(db),
+      spaceIds: () => libraryService.listSpaces().map((space) => space.id),
+      keywordHits: (query) => libraryService.retrieve(query, { limit: 3 }).length,
+      semanticHits: async (query, spaceIds) => {
+        const hits = await new WorkspaceSemanticProvider(db).search({ query, allowedLibrarySpaceIds: spaceIds, limit: 3 });
+        return hits.length;
+      },
+      embedProbe: async () => {
+        const runtime = getSemanticRuntime();
+        const status = runtime.getModelStatus();
+        if (!runtime.isAvailable()) return { status: status.status, error: status.error ?? "本地向量化模型未就绪" };
+        const started = Date.now();
+        const vector = await runtime.embed(MATERIAL_PROBE_QUERY);
+        return { status: status.status, dimension: vector.length, loadMs: runtime.getLoadMs(), embedMs: Date.now() - started };
+      },
+      decisionProbe: () => agentService.probeMaterialDecisionModel(),
+    };
+    return probeMaterialRetrieval(deps, target);
   });
   ipcMain.handle(AnswerRoutingIpc.save, (_e, draft, version) => agentService.answerRouting.save(draft, version));
   ipcMain.handle(AnswerRoutingIpc.remove, (_e, id, revision) => agentService.answerRouting.remove(id, revision));

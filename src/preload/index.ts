@@ -769,6 +769,7 @@ const api = {
     setSettings: settings => ipcRenderer.invoke(MaterialRetrievalIpc.setSettings, settings),
     getScope: scope => ipcRenderer.invoke(MaterialRetrievalIpc.getScope, scope),
     setScope: (scope, mode) => ipcRenderer.invoke(MaterialRetrievalIpc.setScope, scope, mode),
+    test: target => ipcRenderer.invoke(MaterialRetrievalIpc.test, target),
   } satisfies MaterialRetrievalApi,
   dots: {
     open: () => ipcRenderer.invoke(DotsIpc.open),
