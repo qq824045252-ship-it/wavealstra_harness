@@ -1169,6 +1169,12 @@ const api = {
     note: <T extends import("../shared/library-ipc").LibraryNoteOperation>(request: T): Promise<import("../shared/library-ipc").LibraryNoteOperationResult<T["type"]>> =>
       ipcRenderer.invoke(LibraryIpc.note, request),
     snapshot: (): Promise<LibrarySnapshotDto> => ipcRenderer.invoke(LibraryIpc.snapshot),
+    scopeSummary: (owner: import("../shared/library-ipc").LibraryOwnerScope): Promise<import("../shared/library-ipc").LibraryScopeSummaryDto> =>
+      ipcRenderer.invoke(LibraryIpc.scopeSummary, owner),
+    ensureScratchpad: (req: import("../shared/library-ipc").LibraryScratchpadRequest): Promise<{ ok: true; value: LibraryItemDto } | { ok: false; error: string }> =>
+      ipcRenderer.invoke(LibraryIpc.ensureScratchpad, req),
+    splitScratchpad: (req: import("../shared/library-ipc").LibraryScratchpadSplitRequest): Promise<{ ok: true; value: LibraryItemDto } | { ok: false; error: string }> =>
+      ipcRenderer.invoke(LibraryIpc.splitScratchpad, req),
     listItems: (req: LibraryListItemsRequest): Promise<LibraryItemDto[]> =>
       ipcRenderer.invoke(LibraryIpc.listItems, req),
     getItem: (id: string): Promise<LibraryItemDto | null> => ipcRenderer.invoke(LibraryIpc.getItem, id),

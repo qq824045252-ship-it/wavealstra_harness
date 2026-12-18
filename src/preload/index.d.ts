@@ -675,6 +675,9 @@ export interface PreloadApi {
   library: {
     note: <T extends import("../shared/library-ipc").LibraryNoteOperation>(request: T) => Promise<import("../shared/library-ipc").LibraryNoteOperationResult<T["type"]>>;
     snapshot: () => Promise<import("../shared/library-ipc").LibrarySnapshotDto>;
+    scopeSummary: (owner: import("../shared/library-ipc").LibraryOwnerScope) => Promise<import("../shared/library-ipc").LibraryScopeSummaryDto>;
+    ensureScratchpad: (req: import("../shared/library-ipc").LibraryScratchpadRequest) => Promise<{ ok: true; value: import("../shared/library-ipc").LibraryItemDto } | { ok: false; error: string }>;
+    splitScratchpad: (req: import("../shared/library-ipc").LibraryScratchpadSplitRequest) => Promise<{ ok: true; value: import("../shared/library-ipc").LibraryItemDto } | { ok: false; error: string }>;
     listItems: (req: import("../shared/library-ipc").LibraryListItemsRequest) => Promise<import("../shared/library-ipc").LibraryItemDto[]>;
     getItem: (id: string) => Promise<import("../shared/library-ipc").LibraryItemDto | null>;
     createSpace: (req: import("../shared/library-ipc").LibraryCreateSpaceRequest) => Promise<{ ok: true; value: import("../shared/library-ipc").LibrarySpaceDto } | { ok: false; error: string }>;

@@ -62,6 +62,7 @@ import {
   type LibraryRenameCollectionRequest,
   type LibraryRetrievalHitDto,
   type LibrarySaveArtifactRequest,
+  type LibraryScopeSummaryDto,
   type LibrarySearchRequest,
   type LibrarySnapshotDto,
   type LibrarySpaceDto,
@@ -300,6 +301,34 @@ function limitText(value: string, max: number, field: string): string {
 function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
+
+/** 摘要上限（码点）。列表/卡片只靠它识别条目，不读正文。 */
+export const LIBRARY_EXCERPT_MAX_CODEPOINTS = 100;
+
+/**
+ * 轻量摘要：折叠连续空白后取前 100 个码点。
+ * 按码点迭代再拼接，永远不可能切出一半代理项（切开 emoji/组合字符的首字节）。
+ */
+export function firstExcerpt(content: string): string {
+  const folded = content.replace(/\s+/gu, " ").trim();
+  if (!folded) return "";
+  let out = "";
+  let count = 0;
+  for (const codePoint of folded) {
+    if (count >= LIBRARY_EXCERPT_MAX_CODEPOINTS) break;
+    out += codePoint;
+    count += 1;
+  }
+  return out;
+}
+
+/** 受管随手记：每个资料空间内幂等唯一，标题固定。 */
+const SCRATCHPAD_TITLE = "随手记";
+const SCRATCHPAD_DELETE_ERROR = "受管随手记不能删除：每个资料空间只有一份随手记，请清空正文、拆分（splitScratchpad）或移入其它笔记后再处理";
+/** 单次回填上限：绝不在一次页面请求里回读上千篇老正文。 */
+const LIBRARY_EXCERPT_BACKFILL_LIMIT = 100;
+/** 只读文件头部即可算 100 字摘要（折叠空白后最多消耗几百码点）。 */
+const LIBRARY_EXCERPT_READ_CHARS = 2048;
 
 function guessMime(filename: string): string {
   const ext = extname(filename).toLowerCase();
@@ -648,6 +677,45 @@ export class LibraryService {
     };
   }
 
+  /**
+   * 轻量作用域摘要：只返回该归属可见的空间/集合/条目与最近访问。
+   * 刻意不读 listLocalArtifacts / totalBytes：那是全库投影，跨归属，也会阻塞一个只看几篇笔记的页面。
+   */
+  listScopeSummary(owner: LibraryOwnerScope): LibraryScopeSummaryDto {
+    const ownerName = this.ownerName();
+    const scope = ownedLibraryQueryScope(this.db, this.repo, owner);
+    if (!scope.spaceIds.size) return { spaces: [], collections: [], items: [], recent: [], ownerName };
+    // 先回填再读：同一次调用就能看到新摘要，不必等下一次刷新。
+    this.backfillExcerpts(scope);
+    const spaces = this.repo.listSpaces()
+      .filter((space) => scope.spaceIds.has(space.id))
+      .map((space) => this.withOwnerName(space));
+    const collections = this.repo.listCollections().filter((collection) => scope.spaceIds.has(collection.spaceId));
+    const items = this.repo.listItemsInScope(scope);
+    const spaceName = new Map(spaces.map((space) => [space.id, space.name]));
+    const recent = this.repo.listRecent()
+      .filter((item) => scope.spaceIds.has(item.spaceId))
+      .map((item) => this.toRow(item, spaceName.get(item.spaceId) ?? "资料库"));
+    return { spaces, collections, items, recent, ownerName };
+  }
+
+  /**
+   * 老条目摘要回填：单次最多 100 条，只读受管文件的头部（不回读整份大文件）。
+   * 读不到的文件不再留在候选池（写入空摘要标记“已尝试”），避免同一批永远堵在队首。
+   */
+  private backfillExcerpts(scope: LibraryQueryScope, limit = LIBRARY_EXCERPT_BACKFILL_LIMIT): number {
+    const candidates = this.repo.listMissingExcerptCandidates(scope, limit);
+    let filled = 0;
+    for (const item of candidates) {
+      let excerpt = "";
+      try { excerpt = firstExcerpt(this.readContent(item.id, LIBRARY_EXCERPT_READ_CHARS).content); }
+      catch { excerpt = ""; }
+      this.repo.setExcerpt(item.id, excerpt);
+      filled += 1;
+    }
+    return filled;
+  }
+
   listItems(spaceId: string, collectionId?: string | null): LibraryItemDto[] {
     return this.repo.listItems(spaceId, collectionId);
   }
@@ -910,6 +978,7 @@ export class LibraryService {
       owner: this.ownerName(),
       favorite: false,
       clipSource,
+      chatRef: req.chatRef,
       tags,
       sourceType: "created",
       createdAt: now,
@@ -920,6 +989,7 @@ export class LibraryService {
     this.assertContentLength(req.spaceId, body);
     item.sizeBytes = Buffer.byteLength(body);
     item.contentHash = sha256(body);
+    item.excerpt = firstExcerpt(body);
     const created = this.commitNewManagedItem(item, () => this.writeManagedFile(item, body));
     if (req.kind === "markdown") this.mirrorNote({ type: "upsert", id: created.id, title: created.title, content: body, updatedAt: created.updatedAt }, created.spaceId, created.kind);
     return created;
@@ -1188,6 +1258,8 @@ export class LibraryService {
 
   setNoteTrashed(owner: LibraryOwnerScope, ids: string[], trash: boolean): void {
     const items = this.requireOwnedNoteItems(owner, ids, true);
+    // 受管随手记只有一个落点；进回收站等于让它从固定入口消失，直接拒绝。
+    if (trash && items.some((item) => item.scratchpad === true)) throw new Error(SCRATCHPAD_DELETE_ERROR);
     this.db.connection.transaction(() => {
       for (const item of items) {
         if (Boolean(item.trashedAt) === trash) continue;
@@ -1232,6 +1304,52 @@ export class LibraryService {
       [...new Set(items.flatMap((item) => item.tags ?? []))]);
   }
 
+  /** 受管随手记：该空间内幂等唯一（markdown、scratchpad:true、标题固定「随手记」）。 */
+  ensureScratchpad(owner: LibraryOwnerScope, spaceId: string): LibraryItemDto {
+    if (typeof spaceId !== "string" || !spaceId.trim()) throw new Error("资料空间无效");
+    this.requireOwnedNoteDestination(owner, spaceId, null);
+    const existing = this.repo.listItems(spaceId).find((item) => item.scratchpad === true);
+    if (existing) return existing;
+    // 空正文：随手记不播模板，让用户直接写。
+    const created = this.createItem({ spaceId, collectionId: null, kind: "markdown", title: SCRATCHPAD_TITLE, content: "" });
+    const scratchpad: LibraryItemDto = { ...created, scratchpad: true };
+    this.repo.updateItem(scratchpad);
+    return scratchpad;
+  }
+
+  /**
+   * 拆分随手记：正文复制成一篇普通笔记（同空间/同集），随后清空随手记正文。
+   * 先建成新笔记再清空：任一步失败原文都还在受管文件里，不会只留丢。
+   */
+  splitScratchpad(owner: LibraryOwnerScope, id: string): LibraryItemDto {
+    const [item] = this.requireOwnedNoteItems(owner, [id]);
+    if (item.scratchpad !== true) throw new Error("只能拆分受管随手记");
+    const source = this.readContent(item.id);
+    if (source.contentTooLarge) throw new Error("随手记太大，请用「打开位置」在外部整理后再拆分");
+    const text = source.content;
+    if (!text.trim()) throw new Error("随手记是空的，没有可拆分的内容");
+    const created = this.createItem({
+      spaceId: item.spaceId,
+      collectionId: item.collectionId,
+      kind: "markdown",
+      title: this.splitTitle(text),
+      content: text,
+    }, undefined, item.tags);
+    this.commitTextContent({ id: item.id, content: "" });
+    // 随手记正文已清空：证据池里不能再留着旧全文。
+    this.mirrorNote({ type: "delete", id: item.id }, item.spaceId, item.kind);
+    return created;
+  }
+
+  /** 拆分标题：取正文首个非空行（去掉标题井号，≤60 码点），否则「随手记拆分」。 */
+  private splitTitle(text: string): string {
+    const firstLine = text.split(/\r?\n/u)
+      .map((line) => line.replace(/^\s*#+\s*/u, "").trim())
+      .find((line) => line.length > 0);
+    const shortened = firstLine ? [...firstLine].slice(0, 60).join("").trim() : "";
+    return shortened || `${SCRATCHPAD_TITLE}拆分`;
+  }
+
   addNoteImage(owner: LibraryOwnerScope, spaceId: string, collectionId: string | null, name: string, mime: string, bytes: Uint8Array, hidden = false): LibraryItemDto {
     this.requireOwnedNoteDestination(owner, spaceId, collectionId);
     const extension = new Map([["image/png", ".png"], ["image/jpeg", ".jpg"], ["image/webp", ".webp"],
@@ -1252,6 +1370,7 @@ export class LibraryService {
   deleteItem(id: string): void {
     const item = this.repo.getItem(id);
     if (!item) throw new Error("条目不存在");
+    if (item.scratchpad === true) throw new Error(SCRATCHPAD_DELETE_ERROR);
     this.requireWritableSpace(item.spaceId);
     // 正文必须在删行之前读出来：删完之后就取不到了。
     let body = "";
@@ -1371,9 +1490,12 @@ export class LibraryService {
       || (req.expectedContentHash !== undefined && req.expectedContentHash !== sha256(existing ?? ""))) {
       throw new Error("此笔记已在别处更新。草稿已保留，请核对最新正文后再保存。");
     }
+    const excerpt = firstExcerpt(text);
     const contentChanged = existing !== text;
     const titleChanged = title !== item.title;
-    if (!contentChanged && !titleChanged) return item;
+    // 正文没变但摘要还缺（老条目）也要补一次，否则列表永远没有摘要。
+    const excerptChanged = (item.excerpt ?? null) !== excerpt;
+    if (!contentChanged && !titleChanged && !excerptChanged) return item;
 
     const versionId = contentChanged && existing !== null ? randomUUID() : undefined;
     const next: LibraryItemDto = {
@@ -1382,6 +1504,7 @@ export class LibraryService {
       filename: titleChanged ? `${title}${extname(item.filename) || extForKind(item.kind)}` : item.filename,
       sizeBytes: Buffer.byteLength(text),
       contentHash: sha256(text),
+      excerpt,
       updatedAt: Date.now(),
     };
     let fileChanged = false;
@@ -2141,6 +2264,7 @@ export class LibraryService {
       updatedAt: item.updatedAt,
       filename: item.filename,
       favorite: item.favorite,
+      excerpt: item.excerpt ?? null,
     };
   }
 

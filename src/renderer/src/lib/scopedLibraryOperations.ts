@@ -47,6 +47,8 @@ export class ScopedLibraryOperations {
   }
 
   async read(id: string): Promise<LibraryContentDto> {
+    // 读取前先按范围校验：范围外的条目绝不做内容 IO。
+    // 读取后再校验一次位置：读取期间被移走的条目不能把内容写回旧位置。
     await this.item(id);
     const payload = value(await this.getApi().readContent(id));
     const current = await this.item(id);
@@ -54,6 +56,28 @@ export class ScopedLibraryOperations {
       || payload.item.collectionId !== current.collectionId) throw new Error("资料位置已改变，请重新打开");
     if (!this.readOnly) void this.getApi().markVisited(id).catch(() => {});
     return payload;
+  }
+
+  /**
+   * 轻量作用域摘要：列表/导航只需要空间、集合、条目与最近访问，不拉全库 artifacts 与 totalBytes。
+   * 仍然过同一个 scopedLibrarySnapshot，归属与引用范围校验不变。
+   */
+  async summary(): Promise<LibrarySnapshotDto> {
+    const summary = await this.getApi().scopeSummary(this.scope);
+    // 摘要把体积省掉了：已用量仍由范围内的条目现算，别拿 0 冒充。
+    return scopedLibrarySnapshot({ ...summary, artifacts: [],
+      storage: { usedBytes: summary.items.reduce((bytes, item) => bytes + item.sizeBytes, 0) } }, this.scope, this.reference);
+  }
+
+  /** 受管随手记：每个资料空间幂等唯一，可清空/拆分但不可删除。 */
+  async ensureScratchpad(spaceId: string) {
+    this.writable();
+    return value(await this.getApi().ensureScratchpad({ owner: this.scope, spaceId }));
+  }
+
+  async splitScratchpad(id: string) {
+    await this.item(id, true);
+    return value(await this.getApi().splitScratchpad({ owner: this.scope, id }));
   }
 
   async search(query: string, filter?: LibrarySearchRequest["filter"]): Promise<{ snapshot: LibrarySnapshotDto; rows: LibraryListRowDto[] }> {
@@ -68,9 +92,10 @@ export class ScopedLibraryOperations {
     return resolveScopedLibraryLink(await this.snapshot(), sourceItemId, href);
   }
 
-  async createItem(location: LibraryLocation, kind: LibraryCreateItemRequest["kind"], title: string, content?: string) {
+  async createItem(location: LibraryLocation, kind: LibraryCreateItemRequest["kind"], title: string, content?: string,
+    chatRef?: LibraryCreateItemRequest["chatRef"]) {
     const target = await this.destination(location);
-    return value(await this.getApi().createItem({ ...target, kind, title, content }));
+    return value(await this.getApi().createItem({ ...target, kind, title, content, chatRef }));
   }
 
   async createFolder(location: LibraryLocation, name: string) {

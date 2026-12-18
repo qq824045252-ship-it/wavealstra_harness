@@ -10,6 +10,9 @@
 export const LibraryIpc = {
   note: "library:note",
   snapshot: "library:snapshot",
+  scopeSummary: "library:scopeSummary",
+  ensureScratchpad: "library:ensureScratchpad",
+  splitScratchpad: "library:splitScratchpad",
   listItems: "library:listItems",
   getItem: "library:getItem",
   createSpace: "library:createSpace",
@@ -120,6 +123,12 @@ export interface LibraryItemDto {
   tags?: string[];
   trashedAt?: number;
   clipSource?: LibraryClipSource;
+  /** 来自对话的笔记在这条静默回链上记录任务与消息，笔记界面只显示灰字。 */
+  chatRef?: LibraryChatRef;
+  /** 轻量摘要：正文前 100 个码点（折叠空白）；NULL = 尚未生成（由 listScopeSummary 有上限回填） */
+  excerpt?: string | null;
+  /** 受管随手记（每个空间唯一，可清空/拆分但不可删除） */
+  scratchpad?: boolean;
   /** url 条目的目标地址 */
   url?: string;
   sourceType?: LibrarySourceType;
@@ -178,6 +187,7 @@ export interface LibraryListRowDto {
   updatedAt: number;
   filename?: string;
   favorite?: boolean;
+  excerpt?: string | null;
 }
 
 export interface LibraryStorageDto {
@@ -192,6 +202,33 @@ export interface LibrarySnapshotDto {
   artifacts: LibraryArtifactDto[];
   storage: LibraryStorageDto;
   ownerName: string;
+}
+
+/**
+ * 轻量作用域摘要：只含该归属可见的空间/集合/条目/最近访问与归属名称。
+ * 刻意不含 artifacts 与 storage：那是全库投影，不属于某一归属，也不能被它放大。
+ */
+export interface LibraryScopeSummaryDto {
+  spaces: LibrarySpaceDto[];
+  collections: LibraryCollectionDto[];
+  items: LibraryItemDto[];
+  recent: LibraryListRowDto[];
+  ownerName: string;
+}
+
+export interface LibraryScopeSummaryRequest {
+  owner: LibraryOwnerScope;
+}
+
+/** 受管随手记请求：空间必须属于 owner，随手记在该空间内幂等唯一。 */
+export interface LibraryScratchpadRequest {
+  owner: LibraryOwnerScope;
+  spaceId: string;
+}
+
+export interface LibraryScratchpadSplitRequest {
+  owner: LibraryOwnerScope;
+  id: string;
 }
 
 export interface LibraryListItemsRequest {
@@ -218,6 +255,15 @@ export interface LibraryCreateItemRequest {
   kind: Extract<LibraryItemKind, "markdown" | "html" | "csv">;
   title?: string;
   content?: string;
+  /** 对话回链：笔记只存一份静默引用，不在笔记界面暴露聊天入口。 */
+  chatRef?: LibraryChatRef;
+}
+
+/** 「收到笔记」的来源：任务与消息 id 只用于跳回去，不参与笔记正文。 */
+export interface LibraryChatRef {
+  taskId: string;
+  messageId?: string;
+  title: string;
 }
 
 export interface LibraryCreateCollectionRequest {

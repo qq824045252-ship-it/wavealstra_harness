@@ -2150,6 +2150,15 @@ function registerIpc(): void {
     } catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
   });
   ipcMain.handle(LibraryIpc.snapshot, () => libraryService.snapshot());
+  ipcMain.handle(LibraryIpc.scopeSummary, (_e, owner: import("../shared/library-ipc").LibraryOwnerScope) =>
+    libraryService.listScopeSummary(owner),
+  );
+  ipcMain.handle(LibraryIpc.ensureScratchpad, (_e, req: import("../shared/library-ipc").LibraryScratchpadRequest) =>
+    libraryResult(() => libraryService.ensureScratchpad(req.owner, req.spaceId)),
+  );
+  ipcMain.handle(LibraryIpc.splitScratchpad, (_e, req: import("../shared/library-ipc").LibraryScratchpadSplitRequest) =>
+    libraryResult(() => libraryService.splitScratchpad(req.owner, req.id)),
+  );
   ipcMain.handle(LibraryIpc.listItems, (_e, req: LibraryListItemsRequest) =>
     libraryService.listItems(req.spaceId, req.collectionId),
   );

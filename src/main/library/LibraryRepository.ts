@@ -58,6 +58,7 @@ interface ItemRow {
   last_visited_at: number | null;
   trashed_at: number | null;
   note_metadata: string | null;
+  excerpt: string | null;
 }
 
 interface VersionRow {
@@ -81,7 +82,7 @@ interface ReferenceRow {
 
 const ITEM_COLUMNS = `id, space_id, collection_id, kind, title, filename, mime_type, size_bytes, owner,
   favorite, url, source_type, source_task_id, source_artifact_id, original_path,
-  content_hash, extract_status, created_at, updated_at, last_visited_at, trashed_at, note_metadata`;
+  content_hash, extract_status, created_at, updated_at, last_visited_at, trashed_at, note_metadata, excerpt`;
 
 function toSpace(row: SpaceRow): LibrarySpaceDto {
   return {
@@ -108,7 +109,7 @@ function toCollection(row: CollectionRow): LibraryCollectionDto {
 }
 
 function toItem(row: ItemRow): LibraryItemDto {
-  const metadata = row.note_metadata ? JSON.parse(row.note_metadata) as Pick<LibraryItemDto, "pinned" | "tags" | "clipSource"> : {};
+  const metadata = row.note_metadata ? JSON.parse(row.note_metadata) as Pick<LibraryItemDto, "pinned" | "tags" | "clipSource" | "scratchpad" | "chatRef"> : {};
   return {
     ...metadata,
     ...(row.trashed_at != null ? { trashedAt: row.trashed_at } : {}),
@@ -129,6 +130,7 @@ function toItem(row: ItemRow): LibraryItemDto {
     originalPath: row.original_path ?? undefined,
     contentHash: row.content_hash ?? undefined,
     extractStatus: row.extract_status ?? undefined,
+    excerpt: row.excerpt,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     lastVisitedAt: row.last_visited_at,
@@ -403,11 +405,13 @@ export class LibraryRepository {
         `INSERT INTO library_items (
            id, space_id, collection_id, kind, title, filename, mime_type, size_bytes, owner,
            favorite, url, source_type, source_task_id, source_artifact_id, original_path,
-           content_hash, extract_status, created_at, updated_at, last_visited_at, trashed_at, note_metadata
+           content_hash, extract_status, created_at, updated_at, last_visited_at, trashed_at, note_metadata,
+           excerpt
          ) VALUES (
            @id, @spaceId, @collectionId, @kind, @title, @filename, @mimeType, @sizeBytes, @owner,
            @favorite, @url, @sourceType, @sourceTaskId, @sourceArtifactId, @originalPath,
-           @contentHash, @extractStatus, @createdAt, @updatedAt, @lastVisitedAt, @trashedAt, @noteMetadata
+           @contentHash, @extractStatus, @createdAt, @updatedAt, @lastVisitedAt, @trashedAt, @noteMetadata,
+           @excerpt
          )`,
       )
       .run(this.toParams(item));
@@ -423,7 +427,7 @@ export class LibraryRepository {
            source_artifact_id = @sourceArtifactId, original_path = @originalPath,
            content_hash = @contentHash, extract_status = @extractStatus,
            updated_at = @updatedAt, last_visited_at = @lastVisitedAt,
-           trashed_at = @trashedAt, note_metadata = @noteMetadata
+           trashed_at = @trashedAt, note_metadata = @noteMetadata, excerpt = @excerpt
          WHERE id = @id`,
       )
       .run(this.toParams(item));
@@ -1054,7 +1058,30 @@ export class LibraryRepository {
       updatedAt: item.updatedAt,
       lastVisitedAt: item.lastVisitedAt ?? null,
       trashedAt: item.trashedAt ?? null,
-      noteMetadata: JSON.stringify({ pinned: item.pinned, tags: item.tags, clipSource: item.clipSource }),
+      noteMetadata: JSON.stringify({
+        pinned: item.pinned,
+        tags: item.tags,
+        clipSource: item.clipSource,
+        scratchpad: item.scratchpad,
+        chatRef: item.chatRef,
+      }),
+      excerpt: item.excerpt ?? null,
     };
+  }
+
+  /** 轻量摘要写入点：正文保存与有上限回填都走这里，不触碰其它列。 */
+  setExcerpt(itemId: string, excerpt: string): void {
+    this.db.prepare(`UPDATE library_items SET excerpt = ? WHERE id = ?`).run(excerpt, itemId);
+  }
+
+  /** 回填候选：正文类且 excerpt 仍为 NULL（视空间白名单，安全分页）。 */
+  listMissingExcerptCandidates(scope: LibraryQueryScope, limit: number): LibraryItemDto[] {
+    const where = libraryScopeWhere(scope);
+    if (where.sql === "0") return [];
+    return (this.db.prepare(
+      `SELECT ${ITEM_COLUMNS} FROM library_items
+       WHERE ${where.sql} AND excerpt IS NULL AND kind IN ('markdown','html','csv')
+       ORDER BY created_at, rowid LIMIT ?`,
+    ).all(...where.params, limit) as ItemRow[]).map(toItem);
   }
 }

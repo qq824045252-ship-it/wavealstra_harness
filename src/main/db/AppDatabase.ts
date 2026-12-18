@@ -1609,6 +1609,7 @@ export class AppDatabase {
     this.ensureLibraryItemColumns();
     this.ensureLibraryColumn("library_items", "trashed_at", "INTEGER");
     this.ensureLibraryColumn("library_items", "note_metadata", "TEXT");
+    this.ensureLibraryColumn("library_items", "excerpt", "TEXT");
     // 资料库列表的真实查询形状：space_id + trashed_at IS NULL + ORDER BY updated_at DESC。
     // 已有 (space_id, collection_id, updated_at) 只能命中前缀，排序仍要临时 B-TREE。
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_library_items_space_active
