@@ -1145,6 +1145,16 @@ html[data-theme="dark"] .task-item-action:hover {
   white-space: nowrap;
 }
 
+/* 空间已折叠但仍有任务在跑：一个克制的小圆点，保留折叠态可见性。 */
+.space-running-dot {
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
 .space-path-missing {
   display: inline-flex;
   align-items: center;

@@ -156,6 +156,8 @@ export default function Sidebar({ onClose }: { onClose?: () => void } = {}): Rea
   );
   const draft = useAppStore((s) => s.draft);
   const expandedSpaceIds = useAppStore((s) => s.expandedSpaceIds);
+  // 运行中空间被用户临时收起只记内存：不写 store，也不落 localStorage。
+  const [manuallyCollapsedRunning, setManuallyCollapsedRunning] = useState<Set<string>>(() => new Set());
   const taskFilterStatus = useAppStore((s) => s.taskFilterStatus);
   const taskFilterTime = useAppStore((s) => s.taskFilterTime);
   const pinnedTaskIds = useAppStore((s) => s.pinnedTaskIds);
@@ -228,6 +230,19 @@ export default function Sidebar({ onClose }: { onClose?: () => void } = {}): Rea
 
   const pinnedRows = useMemo(() => collectPinnedRows(tree, tasks), [tree, tasks]);
   const pinnedTaskIdSet = useMemo(() => new Set(pinnedRows.map((row) => row.task.id)), [pinnedRows]);
+  const runningSpaceIds = useMemo(() => new Set(runningSpacePathIds(
+    spaces,
+    tasks.filter((task) => taskHasActiveExecution(task)).map((task) => task.spaceId),
+  )), [spaces, tasks]);
+  // 运行结束后清掉临时收起态，下一次再跑任务时仍按产品要求自动展开。
+  useEffect(() => {
+    setManuallyCollapsedRunning((previous) => {
+      if ([...previous].every((id) => runningSpaceIds.has(id))) return previous;
+      const next = new Set<string>();
+      for (const id of previous) if (runningSpaceIds.has(id)) next.add(id);
+      return next;
+    });
+  }, [runningSpaceIds]);
 
   const getParentChildren = useCallback(
     (parentId: string | null): WorkspaceTreeNode[] => {
@@ -244,10 +259,9 @@ export default function Sidebar({ onClose }: { onClose?: () => void } = {}): Rea
     // 默认全部收起。手动展开和任务导航展开共用 expandedSpaceIds。
     // 运行中任务所在空间及祖先链只在本次渲染派生合并：不写回 store，也不落 localStorage。
     const expandedSet = new Set(expandedSpaceIds);
-    for (const spaceId of runningSpacePathIds(
-      spaces,
-      tasks.filter((task) => taskHasActiveExecution(task)).map((task) => task.spaceId),
-    )) expandedSet.add(spaceId);
+    for (const spaceId of runningSpaceIds) {
+      if (!manuallyCollapsedRunning.has(spaceId)) expandedSet.add(spaceId);
+    }
     const walk = (nodes: WorkspaceTreeNode[], depth: number): void => {
       for (const n of nodes) {
         if (n.kind === "space") {
@@ -289,7 +303,7 @@ export default function Sidebar({ onClose }: { onClose?: () => void } = {}): Rea
     };
     walk(tree, 0);
     return rows;
-  }, [tree, spaces, tasks, expandedSpaceIds, foregroundRequests, foregroundConversations, foregroundLimits, expandedConversations,
+  }, [tree, spaces, tasks, expandedSpaceIds, runningSpaceIds, manuallyCollapsedRunning, foregroundRequests, foregroundConversations, foregroundLimits, expandedConversations,
     pinnedTaskIdSet, searchTerm, taskFilterStatus, taskFilterTime]);
 
   const [filterOpen, setFilterOpen] = useState(false);
@@ -719,13 +733,35 @@ export default function Sidebar({ onClose }: { onClose?: () => void } = {}): Rea
           <span className="space-entry-icons">
             {hasChildren && (
               <button type="button" className="space-chevron" disabled={Boolean(searchTerm)} aria-expanded={!collapsed} aria-label={`${collapsed ? "展开" : "收起"}${space.name}`}
-                onClick={(e) => { e.stopPropagation(); toggleSpaceCollapsed(space.id); }} onKeyDown={(e) => e.stopPropagation()}>
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!collapsed && runningSpaceIds.has(space.id)) {
+                    // 运行中临时展开的空间：先记内存收起态，且只在用户原本展开过时才清掉持久化展开。
+                    setManuallyCollapsedRunning((previous) => {
+                      const next = new Set(previous);
+                      next.add(space.id);
+                      return next;
+                    });
+                    if (expandedSpaceIds.includes(space.id)) toggleSpaceCollapsed(space.id);
+                  } else if (collapsed && manuallyCollapsedRunning.has(space.id)) {
+                    setManuallyCollapsedRunning((previous) => {
+                      const next = new Set(previous);
+                      next.delete(space.id);
+                      return next;
+                    });
+                  } else {
+                    toggleSpaceCollapsed(space.id);
+                  }
+                }} onKeyDown={(e) => e.stopPropagation()}>
                 {collapsed ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
               </button>
             )}
             <span className="space-icon"><WorkspaceIcon icon={space.icon} open={!collapsed} size={14} /></span>
           </span>
           <span className="space-name" title={space.name}>{space.name}</span>
+          {collapsed && runningSpaceIds.has(space.id) && (
+            <span className="space-running-dot" role="img" aria-label="有任务正在运行" title="有任务正在运行" />
+          )}
           {space.pathMissing && (
             <button type="button" className="space-path-missing" title="文件夹已移动，点击重新定位" onClick={(e) => { e.stopPropagation(); void runRelocate(space); }}>
               <IconAlert size={12} />

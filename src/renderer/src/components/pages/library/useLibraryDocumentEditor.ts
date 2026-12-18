@@ -63,20 +63,35 @@ export function useLibraryDocumentEditor({ itemId, access, onSaved, onRegisterUn
     return () => { epoch.current += 1; };
   }, [access, autoSave, draftKey, itemId, storage]);
 
+  /** 纯写盘助手：只调 syncLibraryDraft，不触发 setState（卸载/切稿 cleanup 也能安全调用）。 */
+  const writeDraftToStorage = useCallback((next: typeof state.current = state.current, key = draftKey): boolean => {
+    if (!next.payload || access.readOnly) return false;
+    return syncLibraryDraft(storage, key, next.dirty ? {
+      title: next.title, content: next.draft,
+      baseUpdatedAt: autoSave ? draftBase.current ?? next.payload.item.updatedAt : next.payload.item.updatedAt,
+    } : null);
+  }, [access.readOnly, autoSave, draftKey, storage]);
+
   /** 草稿落盘只有一个写入点：250ms 防抖，切页/卸载时立即 flush。重复的两条同步写会卡住每次按键。 */
   const persistDraft = useCallback((): boolean => {
     const next = state.current;
     if (!next.payload || access.readOnly) return false;
-    const retained = syncLibraryDraft(storage, draftKey, next.dirty ? {
-      title: next.title, content: next.draft,
-      baseUpdatedAt: autoSave ? draftBase.current ?? next.payload.item.updatedAt : next.payload.item.updatedAt,
-    } : null);
+    const retained = writeDraftToStorage(next, draftKey);
     setDraftSaved(next.dirty && retained);
     if (next.dirty && !retained) setNotice("草稿暂时无法保留，请先保存再离开。");
     return retained;
-  }, [access.readOnly, autoSave, draftKey, storage]);
+  }, [access.readOnly, draftKey, writeDraftToStorage]);
   const persistRef = useRef(persistDraft);
   persistRef.current = persistDraft;
+
+  // 记录每次渲染后的草稿快照；声明在 draftKey cleanup 之前，切稿时 cleanup 读到的仍是
+  // 上一篇的快照和它自己的 draftKey（effect cleanup 先于新 effect 体执行）。
+  const flushDraftRef = useRef<() => boolean>(() => false);
+  useEffect(() => {
+    const snapshot = state.current;
+    const key = draftKey;
+    flushDraftRef.current = () => writeDraftToStorage(snapshot, key);
+  });
 
   useEffect(() => {
     if (!currentPayload || access.readOnly) return;
@@ -89,8 +104,8 @@ export function useLibraryDocumentEditor({ itemId, access, onSaved, onRegisterUn
     return () => window.clearTimeout(timer);
   }, [draftKey, currentPayload, title, draft, dirty, access.readOnly]);
 
-  // 卸载/切页前最后一次写入：防抖计时器不会在这个时机帮你。
-  useEffect(() => () => { persistRef.current(); }, []);
+  // 切笔记或卸载前最后一次写入：防抖计时器不会在这个时机帮你。
+  useEffect(() => () => { flushDraftRef.current(); }, [draftKey]);
 
   useEffect(() => {
     if (!dirty) return;

@@ -28,7 +28,8 @@ module.exports = async ({ evaluate, rpc, until, report, out, home }) => {
   const screenshot = async name => fs.writeFileSync(path.join(out,name+'.png'),Buffer.from((await rpc('Page.captureScreenshot',{format:'png',captureBeyondViewport:false})).data,'base64'));
   const verify = async (name, reference, compact=false) => {
     const g=await geometry();
-    assert.equal(g.tools.length,7); assert.equal(g.actions.length,3);
+    assert.equal(g.tools.length,4); assert.equal(g.actions.length,3);
+    assert(g.tools[0].title==='概览与运行态'&&g.tools[1].title.startsWith('任务产物')&&g.tools[2].title.startsWith('工作空间文件')&&g.tools[3].title==='内置浏览器','four extension tabs in order');
     assert(g.nav.y>=g.bar.y&&g.nav.bottom<=g.bar.bottom,name+' tool group and scrollbar fit vertically');
     assert(g.nav.right<=g.actions[0].x-7, name+' navigation must not overlap controls');
     assert(g.actions.every(a=>a.topmost&&a.right<=g.panel.right&&a.y>=g.bar.y&&a.bottom<=g.bar.bottom),name+' controls reachable within toolbar');
@@ -36,7 +37,7 @@ module.exports = async ({ evaluate, rpc, until, report, out, home }) => {
     if(!compact) {
       assert(g.nav.width<=257.1&&g.nav.width>=255,name+' rail width remains normal');
       assert(g.scrollWidth<=g.clientWidth,name+' normal and wide toolbar do not scroll');
-      if(reference) for(let i=0;i<7;i++) assert(Math.abs((g.tools[i].x-g.nav.x)-(reference.tools[i].x-reference.nav.x))<1.1,name+' tool '+i+' spacing matches normal rail');
+      if(reference) for(let i=0;i<g.tools.length;i++) assert(Math.abs((g.tools[i].x-g.nav.x)-(reference.tools[i].x-reference.nav.x))<1.1,name+' tool '+i+' spacing matches normal rail');
     } else {
       assert(g.scrollWidth>g.clientWidth,name+' narrow navigation scrolls');
       const active=g.tools.find(t=>t.active); assert(active&&active.x>=g.nav.x-0.5&&active.right<=g.nav.right+0.5,name+' selected tool stays visible');
@@ -59,7 +60,7 @@ module.exports = async ({ evaluate, rpc, until, report, out, home }) => {
     await evaluate(`window.toolbarStore.setState({activeTaskId:'toolbar-${mode}',panelMode:'overview',panelWidth:375,panelExpanded:false})`);
     await wait(300);
     await verify(mode+' overview',reference);
-    for(const [tool,selector] of [['terminal','button[title="终端"]'],['browser','button[title="内置浏览器"]']]) {
+    for(const [tool,selector] of [['artifacts','button[title^="任务产物"]'],['workspace','button[title^="工作空间文件"]'],['browser','button[title="内置浏览器"]']]) {
       await click('.extension-nav-tabs '+selector);
       await until(()=>evaluate(`window.toolbarStore.getState().panelMode==='${tool}'`),mode+' '+tool+' mouse click');
       await wait(250); await verify(mode+' '+tool,reference);
@@ -72,18 +73,7 @@ module.exports = async ({ evaluate, rpc, until, report, out, home }) => {
       await wait(250); await verify(mode+' '+tool+' restored',reference);
     }
   }
-  // Actual terminal creation, input, PTY output, switching and reattachment.
-  await click('.extension-nav-tabs button[title="终端"]');
-  await click('.extension-tab-add-btn[title="新建终端"]');
-  await until(()=>evaluate('Object.values(window.toolbarStore.getState().terminalSessions).some(s=>s.alive)'),'real PTY running');
-  await until(()=>evaluate('Boolean(document.querySelector(".xterm-helper-textarea"))'),'xterm mounted');
-  await click('.xterm-screen');
-  await rpc('Input.insertText',{text:process.platform==='win32'?"Write-Output ('TOOLBAR_' + 'PTY_OK')":"printf 'TOOLBAR_%s\\n' PTY_OK"});
-  await rpc('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
-  await rpc('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
-  await until(()=>evaluate(`(async()=>{const s=Object.values(window.toolbarStore.getState().terminalSessions).find(s=>s.alive);if(!s)return false;const tail=await window.api.terminal.tail({...s,maxBytes:8192});return JSON.stringify(tail).includes('TOOLBAR_PTY_OK')})()`),'real PTY command output');
-  const session=await evaluate('Object.values(window.toolbarStore.getState().terminalSessions).find(s=>s.alive).sessionId');
-  await screenshot('bot-terminal-live');
+  // Actual browser load, hard refresh and switching back to workspace.
   const requests=[];
   const server=http.createServer((req,res)=>{requests.push(req.url);res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store'});res.end('<!doctype html><title>Toolbar browser acceptance</title><h1>TOOLBAR_BROWSER_OK</h1>');});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -102,10 +92,9 @@ module.exports = async ({ evaluate, rpc, until, report, out, home }) => {
     await until(()=>requests.filter(u=>u==='/toolbar').length>first,'real browser hard refresh');
     await verify('native browser loaded',reference);
     await screenshot('bot-browser-live');
-    await click('.extension-nav-tabs button[title^="终端"]');
-    await until(()=>evaluate('Boolean(document.querySelector(".xterm-helper-textarea"))'),'terminal reattachment');
-    assert.equal(await evaluate('Object.values(window.toolbarStore.getState().terminalSessions).find(s=>s.alive).sessionId'),session,'same PTY survives browser switching');
-    report.actualControlChecks.push('Real mouse click -> terminal creation -> typed shell command -> PTY output; native browser URL Enter -> HTTP load -> hard refresh -> same terminal reattached.');
+    await click('.extension-nav-tabs button[title^="工作空间文件"]');
+    await until(()=>evaluate("window.toolbarStore.getState().panelMode==='workspace'"),'workspace reattachment');
+    report.actualControlChecks.push('Real mouse click -> native browser URL Enter -> HTTP load -> hard refresh -> back to workspace.');
   } finally { await evaluate('window.toolbarBrowserOff?.();window.toolbarStore.getState().setBrowserUrl(null)'); report.browserRequests=requests; server.closeAllConnections();await new Promise(resolve=>server.close(resolve)); }
   // Real layout at smaller viewports. Production setter clamps to 200px minimum.
   for(const width of [1024,760,600]) {
@@ -117,7 +106,7 @@ module.exports = async ({ evaluate, rpc, until, report, out, home }) => {
     if(g.nav.width<255) {
       // Keyboard focus must scroll every clipped tool into view without obscuring controls.
       await evaluate(`document.querySelector('.extension-nav-tabs button').focus()`);
-      for(let i=0;i<7;i++) {
+      for(let i=0;i<4;i++) {
         const focus=await evaluate(`(()=>{const e=document.activeElement,r=e.getBoundingClientRect(),n=document.querySelector('.extension-nav-tabs').getBoundingClientRect();return {inside:e.matches('.extension-tab-btn'),visible:r.x>=n.x-1&&r.right<=n.right+1}})()`);
         assert(focus.inside&&focus.visible,'narrow '+width+' keyboard tool '+i+' reachable: '+JSON.stringify(focus));
         await rpc('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
@@ -145,5 +134,5 @@ module.exports = async ({ evaluate, rpc, until, report, out, home }) => {
   assert(await evaluate('window.toolbarStore.getState().panelPinned'),'pin works');
   await click('.extension-top-actions button[title="关闭侧栏"]');
   await until(()=>evaluate('!document.querySelector(".artifact-panel")'),'close sidebar');
-  report.actualControlChecks.push('Ordinary/Bot overview, terminal/browser, expand/restore, pin/close; 1600/1024/760/600px; scrollable narrow tools reached by keyboard.');
+  report.actualControlChecks.push('Ordinary/Bot overview, artifacts/workspace/browser, expand/restore, pin/close; 1600/1024/760/600px; scrollable narrow tools reached by keyboard.');
 };

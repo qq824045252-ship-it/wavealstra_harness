@@ -509,7 +509,7 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
       })}>拆成独立笔记</button>}
       <button type="button" onClick={() => setMoveIds([current.id])}>移动到文件夹</button>
       {activeTaskId && <button type="button" onClick={() => void run(async () => { await access.attach(current.id, activeTaskId, false); setNotice("已附加到当前任务"); })}>附加到任务</button>}
-      <button type="button" onClick={() => setConfirmTrash([current.id])}>移入回收站</button>
+      {!current.scratchpad && <button type="button" onClick={() => setConfirmTrash([current.id])}>移入回收站</button>}
     </NotesMenu>
   </> : props.renderItemActions && current && props.renderItemActions(current);
   function editingTagsFor(ids: string[]): void {
@@ -677,7 +677,12 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
               setSelected({ id: item.id }); setNotice("已生成合并笔记，原笔记仍可打开");
             })}>合并</button>
             <button type="button" disabled={!checked.size} onClick={() => batch(async (ids) => { await access.note({ type: "export", ids, format: "markdown" }); })}>导出</button>
-            <button type="button" disabled={!checked.size} onClick={() => setConfirmTrash([...checked])}>删除</button>
+            <button type="button" disabled={!checked.size} onClick={() => {
+              const scratchpadIds = new Set((shownSnapshot?.items ?? []).filter((item) => item.scratchpad === true).map((item) => item.id));
+              const ids = [...checked].filter((id) => !scratchpadIds.has(id));
+              if (ids.length < checked.size) setNotice("随手记不可移入回收站，已跳过");
+              if (ids.length) setConfirmTrash(ids);
+            }}>删除</button>
           </div>}
           <div className="notes-list-scroll thin-scrollbar" ref={list} onScroll={desktop ? (event) => captureListScroll(event.currentTarget) : undefined}>
             {!snapshot && <div className="notes-empty">{error ? "资料加载失败" : "正在加载笔记…"}</div>}
@@ -757,7 +762,16 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
     </form></div>}
     <ConfirmDialog open={Boolean(confirmTrash)} title="将选中的笔记移入回收站？" body="恢复后可继续使用原笔记和引用。"
       confirmLabel="移入回收站" danger onCancel={() => setConfirmTrash(undefined)} onConfirm={() => {
-        if (confirmTrash) batch(async (ids) => { await access.note({ type: "trash", owner: scope, ids }); setConfirmTrash(undefined); }, confirmTrash);
+        if (!confirmTrash) return;
+        const scratchpadIds = new Set((shownSnapshot?.items ?? []).filter((item) => item.scratchpad === true).map((item) => item.id));
+        const ids = confirmTrash.filter((id) => !scratchpadIds.has(id));
+        if (!ids.length) { setConfirmTrash(undefined); setNotice("随手记不可移入回收站，已跳过"); return; }
+        const skipped = ids.length < confirmTrash.length;
+        batch(async (targetIds) => {
+          await access.note({ type: "trash", owner: scope, ids: targetIds });
+          setConfirmTrash(undefined);
+          if (skipped) setNotice("随手记不可移入回收站，已跳过");
+        }, ids);
       }} />
     <ConfirmDialog open={Boolean(confirmFolder)} title="删除文件夹？" body="先将文件夹中的资料移出，再删除空文件夹。"
       confirmLabel="删除" danger onCancel={() => setConfirmFolder(undefined)} onConfirm={() => {
@@ -780,13 +794,14 @@ function storedWidth(key: string, fallback: number, low: number, high: number): 
   return raw && Number.isFinite(Number(raw)) ? Math.max(low, Math.min(high, Number(raw))) : fallback;
 }
 
-/** 后端给留空标题的笔记补的是占位名；列表显示时回退到正文首行前 30 字。 */
+/** 后端给留空标题的笔记补的是占位名；列表显示时回退到摘要前 30 码点。 */
 const PLACEHOLDER_TITLES = new Set(["", "未命名笔记", "无标题"]);
 function noteDisplayTitle(item: LibraryItemDto): string {
   if (!PLACEHOLDER_TITLES.has(item.title.trim())) return item.title;
-  const first = (item.excerpt ?? "").split(/\r?\n/u).map((line) => line.trim()).find((line) => line.length > 0);
-  if (!first) return item.title.trim() || "无标题";
-  return [...first].slice(0, 30).join("");
+  // excerpt 写入时已由 firstExcerpt 折叠连续空白（含换行）为单空格，无需再按行拆分。
+  const excerpt = (item.excerpt ?? "").trim();
+  if (!excerpt) return item.title.trim() || "无标题";
+  return [...excerpt].slice(0, 30).join("");
 }
 
 /** 行内极简 SVG：置顶/收藏/随手记共用同一线宽，不引入彩色角标。 */

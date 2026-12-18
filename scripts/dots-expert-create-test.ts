@@ -22,6 +22,7 @@ const spaceDir = join(root, "client");
 mkdirSync(spaceDir);
 writeFileSync(join(spaceDir, "contract.txt"), "付款条件：尾款在最终验收后结清。");
 
+const { dotsAvailableActions } = await import("../src/main/dots/DotsExtension");
 const { DOTS_TASK_ID } = await import("../src/shared/dots");
 const { AppDatabase } = await import("../src/main/db/AppDatabase");
 const { DotsActions } = await import("../src/main/dots/DotsActions");
@@ -50,6 +51,11 @@ function check(label: string, condition: unknown): void {
 }
 
 try {
+  // ── 0) 工具 schema 必须真的暴露 experts / create_expert ────────────────────
+  const available = dotsAvailableActions(undefined);
+  check("dotsAvailableActions 同时暴露 experts 与 create_expert",
+    available.includes("experts") && available.includes("create_expert"));
+
   // ── 1) 纯函数：同轮新建专家的信任放行，目录存在性仍然强制 ────────────────────
   const catalog: DotsExecutionCatalog = {
     defaultMode: "general",

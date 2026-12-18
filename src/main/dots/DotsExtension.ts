@@ -108,7 +108,7 @@ export function assembleDotsPrompt(memoryMode: DotsSettings["memoryMode"], overr
 }
 
 const controls = ["pause", "stop", "pause_all", "stop_all", "file_watches", "cancel_watch", "pause_proactive"] as const;
-const configuredActions = ["find_tasks", "task", "execution_configs", "spaces", "deliveries", "materials", "read_material", "files", "read_file",
+const configuredActions = ["find_tasks", "task", "execution_configs", "experts", "create_expert", "spaces", "deliveries", "materials", "read_material", "files", "read_file",
   "bind", "create_space", "rename", "defer", "delegate", "steer", "resume", "follow_up", "track", "untrack", "answer", "watch_file", "resume_proactive",
   "todos", "todo_get", "todo_create", "todo_update", "todo_complete", "todo_reopen", "todo_snooze", "todo_archive"] as const satisfies readonly (keyof typeof dotsOperations)[];
 

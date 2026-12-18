@@ -141,6 +141,14 @@ async function main() {
     assert.equal(readLibraryDraft(storage, key("b")), null);
     assert.equal(readLibraryDraft(storage, key())?.content, "Draft a");
   });
+  await test("switching within the debounce window flushes the old draft under its own key", async () => {
+    await act(async () => { editor.setDraft("typed just before switching"); });
+    assert.equal(readLibraryDraft(storage, key()), null, "防抖窗口内尚未落盘");
+    itemId = "b"; await render();
+    assert.equal(readLibraryDraft(storage, key())?.content, "typed just before switching",
+      "切走时旧草稿按旧 draftKey 立即落盘");
+    assert.equal(readLibraryDraft(storage, key("b")), null, "新笔记的 draftKey 未被旧草稿污染");
+  });
   await test("late read cannot replace the currently selected document", async () => {
     const pending = deferred<LibraryContentDto>();
     read = (id) => id === "b" ? pending.promise : Promise.resolve(clone(documents.get(id)!));
@@ -224,6 +232,6 @@ async function main() {
     assert.equal(documents.get("a")!.content, "recover after failure");
   });
   await act(async () => root.unmount());
-  console.log("library document editor: PASS (9 React lifecycle regressions)");
+  console.log("library document editor: PASS (10 React lifecycle regressions)");
 }
 void main().catch((error) => { console.error(error); process.exitCode = 1; });

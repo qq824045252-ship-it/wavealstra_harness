@@ -958,7 +958,7 @@ export class LibraryService {
     return this.repo.getSpace(spaceId)?.projectId ? title : limitText(title, LIBRARY_TITLE_MAX_CHARS, "标题");
   }
 
-  createItem(req: LibraryCreateItemRequest, clipSource?: LibraryClipSource, tags?: string[]): LibraryItemDto {
+  createItem(req: LibraryCreateItemRequest, clipSource?: LibraryClipSource, tags?: string[], scratchpad = false): LibraryItemDto {
     this.requireWritableSpace(req.spaceId);
     if (req.collectionId) this.requireCollectionInSpace(req.spaceId, req.collectionId);
     const title = this.itemTitle(req.spaceId, req.title?.trim() || defaultTitle(req.kind));
@@ -978,6 +978,7 @@ export class LibraryService {
       owner: this.ownerName(),
       favorite: false,
       clipSource,
+      scratchpad: scratchpad ? true : undefined,
       chatRef: req.chatRef,
       tags,
       sourceType: "created",
@@ -1308,13 +1309,14 @@ export class LibraryService {
   ensureScratchpad(owner: LibraryOwnerScope, spaceId: string): LibraryItemDto {
     if (typeof spaceId !== "string" || !spaceId.trim()) throw new Error("资料空间无效");
     this.requireOwnedNoteDestination(owner, spaceId, null);
-    const existing = this.repo.listItems(spaceId).find((item) => item.scratchpad === true);
-    if (existing) return existing;
-    // 空正文：随手记不播模板，让用户直接写。
-    const created = this.createItem({ spaceId, collectionId: null, kind: "markdown", title: SCRATCHPAD_TITLE, content: "" });
-    const scratchpad: LibraryItemDto = { ...created, scratchpad: true };
-    this.repo.updateItem(scratchpad);
-    return scratchpad;
+    // 查已有 + 创建放在同一事务里，避免并发请求各自查空后建出两份随手记。
+    return this.db.connection.transaction(() => {
+      const existing = this.repo.listItems(spaceId).find((item) => item.scratchpad === true);
+      if (existing) return existing;
+      // 空正文：随手记不播模板，让用户直接写；创建时直接带上 scratchpad 标记，不再二次 update。
+      return this.createItem({ spaceId, collectionId: null, kind: "markdown", title: SCRATCHPAD_TITLE, content: "" },
+        undefined, undefined, true);
+    })();
   }
 
   /**

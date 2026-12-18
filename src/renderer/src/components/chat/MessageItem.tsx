@@ -523,6 +523,7 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
   });
   const [copyState, setCopyState] = useState<CopyState>("idle");
   const copyTimerRef = useRef<number | null>(null);
+  const aliveRef = useRef(true);
   /** 对话 → 笔记：拿本条消息正文落一篇个人范围的笔记，并留下对话回链。 */
   const [noteState, setNoteState] = useState<"idle" | "busy" | "done" | "failed">("idle");
   const noteTimerRef = useRef<number | null>(null);
@@ -536,7 +537,8 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
       taskId: taskId ?? useAppStore.getState().activeTaskId ?? "",
       messageId: message.id,
       title: currentTask?.title || "当前对话",
-    }).then(() => { setNoteState("done"); }, () => { setNoteState("failed"); }).finally(() => {
+    }).then(() => { if (aliveRef.current) setNoteState("done"); }, () => { if (aliveRef.current) setNoteState("failed"); }).finally(() => {
+      if (!aliveRef.current) return;
       if (noteTimerRef.current !== null) window.clearTimeout(noteTimerRef.current);
       noteTimerRef.current = window.setTimeout(() => setNoteState("idle"), COPY_FEEDBACK_MS);
     });
@@ -544,7 +546,9 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
 
   useEffect(
     () => () => {
+      aliveRef.current = false;
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      if (noteTimerRef.current !== null) window.clearTimeout(noteTimerRef.current);
     },
     [],
   );
