@@ -34,6 +34,41 @@ test("platform-boundary rejects process.platform branching in service layers", (
   }
 });
 
+test("platform-boundary also rejects branching on a process.platform alias", () => {
+  // 真实回归：CloudflaredCli 把 process.platform 存进 `platform` 变量后再 `platform === "win32"`，
+  // 只查字面量的旧规则看不到这类越界。
+  const dir = makeTempRepo({
+    "src/main/remote/AliasCli.ts": `export function pick(options) {
+  const plat = options?.platform ?? process.platform;
+  return plat === "win32" ? "a.exe" : "a";
+}
+`,
+  });
+  try {
+    const res = runInvariantChecks(dir);
+    assert.equal(res.passed, false);
+    assert.ok(res.violations.some(v => v.rule === "platform-boundary" && v.file === "src/main/remote/AliasCli.ts"),
+      `alias branching must be reported: ${JSON.stringify(res.violations)}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("platform-boundary allows handing process.platform to a platform helper without branching", () => {
+  const dir = makeTempRepo({
+    "src/main/remote/PassThrough.ts": `import { executableName, currentNodePlatform } from "../platform/runtime";
+export const name = executableName("cloudflared", currentNodePlatform);
+export const fallback = currentNodePlatform;
+`,
+  });
+  try {
+    const res = runInvariantChecks(dir);
+    assert.equal(res.passed, true, `no branching, no violation: ${JSON.stringify(res.violations)}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("single-process-sqlite rejects PiNodeHost / rusqlite reintroduction", () => {
   const dir = makeTempRepo({
     "src/main/db/Sidecar.ts": `export class PiNodeHost {}\n`,

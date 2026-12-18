@@ -1,6 +1,12 @@
 import { execFile } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import { join } from "node:path";
+import {
+  cloudflaredFallbackDirs,
+  currentNodePlatform,
+  executableName,
+  readPathEnv,
+} from "../platform/runtime";
 
 import type { RemoteCloudflaredStatus } from "../../../shared/src/remote-contract";
 
@@ -9,12 +15,6 @@ import type { RemoteCloudflaredStatus } from "../../../shared/src/remote-contrac
  * 解析 PATH（GUI 启动的进程常常拿不到完整的 shell PATH，因此再补几个常见安装目录），
  * 找到后用 `--version` 读出版本号。**绝不启动隧道、不改任何配置、不联网。**
  */
-
-/** PATH 之外的常见安装目录（只用于「找不到」时兜底；PATH 命中优先） */
-const WELL_KNOWN_DIRS: Partial<Record<NodeJS.Platform, readonly string[]>> = {
-  linux: ["/usr/local/bin", "/usr/bin", "/bin", "/snap/bin"],
-  darwin: ["/usr/local/bin", "/opt/homebrew/bin", "/opt/local/bin"],
-};
 
 const VERSION_PATTERNS = [
   /cloudflared\s+version\s+([0-9][0-9A-Za-z.+_-]*)/i,
@@ -50,20 +50,15 @@ export interface ResolveCloudflaredOptions {
 
 /** 返回 PATH（含兜底目录）里第一个可执行的 cloudflared 绝对路径 */
 export function resolveCloudflaredPath(options: ResolveCloudflaredOptions = {}): string | undefined {
-  const platform = options.platform ?? process.platform;
+  const platform = options.platform ?? currentNodePlatform;
   const env = options.env ?? process.env;
-  const binaryName = platform === "win32" ? "cloudflared.exe" : "cloudflared";
+  const binaryName = executableName("cloudflared", platform);
 
-  const pathValue = platform === "win32" ? env.PATH ?? env.Path ?? "" : env.PATH ?? "";
-  const pathDirs = pathValue.split(platform === "win32" ? ";" : ":").filter(Boolean);
-  const fallbackDirs = options.wellKnownDirs ?? WELL_KNOWN_DIRS[platform] ?? [];
-  const windowsFallbacks = platform === "win32"
-    ? [env.ProgramFiles, env["ProgramFiles(x86)"], env.LOCALAPPDATA ? join(env.LOCALAPPDATA, "Microsoft", "WinGet", "Links") : undefined]
-      .filter((dir): dir is string => Boolean(dir))
-      .map((dir) => join(dir, "cloudflared"))
-    : [];
+  const pathDirs = readPathEnv(env, platform);
+  // 注入的 wellKnownDirs 完全替代平台兜底目录，测试据此关掉宿主机上的真实安装。
+  const fallbackDirs = options.wellKnownDirs ?? cloudflaredFallbackDirs(env, platform);
 
-  for (const dir of [...pathDirs, ...fallbackDirs, ...windowsFallbacks]) {
+  for (const dir of [...pathDirs, ...fallbackDirs]) {
     const candidate = join(dir, binaryName);
     if (isExecutableFile(candidate)) return candidate;
   }

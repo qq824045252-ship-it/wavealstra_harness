@@ -21,7 +21,6 @@ function directoryMtime(dir: string): number {
 import { loadSkills, loadSkillsFromDir, type ResourceDiagnostic, type Skill as PiSkill } from "@earendil-works/pi-coding-agent";
 import type { SkillDto } from "../../shared/agent-ipc";
 import { getExpertMarketDir, getPluginsDir, getMyBuddyDir, getSkillsDir } from "../paths";
-import { DIMAGENT_DEBUG_SKILL_ID, DIMAGENT_DEBUG_SKILL_MD } from "./BuiltinSkills";
 import { createComposerSkillAccess } from "./ComposerSkillAccess";
 
 export interface MarketSkillDto {
@@ -95,36 +94,14 @@ export interface LearnedSkillInstallInput {
   supersedesCandidateId?: string;
 }
 
-const BUILTIN_MARKET: MarketSkillDto[] = [
-  {
-    id: DIMAGENT_DEBUG_SKILL_ID,
-    name: DIMAGENT_DEBUG_SKILL_ID,
-    description: "DimAgent 风格证据优先调试：先真实复现、做对照、验证测试本身，再最小修复并原路径重放。",
-    author: "MyBuddy",
-    icon: "🧪",
-    version: "1.0.0",
-    source: "local",
-    content: DIMAGENT_DEBUG_SKILL_MD,
-  },
-  {
-    id: "hello-buddy",
-    name: "hello-buddy",
-    description: "示例技能：用友好的方式打个招呼，演示技能安装与 /skill 命令。",
-    author: "MyBuddy",
-    icon: "👋",
-    version: "1.0.0",
-    source: "local",
-  },
-  {
-    id: "weekly-summary",
-    name: "weekly-summary",
-    description: "根据对话与工作区改动整理本周工作摘要，适合周报草稿。",
-    author: "MyBuddy",
-    icon: "📝",
-    version: "1.0.0",
-    source: "local",
-  },
-];
+/**
+ * 内置市场技能：现在是空表。
+ *
+ * 曾经内置 dimagent-debug（调试样板）、hello-buddy（示例）、weekly-summary（周报草稿）。
+ * 三者都是演示性质：调试与周报都有成熟的外部 skill 品类可用，内置副本只会让设置页出现
+ * 装不了也删不掉的条目。市场源统一交给下面两个磁盘扫描（`~/.mybuddy/plugins/skills`）。
+ */
+const BUILTIN_MARKET: MarketSkillDto[] = [];
 
 /**
  * 聚合根目录顶层 stray SKILL.md 的检疫文件名。

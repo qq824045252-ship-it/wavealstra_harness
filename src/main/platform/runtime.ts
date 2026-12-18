@@ -101,3 +101,34 @@ export function uvAssetName(platform: NodeJS.Platform, arch: NodeJS.Architecture
       throw new Error(`uv 受管下载不支持的平台：${platform}`);
   }
 }
+
+/**
+ * 命令行工具的可执行文件名（Windows 需要 .exe 才能在 PATH 里命中）。
+ * 之前 CloudflaredCli 自己写 `platform === "win32" ? "x.exe" : "x"`，这类判定只能留在本模块。
+ */
+export function executableName(base: string, platform: NodeJS.Platform = currentNodePlatform): string {
+  return platform === "win32" ? `${base}.exe` : base;
+}
+
+/**
+ * 从环境变量取 PATH 目录列表。
+ * Windows 上变量名可能是 PATH 也可能是 Path，按平台分隔符切分后过滤空项。
+ */
+export function readPathEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = currentNodePlatform): string[] {
+  const value = platform === "win32" ? env.PATH ?? env.Path ?? "" : env.PATH ?? "";
+  return value.split(pathListSeparator(platform)).filter(Boolean);
+}
+
+/**
+ * PATH 之外的常见安装目录（只在 PATH 未命中时兜底）。
+ * Windows 返回 ProgramFiles / ProgramFiles(x86) / WinGet Links 下的工具目录。
+ */
+export function cloudflaredFallbackDirs(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = currentNodePlatform): string[] {
+  if (platform === "win32") {
+    return [env.ProgramFiles, env["ProgramFiles(x86)"], env.LOCALAPPDATA ? join(env.LOCALAPPDATA, "Microsoft", "WinGet", "Links") : undefined]
+      .filter((dir): dir is string => Boolean(dir))
+      .map((dir) => join(dir, "cloudflared"));
+  }
+  if (platform === "darwin") return ["/usr/local/bin", "/opt/homebrew/bin", "/opt/local/bin"];
+  return ["/usr/local/bin", "/usr/bin", "/bin", "/snap/bin"];
+}

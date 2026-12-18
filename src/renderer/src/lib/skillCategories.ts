@@ -6,7 +6,7 @@
 const CATALOG = {
   "开发调试": [
     "apk-reverse", "architect", "benchmark-checklist", "blast-radius", "code-view", "correct",
-    "create-verification-skill", "dim-feature-add", "dimagent-debug", "git-worktree-flow", "how",
+    "create-verification-skill", "dim-feature-add", "git-worktree-flow", "how",
     "maintain-verification-skill", "modern-web-guidance", "no-comments",
     "reverse-engineer-anything", "root-cause-debugging", "tdd", "thermo-nuclear-code-quality-review",
     "typescript-best-practices",
@@ -17,7 +17,7 @@ const CATALOG = {
   "科学计算与数据": ["matlab-r2025b", "origin-analysis"],
   "办公与业务": [
     "ego-price-check", "kami", "lemonclaw", "open-kimi-ppt", "pdf",
-    "projectlibre-gen", "weekly-report-fill", "weekly-summary",
+    "projectlibre-gen", "weekly-report-fill",
   ],
   "知识与写作": [
     "academic-translation", "bro", "json-canvas", "knap", "no-prose", "npu-ocr", "obsidian-bases",
@@ -44,7 +44,6 @@ const CATALOG = {
     "principle-subtract-before-you-add", "principle-test-behavior-not-implementation", "principle-type-system-discipline",
     "interrogate",
   ],
-  "入门示例": ["hello-buddy"],
 } as const;
 
 type Category = keyof typeof CATALOG;
@@ -65,7 +64,6 @@ const semanticCues: Record<Category, RegExp> = {
   "媒体创作": /(?:视频剪辑|图像生成|动画渲染|音频转写|\bvideo editing\b|\bimage generation\b|\banimation rendering\b|\baudio transcription\b)/i,
   "联网与协作": /(?:网页剪藏|网页提取|消息通知|邮件收发|\bslack\b|\bRSS feeds?\b|\bweb clipping\b|\bemail management\b)/i,
   "自动化与工作流": /(?:定时调度|批量重命名|自动化流程|代理编排|\bscheduled jobs?\b|\bbatch renaming\b|\bagent orchestration\b)/i,
-  "入门示例": /(?:入门示例|示例技能|\bstarter example\b|\bdemo skill\b)/i,
 };
 
 export function skillCategory(skill: { id: string; name: string; description?: string }): string {

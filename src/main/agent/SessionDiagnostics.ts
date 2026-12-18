@@ -75,11 +75,5 @@ export function probeSkillDependency(id: string, activeTools: string[], capabili
       return { state: status.state === "needs-configuration" ? "failed" : "unknown", reason: `${tool}: ${status.detail ?? "配置已绑定；依赖/认证与实际试运行未验证"}`, checkedAt };
     } catch (error) { return { state: "failed", reason: (error as Error).message, checkedAt }; }
   }
-  if (id === "dimagent-debug") {
-    const missing = ["read", "ui_exec", "runtime_probe"].filter(tool => !activeTools.includes(tool));
-    return { state: missing.length ? "failed" : "passed", reason: missing.length
-      ? "当前会话缺少 UI 调试工具：" + missing.join(", ") + "；非 UI 问题仍可使用只读复现"
-      : "调试入口工具已注册；尚未进行问题复现试运行", checkedAt };
-  }
   return { state: "unknown", reason: "未提供定向依赖检查", checkedAt };
 }

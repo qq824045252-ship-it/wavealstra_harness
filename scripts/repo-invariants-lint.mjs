@@ -5,7 +5,7 @@
  * Replaces unstructured prose rules from AGENTS.md / docs/ with mechanical CI checks.
  * Zero external dependencies; runs in Node >= 18.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -45,14 +45,32 @@ export function runInvariantChecks(rootDir = DEFAULT_ROOT) {
   const mainFiles = walkFiles(mainDir, [".ts", ".tsx", ".js", ".mjs", ".cjs"]);
 
   // 1. platform-boundary: no process.platform branching outside src/main/platform/
+  // 两阶段检测：先记下「谁把 process.platform 存进了变量」，再看这个变量是否被用来分支。
+  // 只查字面量的话，`const plat = options.platform ?? process.platform; plat === "win32"` 会漏网
+  // —— CloudflaredCli 就是这么越界的。
   const branchRe = /(?:process\.platform\s*(?:===|!==|==|!=)|switch\s*\(\s*process\.platform\s*\))/;
+  // 别名只认「直接取平台」的形状：`X = process.platform` 或 `X = 某个取值 ?? process.platform`。
+  // 不含逗号/括号，所以 `const fingerprint = sha(JSON.stringify([..., process.platform, ...]))`
+  // 这类"顺手带进一串字段"的变量不会被当成平台别名（否则后续 fingerprint === a 全是误报）。
+  const aliasDeclRe = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?=\s*([^;\n]+)/;
+  const platformAliasRhsRe = /^(?:[\w$.?\[\]"\']+\s*(?:\?\?|\|\|)\s*)?process\.platform$/;
+  const aliasBranchRe = (alias) =>
+    new RegExp(`(?<![.\\w$])${alias}\\s*(?:===|!==|==|!=)|switch\\s*\\(\\s*${alias}\\s*\\)`);
   for (const f of mainFiles) {
     const r = rel(rootDir, f);
-    if (r.startsWith("src/main/platform/") || r === "src/main/memory/external-cli-memory-assets-content.ts" || /\/(test|tests)\//.test(r)) continue;
+    if (r.startsWith("src/main/platform/") || /\/(test|tests)\//.test(r)) continue;
     const cleaned = stripComments(readFileSync(f, "utf8"));
     const lines = cleaned.split("\n");
+    const aliases = [];
+    for (const line of lines) {
+      const decl = aliasDeclRe.exec(line);
+      if (decl && platformAliasRhsRe.test(decl[2].trim())) aliases.push(decl[1]);
+    }
+    const aliasBranches = aliases.map(aliasBranchRe);
     for (let i = 0; i < lines.length; i++) {
-      if (branchRe.test(lines[i])) {
+      const direct = branchRe.test(lines[i]);
+      const viaAlias = aliasBranches.some(re => re.test(lines[i]));
+      if (direct || viaAlias) {
         add("platform-boundary", r, "OS branching on process.platform is forbidden outside src/main/platform/", i + 1);
       }
     }

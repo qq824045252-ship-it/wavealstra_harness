@@ -582,6 +582,46 @@ html[data-theme="light"] {
   box-shadow: var(--shadow-lg);
 }
 
+/* 执行诊断弹窗：<dialog> 只当遮罩层（.modal-overlay 已居中），视觉主体是里面的
+   .runtime-inspector。尺寸与滚动必须写在这里 —— 之前靠内联 width:100vw/height:100dvh
+   把默认状态顶成了"占满整页、没有弹窗边界"。 */
+.runtime-inspector-overlay {
+  max-width: none;
+  max-height: none;
+  width: 100vw;
+  height: 100dvh;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.runtime-inspector {
+  width: min(1040px, 92vw);
+  max-height: 86dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface-elevated);
+}
+
+.runtime-inspector--expanded {
+  width: min(1840px, 97vw);
+  max-height: 94dvh;
+}
+
+.runtime-inspector-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.runtime-inspector-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
 .sa-drawer {
   border-inline-start-color: var(--border-default);
   background: var(--surface-elevated);

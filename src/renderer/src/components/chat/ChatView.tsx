@@ -35,6 +35,7 @@ import MountedMemoryBar from "./MountedMemoryBar";
 import TaskDiagnosticsButton from "./TaskDiagnosticsButton";
 import TaskDiagnosticsDialog from "./TaskDiagnosticsDialog";
 import { usePendingReviewCount } from "@/components/artifact/code-review/PendingReviewBadge";
+import { useGitUncommittedCount } from "@/hooks/useGitUncommittedCount";
 import {
   IconChevronDown,
   IconCheck,
@@ -243,9 +244,6 @@ function nestedCanConsumeWheelY(target: EventTarget | null, scroller: HTMLElemen
   return false;
 }
 
-/** 运行中头部「Git 未提交变更」计数的刷新间隔：durable delta 很密，不能每条都跑一次 `git status`。 */
-const GIT_UNCOMMITTED_REFRESH_MS = 2000;
-
 export default function ChatView(): React.JSX.Element {
   const task = useActiveTask();
   const draftSpaceId = useAppStore((s) => s.draft?.spaceId);
@@ -265,50 +263,10 @@ export default function ChatView(): React.JSX.Element {
   const showArtifacts = useAppStore((s) => s.showArtifacts);
   const showChanges = useAppStore((s) => s.showChanges);
   const pendingReviewCount = usePendingReviewCount();
-  const [gitUncommittedCount, setGitUncommittedCount] = useState(0);
-  const gitProbeAt = useRef(0);
-  const gitProbeSeq = useRef(0);
-  const gitRepoKnown = useRef(new Map<string, boolean>());
+  // 与右侧栏 git-branch 徽标同一份口径（探测逻辑收在 hook 里，避免两处各写一套）。
+  const gitUncommittedCount = useGitUncommittedCount();
   const branchError = useAppStore((s) => s.branchError);
   const clearBranchError = useAppStore((s) => s.clearBranchError);
-
-  useEffect(() => {
-    const taskId = task?.id;
-    const gitList = window.api?.codeReview?.gitList;
-    if (!taskId || taskId === DOTS_TASK_ID || panelOpen || !gitList) {
-      setGitUncommittedCount(0);
-      return;
-    }
-    // 已知不是 Git 仓库的任务不再探测：否则每条消息变化都会白跑一次 `git` 子进程。
-    if (gitRepoKnown.current.get(taskId) === false) {
-      setGitUncommittedCount(0);
-      return;
-    }
-    // Durable 运行中 messages.length 不变，计数会全程停在 0；改用 durable.revision 驱动并按节流刷新。
-    const busy = Boolean(task?.durable?.busy);
-    const wait = busy ? Math.max(0, GIT_UNCOMMITTED_REFRESH_MS - (Date.now() - gitProbeAt.current)) : 0;
-    let active = true;
-    const probe = (): void => {
-      if (!active) return;
-      const seq = ++gitProbeSeq.current;
-      gitProbeAt.current = Date.now();
-      void gitList(taskId, { mode: "uncommitted" })
-        .then((list) => {
-          if (!active || seq !== gitProbeSeq.current) return;
-          gitRepoKnown.current.set(taskId, list !== null);
-          setGitUncommittedCount(list?.files.length ?? 0);
-        })
-        .catch(() => {
-          if (active && seq === gitProbeSeq.current) setGitUncommittedCount(0);
-        });
-    };
-    if (wait <= 0) {
-      probe();
-      return () => { active = false; };
-    }
-    const timer = window.setTimeout(probe, wait);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [task?.id, task?.status, task?.messages.length, task?.durable?.revision, task?.durable?.busy, panelOpen]);
 
   /** 关栏后再开：打开概览 */
   const openSidePanel = (): void => {

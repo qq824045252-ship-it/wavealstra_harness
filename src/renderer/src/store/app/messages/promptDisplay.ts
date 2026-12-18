@@ -64,7 +64,7 @@ export function userVisiblePromptText(text: string): {
 
 /**
  * 首条消息生成侧栏任务名：去掉 /skill、MCP 提示前缀，优先用用户说明文字。
- * 例："/hello-buddy 你好" → "你好"；仅 "/hello-buddy" → "hello-buddy"
+ * 例："/mybuddy 你好" → "你好"；仅 "/mybuddy" → "mybuddy"
  */
 export function taskTitleFromFirstMessage(text: string, maxLen = TASK_TITLE_MAX_CHARS): string {
   const { display, skillNames } = userVisiblePromptText(text);

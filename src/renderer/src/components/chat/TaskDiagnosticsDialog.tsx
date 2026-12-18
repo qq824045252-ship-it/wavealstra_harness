@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { IconX } from "@/components/common/icons";
+import { IconMaximize, IconX } from "@/components/common/icons";
 import { useBlockNativeSurfaces } from "@/hooks/useBlockNativeSurfaces";
 import TaskDiagnosticsPanel from "./TaskDiagnosticsPanel";
 
@@ -13,6 +13,8 @@ import TaskDiagnosticsPanel from "./TaskDiagnosticsPanel";
 export function ExecutionDiagnosticsDialog({ title, subtitle, children, onClose }: { title: string; subtitle: string; children: React.ReactNode; onClose: () => void }): React.JSX.Element {
   const close = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+  // 默认是居中弹窗；最大化只是同一套布局的放大版，内容始终在 body 内部滚动。
+  const [expanded, setExpanded] = useState(false);
   useBlockNativeSurfaces(true);
   useEffect(() => {
     const element = dialog.current;
@@ -21,9 +23,9 @@ export function ExecutionDiagnosticsDialog({ title, subtitle, children, onClose 
     return () => element?.close();
   }, []);
   return createPortal(
-    <dialog ref={dialog} className="modal-overlay runtime-inspector-overlay execution-diagnostics-dialog" aria-label={title} onClose={event => event.stopPropagation()} onCancel={event => {event.preventDefault();event.stopPropagation();onClose();}} onClick={onClose} style={{maxWidth:"none",maxHeight:"none",width:"100vw",height:"100dvh",margin:0,border:0,color:"inherit"}}>
+    <dialog ref={dialog} className="modal-overlay runtime-inspector-overlay execution-diagnostics-dialog" aria-label={title} onClose={event => event.stopPropagation()} onCancel={event => {event.preventDefault();event.stopPropagation();onClose();}} onClick={onClose}>
       <section
-        className="runtime-inspector"
+        className={`runtime-inspector${expanded ? " runtime-inspector--expanded" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-label={title}
@@ -34,9 +36,21 @@ export function ExecutionDiagnosticsDialog({ title, subtitle, children, onClose 
             <h2 className="runtime-inspector-title">{title}</h2>
             <div className="runtime-inspector-sub">{subtitle}</div>
           </div>
-          <button ref={close} className="icon-btn" type="button" aria-label="关闭执行诊断" onClick={onClose}>
-            <IconX size={16} />
-          </button>
+          <div className="runtime-inspector-actions">
+            <button
+              className="icon-btn"
+              type="button"
+              aria-label={expanded ? "还原诊断窗口大小" : "最大化诊断窗口"}
+              aria-pressed={expanded}
+              title={expanded ? "还原" : "最大化"}
+              onClick={() => setExpanded((value) => !value)}
+            >
+              <IconMaximize size={16} />
+            </button>
+            <button ref={close} className="icon-btn" type="button" aria-label="关闭执行诊断" onClick={onClose}>
+              <IconX size={16} />
+            </button>
+          </div>
         </header>
         <div className="runtime-inspector-body">
           {children}

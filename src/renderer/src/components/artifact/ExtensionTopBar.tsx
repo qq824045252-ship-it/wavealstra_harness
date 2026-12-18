@@ -14,6 +14,7 @@ import {
 } from "@/components/common/icons";
 import { hasActiveExecutionMessages } from "@/utils/taskFilters";
 import { PendingReviewBadge, usePendingReviewCount } from "./code-review/PendingReviewBadge";
+import { useGitUncommittedCount } from "@/hooks/useGitUncommittedCount";
 
 interface Props {
   tabs: Artifact[];
@@ -73,6 +74,14 @@ export default function ExtensionTopBar({
   const showBrowser = useAppStore((s) => s.showBrowser);
   const showChanges = useAppStore((s) => s.showChanges);
   const pendingReviewCount = usePendingReviewCount();
+  // 与对话页头部徽标同一口径：待审查 + Git 未提交。旧实现只算前者，只有未提交变更时这里什么都不显示。
+  const gitUncommittedCount = useGitUncommittedCount();
+  const changeCount = pendingReviewCount + gitUncommittedCount;
+  const changeHint = pendingReviewCount > 0 && gitUncommittedCount > 0
+    ? `待审查 ${pendingReviewCount} · Git 未提交 ${gitUncommittedCount}`
+    : pendingReviewCount > 0
+      ? `文件改动（${pendingReviewCount} 个文件待查看）`
+      : gitUncommittedCount > 0 ? `Git 未提交变更（${gitUncommittedCount} 个文件）` : "文件改动";
 
   const visibleArtifacts = useVisibleTaskArtifacts();
   const artifactsCount = visibleArtifacts.length;
@@ -134,13 +143,13 @@ export default function ExtensionTopBar({
             type="button"
             className={`extension-tab-btn ${panelMode === "changes" ? "active" : ""}`}
             onClick={showChanges}
-            title={pendingReviewCount ? `文件改动（${pendingReviewCount} 个文件待查看）` : "文件改动"}
+            title={changeHint}
             aria-label="文件改动"
-            aria-description={pendingReviewCount ? `${pendingReviewCount} 个文件待查看` : undefined}
+            aria-description={changeCount > 0 ? changeHint : undefined}
             aria-pressed={panelMode === "changes"}
           >
             <UiIcon name="git-branch" size={16} accent />
-            <PendingReviewBadge count={pendingReviewCount} />
+            <PendingReviewBadge count={changeCount} />
           </button>
 
           {/* 📁 工作空间文件 */}
