@@ -101,8 +101,8 @@ run(async env => {
         health: () => ({ createdWindow, exitCode:resident.exitCode, signalCode:resident.signalCode, heartbeatAgeMs:Date.now() - lastPulse }) });
       if (desktopNotifications && soak.enabled) {
         const residentLog = readFileSync(path.join(out, "resident.log"), "utf8");
-        assert.match(residentLog, /HOST-FIXTURE-NOTICE 自动化执行失败/);
-        assert.match(residentLog, /HOST-FIXTURE-NOTICE 自动化已完成/);
+        assert.match(residentLog, /HOST-FIXTURE-NOTICE .+ · 执行失败/);
+        assert.match(residentLog, /HOST-FIXTURE-NOTICE .+ · 已完成/);
         assert(!createdWindow, "OS notification delivery opened a resident window");
         if (controlledNotifications) {
           writeFileSync(path.join(home, "click-notification"), "trigger notification click");

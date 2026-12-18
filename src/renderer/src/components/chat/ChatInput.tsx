@@ -18,7 +18,7 @@ import type {
   TaskReference,
   ThinkingLevel,
 } from "@/types";
-import type { LocalConnectorDto, ModeSkillPolicy } from "@shared/agent-ipc";
+import type { ModeSkillPolicy } from "@shared/agent-ipc";
 import type { ExternalAgentDescriptorDto } from "@shared/external-agent";
 import { isSkillVisibleForMode, sortSkillsByModePolicy } from "@shared/mode-access-filter";
 import { emptyModePolicy } from "@shared/mode-profile";
@@ -645,28 +645,6 @@ export default function ChatInput({
     requestAnimationFrame(() => {
       textareaRef.current?.focus({ preventScroll: true });
     });
-  };
-
-  const attachConnector = (connector: LocalConnectorDto): void => {
-    // 任务级 Active 连接器：加入当前任务集合（私有技能随下一条消息装配进会话）
-    if (!activeConnectorIds.includes(connector.id)) {
-      setActiveConnectors([...activeConnectorIds, connector.id]);
-    }
-    // 配套技能若已在 store，一并挂上输入芯片（私有技能不在全局 store，天然不会重复挂）
-    const skillNames = new Set(
-      (connector.installedSkillNames ?? []).map((n) => n.toLowerCase()),
-    );
-    if (skillNames.size > 0) {
-      for (const skill of skills) {
-        if (!skill.installed) continue;
-        const hit =
-          skillNames.has(skill.id.toLowerCase()) ||
-          skillNames.has(skill.name.toLowerCase()) ||
-          (skill.command ? skillNames.has(skill.command.toLowerCase()) : false);
-        if (hit) attachSkill(skill);
-      }
-    }
-    textareaRef.current?.focus();
   };
 
   const attachRefFile = (file: RefFileItem): void => {
@@ -1719,12 +1697,6 @@ export default function ChatInput({
                   attachExpert(expertId);
                   setAddOpen(false);
                 }}
-                onSelectConnector={(connector) => {
-                  attachConnector(connector);
-                  setAddOpen(false);
-                }}
-                onSelectConsult={() => { setAddOpen(false); void selectConsult(); }}
-                consultDisabled={Boolean(effectiveExternalAgent)}
                 onSelectExternalAgent={(agent) => {
                   clearConsult();
                   setExternalAgent({ id: agent.id, name: agent.name, protocol: agent.protocol, commandLabel: agent.commandLabel });

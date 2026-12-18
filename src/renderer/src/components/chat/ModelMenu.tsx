@@ -9,7 +9,6 @@ import { ModelOptionButton } from "./ModelOptionButton";
 import { layoutRect, layoutViewportSize, placeFixedSideFlyout, placeStackOrSide } from "@/lib/placeFixedMenu";
 import { useDismissOnClickOutside } from "@/hooks/useDismissOnClickOutside";
 import "./ModelMenu.css";
-import { maxReasoningPreference } from "@shared/model-menu";
 
 /** Shared ordinary/Bot model menu. Hosts own selection persistence; no active-task fallback. */
 export function ModelMenu({ models: availableModels, modelId: activeModelId, preferences: modelPreferences,
@@ -39,9 +38,6 @@ export function ModelMenu({ models: availableModels, modelId: activeModelId, pre
   useDismissOnClickOutside(true, onClose, modelPopupRef, [thinkingFlyoutRef, thinkingDetailRef]);
   useEffect(() => () => { if (hoverLeaveTimer.current) clearTimeout(hoverLeaveTimer.current); }, []);
   const active = availableModels.find(item => item.id === activeModelId);
-  const maxPreference = maxReasoningPreference(active?.metadata);
-  const isMax = Boolean(maxPreference && JSON.stringify(modelPreferences[activeModelId ?? ""]?.reasoning) === JSON.stringify(maxPreference));
-  const toggleMax = () => { if (active && maxPreference) setModelReasoningPreference(active.id, isMax ? undefined : maxPreference); };
   const samePos = (
     prev: { top: number; left: number } | null,
     next: { top: number; left: number },
@@ -134,20 +130,6 @@ export function ModelMenu({ models: availableModels, modelId: activeModelId, pre
                 ref={modelPopupRef}
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="model-max-row">
-                  <span className="model-max-label">
-                    <span className="model-max-icon">M</span>
-                    Max 模式
-                  </span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={isMax}
-                    aria-label="Max 模式" disabled={!maxPreference} title={maxPreference ? "使用模型声明的最高思考等级" : "此模型未声明可用思考等级"}
-                    className={`switch model-max-switch ${isMax ? "on" : ""}`}
-                    onClick={() => toggleMax()}
-                  />
-                </div>
                 <button type="button" className="model-preference-button"
                   disabled={!canSetActiveReasoning}
                   title={canSetActiveReasoning ? "按模型保存，使用此模型的对话共用" : "此模型未声明可调的思考选项"}

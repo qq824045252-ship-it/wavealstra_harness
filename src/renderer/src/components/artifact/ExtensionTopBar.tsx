@@ -134,9 +134,9 @@ export default function ExtensionTopBar({
             type="button"
             className={`extension-tab-btn ${panelMode === "changes" ? "active" : ""}`}
             onClick={showChanges}
-            title={pendingReviewCount ? `代码审查（${pendingReviewCount} 个文件待审查）` : "代码审查"}
-            aria-label="代码审查"
-            aria-description={pendingReviewCount ? `${pendingReviewCount} 个文件待审查` : undefined}
+            title={pendingReviewCount ? `文件改动（${pendingReviewCount} 个文件待查看）` : "文件改动"}
+            aria-label="文件改动"
+            aria-description={pendingReviewCount ? `${pendingReviewCount} 个文件待查看` : undefined}
             aria-pressed={panelMode === "changes"}
           >
             <UiIcon name="git-branch" size={16} accent />

@@ -16,11 +16,11 @@ export function publishTaskLifecycleNotification(input: {
     workspaceId: task?.spaceId ?? undefined, projectId: task?.projectId ?? undefined };
   if (event.kind === "completed") {
     notifications.publish({ ...common, type: "task.completed", level: "success",
-      title: "任务已完成", body: taskTitle,
+      title: `${taskTitle} · 已完成`, body: "点击查看结果。",
       dedupeKey: `task:${event.taskId}:${event.assistantMessageId}:terminal` });
   } else if (event.kind === "failed") {
     notifications.publish({ ...common, type: "task.failed", level: "error",
-      title: "任务执行失败", body: `${taskTitle} · ${event.error}`,
+      title: `${taskTitle} · 执行失败`, body: event.error,
       dedupeKey: `task:${event.taskId}:${event.assistantMessageId}:terminal` });
   } else {
     notifications.publish({ ...common, type: "task.action_required", level: "warning",

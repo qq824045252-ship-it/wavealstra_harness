@@ -12,7 +12,8 @@ import type { Artifact, Skill, Task } from "@/types";
 
 export type { RefFileItem } from "@/lib/refTaskArtifacts";
 export type { RefTaskItem, RefTaskMessage } from "@/lib/taskReference";
-import type { LocalConnectorDto, McpServerDto, ModeMcpPolicy, ModeProfileDto, ModeSkillPolicy } from "@shared/agent-ipc";
+
+import type { McpServerDto, ModeMcpPolicy, ModeProfileDto, ModeSkillPolicy } from "@shared/agent-ipc";
 import type { ExternalAgentDescriptorDto } from "@shared/external-agent";
 import { loadExternalAgentCatalog, useExternalAgentCatalog } from "@/lib/externalAgentCatalog";
 import {
@@ -29,7 +30,6 @@ import {
   IconBot,
   IconChevronRight,
   IconFolder,
-  IconLink,
   IconList,
   IconPin,
   IconSearch,
@@ -46,7 +46,6 @@ type SubMenu =
   | "expert"
   | "skill"
   | "mcp"
-  | "connector"
   | "externalAgent"
   | null;
 
@@ -55,8 +54,6 @@ interface Props {
   /** Explicit conversation files for adapters without an ordinary active Task. */
   conversationFiles?: RefFileItem[];
   onClose: () => void;
-  onSelectConsult?: () => void;
-  consultDisabled?: boolean;
   onAttachFile?: () => void;
   onSelectSkill?: (skill: Skill) => void;
   onSelectMcp?: (server: { name: string; endpoint?: string; transport?: string }) => void;
@@ -67,8 +64,6 @@ interface Props {
   onManageExpert?: () => void;
   /** 当前已选中的专家 id，用于高亮 */
   selectedExpertId?: string | null;
-  /** 选中已安装连接器（挂到输入芯片 / 注入配套技能） */
-  onSelectConnector?: (connector: LocalConnectorDto) => void;
   /** 显式选择本轮 ACP 外部 Agent。 */
   onSelectExternalAgent?: (agent: ExternalAgentDescriptorDto) => void;
   /** 把 ACP 外部 Agent 固定到当前任务/草稿（任务级持久，每轮自动续聊）。 */
@@ -226,8 +221,6 @@ export default function InputAddMenu({
   onClose,
   contextMode,
   conversationFiles,
-  onSelectConsult,
-  consultDisabled,
   onAttachFile,
   onSelectSkill,
   onSelectMcp,
@@ -236,7 +229,6 @@ export default function InputAddMenu({
   onSelectExpert,
   onManageExpert,
   selectedExpertId,
-  onSelectConnector,
   onSelectExternalAgent,
   onPinExternalAgent,
   anchorRef,
@@ -248,16 +240,12 @@ export default function InputAddMenu({
   const activeTaskId = useAppStore((s) => contextMode ? null : s.activeTaskId);
   const skills = useAppStore((s) => s.skills);
   const experts = useAppStore((s) => s.experts);
-  const connectors = useAppStore((s) => s.connectors);
-  const refreshConnectors = useAppStore((s) => s.refreshConnectors);
-  const installConnector = useAppStore((s) => s.installConnector);
   const welcomeMode = useAppStore((s) => contextMode ? "working" : s.welcomeMode);
   const settingsOpen = useAppStore((s) => s.settingsOpen);
   const modePresetId = useAppStore((s) => contextMode ? null : s.modePresetId);
   const setPage = useAppStore((s) => s.setPage);
   const hookArtifacts = useActiveTaskArtifacts();
   const [recommendedExpertIds, setRecommendedExpertIds] = useState<string[]>([]);
-  const [connectorBusy, setConnectorBusy] = useState<string | null>(null);
   /** 当前场景 modeProfile（base + presets）：+ 菜单按 base⊕preset 的 effective policy 收窄 */
   const [modeProfile, setModeProfile] = useState<ModeProfileDto | null>(null);
   /** 当前场景 skillPolicy / mcpPolicy：+ 菜单按黑白名单收窄 */
@@ -330,7 +318,6 @@ export default function InputAddMenu({
   } | null>(null);
   const [skillSearch, setSkillSearch] = useState("");
   const [mcpSearch, setMcpSearch] = useState("");
-  const [connectorSearch, setConnectorSearch] = useState("");
   const [refSearch, setRefSearch] = useState("");
   const [taskSearch, setTaskSearch] = useState("");
   const [mcpServers, setMcpServers] = useState<McpServerDto[]>([]);
@@ -371,31 +358,6 @@ export default function InputAddMenu({
     );
     return sortSkillsByModePolicy(visible, effSkillPolicy);
   }, [skills, skillSearch, welcomeMode, effSkillPolicy, skillFilterOn]);
-
-  /** 已安装优先；搜索同时覆盖市场未装条目 */
-  const connectorInstalled = useMemo(() => {
-    const q = connectorSearch.trim().toLowerCase();
-    return connectors.filter(
-      (c) =>
-        c.installed &&
-        (q === "" ||
-          c.name.toLowerCase().includes(q) ||
-          c.description.toLowerCase().includes(q) ||
-          c.id.toLowerCase().includes(q)),
-    );
-  }, [connectors, connectorSearch]);
-
-  const connectorAvailable = useMemo(() => {
-    const q = connectorSearch.trim().toLowerCase();
-    return connectors.filter(
-      (c) =>
-        !c.installed &&
-        (q === "" ||
-          c.name.toLowerCase().includes(q) ||
-          c.description.toLowerCase().includes(q) ||
-          c.id.toLowerCase().includes(q)),
-    );
-  }, [connectors, connectorSearch]);
 
   /** 当前任务可引用文件（产物 + 附件 + 变更）；产物来自 projection 派生视图（hookArtifacts） */
   const refFiles = useMemo((): RefFileItem[] => {
@@ -458,10 +420,6 @@ export default function InputAddMenu({
   useEffect(() => {
     if (activeSub === "mcp") void refreshMcp();
   }, [activeSub]);
-
-  useEffect(() => {
-    if (activeSub === "connector") void refreshConnectors();
-  }, [activeSub, refreshConnectors]);
 
   useEffect(() => {
     if (activeSub !== "externalAgent") return;
@@ -563,13 +521,10 @@ export default function InputAddMenu({
     skillList.length,
     refFiles.length,
     refTasks.length,
-    connectorInstalled.length,
-    connectorAvailable.length,
     mcpSearch,
     skillSearch,
     refSearch,
     taskSearch,
-    connectorSearch,
     sortedExperts.length,
     externalAgents.length,
     externalAgentsLoading,
@@ -1156,112 +1111,6 @@ export default function InputAddMenu({
           )}
         </div>
       </div>
-    ) : activeSub === "connector" ? (
-      <div
-        ref={flyoutRef}
-        className="add-menu-flyout add-menu-flyout-wide"
-        style={flyoutStyle}
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        {backButton}
-        <div className="add-menu-search">
-          <IconSearch size={14} />
-          <input
-            placeholder="搜索连接器"
-            value={connectorSearch}
-            onChange={(e) => setConnectorSearch(e.target.value)}
-          />
-        </div>
-        <div className="add-menu-flyout-scroll">
-          {connectorInstalled.length === 0 && connectorAvailable.length === 0 ? (
-            <div className="add-menu-flyout-empty">
-              暂无连接器
-              <div className="add-menu-flyout-empty-hint">
-                到「管理连接器」从市场安装，安装后会出现在这里
-              </div>
-            </div>
-          ) : (
-            <>
-              {connectorInstalled.length > 0 && (
-                <div className="add-menu-section-label">已安装</div>
-              )}
-              {connectorInstalled.map((conn) => (
-                <div key={conn.id} className="add-menu-connector-row">
-                  <span className="add-menu-emoji" aria-hidden>
-                    <UiIcon name="connector" size="1em" />
-                  </span>
-                  <div className="add-menu-connector-info">
-                    <span className="add-menu-connector-name">{conn.name}</span>
-                    <span className="add-menu-connector-desc" title={`${conn.description || conn.id} · CLI/登录未验证`}>
-                      {conn.enabled === false
-                        ? "已停用：请到「连接器」页启用后引用"
-                        : `${conn.description || conn.id} · 技能已安装；CLI/登录未验证${conn.requiresAuth ? "；使用服务需登录" : ""}`}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="add-menu-connect-btn"
-                    title={
-                      conn.enabled === false
-                        ? "连接器已停用（安装 ≠ active），请到「连接器」页启用"
-                        : "挂载配套技能到当前任务；CLI/登录未验证"
-                    }
-                    disabled={conn.enabled === false}
-                    onClick={() => {
-                      onSelectConnector?.(conn);
-                      onClose();
-                    }}
-                  >
-                    <IconLink size={13} /> {conn.enabled === false ? "已停用" : "引用"}
-                  </button>
-                </div>
-              ))}
-              {connectorAvailable.length > 0 && (
-                <div className="add-menu-section-label">可安装</div>
-              )}
-              {connectorAvailable.slice(0, 12).map((conn) => (
-                <div key={conn.id} className="add-menu-connector-row">
-                  <span className="add-menu-emoji" aria-hidden>
-                    <UiIcon name="connector" size="1em" />
-                  </span>
-                  <div className="add-menu-connector-info">
-                    <span className="add-menu-connector-name">{conn.name}</span>
-                    <span className="add-menu-connector-desc" title={`${conn.description || conn.id} · CLI/登录未验证`}>
-                      {conn.description || conn.id} · 安装仅添加配套技能，CLI/登录未验证
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="add-menu-connect-btn"
-                    title="安装配套技能，不执行 CLI 安装或服务登录"
-                    disabled={connectorBusy === conn.id}
-                    onClick={() => {
-                      setConnectorBusy(conn.id);
-                      void installConnector(conn.id)
-                        .then(() => {
-                          /* 装完留在列表，用户可点「引用」 */
-                        })
-                        .finally(() => setConnectorBusy(null));
-                    }}
-                  >
-                    {connectorBusy === conn.id ? "安装中…" : "安装"}
-                  </button>
-                </div>
-              ))}
-            </>
-          )}
-        </div>
-        <button
-          type="button"
-          className="add-menu-flyout-footer"
-          onClick={() => {
-            setPage("connectors");
-            onClose();
-          }}
-        >
-          管理连接器
-        </button>
-      </div>
     ) : null;
 
   const menu = (
@@ -1273,15 +1122,6 @@ export default function InputAddMenu({
     >
       <div className="add-menu-wrap" role="menu">
         <div className="add-menu" ref={menuRef} style={flyoutLayout?.side === "overlay" && activeSub ? { visibility: "hidden" } : undefined}>
-          {onSelectConsult && (
-            <button type="button" className="add-menu-item" data-testid="consult-add-menu"
-              disabled={consultDisabled}
-              title={consultDisabled ? "多模型会诊由 MyBuddy 主模型调用，当前外部 Agent 不支持" : "仅对当前这条消息使用多个模型独立分析"}
-              onMouseEnter={() => setActiveSub(null)}
-              onClick={() => { onClose(); onSelectConsult(); }}>
-              <IconUsers size={15} className="add-menu-item-icon" /> 多模型会诊
-            </button>
-          )}
           {headerArtifact && (
             <div className="add-menu-header">
               <FileBadge name={headerArtifact.name} size={16} />
@@ -1331,7 +1171,7 @@ export default function InputAddMenu({
             <IconChevronRight size={14} className="add-menu-chevron" />
           </button>}
 
-          {onSelectExternalAgent && welcomeMode !== "general" && <button
+          {onSelectExternalAgent && <button
             type="button"
             ref={(el) => {
               itemRefs.current.externalAgent = el;
@@ -1380,19 +1220,6 @@ export default function InputAddMenu({
             onClick={() => toggleSub("mcp")}
           >
             <IconBlocks size={15} className="add-menu-item-icon" /> MCP
-            <IconChevronRight size={14} className="add-menu-chevron" />
-          </button>
-
-          <button
-            type="button"
-            ref={(el) => {
-              itemRefs.current.connector = el;
-            }}
-            className={`add-menu-item ${activeSub === "connector" ? "active" : ""}`}
-            onMouseEnter={() => openSub("connector")}
-            onClick={() => toggleSub("connector")}
-          >
-            <IconLink size={15} className="add-menu-item-icon" /> 连接器
             <IconChevronRight size={14} className="add-menu-chevron" />
           </button>
         </div>

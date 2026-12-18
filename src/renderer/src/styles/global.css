@@ -12087,40 +12087,9 @@ html[data-theme="dark"] .us-heat-cell.lv-4 { background: #a8d1f0; }
   font-size: 14px;
 }
 
-.model-max-row {
-  height: 48px;
-  margin: 0 10px;
-  padding: 0 6px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--border);
-  font-size: 13px;
-  font-weight: 600;
-  flex-shrink: 0;
-}
-
-.model-max-label,
 .model-option {
   display: flex;
   align-items: center;
-}
-
-.model-max-label {
-  gap: 8px;
-}
-
-.model-max-icon {
-  width: 16px;
-  height: 16px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--fg-muted);
-  border-radius: 5px;
-  color: var(--fg-secondary);
-  font-size: 8px;
-  font-weight: 700;
 }
 
 .switch.model-max-switch {

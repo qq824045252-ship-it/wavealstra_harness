@@ -812,8 +812,8 @@ function registerIpc(): void {
     failed: (...args) => dots.failed(...args),
     preferences: () => resolveDotsPreferences(agentService.getAppSettings().dotsSettings),
     fileNotice: event => notificationService.publish({
-      type:"reminder.due", level:"info", title:"Dots 文件订阅",
-      body:`${event.file} 已变化。你可以让 Dots 继续处理。`,
+      type:"reminder.due", level:"info", title:`${event.file} · 文件已更新`,
+      body:"你可以让 Dots 继续处理。",
       sourceType:"task", sourceId:event.taskId, taskId:DOTS_TASK_ID,
       dedupeKey:`dots-watch:${event.id}:${event.revision}`,
     }),
@@ -824,8 +824,8 @@ function registerIpc(): void {
     }),
     // 委派在建任务之后才失败：卡片和通知都要能直接看到原因，而不是只少了一条任务。
     failedTask: event => notificationService.publish({
-      type:"task.failed", level:"error", title:"任务派发失败",
-      body:`${event.title} · ${event.reason}`,
+      type:"task.failed", level:"error", title:`${event.title} · 执行失败`,
+      body:event.reason,
       sourceType:"task", sourceId:event.taskId, taskId:event.taskId,
       dedupeKey:`task:${event.taskId}:dispatch-failed`,
     }),
@@ -3353,8 +3353,8 @@ app.whenReady().then(async () => {
       notificationService.publish({
         type: summary.status === "success" ? "automation.completed" : "automation.failed",
         level: summary.status === "success" ? "success" : "error",
-        title: summary.message ? summary.jobName : summary.status === "success" ? "自动化已完成" : "自动化执行失败",
-        body: summary.message ?? `${summary.jobName}${summary.error ? ` · ${summary.error}` : ""}`,
+        title: `${summary.jobName} · ${summary.status === "success" ? "已完成" : "执行失败"}`,
+        body: summary.message ?? summary.error ?? "",
         sourceType: "automation",
         sourceId: summary.jobId,
         taskId: summary.taskId,

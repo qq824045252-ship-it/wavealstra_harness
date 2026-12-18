@@ -15,7 +15,7 @@ export const EXTENSION_MODES: PanelMode[] = [
 export const EXTENSION_MODE_LABEL: Record<PanelMode, string> = {
   overview: "概览",
   artifacts: "产物",
-  changes: "代码审查",
+  changes: "文件改动",
   workspace: "工作空间文件",
   browser: "浏览器",
   file: "文件预览",
