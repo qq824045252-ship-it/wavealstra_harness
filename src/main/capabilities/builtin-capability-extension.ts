@@ -484,7 +484,6 @@ export function createBuiltinCapabilityExtension(bridge: BuiltinCapabilityExtens
 
     if (bridge.localWorkflow) registerLocalWorkflowTools(pi, {
       taskId: bridge.taskId, taskRoot: bridge.taskRoot, services: bridge.localWorkflow,
-      terminalEnabled: config.execution.terminalEnabled,
     });
     if (config.web.enabled) createWebAccessCapabilityExtension(pi, {
       openInApp: async (url) => {

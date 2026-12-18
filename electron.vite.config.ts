@@ -78,7 +78,7 @@ export default defineConfig({
         // 原生模块不能打进 bundle；安装包只带这几个 node_modules。
         // pi-coding-agent / pi-ai 全量打进 out/main（含全部 OAuth + Bedrock，
         // 见 src/main/pi-bundled-runtime.ts）。磁盘扩展走 inline factory。
-        external: ["better-sqlite3", "electron", "jiti", "node-pty", "onnxruntime-node", "@napi-rs/keyring", "bufferutil", "utf-8-validate"],
+        external: ["better-sqlite3", "electron", "jiti", "onnxruntime-node", "@napi-rs/keyring", "bufferutil", "utf-8-validate"],
       },
     },
   },

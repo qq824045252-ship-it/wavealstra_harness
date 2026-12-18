@@ -11,7 +11,6 @@ import { createActiveContextState } from "./slices/activeContext";
 import { createComposerState } from "./slices/composer";
 import { createArtifactsState } from "./slices/artifacts";
 import { createWorkbenchState } from "./slices/workbench";
-import { createTerminalState } from "./slices/terminal";
 import { createAppConfigState } from "./slices/appConfig";
 import { createCapabilitiesState } from "./slices/capabilities";
 import { createAppUiActions } from "./slices/appUi";
@@ -21,7 +20,6 @@ import { createActiveContextActions } from "./slices/activeContext";
 import { createComposerActions } from "./slices/composer";
 import { createArtifactsActions } from "./slices/artifacts";
 import { createWorkbenchActions } from "./slices/workbench";
-import { createTerminalActions } from "./slices/terminal";
 import { createAppConfigActions } from "./slices/appConfig";
 import { createCapabilitiesActions } from "./slices/capabilities";
 import { createAppNavigationActions } from "./commands/appNavigation";
@@ -30,7 +28,6 @@ import { createTaskActivationActions } from "./commands/taskActivation";
 import { createSessionConfigurationActions } from "./commands/sessionConfiguration";
 import { createTaskContextActions } from "./commands/taskContext";
 import { createComposerInputActions } from "./commands/composerInput";
-import { createTerminalTabsActions } from "./commands/terminalTabs";
 import { createRelatedTasksActions } from "./commands/relatedTasks";
 import { createConversationBranchActions } from "./commands/conversationBranch";
 import { createTaskLifecycleActions } from "./commands/taskLifecycle";
@@ -70,7 +67,6 @@ export function createAppStore(dependencies: AppStoreDependencies = {}) {
       ...createComposerState(),
       ...createArtifactsState(),
       ...createWorkbenchState(),
-      ...createTerminalState(),
       ...createAppConfigState(),
       ...createCapabilitiesState(),
       ...createAppUiActions(context),
@@ -80,7 +76,6 @@ export function createAppStore(dependencies: AppStoreDependencies = {}) {
       ...createComposerActions(context),
       ...createArtifactsActions(context),
       ...createWorkbenchActions(context),
-      ...createTerminalActions(context),
       ...createAppConfigActions(context),
       ...createCapabilitiesActions(context),
       ...createAppNavigationActions(context),
@@ -89,7 +84,6 @@ export function createAppStore(dependencies: AppStoreDependencies = {}) {
       ...createSessionConfigurationActions(context),
       ...createTaskContextActions(context),
       ...createComposerInputActions(context),
-      ...createTerminalTabsActions(context),
       ...createRelatedTasksActions(context),
       ...createConversationBranchActions(context),
       ...createTaskLifecycleActions(context),

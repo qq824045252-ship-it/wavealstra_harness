@@ -19,11 +19,6 @@ import type {
 } from "../../../../shared/external-agent";
 import type { ModelReasoningPreferenceDto } from "../../../../shared/model-metadata";
 import type { WorkspaceIconAppearance } from "../../../../shared/workspace-icon";
-import type {
-  TerminalContextDto,
-  TerminalExitEvent,
-  TerminalSessionInfo,
-} from "../../../../shared/terminal-ipc";
 import type { ArtifactRenderPayload } from "../../lib/artifactIngest";
 import type { RefFileItem } from "../../lib/refTaskArtifacts";
 import type { Theme } from "../../lib/theme";
@@ -50,7 +45,6 @@ import type {
   RelocateSpaceResult,
   SettingsTab,
   StreamingSendMode,
-  TerminalSurface,
 } from "./types";
 
 /** Public action signatures retained by the appStore facade. */
@@ -80,7 +74,6 @@ export interface AppActions {
   setFullAccessDuringRun: (on: boolean) => void;
   setHomeSpaceId: (id: string | null) => void;
   clearChatSelection: (selection?: ChatSelection) => void;
-  clearTerminalContext: () => void;
   clearPendingRefFile: () => void;
   clearPendingRefTask: () => void;
   clearPendingExternalAgentContinuation: () => void;
@@ -97,7 +90,6 @@ export interface AppActions {
   showArtifacts: () => void;
   showAllArtifacts: () => void;
   showWorkspace: () => void;
-  showTerminal: () => void;
   refreshBrowser: () => void;
   showChanges: () => void;
   showAllChanges: () => void;
@@ -107,9 +99,6 @@ export interface AppActions {
   toggleExtensionFlyoutPinned: () => void;
   setExtensionMenuOpen: (open: boolean) => void;
   setPanelMode: (mode: PanelMode) => void;
-  setTerminalSession: (info: TerminalSessionInfo) => void;
-  applyTerminalExit: (ev: TerminalExitEvent) => void;
-  setActiveTerminalTabId: (tabId: string, surface?: TerminalSurface) => void;
   setModelReasoningPreference: (
     modelId: string,
     preference: ModelReasoningPreferenceDto | undefined,
@@ -177,12 +166,6 @@ export interface AppActions {
   setExternalAgentPin: (pin: ExternalAgentPinDto | null) => void;
   bindProjectContext: (taskId: string, projectId: string | null) => void;
   attachSelectionToChat: (comment?: string) => boolean;
-  attachTerminalContext: (
-    ctx: Pick<TerminalContextDto, "taskId" | "source" | "text"> & {
-      capturedAt?: number;
-      workspaceId?: string;
-    },
-  ) => boolean;
   attachArtifactToChat: (file: RefFileItem) => boolean;
   continueExternalAgent: (target: {
     runId: string;
@@ -191,8 +174,6 @@ export interface AppActions {
   }) => boolean;
   fillComposer: (text: string) => void;
   appendComposer: (text: string, taskId?: string) => void;
-  createTerminalTab: (surface?: TerminalSurface) => void;
-  closeTerminalTab: (tabId: string, surface?: TerminalSurface) => void;
   shareTaskToConversation: (
     sourceTaskId: string,
     targetTaskId: string,

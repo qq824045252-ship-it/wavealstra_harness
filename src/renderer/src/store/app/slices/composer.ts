@@ -1,7 +1,6 @@
 import type { ExternalAgentId } from "../../../../../shared/external-agent";
 import { EMPTY_SELECTION } from "../../../../../shared/selection";
 import type { SelectionState } from "../../../../../shared/selection";
-import type { TerminalContextDto } from "../../../../../shared/terminal-ipc";
 import type { RefFileItem } from "../../../lib/refTaskArtifacts";
 import type { RefTaskItem } from "../../../lib/taskReference";
 import type { ChatSelection } from "../../../types";
@@ -11,7 +10,6 @@ import type { AppContext } from "../context";
 export interface ComposerState {
   selection: SelectionState;
   chatSelections: ChatSelection[];
-  terminalContext: TerminalContextDto | null;
   pendingRefFile: RefFileItem | null;
   pendingRefTask: RefTaskItem | null;
   pendingExternalAgentContinuation: {
@@ -30,7 +28,6 @@ export function createComposerState(): ComposerState {
   return {
     selection: { ...EMPTY_SELECTION },
     chatSelections: [],
-    terminalContext: null,
     pendingRefFile: null,
     pendingRefTask: null,
     pendingExternalAgentContinuation: null,
@@ -46,7 +43,6 @@ export function createComposerActions(
 ): Pick<
   AppActions,
   | "clearChatSelection"
-  | "clearTerminalContext"
   | "clearPendingRefFile"
   | "clearPendingRefTask"
   | "clearPendingExternalAgentContinuation"
@@ -71,10 +67,6 @@ export function createComposerActions(
             ),
         ),
       }));
-    },
-
-    clearTerminalContext: () => {
-      if (get().terminalContext) set({ terminalContext: null });
     },
 
     clearPendingRefFile: () => {

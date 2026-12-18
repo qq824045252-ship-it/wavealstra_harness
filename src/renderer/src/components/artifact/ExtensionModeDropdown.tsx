@@ -19,7 +19,6 @@ export default function ExtensionModeDropdown({ fixedMode, variant = "default" }
   const extensionView = useAppStore((s) => s.extensionView);
   const showOverview = useAppStore((s) => s.showOverview);
   const showWorkspace = useAppStore((s) => s.showWorkspace);
-  const showTerminal = useAppStore((s) => s.showTerminal);
   const showBrowser = useAppStore((s) => s.showBrowser);
   const showChanges = useAppStore((s) => s.showChanges);
 
@@ -37,7 +36,6 @@ export default function ExtensionModeDropdown({ fixedMode, variant = "default" }
   const pickMode = (mode: PanelMode): void => {
     if (mode === "overview") showOverview();
     else if (mode === "workspace") showWorkspace();
-    else if (mode === "terminal") showTerminal();
     else if (mode === "browser") showBrowser();
     else if (mode === "changes") showChanges();
     setOpen(false);

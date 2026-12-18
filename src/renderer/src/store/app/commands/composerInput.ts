@@ -3,7 +3,6 @@ import {
   normalizeSelectionComment,
   selectionFingerprintMatches,
 } from "../../../../../shared/selection";
-import { TERMINAL_CONTEXT_MAX_CHARS } from "../../../../../shared/terminal-ipc";
 import type { ChatSelection } from "../../../types";
 import type { AppActions } from "../actions";
 import type { AppContext } from "../context";
@@ -13,7 +12,6 @@ export function createComposerInputActions(
 ): Pick<
   AppActions,
   | "attachSelectionToChat"
-  | "attachTerminalContext"
   | "attachArtifactToChat"
   | "continueExternalAgent"
   | "fillComposer"
@@ -55,28 +53,6 @@ export function createComposerInputActions(
           ),
           nextSelection,
         ],
-        chatFocusTick: s.chatFocusTick + 1,
-      }));
-      return true;
-    },
-
-    attachTerminalContext: (ctx) => {
-      const { terminalSessions } = get();
-      // 空间终端会话键是 workspaceId；taskId 仍写入 TerminalContextDto 供对话绑定。
-      const ownerKey = ctx.workspaceId?.trim() || ctx.taskId;
-      const info = terminalSessions[ownerKey];
-      if (!info?.sessionId || !ctx.text?.trim()) return false;
-      const text = ctx.text.slice(0, TERMINAL_CONTEXT_MAX_CHARS);
-      set((s) => ({
-        terminalContext: {
-          taskId: ctx.taskId,
-          sessionId: info.sessionId,
-          cwd: info.cwd,
-          shell: info.shell,
-          source: ctx.source,
-          text,
-          capturedAt: ctx.capturedAt ?? Date.now(),
-        },
         chatFocusTick: s.chatFocusTick + 1,
       }));
       return true;

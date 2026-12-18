@@ -33,20 +33,6 @@ import type {
   TestBuiltinCapabilityResultDto,
 } from "../shared/builtin-capabilities";
 import type { CapabilityVideoJobDto } from "../shared/media-capabilities";
-import {
-  TerminalIpc,
-  type TerminalCloseRequest,
-  type TerminalDataEvent,
-  type TerminalExitEvent,
-  type TerminalInputRequest,
-  type TerminalOpenRequest,
-  type TerminalPrepareHerdrRequest,
-  type TerminalPrepareHerdrResult,
-  type TerminalResizeRequest,
-  type TerminalSessionInfo,
-  type TerminalTailRequest,
-  type TerminalTailResult,
-} from "../shared/terminal-ipc";
 import { WorkspaceCapabilityIpc, type WorkspaceCapabilityApi } from "../shared/workspace-capability-whitelist";
 import { ConversationRuntimeIpc } from "../shared/conversation-runtime";
 import { ExternalAgentIpc, type ExternalAgentDescriptorDto, type ExternalAgentHistoryDto, type ExternalAgentId, type ExternalAgentPromptRequest, type ExternalAgentPromptResult, type ExternalAgentResolvePermissionRequest, type ExternalAgentRunDto, type ExternalAgentSetConfigOptionRequest, type ExternalAgentTestResultDto, type ExternalAgentUiEvent } from "../shared/external-agent";
@@ -1097,38 +1083,6 @@ const api = {
         ipcRenderer.send(ArtifactSurfaceIpc.addBlocker, { surfaceId, token }),
       removeBlocker: (surfaceId: string, token: string): void =>
         ipcRenderer.send(ArtifactSurfaceIpc.removeBlocker, { surfaceId, token }),
-    },
-  },
-
-  /** 扩展栏终端（node-pty，主进程托管；renderer 只走白名单 IPC） */
-  terminal: {
-    /** 打开（spawn 或 attach 存活会话并回放） */
-    open: (req: TerminalOpenRequest): Promise<TerminalSessionInfo> =>
-      ipcRenderer.invoke(TerminalIpc.open, req),
-    /** 杀当前会话并重启（新 sessionId） */
-    restart: (req: TerminalOpenRequest): Promise<TerminalSessionInfo> =>
-      ipcRenderer.invoke(TerminalIpc.restart, req),
-    /** 用户输入写入 pty（不解析、不执行；仅透传） */
-    input: (req: TerminalInputRequest): void => ipcRenderer.send(TerminalIpc.input, req),
-    /** 面板尺寸变化 → pty resize */
-    resize: (req: TerminalResizeRequest): void => ipcRenderer.send(TerminalIpc.resize, req),
-    /** kill 当前会话（PTY 保活由主进程管理，renderer 不持有生命周期） */
-    close: (req: TerminalCloseRequest): void => ipcRenderer.send(TerminalIpc.close, req),
-    /** Chat Context Source：有界最近输出 */
-    tail: (req: TerminalTailRequest): Promise<TerminalTailResult> =>
-      ipcRenderer.invoke(TerminalIpc.tail, req),
-    /** 为当前空间定位/创建 Herdr workspace；真正 TUI 仍在可见 PTY 内启动 */
-    prepareHerdr: (req: TerminalPrepareHerdrRequest): Promise<TerminalPrepareHerdrResult> =>
-      ipcRenderer.invoke(TerminalIpc.prepareHerdr, req),
-    onData: (callback: (ev: TerminalDataEvent) => void): (() => void) => {
-      const handler = (_: Electron.IpcRendererEvent, ev: TerminalDataEvent): void => callback(ev);
-      ipcRenderer.on(TerminalIpc.data, handler);
-      return () => ipcRenderer.removeListener(TerminalIpc.data, handler);
-    },
-    onExit: (callback: (ev: TerminalExitEvent) => void): (() => void) => {
-      const handler = (_: Electron.IpcRendererEvent, ev: TerminalExitEvent): void => callback(ev);
-      ipcRenderer.on(TerminalIpc.exit, handler);
-      return () => ipcRenderer.removeListener(TerminalIpc.exit, handler);
     },
   },
 

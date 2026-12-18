@@ -23,7 +23,6 @@ import {
 } from "@/components/artifact/overview/overviewRuntime";
 import type { ChatMessage } from "@/types";
 import type { SubagentSummaryDto } from "@shared/agent-ipc";
-import { terminalOwnerStoreKey, type TerminalSessionInfo } from "@shared/terminal-ipc";
 import { modelBadgeTitle, modelSourceLabel, shortModelLabel } from "../src/renderer/src/lib/modelBadge";
 
 let passed = 0;
@@ -306,35 +305,8 @@ console.log("== Durable 结构化结果（details.results[]） ==");
   assert(extractSubagentId("皮卡丘 (durable-aaa-1)", detail) === "durable-aaa-1", "工具 card 也能从结构化 detail 取 id");
 }
 
-console.log("== 后台任务（终端会话 + bash） ==");
+console.log("== 后台任务（运行中 bash） ==");
 {
-  const termRunning: TerminalSessionInfo = {
-    taskId: "task-1",
-    sessionId: "s1",
-    cwd: "C:/p",
-    shell: "C:/Program Files/PowerShell/7/pwsh.exe",
-    alive: true,
-    exitCode: null,
-    exitReason: null,
-    startedAt: NOW - 120_000,
-  };
-  const termDone: TerminalSessionInfo = {
-    ...termRunning,
-    sessionId: "s2",
-    alive: false,
-    exitCode: 0,
-    exitReason: "exit",
-    startedAt: NOW - 300_000,
-  };
-  const termFail: TerminalSessionInfo = {
-    ...termRunning,
-    sessionId: "s3",
-    alive: false,
-    exitCode: 2,
-    exitReason: "exit",
-    startedAt: NOW - 10_000,
-  };
-  const termNoLifecycle: TerminalSessionInfo = { ...termRunning, sessionId: "s4", alive: false, exitCode: null };
   const m = msg({
     id: "m7",
     blocks: [
@@ -343,31 +315,15 @@ console.log("== 后台任务（终端会话 + bash） ==");
       { type: "tool", toolCall: { id: "tw1", tool: "write", summary: "x.ts", status: "running" as const } },
     ],
   });
-  const bg = buildBackgroundTasks([m], {
-    "task-1": termRunning,
-    "task-2": { ...termDone, taskId: "task-2" },
-    "task-3": { ...termFail, taskId: "task-3" },
-    "task-9": { ...termNoLifecycle, taskId: "task-9" },
-  }, "task-1", NOW);
-  assert(bg.length === 2, `task-1：终端 running + bash running（${bg.length}；瞬时 write 不计入）`);
-  assert(bg[0].name === "pwsh" && bg[0].state === "running" && bg[0].elapsedMs === 120_000, "终端会话 basename + running + 耗时");
-  assert(bg[1].name === "pnpm dev" && bg[1].state === "running", "运行中 bash 命令展示");
-  // completed bash 无 exit code → 不展示（不伪造）；此处用无 running 命令的消息隔离终端断言
-  const quiet = [msg({ id: "mQ", blocks: [] })];
-  const bgDone = buildBackgroundTasks(quiet, { "task-1": termDone }, "task-1", NOW);
-  assert(bgDone.length === 1 && bgDone[0].state === "completed" && bgDone[0].exitCode === 0, "completed 终端 → exit 0");
-  const bgFail = buildBackgroundTasks(quiet, { "task-1": termFail }, "task-1", NOW);
-  assert(bgFail.length === 1 && bgFail[0].state === "failed" && bgFail[0].exitCode === 2, "非零退出 → failed exit 2");
-  const bgNone = buildBackgroundTasks(quiet, { "task-1": termNoLifecycle }, "task-1", NOW);
-  assert(bgNone.length === 0, "死会话无 exitCode → 不展示该终端（不伪造 lifecycle）");
-  // running 排序在前
+  const bg = buildBackgroundTasks([m], "task-1", NOW);
+  assert(bg.length === 1, `task-1：仅运行中 bash（${bg.length}；瞬时 write 与已结束 bash 不计入）`);
+  assert(bg[0].name === "pnpm dev" && bg[0].state === "running", "运行中 bash 命令展示");
   const bgSorted = buildBackgroundTasks(
     [msg({ id: "m8", blocks: [{ type: "tool", toolCall: { id: "tb3", tool: "bash", summary: "later", status: "running" as const } }] })],
-    { "task-1": termDone },
     "task-1",
     NOW,
   );
-  assert(bgSorted[0].state === "running", "running 排在 completed 前");
+  assert(bgSorted[0].state === "running", "running 排在前");
 }
 
 console.log("== 复用场景：同 id 先完成再运行 → running 优先，done 让位 ==");
@@ -388,7 +344,6 @@ console.log("== 复用场景：同 id 先完成再运行 → running 优先，do
     taskId: "task-reuse",
     messages: msgs,
     activeSubagents: [subagentDto({ subagentId: "sa-reuse-1", role: "Reuse Agent", status: "running" })],
-    terminalSessions: {},
     now: NOW,
   });
   assert(vm.runningSubagents.some((r) => r.id === "sa-reuse-1"), "复用运行中 → running 条目存在");
@@ -397,7 +352,6 @@ console.log("== 复用场景：同 id 先完成再运行 → running 优先，do
     taskId: "task-reuse",
     messages: msgs,
     activeSubagents: [],
-    terminalSessions: {},
     now: NOW,
   });
   assert(vmNoRunning.doneSubagents.some((d) => d.id === "sa-reuse-1" && d.state === "completed"), "实例已结束 → done 记录恢复展示");
@@ -424,7 +378,7 @@ console.log("== 并行派发排队项（运行中 details 的 plan/results/runni
     blocks: [{ type: "tool", toolCall: { id: "tc-queue", tool: "subagent", summary: "2 个并行：scout · 妙蛙种子、scout · 小火龙", status, detail } }],
   });
   const overview = (messages: ChatMessage[], activeSubagents: SubagentSummaryDto[]) => buildRuntimeOverview({
-    taskId: "task-q", messages, activeSubagents, terminalSessions: {}, now: NOW,
+    taskId: "task-q", messages, activeSubagents, now: NOW,
   });
 
   const vm = overview(
@@ -478,75 +432,18 @@ console.log("== task scope 隔离（纯函数输入隔离） ==");
     taskId: "task-1",
     messages: [mTask1],
     activeSubagents: [subagentDto({ subagentId: "sa-t1", role: "R1" })],
-    terminalSessions: { "task-1": { ...termFor("task-1"), alive: true }, "task-2": { ...termFor("task-2"), alive: false, exitCode: 5 } },
     now: NOW,
   });
   const vm2 = buildRuntimeOverview({
     taskId: "task-2",
     messages: [mTask2],
     activeSubagents: [],
-    terminalSessions: { "task-1": { ...termFor("task-1"), alive: true }, "task-2": { ...termFor("task-2"), alive: false, exitCode: 5 } },
     now: NOW,
   });
   assert(vm1.runningSubagents.length === 1 && vm2.runningSubagents.length === 0, "子代理按输入列表隔离");
   assert(vm1.backgroundTasks.some((b) => b.name === "cmd A" && b.state === "running"), "task-1 只见自己的 bash");
   assert(!vm1.backgroundTasks.some((b) => b.name === "cmd B"), "task-1 不见 task-2 的 bash");
-  assert(vm2.backgroundTasks.some((b) => b.exitCode === 5 && b.state === "failed"), "task-2 只见自己的终端（exit 5）");
   assert(vm2.backgroundTasks.some((b) => b.name === "cmd B"), "task-2 的 bash 正常显示");
-  function termFor(taskId: string): TerminalSessionInfo {
-    return { taskId, sessionId: taskId, cwd: "C:/p", shell: "bash", alive: true, exitCode: null, exitReason: null, startedAt: NOW - 1000 };
-  }
-}
-
-console.log("== 任务与空间多终端：按归属汇总并按 sessionId 去重 ==");
-{
-  const wsTerm: TerminalSessionInfo = {
-    workspaceId: "ws-1",
-    terminalId: "tab-workspace",
-    sessionId: "s-ws",
-    cwd: "C:/Users/servi/Desktop/mybuddy",
-    shell: "pwsh",
-    alive: true,
-    exitCode: null,
-    exitReason: null,
-    startedAt: NOW - 5000,
-  };
-  const taskTerm: TerminalSessionInfo = { ...termFor("task-1"), terminalId: "tab-task" };
-  const bg = buildBackgroundTasks([], { "ws-1": wsTerm, "task-1": taskTerm }, "task-1", NOW, "ws-1");
-  assert(bg.length === 2 && bg.some((item) => item.name === "pwsh") && bg.some((item) => item.name === "bash"), "同时展示当前任务与绑定空间的终端");
-  assert(bg.every((item) => item.state === "running"), "任务与空间的存活会话都保留 running 状态");
-
-  const secondWorkspaceTerm: TerminalSessionInfo = {
-    ...wsTerm, sessionId: "s-ws-second", terminalId: "tab-workspace-second", shell: "zsh",
-  };
-  const foreignWorkspaceTerm: TerminalSessionInfo = {
-    ...wsTerm, workspaceId: "ws-other", sessionId: "s-ws-other", terminalId: "tab-foreign-workspace",
-  };
-  const foreignTaskTerm: TerminalSessionInfo = {
-    ...termFor("task-other"), terminalId: "tab-foreign-task",
-  };
-  const sessions: Record<string, TerminalSessionInfo> = {
-    // The store mirrors both per-tab owner keys and legacy owner aliases.
-    [terminalOwnerStoreKey(wsTerm)!]: wsTerm,
-    "ws-1": wsTerm,
-    [terminalOwnerStoreKey(taskTerm)!]: taskTerm,
-    "task-1": taskTerm,
-    [terminalOwnerStoreKey(secondWorkspaceTerm)!]: secondWorkspaceTerm,
-    [terminalOwnerStoreKey(foreignWorkspaceTerm)!]: foreignWorkspaceTerm,
-    [terminalOwnerStoreKey(foreignTaskTerm)!]: foreignTaskTerm,
-  };
-  const multi = buildBackgroundTasks([], sessions, "task-1", NOW, "ws-1");
-  assert(multi.length === 3, "同空间多标签与任务终端全部汇总，别名不重复计数");
-  assert(multi.filter((item) => item.terminalId === wsTerm.terminalId).length === 1, "空间会话的标签键与旧别名按 sessionId 去重");
-  assert(multi.filter((item) => item.terminalId === taskTerm.terminalId).length === 1, "任务会话的标签键与旧别名按 sessionId 去重");
-  assert(multi.some((item) => item.terminalId === secondWorkspaceTerm.terminalId && item.name === "zsh"), "同一空间的第二个真实会话保持独立");
-  assert(!multi.some((item) => item.terminalId === foreignWorkspaceTerm.terminalId || item.terminalId === foreignTaskTerm.terminalId), "排除其它任务与其它空间的会话");
-
-  const bgTask = buildBackgroundTasks([], { "task-9": termFor("task-9") }, "task-9", NOW);
-  assert(bgTask.length === 1 && bgTask[0].name === "bash", "独立任务仍按 taskId 查找");
-  function termFor(taskId: string): TerminalSessionInfo {
-    return { taskId, sessionId: taskId, cwd: "C:/p", shell: "bash", alive: true, exitCode: null, exitReason: null, startedAt: NOW - 1000 };
-  }
 }
 
 console.log("== 模型标识展示（主 Agent / 运行中 / 完成态） ==");
@@ -630,7 +527,6 @@ console.log("== 模型标识展示（主 Agent / 运行中 / 完成态） ==");
     taskId: "task-model",
     messages: [],
     activeSubagents: [subagentDto({ subagentId: "sa-ov", status: "running", resolvedModel: "openai/gpt-5" })],
-    terminalSessions: {},
     now: NOW,
     mainModel: { id: "openai/gpt-5", name: "GPT-5" },
     modelNames: { "openai/gpt-5": "GPT-5" },

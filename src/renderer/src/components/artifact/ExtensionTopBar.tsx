@@ -1,7 +1,6 @@
 import { UiIcon } from "@mybuddy/shared/icons";
 import { useEffect, useMemo, useRef } from "react";
 import {
-  useActiveTerminalTabs,
   useAppStore,
   useVisibleTaskArtifacts,
 } from "@/store/appStore";
@@ -14,7 +13,6 @@ import {
   IconX,
 } from "@/components/common/icons";
 import { hasActiveExecutionMessages } from "@/utils/taskFilters";
-import TerminalTabsBar from "./TerminalTabsBar";
 import { PendingReviewBadge, usePendingReviewCount } from "./code-review/PendingReviewBadge";
 
 interface Props {
@@ -72,12 +70,9 @@ export default function ExtensionTopBar({
   const showOverview = useAppStore((s) => s.showOverview);
   const showArtifacts = useAppStore((s) => s.showArtifacts);
   const showWorkspace = useAppStore((s) => s.showWorkspace);
-  const showTerminal = useAppStore((s) => s.showTerminal);
   const showBrowser = useAppStore((s) => s.showBrowser);
   const showChanges = useAppStore((s) => s.showChanges);
   const pendingReviewCount = usePendingReviewCount();
-
-  const { tabs: terminalTabs } = useActiveTerminalTabs();
 
   const visibleArtifacts = useVisibleTaskArtifacts();
   const artifactsCount = visibleArtifacts.length;
@@ -92,7 +87,7 @@ export default function ExtensionTopBar({
   }, [currentTask]);
 
   const showFileSubBar = panelMode === "file" && tabs.length > 0;
-  const showSubBar = showFileSubBar || panelMode === "terminal";
+  const showSubBar = showFileSubBar;
 
   return (
     <div className={`extension-top-bar-container ${showSubBar ? "has-sub-bar" : ""}`}>
@@ -161,23 +156,6 @@ export default function ExtensionTopBar({
             {workspaceFilesCount > 0 && (
               <span className="extension-tab-badge">
                 {workspaceFilesCount > 99 ? "99+" : workspaceFilesCount}
-              </span>
-            )}
-          </button>
-
-          {/* 💻 终端 */}
-          <button
-            type="button"
-            className={`extension-tab-btn ${panelMode === "terminal" ? "active" : ""}`}
-            onClick={showTerminal}
-            aria-label="终端"
-            aria-pressed={panelMode === "terminal"}
-            title={terminalTabs.length > 0 ? `终端 (${terminalTabs.length})` : "终端"}
-          >
-            <UiIcon name="terminal-compact" size={16} accent />
-            {terminalTabs.length > 0 && (
-              <span className="extension-tab-badge">
-                {terminalTabs.length > 99 ? "99+" : terminalTabs.length}
               </span>
             )}
           </button>
@@ -259,7 +237,6 @@ export default function ExtensionTopBar({
         </div>
       )}
       {/* 第二行：终端多标签横向 Tag 栏（点击加号才打开终端，支持多终端切换与管理） */}
-      {panelMode === "terminal" && <TerminalTabsBar />}
     </div>
   );
 }

@@ -400,7 +400,7 @@ function verifyPackagedApp(appDir, options = {}) {
   }
 
   // 5. native modules the main process loads from the unpacked tree
-  const requiredNativeModules = ["node_modules/better-sqlite3", "node_modules/node-pty"];
+  const requiredNativeModules = ["node_modules/better-sqlite3"];
   if (targetPlatform === "linux") {
     // @napi-rs/keyring 在缺平台包时会在 require 期抛 "Cannot find native binding"；
     // 主进程静态 import 了 BuiltinCredentialStore，不能让它以这种状态出厂。

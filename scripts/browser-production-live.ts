@@ -27,7 +27,7 @@ const report: any = { variant: process.env.BROWSER_BENCH_VARIANT, modelId, cases
   cacheState: "provider-observed; a new local profile does not guarantee a cold provider cache",
   environment: { electron: process.versions.electron, node: process.versions.node, platform: process.platform } };
 const save = () => writeFileSync(join(out, "results.json"), JSON.stringify(report, null, 2));
-let current: any, agent: any, db: any, host: any, win: BrowserWindow | undefined, cron: any, terminal: any;
+let current: any, agent: any, db: any, host: any, win: BrowserWindow | undefined, cron: any;
 const guard = setTimeout(() => { report.timeout = true; save(); app.exit(1); }, 25 * 60_000);
 const proxy = createServer(async (req, res) => {
   const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(Buffer.from(chunk));
@@ -91,8 +91,6 @@ void (async () => {
     finally { call.elapsedMs = Date.now() - call.startedAt; }
   };
   const { CronService } = await import("../src/main/cron/CronService");
-  const { TerminalHost } = await import("../src/main/terminal/TerminalHost");
-  const { TaskTerminalService } = await import("../src/main/terminal/TaskTerminalService");
   const { createArtifactDomain } = await import("../src/main/artifact/ArtifactDomainSetup");
   app.on("web-contents-created", (_event, wc) => {
     const command = wc.debugger.sendCommand.bind(wc.debugger);
@@ -120,7 +118,7 @@ void (async () => {
   db = new AppDatabase(join(config, "app.db"));
   const runtime = await ModelRuntime.create({ authPath: join(config, "auth.json"), modelsPath: join(config, "models.json"), allowModelNetwork: false, refreshOnCreate: false });
   agent = new AgentService(db, new TaskExecutionWorkspace(join(home, "tasks")), { models: runtime });
-  terminal = new TerminalHost({ resolveCwd: () => workspace }); cron = new CronService(db, agent); agent.setLocalWorkflowServices({ cron, terminal: new TaskTerminalService(terminal) });
+  cron = new CronService(db, agent); agent.setLocalWorkflowServices({ cron });
   const artifacts = createArtifactDomain(db.connection); agent.setArtifactDomain(artifacts.service, artifacts.coordinator);
   await agent.init(); await agent.resumePersistedTasks();
   const cases = [
@@ -172,6 +170,6 @@ void (async () => {
   }
   report.status = report.cases.every((test: any) => test.status === "passed") ? "passed" : "failed";
 })().catch(error => { report.status = "failed"; report.error = String(error?.stack ?? error); console.error(error); }).finally(async () => {
-  save(); cron?.stop(); await agent?.closeDurableBots(); agent?.dispose(); terminal?.dispose(); db?.close(); host?.dispose(); if (win && !win.isDestroyed()) win.destroy();
+  save(); cron?.stop(); await agent?.closeDurableBots(); agent?.dispose(); db?.close(); host?.dispose(); if (win && !win.isDestroyed()) win.destroy();
   proxy.closeAllConnections(); proxy.close(); pages.closeAllConnections(); pages.close(); clearTimeout(guard); console.log("EVIDENCE", out); app.exit(report.status === "passed" ? 0 : 1);
 });

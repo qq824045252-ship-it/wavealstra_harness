@@ -159,7 +159,6 @@ try {
   const messageItem = readFileSync(join(process.cwd(), "src/renderer/src/components/chat/MessageItem.tsx"), "utf8");
   const observatory = readFileSync(join(process.cwd(), "src/renderer/src/components/artifact/overview/RuntimeObservatory.tsx"), "utf8");
   const agentService = readFileSync(join(process.cwd(), "src/main/agent/AgentService.ts"), "utf8");
-  const herdr = readFileSync(join(process.cwd(), "src/main/terminal/HerdrLauncher.ts"), "utf8");
   const externalAgentRuntime = readFileSync(join(process.cwd(), "src/main/external-agent/ExternalAgentRuntime.ts"), "utf8");
   const externalAgentTypes = readFileSync(join(process.cwd(), "src/shared/external-agent.ts"), "utf8");
   assert.ok(messageItem.includes("resumeSupported === true"), "continue action must depend on actual resume capability");
@@ -167,10 +166,6 @@ try {
   assert.ok(observatory.includes("外部子任务"));
   assert.ok(observatory.includes("externalAgent?.cancel?.(run.runId)"), "Runtime Observatory exposes per-run cancel");
   assert.ok(agentService.includes("listMessageRefs(taskId, { messageId })"), "delegated artifacts come from Artifact Domain message refs");
-  assert.ok(herdr.includes("myBuddyHerdrSessionName"));
-  assert.ok(herdr.includes('return `mybuddy-${hash}`'), "Herdr keeps deterministic MyBuddy-owned named sessions");
-  assert.ok(herdr.includes("never takes over the user's Herdr `default` session"), "Herdr integration must not compete with the user's default session");
-  assert.ok(herdr.includes('const sessionArgs = ["--session", sessionName]'), "Herdr commands stay inside the MyBuddy-owned named session");
   assert.ok(externalAgentTypes.includes('"devin"'), "ExternalAgentId includes Devin");
   assert.ok(externalAgentRuntime.includes('id: "devin"') && externalAgentRuntime.includes('nativeArgs: ["acp"]'), "Devin uses native devin acp runtime");
   assert.ok(externalAgentRuntime.includes("devinDesktopBundledCli"), "Devin falls back to the CLI bundled with Devin Desktop when PATH has no devin executable");

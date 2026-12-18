@@ -3,15 +3,13 @@ import { useBotWorkspaceNavigation, selectedWorkspaceRequest, clearWorkspaceRequ
 import type { WorkspaceRequestSelection } from "@/lib/workspace-request-selection";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { WorkspaceFileNodeDto } from "@shared/agent-ipc";
-import { useActiveTerminalTabs, useAppStore } from "@/store/appStore";
+import { useAppStore } from "@/store/appStore";
 import WorkspaceNotesSection from "./WorkspaceNotesSection";
 import WorkspaceFilesStandalone from "./WorkspaceFilesStandalone";
 import WorkspaceCapabilityWhitelistSection from "./WorkspaceCapabilityWhitelistSection";
-import TerminalView from "@/components/artifact/TerminalView";
-import TerminalTabsBar from "@/components/artifact/TerminalTabsBar";
 import BlueprintCaptureDialog from "@/components/blueprint/BlueprintCaptureDialog";
 import MoveWorkspaceDialog from "./MoveWorkspaceDialog";
-import { IconChevronRight, IconTerminal } from "@/components/common/icons";
+import { IconChevronRight } from "@/components/common/icons";
 import WorkspaceIcon from "./WorkspaceIcon";
 import WorkspaceIconDialog from "./WorkspaceIconDialog";
 import { getWorkspaceBreadcrumb } from "@/lib/workspaceDisplay";
@@ -23,9 +21,6 @@ const WORKSPACE_NAVIGATION = [
     { id: "notes", label: "便签" },
     { id: "capabilities", label: "能力白名单" },
     { id: "files", label: "文件" },
-  ] },
-  { label: "工作区工具", items: [
-    { id: "terminal", label: "终端", icon: IconTerminal },
   ] },
 ] as const;
 type Tab = typeof WORKSPACE_NAVIGATION[number]["items"][number]["id"];
@@ -89,7 +84,6 @@ export default function WorkspaceDetail(): React.JSX.Element | null {
   const [captureOpen, setCaptureOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
   const [fileCount, setFileCount] = useState<number | null>(null);
-  const { tabs: terminalTabs } = useActiveTerminalTabs("workspace");
   const moreRef = useRef<HTMLDivElement>(null);
   useDismissOnClickOutside(moreOpen, () => setMoreOpen(false), moreRef);
 
@@ -148,7 +142,6 @@ export default function WorkspaceDetail(): React.JSX.Element | null {
           </div>
         </div>
         <div className="workspace-detail-actions"><button className="btn btn--primary" onClick={() => newTask(space.id)}>新建任务</button><div className="workspace-detail-more-anchor" ref={moreRef}><button className="btn btn--ghost workspace-kebab" aria-label="Workspace actions" onClick={() => setMoreOpen((value) => !value)}>•••</button>{moreOpen && <div className="workspace-detail-more-menu">
-          <button className="workspace-detail-more-item" onClick={() => { setMoreOpen(false); setTab("terminal"); }}>打开终端</button>
           <button className="workspace-detail-more-item" onClick={async () => { setMoreOpen(false); const id = await useAppStore.getState().addSpace(space.id); if (id) openWorkspaceDetail(id); }}>新建子工作空间</button>
           <button className="workspace-detail-more-item" onClick={() => { setMoreOpen(false); void useAppStore.getState().relocateSpace(space.id); }}>绑定 / 重新定位文件夹</button>
           <button className="workspace-detail-more-item" onClick={() => { setMoreOpen(false); setRenameVal(space.name); setRenameOpen(true); }}>重命名</button>
@@ -164,20 +157,15 @@ export default function WorkspaceDetail(): React.JSX.Element | null {
       <nav ref={navigationRef} className="workspace-detail-tabs" aria-label="工作区导航">
         {WORKSPACE_NAVIGATION.map(group => <div key={group.label} className="workspace-detail-tab-group" role="group" aria-label={group.label}>
           {group.items.map(item => {
-            const Icon = "icon" in item ? item.icon : undefined;
             return <button key={item.id} type="button" className="workspace-detail-tab"
               aria-current={tab === item.id ? "page" : undefined} onClick={() => setTab(item.id)}>
-              {Icon && <Icon size={14} aria-hidden="true" />}
               <span>{item.label}</span>
-              {item.id === "terminal" && terminalTabs.length > 0 && <span className="workspace-tab-count-badge">
-                {terminalTabs.length > 99 ? "99+" : terminalTabs.length}
-              </span>}
             </button>;
           })}
         </div>)}
       </nav>
     </div>
-    <div className={`workspace-detail-body${tab === "terminal" ? " workspace-detail-body--terminal" : ""}`}>
+    <div className="workspace-detail-body">
       {tab === "overview" && <div className="workspace-overview">
         {foregroundError && <p role="alert">前台任务暂时无法加载：{foregroundError}</p>}
         {spaceConversations.length > 0 && <section className="workspace-overview-section"><div className="workspace-overview-section-head"><h2>前台对话</h2><span>{spaceConversations.length} 个对话 · {spaceRequests.length} 个任务</span></div>{spaceConversations.map(conversation => {
@@ -193,12 +181,6 @@ export default function WorkspaceDetail(): React.JSX.Element | null {
       {guardError && <div className="workspace-memory-error" role="alert">{guardError}</div>}
       {tab === "capabilities" && <WorkspaceCapabilityWhitelistSection key={space.id} workspaceId={space.id} />}
       {tab === "files" && <WorkspaceFilesStandalone spaceId={space.id} />}
-      {tab === "terminal" && (
-        <div className="workspace-terminal-pane">
-          <TerminalTabsBar surface="workspace" />
-          <TerminalView surface="workspace" />
-        </div>
-      )}
     </div>
     {iconEditorSpaceId === space.id && <WorkspaceIconDialog key={space.id}
       name={space.name} icon={space.icon} folderOpen={!space.pathMissing}

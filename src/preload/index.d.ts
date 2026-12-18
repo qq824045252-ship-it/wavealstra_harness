@@ -128,19 +128,6 @@ import type {
   WorkspaceCopyIntoTaskResult,
 } from "../shared/agent-ipc";
 import type {
-  TerminalCloseRequest,
-  TerminalDataEvent,
-  TerminalExitEvent,
-  TerminalInputRequest,
-  TerminalOpenRequest,
-  TerminalPrepareHerdrRequest,
-  TerminalPrepareHerdrResult,
-  TerminalResizeRequest,
-  TerminalSessionInfo,
-  TerminalTailRequest,
-  TerminalTailResult,
-} from "../shared/terminal-ipc";
-import type {
   PythonDiagnosticsExportResult,
 } from "../shared/python-runtime";
 import type {
@@ -622,18 +609,6 @@ export interface PreloadApi {
     removeBlocker: (token: string) => void;
     onUrlChanged: (callback: (url: string) => void) => () => void;
     onOpenRequest: (callback: (url: string, retained?: { tabId: string; key: string; taskId?: string }) => void) => () => void;
-  };
-  /** 扩展栏终端（node-pty，主进程托管；renderer 只走白名单 IPC） */
-  terminal: {
-    open: (req: TerminalOpenRequest) => Promise<TerminalSessionInfo>;
-    restart: (req: TerminalOpenRequest) => Promise<TerminalSessionInfo>;
-    input: (req: TerminalInputRequest) => void;
-    resize: (req: TerminalResizeRequest) => void;
-    close: (req: TerminalCloseRequest) => void;
-    tail: (req: TerminalTailRequest) => Promise<TerminalTailResult>;
-    prepareHerdr: (req: TerminalPrepareHerdrRequest) => Promise<TerminalPrepareHerdrResult>;
-    onData: (callback: (ev: TerminalDataEvent) => void) => () => void;
-    onExit: (callback: (ev: TerminalExitEvent) => void) => () => void;
   };
   artifact: {
     preview: (req: ArtifactPreviewRequest) => Promise<{ ok: boolean }>;

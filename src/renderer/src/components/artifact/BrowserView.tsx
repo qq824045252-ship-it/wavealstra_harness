@@ -41,7 +41,6 @@ function closeBrowserPreview(): void {
   if (prevMode === "overview") store.showOverview();
   else if (prevMode === "artifacts") store.showArtifacts();
   else if (prevMode === "workspace") store.showWorkspace();
-  else if (prevMode === "terminal") store.showTerminal();
   else if (prevMode === "changes") store.showChanges();
   else if (prevMode === "file" && store.savedArtifactTab?.artifact.id === store.activeArtifactId) store.openArtifact(store.activeArtifactId);
   else store.showOverview();

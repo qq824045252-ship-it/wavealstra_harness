@@ -7,7 +7,6 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { AppDatabase } from "../src/main/db/AppDatabase";
 import { CronService, type CronAgent } from "../src/main/cron/CronService";
 import { registerLocalWorkflowTools } from "../src/main/capabilities/local-workflow-extension";
-import type { TaskTerminalService } from "../src/main/terminal/TaskTerminalService";
 import type { AgentPromptRequest } from "../src/shared/agent-ipc";
 
 const drain = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -28,8 +27,8 @@ export async function testAutomationUpdate() {
   const cron = new CronService(db, agent);
   const tools = new Map<string, Parameters<ExtensionAPI["registerTool"]>[0]>();
   registerLocalWorkflowTools({ registerTool: tool => { tools.set(tool.name, tool); } }, {
-    taskId: "source", taskRoot: root, terminalEnabled: false,
-    services: { cron, terminal: {} as TaskTerminalService, getPermissionMode: () => "auto" },
+    taskId: "source", taskRoot: root, 
+    services: { cron, getPermissionMode: () => "auto" },
   });
   const tool = tools.get("automation_exec")!;
   const invoke = (args: Record<string, unknown>) => tool.execute("test", args, new AbortController().signal, undefined, {} as never);

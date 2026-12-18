@@ -33,7 +33,6 @@ import {
   IconPiLogo,
   IconChevronDown,
   IconChevronUp,
-  IconCode,
   IconGitBranch,
   IconLink,
   IconMore,
@@ -145,25 +144,6 @@ function parseAttachedMetaFromPrompt(raw: string): {
  */
 function userDisplayText(raw: string): string {
   return userPromptDisplayText(raw);
-}
-
-/** 从历史 prompt 文本解析终端上下文摘要（发送时主进程 append 的块） */
-export function parseTerminalContextFromPrompt(raw: string): {
-  source: "selection" | "recent-output";
-  charCount: number;
-  preview?: string;
-} | undefined {
-  const m = /## 用户附带的终端上下文（(选中文本|最近输出)/.exec(raw);
-  if (!m) return undefined;
-  const source = m[1] === "选中文本" ? "selection" : "recent-output";
-  const fence = /```text\n([\s\S]*?)\n```/.exec(raw.slice(m.index));
-  const body = (fence?.[1] ?? "").trim();
-  if (!body) return { source, charCount: 0 };
-  return {
-    source,
-    charCount: body.length,
-    preview: body.slice(0, 240),
-  };
 }
 
 /** 附件展示用短文件名，完整路径放 title */
@@ -579,9 +559,6 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
     const text = userDisplayText(rawText);
     const attachments = message.attachments ?? [];
     const taskReferences = message.taskReferences ?? [];
-    // 当前会话发送时已写入；历史恢复则从 prompt 块解析
-    const terminalContext =
-      message.terminalContext ?? parseTerminalContextFromPrompt(rawText);
     const selectionLabels = (
       message.selectionLabels?.length
         ? message.selectionLabels
@@ -602,7 +579,6 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
       : undefined;
     const hasMetaChips =
       attachments.length > 0 ||
-      Boolean(terminalContext) ||
       selectionLabels.length > 0 ||
       Boolean(expert) ||
       skillCommands.length > 0 ||
@@ -670,21 +646,6 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
                   <span className="user-attachment-name">{selectionLabel}</span>
                 </span>
               ))}
-              {terminalContext && (
-                <span
-                  className="user-attachment user-terminal-ref"
-                  title={
-                    terminalContext.preview
-                      ? `终端上下文（${terminalContext.source === "selection" ? "选中文本" : "最近输出"}）\n${terminalContext.preview}${terminalContext.charCount > 240 ? "…" : ""}`
-                      : `终端上下文（${terminalContext.source === "selection" ? "选中文本" : "最近输出"}）· ${terminalContext.charCount} 字符`
-                  }
-                >
-                  <IconCode size={14} />
-                  <span className="user-attachment-name">
-                    终端 · {terminalContext.charCount} 字符
-                  </span>
-                </span>
-              )}
               {attachments.map((att) => {
                 const label = attachmentLabel(att);
                 return (

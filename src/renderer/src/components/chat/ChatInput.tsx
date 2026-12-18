@@ -51,7 +51,6 @@ import {
   IconBtw,
   IconCheck,
   IconChevronDown,
-  IconCode,
   IconGitBranch,
   IconLink,
   IconList,
@@ -352,8 +351,6 @@ export default function ChatInput({
   /** 「加入聊天」的抓取元素（composer chips；发送时由 sendMessage 一次性消费） */
   const chatSelections = useAppStore((s) => s.chatSelections);
   const clearChatSelection = useAppStore((s) => s.clearChatSelection);
-  const terminalContext = useAppStore((s) => s.terminalContext);
-  const clearTerminalContext = useAppStore((s) => s.clearTerminalContext);
   /** 产物面板「发送到对话」挂起项（消费后清空） */
   const pendingRefFile = useAppStore((s) => s.pendingRefFile);
   const clearPendingRefFile = useAppStore((s) => s.clearPendingRefFile);
@@ -424,7 +421,6 @@ export default function ChatInput({
   const hasAttachChips =
     consultRequested ||
     chatSelections.length > 0 ||
-    terminalContext !== null ||
     attachedSkills.length > 0 ||
     attachedMcps.length > 0 ||
     attachedConnectors.length > 0 ||
@@ -922,7 +918,6 @@ export default function ChatInput({
       attachedConnectors.length === 0 &&
       refFiles.length === 0 &&
       refTasks.length === 0 &&
-      terminalContext === null &&
       chatSelections.length === 0
     ) {
       return;
@@ -1004,8 +999,6 @@ export default function ChatInput({
         ? "请查看附带/引用的文件"
         : refTasks.length
           ? "请结合引用任务的上下文继续"
-          : terminalContext
-            ? "请查看附带的终端上下文"
             : chatSelections.length > 0
               ? "请查看附带的页面元素"
               : prefixes) ||
@@ -1056,7 +1049,7 @@ export default function ChatInput({
         || current.modePresetId !== origin.modePresetId || effectiveExternalAgentRef.current
         || snapshot.text !== text || snapshot.attachments !== attachments || snapshot.attachedSkills !== attachedSkills
         || snapshot.attachedMcps !== attachedMcps || snapshot.refFiles !== refFiles || snapshot.refTasks !== refTasks
-        || current.chatSelections !== origin.chatSelections || current.terminalContext !== terminalContext) {
+        || current.chatSelections !== origin.chatSelections) {
         setWorktreeError("工作树创建期间草稿有更新，请重新发送");
         return;
       }
@@ -1382,7 +1375,6 @@ export default function ChatInput({
             attachedConnectors.length > 0 ||
             refFiles.length > 0 ||
             refTasks.length > 0 ||
-            terminalContext !== null ||
             chatSelections.length > 0
           }
         />
@@ -1427,28 +1419,6 @@ export default function ChatInput({
                 </button>
               </span>
             ))}
-            {terminalContext && (
-              <span
-                key="chat-terminal-context"
-                className="attach-chip file-chip terminal-chip"
-                title={`终端上下文（${terminalContext.source === "selection" ? "选中文本" : "最近输出"}）：发送时作为显式参考上下文随消息交给 Agent，不自动收集终端输出`}
-              >
-                <span className="skill-chip-icon" aria-hidden>
-                  <IconCode size={13} />
-                </span>
-                <span className="attach-chip-name">
-                  终端 · {terminalContext.text.length} 字符
-                </span>
-                <button
-                  type="button"
-                  className="attach-chip-x"
-                  aria-label="移除终端上下文"
-                  onClick={() => clearTerminalContext()}
-                >
-                  <IconX size={12} />
-                </button>
-              </span>
-            )}
             {attachedSkills.map((s) => (
               <span key={s.id} className="skill-chip" title={s.name !== s.command ? s.name : s.command}>
                 <span className="skill-chip-icon" aria-hidden>
@@ -1662,7 +1632,6 @@ export default function ChatInput({
                   attachments.length > 0 ||
                   refFiles.length > 0 ||
                   refTasks.length > 0 ||
-                  terminalContext !== null ||
                   chatSelections.length > 0
                 ? "补充说明（可选），或直接发送"
                 : variant === "home"
@@ -1987,7 +1956,6 @@ export default function ChatInput({
                     attachedConnectors.length === 0 &&
                     refFiles.length === 0 &&
                     refTasks.length === 0 &&
-                    terminalContext === null &&
                     chatSelections.length === 0)
               }
               onClick={() => void send()}

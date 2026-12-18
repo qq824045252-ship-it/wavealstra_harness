@@ -23,8 +23,6 @@ void(async()=>{
  const {browserHost}=await import("../src/main/browser/BrowserHost");host=browserHost;
  const {BrowserAutomationService}=await import("../src/main/capabilities/BrowserAutomationService");
  const {CronService}=await import("../src/main/cron/CronService");
- const {TerminalHost}=await import("../src/main/terminal/TerminalHost");
- const {TaskTerminalService}=await import("../src/main/terminal/TaskTerminalService");
  const {createArtifactDomain}=await import("../src/main/artifact/ArtifactDomainSetup");
  const runtime=await ModelRuntime.create({authPath:join(config,"auth.json"),modelsPath:join(config,"models.json"),allowModelNetwork:false,refreshOnCreate:false});
  const page=join(home,"page.html");writeFileSync(page,"<p>stop target</p>");
@@ -35,7 +33,7 @@ void(async()=>{
  win.webContents.on("console-message",event=>{if(event.level==="error")console.error("renderer",event.message)});
  await win.loadURL("about:blank");host.attach(win);
  db=new AppDatabase(join(config,"app.db"));agent=new AgentService(db,new TaskExecutionWorkspace(join(home,"tasks")),{models:runtime});
- const terminal=new TerminalHost({resolveCwd:()=>workspace});const cron=new CronService(db,agent);agent.setLocalWorkflowServices({cron,terminal:new TaskTerminalService(terminal)});
+ const cron=new CronService(db,agent);agent.setLocalWorkflowServices({cron});
  const artifacts=createArtifactDomain(db.connection);agent.setArtifactDomain(artifacts.service,artifacts.coordinator);await agent.init();
  ipcMain.handle(AgentIpc.getModeProfile,(_e,id)=>agent.getModeProfile(id));
  ipcMain.handle(AgentIpc.getAppSettings,()=>agent.getAppSettings());

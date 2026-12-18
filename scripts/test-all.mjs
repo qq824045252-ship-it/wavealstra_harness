@@ -201,9 +201,6 @@ const DATASET_TESTS = new Set([
   "test:dots-memory-scale",
   "test:dots-memory-longmemeval",
   "test:google-workspace-write", // Existing POSIX Python runtime required for isolated SDK subprocess fixtures.
-  // node-pty 原生模块 + 真实 pty。
-  "test:terminal",
-  "test:task-terminal:live",
 ]);
 
 // These tests inspect real product bundles/embedded assets. Keep them explicit

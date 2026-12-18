@@ -11,7 +11,6 @@ export {
   useSidebarTasks,
   useActiveTaskArtifacts,
   useVisibleTaskArtifacts,
-  useActiveTerminalTabs,
   selectActiveTaskArtifacts,
   selectVisibleActiveTaskArtifacts,
 } from "./app/hooks";

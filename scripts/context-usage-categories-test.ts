@@ -402,7 +402,6 @@ console.log("== 11. 消息正文的多种真实形态都要计入对话消息 ==
       {
         ...userMessage("u2", "看附件"),
         attachments: [{ name: "合同.pdf", path: "/tmp/合同.pdf" }],
-        terminalContext: { source: "recent-output", charCount: 4000, preview: "…" },
         taskReferences: [{ title: "上一个任务", files: [{ id: "f1", name: "a.ts", source: "artifact" }] }],
         selectionLabels: ["div#app.hero"],
       },
@@ -411,7 +410,7 @@ console.log("== 11. 消息正文的多种真实形态都要计入对话消息 ==
     windowTokens: 100_000,
     assembly: assembly({ segments: [] }),
   });
-  assert((byKey(withAttachments, "dialog").tokens ?? 0) > 0, "附件/终端上下文/任务引用进入对话消息");
+  assert((byKey(withAttachments, "dialog").tokens ?? 0) > 0, "附件/任务引用进入对话消息");
 }
 
 console.log(`\n${failed === 0 ? "PASS" : "FAIL"}：${passed} 通过，${failed} 失败`);

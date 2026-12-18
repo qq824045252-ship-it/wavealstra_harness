@@ -11,7 +11,7 @@ import type { CapabilitiesState } from "./slices/capabilities";
 import type { ComposerState } from "./slices/composer";
 import type { ProjectsState } from "./slices/projects";
 import type { TasksState } from "./slices/tasks";
-import type { TerminalState } from "./slices/terminal";
+
 import type { WorkbenchState } from "./slices/workbench";
 import type { WorkspacesState } from "./slices/workspaces";
 
@@ -25,7 +25,6 @@ export type PanelMode =
   | "overview"
   | "artifacts"
   | "workspace"
-  | "terminal"
   | "browser"
   | "changes";
 
@@ -126,7 +125,6 @@ export type AppState = AppUiState &
   ComposerState &
   ArtifactsState &
   WorkbenchState &
-  TerminalState &
   AppConfigState &
   CapabilitiesState &
   AppActions;

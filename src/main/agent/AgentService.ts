@@ -91,7 +91,6 @@ import { assertSingleExpertId, normalizeSingleExpertId } from "../../shared/expe
 
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/compat";
 
-import { formatTerminalContextForPrompt } from "../../shared/terminal-ipc";
 import { AppSettingsStore } from "../AppSettingsStore";
 import { normalizeCompactionTriggerRatio, normalizeCompactionTriggerTokens } from "../../shared/compaction-policy";
 import { normalizeShellInactivityMs } from "../../shared/shell-inactivity";
@@ -921,18 +920,6 @@ export class AgentService {
     return `${promptText}\n\n${context}`;
   }
 
-  /**
-   * 用户消息尾部追加「终端 → 加入对话」上下文（显式附加，untrusted 标注）。
-   * 终端输出不自动进入上下文：仅当 req.terminalContext 存在（用户显式 attach）才注入。
-   */
-  private appendTerminalContext(
-    promptText: string,
-    terminalContext?: import("../../shared/terminal-ipc").TerminalContextDto,
-  ): string {
-    if (!terminalContext?.text?.trim()) return promptText;
-    return `${promptText}\n\n${formatTerminalContextForPrompt(terminalContext)}`;
-  }
-
   onPatch(listener: (patch: AgentUiPatch) => void): () => void {
     this.patchListeners.add(listener);
     return () => this.patchListeners.delete(listener);
@@ -1271,7 +1258,7 @@ export class AgentService {
           if (!skill) throw new Error(`当前任务未授权 Skill：${command[1]}`);
           text = `# Skill: ${skill.name}\n${readFileSync(skill.path, "utf8")}\n\n${command[2] ?? ""}`;
         }
-        return this.appendSelectionContexts(this.appendTerminalContext(text, request.terminalContext), request.selections, request.selection);
+        return this.appendSelectionContexts(text, request.selections, request.selection);
       },
       prepareImages: async request => {
         const attachments = request.attachments?.filter(item => isImageAttachment(item.name, item.path)) ?? [];
@@ -1476,7 +1463,7 @@ export class AgentService {
           vision: () => this.builtinCapabilities.visionProvider(),
         })] : []),
         ...(workflow ? [(pi: import("@earendil-works/pi-coding-agent").ExtensionAPI) => registerLocalWorkflowTools(pi, {
-          taskId: task.id, taskRoot: cwd, services: workflow, terminalEnabled: false,
+          taskId: task.id, taskRoot: cwd, services: workflow,
           currentTaskOnly: true, sourceOperation: () => currentDurableInvocation()?.sourceUserMessageId,
           sourceOrigin: () => currentDurableInvocation()?.sourceOrigin,
           scheduleScope: (source, taskId, spaceId) => this.dotsActions?.scheduleScope(source, taskId, spaceId),
@@ -4947,7 +4934,6 @@ export class AgentService {
 
   /** 中止 Durable 生成；手动压缩仍在进行时取消该压缩。 */
   async abort(taskId: string): Promise<import("../../shared/agent-ipc").AgentAbortResult> {
-    this.localWorkflow?.terminal.closeTask(taskId);
     if (this.manualCompactions.has(taskId)) this.abortCompaction(taskId);
     else if (this.durableBots?.owns(taskId)) return this.durableBots.abort(taskId);
   }

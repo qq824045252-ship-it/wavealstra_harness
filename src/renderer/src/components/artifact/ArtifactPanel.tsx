@@ -14,7 +14,6 @@ import ExtensionTopBar from "./ExtensionTopBar";
 import HtmlArtifactView from "./HtmlArtifactView";
 import OverviewView from "./OverviewView";
 import ArtifactsView from "./ArtifactsView";
-import TerminalView from "./TerminalView";
 import WorkspaceFilesView from "./WorkspaceFilesView";
 import FileActionBar from "./FileActionBar";
 import type { Artifact } from "@/types";
@@ -203,8 +202,7 @@ export default function ArtifactPanel(): React.JSX.Element | null {
   if (
     !activeTaskId &&
     !workspaceContextId &&
-    panelMode !== "browser" &&
-    panelMode !== "terminal"
+    panelMode !== "browser"
   ) {
     return null;
   }
@@ -271,8 +269,6 @@ export default function ArtifactPanel(): React.JSX.Element | null {
         <ArtifactsView />
       ) : panelMode === "workspace" ? (
         <WorkspaceFilesView query={wsSearch} />
-      ) : panelMode === "terminal" ? (
-        <TerminalView />
       ) : panelMode === "browser" ? (
         <BrowserView />
       ) : panelMode === "changes" ? (

@@ -121,7 +121,7 @@ console.log("== 完成态不消失：运行中的派发也要出完成行 ==");
   assert(done[0]?.state === "completed", "状态来自结构化结果");
   assert(done[0]?.cwd === "C:/repo", `工作目录来自 workspace.cwd（${done[0]?.cwd}）`);
   assert(done[0]?.durationMs === 30_000, `真实时长来自消息时间戳（${done[0]?.durationMs}）`);
-  const vm = buildRuntimeOverview({ taskId: "t", messages: runningDispatch(), activeSubagents: [], terminalSessions: {}, now: NOW });
+  const vm = buildRuntimeOverview({ taskId: "t", messages: runningDispatch(), activeSubagents: [], now: NOW });
   assert(vm.doneSubagents.length === 1 && vm.queuedSubagents.length === 1, "同一份 details：已完成 1 + 排队 1");
   assert(vm.queuedSubagents[0]?.name === "超梦", `排队项同样有名字（${vm.queuedSubagents[0]?.name}）`);
   assert(vm.queuedSubagents[0]?.cwd === "C:/repo", "排队项带计划里的 cwd");
@@ -143,11 +143,11 @@ console.log("== 排队项：plan − results − 活跃 的差集 ==");
 console.log("== 窗口驱逐不消失（记账） ==");
 {
   resetSubagentRunsAccumulator();
-  const live = buildRuntimeOverview({ taskId: "t-evict", messages: runningDispatch(), activeSubagents: [], terminalSessions: {}, now: NOW });
+  const live = buildRuntimeOverview({ taskId: "t-evict", messages: runningDispatch(), activeSubagents: [], now: NOW });
   const first = accumulateSubagentRuns("t-evict", live);
   assert(first.doneSubagents.length === 1, "首帧记下 1 条完成态");
   // 模拟历史前滚：子代理那条 tool call 被裁出内存窗口
-  const evicted = buildRuntimeOverview({ taskId: "t-evict", messages: [msg({ id: "m-new", blocks: [] })], activeSubagents: [], terminalSessions: {}, now: NOW });
+  const evicted = buildRuntimeOverview({ taskId: "t-evict", messages: [msg({ id: "m-new", blocks: [] })], activeSubagents: [], now: NOW });
   const afterEvict = accumulateSubagentRuns("t-evict", evicted);
   assert(afterEvict.doneSubagents.length === 1, `窗口驱逐后仍保留（${afterEvict.doneSubagents.length}）`);
   assert(afterEvict.doneSubagents[0]?.id === "item-0", "保留的是同一条实例");
@@ -168,10 +168,10 @@ console.log("== 窗口驱逐不消失（记账） ==");
       pendingSteers: [], usage: { input: 1, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 10, turns: 1 },
       depth: 1, workerAlive: true,
     }],
-    terminalSessions: {}, now: NOW,
+    now: NOW,
   });
   accumulateSubagentRuns("t-lost", runningVm);
-  const lost = accumulateSubagentRuns("t-lost", buildRuntimeOverview({ taskId: "t-lost", messages: [], activeSubagents: [], terminalSessions: {}, now: NOW }));
+  const lost = accumulateSubagentRuns("t-lost", buildRuntimeOverview({ taskId: "t-lost", messages: [], activeSubagents: [], now: NOW }));
   const lostRow: DoneSubagentVm | undefined = lost.doneSubagents.find((row) => row.id === "sa-lost");
   assert(Boolean(lostRow), "运行中实例消失后仍留下一条");
   assert(lostRow?.state === "unknown", `状态只能是 unknown（${lostRow?.state}）`);
@@ -202,11 +202,11 @@ console.log("== 跨任务不串：运行中快照必须带作用域 ==");
   // 先记录「不做作用域守卫」会怎样：一帧旧快照就能把 8 条别人的实例永久记进新任务。
   resetSubagentRunsAccumulator();
   const leakedFrame = accumulateSubagentRuns("t-image", buildRuntimeOverview({
-    taskId: "t-image", messages: [], activeSubagents: erpRows, terminalSessions: {}, now: NOW,
+    taskId: "t-image", messages: [], activeSubagents: erpRows, now: NOW,
   }));
   assert(leakedFrame.runningSubagents.length === 8, "（对照组）未守卫时会把上一任务的运行中行当成本任务的");
   const nextFrame = accumulateSubagentRuns("t-image", buildRuntimeOverview({
-    taskId: "t-image", messages: [], activeSubagents: [], terminalSessions: {}, now: NOW,
+    taskId: "t-image", messages: [], activeSubagents: [], now: NOW,
   }));
   assert(nextFrame.doneSubagents.length === 8, `（对照组）记账后它们永久留在新任务的完成态（${nextFrame.doneSubagents.length}）`);
   assert(nextFrame.doneSubagents.every((row) => row.state === "unknown"), "（对照组）状态只能降级成「已结束/unknown」");
@@ -218,7 +218,7 @@ console.log("== 跨任务不串：运行中快照必须带作用域 ==");
   assert(scoped.length === 0, "切任务后旧快照不进入当前任务");
   assert(scoped === EMPTY_ACTIVE_SUBAGENTS, "空表引用稳定（避免 useMemo 每帧失效）");
   const clean = accumulateSubagentRuns("t-image", buildRuntimeOverview({
-    taskId: "t-image", messages: [], activeSubagents: scoped, terminalSessions: {}, now: NOW,
+    taskId: "t-image", messages: [], activeSubagents: scoped, now: NOW,
   }));
   assert(clean.runningSubagents.length === 0 && clean.doneSubagents.length === 0, "新任务不继承上一任务的子代理");
   assert(scopeActiveSubagents(staleSnapshot, " t-erp ").length === 8, "同一任务（作用域含空白）照常可用");

@@ -57,9 +57,6 @@ function estimateChars(messages: ChatMessage[]): { dialog: number; tools: number
       }
     }
     // 用户侧附属信息：这些内容确实进入请求，属于对话消息
-    if (m.terminalContext && Number.isFinite(m.terminalContext.charCount)) {
-      dialog += Math.max(0, m.terminalContext.charCount);
-    }
     if (m.attachments?.length) {
       for (const a of m.attachments) dialog += (a.name?.length ?? 0) + (a.path?.length ?? 0);
     }

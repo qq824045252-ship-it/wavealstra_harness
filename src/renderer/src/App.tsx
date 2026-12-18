@@ -210,8 +210,7 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
     (page === "chat"
       ? // Empty tasks also need the side tools; home can open browser/terminal without a task.
         Boolean(activeTask) ||
-        panelMode === "browser" ||
-        panelMode === "terminal"
+        panelMode === "browser"
       : page === "workspace");
 
   // 原生 WebContentsView 不在 React DOM 树内，页面切换/右栏卸载时不能只依赖

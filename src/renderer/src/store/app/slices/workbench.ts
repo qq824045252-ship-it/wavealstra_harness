@@ -74,7 +74,6 @@ export function createWorkbenchActions(
   | "showArtifacts"
   | "showAllArtifacts"
   | "showWorkspace"
-  | "showTerminal"
   | "refreshBrowser"
   | "showChanges"
   | "showAllChanges"
@@ -138,17 +137,6 @@ export function createWorkbenchActions(
       });
     },
 
-    showTerminal: () => {
-      const s = get();
-      set({
-        panelOpen: true,
-        panelMode: "terminal",
-        extensionView: "terminal",
-        extensionFlyoutOpen: false,
-        panelWidth: canvasPanelWidth(s.sidebarCollapsed),
-      });
-    },
-
     refreshBrowser: () =>
       set((s) => ({ browserFrameKey: s.browserFrameKey + 1 })),
 
@@ -174,7 +162,6 @@ export function createWorkbenchActions(
       if (view === "overview") get().showOverview();
       else if (view === "artifacts") get().showArtifacts();
       else if (view === "workspace") get().showWorkspace();
-      else if (view === "terminal") get().showTerminal();
       else if (view === "browser") get().showBrowser();
       else if (view === "changes") get().showChanges();
     },

@@ -907,7 +907,6 @@ export class DurableBotService {
       }
       const model = await this.configureRequest(open, request, mark, signal);
       let text = await this.options.prepareInput?.(request) ?? request.text;
-      if (!this.options.prepareInput && request.terminalContext) text += `\n\nTerminal context supplied by the user:\n${JSON.stringify(request.terminalContext)}`;
       const content: Exclude<import("@earendil-works/pi-durable").UserInput, string> = [{ type: "text", text }];
       if (this.options.prepareImages) {
         const images = await this.options.prepareImages({ ...request, modelId: modelKey(model) });

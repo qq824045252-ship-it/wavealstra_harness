@@ -112,14 +112,6 @@ export interface TaskReference {
   files: TaskReferenceFile[];
 }
 
-/** 用户消息中「终端 → 加入对话」的展示摘要（正文仍由主进程注入 Agent，气泡不展开全文） */
-export interface MessageTerminalContext {
-  source: "selection" | "recent-output";
-  charCount: number;
-  /** 悬停预览（截断） */
-  preview?: string;
-}
-
 export interface ChatMessage {
   id: string;
   dotsDelivery?: import("../../shared/dots").DotsAssistantReply;
@@ -140,11 +132,6 @@ export interface ChatMessage {
   attachments?: Attachment[];
   /** 本条用户消息应用的任务引用；只在气泡中显示任务/文件摘要，不展开引用任务正文 */
   taskReferences?: TaskReference[];
-  /**
-   * 本条用户消息附带的终端上下文摘要（发送时从 pending terminalContext 落盘到气泡；
-   * 全文只进 Agent prompt，不在 UI 展开）。
-   */
-  terminalContext?: MessageTerminalContext;
   /** 本条用户消息附带的抓取元素标签（发送时从 pending selections 落盘到气泡）。 */
   selectionLabels?: string[];
   /** @deprecated 兼容内存中的旧消息。 */

@@ -17,20 +17,8 @@ import { loadTaskHistoryFromSession } from "../src/main/agent/session-history";
 import { estimateMessageHeight } from "../src/renderer/src/lib/messageSizeEstimate";
 import { prepareTestEnv, minimalTask } from "./test-store-harness";
 import { useAppStore } from "../src/renderer/src/store/appStore";
-import { TerminalHost, type PtyLike } from "../src/main/terminal/TerminalHost";
 
 interface Metric { name: string; samples: number[]; p50: number; p95: number; min: number; max: number; }
-class PerfPty implements PtyLike {
-  readonly pid = 0; // In-memory fake: no operating-system process to terminate.
-  private dataCb: ((data: string) => void) | null = null;
-  private exitCb: ((event: { exitCode: number; signal?: number }) => void) | null = null;
-  onData(cb: (data: string) => void): void { this.dataCb = cb; }
-  onExit(cb: (event: { exitCode: number; signal?: number }) => void): void { this.exitCb = cb; }
-  write(_data: string): void {}
-  resize(_cols: number, _rows: number): void {}
-  kill(): void { this.exitCb?.({ exitCode: 0 }); }
-  emitData(data: string): void { this.dataCb?.(data); }
-}
 class PerfFakeUv implements UvExecutor {
   locate(): UvToolchainInfo { return { available: true, path: "Z:\\fake\\uv.exe", version: "0.12.13", source: "env" }; }
   async ensure(): Promise<UvToolchainInfo> { return this.locate(); }
@@ -82,7 +70,6 @@ const REFERENCE_P95_BUDGET_MS: Record<string, number> = {
   "library.search short/800": 75,
   "workspace.snapshot/5000": 120,
   "workspace.preview-text/16MB": 75,
-  "terminal.background-open/100": 120,
   "session.history/1000-turns": 50,
   "renderer.setActiveTask/300x120": 5,
   "chat.height-estimate/5000": 5,
@@ -232,24 +219,6 @@ async function main(): Promise<void> {
     metrics.push(await measureAsync("workspace.preview-text/16MB", 7, async () => {
       const preview = await previewWorkspaceFile(largePath);
       if (preview.content.length !== 16 * 1024 * 1024) throw new Error(`large preview chars=${preview.content.length}`);
-    }));
-    observeMemory();
-
-    // 2c) Background terminal orchestration: real TerminalHost, fake PTY (no shell/process cost).
-    const terminalRoot = join(root, "terminal");
-    mkdirSync(terminalRoot);
-    const makeTerminalHost = (): TerminalHost => new TerminalHost({
-      resolveCwd: () => terminalRoot,
-      resolveWorkspaceCwd: () => terminalRoot,
-      ptyFactory: () => new PerfPty(),
-      flushIntervalMs: 1,
-      flushMaxBytes: 8 * 1024,
-    });
-    metrics.push(measure("terminal.background-open/100", 20, () => {
-      const host = makeTerminalHost();
-      for (let i = 0; i < 100; i++) host.open({ taskId: `background-${i}`, cols: 100, rows: 30 });
-      if (host.sessionCount() !== 100) throw new Error(`terminal sessions=${host.sessionCount()}`);
-      host.dispose();
     }));
     observeMemory();
 

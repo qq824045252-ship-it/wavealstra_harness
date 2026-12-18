@@ -52,7 +52,7 @@ await build({
   format: "cjs",
   outfile: "out/tests/oauth-bundle-smoke.cjs",
   plugins: [singleInstancePiAi],
-  external: ["electron", "better-sqlite3", "jiti", "node-pty", "@aws-sdk/*", "@smithy/*"],
+  external: ["electron", "better-sqlite3", "jiti", "@aws-sdk/*", "@smithy/*"],
   alias: {
     "jiti/static": jitiStub,
   },

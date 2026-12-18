@@ -7946,8 +7946,7 @@ html[data-theme="dark"] .hub-toast.err {
   cursor: default;
 }
 
-/* 用户气泡内：专家 / 技能 / MCP / 连接器 / 终端 / 抓取元素（与输入框 chip 语义对齐，不展开全文） */
-.user-attachment.user-terminal-ref,
+/* 用户气泡内：专家 / 技能 / MCP / 连接器 / 抓取元素（与输入框 chip 语义对齐，不展开全文） */
 .user-attachment.user-selection-ref,
 .user-attachment.user-skill-ref,
 .user-attachment.user-mcp-ref,
@@ -7958,7 +7957,6 @@ html[data-theme="dark"] .hub-toast.err {
   color: inherit;
 }
 
-.user-attachment.user-terminal-ref svg,
 .user-attachment.user-selection-ref svg,
 .user-attachment.user-skill-ref svg,
 .user-attachment.user-mcp-ref svg,
@@ -16000,29 +15998,6 @@ html[data-theme="dark"] .input-expert-chip {
   .workspace-detail-tab > svg { display: none; }
 }
 .workspace-detail-body { padding: 22px 28px 40px; }
-.workspace-detail-body--terminal {
-  padding: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-.workspace-terminal-pane {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  height: 100%;
-  overflow: hidden;
-}
-.workspace-detail-body--terminal .terminal-view,
-.workspace-detail-body--terminal .terminal-view-empty,
-.workspace-terminal-pane .terminal-view,
-.workspace-terminal-pane .terminal-view-empty {
-  flex: 1;
-  min-height: 0;
-  height: 100%;
-}
 .workspace-overview {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(320px, .85fr);
@@ -17215,8 +17190,7 @@ html[data-theme="dark"] .extension-artifact-item.active {
 .mcp-chip,
 .task-ref-chip,
 .input-expert-chip,
-.selection-chip,
-.terminal-chip {
+.selection-chip {
   min-height: 26px;
   border-color: var(--border-subtle);
   border-radius: var(--radius-pill);
@@ -19594,7 +19568,7 @@ html[data-theme="dark"] .chat-column.task-ambient[data-mode="general"] {
 .extension-nav-tabs {
   display: flex;
   align-items: center;
-  /* Keep the normal 375px rail's spacing when terminal/browser widens the panel.
+  /* Keep the normal 375px rail's spacing when the browser panel widens the panel.
      257 = rail width - horizontal padding (20) - window actions (90) - gap (8).
      Extra width belongs between the two groups, not between individual tools. */
   justify-content: space-between;
@@ -19949,179 +19923,7 @@ html[data-theme="dark"] .chat-column.task-ambient[data-mode="general"] {
   color: var(--fg-secondary);
 }
 
-/* ============ 终端横向多 Tag 标签栏与空状态 ============ */
-.extension-terminal-subbar {
-  display: flex;
-  align-items: center;
-  height: 33px;
-  background: var(--bg-secondary, rgba(0, 0, 0, 0.03));
-  border-bottom: 1px solid var(--border-subtle, var(--border));
-  padding: 0 8px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: thin;
-  flex-shrink: 0;
-}
-
-.extension-terminal-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-
-.extension-terminal-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  border-radius: 4px;
-  font-size: 11.5px;
-  color: var(--fg-secondary);
-  background: transparent;
-  border: 1px solid transparent;
-  cursor: pointer;
-  user-select: none;
-  transition: background var(--motion-fast, 120ms), color var(--motion-fast, 120ms), border-color var(--motion-fast, 120ms);
-}
-
-.extension-terminal-tab:hover {
-  background: var(--bg-hover);
-  color: var(--fg);
-}
-
-.extension-terminal-tab.active {
-  background: var(--bg);
-  color: var(--fg);
-  border-color: var(--border);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-  font-weight: 500;
-}
-
-.terminal-tab-icon {
-  color: var(--fg-muted);
-  flex-shrink: 0;
-}
-
-.extension-terminal-tab.active .terminal-tab-icon {
-  color: var(--primary, #3b82f6);
-}
-
-.terminal-tab-title {
-  max-width: 90px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.terminal-tab-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  border: none;
-  background: transparent;
-  border-radius: 3px;
-  color: var(--fg-muted);
-  cursor: pointer;
-  padding: 0;
-  transition: background var(--motion-fast, 120ms), color var(--motion-fast, 120ms);
-}
-
-.terminal-tab-close:hover {
-  background: var(--bg-hover-danger, rgba(239, 68, 68, 0.15));
-  color: var(--danger, #ef4444);
-}
-
-.extension-tab-add-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 7px;
-  border-radius: 4px;
-  font-size: 11.5px;
-  border: 1px dashed var(--border);
-  background: transparent;
-  color: var(--fg-secondary);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background var(--motion-fast, 120ms), color var(--motion-fast, 120ms), border-color var(--motion-fast, 120ms);
-}
-
-.extension-tab-add-btn:hover {
-  background: var(--bg-hover);
-  color: var(--primary, #3b82f6);
-  border-color: var(--primary, #3b82f6);
-}
-
-.terminal-view-empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  width: 100%;
-}
-
-.terminal-empty-placeholder {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  padding: 32px 20px;
-  max-width: 260px;
-  gap: 8px;
-}
-
-.terminal-empty-icon {
-  color: var(--fg-muted);
-  margin-bottom: 4px;
-}
-
-.terminal-empty-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--fg);
-  margin: 0;
-}
-
-.terminal-empty-desc {
-  font-size: 11.5px;
-  color: var(--fg-muted);
-  margin: 0 0 12px;
-  line-height: 1.4;
-}
-
-.terminal-empty-add-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  padding: 6px 14px;
-}
-
-.terminal-instance-container {
-  width: 100%;
-  min-height: 0;
-}
-
-/* ============ 概览后台任务可点击跳转终端 ============ */
-.ro-row-main.ro-btn--task {
-  cursor: pointer;
-  text-align: left;
-  width: 100%;
-  border-radius: 6px;
-  background: transparent;
-  border: 1px solid transparent;
-  transition: background var(--motion-fast, 120ms), border-color var(--motion-fast, 120ms);
-  padding: 3px 6px;
-}
-
-.ro-row-main.ro-btn--task:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-subtle, var(--border));
-}
-
+/* ============ 概览后台任务行 ============ */
 .ro-row-main.ro-static {
   padding: 3px 6px;
   cursor: default;

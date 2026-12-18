@@ -791,11 +791,6 @@ export interface AgentPromptRequest {
   selections?: import("./selection").ChatSelectionRef[];
   /** @deprecated 兼容旧 renderer；新调用方使用 selections。 */
   selection?: import("./selection").ChatSelectionRef;
-  /**
-   * 用户显式「终端 → 加入对话」的上下文（文本已在 renderer 限长；
-   * 主进程以 untrusted 标注注入，不进入 Agent timeline / 不自动收集）。
-   */
-  terminalContext?: import("./terminal-ipc").TerminalContextDto;
   /** 已有会话文件，重启后继续同一 jsonl */
   sessionFile?: string;
   /** Expert selected for this session. */

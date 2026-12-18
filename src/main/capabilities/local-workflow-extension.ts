@@ -3,11 +3,9 @@ import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { PermissionMode } from "../../shared/agent-ipc";
 import type { CronService } from "../cron/CronService";
-import type { TaskTerminalService } from "../terminal/TaskTerminalService";
 
 export interface LocalWorkflowBridge {
   cron: CronService;
-  terminal: TaskTerminalService;
   getPermissionMode?(): PermissionMode;
 }
 
@@ -27,7 +25,7 @@ export function registerLocalWorkflowTools(pi: Pick<ExtensionAPI, "registerTool"
   sourceOrigin?: () => import("../../shared/dots").DotsReplyOrigin | undefined;
   scheduleScope?: (source: string, taskId?: string, spaceId?: string) => { taskId?: string; spaceId?: string } | undefined;
   canChangeSchedules?: (action: "create" | "update" | "resume") => boolean;
-  taskId: string; taskRoot: string; services: LocalWorkflowBridge; terminalEnabled: boolean;
+  taskId: string; taskRoot: string; services: LocalWorkflowBridge;
 }): void {
   const { taskId, taskRoot, services } = context;
   const scheduleActions = ["create", "update", "list", "get", "runs", "pause", "resume", "cancel"] as const;
@@ -115,40 +113,6 @@ export function registerLocalWorkflowTools(pi: Pick<ExtensionAPI, "registerTool"
       }
       services.cron.changeForTask(taskId, input.id, input.action);
       return { id: input.id, action: input.action, jobs: visibleJobs() };
-    }),
-  });
-  if (!context.terminalEnabled) return;
-  pi.registerTool({
-    name: "terminal_exec",
-    label: "Task terminal",
-    description: "模型独占持久 PTY/TUI。先核对目标 CLI 自己的非交互参数：npx 的 -y 不替代目标 CLI 的 --yes，不得为跳过提示擅自改为全局安装或扩大 agent/skill 范围。确需交互输入的安装向导、需要 TTY 的 CLI、密码提示和 TUI 才使用本工具，而不是非交互 bash/powershell。普通 shell 报 stdin is not a TTY 不代表本机没有终端；先检查已有操作效果再决定是否重试，不能盲目重跑安装或其他写操作。open 分配独立 terminal_id 和 session_id，cwd 固定当前任务，不接管用户终端。read 返回解析 ANSI 后的当前屏幕、光标和退出状态，不是输出尾部；wait_for 为字面文本，结果明确 matched/timeout/exited。input 原样发送 text，Enter 用 \\r，Ctrl-C 用 \\u0003。输入不自动重试。resize、close 均要求该任务原会话 ID。每任务最多四个终端，完成操作后 close；用户停止任务时只清理模型终端。",
-    promptSnippet: "terminal_exec(action, terminal_id?, session_id?, text?, cols?, rows?, wait_for?, timeout_ms?)",
-    parameters: Type.Object({
-      action: Type.Union((["open", "list", "read", "input", "resize", "close"] as const).map(value => Type.Literal(value))),
-      terminal_id: Type.Optional(Type.String({ minLength: 1 })),
-      session_id: Type.Optional(Type.String({ minLength: 1 })),
-      text: Type.Optional(Type.String({ maxLength: 100000 })),
-      cols: Type.Optional(Type.Integer({ minimum: 2, maximum: 300 })),
-      rows: Type.Optional(Type.Integer({ minimum: 1, maximum: 150 })),
-      wait_for: Type.Optional(Type.String({ minLength: 1, maxLength: 4000 })),
-      timeout_ms: Type.Optional(Type.Integer({ minimum: 0, maximum: 30000 })),
-    }, { additionalProperties: false }),
-    execute: async (_id, input, signal) => result(async () => {
-      signal?.throwIfAborted();
-      if (input.action === "list") return services.terminal.list(taskId);
-      if (input.action === "open") return services.terminal.open(taskId, input.cols, input.rows);
-      if (!input.terminal_id || !input.session_id) throw new Error("This action requires terminal_id and session_id");
-      const args = [taskId, input.terminal_id, input.session_id] as const;
-      switch (input.action) {
-        case "read": return services.terminal.read(...args, { waitFor: input.wait_for, timeoutMs: input.timeout_ms, signal });
-        case "input":
-          if (input.text === undefined) throw new Error("input requires text");
-          return services.terminal.input(...args, input.text);
-        case "resize":
-          if (input.cols === undefined || input.rows === undefined) throw new Error("resize requires cols and rows");
-          return services.terminal.resize(...args, input.cols, input.rows);
-        case "close": services.terminal.close(...args); return { closed: true, terminalId: input.terminal_id };
-      }
     }),
   });
 }

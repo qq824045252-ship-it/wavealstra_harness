@@ -23,8 +23,6 @@ const { dotsFollowUpInput, dotsForwardingDenied, hasDotsResumeInstruction } = aw
 const { DotsDelegations } = await import("../src/main/dots/DotsDelegations");
 const { createAgentDurableFixture } = await import("./agent-durable-fixture");
 const { CronService } = await import("../src/main/cron/CronService");
-const { TerminalHost } = await import("../src/main/terminal/TerminalHost");
-const { TaskTerminalService } = await import("../src/main/terminal/TaskTerminalService");
 const db = new AppDatabase(join(root, "app.db"));
 new (await import("../src/main/artifact/ArtifactRepository")).ArtifactRepository(db.connection);
 db.openDots();
@@ -145,8 +143,7 @@ const fixture = await createAgentDurableFixture(root, db, async (input, signal) 
 }, { modelVariants: ["dots-front", "pinned-worker"] });
 const agent = fixture.agent;
 const cron = new CronService(db, agent);
-const terminal = new TerminalHost({ resolveCwd: () => folder });
-agent.setLocalWorkflowServices({ cron, terminal: new TaskTerminalService(terminal) });
+agent.setLocalWorkflowServices({ cron });
 const journal = new DotsDelegations(db.connection, (...args) => agent.dotsSubmission(...args), () => {});
 const trackedTaskIds = new Set<string>();
 const makeActions = () => new DotsActions(db, agent, { link: (...args) => journal.link(...args), list: () => journal.list(), changed: () => journal.refresh(),
@@ -1003,7 +1000,6 @@ try {
   journal.close();
   await journal.drain();
   cron.stop();
-  terminal.dispose();
   await fixture.close();
   db.close();
 }

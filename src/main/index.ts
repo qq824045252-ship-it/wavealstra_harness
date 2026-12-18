@@ -125,26 +125,11 @@ import {
 import { BROWSER_CAPTURE_ARTIFACT_ID, browserHost } from "./browser/BrowserHost";
 import { uiAutomationService, setUiAutomationMainWindow } from "./capabilities/UiAutomationService";
 import { bindBrowserBridge } from "./browser/browser-bridge";
-import {
-  TerminalIpc,
-  type TerminalCloseRequest,
-  type TerminalInputRequest,
-  type TerminalOpenRequest,
-  type TerminalPrepareHerdrRequest,
-  type TerminalPrepareHerdrResult,
-  type TerminalResizeRequest,
-  type TerminalTailRequest,
-} from "../shared/terminal-ipc";
 import { getPythonRuntimeService } from "./runtime/pythonRuntimeInstance";
 import { PythonProjectBindingStore } from "./runtime/PythonProjectBindingStore";
 import { registerSubagentIpcHost } from "./agent/subagent-ipc-host";
 import { installSubagentInvocationEnv } from "./agent/subagent-invocation-host";
 import { installBuiltinSubagentIpc } from "./capabilities/builtin-subagent";
-import {
-  TerminalHost,
-  resolveBoundWorkspaceCwd,
-} from "./terminal/TerminalHost";
-import { prepareHerdrWorkspace, projectMyBuddySkillsToCliRoots } from "./terminal/HerdrLauncher";
 import type {
   ArtifactDomainGetRequest,
   ArtifactDomainReadContentRequest,
@@ -183,7 +168,6 @@ import { PromptContextService } from "./artifact/PromptContextService";
 import { SelectionStore } from "./artifact/SelectionStore";
 import { WebArtifactRuntime } from "./artifact/WebArtifactRuntime";
 import { CronService } from "./cron/CronService";
-import { TaskTerminalService } from "./terminal/TaskTerminalService";
 import { AppDatabase } from "./db/AppDatabase";
 import { inspectDatabaseCompatibility } from "./db/database-compatibility";
 import { cleanLegacyBackups, compactDatabase, inspectMyBuddyStorage } from "./db/StorageHealthService";
@@ -242,7 +226,6 @@ import type { GatewayService } from "./gateway/GatewayService";
 import {
   getBlueprintWorkspaceInstancesDir,
   getDbPath,
-  getMyBuddyBinDir,
   getMyBuddyDir,
   getUploadsDir,
   migrateLegacyTaskWorkspacesDirs,
@@ -383,8 +366,6 @@ let notifyDotsTodosChanged: (() => void) | undefined;
 let externalAgentRuntime: ExternalAgentRuntime;
 /** 对话分支（Branch in new task）服务 */
 let conversationBranchService: ConversationBranchService;
-/** 扩展栏终端宿主（按 taskId 保活 PTY；App 退出时 dispose） */
-let terminalHost: TerminalHost | null = null;
 let cronService: CronService;
 let gatewayService: GatewayService | undefined;
 let gatewayServiceLoading: Promise<GatewayService> | null = null;
@@ -2422,9 +2403,7 @@ function registerIpc(): void {
   ipcMain.handle(ArchivedContentDeletionIpc.purge, async (_e, request: ArchivedContentDeletionRequest) =>
     archivedContentDeletion.purge(request));
   ipcMain.handle(DbIpc.deleteSpace, async (_e, id: string) => {
-    const result = await deleteEmptyWorkspace(db, id, [
-      { name: "终端", run: () => { terminalHost?.close({ workspaceId: id }); } },
-    ]);
+    const result = await deleteEmptyWorkspace(db, id, []);
     if (result.ok && result.warning) console.warn(`[WorkspaceDeletion] ${result.warning}`);
     return result;
   });
@@ -2833,115 +2812,6 @@ function registerIpc(): void {
     agentService.mcpRuntime.cancelUi(requestId),
   );
 
-  /* ------------------- 扩展栏终端（Terminal P0） ------------------- */
-  const prepareExternalCliMemory = async (owner: { taskId?: string; workspaceId?: string }): Promise<void> => {
-    // Skill-first sharing: every terminal launch refreshes the one-way Skill projection,
-    // so direct Codex/Claude/Hermes launches do not need Herdr to see MyBuddy Skills.
-    try {
-      const projection = projectMyBuddySkillsToCliRoots();
-      if (projection.errors.length > 0) console.warn("[Terminal] shared Skill projection incomplete", projection);
-    } catch (error) {
-      console.warn(`[Terminal] shared Skill projection failed: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  };
-
-  /* ------------------- 外部 Agent（ACP Runtime） ------------------- */
-  ipcMain.handle(ExternalAgentIpc.listAgents, (_e, refresh?: boolean) =>
-    externalAgentRuntime?.listAgents(refresh === true) ?? [],
-  );
-  ipcMain.handle(ExternalAgentIpc.setEnabled, async (_e, agentId: ExternalAgentId, enabled: boolean) => {
-    if (!externalAgentRuntime) return [];
-    const current = agentService.getAppSettings().disabledExternalAgentIds ?? [];
-    const next = enabled === false
-      ? [...new Set([...current, agentId])]
-      : current.filter((id) => id !== agentId);
-    await agentService.updateAppSettings({ disabledExternalAgentIds: next });
-    return externalAgentRuntime.listAgents();
-  });
-  ipcMain.handle(ExternalAgentIpc.setConfigOption, async (_e, req: ExternalAgentSetConfigOptionRequest) => {
-    if (!externalAgentRuntime) return [];
-    const agentId = req?.agentId;
-    const configId = typeof req?.configId === "string" ? req.configId.trim() : "";
-    if (!agentId || !configId) return externalAgentRuntime.listAgents();
-    const settings = agentService.getAppSettings();
-    const all: Record<string, Record<string, string | boolean>> = { ...(settings.externalAgentConfigSelections ?? {}) };
-    const per: Record<string, string | boolean> = { ...(all[agentId] ?? {}) };
-    const value = req?.value;
-    if (value === undefined || value === null || value === "") delete per[configId];
-    else if (typeof value === "string" || typeof value === "boolean") per[configId] = value;
-    if (Object.keys(per).length) all[agentId] = per;
-    else delete all[agentId];
-    await agentService.updateAppSettings({ externalAgentConfigSelections: all });
-    return externalAgentRuntime.listAgents();
-  });
-  ipcMain.handle(ExternalAgentIpc.test, (_e, agentId: ExternalAgentId) => {
-    if (!externalAgentRuntime) throw new Error("External Agent Runtime 未初始化");
-    return externalAgentRuntime.testAgent(agentId);
-  });
-  ipcMain.handle(ExternalAgentIpc.active, (_e, taskId?: string) => externalAgentRuntime?.active(taskId) ?? []);
-  ipcMain.handle(ExternalAgentIpc.history, (_e, taskId: string) =>
-    externalAgentRuntime?.history(taskId) ?? { messages: [], runs: [] },
-  );
-  ipcMain.handle(ExternalAgentIpc.prompt, async (_e, req: ExternalAgentPromptRequest) => {
-    if (!externalAgentRuntime) throw new Error("External Agent Runtime 未初始化");
-    await prepareExternalCliMemory({ taskId: req.taskId });
-    return externalAgentRuntime.prompt(req);
-  });
-  ipcMain.handle(ExternalAgentIpc.cancel, (_e, runId?: string, taskId?: string) => {
-    if (!externalAgentRuntime) return { ok: false, message: "External Agent Runtime 未初始化" };
-    return externalAgentRuntime.cancel(runId, taskId);
-  });
-  ipcMain.handle(ExternalAgentIpc.resolvePermission, (_e, req: ExternalAgentResolvePermissionRequest) => {
-    if (!externalAgentRuntime) return { ok: false, message: "External Agent Runtime 未初始化" };
-    return externalAgentRuntime.resolvePermission(req);
-  });
-  ipcMain.handle(TerminalIpc.open, async (_e, req: TerminalOpenRequest) => {
-    if (!terminalHost) throw new Error("terminalHost 未初始化");
-    await prepareExternalCliMemory(req);
-    return terminalHost.open(req);
-  });
-  ipcMain.handle(TerminalIpc.restart, async (_e, req: TerminalOpenRequest) => {
-    if (!terminalHost) throw new Error("terminalHost 未初始化");
-    await prepareExternalCliMemory(req);
-    return terminalHost.restart(req);
-  });
-  ipcMain.handle(TerminalIpc.tail, (_e, req: TerminalTailRequest) => {
-    if (!terminalHost) return { sessionId: null, text: "", truncated: false };
-    return terminalHost.tail(req);
-  });
-  ipcMain.handle(
-    TerminalIpc.prepareHerdr,
-    async (_e, req: TerminalPrepareHerdrRequest): Promise<TerminalPrepareHerdrResult> => {
-      const workspaceId = req.workspaceId?.trim();
-      if (!workspaceId) return { ok: false, error: "缺少 workspaceId" };
-      const space = db.getSpace(workspaceId);
-      if (!space) return { ok: false, error: `工作空间不存在：${workspaceId}` };
-      let cwd: string;
-      try {
-        cwd = resolveBoundWorkspaceCwd(space, (p) => {
-          try {
-            return existsSync(p) && statSync(p).isDirectory();
-          } catch {
-            return false;
-          }
-        });
-      } catch (error) {
-        return { ok: false, error: error instanceof Error ? error.message : String(error) };
-      }
-      await prepareExternalCliMemory({ workspaceId });
-      return prepareHerdrWorkspace({ workspaceId, cwd, label: space.name || basename(cwd) });
-    },
-  );
-  ipcMain.on(TerminalIpc.input, (_e, req: TerminalInputRequest) => {
-    terminalHost?.input({ ...req, data: req.data ?? "" });
-  });
-  ipcMain.on(TerminalIpc.resize, (_e, req: TerminalResizeRequest) => {
-    terminalHost?.resize(req);
-  });
-  ipcMain.on(TerminalIpc.close, (_e, req: TerminalCloseRequest) => {
-    terminalHost?.close(req);
-  });
-
   /* ------------------- 对话分支（Branch in new task） ------------------- */
   ipcMain.handle(ConversationBranchIpc.preview, (_e, req: CreateConversationBranchRequest) =>
     conversationBranchService.preview(req),
@@ -3159,32 +3029,6 @@ app.whenReady().then(async () => {
   } catch (err) {
     console.warn(`[usage] 启动回填调度失败: ${err instanceof Error ? err.message : String(err)}`);
   }
-  // 终端宿主：renderer 无目录决定权。
-  // · 任务终端 cwd = agentService.resolveTaskExecutionWorkspaceCwd（独立任务 / 隔离目录）
-  // · 空间终端 cwd = 空间绑定的真实文件夹（未绑定/不可用直接抛错，不静默回退）
-  // Interactive terminal preferences are independent of Pi's Bash shellPath.
-  terminalHost = new TerminalHost({
-    resolveCwd: (taskId) => agentService.resolveTaskExecutionWorkspaceCwd(taskId),
-    resolveWorkspaceCwd: (workspaceId) => {
-      const space = db.getSpace(workspaceId);
-      if (!space) throw new Error(`工作空间不存在：${workspaceId}`);
-      return resolveBoundWorkspaceCwd(space, (p) => {
-        try {
-          return existsSync(p) && statSync(p).isDirectory();
-        } catch {
-          return false;
-        }
-      });
-    },
-    getShellPath: () => agentService.getAppSettings().terminalShellPath || undefined,
-    getIsolationLevel: () => agentService.getShellIsolationLevel(),
-    getPathEntries: () => [getMyBuddyBinDir()],
-  });
-  terminalHost.setSend((channel, payload) => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed()) win.webContents.send(channel, payload);
-    }
-  });
   // P1.5 生命周期：与 Agent/Artifact 解耦的 task-workspaces 目录回收；停 session 后 trash
   const artifactPurgeWarnings = new Map<string, string>();
   taskLifecycle = new TaskExecutionWorkspaceLifecycle({
@@ -3200,9 +3044,6 @@ app.whenReady().then(async () => {
       cronService?.disableTask(taskId);
       try { await agentService.releaseTaskForDeletion(taskId); }
       catch (error) { errors.push(`任务会话：${error instanceof Error ? error.message : String(error)}`); }
-      // 终端：任务删除/归档 → kill 该任务 PTY（cwd 即将移入回收区）
-      try { terminalHost?.close({ taskId }); }
-      catch (error) { errors.push(`任务终端：${error instanceof Error ? error.message : String(error)}`); }
       if (errors.length) throw new Error(errors.join("；"));
     },
     onPurgeArtifacts: async (taskId) => {
@@ -3233,7 +3074,6 @@ app.whenReady().then(async () => {
     db,
     lifecycle: taskLifecycle,
     afterDeleteSpace: async (spaceId) => {
-      terminalHost?.close({ workspaceId: spaceId });
       memoryKernel.detachAllInScope("workspace", spaceId);
     },
     afterDeleteTask: (task, sessionFiles) => {
@@ -3524,7 +3364,7 @@ app.whenReady().then(async () => {
     }),
   );
   // Gateway 按需加载（仅当数据库存在已启用通道或用户首次触发 Gateway IPC 时加载各 IM 适配器）
-  agentService.setLocalWorkflowServices({ cron: cronService, terminal: new TaskTerminalService(terminalHost) });
+  agentService.setLocalWorkflowServices({ cron: cronService });
   await agentService.init();
   probeStartupPhase("agentInit");
   // User-requested design retirement: use the same recoverable deletion as the task UI.
@@ -3680,7 +3520,6 @@ app.on("before-quit", (event) => {
     try { surfaceCoordinator.dispose(); } catch { /* best effort */ }
     try { captureModeController?.dispose(); } catch { /* best effort */ }
     try { artifactPreviewHost.dispose(); } catch { /* best effort */ }
-    try { terminalHost?.dispose(); } catch { /* best effort */ }
     try { professionalToolService?.stopOwned(); } catch { /* best effort */ }
     try { externalAgentRuntime?.dispose(); } catch { /* best effort */ }
     try { computerUseOverlayService.dispose(); } catch { /* best effort */ }

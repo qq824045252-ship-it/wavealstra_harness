@@ -194,17 +194,6 @@ export function createSendMessageActions(
         .filter(Boolean);
       if (!reviewTaskId) set({ chatSelections: [] });
 
-      // 「终端 → 加入对话」：显式附加上下文随本条消息发送，发送即消费（不无限复用）
-      const terminalCtx = reviewTaskId ? undefined : get().terminalContext;
-      const terminalForBubble = terminalCtx?.text?.trim()
-        ? {
-            source: terminalCtx.source,
-            charCount: terminalCtx.text.length,
-            preview: terminalCtx.text.slice(0, 240),
-          }
-        : undefined;
-      if (!reviewTaskId) set({ terminalContext: null });
-
       const userMsgId = uid(storeContext);
       const failDurableSend = (message: string): void => set((state) => ({
         tasks: state.tasks.map((item) => item.id === activeTaskId ? {
@@ -258,7 +247,6 @@ export function createSendMessageActions(
         blocks: [{ type: "text", text: visibleText }],
         attachments: displayAttachments.length ? displayAttachments : undefined,
         taskReferences: taskReferences?.length ? taskReferences : undefined,
-        terminalContext: terminalForBubble,
         selectionLabels: selectionLabelsForBubble.length
           ? selectionLabelsForBubble
           : undefined,
@@ -456,7 +444,6 @@ export function createSendMessageActions(
               )
               .map((a) => ({ name: a.name, path: a.path })),
             selections: selectionRefs.length ? selectionRefs : undefined,
-            terminalContext: terminalCtx ?? undefined,
             modePresetId: task.modePresetId,
             // 任务级 Active 连接器（与 task.connectorIds 同步；主进程据此装配私有技能并在变更时重建会话）
             connectorIds: connectorIds ?? task.connectorIds,

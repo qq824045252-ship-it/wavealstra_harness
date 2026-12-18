@@ -90,7 +90,6 @@ export function createTaskActivationActions(
         // 抓取元素引用不跨任务：切任务即清理
         chatSelections: [],
         // 终端上下文不跨任务：切任务即清理（终端 PTY 本身在主进程按 taskId 保活）
-        terminalContext: null,
         // 子代理临时 Chat 不跨任务：切任务即关闭（实例为 task-scoped disposable）
         subagentDrawer: undefined,
         // 子代理对话页同理：它属于父任务的某个子会话，不能跟到别的任务上

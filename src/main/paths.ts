@@ -301,10 +301,9 @@ export function getBlueprintWorkspaceInstancesDir(): string {
 /* 与任务执行工作区彻底分离：解释器、依赖、锁定结果都在本目录树下，      */
 /* 任务工作区只负责输入读取与用户要求的输出。                           */
 /*                                                                     */
-/* toolchain/ 存内部安装工具 uv，刻意不放进 bin/——bin/ 会经              */
-/* TerminalHost.getPathEntries 注入用户终端 PATH（见 index.ts:2623、     */
-/* TerminalHost.ts:352），而 uv 是内部工具，不应被随手调用去改动         */
-/* 已就绪环境。                                                         */
+/* toolchain/ 存内部安装工具 uv，刻意不放进 bin/——bin/ 会注入子进程      */
+/* PATH（见 src/main/platform/paths.ts 的 mybuddyBinDir），而 uv 是       */
+/* 内部工具，不应被随手调用去改动已就绪环境。                            */
 /* ------------------------------------------------------------------ */
 
 /** 受管运行时根：~/.mybuddy/runtimes/python/ */

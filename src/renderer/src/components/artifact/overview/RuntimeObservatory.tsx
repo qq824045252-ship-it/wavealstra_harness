@@ -9,7 +9,7 @@
  *   组件卸载/任务切换必须清理 timer 与订阅（taskId ref 防旧任务响应污染）。
  */
 import { useEffect, useRef, useState } from "react";
-import { currentTerminalOwnerKey, useAppStore } from "@/store/appStore";
+import { useAppStore } from "@/store/appStore";
 import type { SubagentUsage } from "@shared/subagent-model-config";
 import type { ExternalAgentRunDto } from "@shared/external-agent";
 import { modelBadgeTitle, type ModelBadge } from "@/lib/modelBadge";
@@ -318,36 +318,13 @@ export default function RuntimeObservatory(): React.JSX.Element | null {
           <ul className="ro-list">
             {vm.backgroundTasks.map((t) => {
               const isRunning = t.state === "running";
-              const s = useAppStore.getState();
-              const ownerKey = currentTerminalOwnerKey(s);
-              const current = s.terminalTabsByOwner[ownerKey];
-              const hasMatchingTab = Boolean(t.terminalId && current?.tabs.some((tab) => tab.id === t.terminalId));
-              const canNavigate = isRunning && hasMatchingTab;
 
               return (
                 <li key={t.key} className="ro-row">
                   <span className="ro-status-col">
                     <Dot state={isRunning ? "running" : t.state === "completed" ? "ok" : "err"} />
                   </span>
-                  {canNavigate ? (
-                    <button
-                      type="button"
-                      className="ro-row-main ro-btn ro-btn--task"
-                      title="点击切换到该终端"
-                      onClick={() => {
-                        const store = useAppStore.getState();
-                        if (t.terminalId) {
-                          store.setActiveTerminalTabId(t.terminalId);
-                          store.showTerminal();
-                        }
-                      }}
-                    >
-                      <span className="ro-name ro-name--mono">{t.name}</span>
-                      <span className="ro-label ro-label--running">running</span>
-                      {t.elapsedMs !== undefined && <span className="ro-elapsed">{formatElapsed(t.elapsedMs)}</span>}
-                    </button>
-                  ) : (
-                    <div className="ro-row-main ro-static" title={isRunning ? "后台运行中" : "终端已结束"}>
+                    <div className="ro-row-main ro-static" title={isRunning ? "后台运行中" : "已结束"}>
                       <span className="ro-name ro-name--mono">{t.name}</span>
                       {isRunning ? (
                         <>
@@ -360,7 +337,7 @@ export default function RuntimeObservatory(): React.JSX.Element | null {
                         </span>
                       )}
                     </div>
-                  )}
+
                 </li>
               );
             })}

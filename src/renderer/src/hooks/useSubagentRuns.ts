@@ -40,7 +40,6 @@ export interface SubagentRuns {
 
 export function useSubagentRuns(taskId: string | null | undefined, nowOverride?: number): SubagentRuns {
   const tasks = useAppStore((s) => s.tasks);
-  const terminalSessions = useAppStore((s) => s.terminalSessions);
   const activeModelId = useAppStore((s) => s.activeModelId);
   const models = useAppStore((s) => s.models);
   // 列表连同「它是在哪个 taskId 下取的」一起存：切任务后的过渡帧不许把上一个任务的
@@ -102,13 +101,12 @@ export function useSubagentRuns(taskId: string | null | undefined, nowOverride?:
           workspaceId: task?.spaceId,
           messages,
           activeSubagents,
-          terminalSessions,
           now,
           mainModel: fallbackModel,
           modelNames,
         }),
       ),
-    [taskId, task?.spaceId, messages, activeSubagents, terminalSessions, now, fallbackModel, modelNames],
+    [taskId, task?.spaceId, messages, activeSubagents, now, fallbackModel, modelNames],
   );
 
   // 只有存在运行中条目时才有「耗时在涨」需要刷新；空闲概览不产生无意义重渲染

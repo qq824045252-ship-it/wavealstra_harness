@@ -17,7 +17,6 @@
  */
 import type { ChatMessage } from "@/types";
 import type { SubagentSummaryDto } from "@shared/agent-ipc";
-import type { TerminalSessionInfo } from "@shared/terminal-ipc";
 import {
   extractSubagentDisplayNameFromToolResult,
   extractSubagentIdFromToolResult,
@@ -130,7 +129,6 @@ export interface BackgroundTaskVm {
   /** 仅当真实数据有 exit code 时提供；bash 工具调用无该事件 → 不伪造 */
   exitCode?: number;
   elapsedMs?: number;
-  terminalId?: string;
 }
 
 export interface RuntimeOverviewVm {
@@ -150,7 +148,6 @@ export interface OverviewInputs {
   workspaceId?: string;
   messages: ChatMessage[];
   activeSubagents: SubagentSummaryDto[];
-  terminalSessions: Record<string, TerminalSessionInfo>;
   now: number;
   /** 主 Agent 当前模型（任务级 activeModelId + 目录名称；仅展示用） */
   mainModel?: { id?: string; name?: string };
@@ -486,43 +483,11 @@ function pickSummary(tc: { output?: string }, state: DoneSubagentState, prev?: s
 
 export function buildBackgroundTasks(
   messages: ChatMessage[],
-  terminalSessions: Record<string, TerminalSessionInfo>,
   taskId: string,
   now: number,
   workspaceId?: string,
 ): BackgroundTaskVm[] {
   const out: BackgroundTaskVm[] = [];
-  // 1) 收集当前任务/空间关联的终端会话
-  const seenSessions = new Set<string>();
-  for (const [key, term] of Object.entries(terminalSessions ?? {})) {
-    if (!term) continue;
-    const matches =
-      term.taskId === taskId ||
-      (workspaceId && term.workspaceId === workspaceId) ||
-      key === taskId ||
-      (workspaceId && key === workspaceId);
-    if (!matches) continue;
-    const sessionUniqueId = term.sessionId || key;
-    if (seenSessions.has(sessionUniqueId)) continue;
-    seenSessions.add(sessionUniqueId);
-    if (term.alive) {
-      out.push({
-        key: `term:${key}`,
-        name: shellLabel(term.shell),
-        state: "running",
-        elapsedMs: now - term.startedAt,
-        terminalId: term.terminalId,
-      });
-    } else if (term.exitCode !== null && term.exitCode !== undefined) {
-      out.push({
-        key: `term:${key}`,
-        name: shellLabel(term.shell),
-        state: term.exitCode === 0 ? "completed" : "failed",
-        exitCode: term.exitCode,
-        terminalId: term.terminalId,
-      });
-    }
-  }
   // 2) 运行中的 bash 工具调用（同步执行中的长命令；无 exit code 事件 → 不显示 exit）
   for (const msg of messages) {
     for (const block of msg.blocks ?? []) {
@@ -540,12 +505,6 @@ export function buildBackgroundTasks(
 }
 
 /** 终端会话可读名：shell 路径取 basename（如 powershell/bash）。 */
-export function shellLabel(shell: string | undefined): string {
-  const s = (shell ?? "").trim();
-  if (!s) return "terminal";
-  const base = s.split(/[\\/]/).pop() ?? s;
-  return base.replace(/\.exe$/i, "") || "terminal";
-}
 
 // ---------- 并行排队（运行中派发的 details） ----------
 
@@ -618,7 +577,7 @@ export function buildQueuedSubagents(
 // ---------- 总入口 ----------
 
 export function buildRuntimeOverview(inputs: OverviewInputs): RuntimeOverviewVm {
-  const { taskId, workspaceId, messages, activeSubagents, terminalSessions, now, mainModel, modelNames } = inputs;
+  const { taskId, workspaceId, messages, activeSubagents, now, mainModel, modelNames } = inputs;
   const runningSubagents = buildRunningSubagents(activeSubagents ?? [], now, modelNames);
   // 同 id 复用运行中：done 旧记录让位给 running（当前活跃状态优先，避免双条目）
   const runningIds = new Set(runningSubagents.map((s) => s.id));
@@ -629,6 +588,6 @@ export function buildRuntimeOverview(inputs: OverviewInputs): RuntimeOverviewVm 
     queuedSubagents: queue.queued,
     doneSubagents: buildDoneSubagents(messages ?? [], modelNames).filter((d) => !runningIds.has(d.id)),
     subagentConcurrency: queue.concurrency ? { ...queue.concurrency, queued: queue.queued.length } : undefined,
-    backgroundTasks: buildBackgroundTasks(messages ?? [], terminalSessions ?? {}, taskId, now, workspaceId),
+    backgroundTasks: buildBackgroundTasks(messages ?? [], taskId, now, workspaceId),
   };
 }
