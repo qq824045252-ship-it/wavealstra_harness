@@ -1,6 +1,14 @@
 import { observeResizeOnFrame } from "@/lib/observeResizeOnFrame";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDismissOnClickOutside } from "@/hooks/useDismissOnClickOutside";
+import {
+  GENUI_PROMPT_COOLDOWN_MS,
+  createGenuiNonce,
+  injectGenuiBridge,
+  parseGenuiFrameMessage,
+  postGenuiMessage,
+  readHostGenuiTheme,
+} from "@/lib/genuiBridge";
 import { useAppStore } from "@/store/appStore";
 import {
   IconChevronDown,
@@ -566,12 +574,15 @@ export default function DetailCard({
   const menuAnchorRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const registeredKeyRef = useRef<string | null>(null);
+  // 每次挂载生成一个新 nonce：桥消息只认「本帧 + 本 nonce」，别的消息一律丢弃。
+  const bridgeNonceRef = useRef<string>(createGenuiNonce());
+  const lastPromptAtRef = useRef<number>(0);
 
   useDismissOnClickOutside(menuOpen, () => setMenuOpen(false), menuAnchorRef);
 
   const srcDoc = useMemo(() => {
     if (kind === "svg") return wrapSvgDocument(content);
-    if (kind === "html") return ensureHtmlDocument(content);
+    if (kind === "html") return injectGenuiBridge(ensureHtmlDocument(content), bridgeNonceRef.current, readHostGenuiTheme());
     return "";
   }, [content, kind]);
 
@@ -645,6 +656,56 @@ export default function DetailCard({
     const svg = doc.querySelector("svg");
     return observeResizeOnFrame(svg ? [doc.body, svg] : [doc.body], resizeFrame);
   }, [srcDoc, content, isIframePreview, viewMode, frameHeight, resizeFrame]);
+
+  // GenUI 双向桥：主题下发 + 沙箱内的按钮回传一条对话指令。
+  // 高度上报（ui:resize）只做校验不透传：HTML 预览沿用固定的 HTML_PREVIEW_HEIGHT，
+  // 由 scripts/detail-card-layout-stability-test.ts 守护，避免任务切换时高度抖动。
+  useEffect(() => {
+    if (kind !== "html" || viewMode !== "preview") return;
+    const nonce = bridgeNonceRef.current;
+
+    const onMessage = (event: MessageEvent): void => {
+      const msg = parseGenuiFrameMessage(event, frameRef.current, nonce);
+      if (!msg) return;
+      if (msg.type === "ui:ready") {
+        postGenuiMessage(frameRef.current, {
+          channel: "mybuddy:genui",
+          version: 1,
+          nonce,
+          type: "host:init",
+          theme: readHostGenuiTheme(),
+        });
+        return;
+      }
+      if (msg.type === "ui:send_prompt") {
+        const now = Date.now();
+        if (now - lastPromptAtRef.current < GENUI_PROMPT_COOLDOWN_MS) return;
+        lastPromptAtRef.current = now;
+        void useAppStore.getState().sendMessage(msg.text);
+      }
+      // ui:resize：内容高度已由 clampGenuiHeight 校验过，这里不改变外层高度。
+    };
+
+    const observer = new MutationObserver(() => {
+      postGenuiMessage(frameRef.current, {
+        channel: "mybuddy:genui",
+        version: 1,
+        nonce,
+        type: "host:theme_change",
+        theme: readHostGenuiTheme(),
+      });
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "data-theme"],
+    });
+
+    window.addEventListener("message", onMessage);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      observer.disconnect();
+    };
+  }, [kind, viewMode]);
 
   // 自动登记产物（幂等）：仅 HTML/SVG/Canvas 进产物索引，markdown 不登记为画布
   useEffect(() => {

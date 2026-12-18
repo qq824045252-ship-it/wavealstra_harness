@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import { discoveryUrl, type DiscoveryItem } from "../../shared/dots-discovery";
 import { DOTS_TASK_ID } from "../../shared/dots";
+import { encodeDotsCardMarker, stripDotsCardMarker, type DotsResidentCard } from "../../shared/dots-resident-card";
 import type { DotsTodoRef } from "../../shared/todo-domain";
 import type { DotsProactiveOutcome } from "../agent/durable/DurableDotsProactive";
 import { saveDotsBrief, type DotsResidentSource } from "./DotsWorkspace";
@@ -16,6 +17,8 @@ export interface DotsProactiveNotice {
   link?: { label: string; href: string };
   /** 跟催待办时携带的引用；普通提醒没有。 */
   todo?: DotsTodoRef;
+  /** 常驻能力给的固定卡片：随正文一起落库，历史消息没有它时照旧渲染 Markdown。 */
+  card?: DotsResidentCard;
 }
 
 const escapeMarkdown = (text: string) => text.replace(/[\\`*_{}\[\]<>()#+.!|~]/g, "\\$&");
@@ -32,7 +35,7 @@ function parseTodoRef(raw: string | null | undefined): DotsTodoRef | undefined {
   }
 }
 
-/** 提醒 → 对话正文：标题加粗、链接成行、末尾补站内去向（有的话）。 */
+/** 提醒 → 对话正文：标题加粗、链接成行、末尾补站内去向（有的话），最后挂卡片负载。 */
 export function renderDotsProactiveNotice(notice: DotsProactiveNotice) {
   const title = "**" + escapeMarkdown(notice.title.replace(/\s+/g, " ")) + "**";
   const links = notice.items?.flatMap(item => {
@@ -43,7 +46,9 @@ export function renderDotsProactiveNotice(notice: DotsProactiveNotice) {
       + (item.summary ? " — " + escapeMarkdown(item.summary.replace(/\s+/g, " ")) : "")];
   }) ?? [];
   const sections = links.length ? [notice.intro && escapeMarkdown(notice.intro), links.join("\n")] : [escapeMarkdown(notice.body)];
-  return [title, ...sections, internalLink(notice.link)].filter(Boolean).join("\n\n");
+  const markdown = [title, ...sections, internalLink(notice.link)].filter(Boolean).join("\n\n");
+  // 卡片是隐藏标记：进对话历史即可渲染，旧消息/导出仍是一段普通 Markdown。
+  return notice.card ? markdown + encodeDotsCardMarker(notice.card) : markdown;
 }
 
 /**
@@ -135,7 +140,8 @@ export class DotsProactiveDelivery {
         .all(Date.now()) as { delivery_key: string; source: DotsResidentSource; text: string; workspace: string; queued_at: number }[];
       for (const row of archives) {
         if (!current()) return;
-        try { saveDotsBrief(row.workspace, row.source, row.delivery_key, row.text, row.queued_at); }
+        // 落盘简报是纯 Markdown：隐藏卡片标记不外泄。
+        try { saveDotsBrief(row.workspace, row.source, row.delivery_key, stripDotsCardMarker(row.text), row.queued_at); }
         catch {
           this.db.prepare("UPDATE dots_proactive_delivery SET archive_retry_at=? WHERE delivery_key=?")
             .run(Date.now() + 60_000, row.delivery_key);

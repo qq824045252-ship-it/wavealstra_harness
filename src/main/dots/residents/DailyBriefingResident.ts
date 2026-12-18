@@ -1,4 +1,5 @@
 import type { DotsDailyBriefingSettings } from "../../../shared/dots-residents";
+import type { DotsBriefingCardData, DotsBriefingSection } from "../../../shared/dots-resident-card";
 import type { DotsResidentSelfTestOutcome } from "../DotsResidentRegistry";
 
 export type BriefingSection = "schedule" | "todos" | "mail" | "engineering" | "feeds" | "focus";
@@ -149,7 +150,8 @@ export class DailyBriefingResident {
       morningAt: settings.morningAt, eveningAt: settings.eveningAt };
   }
 
-  async runCycle(signal: AbortSignal, deliver: (notice: { key: string; title: string; body: string; source: "Briefing" }) => void): Promise<void> {
+  async runCycle(signal: AbortSignal, deliver: (notice: { key: string; title: string; body: string; source: "Briefing";
+    card?: DotsBriefingCardData }) => void): Promise<void> {
     const settings = this.dependencies.settings();
     if (!settings?.enabled) return;
     signal.throwIfAborted();
@@ -163,6 +165,34 @@ export class DailyBriefingResident {
     const result = await this.collect();
     this.sent.set(key, new Date(this.now()).toISOString());
     deliver({ key, source: "Briefing", title: kind === "morning" ? "Dots · 早报" : "Dots · 晚间复盘",
-      body: this.render(result, kind) });
+      body: this.render(result, kind),
+      card: {
+        kind: "briefing",
+        period: kind,
+        title: kind === "morning" ? "Dots · 早报" : "Dots · 晚间复盘",
+        dayLabel: time.toLocaleDateString(),
+        ...briefingCardContent(result),
+      } });
   }
+}
+
+/** 简报正文 → 卡片的分节与摘要：同一份聚合结果，不重新取数。 */
+function briefingCardContent(result: BriefingResult): Pick<DotsBriefingCardData, "highlights" | "sections"> {
+  const failed = result.status.filter(item => !item.ok);
+  const sections: DotsBriefingSection[] = sectionOrder
+    .map(section => {
+      const lines = result.lines
+        .filter(line => line.section === section)
+        // 一个源可能回多行；卡片一项一行，长句不折行。
+        .flatMap(line => line.text.split("\n"))
+        .map(line => line.trim())
+        .filter(Boolean);
+      return { heading: sectionTitle[section], lines };
+    })
+    .filter(section => section.lines.length > 0);
+  const highlights = [
+    `${result.status.length} 个来源 · ${failed.length ? `${failed.length} 个本次没取到` : "全部成功"}`,
+    ...sections.slice(0, 3).map(section => `${section.heading}：${section.lines[0]!.slice(0, 60)}`),
+  ];
+  return { highlights, sections };
 }

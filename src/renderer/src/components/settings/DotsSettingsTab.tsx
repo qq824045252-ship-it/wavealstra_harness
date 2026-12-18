@@ -21,7 +21,7 @@ import "./DotsSettingsTab.css";
 import "./Memory.css";
 
 const sections = ["调度", "提示词", "模型与记忆", "读取额度", "跟进与空间", "工作目录", "工具与操作", "常驻能力"] as const;
-// 16 项常驻能力分四组：分组按钮 + 组内条目，避免在一条长列表里翻找。
+// 7 项常驻能力分四组：分组按钮 + 组内条目，避免在一条长列表里翻找。
 const residentGroups = [
   { id: "info", label: "信息与天气", items: ["天气"] },
   { id: "dev", label: "研发与运维", items: ["GitHub", "工作区卫生"] },

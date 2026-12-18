@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { statfs } from "node:fs/promises";
 import type { DotsRepoEntry, DotsWorkspaceHygieneSettings } from "../../../shared/dots-residents";
+import type { DotsWorkspaceHygieneCardData } from "../../../shared/dots-resident-card";
 import type { DotsResidentSelfTestOutcome } from "../DotsResidentRegistry";
 
 /** `git status --porcelain -b` 的解析结果：分支、脏文件数、领先远端的 commit 数。 */
@@ -127,7 +128,8 @@ export class WorkspaceHygieneResident {
       checks, samples };
   }
 
-  async runCycle(signal: AbortSignal, deliver: (notice: { key: string; title: string; body: string; source: "WorkspaceHygiene" }) => void): Promise<void> {
+  async runCycle(signal: AbortSignal, deliver: (notice: { key: string; title: string; body: string; source: "WorkspaceHygiene";
+    card?: DotsWorkspaceHygieneCardData }) => void): Promise<void> {
     const settings = this.dependencies.settings();
     if (!settings?.enabled || !settings.repos.length) return;
     const day = new Date(this.now()).toISOString().slice(0, 10);
@@ -141,7 +143,20 @@ export class WorkspaceHygieneResident {
       if (this.alerted.has(key)) continue;
       this.alerted.add(key);
       deliver({ key, source: "WorkspaceHygiene", title: `Dots · 工作区 · ${state.name}`,
-        body: `${state.branch}：${state.problems.join("；")}。` });
+        body: `${state.branch}：${state.problems.join("；")}。`,
+        card: {
+          kind: "workspace_hygiene",
+          repoName: state.name,
+          branch: state.branch,
+          ...(state.dirty > 0 ? { dirtyCount: state.dirty } : {}),
+          ...(state.ahead > 0 ? { aheadCount: state.ahead } : {}),
+          // 磁盘余量告急要比未推送严重：前者会直接搞坏下一次构建。
+          problems: state.problems.map(problem => ({
+            label: problem,
+            detail: "",
+            severity: problem.includes("磁盘") ? "bad" : "warn",
+          })),
+        } });
     }
   }
 }

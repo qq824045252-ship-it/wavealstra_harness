@@ -1,4 +1,5 @@
 import type { ChatMessage } from "@/types";
+import { stripDotsCardMarker } from "@shared/dots-resident-card";
 
 export interface ExportTaskMarkdownInput {
   title: string;
@@ -30,7 +31,8 @@ function extractCleanBlocks(message: ChatMessage): { sections: string[]; files: 
     // Strip internal reasoning and raw tool-call execution noise.
     if (block.type === "thinking" || block.type === "tool") continue;
     if (block.type === "text") {
-      const trimmed = block.text?.trim();
+      // 导出是给人读的 Markdown：常驻卡片的隐藏标记不进文件。
+      const trimmed = stripDotsCardMarker(block.text ?? "").trim();
       if (trimmed) sections.push(trimmed);
     } else if (block.type === "callout") {
       const title = block.title?.trim();

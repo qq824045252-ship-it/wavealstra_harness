@@ -1,5 +1,6 @@
 import { UiIcon } from "@mybuddy/shared/icons";
 import { DOTS_TASK_ID } from "@shared/dots";
+import { stripDotsCardMarker } from "@shared/dots-resident-card";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { readReplyCitations } from "@shared/chat-reply-content";
@@ -156,7 +157,7 @@ function attachmentLabel(att: Attachment): string {
   return parts[parts.length - 1] || src;
 }
 
-/** 复制内容：优先最终答复的 Markdown 原文（不含思考过程）；无最终答复时退回时间线正文 */
+/** 复制内容：优先最终答复的 Markdown 原文（不含思考过程）；无最终答复时退回时间线正文。 */
 function assistantCopyText(message: ChatMessage): string {
   const hasStructuredInteraction = (message.interactions?.length ?? 0) > 0;
   const finalText = (message.finalBlocks ?? [])
@@ -164,17 +165,18 @@ function assistantCopyText(message: ChatMessage): string {
     .map((b) => hasStructuredInteraction ? requestUserInputDisplayText(b.text, false) : b.text)
     .join("\n")
     .trim();
-  if (finalText) return finalText;
+  // Dots 常驻卡片的隐藏标记不进粘贴板/输入框：用户要的是正文。
+  if (finalText) return stripDotsCardMarker(finalText);
   // 思考文本 inline 规范化，不依赖外部函数
   const normalize = (t: string): string => {
     if (!t) return t;
     return t.replace(/\s+/gu, " ").trim();
   };
-  return (message.blocks ?? [])
+  return stripDotsCardMarker((message.blocks ?? [])
     .filter((b) => b.type === "text" || b.type === "thinking")
     .map((b) => (b.type === "thinking" ? normalize(b.text) : b.text))
     .join("\n")
-    .trim();
+    .trim());
 }
 
 function literalDotsJson(text: string | undefined): string | undefined {

@@ -8,6 +8,7 @@ import { canonicalSearchUrl } from "../capabilities/web-access/search-aggregatio
 import { atomicWriteJson } from "../task/TaskExecutionWorkspace";
 import { readDotsRss, type RssEntry, type RssValidators } from "./DotsRss";
 import type { DotsProactiveNotice } from "./DotsProactiveDelivery";
+import type { DotsRssCardData } from "../../shared/dots-resident-card";
 
 const minute = 60_000;
 const day = 86_400_000;
@@ -278,7 +279,16 @@ export class DotsDiscovery {
       // 与 Dream 同口径：正文带上标题和简短摘要，落进 dots_todos 与通知时能直接看出讲了什么，
       // 不再只有「发现 N 条新内容」这一行。
       body: `发现 ${state.queue.length} 条新内容。\n`
-        + items.slice(0, 4).map(item => item.title + (item.summary ? " · " + item.summary.slice(0, 120) : "")).join("\n") });
+        + items.slice(0, 4).map(item => item.title + (item.summary ? " · " + item.summary.slice(0, 120) : "")).join("\n"),
+      // 卡片链接过同一套 discoveryUrl 校验：订阅源里的 javascript:/凭据 URL 不能进可点链接。
+      card: {
+        kind: "rss",
+        totalNew: state.queue.length,
+        entries: items.slice(0, 6).flatMap(item => {
+          const url = discoveryUrl(item.url, feed.url);
+          return url ? [{ title: item.title, source: feed.name, url, ...(item.summary ? { summary: item.summary.slice(0, 120) } : {}) }] : [];
+        }),
+      } satisfies DotsRssCardData });
     this.save(key, { ...state, queue: [] });
   }
 

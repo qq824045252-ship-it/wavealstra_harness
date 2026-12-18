@@ -32,6 +32,8 @@ import DetailCard, {
   isRenderableCanvasCode,
 } from "./DetailCard";
 import CalloutBlock from "./CalloutBlock";
+import { DotsMessageBody } from "../dots/DotsMessageBody";
+import { hasDotsCardMarker } from "@shared/dots-resident-card";
 
 interface Props {
   block: MessageBlock;
@@ -126,11 +128,16 @@ function MessageBlockView({
 
       // 统一 ChatMarkdown：streaming ↔ settled 同一 renderer/同一 DOM 模型，
       // 不再「流式纯文本 div → settled react-markdown 全量重建」。
+      // Dots 主动提醒带隐藏卡片标记时改走固定卡片（历史消息无标记照旧走 Markdown）。
       return (
         <div key={index} className={className}>
-          <Suspense fallback={<span className="md-chat-fallback">{block.text}</span>}>
-            <ChatMarkdown text={block.text} streaming={Boolean(streaming)} replySources={replySources} />
-          </Suspense>
+          {hasDotsCardMarker(block.text) ? (
+            <DotsMessageBody text={block.text} streaming={streaming} replySources={replySources} />
+          ) : (
+            <Suspense fallback={<span className="md-chat-fallback">{block.text}</span>}>
+              <ChatMarkdown text={block.text} streaming={Boolean(streaming)} replySources={replySources} />
+            </Suspense>
+          )}
         </div>
       );
     }

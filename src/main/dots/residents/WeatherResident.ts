@@ -1,4 +1,5 @@
 import type { DotsWeatherCity, DotsWeatherSettings } from "../../../shared/dots-residents";
+import type { DotsWeatherCardData, DotsWeatherCondition } from "../../../shared/dots-resident-card";
 import type { DotsResidentSelfTestOutcome } from "../DotsResidentRegistry";
 
 /** 一次城市天气快照（Open-Meteo 当前 + 逐时 + 当日极值）。 */
@@ -8,6 +9,7 @@ export interface WeatherSnapshot {
   apparentC: number;
   condition: string;
   precipitationChance: number;
+  humidityPct: number;
   windKmh: number;
   highC: number;
   lowC: number;
@@ -86,7 +88,7 @@ export class WeatherResident {
     if (cached && this.now() - cached.at < CACHE_MS) return cached.snapshot;
     const { latitude, longitude } = await this.coordinates(city, signal);
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}`
-      + "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,precipitation_probability"
+      + "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,precipitation_probability,relative_humidity_2m"
       + "&hourly=temperature_2m,precipitation_probability,wind_speed_10m"
       + "&daily=temperature_2m_max,temperature_2m_min&forecast_days=2&timezone=auto";
     const body = object(await this.fetchJson()(url, signal));
@@ -103,6 +105,7 @@ export class WeatherResident {
       apparentC: numberOr(current.apparent_temperature, numberOr(current.temperature_2m, 0)),
       condition: weatherLabel(numberOr(current.weather_code, -1)),
       precipitationChance: numberOr(current.precipitation_probability, numberOr(precipitation[0], 0)),
+      humidityPct: numberOr(current.relative_humidity_2m, 0),
       windKmh: numberOr(current.wind_speed_10m, numberOr(winds[0], 0)),
       highC: numberOr(list(daily.temperature_2m_max)[0], numberOr(temperatures[0], 0)),
       lowC: numberOr(list(daily.temperature_2m_min)[0], numberOr(temperatures[0], 0)),
@@ -200,9 +203,11 @@ export class WeatherResident {
   }
 
   /** 后台巡检：命中阈值且当天未推过的，交给 DotsProactiveDelivery。 */
-  async runCycle(signal: AbortSignal, deliver: (notice: { key: string; title: string; body: string; source: "Weather" }) => void): Promise<void> {
+  async runCycle(signal: AbortSignal, deliver: (notice: { key: string; title: string; body: string; source: "Weather";
+    card?: DotsWeatherCardData }) => void): Promise<void> {
     const settings = this.dependencies.settings();
     if (!settings?.enabled || !settings.cities.length) return;
+    const thresholds = settings.thresholds;
     const nowDate = new Date(this.now());
     const day = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, "0")}-${String(nowDate.getDate()).padStart(2, "0")}`;
     for (const city of settings.cities) {
@@ -218,12 +223,54 @@ export class WeatherResident {
       if (!fresh.length) continue;
       for (const alert of fresh) this.alerted.add(`weather:${city.id}:${alert.kind}:${day}`);
       const kinds = fresh.map(alert => alert.kind).sort().join("+");
+      const clock = new Date(this.now()).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
       deliver({
         key: `weather:${city.id}:${kinds}:${day}`,
         source: "Weather",
         title: `Dots · 天气 · ${city.name}`,
         body: `${fresh.map(alert => `· ${alert.headline}`).join("\n")}。\n${summary}`,
+        card: {
+          kind: "weather",
+          city: city.name,
+          condition: weatherConditionKey(snapshot.condition),
+          conditionLabel: snapshot.condition,
+          tempC: snapshot.currentC,
+          feelsLikeC: snapshot.apparentC,
+          humidityPct: snapshot.humidityPct,
+          windKmh: snapshot.windKmh,
+          updatedAt: `更新于 ${clock}`,
+          // 每 3 小时一个采样点：8 个点足够看清 24 小时的走势，又不至于把卡片拉太宽。
+          hourlyTempsC: snapshot.next24h.filter((_item, index) => index % 3 === 0).map(item => item.temperatureC),
+          alerts: fresh.map(alert => ({
+            kind: weatherAlertKind(alert.kind),
+            // 小标签只放结论，长句留在正文与通知里。
+            label: alert.headline.split("（")[0] ?? alert.headline,
+            thresholdLabel: weatherThresholdLabel(alert.kind, thresholds),
+          })),
+        },
       });
     }
   }
+}
+
+/** WMO 描述 → 卡片动效档位：全用的四档，雾/毛毛雨这类都归到最近的档。 */
+export function weatherConditionKey(condition: string): DotsWeatherCondition {
+  if (condition.includes("雪")) return "snow";
+  if (condition.includes("雷")) return "storm";
+  if (condition.includes("雾")) return "cloudy";
+  if (condition.includes("雨")) return "rain";
+  if (condition.includes("多云")) return "cloudy";
+  return "sunny";
+}
+
+const weatherAlertKind = (kind: WeatherAlert["kind"]): DotsWeatherCardData["alerts"][number]["kind"] =>
+  kind === "drop" ? "temp_drop" : kind === "rain" ? "rain_prob" : kind === "wind" ? "wind_gust" : "high_temp";
+
+/** 卡片上的阈值说明：与 alertsFor 用的是同一份阈值设置。 */
+function weatherThresholdLabel(kind: WeatherAlert["kind"], thresholds: DotsWeatherSettings["thresholds"]): string {
+  const value = kind === "drop" ? thresholds?.dropC : kind === "rain" ? thresholds?.rainChance
+    : kind === "wind" ? thresholds?.windKmh : thresholds?.highC;
+  if (typeof value !== "number") return "";
+  const unit = kind === "rain" ? "%" : kind === "wind" ? " km/h" : "°C";
+  return `阈值 ≥ ${value}${unit}`;
 }

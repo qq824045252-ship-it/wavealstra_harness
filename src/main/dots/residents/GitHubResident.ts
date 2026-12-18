@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { safeStorage } from "electron";
 import type { DotsGitHubRepo, DotsGitHubSettings, DotsGitHubWatch } from "../../../shared/dots-residents";
+import type { DotsGitHubCardData, DotsGitHubItem } from "../../../shared/dots-resident-card";
 import type { DotsGitHubRepoSummary, DotsGitHubTokenSource, DotsGitHubTokenState } from "../../../shared/dots-github-auth";
 import type { DiscoveryItem } from "../../../shared/dots-discovery";
 import type { DotsResidentSelfTestOutcome } from "../DotsResidentRegistry";
@@ -32,6 +33,7 @@ export interface GitHubNotice {
   source: "GitHub";
   intro?: string;
   items?: DiscoveryItem[];
+  card?: DotsGitHubCardData;
 }
 
 export interface GitHubEvent {
@@ -296,9 +298,40 @@ export class GitHubResident {
         source: "GitHub", title: `Dots · GitHub · ${repo.repo}`, body, intro,
         items: shown.flatMap(item => item.url
           ? [{ title: item.title, url: item.url, ...(item.note ? { summary: item.note } : {}) }]
-          : []) });
+          : []),
+        card: {
+          kind: "github",
+          repo: repo.repo,
+          intro,
+          items: shown.map(item => {
+            const kind = githubCardKind(item.kind);
+            return {
+              kind,
+              title: item.title,
+              ...(item.note ? { subtitle: item.note } : {}),
+              status: githubCardStatus(kind),
+              ...(item.url ? { url: item.url } : {}),
+            };
+          }),
+        } });
     }
   }
+}
+
+/** 卡片行类型：比通知多分出 Issue 与 @提及，其余与监听项同名。 */
+function githubCardKind(kind: DotsGitHubWatch): DotsGitHubItem["kind"] {
+  if (kind === "ci") return "ci_failed";
+  if (kind === "releases") return "release";
+  if (kind === "prs") return "pr";
+  if (kind === "issues") return "issue";
+  return "mention";
+}
+
+/** CI 失败是实打实要处理的，Issue/@提及只是待看，发布与 PR 算正常动静。 */
+function githubCardStatus(kind: DotsGitHubItem["kind"]): DotsGitHubItem["status"] {
+  if (kind === "ci_failed") return "bad";
+  if (kind === "issue" || kind === "mention") return "warn";
+  return "ok";
 }
 
 /** `3 个新版本、1 条新 Issue。`：一句话说清这次一共有什么动静。 */

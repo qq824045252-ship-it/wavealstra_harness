@@ -1,5 +1,6 @@
 import type { DotsRenewalSettings } from "../../../shared/dots-residents";
 import type { DotsRenewalCategory, DotsRenewalCycle, DotsRenewalDto } from "../../../shared/dots-renewals";
+import type { DotsExpiryLedgerCardData } from "../../../shared/dots-resident-card";
 import type Database from "better-sqlite3";
 import type { DotsResidentSelfTestOutcome } from "../DotsResidentRegistry";
 
@@ -28,6 +29,9 @@ export interface RenewalStore {
 const label: Record<RenewalCategory, string> = {
   subscription: "订阅", domain: "域名", document: "证件", contract: "合同",
 };
+
+/** 卡片里的周期说明：一次性项不写，避免“每月”／“每年”之外的噪声。 */
+const cycleLabels: Record<RenewalCycle, string> = { none: "", monthly: "每月", yearly: "每年" };
 
 const day = 86_400_000;
 
@@ -173,12 +177,23 @@ export class RenewalExpiryResident {
       dueAt: row.dueAt, daysLeft: Math.ceil((row.dueAt - now) / day), cycle: row.cycle, amount: row.amount })) };
   }
 
-  async runCycle(signal: AbortSignal, deliver: (notice: { key: string; title: string; body: string; source: "Renewal" }) => void): Promise<void> {
+  async runCycle(signal: AbortSignal, deliver: (notice: { key: string; title: string; body: string; source: "Renewal";
+    card?: DotsExpiryLedgerCardData }) => void): Promise<void> {
     const settings = this.dependencies.settings();
     if (!settings?.enabled) return;
     signal.throwIfAborted();
     const due = this.due();
     if (!due.length) return;
+    // 卡片列整本临近台账（最多 6 条），不只看本条：一条提醒里就能看完今天该续什么。
+    const ledgerItems = due.slice(0, 6).map(item => ({
+      id: item.row.id,
+      title: item.row.title,
+      categoryLabel: label[item.row.category],
+      dueDateLabel: new Date(item.row.dueAt).toLocaleDateString(),
+      daysLeft: item.daysLeft,
+      ...(item.row.amount ? { amountCny: item.row.amount } : {}),
+      cycleLabel: cycleLabels[item.row.cycle],
+    }));
     for (const item of due) {
       const notified = item.row.notifiedStage ? `${item.row.notifiedStage},${item.stage}` : String(item.stage);
       this.dependencies.store.markNotified(item.row.id, notified);
@@ -188,7 +203,8 @@ export class RenewalExpiryResident {
       deliver({ key: `renewal:${item.row.id}:${item.stage}`, source: "Renewal",
         title: `Dots · 到期提醒 · ${item.row.title}`,
         body: `${label[item.row.category]} · ${new Date(item.row.dueAt).toLocaleDateString()} 到期，还剩 ${item.daysLeft} 天`
-          + `${item.row.amount ? `（¥${item.row.amount}）` : ""}。` });
+          + `${item.row.amount ? `（¥${item.row.amount}）` : ""}。`,
+        card: { kind: "expiry_ledger", items: ledgerItems } });
     }
   }
 }

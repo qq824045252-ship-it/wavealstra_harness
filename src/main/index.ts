@@ -7,6 +7,7 @@ import { SavedArtifactActions } from "./artifact/SavedArtifactActions";
 import { resolveArtifactSystemOpenTarget } from "./artifact/ArtifactSystemOpen";
 import { WindowsNotificationActivation } from "./platform/notification-activation";
 import { SavedArtifactIpc } from "../shared/saved-artifact";
+import type { DotsResidentCard } from "../shared/dots-resident-card";
 import { savedArtifactPreviewService } from "./artifact/SavedArtifactPreview";
 import { ResidentLifecycle, RESIDENT_HOST_ARGUMENT } from "./host/ResidentLifecycle";
 import { isMainAppWindowRequest } from "./AppWindowIpc";
@@ -1253,9 +1254,12 @@ function registerIpc(): void {
       | "GitHub" | "Imap" | "MeetingPrep" | "WaitingFor" | "Renewal" | "ImDigest"
       | "Briefing";
     /** 常驻能力可以给对话更好的素材：intro 是结论，items 渲染成可点的一行一条。 */
-    intro?: string; items?: DiscoveryItem[] }) => {
+    intro?: string; items?: DiscoveryItem[];
+    /** 常驻能力自带的固定卡片负载（天气/GitHub/卫生/RSS/台账/专注/简报）。 */
+    card?: DotsResidentCard }) => {
     dotsProactiveDelivery?.post({ key: notice.key, source: notice.source, title: notice.title, body: notice.body,
-      ...(notice.intro ? { intro: notice.intro } : {}), ...(notice.items?.length ? { items: notice.items } : {}) });
+      ...(notice.intro ? { intro: notice.intro } : {}), ...(notice.items?.length ? { items: notice.items } : {}),
+      ...(notice.card ? { card: notice.card } : {}) });
     notificationService.publish({ type: "automation.completed", level: "info", title: notice.title, body: notice.body,
       sourceType: "automation", sourceId: "dots-resident", taskId: DOTS_TASK_ID, dedupeKey: notice.key });
   };
