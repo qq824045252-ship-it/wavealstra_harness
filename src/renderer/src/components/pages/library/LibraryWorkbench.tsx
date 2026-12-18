@@ -18,6 +18,7 @@ import LibraryDocumentView from "./LibraryDocumentView";
 import LargeLibraryFileView from "./LargeLibraryFileView";
 import { LIBRARY_INLINE_FILE_MAX_BYTES } from "@shared/library-ipc";
 import ScopedLibraryDialog, { type ScopedLibraryCompose } from "./ScopedLibraryDialog";
+import LightweightSelect from "@/components/common/LightweightSelect";
 import type { ScopedLibraryManagerProps } from "./ScopedLibraryManager";
 import "./notes-workbench.css";
 import { MaterialDeepSearch, MaterialRetrievalRow } from "./MaterialRetrievalControls";
@@ -83,7 +84,7 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
   const [collapsed, setCollapsed] = useState(false);
   const [narrowView, setNarrowView] = useState<"folders" | "list">("list");
   const [focus, setFocus] = useState(false);
-  const [compact, setCompact] = useState(() => (localStorage.getItem("notes-list-density") ?? (desktop ? "compact" : "normal")) === "compact");
+  const [compact, setCompact] = useState(() => localStorage.getItem("notes-list-density") === "compact");
   const [closedFolders, setClosedFolders] = useState(restored?.closedFolders ?? new Set<string>());
   const workbench = useRef<HTMLElement>(null);
   const desktopFolders = useRef<HTMLDivElement>(null);
@@ -157,7 +158,7 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
 
   const reload = useCallback(async () => {
     const ticket = ++loadId.current;
-    const next = await access.snapshot();
+    const next = await access.summary();
     if (!alive.current || ticket !== loadId.current) return;
     const hidden = hiddenLibraryCollectionIds(next.collections);
     setSnapshot(next);
@@ -306,9 +307,19 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
     void run(async () => {
       await flush();
       const target = await access.destination(location);
-      const item = await access.createItem(target, "markdown", "未命名笔记", "");
+      const item = await access.createItem(target, "markdown", "", "");
       setLocation(target); setSelected({ id: item.id }); setView(target.collectionId ? "folder" : "all");
       setQuery(""); setMulti(false); setChecked(new Set());
+    });
+  };
+  /** 随手记：不需标题、不需选文件夹，点开直接写。幂等——每个空间只有一篇。 */
+  const openScratchpad = (): void => {
+    const spaceId = location.spaceId;
+    if (!spaceId) return;
+    void run(async () => {
+      await flush();
+      const item = await access.ensureScratchpad(spaceId);
+      setLocation({ spaceId, collectionId: null }); setView("all"); setQuery(""); setSelected({ id: item.id });
     });
   };
   const importNotes = (paths?: string[]): void => {
@@ -404,7 +415,7 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
     });
   };
 
-  const visible = (view === "trash" ? trash.filter((item) => isVisibleLibraryFile(item, hiddenFolders)) : shownSnapshot?.items ?? []).filter((item) => {
+  const visible = useMemo(() => (view === "trash" ? trash.filter((item) => isVisibleLibraryFile(item, hiddenFolders)) : shownSnapshot?.items ?? []).filter((item) => {
     if (view === "trash") return !effectiveQuery || item.title.toLowerCase().includes(effectiveQuery.toLowerCase());
     if (location.spaceId && item.spaceId !== location.spaceId) return false;
     if (view === "favorites" && !item.favorite) return false;
@@ -413,10 +424,14 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
       && !(effectiveQuery && item.collectionId && folderIds?.has(item.collectionId))) return false;
     return !effectiveQuery || (searchResults?.key === searchKey && searchResults.ids?.has(item.id));
   }).sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
-    || (sort === "title" ? a.title.localeCompare(b.title, "zh-CN") : sort === "created" ? b.createdAt - a.createdAt : b.updatedAt - a.updatedAt));
-  const spaceItems = shownSnapshot?.items.filter((item) => !location.spaceId || item.spaceId === location.spaceId) ?? [];
-  const tags = [...new Set(spaceItems.flatMap((item) => item.tags ?? []))].sort((a, b) => a.localeCompare(b, "zh-CN"));
-  const folders = shownSnapshot?.collections.filter((folder) => folder.spaceId === location.spaceId) ?? [];
+    || (sort === "title" ? a.title.localeCompare(b.title, "zh-CN") : sort === "created" ? b.createdAt - a.createdAt : b.updatedAt - a.updatedAt)),
+  [view, trash, hiddenFolders, shownSnapshot, effectiveQuery, location.spaceId, location.collectionId, folderIds, searchResults, searchKey, sort, tag]);
+  const spaceItems = useMemo(() => shownSnapshot?.items.filter((item) => !location.spaceId || item.spaceId === location.spaceId) ?? [],
+    [shownSnapshot, location.spaceId]);
+  const tags = useMemo(() => [...new Set(spaceItems.flatMap((item) => item.tags ?? []))].sort((a, b) => a.localeCompare(b, "zh-CN")),
+    [spaceItems]);
+  const folders = useMemo(() => shownSnapshot?.collections.filter((folder) => folder.spaceId === location.spaceId) ?? [],
+    [shownSnapshot, location.spaceId]);
   const dialogOpen = Boolean(compose || confirmTrash || confirmFolder || editingTags || moveIds);
   useBlockNativeSurfaces(dialogOpen);
 
@@ -488,6 +503,10 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
         {current.pinned ? "取消置顶" : "置顶"}</button>
       <button type="button" onClick={() => void run(async () => { await access.favorite(current.id, !current.favorite); })}>{current.favorite ? "取消收藏" : "收藏"}</button>
       <button type="button" onClick={rememberAsTodo}>记成待办</button>
+      {current.scratchpad && !isReadOnly && <button type="button" onClick={() => void run(async () => {
+        const item = await access.splitScratchpad(current.id);
+        setSelected({ id: item.id }); setNotice("已拆成独立笔记，随手记已清空");
+      })}>拆成独立笔记</button>}
       <button type="button" onClick={() => setMoveIds([current.id])}>移动到文件夹</button>
       {activeTaskId && <button type="button" onClick={() => void run(async () => { await access.attach(current.id, activeTaskId, false); setNotice("已附加到当前任务"); })}>附加到任务</button>}
       <button type="button" onClick={() => setConfirmTrash([current.id])}>移入回收站</button>
@@ -536,10 +555,12 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
   const allNotesDrop = (event: React.DragEvent): void => drop(event, { ...location, collectionId: null });
   const allNotes = (): void => go("all", { ...location, collectionId: null });
   const foldersAndTags = <>
-    {snapshot && snapshot.spaces.length > 1 && <select aria-label="资料位置" value={location.spaceId ?? ""}
-      onChange={(event) => go("all", { spaceId: event.target.value, collectionId: null })}>
-      {snapshot.spaces.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}
-    </select>}
+    {snapshot && snapshot.spaces.length > 1 && <LightweightSelect ariaLabel="资料位置" value={location.spaceId ?? ""}
+      onChange={(next) => go("all", { spaceId: next, collectionId: null })} title="资料位置"
+      options={snapshot.spaces.map((space) => ({ value: space.id, label: space.name }))} />}
+    {!isReadOnly && location.spaceId && (desktop
+      ? <DesktopSectionRow active={current?.scratchpad === true} icon={<ScratchpadMark />} onClick={openScratchpad} title="随手记：不需要标题，打开就写">随手记</DesktopSectionRow>
+      : <button type="button" data-selected={current?.scratchpad === true} onClick={openScratchpad}><ScratchpadMark />随手记</button>)}
     {desktop ? <>
       <DesktopSectionRow active={view === "all"} icon={<IconFile size={15} />} onClick={allNotes}
         onDragOver={dragOver} onDrop={allNotesDrop}>全部笔记</DesktopSectionRow>
@@ -605,7 +626,6 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
           onClick={() => { setCollapsed(false); setNarrowView(narrowView === "folders" ? "list" : "folders"); }}>
           {narrowView === "folders" ? "返回笔记列表" : "查看文件夹"}
         </button>}
-        {!isReadOnly && <button type="button" className="notes-primary" disabled={busy} onClick={createNote} title="Ctrl+N"><IconPlus size={14} />新建笔记</button>}
         {view !== "todo" && fileMenu}
         <NotesMenu label="视图">
           {desktop && <>
@@ -644,8 +664,8 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
           {snapshot && scope.type !== "personal" && view !== "trash" && <MaterialDeepSearch key={searchKey} request={deepRequest} onOpen={openEvidenceItem} />}
           <header className="notes-list-header">
             <div><strong>{effectiveQuery ? "常规检索结果" : currentName}</strong> <span className="notes-muted">{visible.length}</span></div>
-            <select aria-label="列表排序" value={sort} onChange={(event) => setSort(event.target.value as Sort)}>
-              <option value="updated">最近编辑</option><option value="created">创建时间</option><option value="title">标题</option></select>
+            <LightweightSelect ariaLabel="列表排序" value={sort} onChange={(next) => setSort(next as Sort)}
+              options={[{ value: "updated", label: "最近编辑" }, { value: "created", label: "创建时间" }, { value: "title", label: "标题" }]} />
             {!isReadOnly && view !== "trash" && <button type="button" aria-pressed={multi} onClick={() => { setMulti(!multi); setChecked(new Set()); }}>多选</button>}
           </header>
           {multi && <div className="notes-batch">
@@ -671,10 +691,11 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
               }}>
               {multi && <input type="checkbox" aria-label={"选中 " + item.title} checked={checked.has(item.id)} onChange={() => toggleCheck(item.id)} />}
               <button type="button" className="notes-list-item" onClick={() => view === "trash" ? undefined : multi ? toggleCheck(item.id) : openItem(item.id)}>
-                <span title={item.title}>{item.pinned && <span title="置顶">⌃ </span>}{item.favorite && <span title="收藏">★ </span>}{item.title}</span>
-                <small>{new Date(view === "trash" ? item.trashedAt ?? item.updatedAt : item.updatedAt).toLocaleDateString()}
-                  {item.kind !== "markdown" ? " · " + item.filename.split(".").at(-1)?.toUpperCase() : ""}
-                  {item.tags?.length ? " · " + item.tags.join(" · ") : ""}</small>
+                <span className="notes-row-title" title={item.title}>{item.pinned && <PinMark />}{item.favorite && <StarMark />}{noteDisplayTitle(item)}</span>
+                {item.excerpt && <small className="notes-row-excerpt">{item.excerpt}</small>}
+                <small className="notes-row-meta"><span>{new Date(view === "trash" ? item.trashedAt ?? item.updatedAt : item.updatedAt).toLocaleDateString()}</span>
+                  {item.kind !== "markdown" ? <span>{item.filename.split(".").at(-1)?.toUpperCase()}</span> : null}
+                  {item.tags?.map((entry) => <span className="notes-row-tag" key={entry}>#{entry}</span>)}</small>
               </button>
               {view === "trash" && <button type="button" disabled={busy}
                 onClick={() => batch(async (ids) => { await access.note({ type: "restore", owner: scope, ids }); setNotice("已恢复"); }, [item.id])}>恢复</button>}
@@ -757,4 +778,32 @@ export default function LibraryWorkbench(props: ScopedLibraryManagerProps): Reac
 function storedWidth(key: string, fallback: number, low: number, high: number): number {
   const raw = localStorage.getItem(key);
   return raw && Number.isFinite(Number(raw)) ? Math.max(low, Math.min(high, Number(raw))) : fallback;
+}
+
+/** 后端给留空标题的笔记补的是占位名；列表显示时回退到正文首行前 30 字。 */
+const PLACEHOLDER_TITLES = new Set(["", "未命名笔记", "无标题"]);
+function noteDisplayTitle(item: LibraryItemDto): string {
+  if (!PLACEHOLDER_TITLES.has(item.title.trim())) return item.title;
+  const first = (item.excerpt ?? "").split(/\r?\n/u).map((line) => line.trim()).find((line) => line.length > 0);
+  if (!first) return item.title.trim() || "无标题";
+  return [...first].slice(0, 30).join("");
+}
+
+/** 行内极简 SVG：置顶/收藏/随手记共用同一线宽，不引入彩色角标。 */
+function RowMark({ children }: { children: React.ReactNode }): React.JSX.Element {
+  return <svg className="notes-row-mark" viewBox="0 0 16 16" width={12} height={12} aria-hidden="true" focusable="false"
+    fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">{children}</svg>;
+}
+function PinMark(): React.JSX.Element {
+  return <RowMark><path d="M10.6 2.4 13.6 5.4" /><path d="M11.8 4.6 6.9 9.5" /><path d="M6.9 9.5 3 13.4" /></RowMark>;
+}
+function StarMark(): React.JSX.Element {
+  return <RowMark><path d="M8 2.6 9.7 6.2 13.4 6.7 10.7 9.3 11.4 13 8 11.2 4.6 13 5.3 9.3 2.6 6.7 6.3 6.2z" /></RowMark>;
+}
+/** 随手记图标：一张纸上写半行字，不加彩色徽标。 */
+function ScratchpadMark(): React.JSX.Element {
+  return <svg viewBox="0 0 16 16" width={15} height={15} aria-hidden="true" focusable="false"
+    fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M3.4 2.6h9.2v10.8H3.4z" /><path d="M5.6 6.2h4.8" /><path d="M5.6 9.2h3.2" />
+  </svg>;
 }

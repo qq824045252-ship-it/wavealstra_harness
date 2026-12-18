@@ -8,6 +8,7 @@ import { providedReplySources, replyToolSources } from "@shared/chat-reply-sourc
 import type { Attachment, ChatMessage } from "@/types";
 import type { Artifact } from "@/types";
 import { clockTime, nonEmptyFinalTextBlocks, useAppStore } from "@/store/appStore";
+import { ScopedLibraryOperations } from "@/lib/scopedLibraryOperations";
 import { allowsDotsProseLayout, layoutDotsProse } from "@/lib/dotsReplyLayout";
 import { ChatReplyOutline } from "./ChatReplyOutline";
 import { DotsDeliveryLink } from "./DotsResult";
@@ -522,6 +523,24 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
   });
   const [copyState, setCopyState] = useState<CopyState>("idle");
   const copyTimerRef = useRef<number | null>(null);
+  /** 对话 → 笔记：拿本条消息正文落一篇个人范围的笔记，并留下对话回链。 */
+  const [noteState, setNoteState] = useState<"idle" | "busy" | "done" | "failed">("idle");
+  const noteTimerRef = useRef<number | null>(null);
+  const receiveAsNote = (body: string): void => {
+    if (noteState === "busy" || !body.trim()) return;
+    const api = window.api?.library;
+    if (!api) return;
+    setNoteState("busy");
+    const access = new ScopedLibraryOperations(() => api, { type: "personal" });
+    void access.createItem({ spaceId: "", collectionId: null }, "markdown", "", body, {
+      taskId: taskId ?? useAppStore.getState().activeTaskId ?? "",
+      messageId: message.id,
+      title: currentTask?.title || "当前对话",
+    }).then(() => { setNoteState("done"); }, () => { setNoteState("failed"); }).finally(() => {
+      if (noteTimerRef.current !== null) window.clearTimeout(noteTimerRef.current);
+      noteTimerRef.current = window.setTimeout(() => setNoteState("idle"), COPY_FEEDBACK_MS);
+    });
+  };
 
   useEffect(
     () => () => {
@@ -704,6 +723,11 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
                         },
                       ]
                     : []),
+                  {
+                    label: noteState === "busy" ? "正在收到笔记…" : noteState === "done" ? "已收到笔记"
+                      : noteState === "failed" ? "没收到，重试" : "收到笔记",
+                    onClick: () => receiveAsNote(text),
+                  },
                   {
                     label: "复制全文",
                     onClick: () => {

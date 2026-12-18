@@ -1,11 +1,21 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
-import { LIBRARY_TITLE_MAX_CHARS, type LibraryItemDto, type LibraryVersionDto } from "@shared/library-ipc";
+import { LIBRARY_TITLE_MAX_CHARS, type LibraryChatRef, type LibraryItemDto, type LibraryVersionDto } from "@shared/library-ipc";
 import type { LibraryUnsavedGuard } from "@/lib/scopedLibrary";
 import type { ScopedLibraryOperations } from "@/lib/scopedLibraryOperations";
 import { hasMathDelimiter } from "@/lib/markdownPluginsLazy";
 import { useLibraryDocumentEditor } from "./useLibraryDocumentEditor";
 import NotesMenu from "./NotesMenu";
 import ScopedLibraryMarkdown from "./ScopedLibraryMarkdown";
+import LightweightSelect from "@/components/common/LightweightSelect";
+import { useAppStore } from "@/store/appStore";
+
+/** 空笔记的起手式：3 行纯 Markdown 骨架，不留一句说明。 */
+const STARTERS = [
+  { label: "决策留痕", text: "## 决策\n\n- 结论：\n- 理由：\n- 谁拍板：\n" },
+  { label: "踩坑记录", text: "## 踩坑\n\n- 现象：\n- 原因：\n- 正确的做法：\n" },
+  { label: "今日跟进", text: "## 跟进\n\n- 已完成：\n- 卡点：\n- 下一步：\n" },
+] as const;
+
 
 const NoteEditor = lazy(() => import("./NoteEditor"));
 const PdfPreview = lazy(() => import("@/components/artifact/PdfViewer"));
@@ -112,6 +122,12 @@ export default function NoteDocument(props: Props): React.JSX.Element {
         {!access.readOnly && <button type="button" title="Ctrl+S" disabled={!editor.dirty || editor.saving}
           onClick={() => void editor.save().catch(onError)}>{editor.savePaused ? "重试保存" : "保存"}</button>}
         <button type="button" onClick={() => setHistoryOpen((open) => !open)}>版本历史</button>
+        {item.scratchpad && !access.readOnly && <button type="button" title="在正文末尾插入当前时间"
+          onClick={() => {
+            const stamp = new Date().toLocaleString();
+            const body = editor.draft.replace(/\s*$/u, "");
+            editor.setDraft(`${body}${body ? "\n\n" : ""}## ${stamp}\n`);
+          }}>插入时间</button>}
         <NotesMenu label="导出">
           {(["markdown", "html", "pdf"] as const).map((format) => <button key={format} disabled={exporting} type="button"
             onClick={() => void exportNote(format)}>{format === "markdown" ? "Markdown" : format.toUpperCase()}</button>)}
@@ -126,14 +142,17 @@ export default function NoteDocument(props: Props): React.JSX.Element {
       <time dateTime={new Date(item.clipSource.capturedAt).toISOString()}>{new Date(item.clipSource.capturedAt).toLocaleString()}</time>
       {Boolean(item.clipSource.failedImages?.length) && <span>{item.clipSource.failedImages!.length} 张图片未保存到本地</span>}
     </div>}
+    {item.chatRef && <div className="note-source note-source--chat">
+      <button type="button" onClick={() => openConversation(item.chatRef!)}>来自对话 · {item.chatRef.title} ↗</button>
+    </div>}
     {historyOpen ? <div className="note-history">
       <div className="note-history-bar">
-        <label>版本 <select aria-label="历史版本" value={selectedVersion ?? ""} onChange={(event) => setSelectedVersion(Number(event.target.value))}>
-          <option value="" disabled>选择版本</option>
-          {selectedVersion !== undefined && !versions?.some((entry) => entry.version === selectedVersion) &&
-            <option value={selectedVersion}>版本 {selectedVersion}</option>}
-          {versions?.map((entry) => <option key={entry.id} value={entry.version}>{entry.version} · {new Date(entry.createdAt).toLocaleString()}</option>)}
-        </select></label>
+        <label>版本 <LightweightSelect ariaLabel="历史版本" value={selectedVersion === undefined ? "" : String(selectedVersion)}
+          onChange={(next) => setSelectedVersion(Number(next))} options={[
+            ...(selectedVersion !== undefined && !versions?.some((entry) => entry.version === selectedVersion)
+              ? [{ value: String(selectedVersion), label: `版本 ${selectedVersion}` }] : []),
+            ...(versions ?? []).map((entry) => ({ value: String(entry.version), label: `${entry.version} · ${new Date(entry.createdAt).toLocaleString()}` })),
+          ]} /></label>
         <button aria-pressed={comparison} type="button" onClick={() => setComparison((value) => !value)}>与当前比较</button>
         <button type="button" disabled={!historyText} onClick={() =>
           void navigator.clipboard.writeText("mybuddy-library://local/" + item.id + "/?rev=" + selectedVersion).catch(onError)}>复制版本链接</button>
@@ -147,8 +166,14 @@ export default function NoteDocument(props: Props): React.JSX.Element {
           : <ScopedLibraryMarkdown content={historyText.content} itemId={item.id} access={access}
             onOpenItem={onOpenItem} onError={onError} notes revision={selectedVersion} />
           : <div className="note-status">{versions?.length === 0 ? "已有修改在保存后会显示为版本。" : "正在读取历史版本…"}</div>}
-    </div> : <Suspense fallback={<div className="note-status" role="status">正在打开编辑器…</div>}><NoteEditor itemId={item.id} access={access} content={editor.draft} onChange={editor.setDraft}
-      onOpenItem={onOpenItem} onError={onError} /></Suspense>}
+    </div> : <>
+      <Suspense fallback={<div className="note-status" role="status">正在打开编辑器…</div>}><NoteEditor itemId={item.id} access={access} content={editor.draft} onChange={editor.setDraft}
+        onOpenItem={onOpenItem} onError={onError} /></Suspense>
+      {!access.readOnly && !editor.draft.trim() && <div className="note-starters" aria-label="起手式">
+        {STARTERS.map((starter) => <button key={starter.label} type="button"
+          onClick={() => editor.setDraft(starter.text)}>{starter.label}</button>)}
+      </div>}
+    </>}
   </article>;
 }
 
@@ -181,4 +206,12 @@ export function NoteAttachmentPreview({ item, access }: { item: LibraryItemDto; 
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** 对话回链：走 setPage/setActiveTask 这两个既有动作，别直接改 store 字段。 */
+function openConversation(ref: LibraryChatRef): void {
+  const state = useAppStore.getState();
+  if (state.settingsOpen) state.setSettingsOpen(false);
+  state.setActiveTask(ref.taskId, undefined, { revealInSidebar: true });
+  state.setPage("chat");
 }
