@@ -3,6 +3,7 @@ import { DOTS_TASK_ID, isDotsAutomaticInput, type DotsDelegation, type DotsLiveR
 import type { Artifact, ChatMessage } from "@/types";
 import { useAppStore } from "@/store/appStore";
 import { isQuietDotsReply } from "@/lib/botMessagePresentation";
+import { pendingDotsRetryQuestions } from "@/lib/dotsQuestionPending";
 const ChatMarkdown = lazy(() => import("./ChatMarkdown"));
 import { DotsDeliveryFiles, DotsResult } from "./DotsResult";
 import MessageItem from "./MessageItem";
@@ -436,6 +437,8 @@ export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRe
   visibleArtifacts: Artifact[];
   toolFocusMessageId?: string;
 }) {
+  /** 最新的 Dots 重试确认提问：提问之后再出现用户消息，就当作已经回答过。 */
+  const retryQuestions = pendingDotsRetryQuestions(messages);
   return (
     <PrependScrollAnchor
       readingKey={readingKey}
@@ -452,11 +455,12 @@ export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRe
         {rows.map((row, index) => {
           const message = row.message;
           const delivery = taskId === DOTS_TASK_ID ? message.dotsDelivery : undefined;
+          const pendingQuestion = retryQuestions.has(message.id);
           return (
             <div key={row.key} id={`msg-${message.id}`} role="listitem" aria-posinset={index + 1} aria-setsize={rows.length}>
               {row.progress ? <DotsProgressHistory entries={row.progress} /> : <>
                 {!row.hideMessage && <MessageItem message={message} taskId={taskId} sourceQuestion={row.sourceQuestion}
-                  dotsDeliveryKey={row.deliveryKey} deliveryQuestion={row.deliveryQuestion}
+                  dotsDeliveryKey={row.deliveryKey} deliveryQuestion={row.deliveryQuestion} pendingQuestion={pendingQuestion}
                   deliveryFiles={delivery && delivery.artifacts.length > 0 ? <DotsDeliveryFiles row={delivery} /> : undefined}
                   artifacts={artifacts} visibleArtifacts={visibleArtifacts}
                   focusTool={toolFocusMessageId === message.id} />}

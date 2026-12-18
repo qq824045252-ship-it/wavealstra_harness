@@ -10,6 +10,7 @@ import { clockTime, nonEmptyFinalTextBlocks, useAppStore } from "@/store/appStor
 import { allowsDotsProseLayout, layoutDotsProse } from "@/lib/dotsReplyLayout";
 import { ChatReplyOutline } from "./ChatReplyOutline";
 import { DotsDeliveryLink } from "./DotsResult";
+import { DotsRetryApproval } from "./DotsRetryApproval";
 import DotsTodoCard from "./DotsTodoCard";
 import { stripInjectedUserPromptTail, userPromptDisplayText } from "@shared/user-prompt-display";
 import { EXTERNAL_AGENT_ERROR_LABELS, isExternalAgentBudgetStopReason } from "@shared/external-agent";
@@ -54,6 +55,8 @@ interface Props {
   deliveryQuestion?: ChatMessage;
   deliveryFiles?: React.ReactNode;
   dotsDeliveryKey?: string;
+  /** 这一条 Dots 提问还在等用户回答：给出可点的回答入口，而不是只留文字。 */
+  pendingQuestion?: boolean;
   /** Only task chat supplies a local image scope; Gateway/BTW must not inherit activeTaskId. */
   taskId?: string;
   artifacts?: Artifact[];
@@ -475,7 +478,7 @@ function TaskReferenceNotice({
 }
 
 function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, deliveryFiles, dotsDeliveryKey,
-  artifacts = EMPTY_ARTIFACTS, visibleArtifacts, btw = false, gatewayStatus, focusTool }: Props): React.JSX.Element {
+  artifacts = EMPTY_ARTIFACTS, visibleArtifacts, btw = false, gatewayStatus, focusTool, pendingQuestion = false }: Props): React.JSX.Element {
   const replyBody = useRef<HTMLDivElement>(null);
   const dotsWorkerReply = !btw && message.finalAssistantReply && sourceQuestion?.inputRequestId?.startsWith("dots-input-");
   const workerFinals = dotsWorkerReply && !message.streaming ? nonEmptyFinalTextBlocks(message.finalBlocks) : [];
@@ -499,6 +502,12 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
   const isGeneral = useAppStore((s) => s.tasks.find(t => t.id === taskId)?.welcomeMode === "general");
   const regenerateMessage = useAppStore((s) => s.regenerateMessage);
   const continueExternalAgent = useAppStore((s) => s.continueExternalAgent);
+  /** 回答提问就是发一条用户消息：主进程按同一条授权路径处理，历史里也看得到用户原话。 */
+  const answerDotsQuestion = useCallback((text: string) => {
+    const state = useAppStore.getState();
+    if (!taskId || state.activeTaskId !== taskId) throw new Error("请回到 Dots 会话后再回答这个问题。");
+    return state.sendMessage(text);
+  }, [taskId]);
   const deleteUserMessage = useAppStore((s) => s.deleteUserMessage);
   const createBranchFromMessage = useAppStore((s) => s.createBranchFromMessage);
   const conversationBranchEnabled = useAppStore((s) => s.conversationBranchEnabled);
@@ -891,6 +900,9 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
           {artifactCount > 0 && (
             <ArtifactChipRow ids={chipIds} allArtifacts={chipSource} />
           )}
+
+          {!btw && pendingQuestion && message.dotsDelivery?.kind === "question"
+            && <DotsRetryApproval send={answerDotsQuestion} />}
 
           {/* 跟催消息自带待办引用时，给一排可直接操作的按钮，不用切到待办页。 */}
           {message.dotsTodo && <DotsTodoCard todo={message.dotsTodo} />}
