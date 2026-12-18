@@ -1,4 +1,5 @@
 import type { ArtifactKind } from "@/types";
+import { classifyArtifactExtension } from "@shared/artifact-extensions";
 
 /** 默认工作空间根（无任务 cwd 时的回退） */
 export const MOCK_WORKSPACE_ROOT = "C:\\Users\\servi\\Desktop\\mybuddy";
@@ -58,6 +59,11 @@ export function inferArtifactKind(name: string, content: string): ArtifactKind {
   if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) return "xlsx";
   if (lower.endsWith(".pptx")) return "pptx";
   if (lower.endsWith(".drawio")) return "drawio";
+  // 二进制办公 / CAD / 3D：落到「交给系统默认程序打开」的桶里，绝不能按 Markdown 或源码预览。
+  // renderer 的 ArtifactKind 目前用 docx（办公二进制）与 cad（CAD/3D）当这两个桶。
+  const category = classifyArtifactExtension(name);
+  if (category === "office") return "docx";
+  if (category === "cad" || category === "model3d") return "cad";
   if (lower.endsWith(".svg")) return "svg";
   if (lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".gif") || lower.endsWith(".webp") || lower.endsWith(".avif") || lower.endsWith(".bmp") || lower.endsWith(".ico")) {
     return "image";

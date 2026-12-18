@@ -3312,7 +3312,6 @@ export class AgentService {
         // GenUI 卡片规范是导航技能目录里的独立技能文件：目录本身已是 skill root
         // （含 SKILL.md 时不再向下递归），所以要按文件路径单独登记。
         join(builtinSkillsRoot, MYBUDDY_GUIDE_SKILL_ID, "genui-visual.md"),
-        join(builtinSkillsRoot, "pstack", "skills"),
       ],
       (skill) => this.learnedSkillVisibleInContext(skill, identity),
       { botId: identity.botId },

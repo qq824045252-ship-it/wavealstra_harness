@@ -22,6 +22,7 @@ import {
 } from "../workspace/WorkspaceService";
 import { artifactImageUrl } from "../../shared/artifact-ipc";
 import { chatUploadName } from "../../shared/chat-upload";
+import { isLocalOpenArtifactFile } from "../../shared/artifact-extensions";
 import {
   isPathInsideOrEqual,
   MANIFEST_FILENAME,
@@ -719,7 +720,7 @@ export class ArtifactService {
     let failed = 0;
     for (const item of legacy) {
       try {
-        const kind = normalizeLegacyKind(item.kind);
+        const kind = normalizeLegacyKind(item.kind, item.name);
         const path = item.path?.trim();
         if (path && existsSync(path)) {
           const p = path.replace(/\\/g, "/");
@@ -1056,7 +1057,7 @@ export interface LegacyArtifactInput {
 }
 
 /** renderer ArtifactKind（含 table/docx/xlsx/pptx）→ Domain ArtifactKind */
-function normalizeLegacyKind(kind: string): ArtifactDescriptor["kind"] {
+function normalizeLegacyKind(kind: string, name?: string): ArtifactDescriptor["kind"] {
   switch (kind) {
     case "markdown":
     case "code":
@@ -1072,8 +1073,13 @@ function normalizeLegacyKind(kind: string): ArtifactDescriptor["kind"] {
     case "pptx":
     case "drawio":
       return "office";
+    case "cad":
+      return "cad";
     case "table":
-    default:
       return "markdown";
+    default:
+      // 旧数据源可能把 .doc/.csv/.dwg/.stl 记成 markdown：按扩展名把它们归到 office，
+      // 否则二进制产物会被 Markdown 预览器当成文本打开，显示一堆乱码。
+      return name && isLocalOpenArtifactFile(name) ? "office" : "markdown";
   }
 }

@@ -261,8 +261,6 @@ function verifyPackagedApp(appDir, options = {}) {
   const targetPlatform = options.platform ?? platformFromAppDir(appDir);
   facts.platform = targetPlatform;
   if (!fs.existsSync(path.join(resources, "builtin-skills", "mybuddy", "SKILL.md"))) fail("Missing MyBuddy navigation skill");
-  if (!fs.existsSync(path.join(resources, "builtin-skills", "pstack", "skills", "poteto-mode", "SKILL.md"))) fail("Missing builtin pstack skill pack");
-  if (!fs.existsSync(path.join(resources, "builtin-skills", "pstack", "docs", "harness", "mybuddy.md"))) fail("Missing builtin pstack MyBuddy adapter");
   for (const name of ["package.json", "mybuddy.agent.js"]) {
     if (!fs.existsSync(path.join(resources, "magpie-agent-mybuddy", name))) {
       fail(`missing bundled Magpie agent plugin: ${name}`);

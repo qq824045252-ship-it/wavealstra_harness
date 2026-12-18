@@ -168,7 +168,6 @@
     "test:external-write-grant": "esbuild scripts/external-write-grant-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/external-write-grant-test.cjs --external:better-sqlite3 && node scripts/test-guard.mjs out/tests/external-write-grant-test.cjs",
     "test:external-write-ui": "esbuild scripts/external-write-ui-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/external-write-ui-test.cjs --alias:@=./src/renderer/src --alias:@shared=./src/shared && node scripts/test-guard.mjs out/tests/external-write-ui-test.cjs",
     "test:runtime-skill-loader": "esbuild --log-override:impossible-typeof=silent scripts/runtime-skill-loader-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/runtime-skill-loader-test.mjs --alias:electron=./scripts/arch-electron-stub.ts && node scripts/test-guard.mjs out/tests/runtime-skill-loader-test.mjs",
-    "test:pstack-mybuddy-harness": "esbuild --log-override:impossible-typeof=silent scripts/pstack-mybuddy-harness-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/pstack-mybuddy-harness-test.mjs --alias:electron=./scripts/arch-electron-stub.ts && node scripts/test-guard.mjs out/tests/pstack-mybuddy-harness-test.mjs",
     "test:gateway-conversation": "esbuild --log-override:impossible-typeof=silent scripts/gateway-conversation-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/gateway-conversation-test.mjs --alias:electron=./scripts/arch-electron-stub.ts && node scripts/test-guard.mjs out/tests/gateway-conversation-test.mjs",
     "test:workspace-files-sort-desktop": "node scripts/workspace-files-sort-desktop-test.cjs",
     "test:workspace-files-sort": "esbuild scripts/workspace-files-sort-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/workspace-files-sort-test.mjs && node scripts/test-guard.mjs out/tests/workspace-files-sort-test.mjs",
@@ -209,6 +208,7 @@
     "test:artifact-cross-ref": "esbuild scripts/artifact-cross-ref-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/artifact-cross-ref-test.cjs --external:better-sqlite3 --external:electron && node scripts/test-guard.mjs out/tests/artifact-cross-ref-test.cjs",
     "test:artifact-provenance": "esbuild scripts/artifact-provenance-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/artifact-provenance-test.cjs --external:better-sqlite3 --external:electron && node scripts/test-guard.mjs out/tests/artifact-provenance-test.cjs",
     "test:artifact-system-open": "esbuild scripts/artifact-system-open-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/artifact-system-open-test.cjs --external:better-sqlite3 && node scripts/test-guard.mjs out/tests/artifact-system-open-test.cjs",
+    "test:artifact-extensions": "esbuild scripts/artifact-extensions-test.ts --bundle --platform=node --format=cjs --alias:@=./src/renderer/src --alias:@shared=./src/shared --outfile=out/tests/artifact-extensions-test.cjs && node scripts/test-guard.mjs out/tests/artifact-extensions-test.cjs",
     "test:web-page-answer-runtime": "node scripts/test-guard.mjs scripts/web-page-answer-runtime-test.mjs",
     "test:web-page-answer-runtime:live": "node scripts/test-guard.mjs scripts/web-page-answer-runtime-test.mjs --live",
     "test:web-access-extract-runtime": "node scripts/test-guard.mjs scripts/web-access-extract-runtime-test.mjs",
@@ -714,10 +714,6 @@
       {
         "from": "builtin-skills/mybuddy",
         "to": "builtin-skills/mybuddy"
-      },
-      {
-        "from": "builtin-skills/pstack",
-        "to": "builtin-skills/pstack"
       },
       {
         "from": "vendor/canban-review",

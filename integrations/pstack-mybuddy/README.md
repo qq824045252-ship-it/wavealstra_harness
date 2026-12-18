@@ -1,14 +1,16 @@
 # pstack MyBuddy harness
 
-MyBuddy ships the official `cursor/plugins/pstack` pack as pure skills under
-[`builtin-skills/pstack/`](../../builtin-skills/pstack/). `AgentService` mounts
-`builtin-skills/pstack/skills` alongside the built-in `mybuddy` guide, so the 59 shipped
-official skills (35 commands + 24 principles) are available without a Tag or Cursor runtime.
+The official `cursor/plugins/pstack` pack now lives in the user's plugin directory
+(`~/.mybuddy/plugins/skills/`, docs under `~/.mybuddy/plugins/pstack/`) instead of the
+application bundle, so upgrading MyBuddy does not overwrite it and the pack stays
+editable. `AgentService` keeps mounting only the built-in `mybuddy` guide; the 59
+official skills (35 commands + 24 principles) load as ordinary external skills, without
+a Tag or Cursor runtime.
 `make-bot-ui` is intentionally excluded because it depends on Cursor Routines/webhooks that MyBuddy does not provide.
 
 - Official source: `https://github.com/cursor/plugins/tree/21fd23b108e61ccfbc99f48a07a3168dbec8e052/pstack`
 - pstack version: `0.15.51` (MIT, Lauren Tan)
-- Adapter source: [`ADAPTER.md`](./ADAPTER.md) → copied to `builtin-skills/pstack/docs/harness/mybuddy.md`
+- Adapter source: [`ADAPTER.md`](./ADAPTER.md) → installed as `~/.mybuddy/plugins/pstack/docs/harness/mybuddy.md`
 - Cursor-term coverage list: [`cursor-terms.json`](./cursor-terms.json)
 
 ## What the adapter changes
@@ -32,19 +34,9 @@ official skills (35 commands + 24 principles) are available without a Tag or Cur
 
 ## Regenerate
 
-From a checkout of `cursor/plugins` at the pinned commit:
-
-```bash
-node scripts/generate-pstack-mybuddy-harness.mjs \
-  --source /path/to/cursor-plugins/pstack \
-  --commit 21fd23b108e61ccfbc99f48a07a3168dbec8e052
-```
-
-Then verify:
-
-```bash
-pnpm test:pstack-mybuddy-harness
-```
-
-The generated tree is included in `package.json#extraResources` and checked by
-`scripts/verify-packaged-app.cjs`.
+The generator (`scripts/generate-pstack-mybuddy-harness.mjs`) and its self-test
+(`test:pstack-mybuddy-harness`) were removed together with the in-repo tree: the pack is
+no longer shipped in `package.json#extraResources`, so nothing in the packaged app needs
+to be verified. To refresh the skills, regenerate them from a checkout of `cursor/plugins`
+at the pinned commit into `~/.mybuddy/plugins/skills/` and keep `ADAPTER.md` as the
+reference for the Cursor → MyBuddy mapping.
