@@ -796,7 +796,7 @@
       "allowToChangeInstallationDirectory": true
     },
     "linux": {
-      "icon": "build/icon.png",
+      "icon": "build/icon-512.png",
       "category": "Utility",
       "synopsis": "MyBuddy desktop agent",
       "maintainer": "vivion",
