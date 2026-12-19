@@ -361,15 +361,18 @@ export class AppSettingsStore {
     const stamp = settingsFileStamp(path);
     const cached = settingsSnapshot;
     if (cached && cached.path === path && cached.stamp === stamp) return { ...cached.settings };
-    const settings = this.loadFromDisk(path);
-    settingsSnapshot = { path, stamp, settings };
-    return { ...settings };
+    const loaded = this.loadFromDisk(path);
+    // 仅解析成功（或确认文件缺失）才缓存；损坏回退不缓存并清空快照，
+    // 避免 Windows 同一时钟滴答内 stamp 相同导致后续损坏轮换被缓存跳过。
+    if (loaded.cacheable) settingsSnapshot = { path, stamp, settings: loaded.settings };
+    else settingsSnapshot = null;
+    return { ...loaded.settings };
   }
 
   /** 冷路径：仅在 settings.json 的 (mtime,size) 变化后才执行。 */
-  private loadFromDisk(path: string): AppSettings {
+  private loadFromDisk(path: string): { settings: AppSettings; cacheable: boolean } {
     this.recoverStaleTmp(path);
-    if (!existsSync(path)) return { ...DEFAULTS };
+    if (!existsSync(path)) return { settings: { ...DEFAULTS }, cacheable: true };
     try {
       const raw = JSON.parse(readFileSync(path, "utf-8")) as Partial<AppSettings> & Record<string, unknown>;
       const merged = { ...DEFAULTS, ...migrateLegacyShellPreferences(raw).settings } as AppSettings;
@@ -437,7 +440,7 @@ export class AppSettingsStore {
       merged.compactionTriggerTokens = normalizeCompactionTriggerTokens(merged.compactionTriggerTokens);
       merged.compactionEngine = normalizeCompactionEngine(merged.compactionEngine);
       merged.conversationBranchEnabled = merged.conversationBranchEnabled === true;
-      return merged;
+      return { settings: merged, cacheable: true };
     } catch {
       // 损坏：轮换保留最近两代损坏副本（.corrupt.bak 最新、.corrupt.bak.1 上一代，数量有界），
       // 告警后安全回退默认；绝不静默覆盖原文件 —— 后续原子写会替换损坏文件，副本可人工恢复。
@@ -461,7 +464,7 @@ export class AppSettingsStore {
       console.warn(
         `[AppSettingsStore] settings.json 解析失败，已回退默认值（损坏副本保留于 ${path}.corrupt.bak）`,
       );
-      return { ...DEFAULTS };
+      return { settings: { ...DEFAULTS }, cacheable: false };
     }
   }
 

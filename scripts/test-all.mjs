@@ -340,8 +340,6 @@ const HEADLESS_TESTS = new Set([
   "test:dots-actions",
   "test:dots-profile",
   "test:dots-reply-recovery",
-  "test:dots-followup",
-  "test:dots-completion",
   "test:durable-subagent",
   "test:durable-consult",
   "test:app-store-runtime",

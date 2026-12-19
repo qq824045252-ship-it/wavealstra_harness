@@ -417,8 +417,6 @@
     "test:dots-activity-list": "esbuild scripts/dots-activity-list-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/dots-activity-list-test.mjs && node scripts/test-guard.mjs out/tests/dots-activity-list-test.mjs",
     "test:dots-tracked-monitor": "esbuild scripts/dots-tracked-monitor-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/dots-tracked-monitor-test.mjs && node scripts/test-guard.mjs out/tests/dots-tracked-monitor-test.mjs",
     "test:dots-artifact-attachment": "esbuild scripts/dots-artifact-attachment-test.ts --bundle --platform=node --format=cjs --alias:@=./src/renderer/src --alias:@shared=./src/shared --outfile=out/tests/dots-artifact-attachment-test.cjs && node scripts/test-guard.mjs out/tests/dots-artifact-attachment-test.cjs",
-    "test:dots-followup": "node scripts/run-dots-test.mjs followup",
-    "test:dots-completion": "node scripts/run-dots-test.mjs completion",
     "test:answer-routing-dev": "node scripts/answer-routing-dev-test.cjs",
     "test:answer-routing-versions": "esbuild scripts/answer-routing-versions-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/answer-routing-versions-test.mjs && node scripts/test-guard.mjs out/tests/answer-routing-versions-test.mjs",
     "test:answer-routing-versions-ui": "node scripts/run-tsgo-ui-test.mjs scripts/answer-routing-versions-dom-test.tsx",

@@ -13,6 +13,11 @@ import {
   SubagentWorkspaceProvisionError,
 } from "../src/main/capabilities/subagent/worktree.ts";
 
+function gitOutputContainsPath(output: string, target: string): boolean {
+  const norm = (value: string) => value.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  return norm(output).includes(norm(target));
+}
+
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", ["-C", cwd, ...args], {
     encoding: "utf8", shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
@@ -210,7 +215,7 @@ setTimeout(() => process.exit(fs.existsSync(${JSON.stringify(failHook)}) ? 17 : 
     const cleanWs = await prepareSubagentWorkspace(cleanupOptions);
     assert.equal(cleanWs.kind, "worktree");
     if (cleanWs.kind !== "worktree") throw new Error("Expected clean worktree");
-    assert.ok(git(cleanupRepo, "worktree", "list").includes(cleanWs.root));
+    assert.ok(gitOutputContainsPath(git(cleanupRepo, "worktree", "list"), cleanWs.root));
     assert.ok(git(cleanupRepo, "branch", "--list", cleanWs.branch).includes(cleanWs.branch));
     const cleanRemoved = await cleanupSubagentWorktree(cleanWs);
     assert.equal(cleanRemoved.removedRoot, true);

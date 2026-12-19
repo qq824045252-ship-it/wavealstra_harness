@@ -22,7 +22,7 @@ const before = compileProjection(original), after = compileProjection(current);
 const node = id => ({ kind: 'task', id, title: id });
 const tree = [node('task'), node('unknown')];
 const first = { id: 'task', title: 'First', status: 'in_progress', doneAckedAt: 0, messages: [] };
-const args = tasks => [tree, [], tasks, [], [], [], {}, {}];
+const args = tasks => [tree, [], tasks, [], [], [], [], [], {}, {}];
 const firstRows = after(...args([first]));
 assert.equal(firstRows.length, 1);
 assert.equal(firstRows[0].task, first);

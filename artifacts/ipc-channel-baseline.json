@@ -1,8 +1,8 @@
 {
   "scope": "src/main/**",
-  "mainRegistrations": 463,
-  "allRegistrations": 485,
-  "uniqueChannels": 463,
+  "mainRegistrations": 453,
+  "allRegistrations": 475,
+  "uniqueChannels": 453,
   "channels": [
     "agent:abort",
     "agent:abortCompaction",
@@ -183,13 +183,6 @@
     "captureMode:exit",
     "captureMode:startInspect",
     "captureMode:stopInspect",
-    "codeReview:decide",
-    "codeReview:detail",
-    "codeReview:gitDetail",
-    "codeReview:gitList",
-    "codeReview:gitRefs",
-    "codeReview:list",
-    "codeReview:pendingCount",
     "conversation-runtime:cancel-interaction",
     "conversation-runtime:respond-interaction",
     "conversation-runtime:snapshot",
@@ -319,6 +312,7 @@
     "library:deleteSpace",
     "library:detachFromTask",
     "library:ensureOwnedSpace",
+    "library:ensureScratchpad",
     "library:favorite",
     "library:getItem",
     "library:importFile",
@@ -334,16 +328,19 @@
     "library:renameCollection",
     "library:renameSpace",
     "library:saveArtifact",
+    "library:scopeSummary",
     "library:scopedDeepSearch",
     "library:search",
     "library:showInFolder",
     "library:snapshot",
+    "library:splitScratchpad",
     "library:updateItem",
     "library:writeContent",
     "material-retrieval:get-scope",
     "material-retrieval:get-settings",
     "material-retrieval:set-scope",
     "material-retrieval:set-settings",
+    "material-retrieval:test",
     "mcp:authComplete",
     "mcp:authStart",
     "mcp:connect",
@@ -430,13 +427,6 @@
     "subagent:steer",
     "subagent:steer-receipts",
     "subagent:transcript",
-    "terminal:close",
-    "terminal:input",
-    "terminal:open",
-    "terminal:prepareHerdr",
-    "terminal:resize",
-    "terminal:restart",
-    "terminal:tail",
     "theme:set",
     "usage:dashboard",
     "usage:drilldown",
@@ -485,7 +475,7 @@
       {
         "channel": "artifact-domain:get",
         "entries": [
-          "src/main/index.ts:2574",
+          "src/main/index.ts:2614",
           "scripts/wave5-real-open-e2e.ts:273"
         ],
         "foreign": [
@@ -495,7 +485,7 @@
       {
         "channel": "artifact-domain:list",
         "entries": [
-          "src/main/index.ts:2578",
+          "src/main/index.ts:2618",
           "scripts/wave5-real-open-e2e.ts:269"
         ],
         "foreign": [
@@ -505,7 +495,7 @@
       {
         "channel": "artifact-domain:snapshot",
         "entries": [
-          "src/main/index.ts:2582",
+          "src/main/index.ts:2622",
           "scripts/wave5-real-open-e2e.ts:266"
         ],
         "foreign": [
@@ -515,7 +505,7 @@
       {
         "channel": "artifact-domain:register",
         "entries": [
-          "src/main/index.ts:2593",
+          "src/main/index.ts:2633",
           "scripts/wave5-real-open-e2e.ts:265"
         ],
         "foreign": [
@@ -525,7 +515,7 @@
       {
         "channel": "artifact-domain:readContent",
         "entries": [
-          "src/main/index.ts:2597",
+          "src/main/index.ts:2637",
           "scripts/wave5-real-open-e2e.ts:261"
         ],
         "foreign": [
@@ -535,7 +525,7 @@
       {
         "channel": "artifact-domain:removeTask",
         "entries": [
-          "src/main/index.ts:2602",
+          "src/main/index.ts:2642",
           "scripts/wave5-real-open-e2e.ts:276"
         ],
         "foreign": [
@@ -545,7 +535,7 @@
       {
         "channel": "artifact-domain:remove",
         "entries": [
-          "src/main/index.ts:2606",
+          "src/main/index.ts:2646",
           "scripts/wave5-real-open-e2e.ts:279"
         ],
         "foreign": [
@@ -567,41 +557,41 @@
       {
         "channel": "agent:abort",
         "entries": [
-          "src/main/index.ts:1814",
-          "scripts/browser-stop-ui-electron-test.ts:42"
+          "src/main/index.ts:1818",
+          "scripts/browser-stop-ui-electron-test.ts:40"
         ],
         "foreign": [
-          "scripts/browser-stop-ui-electron-test.ts:42"
+          "scripts/browser-stop-ui-electron-test.ts:40"
         ]
       },
       {
         "channel": "agent:getAppSettings",
         "entries": [
-          "src/main/index.ts:1970",
-          "scripts/browser-stop-ui-electron-test.ts:41"
+          "src/main/index.ts:1965",
+          "scripts/browser-stop-ui-electron-test.ts:39"
         ],
         "foreign": [
-          "scripts/browser-stop-ui-electron-test.ts:41"
+          "scripts/browser-stop-ui-electron-test.ts:39"
         ]
       },
       {
         "channel": "agent:loadTaskHistory",
         "entries": [
-          "src/main/index.ts:2067",
-          "scripts/browser-stop-ui-electron-test.ts:43"
+          "src/main/index.ts:2062",
+          "scripts/browser-stop-ui-electron-test.ts:41"
         ],
         "foreign": [
-          "scripts/browser-stop-ui-electron-test.ts:43"
+          "scripts/browser-stop-ui-electron-test.ts:41"
         ]
       },
       {
         "channel": "agent:getModeProfile",
         "entries": [
-          "src/main/index.ts:2120",
-          "scripts/browser-stop-ui-electron-test.ts:40"
+          "src/main/index.ts:2115",
+          "scripts/browser-stop-ui-electron-test.ts:38"
         ],
         "foreign": [
-          "scripts/browser-stop-ui-electron-test.ts:40"
+          "scripts/browser-stop-ui-electron-test.ts:38"
         ]
       }
     ]

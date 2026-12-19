@@ -330,6 +330,7 @@ function createRuntimeHarness() {
     },
     agent: {
       onEvent: channels.agent.subscribe,
+      onExpertsChanged: () => () => {},
       listModels: async () => [],
       listSkills: async () => [],
       listMarketSkills: async () => [],
@@ -373,6 +374,7 @@ function createRuntimeHarness() {
         permissionMode: "default",
         selection: EMPTY_SELECTION,
         chatSelections: [],
+        refreshExperts: async () => {},
         applyAgentDeltaBatch: (patches: AgentDeltaPatch[]) =>
           calls.push(`batch:${patches.map((patch) => patch.delta).join("")}`),
         applyAgentPatch: (patch: AgentUiPatch) => calls.push(patch.type),
