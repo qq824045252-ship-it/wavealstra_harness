@@ -10,9 +10,11 @@ import { DOTS_TASK_ID, isDotsAutomaticInput, type DotsDelegation, type DotsReply
 import type { AgentPromptRequest, SpaceDto, TaskDto } from "../../shared/agent-ipc";
 import { limitTaskTitle } from "../../shared/task-title";
 import { assertSafeEntryName } from "../workspace/WorkspaceService";
+import { realpathSync } from "node:fs";
 import { lstat, mkdir, readdir, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { resolvedPathKey } from "../platform/paths";
+import { isGitRepositoryRoot } from "../task/GitRepository";
 import { decideDotsWorktree, isGitRepositoryDirectory } from "./DotsWorktreePolicy";
 import { normalizeTaskTargetSubdir } from "../task/TaskWorkspaceResolver";
 import { isPathInsideOrEqual } from "../task/TaskExecutionWorkspace";
@@ -31,11 +33,21 @@ export class DotsActionDelegate extends DotsActionHost {
   private resolveDelegateSpace(input: DotsActionInput): { space: SpaceDto; inferredSubdir?: string } {
     let spaceId = input.spaceId;
     let inferredSubdir = input.targetSubdir;
-    if (!spaceId && input.path && isAbsolute(input.path)) {
-      const resolved = this.resolveSpaceByPath(input.path);
-      if (resolved) {
+    const resolved = input.path && isAbsolute(input.path) ? this.resolveSpaceByPath(input.path) : undefined;
+    if (resolved) {
+      if (!spaceId) {
         spaceId = resolved.space.id;
         inferredSubdir ??= resolved.targetSubdir;
+      } else if (resolved.space.id === spaceId) {
+        inferredSubdir ??= resolved.targetSubdir;
+      } else {
+        // The model often passes both the space id and the user's pasted absolute path.
+        // Parent and inherited child spaces share the same effective root, so accept the
+        // inferred subdirectory whenever both resolve to the same workspace directory.
+        const targetRoot = this.db.resolveWorkspaceExecutionPath(this.space(spaceId).id);
+        const resolvedRoot = this.db.resolveWorkspaceExecutionPath(resolved.space.id);
+        if (targetRoot && resolvedRoot && resolvedPathKey(targetRoot) === resolvedPathKey(resolvedRoot))
+          inferredSubdir ??= resolved.targetSubdir;
       }
     }
     return { space: this.space(spaceId), ...(inferredSubdir ? { inferredSubdir } : {}) };
@@ -72,7 +84,9 @@ export class DotsActionDelegate extends DotsActionHost {
       if (!isPathInsideOrEqual(root, canonicalParent)) throw this.guard("目标子目录的上级目录通过链接逃逸出空间绑定目录");
       await mkdir(target, { recursive: true });
     }
-    if (!(await stat(target)).isDirectory()) throw this.guard(`目标子目录不是目录：${subdir}`);
+    let info: Awaited<ReturnType<typeof stat>>;
+    try { info = await stat(target); } catch { throw this.guard(`目标子目录无法访问或链接已失效：${subdir}`); }
+    if (!info.isDirectory()) throw this.guard(`目标子目录不是目录：${subdir}`);
     const canonicalTarget = await realpath(target);
     if (!isPathInsideOrEqual(root, canonicalTarget))
       throw this.guard(`目标子目录通过链接逃逸出空间绑定目录：${subdir}`);
@@ -96,10 +110,22 @@ export class DotsActionDelegate extends DotsActionHost {
     if (isDotsAutomaticInput(sourceId)) return;
     const sources = this.db.connection.prepare("SELECT source FROM dots_foreground_reads WHERE input_id=? AND source LIKE 'file:%'").pluck().all(sourceId) as string[];
     if (!sources.length) return;
+    const targetRoot = this.db.resolveWorkspaceExecutionPath(space.id);
+    let canonicalTarget: string | undefined;
+    try { canonicalTarget = targetRoot ? realpathSync(targetRoot) : undefined; } catch { canonicalTarget = undefined; }
     const owners = new Set<string>();
     for (const source of sources) {
       const resolved = this.resolveSpaceByPath(source.slice(5));
       if (!resolved) return;
+      if (resolved.space.id === space.id) return;
+      if (canonicalTarget) {
+        const ownerRoot = this.db.resolveWorkspaceExecutionPath(resolved.space.id);
+        try {
+          // Inherited child and parent share one effective workspace; reading a file there
+          // is not a cross-space handoff.
+          if (ownerRoot && realpathSync(ownerRoot) === canonicalTarget) return;
+        } catch { /* Fall through to the owner-id comparison. */ }
+      }
       owners.add(resolved.space.id);
     }
     if (owners.size !== 1 || owners.has(space.id)) return;
@@ -108,15 +134,13 @@ export class DotsActionDelegate extends DotsActionHost {
     const text = originalText ?? "";
     const names = [space.name, this.spaceBinding(space).breadcrumb.split(" / ").at(-1) ?? ""].filter(Boolean);
     if (names.some(name => text.includes(name))) return;
-    if (/(?:另一个空间|跨空间|输出到|放到|移到|写到|保存到)/u.test(text)) return;
+    if (/(?:(?:另一个|别的|其他|其它)(?:工作)?空间|跨(?:工作)?空间|换个(?:工作)?空间|(?:输出|放|移|写|保存|存)到(?:别的|其他|其它|另一个)(?:工作)?空间)/u.test(text)) return;
     throw this.guard(`本轮前台读取的文件都属于空间「${evidenceSpace?.name ?? evidenceSpaceId}」，但委派目标是「${space.name}」，且用户原话没有提到目标空间或跨空间输出意图。请核对是否看 A 派 B。`);
   }
 
   private answerAcpPermission(target: TaskDto, input: DotsActionInput, sourceId: string, originalText?: string) {
     if (!target.externalAgentPin || !this.core.externalAgent) return undefined;
-    const runtime = this.core.externalAgent as typeof this.core.externalAgent & {
-      resolvePermission?: (request: { runId: string; toolCallId: string; optionId: string }) => { ok: boolean; message: string };
-    };
+    const runtime = this.core.externalAgent;
     if (typeof runtime.resolvePermission !== "function") return undefined;
     const pending = runtime.active(target.id).flatMap(run => run.pendingPermissions.map(permission => ({ runId: run.runId, ...permission })));
     if (!pending.length) return undefined;
@@ -129,8 +153,9 @@ export class DotsActionDelegate extends DotsActionHost {
     const normalized = (value: string) => value.normalize("NFKC").trim();
     let option = chosen.options.find(candidate => candidate.optionId === reply || normalized(candidate.name) === reply || candidate.kind === reply);
     if (!option) {
-      const allow = /^(?:允许|同意|可以|确认|是|yes|true|ok)$/iu.test(reply);
-      const deny = /^(?:拒绝|不同意|不允许|取消|否|no|false)$/iu.test(reply);
+      const cleaned = reply.replace(/[。.!！?？~～]+$/u, "").replace(/[，,、\s]+$/u, "").trim();
+      const allow = /^(?:(?:好的|好|嗯|那|行|请)[，,、\s]*)?(?:允许|同意|可以|确认|是|yes|true|ok)(?:[，,、\s]*(?:继续|执行|批准|授权|吧|的|了))*$/iu.test(cleaned);
+      const deny = /^(?:(?:好的|好|嗯|那|行|请)[，,、\s]*)?(?:拒绝|不同意|不允许|不可以|取消|否|no|false)(?:[，,、\s]*(?:继续|执行|停止|吧|的|了))*$/iu.test(cleaned);
       if (allow) option = chosen.options.find(candidate => candidate.kind.startsWith("allow_once")) ?? chosen.options.find(candidate => candidate.kind.startsWith("allow"));
       if (deny) option = chosen.options.find(candidate => candidate.kind.startsWith("reject_once")) ?? chosen.options.find(candidate => candidate.kind.startsWith("reject"));
     }
@@ -760,7 +785,7 @@ export class DotsActionDelegate extends DotsActionHost {
     const writeScopeTask = this.db.getTask(task.id) ?? task;
     if (writeScopeTask.targetSubdir) {
       const spaceRoot = this.db.resolveWorkspaceExecutionPath(writeScopeTask.spaceId ?? null, { requireExisting: true });
-      if (spaceRoot && isGitRepositoryDirectory(spaceRoot)) {
+      if (spaceRoot && isGitRepositoryRoot(spaceRoot)) {
         instructions.push(`本次修改与产物范围限定在相对目录：${writeScopeTask.targetSubdir}（位于工作空间根目录下）。不要修改该目录之外的文件。`);
       }
     }

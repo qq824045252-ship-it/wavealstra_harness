@@ -1,7 +1,7 @@
 import type { AppDatabase } from "../db/AppDatabase";
 import { realpathSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
-import { findGitRepositoryRoot } from "../task/GitRepository";
+import { isGitRepositoryRoot } from "../task/GitRepository";
 
 export type DotsRouteMetric =
   | "dots.route.direct_vs_delegate"
@@ -26,7 +26,7 @@ export function recordDotsOutOfScopeWrites(db: AppDatabase, taskId: string, task
   try {
     const task = db.getTask(taskId);
     if (!task?.targetSubdir) return 0;
-    if (!findGitRepositoryRoot(taskRoot)) return 0;
+    if (!isGitRepositoryRoot(taskRoot)) return 0;
     // targetSubdir is relative to the bound space root (taskRoot), not necessarily the repo root:
     // a space may be bound to a repository subdirectory such as /repo/packages/app.
     const root = realpathSync(taskRoot);

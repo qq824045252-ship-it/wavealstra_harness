@@ -18,14 +18,14 @@ type Event = { event_key: string; operation_id: string; status: string; interact
   task_id: string; snapshot: string; reply: string | null; settled: number };
 type SampleTiming = { sampledAt?: number; reportAt?: number; sampleFingerprint?: string };
 
-function deliverySnapshot({ reply, deliveredAt }: CommittedDotsDelivery, terminal: boolean, sourceConclusion?: string,
+function deliverySnapshot({ reply, deliveredAt }: CommittedDotsDelivery, sourceConclusion?: string,
   sampleFingerprint?: string): string {
   return JSON.stringify({
     delivered: reply.kind,
     deliveryKey: reply.deliveryKey,
     ...(sourceConclusion !== undefined && { sourceConclusion: activitySummary(sourceConclusion) }),
     ...(sampleFingerprint && { sampleFingerprint, deliveredAt }),
-    ...((reply.kind !== "progress" || terminal) && { summary: activitySummary(reply.text), deliveredAt, fileCount: reply.artifacts.length }),
+    summary: activitySummary(reply.text), deliveredAt, fileCount: reply.artifacts.length,
   });
 }
 
@@ -251,8 +251,7 @@ export class DotsReplyOutbox {
         ? (JSON.parse(event.snapshot) as SampleTiming).sampleFingerprint ?? event.event_key : undefined;
       // The conversation owns the full reply. Keep the receipt and a short Activity summary.
       const update = this.db.prepare("UPDATE dots_reply_events SET settled=1,reply=NULL,snapshot=? WHERE event_key=? AND settled=? AND snapshot=?")
-        .run(receipt ? deliverySnapshot(receipt, event.status === "completed" || event.status === "failed",
-          sourceConclusion ?? undefined, sampleFingerprint) : "",
+        .run(receipt ? deliverySnapshot(receipt, sourceConclusion ?? undefined, sampleFingerprint) : "",
           event.event_key, event.settled, event.snapshot);
       if (!update.changes) return false;
       if (event.status === "activity" && receipt)

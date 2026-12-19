@@ -13,7 +13,7 @@ import { resolvedPathKey } from "../platform/paths";
 import { resolve } from "node:path";
 import { normalizeTaskTargetSubdir } from "../task/TaskWorkspaceResolver";
 import { isPathInsideOrEqual } from "../task/TaskExecutionWorkspace";
-import { isGitRepositoryDirectory } from "./DotsWorktreePolicy";
+import { isGitRepositoryRoot } from "../task/GitRepository";
 import { DotsActionHost, type DotsActionCore, type DotsActionHooks, type DotsActionInput, type Agent, type DiagnosticAgent, type DotsExternalAgent } from "./DotsActionShared";
 import { DotsActionReads } from "./DotsActionReads";
 import { DotsActionControls } from "./DotsActionControls";
@@ -77,7 +77,7 @@ export class DotsActions extends DotsActionHost {
         if (!root) throw new DotsIntentChanged("任务的执行目录与订阅空间不一致");
         const subdir = task.targetSubdir ? normalizeTaskTargetSubdir(task.targetSubdir) : undefined;
         const expected = subdir
-          ? (isGitRepositoryDirectory(root) ? root : resolve(root, subdir))
+          ? (isGitRepositoryRoot(root) ? root : resolve(root, subdir))
           : root;
         if (task.cwd && (resolvedPathKey(task.cwd) !== resolvedPathKey(expected) || !isPathInsideOrEqual(root, task.cwd)))
           throw new DotsIntentChanged("任务的执行目录与订阅空间不一致");

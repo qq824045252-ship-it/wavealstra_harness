@@ -4,7 +4,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { isPlainDirectory, prepareQQWorkspaceParent, qqTaskWorkspace, sameWorkspacePath, validatePlainTaskManifest } from "./QQTaskWorkspace";
 import { randomUUID } from "node:crypto";
 import { TaskExecutionWorkspace, assertPathInsideTask, isPathInsideOrEqual } from "./TaskExecutionWorkspace";
-import { isGitRepositoryDirectory } from "./GitRepository";
+import { isGitRepositoryRoot } from "./GitRepository";
 import { TaskWorkspaceBrancher } from "./TaskWorkspaceBrancher";
 import { isTaskWorktreeId } from "../../shared/task-worktree";
 import { resolveTaskWorktreeCwd } from "./TaskGitWorktree";
@@ -122,7 +122,7 @@ export function resolveTaskWorkspaceCwd(db: AppDatabase, workspace: TaskExecutio
       // Git repositories keep the repository root as cwd so git/build commands work;
       // the persisted targetSubdir remains the write/audit boundary. Non-Git roots
       // physically lock both Pi and ACP to the requested subdirectory.
-      cwd = isGitRepositoryDirectory(spaceRoot) ? spaceRoot : target;
+      cwd = isGitRepositoryRoot(spaceRoot) ? spaceRoot : target;
     }
   } else {
     cwd = spaceRoot ?? workspace.ensureTaskExecutionWorkspace(taskId);

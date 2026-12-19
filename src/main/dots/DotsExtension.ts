@@ -255,6 +255,8 @@ export function dotsExtension(actions: DotsActions, settings: () => Partial<Dots
           return toolResult({ foreground: "blocked", message: error.message });
         }
       }
+      if (input.action === "delegate" && invocation.foregroundLocked) return toolResult({ foreground: "locked",
+        message: "前台读取已达到上限并已移交后台任务。请基于已取得的证据直接给出阶段性答复，不要再重复委派。" });
       if (!actionAllowed(input.action, settings())) {
         const op = configuredActions.find(key => key === input.action);
         throw new Error(op ? `Dots 设置已关闭「${dotsOperations[op][1]}」` : "Dots 操作不可用");
