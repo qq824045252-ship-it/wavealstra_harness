@@ -904,7 +904,12 @@ export class AgentService {
     if (!service) throw new Error("产物服务尚未就绪");
     const task = this.db.getTask(taskId);
     if (!task) throw new Error("任务不存在");
-    const requested = resolve(input.path.trim());
+    let taskRoot: string | undefined;
+    try { taskRoot = this.resolveTaskExecutionWorkspaceCwd(taskId); } catch { /* best effort */ }
+    const rawPath = input.path.trim();
+    if (!rawPath) throw new Error("缺少产物路径");
+    // 相对路径按任务工作区解析（而不是 process.cwd()）；绝对路径保持原样。
+    const requested = isAbsolute(rawPath) ? resolve(rawPath) : resolve(taskRoot ?? process.cwd(), rawPath);
     if (!existsSync(requested)) throw new Error(`产物文件不存在：${input.path}`);
     const absolute = realpathSync(requested);
     const stat = statSync(absolute);
@@ -912,10 +917,7 @@ export class AgentService {
     // 安全边界：只允许登记当前任务工作区或所属工作空间绑定目录内的文件，
     // 防止外部 ACP Agent 通过该工具登记 discovery 文件/私钥/其它任务文件。
     const allowedRoots: string[] = [];
-    try {
-      const taskRoot = this.resolveTaskExecutionWorkspaceCwd(taskId);
-      if (taskRoot && existsSync(taskRoot)) allowedRoots.push(realpathSync(taskRoot));
-    } catch { /* best effort */ }
+    if (taskRoot && existsSync(taskRoot)) allowedRoots.push(realpathSync(taskRoot));
     try {
       const spaceRoot = task.spaceId ? this.db.resolveWorkspaceExecutionPath(task.spaceId, { requireExisting: true }) : undefined;
       if (spaceRoot && existsSync(spaceRoot)) allowedRoots.push(realpathSync(spaceRoot));

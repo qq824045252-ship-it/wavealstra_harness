@@ -3158,12 +3158,13 @@ app.whenReady().then(async () => {
       log: (message) => console.warn(message),
     },
   });
-  void mcpBridgeServer.start().then(() => {
+  try {
+    await mcpBridgeServer.start();
     mcpBridgeReady = true;
-  }).catch((error) => {
+  } catch (error) {
     mcpBridgeReady = false;
     console.warn("[MyBuddyMcpBridge] 启动失败，ACP 会话将不挂载 MyBuddy MCP", error);
-  });
+  }
   agentService.setExternalAgentRuntime(externalAgentRuntime);
   externalAgentRuntime.setSend((event) => {
     for (const win of BrowserWindow.getAllWindows()) {
