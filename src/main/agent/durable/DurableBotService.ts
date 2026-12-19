@@ -381,9 +381,14 @@ export class DurableBotService {
 
   /** Queue-time conditions can change while an item waits; re-check before spending a slot. */
   private resumeSkipReason(taskId: string): string | undefined {
-    if (!this.binding(taskId)) return "binding-removed";
+    const binding = this.binding(taskId);
+    if (!binding) return "binding-removed";
     if (this.options.resumeAllowed?.(taskId) === false) return "not-resumable";
     if (this.options.db.getTaskExecutionWorkspaceState(taskId)?.state === "trashed") return "trashed";
+    // Old tasks can outlive the folder they were bound to. Resume would fail open() with
+    // "Bot 工作目录不存在" and turn startup into a warning; leave them dormant instead.
+    const cwd = this.workspaceMove(taskId)?.to_cwd ?? binding.cwd;
+    if (!existsSync(cwd) || !statSync(cwd).isDirectory()) return "workspace-missing";
     return undefined;
   }
 

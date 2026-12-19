@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppDatabase } from "../src/main/db/AppDatabase";
@@ -236,5 +236,12 @@ try {
   db.connection.exec("DROP TRIGGER fail_workspace_projection");
   await open(svc, "sql-failure"); assert.equal(binding("sql-failure").cwd, next); assert.equal(intent("sql-failure"), undefined);
   console.log("PASS SQLite rollback retains migration intent and closes orphan runtime");
+
+  task("stale-workspace"); const staleRoot = join(root, "stale-space"); mkdirSync(staleRoot);
+  desired.set("stale-workspace", staleRoot); await open(svc, "stale-workspace"); await svc.release("stale-workspace");
+  rmSync(staleRoot, { recursive: true, force: true });
+  assert.equal((svc as any).resumeSkipReason("stale-workspace"), "workspace-missing", "deleted task workspace is skipped instead of failing startup resume");
+  assert.equal((svc as any).resumeSkipReason("idle"), undefined, "existing task workspace remains resumable");
+  console.log("PASS stale task workspace is skipped by startup resume");
 } finally { await svc.close(); DurableBotRuntime.open = originalOpen; db.close(); }
 console.log("durable workspace binding service tests passed");
