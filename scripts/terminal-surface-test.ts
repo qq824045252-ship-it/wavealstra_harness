@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { currentTerminalOwnerKey } from "../src/renderer/src/store/app/selectors";
 
 // 工作空间详情页的终端和扩展栏（侧栏）终端必须是两套独立的标签/会话。
