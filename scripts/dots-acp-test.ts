@@ -336,8 +336,15 @@ try {
   const pathChildSpace = db.createSpace({ name: "T10 报告子空间", path: pathChild });
   const located = actions.resolveSpaceByPath(join(pathChild, "2026", "q.xlsx"));
   check("T10 路径最长前缀反查命中深层子空间并拆分 targetSubdir",
-    located?.space.id === pathChildSpace.id && located?.targetSubdir === "2026/q.xlsx"
-    && located.space.id !== pathRootSpace.id);
+    located?.space.id === pathChildSpace.id && located?.targetSubdir === "2026"
+    && located?.relativeFile === "q.xlsx" && located.space.id !== pathRootSpace.id);
+  const t10Quote = "把这份文件整理成报告";
+  const t10 = await actions.execute(DOTS_TASK_ID, "dots-user-t10", {
+    action: "delegate", path: join(pathChild, "2026", "q.xlsx"), text: "整理报告", assignmentQuote: t10Quote,
+  }, t10Quote) as { id: string };
+  const t10Task = db.getTask(t10.id)!;
+  check("T10 传入文件路径给 delegate 自动落到其父目录",
+    realpathSync(t10Task.cwd!) === realpathSync(join(pathChild, "2026")) && t10Task.targetSubdir === "2026");
 
   const baseRunT11 = runsByTask.get(delegated.id)![0]!;
   activeByTask.set(delegated.id, [{

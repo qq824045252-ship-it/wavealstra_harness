@@ -4790,7 +4790,7 @@ export class AgentService {
   async prompt(req: AgentPromptRequest, options?: { durableAdmissionOnly?: boolean }): Promise<AgentPromptResult> {
     if (!this.durableBots) throw new Error("执行服务尚未初始化");
     if (req.taskId === DOTS_TASK_ID) {
-      if (req.dotsActiveSpaceId) this.dotsActiveSpaceId = req.dotsActiveSpaceId;
+      this.dotsActiveSpaceId = req.dotsActiveSpaceId;
       // Keep the prompt snapshot stable across tool calls in one Dots turn (a bind/delegate
       // must not mutate the system prompt mid-turn), refreshing only on a new user input.
       if (this.dotsSnapshotInputId !== req.userMessageId) {

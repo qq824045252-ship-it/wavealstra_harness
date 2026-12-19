@@ -2452,6 +2452,18 @@ export class AppDatabase {
         AND NOT EXISTS (SELECT 1 FROM chain nearer WHERE nearer.space_id = c.space_id
           AND nearer.path IS NOT NULL AND nearer.depth < c.depth);
     `);
+    // Legacy delegations created on an inherited child stored s.path (NULL) instead of the
+    // resolved parent path. Backfill those rows once the recursive view exists so old
+    // follow_up/resume continuations do not falsely report a workspace change.
+    try {
+      if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dots_delegations'").get()) {
+        this.db.exec(`UPDATE dots_delegations
+          SET space_path = (SELECT path FROM space_effective_paths WHERE space_id = dots_delegations.space_id)
+          WHERE space_path IS NULL AND cwd IS NOT NULL`);
+      }
+    } catch (error) {
+      console.warn("[AppDatabase] dots_delegations 继承路径回填失败：", error);
+    }
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_tasks_project_id ON tasks(project_id)");
     // 热查询覆盖索引（PR6，test:db-query-plan 巡检）：空间内排序列出、空间归档视图、
     // 到期/逾期看板。缺索引时这三条都是 tasks 全表扫描 + 临时 B-TREE 排序。

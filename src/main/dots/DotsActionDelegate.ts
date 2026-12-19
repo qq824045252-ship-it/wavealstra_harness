@@ -16,19 +16,15 @@ import { resolvedPathKey } from "../platform/paths";
 import { decideDotsWorktree, isGitRepositoryDirectory } from "./DotsWorktreePolicy";
 import { normalizeTaskTargetSubdir } from "../task/TaskWorkspaceResolver";
 import { isPathInsideOrEqual } from "../task/TaskExecutionWorkspace";
+import { recordDotsMetric } from "./DotsMetrics";
 import { DotsActionHost, dotsRequestDigest, required, singleChoice, spaceLink, userAnswer, type Agent, type DotsActionCore, type DotsActionInput } from "./DotsActionShared";
 
 export class DotsActionDelegate extends DotsActionHost {
   constructor(core: DotsActionCore) { super(core); }
 
-  private recordMetric(metric: string, label = "") {
-    this.db.connection.prepare(`INSERT INTO dots_route_metrics(metric,label,count) VALUES(?,?,1)
-      ON CONFLICT(metric,label) DO UPDATE SET count=count+1`).run(metric, label);
-  }
-
   /** Host-side workspace guard rejection: count and fail closed. */
   private guard(message: string): Error {
-    this.recordMetric("dots.workspace.guard_reject", message.slice(0, 40));
+    recordDotsMetric(this.db, "dots.workspace.guard_reject", message.slice(0, 40));
     return new Error(message);
   }
 
@@ -426,13 +422,14 @@ export class DotsActionDelegate extends DotsActionHost {
           if (space) space = this.space(space.id);
           else space = this.db.createSpace({ id: "sp-dots-" + digest(name), name, path });
         }
-        if (space.path && space.path !== path) {
+        const samePath = Boolean(space.path) && resolvedPathKey(space.path!) === resolvedPathKey(path);
+        if (space.path && !samePath) {
           if (!input.overwriteBinding) throw this.guard("目标空间已绑定其他目录，拒绝静默改绑。如用户明确要求改绑，请显式传 overwriteBinding=true。");
           const text = originalText ?? "";
           if (!text.includes(path) && !text.includes(space.path) && !/(?:改绑|重新绑|换到|改到|改回|换回|改指向|绑定到|改为)/u.test(text))
             throw this.guard("用户原话没有明确改绑该空间的要求，拒绝覆盖已有绑定。");
         }
-        if (space.path !== path) this.db.upsertSpace({ ...space, path });
+        if (!samePath) this.db.upsertSpace({ ...space, path });
         return space.id;
       });
     }
@@ -663,7 +660,7 @@ export class DotsActionDelegate extends DotsActionHost {
               },
             } : {}) });
           newTask = true;
-          this.recordMetric("dots.route.direct_vs_delegate", "delegate");
+          recordDotsMetric(this.db, "dots.route.direct_vs_delegate", "delegate");
           // Unified cwd persistence for both Pi Durable and pinned ACP tasks.
           try {
             const cwd = this.agent.resolveTaskExecutionWorkspaceCwd(id);
@@ -760,6 +757,13 @@ export class DotsActionDelegate extends DotsActionHost {
     if (currentDeliveryInstruction) instructions.push(dotsDeliveryInstruction(currentDeliveryInstruction));
     if (steps.length) instructions.push("本次依次完成："+JSON.stringify(steps)+"。本轮只做第一步："+steps[0]);
     if (input.memoryRefs?.length) instructions.push("以下是本轮引用的记忆版本，仅使用宿主本轮提供的可见证据："+JSON.stringify(input.memoryRefs));
+    const writeScopeTask = this.db.getTask(task.id) ?? task;
+    if (writeScopeTask.targetSubdir) {
+      const spaceRoot = this.db.resolveWorkspaceExecutionPath(writeScopeTask.spaceId ?? null, { requireExisting: true });
+      if (spaceRoot && isGitRepositoryDirectory(spaceRoot)) {
+        instructions.push(`本次修改与产物范围限定在相对目录：${writeScopeTask.targetSubdir}（位于工作空间根目录下）。不要修改该目录之外的文件。`);
+      }
+    }
     instructions.push(followupInstructions);
     const request: AgentPromptRequest = {
       taskId: task.id, spaceId: task.spaceId ?? undefined,

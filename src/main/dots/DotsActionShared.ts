@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
-import { isAbsolute, relative, sep } from "node:path";
+import { realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, relative, sep } from "node:path";
 import type { AgentService } from "../agent/AgentService";
 import type { ToolDiagnosticEvent } from "../../shared/task-diagnostics";
 import type { AgentPromptRequest, SpaceDto, TaskDto } from "../../shared/agent-ipc";
@@ -324,22 +324,30 @@ export abstract class DotsActionHost {
   }
 
   /** Longest directory-prefix lookup: map an absolute path to the deepest authorized bound space. */
-  public resolveSpaceByPath(absPath: string): { space: SpaceDto; targetSubdir?: string } | undefined {
+  public resolveSpaceByPath(absPath: string): { space: SpaceDto; targetSubdir?: string; relativeFile?: string } | undefined {
     let canonical: string;
     try { canonical = realpathSync(absPath); } catch { return undefined; }
-    let best: { space: SpaceDto; root: string; targetSubdir?: string } | undefined;
+    let isFile = false;
+    try { isFile = statSync(canonical).isFile(); } catch { return undefined; }
+    // A dragged/pasted file path means "delegate inside its parent directory"; the filename
+    // itself is exposed separately so callers never mistake a file for a subdirectory.
+    const directory = isFile ? dirname(canonical) : canonical;
+    let best: { space: SpaceDto; root: string; targetSubdir?: string; relativeFile?: string } | undefined;
     for (const space of this.db.listSpaces()) {
       if (space.effectiveArchived || !this.isLocalSpace(space) || !this.allowsSpace(space.id)) continue;
       const effective = this.db.resolveWorkspaceExecutionPath(space.id);
       if (!effective) continue;
       let root: string;
       try { root = realpathSync(effective); } catch { continue; }
-      const rel = relative(root, canonical);
+      const rel = relative(root, directory);
       if (rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) continue;
       if (best && root.length <= best.root.length) continue;
-      best = { space, root, ...(rel ? { targetSubdir: rel.split(sep).join("/") } : {}) };
+      const relativeFile = isFile ? relative(directory, canonical).split(sep).join("/") : undefined;
+      best = { space, root, ...(rel ? { targetSubdir: rel.split(sep).join("/") } : {}),
+        ...(relativeFile ? { relativeFile } : {}) };
     }
-    return best ? { space: best.space, ...(best.targetSubdir ? { targetSubdir: best.targetSubdir } : {}) } : undefined;
+    return best ? { space: best.space, ...(best.targetSubdir ? { targetSubdir: best.targetSubdir } : {}),
+      ...(best.relativeFile ? { relativeFile: best.relativeFile } : {}) } : undefined;
   }
 
   protected spaceBinding(space: SpaceDto) {

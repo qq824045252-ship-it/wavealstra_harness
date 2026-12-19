@@ -17,6 +17,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { DotsActionHost, normalizeTaskTitle, required, sameLocalDay, spaceLink, taskLink, todoLine, type DotsActionCore, type DotsActionInput, type DotsExecuteForeground } from "./DotsActionShared";
 import type { TaskDto } from "../../shared/agent-ipc";
 import { describeDotsSpace } from "./DotsSpaceSummary";
+import { recordDotsMetric } from "./DotsMetrics";
 
 export class DotsActionReads extends DotsActionHost {
   private readonly foregroundReaders = new Map<string, Promise<void>>();
@@ -430,13 +431,13 @@ export class DotsActionReads extends DotsActionHost {
       }
     }
     if (!reached) {
-      try {
-        this.db.connection.prepare("INSERT INTO dots_route_metrics(metric,label,count) VALUES('dots.route.direct_vs_delegate','direct',1) ON CONFLICT(metric,label) DO UPDATE SET count=count+1").run();
-      } catch { /* diagnostics only */ }
+      recordDotsMetric(this.db, "dots.route.direct_vs_delegate", "direct");
       return { details: result, terminate: false };
     }
     const limitBehavior = this.foreground.state(root.id).policy.limitBehavior ?? "answer_then_handoff";
-    if (result === undefined && limitBehavior === "answer_then_handoff")
+    const alreadyHandedOff = this.handoffs.has(root.id)
+      || Boolean(this.db.connection.prepare("SELECT 1 FROM dots_foreground_handoffs WHERE input_id=?").get(root.id));
+    if (result === undefined && limitBehavior === "answer_then_handoff" && alreadyHandedOff)
       return { details: { foreground: "locked", message: "前台读取已达到上限并已移交，请基于已取得的证据直接给出阶段性答复。" }, terminate: false };
     const blocked = (message: string) => ({ details: { foreground: "limit", evidence: result, message }, terminate: true });
     if (input.allowHandoff !== true || !mayForward || !mayDelegate() || isDotsAutomaticInput(root.id))
@@ -462,7 +463,7 @@ export class DotsActionReads extends DotsActionHost {
       const handoff = await flight as { receipt?: {taskId: string; operationId: string; submissionId: number}; link?: string };
       if (!handoff.receipt) return blocked("暂时无法确认后台任务是否已接手。");
       if (limitBehavior === "answer_then_handoff") {
-        this.db.connection.prepare("INSERT INTO dots_route_metrics(metric,label,count) VALUES('dots.route.partial_answer_then_handoff','',1) ON CONFLICT(metric,label) DO UPDATE SET count=count+1").run();
+        recordDotsMetric(this.db, "dots.route.partial_answer_then_handoff");
         return { details: { foreground: "delegated_with_partial_answer", evidence: result, handoff,
           message: "已取得部分证据。请先基于现有证据给出阶段性答复，其余工作已移交后台任务继续处理。" }, terminate: false };
       }

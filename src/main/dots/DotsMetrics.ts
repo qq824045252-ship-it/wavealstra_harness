@@ -26,9 +26,10 @@ export function recordDotsOutOfScopeWrites(db: AppDatabase, taskId: string, task
   try {
     const task = db.getTask(taskId);
     if (!task?.targetSubdir) return 0;
-    const repoRoot = findGitRepositoryRoot(taskRoot);
-    if (!repoRoot) return 0;
-    const root = realpathSync(repoRoot);
+    if (!findGitRepositoryRoot(taskRoot)) return 0;
+    // targetSubdir is relative to the bound space root (taskRoot), not necessarily the repo root:
+    // a space may be bound to a repository subdirectory such as /repo/packages/app.
+    const root = realpathSync(taskRoot);
     const target = resolve(root, task.targetSubdir);
     let outside = 0;
     for (const filePath of changedPaths) {
