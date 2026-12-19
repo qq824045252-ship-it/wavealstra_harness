@@ -48,7 +48,15 @@ export function resolvePolicyPermissionOptionId(
   return (once ?? wanted[0]).optionId;
 }
 export type ExternalAgentAvailability = "ready" | "missing" | "adapter";
-export type ExternalAgentRunStatus = "starting" | "working" | "blocked" | "completed" | "failed" | "cancelled";
+export type ExternalAgentRunStatus = "starting" | "working" | "blocked" | "waiting_permission" | "completed" | "failed" | "cancelled";
+
+/** P3：对外投影区分「执行中」与「等待权限确认」（兼容现有 blocked 存储值）。 */
+export function externalAgentDisplayStatus(run: { status: ExternalAgentRunStatus; pendingPermissions?: readonly unknown[] }): "working" | "waiting_permission" | ExternalAgentRunStatus {
+  if (run.status === "blocked" || run.status === "waiting_permission" || (run.pendingPermissions?.length ?? 0) > 0) {
+    return "waiting_permission";
+  }
+  return run.status;
+}
 export type ExternalAgentContinuationMode = "new" | "resume" | "load" | "fallback_new";
 export type DelegatedRunVerificationStatus = "not_verified" | "workspace_observed";
 export type DelegatedRunRecoveryState = "none" | "resume-available" | "new-run-required";
@@ -320,8 +328,15 @@ export interface ExternalAgentPromptRequest {
   assistantMessageId: string;
   attachments?: Array<{ name: string; path: string }>;
   additionalDirectories?: string[];
+  /** P2：用户「加入聊天」抓取元素引用；由宿主解析后追加到本轮消息尾部。 */
+  selections?: import("./selection").ChatSelectionRef[];
   /** Explicit continuation request. Runtime resolves the source run/session authoritatively. */
   continueFromRunId?: string;
+  /**
+   * pinned ACP 任务默认 true：恢复失败或 Agent 不支持 resume/load 时直接报错暴露，
+   * 禁止静默降级到 fallback_new。
+   */
+  strictResume?: boolean;
 }
 
 export interface ExternalAgentPromptResult {

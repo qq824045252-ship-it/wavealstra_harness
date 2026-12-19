@@ -6,11 +6,16 @@ const capabilityId = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}$/u;
 
 type DotsExecutionChoice = { id: string; label: string };
 
+export type DotsExecutionExecutor =
+  | { kind: "pi" }
+  | { kind: "acp"; agentId: string };
+
 export type DotsExecutionConfiguration = {
   welcomeMode?: WelcomeMode;
   modePresetId?: string;
   expertId?: string;
   connectorIds?: string[];
+  executor?: DotsExecutionExecutor;
 };
 
 export type DotsExecutionCatalog = {
@@ -23,6 +28,12 @@ export type DotsExecutionCatalog = {
   })[];
   experts: readonly DotsExecutionChoice[];
   connectors: readonly DotsExecutionChoice[];
+  externalAgents?: readonly (DotsExecutionChoice & {
+    id: string;
+    enabled: boolean;
+    available: boolean;
+    resumeSupported: boolean;
+  })[];
 };
 
 export type DotsExecutionSelection = DotsExecutionConfiguration & { authorizationQuote: string };
@@ -102,14 +113,38 @@ export function dotsExecutionConfiguration(selection: DotsExecutionSelection, in
     }
   };
 
-  const { welcomeMode, modePresetId, expertId } = selection;
+  const { welcomeMode, modePresetId, expertId, executor } = selection;
   const connectorIds = [...new Set(selection.connectorIds ?? [])];
-  if (connectorIds.length > 8 || !welcomeMode && !modePresetId && !expertId && !connectorIds.length) throw new Error("执行配置需要已授权的场景、预设、专家或连接器。");
+  if (connectorIds.length > 8 || !welcomeMode && !modePresetId && !expertId && !connectorIds.length && !executor) {
+    throw new Error("执行配置需要已授权的场景、预设、专家、连接器或执行器。");
+  }
   if (welcomeMode) choices("场景", welcomeMode, catalog.modes, modeAliases[welcomeMode]);
   if (modePresetId) choices("预设", modePresetId, catalog.modes.find(item => item.id === (welcomeMode ?? catalog.defaultMode))?.presets ?? []);
   if (expertId) choices("专家", expertId, catalog.experts);
   for (const id of connectorIds) choices("连接器", id, catalog.connectors);
-  return { welcomeMode, modePresetId, expertId, ...(connectorIds.length ? { connectorIds } : {}) };
+  let validatedExecutor: DotsExecutionExecutor | undefined;
+  if (executor) {
+    if (executor.kind === "pi") {
+      validatedExecutor = { kind: "pi" };
+    } else if (executor.kind === "acp") {
+      const agentId = typeof executor.agentId === "string" ? executor.agentId.trim() : "";
+      const catalogAgent = (catalog.externalAgents ?? []).find(item => item.id === agentId);
+      if (!catalogAgent) throw new Error(`ACP Agent「${agentId}」在当前电脑端不存在。`);
+      if (!catalogAgent.enabled) throw new Error(`ACP Agent「${catalogAgent.label}」已在电脑端「ACP 管理」中停用。`);
+      if (!catalogAgent.available) throw new Error(`ACP Agent「${catalogAgent.label}」当前不可用。`);
+      choices("执行器", catalogAgent.id, catalog.externalAgents ?? []);
+      validatedExecutor = { kind: "acp", agentId: catalogAgent.id };
+    } else {
+      throw new Error("执行器类型仅支持 pi 或 acp。");
+    }
+  }
+  return {
+    welcomeMode,
+    modePresetId,
+    expertId,
+    ...(connectorIds.length ? { connectorIds } : {}),
+    ...(validatedExecutor ? { executor: validatedExecutor } : {}),
+  };
 }
 
 export function dotsCapabilityRequirements(

@@ -373,6 +373,7 @@ try {
       return message && /permission-selected-reject/.test(message.text) ? value : undefined;
     }, "created task completion");
     assert.equal(createdDone.messages.find((item) => item.id === created.assistantMessageId)?.acp?.status, "completed");
+    assert.equal(db.getTask(created.task.id)?.externalAgentPin?.id, "devin", "手机端 createWithAcp 必须落库 externalAgentPin");
     await client.deleteTask(created.task.id);
     ok("POST /v1/tasks + acpAgentId 直接创建并执行 ACP 任务");
 

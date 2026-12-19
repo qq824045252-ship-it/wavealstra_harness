@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { commandCodeAcpEnv, devinDesktopBundledCli, spawnExternalCliCommand, whereFirst } from "../platform/apps";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
 import type { AppDatabase } from "../db/AppDatabase";
 import { killProcessTree } from "../platform/processes";
+import { getExpertsDir, getSkillsDir } from "../paths";
 import { snapshotWorkspace } from "../workspace/WorkspaceService";
 import { classifyExternalAgentError, type ExternalAgentFailure } from "./ExternalAgentErrorClassifier";
 import { buildExternalAgentPromptBlocks, MAX_INLINE_IMAGE_BYTES } from "./ExternalAgentPromptBlocks";
@@ -368,10 +369,12 @@ export class ExternalAgentRuntime {
   private readonly permissions = new Map<string, PendingPermission>();
   /** 工作区串行队列：`agentId:归一化 cwd` → 当前持有者与 FIFO 等待者。 */
   private readonly workspaceGates = new Map<string, WorkspaceGate>();
-  /** 常驻 ACP 进程池：`agentId:归一化 cwd` → 进程。空闲超时或崩溃后摘除。 */
+  /** 常驻 ACP 进程池：`agentId:taskId` 独占槽位 → 进程。崩溃后摘除。 */
   private readonly pooledProcesses = new Map<string, PooledAcpProcess>();
-  /** 池项空闲回收时间；测试可覆盖。 */
-  private poolIdleTtlMs = 180_000;
+  /** 常驻进程数量上限（LRU 回收空闲进程）；测试可覆盖。 */
+  private maxPooledProcesses = 4;
+  /** clientInfo.version 上报值；测试/主进程可覆盖。 */
+  private clientVersion = process.env.MYBUDDY_APP_VERSION?.trim() || "0.2.0";
   private readonly runtimePaths = new Map<ExternalAgentId, string[]>();
   private readonly capabilityEvidence = new Map<ExternalAgentId, { key: string; value: ExternalAgentCapabilityEvidence }>();
   private disposed = false;
@@ -390,6 +393,10 @@ export class ExternalAgentRuntime {
     private readonly sessionConfig?: ExternalAgentSessionConfigStore,
     /** ACP 权限策略：agentId → ask | auto-allow | auto-deny（桌面 ACP 管理页保存）。 */
     private readonly readPermissionPolicies: () => Record<string, ExternalAgentPermissionPolicy> = () => ({}),
+    /** P2：为 session/new 固化 mcpServers（mybuddy 固定 stdio wrapper + 转换后的外部 MCP）。 */
+    private readonly resolveMcpServers?: (taskId: string, agentId: ExternalAgentId) => acp.McpServer[],
+    /** P2：附加可读目录（技能目录/专家私有技能）。 */
+    private readonly resolveAdditionalDirectories?: (taskId: string, agentId: ExternalAgentId) => string[],
   ) {
     this.ensureSchema();
     // 上一次 MyBuddy 进程异常退出时，不允许把无主 ACP Run 永久显示为 running/blocked。
@@ -1353,12 +1360,32 @@ export class ExternalAgentRuntime {
    * 不声明图片能力的 Agent（SourceHarness 2.9 就是 image:false）只拿到路径清单，
    * 这时必须把“图片没送达”告诉用户，而不是静默当文本发出去。
    */
+  /** P2：仅新建会话的首轮注入一次精简静态 Host Context；resume/load 轮绝不重复前置。 */
+  private hostContextPrefix(run: ActiveRun): string | undefined {
+    if (run.dto.continuationMode !== "new") return undefined;
+    const mounted = this.resolveMcpServers?.(run.dto.taskId, run.dto.agentId) ?? [];
+    const mybuddyMounted = mounted.some((server) => server.name === "mybuddy");
+    const lines = ["[MyBuddy Host Context]"];
+    if (mybuddyMounted) {
+      lines.push("MyBuddy 已通过 mybuddy MCP 挂载元工具：mybuddy_info、mybuddy_list_skills、mybuddy_read_skill、mybuddy_search_library、mybuddy_read_library、mybuddy_search_memory、mybuddy_register_artifact。需要宿主信息、技能说明、资料、记忆或登记产物时直接调用这些工具；这段说明不是本轮用户要求。");
+    } else {
+      lines.push("当前会话未挂载 mybuddy MCP，不要假设 mybuddy_* 元工具可用。");
+      const task = this.db.getTask(run.dto.taskId);
+      const expert = task?.expertBinding?.desired ?? task?.expertBinding?.active;
+      if (expert?.instructions?.trim()) {
+        lines.push(`[绑定专家：${expert.name}]\n${expert.instructions.trim()}`);
+      }
+    }
+    return lines.join("\n");
+  }
+
   private executionBlocks(
     run: ActiveRun,
     request: ExternalAgentPromptRequest,
   ): acp.ContentBlock[] {
+    const hostContext = this.hostContextPrefix(run);
     const plan = buildExternalAgentPromptBlocks({
-      text: request.text,
+      text: hostContext ? `${hostContext}\n\n${request.text}` : request.text,
       attachments: request.attachments,
       imagesAllowed: run.capability?.promptImage === true,
     });
@@ -1382,6 +1409,23 @@ export class ExternalAgentRuntime {
       });
     }
     return plan.blocks;
+  }
+
+  /** P2：技能目录与任务绑定专家的私有技能目录按需作为 additionalDirectories。 */
+  private defaultAdditionalDirectories(taskId: string): string[] {
+    const dirs: string[] = [];
+    try {
+      const skillsDir = getSkillsDir();
+      if (existsSync(skillsDir)) dirs.push(skillsDir);
+    } catch { /* best effort */ }
+    try {
+      const task = this.db.getTask(taskId);
+      if (task?.expertId) {
+        const expertSkills = join(getExpertsDir(), task.expertId, "skills");
+        if (existsSync(expertSkills)) dirs.push(expertSkills);
+      }
+    } catch { /* best effort */ }
+    return dirs;
   }
 
   private taskTitle(taskId: string): string | undefined {
@@ -1489,16 +1533,47 @@ export class ExternalAgentRuntime {
     return true;
   }
 
-  private pooledKey(manifest: Manifest, cwd: string): string {
-    return `${manifest.id}:${resolvePath(cwd).toLowerCase()}`;
+  /** P1：每个任务独占一个 `agentId:taskId` 槽位，避免同工作空间多任务互抢 session/close。 */
+  private pooledKey(manifest: Manifest, taskId: string): string {
+    return `${manifest.id}:${taskId}`;
+  }
+
+  /**
+   * P1 LRU 回收：只在需要新建槽位且总数已达上限时，优雅关闭最久未用的空闲进程。
+   * 只停进程、绝不清 DB 里的 session_id；被回收的任务下次发消息时懒拉起并 session/resume。
+   */
+  private async evictIdlePooledProcesses(): Promise<void> {
+    while (this.pooledProcesses.size >= this.maxPooledProcesses) {
+      let victim: PooledAcpProcess | undefined;
+      for (const entry of this.pooledProcesses.values()) {
+        if (entry.busy || entry.closed) continue;
+        if (!victim || entry.lastUsedAt < victim.lastUsedAt) victim = entry;
+      }
+      if (!victim) return;
+      // 先从池中摘除再等待优雅关闭，避免并发 acquire 重复选中同一 victim 或短时超上限。
+      this.pooledProcesses.delete(victim.key);
+      await this.shutdownPooledProcess(victim);
+    }
   }
 
   /**
    * 取得该工作区的常驻 ACP 进程；命中池时跳过 spawn / initialize，
    * 同 session 更是直接复用（零 resume / load 重放）。
    */
+  /** 串行化进程池变更（LRU 驱逐 + 新槽位创建），避免并发选到同一 victim 或超上限。 */
+  private poolLock: Promise<void> = Promise.resolve();
+  private withPoolLock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.poolLock.then(fn, fn);
+    this.poolLock = run.then(() => {}, () => {});
+    return run;
+  }
+
   private async acquirePooledProcess(manifest: Manifest, run: ActiveRun): Promise<PooledAcpProcess> {
-    const key = this.pooledKey(manifest, run.dto.cwd);
+    return this.withPoolLock(() => this.acquirePooledProcessLocked(manifest, run));
+  }
+
+  private async acquirePooledProcessLocked(manifest: Manifest, run: ActiveRun): Promise<PooledAcpProcess> {
+    const key = this.pooledKey(manifest, run.dto.taskId);
     let entry = this.pooledProcesses.get(key);
     if (entry) {
       const wantedSession = run.continuation?.sessionId;
@@ -1511,6 +1586,8 @@ export class ExternalAgentRuntime {
       }
     }
     if (!entry) {
+      // 新建槽位前按 LRU 腾出名额（只回收空闲进程；忙的进程不打断）。
+      if (!this.pooledProcesses.has(key)) await this.evictIdlePooledProcesses();
       entry = await this.startPooledProcess(key, manifest, run.dto.cwd, run.runtimeKey);
       this.pooledProcesses.set(key, entry);
       try {
@@ -1597,12 +1674,12 @@ export class ExternalAgentRuntime {
         clientCapabilities: devinCompatibility
           ? { _meta: { "cognition.ai/requestDiagnostics": true } }
           : {},
-        ...(devinCompatibility ? {
-          clientInfo: {
-            name: "windsurf",
-            version: process.env.MYBUDDY_DEVIN_WINDSURF_VERSION?.trim() || DEFAULT_DEVIN_WINDSURF_VERSION,
-          },
-        } : {}),
+        clientInfo: devinCompatibility
+          ? {
+              name: "windsurf",
+              version: process.env.MYBUDDY_DEVIN_WINDSURF_VERSION?.trim() || DEFAULT_DEVIN_WINDSURF_VERSION,
+            }
+          : { name: "MyBuddy", version: this.clientVersion },
       });
       entry.ctx = ctx;
       entry.initialized = initialized;
@@ -1648,13 +1725,9 @@ export class ExternalAgentRuntime {
     if (forced) entry.forceKilled = true;
   }
 
-  private armPooledIdleTimer(entry: PooledAcpProcess): void {
-    if (entry.idleTimer) clearTimeout(entry.idleTimer);
-    entry.idleTimer = setTimeout(() => {
-      entry.idleTimer = undefined;
-      void this.shutdownPooledProcess(entry);
-    }, this.poolIdleTtlMs);
-    entry.idleTimer.unref?.();
+  /** 设置常驻进程上限（主进程/测试可配置）。 */
+  setMaxPooledProcesses(limit: number): void {
+    if (Number.isFinite(limit) && limit >= 1) this.maxPooledProcesses = Math.floor(limit);
   }
 
   /** 关闭全部常驻进程并等它们退出（换 Agent 版本 / 测试冷启路径时使用）。 */
@@ -1721,12 +1794,14 @@ export class ExternalAgentRuntime {
         }
       }
       {
-        const additionalDirectories = (request.additionalDirectories ?? [])
-          .map((value) => value.trim())
-          .filter(Boolean);
+        const additionalDirectories = [...new Set([
+          ...(request.additionalDirectories ?? []),
+          ...(this.resolveAdditionalDirectories?.(request.taskId, manifest.id) ?? []),
+          ...this.defaultAdditionalDirectories(request.taskId),
+        ].map((value) => value.trim()).filter(Boolean))];
         const sessionRequest = {
           cwd: run.dto.cwd,
-          mcpServers: [],
+          mcpServers: this.resolveMcpServers?.(request.taskId, manifest.id) ?? [],
           ...(additionalDirectories.length ? { additionalDirectories } : {}),
           _meta: { "mybuddy/taskId": request.taskId, "mybuddy/runId": run.dto.runId },
         };
@@ -1761,6 +1836,10 @@ export class ExternalAgentRuntime {
               this.observeRun(run, { sessionRecovery: "load-observed" });
               return { sessionId: continuedSessionId, configOptions: loaded.configOptions };
             } else {
+              if (request.strictResume === true) {
+                // pinned 任务：绝不静默降级到 fallback_new，保留原 session_id 并直接报错。
+                throw new Error("当前 ACP Agent 不支持会话恢复，请显式新建会话");
+              }
               const created = await ctx.request(acp.methods.agent.session.new, sessionRequest);
               this.setContinuationMode(run, "fallback_new");
               this.persistSessionId(run, created.sessionId);
@@ -1804,7 +1883,9 @@ export class ExternalAgentRuntime {
           openedSession = await openSessionWithLockRetry();
         } catch (error) {
           const method = agentAuthMethods[0];
-          if (run.cancelled || !method) throw error;
+          // strictResume 下 Agent 不支持 resume/load：直接暴露，不再尝试 authenticate 重试。
+          const unsupportedStrictResume = request.strictResume === true && Boolean(run.continuation) && !canResume && !canLoad;
+          if (run.cancelled || !method || unsupportedStrictResume) throw error;
           this.emit(run, {
             type: "thinking_delta",
             taskId: run.dto.taskId,
@@ -1984,9 +2065,8 @@ export class ExternalAgentRuntime {
         pooled.lastUsedAt = Date.now();
         if (pooled.closed || pooled.closeFailed || (run.cancelled && !run.promptFinished)) {
           await this.shutdownPooledProcess(pooled);
-        } else {
-          this.armPooledIdleTimer(pooled);
         }
+        // 空闲进程不再按固定 TTL 强杀；仅在超过 maxPooledProcesses 时由 LRU 回收。
       }
       if (run.cancelled) this.recordCancellation(run, run.terminatedLocally ? "process-terminated" : "unconfirmed");
       this.activeRuns.delete(run.dto.runId);

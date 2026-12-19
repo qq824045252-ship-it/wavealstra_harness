@@ -10,7 +10,7 @@ import type { AppDatabase } from "../db/AppDatabase";
 import type { AgentPromptRequest } from "../../shared/agent-ipc";
 import { type DotsDelegation } from "../../shared/dots";
 import { resolvedPathKey } from "../platform/paths";
-import { DotsActionHost, type DotsActionCore, type DotsActionHooks, type DotsActionInput, type Agent, type DiagnosticAgent } from "./DotsActionShared";
+import { DotsActionHost, type DotsActionCore, type DotsActionHooks, type DotsActionInput, type Agent, type DiagnosticAgent, type DotsExternalAgent } from "./DotsActionShared";
 import { DotsActionReads } from "./DotsActionReads";
 import { DotsActionControls } from "./DotsActionControls";
 import { DotsActionDelegate } from "./DotsActionDelegate";
@@ -21,8 +21,8 @@ export class DotsActions extends DotsActionHost {
   private controlRecovery?: Promise<void>;
 
   constructor(db: AppDatabase, agent: Agent & DiagnosticAgent, hooks: DotsActionHooks,
-    todos?: TodoInboxService) {
-    const core = { db, agent, hooks, todos: todos ?? new TodoInboxService({ fixture: db.connection }, {
+    todos?: TodoInboxService, externalAgent?: DotsExternalAgent) {
+    const core = { db, agent, externalAgent, hooks, todos: todos ?? new TodoInboxService({ fixture: db.connection }, {
       read: () => ({ dotsTodoSettings: normalizeDotsTodoSettings(agent.getAppSettings().dotsTodoSettings) }),
       write: () => { throw new Error("请从设置页保存待办设置"); },
     }) } as unknown as DotsActionCore;
@@ -65,7 +65,7 @@ export class DotsActions extends DotsActionHost {
         const task = this.db.getTask(taskId);
         if (!task || !this.ordinary(task) || task.spaceId !== spaceId || this.db.isTaskEffectiveArchived(taskId) ||
           this.db.getTaskExecutionWorkspaceState(taskId)?.state === "trashed") throw new DotsIntentChanged("原任务或工作空间已变化");
-        if (task.externalAgentPin || this.control(taskId)) throw new DotsIntentChanged("原任务已暂停、停止或切换执行器");
+        if (this.control(taskId)) throw new DotsIntentChanged("原任务已暂停或停止");
         this.space(spaceId);
         const root = this.db.resolveWorkspaceExecutionPath(spaceId, { requireExisting: true });
         if (!root || (task.cwd && resolvedPathKey(task.cwd) !== resolvedPathKey(root))) throw new DotsIntentChanged("任务的执行目录与订阅空间不一致");
@@ -76,6 +76,34 @@ export class DotsActions extends DotsActionHost {
         this.assertAdmission(request);
         this.followups.remember(request,source,request.displayText??request.text);
         this.link(request, source);
+        const task = this.db.getTask(request.taskId);
+        // P3：pinned ACP 任务的 watch_file 回调走 externalAgent.prompt({ strictResume: true })。
+        if (task?.externalAgentPin && externalAgent) {
+          const pin = task.externalAgentPin;
+          const descriptor = externalAgent.listAgents().find(item => item.id === pin.id);
+          if (!descriptor?.available || descriptor.enabled === false) {
+            return Promise.resolve({ queued: false, error: { code: "acp_unavailable", message: descriptor?.detail || `ACP Agent ${pin.name} 不可用` } });
+          }
+          // 只按 agentId + sessionId 找上一轮；恢复能力由 strictResume 在 Runtime 内统一拦截。
+          const latestRun = [...externalAgent.history(task.id).runs].reverse()
+            .find(run => run.agentId === pin.id && run.sessionId);
+          try {
+            externalAgent.prompt({
+              taskId: task.id,
+              agentId: pin.id,
+              text: request.text,
+              displayText: request.displayText ?? request.text,
+              userMessageId: request.userMessageId,
+              assistantMessageId: request.assistantMessageId,
+              ...(latestRun ? { continueFromRunId: latestRun.runId } : {}),
+              strictResume: true,
+              ...(request.attachments?.length ? { attachments: request.attachments } : {}),
+            });
+            return Promise.resolve({ queued: true, receipt: { taskId: task.id, operationId: request.userMessageId, submissionId: 0, status: "placed" } });
+          } catch (error) {
+            return Promise.resolve({ queued: false, error: { code: "acp_prompt_failed", message: error instanceof Error ? error.message : String(error) } });
+          }
+        }
         return agent.prompt(request, { durableAdmissionOnly: true });
       },
       proactivePaused: spaceId => !this.autonomousIn(spaceId),

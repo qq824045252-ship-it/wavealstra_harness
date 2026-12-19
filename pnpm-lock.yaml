@@ -173,10 +173,8 @@ patchedDependencies:
   '@earendil-works/pi-coding-agent@1.8.0': 33347facf56b4120ed17998e1ebf12b5b43d1038bb7a7bb81595b4e06f0ca1e8
   '@earendil-works/pi-durable@1.8.0': effcdf514dd6087e51ae025e0a8267f4e639183547eebab517f4d5f072959add
   '@ovftank/agy-acp@0.1.0': 3052c2d6f67ed7184d09eea9b85904d6b5f48656421047916bd31666cf478d00
-  '@xterm/headless': 7f4162b3de0e5ef51894e27ebd8e15e6f6975defb6adec4d8de16abe838a0ca5
   command-code-acp@0.1.1: 38b2226a6943e40e3593daeac14c583276b180372e01af1f8217d3ce82ced677
   esbuild@0.28.2: a7780f69400ea4074d9afb728de3cfbc30e6726b61e38d87b0707eeb40e7c55e
-  node-pty: c316b15cae4dcc4cd7e5ab9c329f5494c4d53c473457ce0beb681fd426c0aeb2
 
 importers:
 
@@ -218,9 +216,6 @@ importers:
       '@xmldom/xmldom':
         specifier: 0.9.10
         version: 0.9.10
-      '@xterm/headless':
-        specifier: 6.0.0
-        version: 6.0.0(patch_hash=7f4162b3de0e5ef51894e27ebd8e15e6f6975defb6adec4d8de16abe838a0ca5)
       better-sqlite3:
         specifier: 13.0.3
         version: 13.0.3
@@ -239,9 +234,6 @@ importers:
       linkedom:
         specifier: 0.18.13
         version: 0.18.13
-      node-pty:
-        specifier: 1.1.0
-        version: 1.1.0(patch_hash=c316b15cae4dcc4cd7e5ab9c329f5494c4d53c473457ce0beb681fd426c0aeb2)
       p-limit:
         specifier: 7.3.3
         version: 7.3.3
@@ -345,12 +337,6 @@ importers:
       '@vitejs/plugin-react':
         specifier: 5.2.0
         version: 5.2.0(supports-color@7.1.0)(vite@7.3.6(@types/node@24.19.1)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.0))
-      '@xterm/addon-fit':
-        specifier: 0.11.0
-        version: 0.11.0
-      '@xterm/xterm':
-        specifier: 6.0.0
-        version: 6.0.0
       croner:
         specifier: 10.0.1
         version: 10.0.1
@@ -2752,15 +2738,6 @@ packages:
     resolution: {integrity: sha512-A9gOqLdi6cV4ibazAjcQufGj0B1y/vDqYrcuP6d/6x8P27gRS8643Dj9o1dEKtB6O7fwxb2FgBmJS2mX7gpvdw==}
     engines: {node: '>=14.6'}
 
-  '@xterm/addon-fit@0.11.0':
-    resolution: {integrity: sha512-jYcgT6xtVYhnhgxh3QgYDnnNMYTcf8ElbxxFzX0IZo+vabQqSPAjC3c1wJrKB5E19VwQei89QCiZZP86DCPF7g==}
-
-  '@xterm/headless@6.0.0':
-    resolution: {integrity: sha512-5Yj1QINYCyzrZtf8OFIHi47iQtI+0qYFPHmouEfG8dHNxbZ9Tb9YGSuLcsEwj9Z+OL75GJqPyJbyoFer80a2Hw==}
-
-  '@xterm/xterm@6.0.0':
-    resolution: {integrity: sha512-TQwDdQGtwwDt+2cgKDLn0IRaSxYu1tSUjgKarSDkUM0ZNiSRXFpjxEsvc/Zgc5kq5omJ+V0a8/kIM2WD3sMOYg==}
-
   abbrev@4.0.0:
     resolution: {integrity: sha512-a1wflyaL0tHtJSmLSOVybYhy22vRih4eduhhrkcjgrWGnRfrZtovJ2FRjxuTtkkj47O/baf0R86QU5OuYpz8fA==}
     engines: {node: ^20.17.0 || >=22.9.0}
@@ -4915,10 +4892,6 @@ packages:
     resolution: {integrity: sha512-vLBWCKb+7LWsX+TbfzWOkw0W81m377tyx3hOweBTjO43CXZnRGS1/JPWs20fr0PgZyDXk6ROYrylsEycK8raDA==}
     engines: {node: '>=22.12.0'}
 
-  node-addon-api@7.1.0:
-    resolution: {integrity: sha512-mNcltoe1R8o7STTegSOHdnJNN7s5EUvhoS7ShnTHDyOSd+8H+UdWODq6qSv67PjC8Zc5JRT8+oLAMCr0SIXw7g==}
-    engines: {node: ^16 || ^18 || >= 20}
-
   node-addon-api@8.9.1:
     resolution: {integrity: sha512-4eUQWVPCUUUiBjLnHS3cXWeC6ryoPUc0U3rP7IuzapoGbzMqd/r6KKO0clr0b+snQhsrueFEhCZDdK+LK7hxKg==}
     engines: {node: ^18 || ^20 || >= 21}
@@ -4942,9 +4915,6 @@ packages:
 
   node-int64@0.4.0:
     resolution: {integrity: sha512-O5lz91xSOeoXP6DulyHfllpq+Eg00MWitZIbtPfoSEvqIHdl5gfcY6hYzDWnj0qD5tz52PI08u9qUvSVeUBeHw==}
-
-  node-pty@1.1.0:
-    resolution: {integrity: sha512-20JqtutY6JPXTUnL0ij1uad7Qe1baT46lyolh2sSENDd4sTzKZ4nmAFkeAARDKwmlLjPx6XKRlwRUxwjOy+lUg==}
 
   node-releases@2.0.51:
     resolution: {integrity: sha512-wRNIrw4DmVLKQlbgOMdkMx27Wrpzes2hh5Jtbi2bjPd+4wJstWIqP5A+lscnqbm0xxmT5Bpg8Lec5ItEBwx6BQ==}
@@ -8613,12 +8583,6 @@ snapshots:
 
   '@xmldom/xmldom@0.9.10': {}
 
-  '@xterm/addon-fit@0.11.0': {}
-
-  '@xterm/headless@6.0.0(patch_hash=7f4162b3de0e5ef51894e27ebd8e15e6f6975defb6adec4d8de16abe838a0ca5)': {}
-
-  '@xterm/xterm@6.0.0': {}
-
   abbrev@4.0.0: {}
 
   accepts@2.0.0:
@@ -11228,8 +11192,6 @@ snapshots:
     dependencies:
       semver: 7.8.5
 
-  node-addon-api@7.1.0: {}
-
   node-addon-api@8.9.1: {}
 
   node-api-version@0.2.1:
@@ -11258,10 +11220,6 @@ snapshots:
       which: 6.0.1
 
   node-int64@0.4.0: {}
-
-  node-pty@1.1.0(patch_hash=c316b15cae4dcc4cd7e5ab9c329f5494c4d53c473457ce0beb681fd426c0aeb2):
-    dependencies:
-      node-addon-api: 7.1.0
 
   node-releases@2.0.51: {}
 

@@ -86,6 +86,8 @@
     "test:acp-desktop-hydration": "esbuild scripts/acp-desktop-hydration-test.ts --bundle --platform=node --format=cjs --outfile=out/tests/acp-desktop-hydration-test.cjs --alias:@=./src/renderer/src --alias:@shared=./src/shared && node scripts/test-guard.mjs out/tests/acp-desktop-hydration-test.cjs",
     "test:acp-permission-policy": "esbuild scripts/acp-permission-policy-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/acp-permission-policy-test.mjs --external:electron --external:better-sqlite3 && node scripts/test-guard.mjs out/tests/acp-permission-policy-test.mjs",
     "test:acp-remote": "esbuild scripts/acp-remote-test.ts --bundle --platform=node --format=esm --packages=external --alias:@mybuddy/shared=./shared/src/index.ts --outfile=out/tests/acp-remote-test.mjs --external:electron --external:better-sqlite3 && node scripts/test-guard.mjs out/tests/acp-remote-test.mjs",
+    "test:mybuddy-mcp-bridge": "esbuild scripts/mybuddy-mcp-bridge-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/mybuddy-mcp-bridge-test.mjs && node scripts/test-guard.mjs out/tests/mybuddy-mcp-bridge-test.mjs",
+    "test:dots-acp": "esbuild scripts/dots-acp-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-acp-test.mjs && node scripts/test-guard.mjs out/tests/dots-acp-test.mjs",
     "test:acp-catalog": "esbuild scripts/external-agent-catalog-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/external-agent-catalog-test.mjs && node scripts/test-guard.mjs out/tests/external-agent-catalog-test.mjs",
     "test:acp-dsh-live": "esbuild scripts/acp-dsh-live-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/acp-dsh-live-test.mjs && node scripts/test-guard.mjs --host-home out/tests/acp-dsh-live-test.mjs",
     "test:chat-attachment-acp-desktop": "node scripts/chat-attachment-acp-desktop-test.cjs",
@@ -734,12 +736,17 @@
         "to": "windows-ocr.ps1"
       },
       {
+        "from": "scripts/mybuddy-mcp-bridge.cjs",
+        "to": "mybuddy-mcp-bridge.cjs"
+      },
+      {
         "to": "magpie-agent-mybuddy",
         "from": "integrations/magpie-agent-mybuddy"
       }
     ],
     "files": [
       "docs/third-party/**/*",
+      "scripts/mybuddy-mcp-bridge.cjs",
       "out/main/**/*",
       "out/preload/**/*",
       "out/renderer/**/*",

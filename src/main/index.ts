@@ -26,9 +26,9 @@ import type { HtmlEditService } from "./html-edit/HtmlEditService";
 import { HtmlEditIpc, type HtmlEditStart } from "../shared/html-edit";
 import "./pi-bundled-runtime";
 import { randomUUID } from "node:crypto";
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
-import { basename, extname, join } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, protocol, shell } from "electron";
 import appIconPath from "./assets/app.ico?asset";
@@ -144,6 +144,9 @@ import { probeStartupPhase, startMainLoopProbe } from "./perf/MainLoopProbe";
 import { createTaskInteractionNotificationListener, publishTaskLifecycleNotification } from "./notification/TaskLifecycleNotifications";
 import { ExternalAgentRuntime } from "./external-agent/ExternalAgentRuntime";
 import { registerExternalAgentIpc } from "./external-agent/registerIpc";
+import { buildExternalMcpServers } from "./external-agent/ExternalAgentMcpBridge";
+import { buildMyBuddyMcpServerEntry, resolveMyBuddyMcpBridgeScript } from "./external-agent/MyBuddyMcpEntry";
+import { MyBuddyMcpBridgeServer } from "./mcp/MyBuddyMcpBridgeServer";
 import { ExternalAgentIpc, type ExternalAgentId, type ExternalAgentPromptRequest, type ExternalAgentResolvePermissionRequest, type ExternalAgentSetConfigOptionRequest } from "../shared/external-agent";
 import { ConversationBranchService } from "./agent/ConversationBranchService";
 import { TaskWorkspaceBrancher } from "./task/TaskWorkspaceBrancher";
@@ -366,6 +369,8 @@ let todoFollowUp: TodoFollowUp | undefined;
 let todoFollowUpTimer: ReturnType<typeof setInterval> | undefined;
 let notifyDotsTodosChanged: (() => void) | undefined;
 let externalAgentRuntime: ExternalAgentRuntime;
+let mcpBridgeServer: MyBuddyMcpBridgeServer | undefined;
+let mcpBridgeReady = false;
 /** 对话分支（Branch in new task）服务 */
 let conversationBranchService: ConversationBranchService;
 let cronService: CronService;
@@ -793,6 +798,17 @@ function registerIpc(): void {
     () => resolveDotsPreferences(agentService.getAppSettings().dotsSettings).summaryIntervalSeconds * 1_000);
   dotsDelegations = dots;
   const trackedTasks = new DotsTrackedTasks(db.connection);
+  // P3：Dots 复用 ExternalAgentRuntime（懒取，Runtime 在后续初始化）。
+  const dotsExternalAgent = {
+    listAgents: (refresh?: boolean) => externalAgentRuntime?.listAgents(refresh) ?? [],
+    prompt: (request: Parameters<ExternalAgentRuntime["prompt"]>[0]) => {
+      if (!externalAgentRuntime) throw new Error("ACP 执行器尚未就绪");
+      return externalAgentRuntime.prompt(request);
+    },
+    cancel: (runId?: string, taskId?: string) => externalAgentRuntime?.cancel(runId, taskId) ?? Promise.resolve({ ok: false, message: "ACP 执行器尚未就绪" }),
+    history: (taskId: string) => externalAgentRuntime?.history(taskId) ?? { messages: [], runs: [] },
+    active: (taskId?: string) => externalAgentRuntime?.active(taskId) ?? [],
+  };
   dotsActions = new DotsActions(db, agentService, {
     link: (...args) => dots.link(...args), list: () => dots.list(),
     observeTool: event => dots.observeTool(event),
@@ -830,7 +846,7 @@ function registerIpc(): void {
       sourceType:"task", sourceId:event.taskId, taskId:event.taskId,
       dedupeKey:`task:${event.taskId}:dispatch-failed`,
     }),
-  }, todoInboxService);
+  }, todoInboxService, dotsExternalAgent);
   const actions = dotsActions;
   const reporting = new DotsReporting(db.connection, () => agentService.isTaskBusy(DOTS_TASK_ID),
     (prompt, signal, onText) => agentService.generateDotsReport(prompt, signal, onText),
@@ -2537,6 +2553,7 @@ function registerIpc(): void {
     ipcMain,
     getRuntime: () => externalAgentRuntime,
     settings: agentService,
+    appendSelectionContexts: (text, selections) => agentService.appendSelectionContexts(text, selections),
   });
 
   ipcMain.handle(AnswerRoutingIpc.save, (_e, draft, version) => agentService.answerRouting.save(draft, version));
@@ -3012,13 +3029,153 @@ app.whenReady().then(async () => {
     },
     // ACP 权限策略（ACP 管理页按 Agent 保存）：auto-allow/auto-deny 时不再阻塞等人工点选
     () => agentService.getAppSettings().externalAgentPermissionPolicies ?? {},
+    // P2：session/new 固化 mcpServers（mybuddy 固定 stdio wrapper + 转换后的外部 MCP）。
+    // 只在建会话时读取配置；外部 MCP 设置变更后不影响已活跃的 pinned 会话。
+    (taskId) => {
+      try {
+        const task = db.getTask(taskId);
+        const welcomeMode = task?.welcomeMode ?? "general";
+        let mcpPolicy;
+        try { mcpPolicy = agentService.getModeProfile(welcomeMode).policy.mcpPolicy; } catch { /* use default policy */ }
+        const external = buildExternalMcpServers({
+          config: mcpService.loadMcpConfig(),
+          welcomeMode,
+          mcpPolicy,
+          log: (message) => console.warn(message),
+        });
+        const bridgeScript = resolveMyBuddyMcpBridgeScript(app.getAppPath());
+        return [
+          ...(mcpBridgeReady ? [buildMyBuddyMcpServerEntry(taskId, bridgeScript)] : []),
+          ...external,
+        ];
+      } catch (error) {
+        console.warn("[MyBuddyMcpBridge] 构建 session mcpServers 失败", error);
+        return [];
+      }
+    },
   );
+  // P2：启动主进程 loopback MCP Bridge（127.0.0.1:0 + 0600 discovery 文件）。
+  mcpBridgeServer = new MyBuddyMcpBridgeServer({
+    host: {
+      getTaskInfo: (taskId) => {
+        const task = db.getTask(taskId);
+        if (!task || db.isTaskEffectiveArchived(taskId)) return undefined;
+        const space = task.spaceId ? db.getSpace(task.spaceId) : undefined;
+        let cwd: string | undefined;
+        try { cwd = agentService.resolveTaskExecutionWorkspaceCwd(taskId); } catch { /* optional */ }
+        let expert;
+        if (task.expertId) {
+          const summary = agentService.listExperts().find((item) => item.id === task.expertId);
+          if (summary) {
+            let instructions: string | undefined;
+            try { instructions = agentService.getExpertDetail(summary.id)?.instructions; } catch { /* optional */ }
+            expert = { id: summary.id, name: summary.name, instructions, skills: summary.skills };
+          }
+        }
+        return {
+          version: app.getVersion(),
+          taskId,
+          title: task.title,
+          spaceId: task.spaceId ?? undefined,
+          spaceName: space?.name,
+          cwd,
+          ...(expert ? { expert } : {}),
+          artifactRules: "任务工作目录中由本轮新产生/修改的文件会自动登记为产物；工作区外的文件请调用 mybuddy_register_artifact 显式登记。",
+        };
+      },
+      listSkills: (taskId, scope) => {
+        const task = db.getTask(taskId);
+        const expert = task?.expertId ? agentService.listExperts().find((item) => item.id === task.expertId) : undefined;
+        const expertSkillNames = new Set(expert?.skills ?? []);
+        let cwd: string | undefined;
+        try { cwd = agentService.resolveTaskExecutionWorkspaceCwd(taskId); } catch { /* optional */ }
+        return agentService.listSkills(cwd)
+          .filter((skill) => {
+            if (scope === "expert") return expertSkillNames.has(skill.id) || expertSkillNames.has(skill.name);
+            if (scope === "builtin") return Boolean(skill.builtin);
+            if (scope === "global") return !skill.builtin && !expertSkillNames.has(skill.id);
+            return true;
+          })
+          .map((skill) => ({
+            name: skill.name,
+            description: skill.description,
+            baseDir: skill.filePath ? dirname(skill.filePath) : "",
+            scope: skill.builtin ? "builtin" : expertSkillNames.has(skill.id) ? "expert" : "global",
+          }));
+      },
+      readSkill: (taskId, name, file) => {
+        const task = db.getTask(taskId);
+        let cwd: string | undefined;
+        try { cwd = agentService.resolveTaskExecutionWorkspaceCwd(taskId); } catch { /* optional */ }
+        const skill = agentService.listSkills(cwd).find((item) => item.id === name || item.name === name);
+        if (!skill?.filePath) throw new Error(`找不到技能「${name}」`);
+        const baseDir = realpathSync(dirname(skill.filePath));
+        const relativeFile = file?.trim() || basename(skill.filePath);
+        const target = resolve(baseDir, relativeFile);
+        const relPath = relative(baseDir, target);
+        if (!relPath || relPath.startsWith("..") || isAbsolute(relPath)) throw new Error("技能文件路径不得超出技能目录");
+        const canonical = existsSync(target) ? realpathSync(target) : target;
+        const canonicalRelative = relative(baseDir, canonical);
+        if (!canonicalRelative || canonicalRelative.startsWith("..") || isAbsolute(canonicalRelative)) {
+          throw new Error("技能文件路径不得超出技能目录");
+        }
+        return { name: skill.name, path: canonical, content: readFileSync(canonical, "utf8") };
+      },
+      searchLibrary: (taskId, query, limit) => {
+        try {
+          return libraryService.searchForTask(query, taskId).slice(0, limit).map((row) => ({
+            itemId: row.id,
+            title: row.title,
+            kind: row.kind,
+            excerpt: row.excerpt ?? undefined,
+          }));
+        } catch (error) {
+          console.warn("[MyBuddyMcpBridge] library search failed", error);
+          return [];
+        }
+      },
+      readLibrary: (taskId, itemId) => {
+        const scope = libraryService.resolveTaskScope(taskId);
+        const item = libraryService.getItem(itemId);
+        if (!item || !libraryService.isItemVisibleInScope(item, scope)) return undefined;
+        const content = libraryService.readContent(itemId, 20_000);
+        return {
+          itemId: item.id,
+          title: item.title,
+          content: content.content,
+          ...(content.managedPath ? { managedPath: content.managedPath } : {}),
+        };
+      },
+      searchMemory: async (taskId, query, limit) => {
+        const settings = agentService.getAppSettings();
+        if (!settings.memoryGatewayEnabled) {
+          return { allowed: false, error: "未开启「设置 → 记忆 → 外部访问」授权，拒绝外部 Agent 访问长期记忆" };
+        }
+        const result = await agentService.searchKernelMemory({ taskId, query, limit });
+        return { allowed: true, results: result as unknown[] };
+      },
+      registerArtifact: (taskId, input) => agentService.registerExternalArtifact(taskId, input),
+      log: (message) => console.warn(message),
+    },
+  });
+  try {
+    await mcpBridgeServer.start();
+    mcpBridgeReady = true;
+  } catch (error) {
+    mcpBridgeReady = false;
+    console.warn("[MyBuddyMcpBridge] 启动失败，ACP 会话将不挂载 MyBuddy MCP", error);
+  }
   agentService.setExternalAgentRuntime(externalAgentRuntime);
   externalAgentRuntime.setSend((event) => {
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send(ExternalAgentIpc.event, event);
     }
     remoteAccessController?.publishExternalAgentEvent(event);
+    // P3：把 ACP run 状态变化（开始/等待授权/完成/失败/取消）桥接到 DotsDelegations，
+    // 让它按真实事件 settle，而不是永远卡在 pending。
+    if (event.taskId && ["assistant_start", "assistant_end", "tool_start", "tool_update"].includes(event.patch?.type ?? "")) {
+      dotsDelegations?.refresh(event.taskId);
+    }
   });
   remoteAccessController = new RemoteAccessController(
     db,
@@ -3563,6 +3720,7 @@ app.on("before-quit", (event) => {
     try { captureModeController?.dispose(); } catch { /* best effort */ }
     try { artifactPreviewHost.dispose(); } catch { /* best effort */ }
     try { professionalToolService?.stopOwned(); } catch { /* best effort */ }
+    try { await mcpBridgeServer?.stop(); } catch { /* best effort */ }
     try { externalAgentRuntime?.dispose(); } catch { /* best effort */ }
     try { computerUseOverlayService.dispose(); } catch { /* best effort */ }
     try { await gatewayService?.suspend(); } catch { /* best effort */ }
