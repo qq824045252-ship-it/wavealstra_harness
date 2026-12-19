@@ -370,6 +370,7 @@ let todoFollowUpTimer: ReturnType<typeof setInterval> | undefined;
 let notifyDotsTodosChanged: (() => void) | undefined;
 let externalAgentRuntime: ExternalAgentRuntime;
 let mcpBridgeServer: MyBuddyMcpBridgeServer | undefined;
+let mcpBridgeReady = false;
 /** 对话分支（Branch in new task）服务 */
 let conversationBranchService: ConversationBranchService;
 let cronService: CronService;
@@ -3043,7 +3044,10 @@ app.whenReady().then(async () => {
           log: (message) => console.warn(message),
         });
         const bridgeScript = resolveMyBuddyMcpBridgeScript(app.getAppPath());
-        return [buildMyBuddyMcpServerEntry(taskId, bridgeScript), ...external];
+        return [
+          ...(mcpBridgeReady ? [buildMyBuddyMcpServerEntry(taskId, bridgeScript)] : []),
+          ...external,
+        ];
       } catch (error) {
         console.warn("[MyBuddyMcpBridge] 构建 session mcpServers 失败", error);
         return [];
@@ -3154,7 +3158,10 @@ app.whenReady().then(async () => {
       log: (message) => console.warn(message),
     },
   });
-  void mcpBridgeServer.start().catch((error) => {
+  void mcpBridgeServer.start().then(() => {
+    mcpBridgeReady = true;
+  }).catch((error) => {
+    mcpBridgeReady = false;
     console.warn("[MyBuddyMcpBridge] 启动失败，ACP 会话将不挂载 MyBuddy MCP", error);
   });
   agentService.setExternalAgentRuntime(externalAgentRuntime);
@@ -3163,6 +3170,11 @@ app.whenReady().then(async () => {
       if (!win.isDestroyed()) win.webContents.send(ExternalAgentIpc.event, event);
     }
     remoteAccessController?.publishExternalAgentEvent(event);
+    // P3：把 ACP run 状态变化（开始/等待授权/完成/失败/取消）桥接到 DotsDelegations，
+    // 让它按真实事件 settle，而不是永远卡在 pending。
+    if (event.taskId && ["assistant_start", "assistant_end", "tool_start", "tool_update"].includes(event.patch?.type ?? "")) {
+      dotsDelegations?.refresh(event.taskId);
+    }
   });
   remoteAccessController = new RemoteAccessController(
     db,
@@ -3707,7 +3719,7 @@ app.on("before-quit", (event) => {
     try { captureModeController?.dispose(); } catch { /* best effort */ }
     try { artifactPreviewHost.dispose(); } catch { /* best effort */ }
     try { professionalToolService?.stopOwned(); } catch { /* best effort */ }
-    try { void mcpBridgeServer?.stop(); } catch { /* best effort */ }
+    try { await mcpBridgeServer?.stop(); } catch { /* best effort */ }
     try { externalAgentRuntime?.dispose(); } catch { /* best effort */ }
     try { computerUseOverlayService.dispose(); } catch { /* best effort */ }
     try { await gatewayService?.suspend(); } catch { /* best effort */ }

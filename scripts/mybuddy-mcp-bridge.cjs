@@ -46,6 +46,10 @@ function readDiscovery() {
   return parsed;
 }
 
+const requestTimeoutMs = Number(process.env.MYBUDDY_MCP_BRIDGE_TIMEOUT_MS) > 0
+  ? Number(process.env.MYBUDDY_MCP_BRIDGE_TIMEOUT_MS)
+  : 60_000;
+
 function postToBridge(bodyText, discovery) {
   return new Promise((resolve, reject) => {
     const req = http.request(
@@ -70,6 +74,10 @@ function postToBridge(bodyText, discovery) {
       },
     );
     req.on("error", reject);
+    // 慢调用超时后释放串行转发链，避免后续 ping/工具请求全部阻塞。
+    req.setTimeout(requestTimeoutMs, () => {
+      req.destroy(new Error(`MyBuddy MCP Bridge request timed out after ${requestTimeoutMs}ms`));
+    });
     req.end(bodyText);
   });
 }

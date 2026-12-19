@@ -7,7 +7,7 @@
  * - 只暴露少量稳定元工具（不展开单个 Skill），保证 ACP 会话的 mcpServers 配置字节级不变。
  */
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -252,7 +252,11 @@ export class MyBuddyMcpBridgeServer {
         server.closeAllConnections?.();
       });
     }
-    try { unlinkSync(this.discoveryPath); } catch { /* already gone */ }
+    // 只删除属于自己的 discovery 文件：避免旧实例退出误删新实例的 mcp-bridge.json。
+    try {
+      const raw = JSON.parse(readFileSync(this.discoveryPath, "utf8")) as { pid?: unknown };
+      if (raw?.pid === process.pid) unlinkSync(this.discoveryPath);
+    } catch { /* already gone or unreadable */ }
     this.port = undefined;
   }
 
@@ -276,7 +280,8 @@ export class MyBuddyMcpBridgeServer {
     }
     const taskIdHeader = req.headers["x-mybuddy-task-id"];
     const taskId = typeof taskIdHeader === "string" ? taskIdHeader.trim() : Array.isArray(taskIdHeader) ? (taskIdHeader[0] ?? "").trim() : "";
-    if (!taskId || !this.host.getTaskInfo(taskId)) {
+    const taskInfo = taskId ? this.host.getTaskInfo(taskId) : undefined;
+    if (!taskId || !taskInfo) {
       res.writeHead(403, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "task_forbidden" }));
       return;
@@ -297,7 +302,7 @@ export class MyBuddyMcpBridgeServer {
     }
     const messages = Array.isArray(parsed) ? parsed : [parsed];
     const responses = (await Promise.all(
-      messages.map((message) => this.handleRpc(message as JsonRpcRequest, taskId)),
+      messages.map((message) => this.handleRpc(message as JsonRpcRequest, taskId, taskInfo)),
     )).filter((response): response is Record<string, unknown> => response !== undefined);
     if (!responses.length) {
       res.writeHead(202);
@@ -308,7 +313,11 @@ export class MyBuddyMcpBridgeServer {
     res.end(JSON.stringify(Array.isArray(parsed) ? responses : responses[0]));
   }
 
-  private async handleRpc(message: JsonRpcRequest, taskId: string): Promise<Record<string, unknown> | undefined> {
+  private async handleRpc(
+    message: JsonRpcRequest,
+    taskId: string,
+    taskInfo: MyBuddyBridgeTaskInfo,
+  ): Promise<Record<string, unknown> | undefined> {
     const id = message.id;
     const method = typeof message.method === "string" ? message.method : "";
     const isNotification = id === undefined || id === null;
@@ -340,7 +349,7 @@ export class MyBuddyMcpBridgeServer {
         ? params.arguments as Record<string, unknown>
         : {};
       try {
-        const result = await this.callTool(taskId, name, args);
+        const result = await this.callTool(taskId, taskInfo, name, args);
         return respond({
           content: [{ type: "text", text: typeof result === "string" ? result : JSON.stringify(result) }],
         });
@@ -357,12 +366,15 @@ export class MyBuddyMcpBridgeServer {
     return isNotification ? undefined : fail(-32601, `Method not found: ${method}`);
   }
 
-  private async callTool(taskId: string, name: string, args: Record<string, unknown>): Promise<unknown> {
-    const task = this.host.getTaskInfo(taskId);
-    if (!task) throw new Error("任务不存在或已失效");
+  private async callTool(
+    taskId: string,
+    taskInfo: MyBuddyBridgeTaskInfo,
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<unknown> {
     switch (name) {
       case "mybuddy_info":
-        return { ...task, tools: MYBUDDY_MCP_TOOL_NAMES };
+        return { ...taskInfo, tools: MYBUDDY_MCP_TOOL_NAMES };
       case "mybuddy_list_skills": {
         const scope = args.scope === "global" || args.scope === "expert" || args.scope === "builtin" ? args.scope : "all";
         return { skills: this.host.listSkills(taskId, scope) };

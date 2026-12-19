@@ -1363,11 +1363,13 @@ export class ExternalAgentRuntime {
   /** P2：仅新建会话的首轮注入一次精简静态 Host Context；resume/load 轮绝不重复前置。 */
   private hostContextPrefix(run: ActiveRun): string | undefined {
     if (run.dto.continuationMode !== "new") return undefined;
-    const lines = [
-      "[MyBuddy Host Context]",
-      "MyBuddy 已通过 mybuddy MCP 挂载元工具：mybuddy_info、mybuddy_list_skills、mybuddy_read_skill、mybuddy_search_library、mybuddy_read_library、mybuddy_search_memory、mybuddy_register_artifact。需要宿主信息、技能说明、资料、记忆或登记产物时直接调用这些工具；这段说明不是本轮用户要求。",
-    ];
-    if (!this.resolveMcpServers) {
+    const mounted = this.resolveMcpServers?.(run.dto.taskId, run.dto.agentId) ?? [];
+    const mybuddyMounted = mounted.some((server) => server.name === "mybuddy");
+    const lines = ["[MyBuddy Host Context]"];
+    if (mybuddyMounted) {
+      lines.push("MyBuddy 已通过 mybuddy MCP 挂载元工具：mybuddy_info、mybuddy_list_skills、mybuddy_read_skill、mybuddy_search_library、mybuddy_read_library、mybuddy_search_memory、mybuddy_register_artifact。需要宿主信息、技能说明、资料、记忆或登记产物时直接调用这些工具；这段说明不是本轮用户要求。");
+    } else {
+      lines.push("当前会话未挂载 mybuddy MCP，不要假设 mybuddy_* 元工具可用。");
       const task = this.db.getTask(run.dto.taskId);
       const expert = task?.expertBinding?.desired ?? task?.expertBinding?.active;
       if (expert?.instructions?.trim()) {
@@ -1548,6 +1550,8 @@ export class ExternalAgentRuntime {
         if (!victim || entry.lastUsedAt < victim.lastUsedAt) victim = entry;
       }
       if (!victim) return;
+      // 先从池中摘除再等待优雅关闭，避免并发 acquire 重复选中同一 victim 或短时超上限。
+      this.pooledProcesses.delete(victim.key);
       await this.shutdownPooledProcess(victim);
     }
   }
@@ -1556,7 +1560,19 @@ export class ExternalAgentRuntime {
    * 取得该工作区的常驻 ACP 进程；命中池时跳过 spawn / initialize，
    * 同 session 更是直接复用（零 resume / load 重放）。
    */
+  /** 串行化进程池变更（LRU 驱逐 + 新槽位创建），避免并发选到同一 victim 或超上限。 */
+  private poolLock: Promise<void> = Promise.resolve();
+  private withPoolLock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.poolLock.then(fn, fn);
+    this.poolLock = run.then(() => {}, () => {});
+    return run;
+  }
+
   private async acquirePooledProcess(manifest: Manifest, run: ActiveRun): Promise<PooledAcpProcess> {
+    return this.withPoolLock(() => this.acquirePooledProcessLocked(manifest, run));
+  }
+
+  private async acquirePooledProcessLocked(manifest: Manifest, run: ActiveRun): Promise<PooledAcpProcess> {
     const key = this.pooledKey(manifest, run.dto.taskId);
     let entry = this.pooledProcesses.get(key);
     if (entry) {

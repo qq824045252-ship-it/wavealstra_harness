@@ -51,7 +51,7 @@ const fakeRuntime = {
       agentName: "Claude",
       agent: { id: "claude", name: "Claude" },
       protocol: "acp",
-      status: "completed",
+      status: "working",
       cwd: spaceDir,
       sessionId: "sess-1",
       userMessageId: request.userMessageId,
@@ -70,6 +70,7 @@ const fakeRuntime = {
     const list = runsByTask.get(request.taskId) ?? [];
     list.push(run);
     runsByTask.set(request.taskId, list);
+    activeByTask.set(request.taskId, [run]);
     return { runId: run.runId, queued: true };
   },
   cancel: async (_runId?: string, taskId?: string) => {
@@ -91,6 +92,21 @@ const actions = new DotsActions(db, agent, {
 agent.setDotsActions(actions);
 const space = db.createSpace({ name: "ACP 空间", path: spaceDir });
 const source = "dots-user-acp-1";
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForDelegationStatus(taskId: string, statuses: string[], label: string): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const status = db.connection.prepare("SELECT status FROM dots_delegations WHERE task_id=? ORDER BY seq DESC LIMIT 1")
+      .pluck().get(taskId) as string | undefined;
+    if (status && statuses.includes(status)) return;
+    await sleep(10);
+  }
+  throw new Error(`timeout waiting for delegation ${label} on ${taskId}`);
+}
 
 let passed = 0;
 function check(label: string, condition: unknown): void {
@@ -122,17 +138,30 @@ try {
   check("delegate 直接走 externalAgent.prompt 且 strictResume: true",
     firstPrompt?.agentId === "claude" && firstPrompt?.strictResume === true && firstPrompt?.taskId === delegated.id);
 
+  // 真实回传：DotsDelegations.refresh → AgentService.dotsSubmission 读取 ACP run 状态（不手写 SQL）
+  journal.refresh(delegated.id);
+  await waitForDelegationStatus(delegated.id, ["running"], "running from working ACP run");
+  check("ACP run working → Dots 委派自动更新为 running（不再卡 pending）", true);
+
   // ── 3) steer 对 ACP 诚实返回不支持运行中插话 ────────────────────────────────
   await assert.rejects(() => actions.execute(DOTS_TASK_ID, "dots-user-acp-steer", {
     action: "steer", targetTaskId: delegated.id, text: "只做检查",
   }, "立即改向，只做检查"), /不支持运行中插话/);
   check("steer 对 pinned ACP 诚实返回不支持", true);
 
-  // ── 4) follow_up 走 strictResume: true 并续接最近可恢复 run ────────────────
+  // ── 4) ACP run 完成后自动 settle → follow_up 走 strictResume: true ──────────
   const latestOperation = db.connection.prepare(
     "SELECT operation_id FROM dots_delegations WHERE task_id=? ORDER BY seq DESC LIMIT 1",
   ).pluck().get(delegated.id) as string;
-  db.connection.prepare("UPDATE dots_delegations SET status='completed' WHERE operation_id=?").run(latestOperation);
+  const firstRun = runsByTask.get(delegated.id)![0]!;
+  firstRun.status = "completed";
+  // 即使历史 run 的 resumeSupported=false，调用方也不能省略 continueFromRunId，
+  // 必须交给 Runtime 的 strictResume 统一拦截（避免静默开新会话）。
+  firstRun.capabilities.resumeSupported = false;
+  activeByTask.delete(delegated.id);
+  journal.refresh(delegated.id);
+  await waitForDelegationStatus(delegated.id, ["completed"], "completed from ACP run");
+  check("ACP run completed → Dots 委派自动 settle 为 completed", true);
   const promptCountBeforeFollowUp = promptCalls.length;
   await actions.execute(DOTS_TASK_ID, "dots-user-acp-followup", {
     action: "follow_up", targetTaskId: delegated.id, operationId: latestOperation,
@@ -140,13 +169,19 @@ try {
     followUp: { attachments: [], captions: [], checkCurrent: async () => {} },
   });
   const followUpPrompt = promptCalls[promptCountBeforeFollowUp];
-  check("follow_up 走 externalAgent.prompt({ strictResume: true }) 并续接 session",
+  check("follow_up 走 externalAgent.prompt({ strictResume: true }) 并续接 session（不因 resumeSupported=false 绕过）",
     followUpPrompt?.strictResume === true && Boolean(followUpPrompt?.continueFromRunId));
 
   // ── 5) stop_all 包含 pinned ACP 任务并调用 externalAgent.cancel ─────────────
-  db.connection.prepare("UPDATE dots_delegations SET status='running' WHERE task_id=?").run(delegated.id);
+  const quote2 = "用 Claude 帮我写另一个脚本";
+  const secondDelegated = await actions.execute(DOTS_TASK_ID, "dots-user-acp-2", {
+    action: "delegate", spaceId: space.id, text: "再写一个统计脚本", assignmentQuote: quote2,
+    executionConfiguration: { executor: { kind: "acp", agentId: "claude" }, authorizationQuote: quote2 },
+  }, quote2) as { id: string };
+  journal.refresh(secondDelegated.id);
+  await waitForDelegationStatus(secondDelegated.id, ["running"], "second task running");
   await actions.execute(DOTS_TASK_ID, "dots-user-acp-stop", { action: "stop_all" }, "全部停止");
-  check("stop_all 不再跳过 pinned ACP 任务", cancelledTasks.includes(delegated.id));
+  check("stop_all 不再跳过 pinned ACP 任务", cancelledTasks.includes(secondDelegated.id));
 
   // ── 6) waiting_permission + usage/context 投影 ──────────────────────────────
   const baseRun = runsByTask.get(delegated.id)![0]!;

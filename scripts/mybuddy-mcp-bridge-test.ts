@@ -76,7 +76,9 @@ async function main(): Promise<void> {
   const first = await server.start();
   check("服务绑定 loopback 随机端口", first.port > 0);
   const stat = statSync(discoveryPath);
-  check("discovery 文件权限为 0600", (stat.mode & 0o777) === 0o600);
+  if (process.platform !== "win32") {
+    check("discovery 文件权限为 0600", (stat.mode & 0o777) === 0o600);
+  }
   const discovery = JSON.parse(readFileSync(discoveryPath, "utf8"));
   check("discovery 文件含 port/token/pid/updatedAt",
     discovery.port === first.port && typeof discovery.token === "string" && discovery.pid === process.pid && typeof discovery.updatedAt === "number");

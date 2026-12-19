@@ -73,7 +73,7 @@ import "../pi-bundled-runtime";
 import { ExecutionAttemptRepository } from "./ExecutionAttemptRepository";
 import { app, BrowserWindow } from "electron";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync, renameSync, rmSync } from "node:fs";
-import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 
 
@@ -904,8 +904,27 @@ export class AgentService {
     if (!service) throw new Error("产物服务尚未就绪");
     const task = this.db.getTask(taskId);
     if (!task) throw new Error("任务不存在");
-    const absolute = resolve(input.path.trim());
-    if (!existsSync(absolute)) throw new Error(`产物文件不存在：${input.path}`);
+    const requested = resolve(input.path.trim());
+    if (!existsSync(requested)) throw new Error(`产物文件不存在：${input.path}`);
+    const absolute = realpathSync(requested);
+    const stat = statSync(absolute);
+    if (!stat.isFile()) throw new Error("产物路径必须是普通文件");
+    // 安全边界：只允许登记当前任务工作区或所属工作空间绑定目录内的文件，
+    // 防止外部 ACP Agent 通过该工具登记 discovery 文件/私钥/其它任务文件。
+    const allowedRoots: string[] = [];
+    try {
+      const taskRoot = this.resolveTaskExecutionWorkspaceCwd(taskId);
+      if (taskRoot && existsSync(taskRoot)) allowedRoots.push(realpathSync(taskRoot));
+    } catch { /* best effort */ }
+    try {
+      const spaceRoot = task.spaceId ? this.db.resolveWorkspaceExecutionPath(task.spaceId, { requireExisting: true }) : undefined;
+      if (spaceRoot && existsSync(spaceRoot)) allowedRoots.push(realpathSync(spaceRoot));
+    } catch { /* best effort */ }
+    const within = allowedRoots.some((root) => {
+      const rel = relative(root, absolute);
+      return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+    });
+    if (!within) throw new Error("产物路径不在当前任务或工作空间已授权目录内");
     const ext = extname(absolute).toLowerCase();
     const kind: import("../../shared/artifact-types").ArtifactKind =
       ext === ".md" ? "markdown"
@@ -4776,7 +4795,61 @@ export class AgentService {
     return this.durableBots.submissionStatus(receipt, true);
   }
 
+  /**
+   * P3：pinned ACP 任务没有 Pi Durable submission；从 ExternalAgentRuntime 的历史 run
+   * 映射出 Dots 委派状态，让 DotsDelegations 能正常 settle 并唤醒依赖等待。
+   */
+  private externalAgentSubmission(taskId: string, operationId: string): {
+    status: "running" | "blocked" | "completed" | "failed";
+    text: string;
+    interactionId?: string;
+    artifacts: import("../../shared/dots").DotsDelegation["artifacts"];
+    dependencyWait?: import("../../shared/dots").DotsDependencyWait;
+    verifiedCommit?: string;
+    citations?: import("../../shared/chat-reply-content").ReplyCitation[];
+    observation?: import("../../shared/dots").DotsWorkerObservation;
+  } | undefined {
+    const runtime = this.externalAgentRuntime;
+    const task = this.db.getTask(taskId);
+    if (!runtime || !task?.externalAgentPin) return undefined;
+    const history = runtime.history(taskId);
+    const run = history.runs.find((candidate) => candidate.userMessageId === operationId);
+    if (!run) return undefined;
+    const message = history.messages.find((candidate) => candidate.id === run.assistantMessageId);
+    const artifacts: import("../../shared/dots").DotsDelegation["artifacts"] = [];
+    for (const id of run.artifactRefs ?? []) {
+      const item = this.artifactService?.get(id);
+      if (item?.taskId === taskId) {
+        artifacts.push({
+          id,
+          name: item.title || basename(item.source.type === "workspace-file" ? item.source.entryFile : id),
+          version: item.version,
+        });
+      }
+    }
+    if (run.status === "completed") {
+      return { status: "completed" as const, text: message?.text?.trim() || "已完成", artifacts };
+    }
+    if (run.status === "failed") {
+      return { status: "failed" as const, text: run.error || "执行失败", artifacts };
+    }
+    if (run.status === "cancelled") {
+      return { status: "failed" as const, text: "执行已取消", artifacts };
+    }
+    if (run.status === "blocked" || run.status === "waiting_permission" || run.pendingPermissions.length > 0) {
+      const summary = run.pendingPermissions[0]?.summary;
+      return {
+        status: "blocked" as const,
+        text: summary ? `等待授权确认：${summary}` : "等待授权确认",
+        artifacts,
+      };
+    }
+    return { status: "running" as const, text: "", artifacts };
+  }
+
   async dotsSubmission(taskId: string, operationId: string) {
+    const acpSubmission = this.externalAgentSubmission(taskId, operationId);
+    if (acpSubmission) return acpSubmission;
     const result = await this.durableBots?.dotsSubmission(taskId, operationId, this.dotsActions?.requestedFilename(taskId, operationId));
     if (!result) return undefined;
     const domain = this.artifactService;

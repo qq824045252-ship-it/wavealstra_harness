@@ -84,8 +84,9 @@ export class DotsActions extends DotsActionHost {
           if (!descriptor?.available || descriptor.enabled === false) {
             return Promise.resolve({ queued: false, error: { code: "acp_unavailable", message: descriptor?.detail || `ACP Agent ${pin.name} 不可用` } });
           }
+          // 只按 agentId + sessionId 找上一轮；恢复能力由 strictResume 在 Runtime 内统一拦截。
           const latestRun = [...externalAgent.history(task.id).runs].reverse()
-            .find(run => run.agentId === pin.id && run.sessionId && run.capabilities.resumeSupported);
+            .find(run => run.agentId === pin.id && run.sessionId);
           try {
             externalAgent.prompt({
               taskId: task.id,

@@ -442,6 +442,7 @@ export class DotsActionDelegate extends DotsActionHost {
     let newTask = false;
     const splitAnchors: Array<{ operationId: string; quote: string }> = [];
     let executionConfiguration: DotsExecutionConfiguration | undefined;
+    let worktreeHint: string | undefined;
     if (input.action === "delegate" && !input.targetTaskId) {
       const space = this.space(input.spaceId);
       const prior = this.db.connection.prepare(`SELECT d.operation_id, json_extract(p.plan,'$.assignment') AS assignment,
@@ -538,7 +539,10 @@ export class DotsActionDelegate extends DotsActionHost {
                   isGitRepo: isGitRepositoryDirectory(cwd),
                   activeTasks,
                 });
-                if (decision.useWorktree) console.warn(`[Dots] ${id}: ${decision.reason}`);
+                if (decision.useWorktree) {
+                  worktreeHint = decision.reason;
+                  console.warn(`[Dots] ${id}: ${decision.reason}`);
+                }
               }
             } catch (error) {
               console.warn("[Dots] 解析 ACP 任务工作目录失败", error);
@@ -685,7 +689,8 @@ export class DotsActionDelegate extends DotsActionHost {
       this.abandonDelegation(task.id, operationId, error, newTask);
       throw error;
     }
-    return this.delegationAdmission(task, operationId, result);
+    const admission = this.delegationAdmission(task, operationId, result);
+    return worktreeHint ? { ...admission, worktreeHint } : admission;
   }
 
   /**
@@ -719,10 +724,12 @@ export class DotsActionDelegate extends DotsActionHost {
     if (!descriptor) throw new Error(`ACP Agent「${pin.id}」在当前电脑端不存在`);
     if (descriptor.enabled === false) throw new Error(`${descriptor.name} 已在电脑端「ACP 管理」中停用`);
     if (!descriptor.available) throw new Error(descriptor.detail || `${descriptor.name} ACP Runtime 不可用`);
+    // 只按 agentId + sessionId 找上一轮；是否支持恢复交给 strictResume 在 Runtime 内统一拦截，
+    // 避免 resumeSupported=false 时省略 continueFromRunId 而静默开新会话。
     const latestRun = [...runtime.history(task.id).runs].reverse()
-      .find((run) => run.agentId === pin.id && run.sessionId && run.capabilities.resumeSupported);
+      .find((run) => run.agentId === pin.id && run.sessionId);
     try {
-      const result = runtime.prompt({
+      runtime.prompt({
         taskId: task.id,
         agentId: pin.id,
         text: request.text,
@@ -733,10 +740,7 @@ export class DotsActionDelegate extends DotsActionHost {
         strictResume: true,
         ...(request.attachments?.length ? { attachments: request.attachments } : {}),
       });
-      return Promise.resolve({
-        queued: true,
-        receipt: { taskId: task.id, operationId: request.userMessageId, submissionId: 0, status: "placed" as const },
-      }).then(() => ({ queued: true, receipt: { taskId: task.id, operationId: request.userMessageId, submissionId: 0, status: "placed" as const }, ...(result?.runId ? {} : {}) }));
+      return { queued: true, receipt: { taskId: task.id, operationId: request.userMessageId, submissionId: 0, status: "placed" as const } };
     } catch (error) {
       return Promise.resolve({ queued: false, error: { code: "acp_prompt_failed", message: error instanceof Error ? error.message : String(error) } });
     }
