@@ -361,6 +361,89 @@ try {
   activeByTask.delete(delegated.id);
   check("T12 默认调度策略为 answer_then_handoff", defaultDotsSchedulingPolicy().limitBehavior === "answer_then_handoff");
 
+  // ── 13) 祖先 .git 不误判非 Git 空间，DotsMetrics 不误记越界 ─────────────────
+  const nonGitParent = join(root, "dotfiles-home");
+  const nonGitSpaceDir = join(nonGitParent, "notes");
+  mkdirSync(join(nonGitParent, ".git"), { recursive: true });
+  mkdirSync(join(nonGitSpaceDir, "reports", "2026"), { recursive: true });
+  const nonGitSpace = db.createSpace({ name: "T13 非 Git 空间", path: nonGitSpaceDir });
+  const t13Quote = "整理非 Git 空间报告";
+  const t13 = await actions.execute(DOTS_TASK_ID, "dots-user-t13", {
+    action: "delegate", spaceId: nonGitSpace.id, targetSubdir: "reports/2026", text: "整理报告", assignmentQuote: t13Quote,
+  }, t13Quote) as { id: string };
+  const t13Task = db.getTask(t13.id)!;
+  check("T13 祖先 .git 不把非 Git 空间的 targetSubdir cwd 降级到空间根目录",
+    realpathSync(t13Task.cwd!) === realpathSync(join(nonGitSpaceDir, "reports", "2026")));
+  const t13Written = join(nonGitSpaceDir, "reports", "2026", "report.md");
+  writeFileSync(t13Written, "ok");
+  const { recordDotsOutOfScopeWrites } = await import("../src/main/dots/DotsMetrics");
+  check("T13 非 Git 空间目标子目录内写入不误记越界",
+    recordDotsOutOfScopeWrites(db, t13.id, t13Task.cwd!, [t13Written]) === 0);
+
+  // ── 14) 继承空间共享目录时前台证据放行，同空间输出指令不绕过跨空间拦截 ────
+  const inheritedEvidence = join(parentDir, "inherited.txt");
+  writeFileSync(inheritedEvidence, "inherited");
+  db.connection.prepare("INSERT INTO dots_foreground_reads(input_id,call_id,source,description,characters) VALUES(?,?,?,?,?)")
+    .run("dots-user-t14", "call-t14", "file:" + realpathSync(inheritedEvidence), "inherited.txt", 9);
+  const t14Quote = "基于资料整理";
+  const t14 = await actions.execute(DOTS_TASK_ID, "dots-user-t14", {
+    action: "delegate", spaceId: childSpace.id, text: "整理资料", assignmentQuote: t14Quote,
+  }, t14Quote) as { id?: string };
+  check("T14 继承子空间与父空间共享目录时前台证据不误报看 A 派 B", Boolean(t14.id));
+  db.connection.prepare("INSERT INTO dots_foreground_reads(input_id,call_id,source,description,characters) VALUES(?,?,?,?,?)")
+    .run("dots-user-t14b", "call-t14b", "file:" + realpathSync(evidenceFile), "evidence.txt", 8);
+  await assert.rejects(actions.execute(DOTS_TASK_ID, "dots-user-t14b", {
+    action: "delegate", spaceId: targetSpace.id, text: "整理报告", assignmentQuote: "把报告写到 reports/2026",
+  }, "把报告写到 reports/2026"), /看 A 派 B/);
+  check("T14 同空间「写到 reports/2026」不绕过跨空间拦截", true);
+
+  // ── 15) ACP 授权接受标点与礼貌语 ─────────────────────────────────────────
+  for (const [index, reply] of ["好的，允许。", "可以，继续", "ok!"].entries()) {
+    const toolCallId = "perm-polite-" + index;
+    activeByTask.set(delegated.id, [{
+      ...baseRunT11, status: "blocked",
+      pendingPermissions: [{ toolCallId, tool: "bash", summary: "执行命令需要授权",
+        options: [{ optionId: "allow", name: "允许一次", kind: "allow_once" }, { optionId: "reject", name: "拒绝", kind: "reject_once" }] }],
+    }]);
+    const result = await actions.execute(DOTS_TASK_ID, "dots-user-t15-" + index, {
+      action: "answer", targetTaskId: delegated.id, operationId: latestOperation, interactionId: toolCallId,
+    }, reply) as { answered?: boolean; permission?: { optionId?: string } };
+    check(`T15 ACP 授权接受「${reply}」`, result.answered === true && result.permission?.optionId === "allow");
+  }
+  activeByTask.delete(delegated.id);
+
+  // ── 16) running progress 快照字段与 30s/重复节流 ───────────────────────────
+  const progressTaskId = "dots-progress-task";
+  const progressOperationId = "dots-input-progress-test";
+  const progressNow = Date.now();
+  const progressResult = "正在整理第一批数据";
+  const progressText = JSON.stringify({ dotsState: "progress", result: progressResult, remainingQuote: "继续整理剩余数据" });
+  db.upsertTask({ id: progressTaskId, title: "进度任务", spaceId: space.id, updatedAt: progressNow });
+  db.bindTaskExecutionWorkspaceCwd(progressTaskId, spaceDir);
+  db.connection.prepare(`INSERT INTO dots_delegations(operation_id,task_id,source_message_id,title,status,text,files,created_at,updated_at,space_id,space_path,cwd)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(progressOperationId, progressTaskId, "dots-user-progress", "进度任务", "running", progressText, "[]",
+    progressNow, progressNow, space.id, db.resolveWorkspaceExecutionPath(space.id), spaceDir);
+  const progressRow = { id: progressOperationId, taskId: progressTaskId, title: "进度任务", sourceMessageId: "dots-user-progress",
+    status: "running", text: progressText, artifacts: [], createdAt: progressNow, updatedAt: progressNow };
+  const { DotsReplyOutbox } = await import("../src/main/dots/DotsReplyOutbox");
+  const outbox = new DotsReplyOutbox(db.connection);
+  outbox.connect(async () => ({ kind: "progress" as const, text: progressResult, artifacts: [] }),
+    async reply => ({ status: "appended" as const, reply, deliveredAt: Date.now() }), () => true, () => true);
+  outbox.observe(progressRow as never);
+  await outbox.flush(progressTaskId, () => true);
+  const progressSnapshot = db.connection.prepare(`SELECT snapshot FROM dots_reply_events
+    WHERE operation_id=? AND status='running' AND settled=1`).pluck().get(progressOperationId) as string | undefined;
+  const parsedProgress = progressSnapshot ? JSON.parse(progressSnapshot) : {};
+  check("T16 running progress 快照写入 summary/deliveredAt/fileCount",
+    typeof parsedProgress.summary === "string" && parsedProgress.summary === progressResult
+    && typeof parsedProgress.deliveredAt === "number" && parsedProgress.fileCount === 0);
+  check("T16 重复 progress 被静默", (await actions.followup(progressRow as never)).kind === "quiet");
+  const secondText = JSON.stringify({ dotsState: "progress", result: "正在整理第二批数据", remainingQuote: "继续" });
+  check("T16 30 秒内同文件数 progress 被合并静默",
+    (await actions.followup({ ...progressRow, text: secondText } as never)).kind === "quiet");
+  check("T16 新文件 progress 正常推送",
+    (await actions.followup({ ...progressRow, text: secondText, artifacts: [{ id: "a1", name: "report.md" }] } as never)).kind === "progress");
+
   console.log(`\ndots-acp: ${passed} checks PASS`);
 } finally {
   await actions.closeFileWatches();
