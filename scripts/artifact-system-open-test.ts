@@ -35,7 +35,7 @@ function serviceFor(descriptor: ArtifactDescriptor, directPath: string | null) {
 }
 
 async function run(): Promise<void> {
-  const base = mkdtempSync(join(tmpdir(), "artifact-system-open-"));
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "artifact-system-open-")));
   try {
     // 1) 文件被 mv 到工作区子目录后，按 basename 原地找回，而不是报旧路径不存在。
     const root = join(base, "workspace");
