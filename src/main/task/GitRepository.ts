@@ -21,3 +21,15 @@ export function findGitRepositoryRoot(cwd: string): string | undefined {
 export function isGitRepositoryDirectory(cwd: string): boolean {
   return Boolean(findGitRepositoryRoot(cwd));
 }
+
+/** True only when the directory itself contains a .git entry (file or directory). */
+export function isGitRepositoryRoot(cwd: string): boolean {
+  if (!cwd) return false;
+  try {
+    const dir = resolve(cwd);
+    if (!statSync(dir).isDirectory()) return false;
+    return existsSync(join(dir, ".git"));
+  } catch {
+    return false;
+  }
+}

@@ -26,7 +26,7 @@ import type { ExternalAgentRuntime } from "../external-agent/ExternalAgentRuntim
 import { describeDotsSpace } from "./DotsSpaceSummary";
 
 /** P3：Dots 只注入 ACP Runtime 的这几个稳定入口。 */
-export type DotsExternalAgent = Pick<ExternalAgentRuntime, "listAgents" | "prompt" | "cancel" | "history" | "active">;
+export type DotsExternalAgent = Pick<ExternalAgentRuntime, "listAgents" | "prompt" | "cancel" | "history" | "active" | "resolvePermission">;
 
 export type Agent = Pick<AgentService, "dotsLibrary" | "dotsAnswerEvidenceAllowed" | "isTaskBusy" | "findSubmission" | "prompt" | "assertDelegationAdmissible" | "listDotsExecutionConfigurations" | "stopDotsTarget" | "loadTaskHistory" | "isDotsOrdinaryTask" | "dotsSubmission" | "getConversationRuntimeSnapshot" | "respondConversationInteraction" | "dotsMemoryReferenceCurrent" | "dotsInputVersion" | "getAppSettings" | "dotsScheduleIds" | "dotsScheduleOwnerTask" | "controlDotsSchedule" | "holdDotsSchedule" | "assertDotsScheduleInput" | "resolveTaskExecutionWorkspaceCwd" | "matchesDotsInitialPrivateWorkspace" | "listExperts" | "authorExpert">;
 export type DiagnosticAgent = Pick<AgentService, "getTaskDiagnostics" | "getTaskFailuresForDiagnosis">;
@@ -332,7 +332,7 @@ export abstract class DotsActionHost {
     // A dragged/pasted file path means "delegate inside its parent directory"; the filename
     // itself is exposed separately so callers never mistake a file for a subdirectory.
     const directory = isFile ? dirname(canonical) : canonical;
-    let best: { space: SpaceDto; root: string; targetSubdir?: string; relativeFile?: string } | undefined;
+    let best: { space: SpaceDto; root: string; own: boolean; targetSubdir?: string; relativeFile?: string } | undefined;
     for (const space of this.db.listSpaces()) {
       if (space.effectiveArchived || !this.isLocalSpace(space) || !this.allowsSpace(space.id)) continue;
       const effective = this.db.resolveWorkspaceExecutionPath(space.id);
@@ -341,9 +341,15 @@ export abstract class DotsActionHost {
       try { root = realpathSync(effective); } catch { continue; }
       const rel = relative(root, directory);
       if (rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) continue;
-      if (best && root.length <= best.root.length) continue;
+      const own = Boolean(space.path?.trim());
+      if (best) {
+        if (root.length < best.root.length) continue;
+        // Parent (own) and inherited child spaces share the same effective root.
+        // Prefer the space that actually owns the binding on a tie.
+        if (root.length === best.root.length && !own && best.own) continue;
+      }
       const relativeFile = isFile ? relative(directory, canonical).split(sep).join("/") : undefined;
-      best = { space, root, ...(rel ? { targetSubdir: rel.split(sep).join("/") } : {}),
+      best = { space, root, own, ...(rel ? { targetSubdir: rel.split(sep).join("/") } : {}),
         ...(relativeFile ? { relativeFile } : {}) };
     }
     return best ? { space: best.space, ...(best.targetSubdir ? { targetSubdir: best.targetSubdir } : {}),

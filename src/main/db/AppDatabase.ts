@@ -2459,7 +2459,9 @@ export class AppDatabase {
       if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dots_delegations'").get()) {
         this.db.exec(`UPDATE dots_delegations
           SET space_path = (SELECT path FROM space_effective_paths WHERE space_id = dots_delegations.space_id)
-          WHERE space_path IS NULL AND cwd IS NOT NULL`);
+          WHERE space_path IS NULL AND cwd IS NOT NULL
+            AND EXISTS (SELECT 1 FROM space_effective_paths p
+              WHERE p.space_id = dots_delegations.space_id AND p.source_space_id <> dots_delegations.space_id)`);
       }
     } catch (error) {
       console.warn("[AppDatabase] dots_delegations 继承路径回填失败：", error);

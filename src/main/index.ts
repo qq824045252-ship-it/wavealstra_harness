@@ -808,6 +808,8 @@ function registerIpc(): void {
     cancel: (runId?: string, taskId?: string) => externalAgentRuntime?.cancel(runId, taskId) ?? Promise.resolve({ ok: false, message: "ACP 执行器尚未就绪" }),
     history: (taskId: string) => externalAgentRuntime?.history(taskId) ?? { messages: [], runs: [] },
     active: (taskId?: string) => externalAgentRuntime?.active(taskId) ?? [],
+    resolvePermission: (request: Parameters<ExternalAgentRuntime["resolvePermission"]>[0]) =>
+      externalAgentRuntime?.resolvePermission(request) ?? { ok: false, message: "ACP 执行器尚未就绪" },
   };
   dotsActions = new DotsActions(db, agentService, {
     link: (...args) => dots.link(...args), list: () => dots.list(),

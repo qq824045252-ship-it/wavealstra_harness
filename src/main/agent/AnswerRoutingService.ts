@@ -50,6 +50,7 @@ const policySchema = z.object({
     sources: z.number().int().min(1).max(100),
     calls: z.number().int().min(1).max(100),
   }).strict(),
+  limitBehavior: z.enum(["terminate", "answer_then_handoff"]).optional(),
   trackingPolicy: z.object({
     milestones: z.boolean(),
     heartbeatMs: z.number().int().min(5_000).max(86_400_000).nullable(),
