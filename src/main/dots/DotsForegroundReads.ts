@@ -3,13 +3,15 @@ import { defaultAnswerRuleId, defaultDotsSchedulingPolicy, resolveDotsScheduling
   type AnswerRule, type DotsSchedulingPolicy } from "../../shared/answer-routing";
 import { DOTS_TASK_ID, type DotsReplyOrigin } from "../../shared/dots";
 import type { AgentPromptRequest } from "../../shared/agent-ipc";
+import type { DotsExecutionSelection } from "./DotsCapabilityRequirements";
 
 export type ForegroundRead = { source: string; description: string; characters: number; excerpt?: string };
 type Limits = DotsSchedulingPolicy["foregroundReadLimits"];
 type Turn = { policy: DotsSchedulingPolicy; calls: number; characters: number; exhausted: boolean; reads: ForegroundRead[] };
 export type ForegroundInput = { id: string; text: string; entryId: number; createdAt?: number; attachments?: AgentPromptRequest["attachments"] };
 
-type Handoff = { spaceId: string; targetTaskId?: string; priorOperationId?: string; text: string; inputs: readonly ForegroundInput[]; origin: DotsReplyOrigin };
+type Handoff = { spaceId: string; targetTaskId?: string; priorOperationId?: string; text: string; inputs: readonly ForegroundInput[]; origin: DotsReplyOrigin;
+  executionConfiguration?: DotsExecutionSelection; targetSubdir?: string; createTargetDir?: boolean; allowPrivateWorkspace?: boolean };
 
 export class DotsForegroundUnavailable extends Error {}
 
@@ -54,7 +56,9 @@ export class DotsForegroundReads {
     const stored = JSON.parse(this.db.prepare("SELECT data FROM dots_foreground_handoffs WHERE input_id=?")
       .pluck().get(inputId) as string) as Handoff;
     if (stored.spaceId !== candidate.spaceId || stored.targetTaskId !== candidate.targetTaskId ||
-        stored.priorOperationId !== candidate.priorOperationId || stored.inputs.length !== candidate.inputs.length || stored.inputs.some((input, index) => input.id !== candidate.inputs[index].id))
+        stored.priorOperationId !== candidate.priorOperationId || stored.inputs.length !== candidate.inputs.length || stored.inputs.some((input, index) => input.id !== candidate.inputs[index].id)
+        || stored.targetSubdir !== candidate.targetSubdir
+        || JSON.stringify(stored.executionConfiguration ?? null) !== JSON.stringify(candidate.executionConfiguration ?? null))
       throw new DotsForegroundUnavailable("本事项已准备过旧修订的移交。当前修订未自动派发。");
     return stored;
   }

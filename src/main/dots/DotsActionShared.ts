@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, relative, sep } from "node:path";
 import type { AgentService } from "../agent/AgentService";
 import type { ToolDiagnosticEvent } from "../../shared/task-diagnostics";
 import type { AgentPromptRequest, SpaceDto, TaskDto } from "../../shared/agent-ipc";
@@ -21,6 +23,7 @@ import type { TodoInboxService } from "../todo/TodoInboxService";
 import type { AppDatabase } from "../db/AppDatabase";
 import type { DotsExecutionSelection } from "./DotsCapabilityRequirements";
 import type { ExternalAgentRuntime } from "../external-agent/ExternalAgentRuntime";
+import { describeDotsSpace } from "./DotsSpaceSummary";
 
 /** P3：Dots 只注入 ACP Runtime 的这几个稳定入口。 */
 export type DotsExternalAgent = Pick<ExternalAgentRuntime, "listAgents" | "prompt" | "cancel" | "history" | "active">;
@@ -75,6 +78,14 @@ export interface DotsActionInput {
   memoryRefs?: AgentPromptRequest["dotsMemoryRefs"];
   requiredCapabilities?: AgentPromptRequest["dotsRequiredCapabilities"];
   executionConfiguration?: DotsExecutionSelection;
+  /** Relative POSIX subdirectory under the target space root. */
+  targetSubdir?: string;
+  /** Allow creating a missing targetSubdir under the bound space root. */
+  createTargetDir?: boolean;
+  /** Explicitly allow an unbound space to use the private task workspace. */
+  allowPrivateWorkspace?: boolean;
+  /** Explicitly allow bind to overwrite an existing non-empty space path. */
+  overwriteBinding?: boolean;
   deliveryInstruction?: string;
   watchId?: string;
   operationId?: string;
@@ -312,6 +323,37 @@ export abstract class DotsActionHost {
     return Boolean(dotsLocalSpacePath(space, id => this.db.getSpace(id)));
   }
 
+  /** Longest directory-prefix lookup: map an absolute path to the deepest authorized bound space. */
+  public resolveSpaceByPath(absPath: string): { space: SpaceDto; targetSubdir?: string; relativeFile?: string } | undefined {
+    let canonical: string;
+    try { canonical = realpathSync(absPath); } catch { return undefined; }
+    let isFile = false;
+    try { isFile = statSync(canonical).isFile(); } catch { return undefined; }
+    // A dragged/pasted file path means "delegate inside its parent directory"; the filename
+    // itself is exposed separately so callers never mistake a file for a subdirectory.
+    const directory = isFile ? dirname(canonical) : canonical;
+    let best: { space: SpaceDto; root: string; targetSubdir?: string; relativeFile?: string } | undefined;
+    for (const space of this.db.listSpaces()) {
+      if (space.effectiveArchived || !this.isLocalSpace(space) || !this.allowsSpace(space.id)) continue;
+      const effective = this.db.resolveWorkspaceExecutionPath(space.id);
+      if (!effective) continue;
+      let root: string;
+      try { root = realpathSync(effective); } catch { continue; }
+      const rel = relative(root, directory);
+      if (rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) continue;
+      if (best && root.length <= best.root.length) continue;
+      const relativeFile = isFile ? relative(directory, canonical).split(sep).join("/") : undefined;
+      best = { space, root, ...(rel ? { targetSubdir: rel.split(sep).join("/") } : {}),
+        ...(relativeFile ? { relativeFile } : {}) };
+    }
+    return best ? { space: best.space, ...(best.targetSubdir ? { targetSubdir: best.targetSubdir } : {}),
+      ...(best.relativeFile ? { relativeFile: best.relativeFile } : {}) } : undefined;
+  }
+
+  protected spaceBinding(space: SpaceDto) {
+    return describeDotsSpace(this.db, space);
+  }
+
   protected ordinary(task: TaskDto) {
     // P3：pinned ACP 任务同样是 Dots 可读/可调度的普通任务（按 task.externalAgentPin 分发）。
     return task.id !== DOTS_TASK_ID && !task.id.startsWith("gw-") && !isGatewayConversation(task.id)
@@ -373,6 +415,7 @@ export abstract class DotsActionHost {
       : latest?.status === "blocked" ? latest.dependency ? "waiting_dependency" : "waiting_input" : running ? "in_progress" : task.status;
     const pendingPermissions = waitingPermission
       ? acpRuns.flatMap(run => run.pendingPermissions).map(permission => ({
+          toolCallId: permission.toolCallId,
           tool: permission.tool,
           summary: permission.summary,
           ...(permission.detail ? { detail: permission.detail } : {}),

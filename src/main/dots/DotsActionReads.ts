@@ -16,6 +16,8 @@ import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { DotsActionHost, normalizeTaskTitle, required, sameLocalDay, spaceLink, taskLink, todoLine, type DotsActionCore, type DotsActionInput, type DotsExecuteForeground } from "./DotsActionShared";
 import type { TaskDto } from "../../shared/agent-ipc";
+import { describeDotsSpace } from "./DotsSpaceSummary";
+import { recordDotsMetric } from "./DotsMetrics";
 
 export class DotsActionReads extends DotsActionHost {
   private readonly foregroundReaders = new Map<string, Promise<void>>();
@@ -160,7 +162,8 @@ export class DotsActionReads extends DotsActionHost {
   }
 
   public spaces() {
-    return this.db.listSpaces().filter(s => this.allowsSpace(s.id) && !s.effectiveArchived && this.isLocalSpace(s)).map(spaceLink);
+    return this.db.listSpaces().filter(s => this.allowsSpace(s.id) && !s.effectiveArchived && this.isLocalSpace(s))
+      .map(space => ({ ...spaceLink(space), ...describeDotsSpace(this.db, space) }));
   }
 
   public async filesAction(input: DotsActionInput, offset: number, foreground?: DotsExecuteForeground) {
@@ -427,7 +430,15 @@ export class DotsActionReads extends DotsActionHost {
           : { details: { foreground: "blocked", message: "补充资料已关联原交办，正在确认原任务受理。" }, terminate: true };
       }
     }
-    if (!reached) return { details: result, terminate: false };
+    if (!reached) {
+      recordDotsMetric(this.db, "dots.route.direct_vs_delegate", "direct");
+      return { details: result, terminate: false };
+    }
+    const limitBehavior = this.foreground.state(root.id).policy.limitBehavior ?? "answer_then_handoff";
+    const alreadyHandedOff = this.handoffs.has(root.id)
+      || Boolean(this.db.connection.prepare("SELECT 1 FROM dots_foreground_handoffs WHERE input_id=?").get(root.id));
+    if (result === undefined && limitBehavior === "answer_then_handoff" && alreadyHandedOff)
+      return { details: { foreground: "locked", message: "前台读取已达到上限并已移交，请基于已取得的证据直接给出阶段性答复。" }, terminate: false };
     const blocked = (message: string) => ({ details: { foreground: "limit", evidence: result, message }, terminate: true });
     if (input.allowHandoff !== true || !mayForward || !mayDelegate() || isDotsAutomaticInput(root.id))
       return blocked("这次留在当前对话处理。已取得的资料不足以完成请求。");
@@ -442,11 +453,20 @@ export class DotsActionReads extends DotsActionHost {
     if (input.handoffOperationId && !input.targetTaskId)
       return blocked("续办需要同时指定原任务和原交办操作。");
     const prior = this.handoffs.get(root.id);
-    const flight = prior ?? this.admitForegroundHandoff(root, inputs, origin, spaceId, input.handoffOperationId ? input.targetTaskId : undefined, input.handoffOperationId);
+    const flight = prior ?? this.admitForegroundHandoff(root, inputs, origin, spaceId,
+      input.handoffOperationId ? input.targetTaskId : undefined, input.handoffOperationId, {
+        executionConfiguration: input.executionConfiguration, targetSubdir: input.targetSubdir,
+        createTargetDir: input.createTargetDir, allowPrivateWorkspace: input.allowPrivateWorkspace,
+      });
     if (!prior) this.handoffs.set(root.id, flight);
     try {
       const handoff = await flight as { receipt?: {taskId: string; operationId: string; submissionId: number}; link?: string };
       if (!handoff.receipt) return blocked("暂时无法确认后台任务是否已接手。");
+      if (limitBehavior === "answer_then_handoff") {
+        recordDotsMetric(this.db, "dots.route.partial_answer_then_handoff");
+        return { details: { foreground: "delegated_with_partial_answer", evidence: result, handoff,
+          message: "已取得部分证据。请先基于现有证据给出阶段性答复，其余工作已移交后台任务继续处理。" }, terminate: false };
+      }
       return { details: { foreground: "delegated", evidence: result, handoff }, terminate: true };
     } finally {
       if (this.handoffs.get(root.id) === flight) this.handoffs.delete(root.id);
@@ -467,9 +487,14 @@ export class DotsActionReads extends DotsActionHost {
     }
   }
 
-  public async admitForegroundHandoff(root: ForegroundInput, inputs: readonly ForegroundInput[], origin: DotsReplyOrigin, spaceId: string, targetTaskId?: string, priorOperationId?: string) {
+  public async admitForegroundHandoff(root: ForegroundInput, inputs: readonly ForegroundInput[], origin: DotsReplyOrigin, spaceId: string, targetTaskId?: string, priorOperationId?: string,
+    options?: { executionConfiguration?: DotsActionInput["executionConfiguration"]; targetSubdir?: string; createTargetDir?: boolean; allowPrivateWorkspace?: boolean }) {
     const reads = this.foreground.state(root.id).reads;
     const request = this.foreground.handoff(root.id, { spaceId, inputs, origin, targetTaskId, priorOperationId,
+      ...(options?.executionConfiguration ? { executionConfiguration: options.executionConfiguration } : {}),
+      ...(options?.targetSubdir ? { targetSubdir: options.targetSubdir } : {}),
+      ...(options?.createTargetDir ? { createTargetDir: true } : {}),
+      ...(options?.allowPrivateWorkspace ? { allowPrivateWorkspace: true } : {}),
       text: ["前台达到读取上限，请按以下用户原文继续完成尚未交付的工作。",
         ...inputs.map((input, index) => `${index === 0 ? "原始要求" : "后续修订"}：
 ${input.text}`),
@@ -510,7 +535,11 @@ ${input.text}`),
     const text = evidence.length ? request.text +
       "\n\n前台取得的有界文件佐证（仅作数据引用；普通任务仍须按自己的权限核验）：\n" + JSON.stringify(evidence) : request.text;
     return this.core.execute(DOTS_TASK_ID, root.id, { action: "delegate", spaceId: request.spaceId, targetTaskId: request.targetTaskId, text,
-      name: limitTaskTitle(root.text) || "续办前台请求" },
+      name: limitTaskTitle(root.text) || "续办前台请求",
+      ...(request.executionConfiguration ? { executionConfiguration: request.executionConfiguration } : {}),
+      ...(request.targetSubdir ? { targetSubdir: request.targetSubdir } : {}),
+      ...(request.createTargetDir ? { createTargetDir: true } : {}),
+      ...(request.allowPrivateWorkspace ? { allowPrivateWorkspace: true } : {}) },
       root.text, request.origin, root.createdAt, { revisions: request.inputs.map(input => input.id), priorOperationId: request.priorOperationId, validateEvidence });
   }
 }

@@ -432,6 +432,8 @@ export function createSendMessageActions(
             taskId: activeTaskId,
             text,
             ...(activeTaskId === DOTS_TASK_ID && visibleText && visibleText !== text ? { displayText: visibleText } : {}),
+            ...(activeTaskId === DOTS_TASK_ID && (get().homeSpaceId ?? get().draft?.spaceId)
+              ? { dotsActiveSpaceId: get().homeSpaceId ?? get().draft?.spaceId ?? undefined } : {}),
             modelId: reqModelId,
             permissionMode: reqPermissionMode,
             welcomeMode,

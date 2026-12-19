@@ -12,6 +12,13 @@ import { DOTS_REPLY_STYLE } from "./DotsReplyStyle";
 import { dotsResidentInstructions } from "./DotsResidentExtension";
 import { dotsResidentDigestPrompt } from "./DotsResidentDigest";
 import type { DotsActions, DotsActionInput } from "./DotsActions";
+import type { DotsSpaceSummary } from "../../shared/dots";
+
+export interface DotsRuntimeSnapshot {
+  spaces: DotsSpaceSummary[];
+  externalAgents: Array<{ id: string; name: string }>;
+  activeSpaceId?: string;
+}
 
 export const DOTS_ACTION = "dots_action";
 export const DOTS_MEMORY_READ_TOOLS: ReadonlySet<string> = new Set(["memory_search", "memory_get", "memory_history"]);
@@ -69,7 +76,7 @@ const dotsInstructions: Record<DotsPromptCategoryId, readonly string[]> = {
   ],
 };
 
-export function assembleDotsPrompt(memoryMode: DotsSettings["memoryMode"], override: string, append: string, sections: DotsPromptSections = {}, pinnedMemoryRules = ""): AssemblySegmentDto[] {
+export function assembleDotsPrompt(memoryMode: DotsSettings["memoryMode"], override: string, append: string, sections: DotsPromptSections = {}, pinnedMemoryRules = "", runtimeSnapshot?: DotsRuntimeSnapshot): AssemblySegmentDto[] {
   const segments: AssemblySegmentDto[] = [];
   const add = (id: string, title: string, source: AssemblySegmentDto["source"], content: string) => {
     segments.push({ id, title, source, content, chars: content.length });
@@ -95,10 +102,27 @@ export function assembleDotsPrompt(memoryMode: DotsSettings["memoryMode"], overr
   add("chatReply", "通用回复规范", "seed", CHAT_REPLY_INSTRUCTIONS);
   add("dotsResidentTools", "常驻工具调用", "runtime", dotsResidentInstructions);
   add("dotsReplyStyle", "Dots 默认回复结构", "seed", DOTS_REPLY_STYLE + "\n\n" + [
+    "直接回答与委派受理回执分开：直接回答直接给结论；委派受理回执固定一行交代原任务链接、执行器名称与缩写后的真实落点目录（例如 ~/Work/客户A/reports/2026），让用户一眼核对。",
     "查回已交办的结果时，以原任务的已交付正文、状态和登记成果为准。普通查询先用一句说明状态和关键结论，再另起一行给原任务与相关成果入口。问完成没有时，回复围绕是否完成和确有影响的问题。多项结果一项一行，执行日志、逐项验证和绝对路径按需展开。",
     "用户要原文时，把交付正文单独放在「原任务原文」标题下，以 Markdown 引用或原有 Markdown 结构展示，并另起一行给原任务入口。保留原文字句和现有结构，可以把长纯文本按句分段。带有 textTruncated 的内容只是摘录，明确标为摘录并给完整内容的入口。用户约定只要精确文本或某种格式时，按约定交付。",
   ].join("\n"));
   add("dotsResidentAnswers", "常驻回答的消化规则", "runtime", dotsResidentDigestPrompt);
+  if (runtimeSnapshot) {
+    const lines = ["## 当前工作空间与执行器（只读快照，仅供参考，以本轮用户原话为准）"];
+    const active = runtimeSnapshot.activeSpaceId
+      ? runtimeSnapshot.spaces.find(space => space.id === runtimeSnapshot.activeSpaceId) : undefined;
+    if (active) lines.push(`用户当前界面停留在空间「${active.breadcrumb}」(${active.id})，仅供参考，不强制绑定。`);
+    const shown = runtimeSnapshot.spaces.slice(0, 15);
+    for (const space of shown) {
+      lines.push(`- ${space.breadcrumb} (${space.id}) · ${space.bindingKind} · ${space.effectivePath ?? "未绑定目录"}`);
+    }
+    if (runtimeSnapshot.spaces.length > shown.length) lines.push(`…另有 ${runtimeSnapshot.spaces.length - shown.length} 个空间，可用 spaces 查看。`);
+    lines.push(runtimeSnapshot.externalAgents.length
+      ? `可用 ACP 执行器：${runtimeSnapshot.externalAgents.map(agent => `${agent.name}(${agent.id})`).join("、")}`
+      : "当前没有可用 ACP 执行器。");
+    const content = lines.join("\n");
+    add("dotsRuntimeSnapshot", "当前工作空间与执行器", "runtime", content.length > 2400 ? content.slice(0, 2399) + "…" : content);
+  }
   const text = append.trim();
   if (text) {
     add("dotsPromptAppend", "Dots 自定义提示词", "user",
@@ -126,8 +150,8 @@ export function dotsExtension(actions: DotsActions, settings: () => Partial<Dots
     description: [
       taskEvidenceInstructions,
       "materials 在指定 spaceId 或 targetTaskId 范围搜索资料，read_material 按 itemId 读取，可传 version 读已列出的旧版本。spaces 列举空间，files 每页列出指定空间或其相对子目录的 100 个条目，传 nextOffset 作为 offset 翻页。read_file 读相对路径文本。资料、目录和文件读取时，用 allowHandoff 标明达到内部读取上限后，同一事项是否可以在已获准的空间内继续，并传入该 spaceId。按本轮请求和最新修订判断，用户已授权完成事项时可自动移交。",
-      "bind 绑定绝对目录，可用 spaceId 或 name 新建空间。create_space 在已绑定的父 spaceId 下创建名为 name 的子文件夹及空间，随后可在新空间委派任务。rename 保留原空间身份。用户明确交代按顺序做多件事时，可用 steps 固定各步。只给目标时直接传完整目标和限制。",
-      "delegate 在指定空间新建普通任务或接续 targetTaskId。steer 将 text 发给正在执行的原任务，pause 或 stop 停止本轮。follow_up 按本轮原话追问已完成的原任务，传 targetTaskId 和最新 operationId，由宿主转发追问及同轮截图。resume 恢复或重跑原任务。answer 传原委派 operationId、目标任务和 interactionId，由宿主原样转发本轮用户输入。选择或确认题需要用户明确给出选项。",
+      "bind 绑定绝对目录，可用 spaceId 或 name 新建空间。目标空间已有不同路径时拒绝静默改绑，只有用户明确要求改绑且传 overwriteBinding=true 才覆盖。create_space 在已绑定的父 spaceId 下创建名为 name 的子文件夹及空间，随后可在新空间委派任务。rename 保留原空间身份。用户明确交代按顺序做多件事时，可用 steps 固定各步。只给目标时直接传完整目标和限制。",
+      "delegate 在指定空间新建普通任务或接续 targetTaskId。可用 targetSubdir 指定空间绑定根目录下的相对子目录（多级 POSIX 路径；不存在时先看相近候选，确认后传 createTargetDir=true）。未绑定目录的空间默认拒单，只有用户明确允许临时任务区时才传 allowPrivateWorkspace=true。用户贴出绝对路径时可用 path 让宿主按最长前缀反查空间与 targetSubdir。steer 将 text 发给正在执行的原任务，pause 或 stop 停止本轮。follow_up 按本轮原话追问已完成的原任务，传 targetTaskId 和最新 operationId，由宿主转发追问及同轮截图。resume 恢复或重跑原任务。answer 传原委派 operationId、目标任务和 interactionId，由宿主原样转发本轮用户输入；若目标任务在等 ACP 工具授权，可直接在 answer 里回答允许或拒绝，并可用 interactionId 指定 toolCallId。选择或确认题需要用户明确给出选项。",
       "experts 列出已安装专家（id、名称、描述、启用状态）；create_expert 新建专家包，name、expertDescription、expertInstructions 必填，expertSkillIds、expertMcpIds、expertConnectorIds 按用户交代填。新建成功后专家立即出现在设置页和本轮 execution_configs 目录，可直接在同一轮 delegate 里用它。",
       "defer 记录用户要求在原交办完成且下次明确委派时追加的原话，传 targetTaskId 和 text。用 task 读取 deferred，后续用户明确授权时传 deferredId；defer 自身不派工。",
       "track 把用户点名或本轮已核对的普通任务加入 Dots 的「所有任务」追踪，untrack 取消；传 targetTaskId，先用 find_tasks 定位。用户说「加入追踪」「盯着这个任务」「加到所有任务里」时用 track，不要用待办或委派代替。",
@@ -176,6 +200,10 @@ export function dotsExtension(actions: DotsActions, settings: () => Partial<Dots
       expertConnectorIds: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 12, description: "create_expert 绑定的连接器 id。" })),
       watchId: Type.Optional(Type.String()), operationId: Type.Optional(Type.String()), interactionId: Type.Optional(Type.String()),
       spaceId: Type.Optional(Type.String()), name: Type.Optional(Type.String()), path: Type.Optional(Type.String()),
+      targetSubdir: Type.Optional(Type.String({ minLength: 1, maxLength: 1000, description: "相对目标空间绑定根目录的 POSIX 子目录（支持多级）。禁止绝对路径、.. 与链接逃逸。" })),
+      createTargetDir: Type.Optional(Type.Boolean({ description: "targetSubdir 不存在时是否允许宿主创建（默认 false，先返回相近候选防止拼写错误）。" })),
+      allowPrivateWorkspace: Type.Optional(Type.Boolean({ description: "空间未绑定目录时，是否明确允许落入私有临时任务区（默认 false，拒绝静默降级）。" })),
+      overwriteBinding: Type.Optional(Type.Boolean({ description: "bind 改绑已有路径时必须显式传 true，且用户原话有明确改绑要求。" })),
       itemId: Type.Optional(Type.String({ minLength: 1 })), version: Type.Optional(Type.Integer({ minimum: 1 })),
       query: Type.Optional(Type.String({ maxLength: 500, description: "find_tasks 查找普通任务的标题或 ID。deliveries 查找已有成果。" })),
       detail: Type.Optional(Type.Union([Type.Literal("history"), Type.Literal("execution"), Type.Literal("message")], {
@@ -207,6 +235,8 @@ export function dotsExtension(actions: DotsActions, settings: () => Partial<Dots
         catch { /* Reads for ordinary queries should retain their normal behavior. */ }
       }
       if (reading) {
+        if (invocation.foregroundLocked) return toolResult({ foreground: "locked",
+          message: "前台读取已达到上限并已移交后台任务。请基于已取得的证据直接给出阶段性答复，不要再读取。" });
         if (followUpRequest && requiresOriginalTaskRead(followUpRequest)) return toolResult({ foreground: "follow_up_required",
           message: "用户要求追问原任务。本次读取由原任务办理。请先用 find_tasks 或 task 确认原任务，拿到 followUpCall 后调用它。" });
         try {
@@ -215,6 +245,8 @@ export function dotsExtension(actions: DotsActions, settings: () => Partial<Dots
             () => actionAllowed("delegate", settings()), () => actionAllowed(input.action, settings()),
             async () => { invocation.context.abortSignal?.throwIfAborted(); });
           invocation.terminateForeground = result.terminate;
+          if ((result.details as { foreground?: string } | undefined)?.foreground === "delegated_with_partial_answer")
+            invocation.foregroundLocked = true;
           return toolResult(result.details);
         } catch (error) {
           if (!(error instanceof DotsForegroundUnavailable)) throw error;

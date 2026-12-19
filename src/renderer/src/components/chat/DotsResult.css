@@ -13,6 +13,7 @@
 }
 .dots-result .md-link:hover { text-decoration: underline; }
 .dots-result-status { margin-inline-start: 6px; color: var(--fg-secondary); }
+.dots-result-cwd { margin-inline-start: 8px; color: var(--fg-tertiary, var(--fg-secondary)); font-family: var(--font-mono); font-size: 11px; overflow-wrap: anywhere; }
 .dots-result-text { margin-block: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dots-literal-json {
   margin: 0;

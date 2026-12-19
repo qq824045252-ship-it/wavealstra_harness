@@ -10,14 +10,136 @@ import { DOTS_TASK_ID, isDotsAutomaticInput, type DotsDelegation, type DotsReply
 import type { AgentPromptRequest, SpaceDto, TaskDto } from "../../shared/agent-ipc";
 import { limitTaskTitle } from "../../shared/task-title";
 import { assertSafeEntryName } from "../workspace/WorkspaceService";
-import { lstat, mkdir, realpath, stat } from "node:fs/promises";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { lstat, mkdir, readdir, realpath, stat } from "node:fs/promises";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { resolvedPathKey } from "../platform/paths";
 import { decideDotsWorktree, isGitRepositoryDirectory } from "./DotsWorktreePolicy";
+import { normalizeTaskTargetSubdir } from "../task/TaskWorkspaceResolver";
+import { isPathInsideOrEqual } from "../task/TaskExecutionWorkspace";
+import { recordDotsMetric } from "./DotsMetrics";
 import { DotsActionHost, dotsRequestDigest, required, singleChoice, spaceLink, userAnswer, type Agent, type DotsActionCore, type DotsActionInput } from "./DotsActionShared";
 
 export class DotsActionDelegate extends DotsActionHost {
   constructor(core: DotsActionCore) { super(core); }
+
+  /** Host-side workspace guard rejection: count and fail closed. */
+  private guard(message: string): Error {
+    recordDotsMetric(this.db, "dots.workspace.guard_reject", message.slice(0, 40));
+    return new Error(message);
+  }
+
+  private resolveDelegateSpace(input: DotsActionInput): { space: SpaceDto; inferredSubdir?: string } {
+    let spaceId = input.spaceId;
+    let inferredSubdir = input.targetSubdir;
+    if (!spaceId && input.path && isAbsolute(input.path)) {
+      const resolved = this.resolveSpaceByPath(input.path);
+      if (resolved) {
+        spaceId = resolved.space.id;
+        inferredSubdir ??= resolved.targetSubdir;
+      }
+    }
+    return { space: this.space(spaceId), ...(inferredSubdir ? { inferredSubdir } : {}) };
+  }
+
+  private async prepareDelegateTarget(space: SpaceDto, requested: string | undefined, createTargetDir: boolean, allowPrivateWorkspace: boolean) {
+    const summary = this.spaceBinding(space);
+    if (summary.bindingKind === "unbound" || !summary.effectivePath) {
+      if (!allowPrivateWorkspace)
+        throw this.guard("目标工作空间未绑定目录，拒绝静默落入私有任务区。请先绑定空间目录，或在明确允许临时目录时传 allowPrivateWorkspace=true。");
+      if (requested?.trim())
+        throw this.guard("未绑定目录的空间不能指定 targetSubdir；请先绑定空间目录。");
+      return { subdir: undefined as string | undefined };
+    }
+    let subdir: string | undefined;
+    try { subdir = normalizeTaskTargetSubdir(requested); }
+    catch (error) { throw this.guard(error instanceof Error ? error.message : String(error)); }
+    if (!subdir) return { subdir: undefined as string | undefined };
+    const root = await realpath(summary.effectivePath);
+    const target = resolve(root, subdir);
+    const lexical = relative(root, target);
+    if (lexical === ".." || lexical.startsWith(".." + sep) || isAbsolute(lexical))
+      throw this.guard(`目标子目录超出空间绑定目录：${subdir}`);
+    const exists = await lstat(target).then(() => true).catch(() => false);
+    if (!exists) {
+      if (!createTargetDir) {
+        const candidates = await this.nearbySubdirs(root, target);
+        throw this.guard(`目标子目录不存在：${subdir}。父目录已有相近目录：${candidates.length ? candidates.join("、") : "（无）"}。确认后请传 createTargetDir=true。`);
+      }
+      // Find the nearest existing ancestor and ensure it is inside the bound root before mkdir.
+      let parent = dirname(target);
+      while (parent !== root && !(await stat(parent).then(() => true).catch(() => false))) parent = dirname(parent);
+      const canonicalParent = await realpath(parent);
+      if (!isPathInsideOrEqual(root, canonicalParent)) throw this.guard("目标子目录的上级目录通过链接逃逸出空间绑定目录");
+      await mkdir(target, { recursive: true });
+    }
+    if (!(await stat(target)).isDirectory()) throw this.guard(`目标子目录不是目录：${subdir}`);
+    const canonicalTarget = await realpath(target);
+    if (!isPathInsideOrEqual(root, canonicalTarget))
+      throw this.guard(`目标子目录通过链接逃逸出空间绑定目录：${subdir}`);
+    return { subdir };
+  }
+
+  private async nearbySubdirs(root: string, target: string): Promise<string[]> {
+    let parent = dirname(target);
+    while (parent !== root && !(await stat(parent).then(() => true).catch(() => false))) parent = dirname(parent);
+    const leaf = relative(parent, target).split(sep)[0] ?? "";
+    const entries = await readdir(parent, { withFileTypes: true }).catch((): import("node:fs").Dirent[] => []);
+    const prefix = leaf.slice(0, 2).toLowerCase();
+    return entries.filter(entry => entry.isDirectory() && entry.name !== leaf)
+      .map(entry => entry.name)
+      .filter(name => !prefix || name.toLowerCase().startsWith(prefix) || name.toLowerCase().includes(prefix))
+      .slice(0, 5)
+      .map(name => relative(root, resolve(parent, name)).split(sep).join("/"));
+  }
+
+  private assertForegroundEvidenceSpace(sourceId: string, space: SpaceDto, originalText?: string) {
+    if (isDotsAutomaticInput(sourceId)) return;
+    const sources = this.db.connection.prepare("SELECT source FROM dots_foreground_reads WHERE input_id=? AND source LIKE 'file:%'").pluck().all(sourceId) as string[];
+    if (!sources.length) return;
+    const owners = new Set<string>();
+    for (const source of sources) {
+      const resolved = this.resolveSpaceByPath(source.slice(5));
+      if (!resolved) return;
+      owners.add(resolved.space.id);
+    }
+    if (owners.size !== 1 || owners.has(space.id)) return;
+    const evidenceSpaceId = [...owners][0]!;
+    const evidenceSpace = this.db.getSpace(evidenceSpaceId);
+    const text = originalText ?? "";
+    const names = [space.name, this.spaceBinding(space).breadcrumb.split(" / ").at(-1) ?? ""].filter(Boolean);
+    if (names.some(name => text.includes(name))) return;
+    if (/(?:另一个空间|跨空间|输出到|放到|移到|写到|保存到)/u.test(text)) return;
+    throw this.guard(`本轮前台读取的文件都属于空间「${evidenceSpace?.name ?? evidenceSpaceId}」，但委派目标是「${space.name}」，且用户原话没有提到目标空间或跨空间输出意图。请核对是否看 A 派 B。`);
+  }
+
+  private answerAcpPermission(target: TaskDto, input: DotsActionInput, sourceId: string, originalText?: string) {
+    if (!target.externalAgentPin || !this.core.externalAgent) return undefined;
+    const runtime = this.core.externalAgent as typeof this.core.externalAgent & {
+      resolvePermission?: (request: { runId: string; toolCallId: string; optionId: string }) => { ok: boolean; message: string };
+    };
+    if (typeof runtime.resolvePermission !== "function") return undefined;
+    const pending = runtime.active(target.id).flatMap(run => run.pendingPermissions.map(permission => ({ runId: run.runId, ...permission })));
+    if (!pending.length) return undefined;
+    if (isDotsAutomaticInput(sourceId)) throw new Error("此 ACP 授权需要用户直接回答");
+    const chosen = input.interactionId
+      ? pending.find(permission => permission.toolCallId === input.interactionId)
+      : pending.length === 1 ? pending[0] : undefined;
+    if (!chosen) throw new Error("当前有多个 ACP 授权请求，请用 interactionId 指定 toolCallId。");
+    const reply = required(originalText, "用户原话").normalize("NFKC").trim();
+    const normalized = (value: string) => value.normalize("NFKC").trim();
+    let option = chosen.options.find(candidate => candidate.optionId === reply || normalized(candidate.name) === reply || candidate.kind === reply);
+    if (!option) {
+      const allow = /^(?:允许|同意|可以|确认|是|yes|true|ok)$/iu.test(reply);
+      const deny = /^(?:拒绝|不同意|不允许|取消|否|no|false)$/iu.test(reply);
+      if (allow) option = chosen.options.find(candidate => candidate.kind.startsWith("allow_once")) ?? chosen.options.find(candidate => candidate.kind.startsWith("allow"));
+      if (deny) option = chosen.options.find(candidate => candidate.kind.startsWith("reject_once")) ?? chosen.options.find(candidate => candidate.kind.startsWith("reject"));
+    }
+    if (!option) throw new Error("请明确选择允许或拒绝该 ACP 工具授权。");
+    const resolved = runtime.resolvePermission({ runId: chosen.runId, toolCallId: chosen.toolCallId, optionId: option.optionId });
+    if (!resolved.ok) throw new Error(resolved.message);
+    return { ...this.summary(target), operationId: input.operationId, interactionId: chosen.toolCallId, answered: true,
+      permission: { runId: chosen.runId, toolCallId: chosen.toolCallId, optionId: option.optionId, name: option.name, message: resolved.message } };
+  }
 
   /**
    * 同一轮消息里刚由 create_expert 建成的专家 id，按消息来源索引。
@@ -66,9 +188,9 @@ export class DotsActionDelegate extends DotsActionHost {
   }
 
   public link(request: AgentPromptRequest, source: string, supersedes = false) {
-    // Snapshot the execution directory after its first resolution, before submitting to Durable.
+    // Resolve and snapshot the authoritative execution directory before linking the delegation.
     const task = this.db.getTask(request.taskId);
-    if (task && !task.cwd) this.agent.resolveTaskExecutionWorkspaceCwd(request.taskId);
+    if (task) this.agent.resolveTaskExecutionWorkspaceCwd(request.taskId);
     this.hooks.link(request.taskId, request.userMessageId, source, supersedes, request);
   }
 
@@ -122,10 +244,13 @@ export class DotsActionDelegate extends DotsActionHost {
       throw new Error(reason);
     }
     this.hooks.changed?.();
+    const fresh = this.db.getTask(task.id) ?? task;
+    const location = { resolvedCwd: fresh.cwd ?? task.cwd ?? "", ...(fresh.targetSubdir ? { targetSubdir: fresh.targetSubdir } : {}) };
     if (!result?.receipt) return { operationId, taskId: task.id, admission: "pending" as const,
+      ...location,
       message: "普通任务的持久受理尚未确认。继续核对同一操作后才能报告交办成功。" };
     this.deferred.accepted(operationId);
-    return { ...this.summary(task), operationId, queued: result.queued, receipt: result.receipt };
+    return { ...this.summary(fresh), operationId, queued: result.queued, receipt: result.receipt, ...location };
   }
 
   async execute(caller: string, source: string | undefined, input: DotsActionInput, originalText?: string, origin?:DotsReplyOrigin, receivedAt?: number, foreground?: {
@@ -297,7 +422,14 @@ export class DotsActionDelegate extends DotsActionHost {
           if (space) space = this.space(space.id);
           else space = this.db.createSpace({ id: "sp-dots-" + digest(name), name, path });
         }
-        if (space.path !== path) this.db.upsertSpace({ ...space, path });
+        const samePath = Boolean(space.path) && resolvedPathKey(space.path!) === resolvedPathKey(path);
+        if (space.path && !samePath) {
+          if (!input.overwriteBinding) throw this.guard("目标空间已绑定其他目录，拒绝静默改绑。如用户明确要求改绑，请显式传 overwriteBinding=true。");
+          const text = originalText ?? "";
+          if (!text.includes(path) && !text.includes(space.path) && !/(?:改绑|重新绑|换到|改到|改回|换回|改指向|绑定到|改为)/u.test(text))
+            throw this.guard("用户原话没有明确改绑该空间的要求，拒绝覆盖已有绑定。");
+        }
+        if (!samePath) this.db.upsertSpace({ ...space, path });
         return space.id;
       });
     }
@@ -347,6 +479,10 @@ export class DotsActionDelegate extends DotsActionHost {
     let unblocked: { id: string; source: string } | undefined;
     if (input.action === "answer" || input.targetTaskId && ["steer", "delegate", "resume", "follow_up"].includes(input.action)) {
       const target = this.task(input.targetTaskId, input.spaceId);
+      if (input.action === "answer") {
+        const acpAnswer = this.answerAcpPermission(target, input, sourceId, originalText);
+        if (acpAnswer) return acpAnswer;
+      }
       const latest = this.db.connection.prepare(`SELECT operation_id AS id, source_message_id AS source, status
         FROM dots_delegations WHERE task_id=? ORDER BY seq DESC LIMIT 1`).get(target.id) as
         { id: string; source: string; status: DotsDelegation["status"] } | undefined;
@@ -443,8 +579,13 @@ export class DotsActionDelegate extends DotsActionHost {
     const splitAnchors: Array<{ operationId: string; quote: string }> = [];
     let executionConfiguration: DotsExecutionConfiguration | undefined;
     let worktreeHint: string | undefined;
+    let delegateTarget: { subdir?: string } = {};
     if (input.action === "delegate" && !input.targetTaskId) {
-      const space = this.space(input.spaceId);
+      const resolved = this.resolveDelegateSpace(input);
+      const space = resolved.space;
+      this.assertForegroundEvidenceSpace(sourceId, space, originalText);
+      delegateTarget = await this.prepareDelegateTarget(space, resolved.inferredSubdir,
+        input.createTargetDir === true, input.allowPrivateWorkspace === true);
       const prior = this.db.connection.prepare(`SELECT d.operation_id, json_extract(p.plan,'$.assignment') AS assignment,
         json_extract(p.plan,'$.assignmentQuote') AS quote
         FROM dots_delegations d LEFT JOIN dots_followup_plans p ON p.operation_id=d.operation_id
@@ -508,6 +649,7 @@ export class DotsActionDelegate extends DotsActionHost {
             if (!descriptor.available) throw new Error(descriptor.detail || `${descriptor.name} ACP Runtime 不可用`);
           }
           this.db.upsertTask({ id, spaceId: space.id, title, updatedAt: Date.now(),
+            targetSubdir: delegateTarget.subdir ?? null,
             welcomeMode: executionConfiguration?.welcomeMode, modePresetId: executionConfiguration?.modePresetId, expertId: executionConfiguration?.expertId,
             // P3：新建时一次性写入 externalAgentPin（执行器生命周期内不可切换）。
             ...(acpExecutor ? {
@@ -518,35 +660,36 @@ export class DotsActionDelegate extends DotsActionHost {
               },
             } : {}) });
           newTask = true;
-          if (acpExecutor) {
-            // 创建时定死 cwd（canonical task root）。
-            try {
-              const cwd = this.agent.resolveTaskExecutionWorkspaceCwd(id);
-              if (cwd) this.db.upsertTask({ id, title, updatedAt: Date.now(), cwd });
-              if (cwd) {
-                // P3 Worktree 规则：默认直连原 cwd；仅 git 仓库且同目录已有活跃写入任务时提示 worktree。
-                const activeTasks = this.db.listTasks()
-                  .filter((candidate) => candidate.id !== id && candidate.cwd && resolvedPathKey(candidate.cwd) === resolvedPathKey(cwd))
-                  .map((candidate) => ({
-                    taskId: candidate.id,
-                    cwd: candidate.cwd!,
-                    active: this.agent.isTaskBusy(candidate.id)
-                      || Boolean(this.core.externalAgent?.active(candidate.id).length),
-                  }));
-                const decision = decideDotsWorktree({
-                  taskId: id,
-                  cwd,
-                  isGitRepo: isGitRepositoryDirectory(cwd),
-                  activeTasks,
-                });
-                if (decision.useWorktree) {
-                  worktreeHint = decision.reason;
-                  console.warn(`[Dots] ${id}: ${decision.reason}`);
-                }
+          recordDotsMetric(this.db, "dots.route.direct_vs_delegate", "delegate");
+          // Unified cwd persistence for both Pi Durable and pinned ACP tasks.
+          try {
+            const cwd = this.agent.resolveTaskExecutionWorkspaceCwd(id);
+            if (cwd) this.db.upsertTask({ id, title, updatedAt: Date.now(), cwd });
+            if (cwd) {
+              // Worktree rule: direct root by default; warn when a Git repo already has active writers.
+              const activeTasks = this.db.listTasks()
+                .filter((candidate) => candidate.id !== id && candidate.cwd && resolvedPathKey(candidate.cwd) === resolvedPathKey(cwd))
+                .map((candidate) => ({
+                  taskId: candidate.id,
+                  cwd: candidate.cwd!,
+                  active: this.agent.isTaskBusy(candidate.id)
+                    || Boolean(this.core.externalAgent?.active(candidate.id).length),
+                }));
+              const decision = decideDotsWorktree({
+                taskId: id,
+                cwd,
+                isGitRepo: isGitRepositoryDirectory(cwd),
+                activeTasks,
+              });
+              if (decision.useWorktree) {
+                worktreeHint = decision.reason;
+                console.warn(`[Dots] ${id}: ${decision.reason}`);
               }
-            } catch (error) {
-              console.warn("[Dots] 解析 ACP 任务工作目录失败", error);
             }
+          } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            this.failUndelegatedTask(id, reason);
+            throw error;
           }
         }
       }
@@ -614,6 +757,13 @@ export class DotsActionDelegate extends DotsActionHost {
     if (currentDeliveryInstruction) instructions.push(dotsDeliveryInstruction(currentDeliveryInstruction));
     if (steps.length) instructions.push("本次依次完成："+JSON.stringify(steps)+"。本轮只做第一步："+steps[0]);
     if (input.memoryRefs?.length) instructions.push("以下是本轮引用的记忆版本，仅使用宿主本轮提供的可见证据："+JSON.stringify(input.memoryRefs));
+    const writeScopeTask = this.db.getTask(task.id) ?? task;
+    if (writeScopeTask.targetSubdir) {
+      const spaceRoot = this.db.resolveWorkspaceExecutionPath(writeScopeTask.spaceId ?? null, { requireExisting: true });
+      if (spaceRoot && isGitRepositoryDirectory(spaceRoot)) {
+        instructions.push(`本次修改与产物范围限定在相对目录：${writeScopeTask.targetSubdir}（位于工作空间根目录下）。不要修改该目录之外的文件。`);
+      }
+    }
     instructions.push(followupInstructions);
     const request: AgentPromptRequest = {
       taskId: task.id, spaceId: task.spaceId ?? undefined,

@@ -10,6 +10,10 @@ import type { AppDatabase } from "../db/AppDatabase";
 import type { AgentPromptRequest } from "../../shared/agent-ipc";
 import { type DotsDelegation } from "../../shared/dots";
 import { resolvedPathKey } from "../platform/paths";
+import { resolve } from "node:path";
+import { normalizeTaskTargetSubdir } from "../task/TaskWorkspaceResolver";
+import { isPathInsideOrEqual } from "../task/TaskExecutionWorkspace";
+import { isGitRepositoryDirectory } from "./DotsWorktreePolicy";
 import { DotsActionHost, type DotsActionCore, type DotsActionHooks, type DotsActionInput, type Agent, type DiagnosticAgent, type DotsExternalAgent } from "./DotsActionShared";
 import { DotsActionReads } from "./DotsActionReads";
 import { DotsActionControls } from "./DotsActionControls";
@@ -32,7 +36,9 @@ export class DotsActions extends DotsActionHost {
     db.connection.exec(`CREATE TABLE IF NOT EXISTS dots_control_batches(id TEXT PRIMARY KEY, selection TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS dots_proactive_pauses(scope TEXT PRIMARY KEY,timer_ids TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS dots_continuation_targets(source TEXT NOT NULL,task_id TEXT NOT NULL,
-        prior_operation_id TEXT,assignment_quote TEXT,PRIMARY KEY(source,task_id))`);
+        prior_operation_id TEXT,assignment_quote TEXT,PRIMARY KEY(source,task_id));
+      CREATE TABLE IF NOT EXISTS dots_route_metrics(metric TEXT NOT NULL,label TEXT NOT NULL DEFAULT '',
+        count INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(metric,label))`);
     core.followups = new DotsFollowup(db.connection, {
       allowed: taskId => {
         try {
@@ -68,7 +74,13 @@ export class DotsActions extends DotsActionHost {
         if (this.control(taskId)) throw new DotsIntentChanged("原任务已暂停或停止");
         this.space(spaceId);
         const root = this.db.resolveWorkspaceExecutionPath(spaceId, { requireExisting: true });
-        if (!root || (task.cwd && resolvedPathKey(task.cwd) !== resolvedPathKey(root))) throw new DotsIntentChanged("任务的执行目录与订阅空间不一致");
+        if (!root) throw new DotsIntentChanged("任务的执行目录与订阅空间不一致");
+        const subdir = task.targetSubdir ? normalizeTaskTargetSubdir(task.targetSubdir) : undefined;
+        const expected = subdir
+          ? (isGitRepositoryDirectory(root) ? root : resolve(root, subdir))
+          : root;
+        if (task.cwd && (resolvedPathKey(task.cwd) !== resolvedPathKey(expected) || !isPathInsideOrEqual(root, task.cwd)))
+          throw new DotsIntentChanged("任务的执行目录与订阅空间不一致");
         return root;
       },
       inputVersion: id => agent.dotsInputVersion(id), find: (id, operation) => agent.findSubmission(id, operation),

@@ -9,7 +9,8 @@ import { DotsReplyOutbox, type AppendDotsReply, type DotsFollowup } from "./Dots
 import { extractLivePreview } from "./DotsLivePreview";
 import { readDotsWorkerOutcome } from "./DotsWorkerOutcome";
 
-export const dotsDelegationScopeMatches = `t.space_id IS d.space_id AND s.path IS d.space_path
+export const dotsDelegationScopeMatches = `t.space_id IS d.space_id
+  AND d.space_path IS (SELECT path FROM space_effective_paths WHERE space_id = t.space_id)
   AND (t.cwd IS d.cwd OR (d.cwd IS NULL AND t.cwd IS d.space_path))`;
 
 type Result = Pick<DotsDelegation, "text" | "artifacts" | "interactionId" | "dependencyWait"> & {
@@ -26,6 +27,7 @@ type Row = {
   proactive_reply?: number;
   seq: number; operation_id: string; task_id: string; source_message_id: string; status: DotsDelegation["status"];
   title: string; text: string; files: string; created_at: number; updated_at: number; supersedes: number; interaction_id: string | null;
+  space_id?: string | null; space_path?: string | null; cwd?: string | null;
 };
 
 type Activity = { operation_id: string; at: number; tool: string; phase: "start" | "finish"; last_report_at: number | null; progress_at?: number | null };
@@ -36,7 +38,8 @@ function toDelegation(row: Row, activity?: Activity, dependencyWait?: DotsDepend
     ...(dependencyWait && { dependencyWait }),
     ...(activity && { activity: { lastActivityAt: activity.at, lastProgressAt: activity.progress_at ?? undefined, lastReportAt: activity.last_report_at ?? undefined,
       tool: activity.tool, phase: activity.phase } }),
-    createdAt: row.created_at, updatedAt: row.updated_at, interactionId: row.interaction_id ?? undefined };
+    createdAt: row.created_at, updatedAt: row.updated_at, interactionId: row.interaction_id ?? undefined,
+    ...(row.cwd ? { resolvedCwd: row.cwd } : {}) };
 }
 
 /** This journal relates the Dots turn to a native submission. The native task owns execution. */
@@ -263,10 +266,20 @@ export class DotsDelegations {
     if (!taskId || taskId === DOTS_TASK_ID || !operationId || !sourceMessageId) throw new Error("Dots 委派缺少有效来源或目标");
     if (request && (request.taskId !== taskId || request.userMessageId !== operationId)) throw new Error("委派请求身份不符");
     const now = Date.now();
+    const task = this.db.prepare("SELECT id,title,space_id,cwd FROM tasks WHERE id=?").get(taskId) as
+      { id: string; title: string; space_id: string | null; cwd: string | null } | undefined;
+    if (!task) throw new Error("原任务不存在或委派标识已被占用");
+    const effectiveSpacePath = (() => {
+      try {
+        const row = this.db.prepare("SELECT path FROM space_effective_paths WHERE space_id=?").get(task.space_id) as { path: string } | undefined;
+        return row?.path ?? null;
+      } catch { return null; }
+    })();
     const inserted = this.db.transaction(() => {
       const insert = this.db.prepare(`INSERT OR IGNORE INTO dots_delegations(operation_id,task_id,source_message_id,title,created_at,updated_at,supersedes,request_json,space_id,space_path,cwd)
-      SELECT ?,t.id,?,t.title,?,?,?,?,t.space_id,s.path,t.cwd FROM tasks t LEFT JOIN spaces s ON s.id=t.space_id WHERE t.id=?`)
-      .run(operationId, sourceMessageId, now, now, Number(supersedes), request ? JSON.stringify(request) : null, taskId);
+      VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(operationId, taskId, sourceMessageId, task.title, now, now, Number(supersedes),
+        request ? JSON.stringify(request) : null, task.space_id, effectiveSpacePath, task.cwd);
       if (!insert.changes && !this.db.prepare("SELECT 1 FROM dots_delegations WHERE operation_id=? AND task_id=? AND source_message_id=?").get(operationId, taskId, sourceMessageId))
         throw new Error("原任务不存在或委派标识已被占用");
       this.outbox.track(operationId, request);

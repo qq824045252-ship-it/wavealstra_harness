@@ -2,8 +2,9 @@
  * P3 Worktree 并发规则：默认直连原 cwd；仅当 cwd 是 git 仓库且同目录已有另一个
  * 活跃写入任务（或 Dots 并发派多个改代码任务）时，才显式触发或提示创建 worktree。
  */
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { findGitRepositoryRoot, isGitRepositoryDirectory as isGitRepositoryDirectoryImpl } from "../task/GitRepository";
+
+export { findGitRepositoryRoot };
 
 export interface DotsWorktreeCandidate {
   taskId: string;
@@ -21,11 +22,7 @@ function normalizePath(value: string): string {
 }
 
 export function isGitRepositoryDirectory(cwd: string): boolean {
-  try {
-    return Boolean(cwd) && existsSync(join(cwd, ".git"));
-  } catch {
-    return false;
-  }
+  return isGitRepositoryDirectoryImpl(cwd);
 }
 
 export function decideDotsWorktree(input: {

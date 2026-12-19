@@ -7,6 +7,7 @@ import { dotsDelegationScopeMatches } from "./DotsDelegations";
 import { dotsDeliveryText, onlyDeliveryFilename, readDotsWorkerOutcome } from "./DotsWorkerOutcome";
 import { DOTS_REPLY_STYLE } from "./DotsReplyStyle";
 import { dotsRetryQuestions } from "./DotsFollowUpInput";
+import { activitySummary } from "./DotsActivity";
 
 export type DotsFollowupDecision = {
   kind: "quiet" | "ask" | "deliver" | "progress" | "continued" | "deferred";
@@ -368,9 +369,20 @@ export class DotsFollowup {
     if (text === DOTS_NO_CHANGE) return quiet;
     if (row.status === "running") {
       const checkpoint = readDotsWorkerOutcome(text);
-      return checkpoint?.dotsState === "progress" && checkpoint.result.trim()
-        ? { kind: "progress", text: checkpoint.result, artifacts: [] }
-        : quiet;
+      if (checkpoint?.dotsState !== "progress" || !checkpoint.result.trim()) return quiet;
+      const summary = activitySummary(checkpoint.result);
+      const last = this.db.prepare(`SELECT snapshot FROM dots_reply_events WHERE operation_id=? AND status='running'
+        AND settled=1 AND json_valid(snapshot) AND json_extract(snapshot,'$.delivered')='progress'
+        ORDER BY rowid DESC LIMIT 1`).pluck().get(row.id) as string | undefined;
+      if (last) {
+        const previous = JSON.parse(last) as { summary?: string; fileCount?: number; deliveredAt?: number };
+        const sameFiles = (previous.fileCount ?? 0) === row.artifacts.length;
+        const unchanged = previous.summary === summary;
+        // Merge high-frequency progress with no artifact change: only state transitions or
+        // progress that introduces new files may push another Dots reply.
+        if (unchanged || (sameFiles && typeof previous.deliveredAt === "number" && Date.now() - previous.deliveredAt < 30_000)) return quiet;
+      }
+      return { kind: "progress", text: checkpoint.result, artifacts: [] };
     }
     if (row.status === "blocked") {
       if (!row.interactionId) return { kind: "ask", text };

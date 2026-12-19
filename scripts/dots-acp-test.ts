@@ -7,7 +7,7 @@
  * - Worktree 并发规则
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -21,7 +21,8 @@ mkdirSync(spaceDir);
 const { DOTS_TASK_ID } = await import("../src/shared/dots");
 const { AppDatabase } = await import("../src/main/db/AppDatabase");
 const { DotsActions } = await import("../src/main/dots/DotsActions");
-const { DotsDelegations } = await import("../src/main/dots/DotsDelegations");
+const { DotsDelegations, dotsDelegationScopeMatches } = await import("../src/main/dots/DotsDelegations");
+const { defaultDotsSchedulingPolicy } = await import("../src/shared/answer-routing");
 const { createAgentDurableFixture } = await import("./agent-durable-fixture");
 const { decideDotsWorktree, isGitRepositoryDirectory } = await import("../src/main/dots/DotsWorktreePolicy");
 
@@ -36,6 +37,7 @@ const runsByTask = new Map<string, FakeRun[]>();
 const activeByTask = new Map<string, FakeRun[]>();
 const promptCalls: Array<Record<string, any>> = [];
 const cancelledTasks: Array<string | undefined> = [];
+const resolvedPermissions: Array<{ runId: string; toolCallId: string; optionId: string }> = [];
 
 const fakeRuntime = {
   listAgents: () => [{
@@ -79,6 +81,10 @@ const fakeRuntime = {
   },
   history: (taskId: string) => ({ messages: [], runs: runsByTask.get(taskId) ?? [] }),
   active: (taskId?: string) => taskId ? (activeByTask.get(taskId) ?? []) : [...activeByTask.values()].flat(),
+  resolvePermission: (request: { runId: string; toolCallId: string; optionId: string }) => {
+    resolvedPermissions.push(request);
+    return { ok: true, message: "允许一次" };
+  },
 };
 
 agent.setExternalAgentRuntime(fakeRuntime as never);
@@ -219,6 +225,141 @@ try {
     }).useWorktree === false);
   mkdirSync(join(spaceDir, ".git"));
   check("isGitRepositoryDirectory 识别 .git", isGitRepositoryDirectory(spaceDir) === true);
+
+  // ── 8) 空间归属与目录落点解耦（T1-T11） ────────────────────────────────
+  const parentDir = join(root, "workspace-parent");
+  mkdirSync(parentDir);
+  const parentSpace = db.createSpace({ name: "客户项目", path: parentDir });
+  const childSpace = db.createSpace({ name: "方案", parentId: parentSpace.id });
+  const unboundSpace = db.createSpace({ name: "临时未绑定" });
+  const summaries = await actions.execute(DOTS_TASK_ID, source, { action: "spaces" }) as Array<Record<string, any>>;
+  const parentSummary = summaries.find(item => item.id === parentSpace.id)!;
+  const childSummary = summaries.find(item => item.id === childSpace.id)!;
+  const unboundSummary = summaries.find(item => item.id === unboundSpace.id)!;
+  check("T1 spaces 返回 breadcrumb/effectivePath/bindingKind",
+    parentSummary.breadcrumb === "客户项目" && parentSummary.bindingKind === "own"
+    && realpathSync(parentSummary.effectivePath) === realpathSync(parentDir)
+    && childSummary.breadcrumb === "客户项目 / 方案" && childSummary.bindingKind === "inherited"
+    && childSummary.inheritedFromSpaceId === parentSpace.id
+    && unboundSummary.bindingKind === "unbound" && unboundSummary.effectivePath === null);
+
+  const gitRepo = join(root, "git-repo");
+  mkdirSync(join(gitRepo, "packages", "app"), { recursive: true });
+  mkdirSync(join(gitRepo, ".git"));
+  check("T6 Git 仓库子目录向上识别 .git", isGitRepositoryDirectory(join(gitRepo, "packages", "app")) === true);
+
+  const targetRoot = join(root, "deliverable");
+  mkdirSync(join(targetRoot, "reports", "2026"), { recursive: true });
+  mkdirSync(join(targetRoot, "reports", "2025"));
+  const targetSpace = db.createSpace({ name: "项目交付", path: targetRoot });
+  const t2Quote = "把交付报告写到 reports/2026";
+  const t2 = await actions.execute(DOTS_TASK_ID, "dots-user-t2", {
+    action: "delegate", spaceId: targetSpace.id, targetSubdir: "reports/2026", text: "整理交付报告", assignmentQuote: t2Quote,
+  }, t2Quote) as { id: string; resolvedCwd?: string; targetSubdir?: string };
+  const t2Task = db.getTask(t2.id)!;
+  check("T2 非 Git 空间 targetSubdir 锁定 Pi task.cwd 并返回 resolvedCwd",
+    realpathSync(t2Task.cwd!) === realpathSync(join(targetRoot, "reports", "2026"))
+    && t2Task.targetSubdir === "reports/2026" && t2.resolvedCwd === t2Task.cwd && t2.targetSubdir === "reports/2026");
+  check("T2 重启/再次解析不覆写回空间根目录",
+    realpathSync(agent.resolveTaskExecutionWorkspaceCwd(t2.id)) === realpathSync(join(targetRoot, "reports", "2026")));
+  const t2AcpQuote = "用 Claude 把报告放到 reports/2026";
+  const t2Acp = await actions.execute(DOTS_TASK_ID, "dots-user-t2-acp", {
+    action: "delegate", spaceId: targetSpace.id, targetSubdir: "reports/2026", text: "用 Claude 整理报告", assignmentQuote: t2AcpQuote,
+    executionConfiguration: { executor: { kind: "acp", agentId: "claude" }, authorizationQuote: t2AcpQuote },
+  }, t2AcpQuote) as { id: string };
+  check("T2 pinned ACP 同样锁定 targetSubdir cwd",
+    realpathSync(db.getTask(t2Acp.id)!.cwd!) === realpathSync(join(targetRoot, "reports", "2026")));
+  const t3Watch = await actions.execute(DOTS_TASK_ID, source, {
+    action: "watch_file", targetTaskId: t2.id, path: "reports/2026/report.md", text: "检查报告变化",
+  }, "订阅报告变化") as { id: string };
+  check("T3 targetSubdir 任务注册 watch_file 不误报目录不一致", Boolean(t3Watch.id));
+  await actions.execute(DOTS_TASK_ID, source, { action: "cancel_watch", targetTaskId: t2.id, watchId: t3Watch.id }, "取消订阅");
+
+  const t4ParentDir = join(root, "t4-parent"); const t4NewDir = join(root, "t4-new");
+  mkdirSync(t4ParentDir); mkdirSync(t4NewDir);
+  const t4Parent = db.createSpace({ name: "T4 父空间", path: t4ParentDir });
+  const t4Child = db.createSpace({ name: "T4 继承子空间", parentId: t4Parent.id });
+  const t4Quote = "在继承空间整理资料";
+  const t4 = await actions.execute(DOTS_TASK_ID, "dots-user-t4", {
+    action: "delegate", spaceId: t4Child.id, text: "整理资料", assignmentQuote: t4Quote,
+  }, t4Quote) as { operationId: string };
+  const scopeQuery = `SELECT (${dotsDelegationScopeMatches}) AS matches FROM dots_delegations d
+    JOIN tasks t ON t.id=d.task_id LEFT JOIN spaces s ON s.id=t.space_id WHERE d.operation_id=?`;
+  check("T4 子空间继承父路径时委派快照匹配", db.connection.prepare(scopeQuery).pluck().get(t4.operationId) === 1);
+  db.upsertSpace({ ...db.getSpace(t4Parent.id)!, path: t4NewDir });
+  check("T4 父空间改绑后旧续办被 scope 拦截", db.connection.prepare(scopeQuery).pluck().get(t4.operationId) === 0);
+
+  await assert.rejects(actions.execute(DOTS_TASK_ID, "dots-user-t5-missing", {
+    action: "delegate", spaceId: targetSpace.id, targetSubdir: "reports/2027", text: "整理报告", assignmentQuote: "整理报告",
+  }, "整理报告"), /目标子目录不存在.*2025/s);
+  await assert.rejects(actions.execute(DOTS_TASK_ID, "dots-user-t5-escape", {
+    action: "delegate", spaceId: targetSpace.id, targetSubdir: "../outside", text: "越界写入", assignmentQuote: "越界写入",
+  }, "越界写入"), /不能包含|\.\.|超出/);
+  const outsideDir = join(root, "outside-dir"); mkdirSync(outsideDir);
+  symlinkSync(outsideDir, join(targetRoot, "link-out"));
+  await assert.rejects(actions.execute(DOTS_TASK_ID, "dots-user-t5-link", {
+    action: "delegate", spaceId: targetSpace.id, targetSubdir: "link-out", text: "通过链接写入", assignmentQuote: "通过链接写入",
+  }, "通过链接写入"), /逃逸|超出/);
+  const t5Quote = "新建 reports/2027 并整理";
+  const t5 = await actions.execute(DOTS_TASK_ID, "dots-user-t5-create", {
+    action: "delegate", spaceId: targetSpace.id, targetSubdir: "reports/2027", createTargetDir: true, text: "整理报告", assignmentQuote: t5Quote,
+  }, t5Quote) as { id: string };
+  check("T5 createTargetDir 显式创建并锁定目录",
+    realpathSync(db.getTask(t5.id)!.cwd!) === realpathSync(join(targetRoot, "reports", "2027")));
+
+  await assert.rejects(actions.execute(DOTS_TASK_ID, "dots-user-t7", {
+    action: "delegate", spaceId: unboundSpace.id, text: "做临时任务", assignmentQuote: "做临时任务",
+  }, "做临时任务"), /未绑定目录|allowPrivateWorkspace/);
+
+  const evidenceFile = join(parentDir, "evidence.txt"); writeFileSync(evidenceFile, "evidence");
+  db.connection.prepare("INSERT INTO dots_foreground_reads(input_id,call_id,source,description,characters) VALUES(?,?,?,?,?)")
+    .run("dots-user-t8", "call-t8", "file:" + realpathSync(evidenceFile), "evidence.txt", 8);
+  await assert.rejects(actions.execute(DOTS_TASK_ID, "dots-user-t8", {
+    action: "delegate", spaceId: targetSpace.id, text: "整理", assignmentQuote: "做这个",
+  }, "做这个"), /看 A 派 B/);
+
+  const bindDir1 = join(root, "bind-1"); const bindDir2 = join(root, "bind-2");
+  mkdirSync(bindDir1); mkdirSync(bindDir2);
+  const bindSpace = db.createSpace({ name: "T9 绑定空间", path: bindDir1 });
+  await assert.rejects(actions.execute(DOTS_TASK_ID, "dots-user-t9", {
+    action: "bind", spaceId: bindSpace.id, path: bindDir2,
+  }, "把空间改绑到新目录"), /拒绝静默改绑/);
+  await actions.execute(DOTS_TASK_ID, "dots-user-t9-overwrite", {
+    action: "bind", spaceId: bindSpace.id, path: bindDir2, overwriteBinding: true,
+  }, "把空间改绑到新目录");
+  check("T9 bind 显式 overwriteBinding 才改绑", realpathSync(db.getSpace(bindSpace.id)!.path!) === realpathSync(bindDir2));
+
+  const pathBase = join(root, "path-base"); const pathChild = join(pathBase, "reports");
+  mkdirSync(join(pathChild, "2026"), { recursive: true });
+  writeFileSync(join(pathChild, "2026", "q.xlsx"), "x");
+  const pathRootSpace = db.createSpace({ name: "T10 根空间", path: pathBase });
+  const pathChildSpace = db.createSpace({ name: "T10 报告子空间", path: pathChild });
+  const located = actions.resolveSpaceByPath(join(pathChild, "2026", "q.xlsx"));
+  check("T10 路径最长前缀反查命中深层子空间并拆分 targetSubdir",
+    located?.space.id === pathChildSpace.id && located?.targetSubdir === "2026"
+    && located?.relativeFile === "q.xlsx" && located.space.id !== pathRootSpace.id);
+  const t10Quote = "把这份文件整理成报告";
+  const t10 = await actions.execute(DOTS_TASK_ID, "dots-user-t10", {
+    action: "delegate", path: join(pathChild, "2026", "q.xlsx"), text: "整理报告", assignmentQuote: t10Quote,
+  }, t10Quote) as { id: string };
+  const t10Task = db.getTask(t10.id)!;
+  check("T10 传入文件路径给 delegate 自动落到其父目录",
+    realpathSync(t10Task.cwd!) === realpathSync(join(pathChild, "2026")) && t10Task.targetSubdir === "2026");
+
+  const baseRunT11 = runsByTask.get(delegated.id)![0]!;
+  activeByTask.set(delegated.id, [{
+    ...baseRunT11, status: "blocked",
+    pendingPermissions: [{ toolCallId: "perm-1", tool: "bash", summary: "执行命令需要授权",
+      options: [{ optionId: "allow", name: "允许一次", kind: "allow_once" }, { optionId: "reject", name: "拒绝", kind: "reject_once" }] }],
+  }]);
+  const answered = await actions.execute(DOTS_TASK_ID, "dots-user-t11", {
+    action: "answer", targetTaskId: delegated.id, operationId: latestOperation, interactionId: "perm-1",
+  }, "允许") as { answered?: boolean; permission?: { optionId?: string } };
+  check("T11 Dots answer 桥接 pinned ACP resolvePermission",
+    answered.answered === true && answered.permission?.optionId === "allow"
+    && resolvedPermissions.some(item => item.runId === baseRunT11.runId && item.toolCallId === "perm-1" && item.optionId === "allow"));
+  activeByTask.delete(delegated.id);
+  check("T12 默认调度策略为 answer_then_handoff", defaultDotsSchedulingPolicy().limitBehavior === "answer_then_handoff");
 
   console.log(`\ndots-acp: ${passed} checks PASS`);
 } finally {
