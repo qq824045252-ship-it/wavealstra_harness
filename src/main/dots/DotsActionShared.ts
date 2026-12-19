@@ -20,6 +20,10 @@ import type { DotsActionDelegate } from "./DotsActionDelegate";
 import type { TodoInboxService } from "../todo/TodoInboxService";
 import type { AppDatabase } from "../db/AppDatabase";
 import type { DotsExecutionSelection } from "./DotsCapabilityRequirements";
+import type { ExternalAgentRuntime } from "../external-agent/ExternalAgentRuntime";
+
+/** P3：Dots 只注入 ACP Runtime 的这几个稳定入口。 */
+export type DotsExternalAgent = Pick<ExternalAgentRuntime, "listAgents" | "prompt" | "cancel" | "history" | "active">;
 
 export type Agent = Pick<AgentService, "dotsLibrary" | "dotsAnswerEvidenceAllowed" | "isTaskBusy" | "findSubmission" | "prompt" | "assertDelegationAdmissible" | "listDotsExecutionConfigurations" | "stopDotsTarget" | "loadTaskHistory" | "isDotsOrdinaryTask" | "dotsSubmission" | "getConversationRuntimeSnapshot" | "respondConversationInteraction" | "dotsMemoryReferenceCurrent" | "dotsInputVersion" | "getAppSettings" | "dotsScheduleIds" | "dotsScheduleOwnerTask" | "controlDotsSchedule" | "holdDotsSchedule" | "assertDotsScheduleInput" | "resolveTaskExecutionWorkspaceCwd" | "matchesDotsInitialPrivateWorkspace" | "listExperts" | "authorExpert">;
 export type DiagnosticAgent = Pick<AgentService, "getTaskDiagnostics" | "getTaskFailuresForDiagnosis">;
@@ -107,6 +111,7 @@ export type DotsExecuteFn = (caller: string, source: string | undefined, input: 
 export interface DotsActionCore {
   db: AppDatabase;
   agent: Agent & DiagnosticAgent;
+  externalAgent?: DotsExternalAgent;
   hooks: DotsActionHooks;
   todos: TodoInboxService;
   followups: DotsFollowup;
@@ -308,8 +313,9 @@ export abstract class DotsActionHost {
   }
 
   protected ordinary(task: TaskDto) {
+    // P3：pinned ACP 任务同样是 Dots 可读/可调度的普通任务（按 task.externalAgentPin 分发）。
     return task.id !== DOTS_TASK_ID && !task.id.startsWith("gw-") && !isGatewayConversation(task.id)
-      && !task.externalAgentPin && !task.gatewaySidebarChannelId && !gatewayChannelForSpace(task.spaceId ?? "") && this.agent.isDotsOrdinaryTask(task.id)
+      && !task.gatewaySidebarChannelId && !gatewayChannelForSpace(task.spaceId ?? "") && this.agent.isDotsOrdinaryTask(task.id)
       && (!task.spaceId || this.isLocalSpace(this.db.getSpace(task.spaceId) ?? {id: task.spaceId, name: ""}));
   }
 
@@ -352,14 +358,35 @@ export abstract class DotsActionHost {
   }
 
   protected summary(task: TaskDto) {
-    const running = this.agent.isTaskBusy(task.id);
+    const acpRuns = this.core.externalAgent?.active(task.id) ?? [];
+    const acpHistory = task.externalAgentPin && !acpRuns.length
+      ? [...(this.core.externalAgent?.history(task.id).runs ?? [])].reverse()
+      : [];
+    const acpLatest = acpRuns.at(-1) ?? acpHistory[0];
+    const waitingPermission = acpRuns.some(run => run.status === "blocked" || run.pendingPermissions.length > 0);
+    const running = this.agent.isTaskBusy(task.id) || acpRuns.length > 0;
     const latest = this.db.connection.prepare(`SELECT d.status,EXISTS(SELECT 1 FROM dots_dependency_waits w
       JOIN dots_reply_events e ON e.operation_id=w.operation_id AND e.status='blocked' AND e.settled=0
       WHERE w.operation_id=d.operation_id) AS dependency FROM dots_delegations d WHERE d.task_id=? ORDER BY d.seq DESC LIMIT 1`)
       .get(task.id) as { status: string; dependency: number } | undefined;
-    const status = latest?.status === "blocked" ? latest.dependency ? "waiting_dependency" : "waiting_input" : running ? "in_progress" : task.status;
+    const status = waitingPermission ? "waiting_permission"
+      : latest?.status === "blocked" ? latest.dependency ? "waiting_dependency" : "waiting_input" : running ? "in_progress" : task.status;
+    const pendingPermissions = waitingPermission
+      ? acpRuns.flatMap(run => run.pendingPermissions).map(permission => ({
+          tool: permission.tool,
+          summary: permission.summary,
+          ...(permission.detail ? { detail: permission.detail } : {}),
+          options: permission.options.map(option => ({ optionId: option.optionId, name: option.name, kind: option.kind })),
+        }))
+      : [];
     return { id: task.id, title: task.title, link: taskLink(task), spaceId: task.spaceId, status, dotsState: this.control(task.id)?.state,
       running, updatedAt: task.updatedAt,
+      ...(waitingPermission ? { waitingPermission: true, pendingPermissions } : {}),
+      ...(acpLatest ? {
+        ...(acpLatest.usage ? { usage: acpLatest.usage } : {}),
+        ...(acpLatest.contextUsedTokens != null ? { contextUsedTokens: acpLatest.contextUsedTokens } : {}),
+        ...(acpLatest.contextWindowTokens != null ? { contextWindowTokens: acpLatest.contextWindowTokens } : {}),
+      } : {}),
       ...(task.expertId ? { expertId: task.expertId, expertName: this.expertName(task.expertId) ?? null } : {}) };
   }
 

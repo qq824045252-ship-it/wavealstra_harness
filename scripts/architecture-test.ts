@@ -753,6 +753,33 @@ async function main(): Promise<void> {
       JSON.stringify(draftTask?.connectorIds ?? []) === JSON.stringify(["c2"]),
       "草稿态连接器随首条消息写入新任务",
     );
+    // P0：welcomeMode=general 且带 externalAgentPin 的任务必须路由到 ACP，绝不漏回 Pi。
+    const acpPromptCalls: Array<Record<string, unknown>> = [];
+    const piPromptCountBeforePin = promptCalls.length;
+    ((globalThis as Record<string, unknown>).window as any).api.externalAgent = {
+      prompt: async (req: Record<string, unknown>) => {
+        acpPromptCalls.push(req);
+        return { runId: "acp-pin-run", queued: true };
+      },
+    };
+    useAppStore.setState({
+      activeTaskId: "task-general-pin",
+      tasks: [{
+        id: "task-general-pin",
+        title: "通用模式 pinned ACP",
+        updatedAt: Date.now(),
+        messages: [{ id: "u-0", role: "user", createdAt: 0, blocks: [{ type: "text", text: "之前" }] }],
+        modelId: "gpt-5",
+        permissionMode: "default",
+        welcomeMode: "general",
+        externalAgentPin: { id: "claude", name: "Claude", pinnedAt: 1 },
+      } as any],
+    });
+    await useAppStore.getState().sendMessage("继续这轮");
+    assert(acpPromptCalls.length === 1, "general + externalAgentPin 必须走 externalAgent.prompt");
+    assert(acpPromptCalls[0]?.agentId === "claude", "ACP prompt 使用 pinned agentId");
+    assert(acpPromptCalls[0]?.strictResume === true, "pinned 任务默认 strictResume: true");
+    assert(promptCalls.length === piPromptCountBeforePin, "general + pin 不再漏回 Pi prompt");
     // 等待 sendMessage 异步链（prompt().then → upsertTask）落地后再拆 window stub
     await new Promise((resolve) => setTimeout(resolve, 20));
     delete (globalThis as Record<string, unknown>).window;

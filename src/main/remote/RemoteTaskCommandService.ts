@@ -261,7 +261,7 @@ export class RemoteTaskCommandService {
    */
   acpPromptExisting(taskId: string, agentId: string, request: RemoteAcpPromptRequest): RemoteAcpPromptResponse {
     if (taskId === DOTS_TASK_ID) throw new RemoteConflictError("MyBuddy Dots 不支持切换到 ACP Agent");
-    this.requireTask(taskId);
+    const task = this.requireTask(taskId);
     if (this.db.isTaskEffectiveArchived(taskId)) throw new RemoteConflictError("任务已归档或回收，不能继续执行");
     const runtime = this.requireAcpRuntime();
     this.requireAvailableAgent(agentId, runtime);
@@ -284,6 +284,7 @@ export class RemoteTaskCommandService {
         userMessageId,
         assistantMessageId,
         ...(continuation ? { continueFromRunId: continuation } : {}),
+        ...(task.externalAgentPin ? { strictResume: true } : {}),
       }).runId;
     } catch (error) {
       throw new RemoteValidationError(error instanceof Error ? error.message : String(error));
@@ -314,6 +315,7 @@ export class RemoteTaskCommandService {
     }
     const runtime = this.requireAcpRuntime();
     this.requireAvailableAgent(request.agentId, runtime);
+    const agent = runtime.listAgents().find((item) => item.id === request.agentId);
 
     const taskId = `remote-${randomUUID()}`;
     const now = Date.now();
@@ -324,6 +326,13 @@ export class RemoteTaskCommandService {
       updatedAt: now,
       welcomeMode,
       modePresetId: request.modePresetId ?? null,
+      // P0：手机端新建的 ACP 任务必须在创建时钉住执行器（与桌面 pin 同语义），
+      // 否则后续轮次会因无 pin 静默落回 Pi。
+      externalAgentPin: {
+        id: request.agentId as import("../../shared/external-agent").ExternalAgentId,
+        name: agent?.name ?? request.agentId,
+        pinnedAt: now,
+      },
     });
     const userMessageId = `remote-acp-user-${randomUUID()}`;
     const assistantMessageId = `remote-acp-assistant-${randomUUID()}`;

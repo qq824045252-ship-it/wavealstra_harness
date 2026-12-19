@@ -33,6 +33,11 @@ export interface ExternalAgentIpcDeps {
       externalAgentConfigSelections?: Record<string, Record<string, string | boolean>>;
     }): Promise<unknown>;
   };
+  /** P2：把「加入聊天」selectionRefs 解析并追加到本轮消息尾部（不污染 displayText）。 */
+  appendSelectionContexts?: (
+    text: string,
+    selections: NonNullable<ExternalAgentPromptRequest["selections"]>,
+  ) => Promise<string>;
 }
 
 const RUNTIME_MISSING = "External Agent Runtime 未初始化";
@@ -89,7 +94,12 @@ export function registerExternalAgentIpc(deps: ExternalAgentIpcDeps): void {
     const runtime = getRuntime();
     if (!runtime) throw new Error(RUNTIME_MISSING);
     // 旧实现在这里还调 prepareExternalCliMemory()，那个模块已随终端重构删除；不要复原。
-    return runtime.prompt(req);
+    let effective = req;
+    if (req.selections?.length && deps.appendSelectionContexts) {
+      const text = await deps.appendSelectionContexts(req.text, req.selections);
+      effective = { ...req, text, selections: undefined };
+    }
+    return runtime.prompt(effective);
   });
 
   ipcMain.handle(ExternalAgentIpc.cancel, (_e: IpcMainInvokeEvent, runId?: string, taskId?: string) => {

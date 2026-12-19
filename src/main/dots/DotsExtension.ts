@@ -163,7 +163,11 @@ export function dotsExtension(actions: DotsActions, settings: () => Partial<Dots
         modePresetId: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
         expertId: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
         connectorIds: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 8 })),
-      }, { additionalProperties: false, description: "execution_configs 按 spaceId 查询可用配置。新建任务时根据用户本轮原话，从目录明确选择场景、预设、专家或连接器。" })),
+        executor: Type.Optional(Type.Union([
+          Type.Object({ kind: Type.Literal("pi") }, { additionalProperties: false }),
+          Type.Object({ kind: Type.Literal("acp"), agentId: Type.String({ minLength: 1, maxLength: 120 }) }, { additionalProperties: false }),
+        ], { description: "新任务的执行器：pi（MyBuddy 主 Agent）或 acp（外部 ACP Agent，agentId 来自 execution_configs.externalAgents）。" })),
+      }, { additionalProperties: false, description: "execution_configs 按 spaceId 查询可用配置（含 externalAgents 列表）。新建任务时根据用户本轮原话，从目录明确选择场景、预设、专家、连接器或执行器。" })),
       deliveryInstruction: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
       expertDescription: Type.Optional(Type.String({ minLength: 1, maxLength: 500, description: "create_expert 的专家描述：这个专家负责什么。" })),
       expertInstructions: Type.Optional(Type.String({ minLength: 1, maxLength: 16000, description: "create_expert 的专家角色提示词：职责、检查项和交付口径。" })),

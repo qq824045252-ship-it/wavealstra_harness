@@ -664,7 +664,7 @@ export class McpConfigService {
   }
 
   /** 加载完整生效配置（全局来源 + imports 展开） */
-  private loadMcpConfig(): McpConfig {
+  loadMcpConfig(): McpConfig {
     let config: McpConfig = { mcpServers: {} };
     for (const source of this.getConfigSources()) {
       const loaded = readValidatedConfig(source.path);

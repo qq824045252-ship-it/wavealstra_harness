@@ -13,6 +13,7 @@ import { assertSafeEntryName } from "../workspace/WorkspaceService";
 import { lstat, mkdir, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { resolvedPathKey } from "../platform/paths";
+import { decideDotsWorktree, isGitRepositoryDirectory } from "./DotsWorktreePolicy";
 import { DotsActionHost, dotsRequestDigest, required, singleChoice, spaceLink, userAnswer, type Agent, type DotsActionCore, type DotsActionInput } from "./DotsActionShared";
 
 export class DotsActionDelegate extends DotsActionHost {
@@ -495,14 +496,71 @@ export class DotsActionDelegate extends DotsActionHost {
         if (selection && foreground?.checkCurrentInstruction) await foreground.checkCurrentInstruction();
         this.space(space.id);
         if (!this.db.getTask(id)) {
+          const executor = executionConfiguration?.executor;
+          const acpExecutor = executor?.kind === "acp" ? executor : undefined;
+          if (acpExecutor) {
+            const runtime = this.core.externalAgent;
+            if (!runtime) throw new Error("当前电脑端未初始化 ACP Runtime");
+            const descriptor = runtime.listAgents().find((agent) => agent.id === acpExecutor.agentId);
+            if (!descriptor) throw new Error(`ACP Agent「${acpExecutor.agentId}」在当前电脑端不存在`);
+            if (descriptor.enabled === false) throw new Error(`${descriptor.name} 已在电脑端「ACP 管理」中停用`);
+            if (!descriptor.available) throw new Error(descriptor.detail || `${descriptor.name} ACP Runtime 不可用`);
+          }
           this.db.upsertTask({ id, spaceId: space.id, title, updatedAt: Date.now(),
-            welcomeMode: executionConfiguration?.welcomeMode, modePresetId: executionConfiguration?.modePresetId, expertId: executionConfiguration?.expertId });
+            welcomeMode: executionConfiguration?.welcomeMode, modePresetId: executionConfiguration?.modePresetId, expertId: executionConfiguration?.expertId,
+            // P3：新建时一次性写入 externalAgentPin（执行器生命周期内不可切换）。
+            ...(acpExecutor ? {
+              externalAgentPin: {
+                id: acpExecutor.agentId as import("../../shared/external-agent").ExternalAgentId,
+                name: this.core.externalAgent?.listAgents().find((agent) => agent.id === acpExecutor.agentId)?.name ?? acpExecutor.agentId,
+                pinnedAt: Date.now(),
+              },
+            } : {}) });
           newTask = true;
+          if (acpExecutor) {
+            // 创建时定死 cwd（canonical task root）。
+            try {
+              const cwd = this.agent.resolveTaskExecutionWorkspaceCwd(id);
+              if (cwd) this.db.upsertTask({ id, title, updatedAt: Date.now(), cwd });
+              if (cwd) {
+                // P3 Worktree 规则：默认直连原 cwd；仅 git 仓库且同目录已有活跃写入任务时提示 worktree。
+                const activeTasks = this.db.listTasks()
+                  .filter((candidate) => candidate.id !== id && candidate.cwd && resolvedPathKey(candidate.cwd) === resolvedPathKey(cwd))
+                  .map((candidate) => ({
+                    taskId: candidate.id,
+                    cwd: candidate.cwd!,
+                    active: this.agent.isTaskBusy(candidate.id)
+                      || Boolean(this.core.externalAgent?.active(candidate.id).length),
+                  }));
+                const decision = decideDotsWorktree({
+                  taskId: id,
+                  cwd,
+                  isGitRepo: isGitRepositoryDirectory(cwd),
+                  activeTasks,
+                });
+                if (decision.useWorktree) console.warn(`[Dots] ${id}: ${decision.reason}`);
+              }
+            } catch (error) {
+              console.warn("[Dots] 解析 ACP 任务工作目录失败", error);
+            }
+          }
         }
       }
       task = this.task(id, space.id);
     } else task = this.task(input.targetTaskId, input.spaceId, input.action === "stop" || input.action === "pause");
     if (input.action === "stop" || input.action === "pause") return this.controls.controlTask(task, input.action, identity);
+    // P3：向已有任务传不匹配的 executor 时直接报错（禁止中途切换执行器）。
+    const requestedExecutor = input.executionConfiguration?.executor;
+    if (requestedExecutor && !creating) {
+      const current = task.externalAgentPin ? { kind: "acp" as const, agentId: task.externalAgentPin.id } : { kind: "pi" as const };
+      const mismatch = requestedExecutor.kind !== current.kind
+        || (requestedExecutor.kind === "acp" && current.kind === "acp" && requestedExecutor.agentId !== current.agentId);
+      if (mismatch) throw new Error("原任务执行器已固定，不能中途切换；请新建任务。");
+    }
+    // P3：steer 对 ACP 诚实返回不支持运行中插话。
+    if (input.action === "steer" && task.externalAgentPin) {
+      throw new Error("当前 ACP 执行器不支持运行中插话，请等待本轮结束或先 stop");
+    }
     const continuePlan = followUp || input.action === "resume" || Boolean(continuingTask && !steps.length && !this.agent.isTaskBusy(task.id));
     if (continuePlan && continuationBase) this.controls.assertContinuationScope(task, continuationBase);
     const message = required(text, "任务要求");
@@ -614,10 +672,15 @@ export class DotsActionDelegate extends DotsActionHost {
       const persisted = alreadyLinked && (foreground?.revisions || continuationIdentity) ? this.db.connection.prepare(
         "SELECT request_json FROM dots_delegations WHERE operation_id=? AND status='pending'"
       ).pluck().get(operationId) as string | undefined : undefined;
-      result = previous ?? await (alreadyLinked
-        ? (async () => await this.agent.findSubmission(task.id, operationId) ??
-            (persisted ? this.agent.prompt(JSON.parse(persisted) as AgentPromptRequest, { durableAdmissionOnly: true }) : undefined))()
-        : this.agent.prompt(request, { durableAdmissionOnly: true }));
+      if (!previous && task.externalAgentPin) {
+        // P3：pinned ACP 任务的 follow_up / resume / delegate 走 externalAgent.prompt({ strictResume: true })。
+        result = await this.promptPinnedAcp(task, request);
+      } else {
+        result = previous ?? await (alreadyLinked
+          ? (async () => await this.agent.findSubmission(task.id, operationId) ??
+              (persisted ? this.agent.prompt(JSON.parse(persisted) as AgentPromptRequest, { durableAdmissionOnly: true }) : undefined))()
+          : this.agent.prompt(request, { durableAdmissionOnly: true }));
+      }
     } catch (error) {
       this.abandonDelegation(task.id, operationId, error, newTask);
       throw error;
@@ -645,6 +708,38 @@ export class DotsActionDelegate extends DotsActionHost {
       .run(Date.now(), taskId);
     if (!updated.changes) return;
     this.hooks.failedTask?.({ taskId, title: task.title, reason });
+  }
+
+  /** P3：把 pinned ACP 任务的执行交给 ExternalAgentRuntime（默认 strictResume: true）。 */
+  private async promptPinnedAcp(task: TaskDto, request: AgentPromptRequest): Promise<Awaited<ReturnType<Agent["prompt"]>>> {
+    const runtime = this.core.externalAgent;
+    const pin = task.externalAgentPin;
+    if (!runtime || !pin) throw new Error("ACP 执行器尚未就绪");
+    const descriptor = runtime.listAgents().find((agent) => agent.id === pin.id);
+    if (!descriptor) throw new Error(`ACP Agent「${pin.id}」在当前电脑端不存在`);
+    if (descriptor.enabled === false) throw new Error(`${descriptor.name} 已在电脑端「ACP 管理」中停用`);
+    if (!descriptor.available) throw new Error(descriptor.detail || `${descriptor.name} ACP Runtime 不可用`);
+    const latestRun = [...runtime.history(task.id).runs].reverse()
+      .find((run) => run.agentId === pin.id && run.sessionId && run.capabilities.resumeSupported);
+    try {
+      const result = runtime.prompt({
+        taskId: task.id,
+        agentId: pin.id,
+        text: request.text,
+        displayText: request.displayText ?? request.text,
+        userMessageId: request.userMessageId,
+        assistantMessageId: request.assistantMessageId,
+        ...(latestRun ? { continueFromRunId: latestRun.runId } : {}),
+        strictResume: true,
+        ...(request.attachments?.length ? { attachments: request.attachments } : {}),
+      });
+      return Promise.resolve({
+        queued: true,
+        receipt: { taskId: task.id, operationId: request.userMessageId, submissionId: 0, status: "placed" as const },
+      }).then(() => ({ queued: true, receipt: { taskId: task.id, operationId: request.userMessageId, submissionId: 0, status: "placed" as const }, ...(result?.runId ? {} : {}) }));
+    } catch (error) {
+      return Promise.resolve({ queued: false, error: { code: "acp_prompt_failed", message: error instanceof Error ? error.message : String(error) } });
+    }
   }
 
   private spaceReceipt(operation: string) {

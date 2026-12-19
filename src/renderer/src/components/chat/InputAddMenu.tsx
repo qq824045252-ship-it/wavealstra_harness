@@ -68,6 +68,8 @@ interface Props {
   onSelectExternalAgent?: (agent: ExternalAgentDescriptorDto) => void;
   /** 把 ACP 外部 Agent 固定到当前任务/草稿（任务级持久，每轮自动续聊）。 */
   onPinExternalAgent?: (agent: ExternalAgentDescriptorDto) => void;
+  /** P0：任务已有历史消息时锁定执行器，隐藏「外部 Agent」切换入口。 */
+  lockExecutor?: boolean;
   /**
    * 「+」按钮锚点：主菜单 portal 后按此元素视口坐标定位。
    * 必须挂在按钮外包一层，而不是整个 input-area（否则执行条会把菜单顶飞）。
@@ -231,6 +233,7 @@ export default function InputAddMenu({
   selectedExpertId,
   onSelectExternalAgent,
   onPinExternalAgent,
+  lockExecutor,
   anchorRef,
   rootRef,
 }: Props): React.JSX.Element {
@@ -1171,7 +1174,7 @@ export default function InputAddMenu({
             <IconChevronRight size={14} className="add-menu-chevron" />
           </button>}
 
-          {onSelectExternalAgent && <button
+          {onSelectExternalAgent && !lockExecutor && <button
             type="button"
             ref={(el) => {
               itemRefs.current.externalAgent = el;

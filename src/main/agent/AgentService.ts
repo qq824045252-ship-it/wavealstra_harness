@@ -892,6 +892,43 @@ export class AgentService {
     await this.emitChangedArtifacts(taskId, messageId, taskRoot, before);
     return this.artifactService?.listMessageRefs(taskId, { messageId }).map((ref) => ref.artifactId) ?? [];
   }
+  /**
+   * P2：MyBuddy MCP 的 mybuddy_register_artifact 入口。
+   * 显式登记一个（可能在任务工作区外的）已授权文件为任务产物。
+   */
+  async registerExternalArtifact(
+    taskId: string,
+    input: { path: string; title?: string; summary?: string },
+  ): Promise<{ artifactId: string; taskId: string; title: string }> {
+    const service = this.artifactService;
+    if (!service) throw new Error("产物服务尚未就绪");
+    const task = this.db.getTask(taskId);
+    if (!task) throw new Error("任务不存在");
+    const absolute = resolve(input.path.trim());
+    if (!existsSync(absolute)) throw new Error(`产物文件不存在：${input.path}`);
+    const ext = extname(absolute).toLowerCase();
+    const kind: import("../../shared/artifact-types").ArtifactKind =
+      ext === ".md" ? "markdown"
+        : ext === ".html" || ext === ".htm" ? "html"
+          : ext === ".svg" ? "svg"
+            : [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"].includes(ext) ? "image"
+              : [".mp4", ".mov", ".webm", ".mkv"].includes(ext) ? "video"
+                : [".mp3", ".wav", ".ogg", ".m4a"].includes(ext) ? "audio"
+                  : ext === ".pdf" ? "pdf"
+                    : [".docx", ".xlsx", ".pptx"].includes(ext) ? "office"
+                      : ext === ".dxf" || ext === ".dwg" ? "cad" : "code";
+    const title = input.title?.trim() || basename(absolute);
+    const result = await service.upsertWorkspaceArtifact({
+      taskId,
+      spaceId: task.spaceId ?? undefined,
+      kind,
+      title,
+      capabilities: input.summary?.trim() ? { summary: input.summary.trim() } : undefined,
+      workspaceFile: { entryFile: basename(absolute), rootDir: dirname(absolute) },
+    });
+    return { artifactId: result.descriptor.id, taskId, title };
+  }
+
   /** 注入「加入聊天」selection 解析器（PromptContextService.collectForChat） */
   setSelectionContextResolver(
     resolver: ((refs: import("../../shared/selection").ChatSelectionRef[]) => Promise<string | null>) | null,
@@ -900,7 +937,7 @@ export class AgentService {
   }
 
   /** 用户消息尾部追加「加入聊天」元素上下文（附件段之后；team 拆解消息同样追加） */
-  private async appendSelectionContexts(
+  async appendSelectionContexts(
     promptText: string,
     selections?: import("../../shared/agent-ipc").AgentPromptRequest["selections"],
     legacySelection?: import("../../shared/agent-ipc").AgentPromptRequest["selection"],
@@ -1725,9 +1762,21 @@ export class AgentService {
     const experts = this.listExperts().filter(expert => expert.installed && expert.enabled && profiles.some(() =>
       resolveRuntimeContextPolicy({ welcomeMode: ACTIVE_WELCOME_MODE, profile: this.modeProfiles.getProfile(ACTIVE_WELCOME_MODE), projectContext: null,
         expertId: expert.id, expertGloballyEnabled: this.expertsService.isRuntimeAvailable(expert.id) }).expertDecision?.enabled));
+    const externalAgents = (this.externalAgentRuntime?.listAgents() ?? []).map((agent) => ({
+      id: agent.id,
+      label: agent.name,
+      enabled: agent.enabled !== false,
+      available: agent.available,
+      resumeSupported: agent.capabilityEvidence?.sessionRecovery === "resume-advertised"
+        || agent.capabilityEvidence?.sessionRecovery === "resume-observed"
+        || agent.capabilityEvidence?.sessionRecovery === "load-advertised"
+        || agent.capabilityEvidence?.sessionRecovery === "load-observed"
+        || agent.capabilityEvidence === undefined,
+    }));
     return { defaultMode: ACTIVE_WELCOME_MODE, modes,
       experts: experts.map(({ id, name }) => ({ id, label: name })),
-      connectors: activeConnectors.filter(({ id }) => eligibleConnectors.has(id)).map(({ id, name }) => ({ id, label: name })) };
+      connectors: activeConnectors.filter(({ id }) => eligibleConnectors.has(id)).map(({ id, name }) => ({ id, label: name })),
+      externalAgents };
   }
 
   /** Check the selected configuration before admitting work. */

@@ -228,7 +228,9 @@ export class DotsActionControls extends DotsActionHost {
         this.db.connection.prepare(`INSERT INTO dots_target_controls(task_id,state,operation_id) VALUES(?,?,?)
           ON CONFLICT(task_id) DO UPDATE SET state=excluded.state,operation_id=excluded.operation_id`).run(task.id, action === "pause" ? "paused" : "stopped", identity);
       })();
-      const control = expected === null ? "future_work_only" : await this.agent.stopDotsTarget(task.id, expected);
+      const control = task.externalAgentPin && this.core.externalAgent
+        ? (await this.core.externalAgent.cancel(undefined, task.id), action === "stop" ? "stopped" : "paused")
+        : expected === null ? "future_work_only" : await this.agent.stopDotsTarget(task.id, expected);
       this.db.connection.prepare("UPDATE dots_control_receipts SET outcome=? WHERE operation_id=?").run(control, identity);
       this.hooks.changed?.();
       return outcome(control);
@@ -254,7 +256,7 @@ export class DotsActionControls extends DotsActionHost {
       const tasks: Selection["tasks"] = [];
       for (const taskId of targets) {
         const task = this.db.getTask(taskId);
-        if (!task || !this.ordinary(task) || task.externalAgentPin || (spaceId && task.spaceId !== spaceId) ||
+        if (!task || !this.ordinary(task) || (spaceId && task.spaceId !== spaceId) ||
           this.db.isTaskEffectiveArchived(taskId) || this.db.getTaskExecutionWorkspaceState(taskId)?.state === "trashed") continue;
         const link = linked.get(taskId);
         const hasFollowups = scheduleOwners.has(taskId) || subscriptions.some(row => row.taskId === taskId);

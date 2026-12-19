@@ -456,6 +456,8 @@ export default function ChatInput({
   const activeTask = useAppStore((s) =>
     s.tasks.find((candidate) => candidate.id === s.activeTaskId) ?? null,
   );
+  /** P0：已有历史消息/会话的任务禁止中途切换执行器（隐藏切换入口与解除固定）。 */
+  const hasTaskHistory = Boolean(activeTask && (activeTask.messages.length > 0 || activeTask.sessionFile));
   /** ↑ 回溯：当前任务最近 20 条已发送的用户输入（最新在前）。 */
   const sentInputs = useMemo(
     () => (activeTask?.messages ?? [])
@@ -909,13 +911,13 @@ export default function ChatInput({
       }
     }
 
-    // 技能以 /command 前缀发给 Agent（与 slash 调用一致）
-    const skillPrefix = attachedSkills.map((s) => `/${s.command}`).join(" ");
-    // MCP 以可读提示挂在消息前，工具本身由运行时挂载
-    const mcpHint =
-      !effectiveExternalAgent && attachedMcps.length > 0
-        ? `【使用 MCP：${attachedMcps.map((m) => m.name).join("、")}】`
-        : "";
+    // 技能以 /command 前缀发给 Pi；ACP 则放到本轮消息尾部并附 mybuddy_read_skill 提示。
+    const acpSkills = effectiveExternalAgent ? attachedSkills : [];
+    const skillPrefix = (effectiveExternalAgent ? [] : attachedSkills)
+      .map((s) => `/${s.command}`)
+      .join(" ");
+    // MCP 由运行时按配置挂载，不再往消息里拼无效的【使用 MCP：xxx】纯文本前缀。
+    const mcpHint = "";
     // 连接器：提示本轮可用的 CLI 通道 + 配套技能名
     const connectorHint =
       !effectiveExternalAgent && attachedConnectors.length > 0
@@ -953,15 +955,18 @@ export default function ChatInput({
           );
           return re.test(trimmed);
         });
-      const alreadyHasMcp =
-        attachedMcps.length === 0 || trimmed.includes("【使用 MCP：");
       const alreadyHasConnector =
         attachedConnectors.length === 0 || trimmed.includes("【使用连接器：");
-      if (alreadyHasSkills && alreadyHasMcp && alreadyHasConnector) {
+      if (alreadyHasSkills && alreadyHasConnector) {
         body = trimmed;
       } else {
         body = [prefixes, trimmed].filter(Boolean).join(trimmed.includes("\n") ? "\n" : " ");
       }
+    }
+    if (effectiveExternalAgent && acpSkills.length) {
+      body = [body, `本轮显式选中的技能：${acpSkills.map((s) => s.command || s.name).join("、")}。可用 mybuddy_read_skill 读取对应技能说明。`]
+        .filter(Boolean)
+        .join("\n\n");
     }
     if (contextBlocks) {
       const hiddenContext = [
@@ -1370,7 +1375,7 @@ export default function ChatInput({
         {hasAttachChips && (
           <div className="input-top-row">
           <div className="input-attach-chips">
-            {consultRequested && <span className="attach-chip" data-testid="consult-chip" title="仅当前消息；由主模型显式调用会诊工具">
+            {consultRequested && !effectiveExternalAgent && <span className="attach-chip" data-testid="consult-chip" title="仅当前消息；由主模型显式调用会诊工具">
               <IconUsers size={13} /><span className="attach-chip-name">多模型会诊 · 本条</span>
               <button type="button" className="attach-chip-x" aria-label="移除多模型会诊" onClick={() => { clearConsult(); }}><IconX size={12} /></button>
             </span>}
@@ -1510,19 +1515,21 @@ export default function ChatInput({
                       <span>本轮新会话</span>
                       <small>仅此一轮开启新 ACP 会话；固定保留，后续轮次自动续接新会话</small>
                     </button>
-                    <button
-                      type="button"
-                      className="streaming-mode-item danger"
-                      role="menuitem"
-                      onClick={() => {
-                        setExternalAgentPin(null);
-                        setPinMenuOpen(false);
-                        textareaRef.current?.focus();
-                      }}
-                    >
-                      <span>解除固定</span>
-                      <small>恢复 MyBuddy 主 Agent；仍可在「+」菜单单轮选用外部 Agent</small>
-                    </button>
+                    {!hasTaskHistory && (
+                      <button
+                        type="button"
+                        className="streaming-mode-item danger"
+                        role="menuitem"
+                        onClick={() => {
+                          setExternalAgentPin(null);
+                          setPinMenuOpen(false);
+                          textareaRef.current?.focus();
+                        }}
+                      >
+                        <span>解除固定</span>
+                        <small>恢复 MyBuddy 主 Agent；仍可在「+」菜单单轮选用外部 Agent</small>
+                      </button>
+                    )}
                   </div>
                 )}
               </span>
@@ -1693,6 +1700,7 @@ export default function ChatInput({
                   attachRefTask(task);
                   setAddOpen(false);
                 }}
+                lockExecutor={hasTaskHistory}
                 onSelectExpert={(expertId) => {
                   attachExpert(expertId);
                   setAddOpen(false);

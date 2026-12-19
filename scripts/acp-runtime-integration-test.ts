@@ -221,6 +221,24 @@ try {
   assert.equal(fallbackDone.sessionId, "mock-session-1");
   assert.equal(evidence()?.sessionRecovery, "not-advertised");
 
+  // --- strictResume refuses fallback_new (pinned tasks must expose failure) ---
+  currentBehavior = "neither";
+  await (runtime as any).resetPooledProcesses();
+  const strictRun = runtime.prompt({
+    taskId: "task-1", agentId: "devin", text: "strict resume run",
+    userMessageId: "u-5s", assistantMessageId: "a-5s",
+    continueFromRunId: first.runId, strictResume: true,
+  });
+  const strictDone = await waitFor(
+    () => runtime.history("task-1").runs.find((run) => run.runId === strictRun.runId && ["completed", "failed"].includes(run.status)),
+    "strict resume settles",
+  );
+  assert.equal(strictDone.status, "failed", "strictResume must not silently fall back to a new session");
+  assert.match(strictDone.error ?? "", /不支持会话恢复/);
+  assert.notEqual(strictDone.continuationMode, "fallback_new");
+  assert.equal(strictDone.sessionId, "mock-session-1", "strictResume keeps the original session id on failure");
+  assert.equal(strictDone.recovery.state, "resume-available");
+
   // --- authenticate retry: session/new rejects once, then succeeds ------------
   events.length = 0;
   currentBehavior = "auth";
@@ -477,35 +495,48 @@ try {
   assert.equal(lockMessage.externalAgent?.sessionReady, true, "history keeps the run resumable from the UI");
   assert.equal(lockMessage.externalAgent?.resumeSupported, true);
 
-  // --- Phase 2: idle TTL recycles the resident process -----------------------
-  (runtime as any).poolIdleTtlMs = 120;
+  // --- Phase 2: LRU eviction by maxPooledProcesses + lazy resume -------------
+  // 同一 taskId 独占一个槽位；超过上限时只回收最久未用的空闲进程，且保留 session_id，
+  // 被回收任务下次发消息时懒拉起新进程并 session/resume 成功。
+  (runtime as any).setMaxPooledProcesses(1);
   currentBehavior = "toolcall";
   await (runtime as any).resetPooledProcesses();
-  const beforeIdle = spawnCount;
+  db.upsertTask({ id: "task-2", title: "ACP second task", updatedAt: Date.now() });
+  const beforeLru = spawnCount;
   const idleSeed = runtime.prompt({
-    taskId: "task-1", agentId: "devin", text: "idle seed",
-    userMessageId: "u-idle-1", assistantMessageId: "a-idle-1",
+    taskId: "task-1", agentId: "devin", text: "lru seed",
+    userMessageId: "u-lru-1", assistantMessageId: "a-lru-1",
   });
   await waitFor(
     () => runtime.history("task-1").runs.find((run) => run.runId === idleSeed.runId && run.status === "completed"),
-    "idle seed completion",
+    "lru seed completion",
   );
   assert.equal((runtime as any).pooledProcesses.size, 1, "the finished run leaves one resident ACP process");
-  await waitFor(
-    () => (runtime as any).pooledProcesses.size === 0 ? true : undefined,
-    "idle TTL recycles the resident process",
-    15_000,
-  );
-  const idleNext = runtime.prompt({
-    taskId: "task-1", agentId: "devin", text: "idle next",
-    userMessageId: "u-idle-2", assistantMessageId: "a-idle-2",
+  assert.ok((runtime as any).pooledProcesses.has("devin:task-1"), "pool slots are keyed by agentId:taskId");
+  const secondTask = runtime.prompt({
+    taskId: "task-2", agentId: "devin", text: "lru second task",
+    userMessageId: "u-lru-2", assistantMessageId: "a-lru-2",
   });
   await waitFor(
-    () => runtime.history("task-1").runs.find((run) => run.runId === idleNext.runId && run.status === "completed"),
-    "cold start after idle recycle",
+    () => runtime.history("task-2").runs.find((run) => run.runId === secondTask.runId && run.status === "completed"),
+    "lru second task completion",
   );
-  assert.equal(spawnCount, beforeIdle + 2, "recycling the pool forces a fresh process on the next run");
-  (runtime as any).poolIdleTtlMs = 180_000;
+  assert.equal(spawnCount, beforeLru + 2, "a second slot spawns its own process");
+  assert.equal((runtime as any).pooledProcesses.size, 1, "LRU evicts the idle slot beyond maxPooledProcesses");
+  assert.ok((runtime as any).pooledProcesses.has("devin:task-2"), "the newest slot survives");
+  const lazyResume = runtime.prompt({
+    taskId: "task-1", agentId: "devin", text: "lru resume", continueFromRunId: idleSeed.runId,
+    strictResume: true,
+    userMessageId: "u-lru-3", assistantMessageId: "a-lru-3",
+  });
+  const lazyResumeDone = await waitFor(
+    () => runtime.history("task-1").runs.find((run) => run.runId === lazyResume.runId && ["completed", "failed"].includes(run.status)),
+    "lazy resume after eviction",
+  );
+  assert.equal(lazyResumeDone.status, "completed", "evicted task lazily respawns and resumes its original session");
+  assert.equal(lazyResumeDone.continuationMode, "resume");
+  assert.equal(spawnCount, beforeLru + 3, "lazy resume cold-starts one new process for the evicted task");
+  (runtime as any).setMaxPooledProcesses(4);
 
   // --- Phase 2: a rejected session/close cold-starts instead of failing ------
   currentBehavior = "close-fails";
