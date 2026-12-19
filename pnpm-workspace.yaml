@@ -26,13 +26,11 @@ allowBuilds:
   onnxruntime-node: true
 
 patchedDependencies:
-  node-pty: patches/node-pty.patch
   'command-code-acp@0.1.1': patches/command-code-acp@0.1.1.patch
   '@ovftank/agy-acp@0.1.0': patches/@ovftank__agy-acp@0.1.0.patch
   '@earendil-works/pi-ai@1.8.0': patches/@earendil-works__pi-ai@1.8.0.patch
   '@earendil-works/pi-coding-agent@1.8.0': patches/@earendil-works__pi-coding-agent@1.8.0.patch
   esbuild@0.28.2: patches/esbuild@0.28.2.patch
-  '@xterm/headless': patches/@xterm__headless.patch
   '@earendil-works/pi-durable@1.8.0': patches/@earendil-works__pi-durable@1.8.0.patch
   '@earendil-works/chord@1.8.0': patches/@earendil-works__chord@1.8.0.patch
 
