@@ -8,6 +8,8 @@ import { createAnswerRuleExtension } from "./answer-rule-extension";
 import { registerLocalWorkflowTools } from "../capabilities/local-workflow-extension";
 import type { DotsActions } from "../dots/DotsActions";
 import { DOTS_ACTION, DOTS_MEMORY_READ_TOOLS, DOTS_MEMORY_TOOLS, assembleDotsPrompt, dotsExtension } from "../dots/DotsExtension";
+import { describeDotsSpaces } from "../dots/DotsSpaceSummary";
+import { recordDotsOutOfScopeWrites } from "../dots/DotsMetrics";
 import { DOTS_NOTE, dotsNoteExtension, dotsNoteToolAllowed } from "../dots/DotsNoteExtension";
 import { dotsWebExtension } from "../dots/DotsWebExtension";
 import { dotsResidentEnabled, dotsResidentExtension, type DotsResidentServices } from "../dots/DotsResidentExtension";
@@ -463,6 +465,9 @@ export class AgentService {
   readonly builtinCapabilities = new BuiltinCapabilityRuntime();
   private externalAgentRuntime?: import("../external-agent/ExternalAgentRuntime").ExternalAgentRuntime;
   setExternalAgentRuntime(runtime: import("../external-agent/ExternalAgentRuntime").ExternalAgentRuntime): void { this.externalAgentRuntime = runtime; }
+  private dotsActiveSpaceId?: string;
+  private dotsRuntimeSnapshot?: import("../dots/DotsExtension").DotsRuntimeSnapshot;
+  private dotsSnapshotInputId?: string;
   private localWorkflow?: Omit<LocalWorkflowBridge, "getPermissionMode">;
 
   private dotsActions?: DotsActions;
@@ -1180,10 +1185,8 @@ export class AgentService {
       resolveNextCwd: id => {
         if (id === DOTS_TASK_ID) return undefined;
         if (isGatewayConversation(id)) return ensureGatewayTaskCwd(this.db, this.taskWorkspace, id);
-        const task = this.db.getTask(id);
         if (isTaskWorktreeId(id)) return undefined;
-        return this.db.resolveWorkspaceExecutionPath(task?.spaceId, { requireExisting: true })
-          ?? this.taskWorkspace.ensureTaskExecutionWorkspace(id);
+        return resolveTaskWorkspaceCwd(this.db, this.taskWorkspace, id);
       },
       defaultModel: () => this.readSettingsDefaultModelId(),
       dotsModel: async () => {
@@ -1402,7 +1405,17 @@ export class AgentService {
         console.warn("[Dots] pinned memory rules unavailable", error);
       }
     }
-    return assembleDotsPrompt(memoryMode, settings.dotsPromptOverride, settings.dotsPromptAppend, settings.dotsPromptSections, pinnedMemoryRules);
+    return assembleDotsPrompt(memoryMode, settings.dotsPromptOverride, settings.dotsPromptAppend, settings.dotsPromptSections, pinnedMemoryRules,
+      this.dotsRuntimeSnapshot ?? this.buildDotsRuntimeSnapshot());
+  }
+
+  private buildDotsRuntimeSnapshot(): import("../dots/DotsExtension").DotsRuntimeSnapshot {
+    const { spaceIds } = resolveDotsPreferences(this.settingsStore.read().dotsSettings);
+    const spaces = describeDotsSpaces(this.db, space => spaceIds === null || spaceIds.includes(space.id));
+    const externalAgents = (this.externalAgentRuntime?.listAgents() ?? [])
+      .filter(agent => agent.enabled !== false && agent.available)
+      .map(agent => ({ id: agent.id, name: agent.name }));
+    return { spaces, externalAgents, ...(this.dotsActiveSpaceId ? { activeSpaceId: this.dotsActiveSpaceId } : {}) };
   }
 
   async newDotsConversation(): Promise<void> {
@@ -4776,6 +4789,15 @@ export class AgentService {
 
   async prompt(req: AgentPromptRequest, options?: { durableAdmissionOnly?: boolean }): Promise<AgentPromptResult> {
     if (!this.durableBots) throw new Error("执行服务尚未初始化");
+    if (req.taskId === DOTS_TASK_ID) {
+      if (req.dotsActiveSpaceId) this.dotsActiveSpaceId = req.dotsActiveSpaceId;
+      // Keep the prompt snapshot stable across tool calls in one Dots turn (a bind/delegate
+      // must not mutate the system prompt mid-turn), refreshing only on a new user input.
+      if (this.dotsSnapshotInputId !== req.userMessageId) {
+        this.dotsSnapshotInputId = req.userMessageId;
+        this.dotsRuntimeSnapshot = this.buildDotsRuntimeSnapshot();
+      }
+    }
     const resume = req.taskId === DOTS_TASK_ID && !isDotsAutomaticInput(req.userMessageId) ? this.dotsForeground?.() : undefined;
     const result = await this.durableBots.prompt(req, options?.durableAdmissionOnly ?? true).finally(() => resume?.());
     if (result.receipt && !result.error && !result.cancelled) await this.dotsActions?.accepted(req, result.receipt.submissionId);
@@ -5423,6 +5445,8 @@ export class AgentService {
       !isDotsArtifactExcluded(taskId, taskRoot, filePath) &&
       !isGeneratedWorkspacePath(filePath, taskRoot),
     );
+    const outOfScope = recordDotsOutOfScopeWrites(this.db, taskId, taskRoot, changed);
+    if (outOfScope > 0) console.warn(`[Dots] 任务 ${taskId} 在 Git 仓库中写入了 ${outOfScope} 个 targetSubdir 之外的变更`);
     // 3C：已注册 artifact 的版本刷新（RefreshCoordinator → markFilesChanged → version++ → artifact:updated）
     // 同一 Agent turn 内多文件只让每个 artifact 最多 +1（Domain 语义，T17 已锁）
     // P1：带 messageId 写入 relation=updated ref（与 tool 即时事件幂等）

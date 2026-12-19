@@ -1,9 +1,10 @@
 import type { AppDatabase } from "../db/AppDatabase";
-import { existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { isPlainDirectory, prepareQQWorkspaceParent, qqTaskWorkspace, sameWorkspacePath, validatePlainTaskManifest } from "./QQTaskWorkspace";
 import { randomUUID } from "node:crypto";
-import { TaskExecutionWorkspace, assertPathInsideTask } from "./TaskExecutionWorkspace";
+import { TaskExecutionWorkspace, assertPathInsideTask, isPathInsideOrEqual } from "./TaskExecutionWorkspace";
+import { isGitRepositoryDirectory } from "./GitRepository";
 import { TaskWorkspaceBrancher } from "./TaskWorkspaceBrancher";
 import { isTaskWorktreeId } from "../../shared/task-worktree";
 import { resolveTaskWorktreeCwd } from "./TaskGitWorktree";
@@ -72,6 +73,31 @@ export function ensureGatewayTaskCwd(db: AppDatabase, ordinary: TaskExecutionWor
   return workspace.ensureTaskExecutionWorkspace(taskId);
 }
 
+/** Normalize a task's optional target subdirectory to a relative POSIX path. */
+export function normalizeTaskTargetSubdir(value: string | null | undefined): string | undefined {
+  const raw = value?.trim();
+  if (!raw) return undefined;
+  if (isAbsolute(raw) || /^[a-zA-Z]:[\\/]/u.test(raw) || raw.startsWith("/") || raw.startsWith("\\"))
+    throw new Error("targetSubdir 必须是空间内的相对路径");
+  const parts = raw.replace(/\\/g, "/").split("/").filter(Boolean);
+  if (!parts.length) return undefined;
+  if (parts.some(part => part === "." || part === ".."))
+    throw new Error("targetSubdir 不能包含 . 或 .. 路径段");
+  return parts.join("/");
+}
+
+function containedDirectory(root: string, target: string): void {
+  const rel = relative(root, target);
+  if (rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel))
+    throw new Error(`目标子目录超出空间绑定目录：${target}`);
+  if (!existsSync(target) || !statSync(target).isDirectory())
+    throw new Error(`任务目标子目录不存在：${target}`);
+  const canonicalRoot = realpathSync(root);
+  const canonicalTarget = realpathSync(target);
+  if (!isPathInsideOrEqual(canonicalRoot, canonicalTarget))
+    throw new Error(`目标子目录通过链接逃逸出空间绑定目录：${target}`);
+}
+
 /** Existing user folders must be recovered explicitly; only unbound tasks create isolated folders. */
 export function resolveTaskWorkspaceCwd(db: AppDatabase, workspace: TaskExecutionWorkspace, taskId: string): string {
   const task = db.getTask(taskId);
@@ -80,8 +106,27 @@ export function resolveTaskWorkspaceCwd(db: AppDatabase, workspace: TaskExecutio
     if (task?.cwd !== worktree) db.bindTaskExecutionWorkspaceCwd(taskId, worktree);
     return worktree;
   }
-  const cwd = isGatewayConversation(taskId) ? ensureGatewayTaskCwd(db, workspace, taskId)
-    : db.resolveWorkspaceExecutionPath(task?.spaceId ?? null, { requireExisting: true }) ?? workspace.ensureTaskExecutionWorkspace(taskId);
+  if (isGatewayConversation(taskId)) {
+    const cwd = ensureGatewayTaskCwd(db, workspace, taskId);
+    db.bindTaskExecutionWorkspaceCwd(taskId, cwd);
+    return cwd;
+  }
+  const spaceRoot = db.resolveWorkspaceExecutionPath(task?.spaceId ?? null, { requireExisting: true });
+  let cwd: string;
+  if (spaceRoot && task?.targetSubdir) {
+    const subdir = normalizeTaskTargetSubdir(task.targetSubdir);
+    if (!subdir) cwd = spaceRoot;
+    else {
+      const target = resolve(spaceRoot, subdir);
+      containedDirectory(spaceRoot, target);
+      // Git repositories keep the repository root as cwd so git/build commands work;
+      // the persisted targetSubdir remains the write/audit boundary. Non-Git roots
+      // physically lock both Pi and ACP to the requested subdirectory.
+      cwd = isGitRepositoryDirectory(spaceRoot) ? spaceRoot : target;
+    }
+  } else {
+    cwd = spaceRoot ?? workspace.ensureTaskExecutionWorkspace(taskId);
+  }
   db.bindTaskExecutionWorkspaceCwd(taskId, cwd);
   return cwd;
 }

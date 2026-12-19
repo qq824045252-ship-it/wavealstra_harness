@@ -84,7 +84,8 @@ export function DotsResult({ row }: { row: DotsDelegation }): React.JSX.Element 
   if (!waiting && row.proactiveReply) return null;
   const files = row.status === "completed" && row.artifacts.length > 0;
   return <div className="dots-result" data-delegation-id={row.id} data-status={row.status}>
-    {!files && <><TaskLink row={row} onError={setError} /><span className="dots-result-status">{row.dependencyWait ? "等待依赖" : labels[row.status]}</span></>}
+    {!files && <><TaskLink row={row} onError={setError} /><span className="dots-result-status">{row.dependencyWait ? "等待依赖" : labels[row.status]}</span>
+      {row.resolvedCwd && <span className="dots-result-cwd" title={row.resolvedCwd}>{row.resolvedCwd}</span>}</>}
     {!files && row.text && row.status !== "running" && row.status !== "superseded" && (
       <DotsMessageBody text={row.text} streaming={false} resolveTaskFiles={false} />
     )}

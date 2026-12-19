@@ -226,10 +226,15 @@ try {
   const secondFolder = join(folder, "secondary");
   mkdirSync(secondFolder);
   await actions.execute(DOTS_TASK_ID, "bind-old", { action: "bind", path: folder, spaceId: space.id });
-  await actions.execute(DOTS_TASK_ID, "bind-new", { action: "bind", path: secondFolder, spaceId: space.id });
-  await actions.execute(DOTS_TASK_ID, "bind-old", { action: "bind", path: folder, spaceId: space.id });
+  await assert.rejects(actions.execute(DOTS_TASK_ID, "bind-new", { action: "bind", path: secondFolder, spaceId: space.id }),
+    /拒绝静默改绑/, "bind must not silently overwrite an existing non-empty path");
+  assert.equal(db.getSpace(space.id)?.path, folder);
+  await actions.execute(DOTS_TASK_ID, "bind-new-overwrite", { action: "bind", path: secondFolder, spaceId: space.id, overwriteBinding: true },
+    "把这个空间改绑到 secondary 目录");
   assert.equal(db.getSpace(space.id)?.path, secondFolder);
-  await actions.execute(DOTS_TASK_ID, "restore-folder", { action: "bind", path: folder, spaceId: space.id });
+  await actions.execute(DOTS_TASK_ID, "restore-folder", { action: "bind", path: folder, spaceId: space.id, overwriteBinding: true },
+    "把空间改回原目录");
+  assert.equal(db.getSpace(space.id)?.path, folder);
   assert((await success({ action: "spaces" })).some((s: { name: string }) => s.name === "华南"));
   assert((await success({ action: "files", spaceId: space.id })).files.some((f: { path: string }) => f.path === "input.txt"));
   assert.equal((await success({ action: "read_file", spaceId: space.id, path: "input.txt" })).content, "客户档案编号 A456");
@@ -260,8 +265,9 @@ try {
   assert.equal(untracked.tracked, false);
   assert.equal(trackedTaskIds.has(trackedTarget), false, "untrack 把任务移出追踪清单");
   await assert.rejects(actions.execute(DOTS_TASK_ID, "track-missing-a08", {action:"track"}, "追踪它"), /缺少原任务 ID/);
-  await assert.rejects(actions.execute(DOTS_TASK_ID, "track-pinned-a08",
-    {action:"track", targetTaskId:pinnedTarget}, "追踪它"), /普通任务不存在或未授权/);
+  const trackedPinned = await actions.execute(DOTS_TASK_ID, "track-pinned-a08",
+    {action:"track", targetTaskId:pinnedTarget}, "追踪它") as { tracked: boolean };
+  assert.equal(trackedPinned.tracked, true, "pinned ACP 任务同样是可追踪的普通任务");
   db.deleteTask(trackedTarget);
   db.deleteTask(pinnedTarget);
   const task = db.getTask(job.id)!;
@@ -586,9 +592,9 @@ try {
   db.upsertTask({id:"inherited-channel-task",title:"隔离探针甲",spaceId:"ordinary-sounding-child",updatedAt:Date.now()});
   db.upsertTask({id:"externally-pinned",title:"隔离探针乙",spaceId:space.id,externalAgentPin:{id:"devin",name:"external",pinnedAt:1},updatedAt:Date.now()});
   const isolated = await success({action:"find_tasks",query:"隔离探针"});
-  assert.deepEqual(isolated.tasks,[]);
+  assert.deepEqual(isolated.tasks.map((task: { id: string }) => task.id),["externally-pinned"]);
   assert.equal(isolated.more,false);
-  assert((await turn({action:"task",targetTaskId:"externally-pinned"})).error);
+  assert(!(await turn({action:"task",targetTaskId:"externally-pinned"})).error);
   const manualId = "user-native-a08";
   db.upsertTask({id:manualId, spaceId:space.id, title:"月度汇总", updatedAt:Date.now()});
   writeFileSync(join(folder,"manual-report-a08.txt"),"独立快照 6821");

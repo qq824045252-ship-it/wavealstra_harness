@@ -16,6 +16,8 @@ interface Invocation {
   sourceUserMessageId?: string;
   sourceDisplayText?: string;
   terminateForeground?: boolean;
+  /** Set after a partial-answer handoff: further foreground reads are frozen for this turn. */
+  foregroundLocked?: boolean;
   foregroundInputs?: readonly import("../../dots/DotsForegroundReads").ForegroundInput[];
   sourceCreatedAt?: number;
   sourceOrigin?: import("../../../shared/dots").DotsReplyOrigin;

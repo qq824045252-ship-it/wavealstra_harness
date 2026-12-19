@@ -778,6 +778,8 @@ export interface AgentPromptRequest {
   dotsSteerInputVersion?: string;
   /** Host-only originating inputs for an automatic Dots read handoff. */
   dotsForegroundInputs?: string[];
+  /** Optional weak prior: the space currently open in the renderer when the user sent a Dots turn. */
+  dotsActiveSpaceId?: string;
   dotsMemoryRefs?: Array<{ id: string; revision: number }>;
   /** Prerequisites for an existing Dots worker loadout. These never grant capabilities. */
   dotsRequiredCapabilities?: import("./dots").DotsCapabilityRequirement[];
@@ -2052,6 +2054,8 @@ export interface TaskDto {
   spaceSortOrder?: number;
   /** 固定/收藏（is_favorited 持久化列，Phase 2 presentation priority）；未提供 = 保留旧值。仅作展示层置顶（selector compareMixed 置顶），不改写 sortOrder/spaceSortOrder 持久排序键，不改变结构顺序值。 */
   isFavorited?: boolean;
+  /** 任务在所属空间有效根目录下的相对 POSIX 子目录；null = 明确清除，undefined = 保留旧值。 */
+  targetSubdir?: string | null;
   /**
    * 侧栏「已结束」绿点的确认水位（done_acked_at 持久化列，unix ms）。
    * 语义：用户最后一次查看该任务结束结果的时间；null = 从未确认。

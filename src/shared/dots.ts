@@ -37,11 +37,23 @@ export type DotsCapabilityRequirement = {
   tool?: string;
 };
 
+export interface DotsSpaceSummary {
+  id: string;
+  name: string;
+  parentId: string | null;
+  breadcrumb: string;
+  effectivePath: string | null;
+  bindingKind: "own" | "inherited" | "unbound";
+  inheritedFromSpaceId?: string;
+}
+
 export interface DotsDelegation {
   id: string;
   taskId: string;
   title: string;
   sourceMessageId: string;
+  /** Resolved execution directory snapshotted when this delegation was linked. */
+  resolvedCwd?: string;
   /** The desktop journal handles the result as a conversation follow-up. */
   proactiveReply?: boolean;
   activity?: {

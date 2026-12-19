@@ -132,6 +132,7 @@ interface TaskRow {
   is_favorited: number;
   external_agent_pin_json: string | null;
   done_acked_at: number | null;
+  target_subdir?: string | null;
 }
 
 /** conversation_branches 查询行（含 parent_exists 派生列） */
@@ -2030,6 +2031,7 @@ export class AppDatabase {
         is_favorited INTEGER NOT NULL DEFAULT 0,
         external_agent_pin_json TEXT,
         done_acked_at INTEGER,
+        target_subdir TEXT,
         FOREIGN KEY (space_id) REFERENCES spaces(id),
         FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL
       );
@@ -2429,6 +2431,27 @@ export class AppDatabase {
       this.db.exec("ALTER TABLE tasks ADD COLUMN done_acked_at INTEGER");
       this.db.exec("UPDATE tasks SET done_acked_at = updated_at");
     }
+    if (!taskColumnsAfterRebuild.has("target_subdir")) {
+      this.db.exec("ALTER TABLE tasks ADD COLUMN target_subdir TEXT");
+    }
+    // Resolved effective path for every space (own path or nearest ancestor path).
+    // Used by dotsDelegationScopeMatches to detect inherited-parent rebinding.
+    this.db.exec(`
+      DROP VIEW IF EXISTS space_effective_paths;
+      CREATE VIEW space_effective_paths AS
+      WITH RECURSIVE chain(space_id, source_id, path, depth) AS (
+        SELECT id, id, NULLIF(TRIM(path), ''), 0 FROM spaces
+        UNION ALL
+        SELECT c.space_id, p.id, NULLIF(TRIM(p.path), ''), c.depth + 1
+        FROM chain c JOIN spaces p ON p.id = (SELECT parent_id FROM spaces WHERE id = c.source_id)
+        WHERE c.path IS NULL AND c.depth < 64
+      )
+      SELECT c.space_id AS space_id, c.path AS path, c.source_id AS source_space_id
+      FROM chain c
+      WHERE c.path IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM chain nearer WHERE nearer.space_id = c.space_id
+          AND nearer.path IS NOT NULL AND nearer.depth < c.depth);
+    `);
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_tasks_project_id ON tasks(project_id)");
     // 热查询覆盖索引（PR6，test:db-query-plan 巡检）：空间内排序列出、空间归档视图、
     // 到期/逾期看板。缺索引时这三条都是 tasks 全表扫描 + 临时 B-TREE 排序。
@@ -3224,7 +3247,7 @@ export class AppDatabase {
       .prepare(
         `SELECT id, title, space_id, project_id, status, updated_at, session_file, cwd, welcome_mode,
                 model_id, permission_mode, archived, expert_id, mode_preset_id, start_at, due_at,
-                space_sort_order, is_favorited, external_agent_pin_json, done_acked_at,
+                space_sort_order, is_favorited, external_agent_pin_json, done_acked_at, target_subdir,
                 (SELECT g.channel_id FROM gateway_sidebar_conversations g WHERE g.task_id = tasks.id) AS gateway_sidebar_channel_id
          FROM tasks WHERE id != ? ORDER BY updated_at DESC`,
       )
@@ -3258,7 +3281,7 @@ export class AppDatabase {
       .prepare(
         `SELECT id, title, space_id, project_id, status, updated_at, session_file, cwd, welcome_mode,
                 model_id, permission_mode, archived, expert_id, mode_preset_id, start_at, due_at,
-                space_sort_order, is_favorited, external_agent_pin_json, done_acked_at,
+                space_sort_order, is_favorited, external_agent_pin_json, done_acked_at, target_subdir,
                 (SELECT g.channel_id FROM gateway_sidebar_conversations g WHERE g.task_id = tasks.id) AS gateway_sidebar_channel_id
          FROM tasks WHERE id = ?`,
       )
@@ -3298,6 +3321,7 @@ export class AppDatabase {
       isFavorited: Boolean(r.is_favorited),
       externalAgentPin: parseExternalAgentPin(r.external_agent_pin_json),
       doneAckedAt: r.done_acked_at ?? null,
+      targetSubdir: r.target_subdir ?? undefined,
     };
   }
 
@@ -3404,7 +3428,7 @@ export class AppDatabase {
       .prepare(
         `SELECT title, space_id, project_id, status, updated_at, session_file, cwd, welcome_mode, model_id,
                 permission_mode, expert_id, mode_preset_id, start_at, due_at,
-                space_sort_order, is_favorited, external_agent_pin_json, done_acked_at FROM tasks WHERE id = ?`,
+                space_sort_order, is_favorited, external_agent_pin_json, done_acked_at, target_subdir FROM tasks WHERE id = ?`,
       )
       .get(task.id) as
       | {
@@ -3426,6 +3450,7 @@ export class AppDatabase {
           is_favorited: number;
           external_agent_pin_json: string | null;
           done_acked_at: number | null;
+          target_subdir: string | null;
         }
       | undefined;
 
@@ -3452,10 +3477,10 @@ export class AppDatabase {
       .prepare(
         `INSERT INTO tasks (id, title, space_id, project_id, status, updated_at, session_file, cwd, welcome_mode,
                             model_id, permission_mode, expert_id, mode_preset_id, start_at, due_at,
-                            space_sort_order, is_favorited, external_agent_pin_json, done_acked_at)
+                            space_sort_order, is_favorited, external_agent_pin_json, done_acked_at, target_subdir)
          VALUES (@id, @title, @spaceId, @projectId, @status, @updatedAt, @sessionFile, @cwd, @welcomeMode,
                  @modelId, @permissionMode, @expertId, @modePresetId, @startAt, @dueAt,
-                 @spaceSortOrder, @isFavorited, @externalAgentPinJson, @doneAckedAt)
+                 @spaceSortOrder, @isFavorited, @externalAgentPinJson, @doneAckedAt, @targetSubdir)
          ON CONFLICT(id) DO UPDATE SET
            title = excluded.title,
            space_id = excluded.space_id,
@@ -3474,7 +3499,8 @@ export class AppDatabase {
            space_sort_order = excluded.space_sort_order,
            is_favorited = excluded.is_favorited,
            external_agent_pin_json = excluded.external_agent_pin_json,
-           done_acked_at = excluded.done_acked_at`,
+           done_acked_at = excluded.done_acked_at,
+           target_subdir = excluded.target_subdir`,
       )
       .run({
         id: task.id,
@@ -3510,6 +3536,9 @@ export class AppDatabase {
         // 绿点确认水位：null = 明确重置为未确认；未提供字段时保留旧值
         // （普通 upsert 不得把已确认状态退回未确认，否则重启/发消息会让绿点复活）。
         doneAckedAt: task.doneAckedAt !== undefined ? task.doneAckedAt : (prev?.done_acked_at ?? null),
+        targetSubdir: task.targetSubdir !== undefined
+          ? (task.targetSubdir?.trim() || null)
+          : (prev?.target_subdir ?? null),
       });
   }
 

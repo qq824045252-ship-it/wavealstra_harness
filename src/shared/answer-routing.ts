@@ -27,6 +27,8 @@ export interface DotsSchedulingPolicy {
   routeMode: DotsRouteMode;
   flow?: AnswerRoutingFlow;
   foregroundReadLimits: { characters: number; sources: number; calls: number };
+  /** What to do when the foreground read budget is exhausted. */
+  limitBehavior?: "terminate" | "answer_then_handoff";
   trackingPolicy: { milestones: boolean; heartbeatMs: number | null; silenceMs: number };
 }
 
@@ -43,6 +45,7 @@ export const defaultDotsSchedulingPolicy = (): DotsSchedulingPolicy => ({
   version: 1,
   routeMode: "auto",
   foregroundReadLimits: { ...defaultForegroundReadLimits },
+  limitBehavior: "answer_then_handoff",
   trackingPolicy: { milestones: true, heartbeatMs: null, silenceMs: 120_000 },
 });
 
@@ -57,7 +60,9 @@ export function resolveForegroundReadLimits(limits: DotsSchedulingPolicy["foregr
 /** 读取已保存策略时统一升级旧默认额度；运行处和设置页看到的是同一个值。 */
 export function resolveDotsSchedulingPolicy(policy: DotsSchedulingPolicy): DotsSchedulingPolicy {
   const foregroundReadLimits = resolveForegroundReadLimits(policy.foregroundReadLimits);
-  return foregroundReadLimits === policy.foregroundReadLimits ? policy : { ...policy, foregroundReadLimits };
+  const limitBehavior = policy.limitBehavior ?? "answer_then_handoff";
+  return foregroundReadLimits === policy.foregroundReadLimits && limitBehavior === policy.limitBehavior
+    ? policy : { ...policy, foregroundReadLimits, limitBehavior };
 }
 
 export interface AnswerRuleDraft {
