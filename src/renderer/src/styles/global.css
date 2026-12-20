@@ -18855,6 +18855,12 @@ html[data-theme="dark"] .chat-column.task-ambient[data-mode="general"] {
   max-width: 640px;
 }
 
+.chat-column.task-ambient .dots-hero-avatar {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 16px;
+}
+
 .chat-column.task-ambient .message-list {
   padding-top: 12px;
   padding-bottom: 28px;

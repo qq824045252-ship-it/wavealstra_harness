@@ -2,6 +2,7 @@ import { UiIcon } from "@mybuddy/shared/icons";
 import { useDotsDelegations, useTaskDotsDelivery } from "./DotsResult";
 import { DotsAllTasks } from "./DotsActivity";
 import { DotsActiveTasksBar } from "@/components/dots/DotsActiveTasksBar";
+import { DotsAvatar } from "@/components/dots/DotsAvatar";
 import { DotsTodoInbox } from "./DotsTodoInbox";
 import { DotsTrackButton } from "./DotsTrackButton";
 // 「导出 Markdown」图标按钮的反馈样式（.chat-export-md-btn）放在这个样式表里，必须随 ChatView 静态加载：
@@ -39,7 +40,6 @@ import {
   IconChevronDown,
   IconCheck,
   IconClock,
-  IconDots,
   IconAlert,
   IconExportMarkdown,
   IconPanel,
@@ -826,10 +826,11 @@ export default function ChatView(): React.JSX.Element {
     if (!task?.id) return;
     useAppStore.setState({ notificationMessageTarget: { taskId: task.id, messageId } });
   }, [task?.id]);
+  const dotsBusy = Boolean(task?.durable?.busy || task?.messages.some(message => message.streaming));
   const dotsHeader = (
     <div className="chat-header task-chat-header">
       <CollapsedSidebarActions />
-      <IconDots size={22} />
+      <DotsAvatar variant="header" busy={dotsBusy} failed={task?.durable?.status === "failed"} />
       <div className="chat-header-title">MyBuddy Dots</div>
       <DotsAllTasks />
       <DotsTodoInbox />
@@ -910,7 +911,12 @@ export default function ChatView(): React.JSX.Element {
         {task.welcomeMode !== "general" && <TaskRecoveryNotice key={task.id} taskId={task.id} refreshKey="history" />}
         {/* 空会话没有消息可撑高：Dots 用首页同款窄栏摆放输入框，其余任务保持原位置 */}
         {isDots
-          ? <div className="dots-hero"><ChatInput variant="chat" /></div>
+          ? <div className="dots-hero">
+              <div className="dots-hero-avatar">
+                <DotsAvatar variant="hero" busy={dotsBusy} failed={task?.durable?.status === "failed"} />
+              </div>
+              <ChatInput variant="chat" />
+            </div>
           : <ChatInput variant="chat" />}
       </div>
     );
