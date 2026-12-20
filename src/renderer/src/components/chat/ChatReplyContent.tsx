@@ -1,6 +1,14 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
-import type { ReplyChart, ReplyCitation, ReplyTable } from "@shared/chat-reply-content";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type {
+  ReplyActions,
+  ReplyChart,
+  ReplyCitation,
+  ReplyCompare,
+  ReplyMetrics,
+  ReplyTable,
+} from "@shared/chat-reply-content";
 import { useAppStore } from "@/store/appStore";
+import { sendCardPrompt } from "@/lib/sendCardPrompt";
 import "./ChatReplyContent.css";
 
 const format = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 21 });
@@ -40,11 +48,25 @@ export function ChatReplyTable({ data }: { data: ReplyTable }) {
 }
 
 const axisFormat = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 4, notation: "compact" });
-const pointText = (point: ReplyChart["points"][number], unit: string) =>
-  `${point.label} · ${point.value === null ? "缺失" : `${format.format(point.value)} ${unit}`}`;
+
+interface NormalizedChartSeries {
+  name: string;
+  values: (number | null)[];
+}
+
+function normalizeChart(data: ReplyChart): { labels: string[]; series: NormalizedChartSeries[] } {
+  if ("series" in data) return { labels: data.labels, series: data.series };
+  return {
+    labels: data.points.map(point => point.label),
+    series: [{ name: data.title, values: data.points.map(point => point.value) }],
+  };
+}
+
+const seriesColor = (index: number) => `var(--chart-series-${index + 1})`;
 
 export function ChatReplyChart({ data }: { data: ReplyChart }) {
   const [selected, setSelected] = useState<number>();
+  const [hidden, setHidden] = useState<Set<number>>(() => new Set());
   const [viewportWidth, setViewportWidth] = useState(0);
   const viewport = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -57,27 +79,87 @@ export function ChatReplyChart({ data }: { data: ReplyChart }) {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  const values = data.points.flatMap(point => point.value === null ? [] : [point.value]);
+
+  const { labels, series } = normalizeChart(data);
+  const visibleIndices = series.map((_, index) => index).filter(index => !hidden.has(index));
+  const multi = series.length > 1;
+  const visibleValues = visibleIndices.flatMap(index =>
+    series[index].values.filter((value): value is number => value !== null));
+  let min = visibleValues.length ? Math.min(...visibleValues) : 0;
+  let max = visibleValues.length ? Math.max(...visibleValues) : 1;
   const bars = data.type === "bar";
-  let min = Math.min(...values), max = Math.max(...values);
   if (bars || min === max) {
     min = Math.min(min, 0);
     max = Math.max(max, 0);
   }
-  if (max === min) max = 1;
-  const width = Math.max(viewportWidth, 360, 90 + data.points.length * 46);
+  if (max === min) max = min + 1;
+  const width = Math.max(viewportWidth, 360, 90 + labels.length * 46);
   const left = 66, right = width - 14, top = 14, bottom = 148;
-  const step = (right - left) / data.points.length;
+  const step = (right - left) / labels.length;
   const x = (index: number) => left + step * (index + 0.5);
   const y = (value: number) => bottom - (bottom - top) * ((value - min) / (max - min));
   const zero = bars ? y(0) : bottom;
-  const line = data.points.map((point, index) => point.value === null ? ""
-    : `${index === 0 || data.points[index - 1].value === null ? "M" : "L"}${x(index)},${y(point.value)}`).join(" ");
-  const labelEvery = Math.max(1, Math.ceil(data.points.length / 8));
+  const labelEvery = Math.max(1, Math.ceil(labels.length / 8));
   const labelLength = Math.max(4, Math.floor(step / 8));
+  const visibleCount = Math.max(1, visibleIndices.length);
+  const groupWidth = Math.min(step * 0.7, visibleCount * 22);
+  const barWidth = Math.max(2, groupWidth / visibleCount);
+
+  const toggleSeries = (index: number): void => {
+    setHidden(prev => {
+      const next = new Set(prev);
+      if (next.has(index)) next.delete(index);
+      else {
+        if (series.length - next.size <= 1) return prev;
+        next.add(index);
+      }
+      return next;
+    });
+  };
+
+  const summaryFor = (index: number): string => {
+    const label = labels[index] ?? "";
+    if (!multi) {
+      const value = series[0]?.values[index];
+      return `${label} · ${value === null || value === undefined ? "缺失" : `${format.format(value)} ${data.unit}`}`;
+    }
+    const parts = visibleIndices.map(seriesIndex => {
+      const value = series[seriesIndex].values[index];
+      return `${series[seriesIndex].name} ${value === null || value === undefined ? "缺失" : `${format.format(value)} ${data.unit}`}`;
+    });
+    if (visibleIndices.length === 2) {
+      const leftValue = series[visibleIndices[0]].values[index];
+      const rightValue = series[visibleIndices[1]].values[index];
+      if (leftValue !== null && leftValue !== undefined && rightValue !== null && rightValue !== undefined) {
+        parts.push(`差值 ${format.format(rightValue - leftValue)} ${data.unit}`);
+      }
+    }
+    return `${label} · ${parts.join(" · ")}`;
+  };
+
+  const linePath = (values: (number | null)[]): string => values.map((value, index) =>
+    value === null ? "" : `${index === 0 || values[index - 1] === null ? "M" : "L"}${x(index)},${y(value)}`).join(" ");
+
   return (
     <figure className="chat-reply-surface chat-reply-chart" aria-labelledby={titleId}>
-      <figcaption id={titleId}>{data.title} <span>({data.unit})</span></figcaption>
+      <figcaption id={titleId} className="chat-reply-chart-head">
+        <span className="chat-reply-chart-title">{data.title} <span>({data.unit})</span></span>
+        {multi && <span className="chat-reply-chart-legend" role="group" aria-label="图例">
+          {series.map((entry, index) => {
+            const isHidden = hidden.has(index);
+            return <button
+              key={index}
+              type="button"
+              className={`chat-reply-legend-item${isHidden ? " is-hidden" : ""}`}
+              aria-pressed={!isHidden}
+              onClick={() => toggleSeries(index)}
+            >
+              <span className="chat-reply-legend-dot" style={{ background: seriesColor(index) }} aria-hidden="true" />
+              {entry.name}
+            </button>;
+          })}
+        </span>}
+      </figcaption>
       <div className="chat-reply-chart-scroll" ref={viewport} tabIndex={0} role="region" aria-label={`${data.title}绘图区`}>
         <svg viewBox={`0 0 ${width} 180`} style={{ minWidth: width }} role="group" aria-label={bars ? "柱状图" : "折线图"}>
           {[0, .25, .5, .75, 1].map(fraction => {
@@ -87,33 +169,157 @@ export function ChatReplyChart({ data }: { data: ReplyChart }) {
               <text x={left - 8} y={y(value)} textAnchor="end" dominantBaseline="middle">{axisFormat.format(value)}</text>
             </g>;
           })}
-          {bars ? <line className="chat-reply-zero" x1={left} x2={right} y1={zero} y2={zero} /> : <path className="chat-reply-series" d={line} />}
-          {data.points.map((point, index) => {
-            const value = point.value;
-            const details = pointText(point, data.unit);
+          {bars
+            ? <line className="chat-reply-zero" x1={left} x2={right} y1={zero} y2={zero} />
+            : visibleIndices.map(seriesIndex => <path
+              key={seriesIndex}
+              className="chat-reply-series"
+              style={{ stroke: seriesColor(seriesIndex) }}
+              d={linePath(series[seriesIndex].values)}
+            />)}
+          {labels.map((label, index) => {
+            const details = summaryFor(index);
             return <g key={index}>
-              {(index % labelEvery === 0 || index === data.points.length - 1) && <text className="chat-reply-axis" x={x(index)} y={168} textAnchor="middle">
-                {point.label.length > labelLength ? `${point.label.slice(0, labelLength - 1)}…` : point.label}
+              {(index % labelEvery === 0 || index === labels.length - 1) && <text className="chat-reply-axis" x={x(index)} y={168} textAnchor="middle">
+                {label.length > labelLength ? `${label.slice(0, labelLength - 1)}…` : label}
               </text>}
               <g className={`chat-reply-point${selected === index ? " is-selected" : ""}`} tabIndex={0} role="button" aria-label={details}
                 onMouseEnter={() => setSelected(index)} onFocus={() => setSelected(index)} onClick={() => setSelected(index)}
                 onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelected(index); } }}>
                 <title>{details}</title>
                 <rect className="chat-reply-hit" x={left + step * index} y={top - 6} width={step} height={bottom - top + 12} />
-                {value === null ? null : bars
-                  ? value === 0
-                    ? <line className="chat-reply-zero" x1={x(index) - 11} x2={x(index) + 11} y1={zero} y2={zero} />
-                    : <rect x={x(index) - 11} y={Math.min(y(value), zero)} width={22} height={Math.abs(y(value) - zero)} />
-                  : <circle cx={x(index)} cy={y(value)} r={4} />}
+                {visibleIndices.map((seriesIndex, order) => {
+                  const value = series[seriesIndex].values[index];
+                  if (value === null) return null;
+                  const color = multi ? seriesColor(seriesIndex) : undefined;
+                  if (bars) {
+                    const barX = left + step * index + (step - groupWidth) / 2 + order * barWidth;
+                    return value === 0
+                      ? <line key={seriesIndex} className="chat-reply-zero" style={color ? { stroke: color } : undefined}
+                        x1={barX + 1} x2={barX + barWidth - 1} y1={zero} y2={zero} />
+                      : <rect key={seriesIndex} x={barX + 1} y={Math.min(y(value), zero)}
+                        width={Math.max(1, barWidth - 2)} height={Math.abs(y(value) - zero)}
+                        style={color ? { fill: color } : undefined} />;
+                  }
+                  return <circle key={seriesIndex} cx={x(index)} cy={y(value)} r={4} style={color ? { fill: color } : undefined} />;
+                })}
               </g>
             </g>;
           })}
         </svg>
       </div>
       <div className="chat-reply-point-value" aria-live="polite">
-        {selected !== undefined && data.points[selected] ? pointText(data.points[selected], data.unit) : "查看数据点"}
+        {selected !== undefined && labels[selected] !== undefined ? summaryFor(selected) : "查看数据点"}
       </div>
     </figure>
+  );
+}
+
+export function ChatReplyActions({ data, blockId }: { data: ReplyActions; blockId: string }) {
+  const [pending, setPending] = useState<string | null>(null);
+  const [sent, setSent] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const clearTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => {
+    if (clearTimer.current !== undefined) window.clearTimeout(clearTimer.current);
+  }, []);
+
+  const run = async (item: ReplyActions["items"][number]): Promise<void> => {
+    if (pending) return;
+    setPending(item.label);
+    setError("");
+    const result = await sendCardPrompt(item.prompt, {
+      sourceKey: `reply-actions:${blockId}`,
+      cooldownMs: 1500,
+    });
+    setPending(null);
+    if (result.ok) {
+      setSent(item.label);
+      if (clearTimer.current !== undefined) window.clearTimeout(clearTimer.current);
+      clearTimer.current = window.setTimeout(() => setSent(null), 1500);
+      return;
+    }
+    setError(result.reason);
+  };
+
+  return (
+    <div className="chat-reply-actions">
+      {data.title && <div className="chat-reply-actions-title">{data.title}</div>}
+      <div className="chat-reply-actions-row">
+        {data.items.map((item, index) => {
+          const tone = item.tone ?? "default";
+          const isSent = sent === item.label;
+          return <button
+            key={index}
+            type="button"
+            className={`chat-reply-action is-${tone}${isSent ? " is-sent" : ""}`}
+            disabled={pending !== null}
+            aria-busy={pending === item.label}
+            onClick={() => void run(item)}
+          >
+            {isSent ? `已发送 · ${item.label}` : item.label}
+          </button>;
+        })}
+      </div>
+      {error && <div className="chat-reply-actions-error" role="alert">{error}</div>}
+    </div>
+  );
+}
+
+export function ChatReplyMetrics({ data }: { data: ReplyMetrics }) {
+  return (
+    <section className="chat-reply-surface chat-reply-metrics" aria-label={data.title ?? "状态指标"}>
+      {data.title && <div className="chat-reply-metrics-title">{data.title}</div>}
+      <div className="chat-reply-metrics-grid">
+        {data.items.map((item, index) => (
+          <div key={index} className="chat-reply-metric">
+            <span className="chat-reply-metric-label">
+              {item.status && <span className={`chat-reply-status-dot is-${item.status}`} aria-hidden="true" />}
+              {item.label}
+            </span>
+            <strong className="chat-reply-metric-value">{item.value}</strong>
+            {item.note && <span className="chat-reply-metric-note">{item.note}</span>}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function ChatReplyCompare({ data }: { data: ReplyCompare }) {
+  const columns = `minmax(96px, 0.8fr) repeat(${data.items.length}, minmax(150px, 1fr))`;
+  const minWidth = 96 + data.items.length * 150;
+  return (
+    <section className="chat-reply-surface chat-reply-compare" aria-label={data.title}>
+      <div className="chat-reply-compare-scroll" tabIndex={0} role="region" aria-label={data.title}>
+        <div className="chat-reply-compare-grid" style={{ gridTemplateColumns: columns, minWidth }}>
+          <div className="chat-reply-compare-corner">{data.title}</div>
+          {data.items.map((item, index) => (
+            <div key={index} className={`chat-reply-compare-head${item.recommended ? " is-recommended" : ""}`}>
+              <div className="chat-reply-compare-name">
+                <span>{item.name}</span>
+                {item.tag && <span className="chat-reply-compare-tag">{item.tag}</span>}
+                {item.recommended && <span className="chat-reply-compare-recommended">推荐</span>}
+              </div>
+              {item.summary && <p className="chat-reply-compare-summary">{item.summary}</p>}
+            </div>
+          ))}
+          {data.rows.map((row, rowIndex) => (
+            <Fragment key={rowIndex}>
+              <div className={`chat-reply-compare-label${row.highlight ? " is-highlight" : ""}`}>{row.label}</div>
+              {row.values.map((value, index) => (
+                <div
+                  key={index}
+                  className={`chat-reply-compare-cell${row.highlight ? " is-highlight" : ""}${data.items[index].recommended ? " is-recommended" : ""}`}
+                >
+                  {value}
+                </div>
+              ))}
+            </Fragment>
+          ))}
+        </div>
+      </div>
+    </section>
   );
 }
 

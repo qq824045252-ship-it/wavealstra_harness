@@ -12,6 +12,11 @@ export const GENUI_MIN_HEIGHT = 80;
 export const GENUI_MAX_HEIGHT = 1200;
 export const GENUI_MAX_PROMPT_LENGTH = 1000;
 export const GENUI_PROMPT_COOLDOWN_MS = 2000;
+/** 聊天内联 HTML 预览的首帧高度收敛区间。 */
+export const GENUI_INLINE_MIN_HEIGHT = 120;
+export const GENUI_INLINE_MAX_HEIGHT = 720;
+/** 内容真实高度超过上限时，落定到该高度并允许 iframe 内部滚动。 */
+export const GENUI_OVERFLOW_HEIGHT = 560;
 
 export type GenuiThemeMode = "dark" | "light";
 
@@ -49,6 +54,8 @@ export type GenuiFrameMessage =
       nonce: string;
       type: "ui:resize";
       height: number;
+      /** 沙箱内用户交互主动调用 requestResize() 时为 true；自动 ResizeObserver 上报不带。 */
+      explicit?: boolean;
     }
   | {
       channel: "mybuddy:genui";
@@ -141,7 +148,14 @@ export function parseGenuiFrameMessage(
   if (data.type === "ui:resize" && typeof data.height === "number") {
     const height = clampGenuiHeight(data.height);
     if (height === null) return null;
-    return { channel: "mybuddy:genui", version: GENUI_BRIDGE_VERSION, nonce: expectedNonce, type: "ui:resize", height };
+    return {
+      channel: "mybuddy:genui",
+      version: GENUI_BRIDGE_VERSION,
+      nonce: expectedNonce,
+      type: "ui:resize",
+      height,
+      explicit: data.explicit === true,
+    };
   }
   if (data.type === "ui:send_prompt" && typeof data.text === "string") {
     const text = data.text.trim().slice(0, GENUI_MAX_PROMPT_LENGTH);
@@ -184,17 +198,22 @@ export function buildGenuiBridgeScript(nonce: string, initialTheme: GenuiThemeVa
 
   var lastHeight = 0;
   var rafId = 0;
-  function reportHeight() {
+  var pendingExplicit = false;
+  function reportHeight(explicit) {
+    if (explicit === true) pendingExplicit = true;
     if (rafId) return;
     rafId = window.requestAnimationFrame(function () {
       rafId = 0;
+      var isExplicit = pendingExplicit;
+      pendingExplicit = false;
       var body = document.body;
       var html = document.documentElement;
       if (!body || !html) return;
-      var h = Math.max(body.scrollHeight, body.offsetHeight, html.scrollHeight);
-      if (h > 0 && Math.abs(h - lastHeight) >= 2) {
+      // 根元素的 scrollHeight 至少等于 iframe 视口高度，会让内容变矮后无法回落；只量 body 内容高度。
+      var h = Math.max(body.scrollHeight, body.offsetHeight, Math.ceil(body.getBoundingClientRect().height));
+      if (h > 0 && (isExplicit || Math.abs(h - lastHeight) >= 2)) {
         lastHeight = h;
-        post({ type: "ui:resize", height: h });
+        post(isExplicit ? { type: "ui:resize", height: h, explicit: true } : { type: "ui:resize", height: h });
       }
     });
   }
@@ -208,7 +227,7 @@ export function buildGenuiBridgeScript(nonce: string, initialTheme: GenuiThemeVa
       if (!trimmed) return;
       post({ type: "ui:send_prompt", text: trimmed.slice(0, ${GENUI_MAX_PROMPT_LENGTH}) });
     },
-    requestResize: reportHeight
+    requestResize: function () { reportHeight(true); }
   };
 
   window.addEventListener("message", function (ev) {

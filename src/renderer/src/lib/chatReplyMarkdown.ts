@@ -1,8 +1,22 @@
 import { getMarkdown } from "stream-markdown-parser";
-import { parseReplyBlock, REPLY_CHART_FENCE, REPLY_TABLE_FENCE } from "@shared/chat-reply-content";
+import {
+  parseReplyBlock,
+  REPLY_ACTIONS_FENCE,
+  REPLY_CHART_FENCE,
+  REPLY_COMPARE_FENCE,
+  REPLY_METRICS_FENCE,
+  REPLY_TABLE_FENCE,
+} from "@shared/chat-reply-content";
 import { replyCitationExcerpt, resolveReplyCitation } from "@shared/chat-reply-sources";
 
 const markdown = getMarkdown("mybuddy-readable-reply");
+const REPLY_FENCES = new Set([
+  REPLY_TABLE_FENCE,
+  REPLY_CHART_FENCE,
+  REPLY_ACTIONS_FENCE,
+  REPLY_METRICS_FENCE,
+  REPLY_COMPARE_FENCE,
+]);
 const cell = (value: string | number | null) => String(value ?? "—")
   .replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/[\r\n]+/g, " ")
   .replace(/([`*_~[\]<>])/g, "\\$1");
@@ -40,18 +54,50 @@ export function readableChatReply(text: string, sources: Sources): string {
     parts.push(citations(text.slice(cursor, start)));
     cursor = end;
     const lang = token.info.trim().split(/\s+/, 1)[0];
-    if (token.type !== "fence" || token.level !== 0 || (lang !== REPLY_TABLE_FENCE && lang !== REPLY_CHART_FENCE)) {
+    if (token.type !== "fence" || token.level !== 0 || !REPLY_FENCES.has(lang)) {
       parts.push(text.slice(start, end));
       continue;
     }
     const reply = parseReplyBlock(lang, token.content);
     if (!reply) continue;
-    const { data } = reply;
-    const table = reply.kind === "table"
-      ? markdownTable(reply.data.columns.map(column => column.type === "number" && column.unit
-        ? `${column.label} (${column.unit})` : column.label), reply.data.rows)
-      : markdownTable(["数据点", `数值 (${reply.data.unit})`], reply.data.points.map(point => [point.label, point.value]));
-    parts.push(`**${cell(data.title)}**\n\n${table}\n\n`);
+    if (reply.kind === "table") {
+      const table = markdownTable(
+        reply.data.columns.map(column => column.type === "number" && column.unit
+          ? `${column.label} (${column.unit})` : column.label),
+        reply.data.rows,
+      );
+      parts.push(`**${cell(reply.data.title)}**\n\n${table}\n\n`);
+      continue;
+    }
+    if (reply.kind === "chart") {
+      const chart = reply.data;
+      const table = "series" in chart
+        ? markdownTable(
+          ["数据点", ...chart.series.map(entry => `${entry.name} (${chart.unit})`)],
+          chart.labels.map((label, index) => [label, ...chart.series.map(entry => entry.values[index])]),
+        )
+        : markdownTable(["数据点", `数值 (${chart.unit})`], chart.points.map(point => [point.label, point.value]));
+      parts.push(`**${cell(chart.title)}**\n\n${table}\n\n`);
+      continue;
+    }
+    if (reply.kind === "actions") {
+      const items = reply.data.items.map(item => `- **${cell(item.label)}**：${cell(item.prompt)}`).join("\n");
+      parts.push(`${reply.data.title ? `**${cell(reply.data.title)}**\n\n` : ""}${items}\n\n`);
+      continue;
+    }
+    if (reply.kind === "metrics") {
+      const table = markdownTable(
+        ["指标", "数值", "备注"],
+        reply.data.items.map(item => [item.label, item.value, item.note ?? null]),
+      );
+      parts.push(`${reply.data.title ? `**${cell(reply.data.title)}**\n\n` : ""}${table}\n\n`);
+      continue;
+    }
+    const table = markdownTable(
+      ["维度", ...reply.data.items.map(item => item.name)],
+      reply.data.rows.map(row => [row.label, ...row.values]),
+    );
+    parts.push(`**${cell(reply.data.title)}**\n\n${table}\n\n`);
   }
   parts.push(citations(text.slice(cursor)));
   return parts.join("").trim();

@@ -2,6 +2,7 @@ import { observeResizeOnFrame } from "@/lib/observeResizeOnFrame";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDismissOnClickOutside } from "@/hooks/useDismissOnClickOutside";
 import {
+  GENUI_OVERFLOW_HEIGHT,
   GENUI_PROMPT_COOLDOWN_MS,
   createGenuiNonce,
   injectGenuiBridge,
@@ -9,6 +10,15 @@ import {
   postGenuiMessage,
   readHostGenuiTheme,
 } from "@/lib/genuiBridge";
+import {
+  HTML_PREVIEW_HEIGHT,
+  applyInlineHtmlResize,
+  htmlHeightCache,
+  htmlHeightCacheKey,
+  htmlContentCacheKey,
+  rememberHtmlHeight,
+  type InlineHtmlSize,
+} from "@/lib/genuiInlineHeight";
 import { useAppStore } from "@/store/appStore";
 import { sendCardPrompt } from "@/lib/sendCardPrompt";
 import {
@@ -48,7 +58,6 @@ function detectKind(content: string, explicit?: DetailContentKind): DetailConten
 }
 
 const FRAME_PAD = 24; // 上下左右合计 padding 近似
-const HTML_PREVIEW_HEIGHT = 480; // HTML 聊天预览固定高度，避免 iframe 自适应反复改变消息区 scrollHeight
 
 /** 从源码解析 SVG 固有宽高（不依赖 iframe 渲染结果） */
 function parseSvgIntrinsicSize(source: string): { w: number; h: number } | null {
@@ -572,6 +581,17 @@ export default function DetailCard({
   const [viewMode, setViewMode] = useState<"preview" | "code">("preview");
   const [menuOpen, setMenuOpen] = useState(false);
   const [frameHeight, setFrameHeight] = useState<number | null>(null);
+  const cacheKey = useMemo(() => htmlHeightCacheKey(messageId, content), [messageId, content]);
+  const contentCacheKey = useMemo(() => htmlContentCacheKey(content), [content]);
+  const [htmlSize, setHtmlSize] = useState<InlineHtmlSize>(() => {
+    const cached = htmlHeightCache.get(cacheKey) ?? htmlHeightCache.get(contentCacheKey);
+    if (cached !== undefined) {
+      return { height: cached, overflow: cached === GENUI_OVERFLOW_HEIGHT, settled: true };
+    }
+    return { height: HTML_PREVIEW_HEIGHT, overflow: false, settled: false };
+  });
+  const htmlSizeRef = useRef<InlineHtmlSize>(htmlSize);
+  const settledRef = useRef(htmlSize.settled);
   const menuAnchorRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const registeredKeyRef = useRef<string | null>(null);
@@ -658,8 +678,8 @@ export default function DetailCard({
   }, [srcDoc, content, isIframePreview, viewMode, frameHeight, resizeFrame]);
 
   // GenUI 双向桥：主题下发 + 沙箱内的按钮回传一条对话指令。
-  // 高度上报（ui:resize）只做校验不透传：HTML 预览沿用固定的 HTML_PREVIEW_HEIGHT，
-  // 由 scripts/detail-card-layout-stability-test.ts 守护，避免任务切换时高度抖动。
+  // 高度上报（ui:resize）首次落定后写缓存；之后被动 ResizeObserver 抖动被忽略，
+  // 仅用户交互触发的 explicit 上报可改高，避免任务切换时滚动区抖动。
   useEffect(() => {
     if (kind !== "html" || viewMode !== "preview") return;
     const nonce = bridgeNonceRef.current;
@@ -684,8 +704,17 @@ export default function DetailCard({
           truncate: true,
           cooldownMs: GENUI_PROMPT_COOLDOWN_MS,
         });
+        return;
       }
-      // ui:resize：内容高度已由 clampGenuiHeight 校验过，这里不改变外层高度。
+      if (msg.type === "ui:resize") {
+        const next = applyInlineHtmlResize({ ...htmlSizeRef.current, settled: settledRef.current }, msg);
+        if (!next.changed) return;
+        const settledState: InlineHtmlSize = { height: next.height, overflow: next.overflow, settled: true };
+        settledRef.current = true;
+        htmlSizeRef.current = settledState;
+        setHtmlSize(settledState);
+        rememberHtmlHeight(cacheKey, next.height, contentCacheKey);
+      }
     };
 
     const observer = new MutationObserver(() => {
@@ -707,7 +736,7 @@ export default function DetailCard({
       window.removeEventListener("message", onMessage);
       observer.disconnect();
     };
-  }, [kind, viewMode]);
+  }, [cacheKey, contentCacheKey, kind, viewMode]);
 
   // 自动登记产物（幂等）：仅 HTML/SVG/Canvas 进产物索引，markdown 不登记为画布
   useEffect(() => {
@@ -789,6 +818,23 @@ export default function DetailCard({
           <button type="button" className="chat-reading-button" onClick={showPreview} aria-pressed={viewMode === "preview"}>预览</button>
           <button type="button" className="chat-reading-button" onClick={showCode} aria-pressed={viewMode === "code"}>源码</button>
         </div>}
+        {open && isRenderable && kind === "html" && viewMode === "preview" && htmlSize.overflow && (
+          <button
+            type="button"
+            className="chat-reading-button"
+            onClick={() => {
+              void ensureCanvasArtifact({
+                messageId: messageId ?? "",
+                content,
+                kind,
+                preferredName: artifactName,
+                open: true,
+              });
+            }}
+          >
+            在侧栏打开
+          </button>
+        )}
         <div className="msg-detail-menu-anchor" ref={menuAnchorRef}>
           <button
             type="button"
@@ -838,9 +884,9 @@ export default function DetailCard({
               sandbox="allow-scripts"
               onLoad={kind === "svg" ? onFrameLoad : undefined}
               style={{
-                height: kind === "html" ? HTML_PREVIEW_HEIGHT : frameHeight ?? estimatedHeight ?? 200,
+                height: kind === "html" ? htmlSize.height : frameHeight ?? estimatedHeight ?? 200,
                 minHeight:
-                  kind === "html" ? HTML_PREVIEW_HEIGHT : frameHeight ?? estimatedHeight ?? 200,
+                  kind === "html" ? htmlSize.height : frameHeight ?? estimatedHeight ?? 200,
               }}
             />
           ) : isMarkdownPreview && viewMode === "preview" ? (

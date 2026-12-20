@@ -82,11 +82,13 @@ Dots 的常驻提醒原本是一条 Markdown 消息：标题加粗、一行一�
 护栏：每次挂载生成一个 nonce，只认 `event.source === iframe.contentWindow` 且 nonce 相同的
 消息；高度限幅 `80–1200px`；`ui:send_prompt` 截到 1000 字并带 2 秒冷却。
 
-**高度自适应只在契约允许的范围内生效**：`scripts/detail-card-layout-stability-test.ts`
-要求 HTML 预览的 `height`/`minHeight` 恒为 `HTML_PREVIEW_HEIGHT`（480），因为随内容改写外层
-高度会在任务切换时抖动滚动区。所以 `ui:resize` 仍会被校验与上报，但不改变 HTML 预览的外框；
-SVG 的内在高宽自适应不受影响。要放开这条，必须先改那份回归门禁并复跑
-`test:chat-resync-desktop`。
+**首帧定高 + 高度缓存**：首次挂载未命中缓存时先用 `HTML_PREVIEW_HEIGHT`（480）占位，收到第一次
+`ui:resize` 后按 `resolveInlineHtmlHeight` 收敛到 `120–720px`；原始高度超过 720px 时落定为 560px
+并标记 `overflow`（头部显示「在侧栏打开」按钮）。落定结果写入模块级 `htmlHeightCache`（上限 256 条，
+键为消息 id + 内容长度 + 首尾片段），切任务回看时首帧直接命中缓存，零跳变。落定后被动
+`ResizeObserver` 上报一律忽略，只有沙箱内用户交互调用 `window.mybuddy.requestResize()` 产生的
+`explicit: true` 上报才允许改高。`scripts/detail-card-layout-stability-test.ts` 守护这条门控，
+`test:chat-resync-desktop` 验收切任务滚动稳定性。SVG 的内在高宽自适应不受影响。
 
 `ui:send_prompt` 是本次唯一新增的「沙箱 → 应用」能力：iframe 里的按钮能让宿主发一条对话指令。
 它没有用户手势校验（页面自加载即可调用），因此只靠 nonce、1000 字上限与 2 秒冷却限幅；

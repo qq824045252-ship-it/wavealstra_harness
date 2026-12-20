@@ -3,7 +3,7 @@ import { createDotsWorkspace, validateDotsWorkspaceRoot } from "../dots/DotsWork
 import { isDotsArtifactExcluded } from "../dots/DotsArtifactPolicy";
 import { DotsCapabilityUnavailable, type DotsExecutionCatalog, type DotsExecutionConfiguration } from "../dots/DotsCapabilityRequirements";
 import { DOTS_DESKTOP_PREVIEW, DOTS_GITHUB_SEARCH, DOTS_RESIDENT_MANAGE, DOTS_RESIDENT_READ, DOTS_WEB_FETCH, DOTS_WEB_SEARCH, dotsOperationEnabled, dotsResidentSources, resolveDotsPreferences } from "../../shared/dots-settings";
-import { CHAT_REPLY_INSTRUCTIONS } from "../../shared/chat-reply-content";
+import { CHAT_REPLY_BASE_INSTRUCTIONS, TASK_REPLY_UI_INSTRUCTIONS } from "../../shared/chat-reply-content";
 import { createAnswerRuleExtension } from "./answer-rule-extension";
 import { registerLocalWorkflowTools } from "../capabilities/local-workflow-extension";
 import type { DotsActions } from "../dots/DotsActions";
@@ -1434,7 +1434,7 @@ export class AgentService {
     const skills = this.resolveSkillsForContext(task.cwd, paths, { projectId: task.projectId, workspaceId: task.spaceId, taskId: task.id }).dtos;
     return [
       ...assembly.appendParts,
-      isGatewayConversation(task.id) || isGatewayBotTaskId(task.id) ? "" : CHAT_REPLY_INSTRUCTIONS,
+      isGatewayConversation(task.id) || isGatewayBotTaskId(task.id) ? "" : `${CHAT_REPLY_BASE_INSTRUCTIONS}\n\n${TASK_REPLY_UI_INSTRUCTIONS}`,
       this.boundedLocalTask(task.id) ? "对于有限执行任务，按原要求用 project_verify 运行当前项目适用的检查。按约定顺序完成必验检查，最终以交付版本的验收回执为准，再直接结束回复。只有相关输入确有变化、已有证据未涵盖必验项或出现有依据的新失败时，才再运行检查。" : "",
       this.dotsWorkerActive(task.id) ? "Dots 交办结束时优先单独调用 dots_task_end(action=complete)，在 checks 和 commitSha 中列出当前有效验收和已约定的本地提交。只有在独立工作已做完且只能等另一项委派时，单独调用 dots_task_end(action=wait)，填已知的依赖 operationId 和实质进展。交由 Dots 等待回执，避免用 shell 轮询。要在用户「我的笔记」里留下正文时用 dots_note（create 新建、append 追加，先用 list 拿 noteId）：它走资料库正式入口，不要改数据库或猜笔记的文件格式；随手记只是待办。" : "",
       browserAgentPolicy,

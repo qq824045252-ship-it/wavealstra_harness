@@ -22,17 +22,22 @@ function check(name: string, pass: boolean): void {
 }
 
 const detailCard = read("src/renderer/src/components/chat/DetailCard.tsx");
+const genuiHeight = read("src/renderer/src/lib/genuiInlineHeight.ts");
 const chatView = read("src/renderer/src/components/chat/ChatView.tsx");
 const css = read("src/renderer/src/styles/global.css");
 
 check(
-  "HTML preview uses a stable 480px height constant",
-  /const HTML_PREVIEW_HEIGHT = 480;/.test(detailCard),
+  "HTML preview keeps a module-level height cache for first-frame stability",
+  /const htmlHeightCache = new Map<string, number>\(\)/.test(genuiHeight) &&
+    /htmlHeightCache\.size > HTML_HEIGHT_CACHE_LIMIT/.test(genuiHeight) &&
+    /htmlHeightCache\.get\(cacheKey\)/.test(detailCard),
 );
 check(
-  "HTML iframe height and minHeight both use the stable constant",
-  /height:\s*kind === "html" \? HTML_PREVIEW_HEIGHT/.test(detailCard) &&
-    /minHeight:[\s\S]{0,120}kind === "html" \? HTML_PREVIEW_HEIGHT/.test(detailCard),
+  "passive ui:resize is gated by settledRef single-settle and explicit interaction",
+  /settledRef\.current/.test(detailCard) &&
+    /applyInlineHtmlResize\(/.test(detailCard) &&
+    /msg\.explicit/.test(genuiHeight) &&
+    /!state\.settled/.test(genuiHeight),
 );
 check(
   "live iframe is never stretched to 10000px for measurement",

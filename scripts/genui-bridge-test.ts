@@ -40,6 +40,18 @@ check("超高的上报被压到上限", (() => {
   return high?.type === "ui:resize" && high.height === GENUI_MAX_HEIGHT;
 })());
 check("NaN / 负数高度被丢弃", clampGenuiHeight(Number.NaN) === null && clampGenuiHeight(-1) === null);
+check("ui:resize 不带 explicit 时透传为 false", (() => {
+  const msg = parseGenuiFrameMessage(event({ ...base, type: "ui:resize", height: 320 }), frame, nonce);
+  return msg?.type === "ui:resize" && msg.explicit === false;
+})());
+check("ui:resize 带 explicit: true 时透传为 true", (() => {
+  const msg = parseGenuiFrameMessage(event({ ...base, type: "ui:resize", height: 320, explicit: true }), frame, nonce);
+  return msg?.type === "ui:resize" && msg.explicit === true;
+})());
+check("ui:resize 的 explicit 仅接受严格 true", (() => {
+  const msg = parseGenuiFrameMessage(event({ ...base, type: "ui:resize", height: 320, explicit: "yes" }), frame, nonce);
+  return msg?.type === "ui:resize" && msg.explicit === false;
+})());
 
 check("空指令不发给对话", parseGenuiFrameMessage(event({ ...base, type: "ui:send_prompt", text: "   " }), frame, nonce) === null);
 check("超长指令被截到上限", (() => {
@@ -57,6 +69,10 @@ const script = buildGenuiBridgeScript(nonce, theme);
 check("桥脚本带本帧 nonce", script.includes(JSON.stringify(nonce)));
 check("桥脚本只接受 --mb- 前缀的变量名", script.includes("/^--mb-[a-z0-9-]+$/i"));
 check("桥脚本暴露 sendPrompt", script.includes("window.mybuddy"));
+check("桥脚本的 requestResize 主动上报带 explicit: true", /requestResize:\s*function \(\) \{ reportHeight\(true\); \}/.test(script)
+  && script.includes("explicit: true"));
+check("桥脚本只量 body 内容高度，不用 html.scrollHeight 被视口高度卡住", !script.includes("html.scrollHeight")
+  && script.includes("body.scrollHeight") && script.includes("body.offsetHeight"));
 check("主题里的 < 被转义，不会截断脚本", !buildGenuiBridgeScript(nonce,
   { mode: "light", vars: { "--mb-fg": "</script><script>alert(1)</script>" } }).includes("</script><script>alert"));
 check("正文用 host:init 下发主题", script.includes("host:init") && script.includes("host:theme_change"));

@@ -1,6 +1,6 @@
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { dotsCapabilityKinds, isDotsAutomaticInput } from "../../shared/dots";
-import { CHAT_REPLY_INSTRUCTIONS } from "../../shared/chat-reply-content";
+import { CHAT_REPLY_BASE_INSTRUCTIONS, DOTS_REPLY_UI_INSTRUCTIONS } from "../../shared/chat-reply-content";
 import { WELCOME_MODES, type AssemblySegmentDto } from "../../shared/mode-profile";
 import { dotsOperationEnabled, dotsOperations, dotsPromptCategories, type DotsPromptCategoryId, type DotsPromptSections, type DotsSettings } from "../../shared/dots-settings";
 import { Type } from "typebox";
@@ -99,7 +99,8 @@ export function assembleDotsPrompt(memoryMode: DotsSettings["memoryMode"], overr
   if (memoryMode !== "off" && pinned) {
     add("pinnedMemoryRules", "常驻行为准则", "runtime", pinned);
   }
-  add("chatReply", "通用回复规范", "seed", CHAT_REPLY_INSTRUCTIONS);
+  add("chatReply", "通用回复规范", "seed", CHAT_REPLY_BASE_INSTRUCTIONS);
+  add("dotsReplyUi", "Dots 回复块", "seed", DOTS_REPLY_UI_INSTRUCTIONS);
   add("dotsResidentTools", "常驻工具调用", "runtime", dotsResidentInstructions);
   add("dotsReplyStyle", "Dots 默认回复结构", "seed", DOTS_REPLY_STYLE + "\n\n" + [
     "直接回答与委派受理回执分开：直接回答直接给结论；委派受理回执固定一行交代原任务链接、执行器名称与缩写后的真实落点目录（例如 ~/Work/客户A/reports/2026），让用户一眼核对。",

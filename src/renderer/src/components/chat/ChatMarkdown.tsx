@@ -29,10 +29,24 @@ import { LocalFileChip } from "@/components/common/FileBadge";
 import { IconCheck, IconCopy } from "@/components/common/icons";
 import SvgFencePreview, { isSvgFenceLanguage, normalizeStandaloneSvgBlocks } from "@/components/common/SvgFencePreview";
 import { looksLikeLocalFilePath } from "@/lib/localFilePath";
-import { parseReplyBlock, REPLY_CHART_FENCE, REPLY_TABLE_FENCE } from "@shared/chat-reply-content";
+import {
+  parseReplyBlock,
+  REPLY_ACTIONS_FENCE,
+  REPLY_CHART_FENCE,
+  REPLY_COMPARE_FENCE,
+  REPLY_METRICS_FENCE,
+  REPLY_TABLE_FENCE,
+} from "@shared/chat-reply-content";
 import { splitMarkdownStreamBlocks } from "@shared/markdown-blocks";
 import { replyCitationExcerpt, resolveReplyCitation } from "@shared/chat-reply-sources";
-import { ChatReplyChart, ChatReplyCitation, ChatReplyTable } from "./ChatReplyContent";
+import {
+  ChatReplyActions,
+  ChatReplyChart,
+  ChatReplyCitation,
+  ChatReplyCompare,
+  ChatReplyMetrics,
+  ChatReplyTable,
+} from "./ChatReplyContent";
 const ChatReadingDialog = lazy(() => import("./ChatReadingDialog"));
 const ChatMermaid = lazy(() => import("./ChatMermaid"));
 import ChatCalloutFrame from "./ChatCalloutFrame";
@@ -163,14 +177,33 @@ function ChatMdFenceCard({ code, depth }: { code: string; depth: number }): Reac
   );
 }
 
+function replyBlockId(language: string, code: string): string {
+  let hash = 2166136261;
+  for (let index = 0; index < code.length; index += 1) {
+    hash ^= code.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${language}:${(hash >>> 0).toString(36)}`;
+}
+
 function ChatCodeBlockNode(props: NodeComponentProps<MarkstreamCodeBlockNode>): React.JSX.Element | null {
   const reply = useContext(ReplyContentContext);
   const language = props.node.language?.trim();
-  if (reply && (language === REPLY_TABLE_FENCE || language === REPLY_CHART_FENCE)) {
+  if (reply && language && (
+    language === REPLY_TABLE_FENCE ||
+    language === REPLY_CHART_FENCE ||
+    language === REPLY_ACTIONS_FENCE ||
+    language === REPLY_METRICS_FENCE ||
+    language === REPLY_COMPARE_FENCE
+  )) {
     if (props.node.loading && reply.streaming) return null;
     const block = parseReplyBlock(language, props.node.code ?? "");
     if (!block) return null;
-    return block.kind === "table" ? <ChatReplyTable data={block.data} /> : <ChatReplyChart data={block.data} />;
+    if (block.kind === "table") return <ChatReplyTable data={block.data} />;
+    if (block.kind === "chart") return <ChatReplyChart data={block.data} />;
+    if (block.kind === "actions") return <ChatReplyActions data={block.data} blockId={replyBlockId(language, props.node.code ?? "")} />;
+    if (block.kind === "metrics") return <ChatReplyMetrics data={block.data} />;
+    return <ChatReplyCompare data={block.data} />;
   }
   if (language === "mermaid") return <Suspense fallback={<pre className="md-fence-source">{props.node.code}</pre>}>
     <ChatMermaid code={props.node.code ?? ""} loading={props.node.loading} />
