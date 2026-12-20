@@ -15,6 +15,7 @@ import {
 } from "../src/shared/chat-reply-content";
 import {
   applyInlineHtmlResize,
+  cachedInlineHtmlSize,
   htmlContentCacheKey,
   htmlHeightCache,
   htmlHeightCacheKey,
@@ -184,19 +185,32 @@ console.log("== 2) HTML 预览高度收敛与缓存 ==");
 
   const key = htmlHeightCacheKey("msg-1", "x".repeat(100));
   const contentKey = htmlContentCacheKey("x".repeat(100));
-  rememberHtmlHeight(key, 240, contentKey);
-  check("缓存按消息与内容首尾键存取", htmlHeightCache.get(key) === 240
+  rememberHtmlHeight(key, { height: 240, overflow: false }, contentKey);
+  check("缓存按消息与内容首尾键存取", htmlHeightCache.get(key)?.height === 240
+    && htmlHeightCache.get(key)?.overflow === false
     && htmlHeightCacheKey("msg-1", "x".repeat(100)) === key);
-  check("内容别名键可在消息 id 变化后命中", htmlHeightCache.get(contentKey) === 240
+  check("内容别名键可在消息 id 变化后命中", htmlHeightCache.get(contentKey)?.height === 240
     && htmlContentCacheKey("x".repeat(100)) === contentKey);
   const passiveWithCache = applyInlineHtmlResize({ height: 240, overflow: false, settled: true }, { height: 500 });
-  if (passiveWithCache.changed) rememberHtmlHeight(key, passiveWithCache.height);
-  check("被动上报不会写回缓存", htmlHeightCache.get(key) === 240);
+  if (passiveWithCache.changed) rememberHtmlHeight(key, { height: passiveWithCache.height, overflow: passiveWithCache.overflow }, contentKey);
+  check("被动上报不会写回缓存", htmlHeightCache.get(key)?.height === 240);
   const explicitWithCache = applyInlineHtmlResize({ height: 240, overflow: false, settled: true }, { height: 500, explicit: true });
-  if (explicitWithCache.changed) rememberHtmlHeight(key, explicitWithCache.height, contentKey);
-  check("explicit 上报更新缓存", htmlHeightCache.get(key) === 500 && htmlHeightCache.get(contentKey) === 500);
+  if (explicitWithCache.changed) rememberHtmlHeight(key, { height: explicitWithCache.height, overflow: explicitWithCache.overflow }, contentKey);
+  check("explicit 上报更新缓存", htmlHeightCache.get(key)?.height === 500 && htmlHeightCache.get(contentKey)?.height === 500);
 
-  for (let index = 0; index < 300; index += 1) rememberHtmlHeight(`cap-${index}`, 200 + (index % 100));
+  const natural560Key = htmlHeightCacheKey("msg-natural-560", "y".repeat(100));
+  rememberHtmlHeight(natural560Key, { height: 560, overflow: false });
+  const restoredNatural = cachedInlineHtmlSize(natural560Key);
+  check("自然高度 560px 恢复后不误判 overflow", restoredNatural?.height === 560
+    && restoredNatural.overflow === false && restoredNatural.settled === true);
+  const overflow560Key = htmlHeightCacheKey("msg-overflow-560", "z".repeat(100));
+  rememberHtmlHeight(overflow560Key, { height: 560, overflow: true });
+  const restoredOverflow = cachedInlineHtmlSize(overflow560Key);
+  check("溢出 560px 恢复后保留 overflow", restoredOverflow?.height === 560 && restoredOverflow.overflow === true);
+  const aliasFallback = cachedInlineHtmlSize("msg-missing", contentKey);
+  check("缓存恢复支持内容别名键回退", aliasFallback?.height === 500 && aliasFallback.overflow === false);
+
+  for (let index = 0; index < 300; index += 1) rememberHtmlHeight(`cap-${index}`, { height: 200 + (index % 100), overflow: false });
   check("缓存条数上限 256", htmlHeightCache.size <= 256);
   htmlHeightCache.clear();
 }

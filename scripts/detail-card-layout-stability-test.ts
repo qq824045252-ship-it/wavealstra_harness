@@ -28,9 +28,9 @@ const css = read("src/renderer/src/styles/global.css");
 
 check(
   "HTML preview keeps a module-level height cache for first-frame stability",
-  /const htmlHeightCache = new Map<string, number>\(\)/.test(genuiHeight) &&
+  /const htmlHeightCache = new Map<string, CachedHtmlHeight>\(\)/.test(genuiHeight) &&
     /htmlHeightCache\.size > HTML_HEIGHT_CACHE_LIMIT/.test(genuiHeight) &&
-    /htmlHeightCache\.get\(cacheKey\)/.test(detailCard),
+    /cachedInlineHtmlSize\(cacheKey/.test(detailCard),
 );
 check(
   "passive ui:resize is gated by settledRef single-settle and explicit interaction",

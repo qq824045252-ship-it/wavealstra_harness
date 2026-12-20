@@ -8,8 +8,13 @@ import {
 export const HTML_PREVIEW_HEIGHT = 480;
 export const HTML_HEIGHT_CACHE_LIMIT = 256;
 
-/** 模块级高度缓存：切任务回看历史消息时首帧直接使用上次落定高度，避免滚动区抖动。 */
-export const htmlHeightCache = new Map<string, number>();
+export interface CachedHtmlHeight {
+  height: number;
+  overflow: boolean;
+}
+
+/** 模块级高度缓存：切任务回看历史消息时首帧直接使用上次落定高度与溢出态，避免滚动区抖动。 */
+export const htmlHeightCache = new Map<string, CachedHtmlHeight>();
 
 export function htmlHeightCacheKey(messageId: string | undefined, content: string): string {
   return `${messageId ?? "anon"}:${content.length}:${content.slice(0, 64)}:${content.slice(-32)}`;
@@ -20,10 +25,10 @@ export function htmlContentCacheKey(content: string): string {
   return `content:${content.length}:${content.slice(0, 64)}:${content.slice(-32)}`;
 }
 
-export function rememberHtmlHeight(key: string, height: number, aliasKey?: string): void {
+export function rememberHtmlHeight(key: string, entry: CachedHtmlHeight, aliasKey?: string): void {
   const write = (target: string): void => {
     if (htmlHeightCache.has(target)) htmlHeightCache.delete(target);
-    htmlHeightCache.set(target, height);
+    htmlHeightCache.set(target, entry);
   };
   write(key);
   if (aliasKey && aliasKey !== key) write(aliasKey);
@@ -38,6 +43,12 @@ export interface InlineHtmlSize {
   height: number;
   overflow: boolean;
   settled: boolean;
+}
+
+/** 从缓存恢复首帧状态；高度与 overflow 分开存，避免自然高度恰好 560px 的卡片被误判为溢出。 */
+export function cachedInlineHtmlSize(key: string, aliasKey?: string): InlineHtmlSize | null {
+  const cached = htmlHeightCache.get(key) ?? (aliasKey ? htmlHeightCache.get(aliasKey) : undefined);
+  return cached ? { height: cached.height, overflow: cached.overflow, settled: true } : null;
 }
 
 /** 把 iframe 上报的原始高度收敛到聊天预览区间；超过上限落定为内部滚动。 */

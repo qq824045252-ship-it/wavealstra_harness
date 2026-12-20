@@ -2,7 +2,6 @@ import { observeResizeOnFrame } from "@/lib/observeResizeOnFrame";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDismissOnClickOutside } from "@/hooks/useDismissOnClickOutside";
 import {
-  GENUI_OVERFLOW_HEIGHT,
   GENUI_PROMPT_COOLDOWN_MS,
   createGenuiNonce,
   injectGenuiBridge,
@@ -13,7 +12,7 @@ import {
 import {
   HTML_PREVIEW_HEIGHT,
   applyInlineHtmlResize,
-  htmlHeightCache,
+  cachedInlineHtmlSize,
   htmlHeightCacheKey,
   htmlContentCacheKey,
   rememberHtmlHeight,
@@ -584,10 +583,8 @@ export default function DetailCard({
   const cacheKey = useMemo(() => htmlHeightCacheKey(messageId, content), [messageId, content]);
   const contentCacheKey = useMemo(() => htmlContentCacheKey(content), [content]);
   const [htmlSize, setHtmlSize] = useState<InlineHtmlSize>(() => {
-    const cached = htmlHeightCache.get(cacheKey) ?? htmlHeightCache.get(contentCacheKey);
-    if (cached !== undefined) {
-      return { height: cached, overflow: cached === GENUI_OVERFLOW_HEIGHT, settled: true };
-    }
+    const cached = cachedInlineHtmlSize(cacheKey, contentCacheKey);
+    if (cached) return cached;
     return { height: HTML_PREVIEW_HEIGHT, overflow: false, settled: false };
   });
   const htmlSizeRef = useRef<InlineHtmlSize>(htmlSize);
@@ -713,7 +710,7 @@ export default function DetailCard({
         settledRef.current = true;
         htmlSizeRef.current = settledState;
         setHtmlSize(settledState);
-        rememberHtmlHeight(cacheKey, next.height, contentCacheKey);
+        rememberHtmlHeight(cacheKey, { height: next.height, overflow: next.overflow }, contentCacheKey);
       }
     };
 

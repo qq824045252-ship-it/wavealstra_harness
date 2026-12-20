@@ -84,7 +84,7 @@ Dots 的常驻提醒原本是一条 Markdown 消息：标题加粗、一行一�
 
 **首帧定高 + 高度缓存**：首次挂载未命中缓存时先用 `HTML_PREVIEW_HEIGHT`（480）占位，收到第一次
 `ui:resize` 后按 `resolveInlineHtmlHeight` 收敛到 `120–720px`；原始高度超过 720px 时落定为 560px
-并标记 `overflow`（头部显示「在侧栏打开」按钮）。落定结果写入模块级 `htmlHeightCache`（上限 256 条，
+并标记 `overflow`（头部显示「在侧栏打开」按钮）。落定结果以 `{ height, overflow }` 写入模块级 `htmlHeightCache`（上限 256 条，
 键为消息 id + 内容长度 + 首尾片段），切任务回看时首帧直接命中缓存，零跳变。落定后被动
 `ResizeObserver` 上报一律忽略，只有沙箱内用户交互调用 `window.mybuddy.requestResize()` 产生的
 `explicit: true` 上报才允许改高。`scripts/detail-card-layout-stability-test.ts` 守护这条门控，
