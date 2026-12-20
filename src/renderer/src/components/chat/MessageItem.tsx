@@ -13,6 +13,8 @@ import { allowsDotsProseLayout, layoutDotsProse } from "@/lib/dotsReplyLayout";
 import { ChatReplyOutline } from "./ChatReplyOutline";
 import { DotsDeliveryLink } from "./DotsResult";
 import { DotsRetryApproval } from "./DotsRetryApproval";
+import { DotsDeliveryCard } from "@/components/dots/DotsDeliveryCard";
+import { DotsNoteReceiptStrip } from "@/components/dots/DotsNoteReceiptStrip";
 import { sendCardPrompt } from "@/lib/sendCardPrompt";
 import DotsTodoCard from "./DotsTodoCard";
 import { stripInjectedUserPromptTail, userPromptDisplayText } from "@shared/user-prompt-display";
@@ -55,10 +57,13 @@ interface Props {
   focusTool?: boolean;
   sourceQuestion?: ChatMessage;
   deliveryQuestion?: ChatMessage;
+  deliveryProgressHistory?: ChatMessage[];
   deliveryFiles?: React.ReactNode;
   dotsDeliveryKey?: string;
   /** 这一条 Dots 提问还在等用户回答：给出可点的回答入口，而不是只留文字。 */
   pendingQuestion?: boolean;
+  /** 普通提问是否仍等待用户回复（用于卡片退火；重试确认由 pendingQuestion 控制按钮）。 */
+  questionPending?: boolean;
   /** Only task chat supplies a local image scope; Gateway/BTW must not inherit activeTaskId. */
   taskId?: string;
   artifacts?: Artifact[];
@@ -461,8 +466,8 @@ function TaskReferenceNotice({
   );
 }
 
-function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, deliveryFiles, dotsDeliveryKey,
-  artifacts = EMPTY_ARTIFACTS, visibleArtifacts, btw = false, gatewayStatus, focusTool, pendingQuestion = false }: Props): React.JSX.Element {
+function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, deliveryProgressHistory, deliveryFiles, dotsDeliveryKey,
+  artifacts = EMPTY_ARTIFACTS, visibleArtifacts, btw = false, gatewayStatus, focusTool, pendingQuestion = false, questionPending = false }: Props): React.JSX.Element {
   const replyBody = useRef<HTMLDivElement>(null);
   const dotsWorkerReply = !btw && message.finalAssistantReply && sourceQuestion?.inputRequestId?.startsWith("dots-input-");
   const workerFinals = dotsWorkerReply && !message.streaming ? nonEmptyFinalTextBlocks(message.finalBlocks) : [];
@@ -791,6 +796,88 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
   const layoutQuestion = message.dotsDelivery ? deliveryQuestion : sourceQuestion;
   const reflowProse = (dotsReply || dotsWorkerReply) && !message.streaming && !message.generateError && layoutQuestion
     && layoutQuestion.blocks.every(block => block.type !== "text" || allowsDotsProseLayout(block.text));
+  const seedAnswerRule = (): void => {
+    useAppStore.setState({ answerRuleSeed: { question: questionText(), answer: assistantCopyText(message), projectId: currentTask?.projectId,
+      turn: { taskId: taskId ?? "", inputId: sourceInputId ?? "" },
+      evidencePaths: sourceQuestion?.attachments?.flatMap(attachment => attachment.path ? [attachment.path] : []) } });
+  };
+  const interactionCards = (message.interactions ?? []).map((interaction) => (
+    <ConversationInteractionCard key={interaction.id} interaction={interaction} />
+  ));
+  const renderedBlocks = exactDotsJson !== undefined
+    ? <pre className="dots-literal-json">{exactDotsJson}</pre>
+    : nonEmptyFinalTextBlocks(message.finalBlocks).map((block, i) => {
+      const canHideRecoveredDirective = Boolean(message.streaming) || (message.interactions?.length ?? 0) > 0;
+      let visibleBlock = block;
+      if (block.type === "text") {
+        const text = canHideRecoveredDirective ? requestUserInputDisplayText(block.text, Boolean(message.streaming)) : block.text;
+        if (!text.trim()) return null;
+        const presented = reflowProse ? layoutDotsProse(text) : text;
+        if (presented !== block.text) visibleBlock = { ...block, text: presented };
+      }
+      return (
+        <MessageBlockView
+          key={i}
+          block={visibleBlock}
+          index={i}
+          messageId={message.id}
+          taskId={taskId}
+          streaming={message.streaming}
+          replySources={replySources}
+        />
+      );
+    });
+  const dotsDelivery = dotsReply ? message.dotsDelivery : undefined;
+
+  if (dotsDelivery) {
+    return (
+      <div className={`msg-row${message.streaming ? " streaming" : ""}${message.presentationKey && message.streaming ? " bot-message-enter" : ""}`}>
+        <ChatImageScope taskId={taskId ?? null}><div className="msg-body">
+          <DotsDeliveryCard
+            message={message}
+            pendingQuestion={pendingQuestion}
+            questionPending={questionPending}
+            progressHistory={deliveryProgressHistory}
+            files={(deliveryFiles || artifactCount > 0) ? <>{deliveryFiles}{artifactCount > 0 && <ArtifactChipRow ids={chipIds} allArtifacts={chipSource} />}</> : undefined}
+            copyState={copyState}
+            onCopy={() => void copyFinalText()}
+            onAnswerRule={sourceInputId && !message.streaming ? seedAnswerRule : undefined}
+            outline={<ChatReplyOutline reply={replyBody} streaming={message.streaming} />}
+            timeLabel={message.createdAt > 0 ? formatDotsMessageTime(message.createdAt) : undefined}
+            bodyRef={replyBody}
+          >
+            {interactionCards}
+            {renderedBlocks}
+            {!btw && <MessageImages message={message} />}
+            {!btw && pendingQuestion && dotsDelivery.kind === "question" && <DotsRetryApproval send={answerDotsQuestion} />}
+            <DotsNoteReceiptStrip blocks={message.blocks} />
+            {message.dotsTodo && <DotsTodoCard todo={message.dotsTodo} />}
+            {message.externalAgent?.errorDiagnostic && !message.streaming && (
+              <details className="msg-acp-diagnostic" style={{ margin: "8px 0 2px", fontSize: 12 }}>
+                <summary style={{ cursor: "pointer", opacity: 0.72 }}>
+                  诊断详情
+                  {message.externalAgent.errorKind
+                    ? ` · ${EXTERNAL_AGENT_ERROR_LABELS[message.externalAgent.errorKind] ?? message.externalAgent.errorKind}`
+                    : ""}
+                </summary>
+                <pre style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: 240, overflow: "auto", margin: "6px 0 0", opacity: 0.78 }}>
+                  {message.externalAgent.errorDiagnostic}
+                </pre>
+              </details>
+            )}
+            {!btw && taskId === DOTS_TASK_ID && sourceInputId && !sourceQuestion?.submitting && !sourceQuestion?.submissionFailed
+              && !message.externalAgent && !message.streaming && (
+              <AnswerRoutingReceipt key={JSON.stringify([taskId, sourceInputId, message.id])}
+                taskId={taskId} inputId={sourceInputId} replyId={message.id}
+                question={questionText()} replyStatus={message.generationStats?.outcome === "completed"
+                  && !nonEmptyFinalTextBlocks(message.finalBlocks).length ? undefined : message.generationStats?.outcome} />
+            )}
+            {message.generateError && <div role="alert">{message.generateError}</div>}
+          </DotsDeliveryCard>
+        </div></ChatImageScope>
+      </div>
+    );
+  }
 
   return (
     <div className={`msg-row${message.streaming ? " streaming" : ""}${message.presentationKey && message.streaming ? " bot-message-enter" : ""}`}>
@@ -824,9 +911,7 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
                 )}
               </>
             ) : (
-              message.dotsDelivery?.presentation === "report"
-                ? <span data-dots-report-title>{message.dotsDelivery.title} · {message.dotsDelivery.kind === "conclusion" ? "总结" : "小结"}</span>
-                : taskId === DOTS_TASK_ID ? <span>MyBuddy Dots</span> : <span className="brand-mybuddy"><span className="brand-my">My</span><span className="brand-buddy">Buddy</span></span>
+              taskId === DOTS_TASK_ID ? <span>MyBuddy Dots</span> : <span className="brand-mybuddy"><span className="brand-my">My</span><span className="brand-buddy">Buddy</span></span>
             )}
           </span>
           {dotsReply && message.createdAt > 0 && (
@@ -844,11 +929,7 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
               {copyState === "copied" ? <IconCheck size={14} /> : <IconCopy size={14} />}
             </button>
           )}
-          {dotsReply && sourceInputId && !message.streaming && <button type="button" className="icon-btn" aria-label="下次这样答" title="下次这样答" onClick={() => {
-                  useAppStore.setState({ answerRuleSeed: { question: questionText(), answer: assistantCopyText(message), projectId: currentTask?.projectId,
-                      turn: { taskId, inputId: sourceInputId },
-                      evidencePaths: sourceQuestion?.attachments?.flatMap(attachment => attachment.path ? [attachment.path] : []) } });
-                }}><IconSparkles size={14} /></button>}
+          {dotsReply && sourceInputId && !message.streaming && <button type="button" className="icon-btn" aria-label="下次这样答" title="下次这样答" onClick={seedAnswerRule}><IconSparkles size={14} /></button>}
         </div>
 
         {dotsReply ? (
@@ -857,34 +938,12 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
             : message.generationStats?.outcome === "aborted" ? <div>已停止</div> : null
         ) : gatewayStatus ? <div className="assistant-source-badge">{gatewayStatus}</div> : <ExecutionTimeline message={message} taskId={taskId} focusTool={focusTool} />}
 
-        {(message.interactions ?? []).map((interaction) => (
-          <ConversationInteractionCard key={interaction.id} interaction={interaction} />
-        ))}
+        {interactionCards}
 
         <div className={dotsReply ? "assistant-card dots-reply-body" : "assistant-card"} ref={replyBody}>
           {/* 助手回复不折叠，完整展示；仅用户消息长文折叠。
               正文区 = finalBlocks 的 prose 段（tool_start 冻结段，空段渲染过滤）。 */}
-          {exactDotsJson !== undefined ? <pre className="dots-literal-json">{exactDotsJson}</pre> : nonEmptyFinalTextBlocks(message.finalBlocks).map((block, i) => {
-            const canHideRecoveredDirective = Boolean(message.streaming) || (message.interactions?.length ?? 0) > 0;
-            let visibleBlock = block;
-            if (block.type === "text") {
-              const text = canHideRecoveredDirective ? requestUserInputDisplayText(block.text, Boolean(message.streaming)) : block.text;
-              if (!text.trim()) return null;
-              const presented = reflowProse ? layoutDotsProse(text) : text;
-              if (presented !== block.text) visibleBlock = { ...block, text: presented };
-            }
-            return (
-              <MessageBlockView
-                key={i}
-                block={visibleBlock}
-                index={i}
-                messageId={message.id}
-                taskId={taskId}
-                streaming={message.streaming}
-                replySources={replySources}
-              />
-            );
-          })}
+          {renderedBlocks}
 
           {deliveryFiles}
           {!btw && <MessageImages message={message} />}
@@ -892,6 +951,7 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
             <ArtifactChipRow ids={chipIds} allArtifacts={chipSource} />
           )}
 
+          {dotsReply && !message.streaming && <DotsNoteReceiptStrip blocks={message.blocks} />}
           {!btw && pendingQuestion && message.dotsDelivery?.kind === "question"
             && <DotsRetryApproval send={answerDotsQuestion} />}
 

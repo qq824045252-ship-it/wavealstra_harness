@@ -3,7 +3,8 @@ import { DOTS_TASK_ID, isDotsAutomaticInput, type DotsDelegation, type DotsLiveR
 import type { Artifact, ChatMessage } from "@/types";
 import { useAppStore } from "@/store/appStore";
 import { isQuietDotsReply } from "@/lib/botMessagePresentation";
-import { pendingDotsRetryQuestions } from "@/lib/dotsQuestionPending";
+import { pendingDotsQuestions, pendingDotsRetryQuestions } from "@/lib/dotsQuestionPending";
+import { groupDotsDeliveries } from "@/lib/dotsDeliveryGrouping";
 const ChatMarkdown = lazy(() => import("./ChatMarkdown"));
 import { DotsDeliveryFiles, DotsResult } from "./DotsResult";
 import MessageItem from "./MessageItem";
@@ -50,6 +51,7 @@ type MessageRow = {
   key: string;
   message: ChatMessage;
   progress?: ChatMessage[];
+  deliveryProgressHistory?: ChatMessage[];
   sourceQuestion?: ChatMessage;
   deliveryQuestion?: ChatMessage;
   deliveryKey?: string;
@@ -84,28 +86,18 @@ export function buildChatMessageRows(taskId: string | undefined, messages: reado
       if (key) grouped.set(key, [...grouped.get(key) ?? [], entry]);
     }
   }
-  const progressBySource = new Map<string, ChatMessage[]>();
   const dotsQuestions = new Map<string, ChatMessage>();
   if (taskId === DOTS_TASK_ID) for (const message of messages) {
-    if (message.role === "user") {
-      dotsQuestions.set(message.id, message);
-      if (message.inputRequestId) dotsQuestions.set(message.inputRequestId, message);
-    }
-    const delivery = message.dotsDelivery;
-    if (delivery?.kind !== "progress" || delivery.presentation === "report") continue;
-    const entries = progressBySource.get(delivery.sourceMessageId) ?? [];
-    entries.push(message);
-    progressBySource.set(delivery.sourceMessageId, entries);
+    if (message.role !== "user") continue;
+    dotsQuestions.set(message.id, message);
+    if (message.inputRequestId) dotsQuestions.set(message.inputRequestId, message);
   }
+  const grouping = taskId === DOTS_TASK_ID ? groupDotsDeliveries(messages) : undefined;
   const rows: MessageRow[] = [];
   let precedingUser: ChatMessage | undefined;
   for (const message of messages) {
+    if (grouping?.hiddenMessageIds.has(message.id)) continue;
     const delivery = taskId === DOTS_TASK_ID ? message.dotsDelivery : undefined;
-    if (delivery?.kind === "progress" && delivery.presentation !== "report") {
-      const progress = progressBySource.get(delivery.sourceMessageId);
-      if (progress?.at(-1) === message) rows.push({ key: `dots-progress:${delivery.sourceMessageId}`, message, progress });
-      continue;
-    }
     if (message.role === "user") precedingUser = message;
     const automatic = taskId === DOTS_TASK_ID && isDotsAutomaticInput(precedingUser?.inputRequestId ?? "");
     const hideMessage = !message.dotsDelivery && ((automatic && message.role === "user") || isQuietDotsReply(message, automatic));
@@ -115,6 +107,7 @@ export function buildChatMessageRows(taskId: string | undefined, messages: reado
       key: message.presentationKey ?? message.id,
       message,
       hideMessage,
+      deliveryProgressHistory: grouping?.historyByMessageId.get(message.id),
       sourceQuestion: !automatic && !delivery && !message.dotsProactive && message.role === "assistant" ? precedingUser : undefined,
       deliveryQuestion: delivery?.kind === "conclusion" ? dotsQuestions.get(delivery.sourceMessageId) : undefined,
       deliveryKey: taskDelivery && message.role === "assistant" && !message.streaming
@@ -439,6 +432,7 @@ export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRe
 }) {
   /** 最新的 Dots 重试确认提问：提问之后再出现用户消息，就当作已经回答过。 */
   const retryQuestions = pendingDotsRetryQuestions(messages);
+  const questionPending = pendingDotsQuestions(messages);
   return (
     <PrependScrollAnchor
       readingKey={readingKey}
@@ -461,6 +455,8 @@ export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRe
               {row.progress ? <DotsProgressHistory entries={row.progress} /> : <>
                 {!row.hideMessage && <MessageItem message={message} taskId={taskId} sourceQuestion={row.sourceQuestion}
                   dotsDeliveryKey={row.deliveryKey} deliveryQuestion={row.deliveryQuestion} pendingQuestion={pendingQuestion}
+                  questionPending={questionPending.has(message.id)}
+                  deliveryProgressHistory={row.deliveryProgressHistory}
                   deliveryFiles={delivery && delivery.artifacts.length > 0 ? <DotsDeliveryFiles row={delivery} /> : undefined}
                   artifacts={artifacts} visibleArtifacts={visibleArtifacts}
                   focusTool={toolFocusMessageId === message.id} />}

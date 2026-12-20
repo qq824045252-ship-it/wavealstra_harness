@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { DOTS_TASK_ID, dotsActivityCounts, dotsActivityDismissible, type DotsActivityItem } from "@shared/dots";
+import { dotsActivityCounts, dotsActivityDismissible, type DotsActivityItem } from "@shared/dots";
 import {
   IconAlert,
   IconArrowUpRight,
@@ -17,7 +17,7 @@ import {
   IconX,
 } from "@/components/common/icons";
 import { refreshDotsActivity, useDotsActivity } from "@/lib/dotsActivityFeed";
-import { openDotsActivityTarget } from "@/lib/taskNavigation";
+import { openDotsActivityItem } from "@/lib/dotsActivityNavigation";
 import { useBlockNativeSurfaces } from "@/hooks/useBlockNativeSurfaces";
 import "./DotsActivity.css";
 
@@ -51,15 +51,6 @@ const presentationLabels = { details: "任务详情", streaming: "流式", summa
 const date = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 const badgeText = (value: number): string => (value > 99 ? "99+" : String(value));
 
-function openActivityItem(item: DotsActivityItem, signal: AbortSignal): Promise<void> {
-  if (item.state === "waiting") {
-    const { taskId, messageId, interactionId } = item.target;
-    return openDotsActivityTarget(taskId, { messageId, interactionId }, signal);
-  }
-  if (item.state === "delivered") return openDotsActivityTarget(DOTS_TASK_ID, { messageId: item.deliveryKey }, signal);
-  return openDotsActivityTarget(item.taskId, undefined, signal);
-}
-
 export function DotsAllTasks() {
   const { items, loading, error } = useDotsActivity();
   const id = useId();
@@ -84,7 +75,7 @@ export function DotsAllTasks() {
     navigation.current = controller;
     setActionError("");
     try {
-      await openActivityItem(item, controller.signal);
+      await openDotsActivityItem(item, controller.signal);
       if (!controller.signal.aborted && popover.current?.matches(":popover-open")) popover.current.hidePopover();
     } catch (error) {
       if (!controller.signal.aborted) setActionError(String(error));

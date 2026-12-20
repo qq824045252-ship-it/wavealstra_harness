@@ -16,3 +16,16 @@ export function pendingDotsRetryQuestions(messages: readonly ChatMessage[]): Rea
   }
   return pending;
 }
+
+/** 所有等待用户回复的 Dots 提问（包含普通确认与重试确认）：提问后未出现用户消息即为待回复。 */
+export function pendingDotsQuestions(messages: readonly ChatMessage[]): ReadonlySet<string> {
+  const pending = new Set<string>();
+  for (const message of messages) {
+    if (message.role === "user") {
+      pending.clear();
+      continue;
+    }
+    if (message.dotsDelivery?.kind === "question" && !message.streaming) pending.add(message.id);
+  }
+  return pending;
+}

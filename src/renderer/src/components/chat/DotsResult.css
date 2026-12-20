@@ -3,6 +3,10 @@
   color: var(--fg);
   font-size: 13px;
 }
+.dots-result[data-delegation-id] {
+  padding-left: 8px;
+  border-left: 2px solid var(--dots-accent, var(--border-default));
+}
 .dots-result .md-link {
   padding: 0;
   border: 0;

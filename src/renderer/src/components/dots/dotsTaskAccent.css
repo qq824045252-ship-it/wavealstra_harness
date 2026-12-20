@@ -1,0 +1,26 @@
+/* 6 组低饱和任务色标：交付卡、底部追踪条与 DotsResult 共用。 */
+:root,
+html[data-theme="light"] {
+  --dots-accent-0: #52687d;
+  --dots-accent-1: #3f7a76;
+  --dots-accent-2: #5c7d4c;
+  --dots-accent-3: #a3603f;
+  --dots-accent-4: #7a5d78;
+  --dots-accent-5: #9a7a35;
+}
+
+html[data-theme="dark"] {
+  --dots-accent-0: #8fa8c0;
+  --dots-accent-1: #7fb8b0;
+  --dots-accent-2: #9bbb86;
+  --dots-accent-3: #d39a7b;
+  --dots-accent-4: #b99bb6;
+  --dots-accent-5: #d1b373;
+}
+
+[data-accent="0"] { --dots-accent: var(--dots-accent-0); }
+[data-accent="1"] { --dots-accent: var(--dots-accent-1); }
+[data-accent="2"] { --dots-accent: var(--dots-accent-2); }
+[data-accent="3"] { --dots-accent: var(--dots-accent-3); }
+[data-accent="4"] { --dots-accent: var(--dots-accent-4); }
+[data-accent="5"] { --dots-accent: var(--dots-accent-5); }

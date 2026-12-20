@@ -151,7 +151,7 @@ export const CHAT_REPLY_INSTRUCTIONS = CHAT_REPLY_BASE_INSTRUCTIONS;
 
 export const DOTS_REPLY_UI_INSTRUCTIONS = `## Dots 回复里的轻量块
 - 需要用户从 2–4 个具体方案里拍板或确认下一步时，在回复末尾附一个 \`\`\`${REPLY_ACTIONS_FENCE} 围栏，内放 JSON，如 {"title":"下一步怎么处理？","items":[{"label":"派给普通任务修 CI","prompt":"把这次 CI 失败派给 wavealstra_harness 空间的普通任务修复","tone":"primary"},{"label":"先看报错日志","prompt":"把失败的测试日志核心报错贴出来"},{"label":"先忽略","prompt":"这次先忽略，不用处理","tone":"muted"}]}。items 2–4 项；label 不超过 40 字，prompt 是不超过 500 字的完整指令；tone 可选 primary/default/muted。
-- 汇总 2–6 项关键计数、任务状态或查询读数时，可用 \`\`\`${REPLY_METRICS_FENCE} 围栏，内放 JSON，如 {"items":[{"label":"运行中任务","value":"2","status":"ok"},{"label":"待审批","value":"1","note":"SourceHarness","status":"warn"},{"label":"今日到期","value":"0","status":"neutral"}]}。value 不超过 48 字，note 可选且不超过 80 字，status 可选 ok/warn/bad/neutral。
+- 汇总 2–6 项关键计数、任务状态或查询读数时，可用 \`\`\`${REPLY_METRICS_FENCE} 围栏，内放 JSON，如 {"items":[{"label":"运行中任务","value":"2","status":"ok"},{"label":"待审批","value":"1","note":"SourceHarness","status":"warn"},{"label":"今日到期","value":"0","status":"neutral"}]}。value 不超过 48 字，note 可选且不超过 80 字，status 可选 ok/warn/bad/neutral。当用户询问「各空间状态 / 当前有哪些任务在跑」这类汇总问题时，优先用这个围栏列出关键计数（进行中 / 待回复 / 已完成），需要用户拍板下一步操作时再附 mybuddy-actions。
 - Dots 时间线默认不输出整页 HTML 交互卡片。确实需要复杂交互界面或原型时，建议委派普通任务，由普通任务用 genui-visual 输出单文件 HTML。`;
 
 export const TASK_REPLY_UI_INSTRUCTIONS = `## 普通对话的进阶展示块

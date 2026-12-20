@@ -1,6 +1,7 @@
 import { UiIcon } from "@mybuddy/shared/icons";
 import { useDotsDelegations, useTaskDotsDelivery } from "./DotsResult";
 import { DotsAllTasks } from "./DotsActivity";
+import { DotsActiveTasksBar } from "@/components/dots/DotsActiveTasksBar";
 import { DotsTodoInbox } from "./DotsTodoInbox";
 import { DotsTrackButton } from "./DotsTrackButton";
 // 「导出 Markdown」图标按钮的反馈样式（.chat-export-md-btn）放在这个样式表里，必须随 ChatView 静态加载：
@@ -1116,6 +1117,7 @@ export default function ChatView(): React.JSX.Element {
         {task.durable.status === "stopped" && <div>已停止</div>}
         {task.durable.status === "failed" && <div role="alert">执行失败：{task.durable.error ?? "请查看执行记录"}</div>}
       </div>}
+      {isDots && <DotsActiveTasksBar rows={visibleRows} />}
       <ChatInput
         onBeforeSend={() => {
           pendingLocalSendRef.current = { taskId: task.id, previousUserId: latestUserMessageId };

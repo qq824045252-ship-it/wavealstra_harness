@@ -8,6 +8,9 @@ import { toRendererArtifact } from "@/lib/artifactIngest";
 import { inferArtifactKind } from "@/lib/workspace";
 import { ArtifactChip } from "../common/FileBadge";
 import { IconDots } from "../common/icons";
+import { dotsTaskAccentIndex } from "@/lib/dotsDeliveryGrouping";
+import { relativeTime } from "@/store/app/format";
+import "../dots/dotsTaskAccent.css";
 
 const labels = { pending: "已排队", running: "执行中", blocked: "需要你回复", completed: "已完成", failed: "失败", superseded: "已改向" };
 
@@ -83,8 +86,12 @@ export function DotsResult({ row }: { row: DotsDelegation }): React.JSX.Element 
   const waiting = row.dependencyWait || row.status === "pending" || row.status === "running" || row.status === "superseded";
   if (!waiting && row.proactiveReply) return null;
   const files = row.status === "completed" && row.artifacts.length > 0;
-  return <div className="dots-result" data-delegation-id={row.id} data-status={row.status}>
-    {!files && <><TaskLink row={row} onError={setError} /><span className="dots-result-status">{row.dependencyWait ? "等待依赖" : labels[row.status]}</span>
+  const statusLabel = row.dependencyWait ? "等待依赖"
+    : row.status === "running" && row.activity
+      ? ["执行中", row.activity.tool, relativeTime(row.activity.lastActivityAt)].filter(Boolean).join(" · ")
+      : labels[row.status];
+  return <div className="dots-result" data-delegation-id={row.id} data-status={row.status} data-accent={dotsTaskAccentIndex(row.id)}>
+    {!files && <><TaskLink row={row} onError={setError} /><span className="dots-result-status">{statusLabel}</span>
       {row.resolvedCwd && <span className="dots-result-cwd" title={row.resolvedCwd}>{row.resolvedCwd}</span>}</>}
     {!files && row.text && row.status !== "running" && row.status !== "superseded" && (
       <DotsMessageBody text={row.text} streaming={false} resolveTaskFiles={false} />

@@ -108,6 +108,13 @@ function ChatLinkNode({ node }: NodeComponentProps<MarkstreamLinkNode>): React.J
       else useAppStore.getState().openWorkspaceDetail(id);
     } catch (reason) { setError(String(reason)); }
   }}>{node.text}</a>{error && <span role="alert">{error}</span>}</>;
+  const libraryNote = /^mybuddy-library:\/\/local\/([^/?#]+)\/?(?:\?[^#]*)?$/.exec(node.href);
+  if (libraryNote) return <><a href={node.href} className="md-link" onClick={event => {
+    event.preventDefault();
+    try {
+      useAppStore.getState().requestLibraryNav({ view: "item", itemId: decodeURIComponent(libraryNote[1]) });
+    } catch (reason) { setError(String(reason)); }
+  }}>{node.text}</a>{error && <span role="alert">{error}</span>}</>;
   if (/^mybuddy:\/\/mailbox(?:\/[^/?#]*)?$/u.test(node.href)) return <span className="md-link">{node.text}</span>;
   if (!resolveTaskFiles) {
     // Bot history has no ordinary Task scope. Never resolve a basename against
