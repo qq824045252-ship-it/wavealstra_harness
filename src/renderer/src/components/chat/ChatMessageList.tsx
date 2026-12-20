@@ -1,27 +1,12 @@
-import { Component, lazy, memo, Suspense, useEffect, useState, type ReactNode, type RefObject } from "react";
+import { Component, memo, useEffect, useState, type ReactNode, type RefObject } from "react";
 import { DOTS_TASK_ID, isDotsAutomaticInput, type DotsDelegation, type DotsLiveReport, type DotsTaskDelivery } from "@shared/dots";
 import type { Artifact, ChatMessage } from "@/types";
 import { useAppStore } from "@/store/appStore";
 import { isQuietDotsReply } from "@/lib/botMessagePresentation";
 import { pendingDotsQuestions, pendingDotsRetryQuestions } from "@/lib/dotsQuestionPending";
 import { groupDotsDeliveries } from "@/lib/dotsDeliveryGrouping";
-const ChatMarkdown = lazy(() => import("./ChatMarkdown"));
 import { DotsDeliveryFiles, DotsResult } from "./DotsResult";
 import MessageItem from "./MessageItem";
-
-function DotsProgressHistory({ entries }: { entries: readonly ChatMessage[] }) {
-  const [open, setOpen] = useState(false);
-  return <details className="dots-progress-history" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>阶段进展 · {entries.length} 条</summary>
-    {open && entries.map(({ dotsDelivery: delivery }) => delivery && <div key={delivery.deliveryKey} className="dots-progress-history-item">
-      <strong>{delivery.title}</strong>
-      {delivery.text && <Suspense fallback={<span className="md-chat-fallback">{delivery.text}</span>}>
-        <ChatMarkdown text={delivery.text} streaming={false} resolveTaskFiles={false} />
-      </Suspense>}
-      {delivery.artifacts.length > 0 && <DotsDeliveryFiles row={delivery} />}
-    </div>)}
-  </details>;
-}
 
 function DotsStreamingReport({ messages }: { messages: readonly ChatMessage[] }) {
   const conversationId = useAppStore(state => state.tasks.find(task => task.id === DOTS_TASK_ID)?.durable?.conversationId);
@@ -50,7 +35,6 @@ function DotsStreamingReport({ messages }: { messages: readonly ChatMessage[] })
 type MessageRow = {
   key: string;
   message: ChatMessage;
-  progress?: ChatMessage[];
   deliveryProgressHistory?: ChatMessage[];
   sourceQuestion?: ChatMessage;
   deliveryQuestion?: ChatMessage;
@@ -452,16 +436,14 @@ export const ChatMessageList = memo(function ChatMessageList({ listRef, scrollRe
           const pendingQuestion = retryQuestions.has(message.id);
           return (
             <div key={row.key} id={`msg-${message.id}`} role="listitem" aria-posinset={index + 1} aria-setsize={rows.length}>
-              {row.progress ? <DotsProgressHistory entries={row.progress} /> : <>
-                {!row.hideMessage && <MessageItem message={message} taskId={taskId} sourceQuestion={row.sourceQuestion}
-                  dotsDeliveryKey={row.deliveryKey} deliveryQuestion={row.deliveryQuestion} pendingQuestion={pendingQuestion}
-                  questionPending={questionPending.has(message.id)}
-                  deliveryProgressHistory={row.deliveryProgressHistory}
-                  deliveryFiles={delivery && delivery.artifacts.length > 0 ? <DotsDeliveryFiles row={delivery} /> : undefined}
-                  artifacts={artifacts} visibleArtifacts={visibleArtifacts}
-                  focusTool={toolFocusMessageId === message.id} />}
-                {row.delegations?.map(entry => <DotsResult key={entry.id} row={entry} />)}
-              </>}
+              {!row.hideMessage && <MessageItem message={message} taskId={taskId} sourceQuestion={row.sourceQuestion}
+                dotsDeliveryKey={row.deliveryKey} deliveryQuestion={row.deliveryQuestion} pendingQuestion={pendingQuestion}
+                questionPending={questionPending.has(message.id)}
+                deliveryProgressHistory={row.deliveryProgressHistory}
+                deliveryFiles={delivery && delivery.artifacts.length > 0 ? <DotsDeliveryFiles row={delivery} /> : undefined}
+                artifacts={artifacts} visibleArtifacts={visibleArtifacts}
+                focusTool={toolFocusMessageId === message.id} />}
+              {row.delegations?.map(entry => <DotsResult key={entry.id} row={entry} />)}
             </div>
           );
         })}

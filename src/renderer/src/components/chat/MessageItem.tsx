@@ -850,7 +850,7 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
             {renderedBlocks}
             {!btw && <MessageImages message={message} />}
             {!btw && pendingQuestion && dotsDelivery.kind === "question" && <DotsRetryApproval send={answerDotsQuestion} />}
-            <DotsNoteReceiptStrip blocks={message.blocks} />
+            {!message.streaming && <DotsNoteReceiptStrip blocks={message.blocks} />}
             {message.dotsTodo && <DotsTodoCard todo={message.dotsTodo} />}
             {message.externalAgent?.errorDiagnostic && !message.streaming && (
               <details className="msg-acp-diagnostic" style={{ margin: "8px 0 2px", fontSize: 12 }}>

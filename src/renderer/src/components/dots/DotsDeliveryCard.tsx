@@ -30,7 +30,7 @@ interface Props {
 function DotsDeliveryProgressHistory({ entries }: { entries: readonly ChatMessage[] }) {
   const [open, setOpen] = useState(false);
   return <details className="dots-progress-history" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>过程记录 ({entries.length}) ▸</summary>
+    <summary>过程记录 ({entries.length})</summary>
     {open && entries.map(entry => {
       const delivery = entry.dotsDelivery;
       if (!delivery) return null;

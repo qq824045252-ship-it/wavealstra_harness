@@ -9,7 +9,9 @@ html[data-theme="light"] {
   --dots-accent-5: #9a7a35;
 }
 
-html[data-theme="dark"] {
+html[data-theme="dark"],
+:root.dark,
+:root.theme-dark {
   --dots-accent-0: #8fa8c0;
   --dots-accent-1: #7fb8b0;
   --dots-accent-2: #9bbb86;

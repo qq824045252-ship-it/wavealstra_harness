@@ -49,9 +49,11 @@ export function DotsActiveTasksBar({ rows }: Props): React.JSX.Element | null {
   const shown = showAll ? active : active.slice(0, MAX_VISIBLE);
   const hiddenCount = active.length - shown.length;
 
-  const locate = (item: DotsActivityItem): void => {
-    const anchor = rows.find(row => row.message.dotsDelivery?.operationId === item.id)
-      ?? rows.find(row => row.message.dotsDelivery?.taskId === item.taskId);
+  const findAnchor = (item: DotsActivityItem) =>
+    rows.findLast(row => row.message.dotsDelivery?.operationId === item.id)
+    ?? rows.findLast(row => row.message.dotsDelivery?.taskId === item.taskId);
+
+  const locate = (anchor: { message: ChatMessage } | undefined): void => {
     if (!anchor) return;
     const node = document.getElementById(`msg-${anchor.message.id}`);
     if (!node) return;
@@ -74,6 +76,7 @@ export function DotsActiveTasksBar({ rows }: Props): React.JSX.Element | null {
     const accent = dotsTaskAccentIndex(item.id);
     const label = STATE_LABELS[item.state] ?? item.state;
     const summary = summaryText(item);
+    const anchor = findAnchor(item);
     return <div key={item.id} className="dots-active-task" data-accent={accent} data-state={item.state} data-operation-id={item.id}>
       <span className="dots-active-dot" aria-hidden="true" />
       <button type="button" className="dots-active-main" onClick={() => open(item)} title={summary || item.title}>
@@ -81,7 +84,7 @@ export function DotsActiveTasksBar({ rows }: Props): React.JSX.Element | null {
         <span className={`dots-active-state is-${item.state}`}>{label}</span>
         {summary && <span className="dots-active-summary">{summary}</span>}
       </button>
-      <button type="button" className="dots-active-action" onClick={() => locate(item)}>定位小结</button>
+      {anchor && <button type="button" className="dots-active-action" onClick={() => locate(anchor)}>定位小结</button>}
       <button type="button" className="dots-active-action" aria-label={`打开：${item.title}`} onClick={() => open(item)}>打开 ↗</button>
     </div>;
   };
