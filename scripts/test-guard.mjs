@@ -20,9 +20,9 @@
  * 终止：Windows 用 taskkill /PID /T /F（可靠杀整树）；POSIX 用进程组 SIGKILL。
  */
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 const MEM_MB = Number(process.env.GUARD_MEM_MB ?? 6144);
 const TIMEOUT_S = Number(process.env.GUARD_TIMEOUT_S ?? 900);
@@ -74,6 +74,38 @@ if (isolateHome) {
   childEnv.XDG_CACHE_HOME = join(sandboxHome, ".cache");
   childEnv.XDG_DATA_HOME = join(sandboxHome, ".local", "share");
   childEnv.XDG_STATE_HOME = join(sandboxHome, ".local", "state");
+}
+
+// Windows：Store/MSIX 版 PowerShell 7（Program Files\\WindowsApps 下的包目录）无法从被改写过
+// USERPROFILE 的进程里通过 CreateProcess 启动（spawn EPERM）。Home 沙箱必须改 USERPROFILE，
+// 因此把当前用户的 pwsh.exe 应用执行别名目录插到该包目录之前，让 where pwsh.exe 首选可用别名，
+// 同时保留 PATH 前部的 Python 等真实安装目录（不能把整个 WindowsApps 别目录提到最前）。
+if (isolateHome && IS_WIN) {
+  const aliasDir = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Microsoft", "WindowsApps") : null;
+  let hasAlias = false;
+  if (aliasDir) {
+    try {
+      // Store 应用执行别名是 reparse point，existsSync() 会因额外 stat 失败；access() 才能识别。
+      accessSync(join(aliasDir, "pwsh.exe"), constants.F_OK);
+      hasAlias = true;
+    } catch {
+      hasAlias = false;
+    }
+  }
+  if (aliasDir && hasAlias) {
+    const pathKeys = Object.keys(childEnv).filter((key) => key.toLowerCase() === "path");
+    const pathKey = pathKeys[0] ?? "PATH";
+    const parts = (childEnv[pathKey] ?? "").split(delimiter).filter(Boolean);
+    const packageIndex = parts.findIndex((part) => /[\\/]windowsapps[\\/][^\\/]*powershell/i.test(part));
+    if (packageIndex >= 0) {
+      const rest = parts.filter((part) => part.toLowerCase() !== aliasDir.toLowerCase());
+      const insertAt = rest.findIndex((part) => /[\\/]windowsapps[\\/][^\\/]*powershell/i.test(part));
+      rest.splice(insertAt, 0, aliasDir);
+      const nextPath = rest.join(delimiter);
+      // Git Bash 可能同时导出大小写不同的 Path/PATH；全部覆盖，避免旧值生效。
+      for (const key of pathKeys.length > 0 ? pathKeys : [pathKey]) childEnv[key] = nextPath;
+    }
+  }
 }
 
 // 子进程统一 UTF-8：CI 的 Windows runner 默认代码页是 cp1252（中文 Windows 是 cp936），
