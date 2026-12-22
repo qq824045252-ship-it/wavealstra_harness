@@ -19,8 +19,8 @@ import { DOTS_TASK_ID } from "@shared/dots";
  *
  * 安全边界：htmlPolicy="safe"（白名单标签渲染，其余转义；不执行 raw HTML / script）。
  */
-import { createContext, lazy, memo, Suspense, useContext, useEffect, useMemo, useRef, useState } from "react";
-import MarkdownRender, { BlockquoteNode, setCustomComponents } from "markstream-react";
+import { createContext, Fragment, lazy, memo, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import MarkdownRender, { BlockquoteNode, ListNode, MathBlockNode, setCustomComponents } from "markstream-react";
 import type { NodeComponentProps } from "markstream-react";
 import "markstream-react/index.css";
 import { useAppStore } from "@/store/appStore";
@@ -51,6 +51,17 @@ const ChatReadingDialog = lazy(() => import("./ChatReadingDialog"));
 const ChatMermaid = lazy(() => import("./ChatMermaid"));
 import ChatCalloutFrame from "./ChatCalloutFrame";
 import { ChatImage } from "./ChatImage";
+import { ChatMarkdownTable, type MarkdownTableCell, type MarkdownTableRow } from "./ChatMarkdownTable";
+import {
+  ChatMarkdownColoredCode,
+  ChatMarkdownCsvBlock,
+  ChatMarkdownJsonTree,
+  isCsvLanguage,
+  isDiffLanguage,
+  isLogLanguage,
+  jsonTreeAvailable,
+} from "./ChatMarkdownCodeExtras";
+import { sendCardPrompt } from "@/lib/sendCardPrompt";
 
 type HighlightJs = typeof import("highlight.js/lib/common").default;
 let hljs: HighlightJs | undefined;
@@ -73,6 +84,8 @@ interface MarkstreamCodeBlockNode {
   type: "code_block";
   language: string;
   code: string;
+  raw?: string;
+  diff?: boolean;
   loading?: boolean;
 }
 
@@ -86,7 +99,13 @@ interface MarkstreamInlineCodeNode {
 
 const TaskFileScopeContext = createContext(true);
 type ReplySources = Parameters<typeof resolveReplyCitation>[2];
-const ReplyContentContext = createContext<{ sources: ReplySources; streaming: boolean } | null>(null);
+interface ReplyContentValue {
+  sources?: ReplySources;
+  streaming: boolean;
+  messageId?: string;
+  taskId?: string;
+}
+const ReplyContentContext = createContext<ReplyContentValue | null>(null);
 
 function ChatLinkNode({ node }: NodeComponentProps<MarkstreamLinkNode>): React.JSX.Element | null {
   const resolveTaskFiles = useContext(TaskFileScopeContext);
@@ -94,7 +113,7 @@ function ChatLinkNode({ node }: NodeComponentProps<MarkstreamLinkNode>): React.J
   const [error, setError] = useState("");
   const reply = useContext(ReplyContentContext);
   const excerpt = reply && replyCitationExcerpt(node.text, node.title);
-  if (excerpt && reply) {
+  if (excerpt && reply?.sources) {
     const citation = resolveReplyCitation(node.href, excerpt.quote, reply.sources);
     if (citation) return <ChatReplyCitation citation={citation} />;
     if (excerpt.marked) return null;
@@ -128,11 +147,267 @@ function ChatLinkNode({ node }: NodeComponentProps<MarkstreamLinkNode>): React.J
   return <MdFileLink href={node.href}>{node.text}</MdFileLink>;
 }
 
+export function detectInlineColor(raw: string): string | null {
+  const text = raw.trim();
+  if (/^#[0-9a-f]{3}$/i.test(text) || /^#[0-9a-f]{6}$/i.test(text)) return text;
+  const match = /^rgba?\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})(?:\s*[,\/]\s*(?:0|1|0?\.\d+))?\s*\)$/i.exec(text);
+  if (!match) return null;
+  if ([match[1], match[2], match[3]].some(value => Number(value) > 255)) return null;
+  return text;
+}
+
+export function detectStatusBadge(raw: string): "pass" | "fail" | "warn" | "todo" | null {
+  const match = /^\[(PASS|FAIL|WARN|TODO)\]$/i.exec(raw.trim());
+  return match ? match[1]!.toLowerCase() as "pass" | "fail" | "warn" | "todo" : null;
+}
+
 function ChatInlineCodeNode({ node }: NodeComponentProps<MarkstreamInlineCodeNode>): React.JSX.Element {
   const code = node.code ?? "";
   const resolveTaskFiles = useContext(TaskFileScopeContext);
   if (resolveTaskFiles && looksLikeLocalFilePath(code)) return <LocalFileChip path={code.trim()} />;
+  const status = detectStatusBadge(code);
+  if (status) return <span className={`chat-status-badge is-${status}`}>{code.trim()}</span>;
+  const color = detectInlineColor(code);
+  if (color) return <span className="chat-inline-color-wrap"><span className="chat-inline-color" style={{ background: color }} aria-hidden="true" /><code className="inline-code">{code}</code></span>;
   return <code className="inline-code">{code}</code>;
+}
+
+// ---------- 任务列表（可勾选 + 轻动作条） ----------
+
+type AnyMarkdownNode = Record<string, unknown>;
+
+function nodeText(value: unknown): string {
+  if (Array.isArray(value)) return value.map(nodeText).join("");
+  if (!value || typeof value !== "object") return "";
+  const node = value as AnyMarkdownNode;
+  if (node.type === "checkbox_input" || node.type === "checkbox" || node.type === "label_open" || node.type === "label_close") return "";
+  if (node.type === "text" && typeof node.content === "string") return node.content;
+  if (node.type === "inline_code" && typeof node.code === "string") return node.code;
+  if (node.type === "code_block" && typeof node.code === "string") return node.code;
+  if (Array.isArray(node.children)) return nodeText(node.children);
+  if (Array.isArray(node.items)) return nodeText(node.items);
+  return "";
+}
+
+function findCheckbox(value: unknown): boolean | undefined {
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const found = findCheckbox(entry);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+  if (!value || typeof value !== "object") return undefined;
+  const node = value as AnyMarkdownNode;
+  if (node.type === "checkbox_input" || node.type === "checkbox") return Boolean(node.checked);
+  if (Array.isArray(node.children)) return findCheckbox(node.children);
+  return undefined;
+}
+
+interface TaskListContextValue {
+  checked: boolean;
+  setChecked: (checked: boolean) => void;
+}
+const TaskListContext = createContext<TaskListContextValue | null>(null);
+const taskListState = new Map<string, Record<number, boolean>>();
+
+function saveTaskListState(key: string, state: Record<number, boolean>): void {
+  if (taskListState.has(key)) taskListState.delete(key);
+  taskListState.set(key, state);
+  while (taskListState.size > 256) {
+    const oldest = taskListState.keys().next();
+    if (oldest.done) break;
+    taskListState.delete(oldest.value);
+  }
+}
+
+interface MarkstreamListNodeData {
+  type: "list";
+  ordered?: boolean;
+  start?: number;
+  items?: AnyMarkdownNode[];
+  raw?: string;
+}
+
+interface TaskListItemInfo {
+  item: AnyMarkdownNode;
+  checked: boolean;
+  checkboxIndex: number;
+  label: string;
+}
+
+function initialTaskListState(infos: (TaskListItemInfo | null)[], key: string): Record<number, boolean> {
+  const cached = taskListState.get(key);
+  if (cached) return cached;
+  const initial: Record<number, boolean> = {};
+  for (const info of infos) if (info) initial[info.checkboxIndex] = info.checked;
+  return initial;
+}
+
+function ChatListNode(props: NodeComponentProps<MarkstreamListNodeData>): React.JSX.Element {
+  const reply = useContext(ReplyContentContext);
+  const items = props.node.items ?? [];
+  const infos = useMemo(() => {
+    let checkboxIndex = 0;
+    return items.map(item => {
+      const checked = findCheckbox(item.children);
+      if (checked === undefined) return null;
+      const info: TaskListItemInfo = { item, checked, checkboxIndex, label: nodeText(item).trim() };
+      checkboxIndex += 1;
+      return info;
+    });
+  }, [items]);
+  const isTask = infos.some(Boolean);
+  const fingerprint = props.node.raw ?? items.map(item => typeof item.raw === "string" ? item.raw : nodeText(item)).join("\n");
+  const listKey = `${reply?.taskId ?? "anon"}:${reply?.messageId ?? "anon"}:${fingerprint}`;
+  const [state, setState] = useState<Record<number, boolean>>(() => isTask ? initialTaskListState(infos, listKey) : {});
+  const [copied, setCopied] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState("");
+  const timer = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    if (!isTask) return;
+    setState(initialTaskListState(infos, listKey));
+  }, [isTask, listKey]);
+  useEffect(() => () => {
+    if (timer.current !== undefined) window.clearTimeout(timer.current);
+  }, []);
+
+  if (!isTask) {
+    const DefaultListNode = ListNode as unknown as (value: NodeComponentProps<MarkstreamListNodeData>) => React.JSX.Element;
+    return <DefaultListNode {...props} />;
+  }
+
+  const selected = infos.flatMap(info => info && state[info.checkboxIndex] ? [info.label] : []);
+  const total = infos.filter(Boolean).length;
+  const toggle = (checkboxIndex: number, checked: boolean): void => {
+    setState(previous => {
+      const next = { ...previous, [checkboxIndex]: checked };
+      saveTaskListState(listKey, next);
+      return next;
+    });
+  };
+  const copySelected = (): void => {
+    if (!selected.length) return;
+    void navigator.clipboard.writeText(selected.join("\n")).catch(() => undefined);
+    setCopied(true);
+    if (timer.current !== undefined) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setCopied(false), 1500);
+  };
+  const sendSelected = async (): Promise<void> => {
+    if (!selected.length) return;
+    setError("");
+    const result = await sendCardPrompt(`按以下已选条目继续：\n${selected.map(label => `- ${label}`).join("\n")}`, {
+      sourceKey: `task-list:${listKey}`,
+      cooldownMs: 1500,
+    });
+    if (!result.ok) {
+      setError(result.reason);
+      return;
+    }
+    setSent(true);
+    if (timer.current !== undefined) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setSent(false), 1500);
+  };
+  const Tag = props.node.ordered ? "ol" : "ul";
+  return <div className="chat-task-list-wrap">
+    <Tag className={`list-node chat-task-list${props.node.ordered ? " is-ordered" : ""}`} start={props.node.ordered ? props.node.start : undefined}>
+      {items.map((item, index) => {
+        const info = infos[index];
+        const rendered = props.renderNode && props.ctx
+          ? props.renderNode(item as never, `${String(props.indexKey ?? "list")}-${index}`, props.ctx)
+          : <li>{info?.label ?? nodeText(item).trim()}</li>;
+        return <TaskListContext.Provider key={index} value={info
+          ? { checked: Boolean(state[info.checkboxIndex]), setChecked: checked => toggle(info.checkboxIndex, checked) }
+          : null}>
+          {rendered}
+        </TaskListContext.Provider>;
+      })}
+    </Tag>
+    {selected.length > 0 && <div className="chat-task-list-actions" role="group" aria-label="已选任务项操作">
+      <span>已选 {selected.length}/{total}</span>
+      <button type="button" className="chat-reading-button" onClick={copySelected}>{copied ? "已复制" : "复制已选"}</button>
+      <button type="button" className="chat-reading-button" onClick={() => void sendSelected()}>{sent ? "已发送" : "按已选继续"}</button>
+      {error && <span className="chat-task-list-error" role="alert">{error}</span>}
+    </div>}
+  </div>;
+}
+
+function ChatCheckboxNode({ node }: NodeComponentProps<{ type: "checkbox" | "checkbox_input"; checked?: boolean }>): React.JSX.Element {
+  const context = useContext(TaskListContext);
+  if (!context) return <span className="checkbox-node"><input type="checkbox" className="checkbox-input" checked={Boolean(node.checked)} disabled readOnly /></span>;
+  return <input type="checkbox" className="chat-task-checkbox" checked={context.checked} onChange={event => context.setChecked(event.target.checked)} />;
+}
+
+// ---------- GFM 表格与块级公式 ----------
+
+interface MarkstreamTableCellNode {
+  type: "table_cell";
+  align?: "left" | "center" | "right";
+  children?: AnyMarkdownNode[];
+}
+interface MarkstreamTableRowNode { cells?: MarkstreamTableCellNode[] }
+interface MarkstreamTableNodeData {
+  type: "table";
+  header?: { cells?: MarkstreamTableCellNode[] };
+  rows?: MarkstreamTableRowNode[];
+  loading?: boolean;
+}
+
+function ChatTableNode({ node, renderNode, ctx, indexKey }: NodeComponentProps<MarkstreamTableNodeData>): React.JSX.Element {
+  const contentFor = (cell: MarkstreamTableCellNode, keyPrefix: string): ReactNode => {
+    const children = cell.children ?? [];
+    if (!renderNode || !ctx) return nodeText(children);
+    return children.map((child, index) => (
+      <Fragment key={`${keyPrefix}-${index}`}>{renderNode(child as never, `${keyPrefix}-${index}`, ctx)}</Fragment>
+    ));
+  };
+  const headerCells = node.header?.cells ?? [];
+  const headers: MarkdownTableCell[] = headerCells.map((cell, index) => ({
+    raw: nodeText(cell.children).replace(/\s+/g, " ").trim(),
+    align: cell.align,
+    content: contentFor(cell, `${String(indexKey ?? "table")}-th-${index}`),
+  }));
+  const rows: MarkdownTableRow[] = (node.rows ?? []).map((row, rowIndex) => ({
+    cells: (row.cells ?? []).map((cell, cellIndex) => ({
+      raw: nodeText(cell.children).replace(/\s+/g, " ").trim(),
+      align: cell.align,
+      content: contentFor(cell, `${String(indexKey ?? "table")}-row-${rowIndex}-${cellIndex}`),
+    })),
+  }));
+  return <ChatMarkdownTable headers={headers} rows={rows} loading={Boolean(node.loading)} />;
+}
+
+interface MarkstreamMathBlockNodeData {
+  type: "math_block";
+  content?: string;
+  loading?: boolean;
+}
+
+function ChatMathBlockNode({ node }: NodeComponentProps<MarkstreamMathBlockNodeData>): React.JSX.Element {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => {
+    if (timer.current !== undefined) window.clearTimeout(timer.current);
+  }, []);
+  const latex = node.content ?? "";
+  const copy = (): void => {
+    if (!latex.trim()) return;
+    void navigator.clipboard.writeText(latex).catch(() => undefined);
+    setCopied(true);
+    if (timer.current !== undefined) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setCopied(false), 1500);
+  };
+  return <div className="chat-math-block">
+    <button type="button" className="chat-math-copy" title="复制 LaTeX" onClick={copy}>
+      {copied ? <IconCheck size={13} /> : <IconCopy size={13} />}
+      <span>{copied ? "已复制" : "复制 LaTeX"}</span>
+    </button>
+    <div className="chat-math-scroll" tabIndex={0} role="region" aria-label="数学公式">
+      <MathBlockNode node={node as never} />
+    </div>
+  </div>;
 }
 
 const MD_FENCE_LANGS = new Set(["markdown", "md", "gfm"]);
@@ -140,6 +415,7 @@ const MD_FENCE_LANGS = new Set(["markdown", "md", "gfm"]);
 /** ```md 围栏 → Markdown 文档预览卡（预览/源码切换 + 复制）；深度防护防递归。 */
 function ChatMdFenceCard({ code, depth }: { code: string; depth: number }): React.JSX.Element {
   const resolveTaskFiles = useContext(TaskFileScopeContext);
+  const reply = useContext(ReplyContentContext);
   const [mode, setMode] = useState<"preview" | "source">("preview");
   const [copied, setCopied] = useState(false);
   const copy = (): void => {
@@ -174,6 +450,7 @@ function ChatMdFenceCard({ code, depth }: { code: string; depth: number }): Reac
               streaming={false}
               variant="document"
               fenceDepth={depth + 1} resolveTaskFiles={resolveTaskFiles}
+              messageId={reply?.messageId} taskId={reply?.taskId}
             />
           )}
         </div>
@@ -221,16 +498,23 @@ function ChatCodeBlockNode(props: NodeComponentProps<MarkstreamCodeBlockNode>): 
 function ChatOrdinaryCodeBlockNode({ node }: NodeComponentProps<MarkstreamCodeBlockNode>): React.JSX.Element {
   const fenceDepth = useContext(FenceDepthContext);
   const isStreaming = node.loading === true;
-  const lang = (node.language ?? "").toLowerCase().trim();
+  const parsedLang = (node.language ?? "").toLowerCase().trim();
+  const diffNode = node.diff === true;
+  const lang = diffNode ? "diff" : parsedLang;
+  const sourceCode = diffNode && typeof node.raw === "string" ? node.raw.replace(/\r?\n$/, "") : node.code;
   const isMdFence = MD_FENCE_LANGS.has(lang);
   const isSvgFence = isSvgFenceLanguage(lang);
+  const isCsv = isCsvLanguage(lang);
+  const isDiff = isDiffLanguage(lang);
+  const isLog = isLogLanguage(lang);
+  const isJsonTree = jsonTreeAvailable(sourceCode, lang, isStreaming);
 
   // hooks 必须无条件先跑完。流式 ```` → ````md 时同一实例会换分支；
   // 提前 return 再 useState 会触发 "Rendered more/fewer hooks" → 整树卸掉灰屏。
   const [highlighted, setHighlighted] = useState<string | null>(null);
   // 流式和长代码不高亮；rAF 仍在主线程，不能把不限长的同步 hljs 工作推迟到下一帧。
   useEffect(() => {
-    if (isMdFence || isSvgFence || isStreaming || node.code.length > 4_000) {
+    if (isMdFence || isSvgFence || isCsv || isDiff || isLog || isStreaming || sourceCode.length > 4_000) {
       setHighlighted(null);
       return;
     }
@@ -240,7 +524,7 @@ function ChatOrdinaryCodeBlockNode({ node }: NodeComponentProps<MarkstreamCodeBl
         if (cancelled) return;
         try {
           const known = lang && module.getLanguage(lang);
-          const out = known ? module.highlight(node.code, { language: lang }).value : module.highlightAuto(node.code).value;
+          const out = known ? module.highlight(sourceCode, { language: lang }).value : module.highlightAuto(sourceCode).value;
           setHighlighted(out);
         } catch {
           setHighlighted(null);
@@ -248,41 +532,51 @@ function ChatOrdinaryCodeBlockNode({ node }: NodeComponentProps<MarkstreamCodeBl
       }).catch(() => undefined);
     });
     return () => { cancelled = true; cancelAnimationFrame(raf); };
-  }, [node.code, lang, isStreaming, isMdFence, isSvgFence]);
+  }, [sourceCode, lang, isStreaming, isMdFence, isSvgFence, isCsv, isDiff, isLog]);
 
   const [copied, setCopied] = useState(false);
   const [wrapped, setWrapped] = useState(false);
   const [reading, setReading] = useState(false);
+  const [jsonTreeView, setJsonTreeView] = useState(false);
   const copy = (): void => {
-    void navigator.clipboard.writeText(node.code);
+    void navigator.clipboard.writeText(sourceCode);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
 
   if (isMdFence) {
-    return <ChatMdFenceCard code={node.code} depth={fenceDepth} />;
+    return <ChatMdFenceCard code={sourceCode} depth={fenceDepth} />;
   }
   if (isSvgFence) {
     return <SvgFencePreview code={node.code} />;
   }
+  if (!isStreaming && isCsv) {
+    return <ChatMarkdownCsvBlock code={sourceCode} lang={lang} />;
+  }
 
   const displayCode = highlighted
     ? <code className="hljs" dangerouslySetInnerHTML={{ __html: highlighted }} />
-    : <code>{node.code}</code>;
-  const longCode = !isStreaming && (node.code.length > 500 || node.code.split("\n").some(line => line.length > 72));
+    : <code>{sourceCode}</code>;
+  const longCode = !isStreaming && (sourceCode.length > 500 || sourceCode.split("\n").some(line => line.length > 72));
+  const colored = !isStreaming && (isDiff || isLog);
   return (
     <div className={`md-pre${wrapped ? " chat-code-wrap" : ""}`}>
       {lang && <span className="md-pre-lang">{lang}</span>}
-      {longCode && <div className="chat-code-actions">
-        <button type="button" className="chat-reading-button" onClick={() => setWrapped(value => !value)} aria-pressed={wrapped}>换行</button>
-        <button type="button" className="chat-reading-button" onClick={() => setReading(true)}>查看完整代码</button>
+      {(longCode || isJsonTree) && <div className="chat-code-actions">
+        {isJsonTree && <button type="button" className="chat-reading-button" onClick={() => setJsonTreeView(value => !value)} aria-pressed={jsonTreeView}>{jsonTreeView ? "源码" : "树视图"}</button>}
+        {longCode && <>
+          <button type="button" className="chat-reading-button" onClick={() => setWrapped(value => !value)} aria-pressed={wrapped}>换行</button>
+          <button type="button" className="chat-reading-button" onClick={() => setReading(true)}>查看完整代码</button>
+        </>}
       </div>}
       <button className="md-pre-copy" title="复制代码" onClick={copy} type="button">
         {copied ? <IconCheck size={13} /> : <IconCopy size={13} />}
       </button>
-      <pre className={highlighted ? "hljs" : undefined}>
-        {displayCode}
-      </pre>
+      {colored
+        ? <ChatMarkdownColoredCode code={sourceCode} lang={lang} />
+        : jsonTreeView && isJsonTree
+          ? <ChatMarkdownJsonTree code={sourceCode} />
+          : <pre className={highlighted ? "hljs" : undefined}>{displayCode}</pre>}
       {reading && <Suspense fallback={null}><ChatReadingDialog title={lang ? `${lang} 代码` : "完整代码"} onClose={() => setReading(false)}
         actions={<><button type="button" className="chat-reading-button" onClick={() => setWrapped(value => !value)} aria-pressed={wrapped}>换行</button>
           <button type="button" className="chat-reading-button" onClick={copy}>{copied ? "已复制" : "复制代码"}</button></>}>
@@ -348,6 +642,11 @@ const CHAT_CUSTOM_COMPONENTS = {
   inline_code: ChatInlineCodeNode,
   blockquote: ChatQuoteNode,
   code_block: ChatCodeBlockNode,
+  table: ChatTableNode,
+  list: ChatListNode,
+  checkbox_input: ChatCheckboxNode,
+  checkbox: ChatCheckboxNode,
+  math_block: ChatMathBlockNode,
   d2: (props: NodeComponentProps<Record<string, unknown>>) => <ChatDiagramFallbackNode {...props} label="d2" />,
   infographic: (props: NodeComponentProps<Record<string, unknown>>) => (
     <ChatDiagramFallbackNode {...props} label="infographic" />
@@ -544,6 +843,8 @@ export interface ChatMarkdownProps {
   /** False for Bot conversations, which must not borrow the selected ordinary Task. */
   resolveTaskFiles?: boolean;
   replySources?: ReplySources;
+  messageId?: string;
+  taskId?: string;
 }
 
 const MarkdownSurface = memo(function MarkdownSurface({ content, final, isDark }: {
@@ -573,6 +874,8 @@ function ChatMarkdown({
   fenceDepth = 0,
   resolveTaskFiles = true,
   replySources,
+  messageId,
+  taskId,
 }: ChatMarkdownProps): React.JSX.Element {
   const theme = useAppStore((s) => s.theme);
   const content = useMemo(
@@ -597,11 +900,14 @@ function ChatMarkdown({
     () => useSplitBlocks ? splitMarkdownStreamBlocks(content) : [content],
     [content, useSplitBlocks],
   );
-  const replyContext = useMemo(() => replySources && { sources: replySources, streaming }, [replySources, streaming]);
+  const replyContext = useMemo(
+    () => ({ sources: replySources, streaming, messageId, taskId }),
+    [replySources, streaming, messageId, taskId],
+  );
 
   return (
     <div className={`md ${variant === "document" ? "md-doc" : "md-chat"}`}>
-      <ReplyContentContext.Provider value={replyContext ?? null}>
+      <ReplyContentContext.Provider value={replyContext}>
       <TaskFileScopeContext.Provider value={resolveTaskFiles}><FenceDepthContext.Provider value={fenceDepth}>
         {parts.map((part, index) => <MarkdownSurface key={index} content={part}
           final={markstreamFinal} isDark={theme === "dark"} />)}

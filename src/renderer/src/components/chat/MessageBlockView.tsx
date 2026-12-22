@@ -116,7 +116,7 @@ function MessageBlockView({
                   if (!t) return null;
                   return (
                     <Suspense key={`text-${i}`} fallback={<span className="md-chat-fallback">{seg.text}</span>}>
-                      <ChatMarkdown text={seg.text} streaming={Boolean(streaming)} replySources={replySources} />
+                      <ChatMarkdown text={seg.text} streaming={Boolean(streaming)} replySources={replySources} messageId={messageId} taskId={taskId} />
                     </Suspense>
                   );
                 })}
@@ -135,7 +135,7 @@ function MessageBlockView({
             <DotsMessageBody text={block.text} streaming={streaming} replySources={replySources} />
           ) : (
             <Suspense fallback={<span className="md-chat-fallback">{block.text}</span>}>
-              <ChatMarkdown text={block.text} streaming={Boolean(streaming)} replySources={replySources} />
+              <ChatMarkdown text={block.text} streaming={Boolean(streaming)} replySources={replySources} messageId={messageId} taskId={taskId} />
             </Suspense>
           )}
         </div>

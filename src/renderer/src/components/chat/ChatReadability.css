@@ -107,3 +107,99 @@
 .chat-mermaid { margin: .7em 0; }
 .chat-mermaid img { display: block; max-width: 100%; height: auto; margin-inline: auto; border-radius: 6px; background: #fafafa; }
 .chat-mermaid summary { cursor: pointer; color: var(--fg-secondary); font-size: 12px; }
+
+/* ---------- Markdown 可读性增强 ---------- */
+.md-chat h2 {
+  margin: 1.35em 0 .55em;
+  padding-bottom: .28em;
+  border-bottom: 1px solid var(--border-default);
+  line-height: 1.35;
+}
+.md-chat h3 { margin: 1.1em 0 .42em; line-height: 1.4; }
+.md-chat :is(h2, h3):first-child { margin-top: .2em; }
+
+.md-chat li > :is(ul, ol) {
+  margin: .22em 0 .22em .2em;
+  padding-left: .9em;
+  border-left: 1px solid var(--border-default);
+}
+
+.md-chat .blockquote-node {
+  margin: .65em 0;
+  padding: 6px 12px;
+  border-left: 3px solid var(--border-default);
+  border-radius: 0 6px 6px 0;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+.md-chat .blockquote-node > .markstream-react > .node-slot:first-child { margin-top: 0; }
+.md-chat .blockquote-node > .markstream-react > .node-slot:last-child { margin-bottom: 0; }
+.chat-alert-body .blockquote-node {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+}
+
+.md-chat details {
+  margin: .55em 0;
+  padding: 4px 9px;
+  border: 1px solid var(--border-default);
+  border-radius: 7px;
+  background: var(--bg-elevated);
+}
+.md-chat summary { cursor: pointer; color: var(--text-secondary); font-size: .92em; }
+.md-chat details[open] > summary { margin-bottom: 4px; color: var(--text-primary); }
+.md-chat .chat-json-tree details {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.md-chat .chat-json-tree summary { color: var(--text-secondary); font-size: inherit; }
+
+.md-chat kbd {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid var(--border-default);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: .84em;
+  line-height: 1.5;
+}
+
+.chat-math-block { position: relative; margin: .7em 0; }
+.chat-math-scroll {
+  overflow-x: auto;
+  padding: 6px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+}
+.chat-math-scroll .katex-display { margin: .4em 0; overflow-x: auto; overflow-y: hidden; }
+.chat-math-copy {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--border-default);
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity .12s;
+}
+.chat-math-block:hover .chat-math-copy, .chat-math-copy:focus-visible { opacity: 1; }
+.chat-math-copy:hover { color: var(--text-primary); background: var(--bg-hover); }

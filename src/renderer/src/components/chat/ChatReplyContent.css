@@ -185,3 +185,153 @@
 .chat-reply-compare-cell { border-left: 1px solid var(--border-default); }
 .chat-reply-compare-label.is-highlight,
 .chat-reply-compare-cell.is-highlight { background: var(--bg-hover); }
+
+/* ---------- 增强表格、任务清单、代码块与行内轻徽标 ---------- */
+.chat-md-table-wrap {
+  position: relative;
+  margin: .75em 0;
+  border: 1px solid var(--border-default);
+  border-radius: 9px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  max-width: 100%;
+}
+.chat-md-table-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 5px 8px 5px 11px;
+  border-bottom: 1px solid var(--border-default);
+}
+.chat-md-table-title { color: var(--text-secondary); font-size: 12px; font-weight: 600; }
+.chat-md-table-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; margin-inline-start: auto; }
+.chat-md-table-filter {
+  width: 108px;
+  padding: 2px 6px;
+  border: 1px solid var(--border-default);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+}
+.chat-md-table-scroll { position: relative; overflow-x: auto; overscroll-behavior-x: contain; }
+.chat-md-table-scroll::after {
+  content: "";
+  position: sticky;
+  right: 0;
+  top: 0;
+  float: right;
+  width: 14px;
+  height: 100%;
+  margin-left: -14px;
+  pointer-events: none;
+  background: linear-gradient(to left, var(--bg-elevated), transparent);
+}
+.md .chat-md-table { display: table; width: 100%; margin: 0; border-collapse: collapse; font-size: 13px; }
+.chat-md-table th { padding: 0; border-bottom: 1px solid var(--border-default); }
+.chat-md-table th button {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.chat-md-table th button:hover { background: var(--bg-hover); }
+.chat-md-table th span { color: var(--text-secondary); font-weight: 400; }
+.chat-md-table td { padding: 6px 10px; border-top: 1px solid var(--border-default); vertical-align: top; overflow-wrap: anywhere; }
+.chat-md-table tbody tr:first-child td { border-top: 0; }
+.chat-md-table th.is-numeric button, .chat-md-table td.chat-md-table-num { justify-content: flex-end; text-align: end; font-variant-numeric: tabular-nums; }
+.chat-md-table td.chat-md-table-num { text-align: end; white-space: nowrap; }
+.chat-md-table-empty { color: var(--text-secondary); text-align: center; }
+.chat-md-table-chart { padding: 8px; }
+.chat-md-table-chart .chat-reply-chart { margin: 0; border: 0; }
+.chat-csv-table .chat-md-table-wrap { margin: 0; border: 0; border-radius: 0; background: transparent; }
+
+.chat-task-list-wrap { margin: .55em 0; }
+.chat-task-list { list-style: none; padding-left: 0 !important; margin: 0 !important; }
+.chat-task-list > li { padding-left: 0; }
+.chat-task-list .chat-task-checkbox {
+  width: 14px;
+  height: 14px;
+  margin: 0 .35em 0 0;
+  vertical-align: -2px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.chat-task-list :is(li):has(.chat-task-checkbox:checked) { color: var(--text-secondary); }
+.chat-task-list :is(li):has(.chat-task-checkbox:checked) > * { opacity: .78; }
+.chat-task-list-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-top: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.chat-task-list-error { color: var(--danger); }
+
+.chat-inline-color-wrap { display: inline-flex; align-items: center; gap: 4px; }
+.chat-inline-color {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  flex: 0 0 auto;
+  border: 1px solid var(--border-default);
+  border-radius: 50%;
+}
+.chat-status-badge {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid var(--border-default);
+  border-radius: 4px;
+  font: inherit;
+  font-size: .82em;
+  font-weight: 600;
+  letter-spacing: .02em;
+  line-height: 1.55;
+}
+.chat-status-badge.is-pass { color: var(--success); border-color: color-mix(in srgb, var(--success) 45%, var(--border-default)); background: var(--success-bg); }
+.chat-status-badge.is-fail { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--border-default)); background: var(--danger-bg); }
+.chat-status-badge.is-warn { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, var(--border-default)); background: var(--warning-bg); }
+.chat-status-badge.is-todo { color: var(--text-secondary); background: var(--bg-hover); }
+
+.chat-code-colored { margin: 0; overflow-x: auto; }
+.chat-code-line { display: inline-block; min-width: 100%; padding-inline: 4px; box-sizing: border-box; }
+.chat-code-line.is-add { background: color-mix(in srgb, var(--success) 13%, transparent); color: var(--success); }
+.chat-code-line.is-delete { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
+.chat-code-line.is-hunk { background: var(--bg-hover); color: var(--accent); }
+.chat-code-line.is-meta { color: var(--text-secondary); }
+.chat-code-line.is-error { color: var(--danger); }
+.chat-code-line.is-warn { color: var(--warning); }
+.chat-code-line.is-command { color: var(--accent); }
+.chat-code-line.is-context { color: var(--text-primary); }
+
+.chat-json-tree { padding: 8px 10px; overflow-x: auto; font-family: var(--font-mono); font-size: var(--font-code-size); line-height: 1.55; }
+.chat-json-branch details { margin: 0; }
+.chat-json-branch summary { cursor: pointer; color: var(--text-secondary); white-space: nowrap; }
+.chat-json-children { margin-left: 14px; padding-left: 10px; border-left: 1px solid var(--border-default); }
+.chat-json-leaf { white-space: nowrap; }
+.chat-json-key { color: var(--text-secondary); }
+.chat-json-punct, .chat-json-count { color: var(--text-secondary); }
+.chat-json-count { margin-inline: 4px; font-size: 11px; }
+.chat-json-value.is-string { color: var(--success); }
+.chat-json-value.is-number { color: var(--accent); }
+.chat-json-value.is-boolean { color: var(--warning); }
+.chat-json-value.is-null { color: var(--text-secondary); font-style: italic; }
+.chat-json-more { color: var(--text-secondary); font-size: 12px; padding-left: 14px; }

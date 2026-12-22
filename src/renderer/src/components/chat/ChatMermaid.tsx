@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { isChatMermaid, renderMermaidImage } from "@/lib/mermaidImage";
+import ChatReadingDialog from "./ChatReadingDialog";
 
 export default function ChatMermaid({ code, loading }: { code: string; loading?: boolean }) {
   const [rendered, setRendered] = useState<{ code: string; url?: string }>();
   const [undecodable, setUndecodable] = useState(false);
+  const [reading, setReading] = useState(false);
   const supported = !loading && isChatMermaid(code);
   useEffect(() => {
     setUndecodable(false);
@@ -19,7 +21,13 @@ export default function ChatMermaid({ code, loading }: { code: string; loading?:
     <pre><code>{code}</code></pre>
   </div>;
   return <figure className="chat-mermaid">
-    <img src={url} alt="Mermaid 图" onError={() => setUndecodable(true)} />
+    <img src={url} alt="Mermaid 图" role="button" tabIndex={0} style={{ cursor: "zoom-in" }}
+      onClick={() => setReading(true)}
+      onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setReading(true); } }}
+      onError={() => setUndecodable(true)} />
     <details><summary>查看图示源码</summary><pre><code>{code}</code></pre></details>
+    {reading && <ChatReadingDialog title="Mermaid 图" onClose={() => setReading(false)}>
+      <img className="chat-gallery-image" src={url} alt="Mermaid 图" />
+    </ChatReadingDialog>}
   </figure>;
 }
