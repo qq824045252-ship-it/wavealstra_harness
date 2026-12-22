@@ -485,7 +485,8 @@ function ChatCodeBlockNode(props: NodeComponentProps<MarkstreamCodeBlockNode>): 
     if (!block) return null;
     if (block.kind === "table") return <ChatReplyTable data={block.data} />;
     if (block.kind === "chart") return <ChatReplyChart data={block.data} />;
-    if (block.kind === "actions") return <ChatReplyActions data={block.data} blockId={replyBlockId(language, props.node.code ?? "")} />;
+    if (block.kind === "actions") return <ChatReplyActions data={block.data}
+      blockId={`${reply?.taskId ?? ""}:${reply?.messageId ?? ""}:${String(props.indexKey ?? "")}:${replyBlockId(language, props.node.code ?? "")}`} />;
     if (block.kind === "metrics") return <ChatReplyMetrics data={block.data} />;
     return <ChatReplyCompare data={block.data} />;
   }
