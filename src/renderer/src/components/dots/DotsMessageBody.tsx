@@ -21,9 +21,8 @@ interface Props {
  */
 export function DotsMessageBody({ text, streaming, replySources, resolveTaskFiles }: Props): React.JSX.Element {
   const parsed = useMemo(() => (hasDotsCardMarker(text) ? extractDotsCardFromMarkdown(text) : null), [text]);
-  if (parsed?.card) return <DotsResidentCard card={parsed.card} />;
   const markdown = parsed ? parsed.cleanMarkdown : text;
-  return (
+  const markdownBody = markdown ? (
     <Suspense fallback={<span className="md-chat-fallback">{markdown}</span>}>
       <ChatMarkdown
         text={markdown}
@@ -32,5 +31,13 @@ export function DotsMessageBody({ text, streaming, replySources, resolveTaskFile
         {...(resolveTaskFiles === undefined ? {} : { resolveTaskFiles })}
       />
     </Suspense>
-  );
+  ) : null;
+  if (parsed?.card) {
+    // 任务派发卡是回执摘要，模型写的说明正文还要留在卡片下方。
+    if (parsed.card.kind === "task_dispatch" && markdownBody) {
+      return <><DotsResidentCard card={parsed.card} />{markdownBody}</>;
+    }
+    return <DotsResidentCard card={parsed.card} />;
+  }
+  return <>{markdownBody}</>;
 }

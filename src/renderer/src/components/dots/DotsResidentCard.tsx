@@ -7,48 +7,20 @@ import type {
   DotsGitHubCardData,
   DotsResidentCard as DotsResidentCardData,
   DotsRssCardData,
+  DotsTaskDispatchCardData,
+  DotsTodoCardData,
   DotsWeatherCardData,
   DotsWeatherCondition,
   DotsWorkspaceHygieneCardData,
 } from "@shared/dots-resident-card";
-import { sendCardPrompt } from "@/lib/sendCardPrompt";
 
 interface Props {
   card: DotsResidentCardData;
-  /** 外部注入的「发一条对话指令」实现；默认直接进当前对话。 */
+  /** 外部注入的「发一条对话指令」实现；保留兼容，卡片底部动作已移除。 */
   onSendPrompt?: (text: string) => void;
 }
 
 const DEFAULT_WEATHER_AXIS = ["现在", "+6h", "+12h", "+18h", "+24h"];
-
-function defaultSendPrompt(text: string): void {
-  void sendCardPrompt(text, { sourceKey: "dots-resident" });
-}
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // 退回下面的同步兜底
-  }
-  try {
-    const area = document.createElement("textarea");
-    area.value = text;
-    area.setAttribute("readonly", "");
-    area.style.position = "fixed";
-    area.style.opacity = "0";
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(area);
-    return ok;
-  } catch {
-    return false;
-  }
-}
 
 /** 天气卡背景：晴天光晕、阴天飘云、雨天/雷雨斜线、雪天慢速雪点，都是 Canvas 2D 轻量绘制。 */
 function WeatherCanvasBg({ condition }: { condition: DotsWeatherCondition }): React.JSX.Element {
@@ -167,7 +139,7 @@ function WeatherCanvasBg({ condition }: { condition: DotsWeatherCondition }): Re
   return <canvas ref={canvasRef} className="drc-canvas-bg" aria-hidden="true" />;
 }
 
-function WeatherCard({ data, send }: { data: DotsWeatherCardData; send: (text: string) => void }): React.JSX.Element {
+function WeatherCard({ data }: { data: DotsWeatherCardData }): React.JSX.Element {
   const chart = useMemo(() => {
     const pts = data.hourlyTempsC.length >= 2 ? data.hourlyTempsC : [data.tempC, data.tempC];
     const min = Math.min(...pts) - 1;
@@ -240,39 +212,11 @@ function WeatherCard({ data, send }: { data: DotsWeatherCardData; send: (text: s
       </div>
 
       {data.suggestion && <div className="drc-temp-sub">{data.suggestion}</div>}
-
-      <div className="drc-actions">
-        <button
-          type="button"
-          className="drc-btn primary"
-          onClick={() => send(`查看${data.city}未来 24 小时逐时天气与出行建议`)}
-        >
-          未来 24h 详情
-        </button>
-        <button
-          type="button"
-          className="drc-btn"
-          onClick={() =>
-            send(`根据${data.city}当前天气（${data.conditionLabel} ${Math.round(data.tempC)}°C）给一条穿衣与通勤建议`)
-          }
-        >
-          出行建议
-        </button>
-      </div>
     </div>
   );
 }
 
-function GitHubCard({ data, send }: { data: DotsGitHubCardData; send: (text: string) => void }): React.JSX.Element {
-  const [copied, setCopied] = useState(false);
-  const onCopy = async (): Promise<void> => {
-    if (!data.recheckCommand) return;
-    if (await copyText(data.recheckCommand)) {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    }
-  };
-
+function GitHubCard({ data }: { data: DotsGitHubCardData }): React.JSX.Element {
   return (
     <div className="drc-card" data-resident-kind="github">
       <div className="drc-header">
@@ -303,41 +247,15 @@ function GitHubCard({ data, send }: { data: DotsGitHubCardData; send: (text: str
           </div>
         ))}
       </div>
-
-      <div className="drc-actions">
-        <button
-          type="button"
-          className="drc-btn primary"
-          onClick={() => send(`帮我排查 ${data.repo} 最近的 GitHub 动态与失败项`)}
-        >
-          排查失败项
-        </button>
-        {data.recheckCommand && (
-          <button type="button" className="drc-btn" onClick={() => void onCopy()}>
-            {copied ? "已复制命令" : "复制复检命令"}
-          </button>
-        )}
-      </div>
     </div>
   );
 }
 
 function WorkspaceHygieneCard({
   data,
-  send,
 }: {
   data: DotsWorkspaceHygieneCardData;
-  send: (text: string) => void;
 }): React.JSX.Element {
-  const [copied, setCopied] = useState(false);
-  const onCopy = async (): Promise<void> => {
-    if (!data.cleanupCommand) return;
-    if (await copyText(data.cleanupCommand)) {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    }
-  };
-
   return (
     <div className="drc-card" data-resident-kind="workspace_hygiene">
       <div className="drc-header">
@@ -367,28 +285,22 @@ function WorkspaceHygieneCard({
           </div>
         ))}
       </div>
-
-      <div className="drc-actions">
-        <button
-          type="button"
-          className="drc-btn primary"
-          onClick={() => send(`帮我整理工作区 ${data.repoName}（分支 ${data.branch}）的卫生问题`)}
-        >
-          给出清理方案
-        </button>
-        {data.cleanupCommand && (
-          <button type="button" className="drc-btn" onClick={() => void onCopy()}>
-            {copied ? "已复制命令" : "复制命令"}
-          </button>
-        )}
-      </div>
     </div>
   );
 }
 
-function RssCard({ data, send }: { data: DotsRssCardData; send: (text: string) => void }): React.JSX.Element {
+function RssCard({ data }: { data: DotsRssCardData }): React.JSX.Element {
+  const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
+  const toggle = (index: number): void => {
+    setExpanded(previous => {
+      const next = new Set(previous);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
+  };
   return (
-    <div className="drc-card" data-resident-kind="rss">
+    <div className="drc-card is-rss" data-resident-kind="rss">
       <div className="drc-header">
         <div className="drc-title-group">
           <span className="drc-dot" />
@@ -398,35 +310,33 @@ function RssCard({ data, send }: { data: DotsRssCardData; send: (text: string) =
       </div>
 
       <div className="drc-list">
-        {data.entries.slice(0, 6).map((entry, idx) => (
-          <div key={`${entry.url}-${idx}`} className="drc-row">
-            <div className="drc-row-left">
-              <div style={{ minWidth: 0 }}>
-                <div className="drc-row-title">{entry.title}</div>
-                <div className="drc-row-sub">
-                  {entry.source}
-                  {entry.publishedLabel ? ` · ${entry.publishedLabel}` : ""}
-                  {entry.summary ? ` — ${entry.summary}` : ""}
+        {data.entries.map((entry, idx) => {
+          const open = expanded.has(idx);
+          return (
+            <div key={`${entry.url}-${idx}`} className={`drc-row drc-rss-row${open ? " is-expanded" : ""}`}>
+              <div className="drc-row-left">
+                <div style={{ minWidth: 0 }}>
+                  <div className="drc-row-title">{entry.title}</div>
+                  <div className="drc-row-sub">
+                    {entry.source}
+                    {entry.publishedLabel ? ` · ${entry.publishedLabel}` : ""}
+                    {entry.summary ? ` — ${entry.summary}` : ""}
+                  </div>
                 </div>
               </div>
+              <div className="drc-row-actions">
+                <button type="button" className="drc-link drc-expand-btn" aria-expanded={open} onClick={() => toggle(idx)}>
+                  {open ? "收起" : "展开"}
+                </button>
+                {entry.url && (
+                  <a className="drc-link" href={entry.url} target="_blank" rel="noreferrer">
+                    阅读
+                  </a>
+                )}
+              </div>
             </div>
-            {entry.url && (
-              <a className="drc-link" href={entry.url} target="_blank" rel="noreferrer">
-                阅读
-              </a>
-            )}
-          </div>
-        ))}
-      </div>
-
-      <div className="drc-actions">
-        <button
-          type="button"
-          className="drc-btn primary"
-          onClick={() => send("把刚才这批 RSS 新内容提炼成 3 条关键结论")}
-        >
-          提炼重点
-        </button>
+          );
+        })}
       </div>
     </div>
   );
@@ -434,10 +344,8 @@ function RssCard({ data, send }: { data: DotsRssCardData; send: (text: string) =
 
 function ExpiryLedgerCard({
   data,
-  send,
 }: {
   data: DotsExpiryLedgerCardData;
-  send: (text: string) => void;
 }): React.JSX.Element {
   return (
     <div className="drc-card" data-resident-kind="expiry_ledger">
@@ -471,21 +379,11 @@ function ExpiryLedgerCard({
           );
         })}
       </div>
-
-      <div className="drc-actions">
-        <button
-          type="button"
-          className="drc-btn primary"
-          onClick={() => send("帮我汇总当前临近到期的台账项并列出续费优先级")}
-        >
-          续费优先级
-        </button>
-      </div>
     </div>
   );
 }
 
-function FocusStatsCard({ data, send }: { data: DotsFocusStatsCardData; send: (text: string) => void }): React.JSX.Element {
+function FocusStatsCard({ data }: { data: DotsFocusStatsCardData }): React.JSX.Element {
   const maxMin = Math.max(1, ...data.categories.map((c) => c.minutes));
   const hours = Math.floor(data.totalMinutes / 60);
   const mins = data.totalMinutes % 60;
@@ -521,29 +419,13 @@ function FocusStatsCard({ data, send }: { data: DotsFocusStatsCardData; send: (t
           ))}
         </div>
       )}
-
-      <div className="drc-actions">
-        <button
-          type="button"
-          className="drc-btn"
-          onClick={() =>
-            send(`基于 ${data.dayLabel} 的专注统计（共 ${data.totalMinutes} 分钟），给我一条明天的时间分配建议`)
-          }
-        >
-          明日节奏建议
-        </button>
-      </div>
     </div>
   );
 }
 
-function BriefingCard({ data, send }: { data: DotsBriefingCardData; send: (text: string) => void }): React.JSX.Element {
-  // 卡片要替正文承担「看得全」：默认展开，收起时仍保留 highlights。
-  const [expanded, setExpanded] = useState(data.sections.length > 0);
-  const [read, setRead] = useState(false);
-
+function BriefingCard({ data }: { data: DotsBriefingCardData }): React.JSX.Element {
   return (
-    <div className={`drc-card ${read ? "drc-done" : ""}`} data-resident-kind="briefing">
+    <div className="drc-card" data-resident-kind="briefing">
       <div className="drc-header">
         <div className="drc-title-group">
           <span className="drc-dot" />
@@ -560,58 +442,92 @@ function BriefingCard({ data, send }: { data: DotsBriefingCardData; send: (text:
             ))}
           </ul>
         )}
-        {expanded &&
-          data.sections.map((section) => (
-            <div key={section.heading} className="drc-brief-section">
-              <div className="drc-brief-heading">{section.heading}</div>
-              <ul className="drc-brief-list">
-                {section.lines.map((line, idx) => (
-                  <li key={idx}>{line}</li>
-                ))}
-              </ul>
-            </div>
-          ))}
-      </div>
-
-      <div className="drc-actions">
-        {data.sections.length > 0 && (
-          <button type="button" className="drc-btn primary" onClick={() => setExpanded((v) => !v)}>
-            {expanded ? "收起详情" : "展开全部"}
-          </button>
-        )}
-        <button type="button" className="drc-btn" onClick={() => setRead((v) => !v)}>
-          {read ? "取消已读" : "标记已读"}
-        </button>
-        <button
-          type="button"
-          className="drc-btn"
-          onClick={() =>
-            send(`基于今天的${data.period === "morning" ? "早报" : "晚间复盘"}，帮我排一下接下来 3 件最优先的事`)
-          }
-        >
-          排优先级
-        </button>
+        {data.sections.map((section) => (
+          <div key={section.heading} className="drc-brief-section">
+            <div className="drc-brief-heading">{section.heading}</div>
+            <ul className="drc-brief-list">
+              {section.lines.map((line, idx) => (
+                <li key={idx}>{line}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
       </div>
     </div>
   );
 }
 
-export function DotsResidentCard({ card, onSendPrompt }: Props): React.JSX.Element {
-  const send = onSendPrompt ?? defaultSendPrompt;
+function TodoCard({ data }: { data: DotsTodoCardData }): React.JSX.Element {
+  const meta = [
+    data.sourceLabel,
+    data.mergedCount && data.mergedCount > 1 ? `合 ${data.mergedCount} 条` : "",
+    data.dueLabel ? `截止 ${data.dueLabel}` : "",
+  ].filter(Boolean).join(" · ");
+  return (
+    <div className="drc-card is-todo" data-resident-kind="todo" data-source={data.sourceKind}>
+      <div className="drc-header">
+        <div className="drc-title-group">
+          <span className="drc-dot" />
+          <span className="drc-title">待办 · 还没看</span>
+        </div>
+        {meta && <span className="drc-meta">{meta}</span>}
+      </div>
+      <div className="drc-todo-lead">你还有 1 件自己推送的待办没看：</div>
+      <div className="drc-todo-title">{data.title}</div>
+      {data.body && <div className="drc-todo-body">{data.body}</div>}
+      {data.hint && <div className="drc-todo-hint">{data.hint}</div>}
+    </div>
+  );
+}
+
+function TaskDispatchCard({ data }: { data: DotsTaskDispatchCardData }): React.JSX.Element {
+  return (
+    <div className="drc-card is-task-dispatch" data-resident-kind="task_dispatch">
+      <div className="drc-header">
+        <div className="drc-title-group">
+          <span className="drc-dot" />
+          <span className="drc-title">任务派发 · {data.workspace}</span>
+        </div>
+        <span className="drc-meta">{data.tracked ? "已加入任务追踪" : "已派发"}</span>
+      </div>
+      <div className="drc-dispatch-lead">
+        任务已派发到「{data.workspace}」空间{data.tracked ? "，并加入了任务追踪" : ""}。
+      </div>
+      <div className="drc-list">
+        <div className="drc-row">
+          <div className="drc-row-left">
+            <span className="drc-status-dot ok" />
+            <div style={{ minWidth: 0 }}>
+              <div className="drc-row-title">{data.title}</div>
+              {data.path && <div className="drc-row-sub">{data.path}</div>}
+            </div>
+          </div>
+          <span className="drc-pill ok">已派发</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function DotsResidentCard({ card }: Props): React.JSX.Element {
   switch (card.kind) {
     case "weather":
-      return <WeatherCard data={card} send={send} />;
+      return <WeatherCard data={card} />;
     case "github":
-      return <GitHubCard data={card} send={send} />;
+      return <GitHubCard data={card} />;
     case "workspace_hygiene":
-      return <WorkspaceHygieneCard data={card} send={send} />;
+      return <WorkspaceHygieneCard data={card} />;
     case "rss":
-      return <RssCard data={card} send={send} />;
+      return <RssCard data={card} />;
     case "expiry_ledger":
-      return <ExpiryLedgerCard data={card} send={send} />;
+      return <ExpiryLedgerCard data={card} />;
     case "focus_stats":
-      return <FocusStatsCard data={card} send={send} />;
+      return <FocusStatsCard data={card} />;
     case "briefing":
-      return <BriefingCard data={card} send={send} />;
+      return <BriefingCard data={card} />;
+    case "todo":
+      return <TodoCard data={card} />;
+    case "task_dispatch":
+      return <TaskDispatchCard data={card} />;
   }
 }

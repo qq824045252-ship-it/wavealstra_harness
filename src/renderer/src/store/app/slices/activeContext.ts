@@ -1,4 +1,5 @@
 import type { ConversationBranchInfoDto } from "../../../../../shared/conversation-branch";
+import { DEFAULT_DOTS_AVATAR, type DotsAvatarPresetId } from "../../../../../shared/dots-avatar";
 import { defaultModePresetId } from "../../../../../shared/mode-profile";
 import { DOTS_TASK_ID } from "../../../../../shared/dots";
 import type { PermissionMode, WelcomeMode } from "../../../types";
@@ -15,6 +16,7 @@ export interface ActiveContextState {
   branchError: { taskId: string; message: string } | null;
   activeModelId: string;
   dotsModelId: string | null;
+  dotsAvatar: DotsAvatarPresetId;
   dotsFollowModelId: string;
   dotsModelError: string | null;
   modelExplicit: boolean;
@@ -45,6 +47,7 @@ export function createActiveContextState(): ActiveContextState {
     branchError: null,
     activeModelId: "",
     dotsModelId: null,
+    dotsAvatar: DEFAULT_DOTS_AVATAR,
     dotsFollowModelId: "",
     dotsModelError: null,
     modelExplicit: false,

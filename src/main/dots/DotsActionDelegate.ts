@@ -275,7 +275,9 @@ export class DotsActionDelegate extends DotsActionHost {
       ...location,
       message: "普通任务的持久受理尚未确认。继续核对同一操作后才能报告交办成功。" };
     this.deferred.accepted(operationId);
-    return { ...this.summary(fresh), operationId, queued: result.queued, receipt: result.receipt, ...location };
+    const spaceName = fresh.spaceId ? this.db.getSpace(fresh.spaceId)?.name : undefined;
+    return { ...this.summary(fresh), operationId, queued: result.queued, receipt: result.receipt, ...location,
+      ...(spaceName ? { spaceName } : {}) };
   }
 
   async execute(caller: string, source: string | undefined, input: DotsActionInput, originalText?: string, origin?:DotsReplyOrigin, receivedAt?: number, foreground?: {

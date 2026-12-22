@@ -252,11 +252,16 @@ console.log("== 5) 自检只读（dry-run 无副作用） ==");
       () => ({ rss: [feed] as never, dream: { enabled: false, tags: [], schedule: { mode: "daily", time: "09:00" } } as never, paused: false }),
       () => { deliveries += 1; throw new Error("自检不应投递通知"); },
       async () => [], async (_tag, items) => items, () => 0,
-      async () => ({ entries: [{ id: "1", title: "真实标题", url: "https://example.com/1", summary: "摘要" }] }),
+      async () => ({ entries: Array.from({ length: 10 }, (_, index) => ({ id: String(index),
+        title: index === 0 ? "真实标题" : `条目 ${index}`, url: `https://example.com/${index}`,
+        summary: index === 0 ? "完整摘要段落".repeat(60) : "摘要" })) }),
       () => Date.parse("2026-12-05T08:05:00+08:00"), () => 0.5);
     const registry = new DotsResidentRegistry({ settings: () => ({}), google: { read: async () => ({ accounts: [] }) } as never, discovery });
     const result = await registry.test({ capabilityId: "rss" });
     check("自检拿到真实条目", result.status === "pass" && result.samples[0]?.title === "真实标题");
+    const rssCard = result.card?.kind === "rss" ? result.card : undefined;
+    check("RSS 读取卡片保留全部条目与完整摘要", rssCard?.entries.length === 10
+      && rssCard?.entries[0]?.summary === "完整摘要段落".repeat(60) && rssCard?.entries[9]?.title === "条目 9");
     check("自检不投递通知", deliveries === 0);
     check("自检不写 RSS 游标/状态文件", readdirSync(root).length === 0);
   } finally {

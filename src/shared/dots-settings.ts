@@ -1,4 +1,5 @@
 import { resolveDotsMemoryLimits, type DotsMemoryLimits } from "./dots-limits";
+import { normalizeDotsAvatar, type DotsAvatarPresetId } from "./dots-avatar";
 import { normalizeDotsGoogleRules, type DotsGoogleRules } from "./dots-google";
 import { normalizeDreamSettings, normalizeRssSubscriptions, type DreamSettings, type RssSubscription } from "./dots-discovery";
 import {
@@ -103,6 +104,8 @@ export const dotsOperations = {
 export type DotsOperation = keyof typeof dotsOperations;
 export interface DotsSettings extends Record<DotsCapability, boolean> {
   modelId: string | null;
+  /** Dots 图标：经典 π 徽标或 Bloub 头像预设。 */
+  avatar: DotsAvatarPresetId;
   workspaceRoot?: string | null;
   memoryMode: "readWrite" | "readOnly" | "off";
   memoryLimits: DotsMemoryLimits;
@@ -185,6 +188,7 @@ export function normalizeDotsSettings(value: unknown, fallback?: DotsSettings): 
     focusPulse: normalizeDotsFocusPulse(input.focusPulse ?? fallback?.focusPulse, fallback?.focusPulse),
     dailyBriefing: normalizeDotsDailyBriefing(input.dailyBriefing ?? fallback?.dailyBriefing, fallback?.dailyBriefing),
     modelId: input.modelId === null ? null : typeof input.modelId === "string" ? input.modelId.trim() || null : fallback?.modelId ?? null,
+    avatar: normalizeDotsAvatar(input.avatar, fallback?.avatar),
     workspaceRoot: input.workspaceRoot === null ? null : typeof input.workspaceRoot === "string" ? input.workspaceRoot.trim() || null : fallback?.workspaceRoot ?? null,
     memoryMode: ["readWrite", "readOnly", "off"].includes(memoryMode) ? memoryMode : "readWrite",
     memoryLimits: resolveDotsMemoryLimits(input.memoryLimits, fallback?.memoryLimits),

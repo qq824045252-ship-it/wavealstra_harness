@@ -8,7 +8,7 @@ export interface RssValidators { etag?: string; modified?: string }
 export type RssResponse = RssValidators & { entries?: RssEntry[] };
 
 const feedLimit = 1024 * 1024;
-const summaryLimit = 500;
+const summaryLimit = 4000;
 const titleLimit = 180;
 /** Fallback headline taken from the summary when a feed ships no <title> of its own. */
 const fallbackTitleLimit = 120;

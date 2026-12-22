@@ -169,6 +169,7 @@ set({
   models: mappedModels,
   activeModelId: selected ? current.activeModelId : defaultModelId,
   dotsModelId: resolveDotsPreferences(appSettings?.dotsSettings).modelId,
+  dotsAvatar: resolveDotsPreferences(appSettings?.dotsSettings).avatar,
   dotsFollowModelId: appSettings?.defaultModelId ?? "",
   defaultModelId,
   modelPreferences: appSettings?.modelPreferences ?? {},

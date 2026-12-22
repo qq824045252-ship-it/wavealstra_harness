@@ -15,7 +15,7 @@ import type { DotsResidentSourceId } from "../../shared/dots-settings";
 export const dotsResidentAnswers: Record<DotsResidentSourceId, { label: string; focus: string }> = {
   gmail: { label: "Gmail", focus: "默认先说谁发的、什么事、要不要回，按时间从新到旧。" },
   calendar: { label: "Google 日历", focus: "默认先说下一场几点、和谁、要准备什么，其余按时间排。" },
-  rss: { label: "RSS 订阅", focus: "默认先说哪条值得点开、新在哪；标题、来源、发布时间和简明摘要都可以给，整段全文才省略。" },
+  rss: { label: "RSS 订阅", focus: "内容直接来自订阅源，直接搬过来即可：默认先说哪条值得点开、新在哪；回答末尾原样带上回执里的 rss 卡片标记（卡片就是全部条目与摘要），不要改写卡片，也不要自己另写摘要；只有用户指名订阅时才传 subscription。即使上下文里已有早报链接，也必须先用本工具读取，禁止改用 dots_web_fetch 抓取或自己总结。" },
   dream: { label: "Dream 探索", focus: "默认先说这轮发现什么、为什么值得看，没有新内容就直说。" },
   weather: { label: "天气", focus: "默认先说气温、体感、降水概率和要不要带伞；用户要看细节时，24 小时里的降温/降雨峰值、湿度与阵风都可以给。" },
   usage: { label: "模型用量", focus: "默认先说今天花了多少、占预算几成，正常一句带过，超限才展开明细。" },

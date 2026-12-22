@@ -309,40 +309,11 @@
   padding-left: 16px;
 }
 
-.drc-actions {
-  position: relative;
-  z-index: 1;
+.drc-row-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.drc-btn {
-  appearance: none;
-  border: 1px solid var(--drc-border);
-  background: var(--drc-input);
-  color: var(--drc-fg);
-  border-radius: 8px;
-  padding: 5px 11px;
-  font-size: 12px;
-  cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease;
-}
-
-.drc-btn:hover {
-  background: var(--drc-bg-hover);
-  border-color: var(--drc-accent);
-}
-
-.drc-btn.primary {
-  background: var(--drc-accent);
-  color: var(--drc-accent-fg);
-  border-color: transparent;
-  font-weight: 500;
-}
-
-.drc-btn.primary:hover {
-  background: var(--drc-accent-strong);
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
 }
 
 .drc-link {
@@ -356,6 +327,112 @@
   text-decoration: underline;
 }
 
-.drc-done {
-  opacity: 0.72;
+.drc-expand-btn {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.drc-row.is-expanded {
+  align-items: flex-start;
+}
+
+.drc-row.is-expanded .drc-row-title,
+.drc-row.is-expanded .drc-row-sub {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+/* RSS 大卡片：完整承载订阅源读到的全部条目与摘要，不再压成单行小条目。 */
+.drc-card.is-rss {
+  padding: 16px 18px;
+}
+
+.drc-rss-row {
+  align-items: flex-start;
+}
+
+.drc-rss-row .drc-row-left > div {
+  flex: 1;
+}
+
+.drc-rss-row .drc-row-title {
+  font-size: 13.5px;
+  line-height: 1.45;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.drc-rss-row .drc-row-sub {
+  margin-top: 2px;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.drc-rss-row.is-expanded .drc-row-sub {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+
+/* 待办跟催卡：正文就是待办本身的内容，不重新归纳。 */
+.drc-todo-lead,
+.drc-dispatch-lead {
+  position: relative;
+  z-index: 1;
+  font-size: 12px;
+  color: var(--drc-fg-sec);
+  margin-bottom: 6px;
+}
+
+.drc-todo-title {
+  position: relative;
+  z-index: 1;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--drc-fg);
+  overflow-wrap: anywhere;
+}
+
+.drc-todo-body {
+  position: relative;
+  z-index: 1;
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--drc-fg-sec);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.drc-todo-hint {
+  position: relative;
+  z-index: 1;
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--drc-fg-muted);
+}
+
+/* 任务派发回执卡 */
+.drc-card.is-task-dispatch .drc-list {
+  margin-bottom: 0;
+}
+
+.drc-card.is-task-dispatch .drc-row-title {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
 }

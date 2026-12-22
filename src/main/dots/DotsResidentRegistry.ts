@@ -91,8 +91,8 @@ function accountOf(targetId: string | undefined): readonly DotsGoogleAccount[] {
   return targetId === "personal" || targetId === "company" ? [targetId] : [];
 }
 
-function clean(value: unknown, fallback: string): string {
-  return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 240) || fallback : fallback;
+function clean(value: unknown, fallback: string, max = 240): string {
+  return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, max) || fallback : fallback;
 }
 
 /**
@@ -272,8 +272,8 @@ export class DotsResidentRegistry {
         const name = feeds.find(feed => (feed.items ?? []).some(row => row.title === item.title))?.name ?? feeds[0]?.name ?? "RSS";
         return url ? [{ title: clean(item.title, "无标题"), source: name, url,
           ...(item.publishedAt ? { publishedLabel: publishedLabel(item.publishedAt) } : {}),
-          ...(item.summary ? { summary: clean(item.summary, "").slice(0, 160) } : {}) }] : [];
-      }).slice(0, 6);
+          ...(item.summary ? { summary: clean(item.summary, "", 4000) } : {}) }] : [];
+      });
       return {
         status: failed ? "fail" : titled.length ? "pass" : "warn",
         summary: failed

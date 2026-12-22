@@ -1,5 +1,5 @@
 /**
- * Dots 常驻卡片渲染：7 种负载各自的可见内容与按钮回传。
+ * Dots 固定卡片渲染：常驻 7 种负载 + 待办跟催 + 任务派发。
  *
  * 只渲染组件，不启动应用；`onSendPrompt` 注入替身，避免真的发消息。
  */
@@ -74,6 +74,15 @@ const rss: CardData = { kind: "rss", totalNew: 5, entries: [
 mount(rss);
 check("RSS 卡显示条数与来源", html().includes("5 条新内容") && html().includes("Rust Blog"));
 
+const longSummary = "完整摘要段落".repeat(60);
+const bigRss: CardData = { kind: "rss", totalNew: 8, entries: Array.from({ length: 8 }, (_, index) => ({
+  title: `订阅条目 ${index + 1}`, source: "橘鸦AI早报", url: `https://news.example.test/${index + 1}`,
+  publishedLabel: "12月20日 09:24", ...(index === 0 ? { summary: longSummary } : { summary: "简短摘要" }) })) };
+mount(bigRss);
+check("RSS 大卡片展示全部条目与完整摘要", html().includes("8 条新内容")
+  && container.querySelectorAll(".drc-rss-row").length === 8
+  && html().includes("订阅条目 8") && html().includes(longSummary) && html().includes("橘鸦AI早报"));
+
 const expiry: CardData = { kind: "expiry_ledger", items: [
   { id: "a", title: "域名续费", categoryLabel: "域名", dueDateLabel: "2026/6/1", daysLeft: 2, amountCny: 60, cycleLabel: "每年" },
   { id: "b", title: "保险", categoryLabel: "合同", dueDateLabel: "2026/7/1", daysLeft: 40, amountCny: 1200 }] };
@@ -94,19 +103,43 @@ const briefing: CardData = { kind: "briefing", period: "morning", title: "Dots �
 mount(briefing);
 check("晨报卡默认展开分节", html().includes("今日日程") && html().includes("10:00 评审会") && html().includes("全部成功"));
 
-// 按钮回传：点「未来 24h 详情」应带上城市名。
-mount(weather);
-const buttons = [...container.querySelectorAll("button")] as HTMLElement[];
-const detailBtn = buttons.find(btn => (btn.textContent ?? "").includes("未来 24h 详情"));
-check("动作按钮已渲染", Boolean(detailBtn));
-act(() => { detailBtn!.dispatchEvent(new (window as unknown as { Event: typeof Event }).Event("click", { bubbles: true })); });
-check("按钮把指令回传给对话", sent.length === 1 && sent[0]!.includes("杭州") && sent[0]!.includes("24 小时"));
+const todo: CardData = { kind: "todo", sourceKind: "digest", sourceLabel: "订阅",
+  title: "Dots · RSS · 橘鸦AI早报（订阅）", body: "发现 2 条新内容。\nAnthropic 宣布扩大 Claude 的 AI 研究保护措施。",
+  dueLabel: "2026/12/20", mergedCount: 2, hint: "打开「待办」可以直接处理；点开后这条就不再提醒了。" };
+mount(todo);
+check("待办卡显示来源、标题、完整正文与引导", html().includes("待办 · 还没看") && html().includes("订阅")
+  && html().includes("Dots · RSS · 橘鸦AI早报（订阅）") && html().includes("发现 2 条新内容。")
+  && html().includes("Anthropic 宣布扩大 Claude 的 AI 研究保护措施。")
+  && html().includes("打开「待办」可以直接处理") && html().includes("合 2 条"));
 
-mount(briefing);
-const markRead = [...container.querySelectorAll("button")].find(btn => (btn.textContent ?? "").includes("标记已读")) as HTMLElement | undefined;
-check("「标记已读」在卡片内可切换", Boolean(markRead));
-act(() => { markRead!.dispatchEvent(new (window as unknown as { Event: typeof Event }).Event("click", { bubbles: true })); });
-check("已读后卡片带 drc-done 弱化", Boolean(container.querySelector(".drc-card.drc-done")));
+const dispatch: CardData = { kind: "task_dispatch", workspace: "20261216宁波长鸿高科微量水",
+  title: "验证并搭建低 token docx 修改工作流", taskId: "task-1", operationId: "op-1",
+  path: "/work/20261216宁波长鸿高科微量水", tracked: true };
+mount(dispatch);
+check("任务派发卡显示空间、追踪状态、任务与落点", html().includes("任务派发 · 20261216宁波长鸿高科微量水")
+  && html().includes("并加入了任务追踪") && html().includes("验证并搭建低 token docx 修改工作流")
+  && html().includes("/work/20261216宁波长鸿高科微量水"));
+
+// 卡片底部动作按钮全部移除；RSS 行在「阅读」左侧提供展开/收起。
+check("所有卡片均不渲染底部文字按钮", (() => {
+  for (const card of [weather, github, hygiene, rss, expiry, focus, briefing, todo, dispatch]) {
+    mount(card);
+    if (container.querySelector(".drc-actions") || container.querySelector(".drc-btn")) return false;
+  }
+  return true;
+})());
+
+mount(rss);
+const expand = [...container.querySelectorAll("button")].find(btn => (btn.textContent ?? "").trim() === "展开") as HTMLElement | undefined;
+check("RSS 每行在阅读左侧提供展开按钮", Boolean(expand)
+  && expand!.nextElementSibling?.textContent?.trim() === "阅读"
+  && expand!.getAttribute("aria-expanded") === "false");
+act(() => { expand!.dispatchEvent(new (window as unknown as { Event: typeof Event }).Event("click", { bubbles: true })); });
+const collapse = [...container.querySelectorAll("button")].find(btn => (btn.textContent ?? "").trim() === "收起") as HTMLElement | undefined;
+check("RSS 行可展开并收起", Boolean(collapse)
+  && Boolean(container.querySelector(".drc-row.is-expanded"))
+  && collapse!.getAttribute("aria-expanded") === "true");
+check("卡片不再回传对话指令", sent.length === 0);
 
 console.log(`\ndots-resident-card-dom: ${passed} checks PASS`);
 void root;

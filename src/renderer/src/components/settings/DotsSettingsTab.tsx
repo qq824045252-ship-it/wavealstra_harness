@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { defaultDotsMemoryLimits, dotsMemoryLimitFields, type DotsMemoryLimit, type DotsMemoryLimits } from "@shared/dots-limits";
 import { dotsCapabilityOptions, dotsOperationEnabled, dotsOperations, dotsSummaryInterval, resolveDotsPreferences, type DotsOperation, type DotsSettings } from "@shared/dots-settings";
 import type { AppSettingsDto, ModelInfoDto, SpaceDto } from "@shared/agent-ipc";
+import { DOTS_AVATAR_PRESETS } from "@shared/dots-avatar";
 import { DOTS_TASK_ID, dotsLocalSpacePath } from "@shared/dots";
 import { useAppStore } from "@/store/appStore";
+import { DotsAvatar } from "@/components/dots/DotsAvatar";
 import AnswerRoutingTab from "./AnswerRoutingTab";
 import DotsDiscoverySettings from "./DotsDiscoverySettings";
 import DotsPromptSection from "./DotsPromptSection";
@@ -20,7 +22,7 @@ import { SettingsInput, SettingsSection, SettingsSelect } from "./SettingsPrimit
 import "./DotsSettingsTab.css";
 import "./Memory.css";
 
-const sections = ["调度", "提示词", "模型与记忆", "读取额度", "跟进与空间", "工作目录", "工具与操作", "常驻能力"] as const;
+const sections = ["调度", "外观", "提示词", "模型与记忆", "读取额度", "跟进与空间", "工作目录", "工具与操作", "常驻能力"] as const;
 // 7 项常驻能力分四组：分组按钮 + 组内条目，避免在一条长列表里翻找。
 const residentGroups = [
   { id: "info", label: "信息与天气", items: ["天气"] },
@@ -107,6 +109,7 @@ export default function DotsSettingsTab() {
       const result = await agent.updateAppSettings({ dotsSettings: patch });
       if (!result.dotsSettingsRuntime) throw new Error("当前主进程未加载 Dots 设置，请重新启动 MyBuddy。");
       setSettings(result);
+      useAppStore.setState({ dotsAvatar: resolveDotsPreferences(result.dotsSettings).avatar });
       if (patch.modelId !== undefined) await useAppStore.getState().refreshModelConfiguration();
       setSaved(label + "已保存");
       return true;
@@ -148,6 +151,14 @@ export default function DotsSettingsTab() {
     {!settings ? (!error && <p role="status">正在读取 Dots 设置…</p>) : !settings.dotsSettingsRuntime ?
       <p role="alert">当前运行的 MyBuddy 主进程还不支持这些设置。请完全退出并重开 MyBuddy。</p> : <>
       <fieldset disabled={saving}>
+      {section === "外观" && <SettingsSection title="Dots 图标" description="选择 Dots 在对话头部和空对话页显示的图标，保存后立即生效。">
+        <div className="dots-icon-setting">
+          <div className="dots-icon-preview"><DotsAvatar variant="hero" /></div>
+          <SettingsSelect label="图标样式" value={prefs.avatar} onChange={e => void save("Dots 图标", { avatar: e.target.value as DotsSettings["avatar"] })}>
+            {DOTS_AVATAR_PRESETS.map(preset => <option key={preset.id} value={preset.id}>{preset.label}</option>)}
+          </SettingsSelect>
+        </div>
+      </SettingsSection>}
       {section === "工作目录" && <SettingsSection title="Dots 工作目录">
         <p className="settings-row-desc">每个新对话使用当天的新目录。跨天继续同一对话时，文件留在原目录。</p>
         <form key={prefs.workspaceRoot} onSubmit={event => {

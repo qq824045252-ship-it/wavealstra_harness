@@ -1,11 +1,13 @@
 import type { DotsTodoDto, DotsTodoRef, DotsTodoSettings } from "../../shared/todo-domain";
-import { dotsTodoExcerpt, dotsTodoSourceLabels, formatDotsTodoTitle } from "../../shared/todo-domain";
+import { dotsTodoBodyText, dotsTodoExcerpt, dotsTodoSourceLabels, formatDotsTodoTitle } from "../../shared/todo-domain";
+import type { DotsTodoCardData } from "../../shared/dots-resident-card";
 import type { TodoInboxService } from "./TodoInboxService";
 
 export interface TodoFollowUpNotice {
   key: string;
   text: string;
   todo: DotsTodoRef;
+  card: DotsTodoCardData;
 }
 
 /**
@@ -58,9 +60,25 @@ export class TodoFollowUp {
           ...(todo.mergedCount > 1 ? { mergedCount: todo.mergedCount } : {}),
           unread: true,
         },
+        card: followUpCard(todo),
       });
     }
   }
+}
+
+function followUpCard(todo: DotsTodoDto): DotsTodoCardData {
+  const title = formatDotsTodoTitle(todo);
+  const body = dotsTodoBodyText(todo);
+  return {
+    kind: "todo",
+    sourceKind: todo.sourceKind,
+    sourceLabel: dotsTodoSourceLabels[todo.sourceKind],
+    title,
+    ...(body ? { body } : {}),
+    ...(todo.dueAt != null ? { dueLabel: new Date(todo.dueAt).toLocaleDateString("zh-CN") } : {}),
+    ...(todo.mergedCount > 1 ? { mergedCount: todo.mergedCount } : {}),
+    hint: "打开「待办」可以直接处理；点开后这条就不再提醒了。",
+  };
 }
 
 function noticeText(todo: DotsTodoDto): string {

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { getCurrentTools, type AssistantMessage } from "@earendil-works/pi-ai";
 import { setTimeout as delay } from "node:timers/promises";
 import type { DotsActionInput } from "../src/main/dots/DotsActions";
+import { extractDotsCardFromMarkdown, stripDotsCardMarker } from "../src/shared/dots-resident-card";
 import { resolveDotsMemoryLimits } from "../src/shared/dots-limits";
 import { observeDotsWireEvidence } from "./dots-memory-wire-evidence";
 
@@ -168,7 +169,7 @@ async function turn(input: DotsActionInput | Record<string, unknown>, name = "do
 async function success(input: DotsActionInput, repeat = 1) {
   const value = await turn(input, undefined, repeat, input.action === "resume" ? "请继续原任务" : undefined);
   assert(!value.error, value.text);
-  return JSON.parse(value.text);
+  return JSON.parse(stripDotsCardMarker(value.text));
 }
 async function until(check: () => boolean | Promise<boolean>, label: string) {
   const deadline = Date.now() + 10000;
@@ -246,7 +247,14 @@ try {
   await assert.rejects(actions.execute(DOTS_TASK_ID, "unrelated", { action: "find_tasks" }), /请提供任务标题/);
   readFile = true;
   holdTarget = true;
-  const job = await success({ action: "delegate", spaceId: space.id, name: "客户报价", text: "读取客户档案" }, 2);
+  const jobTurn = await turn({ action: "delegate", spaceId: space.id, name: "客户报价", text: "读取客户档案" }, undefined, 2);
+  assert(!jobTurn.error, jobTurn.text);
+  const job = JSON.parse(stripDotsCardMarker(jobTurn.text));
+  const jobCard = extractDotsCardFromMarkdown(jobTurn.text).card;
+  assert.equal(jobCard?.kind, "task_dispatch");
+  assert.equal(jobCard?.workspace, "华南");
+  assert.equal(jobCard?.title, "客户报价");
+  assert.equal(jobCard?.path, folder);
   assert.match(job.link, /mybuddy:\/\/task\//);
   assert.equal(db.listNonTrashedTasks().length, 1);
   assert.equal(journal.list().length, 1);
@@ -743,7 +751,7 @@ try {
   const admitted = await turn({ action: "delegate", spaceId: space.id, text: request.text }, undefined, 2,
     "请现在委派一个新任务，带上之前记下的那条要求。");
   assert(!admitted.error, admitted.text);
-  const deferredReceipt = JSON.parse(admitted.text).receipt;
+  const deferredReceipt = JSON.parse(stripDotsCardMarker(admitted.text)).receipt;
   await agent.waitForSubmission(deferredReceipt);
   const downstream = fixture.requests.slice(beforeDeferred).filter(call => call.tools.includes("read"));
   const body = JSON.stringify(downstream[0]?.input.messages.at(-1));
@@ -822,7 +830,7 @@ try {
   const selectedMode = await turn({ ...configure, text: "调查如何简化接口。禁止推送。",
     executionConfiguration: { ...configure.executionConfiguration, authorizationQuote: authorizedConfiguration } }, "dots_action", 2, authorizedConfiguration);
   assert(!selectedMode.error, selectedMode.text);
-  const selected = JSON.parse(selectedMode.text);
+  const selected = JSON.parse(stripDotsCardMarker(selectedMode.text));
   assert.equal(db.getTask(selected.id)?.welcomeMode, "general");
   assert.equal(journal.list(["dots-user-" + serial]).length, 1);
   await agent.waitForSubmission(selected.receipt);
@@ -961,7 +969,7 @@ try {
     const replyApproval = await turn({ action: "delegate", spaceId: space.id, text: "同一目标另开一项" }, "dots_action", 2, "允许");
     assert(!replyApproval.error, replyApproval.text);
     const source = "dots-user-" + serial;
-    const retryReceipt = JSON.parse(replyApproval.text).receipt;
+    const retryReceipt = JSON.parse(stripDotsCardMarker(replyApproval.text)).receipt;
     assert.equal(retryReceipt.taskId, retryTarget.id);
     assert.notEqual(retryReceipt.operationId, retryTarget.receipt.operationId);
     assert.equal((await agent.waitForSubmission(retryReceipt)).receipt?.status, "done");

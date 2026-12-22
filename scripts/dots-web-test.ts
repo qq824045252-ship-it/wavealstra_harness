@@ -171,4 +171,14 @@ dotsWebExtension(() => normalizeDotsSettings({ operations: { [DOTS_GITHUB_SEARCH
 await rejects("单项开关关闭后该工具拒绝执行", async () => partial.get(DOTS_GITHUB_SEARCH)!.execute("call-3",
   { query: "x" } as never, new AbortController().signal), /已关闭「搜索 GitHub」/);
 
+const rssTools = new Map<string, RegisteredTool>();
+dotsWebExtension(() => normalizeDotsSettings({ rss: [{ id: "feed", name: "早报", url: "https://daily.juya.uk/rss.xml", enabled: true }] }),
+  { extract: async url => ({ url, title: "页面", content: "正文", error: null }) })
+  ({ registerTool: tool => { rssTools.set(tool.name, tool as unknown as RegisteredTool); } } as unknown as ExtensionAPI);
+await rejects("RSS 订阅域名不走 web_fetch，改用常驻 RSS 读取", async () => rssTools.get(DOTS_WEB_FETCH)!.execute("call-rss",
+  { url: "https://daily.juya.uk/issues/2026-12-20/" } as never, new AbortController().signal), /dots_resident_read/);
+const otherPage = await rssTools.get(DOTS_WEB_FETCH)!.execute("call-other",
+  { url: "https://example.com/a" } as never, new AbortController().signal);
+check("其它域名仍可用 web_fetch", Boolean(otherPage.content[0]?.text?.includes("正文")));
+
 console.log(`\ndots-web: ${passed} checks PASS`);

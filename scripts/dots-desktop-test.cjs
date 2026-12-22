@@ -426,7 +426,7 @@ run(async env => {
         assert.doesNotMatch(last.content, /未授权目录|dots-hidden-space/);
         return "能力限制已生效";
       }
-      if (names.includes("dots_action")) return "已交给" + JSON.parse(last.content).link + "。";
+      if (names.includes("dots_action")) return "已交给" + JSON.parse(last.content.replace(/\n*<!--dots-card:[\s\S]*?-->\s*$/, "")).link + "。";
       if (!request.messages.some(message => message.tool_calls?.some(call => call.function.name === "register_artifact")))
         return { tool: { name: "register_artifact", arguments: { path: "报价.md" } } };
       return { tool: { name: "dots_task_end", arguments: { action: "complete", result: quotesResult, deliveryText: "" } } };

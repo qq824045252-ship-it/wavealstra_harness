@@ -1,8 +1,8 @@
 /**
  * Dots 常驻能力「固定卡片」负载。
  *
- * 只覆盖当前实际启用的 7 项常驻能力（天气、GitHub、工作区卫生、RSS、到期台账、
- * 专注统计、晨报与复盘），邮件 / 日历不在其中。
+ * 7 项常驻能力（天气、GitHub、工作区卫生、RSS、到期台账、专注统计、晨报与复盘）
+ * 之外，还有 Dots 自身的「待办」跟催卡与「任务派发」回执卡。邮件 / 日历不在其中。
  *
  * 零 DB Schema 变更：卡片刻在一个隐藏的 Markdown 标记里随消息正文一起落库，
  * 历史消息没有标记时自然回退到原来的 ChatMarkdown 渲染。
@@ -126,6 +126,30 @@ export interface DotsBriefingCardData {
   sections: DotsBriefingSection[];
 }
 
+export interface DotsTodoCardData {
+  kind: "todo";
+  sourceKind: "reminder" | "digest" | "task" | "manual";
+  sourceLabel: string;
+  title: string;
+  /** 待办正文（跟催消息里的完整内容，不是摘要）。 */
+  body?: string;
+  dueLabel?: string;
+  mergedCount?: number;
+  /** 卡片底部的操作引导（如「打开待办可以直接处理」）。 */
+  hint?: string;
+}
+
+export interface DotsTaskDispatchCardData {
+  kind: "task_dispatch";
+  workspace: string;
+  title: string;
+  taskId: string;
+  operationId?: string;
+  /** 任务实际落点（空间目录或子目录）。 */
+  path?: string;
+  tracked: boolean;
+}
+
 export type DotsResidentCard =
   | DotsWeatherCardData
   | DotsGitHubCardData
@@ -133,7 +157,9 @@ export type DotsResidentCard =
   | DotsRssCardData
   | DotsExpiryLedgerCardData
   | DotsFocusStatsCardData
-  | DotsBriefingCardData;
+  | DotsBriefingCardData
+  | DotsTodoCardData
+  | DotsTaskDispatchCardData;
 
 export type DotsResidentCardKind = DotsResidentCard["kind"];
 
@@ -145,6 +171,8 @@ export const dotsResidentCardKinds: readonly DotsResidentCardKind[] = [
   "expiry_ledger",
   "focus_stats",
   "briefing",
+  "todo",
+  "task_dispatch",
 ];
 
 const CARD_MARKER_PREFIX = "<!--dots-card:";
@@ -324,6 +352,27 @@ export function normalizeDotsResidentCard(value: unknown): DotsResidentCard | nu
           return { heading, lines: asList(section.lines, line => (typeof line === "string" && line.trim() ? line : null)) };
         }),
         };
+    case "todo":
+      return {
+        kind,
+        sourceKind: oneOf(card.sourceKind, ["reminder", "digest", "task", "manual"] as const) ?? "reminder",
+        sourceLabel: asText(card.sourceLabel, "待办"),
+        title: asText(card.title, "待办"),
+        ...(asText(card.body) ? { body: asText(card.body) } : {}),
+        ...(asText(card.dueLabel) ? { dueLabel: asText(card.dueLabel) } : {}),
+        ...(asOptionalNumber(card.mergedCount) !== undefined ? { mergedCount: asOptionalNumber(card.mergedCount) } : {}),
+        ...(asText(card.hint) ? { hint: asText(card.hint) } : {}),
+      };
+    case "task_dispatch":
+      return {
+        kind,
+        workspace: asText(card.workspace, "工作空间"),
+        title: asText(card.title, "未命名任务"),
+        taskId: asText(card.taskId),
+        ...(asText(card.operationId) ? { operationId: asText(card.operationId) } : {}),
+        ...(asText(card.path) ? { path: asText(card.path) } : {}),
+        tracked: typeof card.tracked === "boolean" ? card.tracked : true,
+      };
   }
 }
 

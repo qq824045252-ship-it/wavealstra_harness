@@ -182,7 +182,7 @@ console.log("follow-up coordinator");
   const dueAt = now + 86_400_000;
   insertCaptured(db, { id: "todo-f", title: "准备评审材料", sourceId: "gmail-10", mergeKey: null,
     createdAt: now - 30 * 3_600_000, body: "周五评审要用的三张图还没出。", dueAt });
-  const posted: { key: string; text: string; todo: { id: string } }[] = [];
+  const posted: { key: string; text: string; todo: { id: string }; card?: { kind: string; title: string; body?: string; hint?: string } }[] = [];
   const followUp = new TodoFollowUp(service, () => ({ ...DEFAULT_DOTS_TODO_SETTINGS }), (notice) => posted.push(notice), () => now);
   await followUp.runCycle();
   check("one notice per claimable todo", posted.length === 1 && posted[0]?.todo.id === "todo-f", posted);
@@ -197,6 +197,9 @@ console.log("follow-up coordinator");
   check("notice carries the body excerpt", posted[0]!.text.includes("周五评审要用的三张图还没出。"), posted[0]!.text);
   // 会话里的 Markdown 只认空行分段：整条消息必须是自己一行一行分得开的。
   check("notice reads as separate blocks", posted[0]!.text.split("\n\n").length === 3, JSON.stringify(posted[0]!.text));
+  check("notice carries a full todo card payload", posted[0]!.card?.kind === "todo"
+    && posted[0]!.card?.title === "准备评审材料" && posted[0]!.card?.body === "周五评审要用的三张图还没出。"
+    && Boolean(posted[0]!.card?.hint?.includes("打开「待办」")));
   db.close();
 }
 

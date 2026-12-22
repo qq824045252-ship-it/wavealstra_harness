@@ -20,6 +20,10 @@
   gap: 14px 16px;
 }
 .dots-memory-limits-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.dots-icon-setting { display: flex; align-items: center; gap: 20px; }
+.dots-icon-setting .settings-field { flex: 1; min-width: 0; }
+.dots-icon-preview { display: flex; align-items: center; justify-content: center; width: 88px; height: 88px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-elevated, transparent); flex: 0 0 auto; }
+.dots-icon-preview .dots-avatar { width: 68px; height: 68px; }
 .dots-setting-feedback { min-height: 1.5em; color: var(--fg-muted); font-size: 12px; }
 .dots-tool-group { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); }
 .dots-tool-group:last-child { border-bottom: none; }

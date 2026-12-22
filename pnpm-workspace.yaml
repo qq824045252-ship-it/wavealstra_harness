@@ -59,4 +59,6 @@ minimumReleaseAgeExclude:
   - vite@8.3.2
   - '@earendil-works/pi-durable@1.8.0'
   - '@earendil-works/pi-schema@1.8.0'
-  - '@meowsora/bloub@1.0.0'
+  - '@meowsora/bloub-react@3.0.0-rc.2'
+  - '@meowsora/bloub-core@3.0.0-rc.2'
+  - '@meowsora/bloub-plush@3.0.0-rc.2'

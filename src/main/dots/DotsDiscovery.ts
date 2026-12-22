@@ -149,8 +149,8 @@ export class DotsDiscovery {
       const url = discoveryUrl(item.url, feeds.find(f => f.name === feed.name)?.url);
       return url ? [{ title: item.title, source: feed.name, url,
         ...(item.publishedAt ? { publishedLabel: publishedLabel(item.publishedAt) } : {}),
-        ...(item.summary ? { summary: item.summary.slice(0, 120) } : {}) }] : [];
-    })).slice(0, 8);
+        ...(item.summary ? { summary: item.summary } : {}) }] : [];
+    }));
     return { feeds: results, moreFeeds: feeds.length > results.length,
       ...(entries.length ? { card: { kind: "rss", totalNew: entries.length, entries } as const } : {}) };
   }
@@ -281,7 +281,7 @@ export class DotsDiscovery {
       state.nextAt = feed.schedule.mode === "new" ? state.scanAt : nextDiscoveryRun(feed.schedule, now).nextAt;
     this.save(key, state);
     if (!deliveryDue || !state.queue?.length || !current()) return;
-    const items = state.queue.slice(0, 8).map(({ title, url, summary, publishedAt }) => ({ title, url, summary, publishedAt }));
+    const items = state.queue.map(({ title, url, summary, publishedAt }) => ({ title, url, summary, publishedAt }));
     this.deliver({ key: `${key}:${digest([feed.url, ...state.queue.map(item => item.id)])}`, source: "RSS", title: `Dots · RSS · ${feed.name}`,
       intro: `发现 ${state.queue.length} 条新内容。`, items,
       // 与 Dream 同口径：正文带上标题和简短摘要，落进 dots_todos 与通知时能直接看出讲了什么，
@@ -292,11 +292,11 @@ export class DotsDiscovery {
       card: {
         kind: "rss",
         totalNew: state.queue.length,
-        entries: items.slice(0, 6).flatMap(item => {
+        entries: items.flatMap(item => {
           const url = discoveryUrl(item.url, feed.url);
           return url ? [{ title: item.title, source: feed.name, url,
             ...(item.publishedAt ? { publishedLabel: publishedLabel(item.publishedAt) } : {}),
-            ...(item.summary ? { summary: item.summary.slice(0, 120) } : {}) }] : [];
+            ...(item.summary ? { summary: item.summary } : {}) }] : [];
         }),
       } satisfies DotsRssCardData });
     this.save(key, { ...state, queue: [] });

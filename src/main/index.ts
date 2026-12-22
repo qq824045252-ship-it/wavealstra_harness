@@ -906,7 +906,7 @@ function registerIpc(): void {
     todoInboxService,
     () => todoInboxService.readSettings(),
     notice => {
-      dotsProactiveDelivery?.post({ key: notice.key, source: "Todo", title: "Dots · 待办还没看", body: notice.text, todo: notice.todo });
+      dotsProactiveDelivery?.post({ key: notice.key, source: "Todo", title: "Dots · 待办还没看", body: notice.text, todo: notice.todo, card: notice.card });
     },
   );
   ipcMain.handle(DotsTodoIpc.list, (_event, request?: DotsTodoListRequest) => todoInboxService.listAsync(request ?? {}));

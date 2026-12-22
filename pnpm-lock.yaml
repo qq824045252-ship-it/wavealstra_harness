@@ -289,9 +289,9 @@ importers:
       '@electron/rebuild':
         specifier: 4.2.0
         version: 4.2.0(supports-color@7.1.0)
-      '@meowsora/bloub':
-        specifier: 1.0.0
-        version: 1.0.0(react@19.3.1)
+      '@meowsora/bloub-react':
+        specifier: 3.0.0-rc.2
+        version: 3.0.0-rc.2(react@19.3.1)
       '@shikijs/engine-javascript':
         specifier: 4.5.0
         version: 4.5.0
@@ -1332,8 +1332,14 @@ packages:
     resolution: {integrity: sha512-9QOtNffcOF/c1seMCDnjckb3R9WHcG34tky+FHpNKKCW0wc/scYLwMtO+ptyGUfMW0/b/n4qRiALlaFHc9Oj7Q==}
     engines: {node: '>= 10.0.0'}
 
-  '@meowsora/bloub@1.0.0':
-    resolution: {integrity: sha512-SLnchQHQy+EnCW7JV7fAbT+PV2nr29LMeQPOkyi1TLvk5PftUq2m/xz8Y4sDfFvZkOWLTeH0i3DOUWHcc+gbsg==}
+  '@meowsora/bloub-core@3.0.0-rc.2':
+    resolution: {integrity: sha512-ktnCWM4demMLGYHrjiv7L9jdPqjCFPk/FyEPUGx0JOhVnCXX7l/mVGHYO8/j4SFMgYZCLAhAeXM3Mvnf3U835g==}
+
+  '@meowsora/bloub-plush@3.0.0-rc.2':
+    resolution: {integrity: sha512-ZhLGo94Sdr4OV+8O9eCb4PmQtpu/iDtYI/bggjnfTnNSaRpZxzmdZq49Y1GqiBZpCx08VHIne7oXDUWPFGujlw==}
+
+  '@meowsora/bloub-react@3.0.0-rc.2':
+    resolution: {integrity: sha512-3xwU0SUa9eJGZzYao9RYnaMKXtGLg5W4h7KCEZQ5Ke9sVhIZ37LEfK1KltMXifY+QvEmurSHjZNmPOqV/uVY9A==}
     peerDependencies:
       react: ^19.3.1
 
@@ -7375,8 +7381,16 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@meowsora/bloub@1.0.0(react@19.3.1)':
+  '@meowsora/bloub-core@3.0.0-rc.2': {}
+
+  '@meowsora/bloub-plush@3.0.0-rc.2':
     dependencies:
+      '@meowsora/bloub-core': 3.0.0-rc.2
+
+  '@meowsora/bloub-react@3.0.0-rc.2(react@19.3.1)':
+    dependencies:
+      '@meowsora/bloub-core': 3.0.0-rc.2
+      '@meowsora/bloub-plush': 3.0.0-rc.2
       react: 19.3.1
 
   '@mermaid-js/parser@0.6.3':

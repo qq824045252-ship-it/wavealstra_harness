@@ -66,6 +66,12 @@ check("坏条目被剔除，好条目保留", (() => {
     && card.items[0]!.status === "bad" && card.items[1]!.kind === "release";
 })());
 check("不认识的 kind 值不算卡片", normalizeDotsResidentCard({ kind: "calendar" }) === null);
+check("待办卡与任务派发卡可通过归一化", (() => {
+  const todo = normalizeDotsResidentCard({ kind: "todo", sourceKind: "digest", title: "RSS 更新", body: "两条新内容" });
+  const dispatch = normalizeDotsResidentCard({ kind: "task_dispatch", workspace: "空间", title: "任务", tracked: true });
+  return todo?.kind === "todo" && todo.sourceLabel === "待办" && todo.sourceKind === "digest" && todo.body === "两条新内容"
+    && dispatch?.kind === "task_dispatch" && dispatch.tracked === true && dispatch.workspace === "空间" && dispatch.title === "任务";
+})());
 
 console.log(`\ndots-resident-card: ${passed} checks PASS`);
 

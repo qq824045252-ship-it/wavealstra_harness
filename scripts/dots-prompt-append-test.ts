@@ -7,6 +7,7 @@ import { assembleDotsPrompt, dotsExtension } from "../src/main/dots/DotsExtensio
 import { dotsResidentAnswers } from "../src/main/dots/DotsResidentDigest";
 import { dotsResidentInstructions } from "../src/main/dots/DotsResidentExtension";
 import { dotsResidentSources, normalizeDotsSettings } from "../src/shared/dots-settings";
+import { DEFAULT_DOTS_AVATAR, DOTS_AVATAR_PRESETS, normalizeDotsAvatar } from "../src/shared/dots-avatar";
 
 const plain = assembleDotsPrompt("readWrite", "", "");
 assert.deepEqual(plain.map(segment => segment.title), [
@@ -76,6 +77,15 @@ assert(!Value.Check(getDotsTool(legacy).parameters, { action: "find_tasks", quer
 assert(Value.Check(getDotsTool(legacy).parameters, { action: "task", targetTaskId: "original-task" }));
 assert.deepEqual(normalizeDotsSettings({ operations: { board: false, find_tasks: true } }).operations, { find_tasks: true });
 assert.deepEqual(normalizeDotsSettings({ operations: "invalid" }).operations, {});
+assert.equal(DEFAULT_DOTS_AVATAR, "circle");
+assert.equal(normalizeDotsAvatar(undefined), "circle");
+assert.equal(normalizeDotsAvatar("ghost"), "ghost");
+assert.equal(normalizeDotsAvatar("unknown"), "circle");
+assert.equal(normalizeDotsSettings({}).avatar, "circle");
+assert.equal(normalizeDotsSettings({ avatar: "octopus" }).avatar, "octopus");
+assert.equal(normalizeDotsSettings({ avatar: "nope" }).avatar, "circle");
+assert.equal(normalizeDotsSettings({}, normalizeDotsSettings({ avatar: "triangle" })).avatar, "triangle");
+assert(DOTS_AVATAR_PRESETS.some(item => item.id === "classic"));
 
 const invocation = {
   execution: { taskId: "mybuddy-dots", executionId: "stale-board-tool", assistantMessageId: "fixture" },

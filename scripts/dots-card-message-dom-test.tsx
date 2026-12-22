@@ -65,4 +65,15 @@ await settle();
 check("畸形负载不渲染卡片也不留裸 JSON", !container.querySelector(".drc-card")
   && !(container.textContent ?? "").includes("dots-card") && (container.textContent ?? "").includes("Dots · 天气 · 杭州"));
 
+const dispatch: DotsResidentCard = { kind: "task_dispatch", workspace: "微量水", title: "验证并搭建低 token docx 修改工作流",
+  taskId: "task-1", operationId: "op-1", path: "/work/微量水", tracked: true };
+const dispatchText = "任务已派发到「微量水」空间，并加入了任务追踪。\n\n说明正文要保留在卡片下方。";
+mount(dispatchText + encodeDotsCardMarker(dispatch));
+await settle();
+const dispatchVisible = container.textContent ?? "";
+check("任务派发卡与说明正文同时保留", Boolean(container.querySelector(".drc-card.is-task-dispatch"))
+  && dispatchVisible.includes("任务已派发到「微量水」空间，并加入了任务追踪。")
+  && dispatchVisible.includes("说明正文要保留在卡片下方。")
+  && !dispatchVisible.includes("dots-card") && !dispatchVisible.includes("\"kind\":"));
+
 console.log(`\ndots-card-message-dom: ${passed} checks PASS`);

@@ -54,10 +54,15 @@ Dots 的常驻提醒原本是一条 Markdown 消息：标题加粗、一行一�
 | 复制到剪贴板 / 导入输入框 | `MessageItem.assistantCopyText` |
 | 导出任务 Markdown | `exportTaskMarkdown` |
 
-### 3.4 覆盖范围：只做实际启用的 7 项
+### 3.4 覆盖范围：实际启用的 7 项 + 待办跟催 + 任务派发
 
 `weather` / `github` / `workspace_hygiene` / `rss` / `expiry_ledger` / `focus_stats` / `briefing`。
 邮件与日历不在其中（它们走侧栏「邮箱」「日历」模块，不产生 Dots 常驻推送）。
+
+另外两种 Dots 自身消息也走同一套固定卡片：`todo`（待办跟催，TodoFollowUp 产卡）与
+`task_dispatch`（`dots_action` 的 delegate 受理回执，卡片下方仍保留模型写的说明正文）。
+RSS 卡片直接承载订阅源读到的全部条目与摘要（读全，不再截成 6 条小卡片），行内保留
+「展开 / 收起」与「阅读」。
 
 新增一种卡片要同时改四处：`src/shared/dots-resident-card.ts` 的类型与归一化、
 `DotsResidentCard.tsx` 的分支与样式、产卡片的 resident（`deliver({ card })`）、
