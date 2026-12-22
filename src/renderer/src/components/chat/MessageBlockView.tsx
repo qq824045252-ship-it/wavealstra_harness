@@ -1,8 +1,7 @@
-import { lazy, memo, Suspense, useEffect, useState } from "react";
-import type { ChatMarkdownProps } from "./ChatMarkdown";
+import { memo, useEffect, useState } from "react";
+import ChatMarkdown, { type ChatMarkdownProps } from "./ChatMarkdown";
 import type { MessageBlock } from "@/types";
 import type { CanvasDocumentSegment } from "@/lib/canvasDocuments";
-const ChatMarkdown = lazy(() => import("./ChatMarkdown"));
 
 const CANVAS_TAG_RE = /<(?:!DOCTYPE\s+html|html|svg|canvas|style)\b/i;
 type SplitCanvasFn = (
@@ -115,9 +114,7 @@ function MessageBlockView({
                   const t = seg.text.trim();
                   if (!t) return null;
                   return (
-                    <Suspense key={`text-${i}`} fallback={<span className="md-chat-fallback">{seg.text}</span>}>
-                      <ChatMarkdown text={seg.text} streaming={Boolean(streaming)} replySources={replySources} messageId={messageId} taskId={taskId} />
-                    </Suspense>
+                    <ChatMarkdown key={`text-${i}`} text={seg.text} streaming={Boolean(streaming)} replySources={replySources} messageId={messageId} taskId={taskId} />
                   );
                 })}
               </div>
@@ -134,9 +131,7 @@ function MessageBlockView({
           {hasDotsCardMarker(block.text) ? (
             <DotsMessageBody text={block.text} streaming={streaming} replySources={replySources} />
           ) : (
-            <Suspense fallback={<span className="md-chat-fallback">{block.text}</span>}>
-              <ChatMarkdown text={block.text} streaming={Boolean(streaming)} replySources={replySources} messageId={messageId} taskId={taskId} />
-            </Suspense>
+            <ChatMarkdown text={block.text} streaming={Boolean(streaming)} replySources={replySources} messageId={messageId} taskId={taskId} />
           )}
         </div>
       );

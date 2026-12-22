@@ -329,6 +329,10 @@ export default function ChatView(): React.JSX.Element {
   const recentStart = Math.max(0, rows.length - RECENT_CHAT_ROWS);
   const floorIndex = savedFloor?.rowKey === null ? 0 : rows.findIndex(row => row.key === savedFloor?.rowKey);
   const startIndex = floorIndex < 0 ? recentStart : floorIndex;
+  // 首次打开任务时先把最近窗口补齐再渲染消息，避免先显示少量快照再补齐导致滚动跳动。
+  const [initialFillDoneKey, setInitialFillDoneKey] = useState<string>();
+  const initialFillDone = Boolean(readingKey && initialFillDoneKey === readingKey);
+  const needsInitialFill = Boolean(readingKey && !savedFloor && !initialFillDone && rows.length < RECENT_CHAT_ROWS && history.before !== undefined);
   const [historyJump, setHistoryJump] = useState<{ key: string; messageId: string; offset: number }>();
   const pendingJump = historyJump?.key === readingKey ? historyJump : undefined;
   const earlierRequest = useRef<symbol | undefined>(undefined);
@@ -363,11 +367,17 @@ export default function ChatView(): React.JSX.Element {
     setFloor({ key: readingKey, rowKey: rows[recentStart].key });
   }, [readingKey, savedFloor, rows, recentStart, history.before]);
 
+  const fillRecentWindow = useCallback((messages: ChatMessage[]) =>
+    buildChatMessageRows(task?.id, messages, dotsDelegations.rows, taskDelivery).length >= RECENT_CHAT_ROWS,
+    [task?.id, dotsDelegations.rows, taskDelivery]);
   useEffect(() => {
-    if (readingKey && !savedFloor && rows.length < RECENT_CHAT_ROWS && history.before !== undefined) {
-      void history.loadEarlier();
-    }
-  }, [readingKey, savedFloor, rows.length, history.before, history.loadEarlier]);
+    if (!readingKey || savedFloor || initialFillDone || rows.length >= RECENT_CHAT_ROWS || history.before === undefined) return;
+    let cancelled = false;
+    void history.loadEarlier(undefined, { fill: fillRecentWindow }).finally(() => {
+      if (!cancelled) setInitialFillDoneKey(readingKey);
+    });
+    return () => { cancelled = true; };
+  }, [readingKey, savedFloor, initialFillDone, rows.length, history.before, history.loadEarlier, fillRecentWindow]);
 
   const requestEarlier = useCallback(() => {
     if (!readingKey || earlierRequest.current) return;
@@ -560,7 +570,7 @@ export default function ChatView(): React.JSX.Element {
 
   useLayoutEffect(() => {
     if (pendingLocalSendRef.current?.taskId !== task?.id) pendingLocalSendRef.current = null;
-    if (!readingKey || !hasMessages || history.loading) {
+    if (!readingKey || !hasMessages || history.loading || needsInitialFill) {
       if (openedHistoryRef.current !== readingKey) {
         openedHistoryRef.current = undefined;
         if (openedTaskRef.current?.taskId !== task?.id) openedTaskRef.current = null;
@@ -594,7 +604,7 @@ export default function ChatView(): React.JSX.Element {
     if (firstOpen && !hasExplicitJumpTarget) {
       scrollToLatest();
     }
-  }, [task?.id, task?.durable?.historyId, readingKey, hasMessages, history.loading, latestUserMessageId, showLatest, notificationTarget, turnTarget?.taskId,
+  }, [task?.id, task?.durable?.historyId, readingKey, hasMessages, history.loading, needsInitialFill, latestUserMessageId, showLatest, notificationTarget, turnTarget?.taskId,
     pinUserMessageToTop, scrollToLatest]);
 
   useLayoutEffect(() => {
@@ -865,7 +875,7 @@ export default function ChatView(): React.JSX.Element {
       ? task.welcomeMode
       : "coding";
 
-  if (!hasMessages) {
+  if (!hasMessages || needsInitialFill) {
     return (
       <div className="chat-column task-ambient" data-mode={taskMode}>
         {isDots ? dotsHeader : <div className="chat-header task-chat-header">
@@ -893,8 +903,8 @@ export default function ChatView(): React.JSX.Element {
           {isDots && dotsDelegations.error && <div role="alert">{dotsDelegations.error}</div>}
           {!isDots && !task.historyError && !history.error &&
           <div className="empty-block" style={{ margin: "48px auto" }}>
-            <div className="empty-block-title">{!historyPending && (task.durable || task.welcomeMode === "general") ? "会话" : "正在载入对话…"}</div>
-            <div style={{ fontSize: 12.5 }}>{!historyPending && (task.durable || task.welcomeMode === "general") ? "消息接受后将显示在这里" : "正在从本地历史恢复消息"}</div>
+            <div className="empty-block-title">{!historyPending && !needsInitialFill && (task.durable || task.welcomeMode === "general") ? "会话" : "正在载入对话…"}</div>
+            <div style={{ fontSize: 12.5 }}>{!historyPending && !needsInitialFill && (task.durable || task.welcomeMode === "general") ? "消息接受后将显示在这里" : "正在从本地历史恢复消息"}</div>
           </div>}
           {(task.historyError || history.error) &&
           <div className="empty-block" style={{ margin: "48px auto" }} role="alert" data-testid="history-error">

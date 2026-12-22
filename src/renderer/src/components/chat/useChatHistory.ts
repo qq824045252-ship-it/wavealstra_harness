@@ -18,9 +18,10 @@ type HistoryView = {
 export function useChatHistory(task: Task | null | undefined) {
   const key = identity(task);
   const [view, setView] = useState<HistoryView>();
-  const read = useRef<(match?: HistoryMatch) => Promise<boolean>>(null);
+  const read = useRef<(match?: HistoryMatch, options?: { fill?: (messages: ChatMessage[]) => boolean }) => Promise<boolean>>(null);
   const retryGap = useRef<() => void>(null);
-  const loadEarlier = useCallback((match?: HistoryMatch) => read.current?.(match) ?? Promise.resolve(false), []);
+  const loadEarlier = useCallback((match?: HistoryMatch, options?: { fill?: (messages: ChatMessage[]) => boolean }) =>
+    read.current?.(match, options) ?? Promise.resolve(false), []);
   const retry = useCallback(() => retryGap.current?.(), []);
 
   useLayoutEffect(() => {
@@ -67,14 +68,16 @@ export function useChatHistory(task: Task | null | undefined) {
       });
     };
     retryGap.current = recoverGap;
-    const requestEarlier = async (match?: HistoryMatch): Promise<boolean> => {
+    const requestEarlier = async (match?: HistoryMatch, options?: { fill?: (messages: ChatMessage[]) => boolean }): Promise<boolean> => {
       if (!isCurrent()) return false;
       if (match && messages.some(match)) return true;
       if (pending) {
         const loaded = await pending;
-        return match && loaded && isCurrent() ? requestEarlier(match) : loaded && isCurrent();
+        return match && loaded && isCurrent() ? requestEarlier(match, options) : loaded && isCurrent();
       }
       if (before === undefined) return false;
+      const fill = options?.fill;
+      if (fill && !match && fill(messages)) return true;
       pending = (async () => {
         const pages: ChatMessage[][] = [];
         let cursor: number | undefined = before;
@@ -85,14 +88,21 @@ export function useChatHistory(task: Task | null | undefined) {
             if (!page) return false;
             cursor = page.before;
             pages.push(page.messages);
-            found = match ? page.messages.some(match) : page.messages.length > 0;
-            if (found) break;
+            if (fill && !match) {
+              // 首次打开时补齐窗口：一次循环取完所需页面再 publish，
+              // 避免每页触发一次重渲染与滚动跟随（表现为点进任务后连续跳动）。
+              const merged = mergeFullTaskHistory(pages.slice().reverse().flat(), messages);
+              if (fill(merged)) break;
+            } else {
+              found = match ? page.messages.some(match) : page.messages.length > 0;
+              if (found) break;
+            }
           }
           if (!isCurrent()) return false;
           before = cursor;
           messages = mergeFullTaskHistory(pages.reverse().flat(), messages);
           publish();
-          return found;
+          return match || fill ? found || Boolean(fill) : found;
         } catch (cause) {
           if (isCurrent()) console.warn("[ChatView] 加载更早消息失败", cause);
           return false;

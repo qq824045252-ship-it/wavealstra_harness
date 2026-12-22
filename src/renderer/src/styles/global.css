@@ -1517,13 +1517,12 @@ html[data-theme="dark"] .extension-top-bar {
 }
 
 /*
- * 会话长列表的原生虚拟化：滚出视口的行跳过渲染/重排，但保留估算高度。
- * 不用 JS 虚拟列表，是因为聊天区依赖 PrependScrollAnchor 的真实行位置做
- * 「加载更早消息时锚点不跳」，卸载离屏行会直接破坏那套测量。
+ * 消息行虚拟化已禁用：Electron 44 / Chromium 下 content-visibility:auto 会让
+ * 已滚入视口的消息行跳过绘制（DOM 命中正常但整块聊天区空白），故保持默认可见。
+ * 聊天区仍依赖 PrependScrollAnchor 的真实行位置做「加载更早消息时锚点不跳」。
  */
 .message-list > [role="listitem"] {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 140px;
+  content-visibility: visible;
 }
 
 .chat-pin-tail-space {
