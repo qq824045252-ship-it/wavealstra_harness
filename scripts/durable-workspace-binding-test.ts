@@ -96,6 +96,7 @@ try {
   desired.set("idle", next);
   await Promise.all([open(svc, "idle"), open(svc, "idle"), open(svc, "idle")]);
   assert.equal(binding("idle").cwd, next); assert.equal(db.getTask("idle")!.cwd, next);
+  assert.equal(db.getTask("idle")!.updatedAt, 1, "cwd 迁移/重绑不得推进任务活动时间");
   assert.equal(binding("idle").directory, directory); assert.equal(intent("idle"), undefined);
   assert.equal(created.filter(item => item.taskId === "idle" && item.cwd === next).length, 1, "concurrent opens share one migration");
   assert(tools.some(item => item.taskId === "idle" && item.cwd === next && item.taskCwd === next), "tool assembly uses new root consistently");
@@ -113,8 +114,10 @@ try {
 
   task("continuation"); await open(svc, "continuation");
   db.bindTaskExecutionWorkspaceCwd("continuation", next); desired.set("continuation", undefined);
+  assert.equal(db.getTask("continuation")!.updatedAt, 1, "直接绑定 cwd 也不推进活动时间");
   await svc.release("continuation"); await open(svc, "continuation");
   assert.equal(binding("continuation").cwd, old); assert.equal(db.getTask("continuation")!.cwd, old, "execution-owned root beats renderer cwd");
+  assert.equal(db.getTask("continuation")!.updatedAt, 1, "打开/校正一次后活动时间仍未变");
   console.log("PASS execution-owned continuation pin and stale projection repair");
 
   task("admission"); await open(svc, "admission"); desired.set("admission", next);

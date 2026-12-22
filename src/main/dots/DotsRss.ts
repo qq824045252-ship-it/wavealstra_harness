@@ -8,6 +8,7 @@ export interface RssValidators { etag?: string; modified?: string }
 export type RssResponse = RssValidators & { entries?: RssEntry[] };
 
 const feedLimit = 1024 * 1024;
+// 早报/日报类订阅把当天全部要点写在 description 里，截太短会让 Dots 只读到半份概览。
 const summaryLimit = 4000;
 const titleLimit = 180;
 /** Fallback headline taken from the summary when a feed ships no <title> of its own. */

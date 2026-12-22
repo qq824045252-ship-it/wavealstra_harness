@@ -128,7 +128,7 @@ const dotsActivityCompletedStates: ReadonlySet<DotsActivityItem["state"]> = new 
 const dotsActivityActiveStates: ReadonlySet<DotsActivityItem["state"]> =
   new Set(["running", "waiting", "dependency", "planned", "paused", "blocked", "undelivered"]);
 const dotsActivityDismissibleStates: ReadonlySet<DotsActivityItem["state"]> =
-  new Set(["delivered", "completed", "failed", "stopped", "superseded"]);
+  new Set(["delivered", "completed", "failed", "stopped", "superseded", "running", "waiting", "dependency", "planned", "paused", "blocked", "undelivered"]);
 
 /**
  * 「所有任务」表头的进度角标。
@@ -146,7 +146,7 @@ export function dotsActivityCounts(items: readonly Pick<DotsActivityItem, "state
   return counts;
 }
 
-/** 能单独收起的条目：已经有最终结果的那几种；进行中与等你处理的不能藏。 */
+/** 能清理/收起的条目：任意状态都可以（只写「看过」标记，不删任务；有新活动会重新出现）。 */
 export function dotsActivityDismissible(state: DotsActivityItem["state"]): boolean {
   return dotsActivityDismissibleStates.has(state);
 }

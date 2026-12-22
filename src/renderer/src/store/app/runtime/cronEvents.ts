@@ -1,6 +1,6 @@
 import { readTaskHistory } from "./taskHistoryRead";
 import { normalizeSingleExpertId } from "../../../../../shared/expert-id";
-import { advanceActivity } from "../../../../../../shared/src/activity-time";
+import { activityTimeOrUndefined } from "../../../../../../shared/src/activity-time";
 import type { ChatMessage, Task } from "../../../types";
 import type { RuntimeBinding } from "./binding";
 
@@ -44,7 +44,7 @@ export function bindCronEvents(
               : runStatus === "error"
                 ? "failed"
                 : "in_progress"),
-          updatedAt: advanceActivity(undefined, row.updatedAt),
+          updatedAt: activityTimeOrUndefined(row.updatedAt) ?? 0,
           messages: [],
           sessionFile: row.sessionFile,
           cwd: row.cwd,

@@ -1,7 +1,7 @@
 import type { TaskDto } from "../../../../../shared/agent-ipc";
 import { normalizeSingleExpertId } from "../../../../../shared/expert-id";
 import { DEFAULT_WELCOME_MODE } from "../../../../../shared/mode-profile";
-import { advanceActivity } from "../../../../../../shared/src/activity-time";
+import { activityTimeOrUndefined } from "../../../../../../shared/src/activity-time";
 import type { PermissionMode, Task } from "../../../types";
 
 /**
@@ -24,8 +24,9 @@ export function mapTaskRowToTask(
     spaceId: row.spaceId ?? undefined,
     projectId: row.projectId ?? undefined,
     status: row.status as Task["status"],
-    // DB 是活动时间的权威源；万一读到一个损坏值，宁可显示「此刻」也不要显示 1970。
-    updatedAt: advanceActivity(undefined, row.updatedAt),
+    // DB 是活动时间的权威源；缺失/损坏值保持未知（0），由显示层渲染成「—」，
+    // 绝不在这里造一个「此刻」把重启伪装成刚活动。
+    updatedAt: activityTimeOrUndefined(row.updatedAt) ?? 0,
     messages: [],
     sessionFile: row.sessionFile,
     cwd: row.cwd,

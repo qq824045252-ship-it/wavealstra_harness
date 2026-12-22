@@ -6,7 +6,7 @@ import {
 import type { Task } from "../../../types";
 import type { AppContext } from "../context";
 import { historyMessageToChatMessage, insertChronologically } from "../messages/historyMapper";
-import { advanceActivity } from "../../../../../../shared/src/activity-time";
+import { latestActivityTime } from "../../../../../../shared/src/activity-time";
 
 export const EXTERNAL_HISTORY_HYDRATION_MS = 2000;
 
@@ -101,8 +101,8 @@ export function hydrateTaskMetadataFromDb(
                   spaceId: row.spaceId ?? undefined,
                   projectId: row.projectId ?? undefined,
                   status: (row.status as Task["status"]) ?? task.status,
-                  // 与 durable 快照、DB 写入同一个规则：只前进，非法值不采纳。
-                  updatedAt: advanceActivity(task.updatedAt, row.updatedAt),
+                  // 只采纳真实时刻：取两者较新的有效值；都没有则保持未知，不造 now。
+                  updatedAt: latestActivityTime(task.updatedAt, row.updatedAt) ?? 0,
                   sessionFile: row.sessionFile ?? task.sessionFile,
                   cwd: row.cwd ?? task.cwd,
                   gatewaySidebarChannelId: row.gatewaySidebarChannelId,

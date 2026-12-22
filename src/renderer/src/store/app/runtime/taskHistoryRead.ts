@@ -10,7 +10,7 @@ import {
   insertIntoJournalChronologically,
 } from "../messages/historyMapper";
 import { taskTitleFromFirstMessage } from "../messages/promptDisplay";
-import { advanceActivity } from "../../../../../../shared/src/activity-time";
+import { latestActivityTime } from "../../../../../../shared/src/activity-time";
 import { hydrateTaskMetadataFromDb } from "./taskHydration";
 
 /**
@@ -161,9 +161,9 @@ export function projectDurableHistory(storeContext: AppContext, taskId: string, 
         taskTitleFromFirstMessage(
           snapshot.messages.find((m) => m.role === "user")?.text ?? "新任务",
         ),
-      // 任务时间只取主进程回填的权威活动时间（DB 单调投影），不再从消息时间自己推：
-      // 占位行的 createdAt 不是事实，旧写法会让侧栏出现 epoch 0（“20774 天”）。
-      updatedAt: advanceActivity(prior?.updatedAt, snapshot.activityAt),
+      // 任务时间只取主进程回填的权威活动时间（DB 单调投影），不再从消息时间自己推；
+      // 两者都缺失/非法时保持未知（0），不在这里造 now。
+      updatedAt: latestActivityTime(prior?.updatedAt, snapshot.activityAt) ?? 0,
       status: durableTaskStatus(snapshot),
     };
     return {

@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { DOTS_TASK_ID, dotsActivityDismissible, type DotsActivityItem, type DotsDelegation, type DotsTaskOutput } from "../../shared/dots";
+import { DOTS_TASK_ID, type DotsActivityItem, type DotsDelegation, type DotsTaskOutput } from "../../shared/dots";
 import { dotsDeliveryText, readDotsWorkerOutcome } from "./DotsWorkerOutcome";
 
 type ActivityRow = {
@@ -76,11 +76,11 @@ export class DotsActivity {
     return targets.length;
   }
 
-  /** 单独收起：只接受已有最终结果的条目，进行中或等你处理的不能被藏起来。 */
+  /** 单独清理/收起任意条目：只写「看过」标记，不删任务；之后有新活动会重新回到列表。 */
   dismiss(id: string, now = Date.now()): boolean {
     if (!this.db.open) return false;
     const entry = this.entries().find(item => item.id === id);
-    if (!entry || !dotsActivityDismissible(entry.state)) return false;
+    if (!entry) return false;
     this.remember(entry, now);
     return true;
   }

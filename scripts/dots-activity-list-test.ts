@@ -100,14 +100,17 @@ assert.deepEqual(afterClear.map(item => item.state).sort(), ["planned", "running
 db.prepare("UPDATE tasks SET updated_at=? WHERE id='mine-completed'").run(now + 60_000);
 assert.equal(store.list().some(item => item.taskId === "mine-completed"), true, "任务之后又有新活动时重新出现");
 
-// 单条收起：只影响指定的那条；进行中与待开始的条目不允许藏起来。
-assert.equal(store.dismiss("delegated-task", now + 120_000), false, "运行中的条目不能单独收起");
-assert.equal(store.dismiss("mine-planned", now + 120_000), false, "待开始的条目也不能单独收起");
+// 单条清理：任意状态都能收起，只影响指定的那条；有新活动会重新出现。
 const beforeDismiss = store.list();
-assert.equal(store.dismiss("mine-completed", now + 120_000), true, "已完成的条目可以单独收起");
+assert.equal(store.dismiss("mine-completed", now + 120_000), true, "已完成的条目可以收起");
+assert.equal(store.dismiss("operation-1", now + 120_000), true, "运行中的条目也可以清理");
+assert.equal(store.dismiss("mine-planned", now + 120_000), true, "待开始的条目也可以清理");
 const afterDismiss = store.list();
-assert.equal(afterDismiss.some(item => item.taskId === "mine-completed"), false, "指定的条目从列表里收起");
-assert.equal(afterDismiss.length, beforeDismiss.length - 1, "其他条目不受影响");
+assert.equal(afterDismiss.some(item => item.taskId === "mine-completed"), false, "指定的已完成条目从列表里收起");
+assert.equal(afterDismiss.some(item => item.taskId === "delegated-task"), false, "运行中的条目也能从列表里清理");
+assert.equal(afterDismiss.some(item => item.taskId === "mine-planned"), false, "待开始的条目也能从列表里清理");
+assert.equal(afterDismiss.some(item => item.taskId === "mine-waiting"), true, "没有被清理的条目不受影响");
+assert.equal(afterDismiss.length, beforeDismiss.length - 3, "只影响被清理的条目");
 task.run("mine-late-failed", "后来失败的任务", "sp-own", "failed", now - 500);
 db.prepare("INSERT INTO dots_tracked_tasks(task_id,created_at) VALUES(?,?)").run("mine-late-failed", now);
 trackedTasks.add("mine-late-failed");

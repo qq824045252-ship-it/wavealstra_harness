@@ -145,6 +145,11 @@ console.log("== 2) RSS 标题提取 ==");
     <item><link>https://example.com/c</link><description>${"很长".repeat(200)}</description></item>
   </channel></rss>`, "https://example.com/feed.xml");
   check("兜底标题截到 120 字以内", (long[0]?.title.length ?? 0) <= 120);
+  const longOverview = "要点".repeat(600);
+  const fullSummary = parseDotsRss(`<?xml version="1.0"?><rss version="2.0"><channel>
+    <item><title>长概览</title><link>https://example.com/d</link><description>${longOverview}</description></item>
+  </channel></rss>`, "https://example.com/feed.xml");
+  check("订阅摘要不再在 500 字处截断概览", fullSummary[0]?.summary === longOverview);
 }
 
 console.log("== 3) 推送正文带标题与摘要 ==");

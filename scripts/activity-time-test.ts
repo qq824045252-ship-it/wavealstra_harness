@@ -77,7 +77,8 @@ const mapped = mapTaskRowToTask({ id: "task", title: "task", updatedAt: 0 }, {
   defaultModelId: "model",
   permissionModeDefault: "default",
 });
-assert.equal(isActivityTime(mapped.updatedAt), true, "a row read with a corrupt time still maps to a real instant");
+assert.equal(mapped.updatedAt, 0, "a row read with a corrupt time stays unknown instead of being invented as now");
+assert.equal(relativeTime(mapped.updatedAt), "—", "unknown task time renders as —, never 刚刚");
 
 const db = new AppDatabase(join(sandbox, "app.db"));
 try {
@@ -96,6 +97,11 @@ try {
 
   db.upsertTask({ id: "task", title: "task", updatedAt: INSTANT + 60_000, welcomeMode: "general" });
   assert.equal(db.getTask("task")?.updatedAt, INSTANT + 60_000, "a newer instant is stored");
+
+  // cwd 绑定/校正不是用户活动：只改 cwd，不得把任务时间刷成当前时刻。
+  db.bindTaskExecutionWorkspaceCwd("task", join(sandbox, "rebound-cwd"));
+  assert.equal(db.getTask("task")?.cwd, join(sandbox, "rebound-cwd"), "cwd is rebound");
+  assert.equal(db.getTask("task")?.updatedAt, INSTANT + 60_000, "cwd binding never advances updated_at");
 } finally {
   db.close();
 }

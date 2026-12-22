@@ -9,7 +9,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/compat"
 import { getCurrentTools } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { resizeImage } from "@earendil-works/pi-coding-agent";
-import { defineTool } from "@earendil-works/pi-durable";
+import { defineDoc, defineTool, LiveDoc } from "@earendil-works/pi-durable";
 import { DurableBotRuntime } from "../src/main/agent/durable/DurableBotRuntime";
 import { createDurableDotsWorker, DOTS_TASK_END } from "../src/main/agent/durable/DurableDotsWorker";
 import { DURABLE_TURN_LIMIT_MESSAGE } from "../src/main/agent/durable/DurableRunLimits";
@@ -1031,6 +1031,42 @@ for (const mode of (["native"] as ("native" | "codemode")[])) {
       "ordinary tasks must not auto-recall or project DB memory into the message context");
   } finally { await fixture.close(); db.close(); }
   console.log("PASS ordinary task keeps only pinned global preferences: no memory_* tools, no automatic DB recall");
+}
+{
+  // 恢复的本轮起点：找不到真实 entry / 持久化记录时必须保持未知，不得用 now（启动时刻）冒充。
+  const cwd = join(root, "run-start-recovery"); await mkdir(cwd);
+  const api = models(() => text("run start fixture reply"));
+  const runtime = await DurableBotRuntime.open({ directory: join(cwd, "state"), cwd, model: ref, toolMode: "native",
+    instructions: () => "fixture", models: api, onSnapshot: () => {} });
+  try {
+    await runtime.conversation.commit(async tx => {
+      const live = await tx.doc(LiveDoc, runtime.conversation.id);
+      live.run = { taskId: 987654 as any, inputs: [], turns: 0 };
+    }, ctx);
+    const snapshot = await runtime.refresh();
+    assert.equal(snapshot.activityAt, undefined, "缺失本轮起点时 activityAt 保持未知，不取 now");
+    const liveRow = snapshot.messages.find(message => message.streaming);
+    assert(liveRow, "live 占位行存在");
+    assert.equal(liveRow!.createdAt, 0, "未知起点时占位行 createdAt 保持未知，不从重启时刻开始计时");
+    await runtime.conversation.commit(async tx => {
+      const live = await tx.doc(LiveDoc, runtime.conversation.id);
+      delete live.run;
+    }, ctx);
+    await runtime.refresh();
+
+    const submission = await runtime.submit("persist run start", "run-start-input");
+    assert.equal((await submission.wait(ctx)).status, "done", "fixture turn completes");
+    await runtime.conversation.waitForIdle(ctx);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const RunStartSchema = defineDoc({ kind: "mybuddy.run-start", version: 1, scope: "conversation", history: "latest",
+      fork: "current", checkpointWhen: () => false, initial: () => ({ taskId: 0, startedAt: 0 }) });
+    const doc = await runtime.harness.snapshot(RunStartSchema, runtime.conversation.id, ctx);
+    assert(isActivityTime(doc?.startedAt), "真实 entry 解析出的本轮起点被持久化");
+    assert(doc!.startedAt <= Date.now(), "持久化的起点是真实历史时刻");
+  } finally {
+    await runtime.close();
+  }
+  console.log("PASS 恢复的本轮起点：未知不用 now 冒充，真实起点跨重启持久化");
 }
 await (await import("./durable-dots-reply-test")).verifyDurableDotsReplies(join(root, "dots-assistant-replies"));
 console.log("Durable Bot tests passed");

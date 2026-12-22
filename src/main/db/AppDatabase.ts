@@ -3388,9 +3388,10 @@ export class AppDatabase {
   }
 
   /**
-   * 主进程权威 cwd 持久化（P0 §6.2）：只允许更新 cwd/updated_at，
-   * 绝不触碰 title/session_file/space_id/model/permission/archived 等字段。
-   * 新任务（Renderer 尚未 upsert）也能建立最小行；ON CONFLICT 只更新 cwd+updated_at。
+   * 主进程权威 cwd 持久化（P0 §6.2）：只允许更新 cwd，
+   * 绝不触碰 title/session_file/space_id/model/permission/archived/updated_at 等字段。
+   * cwd 绑定/校正属于机械性的工作区解析，不是用户或模型的新活动，因此已有行不推进
+   * `updated_at`；新任务（Renderer 尚未 upsert）仍建立带当前时间的最小行。
    */
   bindTaskExecutionWorkspaceCwd(taskId: string, cwd: string): void {
     // 仅在新插入时给占位标题；已有行绝不覆盖 title（自动化任务会先 upsert 真实名称）
@@ -3398,9 +3399,7 @@ export class AppDatabase {
       | { title: string }
       | undefined;
     if (existing) {
-      this.db
-        .prepare(`UPDATE tasks SET cwd = ?, updated_at = ? WHERE id = ?`)
-        .run(cwd, Date.now(), taskId);
+      this.db.prepare(`UPDATE tasks SET cwd = ? WHERE id = ?`).run(cwd, taskId);
       return;
     }
     const title = taskId.startsWith("gw-")

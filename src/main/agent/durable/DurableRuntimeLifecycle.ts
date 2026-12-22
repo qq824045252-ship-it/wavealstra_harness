@@ -66,6 +66,10 @@ const CompactionRequestSequence = defineDoc({ kind: "mybuddy.compaction-request-
 const ResponseTiming = defineDoc({ kind: "mybuddy.response-timing", version: 1, scope: "conversation", history: "latest", fork: "current", checkpointWhen: () => false,
   initial: () => ({ completed: {} as Record<string, number>, speed: {} as Record<string, { tps: number | null; ttftMs: number | null }> }),
 });
+// 本轮 run 的起始时刻：只记录从真实 entry 时间戳解析出的值，跨重启保留，避免恢复时用 now 冒充。
+const RunStart = defineDoc({ kind: "mybuddy.run-start", version: 1, scope: "conversation", history: "latest", fork: "current", checkpointWhen: () => false,
+  initial: () => ({ taskId: 0, startedAt: 0 }),
+});
 
 export interface LivePredictionForkContext {
   model: Parameters<Models["streamSimple"]>[0];
@@ -1164,13 +1168,13 @@ export class DurableBotRuntime {
   }
 
   /**
-   * 本轮 run 的起点时间：以 `live.run.first`（本轮第一个 entry 的 id）为准，窗口外也能按 id 读回；
-   * 读不到才退回投影里见过的用户条目，最后退回观测时刻。
-   *
-   * 不能用投影窗口里的用户条目单独决定：窗口只有最新 50~100 条 entry，长任务里用户条目早被挤出去，
-   * 重开会话后起点变 undefined，实时占位行拿到 `createdAt: 0`，渲染层把它当任务时间 → 侧栏「20774 天」。
+   * 本轮 run 的起点时间，按可信度依次取：
+   *   1. `live.run.first`（本轮第一个 entry 的 id）指向的真实 entry 时间戳；
+   *   2. 之前解析成功后持久化的 `mybuddy.run-start`（跨重启）；
+   *   3. 投影窗口里见过的用户条目时间。
+   * 都没有时返回 undefined（未知），绝不再用 `now` 把客户端重启时刻伪装成本轮起点。
    */
-  private async resolveRunStart(live: LiveState, now: number): Promise<number | undefined> {
+  private async resolveRunStart(live: LiveState): Promise<number | undefined> {
     const run = live.run;
     if (!run) return activityTimeOrUndefined(this.history.turnStartedAt);
     if (this.runStarted?.taskId === run.taskId) return this.runStarted.at;
@@ -1179,9 +1183,30 @@ export class DurableBotRuntime {
       const page = await this.conversation.entries({ minEntryId: run.first, maxEntryId: run.first, order: "ascending" }, 1, undefined, ctx);
       fromEntry = latestActivityTime(...(page.items[0]?.model ?? []).map(message => message.timestamp));
     }
-    const at = fromEntry ?? activityTimeOrUndefined(this.history.turnStartedAt) ?? now;
+    let stored: number | undefined;
+    if (fromEntry === undefined) {
+      try {
+        const doc = await this.harness.snapshot(RunStart, this.conversation.id, ctx) as
+          | { taskId?: number; startedAt?: number }
+          | undefined;
+        if (doc?.taskId === run.taskId) stored = activityTimeOrUndefined(doc.startedAt);
+      } catch { /* 首次打开尚无该文档 */ }
+    }
+    const at = fromEntry ?? stored ?? activityTimeOrUndefined(this.history.turnStartedAt);
+    if (at === undefined) return undefined;
     this.runStarted = { taskId: run.taskId, at };
+    if (fromEntry !== undefined) this.rememberRunStart(run.taskId, fromEntry);
     return at;
+  }
+
+  /** 把从真实 entry 解析出的本轮起点落进 durable doc，跨重启保留；写失败不影响当前投影。 */
+  private rememberRunStart(runTaskId: TaskId, startedAt: number): void {
+    void this.conversation.commit(async tx => {
+      const doc = await tx.doc(RunStart, this.conversation.id);
+      if (doc.taskId === runTaskId && doc.startedAt === startedAt) return;
+      doc.taskId = runTaskId;
+      doc.startedAt = startedAt;
+    }, ctx).catch(error => console.warn("[Durable] 记录本轮起点失败", error));
   }
 
   private async dotsWorkerCompleted(entries: readonly EntryRecord[]): Promise<boolean> {
@@ -1252,7 +1277,7 @@ export class DurableBotRuntime {
     const nestedEntries = new Map<number, EntryRecord[]>();
     let error = this.history.error;
     let outcome = this.history.outcome;
-    const turnStartedAt = await this.resolveRunStart(live, now);
+    const turnStartedAt = await this.resolveRunStart(live);
     for (const item of this.history.interrupted.splice(0)) {
       const index = this.history.index(item.ownerId);
       if (index === undefined) continue;
@@ -1303,7 +1328,8 @@ export class DurableBotRuntime {
           presentationKey: key,
           role: "assistant",
           text: "",
-          createdAt: Math.max(turnStartedAt ?? now, messages.at(-1)?.createdAt ?? 0),
+          // 未知起点保持 0（未知），不能用本次观测的 now 冒充本轮起点。
+          createdAt: latestActivityTime(turnStartedAt, messages.at(-1)?.createdAt) ?? 0,
         };
         messages.push(current);
       }
@@ -1323,7 +1349,8 @@ export class DurableBotRuntime {
       // `startedAt` stays the reply-level clock the renderer reads for "等待 Ns"; TTFT is measured against
       // this attempt's own observation (`generation-timing.ts`), never the user message timestamp.
       current.generationStats = { phase,
-        startedAt: turnStartedAt ?? current.createdAt, updatedAt: observed?.updatedAt ?? current.createdAt,
+        startedAt: activityTimeOrUndefined(turnStartedAt) ?? activityTimeOrUndefined(current.createdAt) ?? 0,
+        updatedAt: observed?.updatedAt ?? activityTimeOrUndefined(current.createdAt) ?? 0,
         // Same convention as the native `GenerationSpeedTracker`: a generating request carries an estimate
         // (null until there is enough output to publish one); a settled reply carries the measured average.
         tps: streamedTps, estimated: phase === "generating",

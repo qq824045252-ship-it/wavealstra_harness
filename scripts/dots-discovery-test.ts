@@ -17,6 +17,10 @@ assert.deepEqual(parseDotsRss(rssDoc(item("alpha", "Alpha &amp; Beta")), base).m
 assert.deepEqual(parseDotsRss(`<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>new</id><title>Atom item</title><link href="/atom"/></entry></feed>`, base)
   .map(({ title, url }) => ({ title, url })), [{ title: "Atom item", url: "https://news.example.test/atom" }]);
 assert.equal(parseDotsRss(rssDoc(item("alpha", "Alpha &amp; Beta")), base)[0]?.summary, "摘要-alpha");
+const overview = Array.from({ length: 80 }, (_, index) => `第${index + 1}条概览要点`).join("；");
+const overviewFeed = parseDotsRss(rssDoc(`<item><title>早报概览</title><guid>overview</guid><link>/news/overview</link>`
+  + `<description><![CDATA[${overview}]]></description></item>`), base);
+assert.equal(overviewFeed[0]?.summary, overview, "RSS 解析保留完整概览，不在 120/500 字处截断");
 assert.equal(parseDotsRss(rssDoc('<item><title>HTML 摘要</title><link>/news/html</link><guid>html</guid>'
   + '<description><![CDATA[<p>正文 &amp; 说明</p><script>bad()</script>]]></description></item>'), base)[0]?.summary, "正文 & 说明");
 assert.equal(parseDotsRss('<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><item>'

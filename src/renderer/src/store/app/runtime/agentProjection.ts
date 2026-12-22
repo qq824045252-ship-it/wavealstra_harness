@@ -1,4 +1,4 @@
-import { advanceActivity } from "../../../../../../shared/src/activity-time";
+import { activityTimeOrUndefined, latestActivityTime } from "../../../../../../shared/src/activity-time";
 import { projectDurableHistory } from "./taskHistoryRead";
 import type { ChatMessage, Task } from "../../../types";
 import { hasActiveExecutionMessages } from "../../../utils/taskFilters";
@@ -128,7 +128,7 @@ export function createAgentProjectionActions(
             task = {
               id: patch.taskId,
               title: taskTitleFromFirstMessage(patch.text),
-              updatedAt: advanceActivity(undefined, patch.createdAt),
+              updatedAt: activityTimeOrUndefined(patch.createdAt) ?? 0,
               messages: [message],
               status: "in_progress",
             };
@@ -149,7 +149,7 @@ export function createAgentProjectionActions(
                     ? taskTitleFromFirstMessage(patch.text)
                     : item.title,
                   status: "in_progress",
-                  updatedAt: advanceActivity(item.updatedAt, patch.createdAt),
+                  updatedAt: latestActivityTime(item.updatedAt, patch.createdAt) ?? item.updatedAt ?? 0,
                   messages: [...item.messages, message],
                 }
               : item,

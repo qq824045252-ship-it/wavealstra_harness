@@ -108,7 +108,7 @@ export function resolveTaskWorkspaceCwd(db: AppDatabase, workspace: TaskExecutio
   }
   if (isGatewayConversation(taskId)) {
     const cwd = ensureGatewayTaskCwd(db, workspace, taskId);
-    db.bindTaskExecutionWorkspaceCwd(taskId, cwd);
+    if (task?.cwd !== cwd) db.bindTaskExecutionWorkspaceCwd(taskId, cwd);
     return cwd;
   }
   const spaceRoot = db.resolveWorkspaceExecutionPath(task?.spaceId ?? null, { requireExisting: true });
@@ -127,6 +127,6 @@ export function resolveTaskWorkspaceCwd(db: AppDatabase, workspace: TaskExecutio
   } else {
     cwd = spaceRoot ?? workspace.ensureTaskExecutionWorkspace(taskId);
   }
-  db.bindTaskExecutionWorkspaceCwd(taskId, cwd);
+  if (task?.cwd !== cwd) db.bindTaskExecutionWorkspaceCwd(taskId, cwd);
   return cwd;
 }
