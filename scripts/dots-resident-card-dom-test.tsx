@@ -5,7 +5,7 @@
  */
 import { parseHTML } from "linkedom";
 import React, { act } from "react";
-import { DotsResidentCard } from "../src/renderer/src/components/dots/DotsResidentCard";
+import { DotsResidentCard } from "../shared/src/components/dots/DotsResidentCard";
 import type { DotsResidentCard as CardData } from "../src/shared/dots-resident-card";
 
 const { window } = parseHTML('<html><body><div id="root"></div></body></html>');

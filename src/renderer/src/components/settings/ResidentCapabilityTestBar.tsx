@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { DotsResidentTestResult } from "@shared/dots-resident-test";
-import { DotsResidentCard } from "@/components/dots/DotsResidentCard";
+import { DotsResidentCard } from "@mybuddy/shared/components/dots/DotsResidentCard";
 
 const STATUS_LABEL = { pass: "通过", warn: "警告", fail: "失败" } as const;
 const STATUS_ICON = { pass: "✓", warn: "!", fail: "✕" } as const;

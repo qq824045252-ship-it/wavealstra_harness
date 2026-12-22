@@ -224,7 +224,9 @@ try {
   });
   await test("actual Bash cancellation matches pure Pi and stops the pending command", async () => {
     const cancel = async (session: AgentSession, id: string) => {
-      desired = { name: "bash", arguments: { command: "printf 'CANCEL_STARTED\\n'; sleep 10; printf 'SHOULD_NOT_FINISH\\n'", timeout: 15 }, id, requests: 0 };
+      // sleep 是外部进程；高并发下若它启动失败，旧脚本会立刻继续并打印哨兵文本，
+      // 与 abort 竞争时误报。回退到纯 bash 内建死循环，确保只有未被取消才会走到哨兵。
+      desired = { name: "bash", arguments: { command: "printf 'CANCEL_STARTED\\n'; if sleep 10; then printf 'SHOULD_NOT_FINISH\\n'; else while :; do :; done; fi", timeout: 15 }, id, requests: 0 };
       let abortPromise: Promise<void> | undefined;
       const unsubscribe = session.subscribe((event: any) => {
         if (event.type === "tool_execution_update" && JSON.stringify(event).includes("CANCEL_STARTED") && !abortPromise)

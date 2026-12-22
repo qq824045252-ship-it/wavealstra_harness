@@ -1,7 +1,7 @@
 import { lazy, Suspense, useMemo } from "react";
 import { extractDotsCardFromMarkdown, hasDotsCardMarker } from "@shared/dots-resident-card";
 import type { ChatMarkdownProps } from "../chat/ChatMarkdown";
-import { DotsResidentCard } from "./DotsResidentCard";
+import { DotsResidentCard } from "@mybuddy/shared/components/dots/DotsResidentCard";
 
 const ChatMarkdown = lazy(() => import("../chat/ChatMarkdown"));
 

@@ -5,8 +5,8 @@ import { taskDotLabel, taskStatusDot } from '../lib/taskStatusDot'
 import { localDoneAckAt, useRemoteStore } from '../store/remoteStore'
 import { RemoteMarkdown } from './RemoteMarkdown'
 import { RemoteFileSummary } from './RemoteFiles'
-import { extractDotsCardFromMarkdown, hasDotsCardMarker } from '../../../../src/shared/dots-resident-card'
-import { DotsResidentCard } from '../../../../src/renderer/src/components/dots/DotsResidentCard'
+import { extractDotsCardFromMarkdown, hasDotsCardMarker } from '@mybuddy/shared'
+import { DotsResidentCard } from '@mybuddy/shared/components/dots/DotsResidentCard'
 
 export function DotsEntry({ placement, onOpen }: { placement: 'home' | 'drawer'; onOpen: (id: string) => void }) {
   const dots = useRemoteStore(state => state.bootstrap?.dots)

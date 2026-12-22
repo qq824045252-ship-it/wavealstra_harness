@@ -12,7 +12,7 @@ import type {
   DotsWeatherCardData,
   DotsWeatherCondition,
   DotsWorkspaceHygieneCardData,
-} from "@shared/dots-resident-card";
+} from "../../dots-resident-card";
 
 interface Props {
   card: DotsResidentCardData;

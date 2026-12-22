@@ -15,6 +15,14 @@ class Socket implements DingTalkSocket {
   emit(value: unknown) { this.onmessage?.({ data: JSON.stringify(value) }); }
 }
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+async function waitFor(probe: () => boolean, label: string, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (probe()) return;
+    await tick();
+  }
+  throw new Error(`timeout waiting for ${label}`);
+}
 const config = { clientId: "app", clientSecret: "secret", corpId: "corp", robotCode: "robot", allowUsers: ["employee"] };
 function frame(overrides: Record<string, unknown> = {}, messageId = "transport") {
   return { type: "CALLBACK", headers: { messageId, topic: "/v1.0/im/bot/messages/get" }, data: JSON.stringify({
@@ -110,7 +118,7 @@ async function main() {
   assert.equal(calls.length, sendsBeforeLimit);
   const oldMessage = s.onmessage;
   s.emit({ type: "SYSTEM", headers: { topic: "disconnect" }, data: "{}" });
-  await new Promise(resolve => setTimeout(resolve, 20));
+  await waitFor(() => sockets.length === 2 && adapter.isConnected() && adapter.workConnectionKey() === connectionKey, "钉钉重连完成");
   assert.equal(sockets.length, 2); assert.equal(adapter.isConnected(), true);
   assert.equal(adapter.workConnectionKey(), connectionKey);
   await assert.rejects(inbound[0].reply("old reply"), /连接已改变/);

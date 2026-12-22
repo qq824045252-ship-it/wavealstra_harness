@@ -217,5 +217,7 @@ try {
   console.log(`\nACP permission policy: PASS (${passed} checks)`);
 } finally {
   db.close();
-  rmSync(root, { recursive: true, force: true });
+  // Windows 上 dispose() 通过 taskkill 异步结束 mock ACP 子进程，其 cwd 仍在 root 内时
+  // 立即递归删除会短暂 EPERM；rmSync 的重试参数只对递归删除生效，等待句柄释放后再收敛。
+  rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 }

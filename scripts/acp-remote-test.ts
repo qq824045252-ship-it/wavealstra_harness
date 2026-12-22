@@ -110,11 +110,23 @@ const appSettings = {
 const uiEvents: Array<{ taskId: string; type: string; status?: string }> = [];
 runtime.setSend((event) => { uiEvents.push({ taskId: event.taskId, type: event.patch.type, status: (event.patch as { status?: string }).status }); });
 
+const contextUsageFixture = {
+  taskId: TASK,
+  usedTokens: 64000,
+  estimated: false,
+  contextWindow: 128000,
+  percent: 50,
+  cacheHitRate: 0.25,
+  inputTokens: 4000,
+  cacheReadTokens: 2000,
+  outputTokens: 1000,
+};
 const agentStub = {
   loadTaskHistory: async () => ({ messages: [] }),
   isTaskBusy: () => false,
   listPendingActions: () => [],
   getConversationRuntimeSnapshot: () => ({ taskId: TASK, interactions: [] }),
+  getContextUsage: () => contextUsageFixture,
   listModels: async () => [],
   getModeProfile: (id: string) => ({ labelZh: id, policy: { presets: [] } }),
   // 续聊判定要求「工作目录仍是本任务权威 root」：测试里任务 cwd 就是 workspace
@@ -197,7 +209,17 @@ try {
     }, "runtime acpRun");
     assert.equal(snapshot.acpRun?.agentId, "devin");
     assert.equal(snapshot.busy, true, "ACP 执行中任务必须显示 busy（否则手机端还能继续发）");
-    ok("runtime() 暴露 acpRun 且 busy=true");
+    assert.deepEqual(snapshot.contextUsage, {
+      usedTokens: 64000,
+      estimated: false,
+      contextWindow: 128000,
+      percent: 50,
+      cacheHitRate: 0.25,
+      inputTokens: 4000,
+      cacheReadTokens: 2000,
+      outputTokens: 1000,
+    }, "runtime() 必须投影 AgentService 的上下文用量快照");
+    ok("runtime() 暴露 acpRun、busy=true 与 contextUsage");
 
     // 权限请求：pendingActions 里必须有 acp 审批 + Agent 声明的选项
     const withPermission = await waitFor(() => {
