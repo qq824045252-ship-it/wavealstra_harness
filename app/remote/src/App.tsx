@@ -16,6 +16,8 @@ const EMPTY_MESSAGE_FILES: RemoteFileArtifact[] = []
 import { useRemoteStore, localDoneAckAt } from './store/remoteStore'
 import { buildRemoteTimeline, visibleDotsMessages } from './store/remoteTimeline'
 import { RemoteMarkdown } from './components/RemoteMarkdown'
+import { RemoteContextUsage } from './components/RemoteContextUsage'
+import { RemoteConnectionStatus } from './components/RemoteConnectionStatus'
 import { ClaudeToolCard } from './components/ClaudeToolCard'
 import { RemoteImageSummary, resolveImageOwnerId } from './components/RemoteImages'
 import { RemoteFileSummary } from './components/RemoteFiles'
@@ -29,7 +31,7 @@ import { ConnectPage } from './components/ConnectPage'
 import { NewTaskSetupChips, NewTaskSetupSheet } from './components/NewTaskSetup'
 import { AnimatedDisclosure, useScreenMotion } from './components/RemoteMotion'
 import { RemoteConversationInteractionCard } from './components/RemoteConversationInteractionCard'
-import { DotsDelivery, DotsEntry } from './components/RemoteDots'
+import { DotsDelivery, DotsEntry, DotsMessageText } from './components/RemoteDots'
 import './styles/app.css'
 
 import { acpOptionLabel, acpStatusLabel } from './lib/acpLabels'
@@ -147,6 +149,7 @@ export function App() {
   }, [])
 
   return <div ref={screenRef} className="remote-screen" data-screen={screen}>
+    <RemoteConnectionStatus />
     {!client || !bootstrap ? <ConnectPage brand={<MyBuddyIcon className="onboard-brand-icon" size={48} />} incomingLink={incomingLink} onConsumed={id => setIncomingLink(current => current?.id === id ? null : current)} /> : activeTaskId ? <ChatPage key={activeTaskId === DOTS_TASK_ID ? 'dots' : 'task'} /> : <HomePage />}
     {client && bootstrap && showConnectionSettings && <div className="connection-settings-overlay"><ConnectPage brand={<MyBuddyIcon className="onboard-brand-icon" size={48} />} incomingLink={incomingLink} onConsumed={id => setIncomingLink(current => current?.id === id ? null : current)} /></div>}
     {client && bootstrap && !activeTaskId && <NewTaskSetupSheet />}
@@ -350,6 +353,7 @@ function ChatPage() {
   const historyLoadError = useRemoteStore(state => isDots ? state.error : null)
   const history = useRemoteStore((state) => state.histories[activeTaskId])
   const runtime = useRemoteStore((state) => state.runtimes[activeTaskId])
+  const contextUsage = runtime?.contextUsage ?? history?.durable?.contextUsage
   const activeLive = useRemoteStore((state) => state.live[activeTaskId])
   const task = useRemoteStore((state) =>
     isDots ? state.bootstrap?.dots : state.bootstrap?.tasks.find((item) => item.id === activeTaskId),
@@ -683,17 +687,7 @@ function ChatPage() {
         </div>
 
         <div className="header-right">
-          {isBusy && (
-            <button
-              type="button"
-              className="header-icon-btn"
-              style={{ color: 'var(--status-danger)' }}
-              aria-label="停止"
-              onClick={() => void abort()}
-            >
-              <Square size={16} />
-            </button>
-          )}
+          <RemoteContextUsage usage={contextUsage} busy={isBusy} />
           {!isDots && <button
             type="button"
             className="header-icon-btn"
@@ -739,7 +733,8 @@ function ChatPage() {
               手机 WebView 没有 wheel 事件，所以同一判定同时挂在 touchmove 上。 */}
           {messages.map((message) => {
             if (isDots && message.dotsDelivery) return <DotsDelivery
-              key={message.id} message={{ ...message, dotsDelivery: message.dotsDelivery }} onOpenTask={id => void openTask(id)} />
+              key={message.id} message={{ ...message, dotsDelivery: message.dotsDelivery }} onOpenTask={id => void openTask(id)}
+              images={imagesByMessage.get(message.id) ?? EMPTY_MESSAGE_IMAGES} messageId={message.id} />
             if (message.role === 'user') {
               return (
                 <div key={message.id} data-message-id={message.id} className="message-bubble-user">
@@ -774,7 +769,9 @@ function ChatPage() {
                   <ProcessPanel thinking={message.thinking} tools={message.tools} activity={message.activity} running={!!message.streaming || (message.id === lastAssistantId && isBusy)} />
                 )}
 
-                <RemoteMarkdown text={message.text} images={historyImageArtifacts} />
+                {isDots
+                  ? <DotsMessageText text={message.text} messageId={message.id} images={imagesByMessage.get(message.id) ?? EMPTY_MESSAGE_IMAGES} />
+                  : <RemoteMarkdown text={message.text} images={historyImageArtifacts} messageId={message.id} />}
                 <RemoteImageSummary taskId={activeTaskId} images={imagesByMessage.get(message.id) ?? EMPTY_MESSAGE_IMAGES} />
                 <RemoteFileSummary taskId={activeTaskId} files={filesByMessage.get(message.id) ?? EMPTY_MESSAGE_FILES} />
                 {(interactionsByMessage.get(message.id) ?? []).map(interaction => (

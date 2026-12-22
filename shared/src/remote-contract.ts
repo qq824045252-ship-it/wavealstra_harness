@@ -256,6 +256,7 @@ export interface RemoteDurableSnapshot {
   messages: RemoteHistoryMessage[]
   error?: string
   outcome?: 'completed' | 'failed' | 'aborted'
+  contextUsage?: RemoteContextUsage
 }
 
 export type RemoteDurableState = Omit<RemoteDurableSnapshot, 'epoch' | 'revision' | 'messages'>
@@ -327,6 +328,18 @@ export type RemoteConversationInteractionMutationResult =
   | { ok: true; interaction: RemoteConversationInteraction }
   | { ok: false; code: 'not_found' | 'already_resolved' | 'invalid_answer'; message: string }
 
+/** 与桌面 ContextUsageControl 同口径的上下文用量与缓存命中率。 */
+export interface RemoteContextUsage {
+  usedTokens: number | null
+  estimated?: boolean
+  contextWindow: number
+  percent: number | null
+  cacheHitRate: number | null
+  inputTokens: number | null
+  cacheReadTokens: number | null
+  outputTokens: number | null
+}
+
 export interface RemoteRuntimeSnapshot {
   taskId: string
   busy: boolean
@@ -334,6 +347,8 @@ export interface RemoteRuntimeSnapshot {
   pendingActions: RemotePendingAction[]
   /** 当前活着的 ACP 外部 Agent 轮次（无则为 null）；手机端据此显示 Agent 胶囊与停止按钮 */
   acpRun?: RemoteAcpRunInfo | null
+  /** 当前任务上下文用量；旧电脑端未返回时手机端回退到 durable 快照里的同名字段 */
+  contextUsage?: RemoteContextUsage | null
 }
 
 export interface RemoteNotification {

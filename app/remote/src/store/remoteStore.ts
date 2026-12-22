@@ -4,7 +4,7 @@ import { reconcileLiveMessagesWithHistory, type LiveRemoteMessage } from './remo
 import { reduceRemotePatch } from './remotePatch'
 export { coalesceAssistantTurnMessages, reconcileLiveMessagesWithHistory } from './remoteTimeline'
 import type {
-  RemoteAcpPermissionPolicy, RemoteAttachmentInput, RemoteBootstrap, RemoteConnectionState, RemoteConversationInteraction,
+  RemoteAcpPermissionPolicy, RemoteAttachmentInput, RemoteBootstrap, RemoteConnectionState, RemoteContextUsage, RemoteConversationInteraction,
   RemoteConversationInteractionAnswer, RemoteEventEnvelope, RemoteHistoryMessage,
   RemoteNotification, RemoteRuntimeSnapshot, RemoteTaskHistory, RemoteTaskSummary,
   RemoteWelcomeMode,
@@ -1234,13 +1234,20 @@ async function syncTaskHistory(taskId: string, beforeEntryId?: number): Promise<
       const current = state.histories[taskId]?.durable;
       if (current !== initial && (history.durable.epoch === undefined || current?.epoch !== history.durable.epoch)) return state;
       if (history.durable.epoch !== undefined && current?.epoch === history.durable.epoch && current.revision > history.durable.revision) return state;
-      const nextRuntime = { ...(newer ? state.runtimes[taskId] ?? runtime : runtime), busy: history.durable.busy }
+      const nextContextUsage = (newer ? state.runtimes[taskId]?.contextUsage : undefined)
+        ?? runtime.contextUsage ?? history.durable.contextUsage
+      const nextRuntime = {
+        ...(newer ? state.runtimes[taskId] ?? runtime : runtime),
+        busy: history.durable.busy,
+        ...(nextContextUsage ? { contextUsage: nextContextUsage } : {}),
+      }
       if (sameDurableSnapshot && state.histories[taskId] === existingHistory) {
         const prevRuntime = state.runtimes[taskId]
         const runtimeUnchanged = prevRuntime
           && prevRuntime.busy === nextRuntime.busy
           && prevRuntime.pendingActions.length === nextRuntime.pendingActions.length
           && prevRuntime.interactions.length === nextRuntime.interactions.length
+          && JSON.stringify(prevRuntime.contextUsage) === JSON.stringify(nextRuntime.contextUsage)
         if (runtimeUnchanged) return state
         return { runtimes: { ...state.runtimes, [taskId]: nextRuntime } }
       }
@@ -1314,7 +1321,11 @@ function projectDurableSnapshot(taskId: string, snapshot: RemoteDurableSnapshot)
     return {
       histories: { ...current.histories, [taskId]: { ...previousHistory, taskId, messages: snapshot.messages, durable: snapshot, historyError: undefined } },
       live: { ...current.live, [taskId]: {} },
-      runtimes: { ...current.runtimes, [taskId]: { ...(current.runtimes[taskId] ?? { taskId, pendingActions: [], interactions: [] }), busy: snapshot.busy } },
+      runtimes: { ...current.runtimes, [taskId]: {
+        ...(current.runtimes[taskId] ?? { taskId, pendingActions: [], interactions: [] }),
+        busy: snapshot.busy,
+        ...(snapshot.contextUsage ? { contextUsage: snapshot.contextUsage } : {}),
+      } },
     };
   });
 }
@@ -1390,6 +1401,28 @@ export function applyEvent(event: RemoteEventEnvelope): void {
   if (patch.type === 'durable_delta' && patch.delta) {
     receiveDurableDelta(taskId, patch.delta as RemoteDurableDelta);
     return;
+  }
+  if (patch.type === 'context_usage') {
+    const contextWindow = Number(patch.contextWindow)
+    if (!Number.isFinite(contextWindow) || contextWindow <= 0) return
+    const num = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null
+    const usage: RemoteContextUsage = {
+      usedTokens: num(patch.usedTokens),
+      estimated: patch.estimated === true,
+      contextWindow,
+      percent: num(patch.percent),
+      cacheHitRate: num(patch.cacheHitRate),
+      inputTokens: num(patch.inputTokens),
+      cacheReadTokens: num(patch.cacheReadTokens),
+      outputTokens: num(patch.outputTokens),
+    }
+    useRemoteStore.setState(current => ({
+      runtimes: { ...current.runtimes, [taskId]: {
+        ...(current.runtimes[taskId] ?? { taskId, busy: false, interactions: [], pendingActions: [] }),
+        contextUsage: usage,
+      } },
+    }))
+    return
   }
   if (patch.type === 'conversation_interaction_snapshot' && patch.interaction && typeof patch.interaction === 'object') {
     useRemoteStore.setState(current => projectInteraction(current, taskId, patch.interaction as RemoteConversationInteraction))

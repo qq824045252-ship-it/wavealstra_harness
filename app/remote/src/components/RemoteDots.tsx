@@ -1,9 +1,12 @@
+import { useMemo } from 'react'
 import { Dots, ChevronRight } from '../icons'
-import type { RemoteFileArtifact, RemoteHistoryMessage } from '@mybuddy/shared'
+import type { RemoteFileArtifact, RemoteHistoryMessage, RemoteImageArtifact } from '@mybuddy/shared'
 import { taskDotLabel, taskStatusDot } from '../lib/taskStatusDot'
 import { localDoneAckAt, useRemoteStore } from '../store/remoteStore'
 import { RemoteMarkdown } from './RemoteMarkdown'
 import { RemoteFileSummary } from './RemoteFiles'
+import { extractDotsCardFromMarkdown, hasDotsCardMarker } from '../../../../src/shared/dots-resident-card'
+import { DotsResidentCard } from '../../../../src/renderer/src/components/dots/DotsResidentCard'
 
 export function DotsEntry({ placement, onOpen }: { placement: 'home' | 'drawer'; onOpen: (id: string) => void }) {
   const dots = useRemoteStore(state => state.bootstrap?.dots)
@@ -24,11 +27,31 @@ export function DotsEntry({ placement, onOpen }: { placement: 'home' | 'drawer';
   </button>
 }
 
+/** Dots 消息正文：带隐藏卡片标记时渲染固定卡片，其余照旧走 Markdown（与桌面 DotsMessageBody 一致）。 */
+export function DotsMessageText({ text, messageId, images }: {
+  text: string
+  messageId?: string
+  images?: readonly RemoteImageArtifact[]
+}) {
+  const parsed = useMemo(() => hasDotsCardMarker(text) ? extractDotsCardFromMarkdown(text) : null, [text])
+  const markdown = parsed ? parsed.cleanMarkdown : text
+  const body = markdown.trim() ? <RemoteMarkdown text={markdown} images={images} messageId={messageId} /> : null
+  if (parsed?.card) {
+    if (parsed.card.kind === 'task_dispatch' && body) {
+      return <><DotsResidentCard card={parsed.card} />{body}</>
+    }
+    return <DotsResidentCard card={parsed.card} />
+  }
+  return <>{body}</>
+}
+
 const deliveryLabels = { conclusion: '交付结果', question: '待你确认', progress: '进展' } as const
 
-export function DotsDelivery({ message, onOpenTask }: {
+export function DotsDelivery({ message, onOpenTask, images, messageId }: {
   message: RemoteHistoryMessage & { dotsDelivery: NonNullable<RemoteHistoryMessage['dotsDelivery']> }
   onOpenTask: (id: string) => void
+  images?: readonly RemoteImageArtifact[]
+  messageId?: string
 }) {
   const delivery = message.dotsDelivery
   const task = useRemoteStore(state => state.bootstrap?.tasks.find(item => item.id === delivery.taskId && !item.archived))
@@ -36,7 +59,7 @@ export function DotsDelivery({ message, onOpenTask }: {
     state.bootstrap?.spaces.some(space => space.id === task.spaceId && !space.archived && !space.effectiveArchived))
   const label = deliveryLabels[delivery.kind]
   const contents = <>
-    {message.text.trim() && <RemoteMarkdown text={message.text} />}
+    {message.text.trim() && <DotsMessageText text={message.text} messageId={messageId ?? message.id} images={images} />}
     {delivery.files.length > 0 && (
       <div className="dots-delivery-files" aria-label="交付文件">
         <RemoteFileSummary

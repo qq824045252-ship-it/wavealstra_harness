@@ -237,12 +237,23 @@ export class RemoteAccessService {
     if (!this.db.getTask(taskId)) return null;
     const snapshot = this.agent.getConversationRuntimeSnapshot(taskId);
     const live = this.liveAcpRun(taskId);
+    const usage = this.agent.getContextUsage(taskId);
     return {
       taskId,
       busy: this.agent.isTaskBusy(taskId) || Boolean(live),
       interactions: snapshot.interactions,
       pendingActions: this.pendingActions(taskId),
       acpRun: live ?? null,
+      contextUsage: usage ? {
+        usedTokens: usage.usedTokens,
+        estimated: usage.estimated,
+        contextWindow: usage.contextWindow,
+        percent: usage.percent,
+        cacheHitRate: usage.cacheHitRate,
+        inputTokens: usage.inputTokens,
+        cacheReadTokens: usage.cacheReadTokens,
+        outputTokens: usage.outputTokens,
+      } : undefined,
     };
   }
 
