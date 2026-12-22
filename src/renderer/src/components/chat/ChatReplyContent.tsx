@@ -215,17 +215,39 @@ export function ChatReplyChart({ data }: { data: ReplyChart }) {
   );
 }
 
+const REPLY_ACTION_SELECTION_PREFIX = "mybuddy.reply-actions.v1:";
+const replyActionSelections = new Map<string, string>();
+
+function readReplyActionSelection(blockId: string): string | null {
+  const cached = replyActionSelections.get(blockId);
+  if (cached !== undefined) return cached;
+  try {
+    const stored = window.localStorage.getItem(REPLY_ACTION_SELECTION_PREFIX + blockId);
+    if (stored !== null) {
+      replyActionSelections.set(blockId, stored);
+      return stored;
+    }
+  } catch { /* localStorage unavailable */ }
+  return null;
+}
+
+function saveReplyActionSelection(blockId: string, index: string): void {
+  replyActionSelections.set(blockId, index);
+  try {
+    window.localStorage.setItem(REPLY_ACTION_SELECTION_PREFIX + blockId, index);
+  } catch { /* localStorage unavailable */ }
+}
+
 export function ChatReplyActions({ data, blockId }: { data: ReplyActions; blockId: string }) {
   const [pending, setPending] = useState<string | null>(null);
-  const [sent, setSent] = useState<string | null>(null);
+  const [sent, setSent] = useState<string | null>(() => readReplyActionSelection(blockId));
   const [error, setError] = useState("");
-  const clearTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => {
-    if (clearTimer.current !== undefined) window.clearTimeout(clearTimer.current);
-  }, []);
+  useEffect(() => {
+    setSent(readReplyActionSelection(blockId));
+  }, [blockId]);
 
-  const run = async (item: ReplyActions["items"][number]): Promise<void> => {
-    if (pending) return;
+  const run = async (item: ReplyActions["items"][number], index: number): Promise<void> => {
+    if (pending || sent !== null) return;
     setPending(item.label);
     setError("");
     const result = await sendCardPrompt(item.prompt, {
@@ -234,9 +256,9 @@ export function ChatReplyActions({ data, blockId }: { data: ReplyActions; blockI
     });
     setPending(null);
     if (result.ok) {
-      setSent(item.label);
-      if (clearTimer.current !== undefined) window.clearTimeout(clearTimer.current);
-      clearTimer.current = window.setTimeout(() => setSent(null), 1500);
+      const choice = String(index);
+      saveReplyActionSelection(blockId, choice);
+      setSent(choice);
       return;
     }
     setError(result.reason);
@@ -248,14 +270,15 @@ export function ChatReplyActions({ data, blockId }: { data: ReplyActions; blockI
       <div className="chat-reply-actions-row">
         {data.items.map((item, index) => {
           const tone = item.tone ?? "default";
-          const isSent = sent === item.label;
+          const isSent = sent === String(index);
           return <button
             key={index}
             type="button"
             className={`chat-reply-action is-${tone}${isSent ? " is-sent" : ""}`}
-            disabled={pending !== null}
+            disabled={pending !== null || sent !== null}
             aria-busy={pending === item.label}
-            onClick={() => void run(item)}
+            aria-pressed={isSent}
+            onClick={() => void run(item, index)}
           >
             {isSent ? `已发送 · ${item.label}` : item.label}
           </button>;

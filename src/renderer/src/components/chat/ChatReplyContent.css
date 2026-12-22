@@ -123,7 +123,7 @@
 .chat-reply-action:disabled { opacity: .55; cursor: default; }
 .chat-reply-action.is-primary { border-color: var(--accent); }
 .chat-reply-action.is-muted { color: var(--text-secondary); }
-.chat-reply-action.is-sent { border-color: var(--border-strong); color: var(--text-secondary); }
+.chat-reply-action.is-sent { border-color: var(--accent); color: var(--text-primary); opacity: 1; }
 .chat-reply-actions-error { margin-top: 6px; color: var(--danger, #c75b4f); font-size: 12px; }
 
 .chat-reply-metrics { padding: 10px 12px; }
