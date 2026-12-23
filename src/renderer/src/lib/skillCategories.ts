@@ -3,43 +3,29 @@
  * the title/description already displayed in the Hub. Never read instructions or
  * execute a skill to classify it. This has no effect on skill permissions.
  */
-const CATALOG = {
-  "开发调试": [
-    "apk-reverse", "code-view", "dim-feature-add", "git-worktree-flow", "modern-web-guidance",
-    "reverse-engineer-anything", "root-cause-debugging", "thermo-nuclear-code-quality-review",
-  ],
-  "工程设计与仿真": [
-    "ansys-simulation", "easyeda-agent", "epro2kicad", "freecad", "fusion-360", "kicad-design", "solidworks",
-  ],
-  "科学计算与数据": ["matlab-r2025b", "origin-analysis"],
+type Category =
+  | "开发调试"
+  | "工程设计与仿真"
+  | "科学计算与数据"
+  | "办公与业务"
+  | "知识与写作"
+  | "媒体创作"
+  | "联网与协作"
+  | "自动化与工作流";
+
+/** 只登记当前实际随产品提供/安装的已知技能；其余由 semanticCues 兜底分类。 */
+const CATALOG: Partial<Record<Category, readonly string[]>> = {
   "办公与业务": [
-    "ego-price-check", "kami", "lemonclaw", "officecli", "open-kimi-ppt", "pdf",
-    "projectlibre-gen", "weekly-report-fill",
+    "officecli",
     // ArtCraft 应用族只产出办公文件与图纸，此前全靠语义兜底落进「待归类」。
     "artcraft", "cadcraft", "deckcraft", "docx-nav", "gridcraft", "solidcraft", "wordcraft",
   ],
-  "知识与写作": [
-    "academic-translation", "json-canvas", "knap", "npu-ocr", "obsidian-bases",
-    "obsidian-cli", "obsidian-markdown",
-  ],
-  "媒体创作": [
-    "answer-me-with-html", "archify", "blender-animation", "blender-core", "blender-geometry-nodes",
-    "blender-lookdev", "blender-material", "blender-modeling", "blender-render", "blender-validation",
-    "cheaper-inference-image", "drawio", "meeting-transcribe",
-  ],
-  "联网与协作": ["chatgpt-ask", "defuddle", "ego-browser", "herdr-gpui-browser", "rss-agent", "wechat-public", "wx-cli"],
-  "自动化与工作流": [
-    "fastcopy-copy", "find-skills", "gemini-agent-platform", "herdr-automations", "loop-agent",
-    "shared-memory",
-  ],
-} as const;
-
-type Category = keyof typeof CATALOG;
+};
 export const UNCLASSIFIED_SKILL_CATEGORY = "待归类";
 
 const categoryById = new Map<string, Category>();
 for (const category of Object.keys(CATALOG) as Category[]) {
-  for (const id of CATALOG[category]) categoryById.set(id, category);
+  for (const id of CATALOG[category] ?? []) categoryById.set(id, category);
 }
 
 // Specific deliverables or domains, not generic words such as "file", "tool" or "AI".
