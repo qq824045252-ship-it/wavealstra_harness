@@ -37,6 +37,8 @@ vendor/
 !/vendor/cadcraft/
 !/vendor/drawio/
 !/vendor/canban-review/
+!/vendor/openblocks-ui/
+!/vendor/openblocks-ui-0.2.3.tgz
 /vendor/drawio/assets/
 
 # 本地 MCP 工具索引（codegraph/serena 等）

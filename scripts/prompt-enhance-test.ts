@@ -184,7 +184,7 @@ const policySrc = readFileSync(join(repo, "src/renderer/src/features/prompt-enha
     "替用户进行产品设计",
     "业务事实",
     "功能清单",
-    "最终技术方案",
+    "最终方案",
     "分析结论",
     "伪装成用户 Prompt",
   ];

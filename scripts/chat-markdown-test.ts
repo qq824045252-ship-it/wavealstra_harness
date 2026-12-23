@@ -36,7 +36,7 @@ import { normalizeStandaloneSvgBlocks } from "@/components/common/SvgFencePrevie
 import { splitCanvasDocuments } from "@/lib/canvasDocuments";
 import { pathFromMarkdownHref } from "@/lib/localFilePath";
 import { isRenderableCanvasCode } from "@/components/chat/DetailCard";
-import { readableChatReply } from "@/lib/chatReplyMarkdown";
+import { OPENBLOCKS_COPY_PLACEHOLDER, readableChatReply } from "@/lib/chatReplyMarkdown";
 import { isChatMermaid } from "@/lib/mermaidImage";
 import { executionFailureReason } from "@/components/chat/ExecutionTimeline";
 
@@ -240,8 +240,8 @@ console.log("== 1b) convertDollarMath 行内 $ 兼容（remark-math 语义对齐
 console.log("== 2) 结构断言：无 renderer 类型切换（正文区） + thinking 独立纯文本 ==");
 {
   const view = readFileSync(join(process.cwd(), "src", "renderer", "src", "components", "chat", "MessageBlockView.tsx"), "utf8");
-  // 正文（text）恒走 ChatMarkdown：无 streaming 条件分支、无 react-markdown 直连
-  assert(view.includes("<ChatMarkdown text={block.text} streaming={Boolean(streaming)}"), "text 分支恒 ChatMarkdown（无切换）");
+  // 正文（text）恒走 ChatOpenBlocksMarkdown（无 openblocks 围栏时快路径回落 ChatMarkdown）；无 streaming 条件分支、无 react-markdown 直连
+  assert(view.includes("<ChatOpenBlocksMarkdown text={block.text} streaming={Boolean(streaming)}"), "text 分支恒走 ChatOpenBlocksMarkdown（无围栏快路径回落 ChatMarkdown）");
   assert(!view.includes("<Markdown messageId"), "MessageBlockView 不直连 react-markdown");
   assert(!view.includes('block.type === "text" && streaming'), "正文无 streaming 条件渲染");
   // thinking 回归修复：独立纯文本 renderer（避免 markstream 深层 DOM 与思考区
@@ -554,6 +554,20 @@ console.log("== 5) 阅读与复制 ==");
   assert(copy.includes(`结论。[真实出处](<${url}>)`) && copy.includes("| 部件 | 重量 (kg) |")
     && copy.includes("| 甲\\|乙 | 10 |") && copy.includes("| 周二 | — |") && !copy.includes("invalidProbe")
     && copy.includes('````md\n```mybuddy-table\n{{EXAMPLE}}\n```\n````'), "复制适合粘贴的 Markdown，保留单位、缺失值、出处和普通代码示例");
+  const withOpenBlocks = [
+    "先看下面的试算。",
+    '```openblocks\nconst [n, set] = useValue("tables", 3)\nreturn <Slider label="桌数" min={1} max={12} value={n} onChange={set} />\n```',
+    '```js\nconst plain = 1\n```',
+    '```openblocks\nconst [n] = useValue("tables", 3)\nreturn <Metric label="座位" value={n * 6} />\n```',
+  ].join("\n\n");
+  const openBlocksCopy = readableChatReply(withOpenBlocks, []);
+  assert(openBlocksCopy.includes("先看下面的试算。")
+    && openBlocksCopy.split(OPENBLOCKS_COPY_PLACEHOLDER).length - 1 === 2
+    && !openBlocksCopy.includes("useValue")
+    && openBlocksCopy.includes("```js\nconst plain = 1\n```"),
+    "复制时 openblocks 围栏降级为纯文本占位，普通代码块原样保留");
+  const untouched = "只含普通代码：\n\n```ts\nconst answer = 42\n```";
+  assert(readableChatReply(untouched, []) === untouched, "无富块与引用的普通 Markdown 直接原样返回");
   const warnings = renderToStaticMarkup(React.createElement(ChatMarkdown, { streaming: false, text:
     "> [!WARNING]\n> 请核对输入。\n\n> 普通引文。\n\n1. 第一项\n2. 下一项" }));
   assert(warnings.includes('msg-callout warning') && warnings.includes("请核对输入。") && warnings.includes("普通引文。")

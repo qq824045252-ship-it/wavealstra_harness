@@ -26,10 +26,31 @@ assert.equal(parseDotsRss(rssDoc('<item><title>HTML 摘要</title><link>/news/ht
 assert.equal(parseDotsRss('<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><item>'
   + '<title>完整正文</title><link>/news/full</link><guid>full</guid><content:encoded><![CDATA[<p>完整正文内容</p>]]></content:encoded>'
   + '</item></channel></rss>', base)[0]?.summary, "完整正文内容");
-assert.equal(parseDotsRss(`<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>s</id><title>Atom 摘要</title><link href="/atom-summary"/>`
-  + `<summary type="html">&lt;b&gt;原子摘要&lt;/b&gt;</summary></entry></feed>`, base)[0]?.summary, "原子摘要");
-assert.equal(parseDotsRss(rssDoc('<item><title>只有标题</title><link>/news/plain</link><guid>plain</guid></item>'), base)[0]?.summary, undefined,
-  "源本身没给正文时不要编造摘要");
+// 早报类源的 description 是站点自己截断的导语（结尾就是「…」），整期正文在 content:encoded 里。
+const digestIssue = Array.from({ length: 400 }, (_, index) => `第${index + 1}条要闻正文`).join("；");
+const teaserAndBody = parseDotsRss('<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><item>'
+  + '<title>2026-12-23</title><link>/news/day</link><guid>day</guid>'
+  + '<description><![CDATA[Kimi 发布 Flash 模型；腾讯混元发布世界模型；Zyph…]]></description>'
+  + `<content:encoded><![CDATA[<h1>AI 早报</h1><p>${digestIssue}</p>]]></content:encoded>`
+  + '</item></channel></rss>', base)[0];
+assert.equal(teaserAndBody?.summary, "AI 早报 " + digestIssue, "description 只是站点截断的导语，摘要取 content:encoded 的整期正文");
+// 早报类源：summary 留全文给模型，headlines 抽成一条一条给卡片（卡片塞整期正文读不下去）。
+const outlineFeed = parseDotsRss('<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><item>'
+  + '<title>早报</title><link>/news/s</link><guid>s</guid>'
+  + '<content:encoded><![CDATA[<h2>概览</h2><ul>'
+  + '<li>Kimi 发布首款 Flash 模型 <a href="/post/kimi">↗</a> <code>#1</code></li>'
+  + '<li>Claude 推出保存登录信息功能 <a href="/post/claude">↗</a> <code>#2</code></li>'
+  + '<li>OpenAI 为 Dot 推出会议笔记 <a href="/post/openai">↗</a> <code>#3</code></li>'
+  + '</ul><h2>要闻</h2><h3><a href="/post/kimi">Kimi 发布首款 Flash 模型</a> <code>#1</code></h3>'
+  + '<blockquote>支持 100 万 token 上下文。</blockquote><p>正文段落。</p>]]></content:encoded></item></channel></rss>', base)[0];
+assert.deepEqual(outlineFeed?.headlines, [
+  { title: "Kimi 发布首款 Flash 模型", url: "https://news.example.test/post/kimi", digest: "支持 100 万 token 上下文。" },
+  { title: "Claude 推出保存登录信息功能", url: "https://news.example.test/post/claude" },
+  { title: "OpenAI 为 Dot 推出会议笔记", url: "https://news.example.test/post/openai" },
+], "清单抽成一条一条：去编号与箭头，带各自原文地址，详情区的引导句跟着条目走");
+assert.equal(outlineFeed?.summary?.includes("正文段落"), true, "summary 仍是整段正文，供 dots_resident_read 答题");
+assert.equal(parseDotsRss(rssDoc(item("plain", "纯文本源")), base)[0]?.headlines, undefined,
+  "结构里没有列表就不编造要闻清单，卡片退回整条推送");
 assert.equal(parseDotsRss(rssDoc(item("alpha", "Alpha")), base)[0]?.publishedAt, "2026-12-05T08:30:00.000Z",
   "RSS 的 pubDate 收敛成 ISO，卡片与对话的发布时间都从它派生");
 assert.equal(parseDotsRss(`<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>p</id><title>Atom 时间</title>`

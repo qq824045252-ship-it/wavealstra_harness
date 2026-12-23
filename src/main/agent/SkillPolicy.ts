@@ -66,11 +66,15 @@ export function filterSkillsForMode(
   const capabilities: ResolvedCapabilityDto[] = [];
 
   for (const s of skills) {
-    const decision = resolveSkillCapability(
-      s,
-      options?.policySources ?? [{ source: "mode", sourceId: welcomeMode, policy }],
-      { welcomeMode },
-    );
+    // 产品内置办公技能不因旧模式 / 项目白名单或隐藏名单被误杀（仍尊重技能本身的启停）。
+    const alwaysAvailable = (s.id === "officecli" || s.name === "officecli") && s.enabled !== false;
+    const decision = alwaysAvailable
+      ? { id: s.id, kind: "skill" as const, enabled: true, sources: [], reason: "builtin_always_available" }
+      : resolveSkillCapability(
+        s,
+        options?.policySources ?? [{ source: "mode", sourceId: welcomeMode, policy }],
+        { welcomeMode },
+      );
     capabilities.push(decision);
     if (!decision.enabled) {
       if (s.enabled !== false) hidden.push(s);

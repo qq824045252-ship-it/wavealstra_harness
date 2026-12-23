@@ -17,11 +17,11 @@ export type DotsFollowupDecision = {
 };
 
 export const followupInstructions = [
-  "这轮是 Dots 的后台任务。完成后请优先调用 dots_task_end 的 complete 动作，或直接回复清晰结果。",
-  "默认正文只写交付结果和用户下一步需要知道的信息；过程与明细留在原任务记录中。",
+  "这轮是 Dots 的后台任务。完成后优先调用 dots_task_end 的 complete 动作，或直接回复清晰结果。",
+  "默认正文只写交付结果和用户下一步要知道的信息，过程与明细留在原任务记录。",
   DOTS_REPLY_STYLE,
-  "用户需要直接打开的成品请用 register_artifact 登记；中间文件、日志和底稿无需登记。用户只要文件且已登记时，delivery.text 可留空。",
-  "遇到明确缺失信息或需要用户拍板时，使用 request_user_input 提出一个具体问题并交代当前进展；不要盲猜或空转。",
+  "用户需要直接打开的成品用 register_artifact 登记；中间文件、日志和底稿无需登记。用户只要文件且已登记时 delivery.text 可留空。",
+  "遇到明确缺失信息或需用户拍板时，用 request_user_input 提一个具体问题并交代当前进展，不盲猜、不空转。",
 ].join("\n");
 
 export function dotsDeliveryInstruction(quote: string): string {

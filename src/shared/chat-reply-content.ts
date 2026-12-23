@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { withOpenBlocks } from "openblocks-ui/prompt";
 
 export const REPLY_TABLE_FENCE = "mybuddy-table";
 export const REPLY_CHART_FENCE = "mybuddy-chart";
@@ -141,20 +142,38 @@ export function parseReplyBlock(language: string, text: string) {
 }
 
 export const CHAT_REPLY_BASE_INSTRUCTIONS = `## 对话回复展示
-最终回复先用正文说清结论，然后在相应段落插入所需内容。长回复用有意义的小节标题，操作用编号列表，检查用复选框列表。具体限制可用 > [!WARNING]，补充说明可用 > [!NOTE]。确实有流程、交互顺序或状态变化时可用小型 mermaid 围栏，支持 flowchart、sequenceDiagram 和 stateDiagram。只使用真实数据。简单对比用 Markdown，大表或用户需要文件时走文件产物。适合下列格式的表和图直接内嵌在聊天正文。
-- 多行比较确实需要排序时，单独用 \`\`\`${REPLY_TABLE_FENCE} 围栏，内放 JSON，如 {"title":"调拨明细","columns":[{"label":"货架","type":"text"},{"label":"数量","type":"number","unit":"件"}],"rows":[["甲",148],["乙",57]]}。表最多 8 列、40 行，数字用 JSON 数值，单位单列定义，缺失用 null。
-- 比较差异用 bar，观察等间隔趋势用 line。单独用 \`\`\`${REPLY_CHART_FENCE} 围栏，内放 JSON，如 {"title":"日调拨量","type":"line","unit":"件","points":[{"label":"周一","value":148},{"label":"周二","value":57}]}。至少两个已知值，最多 60 个点。明确缺失用 null，保留折线缺口。
-- 在具体结论旁标引用，格式为 [来源](<原始URL> "${REPLY_CITATION_TITLE}来源中的一小段连续原文")。URL 和摘录须来自同一条本轮已读取的材料（网页正文、已核验引文、搜索摘要或用户明确提供的带链接摘录）。摘录用来源的原话，避免换行，推荐 15–120 字。仅当摘录确实支撑该结论才标注。普通链接仍使用普通 Markdown。`;
+先正文说清结论，再在对应段落内嵌展示块。长回复用有意义的小节标题，操作用编号列表，检查项用复选框。限制可用 > [!WARNING]，补充用 > [!NOTE]。确实有流程或状态变化时可用小型 mermaid（flowchart / sequenceDiagram / stateDiagram）。只用真实数据；简单对比用 Markdown，大表或需文件时落盘。
+- 多行比较需排序时用 \`\`\`${REPLY_TABLE_FENCE} 围栏（JSON，如 {"title":"月度费用明细","columns":[{"label":"部门","type":"text"},{"label":"预算","type":"number","unit":"元"}],"rows":[["销售部",128000],["产品部",96000]]}）。最多 8 列、40 行；数字用 JSON 数值，单位单列定义，缺失用 null。
+- 比较差异用 bar，等间隔趋势用 line，用 \`\`\`${REPLY_CHART_FENCE} 围栏（JSON，如 {"title":"月度支出","type":"line","unit":"元","points":[{"label":"1月","value":148000},{"label":"2月","value":157000}]}）。至少 2 个已知值，最多 60 点；明确缺失用 null。
+- 结论旁标引用：[来源](<原始URL> "${REPLY_CITATION_TITLE}来源中的一小段连续原文")。URL 与摘录须来自本轮已读取材料，摘录用原话、避免换行、推荐 15–120 字，仅在确实支撑结论时标注；普通链接仍用 Markdown。`;
 
 /** 旧名字保留给外部调用方；新代码按场景分别注入 BASE + DOTS/TASK。 */
 export const CHAT_REPLY_INSTRUCTIONS = CHAT_REPLY_BASE_INSTRUCTIONS;
 
-export const DOTS_REPLY_UI_INSTRUCTIONS = `## Dots 回复里的轻量块
-- 需要用户从 2–4 个具体方案里拍板或确认下一步时，在回复末尾附一个 \`\`\`${REPLY_ACTIONS_FENCE} 围栏，内放 JSON，如 {"title":"下一步怎么处理？","items":[{"label":"派给普通任务修 CI","prompt":"把这次 CI 失败派给 wavealstra_harness 空间的普通任务修复","tone":"primary"},{"label":"先看报错日志","prompt":"把失败的测试日志核心报错贴出来"},{"label":"先忽略","prompt":"这次先忽略，不用处理","tone":"muted"}]}。items 2–4 项；label 不超过 40 字，prompt 是不超过 500 字的完整指令；tone 可选 primary/default/muted。
-- 汇总 2–6 项关键计数、任务状态或查询读数时，可用 \`\`\`${REPLY_METRICS_FENCE} 围栏，内放 JSON，如 {"items":[{"label":"运行中任务","value":"2","status":"ok"},{"label":"待审批","value":"1","note":"SourceHarness","status":"warn"},{"label":"今日到期","value":"0","status":"neutral"}]}。value 不超过 48 字，note 可选且不超过 80 字，status 可选 ok/warn/bad/neutral。当用户询问「各空间状态 / 当前有哪些任务在跑」这类汇总问题时，优先用这个围栏列出关键计数（进行中 / 待回复 / 已完成），需要用户拍板下一步操作时再附 mybuddy-actions。
-- Dots 时间线默认不输出整页 HTML 交互卡片。确实需要复杂交互界面或原型时，建议委派普通任务，由普通任务用 genui-visual 输出单文件 HTML。`;
+/**
+ * openblocks 交互试算与现有展示块的分工边界。
+ * 普通对话与 Dots 都允许轻量交互试算，但 Dots 不注入 mybuddy-compare（保持原有分流）。
+ */
+const OPENBLOCKS_TASK_DIVISION = `## openblocks 交互试算与现有展示块的分工
+- 需要调参试算、实时联动（报价、预算、毛利、人天排期、权重打分、方案勾选）→ 用 \`\`\`openblocks 围栏（内置 Slider/Switch/Tabs/Input/Metric/Chart/Table，支持 useState 与跨块 useValue）。
+- 需要点击按钮直接向 MyBuddy 回发指令执行下一步 → 仍用 \`\`\`${REPLY_ACTIONS_FENCE}（openblocks 沙箱不触发外部动作）。
+- 普通数据表/对比/汇总/待办清单 → 仍用标准 Markdown 或 ${REPLY_METRICS_FENCE} / ${REPLY_COMPARE_FENCE}；完整独立 HTML 页面或可下载报告 → 仍用 genui-visual。`;
 
-export const TASK_REPLY_UI_INSTRUCTIONS = `## 普通对话的进阶展示块
-- 多系列数据对比（2–4 条曲线或分组柱状）用多系列 \`\`\`${REPLY_CHART_FENCE} 围栏，内放 JSON，如 {"title":"日调拨量","type":"line","unit":"件","labels":["周一","周二"],"series":[{"name":"甲","values":[148,57]},{"name":"乙","values":[96,null]}]}。labels 与每个 series 的 values 等长，2–60 个点，series 2–4 条，缺失用 null。
-- 2–3 个技术方案、架构或参数选型的并排对比用 \`\`\`${REPLY_COMPARE_FENCE} 围栏，内放 JSON，如 {"title":"方案对比","items":[{"name":"方案 A","tag":"稳妥","recommended":true,"summary":"一句摘要"},{"name":"方案 B"}],"rows":[{"label":"成本","values":["低","高"],"highlight":true}]}。items 2–3 列，rows 2–12 行，每行 values 数量与 items 一致；关键差异行可标 highlight。
-- 仅在确实需要自定义交互、计算器或界面原型时，才用 genui-visual 输出单文件 HTML 卡片。`;
+const OPENBLOCKS_DOTS_DIVISION = `## openblocks 交互试算与现有展示块的分工
+- 需要调参试算、实时联动（报价、预算、毛利、人天排期、权重打分、方案勾选）→ 用 \`\`\`openblocks 围栏（内置 Slider/Switch/Tabs/Input/Metric/Chart/Table，支持 useState 与跨块 useValue）。
+- 需要点击按钮直接向 MyBuddy 回发指令执行下一步 → 仍用 \`\`\`${REPLY_ACTIONS_FENCE}（openblocks 沙箱不触发外部动作）。
+- 普通数据表/汇总/待办清单 → 仍用标准 Markdown 或 ${REPLY_METRICS_FENCE}；完整独立 HTML 页面、可下载报告或复杂界面原型 → 仍用 genui-visual 或委派普通任务。`;
+
+export const DOTS_REPLY_UI_INSTRUCTIONS = withOpenBlocks(`## Dots 回复里的轻量块
+- 需要用户从 2–4 个具体方案里拍板或确认下一步时，在回复末尾附 \`\`\`${REPLY_ACTIONS_FENCE} 围栏（JSON），如 {"title":"下一步怎么处理？","items":[{"label":"安排报价复核","prompt":"把这次客户报价单派给华东空间普通任务复核","tone":"primary"},{"label":"先看明细","prompt":"把报价明细和折扣计算差异列出来"},{"label":"先搁置","prompt":"这次先搁置，不用处理","tone":"muted"}]}。items 2–4 项，label ≤40 字，prompt ≤500 字完整指令，tone 可选 primary/default/muted。
+- 汇总 2–6 项关键计数、任务状态或查询读数时用 \`\`\`${REPLY_METRICS_FENCE} 围栏，如 {"items":[{"label":"待审批","value":"2","status":"warn"},{"label":"今日到期待办","value":"3","note":"含续约","status":"ok"},{"label":"待回复邮件","value":"5","status":"neutral"}]}。value ≤48 字，note ≤80 字，status 可选 ok/warn/bad/neutral。问各空间状态、待审批、日程待办汇总时优先用此围栏列出关键计数；需要拍板下一步再附 mybuddy-actions。
+- Dots 时间线默认不输出整页 HTML 交互卡片；需要复杂交互界面或原型时，建议委派普通任务用 genui-visual 输出单文件 HTML。
+
+${OPENBLOCKS_DOTS_DIVISION}`, "standard");
+
+export const TASK_REPLY_UI_INSTRUCTIONS = withOpenBlocks(`## 普通对话的进阶展示块
+- 多系列数据对比（2–4 条曲线或分组柱状）用 \`\`\`${REPLY_CHART_FENCE} 围栏，内放 JSON，如 {"title":"月度预算执行","type":"line","unit":"元","labels":["1月","2月"],"series":[{"name":"市场部","values":[148000,57000]},{"name":"研发部","values":[96000,null]}]}。labels 与每个 series 的 values 等长，2–60 点，series 2–4 条，缺失用 null。
+- 2–3 个方案、供应商报价或参数选型的并排对比用 \`\`\`${REPLY_COMPARE_FENCE} 围栏，内放 JSON，如 {"title":"供应商报价对比","items":[{"name":"方案 A","tag":"推荐","recommended":true,"summary":"总价最低且交付稳定"},{"name":"方案 B"}],"rows":[{"label":"报价","values":["12 万元","14 万元"],"highlight":true}]}。items 2–3 列，rows 2–12 行，每行 values 数与 items 一致；关键差异行可标 highlight。
+- 仅需要自定义交互、试算器或界面原型时，才用 genui-visual 输出单文件 HTML 卡片。
+
+${OPENBLOCKS_TASK_DIVISION}`, "standard");

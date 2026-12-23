@@ -205,6 +205,7 @@ import { DotsRenewalIpc } from "../shared/dots-renewals";
 import { DotsGitHubAuthIpc } from "../shared/dots-github-auth";
 import { DotsProactiveDelivery } from "./dots/DotsProactiveDelivery";
 import { DotsDiscoveryIpc, normalizeDreamSettings, normalizeRssSubscriptions, type DiscoveryItem } from "../shared/dots-discovery";
+import { OfficeCliIpc } from "../shared/office-cli";
 import { search as searchDotsPublicWeb } from "./capabilities/web-access/gemini-search";
 import { DotsTodoIpc } from "../shared/agent-ipc";
 import type { DotsTodoListRequest, DotsTodoSettings, DotsTodoStatus } from "../shared/todo-domain";
@@ -2019,6 +2020,17 @@ function registerIpc(): void {
     agentService.getSearchProviderUsage(provider, keys),
   );
   ipcMain.handle(AgentIpc.getBuiltinCapabilities, () => agentService.getBuiltinCapabilities());
+  // OfficeCLI 托管运行时与 Skill 升级
+  const officeCliRuntime = () => agentService.getOfficeCliRuntime();
+  ipcMain.handle(OfficeCliIpc.status, async () => officeCliRuntime().status({ fresh: true }));
+  ipcMain.handle(OfficeCliIpc.install, async () => officeCliRuntime().install());
+  ipcMain.handle(OfficeCliIpc.checkUpdate, async () => officeCliRuntime().checkUpdate());
+  ipcMain.handle(OfficeCliIpc.upgrade, async () => officeCliRuntime().upgrade());
+  officeCliRuntime().on("progress", (event) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(OfficeCliIpc.progress, event);
+    }
+  });
   ipcMain.handle(AgentIpc.refreshBuiltinMediaServices, () => agentService.refreshBuiltinMediaServices());
   ipcMain.handle(AgentIpc.listBuiltinVideoJobs, (_e, taskId?: string) => agentService.listBuiltinVideoJobs(taskId));
   ipcMain.handle(AgentIpc.saveBuiltinCapabilitySettings, (_e, request: SaveBuiltinCapabilitySettingsRequest) =>

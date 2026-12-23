@@ -59,6 +59,55 @@ export function nextDiscoveryRun(schedule: DiscoverySchedule, now: number, rando
 
 function keepUnique(values: string[], max: number) { return [...new Set(values)].slice(0, max); }
 
+// 一条推送（或一次 dots_resident_read）里所有条目正文的合计字符预算。
+const cardTextBudget = 32_000;
+/**
+ * 预算按条目位置分：列表新的在前，第一条（最新一期）可以吃一半——问「今天的早报」
+ * 要的就是那一整期；其余条目均分另一半，当背景。不设这道闸，一个一次发 10 篇全文的
+ * 订阅就能把三十万字塞进同一条消息与下一次对话上下文。
+ */
+function textLimits(count: number): number[] {
+  const total = Math.max(1, count);
+  if (total === 1) return [cardTextBudget];
+  const head = Math.floor(cardTextBudget / 2);
+  return [head, ...Array.from({ length: total - 1 }, () => Math.max(300, Math.floor(head / (total - 1))))];
+}
+/**
+ * 卡片条目：有要闻清单就一条一行（每条带自己的原文链接与导语），否则退回整条推送。
+ * 卡片渲染器只认 entries，这是它唯一能表达「一条一条」的形状——不动渲染层。
+ */
+function cardEntriesFor(source: string, feedUrl: string, items: readonly {
+  title: string; url: string; summary?: string; publishedAt?: string;
+  headlines?: readonly { title: string; url: string; digest?: string }[];
+}[], limit: number) {
+  const rows: Array<{ title: string; source: string; url: string; summary?: string; publishedLabel?: string }> = [];
+  for (const item of items) {
+    if (rows.length >= limit) break;
+    if (item.headlines?.length) {
+      for (const headline of item.headlines) {
+        if (rows.length >= limit) break;
+        const url = discoveryUrl(headline.url, feedUrl);
+        if (!url) continue;
+        rows.push({ title: headline.title, source, url, ...(headline.digest ? { summary: headline.digest } : {}) });
+      }
+      continue;
+    }
+    const url = discoveryUrl(item.url, feedUrl);
+    if (!url) continue;
+    const summary = item.summary?.trim();
+    // 只有整条推送才标时间：一期早报的 20~30 行要闻共用同一个发布时间，逐行重复是噪音。
+    const label = publishedLabel(item.publishedAt);
+    rows.push({ title: item.title, source, url,
+      ...(label ? { publishedLabel: label } : {}),
+      ...(summary ? { summary: summary.length > cardTextLimit ? `${summary.slice(0, cardTextLimit)}…` : summary } : {}) });
+  }
+  return rows;
+}
+const cardTextLimit = 700;
+const cardEntryLimit = 60;
+const fitText = (value: string | undefined, limit: number | undefined) =>
+  value && limit !== undefined && value.length > limit ? value.slice(0, limit) : value;
+
 export class DotsDiscovery {
   private timer?: ReturnType<typeof setInterval>;
   private closed = false;
@@ -138,20 +187,26 @@ export class DotsDiscovery {
         const result = await this.fetchFeed(feed.url, {}, signal);
         signal.throwIfAborted();
         const seen = state.seen && new Set(state.seen);
-        return { name: feed.name, items: (result.entries ?? []).slice(0, 15).map(({ id, title, url, summary, publishedAt }) => ({ title, url, summary, publishedAt,
+        return { name: feed.name, items: (result.entries ?? []).slice(0, 15).map(({ id, title, url, summary, headlines, publishedAt }) => ({ title, url, summary, headlines, publishedAt,
           newSinceLastCheck: seen ? !seen.has(id) || state.queue?.some(item => item.id === id) === true : undefined })) };
       } catch {
         signal.throwIfAborted();
         return { name: feed.name, message: "暂时无法读取这条订阅。" };
       }
     }));
-    const entries = results.flatMap(feed => ("items" in feed ? (feed.items ?? []) : []).flatMap(item => {
-      const url = discoveryUrl(item.url, feeds.find(f => f.name === feed.name)?.url);
-      return url ? [{ title: item.title, source: feed.name, url,
-        ...(item.publishedAt ? { publishedLabel: publishedLabel(item.publishedAt) } : {}),
-        ...(item.summary ? { summary: item.summary } : {}) }] : [];
-    }));
-    return { feeds: results, moreFeeds: feeds.length > results.length,
+    // 模型读的条目和卡片用的条目共用同一份正文预算。
+    const limits = textLimits(results.reduce((count, feed) => count + ("items" in feed ? feed.items?.length ?? 0 : 0), 0));
+    let cursor = 0;
+    const budgeted = results.map(feed => "items" in feed && feed.items
+      ? { ...feed, items: feed.items.map(item => ({ ...item, summary: fitText(item.summary, limits[cursor++]) })) }
+      : feed);
+    // 卡片一条要闻一行；全文（含每条导语）留在 feeds 里给模型，卡片塞整期正文没人读得下去。
+    const entries = budgeted.flatMap(feed => {
+      if (!("items" in feed) || !feed.items?.length) return [];
+      const feedUrl = feeds.find(f => f.name === feed.name)?.url ?? "";
+      return cardEntriesFor(feed.name, feedUrl, feed.items, cardEntryLimit);
+    }).slice(0, cardEntryLimit);
+    return { feeds: budgeted, moreFeeds: feeds.length > results.length,
       ...(entries.length ? { card: { kind: "rss", totalNew: entries.length, entries } as const } : {}) };
   }
 
@@ -281,7 +336,9 @@ export class DotsDiscovery {
       state.nextAt = feed.schedule.mode === "new" ? state.scanAt : nextDiscoveryRun(feed.schedule, now).nextAt;
     this.save(key, state);
     if (!deliveryDue || !state.queue?.length || !current()) return;
-    const items = state.queue.map(({ title, url, summary, publishedAt }) => ({ title, url, summary, publishedAt }));
+    // 一条推送里的所有条目共用正文预算：单条日报整期给足，多条时最新一条吃一半。
+    const limits = textLimits(state.queue.length);
+    const items = state.queue.map(({ title, url, summary, headlines, publishedAt }, index) => ({ title, url, summary: fitText(summary, limits[index]), headlines, publishedAt }));
     this.deliver({ key: `${key}:${digest([feed.url, ...state.queue.map(item => item.id)])}`, source: "RSS", title: `Dots · RSS · ${feed.name}`,
       intro: `发现 ${state.queue.length} 条新内容。`, items,
       // 与 Dream 同口径：正文带上标题和简短摘要，落进 dots_todos 与通知时能直接看出讲了什么，
@@ -292,12 +349,7 @@ export class DotsDiscovery {
       card: {
         kind: "rss",
         totalNew: state.queue.length,
-        entries: items.flatMap(item => {
-          const url = discoveryUrl(item.url, feed.url);
-          return url ? [{ title: item.title, source: feed.name, url,
-            ...(item.publishedAt ? { publishedLabel: publishedLabel(item.publishedAt) } : {}),
-            ...(item.summary ? { summary: item.summary } : {}) }] : [];
-        }),
+        entries: cardEntriesFor(feed.name, feed.url, items, cardEntryLimit),
       } satisfies DotsRssCardData });
     this.save(key, { ...state, queue: [] });
   }

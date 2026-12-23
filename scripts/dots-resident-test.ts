@@ -184,6 +184,36 @@ console.log("== 3) 推送正文带标题与摘要 ==");
   }
 }
 
+console.log("== 3b) 一条推送的正文预算 ==");
+{
+  const root = mkdtempSync(join(tmpdir(), "dots-rss-budget-"));
+  try {
+    const delivered: Array<{ items?: Array<{ summary?: string }> }> = [];
+    const feed = {
+      id: "feed-2", name: "全文订阅", url: "https://example.com/full.xml", enabled: true,
+      schedule: { mode: "daily", time: "08:00" },
+    } as RssSubscription;
+    // 单条 2 万字（一整期早报的量级）：一条推送里应当按条均分合计预算，而不是整段堆进同一条消息。
+    const body = "整期正文".repeat(5_000);
+    const entry = (index: number) => ({ id: `full-${index}`, title: `第${index}期`, url: `https://example.com/full/${index}`, summary: body });
+    let scans = 0;
+    const discovery = new DotsDiscovery(root,
+      () => ({ rss: [feed], dream: { enabled: false, tags: [], schedule: { mode: "daily", time: "09:00" } } as never, paused: false }),
+      (notice) => delivered.push(notice as never),
+      async () => [], async (_tag, items) => items, () => 0,
+      async () => ({ entries: (scans += 1) === 1 ? [entry(1)] : [entry(1), entry(2), entry(3), entry(4)] }),
+      () => Date.parse("2026-12-05T08:05:00+08:00"), () => 0.5);
+    await discovery.run("rss", "feed-2", true);
+    await discovery.run("rss", "feed-2", true);
+    // 三条新条目 → 最新一条吃一半预算（16k），其余各分 8k。
+    const lengths = delivered[0]?.items?.map(item => item.summary?.length) ?? [];
+    check("多条推送里最新一条吃半份预算、其余均分", lengths.length === 3
+      && lengths[0] === 16_000 && lengths[1] === 8_000 && lengths[2] === 8_000);
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}
+
 console.log("== 4) 常驻能力自检注册表 ==");
 {
   const gmailItem = { subject: "一封真实邮件", from: "someone@example.com", receivedAt: "2026-12-05T08:00:00.000Z" };

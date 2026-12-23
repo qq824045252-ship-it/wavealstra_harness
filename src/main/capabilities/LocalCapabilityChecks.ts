@@ -7,6 +7,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createRegistry, Harness } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { getAgentBashShellPath } from "../agent-shell-settings";
+import { withOfficeCliPath } from "../runtime/officeCliEnvironment";
 import { DEFAULT_BUILTIN_CAPABILITIES_CONFIG } from "../../shared/builtin-capabilities";
 import type { PythonRuntimeService } from "../runtime/PythonRuntimeService";
 import { executePython } from "../runtime/PythonExecutor";
@@ -38,7 +39,10 @@ export async function checkLocalExecution(kind: "terminal" | "code-execution", p
     const api = { registerTool: (tool: RegisteredTool) => tools.set(tool.name, tool), on: () => undefined } as unknown as ExtensionAPI;
     const marker = `MYBUDDY_CHECK_${randomUUID().replaceAll("-", "")}`;
     if (kind === "terminal") {
-      const tool = createBashToolDefinition(root, { shellPath: getAgentBashShellPath(root, getMyBuddyDir()) });
+      const tool = createBashToolDefinition(root, {
+        shellPath: getAgentBashShellPath(root, getMyBuddyDir()),
+        spawnHook: (ctx) => ({ ...ctx, env: withOfficeCliPath(ctx.env) }),
+      });
       const result = await tool.execute(marker, { command: `printf '%s' '${marker}'`, timeout: 5 }, undefined, undefined, undefined as never);
       if (result.isError || !output(result).includes(marker)) throw new Error(`命令执行实测失败：${output(result)}`);
       return { state: "ready", detail: "已实际执行 Bash 探测命令；使用 Pi 原生工具及其默认 Shell 解析。" };

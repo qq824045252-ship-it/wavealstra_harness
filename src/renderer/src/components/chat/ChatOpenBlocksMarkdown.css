@@ -1,0 +1,40 @@
+.chat-openblocks {
+  margin: 10px 0 12px;
+  min-width: 0;
+}
+
+.chat-openblocks-surface {
+  min-width: 0;
+}
+
+.chat-openblocks-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 14px;
+  border: 1px dashed var(--border-default, rgba(128, 128, 128, 0.32));
+  border-radius: 12px;
+  background: var(--bg-secondary, rgba(128, 128, 128, 0.06));
+  color: var(--fg, inherit);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-openblocks-placeholder:hover {
+  border-color: var(--border-strong, rgba(128, 128, 128, 0.5));
+  background: var(--bg-hover, rgba(128, 128, 128, 0.12));
+}
+
+.chat-openblocks-placeholder-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.chat-openblocks-placeholder-hint {
+  color: var(--fg-muted, #716456);
+  font-size: 12px;
+}

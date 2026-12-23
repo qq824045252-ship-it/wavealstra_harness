@@ -22,6 +22,7 @@ import {
 } from "@shared/api-service-settings";
 import "./CapabilitiesTab.css";
 import SearchApiKeyPools from "./SearchApiKeyPools";
+import { OfficeCliSettingsCard } from "./OfficeCliSettingsCard";
 
 const AUTO_SERVICE = "__automatic__";
 const ADD_SERVICE = "__add_api__";
@@ -352,6 +353,7 @@ export default function CapabilitiesTab(): React.JSX.Element {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searchLoadError, setSearchLoadError] = useState<string | null>(null);
+  const [officeCliBusy, setOfficeCliBusy] = useState(false);
   const inFlight = useRef(false);
   const mounted = useRef(true);
 
@@ -456,7 +458,7 @@ export default function CapabilitiesTab(): React.JSX.Element {
       : { connectionId: key, ...change });
   const mainPending = Boolean(draft && savedConfig && differs(draft, savedConfig)) || credentialChanges.length > 0;
   const searchPending = webSearchDraft !== null && (differs(webSearchDraft, savedWebSearch) || differs(searchPolicy, searchPolicyFromConfig(savedWebSearch ?? {})));
-  const busy = saving || testing !== null || refreshing;
+  const busy = saving || testing !== null || refreshing || officeCliBusy;
 
   const acceptStatus = (next: BuiltinCapabilitiesSnapshotDto): void => {
     setSnapshot(next);
@@ -791,6 +793,7 @@ export default function CapabilitiesTab(): React.JSX.Element {
     </SettingsSection>
 
     <SettingsSection title="本机工具" description="按需检查本机环境，不调用模型或安装组件。" collapsible>
+      <OfficeCliSettingsCard onBusyChange={setOfficeCliBusy} />
       <CapabilityRow {...rowCommon("browser", draft.browser.enabled)} title="界面与桌面操作" description={`读取并操作浏览器、MyBuddy 界面和${desktopPlatformLabel(window.api?.platform)}。`} tools={statusById.get("browser")?.tools ?? ["browser_exec", "ui_exec", "computer_exec"]} onToggle={enabled => changeConfig(current => ({ ...current, browser: { enabled } }))}><div className="settings-row-desc">{desktopRuntimeSummary(window.api?.platform)}</div></CapabilityRow>
       <CapabilityRow {...rowCommon("terminal", draft.execution.terminalEnabled)} title="命令执行" description="在任务中执行命令。" tools={["bash"]} onToggle={terminalEnabled => changeConfig(current => ({ ...current, execution: { ...current.execution, terminalEnabled } }))}><div className="settings-row-desc">Pi Bash · 任务隔离与审批</div></CapabilityRow>
       <CapabilityRow {...rowCommon("code-execution", draft.execution.codeExecutionEnabled)} title="代码执行" description="执行 JavaScript、PowerShell 和受管 Python。" tools={["execute_code"]} onToggle={codeExecutionEnabled => changeConfig(current => ({ ...current, execution: { ...current.execution, codeExecutionEnabled } }))}><div className="settings-row-desc">代码执行 · 受管 Python</div></CapabilityRow>

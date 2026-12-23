@@ -10,6 +10,7 @@ import { DurableExecutionEnv } from "./DurableExecutionEnv";
 import { withMissingFileRecovery } from "./DurableMissingFile";
 import { getAgentBashShellPath } from "../../agent-shell-settings";
 import { getMyBuddyDir } from "../../paths";
+import { officeCliPathEntries, prependOfficeCliPath } from "../../runtime/officeCliEnvironment";
 import { createPlatformShellTools } from "../../platform/shell-tools";
 import { resolveDurableExecutionCwd } from "./DurableSubagents";
 /**
@@ -35,7 +36,8 @@ export async function durableExecutionEnv(target: EnvTarget, context: Context, r
   shellInactivityMs?: () => number): Promise<DurableExecutionEnv> {
   const cwd = await resolveDurableExecutionCwd(target, context, rootCwd);
   if (!statSync(cwd).isDirectory()) throw new Error("任务工作目录失效，请修复项目目录后继续");
-  return new DurableExecutionEnv({ cwd, shellPath: getAgentBashShellPath(cwd, getMyBuddyDir()),
+  const shellEnv = prependOfficeCliPath(process.env, officeCliPathEntries());
+  return new DurableExecutionEnv({ cwd, shellPath: getAgentBashShellPath(cwd, getMyBuddyDir()), shellEnv,
     ...(shellInactivityMs ? { shellInactivityMs } : {}) });
 }
 

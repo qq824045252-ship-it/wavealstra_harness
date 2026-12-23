@@ -10,7 +10,14 @@ export interface RssSubscription { id: string; name: string; url: string; enable
 export interface DreamTag { id: string; name: string; query: string; enabled: boolean }
 export interface DreamSettings { enabled: boolean; useMemory: boolean; schedule: DiscoverySchedule; tags: DreamTag[] }
 /** 订阅条目：publishedAt 是 ISO 时间，卡片/对话的「发布时间」都从它派生。 */
-export interface DiscoveryItem { title: string; url: string; summary?: string; publishedAt?: string }
+export interface DiscoveryItem {
+  title: string;
+  url: string;
+  /** 全文（模型读：dots_resident_read 拿它答题）。 */
+  summary?: string;
+
+  publishedAt?: string;
+}
 export interface DiscoveryStatus {
   checkedAt?: number;
   nextAt?: number;

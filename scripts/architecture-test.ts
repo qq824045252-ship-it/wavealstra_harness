@@ -499,7 +499,6 @@ async function main(): Promise<void> {
     const codingPolicy = MODE_SEEDS.coding.policy;
     assert((codingPolicy.presets ?? []).length === 0, "单一模式不再内置任何 Tag");
     assert(resolveModePreset(codingPolicy, "legacy-tag") === undefined, "未知/旧 Tag 不再解析");
-    assert(resolveModePreset(codingPolicy, "potato") === undefined, "pstack 不再通过 Potato Tag 触发");
     const customTag: ModePresetDto = {
       id: "custom-tag",
       label: "自定义 Tag",

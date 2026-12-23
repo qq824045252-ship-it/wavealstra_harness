@@ -327,16 +327,6 @@
   text-decoration: underline;
 }
 
-.drc-expand-btn {
-  appearance: none;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
 .drc-row.is-expanded {
   align-items: flex-start;
 }
@@ -349,7 +339,7 @@
   overflow-wrap: anywhere;
 }
 
-/* RSS 大卡片：完整承载订阅源读到的全部条目与摘要，不再压成单行小条目。 */
+/* RSS 卡：一条要闻一行，导语直接可见，不做展开/收起。 */
 .drc-card.is-rss {
   padding: 16px 18px;
 }
@@ -373,19 +363,9 @@
 
 .drc-rss-row .drc-row-sub {
   margin-top: 2px;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
   white-space: normal;
-  overflow: hidden;
   overflow-wrap: anywhere;
   line-height: 1.5;
-}
-
-.drc-rss-row.is-expanded .drc-row-sub {
-  display: block;
-  -webkit-line-clamp: unset;
-  overflow: visible;
 }
 
 /* 待办跟催卡：正文就是待办本身的内容，不重新归纳。 */

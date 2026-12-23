@@ -175,7 +175,7 @@ export function renderProjectSharedContext(summary: ProjectSharedContextSummary)
   const goal = summary.goal?.trim();
   const stage = summary.currentStage?.trim();
   if (!goal && !stage) return null;
-  const lines = ["## 项目上下文（长期显式配置）", "这是项目的长期目标与当前阶段（人维护的显式上下文，不是 Agent 记忆）："];
+  const lines = ["## 项目上下文（长期显式配置）", "以下由人维护，不是 Agent 记忆："];
   if (goal) lines.push(`- 项目目标：${clip(goal, SHARED_CONTEXT_GOAL_MAX_CHARS)}`);
   if (stage) lines.push(`- 当前阶段：${clip(stage, SHARED_CONTEXT_STAGE_MAX_CHARS)}`);
   return lines.join("\n");
@@ -269,14 +269,14 @@ export function renderProjectPlanContext(summary: ProjectPlanSummaryDto, writabl
     if (!writable) {
       return [
         "## 项目共享计划（Project Plan）",
-        "本项目暂未建立共享计划项。项目共享计划由人维护、所有绑定本项目的任务共用，作用域仅限本项目。",
-        "本会话只能只读查看项目计划（project_plan_list）。如需补充或修改计划项，请建议用户在项目「计划」页维护。",
+        "本项目暂未建立共享计划项（由人维护，所有绑定任务共用）。",
+        "本会话仅可只读查看（project_plan_list）；需修改请建议用户在项目「计划」页维护。",
       ].join("\n");
     }
     return [
       "## 项目共享计划（Project Plan）",
-      "本项目暂未建立共享计划项。项目共享计划由人维护、所有绑定本项目的任务共用，作用域仅限本项目。",
-      "若你的工作推进了项目进展（交付物、里程碑、待办变更），可用 project_plan_create 新增结构化计划项，或建议用户在项目「计划」页补充；需要时用 project_plan_list 读取最新计划。",
+      "本项目暂未建立共享计划项（由人维护，所有绑定任务共用）。",
+      "工作推进项目进展（交付物、里程碑、待办变更）时用 project_plan_create 新增计划项，或建议用户在项目「计划」页补充；需要时用 project_plan_list 读取最新计划。",
     ].join("\n");
   }
   const counts = (["todo", "doing", "paused", "done"] as const)
@@ -284,7 +284,7 @@ export function renderProjectPlanContext(summary: ProjectPlanSummaryDto, writabl
     .join(" · ");
   const lines = [
     "## 项目共享计划（Project Plan）",
-    "本项目有一份由人维护的项目级共享计划（项目「计划」页的结构化数据）。所有绑定本项目的 Agent 任务共用同一份，作用域仅限本项目。",
+    "以下为项目级共享计划（由人维护，绑定任务共用）：",
     `计划概况：共 ${summary.total} 项 — ${counts}`,
   ];
   if (summary.active.length > 0) {
@@ -293,13 +293,8 @@ export function renderProjectPlanContext(summary: ProjectPlanSummaryDto, writabl
   }
   lines.push(
     writable
-      ? "用法：开始工作前如需了解项目全貌，用 project_plan_list 读取完整计划（工具返回数据库实时状态）；" +
-        "你的工作改变了项目进展时，用 project_plan_update 更新对应计划项、或用 project_plan_create 新增事项" +
-        "（结构化单项操作，禁止整段重写计划；本会话不提供删除权限）。" +
-        "计划可能被用户或其他任务随时更新，以工具返回为准。"
-      : "用法：本会话只能只读查看项目计划（project_plan_list / project_plan_get，数据库实时状态）；" +
-        "不能修改计划项——如需更新计划（状态/新增/调整），请告知用户，或由主任务（在项目上下文中的任务）完成。" +
-        "计划可能被用户或其他任务随时更新，以工具返回为准。",
+      ? "用法：开始前如需全貌，用 project_plan_list 读完整计划（实时状态）；推进项目进展时用 project_plan_update 更新或用 project_plan_create 新增（单项操作，禁止整段重写，本会话不提供删除权限）。计划可能随时被用户或其他任务更新，以工具返回为准。"
+      : "用法：本会话仅可只读查看（project_plan_list / project_plan_get，实时状态）；不能修改计划，如需更新请告知用户或由主任务完成。计划可能随时更新，以工具返回为准。",
   );
   return lines.join("\n");
 }
@@ -433,7 +428,7 @@ export function assemblePrompt(input: PromptAssemblyInput): AssemblyTraceDto {
         "memoryRules",
         "长期记忆规则",
         "runtime",
-        "## 内置长期记忆\n当前工作区代码、文件和根目录规则文件（AGENTS.md / CONTEXT.md）是本任务的主要事实来源：\n- 默认不要主动调用 memory_search；仅当用户明确提及过往个人记忆、客户口径或跨会话历史记录时，再按需只读调用 memory_search / memory_get 核对原文。\n- 普通任务只继承只读全局偏好，不向长期记忆数据库写入项目技术事实；若用户提出值得长期保留的项目或空间级约定，提议写入工作区根目录的 AGENTS.md 或 CONTEXT.md 并经用户确认后再保存。\n- 除非用户明确要求编辑，否则不要自行创建或修改 MEMORY.md、SOUL.md 等文件。",
+        "## 内置长期记忆\n当前工作区的文件、资料库与根目录规则文件（AGENTS.md / CONTEXT.md）是本任务的主要事实来源：\n- 默认不主动调用 memory_search；仅当用户提到过往个人记忆、客户口径或跨会话记录时，按需只读调用 memory_search / memory_get 核对原文。\n- 普通任务只继承只读全局偏好，不把项目或空间约定写入长期记忆；确实值得长期保留时，提议写入 AGENTS.md 或 CONTEXT.md 并经用户确认。\n- 除非用户明确要求编辑，否则不要自行创建或修改 MEMORY.md、SOUL.md。",
       ),
     );
   } else {

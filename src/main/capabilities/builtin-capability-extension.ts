@@ -23,6 +23,7 @@ import type { ArtifactService } from "../artifact/ArtifactService";
 import { isPathInsideOrEqual } from "../task/TaskExecutionWorkspace";
 import type { IsolationLevel } from "../security/TaskExecutionIsolation";
 import { applyShellIsolationSpawnContext, normalizeIsolationLevel } from "../security/TaskExecutionIsolation";
+import { withOfficeCliPath } from "../runtime/officeCliEnvironment";
 import type {
   BuiltinCapabilityRuntime,
   ImageGenerateInput,
@@ -1042,8 +1043,10 @@ export function createBuiltinCapabilityExtension(bridge: BuiltinCapabilityExtens
       });
     }
 
-    const spawnHook = (ctx: BashSpawnContext) =>
-      applyShellIsolationSpawnContext(normalizeIsolationLevel(bridge.getIsolationLevel()), bridge.taskRoot, ctx);
+    const spawnHook = (ctx: BashSpawnContext) => {
+      const next = applyShellIsolationSpawnContext(normalizeIsolationLevel(bridge.getIsolationLevel()), bridge.taskRoot, ctx);
+      return { ...next, env: withOfficeCliPath(next.env) };
+    };
     const bashTool = createBashTool(bridge.taskRoot, {
       spawnHook,
       shellPath: getAgentBashShellPath(bridge.taskRoot, getMyBuddyDir()),

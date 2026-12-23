@@ -60,7 +60,6 @@ MyBuddy (`wavealstra_harness`) 是一个基于 Electron + React + TypeScript 构
 
 - **专家包（Expert Packages）**：支持解析并安装标准 `.codebuddy-plugin/plugin.json` 清单、`agents/*.md` 角色定义及可选 `avatars/` 资源。
 - **内置技能与市场管理**（`src/main/skills/`）：支持本地技能发现、生命周期管理与元数据同步，内置市场不再预置技能包：可装技能来自 `~/.mybuddy/plugins/skills` 的本地技能与旧版手放技能的扫描结果，装/删都在用户目录里发生。
-- **官方 pstack Skill 包**（`~/.mybuddy/plugins/skills/`）：`cursor/plugins` 官方 pstack `0.15.51` 的 59 个 Skill（35 commands + 24 principles；依赖 Cursor Routine 的 `make-bot-ui` 已移除）作为普通外部技能随安装落地，不再打进应用包；适配说明见 `integrations/pstack-mybuddy/ADAPTER.md`。
 - **资产与凭据物理隔离**：所有已安装插件与技能资产统一落盘于 `~/.mybuddy/plugins/`；而模型 API Key 与 OAuth 令牌严格隔离在 `~/.mybuddy/auth.json` 及系统级密钥环中，绝不与插件目录混写。
 
 ### 5. 全栈桌面能力与外部连接器

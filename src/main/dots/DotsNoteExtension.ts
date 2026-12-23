@@ -27,11 +27,11 @@ interface NoteInput {
 }
 
 const instructions = [
-  "在用户的「我的笔记」（个人资料库）里新建、追加、查找和读取 markdown 笔记。",
-  "用户说「记到我的笔记 / 写进笔记 / 更新那篇笔记」时直接用它，不要委派普通任务，也不要去改数据库或猜笔记的文件格式。",
-  "create 需要 title 和 content；append 需要 content，并用 noteId（推荐）或标题精确定位；list 可用 query 按标题/正文检索，返回可直接用的 noteId；read 取原文。",
-  "写入成功后的 mybuddy-library://local/<id>/ 链接就是笔记入口，回复用户时给出标题和这个链接。",
-  "随手记待办（todo_create / 待办收件箱）和写笔记是两件事：用户要的是资料正文时写笔记，只是提醒自己时记待办。",
+  "在用户「我的笔记」中新建、追加、查找和读取 markdown 笔记。",
+  "用户说「记到我的笔记 / 写进笔记 / 更新那篇笔记」时直接用它，不要委派普通任务，不要改数据库或猜文件格式。",
+  "create 需 title 和 content；append 需 content 并用 noteId（推荐）或标题精确定位；list 可用 query 按标题/正文检索返回 noteId；read 取原文。",
+  "写入成功后的 mybuddy-library://local/<id>/ 链接即入口，回复给出标题和链接。",
+  "待办（todo_create / 待办收件箱）和写笔记是两件事：要资料正文时写笔记，只是提醒自己时记待办。",
 ].join("");
 
 function textResult(text: string, details: Record<string, unknown>) {

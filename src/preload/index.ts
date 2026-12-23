@@ -9,6 +9,7 @@ import { DotsResidentIpc, type DotsResidentApi, type DotsResidentTestRequest, ty
 import { DotsGitHubAuthIpc, type DotsGitHubAuthApi } from "../shared/dots-github-auth";
 import { DotsRenewalIpc, type DotsRenewalApi } from "../shared/dots-renewals";
 import { DotsTodoIpc } from "../shared/agent-ipc";
+import { OfficeCliIpc, type OfficeCliProgressEvent } from "../shared/office-cli";
 import { TrayIpc } from "../shared/tray";
 import type {
   DotsTodoCounts, DotsTodoDto, DotsTodoListRequest, DotsTodoSettings, DotsTodoStatus,
@@ -1300,6 +1301,18 @@ const api = {
       const handler = (): void => callback();
       ipcRenderer.on(DotsTodoIpc.changed, handler);
       return () => ipcRenderer.removeListener(DotsTodoIpc.changed, handler);
+    },
+  },
+
+  officeCli: {
+    status: () => ipcRenderer.invoke(OfficeCliIpc.status),
+    install: () => ipcRenderer.invoke(OfficeCliIpc.install),
+    checkUpdate: () => ipcRenderer.invoke(OfficeCliIpc.checkUpdate),
+    upgrade: () => ipcRenderer.invoke(OfficeCliIpc.upgrade),
+    onProgress: (callback: (event: OfficeCliProgressEvent) => void): (() => void) => {
+      const handler = (_: Electron.IpcRendererEvent, event: OfficeCliProgressEvent): void => callback(event);
+      ipcRenderer.on(OfficeCliIpc.progress, handler);
+      return () => ipcRenderer.removeListener(OfficeCliIpc.progress, handler);
     },
   },
 

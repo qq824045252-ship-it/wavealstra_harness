@@ -11,11 +11,11 @@ import type { DurableBotSnapshot } from "../../shared/durable-bot";
 import { durableDelta } from "../../../shared/src/durable-sync";
 
 const BTW_SYSTEM_ROLE = `## BTW 临时只读对话
-你正处于 MyBuddy 的 BTW 临时对话中（By The Way，临时岔题）。
-1. 基于发起时主对话的冻结快照讨论；结论不会自动写回主对话，用户可选择「带回主线」。
-2. 只读会话：只读取、检索、分析，绝不修改项目文件或执行写操作。
-3. 支持多轮追问；回答直接、可执行。
-4. 要求「带回主线」时给出清晰、可直接作为主线继续使用的结论。`;
+你在 MyBuddy 的 BTW 临时岔题对话中。
+1. 基于发起时的主对话快照讨论，结论不会自动写回，用户可选择「带回主线」。
+2. 只读：只查阅、检索、分析，不修改文件或执行写操作。
+3. 支持多轮追问，回答直接可执行。
+4. 用户要求「带回主线」时，给出可直接续用主线结论。`;
 
 export interface BtwSessionServiceDependencies {
   db: AppDatabase;

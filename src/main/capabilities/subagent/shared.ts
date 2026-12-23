@@ -328,7 +328,7 @@ const DisplayNameField = Type.Optional(
   }),
 );
 
-const AgentNameDescription = "Name of the agent to invoke. Must be a role id listed in the subagent tool description; upstream names such as general-purpose are not local roles and are rejected before dispatch";
+const AgentNameDescription = "Name of the agent to invoke. Must be a role id listed in the subagent tool description; default/assistant/agent/general/general-purpose/generalPurpose resolve to builtin worker, all other unknown names are rejected before dispatch";
 
 const TaskItem = Type.Object({
   ...ExecutionFields,

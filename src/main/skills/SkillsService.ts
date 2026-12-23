@@ -500,6 +500,11 @@ export class SkillsService {
     SkillsService.installedCache = undefined;
   }
 
+  /** Public invalidation for runtime upgrades (e.g. OfficeCLI Skill layer) so new sessions see the new version. */
+  static clearInstalledCache(): void {
+    SkillsService.invalidateInstalledCache();
+  }
+
   listInstalled(cwd?: string, extraSkillPaths: string[] = [], context: { botId?: string } = {}): SkillDto[] {
     const cacheKey = JSON.stringify([cwd ?? "", extraSkillPaths, context.botId ?? "", directoryMtime(getSkillsDir())]);
     const cached = SkillsService.installedCache;

@@ -308,7 +308,7 @@ function describeAvailableAgents(cwd: string, builtinRoles?: readonly BuiltinSub
     if (roles.length === 0) {
       return "No subagent roles are configured. Add role .md files under ~/.mybuddy/agents, ~/.mybuddy/plugins/agents, or the project .pi/agents directory. ";
     }
-    return `Valid agent ids here: ${roles.map(role => role.name).join(", ")}. Any other name is rejected before dispatch; aliases such as general-purpose resolve to worker. `;
+    return `Valid agent ids here: ${roles.map(role => role.name).join(", ")}. Any other name is rejected before dispatch; aliases default/assistant/agent/general/general-purpose/generalPurpose resolve to worker. `;
   } catch {
     return `Subagent role discovery failed. Check ~/.mybuddy/agents, ~/.mybuddy/plugins/agents, and the project .pi/agents directory. `;
   }
@@ -617,9 +617,8 @@ async function planDispatch(params: Invocation, api: ToolExecutionApi, context: 
     };
     try {
       const role = roles.find(role => role.name === item.agent)
-        // Upstream harnesses name their general subagent `general-purpose` (Claude Code) or
-        // `generalPurpose`/`general` (Cursor/OpenCode). Those are the same read-write general worker,
-        // and a hard failure here only teaches the model to retry the same batch. Unknown names still fail.
+        // 常见上游名称（general-purpose / generalPurpose / general 等）都表示通用读写执行者，
+        // 统一解析到内置 worker，避免模型因别名失败反复重试；其他未知名称仍直接拒绝。
         ?? (["default", "assistant", "agent", "general", "general-purpose", "generalpurpose"].includes(item.agent.trim().toLowerCase()) ? roles.find(role => role.name === "worker") ?? roles[0] : undefined);
       if (!role) {
         if (roles.length === 0) {

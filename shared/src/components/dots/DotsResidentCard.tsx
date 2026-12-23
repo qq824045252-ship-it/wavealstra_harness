@@ -290,15 +290,6 @@ function WorkspaceHygieneCard({
 }
 
 function RssCard({ data }: { data: DotsRssCardData }): React.JSX.Element {
-  const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
-  const toggle = (index: number): void => {
-    setExpanded(previous => {
-      const next = new Set(previous);
-      if (next.has(index)) next.delete(index);
-      else next.add(index);
-      return next;
-    });
-  };
   return (
     <div className="drc-card is-rss" data-resident-kind="rss">
       <div className="drc-header">
@@ -306,37 +297,31 @@ function RssCard({ data }: { data: DotsRssCardData }): React.JSX.Element {
           <span className="drc-dot" />
           <span className="drc-title">RSS · {data.totalNew} 条新内容</span>
         </div>
-        <span className="drc-meta">订阅摘要</span>
+        <span className="drc-meta">原文阅读</span>
       </div>
 
       <div className="drc-list">
-        {data.entries.map((entry, idx) => {
-          const open = expanded.has(idx);
-          return (
-            <div key={`${entry.url}-${idx}`} className={`drc-row drc-rss-row${open ? " is-expanded" : ""}`}>
-              <div className="drc-row-left">
-                <div style={{ minWidth: 0 }}>
-                  <div className="drc-row-title">{entry.title}</div>
-                  <div className="drc-row-sub">
-                    {entry.source}
-                    {entry.publishedLabel ? ` · ${entry.publishedLabel}` : ""}
-                    {entry.summary ? ` — ${entry.summary}` : ""}
-                  </div>
+        {data.entries.map((entry, idx) => (
+          <div key={`${entry.url}-${idx}`} className="drc-row drc-rss-row">
+            <div className="drc-row-left">
+              <div style={{ minWidth: 0 }}>
+                <div className="drc-row-title">{entry.title}</div>
+                <div className="drc-row-sub">
+                  {entry.source}
+                  {entry.publishedLabel ? ` · ${entry.publishedLabel}` : ""}
+                  {entry.summary ? ` — ${entry.summary}` : ""}
                 </div>
               </div>
-              <div className="drc-row-actions">
-                <button type="button" className="drc-link drc-expand-btn" aria-expanded={open} onClick={() => toggle(idx)}>
-                  {open ? "收起" : "展开"}
-                </button>
-                {entry.url && (
-                  <a className="drc-link" href={entry.url} target="_blank" rel="noreferrer">
-                    阅读
-                  </a>
-                )}
-              </div>
             </div>
-          );
-        })}
+            <div className="drc-row-actions">
+              {entry.url && (
+                <a className="drc-link" href={entry.url} target="_blank" rel="noreferrer">
+                  阅读
+                </a>
+              )}
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );

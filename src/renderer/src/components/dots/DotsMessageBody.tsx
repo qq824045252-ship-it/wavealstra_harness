@@ -3,13 +3,15 @@ import { extractDotsCardFromMarkdown, hasDotsCardMarker } from "@shared/dots-res
 import type { ChatMarkdownProps } from "../chat/ChatMarkdown";
 import { DotsResidentCard } from "@mybuddy/shared/components/dots/DotsResidentCard";
 
-const ChatMarkdown = lazy(() => import("../chat/ChatMarkdown"));
+const ChatOpenBlocksMarkdown = lazy(() => import("../chat/ChatOpenBlocksMarkdown"));
 
 interface Props {
   text: string;
   streaming?: boolean;
   replySources?: ChatMarkdownProps["replySources"];
-  /** Dots / Bot 对话不能借用当前普通任务的文件索引；不传就沿用 ChatMarkdown 默认行为。 */
+  messageId?: string;
+  taskId?: string;
+  /** False for Bot conversations, which must not borrow the selected ordinary Task. */
   resolveTaskFiles?: boolean;
 }
 
@@ -19,15 +21,17 @@ interface Props {
  * 卡片是隐藏标记里的结构化负载，渲染前先从正文里摘掉；取下失败或负载畸形时退回
  * 纯 Markdown，绝不把裸 JSON 甩给用户。
  */
-export function DotsMessageBody({ text, streaming, replySources, resolveTaskFiles }: Props): React.JSX.Element {
+export function DotsMessageBody({ text, streaming, replySources, messageId, taskId, resolveTaskFiles }: Props): React.JSX.Element {
   const parsed = useMemo(() => (hasDotsCardMarker(text) ? extractDotsCardFromMarkdown(text) : null), [text]);
   const markdown = parsed ? parsed.cleanMarkdown : text;
   const markdownBody = markdown ? (
     <Suspense fallback={<span className="md-chat-fallback">{markdown}</span>}>
-      <ChatMarkdown
+      <ChatOpenBlocksMarkdown
         text={markdown}
         streaming={Boolean(streaming)}
         replySources={replySources}
+        messageId={messageId}
+        taskId={taskId}
         {...(resolveTaskFiles === undefined ? {} : { resolveTaskFiles })}
       />
     </Suspense>

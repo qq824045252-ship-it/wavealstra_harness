@@ -1,5 +1,6 @@
 import { memo, useEffect, useState } from "react";
 import ChatMarkdown, { type ChatMarkdownProps } from "./ChatMarkdown";
+import ChatOpenBlocksMarkdown from "./ChatOpenBlocksMarkdown";
 import type { MessageBlock } from "@/types";
 import type { CanvasDocumentSegment } from "@/lib/canvasDocuments";
 
@@ -129,9 +130,9 @@ function MessageBlockView({
       return (
         <div key={index} className={className}>
           {hasDotsCardMarker(block.text) ? (
-            <DotsMessageBody text={block.text} streaming={streaming} replySources={replySources} />
+            <DotsMessageBody text={block.text} streaming={streaming} replySources={replySources} messageId={messageId} taskId={taskId} />
           ) : (
-            <ChatMarkdown text={block.text} streaming={Boolean(streaming)} replySources={replySources} messageId={messageId} taskId={taskId} />
+            <ChatOpenBlocksMarkdown text={block.text} streaming={Boolean(streaming)} replySources={replySources} messageId={messageId} taskId={taskId} index={index} />
           )}
         </div>
       );

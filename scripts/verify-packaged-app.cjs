@@ -261,6 +261,8 @@ function verifyPackagedApp(appDir, options = {}) {
   const targetPlatform = options.platform ?? platformFromAppDir(appDir);
   facts.platform = targetPlatform;
   if (!fs.existsSync(path.join(resources, "builtin-skills", "mybuddy", "SKILL.md"))) fail("Missing MyBuddy navigation skill");
+  if (!fs.existsSync(path.join(resources, "builtin-skills", "officecli", "SKILL.md"))) fail("Missing OfficeCLI baseline skill");
+  if (!fs.existsSync(path.join(resources, "builtin-skills", "officecli", "manifest.json"))) fail("Missing OfficeCLI baseline manifest");
   for (const name of ["package.json", "mybuddy.agent.js"]) {
     if (!fs.existsSync(path.join(resources, "magpie-agent-mybuddy", name))) {
       fail(`missing bundled Magpie agent plugin: ${name}`);

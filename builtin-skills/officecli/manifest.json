@@ -1,0 +1,9 @@
+{
+  "id": "officecli",
+  "name": "OfficeCLI",
+  "version": "1.0.166",
+  "sourceRepo": "iOfficeAI/OfficeCLI",
+  "sourceUrl": "https://github.com/iOfficeAI/OfficeCLI",
+  "updatedAt": "2026-12-24T06:08:20+08:00",
+  "skillFile": "SKILL.md"
+}

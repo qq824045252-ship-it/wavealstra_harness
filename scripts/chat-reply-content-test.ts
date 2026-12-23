@@ -39,8 +39,8 @@ const json = (value: unknown) => JSON.stringify(value);
 const actions = {
   title: "下一步怎么处理？",
   items: [
-    { label: "派给普通任务修 CI", prompt: "把这次 CI 失败派给普通任务修复", tone: "primary" },
-    { label: "先看报错日志", prompt: "把失败的测试日志核心报错贴出来" },
+    { label: "安排报价复核", prompt: "把这次客户报价单派给华东空间普通任务复核", tone: "primary" },
+    { label: "先看明细", prompt: "把报价明细和折扣计算差异列出来" },
     { label: "先忽略", prompt: "这次先忽略，不用处理", tone: "muted" },
   ],
 };
@@ -228,6 +228,20 @@ console.log("== 3) Dots / 普通对话提示词分流 ==");
     && /多系列/.test(TASK_REPLY_UI_INSTRUCTIONS)
     && /genui-visual/.test(TASK_REPLY_UI_INSTRUCTIONS));
   check("Dots 引导明确复杂交互委派普通任务", /委派普通任务/.test(DOTS_REPLY_UI_INSTRUCTIONS));
+  check("TASK 注入 openblocks 标准规范与分工边界",
+    TASK_REPLY_UI_INSTRUCTIONS.includes("[OpenBlocks v1]")
+    && /useValue/.test(TASK_REPLY_UI_INSTRUCTIONS)
+    && TASK_REPLY_UI_INSTRUCTIONS.includes("mybuddy-actions")
+    && TASK_REPLY_UI_INSTRUCTIONS.includes("genui-visual"));
+  check("Dots 同样支持 openblocks 交互试算且不混入 compare 引导",
+    DOTS_REPLY_UI_INSTRUCTIONS.includes("[OpenBlocks v1]")
+    && /useValue/.test(DOTS_REPLY_UI_INSTRUCTIONS)
+    && DOTS_REPLY_UI_INSTRUCTIONS.includes("mybuddy-actions"));
+  const markerCount = (value: string) => value.split("[OpenBlocks v1]").length - 1;
+  check("BASE + TASK / BASE + DOTS 组合后 openblocks 规范只注入一次",
+    markerCount(CHAT_REPLY_BASE_INSTRUCTIONS) === 0
+    && markerCount(`${CHAT_REPLY_BASE_INSTRUCTIONS}\n\n${TASK_REPLY_UI_INSTRUCTIONS}`) === 1
+    && markerCount(`${CHAT_REPLY_BASE_INSTRUCTIONS}\n\n${DOTS_REPLY_UI_INSTRUCTIONS}`) === 1);
 
   const agentSource = readFileSync(join(process.cwd(), "src", "main", "agent", "AgentService.ts"), "utf8");
   const dotsSource = readFileSync(join(process.cwd(), "src", "main", "dots", "DotsExtension.ts"), "utf8");

@@ -299,3 +299,58 @@
   .capabilities-page .search-verify { flex-wrap: wrap; }
   .capabilities-page .search-verify small { margin-left: 22px; }
 }
+
+/* OfficeCLI 环境与技能卡片 */
+.officecli-card {
+  display: grid;
+  gap: 12px;
+  padding: 12px 0 16px;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.officecli-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.officecli-status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px 16px;
+  font-size: 12.5px;
+}
+
+.officecli-status-grid > div,
+.officecli-path {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.officecli-label {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.officecli-status-grid code,
+.officecli-path code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: var(--fg-secondary);
+}
+
+.officecli-status-grid small {
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.officecli-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

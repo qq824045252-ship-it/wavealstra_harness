@@ -5,23 +5,22 @@
  */
 const CATALOG = {
   "开发调试": [
-    "apk-reverse", "architect", "benchmark-checklist", "blast-radius", "code-view", "correct",
-    "create-verification-skill", "dim-feature-add", "git-worktree-flow", "how",
-    "maintain-verification-skill", "modern-web-guidance", "no-comments",
-    "reverse-engineer-anything", "root-cause-debugging", "tdd", "thermo-nuclear-code-quality-review",
-    "typescript-best-practices",
+    "apk-reverse", "code-view", "dim-feature-add", "git-worktree-flow", "modern-web-guidance",
+    "reverse-engineer-anything", "root-cause-debugging", "thermo-nuclear-code-quality-review",
   ],
   "工程设计与仿真": [
     "ansys-simulation", "easyeda-agent", "epro2kicad", "freecad", "fusion-360", "kicad-design", "solidworks",
   ],
   "科学计算与数据": ["matlab-r2025b", "origin-analysis"],
   "办公与业务": [
-    "ego-price-check", "kami", "lemonclaw", "open-kimi-ppt", "pdf",
+    "ego-price-check", "kami", "lemonclaw", "officecli", "open-kimi-ppt", "pdf",
     "projectlibre-gen", "weekly-report-fill",
+    // ArtCraft 应用族只产出办公文件与图纸，此前全靠语义兜底落进「待归类」。
+    "artcraft", "cadcraft", "deckcraft", "docx-nav", "gridcraft", "solidcraft", "wordcraft",
   ],
   "知识与写作": [
-    "academic-translation", "bro", "json-canvas", "knap", "no-prose", "npu-ocr", "obsidian-bases",
-    "obsidian-cli", "obsidian-markdown", "teach", "technical-writing", "unslop", "why",
+    "academic-translation", "json-canvas", "knap", "npu-ocr", "obsidian-bases",
+    "obsidian-cli", "obsidian-markdown",
   ],
   "媒体创作": [
     "answer-me-with-html", "archify", "blender-animation", "blender-core", "blender-geometry-nodes",
@@ -30,19 +29,8 @@ const CATALOG = {
   ],
   "联网与协作": ["chatgpt-ask", "defuddle", "ego-browser", "herdr-gpui-browser", "rss-agent", "wechat-public", "wx-cli"],
   "自动化与工作流": [
-    "arena", "automate-me", "fastcopy-copy", "figure-it-out", "find-skills", "gemini-agent-platform",
-    "herdr-automations", "loop-agent", "recall", "reflect",
-    "shared-memory", "show-me-your-work", "swarm",
-    "principle-attack-the-premise", "principle-boundary-discipline", "principle-build-the-lever",
-    "principle-encode-lessons-in-structure", "principle-exhaust-the-design-space",
-    "principle-experience-first", "principle-explain-the-number", "principle-fix-root-causes",
-    "principle-foundational-thinking", "principle-guard-the-context-window", "principle-laziness-protocol",
-    "principle-make-operations-idempotent", "principle-migrate-callers-then-delete-legacy-apis",
-    "principle-minimize-reader-load", "principle-model-the-domain", "principle-never-block-on-the-human",
-    "principle-outcome-oriented-execution", "principle-prove-it-works", "principle-redesign-from-first-principles",
-    "principle-separate-before-serializing-shared-state", "principle-sequence-verifiable-units",
-    "principle-subtract-before-you-add", "principle-test-behavior-not-implementation", "principle-type-system-discipline",
-    "interrogate",
+    "fastcopy-copy", "find-skills", "gemini-agent-platform", "herdr-automations", "loop-agent",
+    "shared-memory",
   ],
 } as const;
 

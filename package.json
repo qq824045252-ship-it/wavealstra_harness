@@ -291,6 +291,7 @@
     "test:dots-resident-manage": "esbuild scripts/dots-resident-manage-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/dots-resident-manage-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-manage-test.mjs",
     "test:dots-resident-card": "esbuild scripts/dots-resident-card-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/dots-resident-card-test.mjs && node scripts/test-guard.mjs out/tests/dots-resident-card-test.mjs",
     "test:dots-resident-card-dom": "node scripts/run-tsgo-ui-test.mjs scripts/dots-resident-card-dom-test.tsx",
+    "test:chat-openblocks-dom": "node scripts/run-tsgo-ui-test.mjs scripts/chat-openblocks-dom-test.tsx",
     "test:task-diagnostics-dialog-dom": "node scripts/run-tsgo-ui-test.mjs scripts/task-diagnostics-dialog-dom-test.tsx",
     "test:material-retrieval-test-bar-dom": "node scripts/run-tsgo-ui-test.mjs scripts/material-retrieval-test-bar-dom-test.tsx",
     "test:dots-avatar-dom": "node scripts/run-tsgo-ui-test.mjs scripts/dots-avatar-dom-test.tsx",
@@ -618,7 +619,9 @@
     "test:notifications-page-ui": "node scripts/run-tsgo-ui-test.mjs scripts/notifications-page-dom-test.tsx",
     "test:chat-switch-scroll-latest": "node scripts/run-tsgo-ui-test.mjs scripts/chat-switch-scroll-latest-dom-test.tsx",
     "test:durable-prefix-cache-stability": "esbuild scripts/durable-prefix-cache-stability-test.ts --bundle --platform=node --format=esm --packages=external --alias:electron=./scripts/arch-electron-stub.ts --outfile=out/tests/durable-prefix-cache-stability-test.mjs && node scripts/test-guard.mjs out/tests/durable-prefix-cache-stability-test.mjs",
-    "test:sag2-source-hooks": "esbuild scripts/sag2-source-hooks-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/sag2-source-hooks-test.mjs && node scripts/test-guard.mjs out/tests/sag2-source-hooks-test.mjs"
+    "test:sag2-source-hooks": "esbuild scripts/sag2-source-hooks-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/sag2-source-hooks-test.mjs && node scripts/test-guard.mjs out/tests/sag2-source-hooks-test.mjs",
+    "test:officecli-runtime": "esbuild scripts/officecli-runtime-test.ts --bundle --platform=node --format=cjs --packages=external --outfile=out/tests/officecli-runtime-test.cjs --alias:electron=./scripts/arch-electron-stub.ts && node scripts/test-guard.mjs out/tests/officecli-runtime-test.cjs",
+    "test:officecli-skill-integration": "esbuild scripts/officecli-skill-integration-test.ts --bundle --platform=node --format=esm --packages=external --outfile=out/tests/officecli-skill-integration-test.mjs --alias:electron=./scripts/arch-electron-stub.ts && node scripts/test-guard.mjs out/tests/officecli-skill-integration-test.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/claude-agent-acp": "0.85.0",
@@ -639,6 +642,7 @@
     "jiti": "2.7.0",
     "jszip": "3.10.2",
     "linkedom": "0.18.13",
+    "openblocks-ui": "file:vendor/openblocks-ui-0.2.3.tgz",
     "p-limit": "7.3.3",
     "parse5": "8.0.1",
     "pngjs": "5.0.0",
@@ -726,12 +730,26 @@
         "to": "builtin-skills/mybuddy"
       },
       {
+        "from": "builtin-skills/officecli",
+        "to": "builtin-skills/officecli"
+      },
+      {
         "from": "vendor/canban-review",
         "to": "licenses/canban-review",
         "filter": [
           "LICENSE",
           "licenses/**/*",
           "SOURCE.md"
+        ]
+      },
+      {
+        "from": "vendor/openblocks-ui",
+        "to": "licenses/openblocks-ui",
+        "filter": [
+          "LICENSE",
+          "LICENSE.solo-ui",
+          "NOTICE",
+          "THIRD_PARTY_NOTICES.txt"
         ]
       },
       {

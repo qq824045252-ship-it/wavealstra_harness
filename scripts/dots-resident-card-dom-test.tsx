@@ -120,7 +120,7 @@ check("任务派发卡显示空间、追踪状态、任务与落点", html().inc
   && html().includes("并加入了任务追踪") && html().includes("验证并搭建低 token docx 修改工作流")
   && html().includes("/work/20261216宁波长鸿高科微量水"));
 
-// 卡片底部动作按钮全部移除；RSS 行在「阅读」左侧提供展开/收起。
+// 卡片底部动作按钮全部移除；RSS 行只有「阅读」外链，导语直接可见，不做展开/收起。
 check("所有卡片均不渲染底部文字按钮", (() => {
   for (const card of [weather, github, hygiene, rss, expiry, focus, briefing, todo, dispatch]) {
     mount(card);
@@ -130,15 +130,15 @@ check("所有卡片均不渲染底部文字按钮", (() => {
 })());
 
 mount(rss);
-const expand = [...container.querySelectorAll("button")].find(btn => (btn.textContent ?? "").trim() === "展开") as HTMLElement | undefined;
-check("RSS 每行在阅读左侧提供展开按钮", Boolean(expand)
-  && expand!.nextElementSibling?.textContent?.trim() === "阅读"
-  && expand!.getAttribute("aria-expanded") === "false");
-act(() => { expand!.dispatchEvent(new (window as unknown as { Event: typeof Event }).Event("click", { bubbles: true })); });
-const collapse = [...container.querySelectorAll("button")].find(btn => (btn.textContent ?? "").trim() === "收起") as HTMLElement | undefined;
-check("RSS 行可展开并收起", Boolean(collapse)
-  && Boolean(container.querySelector(".drc-row.is-expanded"))
-  && collapse!.getAttribute("aria-expanded") === "true");
+const actions = [...container.querySelectorAll(".drc-rss-row .drc-row-actions > *")].map(node => (node.textContent ?? "").trim());
+check("RSS 行只有阅读外链，没有展开按钮", actions.length === 1 && actions[0] === "阅读"
+  && (container.querySelector(".drc-rss-row .drc-row-actions a") as HTMLAnchorElement | null)?.getAttribute("rel") === "noreferrer");
+check("RSS 头部标注原文阅读", html().includes("原文阅读"));
+const longEntry: CardData = { kind: "rss", totalNew: 1, entries: [
+  { title: "长导语条目", source: "早报", url: "https://example.com/long",
+    summary: "很长的导语".repeat(60) }] };
+mount(longEntry);
+check("长导语完整显示，不再三行折叠", html().includes("很长的导语".repeat(60).slice(-40)));
 check("卡片不再回传对话指令", sent.length === 0);
 
 console.log(`\ndots-resident-card-dom: ${passed} checks PASS`);

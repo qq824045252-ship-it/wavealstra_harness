@@ -28,9 +28,12 @@ function markdownTable(headers: string[], rows: (string | number | null)[][]): s
 
 type Sources = Parameters<typeof resolveReplyCitation>[2];
 
+/** 复制/导出时 openblocks 交互面板的纯文本占位，避免带出原始 JSX 代码。 */
+export const OPENBLOCKS_COPY_PLACEHOLDER = "> [交互试算面板，请在 MyBuddy 中查看操作]";
+
 /** Clipboard representation of rich replies. Ordinary Markdown and code examples stay intact. */
 export function readableChatReply(text: string, sources: Sources): string {
-  if (!text.includes("mybuddy-") && !text.includes("](")) return text;
+  if (!text.includes("mybuddy-") && !text.includes("](") && !text.includes("openblocks")) return text;
   const offsets = [0];
   for (const match of text.matchAll(/\r\n|\r|\n/g)) offsets.push(match.index + match[0].length);
   const citations = (source: string) => source.replace(
@@ -54,6 +57,10 @@ export function readableChatReply(text: string, sources: Sources): string {
     parts.push(citations(text.slice(cursor, start)));
     cursor = end;
     const lang = token.info.trim().split(/\s+/, 1)[0];
+    if (token.type === "fence" && token.level === 0 && lang === "openblocks") {
+      parts.push(`${OPENBLOCKS_COPY_PLACEHOLDER}\n\n`);
+      continue;
+    }
     if (token.type !== "fence" || token.level !== 0 || !REPLY_FENCES.has(lang)) {
       parts.push(text.slice(start, end));
       continue;

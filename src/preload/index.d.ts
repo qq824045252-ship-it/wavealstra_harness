@@ -130,6 +130,7 @@ import type {
 import type {
   PythonDiagnosticsExportResult,
 } from "../shared/python-runtime";
+import type { OfficeCliApi } from "../shared/office-cli";
 import type {
   ProfessionalToolProviderId,
   ProfessionalToolResultDto,
@@ -712,6 +713,7 @@ export interface PreloadApi {
     listTaskReferences: (taskId: string) => Promise<{ ok: true; value: import("../shared/library-ipc").LibraryTaskReferencesDto } | { ok: false; error: string }>;
   };
   htmlEdit: import("../shared/html-edit").HtmlEditApi;
+  officeCli: OfficeCliApi;
   workspace: {
     notes: import("../shared/workspace-notes").WorkspaceNotesApi;
     libraryBindings: {
