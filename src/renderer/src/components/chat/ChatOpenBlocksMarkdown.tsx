@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { OpenBlocks, type OpenBlocksProps } from "openblocks-ui/react";
 import { useAppStore } from "@/store/appStore";
+import { SYSTEM_DARK_MEDIA } from "@/lib/theme";
 import ChatMarkdown, { type ChatMarkdownProps } from "./ChatMarkdown";
 import "./ChatOpenBlocksMarkdown.css";
 
@@ -174,18 +175,27 @@ function OpenBlocksSurface({
   const theme: OpenBlocksTheme = documentTheme ?? (storeTheme === "dark" ? "dark" : "light");
   const palette = useMemo(() => readMyBuddyOpenBlocksPalette(theme), [theme, paletteRevision]);
 
-  // 跟随 MyBuddy 的 data-theme / 调色板内联变量变化，保持 iframe 内外观一致。
+  // 跟随 MyBuddy 的 data-theme / 调色板内联变量变化，并响应系统深浅色切换，
+  // 保持 openblocks iframe 与 GenUI/宿主主题一致。
   useEffect(() => {
-    if (typeof MutationObserver === "undefined" || typeof document === "undefined") return;
-    const observer = new MutationObserver(() => {
+    if (typeof document === "undefined") return;
+    const syncTheme = (): void => {
       setDocumentTheme(readDocumentTheme());
       setPaletteRevision((value) => value + 1);
-    });
-    observer.observe(document.documentElement, {
+    };
+    const observer = typeof MutationObserver === "undefined" ? null : new MutationObserver(syncTheme);
+    observer?.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme", "data-palette", "style"],
+      attributeFilter: ["data-theme", "data-palette", "class", "style"],
     });
-    return () => observer.disconnect();
+    const systemDark = typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia(SYSTEM_DARK_MEDIA)
+      : null;
+    systemDark?.addEventListener?.("change", syncTheme);
+    return () => {
+      observer?.disconnect();
+      systemDark?.removeEventListener?.("change", syncTheme);
+    };
   }, []);
 
   // 长会话保护：流式消息与用户交互过的面板始终挂载；未交互过的历史消息只在

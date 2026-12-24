@@ -154,10 +154,11 @@ export const CHAT_REPLY_INSTRUCTIONS = CHAT_REPLY_BASE_INSTRUCTIONS;
  * openblocks 交互试算与现有展示块的分工边界。
  * 普通对话与 Dots 都允许轻量交互试算，但 Dots 不注入 mybuddy-compare（保持原有分流）。
  */
-const OPENBLOCKS_TASK_DIVISION = `## openblocks 交互试算与现有展示块的分工
-- 需要调参试算、实时联动（报价、预算、毛利、人天排期、权重打分、方案勾选）→ 用 \`\`\`openblocks 围栏（内置 Slider/Switch/Tabs/Input/Metric/Chart/Table，支持 useState 与跨块 useValue）。
+const OPENBLOCKS_TASK_DIVISION = `## GenUI 主动选择与展示块分工
+- 参数联动试算、滑块/开关/筛选推演（报价、预算、毛利、工期/人天排期、权重打分、方案勾选）→ 主动用 \`\`\`openblocks 围栏（内置 Slider/Switch/Tabs/Input/Metric/Chart/Table，支持 useState 与跨块 useValue）。
+- 文档审校/缺口复核清单（标书、合同、需求分级问题清单）、多指标看板/状态总览、可视化汇报卡、带一键触发下一步（\`window.mybuddy.sendPrompt\`）的操作面板 → 主动用 genui-visual 输出单文件 HTML 卡片。
 - 需要点击按钮直接向 MyBuddy 回发指令执行下一步 → 仍用 \`\`\`${REPLY_ACTIONS_FENCE}（openblocks 沙箱不触发外部动作）。
-- 普通数据表/对比/汇总/待办清单 → 仍用标准 Markdown 或 ${REPLY_METRICS_FENCE} / ${REPLY_COMPARE_FENCE}；完整独立 HTML 页面或可下载报告 → 仍用 genui-visual。`;
+- 普通数据表/对比/汇总/待办清单 → 仍用标准 Markdown 或 ${REPLY_METRICS_FENCE} / ${REPLY_COMPARE_FENCE}；完整独立 HTML 页面或可下载报告 → 用 genui-visual；简单问答、短解释、纯文案起草 → 仍用普通 Markdown，不强行套卡片。`;
 
 const OPENBLOCKS_DOTS_DIVISION = `## openblocks 交互试算与现有展示块的分工
 - 需要调参试算、实时联动（报价、预算、毛利、人天排期、权重打分、方案勾选）→ 用 \`\`\`openblocks 围栏（内置 Slider/Switch/Tabs/Input/Metric/Chart/Table，支持 useState 与跨块 useValue）。
@@ -174,6 +175,6 @@ ${OPENBLOCKS_DOTS_DIVISION}`, "minimal");
 export const TASK_REPLY_UI_INSTRUCTIONS = withOpenBlocks(`## 普通对话的进阶展示块
 - 多系列数据对比（2–4 条曲线或分组柱状）用 \`\`\`${REPLY_CHART_FENCE} 围栏，内放 JSON，如 {"title":"月度预算执行","type":"line","unit":"元","labels":["1月","2月"],"series":[{"name":"市场部","values":[148000,57000]},{"name":"研发部","values":[96000,null]}]}。labels 与每个 series 的 values 等长，2–60 点，series 2–4 条，缺失用 null。
 - 2–3 个方案、供应商报价或参数选型的并排对比用 \`\`\`${REPLY_COMPARE_FENCE} 围栏，内放 JSON，如 {"title":"供应商报价对比","items":[{"name":"方案 A","tag":"推荐","recommended":true,"summary":"总价最低且交付稳定"},{"name":"方案 B"}],"rows":[{"label":"报价","values":["12 万元","14 万元"],"highlight":true}]}。items 2–3 列，rows 2–12 行，每行 values 数与 items 一致；关键差异行可标 highlight。
-- 仅需要独立可导出 HTML 报告、看板或复杂整页原型时，才用 genui-visual 输出单文件 HTML 卡片。
+- 遇到文档审校/缺口复核清单、多指标看板/状态总览、报价/预算/毛利/工期试算、多方案对比、带下一步操作按钮的汇报卡片等办公场景时，首轮回复就主动使用 GenUI 呈现（openblocks 或 genui-visual），不要先甩一长段纯文本等用户追问再补；简单问答、短解释、纯文案起草仍用普通 Markdown，不强行套卡片。
 
 ${OPENBLOCKS_TASK_DIVISION}`, "standard");

@@ -104,6 +104,9 @@ export function readHostGenuiTheme(): GenuiThemeVars {
         "--mb-fg-secondary": pick("--fg-secondary", "#635549"),
         "--mb-accent": pick("--accent", "#c96b47"),
         "--mb-accent-fg": pick("--accent-button-fg", "--primary-fg", "#ffffff"),
+        "--mb-good": pick("--success", "#21714f"),
+        "--mb-warn": pick("--warning", "#875417"),
+        "--mb-bad": pick("--danger", "#a63444"),
       },
     };
   }
@@ -119,6 +122,9 @@ export function readHostGenuiTheme(): GenuiThemeVars {
       "--mb-fg-secondary": pick("--fg-secondary", "#b9aca0"),
       "--mb-accent": pick("--accent", "#eea280"),
       "--mb-accent-fg": pick("--accent-button-fg", "--primary-fg", "#261c16"),
+      "--mb-good": pick("--success", "#8bd5ae"),
+      "--mb-warn": pick("--warning", "#f2ca85"),
+      "--mb-bad": pick("--danger", "#f6a3ad"),
     },
   };
 }
@@ -181,6 +187,7 @@ export function buildGenuiBridgeScript(nonce: string, initialTheme: GenuiThemeVa
     if (!theme || typeof theme !== "object") return;
     var root = document.documentElement;
     root.setAttribute("data-mb-theme", theme.mode === "light" ? "light" : "dark");
+    root.style.colorScheme = theme.mode === "light" ? "light" : "dark";
     var vars = theme.vars || {};
     var keys = Object.keys(vars);
     for (var i = 0; i < keys.length; i++) {
@@ -257,15 +264,31 @@ export function buildGenuiBridgeScript(nonce: string, initialTheme: GenuiThemeVa
 }
 
 /**
- * 把桥脚本注入 HTML 文档（优先放在 `</head>` 前，其次 `</body>` 前，最后置顶）。
+ * 低优先级基础主题样式：不覆盖卡片内部显式样式，只兜底根画布与默认文字，
+ * 避免模型漏写 body 背景时在暗色模式下露出纯白 iframe 画布。
+ */
+export const GENUI_BASE_STYLE = `<style>
+@layer mybuddy-base {
+  :root { color-scheme: light dark; }
+  html, body { background-color: var(--mb-bg); color: var(--mb-fg); }
+}
+</style>`;
+
+/**
+ * 把基础主题样式与桥脚本注入 HTML 文档。
+ * 基础样式放在 `<head>` 最前（配合 @layer 降低优先级）；桥脚本放在 `</head>` 前，
+ * 其次 `</body>` 前，最后置顶。
  */
 export function injectGenuiBridge(html: string, nonce: string, initialTheme: GenuiThemeVars): string {
   const script = buildGenuiBridgeScript(nonce, initialTheme);
   if (/<\/head>/i.test(html)) {
-    return html.replace(/<\/head>/i, `${script}\n</head>`);
+    const withStyle = /<head\b[^>]*>/i.test(html)
+      ? html.replace(/<head\b[^>]*>/i, (head) => `${head}\n${GENUI_BASE_STYLE}`)
+      : html.replace(/<\/head>/i, `${GENUI_BASE_STYLE}\n</head>`);
+    return withStyle.replace(/<\/head>/i, `${script}\n</head>`);
   }
   if (/<\/body>/i.test(html)) {
-    return html.replace(/<\/body>/i, `${script}\n</body>`);
+    return html.replace(/<\/body>/i, `${GENUI_BASE_STYLE}\n${script}\n</body>`);
   }
-  return `${script}\n${html}`;
+  return `${GENUI_BASE_STYLE}\n${script}\n${html}`;
 }

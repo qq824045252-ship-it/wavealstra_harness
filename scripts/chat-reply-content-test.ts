@@ -227,9 +227,21 @@ console.log("== 3) Dots / 普通对话提示词分流 ==");
     && TASK_REPLY_UI_INSTRUCTIONS.includes("mybuddy-compare")
     && /多系列/.test(TASK_REPLY_UI_INSTRUCTIONS)
     && /genui-visual/.test(TASK_REPLY_UI_INSTRUCTIONS));
-  check("TASK 的 genui-visual 边界不再与 openblocks 试算器重叠",
-    TASK_REPLY_UI_INSTRUCTIONS.includes("独立可导出 HTML 报告、看板或复杂整页原型")
-    && !TASK_REPLY_UI_INSTRUCTIONS.includes("自定义交互、试算器或界面原型"));
+  check("TASK 主动触发 GenUI 并覆盖办公场景，不再用抑制性措辞",
+    TASK_REPLY_UI_INSTRUCTIONS.includes("首轮回复就主动使用 GenUI 呈现")
+    && TASK_REPLY_UI_INSTRUCTIONS.includes("不要先甩一长段纯文本")
+    && TASK_REPLY_UI_INSTRUCTIONS.includes("文档审校/缺口复核清单")
+    && TASK_REPLY_UI_INSTRUCTIONS.includes("多指标看板/状态总览")
+    && TASK_REPLY_UI_INSTRUCTIONS.includes("报价/预算/毛利/工期试算")
+    && TASK_REPLY_UI_INSTRUCTIONS.includes("多方案对比")
+    && TASK_REPLY_UI_INSTRUCTIONS.includes("带下一步操作按钮的汇报卡片")
+    && TASK_REPLY_UI_INSTRUCTIONS.includes("window.mybuddy.sendPrompt")
+    && !TASK_REPLY_UI_INSTRUCTIONS.includes("仅需要"));
+  check("TASK 明确 openblocks 试算与 genui-visual 卡片的主动分工，简单问答保持 Markdown",
+    TASK_REPLY_UI_INSTRUCTIONS.includes("参数联动试算")
+    && TASK_REPLY_UI_INSTRUCTIONS.includes("主动用 genui-visual 输出单文件 HTML 卡片")
+    && TASK_REPLY_UI_INSTRUCTIONS.includes("简单问答、短解释、纯文案起草")
+    && TASK_REPLY_UI_INSTRUCTIONS.includes("不强行套卡片"));
   check("Dots 引导明确复杂交互委派普通任务", /委派普通任务/.test(DOTS_REPLY_UI_INSTRUCTIONS));
   check("TASK 注入 openblocks 标准规范与分工边界",
     TASK_REPLY_UI_INSTRUCTIONS.includes("[OpenBlocks v1]")
@@ -249,6 +261,12 @@ console.log("== 3) Dots / 普通对话提示词分流 ==");
     && markerCount(`${CHAT_REPLY_BASE_INSTRUCTIONS}\n\n${TASK_REPLY_UI_INSTRUCTIONS}`) === 1
     && markerCount(`${CHAT_REPLY_BASE_INSTRUCTIONS}\n\n${DOTS_REPLY_UI_INSTRUCTIONS}`) === 1);
 
+  const genuiVisualSkill = readFileSync(join(process.cwd(), "builtin-skills", "mybuddy", "genui-visual.md"), "utf8");
+  check("GenUI 技能禁止写死白/黑背景与文字色并要求主题变量",
+    genuiVisualSkill.includes("禁止")
+    && ["#fff", "#ffffff", "#000", "white", "black"].every((token) => genuiVisualSkill.includes(token))
+    && ["--mb-bg", "--mb-surface", "--mb-elevated", "--mb-fg", "--mb-fg-secondary", "--mb-border", "--mb-accent", "--mb-accent-fg", "--mb-good", "--mb-warn", "--mb-bad"]
+      .every((token) => genuiVisualSkill.includes(token)));
   const agentSource = readFileSync(join(process.cwd(), "src", "main", "agent", "AgentService.ts"), "utf8");
   const dotsSource = readFileSync(join(process.cwd(), "src", "main", "dots", "DotsExtension.ts"), "utf8");
   check("AgentService 注入 BASE + TASK 分流提示词", agentSource.includes("CHAT_REPLY_BASE_INSTRUCTIONS")

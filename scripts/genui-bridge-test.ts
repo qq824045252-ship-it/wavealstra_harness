@@ -6,7 +6,7 @@
  */
 import { GENUI_BRIDGE_VERSION, GENUI_MAX_HEIGHT, GENUI_MAX_PROMPT_LENGTH, GENUI_MIN_HEIGHT,
   buildGenuiBridgeScript, clampGenuiHeight, createGenuiNonce, injectGenuiBridge,
-  parseGenuiFrameMessage, type GenuiThemeVars } from "../src/renderer/src/lib/genuiBridge";
+  parseGenuiFrameMessage, readHostGenuiTheme, type GenuiThemeVars } from "../src/renderer/src/lib/genuiBridge";
 
 let passed = 0;
 const check = (label: string, condition: boolean): void => {
@@ -85,6 +85,146 @@ check("脚本注入到 </head> 前", (() => {
 check("没有 head 时注入到 </body> 前", injectGenuiBridge("<html><body><p>x</p></body></html>", nonce, theme)
   .indexOf("mybuddy:genui") < injectGenuiBridge("<html><body><p>x</p></body></html>", nonce, theme).indexOf("</body>"));
 check("裸片段也能注入", injectGenuiBridge("<p>x</p>", nonce, theme).includes("<p>x</p>")
-  && injectGenuiBridge("<p>x</p>", nonce, theme).startsWith("<script>"));
+  && injectGenuiBridge("<p>x</p>", nonce, theme).startsWith("<style>"));
+
+const injected = injectGenuiBridge(document, nonce, theme);
+check("基础主题样式放在 <head> 最前并兜底 html/body 画布",
+  injected.includes("@layer mybuddy-base")
+  && injected.includes(":root { color-scheme: light dark; }")
+  && injected.includes("html, body { background-color: var(--mb-bg); color: var(--mb-fg); }")
+  && injected.indexOf("@layer mybuddy-base") > injected.indexOf("<head>")
+  && injected.indexOf("@layer mybuddy-base") < injected.indexOf("<title>")
+  && injected.indexOf("@layer mybuddy-base") < injected.indexOf("mybuddy:genui"));
+
+const lightTheme: GenuiThemeVars = {
+  mode: "light",
+  vars: {
+    "--mb-bg": "#f8f2e8", "--mb-surface": "#faf5ec", "--mb-elevated": "#f0e9df",
+    "--mb-border": "#e7ddcf", "--mb-fg": "#2b2622", "--mb-fg-secondary": "#5c5147",
+    "--mb-accent": "#a44731", "--mb-accent-fg": "#faf5ec",
+    "--mb-good": "#21714f", "--mb-warn": "#875417", "--mb-bad": "#a63444",
+  },
+};
+const darkTheme: GenuiThemeVars = {
+  mode: "dark",
+  vars: {
+    "--mb-bg": "#25231f", "--mb-surface": "#322d26", "--mb-elevated": "#302b24",
+    "--mb-border": "#3b342b", "--mb-fg": "#f0e9dd", "--mb-fg-secondary": "#c9bdaf",
+    "--mb-accent": "#f0a382", "--mb-accent-fg": "#2e1c14",
+    "--mb-good": "#8bd5ae", "--mb-warn": "#f2ca85", "--mb-bad": "#f6a3ad",
+  },
+};
+
+function runBridgeScript(initialTheme: GenuiThemeVars) {
+  const styleVars: Record<string, string> = {};
+  const style = {
+    colorScheme: "",
+    setProperty(name: string, value: string) { styleVars[name] = value; },
+    removeProperty(name: string) { delete styleVars[name]; },
+  };
+  const attrs: Record<string, string> = {};
+  const root = {
+    style,
+    setAttribute(name: string, value: string) { attrs[name] = value; },
+  };
+  const listeners: Record<string, Array<(event: unknown) => void>> = {};
+  const parent = { postMessage: () => undefined };
+  const win: Record<string, unknown> = {
+    parent,
+    requestAnimationFrame: () => 1,
+    addEventListener(type: string, fn: (event: unknown) => void) {
+      (listeners[type] ??= []).push(fn);
+    },
+  };
+  const doc = { documentElement: root, body: null };
+  const script = buildGenuiBridgeScript(nonce, initialTheme)
+    .replace(/^<script>\s*/, "").replace(/<\/script>\s*$/, "");
+  new Function("window", "document", script)(win, doc);
+  return { style, styleVars, attrs, listeners, parent, win };
+}
+
+const hostValuesLight: Record<string, string> = {
+  "--bg": "#f8f2e8", "--bg-elevated": "#faf5ec", "--bg-secondary": "#f0e9df",
+  "--border-subtle": "#e7ddcf", "--fg": "#2b2622", "--fg-secondary": "#5c5147",
+  "--accent": "#a44731", "--accent-button-fg": "#faf5ec",
+  "--success": "#21714f", "--warning": "#875417", "--danger": "#a63444",
+};
+const hostValuesDark: Record<string, string> = {
+  "--bg": "#25231f", "--bg-elevated": "#322d26", "--bg-secondary": "#302b24",
+  "--border-subtle": "#3b342b", "--fg": "#f0e9dd", "--fg-secondary": "#c9bdaf",
+  "--accent": "#f0a382", "--accent-button-fg": "#2e1c14",
+  "--success": "#8bd5ae", "--warning": "#f2ca85", "--danger": "#f6a3ad",
+};
+const previousDocument = (globalThis as { document?: unknown }).document;
+const previousGetComputedStyle = (globalThis as { getComputedStyle?: unknown }).getComputedStyle;
+try {
+  const makeHost = (themeMode: "light" | "dark", values: Record<string, string>) => {
+    (globalThis as Record<string, unknown>).document = {
+      documentElement: {
+        dataset: { theme: themeMode },
+        classList: { contains: () => false },
+      },
+    };
+    (globalThis as Record<string, unknown>).getComputedStyle = () => ({
+      getPropertyValue: (name: string) => values[name] ?? "",
+    });
+  };
+  makeHost("light", hostValuesLight);
+  const hostLight = readHostGenuiTheme();
+  makeHost("dark", hostValuesDark);
+  const hostDark = readHostGenuiTheme();
+  check("readHostGenuiTheme 从宿主读取亮/暗状态色变量",
+    hostLight.mode === "light" && hostDark.mode === "dark"
+    && hostLight.vars["--mb-good"] === "#21714f" && hostLight.vars["--mb-warn"] === "#875417"
+    && hostLight.vars["--mb-bad"] === "#a63444"
+    && hostDark.vars["--mb-good"] === "#8bd5ae" && hostDark.vars["--mb-warn"] === "#f2ca85"
+    && hostDark.vars["--mb-bad"] === "#f6a3ad");
+  makeHost("light", {});
+  const fallbackLight = readHostGenuiTheme();
+  makeHost("dark", {});
+  const fallbackDark = readHostGenuiTheme();
+  check("状态色变量缺失时提供亮/暗兜底并保持全套 --mb-* 变量",
+    fallbackLight.vars["--mb-good"] === "#21714f" && fallbackDark.vars["--mb-good"] === "#8bd5ae"
+    && Object.keys(lightTheme.vars).every((key) => key in fallbackLight.vars && key in fallbackDark.vars));
+} finally {
+  if (previousDocument === undefined) delete (globalThis as { document?: unknown }).document;
+  else (globalThis as { document?: unknown }).document = previousDocument;
+  if (previousGetComputedStyle === undefined) delete (globalThis as { getComputedStyle?: unknown }).getComputedStyle;
+  else (globalThis as { getComputedStyle?: unknown }).getComputedStyle = previousGetComputedStyle;
+}
+
+const darkBridge = runBridgeScript(darkTheme);
+check("注入脚本初始应用 dark：color-scheme / data-mb-theme / --mb-* 变量",
+  darkBridge.style.colorScheme === "dark"
+  && darkBridge.attrs["data-mb-theme"] === "dark"
+  && darkBridge.styleVars["--mb-bg"] === "#25231f"
+  && darkBridge.styleVars["--mb-good"] === "#8bd5ae"
+  && darkBridge.styleVars["--mb-bad"] === "#f6a3ad");
+const lightBridge = runBridgeScript(lightTheme);
+check("注入脚本初始应用 light：color-scheme / data-mb-theme / --mb-* 变量",
+  lightBridge.style.colorScheme === "light"
+  && lightBridge.attrs["data-mb-theme"] === "light"
+  && lightBridge.styleVars["--mb-bg"] === "#f8f2e8"
+  && lightBridge.styleVars["--mb-good"] === "#21714f"
+  && lightBridge.styleVars["--mb-bad"] === "#a63444");
+
+const themeChangeEvent = {
+  source: darkBridge.parent,
+  data: {
+    channel: "mybuddy:genui",
+    version: GENUI_BRIDGE_VERSION,
+    nonce,
+    type: "host:theme_change",
+    theme: lightTheme,
+  },
+};
+for (const listener of darkBridge.listeners.message ?? []) listener(themeChangeEvent);
+check("收到 host:theme_change 后实时切换 light 主题与变量",
+  darkBridge.style.colorScheme === "light"
+  && darkBridge.attrs["data-mb-theme"] === "light"
+  && darkBridge.styleVars["--mb-bg"] === "#f8f2e8"
+  && darkBridge.styleVars["--mb-fg"] === "#2b2622"
+  && darkBridge.styleVars["--mb-good"] === "#21714f"
+  && darkBridge.styleVars["--mb-bad"] === "#a63444");
 
 console.log(`\ngenui-bridge: ${passed} checks PASS`);

@@ -2341,13 +2341,14 @@ html[data-theme="dark"] .msg-callout.info {
   /* 高度由 JS 按 viewBox / 内容写入；禁止固定矮高导致裁切后测不准 */
   max-height: none;
   border: 0;
-  background: #fff;
+  background: var(--bg);
+  color-scheme: light;
   overflow: hidden;
   vertical-align: top;
 }
 
 html[data-theme="dark"] .msg-detail-frame {
-  background: var(--surface-main);
+  background: var(--bg);
   color-scheme: dark;
 }
 

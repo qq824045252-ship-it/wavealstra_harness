@@ -8,6 +8,7 @@ import {
   parseGenuiFrameMessage,
   postGenuiMessage,
   readHostGenuiTheme,
+  type GenuiThemeVars,
 } from "@/lib/genuiBridge";
 import {
   HTML_PREVIEW_HEIGHT,
@@ -88,19 +89,41 @@ function heightFromIntrinsic(
   return Math.ceil((intrinsic.h / intrinsic.w) * contentW + pad);
 }
 
-function wrapSvgDocument(svg: string): string {
+function wrapSvgDocument(svg: string, theme: GenuiThemeVars = readHostGenuiTheme()): string {
   const trimmed = svg.trim();
-  if (/^<!DOCTYPE|^<html[\s>]/i.test(trimmed)) return trimmed;
+  const mode = theme.mode === "light" ? "light" : "dark";
+  const vars = Object.entries(theme.vars)
+    .filter(([key]) => /^--mb-[a-z0-9-]+$/i.test(key))
+    .map(([key, value]) => `${key}: ${value};`)
+    .join("\n    ");
+  const themeStyle = `<style>
+@layer mybuddy-base {
+  :root { color-scheme: light dark; }
+  html, body { background-color: var(--mb-bg); color: var(--mb-fg); }
+}
+:root {
+  color-scheme: ${mode};
+  ${vars}
+}
+</style>`;
+  if (/^<!DOCTYPE|^<html[\s>]/i.test(trimmed)) {
+    if (/<\/head>/i.test(trimmed)) return trimmed.replace(/<\/head>/i, `${themeStyle}\n</head>`);
+    if (/<body[\s>]/i.test(trimmed)) return trimmed.replace(/<body([^>]*)>/i, `<body$1>${themeStyle}`);
+    return `${themeStyle}\n${trimmed}`;
+  }
   return `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-mb-theme="${mode}">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+${themeStyle}
 <style>
   html, body {
     margin: 0;
     padding: 12px;
-    background: transparent;
+    background-color: var(--mb-bg);
+    color: var(--mb-fg);
+    color-scheme: ${mode};
     overflow: visible;
     height: auto;
   }
@@ -110,6 +133,8 @@ function wrapSvgDocument(svg: string): string {
     max-width: 100%;
     height: auto;
     margin: 0 auto;
+    color: var(--mb-fg);
+    fill: currentColor;
   }
 </style>
 </head>
@@ -433,8 +458,8 @@ export function ensureHtmlDocument(html: string): string {
   html, body {
     margin: 0;
     padding: 12px;
-    background: transparent;
-    color: inherit;
+    background-color: var(--mb-bg, transparent);
+    color: var(--mb-fg, inherit);
     font-family: system-ui, sans-serif;
     overflow: auto;
   }
@@ -576,6 +601,8 @@ export default function DetailCard({
   const previewTitle = artifactName || (title !== "展示详情" ? title
     : documentTitle?.trim() || (kind === "html" ? "网页预览" : kind === "svg" ? "SVG 预览" : "文档预览"));
   const ensureCanvasArtifact = useAppStore((s) => s.ensureCanvasArtifact);
+  const hostTheme = useAppStore((s) => s.theme);
+  const hostAppearance = useAppStore((s) => s.desktopAppearance);
   const [open, setOpen] = useState(true);
   const [viewMode, setViewMode] = useState<"preview" | "code">("preview");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -597,11 +624,15 @@ export default function DetailCard({
 
   useDismissOnClickOutside(menuOpen, () => setMenuOpen(false), menuAnchorRef);
 
-  const srcDoc = useMemo(() => {
-    if (kind === "svg") return wrapSvgDocument(content);
-    if (kind === "html") return injectGenuiBridge(ensureHtmlDocument(content), bridgeNonceRef.current, readHostGenuiTheme());
-    return "";
+  const htmlSrcDoc = useMemo(() => {
+    if (kind !== "html") return "";
+    return injectGenuiBridge(ensureHtmlDocument(content), bridgeNonceRef.current, readHostGenuiTheme());
   }, [content, kind]);
+  const svgSrcDoc = useMemo(() => {
+    if (kind !== "svg") return "";
+    return wrapSvgDocument(content, readHostGenuiTheme());
+  }, [content, kind, hostTheme, hostAppearance]);
+  const srcDoc = kind === "svg" ? svgSrcDoc : htmlSrcDoc;
 
   const fileExt = kind === "svg" ? "svg" : kind === "html" ? "html" : "md";
   const mime =
@@ -714,7 +745,7 @@ export default function DetailCard({
       }
     };
 
-    const observer = new MutationObserver(() => {
+    const syncHostTheme = (): void => {
       postGenuiMessage(frameRef.current, {
         channel: "mybuddy:genui",
         version: 1,
@@ -722,15 +753,21 @@ export default function DetailCard({
         type: "host:theme_change",
         theme: readHostGenuiTheme(),
       });
-    });
+    };
+    const observer = new MutationObserver(syncHostTheme);
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["class", "data-theme"],
+      attributeFilter: ["class", "data-theme", "data-palette", "style"],
     });
+    const systemDark = typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-color-scheme: dark)")
+      : null;
+    systemDark?.addEventListener?.("change", syncHostTheme);
 
     window.addEventListener("message", onMessage);
     return () => {
       window.removeEventListener("message", onMessage);
+      systemDark?.removeEventListener?.("change", syncHostTheme);
       observer.disconnect();
     };
   }, [cacheKey, contentCacheKey, kind, viewMode]);
@@ -881,6 +918,8 @@ export default function DetailCard({
               sandbox="allow-scripts"
               onLoad={kind === "svg" ? onFrameLoad : undefined}
               style={{
+                background: "var(--bg)",
+                colorScheme: hostTheme === "light" ? "light" : "dark",
                 height: kind === "html" ? htmlSize.height : frameHeight ?? estimatedHeight ?? 200,
                 minHeight:
                   kind === "html" ? htmlSize.height : frameHeight ?? estimatedHeight ?? 200,
