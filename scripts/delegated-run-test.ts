@@ -179,6 +179,9 @@ try {
   assert.ok(externalAgentTypes.includes("ExternalAgentPinDto"), "shared types expose the pin DTO");
   assert.ok(sendMessage.includes("resolveExternalAgentContinuationRunId("), "sendMessage resolves pin continuation from message history");
   assert.ok(taskContext.includes("setExternalAgentPin:"), "task context commands expose the pin action");
+  assert.ok(taskContext.includes("if (!pin) return;") && taskContext.includes("if (currentPin) return;"), "ACP selection is locked: unpin and switching agents are rejected");
+  assert.ok(chatInput.includes("const acpLocked") && chatInput.includes("locked={acpLocked}"), "composer locks the ACP toggle once an ACP is pinned");
+  assert.ok(!chatInput.includes("setExternalAgentPin(null)"), "composer exposes no unpin entry");
   assert.ok(chatInput.includes("setExternalAgentPin("), "composer persists the always-on ACP selection");
   assert.ok(!chatInput.includes("onPinExternalAgent") && !addMenu.includes("onPinExternalAgent"), "separate pin action removed: pick = always-on");
   assert.ok(!chatInput.includes("pendingExternalAgentContinuation") && !messageItem.includes("continueExternalAgent"), "pending continuation flow removed");

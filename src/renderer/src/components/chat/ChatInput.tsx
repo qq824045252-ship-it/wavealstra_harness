@@ -462,6 +462,8 @@ export default function ChatInput({
   );
   /** P0：已有历史消息/会话的任务禁止中途切换执行器（隐藏切换入口与解除固定）。 */
   const hasTaskHistory = Boolean(activeTask && (activeTask.messages.length > 0 || activeTask.sessionFile));
+  /** 选中 ACP 即锁定：本任务/草稿一旦常驻 ACP，禁止退出（解除常驻）与中途改选其他 Agent。 */
+  const acpLocked = hasTaskHistory || Boolean(pinnedAgent);
   /** ↑ 回溯：当前任务最近 20 条已发送的用户输入（最新在前）。 */
   const sentInputs = useMemo(
     () => (activeTask?.messages ?? [])
@@ -1485,20 +1487,10 @@ export default function ChatInput({
             {pinnedAgent && (
               <span
                 className="skill-chip acp-pin-chip"
-                title={`${pinnedAgent.name} · ACP · 已常驻：本任务每轮自动续接最近会话`}
+                title={`${pinnedAgent.name} · ACP · 已常驻且不可更改：本任务每轮自动续接最近会话`}
               >
                 <span className="skill-chip-icon" aria-hidden><IconBot size={13} /></span>
                 <span className="skill-chip-name">{pinnedAgent.name} · ACP</span>
-                {!hasTaskHistory && (
-                  <button
-                    type="button"
-                    className="attach-chip-x"
-                    aria-label={`Remove external agent ${pinnedAgent.name}`}
-                    onClick={() => setExternalAgentPin(null)}
-                  >
-                    <IconX size={12} />
-                  </button>
-                )}
               </span>
             )}
             {refTasks.map((t) => {
@@ -1667,7 +1659,7 @@ export default function ChatInput({
                   attachRefTask(task);
                   setAddOpen(false);
                 }}
-                lockExecutor={hasTaskHistory}
+                lockExecutor={acpLocked}
                 onSelectExpert={(expertId) => {
                   attachExpert(expertId);
                   setAddOpen(false);
@@ -1697,7 +1689,7 @@ export default function ChatInput({
             agents={acpAgents}
             loading={acpCatalogLoading}
             selectedId={pinnedAgent?.id ?? null}
-            locked={hasTaskHistory}
+            locked={acpLocked}
             disabled={btwActive || preparingWorktree}
             onSelect={(agent) => {
               clearConsult();

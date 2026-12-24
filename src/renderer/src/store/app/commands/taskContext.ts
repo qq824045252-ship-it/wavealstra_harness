@@ -124,20 +124,24 @@ export function createTaskContextActions(
 
     setExternalAgentPin: (pin) => {
       const taskId = get().activeTaskId;
+      // 选中即常驻且锁定：本任务/草稿一旦写入 ACP，禁止解除、禁止中途改选其他 Agent。
+      if (!pin) return;
+      const currentPin = taskId
+        ? get().tasks.find((t) => t.id === taskId)?.externalAgentPin
+        : get().draft?.externalAgentPin;
+      if (currentPin) return;
       if (!taskId) {
         // 草稿态：记入 draft，首条消息 materialize 时随任务落库（与 expertId 同路径）。
         set((s) => ({
           draft: s.draft
-            ? { ...s.draft, externalAgentPin: pin ?? undefined }
-            : pin
-              ? { externalAgentPin: pin }
-              : null,
+            ? { ...s.draft, externalAgentPin: pin }
+            : { externalAgentPin: pin },
         }));
         return;
       }
       set((s) => ({
         tasks: s.tasks.map((t) =>
-          t.id === taskId ? { ...t, externalAgentPin: pin ?? undefined } : t,
+          t.id === taskId ? { ...t, externalAgentPin: pin } : t,
         ),
       }));
       const task = get().tasks.find((t) => t.id === taskId);

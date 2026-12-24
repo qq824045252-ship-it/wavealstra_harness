@@ -81,20 +81,28 @@ module.exports = async ({ evaluate, rpc, until, report, out }) => {
     assert.equal(await evaluate('document.querySelector("[aria-label^=\\"Remove external agent\\"]")?.getAttribute("aria-label") ?? null'),null);
     await clickOutside(); await closed();
   }
+  // 选择即常驻且锁定：每个 agent 单独起一个空任务验证；选中后 chip 无移除按钮、菜单入口锁定、store 拒绝改选/解除。
+  const ids={Codex:'codex',Grok:'grok',OpenCode:'opencode',Antigravity:'agy'};
+  const resetPin=()=>evaluate(`window.acpMenuStore.setState(s=>({tasks:s.tasks.map(t=>t.id===${JSON.stringify(taskId)}?{...t,externalAgentPin:undefined}:t)}))`);
   for(const name of ['Codex','Grok','OpenCode','Antigravity']){
+    await resetPin();
     await open(); await click(`${row(name)}.querySelector('.add-menu-flyout-item')`); await closed();
-    await until(()=>evaluate(`!!document.querySelector(${JSON.stringify(`[aria-label="Remove external agent ${name}"]`)})`),'selected '+name);
-    await click(`document.querySelector(${JSON.stringify(`[aria-label="Remove external agent ${name}"]`)})`);
-    await until(()=>evaluate('!document.querySelector("[aria-label^=\\"Remove external agent\\"]")'),'selection removed');
+    await until(()=>evaluate(`document.querySelector(".acp-pin-chip")?.textContent.includes(${JSON.stringify(name)})`),'selected '+name);
+    assert.equal(await evaluate('Boolean(document.querySelector("[aria-label^=\\"Remove external agent\\"]"))'),false,'no remove button: ACP selection is locked');
+    assert.equal(await evaluate('Boolean(document.querySelector(".acp-pin-trigger"))'),false,'no unpin menu on the chip');
+    assert.equal(await evaluate(`window.acpMenuStore.getState().tasks.find(t=>t.id===${JSON.stringify(taskId)}).externalAgentPin.id`),ids[name]);
+    // 锁定：工具栏 ACP 按钮不可再打开，+ 菜单不再提供外部 Agent 入口。
+    assert.equal(await evaluate('document.querySelector(".acp-trigger")?.disabled ?? null'),true,'acp trigger locked once pinned');
+    assert.equal(await evaluate('Boolean(document.querySelector("button[title=添加]"))'),true);
+    // store 层同样拒绝改选与解除常驻。
+    assert.equal(await evaluate(`(()=>{const s=window.acpMenuStore.getState();s.setExternalAgentPin(${JSON.stringify({id:'claude',name:'Claude'})});s.setExternalAgentPin(null);return window.acpMenuStore.getState().tasks.find(t=>t.id===${JSON.stringify(taskId)}).externalAgentPin.id})()`),ids[name],'pin cannot be changed or cleared');
+    await open();
+    assert.equal(await evaluate(`[...document.querySelectorAll('.add-menu-item')].some(e=>e.textContent.trim()==='外部 Agent')`),false,'external agent entry hidden while executor locked');
+    await clickOutside(); await closed();
   }
-  await open(); await click(`${row('OpenCode')}.querySelector('.add-menu-flyout-item')`); await closed();
-  await until(()=>evaluate('document.querySelector(".acp-pin-chip")?.textContent.includes("OpenCode")'),'always-on selection chip');
-  assert.equal(await evaluate(`window.acpMenuStore.getState().tasks.find(t=>t.id===${JSON.stringify(taskId)}).externalAgentPin.id`),'opencode');
-  assert.equal(await evaluate('Boolean(document.querySelector(".acp-pin-trigger"))'),false,'no pin/unpin menu on the chip');
-  await click('document.querySelector("[aria-label^=\\"Remove external agent\\"]")');
-  await until(()=>evaluate('!document.querySelector(".acp-pin-chip")'),'always-on selection removed');
+  await resetPin();
   await open(); await click(menuTrigger); await closed(); await open();
   await clickOutside(); await closed();
-  report.actualControlChecks.push('Electron mouse input: select/remove all four agents, disabled row blocks selection, always-on pick without pin button, outside dismiss, repeated reopen');
+  report.actualControlChecks.push('Electron mouse input: select all four agents, disabled row blocks selection, always-on locked pick (no remove button, store refuses unpin/re-pick), outside dismiss, repeated reopen');
   report.checks.push('light/dark, 1280/760 viewport; visible identity/icon, same available text color, bounded long metadata, real disabled state retained');
 };

@@ -16,7 +16,7 @@ export interface AcpAgentButtonProps {
   loading: boolean;
   /** 当前常驻 ACP agent id */
   selectedId?: string | null;
-  /** 任务已有历史时锁定执行器：只展示当前归属，不再给出切换入口 */
+  /** 选中 ACP 后锁定执行器：只展示当前归属，不再给出切换/退出入口 */
   locked?: boolean;
   disabled?: boolean;
   onSelect: (agent: ExternalAgentDescriptorDto) => void;
@@ -54,7 +54,7 @@ export default function AcpAgentButton({
         aria-disabled={locked || disabled || undefined}
         title={
           locked
-            ? `ACP 外部 Agent${active ? `：${activeLabel}` : "（任务已有历史，不能切换）"}`
+            ? `ACP 外部 Agent${active ? `：${activeLabel}` : "（已锁定，不能切换）"}`
             : active
               ? `ACP 外部 Agent：${activeLabel}（常驻）`
               : "选择 ACP 外部 Agent"
