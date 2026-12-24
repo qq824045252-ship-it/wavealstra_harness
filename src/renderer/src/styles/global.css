@@ -3058,6 +3058,105 @@ html[data-theme="dark"] .msg-detail-frame {
   width: 280px;
 }
 
+/* 工具栏 ACP 切换按钮：与 + / worktree 同排，菜单向上展开（复用 .input-popup 定位） */
+.acp-tool-anchor {
+  display: inline-flex;
+  align-items: center;
+}
+
+.acp-menu {
+  left: 0;
+  width: 264px;
+  max-height: min(360px, calc(100vh - 96px));
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.acp-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.acp-menu-item {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.acp-menu-item:hover,
+.acp-menu-item.active {
+  background: var(--bg-hover);
+}
+
+.acp-menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  background: transparent;
+}
+
+.acp-menu-name {
+  flex-shrink: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acp-menu-meta {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-secondary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acp-menu-pin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  color: var(--fg-secondary);
+  cursor: pointer;
+}
+
+.acp-menu-pin:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.acp-menu-pin.active {
+  color: var(--accent, #3b82f6);
+}
+
+.acp-menu-empty,
+.acp-model-empty {
+  padding: 10px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.acp-model-header {
+  padding: 10px 12px 6px;
+  color: var(--fg-secondary);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 「+ → 外部 Agent」行内 pin 按钮：点行 = 单轮选用；点 pin = 任务级固定 */
 .add-menu-flyout-row {
   display: flex;
@@ -4228,8 +4327,11 @@ html[data-theme="dark"] .hero[data-mode="general"] {
   flex-wrap: nowrap;
   gap: 2px;
   min-width: 0;
-  padding: 4px 10px 10px;
+  /* 与上方 .input-toolbar 同一左右内边距（12px）；标签再补 6px 对齐按钮图标左边 */
+  padding: 2px 12px 8px;
   border-top: 1px solid var(--border-subtle);
+  min-height: 28px;
+  box-sizing: border-box;
 }
 
 .input-context-bar .pill-select {
@@ -4237,7 +4339,8 @@ html[data-theme="dark"] .hero[data-mode="general"] {
   background: transparent;
   color: var(--fg-muted);
   font-size: 12px;
-  padding: 4px 8px;
+  line-height: 1.2;
+  padding: 4px 6px;
   max-width: 168px;
 }
 
@@ -16434,10 +16537,18 @@ html[data-theme="dark"] .task-item.active {
   color: var(--fg);
 }
 
+.input-box .input-toolbar .acp-trigger.active,
 .input-box .input-toolbar .worktree-trigger[aria-pressed="true"],
 .input-box .input-toolbar .worktree-status {
   background: var(--bg-active);
   color: var(--fg);
+}
+
+.input-box .input-toolbar .acp-trigger:disabled:not(.active) {
+  opacity: 0.45;
+  cursor: not-allowed;
+  background: transparent;
+  color: var(--fg-muted);
 }
 
 .input-box .input-toolbar .worktree-trigger[aria-disabled="true"] {

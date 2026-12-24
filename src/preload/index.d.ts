@@ -361,7 +361,6 @@ export interface PreloadApi {
     openModeFile: (id: WelcomeMode, target: ModeBlockId | "policy") => Promise<string>;
     assembleModePreview: (req: AssembleModePreviewRequest) => Promise<AssemblyTraceDto>;
     inspectRuntimeContext: (taskId: string) => Promise<RuntimeContextInspectionDto>;
-    getTaskDiagnostics: (taskId: string, limit?: number, offset?: number) => Promise<import("../shared/task-diagnostics").TaskDiagnosticsDto>;
     listAgentLoadoutObservations: (taskId: string, limit?: number) => Promise<AgentLoadoutObservationDto[]>;
     listRuntimeContextSnapshots: (taskId: string, limit?: number) => Promise<RuntimeContextSnapshotDto[]>;
     clearRuntimeContextSnapshots: (taskId?: string) => Promise<number>;

@@ -510,14 +510,13 @@ html[data-theme="light"] {
   background: var(--surface-hover);
 }
 
-/* Reply attachments, sources, structured output, and diagnostic panels. */
+/* Reply attachments, sources and structured output. */
 .md-chat .md-pre,
 .md-chat .md-fence-card,
 .md .chat-reply-surface,
 .web-search-card,
 .consult-card,
-.capability-result-card,
-.td-turn {
+.capability-result-card {
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
   background: var(--chat-card-surface, var(--surface-elevated));
@@ -527,8 +526,6 @@ html[data-theme="light"] {
 .md .chat-reply-table thead,
 .chat-reply-table caption,
 .chat-reply-chart figcaption,
-.runtime-inspector-head,
-.td-turn-head,
 .sa-drawer-head,
 .subagent-detail-header,
 .btw-panel-header {
@@ -573,53 +570,12 @@ html[data-theme="light"] {
   color: var(--accent);
 }
 
-.runtime-inspector,
 .chat-reading-dialog,
 .consult-dialog,
 .btw-panel {
   border-color: var(--border-default);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
-}
-
-/* 执行诊断弹窗：<dialog> 只当遮罩层（.modal-overlay 已居中），视觉主体是里面的
-   .runtime-inspector。尺寸与滚动必须写在这里 —— 之前靠内联 width:100vw/height:100dvh
-   把默认状态顶成了"占满整页、没有弹窗边界"。 */
-.runtime-inspector-overlay {
-  max-width: none;
-  max-height: none;
-  width: 100vw;
-  height: 100dvh;
-  margin: 0;
-  border: 0;
-  padding: 0;
-  background: transparent;
-}
-
-.runtime-inspector {
-  width: min(1040px, 92vw);
-  max-height: 86dvh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  background: var(--surface-elevated);
-}
-
-.runtime-inspector--expanded {
-  width: min(1840px, 97vw);
-  max-height: 94dvh;
-}
-
-.runtime-inspector-actions {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-
-.runtime-inspector-body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
 }
 
 .sa-drawer {
@@ -697,9 +653,10 @@ html[data-theme="light"] {
 }
 
 .input-context-label {
-  padding-left: 2px;
+  /* 与 .input-toolbar 按钮图标左边（12px 内边距 + 6px 按钮内边距）对齐 */
+  padding-left: 6px;
   color: var(--fg-muted);
-  font-size: 11px;
-  line-height: 1.4;
+  font-size: 12px;
+  line-height: 1.2;
   white-space: nowrap;
 }

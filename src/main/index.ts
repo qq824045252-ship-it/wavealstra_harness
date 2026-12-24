@@ -2144,9 +2144,6 @@ function registerIpc(): void {
   ipcMain.handle(AgentIpc.inspectRuntimeContext, (_e, taskId: string) =>
     agentService.inspectRuntimeContext(taskId),
   );
-  ipcMain.handle(AgentIpc.getTaskDiagnostics, (_e, taskId: string, limit?: number, offset?: number) =>
-    agentService.getTaskDiagnostics(taskId, limit, offset),
-  );
   ipcMain.handle(AgentIpc.listAgentLoadoutObservations, (_e, taskId: string, limit?: number) =>
     agentService.listAgentLoadoutObservations(taskId, limit),
   );

@@ -34,8 +34,6 @@ import SubagentRunsChip from "./SubagentRunsChip";
 import SubagentChatView from "./SubagentChatView";
 import RuntimeStatusChips from "./RuntimeStatusChips";
 import MountedMemoryBar from "./MountedMemoryBar";
-import TaskDiagnosticsButton from "./TaskDiagnosticsButton";
-import TaskDiagnosticsDialog from "./TaskDiagnosticsDialog";
 import {
   IconChevronDown,
   IconCheck,
@@ -285,7 +283,6 @@ export default function ChatView(): React.JSX.Element {
     return "运行时策略";
   };
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const messageListRef = useRef<HTMLDivElement>(null);
   const tailSpaceRef = useRef<HTMLDivElement>(null);
@@ -297,8 +294,6 @@ export default function ChatView(): React.JSX.Element {
   const history = useChatHistory(task);
 
   useDismissOnClickOutside(historyOpen, () => setHistoryOpen(false), historyAnchorRef);
-  /** 诊断弹窗绑定当前任务：切换任务即关闭，避免仍显示上一个任务的记录 */
-  useEffect(() => setDiagnosticsOpen(false), [task?.id]);
 
   const isBotTimeline = Boolean(task?.durable || task?.welcomeMode === "general" || task?.botPendingSubmissions?.length);
   const displayMessages = useMemo(() => {
@@ -1003,7 +998,6 @@ export default function ChatView(): React.JSX.Element {
             />
           )}
         </div>
-        <TaskDiagnosticsButton open={diagnosticsOpen} onClick={() => setDiagnosticsOpen(true)} />
         {!panelOpen && visibleArtifacts.length > 0 && (
           <button
             type="button"
@@ -1021,11 +1015,6 @@ export default function ChatView(): React.JSX.Element {
         {exportMarkdownButton}
         {sidePanelButton}
       </div>}
-      {diagnosticsOpen && (
-        <TaskDiagnosticsDialog taskId={task.id} onClose={() => setDiagnosticsOpen(false)} />
-      )}
-
-
       <MountedMemoryBar taskId={task.id} isDots={isDots} refreshKey={displayMessages.length} />
       {findOpen && (
         <Suspense fallback={null}>

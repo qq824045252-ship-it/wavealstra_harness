@@ -6,6 +6,10 @@ import { ComposerAttachmentChips } from "./ComposerAttachmentChips";
 import { composerFiles, mergeComposerAttachments, pickComposerAttachment } from "./composerAttachments";
 import ChatComposer from "./ChatComposer";
 import { useConsultSelection } from "./useConsultSelection";
+import AcpAgentButton from "./AcpAgentButton";
+import { AcpModelMenu } from "./AcpModelMenu";
+import { acpModelOption as acpModelOptionOf, resolveComposerModels } from "@/lib/acpModels";
+import { loadExternalAgentCatalog, updateExternalAgentCatalog, useExternalAgentCatalog } from "@/lib/externalAgentCatalog";
 import { requestConsultForMessage } from "@shared/multi-model-consult";
 import { createTaskWorktreeId, isTaskWorktreeId } from "@shared/task-worktree";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -239,6 +243,20 @@ export default function ChatInput({
     ?? (pinnedAgent
       ? { id: pinnedAgent.id, name: pinnedAgent.name, protocol: "acp" as const, commandLabel: "已固定 · 逐轮续聊" }
       : null);
+  const effectiveExternalAgentId = effectiveExternalAgent?.id ?? null;
+  /** ACP 目录（与「+ → 外部 Agent」共用一份）：工具栏按钮与模型选择器都读它。 */
+  const acpCatalogAgents = useExternalAgentCatalog((state) => state.agents);
+  const acpCatalogLoading = useExternalAgentCatalog((state) => state.loading || (!state.loaded && !state.error));
+  const acpAgents = useMemo(() => acpCatalogAgents.filter((agent) => agent.enabled !== false), [acpCatalogAgents]);
+  const [acpMenuOpen, setAcpMenuOpen] = useState(false);
+  useEffect(() => {
+    void loadExternalAgentCatalog().catch(() => { /* 目录加载失败时按钮保持空态，不阻塞输入 */ });
+  }, []);
+  /** 当前生效 ACP 的目录条目；目录未加载/已停用时为 null。 */
+  const acpAgent = useMemo(
+    () => (effectiveExternalAgentId ? acpAgents.find((agent) => agent.id === effectiveExternalAgentId) ?? null : null),
+    [acpAgents, effectiveExternalAgentId],
+  );
   const effectiveExternalAgentRef = useRef(effectiveExternalAgent);
   effectiveExternalAgentRef.current = effectiveExternalAgent;
   const [dragOver, setDragOver] = useState(false);
@@ -578,11 +596,26 @@ export default function ChatInput({
   const closeAllPopups = (): void => {
     setModelOpen(false);
     setAddOpen(false);
+    setAcpMenuOpen(false);
     setWorkspaceOpen(false);
     setTagOpen(false);
   };
 
-  const availableModels = useMemo(() => {
+  /** ACP 当前生效的「model」类会话选项（select）；无模型声明时为 null。 */
+  const acpModelOption = useMemo(() => acpModelOptionOf(acpAgent), [acpAgent]);
+  /** 保存 ACP 模型选择到该 Agent 的配置（与 ACP 管理页同一通道）。 */
+  const setAcpModel = (value: string): void => {
+    const agentId = effectiveExternalAgent?.id;
+    if (!agentId || !acpModelOption) return;
+    const setter = window.api?.externalAgent?.setConfigOption;
+    if (!setter) return;
+    void setter({ agentId: agentId as never, configId: acpModelOption.id, value })
+      .then((items) => { if (items) updateExternalAgentCatalog(items); })
+      .catch(() => { /* 保存失败保留原选择，不破坏当前会话 */ });
+  };
+
+  /** MyBuddy 自带可选模型（非 ACP 路由使用；规则不变）。 */
+  const ownModels = useMemo(() => {
     const seen = new Set<string>();
     return models.filter((model) => {
       if (model.enabled === false || (isDots && model.available === false)) return false;
@@ -594,9 +627,26 @@ export default function ChatInput({
     });
   }, [models, isDots]);
 
-  const activeModel = availableModels.find((m) => m.id === activeModelId);
-  const modelUnavailable = isDots && Boolean(activeModelId) && !activeModel;
-  const modelLabel = activeModel?.name ?? (modelUnavailable ? "当前模型不可用" : "选择模型");
+  /**
+   * 模型选择器数据源：ACP 路由只列该 ACP 的模型（不混入自带模型），
+   * 非 ACP 恢复自带列表；无模型/未连接给兼底文案。
+   */
+  const modelChoice = useMemo(
+    () => resolveComposerModels({
+      acp: acpAgent,
+      acpSelected: Boolean(effectiveExternalAgentId),
+      ownModels,
+      ownModelId: activeModelId,
+      ownModelUnavailable: isDots && Boolean(activeModelId) && !ownModels.some((model) => model.id === activeModelId),
+    }),
+    [acpAgent, effectiveExternalAgentId, ownModels, activeModelId, isDots],
+  );
+  const availableModels = modelChoice.models;
+  const activeModel = availableModels.find((model) => model.id === modelChoice.modelId);
+  const modelLabel = modelChoice.label;
+  const acpModelFallback = modelChoice.fallback;
+  const acpModelId = modelChoice.modelId;
+  const modelUnavailable = !effectiveExternalAgent && isDots && Boolean(activeModelId) && !activeModel;
 
   const newDotsCommand = isDots && !btwActive && text.trim() === "/new";
   const slashQuery =
@@ -1725,6 +1775,39 @@ export default function ChatInput({
               />
             )}
           </div>
+          <AcpAgentButton
+            open={acpMenuOpen}
+            onToggle={() => {
+              setModelOpen(false);
+              setWorkspaceOpen(false);
+              setStreamingModeOpen(false);
+              setAddOpen(false);
+              setAcpMenuOpen((v) => !v);
+            }}
+            onClose={() => setAcpMenuOpen(false)}
+            agents={acpAgents}
+            loading={acpCatalogLoading}
+            selectedId={externalAgent?.id ?? null}
+            pinnedId={pinnedAgent?.id ?? null}
+            locked={hasTaskHistory}
+            disabled={btwActive || preparingWorktree}
+            onSelect={(agent) => {
+              clearConsult();
+              setExternalAgent({ id: agent.id, name: agent.name, protocol: agent.protocol, commandLabel: agent.commandLabel });
+              // MyBuddy MCP chips currently belong to Pi runtime; do not imply they are mounted in ACP.
+              setAttachedMcps([]);
+              setAcpMenuOpen(false);
+              focusComposerAfterPopupClose();
+            }}
+            onPin={(agent) => {
+              clearConsult();
+              setExternalAgentPin({ id: agent.id, name: agent.name, pinnedAt: Date.now() });
+              setExternalAgent(null);
+              setAttachedMcps([]);
+              setAcpMenuOpen(false);
+              focusComposerAfterPopupClose();
+            }}
+          />
           {!activeTaskId ? (
             <button
               type="button"
@@ -1816,15 +1899,18 @@ export default function ChatInput({
             <button
               type="button"
               className="pill-select ghost as-btn model-trigger"
-              title={modelUnavailable ? `${activeModelId} 不可用，请选择其他模型` : modelLabel}
+              title={modelChoice.title}
               aria-label={activeModel ? `选择模型，当前 ${modelLabel}` : modelLabel}
               aria-expanded={modelOpen}
               aria-haspopup="listbox"
               onClick={() => {
-                void useAppStore.getState().refreshModelConfiguration();
                 setAddOpen(false);
+                setAcpMenuOpen(false);
                 setWorkspaceOpen(false);
                 setStreamingModeOpen(false);
+                // ACP 路由下模型选择器只列该 ACP 的模型（来自目录快照）；打开时刷新一次目录。
+                if (effectiveExternalAgent) void loadExternalAgentCatalog().catch(() => {});
+                else void useAppStore.getState().refreshModelConfiguration();
                 setModelOpen(!modelOpen);
               }}
             >
@@ -1834,15 +1920,26 @@ export default function ChatInput({
                 <IconBrain size={16} aria-hidden="true" />
               )}
               <span className="model-trigger-label">
-                {activeModel?.name ?? (modelUnavailable ? "不可用" : "未选择")}
+                {activeModel?.name ?? (effectiveExternalAgent ? modelLabel : modelUnavailable ? "不可用" : "未选择")}
               </span>
               <IconChevronDown size={12} className="model-trigger-chevron" />
             </button>
-            {modelOpen && <ModelMenu models={availableModels} modelId={activeModelId} preferences={modelPreferences}
-              explicit={modelExplicit} onSelect={setActiveModel} onPreference={setModelReasoningPreference}
-              followLabel={isDots ? "跟随主模型" : undefined}
-              onFollow={() => void followSuggestedModel()} onConfigure={() => setSettingsOpen(true, isDots ? "dots" : "models")}
-              onClose={() => setModelOpen(false)} />}
+            {modelOpen && (effectiveExternalAgent ? (
+              <AcpModelMenu
+                models={availableModels}
+                modelId={acpModelId}
+                emptyLabel={acpModelFallback ?? "该 ACP 未提供模型"}
+                agentName={effectiveExternalAgent.name}
+                onSelect={setAcpModel}
+                onClose={() => setModelOpen(false)}
+              />
+            ) : (
+              <ModelMenu models={availableModels} modelId={activeModelId} preferences={modelPreferences}
+                explicit={modelExplicit} onSelect={setActiveModel} onPreference={setModelReasoningPreference}
+                followLabel={isDots ? "跟随主模型" : undefined}
+                onFollow={() => void followSuggestedModel()} onConfigure={() => setSettingsOpen(true, isDots ? "dots" : "models")}
+                onClose={() => setModelOpen(false)} />
+            ))}
           </div>
           {/* Prompt Enhance：工具栏内只放一个图标。
               无字默认隐藏；增强后 ✨ 换成恢复图标，hover 才出「恢复原文」。 */}

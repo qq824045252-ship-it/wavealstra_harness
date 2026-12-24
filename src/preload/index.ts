@@ -590,8 +590,6 @@ const api = {
       ipcRenderer.invoke(AgentIpc.assembleModePreview, req),
     inspectRuntimeContext: (taskId: string): Promise<RuntimeContextInspectionDto> =>
       ipcRenderer.invoke(AgentIpc.inspectRuntimeContext, taskId),
-    getTaskDiagnostics: (taskId: string, limit?: number, offset?: number): Promise<import("../shared/task-diagnostics").TaskDiagnosticsDto> =>
-      ipcRenderer.invoke(AgentIpc.getTaskDiagnostics, taskId, limit, offset),
     listAgentLoadoutObservations: (taskId: string, limit?: number): Promise<AgentLoadoutObservationDto[]> =>
       ipcRenderer.invoke(AgentIpc.listAgentLoadoutObservations, taskId, limit),
     listRuntimeContextSnapshots: (taskId: string, limit?: number): Promise<RuntimeContextSnapshotDto[]> =>

@@ -116,7 +116,7 @@ async function verifyLayout(selected, { evaluate: evaluateInRenderer, rpc, until
     const fillsAvailableWidth = geometry.actual > 0 && Math.abs(geometry.actual - geometry.available) <= 1;
     check('title-fits-remaining-width', fillsAvailableWidth && (fits ? !geometry.clipped : geometry.clipped && geometry.ellipsis),
       fits ? 'complete title using the available width' : 'title using the available width, truncated with ellipsis', geometry);
-    const controls = topbar ? ['任务列表', '新建任务', '更多任务操作'] : ['历史提问', '执行诊断', testCase.overview ? '关闭侧栏' : '打开概览'];
+    const controls = topbar ? ['任务列表', '新建任务', '更多任务操作'] : ['历史提问', testCase.overview ? '关闭侧栏' : '打开概览'];
     for (const name of controls) {
       const control = geometry.controls.find(button => button.name === name);
       check(`control-${name}`, control?.clickable && control.withinHeader, 'visible, enabled and unobscured', control ?? 'missing');
@@ -125,9 +125,6 @@ async function verifyLayout(selected, { evaluate: evaluateInRenderer, rpc, until
     await clickAction('历史提问');
     await until(() => evaluate("Boolean(document.querySelector('.history-popup'))"), 'history opens');
     await clickAction('历史提问');
-    await clickAction('执行诊断');
-    await until(() => evaluate("Boolean(document.querySelector('.execution-diagnostics-dialog[open]'))"), 'diagnostics opens');
-    await clickSelector('button[aria-label="关闭执行诊断"]');
     await toggleOverview(testCase.overview);
     await waitForPanel(!testCase.overview);
     report.checks.push({ caseId: testCase.id, width: testCase.width, overview: testCase.overview, geometry });

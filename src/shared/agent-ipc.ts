@@ -240,7 +240,6 @@ export const AgentIpc = {
   assembleModePreview: "agent:assembleModePreview",
   /** Read-only projection of the next authoritative Task runtime resolution. */
   inspectRuntimeContext: "agent:inspectRuntimeContext",
-  getTaskDiagnostics: "agent:getTaskDiagnostics",
   listAgentLoadoutObservations: "agent:listAgentLoadoutObservations",
   listRuntimeContextSnapshots: "agent:listRuntimeContextSnapshots",
   clearRuntimeContextSnapshots: "agent:clearRuntimeContextSnapshots",

@@ -105,7 +105,6 @@ const GUI_TESTS = new Set([
   "test:browser-accessibility-electron",
   "test:browser-visual-input-electron",
 
-  "test:diagnostics-cache-ui",
   "test:model-menu-ui",
   "test:chat-resync-desktop",
   "test:acp-menu-dev", // actual pnpm dev Electron, isolated profile and seeded ACP catalog
@@ -308,6 +307,7 @@ const HEADLESS_TESTS = new Set([
   "test:durable-artifact-registration",
   "test:web-access-extract-runtime", // Default fixture is local; real weather request is opt-in.
   "test:chat-composer-ui", // React DOM behavior using linkedom; no Electron/display dependency.
+  "test:acp-model-isolation", // Pure ACP model-list/fallback resolution; no Electron.
   "test:cloudflared-cli-detect",
   "test:durable-close-retry",
   "test:durable-sqlite-close-retry",
@@ -336,7 +336,6 @@ const HEADLESS_TESTS = new Set([
 
   "test:durable-sync",
   "test:desktop-dev-harness-result",
-  "test:task-diagnostics",
   "test:dots-actions",
   "test:dots-profile",
   "test:dots-reply-recovery",

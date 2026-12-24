@@ -11,7 +11,7 @@ async function checkTitleVerification(root) {
   const testCase = { id: 'long-title', overview: false, title: 'The long task title', width: 1440 };
   const geometry = { headerWidth: 1440, available: 700, actual: 1, needed: 1600, clipped: true, ellipsis: true,
     text: testCase.title, tooltip: testCase.title,
-    controls: ['历史提问', '执行诊断', '打开概览'].map(name => ({ name, clickable: true, withinHeader: true })) };
+    controls: ['历史提问', '打开概览'].map(name => ({ name, clickable: true, withinHeader: true })) };
   const report = { checks: [] };
   const context = {
     report,
