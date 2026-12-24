@@ -14,7 +14,6 @@ import type {
 } from "../../../../shared/artifact-types";
 import type {
   ExternalAgentDescriptorDto,
-  ExternalAgentId,
   ExternalAgentPinDto,
 } from "../../../../shared/external-agent";
 import type { ModelReasoningPreferenceDto } from "../../../../shared/model-metadata";
@@ -76,7 +75,6 @@ export interface AppActions {
   clearChatSelection: (selection?: ChatSelection) => void;
   clearPendingRefFile: () => void;
   clearPendingRefTask: () => void;
-  clearPendingExternalAgentContinuation: () => void;
   clearComposerDraft: () => void;
   clearComposerInsertion: (taskId?: string) => void;
   refreshArtifactPolicy: (mode: WelcomeMode) => Promise<void>;
@@ -165,11 +163,6 @@ export interface AppActions {
   bindProjectContext: (taskId: string, projectId: string | null) => void;
   attachSelectionToChat: (comment?: string) => boolean;
   attachArtifactToChat: (file: RefFileItem) => boolean;
-  continueExternalAgent: (target: {
-    runId: string;
-    agentId: ExternalAgentId;
-    agentName: string;
-  }) => boolean;
   fillComposer: (text: string) => void;
   appendComposer: (text: string, taskId?: string) => void;
   shareTaskToConversation: (

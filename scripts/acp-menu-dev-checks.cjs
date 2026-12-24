@@ -54,10 +54,10 @@ module.exports = async ({ evaluate, rpc, until, report, out }) => {
     await evaluate(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`);
     await open();
     const metrics = await evaluate(`Array.from(document.querySelectorAll('.add-menu-flyout-row'), row=>{
-      const button=row.querySelector('.add-menu-flyout-item'),name=button.querySelector('.add-menu-flyout-text'),meta=button.querySelector('.add-menu-item-meta'),icon=button.querySelector('svg'),pin=row.querySelector('.add-menu-flyout-pin');
+      const button=row.querySelector('.add-menu-flyout-item'),name=button.querySelector('.add-menu-flyout-text'),meta=button.querySelector('.add-menu-item-meta'),icon=button.querySelector('svg');
       const r=row.getBoundingClientRect(),n=name.getBoundingClientRect(),m=meta.getBoundingClientRect();
       return {name:name.textContent,disabled:button.disabled,color:getComputedStyle(name).color,metaColor:getComputedStyle(meta).color,opacity:Number(getComputedStyle(button).opacity),nameWidth:n.width,iconWidth:icon.getBoundingClientRect().width,
-        metaWidth:m.width,metaOverflow:meta.scrollWidth>meta.clientWidth,metaEllipsis:getComputedStyle(meta).textOverflow,metaTitle:meta.title,metaText:meta.textContent,hasPin:!!pin,overlap:n.right>m.left+0.5,
+        metaWidth:m.width,metaOverflow:meta.scrollWidth>meta.clientWidth,metaEllipsis:getComputedStyle(meta).textOverflow,metaTitle:meta.title,metaText:meta.textContent,hasPin:!!row.querySelector('.add-menu-flyout-pin'),overlap:n.right>m.left+0.5,
         overflowing:row.scrollWidth>row.clientWidth+1,left:r.left,right:r.right,viewport:innerWidth};
     })`);
     report.checks.push({theme,width,rows:metrics});
@@ -70,8 +70,9 @@ module.exports = async ({ evaluate, rpc, until, report, out }) => {
       assert.equal(item.color,color,'same primary label color for every row');
       assert.equal(item.metaColor,color,'model/status text inherits the label color');
       assert.equal(item.metaTitle,item.metaText,'truncated model is available in a tooltip');
-      if(item.disabled){assert(item.opacity<1);assert(!item.hasPin);assert(item.metaText.includes('未就绪'));}
-      else {assert.equal(item.opacity,1);assert(item.hasPin);}
+      if(item.disabled){assert(item.opacity<1);assert(item.metaText.includes('未就绪'));}
+      else {assert.equal(item.opacity,1);}
+      assert(!item.hasPin,'separate pin button is gone: picking an agent is always-on');
     }
     const long=metrics.find(item=>item.name==='OpenCode');
     assert(long.metaOverflow && long.metaEllipsis==='ellipsis','long model truncates, not the agent identity');
@@ -86,14 +87,14 @@ module.exports = async ({ evaluate, rpc, until, report, out }) => {
     await click(`document.querySelector(${JSON.stringify(`[aria-label="Remove external agent ${name}"]`)})`);
     await until(()=>evaluate('!document.querySelector("[aria-label^=\\"Remove external agent\\"]")'),'selection removed');
   }
-  await open(); await click(`${row('OpenCode')}.querySelector('.add-menu-flyout-pin')`); await closed();
-  await until(()=>evaluate('document.querySelector(".acp-pin-trigger")?.textContent.includes("OpenCode")'),'pin selected');
+  await open(); await click(`${row('OpenCode')}.querySelector('.add-menu-flyout-item')`); await closed();
+  await until(()=>evaluate('document.querySelector(".acp-pin-chip")?.textContent.includes("OpenCode")'),'always-on selection chip');
   assert.equal(await evaluate(`window.acpMenuStore.getState().tasks.find(t=>t.id===${JSON.stringify(taskId)}).externalAgentPin.id`),'opencode');
-  await click('document.querySelector(".acp-pin-trigger")');
-  await click(`[...document.querySelectorAll('.acp-pin-menu button')].find(e=>e.textContent.includes('解除固定'))`);
-  await until(()=>evaluate('!document.querySelector(".acp-pin-trigger")'),'unpin');
+  assert.equal(await evaluate('Boolean(document.querySelector(".acp-pin-trigger"))'),false,'no pin/unpin menu on the chip');
+  await click('document.querySelector("[aria-label^=\\"Remove external agent\\"]")');
+  await until(()=>evaluate('!document.querySelector(".acp-pin-chip")'),'always-on selection removed');
   await open(); await click(menuTrigger); await closed(); await open();
   await clickOutside(); await closed();
-  report.actualControlChecks.push('Electron mouse input: select/remove all four agents, disabled row blocks selection, pin/unpin, outside dismiss, repeated reopen');
+  report.actualControlChecks.push('Electron mouse input: select/remove all four agents, disabled row blocks selection, always-on pick without pin button, outside dismiss, repeated reopen');
   report.checks.push('light/dark, 1280/760 viewport; visible identity/icon, same available text color, bounded long metadata, real disabled state retained');
 };

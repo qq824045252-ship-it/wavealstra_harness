@@ -490,7 +490,6 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
   );
   const isGeneral = useAppStore((s) => s.tasks.find(t => t.id === taskId)?.welcomeMode === "general");
   const regenerateMessage = useAppStore((s) => s.regenerateMessage);
-  const continueExternalAgent = useAppStore((s) => s.continueExternalAgent);
   /** 回答提问就是发一条用户消息：走卡片统一通道，失败原因交给卡片显示，历史里也看得到用户原话。 */
   const answerDotsQuestion = useCallback((text: string) => sendCardPrompt(text, {
     expectedTaskId: taskId,
@@ -970,24 +969,6 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
                 {message.externalAgent.errorDiagnostic}
               </pre>
             </details>
-          )}
-
-          {!btw && !dotsReply && Boolean(message.externalAgent?.runId && message.externalAgent.resumeSupported === true) && !message.streaming && (
-            <div className="msg-links">
-              {message.externalAgent?.runId && message.externalAgent.resumeSupported === true && !message.streaming && (
-                <button
-                  type="button"
-                  className="msg-link"
-                  onClick={() => continueExternalAgent({
-                    runId: message.externalAgent!.runId!,
-                    agentId: message.externalAgent!.id as import("@shared/external-agent").ExternalAgentId,
-                    agentName: message.externalAgent!.name,
-                  })}
-                >
-                  继续 {message.externalAgent.name}
-                </button>
-              )}
-            </div>
           )}
 
           {!btw && taskId === DOTS_TASK_ID && sourceInputId && !sourceQuestion?.submitting && !sourceQuestion?.submissionFailed

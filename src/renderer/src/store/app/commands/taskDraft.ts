@@ -36,7 +36,6 @@ export function createTaskDraftActions(
         activeTaskId: null,
         notificationMessageTarget: undefined,
         chatSelections: [],
-        pendingExternalAgentContinuation: null,
         activeConnectorIds: [],
         modelExplicit: false,
         permissionExplicit: false,

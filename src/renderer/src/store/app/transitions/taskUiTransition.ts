@@ -28,7 +28,6 @@ export function resetTaskScopedUiState(
     | "artifactTabs"
     | "activeArtifactId"
     | "chatSelections"
-    | "pendingExternalAgentContinuation"
     | "tasks"
     | "browserFrameKey"
   >,
@@ -70,6 +69,5 @@ export function resetTaskScopedUiState(
         : state.sidebarCollapsed,
     sidebarBeforePanelExpand: null,
     chatSelections: [],
-    pendingExternalAgentContinuation: null,
   };
 }

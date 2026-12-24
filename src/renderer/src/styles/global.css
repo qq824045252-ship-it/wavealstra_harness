@@ -3029,36 +3029,11 @@ html[data-theme="dark"] .msg-detail-frame {
   color: var(--danger, #dc2626);
 }
 
-/* ACP 外部 Agent 任务级固定 chip：点击弹「本轮新会话 / 解除固定」菜单 */
-.acp-pin-chip {
-  position: relative;
-  padding-right: 8px;
-}
-
-.acp-pin-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: none;
-  background: transparent;
-  padding: 0;
-  cursor: pointer;
-  color: inherit;
-  font: inherit;
-  line-height: 1;
-}
-
-.acp-pin-trigger .skill-chip-icon {
+/* 工具栏 ACP 切换按钮：与 + / worktree 同排，菜单向上展开（复用 .input-popup 定位） */
+.acp-pin-chip .skill-chip-icon {
   color: var(--accent, #3b82f6);
 }
 
-.acp-pin-menu {
-  left: 0;
-  right: auto;
-  width: 280px;
-}
-
-/* 工具栏 ACP 切换按钮：与 + / worktree 同排，菜单向上展开（复用 .input-popup 定位） */
 .acp-tool-anchor {
   display: inline-flex;
   align-items: center;
@@ -3072,14 +3047,8 @@ html[data-theme="dark"] .msg-detail-frame {
   overflow-y: auto;
 }
 
-.acp-menu-row {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
 .acp-menu-item {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -3121,26 +3090,6 @@ html[data-theme="dark"] .msg-detail-frame {
   white-space: nowrap;
 }
 
-.acp-menu-pin {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  padding: 6px;
-  border-radius: var(--radius-sm);
-  color: var(--fg-secondary);
-  cursor: pointer;
-}
-
-.acp-menu-pin:hover {
-  background: var(--bg-hover);
-  color: var(--fg);
-}
-
-.acp-menu-pin.active {
-  color: var(--accent, #3b82f6);
-}
-
 .acp-menu-empty,
 .acp-model-empty {
   padding: 10px;
@@ -3157,7 +3106,6 @@ html[data-theme="dark"] .msg-detail-frame {
   white-space: nowrap;
 }
 
-/* 「+ → 外部 Agent」行内 pin 按钮：点行 = 单轮选用；点 pin = 任务级固定 */
 .add-menu-flyout-row {
   display: flex;
   align-items: center;
@@ -3187,25 +3135,6 @@ html[data-theme="dark"] .msg-detail-frame {
   white-space: nowrap;
   text-align: right;
   color: inherit;
-}
-
-.add-menu-flyout-pin {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 26px;
-  height: 26px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--fg-muted);
-  cursor: pointer;
-}
-
-.add-menu-flyout-pin:hover {
-  background: var(--bg-hover);
-  color: var(--accent, #3b82f6);
 }
 
 .input-box:focus-within {

@@ -31,7 +31,6 @@ import {
   IconChevronRight,
   IconFolder,
   IconList,
-  IconPin,
   IconSearch,
   IconSettings,
   IconSparkles,
@@ -64,10 +63,8 @@ interface Props {
   onManageExpert?: () => void;
   /** 当前已选中的专家 id，用于高亮 */
   selectedExpertId?: string | null;
-  /** 显式选择本轮 ACP 外部 Agent。 */
+  /** 显式选择 ACP 外部 Agent（选择即常驻）。 */
   onSelectExternalAgent?: (agent: ExternalAgentDescriptorDto) => void;
-  /** 把 ACP 外部 Agent 固定到当前任务/草稿（任务级持久，每轮自动续聊）。 */
-  onPinExternalAgent?: (agent: ExternalAgentDescriptorDto) => void;
   /** P0：任务已有历史消息时锁定执行器，隐藏「外部 Agent」切换入口。 */
   lockExecutor?: boolean;
   /**
@@ -232,7 +229,6 @@ export default function InputAddMenu({
   onManageExpert,
   selectedExpertId,
   onSelectExternalAgent,
-  onPinExternalAgent,
   lockExecutor,
   anchorRef,
   rootRef,
@@ -1094,20 +1090,6 @@ export default function InputAddMenu({
                     {acpDescription}
                   </span>
                 </button>
-                {agent.available && onPinExternalAgent && (
-                  <button
-                    type="button"
-                    className="add-menu-flyout-pin"
-                    title={`固定到本任务：每轮自动使用 ${agent.name} 并续接会话`}
-                    aria-label={`固定外部 Agent ${agent.name} 到本任务`}
-                    onClick={() => {
-                      onPinExternalAgent(agent);
-                      onClose();
-                    }}
-                  >
-                    <IconPin size={13} />
-                  </button>
-                )}
               </div>
               );
             })

@@ -1,4 +1,3 @@
-import type { ExternalAgentId } from "../../../../../shared/external-agent";
 import { EMPTY_SELECTION } from "../../../../../shared/selection";
 import type { SelectionState } from "../../../../../shared/selection";
 import type { RefFileItem } from "../../../lib/refTaskArtifacts";
@@ -12,12 +11,6 @@ export interface ComposerState {
   chatSelections: ChatSelection[];
   pendingRefFile: RefFileItem | null;
   pendingRefTask: RefTaskItem | null;
-  pendingExternalAgentContinuation: {
-    taskId: string;
-    runId: string;
-    agentId: ExternalAgentId;
-    agentName: string;
-  } | null;
   chatFocusTick: number;
   composerDraft: string | null;
   composerInsertion: string | null;
@@ -30,7 +23,6 @@ export function createComposerState(): ComposerState {
     chatSelections: [],
     pendingRefFile: null,
     pendingRefTask: null,
-    pendingExternalAgentContinuation: null,
     chatFocusTick: 0,
     composerDraft: null,
     composerInsertion: null,
@@ -45,7 +37,6 @@ export function createComposerActions(
   | "clearChatSelection"
   | "clearPendingRefFile"
   | "clearPendingRefTask"
-  | "clearPendingExternalAgentContinuation"
   | "clearComposerDraft"
   | "clearComposerInsertion"
 > {
@@ -75,11 +66,6 @@ export function createComposerActions(
 
     clearPendingRefTask: () => {
       if (get().pendingRefTask) set({ pendingRefTask: null });
-    },
-
-    clearPendingExternalAgentContinuation: () => {
-      if (get().pendingExternalAgentContinuation)
-        set({ pendingExternalAgentContinuation: null });
     },
 
     clearComposerDraft: () => {

@@ -59,7 +59,6 @@ import {
   IconLink,
   IconList,
   IconPencil,
-  IconPin,
   IconPlus,
   IconSparkles,
   IconStop,
@@ -99,7 +98,6 @@ const STREAMING_SEND_MODE_DESCRIPTIONS: Record<StreamingSendMode, string> = {
 
 type ExternalAgentSelection = Pick<ExternalAgentDescriptorDto, "id" | "name" | "protocol"> & {
   commandLabel?: string;
-  continueFromRunId?: string;
 };
 
 interface Props {
@@ -227,22 +225,16 @@ export default function ChatInput({
   const [refFiles, setRefFiles] = useState<RefFileItem[]>([]);
   /** 引用其它任务 */
   const [refTasks, setRefTasks] = useState<RefTaskItem[]>([]);
-  /** One-turn ACP External Agent selection; cleared after send or task switch. */
-  const [externalAgent, setExternalAgent] = useState<ExternalAgentSelection | null>(null);
-  /** 任务级 ACP pin（持久）：存在时每轮自动路由该 Agent 并续接最近可恢复 run。 */
+  /** 任务级常驻 ACP Agent（选一次就一直用，直到手动切回）：存在时每轮自动路由并续接最近可恢复 run。 */
   const pinnedAgent = useAppStore((s) => {
     const taskId = s.activeTaskId;
     return (taskId ? s.tasks.find((t) => t.id === taskId)?.externalAgentPin : s.draft?.externalAgentPin) ?? null;
   });
   const setExternalAgentPin = useAppStore((s) => s.setExternalAgentPin);
-  /** pin 态 chip 菜单（本轮新会话 / 解除固定）；瞬态选择时隐藏 pin chip。 */
-  const [pinMenuOpen, setPinMenuOpen] = useState(false);
-  const pinChipRef = useRef<HTMLSpanElement>(null);
-  /** 生效的 ACP 路由（瞬态优先，pin 兜底）；仅用于提示抑制/chip 展示，发送解析在 store。 */
-  const effectiveExternalAgent: ExternalAgentSelection | null = externalAgent
-    ?? (pinnedAgent
-      ? { id: pinnedAgent.id, name: pinnedAgent.name, protocol: "acp" as const, commandLabel: "已固定 · 逐轮续聊" }
-      : null);
+  /** 生效的 ACP 路由：就是当前任务/草稿的常驻 ACP（没有瞬态选择这回事）。 */
+  const effectiveExternalAgent: ExternalAgentSelection | null = pinnedAgent
+    ? { id: pinnedAgent.id, name: pinnedAgent.name, protocol: "acp" as const, commandLabel: "常驻 · 逐轮续聊" }
+    : null;
   const effectiveExternalAgentId = effectiveExternalAgent?.id ?? null;
   /** ACP 目录（与「+ → 外部 Agent」共用一份）：工具栏按钮与模型选择器都读它。 */
   const acpCatalogAgents = useExternalAgentCatalog((state) => state.agents);
@@ -375,8 +367,6 @@ export default function ChatInput({
   /** 侧栏「分享任务」挂起项（消费后清空） */
   const pendingRefTask = useAppStore((s) => s.pendingRefTask);
   const clearPendingRefTask = useAppStore((s) => s.clearPendingRefTask);
-  const pendingExternalAgentContinuation = useAppStore((s) => s.pendingExternalAgentContinuation);
-  const clearPendingExternalAgentContinuation = useAppStore((s) => s.clearPendingExternalAgentContinuation);
   /** 递增信号：抓取元素加入聊天后聚焦输入框 */
   const chatFocusTick = useAppStore((s) => s.chatFocusTick);
   /** slash / 技能菜单：按场景 skillPolicy 过滤 */
@@ -425,9 +415,6 @@ export default function ChatInput({
   useEffect(() => {
     useBtwStore.getState().destroyIfParentChanged(activeTaskId);
   }, [activeTaskId]);
-  useEffect(() => {
-    setExternalAgent(null);
-  }, [activeTaskId]);
   const hasStreamingDraft =
     Boolean(text.trim()) ||
     attachments.length > 0 ||
@@ -466,7 +453,6 @@ export default function ChatInput({
 
   useDismissOnClickOutside(addOpen, () => setAddOpen(false), addAnchorRef, [addMenuRootRef]);
   useDismissOnClickOutside(streamingModeOpen, () => setStreamingModeOpen(false), streamingModeAnchorRef);
-  useDismissOnClickOutside(pinMenuOpen, () => setPinMenuOpen(false), pinChipRef);
 
   const experts = useAppStore((s) => s.experts);
   const switchExpert = useAppStore((s) => s.switchExpert);
@@ -861,23 +847,6 @@ export default function ChatInput({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingRefTask, clearPendingRefTask]);
 
-  useEffect(() => {
-    if (!pendingExternalAgentContinuation) return;
-    if (pendingExternalAgentContinuation.taskId !== activeTaskId) {
-      clearPendingExternalAgentContinuation();
-      return;
-    }
-    setExternalAgent({
-      id: pendingExternalAgentContinuation.agentId,
-      name: pendingExternalAgentContinuation.agentName,
-      protocol: "acp",
-      commandLabel: "ACP session",
-      continueFromRunId: pendingExternalAgentContinuation.runId,
-    });
-    setAttachedMcps([]);
-    clearPendingExternalAgentContinuation();
-  }, [pendingExternalAgentContinuation, activeTaskId, clearPendingExternalAgentContinuation]);
-
   const resetSentComposer = (): void => {
     const sentScope = mountedDraftScopeRef.current;
     if (sentScope) dropDraft(sentScope);
@@ -889,7 +858,6 @@ export default function ChatInput({
     setAttachedMcps([]);
     setRefFiles([]);
     setRefTasks([]);
-    setExternalAgent(null);
     clearConsult();
     enhance.reset();
     if (variant === "home") setPendingExpertId(null);
@@ -1119,8 +1087,8 @@ export default function ChatInput({
         streamingBehavior,
         // 任务级 Active 连接器（发送后不清理：连接器随任务持续 active）
         activeConnectorIds,
-        externalAgent
-          ? { id: externalAgent.id, name: externalAgent.name, protocol: externalAgent.protocol, continueFromRunId: externalAgent.continueFromRunId }
+        effectiveExternalAgent
+          ? { id: effectiveExternalAgent.id, name: effectiveExternalAgent.name, protocol: effectiveExternalAgent.protocol }
           : undefined,
         requestedWorktreeId,
       );
@@ -1132,8 +1100,8 @@ export default function ChatInput({
         streamingBehavior,
         activeConnectorIds,
         undefined,
-        externalAgent
-          ? { id: externalAgent.id, name: externalAgent.name, protocol: externalAgent.protocol, continueFromRunId: externalAgent.continueFromRunId }
+        effectiveExternalAgent
+          ? { id: effectiveExternalAgent.id, name: effectiveExternalAgent.name, protocol: effectiveExternalAgent.protocol }
           : undefined,
         requestedWorktreeId,
       );
@@ -1514,73 +1482,22 @@ export default function ChatInput({
                 </button>
               </span>
             ))}
-            {externalAgent && (
+            {pinnedAgent && (
               <span
-                className="skill-chip"
-                title={`${externalAgent.name} · ACP · ${externalAgent.commandLabel}`}
+                className="skill-chip acp-pin-chip"
+                title={`${pinnedAgent.name} · ACP · 已常驻：本任务每轮自动续接最近会话`}
               >
                 <span className="skill-chip-icon" aria-hidden><IconBot size={13} /></span>
-                <span className="skill-chip-name">{externalAgent.name} · ACP</span>
-                <button
-                  type="button"
-                  className="attach-chip-x"
-                  aria-label={`Remove external agent ${externalAgent.name}`}
-                  onClick={() => setExternalAgent(null)}
-                >
-                  <IconX size={12} />
-                </button>
-              </span>
-            )}
-            {!externalAgent && pinnedAgent && (
-              <span className="skill-chip acp-pin-chip" ref={pinChipRef}>
-                <button
-                  type="button"
-                  className="acp-pin-trigger"
-                  title={`${pinnedAgent.name} · ACP · 已固定：本任务每轮自动续接最近会话`}
-                  aria-expanded={pinMenuOpen}
-                  aria-haspopup="menu"
-                  onClick={() => setPinMenuOpen((v) => !v)}
-                >
-                  <span className="skill-chip-icon" aria-hidden><IconPin size={11} /></span>
-                  <span className="skill-chip-name">{pinnedAgent.name} · ACP</span>
-                </button>
-                {pinMenuOpen && (
-                  <div className="streaming-mode-menu acp-pin-menu" role="menu">
-                    <button
-                      type="button"
-                      className="streaming-mode-item"
-                      role="menuitem"
-                      onClick={() => {
-                        // 本轮新会话 = 同 agent 的瞬态选择（不带续链）；发完自动回 pin。
-                        setExternalAgent({
-                          id: pinnedAgent.id,
-                          name: pinnedAgent.name,
-                          protocol: "acp",
-                          commandLabel: "本轮新会话",
-                        });
-                        setPinMenuOpen(false);
-                        textareaRef.current?.focus();
-                      }}
-                    >
-                      <span>本轮新会话</span>
-                      <small>仅此一轮开启新 ACP 会话；固定保留，后续轮次自动续接新会话</small>
-                    </button>
-                    {!hasTaskHistory && (
-                      <button
-                        type="button"
-                        className="streaming-mode-item danger"
-                        role="menuitem"
-                        onClick={() => {
-                          setExternalAgentPin(null);
-                          setPinMenuOpen(false);
-                          textareaRef.current?.focus();
-                        }}
-                      >
-                        <span>解除固定</span>
-                        <small>恢复 MyBuddy 主 Agent；仍可在「+」菜单单轮选用外部 Agent</small>
-                      </button>
-                    )}
-                  </div>
+                <span className="skill-chip-name">{pinnedAgent.name} · ACP</span>
+                {!hasTaskHistory && (
+                  <button
+                    type="button"
+                    className="attach-chip-x"
+                    aria-label={`Remove external agent ${pinnedAgent.name}`}
+                    onClick={() => setExternalAgentPin(null)}
+                  >
+                    <IconX size={12} />
+                  </button>
                 )}
               </span>
             )}
@@ -1757,17 +1674,9 @@ export default function ChatInput({
                 }}
                 onSelectExternalAgent={(agent) => {
                   clearConsult();
-                  setExternalAgent({ id: agent.id, name: agent.name, protocol: agent.protocol, commandLabel: agent.commandLabel });
-                  // MyBuddy MCP chips currently belong to Pi runtime; do not imply they are mounted in ACP.
-                  setAttachedMcps([]);
-                  setAddOpen(false);
-                  focusComposerAfterPopupClose();
-                }}
-                onPinExternalAgent={(agent) => {
-                  clearConsult();
-                  // 任务级持久 pin：草稿态写入 draft，随首条消息落库；有任务时直接写 tasks 表
+                  // 选择即常驻：写入任务级 ACP
                   setExternalAgentPin({ id: agent.id, name: agent.name, pinnedAt: Date.now() });
-                  setExternalAgent(null);
+                  // MyBuddy MCP chips currently belong to Pi runtime; do not imply they are mounted in ACP.
                   setAttachedMcps([]);
                   setAddOpen(false);
                   focusComposerAfterPopupClose();
@@ -1787,22 +1696,14 @@ export default function ChatInput({
             onClose={() => setAcpMenuOpen(false)}
             agents={acpAgents}
             loading={acpCatalogLoading}
-            selectedId={externalAgent?.id ?? null}
-            pinnedId={pinnedAgent?.id ?? null}
+            selectedId={pinnedAgent?.id ?? null}
             locked={hasTaskHistory}
             disabled={btwActive || preparingWorktree}
             onSelect={(agent) => {
               clearConsult();
-              setExternalAgent({ id: agent.id, name: agent.name, protocol: agent.protocol, commandLabel: agent.commandLabel });
-              // MyBuddy MCP chips currently belong to Pi runtime; do not imply they are mounted in ACP.
-              setAttachedMcps([]);
-              setAcpMenuOpen(false);
-              focusComposerAfterPopupClose();
-            }}
-            onPin={(agent) => {
-              clearConsult();
+              // 选择即常驻：直接写入任务级 ACP，取消单独的固定/解除固定操作
               setExternalAgentPin({ id: agent.id, name: agent.name, pinnedAt: Date.now() });
-              setExternalAgent(null);
+              // MyBuddy MCP chips currently belong to Pi runtime; do not imply they are mounted in ACP.
               setAttachedMcps([]);
               setAcpMenuOpen(false);
               focusComposerAfterPopupClose();

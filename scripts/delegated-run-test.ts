@@ -161,7 +161,7 @@ try {
   const agentService = readFileSync(join(process.cwd(), "src/main/agent/AgentService.ts"), "utf8");
   const externalAgentRuntime = readFileSync(join(process.cwd(), "src/main/external-agent/ExternalAgentRuntime.ts"), "utf8");
   const externalAgentTypes = readFileSync(join(process.cwd(), "src/shared/external-agent.ts"), "utf8");
-  assert.ok(messageItem.includes("resumeSupported === true"), "continue action must depend on actual resume capability");
+  assert.ok(!messageItem.includes("继续 ${message.externalAgent.name}"), "manual continue button removed: selecting an ACP is now always-on");
   assert.ok(messageItem.includes("工作目录已观察"), "UI must describe observation rather than business verification");
   assert.ok(observatory.includes("外部子任务"));
   assert.ok(observatory.includes("externalAgent?.cancel?.(run.runId)"), "Runtime Observatory exposes per-run cancel");
@@ -179,8 +179,9 @@ try {
   assert.ok(externalAgentTypes.includes("ExternalAgentPinDto"), "shared types expose the pin DTO");
   assert.ok(sendMessage.includes("resolveExternalAgentContinuationRunId("), "sendMessage resolves pin continuation from message history");
   assert.ok(taskContext.includes("setExternalAgentPin:"), "task context commands expose the pin action");
-  assert.ok(chatInput.includes("onPinExternalAgent"), "composer wires the pin entry");
-  assert.ok(addMenu.includes("onPinExternalAgent"), "add-menu flyout exposes per-agent pin");
+  assert.ok(chatInput.includes("setExternalAgentPin("), "composer persists the always-on ACP selection");
+  assert.ok(!chatInput.includes("onPinExternalAgent") && !addMenu.includes("onPinExternalAgent"), "separate pin action removed: pick = always-on");
+  assert.ok(!chatInput.includes("pendingExternalAgentContinuation") && !messageItem.includes("continueExternalAgent"), "pending continuation flow removed");
 
   runtime.dispose();
   console.log("delegated run: PASS (restart recovery, cursor, artifacts, cancel terminal guard, task isolation, ACP pin, UI/capability gates)");

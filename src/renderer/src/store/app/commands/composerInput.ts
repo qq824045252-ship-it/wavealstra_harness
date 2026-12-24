@@ -13,7 +13,6 @@ export function createComposerInputActions(
   AppActions,
   | "attachSelectionToChat"
   | "attachArtifactToChat"
-  | "continueExternalAgent"
   | "fillComposer"
   | "appendComposer"
 > {
@@ -69,22 +68,6 @@ export function createComposerInputActions(
           source: file.source ?? "artifact",
         },
         chatFocusTick: s.chatFocusTick + 1,
-      }));
-      return true;
-    },
-
-    continueExternalAgent: (target) => {
-      const taskId = get().activeTaskId;
-      if (!taskId || !target.runId?.trim()) return false;
-      set((state) => ({
-        pendingExternalAgentContinuation: {
-          taskId,
-          runId: target.runId.trim(),
-          agentId: target.agentId,
-          agentName: target.agentName,
-        },
-        chatFocusTick: state.chatFocusTick + 1,
-        page: "chat",
       }));
       return true;
     },

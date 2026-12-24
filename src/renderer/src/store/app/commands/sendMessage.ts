@@ -135,11 +135,10 @@ export function createSendMessageActions(
       if (!task) return reviewTaskId ? Promise.reject(new Error("原任务已不可用。")) : undefined;
       const welcomeMode = task.welcomeMode ?? defaultWelcomeMode;
 
-      // ACP 路由：瞬态选择（+ 菜单/「继续」按钮）优先；任务级 pin 兜底并自动续接
-      // 最近一个可恢复 run。「本轮新会话」= 不带 continueFromRunId 的同 agent 瞬态选择，
-      // 走瞬态分支，pin 保持不变；新 run 随后自动成为续链新头。
+      // ACP 路由：任务级常驻 pin 自动路由并续接最近一个可恢复 run（选中即常驻，
+      // 没有「继续」按钮与单轮瞬态选择）。显式 externalAgent 参数仅由程序化调用方传入。
       // P0：pin 优先于 welcomeMode——general 模式下带 externalAgentPin 的任务也必须走 ACP，
-      // 绝不静默漏回 Pi。只有「无 pin 且无瞬态选择」才走 Pi Durable。
+      // 绝不静默漏回 Pi。只有「无 pin 且无显式 externalAgent」才走 Pi Durable。
       const pinnedAgent = task.externalAgentPin;
       const effectiveExternalAgent = externalAgent ??
         (pinnedAgent

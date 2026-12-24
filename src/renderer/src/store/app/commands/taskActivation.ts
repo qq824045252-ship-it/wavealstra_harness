@@ -98,7 +98,6 @@ export function createTaskActivationActions(
         pendingRefFile: null,
         // 分享任务挂起项不跨任务（shareTaskToConversation 在 setActiveTask 之后再写入）
         pendingRefTask: null,
-        pendingExternalAgentContinuation: null,
         page: "chat",
         panelOpen: keepPanel,
         panelMode: keepPanel
