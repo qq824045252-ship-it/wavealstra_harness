@@ -41,7 +41,7 @@ export function buildTaskReferenceBlock(task: RefTaskItem): string {
   if (files.length > 0) {
     lines.push("引用文件：");
     for (const file of files) {
-      const source = file.source === "artifact" ? "产出物" : file.source === "change" ? "变更" : "附件";
+      const source = file.source === "artifact" ? "产出物" : file.source === "change" ? "变更" : file.source === "note" ? "笔记" : "附件";
       const pathHint = file.path ? ` | 路径：${file.path}` : "";
       lines.push(`- ${file.name}（${source}）${pathHint}`);
     }

@@ -119,6 +119,7 @@ function parseAttachedMetaFromPrompt(raw: string): {
     .replace(/\n*<!-- mybuddy:reference-context -->[\s\S]*?<!-- \/mybuddy:reference-context -->/g, "")
     .replace(/\n*## 引用任务：[\s\S]*$/g, "")
     .replace(/\n*## 引用文件：[\s\S]*$/g, "")
+    .replace(/\n*## 引用笔记：[\s\S]*$/g, "")
     .replace(/\n*## 用户附带的终端上下文[\s\S]*$/g, "")
     .replace(/【使用\s*MCP\s*[：:][^】]*】/g, "")
     .replace(/\s+/g, " ")

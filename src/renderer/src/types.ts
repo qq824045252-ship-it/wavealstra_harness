@@ -94,7 +94,7 @@ export interface ChatSelection {
   status: "pending" | "stale";
 }
 
-export type TaskReferenceFileSource = "artifact" | "attachment" | "change";
+export type TaskReferenceFileSource = "artifact" | "attachment" | "change" | "note";
 
 /** 一条用户消息中已应用的任务引用（只保存展示元数据，正文上下文仍走 prompt） */
 export interface TaskReferenceFile {

@@ -3041,7 +3041,9 @@ html[data-theme="dark"] .msg-detail-frame {
 
 .acp-menu {
   left: 0;
-  width: 264px;
+  /* 宽度随内容收缩（min-width 沿用 .input-popup 的 180px），长名称/模型到上限后才省略 */
+  width: max-content;
+  max-width: min(360px, calc(100vw - 32px));
   max-height: min(360px, calc(100vh - 96px));
   overflow-x: hidden;
   overflow-y: auto;
@@ -3074,7 +3076,7 @@ html[data-theme="dark"] .msg-detail-frame {
 
 .acp-menu-name {
   flex-shrink: 0;
-  max-width: 45%;
+  max-width: 60%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

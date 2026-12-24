@@ -7,6 +7,7 @@ const INJECTED_TAIL_MARKERS: RegExp[] = [
   /\n*<!-- mybuddy:reference-context -->/,
   /\n*## 引用任务：/,
   /\n*## 引用文件：/,
+  /\n*## 引用笔记：/,
   /\n*## 用户附带文件(?:\n|$)/,
   /\n*## 用户附带的终端上下文/,
   /\n*## 当前 Task 的对话 Goal（跨轮目标）/,

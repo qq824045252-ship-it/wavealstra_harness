@@ -49,6 +49,7 @@ import {
   IconArrowUp,
   IconAt,
   IconBlocks,
+  IconBook,
   IconBot,
   IconBrain,
   IconBtw,
@@ -162,6 +163,11 @@ function toTaskReference(task: RefTaskItem): TaskReference {
 
 function buildFileContentBlock(file: RefFileItem): string {
   const body = (file.content ?? "").trim();
+  if (file.source === "note") {
+    if (!body) return `## 引用笔记：${file.name}\n（这篇笔记还没有正文）`;
+    const clipped = body.length > 12_000 ? `${body.slice(0, 12_000)}\n…（已截断）` : body;
+    return `## 引用笔记：${file.name}\n${clipped}`;
+  }
   if (!body) return `## 引用文件：${file.name}\n（无可用内容，请在对话中查看产物）`;
   const clipped = body.length > 12_000 ? `${body.slice(0, 12_000)}\n…（已截断）` : body;
   return `## 引用文件：${file.name}\n\`\`\`\n${clipped}\n\`\`\``;
@@ -662,20 +668,23 @@ export default function ChatInput({
   };
 
   const attachRefFile = (file: RefFileItem): void => {
+    // 笔记引用直接携带资料库读取的正文，不参与产物快照匹配
+    const isNote = file.source === "note";
     // 发送前再从 store 取最新产物内容/路径，避免列表快照过期
     // 3E：产物直读 projection 派生视图（不再读 task.artifacts）
-    const live = selectActiveTaskArtifacts(useAppStore.getState()).find(
+    const live = isNote ? undefined : selectActiveTaskArtifacts(useAppStore.getState()).find(
       (a) => a.id === file.id || a.name === file.name,
     );
     const path = (live?.path || file.path)?.trim() || undefined;
     // 有 path 走附件读盘；二进制 data URI 绝不塞进 prompt（用调用方给的短说明或兜底文案）
     const liveContent = live?.content;
-    const looksBinary =
+    const looksBinary = !isNote && (
       Boolean(liveContent?.startsWith("data:")) ||
       Boolean(file.content?.startsWith("data:")) ||
       /\.(png|jpe?g|gif|webp|svg|pdf|docx?|xlsx?|pptx?|fcstd|stl|step)$/i.test(
         live?.name || file.name,
-      );
+      )
+    );
     let content: string | undefined;
     if (!path) {
       if (looksBinary) {
@@ -699,8 +708,8 @@ export default function ChatInput({
         prev.some(
           (f) =>
             f.id === merged.id ||
-            (merged.path && f.path === merged.path) ||
-            f.name === merged.name,
+            (merged.source !== "note" &&
+              ((merged.path && f.path === merged.path) || f.name === merged.name)),
         )
       ) {
         return prev;
@@ -1456,9 +1465,9 @@ export default function ChatInput({
             {refFiles.map((f) => {
               const label = shortFileLabel(f.name, f.path);
               return (
-              <span key={f.id} className="attach-chip file-chip ref-file-chip" title={f.path ?? f.name}>
+              <span key={f.id} className="attach-chip file-chip ref-file-chip" title={f.source === "note" ? `笔记：${f.name}` : (f.path ?? f.name)}>
                 <span className="skill-chip-icon" aria-hidden>
-                  <IconAt size={12} />
+                  {f.source === "note" ? <IconBook size={12} /> : <IconAt size={12} />}
                 </span>
                 <FileBadge name={label} size={16} />
                 <span className="attach-chip-name">{label}</span>

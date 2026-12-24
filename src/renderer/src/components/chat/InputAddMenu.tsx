@@ -48,6 +48,14 @@ type SubMenu =
   | "externalAgent"
   | null;
 
+interface LibraryNoteOption {
+  id: string;
+  title: string;
+  spaceName: string;
+  kind: string;
+  updatedAt: number;
+}
+
 interface Props {
   contextMode?: "bot";
   /** Explicit conversation files for adapters without an ordinary active Task. */
@@ -319,6 +327,13 @@ export default function InputAddMenu({
   const [mcpSearch, setMcpSearch] = useState("");
   const [refSearch, setRefSearch] = useState("");
   const [taskSearch, setTaskSearch] = useState("");
+  /** 「添加文件 → 笔记」列表：从资料库读取的文本笔记 */
+  const [fileNotesOpen, setFileNotesOpen] = useState(false);
+  const [libraryNotes, setLibraryNotes] = useState<LibraryNoteOption[]>([]);
+  const [notesLoading, setNotesLoading] = useState(false);
+  const [noteError, setNoteError] = useState<string | null>(null);
+  const [noteSearch, setNoteSearch] = useState("");
+  const [noteBusy, setNoteBusy] = useState<string | null>(null);
   const [mcpServers, setMcpServers] = useState<McpServerDto[]>([]);
   const [mcpLoading, setMcpLoading] = useState(false);
   const [mcpBusy, setMcpBusy] = useState<string | null>(null);
@@ -421,6 +436,53 @@ export default function InputAddMenu({
   }, [activeSub]);
 
   useEffect(() => {
+    if (activeSub !== "file") {
+      setFileNotesOpen(false);
+      setNoteSearch("");
+    }
+  }, [activeSub]);
+
+  useEffect(() => {
+    if (activeSub !== "file" || !fileNotesOpen) return;
+    let current = true;
+    setNotesLoading(true);
+    setNoteError(null);
+    void (async () => {
+      try {
+        const library = window.api?.library;
+        if (!library?.snapshot) throw new Error("笔记服务不可用，请重启 MyBuddy 后重试");
+        const snapshot = await library.snapshot();
+        if (!current) return;
+        const spaceNames = new Map(snapshot.spaces.map((space) => [
+          space.id,
+          space.kind === "personal" ? "我的笔记" : space.name,
+        ]));
+        setLibraryNotes(snapshot.items
+          .filter((item) => !item.trashedAt && (item.kind === "markdown" || item.kind === "html" || item.kind === "csv"))
+          .map((item) => ({
+            id: item.id,
+            title: item.title?.trim() || item.filename || "未命名笔记",
+            spaceName: spaceNames.get(item.spaceId) ?? "我的笔记",
+            kind: item.kind,
+            updatedAt: item.updatedAt,
+          }))
+          .sort((a, b) => b.updatedAt - a.updatedAt));
+      } catch (err) {
+        if (current) setNoteError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (current) setNotesLoading(false);
+      }
+    })();
+    return () => { current = false; };
+  }, [activeSub, fileNotesOpen]);
+
+  const filteredNotes = useMemo(() => {
+    const q = noteSearch.trim().toLowerCase();
+    if (!q) return libraryNotes;
+    return libraryNotes.filter((note) => note.title.toLowerCase().includes(q));
+  }, [libraryNotes, noteSearch]);
+
+  useEffect(() => {
     if (activeSub !== "externalAgent") return;
     void loadExternalAgentCatalog()
       .catch((err) => {
@@ -515,6 +577,10 @@ export default function InputAddMenu({
     syncFlyoutLayout(activeSub);
   }, [
     activeSub,
+    fileNotesOpen,
+    filteredNotes.length,
+    notesLoading,
+    noteError,
     mcpServers,
     mcpLoading,
     skillList.length,
@@ -620,6 +686,36 @@ export default function InputAddMenu({
     onClose();
   };
 
+  /** 「添加文件 → 笔记」：读取笔记正文，作为引用内容挂到输入框。 */
+  const selectNote = async (note: LibraryNoteOption): Promise<void> => {
+    const library = window.api?.library;
+    if (!library?.readContent) {
+      setNoteError("笔记服务不可用，请重启 MyBuddy 后重试");
+      return;
+    }
+    setNoteBusy(note.id);
+    setNoteError(null);
+    try {
+      const result = await library.readContent(note.id);
+      if (!result.ok) throw new Error(result.error);
+      const value = result.value;
+      const ref: RefFileItem = {
+        id: `note:${note.id}`,
+        name: note.title,
+        ...(!value.requiresFileAccess
+          ? { content: value.content ?? "" }
+          : value.managedPath ? { path: value.managedPath } : { content: "" }),
+        source: "note",
+      };
+      onSelectRefFile?.(ref);
+      onClose();
+    } catch (err) {
+      setNoteError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setNoteBusy(null);
+    }
+  };
+
   const selectRefTask = async (task: Task): Promise<void> => {
     setRefTaskBusy(task.id);
     try {
@@ -710,32 +806,90 @@ export default function InputAddMenu({
     activeSub === "file" ? (
       <div
         ref={flyoutRef}
-        className="add-menu-flyout"
+        className={`add-menu-flyout${fileNotesOpen ? " add-menu-flyout-wide" : ""}`}
         style={flyoutStyle}
         onPointerDown={(e) => e.stopPropagation()}
       >
-        {backButton}
-        <button
-          type="button"
-          className="add-menu-flyout-item"
-          onClick={() => {
-            onAttachFile?.();
-            onClose();
-          }}
-        >
-          <IconFolder size={14} /> 本地文件
-        </button>
-        {!contextMode && <>
-        <button type="button" className="add-menu-flyout-item" onClick={onClose}>
-          <IconBook size={14} /> 腾讯文档
-        </button>
-        <button type="button" className="add-menu-flyout-item" onClick={onClose}>
-          <IconBook size={14} /> ima 知识库
-        </button>
-        <button type="button" className="add-menu-flyout-item" onClick={onClose}>
-          <IconBook size={14} /> 乐享知识库
-        </button>
-        </>}
+        {fileNotesOpen ? (
+          <>
+            <button
+              type="button"
+              className="add-menu-flyout-back"
+              onClick={() => {
+                setFileNotesOpen(false);
+                setNoteSearch("");
+              }}
+            >
+              ‹ 返回添加文件
+            </button>
+            <div className="add-menu-search">
+              <IconSearch size={14} />
+              <input
+                placeholder="搜索笔记"
+                value={noteSearch}
+                onChange={(e) => setNoteSearch(e.target.value)}
+              />
+            </div>
+            <div className="add-menu-flyout-scroll">
+              {notesLoading ? (
+                <div className="add-menu-flyout-empty">正在读取笔记…</div>
+              ) : noteError ? (
+                <div className="add-menu-flyout-empty" role="alert">{noteError}</div>
+              ) : filteredNotes.length === 0 ? (
+                <div className="add-menu-flyout-empty">
+                  {libraryNotes.length === 0 ? "还没有笔记" : "没有匹配的笔记"}
+                  <div className="add-menu-flyout-empty-hint">
+                    在「笔记」里新建的 Markdown / HTML / CSV 内容会出现在这里。
+                  </div>
+                </div>
+              ) : (
+                filteredNotes.map((note) => (
+                  <button
+                    key={note.id}
+                    type="button"
+                    className="add-menu-flyout-item"
+                    title={`${note.spaceName} · ${note.title}`}
+                    disabled={noteBusy === note.id}
+                    onClick={() => void selectNote(note)}
+                  >
+                    <IconBook size={14} />
+                    <span className="add-menu-flyout-text">{note.title}</span>
+                    <span className="add-menu-item-meta">
+                      {noteBusy === note.id ? "读取中…" : note.spaceName}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            {backButton}
+            <button
+              type="button"
+              className="add-menu-flyout-item"
+              onClick={() => {
+                onAttachFile?.();
+                onClose();
+              }}
+            >
+              <IconFolder size={14} /> 本地文件
+            </button>
+            {onSelectRefFile && (
+              <button
+                type="button"
+                className="add-menu-flyout-item"
+                onClick={() => {
+                  setNoteError(null);
+                  setFileNotesOpen(true);
+                }}
+              >
+                <IconBook size={14} /> 笔记
+                <IconChevronRight size={14} className="add-menu-chevron" />
+              </button>
+            )}
+          </>
+        )}
       </div>
     ) : activeSub === "refTask" ? (
       <div
@@ -833,7 +987,7 @@ export default function InputAddMenu({
                 <FileBadge name={item.name} size={14} />
                 <span className="add-menu-flyout-text">{item.name}</span>
                 <span className="add-menu-item-meta">
-                  {item.source === "artifact" ? "产物" : item.source === "change" ? "变更" : "附件"}
+                  {item.source === "artifact" ? "产物" : item.source === "change" ? "变更" : item.source === "note" ? "笔记" : "附件"}
                 </span>
               </button>
             ))

@@ -27,7 +27,7 @@ function parseTaskReferences(text: string): TaskReferenceDto[] {
         const raw = line.slice(2).trim();
         const pathMatch = /\s\| 路径：(.+)$/.exec(raw);
         const rawWithSource = pathMatch ? raw.slice(0, pathMatch.index).trim() : raw;
-        const sourceMatch = /^(.*?)(?:（(产出物|附件|变更)）)$/.exec(rawWithSource);
+        const sourceMatch = /^(.*?)(?:（(产出物|附件|变更|笔记)）)$/.exec(rawWithSource);
         const name = (sourceMatch?.[1] ?? rawWithSource).trim();
         if (!name) continue;
         const source =
@@ -35,7 +35,9 @@ function parseTaskReferences(text: string): TaskReferenceDto[] {
             ? "attachment"
             : sourceMatch?.[2] === "变更"
               ? "change"
-              : "artifact";
+              : sourceMatch?.[2] === "笔记"
+                ? "note"
+                : "artifact";
         if (!files.some((file) => file.name === name)) {
           files.push({ name, path: pathMatch?.[1]?.trim() || undefined, source });
         }

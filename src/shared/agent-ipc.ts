@@ -2040,7 +2040,7 @@ export interface ChatArtifactDto {
   path?: string;
 }
 
-export type TaskReferenceFileSourceDto = "artifact" | "attachment" | "change";
+export type TaskReferenceFileSourceDto = "artifact" | "attachment" | "change" | "note";
 
 export interface TaskReferenceFileDto {
   id?: string;

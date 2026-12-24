@@ -23,7 +23,7 @@ export interface RefFileItem {
   path?: string;
   /** 无 path 时把内容塞进 prompt */
   content?: string;
-  source: "artifact" | "attachment" | "change";
+  source: "artifact" | "attachment" | "change" | "note";
 }
 
 /** InputAddMenu 可用的 Artifact Domain client（preload 子集，便于 node 测试注入） */
