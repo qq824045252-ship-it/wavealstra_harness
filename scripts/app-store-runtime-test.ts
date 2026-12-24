@@ -337,7 +337,6 @@ function createRuntimeHarness() {
       getAppSettings: async () => null,
       listExperts: async () => [],
       listMarketExperts: async () => [],
-      listConnectors: async () => [],
       loadTaskHistory: (taskId: string) => {
         historyLoads.push(taskId);
         return loadHistory(taskId);

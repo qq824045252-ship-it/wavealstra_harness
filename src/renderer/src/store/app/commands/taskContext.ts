@@ -1,3 +1,4 @@
+import { DOTS_TASK_ID } from "../../../../../shared/dots";
 import { normalizeSingleExpertId } from "../../../../../shared/expert-id";
 import type { AppActions } from "../actions";
 import type { AppContext } from "../context";
@@ -124,6 +125,8 @@ export function createTaskContextActions(
 
     setExternalAgentPin: (pin) => {
       const taskId = get().activeTaskId;
+      // Dots 会话只能由内置 Pi Durable 运行，禁止绑定 ACP。
+      if (taskId === DOTS_TASK_ID) return;
       // 选中即常驻且锁定：本任务/草稿一旦写入 ACP，禁止解除、禁止中途改选其他 Agent。
       if (!pin) return;
       const currentPin = taskId

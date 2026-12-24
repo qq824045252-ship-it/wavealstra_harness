@@ -109,14 +109,10 @@ async function effectiveLoadoutGate(): Promise<void> {
     query: "review github pull request",
     mode: "coding",
     candidates: [
-      { kind: "connector", id: "github", label: "GitHub", allowed: true, actual: true, description: "pull request review" },
-      { kind: "connector", id: "jira", label: "Jira", allowed: true, actual: true, description: "issue tracking" },
       { kind: "mcp", id: "forbidden", label: "Forbidden", allowed: false, actual: false, tagRecommended: true },
     ],
   }), { requiredMcpIds: ["forbidden"] });
   assert.equal(loadout.basis, "effective_selection");
-  assert(loadout.effectiveSelection?.connectorIds.includes("github"));
-  assert(!loadout.effectiveSelection?.connectorIds.includes("jira"));
   assert(!loadout.effectiveSelection?.mcpIds.includes("forbidden"), "blocked MCP can never be auto-enabled by Loadout");
 }
 

@@ -26,14 +26,6 @@ export interface MockExpert {
   tags: string[];
 }
 
-export interface MockConnector {
-  id: string;
-  name: string;
-  description: string;
-  emoji: string;
-  connected: boolean;
-}
-
 export interface MockMcpServer {
   id: string;
   name: string;
@@ -61,7 +53,6 @@ export interface AutomationTemplate {
 }
 
 export const mockExperts: MockExpert[] = [];
-export const mockConnectors: MockConnector[] = [];
 export const mockMcpServers: MockMcpServer[] = [];
 
 export const automationTemplates: AutomationTemplate[] = [

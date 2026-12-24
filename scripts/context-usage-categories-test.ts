@@ -5,7 +5,7 @@
  * 1) 有对话消息时「对话消息」必须 > 0%（旧实现恒为 0%）；
  *    - 消息正文在（正常会话）
  *    - 消息正文不在（历史尚未加载完 / 只有余额）：余额归「对话消息」，仍不能是 0%
- * 2) 装配检视可用时，技能目录字符要真的分给「技能」「连接器」；启用连接器时连接器不能显示 0%；
+ * 2) 装配检视可用时，技能目录字符要真的归入「技能」分类；
  * 3) 没有数据来源的分类（未取到装配数据 / 未取到 MCP 元工具字符数时）显示「—」，不伪装成 0%；
  *    主进程给出 inspection.mcpContext.chars 时，MCP 分类必须是真实比例（不再是「—」）；
  * 4) 各分类 token 之和 === Pi 回报的 used（误差 < 1 token），percent = tokens / window，无负数/NaN。
@@ -19,10 +19,9 @@ import {
   buildCategories,
   formatCategoryPercent,
   measureAssemblyChars,
-  splitSkillCatalogChars,
   type ContextCategory,
 } from "../src/renderer/src/components/chat/ContextUsageControl";
-import type { ChatMessage, Skill } from "../src/renderer/src/types";
+import type { ChatMessage } from "../src/renderer/src/types";
 import type { AssemblyTraceDto } from "../src/shared/mode-profile";
 
 let passed = 0;
@@ -125,11 +124,6 @@ const realAssembly = assembly({
 });
 const REAL_SYSTEM_CHARS = 33 + 1543 + 229 + 44;
 const REAL_SKILL_CHARS = 356;
-const realSkills: Skill[] = [
-  { id: "pdf-extract", name: "pdf-extract", description: "从 PDF 提取文字", author: "", icon: "", installed: true, enabled: true, source: "manual" },
-  { id: "slack-send", name: "slack-send", description: "发送 Slack 消息", author: "", icon: "", installed: true, enabled: true, source: "connector:slack" },
-  { id: "docx", name: "docx", description: "生成 Word 文档", author: "", icon: "", installed: true, enabled: true, source: "manual" },
-];
 const realMessages: ChatMessage[] = [
   userMessage("u1", "你好"),
   assistantMessage("a1", "你好，需要我做什么？", "思考一下"),
@@ -144,20 +138,18 @@ console.log("== 1. 有对话消息时「对话消息」必须 > 0%（旧实现�
     usedTokens: 22_597,
     windowTokens: 1_048_000,
     assembly: realAssembly,
-    skills: realSkills,
   });
   const dialog = byKey(categories, "dialog");
   assert((dialog.tokens ?? 0) > 0, `对话消息 tokens > 0（实际 ${dialog.tokens}）`);
   assert(formatCategoryPercent(dialog) !== "0%", `对话消息不显示 0%（实际「${formatCategoryPercent(dialog)}」）`);
   const system = byKey(categories, "system");
   const skills = byKey(categories, "skills");
-  const connectors = byKey(categories, "connectors");
   assert((system.tokens ?? 0) > 0, "系统提示词来自实测装配字符（>0）");
-  // 等比缩放对各类同时生效 → 系统 : (技能+连接器) 的比例必须等于实测字符比（不依赖消息正文）
-  const catalogTokens = (skills.tokens ?? 0) + (connectors.tokens ?? 0);
+  // 等比缩放对各类同时生效 → 系统 : 技能 的比例必须等于实测字符比（不依赖消息正文）
+  const catalogTokens = skills.tokens ?? 0;
   assert(
     Math.abs((system.tokens ?? 0) / catalogTokens - REAL_SYSTEM_CHARS / REAL_SKILL_CHARS) < 1e-6,
-    "系统 : 技能目录（技能+连接器）比例 === 装配实测字符比",
+    "系统 : 技能目录比例 === 装配实测字符比",
   );
   assert(Math.abs(sumTokens(categories) - 22_597) < 1e-6, `分类之和 === used（实际 ${sumTokens(categories)}）`);
 
@@ -171,21 +163,17 @@ console.log("== 1. 有对话消息时「对话消息」必须 > 0%（旧实现�
   );
 }
 
-console.log("== 2. 技能 / 连接器：装配字符真的分给了两类 ==");
+console.log("== 2. 技能：装配字符真的归入技能分类 ==");
 {
   const categories = buildCategories({
     messages: realMessages,
     usedTokens: 22_597,
     windowTokens: 1_048_000,
     assembly: realAssembly,
-    skills: realSkills,
   });
   const skills = byKey(categories, "skills");
-  const connectors = byKey(categories, "connectors");
   assert((skills.tokens ?? 0) > 0, `技能 tokens > 0（实际 ${skills.tokens}）`);
-  assert((connectors.tokens ?? 0) > 0, `连接器 tokens > 0（实际 ${connectors.tokens}）`);
   assert(formatCategoryPercent(skills) !== "0%", `技能不显示 0%（实际「${formatCategoryPercent(skills)}」）`);
-  assert(formatCategoryPercent(connectors) !== "0%", `连接器不显示 0%（实际「${formatCategoryPercent(connectors)}」）`);
   const mcp = byKey(categories, "mcp");
   eq(mcp.tokens, null, "会话里有 MCP 工具 → tokens 为 null（字符数未记录）");
   eq(formatCategoryPercent(mcp), "—", "MCP 显示「—」而不是 0%");
@@ -198,7 +186,6 @@ console.log("== 2b. MCP：只有「会话里确实没有 MCP 工具」才显示 
     usedTokens: 22_597,
     windowTokens: 1_048_000,
     assembly: realAssembly,
-    skills: realSkills,
     mcpServers: 0,
   });
   eq(byKey(idle, "mcp").tokens, 0, "无 MCP 工具在上下文 → 成本确定 0");
@@ -209,7 +196,6 @@ console.log("== 2b. MCP：只有「会话里确实没有 MCP 工具」才显示 
     usedTokens: 22_597,
     windowTokens: 1_048_000,
     assembly: realAssembly,
-    skills: realSkills,
     mcpServers: 2,
   });
   eq(formatCategoryPercent(byKey(active, "mcp")), "—", "有 MCP 工具但字符数未知 → 「—」");
@@ -225,14 +211,13 @@ console.log("== 2c. MCP：主进程实测元工具字符数时，MCP 分类是�
     usedTokens: 22_597,
     windowTokens: 1_048_000,
     assembly: realAssembly,
-    skills: realSkills,
     mcpChars: MCP_CHARS,
   });
   const mcp = byKey(measured, "mcp");
   assert((mcp.tokens ?? 0) > 0, `MCP tokens > 0（实际 ${mcp.tokens}）`);
   assert(formatCategoryPercent(mcp) !== "—", `MCP 显示实测比例，不再是「—」（实际「${formatCategoryPercent(mcp)}」）`);
   assert(formatCategoryPercent(mcp) !== "0%", `MCP 不显示 0%（实际「${formatCategoryPercent(mcp)}」）`);
-  assert(Math.abs(sumTokens(measured) - 22_597) < 1e-6, `六类之和仍 === used（实际 ${sumTokens(measured)}）`);
+  assert(Math.abs(sumTokens(measured) - 22_597) < 1e-6, `各类之和仍 === used（实际 ${sumTokens(measured)}）`);
   // 等比缩放对 MCP 同样生效 → MCP : 系统 的比例必须等于实测字符比（不依赖消息正文）
   const systemTokens = byKey(measured, "system").tokens ?? 0;
   assert(
@@ -246,13 +231,12 @@ console.log("== 2c. MCP：主进程实测元工具字符数时，MCP 分类是�
     usedTokens: 22_597,
     windowTokens: 1_048_000,
     assembly: realAssembly,
-    skills: realSkills,
     mcpChars: 0,
     mcpServers: 2,
   });
   eq(byKey(zeroChars, "mcp").tokens, 0, "mcpChars=0 优先于服务器数 → 确定为零");
   eq(formatCategoryPercent(byKey(zeroChars, "mcp")), "0%", "mcpChars=0 → 显示 0%");
-  assert(Math.abs(sumTokens(zeroChars) - 22_597) < 1e-6, `mcpChars=0 时六类之和仍 === used（实际 ${sumTokens(zeroChars)}）`);
+  assert(Math.abs(sumTokens(zeroChars) - 22_597) < 1e-6, `mcpChars=0 时各类之和仍 === used（实际 ${sumTokens(zeroChars)}）`);
 
   // 取不到字符数（旧主进程 / 任务未启动）→ 保留原降级语义
   const fallback = buildCategories({
@@ -260,7 +244,6 @@ console.log("== 2c. MCP：主进程实测元工具字符数时，MCP 分类是�
     usedTokens: 22_597,
     windowTokens: 1_048_000,
     assembly: realAssembly,
-    skills: realSkills,
     mcpChars: null,
     mcpServers: 2,
   });
@@ -277,13 +260,11 @@ console.log("== 3. 精确算例：按实测字符等比归一到 used（可手�
     usedTokens: 4000,
     windowTokens: 100_000,
     assembly: assembly({ segments: [{ id: "soul", source: "db", chars: 800 }] }),
-    skills: [],
   });
   eq(byKey(categories, "system").percent, 1.3, "系统提示词 1.3%");
   eq(byKey(categories, "dialog").percent, 2.7, "对话消息 2.7%");
   eq(byKey(categories, "tools").percent, 0, "无工具调用 → 工具及子智能体 0%");
   eq(byKey(categories, "skills").percent, 0, "无技能目录 → 技能 0%");
-  eq(byKey(categories, "connectors").percent, 0, "无目录 → 连接器 0%（确定为零，不是未知）");
   eq(byKey(categories, "mcp").tokens, null, "MCP 仍为未知");
   assert(Math.abs(sumTokens(categories) - 4000) < 1, "分类之和 === used（误差 < 1 token）");
 }
@@ -309,7 +290,6 @@ console.log("== 5. 消息正文不在时：余额归「对话消息」，仍是 
     usedTokens: 22_597,
     windowTokens: 1_048_000,
     assembly: realAssembly,
-    skills: realSkills,
   });
   const dialog = byKey(categories, "dialog");
   assert((dialog.tokens ?? 0) > 0, `空消息时对话消息仍是余额（实际 ${dialog.tokens}）`);
@@ -317,17 +297,15 @@ console.log("== 5. 消息正文不在时：余额归「对话消息」，仍是 
   assert(Math.abs(sumTokens(categories) - 22_597) < 1e-6, `分类之和 === used（实际 ${sumTokens(categories)}）`);
 }
 
-console.log("== 6. 无装配数据：技能/连接器显示「—」，系统提示词走启发式 ==");
+console.log("== 6. 无装配数据：技能显示「—」，系统提示词走启发式 ==");
 {
   const categories = buildCategories({
     messages: realMessages,
     usedTokens: 1000,
     windowTokens: 100_000,
     assembly: null,
-    skills: realSkills,
   });
   eq(formatCategoryPercent(byKey(categories, "skills")), "—", "技能没有装配字符 → 「—」");
-  eq(formatCategoryPercent(byKey(categories, "connectors")), "—", "连接器没有装配字符 → 「—」");
   assert((byKey(categories, "system").tokens ?? 0) > 0, "系统提示词走启发式兜底（>0）");
   assert((byKey(categories, "dialog").tokens ?? 0) > 0, "对话消息不受装配缺失影响");
   assert(Math.abs(sumTokens(categories) - 1000) < 1e-6, `分类之和 === used（实际 ${sumTokens(categories)}）`);
@@ -335,7 +313,7 @@ console.log("== 6. 无装配数据：技能/连接器显示「—」，系统提
 
 console.log("== 7. 未知总量 / 未知窗口：全部「—」，不出现 NaN 或负数 ==");
 {
-  const noUsed = buildCategories({ messages: realMessages, usedTokens: null, windowTokens: 1_048_000, assembly: realAssembly, skills: realSkills });
+  const noUsed = buildCategories({ messages: realMessages, usedTokens: null, windowTokens: 1_048_000, assembly: realAssembly });
   assert(noUsed.every((c) => c.tokens === null && c.percent === null), "used 未知 → 所有分类 tokens/percent 为 null");
   assert(noUsed.every((c) => formatCategoryPercent(c) === "—"), "used 未知 → 所有分类显示「—」");
 
@@ -367,15 +345,17 @@ console.log("== 8. 小额真实用量不能被四舍五入成 0% ==");
   eq(formatCategoryPercent(dialog), "<0.1%", "但文案显示「<0.1%」，不显示 0%");
 }
 
-console.log("== 9. 技能目录字符拆分：技能 / 连接器的边界 ==");
+console.log("== 9. 技能目录字符全部归入「技能」分类 ==");
 {
-  eq(splitSkillCatalogChars(360, [], realSkills), { skills: 360, connectors: 0 }, "目录为空 → 连接器确定 0");
-  eq(splitSkillCatalogChars(360, ["未知技能"], realSkills), { skills: 360, connectors: null }, "可见技能无法解析 → 连接器未知");
-  const allConnector = splitSkillCatalogChars(360, ["slack-send"], realSkills);
-  assert(allConnector.connectors !== null && Math.abs((allConnector.connectors ?? 0) - 360) < 1e-6, "只有连接器技能 → 目录字符全给连接器");
-  const mixed = splitSkillCatalogChars(360, ["pdf-extract", "slack-send", "docx"], realSkills);
-  assert((mixed.connectors ?? 0) > 0 && (mixed.connectors ?? 0) < 360, `混合目录 → 连接器按字符占比拆分（实际 ${mixed.connectors}）`);
-  assert(Math.abs((mixed.skills + (mixed.connectors ?? 0)) - 360) < 1e-6, "拆分后总数守恒");
+  const categories = buildCategories({
+    messages: realMessages,
+    usedTokens: 22_597,
+    windowTokens: 1_048_000,
+    assembly: realAssembly,
+  });
+  const skills = byKey(categories, "skills");
+  assert((skills.tokens ?? 0) > 0, `技能目录字符计入技能分类（实际 ${skills.tokens}）`);
+  assert(!categories.some((c) => c.key === "connectors"), "不再有连接器分类");
 }
 
 console.log("== 10. 装配段测量：source=skill 单独归技能目录 ==");

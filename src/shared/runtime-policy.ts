@@ -10,7 +10,7 @@ import type {
 } from "./project-domain";
 
 export type CapabilityPolicySource = "global" | "mode" | "project" | "tag" | "task";
-export type CapabilityKind = "expert" | "skill" | "connector" | "mcp";
+export type CapabilityKind = "expert" | "skill" | "mcp";
 
 export interface CapabilitySourceTrace {
   source: CapabilityPolicySource;
@@ -30,7 +30,6 @@ export interface ResolvedRuntimePolicy {
   skillPolicy: ModeSkillPolicy;
   mcpPolicy: ModeMcpPolicy;
   expertPolicy: ProjectSelectionPolicyDto;
-  connectorPolicy: ProjectSelectionPolicyDto;
 }
 
 interface SourcedSelectionPolicy {
@@ -246,7 +245,6 @@ export function resolveRuntimePolicy(input: {
   tag?: ModePresetDto | null;
 }): ResolvedRuntimePolicy {
   const modeExpert = input.mode.expertPolicy ?? EMPTY_SELECTION;
-  const modeConnector = input.mode.connectorPolicy ?? EMPTY_SELECTION;
   return {
     skillPolicy: composeSkillPolicies(
       composeSkillPolicies(input.mode.skillPolicy, input.project?.skill),
@@ -258,16 +256,12 @@ export function resolveRuntimePolicy(input: {
       composeSelectionPolicies(modeExpert, input.project?.expert),
       input.tag?.expertPolicy,
     ),
-    connectorPolicy: composeSelectionPolicies(
-      composeSelectionPolicies(modeConnector, input.project?.connector),
-      input.tag?.connectorPolicy,
-    ),
   };
 }
 
 export function resolveSelectionCapability(
   id: string,
-  kind: "expert" | "connector",
+  kind: "expert",
   sources: SourcedSelectionPolicy[],
   options: { globallyEnabled?: boolean } = {},
 ): ResolvedCapabilityDto {

@@ -40,7 +40,7 @@ export const botComposerSelectionSchema = z.object({
   refTasks: z.array(botReferenceTaskSchema).max(20).optional(), refFiles: z.array(botReferenceFileSchema).max(100).optional(),
   reasoningPreference: z.object({enabled:z.boolean().optional(),effort:z.string().max(40).optional(),budgetTokens:z.number().int().nonnegative().optional()}).strict().optional(),
   modelId: z.string().trim().max(500), expertId: z.string().trim().max(240),
-  skillIds: z.array(id).max(100), mcpIds: z.array(id).max(100), connectorIds: z.array(id).max(100),
+  skillIds: z.array(id).max(100), mcpIds: z.array(id).max(100),
 }).strict();
 export type BotComposerSelection = z.infer<typeof botComposerSelectionSchema>;
 export const botSendSchema = z.object({

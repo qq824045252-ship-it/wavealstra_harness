@@ -18,7 +18,6 @@ export type BlueprintKind = "workspace" | "composite";
 export interface BlueprintCapabilityReferences {
   experts?: string[];
   skills?: string[];
-  connectors?: string[];
   mcps?: string[];
 }
 
@@ -97,7 +96,6 @@ export interface BlueprintUpdateRequest {
 export interface BlueprintResolvedCapabilities {
   experts: string[];
   skills: string[];
-  connectors: string[];
   mcps: string[];
 }
 
@@ -350,12 +348,10 @@ function validateCapabilities(value: unknown): BlueprintCapabilityReferences | u
   };
   const experts = normalize("experts");
   const skills = normalize("skills");
-  const connectors = normalize("connectors");
   const mcps = normalize("mcps");
   return {
     ...(experts?.length ? { experts } : {}),
     ...(skills?.length ? { skills } : {}),
-    ...(connectors?.length ? { connectors } : {}),
     ...(mcps?.length ? { mcps } : {}),
   };
 }

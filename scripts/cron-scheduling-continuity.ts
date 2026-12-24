@@ -30,7 +30,7 @@ function setup(failFirst = false) {
     waitForSubmission: async receipt => ({ queued: false, receipt: { ...receipt, status: "done" } }),
     loadTaskHistory: async () => ({ messages: [] }), isTaskBusy: () => false,
     getAppSettings: () => ({}), resolveAvailableModelId: async () => undefined,
-    listSkills: () => [], listConnectors: () => [],
+    listSkills: () => [],
   };
   let cron = new CronService(db, agent);
   const job = cron.upsert({ id: "plan", name: "计划", prompt: "check", enabled: true,

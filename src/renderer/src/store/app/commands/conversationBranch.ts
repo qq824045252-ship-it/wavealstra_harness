@@ -92,7 +92,6 @@ export function createConversationBranchActions(
           spaceSortOrder: child.spaceSortOrder,
           isFavorited: child.isFavorited,
           messages: [],
-          connectorIds: state.activeConnectorIds,
         };
         set((s) => ({
           tasks: [task, ...s.tasks],

@@ -407,7 +407,7 @@ try {
       }] : [] }),
       getConversationRuntimeSnapshot: () => ({ interactions: [] }),
     };
-    const settings = { read: () => ({ defaultModelId: null, permissionMode: "default" }), getTaskConnectorIds: () => [] };
+    const settings = { read: () => ({ defaultModelId: null, permissionMode: "default" }) };
     const commands = new RemoteTaskCommandService(db as never, agent as never, settings as never, uploadsRoot);
 
     for (const [welcomeMode, modePresetId] of [['general', 'native']] as const) {

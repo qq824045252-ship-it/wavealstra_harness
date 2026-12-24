@@ -125,12 +125,10 @@ export class PromptEnhancementService {
   private buildEnvironmentContext(taskId: string): string[] {
     const task = this.deps.db.getTask(taskId);
     if (!task) return [];
-    const connectorIds = this.deps.settings.read().taskConnectorIds?.[taskId] ?? [];
     return this.buildEnvironmentLines({
       welcomeMode: task.welcomeMode ?? DEFAULT_WELCOME_MODE,
       modePresetId: task.modePresetId ?? null,
       expertId: normalizeSingleExpertId(task.expertId),
-      connectorIds,
       permissionMode: task.permissionMode,
       projectId: task.projectId,
       spaceId: task.spaceId,
@@ -194,7 +192,6 @@ export class PromptEnhancementService {
       welcomeMode,
       modePresetId,
       expertId,
-      connectorIds: [],
       permissionMode,
       projectId,
       spaceId,
@@ -207,7 +204,6 @@ export class PromptEnhancementService {
     welcomeMode: WelcomeMode;
     modePresetId: string | null;
     expertId?: string | null;
-    connectorIds: string[];
     permissionMode?: PermissionMode | null;
     projectId?: string | null;
     spaceId?: string | null;
@@ -243,7 +239,6 @@ export class PromptEnhancementService {
         projectId: args.projectId,
         modePresetId: args.modePresetId,
         expertId: expertId ?? null,
-        connectorIds: args.connectorIds,
         permissionMode: args.permissionMode ?? undefined,
         spaceId: args.spaceId,
         cwd: args.cwd,

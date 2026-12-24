@@ -14,7 +14,6 @@ export function mapTaskRowToTask(
     enabledModelIds: ReadonlySet<string>;
     defaultModelId: string;
     permissionModeDefault: PermissionMode;
-    taskConnectorIds?: Record<string, string[]>;
   },
 ): Task {
   return {
@@ -50,7 +49,5 @@ export function mapTaskRowToTask(
     externalAgentPin: row.externalAgentPin ?? undefined,
     // 侧栏绿点水位：DB 是唯一真相（重启后绿点仍按查看历史显示/隐藏）
     doneAckedAt: row.doneAckedAt ?? null,
-    // F3：任务级 Active Connector（settings.json 持久化；无新 DB schema）
-    connectorIds: context.taskConnectorIds?.[row.id],
   };
 }

@@ -28,7 +28,7 @@ export function stripInjectedUserPromptTail(raw: string): string {
 }
 
 /**
- * 对话框正文：去掉注入块、MCP/连接器标记、开头 /skill，保留用户换行。
+ * 对话框正文：去掉注入块、MCP 标记、开头 /skill，保留用户换行。
  */
 export function userPromptDisplayText(raw: string): string {
   let text = stripInjectedUserPromptTail(raw);
@@ -36,7 +36,6 @@ export function userPromptDisplayText(raw: string): string {
 
   text = text
     .replace(/【使用\s*MCP\s*[：:][^】]*】/g, "")
-    .replace(/【使用连接器[：:][^】]*】/g, "")
     .replace(/[^\S\n]+/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();

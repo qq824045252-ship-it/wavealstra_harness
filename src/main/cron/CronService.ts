@@ -24,7 +24,7 @@ const storedCronInput = z.object({
   displayText: z.string().optional(),
   permissionMode: z.enum(["default", "auto", "readonly"]).optional(), welcomeMode: z.enum(["working", "coding", "general"]).optional(),
   spaceId: z.string().optional(), modelId: z.string().optional(), expertId: z.string().optional(),
-  modePresetId: z.string().nullable().optional(), connectorIds: z.array(z.string()).optional(),
+  modePresetId: z.string().nullable().optional(),
   streamingBehavior: z.literal("followUp").optional(),
 });
 const storedCronRun = z.object({
@@ -43,7 +43,6 @@ export interface CronAgent {
   getAppSettings(): { defaultModelId?: string | null; dotsSettings?: Partial<DotsSettings> };
   resolveAvailableModelId(id: string): Promise<{ modelId: string; repairedFrom?: string } | undefined>;
   listSkills(): Array<{ id: string; name: string }>;
-  listConnectors(): Array<{ id: string; name: string; installedSkillNames?: string[] }>;
 }
 
 function broadcast(channel: string, payload: unknown): void {
@@ -59,7 +58,6 @@ function withNextRun(job: CronJobDto): CronJobDto {
 function buildExecutionPrompt(
   job: CronJobDto,
   resolveSkillName: (id: string) => string | undefined,
-  resolveConnector: (id: string) => { name: string; skillNames: string[] } | undefined,
 ): string {
   const lines: string[] = [];
 
@@ -68,22 +66,6 @@ function buildExecutionPrompt(
     .filter(Boolean);
   if (skillNames.length > 0) {
     lines.push(`请优先使用以下技能（若已安装且可用）：${skillNames.join("、")}。`);
-  }
-
-  const connectorNotes: string[] = [];
-  for (const id of job.connectorIds ?? []) {
-    const c = resolveConnector(id);
-    if (!c) continue;
-    if (c.skillNames.length > 0) {
-      connectorNotes.push(`${c.name}（技能：${c.skillNames.join("、")}）`);
-    } else {
-      connectorNotes.push(c.name);
-    }
-  }
-  if (connectorNotes.length > 0) {
-    lines.push(
-      `已授权连接器（任务中可免确认使用其能力）：${connectorNotes.join("；")}。`,
-    );
   }
 
   if (lines.length === 0) return job.prompt;
@@ -654,7 +636,6 @@ export class CronService {
         permissionMode: task.permissionMode ?? "default",
         welcomeMode: task.welcomeMode, spaceId: task.spaceId ?? undefined,
         modelId: task.modelId, expertId: task.expertId, modePresetId: target?.modePresetId,
-        connectorIds: target ? undefined : latest.connectorIds,
         streamingBehavior: queueInDots ? "followUp" : undefined,
         assistantMessageId: `cron-${run.id}-assistant`, userMessageId: `cron-${run.id}-input`,
       };
@@ -811,19 +792,6 @@ export class CronService {
           const skills = this.agent.listSkills();
           const hit = skills.find((s) => s.id === id || s.name === id);
           return hit?.name;
-        } catch {
-          return undefined;
-        }
-      },
-      (id) => {
-        try {
-          const connectors = this.agent.listConnectors();
-          const hit = connectors.find((c) => c.id === id);
-          if (!hit) return undefined;
-          return {
-            name: hit.name,
-            skillNames: hit.installedSkillNames ?? [],
-          };
         } catch {
           return undefined;
         }

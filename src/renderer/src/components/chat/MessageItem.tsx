@@ -39,7 +39,6 @@ import {
   IconChevronDown,
   IconChevronUp,
   IconGitBranch,
-  IconLink,
   IconMore,
   IconPencil,
   IconRefresh,
@@ -101,15 +100,14 @@ function formatDotsMessageTime(ts: number): string {
 }
 
 /**
- * 从完整 prompt 抽出技能 / MCP / 连接器名（历史恢复用；当前会话优先读 message 字段）。
+ * 从完整 prompt 抽出技能 / MCP 名（历史恢复用；当前会话优先读 message 字段）。
  */
 function parseAttachedMetaFromPrompt(raw: string): {
   skillCommands: string[];
   mcpNames: string[];
-  connectorNames: string[];
 } {
   let text = stripInjectedUserPromptTail(raw);
-  if (!text) return { skillCommands: [], mcpNames: [], connectorNames: [] };
+  if (!text) return { skillCommands: [], mcpNames: [] };
 
   const mcpNames: string[] = [];
   for (const m of text.matchAll(/【使用\s*MCP\s*[：:]([^】]*)】/g)) {
@@ -117,21 +115,12 @@ function parseAttachedMetaFromPrompt(raw: string): {
       if (!mcpNames.includes(name)) mcpNames.push(name);
     }
   }
-  const connectorNames: string[] = [];
-  for (const m of text.matchAll(/【使用连接器[：:]([^】]*)】/g)) {
-    for (const part of m[1]!.split(/[;；]/).map((s) => s.trim()).filter(Boolean)) {
-      const name = part.replace(/（[^）]*）/g, "").replace(/\([^)]*\)/g, "").trim();
-      if (name && !connectorNames.includes(name)) connectorNames.push(name);
-    }
-  }
-
   text = text
     .replace(/\n*<!-- mybuddy:reference-context -->[\s\S]*?<!-- \/mybuddy:reference-context -->/g, "")
     .replace(/\n*## 引用任务：[\s\S]*$/g, "")
     .replace(/\n*## 引用文件：[\s\S]*$/g, "")
     .replace(/\n*## 用户附带的终端上下文[\s\S]*$/g, "")
     .replace(/【使用\s*MCP\s*[：:][^】]*】/g, "")
-    .replace(/【使用连接器[：:][^】]*】/g, "")
     .replace(/\s+/g, " ")
     .trim();
 
@@ -143,7 +132,7 @@ function parseAttachedMetaFromPrompt(raw: string): {
     skillCommands.push(m[1]!);
     rest = rest.slice(m[0].length).trim();
   }
-  return { skillCommands, mcpNames, connectorNames };
+  return { skillCommands, mcpNames };
 }
 
 /**
@@ -601,8 +590,6 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
     const skillCommands =
       message.skillCommands?.length ? message.skillCommands : parsedMeta.skillCommands;
     const mcpNames = message.mcpNames?.length ? message.mcpNames : parsedMeta.mcpNames;
-    const connectorNames =
-      message.connectorNames?.length ? message.connectorNames : parsedMeta.connectorNames;
     const expert = message.expert?.name?.trim()
       ? message.expert
       : undefined;
@@ -611,8 +598,7 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
       selectionLabels.length > 0 ||
       Boolean(expert) ||
       skillCommands.length > 0 ||
-      mcpNames.length > 0 ||
-      connectorNames.length > 0;
+      mcpNames.length > 0;
     // 仅技能/MCP、无说明文字时仍渲染芯片气泡（不再整行空白）
     if (!text && taskReferences.length === 0 && !hasMetaChips && !message.submitting && !message.submissionFailed) {
       return <div className="msg-row user" />;
@@ -652,16 +638,6 @@ function MessageItem({ message, taskId, sourceQuestion, deliveryQuestion, delive
                   title={`MCP ${name}`}
                 >
                   <IconBlocks size={13} />
-                  <span className="user-attachment-name">{name}</span>
-                </span>
-              ))}
-              {connectorNames.map((name) => (
-                <span
-                  key={`conn-${name}`}
-                  className="user-attachment user-connector-ref"
-                  title={`连接器 ${name}`}
-                >
-                  <IconLink size={13} />
                   <span className="user-attachment-name">{name}</span>
                 </span>
               ))}

@@ -9,7 +9,6 @@ import {
 } from "../../shared/runtime-policy";
 import type { AppDatabase } from "../db/AppDatabase";
 import type { ExpertService } from "../experts/ExpertService";
-import type { ConnectorService } from "../connectors/ConnectorService";
 import type { SkillsService, RuntimeSkillSelection } from "../skills/SkillsService";
 import type { MemoryService } from "../memory/MemoryService";
 import type { McpRuntimeService } from "../mcp/McpRuntimeService";
@@ -24,7 +23,6 @@ export interface AgentLoadoutServiceDeps {
   db: AppDatabase;
   modeProfiles: ModeProfileStore;
   expertsService: ExpertService;
-  connectorsService: ConnectorService;
   skillsService: SkillsService;
   memoryService: MemoryService;
   mcpRuntime: McpRuntimeService;
@@ -48,7 +46,6 @@ export class AgentLoadoutService {
     taskId: string,
     query: string,
     assembly?: AssemblyTraceDto | null,
-    connectorIdsOverride: string[] = [],
     expertIdOverride?: string | null,
   ): AgentLoadoutRecommendationDto {
     const d = this.deps;
@@ -57,7 +54,6 @@ export class AgentLoadoutService {
     const welcomeMode = task.welcomeMode ?? DEFAULT_WELCOME_MODE;
     const profile = d.modeProfiles.getProfile(welcomeMode);
     const preset = resolveModePreset(profile.policy, task.modePresetId);
-    const connectorIds = connectorIdsOverride;
     const selectedExpertId = normalizeSingleExpertId(expertIdOverride === undefined ? task.expertId : expertIdOverride);
     const resolved = resolveRuntimeContextPolicy({ welcomeMode, profile, preset });
     const effectiveProfile = resolved.effectiveProfile;
@@ -73,11 +69,6 @@ export class AgentLoadoutService {
         .map((item) => item.id.toLowerCase()),
     );
     const actualMcpIds = new Set((assembly?.mcpFilter.enabled ?? []).map((id) => id.toLowerCase()));
-    const actualConnectorIds = new Set(
-      (assembly?.capabilities ?? [])
-        .filter((item) => item.kind === "connector" && item.enabled)
-        .map((item) => item.id.toLowerCase()),
-    );
     const candidates: LoadoutCandidate[] = [];
 
     const singleExpertRecommendations = (ids: string[]): string[] =>
@@ -135,51 +126,12 @@ export class AgentLoadoutService {
       });
     }
 
-    const connectorRecommended = new Set((profile.policy.connectorPolicy?.recommended ?? []).map((id) => id.toLowerCase()));
-    const tagConnectorRecommended = new Set((preset?.connectorPolicy?.recommended ?? []).map((id) => id.toLowerCase()));
-    const knownConnectors = d.connectorsService.list();
-    const connectorById = new Map(knownConnectors.map((connector) => [connector.id.toLowerCase(), connector]));
-    const explicitlyRecommendedConnectors = new Set([
-      ...connectorRecommended,
-      ...tagConnectorRecommended,
-    ]);
-    for (const id of explicitlyRecommendedConnectors) {
-      if (!connectorById.has(id)) {
-        connectorById.set(id, {
-          id, name: id, description: "", sourcePath: "", installed: false, skillCount: 0, installedSkillNames: [],
-        });
-      }
-    }
-    for (const connector of connectorById.values()) {
-      if (!connector.installed && !explicitlyRecommendedConnectors.has(connector.id.toLowerCase())) continue;
-      const decision = connector.installed
-        ? resolveSelectionCapability(connector.id, "connector", [
-            { source: "mode", sourceId: welcomeMode, policy: profile.policy.connectorPolicy },
-            { source: "tag", sourceId: preset?.id, policy: preset?.connectorPolicy },
-          ], { globallyEnabled: d.connectorsService.isActive(connector.id) })
-        : { id: connector.id, kind: "connector" as const, enabled: false, sources: [], reason: "not_installed" };
-      candidates.push({
-        kind: "connector",
-        id: connector.id,
-        label: connector.name,
-        description: connector.description,
-        tags: connector.examples,
-        allowed: decision.enabled,
-        blockReason: decision.reason,
-        actual: actualConnectorIds.has(connector.id.toLowerCase()),
-        modeRecommended: connectorRecommended.has(connector.id.toLowerCase()),
-        tagRecommended: tagConnectorRecommended.has(connector.id.toLowerCase()),
-      });
-    }
-
     const effectiveExpertId = selectedExpertId
       && actualCapabilities.get(`expert:${selectedExpertId.toLowerCase()}`)?.enabled
       ? selectedExpertId
       : undefined;
-    const effectiveConnectorIds = connectorIds.filter((id) => actualConnectorIds.has(id.toLowerCase()));
-    const skillPaths = collectSessionSkillPaths(effectiveExpertId, effectiveConnectorIds, {
+    const skillPaths = collectSessionSkillPaths(effectiveExpertId, {
       expertSkillDir: (id) => d.expertsService.getPrivateSkillsDir(id),
-      connectorSkillDirs: (ids) => d.connectorsService.getPrivateSkillDirs(ids),
     });
     const runtimeSkills = d.resolveSkillsForContext(
       cwd,

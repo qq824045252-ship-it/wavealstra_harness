@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppDatabase } from "../src/main/db/AppDatabase";
+import { DOTS_TASK_ID } from "../src/shared/dots";
 import { ExternalAgentRuntime } from "../src/main/external-agent/ExternalAgentRuntime";
 import { classifyExternalAgentError } from "../src/main/external-agent/ExternalAgentErrorClassifier";
 import type { ExternalAgentConfigOptionDto, ExternalAgentConfigSelections, ExternalAgentUiEvent } from "../src/shared/external-agent";
@@ -33,6 +34,25 @@ try {
   const events: ExternalAgentUiEvent[] = [];
   const runtime = new ExternalAgentRuntime(db, () => cwd, async () => []);
   runtime.setSend((event) => events.push(event));
+
+  // Dots 会话禁止 ACP：历史不可见、活动不可见、prompt 直接拒绝，残留记录在启动时清理。
+  db.upsertTask({ id: DOTS_TASK_ID, title: "Dots", updatedAt: Date.now() });
+  db.connection.prepare(`
+    INSERT INTO external_agent_runs (
+      id, task_id, agent_id, agent_name, protocol, status, cwd,
+      user_message_id, assistant_message_id, prompt, started_at
+    ) VALUES ('dots-legacy', 'mybuddy-dots', 'devin', 'Devin', 'acp', 'completed', ?, 'u', 'a', '旧 ACP 对话', 1)
+  `).run(cwd);
+  assert.deepEqual(runtime.history(DOTS_TASK_ID), { messages: [], runs: [] }, "Dots history 必须为空");
+  assert.deepEqual(runtime.active(DOTS_TASK_ID), [], "Dots active 必须为空");
+  assert.equal(runtime.hasLiveTaskRun(DOTS_TASK_ID), false, "Dots 无 ACP 活动运行");
+  assert.throws(() => runtime.prompt({
+    taskId: DOTS_TASK_ID, agentId: "devin", text: "hi",
+    userMessageId: "dots-prompt-u", assistantMessageId: "dots-prompt-a",
+  } as never), /Dots 会话禁止调用 ACP/);
+  new ExternalAgentRuntime(db, () => cwd, async () => []);
+  assert.equal(db.connection.prepare("SELECT COUNT(*) FROM external_agent_runs WHERE task_id=?").pluck().get(DOTS_TASK_ID), 0,
+    "残留 Dots ACP 运行记录必须被清理");
 
   // --- catalog manifest: DeepSeek Harness 通过 `dsh --profile acp` 原生接入 ----
   // 这里真实探测本机 PATH：CI 上没有 dsh 时 availability=missing，但条目与命令契约必须稳定。

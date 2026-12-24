@@ -95,7 +95,7 @@ export interface TaskExecutionWorkspaceLifecycleOptions {
    */
   onPurgeArtifacts?: (taskId: string) => void | Promise<void>;
   /**
-   * 永久清理时清理任务级外部配置（如 settings.json taskConnectorIds；可选）。
+   * 永久清理时清理任务级外部配置（可选）。
    * trash/restore 阶段任务行仍在，不得清理 —— 只有 purge（真永久删除）才触发。
    * 失败只 log，不阻断 purge。
    */
@@ -587,7 +587,7 @@ export class TaskExecutionWorkspaceLifecycle {
       this.db.deleteTaskExecutionWorkspaceState(taskId);
     });
 
-    // 永久删除后清理任务级外部配置（settings.json taskConnectorIds 等；失败只告警，不阻断）
+    // 永久删除后清理任务级外部配置（失败只告警，不阻断）
     if (this.onPurge) {
       try {
         await this.onPurge(taskId);

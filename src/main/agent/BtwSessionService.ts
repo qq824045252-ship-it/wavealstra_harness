@@ -69,7 +69,6 @@ export class BtwSessionService {
     const assembly = this.deps.assembleModePreview({
       welcomeMode: task.welcomeMode ?? DEFAULT_WELCOME_MODE, projectId: task.projectId,
       modePresetId: task.modePresetId, expertId: normalizeSingleExpertId(task.expertId),
-      connectorIds: this.deps.settings.read().taskConnectorIds?.[parentTaskId] ?? [],
       permissionMode: "readonly", spaceId: task.spaceId, cwd, libraryToolsAvailable: false,
     });
     return this.deps.libraryWorkspace.renderBtwProjectContextSegments(assembly.segments, parentTaskId);

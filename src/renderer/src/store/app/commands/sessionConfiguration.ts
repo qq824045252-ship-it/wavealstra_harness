@@ -17,7 +17,6 @@ export function createSessionConfigurationActions(
   | "setWelcomeMode"
   | "setModePreset"
   | "refreshModelConfiguration"
-  | "setActiveConnectors"
   | "setActiveModel"
   | "followSuggestedModel"
   | "followSuggestedPermission"
@@ -173,23 +172,6 @@ export function createSessionConfigurationActions(
       }
     },
 
-    setActiveConnectors: (ids) => {
-      const taskId = get().activeTaskId;
-      const next = [
-        ...new Set(ids.map((x) => String(x).trim()).filter(Boolean)),
-      ];
-      set((s) => ({
-        activeConnectorIds: next,
-        tasks: taskId
-          ? s.tasks.map((t) =>
-              t.id === taskId ? { ...t, connectorIds: next } : t,
-            )
-          : s.tasks,
-      }));
-      // F3：任务级 Active 连接器持久化（settings.json，无新 DB schema）；重启后恢复
-      if (taskId)
-        void storeContext.getApi()?.agent?.setTaskConnectorIds?.(taskId, next);
-    },
 
     setActiveModel: (id) => {
       const model = get().models.find(

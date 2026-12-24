@@ -310,7 +310,6 @@ contextBridge.exposeInMainWorld("api", {
     listSkills: async () => [],
     getAppSettings: async () => null,
     listExperts: async () => [],
-    listConnectors: async () => [],
   },
   db: { listTasks: async () => [], listSpaces: async () => [], getSoul: async () => null, updateSoul: async () => {} },
   selection: { get: async () => null, onChanged: () => () => {} },

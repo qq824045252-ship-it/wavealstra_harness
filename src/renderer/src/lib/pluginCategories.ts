@@ -12,11 +12,6 @@ const MCP_CATEGORIES = {
   "企业业务": ["wavealstra-erp", "wavealstra-erp-remote"],
 } as const;
 
-const CONNECTOR_CATEGORIES = {
-  "通信协作": ["feishu"],
-  "邮箱日历": ["gws"],
-} as const;
-
 function categoryFor(groups: Readonly<Record<string, readonly string[]>>, ids: readonly string[]): string {
   for (const id of ids) {
     const key = id.trim().toLowerCase();
@@ -29,7 +24,6 @@ function categoryFor(groups: Readonly<Record<string, readonly string[]>>, ids: r
 
 export { skillCategory } from "./skillCategories";
 export const mcpCategory = (server: { name: string }): string => categoryFor(MCP_CATEGORIES, [server.name]);
-export const connectorCategory = (connector: { id: string }): string => categoryFor(CONNECTOR_CATEGORIES, [connector.id]);
 
 /** Count the search/source result set before applying the category. */
 export function filterPluginCategories<T>(items: readonly T[], categoryOf: (item: T) => string, selected: string) {

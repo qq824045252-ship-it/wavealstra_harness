@@ -73,7 +73,7 @@ let enabled = true;
 const port: ConversationBranchAgentPort = {
   isTaskBusy: taskId => bots.busy(taskId),
   resolveTaskExecutionWorkspaceCwd: taskId => db.getTask(taskId)?.cwd ?? workspace.ensureTaskExecutionWorkspace(taskId),
-  getAppSettings: () => ({ conversationBranchEnabled: enabled }), setTaskConnectorIds: () => {},
+  getAppSettings: () => ({ conversationBranchEnabled: enabled }),
   previewConversationBranch: request => bots.previewBranch(request),
   materializeConversationBranch: (...args) => bots.materializeBranch(...args),
   commitConversationBranch: (...args) => bots.commitBranch(...args),

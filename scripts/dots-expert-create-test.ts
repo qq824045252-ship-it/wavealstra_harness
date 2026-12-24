@@ -61,7 +61,6 @@ try {
     defaultMode: "general",
     modes: [{ id: "general", label: "通用", presets: [], skills: [], mcp: [] }],
     experts: [{ id: "expert-contract", label: "合同审校" }],
-    connectors: [],
   } as DotsExecutionCatalog;
   const intent = "建个专家来核对表格";
   const selection = { expertId: "expert-contract", authorizationQuote: intent };

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { GoogleWorkspaceService, parseMailSearch, createGwsRunner, type GwsCommandResult } from '../src/main/connectors/GoogleWorkspaceService';
+import { GoogleWorkspaceService, parseMailSearch, createGwsRunner, type GwsCommandResult } from '../src/main/google-workspace/GoogleWorkspaceService';
 const calls: string[][] = [];
 let receipt: GwsCommandResult = { code: 0, stdout: '', stderr: '' };
 const service = new GoogleWorkspaceService(async args => { calls.push(args); return receipt; }, () => Date.parse('2026-11-11T00:00:00Z'));

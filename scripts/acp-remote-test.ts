@@ -137,7 +137,6 @@ const notifications = { unreadCount: () => 0, list: () => [], markRead: () => un
 const settings = {
   read: () => ({ ...appSettings }),
   write: (partial: Record<string, unknown>) => Object.assign(appSettings, partial),
-  getTaskConnectorIds: () => [],
 } as never;
 
 const service = new RemoteAccessService(db, agentStub, notifications, settings, runtime);

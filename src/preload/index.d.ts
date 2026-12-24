@@ -54,7 +54,6 @@ import type {
   ExpertAuthoringCreateResult,
   ExpertAuthoringDraft,
   ExpertAuthoringGenerateRequest,
-  LocalConnectorDto,
   PrivateSkillDto,
   CronJobDto,
   CronRunDto,
@@ -292,17 +291,6 @@ export interface PreloadApi {
     deleteMarketExpert: (id: string) => Promise<void>;
     setExpertEnabled: (id: string, enabled: boolean) => Promise<ExpertDto>;
     switchExpert: (req: AgentSwitchExpertRequest) => Promise<void>;
-    listConnectors: () => Promise<LocalConnectorDto[]>;
-    installConnector: (id: string) => Promise<string[]>;
-    importConnectorByPath: (path: string) => Promise<LocalConnectorDto>;
-    importConnectorZip: (zipPath: string) => Promise<LocalConnectorDto>;
-    /** 启用/停用已安装连接器（停用 = 私有技能不再进入候选装配；安装 ≠ active） */
-    setConnectorEnabled: (id: string, enabled: boolean) => Promise<void>;
-    /** F3：任务级 Active Connector 持久化（settings.json，无新 DB schema） */
-    setTaskConnectorIds: (taskId: string, ids: string[]) => Promise<void>;
-    clearTaskConnectorIds: (taskId: string) => Promise<void>;
-    uninstallConnector: (id: string) => Promise<void>;
-    deleteMarketConnector: (id: string) => Promise<void>;
     reloadModels: (providerId?: string) => Promise<ModelReloadResultDto>;
     getModelsPath: () => Promise<string>;
     getModelsConfig: () => Promise<ModelsFileConfigDto>;

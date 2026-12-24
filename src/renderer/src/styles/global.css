@@ -5825,7 +5825,7 @@ html[data-theme="dark"] .image-viewer-img--alpha {
   border-color: var(--fg-muted);
 }
 
-/* ============ 专家/技能/连接器 Hub ============ */
+/* ============ 专家/技能 Hub ============ */
 
 .hub-tabs {
   display: flex;
@@ -6041,36 +6041,6 @@ html[data-theme="dark"] .hub-toast.err {
   font-weight: 400;
   color: var(--fg-muted);
   margin-left: 8px;
-}
-
-/* 连接器卡片 */
-.connector-icon {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  object-fit: cover;
-  flex-shrink: 0;
-}
-
-.connector-init {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 8px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  background: var(--bg-hover);
-  border: 1px solid var(--border);
-}
-
-.connector-init code {
-  flex: 1;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--fg-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .skill-cmd {
@@ -7992,11 +7962,10 @@ html[data-theme="dark"] .hub-toast.err {
   cursor: default;
 }
 
-/* 用户气泡内：专家 / 技能 / MCP / 连接器 / 抓取元素（与输入框 chip 语义对齐，不展开全文） */
+/* 用户气泡内：专家 / 技能 / MCP / 抓取元素（与输入框 chip 语义对齐，不展开全文） */
 .user-attachment.user-selection-ref,
 .user-attachment.user-skill-ref,
 .user-attachment.user-mcp-ref,
-.user-attachment.user-connector-ref,
 .user-attachment.user-expert-ref {
   padding-left: 7px;
   gap: 6px;
@@ -8005,8 +7974,7 @@ html[data-theme="dark"] .hub-toast.err {
 
 .user-attachment.user-selection-ref svg,
 .user-attachment.user-skill-ref svg,
-.user-attachment.user-mcp-ref svg,
-.user-attachment.user-connector-ref svg {
+.user-attachment.user-mcp-ref svg {
   flex-shrink: 0;
   opacity: 0.85;
 }
@@ -13140,50 +13108,6 @@ html[data-theme="dark"] .input-expert-chip {
   flex-shrink: 0;
 }
 
-.add-menu-connector-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 6px;
-}
-
-.add-menu-connector-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.add-menu-connector-name {
-  display: block;
-  font-size: 13px;
-  color: var(--fg);
-}
-
-.add-menu-connector-desc {
-  display: block;
-  font-size: 11px;
-  color: var(--fg-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.add-menu-connect-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  font-size: 12px;
-  color: var(--fg-secondary);
-  border: 1px solid var(--border);
-  flex-shrink: 0;
-  cursor: pointer;
-}
-
-.add-menu-connect-btn:hover {
-  background: var(--bg-hover);
-  color: var(--fg);
-}
 
 .input-tool-btn.active {
   background: var(--bg-active);
@@ -15305,7 +15229,7 @@ html[data-theme="dark"] .input-expert-chip {
   max-height: 220px;
 }
 
-/* ================= 专家 / 连接器 Private Skills 展示 ================= */
+/* ================= 专家 Private Skills 展示 ================= */
 .expert-private-skills {
   display: flex;
   flex-direction: column;

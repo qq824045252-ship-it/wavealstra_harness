@@ -64,7 +64,6 @@ import {
   adbCandidatePaths,
   adbExecutableName,
   commandCodeAcpEnv,
-  connectorPlatformKey,
   devinDesktopBundledCli,
   npxFallbackPaths,
   npxProbeCommand,
@@ -626,7 +625,6 @@ async function main(): Promise<void> {
     assertEqual(npxFallbackPaths("win32"), ["C:\\Program Files\\nodejs\\npx.cmd", "C:\\Program Files (x86)\\nodejs\\npx.cmd"], "npx 回退路径（Windows）");
     assertEqual(npxFallbackPaths("linux"), ["/usr/bin/npx", "/usr/local/bin/npx"], "npx 回退路径（POSIX）");
 
-    assertEqual(connectorPlatformKey("win32"), "win32", "连接器清单平台键 = NodeJS platform 名");
     assertEqual(roamingAppDataDir("/home/u", "linux"), "", "POSIX 没有漫游目录（空串表示跳过）");
     assertEqual(roamingAppDataDir("/home/u", "win32", { APPDATA: "C:\\Roaming" } as NodeJS.ProcessEnv), "C:\\Roaming", "Windows 用 %APPDATA%");
     assertEqual(roamingAppDataDir("/home/u", "win32", {} as NodeJS.ProcessEnv), join("/home/u", "AppData", "Roaming"), "Windows 无 %APPDATA% 时回落 home");

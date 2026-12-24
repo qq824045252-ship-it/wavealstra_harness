@@ -351,8 +351,6 @@ export interface ModePresetDto {
   recommendedExpertIds?: string[];
   /** Optional hard candidate gate; Task selection is still the actual Expert choice. */
   expertPolicy?: import("./project-domain").ProjectSelectionPolicyDto;
-  /** Optional hard candidate gate for Task-active connectors. */
-  connectorPolicy?: import("./project-domain").ProjectSelectionPolicyDto;
 }
 
 /** Internal default marker for "no preset selected"; no factory Tag ships. */
@@ -380,7 +378,6 @@ export interface ModePolicyDto {
   suggestedPermissionMode?: "default" | "readonly" | "auto" | null;
   recommendedExpertIds: string[];
   expertPolicy?: import("./project-domain").ProjectSelectionPolicyDto;
-  connectorPolicy?: import("./project-domain").ProjectSelectionPolicyDto;
   scenes: ModeSceneChip[];
   /** 场景预设列表（当前无内置 Tag；仅保留用户自定义条目） */
   presets?: ModePresetDto[];

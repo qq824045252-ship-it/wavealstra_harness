@@ -26,7 +26,6 @@ import type { ModeSkillPolicy } from "@shared/agent-ipc";
 import type { ExternalAgentDescriptorDto } from "@shared/external-agent";
 import { isSkillVisibleForMode, sortSkillsByModePolicy } from "@shared/mode-access-filter";
 import { emptyModePolicy } from "@shared/mode-profile";
-import { activeConnectorChips } from "@/lib/connectorChips";
 import { taskHasActiveExecution } from "@/utils/taskFilters";
 import { canTriggerEnhance } from "@/features/prompt-enhance/policy";
 import { PromptEnhanceControl } from "@/features/prompt-enhance/PromptEnhanceControl";
@@ -56,7 +55,6 @@ import {
   IconCheck,
   IconChevronDown,
   IconGitBranch,
-  IconLink,
   IconList,
   IconPencil,
   IconPlus,
@@ -109,7 +107,6 @@ interface Props {
     attachments?: Attachment[],
     taskReferences?: TaskReference[],
     streamingBehavior?: "steer" | "followUp",
-    connectorIds?: string[],
     externalAgent?: ExternalAgentSelection,
     preparedTaskId?: string,
   ) => void;
@@ -123,13 +120,6 @@ interface Props {
 /** 输入框中展示的已加载技能（参考 MyBuddy skill tag） */
 type AttachedSkill = ComposerAttachedSkill;
 type AttachedMcp = ComposerAttachedMcp;
-
-interface AttachedConnector {
-  id: string;
-  name: string;
-  /** 安装时落盘的配套技能名，发送时尽量挂 /command */
-  skillNames: string[];
-}
 
 function toAttachedSkill(skill: Skill): AttachedSkill {
   const command = (skill.command || skill.name).trim();
@@ -228,6 +218,7 @@ export default function ChatInput({
   /** 任务级常驻 ACP Agent（选一次就一直用，直到手动切回）：存在时每轮自动路由并续接最近可恢复 run。 */
   const pinnedAgent = useAppStore((s) => {
     const taskId = s.activeTaskId;
+    if (taskId === DOTS_TASK_ID) return null;
     return (taskId ? s.tasks.find((t) => t.id === taskId)?.externalAgentPin : s.draft?.externalAgentPin) ?? null;
   });
   const setExternalAgentPin = useAppStore((s) => s.setExternalAgentPin);
@@ -327,21 +318,6 @@ export default function ChatInput({
   // F2：显式模型标记 + 复位「跟随场景建议」
   const modelExplicit = useAppStore((s) => isDots ? s.dotsModelId !== null : s.modelExplicit);
   const followSuggestedModel = useAppStore((s) => s.followSuggestedModel);
-  // Active 连接器为任务级 store 状态（随任务切换/持久到 task.connectorIds），
-  // 不再使用发送即清空的本地临时态。
-  const connectors = useAppStore((s) => s.connectors);
-  const activeConnectorIds = useAppStore((s) => s.activeConnectorIds);
-  const setActiveConnectors = useAppStore((s) => s.setActiveConnectors);
-  /** 当前任务 Active 连接器（任务级；随 setActiveTask/newTask 同步；停用连接器不显示为 active） */
-  const attachedConnectors: AttachedConnector[] = useMemo(
-    () =>
-      activeConnectorChips(connectors, activeConnectorIds).map((c) => ({
-        id: c.id,
-        name: c.name,
-        skillNames: c.installedSkillNames ?? [],
-      })),
-    [connectors, activeConnectorIds],
-  );
   const setModelReasoningPreference = useAppStore((s) => s.setModelReasoningPreference);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const settingsOpen = useAppStore((state) => state.settingsOpen);
@@ -420,7 +396,6 @@ export default function ChatInput({
     attachments.length > 0 ||
     attachedSkills.length > 0 ||
     attachedMcps.length > 0 ||
-    attachedConnectors.length > 0 ||
     refFiles.length > 0 ||
     refTasks.length > 0;
   const hasAttachChips =
@@ -428,7 +403,6 @@ export default function ChatInput({
     chatSelections.length > 0 ||
     attachedSkills.length > 0 ||
     attachedMcps.length > 0 ||
-    attachedConnectors.length > 0 ||
     attachments.length > 0 ||
     refFiles.length > 0 ||
     refTasks.length > 0 ||
@@ -915,7 +889,6 @@ export default function ChatInput({
       attachments.length === 0 &&
       attachedSkills.length === 0 &&
       attachedMcps.length === 0 &&
-      attachedConnectors.length === 0 &&
       refFiles.length === 0 &&
       refTasks.length === 0 &&
       chatSelections.length === 0
@@ -938,17 +911,6 @@ export default function ChatInput({
       .join(" ");
     // MCP 由运行时按配置挂载，不再往消息里拼无效的【使用 MCP：xxx】纯文本前缀。
     const mcpHint = "";
-    // 连接器：提示本轮可用的 CLI 通道 + 配套技能名
-    const connectorHint =
-      !effectiveExternalAgent && attachedConnectors.length > 0
-        ? `【使用连接器：${attachedConnectors
-            .map((c) =>
-              c.skillNames.length > 0
-                ? `${c.name}（技能：${c.skillNames.join("、")}）`
-                : c.name,
-            )
-            .join("；")}】`
-        : "";
     // 无 path 的引用文件：把内容写入 prompt（有 path 的走附件读盘）
     const fileBlocks = refFiles.filter((f) => !f.path?.trim()).map((f) => buildFileContentBlock(f));
     // 引用任务：对话/空间/文件清单和产出物内容都只作为 Agent 上下文注入，用户气泡只显示摘要。
@@ -963,7 +925,7 @@ export default function ChatInput({
     const taskReferences = refTasks.map(toTaskReference);
 
     let body = trimmed;
-    const prefixes = [skillPrefix, mcpHint, connectorHint]
+    const prefixes = [skillPrefix, mcpHint]
       .filter(Boolean)
       .join(trimmed.includes("\n") ? "\n" : " ");
     if (prefixes) {
@@ -975,9 +937,7 @@ export default function ChatInput({
           );
           return re.test(trimmed);
         });
-      const alreadyHasConnector =
-        attachedConnectors.length === 0 || trimmed.includes("【使用连接器：");
-      if (alreadyHasSkills && alreadyHasConnector) {
+      if (alreadyHasSkills) {
         body = trimmed;
       } else {
         body = [prefixes, trimmed].filter(Boolean).join(trimmed.includes("\n") ? "\n" : " ");
@@ -1087,8 +1047,6 @@ export default function ChatInput({
         allAttachments.length ? allAttachments : undefined,
         taskReferences.length ? taskReferences : undefined,
         streamingBehavior,
-        // 任务级 Active 连接器（发送后不清理：连接器随任务持续 active）
-        activeConnectorIds,
         effectiveExternalAgent
           ? { id: effectiveExternalAgent.id, name: effectiveExternalAgent.name, protocol: effectiveExternalAgent.protocol }
           : undefined,
@@ -1100,7 +1058,6 @@ export default function ChatInput({
         allAttachments.length ? allAttachments : undefined,
         taskReferences.length ? taskReferences : undefined,
         streamingBehavior,
-        activeConnectorIds,
         undefined,
         effectiveExternalAgent
           ? { id: effectiveExternalAgent.id, name: effectiveExternalAgent.name, protocol: effectiveExternalAgent.protocol }
@@ -1375,7 +1332,6 @@ export default function ChatInput({
             attachments.length > 0 ||
             attachedSkills.length > 0 ||
             attachedMcps.length > 0 ||
-            attachedConnectors.length > 0 ||
             refFiles.length > 0 ||
             refTasks.length > 0 ||
             chatSelections.length > 0
@@ -1453,32 +1409,6 @@ export default function ChatInput({
                   className="attach-chip-x"
                   aria-label={`移除 MCP ${m.name}`}
                   onClick={() => setAttachedMcps((prev) => prev.filter((x) => x.name !== m.name))}
-                >
-                  <IconX size={12} />
-                </button>
-              </span>
-            ))}
-            {attachedConnectors.map((c) => (
-              <span
-                key={c.id}
-                className="mcp-chip"
-                title={
-                  c.skillNames.length > 0
-                    ? `连接器 ${c.name} · 技能 ${c.skillNames.join("、")}`
-                    : `连接器 ${c.name}`
-                }
-              >
-                <span className="skill-chip-icon" aria-hidden>
-                  <IconLink size={13} />
-                </span>
-                <span className="skill-chip-name">{c.name}</span>
-                <button
-                  type="button"
-                  className="attach-chip-x"
-                  aria-label={`移除连接器 ${c.name}`}
-                  onClick={() =>
-                    setActiveConnectors(activeConnectorIds.filter((x) => x !== c.id))
-                  }
                 >
                   <IconX size={12} />
                 </button>
@@ -1572,7 +1502,6 @@ export default function ChatInput({
               ? "临时问一句…"
               : attachedSkills.length > 0 ||
                   attachedMcps.length > 0 ||
-                  attachedConnectors.length > 0 ||
                   attachments.length > 0 ||
                   refFiles.length > 0 ||
                   refTasks.length > 0 ||
@@ -1659,12 +1588,13 @@ export default function ChatInput({
                   attachRefTask(task);
                   setAddOpen(false);
                 }}
-                lockExecutor={acpLocked}
+                lockExecutor={acpLocked || isDots}
                 onSelectExpert={(expertId) => {
                   attachExpert(expertId);
                   setAddOpen(false);
                 }}
                 onSelectExternalAgent={(agent) => {
+                  if (isDots) return;
                   clearConsult();
                   // 选择即常驻：写入任务级 ACP
                   setExternalAgentPin({ id: agent.id, name: agent.name, pinnedAt: Date.now() });
@@ -1676,31 +1606,34 @@ export default function ChatInput({
               />
             )}
           </div>
-          <AcpAgentButton
-            open={acpMenuOpen}
-            onToggle={() => {
-              setModelOpen(false);
-              setWorkspaceOpen(false);
-              setStreamingModeOpen(false);
-              setAddOpen(false);
-              setAcpMenuOpen((v) => !v);
-            }}
-            onClose={() => setAcpMenuOpen(false)}
-            agents={acpAgents}
-            loading={acpCatalogLoading}
-            selectedId={pinnedAgent?.id ?? null}
-            locked={acpLocked}
-            disabled={btwActive || preparingWorktree}
-            onSelect={(agent) => {
-              clearConsult();
-              // 选择即常驻：直接写入任务级 ACP，取消单独的固定/解除固定操作
-              setExternalAgentPin({ id: agent.id, name: agent.name, pinnedAt: Date.now() });
-              // MyBuddy MCP chips currently belong to Pi runtime; do not imply they are mounted in ACP.
-              setAttachedMcps([]);
-              setAcpMenuOpen(false);
-              focusComposerAfterPopupClose();
-            }}
-          />
+          {!isDots && (
+            <AcpAgentButton
+              open={acpMenuOpen}
+              onToggle={() => {
+                setModelOpen(false);
+                setWorkspaceOpen(false);
+                setStreamingModeOpen(false);
+                setAddOpen(false);
+                setAcpMenuOpen((v) => !v);
+              }}
+              onClose={() => setAcpMenuOpen(false)}
+              agents={acpAgents}
+              loading={acpCatalogLoading}
+              selectedId={pinnedAgent?.id ?? null}
+              locked={acpLocked}
+              disabled={btwActive || preparingWorktree}
+              onSelect={(agent) => {
+                if (isDots) return;
+                clearConsult();
+                // 选择即常驻：直接写入任务级 ACP，取消单独的固定/解除固定操作
+                setExternalAgentPin({ id: agent.id, name: agent.name, pinnedAt: Date.now() });
+                // MyBuddy MCP chips currently belong to Pi runtime; do not imply they are mounted in ACP.
+                setAttachedMcps([]);
+                setAcpMenuOpen(false);
+                focusComposerAfterPopupClose();
+              }}
+            />
+          )}
           {!activeTaskId ? (
             <button
               type="button"
@@ -1923,7 +1856,6 @@ export default function ChatInput({
                     attachments.length === 0 &&
                     attachedSkills.length === 0 &&
                     attachedMcps.length === 0 &&
-                    attachedConnectors.length === 0 &&
                     refFiles.length === 0 &&
                     refTasks.length === 0 &&
                     chatSelections.length === 0)

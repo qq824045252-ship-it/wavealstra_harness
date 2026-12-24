@@ -73,7 +73,7 @@ Object.assign(window as unknown as { api: unknown }, {
         warnings: [],
         assembly,
         assemblyHash: "hash",
-        loadout: { skills: [], connectors: [], tools: [] },
+        loadout: { skills: [], tools: [] },
         mcpContext: { chars: 4200, tools: 5, servers: 2 },
       }),
     },
@@ -114,7 +114,6 @@ const skills = [
   { id: "cad-export", name: "cad-export", description: "导出 CAD 图纸", author: "", icon: "", installed: true, enabled: true, source: "manual" },
   { id: "dxf-inspect", name: "dxf-inspect", description: "检查 DXF 结构", author: "", icon: "", installed: true, enabled: true, source: "manual" },
   { id: "python-run", name: "python-run", description: "运行 Python 脚本", author: "", icon: "", installed: true, enabled: true, source: "manual" },
-  { id: "slack-send", name: "slack-send", description: "发送 Slack 消息", author: "", icon: "", installed: true, enabled: true, source: "connector:slack" },
 ];
 
 async function main(): Promise<void> {
@@ -157,10 +156,10 @@ async function main(): Promise<void> {
     const val = item.querySelector(".context-usage-popup-val")?.textContent?.trim() ?? "";
     rows.set(label, val);
   }
-  assert.equal(rows.size, 6, `弹窗必须有六类分类：${JSON.stringify([...rows])}`);
+  assert.equal(rows.size, 5, `弹窗必须有五类分类：${JSON.stringify([...rows])}`);
 
-  // 1) 六类都必须有数值：ACP 消息不能让装配/MCP 投影退化成「—」
-  for (const label of ["系统提示词", "工具及子智能体", "对话消息", "技能", "MCP", "连接器"]) {
+  // 1) 五类都必须有数值：ACP 消息不能让装配/MCP 投影退化成「—」
+  for (const label of ["系统提示词", "工具及子智能体", "对话消息", "技能", "MCP"]) {
     const value = rows.get(label);
     assert(value && value !== "—", `分类「${label}」必须是真实数值，实际「${value}」（全部：${JSON.stringify([...rows])}）`);
   }

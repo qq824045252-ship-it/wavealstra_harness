@@ -1,3 +1,4 @@
+import { DOTS_TASK_ID } from "../../../../../shared/dots";
 import { normalizeSingleExpertId } from "../../../../../shared/expert-id";
 import {
   DEFAULT_WELCOME_MODE,
@@ -18,7 +19,7 @@ export function hydrateExternalAgentHistory(
   isActive: () => boolean = alwaysActive,
 ): void {
   const { set, runtime } = storeContext;
-  if (!isActive()) return;
+  if (taskId === DOTS_TASK_ID || !isActive()) return;
   const now = Date.now();
   const previousRequest = runtime.externalHistoryHydrationRequests.get(taskId);
   // An inactive request cannot commit, so it must not throttle a replacement runtime.
@@ -119,7 +120,7 @@ export function hydrateTaskMetadataFromDb(
                   spaceSortOrder:
                     row.spaceSortOrder ?? task.spaceSortOrder ?? 0,
                   externalAgentPin:
-                    row.externalAgentPin ?? task.externalAgentPin,
+                    taskId === DOTS_TASK_ID ? undefined : row.externalAgentPin ?? task.externalAgentPin,
                   doneAckedAt: row.doneAckedAt ?? task.doneAckedAt ?? null,
                 }
               : task,

@@ -237,8 +237,6 @@ export function createRelatedTasksActions(
         activeModelId: spec.modelId ?? s.activeModelId,
         permissionMode: spec.permissionMode,
         fullAccessDuringRun: spec.permissionMode === "auto",
-        // 关联任务从零开始：不继承源任务/上一任务的 Active 连接器（安装 ≠ active）
-        activeConnectorIds: [],
         // F2：关联任务按「显式 > Tag > fallback」解析注入首条消息，但任务本身不置 explicit：
         // 首条消息后任务已有会话 → 后续消息沿用该任务上次生效值（重启兜底语义，与普通已有任务一致）；
         // 需要切换到当前 Tag/Mode 建议时使用「跟随场景建议」。
@@ -279,7 +277,7 @@ export function createRelatedTasksActions(
           })),
         },
       ];
-      get().sendMessage(promptText, undefined, taskRefs, undefined, undefined, {
+      get().sendMessage(promptText, undefined, taskRefs, undefined, {
         // 已解析场景（显式 > Tag 建议 > 回退链）直接作为 explicit 注入，与主进程解析等价
         modelId: spec.modelId,
         permissionMode: spec.permissionMode,

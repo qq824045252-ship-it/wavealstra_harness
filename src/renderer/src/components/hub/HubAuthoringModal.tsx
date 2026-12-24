@@ -29,7 +29,6 @@ export function HubAuthoringModal(props: Props): React.JSX.Element {
   const [negative, setNegative] = useState("");
   const [skillIds, setSkillIds] = useState<string[]>([]);
   const [mcpIds, setMcpIds] = useState<string[]>([]);
-  const [connectorIds, setConnectorIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState("");
@@ -49,7 +48,7 @@ export function HubAuthoringModal(props: Props): React.JSX.Element {
     void Promise.resolve().then(() => agentApi().getExpertDetail(props.expertId!)).then((value) => {
       if (cancelled) return;
       setDetail(value); setName(value.name); setDescription(value.description); setInstructions(value.instructions);
-      setSkillIds(value.skills ?? []); setMcpIds(value.mcpIds); setConnectorIds(value.connectorIds);
+      setSkillIds(value.skills ?? []); setMcpIds(value.mcpIds);
     }).catch((err) => { if (!cancelled) setError(String(err)); }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [mode, props.expertId]);
@@ -98,7 +97,7 @@ export function HubAuthoringModal(props: Props): React.JSX.Element {
         if (!result) throw new Error("Authoring API 未返回结果");
         await onCreated(`已创建「${result.skill.name}」，默认停用 · ${result.validation.evalCount} 个 eval case`, result.skill as Skill);
       } else {
-        const fields = { name: name.trim(), description: description.trim(), instructions: instructions.trim(), skillIds, mcpIds, connectorIds };
+        const fields = { name: name.trim(), description: description.trim(), instructions: instructions.trim(), skillIds, mcpIds };
         const expert = committedExpert.current ?? (editing && detail
           ? await agentApi().updateExpert({ ...fields, id: detail.id, expectedRevision: detail.revision })
           : (await agentApi().authorExpert(fields)).expert);
@@ -119,7 +118,7 @@ export function HubAuthoringModal(props: Props): React.JSX.Element {
         <label className="expert-editor-field"><span className="mcp-auth-hint">{mode === "expert" ? "专家名称" : "Name"} *</span><input className="mcp-auth-input" value={name} disabled={fieldsLocked} onChange={(e) => setName(e.target.value)} /></label>
         <label className="expert-editor-field"><span className="mcp-auth-hint">{mode === "expert" ? "专家定位" : "Intent"} *</span><textarea className="mcp-auth-input" rows={2} value={description} disabled={fieldsLocked} onChange={(e) => setDescription(e.target.value)} /></label>
         <label className="expert-editor-field"><span className="mcp-auth-hint">{mode === "expert" ? "角色说明" : "Workflow / Boundary / Output Contract"} *</span><textarea className="mcp-auth-input" rows={8} value={instructions} disabled={fieldsLocked} onChange={(e) => setInstructions(e.target.value)} placeholder="职责、工作方式、判断原则、输出要求…" /></label>
-        {mode === "skill" ? <><label className="expert-editor-field"><span className="mcp-auth-hint">Trigger Evals</span><textarea className="mcp-auth-input" rows={3} value={positive} onChange={(e) => setPositive(e.target.value)} /></label><label className="expert-editor-field"><span className="mcp-auth-hint">Boundary Evals</span><textarea className="mcp-auth-input" rows={3} value={negative} onChange={(e) => setNegative(e.target.value)} /></label></> : <ExpertCapabilityFields skills={props.skills} skillIds={skillIds} mcpIds={mcpIds} connectorIds={connectorIds} onSkills={setSkillIds} onMcp={setMcpIds} onConnectors={setConnectorIds} disabled={fieldsLocked} />}
+        {mode === "skill" ? <><label className="expert-editor-field"><span className="mcp-auth-hint">Trigger Evals</span><textarea className="mcp-auth-input" rows={3} value={positive} onChange={(e) => setPositive(e.target.value)} /></label><label className="expert-editor-field"><span className="mcp-auth-hint">Boundary Evals</span><textarea className="mcp-auth-input" rows={3} value={negative} onChange={(e) => setNegative(e.target.value)} /></label></> : <ExpertCapabilityFields skills={props.skills} skillIds={skillIds} mcpIds={mcpIds} onSkills={setSkillIds} onMcp={setMcpIds} disabled={fieldsLocked} />}
       </>}
       {error && <div className="mcp-auth-error" role="alert">{error}</div>}
       <div className="mcp-auth-actions"><button type="button" className="btn primary" disabled={!canSubmit} onClick={() => void submit()}>{busy ? "保存中…" : committedExpert.current ? "重试后续操作" : editing ? "保存专家模板" : "创建"}</button><button type="button" className="btn" disabled={busy || generating} onClick={onClose}>取消</button></div>

@@ -476,7 +476,7 @@ export class SkillAuthoringService {
       const pluginDir = join(stage, ".codebuddy-plugin");
       ensureDir(pluginDir);
       writeFileSync(join(pluginDir, "plugin.json"), JSON.stringify({ id, name: id, displayName: { zh: name, en: name },
-        description, version: "1.0.0", mcpIds: [...new Set(input.mcpIds ?? [])], connectorIds: [...new Set(input.connectorIds ?? [])] }, null, 2), "utf-8");
+        description, version: "1.0.0", mcpIds: [...new Set(input.mcpIds ?? [])] }, null, 2), "utf-8");
       const skillsRoot = join(stage, "skills");
       ensureDir(skillsRoot);
       for (const sourceDirRaw of skillSourceDirs) {

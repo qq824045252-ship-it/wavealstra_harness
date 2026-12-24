@@ -83,7 +83,7 @@ function key(kind: AgentLoadoutCapabilityKind, id: string): string {
   return `${kind}:${id.toLowerCase()}`;
 }
 
-/** Observational only. Never changes Expert/Skill/Connector/MCP configuration. */
+/** Observational only. Never changes Expert/Skill/MCP configuration. */
 export class AgentLoadoutObservationService {
   constructor(private readonly db: AppDatabase) {}
 

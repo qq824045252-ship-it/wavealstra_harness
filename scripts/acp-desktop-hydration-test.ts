@@ -14,6 +14,7 @@
  *  5. 拿不到 history 时不抛错、不产生假消息
  */
 import assert from "node:assert/strict";
+import { DOTS_TASK_ID } from "../src/shared/dots";
 import { minimalTask, prepareTestEnv } from "./test-store-harness";
 import { historyMessageToChatMessage, hydrateExternalAgentHistory, useAppStore } from "../src/renderer/src/store/appStore";
 import {
@@ -308,6 +309,52 @@ async function main(): Promise<void> {
     "hydrateExternalAgentHistory 补历史时不得打乱已有 Durable 顺序",
   );
   ok("Durable + ACP 混排保持 Durable 相对顺序且 ACP 插入正确时间槽位");
+
+  // ---------- 10. Dots 会话禁止 ACP：历史、pin、发送都不得进外部 Agent ----------
+  seed(DOTS_TASK_ID, []);
+  const dotsHistory = {
+    taskId: DOTS_TASK_ID,
+    messages: [
+      { id: "acp-dots-u", role: "user", text: "旧 ACP 提问", createdAt: 300, externalAgentUser: { runId: "run-dots", agentId: "sourceharness" } },
+      { id: "acp-dots-a", role: "assistant", text: "旧 ACP 回复", createdAt: 301, externalAgent: { id: "sourceharness", name: "SourceHarness", protocol: "acp", runId: "run-dots" } },
+    ],
+  };
+  historyPayload = dotsHistory;
+  historyCalls = 0;
+  hydrateExternalAgentHistory(DOTS_TASK_ID);
+  await settle();
+  assert.equal(historyCalls, 0, "Dots 不得补 ACP 历史");
+  assert.deepEqual(taskOf(DOTS_TASK_ID)!.messages, [], "Dots 不得出现 ACP 历史消息");
+  mergeExternalAgentHistoryMessages(context, DOTS_TASK_ID, dotsHistory.messages as never);
+  assert.deepEqual(taskOf(DOTS_TASK_ID)!.messages, [], "Dots 合并 ACP 历史必须被忽略");
+  ok("Dots 会话不补、不合并 ACP 历史");
+
+  const pinWrites: unknown[] = [];
+  api.db.upsertTask = async (task: unknown) => { pinWrites.push(task); };
+  useAppStore.setState({ activeTaskId: DOTS_TASK_ID });
+  useAppStore.getState().setExternalAgentPin({ id: "sourceharness", name: "SourceHarness", pinnedAt: 1 } as never);
+  assert.equal(taskOf(DOTS_TASK_ID)!.externalAgentPin, undefined, "Dots 不能被 pin 到 ACP");
+  assert.deepEqual(pinWrites, [], "Dots 不得写入 externalAgentPin");
+  ok("Dots 禁止绑定 ACP 执行器");
+
+  let externalPromptCalls = 0, agentPromptCalls = 0;
+  const upserts: Array<Record<string, unknown>> = [];
+  api.db.upsertTask = async (task: Record<string, unknown>) => { upserts.push(task); };
+  api.db.listTasks = async () => [];
+  api.externalAgent = { prompt: async () => { externalPromptCalls += 1; return { runId: "bad" }; } };
+  api.agent.prompt = async () => { agentPromptCalls += 1; return { queued: true, receipt: { taskId: DOTS_TASK_ID, operationId: "op", submissionId: 1, status: "placed" } }; };
+  useAppStore.setState((state) => ({
+    activeTaskId: DOTS_TASK_ID,
+    tasks: state.tasks.map((task) => task.id === DOTS_TASK_ID
+      ? { ...task, externalAgentPin: { id: "sourceharness", name: "SourceHarness", pinnedAt: 1 }, messages: [], spaceId: undefined, welcomeMode: "general", modePresetId: "native" } as never
+      : task),
+  }));
+  await useAppStore.getState().sendMessage("Dots 测试消息");
+  await settle();
+  assert.equal(externalPromptCalls, 0, "Dots 禁止调用 ACP prompt");
+  assert.equal(agentPromptCalls, 1, "Dots 消息必须走内置 Pi Durable");
+  assert(upserts.every((row) => row.externalAgentPin === null), "Dots upsert 必须清空 externalAgentPin");
+  ok("Dots 发送消息强制走内置执行器，残留 ACP pin 也被忽略");
 
   console.log(`\ndesktop ACP hydration: PASS (${passed} checks)`);
 }

@@ -173,20 +173,8 @@ export const AgentIpc = {
   setExpertEnabled: "agent:setExpertEnabled",
   /** 会话中途切换/解除专家（人设热替换，下一轮生效） */
   switchExpert: "agent:switchExpert",
-  /** 连接器：列表 / 安装（配套技能+注册）/ 卸载 / 删市场 */
-  listConnectors: "agent:listConnectors",
   /** 只读枚举已安装专家的 Private Skills 详情（名称/描述，来自专家私有目录，不进入全局中心） */
   listExpertPrivateSkills: "agent:listExpertPrivateSkills",
-  installConnector: "agent:installConnector",
-  importConnectorByPath: "agent:importConnectorByPath",
-  importConnectorZip: "agent:importConnectorZip",
-  uninstallConnector: "agent:uninstallConnector",
-  /** 启用/停用已安装连接器（停用 = 私有技能不再进入候选装配；安装不等于 active） */
-  setConnectorEnabled: "agent:setConnectorEnabled",
-  /** F3：任务级 Active Connector 持久化（settings.json 可扩展字段，无新 DB schema） */
-  setTaskConnectorIds: "agent:setTaskConnectorIds",
-  clearTaskConnectorIds: "agent:clearTaskConnectorIds",
-  deleteMarketConnector: "agent:deleteMarketConnector",
   reloadModels: "agent:reloadModels",
   getModelsPath: "agent:getModelsPath",
   getModelsConfig: "agent:getModelsConfig",
@@ -644,8 +632,6 @@ export interface AssembleModePreviewRequest {
   projectId?: string | null;
   /** 选中场景预设（场景模式）；缺省 = base policy 预览 */
   modePresetId?: string | null;
-  /** 预览当前激活的连接器 id（其 Private Skills 进入候选技能集，与真实 Session 一致） */
-  connectorIds?: string[];
   /** 项目根 cwd（与 createSession 同源；缺省 = process.cwd()） */
   cwd?: string;
   /** 预览/重装配会话是否具备 library_* 工具（BTW 重装配传 false，文案不提示不存在的工具） */
@@ -800,8 +786,6 @@ export interface AgentPromptRequest {
   expertId?: string;
   /** 选中场景预设（场景模式）；仅在新建会话时生效，已有会话不热切 */
   modePresetId?: string | null;
-  /** 当前会话激活的连接器 id（其 Private Skills 进入候选技能集；新建会话时生效） */
-  connectorIds?: string[];
 }
 
 export interface AgentSubmissionReceipt {
@@ -872,8 +856,6 @@ export interface AgentRegenerateRequest {
   permissionMode?: PermissionMode;
   welcomeMode?: WelcomeMode;
   spaceId?: string;
-  /** 任务级 Active 连接器（重建会话时回传，其 Private Skills 重新进入候选装配） */
-  connectorIds?: string[];
   /**
    * @deprecated P0 任务目录隔离：执行目录由主进程按 taskId 解析（canonical task root），
    * 主进程忽略本字段。保留仅为兼容旧调用方，确认清理后删除。
@@ -927,7 +909,7 @@ export interface CapabilityPolicyNoticeDto {
    * user or current Tag explicitly requested. Background Skill/MCP filtering
    * is explained by Runtime Context Inspector instead of producing banners.
    */
-  kind: "expert" | "connector" | "mcp";
+  kind: "expert" | "mcp";
   id: string;
   reason: string;
   source?: import("./runtime-policy").CapabilityPolicySource;
@@ -1223,7 +1205,7 @@ export interface SkillDto {
   builtin?: boolean;
   command?: string;
   filePath?: string;
-  /** 来源标记：manual=本地导入 | builtin-market | local-market | connector:<id> | memory-learned */
+  /** 来源标记：manual=本地导入 | builtin-market | local-market | memory-learned */
   source?: string;
 }
 
@@ -1399,7 +1381,6 @@ export interface ExpertAuthoringCreateRequest {
   /** Installed Skill ids copied into the Expert package as Private Skills. */
   skillIds?: string[];
   mcpIds?: string[];
-  connectorIds?: string[];
 }
 
 export interface ExpertAuthoringCreateResult {
@@ -1440,7 +1421,6 @@ export interface ExpertDto {
   /** 专家包自带 Private Skills 目录名列表（~/.mybuddy/plugins/experts/<id>/skills/ 下，不进入全局 Skill Center） */
   skills?: string[];
   mcpIds?: string[];
-  connectorIds?: string[];
 }
 
 /** 市场中的专家（只读源；安装=复制到 ~/.mybuddy/plugins/experts/） */
@@ -1449,28 +1429,6 @@ export interface MarketExpertDto extends Omit<ExpertDto, "installed" | "enabled"
 }
 
 
-/** 连接器（本地市场：CLI 通道 + 配套技能） */
-export interface LocalConnectorDto {
-  id: string;
-  name: string;
-  description: string;
-  type?: string;
-  version?: string;
-  examples?: string[];
-  /** 当前平台的 CLI 安装命令 */
-  initCommand?: string;
-  versionCheckCommand?: string;
-  iconPath?: string;
-  skillCount: number;
-  installedSkillNames: string[];
-  installed: boolean;
-  /** 用户启用状态（安装默认 true；停用 = 私有技能不进入候选装配，安装 ≠ active） */
-  enabled?: boolean;
-  /** cli.json 声明了 auth 能力（本应用不执行 CLI，仅信息展示；active 判定不依赖它） */
-  requiresAuth?: boolean;
-  installedAt?: number;
-  sourcePath: string;
-}
 
 /** 专家 Private Skills 只读详情（~/.mybuddy/plugins/experts/<id>/skills/ 下，不进入全局 Skill Center） */
 export interface PrivateSkillDto {
@@ -1615,11 +1573,6 @@ export interface AppSettingsDto {
   shellInactivityMs?: number;
   /** Interactive terminal preference, independent of Pi's Bash shellPath. */
   terminalShellPath?: string;
-  /**
-   * 任务级 Active Connector 持久化（无新 DB schema，复用 settings.json 可扩展字段）。
-   * taskId → 激活连接器 id 列表；删除任务时由 clearTaskConnectorIds 清理。
-   */
-  taskConnectorIds?: Record<string, string[]>;
   /**
    * 上下文压缩触发比例（0.1–0.9，默认 0.8）：
    * 会话上下文达到「模型窗口 × 该比例」时自动压缩。按当前会话模型窗口动态计算。
@@ -1954,8 +1907,6 @@ export interface CronJobDto extends CronExecutionSettings {
   expertId?: string;
   /** 优先使用的已安装技能 id 列表 */
   skillIds?: string[];
-  /** 已授权连接器 id（免确认意图；执行时注入可用技能提示） */
-  connectorIds?: string[];
   /** 生效起始（含当日 00:00，ms）；缺省 = 立即生效 */
   effectiveFrom?: number;
   /** 生效结束（含当日 23:59:59，ms）；缺省 = 始终有效 */

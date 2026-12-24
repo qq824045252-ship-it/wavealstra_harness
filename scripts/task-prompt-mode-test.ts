@@ -23,7 +23,7 @@ async function main(): Promise<void> {
         ...(mode === "general" ? {} : { sessionFile: "existing-pi.jsonl", messages: [{ id: "prior", role: "user", text: "first message", blocks: [] }] }) }],
       activeTaskId: "bound-task", welcomeMode: globalMode, modePresetId: "native", activeModelId: "fixture/model",
       models: [], modelExplicit: false, permissionMode: "auto", permissionExplicit: false, draft: null,
-      chatSelections: [], activeConnectorIds: [], pendingRefTask: null,
+      chatSelections: [], pendingRefTask: null,
     });
   };
   for (const [taskMode, globalMode] of [["general", "coding"], ["coding", "general"], ["working", "general"]] as const) {
@@ -114,7 +114,7 @@ async function main(): Promise<void> {
 
   seed("coding", "coding");
   const review = (taskId: string) => Promise.resolve(useAppStore.getState().sendMessage("Review invoice.ts:12",
-    undefined, undefined, "followUp", undefined, undefined, undefined, undefined, taskId));
+    undefined, undefined, "followUp", undefined, undefined, undefined, taskId));
   await assert.rejects(review("other-task"), /任务已经切换/);
   assert.equal(task().botPendingSubmissions, undefined);
 

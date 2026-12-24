@@ -491,6 +491,7 @@ export class AppDatabase {
       this.ensureBlueprintTables();
       this.ensureMemoryKernelTables();
       this.dropLegacyMemoryStorage();
+      this.dropLegacyConnectorStorage();
       this.dropLegacyProjectMemoryTables();
       this.ensureAgentLoadoutTables();
       this.ensureConversationBranchTables();
@@ -708,6 +709,21 @@ export class AppDatabase {
     );
     if (soulColumns.has("memory_digest")) {
       this.db.exec("ALTER TABLE soul DROP COLUMN memory_digest");
+    }
+  }
+
+  /** Retired connector storage is deleted; no runtime path reads or writes it anymore. */
+  private dropLegacyConnectorStorage(): void {
+    if (this.tableExists("project_connector_policy")) this.db.exec("DROP TABLE project_connector_policy");
+    for (const [table, column] of [
+      ["cron_jobs", "connector_ids_json"],
+      ["bot_expert_versions", "allowed_connector_ids_json"],
+    ] as const) {
+      if (!this.tableExists(table)) continue;
+      const columns = new Set(
+        (this.db.pragma(`table_info(${table})`) as Array<{ name: string }>).map((item) => item.name),
+      );
+      if (columns.has(column)) this.db.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
     }
   }
 
@@ -2150,14 +2166,6 @@ export class AppDatabase {
         FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
       );
 
-      CREATE TABLE IF NOT EXISTS project_connector_policy (
-        project_id TEXT PRIMARY KEY,
-        allow_json TEXT NOT NULL DEFAULT '[]',
-        deny_json TEXT NOT NULL DEFAULT '[]',
-        recommended_json TEXT NOT NULL DEFAULT '[]',
-        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
-      );
-
       CREATE TABLE IF NOT EXISTS project_mcp_policy (
         project_id TEXT PRIMARY KEY,
         mode TEXT NOT NULL DEFAULT 'hard',
@@ -2564,7 +2572,7 @@ export class AppDatabase {
       this.db.exec("ALTER TABLE cad_models ADD COLUMN features_json TEXT NOT NULL DEFAULT '[]'");
     }
 
-    // 自动化任务扩展字段（权限/模型/专家/技能/连接器/生效区间）
+    // 自动化任务扩展字段（权限/模型/专家/技能/生效区间）
     const cronColumns = this.db.pragma("table_info(cron_jobs)") as Array<{ name: string }>;
     const cronColumnNames = new Set(cronColumns.map((column) => column.name));
     if (!cronColumnNames.has("permission_mode")) {
@@ -2578,9 +2586,6 @@ export class AppDatabase {
     }
     if (!cronColumnNames.has("skill_ids_json")) {
       this.db.exec("ALTER TABLE cron_jobs ADD COLUMN skill_ids_json TEXT NOT NULL DEFAULT '[]'");
-    }
-    if (!cronColumnNames.has("connector_ids_json")) {
-      this.db.exec("ALTER TABLE cron_jobs ADD COLUMN connector_ids_json TEXT NOT NULL DEFAULT '[]'");
     }
     if (!cronColumnNames.has("effective_from")) {
       this.db.exec("ALTER TABLE cron_jobs ADD COLUMN effective_from INTEGER");
@@ -4160,12 +4165,12 @@ export class AppDatabase {
         `INSERT INTO cron_jobs (
            id, name, prompt, schedule_type, schedule_expr, timezone,
            space_id, cwd, enabled, created_at, updated_at, last_run_at,
-           permission_mode, welcome_mode, model_id, expert_id, skill_ids_json, connector_ids_json,
+           permission_mode, welcome_mode, model_id, expert_id, skill_ids_json,
            effective_from, effective_to, project_id, execution_json
          ) VALUES (
            @id, @name, @prompt, @scheduleType, @scheduleExpr, @timezone,
            @spaceId, @cwd, @enabled, @createdAt, @updatedAt, @lastRunAt,
-           @permissionMode, @welcomeMode, @modelId, @expertId, @skillIdsJson, @connectorIdsJson,
+           @permissionMode, @welcomeMode, @modelId, @expertId, @skillIdsJson,
            @effectiveFrom, @effectiveTo, @projectId, @executionJson
          )
          ON CONFLICT(id) DO UPDATE SET
@@ -4176,7 +4181,6 @@ export class AppDatabase {
            permission_mode=excluded.permission_mode, welcome_mode=excluded.welcome_mode,
            model_id=excluded.model_id,
            expert_id=excluded.expert_id, skill_ids_json=excluded.skill_ids_json,
-           connector_ids_json=excluded.connector_ids_json,
            effective_from=excluded.effective_from, effective_to=excluded.effective_to,
            project_id=excluded.project_id, execution_json=excluded.execution_json`,
       )
@@ -4198,7 +4202,6 @@ export class AppDatabase {
         modelId: job.modelId ?? null,
         expertId: job.expertId ?? null,
         skillIdsJson: JSON.stringify(job.skillIds ?? []),
-        connectorIdsJson: JSON.stringify(job.connectorIds ?? []),
         effectiveFrom: job.effectiveFrom ?? null,
         effectiveTo: job.effectiveTo ?? null,
         projectId: job.projectId ?? null,
@@ -4428,7 +4431,6 @@ export class AppDatabase {
       modelId: (r.model_id as string | null) ?? undefined,
       expertId: (r.expert_id as string | null) ?? undefined,
       skillIds: parseCronStringArray(r.skill_ids_json),
-      connectorIds: parseCronStringArray(r.connector_ids_json),
       effectiveFrom: r.effective_from != null ? Number(r.effective_from) : undefined,
       effectiveTo: r.effective_to != null ? Number(r.effective_to) : undefined,
       projectId: (r.project_id as string | null) ?? undefined,

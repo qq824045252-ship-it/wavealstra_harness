@@ -1387,7 +1387,7 @@ export default function ModesTab(): React.JSX.Element {
       return;
     }
     try {
-      // P3-1：预览携带当前编辑的 Tag/preset + 当前任务上下文（cwd/专家/连接器），
+      // P3-1：预览携带当前编辑的 Tag/preset + 当前任务上下文（cwd/专家），
       // 与真实 createSession 尽量同源；设置页无任务时至少带 modePresetId。
       const activeTaskId = useAppStore.getState().activeTaskId;
       const activeTask = activeTaskId
@@ -1397,7 +1397,6 @@ export default function ModesTab(): React.JSX.Element {
         welcomeMode: mode,
         modePresetId: selectedPreset?.id ?? selectedPresetId,
         expertId: activeTask?.expertId ?? null,
-        connectorIds: activeTask?.connectorIds,
         cwd: activeTask?.cwd,
       });
       if (!t) throw new Error("预览失败");

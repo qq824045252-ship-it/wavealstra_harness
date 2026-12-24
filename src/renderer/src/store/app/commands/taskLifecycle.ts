@@ -88,7 +88,6 @@ export function createTaskLifecycleActions(
           console.warn("[deleteTask] browser.close failed", err);
         }
       }
-      // F3：taskConnectorIds 随任务保留至真正 purge —— delete = 回收站，restore 需恢复连接器配置；
       // 主进程 TaskExecutionWorkspaceLifecycle.purge 会在永久删除时清理对应 settings key。
       // projection 是 renderer 侧缓存：UI 隐藏即可；数据仍在 Domain 供恢复
       get().clearArtifactTask(id);

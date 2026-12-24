@@ -1,8 +1,8 @@
 {
   "scope": "src/main/**",
-  "mainRegistrations": 456,
-  "allRegistrations": 478,
-  "uniqueChannels": 456,
+  "mainRegistrations": 447,
+  "allRegistrations": 469,
+  "uniqueChannels": 447,
   "channels": [
     "agent:abort",
     "agent:abortCompaction",
@@ -16,9 +16,7 @@
     "agent:cancelExpertAuthoring",
     "agent:clearRuntimeAudit",
     "agent:clearRuntimeContextSnapshots",
-    "agent:clearTaskConnectorIds",
     "agent:compact",
-    "agent:deleteMarketConnector",
     "agent:deleteMarketExpert",
     "agent:deleteMarketSkill",
     "agent:deleteUserMessage",
@@ -43,12 +41,9 @@
     "agent:getSubagentConfig",
     "agent:getTaskExpertBinding",
     "agent:getWebSearchConfig",
-    "agent:importConnectorByPath",
-    "agent:importConnectorZip",
     "agent:importExpertZip",
     "agent:importUserFont",
     "agent:inspectRuntimeContext",
-    "agent:installConnector",
     "agent:installExpert",
     "agent:installExpertByPath",
     "agent:installSkill",
@@ -56,7 +51,6 @@
     "agent:listAgentLoadoutObservations",
     "agent:listBackups",
     "agent:listBuiltinVideoJobs",
-    "agent:listConnectors",
     "agent:listCredentials",
     "agent:listExpertPrivateSkills",
     "agent:listExperts",
@@ -100,19 +94,16 @@
     "agent:saveTaskExpertBinding",
     "agent:saveWebSearchConfig",
     "agent:selectModePreset",
-    "agent:setConnectorEnabled",
     "agent:setExpertEnabled",
     "agent:setPermissionMode",
     "agent:setProviderEnabled",
     "agent:setSkillEnabled",
-    "agent:setTaskConnectorIds",
     "agent:startRuntimeRequirement",
     "agent:stopConsultWorker",
     "agent:stopRuntimeRequirement",
     "agent:submissionStatus",
     "agent:switchExpert",
     "agent:testBuiltinCapability",
-    "agent:uninstallConnector",
     "agent:uninstallExpert",
     "agent:uninstallSkill",
     "agent:updateAppSettings",
@@ -478,7 +469,7 @@
       {
         "channel": "artifact-domain:get",
         "entries": [
-          "src/main/index.ts:2625",
+          "src/main/index.ts:2595",
           "scripts/wave5-real-open-e2e.ts:273"
         ],
         "foreign": [
@@ -488,7 +479,7 @@
       {
         "channel": "artifact-domain:list",
         "entries": [
-          "src/main/index.ts:2629",
+          "src/main/index.ts:2599",
           "scripts/wave5-real-open-e2e.ts:269"
         ],
         "foreign": [
@@ -498,7 +489,7 @@
       {
         "channel": "artifact-domain:snapshot",
         "entries": [
-          "src/main/index.ts:2633",
+          "src/main/index.ts:2603",
           "scripts/wave5-real-open-e2e.ts:266"
         ],
         "foreign": [
@@ -508,7 +499,7 @@
       {
         "channel": "artifact-domain:register",
         "entries": [
-          "src/main/index.ts:2644",
+          "src/main/index.ts:2614",
           "scripts/wave5-real-open-e2e.ts:265"
         ],
         "foreign": [
@@ -518,7 +509,7 @@
       {
         "channel": "artifact-domain:readContent",
         "entries": [
-          "src/main/index.ts:2648",
+          "src/main/index.ts:2618",
           "scripts/wave5-real-open-e2e.ts:261"
         ],
         "foreign": [
@@ -528,7 +519,7 @@
       {
         "channel": "artifact-domain:removeTask",
         "entries": [
-          "src/main/index.ts:2653",
+          "src/main/index.ts:2623",
           "scripts/wave5-real-open-e2e.ts:276"
         ],
         "foreign": [
@@ -538,7 +529,7 @@
       {
         "channel": "artifact-domain:remove",
         "entries": [
-          "src/main/index.ts:2657",
+          "src/main/index.ts:2627",
           "scripts/wave5-real-open-e2e.ts:279"
         ],
         "foreign": [
@@ -570,7 +561,7 @@
       {
         "channel": "agent:getAppSettings",
         "entries": [
-          "src/main/index.ts:1968",
+          "src/main/index.ts:1938",
           "scripts/browser-stop-ui-electron-test.ts:39"
         ],
         "foreign": [
@@ -580,7 +571,7 @@
       {
         "channel": "agent:loadTaskHistory",
         "entries": [
-          "src/main/index.ts:2076",
+          "src/main/index.ts:2046",
           "scripts/browser-stop-ui-electron-test.ts:41"
         ],
         "foreign": [
@@ -590,7 +581,7 @@
       {
         "channel": "agent:getModeProfile",
         "entries": [
-          "src/main/index.ts:2129",
+          "src/main/index.ts:2099",
           "scripts/browser-stop-ui-electron-test.ts:38"
         ],
         "foreign": [

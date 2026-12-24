@@ -175,7 +175,6 @@ async function main(): Promise<void> {
     tasks: [taskA, taskB],
     spaces: [],
     experts: [],
-    connectors: [],
     notificationMessageTarget: undefined,
     answerRuleTurnTarget: undefined,
     chatLatestTarget: undefined,

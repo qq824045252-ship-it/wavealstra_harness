@@ -21,9 +21,7 @@ export interface RuntimeContextPolicyInput {
   projectContext?: ResolvedProjectContext | null;
   preset?: ModePresetDto | null;
   expertId?: string | null;
-  connectorIds?: string[];
   expertGloballyEnabled?: boolean;
-  connectorGloballyEnabled?: Record<string, boolean>;
 }
 
 /**
@@ -37,7 +35,6 @@ export interface ResolvedRuntimeContextPolicy {
   runtimePolicy: ResolvedRuntimePolicy;
   effectiveProfile: ModeProfileDto;
   expertDecision: ResolvedCapabilityDto | null;
-  connectorDecisions: ResolvedCapabilityDto[];
   skillPolicySources: SourcedSkillPolicy[];
   mcpPolicySources: SourcedMcpPolicy[];
 }
@@ -61,19 +58,10 @@ export function resolveRuntimeContextPolicy(
         { source: "tag", sourceId: input.preset?.id, policy: input.preset?.expertPolicy },
       ], { globallyEnabled: input.expertGloballyEnabled })
     : null;
-  const connectorDecisions = (input.connectorIds ?? []).map((id) =>
-    resolveSelectionCapability(id, "connector", [
-      { source: "mode", sourceId: input.welcomeMode, policy: input.profile.policy.connectorPolicy },
-      { source: "project", sourceId: input.projectContext?.sourceId, policy: input.projectContext?.policies.connector },
-      { source: "tag", sourceId: input.preset?.id, policy: input.preset?.connectorPolicy },
-    ], { globallyEnabled: input.connectorGloballyEnabled?.[id] }),
-  );
-
   return {
     runtimePolicy,
     effectiveProfile: withEffectiveModePolicy(input.profile, effective),
     expertDecision,
-    connectorDecisions,
     skillPolicySources: [
       { source: "mode", sourceId: input.welcomeMode, policy: input.profile.policy.skillPolicy },
       { source: "project", sourceId: input.projectContext?.sourceId, policy: input.projectContext?.policies.skill },

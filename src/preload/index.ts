@@ -124,7 +124,6 @@ import {
   type ExpertAuthoringCreateResult,
   type ExpertAuthoringDraft,
   type ExpertAuthoringGenerateRequest,
-  type LocalConnectorDto,
   type PrivateSkillDto,
   type CronJobDto,
   type CronRunDto,
@@ -474,24 +473,6 @@ const api = {
       ipcRenderer.invoke(AgentIpc.setExpertEnabled, id, enabled),
     switchExpert: (req: AgentSwitchExpertRequest): Promise<void> =>
       ipcRenderer.invoke(AgentIpc.switchExpert, req),
-    listConnectors: (): Promise<LocalConnectorDto[]> =>
-      ipcRenderer.invoke(AgentIpc.listConnectors),
-    installConnector: (id: string): Promise<string[]> =>
-      ipcRenderer.invoke(AgentIpc.installConnector, id),
-    importConnectorByPath: (path: string): Promise<LocalConnectorDto> =>
-      ipcRenderer.invoke(AgentIpc.importConnectorByPath, path),
-    importConnectorZip: (zipPath: string): Promise<LocalConnectorDto> =>
-      ipcRenderer.invoke(AgentIpc.importConnectorZip, zipPath),
-    setConnectorEnabled: (id: string, enabled: boolean): Promise<void> =>
-      ipcRenderer.invoke(AgentIpc.setConnectorEnabled, id, enabled),
-    setTaskConnectorIds: (taskId: string, ids: string[]): Promise<void> =>
-      ipcRenderer.invoke(AgentIpc.setTaskConnectorIds, taskId, ids),
-    clearTaskConnectorIds: (taskId: string): Promise<void> =>
-      ipcRenderer.invoke(AgentIpc.clearTaskConnectorIds, taskId),
-    uninstallConnector: (id: string): Promise<void> =>
-      ipcRenderer.invoke(AgentIpc.uninstallConnector, id),
-    deleteMarketConnector: (id: string): Promise<void> =>
-      ipcRenderer.invoke(AgentIpc.deleteMarketConnector, id),
     reloadModels: (providerId?: string): Promise<ModelReloadResultDto> =>
       ipcRenderer.invoke(AgentIpc.reloadModels, providerId),
     getModelsPath: (): Promise<string> => ipcRenderer.invoke(AgentIpc.getModelsPath),

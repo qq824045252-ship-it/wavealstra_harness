@@ -36,7 +36,6 @@ export function createTaskDraftActions(
         activeTaskId: null,
         notificationMessageTarget: undefined,
         chatSelections: [],
-        activeConnectorIds: [],
         modelExplicit: false,
         permissionExplicit: false,
         homeSpaceId: spaceId ?? null,
@@ -68,8 +67,6 @@ export function createTaskDraftActions(
         activeTaskId: null,
         notificationMessageTarget: undefined,
         chatSelections: [],
-        // 新任务从零开始：不继承上一任务的 Active 连接器（安装 ≠ active）
-        activeConnectorIds: [],
         // F2：新任务不继承任何显式选择（默认跟随 Tag/Mode 建议）
         modelExplicit: false,
         permissionExplicit: false,
@@ -98,8 +95,6 @@ export function createTaskDraftActions(
         panelOpen: false,
         artifactTabs: [],
         activeArtifactId: null,
-        // F4：召唤新专家任务不继承上一任务的 Active 连接器（与 newTask/createRelatedTask 一致）
-        activeConnectorIds: [],
         // F2：新任务不继承显式模型/权限标记
         modelExplicit: false,
         permissionExplicit: false,

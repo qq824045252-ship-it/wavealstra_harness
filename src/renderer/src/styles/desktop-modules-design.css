@@ -317,7 +317,7 @@
   box-shadow: var(--focus-ring);
 }
 
-/* Hub directory, local imports, MCP tools and connectors */
+/* Hub directory, local imports and MCP tools */
 .desktop-app .desktop-hub .hub-page-container {
   padding-inline: var(--module-gutter);
 }

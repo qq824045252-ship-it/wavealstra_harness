@@ -36,7 +36,6 @@ export interface ProjectSelectionPolicyDto {
 export interface ProjectPoliciesDto {
   expert: ProjectSelectionPolicyDto;
   skill: ModeSkillPolicy;
-  connector: ProjectSelectionPolicyDto;
   mcp: ModeMcpPolicy;
 }
 
@@ -762,7 +761,6 @@ export function emptyProjectPolicies(): ProjectPoliciesDto {
   return {
     expert: emptyProjectSelectionPolicy(),
     skill: { prefer: [], demote: [], hide: [], allow: [] },
-    connector: emptyProjectSelectionPolicy(),
     mcp: { mode: "hard", allow: [], deny: [] },
   };
 }

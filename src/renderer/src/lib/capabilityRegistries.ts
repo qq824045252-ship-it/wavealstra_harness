@@ -7,7 +7,6 @@ import type { TemplateCapabilityRegistries } from "@shared/blueprint/capabilitie
 export interface CapabilityRegistryInput {
   experts?: readonly { id: string; enabled?: boolean }[];
   skills?: readonly { id: string; enabled?: boolean }[];
-  connectors?: readonly { id: string; installed?: boolean; enabled?: boolean }[];
   mcps?: readonly { id: string; installed?: boolean; disabled?: boolean }[];
 }
 
@@ -20,11 +19,6 @@ export function buildCapabilityRegistries(input: CapabilityRegistryInput): Templ
   return {
     experts: input.experts?.map((item) => ({ id: item.id, enabled: item.enabled })),
     skills: input.skills?.map((item) => ({ id: item.id, enabled: item.enabled })),
-    connectors: input.connectors?.map((item) => ({
-      id: item.id,
-      available: item.installed !== false,
-      connected: item.enabled !== false && item.installed !== false,
-    })),
     mcps: input.mcps?.map((item) => ({ id: item.id, installed: item.installed !== false && item.disabled !== true })),
   };
 }

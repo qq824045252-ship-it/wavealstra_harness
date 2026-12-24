@@ -22,8 +22,8 @@ export function isTaskPage(page: Page): boolean {
   return page === "chat" || page === "workspace";
 }
 
-export function isExtensionsPage(page: Page): page is "experts" | "skills" | "mcp" | "connectors" {
-  return page === "experts" || page === "skills" || page === "mcp" || page === "connectors";
+export function isExtensionsPage(page: Page): page is "experts" | "skills" | "mcp" {
+  return page === "experts" || page === "skills" || page === "mcp";
 }
 
 function primaryModule(page: Page): Page {

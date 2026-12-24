@@ -788,7 +788,6 @@ try {
   const beforeCapability = db.listNonTrashedTasks().map(task => task.id).sort();
   for (const [kind, id, error] of [
     ["mode", "coding", /所需场景「coding」/],
-    ["connector", "fixture-absent", /所需连接器「fixture-absent」/],
     ["mcp", "unapproved-server", /所需MCP「unapproved-server」/],
   ] as const) {
     const unavailable = await turn({ action: "delegate", spaceId: child.id, text: "请执行需要该配置的工作",

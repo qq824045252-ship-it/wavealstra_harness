@@ -66,8 +66,6 @@ export interface DotsActionInput {
   expertSkillIds?: string[];
   /** create_expert 绑定的已安装 MCP 服务 id */
   expertMcpIds?: string[];
-  /** create_expert 绑定的连接器 id */
-  expertConnectorIds?: string[];
   todoId?: string;
   todoFilter?: "inbox" | "today" | "overdue" | "done" | "archive";
   todoTitle?: string;
@@ -181,7 +179,7 @@ export function normalizeTaskTitle(value: string): string {
 export function taskSearchSpaceName(originalText: string): string | undefined {
   const instruction = dotsInstructionText(originalText);
   const mentions = [...instruction.matchAll(/((?:工作)?空间[ \t]*[:：]?[ \t]*)?(?:「([^」\r\n]+)」|『([^』\r\n]+)』|“([^”\r\n]+)”|"([^"\r\n]+)"|\x60([^\x60\r\n]+)\x60)([ \t]*(?:的[ \t]*)?(?:工作)?空间)?/gu)];
-  const listConnector = /^\s*(?:[、和与及或/／]|以及|或者)\s*$/u;
+  const listJoiner = /^\s*(?:[、和与及或/／]|以及|或者)\s*$/u;
   const names = new Set<string>();
   for (const [index, match] of mentions.entries()) {
     const [whole, before, corner, doubleCorner, curly, straight, inline, after] = match;
@@ -190,8 +188,8 @@ export function taskSearchSpaceName(originalText: string): string | undefined {
     const end = start + whole.length;
     const previous = mentions[index - 1];
     const next = mentions[index + 1];
-    const followsList = previous && listConnector.test(instruction.slice((previous.index ?? 0) + previous[0].length, start));
-    const startsList = next && listConnector.test(instruction.slice(end, next.index));
+    const followsList = previous && listJoiner.test(instruction.slice((previous.index ?? 0) + previous[0].length, start));
+    const startsList = next && listJoiner.test(instruction.slice(end, next.index));
     if (followsList || startsList) throw new Error("本轮提到多个工作空间，请指明要查哪个空间");
     if (/(?:不在|排除|除了|(?:不要|别|禁止)[ \t]*(?:在|去|查找?|搜索|浏览|打开|访问))[ \t]*$/u.test(instruction.slice(Math.max(0, start - 24), start))
       || /^[ \t]*(?:以外|之外|除外)/u.test(instruction.slice(end)))

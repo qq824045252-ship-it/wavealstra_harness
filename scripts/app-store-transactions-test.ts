@@ -129,7 +129,6 @@ async function activationIsAtomicAndLateReadsStayWithTheirOwner(): Promise<void>
         permissionMode: "auto",
         permissionExplicit: true,
         welcomeMode: "general",
-        connectorIds: ["connector-b"],
       }),
     ],
     models: [
@@ -155,7 +154,6 @@ async function activationIsAtomicAndLateReadsStayWithTheirOwner(): Promise<void>
     assert.equal(next.permissionMode, "auto");
     assert.equal(next.modelExplicit, true);
     assert.equal(next.permissionExplicit, true);
-    assert.deepEqual(next.activeConnectorIds, ["connector-b"]);
     assert.deepEqual(next.notificationMessageTarget, { taskId: "b", messageId: "b-answer", toolCallId: "b-tool" });
   });
   api.getState().setActiveTask("b", { messageId: "b-answer", toolCallId: "b-tool" });
@@ -830,7 +828,6 @@ async function bootstrapAppliesCriticalDataBeforeOptionalCatalogs(): Promise<voi
       listMarketSkills: async () => { calls.push("market-skills"); return [{ id: "ms", name: "MS" }]; },
       listExperts: async () => { calls.push("experts"); return [{ id: "e1" }]; },
       listMarketExperts: async () => [{ id: "me1" }],
-      listConnectors: async () => { calls.push("connectors"); return [{ id: "c1" }]; },
     },
   };
   const app = store(api);
@@ -857,9 +854,8 @@ async function bootstrapAppliesCriticalDataBeforeOptionalCatalogs(): Promise<voi
   assert.deepEqual(state.spaces.map((row) => row.id), ["space"]);
   assert.deepEqual(state.marketSkills.map((row) => row.id), ["ms"], "其余目录仍独立加载");
   assert.deepEqual(state.experts.map((row) => row.id), ["e1"]);
-  assert.deepEqual(state.connectors.map((row) => row.id), ["c1"]);
   assert.equal(state.skills.length, 0, "失败的目录只留下空分片");
-  assert.ok(calls.includes("market-skills") && calls.includes("connectors"), "失败目录不会中断其他目录");
+  assert.ok(calls.includes("market-skills"), "失败目录不会中断其他目录");
   app.useAppStore.getState().setActiveTask("critical", { messageId: "persisted-reply", interactionId: "real-question" });
   await loadRuntimeBootstrap(binding, { mapTaskRowToTask, recomputeEffectiveArchived, emptySoul: EMPTY_SOUL });
   assert.deepEqual(app.useAppStore.getState().notificationMessageTarget,

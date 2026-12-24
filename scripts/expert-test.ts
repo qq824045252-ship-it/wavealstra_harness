@@ -319,31 +319,31 @@ displayName:
   const authoring = new SkillAuthoringService();
   const authored = authoring.createExpertPackage({ name: "Persistent Expert", description: "Editable role",
     instructions: "Keep the original task role.", skillIds: ["architecture-review"],
-    mcpIds: ["research-server"], connectorIds: ["research-cli"] }, [join(pluginDir, "skills", "architecture-review")]);
+    mcpIds: ["research-server"] }, [join(pluginDir, "skills", "architecture-review")]);
   writeFileSync(join(authored.path, "prompt.md"), readFileSync(join(authored.path, "prompt.md"), "utf-8").replace("version: 1.0.0", "version: 1.0.0\ncustom-field: preserved"));
   const authoredInstalled = svc.installByPath(authored.path);
   const first = svc.getDetail(authoredInstalled.id);
   assert(first.instructions.includes("Keep the original task role."), "模板详情返回可编辑角色正文");
-  assert(first.mcpIds[0] === "research-server" && first.connectorIds[0] === "research-cli", "创建专家保留 MCP 与连接器引用");
+  assert(first.mcpIds[0] === "research-server", "创建专家保留 MCP 引用");
   assert(first.skills?.includes("architecture-review"), "模板详情返回实际私有技能 id");
   const snapshotDir = join(sandbox, "task-bound-private-skills");
   cpSync(svc.getPrivateSkillsDirectoryForSnapshot(first.id)!, snapshotDir, { recursive: true });
   svc.setEnabled(first.id, false);
   const disabledDetail = svc.getDetail(first.id);
   const edited = svc.update({ id: first.id, name: "Renamed Expert", description: "Revised description",
-    instructions: "Use this revised role.", mcpIds: ["tools", "tools"], connectorIds: [], expectedRevision: disabledDetail.revision });
+    instructions: "Use this revised role.", mcpIds: ["tools", "tools"], expectedRevision: disabledDetail.revision });
   assert(edited.id === first.id && edited.name === "Renamed Expert", "改名保持专家稳定 id");
   assert(edited.instructions === "Use this revised role." && edited.revision !== disabledDetail.revision, "编辑正文保存并更新 revision");
   assert(readFileSync(edited.filePath!, "utf-8").includes("custom-field: preserved"), "编辑保留未修改的 frontmatter 扩展字段");
   assert(!edited.enabled && edited.installedAt === first.installedAt && edited.source === first.source, "编辑停用模板不启用、不重置安装信息");
   assert(edited.skills?.includes("architecture-review") && existsSync(join(svc.getPrivateSkillsDirectoryForSnapshot(first.id)!, "architecture-review", "references", "checklist.md")), "省略 skillIds 保留完整私有技能及附属文件");
-  assert(edited.mcpIds.length === 1 && edited.mcpIds[0] === "tools" && edited.connectorIds.length === 0, "能力引用去重并支持清空");
+  assert(edited.mcpIds.length === 1 && edited.mcpIds[0] === "tools", "能力引用去重");
   let staleError = "";
-  try { svc.update({ id: first.id, name: "Stale", description: "stale", instructions: "stale", mcpIds: [], connectorIds: [], expectedRevision: disabledDetail.revision }); }
+  try { svc.update({ id: first.id, name: "Stale", description: "stale", instructions: "stale", mcpIds: [], expectedRevision: disabledDetail.revision }); }
   catch (error) { staleError = String(error); }
   assert(staleError.includes("已发生变化") && svc.getDetail(first.id).revision === edited.revision, "旧 revision 保存被拒绝且不影响已保存内容");
   let skillError = "";
-  try { svc.update({ id: first.id, name: edited.name, description: edited.description, instructions: "must not replace accepted role", skillIds: ["not-installed"], mcpIds: [], connectorIds: [], expectedRevision: edited.revision }); }
+  try { svc.update({ id: first.id, name: edited.name, description: edited.description, instructions: "must not replace accepted role", skillIds: ["not-installed"], mcpIds: [], expectedRevision: edited.revision }); }
   catch (error) { skillError = String(error); }
   assert(skillError.includes("Private Skill") && svc.getDetail(first.id).revision === edited.revision, "缺失技能导致保存失败时保留完整原模板");
   const newSkillDir = join(sandbox, "new-global-skill");
@@ -352,13 +352,13 @@ displayName:
   writeFileSync(join(newSkillDir, "references", "guide.txt"), "retained guide");
   writeFileSync(join(newSkillDir, "_user_meta.json"), "{}");
   const withSkill = svc.update({ id: first.id, name: edited.name, description: edited.description, instructions: edited.instructions,
-    skillIds: ["architecture-review", "new-skill"], mcpIds: edited.mcpIds, connectorIds: ["research-cli"], expectedRevision: edited.revision }, { "new-skill": newSkillDir });
+    skillIds: ["architecture-review", "new-skill"], mcpIds: edited.mcpIds, expectedRevision: edited.revision }, { "new-skill": newSkillDir });
   const privateRoot = svc.getPrivateSkillsDirectoryForSnapshot(first.id)!;
   assert(withSkill.skills?.length === 2 && existsSync(join(privateRoot, "architecture-review", "references", "checklist.md")), "加新技能时保留原私有技能包");
   assert(existsSync(join(privateRoot, "new-skill", "references", "guide.txt")) && !existsSync(join(privateRoot, "new-skill", "_user_meta.json")), "新增私有技能保留资源且清理本机元信息");
   assert(!readFileSync(join(privateRoot, "new-skill", "SKILL.md"), "utf-8").includes("disable-model-invocation"), "新增私有技能不继承全局停用状态");
   const removedSkill = svc.update({ id: first.id, name: withSkill.name, description: withSkill.description, instructions: withSkill.instructions,
-    skillIds: ["new-skill"], mcpIds: withSkill.mcpIds, connectorIds: withSkill.connectorIds, expectedRevision: withSkill.revision });
+    skillIds: ["new-skill"], mcpIds: withSkill.mcpIds, expectedRevision: withSkill.revision });
   assert(!existsSync(join(privateRoot, "architecture-review")) && removedSkill.skills?.join() === "new-skill", "显式取消技能仅删除模板中的对应副本");
   assert(existsSync(join(snapshotDir, "architecture-review", "references", "checklist.md")), "模板修改不改变既有任务私有技能快照");
 
@@ -386,7 +386,7 @@ displayName:
   const capabilityExport = await svc.exportZip(first.id);
   await svc.importZip(capabilityExport);
   const roundTrip = svc.getDetail(first.id);
-  assert(roundTrip.mcpIds.join() === "tools" && roundTrip.connectorIds.join() === "research-cli", "导出再导入保留 MCP 与连接器引用");
+  assert(roundTrip.mcpIds.join() === "tools", "导出再导入保留 MCP 引用");
   assert(roundTrip.name === removedSkill.name && roundTrip.instructions === removedSkill.instructions, "导出再导入保留编辑后的名称和正文");
 
   console.log("\n12. WorkBuddy 专家包的 MCP 依赖");

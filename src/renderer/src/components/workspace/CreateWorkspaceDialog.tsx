@@ -37,7 +37,7 @@ export default function CreateWorkspaceDialog({ open, onClose, parentId = null, 
     const store = useAppStore.getState();
     void Promise.all([
       api.blueprint.list(),
-      Promise.allSettled([api.mcp.listServers(), store.refreshExperts(), store.refreshSkills(), store.refreshConnectors()]),
+      Promise.allSettled([api.mcp.listServers(), store.refreshExperts(), store.refreshSkills()]),
     ]).then(async ([items, capabilityResults]) => {
       if (cancelled) return;
       const workspaceItems = items;
@@ -48,7 +48,6 @@ export default function CreateWorkspaceDialog({ open, onClose, parentId = null, 
       const nextRegistries = buildCapabilityRegistries({
         experts: latest.experts,
         skills: latest.skills,
-        connectors: latest.connectors,
         mcps: servers.map((server) => ({ id: server.name, installed: server.installed, disabled: server.disabled })),
       });
       setRegistries(nextRegistries);

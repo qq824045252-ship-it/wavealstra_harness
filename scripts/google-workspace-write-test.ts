@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { GoogleWorkspaceWriteService, createGoogleWorkspaceWriteRunner, type GwsWriteRunner } from '../src/main/connectors/GoogleWorkspaceWriteService';
+import { GoogleWorkspaceWriteService, createGoogleWorkspaceWriteRunner, type GwsWriteRunner } from '../src/main/google-workspace/GoogleWorkspaceWriteService';
 import { parseGwsWrapper } from '../src/main/platform/google-workspace-runtime';
 
 const fixture = String.raw`

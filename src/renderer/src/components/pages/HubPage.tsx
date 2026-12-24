@@ -6,7 +6,6 @@ import type { PluginStoragePathsDto } from "@shared/plugin-storage";
 import { McpConfigEditor, MCP_EXPOSURE_LABELS } from "@/components/hub/McpConfigEditor";
 import { McpToolsDialog } from "@/components/hub/McpToolsDialog";
 import type {
-  LocalConnectorDto,
   McpDiscoveryDto,
   McpServerDto,
   McpStatusSnapshotDto,
@@ -14,11 +13,11 @@ import type {
 } from "../../../../shared/agent-ipc";
 import { HubGrid, HubCard, HubStatusBadge, HubActionsMenu, HubEmpty, HubHeader, HubToolbar, HubSearch, HubFilterPills, HubImportBar, HubDropOverlay, HubToast, HubAuthoringModal, HubSkillDetailModal, ManagedMcpRuntimeBar } from "@/components/hub";
 import { DesktopSectionRow, DesktopSectionSidebar, useDesktopSectionState, useDesktopShell } from "@/components/desktop/DesktopSection";
-import { IconBlocks, IconBook, IconFolderOpen, IconLink, IconPuzzle } from "@/components/common/icons";
+import { IconBlocks, IconBook, IconFolderOpen, IconPuzzle } from "@/components/common/icons";
 import "./desktop-secondary.css";
-import { ALL_PLUGIN_CATEGORIES, connectorCategory, filterPluginCategories, mcpCategory, skillCategory } from "@/lib/pluginCategories";
+import { ALL_PLUGIN_CATEGORIES, filterPluginCategories, mcpCategory, skillCategory } from "@/lib/pluginCategories";
 
-type HubTab = "experts" | "skills" | "mcp" | "connectors";
+type HubTab = "experts" | "skills" | "mcp";
 
 const STATUS_LABEL: Record<string, string> = {
   connected: "已连接",
@@ -36,14 +35,12 @@ const TAB_LABEL: Record<HubTab, string> = {
   experts: "专家",
   skills: "技能",
   mcp: "MCP",
-  connectors: "连接器",
 };
 
 const HUB_TAB_ICON = {
   experts: IconPuzzle,
   skills: IconBook,
   mcp: IconBlocks,
-  connectors: IconLink,
 };
 
 function HubCategoryPills({ label, pills, activeId, onChange }: {
@@ -544,7 +541,7 @@ function ExpertPrivateSkills({
   );
 }
 
-/** 技能来源徽章：我的 / 内置 / 连接器 / 市场 */
+/** 技能来源徽章：我的 / 内置 / 市场 */
 function SkillSourceBadge({ skill }: { skill: Skill }): React.JSX.Element | null {
   const src = skill.source;
   let label: string;
@@ -554,8 +551,6 @@ function SkillSourceBadge({ skill }: { skill: Skill }): React.JSX.Element | null
     label = "本地";
   } else if (src === "local-market") {
     label = "MyBuddy";
-  } else if (src.startsWith("connector:")) {
-    label = `连接器·${src.slice("connector:".length)}`;
   } else {
     label = src;
   }
@@ -1196,7 +1191,7 @@ function McpTab({ query }: { query: string }): React.JSX.Element {
         id={`hub-mcp-${server.name}`}
         focused={focusName === server.name}
         expansionCommand={bulkExpansion.command}
-        icon={<UiIcon name="connector" size="1em" accent />}
+        icon={<UiIcon name="extensions" size="1em" accent />}
         title={server.name}
         meta={
           <div className="hub-card-meta-stack">
@@ -1260,8 +1255,8 @@ function McpTab({ query }: { query: string }): React.JSX.Element {
       <HubHeader title="已安装到 MyBuddy" count={installed.length} description="支持本地程序、Streamable HTTP、OAuth 与工具提供方式配置" />
       {installed.length === 0 ? (
         servers.some((server) => server.installed)
-          ? <HubEmpty icon={<UiIcon name="connector" size="1em" accent />} title="没有匹配的已安装 MCP" />
-          : <HubEmpty icon={<UiIcon name="connector" size="1em" accent />} title="还没有安装任何 MCP 服务器" description="点击“新增 MCP”配置服务器，或从下方来源导入；安装后即可在对话中调用" />
+          ? <HubEmpty icon={<UiIcon name="extensions" size="1em" accent />} title="没有匹配的已安装 MCP" />
+          : <HubEmpty icon={<UiIcon name="extensions" size="1em" accent />} title="还没有安装任何 MCP 服务器" description="点击“新增 MCP”配置服务器，或从下方来源导入；安装后即可在对话中调用" />
       ) : (
         <HubGrid density="normal">
           {installed.map((server) =>
@@ -1326,7 +1321,7 @@ function McpTab({ query }: { query: string }): React.JSX.Element {
       />
       {available.length === 0 ? (
         servers.some((server) => !server.installed)
-          ? <HubEmpty icon={<UiIcon name="connector" size="1em" accent />} title="没有匹配的可安装 MCP" />
+          ? <HubEmpty icon={<UiIcon name="extensions" size="1em" accent />} title="没有匹配的可安装 MCP" />
           : <HubEmpty icon={<UiIcon name="circle-check" size="1em" accent />} title="没有可安装的服务器" description="全部来源的服务器都已安装到 MyBuddy" />
       ) : (
         <>
@@ -1488,303 +1483,6 @@ function McpTab({ query }: { query: string }): React.JSX.Element {
   );
 }
 
-function ConnectorsTab({ query }: { query: string }): React.JSX.Element {
-  const connectors = useAppStore((s) => s.connectors);
-  const installConnector = useAppStore((s) => s.installConnector);
-  const importConnectorByPath = useAppStore((s) => s.importConnectorByPath);
-  const importConnectorZip = useAppStore((s) => s.importConnectorZip);
-  const uninstallConnector = useAppStore((s) => s.uninstallConnector);
-  const setConnectorEnabled = useAppStore((s) => s.setConnectorEnabled);
-  const deleteMarketConnector = useAppStore((s) => s.deleteMarketConnector);
-  const refreshConnectors = useAppStore((s) => s.refreshConnectors);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [connToast, setConnToast] = useState<HubToastState | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [dragOver, setDragOver] = useState(false);
-  /** 子标签：已安装 | 市场 */
-  const [subTab, setSubTab] = useState<"installed" | "market">("installed");
-  const [categories, setCategories] = useState({ installed: ALL_PLUGIN_CATEGORIES, market: ALL_PLUGIN_CATEGORIES });
-  const bulkExpansion = useHubBulkExpansion();
-
-  useEffect(() => {
-    void refreshConnectors();
-  }, [refreshConnectors]);
-
-  useEffect(() => {
-    if (!connToast) return;
-    const timer = setTimeout(() => setConnToast(null), 5000);
-    return () => clearTimeout(timer);
-  }, [connToast]);
-
-  const q = query.trim().toLowerCase();
-  const filtered = connectors.filter(
-    (c) => !q || c.name.toLowerCase().includes(q) || c.description.toLowerCase().includes(q),
-  );
-  const installedConnectors = filtered.filter((c) => c.installed);
-  const marketConnectors = filtered.filter((c) => !c.installed);
-
-  const copyCommand = async (connector: LocalConnectorDto): Promise<void> => {
-    if (!connector.initCommand) return;
-    try {
-      await navigator.clipboard.writeText(connector.initCommand);
-      setCopiedId(connector.id);
-      setTimeout(() => setCopiedId(null), 2000);
-    } catch {
-      /* ignore */
-    }
-  };
-
-  const category = categories[subTab];
-  const connectorSource = subTab === "installed" ? installedConnectors : marketConnectors;
-  const byCategory = filterPluginCategories(connectorSource, connectorCategory, category);
-  const visibleConnectors = byCategory.visible;
-
-  const handleConnectorImport = async (path: string, kind: "zip" | "folder"): Promise<void> => {
-    const busy = kind === "zip" ? "import-zip" : "import-folder";
-    setBusyId(busy);
-    try {
-      const dto = kind === "zip" ? await importConnectorZip(path) : await importConnectorByPath(path);
-      setSubTab("installed");
-      setConnToast({ kind: "ok", text: `已导入并安装连接器「${dto.name}」` });
-    } catch (err) {
-      setConnToast({ kind: "err", text: `导入失败：${err instanceof Error ? err.message : String(err)}` });
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const pickConnectorZip = async (): Promise<void> => {
-    const picked = await window.api?.pickZipFile?.();
-    if (picked?.path) await handleConnectorImport(picked.path, "zip");
-  };
-
-  const pickConnectorFolder = async (): Promise<void> => {
-    const picked = await window.api?.pickLocalFolder?.();
-    if (picked?.path) await handleConnectorImport(picked.path, "folder");
-  };
-
-  const handleConnectorDrop = async (event: React.DragEvent): Promise<void> => {
-    event.preventDefault();
-    setDragOver(false);
-    const file = Array.from(event.dataTransfer.files ?? [])[0];
-    if (!file) return;
-    const path = window.api?.getPathForFile?.(file) ?? (file as unknown as { path?: string }).path ?? "";
-    if (!path) {
-      setConnToast({ kind: "err", text: "无法读取拖入路径，请使用导入按钮" });
-      return;
-    }
-    await handleConnectorImport(path, path.toLowerCase().endsWith(".zip") ? "zip" : "folder");
-  };
-
-  return (
-    <div
-      className={`hub-tab-body${dragOver ? " expert-drop-active" : ""}`}
-      onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
-      onDragLeave={(event) => { if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) setDragOver(false); }}
-      onDrop={(event) => void handleConnectorDrop(event)}
-    >
-      <HubToast toast={connToast} />
-      <HubImportBar
-        onImportZip={() => void pickConnectorZip()}
-        onImportFolder={() => void pickConnectorFolder()}
-        busyId={busyId}
-        hint="支持 MyBuddy 连接器 ZIP 或目录；导入后自动安装 Private Skills"
-        rightAction={<HubBulkExpandButton command={bulkExpansion.command} onToggle={bulkExpansion.toggle} />}
-      />
-      <HubDropOverlay visible={dragOver} text="松开以导入连接器 ZIP / 文件夹" />
-      <HubToolbar
-        left={
-          <HubFilterPills
-            pills={[
-              { id: "installed", label: "已安装", count: installedConnectors.length },
-              { id: "market", label: "市场", count: marketConnectors.length },
-            ]}
-            activeId={subTab}
-            onChange={(id) => setSubTab(id as "installed" | "market")}
-          />
-        }
-      />
-      {subTab === "market" && (
-        <div className="hub-section-note">
-          连接器 = 外部服务 CLI 通道。「卸载」退回市场可再装；市场里的「删除」才永久移除该连接器。
-          CLI 本体请按卡片命令自行安装后再启用配套技能。
-        </div>
-      )}
-      {subTab === "installed" && (
-        <div className="hub-section-note">
-          已安装列表：「卸载」只移除本地注册与配套技能，市场条目仍在可再安装。
-        </div>
-      )}
-      <div className="skill-toolbar">
-        <div className="skill-toolbar-titles">
-          <span className="skill-toolbar-title">连接器市场</span>
-          <span className="mcp-count">{connectors.length}</span>
-        </div>
-        <div style={{ display: "flex", gap: 8 }}>
-          <button type="button" className="btn" onClick={() => void refreshConnectors()}>
-            刷新
-          </button>
-        </div>
-      </div>
-      <HubCategoryPills label="连接器分类" pills={byCategory.pills} activeId={category}
-        onChange={(id) => setCategories((current) => ({ ...current, [subTab]: id }))} />
-      {visibleConnectors.length === 0 ? (
-        q || connectorSource.length > 0
-          ? <HubEmpty icon={<UiIcon name="connector" size="1em" accent />} title="没有匹配的连接器" />
-          : <HubEmpty icon={<UiIcon name="connector" size="1em" accent />} title={subTab === "installed" ? "暂无已安装连接器" : "暂无可用连接器"}
-              description={subTab === "installed" ? "到「市场」标签选择连接器安装" : "本地市场（mybuddyskills-main/connectors）未发现连接器"} />
-      ) : (
-        <HubGrid density="compact">
-          {visibleConnectors.map((connector) => (
-            <HubCard
-              key={connector.id}
-              expansionCommand={bulkExpansion.command}
-              icon={
-                connector.iconPath ? (
-                  <img src={`file://${connector.iconPath.replace(/\\/g, "/")}`} className="connector-icon" alt="" style={{ width: 22, height: 22, borderRadius: 6, objectFit: "cover" }} />
-                ) : (
-                  <UiIcon name="connector" size="1em" accent />
-                )
-              }
-              title={connector.name}
-              meta={
-                <>
-                  {connector.type ? `${connector.type} 通道` : "CLI 通道"}
-                  {connector.version ? ` · v${connector.version}` : ""}
-                  {connector.skillCount > 0 ? ` · ${connector.skillCount} 个技能` : ""}
-                </>
-              }
-              description={`${connector.description || "（无描述）"} · ${connector.installed ? "技能已安装；CLI/登录未验证" : "安装仅添加配套技能，不验证 CLI/登录"}${connector.requiresAuth ? "；使用服务需登录" : ""}`}
-              tags={[]}
-              density="compact"
-              highlight={!!connector.installed}
-              status={<HubStatusBadge label={connector.installed ? (connector.enabled !== false ? "技能已启用" : "技能已停用") : "未安装"} tone={connector.installed ? (connector.enabled !== false ? "positive" : "neutral") : "neutral"} />}
-              footer={
-                connector.installed ? (
-                  <HubActionsMenu
-                    primary={
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={busyId === `en-${connector.id}`}
-                        onClick={() =>
-                          void (async () => {
-                            setBusyId(`en-${connector.id}`);
-                            try {
-                              await setConnectorEnabled(connector.id, connector.enabled !== false ? false : true);
-                              setConnToast({
-                                kind: "ok",
-                                text: connector.enabled !== false ? `已停用「${connector.name}」：配套技能不再进入会话` : `已启用「${connector.name}」配套技能；CLI/登录未验证`,
-                              });
-                            } catch (err) {
-                              setConnToast({ kind: "err", text: `操作失败：${err instanceof Error ? err.message : String(err)}` });
-                            } finally {
-                              setBusyId(null);
-                            }
-                          })()
-                        }
-                        title={connector.enabled !== false ? "停用：私有技能不再进入候选装配" : "启用：可引用到任务"}
-                      >
-                        {busyId === `en-${connector.id}` ? "处理中…" : connector.enabled !== false ? "停用" : "启用"}
-                      </button>
-                    }
-                    actions={
-                      subTab === "installed"
-                        ? [
-                            {
-                              label: busyId === connector.id ? "卸载中…" : "卸载",
-                              danger: true,
-                              onClick: () =>
-                                void (async () => {
-                                  setBusyId(connector.id);
-                                  try {
-                                    await uninstallConnector(connector.id);
-                                    setConnToast({ kind: "ok", text: `已卸载「${connector.name}」，已退回市场` });
-                                  } catch (err) {
-                                    setConnToast({ kind: "err", text: `卸载失败：${err instanceof Error ? err.message : String(err)}` });
-                                  } finally {
-                                    setBusyId(null);
-                                  }
-                                })(),
-                            },
-                          ]
-                        : [
-                            { label: busyId === `un-${connector.id}` ? "卸载中…" : "卸载", onClick: () => void (async () => { setBusyId(`un-${connector.id}`); try { await uninstallConnector(connector.id); setConnToast({ kind: "ok", text: `已卸载「${connector.name}」，已退回市场` }); } catch (err) { setConnToast({ kind: "err", text: `卸载失败：${err instanceof Error ? err.message : String(err)}` }); } finally { setBusyId(null); } })() },
-                            { label: busyId === `mkt-${connector.id}` ? "删除中…" : "永久删除", danger: true, dividerBefore: true, onClick: () => void (async () => { setBusyId(`mkt-${connector.id}`); try { await deleteMarketConnector(connector.id); setConnToast({ kind: "ok", text: `已从市场删除「${connector.name}」` }); } catch (err) { setConnToast({ kind: "err", text: `删除失败：${err instanceof Error ? err.message : String(err)}` }); } finally { setBusyId(null); } })() },
-                          ]
-                    }
-                  />
-                ) : (
-                  <HubActionsMenu
-                    primary={
-                      <button
-                        type="button"
-                        className="btn primary"
-                        disabled={busyId === connector.id || connector.skillCount === 0}
-                        title={connector.skillCount === 0 ? "该连接器无配套技能" : "安装配套技能并注册连接器"}
-                        onClick={() => {
-                          setBusyId(connector.id);
-                          void installConnector(connector.id)
-                            .then((names) => {
-                              setConnToast({ kind: "ok", text: `已安装「${connector.name}」配套技能 ${names.length} 个；CLI/登录未验证` });
-                              setBusyId(null);
-                            })
-                            .catch((err) => {
-                              setConnToast({ kind: "err", text: `安装失败：${err instanceof Error ? err.message : String(err)}` });
-                              setBusyId(null);
-                            });
-                        }}
-                      >
-                        {busyId === connector.id ? "安装中…" : "安装"}
-                      </button>
-                    }
-                    actions={[{ label: busyId === `mkt-${connector.id}` ? "删除中…" : "永久删除", danger: true, onClick: () => void (async () => { setBusyId(`mkt-${connector.id}`); try { await deleteMarketConnector(connector.id); setConnToast({ kind: "ok", text: `已从市场删除「${connector.name}」` }); } catch (err) { setConnToast({ kind: "err", text: `删除失败：${err instanceof Error ? err.message : String(err)}` }); } finally { setBusyId(null); } })() }]}
-                  />
-                )
-              }
-            >
-              {connector.examples?.length ? (
-                <div className="expert-examples" style={{ marginTop: 6 }}>
-                  {connector.examples.slice(0, 2).map((ex) => (
-                    <div key={ex} className="expert-example" title={ex}>
-                      <UiIcon name="conversation" size="1em" /> {ex}
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-              {connector.initCommand && (
-                <div className="connector-init" style={{ marginTop: 6 }}>
-                  <code>{connector.initCommand}</code>
-                  <button type="button" className="btn" style={{ fontSize: 11, padding: "2px 6px" }} onClick={() => void copyCommand(connector)}>
-                    {copiedId === connector.id ? "已复制" : "复制"}
-                  </button>
-                </div>
-              )}
-              {connector.installed && (connector.installedSkillNames?.length ?? 0) > 0 ? (
-                <div className="expert-private-skills" style={{ marginTop: 6 }}>
-                  <div className="expert-private-skills-title">
-                    配套技能 <span className="hub-subtab-count">{connector.installedSkillNames.length}</span>
-                  </div>
-                  <div className="expert-skill-tags">
-                    {connector.installedSkillNames.slice(0, 6).map((n) => (
-                      <span key={n} className="expert-skill-tag" title={`连接器 ${connector.id} 私有技能`}>
-                        {n}
-                      </span>
-                    ))}
-                    {connector.installedSkillNames.length > 6 && (
-                      <span className="expert-skill-tag expert-skill-tag--more">+{connector.installedSkillNames.length - 6}</span>
-                    )}
-                  </div>
-                </div>
-              ) : null}
-            </HubCard>
-          ))}
-        </HubGrid>
-      )}
-    </div>
-  );
-}
-
 interface Props {
   tab: HubTab;
 }
@@ -1852,7 +1550,6 @@ export default function HubPage({ tab }: Props): React.JSX.Element {
           {tab === "experts" && <ExpertsTab query={query} />}
           {tab === "skills" && <SkillsTab query={query} />}
           {tab === "mcp" && <McpTab query={query} />}
-          {tab === "connectors" && <ConnectorsTab query={query} />}
         </div>
       </div>
     </div>

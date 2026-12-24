@@ -296,11 +296,9 @@ try {
         modeProfiles: { getProfile: () => ({ policy: emptyModePolicy() }) },
         projectContextResolver: { resolveTask: () => undefined },
         runtimeCapabilityAvailability: () => ({}),
-        expertConnectorIds: () => [],
         emitPatch: () => {},
         runtimeRequirements: { ensurePresetReady: async () => {} },
       });
-      agent.settingsStore.setTaskConnectorIds = () => {};
       const send = agent.prepareDurableTask({
         taskId: "foreground-send", userMessageId: "fast-send", assistantMessageId: "fast-answer", text: "继续",
       });

@@ -1,3 +1,4 @@
+import { DOTS_TASK_ID } from "../../../../../shared/dots";
 import { isGatewayConversation } from "../../../../../shared/gateway-task";
 import type { ChatMessageDto, TaskHistoryDto } from "../../../../../shared/agent-ipc";
 import type { AppContext } from "../context";
@@ -81,6 +82,7 @@ export function mergeExternalAgentHistoryMessages(
   taskId: string,
   incoming: readonly ChatMessageDto[],
 ): void {
+  if (taskId === DOTS_TASK_ID) return;
   const task = context.get().tasks.find((item) => item.id === taskId);
   if (!task) return;
   const known = new Set(task.messages.map((message) => message.id));
@@ -134,10 +136,12 @@ export function projectDurableHistory(storeContext: AppContext, taskId: string, 
   // ACP 消息不属于 Durable journal：快照投影会整体替换 messages，
   // 这里把上一版里仍有效的 ACP 用户/助手消息按时间戳插回（含 streaming 状态），
   // 保持 Durable snapshot.messages 的 journal 顺序不被重排。
-  for (const previous of known?.messages ?? []) {
-    if (!isExternalAgentMessage(previous)) continue;
-    if (messages.some((message) => message.id === previous.id)) continue;
-    insertIntoJournalChronologically(messages, previous);
+  if (taskId !== DOTS_TASK_ID) {
+    for (const previous of known?.messages ?? []) {
+      if (!isExternalAgentMessage(previous)) continue;
+      if (messages.some((message) => message.id === previous.id)) continue;
+      insertIntoJournalChronologically(messages, previous);
+    }
   }
   set((state) => {
     const prior = state.tasks.find((task) => task.id === taskId);

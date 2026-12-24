@@ -5,7 +5,7 @@
  * - 继承：工作区 cwd（进程工作目录）、角色 systemPrompt、任务文本、可选的
  *   `<cwd>/.mybuddy/shared-context.md`（若存在，全文上限截断）。
  * - 不继承（不伪造未知）：Project Shared Context / Project Memory / Plan /
- *   Tag / Skill / Expert / Connector 策略 / 主 Agent 聊天历史 —— 均存于 MyBuddy
+ *   Tag / Skill / Expert 策略 / 主 Agent 聊天历史 —— 均存于 MyBuddy
  *   DB/主进程，扩展进程外无法访问；主 Agent 需要在任务文本中压缩传递。
  * - 摘要策略：本模块只做「明确声明 + 可选文件注入」，不做隐式猜测。
  */
@@ -50,7 +50,7 @@ export function buildContextBlock(input: ContextBlockInput): string {
   lines.push(
     "- Project Shared Context / Project Memory / 当前 Plan：MyBuddy 存储于主进程数据库，子代理进程不可读。",
   );
-  lines.push("- Tag / Skill / Expert / Connector 策略：宿主会话策略，不随子进程复制。",
+  lines.push("- Tag / Skill / Expert 策略：宿主会话策略，不随子进程复制。",
   );
   lines.push("- 主 Agent 聊天历史：隔离。需要时主 Agent 会把摘要放进任务文本。",
   );

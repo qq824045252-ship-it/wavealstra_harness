@@ -253,7 +253,6 @@ export default function ChatView(): React.JSX.Element {
   const bindTaskSpace = useAppStore((s) => s.bindTaskSpace);
   const spaces = useAppStore((s) => s.spaces);
   const experts = useAppStore((s) => s.experts);
-  const connectors = useAppStore((s) => s.connectors);
   const panelOpen = useAppStore((s) => s.panelOpen);
   const closePanel = useAppStore((s) => s.closePanel);
   const showOverview = useAppStore((s) => s.showOverview);
@@ -271,9 +270,8 @@ export default function ChatView(): React.JSX.Element {
   const expertSnapshot = task?.expertBinding?.desired ?? (task?.expertBinding?.pending ? task.expertBinding.active : null);
   const taskExpert = expertSnapshot ? { name: expertSnapshot.name, emoji: experts.find((e) => e.id === expertSnapshot.sourceExpertId)?.emoji } : task?.expertId ? experts.find((e) => e.id === task.expertId) ?? { name: task.expertId, emoji: undefined } : undefined;
   const capabilityNotices = task?.capabilityNotices ?? [];
-  const capabilityName = (kind: "expert" | "connector" | "mcp", id: string): string => {
+  const capabilityName = (kind: "expert" | "mcp", id: string): string => {
     if (kind === "mcp") return id;
-    if (kind === "connector") return connectors.find((item) => item.id === id)?.name ?? id;
     return experts.find((item) => item.id === id)?.name ?? id;
   };
   const policyLabel = (source?: string): string => {
@@ -1059,7 +1057,7 @@ export default function ChatView(): React.JSX.Element {
               <div>
                 {capabilityNotices.map((notice) => (
                   <div key={`${notice.kind}:${notice.id}`} title={notice.reason}>
-                    {notice.kind === "expert" ? "专家" : notice.kind === "connector" ? "连接器" : "MCP"}「{capabilityName(notice.kind, notice.id)}」未启用：
+                    {notice.kind === "expert" ? "专家" : "MCP"}「{capabilityName(notice.kind, notice.id)}」未启用：
                     {notice.reason.endsWith("_not_allowed")
                       ? `不在 ${policyLabel(notice.source)} 允许列表中。`
                       : `被 ${policyLabel(notice.source)} 拒绝。`}

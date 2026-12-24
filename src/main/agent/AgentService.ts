@@ -20,7 +20,6 @@ import { isolateGatewayConversations } from "./durable/GatewayConversationIsolat
 import { isGatewayConversation } from "../gateway/GatewayConversation";
 import { assignedGatewayConversation } from "../gateway/GatewayConversationSession";
 import { createComposerSkillAccess } from "../skills/ComposerSkillAccess";
-import { connectorRuntimeContext } from "../connectors/ConnectorRuntimeContext";
 import { botMemorySource } from "../memory/BotMemorySource";
 
 import { parseSubagentExecutionPolicy, SUBAGENT_POLICY_KEYS } from "../../shared/subagent-execution-policy";
@@ -85,7 +84,7 @@ import { createHash, randomUUID } from "node:crypto";
 
 import { UsageStatsService } from "../usage/UsageStatsService";
 import { CredentialSynchronizationError, ModelRuntime, SettingsManager, resolveModelScopeWithDiagnostics, type ScopedModel } from "@earendil-works/pi-coding-agent";
-import { AgentIpc, SubagentIpc, BtwIpc, DbIpc, type AgentApproveToolRequest, type AgentPromptRequest, type AgentPromptResult, type AgentSubmissionReceipt, type AgentRegenerateRequest, type AgentRegenerateResult, type AgentDeleteUserMessageRequest, type AgentRestoreBackupRequest, type AgentSetPermissionModeRequest, type AgentSwitchExpertRequest, type AgentUiPatch, type BtwStartRequest, type BtwPromptRequest, type BtwUiPatch, type EnhancePromptRequest, type EnhancePromptResult, type CapabilityPolicyNoticeDto, type AppSettingsDto, type AuthEventDto, type AuthLoginRequest, type AuthLoginResult, type AuthLogoutResult, type AuthPromptDto, type AuthPromptRequestDto, type AuthTypeDto, type ContextUsageDto, type CredentialInfoDto, type ExpertDto, type ExpertAuthoringCreateRequest, type ExpertAuthoringCreateResult, type ExpertAuthoringDraft, type ExpertAuthoringGenerateRequest, type LocalConnectorDto, type PrivateSkillDto, type LoginProviderDto, type MarketExpertDto, type MarketSkillDto, type MemoryChangedDto, type ModelInfoDto, type ModelReloadResultDto, type ModelsFileConfigDto, type PermissionMode, type RuntimeContextInspectionDto, type RuntimeContextSnapshotDto, type SkillAuthoringCreateRequest, type SkillAuthoringCreateResult, type SkillAuthoringDraft, type SkillAuthoringGenerateRequest, type SkillEvalRunRequest, type SkillEvalRunResultDto, type SkillImprovementApplyRequest, type SkillImprovementDraftResult, type SkillDetailDto, type SkillImprovementGenerateRequest, type SkillPackageValidationDto, type SkillDto, type SoulDto, type TaskHistoryDto, type TaskHistoryTarget, type TaskUserQuestionsDto, type TaskUserQuestionsQuery, type TaskDto, type WelcomeMode, type FileBackupInfoDto, type ModeBlockId, type ModePolicyDto, type ModeProfileDto, type ModeProfileSummaryDto, type AssembleModePreviewRequest, type AssemblyTraceDto, type DiskSpaceDto, type BuiltinCapabilitiesConfigDto, type BuiltinCapabilitiesSnapshotDto, type BuiltinCapabilityId, type SaveBuiltinCredentialRequest, type SaveBuiltinCapabilitySettingsRequest, type CapabilityVideoJobDto, type TestBuiltinCapabilityResultDto, type SubagentConfigDto, type SubagentConfigPatch, type UserFontDto, type WebSearchConfigDto, type ApiKeyPoolStateDto, type SearchProviderKeyUsageDto } from "../../shared/agent-ipc";
+import { AgentIpc, SubagentIpc, BtwIpc, DbIpc, type AgentApproveToolRequest, type AgentPromptRequest, type AgentPromptResult, type AgentSubmissionReceipt, type AgentRegenerateRequest, type AgentRegenerateResult, type AgentDeleteUserMessageRequest, type AgentRestoreBackupRequest, type AgentSetPermissionModeRequest, type AgentSwitchExpertRequest, type AgentUiPatch, type BtwStartRequest, type BtwPromptRequest, type BtwUiPatch, type EnhancePromptRequest, type EnhancePromptResult, type CapabilityPolicyNoticeDto, type AppSettingsDto, type AuthEventDto, type AuthLoginRequest, type AuthLoginResult, type AuthLogoutResult, type AuthPromptDto, type AuthPromptRequestDto, type AuthTypeDto, type ContextUsageDto, type CredentialInfoDto, type ExpertDto, type ExpertAuthoringCreateRequest, type ExpertAuthoringCreateResult, type ExpertAuthoringDraft, type ExpertAuthoringGenerateRequest, type PrivateSkillDto, type LoginProviderDto, type MarketExpertDto, type MarketSkillDto, type MemoryChangedDto, type ModelInfoDto, type ModelReloadResultDto, type ModelsFileConfigDto, type PermissionMode, type RuntimeContextInspectionDto, type RuntimeContextSnapshotDto, type SkillAuthoringCreateRequest, type SkillAuthoringCreateResult, type SkillAuthoringDraft, type SkillAuthoringGenerateRequest, type SkillEvalRunRequest, type SkillEvalRunResultDto, type SkillImprovementApplyRequest, type SkillImprovementDraftResult, type SkillDetailDto, type SkillImprovementGenerateRequest, type SkillPackageValidationDto, type SkillDto, type SoulDto, type TaskHistoryDto, type TaskHistoryTarget, type TaskUserQuestionsDto, type TaskUserQuestionsQuery, type TaskDto, type WelcomeMode, type FileBackupInfoDto, type ModeBlockId, type ModePolicyDto, type ModeProfileDto, type ModeProfileSummaryDto, type AssembleModePreviewRequest, type AssemblyTraceDto, type DiskSpaceDto, type BuiltinCapabilitiesConfigDto, type BuiltinCapabilitiesSnapshotDto, type BuiltinCapabilityId, type SaveBuiltinCredentialRequest, type SaveBuiltinCapabilitySettingsRequest, type CapabilityVideoJobDto, type TestBuiltinCapabilityResultDto, type SubagentConfigDto, type SubagentConfigPatch, type UserFontDto, type WebSearchConfigDto, type ApiKeyPoolStateDto, type SearchProviderKeyUsageDto } from "../../shared/agent-ipc";
 import { estimateTextTokens } from "../../shared/token-format";
 
 
@@ -120,7 +119,6 @@ import { isTaskWorktreeId } from "../../shared/task-worktree";
 import { McpRuntimeService } from "../mcp/McpRuntimeService";
 import { applyMcpLoadoutSelection, applyMcpProviderWhitelist } from "../mcp/McpModeFilter";
 import { capabilityWhitelistAllows } from "../../shared/workspace-capability-whitelist";
-import { ConnectorService } from "../connectors/ConnectorService";
 import { ExpertService } from "../experts/ExpertService";
 import { TaskExpertBindingService } from "../experts/TaskExpertBindingService";
 import type { ExpertUpdateRequest, TaskExpertBindingDto, TaskExpertBindingSaveRequest, TaskExpertSnapshot } from "../../shared/expert-binding";
@@ -312,14 +310,14 @@ function toDomainArtifactKind(kind: string): ArtifactKind {
 function capabilityPolicyNotices(
   decisions: Array<ResolvedCapabilityDto | null>,
 ): CapabilityPolicyNoticeDto[] {
-  // This helper only receives explicitly selected Expert/Connector decisions
+  // This helper only receives explicitly selected Expert decisions
   // plus Tag-required MCP decisions. Never feed the complete installed
   // Skill/MCP catalog here: the Inspector owns exhaustive diagnostics.
   return decisions.flatMap((decision) => {
     if (
       !decision ||
       decision.enabled ||
-      (decision.kind !== "expert" && decision.kind !== "connector" && decision.kind !== "mcp")
+      (decision.kind !== "expert" && decision.kind !== "mcp")
     ) {
       return [];
     }
@@ -447,7 +445,6 @@ export class AgentService {
   private readonly expertsService = new ExpertService();
   private readonly expertBindings: TaskExpertBindingService;
   private readonly skillAuthoringService = new SkillAuthoringService();
-  private readonly connectorsService = new ConnectorService();
   private readonly modelsStore = new ModelsConfigStore();
   /** Gateway catalog revision already written into models.json's Magpie block. */
   private appliedMagpieCatalogRevision = 0;
@@ -783,7 +780,6 @@ export class AgentService {
       db: this.db,
       modeProfiles: this.modeProfiles,
       expertsService: this.expertsService,
-      connectorsService: this.connectorsService,
       skillsService: this.skillsService,
       memoryService: this.memoryService,
       mcpRuntime: this.mcpRuntime,
@@ -812,29 +808,6 @@ export class AgentService {
       hasCredential: ref => this.builtinCapabilities.credentials.has(ref),
     });
     registerLocalCapabilityChecks(this.builtinCapabilities, this.browserAutomation, this.pythonRuntime);
-    // 旧版连接器全局技能副本安全迁移（幂等；meta 归属校验，失败不阻断启动）
-    try {
-      const migrated = this.connectorsService.migrateLegacyGlobalSkills();
-      if (migrated.migrated > 0 || migrated.removed > 0) {
-        console.log(
-          `[AgentService] legacy connector skills migrated: moved=${migrated.migrated} removed=${migrated.removed}`,
-        );
-      }
-    } catch (err) {
-      console.warn("[AgentService] connector skill migration failed", err);
-    }
-    // P3-3：settings.taskConnectorIds 孤儿 key 对账（幂等）——
-    // purge 删行与 onPurge 清理之间崩溃的窗口由下次启动兜底；trash/archive 行仍在不受影响。
-    try {
-      const taskIds = new Set(this.db.listTasks().map((t) => t.id));
-      if (this.db.getTask(DOTS_TASK_ID)) taskIds.add(DOTS_TASK_ID);
-      const orphans = this.settingsStore.reconcileTaskConnectorIds(taskIds);
-      if (orphans.length > 0) {
-        console.log(`[AgentService] taskConnectorIds 孤儿 key 已清理：${orphans.join(",")}`);
-      }
-    } catch (err) {
-      console.warn("[AgentService] taskConnectorIds reconcile failed", err);
-    }
     // 启动时物化场景文案 .md，避免目录里只有 policy.json
     try {
       this.modeProfiles.ensureMaterialized();
@@ -1131,16 +1104,12 @@ export class AgentService {
   /** Global installation/enabled gates consumed by the unified Runtime resolver. */
   private runtimeCapabilityAvailability(
     expertId?: string | null,
-    connectorIds?: string[],
     taskId?: string | null,
-  ): Pick<RuntimeContextPolicyInput, "expertGloballyEnabled" | "connectorGloballyEnabled"> {
+  ): Pick<RuntimeContextPolicyInput, "expertGloballyEnabled"> {
     return {
       expertGloballyEnabled: expertId
         ? Boolean(taskId && this.expertBindings.active(taskId)) || this.expertsService.isRuntimeAvailable(expertId)
         : undefined,
-      connectorGloballyEnabled: Object.fromEntries(
-        (connectorIds ?? []).map((id) => [id, this.connectorsService.isActive(id)]),
-      ),
     };
   }
 
@@ -1376,17 +1345,11 @@ export class AgentService {
     return `## 当前任务的专家身份\n名称：${identity.name}\n以下身份与职责持续用于当前任务：\n${identity.instructions}`;
   }
 
-  private expertConnectorIds(taskId?: string | null, manual?: string[]): string[] {
-    return [...new Set([...(manual ?? (taskId ? this.settingsStore.read().taskConnectorIds?.[taskId] : []) ?? []),
-      ...(taskId ? this.expertBindings.active(taskId)?.connectorIds ?? [] : [])])];
-  }
-
-  private expertSkillPaths(taskId: string | null | undefined, expertId: string | null | undefined, connectorIds: string[], expertAllowed = true): string[] {
+  private expertSkillPaths(taskId: string | null | undefined, expertId: string | null | undefined, expertAllowed = true): string[] {
     const binding = taskId ? this.expertBindings.get(taskId) : null;
-    const paths = !expertAllowed ? [] : binding
+    return !expertAllowed ? [] : binding
       ? this.expertBindings.activeSkillDirectories(taskId!)
-      : collectSessionSkillPaths(expertId, [], { expertSkillDir: id => this.expertsService.getPrivateSkillsDir(id), connectorSkillDirs: () => [] });
-    return [...paths, ...this.connectorsService.getPrivateSkillDirs(connectorIds)];
+      : collectSessionSkillPaths(expertId, { expertSkillDir: id => this.expertsService.getPrivateSkillsDir(id) });
   }
 
   private boundMcpSelection(taskId?: string | null, selected?: string[]): string[] | undefined {
@@ -1433,8 +1396,7 @@ export class AgentService {
     }
     const assembly = this.durableAssembly(task);
     const identity = this.expertBindings.active(task.id);
-    const connectors = this.expertConnectorIds(task.id);
-    const paths = this.expertSkillPaths(task.id, identity?.sourceExpertId, connectors);
+    const paths = this.expertSkillPaths(task.id, identity?.sourceExpertId);
     const skills = this.resolveSkillsForContext(task.cwd, paths, { projectId: task.projectId, workspaceId: task.spaceId, taskId: task.id }).dtos;
     return [
       ...assembly.appendParts,
@@ -1442,7 +1404,6 @@ export class AgentService {
       this.boundedLocalTask(task.id) ? "对于有限执行任务，按原要求用 project_verify 运行当前项目适用的检查。按约定顺序完成必验检查，最终以交付版本的验收回执为准，再直接结束回复。只有相关输入确有变化、已有证据未涵盖必验项或出现有依据的新失败时，才再运行检查。" : "",
       this.dotsWorkerActive(task.id) ? "Dots 交办结束时优先单独调用 dots_task_end(action=complete)，在 checks 和 commitSha 中列出当前有效验收和已约定的本地提交。只有在独立工作已做完且只能等另一项委派时，单独调用 dots_task_end(action=wait)，填已知的依赖 operationId 和实质进展。交由 Dots 等待回执，避免用 shell 轮询。要在用户「我的笔记」里留下正文时用 dots_note（create 新建、append 追加，先用 list 拿 noteId）：它走资料库正式入口，不要改数据库或猜笔记的文件格式；随手记只是待办。" : "",
       browserAgentPolicy,
-      connectors.length ? connectorRuntimeContext(connectors, this.connectorsService.list(), "execution") : "",
       "## Skills\nRead the relevant SKILL.md before using a skill.\n" + skills.filter(s => s.enabled && s.filePath)
         .filter(s => assembly.skillFilter.visible.includes(s.name))
         .map(s => `- ${s.name}: ${s.description} (${s.filePath})`).join("\n"),
@@ -1453,8 +1414,7 @@ export class AgentService {
   private visibleSkillFiles(task: TaskDto): Array<{ id: string; name: string; path: string }> {
     const assembly = this.durableAssembly(task);
     const identity = this.expertBindings.active(task.id);
-    const connectors = this.expertConnectorIds(task.id);
-    const paths = this.expertSkillPaths(task.id, identity?.sourceExpertId, connectors);
+    const paths = this.expertSkillPaths(task.id, identity?.sourceExpertId);
     const skills = this.resolveSkillsForContext(task.cwd, paths, { projectId: task.projectId, workspaceId: task.spaceId, taskId: task.id }).dtos
       .filter(skill => skill.enabled && skill.filePath && assembly.skillFilter.visible.includes(skill.name))
       .map(skill => ({ id: skill.id, name: skill.name, path: skill.filePath! }));
@@ -1557,7 +1517,7 @@ export class AgentService {
       interactions: this.conversationInteractions, failures: this.executionFailures, attempts: this.executionAttempts,
       providerIds, getPolicy, ensureRuntimeReady: id => this.runtimeRequirements.ensureProviderReady(id),
       toolAllowed: name => this.durableToolAllowed(this.db.getTask(task.id) ?? task, name) });
-    const skillPaths = this.expertSkillPaths(task.id, this.expertBindings.active(task.id)?.sourceExpertId ?? task.expertId, this.expertConnectorIds(task.id));
+    const skillPaths = this.expertSkillPaths(task.id, this.expertBindings.active(task.id)?.sourceExpertId ?? task.expertId);
     const domain = await durableDomainTools(this.sessionExtensions.durableExtensions({
       taskId: task.id, taskRoot: cwd, memoryEnabled: this.usesFullMemoryTrack(task.id) && this.settingsStore.read().memoryEnabled,
       getPermissionMode, requestApproval: policy.requestApproval,
@@ -1662,7 +1622,6 @@ export class AgentService {
     // its selection can be reused without caching across approval/resource waits.
     const memoized = this.durableAssemblyMemo.get(task);
     if (memoized) return memoized;
-    const connectorIds = this.settingsStore.getTaskConnectorIds(task.id);
     const pinnedFingerprint = (task.id === DOTS_TASK_ID ? this.dotsMemoryMode() !== "off" : this.settingsStore.read().memoryEnabled)
       ? resolvePinnedMemoryRules(this.memoryService, { taskId: task.id, projectId: task.projectId ?? undefined, workspaceId: task.spaceId ?? undefined }).fingerprint
       : "off";
@@ -1672,7 +1631,7 @@ export class AgentService {
     const capabilityWhitelistFingerprint = task.id === DOTS_TASK_ID
       ? "dots"
       : JSON.stringify(this.db.getEffectiveCapabilityWhitelist(task.spaceId, task.projectId));
-    const key = JSON.stringify([task.projectId, task.spaceId, task.cwd, task.modePresetId, task.expertId, task.permissionMode, connectorIds, this.expertBindings.active(task.id)?.revision, pinnedFingerprint, workspaceContextFingerprint, capabilityWhitelistFingerprint]);
+    const key = JSON.stringify([task.projectId, task.spaceId, task.cwd, task.modePresetId, task.expertId, task.permissionMode, this.expertBindings.active(task.id)?.revision, pinnedFingerprint, workspaceContextFingerprint, capabilityWhitelistFingerprint]);
     const cached = this.durableAssemblies.get(task.id);
     if (cached?.key === key) {
       this.durableAssemblyMemo.set(task, cached.assembly);
@@ -1681,7 +1640,7 @@ export class AgentService {
     const assembly = this.assembleModePreview({ taskId: task.id, welcomeMode: ACTIVE_WELCOME_MODE,
       projectId: task.projectId, spaceId: task.spaceId ?? undefined, cwd: task.cwd,
       modePresetId: task.modePresetId, expertId: this.expertBindings.active(task.id)?.sourceExpertId ?? task.expertId,
-      connectorIds, permissionMode: task.permissionMode });
+      permissionMode: task.permissionMode });
     this.durableAssemblies.set(task.id, { key, assembly });
     this.durableAssemblyMemo.set(task, assembly);
     return assembly;
@@ -1785,15 +1744,12 @@ export class AgentService {
   listDotsExecutionConfigurations(spaceId: string): DotsExecutionCatalog {
     const cwd = this.db.resolveWorkspaceExecutionPath(spaceId, { requireExisting: true });
     if (!cwd) throw new Error("需要已绑定的工作空间目录。");
-    const activeConnectors = this.connectorsService.list().filter(item => this.connectorsService.isActive(item.id));
-    const eligibleConnectors = new Set<string>();
     const profiles = this.listModeProfiles();
     const modes = profiles.map(({ id, labelZh }) => {
       const profile = this.modeProfiles.getProfile(id);
-      const { capabilities, skillFilter, mcpFilter } = this.assembleModePreview({
-        spaceId, cwd, welcomeMode: ACTIVE_WELCOME_MODE, connectorIds: activeConnectors.map(item => item.id), ignoreWorkspaceWhitelist: true,
+      const { skillFilter, mcpFilter } = this.assembleModePreview({
+        spaceId, cwd, welcomeMode: ACTIVE_WELCOME_MODE, ignoreWorkspaceWhitelist: true,
       });
-      for (const item of capabilities ?? []) if (item.kind === "connector" && item.enabled) eligibleConnectors.add(item.id);
       return { id, label: labelZh, presets: (profile.policy.presets ?? []).map(({ id, label }) => ({ id, label })),
         skills: skillFilter.visible, mcp: mcpFilter.enabled };
     });
@@ -1813,7 +1769,6 @@ export class AgentService {
     }));
     return { defaultMode: ACTIVE_WELCOME_MODE, modes,
       experts: experts.map(({ id, name }) => ({ id, label: name })),
-      connectors: activeConnectors.filter(({ id }) => eligibleConnectors.has(id)).map(({ id, name }) => ({ id, label: name })),
       externalAgents };
   }
 
@@ -1831,7 +1786,6 @@ export class AgentService {
     const requirements = [...(options?.requiredCapabilities ?? [])];
     if (configuration?.modePresetId) requirements.push({ kind: "preset", id: configuration.modePresetId });
     if (configuration?.expertId) requirements.push({ kind: "expert", id: configuration.expertId });
-    for (const id of configuration?.connectorIds ?? []) requirements.push({ kind: "connector", id });
     if (requirements.length) this.assertDotsCapabilityPolicy(requirements, cwd, task ?? undefined, spaceId, configuration);
     if (!task?.modelId) await this.assertDefaultModelEnabled(cwd);
     else if (!await this.resolveEnabledModel(task.modelId, createAgentSettingsManager(cwd, getMyBuddyDir()))) {
@@ -1845,7 +1799,7 @@ export class AgentService {
     const assembly = this.assembleModePreview({
       taskId: task?.id, spaceId: task?.spaceId ?? spaceId, projectId: task?.projectId, cwd,
       welcomeMode: ACTIVE_WELCOME_MODE, permissionMode: task?.permissionMode,
-      modePresetId, connectorIds: configuration?.connectorIds,
+      modePresetId,
       expertId: (task && this.expertBindings.active(task.id)?.sourceExpertId) || task?.expertId || configuration?.expertId,
     });
     const profile = this.modeProfiles.getProfile(ACTIVE_WELCOME_MODE);
@@ -1859,7 +1813,6 @@ export class AgentService {
         case "preset": return id === preset?.id;
         case "skill": return assembly.skillFilter.visible.includes(id);
         case "mcp": return assembly.mcpFilter.enabled.includes(id);
-        case "connector":
         case "expert": return Boolean(assembly.capabilities?.some(item => item.kind === kind && item.id === id && item.enabled));
         case "tool":
           return task ? this.durableToolAllowed(task, id)
@@ -1893,14 +1846,13 @@ export class AgentService {
     const resolved = resolveRuntimeContextPolicy({ welcomeMode: activeMode, profile,
       projectContext: null, preset,
       expertId: this.expertBindings.active(task.id)?.sourceExpertId ?? request.expertId ?? task.expertId,
-      connectorIds: this.expertConnectorIds(task.id, request.connectorIds),
-      ...this.runtimeCapabilityAvailability(request.expertId ?? task.expertId, request.connectorIds, task.id) });
+      ...this.runtimeCapabilityAvailability(request.expertId ?? task.expertId, task.id) });
     const requiredMcpIds = new Set([...(preset?.providerMcpIds ?? []), ...(this.expertBindings.active(task.id)?.mcpIds ?? [])]);
     const requiredMcp = requiredMcpIds.size ? this.mcpRuntime.previewMcpFilter(activeMode,
       resolved.runtimePolicy.mcpPolicy, resolved.mcpPolicySources) : undefined;
     const requiredMcpDecisions = requiredMcp?.capabilities.filter(decision => requiredMcpIds.has(decision.id) && !decision.enabled) ?? [];
     this.emitPatch({ type: "capability_notices", taskId: task.id,
-      notices: capabilityPolicyNotices([resolved.expertDecision, ...resolved.connectorDecisions, ...requiredMcpDecisions]) });
+      notices: capabilityPolicyNotices([resolved.expertDecision, ...requiredMcpDecisions]) });
     const permissionMode = resolveEffectivePermission(request.permissionMode ?? task.permissionMode,
       resolved.effectiveProfile.policy.suggestedPermissionMode, this.settingsStore.read().permissionMode ?? "default");
     await ensurePresetRuntimeReadyWithRecovery({ failures: this.executionFailures, taskId: task.id,
@@ -1909,12 +1861,9 @@ export class AgentService {
     // Appending a turn does not change already captured evidence. Background L1
     // extraction may call a model for any task; it must not gate chat admission.
     // Evidence-changing deletion and regeneration keep their separate barrier.
-    const connectorIds = resolved.connectorDecisions.filter(item => item.enabled).map(item => item.id);
-    this.settingsStore.setTaskConnectorIds(request.taskId, connectorIds);
     this.durableAssemblies.delete(request.taskId);
     return { ...request, modelId, cwd, welcomeMode: activeMode, permissionMode,
-      expertId: resolved.expertDecision?.enabled === false ? undefined : request.expertId,
-      connectorIds };
+      expertId: resolved.expertDecision?.enabled === false ? undefined : request.expertId };
   }
 
   prepareGatewayTrashRestore(taskId: string, legacy: string, destination: string): void {
@@ -3087,10 +3036,6 @@ export class AgentService {
       if (!source) warnings.push("来源专家已卸载；当前任务保存的身份与私有技能仍然保留。");
       else if (!source.enabled) warnings.push("来源专家模板已停用；当前任务的独立身份仍然保留。");
     }
-    const connectors = this.connectorsService.list();
-    for (const id of binding.desired?.connectorIds ?? []) {
-      if (!connectors.some(item => item.id === id && item.installed && item.enabled !== false)) warnings.push(`连接器不可用：${id}`);
-    }
     const availableMcp = new Set(this.mcpRuntime.previewMcpFilter(ACTIVE_WELCOME_MODE, this.modeProfiles.getProfile(ACTIVE_WELCOME_MODE).policy.mcpPolicy).enabled);
     for (const id of binding.desired?.mcpIds ?? []) if (!availableMcp.has(id)) warnings.push(`MCP 未安装、已停用或被当前模式限制：${id}`);
     return { ...binding, warnings };
@@ -3107,47 +3052,6 @@ export class AgentService {
     const result = this.getTaskExpertBinding(input.taskId);
     this.emitPatch({ type: "expert_binding", taskId: input.taskId, binding: result });
     return result;
-  }
-
-  /* ---------- 连接器（ConnectorService 委托） ---------- */
-
-  listConnectors(): LocalConnectorDto[] {
-    return this.connectorsService.list();
-  }
-
-  installConnector(id: string): string[] {
-    return this.connectorsService.install(id);
-  }
-
-  importConnectorByPath(path: string): LocalConnectorDto {
-    return this.connectorsService.importDirectory(path);
-  }
-
-  importConnectorZip(zipPath: string): Promise<LocalConnectorDto> {
-    return this.connectorsService.importZip(zipPath);
-  }
-
-  uninstallConnector(id: string): void {
-    this.connectorsService.uninstall(id);
-  }
-
-  /** 启用/停用已安装连接器（停用 = 私有技能不再进入候选装配） */
-  setConnectorEnabled(id: string, enabled: boolean): void {
-    this.connectorsService.setEnabled(id, enabled);
-  }
-
-  /** F3：任务级 Active Connector 持久化（settings.json 可扩展字段，无新 DB schema） */
-  setTaskConnectorIds(taskId: string, ids: string[]): void {
-    this.settingsStore.setTaskConnectorIds(taskId, ids);
-  }
-
-  /** F3：删除任务时清理对应持久化记录 */
-  clearTaskConnectorIds(taskId: string): void {
-    this.settingsStore.clearTaskConnectorIds(taskId);
-  }
-
-  deleteMarketConnector(id: string): void {
-    this.connectorsService.deleteFromMarket(id);
   }
 
   /* ---------- 场景模式（ModeProfile 用户可编辑） ---------- */
@@ -3191,7 +3095,6 @@ export class AgentService {
   /** 装配预览（不创建会话、不调模型）；与 Durable 请求同一技能/MCP/权限解析路径 */
   assembleModePreview(req: AssembleModePreviewRequest, loadoutSelection?: AgentLoadoutEffectiveSelectionDto): AssemblyTraceDto {
     const identity = req.taskId ? this.expertBindings.active(req.taskId) : null;
-    req = { ...req, connectorIds: this.expertConnectorIds(req.taskId, req.connectorIds) };
     const activeMode = ACTIVE_WELCOME_MODE;
     const profile = this.modeProfiles.getProfile(activeMode);
     const capabilityWhitelist = req.taskId === DOTS_TASK_ID || req.ignoreWorkspaceWhitelist
@@ -3206,8 +3109,7 @@ export class AgentService {
       projectContext,
       preset,
       expertId: req.expertId?.trim(),
-      connectorIds: req.connectorIds,
-      ...this.runtimeCapabilityAvailability(req.expertId?.trim(), req.connectorIds, req.taskId),
+      ...this.runtimeCapabilityAvailability(req.expertId?.trim(), req.taskId),
     });
     const effProfile = resolvedContext.effectiveProfile;
     const settings = this.settingsStore.read();
@@ -3230,15 +3132,7 @@ export class AgentService {
     const soul = this.db.getSoul();
     const memoryEnabled = settings.memoryEnabled;
     let expertPrompt: string | null = null;
-    const { expertDecision, connectorDecisions } = resolvedContext;
-    const selectedConnectorIds = loadoutSelection
-      ? new Set(loadoutSelection.connectorIds.map((id) => id.toLowerCase()))
-      : null;
-    const effectiveConnectorDecisions = connectorDecisions.map((item) =>
-      item.enabled && selectedConnectorIds && !selectedConnectorIds.has(item.id.toLowerCase())
-        ? { ...item, enabled: false, reason: "loadout_not_selected" }
-        : item,
-    );
+    const { expertDecision } = resolvedContext;
     const effectiveExpertId = expertDecision?.enabled ? req.expertId?.trim() : undefined;
     if ((identity && expertDecision?.enabled !== false) || effectiveExpertId) {
       try {
@@ -3247,9 +3141,8 @@ export class AgentService {
         expertPrompt = null;
       }
     }
-    // 与 Durable 请求同一规则：Global + 当前 Expert + Active Connector（不扫描其它）
-    const effectiveConnectorIds = effectiveConnectorDecisions.filter((item) => item.enabled).map((item) => item.id);
-    const sessionSkillPaths = this.expertSkillPaths(req.taskId, effectiveExpertId, effectiveConnectorIds, expertDecision?.enabled !== false);
+    // 与 Durable 请求同一规则：Global + 当前 Expert（不扫描其它）
+    const sessionSkillPaths = this.expertSkillPaths(req.taskId, effectiveExpertId, expertDecision?.enabled !== false);
     const runtimeSkills = this.resolveSkillsForContext(
       req.cwd, sessionSkillPaths, { projectId: req.projectId, workspaceId: req.spaceId, taskId: req.taskId ?? undefined },
     );
@@ -3279,7 +3172,6 @@ export class AgentService {
     );
     const capabilityTrace: ResolvedCapabilityDto[] = [
       ...(expertDecision ? [expertDecision] : []),
-      ...effectiveConnectorDecisions,
       ...mcpPreview.capabilities,
     ];
     const providerWarnings = this.runtimeRequirements.previewManagedProviderWarnings(
@@ -3330,7 +3222,7 @@ export class AgentService {
     // 重名诊断追加为 warnings（可观测，不改变装配结果）
     for (const name of shadowed) {
       trace.warnings.push(
-        `技能「${name}」来自专家/连接器私有目录，被更高优先级同名技能覆盖（` +
+        `技能「${name}」来自专家私有目录，被更高优先级同名技能覆盖（` +
           "全局/项目/其它私有技能 first-wins，优先级不变，仅提示）",
       );
     }
@@ -3436,7 +3328,6 @@ export class AgentService {
     const activeMode = ACTIVE_WELCOME_MODE;
     const profile = this.modeProfiles.getProfile(activeMode);
     const preset = resolveModePreset(profile.policy, task.modePresetId);
-    const connectorIds = this.settingsStore.getTaskConnectorIds(taskId) ?? [];
     const cwd =
       task.cwd ??
       (task.spaceId ? this.db.getSpace(task.spaceId)?.path : undefined) ??
@@ -3446,7 +3337,6 @@ export class AgentService {
       projectId: task.projectId,
       modePresetId: task.modePresetId,
       expertId: normalizeSingleExpertId(task.expertId),
-      connectorIds,
       permissionMode: task.permissionMode,
       spaceId: task.spaceId,
       taskId,
@@ -3480,7 +3370,7 @@ export class AgentService {
       warnings: assembly.warnings,
       assembly,
       assemblyHash,
-      loadout: this.loadoutService.resolve(taskId, task.title, assembly, connectorIds),
+      loadout: this.loadoutService.resolve(taskId, task.title, assembly),
       // 只读投影：取不到已打开的 bot 就是 null，渲染层退回「—」，绝不为统计而建 host。
       mcpContext: optional("mcpContext", () => this.durableBots?.mcpContext(taskId) ?? null, null),
       latestExecution: latestExecution
@@ -3524,7 +3414,7 @@ export class AgentService {
   /**
    * 会话中途切换/解除专家：
    * 立即写库；下一次 Durable 请求按最新绑定重新装配 persona、专家私有技能、
-   * Active Connectors、Tag/Mode 策略与模型/权限，不做第二套动态 patch 逻辑。
+   * Tag/Mode 策略与模型/权限，不做第二套动态 patch 逻辑。
    */
   async switchExpert(req: AgentSwitchExpertRequest): Promise<void> {
     const expertId = assertSingleExpertId(req.expertId) ?? null;

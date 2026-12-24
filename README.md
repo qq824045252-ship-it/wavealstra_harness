@@ -62,7 +62,7 @@ MyBuddy (`wavealstra_harness`) 是一个基于 Electron + React + TypeScript 构
 - **内置技能与市场管理**（`src/main/skills/`）：支持本地技能发现、生命周期管理与元数据同步，内置市场不再预置技能包：可装技能来自 `~/.mybuddy/plugins/skills` 的本地技能与旧版手放技能的扫描结果，装/删都在用户目录里发生。
 - **资产与凭据物理隔离**：所有已安装插件与技能资产统一落盘于 `~/.mybuddy/plugins/`；而模型 API Key 与 OAuth 令牌严格隔离在 `~/.mybuddy/auth.json` 及系统级密钥环中，绝不与插件目录混写。
 
-### 5. 全栈桌面能力与外部连接器
+### 5. 全栈桌面能力与多通道网关
 
 - **Pi 内核深度集成**（`src/main/agent/`）：完整支持 Pi 会话流式映射、Code Mode 资产包装、多模型会诊（Multi-Model Consult，`src/shared/multi-model-consult.ts`）及子代理（Sub-agent）模型分流配置。
 - **原生桌面工具箱**（`src/main/professional-tools/` 等）：
@@ -70,7 +70,7 @@ MyBuddy (`wavealstra_harness`) 是一个基于 Electron + React + TypeScript 构
   - 本地视觉与语音：本地 PDF/图像 OCR 路径与本地 Whisper 语音转写（`src/main/voice/`）。
   - 内嵌环境：受控浏览器（`src/main/browser/`）、集成终端 PTY（`src/main/terminal/`）、HTML 编辑与办公文档 / Artifact 预览（`src/main/artifact/`）。
 - **多通道网关与远程协同**：
-  - 消息连接器（`src/main/connectors/`、`src/main/gateway/`、`src/main/cron/`）：Slack Socket Mode、Webhook 与 Cron 调度。新增 [钉钉企业机器人 Stream](docs/dingtalk-gateway.md)、[Discord 官方 Bot](docs/discord-gateway.md)；以及 [QQ](docs/qq-gateway.md)、[个人微信 iLink](docs/weixin-ilink.md)。渠道支持范围不同：钉钉与 Discord 已实现受限附件收发及 Work 出站，QQ 支持受限文件交付，微信 iLink 不支持主动 Work 通知。需配置平台权限与允许名单，代码实现不等同真实账号验收。
+  - 多通道网关（`src/main/gateway/`、`src/main/cron/`）：Slack Socket Mode、Webhook 与 Cron 调度。新增 [钉钉企业机器人 Stream](docs/dingtalk-gateway.md)、[Discord 官方 Bot](docs/discord-gateway.md)；以及 [QQ](docs/qq-gateway.md)、[个人微信 iLink](docs/weixin-ilink.md)。渠道支持范围不同：钉钉与 Discord 已实现受限附件收发及 Work 出站，QQ 支持受限文件交付，微信 iLink 不支持主动 Work 通知。需配置平台权限与允许名单，代码实现不等同真实账号验收。
   - 远程配对（`src/main/remote/`）：局域网 / 远程移动端或副屏客户端配对访问。
 
 ## 系统边界与已知限制（请勿误读）
@@ -141,7 +141,6 @@ wavealstra_harness/
 │   │   ├── plugins/          # WorkBuddy / CodeBuddy 兼容插件管理器
 │   │   ├── experts/          # 专家角色（Expert Persona）解析与绑定
 │   │   ├── workgraph/        # 任务 DAG 编排器与执行状态追踪
-│   │   ├── connectors/       # 外部消息网关连接器（Slack Socket Mode 等）
 │   │   ├── gateway/          # 消息网关实现
 │   │   ├── cron/             # 定时任务调度引擎
 │   │   ├── professional-tools/ # 原生专业工具入口

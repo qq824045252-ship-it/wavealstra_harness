@@ -8,12 +8,10 @@ export interface PluginStoragePathsDto {
   root: string;
   skills: string;
   experts: string;
-  connectors: string;
   agents: string;
   prompts: string;
   extensions: string;
   expertMarket: string;
-  connectorMarket: string;
   mcp: string;
   mcpConfig: string;
   backupPath?: string;

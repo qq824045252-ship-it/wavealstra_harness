@@ -22,7 +22,6 @@ export default function FailedSubmissions({ taskId }: { taskId: string }): React
         const mounted = [
           ...(input.skillCommands ?? []).map((command) => `/${command}`),
           ...(input.mcpNames ?? []),
-          ...(input.connectorNames ?? []),
         ];
         return (
           <div className="failed-submission" key={input.id}>

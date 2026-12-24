@@ -153,11 +153,6 @@ export interface AppSettings {
   /** Interactive terminal only; empty uses the platform default. Pi shellPath is reserved for Bash. */
   terminalShellPath: string;
   /**
-   * 任务级 Active Connector 持久化（F3：无新 DB schema，复用 settings.json 可扩展字段）。
-   * taskId → 激活连接器 id 列表。
-   */
-  taskConnectorIds?: Record<string, string[]>;
-  /**
    * 上下文压缩触发比例（0.1–0.9，默认 0.8）：
    * 会话上下文达到「模型窗口 × 该比例」时自动压缩（reserveTokens = 窗口 × (1 − 比例)）。
    * 按当前会话模型窗口动态计算，不同上下文窗口的模型均在同一比例触发。
@@ -635,49 +630,6 @@ export class AppSettingsStore {
     }
   }
 
-  /**
-   * P3-3：孤儿 key 对账（幂等）—— 删除 taskConnectorIds 中所有不存在于 existingTaskIds 的任务 key
-   * （仅明确不存在的任务；trash/archive/restore 中任务行仍在，其 key 保留）。返回被清理的 taskId
-   * 列表；无孤儿时零写入。启动时调用：purge 删行与 onPurge 清理之间崩溃的窗口由下次启动兜底。
-   */
-  reconcileTaskConnectorIds(existingTaskIds: ReadonlySet<string>): string[] {
-    const current = this.read();
-    const record = current.taskConnectorIds;
-    if (!record || Object.keys(record).length === 0) return [];
-    const orphans = Object.keys(record).filter((taskId) => !existingTaskIds.has(taskId));
-    if (orphans.length === 0) return [];
-    const next = { ...record };
-    for (const taskId of orphans) delete next[taskId];
-    this.write({ ...current, taskConnectorIds: next });
-    return orphans;
-  }
-
-  /** 任务级 Active Connector 持久化：读取（无记录返回 undefined，不落盘默认值） */
-  getTaskConnectorIds(taskId: string): string[] | undefined {
-    if (!taskId) return undefined;
-    const record = this.read().taskConnectorIds;
-    const ids = record?.[taskId];
-    return Array.isArray(ids) ? ids : undefined;
-  }
-
-  /** 任务级 Active Connector 持久化：写入（空数组也显式记录，与「未设置」区分） */
-  setTaskConnectorIds(taskId: string, ids: string[]): void {
-    if (!taskId) return;
-    const next = [...new Set((ids ?? []).map((x) => String(x).trim()).filter(Boolean))];
-    const current = this.read();
-    this.write({ ...current, taskConnectorIds: { ...(current.taskConnectorIds ?? {}), [taskId]: next } });
-  }
-
-  /** 任务级 Active Connector 持久化：删除任务时清理对应记录（防无限增长） */
-  clearTaskConnectorIds(taskId: string): void {
-    if (!taskId) return;
-    const current = this.read();
-    const record = current.taskConnectorIds;
-    if (!record || !(taskId in record)) return;
-    const next = { ...record };
-    delete next[taskId];
-    this.write({ ...current, taskConnectorIds: next });
-  }
 
   /** 获取 ~/.mybuddy 所在磁盘的容量信息 */
   getDiskSpace(): DiskSpaceDto {

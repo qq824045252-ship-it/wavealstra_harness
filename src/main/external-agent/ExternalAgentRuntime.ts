@@ -13,6 +13,7 @@ import { snapshotWorkspace } from "../workspace/WorkspaceService";
 import { classifyExternalAgentError, type ExternalAgentFailure } from "./ExternalAgentErrorClassifier";
 import { buildExternalAgentPromptBlocks, MAX_INLINE_IMAGE_BYTES } from "./ExternalAgentPromptBlocks";
 import type { AgentUiPatch, ChatToolCallDto } from "../../shared/agent-ipc";
+import { DOTS_TASK_ID } from "../../shared/dots";
 import type {
   ExternalAgentCapabilityEvidence,
   ExternalAgentCancellationEvidence,
@@ -399,6 +400,8 @@ export class ExternalAgentRuntime {
     private readonly resolveAdditionalDirectories?: (taskId: string, agentId: ExternalAgentId) => string[],
   ) {
     this.ensureSchema();
+    // Dots 会话只能由内置 Pi Durable 运行，不允许 ACP；清掉旧版本误路由留下的运行记录。
+    this.db.connection.prepare("DELETE FROM external_agent_runs WHERE task_id=?").run(DOTS_TASK_ID);
     // 上一次 MyBuddy 进程异常退出时，不允许把无主 ACP Run 永久显示为 running/blocked。
     this.db.connection.prepare(`
       UPDATE external_agent_runs
@@ -588,19 +591,23 @@ export class ExternalAgentRuntime {
   }
 
   active(taskId?: string): ExternalAgentRunDto[] {
+    if (taskId === DOTS_TASK_ID) return [];
     return [...this.activeRuns.values()]
       .map((run) => run.dto)
       .filter((run) => ["starting", "working", "blocked"].includes(run.status))
+      .filter((run) => run.taskId !== DOTS_TASK_ID)
       .filter((run) => !taskId || run.taskId === taskId)
       .map((run) => ({ ...run }));
   }
 
   /** Cancellation marks the UI finished before its process has actually closed. */
   hasLiveTaskRun(taskId: string): boolean {
+    if (taskId === DOTS_TASK_ID) return false;
     return [...this.activeRuns.values()].some((run) => run.dto.taskId === taskId);
   }
 
   prompt(request: ExternalAgentPromptRequest): ExternalAgentPromptResult {
+    if (request.taskId === DOTS_TASK_ID) throw new Error("Dots 会话禁止调用 ACP，只能使用 MyBuddy 内置执行器。");
     const manifest = MANIFESTS.find((item) => item.id === request.agentId);
     if (!manifest) throw new Error(`不支持的外部 Agent：${request.agentId}`);
     if (!this.isAgentEnabled(request.agentId)) {
@@ -2110,6 +2117,7 @@ export class ExternalAgentRuntime {
   }
 
   history(taskId: string): ExternalAgentHistoryDto {
+    if (taskId === DOTS_TASK_ID) return { messages: [], runs: [] };
     const rows = this.db.connection.prepare(`
       SELECT id, task_id, agent_id, agent_name, protocol, status, cwd, session_id,
              user_message_id, assistant_message_id, prompt, display_text, attachments_json,

@@ -375,7 +375,7 @@ function writeHiddenSkillIds(ids: Set<string>): void {
 
 /**
  * 扫描旧版手放技能（~/.mybuddy/plugins/skills 根下无元信息的目录）作为可重装市场源。
- * 带 _skillhub_meta.json / _user_meta.json 的是受管安装副本（市场/本地导入/连接器旧版），
+ * 带 _skillhub_meta.json / _user_meta.json 的是受管安装副本（市场/本地导入），
  * 不作为市场源（避免 sourcePath 指向自身、重复安装时自复制崩溃）。
  */
 function scanLegacyMybuddySkills(): MarketSkillDto[] {
@@ -455,7 +455,7 @@ export class SkillsService {
   private static installedCache?: { key: string; at: number; value: SkillDto[] };
   /**
    * 列出候选技能：默认 = 全局技能（~/.mybuddy/plugins/skills + 项目 .pi/skills）。
-   * extraSkillPaths = 当前会话附加来源（专家 Private Skills / 激活连接器 Private Skills），
+   * extraSkillPaths = 当前会话附加来源（专家 Private Skills），
    * 与全局技能共用同一套加载与去重（重名时全局优先），随后统一经 Mode/Tag skillPolicy 过滤。
    */
   private mapLoadedSkill(s: PiSkill): SkillDto {
@@ -560,7 +560,7 @@ export class SkillsService {
       for (const skill of result.skills) {
         const dto = this.mapLoadedSkill(skill);
         // disable-model-invocation is runtime eligibility, not collision priority. A disabled Global
-        // Skill must not reserve the name and shadow an active Project/Expert/Connector copy.
+        // Skill must not reserve the name and shadow an active Project/Expert copy.
         if (!dto.enabled) continue;
         if (!this.isLearnedSkillVisibleForBot(skill.filePath, context.botId)) continue;
         if (include && !include(dto)) continue;

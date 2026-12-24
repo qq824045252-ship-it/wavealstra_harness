@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useDismissOnClickOutside } from "@/hooks/useDismissOnClickOutside";
 import { useAppStore } from "@/store/appStore";
 import { selectChatModelId } from "@/store/app/slices/activeContext";
-import type { ChatMessage, Skill } from "@/types";
+import type { ChatMessage } from "@/types";
 import { IconX } from "@/components/common/icons";
 import { formatTokenCount } from "@shared/token-format";
 import type { AssemblyTraceDto } from "@shared/mode-profile";
@@ -32,7 +32,6 @@ export interface ContextCategory {
 
 /** 无激活任务时的稳定空数组：zustand selector 必须返回稳定引用，否则 useSyncExternalStore 死循环 */
 const EMPTY_MESSAGES: ChatMessage[] = [];
-const EMPTY_SKILLS: Skill[] = [];
 
 function estimateChars(messages: ChatMessage[]): { dialog: number; tools: number } {
   let dialog = 0;
@@ -98,48 +97,12 @@ export function measureAssemblyChars(assembly: AssemblyTraceDto | null | undefin
   };
 }
 
-/**
- * 技能目录段只能拿到「整段字符数」，连接器没有独立段落（连接器 = CLI + 配套技能）。
- * 因此按可见目录条目的字符占比把实测目录字符拆成「技能 / 连接器」：
- * - 目录为空 → 连接器贡献确定是 0；
- * - 可见技能名一个都解析不到 → 无法归因，连接器返回 null（界面显示「—」）。
- * 条目格式来源：主进程 SkillPolicy.formatSkillCatalogSection（- **名称**：描述）。
- */
-export function splitSkillCatalogChars(
-  skillChars: number,
-  visibleNames: string[],
-  skills: Skill[],
-): { skills: number; connectors: number | null } {
-  const total = Number.isFinite(skillChars) ? Math.max(0, skillChars) : 0;
-  const names = visibleNames.filter((name): name is string => typeof name === "string");
-  if (names.length === 0) return { skills: total, connectors: 0 };
-
-  const byName = new Map((skills ?? []).map((skill) => [skill.name, skill]));
-  let allWeight = 0;
-  let connectorWeight = 0;
-  let resolved = 0;
-  for (const name of names) {
-    const skill = byName.get(name);
-    if (!skill) continue;
-    resolved += 1;
-    const descriptionChars = skill.description?.length ? skill.description.length : 4; // "无描述"
-    const weight = Math.max(8, 6 + name.length + descriptionChars);
-    allWeight += weight;
-    if ((skill.source ?? "").startsWith("connector:")) connectorWeight += weight;
-  }
-  if (resolved === 0 || allWeight <= 0) return { skills: total, connectors: null };
-  const connectors = total * (connectorWeight / allWeight);
-  return { skills: total - connectors, connectors };
-}
-
 export interface CategoryInput {
   messages: ChatMessage[];
   usedTokens: number | null;
   windowTokens: number;
-  /** 装配检视（主进程 inspectRuntimeContext）；取不到时系统提示词退回启发式、技能/连接器显示「—」 */
+  /** 装配检视（主进程 inspectRuntimeContext）；取不到时系统提示词退回启发式、技能显示「—」 */
   assembly?: AssemblyTraceDto | null;
-  /** renderer store 的技能列表（含 source，用于把目录字符拆给连接器） */
-  skills?: Skill[];
   /**
    * 主进程实测的 MCP 元工具定义字符数（inspection.mcpContext.chars）：有值时优先用它算 MCP 分类。
    * null/undefined = 取不到（该任务没有已打开的 bot），退回 mcpServers 的「确定为零 / 未知」判定。
@@ -175,7 +138,6 @@ export function buildCategories(input: CategoryInput): ContextCategory[] {
     { key: "dialog", label: "对话消息", color: "#8b5cf6" },
     { key: "skills", label: "技能", color: "#3b82f6" },
     { key: "mcp", label: "MCP", color: "#94a3b8" },
-    { key: "connectors", label: "连接器", color: "#64748b" },
   ] as const;
 
   const used = input.usedTokens;
@@ -199,20 +161,14 @@ export function buildCategories(input: CategoryInput): ContextCategory[] {
     : Math.min(used * 0.12, Math.max(800, windowTokens * 0.02));
   let toolsTokens = toolChars / CHARS_PER_TOKEN;
 
-  let skillsTokens: number | null = null;
-  let connectorTokens: number | null = null;
-  if (measured) {
-    const split = splitSkillCatalogChars(measured.skillChars, measured.visibleSkills, input.skills ?? []);
-    skillsTokens = split.skills / CHARS_PER_TOKEN;
-    connectorTokens = split.connectors == null ? null : split.connectors / CHARS_PER_TOKEN;
-  }
+  let skillsTokens: number | null = measured ? measured.skillChars / CHARS_PER_TOKEN : null;
   // MCP 元工具定义由主进程实测（inspection.mcpContext.chars）→ 可算真实比例；
   // 只有「会话里确实没有任何 MCP 工具」才确定是 0，其余取不到字符数时保持未知（「—」）。
   let mcpTokens: number | null = resolveMcpTokens(input);
 
   let dialogTokens = dialogChars / CHARS_PER_TOKEN;
   const knownTotal = (): number =>
-    systemTokens + toolsTokens + (skillsTokens ?? 0) + (connectorTokens ?? 0) + (mcpTokens ?? 0);
+    systemTokens + toolsTokens + (skillsTokens ?? 0) + (mcpTokens ?? 0);
 
   if (dialogTokens > 0) {
     // 有可读消息正文：按实测份额等比缩放到 Pi 回报的总量（保持比例，不虚增对话）
@@ -222,7 +178,6 @@ export function buildCategories(input: CategoryInput): ContextCategory[] {
     toolsTokens *= scale;
     dialogTokens *= scale;
     if (skillsTokens != null) skillsTokens *= scale;
-    if (connectorTokens != null) connectorTokens *= scale;
     if (mcpTokens != null) mcpTokens *= scale;
   } else if (knownTotal() >= used) {
     // 没有消息正文可估，且已知分类已超过总量：把它们等比压回 used，对话记 0
@@ -230,7 +185,6 @@ export function buildCategories(input: CategoryInput): ContextCategory[] {
     systemTokens *= scale;
     toolsTokens *= scale;
     if (skillsTokens != null) skillsTokens *= scale;
-    if (connectorTokens != null) connectorTokens *= scale;
     if (mcpTokens != null) mcpTokens *= scale;
     dialogTokens = 0;
   } else {
@@ -241,7 +195,7 @@ export function buildCategories(input: CategoryInput): ContextCategory[] {
 
   // 浮点差额归入对话消息，保证各分类之和 === used（误差远小于 1 token）
   const sum =
-    systemTokens + toolsTokens + dialogTokens + (skillsTokens ?? 0) + (connectorTokens ?? 0) + (mcpTokens ?? 0);
+    systemTokens + toolsTokens + dialogTokens + (skillsTokens ?? 0) + (mcpTokens ?? 0);
   dialogTokens = Math.max(0, dialogTokens + (used - sum));
 
   const values: Record<string, number | null> = {
@@ -250,7 +204,6 @@ export function buildCategories(input: CategoryInput): ContextCategory[] {
     dialog: dialogTokens,
     skills: skillsTokens,
     mcp: mcpTokens,
-    connectors: connectorTokens,
   };
 
   return palette.map((p) => {
@@ -311,7 +264,6 @@ export default function ContextUsageControl({ executing = false }: Props): React
     const task = s.tasks.find((t) => t.id === s.activeTaskId);
     return task?.historyWindow?.messages ?? EMPTY_MESSAGES;
   });
-  const skills = useAppStore((s) => s.skills ?? EMPTY_SKILLS);
 
   const [open, setOpen] = useState(false);
   const [hover, setHover] = useState(false);
@@ -464,11 +416,10 @@ export default function ContextUsageControl({ executing = false }: Props): React
       usedTokens: used,
       windowTokens,
       assembly,
-      skills,
       mcpChars: mcpContext?.chars ?? null,
       mcpServers: mcpServersInContext,
     });
-  }, [messages, used, windowTokens, assembly, skills, mcpContext, mcpUsage]);
+  }, [messages, used, windowTokens, assembly, mcpContext, mcpUsage]);
 
   const categoryHint = (key: string, tokens: number | null): string | undefined => {
     // 读取失败要能被诊断：把主进程/渲染层最近一次失败原因挂在「—」的提示里。
@@ -484,7 +435,7 @@ export default function ContextUsageControl({ executing = false }: Props): React
       return `${counts}主进程未返回该任务的 MCP 元工具字符数（会话未启动），因此不估算 token。${failure}`;
     }
     if (tokens != null) return undefined;
-    if (key === "skills" || key === "connectors") {
+    if (key === "skills") {
       return `未取到装配检视的技能目录字符数（主进程未返回），无法估算。${failure}`;
     }
     return undefined;

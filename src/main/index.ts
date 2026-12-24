@@ -10,9 +10,9 @@ import { savedArtifactPreviewService } from "./artifact/SavedArtifactPreview";
 import { ResidentLifecycle, RESIDENT_HOST_ARGUMENT } from "./host/ResidentLifecycle";
 import { isMainAppWindowRequest } from "./AppWindowIpc";
 import { GoogleWorkspaceWriteIpc } from "../shared/google-workspace-write";
-import { googleWorkspaceWriteService } from "./connectors/GoogleWorkspaceWriteService";
+import { googleWorkspaceWriteService } from "./google-workspace/GoogleWorkspaceWriteService";
 import { GoogleWorkspaceIpc } from "../shared/google-workspace";
-import { googleWorkspaceService } from "./connectors/GoogleWorkspaceService";
+import { googleWorkspaceService } from "./google-workspace/GoogleWorkspaceService";
 import "./agent-environment";
 import type { BrowserOpenOptions } from "../shared/browser-tabs";
 import { AnswerRoutingIpc } from "../shared/answer-routing";
@@ -1927,36 +1927,6 @@ function registerIpc(): void {
   ipcMain.handle(GoogleWorkspaceIpc.searchMail, (_event, request) => googleWorkspaceService.searchMail(request));
   ipcMain.handle(GoogleWorkspaceIpc.readMail, (_event, request) => googleWorkspaceService.readMail(request));
   ipcMain.handle(GoogleWorkspaceIpc.listEvents, (_event, request) => googleWorkspaceService.listEvents(request));
-  ipcMain.handle(AgentIpc.listConnectors, () => agentService.listConnectors());
-  ipcMain.handle(AgentIpc.installConnector, (_e, id: string) =>
-    agentService.installConnector(id),
-  );
-  ipcMain.handle(AgentIpc.importConnectorByPath, (_e, path: string) =>
-    agentService.importConnectorByPath(path),
-  );
-  ipcMain.handle(AgentIpc.importConnectorZip, (_e, zipPath: string) =>
-    agentService.importConnectorZip(zipPath),
-  );
-  ipcMain.handle(AgentIpc.setConnectorEnabled, (_e, id: string, enabled: boolean) =>
-    agentService.setConnectorEnabled(id, enabled),
-  );
-  ipcMain.handle(AgentIpc.setTaskConnectorIds, (_e, taskId: string, ids: string[]) =>
-    agentService.setTaskConnectorIds(taskId, ids),
-  );
-  ipcMain.handle(AgentIpc.clearTaskConnectorIds, (_e, taskId: string) =>
-    agentService.clearTaskConnectorIds(taskId),
-  );
-  ipcMain.handle(AgentIpc.uninstallConnector, (_e, id: string) => {
-    agentService.uninstallConnector(id);
-  });
-  ipcMain.handle(AgentIpc.deleteMarketConnector, (_e, id: string) => {
-    try {
-      agentService.deleteMarketConnector(id);
-    } catch (err) {
-      console.error("[deleteMarketConnector]", err);
-      throw err instanceof Error ? err : new Error(String(err));
-    }
-  });
   ipcMain.handle(AgentIpc.reloadModels, async (_e, providerId?: string) =>
     agentService.reloadModels(typeof providerId === "string" ? providerId : undefined),
   );
@@ -2076,7 +2046,7 @@ function registerIpc(): void {
   ipcMain.handle(AgentIpc.loadTaskHistory, async (_e, taskId: string, beforeEntryId?: import("../shared/agent-ipc").TaskHistoryTarget) => {
     const [nativeHistory, externalHistory] = await Promise.all([
       agentService.loadTaskHistory(taskId, beforeEntryId, "current"),
-      Promise.resolve(externalAgentRuntime?.history(taskId) ?? { messages: [], runs: [] }),
+      Promise.resolve(taskId === DOTS_TASK_ID ? { messages: [], runs: [] } : externalAgentRuntime?.history(taskId) ?? { messages: [], runs: [] }),
     ]);
     if (!externalHistory.messages.length) return nativeHistory;
     return {
@@ -3271,8 +3241,6 @@ app.whenReady().then(async () => {
       };
       // Durable history shares the task's trash/restore lifecycle, then goes away only on permanent deletion.
       await cleanup("Durable 历史", () => agentService.purgeDurableTask(taskId));
-      // 永久删除时清理任务级配置（settings.json taskConnectorIds）；trash/restore 阶段保留
-      await cleanup("任务连接器配置", () => agentService.clearTaskConnectorIds(taskId));
       // Skill readiness uses distinct completed-task support. Purge has already removed the task/L0 evidence,
       // so recalculate candidates now; installed learned Skills remain untouched and require explicit re-approval.
       // 远程上传附件目录（userData/remote-uploads/<taskId>）与任务同寿命

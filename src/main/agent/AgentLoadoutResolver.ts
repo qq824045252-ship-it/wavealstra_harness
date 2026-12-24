@@ -81,14 +81,12 @@ export function loadoutTextSimilarity(query: string, candidate: string): number 
 function threshold(kind: AgentLoadoutCapabilityKind): number {
   if (kind === "skill") return 0.2;
   if (kind === "expert") return 0.26;
-  if (kind === "connector") return 0.28;
   return 0.3;
 }
 
 function maxRecommended(kind: AgentLoadoutCapabilityKind): number {
   if (kind === "skill") return 6;
   if (kind === "expert") return 2;
-  if (kind === "connector") return 3;
   return 4;
 }
 
@@ -161,7 +159,7 @@ export function resolveAgentLoadout(input: ResolveAgentLoadoutInput): AgentLoado
 
   const selected = new Set<string>();
   const output: AgentLoadoutCapabilityDto[] = [];
-  for (const kind of ["expert", "skill", "connector", "mcp"] as const) {
+  for (const kind of ["expert", "skill", "mcp"] as const) {
     const group = evaluated
       .filter((item) => item.candidate.kind === kind)
       .sort((a, b) => b.score - a.score || a.candidate.id.localeCompare(b.candidate.id));
@@ -245,7 +243,6 @@ function loadoutQueryHasSignal(query: string): boolean {
 function selectionFingerprint(selection: Omit<AgentLoadoutEffectiveSelectionDto, "fingerprint">): string {
   return createHash("sha256").update(JSON.stringify({
     expertId: selection.expertId ?? null,
-    connectorIds: stableIds(selection.connectorIds),
     skillIds: stableIds(selection.skillIds),
     mcpIds: stableIds(selection.mcpIds),
     narrowed: selection.narrowed,
@@ -271,7 +268,7 @@ export function resolveEffectiveLoadoutSelection(
     if (!group.length) return [];
     // Skills always fill to the Runtime Policy ceiling. Query-signal narrowing keeps long-tail skills out
     // of the catalogue, and a whitelisted name without its description is not enough to load it reliably.
-    // Expert, connector and MCP selection keep the query-aware narrowing.
+    // Expert and MCP selection keep the query-aware narrowing.
     if (kind === "skill") return stableIds(group.map((item) => item.id));
     const recommended = group.filter((item) => item.recommended || forcedIds.has(item.id.toLowerCase()));
     if (!querySignal && forcedIds.size === 0) return stableIds(group.map((item) => item.id));
@@ -282,12 +279,10 @@ export function resolveEffectiveLoadoutSelection(
   const forcedSkills = new Set<string>();
   if (explicitSkillId) forcedSkills.add(explicitSkillId);
   const expertIds = pickKind("expert");
-  const connectorIds = pickKind("connector");
   const skillIds = pickKind("skill", forcedSkills);
   const mcpIds = pickKind("mcp", requiredMcpIds);
   const selectedKeys = new Set<string>([
     ...expertIds.map((id) => `expert:${id.toLowerCase()}`),
-    ...connectorIds.map((id) => `connector:${id.toLowerCase()}`),
     ...skillIds.map((id) => `skill:${id.toLowerCase()}`),
     ...mcpIds.map((id) => `mcp:${id.toLowerCase()}`),
   ]);
@@ -295,7 +290,6 @@ export function resolveEffectiveLoadoutSelection(
   const narrowed = selectedKeys.size < activeKeys.size;
   const baseSelection = {
     expertId: expertIds[0],
-    connectorIds,
     skillIds,
     mcpIds,
     narrowed,

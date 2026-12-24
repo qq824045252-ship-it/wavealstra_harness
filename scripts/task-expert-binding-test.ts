@@ -18,7 +18,7 @@ writeFileSync(join(privateRoot, "calibration", "references", "curve.txt"), "orig
 writeFileSync(join(globalRoot, "SKILL.md"), "---\nname: global-skill\ndescription: global fixture\n---\nfixture\n");
 let available = true, globalEnabled = true;
 let template = { id: "analyst", revision: "template-v1", name: "分析员", instructions: "Identity v1", enabled: true,
-  skills: ["calibration"], mcpIds: ["selected-server", "disabled-server"], connectorIds: ["expert-connector"] };
+  skills: ["calibration"], mcpIds: ["selected-server", "disabled-server"] };
 const experts: any = {
   getDetail: (id: string) => { if (id !== "analyst" || !available) throw new Error("专家未安装"); return { ...template }; },
   getPrivateSkillsDir: () => available ? privateRoot : null,
@@ -45,7 +45,7 @@ try {
   available = false;
   rmSync(join(sandbox, "template"), { recursive: true, force: true });
   const edited = bindings.save({ taskId: "bound", expectedRevision: firstRevision, custom: {
-    name: "任务分析员", instructions: "Task-only v2", skillIds: ["calibration", "global-skill"], mcpIds: [], connectorIds: [],
+    name: "任务分析员", instructions: "Task-only v2", skillIds: ["calibration", "global-skill"], mcpIds: [],
   } });
   assert.equal(bindings.active("bound")!.instructions, "Identity v1", "saving does not alter active instructions");
   assert.equal(edited.pending, true);
@@ -134,7 +134,7 @@ try {
   const cwd = join(sandbox, "bot-cwd"); mkdirSync(cwd);
   task("durable");
   const initialBot = bindings.save({ taskId: "durable", expectedRevision: null, custom: {
-    name: "旧身份", instructions: "stable-old-identity", skillIds: [], mcpIds: ["selected", "disabled"], connectorIds: [],
+    name: "旧身份", instructions: "stable-old-identity", skillIds: [], mcpIds: ["selected", "disabled"],
   } });
   const patches: any[] = [];
   const createService = () => {
@@ -161,7 +161,7 @@ try {
     assert.equal(bindings.active("durable")!.revision, initialBot.desired!.revision);
     assert(seen[0].mcp.includes("selected") && !seen[0].mcp.includes("disabled") && !seen[0].mcp.includes("other"), "only selected enabled MCP servers are assembled");
     const nextBot = bindings.save({ taskId: "durable", expectedRevision: initialBot.desired!.revision, custom: {
-      name: "新身份", instructions: "stable-new-identity", skillIds: [], mcpIds: ["other", "disabled"], connectorIds: [],
+      name: "新身份", instructions: "stable-new-identity", skillIds: [], mcpIds: ["other", "disabled"],
     } });
     await service.prompt(request("queued-before-restart"), true);
     assert.equal(bindings.active("durable")!.revision, initialBot.desired!.revision, "queue admission cannot promote a pending identity");
@@ -193,12 +193,12 @@ try {
   try {
     task("custom-ordinary");
     bindings.save({ taskId: "custom-ordinary", expectedRevision: null, custom: {
-      name: "独立身份", instructions: "CUSTOM_WITHOUT_TEMPLATE", skillIds: [], mcpIds: [], connectorIds: ["from-identity"],
+      name: "独立身份", instructions: "CUSTOM_WITHOUT_TEMPLATE", skillIds: [], mcpIds: [],
     } });
     bindings.promote("custom-ordinary");
     const runningRevision = bindings.active("custom-ordinary")!.revision;
     const pending = agent.saveTaskExpertBinding({ taskId: "custom-ordinary", expectedRevision: runningRevision, custom: {
-      name: "待生效身份", instructions: "PENDING_MUST_NOT_INTERRUPT_PREPARATION", skillIds: [], mcpIds: [], connectorIds: [],
+      name: "待生效身份", instructions: "PENDING_MUST_NOT_INTERRUPT_PREPARATION", skillIds: [], mcpIds: [],
     } });
     assert.equal(pending.active!.revision, runningRevision, "saving never promotes or changes the active request identity");
     assert.equal(pending.pending, true);
@@ -206,16 +206,9 @@ try {
       const trace = agent.assembleModePreview({ taskId: "custom-ordinary", welcomeMode, cwd });
       assert(trace.segments.some(segment => segment.id === "expert" && segment.content.includes("CUSTOM_WITHOUT_TEMPLATE")), `${welcomeMode} preserves custom identity without sourceExpertId`);
     }
-    assert.deepEqual((agent as any).expertConnectorIds("custom-ordinary", ["manual-connector"]), ["manual-connector", "from-identity"]);
     bindings.save({ taskId: "custom-ordinary", expertId: null });
     bindings.promote("custom-ordinary");
-    assert.deepEqual((agent as any).expertConnectorIds("custom-ordinary", ["manual-connector"]), ["manual-connector"], "unbinding removes only identity-owned connector selections");
-    const oldConnectorPaths = (agent as any).connectorsService.getPrivateSkillDirs;
-    (agent as any).connectorsService.getPrivateSkillDirs = () => ["manual-connector-path"];
-    try {
-      assert.deepEqual((agent as any).expertSkillPaths("legacy-valid", "analyst", ["manual-connector"], false), ["manual-connector-path"], "policy-denied expert never contributes retained private skills");
-    } finally { (agent as any).connectorsService.getPrivateSkillDirs = oldConnectorPaths; }
-    console.log("PASS working/coding custom identity, expert policy gate and manual connector provenance");
+    console.log("PASS working/coding custom identity and expert policy gate");
 
   // Batch projection: the task list reads every binding in one query, and a database without the
   // binding service still lists tasks (no projection, no crash).

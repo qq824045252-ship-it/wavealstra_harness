@@ -5,7 +5,6 @@ export interface ExpertDetailDto extends ExpertDto {
   instructions: string;
   revision: string;
   mcpIds: string[];
-  connectorIds: string[];
 }
 
 export interface ExpertUpdateRequest {
@@ -16,7 +15,6 @@ export interface ExpertUpdateRequest {
   /** Omit to preserve all current private skills. Existing private ids retain their package. */
   skillIds?: string[];
   mcpIds: string[];
-  connectorIds: string[];
   expectedRevision: string;
 }
 
@@ -29,7 +27,6 @@ export interface TaskExpertSnapshot {
   instructions: string;
   skillIds: string[];
   mcpIds: string[];
-  connectorIds: string[];
 }
 
 export interface TaskExpertBindingDto {
@@ -49,7 +46,6 @@ export interface TaskExpertBindingSaveRequest {
     instructions: string;
     skillIds: string[];
     mcpIds: string[];
-    connectorIds: string[];
   };
 }
 

@@ -1,7 +1,7 @@
 /** QQ onboarding protocol adapted from NousResearch/hermes-agent (MIT).
  * Source: plugins/platforms/qqbot/{onboard,crypto,constants}.py at 72d4433130823f506081cc1189a923b5aa67dbf0.
  * Copyright (c) 2025 Nous Research. See docs/third-party/hermes-agent-LICENSE.txt.
- * No OpenClaw connector dependency. All keys/credentials stay in the main process.
+ * No OpenClaw dependency. All keys/credentials stay in the main process.
  */
 import { createDecipheriv, randomBytes, randomUUID } from "node:crypto";
 

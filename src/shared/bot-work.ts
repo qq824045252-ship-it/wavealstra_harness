@@ -82,7 +82,6 @@ export interface ExpertConfigSnapshotDto {
   systemPromptHash: string;
   allowedMcpIds: string[];
   allowedSkillIds: string[];
-  allowedConnectorIds: string[];
   capturedAt: number;
   configuration?: import("./expert-binding").TaskExpertSnapshot;
   skillPackages?: Array<{ id: string; directory: string; origin?: "private" | "global" }>;
@@ -111,13 +110,11 @@ export interface BotExpertVersionDto {
   systemPromptHash: string;
   allowedMcpIds: string[];
   allowedSkillIds: string[];
-  allowedConnectorIds: string[];
   configuration?: {
     name: string;
     instructions: string;
     skillIds: string[];
     mcpIds: string[];
-    connectorIds: string[];
   };
   stagedBy: string;
   createdAt: number;

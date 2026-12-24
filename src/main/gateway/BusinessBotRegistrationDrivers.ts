@@ -1,6 +1,6 @@
 /** Device registration protocols adapted from public MIT sources:
  * NousResearch/hermes-agent plugins/platforms/feishu/adapter.py blob 048e4f915e1ca2f1eac29ed3e4a699e5bc24d2bf.
- * DingTalk-Real-AI/dingtalk-openclaw-connector src/device-auth.ts blob 99ee94852a78b2006ef5444cb6c897f37bdd7802.
+ * DingTalk-Real-AI/dingtalk-openclaw src/device-auth.ts blob 99ee94852a78b2006ef5444cb6c897f37bdd7802.
  * See docs/third-party/hermes-agent-LICENSE.txt and dingtalk-registration-LICENSE.txt.
  * Provider tickets/credentials remain in the main process. No environment-based endpoint override.
  */

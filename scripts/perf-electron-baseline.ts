@@ -14,7 +14,6 @@ process.env.HOME = root;
 process.env.MYBUDDY_PERF_DISABLE_STARTUP = "1";
 mkdirSync(join(root, ".mybuddy", "plugins", "skills"), { recursive: true });
 mkdirSync(join(root, ".mybuddy", "plugins", "experts"), { recursive: true });
-mkdirSync(join(root, ".mybuddy", "plugins", "connectors"), { recursive: true });
 
 function percentile(values: readonly number[], p: number): number {
   if (values.length === 0) return 0;
@@ -30,7 +29,6 @@ function summary(values: readonly number[]): { p50: number; p95: number; mean: n
 const { AppDatabase } = await import("../src/main/db/AppDatabase");
 const { SkillsService } = await import("../src/main/skills/SkillsService");
 const { ExpertService } = await import("../src/main/experts/ExpertService");
-const { ConnectorService } = await import("../src/main/connectors/ConnectorService");
 const { startMainLoopProbe, stopMainLoopProbe, getMainPerfSnapshot } = await import("../src/main/perf/MainLoopProbe");
 const { getMarkdown, parseMarkdownToStructure } = await import("stream-markdown-parser");
 
@@ -110,17 +108,14 @@ await workerHost.close();
 
 const skills = new SkillsService();
 const experts = new ExpertService();
-const connectors = new ConnectorService();
 // Warm the directory scans once; the acceptance measures the hot assembly path.
 skills.listInstalled(root);
 experts.listInstalled();
-connectors.list();
 const assembleTimes: number[] = [];
 for (let i = 0; i < 20; i++) {
   const started = performance.now();
   skills.listInstalled(root);
   experts.listInstalled();
-  connectors.list();
   assembleTimes.push(performance.now() - started);
 }
 

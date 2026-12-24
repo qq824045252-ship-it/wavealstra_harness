@@ -29,7 +29,7 @@ export interface DotsDependencyWait {
   deadlineAt: number;
 }
 
-export const dotsCapabilityKinds = ["tool", "skill", "connector", "expert", "mode", "preset", "mcp"] as const;
+export const dotsCapabilityKinds = ["tool", "skill", "expert", "mode", "preset", "mcp"] as const;
 export type DotsCapabilityRequirement = {
   kind: typeof dotsCapabilityKinds[number];
   id: string;

@@ -22,7 +22,6 @@ export interface ActiveContextState {
   modelExplicit: boolean;
   permissionMode: PermissionMode;
   permissionExplicit: boolean;
-  activeConnectorIds: string[];
   fullAccessDuringRun: boolean;
   streamingSendMode: StreamingSendMode;
   homeSpaceId: string | null;
@@ -53,7 +52,6 @@ export function createActiveContextState(): ActiveContextState {
     modelExplicit: false,
     permissionMode: "default",
     permissionExplicit: false,
-    activeConnectorIds: [],
     fullAccessDuringRun: false,
     streamingSendMode: "steer",
     homeSpaceId: null,

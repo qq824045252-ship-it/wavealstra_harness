@@ -12,7 +12,6 @@ export interface FormState {
   name: string;
   prompt: string;
   spaceId: string | null;
-  connectorIds: string[];
   skillIds: string[];
   expertId: string | null;
   modelId: string | null;
@@ -72,7 +71,6 @@ export function emptyForm(defaultModelId?: string | null): FormState {
     name: "",
     prompt: "",
     spaceId: null,
-    connectorIds: [],
     skillIds: [],
     expertId: null,
     modelId: defaultModelId ?? null,
@@ -133,7 +131,6 @@ export function jobToForm(job: CronJobDto, defaultModelId?: string | null): Form
   base.name = job.name;
   base.prompt = job.prompt;
   base.spaceId = job.spaceId ?? null;
-  base.connectorIds = job.connectorIds ?? [];
   base.skillIds = job.skillIds ?? [];
   base.expertId = normalizeSingleExpertId(job.expertId) ?? null;
   base.modelId = job.modelId ?? defaultModelId ?? null;

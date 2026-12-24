@@ -143,8 +143,6 @@ export interface ChatMessage {
   skillCommands?: string[];
   /** 本条消息挂载的 MCP 名（气泡芯片） */
   mcpNames?: string[];
-  /** 本条消息挂载的连接器名（气泡芯片） */
-  connectorNames?: string[];
   /**
    * 本条用户气泡上的专家芯片（仅首次挂载或切换专家时写入；
    * 同专家后续消息不重复贴，与技能/MCP 每条跟发送走不同）。
@@ -256,8 +254,6 @@ export interface Task {
   startAt?: number;
   /** 计划截止日（当地 0 点 ms，含当天） */
   dueAt?: number;
-  /** 本任务 Active 连接器 id（任务级；持久化于 settings.json taskConnectorIds，无新 DB schema） */
-  connectorIds?: string[];
   /** V2 Workspace Tree：任务在所属空间下的显式排序键（0=未显式，回退 updatedAt；不参与跨空间全局排序） */
   spaceSortOrder?: number;
   /** 固定/收藏：复用 DB is_favorited 冻结列，重启后持久；仅作展示层置顶（selector compareMixed 置顶），不改写 spaceSortOrder/sortOrder 持久排序键 */
@@ -321,7 +317,7 @@ export interface Skill {
   /** / 命令触发词 */
   command?: string;
   filePath?: string;
-  /** 来源标记：manual=本地导入 | builtin-market | local-market | connector:<id> */
+  /** 来源标记：manual=本地导入 | builtin-market | local-market */
   source?: string;
   /** 市场来源版本号 */
   version?: string;
@@ -394,7 +390,6 @@ export type Page =
   | "experts"
   | "skills"
   | "mcp"
-  | "connectors"
   | "automation"
   | "usage"
   | "notifications"

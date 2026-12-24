@@ -10,8 +10,8 @@ const home = path.join(temp, 'profile'), agentDir = path.join(home, '.mybuddy');
 const workspace = path.join(temp, 'workspace');
 const out = path.resolve(process.env.MYBUDDY_DESKTOP_OUT || path.join(root, 'out/tests/expert-binding-desktop'));
 const taskId = 'expert-binding-desktop-task';
-const connectorId = 'binding-connector', privateSkillId = 'binding-private-skill';
-const connectorMarker = 'BOUND_CONNECTOR_SKILL_SENTINEL', privateMarker = 'BOUND_PRIVATE_SKILL_SENTINEL';
+const privateSkillId = 'binding-private-skill';
+const privateMarker = 'BOUND_PRIVATE_SKILL_SENTINEL';
 const identityA = 'BOUND_IDENTITY_ALPHA', identityB = 'BOUND_IDENTITY_BETA', identityTemplateOnly = 'TEMPLATE_ONLY_GAMMA';
 const requests = [], mcpRequests = [], report = { temp, out, tests: [], status: 'running' };
 for (const dir of [out, agentDir, workspace, path.join(home, 'AppData/Roaming'), path.join(home, 'AppData/Local'), path.join(agentDir, 'plugins/mcp')]) fs.mkdirSync(dir, { recursive: true });
@@ -24,10 +24,6 @@ function seedSkill(dir, name, marker) {
   fs.writeFileSync(path.join(dir, 'references/guide.txt'), `${marker}: retained resource`);
 }
 seedSkill(path.join(agentDir, 'plugins/skills', privateSkillId), privateSkillId, privateMarker);
-const connectorSource = path.join(agentDir, 'plugins/connector-market/connectors', connectorId);
-writeJson(path.join(connectorSource, 'connector-meta.json'), { name: 'Binding Connector', description: 'Isolated connector acceptance', type: 'cli', version: '1.0.0' });
-writeJson(path.join(connectorSource, 'cli.json'), {});
-seedSkill(path.join(connectorSource, 'skills/binding-connector-skill'), 'binding-connector-skill', connectorMarker);
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, label, timeout = 45000) {
@@ -161,7 +157,6 @@ function assertIdentity(marker, identity, absent) {
     assert(system.includes(identity), `${marker} missing ${identity}`);
     if (absent) assert(!system.includes(absent), `${marker} unexpectedly adopted ${absent}`);
     assert(system.includes(privateMarker), marker + ' lost task private skill');
-    assert(system.includes(connectorMarker), marker + ' lost connector skill');
   }
 }
 
@@ -183,14 +178,13 @@ function assertIdentity(marker, identity, absent) {
     assert.match(await evaluate('window.__generationError'), /取消/);
     assert.equal(await evaluate('window.__generationResult'), null);
     report.tests.push('cancelling a blocked real authoring HTTP request releases its slot for an immediate successful retry');
-    await api('agent.installConnector', connectorId);
-    const created = await api('agent.authorExpert', { name: 'Binding Acceptance Expert', description: 'Isolated reusable template', instructions: identityA, skillIds: [privateSkillId], mcpIds: ['selected'], connectorIds: [connectorId] });
+    const created = await api('agent.authorExpert', { name: 'Binding Acceptance Expert', description: 'Isolated reusable template', instructions: identityA, skillIds: [privateSkillId], mcpIds: ['selected'] });
     let detail = await api('agent.getExpertDetail', created.expert.id);
-    assert(detail.instructions.includes(identityA)); assert.deepEqual(detail.mcpIds, ['selected']); assert.deepEqual(detail.connectorIds, [connectorId]); assert(detail.skills.includes(privateSkillId));
-    detail = await api('agent.updateExpert', { id: detail.id, name: 'Edited Acceptance Expert', description: 'Edited reusable template', instructions: identityA, skillIds: detail.skills, mcpIds: detail.mcpIds, connectorIds: detail.connectorIds, expectedRevision: detail.revision });
+    assert(detail.instructions.includes(identityA)); assert.deepEqual(detail.mcpIds, ['selected']); assert(detail.skills.includes(privateSkillId));
+    detail = await api('agent.updateExpert', { id: detail.id, name: 'Edited Acceptance Expert', description: 'Edited reusable template', instructions: identityA, skillIds: detail.skills, mcpIds: detail.mcpIds, expectedRevision: detail.revision });
     assert.equal(detail.name, 'Edited Acceptance Expert'); assert.equal(detail.instructions, identityA);
     await api('agent.setSkillEnabled', privateSkillId, false); // Ensure the private package, rather than the global source, supplies this capability.
-    report.tests.push('real IPC creates/edits expert template and reads back role, private skill, MCP and connector selections');
+    report.tests.push('real IPC creates/edits expert template and reads back role, private skill and MCP selections');
 
     await api('db.upsertTask', { id: taskId, title: 'Expert binding acceptance', welcomeMode: 'general', modePresetId: 'native', modelId: 'binding-fixture/fixture', cwd: workspace, updatedAt: Date.now() });
     let binding = await api('agent.saveTaskExpertBinding', { taskId, expertId: detail.id, expectedRevision: null });
@@ -199,14 +193,14 @@ function assertIdentity(marker, identity, absent) {
     binding = await api('agent.getTaskExpertBinding', taskId);
     assert.equal(binding.pending, false); assert.equal(binding.active.instructions, identityA);
     assertIdentity('BIND_FIRST', identityA, identityB);
-    report.tests.push('first actual provider call receives the bound identity, independent private skill and connector skill');
+    report.tests.push('first actual provider call receives the bound identity and independent private skill');
 
     const heldRequest = promptRequest('BIND_HOLD');
     await evaluate(`window.__heldResult=null;window.__heldError=null;window.api.agent.prompt(${JSON.stringify(heldRequest)}).then(value=>window.__heldResult=value,error=>window.__heldError=String(error));true`);
     await until(() => holdReached, 'selected MCP hold tool starts');
     const beforeSaveQueue = await api('agent.prompt', promptRequest('BIND_QUEUE_BEFORE_SAVE', { streamingBehavior: 'followUp' }));
     assert.equal(beforeSaveQueue.queued, true);
-    const desiredB = { name: 'Task-owned Beta', instructions: identityB, skillIds: binding.desired.skillIds, mcpIds: binding.desired.mcpIds, connectorIds: binding.desired.connectorIds };
+    const desiredB = { name: 'Task-owned Beta', instructions: identityB, skillIds: binding.desired.skillIds, mcpIds: binding.desired.mcpIds };
     binding = await api('agent.saveTaskExpertBinding', { taskId, custom: desiredB, expectedRevision: binding.desired.revision });
     assert.equal(binding.pending, true); assert.equal(binding.active.instructions, identityA); assert.equal(binding.desired.instructions, identityB);
     const afterSaveQueue = await api('agent.prompt', promptRequest('BIND_QUEUE_AFTER_SAVE', { streamingBehavior: 'followUp' }));
@@ -231,7 +225,7 @@ function assertIdentity(marker, identity, absent) {
     assert(listTools.length && listTools.every(tool => !tool.function.description.includes('excluded') && !tool.function.description.includes('disabled')), 'provider tool catalog exposes only selected active MCP');
     report.tests.push('MCP selection constrains the real provider catalog and execution; excluded and disabled servers receive no requests');
 
-    detail = await api('agent.updateExpert', { id: detail.id, name: detail.name, description: detail.description, instructions: identityTemplateOnly, skillIds: [], mcpIds: ['excluded'], connectorIds: [], expectedRevision: detail.revision });
+    detail = await api('agent.updateExpert', { id: detail.id, name: detail.name, description: detail.description, instructions: identityTemplateOnly, skillIds: [], mcpIds: ['excluded'], expectedRevision: detail.revision });
     assert.equal((await api('agent.getTaskExpertBinding', taskId)).desired.instructions, identityB);
     await api('agent.uninstallExpert', detail.id);
     assert(!(await api('agent.listExperts')).some(item => item.id === detail.id));
@@ -252,7 +246,7 @@ function assertIdentity(marker, identity, absent) {
     const ordinaryTaskId = 'ordinary-custom-binding-task', ordinaryIdentity = 'ORDINARY_CUSTOM_IDENTITY_WITHOUT_SOURCE';
     await api('db.upsertTask', { id: ordinaryTaskId, title: 'Ordinary custom identity acceptance', welcomeMode: 'working', modelId: 'binding-fixture/fixture', cwd: workspace, permissionMode: 'readonly', updatedAt: Date.now() });
     const ordinaryBinding = await api('agent.saveTaskExpertBinding', { taskId: ordinaryTaskId, expectedRevision: null,
-      custom: { name: 'Ordinary task identity', instructions: ordinaryIdentity, skillIds: [], mcpIds: [], connectorIds: [] } });
+      custom: { name: 'Ordinary task identity', instructions: ordinaryIdentity, skillIds: [], mcpIds: [] } });
     assert.equal(ordinaryBinding.desired.sourceExpertId, undefined);
     const ordinaryResult = await api('agent.prompt', { taskId: ordinaryTaskId, text: 'BIND_ORDINARY_CUSTOM', userMessageId: 'ordinary-custom-user', assistantMessageId: 'ordinary-custom-assistant', modelId: 'binding-fixture/fixture', permissionMode: 'readonly' });
     assert(!ordinaryResult.error, JSON.stringify(ordinaryResult));

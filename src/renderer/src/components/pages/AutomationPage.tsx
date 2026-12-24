@@ -47,7 +47,6 @@ import {
   IconChevronRight,
   IconClock,
   IconFolder,
-  IconLink,
   IconMore,
   IconPause,
   IconPanel,
@@ -116,7 +115,6 @@ export default function AutomationPage({
   const desktopShell = useDesktopShell();
   const desktop = desktopShell && variant === "page" && !projectId;
   const spaces = useAppStore((s) => s.spaces);
-  const connectors = useAppStore((s) => s.connectors);
   const skills = useAppStore((s) => s.skills);
   const experts = useAppStore((s) => s.experts);
   const models = useAppStore((s) => s.models);
@@ -140,7 +138,6 @@ export default function AutomationPage({
   const [formError, setFormError] = useState<string | null>(null);
   const [tipDismissed, setTipDismissed] = useState(false);
   const [spaceMenuOpen, setSpaceMenuOpen] = useState(false);
-  const [connectorMenuOpen, setConnectorMenuOpen] = useState(false);
   const [promptMenu, setPromptMenu] = useState<PromptMenu>(null);
   /** fixed 下拉位置，避免被表单 overflow 裁切 */
   const [promptMenuStyle, setPromptMenuStyle] = useState<React.CSSProperties | null>(null);
@@ -267,7 +264,7 @@ export default function AutomationPage({
   }, [toast]);
 
   useEffect(() => {
-    if (!spaceMenuOpen && !connectorMenuOpen && !promptMenu && !menuJobId) return;
+    if (!spaceMenuOpen && !promptMenu && !menuJobId) return;
     const onDoc = (e: MouseEvent): void => {
       const target = e.target as Node;
       const el = target as HTMLElement;
@@ -276,7 +273,6 @@ export default function AutomationPage({
       if (el.closest?.(".auto-prompt-pill.clickable")) return;
       if (formRootRef.current && !formRootRef.current.contains(target) && view === "form") {
         setSpaceMenuOpen(false);
-        setConnectorMenuOpen(false);
         setPromptMenu(null);
         setPromptMenuStyle(null);
       } else if (promptMenu) {
@@ -307,7 +303,7 @@ export default function AutomationPage({
       window.removeEventListener("resize", onScroll);
       scrollEl?.removeEventListener("scroll", onScroll);
     };
-  }, [spaceMenuOpen, connectorMenuOpen, promptMenu, menuJobId, view]);
+  }, [spaceMenuOpen, promptMenu, menuJobId, view]);
 
   const visibleJobs = useMemo(() => jobsForProject(jobs, projectId), [jobs, projectId]);
   const visibleRuns = useMemo(
@@ -379,7 +375,6 @@ export default function AutomationPage({
   }, [filteredJobs, runningJobIds]);
 
   const selectedSpace = spaces.find((s) => s.id === form.spaceId);
-  const installedConnectors = connectors.filter((c) => c.installed);
   const installedSkills = skills.filter((s) => s.installed && s.enabled !== false);
   const installedExperts = experts.filter((e) => e.installed !== false && e.enabled !== false);
   const selectedModel = models.find((m) => m.id === form.modelId);
@@ -391,7 +386,6 @@ export default function AutomationPage({
     setFormError(null);
     setTipDismissed(false);
     setSpaceMenuOpen(false);
-    setConnectorMenuOpen(false);
     setPromptMenu(null);
     setPromptMenuStyle(null);
     setView("form");
@@ -408,7 +402,6 @@ export default function AutomationPage({
 
   const closeFormMenus = (): void => {
     setSpaceMenuOpen(false);
-    setConnectorMenuOpen(false);
     setPromptMenu(null);
     setPromptMenuStyle(null);
   };
@@ -531,7 +524,6 @@ export default function AutomationPage({
         modelId: form.modelId ?? undefined,
         expertId: form.expertId ?? undefined,
         skillIds: form.skillIds.length > 0 ? form.skillIds : undefined,
-        connectorIds: form.connectorIds.length > 0 ? form.connectorIds : undefined,
         effectiveFrom,
         effectiveTo,
         projectId: resolveJobProjectId({
@@ -703,15 +695,6 @@ export default function AutomationPage({
     patchForm(
       "skillIds",
       form.skillIds.includes(id) ? form.skillIds.filter((x) => x !== id) : [...form.skillIds, id],
-    );
-  };
-
-  const toggleConnector = (id: string): void => {
-    patchForm(
-      "connectorIds",
-      form.connectorIds.includes(id)
-        ? form.connectorIds.filter((x) => x !== id)
-        : [...form.connectorIds, id],
     );
   };
 
@@ -1125,7 +1108,6 @@ export default function AutomationPage({
                     className="auto-space-chip"
                     onClick={() => {
                       setSpaceMenuOpen((v) => !v);
-                      setConnectorMenuOpen(false);
                       setPromptMenu(null);
                     }}
                   >
@@ -1155,7 +1137,6 @@ export default function AutomationPage({
                     className="auto-space-add"
                     onClick={() => {
                       setSpaceMenuOpen((v) => !v);
-                      setConnectorMenuOpen(false);
                       setPromptMenu(null);
                     }}
                   >
@@ -1230,7 +1211,6 @@ export default function AutomationPage({
                       onClick={(e) => {
                         openPromptMenu("model", e.currentTarget);
                         setSpaceMenuOpen(false);
-                        setConnectorMenuOpen(false);
                       }}
                     >
                       <IconBot size={13} />
@@ -1281,7 +1261,6 @@ export default function AutomationPage({
                       onClick={(e) => {
                         openPromptMenu("skill", e.currentTarget);
                         setSpaceMenuOpen(false);
-                        setConnectorMenuOpen(false);
                       }}
                     >
                       <IconSparkles size={13} />
@@ -1327,7 +1306,6 @@ export default function AutomationPage({
                       onClick={(e) => {
                         openPromptMenu("expert", e.currentTarget);
                         setSpaceMenuOpen(false);
-                        setConnectorMenuOpen(false);
                       }}
                     >
                       <IconBot size={13} />
@@ -1386,7 +1364,6 @@ export default function AutomationPage({
                       onClick={(e) => {
                         openPromptMenu("perm", e.currentTarget);
                         setSpaceMenuOpen(false);
-                        setConnectorMenuOpen(false);
                       }}
                       title={PERMISSION_HINT[form.permissionMode]}
                     >
@@ -1419,74 +1396,6 @@ export default function AutomationPage({
                   </div>
                 </div>
               </div>
-            </div>
-
-            <div className="auto-field" style={form.reminder ? { display: "none" } : undefined}>
-              <span className="auto-field-label">
-                连接器
-                <span className="auto-optional">（勾选即授权该连接器在任务中免确认使用）</span>
-              </span>
-              <div className="auto-select-wrap">
-                <button
-                  type="button"
-                  className="auto-select-trigger"
-                  onClick={() => {
-                    setConnectorMenuOpen((v) => !v);
-                    setSpaceMenuOpen(false);
-                    setPromptMenu(null);
-                  }}
-                >
-                  <span>
-                    {form.connectorIds.length === 0
-                      ? "选择连接器"
-                      : `已选 ${form.connectorIds.length} 个连接器`}
-                  </span>
-                  <IconChevronDown size={14} />
-                </button>
-                {connectorMenuOpen && (
-                  <div className="auto-dropdown auto-dropdown-wide">
-                    {installedConnectors.length === 0 ? (
-                      <div className="auto-dropdown-empty">暂无已安装连接器</div>
-                    ) : (
-                      installedConnectors.map((c) => {
-                        const on = form.connectorIds.includes(c.id);
-                        return (
-                          <button
-                            key={c.id}
-                            type="button"
-                            className={`auto-dropdown-item ${on ? "active" : ""}`}
-                            onClick={() => toggleConnector(c.id)}
-                          >
-                            <IconLink size={14} />
-                            <span className="auto-dropdown-main">
-                              <span>{c.name}</span>
-                              {c.description && (
-                                <span className="auto-dropdown-sub">{c.description}</span>
-                              )}
-                            </span>
-                            {on && <IconCheck size={14} />}
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                )}
-              </div>
-              {form.connectorIds.length > 0 && (
-                <div className="auto-chip-row">
-                  {form.connectorIds.map((id) => {
-                    const c = connectors.find((x) => x.id === id);
-                    return (
-                      <span key={id} className="auto-chip">
-                        {c?.name ?? id}
-                        <button type="button" onClick={() => toggleConnector(id)} title="移除">
-                          <IconX size={12} />
-                        </button>
-                      </span>
-                    );
-                  })}
-                </div>
-              )}
             </div>
 
             <div className="auto-field">

@@ -230,8 +230,6 @@ export function createMessageRevisionActions(
           spaceId,
           expertId: task.expertId,
           modePresetId: task.modePresetId,
-          // 任务级 Active 连接器：会话重建时私有技能保持一致
-          connectorIds: task.connectorIds,
         })
         .then(async (result: AgentRegenerateResult | undefined) => {
           // 主进程明确失败（含 navigate cancelled 等）：旧消息保留 + 用户可见错误

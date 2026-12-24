@@ -8,7 +8,6 @@ export function getPluginsDir(): string { return getPluginStorage().root; }
 export function getMcpConfigPath(): string { return getPluginStorage().mcpConfig; }
 export function getMcpDir(): string { return getPluginDirectory("mcp"); }
 export function getExpertMarketDir(): string { return getPluginDirectory("expert-market"); }
-export function getConnectorMarketDir(): string { return getPluginDirectory("connector-market"); }
 
 /**
  * 已确认存在的 ~/.mybuddy（按绝对路径记忆）。
@@ -243,11 +242,6 @@ export function getExpertExportsDir(): string {
   const dir = join(getMyBuddyDir(), "exports");
   mkdirSync(dir, { recursive: true });
   return dir;
-}
-
-/** 已安装连接器注册目录：~/.mybuddy/plugins/connectors/<id>/meta.json */
-export function getConnectorsDir(): string {
-  return getPluginDirectory("connectors");
 }
 
 /** 场景模式用户覆盖：~/.mybuddy/modes/<working|coding|general>/ */

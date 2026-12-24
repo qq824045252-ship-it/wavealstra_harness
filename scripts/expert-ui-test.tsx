@@ -29,7 +29,7 @@ function fill(selector: string, value: string): void {
   const proto = control instanceof HTMLInputElement ? HTMLInputElement.prototype : control instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLSelectElement.prototype;
   flushSync(() => { Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(control, value); control.dispatchEvent(new Event("input", { bubbles: true })); control.dispatchEvent(new Event("change", { bubbles: true })); });
 }
-const expert = { id: "fixture-expert", name: "研发助理", description: "推进研发", enabled: true, installed: true, skills: [], emoji: "🧙", instructions: "保留项目决策", revision: "template-1", mcpIds: [], connectorIds: [] };
+const expert = { id: "fixture-expert", name: "研发助理", description: "推进研发", enabled: true, installed: true, skills: [], emoji: "🧙", instructions: "保留项目决策", revision: "template-1", mcpIds: [] };
 const skills = Array.from({ length: 12 }, (_, i) => ({ id: `skill-${i}`, name: `验收技能 ${i}`, description: "fixture", enabled: true, installed: true }));
 let api: any;
 function setup(): void {
@@ -42,7 +42,7 @@ function setup(): void {
     mcp: { listServers: async () => [{ name: "fixture-mcp", installed: true, disabled: false }] },
   };
   (window as any).api = api;
-  useAppStore.setState({ experts: [expert] as any, skills: skills as any, connectors: [{ id: "fixture-connector", name: "测试连接器" }] as any, refreshExperts: async () => {}, refreshSkills: async () => {}, refreshConnectors: async () => {} });
+  useAppStore.setState({ experts: [expert] as any, skills: skills as any, refreshExperts: async () => {}, refreshSkills: async () => {} });
 }
 
 export async function run(): Promise<string[]> {
@@ -60,7 +60,7 @@ export async function run(): Promise<string[]> {
   const boxes = document.querySelectorAll<HTMLInputElement>(".expert-capabilities input[type=checkbox]");
   flushSync(() => { boxes[0].click(); boxes[12].click(); boxes[13].click(); });
   click("创建"); await until(() => closed === 1, "manual creation completed");
-  check(created.name === "长期研发助理" && created.skillIds.includes("skill-0") && created.mcpIds.includes("fixture-mcp") && created.connectorIds.includes("fixture-connector"), "create must save name/prompt and capability configuration");
+  check(created.name === "长期研发助理" && created.skillIds.includes("skill-0") && created.mcpIds.includes("fixture-mcp"), "create must save name/prompt and capability configuration");
   results.push("manual creation, required fields, capability selection, backdrop draft protection");
 
   setup(); let update: any;
@@ -95,7 +95,7 @@ export async function run(): Promise<string[]> {
   check(Boolean(cancellation) && (document.querySelector(".expert-editor-field input") as HTMLInputElement).value === "用户手写名字", "cancel must reach API and ignore late result");
   results.push("AI cancellation prevents late result from overwriting manual edits");
 
-  setup(); let binding: any = { taskId: "source-task", desired: { revision: "task-1", sourceExpertId: "removed-template", name: "卸载后仍保留的身份", instructions: "任务专属职责", skillIds: [], mcpIds: [], connectorIds: [] }, active: null, pending: false };
+  setup(); let binding: any = { taskId: "source-task", desired: { revision: "task-1", sourceExpertId: "removed-template", name: "卸载后仍保留的身份", instructions: "任务专属职责", skillIds: [], mcpIds: [] }, active: null, pending: false };
   const saves: any[] = [];
   useAppStore.setState({ refreshTaskExpertBinding: async () => binding, saveTaskExpertBinding: async (input: any) => { saves.push(input); binding = { ...binding, desired: input.expertId === null ? null : input.custom ? { ...binding.desired, ...input.custom, revision: "task-2" } : { ...expert, sourceExpertId: input.expertId, revision: "task-3" }, pending: true }; return binding; } });
   mount(<ExpertBindingModal taskId="source-task" onClose={() => {}} />);

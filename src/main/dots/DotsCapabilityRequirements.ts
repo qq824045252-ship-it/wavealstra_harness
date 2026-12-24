@@ -14,7 +14,6 @@ export type DotsExecutionConfiguration = {
   welcomeMode?: WelcomeMode;
   modePresetId?: string;
   expertId?: string;
-  connectorIds?: string[];
   executor?: DotsExecutionExecutor;
 };
 
@@ -27,7 +26,6 @@ export type DotsExecutionCatalog = {
     mcp?: readonly string[];
   })[];
   experts: readonly DotsExecutionChoice[];
-  connectors: readonly DotsExecutionChoice[];
   externalAgents?: readonly (DotsExecutionChoice & {
     id: string;
     enabled: boolean;
@@ -51,7 +49,7 @@ const createsTask = /(?:新建|创建|开(?:个|一个)|委派|交办)\s*(?:一�
 const negativeChoice = /(?:不要|不用|不必|无需|不需要|别|禁止|避免|不能|\b(?:don['’]t|do not|without|avoid|instead of)\b)/iu;
 const hypotheticalChoice = /(?:仅了解|想知道|能否|可否|是否|能不能|怎么|如何|比较|对比|比如|示例|举例|例子|假如|假设|如果|\b(?:if|how|what|whether|can I|could)\b)/iu;
 const introductoryCondition = /^\s*(?:(?:比如|举例|例如|示例|假如|假设|如果|这是.{0,6}(?:示例|例子))|\b(?:if|suppose|for example)\b)/iu;
-const choiceQuestion = /^(?:\s*(?:场景|模式|预设|专家|连接器|任务|mode|preset|expert|connector|task)\s*)?(?:可以吗|行吗|吗|能不能|能否|好不好|哪个好|哪个更|还是|或者|\bor\b|[?？])/iu;
+const choiceQuestion = /^(?:\s*(?:场景|模式|预设|专家|任务|mode|preset|expert|task)\s*)?(?:可以吗|行吗|吗|能不能|能否|好不好|哪个好|哪个更|还是|或者|\bor\b|[?？])/iu;
 
 function choicePosition(text: string, name: string): { start: number; end: number } | undefined {
   const normalized = name.normalize("NFKC").trim().toLowerCase();
@@ -114,14 +112,12 @@ export function dotsExecutionConfiguration(selection: DotsExecutionSelection, in
   };
 
   const { welcomeMode, modePresetId, expertId, executor } = selection;
-  const connectorIds = [...new Set(selection.connectorIds ?? [])];
-  if (connectorIds.length > 8 || !welcomeMode && !modePresetId && !expertId && !connectorIds.length && !executor) {
-    throw new Error("执行配置需要已授权的场景、预设、专家、连接器或执行器。");
+  if (!welcomeMode && !modePresetId && !expertId && !executor) {
+    throw new Error("执行配置需要已授权的场景、预设、专家或执行器。");
   }
   if (welcomeMode) choices("场景", welcomeMode, catalog.modes, modeAliases[welcomeMode]);
   if (modePresetId) choices("预设", modePresetId, catalog.modes.find(item => item.id === (welcomeMode ?? catalog.defaultMode))?.presets ?? []);
   if (expertId) choices("专家", expertId, catalog.experts);
-  for (const id of connectorIds) choices("连接器", id, catalog.connectors);
   let validatedExecutor: DotsExecutionExecutor | undefined;
   if (executor) {
     if (executor.kind === "pi") {
@@ -142,7 +138,6 @@ export function dotsExecutionConfiguration(selection: DotsExecutionSelection, in
     welcomeMode,
     modePresetId,
     expertId,
-    ...(connectorIds.length ? { connectorIds } : {}),
     ...(validatedExecutor ? { executor: validatedExecutor } : {}),
   };
 }
@@ -168,7 +163,7 @@ export function dotsCapabilityRequirements(
 }
 
 const capabilityLabels: Record<DotsCapabilityRequirement["kind"], string> = {
-  tool: "工具", skill: "技能", connector: "连接器", expert: "专家", mode: "场景", preset: "场景预设", mcp: "MCP",
+  tool: "工具", skill: "技能", expert: "专家", mode: "场景", preset: "场景预设", mcp: "MCP",
 };
 
 export class DotsCapabilityUnavailable extends Error {

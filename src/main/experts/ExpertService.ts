@@ -75,7 +75,6 @@ interface StoredExpert {
   /** 专家包自带 Private Skills 目录名（~/.mybuddy/plugins/experts/<id>/skills/，随专家生命周期） */
   skills?: string[];
   mcpIds?: string[];
-  connectorIds?: string[];
   /** 单专家条目标记。 */
   kind?: "expert";
 }
@@ -416,7 +415,6 @@ function toExpertDto(dir: string, stored: StoredExpert): ExpertDto {
     filePath: join(dir, stored.promptFile ?? "prompt.md"),
     skills: stored.skills,
     mcpIds: capabilityIds(stored.mcpIds),
-    connectorIds: capabilityIds(stored.connectorIds),
   };
 }
 
@@ -495,7 +493,7 @@ function pluginCategory(j: Record<string, unknown>): string | undefined {
 /** 解析 .codebuddy-plugin/plugin.json（官方可选元数据，字段缺失时回退 agents/*.md） */
 function parsePluginJson(
   content: string,
-): Partial<Pick<StoredExpert, "id" | "name" | "description" | "author" | "emoji" | "tags" | "category" | "version" | "mcpIds" | "connectorIds">> {
+): Partial<Pick<StoredExpert, "id" | "name" | "description" | "author" | "emoji" | "tags" | "category" | "version" | "mcpIds">> {
   try {
     const j = JSON.parse(content) as Record<string, unknown>;
     // 中文简介优先取 displayDescription.zh，其次退回 description 原文
@@ -511,7 +509,6 @@ function parsePluginJson(
       category: pluginCategory(j),
       version: j.version ? String(j.version) : undefined,
       mcpIds: capabilityIds(j.mcpIds),
-      connectorIds: capabilityIds(j.connectorIds),
     };
   } catch {
     return {};
@@ -525,7 +522,6 @@ function parsePluginJson(
 /** 官方专家包 plugin.json 的完整结构（MyBuddy 专家中心导出格式） */
 interface LocalPluginJson {
   mcpIds?: string[];
-  connectorIds?: string[];
   name: string;
   version?: string;
   displayName?: { en?: string; zh?: string };
@@ -720,7 +716,6 @@ function packageToMarketExpert(pkg: LocalMarketPackage): MarketExpertDto {
     category: p.categoryId ? CATEGORY_ZH[p.categoryId] : undefined,
     version: p.version,
     mcpIds: capabilityIds(p.mcpIds),
-    connectorIds: capabilityIds(p.connectorIds),
     sourcePath: pkg.dir,
   };
 }
@@ -911,7 +906,6 @@ export class ExpertService {
           version: installed.version,
           examples: installed.examples,
           mcpIds: installed.mcpIds,
-          connectorIds: installed.connectorIds,
           sourcePath: installed.filePath ? join(installed.filePath, "..") : undefined,
         });
       }
@@ -1005,8 +999,7 @@ export class ExpertService {
       skills: listPackageSkillDirs(join(dir, "skills"), expert.id),
       revision: packageRevision(dir),
       mcpIds: capabilityIds(stored.mcpIds),
-      connectorIds: capabilityIds(stored.connectorIds),
-    };
+      };
   }
 
   /** Edits only this reusable template. Task-owned snapshots are stored independently. */
@@ -1021,7 +1014,7 @@ export class ExpertService {
     const stored = readStored(dir)!;
     const skillIds = input.skillIds === undefined ? undefined : capabilityIds(input.skillIds);
     const next: StoredExpert = { ...stored, name, description, promptFile: "prompt.md",
-      mcpIds: capabilityIds(input.mcpIds), connectorIds: capabilityIds(input.connectorIds) };
+      mcpIds: capabilityIds(input.mcpIds) };
     replaceExpertDirectory(dir, stage => {
       cpSync(dir, stage, { recursive: true, filter: path => !lstatSync(path).isSymbolicLink() });
       if (skillIds !== undefined) {
@@ -1051,7 +1044,7 @@ export class ExpertService {
       ensureDir(pluginDir);
       writeFileSync(join(pluginDir, "plugin.json"), JSON.stringify({ ...plugin, id: next.id, name: next.id,
         displayName: { zh: next.name, en: next.name }, description: next.description, version: next.version ?? "1.0.0",
-        mcpIds: next.mcpIds, connectorIds: next.connectorIds }, null, 2), "utf-8");
+        mcpIds: next.mcpIds }, null, 2), "utf-8");
       if (packageRevision(dir) !== input.expectedRevision) throw new Error("专家已发生变化，请重新加载后再保存");
     });
     return this.getDetail(detail.id);
@@ -1119,7 +1112,6 @@ export class ExpertService {
         promptFile: "prompt.md",
         skills: packageSkills,
         mcpIds: capabilityIds(def.mcpIds),
-        connectorIds: capabilityIds(def.connectorIds),
       };
       writeFileSync(join(dest, "expert.json"), JSON.stringify(stored, null, 2), "utf-8");
       return toExpertDto(installedDest, stored);
@@ -1163,8 +1155,7 @@ export class ExpertService {
         avatarFile,
         skills: skills.length ? skills : undefined,
         mcpIds: capabilityIds(p.mcpIds),
-        connectorIds: capabilityIds(p.connectorIds),
-      };
+          };
       writeFileSync(join(dest, "expert.json"), JSON.stringify(stored, null, 2), "utf-8");
       return toExpertDto(installedDest, stored);
     });
@@ -1351,8 +1342,7 @@ export class ExpertService {
           category: stored.category,
           author: stored.author,
           mcpIds: capabilityIds(stored.mcpIds),
-          connectorIds: capabilityIds(stored.connectorIds),
-        },
+              },
         null,
         2,
       ),
@@ -1439,7 +1429,7 @@ export class ExpertService {
   /**
    * 已安装且启用的专家 Private Skills 目录（~/.mybuddy/plugins/experts/<slug>/skills/）。
    * 未安装 / 已停用 / 无技能 → null。仅供会话装配按“当前选中专家”读取，不做全局扫描。
-   * P3-4：enabled=false 的专家不贡献私有技能（与连接器 enabled 门禁对称）。
+   * P3-4：enabled=false 的专家不贡献私有技能。
    */
   getPrivateSkillsDir(expertId: string): string | null {
     const id = expertId.trim();

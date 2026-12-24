@@ -137,8 +137,6 @@ export function createTaskActivationActions(
         fullAccessDuringRun:
           (task?.permissionMode ?? get().permissionMode) === "auto",
         welcomeMode: task?.welcomeMode ?? get().welcomeMode,
-        // Active 连接器随任务切换（任务级；新任务/草稿为 []）
-        activeConnectorIds: task?.connectorIds ?? [],
         // 全局 selection 跟随任务模式：任务已有 preset 用之，否则该模式默认（保证合法）
         modePresetId:
           task?.modePresetId ??

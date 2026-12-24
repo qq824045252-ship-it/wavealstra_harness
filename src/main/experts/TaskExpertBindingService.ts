@@ -172,14 +172,14 @@ export class TaskExpertBindingService {
       snapshot = {
         revision: randomUUID(), ...(prior?.sourceExpertId ? { sourceExpertId: prior.sourceExpertId, sourceRevision: prior.sourceRevision } : {}),
         name: text(request.custom.name, "人设名称", 200), instructions: text(request.custom.instructions, "人设说明", 120_000),
-        skillIds: ids(request.custom.skillIds, "技能"), mcpIds: ids(request.custom.mcpIds, "MCP"), connectorIds: ids(request.custom.connectorIds, "连接器"),
+        skillIds: ids(request.custom.skillIds, "技能"), mcpIds: ids(request.custom.mcpIds, "MCP"),
       };
     } else if (typeof request.expertId === "string" && request.expertId.trim()) {
       const detail = this.experts.getDetail(request.expertId);
       if (!detail.enabled) throw new Error(`专家「${detail.name}」已停用`);
       snapshot = { revision: randomUUID(), sourceExpertId: detail.id, sourceRevision: detail.revision,
         name: text(detail.name, "人设名称", 200), instructions: text(detail.instructions, "人设说明", 120_000),
-        skillIds: ids(detail.skills ?? [], "技能"), mcpIds: ids(detail.mcpIds, "MCP"), connectorIds: ids(detail.connectorIds, "连接器") };
+        skillIds: ids(detail.skills ?? [], "技能"), mcpIds: ids(detail.mcpIds, "MCP") };
       privateRoot = this.experts.getPrivateSkillsDir(detail.id);
     } else if (request.expertId !== null) throw new Error("请选择专家、提供人设内容或明确解除绑定");
 

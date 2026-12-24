@@ -71,7 +71,6 @@ export function createSendMessageActions(
       attachments,
       taskReferences,
       streamingBehavior,
-      connectorIds,
       explicitOverrides,
       externalAgent,
       preparedTaskId,
@@ -103,8 +102,6 @@ export function createSendMessageActions(
             state.modePresetId ?? defaultModePresetId(state.welcomeMode),
           // 草稿期 pin 的 ACP Agent 随首条消息写入任务（任务级语义）
           externalAgentPin: state.draft?.externalAgentPin,
-          // 草稿期挂载的 Active 连接器随首条消息写入任务（任务级语义）
-          connectorIds: state.activeConnectorIds,
           // F2：materialize 继承当前（草稿期可能已显式选择的）标记
           modelExplicit: state.modelExplicit,
           permissionExplicit: state.permissionExplicit,
@@ -139,8 +136,9 @@ export function createSendMessageActions(
       // 没有「继续」按钮与单轮瞬态选择）。显式 externalAgent 参数仅由程序化调用方传入。
       // P0：pin 优先于 welcomeMode——general 模式下带 externalAgentPin 的任务也必须走 ACP，
       // 绝不静默漏回 Pi。只有「无 pin 且无显式 externalAgent」才走 Pi Durable。
-      const pinnedAgent = task.externalAgentPin;
-      const effectiveExternalAgent = externalAgent ??
+      // Dots 会话禁止走 ACP：无论任务/草稿是否残留 pin，都只走内置 Pi Durable。
+      const pinnedAgent = activeTaskId === DOTS_TASK_ID ? undefined : task.externalAgentPin;
+      const effectiveExternalAgent = activeTaskId === DOTS_TASK_ID ? undefined : externalAgent ??
         (pinnedAgent
           ? {
               id: pinnedAgent.id,
@@ -216,12 +214,11 @@ export function createSendMessageActions(
           !attachment.path ||
           !referencedPaths.has(attachment.path.toLowerCase()),
       );
-      // 气泡正文只存说明文字；技能/MCP/连接器以前缀芯片展示（不再「发送即消失」）
+      // 气泡正文只存说明文字；技能/MCP 以前缀芯片展示（不再「发送即消失」）
       const {
         display: visibleText,
         skillNames,
         mcpNames,
-        connectorNames,
       } = userVisiblePromptText(text);
       // 专家：仅首次挂载或切换时贴气泡芯片（同专家后续消息不重复）
       const expertIdSnap =
@@ -250,7 +247,6 @@ export function createSendMessageActions(
           : undefined,
         skillCommands: skillNames.length ? skillNames : undefined,
         mcpNames: mcpNames.length ? mcpNames : undefined,
-        connectorNames: connectorNames.length ? connectorNames : undefined,
         expert: expertForBubble,
         // ACP 轮次不进 Durable journal：给用户消息留归属，Durable 投影时靠它保住这一轮。
         externalAgentUser: effectiveExternalAgent
@@ -325,7 +321,7 @@ export function createSendMessageActions(
           expertId: updated.expertId,
           modePresetId: updated.modePresetId,
           // undefined → 保留 DB 值：发送途中的 unpin 不会被本次 upsert 盖回
-          externalAgentPin: updated.externalAgentPin,
+          externalAgentPin: updated.id === DOTS_TASK_ID ? null : updated.externalAgentPin,
         });
         taskPersistence = persisted;
       }
@@ -449,8 +445,6 @@ export function createSendMessageActions(
               .map((a) => ({ name: a.name, path: a.path })),
             selections: selectionRefs.length ? selectionRefs : undefined,
             modePresetId: task.modePresetId,
-            // 任务级 Active 连接器（与 task.connectorIds 同步；主进程据此装配私有技能并在变更时重建会话）
-            connectorIds: connectorIds ?? task.connectorIds,
           }),
         )
         .then(async (result) => {

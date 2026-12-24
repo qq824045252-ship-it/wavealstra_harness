@@ -16,7 +16,7 @@ function stable(value: unknown): unknown {
 
 /**
  * Content-addressed identity of the exact runtime assembly. Any Mode, Project,
- * Tag, Expert, Skill, Connector, MCP, memory or file-resource change reflected
+ * Tag, Expert, Skill, MCP, memory or file-resource change reflected
  * in the real AssemblyTrace changes this value and forces session recreation.
  */
 export function fingerprintRuntimeAssembly(assembly: AssemblyTraceDto): string {

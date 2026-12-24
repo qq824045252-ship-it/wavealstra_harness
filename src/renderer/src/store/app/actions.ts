@@ -1,6 +1,5 @@
 import type {
   AgentUiPatch,
-  LocalConnectorDto,
 } from "../../../../shared/agent-ipc";
 import type {
   ArchivedContentDeletionRequest,
@@ -113,13 +112,6 @@ export interface AppActions {
   uninstallExpert: (id: string) => Promise<void>;
   deleteMarketExpert: (id: string) => Promise<void>;
   setExpertEnabled: (id: string, enabled: boolean) => void;
-  refreshConnectors: () => Promise<void>;
-  installConnector: (id: string) => Promise<string[]>;
-  importConnectorByPath: (path: string) => Promise<LocalConnectorDto>;
-  importConnectorZip: (zipPath: string) => Promise<LocalConnectorDto>;
-  uninstallConnector: (id: string) => Promise<void>;
-  deleteMarketConnector: (id: string) => Promise<void>;
-  setConnectorEnabled: (id: string, enabled: boolean) => Promise<void>;
   setPage: (page: Page) => void;
   openHubMcp: (serverName?: string) => void;
   requestLibraryNav: (
@@ -143,7 +135,6 @@ export interface AppActions {
   setWelcomeMode: (mode: WelcomeMode) => void;
   setModePreset: (presetId: string) => void;
   refreshModelConfiguration: () => Promise<void>;
-  setActiveConnectors: (ids: string[]) => void;
   setActiveModel: (id: string) => void;
   followSuggestedModel: () => Promise<void>;
   followSuggestedPermission: () => Promise<void>;
@@ -198,8 +189,6 @@ export interface AppActions {
     attachments?: Attachment[],
     taskReferences?: TaskReference[],
     streamingBehavior?: "steer" | "followUp",
-    /** 当前消息激活的连接器 id（其 Private Skills 进入候选技能集） */
-    connectorIds?: string[],
     /** 显式覆盖（createRelatedTask 等已解析场景使用）：直接作为 explicit 传给主进程 */
     explicitOverrides?: { modelId?: string; permissionMode?: PermissionMode },
     /** 显式从「+ → 外部 Agent」选中的 ACP 执行者；单轮生效。 */

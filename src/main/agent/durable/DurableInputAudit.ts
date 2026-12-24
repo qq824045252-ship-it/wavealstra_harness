@@ -10,7 +10,7 @@ export const durableInputAuditSchema = z.object({
     query: z.string(), mode: z.enum(["coding", "working", "general", "bot"]).transform(mode => mode === "bot" ? "general" : mode),
     projectId: z.string().optional(), workspaceId: z.string().optional(), tagId: z.string().optional(),
     context: z.object({ memoryIds: strings, scenarioIds: strings, profileIds: strings }),
-    capabilities: z.array(z.object({ kind: z.enum(["expert", "skill", "connector", "mcp"]), id: z.string(), label: z.string(),
+    capabilities: z.array(z.object({ kind: z.enum(["expert", "skill", "mcp"]), id: z.string(), label: z.string(),
       score: z.number(), recommended: z.boolean(), actual: z.boolean(), blocked: z.boolean(), blockReason: z.string().optional(),
       evidence: z.array(z.object({ source: z.enum(["query", "mode", "project", "tag", "memory", "effectiveness", "current", "policy"]),
         label: z.string(), sourceId: z.string().optional(), weight: z.number().optional() })) })),

@@ -28,7 +28,6 @@ export interface BootstrapHelpers {
       enabledModelIds: ReadonlySet<string>;
       defaultModelId: string;
       permissionModeDefault: PermissionMode;
-      taskConnectorIds?: Record<string, string[]>;
     },
   ): Task;
   recomputeEffectiveArchived(spaces: Space[]): Space[];
@@ -151,7 +150,6 @@ const priorTasks = new Map(current.tasks.map(task => [task.id, task]));
 const mappedTasks = (taskRows as TaskDto[]).map(row => {
   const metadata = helpers.mapTaskRowToTask(row, {
     enabledModelIds, defaultModelId, permissionModeDefault: appSettings?.permissionMode ?? "default",
-    taskConnectorIds: appSettings?.taskConnectorIds,
   });
   const prior = priorTasks.get(row.id);
   return prior ? { ...prior, ...metadata, messages: prior.messages, status: prior.durable ? prior.status : metadata.status } : metadata;
@@ -281,11 +279,6 @@ afterInteractiveFrame(() => markStartup("taskListInteractive"));
           enabled: false,
         })),
       });
-    }),
-    loadOptional("connectors", async () => {
-      const rows = (await api.agent.listConnectors?.()) ?? [];
-      if (!isActive()) return;
-      set({ connectors: rows });
     }),
   ]);
 }

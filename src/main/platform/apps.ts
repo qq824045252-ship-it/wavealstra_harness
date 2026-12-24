@@ -1,8 +1,8 @@
 /**
  * 外部程序发现（platform/apps）：where/which、可执行后缀优先级、adb / npx 候选、
- * 外部 CLI 启动方式（.ps1 → powershell、.cmd/.bat → cmd）、连接器平台键、Windows 漫游目录。
+ * 外部 CLI 启动方式（.ps1 → powershell、.cmd/.bat → cmd）、Windows 漫游目录。
  *
- * 迁自 ProfessionalToolRuntime.resolveNpx / RemoteUsbBridge.findAdb / ConnectorService.platformKey /
+ * 迁自 ProfessionalToolRuntime.resolveNpx / RemoteUsbBridge.findAdb /
  * ExternalAgentRuntime.whereFirst / spawnCommand / resolveNativeCommand / launch 的 Windows 分支。
  * Windows 逻辑逐字保留；Linux/macOS 用 where/which、PATH 分隔符等真实等价。
  */
@@ -204,14 +204,6 @@ export function npxFallbackPaths(platform: NodeJS.Platform = currentNodePlatform
   return platform === "win32"
     ? ["C:\\Program Files\\nodejs\\npx.cmd", "C:\\Program Files (x86)\\nodejs\\npx.cmd"]
     : ["/usr/bin/npx", "/usr/local/bin/npx"];
-}
-
-/**
- * 连接器外部 CLI 清单的平台键：清单用 NodeJS 的 platform 名（"win32"/"darwin"/"linux"）索引。
- * 迁自 ConnectorService.platformKey。
- */
-export function connectorPlatformKey(platform: NodeJS.Platform = currentNodePlatform): string {
-  return platform;
 }
 
 /**

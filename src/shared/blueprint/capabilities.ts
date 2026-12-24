@@ -9,14 +9,12 @@
 export interface TemplateCapabilityRegistries {
   experts?: readonly { id: string; enabled?: boolean }[];
   skills?: readonly { id: string; enabled?: boolean }[];
-  connectors?: readonly { id: string; available?: boolean; connected?: boolean }[];
   mcps?: readonly { id: string; installed?: boolean }[];
 }
 
 interface RegistrySet {
   experts: Set<string>;
   skills: Set<string>;
-  connectors: Set<string>;
   mcps: Set<string>;
 }
 
@@ -39,7 +37,6 @@ function collectRegistries(registries?: TemplateCapabilityRegistries): RegistryS
   return {
     experts: collect(registries.experts, (item) => item.enabled === false),
     skills: collect(registries.skills, (item) => item.enabled === false),
-    connectors: collect(registries.connectors, (item) => item.available === false || item.connected === false),
     mcps: collect(registries.mcps, (item) => item.installed === false),
   };
 }
@@ -73,31 +70,28 @@ function resolveList(
  * optional/missing 只形成 warnings，调用方仍可继续物化可用部分。
  */
 export function resolveCapabilityReferences(
-  refs: { experts?: string[]; skills?: string[]; connectors?: string[]; mcps?: string[] },
+  refs: { experts?: string[]; skills?: string[]; mcps?: string[] },
   registries?: TemplateCapabilityRegistries,
 ): {
-  resolved: { experts: string[]; skills: string[]; connectors: string[]; mcps: string[] };
-  missing: { experts: string[]; skills: string[]; connectors: string[]; mcps: string[] };
+  resolved: { experts: string[]; skills: string[]; mcps: string[] };
+  missing: { experts: string[]; skills: string[]; mcps: string[] };
   warnings: string[];
 } {
   const available = collectRegistries(registries);
   const experts = resolveList(refs.experts, available?.experts ?? null, (id) => `${id} 专家尚未配置`);
   const skills = resolveList(refs.skills, available?.skills ?? null, (id) => `${id} 技能尚未配置`);
-  const connectors = resolveList(refs.connectors, available?.connectors ?? null, (id) => `${id} 连接器尚未配置`);
   const mcps = resolveList(refs.mcps, available?.mcps ?? null, (id) => `${id} MCP 尚未配置`);
   return {
     resolved: {
       experts: experts.resolved,
       skills: skills.resolved,
-      connectors: connectors.resolved,
       mcps: mcps.resolved,
     },
     missing: {
       experts: experts.missing,
       skills: skills.missing,
-      connectors: connectors.missing,
       mcps: mcps.missing,
     },
-    warnings: [...experts.warnings, ...skills.warnings, ...connectors.warnings, ...mcps.warnings],
+    warnings: [...experts.warnings, ...skills.warnings, ...mcps.warnings],
   };
 }

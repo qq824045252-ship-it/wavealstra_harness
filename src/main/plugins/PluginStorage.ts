@@ -6,24 +6,24 @@ import type { PluginStoragePathsDto } from "../../shared/plugin-storage";
 import { parseJsonc } from "../../shared/jsonc";
 import { directorySymlinkType, parentTraversalPrefix, resolvedPathKey } from "../platform/paths";
 
-const DIRECTORY_NAMES = ["skills", "experts", "connectors", "agents", "prompts", "extensions", "expert-market", "connector-market"] as const;
+const DIRECTORY_NAMES = ["skills", "experts", "agents", "prompts", "extensions", "expert-market"] as const;
 const MCP_FILES = ["mcp.json", "mcp-cache.json", "mcp-native-auth.encrypted.json", "mcp-native-refresh-locks", "mcp-native.log", "mcp-native.log.1"];
-const MARKET_FILES = ["market-hidden-skills.json", "market-hidden-experts.json", "market-hidden-connectors.json"];
+const MARKET_FILES = ["market-hidden-skills.json", "market-hidden-experts.json"];
 const cache = new Map<string, PluginStoragePathsDto>();
 
 export function pluginStoragePaths(myBuddyDir: string): PluginStoragePathsDto {
   const root = join(resolve(myBuddyDir), "plugins");
   return {
-    root, skills: join(root, "skills"), experts: join(root, "experts"), connectors: join(root, "connectors"),
+    root, skills: join(root, "skills"), experts: join(root, "experts"),
     agents: join(root, "agents"), prompts: join(root, "prompts"), extensions: join(root, "extensions"),
-    expertMarket: join(root, "expert-market"), connectorMarket: join(root, "connector-market"),
+    expertMarket: join(root, "expert-market"),
     mcp: join(root, "mcp"), mcpConfig: join(root, "mcp", "mcp.json"),
   };
 }
 
 /** Rebase only known installed-resource path segments, including escaped Windows paths in JSON. */
 export function rebasePluginReferences(text: string): string {
-  return text.replace(/\.mybuddy([/\\]+)(skills|experts|connectors|agents|prompts|extensions|expert-market|connector-market)(?=[/\\])/g,
+  return text.replace(/\.mybuddy([/\\]+)(skills|experts|agents|prompts|extensions|expert-market)(?=[/\\])/g,
     (_match, separator: string, category: string) => `.mybuddy${separator}plugins${separator}${category}`);
 }
 

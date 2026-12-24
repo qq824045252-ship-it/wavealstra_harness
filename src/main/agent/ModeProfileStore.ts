@@ -195,7 +195,6 @@ function normalizePresets(raw: unknown): ModePresetDto[] {
             : null,
         recommendedExpertIds: arr(item.recommendedExpertIds),
         expertPolicy: normalizeSelectionPolicy(item.expertPolicy),
-        connectorPolicy: normalizeSelectionPolicy(item.connectorPolicy),
       };
     })
     .filter((x): x is ModePresetDto => x != null);
@@ -259,7 +258,6 @@ function normalizePolicy(raw: unknown): ModePolicyDto {
         : null,
     recommendedExpertIds: arr(o.recommendedExpertIds),
     expertPolicy: normalizeSelectionPolicy(o.expertPolicy),
-    connectorPolicy: normalizeSelectionPolicy(o.connectorPolicy),
     scenes,
     presets: normalizePresets(o.presets),
   };

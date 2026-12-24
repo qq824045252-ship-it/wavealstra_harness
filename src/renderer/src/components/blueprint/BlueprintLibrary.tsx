@@ -37,14 +37,12 @@ export default function BlueprintLibrary({ compact = false }: { compact?: boolea
       api.mcp.listServers(),
       store.refreshExperts(),
       store.refreshSkills(),
-      store.refreshConnectors(),
     ]).then(([serversResult, ...refreshResults]) => {
       const servers = serversResult.status === "fulfilled" ? serversResult.value : [];
       const latest = useAppStore.getState();
       setRegistries(buildCapabilityRegistries({
         experts: latest.experts,
         skills: latest.skills,
-        connectors: latest.connectors,
         mcps: servers.map((server) => ({ id: server.name, installed: server.installed, disabled: server.disabled })),
       }));
       const failures = [serversResult, ...refreshResults].filter((result) => result.status === "rejected");

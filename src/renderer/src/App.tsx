@@ -45,7 +45,6 @@ function chatLocation(s: Store) {
     modelExplicit: s.modelExplicit,
     permissionMode: s.permissionMode,
     permissionExplicit: s.permissionExplicit,
-    activeConnectorIds: s.activeConnectorIds,
     welcomeMode: s.welcomeMode,
     modePresetId: s.modePresetId,
     panelOpen: s.panelOpen,
@@ -76,7 +75,7 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
   const lastChat = useRef<ReturnType<typeof chatLocation> | null>(null);
   const lastWorkspace = useRef<string | null>(null);
-  const lastExtension = useRef<"experts" | "skills" | "mcp" | "connectors">("experts");
+  const lastExtension = useRef<"experts" | "skills" | "mcp">("experts");
   const lastBeforeNotifications = useRef<Page>("chat");
 
   useLayoutEffect(() => useAppStore.subscribe((current, previous) => {
@@ -258,7 +257,7 @@ function DesktopApp({ setSectionTarget }: { setSectionTarget: (element: HTMLElem
           </>
         ) : page === "assistant" ? (
           <AssistantPage />
-        ) : page === "experts" || page === "skills" || page === "mcp" || page === "connectors" ? (
+        ) : page === "experts" || page === "skills" || page === "mcp" ? (
           <HubPage tab={page} />
         ) : page === "automation" ? (
           <AutomationPage />

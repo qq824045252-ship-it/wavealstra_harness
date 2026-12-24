@@ -22,7 +22,7 @@ export async function testAutomationUpdate() {
     waitForSubmission: async receipt => ({ queued: false, receipt: { ...receipt, status: "done" } }),
     loadTaskHistory: async () => ({ messages: [] }), isTaskBusy: () => false,
     getAppSettings: () => ({}), resolveAvailableModelId: async () => undefined,
-    listSkills: () => [], listConnectors: () => [],
+    listSkills: () => [],
   };
   const cron = new CronService(db, agent);
   const tools = new Map<string, Parameters<ExtensionAPI["registerTool"]>[0]>();

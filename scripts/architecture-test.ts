@@ -1,29 +1,25 @@
 // Source-level ESM harness: the packaged CJS entry normally supplies __dirname.
 (globalThis as any).__dirname = process.cwd();
 /**
- * 统一能力装配架构测试（Mode → Tag/Preset → Expert/Connector → Skill/MCP → Model/Permission → Session）。
+ * 统一能力装配架构测试（Mode → Tag/Preset → Expert → Skill/MCP → Model/Permission → Session）。
  *
  * 覆盖（对应实现验收项 A–I）：
  * A. effective policy 合成：skill/mcp/prompt/model/permission/recommendedExpertIds；旧/未知字段兼容
  * B. model precedence：explicit > preset 建议 > base > default；坏 suggested 安全降级
  * C. permission precedence：explicit > preset > base > default；readonly 裁剪 write/edit/bash
  * D. Expert Private Skills：安装/列出/卸载；不进入 Global list；只读当前专家
- * E. Connector Private Skills：安装/激活/卸载；仅 Active Connector 进入 Session；旧全局副本迁移
- * F. Skill Resolver：Global + selected Expert + Active Connector → skillPolicy 过滤
+ * F. Skill Resolver：Global + selected Expert → skillPolicy 过滤
  * G. MCP：drawio-ai(working)/penpot(design)/serena(coding) 模式过滤回归
  * H. coding code-review 作为通用样例：推荐专家/readonly/技能/MCP 全走通用机制
  * I. Related Task：同 Space、独立 task/session 字段、引用源任务；无新增 DB schema
  * J. 会话装配路径唯一合成 + renderer 显式/默认契约（P0：真实 sendMessage 主路径）
  * J2. F2 跨任务显式隔离 / F1 regenerate payload / F4 summonExpert 清空（任务级 explicit 作用域）
- * K. Connector enabled 生命周期：安装≠active；停用连接器私有技能不进入候选
- * K2. F3 chip 过滤 / settings.json 持久化 / assemblyDirty 标记（无新 DB schema）
- * L. 旧版 Connector 全局技能副本安全迁移（幂等、meta 归属、不误删共享/孤儿）
  * M. AgentService 集成：F1 regenerate 全链保留 / F3 dirty / P3-3 释放+detach /
  *    P3-1 预览同源 / P3-2 重名诊断 / P3-4 disabled expert gate（真实 Durable 宿主）
  * N. 收口回归：P1 重启兜底矩阵 / P2 预览 dirty 守卫 / shadowed cwd 对齐 /
- *    settings.json 原子写 + 损坏保留 / trash→purge taskConnectorIds 生命周期 /
+ *    settings.json 原子写 + 损坏保留 /
  *    三 Mode + 5+1 受管 provider / 私有技能不污染 Global Skill Center
- *    P3：回同步守卫按任务自身 flag（切任务/显式改选不回退）/ 孤儿 key 对账 /
+ *    P3：回同步守卫按任务自身 flag（切任务/显式改选不回退）/
  *    .tmp 崩溃残留恢复 / 损坏副本两代轮换
  *
  * 运行：pnpm test:architecture（esbuild bundle + node 直跑，临时 USERPROFILE 沙箱）
@@ -78,7 +74,6 @@ import { SkillsService } from "../src/main/skills/SkillsService";
 // eslint-disable-next-line import/first
 import { ExpertService } from "../src/main/experts/ExpertService";
 // eslint-disable-next-line import/first
-import { ConnectorService } from "../src/main/connectors/ConnectorService";
 // eslint-disable-next-line import/first
 import { filterSkillsForMode } from "../src/main/agent/SkillPolicy";
 // eslint-disable-next-line import/first
@@ -408,57 +403,17 @@ async function main(): Promise<void> {
     svc.uninstall("zip-expert");
   }
 
-  /* ================= E. Connector Private Skills ================= */
-  console.log("\nE. Connector Private Skills 生命周期");
-  {
-    const connDir = join(sandbox, ".mybuddy", "plugins", "connector-market", "connectors", "demo");
-    write(join(connDir, "connector-meta.json"), JSON.stringify({ name: "演示连接器" }));
-    write(join(connDir, "skills", "alpha", "SKILL.md"), skillMd("alpha"));
-    write(join(connDir, "skills", "beta", "SKILL.md"), skillMd("beta"));
 
-    const svc = new ConnectorService();
-    const skills = new SkillsService();
-    const listed = svc.list().find((c) => c.id === "demo");
-    assert(!!listed && listed.skillCount === 2, "市场扫描识别连接器私有技能");
-    const names = svc.install("demo");
-    assert(names.length === 2, "安装返回技能名");
-    const regSkills = join(sandbox, ".mybuddy", "plugins", "connectors", "demo", "skills");
-    assert(existsSync(join(regSkills, "alpha", "SKILL.md")), "私有技能存于连接器注册目录");
-    assert(!existsSync(join(sandbox, ".mybuddy", "plugins", "skills", "alpha")), "不污染全局技能目录");
-    assert(JSON.stringify(svc.getPrivateSkillDirs(["demo"])) === JSON.stringify([regSkills]), "激活连接器技能目录可读");
-    assert(svc.getPrivateSkillDirs(["nope", "../evil"]).length === 0, "未安装/非法 id → 空");
-
-    // 旧版全局副本迁移：meta 校验为 connector:demo 的全局技能（与包内同名 alpha）被移入连接器目录
-    write(join(sandbox, ".mybuddy", "plugins", "skills", "alpha", "SKILL.md"), skillMd("alpha"));
-    write(
-      join(sandbox, ".mybuddy", "plugins", "skills", "alpha", "_skillhub_meta.json"),
-      JSON.stringify({ name: "alpha", source: "connector:demo" }),
-    );
-    // 共享技能（无归属 meta）不得被动
-    write(join(sandbox, ".mybuddy", "plugins", "skills", "shared", "SKILL.md"), skillMd("shared"));
-    svc.install("demo");
-    assert(existsSync(join(regSkills, "alpha", "SKILL.md")), "旧全局副本迁移进连接器私有目录");
-    assert(!existsSync(join(sandbox, ".mybuddy", "plugins", "skills", "alpha")), "迁移后全局副本移除");
-    assert(existsSync(join(sandbox, ".mybuddy", "plugins", "skills", "shared")), "共享技能不受迁移影响");
-
-    // 卸载：注册目录（含私有技能）消失；共享技能保留
-    svc.uninstall("demo");
-    assert(!existsSync(regSkills), "卸载后私有技能随连接器消失");
-    assert(existsSync(join(sandbox, ".mybuddy", "plugins", "skills", "shared")), "卸载不影响共享技能");
-  }
-
-  /* ================= F. Skill Resolver 三来源 ================= */
-  console.log("\nF. Skill Resolver：Global + Expert + Connector 统一过滤");
+  /* ================= F. Skill Resolver 双来源 ================= */
+  console.log("\nF. Skill Resolver：Global + Expert 统一过滤");
   {
     const skills = new SkillsService();
     write(join(sandbox, ".mybuddy", "plugins", "skills", "global-skill", "SKILL.md"), skillMd("global-skill"));
     const expertDir = join(sandbox, ".mybuddy", "plugins", "experts", "resolver-expert", "skills");
     write(join(expertDir, "alpha", "SKILL.md"), skillMd("alpha"));
-    const connDir = join(sandbox, ".mybuddy", "plugins", "connectors", "c1", "skills");
-    write(join(connDir, "gamma", "SKILL.md"), skillMd("gamma"));
 
-    const all = skills.listInstalled(undefined, [expertDir, connDir]).map((s) => s.name);
-    assert(all.includes("global-skill") && all.includes("alpha") && all.includes("gamma"), "三来源候选技能齐备");
+    const all = skills.listInstalled(undefined, [expertDir]).map((s) => s.name);
+    assert(all.includes("global-skill") && all.includes("alpha"), "双来源候选技能齐备");
     // 全局重名优先（loadSkills 首胜）
     write(join(sandbox, ".mybuddy", "plugins", "skills", "alpha", "SKILL.md"), skillMd("alpha"));
     const withGlobalAlpha = skills.listInstalled(undefined, [expertDir]).map((s) => s.name);
@@ -468,8 +423,8 @@ async function main(): Promise<void> {
     const refs = all.map((n) => ({ id: n, name: n, description: `skill ${n}` }));
     const filtered = filterSkillsForMode(refs, "coding", { prefer: ["alpha"], demote: [], hide: [], allow: [] });
     assert(filtered.visible[0]?.name === "alpha", "skillPolicy prefer 命中私有技能（统一过滤）");
-    const allowOnly = filterSkillsForMode(refs, "coding", { prefer: [], demote: [], hide: [], allow: ["gamma"] });
-    assert(allowOnly.visible.length === 1 && allowOnly.visible[0].name === "gamma", "allow 白名单作用于全部来源");
+    const allowOnly = filterSkillsForMode(refs, "coding", { prefer: [], demote: [], hide: [], allow: ["global-skill"] });
+    assert(allowOnly.visible.length === 1 && allowOnly.visible[0].name === "global-skill", "allow 白名单作用于全部来源");
   }
 
   /* ================= G. MCP 名单过滤；modes 元数据不再筛选 ================= */
@@ -610,22 +565,18 @@ async function main(): Promise<void> {
   /* ================= J. 会话装配路径 + renderer 显式/默认契约 ================= */
   console.log("\nJ. 会话装配路径 + renderer 显式/默认契约（P0 真实主路径）");
   {
-    // 单一装配路径合成：仅当前专家 + Active 连接器进入候选，不扫描其它
+    // 单一装配路径合成：仅当前专家进入候选，不扫描其它
     const { collectSessionSkillPaths } = await import("../src/main/agent/sessionSkillPaths");
-    const paths = collectSessionSkillPaths("exp1", ["c1", "c2"], {
+    const paths = collectSessionSkillPaths("exp1", {
       expertSkillDir: (id) => (id === "exp1" ? "/x/exp1/skills" : null),
-      connectorSkillDirs: (ids) => ids.filter((i) => i === "c1").map((i) => `/x/${i}/skills`),
     });
     assert(
-      paths.length === 2 && paths[0] === "/x/exp1/skills" && paths[1] === "/x/c1/skills",
-      "仅当前专家 + 激活连接器进入候选路径（不扫描全部）",
+      paths.length === 1 && paths[0] === "/x/exp1/skills",
+      "仅当前专家进入候选路径（不扫描全部）",
     );
     assert(
-      collectSessionSkillPaths(null, undefined, {
-        expertSkillDir: () => null,
-        connectorSkillDirs: () => [],
-      }).length === 0,
-      "无专家无连接器 → 空候选",
+      collectSessionSkillPaths(null, { expertSkillDir: () => null }).length === 0,
+      "无专家 → 空候选",
     );
 
     // renderer 显式 vs 默认契约（纯函数层）
@@ -705,7 +656,6 @@ async function main(): Promise<void> {
       modelExplicit: false,
       permissionMode: "default",
       permissionExplicit: false,
-      activeConnectorIds: [],
       welcomeMode: "general",
       modePresetId: "code-review",
       homeSpaceId: null,
@@ -716,42 +666,16 @@ async function main(): Promise<void> {
     const first = promptCalls[promptCalls.length - 1];
     assert(first?.modelId === undefined, "sendMessage 主路径：未显式 → modelId 不传");
     assert(first?.permissionMode === undefined, "sendMessage 主路径：未显式 → permissionMode 不传");
-    assert(
-      JSON.stringify(first?.connectorIds ?? []) === "[]",
-      "新任务无 Active 连接器 → 空",
-    );
 
-    // 用户显式选择后：显式传递 + 任务级连接器
+    // 用户显式选择后：显式传递
     // Explicit selection needs a model in the Pi-projected available list.
     useAppStore.setState({ models: [{ id: "gpt-5", name: "Fixture model", provider: "fixture", enabled: true, contextWindow: 272000 } as any] });
     useAppStore.getState().setActiveModel("gpt-5");
     useAppStore.getState().setPermissionMode("readonly");
-    useAppStore.getState().setActiveConnectors(["c1"]);
     await useAppStore.getState().sendMessage("第二条");
     const second = promptCalls[promptCalls.length - 1];
     assert(second?.modelId === "gpt-5", "显式模型进入主路径 payload");
     assert(second?.permissionMode === "readonly", "显式权限进入主路径 payload");
-    assert(
-      JSON.stringify(second?.connectorIds) === JSON.stringify(["c1"]),
-      "任务级 Active 连接器进入主路径 payload",
-    );
-    const activeTask = useAppStore.getState().tasks.find(
-      (t) => t.id === useAppStore.getState().activeTaskId,
-    );
-    assert(
-      JSON.stringify(activeTask?.connectorIds ?? []) === JSON.stringify(["c1"]),
-      "Active 连接器持久到任务（任务级语义）",
-    );
-    // 草稿期挂载的连接器随首条消息写入新任务
-    useAppStore.setState({ activeTaskId: null, draft: { spaceId: "s1" }, activeConnectorIds: ["c2"] });
-    await useAppStore.getState().sendMessage("草稿消息");
-    const draftTask = useAppStore.getState().tasks.find(
-      (t) => t.id === useAppStore.getState().activeTaskId,
-    );
-    assert(
-      JSON.stringify(draftTask?.connectorIds ?? []) === JSON.stringify(["c2"]),
-      "草稿态连接器随首条消息写入新任务",
-    );
     // P0：welcomeMode=general 且带 externalAgentPin 的任务必须路由到 ACP，绝不漏回 Pi。
     const acpPromptCalls: Array<Record<string, unknown>> = [];
     const piPromptCountBeforePin = promptCalls.length;
@@ -827,7 +751,6 @@ async function main(): Promise<void> {
             return savedModeProfiles.get(mode);
           },
           getContextUsage: async () => null,
-          setTaskConnectorIds: async () => {},
           setPermissionMode: async () => {},
           switchExpert: async () => {},
         },
@@ -850,7 +773,6 @@ async function main(): Promise<void> {
           permissionExplicit: true,
           welcomeMode: "general",
           modePresetId: "code-review",
-          connectorIds: [],
         },
         {
           id: "B",
@@ -861,7 +783,6 @@ async function main(): Promise<void> {
           permissionMode: "default",
           welcomeMode: "general",
           modePresetId: "code-review",
-          connectorIds: [],
         },
       ],
       activeTaskId: "A",
@@ -870,7 +791,6 @@ async function main(): Promise<void> {
       modelExplicit: true,
       permissionMode: "readonly",
       permissionExplicit: true,
-      activeConnectorIds: [],
       welcomeMode: "general",
       modePresetId: "code-review",
       homeSpaceId: null,
@@ -934,14 +854,12 @@ async function main(): Promise<void> {
       "F2：新任务不继承 explicit 标记",
     );
 
-    // F4：summonExpert 清空 Active 连接器（不继承上一任务）
-    useAppStore.setState({ activeConnectorIds: ["c1"] });
+    // F4：summonExpert 清空 explicit 标记（不继承上一任务）
     useAppStore.getState().summonExpert("e1", "s1");
     assert(
-      JSON.stringify(useAppStore.getState().activeConnectorIds) === "[]" &&
-        useAppStore.getState().modelExplicit === false &&
+      useAppStore.getState().modelExplicit === false &&
         useAppStore.getState().permissionExplicit === false,
-      "F4：summonExpert 清空连接器与 explicit 标记",
+      "F4：summonExpert 清空 explicit 标记",
     );
 
     // 复位「跟随场景建议」：清除显式标记并按 Tag 建议解析
@@ -959,7 +877,6 @@ async function main(): Promise<void> {
           permissionExplicit: true,
           welcomeMode: "general",
           modePresetId: "code-review",
-          connectorIds: [],
         },
       ],
       activeModelId: "gpt-5",
@@ -984,7 +901,7 @@ async function main(): Promise<void> {
       "F2：followSuggestedPermission 清标记并按 Tag 建议解析",
     );
 
-    // F1 renderer 侧：regenerate 请求必须携带任务级 Active 连接器
+    // F1 renderer 侧：regenerate 请求定位正确的用户消息索引
     useAppStore.setState({
       tasks: [
         {
@@ -1001,7 +918,6 @@ async function main(): Promise<void> {
           permissionMode: "default",
           welcomeMode: "general",
           modePresetId: "code-review",
-          connectorIds: ["c1", "c2"],
         },
       ],
       activeTaskId: "R",
@@ -1009,175 +925,13 @@ async function main(): Promise<void> {
       modelExplicit: false,
       permissionMode: "default",
       permissionExplicit: false,
-      activeConnectorIds: ["c1", "c2"],
     });
     useAppStore.getState().regenerateMessage("a2");
     await new Promise((resolve) => setTimeout(resolve, 20));
     const regen = regenCalls[regenCalls.length - 1];
-    assert(
-      JSON.stringify(regen?.connectorIds ?? []) === JSON.stringify(["c1", "c2"]),
-      "F1 renderer：regenerate 请求携带任务级 connectorIds",
-    );
     assert(regen?.userMessageIndex === 1, "regenerate 定位到正确的用户消息索引");
     await new Promise((resolve) => setTimeout(resolve, 20));
     delete (globalThis as Record<string, unknown>).window;
-  }
-
-  /* ================= K. Connector enabled 生命周期（安装 ≠ active） ================= */
-  console.log("\nK. Connector enabled 生命周期（安装≠active）");
-  {
-    const connDir = join(sandbox, ".mybuddy", "plugins", "connector-market", "connectors", "demo2");
-    write(join(connDir, "connector-meta.json"), JSON.stringify({ name: "演示连接器2" }));
-    write(join(connDir, "skills", "alpha", "SKILL.md"), skillMd("alpha"));
-    const svc = new ConnectorService();
-    const skills = new SkillsService();
-    svc.install("demo2");
-    const regSkills = join(sandbox, ".mybuddy", "plugins", "connectors", "demo2", "skills");
-    assert(
-      JSON.stringify(svc.getPrivateSkillDirs(["demo2"])) === JSON.stringify([regSkills]),
-      "安装后默认 enabled → 私有技能进入候选",
-    );
-    assert(svc.list().find((c) => c.id === "demo2")?.enabled !== false, "DTO.enabled 默认 true");
-
-    svc.setEnabled("demo2", false);
-    assert(svc.list().find((c) => c.id === "demo2")?.enabled === false, "停用后 DTO.enabled=false");
-    assert(
-      svc.getPrivateSkillDirs(["demo2"]).length === 0,
-      "停用连接器私有技能不进入候选（安装≠active）",
-    );
-    // 装配层一致性：collectSessionSkillPaths 经 getPrivateSkillDirs 门禁后同样为空
-    const { collectSessionSkillPaths } = await import("../src/main/agent/sessionSkillPaths");
-    assert(
-      collectSessionSkillPaths(null, ["demo2"], {
-        expertSkillDir: () => null,
-        connectorSkillDirs: (ids) => svc.getPrivateSkillDirs(ids),
-      }).length === 0,
-      "停用连接器不进入会话候选路径（装配层一致）",
-    );
-
-    svc.setEnabled("demo2", true);
-    assert(
-      svc.getPrivateSkillDirs(["demo2"]).length === 1,
-      "重新启用后私有技能恢复候选",
-    );
-    try {
-      svc.setEnabled("not-installed", true);
-      assert(false, "未安装连接器 setEnabled 应抛错");
-    } catch {
-      assert(true, "未安装连接器 setEnabled 抛错");
-    }
-    svc.uninstall("demo2");
-  }
-
-  /* ================= K2. F3 芯片过滤 / 持久化 / 会话 dirty 标记 ================= */
-  console.log("\nK2. F3 chip 过滤 / settings 持久化 / assemblyDirty 标记");
-  {
-    // 停用连接器不显示为 active chip；重启用自动恢复（安装 ≠ active，停用 ≠ 引用）
-    const { activeConnectorChips } = await import("../src/renderer/src/lib/connectorChips");
-    const conns = [
-      { id: "c1", name: "C1", description: "", enabled: true, installed: true, installedSkillNames: [], skillCount: 0, sourcePath: "" },
-      { id: "c2", name: "C2", description: "", enabled: false, installed: true, installedSkillNames: [], skillCount: 0, sourcePath: "" },
-    ];
-    assert(
-      activeConnectorChips(conns, ["c1", "c2"]).map((c) => c.id).join(",") === "c1",
-      "F3：停用连接器不显示为 active chip",
-    );
-    assert(
-      activeConnectorChips(conns, ["c1"]).map((c) => c.id).join(",") === "c1",
-      "F3：启用连接器正常显示",
-    );
-    assert(
-      activeConnectorChips(
-        [{ ...conns[1]!, enabled: true }],
-        ["c2"],
-      ).map((c) => c.id).join(",") === "c2",
-      "F3：重新启用后 chip 自动恢复（任务 connectorIds 不变）",
-    );
-
-    // F3：任务级 Active 连接器持久化（settings.json 可扩展字段，无新 DB schema）
-    const { AppSettingsStore } = await import("../src/main/AppSettingsStore");
-    const store = new AppSettingsStore();
-    assert(store.getTaskConnectorIds("t1") === undefined, "无记录 → undefined（不落盘默认值）");
-    store.setTaskConnectorIds("t1", ["c1", "c1", " c2 "]);
-    assert(
-      JSON.stringify(store.getTaskConnectorIds("t1")) === JSON.stringify(["c1", "c2"]),
-      "写入去重/去空白",
-    );
-    const reloaded = new AppSettingsStore();
-    assert(
-      JSON.stringify(reloaded.getTaskConnectorIds("t1")) === JSON.stringify(["c1", "c2"]),
-      "重读（重启等价）后仍可恢复",
-    );
-    store.setTaskConnectorIds("t1", []);
-    assert(
-      JSON.stringify(store.getTaskConnectorIds("t1")) === JSON.stringify([]),
-      "空数组显式记录（区别于未设置）",
-    );
-    store.clearTaskConnectorIds("t1");
-    assert(store.getTaskConnectorIds("t1") === undefined, "删除任务后清理记录");
-    store.setTaskConnectorIds("t1", ["c1"]);
-    store.clearTaskConnectorIds("t-other");
-    assert(
-      JSON.stringify(store.getTaskConnectorIds("t1")) === JSON.stringify(["c1"]),
-      "清理其它任务不影响本任务",
-    );
-
-  }
-
-  /* ================= L. 旧版 Connector 全局技能副本安全迁移 ================= */
-  console.log("\nL. 旧版 Connector 全局技能副本安全迁移（幂等 / meta 归属 / 不误删）");
-  {
-    const svc = new ConnectorService();
-    // 已注册连接器 demo3（旧安装可能无配套技能副本，或包技能已变化）
-    const regDir = join(sandbox, ".mybuddy", "plugins", "connectors", "demo3");
-    mkdirSync(regDir, { recursive: true });
-    writeFileSync(
-      join(regDir, "meta.json"),
-      JSON.stringify({ id: "demo3", installedAt: Date.now(), installedSkillNames: [] }),
-    );
-    // 其旧全局副本（meta source=connector:demo3）→ 应迁入连接器私有目录
-    write(join(sandbox, ".mybuddy", "plugins", "skills", "beta", "SKILL.md"), skillMd("beta"));
-    write(
-      join(sandbox, ".mybuddy", "plugins", "skills", "beta", "_skillhub_meta.json"),
-      JSON.stringify({ source: "connector:demo3" }),
-    );
-    // 无归属共享技能 → 绝不触碰
-    write(join(sandbox, ".mybuddy", "plugins", "skills", "shared", "SKILL.md"), skillMd("shared"));
-    // 注册缺失（连接器已删/从未安装）的旧副本 → 保留（不误删）
-    write(join(sandbox, ".mybuddy", "plugins", "skills", "orphan", "SKILL.md"), skillMd("orphan"));
-    write(
-      join(sandbox, ".mybuddy", "plugins", "skills", "orphan", "_skillhub_meta.json"),
-      JSON.stringify({ source: "connector:gone" }),
-    );
-
-    const r = svc.migrateLegacyGlobalSkills();
-    assert(r.migrated === 1 && r.removed === 0, "旧全局副本迁入连接器私有目录");
-    assert(!existsSync(join(sandbox, ".mybuddy", "plugins", "skills", "beta")), "迁移后全局副本移除");
-    assert(
-      existsSync(join(sandbox, ".mybuddy", "plugins", "connectors", "demo3", "skills", "beta", "SKILL.md")),
-      "迁移目标位于连接器私有目录",
-    );
-    assert(existsSync(join(sandbox, ".mybuddy", "plugins", "skills", "shared")), "共享技能不受影响");
-    assert(existsSync(join(sandbox, ".mybuddy", "plugins", "skills", "orphan")), "注册缺失的旧副本保留（不误删）");
-
-    // 幂等：二次运行零迁移
-    const r2 = svc.migrateLegacyGlobalSkills();
-    assert(r2.migrated === 0 && r2.removed === 0, "迁移幂等：二次运行无操作");
-
-    // 新安装已复制同名目标（大小写变体）→ 仅清理旧全局副本（removed 路径）
-    write(join(sandbox, ".mybuddy", "plugins", "skills", "BETA", "SKILL.md"), skillMd("beta"));
-    write(
-      join(sandbox, ".mybuddy", "plugins", "skills", "BETA", "_skillhub_meta.json"),
-      JSON.stringify({ source: "connector:demo3" }),
-    );
-    const r3 = svc.migrateLegacyGlobalSkills();
-    assert(r3.removed === 1 && r3.migrated === 0, "同名目标已存在（大小写变体）→ 仅清旧副本");
-    assert(!existsSync(join(sandbox, ".mybuddy", "plugins", "skills", "BETA")), "大小写变体旧副本已清理");
-    assert(
-      existsSync(join(sandbox, ".mybuddy", "plugins", "connectors", "demo3", "skills", "beta", "SKILL.md")),
-      "连接器私有目录同名副本保留",
-    );
-    svc.uninstall("demo3");
   }
 
   /* ================= M. AgentService 集成（F1/F3/P3-1/P3-3/P3-4 真实 Durable 存储与模型边界夹具） ================= */
@@ -1186,7 +940,6 @@ async function main(): Promise<void> {
     const { AppDatabase } = await import("../src/main/db/AppDatabase");
     const { ExpertService } = await import("../src/main/experts/ExpertService");
     const { SkillsService } = await import("../src/main/skills/SkillsService");
-    const { ConnectorService } = await import("../src/main/connectors/ConnectorService");
     const { collectSessionSkillPaths } = await import("../src/main/agent/sessionSkillPaths");
 
     const db = new AppDatabase();
@@ -1199,12 +952,8 @@ async function main(): Promise<void> {
     const expertSvc = new ExpertService();
     const skillsSvc = new SkillsService();
 
-    // 全局技能 alpha（重名诊断用）；连接器 demoX（F3/预览用）；专家 demo-expert（私有 alpha/beta）
+    // 全局技能 alpha（重名诊断用）；专家 demo-expert（私有 alpha/beta）
     write(join(sandbox, ".mybuddy", "plugins", "skills", "alpha", "SKILL.md"), skillMd("alpha"));
-    const connDir = join(sandbox, ".mybuddy", "plugins", "connector-market", "connectors", "demoX");
-    write(join(connDir, "connector-meta.json"), JSON.stringify({ name: "演示X" }));
-    write(join(connDir, "skills", "gamma", "SKILL.md"), skillMd("gamma"));
-    new ConnectorService().install("demoX");
     const pkgDir = join(sandbox, "expert-pkg-m");
     write(
       join(pkgDir, ".codebuddy-plugin", "plugin.json"),
@@ -1215,11 +964,11 @@ async function main(): Promise<void> {
     write(join(pkgDir, "skills", "beta", "SKILL.md"), skillMd("beta"));
     expertSvc.installByPath(pkgDir);
 
-    db.upsertTask({ id: "reg-task", title: "Native regeneration", updatedAt: 1, welcomeMode: "general" });
+    db.upsertTask({ id: "reg-task", title: "Native regeneration", updatedAt: 1, welcomeMode: "general", expertId: "demo-expert" });
     const initial = { taskId: "reg-task", text: "hello\n\n## 用户附带文件\n- fixture.txt", displayText: "hello",
-      userMessageId: "reg-user", assistantMessageId: "reg-answer", connectorIds: ["demoX"] };
+      userMessageId: "reg-user", assistantMessageId: "reg-answer" };
     await fixture.prompt(initial);
-    assert(requests.at(-1)?.instructions.includes("gamma"), "连接器私有技能进入原生模型请求");
+    assert(requests.at(-1)?.instructions.includes("beta"), "专家私有技能进入原生模型请求");
     const history = await agent.loadTaskHistory("reg-task");
     const user = history.messages.find(message => message.role === "user")!;
     const retry = { taskId: "reg-task", requestId: "native-regenerate", userMessageIndex: 0,
@@ -1241,14 +990,8 @@ async function main(): Promise<void> {
     await agent.waitForSubmission(receipt.receipt);
     const after = requests.length;
     assert(after === before + 1, "重新生成恰执行一次原生模型调用");
-    assert(requests.at(-1)?.instructions.includes("gamma"), "重新生成保留连接器私有技能");
+    assert(requests.at(-1)?.instructions.includes("beta"), "重新生成保留专家私有技能");
     assert((await agent.regenerate(retry)).ok && requests.length === after, "重试原生回执不会重复生成");
-    agent.setConnectorEnabled("demoX", false);
-    await fixture.prompt({ ...initial, userMessageId: "disabled-user", assistantMessageId: "disabled-answer" });
-    assert(!requests.at(-1)?.instructions.includes("gamma"), "停用连接器后下一轮移除私有技能");
-    agent.setConnectorEnabled("demoX", true);
-    await fixture.prompt({ ...initial, userMessageId: "enabled-user", assistantMessageId: "enabled-answer" });
-    assert(requests.at(-1)?.instructions.includes("gamma"), "重新启用后下一轮恢复连接器技能");
 
     db.upsertTask({ id: "retry-preflight", title: "Preflight retry", updatedAt: 1, welcomeMode: "general" });
     const prepare = runtimeRequirements.ensurePresetReady;
@@ -1265,7 +1008,7 @@ async function main(): Promise<void> {
     await fixture.prompt(preflight);
     assert(requests.length === beforeRepeat, "准备恢复后同一操作身份只执行一次");
 
-    // ---- P3-1/F/G：预览携带 Tag + 专家 + 连接器；effective 与 createSession 同源；重名诊断 ----
+    // ---- P3-1/F/G：预览携带 Tag + 专家；effective 与 createSession 同源；重名诊断 ----
     const profile = (
       agent as unknown as { modeProfiles: { getProfile(m: string): import("../src/shared/mode-profile").ModeProfileDto } }
     ).modeProfiles.getProfile("coding");
@@ -1274,7 +1017,6 @@ async function main(): Promise<void> {
       welcomeMode: "general",
       modePresetId: "code-review",
       expertId: "demo-expert",
-      connectorIds: ["demoX"],
     });
     assert(
       JSON.stringify(trace.mcpPolicy.allow) === JSON.stringify(expected.mcpPolicy.allow) &&
@@ -1285,26 +1027,18 @@ async function main(): Promise<void> {
       !trace.segments.some((s) => s.id === "permission" || s.id === "shell"),
       "F：提示词预览不再注入 MyBuddy permission 或 shell 行为说明",
     );
-    assert(trace.skillFilter.visible.includes("gamma"), "P3-1：预览包含 Active Connector 私有技能");
     assert(trace.skillFilter.visible.includes("beta"), "P3-1：预览包含当前专家私有技能");
     const narrowedTrace = agent.assembleModePreview({
       welcomeMode: "general",
       modePresetId: "code-review",
       expertId: "demo-expert",
-      connectorIds: ["demoX"],
     }, {
-      connectorIds: [],
       skillIds: ["beta"],
       mcpIds: [],
       narrowed: true,
       fingerprint: "fixture-loadout",
     });
-    assert(!narrowedTrace.skillFilter.visible.includes("gamma"), "Loadout effective selection removes deselected Connector private skill");
     assert(narrowedTrace.skillFilter.visible.includes("beta"), "Loadout effective selection preserves selected Expert private skill");
-    assert(
-      narrowedTrace.capabilities?.some((item) => item.kind === "connector" && item.id === "demoX" && !item.enabled && item.reason === "loadout_not_selected"),
-      "Loadout effective selection is visible in capability trace",
-    );
     assert(
       trace.warnings.some((w) => w.includes("alpha") && w.includes("同名")),
       "G：重名诊断出现在预览 warnings（first-wins 优先级不变，仅提示）",
@@ -1330,9 +1064,8 @@ async function main(): Promise<void> {
       "E：disabled 专家不再提供私有技能目录",
     );
     assert(
-      collectSessionSkillPaths("demo-expert", [], {
+      collectSessionSkillPaths("demo-expert", {
         expertSkillDir: (id) => expertSvc.getPrivateSkillsDir(id),
-        connectorSkillDirs: () => [],
       }).length === 0,
       "E：disabled 专家不进会话候选路径",
     );
@@ -1381,7 +1114,6 @@ async function main(): Promise<void> {
           agent: {
             prompt: async () => ({ queued: false }),
             getContextUsage: async () => null,
-            setTaskConnectorIds: async () => {},
             setPermissionMode: async () => {},
             switchExpert: async () => {},
           },
@@ -1410,7 +1142,6 @@ async function main(): Promise<void> {
         welcomeMode: "general",
         modelId: "X",
         permissionMode: "default",
-        connectorIds: [],
         ...over,
       });
       const syncBase: Partial<ReturnType<typeof storeSync.getState>> = {
@@ -1420,7 +1151,6 @@ async function main(): Promise<void> {
         modelExplicit: false,
         permissionMode: "default",
         permissionExplicit: false,
-        activeConnectorIds: [],
         welcomeMode: "general",
         modePresetId: null,
         homeSpaceId: null,
@@ -1513,28 +1243,24 @@ async function main(): Promise<void> {
     // ---- N4. settings.json 原子写 + 损坏保留副本（F3 收口） ----
     const settingsPath = getSettingsPath();
     const st = new AppSettingsStore();
-    st.setTaskConnectorIds("t-atomic", ["c1"]);
+    st.write({ theme: "dark" });
     assert(existsSync(settingsPath), "N4：设置文件已写出");
     assert(!existsSync(`${settingsPath}.tmp`), "N4：原子写无 .tmp 残留");
     assert(
-      JSON.stringify(new AppSettingsStore().getTaskConnectorIds("t-atomic")) ===
-        JSON.stringify(["c1"]),
+      new AppSettingsStore().read().theme === "dark",
       "N4：原子写后可读回（round-trip）",
     );
-    st.clearTaskConnectorIds("t-atomic");
     // 损坏 → 安全回退默认 + 保留损坏副本（不静默覆盖原文件）
     writeFileSync(settingsPath, "{broken json", "utf-8");
     const stCorrupt = new AppSettingsStore();
-    assert(stCorrupt.getTaskConnectorIds("t-atomic") === undefined, "N4：损坏时安全回退默认");
+    assert(stCorrupt.read().theme !== "dark", "N4：损坏时安全回退默认");
     assert(existsSync(`${settingsPath}.corrupt.bak`), "N4：损坏副本保留（可人工恢复）");
     // 再次写入 → 原子替换损坏文件 → 可正常读
-    stCorrupt.setTaskConnectorIds("t-fixed", ["c2"]);
+    stCorrupt.write({ theme: "light" });
     assert(
-      JSON.stringify(new AppSettingsStore().getTaskConnectorIds("t-fixed")) ===
-        JSON.stringify(["c2"]),
+      new AppSettingsStore().read().theme === "light",
       "N4：损坏后修复写可读",
     );
-    new AppSettingsStore().clearTaskConnectorIds("t-fixed");
     // 写入失败（目标只读 → rename 阶段 EPERM）：抛错不静默、原文件不被截断/覆盖、无 .tmp 残留
     writeFileSync(settingsPath, '{"keep": true}\n', "utf-8");
     // Windows 的只读文件属性会让 rename 失败（EPERM）；POSIX 的 rename 只看「目录」写权限，
@@ -1545,7 +1271,7 @@ async function main(): Promise<void> {
     else chmodSync(settingsDir, 0o555);
     let writeFailed = false;
     try {
-      st.setTaskConnectorIds("t-fail", ["c3"]);
+      st.write({ theme: "system" });
     } catch {
       writeFailed = true;
     }
@@ -1620,82 +1346,6 @@ async function main(): Promise<void> {
       "P3-5：正常写入不破坏损坏副本",
     );
 
-    // ---- N5. taskConnectorIds 生命周期：trash 保留 / purge 清理（主进程永久删除路径） ----
-    const lcRoot = join(sandbox, "lifecycle");
-    const lcWorkspaces = join(lcRoot, "task-workspaces");
-    const lcTrash = join(lcRoot, "trash");
-    mkdirSync(lcWorkspaces, { recursive: true });
-    mkdirSync(lcTrash, { recursive: true });
-    const lcDb = new AppDatabase(join(lcRoot, "app.db"));
-    const lcWs = new TaskExecutionWorkspace(lcWorkspaces);
-    const lcStore = new AppSettingsStore();
-    const lifecycle = new TaskExecutionWorkspaceLifecycle({
-      db: lcDb,
-      workspace: lcWs,
-      trashRoot: lcTrash,
-      purgeAfterMs: 60_000,
-      // 生产 wiring（index.ts）：purge → agentService.clearTaskConnectorIds
-      onPurge: (taskId) => lcStore.clearTaskConnectorIds(taskId),
-    });
-    const lcId = "lc-purge-1";
-    const lcDir = lcWs.ensureTaskExecutionWorkspace(lcId);
-    lcDb.upsertTask({ id: lcId, title: "t", updatedAt: Date.now(), cwd: lcDir });
-    lcStore.setTaskConnectorIds(lcId, ["c1"]);
-    await lifecycle.trash(lcId);
-    assert(
-      JSON.stringify(lcStore.getTaskConnectorIds(lcId)) === JSON.stringify(["c1"]),
-      "N5：trash（回收站）保留连接器配置（restore 可恢复）",
-    );
-    await lifecycle.purge(lcId, { force: true });
-    assert(lcDb.getTask(lcId) === undefined, "N5：purge 删除任务行");
-    assert(
-      lcStore.getTaskConnectorIds(lcId) === undefined,
-      "N5：purge（真正永久删除）清理 settings.taskConnectorIds",
-    );
-    lcDb.close();
-
-    // ---- P3-3：孤儿 key 对账（purge 崩溃窗口兜底；trash/archive 不误删；幂等） ----
-    const rcStore = new AppSettingsStore();
-    rcStore.setTaskConnectorIds("alive", ["c1"]);
-    rcStore.setTaskConnectorIds("trashed", ["c2"]);
-    rcStore.setTaskConnectorIds("ghost", ["c3"]);
-    const rcRemoved = rcStore.reconcileTaskConnectorIds(new Set(["alive", "trashed"]));
-    assert(
-      JSON.stringify(rcRemoved) === JSON.stringify(["ghost"]),
-      "P3-3：仅清理明确不存在的任务 key",
-    );
-    assert(
-      JSON.stringify(rcStore.getTaskConnectorIds("alive")) === JSON.stringify(["c1"]) &&
-        JSON.stringify(rcStore.getTaskConnectorIds("trashed")) === JSON.stringify(["c2"]) &&
-        rcStore.getTaskConnectorIds("ghost") === undefined,
-      "P3-3：alive/trashed（行仍在）保留、ghost 清除",
-    );
-    assert(
-      JSON.stringify(
-        rcStore.reconcileTaskConnectorIds(new Set(["alive", "trashed"])),
-      ) === "[]",
-      "P3-3：reconcile 幂等（无孤儿零写入）",
-    );
-    rcStore.clearTaskConnectorIds("alive");
-    rcStore.clearTaskConnectorIds("trashed");
-    // 崩溃窗口模拟：purge 的事务删行已执行但 onPurge 未跑 → 下次启动 reconcile 兜底
-    const cwDb = new AppDatabase(join(sandbox, "crashwin.db"));
-    const cwStore = new AppSettingsStore();
-    cwDb.upsertTask({ id: "cw-task", title: "t", updatedAt: Date.now() });
-    cwStore.setTaskConnectorIds("cw-task", ["c1"]);
-    cwDb.deleteTask("cw-task"); // 模拟 purge 事务部分（无 onPurge）
-    assert(
-      JSON.stringify(cwStore.getTaskConnectorIds("cw-task")) === JSON.stringify(["c1"]),
-      "P3-3：模拟崩溃窗口（行已删、key 残留）",
-    );
-    const cwOrphans = cwStore.reconcileTaskConnectorIds(
-      new Set(cwDb.listTasks().map((t) => t.id)),
-    );
-    assert(
-      cwOrphans.includes("cw-task") && cwStore.getTaskConnectorIds("cw-task") === undefined,
-      "P3-3：启动 reconcile 兜底清理崩溃窗口孤儿 key",
-    );
-    cwDb.close();
 
     // ---- N6. 三 Mode + 受管 provider 回归；私有技能不污染 Global Skill Center ----
     const modeStoreN = new ModeProfileStore();
@@ -1707,14 +1357,13 @@ async function main(): Promise<void> {
         !(MANAGED_TOOL_PROVIDER_IDS as readonly string[]).includes("drawio-ai"),
       "N6：受管 provider 注册表保留 penpot、移除 drawio-ai",
     );
-    // 专家/连接器私有技能不进入 Global Skill Center
+    // 专家私有技能不进入 Global Skill Center
     const globalSkills = skillsSvcN.listInstalled(sandbox).map((s) => s.id);
     assert(globalSkills.includes("alpha"), "N6：全局技能仍在");
     assert(
-      !globalSkills.includes("gamma") &&
-        !globalSkills.includes("beta") &&
+      !globalSkills.includes("beta") &&
         !globalSkills.includes("projskill"),
-      "N6：连接器/专家私有技能不进入全局技能中心",
+      "N6：专家私有技能不进入全局技能中心",
     );
 
     // ---- N7. Library / Workspace Context 已从 AgentService 抽离，防止 God Object 回流 ----

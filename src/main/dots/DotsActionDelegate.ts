@@ -327,7 +327,6 @@ export class DotsActionDelegate extends DotsActionHost {
       const created = this.agent.authorExpert({ name, description, instructions,
         ...(input.expertSkillIds?.length ? { skillIds: input.expertSkillIds } : {}),
         ...(input.expertMcpIds?.length ? { mcpIds: input.expertMcpIds } : {}),
-        ...(input.expertConnectorIds?.length ? { connectorIds: input.expertConnectorIds } : {}),
       });
       this.rememberCreatedExpert(source, created.expert.id);
       this.forgetExpertNames();

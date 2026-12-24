@@ -48,7 +48,7 @@ async function main() {
       return { modelId: id };
     },
     isTaskBusy: () => busy,
-    listSkills: () => [], listConnectors: () => [],
+    listSkills: () => [],
     loadTaskHistory: async taskId => {
       if (historyBarrier) { preparing = true; await historyBarrier.promise; }
       return { messages: [...(history.get(taskId) ?? [])] };

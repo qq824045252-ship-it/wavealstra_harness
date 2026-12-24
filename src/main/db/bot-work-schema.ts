@@ -46,7 +46,6 @@ export function ensureBotWorkTables(db: Database.Database): void {
       skill_packages_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(skill_packages_json)),
       allowed_mcp_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(allowed_mcp_ids_json)),
       allowed_skill_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(allowed_skill_ids_json)),
-      allowed_connector_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(allowed_connector_ids_json)),
       staged_by TEXT NOT NULL,
       created_at INTEGER NOT NULL,
       adopted_at INTEGER,

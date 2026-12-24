@@ -1,4 +1,3 @@
-import type { LocalConnectorDto } from "../../../../../shared/agent-ipc";
 import type { Expert, MarketExpert, Skill } from "../../../types";
 import type { AppActions } from "../actions";
 import type { AppContext } from "../context";
@@ -8,7 +7,6 @@ export interface CapabilitiesState {
   marketSkills: Skill[];
   experts: Expert[];
   marketExperts: MarketExpert[];
-  connectors: LocalConnectorDto[];
 }
 
 export function createCapabilitiesState(): CapabilitiesState {
@@ -17,7 +15,6 @@ export function createCapabilitiesState(): CapabilitiesState {
     marketSkills: [],
     experts: [],
     marketExperts: [],
-    connectors: [],
   };
 }
 
@@ -38,13 +35,6 @@ export function createCapabilitiesActions(
   | "uninstallExpert"
   | "deleteMarketExpert"
   | "setExpertEnabled"
-  | "refreshConnectors"
-  | "installConnector"
-  | "importConnectorByPath"
-  | "importConnectorZip"
-  | "uninstallConnector"
-  | "deleteMarketConnector"
-  | "setConnectorEnabled"
 > {
   const { get, set } = storeContext;
   return {
@@ -247,78 +237,5 @@ export function createCapabilitiesActions(
         .catch((err) => console.warn("[setExpertEnabled]", err));
     },
 
-    refreshConnectors: async () => {
-      const rows =
-        (await storeContext.getApi()?.agent?.listConnectors?.()) ?? [];
-      set({ connectors: rows });
-    },
-
-    installConnector: async (id) => {
-      const agentApi = storeContext.getApi()?.agent;
-      const fn = agentApi?.installConnector;
-      if (!fn || !agentApi)
-        throw new Error("安装连接器 API 不可用，请完全退出并重启应用");
-      const clean = id.trim();
-      if (!clean) throw new Error("连接器 id 为空");
-      const names = (await fn.call(agentApi, clean)) ?? [];
-      await get().refreshConnectors();
-      await get().refreshSkills();
-      return names;
-    },
-
-    importConnectorByPath: async (path) => {
-      const agentApi = storeContext.getApi()?.agent;
-      const fn = agentApi?.importConnectorByPath;
-      if (!fn || !agentApi)
-        throw new Error("连接器目录导入 API 不可用，请完全退出并重启应用");
-      const dto = await fn.call(agentApi, path);
-      await get().refreshConnectors();
-      await get().refreshSkills();
-      return dto;
-    },
-
-    importConnectorZip: async (zipPath) => {
-      const agentApi = storeContext.getApi()?.agent;
-      const fn = agentApi?.importConnectorZip;
-      if (!fn || !agentApi)
-        throw new Error("连接器 ZIP 导入 API 不可用，请完全退出并重启应用");
-      const dto = await fn.call(agentApi, zipPath);
-      await get().refreshConnectors();
-      await get().refreshSkills();
-      return dto;
-    },
-
-    uninstallConnector: async (id) => {
-      const agentApi = storeContext.getApi()?.agent;
-      const fn = agentApi?.uninstallConnector;
-      if (!fn || !agentApi)
-        throw new Error("卸载连接器 API 不可用，请完全退出并重启应用");
-      const clean = id.trim();
-      if (!clean) throw new Error("连接器 id 为空");
-      await fn.call(agentApi, clean);
-      await get().refreshConnectors();
-      await get().refreshSkills();
-    },
-
-    deleteMarketConnector: async (id) => {
-      const fn = storeContext.getApi()?.agent?.deleteMarketConnector;
-      if (!fn) {
-        throw new Error("删除市场连接器 API 不可用，请完全退出并重启应用");
-      }
-      await fn.call(storeContext.getApi()?.agent, id);
-      await get().refreshConnectors();
-      await get().refreshSkills();
-    },
-
-    setConnectorEnabled: async (id, enabled) => {
-      const agentApi = storeContext.getApi()?.agent;
-      const fn = agentApi?.setConnectorEnabled;
-      if (!fn || !agentApi)
-        throw new Error("启停连接器 API 不可用，请完全退出并重启应用");
-      const clean = id.trim();
-      if (!clean) throw new Error("连接器 id 为空");
-      await fn.call(agentApi, clean, enabled);
-      await get().refreshConnectors();
-    },
   };
 }

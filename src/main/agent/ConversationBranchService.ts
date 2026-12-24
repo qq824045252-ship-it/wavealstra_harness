@@ -29,8 +29,7 @@ import type {
 export interface ConversationBranchAgentPort {
   isTaskBusy(taskId: string): boolean;
   resolveTaskExecutionWorkspaceCwd(taskId: string): string;
-  getAppSettings(): { conversationBranchEnabled?: boolean; taskConnectorIds?: Record<string, string[]> };
-  setTaskConnectorIds(taskId: string, connectorIds: string[]): void;
+  getAppSettings(): { conversationBranchEnabled?: boolean };
   previewConversationBranch(request: CreateConversationBranchRequest): Promise<DurableBranchAnchor>;
   materializeConversationBranch(sourceTaskId: string, childTaskId: string, cwd: string, anchor: DurableBranchAnchor): Promise<MaterializedDurableBranch>;
   commitConversationBranch(taskId: string, cwd: string, branch: MaterializedDurableBranch): void;
@@ -275,15 +274,6 @@ export class ConversationBranchService {
       );
     }
 
-    // ---- §3.4 轻量继承：任务级 Active 连接器（不复制运行态/授权） ----
-    const inheritedConnectors = this.deps.agent.getAppSettings().taskConnectorIds?.[task.id] ?? [];
-    if (inheritedConnectors.length > 0) {
-      try {
-        this.deps.agent.setTaskConnectorIds(childTaskId, [...inheritedConnectors]);
-      } catch {
-        /* 连接器继承失败不阻断分支创建 */
-      }
-    }
 
     const branch = this.deps.db.getConversationBranchInfo(childTaskId)!;
     // §13.1 采样确认：真实 TaskDto 从 DB 读回（拿 DB committed 行，避免内存构造漂移）

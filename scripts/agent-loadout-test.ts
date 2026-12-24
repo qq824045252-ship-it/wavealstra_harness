@@ -45,10 +45,6 @@ try {
         effectiveness: { invocations: 8, completionRate: 0.45, helpfulFeedback: 0, needsRevisionFeedback: 2, incorrectFeedback: 3 },
       },
       {
-        kind: "connector", id: "github", label: "GitHub", description: "github connector",
-        allowed: true, modeRecommended: true,
-      },
-      {
         kind: "mcp", id: "pi", label: "pi", description: "coding runtime",
         allowed: false, blockReason: "tag_policy_denied", tagRecommended: true,
       },
@@ -111,7 +107,6 @@ try {
   assert(effective.effectiveSelection, "effective selection should be materialized");
   assert(effective.effectiveSelection!.skillIds.includes("learned-review-good"), "relevant current skill should be selected");
   assert(!effective.effectiveSelection!.skillIds.includes("learned-review-bad"), "lower-ranked current skill may be narrowed");
-  assert.equal(effective.effectiveSelection!.connectorIds.includes("github"), false, "not-current connector must never be auto-added");
   assert.equal(effective.effectiveSelection!.mcpIds.includes("pi"), false, "blocked MCP must never be auto-enabled even when required");
   assert(effective.capabilities.find((item) => item.id === "review-expert")?.selected === false, "blocked expert stays unselected");
 
