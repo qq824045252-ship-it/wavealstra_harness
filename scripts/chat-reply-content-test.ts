@@ -237,11 +237,20 @@ console.log("== 3) Dots / 普通对话提示词分流 ==");
     && TASK_REPLY_UI_INSTRUCTIONS.includes("带下一步操作按钮的汇报卡片")
     && TASK_REPLY_UI_INSTRUCTIONS.includes("window.mybuddy.sendPrompt")
     && !TASK_REPLY_UI_INSTRUCTIONS.includes("仅需要"));
-  check("TASK 明确 openblocks 试算与 genui-visual 卡片的主动分工，简单问答保持 Markdown",
+  check("TASK 明确 openblocks 试算与 genui-visual 卡片的主动分工",
     TASK_REPLY_UI_INSTRUCTIONS.includes("参数联动试算")
-    && TASK_REPLY_UI_INSTRUCTIONS.includes("主动用 genui-visual 输出单文件 HTML 卡片")
-    && TASK_REPLY_UI_INSTRUCTIONS.includes("简单问答、短解释、纯文案起草")
-    && TASK_REPLY_UI_INSTRUCTIONS.includes("不强行套卡片"));
+    && TASK_REPLY_UI_INSTRUCTIONS.includes("主动用 genui-visual 输出单文件 HTML 卡片"));
+  check("BASE 与 TASK 都把展示块设为默认，不再用「用户没点名」「简单对比用 Markdown」压制",
+    CHAT_REPLY_BASE_INSTRUCTIONS.includes("展示块是默认，纯文本是例外")
+    && CHAT_REPLY_BASE_INSTRUCTIONS.includes("不得只丢纯文本罗列或纯 Markdown 列表")
+    && !CHAT_REPLY_BASE_INSTRUCTIONS.includes("简单对比用 Markdown")
+    && TASK_REPLY_UI_INSTRUCTIONS.includes("不要把“用户没指名要卡片”当作不出展示块的理由")
+    && !TASK_REPLY_UI_INSTRUCTIONS.includes("仍用标准 Markdown")
+    && TASK_REPLY_UI_INSTRUCTIONS.includes("不要把"));
+  check("基础规范保留 table / chart / 引用且展示块为必选默认",
+    CHAT_REPLY_BASE_INSTRUCTIONS.includes("mybuddy-table")
+    && CHAT_REPLY_BASE_INSTRUCTIONS.includes("必须内嵌下面的展示块")
+    && CHAT_REPLY_BASE_INSTRUCTIONS.includes("不得只丢纯文本罗列"));
   check("Dots 引导明确复杂交互委派普通任务", /委派普通任务/.test(DOTS_REPLY_UI_INSTRUCTIONS));
   check("TASK 注入 openblocks 标准规范与分工边界",
     TASK_REPLY_UI_INSTRUCTIONS.includes("[OpenBlocks v1]")
