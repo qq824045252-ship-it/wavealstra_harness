@@ -227,6 +227,9 @@ console.log("== 3) Dots / 普通对话提示词分流 ==");
     && TASK_REPLY_UI_INSTRUCTIONS.includes("mybuddy-compare")
     && /多系列/.test(TASK_REPLY_UI_INSTRUCTIONS)
     && /genui-visual/.test(TASK_REPLY_UI_INSTRUCTIONS));
+  check("TASK 的 genui-visual 边界不再与 openblocks 试算器重叠",
+    TASK_REPLY_UI_INSTRUCTIONS.includes("独立可导出 HTML 报告、看板或复杂整页原型")
+    && !TASK_REPLY_UI_INSTRUCTIONS.includes("自定义交互、试算器或界面原型"));
   check("Dots 引导明确复杂交互委派普通任务", /委派普通任务/.test(DOTS_REPLY_UI_INSTRUCTIONS));
   check("TASK 注入 openblocks 标准规范与分工边界",
     TASK_REPLY_UI_INSTRUCTIONS.includes("[OpenBlocks v1]")
@@ -237,6 +240,9 @@ console.log("== 3) Dots / 普通对话提示词分流 ==");
     DOTS_REPLY_UI_INSTRUCTIONS.includes("[OpenBlocks v1]")
     && /useValue/.test(DOTS_REPLY_UI_INSTRUCTIONS)
     && DOTS_REPLY_UI_INSTRUCTIONS.includes("mybuddy-actions"));
+  check("Dots 使用 minimal openblocks 规范保持轻量，普通任务保留 standard",
+    !DOTS_REPLY_UI_INSTRUCTIONS.includes("Grid min sets the minimum column width")
+    && TASK_REPLY_UI_INSTRUCTIONS.includes("Grid min sets the minimum column width"));
   const markerCount = (value: string) => value.split("[OpenBlocks v1]").length - 1;
   check("BASE + TASK / BASE + DOTS 组合后 openblocks 规范只注入一次",
     markerCount(CHAT_REPLY_BASE_INSTRUCTIONS) === 0

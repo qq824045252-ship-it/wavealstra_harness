@@ -73,6 +73,82 @@ function readDocumentTheme(): OpenBlocksTheme | null {
   return value === "dark" || value === "light" ? value : null;
 }
 
+const INTERACTION_EVENTS = ["pointerdown", "keydown", "input", "change", "click"] as const;
+
+/**
+ * 监听 openblocks 面板内的首次用户交互。控件位于同源 srcdoc iframe 中，事件不会
+ * 冒泡到宿主，因此同时监听容器与各 iframe 的 contentDocument（后续新增的 iframe
+ * 通过 MutationObserver 补挂）。返回清理函数。
+ */
+export function watchOpenBlocksInteractions(root: HTMLElement, onInteract: () => void): () => void {
+  const cleanups: Array<() => void> = [];
+  const boundDocuments = new WeakSet<Document>();
+  const boundFrames = new WeakSet<HTMLIFrameElement>();
+  let active = true;
+
+  const handleInteraction = (): void => {
+    if (!active) return;
+    active = false;
+    onInteract();
+  };
+
+  for (const type of INTERACTION_EVENTS) root.addEventListener(type, handleInteraction, true);
+  cleanups.push(() => {
+    for (const type of INTERACTION_EVENTS) root.removeEventListener(type, handleInteraction, true);
+  });
+
+  const bindDocument = (doc: Document | null | undefined): void => {
+    if (!doc || boundDocuments.has(doc)) return;
+    boundDocuments.add(doc);
+    for (const type of INTERACTION_EVENTS) doc.addEventListener(type, handleInteraction, true);
+    cleanups.push(() => {
+      for (const type of INTERACTION_EVENTS) doc.removeEventListener(type, handleInteraction, true);
+    });
+  };
+
+  const bindFrame = (frame: HTMLIFrameElement): void => {
+    if (boundFrames.has(frame)) return;
+    boundFrames.add(frame);
+    const attach = (): void => {
+      try {
+        bindDocument(frame.contentDocument);
+      } catch {
+        // 无权限读取的 iframe 无法观测交互，保持原有回收行为。
+      }
+    };
+    frame.addEventListener("load", attach);
+    cleanups.push(() => frame.removeEventListener("load", attach));
+    attach();
+  };
+
+  const scan = (node: ParentNode): void => {
+    if (typeof node.querySelectorAll !== "function") return;
+    node.querySelectorAll("iframe").forEach((frame) => bindFrame(frame as HTMLIFrameElement));
+  };
+
+  scan(root);
+  if (typeof MutationObserver !== "undefined") {
+    const observer = new MutationObserver((records) => {
+      if (!active) return;
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          const element = node as Element;
+          if (element.nodeType !== 1 || typeof element.tagName !== "string") continue;
+          if (element.tagName === "IFRAME") bindFrame(element as HTMLIFrameElement);
+          else scan(element);
+        }
+      }
+    });
+    observer.observe(root, { childList: true, subtree: true });
+    cleanups.push(() => observer.disconnect());
+  }
+
+  return () => {
+    active = false;
+    for (const cleanup of cleanups.splice(0)) cleanup();
+  };
+}
+
 interface OpenBlocksSurfaceProps {
   text: string;
   streaming: boolean;
@@ -112,9 +188,11 @@ function OpenBlocksSurface({
     return () => observer.disconnect();
   }, []);
 
-  // 长会话保护：流式消息始终挂载；历史消息只在进入视口附近时挂载，离开后释放 Worker。
+  // 长会话保护：流式消息与用户交互过的面板始终挂载；未交互过的历史消息只在
+  // 进入视口附近时挂载，离开后释放 Worker，避免滚回时丢失调好的参数。
   const rootRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
+  const [interacted, setInteracted] = useState(false);
   const [mounted, setMounted] = useState<boolean>(
     () => Boolean(streaming) || typeof IntersectionObserver === "undefined",
   );
@@ -123,7 +201,7 @@ function OpenBlocksSurface({
   mountedRef.current = mounted;
 
   useEffect(() => {
-    if (streaming || expanded) {
+    if (streaming || expanded || interacted) {
       setMounted(true);
       return;
     }
@@ -149,7 +227,14 @@ function OpenBlocksSurface({
     }, { rootMargin: "600px 0px" });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [streaming, expanded]);
+  }, [streaming, expanded, interacted]);
+
+  useEffect(() => {
+    if (!mounted || interacted) return;
+    const node = rootRef.current;
+    if (!node) return;
+    return watchOpenBlocksInteractions(node, () => setInteracted(true));
+  }, [mounted, interacted]);
 
   const sessionId = `${messageId ?? "msg"}-b${index}`;
 

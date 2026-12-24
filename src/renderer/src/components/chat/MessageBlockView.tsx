@@ -115,7 +115,7 @@ function MessageBlockView({
                   const t = seg.text.trim();
                   if (!t) return null;
                   return (
-                    <ChatMarkdown key={`text-${i}`} text={seg.text} streaming={Boolean(streaming)} replySources={replySources} messageId={messageId} taskId={taskId} />
+                    <ChatOpenBlocksMarkdown key={`text-${i}`} text={seg.text} streaming={Boolean(streaming)} replySources={replySources} messageId={messageId} taskId={taskId} index={index * 100 + i} />
                   );
                 })}
               </div>

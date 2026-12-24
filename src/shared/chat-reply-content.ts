@@ -169,11 +169,11 @@ export const DOTS_REPLY_UI_INSTRUCTIONS = withOpenBlocks(`## Dots 回复里的�
 - 汇总 2–6 项关键计数、任务状态或查询读数时用 \`\`\`${REPLY_METRICS_FENCE} 围栏，如 {"items":[{"label":"待审批","value":"2","status":"warn"},{"label":"今日到期待办","value":"3","note":"含续约","status":"ok"},{"label":"待回复邮件","value":"5","status":"neutral"}]}。value ≤48 字，note ≤80 字，status 可选 ok/warn/bad/neutral。问各空间状态、待审批、日程待办汇总时优先用此围栏列出关键计数；需要拍板下一步再附 mybuddy-actions。
 - Dots 时间线默认不输出整页 HTML 交互卡片；需要复杂交互界面或原型时，建议委派普通任务用 genui-visual 输出单文件 HTML。
 
-${OPENBLOCKS_DOTS_DIVISION}`, "standard");
+${OPENBLOCKS_DOTS_DIVISION}`, "minimal");
 
 export const TASK_REPLY_UI_INSTRUCTIONS = withOpenBlocks(`## 普通对话的进阶展示块
 - 多系列数据对比（2–4 条曲线或分组柱状）用 \`\`\`${REPLY_CHART_FENCE} 围栏，内放 JSON，如 {"title":"月度预算执行","type":"line","unit":"元","labels":["1月","2月"],"series":[{"name":"市场部","values":[148000,57000]},{"name":"研发部","values":[96000,null]}]}。labels 与每个 series 的 values 等长，2–60 点，series 2–4 条，缺失用 null。
 - 2–3 个方案、供应商报价或参数选型的并排对比用 \`\`\`${REPLY_COMPARE_FENCE} 围栏，内放 JSON，如 {"title":"供应商报价对比","items":[{"name":"方案 A","tag":"推荐","recommended":true,"summary":"总价最低且交付稳定"},{"name":"方案 B"}],"rows":[{"label":"报价","values":["12 万元","14 万元"],"highlight":true}]}。items 2–3 列，rows 2–12 行，每行 values 数与 items 一致；关键差异行可标 highlight。
-- 仅需要自定义交互、试算器或界面原型时，才用 genui-visual 输出单文件 HTML 卡片。
+- 仅需要独立可导出 HTML 报告、看板或复杂整页原型时，才用 genui-visual 输出单文件 HTML 卡片。
 
 ${OPENBLOCKS_TASK_DIVISION}`, "standard");
