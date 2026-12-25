@@ -479,7 +479,11 @@ export default function InputAddMenu({
   const filteredNotes = useMemo(() => {
     const q = noteSearch.trim().toLowerCase();
     if (!q) return libraryNotes;
-    return libraryNotes.filter((note) => note.title.toLowerCase().includes(q));
+    return libraryNotes.filter(
+      (note) =>
+        note.title.toLowerCase().includes(q) ||
+        note.spaceName.toLowerCase().includes(q),
+    );
   }, [libraryNotes, noteSearch]);
 
   useEffect(() => {

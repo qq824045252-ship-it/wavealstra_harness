@@ -218,57 +218,31 @@ console.log("== 2) HTML 预览高度收敛与缓存 ==");
 console.log("== 3) Dots / 普通对话提示词分流 ==");
 {
   const dotsPrompt = DOTS_REPLY_UI_INSTRUCTIONS;
-  check("Dots 提示词含 actions / metrics 围栏", dotsPrompt.includes("mybuddy-actions") && dotsPrompt.includes("mybuddy-metrics"));
-  check("Dots 明确默认不输出整页 HTML", /默认不输出整页 HTML/.test(dotsPrompt));
-  check("Dots 不注入普通对话的 compare 引导", !dotsPrompt.includes("mybuddy-compare"));
-  check("基础规范保留 table / chart / 引用", CHAT_REPLY_BASE_INSTRUCTIONS.includes("mybuddy-table")
-    && CHAT_REPLY_BASE_INSTRUCTIONS.includes("mybuddy-chart") && CHAT_REPLY_BASE_INSTRUCTIONS.includes("mybuddy-cite: "));
-  check("普通对话引导含多系列 chart 与 compare", TASK_REPLY_UI_INSTRUCTIONS.includes("mybuddy-chart")
-    && TASK_REPLY_UI_INSTRUCTIONS.includes("mybuddy-compare")
-    && /多系列/.test(TASK_REPLY_UI_INSTRUCTIONS)
-    && /genui-visual/.test(TASK_REPLY_UI_INSTRUCTIONS));
-  check("TASK 主动触发 GenUI 并覆盖办公场景，不再用抑制性措辞",
-    TASK_REPLY_UI_INSTRUCTIONS.includes("首轮回复就主动使用 GenUI 呈现")
-    && TASK_REPLY_UI_INSTRUCTIONS.includes("不要先甩一长段纯文本")
-    && TASK_REPLY_UI_INSTRUCTIONS.includes("文档审校/缺口复核清单")
-    && TASK_REPLY_UI_INSTRUCTIONS.includes("多指标看板/状态总览")
-    && TASK_REPLY_UI_INSTRUCTIONS.includes("报价/预算/毛利/工期试算")
-    && TASK_REPLY_UI_INSTRUCTIONS.includes("多方案对比")
-    && TASK_REPLY_UI_INSTRUCTIONS.includes("带下一步操作按钮的汇报卡片")
-    && TASK_REPLY_UI_INSTRUCTIONS.includes("window.mybuddy.sendPrompt")
-    && !TASK_REPLY_UI_INSTRUCTIONS.includes("仅需要"));
-  check("TASK 明确 openblocks 试算与 genui-visual 卡片的主动分工",
-    TASK_REPLY_UI_INSTRUCTIONS.includes("参数联动试算")
-    && TASK_REPLY_UI_INSTRUCTIONS.includes("主动用 genui-visual 输出单文件 HTML 卡片"));
-  check("BASE 与 TASK 都把展示块设为默认，不再用「用户没点名」「简单对比用 Markdown」压制",
-    CHAT_REPLY_BASE_INSTRUCTIONS.includes("展示块是默认，纯文本是例外")
-    && CHAT_REPLY_BASE_INSTRUCTIONS.includes("不得只丢纯文本罗列或纯 Markdown 列表")
-    && !CHAT_REPLY_BASE_INSTRUCTIONS.includes("简单对比用 Markdown")
-    && TASK_REPLY_UI_INSTRUCTIONS.includes("不要把“用户没指名要卡片”当作不出展示块的理由")
-    && !TASK_REPLY_UI_INSTRUCTIONS.includes("仍用标准 Markdown")
-    && TASK_REPLY_UI_INSTRUCTIONS.includes("不要把"));
-  check("基础规范保留 table / chart / 引用且展示块为必选默认",
-    CHAT_REPLY_BASE_INSTRUCTIONS.includes("mybuddy-table")
-    && CHAT_REPLY_BASE_INSTRUCTIONS.includes("必须内嵌下面的展示块")
-    && CHAT_REPLY_BASE_INSTRUCTIONS.includes("不得只丢纯文本罗列"));
-  check("Dots 引导明确复杂交互委派普通任务", /委派普通任务/.test(DOTS_REPLY_UI_INSTRUCTIONS));
-  check("TASK 注入 openblocks 标准规范与分工边界",
+  check("Dots 提示词精简，仅保留 actions 围栏且不输出整页 HTML",
+    dotsPrompt.includes("mybuddy-actions")
+    && /不输出整页 HTML/.test(dotsPrompt)
+    && /委派普通任务/.test(dotsPrompt)
+    && !dotsPrompt.includes("mybuddy-compare")
+    && !dotsPrompt.includes("[OpenBlocks v1]"));
+  check("基础规范保留标准 Markdown 优先与引用标注",
+    CHAT_REPLY_BASE_INSTRUCTIONS.includes("标准 Markdown")
+    && CHAT_REPLY_BASE_INSTRUCTIONS.includes("mybuddy-cite: ")
+    && !CHAT_REPLY_BASE_INSTRUCTIONS.includes("mybuddy-table"));
+  check("普通对话精简为 openblocks(minimal) + genui-visual + 标准 Markdown 三层分工",
     TASK_REPLY_UI_INSTRUCTIONS.includes("[OpenBlocks v1]")
+    && !TASK_REPLY_UI_INSTRUCTIONS.includes("Grid min sets the minimum column width")
     && /useValue/.test(TASK_REPLY_UI_INSTRUCTIONS)
-    && TASK_REPLY_UI_INSTRUCTIONS.includes("mybuddy-actions")
-    && TASK_REPLY_UI_INSTRUCTIONS.includes("genui-visual"));
-  check("Dots 同样支持 openblocks 交互试算且不混入 compare 引导",
-    DOTS_REPLY_UI_INSTRUCTIONS.includes("[OpenBlocks v1]")
-    && /useValue/.test(DOTS_REPLY_UI_INSTRUCTIONS)
-    && DOTS_REPLY_UI_INSTRUCTIONS.includes("mybuddy-actions"));
-  check("Dots 使用 minimal openblocks 规范保持轻量，普通任务保留 standard",
-    !DOTS_REPLY_UI_INSTRUCTIONS.includes("Grid min sets the minimum column width")
-    && TASK_REPLY_UI_INSTRUCTIONS.includes("Grid min sets the minimum column width"));
+    && TASK_REPLY_UI_INSTRUCTIONS.includes("genui-visual")
+    && TASK_REPLY_UI_INSTRUCTIONS.includes("window.mybuddy.sendPrompt")
+    && TASK_REPLY_UI_INSTRUCTIONS.includes("标准 Markdown")
+    && !TASK_REPLY_UI_INSTRUCTIONS.includes("视为未完成格式要求"));
+  check("TASK 内联核心主题变量并禁止写死白/黑颜色，避免漏读 Skill 导致白底浅字",
+    ["--mb-bg", "--mb-surface", "--mb-fg", "--mb-border", "--mb-accent", "#fff", "#000"]
+      .every((token) => TASK_REPLY_UI_INSTRUCTIONS.includes(token)));
   const markerCount = (value: string) => value.split("[OpenBlocks v1]").length - 1;
-  check("BASE + TASK / BASE + DOTS 组合后 openblocks 规范只注入一次",
+  check("BASE + TASK 组合后 openblocks 规范只注入一次",
     markerCount(CHAT_REPLY_BASE_INSTRUCTIONS) === 0
-    && markerCount(`${CHAT_REPLY_BASE_INSTRUCTIONS}\n\n${TASK_REPLY_UI_INSTRUCTIONS}`) === 1
-    && markerCount(`${CHAT_REPLY_BASE_INSTRUCTIONS}\n\n${DOTS_REPLY_UI_INSTRUCTIONS}`) === 1);
+    && markerCount(`${CHAT_REPLY_BASE_INSTRUCTIONS}\n\n${TASK_REPLY_UI_INSTRUCTIONS}`) === 1);
 
   const genuiVisualSkill = readFileSync(join(process.cwd(), "builtin-skills", "mybuddy", "genui-visual.md"), "utf8");
   check("GenUI 技能禁止写死白/黑背景与文字色并要求主题变量",

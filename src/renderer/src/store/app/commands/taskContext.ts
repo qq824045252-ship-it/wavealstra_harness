@@ -127,33 +127,36 @@ export function createTaskContextActions(
       const taskId = get().activeTaskId;
       // Dots 会话只能由内置 Pi Durable 运行，禁止绑定 ACP。
       if (taskId === DOTS_TASK_ID) return;
-      // 选中即常驻且锁定：本任务/草稿一旦写入 ACP，禁止解除、禁止中途改选其他 Agent。
-      if (!pin) return;
-      const currentPin = taskId
-        ? get().tasks.find((t) => t.id === taskId)?.externalAgentPin
-        : get().draft?.externalAgentPin;
-      if (currentPin) return;
+      const existingTask = taskId
+        ? get().tasks.find((t) => t.id === taskId)
+        : undefined;
+      // 仅当任务已有历史消息或会话文件后锁定执行器；草稿态与空任务允许取消或改选。
+      const hasHistory = Boolean(
+        existingTask && (existingTask.messages.length > 0 || existingTask.sessionFile),
+      );
+      if (hasHistory) return;
       if (!taskId) {
         // 草稿态：记入 draft，首条消息 materialize 时随任务落库（与 expertId 同路径）。
         set((s) => ({
           draft: s.draft
-            ? { ...s.draft, externalAgentPin: pin }
-            : { externalAgentPin: pin },
+            ? { ...s.draft, externalAgentPin: pin ?? undefined }
+            : pin
+              ? { externalAgentPin: pin }
+              : null,
         }));
         return;
       }
+      if (!existingTask) return;
       set((s) => ({
         tasks: s.tasks.map((t) =>
-          t.id === taskId ? { ...t, externalAgentPin: pin } : t,
+          t.id === taskId ? { ...t, externalAgentPin: pin ?? undefined } : t,
         ),
       }));
-      const task = get().tasks.find((t) => t.id === taskId);
-      if (!task) return;
       void storeContext.getApi()?.db?.upsertTask?.({
         id: taskId,
-        title: task.title,
+        title: existingTask.title,
         updatedAt: Date.now(),
-        externalAgentPin: pin,
+        externalAgentPin: pin ?? null,
       });
     },
 

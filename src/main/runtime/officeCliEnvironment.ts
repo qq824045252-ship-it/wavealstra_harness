@@ -51,8 +51,7 @@ export function prependOfficeCliPath(
   platform: PlatformId = currentPlatformId,
 ): NodeJS.ProcessEnv {
   const key = platform === "windows" && !env.PATH && env.Path ? "Path" : "PATH";
-  const existingKey = platform === "windows" && key === "PATH" && !env.PATH && env.Path ? "Path" : key;
-  const existing = String(env[existingKey] ?? "");
+  const existing = String(env[key] ?? "");
   const separator = officeCliPathSeparator(platform);
   const existingParts = existing.split(separator).filter(Boolean);
   const normalize = (value: string): string => (platform === "windows" ? value.toLowerCase() : value);
@@ -67,7 +66,7 @@ export function prependOfficeCliPath(
   }
   // 托管目录必须真正排在最前：从原 PATH 中剔除重复项后再拼接。
   const rest = existingParts.filter((part) => !frontKeys.has(normalize(part)));
-  return { ...env, [existingKey]: [...front, ...rest].join(separator) };
+  return { ...env, [key]: [...front, ...rest].join(separator) };
 }
 
 /** 对给定 env 应用 OfficeCLI PATH 前置（返回新对象，不修改原 env）。 */

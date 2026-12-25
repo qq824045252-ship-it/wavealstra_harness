@@ -603,6 +603,7 @@ export default function DetailCard({
   const ensureCanvasArtifact = useAppStore((s) => s.ensureCanvasArtifact);
   const hostTheme = useAppStore((s) => s.theme);
   const hostAppearance = useAppStore((s) => s.desktopAppearance);
+  const [themeRevision, setThemeRevision] = useState(0);
   const [open, setOpen] = useState(true);
   const [viewMode, setViewMode] = useState<"preview" | "code">("preview");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -624,14 +625,37 @@ export default function DetailCard({
 
   useDismissOnClickOutside(menuOpen, () => setMenuOpen(false), menuAnchorRef);
 
+  const resolvedTheme = useMemo(
+    () => readHostGenuiTheme(),
+    [hostTheme, hostAppearance, themeRevision],
+  );
+  // 监听宿主 data-theme / 调色板与系统深浅色切换，保证 system 主题下 iframe colorScheme 与 SVG 同步刷新。
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const bump = (): void => setThemeRevision((value) => value + 1);
+    const observer = typeof MutationObserver === "undefined" ? null : new MutationObserver(bump);
+    observer?.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "data-theme", "data-palette", "style"],
+    });
+    const systemDark = typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-color-scheme: dark)")
+      : null;
+    systemDark?.addEventListener?.("change", bump);
+    return () => {
+      observer?.disconnect();
+      systemDark?.removeEventListener?.("change", bump);
+    };
+  }, []);
+
   const htmlSrcDoc = useMemo(() => {
     if (kind !== "html") return "";
     return injectGenuiBridge(ensureHtmlDocument(content), bridgeNonceRef.current, readHostGenuiTheme());
-  }, [content, kind]);
+  }, [content, kind, viewMode]);
   const svgSrcDoc = useMemo(() => {
     if (kind !== "svg") return "";
-    return wrapSvgDocument(content, readHostGenuiTheme());
-  }, [content, kind, hostTheme, hostAppearance]);
+    return wrapSvgDocument(content, resolvedTheme);
+  }, [content, kind, resolvedTheme]);
   const srcDoc = kind === "svg" ? svgSrcDoc : htmlSrcDoc;
 
   const fileExt = kind === "svg" ? "svg" : kind === "html" ? "html" : "md";
@@ -919,7 +943,7 @@ export default function DetailCard({
               onLoad={kind === "svg" ? onFrameLoad : undefined}
               style={{
                 background: "var(--bg)",
-                colorScheme: hostTheme === "light" ? "light" : "dark",
+                colorScheme: resolvedTheme.mode,
                 height: kind === "html" ? htmlSize.height : frameHeight ?? estimatedHeight ?? 200,
                 minHeight:
                   kind === "html" ? htmlSize.height : frameHeight ?? estimatedHeight ?? 200,
